@@ -3,7 +3,6 @@ module github.com/adrianliechti/scout
 go 1.27.5
 
 require (
-	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.16
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/image v0.49.0
