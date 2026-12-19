@@ -153,11 +153,16 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 	case "background":
 		return cssExpandBackground(vals)
 	case "background-position":
-		x, y, ok := cssParseBgPosition(vals)
-		if !ok {
-			return nil, false
+		// one position per layer, comma separated
+		var xs, ys []string
+		for _, layer := range cssSplitCommas(vals) {
+			x, y, ok := cssParseBgPosition(cssTrimWS(layer))
+			if !ok {
+				return nil, false
+			}
+			xs, ys = append(xs, x), append(ys, y)
 		}
-		return [][2]string{{"background-position-x", x}, {"background-position-y", y}}, true
+		return [][2]string{{"background-position-x", strings.Join(xs, ", ")}, {"background-position-y", strings.Join(ys, ", ")}}, true
 	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return cssExpandBorderLike(name, vals)
@@ -1725,6 +1730,7 @@ func cssParseBgPosition(vals []cssValue) (string, string, bool) {
 	case 3, 4:
 		// keyword offset pairs
 		var x, y string
+		centers := 0
 		i := 0
 		for i < len(items) {
 			it := items[i]
@@ -1752,12 +1758,11 @@ func cssParseBgPosition(vals []cssValue) (string, string, bool) {
 				}
 				y = val
 			default:
-				if x == "" {
-					x = val
-				} else {
-					y = val
-				}
+				centers++ // center takes the axis the other keyword leaves
 			}
+		}
+		if centers > 1 || x != "" && y != "" && centers > 0 {
+			return "", "", false
 		}
 		if x == "" {
 			x = "50%"

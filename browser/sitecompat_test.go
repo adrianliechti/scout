@@ -1031,3 +1031,17 @@ func TestChromeUAStyles(t *testing.T) {
   return [s('i').overflowX, s('c').overflowX, s('r').overflowX, s('x').whiteSpace, d.style.flexBasis, d.style.width].join(' ');
 })()`, "clip visible visible nowrap 66.6667% 33.3333%"}})
 }
+
+// TestBackgroundPositionLayers checks background-position with one
+// position per layer (Bootstrap's validated .form-select draws two icons
+// with right 0.75rem center, center right 2.25rem), as Chrome computes it.
+func TestBackgroundPositionLayers(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => { const out = [];
+  for (const v of ['background-image: url(a.png), url(b.png); background-position: right 0.75rem center, center right 2.25rem',
+                   'background-image: url(a.png), url(b.png); background-position: 0 0, 100% 0', 'background-position: center bottom 10px', 'background-position: center center 5px']) {
+    const d = document.createElement('div'); d.style.cssText = v; document.body.append(d);
+    out.push(getComputedStyle(d).backgroundPosition);
+  }
+  return out.join(' | '); })()`, "calc(100% - 12px) 50%, calc(100% - 36px) 50% | 0px 0px, 100% 0px | 50% calc(100% - 10px) | 0% 0%"}})
+}
