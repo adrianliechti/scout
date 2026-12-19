@@ -187,7 +187,9 @@ window.onload = () => { window.atLoad = widths(); };
 	for eval(t, p, `String(window.atLoad)`) == "undefined" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got, want := eval(t, p, `window.atLoad`), "120.015625 120.015625 44.4375 82.234375 44.4375"; got != want {
+	// (Caps' lower case falls back to the default serif, as in Chrome: no
+	// family follows it)
+	if got, want := eval(t, p, `window.atLoad`), "120.015625 120.015625 44.4375 87.796875 44.4375"; got != want {
 		t.Errorf("widths at load: %s, want %s", got, want)
 	}
 }
@@ -395,5 +397,43 @@ span { font-family: 'Material Icons'; font-size: 48px; line-height: 1; position:
 	}
 	if got := eval(t, p, `['lig','pua','none'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ')`); got != "48 48 48" {
 		t.Errorf("widths: %s", got)
+	}
+}
+
+// TestWebFontsRelayout lays out again only the text a font that loads
+// sets: other elements keep their boxes.
+func TestWebFontsRelayout(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+@font-face { font-family: Web; src: url(mono.ttf); }
+body { font: 20px Arial; margin: 0 }
+</style>
+<div id=web style="font-family: Web, sans-serif; white-space: pre; width: max-content">iiiiiiiiii</div>
+<div id=plain style="width: max-content">iiiiiiiiii</div>`)
+	p := fontNavigate(t, Options{}, site)
+	type boxes struct {
+		web, plain any
+		width      float64
+	}
+	measure := func() (b boxes) {
+		_ = p.Do(func(c *Context) {
+			web, _ := c.QuerySelector(c.doc, "#web")
+			plain, _ := c.QuerySelector(c.doc, "#plain")
+			b.web, b.plain = c.lyBox(web), c.lyBox(plain)
+			b.width = c.box(web).w
+		})
+		return b
+	}
+	before := measure()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil { // (loads the font)
+		t.Fatal(err)
+	}
+	after := measure()
+	if after.width == before.width || after.web == before.web {
+		t.Errorf("the web font's text: width %v, then %v", before.width, after.width)
+	}
+	if after.plain != before.plain {
+		t.Error("an element in Arial was laid out anew when the web font loaded")
 	}
 }

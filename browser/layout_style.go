@@ -31,6 +31,34 @@ type lyStyler struct {
 	oldPseudo   map[cssStyleKey]lyEntry
 	pseudo      map[cssStyleKey]lyEntry
 	byVals      map[*cssVals]*layout.Style // layout styles by shared values
+	// refonts: the document's web fonts changed (a face loaded) since
+	// the previous layout, whose styles take the fonts their families
+	// resolve to now (refont)
+	refonts  bool
+	refonted map[*layout.Style]*layout.Style
+}
+
+// refont returns a layout style of the previous layout with the font its
+// families resolve to now, when it changed: a copy, shared by the
+// elements that shared ls.
+func (s *lyStyler) refont(ls *layout.Style) *layout.Style {
+	if !s.refonts || ls == nil {
+		return ls
+	}
+	if nl, ok := s.refonted[ls]; ok {
+		return nl
+	}
+	nl := ls
+	if f := s.c.refontFace(ls); f != ls.Face {
+		cp := *ls
+		cp.Face = f
+		nl = &cp
+	}
+	if s.refonted == nil {
+		s.refonted = map[*layout.Style]*layout.Style{}
+	}
+	s.refonted[ls] = nl
+	return nl
 }
 
 func (s *lyStyler) Style(n *html.Node) *layout.Style {
@@ -43,6 +71,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	es := s.c.cssStyleOf(n, "")
 	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") {
 		// (whether a child of <details> is rendered depends on its parent)
+		e.ls = s.refont(e.ls)
 		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
 			// a control's value or an image's size changes without its
 			// style changing
@@ -124,6 +153,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	}
 	es := s.c.cssStyleOf(n, pseudo)
 	if e, ok := s.oldPseudo[k]; ok && e.es == es {
+		e.ls = s.refont(e.ls)
 		if e.ls != nil {
 			// the text can depend on attributes and on the list position
 			if txt, _ := s.content(n, s.c.cssGet(es, "content")); txt != e.ls.Content {

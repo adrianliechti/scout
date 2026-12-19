@@ -265,7 +265,10 @@
     get size() { return this.#faces.size; }
     get status() { return hasFontNatives && N.fontsLoading() ? 'loading' : 'loaded'; }
     // ready settles once no font is loading.
+    // ready settles once no font is loading: the layout is brought up to
+    // date first and the fonts its text needs start loading.
     get ready() {
+      if (hasFontNatives && N.fontsLayout) N.fontsLayout();
       if (hasFontNatives && N.fontsLoading() && !this.#readyPending) {
         this.#readyPending = true;
         this.#ready = new Promise((resolve) => N.fontsIdle(() => { this.#readyPending = false; resolve(this); }));
