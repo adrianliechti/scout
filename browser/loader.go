@@ -30,6 +30,7 @@ type fetchedDocument struct {
 	coop, coep bool
 	controller *swVersion // the service worker that controls the document
 	loaderID   string     // the navigation, for documents of child frames and popups
+	referrer   string     // the referrer it was requested with: document.referrer
 	// Character encoding (encoding.go): the canonical name, whether the
 	// document declared none, and then its non-ASCII original bytes.
 	encoding   string
@@ -148,7 +149,8 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	}
 	coop, coep := isolationHeaders(res.headers)
 	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
-		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller}, nil
+		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
+		referrer: req.referrer}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through

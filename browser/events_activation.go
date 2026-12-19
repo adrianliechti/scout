@@ -141,5 +141,5 @@ func (c *Context) followSVGLink(a *html.Node) {
 	if err != nil {
 		return
 	}
-	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1})
+	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.referrerTo(u), histIndex: -1})
 }

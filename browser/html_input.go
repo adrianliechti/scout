@@ -5,6 +5,8 @@ package browser
 // validity checks.
 
 import (
+	"fmt"
+	"image/color"
 	"math"
 	"regexp"
 	"strconv"
@@ -419,11 +421,11 @@ func (c *Context) sanitize(n *html.Node, t, v string) string {
 		if hasAttr(n, "multiple") {
 			parts := strings.Split(v, ",")
 			for i, p := range parts {
-				parts[i] = strings.Trim(p, "\t\n\f\r ")
+				parts[i] = emailASCII(strings.Trim(p, "\t\n\f\r "))
 			}
 			return strings.Join(parts, ",")
 		}
-		return strings.Trim(v, "\t\n\f\r ")
+		return emailASCII(strings.Trim(v, "\t\n\f\r "))
 	case "number":
 		if _, ok := parseValidFloat(v); !ok {
 			return ""
@@ -439,11 +441,9 @@ func (c *Context) sanitize(n *html.Node, t, v string) string {
 		}
 		return c.numberToInput(t, f)
 	case "color":
-		lv := strings.ToLower(v)
-		if len(lv) == 7 && lv[0] == '#' {
-			if _, err := strconv.ParseUint(lv[1:], 16, 32); err == nil {
-				return lv
-			}
+		// any CSS color, as Chrome takes it, in sRGB hex without alpha
+		if c, ok := cssParseColorNRGBA(v, color.NRGBA{A: 255}); ok {
+			return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 		}
 		return "#000000"
 	case "range":
@@ -552,10 +552,10 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 					checked = true
 				}
 			}
-			v.valueMissing = !checked && !c.isDisabled(n)
+			v.valueMissing = !checked // (disabled: not validated, still missing)
 		}
 	case "file":
-		v.valueMissing = required && mutable && c.hstate().files[n].count == 0
+		v.valueMissing = required && c.hstate().files[n].count == 0
 	case "hidden", "range", "color", "submit", "image", "reset", "button":
 	default:
 		v.valueMissing = required && mutable && val == ""
@@ -627,20 +627,26 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 
 // patternValid reports whether a pattern attribute compiles with the v
 // flag (an invalid pattern is ignored).
+// patternValid reports whether a pattern compiles with the v flag (an
+// invalid one is ignored: no pattern mismatch).
 func (c *Context) patternValid(p string) bool {
-	_, err := jsConstruct(jsGet(c.realm.Global(), "RegExp"), js.Str("^(?:"+p+")$"), js.Str("v"))
-	if err != nil {
-		_, err = jsConstruct(jsGet(c.realm.Global(), "RegExp"), js.Str("^(?:"+p+")$"), js.Str("u"))
+	re := jsGet(c.realm.Global(), "RegExp")
+	if _, err := jsConstruct(re, js.Str(p), js.Str("v")); err != nil {
+		return false // (alone: a)(b escapes the group it is wrapped in)
 	}
+	_, err := jsConstruct(re, js.Str("^(?:"+p+")$"), js.Str("v"))
 	return err == nil
 }
 
-// patternMatches matches a value against a pattern. Patterns RE2 can run
+// patternMatches matches a value against a pattern (with the v flag).
+// Patterns without escapes or classes, where RE2 and the v flag agree,
 // are matched in linear time (a backtracking engine can take exponential
 // time on nested quantifiers); the others use the script engine.
 func (c *Context) patternMatches(p, s string) bool {
-	if re, err := regexp.Compile(`^(?:` + p + `)$`); err == nil && !strings.Contains(p, `\`) {
-		return re.MatchString(s)
+	if !strings.ContainsAny(p, `\[`) {
+		if re, err := regexp.Compile(`^(?:` + p + `)$`); err == nil {
+			return re.MatchString(s)
+		}
 	}
 	return c.jsRegexMatch("^(?:"+p+")$", s)
 }
@@ -721,4 +727,24 @@ func (c *Context) installInputValueAs(input *class) {
 		c.setControlValue(n, c.numberToInput(t, f))
 		return nil
 	})
+}
+
+// emailASCII converts an email address's internationalized domain to its
+// ASCII (punycode) form, as Chrome sanitizes an email input's value
+// (test@exämle.com is test@xn--exmle-hra.com); others stay as they are.
+func emailASCII(addr string) string {
+	i := strings.LastIndexByte(addr, '@')
+	if i < 0 {
+		return addr
+	}
+	domain := addr[i+1:]
+	for _, r := range domain {
+		if r >= 0x80 {
+			if d, err := domainToASCII(domain); err == nil {
+				return addr[:i+1] + d
+			}
+			break
+		}
+	}
+	return addr
 }

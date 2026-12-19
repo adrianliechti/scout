@@ -56,7 +56,7 @@ func (c *Context) mediaRequest(n *html.Node, u *url.URL) resourceRequest {
 	if n != nil && n.Data == "audio" {
 		dest = "audio"
 	}
-	r := resourceRequest{url: u, method: http.MethodGet, typ: "Media", loaderID: c.loaderID, referrer: c.url.String(),
+	r := resourceRequest{url: u, method: http.MethodGet, typ: "Media", loaderID: c.loaderID, referrer: c.referrerTo(u),
 		dest: dest, mode: "no-cors", initiator: c.siteURL(), client: c,
 		headers: http.Header{"Accept": {"*/*"}, "Accept-Encoding": {"identity;q=1, *;q=0"}}}
 	if n != nil {

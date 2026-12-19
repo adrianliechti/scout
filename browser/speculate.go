@@ -269,7 +269,7 @@ func (c *Context) imgPreload(u *url.URL, n *html.Node) {
 // imgRequest is the request for image u of element n: a CORS request when
 // n has a crossorigin attribute.
 func (c *Context) imgRequest(u *url.URL, n *html.Node) resourceRequest {
-	r := resourceRequest{url: u, typ: "Image", loaderID: c.loaderID, referrer: c.url.String(),
+	r := resourceRequest{url: u, typ: "Image", loaderID: c.loaderID, referrer: c.referrerTo(u),
 		dest: "image", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}}, client: c}
 	if v, ok := getAttr(n, "crossorigin"); ok {
 		c.corsRequest(&r, v)

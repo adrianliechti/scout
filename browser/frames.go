@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,6 +452,7 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
 	nc := f.newDocument(res.url, res.body, res.contentType, initiator, res.loaderID)
+	nc.referrer = res.referrer
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
 	nc.load()
@@ -506,14 +508,28 @@ func (c *Context) navigateTarget(target string, req *navRequest) {
 		c.requestNavigation(req)
 		return
 	case "_blank":
-		c.openPopup(req, "")
+		c.openAuxiliary(req, "", req.noopener)
 		return
 	}
 	if nf := c.findFrame(t); nf != nil {
 		nf.requestNavigation(req, c)
 		return
 	}
-	c.openPopup(req, t)
+	c.openAuxiliary(req, t, req.noopener)
+}
+
+// relNoOpener applies a link's or form's rel to a navigation request: a
+// new window it opens gets no opener with noopener or noreferrer, or for
+// target=_blank without rel=opener (as in Chrome), and no referrer with
+// noreferrer.
+func relNoOpener(el *html.Node, target string, req *navRequest) {
+	rel := strings.Fields(strings.Map(asciiLower, attr(el, "rel")))
+	has := func(k string) bool { return slices.Contains(rel, k) }
+	if has("noreferrer") {
+		req.referrer = ""
+	}
+	req.noopener = has("noreferrer") || has("noopener") ||
+		strings.EqualFold(strings.TrimSpace(target), "_blank") && !has("opener")
 }
 
 // findFrame finds a browsing context of the page by name.
@@ -758,7 +774,7 @@ func (f *frame) processAttributes(initial bool) {
 		}
 		u = aboutBlankURL
 	}
-	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1}, c)
+	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.referrerTo(u), histIndex: -1}, c)
 }
 
 func usableURL(u *url.URL) bool {
@@ -1280,7 +1296,7 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			}
 		}
 	}
-	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.url.String(), histIndex: -1}
+	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), histIndex: -1}
 	if noreferrer {
 		req.referrer = ""
 	}
@@ -1545,7 +1561,7 @@ func (c *Context) crossOriginLocation(f *frame) js.Value {
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
 		}
-		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.url.String(), replace: replace, histIndex: -1}, entry)
+		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), replace: replace, histIndex: -1}, entry)
 	}
 	for _, name := range []string{"hash", "host", "hostname", "origin", "pathname", "port", "protocol", "search",
 		"ancestorOrigins", "assign", "reload", "toString", "valueOf"} {

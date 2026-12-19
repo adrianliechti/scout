@@ -573,6 +573,9 @@ func (c *Context) removeNode(node *html.Node) {
 	doc := c.ownerDocument(parent)
 	c.rangesOnRemove(node) // live ranges (range.go)
 	parent.RemoveChild(node)
+	if len(c.parserForm) > 0 {
+		c.parserFormRemoved(node) // (forms.go)
+	}
 	if doc != c.doc {
 		c.nodeDocs[node] = doc
 	}
@@ -595,6 +598,9 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 	for _, n := range removed {
 		c.rangesOnRemove(n) // live ranges (range.go)
 		parent.RemoveChild(n)
+		if len(c.parserForm) > 0 {
+			c.parserFormRemoved(n) // (forms.go)
+		}
 		if oldDoc != c.doc {
 			c.nodeDocs[n] = oldDoc
 		}

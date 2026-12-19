@@ -413,7 +413,7 @@ func (c *Context) installLocation() {
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
 		}
-		locationNavigate(&navRequest{url: u, method: http.MethodGet, referrer: entry.url.String(), replace: replace, histIndex: -1,
+		locationNavigate(&navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), replace: replace, histIndex: -1,
 			initiator: entry, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(raw), "#")})
 	}
 	def := func(name string, get func() string, set func(v string)) {

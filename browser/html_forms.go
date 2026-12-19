@@ -35,8 +35,8 @@ func (d *formControlsDyn) Get(key string) js.Value {
 	if key == "length" {
 		return d.listObject.Get(key)
 	}
-	if _, err := strconv.Atoi(key); err == nil {
-		return d.listObject.Get(key)
+	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+		return d.listObject.Get(key) // an array index ("03" is a name)
 	}
 	return d.named(key)
 }
@@ -91,8 +91,8 @@ func (f *formNamed) Get(key string) js.Value {
 	if key == "" {
 		return js.Undefined
 	}
-	if i, err := strconv.Atoi(key); err == nil {
-		if items := f.items(); i >= 0 && i < len(items) && strconv.Itoa(i) == key {
+	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+		if items := f.items(); i >= 0 && i < len(items) {
 			return f.c.wrap(items[i])
 		}
 		return js.Undefined
@@ -100,6 +100,10 @@ func (f *formNamed) Get(key string) js.Value {
 	m := formNamedItems(f.items(), key)
 	switch len(m) {
 	case 0:
+		// then the images whose form owner it is (by id or name)
+		if img := f.c.formImage(f.form, key); img != nil {
+			return f.c.wrap(img)
+		}
 		return js.Undefined
 	case 1:
 		return f.c.wrap(m[0])
@@ -286,5 +290,17 @@ func (c *Context) installFormCollections() {
 			}
 		}
 		return nil
+	})
+}
+
+// formImage returns the first img whose form owner is form (its nearest
+// form ancestor, or the form the parser associated it with) with id or
+// name key: a form's named property after its listed elements.
+func (c *Context) formImage(form *html.Node, key string) *html.Node {
+	return findFirst(rootOf(form), func(n *html.Node) bool {
+		if !isTag(n, "img") || attr(n, "id") != key && attr(n, "name") != key {
+			return false
+		}
+		return c.formOwner(n) == form
 	})
 }

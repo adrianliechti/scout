@@ -9,7 +9,9 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -377,8 +379,8 @@ func TestControlsInLinksAndAutocomplete(t *testing.T) {
 }
 
 // TestSelectEvents checks that changing a text field's selection through
-// the API queues one select event, and that typing-free calls that leave
-// it unchanged don't; setRangeText() needs an argument.
+// the API queues a select event (one for the changes of a task), and that
+// calls that leave it unchanged don't; setRangeText() needs an argument.
 func TestSelectEvents(t *testing.T) {
 	_, p := newTestPage(t)
 	eval(t, p, `window.log = [];
@@ -391,11 +393,11 @@ window.threw = threw; ''`)
 	var got string
 	for k := 0; k < 50; k++ {
 		time.Sleep(20 * time.Millisecond)
-		if got = eval(t, p, `log.join(' ') + ' ' + threw`); strings.Count(got, "select:") >= 3 {
+		if got = eval(t, p, `log.join(' ') + ' ' + threw`); strings.Count(got, "select:") >= 2 && k > 10 {
 			break
 		}
 	}
-	if want := "select:0-5:true select:0-8:true select:0-8:true TypeError"; got != want {
+	if want := "select:0-5:true select:0-8:true TypeError"; got != want {
 		t.Errorf("select events = %q, want %q", got, want)
 	}
 }
@@ -427,4 +429,70 @@ func TestInvokerCommands(t *testing.T) {
     b1.type, b6.type, document.createElement('button').type,
     new CommandEvent('command', { command: '--x' }).source].join('|');
 })()`, "pop:toggle-popover:b1:truetruefalse dlg:show-modal:b2:truetruefalse dlg:close:b3:truetruefalse div:--go:b4:truetruefalse|true|true|false|done|true|show-modal|--go||true|button|button|submit|"}})
+}
+
+// TestNavigationReferrer checks document.referrer and the Referer header of
+// navigations: the full URL to the same origin, the origin alone to
+// another (strict-origin-when-cross-origin, as Chrome sends), and none for
+// rel=noreferrer.
+func TestNavigationReferrer(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	page := func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.Path+"<"+r.Header.Get("Referer"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<a id=l>link</a>`)
+	}
+	other := httptest.NewServer(http.HandlerFunc(page))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(page))
+	defer srv.Close()
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var refs []string
+	for _, c := range []struct{ href, rel string }{{srv.URL + "/same?q", ""}, {other.URL + "/cross?q", ""}, {srv.URL + "/norefer", "noreferrer"}} {
+		if err := p.Navigate(ctx, srv.URL+"/start"); err != nil {
+			t.Fatal(err)
+		}
+		eval(t, p, `l.href = `+strconv.Quote(c.href)+`; l.rel = `+strconv.Quote(c.rel)+`; l.click(); ''`)
+		var got string
+		for i := 0; i < 100; i++ {
+			time.Sleep(20 * time.Millisecond)
+			if got = eval(t, p, `location.pathname === '/start' ? '' : document.referrer || '(none)'`); got != "" {
+				break
+			}
+		}
+		refs = append(refs, got)
+	}
+	want := []string{srv.URL + "/start", srv.URL + "/", "(none)"}
+	if strings.Join(refs, " ") != strings.Join(want, " ") {
+		t.Errorf("document.referrer = %q, want %q", refs, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := strings.Join(seen, " "), strings.Join([]string{"/start<", "/same<" + srv.URL + "/start", "/start<", "/cross<" + srv.URL + "/", "/start<", "/norefer<"}, " "); got != want {
+		t.Errorf("Referer headers = %q, want %q", got, want)
+	}
+}
+
+// TestParserFormAssociation checks controls the parser associates with a
+// form that isn't their ancestor (<table><form><tr><td><input>, as legacy
+// pages write it): they are its elements and submit with it, until the
+// form leaves their tree. Also email IDN, option text and color values.
+func TestParserFormAssociation(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<table><form id=f action=/x><tr><td><input name=q value=1><img name=pic></td></tr></table></form><div id=d></div>
+<input type=email id=e value="a@exämle.com"><select><option id=o>&nbsp;x&nbsp;</option></select><input type=color id=c value=crimson>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{
+		{`[f.contains(q = document.querySelector('[name=q]')), q.form === f, f.elements.length, [...new FormData(f)].join(), f.pic === document.querySelector('img')].join()`, "false,true,1,q,1,true"},
+		{`(() => { const tr = document.querySelector('tr'); d.append(tr); return [q.form === f, (f.remove(), q.form)].join(); })()`, "false,"},
+		{`[e.value, JSON.stringify(o.text), c.value].join(' ')`, "a@xn--exmle-hra.com \"\u00a0x\u00a0\" #dc143c"},
+	})
 }

@@ -213,7 +213,7 @@ func (c *Context) startFetch(u *url.URL, cors string) *scriptFetch {
 	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String()}
 	p := c.page
 	p.requestStarted()
-	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: c.url.String(),
+	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: c.referrerTo(u),
 		dest: "script", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
 	if cors != "" {
 		c.corsRequest(&req, cors)

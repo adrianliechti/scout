@@ -343,7 +343,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		u, err := url.Parse(raw)
 		if err == nil {
 			res, err2 := c.page.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
-				referrer: c.url.String(), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}})
+				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}})
 			if err2 == nil && res.status < 400 {
 				return js.Str(string(res.body)), nil
 			}

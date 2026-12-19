@@ -168,8 +168,14 @@ func (c *Context) installSelectionAPI(cl *class) {
 			c.throwDOM("InvalidStateError", "The input element's type ('"+inputType(n)+"') does not support selection.")
 		}
 	}
+	pending := map[*html.Node]bool{} // a select event is queued
 	fireSelect := func(n *html.Node) {
+		if pending[n] {
+			return // (changes in one task fire one event)
+		}
+		pending[n] = true
 		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
+			delete(pending, n)
 			c.dispatchSimple(c.wrap(n), "select", true, false)
 			return js.Undefined, nil
 		}), 0, false, nil)
@@ -235,8 +241,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 		if !hasSelectableText(n) {
 			return js.Undefined, nil
 		}
-		c.setTextSelection(n, 0, math.MaxInt32, "none")
-		fireSelect(n)
+		setSelection(n, 0, math.MaxInt32, "none")
 		return js.Undefined, nil
 	})
 	cl.method("setSelectionRange", func(call *js.Call) (js.Value, error) {

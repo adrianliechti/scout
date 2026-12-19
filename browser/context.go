@@ -190,38 +190,44 @@ type docState struct {
 	nnmOwners               map[*js.Object]*html.Node
 	shadowModes             map[*html.Node]string
 	referrer                string
-	designMode              string
-	mediaProps              map[*js.Object]map[string]js.Value
-	nonAsync                map[*html.Node]bool
-	dialogReturn            map[*html.Node]string
-	tokenListState          map[*js.Object]*tokenList
-	selection               map[*html.Node][2]int
-	indeterminate           map[*html.Node]bool
-	customValidity          map[*html.Node]string
-	userValidity            map[*html.Node]bool
-	submitting              map[*html.Node]bool
-	selectOptionLists       map[*js.Object]js.Value
-	optionListOwner         map[*js.Object]*html.Node
-	formElementLists        map[*js.Object]js.Value
-	clicking                map[*html.Node]bool
-	dirty                   map[*html.Node]bool
-	hovered, pressed        *html.Node
-	drag                    *dragState  // the drag of a document without a browsing context (dnd.go dragSlot)
-	hoverDoc, pressDoc      *Context    // the child frame documents the pointer is over and was pressed in
-	pressFrame              *html.Node  // the frame element of pressDoc
-	mouse                   mouseState  // input_mouse.go
-	focusSource             bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
-	clickEvent              *eventState // the click whose activation behavior runs
-	scrubbing               *mediaState // the media element whose timeline is dragged (media_controls.go)
-	cancelFilePicker        func()      // stop an outstanding file selection on navigation
-	activation              time.Time   // the last activation notification (zero: none); activation.go
-	spaceTarget             *html.Node  // the control Space went down on
-	target                  *html.Node
-	scrollRestoration       string
-	reloadScroll            *[2]float64 // viewport to restore once the reloaded document has layout
-	cloneDepth              int
-	storages                map[*js.Object]*storageMap
-	sel                     selectorState // selector.go
+	refPolicy               struct { // referrerPolicy's, for a DOM version
+		value   string
+		version int
+		ok      bool
+	}
+	designMode         string
+	mediaProps         map[*js.Object]map[string]js.Value
+	nonAsync           map[*html.Node]bool
+	dialogReturn       map[*html.Node]string
+	tokenListState     map[*js.Object]*tokenList
+	selection          map[*html.Node][2]int
+	indeterminate      map[*html.Node]bool
+	customValidity     map[*html.Node]string
+	userValidity       map[*html.Node]bool
+	submitting         map[*html.Node]bool
+	parserForm         map[*html.Node]*html.Node // forms the parser associated controls with (forms.go)
+	selectOptionLists  map[*js.Object]js.Value
+	optionListOwner    map[*js.Object]*html.Node
+	formElementLists   map[*js.Object]js.Value
+	clicking           map[*html.Node]bool
+	dirty              map[*html.Node]bool
+	hovered, pressed   *html.Node
+	drag               *dragState  // the drag of a document without a browsing context (dnd.go dragSlot)
+	hoverDoc, pressDoc *Context    // the child frame documents the pointer is over and was pressed in
+	pressFrame         *html.Node  // the frame element of pressDoc
+	mouse              mouseState  // input_mouse.go
+	focusSource        bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
+	clickEvent         *eventState // the click whose activation behavior runs
+	scrubbing          *mediaState // the media element whose timeline is dragged (media_controls.go)
+	cancelFilePicker   func()      // stop an outstanding file selection on navigation
+	activation         time.Time   // the last activation notification (zero: none); activation.go
+	spaceTarget        *html.Node  // the control Space went down on
+	target             *html.Node
+	scrollRestoration  string
+	reloadScroll       *[2]float64 // viewport to restore once the reloaded document has layout
+	cloneDepth         int
+	storages           map[*js.Object]*storageMap
+	sel                selectorState // selector.go
 
 	listeners map[*js.Object][]*listener
 	wasm      wasmRealm // WebAssembly (wasm.go)
@@ -404,7 +410,8 @@ func (c *Context) parseWhole() {
 	}
 	body := c.source
 	c.parsePending, c.source = false, nil
-	doc, err := htmlparse.ParseWithOptions(bytes.NewReader(body), htmlparse.ParseOptionEnableScripting(c.scripting))
+	doc, err := htmlparse.ParseWithOptions(bytes.NewReader(body), htmlparse.ParseOptionEnableScripting(c.scripting),
+		htmlparse.ParseOptionFormAssociation(c.parserAssociate))
 	if err != nil || doc == nil {
 		return
 	}

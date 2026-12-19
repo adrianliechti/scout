@@ -32,6 +32,7 @@ type parser struct {
 	oe, afe nodeStack
 	// Element pointers (section 12.2.4.4).
 	head, form *Node
+	formAssoc  func(n, form *Node) // ParseOptionFormAssociation
 	// Other parsing state flags (section 12.2.4.5).
 	scripting, framesetOK bool
 	// The stack of template insertion modes
@@ -378,13 +379,52 @@ func (p *parser) addElement() { p.addElementNS("") }
 
 // addElementNS adds an element in namespace ns.
 func (p *parser) addElementNS(ns string) {
-	p.addChild(&Node{
+	n := &Node{
 		Type:      ElementNode,
 		DataAtom:  p.tok.DataAtom,
 		Data:      p.tok.Data,
 		Namespace: ns,
 		Attr:      p.tok.Attr,
-	})
+	}
+	p.addChild(n)
+	if ns == "" {
+		p.formAssociate(n)
+	}
+}
+
+// formAssociate associates a form-associated element with the form element
+// pointer's form, as "create an element for a token" does: not inside a
+// template, not a listed element with a form attribute, and only when the
+// element was inserted into the form's tree.
+func (p *parser) formAssociate(n *Node) {
+	fn := p.formAssoc
+	if fn == nil && p.hooks != nil {
+		fn = p.hooks.FormAssociate
+	}
+	if fn == nil || p.form == nil || p.oe.contains(atom.Template) {
+		return
+	}
+	switch n.DataAtom {
+	case atom.Img:
+	case atom.Button, atom.Fieldset, atom.Input, atom.Object, atom.Output, atom.Select, atom.Textarea:
+		for _, a := range n.Attr {
+			if a.Namespace == "" && a.Key == "form" {
+				return
+			}
+		}
+	default:
+		return
+	}
+	root := func(x *Node) *Node {
+		for x.Parent != nil {
+			x = x.Parent
+		}
+		return x
+	}
+	if root(n) != root(p.form) {
+		return
+	}
+	fn(n, p.form)
 }
 
 // Section 12.2.4.3.
@@ -2340,6 +2380,14 @@ func ParseOptionEnableScripting(enable bool) ParseOption {
 func ParseOptionHeadContextInHead() ParseOption {
 	return func(p *parser) {
 		p.headInHead = true
+	}
+}
+
+// ParseOptionFormAssociation reports the parser's form associations (see
+// Hooks.FormAssociate).
+func ParseOptionFormAssociation(fn func(n, form *Node)) ParseOption {
+	return func(p *parser) {
+		p.formAssoc = fn
 	}
 }
 

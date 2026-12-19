@@ -137,8 +137,11 @@ func (c *Context) followLink(a *html.Node) {
 	}
 	// target=_blank and unknown names open a popup (frames.go), which
 	// emits WindowOpenEvent.
-	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1,
-		initiator: c, source: a, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(attr(a, "href")), "#")})
+	target := c.hyperlinkTarget(a, "target")
+	req := &navRequest{url: u, method: http.MethodGet, referrer: c.referrerTo(u), histIndex: -1,
+		initiator: c, source: a, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(attr(a, "href")), "#")}
+	relNoOpener(a, target, req) // (frames.go)
+	c.navigateTarget(target, req)
 }
 
 func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool {

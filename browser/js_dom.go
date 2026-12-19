@@ -1134,6 +1134,9 @@ func (c *Context) cloneNodeTree(n *html.Node, deep bool) *html.Node {
 	if v, ok := c.values[n]; ok && isTag(n, "input", "textarea") {
 		c.values[cl] = v
 	}
+	if c.indeterminate[n] && isTag(n, "input") {
+		c.indeterminate[cl] = true // (HTML's input cloning steps)
+	}
 	if v, ok := c.checkedState[n]; ok {
 		c.checkedState[cl] = v
 	}

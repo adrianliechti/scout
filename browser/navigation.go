@@ -1234,7 +1234,7 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 			return js.Undefined, js.DOMException("SyntaxError", "Failed to execute 'navigate' on 'Navigation': Invalid URL '"+raw+"'.")
 		}
 		mode := call.String(1)
-		req := &navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1,
+		req := &navRequest{url: u, method: http.MethodGet, referrer: c.referrerTo(u), histIndex: -1,
 			replace: mode == "replace", push: mode == "push", initiator: c,
 			emptyFragment: u.Fragment == "" && strings.HasSuffix(raw, "#")}
 		if call.Bool(3) {
