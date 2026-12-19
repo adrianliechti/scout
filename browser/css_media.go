@@ -112,7 +112,7 @@ func cssParseMQ(vals []cssValue) *cssMQ {
 				return cssInvalidMQ()
 			}
 			q.cond = c
-			q.text = c.text
+			q.text = cssRoundNumbers(c.text)
 			return q
 		}
 		if first == "not" || first == "only" {
@@ -153,7 +153,7 @@ func cssParseMQ(vals []cssValue) *cssMQ {
 		if q.cond != nil {
 			sb.WriteString(" and " + q.cond.text)
 		}
-		q.text = sb.String()
+		q.text = cssRoundNumbers(sb.String())
 		return q
 	}
 	c, ok := cssParseMCond(toks, true)
@@ -161,7 +161,7 @@ func cssParseMQ(vals []cssValue) *cssMQ {
 		return cssInvalidMQ()
 	}
 	q.cond = c
-	q.text = c.text
+	q.text = cssRoundNumbers(c.text) // the serialization: numbers as Chrome writes them
 	return q
 }
 
