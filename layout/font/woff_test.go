@@ -11,8 +11,6 @@ import (
 
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
-
-	"github.com/adrianliechti/scout/internal/brotli"
 )
 
 func readWebFont(t testing.TB, name string) []byte {
@@ -151,7 +149,7 @@ func storedWOFF2(t testing.TB, data []byte) []byte {
 		}()
 		f = readWOFF2(data)
 	}()
-	tables, err := brotli.Decode(data[f.stream:f.stream+f.compressed], f.size)
+	tables, err := decodeBrotli(data[f.stream:f.stream+f.compressed], f.size)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,13 @@
 package font
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 
-	"github.com/adrianliechti/scout/internal/brotli"
+	"github.com/andybalholm/brotli"
 )
 
 // The tags a WOFF2 table directory refers to by index.
@@ -128,7 +131,7 @@ func readWOFF2(data []byte) woff2File {
 // collection.
 func unwrapWOFF2(data []byte) []byte {
 	f := readWOFF2(data)
-	stream, err := brotli.Decode(data[f.stream:f.stream+f.compressed], f.size)
+	stream, err := decodeBrotli(data[f.stream:f.stream+f.compressed], f.size)
 	if err != nil {
 		webFontFail(fmt.Errorf("font: WOFF2: %w", err))
 	}
@@ -559,4 +562,23 @@ func (r *woffBuffer) u255() int {
 	default:
 		return int(b)
 	}
+}
+
+// decodeBrotli decompresses a Brotli stream that holds at most size
+// bytes: the memory it takes grows with what the stream decodes to, not
+// with the size a font claims.
+func decodeBrotli(src []byte, size int) (out []byte, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			out, err = nil, fmt.Errorf("brotli: %v", v)
+		}
+	}()
+	out, err = io.ReadAll(io.LimitReader(brotli.NewReader(bytes.NewReader(src)), int64(size)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > size {
+		return nil, errors.New("brotli: more data than the font's tables")
+	}
+	return out, nil
 }
