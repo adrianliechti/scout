@@ -3,6 +3,8 @@ package layout
 import (
 	"math"
 	"unicode/utf8"
+
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Inline formatting (CSS 2.1 §9.4.2, §10.8, css-text-3): the inline content
@@ -337,22 +339,32 @@ func (lc *lctx) canSplit(d *ifcData, a *atom) bool {
 }
 
 // splitAtom splits the text atom j so that its first part fits in w (at
-// least one character), for overflow-wrap: break-word/anywhere.
+// least one character), for overflow-wrap: break-word/anywhere. Like
+// Chrome, it splits a ligature where its first part needs to, shaping
+// each side alone.
 func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	a := d.atoms[j]
 	it := &d.items[a.it]
 	st := it.box.Style
-	run := it.m.f.NewRun(it.m.size)
-	run.LetterSpacing = st.LetterSpacing
-	run.WordSpacing = st.WordSpacing
+	text := it.text[:a.twe]
+	run := st.NewRun(it.m.f, it.m.size)
 	x := 0.0
 	cut := -1
+	reshaped := false
 	for p := a.ts; p < a.twe; {
-		r, n := utf8.DecodeRuneInString(it.text[p:])
-		cw := run.Next(r)
-		if x+cw > w && p > a.ts {
-			cut = p
-			break
+		before := run
+		n, cw := run.Cluster(text[p:])
+		if x+cw > w {
+			switch q, qw := innerFit(before, text[p:p+n], w-x); {
+			case q > 0:
+				cut, x, reshaped = p+q, x+qw, true
+			case p > a.ts:
+				cut = p
+			}
+			if cut >= 0 {
+				break
+			}
+			// (the line's first cluster stays whole)
 		}
 		x += cw
 		p += n
@@ -367,10 +379,37 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	first.brk, first.forced = true, false
 	rest.ts, rest.ss = cut, a.ss+(cut-a.ts)
 	rest.w = math.Max(0, a.w-first.w)
+	if reshaped {
+		rest.w = lc.measureText(it.text[cut:a.twe], st)
+	}
 	d.atoms = append(d.atoms[:j+1], d.atoms[j:]...)
 	d.atoms[j] = first
 	d.atoms[j+1] = rest
 	return true
+}
+
+// innerFit returns the longest proper prefix of a ligature's text (its
+// characters shaped alone, after the text run measured) that fits in w,
+// and its width (0, 0 if none does).
+func innerFit(run font.Run, lig string, w float64) (int, float64) {
+	best, bw := 0, 0.0
+	_, q := utf8.DecodeRuneInString(lig)
+	for q < len(lig) {
+		r := run
+		x := 0.0
+		for p := 0; p < q; {
+			n, cw := r.Cluster(lig[p:q])
+			x += cw
+			p += n
+		}
+		if x > w {
+			break
+		}
+		best, bw = q, x
+		_, n := utf8.DecodeRuneInString(lig[q:])
+		q += n
+	}
+	return best, bw
 }
 
 // finishLine aligns the atoms of a line and creates their fragments. It

@@ -134,9 +134,9 @@ var (
 )
 
 // deepEqual compares two values of a style field. Unlike
-// reflect.DeepEqual it compares calc() lengths by their text (a computed
-// value makes one function), floats by their bits (NaN is itself) and
-// nil slices as empty ones.
+// reflect.DeepEqual it compares font faces by identity, calc() lengths
+// by their text (a computed value makes one function), floats by their
+// bits (NaN is itself) and nil slices as empty ones.
 func deepEqual(a, b reflect.Value) bool {
 	switch a.Kind() {
 	case reflect.Struct:

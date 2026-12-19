@@ -319,20 +319,21 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 		}
 		return
 	}
-	run := m.f.NewRun(m.size)
-	run.LetterSpacing = st.LetterSpacing
-	run.WordSpacing = st.WordSpacing
+	// a ligature joins characters only within a segment's word: never
+	// across a soft wrap opportunity (Style.ShapeEnd)
+	run := st.NewRun(m.f, m.size)
 	x := 0.0
 	pos := 0
 	advance := func(end int) float64 {
 		for pos < end {
-			r, n := utf8.DecodeRuneInString(text[pos:])
-			if r == '\t' {
+			if text[pos] == '\t' {
 				x += m.space * st.TabSize
 				run.Break()
-			} else {
-				x += run.Next(r)
+				pos++
+				continue
 			}
+			n, w := run.Cluster(text[pos:end])
+			x += w
 			pos += n
 		}
 		return x
@@ -352,26 +353,81 @@ func snap(x float64) float64 { return math.Round(x*64) / 64 }
 
 // measureText returns the width of s in style st.
 func (lc *lctx) measureText(s string, st *Style) float64 {
+	return lc.measureTo(s, st, len(s))
+}
+
+// measureTo returns the x of byte offset at in s, set in style st: a
+// ligature's advance is split evenly over its characters, as Chrome
+// places carets in it. Ligatures join characters between soft wrap
+// opportunities, as layout measures segments.
+func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 	m := lc.metrics(st)
 	if IconLigatures(st, s) {
 		w := 0.0
-		for _, word := range strings.Fields(s) {
+		for _, word := range strings.Fields(s[:at]) {
 			w += IconWidth(m.f, word, m.size)
 		}
-		return snap(w + float64(strings.Count(s, " "))*m.space)
+		return snap(w + float64(strings.Count(s[:at], " "))*m.space)
 	}
-	run := m.f.NewRun(m.size)
-	run.LetterSpacing = st.LetterSpacing
-	run.WordSpacing = st.WordSpacing
+	run := st.NewRun(m.f, m.size)
+	lim := len(s) // where the piece ligatures may join in ends
+	if run.Ligating() {
+		lim = 0
+	}
 	w := 0.0
-	for _, r := range s {
-		if r == '\t' {
+	for pos := 0; pos < at; {
+		if s[pos] == '\t' {
 			w += m.space * st.TabSize
+			pos++
 			continue
 		}
-		w += run.Next(r)
+		if pos >= lim {
+			lim = st.ShapeEnd(s, pos)
+		}
+		n, cw := run.Cluster(s[pos:lim])
+		if pos+n > at { // inside a ligature
+			cw *= float64(utf8.RuneCountInString(s[pos:at])) / float64(utf8.RuneCountInString(s[pos:pos+n]))
+		}
+		w += cw
+		pos += n
 	}
 	return snap(w)
+}
+
+// ligating reports whether text in style st may have ligatures.
+func (lc *lctx) ligating(st *Style) bool {
+	if st.IconFont {
+		return false
+	}
+	m := lc.metrics(st)
+	run := st.NewRun(m.f, m.size)
+	return run.Ligating()
+}
+
+// ShapeEnd returns where the text from byte i of s, set in the style,
+// stops being measured as one piece: at its next soft wrap opportunity
+// inside a word, where text wraps. Ligatures don't cross it (spaces end
+// them anyway), so painting joins the characters layout measured joined.
+func (s *Style) ShapeEnd(text string, i int) int {
+	if !s.WhiteSpace.wraps() {
+		return len(text)
+	}
+	prev2, prev := rune(-1), rune(-1)
+	if i > 0 {
+		prev, _ = utf8.DecodeLastRuneInString(text[:i])
+		if i > 1 {
+			prev2, _ = utf8.DecodeLastRuneInString(text[:i-utf8.RuneLen(prev)])
+		}
+	}
+	for j := i; j < len(text); {
+		r, n := utf8.DecodeRuneInString(text[j:])
+		if j > i && (prev == 0x200b || breakBetween(prev2, prev, r, s.WordBreak)) {
+			return j
+		}
+		prev2, prev = prev, r
+		j += n
+	}
+	return len(text)
 }
 
 // MeasureText returns the width of s in a style's font (for canvas

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/internal/grapheme"
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // TextField lays out a control's value or placeholder. Painting, hit
@@ -71,6 +72,36 @@ func (f *TextField) Step(offset int, forward bool) int {
 	return line.End
 }
 
+// charRun hands out the advances of a text's characters one at a time,
+// shaping a cluster (a ligature's characters together) as it reaches it
+// and splitting a ligature's advance evenly over its characters, as
+// carets divide it.
+type charRun struct {
+	run   font.Run
+	end   int     // where the current cluster ends
+	share float64 // the advance of each of its characters
+}
+
+func (c *charRun) reset() {
+	c.run.Break()
+	c.end = 0
+}
+
+// next returns the character at byte pos of text, its length and its
+// advance. Characters are taken in order from the start of text (reset).
+func (c *charRun) next(text string, pos int) (rune, int, float64) {
+	r, n := utf8.DecodeRuneInString(text[pos:])
+	if pos >= c.end {
+		cn, w := c.run.Cluster(text[pos:])
+		c.end = pos + cn
+		c.share = w
+		if cn > n {
+			c.share = w / float64(utf8.RuneCountInString(text[pos:c.end]))
+		}
+	}
+	return r, n, c.share
+}
+
 func (lc *lctx) textField(b *Box, width float64) *TextField {
 	st, n := b.Style, b.Node
 	multi := isTag(n, "textarea")
@@ -90,37 +121,41 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	m := lc.metrics(st)
 	field := &TextField{LineHeight: m.lh}
 	wrap := multi && st.WhiteSpace.wraps() && !strings.EqualFold(attr(n, "wrap"), "off")
-	run := m.f.NewRun(m.size)
-	run.LetterSpacing, run.WordSpacing = st.LetterSpacing, st.WordSpacing
+	cr := charRun{run: st.NewRun(m.f, m.size)}
 	text := st.ControlText
 	start := 0
 	// Share backing storage across lines, keeping the initial allocation
 	// small for long values with many multi-byte characters.
 	stops := make([]fieldStop, 0, min(len(text), 1024)+1)
 	for {
-		run.Break()
+		cr.reset()
 		stops = append(stops, fieldStop{offset: start})
 		end, split, splitAt := 0, 0, 0
 		prev, prev2 := rune(-1), rune(-1)
 		for end < len(text) && text[end] != '\n' {
 			cluster := text[end : end+grapheme.Next(text[end:])]
 			first, _ := utf8.DecodeRuneInString(cluster)
-			if wrap && (prev == ' ' || prev == '\t' || prev == 0x200b || breakBetween(prev2, prev, first, st.WordBreak)) {
+			inLigature := end < cr.end // (no wrap inside one)
+			if wrap && !inLigature && (prev == ' ' || prev == '\t' || prev == 0x200b || breakBetween(prev2, prev, first, st.WordBreak)) {
 				split, splitAt = end, len(stops)
 			}
 			prev2, prev = prev, first
 			last := stops[len(stops)-1]
 			x, offset := last.x, last.offset
-			for _, r := range cluster {
-				offset += utf16.RuneLen(r)
-				if !password {
-					x += run.Next(r)
+			if password {
+				for _, r := range cluster {
+					offset += utf16.RuneLen(r)
+				}
+				x += cr.run.Next('•')
+			} else {
+				for p := end; p < end+len(cluster); {
+					r, n, w := cr.next(text, p)
+					offset += utf16.RuneLen(r)
+					x += w
+					p += n
 				}
 			}
-			if password {
-				x += run.Next('•')
-			}
-			if wrap && end > 0 && x > width+0.001 && first != ' ' && first != '\t' {
+			if wrap && end > 0 && !inLigature && x > width+0.001 && first != ' ' && first != '\t' {
 				// Prefer a word boundary. Even an overlong word
 				// wraps only between complete grapheme clusters.
 				if split > 0 {

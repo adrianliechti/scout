@@ -19,6 +19,7 @@ package layout
 
 import (
 	"math"
+	"strings"
 
 	"golang.org/x/net/html"
 )
@@ -960,11 +961,11 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		}
 		x0 := f.X
 		if start > f.Start {
-			x0 += t.textWidth(b, n.Data[f.Start:min(start, f.End)])
+			x0 += t.textWidth(b, n.Data[f.Start:f.End], min(start, f.End)-f.Start)
 		}
 		x1 := f.X + f.W
 		if end < f.End {
-			x1 = f.X + t.textWidth(b, n.Data[f.Start:max(end, f.Start)])
+			x1 = f.X + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
 		}
 		if x1 < x0 {
 			x1 = x0
@@ -994,9 +995,9 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 	f := b.Frags[best]
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
-		w := t.textWidth(b, n.Data[f.Start:off])
+		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
 		if f.X+w > x {
-			pw := t.textWidth(b, n.Data[f.Start:prev])
+			pw := t.textWidth(b, n.Data[f.Start:f.End], prev-f.Start)
 			if x-(f.X+pw) < f.X+w-x {
 				return prev, true
 			}
@@ -1028,7 +1029,7 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 		}
 	}
 	off = min(max(off, f.Start), f.End)
-	return Rect{X: f.X + t.textWidth(b, n.Data[f.Start:off]), Y: f.Y, H: f.H}, true
+	return Rect{X: f.X + t.textWidth(b, n.Data[f.Start:f.End], off-f.Start), Y: f.Y, H: f.H}, true
 }
 
 // TextFrags returns the fragments of text node n's box, in document
@@ -1041,15 +1042,23 @@ func (t *Tree) TextFrags(n *html.Node) ([]Frag, bool) {
 	return b.Frags, b.Fixed()
 }
 
-// textWidth measures source text of a text box (collapsed like layout).
-func (t *Tree) textWidth(b *Box, src string) float64 {
+// textWidth measures the source text of a text box's fragment, src, up
+// to byte at (collapsed like layout). Ligatures are those of the whole
+// fragment, a caret inside one taking its share of the advance.
+func (t *Tree) textWidth(b *Box, src string, at int) float64 {
 	if t.lc == nil {
 		t.lc = &lctx{}
 	}
 	prev := false
-	text, segs := processText(src, b.Style, &prev)
+	text, segs := processText(src[:at], b.Style, &prev)
 	if len(segs) == 0 {
 		return 0
+	}
+	if at < len(src) && t.lc.ligating(b.Style) {
+		prev = false
+		if all, _ := processText(src, b.Style, &prev); strings.HasPrefix(all, text) {
+			return t.lc.measureTo(all, b.Style, len(text))
+		}
 	}
 	return t.lc.measureText(text, b.Style)
 }

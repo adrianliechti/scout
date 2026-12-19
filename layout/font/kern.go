@@ -147,6 +147,10 @@ func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
 // table (each expands its coverage to an array of the font's glyphs).
 const maxSubtables = 256
 
+// maxRangeGlyphs bounds the glyphs the ranges of a coverage or class
+// table count (a malformed table's ranges may overlap many times).
+const maxRangeGlyphs = 1 << 17
+
 func valueSize(format int) int { return 2 * bits.OnesCount(uint(format&0xff)) }
 
 // xAdvance returns the XAdvance of a value record at off, 0 if absent.

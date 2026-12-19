@@ -3,6 +3,8 @@ package layout
 import (
 	"image/color"
 	"math"
+	"strconv"
+	"strings"
 
 	"golang.org/x/net/html"
 
@@ -636,6 +638,11 @@ type Style struct {
 	VerticalAlign  VerticalAlign
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
+	// LigaturesOff are the ligature features font-variant-ligatures and
+	// font-feature-settings turn off, LigaturesOn those
+	// font-feature-settings turns on (which letter spacing then leaves
+	// on): ParseLigatures.
+	LigaturesOff, LigaturesOn font.Features
 	// LineClamp is the -webkit-line-clamp of a legacy -webkit-box that
 	// clamps (Chrome lays it out as a block container): its content ends
 	// after that many lines (0: no clamp).
@@ -858,6 +865,7 @@ func Inherit(parent *Style) *Style {
 	s.Visibility = parent.Visibility
 	s.FontFamily = parent.FontFamily
 	s.Face = parent.Face
+	s.LigaturesOff, s.LigaturesOn = parent.LigaturesOff, parent.LigaturesOn
 	s.FontSize = parent.FontSize
 	s.FontWeight = parent.FontWeight
 	s.Italic = parent.Italic
@@ -936,6 +944,69 @@ func (s *Style) Font() (*font.Font, bool) {
 		return s.Face, false
 	}
 	return font.Lookup(s.FontFamily, s.FontWeight, s.Italic)
+}
+
+// NewRun starts measuring text of the style in f at size px (CSS px for
+// layout, device px for painting): with its letter and word spacing and
+// the ligatures Chrome applies. Blink turns the optional ligatures off
+// under letter spacing unless font-feature-settings turns them on, and
+// spaces a ligature once.
+func (s *Style) NewRun(f *font.Font, size float64) font.Run {
+	run := f.NewRun(size)
+	run.LetterSpacing, run.WordSpacing = s.LetterSpacing, s.WordSpacing
+	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
+	if s.LetterSpacing != 0 {
+		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
+	}
+	return run
+}
+
+// ParseLigatures returns the ligature features the computed values of
+// font-variant-ligatures and font-feature-settings turn off and on.
+// font-variant-ligatures: none and no-common-ligatures turn 'liga' and
+// 'clig' off; font-feature-settings sets features by tag ("liga" 0 or
+// off, "clig", "rlig" on), the last setting of a tag winning, over
+// font-variant-ligatures.
+func ParseLigatures(variant, settings string) (off, on font.Features) {
+	for _, v := range strings.Fields(strings.ToLower(variant)) {
+		if v == "none" || v == "no-common-ligatures" {
+			off |= font.Liga | font.Clig
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(settings), "normal") {
+		return off, 0
+	}
+	for _, item := range strings.Split(settings, ",") {
+		item = strings.TrimSpace(item)
+		if len(item) < 6 || item[0] != '"' && item[0] != '\'' || item[5] != item[0] {
+			continue
+		}
+		var ft font.Features
+		switch item[1:5] {
+		case "liga":
+			ft = font.Liga
+		case "clig":
+			ft = font.Clig
+		case "rlig":
+			ft = font.Rlig
+		default:
+			continue
+		}
+		switch v := strings.ToLower(strings.TrimSpace(item[6:])); v {
+		case "0", "off":
+			off |= ft
+			on &^= ft
+		case "", "on":
+			off &^= ft
+			on |= ft
+		default:
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				off &^= ft
+				on |= ft
+			}
+		}
+	}
+	return off, on
 }
 
 // ObjectFit is the object-fit property of replaced elements (painting).

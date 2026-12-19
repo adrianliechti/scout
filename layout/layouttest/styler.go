@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Styler computes styles for a parsed document.
@@ -23,6 +24,10 @@ type Styler struct {
 	pseudo map[*html.Node]map[string]*layout.Style
 	VW, VH float64
 }
+
+// Faces are fonts tests load, as web fonts, by family name (lower case):
+// a font-family whose first family has one sets the style's Face.
+var Faces = map[string]*font.Font{}
 
 type rule struct {
 	sel   [][]simpleSel // descendant chain, last is the subject
@@ -805,6 +810,19 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		}
 	case "font-family":
 		st.FontFamily = splitFamilies(v)
+		st.Face = nil
+		if len(st.FontFamily) > 0 {
+			st.Face = Faces[strings.ToLower(strings.Trim(st.FontFamily[0], `"'`))]
+		}
+	case "text-overflow":
+		st.TextOverflow = 0
+		if lv == "ellipsis" {
+			st.TextOverflow = 1
+		}
+	case "font-variant-ligatures":
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "normal")
+	case "font-feature-settings":
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", v)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
