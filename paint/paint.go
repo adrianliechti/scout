@@ -48,6 +48,10 @@ type Options struct {
 	// URLImage returns a decoded background or list-style image, nil if
 	// none.
 	URLImage func(url string) image.Image
+	// MediaControls returns the state of the controls of an audio or
+	// video element, which are drawn over its content (nil: none, or
+	// hidden now).
+	MediaControls func(n *html.Node) *MediaControls
 	// Checked returns the checkedness of a checkbox or radio button
 	// (default: its checked attribute).
 	Checked   func(n *html.Node) bool
@@ -305,6 +309,19 @@ func (sh *shared) serialize(opt Options) Options {
 				sh.urls[u] = im
 			}
 			return im
+		}
+	}
+	if f := opt.MediaControls; f != nil {
+		mcs := map[*html.Node]*MediaControls{}
+		opt.MediaControls = func(n *html.Node) *MediaControls {
+			sh.mu.Lock()
+			defer sh.mu.Unlock()
+			mc, ok := mcs[n]
+			if !ok {
+				mc = f(n)
+				mcs[n] = mc
+			}
+			return mc
 		}
 	}
 	if f := opt.Checked; f != nil {

@@ -515,12 +515,27 @@
   const sourceOf = (v) => {
     if (OFFSCREEN.has(v)) return OFFSCREEN.get(v).surface;
     if (BITMAPS.has(v)) return BITMAPS.get(v).handle;
+    if (typeof N.videoFrameImage === 'function') {
+      const im = N.videoFrameImage(v); // media.js
+      if (im !== undefined) return im;
+    }
     return v;
+  };
+  const closedFrame = (v) => typeof N.videoFrameImage === 'function' && G.VideoFrame && v instanceof G.VideoFrame && N.videoFrameImage(v) === null;
+  // For VideoFrame (media.js): the handle of an image source's pixels;
+  // 'type' for what isn't one, 'unusable' for one without pixels to give.
+  N.imageSourceFor = (v) => {
+    if (!isImageSource(v)) return 'type';
+    if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || (OFFSCREEN.has(v) && OFFSCREEN.get(v).detached)) return 'unusable';
+    if (((G.HTMLCanvasElement && v instanceof G.HTMLCanvasElement) || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return 'unusable';
+    if (G.HTMLVideoElement && v instanceof G.HTMLVideoElement) return 'unusable';
+    if (G.HTMLImageElement && v instanceof G.HTMLImageElement && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return 'unusable';
+    return sourceOf(v);
   };
   // A closed ImageBitmap can't be drawn or patterned.
   const checkBitmap = (v, method, iface) => {
     const b = BITMAPS.get(v);
-    if (b && b.closed) throw domErr(`Failed to execute '${method}' on '${iface}': The image source is detached.`, 'InvalidStateError');
+    if ((b && b.closed) || closedFrame(v)) throw domErr(`Failed to execute '${method}' on '${iface}': The image source is detached.`, 'InvalidStateError');
   };
   // imageUsable: false while an img element isn't fully decodable; throws
   // InvalidStateError when its image is broken.
@@ -1108,9 +1123,10 @@
         if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || OFFSCREEN.has(image)) {
           if (image.width === 0 || image.height === 0) throw bad(`The image argument is a canvas element with a width or height of 0.`);
         }
-        if ((G.HTMLVideoElement && image instanceof G.HTMLVideoElement) || (G.VideoFrame && image instanceof G.VideoFrame)) {
+        if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
           throw bad('The provided element has not retrieved data.');
         }
+        if (closedFrame(image)) throw bad('The image source is detached.');
         if (G.HTMLImageElement && image instanceof G.HTMLImageElement && (!image.complete || !image.naturalWidth || !image.naturalHeight)) {
           throw bad('No image can be retrieved from the provided element.');
         }

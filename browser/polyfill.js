@@ -522,6 +522,7 @@
     static createObjectURL(obj) {
       const id = 'blob:' + N.parseURL(N.documentURL()).origin + '/' + crypto.randomUUID();
       blobURLs.set(id, obj);
+      if (N.mediaSourceURL(id, obj)) return id; // a MediaSource, for a media element (media_source.go)
       const bytes = N.blobBytes && N.blobBytes(obj);
       if (bytes) N.blobURLRegister(id, bytes, obj.type); // for navigations and loads (blob_urls.go)
       return id;

@@ -89,12 +89,13 @@
   tag(VideoColorSpace, 'VideoColorSpace');
   defineGlobal('VideoColorSpace', VideoColorSpace);
 
-  // ---------------------------------------------------------------- WebCodecs (no codec is supported)
+  // ---------------------------------------------------------------- WebCodecs
   // EncodedAudioChunk/EncodedVideoChunk and the AudioDecoder, VideoDecoder,
   // AudioEncoder and VideoEncoder state machines (configure, control message
-  // queue, flush, reset, close). Every configuration is reported unsupported,
-  // so a configured codec closes with NotSupportedError once its configure
-  // message runs, as in browsers without that codec.
+  // queue, flush, reset, close), VideoFrame and AudioData. Decoders decode
+  // through webcodecs.go (the page's CodecHost, or PCM itself); encoders
+  // report every configuration unsupported, so a configured encoder closes
+  // with NotSupportedError once its configure message runs.
   if (typeof G.EventTarget === 'function' && !('AudioDecoder' in G)) {
     const KEY = {};
     const setTimeoutRef = G.setTimeout;
@@ -328,6 +329,7 @@
       }
     };
     const resetCodec = (codec, s, exception) => {
+      if (s.handle) { N.codecClose(s.handle); s.handle = null; }
       s.state = 'unconfigured';
       s.generation++;
       s.messages = [];
@@ -346,8 +348,30 @@
     };
     const abortError = (what) => new DOMException(`Aborted due to ${what}.`, 'AbortError');
 
+    // What a decoder's codec (webcodecs.go) says: frames and audio for the
+    // output callback, flushes done, no longer saturated, failed.
+    const decoderSink = (codec, s, handle) => (type, ...a) => {
+      if (s.handle !== handle || s.state !== 'configured') return;
+      switch (type) {
+        case 'frame': case 'audio': {
+          const out = type === 'frame'
+            ? N.makeVideoFrame(a[0], a[1], a[2], a[3], { x: a[4][0], y: a[4][1], width: a[4][2], height: a[4][3] }, a[5], a[6], a[7], a[8], a[9], a[10])
+            : N.makeAudioData(a[0], a[1], a[2], a[3], a[4]);
+          try { s.output.call(undefined, out); } catch (e) { if (typeof G.reportError === 'function') G.reportError(e); }
+          break;
+        }
+        case 'flushed': {
+          const i = s.flushes.indexOf(a[0]);
+          if (i >= 0) { s.flushes.splice(i, 1); a[0].resolve(); }
+          break;
+        }
+        case 'ready': processQueue(s); break;
+        case 'error': closeCodec(codec, s, new DOMException(String(a[0]), 'EncodingError')); break;
+      }
+    };
     const makeCodecClass = (iface, isDecoder, checkConfig, isInput, queueName) => {
       const op = isDecoder ? 'decode' : 'encode';
+      const kind = iface.startsWith('Video') ? 'video' : 'audio';
       // Another realm's codec, with a method of ours borrowed onto it: the
       // call happens in that realm.
       const foreign = (o) => !CODECS.has(o) && typeof N.foreignBrand === 'function' && N.foreignBrand(o) === iface;
@@ -373,16 +397,29 @@
             if (foreign(this)) return N.forwardMethod(this, 'configure', arguments);
             const s = codecSlot(this);
             if (arguments.length < 1) throw new TypeError(`Failed to execute 'configure' on '${iface}': 1 argument required, but only 0 present.`);
-            const { valid } = checkConfig(config);
+            const { d, valid } = checkConfig(config);
             if (!valid) throw new TypeError(`Failed to execute 'configure' on '${iface}': Invalid config.`);
             if (s.state === 'closed') throw new DOMException(`Failed to execute 'configure' on '${iface}': Cannot call 'configure' on a closed codec.`, 'InvalidStateError');
             s.state = 'configured';
             s.keyRequired = true;
+            const cfg = cloneConfig(d);
             s.messages.push(() => {
-              // Runs the configuration check "in parallel": nothing is supported.
+              // The configuration check runs "in parallel"; the queue waits.
               s.blocked = true;
               const gen = s.generation;
-              queueTask(() => { if (s.generation === gen && s.state !== 'closed') closeCodec(this, s, notSupported()); });
+              let ok = false;
+              if (isDecoder && s.handle) ok = N.codecConfigure(s.handle, cfg);
+              else if (isDecoder) {
+                const handle = N.codecOpen(kind, cfg, (...a) => sink(...a));
+                const sink = decoderSink(this, s, handle);
+                if (handle) { s.handle = handle; ok = true; }
+              }
+              queueTask(() => {
+                if (s.generation !== gen || s.state === 'closed') return;
+                if (!ok) { closeCodec(this, s, notSupported()); return; }
+                s.blocked = false;
+                processQueue(s);
+              });
               return 'processed';
             });
             processQueue(s);
@@ -398,7 +435,17 @@
               s.keyRequired = false;
             }
             s.queueSize++;
+            const chunk = isDecoder ? CHUNKS.get(input) : null;
             s.messages.push(() => {
+              if (s.handle) {
+                if (N.codecBusy(s.handle)) return 'not processed';
+                const err = N.codecDecode(s.handle, chunk.bytes, chunk.type === 'key', chunk.timestamp, chunk.duration);
+                if (err) { // the codec fails: nothing after runs
+                  s.blocked = true;
+                  const gen = s.generation;
+                  queueTask(() => { if (s.generation === gen && s.state !== 'closed') closeCodec(this, s, new DOMException(err, 'EncodingError')); });
+                }
+              }
               s.queueSize--;
               scheduleDequeue(this, s);
               return 'processed';
@@ -419,6 +466,7 @@
             d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
             s.flushes.push(d);
             s.messages.push(() => {
+              if (s.handle) { N.codecFlush(s.handle, d); return 'processed'; }
               queueTask(() => {
                 const i = s.flushes.indexOf(d);
                 if (i >= 0) { s.flushes.splice(i, 1); d.resolve(); }
@@ -444,7 +492,8 @@
             try {
               const { d, valid } = checkConfig(config);
               if (!valid) throw new TypeError(`Failed to execute 'isConfigSupported' on '${iface}': Invalid config.`);
-              return Promise.resolve({ supported: false, config: cloneConfig(d) });
+              const cfg = cloneConfig(d);
+              return Promise.resolve({ supported: isDecoder && N.codecSupported(kind, cfg), config: cfg });
             } catch (e) {
               return Promise.reject(e);
             }
@@ -563,6 +612,12 @@
         const srcPlanar = SAMPLE[res.format][1];
         const ch = res.numberOfChannels, frames = res.numberOfFrames;
         const srcIndex = (c, f) => (srcPlanar ? c * frames + f : f * ch + c);
+        if (plan.format === res.format) { // the bytes as they are
+          const size = SAMPLE[res.format][0];
+          const start = (srcPlanar ? plan.plane * frames + plan.offset : plan.offset * ch) * size;
+          new Uint8Array(r.buffer, r.offset, need).set(res.bytes.subarray(start, start + need));
+          return;
+        }
         if (SAMPLE[plan.format][1]) {
           for (let i = 0; i < plan.frames; i++) writeSample(dst, plan.format, i, readSample(src, res.format, srcIndex(plan.plane, plan.offset + i)));
         } else {
@@ -612,6 +667,343 @@
     }
     tag(AudioData, 'AudioData');
     defineGlobal('AudioData', AudioData);
+    // Decoders' output audio: f32-planar frames.
+    N.makeAudioData = (buf, sampleRate, frames, channels, timestamp) => {
+      const a = Object.create(AudioData.prototype);
+      AUDIO.set(a, { timestamp, res: { format: 'f32-planar', sampleRate: Math.fround(sampleRate), numberOfFrames: frames, numberOfChannels: channels, bytes: new Uint8Array(buf) } });
+      return a;
+    };
+
+    // ---- VideoFrame
+    // A frame's pixels are a handle (videoframe.go): its planes in its
+    // format at its coded size, shared by its clones. A frame is drawn
+    // (canvas.js) as its visible rectangle at its display size.
+    const FRAMES = new WeakMap();
+    const frameSlot = (o) => { const f = FRAMES.get(o); if (!f) throw new TypeError('Illegal invocation'); return f; };
+    const PIXEL_FORMATS = ['I420', 'I420P10', 'I420P12', 'I420A', 'I420AP10', 'I420AP12', 'I422', 'I422P10', 'I422P12', 'I422A',
+      'I422AP10', 'I422AP12', 'I444', 'I444P10', 'I444P12', 'I444A', 'I444AP10', 'I444AP12', 'NV12', 'RGBA', 'RGBX', 'BGRA', 'BGRX'];
+    const RGB_FORMATS = ['RGBA', 'RGBX', 'BGRA', 'BGRX'];
+    // { planes: [[sampleWidth, sampleHeight, sampleBytes]], alpha, opaque }
+    const formatInfo = (name) => { const i = N.vfFormat(name); return { planes: i[0], alpha: i[1], opaque: i[2] }; };
+    const MAX_TS = Number.MAX_SAFE_INTEGER;
+    const rectInit = (v, what) => {
+      if (v === undefined) return undefined;
+      if (!isObject(v)) throw new TypeError(`${what}: The provided value is not of type 'DOMRectInit'.`);
+      const n = (k) => { const x = v[k]; if (x === undefined) return 0; const d = Number(x); if (!Number.isFinite(d)) throw new TypeError(`${what}: The provided double value is non-finite.`); return d; };
+      const height = n('height'), width = n('width'), x = n('x'), y = n('y');
+      return { x, y, width, height };
+    };
+    const layoutInit = (v, what) => {
+      if (v === undefined) return undefined;
+      if (!isObject(v) || typeof v[Symbol.iterator] !== 'function') throw new TypeError(`${what}: The provided value cannot be converted to a sequence.`);
+      return Array.from(v, (p) => {
+        if (!isObject(p)) throw new TypeError(`${what}: The provided value is not of type 'PlaneLayout'.`);
+        const m = (k) => { const x = p[k]; if (x === undefined) throw new TypeError(`${what}: Failed to read the '${k}' property from 'PlaneLayout': Required member is undefined.`); return enforceInt(x, 0, 4294967295, what); };
+        const offset = m('offset'), stride = m('stride');
+        return { offset, stride };
+      });
+    };
+    const metadataInit = (v, what) => {
+      if (v === undefined || v === null) return {};
+      if (!isObject(v)) throw new TypeError(`${what}: The provided value is not of type 'VideoFrameMetadata'.`);
+      const out = {};
+      for (const k of ['captureTime', 'receiveTime', 'rtpTimestamp']) {
+        const x = v[k];
+        if (x !== undefined) out[k] = k === 'rtpTimestamp' ? toULong(x) : Number(x);
+      }
+      return out;
+    };
+    // "Parse Visible Rect": override (when given) inside the coded size and
+    // aligned to the format's subsampling.
+    const parseRect = (def, over, cw, ch, info, what) => {
+      let r = def;
+      if (over !== undefined) {
+        if (over.x < 0 || over.y < 0 || over.width < 0 || over.height < 0) throw new TypeError(`${what}: Invalid rect: negative values are not allowed.`);
+        if (over.width === 0 || over.height === 0) throw new TypeError(`${what}: Invalid rect: ${over.width === 0 ? 'width' : 'height'} must be nonzero.`);
+        if (over.x + over.width > cw) throw new TypeError(`${what}: Invalid rect: right ${over.x + over.width} exceeds codedWidth ${cw}.`);
+        if (over.y + over.height > ch) throw new TypeError(`${what}: Invalid rect: bottom ${over.y + over.height} exceeds codedHeight ${ch}.`);
+        r = { x: Math.trunc(over.x), y: Math.trunc(over.y), width: Math.trunc(over.width), height: Math.trunc(over.height) };
+      }
+      if (info) {
+        for (const [sw, sh] of info.planes) {
+          if (r.x % sw || r.y % sh) throw new TypeError(`${what}: Invalid rect: (${r.x}, ${r.y}) is not sample-aligned.`);
+        }
+      }
+      return r;
+    };
+    // "Compute Layout and Allocation Size": each plane's rows of the
+    // rectangle at its destination offset and stride.
+    const computeLayout = (rect, info, layout, what) => {
+      const planes = info.planes;
+      if (layout !== undefined && layout.length !== planes.length) throw new TypeError(`${what}: Invalid layout: expected ${planes.length} planes, found ${layout.length}.`);
+      let size = 0;
+      const out = [], ends = [];
+      planes.forEach(([sw, sh, sb], i) => {
+        const height = Math.ceil(rect.height / sh);
+        const widthBytes = Math.ceil(rect.width / sw) * sb;
+        let offset = size, stride = widthBytes;
+        if (layout !== undefined) {
+          ({ offset, stride } = layout[i]);
+          if (stride < widthBytes) throw new TypeError(`${what}: Invalid layout: plane ${i} stride ${stride} is less than its width ${widthBytes}.`);
+        }
+        const planeSize = stride * height, end = planeSize + offset;
+        if (planeSize > 0xffffffff || end > 0xffffffff) throw new TypeError(`${what}: Invalid layout: plane ${i} is too large.`);
+        for (let j = 0; j < i; j++) {
+          if (!(end <= out[j].offset || ends[j] <= offset)) throw new TypeError(`${what}: Invalid layout: planes ${j} and ${i} overlap.`);
+        }
+        ends.push(end);
+        size = Math.max(size, end);
+        out.push({ offset, stride });
+      });
+      return { layouts: out, size };
+    };
+    const parseRotation = (v, what) => {
+      const r = Number(v);
+      if (!Number.isFinite(r)) throw new TypeError(`${what}: The provided double value is non-finite.`);
+      const a = ((Math.round(r) % 360) + 360) % 360;
+      if (a % 90 !== 0 || Math.round(r) !== r) throw new TypeError(`${what}: Invalid rotation: rotation must be a multiple of 90 degrees.`);
+      return a;
+    };
+    const rgbSpace = () => ({ primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'rgb', fullRange: true });
+    const yuvSpace = () => ({ primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false });
+    // Display size from the visible size, after a rotation.
+    const displayOf = (w, h, rotation) => (rotation % 180 ? [h, w] : [w, h]);
+    // A frame's state: res is { handle, format (as the handle has it) },
+    // null once closed.
+    const newFrame = (proto, st) => {
+      const f = Object.create(proto);
+      FRAMES.set(f, st);
+      return f;
+    };
+    const frameState = (res, format, cw, ch, visible, display, rotation, flip, timestamp, duration, cs, metadata) => ({
+      res, format, codedWidth: cw, codedHeight: ch, visible, display, rotation, flip, timestamp, duration,
+      colorSpace: cs instanceof VideoColorSpace ? cs : new VideoColorSpace(cs), metadata,
+    });
+    const closeFrame = (s) => {
+      s.res = null; s.format = null; s.codedWidth = 0; s.codedHeight = 0; s.visible = null;
+      s.display = [0, 0]; s.rotation = 0; s.flip = false; s.metadata = {};
+    };
+    const openFrame = (o, what) => {
+      const s = frameSlot(o);
+      if (!s.res) throw new DOMException(`Failed to execute '${what}' on 'VideoFrame': VideoFrame is closed.`, 'InvalidStateError');
+      return s;
+    };
+    const cloneState = (s) => Object.assign({}, s, { visible: Object.assign({}, s.visible), display: s.display.slice(), metadata: Object.assign({}, s.metadata) });
+    // VideoFrame(data, init): planes copied from a buffer.
+    const bufferFrame = (data, init, fail, what) => {
+      if (!isObject(init)) throw fail("The provided value is not of type 'VideoFrameBufferInit'.");
+      const req = (k) => { const v = init[k]; if (v === undefined) throw fail(`Failed to read the '${k}' property from 'VideoFrameBufferInit': Required member is undefined.`); return v; };
+      const u32 = (v) => enforceInt(v, 0, 4294967295, what);
+      const codedHeight = u32(req('codedHeight'));
+      const codedWidth = u32(req('codedWidth'));
+      const csInit = init.colorSpace;
+      if (csInit !== undefined && csInit !== null && !isObject(csInit)) throw fail("The provided value is not of type 'VideoColorSpaceInit'.");
+      const displayHeight = opt(init, 'displayHeight', u32);
+      const displayWidth = opt(init, 'displayWidth', u32);
+      const duration = opt(init, 'duration', (v) => enforceInt(v, 0, MAX_TS, what), null);
+      const flip = opt(init, 'flip', Boolean, false);
+      const format = String(req('format'));
+      if (!PIXEL_FORMATS.includes(format)) throw fail(`The provided value '${format}' is not a valid enum value of type VideoPixelFormat.`);
+      const layout = layoutInit(init.layout, what);
+      const metadata = metadataInit(init.metadata, what);
+      const rotationIn = opt(init, 'rotation', (v) => v, 0);
+      const timestamp = enforceInt(req('timestamp'), -MAX_TS, MAX_TS, what);
+      const xv = init.transfer;
+      let transfer = [];
+      if (xv !== undefined) {
+        if (!isObject(xv) || typeof xv[Symbol.iterator] !== 'function') throw fail("Failed to read the 'transfer' property: The provided value cannot be converted to a sequence.");
+        transfer = Array.from(xv);
+        for (const b of transfer) if (!isAB(b)) throw fail("Failed to read the 'transfer' property: The provided value is not of type 'ArrayBuffer'.");
+      }
+      const visibleRect = rectInit(init.visibleRect, what);
+      if (codedWidth === 0) throw fail('Invalid codedWidth: codedWidth must be nonzero.');
+      if (codedHeight === 0) throw fail('Invalid codedHeight: codedHeight must be nonzero.');
+      if ((displayWidth === undefined) !== (displayHeight === undefined)) throw fail('Invalid display size: displayWidth and displayHeight must both be specified.');
+      if (displayWidth === 0 || displayHeight === 0) throw fail(`Invalid display size: ${displayWidth === 0 ? 'displayWidth' : 'displayHeight'} must be nonzero.`);
+      const rotation = parseRotation(rotationIn, what);
+      const info = formatInfo(format);
+      const coded = { x: 0, y: 0, width: codedWidth, height: codedHeight };
+      const visible = parseRect(coded, visibleRect, codedWidth, codedHeight, info, what);
+      const combined = computeLayout(coded, info, layout, what);
+      const r = region(data);
+      if (isDetached(r.buffer) || r.length < combined.size) throw fail(`data is not large enough: ${combined.size} bytes needed, ${r.length} provided.`);
+      if (new Set(transfer).size !== transfer.length) throw new DOMException(`${what}: Duplicate ArrayBuffers in transfer.`, 'DataCloneError');
+      for (const b of transfer) if (isDetached(b)) throw new DOMException(`${what}: An ArrayBuffer in transfer is detached.`, 'DataCloneError');
+      const rgb = RGB_FORMATS.includes(format);
+      const cs = csInit === undefined || csInit === null ? (rgb ? rgbSpace() : yuvSpace()) : new VideoColorSpace(csInit);
+      const handle = N.vfFromBuffer(new Uint8Array(r.buffer, r.offset, r.length), format, codedWidth, codedHeight,
+        combined.layouts.map((l) => l.offset), combined.layouts.map((l) => l.stride), cs.matrix || 'bt709', !!cs.fullRange);
+      if (!handle) throw new RangeError(`${what}: Out of memory.`);
+      if (AB_TRANSFER) for (const b of transfer) AB_TRANSFER.call(b);
+      const display = displayWidth !== undefined ? [displayWidth, displayHeight] : displayOf(visible.width, visible.height, rotation);
+      return frameState({ handle, format }, format, codedWidth, codedHeight, visible, display, rotation, flip, timestamp, duration, cs, metadata);
+    };
+    // VideoFrame(image, init): an image source's pixels, or another frame's.
+    const imageFrame = (image, init, fail, what) => {
+      if (init !== undefined && init !== null && !isObject(init)) throw fail("The provided value is not of type 'VideoFrameInit'.");
+      const o = init || {};
+      const u32 = (v) => enforceInt(v, 0, 4294967295, what);
+      const alphaIn = o.alpha;
+      const alpha = alphaIn === undefined ? 'keep' : String(alphaIn);
+      if (alpha !== 'keep' && alpha !== 'discard') throw fail(`The provided value '${alpha}' is not a valid enum value of type AlphaOption.`);
+      const displayHeight = opt(o, 'displayHeight', u32);
+      const displayWidth = opt(o, 'displayWidth', u32);
+      const duration = opt(o, 'duration', (v) => enforceInt(v, 0, MAX_TS, what));
+      const flip = opt(o, 'flip', Boolean);
+      const metadata = o.metadata === undefined ? undefined : metadataInit(o.metadata, what);
+      const rotationIn = opt(o, 'rotation', (v) => v);
+      const timestamp = opt(o, 'timestamp', (v) => enforceInt(v, -MAX_TS, MAX_TS, what));
+      const visibleRect = rectInit(o.visibleRect, what);
+      if ((displayWidth === undefined) !== (displayHeight === undefined)) throw fail('Invalid display size: displayWidth and displayHeight must both be specified.');
+      if (displayWidth === 0 || displayHeight === 0) throw fail(`Invalid display size: ${displayWidth === 0 ? 'displayWidth' : 'displayHeight'} must be nonzero.`);
+      const rotation = rotationIn === undefined ? 0 : parseRotation(rotationIn, what);
+      if (FRAMES.has(image)) {
+        // "Initialize Frame From Other Frame"
+        const other = FRAMES.get(image);
+        if (!other.res) throw new DOMException(`${what}: Can't construct a VideoFrame from a closed VideoFrame.`, 'InvalidStateError');
+        const info = formatInfo(other.format);
+        const format = alpha === 'discard' ? info.opaque : other.format;
+        const visible = parseRect(other.visible, visibleRect, other.codedWidth, other.codedHeight, info, what);
+        // Rotations add (subtract under a flip); flips combine.
+        const rot = other.flip ? (other.rotation - rotation + 360) % 360 : (other.rotation + rotation) % 360;
+        const fl = other.flip !== !!flip;
+        let display;
+        if (displayWidth !== undefined) display = [displayWidth, displayHeight];
+        else {
+          // The other frame's display scale, applied to the new visible size.
+          const [ow, oh] = displayOf(other.display[0], other.display[1], other.rotation);
+          const sx = ow / other.visible.width, sy = oh / other.visible.height;
+          display = displayOf(Math.round(visible.width * sx), Math.round(visible.height * sy), rot);
+        }
+        return frameState(other.res, format, other.codedWidth, other.codedHeight, visible, display, rot, fl,
+          timestamp === undefined ? other.timestamp : timestamp, duration === undefined ? other.duration : duration,
+          other.colorSpace.toJSON(), metadata === undefined ? Object.assign({}, other.metadata) : metadata);
+      }
+      const src = typeof N.imageSourceFor === 'function' ? N.imageSourceFor(image) : 'type';
+      if (src === 'type') throw fail("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.");
+      if (src === 'unusable') throw new DOMException(`${what}: The provided image cannot be used.`, 'InvalidStateError');
+      if (timestamp === undefined) throw fail('A timestamp must be provided when constructing a VideoFrame from an image source.');
+      const got = N.vfFromImage(src, alpha === 'discard');
+      if (!got) throw new DOMException(`${what}: The provided image cannot be used.`, 'InvalidStateError');
+      const [handle, format, w, h] = got;
+      const visible = parseRect({ x: 0, y: 0, width: w, height: h }, visibleRect, w, h, null, what);
+      const display = displayWidth !== undefined ? [displayWidth, displayHeight] : displayOf(visible.width, visible.height, rotation);
+      return frameState({ handle, format }, format, w, h, visible, display, rotation, !!flip, timestamp,
+        duration === undefined ? null : duration, rgbSpace(), metadata || {});
+    };
+    const rectObject = (x, y, w, h) => (typeof G.DOMRectReadOnly === 'function' ? new G.DOMRectReadOnly(x, y, w, h) : { x, y, width: w, height: h });
+    // VideoFrameCopyToOptions -> { rect, format, combined }
+    const frameCopyPlan = (s, options, method) => {
+      const what = `Failed to execute '${method}' on 'VideoFrame'`;
+      if (options !== undefined && options !== null && !isObject(options)) throw new TypeError(`${what}: The provided value is not of type 'VideoFrameCopyToOptions'.`);
+      const o = options || {};
+      const csv = o.colorSpace;
+      if (csv !== undefined) { const v = String(csv); if (v !== 'srgb' && v !== 'display-p3') throw new TypeError(`${what}: The provided value '${v}' is not a valid enum value of type PredefinedColorSpace.`); }
+      const fv = o.format;
+      const fmt = fv === undefined ? undefined : String(fv);
+      if (fmt !== undefined && !PIXEL_FORMATS.includes(fmt)) throw new TypeError(`${what}: The provided value '${fmt}' is not a valid enum value of type VideoPixelFormat.`);
+      const layout = layoutInit(o.layout, what);
+      const rectIn = rectInit(o.rect, what);
+      let format = s.format;
+      if (fmt !== undefined && fmt !== format) {
+        if (!RGB_FORMATS.includes(fmt)) throw new DOMException(`${what}: Conversion from ${format} to ${fmt} is not supported.`, 'NotSupportedError');
+        format = fmt;
+      }
+      const rect = parseRect(s.visible, rectIn, s.codedWidth, s.codedHeight, formatInfo(s.format), what);
+      return { rect, format, combined: computeLayout(rect, formatInfo(format), layout, what) };
+    };
+    class VideoFrame {
+      constructor(image, init = undefined) {
+        const what = "Failed to construct 'VideoFrame'";
+        const fail = (msg) => new TypeError(`${what}: ${msg}`);
+        if (arguments.length < 1) throw fail('1 argument required, but only 0 present.');
+        FRAMES.set(this, isBufferSource(image) ? bufferFrame(image, init, fail, what) : imageFrame(image, init, fail, what));
+      }
+      get format() { return frameSlot(this).format; }
+      get codedWidth() { return frameSlot(this).codedWidth; }
+      get codedHeight() { return frameSlot(this).codedHeight; }
+      get codedRect() { const s = frameSlot(this); return s.res ? rectObject(0, 0, s.codedWidth, s.codedHeight) : null; }
+      get visibleRect() { const s = frameSlot(this); return s.res ? rectObject(s.visible.x, s.visible.y, s.visible.width, s.visible.height) : null; }
+      get rotation() { return frameSlot(this).rotation; }
+      get flip() { return frameSlot(this).flip; }
+      get displayWidth() { return frameSlot(this).display[0]; }
+      get displayHeight() { return frameSlot(this).display[1]; }
+      get duration() { return frameSlot(this).duration; }
+      get timestamp() { return frameSlot(this).timestamp; }
+      get colorSpace() { return frameSlot(this).colorSpace; }
+      metadata() { return Object.assign({}, openFrame(this, 'metadata').metadata); }
+      allocationSize(options = undefined) {
+        const s = openFrame(this, 'allocationSize');
+        return frameCopyPlan(s, options, 'allocationSize').combined.size;
+      }
+      copyTo(destination, options = undefined) {
+        try {
+          const s = frameSlot(this);
+          if (arguments.length < 1) throw new TypeError("Failed to execute 'copyTo' on 'VideoFrame': 1 argument required, but only 0 present.");
+          if (!isBufferSource(destination)) throw new TypeError("Failed to execute 'copyTo' on 'VideoFrame': parameter 1 is not of type '(ArrayBuffer or ArrayBufferView)'.");
+          if (!s.res) throw new DOMException("Failed to execute 'copyTo' on 'VideoFrame': Cannot copy closed frame.", 'InvalidStateError');
+          const plan = frameCopyPlan(s, options, 'copyTo');
+          const r = region(destination);
+          if (isDetached(r.buffer) || r.length < plan.combined.size) throw new TypeError(`Failed to execute 'copyTo' on 'VideoFrame': The provided buffer has byteLength ${r.length}, less than the required ${plan.combined.size}.`);
+          const { x, y, width, height } = plan.rect;
+          N.vfCopy(s.res.handle, new Uint8Array(r.buffer, r.offset, r.length), x, y, width, height,
+            plan.combined.layouts.map((l) => l.offset), plan.combined.layouts.map((l) => l.stride), plan.format);
+          return Promise.resolve(plan.combined.layouts.map((l) => ({ offset: l.offset, stride: l.stride })));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      }
+      clone() { return newFrame(VideoFrame.prototype, cloneState(openFrame(this, 'clone'))); }
+      close() { closeFrame(frameSlot(this)); }
+    }
+    tag(VideoFrame, 'VideoFrame');
+    // canvas.js draws a frame through the image of its visible rectangle:
+    // null when closed, undefined for what isn't a frame.
+    N.videoFrameImage = (v) => {
+      const s = FRAMES.get(v);
+      if (!s) return undefined;
+      if (!s.res) return null;
+      const info = formatInfo(s.format);
+      return N.vfImage(s.res.handle, s.visible.x, s.visible.y, s.visible.width, s.visible.height, s.display[0], s.display[1], s.rotation, s.flip, !info.alpha);
+    };
+    // Decoders' output frames.
+    N.makeVideoFrame = (handle, format, cw, ch, visible, display, rotation, flip, timestamp, duration, cs) =>
+      newFrame(VideoFrame.prototype, frameState({ handle, format }, format, cw, ch, visible, display, rotation, flip, timestamp, duration, cs, {}));
+    if (N.cloneSym) {
+      define(VideoFrame.prototype, N.cloneSym, function () {
+        const s = frameSlot(this);
+        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be cloned.', 'DataCloneError');
+        return this.clone();
+      });
+    }
+    if (N.transferSym) {
+      define(VideoFrame.prototype, N.transferSym, function () {
+        const s = frameSlot(this);
+        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be transferred.', 'DataCloneError');
+        const f = newFrame(VideoFrame.prototype, cloneState(s));
+        closeFrame(s);
+        return f;
+      });
+    }
+    if (N.detachedSym) {
+      Object.defineProperty(VideoFrame.prototype, N.detachedSym, { get() { const s = FRAMES.get(this); return !s || !s.res; }, configurable: true });
+    }
+    if (N.realmCloneSym && N.realmDecoders) {
+      define(VideoFrame.prototype, N.realmCloneSym, function () {
+        const s = frameSlot(this);
+        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be cloned.', 'DataCloneError');
+        return { type: 'VideoFrame', data: {
+          pixels: N.vfExport(s.res.handle), format: s.format, visible: Object.assign({}, s.visible), display: s.display.slice(), rotation: s.rotation, flip: s.flip,
+          timestamp: s.timestamp, duration: s.duration, colorSpace: s.colorSpace.toJSON(), metadata: Object.assign({}, s.metadata),
+        } };
+      });
+      N.realmDecoders.VideoFrame = (d) => {
+        const [buf, format, w, h, matrix, full] = d.pixels;
+        const handle = N.vfImport(buf, format, w, h, matrix, full);
+        return newFrame(VideoFrame.prototype, frameState({ handle, format }, d.format, w, h, d.visible, d.display, d.rotation, d.flip, d.timestamp, d.duration, d.colorSpace, d.metadata));
+      };
+    }
+    defineGlobal('VideoFrame', VideoFrame);
 
     for (const [name, cls] of Object.entries({ EncodedAudioChunk, EncodedVideoChunk, AudioDecoder, VideoDecoder, AudioEncoder, VideoEncoder })) {
       defineGlobal(name, cls);

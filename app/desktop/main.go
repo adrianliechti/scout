@@ -56,7 +56,11 @@ func main() {
 // Only the window UI and the inspector run in the web view.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := browser.New(browser.Options{})
+	var opts browser.Options
+	if renderer != nil { // (videos show in its surfaces)
+		opts.Video, opts.Audio = mediaPlayers()
+	}
+	b := browser.New(opts)
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
 	mux := http.NewServeMux()

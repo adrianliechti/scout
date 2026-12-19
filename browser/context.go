@@ -212,6 +212,7 @@ type docState struct {
 	mouse                   mouseState  // input_mouse.go
 	focusSource             bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent              *eventState // the click whose activation behavior runs
+	scrubbing               *mediaState // the media element whose timeline is dragged (media_controls.go)
 	activation              time.Time   // the last activation notification (zero: none); activation.go
 	spaceTarget             *html.Node  // the control Space went down on
 	target                  *html.Node

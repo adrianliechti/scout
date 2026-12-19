@@ -158,6 +158,9 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, input s
 	}
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	if h, ok := view.(browser.MediaHost); ok {
+		t.page.SetMediaHost(h) // (the window plays the media)
+	}
 	t.insp = devtools.New(t.page, devtools.Options{Highlight: view.ShowHighlight, InspectMode: view.ShowInspectMode})
 	t.page.Subscribe(t.onEvent)
 	go t.drive()

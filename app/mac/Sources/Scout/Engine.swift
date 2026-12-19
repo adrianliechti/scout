@@ -39,11 +39,24 @@ struct TileKey: Hashable {
 
 /// A layer of the page (browser.CompositorLayer).
 struct PageLayer {
-    enum Kind: Int32 { case document = 0, fixed = 1, sticky = 2 }
+    enum Kind: Int32 { case document = 0, fixed = 1, sticky = 2, video = 3 }
     var id: Int32
     var kind: Kind
     var opaque: Bool
     var sticky: StickyConstraint
+    var video: VideoPlacement?
+}
+
+/// Where a video layer shows its player's frames (browser.VideoPlacement):
+/// in CSS px of the document, or of the viewport when fixed; moved by the
+/// layer's sticky constraint when stuck.
+struct VideoPlacement {
+    var player: Int32
+    var rect: CGRect
+    var clip: CGRect? // the part of the page it shows in
+    var fixed: Bool, stuck: Bool
+    var fit: Int32 // SCOUT_FIT_
+    var show: Bool // its frames; else the poster painted below it shows
 }
 
 /// layout.StickyConstraint: where a sticky positioned box goes as the
@@ -193,6 +206,13 @@ final class EngineTab {
     private var handle: scout_tab = 0
     private let box = CallbackBox()
 
+    // the media players, by id: the engine's goroutines open, feed and
+    // close them; the page view shows their video
+    private let mediaLock = NSLock()
+    private var players: [Int32: MediaPlayer] = [:]
+    // the WebCodecs decoders, by id (the engine's goroutines too)
+    private var decoders: [Int32: MediaDecoder] = [:]
+
     // the tiles' pixels (on the engine's goroutine that renders frames)
     private let lock = NSLock()
     private var surfaces: [TileKey: IOSurface] = [:]
@@ -269,14 +289,120 @@ final class EngineTab {
                 if let tab = box.tab { tab.delegate?.tab(tab, inspectMode: on != 0) }
             }
         }
+        // (the media callbacks run on the engine's goroutines, and copy
+        // what they get before they return)
+        cb.media_open = { ctx, id, tracks, n in
+            guard let ctx else { return }
+            let player = MediaPlayer(id: id, tracks: UnsafeBufferPointer(start: tracks, count: Int(max(n, 0))))
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.addPlayer(player)
+        }
+        cb.media_enqueue = { ctx, id, track, samples, n in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.player(id)?
+                .enqueue(track: Int(track), samples: UnsafeBufferPointer(start: samples, count: Int(max(n, 0))))
+        }
+        cb.media_flush = { ctx, id in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.player(id)?.flush()
+        }
+        cb.media_reformat = { ctx, id, track, t in
+            guard let ctx, let t else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.player(id)?.reformat(track: Int(track), t.pointee)
+        }
+        cb.media_playback = { ctx, id, time, rate, volume, muted in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.player(id)?
+                .setPlayback(time: time, rate: rate, volume: volume, muted: muted != 0)
+        }
+        cb.media_close = { ctx, id in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.removePlayer(id)?.close()
+        }
+        cb.decoder_supported = { _, t in
+            guard let t else { return 0 }
+            return MediaDecoder.decodes(t.pointee) ? 1 : 0
+        }
+        cb.decoder_open = { ctx, id, t in
+            guard let ctx, let t else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.addDecoder(MediaDecoder(id: id, track: t.pointee))
+        }
+        cb.decoder_reformat = { ctx, id, t in
+            guard let ctx, let t else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.decoder(id)?.reformat(t.pointee)
+        }
+        cb.decoder_decode = { ctx, id, sample in
+            guard let ctx, let sample else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.decoder(id)?.decode(sample.pointee)
+        }
+        cb.decoder_flush = { ctx, id in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.decoder(id)?.flush()
+        }
+        cb.decoder_close = { ctx, id in
+            guard let ctx else { return }
+            Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.removeDecoder(id)?.close()
+        }
+        _ = EngineTab.players
         handle = input.withCString { scout_tab_new(cb, width, height, scale, $0) }
     }
+
+    /// What the window plays, told the engine before its first tab.
+    private static let players: Void = {
+        let p = MediaPlayer.players()
+        p.video.withCString { v in p.audio.withCString { a in scout_set_players(v, a) } }
+    }()
 
     func close() {
         if handle != 0 {
             scout_tab_close(handle)
             handle = 0
         }
+        mediaLock.lock()
+        let open = Array(players.values), openDecoders = Array(decoders.values)
+        players.removeAll()
+        decoders.removeAll()
+        mediaLock.unlock()
+        open.forEach { $0.close() }
+        openDecoders.forEach { $0.close() }
+    }
+
+    // MARK: Media
+
+    /// The player of a video layer (nil: closed, or not open).
+    func player(_ id: Int32) -> MediaPlayer? {
+        mediaLock.lock()
+        defer { mediaLock.unlock() }
+        return players[id]
+    }
+
+    fileprivate func addPlayer(_ p: MediaPlayer) {
+        mediaLock.lock()
+        players[p.id] = p
+        mediaLock.unlock()
+    }
+
+    fileprivate func removePlayer(_ id: Int32) -> MediaPlayer? {
+        mediaLock.lock()
+        defer { mediaLock.unlock() }
+        return players.removeValue(forKey: id)
+    }
+
+    fileprivate func decoder(_ id: Int32) -> MediaDecoder? {
+        mediaLock.lock()
+        defer { mediaLock.unlock() }
+        return decoders[id]
+    }
+
+    fileprivate func addDecoder(_ d: MediaDecoder) {
+        mediaLock.lock()
+        decoders[d.id] = d
+        mediaLock.unlock()
+    }
+
+    fileprivate func removeDecoder(_ id: Int32) -> MediaDecoder? {
+        mediaLock.lock()
+        defer { mediaLock.unlock() }
+        return decoders.removeValue(forKey: id)
     }
 
     deinit { close() }
@@ -349,7 +475,16 @@ final class EngineTab {
                     container: CGRect(x: l.container.0, y: l.container.1, width: l.container.2, height: l.container.3),
                     inset: (l.inset.0, l.inset.1, l.inset.2, l.inset.3),
                     viewSize: CGSize(width: l.view_width, height: l.view_height))
-                layers.append(PageLayer(id: l.id, kind: PageLayer.Kind(rawValue: l.kind) ?? .document, opaque: l.opaque != 0, sticky: sticky))
+                let kind = PageLayer.Kind(rawValue: l.kind) ?? .document
+                var video: VideoPlacement?
+                if kind == .video {
+                    let clip = CGRect(x: l.video_clip.0, y: l.video_clip.1, width: l.video_clip.2, height: l.video_clip.3)
+                    video = VideoPlacement(player: l.player,
+                                           rect: CGRect(x: l.video_rect.0, y: l.video_rect.1, width: l.video_rect.2, height: l.video_rect.3),
+                                           clip: clip.width > 0 ? clip : nil, fixed: l.video_fixed != 0, stuck: l.video_stuck != 0,
+                                           fit: l.video_fit, show: l.video_show != 0)
+                }
+                layers.append(PageLayer(id: l.id, kind: kind, opaque: l.opaque != 0, sticky: sticky, video: video))
             }
             let ids = Set(layers.map(\.id))
             for (key, s) in surfaces where !ids.contains(key.layer) {

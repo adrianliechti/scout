@@ -46,6 +46,7 @@ type Renderer struct {
 	scale  float64
 	items  []itemSig // its display items
 	images uint64
+	frames uint64 // the frames' documents (framesRevision)
 	canvas uint64 // its canvas background's signature
 	sticky bool   // its layout has sticky boxes
 	live   bool   // it has live items in view
@@ -62,8 +63,8 @@ type RenderOptions struct {
 	Scale float64
 	// Full repaints the whole viewport.
 	Full bool
-	// Live blinks the text caret and repaints canvases and videos in
-	// view. The frame's damage includes those whose pixels changed.
+	// Live blinks the text caret and repaints canvases in view. The
+	// frame's damage includes those whose pixels changed.
 	Live bool
 }
 
@@ -137,14 +138,15 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 	}
 	sx, sy := c.windowScroll()
 	opt := paint.Options{
-		ScrollX:   sx,
-		ScrollY:   sy,
-		Scale:     scale,
-		Image:     c.paintImages(nil, scale, 0),
-		URLImage:  c.lyState().paintable,
-		Checked:   c.isChecked,
-		Selection: selection,
-		Parallel:  r.parallel,
+		ScrollX:       sx,
+		ScrollY:       sy,
+		Scale:         scale,
+		Image:         c.paintImages(nil, scale, 0),
+		URLImage:      c.lyState().paintable,
+		MediaControls: c.mediaControls,
+		Checked:       c.isChecked,
+		Selection:     selection,
+		Parallel:      r.parallel,
 	}
 	w, h := paint.Size(tree, opt)
 	bounds := image.Rect(0, 0, w, h)
@@ -156,9 +158,10 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 	}
 	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale
 	images := c.sampleImages(time.Now(), 0)
+	frames := c.framesRevision(0)
 	layoutChanged := tree != r.tree || r.selection != selection
-	changed := layoutChanged || images != r.images
-	r.images = images
+	changed := layoutChanged || images != r.images || frames != r.frames
+	r.images, r.frames = images, frames
 	r.selection = selection
 	if !full && !changed && sx == r.sx && sy == r.sy {
 		// (sticky boxes move with the scroll position only)
@@ -459,7 +462,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
 		out[k] = itemSig{sig: h.h, area: area, index: a.Index, fixed: b != nil && b.Fixed(),
-			live: it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && (isHTMLTag(b.Node, "canvas") || isHTMLTag(b.Node, "video"))}
+			live: it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas")}
 	}
 	return out
 }
@@ -467,9 +470,10 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 // replacedSig adds what a replaced element shows to its signature: the
 // image of a URL, its animation frame and whether it is loaded,
 // the checkedness of a control, the layout of a frame's document, an
-// inline SVG document's elements and their styles; canvases, videos and
-// very large SVG documents, painted from what the layout does not show,
-// differ in every frame.
+// inline SVG document's elements and their styles (a video: its poster, or
+// nothing while a video layer shows its frames); canvases and very large
+// SVG documents, painted from what the layout does not show, differ in
+// every frame.
 func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 	n := b.Node
 	if n == nil || b.Pseudo != "" {
@@ -477,7 +481,7 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 	}
 	switch {
 	case n.Namespace == "svg" && svgSig(h, c, n):
-	case isHTMLTag(n, "canvas"), isHTMLTag(n, "video"), n.Namespace == "svg":
+	case isHTMLTag(n, "canvas"), n.Namespace == "svg":
 		*nonce++
 		h.u64(*nonce)
 	case isFrameElement(n):
@@ -491,6 +495,9 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 			h.f64(y)
 		}
 	default:
+		if isMediaElement(n) {
+			c.signControls(h, n)
+		}
 		u := c.replacedURL(n)
 		h.str(u)
 		if u != "" {

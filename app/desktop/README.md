@@ -34,6 +34,18 @@ content to ordered go-shell image layers. Only changed rectangles need
 pixels. Scrolling moves retained images. Core Animation presents IOSurfaces
 on macOS and DirectComposition presents Direct3D 11 surfaces on Windows.
 
+[`media.go`](media.go) plays the pages' audio and video. Each tab's view
+is its page's `browser.MediaHost`: a player becomes a go-shell `Video`,
+which decodes the samples Scout gives it ahead of the element's clock
+(VideoToolbox and AudioToolbox on macOS, Media Foundation on Windows) and
+plays them on that clock.
+`native.go` puts a video's frames where the compositor's video layer is,
+in paint order among the page's layers, fitted by its `object-fit`.
+What plays is what go-shell decodes (`shell.Decodes`): H.264 and HEVC
+with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
+(on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3
+files. With `SCOUT_RENDERER=canvas`, pages get no media types.
+
 [`web/page.js`](web/page.js) reports the viewport, device scale, input and
 scroll position. In native mode the socket carries page metrics without
 pixel data. If native rendering is unavailable or fails, the tab uses

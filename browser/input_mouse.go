@@ -320,6 +320,8 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 	if child != nil {
 		c.setHover(hit, m, -1, moveButton(m.Buttons))
 		c.mouse.known, c.mouse.x, c.mouse.y = true, m.X, m.Y
+	} else {
+		c.mediaPointer(kind, m, hit) // (media controls: media_controls.go)
 	}
 	switch kind {
 	case "mouseMoved":

@@ -459,3 +459,40 @@ func BenchmarkCompositorScroll(b *testing.B) {
 		}
 	}
 }
+
+// A frame's document that changes, or scrolls, is painted again: the
+// frame element's content follows its document.
+func TestCompositorFrameChanges(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<body style="margin:0"><iframe id=f style="display:block;border:0;width:300px;height:150px" srcdoc="<body style='margin:0;height:400px'><div id=d style='width:50px;height:50px;background:blue'></div>"></iframe></body>`)
+	comp := p.NewCompositor(nil)
+	for range 2 {
+		if _, err := comp.Frame(CompositeOptions{Scale: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []string{
+		`f.contentDocument.getElementById('d').style.background = 'red'`,
+		`f.contentWindow.scrollTo(0, 20)`,
+	} {
+		eval(t, p, change+`; 0`)
+		g, err := comp.Frame(CompositeOptions{Scale: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(g.Tiles) == 0 {
+			t.Errorf("%s: no tile painted again", change)
+		}
+	}
+	// the Renderer too
+	r := p.NewRenderer(nil)
+	for range 2 {
+		if _, err := r.Render(RenderOptions{Scale: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eval(t, p, `f.contentDocument.getElementById('d').style.background = 'green'; 0`)
+	if rf, err := r.Render(RenderOptions{Scale: 1}); err != nil || len(rf.Damage) == 0 {
+		t.Errorf("Renderer: no damage after the frame changed (%v)", err)
+	}
+}

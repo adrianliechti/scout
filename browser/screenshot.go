@@ -164,6 +164,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	}
 	opt.Image = c.paintImages(fetched, opt.Scale, 0)
 	opt.URLImage = ly.paintable
+	opt.MediaControls = c.mediaControls
 	opt.Checked = c.isChecked
 	opt.Selection = selection
 	return paint.Paint(tree, opt), nil
@@ -234,14 +235,15 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 	ly := cc.lyState()
 	sx, sy := cc.windowScroll()
 	return paint.Paint(tree, paint.Options{
-		Clip:       layout.Rect{X: sx, Y: sy, W: cb.W, H: cb.H},
-		ScrollX:    sx,
-		ScrollY:    sy,
-		Scale:      scale,
-		Background: color.NRGBA{},
-		Image:      cc.paintImages(fetched, scale, depth+1),
-		URLImage:   ly.paintable,
-		Checked:    cc.isChecked,
+		Clip:          layout.Rect{X: sx, Y: sy, W: cb.W, H: cb.H},
+		ScrollX:       sx,
+		ScrollY:       sy,
+		Scale:         scale,
+		Background:    color.NRGBA{},
+		Image:         cc.paintImages(fetched, scale, depth+1),
+		URLImage:      ly.paintable,
+		MediaControls: cc.mediaControls,
+		Checked:       cc.isChecked,
 	})
 }
 
@@ -417,6 +419,9 @@ func (c *Context) replacedURL(n *html.Node) string {
 			}
 		}
 	case "video":
+		if c.videoShowsFrames(n) {
+			return "" // (its video layer shows its frames)
+		}
 		if p := attr(n, "poster"); p != "" {
 			if u := c.parseURLW(p); u != nil {
 				return u.String()
