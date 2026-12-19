@@ -636,6 +636,9 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 		return nil
 	}
 	r := &cssRule{kind: cssRuleStyle, parent: parent, sheet: bc.sheet, sel: sl, selText: sl.String()}
+	if nested && parent != nil && (parent.kind == cssRuleStyle || parent.inStyleRule()) {
+		r.selText = sl.nestedString()
+	}
 	blk := cssParseBlock(raw.srcBody, true)
 	r.decls = &cssDeclBlock{rule: r}
 	for _, d := range blk.decls {
@@ -1059,6 +1062,21 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	v, ok := cssNormalizeValue(name, vals)
 	if !ok {
 		return false
+	}
+	// A shorthand kept whole is valid only if it expands: one scout cannot
+	// read is dropped like an invalid declaration, keeping what came before
+	// it (a fallback). One that stands for a single longhand is stored as
+	// that longhand, as Chrome does (-webkit-column-break-inside: avoid
+	// is break-inside: avoid).
+	if subs := cssWholeShorthands[name]; subs != nil && name != "all" {
+		exp, ok := cssExpandWholeText(name, v)
+		if !ok {
+			return false
+		}
+		if len(subs) == 1 && len(exp) == 1 {
+			cssBlockPut(b, cssDecl{name: exp[0][0], value: exp[0][1], important: important}, parsing)
+			return true
+		}
 	}
 	// a shorthand kept whole overrides the longhands set before it
 	if subs := cssShorthandLonghands(name); subs != nil {

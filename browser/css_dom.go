@@ -782,6 +782,9 @@ func (c *Context) cssInstall() {
 		}
 		r.sel = sl
 		r.selText = sl.String()
+		if r.parent != nil && (r.parent.kind == cssRuleStyle || r.parent.inStyleRule()) {
+			r.selText = sl.nestedString()
+		}
 		r.resolved, r.resolvedFor = nil, nil
 		c.cssChanged()
 		return nil

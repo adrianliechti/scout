@@ -479,7 +479,11 @@ func (cs *cssComplexSel) String() string {
 				sb.WriteString(cs.combs[i] + " ")
 			}
 		}
-		for _, s := range comp.simples {
+		for j, s := range comp.simples {
+			// the universal selector goes unwritten before others (*.x is .x)
+			if s.text == "*" && j == 0 && len(comp.simples) > 1 {
+				continue
+			}
 			sb.WriteString(s.text)
 		}
 	}
@@ -490,6 +494,20 @@ func (sl *cssSelectorList) String() string {
 	parts := make([]string, len(sl.list))
 	for i, c := range sl.list {
 		parts[i] = c.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
+// nestedString serializes the selector list of a nested style rule as
+// Chrome does: a selector without & gets the implicit one written out
+// (.b is "& .b", > .c is "& > .c").
+func (sl *cssSelectorList) nestedString() string {
+	parts := make([]string, len(sl.list))
+	for i, c := range sl.list {
+		parts[i] = c.String()
+		if !c.hasNesting() {
+			parts[i] = "& " + parts[i]
+		}
 	}
 	return strings.Join(parts, ", ")
 }

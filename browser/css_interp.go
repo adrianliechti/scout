@@ -365,6 +365,9 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 		}
 		return "", false
 	}
+	if cssRepeatableList[prop] {
+		return c.cssInterpList(es, prop, a, b, p)
+	}
 	va := cssTrimWS(cssParseComponents(a))
 	vb := cssTrimWS(cssParseComponents(b))
 	out, ok := c.cssInterpValues(es, prop, va, vb, p)
@@ -372,6 +375,38 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 		return "", false
 	}
 	return cssSerializeValues(out), true
+}
+
+// cssRepeatableList are the properties animated as repeatable lists (one
+// value per background or mask layer).
+var cssRepeatableList = map[string]bool{"background-position-x": true, "background-position-y": true,
+	"background-size": true, "mask-position": true, "mask-size": true}
+
+// cssInterpList interpolates repeatable lists (CSS Values §3.4): both are
+// repeated to their least common multiple of items, then interpolated
+// item by item.
+func (c *Context) cssInterpList(es *cssElemStyle, prop, a, b string, p float64) (string, bool) {
+	la := cssSplitCommas(cssTrimWS(cssParseComponents(a)))
+	lb := cssSplitCommas(cssTrimWS(cssParseComponents(b)))
+	if len(la) == 0 || len(lb) == 0 {
+		return "", false
+	}
+	gcd := func(x, y int) int {
+		for y != 0 {
+			x, y = y, x%y
+		}
+		return x
+	}
+	n := len(la) / gcd(len(la), len(lb)) * len(lb)
+	items := make([]string, n)
+	for i := range n {
+		out, ok := c.cssInterpValues(es, prop, cssTrimWS(la[i%len(la)]), cssTrimWS(lb[i%len(lb)]), p)
+		if !ok {
+			return "", false
+		}
+		items[i] = cssSerializeValues(out)
+	}
+	return strings.Join(items, ", "), true
 }
 
 // cssDiscrete is the discrete animation of two values: the first before

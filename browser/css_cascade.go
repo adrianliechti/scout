@@ -60,7 +60,11 @@ type cssState struct {
 	standIns map[*cssElemStyle]cssStandIn
 	// elements whose dropped styles still have their matched rules: only
 	// what they inherit may have changed (cssInvalidator.dropInherited)
-	matchKept   map[*html.Node]bool
+	matchKept map[*html.Node]bool
+	// styles that other rules dropped before they were computed again:
+	// no computed value is reusable, but a transition starts from them
+	// (the before-change style, CSS Transitions 1 §3)
+	befores     map[*html.Node]*cssElemStyle
 	share       map[cssShareKey]*cssVals // shared computed values (cssShare)
 	inline      map[*html.Node]*cssInlineCache
 	hints       map[*html.Node]*cssInlineCache // presentational hints (css_hints.go)
@@ -203,7 +207,7 @@ fieldset { margin-inline: 2px; border: 2px groove rgb(192, 192, 192); padding-bl
 legend { padding-inline: 2px; }
 iframe { border: 2px inset; }
 img, video, canvas, iframe, embed, object, select { overflow: clip; overflow-clip-margin: content-box; }
-input { overflow: clip; }
+input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio" i]) { overflow: clip !important; overflow-clip-margin: 0px !important; }
 select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
@@ -462,7 +466,7 @@ func (c *Context) cssValidateCache() *cssState {
 			if rules {
 				// other rules or another viewport: no computed value is
 				// reusable
-				st.clearStale()
+				st.dropForRules()
 				st.cq.nearest = nil
 			} else {
 				// a mutation or a state change: only which rules match
@@ -596,6 +600,7 @@ func (c *Context) cssUAScope() *cssScope {
 // flex or grid item its automatic minimum size is 0.
 const cssSVGUA = `svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }
 svg:not(:root) { overflow-clip-margin: content-box; }
+text { white-space: nowrap; }
 `
 
 var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock { return cssParseInlineStyle("display: none !important", false) })
@@ -636,10 +641,10 @@ func (c *Context) cssScopeFor(root *html.Node) *cssScope {
 	}
 	if sc != nil {
 		// other sheets: the computed styles change
+		st.dropForRules()
 		st.styles = map[*html.Node]*cssElemStyle{}
 		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
 		st.droppedAll = true
-		st.clearStale()
 		st.share = nil
 	}
 	// roots with the same sheets (the shadow roots of a component's
@@ -1084,6 +1089,15 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 	es := &cssElemStyle{n: n, pseudo: pseudo}
 	st.putStyle(es)
 	old := st.takeStale(n, pseudo)
+	before := old
+	if pseudo == "" && st.befores != nil {
+		if b := st.befores[n]; b != nil {
+			delete(st.befores, n)
+			if before == nil {
+				before = b
+			}
+		}
+	}
 	if old != nil && st.matchKept[n] {
 		es.matched = old.baseMatched()
 	} else {
@@ -1091,7 +1105,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 	}
 	es.parent = c.cssParentStyle(es)
 	if st.anim != nil || st.transRules {
-		c.cssAnimApply(st, es, old)
+		c.cssAnimApply(st, es, before)
 	}
 	if old != nil && st.reuseStyle(old, es) {
 		old.parent = es.parent

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andybalholm/brotli"
+
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -75,32 +77,38 @@ func secCHUA(ua string) string {
 	return `"` + name + `";v="` + major(ver) + `"`
 }
 
-// decodeBody undoes a Content-Encoding the transport left in place.
+// decodeBody undoes a Content-Encoding the transport left in place,
+// unless the loader did; true when it cannot be decoded.
 func decodeBody(res *resourceResponse) ([]byte, bool) {
-	enc := strings.ToLower(strings.TrimSpace(res.headers.Get("Content-Encoding")))
+	if res.decoded {
+		return res.body, false
+	}
+	b, err := decodeContent(res.headers.Get("Content-Encoding"), res.body)
+	return b, err != nil
+}
+
+// decodeContent undoes a Content-Encoding: gzip, deflate (zlib or raw) or
+// br; other codings are left as they are.
+func decodeContent(encoding string, body []byte) ([]byte, error) {
 	var r io.Reader
 	var err error
-	switch enc {
-	case "", "identity":
-		return res.body, false
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "gzip", "x-gzip":
-		r, err = gzip.NewReader(bytes.NewReader(res.body))
+		r, err = gzip.NewReader(bytes.NewReader(body))
 	case "deflate":
-		r, err = zlib.NewReader(bytes.NewReader(res.body))
+		r, err = zlib.NewReader(bytes.NewReader(body))
 		if err != nil {
-			r, err = flate.NewReader(bytes.NewReader(res.body)), nil
+			r, err = flate.NewReader(bytes.NewReader(body)), nil
 		}
+	case "br":
+		r = brotli.NewReader(bytes.NewReader(body))
 	default:
-		return res.body, false
+		return body, nil
 	}
 	if err != nil {
-		return nil, true
+		return nil, err
 	}
-	b, err := io.ReadAll(io.LimitReader(r, maxBodySize))
-	if err != nil {
-		return nil, true
-	}
-	return b, false
+	return io.ReadAll(io.LimitReader(r, maxBodySize))
 }
 
 func (c *Context) requestResult(res *resourceResponse, err error) js.Value {

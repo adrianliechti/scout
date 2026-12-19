@@ -28,3 +28,28 @@ func TestMemoryLimits(t *testing.T) {
 		}
 	}
 }
+
+// A deep chain of proxies without traps forwards natively from proxy to
+// target: past the stack limit it throws RangeError, as in Chrome, instead
+// of overflowing Go's stack (a fatal error that ended the process).
+func TestProxyRecursionLimit(t *testing.T) {
+	chain := `let p = {x: 1}; for (let i = 0; i < 100000; i++) p = new Proxy(p, {});`
+	for _, op := range []string{"p.x", "p.x = 2", "'x' in p", "delete p.x", "Object.keys(p)",
+		"Object.getOwnPropertyDescriptor(p, 'x')", "Object.getPrototypeOf(p)", "Object.isExtensible(p)",
+		"Object.defineProperty(p, 'y', {value: 1})", "Object.preventExtensions(p)", "Object.setPrototypeOf(p, null)"} {
+		src := chain + ` try { ` + op + `; 'no' } catch (e) { e.name + ': ' + e.message }`
+		if got := runJS(t, src); got != "RangeError: Maximum call stack size exceeded" {
+			t.Errorf("%s = %q", op, got)
+		}
+	}
+	// a callable chain too, and a short chain still works afterwards
+	src := `let f = () => 7; for (let i = 0; i < 100000; i++) f = new Proxy(f, {});
+try { f(); 'no' } catch (e) { e.name }`
+	if got := runJS(t, src); got != "RangeError" {
+		t.Errorf("call through a deep chain = %q", got)
+	}
+	src = `let q = {x: 5}; for (let i = 0; i < 50; i++) q = new Proxy(q, {}); q.x + Object.keys(q).length`
+	if got := runJS(t, src); got != "6" {
+		t.Errorf("a short chain = %q", got)
+	}
+}

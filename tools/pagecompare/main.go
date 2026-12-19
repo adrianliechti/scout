@@ -54,6 +54,7 @@ type options struct {
 	report    string // summarize a -json file instead of comparing
 	quiet     bool   // no per-page element lists on stdout
 	resume    bool   // skip the pages -json already has results for
+	freeze    bool   // finish CSS animations and transitions at once in both
 }
 
 // pageResult is one page's comparison, as -json writes it.
@@ -108,6 +109,7 @@ func main() {
 	flag.StringVar(&o.report, "report", "", "summarize a -json results file: pages ranked by difference, the computed\nstyles that differ most, what the CSS audit found, scout's page errors")
 	flag.BoolVar(&o.quiet, "q", false, "print one summary line per page")
 	flag.BoolVar(&o.resume, "resume", false, "skip the pages the -json file already has results for (not failures)")
+	flag.BoolVar(&o.freeze, "freeze", false, "run CSS animations and transitions to their end at once in both browsers,\nso that the two screenshots do not catch them at different moments")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pagecompare [flags] URL|FILE...")
 		flag.PrintDefaults()
@@ -312,6 +314,9 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		if err != nil {
 			return res, fmt.Errorf("snapshot: %v", err)
 		}
+		if o.freeze {
+			sn.html = freezeHTML(sn.html)
+		}
 		os.WriteFile(filepath.Join(o.out, name+"-snapshot.html"), []byte(sn.html), 0o644)
 		u = srv.add("/"+name+".html", sn.html)
 		o.noJS = true // nothing left to run, and both must stay as loaded
@@ -340,6 +345,9 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		if o.font != "" {
 			pp.eval(fontJS(o.font))
 		}
+		if o.freeze && !o.snapshot {
+			pp.eval(freezeJS)
+		}
 		if pd.shot, pd.err = pp.screenshot(ctx, o); pd.err != nil {
 			return
 		}
@@ -352,6 +360,9 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		}
 		if o.font != "" {
 			ch.eval(ctx, fontJS(o.font))
+		}
+		if o.freeze && !o.snapshot {
+			ch.eval(ctx, freezeJS)
 		}
 		if cd.shot, cd.err = ch.screenshot(ctx, o); cd.err != nil {
 			return
@@ -480,6 +491,30 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 	}
 	return res, nil
 }
+
+// freezeCSS runs animations and transitions to their end at once.
+const freezeCSS = "*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; " +
+	"animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0s !important }"
+
+var freezeJS = `(() => { const s = document.createElement('style'); s.textContent = ` + strconv.Quote(freezeCSS) +
+	`; (document.head || document.documentElement).append(s); return '' })()`
+
+// freezeHTML puts freezeCSS at the start of a snapshot's <head>.
+func freezeHTML(html string) string {
+	style := "<style>" + freezeCSS + "</style>"
+	if m := headRE.FindStringIndex(html); m != nil {
+		return html[:m[1]] + style + html[m[1]:]
+	}
+	if m := htmlRE.FindStringIndex(html); m != nil { // after the doctype, not before (quirks)
+		return html[:m[1]] + style + html[m[1]:]
+	}
+	return html
+}
+
+var (
+	headRE = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
+	htmlRE = regexp.MustCompile(`(?i)<html(\s[^>]*)?>`)
+)
 
 func fontJS(family string) string {
 	css := "*, *::before, *::after { font-family: " + strconv.Quote(family) + ", sans-serif !important }"

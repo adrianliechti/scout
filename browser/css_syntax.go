@@ -909,9 +909,13 @@ func cssNumberString(f float64) string {
 	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
 		return strconv.FormatInt(int64(f), 10)
 	}
-	// six significant decimal digits, like Chrome
-	s := strconv.FormatFloat(f, 'f', 6, 64)
-	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	// six significant digits, like Chrome (66.666667 is 66.6667), but no
+	// exponent: six decimals then
+	s := strconv.FormatFloat(f, 'g', 6, 64)
+	if strings.ContainsRune(s, 'e') {
+		s = strconv.FormatFloat(f, 'f', 6, 64)
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
 	if s == "-0" {
 		s = "0"
 	}

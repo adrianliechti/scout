@@ -1218,7 +1218,9 @@ func (st *cssState) moveStale(n *html.Node) bool {
 		return false
 	}
 	if st.staleStyles == nil || len(st.staleStyles) >= cssMaxStale {
+		befores := st.befores // (not dropped styles to reuse)
 		st.clearStale()
+		st.befores = befores
 		st.staleStyles = map[*html.Node]*cssElemStyle{}
 		st.stalePseudo = map[*html.Node]map[string]*cssElemStyle{}
 	}
@@ -1261,6 +1263,36 @@ func (st *cssState) takeDropped() (dropped []*html.Node, all bool) {
 // clearStale forgets the dropped styles.
 func (st *cssState) clearStale() {
 	st.staleStyles, st.stalePseudo, st.standIns, st.matchKept = nil, nil, nil, nil
+	st.befores = nil
+}
+
+// dropForRules clears the dropped styles as other rules (or another
+// viewport) make every computed value of the cached and dropped styles
+// stale, keeping the element styles as before-change styles when a sheet
+// or style attribute declares transitions: an element changed since its
+// style was last computed transitions from that style, as in a browser,
+// whose next style change event still has it.
+func (st *cssState) dropForRules() {
+	var befores map[*html.Node]*cssElemStyle
+	if st.transRules {
+		befores = st.befores
+		keep := func(n *html.Node, es *cssElemStyle) {
+			if befores == nil {
+				befores = make(map[*html.Node]*cssElemStyle, len(st.styles)+len(st.staleStyles))
+			}
+			if befores[n] == nil {
+				befores[n] = es
+			}
+		}
+		for n, es := range st.staleStyles {
+			keep(n, es)
+		}
+		for n, es := range st.styles {
+			keep(n, es)
+		}
+	}
+	st.clearStale()
+	st.befores = befores
 }
 
 // keepStyles drops every cached style, keeping them for reuse.
