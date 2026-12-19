@@ -1,4 +1,4 @@
-// Render Scout's mascot for go-shell's appbundle on either platform.
+// Render Scout's portrait on a transparent background for the Windows icon.
 package main
 
 import (

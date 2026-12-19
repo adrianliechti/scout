@@ -8,12 +8,20 @@ tasks:
 
   build:
     desc: Package Scout Desktop for macOS or Windows
+    vars:
+      TARGET: '{{.TARGET_OS | default OS}}'
     cmds:
-      - go run ./tools/icon.go
+      - |
+        {{if eq .TARGET "darwin"}}
+        swift ../mac/Tools/icon.swift ../internal/engine/mascot.svg build/icons
+        cp build/icons/AppIcon.iconset/icon_512x512@2x.png build/icon.png
+        {{else}}
+        go run ./tools/icon.go
+        {{end}}
       - >-
         go tool appbundle -name "Scout Desktop" -id dev.scout.Desktop
         -package . -out build -icon build/icon.png -minos 14.0
-        -os {{.TARGET_OS | default OS}} -arch {{.TARGET_ARCH | default ARCH}}
+        -os {{.TARGET}} -arch {{.TARGET_ARCH | default ARCH}}
 
   run:
     desc: Run Scout Desktop (task run -- go.dev)

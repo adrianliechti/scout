@@ -61,8 +61,13 @@ path for comparison, run `SCOUT_RENDERER=canvas go run .` in this directory
 | Reload tab | ⌘R | Ctrl+R or F5 |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
 
-`task build` uses go-shell's `appbundle` tool and Scout's SVG
-renderer to package the app with the meerkat icon. The output is
+The start page shows [Scout](../internal/engine/standing.svg) beside
+the browser name. Its tab and the app icon use a [close-up](../internal/engine/mascot.svg).
+The macOS build uses [Scout for Mac's icon tool](../mac/Tools/icon.swift)
+for the rounded background. The Windows build uses Scout's SVG renderer
+to keep the background transparent.
+
+`task build` packages the app with go-shell's `appbundle` tool. The output is
 `build/Scout Desktop.app` on macOS or `build/Scout Desktop.exe` on
 Windows. To cross-compile for Windows x64, run
 `task build TARGET_OS=windows TARGET_ARCH=amd64`.

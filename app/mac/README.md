@@ -113,11 +113,12 @@ inspector highlights is drawn by the window, over the page's layers, from
 the boxes the `highlight` callback gives; while the picker is on, the
 engine takes the mouse over the page for it.
 
-The mascot, Scout the meerkat, is `../internal/engine/mascot.svg`: the start page
-shows it, and `Tools/icon.swift` draws the app's icons from it, a light
-one and a dark one, which the Dock shows in dark mode. (Finder shows the
-light one: an icon with a dark variant takes an asset catalog, which only
-Xcode's tools build.)
+The start page shows Scout the meerkat (`../internal/engine/standing.svg`)
+beside the browser name. The tab icon and the light and dark app icons
+share the portrait in `../internal/engine/mascot.svg`. `Tools/icon.swift`
+draws both app icons. The Dock shows the dark one in dark mode. Finder
+shows the light one because a dark variant requires an asset catalog
+built with Xcode.
 
 ## Measuring
 

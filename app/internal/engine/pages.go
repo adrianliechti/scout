@@ -63,41 +63,59 @@ const selectAllJS = `function () {
 	getSelection().selectAllChildren(document.body);
 }`
 
-var startURL = dataURL(strings.Replace(startPage, "{{mascot}}",
-	"data:image/svg+xml;base64,"+base64.StdEncoding.EncodeToString(mascotSVG), 1))
-
-// mascotSVG is Scout, the meerkat, who stands at the start page's corner
-// (and is the app's icon).
+// Use the same compact portrait for the app icon and the start tab.
 //
 //go:embed mascot.svg
 var mascotSVG []byte
+
+//go:embed standing.svg
+var standingSVG []byte
+
+func svgURL(data []byte) string {
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+var startURL = dataURL(strings.NewReplacer(
+	"{{mascot}}", svgURL(mascotSVG),
+	"{{standing}}", svgURL(standingSVG),
+).Replace(startPage))
 
 const startPage = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <title>Scout</title>
+<link rel="icon" type="image/svg+xml" href="{{mascot}}">
 <style>
   body { margin: 0; font: 16px/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #fbf4e8; }
-  main { max-width: 600px; margin: 0 auto; padding: 96px 24px; }
-  h1 { font-size: 44px; margin: 0 0 4px; letter-spacing: -1px; }
-  p { margin: 0 0 32px; color: #6e6e73; }
+  main { max-width: 600px; margin: 0 auto; padding: 64px 24px; }
+  header { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 24px; }
+  header img { height: 174px; }
+  h1 { margin: 0; font-size: 64px; line-height: 1.1; letter-spacing: -2.5px; color: #291b13; }
+  p { margin: 4px 0 0; color: #6e6e73; }
+  @media (max-height: 560px) {
+    main { padding: 16px 24px; }
+    header { margin-bottom: 16px; }
+    header img { height: 112px; }
+    h1 { font-size: 46px; }
+  }
   form { display: flex; gap: 8px; margin-bottom: 40px; }
   input { flex: 1; font: inherit; padding: 10px 14px; border: 1px solid #d2d2d7; border-radius: 10px; background: #fff; }
-  button { font: inherit; padding: 10px 18px; border: 0; border-radius: 10px; background: #0071e3; color: #fff; }
+  button { font: inherit; padding: 10px 18px; border: 0; border-radius: 10px; background: #427235; color: #fff; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   li a { display: block; padding: 14px 16px; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); color: #1d1d1f; text-decoration: none; }
   li a span { display: block; color: #6e6e73; font-size: 13px; }
-  /* the mascot, in the room below the links */
-  .mascot { position: fixed; right: 5vw; bottom: 0; height: min(300px, calc(100vh - 490px)); z-index: -1; }
-  @media (max-height: 640px) { .mascot { display: none; } }
 </style>
 </head>
 <body>
-<img class="mascot" src="{{mascot}}" alt="">
 <main>
-  <h1>Scout</h1>
-  <p>A browser engine in pure Go.</p>
+  <header>
+    <img src="{{standing}}" alt="">
+    <div>
+      <h1>Scout</h1>
+      <p>A browser engine in pure Go.</p>
+    </div>
+  </header>
   <form action="https://html.duckduckgo.com/html/">
     <input name="q" placeholder="Search DuckDuckGo">
     <button>Search</button>

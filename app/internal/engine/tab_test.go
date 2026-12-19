@@ -306,6 +306,10 @@ func TestTabIcon(t *testing.T) {
 	v.waitFor(t, "tab icon", func() bool { return v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).R == 255 })
 	tab.Navigate(dataURL("<!doctype html><title>Next</title>"))
 	v.waitFor(t, "next tab location without stale icon", func() bool { return v.loc.Title == "Next" && !v.loc.Loading && v.loc.Icon == nil })
+	tab.Home()
+	v.waitFor(t, "start page icon", func() bool {
+		return v.loc.Title == "Scout" && v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).A != 0
+	})
 }
 
 func TestParseTypes(t *testing.T) {
