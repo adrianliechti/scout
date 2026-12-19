@@ -157,3 +157,52 @@ steps.map(([el]) => getComputedStyle(el).backgroundPosition).join(', ')`)
 		t.Errorf("transitions across a sheet change = %q, want %q", got, want)
 	}
 }
+
+// Interpolated values stay in their property's range when an easing goes
+// past an end, and the values Chrome animates discretely (counters,
+// images, degenerate ratios) flip at the middle.
+func TestInterpolationRangesAndDiscrete(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const d = document.createElement('div'); document.body.append(d);
+  const at = (prop, from, to, time, easing) => {
+    const key = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const a = d.animate({ [key]: [from, to] }, { duration: 1000, fill: 'forwards', easing: easing || 'linear' });
+    a.pause(); a.currentTime = time;
+    const v = getComputedStyle(d).getPropertyValue(prop);
+    a.cancel();
+    return v;
+  };
+  const over = 'cubic-bezier(0, 2, 1, 2)'; // 1.625 at the middle
+  return [
+    at('orphans', '10', '1', 500, over),
+    at('shape-image-threshold', '0.5', '1', 500, over),
+    at('width', '100px', '0px', 500, over),
+    at('counter-increment', 'add 5', 'add 123', 300),
+    at('counter-increment', 'add 5', 'add 123', 600),
+    at('aspect-ratio', '1 / 2', '2 / 1', 500),
+    at('aspect-ratio', '1 / 0', '1 / 1', 300),
+    at('background-image', 'linear-gradient(red, blue)', 'linear-gradient(blue, red)', 300),
+  ].join(' | ');
+})()`, "1 | 1 | 0px | add 5 | add 123 | 1 / 1 | 1 / 0 | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"}})
+}
+
+// An element that was display: none (or inside such a subtree) has no
+// before-change style, so showing it does not transition from its hidden
+// values, as in Chrome (a page uses @starting-style for that).
+func TestNoTransitionFromDisplayNone(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const mk = (parent) => { const d = document.createElement('div'); parent.append(d); return d; };
+  const a = mk(document.body), wrap = mk(document.body), b = mk(wrap), c = mk(document.body);
+  a.style.cssText = 'display: none; opacity: 0; transition: all 100s -50s linear allow-discrete';
+  wrap.style.display = 'none';
+  b.style.cssText = 'opacity: 0; transition: opacity 100s -50s linear';
+  c.style.cssText = 'opacity: 0; transition: opacity 100s -50s linear';
+  [a, b, c].forEach(e => getComputedStyle(e).opacity);
+  a.style.display = 'block'; a.style.opacity = '1';
+  wrap.style.display = ''; b.style.opacity = '1';
+  c.style.opacity = '1';
+  return [a, b, c].map(e => getComputedStyle(e).display + ' ' + getComputedStyle(e).opacity).join(', ');
+})()`, "block 1, block 1, block 0.5"}})
+}

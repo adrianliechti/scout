@@ -7,6 +7,7 @@ package browser
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -354,8 +355,12 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 	case "box-shadow", "text-shadow":
 		return c.cssInterpShadows(es, prop, a, b, p)
 	case "display", "content", "font-family", "position", "float", "clear", "overflow-x", "overflow-y",
-		"pointer-events", "white-space-collapse", "text-wrap-mode", "box-sizing", "cursor":
+		"pointer-events", "white-space-collapse", "text-wrap-mode", "box-sizing", "cursor",
+		// discrete in Chrome, though they hold numbers
+		"counter-increment", "counter-reset", "counter-set", "overflow-clip-margin":
 		return "", false
+	case "aspect-ratio":
+		return cssInterpRatio(a, b, p)
 	}
 	if cssProps[prop] != nil && cssProps[prop].kind == pkColor {
 		if ca, ok := c.cssInterpColorOf(es, a); ok {
@@ -376,6 +381,103 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 	}
 	return cssSerializeValues(out), true
 }
+
+// cssInterpRatio interpolates two aspect ratios (CSS Values 4 §10.2.1):
+// their logarithms interpolate, and a degenerate ratio (0 or infinite)
+// does not. Both need the same auto flag.
+func cssInterpRatio(a, b string, p float64) (string, bool) {
+	ratio := func(s string) (auto bool, r float64, ok bool) {
+		f := strings.Fields(s)
+		if len(f) > 0 && f[0] == "auto" {
+			auto, f = true, f[1:]
+		}
+		var num, den float64 = 0, 1
+		var err error
+		switch {
+		case len(f) == 1:
+			num, err = strconv.ParseFloat(f[0], 64)
+		case len(f) == 3 && f[1] == "/":
+			num, err = strconv.ParseFloat(f[0], 64)
+			if err == nil {
+				den, err = strconv.ParseFloat(f[2], 64)
+			}
+		default:
+			return false, 0, false
+		}
+		if err != nil || num <= 0 || den <= 0 || math.IsInf(num, 0) || math.IsInf(den, 0) {
+			return false, 0, false
+		}
+		return auto, num / den, true
+	}
+	autoA, ra, okA := ratio(a)
+	autoB, rb, okB := ratio(b)
+	if !okA || !okB || autoA != autoB {
+		return "", false
+	}
+	v := cssNumberString(math.Exp(cssLerp(math.Log(ra), math.Log(rb), p))) + " / 1"
+	if autoA {
+		v = "auto " + v
+	}
+	return v, true
+}
+
+// cssInterpRange bounds the values a property takes, which interpolation
+// past an end (an easing going below 0 or above 1) stays in.
+var cssInterpRange = func() map[string][2]float64 {
+	m := map[string][2]float64{}
+	inf := math.Inf(1)
+	for _, p := range strings.Fields(`width height min-width min-height max-width max-height
+		inline-size block-size min-inline-size min-block-size max-inline-size max-block-size
+		padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end
+		padding-block-start padding-block-end
+		border-top-width border-right-width border-bottom-width border-left-width
+		border-inline-start-width border-inline-end-width border-block-start-width border-block-end-width
+		outline-width column-rule-width -webkit-text-stroke-width
+		border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
+		border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
+		font-size line-height column-gap row-gap column-width flex-grow flex-shrink flex-basis
+		stroke-width r rx ry perspective background-size mask-size shape-margin tab-size
+		border-image-width border-image-outset border-image-slice font-size-adjust zoom
+		text-size-adjust font-stretch border-spacing
+		scroll-padding-top scroll-padding-right scroll-padding-bottom scroll-padding-left`) {
+		m[p] = [2]float64{0, inf}
+	}
+	for _, p := range []string{"opacity", "fill-opacity", "stroke-opacity", "flood-opacity", "stop-opacity", "shape-image-threshold"} {
+		m[p] = [2]float64{0, 1}
+	}
+	for _, p := range []string{"orphans", "widows", "column-count", "stroke-miterlimit"} {
+		m[p] = [2]float64{1, inf}
+	}
+	m["font-weight"] = [2]float64{1, 1000}
+	return m
+}()
+
+// cssInterpNumber formats an interpolated number. A transform function's
+// keeps every digit: its computed value is a matrix, serialized rounded,
+// and six digits of a large angle (17.5rad is 1002.68deg) move a skew's
+// tangent near its pole.
+func cssInterpNumber(prop string, v float64) string {
+	if prop == "transform" {
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return cssNumberString(v)
+}
+
+// cssInterpClamp keeps an interpolated number of prop in its range.
+func cssInterpClamp(prop string, v float64) float64 {
+	if r, ok := cssInterpRange[prop]; ok {
+		return math.Max(r[0], math.Min(r[1], v))
+	}
+	return v
+}
+
+// cssImageFunctions are the <image> functions, which do not interpolate
+// (Chrome animates images discretely).
+var cssImageFunctions = map[string]bool{"linear-gradient": true, "radial-gradient": true, "conic-gradient": true,
+	"repeating-linear-gradient": true, "repeating-radial-gradient": true, "repeating-conic-gradient": true,
+	"-webkit-linear-gradient": true, "-webkit-radial-gradient": true, "-webkit-repeating-linear-gradient": true,
+	"-webkit-repeating-radial-gradient": true, "-webkit-gradient": true, "image-set": true, "-webkit-image-set": true,
+	"cross-fade": true, "-webkit-cross-fade": true, "url": true, "image": true, "element": true, "paint": true}
 
 // cssRepeatableList are the properties animated as repeatable lists (one
 // value per background or mask layer).
@@ -514,7 +616,7 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 		if cssIntegerProps[prop] {
 			v = math.Round(v)
 		}
-		return raw(cssNumberString(v)), true
+		return raw(cssInterpNumber(prop, cssInterpClamp(prop, v))), true
 	case a.isToken(tkIdent) && b.isToken(tkIdent):
 		if strings.EqualFold(a.tok.value, b.tok.value) {
 			return *a, true
@@ -528,7 +630,11 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 	// angles
 	if da, ok := cssAngleOnly(a); ok {
 		if db, ok := cssAngleOnly(b); ok {
-			return raw(cssNumberString(cssLerp(da, db, p)) + "deg"), true
+			v := cssLerp(da, db, p)
+			if prop == "font-style" {
+				v = math.Max(-90, math.Min(90, v)) // oblique angles
+			}
+			return raw(cssInterpNumber(prop, v) + "deg"), true
 		}
 	}
 	// lengths, percentages and calc() of them
@@ -541,10 +647,22 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 			for u, x := range tb {
 				terms[u] += x * p
 			}
+			if len(terms) == 1 {
+				// a length or a percentage, not a calc() of both: in range
+				for u, x := range terms {
+					terms[u] = cssInterpClamp(prop, x)
+				}
+			}
 			return raw(cssTermsString(terms)), true
 		}
 	}
 	if a.fn && b.fn && strings.EqualFold(a.tok.value, b.tok.value) {
+		if cssImageFunctions[strings.ToLower(a.tok.value)] {
+			if cssSerializeValues([]cssValue{*a}) == cssSerializeValues([]cssValue{*b}) {
+				return *a, true
+			}
+			return cssValue{}, false
+		}
 		ch, ok := c.cssInterpValues(es, prop, cssTrimWS(a.children), cssTrimWS(b.children), p)
 		if !ok {
 			return cssValue{}, false
