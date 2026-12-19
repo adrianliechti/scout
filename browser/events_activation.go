@@ -15,6 +15,20 @@ func isSVGAnchor(n *html.Node) bool {
 	return n != nil && n.Type == html.ElementNode && n.Namespace == "svg" && n.Data == "a"
 }
 
+// handlesActivation reports whether n's activation behavior, run now,
+// does something (rather than leave the click to a link around it).
+func (c *Context) handlesActivation(n *html.Node) bool {
+	switch {
+	case isTag(n, "button", "input"):
+		return c.controlActivates(n) // forms.go
+	case isTag(n, "a", "area"):
+		return hasAttr(n, "href")
+	case isTag(n, "label"):
+		return c.labelControl(n) != nil
+	}
+	return true
+}
+
 // hasActivationBehavior reports whether element n defines activation
 // behavior.
 func (c *Context) hasActivationBehavior(n *html.Node) bool {
@@ -80,6 +94,15 @@ func (c *Context) legacyPreActivation(act *html.Node) (restore func(), changed b
 // was target.
 func (c *Context) runActivation(act, target *html.Node, checkedChanged bool) {
 	if isTag(act, "button", "input") && c.isDisabled(act) {
+		return
+	}
+	// an element whose activation does nothing (decided after the click's
+	// listeners ran) doesn't keep the link it's in from being followed
+	if link := enclosingLink(act); link != nil && !c.handlesActivation(act) {
+		c.followLink(link)
+		if isTag(act, "button", "input") {
+			c.popoverTargetActivation(act, target)
+		}
 		return
 	}
 	if isSVGAnchor(act) {

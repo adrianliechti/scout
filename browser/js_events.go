@@ -1124,8 +1124,13 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 		}
 		var restore func()
 		checkedChanged := false
+		var deferForm *html.Node
+		var prevDefer *submitDeferral
 		if activationTarget != nil {
 			restore, checkedChanged = c.legacyPreActivation(activationTarget)
+			if f := c.submitButtonForm(activationTarget); f != nil {
+				deferForm, prevDefer = f, c.beginSubmitDeferral(f) // (forms.go)
+			}
 		}
 		for i := len(es.path) - 1; i >= 0; i-- {
 			if es.path[i].shadowTarget != nil {
@@ -1147,8 +1152,22 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 			c.invokePath(i, ev, es, false)
 		}
 		defer func() {
+			if deferForm != nil {
+				// what the click's handlers submit() navigates unless the
+				// button's own submission does (forms.go)
+				defer func() {
+					if d := c.endSubmitDeferral(deferForm, prevDefer); d != nil && !d.superseded && d.last != nil && !c.disposed {
+						d.last()
+					}
+				}()
+			}
 			if activationTarget == nil || c.disposed {
 				return
+			}
+			if deferForm != nil && !es.defaultPrevented {
+				if d := c.hstate().submitDefer[deferForm]; d != nil {
+					d.activating = true
+				}
 			}
 			if !es.defaultPrevented {
 				prev := c.clickEvent

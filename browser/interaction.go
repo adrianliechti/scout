@@ -72,7 +72,7 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 			}
 		}
 	case isTag(act, "button"):
-		switch strings.ToLower(attr(act, "type")) {
+		switch buttonType(act) {
 		case "reset":
 			if f := c.formOwner(act); f != nil {
 				c.resetForm(f)

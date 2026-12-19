@@ -36,6 +36,7 @@ type htmlState struct {
 	sourceBuffers  map[*js.Object]*sbObj
 	msURLs         map[string]*msObj // object URLs of media sources
 	timeRanges     map[*js.Object][]float64
+	submitDefer    map[*html.Node]*submitDeferral // forms whose submit button is being clicked
 }
 
 func (c *Context) hstate() *htmlState {

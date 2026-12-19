@@ -1,9 +1,12 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -257,4 +260,142 @@ func TestScrollToFragment(t *testing.T) {
 	atTop(`percent-encoded fragment`, "p")
 	eval(t, p, `scrollTo(0, 100); location.hash = 'nowhere'`)
 	near(`an unknown fragment leaves the scroll`, `scrollY`, 100)
+}
+
+// TestFormSubmissionBodies submits forms in each encoding to an echo
+// server: entries the formdata event adds, a selected file, newlines
+// normalized to CRLF, the urlencoded byte set (* kept, ~ escaped, space
+// as +), a legacy charset with _charset_, and a click handler's submit()
+// superseded by the button's own submission.
+func TestFormSubmissionBodies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/echo" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(`<iframe name=f></iframe>`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if b := params["boundary"]; b != "" {
+			body = bytes.ReplaceAll(body, []byte(b), []byte("B"))
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintf(w, "%s %s %s %q", r.Method, r.URL.RequestURI(), mt, body)
+	}))
+	defer srv.Close()
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `window.results = [];
+const frame = document.querySelector('iframe');
+const add = (form, name, value) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value; form.append(i); return i; };
+const make = (enctype, method, charset) => {
+  const form = document.createElement('form');
+  Object.assign(form, { action: '/echo', method, enctype, target: 'f' });
+  if (charset) form.acceptCharset = charset;
+  document.body.append(form);
+  return form;
+};
+const loaded = () => new Promise(res => { frame.onload = () => res(frame.contentDocument.body.textContent); });
+(async () => {
+  let f = make('application/x-www-form-urlencoded', 'post');
+  add(f, 'a b', 'x*y~z\n');
+  f.addEventListener('formdata', e => e.formData.append('ev', 'é'));
+  let l = loaded(); f.submit(); results.push(await l);
+  f = make('text/plain', 'post');
+  add(f, 'a', 'b\nc');
+  l = loaded(); f.submit(); results.push(await l);
+  f = make('multipart/form-data', 'post');
+  add(f, 'n', 'v');
+  const fi = document.createElement('input'); fi.type = 'file'; fi.name = 'up';
+  const dt = new DataTransfer(); dt.items.add(new File(['hi'], 'h.txt', { type: 'text/plain' })); fi.files = dt.files;
+  f.append(fi);
+  l = loaded(); f.submit(); results.push(await l);
+  f = make('', 'get', 'windows-1252');
+  add(f, 'q', 'é€ɑ'); add(f, '_charset_', '');
+  l = loaded(); f.submit(); results.push(await l);
+  f = make('', 'get');
+  const n1 = add(f, 'n1', 'v1');
+  const button = document.createElement('button'); f.append(button);
+  button.addEventListener('click', () => { n1.value = 'v2'; f.submit(); n1.value = 'v3'; });
+  l = loaded(); button.click(); results.push(await l);
+  window.done = true;
+})(); ''`)
+	var got string
+	for i := 0; i < 100 && got == ""; i++ {
+		time.Sleep(30 * time.Millisecond)
+		got = eval(t, p, `window.done ? results.join('\n') : ''`)
+	}
+	want := strings.Join([]string{
+		`POST /echo application/x-www-form-urlencoded "a+b=x*y%7Ez%0D%0A&ev=%C3%A9"`,
+		`POST /echo text/plain "a=b\r\nc\r\n"`,
+		`POST /echo multipart/form-data "--B\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\nv\r\n--B\r\nContent-Disposition: form-data; name=\"up\"; filename=\"h.txt\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--B--\r\n"`,
+		`GET /echo?q=%E9%80%26%23593%3B&_charset_=windows-1252  ""`,
+		`GET /echo?n1=v3  ""`,
+	}, "\n")
+	if got != want {
+		t.Errorf("submissions:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestControlsInLinksAndAutocomplete checks that a control inside a link
+// follows the link unless it handles the click (submits, checks, ...), as
+// in Chrome, and the autocomplete IDL attributes (the autofill processing
+// model, and form.autocomplete's on/off).
+func TestControlsInLinksAndAutocomplete(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const c = document.createElement('div'); document.body.append(c);
+  const click = (markup, inForm) => {
+    location.hash = 'start';
+    const link = '<a href="#nav">' + markup + '</a>';
+    c.innerHTML = inForm ? '<form onsubmit="event.preventDefault(); window.sub = true">' + link + '</form>' : link;
+    window.sub = false;
+    c.querySelector('#x').click();
+    return (location.hash === '#nav' ? 'nav' : '-') + (window.sub ? '+sub' : '');
+  };
+  return [
+    click('<button id=x>b</button>'),
+    click('<button id=x>b</button>', true),
+    click('<button id=x type=button>b</button>', true),
+    click('<button id=x commandfor=y>b</button>', true),
+    click('<input id=x type=checkbox>'),
+    click('<input id=x>'),
+  ].join(' ');
+})()`, "nav -+sub nav nav - nav"}, {`(() => {
+  const i = document.createElement('input'), f = document.createElement('form');
+  const ac = v => { i.setAttribute('autocomplete', v); return i.autocomplete; };
+  const fac = v => { f.setAttribute('autocomplete', v); return f.autocomplete; };
+  const out = [ac(' Section-A  shipping WORK tel\t'), ac('name tel'), ac('home name'), ac('username webauthn'), ac('OFF'), fac('OFF'), fac('x')];
+  i.type = 'hidden';
+  out.push(ac('on') || '(none)');
+  return out.join('|');
+})()`, "section-a shipping work tel|||username webauthn|off|off|on|(none)"}})
+}
+
+// TestSelectEvents checks that changing a text field's selection through
+// the API queues one select event, and that typing-free calls that leave
+// it unchanged don't; setRangeText() needs an argument.
+func TestSelectEvents(t *testing.T) {
+	_, p := newTestPage(t)
+	eval(t, p, `window.log = [];
+const i = document.createElement('input'); i.value = 'hello world'; document.body.append(i);
+i.addEventListener('select', e => log.push(e.type + ':' + i.selectionStart + '-' + i.selectionEnd + ':' + e.bubbles));
+i.setSelectionRange(0, 5);
+setTimeout(() => { i.setSelectionRange(0, 5); setTimeout(() => { i.setRangeText('HI', 0, 5, 'select'); i.selectionEnd = 11; }, 0); }, 0);
+let threw = ''; try { i.setRangeText(); } catch (e) { threw = e.name; }
+window.threw = threw; ''`)
+	var got string
+	for k := 0; k < 50; k++ {
+		time.Sleep(20 * time.Millisecond)
+		if got = eval(t, p, `log.join(' ') + ' ' + threw`); strings.Count(got, "select:") >= 3 {
+			break
+		}
+	}
+	if want := "select:0-5:true select:0-8:true select:0-8:true TypeError"; got != want {
+		t.Errorf("select events = %q, want %q", got, want)
+	}
 }

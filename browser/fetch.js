@@ -64,22 +64,7 @@
         if (submitter.form !== form) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError');
       }
       if (constructing.has(form)) throw new DOMException("Failed to construct 'FormData': The form is already constructing an entry list.", 'InvalidStateError');
-      for (const [k, v, isFile] of N.formData(form, submitter === null ? undefined : submitter)) {
-        list.push(isFile ? [k, new File([], '', { type: 'application/octet-stream' })] : [k, v]);
-      }
-      // Fire formdata with a FormData over a copy of the list; keep what the
-      // listeners leave in it.
-      const evFd = new FormData();
-      const evList = fdList(evFd);
-      for (const e of list) evList.push([e[0], e[1]]);
-      constructing.add(form);
-      try {
-        form.dispatchEvent(new FormDataEvent('formdata', { bubbles: true, cancelable: false, formData: evFd }));
-      } finally {
-        constructing.delete(form);
-      }
-      list.length = 0;
-      for (const e of evList) list.push([e[0], e[1]]);
+      for (const e of constructEntryList(form, submitter === null ? undefined : submitter)) list.push(e);
     }
     append(name, value, filename) {
       if (arguments.length < 2) throw new TypeError("Failed to execute 'append' on 'FormData': 2 arguments required, but only " + arguments.length + ' present.');
@@ -117,6 +102,33 @@
   tag(FormData, 'FormData');
   defineGlobal('FormData', FormData);
   N.formDataEntries = (fd) => fdList(fd);
+
+  // The HTML "constructing the entry list": the form's entries, then its
+  // formdata event, whose listeners change them through a FormData over
+  // the list; a copy is returned. null when the form is already
+  // constructing one. charset is what a _charset_ input submits.
+  function constructEntryList(form, submitter, charset) {
+    if (constructing.has(form)) return null;
+    const fd = new FormData();
+    const list = fdList(fd);
+    for (const [k, v, isFile] of N.formData(form, submitter, charset)) {
+      list.push(isFile ? [k, new File([], '', { type: 'application/octet-stream' })] : [k, v]);
+    }
+    constructing.add(form);
+    try {
+      form.dispatchEvent(new FormDataEvent('formdata', { bubbles: true, cancelable: false, formData: fd }));
+    } finally {
+      constructing.delete(form);
+    }
+    return list.map((e) => [e[0], e[1]]);
+  }
+  // A submitted form's entries (forms.go): a file as [name, file, its name,
+  // type, bytes].
+  N.formSubmissionEntries = (form, submitter, charset) => {
+    const list = constructEntryList(form, submitter, charset);
+    if (!list) return null;
+    return list.map(([k, v]) => typeof v === 'string' ? [k, v] : [k, v, v.name, v.type, blobBytes(v) || new Uint8Array(0)]);
+  };
 
   // A live iterator over a [name, value] list (index-based, like WebIDL pair
   // iterators: entries added or removed during iteration are seen).
