@@ -46,11 +46,14 @@ type atom struct {
 	spaces      int
 	brk, forced bool
 	brkBefore   bool
+	level       uint8 // bidi embedding level (bidi.go)
 }
 
 type ifcData struct {
 	items []item
 	atoms []atom
+	bidi  bool  // has right-to-left text or direction (bidi.go)
+	base  uint8 // the paragraph's base level
 }
 
 // prepareInline collects the inline content of b, the inline boxes'
@@ -138,6 +141,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 			d.atoms = append(d.atoms, atom{kind: it.kind, it: i})
 		}
 	}
+	d.setBidiLevels(b.Style.RTL)
 	return d
 }
 
@@ -555,59 +559,117 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			f.ry, f.rb, f.H = oy+y, oy+y, 0
 		}
 	}
-	var curText *atom
+	// the atoms in visual order (bidi.go): runs of right-to-left text
+	// reversed; an inline box's edges take the level of the content next
+	// to them, spaces ending the line the paragraph's (rule L1)
+	order := make([]int, len(atoms))
+	trailing := make([]bool, len(atoms))
+	for i := range atoms {
+		order[i] = i
+		trailing[i] = isTrailing(atoms[i+1:])
+	}
+	if d.bidi {
+		lv := make([]uint8, len(atoms))
+		content := func(k itemKind) bool { return k == iText || k == iAtomic }
+		for i := range atoms {
+			lv[i] = atoms[i].level
+			switch atoms[i].kind {
+			case iOpen:
+				lv[i] = d.base
+				for j := i + 1; j < len(atoms); j++ {
+					if content(atoms[j].kind) {
+						lv[i] = atoms[j].level
+						break
+					}
+				}
+			case iClose:
+				lv[i] = d.base
+				for j := i - 1; j >= 0; j-- {
+					if content(atoms[j].kind) {
+						lv[i] = atoms[j].level
+						break
+					}
+				}
+			}
+		}
+		for i := len(atoms) - 1; i >= 0; i-- {
+			a := &atoms[i]
+			if a.kind == iText && a.twe > a.ts || a.kind == iAtomic {
+				break
+			}
+			if a.kind == iText {
+				lv[i] = d.base // (whitespace: inline box edges keep theirs)
+			}
+		}
+		order = visualOrder(lv)
+	}
+	var cur []int // the atoms of the text run being placed, in visual order
 	var curStartX float64
-	flushText := func(endX float64, endAtom *atom) {
-		if curText == nil {
+	flushText := func(endX float64) {
+		if len(cur) == 0 {
 			return
 		}
-		it := &d.items[curText.it]
+		lo, hi := cur[0], cur[len(cur)-1]
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		first, last := &atoms[lo], &atoms[hi]
+		it := &d.items[first.it]
 		m := it.m
-		ps := it.shift
+		ps := 0.0
 		if it.parent >= 0 {
 			ps = d.items[it.parent].shift
-		} else {
-			ps = 0
 		}
-		te := endAtom.te
-		se := endAtom.se
-		if endAtom == &atoms[len(atoms)-1] || true {
-			// the fragment's text excludes spaces hanging at the line end
-		}
-		fr := Frag{Line: lineIdx, Text: it.text[curText.ts:te], Start: curText.ss, End: se, WordGap: gap}
+		fr := Frag{Line: lineIdx, Text: it.text[first.ts:last.te], Start: first.ss, End: last.se, WordGap: gap,
+			RTL: first.level&1 == 1}
 		fr.rx, fr.ry = curStartX, by+ps-m.asc
 		fr.W, fr.H = endX-curStartX, m.asc+m.desc
 		fr.rb = by + ps
 		it.box.Frags = append(it.box.Frags, fr)
-		curText = nil
+		cur = cur[:0]
 	}
-	for i := range atoms {
+	closedFirst := map[int]bool{} // right to left: a box's end came first
+	for _, i := range order {
 		a := &atoms[i]
 		cx := ox + x
 		switch a.kind {
 		case iText:
-			if curText == nil || curText.it != a.it {
-				flushText(cx, &atoms[i-1+boolInt(i == 0)])
-				curText = a
+			if len(cur) > 0 {
+				// one run: the same text, level and direction, in order
+				p := cur[len(cur)-1]
+				pa := &atoms[p]
+				rtl := a.level&1 == 1
+				if pa.it != a.it || pa.level != a.level || !rtl && i != p+1 || rtl && i != p-1 {
+					flushText(cx)
+				}
+			}
+			if len(cur) == 0 {
 				curStartX = cx
 			}
+			cur = append(cur, i)
 			w := a.w + a.sw
 			if gap > 0 {
 				w += gap * float64(a.spaces)
 			}
-			if isTrailing(atoms[i+1:]) {
+			if trailing[i] {
 				// spaces at the line end hang: neither the text nor the
 				// inline boxes ending after them include them
 				w = a.w
 			}
 			x += w
-			if i+1 == len(atoms) || atoms[i+1].kind != iText || atoms[i+1].it != a.it {
-				flushText(ox+x, a)
-			}
 			continue
 		case iOpen:
-			flushText(cx, a)
+			flushText(cx)
 			it := &d.items[a.it]
+			if closedFirst[a.it] {
+				// right to left: the box started at its end edge
+				lc.inlineFrag(it.box, it, opens[a.it], cx+a.w, by, lineIdx, !it.box.noStart, !it.box.noEnd)
+				phantom(it.box)
+				delete(opens, a.it)
+				delete(closedFirst, a.it)
+				x += a.w
+				continue
+			}
 			mL := 0.0
 			if !it.box.noStart {
 				mL = it.box.Margin[Left]
@@ -615,10 +677,16 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			opens[a.it] = cx + mL
 			x += a.w
 		case iClose:
-			flushText(cx, a)
+			flushText(cx)
 			oi := d.items[a.it].parent
 			it := &d.items[oi]
 			ib := it.box
+			if _, ok := opens[oi]; !ok {
+				opens[oi] = cx // right to left: its start edge comes after
+				closedFirst[oi] = true
+				x += a.w
+				continue
+			}
 			endX := cx
 			if !ib.noEnd {
 				endX += ib.Border[Right] + ib.Padding[Right]
@@ -628,7 +696,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			delete(opens, oi)
 			x += a.w
 		case iAtomic:
-			flushText(cx, a)
+			flushText(cx)
 			it := &d.items[a.it]
 			ab := it.box
 			if s, ok := atomicShift[a.it]; ok {
@@ -648,7 +716,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			// the static position: where an inline-level box would be on
 			// the aligned line; a block-level one starts the line, or the
 			// next one after content
-			flushText(cx, a)
+			flushText(cx)
 			ab := d.items[a.it].box
 			switch {
 			case ab.Style.Display.IsInlineLevel():
@@ -659,7 +727,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 				ab.static = staticPos{x: ox + left, y: oy + y, set: true}
 			}
 		case iBreak:
-			flushText(cx, a)
+			flushText(cx)
 			it := &d.items[a.it]
 			m := it.m
 			ps := 0.0
@@ -671,12 +739,10 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			fr.rb = by + ps
 			it.box.Frags = append(it.box.Frags, fr)
 		default:
-			flushText(cx, a)
+			flushText(cx)
 		}
 	}
-	if curText != nil {
-		flushText(ox+x, &atoms[len(atoms)-1])
-	}
+	flushText(ox + x)
 	// boxes continuing on the next line
 	lineEnd := ox + x
 	var next []int

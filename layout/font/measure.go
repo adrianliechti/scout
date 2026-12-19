@@ -23,6 +23,7 @@ type Run struct {
 	Ligatures Features
 	prev      uint16
 	prevFace  *Font // the face of prev, in a composite
+	joinPrev  bool  // the previous character joins the next (arabic.go)
 }
 
 // NewRun starts measuring text in f at size px.
@@ -42,7 +43,49 @@ func (r *Run) Font() *Font { return r.f }
 func (r *Run) Size() float64 { return r.size }
 
 // Break ends kerning: the next rune isn't kerned against the previous one.
-func (r *Run) Break() { r.prev = 0 }
+func (r *Run) Break() { r.prev, r.joinPrev = 0, false }
+
+// joined notes that c was set: whether the next letter joins to it (a
+// mark leaves it as it was).
+func (r *Run) joined(c rune) {
+	if c < 0x0300 {
+		r.joinPrev = false
+		return
+	}
+	if jt := joiningType(c); jt != jtT {
+		r.joinPrev = jt == jtD || jt == jtC
+	}
+}
+
+// arabic sets the Arabic letter c (n bytes) that starts s in its joined
+// form, when the face that has c has the form: ok false otherwise.
+func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv float64, ok bool) {
+	form, size, ok := arabicForm(c, n, s, r.joinPrev)
+	if !ok {
+		return g, 0, 0, 0, false
+	}
+	f, scale := r.f, r.scale
+	var seg *segment
+	if f.comp != nil {
+		f, seg = f.comp.pick(c)
+		scale = r.size / f.upem
+	}
+	gi := f.glyph(form)
+	if gi.g == 0 {
+		return g, 0, 0, 0, false
+	}
+	g = Glyph{Font: f, ID: gi.g}
+	if seg != nil {
+		g.Bold, g.Oblique = seg.Bold, seg.Oblique
+	}
+	if r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0 {
+		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
+	}
+	r.prev, r.prevFace = gi.g, f
+	adv = float64(gi.adv)*scale + r.LetterSpacing
+	r.joinPrev = size == n && joinsNext(c) // (a lam-alef ends with an alef)
+	return g, size, kern, adv, true
+}
 
 // Ligating reports whether the run may join characters into ligatures:
 // a face of its font has some of its features.
@@ -95,6 +138,7 @@ func (r *Run) Next(c rune) float64 {
 		_, kern, adv := r.Glyph(c)
 		return kern + adv
 	}
+	r.joined(c)
 	gi := r.f.glyph(c)
 	if gi.g == 0 {
 		r.prev = 0
@@ -131,14 +175,21 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
+		if arabicLetter(c) {
+			if _, size, kern, adv, ok := r.arabic(c, n, s); ok {
+				return size, kern + adv
+			}
+		}
 	}
 	gi := r.f.glyph(c)
 	if t := r.f.lig; t != nil && r.Ligatures != 0 && int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
 		if u := r.ligature(r.f, s, gi); u.n > 0 {
 			kern, adv := r.ligatureAdvance(r.f, r.scale, u)
+			r.joinPrev = false
 			return u.n, kern + adv
 		}
 	}
+	r.joined(c)
 	// (Next, inlined by hand: most text takes this path)
 	if gi.g == 0 {
 		r.prev = 0
@@ -167,6 +218,11 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
+		if arabicLetter(c) {
+			if g, size, kern, adv, ok := r.arabic(c, n, s); ok {
+				return g, size, kern, adv
+			}
+		}
 	}
 	f, scale := r.f, r.scale
 	var seg *segment
@@ -178,6 +234,7 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 		if gi := f.glyph(c); int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
 			if u := r.ligature(f, s, gi); u.n > 0 {
 				kern, adv := r.ligatureAdvance(f, scale, u)
+				r.joinPrev = false
 				g = Glyph{Font: f, ID: u.g}
 				if seg != nil {
 					g.Bold, g.Oblique = seg.Bold, seg.Oblique
@@ -359,6 +416,7 @@ type Glyph struct {
 // and its advance (letter and word spacing included), advancing the run:
 // the glyph is drawn at the pen position plus kern.
 func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
+	r.joined(c)
 	f, scale := r.f, r.scale
 	var gi glyphInfo
 	if f.comp == nil {

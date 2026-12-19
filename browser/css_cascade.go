@@ -217,6 +217,8 @@ q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
 bdo { unicode-bidi: bidi-override; }
 [dir] { unicode-bidi: isolate; }
+[dir="rtl" i] { direction: rtl; }
+[dir="ltr" i] { direction: ltr; }
 address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext, pre, search, xmp { unicode-bidi: isolate; }
 button { text-align: center; }
 input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: black; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
