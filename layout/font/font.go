@@ -31,7 +31,7 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-//go:embed fonts/*.ttf.gz
+//go:embed fonts/*.ttf.gz fonts/*.woff2
 var files embed.FS
 
 // Class is a generic font family.

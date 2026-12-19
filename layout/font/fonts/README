@@ -19,3 +19,8 @@ Previous Contributors
   - Steve Matteson
       Original Designer
       Ascender, Inc.
+
+Noto Sans Arabic (the fallback face for Arabic), regular and bold: the Arabic
+subset as WOFF2 from the npm package @fontsource/noto-sans-arabic 5.3.1
+(files/noto-sans-arabic-arabic-{400,700}-normal.woff2), unmodified.
+License: SIL Open Font License 1.1, see LICENSE-NotoSansArabic.

@@ -366,6 +366,9 @@ func (fc *cvFace) covers(r rune) bool {
 type cvTextFont struct {
 	faces []cvFace
 	gen   int
+	// the faces of other scripts characters fall back to (font.FallbackFace)
+	bold, italic bool
+	fallback     map[*font.Font]*cvFace
 }
 
 // canvasFaces resolves a font's families to faces. A web font not loaded
@@ -406,7 +409,7 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 	}
 	f, obl := font.Lookup(spec.families, spec.weight, italic)
 	add(cvFace{f: f, oblique: obl})
-	tf := &cvTextFont{faces: faces, gen: wf.gen}
+	tf := &cvTextFont{faces: faces, gen: wf.gen, bold: spec.weight >= 600, italic: italic}
 	if c.cvResolved == nil || len(c.cvResolved) > 256 {
 		c.cvResolved = map[string]*cvTextFont{}
 	}
@@ -432,6 +435,18 @@ func (tf *cvTextFont) faceFor(r rune) *cvFace {
 		if fc := &tf.faces[i]; fc.covers(r) && fc.f.HasGlyph(r) {
 			return fc
 		}
+	}
+	// a face of another script (Arabic, CJK, ...), as text in documents
+	if f := font.FallbackFace(r, tf.bold); f != nil {
+		fc := tf.fallback[f]
+		if fc == nil {
+			fc = &cvFace{f: f, oblique: tf.italic && !f.Italic(), bold: tf.bold && !f.Bold()}
+			if tf.fallback == nil {
+				tf.fallback = map[*font.Font]*cvFace{}
+			}
+			tf.fallback[f] = fc
+		}
+		return fc
 	}
 	return &tf.faces[len(tf.faces)-1]
 }
