@@ -6,6 +6,7 @@ package browser
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -145,6 +146,11 @@ type cssExpanded struct {
 	shorthand string
 	raw       string
 	base      *url.URL
+}
+
+// clone copies the declarations of a block, without its caches.
+func (b *cssDeclBlock) clone() *cssDeclBlock {
+	return &cssDeclBlock{decls: slices.Clone(b.decls), rule: b.rule, descriptors: b.descriptors, quirks: b.quirks}
 }
 
 func (b *cssDeclBlock) touch() {
@@ -287,7 +293,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 			return nil
 		}
 		r.kind = cssRulePage
-		r.prelude = cssSerializeValues(prelude)
+		r.prelude = cssRoundNumbers(cssSerializeValues(prelude))
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
 	case "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
 		if !raw.hasBody || inStyle || len(prelude) != 1 {
@@ -377,7 +383,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		default:
 			r.kind = cssRulePositionTry
 		}
-		r.prelude = cssSerializeValues(prelude)
+		r.prelude = cssRoundNumbers(cssSerializeValues(prelude))
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
 	default:
 		return nil
@@ -793,7 +799,7 @@ func (r *cssRule) cssText() string {
 	case cssRuleSupports:
 		return cssGroupText("@supports "+r.condition+" ", r.children)
 	case cssRuleContainer:
-		return cssGroupText("@container "+r.condition+" ", r.children)
+		return cssGroupText("@container "+cssRoundNumbers(r.condition)+" ", r.children)
 	case cssRuleLayerBlock:
 		if r.name == "" {
 			return cssGroupText("@layer ", r.children)
@@ -842,9 +848,9 @@ func (r *cssRule) cssText() string {
 	case cssRuleKeyframe:
 		t := r.decls.cssText()
 		if t == "" {
-			return r.name + " { }"
+			return cssRoundNumbers(r.name) + " { }"
 		}
-		return r.name + " { " + t + " }"
+		return cssRoundNumbers(r.name) + " { " + t + " }"
 	case cssRuleImport:
 		s := "@import url(" + cssQuoteString(r.href) + ")"
 		if r.hasLayer {
@@ -1248,8 +1254,20 @@ func (b *cssDeclBlock) remove(name string) string {
 }
 
 // cssText serializes the block (CSSOM "serialize a CSS declaration block"),
-// using expanded shorthands where all their longhands are present.
-func (b *cssDeclBlock) cssText() string {
+// using expanded shorthands where all their longhands are present, as a
+// script reads it: numbers rounded as Chrome serializes them.
+func (b *cssDeclBlock) cssText() string { return b.serialize(true) }
+
+// exactText is cssText with every digit of the numbers scout keeps.
+func (b *cssDeclBlock) exactText() string { return b.serialize(false) }
+
+func (b *cssDeclBlock) serialize(round bool) string {
+	value := func(name, v string) string {
+		if round {
+			return cssExposedValue(name, v)
+		}
+		return v
+	}
 	var parts []string
 	done := map[string]bool{}
 	for _, d := range b.decls {
@@ -1259,7 +1277,7 @@ func (b *cssDeclBlock) cssText() string {
 		if sh := cssExpandedShorthandOf(d.name); sh != "" && !b.descriptors {
 			longs := cssBlockExpansion(sh)
 			if v, imp, ok := b.shorthandValue(sh, longs); ok {
-				s := sh + ": " + v
+				s := sh + ": " + value(sh, v)
 				if imp {
 					s += " !important"
 				}
@@ -1274,7 +1292,7 @@ func (b *cssDeclBlock) cssText() string {
 				continue
 			}
 		}
-		s := d.name + ": " + d.value
+		s := d.name + ": " + value(d.name, d.value)
 		if d.important {
 			s += " !important"
 		}

@@ -740,8 +740,11 @@ func (c *Context) cssInstall() {
 	cond := c.defineClass("CSSConditionRule", grouping, nil)
 	cond.getter("conditionText", func(this js.Value) (js.Value, error) {
 		r := c.cssThisRule(this)
-		if r.kind == cssRuleMedia {
+		switch r.kind {
+		case cssRuleMedia:
 			return js.Str(r.media.text()), nil
+		case cssRuleContainer:
+			return js.Str(cssRoundNumbers(r.condition)), nil
 		}
 		return js.Str(r.condition), nil
 	})
@@ -767,7 +770,7 @@ func (c *Context) cssInstall() {
 	})
 	container.getter("containerQuery", func(this js.Value) (js.Value, error) {
 		_, q := cssSplitContainerPrelude(c.cssThisRule(this).condition)
-		return js.Str(q), nil
+		return js.Str(cssRoundNumbers(q)), nil
 	})
 
 	styleRule := c.defineClass("CSSStyleRule", grouping, nil)
@@ -910,7 +913,7 @@ func (c *Context) cssInstall() {
 		return js.Null, nil
 	})
 	kf := c.defineClass("CSSKeyframeRule", rule, nil)
-	kf.accessor("keyText", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil },
+	kf.accessor("keyText", func(this js.Value) (js.Value, error) { return js.Str(cssRoundNumbers(c.cssThisRule(this).name)), nil },
 		func(this js.Value, v js.Value) error {
 			r := c.cssThisRule(this)
 			kt, ok := cssParseKeyText(cssParseComponents(toStr(v)))
@@ -982,7 +985,7 @@ func (c *Context) cssInstall() {
 			if r.decls == nil {
 				return js.Str(""), nil
 			}
-			return js.Str(r.decls.get(desc)), nil
+			return js.Str(cssExposedValue(desc, r.decls.get(desc))), nil
 		}, func(this js.Value, v js.Value) error {
 			// one declaration of this descriptor; anything else is ignored
 			r := c.cssThisRule(this)
@@ -1014,7 +1017,7 @@ func (c *Context) cssInstall() {
 		if r.decls.find("initial-value") < 0 {
 			return js.Null, nil
 		}
-		return js.Str(r.decls.get("initial-value")), nil
+		return js.Str(cssExposedValue("initial-value", r.decls.get("initial-value"))), nil
 	})
 	ffv := c.defineClass("CSSFontFeatureValuesRule", rule, nil)
 	ffv.accessor("fontFamily", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).prelude), nil },

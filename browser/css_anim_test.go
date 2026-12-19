@@ -187,6 +187,54 @@ func TestInterpolationRangesAndDiscrete(t *testing.T) {
 })()`, "1 | 1 | 0px | add 5 | add 123 | 1 / 1 | 1 / 0 | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"}})
 }
 
+// Values keep every digit of their numbers, as Chrome's doubles do, and
+// scripts read them rounded to six significant digits. The WPT
+// interpolation tests reach a progress of 1.5 with cubic-bezier(0, 1.8333…,
+// 1, 1.8333…): rounded to 1.83333, it gave 1.4999975 and border widths of
+// 32.99995px, which floor to 32px.
+func TestNumberPrecision(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const s = document.createElement('style');
+  s.textContent = '@keyframes w { from { border-left-width: medium; orphans: 10 } to { border-left-width: 23px; orphans: 1 } }' +
+    '@keyframes k { 33.333333333% { left: 0.1234567891px } }';
+  document.head.append(s);
+  const ease = (y) => 'cubic-bezier(0, ' + (8 * y - 1) / 6 + ', 1, ' + (8 * y - 1) / 6 + ')';
+  const at = (y) => {
+    const d = document.createElement('div'); document.body.append(d);
+    d.style.borderLeftStyle = 'solid';
+    d.style.animationName = 'w'; d.style.animationDuration = '100s'; d.style.animationDelay = '-50s';
+    d.style.animationTimingFunction = ease(y);
+    return d;
+  };
+  const a = at(1.5), b = at(-0.5), cs = getComputedStyle(a);
+  const kf = s.sheet.cssRules[1].cssRules[0];
+  const c = document.createElement('div');
+  c.style.cssText = 'width: 33.333333333px; --x: 1.23456789';
+  return [cs.borderLeftWidth, getComputedStyle(b).orphans, a.style.animationTimingFunction, cs.animationTimingFunction,
+    a.getAttribute('style').includes('cubic-bezier(0, 1.83333, 1, 1.83333)'), kf.keyText, kf.cssText,
+    c.style.width, c.style.getPropertyValue('--x'), c.getAttribute('style')].join(' | ');
+})()`, "33px | 15 | cubic-bezier(0, 1.83333, 1, 1.83333) | cubic-bezier(0, 1.83333, 1, 1.83333) | true | 33.3333% | 33.3333% { left: 0.123457px; } | 33.3333px | 1.23456789 | width: 33.3333px; --x: 1.23456789;"}})
+}
+
+// cssRoundNumbers rounds only the numbers scout writes itself (as
+// cssNumberString does): strings, URLs, identifiers and numbers kept as
+// written stay.
+func TestCSSRoundNumbers(t *testing.T) {
+	for _, c := range [][2]string{
+		{"cubic-bezier(0, 1.8333333333333333, 1, 1.8333333333333333)", "cubic-bezier(0, 1.83333, 1, 1.83333)"},
+		{"33.333333333333336% calc(1px + 66.66666666666667%)", "33.3333% calc(1px + 66.6667%)"},
+		{"0.0000001px -1234567.891px 1234567", "0px -1234567.891px 1234567"},
+		{`url("a1.2345678.png") "1.2345678" a1.2345678 #1234567 1.2345678e`, `url("a1.2345678.png") "1.2345678" a1.2345678 #1234567 1.23457e`},
+		{"U+0025-00FF, U+1234567", "U+0025-00FF, U+1234567"},
+		{"1.23456789e3 +1.2345678 1.20000000", "1.23456789e3 +1.2345678 1.20000000"},
+	} {
+		if g := cssRoundNumbers(c[0]); g != c[1] {
+			t.Errorf("cssRoundNumbers(%q) = %q, want %q", c[0], g, c[1])
+		}
+	}
+}
+
 // An element that was display: none (or inside such a subtree) has no
 // before-change style, so showing it does not transition from its hidden
 // values, as in Chrome (a page uses @starting-style for that).

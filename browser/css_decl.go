@@ -60,8 +60,14 @@ func (d *cssStyleDecl) block() *cssDeclBlock {
 func (d *cssStyleDecl) changed() {
 	switch d.kind {
 	case sdInline:
+		// The attribute gets the text a script reads, numbers rounded as
+		// in Chrome; the cascade takes a copy of this block, every digit
+		// of its numbers, for as long as the attribute has that text (a
+		// copy: the cascade's blocks are replaced, not changed, when the
+		// declarations change).
 		text := d.blk.cssText()
 		d.inlineText = text
+		d.c.cssState().inline[d.n] = &cssInlineCache{text: text, block: d.blk.clone()}
 		d.c.setAttribute(d.n, "style", text)
 		d.inlineText = attr(d.n, "style")
 	case sdRule:
@@ -118,10 +124,11 @@ func cssJSPropName(key string) (string, bool) {
 	return name, true
 }
 
-// get returns a property's value (name lowercase, or a custom property).
+// get returns a property's value (name lowercase, or a custom property) as
+// a script reads it.
 func (d *cssStyleDecl) get(name string) string {
 	if d.kind == sdComputed {
-		return d.c.cssComputedValue(d.n, d.pseudo, name)
+		return cssExposedValue(name, d.c.cssComputedValue(d.n, d.pseudo, name))
 	}
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
@@ -129,7 +136,7 @@ func (d *cssStyleDecl) get(name string) string {
 			return ""
 		}
 	}
-	return d.block().get(name)
+	return cssExposedValue(name, d.block().get(name))
 }
 
 func (d *cssStyleDecl) names() []string {
@@ -176,11 +183,11 @@ func (d *cssStyleDecl) setProperty(name, value, priority string) {
 		}
 	}
 	b := d.block()
-	before := b.cssText()
+	before := b.exactText()
 	if !cssBlockSet(b, name, vals, priority == "important", false) {
 		return
 	}
-	if b.cssText() == before {
+	if b.exactText() == before {
 		return // not updated: the style attribute keeps its text
 	}
 	d.changed()
@@ -195,7 +202,7 @@ func (d *cssStyleDecl) removeProperty(name string) string {
 		}
 	}
 	b := d.block()
-	old := b.get(name)
+	old := cssExposedValue(name, b.get(name))
 	before := len(b.decls)
 	b.remove(name)
 	if len(b.decls) != before {

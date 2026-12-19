@@ -452,17 +452,6 @@ var cssInterpRange = func() map[string][2]float64 {
 	return m
 }()
 
-// cssInterpNumber formats an interpolated number. A transform function's
-// keeps every digit: its computed value is a matrix, serialized rounded,
-// and six digits of a large angle (17.5rad is 1002.68deg) move a skew's
-// tangent near its pole.
-func cssInterpNumber(prop string, v float64) string {
-	if prop == "transform" {
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	}
-	return cssNumberString(v)
-}
-
 // cssInterpClamp keeps an interpolated number of prop in its range.
 func cssInterpClamp(prop string, v float64) float64 {
 	if r, ok := cssInterpRange[prop]; ok {
@@ -616,7 +605,7 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 		if cssIntegerProps[prop] {
 			v = math.Round(v)
 		}
-		return raw(cssInterpNumber(prop, cssInterpClamp(prop, v))), true
+		return raw(cssNumberString(cssInterpClamp(prop, v))), true
 	case a.isToken(tkIdent) && b.isToken(tkIdent):
 		if strings.EqualFold(a.tok.value, b.tok.value) {
 			return *a, true
@@ -634,7 +623,7 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 			if prop == "font-style" {
 				v = math.Max(-90, math.Min(90, v)) // oblique angles
 			}
-			return raw(cssInterpNumber(prop, v) + "deg"), true
+			return raw(cssNumberString(v) + "deg"), true
 		}
 	}
 	// lengths, percentages and calc() of them

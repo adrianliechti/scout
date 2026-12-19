@@ -50,8 +50,9 @@ type cssTk struct {
 }
 
 type cssTkz struct {
-	s   []rune
-	pos int
+	s     []rune
+	pos   int
+	numAt int // where the last numeric token's number starts
 }
 
 // cssPreprocess applies the input preprocessing of CSS Syntax §3.3.
@@ -308,6 +309,7 @@ func (t *cssTkz) consumeString(quote rune) cssTk {
 
 func (t *cssTkz) consumeNumber() (float64, bool, string) {
 	start := t.pos
+	t.numAt = start
 	isInt := true
 	if r := t.peek(0); r == '+' || r == '-' {
 		t.pos++
@@ -902,6 +904,10 @@ func cssWriteValue(sb *strings.Builder, v *cssValue) {
 	sb.WriteString(cssTokenString(v.tok))
 }
 
+// cssNumberString formats a number of the text scout stores and computes
+// with: the shortest text that reads back as the same double, never with an
+// exponent. Chrome keeps full doubles too and rounds only where it
+// serializes a value for a script; cssRoundNumbers does that here.
 func cssNumberString(f float64) string {
 	if math.IsInf(f, 0) || math.IsNaN(f) {
 		return "0"
@@ -909,8 +915,19 @@ func cssNumberString(f float64) string {
 	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
 		return strconv.FormatInt(int64(f), 10)
 	}
-	// six significant digits, like Chrome (66.666667 is 66.6667), but no
-	// exponent: six decimals then
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+// cssNumberRounded formats a number as Chrome serializes it: six
+// significant digits (66.666667 is 66.6667), but no exponent: six decimals
+// then.
+func cssNumberRounded(f float64) string {
+	if math.IsInf(f, 0) || math.IsNaN(f) {
+		return "0"
+	}
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.FormatInt(int64(f), 10)
+	}
 	s := strconv.FormatFloat(f, 'g', 6, 64)
 	if strings.ContainsRune(s, 'e') {
 		s = strconv.FormatFloat(f, 'f', 6, 64)
@@ -920,6 +937,67 @@ func cssNumberString(f float64) string {
 		s = "0"
 	}
 	return s
+}
+
+// cssRoundNumbers rewrites the numbers of a value's text as a script reads
+// them (cssNumberRounded): the text of what getPropertyValue, cssText and
+// getComputedStyle return. Only numbers written as cssNumberString writes
+// them change, so text kept as written (unicode-range's U+0025-00FF) stays.
+func cssRoundNumbers(s string) string {
+	if !cssHasLongNumber(s) {
+		return s
+	}
+	t := &cssTkz{s: cssPreprocess(s)}
+	var sb strings.Builder
+	last := 0
+	for {
+		tok := t.next()
+		if tok.typ == tkEOF {
+			break
+		}
+		if tok.typ != tkNumber && tok.typ != tkPercentage && tok.typ != tkDimension || tok.repr != cssNumberString(tok.num) {
+			continue
+		}
+		r := cssNumberRounded(tok.num)
+		if r == tok.repr {
+			continue
+		}
+		sb.WriteString(string(t.s[last:t.numAt]))
+		sb.WriteString(r)
+		last = t.numAt + len(tok.repr)
+	}
+	if last == 0 {
+		return s
+	}
+	sb.WriteString(string(t.s[last:]))
+	return sb.String()
+}
+
+// cssHasLongNumber reports whether s has a number of seven digits or more,
+// the only ones cssRoundNumbers may change.
+func cssHasLongNumber(s string) bool {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= '0' && c <= '9':
+			if n++; n >= 7 {
+				return true
+			}
+		case c != '.':
+			n = 0
+		}
+	}
+	return false
+}
+
+// cssExposedValue is the text a script reads of a property's value: numbers
+// rounded as Chrome serializes them, except in a custom property's value,
+// which reads back as written.
+func cssExposedValue(name, v string) string {
+	if strings.HasPrefix(name, "--") {
+		return v
+	}
+	return cssRoundNumbers(v)
 }
 
 func cssTokenString(t cssTk) string {
