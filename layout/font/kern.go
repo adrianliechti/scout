@@ -9,6 +9,34 @@ import "math/bits"
 
 type kernTable struct {
 	subs []kernSub
+	// dense has the pairs of the first kernDense glyphs (text in the
+	// basic Latin letters takes them), nil without kerning
+	dense *[kernDense * kernDense]int16
+}
+
+const kernDense = 128 // (a power of two: kern)
+
+// kern returns the advance adjustment between glyphs a and b in font
+// units.
+func (k *kernTable) kern(a, b uint16) int16 {
+	if a|b < kernDense && k.dense != nil { // (inlined)
+		return k.dense[(a<<7|b)&(kernDense*kernDense-1)]
+	}
+	return k.lookup(a, b)
+}
+
+// fill precomputes dense.
+func (k *kernTable) fill(numGlyphs int) {
+	if len(k.subs) == 0 {
+		return
+	}
+	n := min(numGlyphs, kernDense)
+	k.dense = new([kernDense * kernDense]int16)
+	for a := range n {
+		for b := range n {
+			k.dense[a*kernDense+b] = k.lookup(uint16(a), uint16(b))
+		}
+	}
 }
 
 type kernSub struct {
@@ -26,8 +54,8 @@ type kernPair struct {
 	adv    int16
 }
 
-// kern returns the advance adjustment between glyphs a and b in font units.
-func (k *kernTable) kern(a, b uint16) int16 {
+// lookup returns the advance adjustment between glyphs a and b.
+func (k *kernTable) lookup(a, b uint16) int16 {
 	for i := range k.subs {
 		s := &k.subs[i]
 		if int(a) >= len(s.cov) {
@@ -140,6 +168,7 @@ func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
 			}
 		}
 	}
+	k.fill(numGlyphs)
 	return k
 }
 

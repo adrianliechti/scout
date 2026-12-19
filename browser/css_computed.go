@@ -809,7 +809,13 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 		weight = w
 	}
 	fst := c.cssGet(es, "font-style")
-	f, _ := font.Lookup(lyFamilies(c.cssGet(es, "font-family")), weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
+	fams := lyFamilies(c.cssGet(es, "font-family"))
+	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis")); wf != nil {
+		// a web font's, computed again when its faces load (fontsMoved)
+		f = wf
+		c.webfonts.unitsUsed = true
+	}
 	switch unit {
 	case "ex":
 		return f.Metrics(size).XHeight

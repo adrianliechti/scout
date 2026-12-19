@@ -437,3 +437,39 @@ body { font: 20px Arial; margin: 0 }
 		t.Error("an element in Arial was laid out anew when the web font loaded")
 	}
 }
+
+// TestWebFontUnitsAndLocal resolves ch (and ex, cap) against a web font
+// once it loads, and local() sources to the fonts the embedded faces
+// stand in for.
+func TestWebFontUnitsAndLocal(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+@font-face { font-family: Web; src: url(mono.ttf); }
+@font-face { font-family: Loc; src: local("Courier New"), url(missing.ttf); }
+body { font: 20px Arial; margin: 0 }
+</style>
+<div id=ch style="font-family: Web, Arial; width: 10ch">x</div>
+<span id=loc style="font-family: Loc, Arial; white-space: pre">iiiiiiiiii</span>
+<script>
+window.before = document.getElementById('ch').getBoundingClientRect().width;
+document.fonts.ready.then(() => {
+  window.after = ['ch', 'loc'].map((id) => document.getElementById(id).getBoundingClientRect().width).join(' ');
+});
+</script>`)
+	p := fontNavigate(t, Options{}, site)
+	deadline := time.Now().Add(5 * time.Second)
+	for eval(t, p, `String(window.after)`) == "undefined" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Arial's 0 is 0.556 em, Liberation Mono's (Courier New's) 0.6
+	if got := eval(t, p, `window.before`); got != "111.23046875" {
+		t.Errorf("10ch before the font loaded: %s, want Arial's 111.23046875", got)
+	}
+	if got, want := eval(t, p, `window.after`), "120.01953125 120.015625"; got != want {
+		t.Errorf("10ch in the web font, and text in local(\"Courier New\"): %s, want %s", got, want)
+	}
+	for _, r := range site.fontRequests() {
+		if strings.Contains(r.URL.Path, "missing") {
+			t.Errorf("requested %s, past a local() source scout has", r.URL.Path)
+		}
+	}
+}

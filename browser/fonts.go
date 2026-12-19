@@ -21,7 +21,8 @@ package browser
 // out again (fontsRefresh).
 //
 // As in Chrome, @font-face rules in shadow roots are ignored. local()
-// sources match no font (scout has no system fonts) and are passed over.
+// sources match the fonts the embedded faces stand in for (Arial, Times
+// New Roman, Courier New), as if installed, and no others.
 
 import (
 	"context"
@@ -80,7 +81,30 @@ type webFace struct {
 // fontSrc is one source of a face's src list.
 type fontSrc struct {
 	url    *url.URL // nil for local()
+	local  string   // the name local() gives
 	format string   // the format() hint, lower case ("" without one)
+}
+
+type localFace struct {
+	class  font.Class
+	weight int
+	italic bool
+}
+
+// localFaces are the local() names the embedded faces answer to: the
+// full and PostScript names of the fonts they stand in for.
+var localFaces = map[string]localFace{
+	"arial": {font.Sans, 400, false}, "arial bold": {font.Sans, 700, false}, "arial italic": {font.Sans, 400, true},
+	"arial bold italic": {font.Sans, 700, true}, "arialmt": {font.Sans, 400, false}, "arial-boldmt": {font.Sans, 700, false},
+	"arial-italicmt": {font.Sans, 400, true}, "arial-bolditalicmt": {font.Sans, 700, true},
+	"helvetica": {font.Sans, 400, false}, "helvetica bold": {font.Sans, 700, false}, "liberation sans": {font.Sans, 400, false},
+	"liberationsans": {font.Sans, 400, false}, "liberation sans bold": {font.Sans, 700, false}, "arimo": {font.Sans, 400, false},
+	"times new roman": {font.Serif, 400, false}, "times new roman bold": {font.Serif, 700, false},
+	"times new roman italic": {font.Serif, 400, true}, "timesnewromanpsmt": {font.Serif, 400, false},
+	"timesnewromanps-boldmt": {font.Serif, 700, false}, "times": {font.Serif, 400, false},
+	"liberation serif": {font.Serif, 400, false}, "tinos": {font.Serif, 400, false},
+	"courier new": {font.Mono, 400, false}, "courier new bold": {font.Mono, 700, false}, "couriernewpsmt": {font.Mono, 400, false},
+	"courier": {font.Mono, 400, false}, "liberation mono": {font.Mono, 400, false}, "cousine": {font.Mono, 400, false},
 }
 
 // webFonts is a document's faces and downloads.
@@ -96,6 +120,10 @@ type webFonts struct {
 	// gen changes when a face loads or the faces change, for the fonts
 	// resolved from them (canvas_text.go, webFont)
 	gen int
+
+	// unitsUsed: a computed value in ex, ch or cap was resolved against a
+	// web font (cssFontMetric), which fontsMoved computes again
+	unitsUsed bool
 
 	// element text: the composite fonts resolved (webFont), by what they
 	// resolve and by font. A composite outlives the gen it was made at
@@ -218,7 +246,11 @@ func parseFontSrc(v string, base *url.URL) []fontSrc {
 				s.url = resolveFontURL(base, args[0].tok.value)
 			}
 		case head.fn && strings.EqualFold(head.tok.value, "local"):
-			out = append(out, fontSrc{})
+			name := ""
+			if fams := lyFamilies(cssSerializeValues(cssTrimWS(head.children))); len(fams) == 1 {
+				name = fams[0]
+			}
+			out = append(out, fontSrc{local: name})
 			continue
 		}
 		if s.url == nil {
@@ -516,8 +548,18 @@ func (c *Context) loadFace(f *webFace, done func()) {
 func (c *Context) loadFaceSrc(f *webFace, i int) {
 	for ; i < len(f.srcs); i++ {
 		s := f.srcs[i]
-		if s.url == nil || !fontFormatOK(s.format) {
-			continue // local() fonts: scout has none but its own
+		if s.url == nil {
+			// local(): the fonts the embedded faces stand in for (Arial,
+			// Times New Roman, Courier New), as if installed
+			if l, ok := localFaces[strings.ToLower(s.local)]; ok {
+				fo, _ := font.Face(l.class, l.weight, l.italic)
+				c.fontTask(func() { c.faceSettled(f, fo) })
+				return
+			}
+			continue
+		}
+		if !fontFormatOK(s.format) {
+			continue
 		}
 		next := i + 1
 		c.fontDownload(s.url, f.referrer, func(fo *font.Font) {
@@ -543,7 +585,7 @@ func (c *Context) faceSettled(f *webFace, fo *font.Font) {
 			f.onLoad(fo)
 		}
 	}
-	wf.gen++
+	c.fontsMoved()
 	if wf.pending > 0 {
 		wf.pending--
 	}
@@ -786,7 +828,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 			loaded := callback(call.Arg(7))
 			f.onLoad = func(fo *font.Font) { loaded(handle(fo)) }
 		}
-		wf.gen++
+		c.fontsMoved()
 		return js.Undefined
 	})
 	// fontRemove(face) / fontRemove(): takes a FontFace (all of them) out.
@@ -800,7 +842,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 		} else {
 			wf.byObj, wf.added = map[*js.Object]*webFace{}, nil
 		}
-		wf.gen++
+		c.fontsMoved()
 		return js.Undefined
 	})
 	// fontsLoad(font, text, done): loads the faces text in font uses;
@@ -868,6 +910,20 @@ func (c *Context) installFontNatives(n *js.Object) {
 
 // ---------------------------------------------------------------------------
 // Element text (layout)
+
+// fontsMoved notes that faces loaded or the document's faces changed:
+// the fonts resolved from them follow (gen), and computed values in ex, ch
+// or cap units against a web font are computed again.
+func (c *Context) fontsMoved() {
+	wf := c.webFontState()
+	wf.gen++
+	if wf.unitsUsed {
+		wf.unitsUsed = false
+		if st := c.css; st != nil {
+			st.version++
+		}
+	}
+}
 
 // fontsGen reads the document's faces before a layout and returns their
 // version (webFonts.gen): the layout styles of a layout made at another
