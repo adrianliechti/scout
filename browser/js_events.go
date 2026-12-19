@@ -153,7 +153,8 @@ var eventClassDefs = []eventClassDef{
 	{"StorageEvent", "Event", []eventField{fld("key", 'T', nil), fld("oldValue", 'T', nil), fld("newValue", 'T', nil),
 		fld("url", 't', ""), fld("storageArea", 'o', nil)}},
 	{"CloseEvent", "Event", []eventField{fld("wasClean", 'b', false), fld("code", 'S', 0), fld("reason", 't', "")}},
-	{"ToggleEvent", "Event", []eventField{fld("oldState", 't', ""), fld("newState", 't', "")}},
+	{"ToggleEvent", "Event", []eventField{fld("oldState", 't', ""), fld("newState", 't', ""), fld("source", 'o', nil)}},
+	{"CommandEvent", "Event", []eventField{fld("command", 't', ""), fld("source", 'o', nil)}},
 	{"AnimationEvent", "Event", []eventField{fld("animationName", 't', ""), fld("elapsedTime", 'd', 0), fld("pseudoElement", 't', "")}},
 	{"TransitionEvent", "Event", []eventField{fld("propertyName", 't', ""), fld("elapsedTime", 'd', 0), fld("pseudoElement", 't', "")}},
 	{"ClipboardEvent", "Event", []eventField{fld("clipboardData", 'o', nil)}},
@@ -343,11 +344,22 @@ func (c *Context) installEventClasses() {
 			name := f.name
 			floor := d.name == "MouseEvent" && isMouseCoord(name)
 			isRelated := name == "relatedTarget"
+			isSource := name == "source" && (d.name == "CommandEvent" || d.name == "ToggleEvent")
 			anyType := f.conv == 'a' // keeps an undefined set on purpose (a message's data)
 			cl.getter(name, func(this js.Value) (js.Value, error) {
 				es := st(this)
 				if isRelated && es.dispatching && !es.relatedTarget.IsUndefined() {
 					return c.own(es.relatedTarget), nil
+				}
+				if isSource {
+					// retargeted against the current target (none outside
+					// dispatch: the outermost shadow host)
+					v, ok := es.fields[name]
+					if !ok || !v.IsObject() {
+						return js.Null, nil
+					}
+					ct, _ := asObj(es.currentTarget)
+					return c.own(c.retarget(v, ct)), nil
 				}
 				v, ok := es.fields[name]
 				if !ok || (v.IsUndefined() && !anyType) {
@@ -708,6 +720,10 @@ func (c *Context) convertEventMember(class string, f eventField, v js.Value) js.
 		}
 		if o, ok := asObj(v); !ok || f.name == "dataTransfer" && !c.isDataTransfer(o) {
 			c.throwType("Failed to construct '%s': member %s is not of the expected type.", class, f.name)
+		} else if f.name == "source" && (class == "CommandEvent" || class == "ToggleEvent") {
+			if n := c.nodeOfObj(o); n == nil || n.Type != html.ElementNode {
+				c.throwType("Failed to construct '%s': Failed to read the 'source' property from '%sInit': Failed to convert value to 'Element'.", class, class)
+			}
 		}
 	}
 	return v
@@ -1007,8 +1023,10 @@ func (c *Context) retarget(a js.Value, b *js.Object) js.Value {
 		if host == nil {
 			return a
 		}
-		if bn := c.nodeOfObj(b); bn != nil && c.shadowIncludingInclusiveAncestor(root, bn) {
-			return a
+		if b != nil {
+			if bn := c.nodeOfObj(b); bn != nil && c.shadowIncludingInclusiveAncestor(root, bn) {
+				return a
+			}
 		}
 		a = c.wrap(host)
 	}

@@ -399,3 +399,32 @@ window.threw = threw; ''`)
 		t.Errorf("select events = %q, want %q", got, want)
 	}
 }
+
+// TestInvokerCommands checks command/commandfor buttons: the CommandEvent
+// (cancelable, composed, its source), the built-in popover and dialog
+// commands, custom commands, the reflection, and the auto button type.
+func TestInvokerCommands(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  document.body.innerHTML = '<div id=pop popover>p</div><dialog id=dlg>d</dialog><div id=div></div>' +
+    '<button id=b1 commandfor=pop command=toggle-popover></button>' +
+    '<button id=b2 commandfor=dlg command=SHOW-modal></button>' +
+    '<button id=b3 commandfor=dlg command=close value=done></button>' +
+    '<button id=b4 commandfor=div command=--go></button>' +
+    '<button id=b5 commandfor=pop command=show-modal></button>' +
+    '<form><button id=b6 commandfor=pop command=toggle-popover></button></form>';
+  const log = [];
+  for (const el of [pop, dlg, div]) el.addEventListener('command', e => log.push(el.id + ':' + e.command + ':' + (e.source && e.source.id) + ':' + e.cancelable + e.composed + e.bubbles));
+  b1.click(); const popOpen = pop.matches(':popover-open');
+  b2.click(); const modal = dlg.matches(':modal');
+  b3.click();
+  b4.click();
+  b5.click();
+  b6.click(); const b6pop = pop.matches(':popover-open');
+  div.addEventListener('command', e => e.preventDefault());
+  return [log.join(' '), popOpen, modal, dlg.open, dlg.returnValue, b6pop,
+    b2.command, b4.command, (b4.command = 'bogus', b4.command), b1.commandForElement === pop,
+    b1.type, b6.type, document.createElement('button').type,
+    new CommandEvent('command', { command: '--x' }).source].join('|');
+})()`, "pop:toggle-popover:b1:truetruefalse dlg:show-modal:b2:truetruefalse dlg:close:b3:truetruefalse div:--go:b4:truetruefalse|true|true|false|done|true|show-modal|--go||true|button|button|submit|"}})
+}
