@@ -740,13 +740,36 @@ func encPctEncodeQuery(s, name string, set func(byte) bool) string {
 		}
 		flush(i)
 		sb.WriteString("%26%23" + strconv.Itoa(int(r)) + "%3B")
-		runStart = i + utf8.RuneLen(r)
-		if r == utf8.RuneError {
-			runStart = i + 1
-		}
+		_, size := utf8.DecodeRuneInString(s[i:]) // (U+FFFD is 3 bytes, invalid UTF-8 1)
+		runStart = i + size
 	}
 	flush(len(s))
 	return sb.String()
+}
+
+// encEncodeNCR encodes s in a (legacy) encoding, code points it cannot
+// encode as decimal numeric character references (&#NNN;), as form
+// submission does.
+func encEncodeNCR(s, name string) []byte {
+	if name == "" || name == encUTF8 {
+		return []byte(s)
+	}
+	e, err := htmlindex.Get(strings.ToLower(name))
+	if err != nil {
+		return []byte(s)
+	}
+	if out, err := e.NewEncoder().String(s); err == nil {
+		return []byte(out)
+	}
+	var b []byte
+	for _, r := range s {
+		if out, err := e.NewEncoder().String(string(r)); err == nil {
+			b = append(b, out...)
+		} else {
+			b = append(b, "&#"+strconv.Itoa(int(r))+";"...)
+		}
+	}
+	return b
 }
 
 // urlEncoding is the document's encoding as URL parsing uses it for

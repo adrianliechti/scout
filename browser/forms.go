@@ -2,8 +2,8 @@ package browser
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -648,9 +648,19 @@ type formEntry struct {
 	name, value string
 	file        bool       // an (unselected) file input: an empty File
 	obj         *js.Object // a Blob/File value (form-associated custom elements)
+	// a submitted File (submissionEntries): its name is value
+	fileType string
+	data     []byte
 }
 
 func (c *Context) formDataSet(form, submitter *html.Node) []formEntry {
+	return c.formEntryList(form, submitter, encUTF8)
+}
+
+// formEntryList is the HTML "constructing the entry list" without its
+// formdata event (FormData and form submission fire it, fetch.js): charset
+// is the encoding a _charset_ hidden input submits.
+func (c *Context) formEntryList(form, submitter *html.Node, charset string) []formEntry {
 	var out []formEntry
 	for _, n := range c.submittableElements(form) {
 		if c.isDisabled(n) {
@@ -696,9 +706,18 @@ func (c *Context) formDataSet(form, submitter *html.Node) []formEntry {
 					}
 				}
 			case isTag(n, "input") && inputType(n) == "file":
-				out = append(out, formEntry{name: name, file: true})
+				files := c.selectedFiles(n)
+				if len(files) == 0 {
+					out = append(out, formEntry{name: name, file: true})
+				}
+				for _, f := range files {
+					out = append(out, formEntry{name: name, obj: f})
+				}
+			case isTag(n, "input") && inputType(n) == "hidden" && strings.EqualFold(name, "_charset_"):
+				out = append(out, formEntry{name: name, value: charset})
 			case isTag(n, "textarea"):
-				out = append(out, formEntry{name: name, value: strings.ReplaceAll(c.controlValue(n), "\n", "\r\n")})
+				// (its newlines are normalized when the list is encoded)
+				out = append(out, formEntry{name: name, value: c.controlValue(n)})
 			default:
 				out = append(out, formEntry{name: name, value: c.controlValue(n)})
 			}
@@ -707,6 +726,23 @@ func (c *Context) formDataSet(form, submitter *html.Node) []formEntry {
 			}
 		}
 	skip:
+	}
+	return out
+}
+
+// selectedFiles returns the File objects a file input has selected.
+func (c *Context) selectedFiles(n *html.Node) []*js.Object {
+	l, ok := asObj(c.hstate().files[n])
+	if !ok {
+		return nil
+	}
+	var out []*js.Object
+	for i := 0; ; i++ {
+		f, ok := asObj(jsGet(l, itoa(i)))
+		if !ok {
+			break
+		}
+		out = append(out, f)
 	}
 	return out
 }
@@ -799,11 +835,11 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 	}
 	enctype, _ := pick("formenctype", "enctype")
 	enctype = strings.ToLower(enctype)
-	entries := c.formDataSet(form, submitter)
-	fd := c.realm.NewObject()
-	_ = fd
-	ev := c.newEventObject("Event", "formdata", true, false)
-	c.dispatch(c.wrap(form).Object(), ev)
+	charset := c.formEncoding(form)
+	entries, ok := c.submissionEntries(form, submitter, charset)
+	if !ok || !c.isConnected(form) {
+		return // already constructing its entry list, or removed meanwhile
+	}
 
 	// The browsing context the form targets (formtarget/target/<base target>).
 	navTarget := c.hyperlinkTarget(form, "target")
@@ -813,7 +849,7 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		}
 	}
 	if target.Scheme == "javascript" {
-		c.navigateTarget(navTarget, &navRequest{url: target, histIndex: -1})
+		c.formNavigate(form, func() { c.navigateTarget(navTarget, &navRequest{url: target, histIndex: -1}) })
 		return
 	}
 	req := &navRequest{method: http.MethodGet, referrer: c.url.String(), histIndex: -1,
@@ -822,44 +858,355 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		req.source = submitter
 	}
 	if method == "get" {
-		vals := url.Values{}
-		var parts []string
-		for _, e := range entries {
-			parts = append(parts, url.QueryEscape(e.name)+"="+url.QueryEscape(e.value))
-		}
-		_ = vals
-		target.RawQuery = strings.Join(parts, "&")
+		target.RawQuery = formURLEncoded(entries, charset)
 		req.url = target
 	} else {
 		req.method = http.MethodPost
 		req.url = target
 		switch enctype {
 		case "multipart/form-data":
-			var buf bytes.Buffer
-			w := multipart.NewWriter(&buf)
-			for _, e := range entries {
-				_ = w.WriteField(e.name, e.value)
-			}
-			_ = w.Close()
-			req.body = buf.Bytes()
-			req.contentType = w.FormDataContentType()
+			req.body, req.contentType = formMultipart(entries, charset)
 		case "text/plain":
 			var sb strings.Builder
 			for _, e := range entries {
-				fmt.Fprintf(&sb, "%s=%s\r\n", e.name, e.value)
+				sb.WriteString(formCRLF(e.name) + "=" + formCRLF(e.value) + "\r\n")
 			}
-			req.body = []byte(sb.String())
+			req.body = encEncodeNCR(sb.String(), charset)
 			req.contentType = "text/plain"
 		default:
-			var parts []string
-			for _, e := range entries {
-				parts = append(parts, url.QueryEscape(e.name)+"="+url.QueryEscape(e.value))
-			}
-			req.body = []byte(strings.Join(parts, "&"))
+			req.body = []byte(formURLEncoded(entries, charset))
 			req.contentType = "application/x-www-form-urlencoded"
 		}
 	}
-	c.navigateTarget(navTarget, req)
+	c.formNavigate(form, func() { c.navigateTarget(navTarget, req) })
+}
+
+// reflectAutofill installs a form control's autocomplete: its
+// IDL-exposed autofill value on getting, the attribute on setting.
+func (c *Context) reflectAutofill(cl *class) {
+	cl.accessor("autocomplete", func(this js.Value) (js.Value, error) {
+		return js.Str(autofillValue(c.thisElement(this))), nil
+	}, func(this js.Value, v js.Value) error {
+		c.setAttribute(c.thisElement(this), "autocomplete", toStr(v))
+		return nil
+	})
+}
+
+// autofillContact are the autofill field names a contact token (home,
+// work, ...) may precede.
+var autofillContact = map[string]bool{"tel": true, "tel-country-code": true, "tel-national": true,
+	"tel-area-code": true, "tel-local": true, "tel-local-prefix": true, "tel-local-suffix": true,
+	"tel-extension": true, "email": true, "impp": true}
+
+// autofillNormal are the other autofill field names.
+var autofillNormal = func() map[string]bool {
+	m := map[string]bool{}
+	for _, f := range strings.Fields(`name honorific-prefix given-name additional-name family-name
+		honorific-suffix nickname username new-password current-password one-time-code
+		organization-title organization street-address address-line1 address-line2 address-line3
+		address-level4 address-level3 address-level2 address-level1 country country-name postal-code
+		cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month
+		cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day
+		bday-month bday-year sex url photo`) {
+		m[f] = true
+	}
+	return m
+}()
+
+// autofillValue is a control's IDL-exposed autofill value (HTML's
+// autofill processing model): its autocomplete tokens normalized, or ""
+// when they are not a valid autofill detail (the default).
+func autofillValue(n *html.Node) string {
+	v, ok := getAttr(n, "autocomplete")
+	if !ok {
+		return ""
+	}
+	tokens := strings.FieldsFunc(strings.ToLower(v), func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' })
+	i := len(tokens) - 1
+	if i < 0 {
+		return ""
+	}
+	credential := false
+	if tokens[i] == "webauthn" {
+		if i == 0 {
+			if isTag(n, "input") && inputType(n) == "hidden" {
+				return ""
+			}
+			return "webauthn" // (alone, as in Chrome)
+		}
+		credential = true
+		i--
+	}
+	field := tokens[i]
+	max := 0
+	switch {
+	case field == "on" || field == "off":
+		max = 1
+	case autofillNormal[field]:
+		max = 3
+	case autofillContact[field]:
+		max = 4
+	default:
+		return ""
+	}
+	if credential {
+		if max == 1 {
+			return ""
+		}
+		max++
+	}
+	if len(tokens) > max {
+		return ""
+	}
+	anchor := isTag(n, "input") && inputType(n) == "hidden" // wears the autofill anchor mantle
+	if field == "on" || field == "off" {
+		if anchor {
+			return ""
+		}
+		return field
+	}
+	out := []string{field}
+	if credential {
+		out = append(out, "webauthn")
+	}
+	i--
+	if i >= 0 && autofillContact[field] {
+		switch tokens[i] {
+		case "home", "work", "mobile", "fax", "pager":
+			out = append([]string{tokens[i]}, out...)
+			i--
+		}
+	}
+	if i >= 0 && (tokens[i] == "shipping" || tokens[i] == "billing") {
+		out = append([]string{tokens[i]}, out...)
+		i--
+	}
+	if i >= 0 && strings.HasPrefix(tokens[i], "section-") {
+		out = append([]string{tokens[i]}, out...)
+		i--
+	}
+	if i >= 0 {
+		return ""
+	}
+	return strings.Join(out, " ")
+}
+
+// submitDeferral holds the last submission a form's submit() made while
+// one of its submit buttons was being clicked.
+type submitDeferral struct {
+	last       func()
+	activating bool // the button's activation behavior runs
+	superseded bool // and its submission navigated
+}
+
+// formNavigate navigates for a form submission, unless one of the form's
+// submit buttons is being clicked: as in Chrome, the button's own
+// submission then supersedes what its click handlers submit(), and when
+// it doesn't navigate (the click or its submit event canceled) the last
+// of those does (js_events.go). A later navigation of the target frame
+// replaces an earlier one, so submissions to several frames all navigate.
+func (c *Context) formNavigate(form *html.Node, navigate func()) {
+	if d := c.hstate().submitDefer[form]; d != nil {
+		if !d.activating {
+			d.last = navigate
+			return
+		}
+		d.superseded = true
+	}
+	navigate()
+}
+
+// submitButtonForm returns the form a submit button submits, or nil.
+func (c *Context) submitButtonForm(n *html.Node) *html.Node {
+	switch {
+	case isTag(n, "input"):
+		if t := inputType(n); t != "submit" && t != "image" {
+			return nil
+		}
+	case isTag(n, "button"):
+		if buttonType(n) != "submit" {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return c.formOwner(n)
+}
+
+// controlActivates reports whether a button's or input's activation
+// behavior handles the click: submits or resets its form, checks it, or
+// opens a file chooser or picker. A click on one that doesn't, inside a
+// link, follows the link, as in all engines (the HTML standard's issue
+// 10032); a popover it toggles still toggles.
+func (c *Context) controlActivates(n *html.Node) bool {
+	if isTag(n, "button") {
+		return buttonType(n) != "button" && c.formOwner(n) != nil
+	}
+	switch inputType(n) {
+	case "checkbox", "radio", "file", "color", "date", "datetime-local", "month", "time", "week":
+		return true
+	case "submit", "image", "reset":
+		return c.formOwner(n) != nil
+	}
+	return false
+}
+
+// enclosingLink returns the hyperlink (<a> or <area> with href) n is in.
+func enclosingLink(n *html.Node) *html.Node {
+	for p := n.Parent; p != nil && p.Type == html.ElementNode; p = p.Parent {
+		if isTag(p, "a", "area") && hasAttr(p, "href") {
+			return p
+		}
+	}
+	return nil
+}
+
+// beginSubmitDeferral starts deferring form's submit() navigations for the
+// click of one of its submit buttons; it returns the deferral it replaces.
+func (c *Context) beginSubmitDeferral(form *html.Node) *submitDeferral {
+	hs := c.hstate()
+	if hs.submitDefer == nil {
+		hs.submitDefer = map[*html.Node]*submitDeferral{}
+	}
+	prev := hs.submitDefer[form]
+	hs.submitDefer[form] = &submitDeferral{}
+	return prev
+}
+
+// endSubmitDeferral ends the click's deferral and returns it.
+func (c *Context) endSubmitDeferral(form *html.Node, prev *submitDeferral) *submitDeferral {
+	hs := c.hstate()
+	d := hs.submitDefer[form]
+	if prev != nil {
+		hs.submitDefer[form] = prev
+	} else {
+		delete(hs.submitDefer, form)
+	}
+	return d
+}
+
+// formEncoding is the HTML "picking an encoding for the form": the first
+// encoding accept-charset names, else the document's, as an output
+// encoding (UTF-16 and replacement submit UTF-8).
+func (c *Context) formEncoding(form *html.Node) string {
+	enc := c.charset
+	if v, ok := getAttr(form, "accept-charset"); ok {
+		enc = encUTF8
+		for _, label := range strings.Fields(v) {
+			if e := encGetEncoding(label); e != "" {
+				enc = e
+				break
+			}
+		}
+	}
+	switch enc {
+	case "", "UTF-16LE", "UTF-16BE", "replacement":
+		enc = encUTF8
+	}
+	return enc
+}
+
+// submissionEntries constructs a submitted form's entry list, with its
+// formdata event (fetch.js): files carry their names, types and bytes.
+// ok is false when the form is already constructing one.
+func (c *Context) submissionEntries(form, submitter *html.Node, charset string) ([]formEntry, bool) {
+	fn, ok := assertFunction(jsGet(c.native, "formSubmissionEntries"))
+	if !ok {
+		return c.formEntryList(form, submitter, charset), true
+	}
+	sub := js.Undefined
+	if submitter != nil {
+		sub = c.wrap(submitter)
+	}
+	v, err := fn(js.Undefined, c.wrap(form), sub, js.Str(charset))
+	l, isObj := asObj(v)
+	if err != nil || !isObj {
+		return nil, false
+	}
+	var out []formEntry
+	n, _ := arrayLen(l)
+	for i := range n {
+		e, ok := asObj(jsGet(l, itoa(i)))
+		if !ok {
+			continue
+		}
+		entry := formEntry{name: toStr(jsGet(e, "0"))}
+		if f, ok := asObj(jsGet(e, "1")); ok {
+			entry.obj, entry.file = f, true
+			entry.value = toStr(jsGet(e, "2"))
+			entry.fileType = toStr(jsGet(e, "3"))
+			if b, ok := asObj(jsGet(e, "4")); ok {
+				entry.data, _ = b.Bytes()
+			}
+		} else {
+			entry.value = toStr(jsGet(e, "1"))
+		}
+		out = append(out, entry)
+	}
+	return out, true
+}
+
+// formCRLF normalizes newlines to CRLF, as the form encodings do.
+func formCRLF(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// formURLEncoded is the application/x-www-form-urlencoded serializer of an
+// entry list (a file submits its name) in charset.
+func formURLEncoded(entries []formEntry, charset string) string {
+	keep := func(b byte) bool {
+		return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '*' || b == '-' || b == '.' || b == '_'
+	}
+	enc := func(s string) string {
+		s = formCRLF(s)
+		var out string
+		if charset == encUTF8 || charset == "" {
+			out = pctEncodeString(s, func(b byte) bool { return !keep(b) && b != ' ' })
+		} else {
+			out = encPctEncodeQuery(s, charset, func(b byte) bool { return !keep(b) && b != ' ' })
+		}
+		return strings.ReplaceAll(out, " ", "+")
+	}
+	parts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		parts = append(parts, enc(e.name)+"="+enc(e.value))
+	}
+	return strings.Join(parts, "&")
+}
+
+// formMultipart is the multipart/form-data encoding of an entry list in
+// charset, and its Content-Type with the boundary.
+func formMultipart(entries []formEntry, charset string) ([]byte, string) {
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	boundary := "----WebKitFormBoundary" + fmt.Sprintf("%x", rnd)
+	esc := strings.NewReplacer("\n", "%0A", "\r", "%0D", "\"", "%22")
+	var buf bytes.Buffer
+	for _, e := range entries {
+		buf.WriteString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"")
+		buf.Write(encEncodeNCR(esc.Replace(formCRLF(e.name)), charset))
+		if e.file {
+			buf.WriteString("\"; filename=\"")
+			buf.Write(encEncodeNCR(esc.Replace(e.value), charset))
+			typ := e.fileType
+			if typ == "" {
+				typ = "application/octet-stream"
+			}
+			buf.WriteString("\"\r\nContent-Type: " + typ + "\r\n\r\n")
+			buf.Write(e.data)
+		} else {
+			buf.WriteString("\"\r\n\r\n")
+			buf.Write(encEncodeNCR(formCRLF(e.value), charset))
+		}
+		buf.WriteString("\r\n")
+	}
+	buf.WriteString("--" + boundary + "--\r\n")
+	return buf.Bytes(), "multipart/form-data; boundary=" + boundary
 }
 
 func (c *Context) resetForm(form *html.Node) {
@@ -980,7 +1327,8 @@ func (c *Context) installFormElements() {
 			c.lyStateChanged(c.thisElement(this))
 			return nil
 		})
-	for _, a := range []string{"placeholder", "min", "max", "step", "pattern", "accept", "alt", "autocomplete", "dirName"} { // inputMode: HTMLElement's
+	c.reflectAutofill(input)
+	for _, a := range []string{"placeholder", "min", "max", "step", "pattern", "accept", "alt", "dirName"} { // inputMode: HTMLElement's
 		c.reflectString(input, a, strings.ToLower(a))
 	}
 	c.reflectURL(input, "src", "src")
@@ -1060,7 +1408,8 @@ func (c *Context) installFormElements() {
 		return js.Int(int64(utf16Len(c.controlValue(c.thisElement(this))))), nil
 	})
 	ta.getter("type", func(this js.Value) (js.Value, error) { return js.Str("textarea"), nil })
-	for _, a := range []string{"placeholder", "wrap", "autocomplete", "dirName"} {
+	c.reflectAutofill(ta)
+	for _, a := range []string{"placeholder", "wrap", "dirName"} {
 		c.reflectString(ta, a, strings.ToLower(a))
 	}
 	c.reflectBool(ta, "readOnly", "readonly")
@@ -1130,7 +1479,7 @@ func (c *Context) installFormElements() {
 	c.reflectBool(sel, "multiple", "multiple")
 	c.reflectBool(sel, "required", "required")
 	c.reflectULong(sel, "size", "size", 0, false)
-	c.reflectString(sel, "autocomplete", "autocomplete")
+	c.reflectAutofill(sel)
 	sel.method("item", func(call *js.Call) (js.Value, error) {
 		opts := c.selectOptions(c.thisElement(call.This()))
 		i := int64(toUint32(call.Arg(0)))
@@ -1276,7 +1625,7 @@ func (c *Context) installFormElements() {
 	c.reflectString(form, "target", "target")
 	c.reflectString(form, "rel", "rel")
 	c.reflectString(form, "acceptCharset", "accept-charset")
-	c.reflectString(form, "autocomplete", "autocomplete")
+	c.reflectEnum(form, "autocomplete", "autocomplete", []string{"on", "off"}, "on", "on")
 	c.reflectBool(form, "noValidate", "novalidate")
 	form.getter("relList", func(this js.Value) (js.Value, error) { return c.tokenList(c.thisElement(this), "rel"), nil })
 	form.getter("elements", func(this js.Value) (js.Value, error) {
@@ -1371,10 +1720,23 @@ func (c *Context) installFormElements() {
 	out.getter("htmlFor", func(this js.Value) (js.Value, error) { return c.tokenList(c.thisElement(this), "for"), nil })
 }
 
+// buttonType is a <button>'s type state: submit, reset or button. A
+// missing or invalid type is the auto state: a command invoker
+// (commandfor) is a plain button, any other a submit button.
+func buttonType(n *html.Node) string {
+	switch t := strings.ToLower(attr(n, "type")); t {
+	case "submit", "reset", "button":
+		return t
+	}
+	if hasAttr(n, "commandfor") {
+		return "button"
+	}
+	return "submit"
+}
+
 func (c *Context) isSubmitButton(n *html.Node) bool {
 	if isTag(n, "button") {
-		t := strings.ToLower(attr(n, "type"))
-		return t == "" || t == "submit" || (t != "reset" && t != "button")
+		return buttonType(n) == "submit"
 	}
 	if isTag(n, "input") {
 		t := inputType(n)

@@ -160,8 +160,12 @@ func (c *Context) installNetwork() {
 			return js.Undefined, js.TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.")
 		}
 		submitter := c.nodeArg(call.Arg(1))
+		charset := encUTF8
+		if v := call.Arg(2); !isNullish(v) {
+			charset = toStr(v)
+		}
 		var items []any
-		for _, e := range c.formDataSet(form, submitter) {
+		for _, e := range c.formEntryList(form, submitter, charset) {
 			if e.obj != nil {
 				items = append(items, vm.NewArray(js.Str(e.name), e.obj.Value(), js.Bool(false)))
 				continue

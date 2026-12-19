@@ -168,6 +168,22 @@ func (c *Context) installSelectionAPI(cl *class) {
 			c.throwDOM("InvalidStateError", "The input element's type ('"+inputType(n)+"') does not support selection.")
 		}
 	}
+	fireSelect := func(n *html.Node) {
+		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
+			c.dispatchSimple(c.wrap(n), "select", true, false)
+			return js.Undefined, nil
+		}), 0, false, nil)
+	}
+	// setSelection is the API's "set the selection range": a change queues
+	// a select event (typing moves the selection without one).
+	setSelection := func(n *html.Node, start, end int, dir string) {
+		s0, e0 := c.textSelection(n)
+		d0 := c.selectionDirection(n)
+		c.setTextSelection(n, start, end, dir)
+		if s1, e1 := c.textSelection(n); s1 != s0 || e1 != e0 || c.selectionDirection(n) != d0 {
+			fireSelect(n)
+		}
+	}
 	cl.accessor("selectionStart", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		if !selectionAPIApplies(n) {
@@ -180,7 +196,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 		check(n)
 		start := selectionOffset(v)
 		_, end := c.textSelection(n)
-		c.setTextSelection(n, start, max(start, end), c.selectionDirection(n))
+		setSelection(n, start, max(start, end), c.selectionDirection(n))
 		return nil
 	})
 	cl.accessor("selectionEnd", func(this js.Value) (js.Value, error) {
@@ -194,7 +210,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 		n := c.thisElement(this)
 		check(n)
 		start, _ := c.textSelection(n)
-		c.setTextSelection(n, start, selectionOffset(v), c.selectionDirection(n))
+		setSelection(n, start, selectionOffset(v), c.selectionDirection(n))
 		return nil
 	})
 	cl.accessor("selectionDirection", func(this js.Value) (js.Value, error) {
@@ -211,7 +227,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 		if !v.IsNull() {
 			dir = toStr(v)
 		}
-		c.setTextSelection(n, s, e, dir)
+		setSelection(n, s, e, dir)
 		return nil
 	})
 	cl.method("select", func(call *js.Call) (js.Value, error) {
@@ -220,10 +236,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 			return js.Undefined, nil
 		}
 		c.setTextSelection(n, 0, math.MaxInt32, "none")
-		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
-			c.dispatchSimple(c.wrap(n), "select", true, false)
-			return js.Undefined, nil
-		}), 0, false, nil)
+		fireSelect(n)
 		return js.Undefined, nil
 	})
 	cl.method("setSelectionRange", func(call *js.Call) (js.Value, error) {
@@ -234,11 +247,18 @@ func (c *Context) installSelectionAPI(cl *class) {
 			dir = toStr(d)
 		}
 		check(n)
-		c.setTextSelection(n, start, end, dir)
+		setSelection(n, start, end, dir)
 		return js.Undefined, nil
 	})
 	cl.method("setRangeText", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
+		if call.Len() == 0 {
+			iface := "HTMLInputElement"
+			if isTag(n, "textarea") {
+				iface = "HTMLTextAreaElement"
+			}
+			return js.Undefined, js.TypeError("Failed to execute 'setRangeText' on '" + iface + "': 1 argument required, but only 0 present.")
+		}
 		if call.Len() == 2 {
 			return js.Undefined, js.TypeError("Failed to execute 'setRangeText': 2 arguments is not a valid overload.")
 		}
@@ -291,7 +311,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 				selEnd = newEnd
 			}
 		}
-		c.setTextSelection(n, selStart, selEnd, c.selectionDirection(n))
+		setSelection(n, selStart, selEnd, c.selectionDirection(n))
 		return js.Undefined, nil
 	})
 }
