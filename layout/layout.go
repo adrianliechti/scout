@@ -1018,6 +1018,10 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if x1 < x0 {
 			x1 = x0
 		}
+		if f.RTL {
+			// right to left: offsets run from the right edge
+			x0, x1 = 2*f.X+f.W-x1, 2*f.X+f.W-x0
+		}
 		out = append(out, b.Xform().Rect(Rect{x0, f.Y, x1 - x0, f.H}))
 	}
 	return out
@@ -1041,6 +1045,9 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 		}
 	}
 	f := b.Frags[best]
+	if f.RTL {
+		x = 2*f.X + f.W - x // offsets run from the right edge
+	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
 		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
@@ -1077,7 +1084,11 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 		}
 	}
 	off = min(max(off, f.Start), f.End)
-	return Rect{X: f.X + t.textWidth(b, n.Data[f.Start:f.End], off-f.Start), Y: f.Y, H: f.H}, true
+	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	if f.RTL {
+		return Rect{X: f.X + f.W - w, Y: f.Y, H: f.H}, true
+	}
+	return Rect{X: f.X + w, Y: f.Y, H: f.H}, true
 }
 
 // TextFrags returns the fragments of text node n's box, in document

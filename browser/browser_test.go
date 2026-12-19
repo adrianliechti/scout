@@ -610,3 +610,51 @@ func TestRTLScroll(t *testing.T) {
   return r.join();
 })()`, "310,0,-50,-15,0,-200,300,-50,0"}})
 }
+
+// TestRTLAbsStatic checks that an absolutely positioned block-level box
+// with left and right auto starts at the right edge right to left (values
+// from Chrome 158).
+func TestRTLAbsStatic(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>body{margin:0} span{display:inline-block;width:10px;height:5px}</style>
+<div dir=rtl style="width:300px;padding:0 7px;position:relative"><div id=a style="position:absolute;width:20px;height:5px"></div><div id=b style="position:absolute;height:5px;margin-right:4px"><span></span></div>text<div id=c style="position:absolute;width:20px;height:5px"></div> more</div>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`['a', 'b', 'c'].map(id => {
+  const r = document.getElementById(id).getBoundingClientRect();
+  return id + ':' + r.left + '/' + r.width;
+}).join(' ')`, "a:287/20 b:293/10 c:287/20"}})
+}
+
+// TestRTLLogicalProperties checks that inline-start/end properties map to
+// the right side right to left (values from Chrome 158).
+func TestRTLLogicalProperties(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>body{margin:0} #a{margin-inline-start:10px;padding-inline-end:5px;border-inline-start:3px solid;border-start-start-radius:4px;width:50px;height:5px} #r{position:relative;width:200px;height:20px} #c{position:absolute;inset-inline-start:7px;width:10px;height:5px} ul{margin:0}</style><div dir=rtl style="width:200px"><div id=a></div><div id=r><div id=c></div></div><ul id=u><li>x</li></ul></div>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`(() => { const g = id => getComputedStyle(document.getElementById(id)); const r = id => document.getElementById(id).getBoundingClientRect(); const a = g("a"); return [a.marginLeft, a.marginRight, a.marginInlineStart, a.paddingLeft, a.paddingRight, a.paddingInlineEnd, a.borderLeftWidth, a.borderRightWidth, a.borderTopRightRadius, a.borderTopLeftRadius, r("a").left, g("c").left, g("c").right, g("c").insetInlineStart, r("c").left, g("u").paddingRight, g("u").paddingLeft].join(); })()`, "0px,10px,10px,5px,0px,5px,0px,3px,4px,0px,132,183px,7px,7px,183,40px,0px"}})
+}
+
+// TestBidiNumberSpaces checks that the spaces around a number in
+// right-to-left text stay on both sides of it: a word's trailing space
+// takes its own (right-to-left) level.
+func TestBidiNumberSpaces(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<p dir=rtl id=p style="width:300px;font:20px sans-serif">قبل 4 ساعة</p>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`(() => {
+  const t = document.getElementById('p').firstChild;
+  const rect = (s, e) => { const r = document.createRange(); r.setStart(t, s); r.setEnd(t, e); return r.getBoundingClientRect(); };
+  const before = rect(0, 3), num = rect(4, 5), after = rect(6, 10);
+  // visually: after, space, number, space, before
+  return [num.left - after.right > 2, before.left - num.right > 2, before.left - num.right < 10].join();
+})()`, "true,true,true"}})
+}

@@ -104,6 +104,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	}
 	if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
 		name = l
+		if cssSidedLR(l) && c.cssGet(es, "direction") == "rtl" {
+			name = cssSwapLR(l)
+		}
 	}
 	v := c.cssGet(es, name)
 	// resolved values that differ from the computed ones
@@ -391,7 +394,12 @@ func cssInitial(prop string) string {
 // logical/physical twin.
 func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
 	ex, k, m, ok := es.cascaded(prop, nil, false)
-	if twin := cssPhysicalToLogical[prop]; twin != "" {
+	twin := cssPhysicalToLogical[prop]
+	if twin != "" && cssSidedLR(prop) && c.cssGet(es, "direction") == "rtl" {
+		// right to left: the inline start is the right side
+		twin = cssPhysicalToLogical[cssSwapLR(prop)]
+	}
+	if twin != "" {
 		ex2, k2, m2, ok2 := es.cascaded(twin, nil, false)
 		if ok2 && (!ok || k.less(k2) || k == k2 && m2 == m && m.block.index(twin) > m.block.index(prop)) {
 			return ex2, k2, m2, true
