@@ -53,7 +53,12 @@ func (c *Context) activationTarget(n *html.Node) *html.Node {
 }
 
 func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
-	c.popoverTargetActivation(act, target) // popovertarget invokers (popover.go)
+	if isTag(act, "button") && c.autoTypeInForm(act) {
+		return // (commands.go)
+	}
+	if !isTag(act, "button") || c.attrAssociatedElement(act, "commandfor") == nil {
+		c.popoverTargetActivation(act, target) // popovertarget invokers (popover.go)
+	}
 	switch {
 	case isTag(act, "input"):
 		switch inputType(act) {
@@ -78,13 +83,16 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 		case "reset":
 			if f := c.formOwner(act); f != nil {
 				c.resetForm(f)
+				return
 			}
 		case "button":
 		default:
 			if f := c.formOwner(act); f != nil {
 				c.requestSubmit(f, act)
+				return
 			}
 		}
+		c.runCommand(act) // commands.go
 	case isTag(act, "a", "area"):
 		c.followLink(act)
 	case isTag(act, "label"):

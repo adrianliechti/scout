@@ -1617,7 +1617,7 @@ func (c *Context) installFormElements() {
 
 	// <button>
 	btn := c.classes["HTMLButtonElement"]
-	c.reflectEnum(btn, "type", "type", []string{"submit", "reset", "button"}, "submit", "submit")
+	c.installButtonCommands(btn) // type, command, commandForElement (commands.go)
 	c.reflectString(btn, "value", "value")
 	// PopoverInvokerElement
 	for _, cl := range []*class{btn, c.classes["HTMLInputElement"]} {
@@ -1742,14 +1742,14 @@ func (c *Context) installFormElements() {
 }
 
 // buttonType is a <button>'s type state: submit, reset or button. A
-// missing or invalid type is the auto state: a command invoker
-// (commandfor) is a plain button, any other a submit button.
+// missing or invalid type is the auto state: a command invoker (command
+// or commandfor) is a plain button, any other a submit button.
 func buttonType(n *html.Node) string {
 	switch t := strings.ToLower(attr(n, "type")); t {
 	case "submit", "reset", "button":
 		return t
 	}
-	if hasAttr(n, "commandfor") {
+	if hasAttr(n, "commandfor") || hasAttr(n, "command") {
 		return "button"
 	}
 	return "submit"

@@ -100,8 +100,8 @@ func (c *Context) runActivation(act, target *html.Node, checkedChanged bool) {
 	// listeners ran) doesn't keep the link it's in from being followed
 	if link := enclosingLink(act); link != nil && !c.handlesActivation(act) {
 		c.followLink(link)
-		if isTag(act, "button", "input") {
-			c.popoverTargetActivation(act, target)
+		if !(isTag(act, "button") && c.runCommand(act)) && isTag(act, "button", "input") {
+			c.popoverTargetActivation(act, target) // (commands.go, popover.go)
 		}
 		return
 	}

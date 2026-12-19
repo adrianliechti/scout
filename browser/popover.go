@@ -106,16 +106,19 @@ func (c *Context) checkPopoverValidity(n *html.Node, expectShowing, throw bool) 
 
 // firePopoverBeforeToggle fires beforetoggle and reports whether it wasn't
 // canceled.
-func (c *Context) firePopoverBeforeToggle(n *html.Node, oldState, newState string, cancelable bool) bool {
+func (c *Context) firePopoverBeforeToggle(n *html.Node, oldState, newState string, cancelable bool, source *html.Node) bool {
 	ev := c.newEventObject("ToggleEvent", "beforetoggle", false, cancelable)
 	c.setEventField(ev, "oldState", oldState)
 	c.setEventField(ev, "newState", newState)
+	if source != nil {
+		c.setEventField(ev, "source", c.wrap(source))
+	}
 	return c.dispatch(c.wrap(n).Object(), ev)
 }
 
 // queuePopoverToggle implements "queue a popover toggle event task":
 // pending toggle events of the same popover coalesce into one.
-func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string) {
+func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, source *html.Node) {
 	st := c.popoverStateOf(n)
 	if st.pending {
 		oldState = st.pendingOld
@@ -131,6 +134,9 @@ func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string) {
 		ev := c.newEventObject("ToggleEvent", "toggle", false, false)
 		c.setEventField(ev, "oldState", oldState)
 		c.setEventField(ev, "newState", newState)
+		if source != nil {
+			c.setEventField(ev, "source", c.wrap(source))
+		}
 		c.dispatch(c.wrap(n).Object(), ev)
 		return js.Undefined, nil
 	}), 0, false, nil)
@@ -149,7 +155,7 @@ func (c *Context) showPopover(n *html.Node, throw bool, invoker *html.Node) {
 			st.toggling = false
 		}
 	}()
-	if !c.firePopoverBeforeToggle(n, "closed", "open", true) {
+	if !c.firePopoverBeforeToggle(n, "closed", "open", true, invoker) {
 		return
 	}
 	if !c.checkPopoverValidity(n, false, throw) {
@@ -175,11 +181,17 @@ func (c *Context) showPopover(n *html.Node, throw bool, invoker *html.Node) {
 	st.showing = true
 	c.elemStateVersion++
 	st.invoker = invoker
-	c.queuePopoverToggle(n, "closed", "open")
+	c.queuePopoverToggle(n, "closed", "open", invoker)
 }
 
 // hidePopover implements "hide popover" (focus restoration not modeled).
 func (c *Context) hidePopover(n *html.Node, fireEvents, throw bool) {
+	c.hidePopoverFrom(n, fireEvents, throw, nil)
+}
+
+// hidePopoverFrom hides a popover for source, an invoker (its toggle
+// events' source), or nil.
+func (c *Context) hidePopoverFrom(n *html.Node, fireEvents, throw bool, source *html.Node) {
 	if !c.checkPopoverValidity(n, true, throw) {
 		return
 	}
@@ -205,14 +217,14 @@ func (c *Context) hidePopover(n *html.Node, fireEvents, throw bool) {
 		}
 	}
 	if fireEvents {
-		c.firePopoverBeforeToggle(n, "open", "closed", false)
+		c.firePopoverBeforeToggle(n, "open", "closed", false, source)
 		if !c.checkPopoverValidity(n, true, throw) {
 			return
 		}
 	}
 	c.popoverSetHidden(n, st)
 	if fireEvents {
-		c.queuePopoverToggle(n, "open", "closed")
+		c.queuePopoverToggle(n, "open", "closed", source)
 	}
 }
 
@@ -255,7 +267,7 @@ func (c *Context) popoverTargetActivation(node, target *html.Node) {
 	case action == "show" && showing, action == "hide" && !showing:
 		return
 	case showing:
-		c.hidePopover(pop, true, false)
+		c.hidePopoverFrom(pop, true, false, node)
 	case c.checkPopoverValidity(pop, false, false):
 		c.showPopover(pop, false, node)
 	}
