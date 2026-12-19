@@ -10,6 +10,10 @@
 // Measurement is shaping-free: glyph advances plus GPOS pair kerning, which
 // browsers apply by default. Line metrics are rounded like Chrome's (ascent,
 // descent and line gap each to a whole pixel).
+//
+// Parse reads other fonts (a page's web fonts) from TrueType, OpenType or
+// WOFF data; glyph.go has the outlines and ink bounds text drawn as shapes
+// needs.
 package font
 
 import (
@@ -63,6 +67,9 @@ type Font struct {
 	xHeight, capHeight       float64
 	avgCharWidth             float64
 	maxCharWidth             float64 // the head table's bounding box width
+	// the OS/2 table's typographic ascender and descender (positive),
+	// whatever USE_TYPO_METRICS says; zero without the table
+	typoAscent, typoDescent float64
 
 	// dense rune table for runes < denseRunes: glyph index and advance
 	dense []glyphInfo
@@ -70,6 +77,8 @@ type Font struct {
 	other map[rune]glyphInfo
 
 	kern kernTable
+
+	glyphs glyphCache // outlines and their bounds (glyph.go)
 }
 
 type glyphInfo struct {
@@ -159,6 +168,11 @@ func ClassOf(families []string) Class {
 	return Serif
 }
 
+// Known returns the class of a family name the package stands in for: a
+// generic family or a common installed font (Arial, Times New Roman).
+// ok is false for other names, web fonts among them.
+func Known(name string) (c Class, ok bool) { return classOfName(name) }
+
 var cache sync.Map // family name → Class (or -1: unknown)
 
 func classOfName(name string) (Class, bool) {
@@ -242,7 +256,13 @@ func (f *Font) parse() error {
 	if _, err := io.Copy(&b, zr); err != nil {
 		return err
 	}
-	f.data = b.Bytes()
+	return f.parseData(b.Bytes())
+}
+
+// parseData reads the tables of an OpenType font.
+func (f *Font) parseData(data []byte) error {
+	var err error
+	f.data = data
 	if f.sf, err = sfnt.Parse(f.data); err != nil {
 		return err
 	}
@@ -258,6 +278,7 @@ func (f *Font) parse() error {
 	}
 	if t := tables["OS/2"]; len(t) >= 78 {
 		f.avgCharWidth = float64(i16(t, 2))
+		f.typoAscent, f.typoDescent = float64(i16(t, 68)), -float64(i16(t, 70))
 		if u16(t, 62)&(1<<7) != 0 && len(t) >= 74 { // USE_TYPO_METRICS
 			f.ascent = float64(i16(t, 68))
 			f.descent = -float64(i16(t, 70))

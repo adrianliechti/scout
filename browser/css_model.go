@@ -725,6 +725,15 @@ func (bc *cssBuildCtx) descriptorBlock(vals []cssValue, owner *cssRule) *cssDecl
 	blk := cssParseBlock(vals, false)
 	for _, d := range blk.decls {
 		v := strings.TrimSpace(cssSerializeValues(d.value))
+		if owner != nil && owner.kind == cssRuleFontFace && strings.EqualFold(d.name, "unicode-range") {
+			// <urange> is read from the tokens' text (CSS Syntax 3 §7.1),
+			// which serializing the tokens would lose
+			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(d.value)))
+			if !ok {
+				continue
+			}
+			v = serializeUnicodeRange(rs)
+		}
 		if v == "" {
 			continue
 		}
