@@ -240,7 +240,24 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 // to left): its horizontal scroll offset then runs from -(ScrollW - the
 // padding box width) to 0.
 func (b *Box) ScrollsRTL() bool {
-	return b.Style != nil && b.Style.RTL && !b.Style.VerticalRL && b.Field == nil
+	st := b.Style
+	if st == nil || st.Vertical || b.Field != nil {
+		return false
+	}
+	rtl := st.RTL
+	if b.kind == kFlex {
+		// a flex container's origin is at its main start (rows) or cross
+		// start (columns)
+		switch st.FlexDirection {
+		case FlexRowReverse:
+			rtl = !rtl
+		case FlexColumn, FlexColumnReverse:
+			if st.FlexWrap == FlexWrapReverse {
+				rtl = !rtl
+			}
+		}
+	}
+	return rtl
 }
 
 // firstBaseline returns the baseline of b's first line relative to its

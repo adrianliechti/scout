@@ -587,7 +587,8 @@ func TestRTLScroll(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := p.SetContent(ctx, `<style>body{margin:0}</style>
-<div id=s dir=rtl style="width:100px;height:50px;overflow:auto;padding:0 5px"><div style="width:300px;height:10px"></div><div style="display:flex;gap:10px"><div id=i1 style="flex:none;width:80px;height:10px"></div><div id=i2 style="flex:none;width:80px;height:10px"></div></div></div>`); err != nil {
+<div id=s dir=rtl style="width:100px;height:50px;overflow:auto;padding:0 5px"><div style="width:300px;height:10px"></div><div style="display:flex;gap:10px"><div id=i1 style="flex:none;width:80px;height:10px"></div><div id=i2 style="flex:none;width:80px;height:10px"></div></div></div>
+<div id=rr style="display:flex;flex-direction:row-reverse;width:100px;height:50px;overflow:auto"><div style="flex:none;width:300px;height:10px"></div></div>`); err != nil {
 		t.Fatal(err)
 	}
 	expectEval(t, p, [][2]string{{`(() => {
@@ -599,6 +600,13 @@ func TestRTLScroll(t *testing.T) {
   r.push(s.scrollLeft);
   s.scrollLeft = -1000;
   r.push(s.scrollLeft);
+  // a row-reverse flex container's origin is at its main start, the right
+  const rr = document.getElementById('rr');
+  r.push(rr.scrollWidth);
+  rr.scrollLeft = -50;
+  r.push(rr.scrollLeft);
+  rr.scrollLeft = 50;
+  r.push(rr.scrollLeft);
   return r.join();
-})()`, "310,0,-50,-15,0,-200"}})
+})()`, "310,0,-50,-15,0,-200,300,-50,0"}})
 }

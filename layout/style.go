@@ -631,6 +631,7 @@ type Style struct {
 	WordSpacing    float64
 	TextTransform  TextTransform
 	VerticalRL     bool // vertical-rl with sideways text
+	Vertical       bool // any vertical writing mode (direction then runs vertically)
 	WhiteSpace     WhiteSpace
 	WordBreak      WordBreak
 	OverflowWrap   OverflowWrap
@@ -877,6 +878,7 @@ func Inherit(parent *Style) *Style {
 	s.LetterSpacing = parent.LetterSpacing
 	s.WordSpacing = parent.WordSpacing
 	s.VerticalRL = parent.VerticalRL
+	s.Vertical = parent.Vertical
 	s.TextTransform = parent.TextTransform
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak

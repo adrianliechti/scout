@@ -278,7 +278,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	reverse := st.FlexDirection == FlexRowReverse || st.FlexDirection == FlexColumnReverse
 	// right to left (horizontal writing): a row starts at the right,
 	// row-reverse at the left, and columns stack from the right
-	rtl := st.RTL && !st.VerticalRL
+	rtl := st.RTL && !st.Vertical
 	if row && rtl {
 		reverse = !reverse
 	}
@@ -460,7 +460,7 @@ func itemAlign(b *Box, container *Style) Align {
 		// a column's cross axis is the inline one: the item's own start is
 		// the container's cross start when their directions agree
 		col := container.FlexDirection == FlexColumn || container.FlexDirection == FlexColumnReverse
-		if col && b.Style.RTL != container.RTL && !container.VerticalRL {
+		if col && b.Style.RTL != container.RTL && !container.Vertical {
 			if a == AlignSelfStart {
 				return AlignEnd
 			}

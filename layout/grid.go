@@ -502,7 +502,7 @@ func gridSelf(b *Box, cst *Style, inline bool) Align {
 		case a == AlignSelfStart || a == AlignSelfEnd:
 			a = AlignLeft
 		}
-		if cst.RTL && !cst.VerticalRL {
+		if cst.RTL && !cst.Vertical {
 			a = swapLR(a)
 		}
 	}
@@ -1085,7 +1085,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			s.sizes[0] = cols[it.c0:minInt(it.c1, len(cols))]
 		}
 	}
-	rtl := st.RTL && !st.VerticalRL
+	rtl := st.RTL && !st.Vertical
 	jc := st.JustifyContent
 	if rtl {
 		// right to left: positions are mirrored below, so are left and right

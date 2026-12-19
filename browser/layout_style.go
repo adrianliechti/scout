@@ -594,6 +594,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.Color = lyColor(get("color"))
 	st.VerticalRL = get("writing-mode") == "vertical-rl" && get("text-orientation") != "upright"
+	wm := get("writing-mode")
+	st.Vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
