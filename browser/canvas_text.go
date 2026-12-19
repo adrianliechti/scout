@@ -436,8 +436,9 @@ func (tf *cvTextFont) faceFor(r rune) *cvFace {
 			return fc
 		}
 	}
-	// a face of another script (Arabic, CJK, ...), as text in documents
-	if f := font.FallbackFace(r, tf.bold); f != nil {
+	// an installed font of another script (Arabic, CJK, ...), as text in
+	// documents
+	if f := font.FallbackFace(r); f != nil {
 		fc := tf.fallback[f]
 		if fc == nil {
 			fc = &cvFace{f: f, oblique: tf.italic && !f.Italic(), bold: tf.bold && !f.Bold()}
