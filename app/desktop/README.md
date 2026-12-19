@@ -1,4 +1,4 @@
-# Scout Desktop
+# Scout
 
 A tabbed browser for macOS 14+ and Windows 11. Scout loads, runs and
 paints the pages. Native surfaces display the page pixels. The platform
@@ -111,6 +111,6 @@ for the rounded background. The Windows build uses Scout's SVG renderer
 to keep the background transparent.
 
 `task build` packages the app with go-shell's `appbundle` tool. The output is
-`build/Scout Desktop.app` on macOS or `build/Scout Desktop.exe` on
-Windows. To cross-compile for Windows x64, run
+`build/Scout.app` on macOS or `build/Scout.exe` on Windows.
+To cross-compile for Windows x64, run
 `task build TARGET_OS=windows TARGET_ARCH=amd64`.

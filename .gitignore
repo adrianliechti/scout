@@ -17,3 +17,8 @@
 /.claude/
 /sjs
 /scout
+
+# release output and local settings
+/dist/
+/.task/
+/.env

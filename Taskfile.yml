@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+dotenv: ['.env']
+
+tasks:
+  release:cli:
+    desc: Release the Scout CLI for Linux, macOS and Windows
+    cmds:
+      - goreleaser release --clean -f .goreleaser.yml {{.CLI_ARGS}}
+
+  release:app:
+    desc: Release the Scout app for macOS and Windows
+    preconditions: &macos
+      - sh: test "{{OS}}" = darwin
+        msg: Run on macOS to build the Scout app.
+    cmds:
+      - goreleaser release --clean -f .goreleaser.app.yml {{.CLI_ARGS}}
+
+  release:
+    desc: Release the Scout CLI and app on the current Git tag
+    preconditions: *macos
+    cmds:
+      - task: release:cli
+      - task: release:app

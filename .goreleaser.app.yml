@@ -1,0 +1,48 @@
+version: 2
+project_name: scout-app
+dist: dist/app
+
+# Reuse the desktop build for native icons, resources and bundle metadata.
+before:
+  hooks:
+    - task --dir app/desktop build TARGET_OS=darwin TARGET_ARCH=arm64 APP_VERSION={{ .Version }}
+    - task --dir app/desktop build TARGET_OS=windows TARGET_ARCH=amd64 APP_VERSION={{ .Version }}
+
+builds:
+  - id: app
+    skip: true
+
+archives:
+  - id: macos-app
+    meta: true
+    formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_macOS_arm64"
+    files:
+      - src: "app/desktop/build/Scout.app/**/*"
+        dst: "Scout.app/Contents"
+  - id: windows-app
+    meta: true
+    formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_Windows_x86_64"
+    files:
+      - src: "app/desktop/build/Scout.exe"
+        dst: "Scout.exe"
+
+checksum:
+  name_template: "{{ .ProjectName }}_checksums.txt"
+
+changelog:
+  disable: true
+
+publishers:
+  - name: desktop-packages
+    ids: [macos-app, windows-app]
+    env:
+      - GITHUB_TOKEN={{ .Env.GITHUB_TOKEN }}
+    cmd: bash scripts/publish-app.sh {{ .Version }} {{ .Tag }} {{ .ArtifactPath }}
+
+release:
+  github:
+    owner: adrianliechti
+    name: scout
+  mode: append

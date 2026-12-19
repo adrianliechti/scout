@@ -46,6 +46,19 @@ go build -o bin/ ./cmd/...
 This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
 servers), `bin/sjs` (a JavaScript shell) and `bin/lptest` (a test runner).
 
+### Releases
+
+From the repository root on macOS, use Task, GoReleaser v2 and the Xcode
+command line tools. Run `task release -- --snapshot` to build the CLI and
+[Scout](app/desktop) in `dist/cli` and `dist/app` without publishing.
+
+To publish, check out a clean `vX.Y.Z` tag and set `GITHUB_TOKEN` with
+write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
+`adrianliechti/scoop-bucket`. Run `task release` for both packages on the
+same GitHub release, or use `task release:cli` and `task release:app`
+individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
+`scout` and `scout-app`.
+
 ## Command line
 
 ```sh
@@ -243,7 +256,7 @@ points at the local checkout.
 
 | App | Platforms | Run from the repository root |
 |---|---|---|
-| [Scout Desktop](app/desktop) | macOS and Windows 11 | `task -d app/desktop run -- go.dev` |
+| [Scout](app/desktop) | macOS and Windows 11 | `task -d app/desktop run -- go.dev` |
 | [Scout for Mac](app/mac) | macOS | `task -d app/mac run -- go.dev` |
 
 Each app has its own [Taskfile](https://taskfile.dev). Run `task build`

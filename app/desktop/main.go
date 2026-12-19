@@ -27,7 +27,7 @@ func main() {
 	}
 	handler, shutdown := application(strings.Join(os.Args[1:], " "), renderer)
 	err := shell.Run(shell.Options{
-		Title:      "Scout Desktop",
+		Title:      "Scout",
 		Handler:    handler,
 		Renderer:   renderer,
 		OnShutdown: shutdown,

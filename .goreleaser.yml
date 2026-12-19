@@ -1,0 +1,53 @@
+version: 2
+project_name: scout
+dist: dist/cli
+
+builds:
+  - main: ./cmd/scout
+    binary: scout
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  disable: true
+
+homebrew_casks:
+  - name: scout-cli
+    binaries: [scout]
+    repository:
+      owner: adrianliechti
+      name: homebrew-tap
+    commit_author: &author
+      name: Adrian Liechti
+      email: adrian@localhost
+    homepage: https://github.com/adrianliechti/scout
+    description: Headless browser for AI agents
+
+scoops:
+  - name: scout
+    repository:
+      owner: adrianliechti
+      name: scoop-bucket
+    commit_author: *author
+    homepage: https://github.com/adrianliechti/scout
+    description: Headless browser for AI agents
+    license: MIT
+
+release:
+  github:
+    owner: adrianliechti
+    name: scout
