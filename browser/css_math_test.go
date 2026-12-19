@@ -144,6 +144,25 @@ func TestCSSMathLayout(t *testing.T) {
 	}
 }
 
+// TestCalcPrecision checks that a simplified math function keeps every
+// digit of its numbers and reads back rounded as in Chrome: calc(100% / 3)
+// was stored as calc(33.3333%) and laid out at 299.9997px of 900px. A
+// division divides, as in Chrome: 100% times 1/3 is 33.33333333333333%,
+// not the 33.333333333333336% a written percentage gives.
+func TestCalcPrecision(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const w = document.createElement('div'); w.style.width = '900px'; document.body.append(w);
+  const mk = (width) => { const d = document.createElement('div'); d.style.cssText = 'height: 1px; width: ' + width; w.append(d); return d; };
+  const a = mk('calc(100% / 3)'), b = mk('calc(100% / 6 + 100% / 6)'), c = mk('33.333333333333336%'), d = mk('calc(100% / 3 - 10px)');
+  const width = (e) => e.getBoundingClientRect().width;
+  const e = mk('calc(1234567.5px + 1%)');
+  e.style.textIndent = 'calc(0.0000123456789px * 1)';
+  return [width(a) === width(c), width(b) === width(c), width(d) === width(c) - 10, a.style.width, getComputedStyle(a).width,
+    d.style.width, getComputedStyle(d).width, e.style.width, e.style.textIndent, a.getAttribute('style')].join(' | ');
+})()`, "true | true | true | calc(33.3333%) | 300px | calc(33.3333% - 10px) | 290px | calc(1% + 1.23457e+06px) | calc(1.23457e-05px) | height: 1px; width: calc(33.3333%);"}})
+}
+
 // TestCalcSimplify checks the calculation tree outside the cascade.
 func TestCalcSimplify(t *testing.T) {
 	parse := func(s string) *cssCalc {

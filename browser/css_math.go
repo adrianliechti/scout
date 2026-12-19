@@ -596,15 +596,27 @@ func (e *calcEnv) product(n *calcNode) *calcNode {
 		kids = append(kids, k)
 	}
 	for _, k := range n.kids {
+		if k.op == calcInvert {
+			// a number divides: 100% / 3 is 100% divided by 3, as Chrome
+			// computes it, not 100% times 1/3 (33.33333333333333%)
+			if in := e.simplify(k.kids[0]); in.op == calcLeaf && in.unit == "" {
+				push(&calcNode{op: calcInvert, kids: []*calcNode{in}, typ: k.typ})
+				continue
+			}
+		}
 		push(e.simplify(k))
 	}
 	num, hasNum := 1.0, false
 	others := kids[:0:0]
 	for _, k := range kids {
-		if k.op == calcLeaf && k.unit == "" {
+		switch {
+		case k.op == calcLeaf && k.unit == "":
 			num *= k.val
 			hasNum = true
-		} else {
+		case calcIsNumberInverse(k):
+			num /= k.kids[0].val
+			hasNum = true
+		default:
 			others = append(others, k)
 		}
 	}
@@ -613,17 +625,17 @@ func (e *calcEnv) product(n *calcNode) *calcNode {
 		return calcLeafNode(num, "")
 	case len(others) == 1 && others[0].op == calcLeaf:
 		k := others[0]
-		return &calcNode{op: calcLeaf, val: num * k.val, unit: k.unit, typ: k.typ}
+		return &calcNode{op: calcLeaf, val: calcOrderedProduct(kids, nil), unit: k.unit, typ: k.typ}
 	case len(others) == 1 && others[0].op == calcSum && allLeaves(others[0].kids):
 		s := others[0]
 		out := &calcNode{op: calcSum, typ: s.typ}
 		for _, k := range s.kids {
-			out.kids = append(out.kids, &calcNode{op: calcLeaf, val: num * k.val, unit: k.unit, typ: k.typ})
+			out.kids = append(out.kids, &calcNode{op: calcLeaf, val: calcOrderedProduct(kids, map[*calcNode]*calcNode{s: k}), unit: k.unit, typ: k.typ})
 		}
 		return out
 	}
 	// leaves of canonical units (and their inverses) multiply out
-	val, canon := num, true
+	canon := true
 	for _, k := range others {
 		l := k
 		if k.op == calcInvert {
@@ -633,13 +645,9 @@ func (e *calcEnv) product(n *calcNode) *calcNode {
 			canon = false
 			break
 		}
-		if k.op == calcInvert {
-			val /= l.val
-		} else {
-			val *= l.val
-		}
 	}
 	if canon {
+		val := calcOrderedProduct(kids, nil)
 		if n.typ.isNumber() {
 			return calcLeafNode(val, "")
 		}
@@ -653,6 +661,29 @@ func (e *calcEnv) product(n *calcNode) *calcNode {
 		others = append([]*calcNode{calcLeafNode(num, "")}, others...)
 	}
 	return &calcNode{op: calcProduct, kids: others, typ: n.typ}
+}
+
+// calcIsNumberInverse reports whether k divides by a number.
+func calcIsNumberInverse(k *calcNode) bool {
+	return k.op == calcInvert && k.kids[0].op == calcLeaf && k.kids[0].unit == ""
+}
+
+// calcOrderedProduct evaluates a product of leaves and inverted leaves in
+// the order written, multiplying and dividing as Chrome does (in place of
+// a kid, the leaf sub gives).
+func calcOrderedProduct(kids []*calcNode, sub map[*calcNode]*calcNode) float64 {
+	v := 1.0
+	for _, k := range kids {
+		if s := sub[k]; s != nil {
+			k = s
+		}
+		if k.op == calcInvert {
+			v /= k.kids[0].val
+		} else {
+			v *= k.val
+		}
+	}
+	return v
 }
 
 var calcCanonUnits = [...]string{calcLength: "px", calcAngle: "deg", calcTime: "s", calcFrequency: "hz", calcResolution: "dppx", calcFlex: "fr", calcPercent: "%"}
@@ -1016,8 +1047,8 @@ func calcSorted(kids []*calcNode) []*calcNode {
 	return out
 }
 
-// calcValueString serializes a numeric value: six significant digits, and
-// the keywords for infinite and NaN values (`infinity * 1px`).
+// calcValueString serializes a numeric value: every digit (cssCalcNumber),
+// and the keywords for infinite and NaN values (`infinity * 1px`).
 func calcValueString(v float64, unit string) string {
 	if math.IsInf(v, 0) || math.IsNaN(v) {
 		s := "NaN"
@@ -1035,9 +1066,21 @@ func calcValueString(v float64, unit string) string {
 	return cssCalcNumber(v) + unit
 }
 
-// cssCalcNumber formats a number the way Chrome serializes math functions:
-// %g with six significant digits.
+// cssCalcNumber formats a number of a math function as scout stores it: %g
+// with every digit (the shortest text that reads back as the same double),
+// which writes an exponent below 1e-4 and from 1e6, where Chrome's six
+// digits do (cssCalcNumberRounded). Scripts read it rounded
+// (cssRoundNumbers).
 func cssCalcNumber(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(f, 'g', -1, 64)
+}
+
+// cssCalcNumberRounded formats a number the way Chrome serializes math
+// functions: %g with six significant digits.
+func cssCalcNumberRounded(f float64) string {
 	if f == 0 {
 		return "0"
 	}

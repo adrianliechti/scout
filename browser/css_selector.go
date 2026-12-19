@@ -259,7 +259,7 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 				}
 				s := cssSimpleSel{kind: cssSelPseudoElt, name: name, args: args}
 				if isFn {
-					s.text = "::" + name + "(" + cssSerializeValues(cssTrimWS(args)) + ")"
+					s.text = "::" + name + "(" + cssRoundNumbers(cssSerializeValues(cssTrimWS(args))) + ")"
 					if name == "slotted" {
 						sub, ok := cssParseSelectorList(args, false)
 						if !ok || len(sub.list) != 1 || len(sub.list[0].compounds) != 1 {
@@ -325,9 +325,9 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 					if _, err := compileSelector(":heading(" + cssSourceText(cssTrimWS(args)) + ")"); err != nil {
 						return comp, 0, false
 					}
-					s.text = ":" + name + "(" + cssSerializeValues(cssTrimWS(args)) + ")"
+					s.text = ":" + name + "(" + cssRoundNumbers(cssSerializeValues(cssTrimWS(args))) + ")"
 				default:
-					s.text = ":" + name + "(" + cssSerializeValues(cssTrimWS(args)) + ")"
+					s.text = ":" + name + "(" + cssRoundNumbers(cssSerializeValues(cssTrimWS(args))) + ")"
 				}
 			} else {
 				switch name {

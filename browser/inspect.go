@@ -30,7 +30,7 @@ func (c *Context) ComputedStyle(n *html.Node) [][2]string {
 	}
 	out := make([][2]string, 0, len(cssComputedList))
 	for _, name := range cssComputedList {
-		out = append(out, [2]string{name, c.cssComputedValue(n, "", name)})
+		out = append(out, [2]string{name, cssExposedValue(name, c.cssComputedValue(n, "", name))})
 	}
 	return out
 }
@@ -210,7 +210,7 @@ func blockDeclarations(b *cssDeclBlock) []StyleDeclaration {
 		if sh := cssExpandedShorthandOf(d.name); sh != "" && !b.descriptors {
 			longs := cssBlockExpansion(sh)
 			if v, imp, ok := b.shorthandValue(sh, longs); ok {
-				out = append(out, StyleDeclaration{Name: sh, Value: v, Important: imp})
+				out = append(out, StyleDeclaration{Name: sh, Value: cssExposedValue(sh, v), Important: imp})
 				for _, l := range longs {
 					done[l] = true
 				}
@@ -220,7 +220,7 @@ func blockDeclarations(b *cssDeclBlock) []StyleDeclaration {
 				continue
 			}
 		}
-		out = append(out, StyleDeclaration{Name: d.name, Value: d.value, Important: d.important})
+		out = append(out, StyleDeclaration{Name: d.name, Value: cssExposedValue(d.name, d.value), Important: d.important})
 		done[d.name] = true
 	}
 	return out
