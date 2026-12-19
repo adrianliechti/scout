@@ -520,14 +520,11 @@ func (c *Context) navigateTarget(target string, req *navRequest) {
 
 // relNoOpener applies a link's or form's rel to a navigation request: a
 // new window it opens gets no opener with noopener or noreferrer, or for
-// target=_blank without rel=opener (as in Chrome), and no referrer with
-// noreferrer.
+// target=_blank without rel=opener (as in Chrome). (noreferrer's referrer:
+// navigationReferrer.)
 func relNoOpener(el *html.Node, target string, req *navRequest) {
 	rel := strings.Fields(strings.Map(asciiLower, attr(el, "rel")))
 	has := func(k string) bool { return slices.Contains(rel, k) }
-	if has("noreferrer") {
-		req.referrer = ""
-	}
 	req.noopener = has("noreferrer") || has("noopener") ||
 		strings.EqualFold(strings.TrimSpace(target), "_blank") && !has("opener")
 }
@@ -774,7 +771,7 @@ func (f *frame) processAttributes(initial bool) {
 		}
 		u = aboutBlankURL
 	}
-	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.referrerTo(u), histIndex: -1}, c)
+	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), histIndex: -1}, c)
 }
 
 func usableURL(u *url.URL) bool {
@@ -1296,9 +1293,9 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			}
 		}
 	}
-	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), histIndex: -1}
+	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), histIndex: -1}
 	if noreferrer {
-		req.referrer = ""
+		req.referrer = navigationReferrer{}
 	}
 	f := c.bctx()
 	var nf *frame
@@ -1561,7 +1558,7 @@ func (c *Context) crossOriginLocation(f *frame) js.Value {
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
 		}
-		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), replace: replace, histIndex: -1}, entry)
+		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), replace: replace, histIndex: -1}, entry)
 	}
 	for _, name := range []string{"hash", "host", "hostname", "origin", "pathname", "port", "protocol", "search",
 		"ancestorOrigins", "assign", "reload", "toString", "valueOf"} {

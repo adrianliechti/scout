@@ -517,6 +517,37 @@ func (c *Context) domRect(b rect) js.Value {
 	return o.Value()
 }
 
+// SetPrefersDark updates prefers-color-scheme in the page and its frames
+// without resizing the viewport or reloading the document.
+func (p *Page) SetPrefersDark(dark bool) {
+	_ = p.Do(func(c *Context) {
+		if p.prefersDark == dark {
+			return
+		}
+		p.prefersDark = dark
+		docs := append([]*Context{c}, p.frameContexts()...)
+		for _, doc := range docs {
+			if doc != nil && doc.doc != nil && !doc.disposed {
+				doc.cssChanged()
+			}
+		}
+		for _, doc := range docs {
+			if doc != nil && doc.doc != nil && !doc.disposed {
+				doc.evaluateMediaQueries()
+			}
+		}
+	})
+}
+
+func (c *Context) evaluateMediaQueries() {
+	if c.native == nil || c.disposed {
+		return
+	}
+	if f, ok := assertFunction(jsGet(c.native, "mqlEvaluate")); ok {
+		_, _ = c.guard(func() (js.Value, error) { return f(js.Undefined) })
+	}
+}
+
 // viewportChanged records the viewport size a layout of c used. When it
 // differs from the last one seen, a task runs what the rendering update
 // runs for it: the resize event at the window, then media query lists'
@@ -537,9 +568,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 					return
 				}
 				c.dispatchSimple(c.window.Value(), "resize", false, false)
-				if f, ok := assertFunction(jsGet(c.native, "mqlEvaluate")); ok {
-					_, _ = c.guard(func() (js.Value, error) { return f(js.Undefined) })
-				}
+				c.evaluateMediaQueries()
 			})
 		}
 	}

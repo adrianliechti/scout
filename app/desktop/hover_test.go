@@ -13,9 +13,9 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// desktopMouse runs page.js with space around the viewport for the toolbar
-// and the other controls. Return the input the web view sends for each move.
-func desktopMouse(t *testing.T, b *browser.Browser) func(x, y float64) input {
+// desktopInputs runs page.js with space for the toolbar and returns the
+// messages sent by the web view for each group of interactions.
+func desktopInputs(t *testing.T, b *browser.Browser) func(func(*browser.Context)) []input {
 	t.Helper()
 	script, err := web.ReadFile("web/page.js")
 	if err != nil {
@@ -23,33 +23,45 @@ func desktopMouse(t *testing.T, b *browser.Browser) func(x, y float64) input {
 	}
 	window := b.NewPage()
 	window.AddBinding("sendInput")
-	var moves []input
+	var inputs []input
 	window.Subscribe(func(e browser.Event) {
 		if call, ok := e.(browser.BindingCalledEvent); ok {
 			var in input
 			if err := json.Unmarshal([]byte(call.Payload), &in); err != nil {
 				t.Error(err)
 			}
-			moves = append(moves, in)
+			inputs = append(inputs, in)
 		}
 	})
 	if err := window.SetContent(t.Context(), `<!doctype html><body style="margin:0;padding-left:20px">
 		<nav style="height:40px">Toolbar</nav>
-		<div class="viewport" style="width:240px;height:200px"><div class="page"></div></div>
+		<div class="viewport" tabindex="0" style="width:240px;height:200px"><div class="page"></div></div>
 		<script type="module">`+string(script)+`
 		new Page(document.body, (Type, data) => sendInput(JSON.stringify({Type, ...data})));
 		</script>`); err != nil {
 		t.Fatal(err)
 	}
 
-	return func(x, y float64) input {
+	return func(act func(*browser.Context)) []input {
 		t.Helper()
 		if err := window.Do(func(c *browser.Context) {
-			moves = nil
-			c.MouseEvent("mouseMoved", browser.MouseInit{X: x + 20, Y: y + 40})
+			inputs = nil
+			act(c)
 		}); err != nil {
 			t.Fatal(err)
 		}
+		return inputs
+	}
+}
+
+func desktopMouse(t *testing.T, b *browser.Browser) func(x, y float64) input {
+	t.Helper()
+	run := desktopInputs(t, b)
+	return func(x, y float64) input {
+		t.Helper()
+		moves := run(func(c *browser.Context) {
+			c.MouseEvent("mouseMoved", browser.MouseInit{X: x + 20, Y: y + 40})
+		})
 		if len(moves) != 1 || moves[0].Type != "move" || moves[0].Mouse.X != x || moves[0].Mouse.Y != y {
 			t.Fatalf("at (%g, %g), expected one move at those page coordinates, got %+v", x, y, moves)
 		}

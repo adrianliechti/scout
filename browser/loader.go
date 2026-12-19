@@ -105,9 +105,17 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	}
 	res, err := p.doRequest(ctx, resourceRequest{
 		url: req.url, method: method, headers: h, body: req.body,
-		typ: "Document", loaderID: loaderID, referrer: req.referrer,
+		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
-		onRedirect: func(*http.Request, []*http.Request) {
+		onRedirect: func(next *http.Request, via []*http.Request) {
+			// net/http otherwise uses the previous hop's URL, even for
+			// noreferrer or a navigation from an embedded data: page.
+			source, _ := url.Parse(via[len(via)-1].Referer())
+			if ref := referrerFor(req.referrer.policy, referrerURL(source), next.URL); ref != "" {
+				next.Header.Set("Referer", ref)
+			} else {
+				next.Header.Del("Referer")
+			}
 			timing.redirects++
 			timing.redirectEnd = time.Now()
 		},
@@ -150,7 +158,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	coop, coep := isolationHeaders(res.headers)
 	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
-		referrer: req.referrer}, nil
+		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url)}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through

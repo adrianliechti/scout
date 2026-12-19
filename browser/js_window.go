@@ -413,7 +413,7 @@ func (c *Context) installLocation() {
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
 		}
-		locationNavigate(&navRequest{url: u, method: http.MethodGet, referrer: entry.referrerTo(u), replace: replace, histIndex: -1,
+		locationNavigate(&navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), replace: replace, histIndex: -1,
 			initiator: entry, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(raw), "#")})
 	}
 	def := func(name string, get func() string, set func(v string)) {
@@ -1095,7 +1095,7 @@ func (c *Context) evalMediaQuery(q string) bool {
 			case part == "print" || part == "speech":
 				res = false
 			case strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")"):
-				res = mediaFeature(strings.Trim(part, "()"), vw, vh)
+				res = c.mediaFeature(strings.Trim(part, "()"), vw, vh)
 			}
 			if neg {
 				res = !res
@@ -1109,7 +1109,7 @@ func (c *Context) evalMediaQuery(q string) bool {
 	return false
 }
 
-func mediaFeature(f string, vw, vh float64) bool {
+func (c *Context) mediaFeature(f string, vw, vh float64) bool {
 	name, val, _ := strings.Cut(f, ":")
 	name, val = strings.TrimSpace(name), strings.TrimSpace(val)
 	px := func(s string) float64 {
@@ -1142,7 +1142,8 @@ func mediaFeature(f string, vw, vh float64) bool {
 		}
 		return val == "portrait"
 	case "prefers-color-scheme":
-		return val == "light"
+		_, scheme := c.cssMFeatureValue(name)
+		return val == scheme
 	case "prefers-reduced-motion":
 		return val == "no-preference"
 	case "hover", "any-hover":

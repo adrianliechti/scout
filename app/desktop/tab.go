@@ -47,7 +47,7 @@ func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Render
 			log.Printf("Using canvas: %v", err)
 		}
 	}
-	tab := engine.NewTab(b, v, open.Width, open.Height, open.Scale, open.Text)
+	tab := engine.NewTab(b, v, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	hasSurface := native != nil
 	go v.write(conn, tab, native)
@@ -84,7 +84,7 @@ type input struct {
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
-	Hidden, Scroll       bool
+	Hidden, Scroll, Dark bool
 }
 
 func (in input) validSize() bool {
@@ -105,6 +105,8 @@ func (in input) apply(t *engine.Tab) {
 		}
 	case "hidden":
 		t.SetHidden(in.Hidden)
+	case "appearance":
+		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
 	case "home":
@@ -133,6 +135,10 @@ func (in input) apply(t *engine.Tab) {
 		t.InsertText(in.Text)
 	case "copy":
 		t.Copy()
+	case "cut":
+		t.Cut()
+	case "paste":
+		t.Paste(readClipboard)
 	case "selectAll":
 		t.SelectAll()
 	case "connect":
@@ -296,8 +302,22 @@ func (v *view) ShowHover(cursor, link string) {
 	v.send("hover", hover{cursor, link})
 }
 
-func (v *view) OpenTab(url string)                  { v.send("open", url) }
-func (v *view) SetClipboard(text string)            { v.send("clipboard", text) }
+func (v *view) OpenTab(url string) { v.send("open", url) }
+func (v *view) SetClipboard(item browser.ClipboardItem) {
+	if err := shell.WriteClipboard(shell.ClipboardItem(item)); err != nil {
+		log.Printf("scout: write clipboard: %v", err)
+	}
+}
+
+func readClipboard() browser.ClipboardItem {
+	item, err := shell.ReadClipboard()
+	if err != nil {
+		log.Printf("scout: read clipboard: %v", err)
+		return nil
+	}
+	return browser.ClipboardItem(item)
+}
+
 func (v *view) DevToolsMessages(batch []byte)       { v.send("devtools", json.RawMessage(batch)) }
 func (v *view) ShowHighlight(h *devtools.Highlight) { v.send("highlight", h) }
 func (v *view) ShowInspectMode(on bool)             { v.send("picking", on) }

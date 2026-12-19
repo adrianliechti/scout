@@ -21,10 +21,14 @@ func (c *Context) referrerSource() *url.URL {
 		}
 		d = f.owner
 	}
-	if d.url.Scheme != "http" && d.url.Scheme != "https" {
+	return referrerURL(d.url)
+}
+
+func referrerURL(u *url.URL) *url.URL {
+	if u == nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
-	ref := *d.url
+	ref := *u
 	ref.Fragment, ref.RawFragment, ref.User = "", "", nil
 	return &ref
 }
@@ -84,6 +88,28 @@ func (c *Context) referrerTo(u *url.URL) string {
 		return ""
 	}
 	return referrerFor(c.referrerPolicy(), c.referrerSource(), u)
+}
+
+// Capture the policy and source on the document's event loop. The loader
+// applies the policy to each hop without holding on to a live document.
+type navigationReferrer struct {
+	source *url.URL
+	policy string
+}
+
+func (c *Context) navigationReferrer(n *html.Node) navigationReferrer {
+	source := c.referrerSource()
+	if source == nil || n != nil && hasToken(attr(n, "rel"), "noreferrer") {
+		return navigationReferrer{}
+	}
+	var policy string
+	if n != nil && !isTag(n, "form") {
+		policy = strings.ToLower(attr(n, "referrerpolicy"))
+	}
+	if !referrerPolicySet[policy] {
+		policy = c.referrerPolicy()
+	}
+	return navigationReferrer{source: source, policy: policy}
 }
 
 // referrerFor applies policy to the referrer source for a request to target.

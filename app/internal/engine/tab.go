@@ -35,8 +35,8 @@ type View interface {
 	ShowHover(cursor, link string)
 	// OpenTab opens a URL in a new tab.
 	OpenTab(url string)
-	// SetClipboard puts text on the clipboard.
-	SetClipboard(text string)
+	// SetClipboard writes the representations of one clipboard item.
+	SetClipboard(item browser.ClipboardItem)
 	// DevToolsMessages gives the web inspector's frontend the
 	// Inspector's messages: a JSON array of them.
 	DevToolsMessages(messages []byte)
@@ -81,10 +81,11 @@ type Tab struct {
 
 	// the web inspector: it records the page's console and network from
 	// the start; a frontend connects while the window shows it
-	insp      *devtools.Inspector
-	frontMu   sync.Mutex
-	front     *devtools.Frontend
-	pickingUp bool // a mouse up to swallow: its down picked an element (input goroutine)
+	insp         *devtools.Inspector
+	frontMu      sync.Mutex
+	front        *devtools.Frontend
+	preventPaste bool // the page canceled the key for the upcoming paste
+	pickingUp    bool // a mouse up to swallow: its down picked an element (input goroutine)
 
 	tasks   chan func()   // input and navigation, in order
 	wake    chan struct{} // pending moves, scrolls or a resize to apply
@@ -143,7 +144,7 @@ type scrollTo struct {
 
 // NewTab opens a page in b and shows it in view: input, or the start page
 // when input is "".
-func NewTab(b *browser.Browser, view View, width, height, scale float64, input string) *Tab {
+func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bool, input string) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -158,6 +159,7 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, input s
 	}
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	t.page.SetPrefersDark(dark)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
@@ -277,6 +279,11 @@ func (t *Tab) Reload() {
 	})
 }
 
+// SetPrefersDark follows a change in the window's effective appearance.
+func (t *Tab) SetPrefersDark(dark bool) {
+	t.post(func() { t.page.SetPrefersDark(dark) })
+}
+
 // Resize sets the size of the viewport in CSS px and the device pixels
 // per CSS px.
 func (t *Tab) Resize(width, height, scale float64) {
@@ -358,12 +365,27 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			}
 			return
 		}
-		t.do(func(c *browser.Context) {
+		var item browser.ClipboardItem
+		var preventPaste bool
+		if !t.do(func(c *browser.Context) {
 			if !down {
 				c.KeyUp(k)
 				return
 			}
-			c.KeyDown(k)
+			if !c.KeyDown(k) {
+				// The web view has to let the native paste through to
+				// obtain the text. Ignore it if the page took the key.
+				preventPaste = k.Modifiers&(2|4) != 0 && (k.Key == "v" || k.Key == "V")
+				return
+			}
+			if k.Modifiers == 2 || k.Modifiers == 4 {
+				switch k.Key {
+				case "c", "C":
+					item = c.Copy()
+				case "x", "X":
+					item = c.Cut()
+				}
+			}
 			// Keys that scroll the page when nothing has the focus.
 			switch k.Key {
 			case "ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End":
@@ -379,37 +401,52 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 					}
 				}
 			}
-		})
+		}) {
+			return
+		}
+		t.preventPaste = preventPaste
+		if item != nil {
+			t.view.SetClipboard(item)
+		}
 	})
 }
 
-// InsertText types text into the focused field, as a paste does.
+// InsertText types text into the focused field.
 func (t *Tab) InsertText(text string) {
 	t.post(func() {
 		t.do(func(c *browser.Context) { c.InsertText(text) })
 	})
 }
 
-// Copy puts the selected text on the clipboard.
-func (t *Tab) Copy() {
+// Paste reads the clipboard for a window paste event, in input order,
+// after checking whether the page canceled the corresponding shortcut.
+func (t *Tab) Paste(read func() browser.ClipboardItem) {
 	t.post(func() {
-		var text string
-		ok := t.do(func(c *browser.Context) {
-			if v, err := c.CallFunction(selectionJS, js.Undefined); err == nil {
-				text = v.String()
-			}
-		})
-		if ok && text != "" {
-			t.view.SetClipboard(text)
+		if t.preventPaste {
+			t.preventPaste = false
+			return
+		}
+		item := read()
+		t.do(func(c *browser.Context) { c.Paste(item) })
+	})
+}
+
+// Copy and Cut handle the window's Edit menu independently of shortcuts.
+func (t *Tab) Copy() { t.clipboardCommand((*browser.Context).Copy) }
+func (t *Tab) Cut()  { t.clipboardCommand((*browser.Context).Cut) }
+
+func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardItem) {
+	t.post(func() {
+		var item browser.ClipboardItem
+		if t.do(func(c *browser.Context) { item = command(c) }) && item != nil {
+			t.view.SetClipboard(item)
 		}
 	})
 }
 
 // SelectAll selects the text of the focused field, or of the page.
 func (t *Tab) SelectAll() {
-	t.post(func() {
-		t.do(func(c *browser.Context) { _, _ = c.CallFunction(selectAllJS, js.Undefined) })
-	})
+	t.post(func() { t.do(func(c *browser.Context) { c.SelectAll() }) })
 }
 
 // post queues fn for the input goroutine. It drops fn rather than block the

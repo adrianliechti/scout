@@ -431,11 +431,11 @@ func TestInvokerCommands(t *testing.T) {
 })()`, "pop:toggle-popover:b1:truetruefalse dlg:show-modal:b2:truetruefalse dlg:close:b3:truetruefalse div:--go:b4:truetruefalse|true|true|false|done|true|show-modal|--go||true|button|button|submit|"}})
 }
 
-// TestNavigationReferrer checks document.referrer and the Referer header of
+// TestDocumentReferrer checks document.referrer and the Referer header of
 // navigations: the full URL to the same origin, the origin alone to
 // another (strict-origin-when-cross-origin, as Chrome sends), and none for
 // rel=noreferrer.
-func TestNavigationReferrer(t *testing.T) {
+func TestDocumentReferrer(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	page := func(w http.ResponseWriter, r *http.Request) {

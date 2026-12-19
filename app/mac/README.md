@@ -114,7 +114,8 @@ the boxes the `highlight` callback gives; while the picker is on, the
 engine takes the mouse over the page for it.
 
 The start page shows Scout the meerkat (`../internal/engine/standing.svg`)
-beside the browser name. The tab icon and the light and dark app icons
+above a search field and follows the window’s light or dark appearance.
+The tab icon and the light and dark app icons
 share the portrait in `../internal/engine/mascot.svg`. `Tools/icon.swift`
 draws both app icons. The Dock shows the dark one in dark mode. Finder
 shows the light one because a dark variant requires an asset catalog
