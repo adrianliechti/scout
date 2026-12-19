@@ -28,6 +28,9 @@ type Options struct {
 	// Use only for trusted local content. These reads access the host
 	// filesystem directly, bypassing HTTPClient.
 	AllowFileURLs bool
+	// FilePicker handles user-activated HTML file and directory inputs.
+	// With nil, no chooser opens. It is independent of AllowFileURLs.
+	FilePicker FilePicker
 	// NavigationTimeout bounds fetching a document and running its scripts.
 	NavigationTimeout time.Duration
 	// ScriptTimeout bounds a single synchronous run of JavaScript.

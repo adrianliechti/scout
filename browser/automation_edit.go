@@ -138,6 +138,9 @@ type InputFile struct {
 	Name, Type   string
 	Data         []byte
 	LastModified time.Time
+	// RelativePath is the slash-separated path including the selected
+	// folder's name, or empty for an individually selected file.
+	RelativePath string
 }
 
 // SetInputFiles selects files in the file input n (after those it has when
@@ -156,7 +159,7 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 	var list []js.Value
 	if add {
 		if old, ok := c.hstate().files[n]; ok {
-			if o, ok := asObj(old); ok {
+			if o, ok := asObj(old.list); ok {
 				for i := 0; ; i++ {
 					f, ok := o.OwnData(itoa(i))
 					if !ok {
@@ -172,7 +175,7 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 		if lm.IsZero() {
 			lm = time.Now()
 		}
-		v, err := mkFile(js.Undefined, vm.NewUint8Array(f.Data).Value(), js.Str(f.Name), js.Str(f.Type), js.Number(float64(lm.UnixMilli())))
+		v, err := mkFile(js.Undefined, vm.NewUint8Array(f.Data).Value(), js.Str(f.Name), js.Str(f.Type), js.Number(float64(lm.UnixMilli())), js.Str(f.RelativePath))
 		if err != nil {
 			return err
 		}
@@ -182,7 +185,7 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 	if err != nil {
 		return err
 	}
-	c.hstate().files[n] = fl
+	c.setFileList(n, fl)
 	c.fireInputChange(n)
 	return nil
 }

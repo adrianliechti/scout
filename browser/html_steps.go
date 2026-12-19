@@ -185,6 +185,9 @@ func (c *Context) inputTypeChanged(n *html.Node, oldAttr *string) {
 	}
 	oldMode, newMode := valueMode(oldType), valueMode(newType)
 	hs := c.hstate()
+	if oldMode == "filename" {
+		delete(hs.files, n)
+	}
 	switch {
 	case oldMode == "value" && (newMode == "default" || newMode == "default/on"):
 		v, ok := c.values[n]

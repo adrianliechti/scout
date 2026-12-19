@@ -299,9 +299,14 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 	}
 	hit := c.hitTest(m.X, m.Y)
 	if hit == nil {
-		if kind == "mouseMoved" && c.hoverDoc != nil {
-			c.hoverDoc.pointerLeft(m)
-			c.hoverDoc = nil
+		switch kind {
+		case "mouseMoved":
+			c.mouseMove(nil, m)
+		case "mouseReleased":
+			// A press in the viewport can end outside it, with or without capture.
+			if c.mouse.buttons != 0 {
+				c.mouseRelease(nil, m, in)
+			}
 		}
 		return
 	}
@@ -356,7 +361,7 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 }
 
 // pointerLeft fires the boundary events of the pointer leaving c's
-// document (into its parent's).
+// document, whether for its parent frame or for the browser controls.
 func (c *Context) pointerLeft(m MouseInit) {
 	if c.disposed || c.realm == nil {
 		return
@@ -393,6 +398,10 @@ func moveButton(buttons int) int {
 func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	c.processPendingCapture(m, -1)
 	target := c.pointerTarget(hit)
+	if target == nil {
+		c.pointerLeft(m)
+		return
+	}
 	if c.wantsRawUpdate() {
 		c.fireMouse(mouseEv{typ: "pointerrawupdate", target: target, button: -1, move: true}, m)
 	}
@@ -612,7 +621,9 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	if pressed != nil && m.ClickCount > 0 && !c.disposed {
 		c.clickAfterRelease(pressed, target, m)
 	}
-	if captured && !c.disposed && c.isConnected(hit) {
+	if hit == nil {
+		c.pointerLeft(m)
+	} else if captured && !c.disposed && c.isConnected(hit) {
 		c.setHover(hit, m, m.Button, m.Button) // hover returns to the element under the mouse
 	}
 }

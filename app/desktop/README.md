@@ -53,6 +53,22 @@ HTML canvases and receives RGBA updates over its socket. To force that
 path for comparison, run `SCOUT_RENDERER=canvas go run .` in this directory
 (on PowerShell set `$env:SCOUT_RENDERER = "canvas"` before `go run .`).
 
+### File and folder uploads
+
+[`picker.go`](picker.go) connects the optional `browser.Options.FilePicker`
+callback to go-shell's native dialogs. HTML file inputs support `accept`,
+`multiple` and `webkitdirectory`. A user gesture is required. For a folder,
+Scout shows the file count and asks for confirmation before reading the
+contents. It includes hidden files and subfolders, skips symbolic links and
+special files, and gives the page paths relative to the selected folder's
+parent. Canceling keeps the previous selection.
+
+Scout loads selected files into memory. Each selection is limited to
+10,000 files and 128 MiB in total. This feature does not enable `file:`
+navigation or grant the page ongoing access to the filesystem.
+
+### Shortcuts
+
 | Action | macOS | Windows |
 |---|---|---|
 | New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |

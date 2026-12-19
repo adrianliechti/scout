@@ -110,7 +110,7 @@
       case 'DOMException': return new DOMException(String(v.message), String(v.name));
       case 'Blob': case 'File': {
         const b = makeBlob(brand === 'File' ? File.prototype : Blob.prototype, new Uint8Array(N.foreignBytes(v)), String(v.type));
-        if (brand === 'File') fileData.set(b, { name: String(v.name), lastModified: Number(v.lastModified) });
+        if (brand === 'File') fileData.set(b, { name: String(v.name), lastModified: Number(v.lastModified), relativePath: v.webkitRelativePath });
         return b;
       }
       case 'FileList': if (N.makeFileList) return N.makeFileList(Array.from(v, (f) => clone(f))); break;
@@ -769,11 +769,11 @@
     }
     get name() { const f = fileData.get(this); if (!f) throw new TypeError('Illegal invocation'); return f.name; }
     get lastModified() { const f = fileData.get(this); if (!f) throw new TypeError('Illegal invocation'); return f.lastModified; }
-    get webkitRelativePath() { return ''; }
+    get webkitRelativePath() { const f = fileData.get(this); if (!f) throw new TypeError('Illegal invocation'); return f.relativePath || ''; }
     [cloneSym]() {
       const d = blobOf(this, 'clone'), f = fileData.get(this);
       const c = makeBlob(File.prototype, d.bytes, d.type);
-      fileData.set(c, { name: f.name, lastModified: f.lastModified });
+      fileData.set(c, { ...f });
       return c;
     }
   }
@@ -781,9 +781,10 @@
   defineGlobal('File', File);
   // makeFile makes a File of bytes (a Uint8Array) without the constructor's
   // conversions (a file input's selection, made by automation).
-  N.makeFile = (bytes, name, type, lastModified) => {
+  N.fileName = (f) => fileData.get(f)?.name || '';
+  N.makeFile = (bytes, name, type, lastModified, relativePath) => {
     const f = makeBlob(File.prototype, bytes, blobType(type));
-    fileData.set(f, { name, lastModified });
+    fileData.set(f, { name, lastModified, relativePath });
     return f;
   };
 

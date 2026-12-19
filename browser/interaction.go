@@ -57,6 +57,8 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 	switch {
 	case isTag(act, "input"):
 		switch inputType(act) {
+		case "file":
+			c.pickFiles(act, false)
 		case "checkbox", "radio":
 			if checkedChanged && c.isConnected(act) {
 				c.fireInputEvent(act, "input", "", "")

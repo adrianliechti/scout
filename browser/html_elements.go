@@ -27,7 +27,7 @@ type htmlState struct {
 	cleanValue     map[*html.Node]bool // input value carried over a type change, not dirty
 	selDir         map[*html.Node]string
 	selChange      map[*html.Node]bool // selectionchange event scheduled
-	files          map[*html.Node]js.Value
+	files          map[*html.Node]fileSelection
 	sameObj        map[*html.Node]map[string]js.Value
 	dialogFocus    map[*html.Node]*html.Node // previously focused element of open dialogs
 	img            map[*html.Node]*imgState  // image requests (html_image.go)
@@ -54,7 +54,7 @@ func (c *Context) hstate() *htmlState {
 			cleanValue:     map[*html.Node]bool{},
 			selDir:         map[*html.Node]string{},
 			selChange:      map[*html.Node]bool{},
-			files:          map[*html.Node]js.Value{},
+			files:          map[*html.Node]fileSelection{},
 			sameObj:        map[*html.Node]map[string]js.Value{},
 			dialogFocus:    map[*html.Node]*html.Node{},
 		}

@@ -213,6 +213,7 @@ type docState struct {
 	focusSource             bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent              *eventState // the click whose activation behavior runs
 	scrubbing               *mediaState // the media element whose timeline is dragged (media_controls.go)
+	cancelFilePicker        func()      // stop an outstanding file selection on navigation
 	activation              time.Time   // the last activation notification (zero: none); activation.go
 	spaceTarget             *html.Node  // the control Space went down on
 	target                  *html.Node
@@ -459,6 +460,10 @@ func (c *Context) dispose() {
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
 	c.disposed = true
+	if c.cancelFilePicker != nil {
+		c.cancelFilePicker()
+		c.cancelFilePicker = nil
+	}
 	c.dropObservers() // mutation.go
 	for _, f := range c.onDispose {
 		f()

@@ -101,6 +101,10 @@ func (c *Context) controlValue(n *html.Node) string {
 				return v
 			}
 			return c.sanitize(n, t, attr(n, "value"))
+		case "filename":
+			if s := c.hstate().files[n]; s.count != 0 {
+				return `C:\fakepath\` + s.first
+			}
 		case "default":
 			return attr(n, "value")
 		case "default/on":
@@ -154,6 +158,8 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 			if v != "" {
 				c.throwDOM("InvalidStateError", "This input element accepts a filename, which may only be programmatically set to the empty string.")
 			}
+			delete(c.hstate().files, n)
+			c.lyStateChanged(n)
 		}
 	case isTag(n, "textarea"):
 		old := c.controlValue(n)
@@ -649,8 +655,9 @@ type formEntry struct {
 	file        bool       // an (unselected) file input: an empty File
 	obj         *js.Object // a Blob/File value (form-associated custom elements)
 	// a submitted File (submissionEntries): its name is value
-	fileType string
-	data     []byte
+	fileType     string
+	relativePath string // directory uploads use this filename in multipart bodies
+	data         []byte
 }
 
 func (c *Context) formDataSet(form, submitter *html.Node) []formEntry {
@@ -732,7 +739,7 @@ func (c *Context) formEntryList(form, submitter *html.Node, charset string) []fo
 
 // selectedFiles returns the File objects a file input has selected.
 func (c *Context) selectedFiles(n *html.Node) []*js.Object {
-	l, ok := asObj(c.hstate().files[n])
+	l, ok := asObj(c.hstate().files[n].list)
 	if !ok {
 		return nil
 	}
@@ -1139,6 +1146,9 @@ func (c *Context) submissionEntries(form, submitter *html.Node, charset string) 
 			entry.obj, entry.file = f, true
 			entry.value = toStr(jsGet(e, "2"))
 			entry.fileType = toStr(jsGet(e, "3"))
+			if rel := jsGet(e, "5"); !isNullish(rel) {
+				entry.relativePath = toStr(rel)
+			}
 			if b, ok := asObj(jsGet(e, "4")); ok {
 				entry.data, _ = b.Bytes()
 			}
@@ -1196,7 +1206,11 @@ func formMultipart(entries []formEntry, charset string) ([]byte, string) {
 		buf.Write(encEncodeNCR(esc.Replace(formCRLF(e.name)), charset))
 		if e.file {
 			buf.WriteString("\"; filename=\"")
-			buf.Write(encEncodeNCR(esc.Replace(e.value), charset))
+			filename := e.value
+			if e.relativePath != "" {
+				filename = e.relativePath
+			}
+			buf.Write(encEncodeNCR(esc.Replace(filename), charset))
 			typ := e.fileType
 			if typ == "" {
 				typ = "application/octet-stream"
@@ -1227,6 +1241,7 @@ func (c *Context) resetForm(form *html.Node) {
 	for _, n := range c.listedElements(form) {
 		delete(c.values, n)
 		delete(hs.cleanValue, n)
+		delete(hs.files, n)
 		delete(c.checkedState, n)
 		delete(c.customValidity, n)
 		delete(c.userValidity, n)
@@ -1302,9 +1317,6 @@ func (c *Context) installFormElements() {
 		})
 	input.accessor("value", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		if inputType(n) == "file" {
-			return js.Str(""), nil
-		}
 		return js.Str(c.controlValue(n)), nil
 	}, func(this js.Value, v js.Value) error {
 		s := ""
@@ -1358,7 +1370,7 @@ func (c *Context) installFormElements() {
 		}
 		hs := c.hstate()
 		if l, ok := hs.files[n]; ok {
-			return l, nil
+			return l.list, nil
 		}
 		var l js.Value = js.Null
 		if mk, ok := assertFunction(jsGet(c.native, "makeFileList")); ok {
@@ -1366,7 +1378,7 @@ func (c *Context) installFormElements() {
 				l = v
 			}
 		}
-		hs.files[n] = l
+		hs.files[n] = fileSelection{list: l}
 		return l, nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
@@ -1376,9 +1388,9 @@ func (c *Context) installFormElements() {
 		if o, ok := asObj(v); ok {
 			if fl, ok := asObj(jsGet(vm.Global(), "FileList")); ok && protoOf(o) != nil {
 				if p, ok := asObj(jsGet(fl, "prototype")); ok && p == protoOf(o) {
-					c.hstate().files[n] = o.Value()
+					c.setFileList(n, o.Value())
 				} else if c.foreignBrand(o.Value()) == "FileList" { // another realm's (membrane.go)
-					c.hstate().files[n] = o.Value()
+					c.setFileList(n, o.Value())
 				}
 			}
 		}
@@ -1394,7 +1406,12 @@ func (c *Context) installFormElements() {
 		c.stepInput(c.thisElement(call.This()), -1, call.Arg(0))
 		return js.Undefined, nil
 	})
-	input.method("showPicker", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
+	input.method("showPicker", func(call *js.Call) (js.Value, error) {
+		if n := c.thisElement(call.This()); inputType(n) == "file" {
+			c.pickFiles(n, true)
+		}
+		return js.Undefined, nil
+	})
 
 	// <textarea>
 	ta := c.classes["HTMLTextAreaElement"]

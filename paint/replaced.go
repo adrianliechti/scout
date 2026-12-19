@@ -248,7 +248,12 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(controlTrack))
 		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(controlGray), math.Max(1, p.s))
 		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.s, y, 0, p.col(st.Color))
-		p.drawString(dst, "No file chosen", f, obl, size, nil, br.x1+4*p.s, y, 0, p.col(st.Color))
+		text := st.ControlText
+		if text == "" {
+			text = "No file chosen"
+		}
+		clip := dst.SubImage(r.snap()).(*image.RGBA)
+		p.drawString(clip, text, f, obl, size, nil, br.x1+4*p.s, y, 0, p.col(st.Color))
 		return
 	case "image":
 		if alt, ok := attr(n, "alt"); ok {

@@ -123,11 +123,11 @@
     return list.map((e) => [e[0], e[1]]);
   }
   // A submitted form's entries (forms.go): a file as [name, file, its name,
-  // type, bytes].
+  // type, bytes, relative path].
   N.formSubmissionEntries = (form, submitter, charset) => {
     const list = constructEntryList(form, submitter, charset);
     if (!list) return null;
-    return list.map(([k, v]) => typeof v === 'string' ? [k, v] : [k, v, v.name, v.type, blobBytes(v) || new Uint8Array(0)]);
+    return list.map(([k, v]) => typeof v === 'string' ? [k, v] : [k, v, v.name, v.type, blobBytes(v) || new Uint8Array(0), v.webkitRelativePath]);
   };
 
   // A live iterator over a [name, value] list (index-based, like WebIDL pair
@@ -163,7 +163,7 @@
       if (typeof value === 'string') {
         chunks.push(utf8(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeName(name).replace(/\r\n/g, '%0D%0A')}"\r\n\r\n${value.replace(/\r\n|\r|\n/g, '\r\n')}\r\n`));
       } else {
-        chunks.push(utf8(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeName(name).replace(/\r\n/g, '%0D%0A')}"; filename="${escapeFileName(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`));
+        chunks.push(utf8(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeName(name).replace(/\r\n/g, '%0D%0A')}"; filename="${escapeFileName(value.webkitRelativePath || value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`));
         chunks.push(blobBytes(value));
         chunks.push(utf8('\r\n'));
       }

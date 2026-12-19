@@ -555,7 +555,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 			v.valueMissing = !checked && !c.isDisabled(n)
 		}
 	case "file":
-		v.valueMissing = required && mutable
+		v.valueMissing = required && mutable && c.hstate().files[n].count == 0
 	case "hidden", "range", "color", "submit", "image", "reset", "button":
 	default:
 		v.valueMissing = required && mutable && val == ""

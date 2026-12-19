@@ -150,6 +150,49 @@ func TestMouseButtonsAndCapture(t *testing.T) {
 	})
 }
 
+// A drag can end outside the viewport. Capture defers the leave until the
+// button goes up. Either way the next press must go to the new target.
+func TestMouseReleaseOutsideViewport(t *testing.T) {
+	for _, tc := range []struct {
+		name, down, during, after string
+	}{
+		{"without capture", "", "pointerleave@menu mouseleave@menu", ""},
+		{"with capture", "this.setPointerCapture(event.pointerId)",
+			"gotpointercapture@menu pointermove@menu mousemove@menu",
+			"pointerup@menu mouseup@menu lostpointercapture@menu click@menu pointerleave@menu mouseleave@menu"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := inputTestPage(t, `<!doctype html><body style="margin:0">
+				<nav id=menu style="height:40px" onpointerdown="`+tc.down+`">Menu</nav>
+				<div id=other style="height:40px">Other</div>
+				<script>
+				const menu = document.getElementById('menu');
+				menu.onpointerleave = menu.onmouseleave = () => {};
+				const take = () => log.splice(0).filter(e => !/out@/.test(e)).join(' ');
+				</script>`)
+			if err := p.Do(func(c *Context) {
+				press := MouseInit{X: 20, Y: 20, Button: 0, ClickCount: 1, Buttons: 1}
+				c.MouseEvent("mousePressed", press)
+				_, _ = c.Evaluate("log.length = 0")
+				c.MouseEvent("mouseMoved", MouseInit{X: 20, Y: -10, Buttons: 1})
+				_, _ = c.Evaluate("window.during = take()")
+				c.MouseEvent("mouseReleased", MouseInit{X: 20, Y: -10, ClickCount: 1})
+				_, _ = c.Evaluate("window.after = take()")
+				press.Y = 60
+				c.MouseEvent("mouseMoved", MouseInit{X: 20, Y: 60})
+				c.MouseEvent("mousePressed", press)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			expectEval(t, p, [][2]string{
+				{"during", tc.during}, {"after", tc.after},
+				{"menu.hasPointerCapture(1) || menu.matches(':hover')", "false"},
+				{`log.filter(e => /^(pointerover|pointerdown|mousedown)@/.test(e)).join(' ')`, "pointerover@other<null pointerdown@other mousedown@other"},
+			})
+		})
+	}
+}
+
 func TestWheelEvents(t *testing.T) {
 	p := inputTestPage(t, inputBoxes+`<div style="height:3000px"></div>`)
 	_ = p.Do(func(c *Context) {

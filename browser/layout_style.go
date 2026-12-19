@@ -985,7 +985,13 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 			if w, h, ok := c.inputImageSize(n); ok && w > 0 && h > 0 {
 				st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 			}
-		case "checkbox", "radio", "range", "color", "file", "hidden":
+		case "file":
+			s := c.hstate().files[n]
+			st.ControlText = s.first
+			if s.count > 1 {
+				st.ControlText = itoa(s.count) + " files"
+			}
+		case "checkbox", "radio", "range", "color", "hidden":
 		default:
 			v := c.controlValue(n)
 			if v == "" {

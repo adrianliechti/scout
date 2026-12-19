@@ -23,7 +23,7 @@ export class Page {
       if (e.button === 3 || e.button === 4) return send(e.button === 3 ? 'back' : 'forward');
       send('down', { Mouse: mouse(e) });
     };
-    this.view.onmousemove = e => send('move', { Mouse: mouse(e) });
+    this.view.onmousemove = this.view.onmouseleave = e => send('move', { Mouse: mouse(e) });
     this.view.onmouseup = e => send('up', { Mouse: mouse(e) });
     this.view.onpaste = e => {
       e.preventDefault();
