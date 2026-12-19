@@ -227,6 +227,89 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 	return pen * p.s
 }
 
+// mirrored are the characters right-to-left text shows mirrored (the
+// Bidi_Mirroring_Glyph pairs of ASCII and common brackets).
+var mirrored = map[rune]rune{'(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<',
+	'«': '»', '»': '«', '‹': '›', '›': '‹'}
+
+// drawTextRTL draws a right-to-left text fragment width px wide: its
+// clusters, shaped in logical order (Arabic letters joined), are placed
+// from the right edge leftwards. A mark (no advance) is centered over its
+// base.
+func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y, width, wordGap float64, c color.NRGBA) {
+	if c.A == 0 || size <= 0 {
+		return
+	}
+	run := st.NewRun(f, size/p.s)
+	type cluster struct {
+		g    font.Glyph
+		r    rune
+		w    float64 // CSS px
+		adv  float64
+		void bool // a space or a character the fonts lack
+	}
+	var cls []cluster
+	lim := 0
+	for i := 0; i < len(s); {
+		if i >= lim {
+			lim = st.ShapeEnd(s, i)
+		}
+		r, _ := utf8.DecodeRuneInString(s[i:])
+		var g font.Glyph
+		var n int
+		var kern, adv float64
+		if m, ok := mirrored[r]; ok {
+			g, kern, adv = run.Glyph(m)
+			n = utf8.RuneLen(r)
+		} else {
+			g, n, kern, adv = run.GlyphCluster(s[i:lim])
+		}
+		i += n
+		w := kern + adv
+		if r == ' ' || r == 0xa0 {
+			w += wordGap / p.s
+		}
+		cls = append(cls, cluster{g: g, r: r, w: w, adv: adv, void: g.ID == 0 || r == ' ' || r == '\t' || r == 0xa0})
+	}
+	src := image.NewUniform(c)
+	by := int(math.Round(y))
+	bounds := dst.Bounds()
+	right := x + width // device px
+	baseLeft, baseW := right, 0.0
+	for _, cl := range cls {
+		right -= cl.w * p.s
+		if cl.void {
+			if cl.g.ID == 0 && !font.IsZeroWidth(cl.r) && cl.r > ' ' && cl.r != 0xa0 {
+				w, h := cl.w*p.s, size*0.7
+				if w > 2 && h > 2 {
+					outline(dst, image.Rect(int(right+w*0.1), int(y-h), int(right+w*0.9), int(y)), c)
+				}
+			}
+			continue
+		}
+		gx := right
+		if cl.adv == 0 {
+			// a mark: centered over its base (fonts place marks with GPOS
+			// anchors, which aren't read)
+			gx = baseLeft + baseW
+			if x0, _, x1, _, ok := cl.g.Font.GlyphBounds(cl.g.ID, size); ok {
+				gx = baseLeft + baseW/2 - (x0+x1)/2
+			}
+		} else {
+			baseLeft, baseW = right, cl.adv*p.s
+		}
+		ix := math.Floor(gx)
+		sub := uint8(math.Floor((gx - ix) * 4))
+		gi := p.glyph(cl.g.Font, cl.g.ID, size, sub, obl || cl.g.Oblique, cl.g.Bold)
+		if gi.mask != nil {
+			r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
+			if r.Overlaps(bounds) {
+				draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+			}
+		}
+	}
+}
+
 // drawIcons draws icon font text: each word as the ligature glyph that
 // sets it, a word the font forms none of as 1em of blank, as layout
 // measures them (layout.IconWidth).
@@ -307,7 +390,11 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 			return
 		}
-		p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+		if fr.RTL {
+			p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
+		} else {
+			p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+		}
 		if st.Decoration != 0 {
 			p.decorate(dst, st.Decoration, f, size, x+dx, y+dy, w*p.s, deco)
 		}
