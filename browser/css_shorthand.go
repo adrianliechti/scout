@@ -153,11 +153,16 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 	case "background":
 		return cssExpandBackground(vals)
 	case "background-position":
-		x, y, ok := cssParseBgPosition(vals)
-		if !ok {
-			return nil, false
+		// one position per layer, comma separated
+		var xs, ys []string
+		for _, layer := range cssSplitCommas(vals) {
+			x, y, ok := cssParseBgPosition(cssTrimWS(layer))
+			if !ok {
+				return nil, false
+			}
+			xs, ys = append(xs, x), append(ys, y)
 		}
-		return [][2]string{{"background-position-x", x}, {"background-position-y", y}}, true
+		return [][2]string{{"background-position-x", strings.Join(xs, ", ")}, {"background-position-y", strings.Join(ys, ", ")}}, true
 	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return cssExpandBorderLike(name, vals)
@@ -447,6 +452,21 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return out, true
 	case "grid-template":
 		return cssExpandGridTemplate(vals)
+	case "mask":
+		return cssExpandMask(vals)
+	case "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside":
+		// auto, avoid, and always (a column break) for before and after
+		if v := cssTrimWS(vals); len(v) == 1 && v[0].isToken(tkIdent) {
+			k := strings.ToLower(v[0].tok.value)
+			long := "break-" + strings.TrimPrefix(name, "-webkit-column-break-")
+			switch {
+			case k == "auto" || k == "avoid":
+				return [][2]string{{long, k}}, true
+			case k == "always" && long != "break-inside":
+				return [][2]string{{long, "column"}}, true
+			}
+		}
+		return nil, false
 	case "grid":
 		return cssExpandGrid(vals)
 	case "container", "text-emphasis":
@@ -1443,6 +1463,152 @@ func cssExpandBackground(vals []cssValue) ([][2]string, bool) {
 	return out, true
 }
 
+// cssExpandMask expands mask (CSS Masking §7): per layer <mask-reference>
+// || <position> [/ <bg-size>] || <repeat-style> || <geometry-box> ||
+// [<geometry-box> | no-clip] || <compositing-operator> || <masking-mode>.
+// The layers parse as background layers once the mask-only keywords are
+// taken out; the boxes default to border-box.
+func cssExpandMask(vals []cssValue) ([][2]string, bool) {
+	cols := map[string][]string{}
+	for _, layer := range cssSplitCommas(vals) {
+		var rest []cssValue
+		composite, mode := "", ""
+		var boxes []string
+		for _, v := range cssTrimWS(layer) {
+			k := ""
+			if v.isToken(tkIdent) {
+				k = strings.ToLower(v.tok.value)
+			}
+			switch {
+			case k == "add" || k == "subtract" || k == "intersect" || k == "exclude":
+				if composite != "" {
+					return nil, false
+				}
+				composite = k
+			case k == "alpha" || k == "luminance" || k == "match-source":
+				if mode != "" {
+					return nil, false
+				}
+				mode = k
+			case k == "border-box" || k == "padding-box" || k == "content-box" || k == "fill-box" ||
+				k == "stroke-box" || k == "view-box" || k == "no-clip":
+				if len(boxes) == 2 {
+					return nil, false
+				}
+				boxes = append(boxes, k)
+			case k == "scroll" || k == "fixed" || k == "local":
+				return nil, false // background-attachment has no mask twin
+			default:
+				rest = append(rest, v)
+			}
+		}
+		img, pos, size, rep := "none", "0% 0%", "auto", "repeat"
+		if len(cssTrimWS(rest)) > 0 {
+			bg, ok := cssExpandBackground(rest)
+			if !ok {
+				return nil, false
+			}
+			m := map[string]string{}
+			for _, kv := range bg {
+				m[kv[0]] = kv[1]
+			}
+			if m["background-color"] != "transparent" {
+				return nil, false // a color is no mask layer
+			}
+			img, size, rep = m["background-image"], m["background-size"], m["background-repeat"]
+			pos = m["background-position-x"] + " " + m["background-position-y"]
+		}
+		origin, clip := "border-box", "border-box"
+		// one box sets both (no-clip only the clip), a second the clip
+		switch {
+		case len(boxes) == 1 && boxes[0] == "no-clip":
+			clip = "no-clip"
+		case len(boxes) == 1:
+			origin, clip = boxes[0], boxes[0]
+		case len(boxes) == 2 && boxes[0] != "no-clip":
+			origin, clip = boxes[0], boxes[1]
+		case len(boxes) == 2:
+			return nil, false
+		}
+		if composite == "" {
+			composite = "add"
+		}
+		if mode == "" {
+			mode = "match-source"
+		}
+		for l, v := range map[string]string{"mask-image": img, "mask-position": pos, "mask-size": size, "mask-repeat": rep,
+			"mask-origin": origin, "mask-clip": clip, "mask-composite": composite, "mask-mode": mode} {
+			cols[l] = append(cols[l], v)
+		}
+	}
+	var out [][2]string
+	for _, l := range cssWholeShorthands["mask"] {
+		out = append(out, [2]string{l, strings.Join(cols[l], ", ")})
+	}
+	return out, len(out) > 0 && len(cols["mask-image"]) > 0
+}
+
+// cssMaskText serializes mask from its longhands (get), layer by layer,
+// leaving out the initial values as Chrome does ("none" if all are).
+func cssMaskText(get func(string) string) string {
+	split := func(v string) []string {
+		var out []string
+		for _, p := range cssSplitCommas(cssParseComponents(v)) {
+			out = append(out, cssSerializeValues(cssTrimWS(p)))
+		}
+		return out
+	}
+	longs := cssWholeShorthands["mask"]
+	cols := make([][]string, len(longs))
+	n := 0
+	for i, l := range longs {
+		cols[i] = split(get(l))
+		n = max(n, len(cols[i]))
+	}
+	at := func(i, layer int) string {
+		if len(cols[i]) == 0 {
+			return ""
+		}
+		return cols[i][layer%len(cols[i])]
+	}
+	var layers []string
+	for li := 0; li < n; li++ {
+		img, pos, size, rep := at(0, li), at(1, li), at(2, li), at(3, li)
+		origin, clip, comp, mode := at(4, li), at(5, li), at(6, li), at(7, li)
+		var parts []string
+		if img != "none" {
+			parts = append(parts, img)
+		}
+		if size != "auto" && size != "auto auto" {
+			parts = append(parts, pos+" / "+size)
+		} else if pos != "0% 0%" {
+			parts = append(parts, pos)
+		}
+		if rep != "repeat" && rep != "repeat repeat" {
+			parts = append(parts, rep)
+		}
+		switch {
+		case origin == clip && origin != "border-box":
+			parts = append(parts, origin)
+		case clip == "no-clip" && origin == "border-box":
+			parts = append(parts, clip)
+		case origin != clip:
+			parts = append(parts, origin, clip)
+		}
+		if comp != "add" {
+			parts = append(parts, comp)
+		}
+		if mode != "match-source" {
+			parts = append(parts, mode)
+		}
+		if len(parts) == 0 {
+			parts = append(parts, "none")
+		}
+		layers = append(layers, strings.Join(parts, " "))
+	}
+	return strings.Join(layers, ", ")
+}
+
 func cssRepeatShort(x, y string) string {
 	switch {
 	case x == y:
@@ -1564,6 +1730,7 @@ func cssParseBgPosition(vals []cssValue) (string, string, bool) {
 	case 3, 4:
 		// keyword offset pairs
 		var x, y string
+		centers := 0
 		i := 0
 		for i < len(items) {
 			it := items[i]
@@ -1591,12 +1758,11 @@ func cssParseBgPosition(vals []cssValue) (string, string, bool) {
 				}
 				y = val
 			default:
-				if x == "" {
-					x = val
-				} else {
-					y = val
-				}
+				centers++ // center takes the axis the other keyword leaves
 			}
+		}
+		if centers > 1 || x != "" && y != "" && centers > 0 {
+			return "", "", false
 		}
 		if x == "" {
 			x = "50%"

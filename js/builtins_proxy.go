@@ -36,19 +36,24 @@ func (r *Runtime) hiddenKey(key Atom) bool {
 	return s != nil && s.hidden
 }
 
+// proxyDepth guards a proxy internal method: a proxy without a trap
+// forwards to its target natively, so a deep or cyclic chain of proxies
+// recurses in Go without growing the JavaScript stack; past the limit it
+// throws RangeError as V8 does instead of overflowing Go's stack. Each
+// call is paired with a deferred proxyLeave.
 func (r *Runtime) proxyDepth() {
-	if len(r.frames) > r.maxDepth {
-		panic(r.newRangeError("Maximum call stack size exceeded"))
-	}
 	r.nativeDepth++
-	if r.nativeDepth > 10000 {
-		r.nativeDepth--
+	if len(r.frames) > r.maxDepth || r.nativeDepth > 10000 {
 		panic(r.newRangeError("Maximum call stack size exceeded"))
 	}
 }
 
+func (r *Runtime) proxyLeave() { r.nativeDepth-- }
+
 // §10.5.1 [[GetPrototypeOf]]
 func (proxyExotic) getPrototypeOf(r *Runtime, o *Object) *Object {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "getPrototypeOf")
 	if trap.k == KindUndefined {
@@ -70,6 +75,8 @@ func (proxyExotic) getPrototypeOf(r *Runtime, o *Object) *Object {
 
 // §10.5.2 [[SetPrototypeOf]]
 func (proxyExotic) setPrototypeOf(r *Runtime, o *Object, p *Object) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "setPrototypeOf")
 	if trap.k == KindUndefined {
@@ -93,6 +100,8 @@ func (proxyExotic) setPrototypeOf(r *Runtime, o *Object, p *Object) bool {
 
 // §10.5.3 [[IsExtensible]]
 func (proxyExotic) isExtensible(r *Runtime, o *Object) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "isExtensible")
 	if trap.k == KindUndefined {
@@ -107,6 +116,8 @@ func (proxyExotic) isExtensible(r *Runtime, o *Object) bool {
 
 // §10.5.4 [[PreventExtensions]]
 func (proxyExotic) preventExtensions(r *Runtime, o *Object) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "preventExtensions")
 	if trap.k == KindUndefined {
@@ -121,6 +132,8 @@ func (proxyExotic) preventExtensions(r *Runtime, o *Object) bool {
 
 // §10.5.5 [[GetOwnProperty]]
 func (proxyExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return PropertyDescriptor{}, false
 	}
@@ -187,6 +200,8 @@ func completePropertyDescriptor(d *PropertyDescriptor) {
 
 // §10.5.6 [[DefineOwnProperty]]
 func (proxyExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *PropertyDescriptor) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return false
 	}
@@ -225,6 +240,8 @@ func (proxyExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Propert
 
 // §10.5.7 [[HasProperty]]
 func (proxyExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return false
 	}
@@ -249,6 +266,8 @@ func (proxyExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
 
 // §10.5.8 [[Get]]
 func (proxyExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return Undefined
 	}
@@ -271,6 +290,8 @@ func (proxyExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 
 // §10.5.9 [[Set]]
 func (proxyExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return false
 	}
@@ -295,6 +316,8 @@ func (proxyExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool 
 
 // §10.5.10 [[Delete]]
 func (proxyExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	if r.hiddenKey(key) {
 		return true
 	}
@@ -319,6 +342,8 @@ func (proxyExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
 
 // §10.5.11 [[OwnPropertyKeys]]
 func (proxyExotic) ownKeys(r *Runtime, o *Object) []Atom {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "ownKeys")
 	if trap.k == KindUndefined {
@@ -385,6 +410,8 @@ func (proxyExotic) ownKeys(r *Runtime, o *Object) []Atom {
 
 // §10.5.12 [[Call]]
 func (r *Runtime) proxyCall(f *Object, _ *proxyData, this Value, args []Value) Value {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(f)
 	trap := r.proxyTrap(pd, "apply")
 	if trap.k == KindUndefined {
@@ -396,6 +423,8 @@ func (r *Runtime) proxyCall(f *Object, _ *proxyData, this Value, args []Value) V
 
 // §10.5.13 [[Construct]]
 func (r *Runtime) proxyConstruct(f *Object, _ *proxyData, args []Value, newTarget *Object) Value {
+	r.proxyDepth()
+	defer r.proxyLeave()
 	pd := r.proxyCheck(f)
 	trap := r.proxyTrap(pd, "construct")
 	if trap.k == KindUndefined {

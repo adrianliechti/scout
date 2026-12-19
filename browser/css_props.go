@@ -258,7 +258,7 @@ marker-mid i a none
 marker-start i a none
 mask-clip - a border-box
 mask-composite - a add
-mask-image - a none
+mask-image - i none
 mask-mode - a match-source
 mask-origin - a border-box
 mask-position - a 0%_0%
@@ -561,7 +561,6 @@ white-space
 -webkit-column-break-after
 -webkit-column-break-before
 -webkit-column-break-inside
--webkit-mask
 -webkit-text-stroke
 -webkit-border-before
 -webkit-border-after
@@ -816,6 +815,12 @@ var cssWholeShorthands = map[string][]string{
 	"grid-row":            {"grid-row-start", "grid-row-end"},
 	"grid-column":         {"grid-column-start", "grid-column-end"},
 	"grid-template":       {"grid-template-rows", "grid-template-columns", "grid-template-areas"},
+	"mask": {"mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip",
+		"mask-composite", "mask-mode"},
+	// legacy column breaks: shorthands of break-* in Chrome
+	"-webkit-column-break-before": {"break-before"},
+	"-webkit-column-break-after":  {"break-after"},
+	"-webkit-column-break-inside": {"break-inside"},
 	"grid": {"grid-template-rows", "grid-template-columns", "grid-template-areas",
 		"grid-auto-rows", "grid-auto-columns", "grid-auto-flow"},
 	"container": {"container-name", "container-type"},

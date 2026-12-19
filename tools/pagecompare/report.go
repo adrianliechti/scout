@@ -140,7 +140,7 @@ func report(w io.Writer, file string, top int) error {
 	}
 
 	// CSS audit
-	dropped, extra, values, rules := map[string]*agg{}, map[string]*agg{}, map[string]*agg{}, map[string]*agg{}
+	dropped, extra, values, rules, conds := map[string]*agg{}, map[string]*agg{}, map[string]*agg{}, map[string]*agg{}, map[string]*agg{}
 	audited, sheets, chromeDecls, droppedDecls := 0, 0, 0, 0
 	for _, r := range ok {
 		a := r.CSS
@@ -151,7 +151,14 @@ func report(w io.Writer, file string, top int) error {
 		sheets += a.Sheets
 		chromeDecls += a.ChromeDecls
 		droppedDecls += len(a.DroppedDecl)
-		c1, c2, c3, c4 := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+		c1, c2, c3, c4, c5 := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+		for _, d := range a.CondDiffs {
+			holds := "holds in Chrome only"
+			if !d.Holds {
+				holds = "holds in scout only"
+			}
+			add(conds, trimTo(strings.ToLower(d.Chrome), 120)+" — "+holds, r.Page, r.Name+": scout reads `"+trimTo(d.Scout, 80)+"`", c5)
+		}
 		for _, d := range a.DroppedDecl {
 			add(dropped, d.Prop, r.Page, r.Name+": `"+trimTo(d.Chrome, 80)+"`", c1)
 		}
@@ -182,6 +189,7 @@ func report(w io.Writer, file string, top int) error {
 				fmt.Fprintf(w, "| %s | %d | %d | %s |\n", mdCell(k), a.pages, a.n, mdCell(strings.Join(a.ex, "<br>")))
 			}
 		}
+		section("@media and @supports conditions that hold in one browser only", "condition (Chrome's text)", conds)
 		section("Declarations Chrome keeps and scout drops", "property", dropped)
 		section("Rules Chrome keeps and scout drops, by feature", "feature", rules)
 		section("Declarations only scout keeps", "property", extra)

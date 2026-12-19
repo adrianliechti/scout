@@ -109,3 +109,100 @@ setTimeout(() => p.classList.add('open'), 30);
 		t.Fatalf("an infinite animation keeps the page busy: %v", err)
 	}
 }
+
+// A sheet inserted after an element changed, but before its style was
+// computed again, does not lose the transition: the before-change style is
+// the one computed before the change. The WPT interpolation tests change
+// their CSS Transitions targets, then add the @keyframes of their CSS
+// Animations targets and start the Web Animations of others, and only
+// then read the styles.
+func TestTransitionAcrossSheetChange(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p.SetContent(ctx, `<style>.parent { background-position: 60px 60px } .target { display: inline-block; width: 10px; height: 10px; background-position: 40px 40px }</style><body></body>`)
+	got := eval(t, p, `
+const cont = document.createElement('div'); document.body.appendChild(cont);
+const parent = document.createElement('div'); parent.className = 'parent'; cont.appendChild(parent);
+const target = () => { const el = document.createElement('div'); el.className = 'target'; parent.appendChild(el); return el; };
+const steps = [];
+for (const prop of ['background-position', 'all']) {
+  const el = target();
+  steps.push([el, () => {
+    getComputedStyle(el).getPropertyValue('background-position');
+    el.style.transition = prop + ' 100s linear -50s';
+    el.style.backgroundPosition = '80px 80px';
+  }]);
+}
+let sheet;
+{
+  const el = target();
+  steps.push([el, () => {
+    sheet = sheet || document.body.appendChild(document.createElement('style'));
+    sheet.textContent += '@keyframes k { to { background-position: 80px 80px } }';
+    el.style.animation = 'k 100s linear -50s';
+  }]);
+}
+{
+  const el = target();
+  steps.push([el, () => {
+    const a = el.animate([{ backgroundPosition: '40px 40px' }, { backgroundPosition: '80px 80px' }], { duration: 100000, fill: 'forwards' });
+    a.pause();
+    a.currentTime = 50000;
+  }]);
+}
+for (const [, interpolate] of steps) interpolate();
+steps.map(([el]) => getComputedStyle(el).backgroundPosition).join(', ')`)
+	if want := "60px 60px, 60px 60px, 60px 60px, 60px 60px"; got != want {
+		t.Errorf("transitions across a sheet change = %q, want %q", got, want)
+	}
+}
+
+// Interpolated values stay in their property's range when an easing goes
+// past an end, and the values Chrome animates discretely (counters,
+// images, degenerate ratios) flip at the middle.
+func TestInterpolationRangesAndDiscrete(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const d = document.createElement('div'); document.body.append(d);
+  const at = (prop, from, to, time, easing) => {
+    const key = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const a = d.animate({ [key]: [from, to] }, { duration: 1000, fill: 'forwards', easing: easing || 'linear' });
+    a.pause(); a.currentTime = time;
+    const v = getComputedStyle(d).getPropertyValue(prop);
+    a.cancel();
+    return v;
+  };
+  const over = 'cubic-bezier(0, 2, 1, 2)'; // 1.625 at the middle
+  return [
+    at('orphans', '10', '1', 500, over),
+    at('shape-image-threshold', '0.5', '1', 500, over),
+    at('width', '100px', '0px', 500, over),
+    at('counter-increment', 'add 5', 'add 123', 300),
+    at('counter-increment', 'add 5', 'add 123', 600),
+    at('aspect-ratio', '1 / 2', '2 / 1', 500),
+    at('aspect-ratio', '1 / 0', '1 / 1', 300),
+    at('background-image', 'linear-gradient(red, blue)', 'linear-gradient(blue, red)', 300),
+  ].join(' | ');
+})()`, "1 | 1 | 0px | add 5 | add 123 | 1 / 1 | 1 / 0 | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"}})
+}
+
+// An element that was display: none (or inside such a subtree) has no
+// before-change style, so showing it does not transition from its hidden
+// values, as in Chrome (a page uses @starting-style for that).
+func TestNoTransitionFromDisplayNone(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  const mk = (parent) => { const d = document.createElement('div'); parent.append(d); return d; };
+  const a = mk(document.body), wrap = mk(document.body), b = mk(wrap), c = mk(document.body);
+  a.style.cssText = 'display: none; opacity: 0; transition: all 100s -50s linear allow-discrete';
+  wrap.style.display = 'none';
+  b.style.cssText = 'opacity: 0; transition: opacity 100s -50s linear';
+  c.style.cssText = 'opacity: 0; transition: opacity 100s -50s linear';
+  [a, b, c].forEach(e => getComputedStyle(e).opacity);
+  a.style.display = 'block'; a.style.opacity = '1';
+  wrap.style.display = ''; b.style.opacity = '1';
+  c.style.opacity = '1';
+  return [a, b, c].map(e => getComputedStyle(e).display + ' ' + getComputedStyle(e).opacity).join(', ');
+})()`, "block 1, block 1, block 0.5"}})
+}

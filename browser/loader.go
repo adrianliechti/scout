@@ -74,6 +74,7 @@ type resourceResponse struct {
 	redirected bool
 	urlList    []string   // the redirect chain, first to last (netreq.go)
 	controller *swVersion // the service worker that handled a navigation
+	decoded    bool       // body is past its Content-Encoding (the header stays, as in Chrome)
 }
 
 var requestSeq atomic.Int64
@@ -263,6 +264,13 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	if err != nil {
 		return nil, err
 	}
+	// a Content-Encoding the transport left in place (it decodes only the
+	// gzip it asked for): servers send pre-compressed .br files whatever
+	// was asked, and Chrome reads them
+	b, err = decodeContent(resp.Header.Get("Content-Encoding"), b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: content decoding failed: %v", r.url, err)
+	}
 	statusText := http.StatusText(resp.StatusCode)
 	if i := strings.IndexByte(resp.Status, ' '); i > 0 {
 		statusText = resp.Status[i+1:]
@@ -275,6 +283,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		body:       b,
 		redirected: redirected,
 		urlList:    redirectChain(resp),
+		decoded:    true,
 	}, nil
 }
 

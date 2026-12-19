@@ -1385,6 +1385,11 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 			c.cssTransCancel(n, p)
 		}
 	}
+	if before != nil && c.cssUnrendered(before) {
+		// an element that was not rendered (display: none, or in such a
+		// subtree) has no before-change style to start from, as in Chrome
+		before = nil
+	}
 	if before == nil || len(list.props) == 0 || len(list.props) == 1 && list.props[0] == "none" {
 		return
 	}
@@ -1459,6 +1464,17 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 				start: now + delay, duration: dur, delay: delay, easing: ease})
 		}
 	}
+}
+
+// cssUnrendered reports whether a style is display: none, or inherits
+// from one that is.
+func (c *Context) cssUnrendered(es *cssElemStyle) bool {
+	for s := es; s != nil; s = s.parent {
+		if c.cssGet(s, "display") == "none" {
+			return true
+		}
+	}
+	return false
 }
 
 // cssAnimBlockOf returns the animation-origin block of a style.

@@ -985,6 +985,16 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 	case "stroke-dasharray":
 		s, ok := cssNormalizeDashArray(vals)
 		return s, ok, true
+	case "stroke-width", "stroke-dashoffset":
+		// SVG's <number> (user units, px) besides <length-percentage>,
+		// kept as written (it computes to px)
+		if len(vals) == 1 && vals[0].isToken(tkNumber) {
+			if name == "stroke-width" && vals[0].tok.num < 0 {
+				return "", false, true
+			}
+			return cssNumberString(vals[0].tok.num), true, true
+		}
+		return "", false, false
 	case "aspect-ratio":
 		s, ok := cssNormalizeAspectRatio(vals)
 		return s, ok, true

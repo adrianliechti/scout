@@ -124,6 +124,10 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			return cssPx(f * c.cssFontSize(es))
 		}
+	case "stroke-width", "stroke-dashoffset":
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return cssPx(f) // a bare number is user units
+		}
 	case "transform":
 		return c.cssTransformMatrix(es, v)
 	case "width", "height":
@@ -307,6 +311,8 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 			return x
 		}
 		return x + " " + y
+	case "mask":
+		return cssMaskText(func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) })
 	case "grid-template", "grid":
 		// computed values, not the resolved track sizes (Chrome)
 		cg := func(l string) string { return c.cssGet(es, l) }

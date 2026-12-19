@@ -972,3 +972,76 @@ div { display: grid; width: 600px; --w: 100px }
 		{cs("f", "gridTemplateAreas") + " + ' | ' + " + cs("f", "gridTemplateColumns"), "none | none"},
 	})
 }
+
+// TestMaskShorthand checks that the mask shorthand (and -webkit-mask) sets
+// the mask longhands as in Chrome: icons drawn as mask: url(...)
+// no-repeat center / contain (cnn.com, lemonde.fr) need mask-image.
+func TestMaskShorthand(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := p.SetContent(ctx, `<div id=a style="mask: url(https://a.test/x.svg) no-repeat center / contain; width:10px;height:10px"></div>`+
+		`<div id=b style="-webkit-mask: linear-gradient(red, transparent) 0 0 / 10px 20px repeat-x content-box padding-box subtract alpha"></div>`+
+		`<div id=c style="mask: url(x.svg) red"></div>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := func(id string) string {
+		return `(() => { const e = document.getElementById('` + id + `'), s = getComputedStyle(e);
+  return ['mask-image', 'mask-position', 'mask-size', 'mask-repeat', 'mask-origin', 'mask-clip', 'mask-composite', 'mask-mode']
+    .map(k => s.getPropertyValue(k)).join('; ') + ' | ' + e.style.maskImage })()`
+	}
+	expectEval(t, p, [][2]string{
+		{q("a"), `url("https://a.test/x.svg"); 50% 50%; contain; no-repeat; border-box; border-box; add; match-source | url("https://a.test/x.svg")`},
+		{q("b"), `linear-gradient(rgb(255, 0, 0), rgba(0, 0, 0, 0)); 0px 0px; 10px 20px; repeat-x; content-box; padding-box; subtract; alpha | linear-gradient(red, transparent)`},
+		{q("c"), `none; 0% 0%; auto; repeat; border-box; border-box; add; match-source | `},
+	})
+}
+
+// TestLegacyBreaksAndSVGNumbers checks -webkit-column-break-* (Chrome's
+// shorthands of break-*) and SVG's unitless stroke-width and
+// stroke-dashoffset, with Chrome's values.
+func TestLegacyBreaksAndSVGNumbers(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => { const out = [];
+  for (const v of ['-webkit-column-break-inside: avoid', '-webkit-column-break-before: always', '-webkit-column-break-after: avoid', '-webkit-column-break-after: left',
+                   'stroke-width: 2', 'stroke-dashoffset: 5', 'stroke-width: 1.5em']) {
+    const d = document.createElement('div'); d.style.cssText = v; document.body.append(d);
+    out.push(d.style.cssText + ' ' + ['break-inside', 'break-before', 'break-after', 'stroke-width', 'stroke-dashoffset'].map(k => getComputedStyle(d).getPropertyValue(k)).join(','));
+  }
+  return out.join('\n'); })()`, `break-inside: avoid; avoid,auto,auto,1px,0px
+break-before: column; auto,column,auto,1px,0px
+break-after: avoid; auto,auto,avoid,1px,0px
+ auto,auto,auto,1px,0px
+stroke-width: 2; auto,auto,auto,2px,0px
+stroke-dashoffset: 5; auto,auto,auto,1px,5px
+stroke-width: 1.5em; auto,auto,auto,24px,0px`}})
+}
+
+// TestChromeUAStyles checks user-agent styles and number serialization
+// against Chrome: inputs (not checkboxes, radios, ranges or images) clip
+// their overflow whatever the page says (an !important UA rule), SVG text
+// does not wrap, and numbers keep six significant digits.
+func TestChromeUAStyles(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => {
+  document.body.innerHTML = '<style>input { overflow: visible }</style><input id=i><input type=checkbox id=c><input type=range id=r>' +
+    '<svg><text id=x>hi</text></svg><div id=d style="flex-basis: 66.666667%; width: 33.3333333%"></div>';
+  const s = (id) => getComputedStyle(document.getElementById(id));
+  return [s('i').overflowX, s('c').overflowX, s('r').overflowX, s('x').whiteSpace, d.style.flexBasis, d.style.width].join(' ');
+})()`, "clip visible visible nowrap 66.6667% 33.3333%"}})
+}
+
+// TestBackgroundPositionLayers checks background-position with one
+// position per layer (Bootstrap's validated .form-select draws two icons
+// with right 0.75rem center, center right 2.25rem), as Chrome computes it.
+func TestBackgroundPositionLayers(t *testing.T) {
+	_, p := newTestPage(t)
+	expectEval(t, p, [][2]string{{`(() => { const out = [];
+  for (const v of ['background-image: url(a.png), url(b.png); background-position: right 0.75rem center, center right 2.25rem',
+                   'background-image: url(a.png), url(b.png); background-position: 0 0, 100% 0', 'background-position: center bottom 10px', 'background-position: center center 5px']) {
+    const d = document.createElement('div'); d.style.cssText = v; document.body.append(d);
+    out.push(getComputedStyle(d).backgroundPosition);
+  }
+  return out.join(' | '); })()`, "calc(100% - 12px) 50%, calc(100% - 36px) 50% | 0px 0px, 100% 0px | 50% calc(100% - 10px) | 0% 0%"}})
+}
