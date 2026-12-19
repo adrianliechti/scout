@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,6 +452,7 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
 	nc := f.newDocument(res.url, res.body, res.contentType, initiator, res.loaderID)
+	nc.referrer = res.referrer
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
 	nc.load()
@@ -506,14 +508,25 @@ func (c *Context) navigateTarget(target string, req *navRequest) {
 		c.requestNavigation(req)
 		return
 	case "_blank":
-		c.openPopup(req, "")
+		c.openAuxiliary(req, "", req.noopener)
 		return
 	}
 	if nf := c.findFrame(t); nf != nil {
 		nf.requestNavigation(req, c)
 		return
 	}
-	c.openPopup(req, t)
+	c.openAuxiliary(req, t, req.noopener)
+}
+
+// relNoOpener applies a link's or form's rel to a navigation request: a
+// new window it opens gets no opener with noopener or noreferrer, or for
+// target=_blank without rel=opener (as in Chrome). (noreferrer's referrer:
+// navigationReferrer.)
+func relNoOpener(el *html.Node, target string, req *navRequest) {
+	rel := strings.Fields(strings.Map(asciiLower, attr(el, "rel")))
+	has := func(k string) bool { return slices.Contains(rel, k) }
+	req.noopener = has("noreferrer") || has("noopener") ||
+		strings.EqualFold(strings.TrimSpace(target), "_blank") && !has("opener")
 }
 
 // findFrame finds a browsing context of the page by name.

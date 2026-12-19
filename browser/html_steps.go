@@ -185,6 +185,10 @@ func (c *Context) inputTypeChanged(n *html.Node, oldAttr *string) {
 	}
 	oldMode, newMode := valueMode(oldType), valueMode(newType)
 	hs := c.hstate()
+	before := c.controlValue(n)
+	tmp := &html.Node{Type: html.ElementNode, Data: "input"}
+	setAttrRaw(tmp, "type", oldType)
+	selectable := selectionAPIApplies(tmp)
 	if oldMode == "filename" {
 		delete(hs.files, n)
 	}
@@ -216,7 +220,10 @@ func (c *Context) inputTypeChanged(n *html.Node, oldAttr *string) {
 			hs.cleanValue[n] = true
 		}
 	}
-	delete(c.selection, n)
-	delete(hs.selDir, n)
+	if !selectable || !selectionAPIApplies(n) || c.controlValue(n) != before {
+		// (between two text types whose value stays, the selection does)
+		delete(c.selection, n)
+		delete(hs.selDir, n)
+	}
 	c.lyStateChanged(n)
 }

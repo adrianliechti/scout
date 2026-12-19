@@ -117,6 +117,7 @@ type navRequest struct {
 	body        []byte
 	contentType string
 	referrer    navigationReferrer
+	noopener    bool    // a new window it opens has no opener (rel, target=_blank)
 	content     *string // literal document content (about:blank, setContent)
 	replace     bool
 	histIndex   int // >=0 when navigating through history
@@ -784,7 +785,8 @@ func (p *Page) navigate(req *navRequest) {
 	p.nextNavTiming = res.timing
 	c := newContext(p, res.url, res.body, res.contentType, loaderID)
 	c.reloadScroll = reloadScroll
-	c.charset = res.encoding                                             // encoding.go
+	c.charset = res.encoding // encoding.go
+	c.referrer = res.referrer
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go
 	p.ctx = c
 	c.swController = res.controller // serviceworker.go

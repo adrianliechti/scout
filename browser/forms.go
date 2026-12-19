@@ -20,7 +20,8 @@ var inputTypes = map[string]bool{
 }
 
 func inputType(n *html.Node) string {
-	t := strings.ToLower(strings.TrimSpace(attr(n, "type")))
+	// ASCII case-insensitive, untrimmed: "hİdden" is no hidden input
+	t := strings.Map(asciiLower, attr(n, "type"))
 	if inputTypes[t] {
 		return t
 	}
@@ -230,12 +231,52 @@ func (c *Context) formOwner(n *html.Node) *html.Node {
 		}
 		return nil
 	}
+	if f := c.parserForm[n]; f != nil && rootOf(f) == rootOf(n) {
+		return f
+	}
 	for p := n.Parent; p != nil; p = p.Parent {
 		if isTag(p, "form") {
 			return p
 		}
 	}
 	return nil
+}
+
+// parserAssociate records that the parser associated n with form (its
+// form element pointer's form, which need not be n's ancestor).
+func (c *Context) parserAssociate(n, form *html.Node) {
+	if n == nil || form == nil {
+		return
+	}
+	if c.parserForm == nil {
+		c.parserForm = map[*html.Node]*html.Node{}
+	}
+	c.parserForm[n] = form
+	c.parserFormStyles()
+}
+
+// parserFormStyles drops every computed style when a parser association
+// is made or lost: form-state selectors (:default, a form's :invalid)
+// follow form owners, which the incremental invalidation finds through
+// ancestors and form attributes only. (Such associations are rare: legacy
+// markup puts forms in tables.)
+func (c *Context) parserFormStyles() {
+	if c.css != nil {
+		c.css.dropAll = true
+	}
+}
+
+// parserFormRemoved resets the form owner of parser-associated controls as
+// removed leaves its tree: a control that leaves without its form, or
+// whose form leaves without it, loses the association for good; a subtree
+// with both keeps it (as Chrome resets form owners).
+func (c *Context) parserFormRemoved(removed *html.Node) {
+	for n, f := range c.parserForm {
+		if containsNode(removed, n) != containsNode(removed, f) {
+			delete(c.parserForm, n)
+			c.parserFormStyles()
+		}
+	}
 }
 
 // selectOptions returns sel's list of options: its option descendants in
@@ -432,7 +473,10 @@ func (c *Context) optionText(o *html.Node) string {
 		}
 		return true
 	})
-	return strings.Join(strings.Fields(sb.String()), " ")
+	// ASCII whitespace stripped and collapsed (an NBSP stays)
+	return strings.Join(strings.FieldsFunc(sb.String(), func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
+	}), " ")
 }
 
 func (c *Context) listedElements(form *html.Node) []*html.Node {
@@ -543,7 +587,7 @@ func anyRequired(nodes []*html.Node) bool {
 var emailRe = mustRe(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$`)
 
 func (c *Context) jsRegexMatch(pattern, s string) bool {
-	re, err := jsConstruct(jsGet(c.realm.Global(), "RegExp"), js.Str(pattern), js.Str("u"))
+	re, err := jsConstruct(jsGet(c.realm.Global(), "RegExp"), js.Str(pattern), js.Str("v"))
 	if err != nil {
 		return true
 	}
@@ -864,6 +908,7 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 	if submitter != nil {
 		req.source = submitter
 	}
+	relNoOpener(form, navTarget, req) // (frames.go)
 	if method == "get" {
 		target.RawQuery = formURLEncoded(entries, charset)
 		req.url = target
@@ -1745,7 +1790,7 @@ func (c *Context) installFormElements() {
 // missing or invalid type is the auto state: a command invoker (command
 // or commandfor) is a plain button, any other a submit button.
 func buttonType(n *html.Node) string {
-	switch t := strings.ToLower(attr(n, "type")); t {
+	switch t := strings.Map(asciiLower, attr(n, "type")); t {
 	case "submit", "reset", "button":
 		return t
 	}

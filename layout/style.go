@@ -943,7 +943,9 @@ func (s *Style) Font() (*font.Font, bool) {
 	if s.Face != nil {
 		return s.Face, false
 	}
-	return font.Lookup(s.FontFamily, s.FontWeight, s.Italic)
+	// with the faces of the scripts it lacks (Arabic, CJK, ...), which say
+	// per glyph whether they are synthesized oblique
+	return font.WithFallback(font.Lookup(s.FontFamily, s.FontWeight, s.Italic)), false
 }
 
 // NewRun starts measuring text of the style in f at size px (CSS px for

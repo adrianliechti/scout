@@ -86,6 +86,9 @@ func (lp *liveParser) hooks() *htmlparse.Hooks {
 		Remove:     lp.onRemove,
 		AppendText: lp.onAppendText,
 		AddAttrs:   lp.onAddAttrs,
+		FormAssociate: func(n, form *html.Node) {
+			lp.c.parserAssociate(lp.node(n, nil), lp.node(form, nil))
+		},
 	}
 }
 

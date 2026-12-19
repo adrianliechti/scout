@@ -27,6 +27,10 @@ type Part struct {
 	// time it measures a character of Ranges while Font is nil, from the
 	// goroutine that measures (layout or painting).
 	Load func()
+	// Dynamic, instead of Font, returns a face that has a character of
+	// Ranges, nil for none: the fallback faces of other scripts
+	// (fallback.go), asked only for the characters that fall that far.
+	Dynamic func(r rune) *Font
 	// Bold and Oblique are synthesized: the face lacks the weight or
 	// slant asked for.
 	Bold, Oblique bool
@@ -42,6 +46,7 @@ const maxSegments = 120
 
 type composite struct {
 	segs    []segment // the last is the fallback face, for all characters
+	own     int       // the segments of the faces it was made of (Covers)
 	primary int       // the first available font (primaryFace)
 	// pick by rune below denseRunes: the segment's index, pending set
 	// when an unloaded segment before it holds the rune
@@ -60,13 +65,21 @@ func NewComposite(segs []Part, fallback *Font, fallbackOblique bool) *Font {
 	}
 	fallback = fallback.primary()
 	fallback.load()
-	c := &composite{segs: make([]segment, 0, len(segs)+1)}
+	extra := fallbackParts(fallback, fallbackOblique)
+	c := &composite{segs: make([]segment, 0, len(segs)+len(extra)+2), own: len(segs)}
 	for _, s := range segs {
 		if s.Font != nil {
 			s.Font = s.Font.primary()
 		}
 		s.Ranges = normRanges(s.Ranges)
 		c.segs = append(c.segs, segment{Part: s})
+	}
+	// the fallback face for what it has, then the faces of other scripts
+	// (fallback.go), then the fallback face's .notdef for the rest
+	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
+	for _, p := range extra {
+		p.Ranges = normRanges(p.Ranges)
+		c.segs = append(c.segs, segment{Part: p})
 	}
 	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
 	// the first available font (css-fonts-4 §5.2): the first face whose
@@ -155,9 +168,10 @@ func (c *composite) primaryFace() *Font {
 	return c.segs[c.primary].Font
 }
 
-// find returns the index of the segment that sets r, and whether an
-// unloaded segment before it holds r.
-func (c *composite) find(r rune) (int, bool) {
+// find returns the index of the segment that sets r, its face, and
+// whether an unloaded segment before it holds r. Dynamic segments are
+// asked with dyn, else they count as unloaded.
+func (c *composite) find(r rune, dyn bool) (int, *Font, bool) {
 	pend := false
 	last := len(c.segs) - 1
 	for i := range c.segs[:last] {
@@ -165,19 +179,27 @@ func (c *composite) find(r rune) (int, bool) {
 		if !s.covers(r) {
 			continue
 		}
+		if s.Dynamic != nil {
+			if !dyn {
+				pend = true
+			} else if f := s.Dynamic(r); f != nil && f.glyph(r).g != 0 {
+				return i, f, pend
+			}
+			continue
+		}
 		if s.Font == nil {
 			pend = true
 			continue
 		}
 		if s.Font.glyph(r).g != 0 {
-			return i, pend
+			return i, s.Font, pend
 		}
 	}
-	return last, pend
+	return last, c.segs[last].Font, pend
 }
 
-// pick returns the segment that sets r, loading the unloaded ones before
-// it that hold r.
+// pick returns the face and segment that set r, loading the unloaded
+// segments before it that hold r and asking the dynamic ones.
 func (c *composite) pick(r rune) (*Font, *segment) {
 	var i int
 	var pend bool
@@ -186,12 +208,23 @@ func (c *composite) pick(r rune) (*Font, *segment) {
 		v := c.tab[r]
 		i, pend = int(v&^pending), v&pending != 0
 	} else {
-		i, pend = c.find(r)
+		i, _, pend = c.find(r, false)
 	}
 	if pend {
+		dyn := false
 		for j := range c.segs[:i] {
-			if s := &c.segs[j]; s.Font == nil && s.covers(r) {
-				s.load()
+			if s := &c.segs[j]; s.covers(r) {
+				if s.Dynamic != nil {
+					dyn = true
+				} else if s.Font == nil {
+					s.load()
+				}
+			}
+		}
+		if dyn {
+			// (not in the table: a dynamic segment's face is per character)
+			if j, f, _ := c.find(r, true); j < i {
+				return f, &c.segs[j]
 			}
 		}
 	}
@@ -205,7 +238,7 @@ func (c *composite) fill() {
 		return
 	}
 	for r := rune(0); r < denseRunes; r++ {
-		i, pend := c.find(r)
+		i, _, pend := c.find(r, false)
 		v := uint8(i)
 		if pend {
 			v |= pending
@@ -222,7 +255,12 @@ func (f *Font) Covers(r rune) bool {
 		return f.HasGlyph(r)
 	}
 	face, s := f.comp.pick(r)
-	return s != &f.comp.segs[len(f.comp.segs)-1] && face.glyph(r).g != 0
+	for i := range f.comp.segs[:f.comp.own] {
+		if s == &f.comp.segs[i] {
+			return face.glyph(r).g != 0
+		}
+	}
+	return false // the fallback's, or another script's
 }
 
 // Faces returns the loaded faces of a composite, f's own face for

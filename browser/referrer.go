@@ -43,6 +43,15 @@ var referrerPolicySet = map[string]bool{
 // <meta name=referrer> elements ("" is the default); srcdoc documents
 // inherit their container's.
 func (c *Context) referrerPolicy() string {
+	if c.refPolicy.ok && c.refPolicy.version == c.mutationVersion {
+		return c.refPolicy.value
+	}
+	policy := c.findReferrerPolicy()
+	c.refPolicy.value, c.refPolicy.version, c.refPolicy.ok = policy, c.mutationVersion, true
+	return policy
+}
+
+func (c *Context) findReferrerPolicy() string {
 	policy := ""
 	walkDescendants(c.doc, func(n *html.Node) bool {
 		if isTag(n, "meta") && strings.EqualFold(strings.TrimSpace(attr(n, "name")), "referrer") {
@@ -69,6 +78,16 @@ func (c *Context) referrerPolicy() string {
 		}
 	}
 	return policy
+}
+
+// referrerTo is the referrer a request of c's document to u sends: its URL
+// under its referrer policy (by default strict-origin-when-cross-origin:
+// the origin alone to other origins, as Chrome sends).
+func (c *Context) referrerTo(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return referrerFor(c.referrerPolicy(), c.referrerSource(), u)
 }
 
 // Capture the policy and source on the document's event loop. The loader

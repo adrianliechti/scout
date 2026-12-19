@@ -26,6 +26,10 @@ type Hooks struct {
 	Remove     func(parent, n *Node)
 	AppendText func(n *Node, s string)
 	AddAttrs   func(n *Node, attrs []Attribute)
+	// FormAssociate associates a form-associated element the parser just
+	// inserted with the form of the form element pointer (it need not be
+	// the element's ancestor: <table><form><tr><td><input>).
+	FormAssociate func(n, form *Node)
 }
 
 func (p *parser) appendChild(parent, n *Node) {
