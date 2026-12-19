@@ -698,9 +698,12 @@ type Style struct {
 	AlignSelf      Align // AlignAuto by default
 	AlignContent   Align
 	JustifyItems   Align
-	JustifySelf    Align  // AlignAuto by default
-	RowGap         Length // Auto: normal
-	ColumnGap      Length
+	JustifySelf    Align // AlignAuto by default
+	// Safe alignment ("safe end"): an item overflowing its area aligns to
+	// its start instead; for justify-/align-self, then -items.
+	JustifySelfSafe, AlignSelfSafe, JustifyItemsSafe, AlignItemsSafe bool
+	RowGap                                                           Length // Auto: normal
+	ColumnGap                                                        Length
 
 	// Grid
 	GridTemplateColumns []TrackEntry

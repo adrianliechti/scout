@@ -54,7 +54,7 @@ class Tab {
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, ...this.page.size() });
+      this.send('open', { Text: text, Hidden: this !== active || document.hidden, ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };

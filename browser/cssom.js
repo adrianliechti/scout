@@ -58,23 +58,64 @@
   // ---------------------------------------------------------------- MediaQueryList
   const mqlToken = Symbol('mql');
   const mqlState = new WeakMap();
+  // Every list, in creation order, for "evaluate media queries and report
+  // changes"; one with change listeners stays alive through them.
+  const mqlRefs = [];
+  const mql = (that, what) => {
+    const st = mqlState.get(that);
+    if (!st) throw new TypeError('Illegal invocation');
+    return st;
+  };
+  const listenerArg = (method, args) => {
+    if (args.length < 1) throw new TypeError(`Failed to execute '${method}' on 'MediaQueryList': 1 argument required, but only 0 present.`);
+    const fn = args[0];
+    if (fn === null || fn === undefined) return null;
+    if (typeof fn !== 'function' && typeof fn !== 'object') throw new TypeError(`Failed to execute '${method}' on 'MediaQueryList': The callback provided as parameter 1 is not an object.`);
+    return fn;
+  };
   class MediaQueryList extends EventTarget {
     constructor(token, query) {
       if (token !== mqlToken) throw new TypeError('Illegal constructor');
       super();
-      mqlState.set(this, { query: String(query), listeners: new Map() });
+      const st = { query: String(query), matches: false };
+      mqlState.set(this, st);
+      st.matches = P.mediaMatches(st.query);
+      mqlRefs.push(new WeakRef(this));
     }
-    get media() { return P.mediaText(mqlState.get(this).query); }
-    get matches() { return P.mediaMatches(mqlState.get(this).query); }
-    addListener(fn) {
-      if (typeof fn !== 'function' && (typeof fn !== 'object' || fn === null)) return;
-      this.addEventListener('change', fn);
+    get media() { return P.mediaText(mql(this).query); }
+    get matches() { return P.mediaMatches(mql(this).query); }
+    addListener(callback) {
+      mql(this);
+      const fn = listenerArg('addListener', arguments);
+      if (fn !== null) this.addEventListener('change', fn);
     }
-    removeListener(fn) {
-      if (typeof fn !== 'function' && (typeof fn !== 'object' || fn === null)) return;
-      this.removeEventListener('change', fn);
+    removeListener(callback) {
+      mql(this);
+      const fn = listenerArg('removeListener', arguments);
+      if (fn !== null) this.removeEventListener('change', fn);
     }
   }
+  // mqlEvaluate is HTML's "evaluate media queries and report changes" (the
+  // viewport changed): every list whose result changed fires change, in
+  // creation order, once all have been evaluated.
+  N.mqlEvaluate = () => {
+    const changed = [];
+    for (let i = 0; i < mqlRefs.length; i++) {
+      const m = mqlRefs[i].deref();
+      if (!m) { mqlRefs.splice(i--, 1); continue; }
+      const st = mqlState.get(m);
+      const now = P.mediaMatches(st.query);
+      if (now !== st.matches) {
+        st.matches = now;
+        changed.push([m, now, P.mediaText(st.query)]);
+      }
+    }
+    for (const [m, matches, media] of changed) {
+      const ev = new MediaQueryListEvent('change', { matches, media });
+      if (typeof N.dispatchTrusted === 'function') N.dispatchTrusted(m, ev);
+      else m.dispatchEvent(ev);
+    }
+  };
   if (N.defineEventHandler) N.defineEventHandler(MediaQueryList.prototype, 'change');
   tag(MediaQueryList, 'MediaQueryList');
   defineGlobal('MediaQueryList', MediaQueryList);
@@ -92,6 +133,7 @@
   tag(MediaQueryListEvent, 'MediaQueryListEvent');
   defineGlobal('MediaQueryListEvent', MediaQueryListEvent);
   define(G, 'matchMedia', function matchMedia(query) {
+    if (typeof N.windowThis === 'function' && !N.windowThis(this)) throw new TypeError('Illegal invocation');
     if (arguments.length === 0) throw new TypeError("Failed to execute 'matchMedia' on 'Window': 1 argument required, but only 0 present.");
     return new MediaQueryList(mqlToken, String(query));
   });

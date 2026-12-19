@@ -5,7 +5,9 @@
 // and runs the page's scroll events, while the window keeps scrolling.
 
 import AppKit
+import AVFoundation
 import QuartzCore
+import ScoutEngine
 
 /// What the window controller shows for a page.
 protocol PageViewHost: AnyObject {
@@ -15,12 +17,15 @@ protocol PageViewHost: AnyObject {
 
 /// A layer of the page and its Core Animation layers: a container, which
 /// moves with the viewport (fixed) or by its sticky offset (sticky), and
-/// the tiles or the content in it.
+/// the tiles or the content in it; for a video layer, its player's
+/// display layer in a layer that clips it.
 private final class LayerNode {
     let container = CALayer()
     var info: PageLayer
     var tiles: [TileKey: CALayer] = [:]
     var content: CALayer?
+    var clip: CALayer?
+    var display: AVSampleBufferDisplayLayer?
 
     init(_ info: PageLayer) {
         self.info = info
@@ -274,6 +279,41 @@ final class PageView: NSView, EngineTabDelegate {
         nodes = next
         order = list
         pageLayer.sublayers = list.map(\.container)
+        for node in list where node.info.kind == .video {
+            placeVideo(node)
+        }
+    }
+
+    /// placeVideo puts a video layer's player's frames where the page's
+    /// video is, clipped as the page clips it.
+    private func placeVideo(_ node: LayerNode) {
+        guard let v = node.info.video else { return }
+        let display = tab.player(v.player)?.displayLayer
+        let clip = node.clip ?? {
+            let l = CALayer()
+            l.anchorPoint = .zero
+            node.container.addSublayer(l)
+            node.clip = l
+            return l
+        }()
+        if node.display !== display {
+            node.display?.removeFromSuperlayer()
+            node.display = display
+            if let display {
+                clip.addSublayer(display)
+            }
+        }
+        let bounds = v.clip ?? v.rect
+        clip.frame = bounds
+        clip.masksToBounds = v.clip != nil
+        guard let display else { return }
+        display.frame = CGRect(x: v.rect.minX - bounds.minX, y: v.rect.minY - bounds.minY, width: v.rect.width, height: v.rect.height)
+        switch Int(v.fit) {
+        case Int(SCOUT_FIT_COVER): display.videoGravity = .resizeAspectFill
+        case Int(SCOUT_FIT_FILL): display.videoGravity = .resize
+        default: display.videoGravity = .resizeAspect // (contain; none and scale-down as contain)
+        }
+        display.isHidden = !v.show
     }
 
     /// positionLayers moves the fixed layers to the viewport and the sticky
@@ -290,6 +330,13 @@ final class PageView: NSView, EngineTabDelegate {
                 node.container.position = visible
             case .sticky:
                 node.container.position = node.info.sticky.offset(scroll: scroll)
+            case .video:
+                guard let v = node.info.video else { break }
+                if v.fixed {
+                    node.container.position = visible
+                } else if v.stuck {
+                    node.container.position = node.info.sticky.offset(scroll: scroll)
+                }
             }
         }
     }

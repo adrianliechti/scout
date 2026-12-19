@@ -18,7 +18,7 @@ import (
 
 func TestWindow(t *testing.T) {
 	const start = `"><script>alert(1)</script>`
-	handler, closeWindow := application(start)
+	handler, closeWindow := application(start, nil)
 	defer closeWindow()
 	for path, want := range map[string]string{
 		"/": "data-start=", "/scout.js": "new WebSocket(", "/page.js": "putImageData(",
@@ -38,7 +38,7 @@ func TestTabSocket(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveTab(ctx, b, w, r)
+		serveTab(ctx, b, nil, w, r)
 	}))
 	defer server.Close()
 	_, resp, err := websocket.Dial(ctx, server.URL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})

@@ -60,6 +60,15 @@ type Options struct {
 	// painted (screenshots, Compositor, Renderer), and layout measures
 	// text in the embedded fallback fonts until then (fonts.go).
 	LoadFonts bool
+	// Video and Audio say what the media elements play: the types and
+	// codecs that canPlayType, MediaSource.isTypeSupported and
+	// navigator.mediaCapabilities take. Media of those types load and
+	// play: a page's MediaHost decodes and presents them, and without one
+	// they play silently, on their clock. With neither, no media play: a
+	// media element's resource fails to load, as in a browser that
+	// decodes nothing. ChromeVideo and ChromeAudio answer as Chrome does.
+	Video *VideoPlayer
+	Audio *AudioPlayer
 	// WebMCP exposes document.modelContext and its interfaces, with which a
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.

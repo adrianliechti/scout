@@ -1147,6 +1147,13 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		ib := it.b
 		fx := aw - ib.W - ib.mH()
 		fy := ah - ib.H - ib.mV()
+		// safe alignment keeps an overflowing item at its area's start
+		if fx < 0 && (ib.Style.JustifySelfSafe || ib.Style.JustifySelf == AlignAuto && st.JustifyItemsSafe) {
+			fx = 0
+		}
+		if fy < 0 && (ib.Style.AlignSelfSafe || ib.Style.AlignSelf == AlignAuto && st.AlignItemsSafe) {
+			fy = 0
+		}
 		x := ax + ib.Margin[Left]
 		y := ay + ib.Margin[Top]
 		switch {

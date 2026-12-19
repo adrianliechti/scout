@@ -919,3 +919,56 @@ func absDiff(a, b uint8) uint8 {
 	}
 	return b - a
 }
+
+// TestGridTemplateAreasDots checks grid-template-areas strings whose cells
+// are separated by "." without spaces, as minified CSS writes them
+// (learn.microsoft.com): "menu.main.aside" is five cells in Chrome.
+func TestGridTemplateAreasDots(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := p.SetContent(ctx, `<!doctype html><style>
+body { margin: 0; width: 1000px; display: grid; grid-template-columns: 100px 10px 1fr 10px 100px;
+  grid-template-areas: "header header header header header" "menu.main.aside" }
+#h { grid-area: header; height: 10px } #m { grid-area: menu } #c { grid-area: main } #a { grid-area: aside }
+</style><div id=h></div><div id=m>m</div><div id=c>c</div><div id=a>a</div>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{
+		{`getComputedStyle(document.body).gridTemplateAreas`, `"header header header header header" "menu . main . aside"`},
+		{`[m, c, a].map(e => { const r = e.getBoundingClientRect(); return r.x + ':' + r.width }).join(' ')`, "0:100 110:780 900:100"},
+		{`document.documentElement.scrollWidth === innerWidth`, "true"},
+	})
+}
+
+// TestGridTemplateShorthand checks the grid-template and grid shorthands,
+// with var() too (learn.microsoft.com lays its page out with them).
+func TestGridTemplateShorthand(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := p.SetContent(ctx, `<!doctype html><style>
+div { display: grid; width: 600px; --w: 100px }
+#a { grid-template: auto / var(--w) minmax(0, 1fr) }
+#b { grid-template: [top] "x y" 30px [mid] "z w" 40px [bottom] / 1fr 2fr }
+#c { grid-template: "header"minmax(auto,max-content)"hero"/minmax(0,1fr) }
+#d { grid: auto-flow dense 25px / 200px 1fr }
+#e { grid: 50px / auto-flow 60px }
+#f { grid-template: none }
+</style><div id=a><i>1</i><i>2</i></div><div id=b><i>1</i><i>2</i><i>3</i><i>4</i></div><div id=c><i>1</i></div>
+<div id=d><i>1</i><i>2</i><i>3</i></div><div id=e><i>1</i><i>2</i></div><div id=f></div>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := func(id, prop string) string { return `getComputedStyle(` + id + `).` + prop }
+	expectEval(t, p, [][2]string{
+		{cs("a", "gridTemplateColumns"), "100px 500px"},
+		{cs("b", "gridTemplateColumns") + " + ' | ' + " + cs("b", "gridTemplateRows") + " + ' | ' + " + cs("b", "gridTemplateAreas"),
+			`200px 400px | [top] 30px [mid] 40px [bottom] | "x y" "z w"`},
+		{cs("c", "gridTemplateColumns") + " + ' | ' + " + cs("c", "gridTemplateAreas"), `600px | "header" "hero"`},
+		{cs("d", "gridAutoFlow") + " + ' | ' + " + cs("d", "gridAutoRows") + " + ' | ' + " + cs("d", "gridTemplateColumns"), "dense | 25px | 200px 400px"},
+		{cs("e", "gridAutoFlow") + " + ' | ' + " + cs("e", "gridAutoColumns") + " + ' | ' + " + cs("e", "gridTemplateRows"), "column | 60px | 50px"},
+		{cs("f", "gridTemplateAreas") + " + ' | ' + " + cs("f", "gridTemplateColumns"), "none | none"},
+	})
+}

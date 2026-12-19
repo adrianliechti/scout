@@ -42,32 +42,33 @@ type Context struct {
 	// onDispose hooks run once when the document is discarded (perf.go).
 	onDispose []func()
 	// worker is set in a dedicated worker's realm (worker.go).
-	worker          *workerState
-	swController    *swVersion  // the service worker controlling the document (serviceworker.go)
-	swID            string      // its client id
-	rt              *js.Runtime // shared by every realm of the page (Page.jsRuntime)
-	realm           *js.Realm
-	isolated        bool // cross-origin isolated: SharedArrayBuffer (window_surface.go)
-	thrower         callable
-	docBuiltins     map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
-	importsInFlight map[string]js.Value // module URL -> pending import() promise
-	validityObjs    map[*html.Node]*js.Object
-	attrNodes       map[attrKey]*js.Object
-	tokenLists      map[*html.Node]*js.Object
-	styleObjs       map[*html.Node]*js.Object
-	datasets        map[*html.Node]*js.Object
-	nnms            map[*html.Node]*js.Object
-	docCollections  map[*html.Node]map[string]js.Value
-	domImpls        map[*html.Node]*js.Object // each document's DOMImplementation
-	implDocs        map[*js.Object]*html.Node // and its document
-	fonts           js.Value
-	otherTokenLists map[attrKey]*js.Object
-	customRegistry  *js.Object
-	navigator       *js.Object
-	performance     *js.Object
-	depth           int
-	idleStarts      map[*js.Object]time.Time // IdleDeadline -> idle period start
-	interrupt       *time.Timer
+	worker           *workerState
+	swController     *swVersion  // the service worker controlling the document (serviceworker.go)
+	swControllerSeen *swVersion  // navigator.serviceWorker.controller: swController as the loop has heard of it
+	swID             string      // its client id
+	rt               *js.Runtime // shared by every realm of the page (Page.jsRuntime)
+	realm            *js.Realm
+	isolated         bool // cross-origin isolated: SharedArrayBuffer (window_surface.go)
+	thrower          callable
+	docBuiltins      map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
+	importsInFlight  map[string]js.Value // module URL -> pending import() promise
+	validityObjs     map[*html.Node]*js.Object
+	attrNodes        map[attrKey]*js.Object
+	tokenLists       map[*html.Node]*js.Object
+	styleObjs        map[*html.Node]*js.Object
+	datasets         map[*html.Node]*js.Object
+	nnms             map[*html.Node]*js.Object
+	docCollections   map[*html.Node]map[string]js.Value
+	domImpls         map[*html.Node]*js.Object // each document's DOMImplementation
+	implDocs         map[*js.Object]*html.Node // and its document
+	fonts            js.Value
+	otherTokenLists  map[attrKey]*js.Object
+	customRegistry   *js.Object
+	navigator        *js.Object
+	performance      *js.Object
+	depth            int
+	idleStarts       map[*js.Object]time.Time // IdleDeadline -> idle period start
+	interrupt        *time.Timer
 
 	// wrappers maps nodes to their wrapper objects; a wrapper carries its
 	// node in the host slot (nodeOfObj). The map is shared by the realms of
@@ -211,6 +212,7 @@ type docState struct {
 	mouse                   mouseState  // input_mouse.go
 	focusSource             bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent              *eventState // the click whose activation behavior runs
+	scrubbing               *mediaState // the media element whose timeline is dragged (media_controls.go)
 	activation              time.Time   // the last activation notification (zero: none); activation.go
 	spaceTarget             *html.Node  // the control Space went down on
 	target                  *html.Node
@@ -256,6 +258,10 @@ type docState struct {
 	shadowHosts                    map[*html.Node]*html.Node
 	mutationVersion                int
 	layoutCache                    *layoutState
+	viewportSeen                   [2]float64 // the viewport size the rendering update last saw (viewportChanged)
+	viewportKnown                  bool
+	viewportQueued                 bool
+	framesCheckQueued              bool                      // a check of the child frames' viewports is queued
 	ly                             *lyState                  // layout inputs and caches (layout.go)
 	webFonts                       *fontsState               // @font-face faces and their loading (fonts.go)
 	cvColors                       map[cvColorKey][4]float64 // parsed canvas colors (canvas2d.go)
@@ -863,7 +869,7 @@ var idlMethodLength = map[string]int{
 	"namedItem": 1, "getNamedItem": 1, "getNamedItemNS": 2, "setNamedItem": 1,
 	"setNamedItemNS": 1, "removeNamedItem": 1, "removeNamedItemNS": 2, "appendData": 1,
 	"insertData": 2, "deleteData": 2, "replaceData": 3, "substringData": 2, "splitText": 1,
-	"moveBefore": 2, "setHTMLUnsafe": 1, "elementFromPoint": 2, "elementsFromPoint": 2,
+	"moveBefore": 2, "setHTMLUnsafe": 1, "elementFromPoint": 2, "elementsFromPoint": 2, "caretPositionFromPoint": 2,
 	"createDocumentType": 3, "createDocument": 2, "createHTMLDocument": 0,
 	"setStart": 2, "setEnd": 2, "setStartBefore": 1, "setStartAfter": 1, "setEndBefore": 1,
 	"setEndAfter": 1, "selectNode": 1, "selectNodeContents": 1, "compareBoundaryPoints": 2,

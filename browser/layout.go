@@ -514,3 +514,46 @@ func (c *Context) domRect(b rect) js.Value {
 	}
 	return o.Value()
 }
+
+// viewportChanged records the viewport size a layout of c used. When it
+// differs from the last one seen, a task runs what the rendering update
+// runs for it: the resize event at the window, then media query lists'
+// change events (HTML "update the rendering"). Child frames, whose
+// viewports are their containers' size, are checked after every layout.
+func (c *Context) viewportChanged(vw, vh float64) {
+	v := [2]float64{vw, vh}
+	switch {
+	case !c.viewportKnown:
+		c.viewportSeen, c.viewportKnown = v, true
+	case c.viewportSeen != v:
+		c.viewportSeen = v
+		if !c.viewportQueued && c.page != nil {
+			c.viewportQueued = true
+			c.page.post(func() {
+				c.viewportQueued = false
+				if c.disposed || c.realm == nil || c.window == nil {
+					return
+				}
+				c.dispatchSimple(c.window.Value(), "resize", false, false)
+				if f, ok := assertFunction(jsGet(c.native, "mqlEvaluate")); ok {
+					_, _ = c.guard(func() (js.Value, error) { return f(js.Undefined) })
+				}
+			})
+		}
+	}
+	if c.fr != nil && len(c.fr.children) > 0 && c.page != nil && !c.framesCheckQueued {
+		c.framesCheckQueued = true
+		c.page.post(func() {
+			c.framesCheckQueued = false
+			if c.disposed {
+				return
+			}
+			for _, f := range c.childFrames() {
+				if cc := f.ctx; cc != nil && !cc.disposed && cc.viewportKnown {
+					w, h := cc.viewport()
+					cc.viewportChanged(w, h)
+				}
+			}
+		})
+	}
+}

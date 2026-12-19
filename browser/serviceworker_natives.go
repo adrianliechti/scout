@@ -209,9 +209,8 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 		return loadValue(vm, nobj([]string{"scriptURL", "state", "reg", "stamp"}, v.scriptURL, v.state, float64(v.reg.id), float64(b.sw.stamp))), nil
 	})
 	set("swController", func(*js.Call) (js.Value, error) {
-		b.sw.mu.Lock()
-		defer b.sw.mu.Unlock()
-		return loadValue(vm, idOf(c.swController)), nil
+		// what the loop has heard: it changes with controllerchange
+		return loadValue(vm, idOf(c.swControllerSeen)), nil
 	})
 	set("swReadyReg", func(*js.Call) (js.Value, error) {
 		b.sw.mu.Lock()
@@ -366,7 +365,7 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 					continue
 				}
 				cl.swController = v
-				cl.swPost("controllerchange", float64(v.id))
+				cl.swControllerChange(v)
 			}
 			return storedUndefined, nil
 		}), nil

@@ -148,6 +148,7 @@ func (ly *lyState) bound() {
 
 // lyLaidOut makes tree the current layout, the one the next updates.
 func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, full bool) {
+	c.viewportChanged(vw, vh)
 	ly := c.lyState()
 	lc := &layoutState{mut: c.mutationVersion, key: st.cacheKey, epoch: ly.epoch, styled: ly.styled, scrolled: ly.scrolled, vw: vw, vh: vh, tree: tree}
 	c.layoutCache = lc

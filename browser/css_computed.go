@@ -137,6 +137,27 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return c.cssResolvedInset(es, name, v)
 	case "grid-template-columns", "grid-template-rows":
 		return c.cssResolvedTracks(es, name, v)
+	case "grid-auto-flow":
+		// row is the default: "row dense" is "dense" (Chrome)
+		f := strings.Fields(v)
+		dense, col := slices.Contains(f, "dense"), slices.Contains(f, "column")
+		switch {
+		case dense && col:
+			return "column dense"
+		case dense:
+			return "dense"
+		}
+	case "grid-template-areas":
+		if rows, ok := cssGridAreas(v); ok {
+			var sb strings.Builder
+			for i, r := range rows {
+				if i > 0 {
+					sb.WriteByte(' ')
+				}
+				sb.WriteString(`"` + strings.Join(r, " ") + `"`)
+			}
+			return sb.String()
+		}
 	case "min-width", "min-height":
 		// auto resolves to 0px except for flex and grid items (as Chrome)
 		if v == "auto" && !c.cssIsFlexOrGridItem(es) {
@@ -286,6 +307,37 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 			return x
 		}
 		return x + " " + y
+	case "grid-template", "grid":
+		// computed values, not the resolved track sizes (Chrome)
+		cg := func(l string) string { return c.cssGet(es, l) }
+		rows, cols, areas := cg("grid-template-rows"), cg("grid-template-columns"), cg("grid-template-areas")
+		if name == "grid" {
+			flow, ar, ac := c.cssComputedValue(es.n, es.pseudo, "grid-auto-flow"), cg("grid-auto-rows"), cg("grid-auto-columns")
+			switch {
+			case flow == "row" && ar == "auto" && ac == "auto":
+			case areas == "none" && rows == "none" && ac == "auto" && (flow == "row" || flow == "dense"):
+				f := "auto-flow"
+				if flow == "dense" {
+					f += " dense"
+				}
+				if ar != "auto" {
+					f += " " + ar
+				}
+				return f + " / " + cols
+			case areas == "none" && cols == "none" && ar == "auto" && strings.HasPrefix(flow, "column"):
+				f := "auto-flow"
+				if strings.HasSuffix(flow, "dense") {
+					f += " dense"
+				}
+				if ac != "auto" {
+					f += " " + ac
+				}
+				return rows + " / " + f
+			default:
+				return ""
+			}
+		}
+		return cssGridTemplateText(rows, cols, areas)
 	case "grid-area", "grid-row", "grid-column":
 		longs := cssWholeShorthands[name]
 		vals := make([]string, len(longs))
@@ -1639,8 +1691,8 @@ func (c *Context) cssResolvedTracks(es *cssElemStyle, prop, computed string) str
 		return computed
 	}
 	b := c.lyBox(es.n)
-	if b == nil {
-		return computed
+	if b == nil || computed == "none" && len(b.Children) == 0 {
+		return computed // (an empty grid has no implicit tracks)
 	}
 	tracks, rows := b.GridTracks()
 	if prop == "grid-template-rows" {

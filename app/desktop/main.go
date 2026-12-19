@@ -21,10 +21,15 @@ import (
 var web embed.FS
 
 func main() {
-	handler, shutdown := application(strings.Join(os.Args[1:], " "))
+	var renderer *shell.Renderer
+	if os.Getenv("SCOUT_RENDERER") != "canvas" {
+		renderer = new(shell.Renderer)
+	}
+	handler, shutdown := application(strings.Join(os.Args[1:], " "), renderer)
 	err := shell.Run(shell.Options{
 		Title:      "Scout Desktop",
 		Handler:    handler,
+		Renderer:   renderer,
 		OnShutdown: shutdown,
 		Width:      1280, Height: 800, MinWidth: 480, MinHeight: 320,
 		TitleBar: shell.TitleBarOptions{
@@ -48,11 +53,14 @@ func main() {
 }
 
 // go-shell serves this handler on its authenticated loopback listener.
-// Only the window UI and Scout's inspector are HTML here. Sites load in
-// separate Scout pages and only their painted pixels reach the web view.
-func application(start string) (http.Handler, func()) {
+// Only the window UI and the inspector run in the web view.
+func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := browser.New(browser.Options{})
+	var opts browser.Options
+	if renderer != nil { // (videos show in its surfaces)
+		opts.Video, opts.Audio = mediaPlayers()
+	}
+	b := browser.New(opts)
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
 	mux := http.NewServeMux()
@@ -63,7 +71,7 @@ func application(start string) (http.Handler, func()) {
 		_ = index.Execute(w, start)
 	})
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
-		serveTab(ctx, b, w, r)
+		serveTab(ctx, b, renderer, w, r)
 	})
 	mux.HandleFunc("GET /inspector", func(w http.ResponseWriter, r *http.Request) {
 		// Install the frontend's host before it connects. Its owning tab

@@ -2,6 +2,8 @@ package browser
 
 import (
 	"math"
+	"strconv"
+	"strings"
 
 	"golang.org/x/net/html"
 
@@ -170,6 +172,43 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 // visible, aligned as block and inline say ("start", "center", "end",
 // "nearest").
 func (c *Context) scrollIntoView(n *html.Node, block, inline string) {
+	c.scrollIntoViewIn(n, block, inline, false)
+}
+
+// scrollEdges returns the scroll-margin (prefix "scroll-margin-") or
+// scroll-padding ("scroll-padding-") of n in px, top, right, bottom and
+// left; percentages of base (the scrollport's width or height), auto 0.
+func (c *Context) scrollEdges(n *html.Node, prefix string, baseW, baseH float64) [4]float64 {
+	var out [4]float64
+	if n == nil || n.Type != html.ElementNode {
+		return out
+	}
+	es := c.cssStyleOf(n, "")
+	if es == nil {
+		return out
+	}
+	for i, side := range []string{"top", "right", "bottom", "left"} {
+		v := c.cssGet(es, prefix+side)
+		base := baseH
+		if i%2 == 1 {
+			base = baseW
+		}
+		switch {
+		case strings.HasSuffix(v, "px"):
+			out[i], _ = strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+		case strings.HasSuffix(v, "%"):
+			f, _ := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
+			out[i] = f * base / 100
+		}
+	}
+	return out
+}
+
+// scrollIntoViewIn is scrollIntoView, scrolling only the nearest scroll
+// container (or the viewport) when nearestOnly is set (container:
+// "nearest"). The target's scroll-margin widens it and each scroller's
+// scroll-padding narrows its scrollport.
+func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOnly bool) {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
@@ -201,26 +240,49 @@ func (c *Context) scrollIntoView(n *html.Node, block, inline string) {
 		}
 		return pos
 	}
+	// the target's box, widened by its scroll-margin
+	target := func() layout.Rect {
+		r := t.BoundingRect(n)
+		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
+		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+	}
+	// alignIn aligns span [pos, pos+size) in a scrollport of viewSize at
+	// scroll position view, padded by padStart and padEnd.
+	alignIn := func(pos, size, view, viewSize, padStart, padEnd float64, how string) float64 {
+		return align(pos-padStart, size, view, viewSize-padStart-padEnd, how)
+	}
 	// scroll containers between n and the viewport
-	r := t.BoundingRect(n)
+	r := target()
 	for a := b.Parent; a != nil; a = a.Parent {
 		if !a.IsScrollContainer() || a.Node == nil || c.isRootScroller(a.Node) {
 			continue
 		}
 		pr := a.PaddingBox()
 		sx, sy := a.ScrollOffset()
-		nx := align(r.X-pr.X+sx, r.W, sx, pr.W, inline)
-		ny := align(r.Y-pr.Y+sy, r.H, sy, pr.H, block)
+		p := c.scrollEdges(a.Node, "scroll-padding-", pr.W, pr.H)
+		// a sticky box stuck to the scrollport ignores its padding
+		for s := b; s != nil && s != a; s = s.Parent {
+			if s.Style != nil && s.Style.Position == layout.PositionSticky {
+				p = [4]float64{}
+				break
+			}
+		}
+		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], inline)
+		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], block)
 		c.setElementScroll(a.Node, nx, ny)
+		if nearestOnly {
+			return
+		}
 		t = c.layoutTree()
-		r = t.BoundingRect(n)
+		r = target()
 	}
 	if b.Fixed() {
 		return
 	}
 	vw, vh := c.viewport()
 	sx, sy := c.windowScroll()
-	c.scrollViewportTo(align(r.X, r.W, sx, vw, inline), align(r.Y, r.H, sy, vh, block))
+	p := c.scrollEdges(documentElement(c.doc), "scroll-padding-", vw, vh)
+	c.scrollViewportTo(alignIn(r.X, r.W, sx, vw, p[3], p[1], inline), alignIn(r.Y, r.H, sy, vh, p[0], p[2], block))
 }
 
 // ScrollIntoView scrolls n into view if needed (CDP
@@ -315,6 +377,7 @@ func (c *Context) installElementGeometry(elem *class) {
 		if !ok {
 			c.throwType("Failed to execute '" + name + "' on 'Element': The provided value is not of type 'ScrollToOptions'.")
 		}
+		checkScrollBehavior(c, o, name, "Element")
 		nx, ny := x, y
 		if v := jsGet(o, "left"); !v.IsUndefined() {
 			nx = finite(v)
@@ -333,27 +396,39 @@ func (c *Context) installElementGeometry(elem *class) {
 	for _, name := range []string{"scroll", "scrollTo", "scrollBy"} {
 		name := name
 		elem.method(name, func(call *js.Call) (js.Value, error) {
-			if x, y, ok := scrollArgs(call, name, name == "scrollBy"); ok {
-				c.setElementScroll(c.thisElement(call.This()), x, y)
-			}
-			return js.Undefined, nil
+			return c.scrollPromise(func() {
+				if x, y, ok := scrollArgs(call, name, name == "scrollBy"); ok {
+					c.setElementScroll(c.thisElement(call.This()), x, y)
+				}
+			})
 		})
 	}
 	elem.method("scrollIntoView", func(call *js.Call) (js.Value, error) {
-		block, inline := "start", "nearest"
-		arg := call.Arg(0)
-		if o, ok := asObj(arg); ok {
-			if v := jsGet(o, "block"); !v.IsUndefined() {
-				block = toStr(v)
+		return c.scrollPromise(func() {
+			block, inline, nearest := "start", "nearest", false
+			arg := call.Arg(0)
+			if o, ok := asObj(arg); ok {
+				checkScrollBehavior(c, o, "scrollIntoView", "Element")
+				if v := jsGet(o, "block"); !v.IsUndefined() {
+					block = toStr(v)
+				}
+				if v := jsGet(o, "container"); !v.IsUndefined() {
+					switch s := toStr(v); s {
+					case "all", "nearest":
+						nearest = s == "nearest"
+					default:
+						c.throwType("Failed to execute 'scrollIntoView' on 'Element': Failed to read the 'container' property from 'ScrollIntoViewOptions': The provided value '" + s + "' is not a valid enum value of type ScrollIntoViewContainer.")
+					}
+				}
+				if v := jsGet(o, "inline"); !v.IsUndefined() {
+					inline = toStr(v)
+				}
+			} else if !isNullish(arg) && !arg.Truthy() {
+				// false; null and undefined are an empty dictionary
+				block = "end"
 			}
-			if v := jsGet(o, "inline"); !v.IsUndefined() {
-				inline = toStr(v)
-			}
-		} else if !arg.IsUndefined() && !arg.Truthy() {
-			block = "end"
-		}
-		c.scrollIntoView(c.thisElement(call.This()), block, inline)
-		return js.Undefined, nil
+			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, nearest)
+		})
 	})
 	elem.method("scrollIntoViewIfNeeded", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())

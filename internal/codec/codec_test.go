@@ -1,0 +1,97 @@
+package codec
+
+import (
+	"bytes"
+	"os"
+	"testing"
+
+	"github.com/adrianliechti/scout/internal/mp4"
+)
+
+func track(t *testing.T, name string) *mp4.Track {
+	t.Helper()
+	f, err := os.Open("../mp4/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	m, err := mp4.Open(f, st.Size())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range m.Tracks {
+		if tr.Kind == mp4.Video {
+			return tr
+		}
+	}
+	t.Fatal("no video track")
+	return nil
+}
+
+func TestReorder(t *testing.T) {
+	// ffprobe: has_b_frames=2 for both.
+	avc := track(t, "av.mp4")
+	sps, pps := AVCParameterSets(avc.Config)
+	if len(sps) != 1 || len(pps) != 1 {
+		t.Fatalf("parameter sets: %d %d", len(sps), len(pps))
+	}
+	if got := AVCReorder(sps[0]); got != 2 {
+		t.Errorf("AVCReorder = %d, want 2", got)
+	}
+	if got := AVCConfig(sps, pps); !bytes.Equal(got[:5], avc.Config[:5]) || !bytes.Equal(got[6:], avc.Config[6:len(got)]) {
+		t.Errorf("AVCConfig = % x, want % x", got, avc.Config)
+	}
+	if got := HEVCReorder(track(t, "hevc.mp4").Config); got != 2 {
+		t.Errorf("HEVCReorder = %d, want 2", got)
+	}
+	// Baseline: none.
+	if got := AVCReorder([]byte{0x67, 66, 0xC0, 30, 0xF4}); got != 0 {
+		t.Errorf("baseline AVCReorder = %d", got)
+	}
+}
+
+func TestAnnexB(t *testing.T) {
+	s := []byte{0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 4, 5, 0}
+	nalus := SplitAnnexB(s)
+	if len(nalus) != 3 || !bytes.Equal(nalus[0], []byte{0x67, 1, 2}) || !bytes.Equal(nalus[1], []byte{0x68, 3}) || !bytes.Equal(nalus[2], []byte{0x65, 4, 5, 0}) {
+		t.Fatalf("SplitAnnexB = % x", nalus)
+	}
+	if !IsAnnexB(s) || IsAnnexB([]byte{0, 0, 0, 3, 1, 2, 3}) {
+		t.Error("IsAnnexB")
+	}
+	if got := LengthPrefixed(nalus[1:2]); !bytes.Equal(got, []byte{0, 0, 0, 2, 0x68, 3}) {
+		t.Errorf("LengthPrefixed = % x", got)
+	}
+}
+
+func TestADTS(t *testing.T) {
+	// AAC LC, 44.1 kHz, stereo, 9 bytes: a 7-byte header and 2 of payload.
+	frame := []byte{0xFF, 0xF1, 0x50, 0x80, 0x01, 0x3F, 0xFC, 0xAA, 0xBB}
+	asc, payload, ok := ADTS(frame)
+	if !ok || !bytes.Equal(asc, []byte{0x12, 0x10}) || !bytes.Equal(payload, []byte{0xAA, 0xBB}) {
+		t.Fatalf("ADTS = % x % x %v", asc, payload, ok)
+	}
+	esds := ESDescriptor(asc)
+	if esds[0] != 3 || !bytes.Contains(esds, []byte{5, 0x80, 0x80, 0x80, 2, 0x12, 0x10}) {
+		t.Errorf("ESDescriptor = % x", esds)
+	}
+}
+
+func TestConfigs(t *testing.T) {
+	if got := VPCC("vp09.00.10.08"); !bytes.Equal(got, []byte{1, 0, 0, 0, 0, 10, 0x82, 1, 1, 1, 0, 0}) {
+		t.Errorf("VPCC = % x", got)
+	}
+	if VPCC("vp09.00.10") != nil || VPCC("vp8") != nil {
+		t.Error("VPCC of an invalid string")
+	}
+	if got := AV1C("av01.0.04M.08"); !bytes.Equal(got, []byte{0x81, 0x04, 0x0C, 0}) {
+		t.Errorf("AV1C = % x", got)
+	}
+	if got := AV1C("av01.0.08H.10.0.110"); !bytes.Equal(got, []byte{0x81, 0x08, 0xCC, 0}) {
+		t.Errorf("AV1C = % x", got)
+	}
+	if got := OpusHead(2, 48000); len(got) != 19 || got[9] != 2 {
+		t.Errorf("OpusHead = % x", got)
+	}
+}

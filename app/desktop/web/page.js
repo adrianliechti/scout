@@ -1,5 +1,5 @@
-// Apply Scout's compositor updates in paint order. Each document tile has
-// its own canvas, so a native scroll only needs the newly exposed tiles.
+// The web view owns input, document geometry and scrolling. In canvas mode
+// it also applies the compositor's pixel updates in paint order.
 export class Page {
   constructor(panel, send) {
     this.view = panel.querySelector('.viewport');
@@ -52,16 +52,19 @@ export class Page {
   size() {
     const Width = Math.min(8192, this.view.clientWidth), Height = Math.min(8192, this.view.clientHeight);
     const Scale = Math.min(devicePixelRatio, 4, Math.sqrt(32000000 / (Width * Height)));
-    return { Width, Height, Scale };
+    const { left: Left, top: Top } = this.view.getBoundingClientRect();
+    return { Width, Height, Scale, Left, Top, Ratio: devicePixelRatio };
   }
 
   apply(buffer) {
     const bytes = new Uint8Array(buffer);
     const end = bytes.indexOf(10); // JSON line, followed by tightly packed patches
     const f = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end)));
+    this.view.classList.toggle('native', f.Native);
     let offset = end + 1;
     if (f.Reset) {
       this.layers.clear();
+      this.page.replaceChildren();
       this.handlesWheel = false;
       this.overlay.replaceChildren();
     }
@@ -117,7 +120,7 @@ export class Page {
       this.view.scrollTo({ left: f.X, top: f.Y, behavior: f.Smooth ? 'smooth' : 'instant' });
     }
     this.position();
-    this.send('painted');
+    if (!f.Native) this.send('painted');
   }
 
   drop(ref) {

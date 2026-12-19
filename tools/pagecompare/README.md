@@ -35,14 +35,15 @@ ran differently): paths after the first mismatch are not compared.
 ## Making the comparison fair
 
 - `-snapshot` loads the page in scout once, then gives both browsers that
-  DOM as static HTML, scripts removed. The style sheets scout loaded are
-  written into it as `<style>` elements (their `url()`s made absolute),
-  so Chrome fetches nothing from the site but images: sites behind bot
-  protection that turns headless Chrome away (neowin.net's Cloudflare)
-  still compare. Both render the same input, so what differs is scout's
-  CSS, layout and painting, not the site's scripts, ads or the news of
-  the minute. Since the sheets are scout's serialization of the rules it
-  parsed, a rule scout drops is missing for Chrome too.
+  DOM as static HTML, scripts removed. Linked style sheets are written
+  into it as `<style>` elements with the site's own text, fetched again
+  (their `url()`s and `@import`s made absolute), so Chrome fetches
+  nothing from the site but images: sites behind bot protection that
+  turns headless Chrome away (neowin.net's Cloudflare) still compare.
+  Both render the same input, so what differs is scout's CSS, layout and
+  painting, not the site's scripts, ads or the news of the minute. When a
+  sheet cannot be fetched, scout's serialization of the rules it parsed
+  stands in, and a rule scout dropped is then missing for Chrome too.
 - `-font Arial` forces one font on every element: scout sets text
   without shaping or hinting, and in its own metric-compatible fonts
   where a page names system fonts, so without it every text width
@@ -61,3 +62,33 @@ text anti-aliasing differs between the engines anyway.
 Chromium, chrome-headless-shell (from `npx @puppeteer/browsers install
 chrome-headless-shell@stable`) or Edge in the usual places. scout's surface
 follows Chrome's current version, so compare with a current one.
+
+## Many sites: the compatibility harness
+
+```sh
+go run ./tools/pagecompare -list tools/pagecompare/sites.txt -snapshot -css-audit \
+    -j 2 -q -resume -o out -json out/results.jsonl
+go run ./tools/pagecompare -report out/results.jsonl -top 40 > report.md
+```
+
+- `-list FILE` adds the pages of a file, one per line; a `# name` line
+  starts a category. `sites.txt` has hand-picked pages (news, shopping,
+  documentation, products, public sector) and the start of the Tranco
+  top sites list.
+- `-j N` compares N pages at once, each with its own Chrome (a page can
+  take a few GB in both browsers: mind the memory). `-q` prints one line
+  per page.
+- `-json FILE` appends each page's results (pixel share, the misplaced
+  boxes with their differing computed styles, scout's page errors, the
+  CSS audit) as JSON Lines; `-resume` skips the pages it already has, so
+  an interrupted run continues.
+- `-css-audit` (with `-snapshot`) parses every style sheet of the page in
+  both browsers through `new CSSStyleSheet().replaceSync(text)` and lists,
+  rule by rule, the declarations and rules Chrome keeps and scout drops
+  (and the other way round, and values both keep but serialize
+  differently): it shows CSS scout does not support even where the page
+  happens to render the same.
+- `-report FILE` summarizes a results file as Markdown: the pages that
+  differ most with their first misplaced box, the computed styles that
+  differ on the most pages, what the CSS audit found on the most pages,
+  and the errors scout's pages threw.

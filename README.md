@@ -359,7 +359,22 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   complex scripts (Arabic, Indic), and ligatures only for icon fonts. No
   color fonts. `local()` font sources match nothing, and characters no
   font has get approximate widths.
-- No audio or video decoding.
+- No audio or video decoding. A browser plays the media types its
+  `Options.Video` and `Options.Audio` list, none by default (`-media`, or
+  `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what
+  `canPlayType` and `MediaSource.isTypeSupported` say. `<audio>` and
+  `<video>` read MP4, WebM and MP3 files, and Media Source Extensions
+  take fragmented MP4 and WebM (hls.js, dash.js and the like), for their
+  duration and video size, and play on a clock, with their events; a
+  `browser.MediaHost` (the [Scout app](app/mac)'s) decodes and
+  presents them. `controls` show Chrome's bar (play, time, timeline,
+  mute), in screenshots too. WebCodecs' `VideoDecoder` and
+  `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,
+  AV1, AAC, MP3, Opus, as the host does; H.264 Annex B and ADTS AAC are
+  converted first), their frames in presentation order; without one,
+  only PCM audio decodes. `VideoFrame` and `AudioData` work in full
+  (copyTo, canvas `drawImage`, `createImageBitmap`). No encoders, and
+  Web Audio is silent.
 
 ## License
 

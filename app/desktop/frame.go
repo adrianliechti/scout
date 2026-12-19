@@ -11,11 +11,11 @@ import (
 	"github.com/adrianliechti/scout/layout"
 )
 
-// One binary message per frame: a JSON line of geometry, then the pixels
-// of each update in order. Document tiles can have partial updates. Fixed
-// and sticky layers have one canvas each, replaced in full or removed.
+// Each binary message starts with a JSON line of page metrics. Canvas
+// mode adds the layer geometry and appends the pixels of each patch.
 type frame struct {
 	engine.ScrollState
+	Native                                 bool
 	Reset, LayersChanged, ScrollersChanged bool
 	UserScrollX, UserScrollY               bool
 	Width, Height, Scale                   float64
@@ -45,13 +45,20 @@ type update struct {
 	Area      image.Rectangle // patch within the canvas, device px
 }
 
-func encodeFrame(f browser.CompositorFrame, s engine.ScrollState) ([]byte, error) {
+func encodeFrame(f browser.CompositorFrame, s engine.ScrollState, native bool) ([]byte, error) {
 	header := frame{
 		ScrollState: s, Reset: f.Reset, LayersChanged: f.LayersChanged, ScrollersChanged: f.ScrollersChanged,
 		UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY,
 		Width: f.Width, Height: f.Height, Scale: f.Scale, Background: f.Background,
-		Drops: f.Drops, Scrollers: f.Scrollers,
+		Native: native, Scrollers: f.Scrollers,
 	}
+	if native {
+		// The web view needs document and scroll metrics only.
+		header.LayersChanged = false
+		line, err := json.Marshal(header)
+		return append(line, '\n'), err
+	}
+	header.Drops = f.Drops
 	for _, l := range f.Layers {
 		node := layer{ID: l.ID, Kind: l.Kind}
 		if l.Kind == browser.StickyLayer {

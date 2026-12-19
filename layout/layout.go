@@ -147,6 +147,10 @@ func (lc *lctx) position() {
 	lc.absPass(r, 0, 0, false)
 	lc.positionOutOfFlow(r)
 	ow, oh := lc.overflow(r)
+	// The viewport scrolls the root's scrollable area: the body's margins
+	// and the root's padding count.
+	pb := r.PaddingBox()
+	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
 	t.Width = math.Max(lc.vw, ow)
 	t.Height = math.Max(lc.vh, oh)
 }
@@ -1006,6 +1010,35 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 		off += sz
 	}
 	return f.End, true
+}
+
+// CaretRect returns the caret of byte offset off in text node n's data:
+// a zero-width rectangle as tall as the fragment holding it, in document
+// coordinates.
+func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
+	b := t.Box(n)
+	if b == nil || b.kind != kText || len(b.Frags) == 0 {
+		return Rect{}, false
+	}
+	f := b.Frags[len(b.Frags)-1]
+	for _, g := range b.Frags {
+		if off >= g.Start && off <= g.End {
+			f = g
+			break
+		}
+	}
+	off = min(max(off, f.Start), f.End)
+	return Rect{X: f.X + t.textWidth(b, n.Data[f.Start:off]), Y: f.Y, H: f.H}, true
+}
+
+// TextFrags returns the fragments of text node n's box, in document
+// coordinates, and whether its box is fixed (viewport coordinates).
+func (t *Tree) TextFrags(n *html.Node) ([]Frag, bool) {
+	b := t.Box(n)
+	if b == nil || b.kind != kText {
+		return nil, false
+	}
+	return b.Frags, b.Fixed()
 }
 
 // textWidth measures source text of a text box (collapsed like layout).

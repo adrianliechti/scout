@@ -215,7 +215,7 @@ func TestUserActivation(t *testing.T) {
 // Chrome's values, absent where Chrome has none, and on the same
 // interface.
 func TestChromeMembers(t *testing.T) {
-	p := fingerprintPage(t, Options{UserAgent: chromeMacUA})
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA, Video: ChromeVideo, Audio: ChromeAudio})
 	expectEval(t, p, [][2]string{
 		// what Chrome lacks
 		{`['VTTRegion', 'ModelContext', 'ToolActivatedEvent'].filter(k => k in window).join()`, ""},

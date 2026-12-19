@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"image/png"
@@ -46,6 +47,42 @@ type options struct {
 	tol       float64
 	pixTol    int
 	chrome    string
+	list      string // a file of pages, one per line (# comments)
+	jobs      int    // pages compared at once, each with its own Chrome
+	jsonOut   string // a JSON Lines file of results, one per page
+	cssAudit  bool   // with -snapshot: compare the rules both browsers keep
+	report    string // summarize a -json file instead of comparing
+	quiet     bool   // no per-page element lists on stdout
+	resume    bool   // skip the pages -json already has results for
+}
+
+// pageResult is one page's comparison, as -json writes it.
+type pageResult struct {
+	Page        string     `json:"page"`
+	Name        string     `json:"name"`
+	Category    string     `json:"category,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	Pixels      float64    `json:"pixels"` // share of differing pixels
+	ScoutElems  int        `json:"scoutElems"`
+	ChromeElems int        `json:"chromeElems"`
+	BoxDiffs    int        `json:"boxDiffs"`
+	Mismatched  int        `json:"mismatched"`
+	Missing     int        `json:"missing"`
+	Diffs       []diffJSON `json:"diffs,omitempty"`
+	ScoutErrors []string   `json:"scoutErrors,omitempty"`
+	Sheets      []sheetSrc `json:"sheets,omitempty"`
+	CSS         *cssAudit  `json:"css,omitempty"`
+	Seconds     float64    `json:"seconds"`
+}
+
+type diffJSON struct {
+	Path   string     `json:"path"`
+	Sel    string     `json:"sel"`
+	Depth  int        `json:"depth"`
+	Score  float64    `json:"score"`
+	Scout  [4]float64 `json:"scout"`
+	Chrome [4]float64 `json:"chrome"`
+	Styles []string   `json:"styles,omitempty"`
 }
 
 func main() {
@@ -64,12 +101,48 @@ func main() {
 	flag.Float64Var(&o.tol, "tol", 2, "box differences up to this many CSS px are ignored")
 	flag.IntVar(&o.pixTol, "pixel-tol", 24, "per-channel color difference up to which pixels count as equal")
 	flag.StringVar(&o.chrome, "chrome", "", "Chrome, Chromium or Edge binary (default: $CHROME_BIN, then the usual places)")
+	flag.StringVar(&o.list, "list", "", "also compare the pages listed in this file, one per line; a line\n\"# name\" starts a category")
+	flag.IntVar(&o.jobs, "j", 1, "pages compared at once, each with its own Chrome")
+	flag.StringVar(&o.jsonOut, "json", "", "append each page's results to this JSON Lines file")
+	flag.BoolVar(&o.cssAudit, "css-audit", false, "with -snapshot: parse every style sheet in both browsers and list the rules\nand declarations Chrome keeps and scout drops")
+	flag.StringVar(&o.report, "report", "", "summarize a -json results file: pages ranked by difference, the computed\nstyles that differ most, what the CSS audit found, scout's page errors")
+	flag.BoolVar(&o.quiet, "q", false, "print one summary line per page")
+	flag.BoolVar(&o.resume, "resume", false, "skip the pages the -json file already has results for (not failures)")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pagecompare [flags] URL|FILE...")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() == 0 {
+	if o.report != "" {
+		if err := report(os.Stdout, o.report, o.top); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	pages := pageList(flag.Args(), "")
+	if o.list != "" {
+		b, err := os.ReadFile(o.list)
+		if err != nil {
+			fatal(err)
+		}
+		cat := ""
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			switch {
+			case strings.HasPrefix(l, "#"):
+				cat = strings.TrimSpace(strings.TrimLeft(l, "#"))
+			case l != "":
+				pages = append(pages, pageList([]string{strings.Fields(l)[0]}, cat)...)
+			}
+		}
+	}
+	if o.resume && o.jsonOut != "" {
+		pages = skipDone(pages, o.jsonOut)
+	}
+	if len(pages) == 0 {
+		if o.resume {
+			return
+		}
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -78,9 +151,42 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, o, flag.Args()); err != nil {
+	if err := run(ctx, o, pages); err != nil {
 		fatal(err)
 	}
+}
+
+// skipDone drops the pages that results file has a result for.
+func skipDone(pages []listedPage, file string) []listedPage {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return pages
+	}
+	done := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		var r struct{ Page, Error string }
+		if json.Unmarshal([]byte(l), &r) == nil && r.Error == "" {
+			done[r.Page] = true
+		}
+	}
+	var out []listedPage
+	for _, p := range pages {
+		if !done[p.page] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// listedPage is a page to compare and its category (-list).
+type listedPage struct{ page, category string }
+
+func pageList(pages []string, cat string) []listedPage {
+	out := make([]listedPage, len(pages))
+	for i, p := range pages {
+		out[i] = listedPage{p, cat}
+	}
+	return out
 }
 
 func fatal(err error) {
@@ -88,7 +194,7 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-func run(ctx context.Context, o options, pages []string) error {
+func run(ctx context.Context, o options, pages []listedPage) error {
 	bin, err := findChrome(o.chrome)
 	if err != nil {
 		return err
@@ -101,39 +207,118 @@ func run(ctx context.Context, o options, pages []string) error {
 		return err
 	}
 	defer srv.close()
-	ch, err := startChrome(ctx, bin, o.w, o.h)
-	if err != nil {
-		return fmt.Errorf("starting %s: %v", bin, err)
-	}
-	defer ch.close()
-	fmt.Fprintf(errOut, "pagecompare: comparing with %s\n", bin)
-	failed := 0
-	for _, page := range pages {
-		if err := compare(ctx, o, ch, srv, page); err != nil {
-			fmt.Fprintf(errOut, "pagecompare: %s: %v\n", page, err)
-			failed++
+	var jsonFile *os.File
+	if o.jsonOut != "" {
+		if jsonFile, err = os.OpenFile(o.jsonOut, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err != nil {
+			return err
 		}
+		defer jsonFile.Close()
 	}
+	fmt.Fprintf(errOut, "pagecompare: comparing with %s\n", bin)
+	var mu sync.Mutex
+	failed, done := 0, 0
+	queue := make(chan listedPage)
+	go func() {
+		defer close(queue)
+		for _, p := range pages {
+			select {
+			case queue <- p:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for w := 0; w < max(1, o.jobs); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var ch *chrome
+			defer func() {
+				if ch != nil {
+					ch.close()
+				}
+			}()
+			for lp := range queue {
+				if ch == nil {
+					if ch, err = startChrome(ctx, bin, o.w, o.h); err != nil {
+						fmt.Fprintf(errOut, "pagecompare: starting %s: %v\n", bin, err)
+						ch = nil
+						return
+					}
+				}
+				start := time.Now()
+				res, err := compareOne(ctx, o, ch, srv, lp.page)
+				res.Category, res.Seconds = lp.category, time.Since(start).Seconds()
+				if err != nil {
+					res.Error = err.Error()
+					fmt.Fprintf(errOut, "pagecompare: %s: %v\n", lp.page, err)
+					// a Chrome that failed may be wedged: start a new one
+					ch.close()
+					ch = nil
+				}
+				mu.Lock()
+				done++
+				if err != nil {
+					failed++
+				}
+				if o.quiet {
+					status := fmt.Sprintf("%5.1f%% pixels, %d boxes", res.Pixels*100, res.BoxDiffs)
+					if err != nil {
+						status = "failed"
+					}
+					fmt.Printf("[%d/%d] %s: %s\n", done, len(pages), lp.page, status)
+				}
+				if jsonFile != nil {
+					if b, err := json.Marshal(res); err == nil {
+						jsonFile.Write(append(b, '\n'))
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	if failed > 0 {
 		return fmt.Errorf("%d of %d pages failed", failed, len(pages))
 	}
 	return nil
 }
 
+// compareOne compares one page, with a timeout for the whole of it.
+func compareOne(ctx context.Context, o options, ch *chrome, srv *server, page string) (res pageResult, err error) {
+	res.Page = page
+	ctx, cancel := context.WithTimeout(ctx, 3*o.timeout+time.Minute)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return compare(ctx, o, ch, srv, page)
+}
+
 // compare renders one page in both browsers and writes the results.
-func compare(ctx context.Context, o options, ch *chrome, srv *server, page string) error {
+func compare(ctx context.Context, o options, ch *chrome, srv *server, page string) (pageResult, error) {
+	res := pageResult{Page: page}
 	u, name, err := srv.pageURL(page)
 	if err != nil {
-		return err
+		return res, err
 	}
+	res.Name = name
+	var sn snap
 	if o.snapshot {
-		html, err := snapshot(ctx, o, u)
+		sn, err = snapshot(ctx, o, u)
 		if err != nil {
-			return fmt.Errorf("snapshot: %v", err)
+			return res, fmt.Errorf("snapshot: %v", err)
 		}
-		os.WriteFile(filepath.Join(o.out, name+"-snapshot.html"), []byte(html), 0o644)
-		u = srv.add("/"+name+".html", html)
+		os.WriteFile(filepath.Join(o.out, name+"-snapshot.html"), []byte(sn.html), 0o644)
+		u = srv.add("/"+name+".html", sn.html)
 		o.noJS = true // nothing left to run, and both must stay as loaded
+		res.Sheets = sn.sheets
+		for _, e := range sn.errors {
+			res.ScoutErrors = append(res.ScoutErrors, e.msg)
+		}
 	}
 
 	type side struct {
@@ -145,10 +330,10 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 	var pd, cd side
 	var wg sync.WaitGroup
 	wg.Add(1)
+	pp := newScout(o)
+	defer pp.close()
 	go func() { // scout
 		defer wg.Done()
-		pp := newScout(o)
-		defer pp.close()
 		if pd.err = pp.load(ctx, o, u); pd.err != nil {
 			return
 		}
@@ -176,10 +361,13 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 	}()
 	wg.Wait()
 	if pd.err != nil {
-		return fmt.Errorf("scout: %v", pd.err)
+		return res, fmt.Errorf("scout: %v", pd.err)
 	}
 	if cd.err != nil {
-		return fmt.Errorf("chrome: %v", cd.err)
+		return res, fmt.Errorf("chrome: %v", cd.err)
+	}
+	if o.cssAudit && o.snapshot {
+		res.CSS = auditSheets(ctx, ch, pp, sn.sheets)
 	}
 
 	base := filepath.Join(o.out, name)
@@ -187,27 +375,41 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 	os.WriteFile(base+"-chrome.png", cd.shot, 0o644)
 	share, img, err := pixelDiff(pd.shot, cd.shot, o.pixTol)
 	if err != nil {
-		return err
+		return res, err
 	}
 	f, err := os.Create(base + ".png")
 	if err != nil {
-		return err
+		return res, err
 	}
 	err = png.Encode(f, img)
 	f.Close()
 	if err != nil {
-		return err
+		return res, err
 	}
 
 	pe, err := parseDump(pd.dump)
 	if err != nil {
-		return fmt.Errorf("scout element dump: %v", err)
+		return res, fmt.Errorf("scout element dump: %v", err)
 	}
 	ce, err := parseDump(cd.dump)
 	if err != nil {
-		return fmt.Errorf("chrome element dump: %v", err)
+		return res, fmt.Errorf("chrome element dump: %v", err)
 	}
 	diffs, mismatched, missing := diffBoxes(pe, ce, o.tol)
+	res.Pixels, res.ScoutElems, res.ChromeElems = share, len(pe), len(ce)
+	res.BoxDiffs, res.Mismatched, res.Missing = len(diffs), mismatched, missing
+	for i, d := range diffs {
+		if i == 300 {
+			break
+		}
+		res.Diffs = append(res.Diffs, diffJSON{Path: d.e.Path, Sel: d.e.Sel, Depth: d.depth, Score: d.score,
+			Scout: d.e.Rect, Chrome: d.c.Rect, Styles: d.styles})
+	}
+	if !o.snapshot {
+		for _, e := range pd.errors {
+			res.ScoutErrors = append(res.ScoutErrors, e.msg)
+		}
+	}
 
 	var sb strings.Builder
 	mode := []string{}
@@ -261,9 +463,22 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		fmt.Fprintf(&sb, "  … %d more in %s-boxes.txt\n", len(diffs)-o.top, base)
 	}
 	fmt.Fprintf(&sb, "  wrote %s.png (scout | Chrome | differences)\n", base)
+	if a := res.CSS; a != nil {
+		fmt.Fprintf(&sb, "  css audit: %d sheets; rules chrome %d, scout %d (%d dropped); declarations chrome %d, scout %d (%d dropped)\n",
+			a.Sheets, a.ChromeRules, a.ScoutRules, len(a.Dropped), a.ChromeDecls, a.ScoutDecls, len(a.DroppedDecl))
+		for i, d := range a.DroppedDecl {
+			if i == 10 {
+				fmt.Fprintf(&sb, "    … %d more dropped declarations\n", len(a.DroppedDecl)-10)
+				break
+			}
+			fmt.Fprintf(&sb, "    dropped %s: %s  (in %s)\n", d.Prop, d.Chrome, d.Rule)
+		}
+	}
 	os.WriteFile(base+"-boxes.txt", []byte(full.String()), 0o644)
-	fmt.Print(sb.String())
-	return nil
+	if !o.quiet {
+		fmt.Print(sb.String())
+	}
+	return res, nil
 }
 
 func fontJS(family string) string {

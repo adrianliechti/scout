@@ -53,7 +53,7 @@ func TestFrame(t *testing.T) {
 		Drops:    []browser.TileRef{{Y: 7}},
 	}
 	s := engine.ScrollState{UserSeq: 42, PageScrolled: true, Y: 17}
-	packet, err := encodeFrame(f, s)
+	packet, err := encodeFrame(f, s, false)
 	if err != nil {
 		t.Fatal(err)
 	}

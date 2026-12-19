@@ -260,6 +260,7 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 	}
 	if creator != nil && u.Scheme == "about" && nc.swController == nil && r.origin != "null" && r.origin == creator.origin() {
 		nc.swController = creator.swController // inherits its creator's worker
+		nc.swControllerSeen = nc.swController
 	}
 	old := f.ctx
 	f.ctx = nc

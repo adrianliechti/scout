@@ -158,7 +158,8 @@ func (lc *lctx) placeAbs(b *Box) {
 }
 
 // overflow computes scroll sizes; it returns the extent (right, bottom) of
-// b and its descendants as seen by its ancestors.
+// b and its descendants as seen by its ancestors: border boxes, without
+// the margins and padding that only extend b's own scrollable area.
 func (lc *lctx) overflow(b *Box) (float64, float64) {
 	r := b.BorderBox()
 	x1, y1 := r.Right(), r.Bottom()
@@ -170,10 +171,12 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 		return x1, y1
 	}
 	pb := b.PaddingBox()
-	ex, ey := pb.Right(), pb.Bottom()
+	ex, ey := pb.Right(), pb.Bottom() // b's scrollable area
+	ox, oy := x1, y1                  // what b's ancestors see
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
+		oy = math.Max(oy, ln.Y+ln.H)
 	}
 	for _, ch := range b.Children {
 		if ch.Style.Position == PositionFixed && !b.fixed {
@@ -181,12 +184,22 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 			continue
 		}
 		cx, cy := lc.overflow(ch)
+		ox, oy = math.Max(ox, cx), math.Max(oy, cy)
 		if ch.IsInline() || ch.inFlow() {
-			// in-flow content ends after the child's margin and b's padding;
-			// the overflow of its positioned descendants doesn't
+			// in-flow content ends after the child's margin (a negative
+			// one too) and b's padding; the overflow of its positioned
+			// descendants doesn't
 			own := ch.BorderBox().Bottom()
 			if !ch.IsInline() {
-				own += math.Max(0, ch.Margin[Bottom])
+				own += ch.Margin[Bottom]
+				if b.bottomCollapses() {
+					// a margin collapsing through b's bottom is b's own
+					own = math.Min(own, math.Max(ch.BorderBox().Bottom(), pb.Bottom()))
+				}
+				// likewise at the inline end, with the margin as specified
+				// (Chrome: not the one an over-constrained width adjusts)
+				mr := ch.Style.Margin[Right].Or(b.ContentBox().W, 0)
+				ex = math.Max(ex, ch.BorderBox().Right()+mr+b.Padding[Right])
 			}
 			ey = math.Max(ey, own+b.Padding[Bottom])
 			if cy > ch.BorderBox().Bottom() && ch.IsInline() {
@@ -207,12 +220,12 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 	}
 	cx, cy := b.Style.clipsAxes()
 	if cx {
-		ex = x1
+		ox = x1
 	}
 	if cy {
-		ey = y1
+		oy = y1
 	}
-	return math.Max(x1, ex), math.Max(y1, ey)
+	return ox, oy
 }
 
 // firstBaseline returns the baseline of b's first line relative to its

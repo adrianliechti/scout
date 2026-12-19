@@ -708,6 +708,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.AlignContent = lyAlign(get("align-content"), layout.AlignNormal)
 	st.JustifyItems = lyAlign(get("justify-items"), layout.AlignNormal)
 	st.JustifySelf = lyAlign(get("justify-self"), layout.AlignAuto)
+	safe := func(prop string) bool { return strings.HasPrefix(get(prop), "safe ") }
+	st.JustifySelfSafe, st.AlignSelfSafe = safe("justify-self"), safe("align-self")
+	st.JustifyItemsSafe, st.AlignItemsSafe = safe("justify-items"), safe("align-items")
 	if g := get("row-gap"); g != "normal" {
 		st.RowGap = s.length(es, g, fs)
 	} else {
@@ -740,11 +743,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.GridAutoFlow = layout.FlowRowDense
 		}
 		if areas := get("grid-template-areas"); areas != "none" && areas != "" {
-			for _, x := range cssParseComponents(areas) {
-				if x.isToken(tkString) {
-					st.GridAreas = append(st.GridAreas, strings.Fields(x.tok.value))
-				}
-			}
+			st.GridAreas, _ = cssGridAreas(areas)
 		}
 	}
 	st.GridColumnStart = lyGridLine(get("grid-column-start"))
@@ -912,6 +911,13 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		return
 	}
 	switch n.Data {
+	case "video":
+		// the video's size, once its metadata loaded (else the poster's,
+		// or the default object size)
+		if m := c.hstate().media[n]; m != nil && m.videoW > 0 && m.videoH > 0 {
+			w, h := float64(m.videoW), float64(m.videoH)
+			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
+		}
 	case "img":
 		is := c.hstate().img[n]
 		if is != nil && !is.broken && is.natW > 0 && is.natH > 0 {
@@ -2042,4 +2048,57 @@ func lyFilter(v string) []layout.FilterOp {
 		}
 	}
 	return out
+}
+
+// cssGridAreas parses a grid-template-areas value into its rows of cell
+// names, "." for null cells (CSS Grid §7.3): within each string, runs of
+// name code points are named cells and runs of "." null cells, so
+// "menu.main.aside" has five. false for none or an invalid value (other
+// characters, rows of unequal length).
+func cssGridAreas(v string) ([][]string, bool) {
+	var rows [][]string
+	for _, x := range cssParseComponents(v) {
+		if x.isToken(tkWhitespace) {
+			continue
+		}
+		if !x.isToken(tkString) {
+			return nil, false
+		}
+		row, ok := cssGridAreaRow(x.tok.value)
+		if !ok || len(row) == 0 || len(rows) > 0 && len(row) != len(rows[0]) {
+			return nil, false
+		}
+		rows = append(rows, row)
+	}
+	return rows, len(rows) > 0
+}
+
+// cssGridAreaRow tokenizes one grid-template-areas string.
+func cssGridAreaRow(s string) ([]string, bool) {
+	isName := func(r rune) bool {
+		return r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= 0x80
+	}
+	var out []string
+	rs := []rune(s)
+	for i := 0; i < len(rs); {
+		switch r := rs[i]; {
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f':
+			i++
+		case r == '.':
+			for i < len(rs) && rs[i] == '.' {
+				i++
+			}
+			out = append(out, ".")
+		case isName(r):
+			j := i
+			for j < len(rs) && isName(rs[j]) {
+				j++
+			}
+			out = append(out, string(rs[i:j]))
+			i = j
+		default:
+			return nil, false
+		}
+	}
+	return out, true
 }

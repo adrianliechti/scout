@@ -20,6 +20,11 @@ func (c *Context) installWebAPIHelpers(n *js.Object) {
 	// webMCP() reports whether document.modelContext is on (Options.WebMCP).
 	webMCP := c.page != nil && c.page.b != nil && c.page.b.opts.WebMCP
 	_ = n.Set("webMCP", newFn(vm, "webMCP", func(*js.Call) (js.Value, error) { return js.Bool(webMCP), nil }))
+	// windowThis(v) reports whether v may be the receiver of a Window
+	// member: the global object, a WindowProxy of it, undefined or null.
+	_ = n.Set("windowThis", newFn(vm, "windowThis", func(call *js.Call) (js.Value, error) {
+		return js.Bool(c.windowThis(call.Arg(0))), nil
+	}))
 	// dispatchTrusted(target, event) dispatches event as a user-agent
 	// (isTrusted) event and returns dispatchEvent's result.
 	_ = n.Set("dispatchTrusted", newFn(vm, "dispatchTrusted", func(call *js.Call) (js.Value, error) {

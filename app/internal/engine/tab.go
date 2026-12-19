@@ -122,6 +122,7 @@ type Tab struct {
 	locShown      bool
 	icon          tabIcon     // owned by the paint goroutine
 	navigated     atomic.Bool // the location may have changed
+	full          atomic.Bool // the view lost its retained pixels
 	hidden        atomic.Bool // a background tab keeps running but needn't paint
 	frameInterval time.Duration
 }
@@ -157,6 +158,9 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, input s
 	}
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	if h, ok := view.(browser.MediaHost); ok {
+		t.page.SetMediaHost(h) // (the window plays the media)
+	}
 	t.insp = devtools.New(t.page, devtools.Options{Highlight: view.ShowHighlight, InspectMode: view.ShowInspectMode})
 	t.page.Subscribe(t.onEvent)
 	go t.drive()
@@ -176,6 +180,12 @@ func (t *Tab) Close() {
 		t.insp.Close()
 		t.page.Close()
 	})
+}
+
+// Repaint starts a new compositor generation if the view lost its images.
+func (t *Tab) Repaint() {
+	t.full.Store(true)
+	t.signal(t.repaint)
 }
 
 // SetHidden suspends painting while a view is offscreen. The view keeps
@@ -610,7 +620,11 @@ func (t *Tab) paint() {
 				t.mu.Unlock()
 			})
 		}
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true})
+		full := t.full.Swap(false)
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full})
+		if full && (err != nil || f.Deferred) {
+			t.full.Store(true)
+		}
 		if err == nil && !f.Deferred {
 			s := t.scrollState(&f)
 			if !sent || f.Changed() || s.PageScrolled || s.WheelCanceled || !sameMetrics(&last, &f) {

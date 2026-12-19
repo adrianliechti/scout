@@ -1,8 +1,8 @@
 # Scout Desktop
 
 A tabbed browser for macOS 14+ and Windows 11. Scout loads, runs and
-paints the pages. The desktop window uses the platform web view for
-the controls, the page canvases and Scout's web inspector.
+paints the pages. Native surfaces display the page pixels. The platform
+web view supplies the controls and Scout's web inspector.
 
 Use Go 1.27.5+ with [Task](https://taskfile.dev). Install the Xcode
 command line tools on macOS or the WebView2 runtime on Windows.
@@ -29,11 +29,29 @@ one `browser.Browser`, with separate history, scroll positions and
 inspectors. A hidden tab stops painting. Closing its socket releases the
 page. Closing the last tab opens the start page.
 
-[`web/page.js`](web/page.js) displays the layers in canvases.
-Each binary frame has a line of JSON describing the layers and the
-updated rectangles followed by their RGBA pixels. The web view scrolls
-locally, sends input to Scout and acknowledges each frame after applying
-it. Only the window interface and the inspector run in the web view.
+[`native.go`](native.go) maps Scout's tiles, fixed content and sticky
+content to ordered go-shell image layers. Only changed rectangles need
+pixels. Scrolling moves retained images. Core Animation presents IOSurfaces
+on macOS and DirectComposition presents Direct3D 11 surfaces on Windows.
+
+[`media.go`](media.go) plays the pages' audio and video. Each tab's view
+is its page's `browser.MediaHost`: a player becomes a go-shell `Video`,
+which decodes the samples Scout gives it ahead of the element's clock
+(VideoToolbox and AudioToolbox on macOS, Media Foundation on Windows) and
+plays them on that clock.
+`native.go` puts a video's frames where the compositor's video layer is,
+in paint order among the page's layers, fitted by its `object-fit`.
+What plays is what go-shell decodes (`shell.Decodes`): H.264 and HEVC
+with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
+(on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3
+files. With `SCOUT_RENDERER=canvas`, pages get no media types.
+
+[`web/page.js`](web/page.js) reports the viewport, device scale, input and
+scroll position. In native mode the socket carries page metrics without
+pixel data. If native rendering is unavailable or fails, the tab uses
+HTML canvases and receives RGBA updates over its socket. To force that
+path for comparison, run `SCOUT_RENDERER=canvas go run .` in this directory
+(on PowerShell set `$env:SCOUT_RENDERER = "canvas"` before `go run .`).
 
 | Action | macOS | Windows |
 |---|---|---|

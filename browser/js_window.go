@@ -42,11 +42,21 @@ func (c *Context) installWindow() {
 	// installFrameWindow, below), except in a worker realm, whose global
 	// drops them (worker.js).
 	unforgeable := func(name string, get func() js.Value) {
-		_ = defineAccessorProp(w, name, newFn(vm, "", func(*js.Call) (js.Value, error) { return get(), nil }), js.Undefined, c.worker != nil, true)
+		_ = defineAccessorProp(w, name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
+			if !c.windowThis(call.This()) {
+				return js.Undefined, js.TypeError("Illegal invocation")
+			}
+			return get(), nil
+		}), js.Undefined, c.worker != nil, true)
 	}
 	unforgeable("window", func() js.Value { return w.Value() })
 	ro := func(name string, get func() js.Value) {
-		_ = defineAccessorProp(w, name, newFn(vm, "", func(*js.Call) (js.Value, error) { return get(), nil }), js.Undefined, true, true)
+		_ = defineAccessorProp(w, name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
+			if !c.windowThis(call.This()) {
+				return js.Undefined, js.TypeError("Illegal invocation")
+			}
+			return get(), nil
+		}), js.Undefined, true, true)
 	}
 	rw := func(name string, get func() js.Value) { c.defineReplaceable(w, name, get) }
 	for _, name := range []string{"self", "frames"} {
@@ -269,10 +279,22 @@ func (c *Context) installWindow() {
 		}
 		return js.Null, nil
 	}))
-	noop := func(*js.Call) (js.Value, error) { return js.Undefined, nil }
 	for _, name := range []string{"close", "focus", "blur", "moveTo",
 		"moveBy", "resizeTo", "resizeBy", "captureEvents", "releaseEvents"} {
-		_ = w.Set(name, newFn(vm, "", noop))
+		required := 0
+		switch name {
+		case "moveTo", "moveBy", "resizeTo", "resizeBy":
+			required = 2
+		}
+		_ = w.Set(name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
+			if !c.windowThis(call.This()) {
+				return js.Undefined, js.TypeError("Illegal invocation")
+			}
+			if call.Len() < required {
+				return js.Undefined, js.TypeError("Failed to execute '%s' on 'Window': %d arguments required, but only %d present.", name, required, call.Len())
+			}
+			return js.Undefined, nil
+		}))
 	}
 	c.installWindowScroll(w, rw) // scroll.go
 	_ = w.Set("stop", newFn(vm, "stop", func(*js.Call) (js.Value, error) {
@@ -329,10 +351,40 @@ func (c *Context) installWindow() {
 // replaces the accessor with a data property (WebIDL).
 func (c *Context) defineReplaceable(w *js.Object, name string, get func() js.Value) {
 	vm := c.realm
-	_ = defineAccessorProp(w, name, newFn(vm, "", func(*js.Call) (js.Value, error) { return get(), nil }),
+	_ = defineAccessorProp(w, name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
+		if !c.windowThis(call.This()) {
+			return js.Undefined, js.TypeError("Illegal invocation")
+		}
+		return get(), nil
+	}),
 		newFn(vm, "", func(call *js.Call) (js.Value, error) {
+			if !c.windowThis(call.This()) {
+				return js.Undefined, js.TypeError("Illegal invocation")
+			}
 			return js.Undefined, defineData(w, name, call.Arg(0), true, true, true)
 		}), true, true)
+}
+
+// windowThis reports whether this is a receiver of the members of c's
+// Window: its global object (undefined and null stand for it), or a
+// WindowProxy of it.
+func (c *Context) windowThis(this js.Value) bool {
+	if isNullish(this) {
+		return true
+	}
+	o, ok := asObj(this)
+	if !ok {
+		return false
+	}
+	if o == c.window {
+		return true
+	}
+	if c.page != nil {
+		if f := c.page.proxyFrames[o]; f != nil && f.ctx == c {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------------

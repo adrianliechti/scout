@@ -40,6 +40,7 @@ func runMCP(args []string) {
 	host := fs.String("host", "127.0.0.1", "address to bind with -port")
 	ua := fs.String("user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
+	media := fs.Bool("media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	viewport := fs.String("viewport", "1440x900", "viewport size WxH")
 	navTimeout := fs.Duration("nav-timeout", 30*time.Second, "navigation timeout")
 	stateMax := fs.Int("state-max", 6000, "default character budget of browser_state")
@@ -65,7 +66,7 @@ func runMCP(args []string) {
 		ViewportWidth:     w,
 		ViewportHeight:    h,
 		Logger:            logger,
-	})
+	}.WithMedia(*media))
 	defer b.Close()
 	aopts := agent.Options{
 		StateMax:       *stateMax,

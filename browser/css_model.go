@@ -1140,17 +1140,24 @@ func (b *cssDeclBlock) get(name string) string {
 		}
 		return ""
 	}
-	if i := b.find(name); i >= 0 {
+	if i := b.find(name); i >= 0 && (b.decls[i].pendingFrom != "" || cssWholeShorthands[name] != nil) {
 		if b.decls[i].pendingFrom != "" {
 			return ""
 		}
-		return b.decls[i].value
+		return b.decls[i].value // a shorthand kept whole
 	}
 	if longs := cssBlockExpansion(name); longs != nil {
 		v, _, ok := b.shorthandValue(name, longs)
 		if ok {
 			return v
 		}
+		return ""
+	}
+	// a longhand: the last declaration of it, a shorthand kept whole
+	// (font: inherit after font-size: 100%) included; "" while it waits
+	// for var()
+	if e, ok := b.lookup(name); ok && e.shorthand == "" {
+		return e.value
 	}
 	return ""
 }
@@ -1167,6 +1174,10 @@ func (b *cssDeclBlock) priority(name string) string {
 		if ok && imp {
 			return "important"
 		}
+		return ""
+	}
+	if e, ok := b.lookup(name); ok && e.important {
+		return "important"
 	}
 	return ""
 }
@@ -1269,10 +1280,13 @@ func (b *cssDeclBlock) setCSSText(s string) {
 	}
 }
 
-// names lists the block's properties in order (item(), length).
+// names lists the block's properties in order (item(), length): its
+// longhands, a shorthand kept whole (border-radius, flex, background...)
+// standing for its longhands as in Chrome.
 func (b *cssDeclBlock) names() []string {
-	out := make([]string, len(b.decls))
-	for i, d := range b.decls {
+	ls := b.longhands()
+	out := make([]string, len(ls))
+	for i, d := range ls {
 		out[i] = d.name
 	}
 	return out

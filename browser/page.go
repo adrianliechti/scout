@@ -33,6 +33,9 @@ type Page struct {
 	wasmExternSeq  uint64
 	wasmFuncs      map[*js.Object]*wasm.Func // the realms' exported functions
 
+	mediaMu   sync.Mutex
+	mediaHost MediaHost // plays the media (media_host.go)
+
 	b   *Browser
 	log interface {
 		Debug(string, ...any)
@@ -779,6 +782,7 @@ func (p *Page) navigate(req *navRequest) {
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go
 	p.ctx = c
 	c.swController = res.controller // serviceworker.go
+	c.swControllerSeen = res.controller
 	p.attachTopContext(c)
 	p.loadType = p.commitHistory(req, c, res.url) // navigation.go
 	p.emit(NavigatedEvent{URL: res.url.String(), LoaderID: loaderID, Context: c, Status: res.status, MimeType: res.contentType})
@@ -890,6 +894,7 @@ func (p *Page) SetViewport(w, h int) {
 		p.viewportW, p.viewportH = w, h
 		if c != nil {
 			c.layoutCache = nil
+			c.viewportChanged(c.viewport())
 		}
 	})
 }

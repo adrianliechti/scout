@@ -645,6 +645,9 @@ func (s *Server) startSession(req map[string]any, host string, bidiOnly bool) (*
 		if v, ok := po["loadFonts"].(bool); ok {
 			bo.LoadFonts = v
 		}
+		if v, ok := po["media"].(bool); ok && v {
+			bo.Video, bo.Audio = browser.ChromeVideo, browser.ChromeAudio // (Chrome's types)
+		}
 		if v, ok := po["skipStylesheets"].(bool); ok {
 			bo.SkipStylesheets = v
 		}

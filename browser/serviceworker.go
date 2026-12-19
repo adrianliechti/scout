@@ -166,6 +166,22 @@ func (c *Context) swPost(kind string, args ...any) {
 	})
 }
 
+// swControllerChange tells c's scripts that v now controls it: in a task,
+// in order with the registry's other messages, controller changes and
+// controllerchange fires (Chrome's SetController message). Until then the
+// page sees the old controller, though its requests already go to v.
+func (c *Context) swControllerChange(v *swVersion) {
+	c.page.post(func() {
+		if c.disposed || c.native == nil {
+			return
+		}
+		c.swControllerSeen = v
+		if fn, ok := assertFunction(jsGet(c.native, "swEvent")); ok {
+			_, _ = c.Call(fn, js.Undefined, js.Str("controllerchange"), js.Number(float64(v.id)))
+		}
+	})
+}
+
 // swSetState moves a version to state, telling the clients' objects.
 func (b *Browser) swSetState(v *swVersion, state string) {
 	v.state = state
@@ -486,7 +502,7 @@ func (b *Browser) swTryActivate(reg *swRegistration) {
 	if old != nil {
 		for _, c := range b.swClientsOf(reg.key, old) {
 			c.swController = v
-			c.swPost("controllerchange", float64(v.id))
+			c.swControllerChange(v)
 		}
 	}
 	b.swNotify(reg.key, "ready")

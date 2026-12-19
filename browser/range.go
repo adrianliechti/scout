@@ -1186,6 +1186,7 @@ func (c *Context) installRanges() {
 			d := c.thisNode(call.This())
 			return c.newRangeObject(&liveRange{start: boundary{d, 0}, end: boundary{d, 0}}).Value(), nil
 		})
+		c.installCaretFromPoint(doc) // caret.go
 	}
 	c.installSelection() // selection.go
 }

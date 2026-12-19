@@ -445,6 +445,10 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			out[i] = [2]string{l, lines[i]}
 		}
 		return out, true
+	case "grid-template":
+		return cssExpandGridTemplate(vals)
+	case "grid":
+		return cssExpandGrid(vals)
 	case "container", "text-emphasis":
 		longs := cssWholeShorthands[name]
 		parts := cssSplitOn(vals, "/")
@@ -465,6 +469,191 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return out, true
 	}
 	return nil, false
+}
+
+// cssExpandGridTemplate expands grid-template (CSS Grid §7.4): none;
+// <grid-template-rows> / <grid-template-columns>; or rows drawn as area
+// strings, each with its line names and track size, then optionally
+// / <explicit-track-list>.
+func cssExpandGridTemplate(vals []cssValue) ([][2]string, bool) {
+	vals = cssTrimWS(vals)
+	if len(vals) == 1 && vals[0].isIdent("none") {
+		return [][2]string{{"grid-template-rows", "none"}, {"grid-template-columns", "none"}, {"grid-template-areas", "none"}}, true
+	}
+	parts := cssSplitOn(vals, "/")
+	if len(parts) > 2 {
+		return nil, false
+	}
+	art := false
+	for i := range parts[0] {
+		if parts[0][i].isToken(tkString) {
+			art = true
+		}
+	}
+	if !art {
+		if len(parts) != 2 {
+			return nil, false
+		}
+		rows, cols := cssSerializeValues(cssTrimWS(parts[0])), cssSerializeValues(cssTrimWS(parts[1]))
+		if rows == "" || cols == "" {
+			return nil, false
+		}
+		return [][2]string{{"grid-template-rows", rows}, {"grid-template-columns", cols}, {"grid-template-areas", "none"}}, true
+	}
+	var items []cssValue
+	for _, v := range parts[0] {
+		if !v.isWS() {
+			items = append(items, v)
+		}
+	}
+	var rows, areas, names []string
+	flush := func() {
+		if len(names) > 0 {
+			rows = append(rows, "["+strings.Join(names, " ")+"]")
+			names = nil
+		}
+	}
+	for i := 0; i < len(items); i++ {
+		v := items[i]
+		switch {
+		case v.block == '[':
+			for _, n := range v.children {
+				if n.isToken(tkIdent) {
+					names = append(names, n.tok.value)
+				} else if !n.isWS() {
+					return nil, false
+				}
+			}
+		case v.isToken(tkString):
+			flush()
+			cells, ok := cssGridAreaRow(v.tok.value)
+			if !ok || len(cells) == 0 {
+				return nil, false
+			}
+			areas = append(areas, `"`+strings.Join(cells, " ")+`"`)
+			size := "auto"
+			if i+1 < len(items) && items[i+1].block != '[' && !items[i+1].isToken(tkString) {
+				size = cssSerializeValues(items[i+1 : i+2])
+				i++
+			}
+			rows = append(rows, size)
+		default:
+			return nil, false // a track size without its row
+		}
+	}
+	flush()
+	area := strings.Join(areas, " ")
+	if _, ok := cssGridAreas(area); !ok {
+		return nil, false
+	}
+	cols := "none"
+	if len(parts) == 2 {
+		if cols = cssSerializeValues(cssTrimWS(parts[1])); cols == "" {
+			return nil, false
+		}
+	}
+	return [][2]string{{"grid-template-rows", strings.Join(rows, " ")}, {"grid-template-columns", cols}, {"grid-template-areas", area}}, true
+}
+
+// cssGridTemplateText serializes grid-template from its longhands: rows /
+// columns, or with areas each row's line names, string and size (auto
+// left out), then / columns.
+func cssGridTemplateText(rows, cols, areas string) string {
+	if areas == "none" {
+		if rows == "none" && cols == "none" {
+			return "none"
+		}
+		return rows + " / " + cols
+	}
+	strs, ok := cssGridAreas(areas)
+	if !ok {
+		return ""
+	}
+	// rows' sizes and the line names between them
+	var sizes []string
+	names := []string{""}
+	if rows != "none" {
+		for _, v := range cssTrimWS(cssParseComponents(rows)) {
+			switch {
+			case v.isWS():
+			case v.block == '[':
+				names[len(names)-1] = cssSerializeValues([]cssValue{v})
+			default:
+				sizes = append(sizes, cssSerializeValues([]cssValue{v}))
+				names = append(names, "")
+			}
+		}
+	}
+	var parts []string
+	for i, r := range strs {
+		if i < len(names) && names[i] != "" {
+			parts = append(parts, names[i])
+		}
+		parts = append(parts, `"`+strings.Join(r, " ")+`"`)
+		if i < len(sizes) && sizes[i] != "auto" {
+			parts = append(parts, sizes[i])
+		}
+	}
+	if n := len(strs); n < len(names) && names[n] != "" {
+		parts = append(parts, names[n])
+	}
+	out := strings.Join(parts, " ")
+	if cols != "none" {
+		out += " / " + cols
+	}
+	return out
+}
+
+// cssExpandGrid expands grid (CSS Grid §7.8): a grid-template value, or
+// rows / auto-flow [dense] [auto-columns], or auto-flow [dense]
+// [auto-rows] / columns. The longhands it leaves out reset.
+func cssExpandGrid(vals []cssValue) ([][2]string, bool) {
+	parts := cssSplitOn(cssTrimWS(vals), "/")
+	// autoFlow reads auto-flow && dense? and the remaining track sizes
+	autoFlow := func(p []cssValue) (bool, bool, string) {
+		flow, dense := false, false
+		var rest []cssValue
+		for _, v := range cssTrimWS(p) {
+			switch {
+			case v.isIdent("auto-flow") && !flow:
+				flow = true
+			case v.isIdent("dense") && !dense:
+				dense = true
+			default:
+				rest = append(rest, v)
+			}
+		}
+		size := cssSerializeValues(cssTrimWS(rest))
+		if size == "" {
+			size = "auto"
+		}
+		return flow, dense, size
+	}
+	if len(parts) == 2 {
+		if flow, dense, size := autoFlow(parts[0]); flow {
+			cols := cssSerializeValues(cssTrimWS(parts[1]))
+			f := "row"
+			if dense {
+				f = "row dense"
+			}
+			return [][2]string{{"grid-template-rows", "none"}, {"grid-template-columns", cols}, {"grid-template-areas", "none"},
+				{"grid-auto-rows", size}, {"grid-auto-columns", "auto"}, {"grid-auto-flow", f}}, cols != ""
+		}
+		if flow, dense, size := autoFlow(parts[1]); flow {
+			rows := cssSerializeValues(cssTrimWS(parts[0]))
+			f := "column"
+			if dense {
+				f = "column dense"
+			}
+			return [][2]string{{"grid-template-rows", rows}, {"grid-template-columns", "none"}, {"grid-template-areas", "none"},
+				{"grid-auto-rows", "auto"}, {"grid-auto-columns", size}, {"grid-auto-flow", f}}, rows != ""
+		}
+	}
+	out, ok := cssExpandGridTemplate(vals)
+	if !ok {
+		return nil, false
+	}
+	return append(out, [2]string{"grid-auto-rows", "auto"}, [2]string{"grid-auto-columns", "auto"}, [2]string{"grid-auto-flow", "row"}), true
 }
 
 // cssGridPlacementText serializes grid-area, grid-row or grid-column from

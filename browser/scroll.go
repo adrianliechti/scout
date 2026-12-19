@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -178,13 +179,7 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 		if !ok {
 			c.throwType("Failed to execute '" + name + "' on 'Window': The provided value is not of type 'ScrollToOptions'.")
 		}
-		if b := jsGet(o, "behavior"); !b.IsUndefined() {
-			switch toStr(b) {
-			case "auto", "instant", "smooth":
-			default:
-				c.throwType("Failed to execute '" + name + "' on 'Window': Failed to read the 'behavior' property from 'ScrollOptions': The provided value '" + toStr(b) + "' is not a valid enum value of type ScrollBehavior.")
-			}
-		}
+		checkScrollBehavior(c, o, name, "Window")
 		nx, ny := bx, by
 		if rel {
 			nx, ny = x, y
@@ -207,21 +202,29 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 	}
 	scrollTo := func(name string) func(*js.Call) (js.Value, error) {
 		return func(call *js.Call) (js.Value, error) {
-			x, y := c.windowScroll()
-			if nx, ny, ok := target(call, name, x, y, false); ok {
-				c.scrollViewportTo(nx, ny)
-			}
-			return js.Undefined, nil
+			return c.scrollPromise(func() {
+				if !c.windowThis(call.This()) {
+					c.throwType("Illegal invocation")
+				}
+				x, y := c.windowScroll()
+				if nx, ny, ok := target(call, name, x, y, false); ok {
+					c.scrollViewportTo(nx, ny)
+				}
+			})
 		}
 	}
 	_ = w.Set("scroll", newFn(vm, "scroll", scrollTo("scroll")))
 	_ = w.Set("scrollTo", newFn(vm, "scrollTo", scrollTo("scrollTo")))
 	_ = w.Set("scrollBy", newFn(vm, "scrollBy", func(call *js.Call) (js.Value, error) {
-		x, y := c.windowScroll()
-		if nx, ny, ok := target(call, "scrollBy", x, y, true); ok {
-			c.scrollViewportTo(nx, ny)
-		}
-		return js.Undefined, nil
+		return c.scrollPromise(func() {
+			if !c.windowThis(call.This()) {
+				c.throwType("Illegal invocation")
+			}
+			x, y := c.windowScroll()
+			if nx, ny, ok := target(call, "scrollBy", x, y, true); ok {
+				c.scrollViewportTo(nx, ny)
+			}
+		})
 	}))
 	for _, name := range []string{"scroll", "scrollTo", "scrollBy"} {
 		if f, ok := asObj(jsGet(w, name)); ok {
@@ -233,5 +236,37 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 	}
 	for _, name := range []string{"scrollY", "pageYOffset"} {
 		replaceable(name, func() js.Value { _, y := c.windowScroll(); return js.Number(y) })
+	}
+}
+
+// scrollPromise runs the steps of a scroll method (scroll, scrollTo,
+// scrollBy, scrollIntoView) and returns its promise, as Chrome does:
+// resolved with {interrupted: false} once the (instant) scroll is done,
+// rejected with what the steps threw (an argument that is no dictionary).
+func (c *Context) scrollPromise(steps func()) (v js.Value, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			t, ok := r.(*jsport.HostThrow)
+			if !ok {
+				panic(r)
+			}
+			v, err = c.rejectedPromise(jsErrorValue(c.realm, t.Unwrap())), nil
+		}
+	}()
+	steps()
+	o := c.realm.NewObject()
+	_ = o.Set("interrupted", js.False)
+	return c.resolvedPromise(o.Value()), nil
+}
+
+// checkScrollBehavior throws for a ScrollOptions dictionary o whose
+// behavior is no ScrollBehavior.
+func checkScrollBehavior(c *Context, o *js.Object, method, iface string) {
+	if b := jsGet(o, "behavior"); !b.IsUndefined() {
+		switch v := toStr(b); v {
+		case "auto", "instant", "smooth":
+		default:
+			c.throwType("Failed to execute '" + method + "' on '" + iface + "': Failed to read the 'behavior' property from 'ScrollOptions': The provided value '" + v + "' is not a valid enum value of type ScrollBehavior.")
+		}
 	}
 }
