@@ -28,6 +28,13 @@ changelog:
 homebrew_casks:
   - name: scout-cli
     binaries: [scout]
+    # The CLI is not notarized. Only clear quarantine on the staged binary.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/scout"]
+          end
     repository:
       owner: adrianliechti
       name: homebrew-tap

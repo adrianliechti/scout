@@ -34,6 +34,11 @@ cask "scout-app" do
 
   app "Scout.app"
 
+  # Scout is not notarized. Limit the quarantine exception to this bundle.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Scout.app"]
+  end
+
   uninstall quit: "$bundle_id"
 end
 EOF

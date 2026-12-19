@@ -48,7 +48,7 @@ servers), `bin/sjs` (a JavaScript shell) and `bin/lptest` (a test runner).
 
 ### Releases
 
-From the repository root on macOS, use Task, GoReleaser v2 and the Xcode
+From the repository root on macOS, use Task, GoReleaser v2.19+ and the Xcode
 command line tools. Run `task release -- --snapshot` to build the CLI and
 [Scout](app/desktop) in `dist/cli` and `dist/app` without publishing.
 
@@ -58,6 +58,12 @@ write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
 same GitHub release, or use `task release:cli` and `task release:app`
 individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
 `scout` and `scout-app`.
+
+Scout releases are not notarized by Apple. On macOS, the Homebrew casks
+clear the quarantine flag on `Scout.app` and the `scout` executable after
+installation. This skips Gatekeeper's first-launch check for those files.
+Only install from a tap you trust. Direct downloads may still trigger a
+[macOS verification warning](https://support.apple.com/en-us/102445).
 
 ## Command line
 
