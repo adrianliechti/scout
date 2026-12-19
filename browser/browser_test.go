@@ -527,3 +527,78 @@ func TestBidiLayout(t *testing.T) {
   ].join();
 })()`, "true,true,true,true,true,true,true,rtl"}})
 }
+
+// TestRTLMirroring checks that flex rows, grid columns and over-constrained
+// block margins run from the right edge under direction: rtl.
+func TestRTLMirroring(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>body { margin: 0; width: 600px } div div { width: 100px; height: 10px }</style>
+<div dir=rtl>
+<div id=flex style="display: flex; width: 600px"><div id=f1></div><div id=f2></div></div>
+<div id=rev style="display: flex; flex-direction: row-reverse; width: 600px"><div id=v1></div><div id=v2></div></div>
+<div id=jleft style="display: flex; justify-content: left; width: 600px"><div id=l1></div><div id=l2></div></div>
+<div id=col style="display: flex; flex-direction: column; align-items: flex-start; width: 600px"><div id=c1></div></div>
+<div id=grid style="display: grid; grid-template-columns: 100px 200px; width: 600px"><div id=g1></div><div id=g2 style="justify-self: end"></div></div>
+<div id=block style="width: 200px; height: 10px"></div>
+</div>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`(() => {
+  const r = id => document.getElementById(id).getBoundingClientRect();
+  return [
+    r('f1').left, r('f2').left,
+    r('v1').left, r('v2').left,
+    r('l1').left, r('l2').left,
+    r('c1').left,
+    r('g1').left, r('g2').left,
+    r('block').left,
+  ].join();
+})()`, "500,400,0,100,100,0,500,500,300,400"}})
+}
+
+// TestBlockJustifySelf checks justify-self and justify-items on block-level
+// boxes (values from Chrome 158): an aligned box shrinks to fit.
+func TestBlockJustifySelf(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>body { margin: 0 } span { display: inline-block; width: 8px; height: 5px }</style>
+<div style="width:200px; justify-items: legacy center"><div id=a style="width:50px;height:5px"></div><div id=a2 style="height:5px"><span></span></div></div>
+<div style="width:200px; justify-items: center"><div id=b style="width:50px;height:5px"></div><div id=b2 style="height:5px"><span></span></div></div>
+<div style="width:200px; justify-items: legacy center"><div><div id=c style="width:50px;height:5px"></div></div></div>
+<div style="width:200px; justify-items: right"><p id=e style="margin:0 10px"><span></span></p></div>
+<div style="width:200px; justify-items: center"><div id=h style="margin: 0 auto 0 0; width: 50px">x</div></div>
+<div style="width:200px" dir=rtl><div id=i style="justify-self: end"><span></span></div><div id=j style="justify-self: self-start"><span></span></div></div>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`['a', 'a2', 'b', 'b2', 'c', 'e', 'h', 'i', 'j'].map(id => {
+  const r = document.getElementById(id).getBoundingClientRect();
+  return id + ':' + r.left + '/' + r.width;
+}).join(' ')`, "a:75/50 a2:96/8 b:75/50 b2:96/8 c:75/50 e:182/8 h:0/50 i:0/8 j:192/8"}})
+}
+
+// TestRTLScroll checks that a right-to-left scroll container overflows to
+// the left, with scrollLeft from -(scrollWidth - clientWidth) to 0 (values
+// from Chrome 158).
+func TestRTLScroll(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>body{margin:0}</style>
+<div id=s dir=rtl style="width:100px;height:50px;overflow:auto;padding:0 5px"><div style="width:300px;height:10px"></div><div style="display:flex;gap:10px"><div id=i1 style="flex:none;width:80px;height:10px"></div><div id=i2 style="flex:none;width:80px;height:10px"></div></div></div>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`(() => {
+  const s = document.getElementById('s');
+  const r = [s.scrollWidth, s.scrollLeft];
+  s.scrollLeft = -50;
+  r.push(s.scrollLeft, document.getElementById('i2').getBoundingClientRect().left);
+  s.scrollLeft = 30;
+  r.push(s.scrollLeft);
+  s.scrollLeft = -1000;
+  r.push(s.scrollLeft);
+  return r.join();
+})()`, "310,0,-50,-15,0,-200"}})
+}

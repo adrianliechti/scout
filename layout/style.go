@@ -375,8 +375,8 @@ type Align uint8
 const (
 	AlignNormal Align = iota // also auto for *-self
 	AlignStretch
-	AlignStart // start, flex-start, self-start
-	AlignEnd   // end, flex-end, self-end
+	AlignStart // start, flex-start
+	AlignEnd   // end, flex-end
 	AlignCenter
 	AlignBaseline
 	AlignLastBaseline
@@ -385,7 +385,9 @@ const (
 	AlignSpaceEvenly
 	AlignLeft
 	AlignRight
-	AlignAuto // align-self/justify-self: auto
+	AlignAuto      // align-self/justify-self: auto
+	AlignSelfStart // self-start: the item's own start edge
+	AlignSelfEnd   // self-end
 )
 
 // TrackKind is a grid track sizing function.

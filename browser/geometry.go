@@ -137,6 +137,18 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 	return math.Max(0, b.ScrollW-pr.W), math.Max(0, b.ScrollH-pr.H), true
 }
 
+// scrollRangeX returns the horizontal scroll offsets of a scroll container
+// with the furthest one mx: 0 to mx, or -mx to 0 when its scroll origin is
+// at the right (right to left).
+func (c *Context) scrollRangeX(n *html.Node, mx float64) (float64, float64) {
+	if !c.isRootScroller(n) {
+		if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+			return -mx, 0
+		}
+	}
+	return 0, mx
+}
+
 // setElementScroll scrolls an element (the viewport for the root).
 func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 	if c.isRootScroller(n) {
@@ -147,13 +159,14 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 	if !ok {
 		return
 	}
-	clamp := func(v, hi float64) float64 {
-		if math.IsNaN(v) || v < 0 {
+	clamp := func(v, lo, hi float64) float64 {
+		if math.IsNaN(v) {
 			return 0
 		}
-		return math.Min(v, hi)
+		return math.Min(math.Max(v, lo), hi)
 	}
-	x, y = clamp(x, mx), clamp(y, my)
+	lo, hi := c.scrollRangeX(n, mx)
+	x, y = clamp(x, lo, hi), clamp(y, 0, my)
 	ly := c.lyState()
 	if o := ly.scroll[n]; o[0] == x && o[1] == y {
 		return

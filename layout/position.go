@@ -157,22 +157,24 @@ func (lc *lctx) placeAbs(b *Box) {
 	lc.absPass(b, cx, cy, cont.fixed || b.Style.Position == PositionFixed)
 }
 
-// overflow computes scroll sizes; it returns the extent (right, bottom) of
-// b and its descendants as seen by its ancestors: border boxes, without
-// the margins and padding that only extend b's own scrollable area.
-func (lc *lctx) overflow(b *Box) (float64, float64) {
+// overflow computes scroll sizes; it returns the extent (left, right,
+// bottom) of b and its descendants as seen by its ancestors: border boxes,
+// without the margins and padding that only extend b's own scrollable
+// area. That area extends right and down, but left instead of right when
+// b is right to left (its scroll origin is at the right).
+func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 	r := b.BorderBox()
-	x1, y1 := r.Right(), r.Bottom()
+	x0, x1, y1 := r.X, r.Right(), r.Bottom()
 	if b.IsInline() {
 		for _, ch := range b.Children {
-			cx, cy := lc.overflow(ch)
-			x1, y1 = math.Max(x1, cx), math.Max(y1, cy)
+			cl, cx, cy := lc.overflow(ch)
+			x0, x1, y1 = math.Min(x0, cl), math.Max(x1, cx), math.Max(y1, cy)
 		}
-		return x1, y1
+		return x0, x1, y1
 	}
 	pb := b.PaddingBox()
-	ex, ey := pb.Right(), pb.Bottom() // b's scrollable area
-	ox, oy := x1, y1                  // what b's ancestors see
+	sx, ex, ey := pb.X, pb.Right(), pb.Bottom() // b's scrollable area
+	lx, ox, oy := x0, x1, y1                    // what b's ancestors see
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
@@ -183,8 +185,8 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 			lc.overflow(ch)
 			continue
 		}
-		cx, cy := lc.overflow(ch)
-		ox, oy = math.Max(ox, cx), math.Max(oy, cy)
+		cl, cx, cy := lc.overflow(ch)
+		lx, ox, oy = math.Min(lx, cl), math.Max(ox, cx), math.Max(oy, cy)
 		if ch.IsInline() || ch.inFlow() {
 			// in-flow content ends after the child's margin (a negative
 			// one too) and b's padding; the overflow of its positioned
@@ -200,19 +202,25 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 				// (Chrome: not the one an over-constrained width adjusts)
 				mr := ch.Style.Margin[Right].Or(b.ContentBox().W, 0)
 				ex = math.Max(ex, ch.BorderBox().Right()+mr+b.Padding[Right])
+				ml := ch.Style.Margin[Left].Or(b.ContentBox().W, 0)
+				sx = math.Min(sx, ch.BorderBox().X-ml-b.Padding[Left])
 			}
 			ey = math.Max(ey, own+b.Padding[Bottom])
 			if cy > ch.BorderBox().Bottom() && ch.IsInline() {
 				cy += b.Padding[Bottom]
 			}
 		}
-		ex, ey = math.Max(ex, cx), math.Max(ey, cy)
+		sx, ex, ey = math.Min(sx, cl), math.Max(ex, cx), math.Max(ey, cy)
 	}
 	if b.Style.isScrollContainer() {
+		sx += b.scrollX
 		ex += b.scrollX
 		ey += b.scrollY
 	}
 	b.ScrollW = math.Max(pb.W, ex-pb.X)
+	if b.ScrollsRTL() {
+		b.ScrollW = math.Max(pb.W, pb.Right()-sx)
+	}
 	b.ScrollH = math.Max(pb.H, ey-pb.Y)
 	if field := b.Field; field != nil {
 		b.ScrollW = math.Max(pb.W, field.Width+b.Padding[Left]+b.Padding[Right])
@@ -220,12 +228,19 @@ func (lc *lctx) overflow(b *Box) (float64, float64) {
 	}
 	cx, cy := b.Style.clipsAxes()
 	if cx {
-		ox = x1
+		lx, ox = x0, x1
 	}
 	if cy {
 		oy = y1
 	}
-	return ox, oy
+	return lx, ox, oy
+}
+
+// ScrollsRTL reports whether b's scroll origin is at its right edge (right
+// to left): its horizontal scroll offset then runs from -(ScrollW - the
+// padding box width) to 0.
+func (b *Box) ScrollsRTL() bool {
+	return b.Style != nil && b.Style.RTL && !b.Style.VerticalRL && b.Field == nil
 }
 
 // firstBaseline returns the baseline of b's first line relative to its
