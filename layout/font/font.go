@@ -12,13 +12,11 @@
 // (NewComposite) sets each character in the first of its faces that has
 // it, falling back to an embedded font.
 //
-// Measurement is shaping-free: glyph advances plus GPOS pair kerning, which
-// browsers apply by default. Line metrics are rounded like Chrome's (ascent,
-// descent and line gap each to a whole pixel).
-//
-// Parse reads other fonts (a page's web fonts) from TrueType, OpenType or
-// WOFF data; glyph.go has the outlines and ink bounds text drawn as shapes
-// needs.
+// Measurement shapes only what browsers do by default to Latin-like text:
+// glyph advances, the GSUB ligatures of 'liga', 'clig' and 'rlig' (gsub.go)
+// and GPOS pair kerning. Line metrics are rounded like Chrome's (ascent,
+// descent and line gap each to a whole pixel). glyph.go has the outlines
+// and ink bounds text drawn as shapes needs.
 package font
 
 import (
@@ -60,10 +58,11 @@ func (c Class) String() string {
 // composite font (NewComposite) is a list of faces, each character set in
 // the first that has it.
 type Font struct {
-	file  string
-	class Class
-	bold  bool
-	ital  bool
+	file     string
+	class    Class
+	bold     bool
+	ital     bool
+	embedded bool // one of the package's Liberation faces
 
 	// a font loaded from data: its variation axes, and its instances by
 	// their coordinates
@@ -93,9 +92,7 @@ type Font struct {
 	other map[rune]glyphInfo
 
 	kern kernTable
-
-	ligOnce sync.Once
-	ligs    map[uint16][]ligature // GSUB standard ligatures (gsub.go)
+	lig  *ligTable // GSUB ligatures (gsub.go), nil: none
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
 }
@@ -121,6 +118,16 @@ var emulatedHeights = map[string][2]float64{
 	"LiberationSerif-BoldItalic": {905, 1356},
 	"LiberationMono-Regular":     {866, 1170},
 	"LiberationMono-Bold":        {866, 1170},
+}
+
+func init() {
+	for _, fs := range faces {
+		for _, f := range fs {
+			if f != nil {
+				f.embedded = true
+			}
+		}
+	}
 }
 
 var faces = [3][4]*Font{ // class, [regular, bold, italic, bold italic]
@@ -320,7 +327,7 @@ func (f *Font) parseData(data []byte) error {
 	// Liberation matches its fonts' widths and line metrics, not their x and
 	// cap heights: take those of the font it stands in for (OS/2, in 2048
 	// units), as Chrome reads them for ex, cap and text-box-edge
-	if m, ok := emulatedHeights[f.file]; ok && f.upem > 0 {
+	if m, ok := emulatedHeights[f.file]; ok && f.embedded && f.upem > 0 {
 		f.xHeight, f.capHeight = m[0]*f.upem/2048, m[1]*f.upem/2048
 	}
 	var buf sfnt.Buffer
@@ -331,6 +338,13 @@ func (f *Font) parseData(data []byte) error {
 	}
 	f.other = map[rune]glyphInfo{}
 	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
+	f.lig = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), func(g uint16) uint16 {
+		adv, err := f.sf.GlyphAdvance(&buf, sfnt.GlyphIndex(g), ppem, 0)
+		if err != nil {
+			return 0
+		}
+		return uint16((adv + 32) >> 6)
+	})
 	return nil
 }
 
@@ -347,9 +361,13 @@ func (f *Font) lookupGlyph(buf *sfnt.Buffer, r rune, ppem fixed.Int26_6) glyphIn
 }
 
 func (f *Font) glyph(r rune) glyphInfo {
-	if r >= 0 && r < denseRunes {
+	if uint32(r) < denseRunes { // (inlined)
 		return f.dense[r]
 	}
+	return f.otherGlyph(r)
+}
+
+func (f *Font) otherGlyph(r rune) glyphInfo {
 	f.mu.Lock()
 	gi, ok := f.other[r]
 	if !ok {

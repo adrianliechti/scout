@@ -4,6 +4,7 @@ package browser
 // border...) into their longhands, for the cascade.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,6 +37,10 @@ var cssLogicalToPhysical = map[string]string{
 }
 
 var cssPhysicalToLogical = map[string]string{}
+
+// cssLigatureGroups are the keywords of font-variant-ligatures, each also
+// with "no-".
+var cssLigatureGroups = []string{"common-ligatures", "discretionary-ligatures", "historical-ligatures", "contextual"}
 
 func init() {
 	for l, p := range cssLogicalToPhysical {
@@ -401,6 +406,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		}
 		out := [][2]string{}
 		caps := "normal"
+		var ligs []string
 		for _, p := range cssSplitSpaces(vals) {
 			if len(p) == 1 && p[0].isToken(tkIdent) {
 				k := strings.ToLower(p[0].tok.value)
@@ -408,12 +414,20 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 					caps = k
 					continue
 				}
+				if slices.Contains(cssLigatureGroups, strings.TrimPrefix(k, "no-")) {
+					ligs = append(ligs, k)
+				}
 			}
 		}
 		for _, l := range cssWholeShorthands["font-variant"] {
 			v := "normal"
-			if l == "font-variant-caps" {
+			switch l {
+			case "font-variant-caps":
 				v = caps
+			case "font-variant-ligatures":
+				if len(ligs) > 0 {
+					v = strings.Join(ligs, " ")
+				}
 			}
 			out = append(out, [2]string{l, v})
 		}

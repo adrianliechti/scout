@@ -23,7 +23,9 @@ import (
 //   - other changes lay out again the elements whose boxes change and
 //     their ancestors, reusing the boxes of the rest and their layouts
 //     (layout.Relayout);
-//   - scrolling moves the boxes in scroll containers (layout.Tree.Reposition).
+//   - scrolling moves the boxes in scroll containers (layout.Tree.Reposition);
+//   - a web font that loads gives the styles of the text it sets other
+//     fonts (lyStyler.refont), and those elements are laid out again.
 //
 // What the changes can't describe (another viewport, the image sizes a
 // screenshot loads, an attached shadow root, too many changes, a change
@@ -150,7 +152,8 @@ func (ly *lyState) bound() {
 func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, full bool) {
 	c.viewportChanged(vw, vh)
 	ly := c.lyState()
-	lc := &layoutState{mut: c.mutationVersion, key: st.cacheKey, epoch: ly.epoch, styled: ly.styled, scrolled: ly.scrolled, vw: vw, vh: vh, tree: tree}
+	lc := &layoutState{mut: c.mutationVersion, key: st.cacheKey, epoch: ly.epoch, styled: ly.styled, scrolled: ly.scrolled,
+		fonts: c.fontsGen(), vw: vw, vh: vh, tree: tree}
 	c.layoutCache = lc
 	ly.last, ly.lastMut = lc, c.mutationVersion
 	ly.changes, ly.seen, ly.full = ly.changes[:0], 0, false
@@ -258,9 +261,27 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			move(n)
 		}
 	}
-	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo}
+	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo,
+		refonts: last.fonts != c.fontsGen()}
 	st.pinned = true
 	defer func() { st.pinned = false }()
+	if s.refonts {
+		// a web font loaded (or the faces changed): the styles of the
+		// elements whose text it sets take their new fonts, and those
+		// elements are laid out again (classify)
+		for n, e := range ly.styles {
+			if nl := s.refont(e.ls); nl != e.ls {
+				old[n] = e
+				ly.styles[n] = lyEntry{e.es, nl}
+			}
+		}
+		for k, e := range ly.pseudo {
+			if nl := s.refont(e.ls); nl != e.ls {
+				oldPseudo[k] = e
+				ly.pseudo[k] = lyEntry{e.es, nl}
+			}
+		}
+	}
 	// the restyled elements whose new styles change only painting (past
 	// lyMaxCompared changed styles, comparing them costs more than laying
 	// their elements out again)

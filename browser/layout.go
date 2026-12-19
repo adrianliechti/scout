@@ -28,6 +28,7 @@ type layoutState struct {
 	epoch    int
 	styled   int
 	scrolled int
+	fonts    int // the version of the web fonts (fontsGen)
 	vw, vh   float64
 	tree     *layout.Tree
 }
@@ -124,13 +125,13 @@ func (c *Context) layoutTree() *layout.Tree {
 		return nil
 	}
 	st := c.cssValidateCache()
-	c.fontsRefresh()
+	fonts := c.fontsGen()
 	defer c.fontsAfterLayout()
 	vw, vh := c.viewport()
 	ly := c.lyState()
 	sx, sy := c.windowScroll()
 	if lc := c.layoutCache; lc != nil && lc.mut == c.mutationVersion && lc.epoch == ly.epoch && lc.vw == vw && lc.vh == vh &&
-		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled {
+		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled && lc.fonts == fonts {
 		lc.tree.Scroll(sx, sy) // sticky boxes follow the viewport
 		return lc.tree
 	}
@@ -153,7 +154,8 @@ func (c *Context) layoutTree() *layout.Tree {
 	ly.posDep = map[*html.Node]bool{}
 	for pass := 0; root != nil; pass++ {
 		s := &lyStyler{c: c, st: st, old: ly.styles, oldPseudo: ly.pseudo,
-			styles: make(map[*html.Node]lyEntry, len(ly.styles)+16), pseudo: map[cssStyleKey]lyEntry{}}
+			styles: make(map[*html.Node]lyEntry, len(ly.styles)+16), pseudo: map[cssStyleKey]lyEntry{},
+			refonts: ly.last != nil && ly.last.fonts != fonts}
 		st.pinned = true
 		func() {
 			defer func() { st.pinned = false }()

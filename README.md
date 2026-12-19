@@ -355,10 +355,11 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   five to twenty times slower. No GC, typed function references,
   memory64, multiple memories or relaxed SIMD. Workers share the page's
   event loop, so `memory.atomic.wait` cannot block.
-- Text is set glyph by glyph with kerning and without shaping: no
-  complex scripts (Arabic, Indic), and ligatures only for icon fonts. No
-  color fonts. `local()` font sources match nothing, and characters no
-  font has get approximate widths.
+- Text is set with kerning and standard ligatures (`liga`, `clig`,
+  `rlig`) and no other shaping: no complex scripts (Arabic, Indic), no
+  contextual alternates. No color fonts. `local()` font sources match
+  only Arial, Times New Roman and Courier New (the embedded fonts stand
+  in for them), and characters no font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

@@ -160,23 +160,40 @@ func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, ob
 
 // drawString draws text with its baseline starting at device (x, y);
 // wordGap (device px) is added after every space. It returns the advance.
+// Characters join into the font's ligatures as st sets them (the
+// defaults without a style).
 func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA) float64 {
+	return p.drawText(dst, s, f, obl, size, st, x, y, wordGap, c, false)
+}
+
+// drawText is drawString; pieces: s is a text fragment, whose ligatures
+// end at its soft wrap opportunities, as layout measured it.
+func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA, pieces bool) float64 {
 	if c.A == 0 || size <= 0 {
 		return 0
 	}
-	run := f.NewRun(size / p.s)
+	var run font.Run
 	if st != nil {
-		run.LetterSpacing = st.LetterSpacing
-		run.WordSpacing = st.WordSpacing
+		run = st.NewRun(f, size/p.s)
+	} else {
+		run = f.NewRun(size / p.s)
+	}
+	lim := len(s) // where the piece ligatures may join in ends
+	pieces = pieces && st != nil && run.Ligating()
+	if pieces {
+		lim = 0
 	}
 	src := image.NewUniform(c)
 	pen := 0.0 // CSS px
 	by := int(math.Round(y))
 	bounds := dst.Bounds()
 	for i := 0; i < len(s); {
-		r, n := utf8.DecodeRuneInString(s[i:])
+		if pieces && i >= lim {
+			lim = st.ShapeEnd(s, i)
+		}
+		r, _ := utf8.DecodeRuneInString(s[i:])
+		g, n, kern, adv := run.GlyphCluster(s[i:lim])
 		i += n
-		g, kern, adv := run.Glyph(r)
 		pen += kern
 		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
 			gx := x + pen*p.s
@@ -290,7 +307,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 			return
 		}
-		p.drawString(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
+		p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 		if st.Decoration != 0 {
 			p.decorate(dst, st.Decoration, f, size, x+dx, y+dy, w*p.s, deco)
 		}
