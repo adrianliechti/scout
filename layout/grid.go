@@ -495,6 +495,16 @@ func gridSelf(b *Box, cst *Style, inline bool) Align {
 	a := self(st.AlignSelf, cst.AlignItems)
 	if inline {
 		a = self(st.JustifySelf, cst.JustifyItems)
+		// self-start: the item's own inline start
+		switch {
+		case a == AlignSelfStart && st.RTL || a == AlignSelfEnd && !st.RTL:
+			a = AlignRight
+		case a == AlignSelfStart || a == AlignSelfEnd:
+			a = AlignLeft
+		}
+		if cst.RTL && !cst.Vertical {
+			a = swapLR(a)
+		}
 	}
 	switch a {
 	case AlignNormal:
@@ -516,6 +526,10 @@ func gridSelf(b *Box, cst *Style, inline bool) Align {
 	case AlignLeft:
 		return AlignStart
 	case AlignRight:
+		return AlignEnd
+	case AlignSelfStart:
+		return AlignStart
+	case AlignSelfEnd:
 		return AlignEnd
 	}
 	return a
@@ -1071,7 +1085,13 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			s.sizes[0] = cols[it.c0:minInt(it.c1, len(cols))]
 		}
 	}
-	colPos := trackPositions(cols, colGap, cw, st.JustifyContent)
+	rtl := st.RTL && !st.Vertical
+	jc := st.JustifyContent
+	if rtl {
+		// right to left: positions are mirrored below, so are left and right
+		jc = swapLR(jc)
+	}
+	colPos := trackPositions(cols, colGap, cw, jc)
 	areaW := func(it *gridItem) float64 {
 		c1 := minInt(it.c1, len(cols))
 		w := colGap * float64(c1-it.c0-1)
@@ -1126,6 +1146,10 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		r1 := minInt(it.r1, len(rows))
 		ax, ay := colPos[it.c0], rowPos[it.r0]
 		aw := areaW(it)
+		if rtl {
+			// right to left: columns run from the right edge
+			ax = cw - ax - aw
+		}
 		ah := rowGap * float64(r1-it.r0-1)
 		for i := it.r0; i < r1; i++ {
 			ah += rows[i]
@@ -1147,9 +1171,21 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		ib := it.b
 		fx := aw - ib.W - ib.mH()
 		fy := ah - ib.H - ib.mV()
+		// the fraction of the free space left of the item: its area's start
+		// is at the right when right to left
+		jf := 0.0
+		switch it.jalign {
+		case AlignEnd:
+			jf = 1
+		case AlignCenter:
+			jf = 0.5
+		}
 		// safe alignment keeps an overflowing item at its area's start
 		if fx < 0 && (ib.Style.JustifySelfSafe || ib.Style.JustifySelf == AlignAuto && st.JustifyItemsSafe) {
-			fx = 0
+			jf = 0
+		}
+		if rtl {
+			jf = 1 - jf
 		}
 		if fy < 0 && (ib.Style.AlignSelfSafe || ib.Style.AlignSelf == AlignAuto && st.AlignItemsSafe) {
 			fy = 0
@@ -1161,10 +1197,9 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			x += math.Max(0, fx) / 2
 		case ib.Style.Margin[Left].IsAuto():
 			x += math.Max(0, fx)
-		case it.jalign == AlignEnd:
-			x += fx
-		case it.jalign == AlignCenter:
-			x += fx / 2
+		case ib.Style.Margin[Right].IsAuto() && fx >= 0:
+		default:
+			x += jf * fx
 		}
 		switch {
 		case ib.Style.Margin[Top].IsAuto() && ib.Style.Margin[Bottom].IsAuto():
@@ -1194,6 +1229,9 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		if x.isOutOfFlow() {
 			sp := staticPos{x: ox, y: oy, set: true, w: cw, h: b.H - b.bpV(),
 				fx: alignFrac(gridSelf(x, st, true)), fy: alignFrac(gridSelf(x, st, false))}
+			if rtl {
+				sp.fx = 1 - sp.fx
+			}
 			if x.Style.Position == PositionAbsolute && (st.isPositioned() || st.Transform != nil) {
 				sp.x, sp.y = b.Border[Left], b.Border[Top]
 				sp.w, sp.h = b.W-b.Border[Left]-b.Border[Right], b.H-b.Border[Top]-b.Border[Bottom]
@@ -1277,4 +1315,16 @@ func (lc *lctx) gridIntrinsic(b *Box) (float64, float64) {
 		return c
 	}))
 	return math.Min(mn, mx), mx
+}
+
+// swapLR swaps left and right alignment: a mirrored layout places by the
+// other edge.
+func swapLR(a Align) Align {
+	switch a {
+	case AlignLeft:
+		return AlignRight
+	case AlignRight:
+		return AlignLeft
+	}
+	return a
 }

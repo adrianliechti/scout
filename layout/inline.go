@@ -723,8 +723,14 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 				ab.static = staticPos{x: cx, y: oy + y, set: true}
 			case lineHasContent(d, atoms[:i]):
 				ab.static = staticPos{x: ox, y: oy + y + h, set: true}
+				if b.Style.RTL && !b.Style.Vertical {
+					ab.static.w, ab.static.fx = b.W-b.bpH(), 1
+				}
 			default:
 				ab.static = staticPos{x: ox + left, y: oy + y, set: true}
+				if b.Style.RTL && !b.Style.Vertical {
+					ab.static.w, ab.static.fx = availW, 1
+				}
 			}
 		case iBreak:
 			flushText(cx)

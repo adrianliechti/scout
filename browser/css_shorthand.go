@@ -38,6 +38,25 @@ var cssLogicalToPhysical = map[string]string{
 
 var cssPhysicalToLogical = map[string]string{}
 
+// cssSidedLR reports whether a physical property names a left or right
+// side (or corner): its logical twin depends on the direction.
+func cssSidedLR(prop string) bool {
+	return strings.Contains(prop, "left") || strings.Contains(prop, "right")
+}
+
+// cssSwapLR swaps left and right in a physical property name: the
+// mapping of the inline-axis logical properties right to left
+// (horizontal writing modes).
+func cssSwapLR(prop string) string {
+	if i := strings.Index(prop, "left"); i >= 0 {
+		return prop[:i] + "right" + prop[i+4:]
+	}
+	if i := strings.Index(prop, "right"); i >= 0 {
+		return prop[:i] + "left" + prop[i+5:]
+	}
+	return prop
+}
+
 // cssLigatureGroups are the keywords of font-variant-ligatures, each also
 // with "no-".
 var cssLigatureGroups = []string{"common-ligatures", "discretionary-ligatures", "historical-ligatures", "contextual"}
@@ -126,10 +145,9 @@ func cssLeafLonghands(name string) []string {
 		return cssWholeShorthands["border-top"]
 	case "border-block-end":
 		return cssWholeShorthands["border-bottom"]
-	case "border-inline-start":
-		return cssWholeShorthands["border-left"]
-	case "border-inline-end":
-		return cssWholeShorthands["border-right"]
+	case "border-inline-start", "border-inline-end":
+		// logical longhands: their side depends on the direction
+		return []string{name + "-width", name + "-style", name + "-color"}
 	}
 	return cssWholeShorthands[name]
 }
@@ -977,7 +995,7 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 		"border-left":   {"left"},
 		"border-block":  {"top", "bottom"}, "border-inline": {"left", "right"},
 		"border-block-start": {"top"}, "border-block-end": {"bottom"},
-		"border-inline-start": {"left"}, "border-inline-end": {"right"},
+		"border-inline-start": {"inline-start"}, "border-inline-end": {"inline-end"},
 	}
 	var out [][2]string
 	switch name {

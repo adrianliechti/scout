@@ -263,7 +263,9 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 				default:
 					it.cpos = ln.pos
 				}
-				if st.FlexWrap == FlexWrapReverse && (it.align == AlignStretch || it.align == AlignStart || it.align == AlignNormal) {
+				// (baseline without a baseline falls back to flex-start)
+				fallback := it.align == AlignBaseline && !it.hasBL
+				if st.FlexWrap == FlexWrapReverse && (it.align == AlignStretch || it.align == AlignStart || it.align == AlignNormal || fallback) {
 					it.cpos = ln.pos + free
 					if it.align == AlignStretch || it.align == AlignNormal {
 						it.cpos = ln.pos
@@ -274,6 +276,12 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	// main axis positions
 	reverse := st.FlexDirection == FlexRowReverse || st.FlexDirection == FlexColumnReverse
+	// right to left (horizontal writing): a row starts at the right,
+	// row-reverse at the left, and columns stack from the right
+	rtl := st.RTL && !st.Vertical
+	if row && rtl {
+		reverse = !reverse
+	}
 	for _, ln := range lines {
 		used := 0.0
 		autos := 0
@@ -306,6 +314,10 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			if reverse && (jc == AlignStart || jc == AlignNormal) {
 				jc = AlignNormal
 			}
+			if reverse && row {
+				// left and right are physical: mirrored with the positions
+				jc = swapLR(jc)
+			}
 			start, between = distribute(jc, free, len(ln.items), false, true)
 		}
 		p := start
@@ -332,6 +344,9 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			} else {
 				it.b.y = oy + it.pos + it.m0
 				it.b.x = ox + it.cpos + it.c0
+				if rtl {
+					it.b.x = ox + cw - it.cpos - (it.cross + it.c0 + it.c1) + it.c0
+				}
 			}
 			if li == 0 && !b.hasFirstBL {
 				if v, ok := flexItemBaseline(it.b); ok {
@@ -355,14 +370,24 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	// (css-flexbox-1 §4.1)
 	for _, x := range b.Children {
 		if x.isOutOfFlow() {
-			fm, fc := alignFrac(st.JustifyContent), alignFrac(itemAlign(x, st))
+			jc := st.JustifyContent
+			if reverse && row {
+				jc = swapLR(jc)
+			}
+			ia := itemAlign(x, st)
+			fm, fc := alignFrac(jc), alignFrac(ia)
 			if reverse {
 				fm = 1 - fm
 			}
-			if st.FlexWrap == FlexWrapReverse {
+			// (last baseline falls back to end, which wrap-reverse
+			// doesn't flip)
+			if st.FlexWrap == FlexWrapReverse && ia != AlignLastBaseline {
 				fc = 1 - fc
 			}
 			if !row {
+				if rtl {
+					fc = 1 - fc
+				}
 				fm, fc = fc, fm
 			}
 			x.static = staticPos{x: ox, y: oy, set: true, w: cw, h: b.H - b.bpV(), fx: fm, fy: fc}
@@ -430,6 +455,20 @@ func itemAlign(b *Box, container *Style) Align {
 	case AlignLeft:
 		return AlignStart
 	case AlignRight:
+		return AlignEnd
+	case AlignSelfStart, AlignSelfEnd:
+		// a column's cross axis is the inline one: the item's own start is
+		// the container's cross start when their directions agree
+		col := container.FlexDirection == FlexColumn || container.FlexDirection == FlexColumnReverse
+		if col && b.Style.RTL != container.RTL && !container.Vertical {
+			if a == AlignSelfStart {
+				return AlignEnd
+			}
+			return AlignStart
+		}
+		if a == AlignSelfStart {
+			return AlignStart
+		}
 		return AlignEnd
 	}
 	return a

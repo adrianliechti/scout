@@ -313,8 +313,8 @@ var lyOverflows = map[string]layout.Overflow{"visible": layout.OverflowVisible, 
 
 var lyAligns = map[string]layout.Align{
 	"normal": layout.AlignNormal, "stretch": layout.AlignStretch, "start": layout.AlignStart, "flex-start": layout.AlignStart,
-	"flow-start": layout.AlignStart, "self-start": layout.AlignStart, "end": layout.AlignEnd, "flex-end": layout.AlignEnd,
-	"flow-end": layout.AlignEnd, "self-end": layout.AlignEnd,
+	"flow-start": layout.AlignStart, "self-start": layout.AlignSelfStart, "end": layout.AlignEnd, "flex-end": layout.AlignEnd,
+	"flow-end": layout.AlignEnd, "self-end": layout.AlignSelfEnd,
 	"center": layout.AlignCenter, "baseline": layout.AlignBaseline, "first baseline": layout.AlignBaseline,
 	"last baseline": layout.AlignLastBaseline, "space-between": layout.AlignSpaceBetween, "space-around": layout.AlignSpaceAround,
 	"space-evenly": layout.AlignSpaceEvenly, "left": layout.AlignLeft, "right": layout.AlignRight, "auto": layout.AlignAuto,
@@ -594,6 +594,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.Color = lyColor(get("color"))
 	st.VerticalRL = get("writing-mode") == "vertical-rl" && get("text-orientation") != "upright"
+	wm := get("writing-mode")
+	st.Vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
@@ -741,6 +743,25 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.AlignContent = lyAlign(get("align-content"), layout.AlignNormal)
 	st.JustifyItems = lyAlign(get("justify-items"), layout.AlignNormal)
 	st.JustifySelf = lyAlign(get("justify-self"), layout.AlignAuto)
+	if v := get("justify-self"); strings.HasSuffix(v, "self-start") || strings.HasSuffix(v, "self-end") {
+		// the box's own start edge in the (horizontal) inline axis: its
+		// direction, or its block start when its writing is vertical
+		start := layout.AlignLeft
+		switch wm := get("writing-mode"); {
+		case wm == "vertical-rl" || wm == "sideways-rl":
+			start = layout.AlignRight
+		case strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways"):
+		case st.RTL:
+			start = layout.AlignRight
+		}
+		st.JustifySelf = start
+		if strings.HasSuffix(v, "self-end") {
+			st.JustifySelf = layout.AlignRight
+			if start == layout.AlignRight {
+				st.JustifySelf = layout.AlignLeft
+			}
+		}
+	}
 	safe := func(prop string) bool { return strings.HasPrefix(get(prop), "safe ") }
 	st.JustifySelfSafe, st.AlignSelfSafe = safe("justify-self"), safe("align-self")
 	st.JustifyItemsSafe, st.AlignItemsSafe = safe("justify-items"), safe("align-items")

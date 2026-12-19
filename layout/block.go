@@ -369,6 +369,9 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
 			if ch.Style.Display.IsInlineLevel() {
 				ch.static.x += alignShift(b.Style, cw) // on an empty line
+			} else if b.Style.RTL && !b.Style.Vertical {
+				// right to left: a block-level box starts at the right
+				ch.static.w, ch.static.fx = cw, 1
 			}
 			continue
 		}

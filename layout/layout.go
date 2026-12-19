@@ -147,7 +147,7 @@ func (lc *lctx) position() {
 	t, r := lc.t, lc.t.Root
 	lc.absPass(r, 0, 0, false)
 	lc.positionOutOfFlow(r)
-	ow, oh := lc.overflow(r)
+	_, ow, oh := lc.overflow(r)
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
@@ -387,7 +387,8 @@ type staticPos struct {
 // by a, as the sole item for content distribution.
 func alignFrac(a Align) float64 {
 	switch a {
-	case AlignEnd, AlignRight:
+	case AlignEnd, AlignRight, AlignLastBaseline:
+		// last baseline falls back to (safe) end
 		return 1
 	case AlignCenter, AlignSpaceAround, AlignSpaceEvenly:
 		return 0.5
@@ -659,8 +660,9 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 		avail = c.cbW
 	}
 	avail -= b.mH()
+	justify := blockJustify(b)
 	if !ok {
-		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent {
+		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent || justify != AlignNormal {
 			mn, mx := lc.intrinsic(b)
 			w = math.Min(math.Max(mn, avail), mx)
 		} else {
@@ -683,12 +685,58 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 		case mr:
 			b.Margin[Right] += free
 		default:
-			if !webkitShift(b, free) {
-				b.Margin[Right] += free // over-constrained (ltr)
+			if justify == AlignNormal && webkitShift(b, free) {
+				break
 			}
+			// over-constrained: justify-self places the box, by default at
+			// the containing block's start (the end margin gives way)
+			rtl := b.Parent != nil && b.Parent.Style != nil && b.Parent.Style.RTL
+			if free < 0 && st.JustifySelfSafe {
+				justify = AlignStart
+			}
+			f := 0.0 // the fraction of the free space left of the box
+			switch justify {
+			case AlignEnd:
+				f = 1
+			case AlignCenter:
+				f = 0.5
+			case AlignRight:
+				f = 1
+			}
+			if rtl && (justify == AlignNormal || justify == AlignStart || justify == AlignEnd) {
+				f = 1 - f
+			}
+			b.Margin[Left] += f * free
+			b.Margin[Right] += (1 - f) * free
 		}
 	}
 	return w
+}
+
+// blockJustify returns the justify-self of a block-level box in a block
+// container (css-align-3 §6.1), auto as its parent's justify-items, as
+// start, end, center, left or right; AlignNormal when the box fills its
+// containing block.
+func blockJustify(b *Box) Align {
+	st, p := b.Style, b.Parent
+	if p == nil || p.Style == nil || p.kind != kBlock && p.kind != kCell || b.anonymous || b.inlineLevel ||
+		st.isOutOfFlow() || st.Float != FloatNone {
+		return AlignNormal
+	}
+	a := st.JustifySelf
+	if a == AlignAuto {
+		a = p.Style.JustifyItems
+	}
+	switch a {
+	case AlignStart, AlignEnd, AlignCenter, AlignLeft, AlignRight:
+		return a
+	case AlignSelfStart, AlignSelfEnd:
+		if (a == AlignSelfStart) == st.RTL {
+			return AlignRight
+		}
+		return AlignLeft
+	}
+	return AlignNormal
 }
 
 // webkitShift places a block-level box without auto margins as its
@@ -970,6 +1018,10 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if x1 < x0 {
 			x1 = x0
 		}
+		if f.RTL {
+			// right to left: offsets run from the right edge
+			x0, x1 = 2*f.X+f.W-x1, 2*f.X+f.W-x0
+		}
 		out = append(out, b.Xform().Rect(Rect{x0, f.Y, x1 - x0, f.H}))
 	}
 	return out
@@ -993,6 +1045,9 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 		}
 	}
 	f := b.Frags[best]
+	if f.RTL {
+		x = 2*f.X + f.W - x // offsets run from the right edge
+	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
 		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
@@ -1029,7 +1084,11 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 		}
 	}
 	off = min(max(off, f.Start), f.End)
-	return Rect{X: f.X + t.textWidth(b, n.Data[f.Start:f.End], off-f.Start), Y: f.Y, H: f.H}, true
+	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	if f.RTL {
+		return Rect{X: f.X + f.W - w, Y: f.Y, H: f.H}, true
+	}
+	return Rect{X: f.X + w, Y: f.Y, H: f.H}, true
 }
 
 // TextFrags returns the fragments of text node n's box, in document

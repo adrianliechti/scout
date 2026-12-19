@@ -707,7 +707,8 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 			continue
 		}
 		x, y := c.elementScroll(p)
-		nx, ny := math.Min(math.Max(x+dx, 0), mx), math.Min(math.Max(y+dy, 0), my)
+		lo, hi := c.scrollRangeX(p, mx)
+		nx, ny := math.Min(math.Max(x+dx, lo), hi), math.Min(math.Max(y+dy, 0), my)
 		if nx != x || ny != y {
 			c.setElementScroll(p, nx, ny)
 			return

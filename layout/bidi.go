@@ -280,4 +280,30 @@ func (d *ifcData) setBidiLevels(rtl bool) {
 			a.level = base
 		}
 	}
+	// a word's trailing spaces take their own level: after a number in
+	// right-to-left text they sit right to left, apart from the number
+	var split []atom
+	for i, a := range d.atoms {
+		if a.kind == iText && a.twe > a.ts && a.te > a.twe {
+			if idx := byteRune[a.it]; a.twe < len(idx) {
+				if k := starts[a.it] + int(idx[a.twe]); k < len(lv) && lv[k] != a.level {
+					if split == nil {
+						split = append(make([]atom, 0, len(d.atoms)+8), d.atoms[:i]...)
+					}
+					word, space := a, a
+					word.te, word.se, word.sw, word.spaces, word.brk, word.forced = a.twe, a.swe, 0, 0, false, false
+					space.ts, space.ss, space.w, space.level = a.twe, a.swe, 0, lv[k]
+					space.brkBefore = false
+					split = append(split, word, space)
+					continue
+				}
+			}
+		}
+		if split != nil {
+			split = append(split, a)
+		}
+	}
+	if split != nil {
+		d.atoms = split
+	}
 }
