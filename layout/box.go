@@ -193,6 +193,9 @@ type Frag struct {
 	Start, End int
 	// WordGap is the extra width of each space of justified text.
 	WordGap float64
+	// RTL text runs right to left: Text is drawn from the right edge
+	// (bidi.go).
+	RTL bool
 	// Inline boxes: whether the fragment has the box's start and end edges.
 	First, Last bool
 	// Text cut by text-overflow: only Text[:TruncN] (TruncW px wide) is

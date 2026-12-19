@@ -496,3 +496,34 @@ func TestParserFormAssociation(t *testing.T) {
 		{`[e.value, JSON.stringify(o.text), c.value].join(' ')`, "a@xn--exmle-hra.com \"\u00a0x\u00a0\" #dc143c"},
 	})
 }
+
+// TestBidiLayout checks right-to-left text: words of a right-to-left run
+// are placed from the right (in a left-to-right paragraph too), a
+// right-to-left paragraph keeps left-to-right runs in order, dir=rtl sets
+// direction and start alignment, and an inline box in right-to-left text
+// covers its words.
+func TestBidiLayout(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<style>p { width: 400px; font: 16px sans-serif; margin: 0 }</style>
+<p id=ltr>Go <span id=a1>مرحبا</span> <span id=a2>بالعالم</span> now</p>
+<p id=rtl dir=rtl><span id=r1>مرحبا</span> <span id=e1>Hello</span> <span id=e2>World</span> <a id=link href=#><span id=r2>بالعالم</span> <span id=r3>كله</span></a></p>`); err != nil {
+		t.Fatal(err)
+	}
+	expectEval(t, p, [][2]string{{`(() => {
+  const r = id => document.getElementById(id).getBoundingClientRect();
+  const left = (a, b) => r(a).right <= r(b).left + 0.5;
+  const style = getComputedStyle(document.getElementById('rtl'));
+  return [
+    left('a2', 'a1'),            // the Arabic run reads right to left
+    left('a1', 'ltr') === false, // (sanity: spans are inside the paragraph)
+    left('e1', 'e2'),            // an English run in it stays left to right
+    left('e2', 'r1'),            // ...to the left of the Arabic before it
+    left('r3', 'r2'),            // the link's words, right to left
+    left('link', 'e1'),          // the link (after the English) is left of it
+    r('r1').right > 390,         // start alignment: at the right edge
+    style.direction,
+  ].join();
+})()`, "true,true,true,true,true,true,true,rtl"}})
+}
