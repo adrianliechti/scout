@@ -32,6 +32,43 @@ static void callHighlight(scout_callbacks *cb, const scout_highlight *h) {
 static void callInspectMode(scout_callbacks *cb, int32_t on) {
 	if (cb->inspect_mode) cb->inspect_mode(cb->context, on);
 }
+static void callMediaOpen(scout_callbacks *cb, int32_t player, const scout_media_track *tracks, int32_t n) {
+	if (cb->media_open) cb->media_open(cb->context, player, tracks, n);
+}
+static void callMediaEnqueue(scout_callbacks *cb, int32_t player, int32_t track, const scout_media_sample *samples, int32_t n) {
+	if (cb->media_enqueue) cb->media_enqueue(cb->context, player, track, samples, n);
+}
+static void callMediaFlush(scout_callbacks *cb, int32_t player) {
+	if (cb->media_flush) cb->media_flush(cb->context, player);
+}
+static void callMediaPlayback(scout_callbacks *cb, int32_t player, double time, double rate, double volume, int32_t muted) {
+	if (cb->media_playback) cb->media_playback(cb->context, player, time, rate, volume, muted);
+}
+static void callMediaClose(scout_callbacks *cb, int32_t player) {
+	if (cb->media_close) cb->media_close(cb->context, player);
+}
+static void callMediaReformat(scout_callbacks *cb, int32_t player, int32_t track, const scout_media_track *t) {
+	if (cb->media_reformat) cb->media_reformat(cb->context, player, track, t);
+}
+static int32_t callDecoderSupported(scout_callbacks *cb, const scout_media_track *t) {
+	return cb->decoder_supported ? cb->decoder_supported(cb->context, t) : 0;
+}
+static void callDecoderOpen(scout_callbacks *cb, int32_t decoder, const scout_media_track *t) {
+	if (cb->decoder_open) cb->decoder_open(cb->context, decoder, t);
+}
+static void callDecoderReformat(scout_callbacks *cb, int32_t decoder, const scout_media_track *t) {
+	if (cb->decoder_reformat) cb->decoder_reformat(cb->context, decoder, t);
+}
+static void callDecoderDecode(scout_callbacks *cb, int32_t decoder, const scout_media_sample *s) {
+	if (cb->decoder_decode) cb->decoder_decode(cb->context, decoder, s);
+}
+static void callDecoderFlush(scout_callbacks *cb, int32_t decoder) {
+	if (cb->decoder_flush) cb->decoder_flush(cb->context, decoder);
+}
+static void callDecoderClose(scout_callbacks *cb, int32_t decoder) {
+	if (cb->decoder_close) cb->decoder_close(cb->context, decoder);
+}
+
 */
 import "C"
 
@@ -107,12 +144,28 @@ func init() {
 var (
 	browserOnce sync.Once
 	shared      *browser.Browser
+	players     struct {
+		video *browser.VideoPlayer
+		audio *browser.AudioPlayer
+	}
 )
 
 // theBrowser returns the browser the tabs share (cookies, cache).
 func theBrowser() *browser.Browser {
-	browserOnce.Do(func() { shared = browser.New(browser.Options{}) })
+	browserOnce.Do(func() { shared = browser.New(browser.Options{Video: players.video, Audio: players.audio}) })
 	return shared
+}
+
+//export scout_set_players
+func scout_set_players(video, audio *C.char) {
+	v, a := engine.ParseMediaTypes(goString(video)), engine.ParseMediaTypes(goString(audio))
+	players.video, players.audio = nil, nil
+	if len(v) > 0 {
+		players.video = &browser.VideoPlayer{Types: v}
+	}
+	if len(a) > 0 {
+		players.audio = &browser.AudioPlayer{Types: a}
+	}
 }
 
 func tabOf(h C.scout_tab) *engine.Tab {
@@ -359,6 +412,14 @@ func (v *cView) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 		cl.container = [4]C.double{C.double(sc.Container.X), C.double(sc.Container.Y), C.double(sc.Container.W), C.double(sc.Container.H)}
 		cl.inset = [4]C.double{C.double(sc.Inset[0]), C.double(sc.Inset[1]), C.double(sc.Inset[2]), C.double(sc.Inset[3])}
 		cl.view_width, cl.view_height = C.double(sc.Width), C.double(sc.Height)
+		if l.Kind == browser.VideoLayer {
+			v := &l.Video
+			cl.player = C.int32_t(v.Player)
+			cl.video_rect = [4]C.double{C.double(v.Rect.X), C.double(v.Rect.Y), C.double(v.Rect.W), C.double(v.Rect.H)}
+			cl.video_clip = [4]C.double{C.double(v.Clip.X), C.double(v.Clip.Y), C.double(v.Clip.W), C.double(v.Clip.H)}
+			cl.video_fixed, cl.video_stuck, cl.video_show = cbool(v.Fixed), cbool(v.Stuck), cbool(v.Show)
+			cl.video_fit = videoFit(v.Fit)
+		}
 	}
 	cf.nlayers = C.int32_t(len(layers))
 	if len(layers) > 0 {
@@ -477,4 +538,216 @@ func (v *cView) ShowHighlight(h *devtools.Highlight) {
 
 func (v *cView) ShowInspectMode(on bool) {
 	C.callInspectMode(v.cb, cbool(on))
+}
+
+// videoFit is an object-fit's SCOUT_FIT_ value.
+func videoFit(fit string) C.int32_t {
+	switch fit {
+	case "cover":
+		return C.SCOUT_FIT_COVER
+	case "fill":
+		return C.SCOUT_FIT_FILL
+	case "none":
+		return C.SCOUT_FIT_NONE
+	case "scale-down":
+		return C.SCOUT_FIT_SCALE_DOWN
+	}
+	return C.SCOUT_FIT_CONTAIN
+}
+
+// The window plays the page's media (browser.MediaHost): the callbacks
+// get the tracks and samples, valid during the call.
+
+// cTracks fills C tracks of tracks, valid until free is called.
+func cTracks(tracks []browser.MediaTrack) (ct []C.scout_media_track, free func()) {
+	var pin runtime.Pinner
+	ct, freeTracks := calloc[C.scout_media_track](len(tracks))
+	var strs []*C.char
+	cstr := func(s string) *C.char {
+		p := C.CString(s)
+		strs = append(strs, p)
+		return p
+	}
+	for i, t := range tracks {
+		c := &ct[i]
+		c.kind = C.SCOUT_TRACK_VIDEO
+		if t.Kind == "audio" {
+			c.kind = C.SCOUT_TRACK_AUDIO
+		}
+		c.format, c.codec, c.config_box = cstr(t.Format), cstr(t.Codec), cstr(t.ConfigBox)
+		if len(t.Config) > 0 {
+			pin.Pin(&t.Config[0])
+			c.config, c.config_size = (*C.uint8_t)(unsafe.Pointer(&t.Config[0])), C.int32_t(len(t.Config))
+		}
+		c.object_type, c.timescale = C.int32_t(t.ObjectType), C.uint32_t(t.Timescale)
+		c.width, c.height = C.int32_t(t.Width), C.int32_t(t.Height)
+		c.coded_width, c.coded_height = C.int32_t(t.CodedWidth), C.int32_t(t.CodedHeight)
+		c.sample_rate, c.channels = C.double(t.SampleRate), C.int32_t(t.Channels)
+	}
+	return ct, func() {
+		for _, s := range strs {
+			C.free(unsafe.Pointer(s))
+		}
+		freeTracks()
+		pin.Unpin()
+	}
+}
+
+func (v *cView) OpenPlayer(id int, tracks []browser.MediaTrack) {
+	ct, free := cTracks(tracks)
+	defer free()
+	var first *C.scout_media_track
+	if len(ct) > 0 {
+		first = &ct[0]
+	}
+	C.callMediaOpen(v.cb, C.int32_t(id), first, C.int32_t(len(ct)))
+}
+
+func (v *cView) Reformat(id, track int, t browser.MediaTrack) {
+	ct, free := cTracks([]browser.MediaTrack{t})
+	defer free()
+	C.callMediaReformat(v.cb, C.int32_t(id), C.int32_t(track), &ct[0])
+}
+
+func (v *cView) Enqueue(id, track int, samples []browser.MediaSample) {
+	if len(samples) == 0 {
+		return
+	}
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	cs, free := calloc[C.scout_media_sample](len(samples))
+	defer free()
+	for i, s := range samples {
+		c := &cs[i]
+		if len(s.Data) > 0 {
+			pin.Pin(&s.Data[0])
+			c.data, c.size = (*C.uint8_t)(unsafe.Pointer(&s.Data[0])), C.int32_t(len(s.Data))
+		}
+		c.dts, c.pts, c.duration = C.int64_t(s.DTS), C.int64_t(s.PTS), C.uint32_t(s.Duration)
+		c.sync, c.preroll = cbool(s.Sync), cbool(s.Preroll)
+	}
+	C.callMediaEnqueue(v.cb, C.int32_t(id), C.int32_t(track), &cs[0], C.int32_t(len(cs)))
+}
+
+func (v *cView) Flush(id int) { C.callMediaFlush(v.cb, C.int32_t(id)) }
+
+func (v *cView) SetPlayback(id int, p browser.MediaPlayback) {
+	C.callMediaPlayback(v.cb, C.int32_t(id), C.double(p.Time), C.double(p.Rate), C.double(p.Volume), cbool(p.Muted))
+}
+
+func (v *cView) ClosePlayer(id int) { C.callMediaClose(v.cb, C.int32_t(id)) }
+
+// WebCodecs (browser.CodecHost): the window decodes; its reports come
+// back through the scout_decoder_* exports, to each decoder's output.
+
+var decoderOutputs sync.Map // int32 -> browser.DecoderOutput
+
+func (v *cView) Decodes(t browser.MediaTrack) bool {
+	ct, free := cTracks([]browser.MediaTrack{t})
+	defer free()
+	return C.callDecoderSupported(v.cb, &ct[0]) != 0
+}
+
+func (v *cView) OpenDecoder(id int, t browser.MediaTrack, out browser.DecoderOutput) {
+	decoderOutputs.Store(int32(id), out)
+	ct, free := cTracks([]browser.MediaTrack{t})
+	defer free()
+	C.callDecoderOpen(v.cb, C.int32_t(id), &ct[0])
+}
+
+func (v *cView) ReformatDecoder(id int, t browser.MediaTrack) {
+	ct, free := cTracks([]browser.MediaTrack{t})
+	defer free()
+	C.callDecoderReformat(v.cb, C.int32_t(id), &ct[0])
+}
+
+func (v *cView) Decode(id int, s browser.MediaSample) {
+	cs, free := calloc[C.scout_media_sample](1)
+	defer free()
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	if len(s.Data) > 0 {
+		pin.Pin(&s.Data[0])
+		cs[0].data, cs[0].size = (*C.uint8_t)(unsafe.Pointer(&s.Data[0])), C.int32_t(len(s.Data))
+	}
+	cs[0].dts, cs[0].pts, cs[0].duration = C.int64_t(s.DTS), C.int64_t(s.PTS), C.uint32_t(s.Duration)
+	if s.Sync {
+		cs[0].sync = 1
+	}
+	C.callDecoderDecode(v.cb, C.int32_t(id), &cs[0])
+}
+
+func (v *cView) FlushDecoder(id int) { C.callDecoderFlush(v.cb, C.int32_t(id)) }
+
+func (v *cView) CloseDecoder(id int) {
+	decoderOutputs.Delete(int32(id))
+	C.callDecoderClose(v.cb, C.int32_t(id))
+}
+
+func decoderOutput(id C.int32_t) browser.DecoderOutput {
+	out, _ := decoderOutputs.Load(int32(id))
+	o, _ := out.(browser.DecoderOutput)
+	return o
+}
+
+//export scout_decoder_picture
+func scout_decoder_picture(id C.int32_t, p *C.scout_picture) {
+	out := decoderOutput(id)
+	if out == nil || p == nil {
+		return
+	}
+	pic := browser.DecodedPicture{
+		Timestamp: int64(p.timestamp), Format: goString(p.format), Width: int(p.width), Height: int(p.height),
+		DisplayWidth: int(p.display_width), DisplayHeight: int(p.display_height),
+		Matrix: goString(p.matrix), Primaries: goString(p.primaries), Transfer: goString(p.transfer), FullRange: p.full_range != 0,
+	}
+	if p.visible[2] > 0 && p.visible[3] > 0 {
+		x, y := int(p.visible[0]), int(p.visible[1])
+		pic.Visible = image.Rect(x, y, x+int(p.visible[2]), y+int(p.visible[3]))
+	}
+	for i := 0; i < int(p.planes) && i < 4; i++ {
+		if p.data[i] == nil || p.size[i] <= 0 {
+			out.Skipped()
+			return
+		}
+		pic.Planes = append(pic.Planes, C.GoBytes(unsafe.Pointer(p.data[i]), p.size[i]))
+		pic.Strides = append(pic.Strides, int(p.stride[i]))
+	}
+	out.Picture(pic)
+}
+
+//export scout_decoder_audio
+func scout_decoder_audio(id C.int32_t, timestamp C.int64_t, rate C.double, channels C.int32_t, data *C.float, frames C.int32_t) {
+	out := decoderOutput(id)
+	if out == nil {
+		return
+	}
+	n := int(channels) * int(frames)
+	if data == nil || n <= 0 {
+		out.Skipped()
+		return
+	}
+	samples := append([]float32(nil), unsafe.Slice((*float32)(unsafe.Pointer(data)), n)...)
+	out.Audio(browser.DecodedAudio{Timestamp: int64(timestamp), SampleRate: float64(rate), Channels: int(channels), Data: samples})
+}
+
+//export scout_decoder_skipped
+func scout_decoder_skipped(id C.int32_t) {
+	if out := decoderOutput(id); out != nil {
+		out.Skipped()
+	}
+}
+
+//export scout_decoder_flushed
+func scout_decoder_flushed(id C.int32_t) {
+	if out := decoderOutput(id); out != nil {
+		out.Flushed()
+	}
+}
+
+//export scout_decoder_failed
+func scout_decoder_failed(id C.int32_t, reason *C.char) {
+	if out := decoderOutput(id); out != nil {
+		out.Failed(goString(reason))
+	}
 }

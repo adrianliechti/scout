@@ -47,6 +47,55 @@ from [`bridge/`](bridge), which connects Swift to the shared Go package.
 Each window is a tab (native window tabs: ⌘T, the tab bar's +); ⌘L, ⌘R,
 ⌘[ ⌘], ⌘+ ⌘− ⌘0 do what they do in Safari.
 
+## Video and audio
+
+The engine reads a media element's MP4 file through the page's network
+(range requests, with its cookies) and the window decodes it, as WebKit
+splits the work: `browser.MediaHost`, through the `media_*` callbacks of
+`scout.h`. The engine gives a player the coded samples of its tracks, a
+few seconds ahead of the element's clock, flushes them when the page
+seeks, and sets the player's clock as the page plays and pauses
+(`MediaPlayer.swift`). AVFoundation decodes them in hardware and presents
+them on that clock: an `AVSampleBufferAudioRenderer` plays the audio, and
+an `AVSampleBufferDisplayLayer` shows the video where the compositor's
+video layer puts it, in paint order (what the page paints over the video,
+its own controls say, is in the layers above), clipped as the page clips
+it and fitted by its `object-fit`. Until a video plays, its poster shows.
+
+Streaming players (hls.js, dash.js, Shaka...) build the resource
+themselves with Media Source Extensions: the engine parses the
+fragmented MP4 or WebM segments they append into track buffers, and its
+player gets their frames as they come, with a new format when the stream
+switches quality (`media_reformat`). The element plays while the data
+lasts and waits for more, as Chrome's does. A fragmented MP4 file or a
+WebM file plays the same way, the engine reading it ahead of the
+position and seeking through its index. A video in a frame (an embed)
+shows as well: the engine paints the frame's document in parts, below
+and above the video's layer.
+
+What plays is what the Mac decodes, which the app tells the engine as it
+starts (`scout_set_players`, from `MediaPlayer.players`): H.264 and HEVC
+with AAC, MP3 or Opus, in MP4; VP9 (with Apple's supplemental decoder)
+and AV1 where the Mac decodes them in hardware, in MP4 and WebM, with
+Opus; MP3 files. `canPlayType` and `MediaSource.isTypeSupported` say
+so, and players that offer other types fall back to these. No VP8 or
+Vorbis, and no encrypted media.
+
+An element with `controls` shows Chrome's bar, which the engine paints
+above the video's layer: play and pause, the time, the timeline (with
+what is buffered; a click or a drag seeks) and mute. A video's shows
+while it is paused or the mouse is over it; a click on the picture plays
+or pauses it. No fullscreen yet.
+
+WebCodecs decodes the same way (`browser.CodecHost`, the `decoder_*`
+callbacks): a page's `VideoDecoder` and `AudioDecoder` hand the window
+their chunks as samples, and `MediaDecoder.swift` decodes them, the video
+with a `VTDecompressionSession` to NV12 pictures and the audio with an
+`AudioConverter` to float samples, which it gives back with the
+`scout_decoder_*` functions. The engine makes `VideoFrame`s and
+`AudioData` of them, in presentation order, for players that draw frames
+themselves (mediabunny and the like). It decodes what the window plays.
+
 ## Web Inspector
 
 The ⓘ button of the toolbar (or ⌥⌘I, the Develop menu) docks scout's web

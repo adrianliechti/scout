@@ -212,6 +212,7 @@ type docState struct {
 	mouse                   mouseState  // input_mouse.go
 	focusSource             bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent              *eventState // the click whose activation behavior runs
+	scrubbing               *mediaState // the media element whose timeline is dragged (media_controls.go)
 	activation              time.Time   // the last activation notification (zero: none); activation.go
 	spaceTarget             *html.Node  // the control Space went down on
 	target                  *html.Node
@@ -263,6 +264,9 @@ type docState struct {
 	framesCheckQueued              bool                      // a check of the child frames' viewports is queued
 	ly                             *lyState                  // layout inputs and caches (layout.go)
 	cvColors                       map[cvColorKey][4]float64 // parsed canvas colors (canvas2d.go)
+	webfonts                       *webFonts                 // web fonts (fonts.go)
+	cvFonts                        map[cvFontKey]*cvFontSpec // parsed canvas fonts (canvas_text.go)
+	cvResolved                     map[string]*cvTextFont    // canvas fonts resolved to faces (canvas_text.go)
 	// css is the style sheet and cascade state (css_cascade.go).
 	css          *cssState
 	hs           *htmlState    // per-document HTML element state (html_elements.go)

@@ -909,6 +909,13 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		return
 	}
 	switch n.Data {
+	case "video":
+		// the video's size, once its metadata loaded (else the poster's,
+		// or the default object size)
+		if m := c.hstate().media[n]; m != nil && m.videoW > 0 && m.videoH > 0 {
+			w, h := float64(m.videoW), float64(m.videoH)
+			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
+		}
 	case "img":
 		is := c.hstate().img[n]
 		if is != nil && !is.broken && is.natW > 0 && is.natH > 0 {

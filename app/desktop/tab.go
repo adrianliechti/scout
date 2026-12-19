@@ -35,11 +35,13 @@ func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Render
 	if wsjson.Read(ctx, conn, &open) != nil || open.Type != "open" || !open.validSize() {
 		return
 	}
-	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1)}
+	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
+		mediaHost: newMediaHost(renderer)}
+	defer v.mediaHost.close()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
 		if surface, err := renderer.NewSurface(); err == nil {
-			native = &nativePage{surface: surface}
+			native = &nativePage{surface: surface, video: v.video}
 			native.viewport(open)
 		} else {
 			log.Printf("Using canvas: %v", err)
@@ -142,12 +144,14 @@ func (in input) apply(t *engine.Tab) {
 	}
 }
 
+// A view is also the page's MediaHost: the window plays its media.
 type view struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	events  chan event
 	frames  chan paintRequest
 	painted chan struct{}
+	*mediaHost
 }
 
 type event struct {

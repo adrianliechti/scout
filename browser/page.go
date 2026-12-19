@@ -33,6 +33,9 @@ type Page struct {
 	wasmExternSeq  uint64
 	wasmFuncs      map[*js.Object]*wasm.Func // the realms' exported functions
 
+	mediaMu   sync.Mutex
+	mediaHost MediaHost // plays the media (media_host.go)
+
 	b   *Browser
 	log interface {
 		Debug(string, ...any)

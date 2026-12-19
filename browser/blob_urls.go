@@ -46,7 +46,26 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 	}))
 	_ = n.Set("blobURLRevoke", newFn(c.realm, "blobURLRevoke", func(call *js.Call) (js.Value, error) {
 		c.page.b.blobs.Delete(call.String(0))
+		delete(c.hstate().msURLs, call.String(0))
 		return js.Undefined, nil
+	}))
+	// mediaSourceURL registers the object URL of a MediaSource (for a
+	// media element's src), and reports whether obj is one.
+	_ = n.Set("mediaSourceURL", newFn(c.realm, "mediaSourceURL", func(call *js.Call) (js.Value, error) {
+		o, ok := asObj(call.Arg(1))
+		if !ok {
+			return js.Bool(false), nil
+		}
+		ms := c.hstate().mediaSources[o]
+		if ms == nil {
+			return js.Bool(false), nil
+		}
+		hs := c.hstate()
+		if hs.msURLs == nil {
+			hs.msURLs = map[string]*msObj{}
+		}
+		hs.msURLs[call.String(0)] = ms
+		return js.Bool(true), nil
 	}))
 }
 

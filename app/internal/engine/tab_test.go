@@ -307,3 +307,14 @@ func TestTabIcon(t *testing.T) {
 	tab.Navigate(dataURL("<!doctype html><title>Next</title>"))
 	v.waitFor(t, "next tab location without stale icon", func() bool { return v.loc.Title == "Next" && !v.loc.Loading && v.loc.Icon == nil })
 }
+
+func TestParseTypes(t *testing.T) {
+	got := ParseMediaTypes(" video/mp4:avc1, mp4a.40.2 ;video/webm:vp09;; audio/mpeg")
+	if len(got) != 3 || got[0].MIME != "video/mp4" || len(got[0].Codecs) != 2 || got[0].Codecs[1] != "mp4a.40.2" ||
+		got[1].Codecs[0] != "vp09" || got[2].MIME != "audio/mpeg" || got[2].Codecs != nil {
+		t.Errorf("ParseMediaTypes: %+v", got)
+	}
+	if ParseMediaTypes("") != nil {
+		t.Errorf("ParseMediaTypes of nothing")
+	}
+}

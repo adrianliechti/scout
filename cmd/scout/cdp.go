@@ -29,6 +29,7 @@ func runCDP(args []string) {
 	addr := fs.String("addr", "127.0.0.1:9222", "listen address (host:port)")
 	ua := fs.String("user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
+	media := fs.Bool("media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	viewport := fs.String("viewport", "1920x1080", "viewport size WxH")
 	navTimeout := fs.Duration("nav-timeout", 30*time.Second, "navigation and request timeout")
 	scriptTimeout := fs.Duration("script-timeout", 10*time.Second, "max run time of one script task")
@@ -55,7 +56,7 @@ func runCDP(args []string) {
 		ViewportWidth:     w,
 		ViewportHeight:    h,
 		Logger:            logger,
-	})
+	}.WithMedia(*media))
 	defer b.Close()
 	copts := cdp.Options{AllowOrigins: origins, AllowHosts: hosts, Logger: logger}
 	if *trace {

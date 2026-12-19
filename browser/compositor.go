@@ -33,7 +33,10 @@ import (
 //     paint order, as Renderer finds them);
 //   - fixed layers stay in the viewport;
 //   - sticky layers the window moves by their StickyConstraint as it
-//     scrolls, as layout would.
+//     scrolls, as layout would;
+//   - video layers show the frames of a video that the page's MediaHost
+//     plays, where the window draws them itself: what the page paints
+//     after the video is in the layers above.
 //
 // A frame that only scrolled paints the tiles that came near the viewport
 // and nothing else. Images are fetched in the background: a frame shows
@@ -48,6 +51,7 @@ type Compositor struct {
 	ctx                  *Context
 	gen                  uint64
 	images, canvasImages uint64
+	frames               uint64 // the frames' documents (framesRevision)
 	tree                 *layout.Tree
 	scale                float64
 	tile                 int
@@ -80,8 +84,8 @@ type CompositeOptions struct {
 	// 8ms). Tiles in view and what changed in view are painted whatever it
 	// takes, so that a frame never shows parts of two layouts.
 	Budget time.Duration
-	// Live blinks the text caret and repaints canvases and videos in
-	// view. The frame includes those whose pixels changed.
+	// Live blinks the text caret and repaints canvases in view. The
+	// frame includes those whose pixels changed.
 	Live bool
 	// Full renders the page afresh, as a new generation.
 	Full bool
@@ -98,6 +102,10 @@ const (
 	// StickyLayer scrolls with the document and moves by the offset of
 	// its Sticky constraint at the viewport's scroll position.
 	StickyLayer
+	// VideoLayer shows a video's frames, which the window gets from the
+	// page's MediaHost, where its Video placement says. It has no tiles
+	// or content of its own.
+	VideoLayer
 )
 
 // CompositorLayer is a layer of the page.
@@ -109,8 +117,31 @@ type CompositorLayer struct {
 	// they paint nothing.
 	Opaque bool
 	// Sticky is a StickyLayer's constraint: its content is drawn moved by
-	// Sticky.Offset at the viewport's scroll position.
+	// Sticky.Offset at the viewport's scroll position. (Also a
+	// VideoLayer's, whose video is in a sticky box: Video.Stuck.)
 	Sticky layout.StickyConstraint
+	// Video is a VideoLayer's placement.
+	Video VideoPlacement
+}
+
+// VideoPlacement says where a VideoLayer shows its video's frames.
+type VideoPlacement struct {
+	// Player is the MediaHost's player of the video.
+	Player int
+	// Rect is the video's content box, in CSS px: of the document, or of
+	// the viewport when Fixed. A video in a sticky box (Stuck) moves by
+	// the layer's Sticky constraint.
+	Rect  layout.Rect
+	Fixed bool
+	Stuck bool
+	// Fit is its object-fit: contain, cover, fill, none or scale-down.
+	Fit string
+	// Clip, unless empty, is the part of the page the video shows in (its
+	// ancestors' overflow clips), in Rect's coordinates.
+	Clip layout.Rect
+	// Show: the video shows its frames; else what is painted below it
+	// (its poster) shows.
+	Show bool
 }
 
 // TileRef names a tile of a document layer: its column and row, so that
@@ -217,6 +248,7 @@ func (f *CompositorFrame) Changed() bool {
 const (
 	maxDocLayers   = 4
 	maxFixedLayers = 8
+	maxVideoLayers = 8
 	maxLayerPixels = 16384
 )
 
@@ -230,6 +262,13 @@ type compLayer struct {
 
 	// a document layer's tiles the window has
 	tiles map[image.Point]*compTile
+
+	// the parts of frames' documents its frame elements show, where a
+	// frame's video cuts it (media_frames.go)
+	frameParts map[*html.Node]framePart
+	// what it paints of videos with a layer and controls: their poster
+	// (below the layer), or their controls (above it)
+	videoParts map[*html.Node]videoPart
 
 	// a fixed or sticky layer's content: the area its items paint
 	// (device px), the image's top left corner and size (device px), and
@@ -344,20 +383,22 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	f.Generation = cp.gen
 
 	opt := paint.Options{
-		Clip:      layout.Rect{W: w, H: h},
-		ScrollX:   sx,
-		ScrollY:   sy,
-		Scale:     scale,
-		Image:     c.paintImages(nil, scale, 0),
-		URLImage:  c.lyState().paintable,
-		Checked:   c.isChecked,
-		Selection: selection,
+		Clip:          layout.Rect{W: w, H: h},
+		ScrollX:       sx,
+		ScrollY:       sy,
+		Scale:         scale,
+		Image:         c.paintImages(nil, scale, 0),
+		URLImage:      c.lyState().paintable,
+		MediaControls: c.mediaControls,
+		Checked:       c.isChecked,
+		Selection:     selection,
 	}
 	var fetch []string
 	images := c.sampleImages(time.Now(), 0)
+	frames := c.framesRevision(0)
 	layoutChanged := f.Reset || tree != cp.tree || merged || cp.selection != selection
-	relayered := layoutChanged || cp.images != images
-	cp.images = images
+	relayered := layoutChanged || cp.images != images || cp.frames != frames
+	cp.images, cp.frames = images, frames
 	cp.selection = selection
 	if layoutChanged {
 		fetch = cp.loader.missing(c)
@@ -467,6 +508,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	list := tree.DisplayList()
 	view := image.Pt(int(math.Round(sx*s)), int(math.Round(sy*s)))
 	var layers, docs, fixed []*compLayer
+	videos := 0
 	sticky := map[*layout.Box]*compLayer{}
 	add := func(key layerKey, kind LayerKind) *compLayer {
 		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
@@ -532,6 +574,67 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		}
 		l.add(list, open, it, sig)
 		cur = l
+		// the layer above a video layer, for what is painted after it
+		upper := func(b *layout.Box) *compLayer {
+			switch {
+			case b.Fixed() && len(fixed) < maxFixedLayers:
+				return add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
+			case b.Fixed():
+				return fixed[len(fixed)-1]
+			case len(docs) < maxDocLayers:
+				return add(layerKey{kind: DocumentLayer, n: len(docs)}, DocumentLayer)
+			}
+			return docs[len(docs)-1]
+		}
+		// a video the host plays: its frames go in a layer of their own,
+		// above its poster, what is painted after it above that, its
+		// controls first
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && isHTMLTag(b.Node, "video") && videos < maxVideoLayers {
+			if v, ok := c.videoPlacement(b); ok {
+				vl := add(layerKey{kind: VideoLayer, node: b.Node}, VideoLayer)
+				r := stuck[b]
+				if r != nil {
+					vl.Sticky, _ = r.Sticky()
+					v.Stuck = true
+				}
+				vl.Video = v
+				videos++
+				cur = vl
+				if hasControls(b.Node) && r == nil {
+					l.setVideoPart(b.Node, videoPoster)
+					up := upper(b)
+					up.add(list, open, it, sig)
+					up.setVideoPart(b.Node, videoControls)
+					cur = up
+				}
+			}
+		}
+		// a frame whose videos the host plays: it is painted in parts, the
+		// videos between them (not in sticky boxes)
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isFrameElement(b.Node) && stuck[b] == nil && videos < maxVideoLayers {
+			fvs := c.frameVideos(b)
+			if len(fvs) > maxVideoLayers-videos {
+				fvs = fvs[:maxVideoLayers-videos]
+			}
+			if len(fvs) > 0 {
+				cc := c.frameOf(b.Node).ctx
+				l.setFramePart(b.Node, framePart{cc: cc, to: fvs[0].node})
+				for k, fv := range fvs {
+					vl := add(layerKey{kind: VideoLayer, node: fv.node}, VideoLayer)
+					vl.Video = fv.v
+					videos++
+					// the rest of the frame, up to its next video, above
+					up := upper(b)
+					up.add(list, open, it, sig)
+					part := framePart{cc: cc, from: fv.node}
+					if k+1 < len(fvs) {
+						part.to = fvs[k+1].node
+					}
+					up.setFramePart(b.Node, part)
+					cur = up
+				}
+			}
+		}
 	}
 
 	// match the layers with those of the frame before, and find what
@@ -542,7 +645,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	same := len(layers) == len(cp.layers)
 	for i, l := range layers {
-		if l.Kind != DocumentLayer {
+		if l.Kind == FixedLayer || l.Kind == StickyLayer {
 			l.rect = l.bounds(pw, ph, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
 			l.place(s)
 		}
@@ -600,6 +703,28 @@ func (l *compLayer) add(list []layout.DisplayItem, open []int, it *layout.Displa
 	}
 }
 
+// videoPart is what a layer paints of a video with a video layer.
+type videoPart uint8
+
+const (
+	videoPoster   videoPart = iota + 1 // its poster, not its controls
+	videoControls                      // its controls alone
+)
+
+func (l *compLayer) setVideoPart(n *html.Node, p videoPart) {
+	if l.videoParts == nil {
+		l.videoParts = map[*html.Node]videoPart{}
+	}
+	l.videoParts[n] = p
+}
+
+func (l *compLayer) setFramePart(n *html.Node, p framePart) {
+	if l.frameParts == nil {
+		l.frameParts = map[*html.Node]framePart{}
+	}
+	l.frameParts[n] = p
+}
+
 // bounds returns the area a fixed or sticky layer's items paint, cut to
 // the viewport (fixed) or the document (sticky).
 func (l *compLayer) bounds(pw, ph, vw, vh int) image.Rectangle {
@@ -641,10 +766,10 @@ func (l *compLayer) place(s float64) {
 // sameLayer reports whether the window has a layer as it is (NaN insets
 // are equal).
 func sameLayer(a, b *CompositorLayer) bool {
-	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque {
+	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque || a.Video != b.Video {
 		return false
 	}
-	if a.Kind != StickyLayer {
+	if a.Kind != StickyLayer && !a.Video.Stuck {
 		return true
 	}
 	sa, sb := &a.Sticky, &b.Sticky
@@ -759,6 +884,9 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 
 	var jobs []compJob
 	for _, l := range cp.layers {
+		if l.Kind == VideoLayer {
+			continue // (the window draws it)
+		}
 		if l.Kind != DocumentLayer {
 			if l.stale {
 				jobs = append(jobs, compJob{l: l, rect: l.rect})
@@ -854,9 +982,23 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 	if budget <= 0 {
 		budget = 8 * time.Millisecond
 	}
+	// the parts of frames the layers show, painted here, on the event
+	// loop, before the painters share them
+	parts := map[*compLayer]map[*html.Node]image.Image{}
+	for i := range jobs {
+		l := jobs[i].l
+		if l.frameParts == nil || parts[l] != nil || jobs[i].empty {
+			continue
+		}
+		m := map[*html.Node]image.Image{}
+		for n, p := range l.frameParts {
+			m[n] = cp.ctx.framePartImage(n, p, f.Scale)
+		}
+		parts[l] = m
+	}
 	opt = serializeCallbacks(opt)
 	opt.Parallel = 1
-	painted := cp.run(jobs, tree, opt, f.TileSize, time.Now().Add(budget))
+	painted := cp.run(jobs, tree, opt, f.TileSize, time.Now().Add(budget), parts)
 	for i := range jobs {
 		if painted[i] {
 			cp.commit(&jobs[i], f)
@@ -869,7 +1011,7 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 // run paints jobs in parallel, in order: the workers take the next job as
 // they finish one, all of those in view, and those out of view until the
 // deadline. It reports the jobs painted.
-func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, ts int, deadline time.Time) []bool {
+func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, ts int, deadline time.Time, parts map[*compLayer]map[*html.Node]image.Image) []bool {
 	painted := make([]bool, len(jobs))
 	work := func(j *compJob) {
 		if j.empty {
@@ -877,6 +1019,26 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 		}
 		o := opt
 		o.Items = j.l.items
+		if p := parts[j.l]; p != nil || j.l.videoParts != nil {
+			vp := j.l.videoParts
+			o.Image = func(n *html.Node) image.Image {
+				if im, ok := p[n]; ok {
+					return im
+				}
+				if vp[n] == videoControls {
+					return nil
+				}
+				return opt.Image(n)
+			}
+			if opt.MediaControls != nil && vp != nil {
+				o.MediaControls = func(n *html.Node) *paint.MediaControls {
+					if vp[n] == videoPoster {
+						return nil
+					}
+					return opt.MediaControls(n)
+				}
+			}
+		}
 		o.NoCanvas = !j.l.Opaque
 		s := opt.Scale
 		switch j.l.Kind {
@@ -991,6 +1153,13 @@ func serializeCallbacks(opt paint.Options) paint.Options {
 			mu.Lock()
 			defer mu.Unlock()
 			return fn(u)
+		}
+	}
+	if fn := opt.MediaControls; fn != nil {
+		opt.MediaControls = func(n *html.Node) *paint.MediaControls {
+			mu.Lock()
+			defer mu.Unlock()
+			return fn(n)
 		}
 	}
 	if fn := opt.Checked; fn != nil {

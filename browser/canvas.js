@@ -2,8 +2,8 @@
   'use strict';
   // The 2D context: state, paths and argument checks live here; the bitmap
   // and the drawing model (paint, shadows, compositing, clipping, images,
-  // pixel access) are in canvas2d.go, reached through the N.cv* natives.
-  // Text is measured with fixed metrics and not drawn. WebGL is disabled
+  // pixel access) are in canvas2d.go, reached through the N.cv* natives;
+  // fonts, text metrics and text drawing in canvas_text.go. WebGL is disabled
   // (getContext returns null) while its interfaces stay exposed, as in
   // browsers with WebGL turned off.
   const G = globalThis;
@@ -101,41 +101,9 @@
   tag(TextMetrics, 'TextMetrics');
 
   // ---------------------------------------------------------------- fonts
-  // The CSS font shorthand, enough to validate it and find the size in px.
-  const FONT_KEYWORD_SIZES = { 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 };
-  const FONT_PREFIX = /^(?:normal|italic|oblique|small-caps|bold|bolder|lighter|[1-9]00|ultra-condensed|extra-condensed|condensed|semi-condensed|semi-expanded|expanded|extra-expanded|ultra-expanded)$/i;
-  const UNITS_PX = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
-  function parseFont(value, currentPx) {
-    const s = String(value).trim();
-    const m = /^((?:[^\s/]+\s+)*?)((?:[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:[a-z]+|%)|xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|larger|smaller)(?:\s*\/\s*[^\s]+)?\s+(\S.*)$/i.exec(s);
-    if (!m) return null;
-    const prefix = m[1].trim();
-    if (prefix && !prefix.split(/\s+/).every((t) => FONT_PREFIX.test(t))) return null;
-    const family = m[3].trim();
-    if (!family || /^[,]|,\s*$|,\s*,/.test(family)) return null;
-    for (const part of family.split(',')) {
-      const f = part.trim();
-      if (!f) return null;
-      if (/^["']/.test(f)) { if (!/^(["']).*\1$/.test(f)) return null; } else if (!/^-?[A-Za-z_\u0080-￿][\w\u0080-￿-]*(?:\s+-?[A-Za-z_\u0080-￿][\w\u0080-￿-]*)*$/.test(f)) return null;
-    }
-    const size = m[2].toLowerCase();
-    let px;
-    if (size in FONT_KEYWORD_SIZES) px = FONT_KEYWORD_SIZES[size];
-    else if (size === 'larger') px = currentPx * 1.2;
-    else if (size === 'smaller') px = currentPx / 1.2;
-    else {
-      const um = /^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z]+|%)$/.exec(size);
-      if (!um) return null;
-      const n = parseFloat(um[1]);
-      const unit = um[2];
-      if (unit in UNITS_PX) px = n * UNITS_PX[unit];
-      else if (unit === 'em' || unit === 'rem') px = n * 10;
-      else if (unit === '%') px = n / 10;
-      else return null;
-    }
-    if (!Number.isFinite(px) || px < 0) return null;
-    return { font: s, px };
-  }
+  // The font attribute is parsed and serialized in canvas_text.go (cvFont):
+  // [serialization, size in px, font-stretch keyword, small-caps].
+  const parseFont = (value, canvas, smallCaps) => (typeof N.cvFont === 'function' ? N.cvFont(String(value), canvas, smallCaps) : null);
 
   // ---------------------------------------------------------------- paths
   // A path is a list of commands canvas2d.go decodes: 0 moveTo x y,
@@ -515,12 +483,27 @@
   const sourceOf = (v) => {
     if (OFFSCREEN.has(v)) return OFFSCREEN.get(v).surface;
     if (BITMAPS.has(v)) return BITMAPS.get(v).handle;
+    if (typeof N.videoFrameImage === 'function') {
+      const im = N.videoFrameImage(v); // media.js
+      if (im !== undefined) return im;
+    }
     return v;
+  };
+  const closedFrame = (v) => typeof N.videoFrameImage === 'function' && G.VideoFrame && v instanceof G.VideoFrame && N.videoFrameImage(v) === null;
+  // For VideoFrame (media.js): the handle of an image source's pixels;
+  // 'type' for what isn't one, 'unusable' for one without pixels to give.
+  N.imageSourceFor = (v) => {
+    if (!isImageSource(v)) return 'type';
+    if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || (OFFSCREEN.has(v) && OFFSCREEN.get(v).detached)) return 'unusable';
+    if (((G.HTMLCanvasElement && v instanceof G.HTMLCanvasElement) || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return 'unusable';
+    if (G.HTMLVideoElement && v instanceof G.HTMLVideoElement) return 'unusable';
+    if (G.HTMLImageElement && v instanceof G.HTMLImageElement && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return 'unusable';
+    return sourceOf(v);
   };
   // A closed ImageBitmap can't be drawn or patterned.
   const checkBitmap = (v, method, iface) => {
     const b = BITMAPS.get(v);
-    if (b && b.closed) throw domErr(`Failed to execute '${method}' on '${iface}': The image source is detached.`, 'InvalidStateError');
+    if ((b && b.closed) || closedFrame(v)) throw domErr(`Failed to execute '${method}' on '${iface}': The image source is detached.`, 'InvalidStateError');
   };
   // imageUsable: false while an img element isn't fully decodable; throws
   // InvalidStateError when its image is broken.
@@ -611,9 +594,9 @@
       font: {
         get: styleGetter('font'),
         set(v) {
-          const st = ctxOf(this).state;
-          const f = parseFont(v, st.fontPx);
-          if (f) { st.font = f.font; st.fontPx = f.px; }
+          const c = ctxOf(this), st = c.state;
+          const f = parseFont(v, c.canvas);
+          if (f) { st.font = f[0]; st.fontPx = f[1]; st.fontStretch = f[2]; st.fontVariantCaps = f[3] ? 'small-caps' : 'normal'; }
         },
       },
       letterSpacing: { get: styleGetter('letterSpacing'), set(v) { const st = ctxOf(this).state; const s = String(v).trim(); if (/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|pt)$|^0$/.test(s)) st.letterSpacing = s === '0' ? '0px' : s; } },
@@ -625,6 +608,14 @@
     for (const [k, values] of Object.entries(ENUMS)) {
       props[k] = { get: styleGetter(k), set(v) { const st = ctxOf(this).state; const s = String(v); if (values.includes(s)) st[k] = s; } };
     }
+    // small-caps shows in the font attribute too
+    props.fontVariantCaps.set = function (v) {
+      const c = ctxOf(this), st = c.state, s = String(v);
+      if (!ENUMS.fontVariantCaps.includes(s)) return;
+      st.fontVariantCaps = s;
+      const f = parseFont(st.font, null, s === 'small-caps');
+      if (f) st.font = f[0];
+    };
 
     const methods = Object.assign(pathMethods(iface, (o) => { const c = ctxOf(o); return { pd: c.path, m: c.state.matrix }; }), {
       save() { const c = ctxOf(this); c.stack.push(copyState(c.state)); },
@@ -784,21 +775,27 @@
         const { pd, m } = pathArg(c, hasPath ? args[0] : undefined);
         return N.cvPointInStroke(pd.f64(), m, x, y, c.state);
       },
-      fillText(text, x, y, maxWidth = undefined) { need(arguments, 3, 'fillText', iface); ctxOf(this); },
-      strokeText(text, x, y, maxWidth = undefined) { need(arguments, 3, 'strokeText', iface); ctxOf(this); },
+      fillText(text, x, y, maxWidth = undefined) {
+        need(arguments, 3, 'fillText', iface);
+        const c = ctxOf(this);
+        N.cvFillText(c.surface, String(text), +x, +y, arguments.length > 3 && maxWidth !== undefined ? +maxWidth : null, c.state, paintOf(c.state.fillStyle), false, c.canvas);
+      },
+      strokeText(text, x, y, maxWidth = undefined) {
+        need(arguments, 3, 'strokeText', iface);
+        const c = ctxOf(this);
+        N.cvFillText(c.surface, String(text), +x, +y, arguments.length > 3 && maxWidth !== undefined ? +maxWidth : null, c.state, paintOf(c.state.strokeStyle), true, c.canvas);
+      },
       measureText(text) {
         need(arguments, 1, 'measureText', iface);
-        const st = ctxOf(this).state;
-        // No font rasterizer: every glyph is 0.6em wide, ascent 0.8em, descent 0.2em.
-        const px = st.fontPx;
-        const width = [...String(text)].length * px * 0.6;
+        const c = ctxOf(this);
+        const v = N.cvMeasureText(String(text), c.state, c.canvas) || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         const m = new TextMetrics(KEY);
         METRICS.set(m, {
-          width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
-          fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2,
-          actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2,
-          emHeightAscent: px * 0.8, emHeightDescent: px * 0.2,
-          hangingBaseline: px * 0.64, alphabeticBaseline: 0, ideographicBaseline: -px * 0.2,
+          width: v[0], actualBoundingBoxLeft: v[1], actualBoundingBoxRight: v[2],
+          fontBoundingBoxAscent: v[3], fontBoundingBoxDescent: v[4],
+          actualBoundingBoxAscent: v[5], actualBoundingBoxDescent: v[6],
+          emHeightAscent: v[7], emHeightDescent: v[8],
+          hangingBaseline: v[9], alphabeticBaseline: v[10], ideographicBaseline: v[11],
         });
         return m;
       },
@@ -1108,9 +1105,10 @@
         if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || OFFSCREEN.has(image)) {
           if (image.width === 0 || image.height === 0) throw bad(`The image argument is a canvas element with a width or height of 0.`);
         }
-        if ((G.HTMLVideoElement && image instanceof G.HTMLVideoElement) || (G.VideoFrame && image instanceof G.VideoFrame)) {
+        if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
           throw bad('The provided element has not retrieved data.');
         }
+        if (closedFrame(image)) throw bad('The image source is detached.');
         if (G.HTMLImageElement && image instanceof G.HTMLImageElement && (!image.complete || !image.naturalWidth || !image.naturalHeight)) {
           throw bad('No image can be retrieved from the provided element.');
         }

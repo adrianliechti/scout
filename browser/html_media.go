@@ -1,124 +1,13 @@
 package browser
 
-// HTMLMediaElement (<audio>, <video>): no media is decoded. Playback is
-// simulated: play() starts at once and the element reports itself ready.
+// HTMLMediaElement (<audio>, <video>): the API over the element's load and
+// playback (media_player.go).
 
 import (
-	"math"
-	"strings"
-
 	"golang.org/x/net/html"
 
 	"github.com/adrianliechti/scout/js"
 )
-
-type mediaState struct {
-	paused        bool
-	readyState    int
-	networkState  int
-	currentTime   float64
-	volume        float64
-	muted         bool
-	rate, defRate float64
-	preservePitch bool
-	sinkID        string // the audio output device (setSinkId)
-}
-
-func (c *Context) media(n *html.Node) *mediaState {
-	hs := c.hstate()
-	if hs.media == nil {
-		hs.media = map[*html.Node]*mediaState{}
-	}
-	m := hs.media[n]
-	if m == nil {
-		m = &mediaState{paused: true, volume: 1, rate: 1, defRate: 1, muted: hasAttr(n, "muted"), preservePitch: true}
-		hs.media[n] = m
-	}
-	return m
-}
-
-// canPlayType answers HTMLMediaElement.canPlayType for the containers and
-// codecs a typical desktop browser plays.
-func canPlayType(t string) string {
-	parts := strings.Split(t, ";")
-	mime := strings.ToLower(strings.TrimSpace(parts[0]))
-	var codecs []string
-	hasCodecs := false
-	for _, p := range parts[1:] {
-		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(k), "codecs") {
-			continue
-		}
-		hasCodecs = true
-		v = strings.Trim(strings.TrimSpace(v), `"`)
-		for _, cd := range strings.Split(v, ",") {
-			if cd = strings.TrimSpace(cd); cd != "" {
-				codecs = append(codecs, cd)
-			}
-		}
-	}
-	// Single-codec types: "probably" alone, and they take no codecs list
-	// (an empty one is tolerated).
-	switch mime {
-	case "audio/mp3", "audio/mpeg", "audio/aac", "audio/flac", "audio/x-flac", "audio/x-m4a":
-		if len(codecs) > 0 {
-			if mime == "audio/mpeg" && len(codecs) == 1 && codecs[0] == "mp3" {
-				return "probably"
-			}
-			return ""
-		}
-		return "probably"
-	}
-	allowed := map[string][]string{
-		"audio/webm": {"opus", "vorbis"},
-		"video/webm": {"vp8", "vp8.0", "vp9", "vp9.0", "av1", "opus", "vorbis"},
-		"audio/ogg":  {"opus", "vorbis", "flac"},
-		"video/ogg":  {"theora", "opus", "vorbis", "flac"},
-		"audio/wav":  {"1"},
-		"audio/mp4":  {"mp4a.40.2", "mp4a.40.5", "mp4a.67", "mp4a.40.29", "flac", "opus", "mp3"},
-		"video/mp4":  {"avc1.*", "mp4a.40.2", "mp4a.40.5", "mp4a.67", "mp4a.40.29", "flac", "opus", "vp9", "av01.*", "hev1.*", "hvc1.*"},
-	}
-	list, ok := allowed[mime]
-	if !ok {
-		return ""
-	}
-	if len(codecs) == 0 {
-		if hasCodecs {
-			return "maybe"
-		}
-		return "maybe"
-	}
-	result := "probably"
-	for _, cd := range codecs {
-		switch codecSupport(list, cd) {
-		case "":
-			return ""
-		case "maybe":
-			result = "maybe"
-		}
-	}
-	return result
-}
-
-// codecSupport matches one codec against a container's codec list:
-// "probably" for a full match, "maybe" for one without its profile.
-func codecSupport(list []string, cd string) string {
-	for _, a := range list {
-		if strings.HasSuffix(a, ".*") {
-			if prefix := strings.TrimSuffix(a, "*"); strings.HasPrefix(cd, prefix) && len(cd) > len(prefix) {
-				return "probably"
-			}
-		} else if cd == a {
-			return "probably"
-		}
-	}
-	for _, a := range list {
-		if cd == strings.TrimSuffix(a, ".*") || strings.HasPrefix(a, cd+".") {
-			return "maybe"
-		}
-	}
-	return ""
-}
 
 func (c *Context) installHTMLMedia(media, audio, video *class) {
 	for i, k := range []string{"NETWORK_EMPTY", "NETWORK_IDLE", "NETWORK_LOADING", "NETWORK_NO_SOURCE"} {
@@ -141,16 +30,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 		return nil
 	})
 	media.getter("currentSrc", func(this js.Value) (js.Value, error) {
-		n := c.thisElement(this)
-		if v, ok := getAttr(n, "src"); ok && v != "" {
-			return js.Str(c.reflectedURL(n, "src")), nil
-		}
-		for _, s := range elementChildrenTag(n, "source") {
-			if v, ok := getAttr(s, "src"); ok && v != "" {
-				return js.Str(c.reflectedURL(s, "src")), nil
-			}
-		}
-		return js.Str(""), nil
+		return js.Str(c.media(c.thisElement(this)).currentSrc), nil
 	})
 	// srcObject takes a MediaStream or MediaSourceHandle, which scout has
 	// neither of: it stays null.
@@ -160,11 +40,15 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 		}
 		return js.TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.")
 	})
-	media.getter("error", func(this js.Value) (js.Value, error) { return js.Null, nil })
+	media.getter("error", func(this js.Value) (js.Value, error) {
+		return c.mediaErrorObject(c.media(c.thisElement(this))), nil
+	})
 	media.getter("paused", func(this js.Value) (js.Value, error) { return js.Bool(c.media(c.thisElement(this)).paused), nil })
-	media.getter("ended", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
-	media.getter("seeking", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
-	media.getter("duration", func(this js.Value) (js.Value, error) { return js.Number(math.NaN()), nil })
+	media.getter("ended", func(this js.Value) (js.Value, error) {
+		return js.Bool(c.media(c.thisElement(this)).endedPlayback()), nil
+	})
+	media.getter("seeking", func(this js.Value) (js.Value, error) { return js.Bool(c.media(c.thisElement(this)).seeking), nil })
+	media.getter("duration", func(this js.Value) (js.Value, error) { return js.Number(c.media(c.thisElement(this)).duration), nil })
 	media.getter("readyState", func(this js.Value) (js.Value, error) {
 		return js.Int(int64(c.media(c.thisElement(this)).readyState)), nil
 	})
@@ -173,15 +57,19 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 	})
 	for _, name := range []string{"buffered", "seekable", "played"} {
 		media.getter(name, func(this js.Value) (js.Value, error) {
-			c.thisElement(this)
-			return c.newTimeRanges(nil), nil
+			return c.newTimeRanges(c.mediaRanges(c.media(c.thisElement(this)), name)), nil
 		})
 	}
-	media.accessor("currentTime", func(this js.Value) (js.Value, error) { return js.Number(c.media(c.thisElement(this)).currentTime), nil },
-		func(this js.Value, v js.Value) error {
-			c.media(c.thisElement(this)).currentTime = c.finiteDouble(v)
-			return nil
-		})
+	media.accessor("currentTime", func(this js.Value) (js.Value, error) {
+		m := c.media(c.thisElement(this))
+		if m.readyState == haveNothing {
+			return js.Number(m.startAt), nil
+		}
+		return js.Number(m.position()), nil
+	}, func(this js.Value, v js.Value) error {
+		c.mediaSeek(c.media(c.thisElement(this)), c.finiteDouble(v))
+		return nil
+	})
 	media.accessor("volume", func(this js.Value) (js.Value, error) { return js.Number(c.media(c.thisElement(this)).volume), nil },
 		func(this js.Value, v js.Value) error {
 			n := c.thisElement(this)
@@ -192,6 +80,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 			if m := c.media(n); m.volume != f {
 				m.volume = f
 				c.queueMediaEvent(n, "volumechange")
+				c.mediaClock(m)
 			}
 			return nil
 		})
@@ -201,17 +90,13 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 			if m := c.media(n); m.muted != v.Truthy() {
 				m.muted = v.Truthy()
 				c.queueMediaEvent(n, "volumechange")
+				c.mediaClock(m)
 			}
 			return nil
 		})
 	media.accessor("playbackRate", func(this js.Value) (js.Value, error) { return js.Number(c.media(c.thisElement(this)).rate), nil },
 		func(this js.Value, v js.Value) error {
-			n := c.thisElement(this)
-			if m := c.media(n); m.rate != c.finiteDouble(v) {
-				m.rate = c.finiteDouble(v)
-				c.queueMediaEvent(n, "ratechange")
-			}
-			return nil
+			return c.mediaSetRate(c.media(c.thisElement(this)), c.finiteDouble(v))
 		})
 	media.accessor("defaultPlaybackRate", func(this js.Value) (js.Value, error) {
 		return js.Number(c.media(c.thisElement(this)).defRate), nil
@@ -230,35 +115,17 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 	c.reflectBool(media, "controls", "controls")
 	c.reflectBool(media, "defaultMuted", "muted")
 	media.method("play", func(call *js.Call) (js.Value, error) {
-		n := c.thisElement(call.This())
-		m := c.media(n)
-		if m.paused {
-			m.paused = false
-			m.readyState = 4
-			m.networkState = 1
-			c.dispatchSimple(c.wrap(n), "play", false, false)
-			c.dispatchSimple(c.wrap(n), "playing", false, false)
-		}
-		return c.resolvedPromise(js.Undefined), nil
+		return c.mediaPlay(c.thisElement(call.This())), nil
 	})
 	media.method("pause", func(call *js.Call) (js.Value, error) {
-		n := c.thisElement(call.This())
-		if m := c.media(n); !m.paused {
-			m.paused = true
-			c.dispatchSimple(c.wrap(n), "pause", false, false)
-		}
+		c.mediaPause(c.thisElement(call.This()))
 		return js.Undefined, nil
 	})
 	media.method("load", func(call *js.Call) (js.Value, error) {
-		n := c.thisElement(call.This())
-		m := c.media(n)
-		if m.networkState != 0 {
-			c.dispatchSimple(c.wrap(n), "emptied", false, false)
-		}
-		m.paused, m.readyState, m.networkState, m.currentTime = true, 0, 0, 0
+		c.mediaLoad(c.thisElement(call.This()))
 		return js.Undefined, nil
 	})
-	media.method("canPlayType", func(call *js.Call) (js.Value, error) { return js.Str(canPlayType(call.String(0))), nil })
+	media.method("canPlayType", func(call *js.Call) (js.Value, error) { return js.Str(c.canPlayType(call.String(0))), nil })
 	// Chrome's: controlsList, Remote Playback's attribute, lazy loading,
 	// Encrypted Media (no key systems) and Audio Output Devices (only the
 	// default output); remote is media.js's.
@@ -319,14 +186,19 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 		})
 	}
 	c.defineHandlerProps(video.proto, []string{"enterpictureinpicture", "leavepictureinpicture"})
-	video.getter("videoWidth", func(this js.Value) (js.Value, error) { return js.Int(0), nil })
-	video.getter("videoHeight", func(this js.Value) (js.Value, error) { return js.Int(0), nil })
+	video.getter("videoWidth", func(this js.Value) (js.Value, error) {
+		return js.Int(int64(c.media(c.thisElement(this)).videoW)), nil
+	})
+	video.getter("videoHeight", func(this js.Value) (js.Value, error) {
+		return js.Int(int64(c.media(c.thisElement(this)).videoH)), nil
+	})
 
 	c.legacyFactory("Audio", audio.proto, func(call *js.Call) *html.Node {
 		n := c.createHTMLElement("audio")
 		setAttrRaw(n, "preload", "auto")
 		if src := call.Arg(0); !src.IsUndefined() {
 			setAttrRaw(n, "src", toStr(src))
+			c.mediaLoad(n)
 		}
 		return n
 	})

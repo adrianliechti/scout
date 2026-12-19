@@ -33,6 +33,10 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("Accelerate"),
                 .linkedFramework("WebKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("VideoToolbox"),
             ]
         ),
     ],

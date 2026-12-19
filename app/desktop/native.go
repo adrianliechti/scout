@@ -30,6 +30,10 @@ type nativePage struct {
 	tiles        map[browser.TileRef]*nativeTile
 	ordered      map[int][]*nativeTile
 	overlays
+	// video returns a player's video (the tab's mediaHost), videoIDs the
+	// shell layer of each video layer.
+	video    func(player int) *shell.Video
+	videoIDs map[int]uint64
 }
 
 type nativeTile struct {
@@ -140,6 +144,12 @@ func (n *nativePage) present() error {
 	}
 	order := make([]shell.Layer, 0, len(n.tiles))
 	for _, l := range n.layers {
+		if l.Kind == browser.VideoLayer {
+			if v, ok := n.videoLayer(l); ok {
+				order = append(order, v)
+			}
+			continue
+		}
 		dx, dy := -n.x, -n.y
 		switch l.Kind {
 		case browser.FixedLayer:
@@ -161,4 +171,42 @@ func (n *nativePage) present() error {
 	}
 	order = n.appendOverlays(order)
 	return n.surface.Present(bounds, order)
+}
+
+// videoLayer is the shell layer showing a video layer's frames: its
+// content box, scrolled as the video moves, while the video shows them
+// (else its poster, painted below, shows).
+func (n *nativePage) videoLayer(l browser.CompositorLayer) (shell.Layer, bool) {
+	p := l.Video
+	if !p.Show || n.video == nil || p.Rect.W <= 0 || p.Rect.H <= 0 {
+		return shell.Layer{}, false
+	}
+	v := n.video(p.Player)
+	if v == nil {
+		return shell.Layer{}, false
+	}
+	dx, dy := -n.x, -n.y
+	if p.Fixed {
+		dx, dy = 0, 0
+	}
+	if p.Stuck {
+		x, y := l.Sticky.Offset(n.x, n.y)
+		dx += x
+		dy += y
+	}
+	x, y := p.Rect.X+dx, p.Rect.Y+dy
+	r := image.Rect(n.pixel(x), n.pixel(y), n.pixel(x+p.Rect.W), n.pixel(y+p.Rect.H))
+	if r.Empty() {
+		return shell.Layer{}, false
+	}
+	if n.videoIDs == nil {
+		n.videoIDs = map[int]uint64{}
+	}
+	id, ok := n.videoIDs[l.ID]
+	if !ok {
+		n.nextID++
+		id = n.nextID
+		n.videoIDs[l.ID] = id
+	}
+	return shell.Layer{ID: id, Bounds: r, Video: v, Fit: videoFit(p.Fit)}, true
 }

@@ -40,6 +40,14 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 	}
 	cb := b.ContentBox()
 	cr := p.frect(b, cb)
+	if (n.Data == "video" || n.Data == "audio") && n.Namespace == "" && p.opt.MediaControls != nil {
+		// the controls, over what it shows
+		defer func() {
+			if mc := p.opt.MediaControls(n); mc != nil {
+				p.mediaControls(dst, b, cr, mc)
+			}
+		}()
+	}
 	var img image.Image
 	switch {
 	case b.Style.ContentImage != "" && p.opt.URLImage != nil:

@@ -32,6 +32,9 @@ type htmlState struct {
 	dialogFocus    map[*html.Node]*html.Node // previously focused element of open dialogs
 	img            map[*html.Node]*imgState  // image requests (html_image.go)
 	media          map[*html.Node]*mediaState
+	mediaSources   map[*js.Object]*msObj // (media_source.go)
+	sourceBuffers  map[*js.Object]*sbObj
+	msURLs         map[string]*msObj // object URLs of media sources
 	timeRanges     map[*js.Object][]float64
 }
 
@@ -103,6 +106,9 @@ func (c *Context) installHTMLElementsExtra(sub func(string) *class) {
 	c.installFormCollections()
 	c.installHTMLTables(sub)
 	c.installHTMLMedia(sub("HTMLMediaElement"), sub("HTMLAudioElement"), sub("HTMLVideoElement"))
+	if c.mediaSourceEnabled() {
+		c.installMediaSource()
+	}
 
 	c.installHyperlinkUtils(sub("HTMLAnchorElement"))
 	c.installHyperlinkUtils(sub("HTMLAreaElement"))
