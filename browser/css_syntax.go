@@ -940,9 +940,12 @@ func cssNumberRounded(f float64) string {
 }
 
 // cssRoundNumbers rewrites the numbers of a value's text as a script reads
-// them (cssNumberRounded): the text of what getPropertyValue, cssText and
-// getComputedStyle return. Only numbers written as cssNumberString writes
-// them change, so text kept as written (unicode-range's U+0025-00FF) stays.
+// them, six significant digits: the text of what getPropertyValue, cssText
+// and getComputedStyle return. Only numbers written as cssNumberString
+// writes them (cssNumberRounded) or as cssCalcNumber writes them in math
+// functions (cssCalcNumberRounded) change, so text kept as written
+// (unicode-range's U+0025-00FF) stays. The two differ only in the form
+// cssCalcNumber gives large and small numbers, with an exponent.
 func cssRoundNumbers(s string) string {
 	if !cssHasLongNumber(s) {
 		return s
@@ -955,10 +958,18 @@ func cssRoundNumbers(s string) string {
 		if tok.typ == tkEOF {
 			break
 		}
-		if tok.typ != tkNumber && tok.typ != tkPercentage && tok.typ != tkDimension || tok.repr != cssNumberString(tok.num) {
+		if tok.typ != tkNumber && tok.typ != tkPercentage && tok.typ != tkDimension {
 			continue
 		}
-		r := cssNumberRounded(tok.num)
+		var r string
+		switch tok.repr {
+		case cssNumberString(tok.num):
+			r = cssNumberRounded(tok.num)
+		case cssCalcNumber(tok.num):
+			r = cssCalcNumberRounded(tok.num)
+		default:
+			continue
+		}
 		if r == tok.repr {
 			continue
 		}

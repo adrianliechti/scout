@@ -228,6 +228,8 @@ func TestCSSRoundNumbers(t *testing.T) {
 		{`url("a1.2345678.png") "1.2345678" a1.2345678 #1234567 1.2345678e`, `url("a1.2345678.png") "1.2345678" a1.2345678 #1234567 1.23457e`},
 		{"U+0025-00FF, U+1234567", "U+0025-00FF, U+1234567"},
 		{"1.23456789e3 +1.2345678 1.20000000", "1.23456789e3 +1.2345678 1.20000000"},
+		// math functions' large and small numbers, with an exponent
+		{"calc(1.2345675e+06px + 1.234567e-05%) calc(1e+21px)", "calc(1.23457e+06px + 1.23457e-05%) calc(1e+21px)"},
 	} {
 		if g := cssRoundNumbers(c[0]); g != c[1] {
 			t.Errorf("cssRoundNumbers(%q) = %q, want %q", c[0], g, c[1])
