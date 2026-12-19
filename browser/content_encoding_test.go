@@ -1,15 +1,25 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/andybalholm/brotli"
 )
+
+// brotliScript is a script long enough for the encoder to compress (the
+// others are stored in uncompressed meta-blocks).
+var brotliScript = `window.ran = 'script ran'; // ` + strings.Repeat("compressed ", 40)
+
+// brotliStreams are the responses' Brotli streams, made with the
+// reference encoder at quality 11.
+var brotliStreams = map[string]string{
+	brotliScript:                 "\x1b\xd5\x01`\x1c\av,\xf8\r*+M.\x1a\x8eP\xe9\r\xf2r2\xb6wz\xda\xdcd\u061b\x1cl\xc0\x81S\x10J\xb6\xb8\x1d\x8f\x16dF*\xd8\xd9\xf4Yh\x87\xf2\n\xec\xd1\x00",
+	`#p { color: rgb(1, 2, 3) }`: "\x8b\f\x80#p { color: rgb(1, 2, 3) }\x03",
+	`{"ok": true}`:               "\x8b\x05\x80{\"ok\": true}\x03",
+}
 
 // TestBrotliResponses checks that responses with Content-Encoding: br are
 // decoded, as Chrome does: CDNs serve pre-compressed .br files whatever the
@@ -17,11 +27,11 @@ import (
 // tagesanzeiger.ch), and scout ran their compressed bytes as script.
 func TestBrotliResponses(t *testing.T) {
 	br := func(s string) []byte {
-		var b bytes.Buffer
-		w := brotli.NewWriter(&b)
-		w.Write([]byte(s))
-		w.Close()
-		return b.Bytes()
+		b, ok := brotliStreams[s]
+		if !ok {
+			t.Fatalf("no Brotli stream for %q", s)
+		}
+		return []byte(b)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -31,7 +41,7 @@ func TestBrotliResponses(t *testing.T) {
 		case "/a.js.br":
 			w.Header().Set("Content-Type", "application/javascript")
 			w.Header().Set("Content-Encoding", "br")
-			w.Write(br(`window.ran = 'script ran';`))
+			w.Write(br(brotliScript))
 		case "/s.css.br":
 			w.Header().Set("Content-Type", "text/css")
 			w.Header().Set("Content-Encoding", "br")

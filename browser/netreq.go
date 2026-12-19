@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andybalholm/brotli"
+	"github.com/adrianliechti/scout/internal/brotli"
 
 	"github.com/adrianliechti/scout/js"
 )
@@ -93,6 +93,8 @@ func decodeContent(encoding string, body []byte) ([]byte, error) {
 	var r io.Reader
 	var err error
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "br":
+		return brotli.Decode(body, maxBodySize)
 	case "gzip", "x-gzip":
 		r, err = gzip.NewReader(bytes.NewReader(body))
 	case "deflate":
@@ -100,8 +102,6 @@ func decodeContent(encoding string, body []byte) ([]byte, error) {
 		if err != nil {
 			r, err = flate.NewReader(bytes.NewReader(body)), nil
 		}
-	case "br":
-		r = brotli.NewReader(bytes.NewReader(body))
 	default:
 		return body, nil
 	}
