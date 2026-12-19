@@ -83,6 +83,8 @@ func (c *Context) installNetwork() {
 	c.installWebCrypto(n)
 	c.installCanvasNatives(n)
 	c.installCanvas2D(n)       // canvas2d.go
+	c.installCanvasText(n)     // canvas_text.go
+	c.installFontNatives(n)    // fonts.go
 	c.installImageBitmap(n)    // imagebitmap.go
 	c.installVideoFrame(n)     // videoframe.go
 	c.installWebCodecs(n)      // webcodecs.go

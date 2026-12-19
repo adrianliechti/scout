@@ -10,7 +10,7 @@ func TestComposite(t *testing.T) {
 	mono, _ := Face(Mono, 400, false)
 	serif, _ := Face(Serif, 400, false)
 	var loads atomic.Int32
-	c := NewComposite([]Segment{
+	c := NewComposite([]Part{
 		{Font: nil, Ranges: []Range{{'0', '9'}}, Load: func() { loads.Add(1) }}, // not loaded yet
 		{Font: mono, Ranges: []Range{{'A', 'Z'}, {' ', ' '}}, Bold: true},
 		{Font: serif, Ranges: []Range{{'a', 'm'}}, Oblique: true},
@@ -54,7 +54,7 @@ func TestComposite(t *testing.T) {
 		t.Errorf("Az: %v, want %v", got, want)
 	}
 	// no segment for the space: the fallback's metrics
-	d := NewComposite([]Segment{{Font: mono, Ranges: []Range{{'A', 'Z'}}}}, serif, false)
+	d := NewComposite([]Part{{Font: mono, Ranges: []Range{{'A', 'Z'}}}}, serif, false)
 	if got, want := d.Metrics(16), serif.Metrics(16); got != want {
 		t.Errorf("metrics %+v, want %+v", got, want)
 	}
@@ -63,7 +63,7 @@ func TestComposite(t *testing.T) {
 func BenchmarkMeasureComposite(b *testing.B) {
 	sans, _ := Face(Sans, 400, false)
 	mono, _ := Face(Mono, 400, false)
-	c := NewComposite([]Segment{{Font: mono, Ranges: []Range{{0, 0xff}}}, {Font: sans, Ranges: []Range{{0x100, 0x24f}}}}, sans, false)
+	c := NewComposite([]Part{{Font: mono, Ranges: []Range{{0, 0xff}}}, {Font: sans, Ranges: []Range{{0x100, 0x24f}}}}, sans, false)
 	const s = "The quick brown fox jumps over the lazy dog. AVATAR To"
 	b.SetBytes(int64(len(s)))
 	for i := 0; i < b.N; i++ {

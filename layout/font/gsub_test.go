@@ -10,7 +10,7 @@ func TestLigatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := Parse(data)
+	f, err := Parse(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestLigatures(t *testing.T) {
 		}
 	}
 	// a composite asks the face of the first character
-	c := NewComposite([]Segment{{Font: f}}, faces[Sans][0], false)
+	c := NewComposite([]Part{{Font: f}}, faces[Sans][0], false)
 	if g, _, ok := c.Ligature("home", 24); !ok || g.Font != f || g.ID != uint16(home) {
 		t.Errorf("composite: %+v %v", g, ok)
 	}

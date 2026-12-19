@@ -17,8 +17,8 @@ import (
 // Range is a range of characters, Lo through Hi.
 type Range struct{ Lo, Hi rune }
 
-// Segment is a face of a composite font.
-type Segment struct {
+// Part is a face of a composite font.
+type Part struct {
 	// Font is the face, nil while it is not loaded.
 	Font *Font
 	// Ranges are the characters it is for (unicode-range); none: all.
@@ -33,7 +33,7 @@ type Segment struct {
 }
 
 type segment struct {
-	Segment
+	Part
 	once sync.Once
 }
 
@@ -54,7 +54,7 @@ const pending = 0x80
 // NewComposite returns a font that sets each character in the first
 // loaded segment whose ranges hold it and whose face has its glyph, else
 // in fallback (synthesized oblique when fallbackOblique).
-func NewComposite(segs []Segment, fallback *Font, fallbackOblique bool) *Font {
+func NewComposite(segs []Part, fallback *Font, fallbackOblique bool) *Font {
 	if len(segs) > maxSegments {
 		segs = segs[:maxSegments]
 	}
@@ -66,9 +66,9 @@ func NewComposite(segs []Segment, fallback *Font, fallbackOblique bool) *Font {
 			s.Font = s.Font.primary()
 		}
 		s.Ranges = normRanges(s.Ranges)
-		c.segs = append(c.segs, segment{Segment: s})
+		c.segs = append(c.segs, segment{Part: s})
 	}
-	c.segs = append(c.segs, segment{Segment: Segment{Font: fallback, Oblique: fallbackOblique}})
+	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
 	// the first available font (css-fonts-4 §5.2): the first face whose
 	// ranges hold the space; one not loaded yet stands for the fallback
 	c.primary = len(c.segs) - 1

@@ -125,9 +125,6 @@ func (r *Renderer) Render(o RenderOptions) (RenderFrame, error) {
 // fetch.
 func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, error) {
 	selection := c.fieldSelection(o.Live)
-	if c == r.ctx {
-		r.loader.settleFonts(c)
-	}
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
 		return RenderFrame{}, nil, errors.New("render: no document")
@@ -688,53 +685,44 @@ type imageLoader struct {
 	fetching map[string]bool
 	failed   map[string]bool
 	merged   bool // images were added to the document since takeMerged
-	// the font downloads the document waits for (fonts.go)
-	fonts map[*fontLoad]bool
+	fontWait bool // waiting for the document's fonts (watchFonts)
 }
 
 func newImageLoader(p *Page, onChange func()) imageLoader {
-	return imageLoader{page: p, onChange: onChange, fetching: map[string]bool{}, failed: map[string]bool{},
-		fonts: map[*fontLoad]bool{}}
-}
-
-// settleFonts gives c's document the fonts that loaded since the last
-// frame (their completion tasks may still be queued), before a layout.
-func (l *imageLoader) settleFonts(c *Context) {
-	l.mu.Lock()
-	var done []*fontLoad
-	for f := range l.fonts {
-		if f.finished() {
-			done = append(done, f)
-			delete(l.fonts, f)
-		}
-	}
-	l.mu.Unlock()
-	if len(done) > 0 {
-		c.fontsSettleAll(done)
-	}
+	return imageLoader{page: p, onChange: onChange, fetching: map[string]bool{}, failed: map[string]bool{}}
 }
 
 // watchFonts starts loading the fonts c's document asked for and calls
-// onChange as each loads.
+// onChange once they have loaded.
 func (l *imageLoader) watchFonts(c *Context) {
-	loads := c.fontsPending()
+	waits := c.fontsPending()
+	if len(waits) == 0 {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, f := range loads {
-		if l.fonts[f] {
-			continue
-		}
-		l.fonts[f] = true
+	if l.fontWait {
+		return // (a watch is on: it will ask for the frame that shows them)
+	}
+	l.fontWait = true
+	go func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		go func() {
 			select {
-			case <-f.done:
-				if l.onChange != nil {
-					l.onChange()
-				}
 			case <-l.page.closed:
+				cancel()
+			case <-ctx.Done():
 			}
 		}()
-	}
+		waitFonts(ctx, waits)
+		l.mu.Lock()
+		l.fontWait = false
+		l.mu.Unlock()
+		if ctx.Err() == nil && l.onChange != nil {
+			l.onChange()
+		}
+	}()
 }
 
 // takeMerged reports whether images were added to the document since it
@@ -753,7 +741,6 @@ func (l *imageLoader) forget() {
 	defer l.mu.Unlock()
 	clear(l.fetching)
 	clear(l.failed)
-	clear(l.fonts)
 }
 
 // missing lists the images c's document and its frames show that are not

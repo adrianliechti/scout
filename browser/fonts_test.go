@@ -209,60 +209,72 @@ func TestFontFaceDescriptors(t *testing.T) {
 	var srcs []string
 	for _, s := range parseFontSrc(`local("Inter Regular"), url(a.eot) format("embedded-opentype"), url(b.woff2) format("woff2"),
 		url("c.ttf") format(truetype) tech(variations), url(d.ttf) tech(color-COLRv1), url(e.svg#f) format("svg"), url(/f.woff)`, base) {
-		if s.url == nil {
-			srcs = append(srcs, "local:"+s.local)
-		} else {
+		switch {
+		case s.url == nil:
+			srcs = append(srcs, "local")
+		case fontFormatOK(s.format):
 			srcs = append(srcs, s.url.String())
 		}
 	}
-	if got := strings.Join(srcs, " "); got != "local:Inter Regular https://a.test/css/b.woff2 https://a.test/css/c.ttf https://a.test/f.woff" {
+	// (local() sources and unknown formats are passed over when loading;
+	// a technology scout lacks drops the source)
+	if got := strings.Join(srcs, " "); got != "local https://a.test/css/b.woff2 https://a.test/css/c.ttf https://a.test/f.woff" {
 		t.Errorf("src: %s", got)
-	}
-	for v, want := range map[string]string{
-		`"Open Sans"`: "Open Sans", `Open   Sans`: "Open Sans", `serif`: "", `'serif'`: "serif", `a, b`: "",
-	} {
-		if got := fontFamilyName(v); got != want {
-			t.Errorf("family %s: %q, want %q", v, got, want)
-		}
 	}
 }
 
-// TestFontMatching follows css-fonts-4 §5.2's order of weights and styles.
+// TestFontMatching follows css-fonts-4 §5.2's order of stretches, styles
+// and weights.
 func TestFontMatching(t *testing.T) {
-	face := func(w0, w1 float64, style int) *webFace {
-		return &webFace{weight: [2]float64{w0, w1}, style: style, stretch: [2]float64{100, 100}}
+	face := func(name string, w0, w1 int, style int, stretch float64) *webFace {
+		return &webFace{family: name, wmin: w0, wmax: w1, style: style, stretch: [2]float64{stretch, stretch}}
 	}
-	light, regular, bold, black := face(300, 300, styleNormal), face(400, 400, styleNormal), face(700, 700, styleNormal), face(900, 900, styleNormal)
-	italic, variable := face(400, 400, styleItalic), face(100, 900, styleNormal)
-	name := map[*webFace]string{light: "light", regular: "regular", bold: "bold", black: "black", italic: "italic", variable: "variable"}
+	light, regular, bold, black := face("light", 300, 300, styleNormal, 100), face("regular", 400, 400, styleNormal, 100),
+		face("bold", 700, 700, styleNormal, 100), face("black", 900, 900, styleNormal, 100)
+	italic, variable := face("italic", 400, 400, styleItalic, 100), face("variable", 100, 900, styleNormal, 100)
+	narrow, wide := face("narrow", 400, 400, styleNormal, 75), face("wide", 400, 400, styleNormal, 125)
 	fixed := []*webFace{light, regular, bold, black, italic}
 	for _, tc := range []struct {
-		faces  []*webFace
-		weight float64
-		style  int
-		want   string
+		faces   []*webFace
+		weight  int
+		style   int
+		stretch float64
+		want    string
 	}{
-		{fixed, 400, styleNormal, "regular"},
-		{fixed, 500, styleNormal, "regular"}, // 400–500: lighter before heavier
-		{fixed, 450, styleNormal, "regular"},
-		{fixed, 600, styleNormal, "bold"}, // over 500: heavier first
-		{fixed, 800, styleNormal, "black"},
-		{fixed, 950, styleNormal, "black"},
-		{fixed, 350, styleNormal, "light"}, // under 400: lighter first
-		{fixed, 200, styleNormal, "light"},
-		{fixed, 700, styleItalic, "italic"}, // the style before the weight
-		{fixed, 400, styleOblique, "italic"},
-		{[]*webFace{light, bold}, 450, styleNormal, "light"},
-		{[]*webFace{bold, black}, 400, styleNormal, "bold"},
-		{[]*webFace{light, variable}, 650, styleNormal, "variable"},
-		{[]*webFace{regular}, 700, styleItalic, "regular"},
+		{fixed, 400, styleNormal, 100, "regular"},
+		{fixed, 500, styleNormal, 100, "regular"}, // 400–500: lighter before heavier
+		{fixed, 450, styleNormal, 100, "regular"},
+		{fixed, 600, styleNormal, 100, "bold"}, // over 500: heavier first
+		{fixed, 800, styleNormal, 100, "black"},
+		{fixed, 950, styleNormal, 100, "black"},
+		{fixed, 350, styleNormal, 100, "light"}, // under 400: lighter first
+		{fixed, 200, styleNormal, 100, "light"},
+		{fixed, 700, styleItalic, 100, "italic"}, // the style before the weight
+		{fixed, 400, styleOblique, 100, "italic"},
+		{[]*webFace{light, bold}, 450, styleNormal, 100, "light"},
+		{[]*webFace{bold, black}, 400, styleNormal, 100, "bold"},
+		{[]*webFace{light, variable}, 650, styleNormal, 100, "variable"},
+		{[]*webFace{regular}, 700, styleItalic, 100, "regular"},
+		{[]*webFace{narrow, wide, bold}, 400, styleNormal, 100, "bold"}, // the stretch before the weight
+		{[]*webFace{narrow, wide}, 100, styleNormal, 90, "narrow"},      // narrower first at 100% and below
+		{[]*webFace{narrow, wide}, 400, styleNormal, 110, "wide"},       // wider first above
 	} {
+		wf := &webFonts{}
+		for _, f := range tc.faces {
+			g := *f
+			g.family = "f"
+			wf.css = append(wf.css, &g)
+		}
 		var got []string
-		for _, f := range matchFaces(tc.faces, tc.weight, tc.style, 100) {
-			got = append(got, name[f])
+		for _, f := range wf.match("F", tc.weight, tc.style, tc.stretch) {
+			for _, o := range tc.faces {
+				if o.wmin == f.wmin && o.wmax == f.wmax && o.style == f.style && o.stretch == f.stretch {
+					got = append(got, o.family)
+				}
+			}
 		}
 		if strings.Join(got, ",") != tc.want {
-			t.Errorf("weight %v style %d: %v, want %s", tc.weight, tc.style, got, tc.want)
+			t.Errorf("weight %v style %d stretch %v: %v, want %s", tc.weight, tc.style, tc.stretch, got, tc.want)
 		}
 	}
 }

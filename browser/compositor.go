@@ -340,9 +340,6 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 		return CompositorFrame{Deferred: true}, nil, nil
 	}
 	selection := c.fieldSelection(o.Live)
-	if c == cp.ctx {
-		cp.loader.settleFonts(c)
-	}
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
 		return CompositorFrame{}, nil, errors.New("composite: no document")

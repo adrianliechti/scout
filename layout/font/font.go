@@ -15,14 +15,16 @@
 // Measurement is shaping-free: glyph advances plus GPOS pair kerning, which
 // browsers apply by default. Line metrics are rounded like Chrome's (ascent,
 // descent and line gap each to a whole pixel).
+//
+// Parse reads other fonts (a page's web fonts) from TrueType, OpenType or
+// WOFF data; glyph.go has the outlines and ink bounds text drawn as shapes
+// needs.
 package font
 
 import (
 	"bytes"
 	"compress/gzip"
 	"embed"
-	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -81,6 +83,9 @@ type Font struct {
 	xHeight, capHeight       float64
 	avgCharWidth             float64
 	maxCharWidth             float64 // the head table's bounding box width
+	// the OS/2 table's typographic ascender and descender (positive),
+	// whatever USE_TYPO_METRICS says; zero without the table
+	typoAscent, typoDescent float64
 
 	// dense rune table for runes < denseRunes: glyph index and advance
 	dense []glyphInfo
@@ -91,6 +96,8 @@ type Font struct {
 
 	ligOnce sync.Once
 	ligs    map[uint16][]ligature // GSUB standard ligatures (gsub.go)
+
+	glyphs glyphCache // outlines and their bounds (glyph.go)
 }
 
 type glyphInfo struct {
@@ -180,12 +187,10 @@ func ClassOf(families []string) Class {
 	return Serif
 }
 
-// Known reports whether the embedded fonts stand for a family: a generic
-// family, or a font they are metric-compatible with or close to.
-func Known(name string) bool {
-	_, ok := classOfName(name)
-	return ok
-}
+// Known returns the class of a family name the package stands in for: a
+// generic family or a common installed font (Arial, Times New Roman).
+// ok is false for other names, web fonts among them.
+func Known(name string) (c Class, ok bool) { return classOfName(name) }
 
 var cache sync.Map // family name → Class (or -1: unknown)
 
@@ -273,105 +278,11 @@ func (f *Font) parse() error {
 	if _, err := io.Copy(&b, zr); err != nil {
 		return err
 	}
-	return f.setup(b.Bytes())
+	return f.parseData(b.Bytes())
 }
 
-// maxFontData bounds the size of a font loaded from data, decoded.
-const maxFontData = 64 << 20
-
-// Parse loads a font from TrueType, OpenType, WOFF or WOFF2 data (the
-// first font of a collection). A variable font is its default instance;
-// Instance returns others.
-func Parse(data []byte) (*Font, error) {
-	b, err := unwrapFont(data)
-	if err != nil {
-		return nil, err
-	}
-	return parseSFNT(b)
-}
-
-func parseSFNT(b []byte) (*Font, error) {
-	if len(b) > maxFontData {
-		return nil, errors.New("font: too large")
-	}
-	f := &Font{class: Sans}
-	f.once.Do(func() {
-		// (golang.org/x/image/font/sfnt can panic on malformed tables)
-		defer func() {
-			if r := recover(); r != nil {
-				f.err = fmt.Errorf("font: malformed font: %v", r)
-			}
-		}()
-		f.err = f.setup(b)
-	})
-	if f.err != nil {
-		return nil, f.err
-	}
-	f.axes = fontAxes(b)
-	var buf sfnt.Buffer
-	if n, err := f.sf.Name(&buf, sfnt.NameIDPostScript); err == nil && n != "" {
-		f.file = n
-	} else if n, err := f.sf.Name(&buf, sfnt.NameIDFamily); err == nil {
-		f.file = n
-	}
-	if t := tableDir(b)["OS/2"]; len(t) >= 64 {
-		f.bold = u16(t, 4) >= 600
-		f.ital = u16(t, 62)&1 != 0
-	}
-	return f, nil
-}
-
-// Axes returns the variation axes of a font loaded from data, nil when it
-// is not variable.
-func (f *Font) Axes() []Axis { return f.axes }
-
-// Instance returns the instance of a variable font at user-space axis
-// coordinates by tag ("wght": 700); axes not given keep their default.
-// It returns f for coordinates at the defaults and for fonts that are not
-// variable, or whose variations scout cannot apply.
-func (f *Font) Instance(coords map[string]float64) *Font {
-	if len(f.axes) == 0 || f.comp != nil {
-		return f
-	}
-	var key strings.Builder
-	use := map[string]float64{}
-	for _, a := range f.axes {
-		v, ok := coords[a.Tag]
-		if !ok {
-			continue
-		}
-		v = min(max(v, a.Min), a.Max)
-		if v == a.Default {
-			continue
-		}
-		use[a.Tag] = v
-		fmt.Fprintf(&key, "%s=%g;", a.Tag, v)
-	}
-	if len(use) == 0 {
-		return f
-	}
-	f.instMu.Lock()
-	defer f.instMu.Unlock()
-	if g, ok := f.instances[key.String()]; ok {
-		return g
-	}
-	g := f
-	if b, err := instantiate(f.data, use); err == nil {
-		if i, err := parseSFNT(b); err == nil {
-			i.axes = nil
-			i.class = f.class
-			g = i
-		}
-	}
-	if f.instances == nil {
-		f.instances = map[string]*Font{}
-	}
-	f.instances[key.String()] = g
-	return g
-}
-
-// setup reads the sfnt data of the font.
-func (f *Font) setup(data []byte) error {
+// parseData reads the tables of an OpenType font.
+func (f *Font) parseData(data []byte) error {
 	var err error
 	f.data = data
 	if f.sf, err = sfnt.Parse(f.data); err != nil {
@@ -389,6 +300,7 @@ func (f *Font) setup(data []byte) error {
 	}
 	if t := tables["OS/2"]; len(t) >= 78 {
 		f.avgCharWidth = float64(i16(t, 2))
+		f.typoAscent, f.typoDescent = float64(i16(t, 68)), -float64(i16(t, 70))
 		if u16(t, 62)&(1<<7) != 0 && len(t) >= 74 { // USE_TYPO_METRICS
 			f.ascent = float64(i16(t, 68))
 			f.descent = -float64(i16(t, 70))

@@ -1,10 +1,33 @@
 package browser
 
+// Web fonts (CSS Fonts 4 §4, CSS Font Loading 3): the faces a document
+// declares with @font-face rules and the FontFace objects scripts add to
+// document.fonts. A face downloads when text asks for it or
+// document.fonts.load() does; until it has loaded, text set in it falls
+// back to the families after it, as in Chrome. Scout reads TrueType,
+// OpenType, their collections, WOFF and WOFF2 fonts (layout/font), and
+// instances variable ones at the weight and width text asks for.
+//
+// A canvas's text loads its faces at once. Element text resolves its
+// font-family list to a composite font (font.NewComposite, webFont): the
+// faces font matching picks (§5.2), one part per unicode-range, then the
+// embedded font the list maps to; a face lacking the weight or slant asked
+// for is emboldened or slanted when painted. Layout asks for a face the
+// first time it sets a character of its ranges. With Options.LoadFonts the
+// face downloads then, as in Chrome, and the document's load event waits
+// for it; otherwise faces download when something paints the page
+// (screenshots, the compositor and the renderer), like images. When faces
+// load or change, the layout styles are made anew and the document is laid
+// out again (fontsRefresh).
+//
+// As in Chrome, @font-face rules in shadow roots are ignored. local()
+// sources match no font (scout has no system fonts) and are passed over.
+
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/url"
@@ -12,233 +35,141 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
-// Web fonts (css-fonts-4): the @font-face rules of a document's style
-// sheets declare faces by family. A font-family list that names such a
-// family resolves to a composite font (font.NewComposite): the faces the
-// font matching algorithm picks for the element's weight, style and
-// stretch (§5.2), one segment per unicode-range, then the embedded font
-// the list maps to. A variable face is instanced at the element's weight
-// and width; a face without the weight or slant asked for is emboldened
-// or slanted when painted.
-//
-// Layout asks for a face the first time it sets a character of its
-// ranges. With Options.LoadFonts the page fetches it then, as Chrome does,
-// and the document's load event waits for it. Otherwise faces are fetched
-// when something paints the page (screenshots, the compositor and the
-// renderer), like images. A face that loads changes the fonts: the
-// document's layout styles are made anew and it is laid out again.
-//
-// As in Chrome, @font-face rules in shadow roots are ignored. local()
-// sources match no font (scout has no system fonts), and the face goes on
-// to its next source.
-
-type fontsState struct {
-	read       bool // the rules were read, at the cascade's cssVersion
-	cssVersion int
-	rules      []fontRuleKey              // the rules the faces were read from
-	families   map[string][]*webFace      // by ASCII-lowercased family name
-	comps      map[fontCompKey]*font.Font // composites by what they resolve
-	loads      map[string]*fontLoad       // by URL, kept across rule changes
-
-	// mu guards the faces' state: layout and painting goroutines ask for
-	// faces (want)
-	mu     sync.Mutex
-	wanted []*webFace
-	posted bool // a task starting the wanted faces is queued
-}
-
-type fontRuleKey struct {
-	r   *cssRule
-	ver int
-}
-
-type fontCompKey struct {
-	families string
-	weight   int
-	style    string
-	stretch  float64
-	synth    string
-}
+type faceStatus uint8
 
 const (
-	faceUnloaded = iota
-	faceWanted   // asked for, not started
+	faceUnloaded faceStatus = iota
 	faceLoading
 	faceLoaded
 	faceFailed
 )
 
+// font-style values of faces and of the fonts text asks for
 const (
 	styleNormal = iota
 	styleItalic
 	styleOblique
 )
 
-// webFace is a face an @font-face rule declares.
+// webFace is one face of a family: an @font-face rule or a FontFace.
 type webFace struct {
-	family     string
-	srcs       []fontSrc
-	weight     [2]float64
-	weightAuto bool // no font-weight: a variable face's own range
+	family     string // case-folded
+	wmin, wmax int    // the font-weight range it covers
+	weightAuto bool   // no font-weight: a variable font's own range
+	stretch    [2]float64
 	style      int
-	stretch    [2]float64 // percent
-	ranges     []font.Range
-	referrer   string
-
-	state int // under fontsState.mu
-	src   int // the source tried
-	font  *font.Font
-	load  *fontLoad
+	ranges     [][2]rune // unicode-range; nil: every character
+	srcs       []fontSrc
+	referrer   string // the style sheet's URL, or the document's
+	status     faceStatus
+	font       *font.Font
+	waiters    []func()
+	wanted     bool // queued in webFonts.wanted (under wantMu)
+	// onLoad tells an added FontFace that the face loaded here (a canvas
+	// asked for it).
+	onLoad func(*font.Font)
 }
 
+// fontSrc is one source of a face's src list.
 type fontSrc struct {
-	url   *url.URL // nil: local()
-	local string
+	url    *url.URL // nil for local()
+	format string   // the format() hint, lower case ("" without one)
 }
 
-// fontLoad is the download of a font file, shared by the faces whose
-// source it is.
+// webFonts is a document's faces and downloads.
+type webFonts struct {
+	cssKey  [2]int // the style sheet and mutation versions css was read at
+	css     []*webFace
+	byRule  map[*cssRule]*webFace
+	added   []*webFace
+	byObj   map[*js.Object]*webFace
+	loads   map[string]*fontLoad // downloads by URL, shared by faces
+	pending int                  // faces loading
+	idle    []func()             // waiting for no face to be loading
+	// gen changes when a face loads or the faces change, for the fonts
+	// resolved from them (canvas_text.go, webFont)
+	gen int
+
+	// element text: the gen the layout styles were made at, and the
+	// composite fonts made since (webFont)
+	laidGen  int
+	comps    map[fontCompKey]*font.Font
+	compsGen int
+	// the faces layout or painting asked for, from their goroutines
+	// (wantFace)
+	wantMu sync.Mutex
+	wanted []*webFace
+	posted bool // a task starting them is queued
+}
+
+// fontLoad is the download of a font file.
 type fontLoad struct {
-	url  *url.URL
-	done chan struct{} // closed when font or err is set
-	font *font.Font
-	err  error
+	done    bool
+	font    *font.Font
+	waiters []func(*font.Font)
 }
 
-func (l *fontLoad) finished() bool {
-	select {
-	case <-l.done:
-		return true
-	default:
-		return false
+func (c *Context) webFontState() *webFonts {
+	if c.webfonts == nil {
+		c.webfonts = &webFonts{byRule: map[*cssRule]*webFace{}, byObj: map[*js.Object]*webFace{}, loads: map[string]*fontLoad{}}
 	}
+	return c.webfonts
 }
 
-func (c *Context) fontsState() *fontsState {
-	if c.webFonts == nil {
-		c.webFonts = &fontsState{loads: map[string]*fontLoad{}}
+// webFaces returns the document's faces: its @font-face rules in order,
+// then the FontFace objects added to document.fonts.
+func (c *Context) webFaces() *webFonts {
+	wf := c.webFontState()
+	if c.doc == nil || c.css == nil {
+		return wf // no style sheet yet
 	}
-	return c.webFonts
-}
-
-// fontsRefresh reads the document's @font-face rules again when they
-// changed, before a layout.
-func (c *Context) fontsRefresh(st *cssState) {
-	if c.doc == nil {
-		return
+	key := [2]int{c.css.version, c.mutationVersion}
+	if key == wf.cssKey && wf.css != nil {
+		return wf
 	}
-	fs := c.fontsState()
-	if fs.read && fs.cssVersion == st.version {
-		return
-	}
-	fs.read, fs.cssVersion = true, st.version
-	sc := c.cssScopeFor(c.doc)
-	if sc == nil || len(sc.fontFaces) == 0 && len(fs.rules) == 0 {
-		return
-	}
-	same := len(sc.fontFaces) == len(fs.rules)
-	for i := 0; same && i < len(sc.fontFaces); i++ {
-		r := sc.fontFaces[i]
-		same = fs.rules[i].r == r && r.decls != nil && fs.rules[i].ver == r.decls.version
-	}
-	if same {
-		return
-	}
-	fs.rules = fs.rules[:0]
-	fs.families = map[string][]*webFace{}
-	for _, r := range sc.fontFaces {
-		if r.decls == nil {
-			continue
+	rules := c.cssScopeFor(c.doc).fontFaces
+	wf.cssKey = [2]int{c.css.version, c.mutationVersion}
+	css := make([]*webFace, 0, len(rules))
+	byRule := make(map[*cssRule]*webFace, len(rules))
+	for _, r := range rules {
+		f := wf.byRule[r]
+		if f == nil {
+			if f = c.parseFontFaceRule(r); f == nil {
+				continue
+			}
 		}
-		fs.rules = append(fs.rules, fontRuleKey{r, r.decls.version})
-		if f := c.parseFontFace(r); f != nil {
-			k := fontKey(f.family)
-			fs.families[k] = append(fs.families[k], f)
-		}
+		css = append(css, f)
+		byRule[r] = f
 	}
-	fs.mu.Lock()
-	for _, faces := range fs.families {
-		for _, f := range faces {
-			c.fontResume(f)
-		}
+	if !slices.Equal(css, wf.css) {
+		wf.gen++
 	}
-	fs.mu.Unlock()
-	c.fontsChanged()
+	wf.css, wf.byRule = css, byRule
+	if wf.css == nil {
+		wf.css = []*webFace{}
+	}
+	return wf
 }
 
-// fontResume gives a new face the state of its sources' downloads: a
-// font another face of the same source loaded is loaded.
-func (c *Context) fontResume(f *webFace) {
-	fs := c.webFonts
-	for ; f.src < len(f.srcs); f.src++ {
-		s := f.srcs[f.src]
-		if s.url == nil || !c.fontFetchable(s.url) {
-			continue
-		}
-		l := fs.loads[s.url.String()]
-		switch {
-		case l == nil:
-			return
-		case !l.finished():
-			f.state, f.load = faceLoading, l
-			return
-		case l.font != nil:
-			f.state, f.font = faceLoaded, l.font
-			return
-		}
-	}
-	f.state = faceFailed
-}
-
-// fontsChanged notes that the faces or their fonts changed: the layout
-// styles are made anew, the layout computed anew.
-func (c *Context) fontsChanged() {
-	if fs := c.webFonts; fs != nil {
-		fs.comps = nil
-	}
-	ly := c.lyState()
-	ly.styles = map[*html.Node]lyEntry{}
-	ly.pseudo = map[cssStyleKey]lyEntry{}
-	c.layoutChanged()
-}
-
-// fontKey is a family name as families match: ASCII case-insensitively.
-func fontKey(s string) string {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			return strings.Map(func(r rune) rune {
-				if r >= 'A' && r <= 'Z' {
-					return r + 'a' - 'A'
-				}
-				return r
-			}, s)
-		}
-	}
-	return s
-}
-
-func descriptor(r *cssRule, name string) string {
-	for _, d := range r.decls.decls {
-		if strings.EqualFold(d.name, name) {
-			return strings.TrimSpace(d.value)
-		}
-	}
-	return ""
-}
-
-// parseFontFace reads an @font-face rule, nil when it declares no face
-// (no family or no source).
-func (c *Context) parseFontFace(r *cssRule) *webFace {
-	f := &webFace{weight: [2]float64{400, 400}, stretch: [2]float64{100, 100}}
-	if f.family = fontFamilyName(descriptor(r, "font-family")); f.family == "" {
+// parseFontFaceRule reads an @font-face rule's descriptors; nil without a
+// family or a source.
+func (c *Context) parseFontFaceRule(r *cssRule) *webFace {
+	if r.decls == nil {
 		return nil
 	}
+	fams := lyFamilies(r.decls.get("font-family"))
+	if len(fams) != 1 {
+		return nil
+	}
+	f := &webFace{family: strings.ToLower(fams[0]), stretch: [2]float64{100, 100}}
 	var base *url.URL
 	if r.sheet != nil {
 		base = r.sheet.baseURL()
@@ -249,153 +180,82 @@ func (c *Context) parseFontFace(r *cssRule) *webFace {
 	if base == nil {
 		base = c.baseURL()
 	}
-	if f.referrer == "" && c.url != nil {
-		f.referrer = c.url.String()
-	}
-	f.srcs = parseFontSrc(descriptor(r, "src"), base)
+	f.srcs = parseFontSrc(r.decls.get("src"), base)
 	if len(f.srcs) == 0 {
 		return nil
 	}
-	if v := descriptor(r, "font-weight"); v == "" || strings.EqualFold(v, "auto") {
-		f.weightAuto = true
-	} else if w, ok := parseFontRange(v, fontWeightValue); ok {
-		f.weight = w
-	} else {
-		return nil
-	}
-	switch fields := strings.Fields(strings.ToLower(descriptor(r, "font-style"))); {
-	case len(fields) == 0, fields[0] == "normal", fields[0] == "auto":
-	case fields[0] == "italic":
-		f.style = styleItalic
-	case fields[0] == "oblique":
-		f.style = styleOblique
-	default:
-		return nil
-	}
-	if v := descriptor(r, "font-stretch"); v != "" && !strings.EqualFold(v, "auto") {
-		s, ok := parseFontRange(v, fontStretchValue)
-		if !ok {
-			return nil
+	w := strings.TrimSpace(r.decls.get("font-weight"))
+	f.wmin, f.wmax = parseFaceWeight(w)
+	f.weightAuto = w == "" || strings.EqualFold(w, "auto")
+	if v := strings.TrimSpace(r.decls.get("font-stretch")); v != "" && !strings.EqualFold(v, "auto") {
+		if st, ok := parseFontRange(v, fontStretchValue); ok {
+			f.stretch = st
 		}
-		f.stretch = s
 	}
-	if v := descriptor(r, "unicode-range"); v != "" {
-		f.ranges = parseUnicodeRange(v)
-		if len(f.ranges) == 0 {
-			return nil
-		}
+	f.style = parseFaceStyle(r.decls.get("font-style"))
+	if v := r.decls.get("unicode-range"); v != "" {
+		f.ranges, _ = parseUnicodeRange(v)
 	}
 	return f
 }
 
-// fontFamilyName reads the family name of a font-family descriptor: a
-// string, or identifiers joined by single spaces.
-func fontFamilyName(v string) string {
-	vals := cssTrimWS(cssParseComponents(v))
-	if len(vals) == 1 && vals[0].isToken(tkString) {
-		return vals[0].tok.value
-	}
-	var parts []string
-	for _, x := range vals {
-		switch {
-		case x.isWS():
-		case x.isToken(tkIdent):
-			parts = append(parts, x.tok.value)
-		default:
-			return ""
-		}
-	}
-	if len(parts) == 1 {
-		switch fontKey(parts[0]) {
-		case "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math", "emoji", "fangsong",
-			"ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "inherit", "initial", "unset", "default":
-			return "" // generic families and CSS-wide keywords are no family names
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-// fontFormats are the font formats scout reads, as format() names them.
-var fontFormats = map[string]bool{
-	"woff2": true, "woff": true, "truetype": true, "opentype": true, "collection": true,
-	"woff2-variations": true, "woff-variations": true, "truetype-variations": true, "opentype-variations": true,
-}
-
-// parseFontSrc reads the sources of a src descriptor that scout can use,
-// in order: url()s resolved against base, and local()s.
+// parseFontSrc reads a src descriptor: url() sources (resolved against
+// base) with their format() hints, and local() ones.
 func parseFontSrc(v string, base *url.URL) []fontSrc {
 	var out []fontSrc
-	for _, item := range cssSplitCommas(cssParseComponents(v)) {
-		item = cssTrimWS(item)
-		if len(item) == 0 {
+	for _, part := range cssSplitCommas(cssParseComponents(v)) {
+		part = cssTrimWS(part)
+		if len(part) == 0 {
 			continue
 		}
 		var s fontSrc
-		ok := true
-		switch x := item[0]; {
-		case x.isToken(tkURL):
-			s.url = resolveFontURL(x.tok.value, base)
-			ok = s.url != nil
-		case x.fn && strings.EqualFold(x.tok.value, "url"):
-			args := cssTrimWS(x.children)
-			ok = len(args) == 1 && args[0].isToken(tkString)
-			if ok {
-				s.url = resolveFontURL(args[0].tok.value, base)
-				ok = s.url != nil
+		head := &part[0]
+		switch {
+		case head.isToken(tkURL):
+			s.url = resolveFontURL(base, head.tok.value)
+		case head.fn && strings.EqualFold(head.tok.value, "url"):
+			if args := cssTrimWS(head.children); len(args) == 1 && args[0].isToken(tkString) {
+				s.url = resolveFontURL(base, args[0].tok.value)
 			}
-		case x.fn && strings.EqualFold(x.tok.value, "local"):
-			s.local = fontFamilyName(cssSerializeValues(x.children))
-			out = append(out, s)
+		case head.fn && strings.EqualFold(head.tok.value, "local"):
+			out = append(out, fontSrc{})
 			continue
-		default:
-			ok = false
 		}
-		for _, x := range item[1:] {
-			if !ok {
-				break
-			}
+		if s.url == nil {
+			continue
+		}
+		techOK := true
+		for _, m := range part[1:] {
 			switch {
-			case x.isWS():
-			case x.fn && strings.EqualFold(x.tok.value, "format"):
-				// format("woff2") or format(woff2): scout reads one of them
-				known := false
-				for _, a := range cssSplitCommas(x.children) {
-					if a = cssTrimWS(a); len(a) == 1 && (a[0].isToken(tkString) || a[0].isToken(tkIdent)) &&
-						fontFormats[fontKey(a[0].tok.value)] {
-						known = true
-					}
+			case m.fn && strings.EqualFold(m.tok.value, "format"):
+				if args := cssTrimWS(m.children); len(args) == 1 {
+					s.format = strings.ToLower(args[0].tok.value)
 				}
-				ok = known
-			case x.fn && strings.EqualFold(x.tok.value, "tech"):
-				// tech(): every technology must be one scout has
-				for _, a := range cssSplitCommas(x.children) {
-					if a = cssTrimWS(a); len(a) != 1 || !a[0].isToken(tkIdent) {
-						ok = false
+			case m.fn && strings.EqualFold(m.tok.value, "tech"):
+				// every technology listed must be one scout has
+				for _, a := range cssSplitCommas(m.children) {
+					a = cssTrimWS(a)
+					if len(a) != 1 || !a[0].isToken(tkIdent) {
+						techOK = false
 						continue
 					}
-					switch fontKey(a[0].tok.value) {
+					switch strings.ToLower(a[0].tok.value) {
 					case "variations", "features-opentype":
 					default:
-						ok = false
+						techOK = false
 					}
 				}
-			default:
-				ok = false
 			}
 		}
-		if ok {
+		if techOK {
 			out = append(out, s)
 		}
 	}
 	return out
 }
 
-func resolveFontURL(ref string, base *url.URL) *url.URL {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return nil
-	}
-	u, err := url.Parse(ref)
+func resolveFontURL(base *url.URL, ref string) *url.URL {
+	u, err := url.Parse(strings.TrimSpace(ref))
 	if err != nil {
 		return nil
 	}
@@ -405,15 +265,843 @@ func resolveFontURL(ref string, base *url.URL) *url.URL {
 	return u
 }
 
-func fontWeightValue(v string) (float64, bool) {
-	switch fontKey(v) {
-	case "normal":
-		return 400, true
-	case "bold":
-		return 700, true
+// fontFormatOK reports whether a format() hint names a format scout reads.
+func fontFormatOK(f string) bool {
+	switch f {
+	case "", "woff", "woff2", "truetype", "opentype", "collection", "ttf", "otf", "font/ttf", "font/otf", "font/woff",
+		"font/woff2", "woff-variations", "woff2-variations", "truetype-variations", "opentype-variations":
+		return true
 	}
-	w, err := strconv.ParseFloat(v, 64)
-	return w, err == nil && w >= 1 && w <= 1000
+	return false
+}
+
+// parseFaceWeight reads a font-weight descriptor: a weight or a range.
+func parseFaceWeight(v string) (lo, hi int) {
+	w := func(s string) int {
+		switch strings.ToLower(s) {
+		case "normal", "":
+			return 400
+		case "bold":
+			return 700
+		}
+		n, err := strconv.ParseFloat(s, 64)
+		if err != nil || n < 1 || n > 1000 {
+			return 400
+		}
+		return int(n)
+	}
+	f := strings.Fields(v)
+	switch len(f) {
+	case 0:
+		return 400, 400
+	case 1:
+		lo = w(f[0])
+		return lo, lo
+	}
+	lo, hi = w(f[0]), w(f[1])
+	return min(lo, hi), max(lo, hi)
+}
+
+func parseFaceStyle(v string) int {
+	f := strings.Fields(strings.ToLower(v))
+	if len(f) == 0 {
+		return styleNormal
+	}
+	switch f[0] {
+	case "italic":
+		return styleItalic
+	case "oblique":
+		return styleOblique
+	}
+	return styleNormal
+}
+
+// parseUnicodeRange reads a unicode-range list (U+26, U+0-7F, U+4??).
+func parseUnicodeRange(v string) ([][2]rune, bool) {
+	var out [][2]rune
+	for _, part := range strings.Split(v, ",") {
+		s := strings.TrimSpace(part)
+		if len(s) < 3 || (s[0] != 'U' && s[0] != 'u') || s[1] != '+' {
+			return nil, false
+		}
+		from, to, isRange := strings.Cut(s[2:], "-")
+		lo, ok := wildRange(from, false)
+		if !ok {
+			return nil, false
+		}
+		hi, _ := wildRange(from, true)
+		if isRange {
+			if strings.ContainsRune(from, '?') {
+				return nil, false
+			}
+			if hi, ok = wildRange(to, false); !ok || strings.ContainsRune(to, '?') {
+				return nil, false
+			}
+		}
+		hi = min(hi, utf8.MaxRune)
+		if lo > hi {
+			return nil, false
+		}
+		out = append(out, [2]rune{lo, hi})
+	}
+	return out, len(out) > 0
+}
+
+// wildRange reads a code point or a wildcard range (4??): its lowest (the
+// ?s as 0) or highest (as F) code point.
+func wildRange(h string, high bool) (rune, bool) {
+	if h == "" || len(h) > 6 {
+		return 0, false
+	}
+	var n rune
+	wild := false
+	for i := 0; i < len(h); i++ {
+		ch := h[i]
+		var d rune
+		switch {
+		case ch == '?':
+			wild = true
+			if high {
+				d = 0xf
+			}
+		case wild:
+			return 0, false
+		case ch >= '0' && ch <= '9':
+			d = rune(ch - '0')
+		case ch >= 'a' && ch <= 'f':
+			d = rune(ch-'a') + 10
+		case ch >= 'A' && ch <= 'F':
+			d = rune(ch-'A') + 10
+		default:
+			return 0, false
+		}
+		n = n<<4 | d
+	}
+	return n, true
+}
+
+// serializeUnicodeRange writes ranges as Chrome serializes them.
+func serializeUnicodeRange(rs [][2]rune) string {
+	parts := make([]string, len(rs))
+	for i, r := range rs {
+		if r[0] == r[1] {
+			parts[i] = fmt.Sprintf("U+%X", r[0])
+		} else {
+			parts[i] = fmt.Sprintf("U+%X-%X", r[0], r[1])
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (f *webFace) covers(r rune) bool {
+	if f.ranges == nil {
+		return true
+	}
+	for _, rg := range f.ranges {
+		if r >= rg[0] && r <= rg[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// matchFaces returns the faces of a family that text in weight and style
+// uses (CSS Fonts 4 §5.2: the style first, then the weight), the last
+// declared first: they differ by their unicode-range only. nil when no
+// face of the document has the family.
+func (wf *webFonts) matchFaces(family string, weight, style int) []*webFace {
+	return wf.match(family, weight, style, 100)
+}
+
+// match is matchFaces for a font-stretch too, which picks first: the
+// faces of the stretch nearest to it.
+func (wf *webFonts) match(family string, weight, style int, stretch float64) []*webFace {
+	family = strings.ToLower(family)
+	var fam []*webFace
+	for _, list := range [][]*webFace{wf.css, wf.added} {
+		for _, f := range list {
+			if f.family == family {
+				fam = append(fam, f)
+			}
+		}
+	}
+	if len(fam) == 0 {
+		return nil
+	}
+	nearest := math.Inf(1)
+	for _, f := range fam {
+		nearest = min(nearest, stretchDistance(f.stretch, stretch))
+	}
+	fam = slices.DeleteFunc(fam, func(f *webFace) bool { return stretchDistance(f.stretch, stretch) != nearest })
+	// font-style: the order styles are tried in
+	var order []int
+	switch style {
+	case styleItalic:
+		order = []int{styleItalic, styleOblique, styleNormal}
+	case styleOblique:
+		order = []int{styleOblique, styleItalic, styleNormal}
+	default:
+		order = []int{styleNormal, styleOblique, styleItalic}
+	}
+	var styled []*webFace
+	for _, s := range order {
+		for _, f := range fam {
+			if f.style == s {
+				styled = append(styled, f)
+			}
+		}
+		if len(styled) > 0 {
+			break
+		}
+	}
+	// font-weight: the faces covering it, else the nearest ones in the
+	// direction §5.2 prescribes
+	dist := func(f *webFace) int {
+		switch {
+		case weight >= f.wmin && weight <= f.wmax:
+			return 0
+		case weight >= 400 && weight <= 500:
+			if f.wmin > weight && f.wmin <= 500 {
+				return f.wmin - weight
+			}
+			if f.wmax < weight {
+				return 1000 + weight - f.wmax
+			}
+			return 2000 + f.wmin - weight
+		case weight < 400:
+			if f.wmax < weight {
+				return weight - f.wmax
+			}
+			return 1000 + f.wmin - weight
+		default:
+			if f.wmin > weight {
+				return f.wmin - weight
+			}
+			return 1000 + weight - f.wmax
+		}
+	}
+	best := -1
+	for _, f := range styled {
+		if d := dist(f); best < 0 || d < best {
+			best = d
+		}
+	}
+	var out []*webFace
+	for i := len(styled) - 1; i >= 0; i-- {
+		if dist(styled[i]) == best {
+			out = append(out, styled[i])
+		}
+	}
+	return out
+}
+
+// loadFace starts downloading a face, trying its sources in order; done,
+// if set, runs once the face has loaded or failed.
+func (c *Context) loadFace(f *webFace, done func()) {
+	if done != nil {
+		if f.status == faceLoaded || f.status == faceFailed {
+			done()
+			return
+		}
+		f.waiters = append(f.waiters, done)
+	}
+	if f.status != faceUnloaded {
+		return
+	}
+	f.status = faceLoading
+	c.webFontState().pending++
+	c.loadFaceSrc(f, 0)
+}
+
+func (c *Context) loadFaceSrc(f *webFace, i int) {
+	for ; i < len(f.srcs); i++ {
+		s := f.srcs[i]
+		if s.url == nil || !fontFormatOK(s.format) {
+			continue // local() fonts: scout has none but its own
+		}
+		next := i + 1
+		c.fontDownload(s.url, f.referrer, func(fo *font.Font) {
+			if fo == nil {
+				c.loadFaceSrc(f, next)
+				return
+			}
+			c.faceSettled(f, fo)
+		})
+		return
+	}
+	c.faceSettled(f, nil)
+}
+
+// faceSettled completes a face's load.
+func (c *Context) faceSettled(f *webFace, fo *font.Font) {
+	wf := c.webFontState()
+	f.font = fo
+	f.status = faceFailed
+	if fo != nil {
+		f.status = faceLoaded
+		if f.onLoad != nil {
+			f.onLoad(fo)
+		}
+	}
+	wf.gen++
+	if wf.pending > 0 {
+		wf.pending--
+	}
+	ws := f.waiters
+	f.waiters = nil
+	for _, w := range ws {
+		w()
+	}
+	if wf.pending == 0 {
+		idle := wf.idle
+		wf.idle = nil
+		for _, w := range idle {
+			w()
+		}
+	}
+}
+
+// maxFontBytes bounds the size of a downloaded font.
+const maxFontBytes = 32 << 20
+
+// fontDownload fetches and parses a font file once per document; then
+// gets the font, nil when it could not be read. then runs in a task. The
+// font is a CORS request (credentials same-origin): a response from
+// another origin must allow the document's. With Options.LoadFonts a
+// download the document's load event waits for it.
+func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font)) {
+	wf := c.webFontState()
+	key := u.String()
+	ld := wf.loads[key]
+	if ld != nil && ld.done {
+		fo := ld.font
+		c.fontTask(func() { then(fo) })
+		return
+	}
+	if ld != nil {
+		ld.waiters = append(ld.waiters, then)
+		return
+	}
+	ld = &fontLoad{waiters: []func(*font.Font){then}}
+	wf.loads[key] = ld
+	settle := func(fo *font.Font) {
+		ld.done, ld.font = true, fo
+		ws := ld.waiters
+		ld.waiters = nil
+		for _, w := range ws {
+			w(fo)
+		}
+	}
+	p := c.page
+	if p == nil {
+		c.fontTask(func() { settle(nil) })
+		return
+	}
+	cacheKey := fontCacheKey(u)
+	if fo := p.b.fonts.get(cacheKey); fo != nil {
+		c.fontTask(func() { settle(fo) })
+		return
+	}
+	if referrer == "" {
+		referrer = c.url.String()
+	}
+	req := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font",
+		mode: "cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
+	if o := c.origin(); o != urlOrigin(u) && (u.Scheme == "http" || u.Scheme == "https") {
+		req.headers.Set("Origin", o)
+		req.noCookie = true
+	}
+	c.noteFetched(key)
+	timeout := p.resourceTimeout()
+	delayed := p.b.opts.LoadFonts && c.delayLoad()
+	p.requestStarted()
+	go func() {
+		var fo *font.Font
+		defer p.post(p.requestFinished)
+		defer p.post(func() {
+			if delayed {
+				defer c.undelayLoad()
+			}
+			if !c.disposed {
+				settle(fo)
+				c.microtaskCheckpoint()
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		go func() {
+			select {
+			case <-p.closed:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		res, err := p.doRequest(ctx, req)
+		if err != nil || res.status == 0 || res.status >= 400 || len(res.body) > maxFontBytes || !fontAllowed(c, res) {
+			return
+		}
+		if fo, err = font.Parse(res.body, ""); fo != nil {
+			p.b.fonts.put(cacheKey, fo)
+		} else if p.b.log != nil {
+			p.b.log.Debug("font", "url", key, "err", err)
+		}
+	}()
+}
+
+// fontTask runs fn as a task of c's event loop.
+func (c *Context) fontTask(fn func()) {
+	if p := c.page; p != nil {
+		p.post(func() {
+			if !c.disposed {
+				fn()
+				c.microtaskCheckpoint()
+			}
+		})
+		return
+	}
+	fn()
+}
+
+// whenFontsIdle runs fn once no face is loading.
+func (c *Context) whenFontsIdle(fn func()) {
+	wf := c.webFontState()
+	if wf.pending == 0 {
+		c.fontTask(fn)
+		return
+	}
+	wf.idle = append(wf.idle, fn)
+}
+
+// ---------------------------------------------------------------------------
+// Natives for FontFace and FontFaceSet (cssom.js)
+
+// fontHandleClass wraps a parsed font for cssom.js.
+var fontHandleClass = js.NewClass(js.ClassSpec{Name: "FontHandle", NoToStringTag: true})
+
+func fontOfHandle(v js.Value) *font.Font {
+	if o, ok := asObj(v); ok && o.Class() == fontHandleClass {
+		f, _ := o.Host().(*font.Font)
+		return f
+	}
+	return nil
+}
+
+// fontQuery is the families, weight and style of a CSS font shorthand
+// value (FontFaceSet.load and check).
+func (c *Context) fontQuery(s string) (fams []string, weight, style int, ok bool) {
+	spec, ok := c.canvasParseFont(s, nil)
+	if !ok {
+		return nil, 0, 0, false
+	}
+	return spec.families, spec.weight, spec.style, true
+}
+
+// facesFor returns the faces text in a font uses: of each family, those
+// matching its weight and style whose unicode-range takes a character of
+// text (any when text is empty).
+func (c *Context) facesFor(fams []string, weight, style int, text string) []*webFace {
+	wf := c.webFaces()
+	var out []*webFace
+	for _, fam := range fams {
+		for _, f := range wf.matchFaces(fam, weight, style) {
+			use := f.ranges == nil || text == ""
+			for _, r := range text {
+				if use {
+					break
+				}
+				use = f.covers(r)
+			}
+			if use && !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+func (c *Context) installFontNatives(n *js.Object) {
+	vm := c.realm
+	def := func(name string, f func(call *js.Call) js.Value) {
+		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
+	}
+	handle := func(f *font.Font) js.Value {
+		if f == nil {
+			return js.Null
+		}
+		return vm.NewInstance(fontHandleClass, f).Value()
+	}
+	callback := func(v js.Value) func(args ...js.Value) {
+		fn, ok := asObj(v)
+		if !ok || !fn.IsFunction() {
+			return func(...js.Value) {}
+		}
+		return func(args ...js.Value) {
+			if _, err := fn.Call(js.Undefined, args...); err != nil {
+				c.reportException(err)
+			}
+		}
+	}
+	// fontParse(bytes): a FontFace's font from data, or null.
+	def("fontParse", func(call *js.Call) js.Value {
+		f, err := font.Parse(append([]byte(nil), bytesOf(call.Arg(0))...), "")
+		if err != nil {
+			return js.Null
+		}
+		return handle(f)
+	})
+	// fontFetch(src, done): loads a FontFace's src list; done(handle or null).
+	def("fontFetch", func(call *js.Call) js.Value {
+		done := callback(call.Arg(1))
+		f := &webFace{srcs: parseFontSrc(call.String(0), c.baseURL()), stretch: [2]float64{100, 100}}
+		f.waiters = []func(){func() { done(handle(f.font)) }}
+		f.status = faceLoading
+		c.webFontState().pending++
+		c.loadFaceSrc(f, 0)
+		return js.Undefined
+	})
+	// fontAdd(face, family, weight, style, unicodeRange, handle, src,
+	// loaded): adds (or updates) a FontFace of document.fonts. Without a
+	// handle the face loads from src when text needs it; loaded(handle)
+	// tells the FontFace.
+	def("fontAdd", func(call *js.Call) js.Value {
+		obj, ok := asObj(call.Arg(0))
+		if !ok {
+			return js.Undefined
+		}
+		wf := c.webFontState()
+		f := wf.byObj[obj]
+		if f == nil {
+			f = &webFace{stretch: [2]float64{100, 100}}
+			wf.byObj[obj] = f
+			wf.added = append(wf.added, f)
+		}
+		f.family = strings.ToLower(strings.Trim(strings.TrimSpace(call.String(1)), `"'`))
+		f.wmin, f.wmax = parseFaceWeight(call.String(2))
+		f.style = parseFaceStyle(call.String(3))
+		f.ranges, _ = parseUnicodeRange(call.String(4))
+		if fo := fontOfHandle(call.Arg(5)); fo != nil {
+			f.font, f.status = fo, faceLoaded
+		} else if f.status != faceLoading {
+			f.srcs, f.status = parseFontSrc(call.String(6), c.baseURL()), faceUnloaded
+			loaded := callback(call.Arg(7))
+			f.onLoad = func(fo *font.Font) { loaded(handle(fo)) }
+		}
+		wf.gen++
+		return js.Undefined
+	})
+	// fontRemove(face) / fontRemove(): takes a FontFace (all of them) out.
+	def("fontRemove", func(call *js.Call) js.Value {
+		wf := c.webFontState()
+		if obj, ok := asObj(call.Arg(0)); ok {
+			if f := wf.byObj[obj]; f != nil {
+				delete(wf.byObj, obj)
+				wf.added = slices.DeleteFunc(wf.added, func(x *webFace) bool { return x == f })
+			}
+		} else {
+			wf.byObj, wf.added = map[*js.Object]*webFace{}, nil
+		}
+		wf.gen++
+		return js.Undefined
+	})
+	// fontsLoad(font, text, done): loads the faces text in font uses;
+	// done([[family, loaded]...]) once they settled. false: no valid font.
+	def("fontsLoad", func(call *js.Call) js.Value {
+		fams, weight, style, ok := c.fontQuery(call.String(0))
+		if !ok {
+			return js.False
+		}
+		done := callback(call.Arg(2))
+		faces := c.facesFor(fams, weight, style, call.String(1))
+		left := len(faces) + 1
+		finish := func() {
+			if left--; left > 0 {
+				return
+			}
+			out := make([]js.Value, len(faces))
+			for i, f := range faces {
+				out[i] = c.array([]js.Value{js.Str(f.family), js.Bool(f.status == faceLoaded)}).Value()
+			}
+			done(c.array(out).Value())
+		}
+		for _, f := range faces {
+			c.loadFace(f, finish)
+		}
+		c.fontTask(finish)
+		return js.True
+	})
+	// fontsCheck(font, text): whether the faces text in font uses have
+	// loaded; null: no valid font.
+	def("fontsCheck", func(call *js.Call) js.Value {
+		fams, weight, style, ok := c.fontQuery(call.String(0))
+		if !ok {
+			return js.Null
+		}
+		for _, f := range c.facesFor(fams, weight, style, call.String(1)) {
+			if f.status != faceLoaded {
+				return js.False
+			}
+		}
+		return js.True
+	})
+	// fontsLoading(): whether a face is loading (FontFaceSet.status).
+	def("fontsLoading", func(call *js.Call) js.Value { return js.Bool(c.webFontState().pending > 0) })
+	// fontsIdle(done): done() once no face is loading.
+	def("fontsIdle", func(call *js.Call) js.Value {
+		done := callback(call.Arg(0))
+		c.whenFontsIdle(func() { done() })
+		return js.Undefined
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Element text (layout)
+
+// fontsRefresh reads the document's faces before a layout, and when they
+// changed or loaded since the layout styles were made, makes those anew
+// and the layout too.
+func (c *Context) fontsRefresh() {
+	if c.webfonts == nil && (c.css == nil || len(c.cssScopeFor(c.doc).fontFaces) == 0) {
+		return // no web fonts
+	}
+	wf := c.webFaces()
+	if wf.gen != wf.laidGen {
+		wf.laidGen = wf.gen
+		c.fontsChanged()
+	}
+}
+
+// fontsChanged notes that the faces or their fonts changed: the layout
+// styles are made anew, the layout computed anew.
+func (c *Context) fontsChanged() {
+	ly := c.lyState()
+	ly.styles = map[*html.Node]lyEntry{}
+	ly.pseudo = map[cssStyleKey]lyEntry{}
+	c.layoutChanged()
+}
+
+type fontCompKey struct {
+	families string
+	weight   int
+	style    string
+	stretch  float64
+	synth    string
+}
+
+// webFont returns the composite font of a font-family list that names a
+// web font family, nil when none applies. style and stretch are computed
+// font-style and font-stretch values, synthesis font-synthesis.
+func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string) *font.Font {
+	wf := c.webfonts
+	if wf == nil || len(wf.css) == 0 && len(wf.added) == 0 || len(families) == 0 {
+		return nil
+	}
+	k := fontCompKey{strings.Join(families, "\x00"), weight, style, 0, synthesis}
+	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
+	if k.stretch == 0 {
+		k.stretch = 100
+	}
+	if wf.compsGen != wf.gen {
+		wf.comps, wf.compsGen = nil, wf.gen
+	}
+	if f, ok := wf.comps[k]; ok {
+		return f
+	}
+	wantStyle := parseFaceStyle(style)
+	synthBold, synthStyle := true, true
+	if s := strings.ToLower(synthesis); s != "" {
+		synthBold, synthStyle = strings.Contains(s, "weight"), strings.Contains(s, "style")
+	}
+	var parts []font.Part
+	seen := map[string]bool{}
+	for _, name := range families {
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		faces := wf.match(name, weight, wantStyle, k.stretch) // the last declared first
+		if faces == nil {
+			if _, ok := font.Known(name); ok {
+				break // the embedded fallback stands for it
+			}
+			continue
+		}
+		for _, f := range faces {
+			if f.status == faceFailed {
+				continue
+			}
+			p := font.Part{Ranges: fontRanges(f.ranges)}
+			if f.status == faceLoaded {
+				p.Font = c.fontInstance(f, float64(weight), k.stretch)
+			} else {
+				p.Load = c.wantFace(f)
+			}
+			p.Bold = synthBold && weight >= 600 && !fontReaches(f, 600)
+			p.Oblique = synthStyle && wantStyle != styleNormal && f.style == styleNormal && (f.font == nil || !f.font.Italic())
+			parts = append(parts, p)
+		}
+	}
+	var comp *font.Font
+	if len(parts) > 0 {
+		fb, obl := font.Lookup(families, weight, wantStyle != styleNormal)
+		comp = font.NewComposite(parts, fb, obl)
+	}
+	if wf.comps == nil {
+		wf.comps = map[fontCompKey]*font.Font{}
+	}
+	wf.comps[k] = comp
+	return comp
+}
+
+func fontRanges(rs [][2]rune) []font.Range {
+	if rs == nil {
+		return nil
+	}
+	out := make([]font.Range, len(rs))
+	for i, r := range rs {
+		out[i] = font.Range{Lo: r[0], Hi: r[1]}
+	}
+	return out
+}
+
+// fontReaches reports whether face f sets text at weight w or bolder: its
+// weight range, or its font's weight axis or weight when the rule left the
+// weight to the font.
+func fontReaches(f *webFace, w int) bool {
+	if f.weightAuto && f.font != nil {
+		for _, a := range f.font.Axes() {
+			if a.Tag == "wght" {
+				return a.Max >= float64(w)
+			}
+		}
+		return f.font.Bold()
+	}
+	return f.wmax >= w
+}
+
+// fontInstance returns the font of a loaded face for a weight and width:
+// a variable font instanced at them, clamped to the face's ranges (its
+// font's axes when the rule left the weight to the font).
+func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
+	axes := f.font.Axes()
+	if len(axes) == 0 {
+		return f.font
+	}
+	coords := map[string]float64{}
+	for _, a := range axes {
+		switch a.Tag {
+		case "wght":
+			lo, hi := float64(f.wmin), float64(f.wmax)
+			if f.weightAuto {
+				lo, hi = a.Min, a.Max
+			}
+			coords["wght"] = min(max(weight, lo), hi)
+		case "wdth":
+			coords["wdth"] = min(max(stretch, f.stretch[0]), f.stretch[1])
+		}
+	}
+	return f.font.Instance(coords)
+}
+
+// wantFace returns the function a composite font calls, from layout or a
+// painting goroutine, to ask for face f: it queues the face, and with
+// Options.LoadFonts a task that starts loading it.
+func (c *Context) wantFace(f *webFace) func() {
+	wf, p := c.webfonts, c.page
+	eager := p != nil && p.b.opts.LoadFonts
+	return func() {
+		wf.wantMu.Lock()
+		if f.wanted {
+			wf.wantMu.Unlock()
+			return
+		}
+		f.wanted = true
+		wf.wanted = append(wf.wanted, f)
+		post := eager && !wf.posted
+		if post {
+			wf.posted = true
+		}
+		wf.wantMu.Unlock()
+		if post {
+			p.post(func() {
+				if !c.disposed {
+					c.fontsStart()
+				}
+			})
+		}
+	}
+}
+
+// fontsStart starts loading the faces layout or painting asked for.
+func (c *Context) fontsStart() {
+	wf := c.webfonts
+	if wf == nil {
+		return
+	}
+	wf.wantMu.Lock()
+	wanted := wf.wanted
+	wf.wanted, wf.posted = nil, false
+	for _, f := range wanted {
+		f.wanted = false
+	}
+	wf.wantMu.Unlock()
+	for _, f := range wanted {
+		if f.status == faceUnloaded {
+			c.loadFace(f, nil)
+		}
+	}
+}
+
+// fontsAfterLayout starts loading the faces a layout asked for, with
+// LoadFonts: before the load event, which waits for them.
+func (c *Context) fontsAfterLayout() {
+	wf := c.webfonts
+	if wf == nil || c.page == nil || !c.page.b.opts.LoadFonts {
+		return
+	}
+	wf.wantMu.Lock()
+	n := len(wf.wanted)
+	wf.wantMu.Unlock()
+	if n > 0 {
+		c.fontsStart()
+	}
+}
+
+// fontsPending starts loading the faces c's document and its frames asked
+// for, for painting, and returns a channel per document whose faces are
+// loading, closed once none is.
+func (c *Context) fontsPending() []<-chan struct{} {
+	var out []<-chan struct{}
+	var walk func(c *Context, depth int)
+	walk = func(c *Context, depth int) {
+		c.fontsStart()
+		if wf := c.webfonts; wf != nil && wf.pending > 0 {
+			ch := make(chan struct{})
+			wf.idle = append(wf.idle, func() { close(ch) })
+			out = append(out, ch)
+		}
+		if depth+1 >= maxPaintedFrameDepth {
+			return
+		}
+		for _, f := range c.childFrames() {
+			if f.ctx != nil && !f.ctx.disposed && c.lyBox(f.element) != nil {
+				walk(f.ctx, depth+1)
+			}
+		}
+	}
+	walk(c, 0)
+	return out
+}
+
+// waitFonts waits until the channels close or ctx is done.
+func waitFonts(ctx context.Context, waits []<-chan struct{}) {
+	for _, w := range waits {
+		select {
+		case <-w:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 var stretchKeywords = map[string]float64{
@@ -422,7 +1110,7 @@ var stretchKeywords = map[string]float64{
 }
 
 func fontStretchValue(v string) (float64, bool) {
-	if s, ok := stretchKeywords[fontKey(v)]; ok {
+	if s, ok := stretchKeywords[strings.ToLower(v)]; ok {
 		return s, true
 	}
 	if p, ok := strings.CutSuffix(v, "%"); ok {
@@ -451,73 +1139,17 @@ func parseFontRange(v string, value func(string) (float64, bool)) ([2]float64, b
 	return [2]float64{min(a, b), max(a, b)}, true
 }
 
-// parseUnicodeRange reads a unicode-range descriptor: U+26, U+0-7F,
-// U+4?? (css-fonts-4 §4.5). An invalid range drops the descriptor.
-func parseUnicodeRange(v string) []font.Range {
-	var out []font.Range
-	for _, item := range strings.Split(v, ",") {
-		item = strings.ReplaceAll(strings.TrimSpace(item), " ", "")
-		if len(item) < 3 || item[0] != 'U' && item[0] != 'u' || item[1] != '+' {
-			return nil
-		}
-		item = item[2:]
-		lo, hi, isRange := strings.Cut(item, "-")
-		var r font.Range
-		if strings.Contains(lo, "?") {
-			if isRange || len(lo) > 6 {
-				return nil
-			}
-			a, errA := strconv.ParseUint(strings.ReplaceAll(lo, "?", "0"), 16, 32)
-			b, errB := strconv.ParseUint(strings.ReplaceAll(lo, "?", "F"), 16, 32)
-			if errA != nil || errB != nil || strings.Contains(strings.TrimRight(lo, "?"), "?") {
-				return nil
-			}
-			r = font.Range{Lo: rune(a), Hi: rune(b)}
-		} else {
-			a, err := strconv.ParseUint(lo, 16, 32)
-			if err != nil || len(lo) > 6 {
-				return nil
-			}
-			r = font.Range{Lo: rune(a), Hi: rune(a)}
-			if isRange {
-				b, err := strconv.ParseUint(hi, 16, 32)
-				if err != nil || len(hi) > 6 {
-					return nil
-				}
-				r.Hi = rune(b)
-			}
-		}
-		if r.Hi > 0x10ffff {
-			r.Hi = 0x10ffff
-		}
-		if r.Lo > r.Hi {
-			continue // an empty range
-		}
-		out = append(out, r)
+// stretchDistance orders stretch ranges for a desired width (§5.2): ranges
+// that hold it, then narrower ones (wider for widths over 100%), nearest
+// first, then the others.
+func stretchDistance(r [2]float64, want float64) float64 {
+	switch {
+	case want >= r[0] && want <= r[1]:
+		return 0
+	case want <= 100 && r[1] < want, want > 100 && r[0] > want:
+		return math.Min(math.Abs(want-r[1]), math.Abs(r[0]-want))
 	}
-	return out
-}
-
-// fontRequest is the request of a font file: a CORS request without
-// cookies to other origins (credentials mode same-origin).
-func (c *Context) fontRequest(u *url.URL, referrer string) resourceRequest {
-	r := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font", mode: "cors",
-		initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
-	if o := c.origin(); o != urlOrigin(u) && u.Scheme != "data" {
-		r.headers.Set("Origin", o)
-		r.noCookie = true
-	}
-	return r
-}
-
-func (c *Context) fontFetchable(u *url.URL) bool {
-	switch u.Scheme {
-	case "http", "https", "data", "blob":
-		return true
-	case "file":
-		return c.page != nil && c.page.b.opts.AllowFileURLs
-	}
-	return false
+	return 1e4 + math.Min(math.Abs(want-r[1]), math.Abs(r[0]-want))
 }
 
 // fontAllowed reports whether a response passes the CORS check of a font
@@ -577,469 +1209,4 @@ func (fc *fontCache) put(k string, f *font.Font) {
 	}
 	fc.m[k] = f
 	fc.order = append(fc.order, k)
-}
-
-// maxFontFile bounds the size of a font file.
-const maxFontFile = 32 << 20
-
-// fontFetch starts downloading and decoding a font file.
-func (c *Context) fontFetch(u *url.URL, referrer string, eager bool) *fontLoad {
-	l := &fontLoad{url: u, done: make(chan struct{})}
-	p := c.page
-	key := fontCacheKey(u)
-	if p == nil {
-		l.err = errors.New("font: no page")
-		close(l.done)
-		return l
-	}
-	if f := p.b.fonts.get(key); f != nil {
-		l.font = f
-		close(l.done)
-		return l
-	}
-	req := c.fontRequest(u, referrer)
-	delayed := eager && c.delayLoad()
-	if eager {
-		p.requestStarted()
-	}
-	timeout := p.resourceTimeout()
-	go func() {
-		defer close(l.done)
-		defer p.post(func() {
-			if eager {
-				p.requestFinished()
-			}
-			if delayed {
-				defer c.undelayLoad()
-			}
-			if !c.disposed {
-				c.fontLoaded(l)
-			}
-		})
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		res, err := p.doRequest(ctx, req)
-		switch {
-		case err != nil:
-			l.err = err
-		case res.status == 0 || res.status >= 400:
-			l.err = errors.New("font: HTTP " + strconv.Itoa(res.status))
-		case !fontAllowed(c, res):
-			l.err = errors.New("font: blocked by CORS")
-		case len(res.body) > maxFontFile:
-			l.err = errors.New("font: file too large")
-		default:
-			l.font, l.err = font.Parse(res.body)
-			if l.font != nil {
-				p.b.fonts.put(key, l.font)
-			}
-		}
-		if p.b.log != nil && l.err != nil {
-			p.b.log.Debug("font", "url", u.String(), "err", l.err)
-		}
-	}()
-	return l
-}
-
-// want returns the function a composite calls to ask for face f: it
-// queues the face, and with Options.LoadFonts a task that starts it.
-func (c *Context) fontWant(f *webFace) func() {
-	fs, p := c.webFonts, c.page
-	eager := p != nil && p.b.opts.LoadFonts
-	return func() {
-		fs.mu.Lock()
-		if f.state != faceUnloaded {
-			fs.mu.Unlock()
-			return
-		}
-		f.state = faceWanted
-		fs.wanted = append(fs.wanted, f)
-		post := eager && !fs.posted
-		if post {
-			fs.posted = true
-		}
-		fs.mu.Unlock()
-		if post {
-			p.post(func() {
-				if !c.disposed {
-					c.fontsStart(true)
-				}
-			})
-		}
-	}
-}
-
-// fontsAfterLayout starts loading the faces a layout asked for, with
-// LoadFonts: before the load event, which waits for them.
-func (c *Context) fontsAfterLayout() {
-	fs := c.webFonts
-	if fs == nil || c.page == nil || !c.page.b.opts.LoadFonts {
-		return
-	}
-	fs.mu.Lock()
-	n := len(fs.wanted)
-	fs.mu.Unlock()
-	if n > 0 {
-		c.fontsStart(true)
-	}
-}
-
-// fontsStart starts loading the faces layout or painting asked for, and
-// returns the downloads in progress.
-func (c *Context) fontsStart(eager bool) []*fontLoad {
-	fs := c.webFonts
-	if fs == nil {
-		return nil
-	}
-	fs.mu.Lock()
-	wanted := fs.wanted
-	fs.wanted, fs.posted = nil, false
-	changed := false
-	for _, f := range wanted {
-		if f.state == faceWanted && c.fontStart(f, eager) {
-			changed = true
-		}
-	}
-	var out []*fontLoad
-	for _, faces := range fs.families {
-		for _, f := range faces {
-			if f.state == faceLoading && f.load != nil && !slices.Contains(out, f.load) {
-				out = append(out, f.load)
-			}
-		}
-	}
-	fs.mu.Unlock()
-	if changed {
-		c.fontsChanged()
-	}
-	return out
-}
-
-// fontStart loads face f from its next source that scout can use,
-// reporting whether it settled (loaded or failed) at once. fs.mu is
-// held.
-func (c *Context) fontStart(f *webFace, eager bool) bool {
-	fs := c.webFonts
-	for ; f.src < len(f.srcs); f.src++ {
-		s := f.srcs[f.src]
-		if s.url == nil || !c.fontFetchable(s.url) {
-			continue
-		}
-		k := s.url.String()
-		l := fs.loads[k]
-		if l == nil {
-			l = c.fontFetch(s.url, f.referrer, eager)
-			fs.loads[k] = l
-		}
-		if !l.finished() {
-			f.state, f.load = faceLoading, l
-			return false
-		}
-		if l.font != nil {
-			f.state, f.font, f.load = faceLoaded, l.font, nil
-			return true
-		}
-	}
-	f.state, f.load = faceFailed, nil
-	return true
-}
-
-// fontLoaded completes the faces a download was for: loaded, or on to
-// their next source.
-func (c *Context) fontLoaded(l *fontLoad) {
-	fs := c.webFonts
-	if fs == nil {
-		return
-	}
-	changed := false
-	fs.mu.Lock()
-	for _, faces := range fs.families {
-		for _, f := range faces {
-			if f.state != faceLoading || f.load != l {
-				continue
-			}
-			changed = true
-			if l.font != nil {
-				f.state, f.font, f.load = faceLoaded, l.font, nil
-				continue
-			}
-			f.src++
-			c.fontStart(f, c.page != nil && c.page.b.opts.LoadFonts)
-		}
-	}
-	fs.mu.Unlock()
-	if changed {
-		c.fontsChanged()
-	}
-}
-
-// fontsSettle applies the downloads that finished (their completion
-// tasks may still be queued), and reports whether others are in
-// progress.
-func (c *Context) fontsSettle(loads []*fontLoad) {
-	for _, l := range loads {
-		if l.finished() {
-			c.fontLoaded(l)
-		}
-	}
-}
-
-// webFont returns the composite font of a font-family list that names a
-// web font family, nil when none applies. style and stretch are computed
-// font-style and font-stretch values, synthesis font-synthesis.
-func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string) *font.Font {
-	fs := c.webFonts
-	if fs == nil || len(fs.families) == 0 || len(families) == 0 {
-		return nil
-	}
-	named := false
-	for _, name := range families {
-		if _, ok := fs.families[fontKey(name)]; ok {
-			named = true
-			break
-		}
-	}
-	if !named {
-		return nil
-	}
-	k := fontCompKey{strings.Join(families, "\x00"), weight, style, 0, synthesis}
-	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
-	if k.stretch == 0 {
-		k.stretch = 100
-	}
-	if f, ok := fs.comps[k]; ok {
-		return f
-	}
-	wantStyle := styleNormal
-	switch st := strings.ToLower(strings.TrimSpace(style)); {
-	case st == "italic":
-		wantStyle = styleItalic
-	case strings.HasPrefix(st, "oblique"):
-		wantStyle = styleOblique
-	}
-	synthBold, synthStyle := true, true
-	if s := strings.ToLower(synthesis); s != "" {
-		synthBold, synthStyle = strings.Contains(s, "weight"), strings.Contains(s, "style")
-	}
-	var segs []font.Segment
-	seen := map[string]bool{}
-	fs.mu.Lock()
-	for _, name := range families {
-		key := fontKey(name)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		faces, ok := fs.families[key]
-		if !ok {
-			if font.Known(name) {
-				break // the embedded fallback stands for it
-			}
-			continue
-		}
-		matched := matchFaces(faces, float64(weight), wantStyle, k.stretch)
-		// the last rule defined is the first checked (§4.5)
-		for i := len(matched) - 1; i >= 0; i-- {
-			f := matched[i]
-			if f.state == faceFailed {
-				continue
-			}
-			s := font.Segment{Ranges: f.ranges}
-			if f.state == faceLoaded {
-				s.Font = c.fontInstance(f, float64(weight), k.stretch)
-			} else {
-				s.Load = c.fontWant(f)
-			}
-			s.Bold = synthBold && weight >= 600 && !fontReaches(f, 600)
-			s.Oblique = synthStyle && wantStyle != styleNormal && f.style == styleNormal
-			segs = append(segs, s)
-		}
-	}
-	fs.mu.Unlock()
-	var comp *font.Font
-	if len(segs) > 0 {
-		fb, obl := font.Lookup(families, weight, wantStyle != styleNormal)
-		comp = font.NewComposite(segs, fb, obl)
-	}
-	if fs.comps == nil {
-		fs.comps = map[fontCompKey]*font.Font{}
-	}
-	fs.comps[k] = comp
-	return comp
-}
-
-// fontReaches reports whether face f sets text at weight w or bolder:
-// its weight range, or its font's weight axis or weight when the rule
-// left the weight to the font. fs.mu is held.
-func fontReaches(f *webFace, w float64) bool {
-	if f.weightAuto && f.font != nil {
-		for _, a := range f.font.Axes() {
-			if a.Tag == "wght" {
-				return a.Max >= w
-			}
-		}
-		return f.font.Bold()
-	}
-	return f.weight[1] >= w
-}
-
-// fontInstance returns the font of a loaded face for a weight and width:
-// a variable font instanced at them, clamped to the face's ranges.
-func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
-	axes := f.font.Axes()
-	if len(axes) == 0 {
-		return f.font
-	}
-	coords := map[string]float64{}
-	for _, a := range axes {
-		switch a.Tag {
-		case "wght":
-			lo, hi := f.weight[0], f.weight[1]
-			if f.weightAuto {
-				lo, hi = a.Min, a.Max
-			}
-			coords["wght"] = min(max(weight, lo), hi)
-		case "wdth":
-			coords["wdth"] = min(max(stretch, f.stretch[0]), f.stretch[1])
-		}
-	}
-	return f.font.Instance(coords)
-}
-
-// matchFaces returns the faces of a family the font matching algorithm
-// picks for a weight, style and stretch (css-fonts-4 §5.2 step 4): those
-// nearest in stretch, then style, then weight.
-func matchFaces(faces []*webFace, weight float64, style int, stretch float64) []*webFace {
-	faces = nearest(faces, func(f *webFace) float64 { return stretchDistance(f.stretch, stretch) })
-	faces = nearest(faces, func(f *webFace) float64 { return styleDistance(f.style, style) })
-	return nearest(faces, func(f *webFace) float64 { return weightDistance(f.weight, weight) })
-}
-
-func nearest(faces []*webFace, dist func(*webFace) float64) []*webFace {
-	best := math.Inf(1)
-	for _, f := range faces {
-		best = min(best, dist(f))
-	}
-	var out []*webFace
-	for _, f := range faces {
-		if dist(f) == best {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// stretchDistance orders stretch ranges for a desired width: ranges that
-// hold it, then narrower ones (wider for widths over 100%), nearest
-// first, then the others.
-func stretchDistance(r [2]float64, want float64) float64 {
-	switch {
-	case want >= r[0] && want <= r[1]:
-		return 0
-	case want <= 100 && r[1] < want, want > 100 && r[0] > want:
-		return math.Min(math.Abs(want-r[1]), math.Abs(r[0]-want))
-	}
-	return 1e4 + math.Min(math.Abs(want-r[1]), math.Abs(r[0]-want))
-}
-
-// styleDistance orders styles: italic wants italic, then oblique, then
-// normal; oblique wants oblique, italic, normal; normal wants normal,
-// oblique, italic.
-func styleDistance(have, want int) float64 {
-	order := [3][3]int{
-		styleNormal:  {styleNormal, styleOblique, styleItalic},
-		styleItalic:  {styleItalic, styleOblique, styleNormal},
-		styleOblique: {styleOblique, styleItalic, styleNormal},
-	}
-	return float64(slices.Index(order[want][:], have))
-}
-
-// weightDistance orders weight ranges for a desired weight: between 400
-// and 500, heavier ones up to 500, then lighter ones, then heavier ones;
-// below 400 lighter ones first; above 500 heavier ones first, nearest
-// first.
-func weightDistance(r [2]float64, want float64) float64 {
-	if want >= r[0] && want <= r[1] {
-		return 0
-	}
-	heavier, lighter := r[0]-want, want-r[1] // one of them is positive
-	switch {
-	case want >= 400 && want <= 500:
-		if heavier > 0 && r[0] <= 500 {
-			return heavier
-		}
-		if lighter > 0 {
-			return 1e4 + lighter
-		}
-		return 2e4 + heavier
-	case want < 400:
-		if lighter > 0 {
-			return lighter
-		}
-		return 1e4 + heavier
-	}
-	if heavier > 0 {
-		return heavier
-	}
-	return 1e4 + lighter
-}
-
-// fontsPending starts loading the faces c's document and its frames
-// asked for and returns the downloads in progress, for painting.
-func (c *Context) fontsPending() []*fontLoad {
-	var out []*fontLoad
-	var walk func(c *Context, depth int)
-	walk = func(c *Context, depth int) {
-		for _, l := range c.fontsStart(false) {
-			if !slices.Contains(out, l) {
-				out = append(out, l)
-			}
-		}
-		if depth+1 >= maxPaintedFrameDepth {
-			return
-		}
-		for _, f := range c.childFrames() {
-			if f.ctx != nil && !f.ctx.disposed && c.lyBox(f.element) != nil {
-				walk(f.ctx, depth+1)
-			}
-		}
-	}
-	walk(c, 0)
-	return out
-}
-
-// fontsSettleAll applies the finished downloads to c's document and its
-// frames.
-func (c *Context) fontsSettleAll(loads []*fontLoad) {
-	var walk func(c *Context, depth int)
-	walk = func(c *Context, depth int) {
-		c.fontsSettle(loads)
-		if depth+1 >= maxPaintedFrameDepth {
-			return
-		}
-		for _, f := range c.childFrames() {
-			if f.ctx != nil && !f.ctx.disposed {
-				walk(f.ctx, depth+1)
-			}
-		}
-	}
-	walk(c, 0)
-}
-
-// waitFonts waits until the downloads finish or ctx is done.
-func waitFonts(ctx context.Context, loads []*fontLoad) {
-	for _, l := range loads {
-		select {
-		case <-l.done:
-		case <-ctx.Done():
-			return
-		}
-	}
 }

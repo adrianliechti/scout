@@ -5,9 +5,7 @@ package browser
 // cascade.
 
 import (
-	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -727,11 +725,14 @@ func (bc *cssBuildCtx) descriptorBlock(vals []cssValue, owner *cssRule) *cssDecl
 	blk := cssParseBlock(vals, false)
 	for _, d := range blk.decls {
 		v := strings.TrimSpace(cssSerializeValues(d.value))
-		if strings.EqualFold(d.name, "unicode-range") {
-			var ok bool
-			if v, ok = cssUnicodeRangeText(d.value); !ok {
+		if owner != nil && owner.kind == cssRuleFontFace && strings.EqualFold(d.name, "unicode-range") {
+			// <urange> is read from the tokens' text (CSS Syntax 3 §7.1),
+			// which serializing the tokens would lose
+			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(d.value)))
+			if !ok {
 				continue
 			}
+			v = serializeUnicodeRange(rs)
 		}
 		if v == "" {
 			continue
@@ -1005,11 +1006,12 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	}
 	if b.descriptors {
 		v := strings.TrimSpace(cssSerializeValues(cssTrimWS(vals)))
-		if strings.EqualFold(name, "unicode-range") {
-			var ok bool
-			if v, ok = cssUnicodeRangeText(vals); !ok {
+		if b.rule != nil && b.rule.kind == cssRuleFontFace && strings.EqualFold(name, "unicode-range") {
+			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(vals)))
+			if !ok {
 				return false
 			}
+			v = serializeUnicodeRange(rs)
 		}
 		if v == "" {
 			return false
@@ -1347,76 +1349,4 @@ func (c *Context) cssQuirksMode(n *html.Node) bool {
 		}
 	}
 	return true
-}
-
-// cssUnicodeRangeText reads a unicode-range descriptor (css-fonts-4 §4.5)
-// and serializes it as Chrome does: each range as U+lo-hi in uppercase
-// hex without leading zeros (U+lo for a single character), wildcards
-// expanded. The tokens of a range are joined by their original text
-// (css-syntax-3 §7.1: "U+0000-00FF" is an ident, a number and a
-// dimension).
-func cssUnicodeRangeText(vals []cssValue) (string, bool) {
-	var out []string
-	for _, item := range cssSplitCommas(vals) {
-		var sb strings.Builder
-		for _, v := range cssTrimWS(item) {
-			switch {
-			case v.fn || v.block != 0 || v.isWS():
-				return "", false
-			case v.tok.typ == tkIdent || v.tok.typ == tkDelim:
-				sb.WriteString(v.tok.value)
-			case v.tok.typ == tkNumber:
-				sb.WriteString(v.tok.repr)
-			case v.tok.typ == tkDimension:
-				sb.WriteString(v.tok.repr + v.tok.value)
-			default:
-				return "", false
-			}
-		}
-		r, ok := cssParseURange(sb.String())
-		if !ok {
-			return "", false
-		}
-		out = append(out, r)
-	}
-	return strings.Join(out, ", "), len(out) > 0
-}
-
-// cssParseURange reads one <urange>: U+26, U+0-7F or U+4??.
-func cssParseURange(s string) (string, bool) {
-	if len(s) < 3 || s[0] != 'u' && s[0] != 'U' || s[1] != '+' {
-		return "", false
-	}
-	s = s[2:]
-	first, second, isRange := strings.Cut(s, "-")
-	hexDigits := func(s string, wild bool) bool {
-		if s == "" || len(s) > 6 {
-			return false
-		}
-		q := false
-		for _, c := range s {
-			switch {
-			case c == '?' && wild:
-				q = true
-			case q, !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'):
-				return false
-			}
-		}
-		return true
-	}
-	if !hexDigits(first, !isRange) || isRange && !hexDigits(second, false) {
-		return "", false
-	}
-	lo, _ := strconv.ParseUint(strings.ReplaceAll(first, "?", "0"), 16, 32)
-	hi, _ := strconv.ParseUint(strings.ReplaceAll(first, "?", "F"), 16, 32)
-	if isRange {
-		hi, _ = strconv.ParseUint(second, 16, 32)
-	}
-	if hi > 0x10ffff || lo > hi {
-		return "", false
-	}
-	if lo == hi {
-		return fmt.Sprintf("U+%X", lo), true
-	}
-	return fmt.Sprintf("U+%X-%X", lo, hi), true
 }

@@ -71,7 +71,7 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 	// 1. lay out and list the images to fetch and the fonts loading
 	var urls []string
 	var base *url.URL
-	var loads []*fontLoad
+	var loads []<-chan struct{}
 	err := p.Do(func(c *Context) {
 		if c == nil {
 			return
@@ -181,7 +181,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 
 // loadFonts waits for font downloads (at most timeout, default 5s) and
 // lays out with the fonts, until layout asks for no more.
-func (p *Page) loadFonts(ctx context.Context, loads []*fontLoad, timeout time.Duration) {
+func (p *Page) loadFonts(ctx context.Context, loads []<-chan struct{}, timeout time.Duration) {
 	if len(loads) == 0 {
 		return
 	}
@@ -192,11 +192,9 @@ func (p *Page) loadFonts(ctx context.Context, loads []*fontLoad, timeout time.Du
 	defer cancel()
 	for round := 0; round < 3 && len(loads) > 0 && ctx.Err() == nil; round++ {
 		waitFonts(ctx, loads)
-		done := loads
 		loads = nil
 		if p.Do(func(c *Context) {
 			if c != nil {
-				c.fontsSettleAll(done)
 				c.paintImageURLs() // (lays out the document and its frames)
 				loads = c.fontsPending()
 			}
