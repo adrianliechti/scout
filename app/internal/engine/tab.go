@@ -561,7 +561,7 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 // Page.Do.
 func (t *Tab) onEvent(ev browser.Event) {
 	switch ev.(type) {
-	case browser.NavigationStartedEvent, browser.NavigatedEvent, browser.NavigationFailedEvent,
+	case browser.NavigationStartedEvent, browser.NavigatedEvent, browser.NavigationFailedEvent, browser.NavigationDownloadEvent,
 		browser.LifecycleEvent, browser.ContextCreatedEvent:
 		t.navigated.Store(true)
 	}

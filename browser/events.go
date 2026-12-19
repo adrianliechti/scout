@@ -16,6 +16,12 @@ type NavigationStartedEvent struct {
 	LoaderID string
 }
 
+// NavigationDownloadEvent ends a navigation without committing a document.
+type NavigationDownloadEvent struct {
+	URL      string
+	LoaderID string
+}
+
 // NavigationFailedEvent: fetching a document failed.
 type NavigationFailedEvent struct {
 	URL      string
@@ -144,7 +150,7 @@ const (
 	FrameNavigating
 	// FrameFailed: fetching the document failed (Err).
 	FrameFailed
-	// FrameAborted: a later navigation replaced this one before it committed.
+	// FrameAborted: a download or later navigation took over before commit.
 	FrameAborted
 	// FrameCommitted: a new document (Context) replaced the previous one.
 	FrameCommitted
@@ -159,19 +165,20 @@ const (
 	FrameDestroyed
 )
 
-func (FrameEvent) pageEvent()             {}
-func (NavigationStartedEvent) pageEvent() {}
-func (NavigationFailedEvent) pageEvent()  {}
-func (NavigatedEvent) pageEvent()         {}
-func (LifecycleEvent) pageEvent()         {}
-func (ContextCreatedEvent) pageEvent()    {}
-func (ContextDestroyedEvent) pageEvent()  {}
-func (ConsoleEvent) pageEvent()           {}
-func (ExceptionEvent) pageEvent()         {}
-func (RequestEvent) pageEvent()           {}
-func (ResponseEvent) pageEvent()          {}
-func (RequestFinishedEvent) pageEvent()   {}
-func (DialogEvent) pageEvent()            {}
-func (BindingCalledEvent) pageEvent()     {}
-func (PageClosedEvent) pageEvent()        {}
-func (WindowOpenEvent) pageEvent()        {}
+func (FrameEvent) pageEvent()              {}
+func (NavigationStartedEvent) pageEvent()  {}
+func (NavigationDownloadEvent) pageEvent() {}
+func (NavigationFailedEvent) pageEvent()   {}
+func (NavigatedEvent) pageEvent()          {}
+func (LifecycleEvent) pageEvent()          {}
+func (ContextCreatedEvent) pageEvent()     {}
+func (ContextDestroyedEvent) pageEvent()   {}
+func (ConsoleEvent) pageEvent()            {}
+func (ExceptionEvent) pageEvent()          {}
+func (RequestEvent) pageEvent()            {}
+func (ResponseEvent) pageEvent()           {}
+func (RequestFinishedEvent) pageEvent()    {}
+func (DialogEvent) pageEvent()             {}
+func (BindingCalledEvent) pageEvent()      {}
+func (PageClosedEvent) pageEvent()         {}
+func (WindowOpenEvent) pageEvent()         {}

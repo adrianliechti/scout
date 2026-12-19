@@ -41,13 +41,7 @@ func (c *Context) pickFiles(n *html.Node, explicit bool) {
 	if pick == nil || c.cancelFilePicker != nil || c.disposed {
 		return
 	}
-	// Consume this gesture in the document and the ancestors notified by it.
-	for f := c.bctx(); f != nil; f = f.parent {
-		if f.ctx != nil && f.ctx != c && f.ctx.activation == c.activation {
-			f.ctx.activation = f.ctx.activation.Add(-transientActivationDuration)
-		}
-	}
-	c.activation = c.activation.Add(-transientActivationDuration)
+	c.consumeActivation()
 	opts := FilePickerOptions{
 		Origin: c.origin(), Accept: attr(n, "accept"),
 		Multiple: hasAttr(n, "multiple"), Directory: hasAttr(n, "webkitdirectory"),

@@ -67,6 +67,16 @@ Scout loads selected files into memory. Each selection is limited to
 10,000 files and 128 MiB in total. This feature does not enable `file:`
 navigation or grant the page ongoing access to the filesystem.
 
+### Downloads
+
+[`download.go`](download.go) connects `browser.Options.Download` to go-shell's
+native Save dialog. User-initiated attachments, binary files and supported
+archives stream to disk without replacing the page. Links with `download`
+also work for same-origin files, blobs and data URLs.
+
+The chosen destination is replaced only after the transfer succeeds.
+Closing a tab leaves downloads running. Quitting Scout cancels them.
+
 ### Clipboard
 
 Copy and cut send a single item to the native clipboard through go-shell.

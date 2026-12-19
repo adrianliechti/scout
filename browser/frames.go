@@ -413,15 +413,19 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			req.frameDest = f.element.Data
 		}
 	}
-	switch {
-	case initiator != nil:
-		req.initiatorURL = initiator.siteURL()
-		_, req.userActivated = initiator.activationState()
-	case req.initiator != nil:
-		req.initiatorURL = req.initiator.siteURL()
-		_, req.userActivated = req.initiator.activationState()
-	case f.owner != nil:
+	src := initiator
+	if src == nil {
+		src = req.initiator
+	}
+	if src != nil {
+		req.initiatorURL = src.siteURL()
+		_, req.userActivated = src.activationState()
+	} else if f.owner != nil {
 		req.initiatorURL = f.owner.siteURL()
+	}
+	// The embedder opens a separate tab for a popup's WindowOpenEvent.
+	if !f.popup {
+		req.download = req.downloadPolicy(p.b, src)
 	}
 	go func() {
 		res, err := p.fetchDocument(req, loaderID)
@@ -430,6 +434,11 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			frameLoadOwners.Delete(loaderID)
 			p.requestFinished()
 			if superseded() {
+				return
+			}
+			if err == ErrDownload {
+				p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
+				f.stopDelay()
 				return
 			}
 			if err != nil {

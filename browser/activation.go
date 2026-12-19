@@ -30,3 +30,14 @@ func (c *Context) activationState() (sticky, transient bool) {
 	}
 	return true, time.Since(c.activation) < transientActivationDuration
 }
+
+// consumeActivation expires this gesture in the document and in ancestors
+// notified by the same input.
+func (c *Context) consumeActivation() {
+	for f := c.bctx(); f != nil; f = f.parent {
+		if f.ctx != nil && f.ctx != c && f.ctx.activation == c.activation {
+			f.ctx.activation = f.ctx.activation.Add(-transientActivationDuration)
+		}
+	}
+	c.activation = c.activation.Add(-transientActivationDuration)
+}

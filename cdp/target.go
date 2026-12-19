@@ -405,7 +405,7 @@ func (t *target) onEvent(ev browser.Event) {
 	switch e := ev.(type) {
 	case browser.NavigationStartedEvent:
 		t.emit("Page", "Page.frameStartedLoading", map[string]any{"frameId": t.id})
-	case browser.NavigationFailedEvent:
+	case browser.NavigationFailedEvent, browser.NavigationDownloadEvent:
 		t.emit("Page", "Page.frameStoppedLoading", map[string]any{"frameId": t.id})
 	case browser.NavigatedEvent:
 		t.mu.Lock()

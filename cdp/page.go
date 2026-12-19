@@ -217,6 +217,10 @@ func pageNavigate(r *request) (any, error) {
 		return map[string]any{"frameId": t.id, "errorText": "Cannot navigate to invalid URL"}, nil
 	}
 	t.page.StartNavigation(p.URL, p.Referrer, func(loaderID string, err error) {
+		if err == browser.ErrDownload {
+			r.reply(map[string]any{"frameId": t.id, "isDownload": true, "errorText": "net::ERR_ABORTED"}, nil)
+			return
+		}
 		if err != nil {
 			r.reply(map[string]any{"frameId": t.id, "loaderId": loaderID, "errorText": netErrorText(err)}, nil)
 			return

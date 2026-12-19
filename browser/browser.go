@@ -7,6 +7,7 @@
 package browser
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
@@ -31,6 +32,10 @@ type Options struct {
 	// FilePicker handles user-activated HTML file and directory inputs.
 	// With nil, no chooser opens. It is independent of AllowFileURLs.
 	FilePicker FilePicker
+	// Download handles user-initiated downloads on a separate goroutine.
+	// The context is canceled when the browser closes. With nil, downloads
+	// are disabled and the browser never prompts for a destination.
+	Download func(context.Context, Download) error
 	// NavigationTimeout bounds fetching a document and running its scripts.
 	NavigationTimeout time.Duration
 	// ScriptTimeout bounds a single synchronous run of JavaScript.
@@ -81,11 +86,13 @@ type Options struct {
 // Browser holds state shared by its pages: the HTTP client, cookies and
 // localStorage.
 type Browser struct {
-	opts      Options
-	client    *http.Client
-	jar       *CookieJar      // the cookie store of the default client (cookies.go)
-	transport *http.Transport // only the pool owned by this browser
-	log       *slog.Logger
+	opts          Options
+	downloadCtx   context.Context
+	stopDownloads context.CancelFunc
+	client        *http.Client
+	jar           *CookieJar      // the cookie store of the default client (cookies.go)
+	transport     *http.Transport // only the pool owned by this browser
+	log           *slog.Logger
 
 	mu       sync.Mutex
 	origins  map[string]*originStorage // by origin: localStorage, IndexedDB, OPFS (storage.go)
@@ -138,15 +145,18 @@ func New(opts Options) *Browser {
 		jar = newCookieJar()
 		client.Transport = &cookieTransport{next: client.Transport, jar: jar}
 	}
+	downloadCtx, stopDownloads := context.WithCancel(context.Background())
 	return &Browser{
-		opts:      opts,
-		client:    client,
-		jar:       jar,
-		transport: transport,
-		log:       opts.Logger,
-		origins:   map[string]*originStorage{},
-		pages:     map[string]*Page{},
-		contexts:  map[string]bool{},
+		downloadCtx:   downloadCtx,
+		stopDownloads: stopDownloads,
+		opts:          opts,
+		client:        client,
+		jar:           jar,
+		transport:     transport,
+		log:           opts.Logger,
+		origins:       map[string]*originStorage{},
+		pages:         map[string]*Page{},
+		contexts:      map[string]bool{},
 	}
 }
 
@@ -174,8 +184,9 @@ func (b *Browser) Page(id string) *Page {
 	return b.pages[id]
 }
 
-// Close closes every page.
+// Close cancels active downloads and closes every page.
 func (b *Browser) Close() {
+	b.stopDownloads()
 	for _, p := range b.Pages() {
 		p.Close()
 	}

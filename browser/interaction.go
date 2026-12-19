@@ -132,14 +132,28 @@ func (c *Context) followLink(a *html.Node) {
 	if err != nil {
 		return
 	}
-	if hasAttr(a, "download") && u.Scheme != "javascript" {
-		return // downloads aren't navigations (javascript: URLs still run)
-	}
 	// target=_blank and unknown names open a popup (frames.go), which
 	// emits WindowOpenEvent.
 	target := c.hyperlinkTarget(a, "target")
 	req := &navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(a), histIndex: -1,
 		initiator: c, source: a, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(attr(a, "href")), "#")}
+	if name, ok := getAttr(a, "download"); ok && u.Scheme != "javascript" {
+		if _, active := c.activationState(); !active || c.page.b.opts.Download == nil || !c.downloadsAllowed() {
+			return
+		}
+		switch u.Scheme {
+		case "data", "blob":
+			c.downloadLocal(u, name)
+			return
+		case "http", "https":
+			if urlOrigin(u) == c.origin() {
+				req.downloadName = &name
+				target = "_self"
+			}
+		default:
+			return
+		}
+	}
 	relNoOpener(a, target, req) // (frames.go)
 	c.navigateTarget(target, req)
 }

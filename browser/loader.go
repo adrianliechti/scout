@@ -39,6 +39,7 @@ type fetchedDocument struct {
 }
 
 type resourceRequest struct {
+	download *downloadRequest
 	url      *url.URL
 	method   string
 	headers  http.Header
@@ -67,6 +68,7 @@ type resourceRequest struct {
 }
 
 type resourceResponse struct {
+	download   *Download // streamed instead of buffering body
 	url        *url.URL
 	status     int
 	statusText string
@@ -94,8 +96,6 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	if req.contentType != "" {
 		h.Set("Content-Type", req.contentType)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.b.opts.NavigationTimeout)
-	defer cancel()
 	timing := &navTiming{start: time.Now(), typ: "navigate"}
 	switch {
 	case req.reload:
@@ -103,8 +103,9 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	case req.histEntry != nil || req.histIndex >= 0:
 		timing.typ = "back_forward"
 	}
-	res, err := p.doRequest(ctx, resourceRequest{
-		url: req.url, method: method, headers: h, body: req.body,
+	res, err := p.loadNavigation(resourceRequest{
+		download: req.download,
+		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
 		onRedirect: func(next *http.Request, via []*http.Request) {
@@ -165,6 +166,9 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 // page events. It is safe to call from any goroutine.
 func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceResponse, error) {
 	if res, ok, err := p.swIntercept(&r); ok { // serviceworker.go
+		if err == nil && r.download != nil {
+			res.download = r.download.file(res.url, res.status, res.headers, int64(len(res.body)), io.NopCloser(bytes.NewReader(res.body)))
+		}
 		return res, err
 	}
 	id := fmt.Sprintf("%d", requestSeq.Add(1))
@@ -192,7 +196,13 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		return nil, err
 	}
 	p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status, StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")), Type: r.typ, Time: time.Now()})
-	p.emit(RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()})
+	if d := res.download; d != nil {
+		d.Body = &finishOnClose{ReadCloser: d.Body, done: func() {
+			p.emit(RequestFinishedEvent{ID: id, Time: time.Now()})
+		}}
+	} else {
+		p.emit(RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()})
+	}
 	return res, nil
 }
 
@@ -265,9 +275,30 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	if r.noCookie {
 		c.Jar = nil
 	}
+	if r.download != nil && !r.noWorker && p.b.opts.HTTPClient == nil {
+		c.Timeout = 0 // loadNavigation owns the deadline until handoff
+	}
 	resp, err := c.Do(hreq)
 	if err != nil {
 		return nil, err
+	}
+	statusText := http.StatusText(resp.StatusCode)
+	if i := strings.IndexByte(resp.Status, ' '); i > 0 {
+		statusText = resp.Status[i+1:]
+	}
+	res := &resourceResponse{
+		url:        resp.Request.URL,
+		status:     resp.StatusCode,
+		statusText: statusText,
+		headers:    resp.Header,
+		redirected: redirected,
+		urlList:    redirectChain(resp),
+	}
+	if r.download != nil && !r.noWorker {
+		res.download = r.download.file(res.url, res.status, res.headers, resp.ContentLength, resp.Body)
+		if res.download != nil {
+			return res, nil // saveDownload owns resp.Body
+		}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
@@ -281,20 +312,8 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	if err != nil {
 		return nil, fmt.Errorf("%s: content decoding failed: %v", r.url, err)
 	}
-	statusText := http.StatusText(resp.StatusCode)
-	if i := strings.IndexByte(resp.Status, ' '); i > 0 {
-		statusText = resp.Status[i+1:]
-	}
-	return &resourceResponse{
-		url:        resp.Request.URL,
-		status:     resp.StatusCode,
-		statusText: statusText,
-		headers:    resp.Header,
-		body:       b,
-		redirected: redirected,
-		urlList:    redirectChain(resp),
-		decoded:    true,
-	}, nil
+	res.body, res.decoded = b, true
+	return res, nil
 }
 
 func fetchDataURL(u *url.URL) (*resourceResponse, error) {

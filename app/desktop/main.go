@@ -56,7 +56,7 @@ func main() {
 // Only the window UI and the inspector run in the web view.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	opts := browser.Options{FilePicker: pickFiles}
+	opts := browser.Options{FilePicker: pickFiles, Download: saveDownload}
 	if renderer != nil { // (videos show in its surfaces)
 		opts.Video, opts.Audio = mediaPlayers()
 	}

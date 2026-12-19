@@ -725,7 +725,7 @@ func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
 	if !req.replace && !req.push && !req.reload && urlEqualForReplace(c, req) {
 		req.replace = true // history handling "auto"
 	}
-	if !req.reload && req.method != http.MethodPost && (u.Fragment != "" || req.emptyFragment) && sameDocumentURL(c.url, u) {
+	if req.downloadName == nil && !req.reload && req.method != http.MethodPost && (u.Fragment != "" || req.emptyFragment) && sameDocumentURL(c.url, u) {
 		c.navigateFragment(req)
 		return false
 	}

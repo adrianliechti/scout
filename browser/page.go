@@ -124,21 +124,23 @@ type navRequest struct {
 	onCommit    func(loaderID string, err error)
 
 	// Session history and Navigation API details (navigation.go).
-	push          bool          // history handling "push" asked for explicitly
-	reload        bool          // a reload of the current entry
-	histEntry     *historyEntry // the entry a traversal goes to
-	initialBlank  bool          // the page's initial about:blank document
-	browserUI     bool          // started by the user agent (no navigate event)
-	userActivated bool          // its initiator had transient activation (Sec-Fetch-User)
-	emptyFragment bool          // the URL ends with an empty fragment ("#")
-	initiator     *Context      // the document that started the navigation
-	initiatorURL  *url.URL      // its URL when the fetch starts (Sec-Fetch-Site)
-	nested        bool          // a child frame's navigation (Sec-Fetch-Dest: iframe)
-	frameDest     string        // a frame, object or embed element's navigation (Sec-Fetch-Dest)
-	source        *html.Node    // the link or form submitter that started it
-	formEntries   []formEntry   // a form submission's entries
-	navState      js.Value      // navigation API state for the new entry
-	navRealm      *Context      // realm of navState
+	push          bool             // history handling "push" asked for explicitly
+	reload        bool             // a reload of the current entry
+	histEntry     *historyEntry    // the entry a traversal goes to
+	initialBlank  bool             // the page's initial about:blank document
+	browserUI     bool             // started by the user agent (no navigate event)
+	userActivated bool             // its initiator had transient activation (Sec-Fetch-User)
+	downloadName  *string          // HTML download attribute
+	download      *downloadRequest // snapshot for the fetch
+	emptyFragment bool             // the URL ends with an empty fragment ("#")
+	initiator     *Context         // the document that started the navigation
+	initiatorURL  *url.URL         // its URL when the fetch starts (Sec-Fetch-Site)
+	nested        bool             // a child frame's navigation (Sec-Fetch-Dest: iframe)
+	frameDest     string           // a frame, object or embed element's navigation (Sec-Fetch-Dest)
+	source        *html.Node       // the link or form submitter that started it
+	formEntries   []formEntry      // a form submission's entries
+	navState      js.Value         // navigation API state for the new entry
+	navRealm      *Context         // realm of navState
 }
 
 // NewPage opens a new tab showing about:blank.
@@ -492,6 +494,7 @@ func (p *Page) config() ([]InitScript, []Binding, http.Header) {
 // Public navigation API
 
 // Navigate loads rawURL and waits for the load event or ctx's end.
+// It returns ErrDownload if Options.Download takes over the response.
 func (p *Page) Navigate(ctx context.Context, rawURL string) error {
 	u, err := p.resolveURL(rawURL)
 	if err != nil {
@@ -730,7 +733,7 @@ func (p *Page) navigate(req *navRequest) {
 	}
 	// Same-document fragment navigation.
 	if req.content == nil && req.histEntry == nil && req.histIndex < 0 && !req.reload && p.ctx != nil && !p.ctx.disposed &&
-		req.method != http.MethodPost && (u.Fragment != "" || req.emptyFragment) && sameDocumentURL(p.ctx.url, u) {
+		req.downloadName == nil && req.method != http.MethodPost && (u.Fragment != "" || req.emptyFragment) && sameDocumentURL(p.ctx.url, u) {
 		p.ctx.navigateFragment(req)
 		commit(p.loaderID, nil)
 		return
@@ -752,7 +755,19 @@ func (p *Page) navigate(req *navRequest) {
 			req.initiatorURL = req.initiator.siteURL()
 			_, req.userActivated = req.initiator.activationState()
 		}
+		req.download = req.downloadPolicy(p.b, req.initiator)
 		res, err = p.fetchDocument(req, loaderID)
+	}
+	if err == ErrDownload {
+		if req.userActivated && req.initiator != nil {
+			req.initiator.consumeActivation()
+		}
+		p.emit(NavigationDownloadEvent{URL: u.String(), LoaderID: loaderID})
+		if !top.IsZero() {
+			p.emit(FrameEvent{Kind: FrameAborted, Frame: top, URL: u.String(), LoaderID: loaderID})
+		}
+		commit("", err)
+		return
 	}
 	if err != nil {
 		p.log.Warn("navigation failed", "url", u.String(), "err", err)
