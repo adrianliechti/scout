@@ -1051,11 +1051,15 @@ func (c *Context) controlActivates(n *html.Node) bool {
 	return false
 }
 
-// enclosingLink returns the hyperlink (<a> or <area> with href) n is in.
+// enclosingLink returns the hyperlink (<a> or <area> with href) n is in,
+// unless a label between them takes the click (as in Chrome).
 func enclosingLink(n *html.Node) *html.Node {
 	for p := n.Parent; p != nil && p.Type == html.ElementNode; p = p.Parent {
 		if isTag(p, "a", "area") && hasAttr(p, "href") {
 			return p
+		}
+		if isTag(p, "label") {
+			return nil
 		}
 	}
 	return nil
