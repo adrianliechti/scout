@@ -68,7 +68,6 @@ class Tab {
           this.page.view.style.cursor = Data.Cursor;
           this.panel.querySelector('output').textContent = Data.Link;
           break;
-        case 'clipboard': navigator.clipboard.writeText(Data).catch(console.warn); break;
         case 'devtools': this.inspector?.contentWindow.receive?.(Data); break;
         case 'highlight': this.page.highlight(Data); break;
         case 'picking': this.page.view.classList.toggle('picking', Data); break;

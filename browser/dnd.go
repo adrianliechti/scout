@@ -4,7 +4,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"golang.org/x/net/html"
 
@@ -198,13 +197,8 @@ func (c *Context) selectionDragAt(hit *html.Node, x, y float64) (*html.Node, str
 		return nil, "", false
 	}
 	if isTextLike(hit) {
-		start, end := c.textSelection(hit)
-		if start >= end {
-			return nil, "", false
-		}
-		v := utf16.Encode([]rune(c.controlValue(hit)))
-		end = min(end, len(v))
-		return hit, string(utf16.Decode(v[start:end])), true
+		text := c.selectedFieldText(hit)
+		return hit, text, text != ""
 	}
 	s := c.docSelection()
 	if s.r == nil || s.r.collapsed() || !c.isConnected(s.r.start.node) {

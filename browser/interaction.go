@@ -142,10 +142,23 @@ func (c *Context) followLink(a *html.Node) {
 }
 
 func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool {
+	return c.inputWithData(n, typ, inputType, data, js.Undefined)
+}
+
+func (c *Context) inputWithData(n *html.Node, typ, inputType, data string, entries js.Value) bool {
 	ev := c.newEventObject("InputEvent", typ, true, typ == "beforeinput")
 	c.events[ev].composed = true
 	c.setEventField(ev, "inputType", inputType)
-	if data != "" {
+	if !entries.IsUndefined() && !isTextLike(n) {
+		mk, ok := assertFunction(jsGet(c.native, "clipboardData"))
+		detach, canDetach := assertFunction(jsGet(c.native, "detachDataTransfer"))
+		if ok && canDetach {
+			if dt, err := mk(js.Undefined, js.Str("readonly"), entries); err == nil {
+				c.events[ev].fields["dataTransfer"] = dt
+				defer detach(js.Undefined, dt)
+			}
+		}
+	} else if data != "" {
 		c.setEventField(ev, "data", data)
 	}
 	return c.dispatch(c.wrap(n).Object(), ev)
@@ -199,38 +212,49 @@ func (c *Context) keyTarget() *html.Node {
 	return documentElement(c.doc)
 }
 
-// KeyDown dispatches keydown (and keypress plus text insertion when the key
-// produces text) to the focused element.
-func (c *Context) KeyDown(k KeyInit) {
+// focusedContext follows the focus chain into child frames.
+func (c *Context) focusedContext() *Context {
+	for {
+		f := c.frameOf(c.focused)
+		if f == nil || f.ctx == nil || f.ctx.disposed {
+			return c
+		}
+		c = f.ctx
+	}
+}
+
+// KeyDown dispatches keydown (and keypress when the key produces text).
+// It reports whether the window may run its default shortcut or scroll.
+func (c *Context) KeyDown(k KeyInit) bool {
 	// Escape cancels a drag, which has the input until it ends.
 	if k.Key == "Escape" && c.cancelDrag() {
-		return
+		return false
 	}
+	c = c.focusedContext()
 	t := c.keyTarget()
 	if t == nil {
-		return
+		return false
 	}
 	if k.Key != "Escape" {
 		c.notifyActivation()
 	}
 	c.interactions++ // performance.interactionCount: a key press
-	ok := c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keydown", k))
-	if !ok || c.disposed {
-		return
+	if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keydown", k)) || c.disposed {
+		return false
 	}
 	if k.Key == " " && isButtonLike(t) {
 		c.spaceTarget = t // Space activates it when it goes up
 	}
 	if k.Text != "" && k.Modifiers&(2|4) == 0 {
-		if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keypress", k)) {
-			return
+		if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keypress", k)) || c.disposed {
+			return false
 		}
 		if k.Text == "\r" || k.Text == "\n" {
 			c.enterKey(t)
-			return
+		} else {
+			c.InsertText(k.Text)
 		}
-		c.InsertText(k.Text)
-		return
+		return true
 	}
 	switch k.Key {
 	case "Backspace":
@@ -244,14 +268,38 @@ func (c *Context) KeyDown(k KeyInit) {
 	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":
 		c.moveCaret(t, k)
 	case "a", "A":
-		if k.Modifiers&(2|4) != 0 && hasSelectableText(t) {
-			c.selectFrom(t, 0, utf16Len(c.controlValue(t)))
+		if k.Modifiers == 2 || k.Modifiers == 4 {
+			c.SelectAll()
 		}
+	}
+	return true
+}
+
+// SelectAll selects the focused field, editing host or document body.
+func (c *Context) SelectAll() {
+	c = c.focusedContext()
+	t := c.keyTarget()
+	if t == nil {
+		return
+	}
+	if hasSelectableText(t) {
+		c.selectFrom(t, 0, utf16Len(c.controlValue(t)))
+		return
+	}
+	if !c.isEditable(t) {
+		t = docBody(c.doc)
+	}
+	if t != nil {
+		r := new(liveRange)
+		c.selectNodeContents(r, t)
+		c.setSelection(r, nil, 1)
+		c.selectionChanged()
 	}
 }
 
 // KeyUp dispatches keyup to the focused element.
 func (c *Context) KeyUp(k KeyInit) {
+	c = c.focusedContext()
 	t := c.keyTarget()
 	if t == nil {
 		return
@@ -281,18 +329,23 @@ func isButtonLike(n *html.Node) bool {
 
 // InsertText inserts text at the caret of the focused editable element,
 // firing beforeinput and input.
-func (c *Context) InsertText(text string) { c.insertTextAs(text, "insertText", text) }
+func (c *Context) InsertText(text string) { c.focusedContext().insertTextAs(text, "insertText", text) }
 
 // insertTextAs inserts text as the edit inputType (data is the events').
 func (c *Context) insertTextAs(text, inputType, data string) {
+	c.insertWithData(text, inputType, data, js.Undefined)
+}
+
+func (c *Context) insertWithData(text, inputType, data string, entries js.Value) {
 	t := c.keyTarget()
 	if t == nil {
 		return
 	}
-	if isTextLike(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
-		if !c.fireInputEvent(t, "beforeinput", inputType, data) {
-			return
-		}
+	if !c.selReadWrite(t) || !c.inputWithData(t, "beforeinput", inputType, data, entries) ||
+		c.disposed || c.keyTarget() != t || !c.selReadWrite(t) {
+		return
+	}
+	if isTextLike(t) {
 		start, end := c.textSelection(t)
 		ins := normalizeNewlines(text)
 		if isTag(t, "input") {
@@ -314,17 +367,41 @@ func (c *Context) insertTextAs(text, inputType, data string) {
 		c.editField(t, start, end, ins, inputType, data)
 		return
 	}
-	if c.isEditable(t) {
-		if !c.fireInputEvent(t, "beforeinput", inputType, data) {
-			return
-		}
-		if last := t.LastChild; last != nil && last.Type == html.TextNode {
-			c.setData(last, last.Data+text)
-		} else {
-			c.appendChild(t, newText(text))
-		}
-		c.fireInputEvent(t, "input", inputType, data)
+	// In an editing host, replace the selection and leave the caret just
+	// after the inserted text so the next keystroke continues there.
+	r := c.editableRange(t)
+	if r == nil {
+		return
 	}
+	c.deleteRange(r)
+	n, off := r.start.node, r.start.off
+	if n.Type == html.TextNode {
+		c.replaceData(n, off, 0, text)
+		c.collapseSelection(n, off+utf16Len(text))
+	} else {
+		child := newText(text)
+		c.insertBefore(n, child, childAt(n, off))
+		c.collapseSelection(child, utf16Len(text))
+	}
+	c.inputWithData(t, "input", inputType, data, entries)
+	c.selectionChanged()
+}
+
+// A page can move the selection outside the editor in an event handler.
+func (c *Context) editableRange(host *html.Node) *liveRange {
+	r := c.docSelection().r
+	if r == nil {
+		return nil
+	}
+	for _, n := range []*html.Node{r.start.node, r.end.node} {
+		if n.Type == html.TextNode {
+			n = n.Parent
+		}
+		if n == nil || !containsNode(host, n) || !c.isEditable(n) {
+			return nil
+		}
+	}
+	return r
 }
 
 func (c *Context) deleteText(t *html.Node, backward bool) {

@@ -245,10 +245,29 @@
 
   // A DataTransfer for a clipboard event, and its end: once dispatched, the
   // object no longer has a store.
-  function clipboardData(mode) {
+  function clipboardData(mode, entries) {
     const dt = new DataTransfer();
     const st = DT.get(dt);
     st.store.mode = mode;
+    if (entries) {
+      for (const [type, bytes] of entries) {
+        // Custom formats may hold arbitrary bytes. Expose binary data as
+        // a File instead of silently introducing replacement characters.
+        let text;
+        if (type.startsWith('text/')) {
+          text = new TextDecoder().decode(bytes);
+        } else if (!type.startsWith('image/') && type !== 'application/octet-stream' && !bytes.includes(0)) {
+          try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch {}
+        }
+        if (text !== undefined) {
+          st.store.items.push({ kind: 'string', type, data: text });
+        } else {
+          const name = type === 'image/png' ? 'image.png' : 'clipboard.bin';
+          st.store.items.push({ kind: 'file', type, data: N.makeFile(bytes, name, type, Date.now(), '') });
+        }
+      }
+      sync(st);
+    }
     st.effectAllowed = 'uninitialized';
     return dt;
   }
@@ -334,8 +353,11 @@
     read(formats = undefined) {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
       if (permission('clipboard-read') !== 'granted') return Promise.reject(notAllowed());
-      const text = readText();
-      return Promise.resolve(text === '' ? [] : [new ClipboardItem({ 'text/plain': text })]);
+      const entries = N.clipboardReadItem();
+      if (!entries.length) return Promise.resolve([]);
+      const values = Object.create(null);
+      for (const [type, bytes] of entries) values[type] = new Blob([bytes], { type });
+      return Promise.resolve([new ClipboardItem(values)]);
     }
     readText() {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
@@ -351,9 +373,11 @@
         list = Array.from(data);
         for (const it of list) if (!(it instanceof ClipboardItem)) throw new TypeError("Failed to execute 'write' on 'Clipboard': Failed to convert value to 'ClipboardItem'.");
       } catch (e) { return Promise.reject(e); }
-      const item = list.find((it) => ci(it).map.has('text/plain'));
-      if (!item) return Promise.resolve(undefined);
-      return item.getType('text/plain').then((b) => b.text()).then((t) => { writeText(t); });
+      if (!list.length) return Promise.resolve(undefined);
+      const item = list[0];
+      return Promise.all(item.types.map(type =>
+        item.getType(type).then(blob => [type, N.blobBytes(blob)])
+      )).then(entries => { N.clipboardWriteItem(entries); });
     }
     writeText(data) {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
@@ -470,21 +494,28 @@
     if (d !== n.data) n.data = d;
   }
   let running = false;
+  // User actions and execCommand share event dispatch. Return true for the
+  // default action, false for cancellation, or replacement MIME entries.
+  function fireClipboard(target, cmd, entries) {
+    if (running) return false;
+    const data = cmd === 'paste' ? clipboardData('readonly', entries) : clipboardData('readwrite');
+    const ev = new ClipboardEvent(cmd, { bubbles: true, cancelable: true, composed: true, clipboardData: data });
+    let notCanceled, store;
+    running = true;
+    try { notCanceled = fire(target, ev); } finally { running = false; store = detach(data); }
+    if (notCanceled) return true;
+    if (cmd === 'paste' || !store.items.length) return false;
+    return store.items.map(entry => [entry.type, entry.kind === 'string'
+      ? new TextEncoder().encode(entry.data) : N.blobBytes(entry.data)]);
+  }
+  N.fireClipboard = fireClipboard;
   function clipboardCommand(doc, cmd) {
     if (running) return false;
     const s = currentSelection(doc);
     if (s.password) return true;
-    const data = clipboardData('readwrite');
-    const ev = new ClipboardEvent(cmd, { bubbles: true, cancelable: true, composed: true, clipboardData: data });
-    let notCanceled;
-    running = true;
-    try { notCanceled = fire(s.target, ev); } finally { running = false; }
-    const store = detach(data);
-    if (!notCanceled) {
-      if (store.items.length) {
-        const t = store.items.find((x) => x.kind === 'string' && x.type === 'text/plain');
-        writeText(t ? t.data : '');
-      }
+    const result = fireClipboard(s.target, cmd);
+    if (result !== true) {
+      if (result) N.clipboardWriteItem(result);
       return true;
     }
     if (s.collapsed) return true;

@@ -67,12 +67,28 @@ Scout loads selected files into memory. Each selection is limited to
 10,000 files and 128 MiB in total. This feature does not enable `file:`
 navigation or grant the page ongoing access to the filesystem.
 
+### Clipboard
+
+Copy and cut send a single item to the native clipboard through go-shell.
+Pages can provide several representations in a `copy` or `cut` handler
+using `clipboardData.setData` and `preventDefault()`. Text, HTML, RTF and
+PNG use native formats. Custom MIME types can travel between go-shell apps.
+The default action copies the selected text. Passwords cannot be copied or cut.
+
+Scout reads the system clipboard on a trusted paste event. A page can
+inspect the formats in `event.clipboardData`, including a PNG as a file.
+The default edit inserts plain text. Canceling the shortcut, `paste` or
+`beforeinput` prevents that edit. The page's asynchronous
+`navigator.clipboard` API uses Scout's separate browser clipboard.
+
 ### Shortcuts
 
 | Action | macOS | Windows |
 |---|---|---|
 | New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
 | Address bar | ⌘L | Ctrl+L or Alt+D |
+| Select all | ⌘A | Ctrl+A |
+| Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
 | Reload tab | ⌘R | Ctrl+R or F5 |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |

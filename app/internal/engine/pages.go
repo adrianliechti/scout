@@ -39,30 +39,6 @@ const scrollKeyJS = `function (key, shift) {
 	return true;
 }`
 
-// selectionJS returns the selected text: of the focused field, or of the
-// page.
-const selectionJS = `function () {
-	const a = document.activeElement;
-	if (a && (a.localName === 'textarea' || a.localName === 'input') && typeof a.selectionStart === 'number') {
-		return a.value.slice(a.selectionStart, a.selectionEnd);
-	}
-	return String(getSelection());
-}`
-
-// selectAllJS selects the text of the focused field, or of the page.
-const selectAllJS = `function () {
-	const a = document.activeElement;
-	if (a && (a.localName === 'textarea' || a.localName === 'input') && a.select) {
-		a.select();
-		return;
-	}
-	if (a && a.isContentEditable) {
-		getSelection().selectAllChildren(a);
-		return;
-	}
-	getSelection().selectAllChildren(document.body);
-}`
-
 // Use the same compact portrait for the app icon and the start tab.
 //
 //go:embed mascot.svg

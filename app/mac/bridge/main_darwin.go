@@ -287,7 +287,8 @@ func scout_tab_key(h C.scout_tab, down, keyCode C.int32_t, chars *C.char, flags 
 //export scout_tab_insert_text
 func scout_tab_insert_text(h C.scout_tab, text *C.char) {
 	if t := tabOf(h); t != nil {
-		t.InsertText(goString(text))
+		item := browser.ClipboardItem{"text/plain": []byte(goString(text))}
+		t.Paste(func() browser.ClipboardItem { return item })
 	}
 }
 
@@ -507,8 +508,12 @@ func (v *cView) OpenTab(url string) {
 	C.callOpen(v.cb, u)
 }
 
-func (v *cView) SetClipboard(text string) {
-	t := C.CString(text)
+func (v *cView) SetClipboard(item browser.ClipboardItem) {
+	text, ok := item["text/plain"]
+	if !ok {
+		return
+	}
+	t := C.CString(string(text))
 	defer C.free(unsafe.Pointer(t))
 	C.callClipboard(v.cb, t)
 }

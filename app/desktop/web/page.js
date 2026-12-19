@@ -25,22 +25,19 @@ export class Page {
     };
     this.view.onmousemove = this.view.onmouseleave = e => send('move', { Mouse: mouse(e) });
     this.view.onmouseup = e => send('up', { Mouse: mouse(e) });
-    this.view.onpaste = e => {
+    // Native Edit menu actions may arrive without a key event. Only a
+    // trusted paste may ask the host to read the system clipboard.
+    this.view.oncopy = this.view.oncut = this.view.onpaste = e => {
+      if (!e.isTrusted) return;
       e.preventDefault();
-      send('insert', { Text: e.clipboardData.getData('text/plain') });
+      send(e.type);
     };
     this.view.onkeydown = this.view.onkeyup = e => {
       if (e.defaultPrevented || e.isComposing) return;
-      if (e.metaKey || e.ctrlKey) {
-        const key = e.key.toLowerCase();
-        if (key === 'v') return; // allow the paste event
-        if (key === 'a' || key === 'c') {
-          e.preventDefault();
-          if (e.type === 'keydown') send(key === 'a' ? 'selectAll' : 'copy');
-          return;
-        }
-      }
-      e.preventDefault();
+      // Let the web view produce a paste event. Scout handles the other
+      // shortcuts after the page has had a chance to cancel keydown.
+      const paste = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'v';
+      if (!paste) e.preventDefault();
       const text = e.key === 'Enter' ? '\r' : [...e.key].length === 1 ? e.key : '';
       send(e.type, { Key: {
         Key: e.key, Code: e.code, KeyCode: e.keyCode, Text: text,
