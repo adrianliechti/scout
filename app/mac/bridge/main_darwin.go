@@ -177,11 +177,11 @@ func tabOf(h C.scout_tab) *engine.Tab {
 }
 
 //export scout_tab_new
-func scout_tab_new(cb C.scout_callbacks, width, height, scale C.double, input *C.char) C.scout_tab {
+func scout_tab_new(cb C.scout_callbacks, width, height, scale C.double, dark C.int32_t, input *C.char) C.scout_tab {
 	// the callbacks, where the C helpers find them for the tab's lifetime
 	callbacks := (*C.scout_callbacks)(C.malloc(C.sizeof_scout_callbacks))
 	*callbacks = cb
-	t := engine.NewTab(theBrowser(), &cView{cb: callbacks}, float64(width), float64(height), float64(scale), goString(input))
+	t := engine.NewTab(theBrowser(), &cView{cb: callbacks}, float64(width), float64(height), float64(scale), dark != 0, goString(input))
 	return C.scout_tab(cgo.NewHandle(t))
 }
 
@@ -229,6 +229,13 @@ func scout_tab_reload(h C.scout_tab) {
 func scout_tab_stop(h C.scout_tab) {
 	if t := tabOf(h); t != nil {
 		t.Stop()
+	}
+}
+
+//export scout_tab_set_dark
+func scout_tab_set_dark(h C.scout_tab, dark C.int32_t) {
+	if t := tabOf(h); t != nil {
+		t.SetPrefersDark(dark != 0)
 	}
 }
 

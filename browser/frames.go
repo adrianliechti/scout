@@ -758,7 +758,7 @@ func (f *frame) processAttributes(initial bool) {
 		}
 		u = aboutBlankURL
 	}
-	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1}, c)
+	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), histIndex: -1}, c)
 }
 
 func usableURL(u *url.URL) bool {
@@ -1280,9 +1280,9 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			}
 		}
 	}
-	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.url.String(), histIndex: -1}
+	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), histIndex: -1}
 	if noreferrer {
-		req.referrer = ""
+		req.referrer = navigationReferrer{}
 	}
 	f := c.bctx()
 	var nf *frame
@@ -1545,7 +1545,7 @@ func (c *Context) crossOriginLocation(f *frame) js.Value {
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
 		}
-		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.url.String(), replace: replace, histIndex: -1}, entry)
+		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), replace: replace, histIndex: -1}, entry)
 	}
 	for _, name := range []string{"hash", "host", "hostname", "origin", "pathname", "port", "protocol", "search",
 		"ancestorOrigins", "assign", "reload", "toString", "valueOf"} {

@@ -93,8 +93,9 @@ The default edit inserts plain text. Canceling the shortcut, `paste` or
 | Reload tab | ⌘R | Ctrl+R or F5 |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
 
-The start page shows [Scout](../internal/engine/standing.svg) beside
-the browser name. Its tab and the app icon use a [close-up](../internal/engine/mascot.svg).
+The start page shows [Scout](../internal/engine/standing.svg) above a
+search field and follows the window's light or dark appearance. Its tab
+and the app icon use a [close-up](../internal/engine/mascot.svg).
 The macOS build uses [Scout for Mac's icon tool](../mac/Tools/icon.swift)
 for the rounded background. The Windows build uses Scout's SVG renderer
 to keep the background transparent.

@@ -343,7 +343,8 @@ final class EngineTab {
             Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue().tab?.removeDecoder(id)?.close()
         }
         _ = EngineTab.players
-        handle = input.withCString { scout_tab_new(cb, width, height, scale, $0) }
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        handle = input.withCString { scout_tab_new(cb, width, height, scale, dark ? 1 : 0, $0) }
     }
 
     /// What the window plays, told the engine before its first tab.
@@ -414,6 +415,7 @@ final class EngineTab {
     func forward() { scout_tab_forward(handle) }
     func reload() { scout_tab_reload(handle) }
     func stop() { scout_tab_stop(handle) }
+    func setPrefersDark(_ dark: Bool) { scout_tab_set_dark(handle, dark ? 1 : 0) }
     func resize(width: Double, height: Double, scale: Double) { scout_tab_resize(handle, width, height, scale) }
     func scroll(to p: CGPoint, seq: UInt64) { scout_tab_scroll_to(handle, p.x, p.y, seq) }
     func mouseMove(_ p: CGPoint, buttons: Int) { scout_tab_mouse_move(handle, p.x, p.y, Int32(buttons)) }

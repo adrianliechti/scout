@@ -4,6 +4,10 @@ const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
 const strip = byId('tabs'), address = byId('address');
 const tabs = [];
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+darkMode.addEventListener('change', e => {
+  for (const tab of tabs) tab.send('appearance', { Dark: e.matches });
+});
 let active, dragging, serial = 0;
 
 class Tab {
@@ -54,7 +58,7 @@ class Tab {
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, Hidden: this !== active || document.hidden, ...this.page.size() });
+      this.send('open', { Text: text, Dark: darkMode.matches, Hidden: this !== active || document.hidden, ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };

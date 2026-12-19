@@ -144,7 +144,7 @@ type scrollTo struct {
 
 // NewTab opens a page in b and shows it in view: input, or the start page
 // when input is "".
-func NewTab(b *browser.Browser, view View, width, height, scale float64, input string) *Tab {
+func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bool, input string) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -159,6 +159,7 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, input s
 	}
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	t.page.SetPrefersDark(dark)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
@@ -276,6 +277,11 @@ func (t *Tab) Reload() {
 			_, _ = c.CallFunction("function (u) { location.replace(u) }", js.Undefined, js.StringValue(failed))
 		})
 	})
+}
+
+// SetPrefersDark follows a change in the window's effective appearance.
+func (t *Tab) SetPrefersDark(dark bool) {
+	t.post(func() { t.page.SetPrefersDark(dark) })
 }
 
 // Resize sets the size of the viewport in CSS px and the device pixels

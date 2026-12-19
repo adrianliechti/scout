@@ -282,7 +282,7 @@ void scout_decoder_failed(int32_t decoder, const char *reason);
 // scout_tab_new opens a tab of width × height CSS px at scale device px
 // per CSS px, showing input (a URL, a host name or words to search for;
 // "" the start page).
-scout_tab scout_tab_new(scout_callbacks callbacks, double width, double height, double scale, const char *input);
+scout_tab scout_tab_new(scout_callbacks callbacks, double width, double height, double scale, int32_t dark, const char *input);
 void scout_tab_close(scout_tab tab);
 
 void scout_tab_navigate(scout_tab tab, const char *input);
@@ -290,6 +290,7 @@ void scout_tab_back(scout_tab tab);
 void scout_tab_forward(scout_tab tab);
 void scout_tab_reload(scout_tab tab);
 void scout_tab_stop(scout_tab tab);
+void scout_tab_set_dark(scout_tab tab, int32_t dark);
 
 // scout_tab_resize sets the viewport's size in CSS px and the device px
 // per CSS px (the display's scale times the zoom).

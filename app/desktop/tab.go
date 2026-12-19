@@ -47,7 +47,7 @@ func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Render
 			log.Printf("Using canvas: %v", err)
 		}
 	}
-	tab := engine.NewTab(b, v, open.Width, open.Height, open.Scale, open.Text)
+	tab := engine.NewTab(b, v, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	hasSurface := native != nil
 	go v.write(conn, tab, native)
@@ -84,7 +84,7 @@ type input struct {
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
-	Hidden, Scroll       bool
+	Hidden, Scroll, Dark bool
 }
 
 func (in input) validSize() bool {
@@ -105,6 +105,8 @@ func (in input) apply(t *engine.Tab) {
 		}
 	case "hidden":
 		t.SetHidden(in.Hidden)
+	case "appearance":
+		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
 	case "home":

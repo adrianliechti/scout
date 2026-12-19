@@ -669,6 +669,9 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 	case "forced-colors", "inverted-colors":
 		return 0, "none"
 	case "prefers-color-scheme":
+		if c.page != nil && c.page.prefersDark {
+			return 0, "dark"
+		}
 		return 0, "light"
 	case "prefers-reduced-motion", "prefers-reduced-transparency", "prefers-reduced-data", "prefers-contrast":
 		return 0, "no-preference"

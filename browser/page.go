@@ -81,6 +81,7 @@ type Page struct {
 	classOwner        map[*js.Class]*Context    // the realm of each host class
 
 	viewportW, viewportH int
+	prefersDark          bool
 	deviceScale          float64        // screenshots' device scale factor (0: 1)
 	timeZone             *time.Location // emulated time zone (nil: Options.TimeZone)
 	dialogMu             sync.Mutex
@@ -115,7 +116,7 @@ type navRequest struct {
 	method      string
 	body        []byte
 	contentType string
-	referrer    string
+	referrer    navigationReferrer
 	content     *string // literal document content (about:blank, setContent)
 	replace     bool
 	histIndex   int // >=0 when navigating through history
@@ -571,8 +572,13 @@ func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loa
 		onCommit("", err)
 		return
 	}
+	var ref navigationReferrer
+	if referrer != "" {
+		source, _ := url.Parse(referrer)
+		ref.source = referrerURL(source)
+	}
 	p.post(func() {
-		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: referrer, histIndex: -1, onCommit: onCommit, browserUI: true})
+		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true})
 	})
 }
 

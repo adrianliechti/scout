@@ -137,7 +137,7 @@ func (c *Context) followLink(a *html.Node) {
 	}
 	// target=_blank and unknown names open a popup (frames.go), which
 	// emits WindowOpenEvent.
-	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.url.String(), histIndex: -1,
+	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(a), histIndex: -1,
 		initiator: c, source: a, emptyFragment: u.Fragment == "" && strings.HasSuffix(strings.TrimSpace(attr(a, "href")), "#")})
 }
 

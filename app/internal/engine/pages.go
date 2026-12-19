@@ -57,51 +57,50 @@ var startURL = dataURL(strings.NewReplacer(
 ).Replace(startPage))
 
 const startPage = `<!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <title>Scout</title>
 <link rel="icon" type="image/svg+xml" href="{{mascot}}">
 <style>
-  body { margin: 0; font: 16px/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #fbf4e8; }
-  main { max-width: 600px; margin: 0 auto; padding: 64px 24px; }
-  header { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 24px; }
-  header img { height: 174px; }
-  h1 { margin: 0; font-size: 64px; line-height: 1.1; letter-spacing: -2.5px; color: #291b13; }
-  p { margin: 4px 0 0; color: #6e6e73; }
-  @media (max-height: 560px) {
-    main { padding: 16px 24px; }
-    header { margin-bottom: 16px; }
-    header img { height: 112px; }
-    h1 { font-size: 46px; }
+  body { margin: 0; background: #faf9f6; color: #252622; font: 16px -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  img { height: 156px; margin-bottom: 24px; }
+  form { display: flex; align-items: center; width: calc(100% - 40px); max-width: 480px; margin: 0 0 8vh;
+    background: #fff; border: 1px solid #deded8; border-radius: 26px; box-shadow: 0 2px 6px rgba(30,25,15,.05); }
+  form:focus-within { border-color: #57804a; box-shadow: 0 0 0 3px rgba(101,148,84,.2); }
+  input, button { background: transparent; border: 0; font: inherit; color: inherit; }
+  input { flex: 1; min-width: 0; padding: 0 0 0 20px; height: 48px; outline: none; }
+  input::placeholder { color: #6c706c; }
+  button { display: flex; justify-content: center; align-items: center; width: 40px; height: 40px; padding: 0;
+    margin-right: 5px; border-radius: 50%; color: #596258; cursor: pointer; }
+  button:hover { background: #eff1ec; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1a1c20; color: #f0f1f2; }
+    form { background: #292c31; border-color: #41464e; box-shadow: none; }
+    form:focus-within { border-color: #95bb81; }
+    input::placeholder, button { color: #b4bac1; }
+    button:hover { background: #3b3f45; }
   }
-  form { display: flex; gap: 8px; margin-bottom: 40px; }
-  input { flex: 1; font: inherit; padding: 10px 14px; border: 1px solid #d2d2d7; border-radius: 10px; background: #fff; }
-  button { font: inherit; padding: 10px 18px; border: 0; border-radius: 10px; background: #427235; color: #fff; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  li a { display: block; padding: 14px 16px; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); color: #1d1d1f; text-decoration: none; }
-  li a span { display: block; color: #6e6e73; font-size: 13px; }
+  @media (max-height: 420px) {
+    img { height: 100px; margin-bottom: 16px; }
+    form { margin-bottom: 0; }
+  }
+  @media (max-height: 200px) { img { display: none; } }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <img src="{{standing}}" alt="">
-    <div>
-      <h1>Scout</h1>
-      <p>A browser engine in pure Go.</p>
-    </div>
-  </header>
-  <form action="https://html.duckduckgo.com/html/">
-    <input name="q" placeholder="Search DuckDuckGo">
-    <button>Search</button>
+  <img src="{{standing}}" alt="">
+  <form role="search" action="https://html.duckduckgo.com/html/">
+    <input name="q" aria-label="Search DuckDuckGo" placeholder="Search DuckDuckGo">
+    <button type="submit" aria-label="Search">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+      </svg>
+    </button>
   </form>
-  <ul>
-    <li><a href="https://en.wikipedia.org/wiki/Giant_panda">Wikipedia<span>Giant panda</span></a></li>
-    <li><a href="https://news.ycombinator.com">Hacker News<span>news.ycombinator.com</span></a></li>
-    <li><a href="https://go.dev">The Go language<span>go.dev</span></a></li>
-    <li><a href="https://example.com">Example Domain<span>example.com</span></a></li>
-  </ul>
 </main>
 </body>
 </html>
