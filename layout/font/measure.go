@@ -1,7 +1,7 @@
 package font
 
 // Run measures text set in one font at one size, rune by rune, kerning each
-// glyph against the one before it.
+// glyph against the one before it (in the same face of a composite).
 type Run struct {
 	f     *Font
 	scale float64
@@ -10,12 +10,17 @@ type Run struct {
 	// every space (CSS letter-spacing and word-spacing).
 	LetterSpacing, WordSpacing float64
 	prev                       uint16
+	prevFace                   *Font
 }
 
 // NewRun starts measuring text in f at size px.
 func (f *Font) NewRun(size float64) Run {
 	f.load()
-	return Run{f: f, size: size, scale: size / f.upem}
+	r := Run{f: f, size: size}
+	if f.comp == nil {
+		r.scale = size / f.upem
+	}
+	return r
 }
 
 // Font returns the run's font.
@@ -27,9 +32,20 @@ func (r *Run) Size() float64 { return r.size }
 // Break ends kerning: the next rune isn't kerned against the previous one.
 func (r *Run) Break() { r.prev = 0 }
 
+// face returns the face of a composite that sets c, its glyph and the
+// run's scale in it.
+func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
+	f, s := r.f.comp.pick(c)
+	return f, s, f.glyph(c), r.size / f.upem
+}
+
 // Next returns the advance of c, including its kerning against the
 // previous rune and letter and word spacing.
 func (r *Run) Next(c rune) float64 {
+	if r.f.comp != nil {
+		_, kern, adv := r.Glyph(c)
+		return kern + adv
+	}
 	gi := r.f.glyph(c)
 	if gi.g == 0 {
 		r.prev = 0
@@ -55,16 +71,27 @@ func (r *Run) Next(c rune) float64 {
 // Kern returns the kerning between two runes at size px.
 func (f *Font) Kern(a, b rune, size float64) float64 {
 	f.load()
-	ga, gb := f.glyph(a).g, f.glyph(b).g
+	fa, fb := f, f
+	if f.comp != nil {
+		fa, _ = f.comp.pick(a)
+		fb, _ = f.comp.pick(b)
+		if fa != fb {
+			return 0
+		}
+	}
+	ga, gb := fa.glyph(a).g, fb.glyph(b).g
 	if ga == 0 || gb == 0 {
 		return 0
 	}
-	return float64(f.kern.kern(ga, gb)) * size / f.upem
+	return float64(fa.kern.kern(ga, gb)) * size / fa.upem
 }
 
 // Advance returns the advance of a single rune at size px (no kerning).
 func (f *Font) Advance(c rune, size float64) float64 {
 	f.load()
+	if f.comp != nil {
+		f, _ = f.comp.pick(c)
+	}
 	gi := f.glyph(c)
 	if gi.g == 0 {
 		return Fallback(c) * size
@@ -134,27 +161,44 @@ func IsCJK(c rune) bool {
 		c >= 0xff00 && c <= 0xff60 || c >= 0x20000 && c <= 0x3fffd || c >= 0xac00 && c <= 0xd7a3
 }
 
+// Glyph is a glyph a run sets: its face, its index there (0: the fonts
+// lack the character) and the styles to synthesize when drawing it.
+type Glyph struct {
+	Font          *Font
+	ID            uint16
+	Bold, Oblique bool
+}
+
 // Glyph returns the glyph of c with its kerning against the previous rune
 // and its advance (letter and word spacing included), advancing the run:
-// the glyph is drawn at the pen position plus kern. g is 0 for a rune the
-// font lacks.
-func (r *Run) Glyph(c rune) (g uint16, kern, adv float64) {
-	gi := r.f.glyph(c)
+// the glyph is drawn at the pen position plus kern.
+func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
+	f, scale := r.f, r.scale
+	var gi glyphInfo
+	if f.comp == nil {
+		gi = f.glyph(c)
+	} else {
+		var s *segment
+		f, s, gi, scale = r.face(c)
+		g.Bold, g.Oblique = s.Bold, s.Oblique
+	}
+	g.Font = f
 	if gi.g == 0 {
 		r.prev = 0
 		w := Fallback(c) * r.size
 		if w == 0 {
-			return 0, 0, 0
+			return g, 0, 0
 		}
-		return 0, 0, w + r.LetterSpacing
+		return g, 0, w + r.LetterSpacing
 	}
-	if r.prev != 0 && len(r.f.kern.subs) > 0 {
-		kern = float64(r.f.kern.kern(r.prev, gi.g)) * r.scale
+	if r.prev != 0 && r.prevFace == f && len(f.kern.subs) > 0 {
+		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
 	}
-	r.prev = gi.g
-	adv = float64(gi.adv)*r.scale + r.LetterSpacing
+	r.prev, r.prevFace = gi.g, f
+	g.ID = gi.g
+	adv = float64(gi.adv)*scale + r.LetterSpacing
 	if c == ' ' || c == 0xa0 {
 		adv += r.WordSpacing
 	}
-	return gi.g, kern, adv
+	return g, kern, adv
 }

@@ -124,6 +124,8 @@ func (c *Context) layoutTree() *layout.Tree {
 		return nil
 	}
 	st := c.cssValidateCache()
+	c.fontsRefresh()
+	defer c.fontsAfterLayout()
 	vw, vh := c.viewport()
 	ly := c.lyState()
 	sx, sy := c.windowScroll()

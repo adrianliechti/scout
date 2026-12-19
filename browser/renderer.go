@@ -685,10 +685,44 @@ type imageLoader struct {
 	fetching map[string]bool
 	failed   map[string]bool
 	merged   bool // images were added to the document since takeMerged
+	fontWait bool // waiting for the document's fonts (watchFonts)
 }
 
 func newImageLoader(p *Page, onChange func()) imageLoader {
 	return imageLoader{page: p, onChange: onChange, fetching: map[string]bool{}, failed: map[string]bool{}}
+}
+
+// watchFonts starts loading the fonts c's document asked for and calls
+// onChange once they have loaded.
+func (l *imageLoader) watchFonts(c *Context) {
+	waits := c.fontsPending()
+	if len(waits) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fontWait {
+		return // (a watch is on: it will ask for the frame that shows them)
+	}
+	l.fontWait = true
+	go func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-l.page.closed:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		waitFonts(ctx, waits)
+		l.mu.Lock()
+		l.fontWait = false
+		l.mu.Unlock()
+		if ctx.Err() == nil && l.onChange != nil {
+			l.onChange()
+		}
+	}()
 }
 
 // takeMerged reports whether images were added to the document since it
@@ -713,6 +747,7 @@ func (l *imageLoader) forget() {
 // loaded, fetched or failed.
 func (l *imageLoader) missing(c *Context) []string {
 	urls := c.paintImageURLs()
+	l.watchFonts(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := urls[:0]

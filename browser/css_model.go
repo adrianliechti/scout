@@ -1009,6 +1009,13 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	}
 	if b.descriptors {
 		v := strings.TrimSpace(cssSerializeValues(cssTrimWS(vals)))
+		if b.rule != nil && b.rule.kind == cssRuleFontFace && strings.EqualFold(name, "unicode-range") {
+			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(vals)))
+			if !ok {
+				return false
+			}
+			v = serializeUnicodeRange(rs)
+		}
 		if v == "" {
 			return false
 		}

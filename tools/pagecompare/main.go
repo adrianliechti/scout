@@ -94,7 +94,7 @@ func main() {
 	flag.Float64Var(&o.maxHeight, "max-height", 6000, "with -full: compare at most this many CSS px")
 	flag.BoolVar(&o.noJS, "no-js", false, "disable the page's JavaScript in both browsers")
 	flag.BoolVar(&o.snapshot, "snapshot", false, "load the page in scout once, then show both browsers that DOM as static HTML\n(scripts removed): same input, so only rendering differs; for live sites")
-	flag.StringVar(&o.font, "font", "", "force this font family on every element in both browsers (e.g. Arial), to\nfactor out web fonts scout does not load")
+	flag.StringVar(&o.font, "font", "", "force this font family on every element in both browsers (e.g. Arial), to\nfactor out differences in fonts and text shaping")
 	flag.DurationVar(&o.wait, "wait", time.Second, "time to let the page run after the load event")
 	flag.DurationVar(&o.timeout, "timeout", 30*time.Second, "load timeout")
 	flag.StringVar(&o.out, "o", "pagecompare-out", "output directory")

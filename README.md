@@ -26,7 +26,11 @@ or as a Go library.
   Navigation API, cookies and storage.
 - **Layout and painting.** An approximate CSS layout engine (block, inline,
   flex, grid, tables, positioning, transforms) gives elements real geometry
-  for hit testing and renders screenshots.
+  for hit testing and renders screenshots. Text is set in the page's web
+  fonts (`@font-face` with TrueType, OpenType, WOFF and WOFF2, variable
+  fonts and `unicode-range` subsets, as Google Fonts serves them) and in
+  embedded fonts metric-compatible with Arial, Times New Roman and
+  Courier New.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
@@ -216,6 +220,12 @@ if err != nil {
 fmt.Println(res) // e.g. clicked [1] link "Learn more" -> navigated to …
 ```
 
+Pages fetch web fonts when something paints them (screenshots, the
+desktop apps), as they fetch images; until then layout measures text in
+the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches
+the fonts its text needs as Chrome does, and its load event waits for
+them.
+
 By default, the browser blocks `file:` navigations and subresources. For
 trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
@@ -345,6 +355,10 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   five to twenty times slower. No GC, typed function references,
   memory64, multiple memories or relaxed SIMD. Workers share the page's
   event loop, so `memory.atomic.wait` cannot block.
+- Text is set glyph by glyph with kerning and without shaping: no
+  complex scripts (Arabic, Indic), and ligatures only for icon fonts. No
+  color fonts. `local()` font sources match nothing, and characters no
+  font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

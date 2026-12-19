@@ -390,9 +390,9 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 			for _, w := range ws {
 				switch w.status {
 				case faceLoaded:
-					add(cvFace{f: w.font, ranges: w.ranges,
+					add(cvFace{f: c.fontInstance(w, float64(spec.weight), 100), ranges: w.ranges,
 						oblique: italic && w.style == styleNormal && !w.font.Italic(),
-						bold:    spec.weight >= 600 && w.wmax < 600 && !w.font.Bold()})
+						bold:    spec.weight >= 600 && !fontReaches(w, 600) && !w.font.Bold()})
 				case faceUnloaded:
 					c.loadFace(w, nil)
 				}
@@ -518,7 +518,7 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			if kerning == "auto" && space {
 				fr.Break()
 			}
-			gs = append(gs, logical{cvGlyph{face: fc, g: g, r: gr, size: gsize}, kern, adv})
+			gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: gr, size: gsize}, kern, adv})
 		}
 		if !run.rtl {
 			for _, g := range gs {

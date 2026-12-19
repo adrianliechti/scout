@@ -1,0 +1,4 @@
+MaterialIcons-subset.ttf is Google's Material Icons font
+(https://fonts.google.com/icons, Apache License 2.0, see LICENSE) cut
+down with fontTools' pyftsubset to the glyphs of "homesearchk_ " and
+U+E88A, U+E8B6, keeping its "rlig" ligatures (home, search, ...).

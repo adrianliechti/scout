@@ -450,9 +450,10 @@ func woffEncode(otf []byte) []byte {
 }
 
 // A site's web fonts: @font-face faces load when a canvas's text or
-// document.fonts.load() needs them, a WOFF2 source is passed over for a
-// WOFF one, faces split by unicode-range compose, and a FontFace made from
-// a buffer is used once added to document.fonts. Chrome's values.
+// document.fonts.load() needs them, a source that fails (a missing WOFF2)
+// gives way to the next (a WOFF), faces split by unicode-range compose,
+// and a FontFace made from a buffer is used once added to document.fonts.
+// Chrome's values.
 func TestCanvasWebFont(t *testing.T) {
 	mono, bold, serif := fontFile(t, "LiberationMono-Regular"), fontFile(t, "LiberationMono-Bold"), fontFile(t, "LiberationSerif-Regular")
 	var mu sync.Mutex
@@ -570,13 +571,10 @@ R.before = W('16px Webby', 'Hello, world!');
 	mu.Lock()
 	defer mu.Unlock()
 	got := strings.Join(fetched, ", ")
-	for _, want := range []string{"/mono.woff font", "/mono-bold.ttf font", "/mono.ttf font", "/serif.ttf font"} {
+	for _, want := range []string{"/missing.woff2 font", "/mono.woff font", "/mono-bold.ttf font", "/mono.ttf font", "/serif.ttf font"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("requests %q lack %q", got, want)
 		}
-	}
-	if strings.Contains(got, "woff2") {
-		t.Errorf("requests %q: the WOFF2 source was fetched", got)
 	}
 }
 

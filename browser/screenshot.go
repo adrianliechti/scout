@@ -68,21 +68,30 @@ func (p *Page) Screenshot(ctx context.Context, o ScreenshotOptions) ([]byte, err
 
 // ScreenshotImage renders the page into an image.
 func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image.RGBA, error) {
-	// 1. lay out and list the images to fetch
+	// 1. lay out and list the images to fetch and the fonts loading
 	var urls []string
 	var base *url.URL
+	var loads []<-chan struct{}
 	err := p.Do(func(c *Context) {
 		if c == nil {
 			return
 		}
 		urls = c.paintImageURLs()
+		loads = c.fontsPending()
 		base = c.url
 	})
 	if err != nil {
 		return nil, err
 	}
-	// 2. fetch them (off the event loop)
+	// 2. fetch the images (off the event loop), and meanwhile wait for the
+	// fonts, laying out again with them (which can ask for more)
+	fonts := make(chan struct{})
+	go func() {
+		defer close(fonts)
+		p.loadFonts(ctx, loads, o.ImageTimeout)
+	}()
 	fetched := p.fetchImages(ctx, urls, base, o.ImageTimeout)
+	<-fonts
 	// 3. paint
 	var img *image.RGBA
 	var perr error
@@ -168,6 +177,31 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	opt.Checked = c.isChecked
 	opt.Selection = selection
 	return paint.Paint(tree, opt), nil
+}
+
+// loadFonts waits for font downloads (at most timeout, default 5s) and
+// lays out with the fonts, until layout asks for no more.
+func (p *Page) loadFonts(ctx context.Context, loads []<-chan struct{}, timeout time.Duration) {
+	if len(loads) == 0 {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for round := 0; round < 3 && len(loads) > 0 && ctx.Err() == nil; round++ {
+		waitFonts(ctx, loads)
+		loads = nil
+		if p.Do(func(c *Context) {
+			if c != nil {
+				c.paintImageURLs() // (lays out the document and its frames)
+				loads = c.fontsPending()
+			}
+		}) != nil {
+			return
+		}
+	}
 }
 
 // maxPaintedFrameDepth bounds the nesting of frames a screenshot paints.

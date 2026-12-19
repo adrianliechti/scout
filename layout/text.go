@@ -80,7 +80,7 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	if m, ok := lc.fm[st]; ok {
 		return m
 	}
-	f, obl := font.Lookup(st.FontFamily, st.FontWeight, st.Italic)
+	f, obl := st.Font()
 	size := st.FontSize
 	if size < 0 {
 		size = 0
@@ -264,15 +264,49 @@ func noBreakAfter(c rune) bool {
 	return strings.ContainsRune("「『（【〈《〔｛〖〘〚([{‘“$", c)
 }
 
+// IconLigatures reports whether text s of style st is set as an icon
+// font's ligatures, which scout cannot form: each word 1em wide, painted
+// blank. The text of an icon font whose loaded faces have all its
+// characters, none an ASCII letter or digit (private-use code points, as
+// Font Awesome's), is set as ordinary text.
+func IconLigatures(st *Style, s string) bool {
+	if !st.IconFont {
+		return false
+	}
+	if st.Face == nil {
+		return true
+	}
+	for _, r := range s {
+		switch {
+		case r == ' ' || r == '\t' || r == '\n' || r == 0xa0:
+		case r < 0x80 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '-'):
+			return true
+		case !st.Face.Covers(r):
+			return true
+		}
+	}
+	return false
+}
+
+// IconWidth returns the width of a word of icon font text set as a
+// ligature: its glyph's advance, or 1em when the font forms none.
+func IconWidth(f *font.Font, word string, size float64) float64 {
+	if _, adv, ok := f.Ligature(word, size); ok {
+		return adv
+	}
+	return size
+}
+
 // measureSegs sets the widths of the segments of text.
 func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
-	if st.IconFont {
-		// an icon font's ligature: a 1em glyph per word
+	if IconLigatures(st, text) {
+		// an icon font's ligature: a glyph per word (1em while the font
+		// is not loaded)
 		for i := range segs {
 			s := &segs[i]
 			s.w, s.sw = 0, 0
 			if s.wordEnd > s.start {
-				s.w = snap(m.size)
+				s.w = snap(IconWidth(m.f, text[s.start:s.wordEnd], m.size))
 			}
 			for _, r := range text[s.wordEnd:s.end] {
 				if r == '\t' {
@@ -319,12 +353,10 @@ func snap(x float64) float64 { return math.Round(x*64) / 64 }
 // measureText returns the width of s in style st.
 func (lc *lctx) measureText(s string, st *Style) float64 {
 	m := lc.metrics(st)
-	if st.IconFont {
+	if IconLigatures(st, s) {
 		w := 0.0
 		for _, word := range strings.Fields(s) {
-			if word != "" {
-				w += m.size
-			}
+			w += IconWidth(m.f, word, m.size)
 		}
 		return snap(w + float64(strings.Count(s, " "))*m.space)
 	}

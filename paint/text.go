@@ -25,6 +25,7 @@ type glyphKey struct {
 	size int32 // 26.6
 	sub  uint8 // quarter pixel x offset
 	obl  bool
+	bold bool
 }
 
 type glyphImg struct {
@@ -43,16 +44,17 @@ const maxCachedGlyphs = 1 << 14
 const obliqueSlant = 0.2
 
 // glyph returns the rasterized glyph g of f at size px with the pen at
-// subpixel offset sub/4.
-func (p *painter) glyph(f *font.Font, g uint16, size float64, sub uint8, obl bool) glyphImg {
-	k := glyphKey{f, g, int32(math.Round(size * 64)), sub, obl}
+// subpixel offset sub/4, slanted (obl) or emboldened (bold) when the
+// face lacks the style.
+func (p *painter) glyph(f *font.Font, g uint16, size float64, sub uint8, obl, bold bool) glyphImg {
+	k := glyphKey{f, g, int32(math.Round(size * 64)), sub, obl, bold}
 	glyphCache.Lock()
 	gi, ok := glyphCache.m[k]
 	glyphCache.Unlock()
 	if ok {
 		return gi
 	}
-	gi = rasterGlyph(&p.buf, f.SFNT(), g, size, float64(sub)/4, obl)
+	gi = rasterGlyph(&p.buf, f.SFNT(), g, size, float64(sub)/4, obl, bold)
 	glyphCache.Lock()
 	if glyphCache.m == nil || len(glyphCache.m) >= maxCachedGlyphs {
 		glyphCache.m = map[glyphKey]glyphImg{}
@@ -62,13 +64,37 @@ func (p *painter) glyph(f *font.Font, g uint16, size float64, sub uint8, obl boo
 	return gi
 }
 
-func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, obl bool) glyphImg {
+// fakeBold returns how far a synthesized bold glyph's outline is spread
+// at size px, as Skia's fake bold strokes it: 1/24 em at 9 px and
+// below, 1/32 em at 36 px and above, interpolated between.
+func fakeBold(size float64) float64 {
+	t := min(max((size-9)/(36-9), 0), 1)
+	return size * (1.0/24 + t*(1.0/32-1.0/24))
+}
+
+func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, obl, bold bool) (gi glyphImg) {
 	if sf == nil || size <= 0 || size > 2000 {
 		return glyphImg{}
 	}
+	defer func() {
+		// (web fonts are untrusted: a malformed glyph draws nothing)
+		if recover() != nil {
+			gi = glyphImg{}
+		}
+	}()
 	segs, err := sf.LoadGlyph(buf, sfnt.GlyphIndex(g), fixed.Int26_6(math.Round(size*64)), nil)
 	if err != nil || len(segs) == 0 {
 		return glyphImg{}
+	}
+	// a synthesized bold glyph is its outline drawn at offsets that
+	// spread it by the stroke's width, half on each side
+	spread := []fixed.Point26_6{{}}
+	if bold {
+		h := fakeBold(size) / 2
+		spread = nil
+		for _, o := range [][2]float64{{-h, -h}, {h, -h}, {-h, h}, {h, h}, {0, -h}, {0, h}, {-h, 0}, {h, 0}} {
+			spread = append(spread, fixed.Point26_6{X: fixed.Int26_6(math.Round(o[0] * 64)), Y: fixed.Int26_6(math.Round(o[1] * 64))})
+		}
 	}
 	tr := func(p fixed.Point26_6) (float64, float64) {
 		x, y := float64(p.X)/64, float64(p.Y)/64
@@ -87,9 +113,11 @@ func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, ob
 			n = 3
 		}
 		for i := 0; i < n; i++ {
-			x, y := tr(s.Args[i])
-			minX, minY = math.Min(minX, x), math.Min(minY, y)
-			maxX, maxY = math.Max(maxX, x), math.Max(maxY, y)
+			for _, o := range spread {
+				x, y := tr(s.Args[i].Add(o))
+				minX, minY = math.Min(minX, x), math.Min(minY, y)
+				maxX, maxY = math.Max(maxX, x), math.Max(maxY, y)
+			}
 		}
 	}
 	x0, y0 := int(math.Floor(minX)), int(math.Floor(minY))
@@ -99,25 +127,29 @@ func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, ob
 	}
 	var z vector.Rasterizer
 	z.Reset(x1-x0, y1-y0)
+	var off fixed.Point26_6
 	at := func(p fixed.Point26_6) (float32, float32) {
-		x, y := tr(p)
+		x, y := tr(p.Add(off))
 		return float32(x - float64(x0)), float32(y - float64(y0))
 	}
-	for _, s := range segs {
-		switch s.Op {
-		case sfnt.SegmentOpMoveTo:
-			z.MoveTo(at(s.Args[0]))
-		case sfnt.SegmentOpLineTo:
-			z.LineTo(at(s.Args[0]))
-		case sfnt.SegmentOpQuadTo:
-			bx, by := at(s.Args[0])
-			cx, cy := at(s.Args[1])
-			z.QuadTo(bx, by, cx, cy)
-		case sfnt.SegmentOpCubeTo:
-			bx, by := at(s.Args[0])
-			cx, cy := at(s.Args[1])
-			dx, dy := at(s.Args[2])
-			z.CubeTo(bx, by, cx, cy, dx, dy)
+	// (the rasterizer sums the coverage of the copies: their union)
+	for _, off = range spread {
+		for _, s := range segs {
+			switch s.Op {
+			case sfnt.SegmentOpMoveTo:
+				z.MoveTo(at(s.Args[0]))
+			case sfnt.SegmentOpLineTo:
+				z.LineTo(at(s.Args[0]))
+			case sfnt.SegmentOpQuadTo:
+				bx, by := at(s.Args[0])
+				cx, cy := at(s.Args[1])
+				z.QuadTo(bx, by, cx, cy)
+			case sfnt.SegmentOpCubeTo:
+				bx, by := at(s.Args[0])
+				cx, cy := at(s.Args[1])
+				dx, dy := at(s.Args[2])
+				z.CubeTo(bx, by, cx, cy, dx, dy)
+			}
 		}
 	}
 	m := image.NewAlpha(image.Rect(0, 0, x1-x0, y1-y0))
@@ -146,18 +178,18 @@ func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, 
 		i += n
 		g, kern, adv := run.Glyph(r)
 		pen += kern
-		if g != 0 && r != ' ' && r != '\t' && r != 0xa0 {
+		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
 			gx := x + pen*p.s
 			ix := math.Floor(gx)
 			sub := uint8(math.Floor((gx - ix) * 4))
-			gi := p.glyph(f, g, size, sub, obl)
+			gi := p.glyph(g.Font, g.ID, size, sub, obl || g.Oblique, g.Bold)
 			if gi.mask != nil {
 				r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
 				if r.Overlaps(bounds) {
 					draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
 				}
 			}
-		} else if g == 0 && !font.IsZeroWidth(r) && r > ' ' && r != 0xa0 {
+		} else if g.ID == 0 && !font.IsZeroWidth(r) && r > ' ' && r != 0xa0 {
 			// a character the fonts lack: an outlined box
 			w := adv * p.s
 			gx := x + pen*p.s
@@ -178,6 +210,45 @@ func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, 
 	return pen * p.s
 }
 
+// drawIcons draws icon font text: each word as the ligature glyph that
+// sets it, a word the font forms none of as 1em of blank, as layout
+// measures them (layout.IconWidth).
+func (p *painter) drawIcons(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA) {
+	if c.A == 0 || size <= 0 {
+		return
+	}
+	cssSize := size / p.s
+	space := f.Advance(' ', cssSize) + st.WordSpacing + st.LetterSpacing
+	src := image.NewUniform(c)
+	pen := 0.0 // device px
+	for i := 0; i < len(s); {
+		if s[i] == ' ' || s[i] == '\t' || s[i] == '\n' {
+			pen += space*p.s + wordGap
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] != ' ' && s[j] != '\t' && s[j] != '\n' {
+			j++
+		}
+		word := s[i:j]
+		i = j
+		g, adv, ok := f.Ligature(word, cssSize)
+		if !ok {
+			pen += size
+			continue
+		}
+		gx := x + pen
+		ix := math.Floor(gx)
+		gi := p.glyph(g.Font, g.ID, size, uint8(math.Floor((gx-ix)*4)), obl || g.Oblique, g.Bold)
+		if gi.mask != nil {
+			r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, int(math.Round(y))+gi.off.Y))
+			draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+		}
+		pen += adv * p.s
+	}
+}
+
 func outline(dst *image.RGBA, r image.Rectangle, c color.NRGBA) {
 	fillRect(dst, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+1), c)
 	fillRect(dst, image.Rect(r.Min.X, r.Max.Y-1, r.Max.X, r.Max.Y), c)
@@ -195,9 +266,10 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 	if e := fr.Ellipsis; e != nil {
 		defer p.ellipsis(dst, b, fr, e)
 	}
-	if fr.Text == "" || st.IconFont {
-		return // icon fonts: scout has no glyphs for their ligatures
+	if fr.Text == "" {
+		return
 	}
+	icons := layout.IconLigatures(st, fr.Text)
 	text, w := fr.Text, fr.W
 	if fr.Trunc {
 		text, w = fr.Text[:fr.TruncN], fr.TruncW
@@ -214,6 +286,10 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 		dc = st.Color
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, deco color.NRGBA) {
+		if icons {
+			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
+			return
+		}
 		p.drawString(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 		if st.Decoration != 0 {
 			p.decorate(dst, st.Decoration, f, size, x+dx, y+dy, w*p.s, deco)

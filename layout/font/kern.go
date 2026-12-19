@@ -107,7 +107,10 @@ func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
 	want := map[int]bool{}
 	for i, n := 0, features.u16(0); i < n; i++ {
 		rec := 2 + 6*i
-		if string(features.b[rec:min(rec+4, len(features.b))]) != "kern" {
+		if rec+6 > len(features.b) {
+			break
+		}
+		if string(features.b[rec:rec+4]) != "kern" {
 			continue
 		}
 		ft := features.sub(features.u16(rec + 4))
@@ -122,7 +125,7 @@ func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
 		}
 		lk := lookups.sub(lookups.u16(2 + 2*li))
 		typ := lk.u16(0)
-		for si, n := 0, lk.u16(4); si < n; si++ {
+		for si, n := 0, lk.u16(4); si < n && len(k.subs) < maxSubtables; si++ {
 			st := lk.sub(lk.u16(6 + 2*si))
 			t := typ
 			if t == 9 && st.u16(0) == 1 {
@@ -139,6 +142,10 @@ func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
 	}
 	return k
 }
+
+// maxSubtables bounds the subtables read from a font's GPOS or GSUB
+// table (each expands its coverage to an array of the font's glyphs).
+const maxSubtables = 256
 
 func valueSize(format int) int { return 2 * bits.OnesCount(uint(format&0xff)) }
 
@@ -161,13 +168,15 @@ func parsePairPos(st reader, numGlyphs int) (kernSub, bool) {
 	sz1, sz2 := valueSize(vf1), valueSize(vf2)
 	switch format {
 	case 1:
-		n := st.u16(8)
+		// (counts are bounded by the data they describe: a malformed font
+		// cannot make large allocations)
+		n := min(st.u16(8), max(len(st.b)-10, 0)/2)
 		s.sets = make([][]kernPair, n)
 		for i := 0; i < n; i++ {
 			ps := st.sub(st.u16(10 + 2*i))
-			cnt := ps.u16(0)
-			set := make([]kernPair, 0, cnt)
 			rec := 2 + sz1 + sz2
+			cnt := min(ps.u16(0), max(len(ps.b)-2, 0)/rec)
+			set := make([]kernPair, 0, cnt)
 			for j := 0; j < cnt; j++ {
 				o := 2 + j*rec
 				set = append(set, kernPair{second: uint16(ps.u16(o)), adv: xAdvance(ps, o+2, vf1)})
@@ -179,9 +188,12 @@ func parsePairPos(st reader, numGlyphs int) (kernSub, bool) {
 		s.class1 = parseClassDef(st.sub(st.u16(8)), numGlyphs)
 		s.class2 = parseClassDef(st.sub(st.u16(10)), numGlyphs)
 		n1, n2 := st.u16(12), st.u16(14)
+		rec := sz1 + sz2
+		if n2 == 0 || rec == 0 || n1*n2*rec > len(st.b) {
+			return s, false
+		}
 		s.n2 = n2
 		s.vals = make([]int16, n1*n2)
-		rec := sz1 + sz2
 		for i := 0; i < n1; i++ {
 			for j := 0; j < n2; j++ {
 				s.vals[i*n2+j] = xAdvance(st, 16+(i*n2+j)*rec, vf1)
@@ -205,11 +217,13 @@ func parseCoverage(c reader, numGlyphs int) []int32 {
 			}
 		}
 	case 2:
+		budget := maxRangeGlyphs
 		for i, n := 0, c.u16(2); i < n; i++ {
 			o := 4 + 6*i
 			start, end, idx := c.u16(o), c.u16(o+2), c.u16(o+4)
-			for g := start; g <= end && g < numGlyphs; g++ {
+			for g := start; g <= end && g < numGlyphs && budget > 0; g++ {
 				cov[g] = int32(idx + g - start)
+				budget--
 			}
 		}
 	}
@@ -227,11 +241,13 @@ func parseClassDef(c reader, numGlyphs int) []uint16 {
 			}
 		}
 	case 2:
+		budget := maxRangeGlyphs
 		for i, n := 0, c.u16(2); i < n; i++ {
 			o := 4 + 6*i
 			start, end, v := c.u16(o), c.u16(o+2), c.u16(o+4)
-			for g := start; g <= end && g < numGlyphs; g++ {
+			for g := start; g <= end && g < numGlyphs && budget > 0; g++ {
 				cls[g] = uint16(v)
+				budget--
 			}
 		}
 	}

@@ -51,8 +51,11 @@ func TestEmBox(t *testing.T) {
 
 func TestParse(t *testing.T) {
 	mono, _ := Face(Mono, 400, false)
-	if _, err := Parse([]byte("wOF2\x00\x01\x00\x00"), ""); !errors.Is(err, ErrFormat) {
-		t.Errorf("WOFF2: %v, want ErrFormat", err)
+	if _, err := Parse([]byte("%!PS-AdobeFont-1.0"), ""); !errors.Is(err, ErrFormat) {
+		t.Errorf("Type 1: %v, want ErrFormat", err)
+	}
+	if _, err := Parse([]byte("wOF2\x00\x01\x00\x00"), ""); err == nil {
+		t.Error("a truncated WOFF2 font parsed")
 	}
 	for name, data := range map[string][]byte{"ttf": mono.data, "woff": encodeWOFF(t, mono.data)} {
 		f, err := Parse(data, "")

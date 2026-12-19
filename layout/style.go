@@ -610,7 +610,11 @@ type Style struct {
 	Isolated bool
 
 	// Text
-	FontFamily    []string
+	FontFamily []string
+	// Face is the font when FontFamily names web fonts: a composite of
+	// their faces and an embedded fallback (font.NewComposite); nil for
+	// the embedded font of FontFamily (font.Lookup).
+	Face          *font.Font
 	FontSize      float64
 	FontWeight    int
 	Italic        bool
@@ -749,8 +753,9 @@ type Style struct {
 	// inset(top right bottom left).
 	ClipKind ClipKind
 	ClipBox  [4]Length
-	// IconFont: the text is in an icon web font scout does not load;
-	// each word (ligature name) takes 1em and paints nothing.
+	// IconFont: the text is in an icon web font scout has not loaded or
+	// cannot set (ligatures); each word (ligature name) takes 1em and
+	// paints nothing.
 	IconFont bool
 	// NativeAppearance: a form control painted in the platform's look
 	// (appearance: auto, and no author background, border or radius),
@@ -852,6 +857,7 @@ func Inherit(parent *Style) *Style {
 	}
 	s.Visibility = parent.Visibility
 	s.FontFamily = parent.FontFamily
+	s.Face = parent.Face
 	s.FontSize = parent.FontSize
 	s.FontWeight = parent.FontWeight
 	s.Italic = parent.Italic
@@ -923,9 +929,12 @@ func (s *Style) clipsAxes() (x, y bool) {
 // absolutely positioned descendants.
 func (s *Style) containsAbs() bool { return s.isPositioned() || s.Transform != nil || s.contained() }
 
-// Font returns the font face of a style and whether it is synthesized
-// oblique (no italic face).
+// Font returns the font of a style and whether it is synthesized oblique
+// (no italic face; a composite's faces say so per glyph).
 func (s *Style) Font() (*font.Font, bool) {
+	if s.Face != nil {
+		return s.Face, false
+	}
 	return font.Lookup(s.FontFamily, s.FontWeight, s.Italic)
 }
 

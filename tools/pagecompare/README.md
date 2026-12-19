@@ -44,9 +44,10 @@ ran differently): paths after the first mismatch are not compared.
   painting, not the site's scripts, ads or the news of the minute. When a
   sheet cannot be fetched, scout's serialization of the rules it parsed
   stands in, and a rule scout dropped is then missing for Chrome too.
-- `-font Arial` forces one font on every element: scout draws text with
-  its own metric-compatible fonts and loads no web fonts, so without it
-  every text width differs a little.
+- `-font Arial` forces one font on every element: scout sets text
+  without shaping or hinting, and in its own metric-compatible fonts
+  where a page names system fonts, so without it every text width
+  differs a little.
 - `-no-js` turns off the page's JavaScript in both.
 - Chrome runs headless with the light color scheme and the viewport of
   `-viewport` (1440x900), as scout does.

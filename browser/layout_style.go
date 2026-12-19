@@ -455,9 +455,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if w, err := strconv.Atoi(get("font-weight")); err == nil {
 		st.FontWeight = w
 	}
-	if fst := get("font-style"); fst == "italic" || strings.HasPrefix(fst, "oblique") {
+	fst := get("font-style")
+	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
+	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"))
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):

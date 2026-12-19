@@ -1,0 +1,399 @@
+package browser
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fontSite serves pages and fonts and records the font requests.
+type fontSite struct {
+	mu    sync.Mutex
+	files map[string]siteFile
+	reqs  []*http.Request
+}
+
+type siteFile struct {
+	typ  string
+	body []byte
+	hdr  map[string]string
+}
+
+func (s *fontSite) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	f, ok := s.files[r.URL.Host+r.URL.Path]
+	if strings.HasSuffix(r.URL.Path, ".ttf") || strings.HasSuffix(r.URL.Path, ".woff2") {
+		s.reqs = append(s.reqs, r)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}
+	h := http.Header{"Content-Type": {f.typ}}
+	for k, v := range f.hdr {
+		h.Set(k, v)
+	}
+	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(f.body)), Request: r}, nil
+}
+
+func (s *fontSite) fontRequests() []*http.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*http.Request(nil), s.reqs...)
+}
+
+// testFont returns an embedded font's TrueType data.
+func testFont(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../layout/font/fonts/" + name + ".ttf.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func newFontSite(t *testing.T, page string) *fontSite {
+	mono := testFont(t, "LiberationMono-Regular")
+	return &fontSite{files: map[string]siteFile{
+		"a.test/index.html": {typ: "text/html", body: []byte(page)},
+		"a.test/mono.ttf":   {typ: "font/ttf", body: mono},
+		"b.test/cors.ttf":   {typ: "font/ttf", body: mono, hdr: map[string]string{"Access-Control-Allow-Origin": "*"}},
+		"b.test/nocors.ttf": {typ: "font/ttf", body: mono},
+	}}
+}
+
+func fontNavigate(t *testing.T, opts Options, site *fontSite) *Page {
+	t.Helper()
+	opts.Transport = site
+	b := New(opts)
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, "https://a.test/index.html"); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const fontPage = `<!doctype html>
+<style>
+@font-face { font-family: "Web Fixed"; src: url(missing.woff2) format("woff2"), url(mono.ttf) format("truetype"); }
+@font-face { font-family: Cross; src: url(https://b.test/cors.ttf); }
+@font-face { font-family: NoCors; src: url(https://b.test/nocors.ttf); }
+@font-face { font-family: Caps; src: url(mono.ttf); unicode-range: U+41-5A; }
+@font-face { font-family: Unused; src: url(unused.ttf); }
+body { font: 20px Arial; margin: 0 }
+span { white-space: pre }
+</style>
+<span id=a style="font-family: 'Web Fixed', sans-serif">iiiiiiiiii</span><br>
+<span id=b style="font-family: Cross">iiiiiiiiii</span><br>
+<span id=c style="font-family: NoCors">iiiiiiiiii</span><br>
+<span id=d style="font-family: Caps">IIIIIiiiii</span><br>
+<span id=e>iiiiiiiiii</span>
+`
+
+// widths returns the widths of the spans a through e.
+func fontWidths(t *testing.T, p *Page) string {
+	t.Helper()
+	return eval(t, p, `['a','b','c','d','e'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ')`)
+}
+
+// TestWebFontsPainting loads the fonts of @font-face rules when a
+// screenshot paints the page: until then text measures in the embedded
+// fallback fonts.
+func TestWebFontsPainting(t *testing.T) {
+	site := newFontSite(t, fontPage)
+	p := fontNavigate(t, Options{}, site)
+	// Arial's i is 0.222 em, Liberation Mono's 0.6
+	const sans, mono = "44.4375", "120.015625"
+	// (Caps: Arial's I is 0.278 em)
+	if got, want := fontWidths(t, p), strings.Join([]string{sans, sans, sans, "50", sans}, " "); got != want {
+		t.Errorf("before painting: %s, want %s", got, want)
+	}
+	if n := len(site.fontRequests()); n != 0 {
+		t.Errorf("%d font requests before painting", n)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// NoCors: blocked. Caps: its five capitals in mono, its five i in
+	// the fallback.
+	if got, want := fontWidths(t, p), strings.Join([]string{mono, mono, sans, "82.234375", sans}, " "); got != want {
+		t.Errorf("after painting: %s, want %s", got, want)
+	}
+	var paths []string
+	for _, r := range site.fontRequests() {
+		paths = append(paths, r.URL.Host+r.URL.Path)
+		if r.Header.Get("Sec-Fetch-Dest") != "font" || r.Header.Get("Sec-Fetch-Mode") != "cors" {
+			t.Errorf("%s: Sec-Fetch-Dest %q, Sec-Fetch-Mode %q", r.URL, r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Sec-Fetch-Mode"))
+		}
+		if o := r.Header.Get("Origin"); (r.URL.Host == "b.test") != (o == "https://a.test") {
+			t.Errorf("%s: Origin %q", r.URL, o)
+		}
+	}
+	// each file once (mono.ttf serves two families), none for Unused
+	if got := strings.Join(paths, " "); got != "a.test/missing.woff2 a.test/mono.ttf b.test/cors.ttf b.test/nocors.ttf" &&
+		!sameWords(got, "a.test/missing.woff2 a.test/mono.ttf b.test/cors.ttf b.test/nocors.ttf") {
+		t.Errorf("requests: %s", got)
+	}
+}
+
+func sameWords(a, b string) bool {
+	x, y := strings.Fields(a), strings.Fields(b)
+	if len(x) != len(y) {
+		return false
+	}
+	seen := map[string]int{}
+	for _, w := range x {
+		seen[w]++
+	}
+	for _, w := range y {
+		if seen[w]--; seen[w] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// TestWebFontsEager loads fonts as layout asks for them with LoadFonts:
+// the load event waits for them.
+func TestWebFontsEager(t *testing.T) {
+	site := newFontSite(t, fontPage+`<script>
+document.body.offsetWidth; // (a layout before load asks for the fonts)
+const widths = () => ['a','b','c','d','e'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ');
+window.onload = () => { window.atLoad = widths(); };
+</script>`)
+	p := fontNavigate(t, Options{LoadFonts: true}, site)
+	deadline := time.Now().Add(5 * time.Second)
+	for eval(t, p, `String(window.atLoad)`) == "undefined" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got, want := eval(t, p, `window.atLoad`), "120.015625 120.015625 44.4375 82.234375 44.4375"; got != want {
+		t.Errorf("widths at load: %s, want %s", got, want)
+	}
+}
+
+func TestFontFaceDescriptors(t *testing.T) {
+	_, p := newTestPage(t)
+	// unicode-range keeps its ranges (css-syntax-3 §7.1) and serializes
+	// as Chrome does
+	if got := eval(t, p, `(() => {
+		const s = document.createElement('style');
+		s.textContent = '@font-face { font-family: X; src: url(a.ttf); unicode-range: U+41-5A, u+0000-00ff, U+4??, U+1F600; }' +
+			'@font-face { font-family: Y; src: url(a.ttf); unicode-range: U+5A-41; }';
+		document.head.append(s);
+		return [...s.sheet.cssRules].map(r => r.cssText).join(' ');
+	})()`); got != `@font-face { font-family: X; src: url("a.ttf"); unicode-range: U+41-5A, U+0-FF, U+400-4FF, U+1F600; } @font-face { font-family: Y; src: url("a.ttf"); }` {
+		t.Errorf("cssText: %s", got)
+	}
+	base, _ := url.Parse("https://a.test/css/site.css")
+	var srcs []string
+	for _, s := range parseFontSrc(`local("Inter Regular"), url(a.eot) format("embedded-opentype"), url(b.woff2) format("woff2"),
+		url("c.ttf") format(truetype) tech(variations), url(d.ttf) tech(color-COLRv1), url(e.svg#f) format("svg"), url(/f.woff)`, base) {
+		switch {
+		case s.url == nil:
+			srcs = append(srcs, "local")
+		case fontFormatOK(s.format):
+			srcs = append(srcs, s.url.String())
+		}
+	}
+	// (local() sources and unknown formats are passed over when loading;
+	// a technology scout lacks drops the source)
+	if got := strings.Join(srcs, " "); got != "local https://a.test/css/b.woff2 https://a.test/css/c.ttf https://a.test/f.woff" {
+		t.Errorf("src: %s", got)
+	}
+}
+
+// TestFontMatching follows css-fonts-4 §5.2's order of stretches, styles
+// and weights.
+func TestFontMatching(t *testing.T) {
+	face := func(name string, w0, w1 int, style int, stretch float64) *webFace {
+		return &webFace{family: name, wmin: w0, wmax: w1, style: style, stretch: [2]float64{stretch, stretch}}
+	}
+	light, regular, bold, black := face("light", 300, 300, styleNormal, 100), face("regular", 400, 400, styleNormal, 100),
+		face("bold", 700, 700, styleNormal, 100), face("black", 900, 900, styleNormal, 100)
+	italic, variable := face("italic", 400, 400, styleItalic, 100), face("variable", 100, 900, styleNormal, 100)
+	narrow, wide := face("narrow", 400, 400, styleNormal, 75), face("wide", 400, 400, styleNormal, 125)
+	fixed := []*webFace{light, regular, bold, black, italic}
+	for _, tc := range []struct {
+		faces   []*webFace
+		weight  int
+		style   int
+		stretch float64
+		want    string
+	}{
+		{fixed, 400, styleNormal, 100, "regular"},
+		{fixed, 500, styleNormal, 100, "regular"}, // 400–500: lighter before heavier
+		{fixed, 450, styleNormal, 100, "regular"},
+		{fixed, 600, styleNormal, 100, "bold"}, // over 500: heavier first
+		{fixed, 800, styleNormal, 100, "black"},
+		{fixed, 950, styleNormal, 100, "black"},
+		{fixed, 350, styleNormal, 100, "light"}, // under 400: lighter first
+		{fixed, 200, styleNormal, 100, "light"},
+		{fixed, 700, styleItalic, 100, "italic"}, // the style before the weight
+		{fixed, 400, styleOblique, 100, "italic"},
+		{[]*webFace{light, bold}, 450, styleNormal, 100, "light"},
+		{[]*webFace{bold, black}, 400, styleNormal, 100, "bold"},
+		{[]*webFace{light, variable}, 650, styleNormal, 100, "variable"},
+		{[]*webFace{regular}, 700, styleItalic, 100, "regular"},
+		{[]*webFace{narrow, wide, bold}, 400, styleNormal, 100, "bold"}, // the stretch before the weight
+		{[]*webFace{narrow, wide}, 100, styleNormal, 90, "narrow"},      // narrower first at 100% and below
+		{[]*webFace{narrow, wide}, 400, styleNormal, 110, "wide"},       // wider first above
+	} {
+		wf := &webFonts{}
+		for _, f := range tc.faces {
+			g := *f
+			g.family = "f"
+			wf.css = append(wf.css, &g)
+		}
+		var got []string
+		for _, f := range wf.match("F", tc.weight, tc.style, tc.stretch) {
+			for _, o := range tc.faces {
+				if o.wmin == f.wmin && o.wmax == f.wmax && o.style == f.style && o.stretch == f.stretch {
+					got = append(got, o.family)
+				}
+			}
+		}
+		if strings.Join(got, ",") != tc.want {
+			t.Errorf("weight %v style %d stretch %v: %v, want %s", tc.weight, tc.style, tc.stretch, got, tc.want)
+		}
+	}
+}
+
+// TestFontSynthesis slants and emboldens faces that lack the style or
+// weight, unless font-synthesis says not to.
+func TestFontSynthesis(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+@font-face { font-family: W; src: url(mono.ttf); }
+@font-face { font-family: W; src: url(mono.ttf); font-weight: 600 900; }
+</style><p style="font-family: W">x</p>`)
+	p := fontNavigate(t, Options{}, site)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Do(func(c *Context) {
+		for _, tc := range []struct {
+			weight        int
+			style, synth  string
+			bold, oblique bool
+		}{
+			{400, "normal", "", false, false},
+			{700, "normal", "", false, false}, // the 600–900 face
+			{400, "italic", "", false, true},
+			{400, "oblique 10deg", "none", false, false},
+			{700, "italic", "weight", false, false},
+		} {
+			f := c.webFont([]string{"W"}, tc.weight, tc.style, "100%", tc.synth)
+			if f == nil {
+				t.Fatalf("%+v: no web font", tc)
+			}
+			run := f.NewRun(16)
+			g, _, _ := run.Glyph('x')
+			if g.ID == 0 || g.Bold != tc.bold || g.Oblique != tc.oblique {
+				t.Errorf("%+v: glyph %+v", tc, g)
+			}
+		}
+	})
+	site = newFontSite(t, `<!doctype html><style>
+@font-face { font-family: R; src: url(mono.ttf); }
+</style><p style="font-family: R">x</p>`)
+	p = fontNavigate(t, Options{}, site)
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Do(func(c *Context) {
+		run := c.webFont([]string{"R"}, 700, "normal", "100%", "").NewRun(16)
+		if g, _, _ := run.Glyph('x'); !g.Bold {
+			t.Errorf("bold not synthesized: %+v", g)
+		}
+	})
+}
+
+// TestWebFontsCompositor loads the fonts a compositor's frame lays out
+// text in, and asks for a frame when they have loaded.
+func TestWebFontsCompositor(t *testing.T) {
+	site := newFontSite(t, fontPage)
+	p := fontNavigate(t, Options{}, site)
+	changed := make(chan struct{}, 8)
+	cp := p.NewCompositor(func() { changed <- struct{}{} })
+	if _, err := cp.Frame(CompositeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no change after the fonts loaded")
+	}
+	f, err := cp.Frame(CompositeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.LayersChanged && len(f.Tiles) == 0 {
+		t.Errorf("the frame after the fonts loaded painted nothing")
+	}
+	if got := fontWidths(t, p); !strings.HasPrefix(got, "120.015625 120.015625 ") {
+		t.Errorf("widths after loading: %s", got)
+	}
+}
+
+// TestIconFonts paints icon fonts: a ligature (Material Icons' "home")
+// and a private-use character, once the font has loaded.
+func TestIconFonts(t *testing.T) {
+	icons, err := os.ReadFile("../layout/font/testdata/icons/MaterialIcons-subset.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := newFontSite(t, `<!doctype html><style>
+@font-face { font-family: 'Material Icons'; src: url(icons.ttf) format('truetype'); }
+body { margin: 0; background: white }
+span { font-family: 'Material Icons'; font-size: 48px; line-height: 1; position: absolute; top: 0; color: black }
+</style><span id=lig style="left: 0">home</span><span id=pua style="left: 100px">&#xe88a;</span><span id=none style="left: 200px">nosuchicon</span>`)
+	site.files["a.test/icons.ttf"] = siteFile{typ: "font/ttf", body: icons}
+	p := fontNavigate(t, Options{}, site)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	img, err := p.ScreenshotImage(ctx, ScreenshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ink := func(x0 int) int {
+		n := 0
+		for y := 0; y < 48; y++ {
+			for x := x0; x < x0+48; x++ {
+				if c := img.RGBAAt(x, y); c.R < 128 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	// the house fills a good part of its 48px square; an unknown name
+	// stays blank
+	if a, b, c := ink(0), ink(100), ink(200); a < 300 || a != b || c != 0 {
+		t.Errorf("ink: ligature %d, private use %d, unknown %d", a, b, c)
+	}
+	if got := eval(t, p, `['lig','pua','none'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ')`); got != "48 48 48" {
+		t.Errorf("widths: %s", got)
+	}
+}

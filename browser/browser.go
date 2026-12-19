@@ -54,6 +54,12 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
+	// LoadFonts fetches the web fonts of @font-face rules when layout first
+	// sets text in them, as Chrome does, and the document's load event
+	// waits for them. By default fonts are fetched when the page is
+	// painted (screenshots, Compositor, Renderer), and layout measures
+	// text in the embedded fallback fonts until then (fonts.go).
+	LoadFonts bool
 	// Video and Audio say what the media elements play: the types and
 	// codecs that canPlayType, MediaSource.isTypeSupported and
 	// navigator.mediaCapabilities take. Media of those types load and
@@ -84,7 +90,8 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
-	blobs    sync.Map // blob URL store: URL -> blobEntry (blob_urls.go)
+	blobs    sync.Map  // blob URL store: URL -> blobEntry (blob_urls.go)
+	fonts    fontCache // web fonts loaded, by URL (fonts.go)
 }
 
 // New creates a Browser.
