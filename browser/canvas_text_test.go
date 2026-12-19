@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -456,6 +457,8 @@ func woffEncode(otf []byte) []byte {
 // Chrome's values.
 func TestCanvasWebFont(t *testing.T) {
 	mono, bold, serif := fontFile(t, "LiberationMono-Regular"), fontFile(t, "LiberationMono-Bold"), fontFile(t, "LiberationSerif-Regular")
+	// Noto Serif as Google Fonts serves it in WOFF2 and in WOFF 1.0
+	noto2, noto1 := notoFile(t, "woff2"), notoFile(t, "woff")
 	var mu sync.Mutex
 	var fetched []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -469,6 +472,8 @@ func TestCanvasWebFont(t *testing.T) {
 @font-face { font-family: Webby; font-weight: bold; src: url(mono-bold.ttf); }
 @font-face { font-family: Ranged; src: url(mono.ttf); unicode-range: U+0000-007F; }
 @font-face { font-family: Ranged; src: url(serif.ttf); unicode-range: U+80-24F; }
+@font-face { font-family: Twoff; src: url(noto.woff2) format("woff2"); }
+@font-face { font-family: Woffy; src: url(noto.woff) format("woff"); }
 </style><canvas id=c></canvas><script>
 const R = window.R = {};
 const g = c.getContext('2d');
@@ -495,6 +500,11 @@ R.before = W('16px Webby', 'Hello, world!');
   R.buffy = W('16px Buffy', 'Hello');
   R.status = document.fonts.status;
   R.range = document.styleSheets[0].cssRules[2].cssText;
+  R.twoffBefore = W('16px Twoff', 'Wimbledon');
+  await document.fonts.load('16px Twoff');
+  await document.fonts.load('16px Woffy');
+  R.twoff = M('16px Twoff', 'Wimbledon');
+  R.woffy = M('16px Woffy', 'Wimbledon');
   R.done = true;
 })().catch((e) => { R.error = String(e); R.done = true; });
 </script>`)
@@ -507,6 +517,10 @@ R.before = W('16px Webby', 'Hello, world!');
 			body = mono
 		case "/serif.ttf":
 			body = serif
+		case "/noto.woff2":
+			body = noto2
+		case "/noto.woff":
+			body = noto1
 		default:
 			http.NotFound(w, r)
 		}
@@ -534,6 +548,8 @@ R.before = W('16px Webby', 'Hello, world!');
 		Before, After, Ranged, RangedA float64
 		Buffy                          float64
 		Metrics, Bold                  []float64
+		TwoffBefore                    float64
+		Twoff, Woffy                   []float64
 		RangedStatus, BuffyStatus      string
 		Status, Range                  string
 	}
@@ -568,14 +584,29 @@ R.before = W('16px Webby', 'Hello, world!');
 	if !strings.Contains(r.Range, "unicode-range: U+0-7F;") {
 		t.Errorf("the @font-face rule serializes as %q, want unicode-range: U+0-7F", r.Range)
 	}
+	// a face with only a WOFF2 source measures in its font once loaded: as
+	// the same font does from WOFF 1.0, not as the fallback did
+	if !near(r.TwoffBefore, 80.03125) || len(r.Twoff) != 7 || !slices.Equal(r.Twoff, r.Woffy) || math.Abs(r.Twoff[0]-r.TwoffBefore) < 1 {
+		t.Errorf("the WOFF2 face measures 'Wimbledon' %v (%v before it loaded), want its WOFF's %v (the fallback's 80.03125 before)", r.Twoff, r.TwoffBefore, r.Woffy)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	got := strings.Join(fetched, ", ")
-	for _, want := range []string{"/missing.woff2 font", "/mono.woff font", "/mono-bold.ttf font", "/mono.ttf font", "/serif.ttf font"} {
+	for _, want := range []string{"/missing.woff2 font", "/mono.woff font", "/mono-bold.ttf font", "/mono.ttf font", "/serif.ttf font", "/noto.woff2 font", "/noto.woff font"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("requests %q lack %q", got, want)
 		}
 	}
+}
+
+// notoFile reads layout/font's Noto Serif test font in WOFF2 or WOFF.
+func notoFile(t *testing.T, ext string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../layout/font/testdata/woff/notoserif-latin." + ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // inkBox is the box of a canvas's pixels whose channel ch exceeds 40.
