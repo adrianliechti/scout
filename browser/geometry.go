@@ -68,6 +68,12 @@ func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	}
 	if pb != nil {
 		pr := pb.PaddingBox()
+		if fc := b.FieldsetContainer(); fc != nil && fc.Parent == pb {
+			// Chrome: from the fieldset's content box, which contains
+			// it, less the fieldset's border
+			pr = fc.BorderBox()
+			pr.X, pr.Y = pr.X+pb.Border[layout.Left], pr.Y+pb.Border[layout.Top]
+		}
 		x -= pr.X
 		y -= pr.Y
 	}

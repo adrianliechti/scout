@@ -28,3 +28,18 @@ func TestFieldsetGeometry(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// TestFieldsetOffsets covers the offsets of a positioned fieldset's
+// content, with Chrome's values: an absolutely positioned box's
+// containing block is the fieldset's content box, below the legend, and
+// Chrome measures its offsets from that box less the fieldset's border
+// (scrolling aside).
+func TestFieldsetOffsets(t *testing.T) {
+	got := anchorCase(t, `<fieldset id=f style="position:relative;border:5px solid;padding:3px 7px"><legend id=l>Pos</legend><div id=a style="position:absolute;top:10px;left:20px">abs</div><div id=b>x<span id=s style="position:absolute">sp</span></div></fieldset>
+<fieldset id=g style="position:relative;height:60px;overflow:auto"><legend>Scr</legend><div style="height:200px"></div><div id=c style="position:absolute;top:30px;left:4px">abs</div></fieldset>`,
+		`(document.getElementById("g").scrollTop = 20, ["l", "a", "b", "s", "c"].map(id => { const e = document.getElementById(id); return [e.offsetLeft, e.offsetTop, e.offsetParent.id].join(",") }).join(" "))`)
+	want := "7,-5,f 15,5,f 7,16,f 10,-2,f 2,28,g"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

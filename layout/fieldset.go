@@ -279,6 +279,20 @@ func (b *Box) ScrollNode() *html.Node {
 	return b.Node
 }
 
+// FieldsetContainer returns the content box of a fieldset that is the
+// containing block of b, an absolutely or fixed positioned box (nil when
+// another box is): the box Chrome measures its offsetLeft and offsetTop
+// from.
+func (b *Box) FieldsetContainer() *Box {
+	if b == nil || b.Style == nil || b.kind == kText || !b.Style.isOutOfFlow() {
+		return nil
+	}
+	if cb := cbBoxOf(b); cb != nil && cb.fs == fsContent {
+		return cb
+	}
+	return nil
+}
+
 // LegendGap returns how a fieldset's box with a rendered legend paints
 // its decorations (Chrome's FieldsetPainter): its background, shadows
 // and border in its border box less inset on the block-start side, by
