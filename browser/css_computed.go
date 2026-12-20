@@ -449,6 +449,10 @@ func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 	if ps := c.cssParentStyle(es); ps != nil {
 		return c.cssGet(ps, prop)
 	}
+	if prop == "color" {
+		// CanvasText, in the root's color scheme
+		return c.cssColorIn(es, cssInitial(prop), "")
+	}
 	return cssInitial(prop)
 }
 
@@ -966,6 +970,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	if strings.EqualFold(spec, "-webkit-fill-available") {
 		spec = "stretch" // a legacy alias
 	}
+	if info.hasColors {
+		spec = c.cssSchemeIn(es, spec) // light-dark() and system colors in them
+	}
 	switch prop {
 	case "display":
 		return c.cssComputeDisplay(es, spec)
@@ -984,7 +991,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if strings.EqualFold(spec, "currentcolor") {
 			return c.cssInherited(es, "color")
 		}
-		return cssColorComputed(spec, c.cssInherited(es, "color"))
+		return c.cssColorIn(es, spec, c.cssInherited(es, "color"))
 	case "position":
 		return spec
 	case "writing-mode":
@@ -1047,7 +1054,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 					t = c.cssResolveURLs(t, base)
 				}
 			default:
-				t = cssColorComputed(t, c.cssGet(es, "color"))
+				t = c.cssColorIn(es, t, c.cssGet(es, "color"))
 			}
 			parts = append(parts, t)
 		}
@@ -1119,7 +1126,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if strings.EqualFold(spec, "currentcolor") {
 			return c.cssGet(es, "color")
 		}
-		return cssColorComputed(spec, c.cssGet(es, "color"))
+		return c.cssColorIn(es, spec, c.cssGet(es, "color"))
 	case pkBorderWidth:
 		switch spec {
 		case "thin":
@@ -1160,6 +1167,14 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return cssComputeTimes(spec)
 	}
 	return c.cssComputeAny(es, prop, spec, base)
+}
+
+// cssSchemeColorProps are the properties that are not colors but have
+// colors (shadows, filters, gradients): their light-dark() functions and
+// system colors are resolved in the element's color scheme.
+var cssSchemeColorProps = []string{
+	"background-image", "mask-image", "border-image-source", "list-style-image", "shape-outside", "box-shadow",
+	"text-shadow", "filter", "backdrop-filter", "scrollbar-color", "-webkit-box-reflect",
 }
 
 // cssComputeMathValue computes a math function of numbers, angles, times
@@ -1380,7 +1395,7 @@ func cssComputeGradient(v *cssValue) {
 			}
 			x := p[0]
 			if _, kw, ok := cssParseColor(&x); ok && kw == "" && !(x.isToken(tkIdent) && cssGradientKeyword(x.tok.value)) {
-				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "")
+				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "", false) // (scheme resolved: cssSchemeIn)
 				continue
 			} else if ok && kw == "currentcolor" {
 				color = "currentcolor"

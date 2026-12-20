@@ -55,19 +55,33 @@ var cssColorFunctions = map[string]bool{
 	"oklch": true, "color": true, "color-mix": true, "light-dark": true, "contrast-color": true, "device-cmyk": true,
 }
 
-var cssSystemColors = map[string]uint32{
-	"canvas": 0xffffff, "canvastext": 0x000000, "linktext": 0x0000ee, "visitedtext": 0x551a8b,
-	"activetext": 0xff0000, "buttonface": 0xefefef, "buttontext": 0x000000, "buttonborder": 0x767676,
-	"field": 0xffffff, "fieldtext": 0x000000, "highlight": 0xb5d5ff, "highlighttext": 0x000000,
-	"selecteditem": 0x0078d7, "selecteditemtext": 0xffffff, "mark": 0xffff00, "marktext": 0x000000,
-	"graytext": 0x6d6d6d, "accentcolor": 0x0075ff, "accentcolortext": 0xffffff,
-	"activeborder": 0xffffff, "activecaption": 0xcccccc, "appworkspace": 0xffffff, "background": 0x6363ce,
-	"buttonhighlight": 0xdddddd, "buttonshadow": 0x888888, "captiontext": 0x000000, "inactiveborder": 0xffffff,
-	"inactivecaption": 0xffffff, "inactivecaptiontext": 0x808080, "infobackground": 0xfbfcc5,
-	"infotext": 0x000000, "menu": 0xf7f7f7, "menutext": 0x000000, "scrollbar": 0xffffff,
-	"threeddarkshadow": 0x666666, "threedface": 0xc0c0c0, "threedhighlight": 0xdddddd,
-	"threedlightshadow": 0xc0c0c0, "threedshadow": 0x888888, "window": 0xffffff, "windowframe": 0xcccccc,
-	"windowtext": 0x000000, "-webkit-link": 0x0000ee, "-webkit-activelink": 0xff0000,
+// cssSystemColors are the system colors, light and dark (Chrome's: the
+// deprecated ones map to the colors CSS Color 4 gives them). Highlight
+// and HighlightText are the same in both, as on Linux and Windows.
+var cssSystemColors = map[string][2]uint32{
+	"canvas": {0xffffff, 0x121212}, "canvastext": {0x000000, 0xffffff}, "linktext": {0x0000ee, 0x9e9eff},
+	"visitedtext": {0x551a8b, 0xd0adf0}, "activetext": {0xff0000, 0xff0000}, "buttonface": {0xefefef, 0x6b6b6b},
+	"buttontext": {0x000000, 0xffffff}, "buttonborder": {0x000000, 0xffffff}, "field": {0xffffff, 0x3b3b3b},
+	"fieldtext": {0x000000, 0xffffff}, "highlight": {0xb5d5ff, 0xb5d5ff}, "highlighttext": {0x000000, 0x000000},
+	"selecteditem": {0x0078d7, 0x99c8ff}, "selecteditemtext": {0xffffff, 0x3b3b3b}, "mark": {0xffff00, 0xffff00},
+	"marktext": {0x000000, 0x000000}, "graytext": {0x808080, 0x808080}, "accentcolor": {0x0075ff, 0x0075ff},
+	"accentcolortext": {0xffffff, 0xffffff},
+	// deprecated: ButtonBorder
+	"activeborder": {0x000000, 0xffffff}, "inactiveborder": {0x000000, 0xffffff},
+	"threeddarkshadow": {0x000000, 0xffffff}, "threedhighlight": {0x000000, 0xffffff},
+	"threedlightshadow": {0x000000, 0xffffff}, "threedshadow": {0x000000, 0xffffff}, "windowframe": {0x000000, 0xffffff},
+	// ButtonFace
+	"buttonhighlight": {0xefefef, 0x6b6b6b}, "buttonshadow": {0xefefef, 0x6b6b6b}, "threedface": {0xefefef, 0x6b6b6b},
+	// Canvas
+	"activecaption": {0xffffff, 0x121212}, "appworkspace": {0xffffff, 0x121212}, "background": {0xffffff, 0x121212},
+	"inactivecaption": {0xffffff, 0x121212}, "infobackground": {0xffffff, 0x121212}, "menu": {0xffffff, 0x121212},
+	"scrollbar": {0xffffff, 0x121212}, "window": {0xffffff, 0x121212},
+	// CanvasText
+	"captiontext": {0x000000, 0xffffff}, "infotext": {0x000000, 0xffffff}, "menutext": {0x000000, 0xffffff},
+	"windowtext": {0x000000, 0xffffff},
+	// GrayText
+	"inactivecaptiontext": {0x808080, 0x808080},
+	"-webkit-link":        {0x0000ee, 0x9e9eff}, "-webkit-activelink": {0xff0000, 0xff9e9e},
 }
 
 func cssHexColor(s string) (cssRGBA, bool) {
@@ -107,9 +121,16 @@ func cssHexColor(s string) (cssRGBA, bool) {
 	return cssRGBA{}, false
 }
 
-// cssParseColor parses a color value into RGBA. keyword is set for
-// currentcolor and other keywords that compute specially.
+// cssParseColor parses a color value into RGBA, in the light color
+// scheme. keyword is set for currentcolor and other keywords that compute
+// specially.
 func cssParseColor(v *cssValue) (c cssRGBA, keyword string, ok bool) {
+	return cssParseColorIn(v, false)
+}
+
+// cssParseColorIn parses a color value into RGBA: light-dark() and the
+// system colors take their dark colors when dark is set.
+func cssParseColorIn(v *cssValue, dark bool) (c cssRGBA, keyword string, ok bool) {
 	switch {
 	case v.isToken(tkHash):
 		c, ok = cssHexColor(v.tok.value)
@@ -125,7 +146,11 @@ func cssParseColor(v *cssValue) (c cssRGBA, keyword string, ok bool) {
 		if x, found := cssNamedColors[k]; found {
 			return cssRGBA{r: float64(x >> 16), g: float64(x >> 8 & 0xff), b: float64(x & 0xff), a: 1}, "", true
 		}
-		if x, found := cssSystemColors[k]; found {
+		if xs, found := cssSystemColors[k]; found {
+			x := xs[0]
+			if dark {
+				x = xs[1]
+			}
 			return cssRGBA{r: float64(x >> 16), g: float64(x >> 8 & 0xff), b: float64(x & 0xff), a: 1}, "", true
 		}
 		return cssRGBA{}, "", false
@@ -133,7 +158,7 @@ func cssParseColor(v *cssValue) (c cssRGBA, keyword string, ok bool) {
 		if cssModernColorFunction(v) {
 			// currentcolor inside reads as black here; computed values
 			// resolve it (cssColorComputed)
-			var p cssColorParser
+			p := cssColorParser{dark: dark}
 			mc, ok := p.modern(v)
 			if !ok {
 				return cssRGBA{}, "", false
@@ -149,15 +174,20 @@ func cssParseColor(v *cssValue) (c cssRGBA, keyword string, ok bool) {
 		case "hwb":
 			return cssParseHWBFn(v.children)
 		case "light-dark":
-			parts := cssSplitCommas(v.children)
-			if len(parts) != 2 {
+			l, d, ok := cssLightDarkArgs(v)
+			if !ok {
 				return cssRGBA{}, "", false
 			}
-			p := cssTrimWS(parts[0])
-			if len(p) != 1 {
+			if _, _, ok := cssParseColorIn(d, dark); !ok {
 				return cssRGBA{}, "", false
 			}
-			return cssParseColor(&p[0])
+			if _, _, ok := cssParseColorIn(l, dark); !ok {
+				return cssRGBA{}, "", false
+			}
+			if dark {
+				return cssParseColorIn(d, dark)
+			}
+			return cssParseColorIn(l, dark)
 		}
 	}
 	return cssRGBA{}, "", false
@@ -417,39 +447,66 @@ func cssColorSpecified(v *cssValue) (string, bool) {
 }
 
 // cssColorComputed returns the computed value of a color; currentcolor
-// resolves to cur.
-func cssColorComputed(s, cur string) string {
+// resolves to cur, and light-dark() and the system colors to their colors
+// in the dark color scheme when dark is set.
+func cssColorComputed(s, cur string, dark bool) string {
 	if len(s)+len(cur) > cssMemoKeyMax {
-		return cssColorCompute(s, cur)
+		return cssColorCompute(s, cur, dark)
 	}
-	return cssColorMemo.get([2]string{s, cur}, func(k [2]string) string { return cssColorCompute(k[0], k[1]) })
+	if dark {
+		return cssColorDarkMemo.get([2]string{s, cur}, func(k [2]string) string { return cssColorCompute(k[0], k[1], true) })
+	}
+	return cssColorLookup(s, cur).v
 }
 
-var cssColorMemo cssMemo[[2]string, string]
+// cssSchemeColor is a color's computed value in the light color scheme,
+// and whether the dark scheme's may differ (light-dark(), a system color).
+type cssSchemeColor struct {
+	v   string
+	dep bool
+}
 
-func cssColorCompute(s, cur string) string {
+// cssColorLookup returns a color's computed value in the light color
+// scheme and whether it depends on the scheme, from the memo: most colors
+// do not, and their elements' color schemes need not be known.
+func cssColorLookup(s, cur string) cssSchemeColor {
+	if len(s)+len(cur) > cssMemoKeyMax {
+		return cssSchemeColor{cssColorCompute(s, cur, false), cssSchemeDependent(s)}
+	}
+	return cssColorMemo.get([2]string{s, cur}, func(k [2]string) cssSchemeColor {
+		return cssSchemeColor{cssColorCompute(k[0], k[1], false), cssSchemeDependent(k[0])}
+	})
+}
+
+var (
+	cssColorMemo     cssMemo[[2]string, cssSchemeColor]
+	cssColorDarkMemo cssMemo[[2]string, string]
+)
+
+func cssColorCompute(s, cur string, dark bool) string {
 	vals := cssTrimWS(cssParseComponents(s))
 	if len(vals) != 1 {
 		return s
 	}
 	if cssModernColorFunction(&vals[0]) {
-		if out, ok := cssModernColorComputed(&vals[0], cur); ok {
+		if out, ok := cssModernColorComputed(&vals[0], cur, dark); ok {
 			return out
 		}
 		return s
 	}
 	if v := &vals[0]; v.fn && strings.EqualFold(v.tok.value, "light-dark") {
-		// the light color (color-scheme is always light)
-		if parts := cssSplitCommas(v.children); len(parts) == 2 {
-			if first := cssTrimWS(parts[0]); len(first) == 1 {
-				if _, _, ok := cssParseColor(v); ok {
-					return cssColorCompute(cssSerializeValues(first), cur)
+		// the color of the element's color scheme
+		if l, d, ok := cssLightDarkArgs(v); ok {
+			if _, _, ok := cssParseColorIn(v, dark); ok {
+				if dark {
+					l = d
 				}
+				return cssColorCompute(cssSerializeValues([]cssValue{*l}), cur, dark)
 			}
 		}
 		return s
 	}
-	c, kw, ok := cssParseColor(&vals[0])
+	c, kw, ok := cssParseColorIn(&vals[0], dark)
 	if !ok {
 		return s
 	}
@@ -460,6 +517,105 @@ func cssColorCompute(s, cur string) string {
 		return "rgba(0, 0, 0, 0)"
 	}
 	return c.String()
+}
+
+// cssLightDarkArgs returns the two colors of a light-dark() function.
+func cssLightDarkArgs(v *cssValue) (light, dark *cssValue, ok bool) {
+	parts := cssSplitCommas(v.children)
+	if len(parts) != 2 {
+		return nil, nil, false
+	}
+	l, d := cssTrimWS(parts[0]), cssTrimWS(parts[1])
+	if len(l) != 1 || len(d) != 1 {
+		return nil, nil, false
+	}
+	return &l[0], &d[0], true
+}
+
+// cssSchemeDependent reports whether a value may have other colors in the
+// dark color scheme: it has a light-dark() function or a system color.
+func cssSchemeDependent(s string) bool {
+	if len(s) > cssMemoKeyMax {
+		return cssScanSchemeDependent(s)
+	}
+	return cssSchemeDepMemo.get(s, cssScanSchemeDependent)
+}
+
+var cssSchemeDepMemo cssMemo[string, bool]
+
+func cssScanSchemeDependent(s string) bool {
+	letters := false
+	for i := 0; i < len(s); i++ {
+		if b := s[i] | 0x20; b >= 'a' && b <= 'z' {
+			letters = true
+			break
+		}
+	}
+	if !letters {
+		return false
+	}
+	var scan func(vals []cssValue) bool
+	scan = func(vals []cssValue) bool {
+		for i := range vals {
+			v := &vals[i]
+			switch {
+			case v.fn && strings.EqualFold(v.tok.value, "light-dark"):
+				return true
+			case v.isToken(tkIdent):
+				if _, ok := cssSystemColors[strings.ToLower(v.tok.value)]; ok {
+					return true
+				}
+			}
+			if (v.fn || v.block != 0) && scan(v.children) {
+				return true
+			}
+		}
+		return false
+	}
+	return scan(cssParseComponents(s))
+}
+
+// cssResolveScheme replaces, in a value that is not a color but has
+// colors (shadows, filters, gradients), each light-dark() by the color of
+// the scheme and each system color by its color: the value then means the
+// same in any element.
+func cssResolveScheme(s string, dark bool) string {
+	if !cssSchemeDependent(s) {
+		return s
+	}
+	vals := cssParseComponents(s)
+	var fix func(vals []cssValue) []cssValue
+	fix = func(vals []cssValue) []cssValue {
+		out := vals[:0:0]
+		for _, v := range vals {
+			switch {
+			case v.fn && strings.EqualFold(v.tok.value, "light-dark"):
+				if l, d, ok := cssLightDarkArgs(&v); ok {
+					if dark {
+						l = d
+					}
+					out = append(out, fix([]cssValue{*l})...)
+					continue
+				}
+			case v.isToken(tkIdent):
+				if xs, ok := cssSystemColors[strings.ToLower(v.tok.value)]; ok {
+					x := xs[0]
+					if dark {
+						x = xs[1]
+					}
+					c := cssRGBA{r: float64(x >> 16), g: float64(x >> 8 & 0xff), b: float64(x & 0xff), a: 1}
+					out = append(out, cssParseComponents(c.String())...)
+					continue
+				}
+			}
+			if v.fn || v.block != 0 {
+				v.children = fix(v.children)
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	return cssSerializeValues(fix(vals))
 }
 
 // ---------------------------------------------------------------------------

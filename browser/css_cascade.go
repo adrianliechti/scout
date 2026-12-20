@@ -93,6 +93,10 @@ type cssState struct {
 	transRules bool // a sheet or style attribute declares transitions (css_anim.go)
 	imports    []*cssImportFetch
 	cq         cssCQ // container queries (css_container.go)
+	// the page's color schemes (css_scheme.go), known until a <meta>
+	// changes
+	metaScheme string
+	metaKnown  bool
 }
 
 type cssStyleKey struct {
@@ -111,6 +115,7 @@ type cssCacheKey struct {
 	form, elems                  uint64
 	designMode                   string
 	vw, vh                       float64
+	pageScheme                   string // <meta name=color-scheme>
 }
 
 func (c *Context) cssState() *cssState {
@@ -439,6 +444,7 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	key.elems = c.cssElemStateFingerprint()
 	key.designMode = c.designMode
+	key.pageScheme = c.cssPageScheme()
 	if st.validMut != c.mutationVersion {
 		st.validMut = c.mutationVersion
 		if !c.cssAdoptedUnchanged(st) {
@@ -448,7 +454,8 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
 		// scopes only depend on the tree's sheets (cssScopeFor)
-		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh
+		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
+			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
 		if rules {
 			// other sheets or another viewport: other rules (a shadow
 			// root attached or adopting sheets restyles its host's

@@ -39,6 +39,9 @@ type cssPropInfo struct {
 	noPercent bool
 	unitless  bool // quirky unitless lengths allowed
 	listed    bool // enumerated by getComputedStyle
+	// hasColors: not a color, but colors in its value follow the color
+	// scheme (cssSchemeColorProps)
+	hasColors bool
 }
 
 var cssProps = map[string]*cssPropInfo{}
@@ -140,7 +143,7 @@ clear - k none none,left,right,both,inline-start,inline-end
 clip - a auto
 clip-path - a none
 clip-rule i k nonzero nonzero,evenodd
-color i c rgb(0,_0,_0)
+color i c canvastext
 color-interpolation i k srgb auto,srgb,linearrgb
 color-interpolation-filters i k linearrgb auto,srgb,linearrgb
 color-rendering i k auto auto,optimizespeed,optimizequality
@@ -683,6 +686,9 @@ func init() {
 		}
 		cssProps[p.name] = p
 		cssComputedList = append(cssComputedList, p.name)
+	}
+	for _, n := range cssSchemeColorProps {
+		cssProps[n].hasColors = true
 	}
 	for _, line := range strings.Split(cssShorthandTable, "\n") {
 		f := strings.Fields(line)

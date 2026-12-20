@@ -272,6 +272,9 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 			inv.sheets = true // media, type, rel, href...
 			return
 		}
+		if cssIsMetaScheme(t) {
+			inv.st.metaKnown = false // name, content: the page's color schemes
+		}
 		if inv.scanOnly || inv.all {
 			return
 		}
@@ -1156,6 +1159,9 @@ func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
 		if n.Type == html.ElementNode {
 			if sheets && cssIsSheetOwner(n) {
 				inv.sheets = true
+			}
+			if sheets && cssIsMetaScheme(n) {
+				st.metaKnown = false // the page's color schemes
 			}
 			if !inv.scanOnly && !inv.all {
 				if isTag(n, "slot") {

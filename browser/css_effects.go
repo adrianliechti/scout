@@ -246,7 +246,7 @@ func (c *Context) cssComputeFilter(es *cssElemStyle, spec string) string {
 				a := &args[k]
 				if cssIsColorToken(a) {
 					if !a.isIdent("currentcolor") {
-						color = cssColorComputed(cssSerializeValues([]cssValue{*a}), c.cssGet(es, "color"))
+						color = c.cssColorIn(es, cssSerializeValues([]cssValue{*a}), c.cssGet(es, "color"))
 					}
 					continue
 				}
