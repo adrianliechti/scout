@@ -137,11 +137,10 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	text := st.ControlText
 	start := 0
 	align := st.TextAlign
-	if st.RTL && st.WritingMode.Vertical() {
-		// a right-to-left vertical field starts at its line-right end
-		// (horizontal ones are set from the left, as before)
+	if st.RTL {
+		// a right-to-left field starts at its line-right end
 		switch align {
-		case TextAlignStart:
+		case TextAlignStart, TextAlignJustify:
 			align = TextAlignEnd
 		case TextAlignEnd:
 			align = TextAlignStart
@@ -195,9 +194,11 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			line.Text = strings.Repeat("•", len(stops)-1)
 		}
 		field.Width = math.Max(field.Width, last.x)
-		if align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd {
-			dx := math.Max(0, width-last.x)
-			if align == TextAlignCenter {
+		if dx := width - last.x; dx < 0 && st.RTL || dx > 0 && (align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd) {
+			// (a line too long for the field is aligned at its start,
+			// overflowing at its end: the line-left one when right to
+			// left, where the field's scroll origin is at line-right)
+			if align == TextAlignCenter && dx > 0 {
 				dx /= 2
 			}
 			for i := range stops {

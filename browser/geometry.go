@@ -161,6 +161,18 @@ func (c *Context) scrollRangeX(n *html.Node, mx float64) (float64, float64) {
 	return 0, mx
 }
 
+// scrollRangeY returns the vertical scroll offsets of a scroll container
+// with the furthest one my: 0 to my, or -my to 0 when its scroll origin
+// is at the bottom (a vertical text field whose text starts there).
+func (c *Context) scrollRangeY(n *html.Node, my float64) (float64, float64) {
+	if !c.isRootScroller(n) {
+		if b := c.lyBox(n); b != nil && b.ScrollsUp() {
+			return -my, 0
+		}
+	}
+	return 0, my
+}
+
 // setElementScroll scrolls an element (the viewport for the root).
 func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 	if c.isRootScroller(n) {
@@ -178,7 +190,8 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 		return math.Min(math.Max(v, lo), hi)
 	}
 	lo, hi := c.scrollRangeX(n, mx)
-	x, y = clamp(x, lo, hi), clamp(y, 0, my)
+	top, bottom := c.scrollRangeY(n, my)
+	x, y = clamp(x, lo, hi), clamp(y, top, bottom)
 	ly := c.lyState()
 	if o := ly.scroll[n]; o[0] == x && o[1] == y {
 		return

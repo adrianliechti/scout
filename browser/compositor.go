@@ -1235,7 +1235,8 @@ func (c *Context) scrollers(t *layout.Tree) []Scroller {
 			if mx, my, ok := c.maxScroll(n); ok && (ux && mx > 0 || uy && my > 0) {
 				x, y := c.elementScroll(n)
 				lo, _ := c.scrollRangeX(n, mx)
-				x -= lo // (from the left: 0 to MaxX)
+				top, _ := c.scrollRangeY(n, my)
+				x, y = x-lo, y-top // (from the left and top: 0 to MaxX and MaxY)
 				out = append(out, Scroller{Rect: b.PaddingBox(), Fixed: b.Fixed(), X: ux && mx > 0, Y: uy && my > 0,
 					ScrollX: x, ScrollY: y, MaxX: mx, MaxY: my})
 			}
