@@ -267,12 +267,13 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		fillRect(dst, box.Inset(bw), p.col(c))
 		return
 	case "file":
+		// the button at the inline start, then the file's name
 		f, obl, size := p.controlFont(st)
 		y := p.centeredBaseline(f, size, r)
 		btn := "Choose File"
 		bw := measure(f, size, btn) + 12*p.s
 		bh := math.Min(r.h(), size*1.4)
-		br := frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2}
+		br := hflip(st, r, frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2})
 		cc := controls(st)
 		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
 		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
@@ -282,7 +283,11 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 			text = "No file chosen"
 		}
 		clip := dst.SubImage(r.snap()).(*image.RGBA)
-		p.drawString(clip, text, f, obl, size, nil, br.x1+4*p.s, y, 0, p.col(st.Color))
+		x := br.x1 + 4*p.s
+		if st.RTL {
+			x = br.x0 - 4*p.s - measure(f, size, text)
+		}
+		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.Color))
 		return
 	case "image":
 		if alt, ok := attr(n, "alt"); ok {
@@ -370,18 +375,32 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, cc *co
 	p.fillPath(dst, &pa, p.col(cc.mark))
 }
 
+// hflip mirrors a rectangle laid out left to right in a horizontal
+// control's content box r when the control is right to left, as Chrome
+// mirrors a slider, a meter, a menu list's chevron or a file input's
+// button.
+func hflip(st *layout.Style, r, f frect) frect {
+	if st.RTL {
+		f.x0, f.x1 = r.x0+r.x1-f.x1, r.x0+r.x1-f.x0
+	}
+	return f
+}
+
+// rangeControl paints a slider, its minimum at the inline start.
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	frac := rangeFraction(b.Node)
+	st := b.Style
 	th := 4 * p.s
 	cy := (r.y0 + r.y1) / 2
 	thumb := 16 * p.s
 	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
 	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
-	cc := controls(b.Style)
-	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(cc.accent))
-	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.track))
-	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
-	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
+	cc := controls(st)
+	p.fillRounded(dst, hflip(st, r, frect{track.x0, track.y0, tx, track.y1}), uniformRadii(th/2), p.col(cc.accent))
+	rest := hflip(st, r, frect{tx, track.y0, track.x1, track.y1})
+	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
+	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	tr := hflip(st, r, frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2})
 	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(cc.accent))
 }
 
@@ -428,9 +447,10 @@ func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 		return // indeterminate
 	}
 	if frac > 0 {
+		// filled from the inline start
 		fr := r
 		fr.x1 = r.x0 + r.w()*frac
-		p.fillRounded(dst, fr, rad, p.col(fill))
+		p.fillRounded(dst, hflip(b.Style, r, fr), rad, p.col(fill))
 	}
 }
 
@@ -468,7 +488,12 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 		// least 1.2em, and 1px of padding below
 		row := math.Max(m.LineHeight, 1.2*size) + p.s
 		for _, o := range options(b.Node) {
-			p.drawString(clip, o, f, obl, size, nil, r.x0+2*p.s, y, 0, p.col(st.Color))
+			// 2px from the inline start
+			x := r.x0 + 2*p.s
+			if st.RTL {
+				x = r.x1 - 2*p.s - measure(f, size, o)
+			}
+			p.drawString(clip, o, f, obl, size, nil, x, y, 0, p.col(st.Color))
 			y += row
 			if y-m.Ascent > r.y1 {
 				break
@@ -480,21 +505,32 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	if !st.MenuList {
 		// appearance: none: just the text, from the content box's start
 		if text != "" {
-			p.drawString(clip, text, f, obl, size, st, r.x0, y, 0, p.col(st.Color))
+			x := r.x0
+			if st.RTL {
+				x = r.x1 - measure(f, size, text)
+			}
+			p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
 		}
 		return
 	}
 	// Chrome's menu list (Mac): the text 4px in, a chevron in the 12px
-	// after it
-	textR := frect{r.x0, r.y0, r.x1 - 12*p.s, r.y1}
+	// after it (mirrored, right to left)
+	textR := hflip(st, r, frect{r.x0, r.y0, r.x1 - 12*p.s, r.y1})
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		p.drawString(clip, text, f, obl, size, st, r.x0+4*p.s, y, 0, p.col(st.Color))
+		x := r.x0 + 4*p.s
+		if st.RTL {
+			x = r.x1 - 4*p.s - measure(f, size, text)
+		}
+		p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
 	}
 	// the chevron: 45° arms 3.6px wide, a 2px stroke, its apex 6.5px
 	// before the content box's end and 1.3px below the middle
 	w, k := 3.6*p.s, p.s // half width, half stroke
 	cx, cy := r.x1-6.5*p.s, (r.y0+r.y1)/2
+	if st.RTL {
+		cx = r.x0 + 6.5*p.s
+	}
 	ty := cy - 2.3*p.s
 	d := k / math.Sqrt2
 	var pa path
