@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>History</title>
+  <link rel="stylesheet" href="history.css">
+  <script type="module" src="history.js"></script>
+</head>
+<body>
+  <header>
+    <h1>History</h1>
+    <button id="clear" type="button">Clear History…</button>
+    <form role="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.75"/><path d="M10.5 10.5l3.5 3.5"/></svg>
+      <input id="search" type="search" placeholder="Search" aria-label="Search History"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+    </form>
+  </header>
+  <p id="private" hidden>Scout doesn’t add the pages you visit in private windows to History.</p>
+  <div id="table" role="treegrid" aria-label="History" aria-multiselectable="true" tabindex="0">
+    <div class="columns" role="row">
+      <div role="columnheader">Website</div>
+      <div role="columnheader">Address</div>
+      <div id="divider" title="Drag to resize the columns" aria-hidden="true"></div>
+    </div>
+    <div id="rows" role="rowgroup"></div>
+    <p id="empty" hidden></p>
+  </div>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Clear all history?</h2>
+      <p>This removes every page from History. Cookies and what websites stored stay.</p>
+      <div>
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="clear" class="danger">Clear History</button>
+      </div>
+    </form>
+  </dialog>
+  <template id="day">
+    <div class="row day" role="row" aria-level="1" aria-expanded="false">
+      <div class="cell site" role="gridcell">
+        <span class="disclosure" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
+        <svg class="clock" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.25V8l2.5 1.75"/></svg>
+        <span class="label"></span>
+      </div>
+      <div class="cell address" role="gridcell"></div>
+    </div>
+  </template>
+  <template id="page">
+    <div class="row page" role="row" aria-level="2">
+      <div class="cell site" role="gridcell">
+        <span class="icon" aria-hidden="true"></span>
+        <span class="label"></span>
+      </div>
+      <div class="cell address" role="gridcell"></div>
+    </div>
+  </template>
+  <template id="globe">
+    <svg class="globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><ellipse cx="8" cy="8" rx="2.75" ry="6.25"/><path d="M2.25 5.75h11.5M2.25 10.25h11.5"/></svg>
+  </template>
+</body>
+</html>

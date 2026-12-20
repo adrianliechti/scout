@@ -275,6 +275,24 @@ if err != nil {
 b := browser.New(browser.Options{Cache: cache})
 ```
 
+With `browser.Options{Storage: ...}` the browser keeps what pages store
+across runs, as a browser's profile does: the cookies that have an expiry,
+and each origin's localStorage, IndexedDB databases, Cache API caches and
+origin private file system. Session cookies, sessionStorage and service
+worker registrations end with the browser. `Storage` is a `CacheFS` too:
+use a directory of its own, apart from the HTTP cache's. An origin's
+storage is read when a page first uses it; what changed is written within
+a second and when `Browser.Close` returns.
+
+```go
+storage, err := browser.DirCache(filepath.Join(home, ".scout", "storage"))
+if err != nil {
+	log.Fatal(err)
+}
+b := browser.New(browser.Options{Storage: storage})
+defer b.Close() // (writes what the pages stored last)
+```
+
 By default, the browser blocks `file:` navigations and subresources. For
 trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
@@ -289,7 +307,10 @@ directive that points to a checkout.
 displays the layers painted by `browser.Compositor` and docks the
 [web inspector](devtools/README.md) under the page. It keeps an HTTP
 cache in `Scout/http` in the user's cache directory; set `SCOUT_CACHE` to
-another directory, or to `off`. It is a separate Go
+another directory, or to `off`. Its profile, in `Scout/Default` in the
+user's configuration directory, keeps cookies, site storage and the
+browsing history across runs; set `SCOUT_PROFILE` to another directory,
+or to `off`. Private windows keep nothing. It is a separate Go
 module that points at the local checkout. Run it from the repository root
 with [Task](https://taskfile.dev):
 

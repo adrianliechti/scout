@@ -14,11 +14,11 @@ import (
 )
 
 // Origin storage: what an origin keeps in the browser, shared by all its
-// pages and kept for the life of the Browser: localStorage, IndexedDB
-// databases and the origin private file system (OPFS). Values cross
-// runtimes as plain Go data (storeValue), so any page's realm can
-// read what another wrote. The structures are plain Go data, for a profile
-// on disk to back later.
+// pages and kept for the life of the Browser, or across runs in a
+// profile (Options.Storage, profile.go): localStorage, IndexedDB
+// databases, Cache API caches and the origin private file system (OPFS).
+// Values cross runtimes as plain Go data (storeValue), so any page's
+// realm can read what another wrote.
 type originStorage struct {
 	local *storageArea
 
@@ -26,6 +26,9 @@ type originStorage struct {
 	idb    map[string]*idbDatabase
 	opfs   *opfsNode // the root directory, created on first use
 	caches []*cacheList
+	// edits counts the changes to the IndexedDB databases, the caches and
+	// the file system, for the profile to write
+	edits [storeParts]int64
 
 	nextID   int64
 	writes   map[int64]*opfsWritable
@@ -45,13 +48,17 @@ func newOriginStorage() *originStorage {
 	}
 }
 
-// originStorage returns the storage of origin, creating it.
+// originStorage returns the storage of origin, creating it: as the
+// profile kept it, if the browser has one.
 func (b *Browser) originStorage(origin string) *originStorage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.origins[origin]
 	if s == nil {
 		s = newOriginStorage()
+		if b.profile != nil {
+			b.profile.load(origin, s)
+		}
 		b.origins[origin] = s
 	}
 	return s
@@ -285,6 +292,7 @@ func (s *originStorage) idbCommit(name string, p any) int64 {
 		}
 	}
 	db.gen++
+	s.edits[partIDB]++
 	return db.gen
 }
 
@@ -326,6 +334,7 @@ func (s *originStorage) idbDelete(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.idb, name)
+	s.edits[partIDB]++
 }
 
 // idbList is IDBFactory.databases(): the names and versions, by name.
@@ -378,6 +387,7 @@ func (s *originStorage) cacheOpen(name string) {
 	defer s.mu.Unlock()
 	if s.cache(name) == nil {
 		s.caches = append(s.caches, &cacheList{name: name})
+		s.edits[partCaches]++
 	}
 }
 
@@ -387,6 +397,7 @@ func (s *originStorage) cacheDelete(name string) bool {
 	for i, c := range s.caches {
 		if c.name == name {
 			s.caches = append(s.caches[:i:i], s.caches[i+1:]...)
+			s.edits[partCaches]++
 			return true
 		}
 	}
@@ -408,6 +419,7 @@ func (s *originStorage) cacheSet(name string, entries []any) {
 	defer s.mu.Unlock()
 	if c := s.cache(name); c != nil {
 		c.entries = entries
+		s.edits[partCaches]++
 	}
 }
 
@@ -527,6 +539,7 @@ func (s *originStorage) opfsGet(dir []string, name string, wantDir, create bool)
 		return opfsNotFound
 	}
 	d.kids = append(d.kids, &opfsNode{name: name, dir: wantDir, parent: d, modified: time.Now()})
+	s.edits[partOPFS]++
 	return ""
 }
 
@@ -584,6 +597,7 @@ func (s *originStorage) remove(n *opfsNode, recursive bool) string {
 		return opfsNoModification
 	}
 	n.detach()
+	s.edits[partOPFS]++
 	return ""
 }
 
@@ -629,6 +643,7 @@ func (s *originStorage) opfsMove(p []string, to []string, name string) string {
 	n.name, n.parent = name, d
 	d.kids = append(d.kids, n)
 	d.modified = time.Now()
+	s.edits[partOPFS]++
 	return ""
 }
 
@@ -782,6 +797,7 @@ func (s *originStorage) opfsCloseWritable(id int64, commit bool) string {
 	}
 	w.node.data = w.data
 	w.node.modified = time.Now()
+	s.edits[partOPFS]++
 	return ""
 }
 
@@ -836,6 +852,7 @@ func (s *originStorage) opfsSyncWrite(id, at int64, data []byte) string {
 	}
 	h.node.data = writeAt(h.node.data, at, data)
 	h.node.modified = time.Now()
+	s.edits[partOPFS]++
 	return ""
 }
 
@@ -851,6 +868,7 @@ func (s *originStorage) opfsSyncTruncate(id, size int64) string {
 	}
 	h.node.data = truncateTo(h.node.data, size)
 	h.node.modified = time.Now()
+	s.edits[partOPFS]++
 	return ""
 }
 

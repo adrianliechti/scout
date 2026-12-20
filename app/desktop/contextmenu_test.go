@@ -32,9 +32,9 @@ func TestContextMenuItems(t *testing.T) {
 		m    engine.ContextMenu
 		want string
 	}{
-		{"page", engine.ContextMenu{CanGoBack: true}, "back (forward) reload - inspect"},
+		{"page", engine.ContextMenu{CanGoBack: true}, "back (forward) reload - export-pdf export-image - inspect"},
 		{"link", engine.ContextMenu{Link: "https://go.dev/"}, "link-tab link-window - copy-link - inspect"},
-		{"script link", engine.ContextMenu{Link: "JavaScript:void(0)"}, "(back) (forward) reload - inspect"},
+		{"script link", engine.ContextMenu{Link: "JavaScript:void(0)"}, "(back) (forward) reload - export-pdf export-image - inspect"},
 		{"image", engine.ContextMenu{Image: "https://go.dev/a.png"}, "image-tab copy-image - inspect"},
 		{"linked image", engine.ContextMenu{Link: "https://go.dev/", Image: "https://go.dev/a.png"},
 			"link-tab link-window - copy-link - image-tab copy-image - inspect"},
@@ -100,5 +100,56 @@ func TestRunMenuCommand(t *testing.T) {
 	case ev := <-v.events:
 		t.Errorf("a dismissed menu sent %+v", ev)
 	default:
+	}
+}
+
+// The menus of Back and Forward list up to twelve entries, then Show Full
+// History.
+func TestHistoryMenuItems(t *testing.T) {
+	var items []engine.HistoryItem
+	for i := range 14 {
+		items = append(items, engine.HistoryItem{Title: strings.Repeat("x", i*10), Delta: -1 - i})
+	}
+	menu := historyMenuItems(items, false)
+	if len(menu) != 14 || menu[0].Command != "go:-1" || menu[11].Command != "go:-12" || !menu[12].Separator ||
+		menu[13] != (shell.MenuItem{Title: "Show Full History", Command: "history"}) {
+		t.Fatalf("menu: %+v", menu)
+	}
+	if n := len([]rune(menu[11].Title)); n > 60 {
+		t.Errorf("a title of %d characters", n)
+	}
+	if historyMenuItems(items[:1], true)[2].Title != "Show full history" {
+		t.Error("Windows labels are in sentence case")
+	}
+}
+
+// TestHistoryPageMenuItems checks the History page's menu: for a page, for
+// pages, and for days.
+func TestHistoryPageMenuItems(t *testing.T) {
+	list := func(items []shell.MenuItem) string {
+		var out []string
+		for _, it := range items {
+			if it.Separator {
+				out = append(out, "-")
+			} else {
+				out = append(out, it.Command)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct {
+		pages int
+		want  string
+	}{
+		{1, "open tab window - copy - delete"},
+		{3, "tab - copy - delete"},
+		{0, "delete"},
+	} {
+		if got := list(historyPageMenuItems(c.pages, false)); got != c.want {
+			t.Errorf("%d pages: %s, want %s", c.pages, got, c.want)
+		}
+	}
+	if got := historyPageMenuItems(1, true)[1].Title; got != "Open in new tab" {
+		t.Errorf("on Windows: %q", got)
 	}
 }

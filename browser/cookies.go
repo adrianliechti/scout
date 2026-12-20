@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
@@ -23,9 +24,10 @@ import (
 // as an http.CookieJar it also serves automation clients (CDP, WebDriver)
 // and custom clients.
 type CookieJar struct {
-	mu   sync.Mutex
-	recs map[string]*CookieRecord // key: name|domain|host-only|path
-	seq  int64                    // creation order
+	mu    sync.Mutex
+	recs  map[string]*CookieRecord // key: name|domain|host-only|path
+	seq   int64                    // creation order
+	edits int64                    // changes, for a profile to write (profile.go)
 }
 
 // CookieRecord is a stored cookie.
@@ -400,6 +402,7 @@ func (j *CookieJar) store(u *url.URL, a cookieAttrs, http bool) bool {
 	}
 	k := r.key()
 	j.seq++
+	j.edits++
 	r.created, r.lastAccess = j.seq, now
 	if old := j.recs[k]; old != nil {
 		if old.HttpOnly && !http {
@@ -571,6 +574,7 @@ func (j *CookieJar) Delete(name, domain, path string) {
 	for k, r := range j.recs {
 		if r.Name == name && (domain == "" || domain == r.Domain) && (path == "" || path == r.Path) {
 			delete(j.recs, k)
+			j.edits++
 		}
 	}
 }
@@ -580,6 +584,49 @@ func (j *CookieJar) Clear() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	clear(j.recs)
+	j.edits++
+}
+
+// persistent returns the cookies a profile keeps across runs, those with
+// an expiry that has not passed, in creation order, and the count of
+// edits they reflect.
+func (j *CookieJar) persistent() ([]CookieRecord, int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []CookieRecord
+	now := time.Now()
+	for _, r := range j.recs {
+		if !r.Expires.IsZero() && !r.expired(now) {
+			out = append(out, *r)
+		}
+	}
+	slices.SortFunc(out, func(a, b CookieRecord) int { return cmp.Compare(a.created, b.created) })
+	return out, j.edits
+}
+
+// restore adds the cookies a profile kept, in their creation order.
+func (j *CookieJar) restore(recs []CookieRecord) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	now := time.Now()
+	for _, r := range recs {
+		if r.expired(now) {
+			continue
+		}
+		j.seq++
+		r.created = j.seq
+		if r.lastAccess.IsZero() {
+			r.lastAccess = now
+		}
+		j.recs[r.key()] = &r
+	}
+}
+
+// editCount is the count of changes made to the cookies.
+func (j *CookieJar) editCount() int64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.edits
 }
 
 // Jar returns the browser's cookie store (nil if a custom client without

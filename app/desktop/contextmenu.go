@@ -3,11 +3,104 @@ package main
 import (
 	"log"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/app/desktop/engine"
 )
+
+// showHistoryMenu shows the menu of the Back button (forward: Forward), as
+// Chrome does for a right-click or a long press: the entries of the
+// session history in that direction, nearest first, and Show Full
+// History, and goes where the user picks.
+func (v *view) showHistoryMenu(forward bool) {
+	items := v.tab.SessionHistory(forward)
+	if len(items) == 0 {
+		return
+	}
+	go func() {
+		command, err := shell.ShowContextMenu(historyMenuItems(items, runtime.GOOS == "windows"))
+		if err != nil {
+			log.Printf("scout: history menu: %v", err)
+			return
+		}
+		if command == "history" {
+			v.send("command", "history")
+		} else if delta, err := strconv.Atoi(strings.TrimPrefix(command, "go:")); err == nil && delta != 0 {
+			v.tab.Go(delta)
+		}
+	}()
+}
+
+// maxHistoryMenu is how many entries the menus of Back and Forward list,
+// as in Chrome.
+const maxHistoryMenu = 12
+
+func historyMenuItems(items []engine.HistoryItem, windows bool) []shell.MenuItem {
+	var menu []shell.MenuItem
+	for _, it := range items[:min(len(items), maxHistoryMenu)] {
+		menu = append(menu, shell.MenuItem{Title: excerptN(it.Title, 60), Command: "go:" + strconv.Itoa(it.Delta)})
+	}
+	title := "Show Full History"
+	if windows {
+		title = "Show full history"
+	}
+	return append(menu, shell.MenuItem{Separator: true}, shell.MenuItem{Title: title, Command: "history"})
+}
+
+// showHistoryPageMenu shows the context menu of the rows selected on the
+// History page, as Safari's: for the pages at urls, or for days (none).
+// It opens a page in a new window and copies addresses itself, and tells
+// the page what else the user picked: to open the pages (open, tab) or to
+// delete the rows (delete).
+func (v *view) showHistoryPageMenu(urls []string) {
+	go func() {
+		command, err := shell.ShowContextMenu(historyPageMenuItems(len(urls), runtime.GOOS == "windows"))
+		if err != nil {
+			log.Printf("scout: history menu: %v", err)
+			return
+		}
+		switch command {
+		case "":
+		case "window":
+			if err := v.app.newWindow(urls[0], v.private); err != nil {
+				log.Printf("scout: new window: %v", err)
+			}
+		case "copy":
+			writeText(strings.Join(urls, "\n"))
+		default:
+			v.send("history-page-menu", command)
+		}
+	}()
+}
+
+func historyPageMenuItems(pages int, windows bool) []shell.MenuItem {
+	title := func(mac, win string) string {
+		if windows {
+			return win
+		}
+		return mac
+	}
+	var menu []shell.MenuItem
+	switch {
+	case pages == 1:
+		menu = append(menu,
+			shell.MenuItem{Title: "Open", Command: "open"},
+			shell.MenuItem{Title: title("Open in New Tab", "Open in new tab"), Command: "tab"},
+			shell.MenuItem{Title: title("Open in New Window", "Open in new window"), Command: "window"},
+			shell.MenuItem{Separator: true},
+			shell.MenuItem{Title: title("Copy Address", "Copy address"), Command: "copy"},
+			shell.MenuItem{Separator: true})
+	case pages > 1:
+		menu = append(menu,
+			shell.MenuItem{Title: title("Open in New Tabs", "Open in new tabs"), Command: "tab"},
+			shell.MenuItem{Separator: true},
+			shell.MenuItem{Title: title("Copy Addresses", "Copy addresses"), Command: "copy"},
+			shell.MenuItem{Separator: true})
+	}
+	return append(menu, shell.MenuItem{Title: "Delete", Command: "delete"})
+}
 
 // ShowContextMenu shows Chrome's context menu for what the user
 // right-clicked, in go-shell's native menu, and carries out the choice. The
@@ -28,7 +121,7 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 	case "link-tab":
 		v.send("open", openTab{URL: m.Link, Background: true})
 	case "link-window":
-		if err := v.app.newWindow(m.Link); err != nil {
+		if err := v.app.newWindow(m.Link, v.private); err != nil {
 			log.Printf("scout: new window: %v", err)
 		}
 	case "copy-link":
@@ -53,6 +146,10 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 		v.tab.Forward()
 	case "reload":
 		v.tab.Reload()
+	case "export-pdf":
+		v.export("pdf")
+	case "export-image":
+		v.export("image")
 	case "inspect":
 		// The window opens the inspector, if it is closed; the element is
 		// selected once its frontend is ready.
@@ -113,6 +210,11 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 			shell.MenuItem{Title: label("Forward", "Forward"), Command: "forward", Disabled: !m.CanGoForward},
 			shell.MenuItem{Title: label("Reload", "Reload"), Command: "reload"},
 		)
+		// (where Chrome has Save As and Print)
+		add(
+			shell.MenuItem{Title: label("Export as PDF…", "Export as PDF…"), Command: "export-pdf"},
+			shell.MenuItem{Title: label("Export as Image…", "Export as image…"), Command: "export-image"},
+		)
 	}
 	add(shell.MenuItem{Title: label("Inspect", "Inspect"), Command: "inspect"})
 
@@ -128,8 +230,10 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 
 // excerpt is the start of the selected text on one line, as a menu item
 // quotes it.
-func excerpt(text string) string {
-	const max = 32
+func excerpt(text string) string { return excerptN(text, 32) }
+
+// excerptN is the start of text on one line, up to max characters.
+func excerptN(text string, max int) string {
 	r := []rune(strings.Join(strings.Fields(text), " "))
 	if len(r) <= max {
 		return string(r)

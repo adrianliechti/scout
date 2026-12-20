@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/browser"
 )
 
 // Each window gets its own renderer, which the app forgets once the window
 // closes or fails to open.
 func TestNewWindow(t *testing.T) {
 	first := new(shell.Renderer)
-	a := newApp(context.Background(), nil, first)
+	a := newApp(context.Background(), nil, openHistory(""), first)
 	var opened []shell.WindowOptions
 	fail := false
 	a.open = func(o shell.WindowOptions) error {
@@ -25,10 +26,10 @@ func TestNewWindow(t *testing.T) {
 		opened = append(opened, o)
 		return nil
 	}
-	if err := a.newWindow("https://go.dev/"); err != nil {
+	if err := a.newWindow("https://go.dev/", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.newWindow(""); err != nil {
+	if err := a.newWindow("", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 2 || opened[0].Params["window"] != "1" || opened[0].Params["open"] != "https://go.dev/" ||
@@ -44,15 +45,53 @@ func TestNewWindow(t *testing.T) {
 		t.Fatal("a closed window kept its renderer")
 	}
 	fail = true
-	if err := a.newWindow(""); err == nil || a.renderer("3") != nil {
+	if err := a.newWindow("", false); err == nil || a.renderer("3") != nil {
 		t.Fatal("a window that did not open kept its renderer")
 	}
 
 	// in canvas mode windows paint without one
-	canvas := newApp(context.Background(), nil, nil)
+	canvas := newApp(context.Background(), nil, openHistory(""), nil)
 	canvas.open = func(o shell.WindowOptions) error { opened = append(opened, o); return nil }
-	if err := canvas.newWindow(""); err != nil || opened[len(opened)-1].Renderer != nil || canvas.renderer("1") != nil {
+	if err := canvas.newWindow("", false); err != nil || opened[len(opened)-1].Renderer != nil || canvas.renderer("1") != nil {
 		t.Fatal("a canvas window got a renderer")
+	}
+}
+
+// Private windows share a browser of their own, which goes once the last
+// of them closes; the profile's windows share the app's.
+func TestPrivateWindow(t *testing.T) {
+	profile := browser.New(browser.Options{})
+	defer profile.Close()
+	a := newApp(context.Background(), profile, openHistory(""), nil)
+	var opened []shell.WindowOptions
+	a.open = func(o shell.WindowOptions) error { opened = append(opened, o); return nil }
+	for _, private := range []bool{true, false, true} {
+		if err := a.newWindow("", private); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p1, private1 := a.browserFor("1")
+	b2, private2 := a.browserFor("2")
+	p3, _ := a.browserFor("3")
+	if !private1 || private2 || p1 == nil || p1 == profile || b2 != profile || p3 != p1 {
+		t.Fatal("private windows need one browser apart from the profile's")
+	}
+	if !a.isPrivate("1") || a.isPrivate("2") || a.isPrivate("") {
+		t.Fatal("isPrivate")
+	}
+	opened[0].OnClose()
+	if b, _ := a.browserFor("3"); b != p1 {
+		t.Fatal("a private window lost its browser while another was open")
+	}
+	opened[2].OnClose()
+	if a.incognito != nil {
+		t.Fatal("the private browser outlived the private windows")
+	}
+	if err := a.newWindow("", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := a.browserFor("4"); b == nil || b == p1 {
+		t.Fatal("a new private window has to start afresh")
 	}
 }
 

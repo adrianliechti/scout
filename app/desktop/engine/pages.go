@@ -64,6 +64,56 @@ const scrollKeyJS = `function (key, shift) {
 	return true;
 }`
 
+// captureJS describes the document for a picture of all of it (Tab.Capture,
+// as JSON): its size and its links, in CSS px of the document from where
+// the picture starts (left: the leftmost content of a right-to-left page).
+// Links in fixed content are where the picture paints it, scrolled to the
+// top; a link to a part of the page has its Target there.
+const captureJS = `function () {
+	const de = document.documentElement;
+	const rtl = getComputedStyle(de).direction === 'rtl';
+	const left = rtl ? Math.min(0, de.clientWidth - de.scrollWidth) : 0;
+	const fixedness = new Map();
+	const fixed = (el) => {
+		if (!el || el === de) return false;
+		let f = fixedness.get(el);
+		if (f === undefined) {
+			f = getComputedStyle(el).position === 'fixed' || fixed(el.parentElement);
+			fixedness.set(el, f);
+		}
+		return f;
+	};
+	const top = (el) => el.getBoundingClientRect().top + (fixed(el) ? 0 : scrollY);
+	const page = location.href.split('#')[0];
+	const links = [];
+	for (const a of document.querySelectorAll('a[href]')) {
+		if (links.length >= 4000) break;
+		const href = a.href;
+		let target = -1;
+		const hash = href.indexOf('#');
+		if (hash >= 0 && href.slice(0, hash) === page) {
+			let id = href.slice(hash + 1);
+			try { id = decodeURIComponent(id); } catch {}
+			const el = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
+			if (!id || id.toLowerCase() === 'top') target = 0;
+			else if (el) target = Math.max(0, top(el));
+		}
+		if (target < 0 && !/^(https?|mailto|tel|ftp|file):/i.test(href)) continue;
+		const x = fixed(a) ? 0 : scrollX, y = fixed(a) ? 0 : scrollY;
+		for (const r of a.getClientRects()) {
+			if (r.width >= 1 && r.height >= 1)
+				links.push({ X: r.left + x - left, Y: r.top + y, W: r.width, H: r.height, URL: href, Target: target });
+		}
+	}
+	const body = document.body;
+	return JSON.stringify({
+		Width: Math.max(de.scrollWidth, innerWidth),
+		Height: Math.max(de.scrollHeight, body ? body.scrollHeight : 0, innerHeight),
+		Title: document.title,
+		Links: links,
+	});
+}`
+
 // Use the same compact portrait for the app icon and the start tab.
 //
 //go:embed mascot.svg
@@ -128,6 +178,24 @@ const startPage = `<!doctype html>
   </form>
 </main>
 </body>
+</html>
+`
+
+// historyURL is the tab's page while the window shows the History page in
+// its place: blank, with the History page's title and icon.
+var historyURL = dataURL(strings.ReplaceAll(historyPage, "{{icon}}", svgURL([]byte(historyIcon))))
+
+const historyIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#5f6670" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>`
+
+const historyPage = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>History</title>
+<link rel="icon" type="image/svg+xml" href="{{icon}}">
+</head>
+<body></body>
 </html>
 `
 

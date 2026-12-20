@@ -23,6 +23,8 @@ func TestResolveInput(t *testing.T) {
 		"about:blank":        "about:blank",
 		"  go.dev  ":         "https://go.dev",
 		"giant panda":        "https://html.duckduckgo.com/html/?q=giant+panda",
+		"scout://history":    historyURL,
+		"Scout://History/":   historyURL,
 		"golang":             "https://html.duckduckgo.com/html/?q=golang",
 		"":                   "",
 	} {

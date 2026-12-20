@@ -33,8 +33,9 @@ frame left it, as Chrome's compositor does.
 [`tab.go`](tab.go) gives each tab one WebSocket on go-shell's
 authenticated loopback server. Tabs share cookies and storage through
 one `browser.Browser`, with separate history, scroll positions and
-inspectors. A hidden tab stops painting. Closing its socket releases the
-page. Closing the last tab opens the start page.
+inspectors. Tabs in private windows use a separate browser. A hidden tab
+stops painting. Closing its socket releases the page. Closing the last tab
+opens the start page.
 
 [`main.go`](main.go) gives the `browser.Browser` an HTTP cache on disk
 (`browser.DirCache`) in `Scout/http` under the user's cache directory, so
@@ -42,10 +43,84 @@ that pages load their scripts, style sheets and images from it on later
 visits and runs. Set `SCOUT_CACHE` to use another directory, or
 `SCOUT_CACHE=off` to go without one.
 
+### Profile and private windows
+
+The profile keeps what you would expect a browser to remember, in
+`Scout/Default` under the user's configuration directory
+(`~/Library/Application Support` on macOS, `%AppData%` on Windows):
+
+- `Storage`: what pages store, through `browser.Options.Storage`. It
+  holds cookies that have an expiry, and each origin's localStorage,
+  IndexedDB databases, Cache API caches and origin private file system.
+  Session cookies, sessionStorage and service worker registrations end
+  when Scout quits, as in Chrome when it doesn't restore the session.
+  Changes are written within a second and when Scout quits.
+- `History`: the browsing history ([History](#history)).
+
+Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
+keep nothing on disk. Only one Scout should use a profile at a time.
+
+File › New Private Window (⇧⌘N, Ctrl+Shift+N) opens a window with dark
+bars and a Private badge. As with Chrome's incognito windows, its tabs
+share a `browser.Browser` of their own, with an HTTP cache in memory and
+no storage on disk. Their visits are left out of History. A private
+window's new windows and links opened in a new window are private too.
+What its pages stored goes when the last private window closes.
+
+### History
+
+[`history.go`](history.go) records each top-level navigation to a web
+page or a file as a visit, with the title its document sets while it
+loads or within five seconds after, as Chrome records it. It doesn't
+record the tab's own pages, error pages, frames or private windows.
+Visits are kept for 90 days in the profile's `History` file, one JSON
+record per line, which is compacted when it opens. The file also keeps
+each site's favicon, once a page has loaded it.
+
+File › Show All History (⌘Y, Ctrl+H), the clock button in the toolbar, or
+Show Full History in the menus of Back and Forward opens the History page
+at `scout://history`. Like Chrome, Scout switches to a tab that already
+shows it, or uses the start page's tab. The page looks like Safari's
+History: one row per day, newest first, with how many pages it holds.
+Open a day to list its pages by title, address and favicon. Each page is
+listed once per day, at its last visit. A long address is shortened in
+the middle. Searching by title and address opens the days with matches.
+Drag the line between the column titles to resize the columns.
+
+Click a row to select it, ⌘-click or Shift-click to select more, or use
+the arrow keys (Left and Right close and open a day). Double-click a page
+or press Return to open it in the tab. ⌘ (Ctrl on Windows) opens it in a
+background tab instead, as does a middle-click. Delete removes the
+selected pages from that day, or the whole day if its row is selected.
+Right-click for Open, Open in New Tab, Open in New Window, Copy Address
+and Delete. Clear History… removes everything. History doesn't change
+cookies or site data. The History page is part of the window.
+[`web/history.html`](web/history.html) runs in the web view over the
+tab's own blank page, so Back, Forward and Reload treat it as a page.
+
+Right-click or press and hold Back or Forward to see where they go, as in
+Chrome. The menu shows up to 12 entries, nearest first, and Show Full
+History.
+
+### Export as PDF or image
+
+File › Export as PDF… (⌘P, Ctrl+P) and Export as Image… (⇧⌘S,
+Ctrl+Shift+S), also in the page's context menu, save the whole page as it
+is laid out in the window. A full-page screenshot of the scrollable
+document is painted at the window's scale, up to 2x and within 64
+megapixels. A very long page is cut at the bottom.
+[`pdf.go`](pdf.go) writes one long PDF page, like Safari's Export as
+PDF, with 1 CSS pixel as 0.75 pt, as Chrome prints. The image is
+lossless, links are clickable and in-page links jump within the
+document. The PDF is a picture of the page, so its text cannot be
+selected or searched. Export as Image saves a PNG, or a JPEG when the
+file name ends in `.jpg` or `.jpeg`.
+
 [`window.go`](window.go) opens further windows (File › New Window, or
 Open Link in New Window) with the same interface. The tabs of every
-window share the one `browser.Browser`. Each window gets a go-shell
-`Renderer` of its own, which it gives back when it closes.
+window share the one `browser.Browser`, but for private windows (see
+[Profile and private windows](#profile-and-private-windows)). Each window
+gets a go-shell `Renderer` of its own, which it gives back when it closes.
 
 [`native.go`](native.go) maps Scout's tiles, fixed content and sticky
 content to ordered go-shell image layers. Only changed rectangles need
@@ -121,7 +196,7 @@ clicked:
 - an image: open it in a new background tab, copy its address
 - a text field: cut, copy, paste and select all
 - selected text: copy it, search DuckDuckGo for it in a new tab
-- anywhere else: back, forward and reload
+- anywhere else: back, forward and reload; export as PDF or image
 
 Inspect, at the end of every menu, opens Scout's inspector on the element
 that was clicked.
@@ -160,6 +235,9 @@ Scout rather than zooming the window's interface.
 | Select all | ⌘A | Ctrl+A |
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
+| Show all history | ⌘Y | Ctrl+H |
+| New private window | ⇧⌘N | Ctrl+Shift+N |
+| Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
 | Reload tab | ⌘R | Ctrl+R or F5 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Actual size | ⌘0 | Ctrl+0 |

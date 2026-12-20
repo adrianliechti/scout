@@ -4,6 +4,11 @@ const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
 const strip = byId('tabs'), address = byId('address');
 const windowID = document.body.dataset.window;
+// A private window's pages keep nothing on disk and stay out of History.
+const privateWindow = document.body.dataset.private === 'true';
+const mac = navigator.platform.startsWith('Mac');
+// The History page shows in place of the page of a tab at this address.
+const historyURL = 'scout://history';
 const tabs = [];
 const darkMode = matchMedia('(prefers-color-scheme: dark)');
 darkMode.addEventListener('change', e => {
@@ -56,7 +61,9 @@ class Tab {
     };
     this.page = new Page(this.panel, (type, data) => this.send(type, data));
     this.page.onzoom = step => zoom(this, step);
-    this.location({ URL: text, Title: '', Loading: true });
+    // The start page needs no load, so a new tab is free for the History
+    // page at once.
+    this.location({ URL: text, Title: '', Loading: !!text });
     this.connect(text);
   }
 
@@ -67,7 +74,7 @@ class Tab {
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, Dark: darkMode.matches, Hidden: this !== active || document.hidden, ...this.page.size() });
+      this.send('open', { Text: text, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };
@@ -77,6 +84,8 @@ class Tab {
       switch (Type) {
         case 'location': this.location(Data); break;
         case 'open': newTab(Data.URL, { background: Data.Background, opener: this }); break;
+        case 'command': command(Data); break;
+        case 'history-page-menu': this.history?.contentWindow.menuCommand?.(Data); break;
         case 'inspect': if (!this.inspector) this.toggleInspector(); break;
         case 'hover':
           this.page.view.style.cursor = Data.Cursor;
@@ -89,10 +98,17 @@ class Tab {
     };
     ws.onclose = () => {
       if (this.inspector) this.toggleInspector();
+      this.showHistory(false);
       const error = this.panel.querySelector('[role=alert]');
       error.hidden = false;
       error.querySelector('button').onclick = () => this.connect(this.loc.URL);
     };
+  }
+
+  // hidden reports whether the tab's page is out of sight: in a tab not
+  // shown, or one that shows the History page in its place.
+  hidden() {
+    return this !== active || document.hidden || !!this.history;
   }
 
   // (Before the socket, open tells the page what it needs.)
@@ -113,6 +129,14 @@ class Tab {
     img.hidden = !loc.Icon;
     if (loc.Icon) img.src = loc.Icon;
     this.button.querySelector('svg').style.display = loc.Icon ? 'none' : '';
+    const loaded = this.loading && !loc.Loading;
+    this.loading = loc.Loading;
+    if (loc.URL === historyURL) {
+      if (!this.history) this.showHistory(true);
+      else if (loaded) this.history.contentWindow.refresh?.();
+    } else if (this.history) {
+      this.showHistory(false);
+    }
     // Another document ends the pinch; another site has its own zoom.
     const doc = loc.URL.split('#')[0];
     if (doc !== this.doc) {
@@ -124,6 +148,46 @@ class Tab {
     if (this === active) toolbar();
   }
 
+  // showHistory shows the History page in place of the tab's page, or the
+  // page again. The page stops painting meanwhile.
+  showHistory(on) {
+    if (on === !!this.history) return;
+    if (on) {
+      const frame = this.history = document.createElement('iframe');
+      frame.className = 'history';
+      frame.title = 'History';
+      frame.src = '/history.html' + (privateWindow ? '?private' : '');
+      // Its links open here, or with background in a tab behind this one.
+      frame.open = (url, background) => {
+        if (background) newTab(url, { background: true, opener: this });
+        else this.send('navigate', { Text: url });
+      };
+      // The native menu of its rows: for the pages at urls, or for days.
+      // The choice comes back as a history-page-menu message.
+      frame.menu = urls => this.send('history-page-menu', { Text: urls.join('\n') });
+      frame.onload = () => {
+        frame.contentWindow.addEventListener('keydown', shortcut, true);
+        if (this === active && document.activeElement !== address) this.focus();
+      };
+      this.panel.querySelector('.viewport').after(frame);
+    } else {
+      this.history.remove();
+      this.history = null;
+    }
+    this.panel.classList.toggle('showing-history', on);
+    this.send('hidden', { Hidden: this.hidden() });
+    if (this === active && document.activeElement !== address) this.focus();
+  }
+
+  // focus focuses what the tab shows: its page, or the History page.
+  // Until the History page has loaded its frame holds the focus, and passes
+  // it to the search field once it has.
+  focus() {
+    const search = this.history?.contentWindow?.focusSearch;
+    if (search) search();
+    else (this.history ?? this.page.view).focus({ preventScroll: true });
+  }
+
   toggleInspector() {
     if (this.inspector) {
       this.send('disconnect');
@@ -133,6 +197,7 @@ class Tab {
       this.page.view.classList.remove('picking');
     } else {
       const frame = this.inspector = document.createElement('iframe');
+      frame.className = 'inspector';
       frame.title = 'Scout Web Inspector';
       frame.post = text => this.send('devtools', { Text: text });
       frame.src = '/inspector';
@@ -175,12 +240,25 @@ function activate(tab) {
     tab.button.setAttribute('aria-selected', 'true');
     tab.button.tabIndex = 0;
     tab.panel.inert = false;
-    tab.send('hidden', { Hidden: document.hidden });
+    tab.send('hidden', { Hidden: tab.hidden() });
     resize.observe(tab.page.view);
   }
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  tab.page.view.focus({ preventScroll: true });
+  tab.focus();
   toolbar();
+}
+
+// openHistory shows the History page: in the tab that shows it already,
+// or in place of the start page, or in a new tab, as Chrome does.
+function openHistory() {
+  const shown = tabs.find(t => t.loc.URL === historyURL);
+  if (shown) return activate(shown);
+  if (!active.loc.URL && !active.loc.Loading) {
+    active.focus(); // out of the address field, which then shows the page
+    active.send('navigate', { Text: historyURL });
+    return;
+  }
+  newTab(historyURL);
 }
 
 // zoom steps the page zoom of a tab's site through zoomLevels: in (1), out
@@ -227,7 +305,8 @@ strip.ondrop = e => e.preventDefault();
 
 function toolbar() {
   const loc = active.loc;
-  document.title = active.title === 'Scout' ? 'Scout' : active.title + ' – Scout';
+  const app = privateWindow ? 'Scout Private' : 'Scout';
+  document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
   if (document.activeElement !== address) address.value = active.submitted ?? loc.URL;
   for (const [command, enabled] of [['back', !!loc.Back], ['forward', !!loc.Forward]]) {
     byId(command).disabled = !enabled;
@@ -252,7 +331,7 @@ function focusAddress() {
 address.onfocus = () => address.select();
 address.onkeydown = e => {
   if (e.key === 'Escape') {
-    active.page.view.focus();
+    active.focus();
     toolbar();
   }
 };
@@ -262,22 +341,28 @@ address.form.onsubmit = e => {
   if (!Text) return;
   active.submitted = Text;
   active.send('navigate', { Text });
-  active.page.view.focus();
+  active.focus();
 };
 
 function command(name) {
   switch (name) {
     case 'new': return newTab();
     case 'window': return fetch('/window', { method: 'POST' });
+    case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
     case 'address': return focusAddress();
     case 'inspect': return active.toggleInspector();
+    case 'history': return openHistory();
     case 'zoom-in': return zoom(active, 1);
     case 'zoom-out': return zoom(active, -1);
     case 'actual-size': return zoom(active, 0);
+    case 'export-pdf': case 'export-image':
+      // (the History page is the window's, not a page to export)
+      if (!active.history) active.send('export', { Text: name === 'export-pdf' ? 'pdf' : 'image' });
+      return;
     case 'back': case 'forward': case 'reload': case 'stop': case 'home':
       active.send(name);
-      active.page.view.focus();
+      active.focus();
   }
 }
 
@@ -294,10 +379,15 @@ function shortcut(e) {
   else if (e.altKey && key === 'arrowright') name = 'forward';
   else if ((e.metaKey || e.ctrlKey) && !e.altKey && ['=', '+', '-', '0'].includes(key)) {
     name = key === '0' ? 'actual-size' : key === '-' ? 'zoom-out' : 'zoom-in';
+  } else if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && key === (mac ? 'y' : 'h')) {
+    name = 'history';
+  } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey) {
+    name = { n: 'private-window', s: 'export-image' }[key];
+    if (!name) return;
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf' }[key];
       if (!name) return;
     }
   } else return;
@@ -309,9 +399,33 @@ for (const button of document.querySelectorAll('header > button, nav > button'))
   button.onclick = () => command(button.id === 'reload' && active.loc.Loading ? 'stop' : button.id);
 }
 byId('zoom').onclick = () => command('actual-size');
+
+// Back and Forward list where they go on a right-click or a long press,
+// as in Chrome; a long press takes the click that ends it.
+for (const id of ['back', 'forward']) {
+  const button = byId(id);
+  let timer, pressed = false;
+  const menu = () => active.send('history-menu', { Text: id });
+  button.oncontextmenu = e => {
+    e.preventDefault();
+    if (!button.disabled) menu();
+  };
+  button.onpointerdown = e => {
+    if (e.button !== 0) return;
+    pressed = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { pressed = true; menu(); }, 500);
+  };
+  button.onpointerup = button.onpointerleave = () => clearTimeout(timer);
+  button.addEventListener('click', e => {
+    if (!pressed) return;
+    pressed = false;
+    e.stopImmediatePropagation();
+  }, true);
+}
 addEventListener('shell:command', e => command(e.detail));
 addEventListener('keydown', shortcut, true);
-document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: document.hidden }));
+document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: active.hidden() }));
 const resize = new ResizeObserver(() => active.page.resized());
 addEventListener('resize', () => active.page.resized());
 

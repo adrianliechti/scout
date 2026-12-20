@@ -9,6 +9,8 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/go-shell"
@@ -22,9 +24,17 @@ import (
 
 // Each socket owns one tab. Switching tabs leaves the page, history and
 // inspector alive. Closing the tab or losing the window closes the socket.
-// Its window's renderer (the window query parameter) paints the page.
+// Its window (the window query parameter) has the browser its page is
+// in, and the renderer that paints it. The pages of private windows are
+// not recorded in the browsing history.
 func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
-	renderer := a.renderer(r.URL.Query().Get("window"))
+	window := r.URL.Query().Get("window")
+	renderer := a.renderer(window)
+	b, private := a.browserFor(window)
+	if b == nil {
+		http.Error(w, "the window is closed", http.StatusGone)
+		return
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -39,7 +49,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
-		mediaHost: newMediaHost(renderer), app: a}
+		mediaHost: newMediaHost(renderer), app: a, private: private}
 	defer v.mediaHost.close()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
@@ -50,7 +60,11 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			log.Printf("Using canvas: %v", err)
 		}
 	}
-	tab := engine.NewTab(a.browser, v, open.Width, open.Height, open.Scale, open.Dark, open.Text)
+	var shown engine.View = v
+	if !private && a.history != nil {
+		shown = recordingView{v, a.history}
+	}
+	tab := engine.NewTab(b, shown, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	v.tab = tab // (before any input: the context menu acts on it)
 	hasSurface := native != nil
@@ -68,6 +82,15 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch in.Type {
+		case "export":
+			v.export(in.Text)
+			continue
+		case "history-menu":
+			v.showHistoryMenu(in.Text == "forward")
+			continue
+		case "history-page-menu":
+			v.showHistoryPageMenu(strings.Fields(in.Text))
+			continue
 		case "resize", "scroll", "hidden", "disconnect":
 			if hasSurface && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
@@ -217,9 +240,20 @@ type view struct {
 	frames  chan paintRequest
 	painted chan struct{}
 	*mediaHost
-	app *app        // opens windows
-	tab *engine.Tab // what the context menu acts on
+	app       *app        // opens windows
+	tab       *engine.Tab // what the context menu acts on
+	private   bool        // the window is private
+	exporting atomic.Bool // an export of the page runs
 }
+
+// recordingView is the view of a tab whose visits the browsing history
+// records (engine.Recorder): one of a window that is not private.
+type recordingView struct {
+	*view
+	*history
+}
+
+var _ engine.Recorder = recordingView{}
 
 type event struct {
 	Type string

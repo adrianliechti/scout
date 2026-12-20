@@ -92,6 +92,14 @@ type Options struct {
 	// CacheSize bounds the HTTP cache, in bytes (default 256 MiB): past
 	// it, the responses used least recently are removed.
 	CacheSize int64
+	// Storage, if not nil, is where the browser keeps what pages store
+	// across runs, as a browser's profile does: the cookies that have an
+	// expiry, and each origin's localStorage, IndexedDB databases, Cache
+	// API caches and origin private file system. What a page changes is
+	// written within a second, and when the browser closes. A DirCache
+	// keeps them in a directory (use another than the Cache's); with nil
+	// they last as long as the browser. See profile.go.
+	Storage CacheFS
 	// PrefersDark makes the preferred color scheme of new pages dark
 	// (prefers-color-scheme: dark), as an operating system in dark mode
 	// does: pages that support it (color-scheme, <meta
@@ -110,6 +118,7 @@ type Browser struct {
 	jar           *CookieJar      // the cookie store of the default client (cookies.go)
 	transport     *http.Transport // only the pool owned by this browser
 	cache         *httpCache      // nil without Options.Cache (httpcache.go)
+	profile       *profile        // nil without Options.Storage (profile.go)
 	log           *slog.Logger
 
 	mu       sync.Mutex
@@ -176,7 +185,7 @@ func New(opts Options) *Browser {
 		client = &cl
 	}
 	downloadCtx, stopDownloads := context.WithCancel(context.Background())
-	return &Browser{
+	b := &Browser{
 		downloadCtx:   downloadCtx,
 		stopDownloads: stopDownloads,
 		opts:          opts,
@@ -189,6 +198,10 @@ func New(opts Options) *Browser {
 		pages:         map[string]*Page{},
 		contexts:      map[string]bool{},
 	}
+	if opts.Storage != nil {
+		b.profile = openProfile(b, opts.Storage)
+	}
+	return b
 }
 
 // Options returns the browser's effective options.
@@ -215,7 +228,8 @@ func (b *Browser) Page(id string) *Page {
 	return b.pages[id]
 }
 
-// Close cancels active downloads and closes every page.
+// Close cancels active downloads, closes every page and writes what the
+// pages stored to Options.Storage.
 func (b *Browser) Close() {
 	b.stopDownloads()
 	if b.cache != nil {
@@ -234,6 +248,9 @@ func (b *Browser) Close() {
 	if b.transport != nil {
 		b.transport.CloseIdleConnections()
 	}
+	if b.profile != nil {
+		b.profile.close() // (what the pages stored last)
+	}
 }
 
 // storageFor is the localStorage area of origin.
@@ -250,6 +267,7 @@ type storageArea struct {
 	mu    sync.Mutex
 	keys  []string
 	items map[string]string
+	edits int64 // changes, for a profile to write (profile.go)
 }
 
 func newStorageArea() *storageArea { return &storageArea{items: map[string]string{}} }
@@ -268,6 +286,7 @@ func (s *storageArea) set(k, v string) {
 		s.keys = append(s.keys, k)
 	}
 	s.items[k] = v
+	s.edits++
 }
 
 func (s *storageArea) remove(k string) {
@@ -283,6 +302,7 @@ func (s *storageArea) remove(k string) {
 			break
 		}
 	}
+	s.edits++
 }
 
 func (s *storageArea) clear() {
@@ -290,6 +310,7 @@ func (s *storageArea) clear() {
 	defer s.mu.Unlock()
 	s.keys = nil
 	s.items = map[string]string{}
+	s.edits++
 }
 
 func (s *storageArea) list() []string {

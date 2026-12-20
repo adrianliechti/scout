@@ -3,9 +3,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"html"
 	"image"
 	"log"
@@ -54,6 +56,25 @@ type View interface {
 	// while it is on, the mouse over the page picks an element.
 	ShowInspectMode(on bool)
 }
+
+// Recorder keeps the browsing history: a View that is one hears of the
+// pages its Tab visits. Its methods are called from the Tab's goroutines.
+type Recorder interface {
+	// Visit records a visit to url, a top-level navigation the tab
+	// committed, with its document's title ("" while it is unknown). It
+	// returns the visit, for Retitle.
+	Visit(url, title string) int64
+	// Retitle gives a visit the title its document set since.
+	Retitle(visit int64, title string)
+	// Favicon gives a visit its page's favicon, once the page has loaded
+	// it, and again if the page changes it.
+	Favicon(visit int64, icon *image.RGBA)
+}
+
+// HistoryURL is the address of the History page. The tab shows a blank
+// page of its own in session history for it, which the window covers with
+// the History page.
+const HistoryURL = "scout://history"
 
 // ScrollState is what a frame tells the window about the page's
 // scrolling, besides the compositor's frame.
@@ -151,7 +172,25 @@ type Tab struct {
 	full          atomic.Bool   // the view lost its retained pixels
 	hidden        atomic.Bool   // a background tab keeps running but needn't paint
 	frameInterval time.Duration
+
+	// the browsing history: navs counts the top-level navigations
+	// committed, titles are the titles the documents of URLs had (for the
+	// menus of Back and Forward, under mu), and the rest is the visit
+	// recorded last (the locate goroutine's)
+	recorder   Recorder
+	navs       atomic.Uint64
+	titles     map[string]string
+	recorded   uint64
+	visit      int64
+	visitTitle string
+	visitIcon  *image.RGBA
+	titleUntil time.Time
 }
+
+// Like Chrome, keep the titles a document sets while it loads and for a
+// few seconds after, not those of a page that keeps changing its title
+// (a count of unread mail).
+const titleTimeout = 5 * time.Second
 
 type mouseMove struct {
 	x, y    float64
@@ -180,9 +219,11 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bo
 		done:          make(chan struct{}),
 		size:          viewport{width, height, scale},
 		cursor:        "default",
-		shown:         map[string]string{startURL: ""},
+		shown:         map[string]string{startURL: "", historyURL: HistoryURL},
 		frameInterval: time.Second / 120,
+		titles:        map[string]string{},
 	}
+	t.recorder, _ = view.(Recorder)
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
 	t.page.SetPrefersDark(dark)
@@ -262,6 +303,76 @@ func (t *Tab) DevToolsDisconnect() {
 }
 
 // ---------------------------------------------------------------------------
+// Exporting the page
+
+// Capture is a picture of the whole page, to export it.
+type Capture struct {
+	Image *image.RGBA
+	Scale float64 // device px of Image per CSS px of the page
+	// the page's title and the address bar's URL
+	Title, URL string
+	Links      []Link
+}
+
+// Link is a link of the captured page: its box in CSS px of the picture,
+// and the URL it goes to, or with a Target of 0 or more the part of the
+// picture it goes to (CSS px from the top).
+type Link struct {
+	X, Y, W, H float64
+	URL        string
+	Target     float64
+}
+
+// A capture is painted at the window's device px per CSS px, up to
+// maxCaptureScale and down to 1, in at most maxCapturePixels device px:
+// past those at scale 1, a long page is cut.
+const (
+	maxCaptureScale  = 2
+	maxCapturePixels = 64 << 20
+)
+
+// Capture paints the whole page, as it is laid out in the viewport, and
+// lists its links.
+func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
+	var doc struct {
+		Width, Height float64
+		Title         string
+		Links         []Link
+	}
+	var u string
+	var err error
+	if !t.do(func(c *browser.Context) {
+		u = c.URL().String()
+		var v js.Value
+		if v, err = c.CallFunction(captureJS, js.Undefined); err == nil {
+			err = json.Unmarshal([]byte(v.String()), &doc)
+		}
+	}) {
+		return nil, errors.New("the page is closed")
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	scale := t.size.scale
+	if shown, ok := t.shown[u]; ok {
+		u = shown
+	}
+	t.mu.Unlock()
+	w, h := max(doc.Width, 1), max(doc.Height, 1)
+	scale = max(1, min(scale, maxCaptureScale, math.Sqrt(maxCapturePixels/(w*h))))
+	most := 0.0
+	if w*h*scale*scale > maxCapturePixels {
+		most = math.Floor(maxCapturePixels / (w * scale * scale))
+	}
+	img, err := t.page.ScreenshotImage(ctx, browser.ScreenshotOptions{FullPage: true, Scale: scale, MaxHeight: most})
+	if err != nil {
+		return nil, err
+	}
+	return &Capture{Image: img, Scale: scale, Title: doc.Title, URL: u, Links: doc.Links}, nil
+}
+
+// ---------------------------------------------------------------------------
 // Input from the window
 
 // Navigate loads what was typed into the address bar: a URL, a host name
@@ -280,8 +391,55 @@ func (t *Tab) Home() {
 }
 
 // Back and Forward move through the session history.
-func (t *Tab) Back()    { t.post(func() { t.page.GoHistory(-1) }) }
-func (t *Tab) Forward() { t.post(func() { t.page.GoHistory(1) }) }
+func (t *Tab) Back()    { t.Go(-1) }
+func (t *Tab) Forward() { t.Go(1) }
+
+// Go moves delta entries through the session history: back for a negative
+// delta, forward for a positive one.
+func (t *Tab) Go(delta int) { t.post(func() { t.page.GoHistory(delta) }) }
+
+// HistoryItem is an entry of the tab's session history, as the menus of
+// the Back and Forward buttons list it: its page's title and address, and
+// how far it is from the current entry (Go).
+type HistoryItem struct {
+	Title, URL string
+	Delta      int
+}
+
+// SessionHistory lists the entries of the session history behind the
+// current one, nearest first, or with forward those ahead of it.
+func (t *Tab) SessionHistory(forward bool) []HistoryItem {
+	var urls []string
+	var current int
+	if !t.do(func(c *browser.Context) { urls, current = c.History() }) {
+		return nil
+	}
+	var items []HistoryItem
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	add := func(i int) {
+		u := urls[i]
+		shown, own := t.shown[u]
+		if !own {
+			shown = u
+		}
+		title := cmp.Or(t.titles[u], shown)
+		if u == startURL {
+			title = "Start Page"
+		}
+		items = append(items, HistoryItem{Title: title, URL: shown, Delta: i - current})
+	}
+	if forward {
+		for i := current + 1; i < len(urls); i++ {
+			add(i)
+		}
+	} else {
+		for i := min(current, len(urls)) - 1; i >= 0; i-- {
+			add(i)
+		}
+	}
+	return items
+}
 
 // Stop stops loading the document.
 func (t *Tab) Stop() {
@@ -297,7 +455,7 @@ func (t *Tab) Reload() {
 		t.mu.Lock()
 		failed := t.shown[u]
 		t.mu.Unlock()
-		if failed == "" {
+		if failed == "" || u == historyURL {
 			t.page.Reload(func(string, error) {})
 			return
 		}
@@ -660,6 +818,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		t.signal(t.relocate)
 	}
 	switch ev := ev.(type) {
+	case browser.NavigatedEvent:
+		if ev.Context == nil || ev.Context.Frame() == t.page.TopFrame() {
+			t.navs.Add(1)
+		}
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
@@ -721,8 +883,9 @@ func (t *Tab) locate() {
 	tick := time.NewTicker(locationInterval)
 	defer tick.Stop()
 	for {
-		if loc, ok := t.location(); ok {
+		if loc, raw, ok := t.location(); ok {
 			t.showLocation(loc)
+			t.record(raw, loc.Title, loc.Loading, loc.Icon)
 		}
 		select {
 		case <-t.done:
@@ -833,8 +996,66 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 	return s
 }
 
-// location reads the page's location.
-func (t *Tab) location() (Location, bool) {
+// record keeps the title of the document at raw for the session history's
+// menus, and records a visit to it, or its new title or favicon, in the
+// browsing history (see Recorder).
+func (t *Tab) record(raw, title string, loading bool, icon *image.RGBA) {
+	if title != "" {
+		t.mu.Lock()
+		if len(t.titles) >= 256 {
+			clear(t.titles) // (titles of entries long gone)
+		}
+		t.titles[raw] = title
+		t.mu.Unlock()
+	}
+	if t.recorder == nil {
+		return
+	}
+	if n := t.navs.Load(); n != t.recorded {
+		t.recorded, t.visit, t.visitIcon = n, 0, nil
+		if recordable(raw) {
+			t.visit = t.recorder.Visit(raw, title)
+			t.visitTitle, t.titleUntil = title, time.Time{}
+		}
+	} else if t.visit != 0 && title != t.visitTitle && title != "" && t.titleCounts(loading) {
+		t.visitTitle = title
+		t.recorder.Retitle(t.visit, title)
+	}
+	// (the icon of the document loaded, not of the one before)
+	if t.visit != 0 && !loading && icon != nil && icon != t.visitIcon {
+		t.visitIcon = icon
+		t.recorder.Favicon(t.visit, icon)
+	}
+}
+
+// titleCounts reports whether a new title of the visit's document is its
+// title in the browsing history: while it loads, and for titleTimeout
+// after, as in Chrome, not a title a script keeps changing.
+func (t *Tab) titleCounts(loading bool) bool {
+	if loading {
+		return true
+	}
+	if t.titleUntil.IsZero() {
+		t.titleUntil = time.Now().Add(titleTimeout)
+		return true
+	}
+	return !time.Now().After(t.titleUntil)
+}
+
+// recordable reports whether the browsing history keeps visits to u: web
+// pages and files, not the tab's own pages or other data.
+func recordable(u string) bool {
+	scheme, _, _ := strings.Cut(u, ":")
+	switch strings.ToLower(scheme) {
+	case "http", "https", "file":
+		return true
+	}
+	return false
+}
+
+// location reads the page's location, and the document's URL (raw, the
+// location's but for the tab's own pages).
+func (t *Tab) location() (Location, string, bool) {
 	var read Location
 	var iconURL string
 	var ran bool // (the page has a document)
@@ -849,7 +1070,7 @@ func (t *Tab) location() (Location, bool) {
 		read.CanGoBack = current > 0
 		read.CanGoForward = current < len(urls)-1
 	}) || !ran {
-		return Location{}, false
+		return Location{}, "", false
 	}
 	loc := read
 	t.mu.Lock()
@@ -861,7 +1082,7 @@ func (t *Tab) location() (Location, bool) {
 		loc.URL = ""
 	}
 	loc.Icon = t.icon.get(t.page, iconURL)
-	return loc, true
+	return loc, read.URL, true
 }
 
 // Each request gets its own result channel. A late response after
@@ -902,6 +1123,13 @@ func (i *tabIcon) get(p *browser.Page, url string) *image.RGBA {
 	return i.image
 }
 
+// Location is what the toolbar shows for the tab.
+func (t *Tab) Location() Location {
+	t.locMu.Lock()
+	defer t.locMu.Unlock()
+	return t.loc
+}
+
 func (t *Tab) showLocation(loc Location) {
 	t.locMu.Lock()
 	changed := loc != t.loc || !t.locShown
@@ -920,6 +1148,9 @@ func resolveInput(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
+	}
+	if strings.EqualFold(strings.TrimSuffix(s, "/"), HistoryURL) {
+		return historyURL
 	}
 	if strings.Contains(s, "://") || strings.HasPrefix(s, "about:") || strings.HasPrefix(s, "data:") {
 		return s
