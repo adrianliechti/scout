@@ -550,7 +550,8 @@ func (r *Runtime) initArray() {
 			}
 			v := r.getIdx(o, k)
 			if !v.IsNullish() {
-				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"))))
+				// ECMA-402: the elements get the locales and options
+				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"), arg(args, 0), arg(args, 1))))
 			}
 		}
 		return strVal(b.String())

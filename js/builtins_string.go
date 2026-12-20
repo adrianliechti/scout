@@ -293,7 +293,7 @@ func (r *Runtime) initString() {
 	})
 	def("localeCompare", 1, func(s *String, args []Value) Value {
 		t := r.toString(arg(args, 0))
-		return Int(int64(localeCompare(normalizeString(s, "NFC").String(), normalizeString(t, "NFC").String())))
+		return Int(int64(r.localeCompareIntl(normalizeString(s, "NFC").String(), normalizeString(t, "NFC").String(), arg(args, 1), arg(args, 2))))
 	})
 	def("normalize", 0, func(s *String, args []Value) Value {
 		f := "NFC"
@@ -393,8 +393,8 @@ func (r *Runtime) initString() {
 	})
 	def("toLowerCase", 0, func(s *String, args []Value) Value { return strVal(r.caseConvert(s, false)) })
 	def("toUpperCase", 0, func(s *String, args []Value) Value { return strVal(r.caseConvert(s, true)) })
-	def("toLocaleLowerCase", 0, func(s *String, args []Value) Value { return strVal(r.caseConvert(s, false)) })
-	def("toLocaleUpperCase", 0, func(s *String, args []Value) Value { return strVal(r.caseConvert(s, true)) })
+	def("toLocaleLowerCase", 0, func(s *String, args []Value) Value { return strVal(r.localeCase(s, arg(args, 0), false)) })
+	def("toLocaleUpperCase", 0, func(s *String, args []Value) Value { return strVal(r.localeCase(s, arg(args, 0), true)) })
 	def("trim", 0, func(s *String, args []Value) Value { return strVal(trimString(s, 3)) })
 	ts := r.defineFunc(proto, "trimStart", 0, func(r *Runtime, this Value, args []Value) Value {
 		return strVal(trimString(r.thisStr(this, "trimStart"), 1))
