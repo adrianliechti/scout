@@ -813,10 +813,13 @@ type Style struct {
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
 
 	// WritingMode is writing-mode, TextOrientation text-orientation and
-	// TextCombine text-combine-upright: all (writing.go)
+	// TextCombine text-combine-upright: all (writing.go); UnderlineRight
+	// puts the underline of vertical text on its right (its
+	// text-underline-position, or Japanese or Korean text)
 	WritingMode     WritingMode
 	TextOrientation TextOrientation
 	TextCombine     bool
+	UnderlineRight  bool
 
 	// RubyUnder is ruby-position: under (annotations below their base);
 	// RubyAlign is ruby-align; RubyNoOverhang is ruby-overhang: none
@@ -1148,6 +1151,7 @@ func Inherit(parent *Style) *Style {
 	s.LetterSpacing = parent.LetterSpacing
 	s.WordSpacing = parent.WordSpacing
 	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
+	s.UnderlineRight = parent.UnderlineRight
 	s.TextTransform = parent.TextTransform
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak

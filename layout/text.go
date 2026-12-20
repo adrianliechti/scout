@@ -327,6 +327,16 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 		}
 		return
 	}
+	if combined(st) {
+		// text-combine-upright: all: the text is set horizontally in
+		// one 1em of its vertical line (css-writing-modes-4 §9.1)
+		for i := range segs {
+			segs[i].w, segs[i].sw = 0, 0
+			segs[i].brk = segs[i].brk && i == len(segs)-1
+		}
+		segs[0].w = m.size
+		return
+	}
 	// a ligature joins characters only within a segment's word: never
 	// across a soft wrap opportunity (Style.ShapeEnd)
 	run := st.NewRun(m.f, m.size)
@@ -377,6 +387,12 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 			w += IconWidth(m.f, word, m.size)
 		}
 		return snap(w + float64(strings.Count(s[:at], " "))*m.space)
+	}
+	if combined(st) {
+		if at > 0 {
+			return m.size // (one unit)
+		}
+		return 0
 	}
 	run := st.NewRun(m.f, m.size)
 	vert := uprightText(st)

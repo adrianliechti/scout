@@ -647,6 +647,20 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TextOrientation = layout.OrientSideways
 	}
 	st.TextCombine = get("text-combine-upright") == "all"
+	if st.WritingMode == layout.VerticalRL || st.WritingMode == layout.VerticalLR {
+		// text-underline-position: auto puts it on the right of Japanese
+		// and Korean vertical text (css-text-decor-4 §2.3), as Chrome does
+		switch tup := get("text-underline-position"); {
+		case strings.Contains(tup, "right"):
+			st.UnderlineRight = true
+		case strings.Contains(tup, "left"):
+		default:
+			if lang, ok := s.c.selLanguage(n); ok {
+				lang = strings.ToLower(lang)
+				st.UnderlineRight = lang == "ja" || lang == "ko" || strings.HasPrefix(lang, "ja-") || strings.HasPrefix(lang, "ko-")
+			}
+		}
+	}
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)

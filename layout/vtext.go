@@ -19,6 +19,12 @@ func uprightText(st *Style) bool {
 	return (wm == VerticalRL || wm == VerticalLR) && st.TextOrientation != OrientSideways
 }
 
+// Combined reports whether text of the style is set by
+// text-combine-upright: all, in vertical-rl and vertical-lr.
+func (s *Style) Combined() bool { return s.TextCombine && uprightText(s) }
+
+func combined(st *Style) bool { return st.Combined() }
+
 // Upright reports whether character c of text in style st is set
 // upright in a vertical line, its glyph g in its face f. As in Blink
 // (Character::IsUprightInMixedVertical), the characters UAX #50 turns

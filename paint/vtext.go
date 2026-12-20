@@ -61,7 +61,7 @@ func (p *painter) drawVertical(dst *image.RGBA, s string, f *font.Font, obl bool
 	up := st.WritingMode == layout.SidewaysLR // the text runs up
 	m := f.Metrics(size)
 	central := st.CentralBaseline()
-	if st.TextCombine {
+	if st.Combined() {
 		p.drawCombined(dst, s, f, obl, size, st, base, y, length, c)
 		return
 	}
@@ -250,22 +250,22 @@ func drawMaskOver(dst *image.RGBA, r image.Rectangle, c color.NRGBA, m *image.Al
 
 // decorateVertical draws the text decorations of a vertical fragment
 // (device rectangle x, y, w, h): lines along it, the underline on the
-// line's right (Chrome's text-underline-position: auto for vertical
-// text puts it on the over side), the overline on the left.
+// line's under side, the left (the right in sideways-lr, and in
+// Japanese and Korean, UnderlineRight), the overline on the other.
 func (p *painter) decorateVertical(dst *image.RGBA, st *layout.Style, f *font.Font, size, x, y, w, h float64, c color.NRGBA) {
 	th := math.Max(1, math.Round(size/16))
 	line := func(left float64) {
 		fillRect(dst, image.Rect(int(math.Round(left)), int(math.Round(y)), int(math.Round(left))+int(th), int(math.Round(y+h))), c)
 	}
-	over, under := x+w-th, x
-	if st.WritingMode == layout.SidewaysLR {
-		over, under = x, x+w-th
+	under, over := x, x+w-th
+	if st.WritingMode == layout.SidewaysLR || st.UnderlineRight {
+		under, over = over, under
 	}
 	if st.Decoration&layout.DecoUnderline != 0 {
-		line(over)
+		line(under)
 	}
 	if st.Decoration&layout.DecoOverline != 0 {
-		line(under)
+		line(over)
 	}
 	if st.Decoration&layout.DecoLineThrough != 0 {
 		line(x + w/2 - th/2)

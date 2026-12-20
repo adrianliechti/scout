@@ -281,7 +281,13 @@ func (c *Context) box(n *html.Node) rect {
 	}
 	r := c.toViewport(b, t.BoundingRect(n))
 	if n.Data == "br" && n.Namespace == "" {
-		r.w = 0 // a line break's box is an empty text box, even as a flex or grid item
+		// a line break's box is an empty text box, even as a flex or grid
+		// item: no inline size (its height on a vertical line)
+		if b := t.Box(n); b != nil && len(b.Frags) > 0 && b.Frags[0].Vertical {
+			r.h = 0
+		} else {
+			r.w = 0
+		}
 	}
 	return r
 }
