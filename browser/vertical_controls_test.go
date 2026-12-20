@@ -151,6 +151,20 @@ ghi</textarea>`,
 	}
 }
 
+// TestVerticalFieldUpright: characters set upright in a vertical field
+// (CJK, or any with text-orientation: upright) advance by their vertical
+// advances, as painted, which wraps the lines of a textarea and places
+// the caret: the offsets under points, and the caret's top.
+func TestVerticalFieldUpright(t *testing.T) {
+	got := anchorCase(t, `<input id=i value="ABCD" style="font:16px Arial;writing-mode:vertical-rl;text-orientation:upright">
+<textarea id=t rows=2 style="font:16px/20px Arial;writing-mode:vertical-rl;text-orientation:upright;height:60px">ABCDEFG</textarea>`,
+		`[["i",10,30],["i",10,45],["t",30,30],["t",10,30]].map(([id, dx, dy]) => { const b = document.getElementById(id).getBoundingClientRect(),
+  c = document.caretPositionFromPoint(b.x + dx, b.y + dy); return c.offset + "@" + Math.round((c.getClientRect().y - b.y) * 100) / 100 }).join(" ")`)
+	if want := "2@38 2@38 2@37 5@37"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 // TestVerticalFieldKeys: in a vertical field the arrows along the lines
 // move the caret along them (ArrowDown forward, but backward in
 // sideways-lr, whose lines run up) and the others to the next line, on

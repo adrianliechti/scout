@@ -77,9 +77,12 @@ func (f *TextField) Step(offset int, forward bool) int {
 // and splitting a ligature's advance evenly over its characters, as
 // carets divide it.
 type charRun struct {
-	run   font.Run
-	end   int     // where the current cluster ends
-	share float64 // the advance of each of its characters
+	run font.Run
+	// upright: the style of vertical text, whose characters set upright
+	// advance by their vertical advances, as painting sets them
+	upright *Style
+	end     int     // where the current cluster ends
+	share   float64 // the advance of each of its characters
 }
 
 func (c *charRun) reset() {
@@ -92,7 +95,13 @@ func (c *charRun) reset() {
 func (c *charRun) next(text string, pos int) (rune, int, float64) {
 	r, n := utf8.DecodeRuneInString(text[pos:])
 	if pos >= c.end {
-		cn, w := c.run.Cluster(text[pos:])
+		var cn int
+		var w float64
+		if c.upright != nil {
+			cn, w = verticalCluster(&c.run, c.upright, text[pos:])
+		} else {
+			cn, w = c.run.Cluster(text[pos:])
+		}
 		c.end = pos + cn
 		c.share = w
 		if cn > n {
@@ -122,6 +131,9 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	field := &TextField{LineHeight: m.lh}
 	wrap := multi && st.WhiteSpace.wraps() && !strings.EqualFold(attr(n, "wrap"), "off")
 	cr := charRun{run: st.NewRun(m.f, m.size)}
+	if uprightText(st) {
+		cr.upright = st
+	}
 	text := st.ControlText
 	start := 0
 	align := st.TextAlign

@@ -69,6 +69,12 @@ func lineBaseline(st *layout.Style, f *font.Font, size, lh float64) float64 {
 	return math.Floor((lh-h)/2) + m.Ascent
 }
 
+// vmeasure returns the length of s on a vertical line of a control in
+// style st, in device px.
+func (p *painter) vmeasure(f *font.Font, size float64, st *layout.Style, s string) float64 {
+	return layout.LineLength(st, f, size/p.s, s) * p.s
+}
+
 // vtext draws s, w device px long, from inline offset x on the line
 // whose block extent is top to top+lh.
 func (p *painter) vtext(dst *image.RGBA, fr cframe, s string, f *font.Font, obl bool, size float64, st *layout.Style,
@@ -130,7 +136,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 	if st.ControlPlaceholder {
 		c = st.PlaceholderColor
 	}
-	w := measure(f, size, text)
+	w := p.vmeasure(f, size, st, text)
 	x := 0.0
 	switch typ {
 	case "submit", "reset", "button":
@@ -253,20 +259,20 @@ func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 			if top > fr.bl {
 				break
 			}
-			p.vtext(clip, fr, o, f, obl, size, st, 2*p.s, measure(f, size, o), top, em, p.col(st.Color))
+			p.vtext(clip, fr, o, f, obl, size, st, 2*p.s, p.vmeasure(f, size, st, o), top, em, p.col(st.Color))
 		}
 		return
 	}
 	if !st.MenuList {
 		if text != "" {
-			p.vtext(clip, fr, text, f, obl, size, st, 0, measure(f, size, text), 0, fr.bl, p.col(st.Color))
+			p.vtext(clip, fr, text, f, obl, size, st, 0, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 		}
 		return
 	}
 	textR := fr.rect(0, 0, fr.il-12*p.s, fr.bl)
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		p.vtext(clip, fr, text, f, obl, size, st, 4*p.s, measure(f, size, text), 0, fr.bl, p.col(st.Color))
+		p.vtext(clip, fr, text, f, obl, size, st, 4*p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 	}
 	// the chevron of selectBox, turned
 	w, k := 3.6*p.s, p.s
@@ -292,7 +298,7 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
 	btn := "Choose File"
-	tw := measure(f, size, btn)
+	tw := p.vmeasure(f, size, st, btn)
 	bw := tw + 12*p.s
 	bh := math.Min(fr.bl, size*1.4)
 	br := fr.rect(0, (fr.bl-bh)/2, bw, (fr.bl+bh)/2)
@@ -304,7 +310,7 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 		text = "No file chosen"
 	}
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.s, measure(f, size, text), 0, fr.bl, p.col(st.Color))
+	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 }
 
 // vDate paints a date or time input: its fields, then the picker's
@@ -315,7 +321,7 @@ func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe, text string, 
 	fr.ibot = fr.llbot
 	f, obl, size := p.controlFont(st)
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, p.s, measure(f, size, text), 0, fr.bl, p.col(st.Color))
+	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 	cx, cy := fr.pt(fr.il-7.5*p.s, fr.bl/2)
 	p.dateIcon(dst, frect{cx - 5.5*p.s, cy - 6*p.s, cx + 5.5*p.s, cy + 6*p.s}, cy, clock, p.col(st.Color))
 }
