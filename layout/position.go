@@ -238,8 +238,12 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 	}
 	b.ScrollH = math.Max(pb.H, ey-pb.Y)
 	if field := b.Field; field != nil {
-		b.ScrollW = math.Max(pb.W, field.Width+b.Padding[Left]+b.Padding[Right])
-		b.ScrollH = math.Max(pb.H, float64(len(field.Lines))*field.LineHeight+b.Padding[Top]+b.Padding[Bottom])
+		w, h := field.Width, float64(len(field.Lines))*field.LineHeight
+		if b.Style.WritingMode.Vertical() {
+			w, h = h, w
+		}
+		b.ScrollW = math.Max(pb.W, w+b.Padding[Left]+b.Padding[Right])
+		b.ScrollH = math.Max(pb.H, h+b.Padding[Top]+b.Padding[Bottom])
 	}
 	cx, cy := b.Style.clipsAxes()
 	if cx {
@@ -256,8 +260,12 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 // padding box width) to 0.
 func (b *Box) ScrollsRTL() bool {
 	st := b.Style
-	if st == nil || b.Field != nil {
+	if st == nil {
 		return false
+	}
+	if b.Field != nil {
+		// a field's lines go right to left in vertical-rl
+		return st.WritingMode.FlowRL()
 	}
 	if st.WritingMode.Vertical() {
 		// blocks flowing right to left start at the right

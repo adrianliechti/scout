@@ -43,7 +43,8 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 			i := b.Field.LineAt(off)
 			r := b.ContentBox()
 			sx, sy := b.ScrollOffset()
-			cr := layout.Rect{X: r.X + b.Field.Lines[i].XAt(off) - sx, Y: r.Y + float64(i)*b.Field.LineHeight - sy, H: b.Field.LineHeight}
+			fr := b.FieldRect(b.Field.Lines[i].XAt(off), float64(i)*b.Field.LineHeight, 0, b.Field.LineHeight)
+			cr := layout.Rect{X: r.X + fr.X - sx, Y: r.Y + fr.Y - sy, W: fr.W, H: fr.H}
 			return caretPos{node: h, off: off, field: true, rect: c.toViewport(b, cr)}, true
 		}
 	}

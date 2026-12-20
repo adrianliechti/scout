@@ -62,6 +62,22 @@ func verticalCluster(run *font.Run, st *Style, s string) (int, float64) {
 	return n, w
 }
 
+// LineLength returns the length of s on a line of style st, set in font
+// f at size (CSS px): its width, in vertical text with the vertical
+// advances of the characters set upright, as form controls lay out their
+// text.
+func LineLength(st *Style, f *font.Font, size float64, s string) float64 {
+	run := st.NewRun(f, size)
+	vert := uprightText(st)
+	w := 0.0
+	for pos := 0; pos < len(s); {
+		n, cw := clusterIn(&run, st, vert, s[pos:])
+		w += cw
+		pos += n
+	}
+	return w
+}
+
 // clusterIn measures the cluster that starts s in style st: vertical
 // advances for upright characters of vertical text.
 func clusterIn(run *font.Run, st *Style, vertical bool, s string) (int, float64) {

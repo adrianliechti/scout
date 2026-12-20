@@ -563,6 +563,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	}
 	atomicShift := make(map[int]float64)
 	central := st.CentralBaseline()
+	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
 	for _, a := range atoms {
 		if a.kind != iAtomic {
 			continue
@@ -570,7 +571,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		it := &d.items[a.it]
 		ab := it.box
 		mh := ab.H + ab.mV()
-		asc := atomicAscent(ab, central)
+		asc := atomicAscent(ab, central, mirror)
 		ps, pm := parentShift(it.parent)
 		switch ab.Style.VerticalAlign {
 		case VATop, VABottom:
@@ -803,12 +804,13 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			flushText(cx)
 			it := &d.items[a.it]
 			ab := it.box
+			over, under := lineMargins(ab, mirror)
 			if s, ok := atomicShift[a.it]; ok {
-				ab.y = by + s - atomicAscent(ab, central) + ab.Margin[Top]
+				ab.y = by + s - atomicAscent(ab, central, mirror) + over
 			} else if ab.Style.VerticalAlign == VABottom {
-				ab.y = oy + y + h - ab.H - ab.Margin[Bottom]
+				ab.y = oy + y + h - ab.H - under
 			} else {
-				ab.y = oy + y + ab.Margin[Top]
+				ab.y = oy + y + over
 			}
 			ab.x = cx + ab.Margin[Left]
 			x += a.w
@@ -977,16 +979,31 @@ func (lc *lctx) inlineFrag(ib *Box, it *item, x0, x1, by float64, line int, firs
 // over the baseline it aligns by: to its own baseline, else one
 // synthesized from its margin box (css-inline-3 §4.1.1): its under edge
 // on the alphabetic baseline, its middle on the central baseline of
-// vertical text.
-func atomicAscent(ab *Box, central bool) float64 {
+// vertical text. On a line mirrored afterwards (vertical-lr, whose
+// line-over side is its block-end side) the box is seen from its block
+// end.
+func atomicAscent(ab *Box, central, mirrored bool) float64 {
 	mh := ab.H + ab.mV()
 	if bl, ok := atomicBaseline(ab); ok {
+		if mirrored {
+			return ab.Margin[Bottom] + ab.H - bl
+		}
 		return ab.Margin[Top] + bl
 	}
 	if central {
 		return mh / 2
 	}
 	return mh
+}
+
+// lineMargins returns an atomic inline's margins on the over and under
+// sides of the line finishLine aligns it on: its block-start and
+// block-end ones, the other way round on a line mirrored afterwards.
+func lineMargins(ab *Box, mirrored bool) (over, under float64) {
+	if mirrored {
+		return ab.Margin[Bottom], ab.Margin[Top]
+	}
+	return ab.Margin[Top], ab.Margin[Bottom]
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border

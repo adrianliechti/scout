@@ -136,3 +136,31 @@ func TestPrincipalWritingMode(t *testing.T) {
 	d.rect("b", 774, 8, 18, 584)
 	d.rect("p", 774, 8, 18, 100)
 }
+
+// A text field in a vertical writing mode is as long as a horizontal one
+// is wide (#g): its size times the font's horizontal average character
+// width and the extra of its maximum one (charWidths), not the central
+// baseline's ascent. (Mac Chrome's widths, as TestReplacedAndControls's;
+// Chrome on Linux, whose average width comes from the font's OS/2 table,
+// makes both 177px plus padding and border.)
+func TestVerticalTextFieldSize(t *testing.T) {
+	d := lay(t, `<style>body{margin:0} input{padding:0}</style><div style="writing-mode:vertical-rl;height:400px"><input id=d><input id=e size=1></div>
+	<input id=f style="writing-mode:vertical-lr"><input id=g>`)
+	d.rect("d", 0, 0, 19, 149)
+	d.rect("e", 0, 149, 19, 16)
+	d.rect("f", 0, 400, 19, 149)
+	d.rect("g", 19, 535, 149, 19)
+}
+
+// A vertical-lr line's over side is its block end (the right): an atomic
+// inline aligned on it keeps its block-start margin on the left, as in
+// Chrome.
+func TestVerticalLRAtomicMargins(t *testing.T) {
+	d := lay(t, sans+`<div style="writing-mode:vertical-lr;height:200px">
+	<div style="width:40px"><img id=a style="width:13px;height:13px;margin-left:10px"></div>
+	<div style="width:40px"><img id=b style="width:13px;height:13px;margin-right:10px"></div>
+	<div style="width:40px">x<span id=c style="display:inline-block;width:13px;height:13px;margin-left:30px"></span>y</div></div>`)
+	d.rect("a", 10, 0, 13, 13)
+	d.rect("b", 40, 0, 13, 13)
+	d.rect("c", 110, 8, 13, 13)
+}
