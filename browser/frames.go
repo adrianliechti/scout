@@ -1208,11 +1208,13 @@ func (c *Context) postMessage(call *js.Call) {
 			return
 		}
 	default:
-		u, err := url.Parse(targetOrigin)
-		if err != nil || !u.IsAbs() || urlOrigin(u) == "null" {
+		// The URL parser's origin: a scheme's default port is dropped and
+		// the host lowercased, so "https://example.com:443" matches.
+		u, err := whatwgParse(targetOrigin, nil)
+		if err != nil || u.origin() == "null" {
 			c.throwDOM("SyntaxError", "Failed to execute 'postMessage' on 'Window': Invalid target origin '"+targetOrigin+"' in a call to 'postMessage'.")
 		}
-		if urlOrigin(u) != c.origin() {
+		if u.origin() != c.origin() {
 			return
 		}
 	}

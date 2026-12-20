@@ -1033,9 +1033,14 @@
   };
   N.transferArg = transferArg;
   // window.postMessage(message, targetOrigin | options, transfer): the native
-  // calls this to serialize; returns { data, ports }.
+  // calls this to serialize; returns { data, ports }. Unlike a worker's or a
+  // port's postMessage, Window's has no overload taking a sequence second:
+  // an object there, an array included, is a WindowPostMessageOptions
+  // dictionary, so postMessage(msg, [port]) transfers nothing (its
+  // 'transfer' member is undefined), as in Chrome.
   N.prepareWindowMessage = function (message, targetOrigin, transfer) {
-    const list = targetOrigin !== null && typeof targetOrigin === 'object' ? transferArg(targetOrigin) : transferArg(transfer);
+    const options = targetOrigin !== null && (typeof targetOrigin === 'object' || typeof targetOrigin === 'function');
+    const list = options ? transferArg({ transfer: targetOrigin.transfer }) : transferArg(transfer);
     const { value, transferred } = serializeWithTransfer(message, list);
     return { data: value, ports: Object.freeze(transferred.filter((x) => x instanceof MessagePort)) };
   };
