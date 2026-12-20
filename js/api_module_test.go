@@ -194,6 +194,36 @@ func TestLoadModuleSyncLoader(t *testing.T) {
 	}
 }
 
+// A module loaded twice under one name, or loaded after an import of it,
+// is evaluated once (HTML's module map): nytimes.com's two <script
+// type=module> elements for one URL defined its custom elements twice.
+func TestLoadModuleOnce(t *testing.T) {
+	r := New()
+	r.SetModuleLoader(func(specifier, referrer string) (string, string, error) {
+		return specifier, `globalThis.evals++; export const n = globalThis.evals`, nil
+	})
+	re := r.Realm()
+	mustRun(t, re, `globalThis.evals = 0`)
+	src := `globalThis.evals++; export const n = globalThis.evals`
+	var ns []*Object
+	for i := 0; i < 2; i++ {
+		re.LoadModule("m", src, func(o *Object, err error) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			ns = append(ns, o)
+		})
+	}
+	re.LoadModule("main", `import { n } from "m"; globalThis.seen = n`, func(o *Object, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := mustRun(t, re, `evals + ":" + seen`).String(); got != "1:1" || len(ns) != 2 || ns[0] != ns[1] {
+		t.Errorf("evaluations:import = %s, namespaces %d (same: %v)", got, len(ns), len(ns) == 2 && ns[0] == ns[1])
+	}
+}
+
 // A module whose link failed is linked again by the next import instead
 // of being used half-linked (it used to crash reading its star exports).
 func TestModuleRelinkAfterFailedLink(t *testing.T) {

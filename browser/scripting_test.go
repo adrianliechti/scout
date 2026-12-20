@@ -218,3 +218,40 @@ func TestWindowFunctionLengths(t *testing.T) {
 		}
 	}
 }
+
+// TestModuleScriptEvaluatedOnce: module scripts of one URL share the
+// module map's entry, whichever way they are loaded (a script element, a
+// second one, a dynamic import, crossorigin or not): the module runs once,
+// as in Chrome 158. scout ran it for each script element, and nytimes.com
+// threw "Custom element with tag nyt-betamax is already defined".
+func TestModuleScriptEvaluatedOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/m.js" {
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Write([]byte("window.evals = (window.evals || 0) + 1; export const x = 1;"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!DOCTYPE html><link rel=modulepreload href="/m.js">
+<script type=module src="/m.js"></script><script type=module src="/m.js"></script>
+<script type=module>import('/m.js').then(() => { const s = document.createElement('script'); s.type = 'module'; s.src = './m.js';
+s.crossOrigin = 'use-credentials'; s.onload = () => { window.done = 'evals=' + window.evals; }; document.head.append(s); });</script>`))
+	}))
+	defer srv.Close()
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for i := 0; i < 100; i++ {
+		if got = eval(t, p, "String(window.done || '')"); got != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got != "evals=1" {
+		t.Errorf("got %q, want evals=1", got)
+	}
+}

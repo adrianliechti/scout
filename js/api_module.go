@@ -27,17 +27,22 @@ func (r *Runtime) SetModuleFetcher(f ModuleFetcher) { r.moduleFetcher = f }
 // it in the realm, then calls done with the module namespace or the error.
 // For a module using top-level await, done is called when evaluation
 // settles. Jobs are not drained beyond the usual automatic checkpoint.
-// done may be called before LoadModule returns.
+// done may be called before LoadModule returns. A module the realm's
+// module map already has under name (loaded before, or imported) is not
+// parsed again: it is evaluated once, as HTML's module map has it for
+// two <script type=module> elements of the same URL.
 func (re *Realm) LoadModule(name, src string, done func(ns *Object, err error)) {
 	r := re.rt
-	var m *moduleRecord
-	var err error
-	r.inRealm(re.in(), func() { m, err = r.parseModule(name, src) })
-	if err != nil {
-		done(nil, err)
-		return
+	m := re.modules[name]
+	if m == nil {
+		var err error
+		r.inRealm(re.in(), func() { m, err = r.parseModule(name, src) })
+		if err != nil {
+			done(nil, err)
+			return
+		}
+		re.modules[name] = m
 	}
-	re.modules[name] = m
 	g := &graphLoad{r: r, re: re.in(), visited: map[*moduleRecord]bool{}, pending: 1}
 	g.finish = func(err error) {
 		if err != nil {
