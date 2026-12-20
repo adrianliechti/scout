@@ -657,6 +657,9 @@ func (s *Server) startSession(req map[string]any, host string, bidiOnly bool) (*
 		if v, ok := po["javascript"].(bool); ok {
 			ss.scripts = v
 		}
+		if v, ok := po["colorScheme"].(string); ok {
+			bo.PrefersDark = v == "dark"
+		}
 	}
 	if co, ok := req["goog:chromeOptions"].(map[string]any); ok {
 		args, _ := co["args"].([]any)
@@ -676,6 +679,8 @@ func (s *Server) startSession(req map[string]any, host string, bidiOnly bool) (*
 				}
 			case "ignore-certificate-errors":
 				insecure = true
+			case "force-dark-mode":
+				bo.PrefersDark = true
 			}
 		}
 	}

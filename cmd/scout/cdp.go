@@ -31,6 +31,7 @@ func runCDP(args []string) {
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	media := fs.Bool("media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	viewport := fs.String("viewport", "1920x1080", "viewport size WxH")
+	dark := fs.Bool("dark", false, "prefer the dark color scheme (prefers-color-scheme: dark): pages that support it render dark")
 	navTimeout := fs.Duration("nav-timeout", 30*time.Second, "navigation and request timeout")
 	scriptTimeout := fs.Duration("script-timeout", 10*time.Second, "max run time of one script task")
 	logLevel := fs.String("log", "warn", "log level: debug, info, warn, error")
@@ -55,6 +56,7 @@ func runCDP(args []string) {
 		ScriptTimeout:     *scriptTimeout,
 		ViewportWidth:     w,
 		ViewportHeight:    h,
+		PrefersDark:       *dark,
 		Logger:            logger,
 	}.WithMedia(*media))
 	defer b.Close()

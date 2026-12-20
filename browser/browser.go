@@ -81,6 +81,12 @@ type Options struct {
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.
 	WebMCP bool
+	// PrefersDark makes the preferred color scheme of new pages dark
+	// (prefers-color-scheme: dark), as an operating system in dark mode
+	// does: pages that support it (color-scheme, <meta
+	// name=color-scheme>) render in dark. The default is light, as
+	// Chrome's. See Page.SetPrefersDark.
+	PrefersDark bool
 }
 
 // Browser holds state shared by its pages: the HTTP client, cookies and

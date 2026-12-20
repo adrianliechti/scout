@@ -566,8 +566,16 @@ func (c *Context) domRect(b rect) js.Value {
 	return o.Value()
 }
 
+// PrefersDark reports whether the page's preferred color scheme is dark.
+func (p *Page) PrefersDark() bool {
+	var dark bool
+	_ = p.Do(func(*Context) { dark = p.prefersDark })
+	return dark
+}
+
 // SetPrefersDark updates prefers-color-scheme in the page and its frames
-// without resizing the viewport or reloading the document.
+// without resizing the viewport or reloading the document: the colors of
+// the elements whose color scheme supports both follow it.
 func (p *Page) SetPrefersDark(dark bool) {
 	_ = p.Do(func(c *Context) {
 		if p.prefersDark == dark {
