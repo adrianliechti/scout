@@ -24,11 +24,24 @@ type FieldLine struct {
 	Text       string
 	Start, End int
 	stops      []fieldStop
+	// a line with bidirectional text (a right-to-left field's, or one
+	// with right-to-left characters): its clusters, one per insertion
+	// point but the last, and their order from the line-left end
+	cl  []fieldCluster
+	vis []int
+	rtl bool // the paragraph is right to left
 }
 
 type fieldStop struct {
 	offset int
-	x      float64 // CSS px from the content box's left edge
+	x      float64 // CSS px from the content box's left edge: the caret's
+}
+
+// fieldCluster is a grapheme cluster of a bidirectional line.
+type fieldCluster struct {
+	x, w   float64 // its line-left edge and advance
+	level  uint8   // its embedding level: odd when right to left
+	bs, be int     // its bytes in the line's Text
 }
 
 // LineAt puts the caret after a soft wrap at the start of the next line.
@@ -40,17 +53,209 @@ func (l FieldLine) stopAt(offset int) int {
 	return sort.Search(len(l.stops), func(i int) bool { return l.stops[i].offset >= offset })
 }
 
-// XAt returns the position of offset relative to the content box.
+// XAt returns the position of offset relative to the content box: on a
+// bidirectional line, the leading edge of the cluster after it (the
+// right one of a right-to-left cluster), or at the line's end the
+// trailing edge of the one before, as Chrome places the caret.
 func (l FieldLine) XAt(offset int) float64 {
 	return l.stops[min(l.stopAt(offset), len(l.stops)-1)].x
 }
 
 // OffsetAt returns the nearest insertion point to x in content coordinates.
 func (l FieldLine) OffsetAt(x float64) int {
+	if l.cl != nil {
+		return l.bidiOffsetAt(x)
+	}
 	i := sort.Search(len(l.stops)-1, func(i int) bool {
 		return x < (l.stops[i].x+l.stops[i+1].x)/2
 	})
 	return l.stops[i].offset
+}
+
+// OffsetNear returns the insertion point whose caret is nearest to x,
+// where the caret goes to another line (ArrowUp, ArrowDown): on a
+// bidirectional line not the one OffsetAt hits at a boundary of runs.
+func (l FieldLine) OffsetNear(x float64) int {
+	if l.cl == nil {
+		return l.OffsetAt(x)
+	}
+	best, d := l.Start, math.Inf(1)
+	for _, s := range l.stops {
+		if dd := math.Abs(s.x - x); dd < d-0.001 {
+			best, d = s.offset, dd
+		}
+	}
+	return best
+}
+
+// bidiOffsetAt returns the insertion point at the boundary between
+// clusters (or the line's edge) nearest to x. A boundary between runs of
+// two directions is two insertion points, one at each cluster's edge:
+// Chrome takes the one of the lower embedding level, where a line's
+// edges count as the paragraph's level (the line-left one is the line's
+// end in a right-to-left paragraph).
+func (l FieldLine) bidiOffsetAt(x float64) int {
+	n := len(l.vis)
+	if n == 0 {
+		return l.Start
+	}
+	// the boundary: i clusters to its left
+	i := sort.Search(n, func(i int) bool {
+		c := l.cl[l.vis[i]]
+		return x < c.x+c.w/2
+	})
+	base := uint8(0)
+	if l.rtl {
+		base = 1
+	}
+	left, ll := l.End, base // a line's left edge
+	if !l.rtl {
+		left = l.Start
+	}
+	if i > 0 {
+		k := l.vis[i-1]
+		c := l.cl[k]
+		left, ll = l.stops[k+1].offset, c.level
+		if c.level&1 == 1 {
+			left = l.stops[k].offset
+		}
+	}
+	right, rl := l.Start, base // its right edge
+	if !l.rtl {
+		right = l.End
+	}
+	if i < n {
+		k := l.vis[i]
+		c := l.cl[k]
+		right, rl = l.stops[k].offset, c.level
+		if c.level&1 == 1 {
+			right = l.stops[k+1].offset
+		}
+	}
+	if rl < ll {
+		return right
+	}
+	return left
+}
+
+// Spans returns the stretches of the line, from its line-left end, that
+// show the text from offset start to end: one, unless the line is
+// bidirectional.
+func (l FieldLine) Spans(start, end int) [][2]float64 {
+	if l.cl == nil {
+		return [][2]float64{{l.XAt(start), l.XAt(end)}}
+	}
+	var out [][2]float64
+	for _, k := range l.vis {
+		if l.stops[k].offset < start || l.stops[k].offset >= end {
+			continue
+		}
+		c := l.cl[k]
+		if j := len(out) - 1; j >= 0 && math.Abs(out[j][1]-c.x) < 0.01 {
+			out[j][1] = c.x + c.w
+		} else {
+			out = append(out, [2]float64{c.x, c.x + c.w})
+		}
+	}
+	return out
+}
+
+// RTLText reports whether the character after offset (before it, when
+// before is set) runs right to left.
+func (f *TextField) RTLText(offset int, before bool) bool {
+	i := f.LineAt(offset)
+	if before && offset > 0 && offset == f.Lines[i].Start && i > 0 {
+		i--
+	}
+	l := f.Lines[i]
+	if l.cl == nil {
+		return false
+	}
+	k := l.stopAt(offset)
+	if before {
+		k--
+	}
+	k = max(0, min(k, len(l.cl)-1))
+	return len(l.cl) > 0 && l.cl[k].level&1 == 1
+}
+
+// FieldRun is a run of a line's text in one direction.
+type FieldRun struct {
+	Text string  // in logical order
+	X, W float64 // its line-left edge and length
+	RTL  bool
+}
+
+// Runs returns the runs of a bidirectional line from its line-left end;
+// nil for a line set left to right from XAt(Start).
+func (l FieldLine) Runs() []FieldRun {
+	if l.cl == nil {
+		return nil
+	}
+	var out []FieldRun
+	for i := 0; i < len(l.vis); {
+		c := l.cl[l.vis[i]]
+		bs, be, w := c.bs, c.be, c.w
+		j := i + 1
+		for ; j < len(l.vis) && l.cl[l.vis[j]].level == c.level; j++ {
+			d := l.cl[l.vis[j]]
+			bs, be, w = min(bs, d.bs), max(be, d.be), w+d.w
+		}
+		out = append(out, FieldRun{Text: l.Text[bs:be], X: c.x, W: w, RTL: c.level&1 == 1})
+		i = j
+	}
+	return out
+}
+
+// reorder lays out a line of a bidirectional paragraph whose characters
+// have the levels lv (from the line's first one), base its level: its
+// clusters in visual order, and the caret positions of its insertion
+// points. The stops' x are their logical advances from the line's start.
+func (l *FieldLine) reorder(lv []uint8, base uint8, password bool) {
+	n := len(l.stops) - 1
+	cl := make([]fieldCluster, n)
+	levels := make([]uint8, n)
+	bs, ri := 0, 0
+	for k := range n {
+		be := bs + grapheme.Next(l.Text[bs:])
+		c := fieldCluster{w: l.stops[k+1].x - l.stops[k].x, level: base, bs: bs, be: be}
+		if !password && ri < len(lv) {
+			c.level = lv[ri]
+		}
+		ri += utf8.RuneCountInString(l.Text[bs:be])
+		cl[k], bs = c, be
+	}
+	// L1: the line's trailing white space is at the paragraph's level
+	for k := n - 1; k >= 0; k-- {
+		if t := l.Text[cl[k].bs:cl[k].be]; t != " " && t != "\t" {
+			break
+		}
+		cl[k].level = base
+	}
+	for k := range cl {
+		levels[k] = cl[k].level
+	}
+	vis := visualOrder(levels)
+	x := 0.0
+	for _, k := range vis {
+		cl[k].x = x
+		x += cl[k].w
+	}
+	for k := range l.stops {
+		switch {
+		case k < n && cl[k].level&1 == 0:
+			l.stops[k].x = cl[k].x
+		case k < n:
+			l.stops[k].x = cl[k].x + cl[k].w
+		case n == 0:
+			l.stops[k].x = 0
+		case cl[n-1].level&1 == 0:
+			l.stops[k].x = cl[n-1].x + cl[n-1].w
+		default:
+			l.stops[k].x = cl[n-1].x
+		}
+	}
+	l.cl, l.vis, l.rtl = cl, vis, base == 1
 }
 
 // Step moves one grapheme or newline in either direction.
@@ -136,12 +341,25 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	}
 	text := st.ControlText
 	start := 0
+	// a right-to-left field, or one with right-to-left text, lays its
+	// lines out by the bidi algorithm
+	bidiText, base := st.RTL, uint8(0)
+	if st.RTL {
+		base = 1
+	}
+	for _, r := range text {
+		if bidiText {
+			break
+		}
+		bidiText = strongRTL(r)
+	}
+	var paraLv []uint8 // the levels of the paragraph's characters
+	paraAt := -1       // the character of the paragraph the line starts at
 	align := st.TextAlign
-	if st.RTL && st.WritingMode.Vertical() {
-		// a right-to-left vertical field starts at its line-right end
-		// (horizontal ones are set from the left, as before)
+	if st.RTL {
+		// a right-to-left field starts at its line-right end
 		switch align {
-		case TextAlignStart:
+		case TextAlignStart, TextAlignJustify:
 			align = TextAlignEnd
 		case TextAlignEnd:
 			align = TextAlignStart
@@ -153,6 +371,13 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	for {
 		cr.reset()
 		stops = append(stops, fieldStop{offset: start})
+		if bidiText && paraAt < 0 {
+			para := text
+			if i := strings.IndexByte(para, '\n'); i >= 0 {
+				para = para[:i]
+			}
+			paraLv, paraAt = bidiLevels([]rune(para), base), 0
+		}
 		end, split, splitAt := 0, 0, 0
 		prev, prev2 := rune(-1), rune(-1)
 		for end < len(text) && text[end] != '\n' {
@@ -194,14 +419,24 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		if password {
 			line.Text = strings.Repeat("•", len(stops)-1)
 		}
-		field.Width = math.Max(field.Width, last.x)
-		if align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd {
-			dx := math.Max(0, width-last.x)
-			if align == TextAlignCenter {
+		lw := last.x
+		if bidiText {
+			line.reorder(paraLv[min(paraAt, len(paraLv)):], base, password)
+			paraAt += utf8.RuneCountInString(text[:end])
+		}
+		field.Width = math.Max(field.Width, lw)
+		if dx := width - lw; dx < 0 && st.RTL || dx > 0 && (align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd) {
+			// (a line too long for the field is aligned at its start,
+			// overflowing at its end: the line-left one when right to
+			// left, where the field's scroll origin is at line-right)
+			if align == TextAlignCenter && dx > 0 {
 				dx /= 2
 			}
 			for i := range stops {
 				stops[i].x += dx
+			}
+			for i := range line.cl {
+				line.cl[i].x += dx
 			}
 		}
 		field.Lines = append(field.Lines, line)
@@ -213,6 +448,7 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		if text[end] == '\n' {
 			end++
 			start++
+			paraAt = -1
 		}
 		text = text[end:]
 	}

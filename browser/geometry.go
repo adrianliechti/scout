@@ -68,6 +68,12 @@ func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	}
 	if pb != nil {
 		pr := pb.PaddingBox()
+		if fc := b.FieldsetContainer(); fc != nil && fc.Parent == pb {
+			// Chrome: from the fieldset's content box, which contains
+			// it, less the fieldset's border
+			pr = fc.BorderBox()
+			pr.X, pr.Y = pr.X+pb.Border[layout.Left], pr.Y+pb.Border[layout.Top]
+		}
 		x -= pr.X
 		y -= pr.Y
 	}
@@ -102,7 +108,7 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 		}
 		return math.Max(vw, t.Width), math.Max(vh, t.Height)
 	}
-	b := c.lyBox(n)
+	b := c.lyBox(n).ScrollBox() // (a fieldset's content box scrolls)
 	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return 0, 0
 	}
@@ -129,7 +135,7 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 		vw, vh := c.viewport()
 		return math.Max(0, sw-vw), math.Max(0, sh-vh), true
 	}
-	b := c.lyBox(n)
+	b := c.lyBox(n).ScrollBox()
 	if b == nil || !b.IsScrollContainer() {
 		return 0, 0, false
 	}
@@ -149,10 +155,22 @@ func (c *Context) scrollRangeX(n *html.Node, mx float64) (float64, float64) {
 		}
 		return 0, mx
 	}
-	if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+	if b := c.lyBox(n).ScrollBox(); b != nil && b.ScrollsRTL() {
 		return -mx, 0
 	}
 	return 0, mx
+}
+
+// scrollRangeY returns the vertical scroll offsets of a scroll container
+// with the furthest one my: 0 to my, or -my to 0 when its scroll origin
+// is at the bottom (a vertical text field whose text starts there).
+func (c *Context) scrollRangeY(n *html.Node, my float64) (float64, float64) {
+	if !c.isRootScroller(n) {
+		if b := c.lyBox(n); b != nil && b.ScrollsUp() {
+			return -my, 0
+		}
+	}
+	return 0, my
 }
 
 // setElementScroll scrolls an element (the viewport for the root).
@@ -172,7 +190,8 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 		return math.Min(math.Max(v, lo), hi)
 	}
 	lo, hi := c.scrollRangeX(n, mx)
-	x, y = clamp(x, lo, hi), clamp(y, 0, my)
+	top, bottom := c.scrollRangeY(n, my)
+	x, y = clamp(x, lo, hi), clamp(y, top, bottom)
 	ly := c.lyState()
 	if o := ly.scroll[n]; o[0] == x && o[1] == y {
 		return
@@ -303,12 +322,13 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 	// scroll containers between n and the viewport
 	r := target()
 	for a := b.Parent; a != nil; a = a.Parent {
-		if !a.IsScrollContainer() || a.Node == nil || c.isRootScroller(a.Node) {
+		an := a.ScrollNode()
+		if !a.IsScrollContainer() || an == nil || c.isRootScroller(an) {
 			continue
 		}
 		pr := a.PaddingBox()
 		sx, sy := a.ScrollOffset()
-		p := c.scrollEdges(a.Node, "scroll-padding-", pr.W, pr.H)
+		p := c.scrollEdges(an, "scroll-padding-", pr.W, pr.H)
 		// a sticky box stuck to the scrollport ignores its padding
 		for s := b; s != nil && s != a; s = s.Parent {
 			if s.Style != nil && s.Style.Position == layout.PositionSticky {
@@ -319,7 +339,7 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 		hx, hy := axes(a.Style)
 		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], hx)
 		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], hy)
-		c.setElementScroll(a.Node, nx, ny)
+		c.setElementScroll(an, nx, ny)
 		if nearestOnly {
 			return
 		}

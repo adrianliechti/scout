@@ -23,9 +23,21 @@ type cssFlow struct {
 	rtl bool
 }
 
-// cssFlowOf returns an element's writing mode and direction.
+// cssFlowOf returns an element's writing mode and direction: for a date
+// or time input, whose computed direction is the locale's, the one it
+// cascades to (Chrome maps its logical properties with that one).
 func (c *Context) cssFlowOf(es *cssElemStyle) cssFlow {
-	return cssFlow{c.cssGet(es, "writing-mode"), c.cssGet(es, "direction") == "rtl"}
+	dir := ""
+	if cssTemporalInput(es) {
+		spec, _, inherit := c.cssSpecified(es, "direction")
+		if inherit {
+			spec = c.cssInherited(es, "direction")
+		}
+		dir = strings.ToLower(spec)
+	} else {
+		dir = c.cssGet(es, "direction")
+	}
+	return cssFlow{c.cssGet(es, "writing-mode"), dir == "rtl"}
 }
 
 func (f cssFlow) vertical() bool { return f.wm != "horizontal-tb" && f.wm != "" }

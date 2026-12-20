@@ -222,11 +222,14 @@ dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; paddi
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
-bdo { unicode-bidi: bidi-override; }
+bdo, bdo[dir] { unicode-bidi: isolate-override; }
 [dir] { unicode-bidi: isolate; }
 [dir="rtl" i] { direction: rtl; }
 [dir="ltr" i] { direction: ltr; }
-address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext, pre, search, xmp { unicode-bidi: isolate; }
+[dir="auto" i]:dir(ltr), bdi:not([dir]):dir(ltr), input[type="tel" i]:not([dir]):dir(ltr) { direction: ltr; }
+[dir="auto" i]:dir(rtl), bdi:not([dir]):dir(rtl) { direction: rtl; }
+address, article, aside, blockquote, caption, center, col, colgroup, dd, dir, div, dl, dt, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hgroup, hr, legend, li, listing, main, menu, nav, ol, p, plaintext, pre, search, section, summary, table, tbody, td, tfoot, th, thead, tr, ul, xmp { unicode-bidi: isolate; }
+textarea[dir="auto" i], pre[dir="auto" i] { unicode-bidi: plaintext; }
 button { text-align: center; }
 input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: FieldText; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
 input { padding-block: 1px; padding-inline: 2px; background-color: Field; border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); cursor: text; }

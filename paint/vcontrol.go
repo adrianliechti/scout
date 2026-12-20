@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -182,17 +183,49 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 		if lr := dev(0, top, 0, lh); lr.x1 <= r.x0 || lr.x0 >= r.x1 {
 			continue // (across the field: the lines are columns)
 		}
+		runs := line.Runs()
 		if focused && sel.Start < sel.End && sel.End > line.Start && sel.Start <= line.End {
-			x0, x1 := line.XAt(sel.Start), line.XAt(sel.End)
-			if sel.End > line.End && i+1 < len(field.Lines) && field.Lines[i+1].Start > line.End {
-				x1 += st.FontSize / 3 // the selected line break
+			brk := sel.End > line.End && i+1 < len(field.Lines) && field.Lines[i+1].Start > line.End
+			if runs == nil {
+				x0, x1 := line.XAt(sel.Start), line.XAt(sel.End)
+				if brk {
+					x1 += st.FontSize / 3 // the selected line break
+				}
+				fillRect(clip, dev(x0, top, x1-x0, lh).snap(), p.col(color.NRGBA{64, 145, 255, 112}))
+			} else {
+				spans := line.Spans(sel.Start, sel.End)
+				if brk {
+					spans = append(spans, fieldBreakSpan(line, runs, st.RTL, st.FontSize/3))
+				}
+				for _, sp := range spans {
+					fillRect(clip, dev(sp[0], top, sp[1]-sp[0], lh).snap(), p.col(color.NRGBA{64, 145, 255, 112}))
+				}
 			}
-			fillRect(clip, dev(x0, top, x1-x0, lh).snap(), p.col(color.NRGBA{64, 145, 255, 112}))
 		}
-		x0, x1 := line.XAt(line.Start), line.XAt(line.End)
-		tr := dev(x0, top, x1-x0, lh)
 		bx := dev(0, top+base, 0, 0).x0
-		p.drawVertical(clip, line.Text, f, obl, size, st, bx, tr.y0, tr.h(), 0, p.col(col))
+		if runs == nil {
+			x0, x1 := line.XAt(line.Start), line.XAt(line.End)
+			tr := dev(x0, top, x1-x0, lh)
+			p.drawVertical(clip, line.Text, f, obl, size, st, bx, tr.y0, tr.h(), 0, p.col(col))
+		}
+		for _, run := range runs {
+			// a bidirectional line's runs; a right-to-left one's
+			// characters one by one from its line-right end
+			if !run.RTL {
+				tr := dev(run.X, top, run.W, lh)
+				p.drawVertical(clip, run.Text, f, obl, size, st, bx, tr.y0, tr.h(), 0, p.col(col))
+				continue
+			}
+			x := run.X + run.W
+			for j := 0; j < len(run.Text); {
+				g := run.Text[j : j+grapheme.Next(run.Text[j:])]
+				w := p.vmeasure(f, size, st, g) / p.s
+				x -= w
+				tr := dev(x, top, w, lh)
+				p.drawVertical(clip, g, f, obl, size, st, bx, tr.y0, tr.h(), 0, p.col(col))
+				j += len(g)
+			}
+		}
 		if focused && sel.Start == sel.End && i == caret {
 			w := math.Max(1, math.Round(p.s))
 			cr := dev(line.XAt(sel.End), top+half/p.s, w/p.s, em/p.s)
@@ -211,7 +244,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 // vRange paints a slider along the inline axis: its minimum at the
 // inline start.
 func (p *painter) vRange(dst *image.RGBA, b *layout.Box, fr cframe) {
-	frac := rangeFraction(b.Node)
+	frac := rangeFraction(b.Node, b.Style)
 	th := 4 * p.s
 	thumb := 16 * p.s
 	bc := fr.bl / 2

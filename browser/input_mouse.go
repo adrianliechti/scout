@@ -69,6 +69,10 @@ type mouseState struct {
 	selecting bool       // a primary press is selecting text in a control
 	collapse  bool       // collapse an existing selection on release unless dragged
 	anchor    int        // UTF-16 offset at the start of the drag
+	// the range input the primary button moves, and its value before
+	// (slider.go)
+	slider     *html.Node
+	sliderFrom string
 }
 
 // mouseEv describes one trusted mouse or pointer event.
@@ -413,6 +417,9 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	if c.mouse.selecting && m.Buttons&1 != 0 {
 		c.dragFieldSelection(m)
 	}
+	if c.mouse.slider != nil && m.Buttons&1 != 0 {
+		c.slideTo(c.mouse.slider, m)
+	}
 	c.mouse.known, c.mouse.x, c.mouse.y = true, m.X, m.Y
 }
 
@@ -445,7 +452,7 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	if ok && !c.disposed && c.isConnected(target) {
 		c.mouseDownDefault(target)
-		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) {
+		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) {
 			c.dragPress(target, m, in)
 		}
 	}
@@ -607,6 +614,9 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	if !c.mouse.noCompat {
 		c.fireMouse(mouseEv{typ: "mouseup", target: target, button: m.Button, detail: m.ClickCount}, m)
 	}
+	if c.mouse.slider != nil {
+		c.releaseSlider()
+	}
 	c.mouse.noCompat = false
 	// implicit release of pointer capture after pointerup
 	captured := c.mouse.capture != nil
@@ -696,7 +706,7 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		if p == root || isTag(p, "body") {
 			break
 		}
-		b := c.lyBox(p)
+		b := c.lyBox(p).ScrollBox() // (a fieldset's content box scrolls)
 		if b == nil || b.Style == nil || !b.IsScrollContainer() {
 			continue
 		}
@@ -709,7 +719,8 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		}
 		x, y := c.elementScroll(p)
 		lo, hi := c.scrollRangeX(p, mx)
-		nx, ny := math.Min(math.Max(x+dx, lo), hi), math.Min(math.Max(y+dy, 0), my)
+		top, bottom := c.scrollRangeY(p, my)
+		nx, ny := math.Min(math.Max(x+dx, lo), hi), math.Min(math.Max(y+dy, top), bottom)
 		if nx != x || ny != y {
 			c.setElementScroll(p, nx, ny)
 			return

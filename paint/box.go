@@ -135,10 +135,60 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 		p.boxShadows(dst, b, o, rad, bw, true)
 	}
 	if hasBorder {
-		p.borders(dst, b, o, rad, bw, first, last, native)
+		if lg := p.legend; lg != nil {
+			outside(dst, lg.gap, func(dst *image.RGBA) { p.borders(dst, b, o, rad, bw, first, last, native) })
+		} else {
+			p.borders(dst, b, o, rad, bw, first, last, native)
+		}
 	}
 	if hasOutline {
+		if lg := p.legend; lg != nil {
+			o, rad = lg.box, p.boxRadii(st, lg.r.W, lg.r.H, first, last)
+		}
 		p.outline(dst, b, o, rad)
+	}
+}
+
+// legendPaint is what the decorations of a fieldset with a rendered
+// legend paint differently: its border not in gap (device pixels), its
+// image layers in the box less the inset (in), its outline around its
+// whole border box r (box, in device pixels).
+type legendPaint struct {
+	gap   image.Rectangle
+	r, in layout.Rect
+	box   frect
+}
+
+// legendDecorations paints the decorations of a fieldset's box r with a
+// rendered legend, as Chrome does: its background, shadows and border
+// in r less inset, its border not behind gap (layout.Box.LegendGap).
+func (p *painter) legendDecorations(dst *image.RGBA, b *layout.Box, r layout.Rect, inset [4]float64, gap layout.Rect, bg bool) {
+	sr := p.frect(b, r).snap()
+	cr := layout.Rect{X: r.X + inset[layout.Left], Y: r.Y + inset[layout.Top],
+		W: math.Max(0, r.W-inset[layout.Left]-inset[layout.Right]), H: math.Max(0, r.H-inset[layout.Top]-inset[layout.Bottom])}
+	p.legend = &legendPaint{gap: p.boxRect(b, gap), r: r, in: cr,
+		box: frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}}
+	defer func() { p.legend = nil }()
+	p.decorations(dst, b, cr, true, true, bg)
+}
+
+// outside calls paint with the parts of dst outside the rectangle gap.
+func outside(dst *image.RGBA, gap image.Rectangle, paint func(dst *image.RGBA)) {
+	d := dst.Bounds()
+	g := gap.Intersect(d)
+	if g.Empty() {
+		paint(dst)
+		return
+	}
+	for _, r := range [...]image.Rectangle{
+		image.Rect(d.Min.X, d.Min.Y, g.Min.X, d.Max.Y), // left of it
+		image.Rect(g.Max.X, d.Min.Y, d.Max.X, d.Max.Y), // right of it
+		image.Rect(g.Min.X, d.Min.Y, g.Max.X, g.Min.Y), // above it
+		image.Rect(g.Min.X, g.Max.Y, g.Max.X, d.Max.Y), // below it
+	} {
+		if !r.Empty() {
+			paint(dst.SubImage(r).(*image.RGBA))
+		}
 	}
 }
 
@@ -305,6 +355,9 @@ func (p *painter) backgroundLayers(dst *image.RGBA, b *layout.Box, _ layout.Rect
 func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.BackgroundLayer, canvasArea image.Rectangle, own bool) {
 	st := b.Style
 	bb := b.BorderBox()
+	if p.legend != nil && own {
+		bb = p.legend.in // (a fieldset's, inset by its legend)
+	}
 	o := p.frect(b, bb)
 	sr := o.snap()
 	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}

@@ -264,8 +264,12 @@ func (b *Box) ScrollsRTL() bool {
 		return false
 	}
 	if b.Field != nil {
-		// a field's lines go right to left in vertical-rl
-		return st.WritingMode.FlowRL()
+		// a field's lines go right to left in vertical-rl, a horizontal
+		// one's text from its inline start
+		if st.WritingMode.Vertical() {
+			return st.WritingMode.FlowRL()
+		}
+		return st.RTL
 	}
 	if st.WritingMode.Vertical() {
 		// blocks flowing right to left start at the right
@@ -286,6 +290,19 @@ func (b *Box) ScrollsRTL() bool {
 		}
 	}
 	return rtl
+}
+
+// ScrollsUp reports whether b's scroll origin is at its bottom edge: its
+// vertical scroll offset then runs from -(ScrollH - the padding box
+// height) to 0. A vertical text field's is where its text starts, at the
+// bottom when right to left in vertical-rl and vertical-lr, and when left
+// to right in sideways-lr, whose lines run up.
+func (b *Box) ScrollsUp() bool {
+	st := b.Style
+	if st == nil || b.Field == nil || !st.WritingMode.Vertical() {
+		return false
+	}
+	return (st.WritingMode == SidewaysLR) != st.RTL
 }
 
 // firstBaseline returns the baseline of b's first line relative to its

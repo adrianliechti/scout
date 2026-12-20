@@ -26,6 +26,7 @@ const (
 	modContents  uint8 = 1 << iota // a display: contents root, laid out as a block
 	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
 	modPrincipal                   // a root with its body's writing mode and direction (principalStyle)
+	modFieldset                    // a fieldset's box or its content box (fieldset.go)
 )
 
 // contentsRootStyle is the style of a root element with display:
@@ -311,6 +312,12 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	old := b.Style
 	var base *Style
 	switch {
+	case b.fs == fsContent:
+		// made from the fieldset's computed style
+		if pbase == nil {
+			return false
+		}
+		base = derived(old, fieldsetContentStyle(pbase))
 	case b.anonymous || b.Pseudo == "marker" && b.kind == kInline:
 		// an anonymous box or an inside marker: Inherit(parent's style)
 		base = old
@@ -364,6 +371,9 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	st := base
 	if b.styleMod&modLegacy != 0 && (base != old || !b.anonymous) {
 		st = derived(old, legacyItemStyle(base))
+	}
+	if b.fs == fsBox {
+		st = derived(old, fieldsetStyle(base, b.inlineLevel))
 	}
 	if !r.check(old, st) {
 		return false
@@ -557,7 +567,7 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 		if !ok || st == b.Style {
 			return
 		}
-		if st == nil || b.Style == nil || !same.Same(b.Style, st) || b.styleMod != 0 ||
+		if st == nil || b.Style == nil || !same.Same(b.Style, st) || b.styleMod&^modFieldset != 0 ||
 			b.Style.TextOverflow != 0 || b.Style.LineClamp > 0 || st.TextOverflow != 0 || st.LineClamp > 0 {
 			ok = false
 			return
@@ -583,6 +593,11 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				if ch.styleOf == n {
 					set(ch, est)
 				}
+			case ch.fs == fsContent:
+				// a fieldset's content box: made from its computed style
+				st := derived(ch.Style, fieldsetContentStyle(est))
+				set(ch, st)
+				region(ch, st, base)
 			case ch.anonymous || ch.Pseudo == "marker" && ch.kind == kInline:
 				// Inherit(parent's style), as built
 				st := ch.Style
@@ -627,6 +642,13 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 			return nil
 		}
 		for _, b := range boxes {
+			if b.fs == fsBox {
+				// a fieldset's box: made from its computed style
+				fst := derived(b.Style, fieldsetStyle(est, b.inlineLevel))
+				set(b, fst)
+				region(b, fst, est)
+				continue
+			}
 			set(b, est)
 			if b.Marker != nil && b.Marker.Style != est {
 				if !same.Same(b.Marker.Style, est) {
