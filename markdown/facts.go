@@ -139,6 +139,43 @@ func newFacts(t *layout.Tree) *facts {
 			tf.last = p
 		}
 	}
+	// the contents content-visibility: auto skips are not painted, but
+	// laid out where they would be: they are read as drawn there, like
+	// content scrolled out of view
+	t.Root.Walk(func(b *layout.Box) bool {
+		if !b.Skipped() || b.Style.ContentVisibility != layout.CVAuto {
+			return true
+		}
+		b.Walk(func(x *layout.Box) bool {
+			n := x.Node
+			if n == nil || x == b {
+				return true
+			}
+			if n.Type == html.ElementNode && x.Pseudo == "" {
+				if f.elems[n] == unknown {
+					f.elems[n] = drawn
+				}
+				return true
+			}
+			if !x.IsText() || n.Type != html.TextNode || f.text[n] != nil {
+				return true
+			}
+			tf := &textFacts{shown: drawn}
+			for _, fr := range x.Frags {
+				if fr.Rect.Empty() {
+					continue
+				}
+				p := place{r: fr.Rect, size: x.Style.FontSize, ok: true}
+				if !tf.first.ok {
+					tf.first = p
+				}
+				tf.last = p
+			}
+			f.text[n] = tf
+			return true
+		})
+		return false
+	})
 	return f
 }
 
