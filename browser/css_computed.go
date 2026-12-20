@@ -408,6 +408,8 @@ func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey
 		// the logical property mapping to prop in the element's writing
 		// mode and direction (css_logical.go)
 		twin = c.cssFlowOf(es).logical(prop)
+	} else {
+		twin = cssSurrogates[prop]
 	}
 	if twin != "" {
 		ex2, k2, m2, ok2 := es.cascaded(twin, nil, false)
@@ -940,6 +942,15 @@ func cssClampCalcPx(px float64) float64 {
 
 // cssCompute computes a longhand's value.
 func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
+	switch prop {
+	case "-webkit-writing-mode":
+		return c.cssGet(es, "writing-mode") // (writing-mode's value)
+	case "-webkit-text-orientation":
+		if v := c.cssGet(es, "text-orientation"); v != "mixed" {
+			return v
+		}
+		return "vertical-right" // (mixed's legacy name)
+	}
 	spec, base, inherit := c.cssSpecified(es, prop)
 	if inherit {
 		return c.cssInherited(es, prop)
@@ -985,11 +996,12 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return "vertical-rl"
 		}
 		return spec
-	case "-webkit-writing-mode":
-		return c.cssGet(es, "writing-mode")
 	case "text-orientation":
-		if strings.EqualFold(spec, "sideways-right") {
+		switch strings.ToLower(spec) {
+		case "sideways-right":
 			return "sideways"
+		case "vertical-right": // (-webkit-text-orientation's)
+			return "mixed"
 		}
 		return spec
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":

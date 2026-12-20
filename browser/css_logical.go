@@ -12,6 +12,11 @@ import (
 // direction. cssLogicalToPhysical has the mapping of horizontal-tb, left
 // to right.
 
+// cssSurrogates are the legacy properties whose declarations set a
+// property's value, in its logical property group's way: the one
+// declared last wins (Chrome's surrogates).
+var cssSurrogates = map[string]string{"writing-mode": "-webkit-writing-mode", "text-orientation": "-webkit-text-orientation"}
+
 // cssFlow is a writing mode and direction.
 type cssFlow struct {
 	wm  string // computed writing-mode
