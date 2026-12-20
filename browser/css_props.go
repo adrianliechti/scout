@@ -425,7 +425,7 @@ transition-duration - t 0s
 transition-property - a all
 transition-timing-function - a ease
 translate - a none
-unicode-bidi - k isolate normal,embed,isolate,bidi-override,isolate-override,plaintext
+unicode-bidi - k normal normal,embed,isolate,bidi-override,isolate-override,plaintext
 user-select i k auto auto,none,text,all,contain
 vector-effect - k none none,non-scaling-stroke
 vertical-align - l baseline baseline,sub,super,text-top,text-bottom,middle,top,bottom

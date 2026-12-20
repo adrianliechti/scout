@@ -78,3 +78,30 @@ func TestBorder3DShades(t *testing.T) {
 	check("collapsed inset (outer half)", 50, y+2, g(168))
 	check("collapsed inset (inner half)", 50, y+6, g(84))
 }
+
+// TestUnicodeBidiDefaults checks unicode-bidi's initial value and the UA
+// rules against Chromium's computed values: normal for inline and other
+// elements, isolate for the block-level ones, bdi, output and any [dir],
+// isolate-override for bdo, plaintext for pre and textarea with dir=auto.
+func TestUnicodeBidiDefaults(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<body>`); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(() => {
+		const out = [];
+		for (const [t, dir] of [['span'], ['a'], ['input'], ['textarea'], ['button'], ['fieldset'], ['details'], ['div'], ['p'], ['li'], ['td'], ['section'], ['h1'], ['bdi'], ['output'], ['bdo'], ['bdo', 'rtl'], ['span', 'ltr'], ['pre', 'auto'], ['textarea', 'auto'], ['div', 'auto']]) {
+			const e = document.createElement(t);
+			if (dir) e.setAttribute('dir', dir);
+			document.body.appendChild(e);
+			out.push(getComputedStyle(e).unicodeBidi);
+		}
+		return out.join();
+	})()`)
+	want := "normal,normal,normal,normal,normal,normal,normal,isolate,isolate,isolate,isolate,isolate,isolate,isolate,isolate,isolate-override,isolate-override,isolate,plaintext,plaintext,isolate"
+	if got != want {
+		t.Errorf("unicode-bidi:\n got %s\nwant %s", got, want)
+	}
+}
