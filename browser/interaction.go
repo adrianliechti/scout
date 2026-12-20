@@ -534,7 +534,7 @@ func (c *Context) moveCaret(t *html.Node, k KeyInit) {
 		} else if row >= len(field.Lines) || k.Modifiers&4 != 0 {
 			pos = field.Lines[len(field.Lines)-1].End
 		} else {
-			pos = field.Lines[row].OffsetAt(line.XAt(pos))
+			pos = field.Lines[row].OffsetNear(line.XAt(pos))
 		}
 	case "Home":
 		pos = line.Start

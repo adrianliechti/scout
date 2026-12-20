@@ -617,21 +617,63 @@ func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 			continue
 		}
 		at := func(offset int) float64 { return x + line.XAt(offset)*p.s }
+		runs := line.Runs()
 		if focused && sel.Start < sel.End && sel.End > line.Start && sel.Start <= line.End {
-			end := at(sel.End)
-			if sel.End > line.End && i+1 < len(field.Lines) && field.Lines[i+1].Start > line.End {
-				end += size / 3 // the selected line break
+			brk := sel.End > line.End && i+1 < len(field.Lines) && field.Lines[i+1].Start > line.End
+			if runs == nil {
+				end := at(sel.End)
+				if brk {
+					end += size / 3 // the selected line break
+				}
+				fillRect(clip, frect{at(sel.Start), top, end, top + lh}.snap(), p.col(color.NRGBA{64, 145, 255, 112}))
+			} else {
+				spans := line.Spans(sel.Start, sel.End)
+				if brk {
+					// at the paragraph's end: the left in right to left
+					e := fieldBreakSpan(line, runs, st.RTL, st.FontSize/3)
+					spans = append(spans, e)
+				}
+				for _, sp := range spans {
+					fillRect(clip, frect{x + sp[0]*p.s, top, x + sp[1]*p.s, top + lh}.snap(), p.col(color.NRGBA{64, 145, 255, 112}))
+				}
 			}
-			fillRect(clip, frect{at(sel.Start), top, end, top + lh}.snap(), p.col(color.NRGBA{64, 145, 255, 112}))
 		}
 		ascent := math.Floor((lh - m.Ascent - m.Descent) / 2)
-		p.drawString(clip, line.Text, f, obl, size, st, at(line.Start), top+ascent+m.Ascent, 0, p.col(col))
+		if runs == nil {
+			p.drawString(clip, line.Text, f, obl, size, st, at(line.Start), top+ascent+m.Ascent, 0, p.col(col))
+		}
+		for _, run := range runs {
+			// a bidirectional line's runs, from its left end
+			if run.RTL {
+				p.drawTextRTL(clip, run.Text, f, obl, size, st, x+run.X*p.s, top+ascent+m.Ascent, run.W*p.s, 0, p.col(col))
+			} else {
+				p.drawString(clip, run.Text, f, obl, size, st, x+run.X*p.s, top+ascent+m.Ascent, 0, p.col(col))
+			}
+		}
 		if focused && sel.Start == sel.End && i == caret {
 			w := math.Max(1, math.Round(p.s))
 			left := math.Min(at(sel.End), r.x1-w)
 			fillRect(clip, frect{left, top + ascent, left + w, top + ascent + m.Ascent + m.Descent}.snap(), p.col(st.CaretColor))
 		}
 	}
+}
+
+// fieldBreakSpan returns where a bidirectional field line shows its
+// selected line break, w CSS px at the paragraph's end: after its
+// right end, or before its left end when right to left.
+func fieldBreakSpan(line layout.FieldLine, runs []layout.FieldRun, rtl bool, w float64) [2]float64 {
+	if rtl {
+		x := line.XAt(line.End)
+		if len(runs) > 0 {
+			x = runs[0].X
+		}
+		return [2]float64{x - w, x}
+	}
+	x := line.XAt(line.End)
+	if n := len(runs); n > 0 {
+		x = runs[n-1].X + runs[n-1].W
+	}
+	return [2]float64{x, x + w}
 }
 
 // textBlock draws wrapped alt text in a rectangle.
