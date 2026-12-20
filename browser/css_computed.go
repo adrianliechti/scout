@@ -111,6 +111,11 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		v = tv // the position option layout chose (css_anchor.go)
 	}
 	// resolved values that differ from the computed ones
+	if v == "currentcolor" {
+		if p := cssProps[name]; p != nil && p.kind == pkColor {
+			return c.cssGet(es, "color") // (inherited colors keep the keyword)
+		}
+	}
 	switch name {
 	case "caret-color":
 		if v == "auto" {
@@ -1124,7 +1129,15 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	switch info.kind {
 	case pkColor:
 		if strings.EqualFold(spec, "currentcolor") {
+			if info.inherited {
+				// inherited as the keyword: each element's own color
+				// (resolved by getComputedStyle and the layout style)
+				return "currentcolor"
+			}
 			return c.cssGet(es, "color")
+		}
+		if info.inherited && cssSchemeDependent(spec) && c.cssColorIn(es, spec, "currentcolor") == "currentcolor" {
+			return "currentcolor" // light-dark(currentcolor, ...)
 		}
 		return c.cssColorIn(es, spec, c.cssGet(es, "color"))
 	case pkBorderWidth:
