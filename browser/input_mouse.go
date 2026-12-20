@@ -696,7 +696,7 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		if p == root || isTag(p, "body") {
 			break
 		}
-		b := c.lyBox(p)
+		b := c.lyBox(p).ScrollBox() // (a fieldset's content box scrolls)
 		if b == nil || b.Style == nil || !b.IsScrollContainer() {
 			continue
 		}

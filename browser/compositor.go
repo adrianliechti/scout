@@ -1226,8 +1226,8 @@ func (c *Context) scrollers(t *layout.Tree) []Scroller {
 		if st == nil || st.Display == layout.DisplayNone {
 			return false
 		}
-		n := b.Node
-		if n == nil || b.Pseudo != "" || b == t.Root || c.isRootScroller(n) {
+		n := b.ScrollNode() // (a fieldset's content box scrolls the fieldset)
+		if n == nil || b == t.Root || c.isRootScroller(n) {
 			return true
 		}
 		if b.IsScrollContainer() {
