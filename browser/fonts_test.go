@@ -121,8 +121,9 @@ func fontWidths(t *testing.T, p *Page) string {
 func TestWebFontsPainting(t *testing.T) {
 	site := newFontSite(t, fontPage)
 	p := fontNavigate(t, Options{}, site)
-	// Arial's i is 0.222 em, Liberation Mono's 0.6
-	const sans, mono = "44.4375", "120.015625"
+	// Arial's i is 0.222 em, Liberation Mono's 0.6 (1229/2048: Chrome
+	// rounds the width up to the layout unit, 120.03125)
+	const sans, mono = "44.4375", "120.03125"
 	// (Caps: Arial's I is 0.278 em)
 	if got, want := fontWidths(t, p), strings.Join([]string{sans, sans, sans, "50", sans}, " "); got != want {
 		t.Errorf("before painting: %s, want %s", got, want)
@@ -189,7 +190,7 @@ window.onload = () => { window.atLoad = widths(); };
 	}
 	// (Caps' lower case falls back to the default serif, as in Chrome: no
 	// family follows it)
-	if got, want := eval(t, p, `window.atLoad`), "120.015625 120.015625 44.4375 87.796875 44.4375"; got != want {
+	if got, want := eval(t, p, `window.atLoad`), "120.03125 120.03125 44.4375 87.796875 44.4375"; got != want {
 		t.Errorf("widths at load: %s, want %s", got, want)
 	}
 }
@@ -354,7 +355,7 @@ func TestWebFontsCompositor(t *testing.T) {
 	if !f.LayersChanged && len(f.Tiles) == 0 {
 		t.Errorf("the frame after the fonts loaded painted nothing")
 	}
-	if got := fontWidths(t, p); !strings.HasPrefix(got, "120.015625 120.015625 ") {
+	if got := fontWidths(t, p); !strings.HasPrefix(got, "120.03125 120.03125 ") {
 		t.Errorf("widths after loading: %s", got)
 	}
 }
@@ -464,7 +465,7 @@ document.fonts.ready.then(() => {
 	if got := eval(t, p, `window.before`); got != "111.23046875" {
 		t.Errorf("10ch before the font loaded: %s, want Arial's 111.23046875", got)
 	}
-	if got, want := eval(t, p, `window.after`), "120.01953125 120.015625"; got != want {
+	if got, want := eval(t, p, `window.after`), "120.01953125 120.03125"; got != want {
 		t.Errorf("10ch in the web font, and text in local(\"Courier New\"): %s, want %s", got, want)
 	}
 	for _, r := range site.fontRequests() {

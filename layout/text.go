@@ -340,9 +340,9 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 	}
 	for i := range segs {
 		s := &segs[i]
-		x0 := snap(advance(s.start))
-		x1 := snap(advance(s.wordEnd))
-		x2 := snap(advance(s.end))
+		x0 := snapWidth(advance(s.start))
+		x1 := snapWidth(advance(s.wordEnd))
+		x2 := snapWidth(advance(s.end))
 		s.w = x1 - x0
 		s.sw = x2 - x1
 	}
@@ -350,6 +350,12 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 
 // snap rounds to Chrome's layout unit, 1/64 px.
 func snap(x float64) float64 { return math.Round(x*64) / 64 }
+
+// snapWidth rounds a text advance up to the layout unit, as Chrome takes
+// a shaped text's width (ShapeResult::SnappedWidth, LayoutUnit's
+// FromFloatCeil); a hair under a unit is that unit (the sums of float
+// advances).
+func snapWidth(x float64) float64 { return math.Ceil(x*64-1e-4) / 64 }
 
 // measureText returns the width of s in style st.
 func (lc *lctx) measureText(s string, st *Style) float64 {
@@ -367,7 +373,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		for _, word := range strings.Fields(s[:at]) {
 			w += IconWidth(m.f, word, m.size)
 		}
-		return snap(w + float64(strings.Count(s[:at], " "))*m.space)
+		return snapWidth(w + float64(strings.Count(s[:at], " "))*m.space)
 	}
 	run := st.NewRun(m.f, m.size)
 	lim := len(s) // where the piece ligatures may join in ends
@@ -390,6 +396,9 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		}
 		w += cw
 		pos += n
+	}
+	if at == len(s) {
+		return snapWidth(w)
 	}
 	return snap(w)
 }

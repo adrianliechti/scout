@@ -432,7 +432,7 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	first, rest := a, a
 	first.twe, first.te = cut, cut
 	first.swe, first.se = a.ss+(cut-a.ts), a.ss+(cut-a.ts)
-	first.w, first.sw, first.spaces = snap(x), 0, 0
+	first.w, first.sw, first.spaces = snapWidth(x), 0, 0
 	first.brk, first.forced = true, false
 	rest.ts, rest.ss = cut, a.ss+(cut-a.ts)
 	rest.w = math.Max(0, a.w-first.w)
