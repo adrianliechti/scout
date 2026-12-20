@@ -131,6 +131,9 @@ type otPlan struct {
 	spaceOnce sync.Once
 	space     uint16
 	spaceAdv  int32
+	// texts shaped (shapeCached)
+	cacheMu sync.Mutex
+	cache   map[shapeKey][]shapedGlyph
 }
 
 func (p *otPlan) feature(tag uint32) *featureMap {

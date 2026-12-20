@@ -2,7 +2,6 @@ package font
 
 import (
 	"math"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -80,8 +79,6 @@ func spanCommon(c rune, sc *otScript) (anyFace, ok bool) {
 func (r *Run) fallsBack(c rune, seg *segment) bool {
 	return seg.Dynamic != nil || seg == &r.f.comp.segs[len(r.f.comp.segs)-1] && seg.Font.glyph(c).g == 0
 }
-
-var shapedPool = sync.Pool{New: func() any { return new([]shapedGlyph) }}
 
 // complexSpan is a span shaped, its clusters measured and drawn from it.
 type complexSpan struct {
@@ -331,9 +328,7 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 	if r.Ligatures&Clig == 0 {
 		disabled |= Clig
 	}
-	buf := shapedPool.Get().(*[]shapedGlyph)
-	gs := f.shape(text, r.last, sc, disabled, (*buf)[:0])
-	defer func() { *buf = gs[:0]; shapedPool.Put(buf) }()
+	gs := f.shapeCached(text, r.last, sc, disabled)
 	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, disabled: disabled, glyphs: make([]Glyph, len(gs))}
 	scale := r.size / f.advUpem
 	var bold, oblique bool

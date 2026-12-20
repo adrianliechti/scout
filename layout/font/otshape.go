@@ -1,6 +1,7 @@
 package font
 
 import (
+	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -73,6 +74,46 @@ type shapedGlyph struct {
 }
 
 var bufferPool = sync.Pool{New: func() any { return new(otBuffer) }}
+
+// maxShapeCache bounds the texts a plan remembers the shaping of.
+const maxShapeCache = 4096
+
+type shapeKey struct {
+	text string
+	pre  uint8 // the context: none, a letter, mark or format character, another
+}
+
+// shapeCached is shape for text set again and again (words: layout
+// measures them, painting draws them, and pages repeat them, as
+// Chrome's word cache does): it returns the glyphs of text, which the
+// caller must not change.
+func (f *Font) shapeCached(text string, pre rune, sc *otScript, disabled Features) []shapedGlyph {
+	f.load()
+	p := f.ot().plan(f, planKey{script: sc, lang: tagENG, disabled: disabled})
+	k := shapeKey{text: text}
+	switch gc := genCatOf(pre); {
+	case pre == 0:
+	case gc >= gcFormat && gc <= gcNonSpacingMark:
+		k.pre = 1
+	default:
+		k.pre = 2
+	}
+	p.cacheMu.Lock()
+	gs, ok := p.cache[k]
+	p.cacheMu.Unlock()
+	if ok {
+		return gs
+	}
+	gs = f.shape(text, pre, sc, disabled, nil)
+	k.text = strings.Clone(text) // (not the page's text it is part of)
+	p.cacheMu.Lock()
+	if p.cache == nil || len(p.cache) >= maxShapeCache {
+		p.cache = map[shapeKey][]shapedGlyph{}
+	}
+	p.cache[k] = gs
+	p.cacheMu.Unlock()
+	return gs
+}
 
 // shape shapes text, all of script sc and set in face f, appending its
 // glyphs to out; pre is the character before the text (0: none).
