@@ -12,7 +12,8 @@ or as a Go library.
 
 - **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
   to bytecode and interprets it. It supports ES2023+ and modules, and passes
-  99.2% of test262 (excluding `intl402` and Temporal).
+  99.2% of test262 (excluding `intl402` and Temporal). `Intl` formats with
+  CLDR locale data the way Chrome does.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
   and compiles them to machine code on x86-64 and ARM64 (Linux, macOS and
   Windows), and to bytecode for an interpreter elsewhere. It has
@@ -366,8 +367,10 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
 
 - Layout is approximate, so screenshots will not match Chrome's pixel for
   pixel.
-- A minimal `Intl`: dates format in English, German, French and Italian
-  (other locales as en-US), numbers as en-US. No Temporal.
+- `Intl` has the Gregorian, Buddhist, Japanese, Persian and ROC calendars
+  only (Islamic, Chinese, Hebrew and the others fall back to Gregorian),
+  and segments words without dictionaries (Chinese, Japanese and Thai
+  text breaks differently from Chrome). No Temporal.
 - WebAssembly's machine code is plain: a function keeps its most used
   values in registers and the rest in memory, and atomics go through Go.
   On other systems, or with `SCOUT_WASM_INTERPRET=1`, it is interpreted,

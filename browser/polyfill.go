@@ -4,10 +4,6 @@ import (
 	_ "embed"
 	"fmt"
 
-	"golang.org/x/text/language"
-	"golang.org/x/text/language/display"
-
-	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -125,7 +121,8 @@ const idlFixupSource = `(function () {
   const protoSkip = new Set(['constructor']);
   const staticSkip = new Set(['length', 'name', 'prototype']);
   for (const k of Object.getOwnPropertyNames(G)) {
-    if (!/^[A-Z]/.test(k)) continue;
+    // Intl is the engine's, built on first use: reading it would build it
+    if (!/^[A-Z]/.test(k) || k === 'Intl') continue;
     const v = Object.getOwnPropertyDescriptor(G, k).value;
     if (typeof v !== 'function' || !v.prototype) continue;
     let src;
@@ -147,18 +144,7 @@ func (c *Context) runPolyfill() {
 	c.installServiceWorkerNatives(c.native) // serviceworker_natives.go
 	c.installWasmNatives(c.native)          // wasm_natives.go
 	c.installNavigationNatives(c.native)    // navigation.go
-	c.installTimeZoneNatives(c.native)      // timezone.go
-	_ = c.native.Set("languageName", newFn(c.realm, "languageName", languageName))
-	_ = c.native.Set("graphemes", newFn(c.realm, "graphemes", func(call *js.Call) (js.Value, error) {
-		var parts []js.Value
-		for s := call.String(0); s != ""; {
-			n := grapheme.Next(s)
-			parts = append(parts, js.Str(s[:n]))
-			s = s[n:]
-		}
-		return c.realm.NewArrayOf(parts).Value(), nil
-	}))
-	c.installCustomStateNatives(c.native) // internals.go
+	c.installCustomStateNatives(c.native)   // internals.go
 	for _, f := range polyfillPrograms {
 		fn, err := c.realm.Run(f.prg)
 		if err != nil {
@@ -172,21 +158,4 @@ func (c *Context) runPolyfill() {
 			panic(fmt.Sprintf("%s: %v", f.name, err))
 		}
 	}
-}
-
-// languageName looks up an Intl.DisplayNames language tag in the requested
-// locale, including names for regional varieties and scripts.
-func languageName(call *js.Call) (js.Value, error) {
-	tag, err := language.Parse(call.String(1))
-	if err != nil {
-		return js.Undefined, nil
-	}
-	names := display.Tags(language.Make(call.String(0)))
-	if names == nil {
-		names = display.Tags(language.English)
-	}
-	if name := names.Name(tag); name != "" {
-		return js.Str(name), nil
-	}
-	return js.Undefined, nil
 }

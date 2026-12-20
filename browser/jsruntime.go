@@ -22,6 +22,8 @@ func (p *Page) jsRuntime() *js.Runtime {
 	rt := js.New()
 	rt.SetMaxCallStackSize(2000)
 	rt.SetTimeZone(p.zone())
+	// Intl's default locale is the UI language, navigator.language
+	rt.SetLocale(p.profile().Languages[0])
 	rt.SetPromiseRejectionTracker(func(pr *js.Object, op js.RejectionOp) {
 		if c := p.currentContext(); c != nil {
 			c.trackRejection(pr, op)
