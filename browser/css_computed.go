@@ -1802,6 +1802,25 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 			return cssBlockify(spec)
 		}
 	}
+	// a legend is blockified, as in Chrome (Blink's StyleAdjuster)
+	if n.Namespace == "" && n.Data == "legend" {
+		return cssBlockify(spec)
+	}
+	// A form control with a native appearance is an atomic box (Blink's
+	// LayoutTheme::AdjustStyle): the inline and table display types
+	// compute to inline-block, list-item and table to block.
+	if n.Namespace == "" && c.cssGet(es, "appearance") != "none" {
+		switch n.Data {
+		case "button", "input", "select", "textarea", "meter", "progress":
+			switch spec {
+			case "inline", "inline-table", "table-row-group", "table-header-group", "table-footer-group",
+				"table-row", "table-column-group", "table-column", "table-cell", "table-caption":
+				return "inline-block"
+			case "list-item", "table":
+				return "block"
+			}
+		}
+	}
 	return spec
 }
 

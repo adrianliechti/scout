@@ -288,3 +288,30 @@ func TestNestedDeclarations(t *testing.T) {
 		}
 	}
 }
+
+// TestFormControlDisplay: Chrome 158's computed display and overflow for
+// form controls, legends and frames. A form control with a native
+// appearance computes display: inline to inline-block (wikipedia.org's
+// language button), list-item and table to block; a legend is
+// blockified; iframe, embed and object clip their content whatever the
+// page's overflow (corriere.it's iframe).
+func TestFormControlDisplay(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><button id=b1 style="display:inline">x</button>
+<button id=b2 style="display:inline;appearance:none">x</button><button id=b3 style="display:table-row">x</button>
+<button id=b4 style="display:list-item">x</button><button id=b5 style="display:contents">x</button>
+<input id=i1 style="display:inline"><select id=s1 style="display:inline"></select><textarea id=t1 style="display:inline"></textarea>
+<progress id=p1 style="display:inline"></progress><input id=h1 type=hidden style="display:inline">
+<legend id=l1 style="display:inline">l</legend><fieldset><legend id=l2 style="display:inline-flex">l</legend></fieldset>
+<iframe id=f1 style="overflow:hidden"></iframe><img id=m1 style="overflow:hidden"><video id=v1></video>`); err != nil {
+		t.Fatal(err)
+	}
+	src := `['b1','b2','b3','b4','b5','i1','s1','t1','p1','h1','l1','l2'].map(id => getComputedStyle(document.getElementById(id)).display).join() +
+		' ' + ['f1','m1','v1'].map(id => getComputedStyle(document.getElementById(id)).overflowX).join()`
+	want := "inline-block,inline,inline-block,block,contents,inline-block,inline-block,inline-block,inline-block,none,block,flex clip,hidden,clip"
+	if got := eval(t, p, src); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
