@@ -507,6 +507,11 @@ func (lc *lctx) placeFloat(ch *Box, cw float64, f *floats, fx, fy, ox, oy, cx, c
 type floats struct {
 	list []floatBox
 	top  float64 // a float's top can't be above an earlier float's
+	// the bottom of the content of the formatting context's last line
+	// (its em box and annotations), in its coordinates, for the ruby
+	// annotations of the next (ruby.go)
+	lineLower float64
+	hasLine   bool
 }
 
 type floatBox struct {

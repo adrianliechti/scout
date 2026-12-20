@@ -171,8 +171,9 @@ tr { display: table-row; vertical-align: inherit; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
 input, select, button, textarea, meter, progress, marquee, keygen { display: inline-block; }
-ruby { display: ruby; }
-rt { display: ruby-text; }
+ruby { display: ruby; text-indent: 0; }
+rt { line-height: normal; text-emphasis: none; text-indent: 0; }
+ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; }
 slot { display: contents; }
 body { margin: 8px; }

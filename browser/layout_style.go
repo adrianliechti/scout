@@ -277,7 +277,8 @@ var lyDisplays = map[string]layout.Display{
 	"inline grid": layout.DisplayInlineGrid, "block flow": layout.DisplayBlock, "inline flow": layout.DisplayInline,
 	"block list-item": layout.DisplayListItem, "list-item block": layout.DisplayListItem, "block table": layout.DisplayTable,
 	"inline table": layout.DisplayInlineTable, "-webkit-box": layout.DisplayFlex, "-webkit-inline-box": layout.DisplayInlineFlex,
-	"ruby": layout.DisplayInline, "ruby-text": layout.DisplayInline, "math": layout.DisplayInline, "block math": layout.DisplayBlock,
+	"ruby": layout.DisplayRuby, "ruby-text": layout.DisplayRubyText, "block ruby": layout.DisplayBlockRuby,
+	"math": layout.DisplayInline, "block math": layout.DisplayBlock,
 	"inline-list-item": layout.DisplayInline, "inline list-item": layout.DisplayInline,
 }
 
@@ -476,6 +477,15 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		if v == "size" || v == "inline-size" {
 			st.Contain |= layout.ContainSizeQuery
 		}
+	}
+	st.RubyUnder = get("ruby-position") == "under"
+	switch get("ruby-align") {
+	case "start":
+		st.RubyAlign = layout.RubyStart
+	case "center":
+		st.RubyAlign = layout.RubyCenter
+	case "space-between":
+		st.RubyAlign = layout.RubySpaceBetween
 	}
 	switch get("content-visibility") {
 	case "auto":

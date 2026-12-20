@@ -94,6 +94,13 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 			return clamp(bp), w
 		}
 		return w, w
+	case kRubyCol:
+		// unbreakable: as wide as its base or annotation
+		for _, ch := range b.Children {
+			_, cmx := lc.intrinsic(ch)
+			mx = math.Max(mx, cmx+fixedM(ch.Style))
+		}
+		return mx, mx
 	case kFlex:
 		mn, mx = lc.flexIntrinsic(b)
 	case kGrid:

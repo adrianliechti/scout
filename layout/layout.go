@@ -582,6 +582,8 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		lc.layoutTable(b, c)
 	case kReplaced:
 		lc.layoutReplaced(b, c)
+	case kRubyCol:
+		lc.layoutRubyCol(b, c)
 	default:
 		lc.layoutFlow(b, c, f, fx, fy)
 	}

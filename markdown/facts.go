@@ -327,6 +327,15 @@ func (f *facts) span(n *html.Node) (first, last place) {
 	return
 }
 
+// isRuby reports whether n's box is a ruby container.
+func (f *facts) isRuby(n *html.Node) bool {
+	if f == nil {
+		return false
+	}
+	b := f.t.Box(n)
+	return b != nil && b.Style != nil && b.Style.Display == layout.DisplayRuby && b.IsInline()
+}
+
 // boxPlace returns where an element's box (an image) was painted.
 func (f *facts) boxPlace(n *html.Node) place {
 	if f == nil {

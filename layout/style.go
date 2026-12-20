@@ -64,12 +64,18 @@ const (
 	DisplayTableColumnGroup
 	DisplayTableColumn
 	DisplayTableCaption
+	// ruby (css-ruby-1, as Chrome 158 has it): a ruby container is an
+	// inline box (block ruby: in a block box) whose bases pair with its
+	// ruby-text annotations
+	DisplayRuby
+	DisplayBlockRuby
+	DisplayRubyText
 )
 
 // IsInlineLevel reports whether the display's outer type is inline.
 func (d Display) IsInlineLevel() bool {
 	switch d {
-	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable:
+	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby, DisplayRubyText:
 		return true
 	}
 	return false
@@ -807,6 +813,10 @@ type Style struct {
 	VerticalAlign  VerticalAlign
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
+	// RubyUnder is ruby-position: under (annotations below their base);
+	// RubyAlign is ruby-align
+	RubyUnder bool
+	RubyAlign RubyAlign
 	// LigaturesOff are the ligature features font-variant-ligatures and
 	// font-feature-settings turn off, LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
@@ -1027,6 +1037,17 @@ const (
 	VisNoOverflow                                   // it overflows its inset-modified containing block
 )
 
+// RubyAlign is the ruby-align property: how a base or annotation narrower
+// than its ruby column is placed in it.
+type RubyAlign uint8
+
+const (
+	RubySpaceAround RubyAlign = iota
+	RubyStart
+	RubyCenter
+	RubySpaceBetween
+)
+
 // WebkitAlign is a text-align of -webkit-left, -webkit-center or
 // -webkit-right, which also aligns block-level children narrower than
 // their container (as Chrome's <center> and align attributes do).
@@ -1137,6 +1158,7 @@ func Inherit(parent *Style) *Style {
 	s.CaptionBottom = parent.CaptionBottom
 	s.IconFont = parent.IconFont
 	s.TextShadow = parent.TextShadow
+	s.RubyUnder, s.RubyAlign = parent.RubyUnder, parent.RubyAlign
 	return s
 }
 

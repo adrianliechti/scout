@@ -144,11 +144,18 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		}
 	default:
 		switch disp {
-		case DisplayInline:
+		case DisplayInline, DisplayRuby:
 			b.kind = kInline
 			b.inlineLevel = true
 			if isTag(n, "button") || n.Namespace == "" && (n.DataAtom == hatom.Input) {
 				b.kind = kBlock // buttons are inline-blocks
+			}
+		case DisplayRubyText:
+			// an annotation of a ruby container (fixupRuby); elsewhere an
+			// inline box
+			b.kind, b.inlineLevel = kInline, true
+			if parent != nil && parent.isRuby() {
+				b.kind = kBlock
 			}
 		case DisplayInlineBlock:
 			b.kind, b.inlineLevel = kBlock, true
@@ -318,8 +325,10 @@ func blockified(d Display) Display {
 	case DisplayInlineTable:
 		return DisplayTable
 	case DisplayTableRowGroup, DisplayTableHeaderGroup, DisplayTableFooterGroup, DisplayTableRow,
-		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption:
+		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption, DisplayRubyText:
 		return DisplayBlock
+	case DisplayRuby:
+		return DisplayBlockRuby
 	}
 	return d
 }
@@ -588,6 +597,9 @@ func (bd *builder) fixup(b *Box) {
 	case kInline:
 		// inline children are fine; blocks inside are split out by the
 		// enclosing block container's fixup
+		if b.isRuby() {
+			bd.fixupRuby(b)
+		}
 	}
 }
 
@@ -639,6 +651,19 @@ func (b *Box) isTablePart() bool {
 }
 
 func (bd *builder) fixupBlock(b *Box) {
+	if b.Style.Display == DisplayBlockRuby && !b.anonymous {
+		// block ruby: a block box holding an inline ruby container
+		rs := Inherit(b.Style)
+		rs.Display = DisplayRuby
+		r := &Box{Style: rs, kind: kInline, anonymous: true, inlineLevel: true}
+		for _, c := range b.origChildren() {
+			r.add(c)
+		}
+		bd.fixupRuby(r)
+		b.add(r)
+		b.inlineFC = true
+		return
+	}
 	// Stray table parts get an anonymous table.
 	bd.wrapTableParts(b)
 	hasBlock := false

@@ -65,6 +65,7 @@ const (
 	kRow
 	kCell // a table cell: a block container
 	kColumn
+	kRubyCol // a ruby column: a base and its annotation (ruby.go)
 )
 
 // Box is a box of the box tree. Geometry is in CSS px; positions in the
@@ -135,6 +136,9 @@ type Box struct {
 	// last one that fit
 	anchorHidden    bool
 	tryIdx, lastTry int
+	// a ruby column's: how far its annotation may overhang the text
+	// before and after its ruby container (ruby.go)
+	rubyOH [2]float64
 	// content-visibility (contain.go): skip, it skips its contents; its
 	// last remembered content size on each axis (rem, hasRem)
 	skip   bool
@@ -251,6 +255,8 @@ func (b *Box) Kind() string {
 		return "cell"
 	case kColumn:
 		return "column"
+	case kRubyCol:
+		return "ruby-column"
 	}
 	return "block"
 }
