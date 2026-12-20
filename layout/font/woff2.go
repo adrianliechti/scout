@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/adrianliechti/scout/internal/brotli"
+	"github.com/adrianliechti/scout/internal/codec/brotli"
 )
 
 // The tags a WOFF2 table directory refers to by index.

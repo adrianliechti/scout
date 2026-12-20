@@ -133,8 +133,7 @@ type docState struct {
 	urlCache                *urlCache                   // parseURLW
 	classSets               map[*html.Node]*selClassSet // class attributes, split (selector.go)
 	ce                      ceState
-	calls                   []domCall // the DOM methods and setters running, innermost last
-	quietMove               *html.Node
+	calls                   []domCall                 // the DOM methods and setters running, innermost last
 	inertDocs               map[*html.Node]*html.Node // document -> template contents owner
 	dynamicMarkupBlock      int
 	attrDocs                map[*js.Object]*html.Node

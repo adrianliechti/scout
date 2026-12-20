@@ -12,7 +12,7 @@ import (
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 
-	"github.com/adrianliechti/scout/internal/brotli"
+	"github.com/adrianliechti/scout/internal/codec/brotli"
 )
 
 func readWebFont(t testing.TB, name string) []byte {

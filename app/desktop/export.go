@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // Export as PDF and Export as Image save a picture of the whole page, as

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // menu lists a menu's commands, "-" for a separator, and the disabled

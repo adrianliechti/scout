@@ -9,7 +9,7 @@ import (
 )
 
 // TestCSSFixes covers CSS parsing and cascade fixes found comparing sites
-// with Chrome (tools/pagecompare): the expected values are Chrome's.
+// with Chrome (test/pagecompare): the expected values are Chrome's.
 func TestCSSFixes(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -307,7 +307,7 @@ func TestStyleSheetInInertDocument(t *testing.T) {
 	}
 }
 
-// TestCSSAuditFixes: values the CSS audit of tools/pagecompare found
+// TestCSSAuditFixes: values the CSS audit of test/pagecompare found
 // scout reading otherwise than Chrome 158 (whose results these are).
 // WebKit's -webkit-min-device-pixel-ratio media feature was unknown to
 // scout (ok.ru, zalando.ch, washingtonpost.com); it took -webkit-hyphens,

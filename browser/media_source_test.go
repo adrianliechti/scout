@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 )
 
 // msePage loads a page with a video and the helpers of the tests: get
@@ -246,7 +246,7 @@ func TestMSEHost(t *testing.T) {
 	if got := eval(t, p, `heaac`); got != "false" {
 		t.Errorf("isTypeSupported of a codec the browser doesn't play: %s", got)
 	}
-	data, _ := os.ReadFile("../internal/mp4/testdata/av.mp4")
+	data, _ := os.ReadFile("../internal/codec/mp4/testdata/av.mp4")
 	movie, err := mp4.Open(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)

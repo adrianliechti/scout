@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/coder/websocket"
 )

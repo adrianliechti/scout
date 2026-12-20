@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Scout</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <nav aria-label="Navigation">
+    <button id="back" disabled title="Back" aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M11 4l-8 8 8 8M4 12h17"/></svg>
+    </button>
+    <button id="forward" disabled title="Forward" aria-label="Forward">
+      <svg viewBox="0 0 24 24"><path d="M13 4l8 8-8 8M20 12H3"/></svg>
+    </button>
+    <button id="reload" title="Reload" aria-label="Reload">
+      <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></svg>
+    </button>
+    <button id="home" title="Start page" aria-label="Start page">
+      <svg viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+    </button>
+    <form>
+      <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <input id="address" aria-label="Address" placeholder="Search DuckDuckGo or enter an address"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="zoom" type="button" hidden title="Actual Size"></button>
+    </form>
+    <span id="direct" hidden title="This page is served without Scout's proxy: Scout can load only the sites that allow cross-origin requests, without cookies">No proxy</span>
+  </nav>
+  <main>
+    <section>
+      <div class="viewport" tabindex="0" aria-label="Web page">
+        <div class="page"></div>
+      </div>
+      <output></output>
+      <div id="status" role="status">Loading Scout…</div>
+    </section>
+  </main>
+</body>
+</html>

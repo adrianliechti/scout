@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adrianliechti/scout/app/desktop/engine"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 func testCapture() *engine.Capture {

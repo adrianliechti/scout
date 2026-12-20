@@ -6,8 +6,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/adrianliechti/scout/ax"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/browser/ax"
 )
 
 func init() {

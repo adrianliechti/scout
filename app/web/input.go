@@ -1,0 +1,119 @@
+//go:build js && wasm
+
+package main
+
+import (
+	"math"
+
+	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/layout"
+)
+
+// input is a message of page.js, as the desktop app's socket carries them
+// (see app/desktop/tab.go): Width and Height are the viewport in CSS px,
+// Scale device px per CSS px, Render the scale to render a pinched page
+// at, and a scroll scrolls the page to Mouse.X, Y and shows the Visual
+// part of the viewport, which a pinch magnifies Pinch times.
+//
+// The open message, the first, also has the proxy to fetch through.
+type input struct {
+	Type, Text           string
+	Width, Height, Scale float64
+	Render, Pinch        float64
+	Visual               layout.Rect
+	Mouse                browser.MouseInit
+	Key                  browser.KeyInit
+	Seq                  uint64
+	Hidden, Scroll, Dark bool
+	Proxy                string
+}
+
+// Limits of the viewport: at most maxScale device px per CSS px, maxPixels
+// device px in all, and pinches up to maxPinch.
+const (
+	maxScale  = 16
+	maxPixels = 32 << 20
+	maxPinch  = 5
+)
+
+func (in input) validSize() bool {
+	return in.Width >= 1 && in.Width <= 8192 && in.Height >= 1 && in.Height <= 8192 &&
+		in.Scale > 0 && in.Scale <= maxScale && in.Width*in.Height*in.Scale*in.Scale <= maxPixels
+}
+
+// render is the scale to render the page at while a pinch magnifies it,
+// 0 for the page's own.
+func (in input) render() float64 {
+	if in.Render > in.Scale && in.Render <= maxScale && in.Width*in.Height*in.Render*in.Render <= maxPixels {
+		return in.Render
+	}
+	return 0
+}
+
+// visual is the part of the viewport a pinch shows, empty for all of it.
+func (in input) visual() layout.Rect {
+	v := in.Visual
+	finite := func(x float64) bool { return math.Abs(x) <= 1<<20 } // (not NaN)
+	if in.Pinch <= 1 || in.Pinch > maxPinch || !finite(v.X) || !finite(v.Y) ||
+		v.W < 0 || v.H < 0 || !finite(v.W) || !finite(v.H) {
+		return layout.Rect{}
+	}
+	return v
+}
+
+func (in input) apply(t *engine.Tab) {
+	m := in.Mouse
+	switch in.Type {
+	case "resize":
+		if in.validSize() {
+			t.Resize(in.Width, in.Height, in.Scale)
+			t.Magnify(in.render())
+		}
+	case "magnify":
+		if in.validSize() {
+			t.Magnify(in.render())
+		}
+	case "hidden":
+		t.SetHidden(in.Hidden)
+	case "appearance":
+		t.SetPrefersDark(in.Dark)
+	case "navigate":
+		t.Navigate(in.Text)
+	case "home":
+		t.Home()
+	case "back":
+		t.Back()
+	case "forward":
+		t.Forward()
+	case "reload":
+		t.Reload()
+	case "stop":
+		t.Stop()
+	case "move":
+		t.MouseMove(m.X, m.Y, m.Buttons)
+	case "down":
+		t.MouseDown(m.X, m.Y, m.Button, m.ClickCount, m.Modifiers)
+	case "up":
+		t.MouseUp(m.X, m.Y, m.Button, m.ClickCount, m.Modifiers)
+	case "wheel":
+		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
+	case "scroll":
+		t.ScrollTo(m.X, m.Y, in.Seq)
+		t.SetVisualViewport(in.visual())
+	case "keydown", "keyup":
+		t.Key(in.Type == "keydown", in.Key)
+	case "insert":
+		t.InsertText(in.Text)
+	case "copy":
+		t.Copy()
+	case "cut":
+		t.Cut()
+	case "paste":
+		// The page read the clipboard: the text came with the message.
+		text := in.Text
+		t.Paste(func() browser.ClipboardItem { return browser.ClipboardItem{"text/plain": []byte(text)} })
+	case "selectAll":
+		t.SelectAll()
+	}
+}

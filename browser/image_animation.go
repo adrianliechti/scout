@@ -4,7 +4,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/animation"
+	"github.com/adrianliechti/scout/internal/codec/animation"
 	"github.com/adrianliechti/scout/layout"
 )
 

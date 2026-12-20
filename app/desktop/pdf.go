@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/adrianliechti/scout/app/desktop/engine"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // The PDF of a page is one page as long as the web page, as Safari's

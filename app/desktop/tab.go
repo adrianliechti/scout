@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -308,7 +308,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 					continue
 				}
 			}
-			packet, err := encodeFrame(f, req.scroll, native != nil)
+			packet, err := engine.EncodeFrame(f, req.scroll, native != nil)
 			close(req.done)
 			if err != nil {
 				return

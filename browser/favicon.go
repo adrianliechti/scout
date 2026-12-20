@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"github.com/adrianliechti/scout/internal/ico"
+	"github.com/adrianliechti/scout/internal/codec/ico"
 	"github.com/adrianliechti/scout/paint"
 )
 

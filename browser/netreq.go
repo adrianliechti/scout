@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/brotli"
+	"github.com/adrianliechti/scout/internal/codec/brotli"
 
 	"github.com/adrianliechti/scout/js"
 )

@@ -336,7 +336,7 @@ func TestCalcResolve(t *testing.T) {
 	}
 }
 
-// Found comparing www.blick.ch with Chrome (tools/pagecompare): an icon
+// Found comparing www.blick.ch with Chrome (test/pagecompare): an icon
 // button (line-height: 0, an inline svg) was 4px taller and its icon sat
 // at the bottom.
 func TestLineHeightZeroAndButtonContent(t *testing.T) {

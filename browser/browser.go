@@ -52,7 +52,7 @@ type Options struct {
 	// Accept-Language); default en-US, en. See Profile.
 	Languages []string
 	// SkipStylesheets disables fetching <link rel=stylesheet> and @import
-	// sheets: links fire load without a sheet (Lightpanda's default).
+	// sheets: links fire load without a sheet.
 	SkipStylesheets bool
 	// TimeZone is the IANA time zone pages see (Date, Intl), e.g.
 	// "Europe/Zurich"; empty means the host's. See Page.SetTimeZone.

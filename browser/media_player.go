@@ -5,7 +5,7 @@ package browser
 // the playback clock and the events of each step.
 //
 // What plays is the browser's (Options.Video and Options.Audio): scout
-// reads MP4 resources (internal/mp4), and an element gets the resource's
+// reads MP4 resources (internal/codec/mp4), and an element gets the resource's
 // real duration and video size, and plays for that duration. A page with a
 // MediaHost has the host decode and present the samples (media_host.go);
 // without one, media play silently, on their clock. A resource of another
@@ -20,9 +20,9 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/adrianliechti/scout/internal/mp3"
-	"github.com/adrianliechti/scout/internal/mp4"
-	"github.com/adrianliechti/scout/internal/webm"
+	"github.com/adrianliechti/scout/internal/codec/mp3"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
+	"github.com/adrianliechti/scout/internal/codec/webm"
 	"github.com/adrianliechti/scout/js"
 )
 

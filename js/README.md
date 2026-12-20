@@ -19,7 +19,6 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `regexp/` | regular expressions: parser (`syntax.go`), compiler and backtracking VM (`vm.go`), prefilters and `Machine` (`match.go`), Unicode sets (`charset.go`), generated Unicode property tables (`ucd_tables.go`, generator in `internal/ucdgen`) |
 | `internal/uni/` | Unicode normalization (UAX #15) and full case mapping (SpecialCasing, Final_Sigma) with generated tables |
 | `internal/intl/` | locale data and formatting behind `Intl`: CLDR blob (`cldr.bin`, generator in `cldrgen/`), locale negotiation, numbers, plurals, date patterns (`dtpg.go`, `interval.go`), time zone names, collation, segmentation |
-| `test262/` | test262 runner (`go run ./js/test262 -dir <checkout>`) |
 | `compile*.go`, `scope.go`, `bytecode.go` | AST → bytecode, scope analysis, closure capture, opcode definitions and disassembler |
 | `vm.go` | interpreter loop, inline caches, calls |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
@@ -163,10 +162,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 
 ## Conformance
 
-`js/test262` runs a checkout of [test262](https://github.com/tc39/test262)
+`test/test262` runs a checkout of [test262](https://github.com/tc39/test262)
 (not vendored) in worker processes, so a crash or hang loses only its test:
 
-    CGO_ENABLED=0 go run ./js/test262 -dir /path/to/test262 -j 8 -out results.json [path prefixes]
+    CGO_ENABLED=0 go run ./test/test262 -dir /path/to/test262 -j 8 -out results.json [path prefixes]
 
 It reads the frontmatter (includes, flags, negative phase and type,
 features), runs each test in strict and sloppy mode as required, provides

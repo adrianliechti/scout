@@ -1,0 +1,33 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Build Scout for the web
+    cmds:
+      - task: build
+
+  build:
+    desc: Build the web page in build/ (scout.wasm, its worker and page)
+    cmds:
+      - mkdir -p build
+      - GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o build/scout.wasm .
+      - cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" build/
+      - cp web/* ../desktop/web/page.js build/
+
+  run:
+    desc: Serve the page with its proxy on http://localhost:8080 (task run -- -addr 127.0.0.1:9000)
+    cmds:
+      - task: build
+      - go run ./serve -dir build {{.CLI_ARGS}}
+
+  test:
+    desc: Vet the web page's Go code and test the proxy
+    cmds:
+      - GOOS=js GOARCH=wasm go vet .
+      - go vet ./proxy ./serve
+      - go test ./proxy
+
+  clean:
+    desc: Remove the build and the Task cache
+    cmds:
+      - rm -rf build .task

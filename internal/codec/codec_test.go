@@ -5,12 +5,12 @@ import (
 	"os"
 	"testing"
 
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 )
 
 func track(t *testing.T, name string) *mp4.Track {
 	t.Helper()
-	f, err := os.Open("../mp4/testdata/" + name)
+	f, err := os.Open("mp4/testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

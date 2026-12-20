@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/scout/internal/codec"
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 )
 
 // codecHost is a fake CodecHost: it "decodes" on its own goroutine, in
@@ -129,7 +129,7 @@ func newCodecPage(t *testing.T, formats ...string) (*Page, *codecHost) {
 // avcChunks is av.mp4's video: its avcC and samples, for pages.
 func avcChunks(t *testing.T) (track *mp4.Track, js string) {
 	t.Helper()
-	f, err := os.Open("../internal/mp4/testdata/av.mp4")
+	f, err := os.Open("../internal/codec/mp4/testdata/av.mp4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestVideoDecoderAnnexB(t *testing.T) {
 	// The key frame in Annex B, its parameter sets in band.
 	sps, pps := codec.AVCParameterSets(tr.Config)
 	key := append(append(append([]byte{0, 0, 0, 1}, sps[0]...), append([]byte{0, 0, 0, 1}, pps[0]...)...), 0, 0, 0, 1)
-	f, _ := os.Open("../internal/mp4/testdata/av.mp4")
+	f, _ := os.Open("../internal/codec/mp4/testdata/av.mp4")
 	defer f.Close()
 	s := tr.Samples[0]
 	raw := make([]byte, s.Size)

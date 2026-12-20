@@ -1,13 +1,13 @@
 // Package scout is a headless browser for AI agents, written in pure Go
 // (no cgo). The packages are:
 //
-//	scout/browser   the browser: pages, DOM, JavaScript, networking
-//	scout/cdp       Chrome DevTools Protocol server (Puppeteer, Playwright, chromedp)
-//	scout/webdriver WebDriver server, classic and BiDi (Selenium, WebdriverIO)
-//	scout/agent     AI-facing API: page state with [id]s, actions with outcomes
-//	scout/mcp       Model Context Protocol tools on top of agent
-//	scout/markdown  page content as Markdown
-//	scout/ax        accessibility tree
+//	scout/browser    the browser: pages, DOM, JavaScript, networking
+//	scout/browser/ax the accessibility tree of a page
+//	scout/cdp        Chrome DevTools Protocol server (Puppeteer, Playwright, chromedp)
+//	scout/webdriver  WebDriver server, classic and BiDi (Selenium, WebdriverIO)
+//	scout/agent      AI-facing API: page state with [id]s, actions with outcomes
+//	scout/mcp        Model Context Protocol tools on top of agent
+//	scout/markdown   page content as Markdown
 //
 // and the command cmd/scout: "scout md URL" and friends fetch a page as
 // Markdown, text, HTML or agent state from the shell; "scout cdp",

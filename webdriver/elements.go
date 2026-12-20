@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/adrianliechti/scout/ax"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/browser/ax"
 	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/internal/wire"
 	"github.com/adrianliechti/scout/js"

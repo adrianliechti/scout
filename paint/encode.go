@@ -10,9 +10,9 @@ import (
 
 	_ "golang.org/x/image/bmp"
 
-	"github.com/adrianliechti/scout/internal/animation"
-	"github.com/adrianliechti/scout/internal/avif"
-	"github.com/adrianliechti/scout/internal/ico"
+	"github.com/adrianliechti/scout/internal/codec/animation"
+	"github.com/adrianliechti/scout/internal/codec/avif"
+	"github.com/adrianliechti/scout/internal/codec/ico"
 )
 
 // Encode writes an image as PNG or JPEG (format "jpeg"/"jpg"; quality

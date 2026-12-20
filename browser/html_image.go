@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/adrianliechti/scout/internal/ico"
+	"github.com/adrianliechti/scout/internal/codec/ico"
 	"github.com/adrianliechti/scout/js"
 )
 

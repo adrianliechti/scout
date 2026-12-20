@@ -508,16 +508,12 @@
   if (!ua.startsWith('Mozilla/')) {
     const plat = String(G.navigator.platform || '');
     const platform = /Mac/.test(plat) ? 'macOS' : /Win/.test(plat) ? 'Windows' : /Linux/.test(plat) ? 'Linux' : /FreeBSD/.test(plat) ? 'FreeBSD' : 'Unknown';
-    const lp = /^Lightpanda\/([\w.]+)/.exec(ua);
     let brands, fullVersions;
     if (chrome) {
       const v = chrome[1];
       const full = (/Chrome\/([\d.]+)/.exec(ua) || [])[1] || v + '.0.0.0';
       brands = [{ brand: 'Chromium', version: v }, { brand: 'Not_A Brand', version: '24' }, { brand: 'Google Chrome', version: v }];
       fullVersions = [{ brand: 'Chromium', version: full }, { brand: 'Not_A Brand', version: '24.0.0.0' }, { brand: 'Google Chrome', version: full }];
-    } else if (lp) {
-      brands = [{ brand: 'Lightpanda', version: '1.1.0-scout' }];
-      fullVersions = brands;
     } else {
       brands = [];
       fullVersions = [];

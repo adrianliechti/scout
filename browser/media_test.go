@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -46,12 +46,12 @@ func newMediaServer(t *testing.T) *mediaServer {
 			http.NotFound(w, r)
 			return
 		}
-		data, err := os.ReadFile("../internal/mp4/testdata/" + name)
+		data, err := os.ReadFile("../internal/codec/mp4/testdata/" + name)
 		if err != nil {
-			data, err = os.ReadFile("../internal/webm/testdata/" + name)
+			data, err = os.ReadFile("../internal/codec/webm/testdata/" + name)
 		}
 		if err != nil {
-			data, err = os.ReadFile("../internal/mp3/testdata/" + name)
+			data, err = os.ReadFile("../internal/codec/mp3/testdata/" + name)
 		}
 		if err != nil {
 			http.NotFound(w, r)
@@ -452,7 +452,7 @@ func TestMediaHost(t *testing.T) {
 	}
 	// the whole second is within the lookahead: every sample was given,
 	// with its data, in decode order
-	data, _ := os.ReadFile("../internal/mp4/testdata/av.mp4")
+	data, _ := os.ReadFile("../internal/codec/mp4/testdata/av.mp4")
 	movie, err := mp4.Open(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)

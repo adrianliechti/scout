@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/layout"
 )
 

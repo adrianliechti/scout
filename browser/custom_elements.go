@@ -454,7 +454,7 @@ func (c *Context) htmlConstruct(iface string, call *js.Call, this *js.Object) (*
 	}
 	if def.autonomous() {
 		if iface != "HTMLElement" {
-			throwErr(js.TypeError("Failed to construct '" + iface + "': Illegal constructor"))
+			throwErr(js.TypeError("Failed to construct '" + iface + "': Illegal constructor: autonomous custom elements must extend HTMLElement"))
 		}
 	} else {
 		want := "HTMLUnknownElement"
@@ -463,10 +463,11 @@ func (c *Context) htmlConstruct(iface string, call *js.Call, this *js.Object) (*
 		} else if knownHTMLElements[def.localName] {
 			want = "HTMLElement"
 		}
-		// HTMLElement itself is accepted as the base of any customized
-		// built-in (Lightpanda's behavior; the spec wants the exact interface).
-		if want != iface && iface != "HTMLElement" {
-			throwErr(js.TypeError("Failed to construct '" + iface + "': Illegal constructor"))
+		// A customized built-in extends the interface of the element it
+		// extends, exactly: HTMLButtonElement for a button, HTMLElement for
+		// a section. This holds for upgrades too, which then fail.
+		if want != iface {
+			throwErr(js.TypeError("Failed to construct '" + iface + "': Illegal constructor: localName does not match the HTML element interface"))
 		}
 	}
 	if len(def.constructionStack) == 0 {

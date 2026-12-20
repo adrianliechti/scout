@@ -496,12 +496,9 @@ func (c *Context) insertBefore(parent, node, ref *html.Node) {
 	} else {
 		c.rangesOnInsert(parent, ref, 1) // live ranges: before the node leaves its parent (range.go)
 		if node.Parent != nil {
-			// Moving a node within the same document keeps it connected:
-			// no disconnected/connected callbacks (as Lightpanda does).
-			if c.connectedAnywhere(node) && c.connectedAnywhere(parent) && c.ownerDocument(node) == c.docForInsert(parent) {
-				c.quietMove = node
-				defer func() { c.quietMove = nil }()
-			}
+			// A node moved within its document is removed and inserted, as
+			// in Chrome: disconnectedCallback then connectedCallback, and its
+			// frames load again (ParentNode.moveBefore keeps it connected).
 			c.removeNode(node)
 		}
 		nodes = []*html.Node{node}
@@ -531,9 +528,7 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 		if !c.connectedAnywhere(n) {
 			continue
 		}
-		if c.quietMove != n {
-			c.connectedCallbacks(n)
-		}
+		c.connectedCallbacks(n)
 		if !c.isConnected(n) {
 			continue
 		}
@@ -583,7 +578,7 @@ func (c *Context) removeNode(node *html.Node) {
 		c.focused = nil
 	}
 	c.queueMutation(mutationRecord{typ: "childList", target: parent, removed: []*html.Node{node}, prev: prev, next: next})
-	if connected && c.quietMove != node {
+	if connected {
 		c.disconnectedCallbacks(node)
 		c.framesDisconnected(node)
 		c.cssRemoved(node) // stylesheet links (css_link.go)

@@ -14,7 +14,7 @@ import (
 )
 
 // TestSiteCompat covers what www.blick.ch needed (found comparing it with
-// Chrome through tools/pagecompare): the expected values are Chrome's.
+// Chrome through test/pagecompare): the expected values are Chrome's.
 func TestSiteCompat(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

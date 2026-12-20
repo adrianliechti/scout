@@ -3,7 +3,7 @@ package browser
 // Media Source Extensions: MediaSource, SourceBuffer and SourceBufferList.
 // A page builds a media element's resource from segments it fetches
 // itself, as streaming players do (hls.js, dash.js, Shaka, YouTube's):
-// fragmented MP4 (internal/mp4), parsed into track buffers of coded
+// fragmented MP4 (internal/codec/mp4), parsed into track buffers of coded
 // frames by the coded frame processing algorithm. The element's ready
 // state follows what is buffered at its position: it plays while the data
 // lasts, and waits for more. Its host plays the frames (media_host.go).
@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/mp3"
-	"github.com/adrianliechti/scout/internal/mp4"
-	"github.com/adrianliechti/scout/internal/webm"
+	"github.com/adrianliechti/scout/internal/codec/mp3"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
+	"github.com/adrianliechti/scout/internal/codec/webm"
 	"github.com/adrianliechti/scout/js"
 )
 

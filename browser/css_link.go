@@ -89,7 +89,8 @@ func (c *Context) cssLinkInserted(n *html.Node) {
 }
 
 // cssRemoved runs after a connected node was removed: links that left the
-// document load anew when inserted again.
+// document load anew when inserted again, and style elements that left it
+// lose their sheet (a new one is made when they are inserted again).
 func (c *Context) cssRemoved(_ *html.Node) {
 	if c.css == nil {
 		return
@@ -98,6 +99,12 @@ func (c *Context) cssRemoved(_ *html.Node) {
 	for n, ls := range c.css.links {
 		if ls.connected && !c.isConnected(n) {
 			ls.connected = false
+		}
+	}
+	for n, s := range c.css.elemSheets {
+		if !c.inAnyDocument(n) {
+			s.ownerNode = nil
+			delete(c.css.elemSheets, n)
 		}
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // showHistoryMenu shows the menu of the Back button (forward: Forward), as

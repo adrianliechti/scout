@@ -50,7 +50,7 @@ go build -o bin/ ./cmd/...
 ```
 
 This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
-servers), `bin/sjs` (a JavaScript shell) and `bin/lptest` (a test runner).
+servers) and `bin/sjs` (a JavaScript shell).
 
 ### Releases
 
@@ -298,8 +298,10 @@ trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
 allow the agent to navigate to files. File reads bypass `HTTPClient`.
 
-The module path is `scout`. To use it from another module, add a `replace`
-directive that points to a checkout.
+The module path is `github.com/adrianliechti/scout`: the browser is
+`github.com/adrianliechti/scout/browser`. To build another module against
+a checkout of yours, point a `replace` directive at it, as the apps in
+[`app`](app) do.
 
 ## Desktop app
 
@@ -319,6 +321,18 @@ task -d app/desktop run -- go.dev
 ```
 
 Run `task build` or `task test` in `app/desktop`.
+
+## Web page
+
+[Scout on the web](app/web) is scout compiled to WebAssembly: a page
+with a toolbar over one tab, in which scout runs in a web worker and the
+desktop app's renderer paints its frames. A small server serves it with a
+proxy, so that scout can load any site despite CORS. Like the desktop app,
+it is a separate Go module:
+
+```sh
+task -d app/web run   # then open http://localhost:8080/?url=go.dev
+```
 
 ## Web inspector
 
@@ -340,6 +354,7 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 | Package | Contents |
 |---|---|
 | [`browser`](browser) | pages, DOM, CSS, JavaScript bindings, networking, event loop ([ENGINE.md](browser/ENGINE.md)) |
+| [`browser/ax`](browser/ax) | the accessibility tree of a page, for `agent`, `cdp` and `webdriver` |
 | [`js`](js) | the JavaScript engine ([README](js/README.md)) |
 | [`wasm`](wasm) | the WebAssembly runtime: decoder, validator, compilers to bytecode and to machine code, interpreter |
 | [`layout`](layout) | approximate CSS layout: box tree, line boxes, hit testing |
@@ -350,8 +365,8 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 | [`devtools`](devtools) | web inspector: console, network, DOM and styles, storage ([README](devtools/README.md)) |
 | [`webdriver`](webdriver) | WebDriver server, classic and BiDi |
 | [`markdown`](markdown) | page content as Markdown |
-| [`ax`](ax) | accessibility tree |
-| [`cmd`](cmd) | the `scout` and `sjs` commands, and the `lptest` runner |
+| [`cmd`](cmd) | the `scout` and `sjs` commands |
+| [`test`](test) | conformance runners (test262, web-platform-tests) and comparisons with Chrome ([README](test/README.md)) |
 
 ## Tests
 
@@ -359,12 +374,11 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 go test ./...
 ```
 
-Three conformance runners need external checkouts:
+Two conformance runners need external checkouts:
 
 ```sh
-go run ./js/test262 -dir /path/to/test262      # ECMAScript conformance
-go run ./cmd/lptest -dir /path/to/lightpanda   # Lightpanda's web API tests
-go run ./cmd/wpttest -dir /path/to/wpt         # web-platform-tests
+go run ./test/test262 -dir /path/to/test262  # ECMAScript conformance
+go run ./test/wpttest -dir /path/to/wpt      # web-platform-tests
 ```
 
 The WebAssembly specification tests run from directories of
@@ -381,7 +395,7 @@ These pass but for 10 commands of the exception tests that need typed
 references (the GC proposal). The legacy exception tests of the
 specification's `test/legacy/exceptions` pass too.
 
-[`cmd/wpttest`](cmd/wpttest) runs the
+[`test/wpttest`](test/wpttest) runs the
 [web-platform-tests](https://web-platform-tests.org) testharness.js tests
 of a basic set of directories (DOM, HTML, networking, storage, workers,
 events, CSSOM, selectors), without the internationalization and
@@ -391,27 +405,27 @@ running WPT server, but no hosts file entries:
 ```sh
 cd /path/to/wpt
 ./wpt manifest
-./wpt serve --config /path/to/scout/cmd/wpttest/serve-config.json --no-websocket-h3
+./wpt serve --config /path/to/scout/test/wpttest/serve-config.json --no-websocket-h3
 ```
 
 `-json` writes a `wptreport.json`, and `-summary` merges several of them
 into one table.
 
-[`tools/chromecompare`](tools/chromecompare) runs the same Selenium,
+[`test/chromecompare`](test/chromecompare) runs the same Selenium,
 WebdriverIO and Puppeteer suites against `scout driver` and against
 Chromium, and reports the results, timings, memory and screenshot
 differences side by side. It needs Node.js, Python with Selenium, a
-Chromium and its chromedriver ([README](tools/chromecompare/README.md)).
+Chromium and its chromedriver ([README](test/chromecompare/README.md)).
 
-[`tools/pagecompare`](tools/pagecompare) renders a page in scout and in a
+[`test/pagecompare`](test/pagecompare) renders a page in scout and in a
 local Chrome and shows where they differ: a side-by-side image of the
 differing pixels, the elements whose boxes differ with the computed styles
 that differ on them, and the page errors only scout has. With `-snapshot`
 both render the same static copy of the page, so only scout's CSS, layout
-and painting differ ([README](tools/pagecompare/README.md)).
+and painting differ ([README](test/pagecompare/README.md)).
 
 ```sh
-go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
+go run ./test/pagecompare -snapshot -font Arial https://www.blick.ch/
 ```
 
 ## Limitations

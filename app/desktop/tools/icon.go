@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	data, err := os.ReadFile("engine/mascot.svg")
+	data, err := os.ReadFile("../../internal/engine/mascot.svg")
 	if err != nil {
 		log.Fatal(err)
 	}

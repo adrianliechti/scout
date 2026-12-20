@@ -7,8 +7,8 @@ import (
 	"slices"
 
 	"github.com/adrianliechti/go-shell"
-	"github.com/adrianliechti/scout/app/desktop/engine"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // The socket writer owns the presentation state. Images are borrowed from

@@ -13,7 +13,7 @@ package browser
 import (
 	"math"
 
-	"github.com/adrianliechti/scout/internal/mp4"
+	"github.com/adrianliechti/scout/internal/codec/mp4"
 )
 
 // fileSource reads a segmented file into a media source.
