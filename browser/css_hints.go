@@ -332,8 +332,20 @@ func (c *Context) cssHintText(n *html.Node) string {
 		dim("width", "width", true)
 		blockAlign()
 		valign()
-	case "div", "legend":
+	case "div":
 		blockAlign()
+	case "legend":
+		// Chrome: a legend's align is its text-align, which places it on
+		// its fieldset's border, and its justify-self
+		if v, ok := get("align"); ok {
+			switch v := strings.ToLower(strings.TrimSpace(v)); v {
+			case "left", "right", "center":
+				decl("text-align", v)
+				decl("justify-self", v)
+			case "justify":
+				decl("text-align", v)
+			}
+		}
 	case "p", "h1", "h2", "h3", "h4", "h5", "h6":
 		if v, ok := get("align"); ok {
 			switch v := strings.ToLower(strings.TrimSpace(v)); v {
