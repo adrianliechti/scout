@@ -307,7 +307,11 @@ func cssParseMFeature(children []cssValue) (*cssMFeature, string, bool) {
 			}
 			prefix := ""
 			base := name
-			if strings.HasPrefix(name, "min-") || strings.HasPrefix(name, "max-") {
+			if name == "-webkit-min-device-pixel-ratio" || name == "-webkit-max-device-pixel-ratio" {
+				// WebKit's prefixed range: -webkit-min-device-pixel-ratio
+				// is min- of -webkit-device-pixel-ratio
+				prefix, base = name[8:11], "-webkit-device-pixel-ratio"
+			} else if strings.HasPrefix(name, "min-") || strings.HasPrefix(name, "max-") {
 				prefix, base = name[:3], name[4:]
 				if !cssMRangeFeatures[base] {
 					return nil, "", false

@@ -998,6 +998,11 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 	case "aspect-ratio":
 		s, ok := cssNormalizeAspectRatio(vals)
 		return s, ok, true
+	case "filter", "backdrop-filter":
+		if !cssValidFilter(vals) {
+			return "", false, true
+		}
+		return cssSerializeValues(vals), true, true
 	case "text-box-edge":
 		var kw []string
 		for _, p := range cssSplitSpaces(vals) {
@@ -1013,6 +1018,86 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return s, ok, true
 	}
 	return "", false, false
+}
+
+// cssValidFilter validates a filter value (Filter Effects §5): none, or
+// url()s and filter functions with arguments of their types. Chrome drops
+// the rest, such as IE's alpha(opacity=65) and progid: filters, which
+// would otherwise give the element a stacking context.
+func cssValidFilter(vals []cssValue) bool {
+	if len(vals) == 1 && vals[0].isIdent("none") {
+		return true
+	}
+	isMath := func(v *cssValue) bool { return v.fn && cssMathFunctions[strings.ToLower(v.tok.value)] }
+	length := func(v *cssValue, nonNeg bool) bool {
+		switch {
+		case isMath(v):
+			return true
+		case v.isToken(tkNumber):
+			return v.tok.num == 0
+		case v.isToken(tkDimension):
+			return cssLengthUnits[strings.ToLower(v.tok.value)] && (!nonNeg || v.tok.num >= 0)
+		}
+		return false
+	}
+	n := 0
+	for i := range vals {
+		v := &vals[i]
+		if v.isWS() {
+			continue
+		}
+		n++
+		if v.isToken(tkURL) || v.fn && strings.EqualFold(v.tok.value, "url") {
+			continue
+		}
+		if !v.fn {
+			return false
+		}
+		var args []*cssValue
+		for j := range v.children {
+			if !v.children[j].isWS() {
+				args = append(args, &v.children[j])
+			}
+		}
+		switch strings.ToLower(v.tok.value) {
+		case "blur":
+			if len(args) > 1 || len(args) == 1 && !length(args[0], true) {
+				return false
+			}
+		case "brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia":
+			if len(args) > 1 {
+				return false
+			}
+			if len(args) == 1 && !isMath(args[0]) && !((args[0].isToken(tkNumber) || args[0].isToken(tkPercentage)) && args[0].tok.num >= 0) {
+				return false
+			}
+		case "hue-rotate":
+			if len(args) > 1 || len(args) == 1 && !isMath(args[0]) && !(args[0].isToken(tkNumber) && args[0].tok.num == 0) &&
+				!(args[0].isToken(tkDimension) && cssAngleUnits[strings.ToLower(args[0].tok.value)]) {
+				return false
+			}
+		case "drop-shadow":
+			// <color>? && <length>{2,3}, the blur radius not negative
+			lengths, colors := 0, 0
+			for _, a := range args {
+				if length(a, lengths == 2) {
+					lengths++
+					continue
+				}
+				if _, ok := cssColorSpecified(a); ok && (lengths == 0 || lengths >= 2) {
+					colors++
+					continue
+				}
+				return false
+			}
+			if lengths < 2 || lengths > 3 || colors > 1 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return n > 0
 }
 
 // cssNormalizeAspectRatio validates aspect-ratio (auto || <ratio>) and

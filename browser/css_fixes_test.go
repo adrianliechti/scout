@@ -207,3 +207,45 @@ func TestStyleSheetInInertDocument(t *testing.T) {
 		}
 	}
 }
+
+// TestCSSAuditFixes: values the CSS audit of tools/pagecompare found
+// scout reading otherwise than Chrome 158 (whose results these are).
+// WebKit's -webkit-min-device-pixel-ratio media feature was unknown to
+// scout (ok.ru, zalando.ch, washingtonpost.com); it took -webkit-hyphens,
+// which Chrome no longer has, so Tailwind's @supports test for Safari held
+// (vercel.com, notion.com); and it kept any filter, IE's alpha(opacity=65)
+// included (pushy.me), which gave elements a stacking context.
+func TestCSSAuditFixes(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><body>`); err != nil {
+		t.Fatal(err)
+	}
+	mq := func(q string) string { return `matchMedia('` + q + `').media + ' ' + matchMedia('` + q + `').matches` }
+	filter := func(v string) string {
+		return `(() => { const d = document.createElement('div'); d.style.filter = '` + v + `'; return d.style.filter !== '' })()`
+	}
+	cases := []struct{ src, want string }{
+		{mq(`(-webkit-min-device-pixel-ratio: 1)`), "(-webkit-min-device-pixel-ratio: 1) true"},
+		{mq(`screen and (-webkit-min-device-pixel-ratio: 0)`), "screen and (-webkit-min-device-pixel-ratio: 0) true"},
+		{mq(`(-webkit-max-device-pixel-ratio: 0.5)`), "(-webkit-max-device-pixel-ratio: 0.5) false"},
+		{mq(`(-webkit-min-device-pixel-ratio: 1.5)`), "(-webkit-min-device-pixel-ratio: 1.5) false"},
+		{mq(`(-webkit-device-pixel-ratio: 1)`), "(-webkit-device-pixel-ratio: 1) true"},
+		{`CSS.supports('-webkit-hyphens', 'none') + ' ' + ('webkitHyphens' in document.body.style) + ' ' + CSS.supports('hyphens', 'none')`, "false false true"},
+		{`CSS.supports('(((-webkit-hyphens:none)) and (not (margin-trim:inline))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b))))')`, "false"},
+		{`CSS.supports('-webkit-font-kerning', 'none') + ' ' + CSS.supports('-webkit-font-variant-ligatures', 'none')`, "false false"},
+		{filter(`alpha(opacity=65)`), "false"},
+		{filter(`progid:DXImageTransform.Microsoft.gradient(enabled = false)`), "false"},
+		{filter(`blur(2px) foo(1)`), "false"},
+		{filter(`blur(-1px)`), "false"},
+		{filter(`drop-shadow(1px red 2px)`), "false"},
+		{filter(`url(#x) blur() opacity(50%) hue-rotate(0) drop-shadow(red 1px 2px)`), "true"},
+		{filter(`blur(calc(2px + 1px)) drop-shadow(0 0 2px rgba(0,0,0,.5))`), "true"},
+	}
+	for _, tc := range cases {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
