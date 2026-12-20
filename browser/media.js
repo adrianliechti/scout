@@ -1667,6 +1667,77 @@
       },
       proto: { get stream() { return own(this, 'MediaStreamAudioDestinationNode').stream; } },
     });
+    // AudioWorklet: a context's worklet fetches modules as Chrome does,
+    // but runs no script: the processors a module registers are read from
+    // its source (registerProcessor('name', ...)), so AudioWorkletNodes can
+    // be made for them; like every node here, they process nothing.
+    const WORKLETS = new WeakMap();
+    const fetchRef = G.fetch;
+    class Worklet {
+      constructor(k) { if (k !== KEY) illegal(); }
+      addModule(moduleURL, options = undefined) {
+        const w = WORKLETS.get(this);
+        if (!w) return Promise.reject(new TypeError('Illegal invocation'));
+        const what = "Failed to execute 'addModule' on 'Worklet'";
+        if (!arguments.length) return Promise.reject(new TypeError(`${what}: 1 argument required, but only 0 present.`));
+        let url;
+        try { url = new URL(String(moduleURL), G.document.baseURI).href; } catch (e) { return Promise.reject(dom(`${what}: The URL '${moduleURL}' is invalid.`, 'SyntaxError')); }
+        const failed = (status) => dom(`Failed to load worklet module script: ${url}${status ? ` (HTTP status: ${status})` : ''}`, 'AbortError');
+        return Reflect.apply(fetchRef, G, [url]).then((r) => {
+          if (!r.ok) throw failed(r.status);
+          return r.text();
+        }, () => { throw failed(0); }).then((src) => {
+          for (const m of src.matchAll(/registerProcessor\s*\(\s*(['"`])((?:(?!\1)[^\\]|\\.)*)\1/g)) w.names.add(m[2]);
+          w.loaded = true;
+        });
+      }
+    }
+    tag(Worklet, 'Worklet');
+    class AudioWorklet extends Worklet { constructor(k) { if (k !== KEY) illegal(); super(k); } }
+    tag(AudioWorklet, 'AudioWorklet');
+    const PARAMMAPS = new WeakMap();
+    const pm = (o) => brand(PARAMMAPS, o);
+    class AudioParamMap {
+      constructor(k, map) { if (k !== KEY) illegal(); PARAMMAPS.set(this, map); }
+      get size() { return pm(this).size; }
+      entries() { return pm(this).entries(); }
+      forEach(callback, thisArg = undefined) {
+        const m = pm(this);
+        if (typeof callback !== 'function') throw new TypeError("Failed to execute 'forEach' on 'AudioParamMap': The callback provided as parameter 1 is not a function.");
+        m.forEach((v, k) => callback.call(thisArg, v, k, this));
+      }
+      get(key) { argc(arguments, 1, "Failed to execute 'get' on 'AudioParamMap'"); return pm(this).get(String(key)); }
+      has(key) { argc(arguments, 1, "Failed to execute 'has' on 'AudioParamMap'"); return pm(this).has(String(key)); }
+      keys() { return pm(this).keys(); }
+      values() { return pm(this).values(); }
+    }
+    Object.defineProperty(AudioParamMap.prototype, Symbol.iterator, { value: AudioParamMap.prototype.entries, writable: true, configurable: true });
+    tag(AudioParamMap, 'AudioParamMap');
+    const WORKLET_NODE = { name: 'AudioWorkletNode' };
+    class AudioWorkletNode extends AudioNode {
+      constructor(context, name, options = undefined) {
+        const what = "Failed to construct 'AudioWorkletNode'";
+        argc(arguments, 2, what);
+        const c = CONTEXTS.get(context);
+        if (!c) throw new TypeError(`${what}: parameter 1 is not of type 'BaseAudioContext'.`);
+        const n = String(name);
+        const o = dictionary(options, 'AudioWorkletNodeOptions', what);
+        const w = c.worklet && WORKLETS.get(c.worklet);
+        if (!w || !w.loaded) throw dom(`${what}: AudioWorkletNode cannot be created: AudioWorklet does not have a valid AudioWorkletGlobalScope. Load a script via audioWorklet.addModule() first.`, 'InvalidStateError');
+        if (!w.names.has(n)) throw dom(`${what}: AudioWorkletNode cannot be created: The node name '${n}' is not defined in AudioWorkletGlobalScope.`, 'InvalidStateError');
+        const inputs = o.numberOfInputs === undefined ? 1 : toULong(o.numberOfInputs);
+        const outputs = o.numberOfOutputs === undefined ? 1 : toULong(o.numberOfOutputs);
+        if (inputs === 0 && outputs === 0) throw dom(`${what}: AudioWorkletNode cannot be created: number of inputs and number of outputs cannot be both zero.`, 'NotSupportedError');
+        super(KEY, context, WORKLET_NODE, { inputs, outputs, count: o.channelCount === undefined ? 2 : toULong(o.channelCount), mode: 'max', interp: 'speakers' });
+        const s = nodeSlot(this);
+        s.parameters = new AudioParamMap(KEY, new Map());
+        s.port = new G.MessageChannel().port1;
+      }
+      get parameters() { return own(this, 'AudioWorkletNode').parameters; }
+      get port() { return own(this, 'AudioWorkletNode').port; }
+    }
+    tag(AudioWorkletNode, 'AudioWorkletNode');
+    handlers(AudioWorkletNode.prototype, ['processorerror']);
     const OscillatorNode = makeNode('OscillatorNode', {
       inputs: 0, outputs: 1,
       params: [['frequency', 440, '-nyquist', 'nyquist'], ['detune', 0, -DETUNE, DETUNE]],
@@ -1875,6 +1946,16 @@
     }
     tag(BaseAudioContext, 'BaseAudioContext');
     handlers(BaseAudioContext.prototype, ['statechange']);
+    if (G.isSecureContext) {
+      Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', {
+        get: getterOf('audioWorklet', function () {
+          const c = ctxSlot(this);
+          if (!c.worklet) { c.worklet = new AudioWorklet(KEY); WORKLETS.set(c.worklet, { names: new Set(), loaded: false }); }
+          return c.worklet;
+        }),
+        enumerable: true, configurable: true,
+      });
+    }
 
     // suspend(), resume() and close() of an AudioContext.
     const transition = (ctx, method, state) => {
@@ -2068,6 +2149,7 @@
       GainNode, DelayNode, StereoPannerNode, DynamicsCompressorNode, BiquadFilterNode, IIRFilterNode, WaveShaperNode,
       ConvolverNode, AnalyserNode, PannerNode, ChannelSplitterNode, ChannelMergerNode, ScriptProcessorNode,
       MediaElementAudioSourceNode, MediaStreamAudioSourceNode, MediaStreamAudioDestinationNode, OscillatorNode, ConstantSourceNode, AudioBufferSourceNode,
+      AudioParamMap, ...(G.isSecureContext ? { Worklet, AudioWorklet, AudioWorkletNode } : {}),
     })) {
       defineGlobal(name, cls);
     }

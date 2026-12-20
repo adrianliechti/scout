@@ -1051,6 +1051,66 @@
     }
   }
 
+  // ---------------------------------------------------------------- Gamepad
+  // No gamepad is connected: the interfaces exist, no object of them does
+  // (navigator.getGamepads() gives empty slots).
+  {
+    const none = (name, keys, ops = []) => {
+      const cls = { [name]: class { constructor() { illegal(); } } }[name];
+      for (const k of keys) Object.defineProperty(cls.prototype, k, { get: { get [k]() { return illegalInvocation(); } }.__lookupGetter__(k), enumerable: true, configurable: true });
+      for (const k of ops) Object.defineProperty(cls.prototype, k, { value: { [k]() { return Promise.reject(new TypeError('Illegal invocation')); } }[k], writable: true, enumerable: true, configurable: true });
+      tag(cls, name);
+      defineGlobal(name, cls);
+      return cls;
+    };
+    const Gamepad = none('Gamepad', ['id', 'index', 'connected', 'timestamp', 'mapping', 'axes', 'buttons', 'vibrationActuator']);
+    none('GamepadButton', ['pressed', 'touched', 'value']);
+    none('GamepadHapticActuator', ['effects', 'type'], ['playEffect', 'reset']);
+    const GE = new WeakMap();
+    class GamepadEvent extends Event {
+      constructor(type, eventInitDict = undefined) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'GamepadEvent': 1 argument required, but only 0 present.");
+        if (eventInitDict !== undefined && eventInitDict !== null && !isObject(eventInitDict)) throw new TypeError("Failed to construct 'GamepadEvent': The provided value is not of type 'GamepadEventInit'.");
+        const g = eventInitDict ? eventInitDict.gamepad : undefined;
+        if (g !== undefined && g !== null && !(g instanceof Gamepad)) throw new TypeError("Failed to construct 'GamepadEvent': Failed to read the 'gamepad' property from 'GamepadEventInit': Failed to convert value to 'Gamepad'.");
+        super(type, eventInitDict);
+        GE.set(this, g === undefined ? null : g);
+      }
+    }
+    Object.defineProperty(GamepadEvent.prototype, 'gamepad', { get: native(function () { if (!GE.has(this)) illegalInvocation(); return GE.get(this); }), enumerable: true, configurable: true });
+    tag(GamepadEvent, 'GamepadEvent');
+    defineGlobal('GamepadEvent', GamepadEvent);
+  }
+
+  // ---------------------------------------------------------------- Reporting
+  // ReportingObserver: scout makes no deprecation, intervention or other
+  // report, so observers see none.
+  {
+    const RO = new WeakMap();
+    const ro = (o) => RO.get(o) || illegalInvocation();
+    class ReportingObserver {
+      constructor(callback, options = undefined) {
+        const what = "Failed to construct 'ReportingObserver': ";
+        if (!arguments.length) throw new TypeError(what + '1 argument required, but only 0 present.');
+        if (typeof callback !== 'function') throw new TypeError(what + "parameter 1 is not of type 'Function'.");
+        if (options !== undefined && options !== null && !isObject(options)) throw new TypeError(what + "The provided value is not of type 'ReportingObserverOptions'.");
+        const types = options && options.types !== undefined ? Array.from(options.types, String) : null;
+        RO.set(this, { callback, types, buffered: !!(options && options.buffered), observing: false });
+      }
+    }
+    attributes(ReportingObserver.prototype, {
+      disconnect() { ro(this).observing = false; },
+      observe() { ro(this).observing = true; },
+      takeRecords() { ro(this); return []; },
+    });
+    tag(ReportingObserver, 'ReportingObserver');
+    defineGlobal('ReportingObserver', ReportingObserver);
+    class ReportBody { constructor() { illegal(); } }
+    attributes(ReportBody.prototype, { toJSON() { illegalInvocation(); } });
+    tag(ReportBody, 'ReportBody');
+    defineGlobal('ReportBody', ReportBody);
+  }
+
   // ---------------------------------------------------------------- Service Worker interfaces
   // A secure document that is no service worker client (serviceworker.js:
   // one not in a tab) still has the interfaces, as Chrome exposes them in

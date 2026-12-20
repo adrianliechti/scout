@@ -60,6 +60,8 @@ var (
 	workerSource string
 	//go:embed serviceworker.js
 	serviceWorkerSource string
+	//go:embed swservices.js
+	swServicesSource string
 	//go:embed opfs.js
 	opfsSource string
 	//go:embed wasm.js
@@ -101,6 +103,7 @@ var polyfillPrograms = func() []polyfillFile {
 		{"navigation.js", navigationSource},       // navigation.go
 		{"worker.js", workerSource},               // reshapes a worker realm's global
 		{"serviceworker.js", serviceWorkerSource}, // after worker.js too
+		{"swservices.js", swServicesSource},       // after serviceworker.js: its registrations' managers
 		{"opfs.js", opfsSource},                   // after worker.js: it needs the shaped worker globals
 		{"wasm.js", wasmSource},                   // wasm.go
 		{"idl.js", idlFixupSource},                // last: WebIDL shape of the interfaces above

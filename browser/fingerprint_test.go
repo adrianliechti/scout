@@ -70,7 +70,7 @@ func TestFingerprintDesktop(t *testing.T) {
 		{`JSON.stringify(Object.getOwnPropertyDescriptor(window, 'chrome').configurable)`, "true"},
 		// Navigator methods are data properties with V8's natives.
 		{`typeof Object.getOwnPropertyDescriptor(Navigator.prototype, 'getGamepads').value`, "function"},
-		{`navigator.getGamepads().length`, "4"},
+		{`navigator.getGamepads().length`, "8"},
 		{`String(navigator.vibrate)`, "function vibrate() { [native code] }"},
 		// Built-in functions read as V8's.
 		{`String(Object.getOwnPropertyDescriptor(Navigator.prototype, 'plugins').get)`, "function get plugins() { [native code] }"},
