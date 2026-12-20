@@ -138,6 +138,13 @@ func indexSystemFonts() {
 				break
 			}
 		}
+		if strings.Contains(low, "unifont") {
+			// GNU Unifont, which covers most of the BMP with glyphs drawn
+			// on a pixel grid, only when no other font has the character
+			// (fontconfig puts it last: Chrome on Linux sets Gujarati in
+			// FreeSerif, Telugu in Unifont)
+			pref = len(preferredFonts) + 1
+		}
 		// regular faces before the other weights and slants
 		style := 0
 		for _, w := range []string{"bold", "black", "heavy", "light", "thin", "medium", "semi", "italic", "oblique", "condensed", "mono"} {

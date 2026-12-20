@@ -383,15 +383,20 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   five to twenty times slower. No GC, typed function references,
   memory64, multiple memories or relaxed SIMD. Workers share the page's
   event loop, so `memory.atomic.wait` cannot block.
-- Text is set with kerning and standard ligatures (`liga`, `clig`,
-  `rlig`; `ccmp` joins emoji sequences) and no other shaping: no complex
-  scripts (Arabic, Indic), no contextual alternates. Color glyphs are
-  read from CBDT, sbix and COLR (v0, and v1 at a variable font's default
-  instance), not from the SVG table; emoji need an installed emoji font
-  (none is embedded), else they take wide characters' widths and show as
-  boxes. `local()` font sources match only Arial, Times New Roman and
-  Courier New (the embedded fonts stand in for them), and characters no
-  font has get approximate widths.
+- Latin, Greek, Cyrillic, CJK and Hebrew text is set with kerning and
+  standard ligatures (`liga`, `clig`, `rlig`; `ccmp` joins emoji
+  sequences), Arabic joined through presentation forms; no contextual
+  alternates or mark positioning for them. The Indic scripts, Sinhala,
+  Thai, Lao, Khmer, Myanmar, Tibetan and the other Brahmic scripts are
+  shaped as HarfBuzz shapes them (reordering, conjuncts, GSUB and GPOS, in
+  the language system of their `lang`); Thai, Lao, Khmer and Myanmar lines
+  break only at spaces (Chrome breaks their words by dictionary). Color
+  glyphs are read from CBDT, sbix and COLR (v0, and v1 at a variable
+  font's default instance), not from the SVG table; emoji need an
+  installed emoji font (none is embedded), else they take wide characters'
+  widths and show as boxes. `local()` font sources match only Arial, Times
+  New Roman and Courier New (the embedded fonts stand in for them), and
+  characters no font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

@@ -48,9 +48,9 @@ ran differently): paths after the first mismatch are not compared.
   runs none of the page's scripts, so check an error in Chrome before
   taking it for scout's.
 - `-font Arial` forces one font on every element: scout sets text
-  without shaping or hinting, and in its own metric-compatible fonts
-  where a page names system fonts, so without it every text width
-  differs a little.
+  without hinting (and Latin-like text without contextual shaping), and
+  in its own metric-compatible fonts where a page names system fonts, so
+  without it every text width differs a little.
 - `-no-js` turns off the page's JavaScript in both.
 - Chrome runs headless with the light color scheme and the viewport of
   `-viewport` (1440x900), as scout does. Headless Chrome has no pointing

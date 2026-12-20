@@ -14,9 +14,13 @@
 //
 // Measurement shapes only what browsers do by default to Latin-like text:
 // glyph advances, the GSUB ligatures of 'liga', 'clig' and 'rlig' (gsub.go)
-// and GPOS pair kerning. Line metrics are rounded like Chrome's (ascent,
-// descent and line gap each to a whole pixel). glyph.go has the outlines
-// and ink bounds text drawn as shapes needs.
+// and GPOS pair kerning. Text of the complex scripts (the Indic scripts,
+// Sinhala, Thai, Lao, Khmer, Myanmar, Tibetan and other Brahmic ones) is
+// shaped as HarfBuzz shapes it, by an OpenType layout engine (otl.go,
+// otshape.go) and the scripts' shapers (indic.go, thai.go, khmer.go,
+// use.go), a word at a time (complex.go). Line metrics are rounded like
+// Chrome's (ascent, descent and line gap each to a whole pixel). glyph.go
+// has the outlines and ink bounds text drawn as shapes needs.
 //
 // Emoji (emoji.go) are set as Chrome sets them: an emoji presentation
 // sequence is one cluster, in the system's color emoji font (sysemoji.go)
@@ -113,6 +117,12 @@ type Font struct {
 	lazy map[string]blob
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
+
+	// the layout tables the shaper of complex scripts reads (otl.go);
+	// complex: the face has glyphs of such scripts (complex.go)
+	otOnce  sync.Once
+	otData  *otFace
+	complex bool
 }
 
 type glyphInfo struct {
@@ -360,6 +370,20 @@ func (f *Font) parseData(data []byte) error {
 		f.dense[r] = f.lookupGlyph(&buf, r)
 	}
 	f.other = map[rune]glyphInfo{}
+	for _, rg := range [...][2]rune{{0x0900, 0x109f}, {0x1700, 0x1c4f}} {
+		for r := rg[0]; r <= rg[1] && !f.complex; r++ {
+			f.complex = f.dense[r].g != 0
+		}
+	}
+	// (and a letter of each script shaped beyond the dense table)
+	for _, r := range [...]rune{0xa800, 0xa882, 0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xabc0, 0x11005,
+		0x11083, 0x11103, 0x11183, 0x11200, 0x112b0, 0x11305, 0x11400, 0x11481, 0x11580, 0x11600, 0x11680,
+		0x11700} {
+		if f.complex {
+			break
+		}
+		f.complex = f.glyph(r).g != 0
+	}
 	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
 	advance := func(g uint16) uint16 {
 		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))

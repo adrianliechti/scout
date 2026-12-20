@@ -199,7 +199,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
 			for _, g := range gs {
 				if g.ID != 0 {
-					p.drawGlyph(dst, g, x+(pen+g.X)*p.s, y, size, obl, src, c, bounds)
+					p.drawGlyph(dst, g, x+(pen+g.X)*p.s, y+g.Y*p.s, size, obl, src, c, bounds)
 				}
 			}
 		} else if g.ID == 0 && !font.IsZeroWidth(r) && r > ' ' && r != 0xa0 {
@@ -333,10 +333,10 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 		} else {
 			baseLeft, baseW = right, cl.adv*p.s
 		}
-		p.drawGlyph(dst, cl.g, gx, y, size, obl, src, c, bounds)
+		p.drawGlyph(dst, cl.g, gx+cl.g.X*p.s, y+cl.g.Y*p.s, size, obl, src, c, bounds)
 		for _, g := range cl.more {
 			if g.ID != 0 {
-				p.drawGlyph(dst, g, gx+g.X*p.s, y, size, obl, src, c, bounds)
+				p.drawGlyph(dst, g, gx+g.X*p.s, y+g.Y*p.s, size, obl, src, c, bounds)
 			}
 		}
 	}

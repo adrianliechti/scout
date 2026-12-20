@@ -557,6 +557,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v := get("font-variant-emoji"); v != "normal" {
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	}
+	if lang, ok := c.selLanguage(n); ok {
+		st.Lang = lang
+	}
 	if v := get("word-spacing"); v != "normal" {
 		st.WordSpacing = s.px(es, v, fs)
 	}
