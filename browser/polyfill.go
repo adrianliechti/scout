@@ -34,12 +34,20 @@ var (
 	observersSource string
 	//go:embed navapis.js
 	navapisSource string
+	//go:embed credentials.js
+	credentialsSource string
 	//go:embed cache.js
 	cacheSource string
 	//go:embed media.js
 	mediaSource string
 	//go:embed canvas.js
 	canvasSource string
+	//go:embed gpu.js
+	gpuSource string
+	//go:embed rtc.js
+	rtcSource string
+	//go:embed webrtc.js
+	webrtcSource string
 	//go:embed clipboard.js
 	clipboardSource string
 	//go:embed webapis.js
@@ -52,6 +60,8 @@ var (
 	workerSource string
 	//go:embed serviceworker.js
 	serviceWorkerSource string
+	//go:embed swservices.js
+	swServicesSource string
 	//go:embed opfs.js
 	opfsSource string
 	//go:embed wasm.js
@@ -78,9 +88,13 @@ var polyfillPrograms = func() []polyfillFile {
 		{"perf.js", perfSource},
 		{"observers.js", observersSource},
 		{"navapis.js", navapisSource},
+		{"credentials.js", credentialsSource},
 		{"cache.js", cacheSource},
 		{"media.js", mediaSource},
 		{"canvas.js", canvasSource},
+		{"gpu.js", gpuSource},       // after canvas.js: WebGL's and WebGPU's interfaces
+		{"rtc.js", rtcSource},       // after canvas.js: canvas capture
+		{"webrtc.js", webrtcSource}, // after rtc.js: its media streams
 		{"clipboard.js", clipboardSource},
 		{"webapis.js", webapisSource},
 		{"dom.js", domPolyfillSource},
@@ -89,6 +103,7 @@ var polyfillPrograms = func() []polyfillFile {
 		{"navigation.js", navigationSource},       // navigation.go
 		{"worker.js", workerSource},               // reshapes a worker realm's global
 		{"serviceworker.js", serviceWorkerSource}, // after worker.js too
+		{"swservices.js", swServicesSource},       // after serviceworker.js: its registrations' managers
 		{"opfs.js", opfsSource},                   // after worker.js: it needs the shaped worker globals
 		{"wasm.js", wasmSource},                   // wasm.go
 		{"idl.js", idlFixupSource},                // last: WebIDL shape of the interfaces above

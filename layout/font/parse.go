@@ -25,7 +25,7 @@ func Parse(data []byte, name string) (*Font, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := parseSFNT(b)
+	f, err := parseSFNT(b, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +35,13 @@ func Parse(data []byte, name string) (*Font, error) {
 	return f, nil
 }
 
-func parseSFNT(b []byte) (*Font, error) {
+// parseSFNT reads an OpenType font; lazy has tables it left in its file
+// (sysemoji.go).
+func parseSFNT(b []byte, lazy map[string]blob) (*Font, error) {
 	if len(b) > maxFontData {
 		return nil, errWebFontSize
 	}
-	f := &Font{class: Sans}
+	f := &Font{class: Sans, lazy: lazy}
 	f.once.Do(func() {
 		// (golang.org/x/image/font/sfnt can panic on malformed tables)
 		defer func() {
@@ -107,7 +109,7 @@ func (f *Font) Instance(coords map[string]float64) *Font {
 	}
 	g := f
 	if b, err := instantiate(f.data, use); err == nil {
-		if i, err := parseSFNT(b); err == nil {
+		if i, err := parseSFNT(b, f.lazy); err == nil {
 			i.axes = nil
 			i.class, i.file = f.class, f.file
 			g = i

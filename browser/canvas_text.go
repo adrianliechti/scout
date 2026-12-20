@@ -9,10 +9,13 @@ package browser
 // from the font's line and typographic metrics.
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/bidi"
@@ -345,6 +348,7 @@ type cvFace struct {
 	ranges  [][2]rune // a web font's unicode-range
 	oblique bool      // synthesized italic: slanted
 	bold    bool      // synthesized bold: emboldened
+	hinted  bool      // advances in whole pixels (font.Part's Hinted)
 }
 
 func (fc *cvFace) covers(r rune) bool {
@@ -369,6 +373,7 @@ type cvTextFont struct {
 	// the faces of other scripts characters fall back to (font.FallbackFace)
 	bold, italic bool
 	fallback     map[*font.Font]*cvFace
+	emoji        *cvFace // the system's emoji font, by fallback
 }
 
 // canvasFaces resolves a font's families to faces. A web font not loaded
@@ -405,6 +410,9 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 		if cl, ok := font.Known(fam); ok {
 			f, obl := font.Face(cl, spec.weight, italic)
 			add(cvFace{f: f, oblique: obl})
+		} else if p, ok := font.EmojiPart(fam, false); ok {
+			// an installed emoji font ("Noto Color Emoji", emoji)
+			add(cvFace{f: p.Font, hinted: p.Hinted})
 		}
 	}
 	f, obl := font.Lookup(spec.families, spec.weight, italic)
@@ -450,6 +458,28 @@ func (tf *cvTextFont) faceFor(r rune) *cvFace {
 		return fc
 	}
 	return &tf.faces[len(tf.faces)-1]
+}
+
+// emojiFace picks the face of an emoji presentation sequence seq that
+// starts with base (font.EmojiSequence): the first that sets it, else the
+// system's emoji font; nil for none.
+func (tf *cvTextFont) emojiFace(seq string, base rune) *cvFace {
+	for i := range tf.faces {
+		if fc := &tf.faces[i]; fc.covers(base) && fc.f.SetsEmoji(seq) {
+			return fc
+		}
+	}
+	if tf.emoji == nil {
+		f := font.EmojiFont()
+		if f == nil || !f.HasGlyph(base) {
+			return nil
+		}
+		tf.emoji = &cvFace{f: f, oblique: tf.italic}
+	}
+	if !tf.emoji.f.HasGlyph(base) {
+		return nil
+	}
+	return tf.emoji
 }
 
 // ---------------------------------------------------------------------------
@@ -515,7 +545,28 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		var cur *cvFace
 		var curSize float64
 		var fr font.Run
-		for _, r := range run.text {
+		rt := string(run.text)
+		for i := 0; i < len(rt); {
+			r, rn := utf8.DecodeRuneInString(rt[i:])
+			// an emoji sequence: one cluster, in the face that sets it
+			if n := font.EmojiSequence(rt[i:], font.EmojiNormal); n > 0 {
+				if fc := tf.emojiFace(rt[i:i+n], r); fc != nil {
+					er := fc.f.NewRun(size)
+					er.LetterSpacing, er.Hinted = ts.letter, fc.hinted
+					egs, _, _, adv := er.Glyphs(rt[i:i+n], nil)
+					for k, g := range egs {
+						end := adv
+						if k+1 < len(egs) {
+							end = egs[k+1].X
+						}
+						gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: r, size: size}, 0, end - g.X})
+					}
+					cur = nil
+					i += n
+					continue
+				}
+			}
+			i += rn
 			gr, gsize := r, size
 			if small, upper := cvSmallCap(r, ts.caps); small {
 				gr, gsize = upper, size*smallCapsScale
@@ -524,7 +575,7 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			if fc != cur || gsize != curSize {
 				cur, curSize = fc, gsize
 				fr = fc.f.NewRun(gsize)
-				fr.LetterSpacing, fr.WordSpacing = ts.letter, ts.word
+				fr.LetterSpacing, fr.WordSpacing, fr.Hinted = ts.letter, ts.word, fc.hinted
 			}
 			space := gr == ' ' || gr == 0xa0
 			if kerning == "none" || kerning == "auto" && space {
@@ -666,6 +717,11 @@ const obliqueSkew = 0.25
 // glyphInk returns a glyph's ink bounds relative to its pen position
 // (whole pixels, y down).
 func (fc *cvFace) glyphInk(g uint16, size float64) (x0, y0, x1, y1 float64, ok bool) {
+	if fc.f.IsColor() {
+		if x0, y0, x1, y1, ok := fc.f.ColorBounds(g, size); ok {
+			return x0, y0, x1, y1, true
+		}
+	}
 	if !fc.oblique && !fc.bold {
 		return fc.f.GlyphBounds(g, size)
 	}
@@ -807,7 +863,7 @@ func (c *Context) cvMetrics(text string, ts *cvTextStyle) [12]float64 {
 // outlines of synthesized bold glyphs.
 func (l *cvLayout) textSubs() (all, bold []cvSub, boldWidth float64) {
 	for _, g := range l.glyphs {
-		if g.g == 0 && !g.face.f.HasGlyph(g.r) {
+		if g.g == 0 && !g.face.f.HasGlyph(g.r) || g.face.f.IsColor() && g.face.f.HasColorGlyph(g.g) {
 			continue
 		}
 		segs := g.face.f.Outline(g.g)
@@ -886,6 +942,7 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	ay := y + l.baselineOffset(ts.baseline)
 	m := st.m.mul(mat6{scale, 0, 0, 1, ax, ay})
 	all, bold, boldWidth := l.textSubs()
+	defer l.drawColorGlyphs(s, m, p, st)
 	if stroke {
 		ss := *st
 		ss.m = m
@@ -902,6 +959,58 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	bs.m = m
 	bs.stroke = cvStrokeStyle{width: boldWidth, cap: "butt", join: "miter", miterLimit: 4}
 	s.fillPolysUnion([][][]vec{polys, strokePolys(bold, m, &bs)}, p, st)
+}
+
+// colorGlyph returns g's color glyph (an emoji's bitmap or COLR layers)
+// drawn at size px, ok false for an outline glyph.
+func (g *cvGlyph) colorGlyph(size float64, fg [4]float32) (font.ColorGlyph, bool) {
+	if g.g == 0 || !g.face.f.IsColor() {
+		return font.ColorGlyph{}, false
+	}
+	c := color.NRGBA{A: 255}
+	if fg[3] > 0 {
+		c.R = uint8(math.Round(float64(min(1, fg[0]/fg[3])) * 255))
+		c.G = uint8(math.Round(float64(min(1, fg[1]/fg[3])) * 255))
+		c.B = uint8(math.Round(float64(min(1, fg[2]/fg[3])) * 255))
+	}
+	return g.face.f.ColorGlyph(g.g, size, 0, c, g.face.oblique)
+}
+
+// drawColorGlyphs draws the text's color glyphs (emoji), which have no
+// outlines, as images through text-to-device transform m, in their own
+// colors at the paint's alpha (Skia draws color glyphs with the paint's
+// alpha) and the context's global alpha, compositing and shadow. A color
+// glyph is drawn at its device size: the transform's scale.
+func (l *cvLayout) drawColorGlyphs(s *cvSurface, m mat6, p *cvPaint, st *cvState) {
+	k := math.Sqrt(math.Abs(m[0]*m[3] - m[1]*m[2]))
+	if !(k > 0) {
+		return
+	}
+	var fg [4]float32
+	alpha := 1.0
+	if p.kind == 0 {
+		fg = p.col
+		alpha = float64(p.col[3])
+	}
+	for i := range l.glyphs {
+		g := &l.glyphs[i]
+		cg, ok := g.colorGlyph(g.size*k, fg)
+		if !ok {
+			continue
+		}
+		b := cg.Img.Bounds()
+		img := cg.Img
+		if alpha < 1 {
+			img = image.NewRGBA(b)
+			for j, v := range cg.Img.Pix {
+				img.Pix[j] = uint8(math.Round(float64(v) * alpha))
+			}
+		}
+		gs := *st
+		gs.m = m
+		s.drawImage(cvPix{w: b.Dx(), h: b.Dy(), img: img}, 0, 0, float64(b.Dx()), float64(b.Dy()),
+			g.x+float64(cg.Off.X)/k, float64(cg.Off.Y)/k, float64(b.Dx())/k, float64(b.Dy())/k, &gs)
+	}
 }
 
 // fillPolysUnion paints the union of polygon sets (each nonzero), one

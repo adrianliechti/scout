@@ -842,6 +842,8 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		}
 	case "font-variant-ligatures":
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "normal")
+	case "font-variant-emoji":
+		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	case "font-feature-settings":
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", v)
 	case "font-weight":

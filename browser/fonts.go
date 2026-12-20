@@ -1028,6 +1028,10 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 			rest = append(rest, name)
 			if _, ok := font.Known(name); ok {
 				known = true // the embedded fallback stands for it and the rest
+			} else if p, ok := font.EmojiPart(name, known); ok {
+				// an installed emoji font ("Noto Color Emoji", emoji)
+				parts = append(parts, p)
+				sig = append(sig, partSig{font: p.Font})
 			}
 			continue
 		}

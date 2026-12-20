@@ -1,6 +1,9 @@
 package font
 
-import "unicode/utf8"
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // Run measures text set in one font at one size, character by character
 // or cluster by cluster, kerning each glyph against the one before it (in
@@ -24,6 +27,18 @@ type Run struct {
 	prev      uint16
 	prevFace  *Font // the face of prev, in a composite
 	joinPrev  bool  // the previous character joins the next (arabic.go)
+
+	// Emoji is font-variant-emoji: which characters and sequences show as
+	// emoji (emoji.go), set as one cluster in a color font.
+	Emoji EmojiVariant
+	// Hinted rounds the advances of a run in one face to whole pixels
+	// (Part.Hinted).
+	Hinted bool
+	// the faces other than the primary one that set glyphs, when tracked
+	track bool
+	used  []*Font
+	ubuf  [8]ligUnit
+	gbuf  [4]Glyph
 }
 
 // NewRun starts measuring text in f at size px.
@@ -31,9 +46,36 @@ func (f *Font) NewRun(size float64) Run {
 	f.load()
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures}
 	if f.comp == nil {
-		r.scale = size / f.upem
+		r.scale = size / f.advUpem
 	}
 	return r
+}
+
+// TrackFaces starts noting the faces other than the font's primary one
+// that set glyphs (UsedFaces): the fallback fonts whose line metrics a
+// line of line-height normal takes (Chrome's
+// InlineBoxState::AccumulateUsedFonts).
+func (r *Run) TrackFaces() { r.track, r.used = true, r.used[:0] }
+
+// UsedFaces returns the faces noted since TrackFaces or the last call,
+// and forgets them.
+func (r *Run) UsedFaces() []*Font {
+	u := r.used
+	r.used = r.used[:0]
+	return u
+}
+
+// use notes that face f set a glyph.
+func (r *Run) use(f *Font) {
+	if !r.track || r.f.comp == nil || f == r.f.comp.segs[r.f.comp.primary].Font {
+		return
+	}
+	for _, u := range r.used {
+		if u == f {
+			return
+		}
+	}
+	r.used = append(r.used, f)
 }
 
 // Font returns the run's font.
@@ -68,7 +110,8 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.upem
+		scale = r.size / f.advUpem
+		r.use(f)
 	}
 	gi := f.glyph(form)
 	if gi.g == 0 {
@@ -122,7 +165,7 @@ func ligating(t *ligTable, feats Features) bool {
 // run's scale in it.
 func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 	f, s := r.f.comp.pick(c)
-	return f, s, f.glyph(c), r.size / f.upem
+	return f, s, f.glyph(c), r.size / f.advUpem
 }
 
 // kerns reports whether the glyph of face f kerns against the previous
@@ -180,6 +223,15 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 				return size, kern + adv
 			}
 		}
+		if c >= 0xa9 && mayStartEmoji(c, s) {
+			if _, size, adv, ok := r.emoji(s, c, n, r.gbuf[:0]); ok {
+				return size, adv
+			}
+		}
+	} else if c <= '9' && len(s) > 1 && s[1] >= 0xe2 && mayStartEmoji(c, s) {
+		if _, size, adv, ok := r.emoji(s, c, n, r.gbuf[:0]); ok {
+			return size, adv
+		}
 	}
 	gi := r.f.glyph(c)
 	if t := r.f.lig; t != nil && r.Ligatures != 0 && int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
@@ -213,38 +265,112 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 // GlyphCluster is Cluster for drawing: it returns the cluster's glyph
 // (ID 0 for a character the fonts lack), its length in bytes, its kerning
 // against the glyph before (drawn at the pen position plus kern) and its
-// advance.
+// advance. A cluster set as several glyphs (Glyphs) returns its first.
 func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
+	gs, n, kern, adv := r.Glyphs(s, r.gbuf[:0])
+	if len(gs) > 0 {
+		g = gs[0]
+	}
+	return g, n, kern, adv
+}
+
+// Glyphs is Cluster for drawing: it appends the cluster's glyphs to out
+// (one, ID 0 for a character the fonts lack, but an emoji sequence its
+// font forms no ligature of sets as several, each at its X from the
+// cluster's pen position) and returns them with the cluster's length in
+// bytes, its kerning against the glyph before (the cluster is drawn at
+// the pen position plus kern) and its advance.
+func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float64) {
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
 		if arabicLetter(c) {
 			if g, size, kern, adv, ok := r.arabic(c, n, s); ok {
-				return g, size, kern, adv
+				return append(out, g), size, kern, adv
 			}
+		}
+	}
+	if (c >= 0xa9 || c <= '9' && len(s) > 1 && s[1] >= 0xe2) && mayStartEmoji(c, s) {
+		if gs, size, adv, ok := r.emoji(s, c, n, out); ok {
+			return gs, size, 0, adv
 		}
 	}
 	f, scale := r.f, r.scale
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.upem
+		scale = r.size / f.advUpem
 	}
 	if t := f.lig; t != nil && r.Ligatures != 0 {
 		if gi := f.glyph(c); int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
 			if u := r.ligature(f, s, gi); u.n > 0 {
 				kern, adv := r.ligatureAdvance(f, scale, u)
 				r.joinPrev = false
-				g = Glyph{Font: f, ID: u.g}
+				g := Glyph{Font: f, ID: u.g}
 				if seg != nil {
 					g.Bold, g.Oblique = seg.Bold, seg.Oblique
+					r.use(f)
 				}
-				return g, u.n, kern, adv
+				return append(out, g), u.n, kern, adv
 			}
 		}
 	}
-	g, kern, adv = r.Glyph(c)
-	return g, n, kern, adv
+	g, kern, adv := r.Glyph(c)
+	return append(out, g), n, kern, adv
+}
+
+// emoji sets the emoji presentation sequence that starts s (with c, cn
+// bytes long) as one cluster: in the face that sets it (the run's, or a
+// composite's pickEmoji), its characters joined by the face's ligatures
+// (shapeCluster). It appends the cluster's glyphs to out and returns its
+// length and advance (letter spacing once); ok is false for text that
+// is no such sequence, or that no face has.
+func (r *Run) emoji(s string, c rune, cn int, out []Glyph) (gs []Glyph, n int, adv float64, ok bool) {
+	n, emoji := emojiSequence(s, c, cn, r.Emoji)
+	if !emoji {
+		return out, 0, 0, false
+	}
+	seq := s[:n]
+	f, hinted := r.f, r.Hinted
+	var seg *segment
+	if f.comp != nil {
+		if f, seg = f.comp.pickEmoji(seq, c); f == nil {
+			return out, 0, 0, false
+		}
+		hinted = seg.Hinted
+	} else if f.glyph(c).g == 0 {
+		return out, 0, 0, false
+	}
+	units := f.shapeCluster(seq, r.Ligatures, r.ubuf[:0])
+	scale := r.size / f.advUpem
+	x := 0.0
+	start := len(out)
+	for _, u := range units {
+		if u.ign {
+			continue // a joiner or variation selector no ligature took
+		}
+		a := float64(u.adv) * scale
+		if u.g == 0 {
+			a = Fallback(c) * r.size
+		}
+		if hinted {
+			a = math.Round(a)
+		}
+		g := Glyph{Font: f, ID: u.g, X: x}
+		if seg != nil {
+			g.Bold, g.Oblique = seg.Bold, seg.Oblique
+		}
+		out = append(out, g)
+		x += a
+	}
+	if len(out) == start {
+		return out, 0, 0, false
+	}
+	r.prev, r.prevFace, r.joinPrev = 0, nil, false
+	if seg != nil {
+		r.use(f)
+	}
+	return out, n, x + r.LetterSpacing, true
 }
 
 // maxLigatureWindow bounds the characters shaped together to find the
@@ -336,7 +462,7 @@ func (f *Font) Advance(c rune, size float64) float64 {
 	if gi.g == 0 {
 		return Fallback(c) * size
 	}
-	return float64(gi.adv) * size / f.upem
+	return float64(gi.adv) * size / f.advUpem
 }
 
 // Measure returns the width of s at size px, with the font's default
@@ -410,6 +536,8 @@ type Glyph struct {
 	Font          *Font
 	ID            uint16
 	Bold, Oblique bool
+	// X is the glyph's offset from its cluster's pen position (Run.Glyphs)
+	X float64
 }
 
 // Glyph returns the glyph of c with its kerning against the previous rune
@@ -419,12 +547,16 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 	r.joined(c)
 	f, scale := r.f, r.scale
 	var gi glyphInfo
+	hinted := r.Hinted
 	if f.comp == nil {
 		gi = f.glyph(c)
 	} else {
 		var s *segment
 		f, s, gi, scale = r.face(c)
-		g.Bold, g.Oblique = s.Bold, s.Oblique
+		g.Bold, g.Oblique, hinted = s.Bold, s.Oblique, s.Hinted
+		if gi.g != 0 {
+			r.use(f)
+		}
 	}
 	g.Font = f
 	if gi.g == 0 {
@@ -440,7 +572,11 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 	}
 	r.prev, r.prevFace = gi.g, f
 	g.ID = gi.g
-	adv = float64(gi.adv)*scale + r.LetterSpacing
+	adv = float64(gi.adv) * scale
+	if hinted {
+		adv = math.Round(adv)
+	}
+	adv += r.LetterSpacing
 	if c == ' ' || c == 0xa0 {
 		adv += r.WordSpacing
 	}

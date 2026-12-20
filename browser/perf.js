@@ -118,6 +118,46 @@
   jsonNames.set(PerformanceNavigationTiming.prototype, navNames);
   tag(PerformanceNavigationTiming, 'PerformanceNavigationTiming');
 
+  // ---------------------------------------------------------------- other entry types
+  // The interfaces of Chrome's other entry types. Scout has no frames, so
+  // no paint, largest-contentful-paint, layout-shift, long task or
+  // animation frame entry is made (no timing is made up); the
+  // visibility-state entry of the page's initial visibility is.
+  const entryClass = (name, names, parent = PerformanceEntry) => {
+    const cls = { [name]: class extends parent { constructor(k) { if (k !== KEY) illegal(); super(KEY); } } }[name];
+    getters(cls, names, (r, n) => r[n]);
+    if (names.length) {
+      jsonNames.set(cls.prototype, names);
+      Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { rec(this); return PerformanceEntry.prototype.toJSON.call(this); } }.toJSON, writable: true, enumerable: true, configurable: true });
+    }
+    tag(cls, name);
+    return cls;
+  };
+  const plainClass = (name, names) => {
+    const cls = { [name]: class { constructor() { illegal(); } } }[name];
+    for (const n of names) Object.defineProperty(cls.prototype, n, { get: { get [n]() { throw new TypeError('Illegal invocation'); } }.__lookupGetter__(n), enumerable: true, configurable: true });
+    Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { throw new TypeError('Illegal invocation'); } }.toJSON, writable: true, enumerable: true, configurable: true });
+    tag(cls, name);
+    return cls;
+  };
+  const entryClasses = isWindow ? {
+    PerformancePaintTiming: entryClass('PerformancePaintTiming', ['paintTime', 'presentationTime']),
+    LargestContentfulPaint: entryClass('LargestContentfulPaint', ['renderTime', 'loadTime', 'size', 'id', 'url', 'element', 'paintTime', 'presentationTime']),
+    LayoutShift: entryClass('LayoutShift', ['value', 'hadRecentInput', 'lastInputTime', 'sources']),
+    LayoutShiftAttribution: plainClass('LayoutShiftAttribution', ['node', 'previousRect', 'currentRect']),
+    PerformanceEventTiming: entryClass('PerformanceEventTiming', ['processingStart', 'processingEnd', 'cancelable', 'target', 'interactionId']),
+    PerformanceLongTaskTiming: entryClass('PerformanceLongTaskTiming', ['attribution']),
+    TaskAttributionTiming: entryClass('TaskAttributionTiming', ['containerType', 'containerSrc', 'containerId', 'containerName']),
+    PerformanceLongAnimationFrameTiming: entryClass('PerformanceLongAnimationFrameTiming', ['renderStart', 'styleAndLayoutStart', 'firstUIEventTimestamp', 'blockingDuration', 'scripts', 'styleDuration', 'layoutDuration', 'paintTime', 'presentationTime']),
+    PerformanceScriptTiming: entryClass('PerformanceScriptTiming', ['invokerType', 'invoker', 'executionStart', 'forcedStyleAndLayoutDuration', 'pauseDuration', 'sourceURL', 'sourceFunctionName', 'sourceCharPosition', 'forcedStyleDuration', 'forcedLayoutDuration', 'windowAttribution', 'window']),
+    PerformanceElementTiming: entryClass('PerformanceElementTiming', ['renderTime', 'loadTime', 'intersectionRect', 'identifier', 'naturalWidth', 'naturalHeight', 'id', 'element', 'url', 'paintTime', 'presentationTime']),
+    VisibilityStateEntry: entryClass('VisibilityStateEntry', []),
+    PerformanceTimingConfidence: plainClass('PerformanceTimingConfidence', ['randomizedTriggerRate', 'value']),
+  } : {};
+  // workers time resources too
+  entryClasses.PerformanceServerTiming = plainClass('PerformanceServerTiming', ['name', 'duration', 'description']);
+  const visibilityEntry = isWindow ? newEntry(entryClasses.VisibilityStateEntry, { name: 'visible', entryType: 'visibility-state', startTime: 0, duration: 0 }) : null;
+
   // ---------------------------------------------------------------- navigation entry
   const nav = {
     name: G.location ? G.location.href : '', entryType: 'navigation', startTime: 0,
@@ -261,7 +301,11 @@
   const observers = []; // registered, in registration order
   const OS = new WeakMap();
   let taskQueued = false;
-  const supported = ['mark', 'measure', 'navigation', 'resource'];
+  // Chrome's entry types (a worker's are fewer)
+  const supported = isWindow
+    ? ['element', 'event', 'first-input', 'interaction-contentful-paint', 'largest-contentful-paint', 'layout-shift', 'long-animation-frame',
+      'longtask', 'mark', 'measure', 'navigation', 'paint', 'resource', 'soft-navigation', 'visibility-state']
+    : ['mark', 'measure', 'resource'];
   const frozenSupported = Object.freeze(supported.slice());
   function queueObserverTask() {
     if (taskQueued) return;
@@ -417,6 +461,7 @@
     if (t === 'navigation') return isWindow ? [navEntry] : [];
     if (t === 'resource') return resources.slice();
     if (t === 'mark' || t === 'measure') return userTiming.filter((e) => rec(e).entryType === t);
+    if (t === 'visibility-state' && visibilityEntry) return [visibilityEntry];
     return [];
   }
 
@@ -495,7 +540,7 @@
     },
     getEntries() {
       syncResources();
-      return byStart([...(isWindow ? [navEntry] : []), ...userTiming, ...resources]);
+      return byStart([...(isWindow ? [navEntry, visibilityEntry] : []), ...userTiming, ...resources]);
     },
     getEntriesByType(type) {
       return byStart(entriesOfType(String(type)));
@@ -547,4 +592,5 @@
   defineGlobal('EventCounts', EventCounts);
   defineGlobal('PerformanceObserver', PerformanceObserver);
   defineGlobal('PerformanceObserverEntryList', PerformanceObserverEntryList);
+  for (const [n, c] of Object.entries(entryClasses)) defineGlobal(n, c);
 })

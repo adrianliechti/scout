@@ -103,6 +103,10 @@ type painter struct {
 	rz      vector.Rasterizer
 	buf     sfnt.Buffer
 
+	// glyphMasks is set while text shadows paint: color glyphs (emoji)
+	// paint as masks of the shadow's color
+	glyphMasks bool
+
 	canvasBox *layout.Box // the box whose background paints the canvas
 
 	// the items being painted and their effect groups (effects.go); dead

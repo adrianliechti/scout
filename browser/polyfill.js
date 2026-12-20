@@ -1201,8 +1201,8 @@
       share: () => Promise.reject(new DOMException('Share canceled', 'AbortError')),
       canShare: () => false,
       registerProtocolHandler() {},
-      // Chrome reports four empty gamepad slots
-      getGamepads: () => [null, null, null, null],
+      // Chrome 158 reports eight empty gamepad slots
+      getGamepads: () => [null, null, null, null, null, null, null, null],
     };
     for (const [k, v] of Object.entries(ops)) Object.defineProperty(Navigator.prototype, k, { value: v, writable: true, configurable: true, enumerable: true });
   }

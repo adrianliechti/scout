@@ -343,7 +343,20 @@
     'GeolocationCoordinates StyleSheet StyleSheetList MediaList ElementInternals ValidityState TimeRanges TextTrack ' +
     'TextTrackCue TextTrackCueList TextTrackList VTTCue AudioTrack AudioTrackList VideoTrack VideoTrackList ' +
     'Highlight HighlightRegistry IdleDeadline EventCounts PerformanceTiming PerformanceNavigation ' +
-    'PerformanceNavigationTiming').split(' '));
+    'PerformanceNavigationTiming ' +
+    // media streams, WebRTC, credentials, gamepads and worklets (rtc.js,
+    // webrtc.js, credentials.js, navapis.js, media.js)
+    'MediaStream webkitMediaStream MediaStreamTrack CanvasCaptureMediaStreamTrack BrowserCaptureMediaStreamTrack ' +
+    'MediaStreamTrackGenerator MediaStreamTrackProcessor MediaStreamTrackAudioStats MediaStreamTrackVideoStats ' +
+    'MediaStreamEvent MediaStreamTrackEvent OverconstrainedError MediaRecorder BlobEvent ImageCapture CaptureController ' +
+    'RTCPeerConnection webkitRTCPeerConnection RTCSessionDescription RTCIceCandidate RTCPeerConnectionIceEvent ' +
+    'RTCPeerConnectionIceErrorEvent RTCDataChannelEvent RTCTrackEvent RTCDTMFToneChangeEvent RTCError RTCErrorEvent ' +
+    'RTCCertificate RTCStatsReport RTCIceTransport RTCDtlsTransport RTCSctpTransport RTCDTMFSender RTCRtpSender ' +
+    'RTCRtpReceiver RTCRtpTransceiver RTCRtpScriptTransform MediaStreamAudioSourceNode MediaStreamAudioDestinationNode ' +
+    'Credential PasswordCredential FederatedCredential PublicKeyCredential AuthenticatorResponse ' +
+    'AuthenticatorAttestationResponse AuthenticatorAssertionResponse IdentityCredential IdentityCredentialError ' +
+    'IdentityProvider Gamepad GamepadButton GamepadEvent GamepadHapticActuator Worklet AudioWorklet AudioWorkletNode ' +
+    'AudioParamMap').split(' '));
   const isWindowInterface = (k) => windowOnlyInterfaces.has(k) || /^(HTML|SVG|CSS)[A-Z]/.test(k) || k === 'CSS';
 
   // Window.prototype members that workers share move to WorkerGlobalScope.

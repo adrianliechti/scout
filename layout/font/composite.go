@@ -34,6 +34,14 @@ type Part struct {
 	// Bold and Oblique are synthesized: the face lacks the weight or
 	// slant asked for.
 	Bold, Oblique bool
+	// Hinted rounds the face's advances to whole pixels: Chrome on Linux
+	// sets a font without outlines (Noto Color Emoji) that a font-family
+	// list names so, and the same font reached by fallback at fractional
+	// advances.
+	Hinted bool
+	// After puts the face after the fallback face: a family the list names
+	// after the one the fallback face stands for ("Arial, emoji").
+	After bool
 }
 
 type segment struct {
@@ -46,6 +54,7 @@ const maxSegments = 120
 
 type composite struct {
 	segs    []segment // the last is the fallback face, for all characters
+	emoji   segment   // the system's emoji font, for emoji presentation
 	own     int       // the segments of the faces it was made of (Covers)
 	primary int       // the first available font (primaryFace)
 	// pick by rune below denseRunes: the segment's index, pending set
@@ -66,17 +75,30 @@ func NewComposite(segs []Part, fallback *Font, fallbackOblique bool) *Font {
 	fallback = fallback.primary()
 	fallback.load()
 	extra := fallbackParts(fallback, fallbackOblique)
-	c := &composite{segs: make([]segment, 0, len(segs)+len(extra)+2), own: len(segs)}
+	c := &composite{segs: make([]segment, 0, len(segs)+len(extra)+2)}
+	var after []Part
 	for _, s := range segs {
 		if s.Font != nil {
 			s.Font = s.Font.primary()
 		}
 		s.Ranges = normRanges(s.Ranges)
+		if s.After {
+			after = append(after, s)
+			continue
+		}
+		c.segs = append(c.segs, segment{Part: s})
+		c.own++
+	}
+	// the fallback face for what it has, then the families after it, the
+	// faces of other scripts (fallback.go), then the fallback face's
+	// .notdef for the rest
+	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
+	for _, s := range after {
 		c.segs = append(c.segs, segment{Part: s})
 	}
-	// the fallback face for what it has, then the faces of other scripts
-	// (fallback.go), then the fallback face's .notdef for the rest
-	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
+	if len(extra) > 0 {
+		c.emoji.Part = Part{Bold: extra[0].Bold, Oblique: extra[0].Oblique}
+	}
 	for _, p := range extra {
 		p.Ranges = normRanges(p.Ranges)
 		c.segs = append(c.segs, segment{Part: p})
@@ -245,6 +267,40 @@ func (c *composite) fill() {
 		}
 		c.tab[r] = v
 	}
+}
+
+// pickEmoji returns the face and segment that set the emoji presentation
+// sequence seq, which starts with base: the first face of the font-family
+// list that sets it (SetsEmoji), else the system's emoji font, else an
+// installed font that has base; nil when none does.
+func (c *composite) pickEmoji(seq string, base rune) (*Font, *segment) {
+	last := len(c.segs) - 1
+	dyn := -1
+	for i := range c.segs[:last] {
+		s := &c.segs[i]
+		if !s.covers(base) {
+			continue
+		}
+		switch {
+		case s.Dynamic != nil:
+			if dyn < 0 {
+				dyn = i
+			}
+		case s.Font == nil:
+			s.load()
+		case s.Font.SetsEmoji(seq):
+			return s.Font, s
+		}
+	}
+	if e := EmojiFont(); e != nil && e.glyph(base).g != 0 {
+		return e, &c.emoji
+	}
+	if dyn >= 0 {
+		if f := c.segs[dyn].Dynamic(base); f != nil && f.glyph(base).g != 0 {
+			return f, &c.segs[dyn]
+		}
+	}
+	return nil, nil
 }
 
 // Covers reports whether f sets r with a glyph of its own: for a

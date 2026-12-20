@@ -3,9 +3,11 @@
   // The 2D context: state, paths and argument checks live here; the bitmap
   // and the drawing model (paint, shadows, compositing, clipping, images,
   // pixel access) are in canvas2d.go, reached through the N.cv* natives;
-  // fonts, text metrics and text drawing in canvas_text.go. WebGL is disabled
-  // (getContext returns null) while its interfaces stay exposed, as in
-  // browsers with WebGL turned off.
+  // fonts, text metrics and text drawing in canvas_text.go. There is no
+  // GPU: a WebGL context cannot be made (getContext fires
+  // webglcontextcreationerror and returns null, as Chrome does without a
+  // usable GPU), WebGPU has no adapter (gpu.js has the interfaces), and
+  // bitmaprenderer shows ImageBitmaps.
   const G = globalThis;
   if (typeof G.EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -930,6 +932,57 @@
   };
   const MIME = (type) => (String(type).toLowerCase() === 'image/jpeg' ? 'image/jpeg' : 'image/png');
 
+  // ---------------------------------------------------------------- no GPU
+  // WebGLContextEvent; noGPU fires the webglcontextcreationerror a canvas
+  // gets when no WebGL context can be made, with Chrome's message when it
+  // has no usable GPU.
+  const NO_GPU = 'Could not create a WebGL context, VENDOR = 0xffff, DEVICE = 0xffff, Sandboxed = no, Optimus = no, AMD switchable = no, Reset notification strategy = 0x0000, ErrorMessage = BindToCurrentSequence failed: .';
+  class WebGLContextEvent extends Event {
+    #statusMessage;
+    constructor(type, eventInit = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'WebGLContextEvent': 1 argument required, but only 0 present.");
+      if (eventInit !== undefined && eventInit !== null && !isObject(eventInit)) throw new TypeError("Failed to construct 'WebGLContextEvent': The provided value is not of type 'WebGLContextEventInit'.");
+      super(type, eventInit);
+      this.#statusMessage = eventInit && eventInit.statusMessage !== undefined ? String(eventInit.statusMessage) : '';
+    }
+    get statusMessage() { return this.#statusMessage; }
+  }
+  tag(WebGLContextEvent, 'WebGLContextEvent');
+  const noGPU = (canvas, message = NO_GPU) => {
+    const ev = new WebGLContextEvent('webglcontextcreationerror', { cancelable: true, statusMessage: message });
+    if (N.dispatchTrusted) N.dispatchTrusted(canvas, ev); else canvas.dispatchEvent(ev);
+  };
+
+  // ImageBitmapRenderingContext shows ImageBitmaps: the canvas's bitmap
+  // becomes the transferred one (at its own size), which closes.
+  const RENDERERS = new WeakMap();
+  const rendererState = (o) => { const s = RENDERERS.get(o); if (!s) throw new TypeError('Illegal invocation'); return s; };
+  class ImageBitmapRenderingContext {
+    constructor(k) { if (k !== KEY) illegal(); }
+    get canvas() { return rendererState(this).canvas; }
+    transferFromImageBitmap(bitmap) {
+      const s = rendererState(this);
+      need(arguments, 1, 'transferFromImageBitmap', 'ImageBitmapRenderingContext');
+      if (bitmap === null) {
+        s.shown = null;
+        N.cvResize(s.surface, s.canvas.width, s.canvas.height);
+        return;
+      }
+      if (!BITMAPS.has(bitmap)) throw new TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'.");
+      const b = BITMAPS.get(bitmap);
+      if (b.closed) throw domErr("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': The input ImageBitmap has been detached", 'InvalidStateError');
+      N.cvShow(s.surface, b.handle);
+      s.shown = b.handle;
+      b.closed = true; b.handle = null;
+    }
+  }
+  tag(ImageBitmapRenderingContext, 'ImageBitmapRenderingContext');
+  const newBitmapRenderer = (canvas, surface) => {
+    const ctx = new ImageBitmapRenderingContext(KEY);
+    RENDERERS.set(ctx, { canvas, surface, shown: null });
+    return ctx;
+  };
+
   // ---------------------------------------------------------------- OffscreenCanvas
   const OFFSCREEN = new WeakMap();
   const offState = (o) => { const s = OFFSCREEN.get(o); if (!s) throw new TypeError('Illegal invocation'); return s; };
@@ -952,18 +1005,30 @@
       const id = String(contextId);
       if (!OFFSCREEN_IDS.includes(id)) throw new TypeError(`Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '${id}' is not a valid enum value of type OffscreenRenderingContextType.`);
       if (s.detached) throw domErr("Failed to execute 'getContext' on 'OffscreenCanvas': OffscreenCanvas object is detached.", 'InvalidStateError');
-      if (id !== '2d') return null;
       if (s.kind === null) {
-        const settings = ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'");
-        s.kind = '2d';
-        s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, settings);
+        if (id === 'webgl' || id === 'webgl2') { noGPU(this); return null; }
+        if (id === 'webgpu' && !N.gpuCanvasContext) return null;
+        if (id === '2d') s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'"));
+        else if (id === 'bitmaprenderer') s.context = newBitmapRenderer(this, s.surface);
+        else s.context = N.gpuCanvasContext(this);
+        s.kind = id;
       }
-      return s.kind === '2d' ? s.context : null;
+      return s.kind === id ? s.context : null;
     }
     transferToImageBitmap() {
       const s = offState(this);
       if (s.detached) throw domErr("Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': Cannot transfer an ImageBitmap from a detached OffscreenCanvas", 'InvalidStateError');
       if (s.kind === null) throw domErr("Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': Cannot transfer an ImageBitmap from an OffscreenCanvas with no context", 'InvalidStateError');
+      if (s.kind === 'bitmaprenderer') {
+        // the bitmap it shows, which it then no longer has
+        const r = RENDERERS.get(s.context);
+        if (!r.shown) throw domErr("Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': ImageBitmap construction failed", 'UnknownError');
+        r.shown = null;
+        const size = N.cvImageSize(s.surface);
+        const b = newBitmap(N.cvTransfer(s.surface), size[0], size[1]);
+        N.cvResize(s.surface, s.width, s.height);
+        return b;
+      }
       return newBitmap(N.cvTransfer(s.surface), s.width, s.height);
     }
     convertToBlob(options = undefined) {
@@ -1157,14 +1222,23 @@
       const s = elState(this);
       const id = String(contextId);
       if (s.offscreen) throw domErr("Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
-      if (id !== '2d') return null;
+      const webgl = id === 'webgl' || id === 'experimental-webgl' || id === 'webgl2';
       if (s.kind === null) {
-        const settings = ctxSettings(options, "Failed to execute 'getContext' on 'HTMLCanvasElement'");
-        s.kind = '2d';
-        s.surface = N.cvNew(this, this.width, this.height);
-        s.context = newContext(CanvasRenderingContext2D, this, s.surface, settings);
+        if (webgl) { noGPU(this); return null; }
+        if (id === '2d') {
+          const settings = ctxSettings(options, "Failed to execute 'getContext' on 'HTMLCanvasElement'");
+          s.surface = N.cvNew(this, this.width, this.height);
+          s.context = newContext(CanvasRenderingContext2D, this, s.surface, settings);
+        } else if (id === 'bitmaprenderer') {
+          s.surface = N.cvNew(this, this.width, this.height);
+          s.context = newBitmapRenderer(this, s.surface);
+        } else if (id === 'webgpu' && N.gpuCanvasContext) {
+          s.context = N.gpuCanvasContext(this);
+        } else return null;
+        s.kind = id;
       }
-      return s.kind === '2d' ? s.context : null;
+      if (webgl && s.kind !== id) noGPU(this, 'Canvas has an existing context of a different type');
+      return s.kind === id ? s.context : null;
     });
     method('toDataURL', function (type = undefined, quality = undefined) {
       const s = elState(this);
@@ -1203,19 +1277,10 @@
     }
   }
 
-  // ---------------------------------------------------------------- WebGL interfaces (contexts disabled)
-  for (const name of ['WebGLRenderingContext', 'WebGL2RenderingContext', 'WebGLBuffer', 'WebGLFramebuffer', 'WebGLProgram',
-    'WebGLRenderbuffer', 'WebGLShader', 'WebGLTexture', 'WebGLUniformLocation', 'WebGLActiveInfo', 'WebGLShaderPrecisionFormat',
-    'WebGLQuery', 'WebGLSampler', 'WebGLSync', 'WebGLTransformFeedback', 'WebGLVertexArrayObject']) {
-    if (name in G) continue;
-    const cls = { [name]: class { constructor() { illegal(); } } }[name];
-    tag(cls, name);
-    defineGlobal(name, cls);
-  }
-
   for (const [name, cls] of [['CanvasGradient', CanvasGradient], ['CanvasPattern', CanvasPattern], ['TextMetrics', TextMetrics],
     ['Path2D', Path2D], ['CanvasRenderingContext2D', CanvasRenderingContext2D],
-    ['OffscreenCanvasRenderingContext2D', OffscreenCanvasRenderingContext2D], ['OffscreenCanvas', OffscreenCanvas], ['ImageBitmap', ImageBitmap]]) {
+    ['OffscreenCanvasRenderingContext2D', OffscreenCanvasRenderingContext2D], ['OffscreenCanvas', OffscreenCanvas], ['ImageBitmap', ImageBitmap],
+    ['ImageBitmapRenderingContext', ImageBitmapRenderingContext], ['WebGLContextEvent', WebGLContextEvent]]) {
     defineGlobal(name, cls);
   }
 })

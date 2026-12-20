@@ -116,6 +116,7 @@ type seg struct {
 	start, wordEnd, end     int // byte offsets in the item's text
 	src, srcWordEnd, srcEnd int
 	w, sw                   float64 // widths of the word and of the trailing spaces
+	fa, fd                  float64 // the fallback fonts' ascent and descent (line-height normal), 0: none
 	spaces                  int     // trailing space count (for justification)
 	brk                     bool    // a soft wrap opportunity after the segment
 	forced                  bool    // a forced break (preserved newline) after it
@@ -239,16 +240,31 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 }
 
 // breakBetween reports a soft wrap opportunity between two characters of a
-// word (UAX #14, roughly): around ideographs, after hyphens and slashes
-// before letters, anywhere with word-break: break-all.
+// word (UAX #14, roughly): around ideographs and emoji, after hyphens and
+// slashes before letters, anywhere with word-break: break-all; never
+// inside an emoji sequence.
 func breakBetween(p2, p, c rune, wb WordBreak) bool {
 	if p < 0 {
+		return false
+	}
+	// an emoji sequence holds together (LB8a, LB9, LB30a, LB30b): no break
+	// after a joiner, before what joins the emoji before, between
+	// regional indicators
+	if p == 0x200d || font.JoinsPrevious(c) || isRegional(p) && isRegional(c) {
 		return false
 	}
 	if wb == WordBreakBreakAll && (unicode.IsLetter(p) || unicode.IsDigit(p)) && (unicode.IsLetter(c) || unicode.IsDigit(c)) {
 		return true
 	}
 	if (font.IsCJK(p) || font.IsCJK(c)) && wb != WordBreakKeepAll {
+		return !noBreakBefore(c) && !noBreakAfter(p)
+	}
+	// emoji break as ideographs (class ID, EB, EM); a variation selector or
+	// modifier ends the emoji before it
+	if font.JoinsPrevious(p) && p2 >= 0 && p != 0x20e3 {
+		p = p2
+	}
+	if (font.IsPictograph(p) || isModifier(p) || isRegional(p) || font.IsPictograph(c) || isRegional(c)) && wb != WordBreakKeepAll {
 		return !noBreakBefore(c) && !noBreakAfter(p)
 	}
 	switch p {
@@ -263,6 +279,9 @@ func breakBetween(p2, p, c rune, wb WordBreak) bool {
 	}
 	return false
 }
+
+func isRegional(c rune) bool { return c >= 0x1f1e6 && c <= 0x1f1ff }
+func isModifier(c rune) bool { return c >= 0x1f3fb && c <= 0x1f3ff }
 
 func noBreakBefore(c rune) bool {
 	return strings.ContainsRune("、。，．：；？！）」』】〉》〕｝〗〙〛ー・ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ)]}.,;:!?%’”", c)
@@ -341,6 +360,12 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 	// across a soft wrap opportunity (Style.ShapeEnd)
 	run := st.NewRun(m.f, m.size)
 	vert := uprightText(st)
+	// with line-height normal, the fallback fonts text uses extend the
+	// line box by their ascent and descent
+	track := st.LineHeight <= 0 && st.LineHeightNum <= 0 && !st.LineHeightZero
+	if track {
+		run.TrackFaces()
+	}
 	x := 0.0
 	pos := 0
 	advance := func(end int) float64 {
@@ -365,16 +390,45 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 	}
 	for i := range segs {
 		s := &segs[i]
-		x0 := snap(advance(s.start))
-		x1 := snap(advance(s.wordEnd))
-		x2 := snap(advance(s.end))
+		x0 := snapWidth(advance(s.start))
+		x1 := snapWidth(advance(s.wordEnd))
+		x2 := snapWidth(advance(s.end))
 		s.w = x1 - x0
 		s.sw = x2 - x1
+		s.fa, s.fd = 0, 0
+		if track {
+			for _, f := range run.UsedFaces() {
+				a, d := usedFontHeight(f, m.size, st.CentralBaseline())
+				s.fa, s.fd = math.Max(s.fa, a), math.Max(s.fd, d)
+			}
+		}
 	}
+}
+
+// usedFontHeight returns the ascent and descent a fallback font text uses
+// gives a line box of line-height normal: its rounded ascent and descent
+// with its line gap as leading, the half above floored (Chrome's
+// InlineBoxState::AccumulateUsedFonts); on the central baseline of
+// vertical text, its height split there (metrics).
+func usedFontHeight(f *font.Font, size float64, central bool) (a, d float64) {
+	m := f.Metrics(size)
+	asc, desc := m.Ascent, m.Descent
+	if central {
+		desc = math.Floor((asc + desc) / 2)
+		asc = m.Ascent + m.Descent - desc
+	}
+	half := math.Floor(m.LineGap / 2)
+	return asc + half, desc + m.LineGap - half
 }
 
 // snap rounds to Chrome's layout unit, 1/64 px.
 func snap(x float64) float64 { return math.Round(x*64) / 64 }
+
+// snapWidth rounds a text advance up to the layout unit, as Chrome takes
+// a shaped text's width (ShapeResult::SnappedWidth, LayoutUnit's
+// FromFloatCeil); a hair under a unit is that unit (the sums of float
+// advances).
+func snapWidth(x float64) float64 { return math.Ceil(x*64-1e-4) / 64 }
 
 // measureText returns the width of s in style st.
 func (lc *lctx) measureText(s string, st *Style) float64 {
@@ -392,7 +446,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		for _, word := range strings.Fields(s[:at]) {
 			w += IconWidth(m.f, word, m.size)
 		}
-		return snap(w + float64(strings.Count(s[:at], " "))*m.space)
+		return snapWidth(w + float64(strings.Count(s[:at], " "))*m.space)
 	}
 	if combined(st) {
 		if at > 0 {
@@ -428,6 +482,9 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		}
 		w += cw
 		pos += n
+	}
+	if at == len(s) {
+		return snapWidth(w)
 	}
 	return snap(w)
 }
