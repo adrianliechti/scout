@@ -934,21 +934,27 @@ func blurReach(sigma float64) int {
 // blurRGBA blurs a premultiplied image in place (blurBoxes), reading
 // beyond its edges transparent, or mirrored.
 func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
-	n, size, off := blurBoxes(sigma)
 	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
+	blurPlane(img.Pix[img.PixOffset(b.Min.X, b.Min.Y):], img.Stride, b.Dx(), b.Dy(), 4, sigma, mirror)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		fixPremul(img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()])
+	}
+}
+
+// blurPlane blurs w×h samples of ch channels (rows stride bytes apart)
+// in place: the rows, then the columns, in strips of columns.
+func blurPlane(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
+	n, size, off := blurBoxes(sigma)
 	if n == 0 || w == 0 || h == 0 {
 		return
 	}
 	pad := blurReach(sigma)
 	// rows
-	buf := make([]float32, (w+2*pad)*4)
+	buf := make([]float32, (w+2*pad)*ch)
 	tmp := make([]float32, len(buf))
 	for y := 0; y < h; y++ {
-		row := img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):][:4*w]
-		for i := range buf {
-			buf[i] = 0
-		}
+		row := pix[y*stride:][:ch*w]
+		clear(buf)
 		for x := -pad; x < w+pad; x++ {
 			sx := x
 			if sx < 0 || sx >= w {
@@ -957,28 +963,25 @@ func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
 				}
 				sx = mirrorIndex(sx, w)
 			}
-			for c := 0; c < 4; c++ {
-				buf[4*(x+pad)+c] = float32(row[4*sx+c])
+			src := row[ch*sx : ch*sx+ch]
+			dst := buf[ch*(x+pad) : ch*(x+pad)+ch]
+			for c, v := range src {
+				dst[c] = float32(v)
 			}
 		}
-		out := boxPasses(buf, tmp, 4, size, off)
-		for x := 0; x < w; x++ {
-			for c := 0; c < 4; c++ {
-				row[4*x+c] = round8(out[4*(x+pad)+c])
-			}
+		out := boxPasses(buf, tmp, ch, size, off)[ch*pad:][:ch*w]
+		for i, v := range out {
+			row[i] = round8(v)
 		}
-		fixPremul(row)
 	}
 	// columns, in strips
-	const strip = 32
-	ch := strip * 4
-	buf = make([]float32, (h+2*pad)*ch)
+	strip := 128 / ch
+	sc := strip * ch
+	buf = make([]float32, (h+2*pad)*sc)
 	tmp = make([]float32, len(buf))
 	for x0 := 0; x0 < w; x0 += strip {
-		sw := min(strip, w-x0)
-		for i := range buf {
-			buf[i] = 0
-		}
+		sw := min(strip, w-x0) * ch
+		clear(buf)
 		for y := -pad; y < h+pad; y++ {
 			sy := y
 			if sy < 0 || sy >= h {
@@ -987,20 +990,19 @@ func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
 				}
 				sy = mirrorIndex(sy, h)
 			}
-			src := img.Pix[img.PixOffset(b.Min.X+x0, b.Min.Y+sy):][:4*sw]
-			dst := buf[(y+pad)*ch:][:4*sw]
+			src := pix[sy*stride+x0*ch:][:sw]
+			dst := buf[(y+pad)*sc:][:sw]
 			for i, v := range src {
 				dst[i] = float32(v)
 			}
 		}
-		out := boxPasses(buf, tmp, ch, size, off)
+		out := boxPasses(buf, tmp, sc, size, off)
 		for y := 0; y < h; y++ {
-			row := img.Pix[img.PixOffset(b.Min.X+x0, b.Min.Y+y):][:4*sw]
-			o := out[(y+pad)*ch:][:4*sw]
+			row := pix[y*stride+x0*ch:][:sw]
+			o := out[(y+pad)*sc:][:sw]
 			for i := range row {
 				row[i] = round8(o[i])
 			}
-			fixPremul(row)
 		}
 	}
 }
@@ -1041,29 +1043,100 @@ func fixPremul(row []uint8) {
 
 // boxPasses runs three box blurs over a signal of interleaved channels
 // (zero beyond it), alternating between buf and tmp, and returns the
-// result.
+// result. It slides a window of sums along the signal, a sample (all its
+// channels) at a time.
 func boxPasses(buf, tmp []float32, ch int, size, off [3]int) []float32 {
+	switch ch {
+	case 1:
+		return boxPasses1(buf, tmp, size, off)
+	case 4:
+		return boxPasses4(buf, tmp, size, off)
+	}
 	in, out := buf, tmp
 	n := len(buf) / ch
+	sums := make([]float32, ch)
 	for pass := 0; pass < 3; pass++ {
 		d, o := size[pass], off[pass]
 		inv := 1 / float32(d)
-		for c := 0; c < ch; c++ {
-			// out[i] = Σ in[i-o .. i-o+d-1] / d
-			var sum float32
-			for j := -o; j < d-o; j++ {
-				if j >= 0 && j < n {
-					sum += in[j*ch+c]
+		clear(sums)
+		// out[i] = Σ in[i-o .. i-o+d-1] / d
+		for j := max(0, -o); j < min(n, d-o); j++ {
+			row := in[j*ch : (j+1)*ch]
+			for c, v := range row {
+				sums[c] += v
+			}
+		}
+		for i := 0; i < n; i++ {
+			dst := out[i*ch : (i+1)*ch]
+			sums := sums[:len(dst)]
+			for c := range dst {
+				dst[c] = sums[c] * inv
+			}
+			if j := i - o + d; j < n {
+				row := in[j*ch : (j+1)*ch]
+				for c, v := range row {
+					sums[c] += v
 				}
 			}
-			for i := 0; i < n; i++ {
-				out[i*ch+c] = sum * inv
-				if j := i - o + d; j < n {
-					sum += in[j*ch+c]
+			if j := i - o; j >= 0 {
+				row := in[j*ch : (j+1)*ch]
+				for c, v := range row {
+					sums[c] -= v
 				}
-				if j := i - o; j >= 0 {
-					sum -= in[j*ch+c]
-				}
+			}
+		}
+		in, out = out, in
+	}
+	return in
+}
+
+// boxPasses1 is boxPasses for one channel.
+func boxPasses1(buf, tmp []float32, size, off [3]int) []float32 {
+	in, out := buf, tmp
+	n := len(buf)
+	for pass := 0; pass < 3; pass++ {
+		d, o := size[pass], off[pass]
+		inv := 1 / float32(d)
+		var sum float32
+		for j := max(0, -o); j < min(n, d-o); j++ {
+			sum += in[j]
+		}
+		for i := range out[:n] {
+			out[i] = sum * inv
+			if j := i - o + d; j < n {
+				sum += in[j]
+			}
+			if j := i - o; j >= 0 {
+				sum -= in[j]
+			}
+		}
+		in, out = out, in
+	}
+	return in
+}
+
+// boxPasses4 is boxPasses for pixels (four channels).
+func boxPasses4(buf, tmp []float32, size, off [3]int) []float32 {
+	in, out := buf, tmp
+	n := len(buf) / 4
+	for pass := 0; pass < 3; pass++ {
+		d, o := size[pass], off[pass]
+		inv := 1 / float32(d)
+		var s0, s1, s2, s3 float32
+		for j := max(0, -o); j < min(n, d-o); j++ {
+			p := in[4*j : 4*j+4 : 4*j+4]
+			s0, s1, s2, s3 = s0+p[0], s1+p[1], s2+p[2], s3+p[3]
+		}
+		for i := 0; i < n; i++ {
+			q := out[4*i : 4*i+4 : 4*i+4]
+			q[0], q[1], q[2], q[3] = s0*inv, s1*inv, s2*inv, s3*inv
+			if j := i - o + d; j < n {
+				p := in[4*j : 4*j+4 : 4*j+4]
+				s0, s1, s2, s3 = s0+p[0], s1+p[1], s2+p[2], s3+p[3]
+			}
+			if j := i - o; j >= 0 {
+				p := in[4*j : 4*j+4 : 4*j+4]
+				s0, s1, s2, s3 = s0-p[0], s1-p[1], s2-p[2], s3-p[3]
 			}
 		}
 		in, out = out, in
@@ -1094,34 +1167,7 @@ func dropShadow(img *image.RGBA, dx, dy, sigma float64, col color.NRGBA) {
 			sh.Pix[y*sh.Stride+x] = img.Pix[sy*img.Stride+4*sx+3]
 		}
 	}
-	if n, size, off := blurBoxes(sigma); n > 0 {
-		pad := blurReach(sigma)
-		buf := make([]float32, w+2*pad)
-		tmp := make([]float32, len(buf))
-		for y := 0; y < h; y++ {
-			row := sh.Pix[y*sh.Stride:][:w]
-			clear(buf)
-			for x, v := range row {
-				buf[x+pad] = float32(v)
-			}
-			out := boxPasses(buf, tmp, 1, size, off)
-			for x := range row {
-				row[x] = round8(out[x+pad])
-			}
-		}
-		buf = make([]float32, h+2*pad)
-		tmp = make([]float32, len(buf))
-		for x := 0; x < w; x++ {
-			clear(buf)
-			for y := 0; y < h; y++ {
-				buf[y+pad] = float32(sh.Pix[y*sh.Stride+x])
-			}
-			out := boxPasses(buf, tmp, 1, size, off)
-			for y := 0; y < h; y++ {
-				sh.Pix[y*sh.Stride+x] = round8(out[y+pad])
-			}
-		}
-	}
+	blurPlane(sh.Pix, sh.Stride, w, h, 1, sigma, false)
 	ca := float32(col.A) / 255
 	cr, cg, cb := float32(col.R)*ca, float32(col.G)*ca, float32(col.B)*ca // premultiplied
 	for y := 0; y < h; y++ {

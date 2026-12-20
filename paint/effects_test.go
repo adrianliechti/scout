@@ -155,3 +155,46 @@ func TestBlurBoxes(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkBlurViewport blurs a viewport at scale 2 (1440×900 CSS px),
+// as a full-page backdrop-filter: blur(40px) does.
+func BenchmarkBlurViewport(b *testing.B) {
+	img := image.NewRGBA(image.Rect(0, 0, 2880, 1800))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i * 7)
+	}
+	b.ResetTimer()
+	for range b.N {
+		blurRGBA(img, 80, true)
+	}
+}
+
+// BenchmarkBlurCard blurs a card's layer (180×120 CSS px, blur(6px), scale 2).
+func BenchmarkBlurCard(b *testing.B) {
+	img := image.NewRGBA(image.Rect(0, 0, 460, 340))
+	for range b.N {
+		blurRGBA(img, 12, false)
+	}
+}
+
+// BenchmarkEffects paints a page of drop-shadowed and blurred cards under
+// a backdrop-blurred header and a full-viewport backdrop-filter, at scale
+// 2.
+func BenchmarkEffects(b *testing.B) {
+	src := `<html><head><style>body{margin:0;background-color:#f06} .c{display:inline-block;width:180px;height:120px;margin:10px;background-color:#fff;border-radius:12px;filter:drop-shadow(0 8px 16px rgba(0,0,0,.4))}
+.b{filter:blur(6px)} .h{position:fixed;top:0;left:0;width:1440px;height:80px;backdrop-filter:saturate(1.8) blur(20px);background-color:rgba(255,255,255,.4);z-index:2}
+.full{position:fixed;left:0;top:0;width:1440px;height:900px;backdrop-filter:blur(40px);z-index:1}</style></head><body><div class=h></div><div class=full></div>`
+	for i := 0; i < 60; i++ {
+		if i%3 == 0 {
+			src += `<div class="c b"></div>`
+		} else {
+			src += `<div class=c></div>`
+		}
+	}
+	root, s := layouttest.Parse(src + `</body></html>`)
+	tree := layout.Layout(root, s, layout.Options{ViewportWidth: 1440, ViewportHeight: 900})
+	b.ResetTimer()
+	for range b.N {
+		Paint(tree, Options{Scale: 2})
+	}
+}
