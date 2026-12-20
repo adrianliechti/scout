@@ -18,7 +18,7 @@ import (
 // complexScript returns the script of c when it is shaped by the engine,
 // nil otherwise.
 func complexScript(c rune) *otScript {
-	if c < 0x0900 || c > 0x0d7f {
+	if c < 0x0900 || c > 0x0eff {
 		if c >= 0xa8e0 && c <= 0xa8ff {
 			return scriptDevanagari // Devanagari Extended
 		}
@@ -44,8 +44,17 @@ func complexScript(c rune) *otScript {
 		return scriptTelugu
 	case 0x0c80 >> 7:
 		return scriptKannada
+	case 0x0d00 >> 7:
+		return scriptMalayalam
+	case 0x0d80 >> 7:
+		return nil // Sinhala: not yet
+	case 0x0e00 >> 7:
+		if c == 0x0e3f {
+			return nil // the baht sign: Common
+		}
+		return scriptThai
 	}
-	return scriptMalayalam
+	return scriptLao
 }
 
 // IsComplex reports whether c is of a script runs shape with the layout

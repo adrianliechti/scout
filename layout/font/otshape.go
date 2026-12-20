@@ -175,13 +175,13 @@ func (f *Font) shape(text string, pre rune, sc *otScript, disabled Features, out
 		b.pos = append(b.pos, otPos{xAdv: a})
 	}
 	if p.zeroMarks && p.shaper.zeroWidthMarks == zeroMarksByGDEFEarly {
-		b.zeroMarkWidths()
+		b.zeroMarkWidths(!p.applyGPOS)
 	}
 	if p.applyGPOS {
 		p.apply(1, f, b)
 	}
 	if p.zeroMarks && p.shaper.zeroWidthMarks == zeroMarksByGDEFLate {
-		b.zeroMarkWidths()
+		b.zeroMarkWidths(!p.applyGPOS)
 	}
 	if b.hasIgnorables {
 		for i := range b.info {
@@ -230,9 +230,14 @@ func (f *Font) spaceGlyph(sc *otScript, disabled Features) (uint16, int32) {
 	return p.space, p.spaceAdv
 }
 
-func (b *otBuffer) zeroMarkWidths() {
+// zeroMarkWidths takes the advances of marks away; a font without GPOS
+// leaves them hanging over the glyph before (adjust).
+func (b *otBuffer) zeroMarkWidths(adjust bool) {
 	for i := range b.info {
 		if b.info[i].isMark() {
+			if adjust {
+				b.pos[i].xOff -= b.pos[i].xAdv
+			}
 			b.pos[i].xAdv, b.pos[i].yAdv = 0, 0
 		}
 	}

@@ -365,7 +365,7 @@ func (f *Font) parseData(data []byte) error {
 	for r := rune(0); r < denseRunes; r++ {
 		f.dense[r] = f.lookupGlyph(&buf, r)
 	}
-	for r := rune(0x0900); r < 0x0d80 && !f.complex; r++ {
+	for r := rune(0x0900); r < 0x0f00 && !f.complex; r++ {
 		f.complex = f.dense[r].g != 0
 	}
 	f.other = map[rune]glyphInfo{}
