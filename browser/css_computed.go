@@ -598,10 +598,12 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	ex, _, _, ok := es.cascaded(name, nil, false)
 	var v string
 	valid := true
+	own := true // v is not the parent's computed value
 	if !ok {
 		if inherits {
 			if ps := c.cssParentStyle(es); ps != nil {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -609,7 +611,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			valid = false
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	} else {
 		raw := ex.value
@@ -617,6 +619,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		case "inherit", "unset":
 			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -630,15 +633,40 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			}
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	}
 	if !valid {
 		es.values()[key] = cssInvalidCustom
 		return "", false
 	}
+	if own && reg != nil && reg.syntax == "<color>" {
+		v = c.cssRegisteredColor(es, v)
+	}
 	es.values()[key] = v
 	return v, true
+}
+
+// cssRegisteredColor computes the value of a custom property registered
+// as a <color>, as Chrome does: a color computes where it is declared (in
+// that element's color scheme, which light-dark() and system colors
+// follow), and descendants inherit the computed color; currentcolor stays
+// the keyword, each element's own color.
+func (c *Context) cssRegisteredColor(es *cssElemStyle, v string) string {
+	vals := cssTrimWS(cssParseComponents(v))
+	if len(vals) != 1 {
+		return v
+	}
+	if vals[0].isIdent("currentcolor") {
+		return "currentcolor"
+	}
+	if _, ok := cssColorSpecified(&vals[0]); !ok {
+		return v
+	}
+	if cssSchemeDependent(v) && c.cssColorIn(es, v, "currentcolor") == "currentcolor" {
+		return "currentcolor" // light-dark(currentcolor, ...)
+	}
+	return c.cssColorIn(es, v, "") // (a color that reads currentcolor stays as specified)
 }
 
 // cssSubstituteVars replaces var() functions in a value. It reports false
