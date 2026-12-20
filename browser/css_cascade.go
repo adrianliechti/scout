@@ -1089,7 +1089,30 @@ type cssElemStyle struct {
 	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
 	vals       *cssVals      // computed values, maybe shared (cssShare)
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
-	inProgress map[string]bool
+	inProgress []string      // the properties being computed (cycles), innermost last
+}
+
+// begin marks prop as being computed, reporting false when it is already
+// (a cycle). The properties being computed at once are few (a value
+// depending on another), so a list is cheaper than a set.
+func (es *cssElemStyle) begin(prop string) bool {
+	for _, p := range es.inProgress {
+		if p == prop {
+			return false
+		}
+	}
+	es.inProgress = append(es.inProgress, prop)
+	return true
+}
+
+// end marks prop as computed.
+func (es *cssElemStyle) end(prop string) {
+	for i := len(es.inProgress) - 1; i >= 0; i-- {
+		if es.inProgress[i] == prop {
+			es.inProgress = append(es.inProgress[:i], es.inProgress[i+1:]...)
+			return
+		}
+	}
 }
 
 // cssVals holds the computed values of an element (and of its custom

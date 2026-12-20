@@ -424,15 +424,11 @@ func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 	if v, ok := vals[prop]; ok {
 		return v
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[prop] {
+	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
-	es.inProgress[prop] = true
 	v := c.cssCompute(es, prop)
-	delete(es.inProgress, prop)
+	es.end(prop)
 	vals[prop] = v
 	return v
 }
@@ -572,14 +568,10 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		}
 		return v, true
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[key] {
+	if !es.begin(key) {
 		return "", false // cycle: invalid at computed-value time
 	}
-	es.inProgress[key] = true
-	defer delete(es.inProgress, key)
+	defer es.end(key)
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
