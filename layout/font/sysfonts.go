@@ -80,6 +80,7 @@ func (s *sysFace) font() *Font {
 var sysFonts struct {
 	once  sync.Once
 	faces []*sysFace
+	emoji []string // the emoji fonts' files (sysemoji.go)
 	mu    sync.Mutex
 	pick  map[rune]*Font
 }
@@ -95,6 +96,7 @@ func indexSystemFonts() {
 		dirs = defaultFontDirs()
 	}
 	var faces []*sysFace
+	var emoji []string
 	seen := map[string]bool{}
 	for _, dir := range dirs {
 		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -107,7 +109,13 @@ func indexSystemFonts() {
 				return nil
 			}
 			low := strings.ToLower(filepath.Base(path))
-			if seen[low] || strings.Contains(low, "emoji") || strings.Contains(low, "lastresort") {
+			if seen[low] || strings.Contains(low, "lastresort") {
+				return nil
+			}
+			if strings.Contains(low, "emoji") || low == "seguiemj.ttf" {
+				// emoji fonts are picked for emoji presentation only
+				seen[low] = true
+				emoji = append(emoji, path)
 				return nil
 			}
 			info, err := d.Info()
@@ -152,6 +160,7 @@ func indexSystemFonts() {
 		return faces[i].path < faces[j].path
 	})
 	sysFonts.faces = faces
+	sysFonts.emoji = emoji
 }
 
 // systemFont returns an installed font that has r, nil for none.
@@ -172,6 +181,12 @@ func systemFont(r rune) *Font {
 				found = f
 				break
 			}
+		}
+	}
+	if found == nil && !isIgnorable(r) {
+		// a character only the emoji font has, in text presentation
+		if e := EmojiFont(); e != nil && e.glyph(r).g != 0 {
+			found = e
 		}
 	}
 	if sysFonts.pick == nil {

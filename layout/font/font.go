@@ -18,8 +18,11 @@
 // descent and line gap each to a whole pixel). glyph.go has the outlines
 // and ink bounds text drawn as shapes needs.
 //
-// Color glyphs (CBDT, sbix, COLR; color.go, colr.go) are drawn as images
-// (colorglyph.go).
+// Emoji (emoji.go) are set as Chrome sets them: an emoji presentation
+// sequence is one cluster, in the system's color emoji font (sysemoji.go)
+// unless the font-family list has it, joined by the font's 'ccmp'
+// ligatures. Color glyphs (CBDT, sbix, COLR; color.go, colr.go) are drawn
+// as images (colorglyph.go).
 package font
 
 import (
@@ -101,11 +104,12 @@ type Font struct {
 
 	kern kernTable
 	lig  *ligTable // GSUB ligatures (gsub.go), nil: none
+	ccmp *ligTable // GSUB 'ccmp' ligatures, nil: none
 
 	color *colorFont // color glyphs (color.go), nil: none
 	uvs   *uvsTable  // variation sequences (cmap format 14), nil: none
 	// lazy are tables read from the font's file when needed (a large
-	// system emoji font's bitmaps)
+	// system emoji font's bitmaps, sysemoji.go)
 	lazy map[string]blob
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
@@ -198,8 +202,8 @@ func ClassOf(families []string) Class {
 		if ok {
 			return c
 		}
-		if name != "" {
-			unknown = true
+		if name != "" && !strings.Contains(strings.ToLower(name), "emoji") {
+			unknown = true // (an emoji font's name says nothing of the text's family)
 		}
 	}
 	if unknown {
@@ -361,7 +365,8 @@ func (f *Font) parseData(data []byte) error {
 		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))
 		return adv
 	}
-	f.lig = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), advance)
+	f.lig = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), Liga|Clig|Rlig, advance)
+	f.ccmp = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), Ccmp, advance)
 	if f.color != nil && f.color.bitmapOnly {
 		f.kern = kernTable{} // (its units would be the strike's)
 	}

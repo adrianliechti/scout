@@ -276,4 +276,153 @@ func TestBitmapOnlyFont(t *testing.T) {
 	if m := f.Metrics(16); m.Ascent != 13 || m.Descent != 3 {
 		t.Errorf("metrics %+v, want hhea's", m)
 	}
+	// a face a font-family list names advances by whole pixels
+	c := NewComposite([]Part{{Font: f, Hinted: true}}, faces[Sans][0], false)
+	r := c.NewRun(13)
+	if _, w := r.Cluster("\ue003"); w != 16 {
+		t.Errorf("hinted advance %v, want round(16.25)", w)
+	}
+}
+
+func TestClusterLigature(t *testing.T) {
+	f := testColorFont(t, true)
+	for _, tc := range []struct {
+		s    string
+		want []uint16
+	}{
+		{"\ue004\u200d\ue005", []uint16{tgAB}},
+		// a variation selector: consumed by the character before
+		{"\ue004\ufe0f\u200d\ue005", []uint16{tgAB}},
+		// no ligature: the joiner stays, hidden by the run
+		{"\ue005\u200d\ue004", []uint16{tgB, tgZWJ, tgA}},
+	} {
+		u := f.shapeCluster(tc.s, DefaultFeatures, nil)
+		var got []uint16
+		n := 0
+		for _, x := range u {
+			got = append(got, x.g)
+			n += x.n
+		}
+		if !equal16(got, tc.want) || n != len(tc.s) {
+			t.Errorf("%q: %v (%d bytes), want %v", tc.s, got, n, tc.want)
+		}
+	}
+}
+
+func equal16(a, b []uint16) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestEmojiSequences(t *testing.T) {
+	for _, tc := range []struct {
+		s string
+		v EmojiVariant
+		n int // EmojiSequence's length, 0: text
+	}{
+		{"😀x", EmojiNormal, 4},
+		{"👍🏽x", EmojiNormal, 8},
+		{"👨‍👩‍👧", EmojiNormal, 18},
+		{"🇨🇭🇩", EmojiNormal, 8},
+		{"🇨", EmojiNormal, 0}, // a lone regional indicator
+		{"🏽", EmojiNormal, 0}, // a lone modifier
+		{"🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", EmojiNormal, 28},
+		{"1️⃣", EmojiNormal, 7},
+		{"1⃣", EmojiNormal, 0}, // a keycap without VS16: text in Chrome
+		{"12", EmojiNormal, 0},
+		{"☺", EmojiNormal, 0}, // text presentation
+		{"☺️", EmojiNormal, 6},
+		{"⌚︎", EmojiNormal, 0}, // VS15
+		{"✌", EmojiNormal, 3},  // a modifier base: emoji in Blink
+		{"✌", EmojiUnicode, 0},
+		{"😀", EmojiText, 0},
+		{"☺️", EmojiText, 6}, // VS16 wins
+		{"☺", EmojiEmoji, 3},
+		{"🇨", EmojiEmoji, 4},
+		{"©", EmojiNormal, 0},
+		{"a", EmojiEmoji, 0},
+	} {
+		if n := EmojiSequence(tc.s, tc.v); n != tc.n {
+			t.Errorf("%q (variant %d): %d, want %d", tc.s, tc.v, n, tc.n)
+		}
+	}
+	for c, want := range map[rune]bool{'😀': true, '☺': true, '©': false, '↔': false, 'a': false, 0x1fadd: true} {
+		if got := IsPictograph(c); got != want {
+			t.Errorf("IsPictograph(%U) = %v", c, got)
+		}
+	}
+}
+
+func TestEmojiFont(t *testing.T) {
+	resetSystemFonts(nil)
+	defer resetSystemFonts([]string{})
+	e := EmojiFont()
+	if e == nil || e.Name() != "NotoColorEmoji" {
+		t.Skip("Noto Color Emoji is not installed")
+	}
+	if EmojiFamily("Noto Color Emoji") != e || EmojiFamily("emoji") != e || EmojiFamily("Apple Color Emoji") != nil {
+		t.Error("EmojiFamily")
+	}
+	// widths measured in Chromium 158 (Linux, Noto Color Emoji 2.047):
+	// the strike's 136/109 em by fallback, rounded where the list names
+	// the font
+	arial := LookupFamilies([]string{"Arial"}, 400, false)
+	named := LookupFamilies([]string{"Arial", "emoji"}, 400, false)
+	for _, tc := range []struct {
+		s            string
+		size         float64
+		want, wantNm float64
+	}{
+		{"😀", 12, 14.972477, 15},
+		{"😀", 16, 19.963303, 20},
+		{"😀", 100, 124.770642, 125},
+		{"👨‍👩‍👧", 16, 19.963303, 20},
+		{"👍🏽", 24, 29.944954, 30},
+		{"🇨🇭", 48, 59.889908, 60},
+		{"🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", 16, 19.963303, 20},
+		{"1️⃣", 16, 19.963303, 20},
+		{"😀\u200d😀", 16, 39.926606, 40}, // no ligature: two emoji
+		{"a😀b", 16, 37.760178, 37.797},
+		{"☺", 16, 16.335938, 16.335938}, // Liberation's, text presentation
+		{"☺️", 16, 19.963303, 20},
+	} {
+		for i, f := range []*Font{arial, named} {
+			want := tc.want
+			if i == 1 {
+				want = tc.wantNm
+			}
+			if got := f.Measure(tc.s, tc.size); got < want-0.001 || got > want+0.001 {
+				t.Errorf("%q at %g (%d): %.6f, want %.6f", tc.s, tc.size, i, got, want)
+			}
+		}
+	}
+	// a sequence is one glyph of the emoji font
+	r := arial.NewRun(16)
+	if gs, n, _, _ := r.Glyphs("👨‍👩‍👧x", nil); len(gs) != 1 || gs[0].Font != e || n != 18 {
+		t.Errorf("ZWJ sequence: %d glyphs, %d bytes", len(gs), n)
+	}
+	// line metrics: hhea's, rounded
+	if m := e.Metrics(16); m.Ascent != 15 || m.Descent != 4 {
+		t.Errorf("metrics %+v", m)
+	}
+	// the faces a run used besides the primary one
+	r = arial.NewRun(16)
+	r.TrackFaces()
+	r.Cluster("a")
+	r.Cluster("😀")
+	if u := r.UsedFaces(); len(u) != 1 || u[0] != e {
+		t.Errorf("used faces %v", u)
+	}
+	// Chrome's ink bounds of 😀 at 16 px (TextMetrics)
+	g := e.Glyph(0x1f600)
+	if x0, y0, x1, y1, ok := e.ColorBounds(uint16(g), 16); !ok || x0 != 0 || y0 != -15 || x1 != 20 || y1 != 4 {
+		t.Errorf("bounds %v %v %v %v", x0, y0, x1, y1)
+	}
 }

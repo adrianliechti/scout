@@ -20,7 +20,11 @@ func TestMain(m *testing.M) {
 func resetSystemFonts(dirs []string) {
 	SystemFontDirs = dirs
 	sysFonts.once = sync.Once{}
-	sysFonts.faces, sysFonts.pick = nil, nil
+	sysFonts.faces, sysFonts.pick, sysFonts.emoji = nil, nil, nil
+	emojiFonts.once = sync.Once{}
+	emojiFonts.faces = nil
+	emojiFonts.names.Clear()
+	withEmoji.m = nil
 }
 
 func TestScriptFallback(t *testing.T) {
