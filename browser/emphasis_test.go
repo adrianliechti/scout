@@ -48,3 +48,15 @@ func TestEmphasisLayout(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// TestEmphasisRuby: the marks of a ruby base whose annotation is on their
+// side go beyond it (the annotation's em box), and its line makes room for
+// them.
+func TestEmphasisRuby(t *testing.T) {
+	got := anchorCase(t, `<div id=a style="width:300px;font-size:20px;line-height:1;text-emphasis:dot red">ab<ruby id=r>base<rt id=t>ann</rt></ruby>cd text text text text text text text text</div><div id=b>x</div>`,
+		`["a","r","t","b"].map(r).join(" ")`)
+	want := "0,0,300,68 22.25,18,43.38,22 22.25,9,43.38,11 0,68,1280,18"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

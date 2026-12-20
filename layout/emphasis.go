@@ -126,3 +126,63 @@ func containsFace(faces []*font.Font, f *font.Font) bool {
 	}
 	return false
 }
+
+// rubyAnnotation returns the annotation of the ruby column whose base
+// box b (text) is in, when it is on the side of b's emphasis marks: the
+// marks go beyond it (Chrome's SetTextEmphasisAnnotationMetrics).
+func rubyAnnotation(b *Box) *Box {
+	for p := b.Parent; p != nil; p = p.Parent {
+		if !rubyPart(p) {
+			if p.IsInline() {
+				continue
+			}
+			return nil
+		}
+		col := p.Parent
+		if len(col.Children) < 2 || col.Children[0] != p {
+			return nil
+		}
+		if ann := col.Children[1]; ann.Style.RubyUnder == b.Style.EmphasisUnder {
+			return ann
+		}
+		return nil
+	}
+	return nil
+}
+
+// annotationEm returns the em box of a ruby annotation's text, its top
+// and bottom from the annotation's border box: the ascent and descent of
+// its font's em box (rounded up, at most the content area's) about its
+// baseline (Chrome's ComputeLogicalLineEmHeight). Emphasis marks go
+// beyond it.
+func annotationEm(ann *Box) (top, bottom float64) {
+	if len(ann.Lines) == 0 || ann.Style == nil {
+		return 0, ann.H
+	}
+	st := ann.Style
+	f, _ := st.Font()
+	fm := f.Metrics(st.FontSize)
+	a, d := f.EmBox(st.FontSize)
+	bl := ann.Lines[0].rb
+	return bl - math.Min(math.Ceil(a), fm.Ascent), bl + math.Min(math.Ceil(d), fm.Descent)
+}
+
+// EmphasisRuby returns the em box of the annotation of the ruby whose
+// base the text box b is in, when the annotation is on the side of b's
+// emphasis marks, which go beyond it: in document coordinates (the
+// annotation's border box in vertical lines).
+func (b *Box) EmphasisRuby() (Rect, bool) {
+	if b.Style == nil || b.Style.Emphasis == "" {
+		return Rect{}, false
+	}
+	ann := rubyAnnotation(b)
+	if ann == nil {
+		return Rect{}, false
+	}
+	r := ann.BorderBox()
+	if !b.Style.WritingMode.Vertical() {
+		top, bottom := annotationEm(ann)
+		r.Y, r.H = r.Y+top, bottom-top
+	}
+	return r, true
+}

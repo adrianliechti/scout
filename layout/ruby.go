@@ -321,16 +321,32 @@ func (lc *lctx) lineContent(d *ifcData, b *Box, atoms []atom, line int, top, h, 
 	}
 	over, under := u(top+bl), u(top+bl)
 	var hasOver, hasUnder bool
-	text := func(tb *Box, m *fmetrics, fr *Frag, dy float64) {
+	// ann: the annotation of a ruby column (at colY) the text is the base
+	// of, on the side of its emphasis marks, which go beyond it; dy: the
+	// offset of the text's container
+	text := func(tb *Box, m *fmetrics, fr *Frag, dy float64, ann *Box, colY float64) {
 		st := tb.Style
 		base := u(fr.rb + dy)
 		eo, eu := lc.emAdjust(st, m, fr.Text)
 		o, un := base-m.asc+eo, base+m.desc-eu
 		if st.Emphasis != "" {
-			if mh := EmphasisSize(st.FontSize); st.EmphasisUnder {
+			mh := EmphasisSize(st.FontSize)
+			var ao, au float64 // the annotation's em box
+			if ann != nil {
+				top, bottom := annotationEm(ann)
+				t0, t1 := u(colY+ann.y+top), u(colY+ann.y+bottom)
+				ao, au = math.Min(t0, t1), math.Max(t0, t1)
+			}
+			if st.EmphasisUnder {
+				if ann != nil {
+					un = au
+				}
 				un += mh
 				hasUnder = true
 			} else {
+				if ann != nil {
+					o = ao
+				}
 				o -= mh
 				hasOver = true
 			}
@@ -348,7 +364,7 @@ func (lc *lctx) lineContent(d *ifcData, b *Box, atoms []atom, line int, top, h, 
 			it := &d.items[a.it]
 			fr := it.box.Frags
 			for k := len(fr) - 1; k >= 0 && fr[k].Line == line; k-- {
-				text(it.box, it.m, &fr[k], 0)
+				text(it.box, it.m, &fr[k], 0, nil, 0)
 			}
 		case iAtomic:
 			ab := d.items[a.it].box
@@ -376,8 +392,12 @@ func (lc *lctx) lineContent(d *ifcData, b *Box, atoms []atom, line int, top, h, 
 			base.Walk(func(x *Box) bool {
 				if x.kind == kText {
 					m := lc.metrics(x.Style)
+					var ann *Box
+					if x.Style.Emphasis != "" {
+						ann = rubyAnnotation(x)
+					}
 					for k := range x.Frags {
-						text(x, m, &x.Frags[k], ab.y+base.y)
+						text(x, m, &x.Frags[k], ab.y+base.y, ann, ab.y)
 					}
 				}
 				return true

@@ -66,7 +66,7 @@ type ifcData struct {
 // resets the inline boxes' fragments and edges; for intrinsic sizes it
 // changes no box, as their current layout may be one the cache keeps.
 func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
-	d := &ifcData{}
+	d := &ifcData{emphasis: b.Style.Emphasis != ""}
 	prevSpace := true
 	rootM := lc.metrics(b.Style)
 	var walk func(p *Box, parent int)
@@ -97,6 +97,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				}
 				start, end := inlineEdges(ch, cw)
 				m := lc.metrics(ch.Style)
+				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
 				open := len(d.items)
 				it := item{kind: iOpen, box: ch, m: m, parent: parent, edge: start}
 				it.a, it.d = m.leading()
