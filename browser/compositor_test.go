@@ -504,3 +504,73 @@ func TestCompositorFrameChanges(t *testing.T) {
 		t.Errorf("Renderer: no damage after the frame changed (%v)", err)
 	}
 }
+
+// TestCompositorPrefetchWhileScrolling checks that a frame paints tiles
+// further ahead the faster the viewport scrolls, as far as it scrolls in
+// skewTime, and only the usual Prefetch when it scrolls slowly.
+func TestCompositorPrefetchWhileScrolling(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(500, 400)
+	loadHTML(t, p, `<!DOCTYPE html><html><body style="margin:0">`+strings.Repeat(`<p style="height:100px;margin:0;background:#cde">text</p>`, 100)+`</body></html>`)
+	const ts = 128
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration // since the frame before
+		ahead   float64       // how far below the viewport tiles are wanted
+	}{
+		{"slow", 10 * time.Second, 400},                                               // Prefetch: one viewport
+		{"fast", 100 * time.Millisecond, min(4000*skewTime.Seconds(), skewLimit*400)}, // 4000 px/s
+	} {
+		scrollPage(t, p, 0, 0)
+		cp := p.NewCompositor(nil)
+		w := newTestWindow(t)
+		o := CompositeOptions{Scale: 1, TileSize: ts, Budget: time.Minute}
+		f, err := cp.Frame(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		cp.at, cp.moved = cp.at.Add(-tc.elapsed), cp.moved.Add(-tc.elapsed)
+		scrollPage(t, p, 0, 400)
+		if f, err = cp.Frame(o); err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		bottom := 0
+		for k := range w.tiles {
+			bottom = max(bottom, (k.Y+1)*ts)
+		}
+		want := 400 + 400 + int(tc.ahead) // the viewport's bottom, and ahead
+		if bottom < want || bottom >= want+ts {
+			t.Errorf("%s: tiles painted down to %d px, want %d (rounded up to a tile)", tc.name, bottom, want)
+		}
+	}
+}
+
+// TestCompositorBefore checks that CompositeOptions.Before runs in the
+// frame's task, before it renders: a frame paints where Before scrolled.
+func TestCompositorBefore(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(500, 400)
+	loadHTML(t, p, `<!DOCTYPE html><html><body style="margin:0">`+strings.Repeat(`<p style="height:100px;margin:0">text</p>`, 100)+`</body></html>`)
+	cp := p.NewCompositor(nil)
+	o := CompositeOptions{Scale: 1, TileSize: 128}
+	if _, err := cp.Frame(o); err != nil {
+		t.Fatal(err)
+	}
+	o.Before = func(c *Context) { c.ScrollViewportTo(0, 3000) }
+	f, err := cp.Frame(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.ScrollY != 3000 {
+		t.Errorf("frame at y %v, want 3000", f.ScrollY)
+	}
+	for _, u := range f.Tiles {
+		if y := u.Y * 128; y+128 <= 3000 || y >= 3400 {
+			continue
+		}
+		return // a tile in view
+	}
+	t.Errorf("no tile painted in view at y 3000: %d tiles", len(f.Tiles))
+}

@@ -657,20 +657,10 @@ func (t *Tab) paint() {
 			continue
 		}
 		t.mu.Lock()
-		scale, scroll := t.size.scale, t.scroll
-		t.scroll = nil
+		scale := t.size.scale
 		t.mu.Unlock()
-		if scroll != nil {
-			t.do(func(c *browser.Context) {
-				c.ScrollViewportTo(scroll.x, scroll.y)
-				x, y := c.ViewportScroll()
-				t.mu.Lock()
-				t.userSeq, t.expect = scroll.seq, [2]float64{x, y}
-				t.mu.Unlock()
-			})
-		}
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full, Before: t.applyScroll})
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}
@@ -691,6 +681,24 @@ func (t *Tab) paint() {
 		}
 		timer.Reset(next)
 	}
+}
+
+// applyScroll scrolls the page to where the window scrolled it last, as a
+// frame starts: a frame that waited for a busy page paints where the
+// window is now.
+func (t *Tab) applyScroll(c *browser.Context) {
+	t.mu.Lock()
+	scroll := t.scroll
+	t.scroll = nil
+	t.mu.Unlock()
+	if scroll == nil {
+		return
+	}
+	c.ScrollViewportTo(scroll.x, scroll.y)
+	x, y := c.ViewportScroll()
+	t.mu.Lock()
+	t.userSeq, t.expect = scroll.seq, [2]float64{x, y}
+	t.mu.Unlock()
 }
 
 // sameMetrics reports whether two frames tell the window the same sizes

@@ -55,6 +55,7 @@ func (c *Context) windowScroll() (float64, float64) {
 // itself, see Compositor. The page gets its scroll events at its next
 // animation frame.
 func (c *Context) ScrollViewportTo(x, y float64) {
+	c.page.userScrolled = time.Now() // (frames go first while the user scrolls)
 	if c.reloadScroll != nil && c.scrollRestoration == "auto" {
 		// The window can keep scrolling while the parser is still building
 		// the new document. Keep its latest position if it doesn't fit yet.

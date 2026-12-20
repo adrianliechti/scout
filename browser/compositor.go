@@ -57,7 +57,9 @@ type Compositor struct {
 	tile                 int
 	pw, ph               int // the document's size in device pixels
 	sx, sy               float64
-	dir                  float64 // where the viewport scrolled last: 1 down, -1 up
+	dir                  float64   // where the viewport scrolled last: 1 down, -1 up
+	vel                  float64   // how fast it scrolls down (CSS px a second; up: < 0)
+	at, moved            time.Time // when the frame before rendered, when one found the viewport scrolled
 	nonce                uint64
 	nextID               int
 	layers               []*compLayer
@@ -77,8 +79,10 @@ type CompositeOptions struct {
 	TileSize int
 	// Prefetch is how far beyond the viewport tiles are painted, in
 	// viewport heights in the direction of the scrolling (half that in the
-	// other; default 1). Keep is how far the window keeps them (default
-	// 2.5): a frame drops the tiles further away.
+	// other; default 1), and further while the viewport scrolls fast: as
+	// far as it scrolls in skewTime, up to skewLimit viewports. Keep is
+	// how far the window keeps them (default 2.5, and at least that far
+	// ahead): a frame drops the tiles further away.
 	Prefetch, Keep float64
 	// Budget bounds the time a frame paints tiles out of view (default
 	// 8ms). Tiles in view and what changed in view are painted whatever it
@@ -89,6 +93,11 @@ type CompositeOptions struct {
 	Live bool
 	// Full renders the page afresh, as a new generation.
 	Full bool
+	// Before, if not nil, runs on the event loop as the frame starts, in
+	// the same task: a window scrolls the viewport there to where it is
+	// now (Context.ScrollViewportTo), so that a frame that waited for a
+	// busy page paints the tiles where the window is when it runs.
+	Before func(c *Context)
 }
 
 // LayerKind is how a layer moves when the viewport scrolls.
@@ -241,6 +250,15 @@ func (f *CompositorFrame) Changed() bool {
 	return f.Reset || f.LayersChanged || f.ScrollersChanged || len(f.Drops) > 0 || len(f.Tiles) > 0 || len(f.Contents) > 0
 }
 
+// Prefetching while the viewport scrolls: the tiles as far ahead as it
+// scrolls in skewTime, up to skewLimit viewport heights. The speed is
+// taken as 0 when the viewport has not moved for scrollStill.
+const (
+	skewTime    = 500 * time.Millisecond
+	skewLimit   = 4
+	scrollStill = 100 * time.Millisecond
+)
+
 // Layer limits: a page whose fixed and sticky boxes cut the document into
 // more document layers than maxDocLayers has the further ones painted in
 // the last (above fixed layers they should be below of); the same for
@@ -327,6 +345,9 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 			err = errors.New("composite: no document")
 			return
 		}
+		if o.Before != nil {
+			o.Before(c)
+		}
 		f, fetch, err = cp.frame(c, o)
 		base, doc = c.url, c
 	})
@@ -379,15 +400,27 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
 		ScrollX: sx, ScrollY: sy, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
+	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll = nil, nil, nil
 		clear(cp.liveHash)
 		f.Reset = true
-		cp.dir = 1
+		cp.dir, cp.vel = 1, 0
 	} else if sy != cp.sy {
 		cp.dir = math.Copysign(1, sy-cp.sy)
+		if dt := now.Sub(cp.at).Seconds(); dt > 0 {
+			v := (sy - cp.sy) / dt
+			if v*cp.vel > 0 {
+				v = (v + cp.vel) / 2 // (frames come unevenly)
+			}
+			cp.vel = v
+		}
+		cp.moved = now
+	} else if now.Sub(cp.moved) > scrollStill {
+		cp.vel = 0
 	}
+	cp.at = now
 	f.Generation = cp.gen
 
 	opt := paint.Options{
@@ -912,15 +945,19 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 		keep = 2.5
 	}
 	keep = max(keep, prefetch)
+	// the tiles where the viewport will be soon at the speed it scrolls,
+	// like Chrome's skewport, as the budget allows (nearest first)
 	ahead := int(prefetch * vh * s)
-	before, after := ahead/2, ahead
+	before, after := ahead/2, max(ahead, int(min(math.Abs(cp.vel)*skewTime.Seconds(), skewLimit*vh)*s))
+	reach := int(keep * vh * s)
+	behind, beyond := reach, max(reach, after)
 	if cp.dir < 0 {
 		before, after = after, before
+		behind, beyond = beyond, behind
 	}
 	side := int(vw * s / 2)
 	want := image.Rect(view.Min.X-side, view.Min.Y-before, view.Max.X+side, view.Max.Y+after).Intersect(doc)
-	reach := int(keep * vh * s)
-	kept := image.Rect(view.Min.X-int(vw*s), view.Min.Y-reach, view.Max.X+int(vw*s), view.Max.Y+reach).Intersect(doc)
+	kept := image.Rect(view.Min.X-int(vw*s), view.Min.Y-behind, view.Max.X+int(vw*s), view.Max.Y+beyond).Intersect(doc)
 	center := image.Pt((view.Min.X+view.Max.X)/2, (view.Min.Y+view.Max.Y)/2)
 
 	var jobs []compJob

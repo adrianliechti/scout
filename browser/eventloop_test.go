@@ -94,3 +94,21 @@ func TestDoFirstPageTurn(t *testing.T) {
 		t.Errorf("order = %q, want the page's tasks first", got)
 	}
 }
+
+// While the user scrolls, a DoFirst task gives the page a shorter turn
+// (scrollShare): the window's frames come at the display's rate.
+func TestDoFirstPageTurnWhileScrolling(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<p style="height:3000px">tall</p>`)
+	if err := p.DoFirst(func(c *Context) {
+		c.ScrollViewportTo(0, 10) // (the user scrolls)
+		time.Sleep(50 * time.Millisecond)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var turn time.Duration
+	_ = p.Do(func(*Context) { turn = time.Until(p.firstNext) })
+	if turn > scrollTurn {
+		t.Errorf("page's turn after a DoFirst task of 50ms while scrolling = %v, want at most %v", turn, scrollTurn)
+	}
+}
