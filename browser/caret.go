@@ -69,6 +69,9 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 			for _, f := range frags {
 				dy := math.Max(0, math.Max(f.Y-py, py-(f.Y+f.H)))
 				dx := math.Max(0, math.Max(f.X-px, px-(f.X+f.W)))
+				if f.Vertical {
+					dx, dy = dy, dx // (across the line first: x on a vertical one)
+				}
 				if dy < bestDy || dy == bestDy && dx < bestDx {
 					best, bestFrag, bestDy, bestDx = ch, f, dy, dx
 				}
@@ -80,11 +83,14 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 		return caretPos{node: h}, true
 	}
 	_, fixed := t.TextFrags(best)
-	px := x + sx
+	px, py := x+sx, y+sy
 	if fixed {
-		px = x
+		px, py = x, y
 	}
 	boff, ok := t.TextOffsetAt(best, px, bestFrag.Y+bestFrag.H/2)
+	if bestFrag.Vertical {
+		boff, ok = t.TextOffsetAt(best, bestFrag.X+bestFrag.W/2, py)
+	}
 	if !ok {
 		return caretPos{node: h}, true
 	}
