@@ -115,19 +115,18 @@ func (lc *lctx) layoutRubyCol(col *Box, c cons) {
 		return
 	}
 	lc.layout(ann, cons{cbW: c.cbW, cbH: -1, w: math.Max(0, w-ann.mH()), h: -1}, nil, 0, 0)
-	if st := ann.Style; st.LineHeight == 0 && st.LineHeightNum == 0 && !st.LineHeightZero && ann.inlineFC && len(ann.Lines) == 1 &&
-		st.Height.IsAuto() {
-		// a line-height: normal annotation is as tall as its text's
-		// content area (Chrome)
+	if st := ann.Style; ann.inlineFC && len(ann.Lines) == 1 && st.Height.IsAuto() {
+		// an annotation is as tall as its text's content area, whatever
+		// its line-height (Chrome)
 		am := lc.metrics(st)
-		if extra := am.lh - (am.asc + am.desc); extra > 0 {
-			a, _ := am.leading()
-			shiftInline(ann, -(a - am.asc))
-			ann.Lines[0].ry -= a - am.asc
-			ann.Lines[0].rb -= a - am.asc
-			ann.baseline -= a - am.asc
-			ann.H -= extra
+		top := ann.Border[Top] + ann.Padding[Top]
+		if dy := top + am.asc - ann.Lines[0].rb; dy != 0 {
+			shiftInline(ann, dy)
+			ann.Lines[0].ry += dy
+			ann.Lines[0].rb += dy
+			ann.baseline += dy
 		}
+		ann.H = am.asc + am.desc + ann.bpV()
 	}
 	align := col.Style.RubyAlign
 	if aw < w && (align == RubySpaceAround || align == RubyCenter) {
