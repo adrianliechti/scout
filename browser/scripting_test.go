@@ -255,3 +255,21 @@ s.crossOrigin = 'use-credentials'; s.onload = () => { window.done = 'evals=' + w
 		t.Errorf("got %q, want evals=1", got)
 	}
 }
+
+// TestCollectionStackFrames: a stack frame of a method called on a
+// NodeList or DOMTokenList names the interface, as in Chrome 158 ("at
+// NodeList.forEach (<anonymous>)"), not scout's internal class
+// ("DynamicObject.forEach", in microsoft.com's error reports).
+func TestCollectionStackFrames(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><p class=a>x</p>`); err != nil {
+		t.Fatal(err)
+	}
+	src := `[() => document.querySelectorAll('p').forEach(() => null.x), () => document.querySelector('p').classList.forEach(() => null.x)]
+		.map(f => { try { f() } catch (e) { return e.stack.split('\n')[2].trim() } }).join(' | ')`
+	if got, want := eval(t, p, src), "at NodeList.forEach (<anonymous>) | at DOMTokenList.forEach (<anonymous>)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

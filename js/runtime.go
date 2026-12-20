@@ -817,7 +817,9 @@ func (r *Runtime) receiverTypeName(this Value) string {
 		return ""
 	}
 	o := this.obj()
-	if o.hclass != nil {
+	if o.hclass != nil && !o.hclass.spec.NoToStringTag {
+		// (a class without a tag of its own, such as one shared by
+		// several interfaces, is named by its prototype's)
 		return o.hclass.spec.Name
 	}
 	if o.flags&objCallable != 0 {
