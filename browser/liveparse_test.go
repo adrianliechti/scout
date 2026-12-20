@@ -2,8 +2,11 @@ package browser
 
 import (
 	"context"
+	"fmt"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -216,6 +219,88 @@ func TestParserSpeculativeFetches(t *testing.T) {
 	for path, want := range map[string]int{"/e.js": 1, "/a.png": 1, "/b.js": 1, "/c.css": 1, "/d.png": 1, "/t.png": 0, "/m.js": 0} {
 		if served[path] != want {
 			t.Errorf("%s served %d times, want %d", path, served[path], want)
+		}
+	}
+}
+
+// The speculative parser also reads a long document ahead when the parser
+// yields to the event loop between its tasks, as Chrome's preload scanner
+// reads all the input received: what the parser reaches later is fetched
+// before it does. A painted page's images are fetched ahead too, for
+// painting; lazy ones are not.
+func TestParserSpeculatesLongDocuments(t *testing.T) {
+	var mu sync.Mutex
+	served := map[string]int{}
+	requested := map[string]time.Time{}
+	png := solidPNG(t, color.RGBA{0, 0, 255, 255})
+	var doc strings.Builder
+	doc.WriteString(`<!doctype html>`)
+	for i := range 60 * parserBudget {
+		fmt.Fprintf(&doc, "<p>%d</p>", i)
+	}
+	doc.WriteString(`<script>window.reached = performance.timeOrigin + performance.now()</script>
+<script defer src="/late.js"></script><script type=module src="/late.mjs"></script>
+<link rel=stylesheet href="/late.css"><img src="/late.png"><img loading=lazy src="/lazy.png">`)
+	b := New(Options{Transport: siteFunc(func(r *http.Request) *http.Response {
+		mu.Lock()
+		served[r.URL.Path]++
+		requested[r.URL.Path] = time.Now()
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte(doc.String()))
+		case "/late.js", "/late.mjs":
+			return siteResponse(r, 200, "text/javascript", nil)
+		case "/late.css":
+			return siteResponse(r, 200, "text/css", nil)
+		case "/late.png":
+			return siteResponse(r, 200, "image/png", png)
+		}
+		return siteResponse(r, 404, "text/plain", nil)
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	changed := make(chan struct{}, 1)
+	cp := p.NewCompositor(func() { // (painted)
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, "http://site.test/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WaitIdle(ctx, 50*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	reached, err := strconv.ParseFloat(eval(t, p, `String(window.reached)`), 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// painting takes the speculative download of the image
+	for loaded := false; !loaded; {
+		if _, err := cp.Frame(CompositeOptions{Scale: 1}); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Do(func(c *Context) { loaded = c.lyState().paintable("http://site.test/late.png") != nil })
+		if !loaded {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatal("the image was not painted")
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for path, want := range map[string]int{"/late.js": 1, "/late.mjs": 1, "/late.css": 1, "/late.png": 1, "/lazy.png": 0} {
+		if served[path] != want {
+			t.Errorf("%s served %d times, want %d", path, served[path], want)
+		}
+		if want > 0 && float64(requested[path].UnixMicro())/1000 >= reached {
+			t.Errorf("%s requested %.0fms after the parser reached it", path, float64(requested[path].UnixMicro())/1000-reached)
 		}
 	}
 }

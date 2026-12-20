@@ -151,6 +151,7 @@ type docState struct {
 	importCredentials       bool                    // an import() from a use-credentials classic script is being fetched
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
 	imgPreloads             map[string]*imgPrefetch // URL -> unconsumed speculative image fetch
+	imgShared               map[string]*imgPrefetch // URL -> image download painting has not taken (image_loader.go)
 	specURLs                map[string]bool         // URLs fetched while parsing (speculate.go)
 	linkHints               map[*html.Node]bool
 	hintedURLs              map[string]bool

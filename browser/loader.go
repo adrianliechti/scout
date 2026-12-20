@@ -65,6 +65,10 @@ type resourceRequest struct {
 	client     *Context
 	controller *swVersion
 	noWorker   bool // goes to the network (a navigation preload)
+	// cache is the request's fetch cache mode for the HTTP cache
+	// (httpcache.go): "" (default), no-store, reload, no-cache,
+	// force-cache or only-if-cached
+	cache string
 }
 
 type resourceResponse struct {
@@ -108,6 +112,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
+		cache: map[bool]string{true: "no-cache"}[req.reload], // (a reload revalidates the document)
 		onRedirect: func(next *http.Request, via []*http.Request) {
 			// net/http otherwise uses the previous hop's URL, even for
 			// noreferrer or a navigation from an embedded data: page.
@@ -238,6 +243,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	}
 	if r.noCookie {
 		ctx = withoutCookies(ctx)
+	}
+	if p.b.cache != nil {
+		ctx = withCache(ctx, cacheRequest{partition: cachePartition(r), mode: r.cache})
 	}
 	hreq, err := http.NewRequestWithContext(ctx, r.method, r.url.String(), body)
 	if err != nil {

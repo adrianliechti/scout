@@ -36,6 +36,12 @@ one `browser.Browser`, with separate history, scroll positions and
 inspectors. A hidden tab stops painting. Closing its socket releases the
 page. Closing the last tab opens the start page.
 
+[`main.go`](main.go) gives the `browser.Browser` an HTTP cache on disk
+(`browser.DirCache`) in `Scout/http` under the user's cache directory, so
+that pages load their scripts, style sheets and images from it on later
+visits and runs. Set `SCOUT_CACHE` to use another directory, or
+`SCOUT_CACHE=off` to go without one.
+
 [`window.go`](window.go) opens further windows (File › New Window, or
 Open Link in New Window) with the same interface. The tabs of every
 window share the one `browser.Browser`. Each window gets a go-shell

@@ -5,7 +5,6 @@ import (
 	"image"
 	"maps"
 	"math"
-	"net/url"
 	"slices"
 	"time"
 
@@ -39,12 +38,9 @@ type loopFrame struct {
 	full bool
 	// set on the loop, with the Compositor's mu held: ran, the frame ran
 	// (a frame off the loop then gives way to it)
-	ran   bool
-	f     CompositorFrame
-	err   error
-	fetch []string
-	base  *url.URL
-	doc   *Context
+	ran bool
+	f   CompositorFrame
+	err error
 }
 
 // queue queues a frame on the event loop.
@@ -59,6 +55,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 				if o.Before != nil {
 					o.Before(c)
 				}
+				cp.loader.merge(c) // (the images that arrived, before the layout)
 				c.layoutTree()
 			}
 			cp.mu.Lock()
@@ -71,8 +68,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 				q.err = errors.New("composite: no document")
 				return
 			}
-			q.f, q.fetch, q.err = cp.frame(c, o)
-			q.base, q.doc = c.url, c
+			q.f, q.err = cp.frame(c, o)
 		})
 		if err != nil {
 			// the page closed: the task may run still, later, and then
@@ -87,14 +83,13 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 	return q
 }
 
-// take returns the frame of a loop frame that is done, and fetches the
-// images it found missing.
+// take returns the frame of a loop frame that is done.
 func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
+	cp.mu.Lock()
+	cp.more = false
+	cp.mu.Unlock()
 	if q.err != nil {
 		return CompositorFrame{}, q.err
-	}
-	if len(q.fetch) > 0 {
-		cp.loader.fetch(q.fetch, q.base, q.doc)
 	}
 	return q.f, nil
 }
@@ -369,8 +364,16 @@ func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFram
 	cp.track(y, time.Now())
 	jobs := cp.jobs(o, f.TileSize, x, y, vw, vh, &f, false, s)
 	if len(jobs) == 0 && len(f.Drops) == 0 {
+		if cp.more {
+			// The frame before had more to paint, and the scrolling has
+			// slowed since: what it would have painted is no longer
+			// wanted. A frame with nothing new says so.
+			cp.more = false
+			return f, true
+		}
 		return f, false // (nothing to show: wait for the loop)
 	}
 	cp.paint(jobs, s.tree, s.opt, o, &f, func(l *compLayer) []layout.DisplayItem { return s.items[l] })
+	cp.more = f.More
 	return f, true
 }

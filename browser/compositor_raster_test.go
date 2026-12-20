@@ -74,12 +74,12 @@ func TestCompositorRasterWhileBusy(t *testing.T) {
 	w.check(p, "first frame")
 
 	// a task that holds the loop until the frames are painted
-	release, busy := make(chan struct{}), make(chan struct{})
+	release, busy, started := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
-		_ = p.Do(func(*Context) { <-release })
+		_ = p.Do(func(*Context) { close(started); <-release })
 		close(busy)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-started // (on a loaded machine the task may start late: a frame on the loop would paint first)
 	painted := make(chan struct{})
 	go func() {
 		select {
