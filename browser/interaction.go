@@ -506,19 +506,33 @@ func (c *Context) moveCaret(t *html.Node, k KeyInit) {
 			key = "ArrowUp"
 		}
 	}
+	// ArrowLeft and ArrowRight are now line-left and line-right: they
+	// move the caret backward and forward, the other way in a right-to-
+	// left field (Chrome moves it logically, by the block's direction)
+	back := "ArrowLeft"
+	if b.Style.RTL {
+		back = "ArrowRight"
+	}
 	if k.Modifiers&4 != 0 {
 		switch key {
-		case "ArrowLeft":
+		case back:
 			key = "Home"
-		case "ArrowRight":
+		case "ArrowLeft", "ArrowRight":
 			key = "End"
 		}
 	}
 	switch key {
 	case "ArrowLeft", "ArrowRight":
+		// a selection collapses to its line-left or line-right end: its
+		// start or end as its text runs, or as the block's direction
+		// when its ends run different ways
+		left := !b.Style.RTL
+		if a, z := field.RTLText(min(anchor, pos), false), field.RTLText(max(anchor, pos), true); a == z {
+			left = !a
+		}
 		if extend || anchor == pos {
-			pos = field.Step(pos, key == "ArrowRight")
-		} else if key == "ArrowLeft" {
+			pos = field.Step(pos, key != back)
+		} else if (key == "ArrowLeft") == left {
 			pos = min(anchor, pos)
 		} else {
 			pos = max(anchor, pos)

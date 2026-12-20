@@ -160,6 +160,25 @@ func (l FieldLine) Spans(start, end int) [][2]float64 {
 	return out
 }
 
+// RTLText reports whether the character after offset (before it, when
+// before is set) runs right to left.
+func (f *TextField) RTLText(offset int, before bool) bool {
+	i := f.LineAt(offset)
+	if before && offset > 0 && offset == f.Lines[i].Start && i > 0 {
+		i--
+	}
+	l := f.Lines[i]
+	if l.cl == nil {
+		return false
+	}
+	k := l.stopAt(offset)
+	if before {
+		k--
+	}
+	k = max(0, min(k, len(l.cl)-1))
+	return len(l.cl) > 0 && l.cl[k].level&1 == 1
+}
+
 // FieldRun is a run of a line's text in one direction.
 type FieldRun struct {
 	Text string  // in logical order
