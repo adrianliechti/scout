@@ -15,6 +15,7 @@ import (
 	"github.com/adrianliechti/scout/app/desktop/engine"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/layout"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -68,7 +69,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		}
 		switch in.Type {
 		case "resize", "scroll", "hidden", "disconnect":
-			if hasSurface && (in.Type != "resize" || in.validViewport()) {
+			if hasSurface && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
 				case v.events <- event{"viewport", in}:
 				case <-ctx.Done():
@@ -80,23 +81,72 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// The viewport of a resize or open: Width and Height in CSS px of the
+// page, which Zoom (the page zoom) makes CSS px of the window, and Scale
+// device px per CSS px of the page. Left and Top place it in the window
+// (CSS px of the window), Ratio device px per CSS px of the window. Render
+// is the scale to render the page at while a pinch magnifies it, which a
+// magnify changes when the pinch ends (with the viewport, unchanged).
+//
+// A scroll scrolls the page to Mouse.X, Y (CSS px of the page). The window
+// shows the Visual part of its viewport, which a pinch magnifies Pinch
+// times (1 or 0: none, and all of it).
 type input struct {
 	Type, Text           string
 	Width, Height, Scale float64
 	Left, Top, Ratio     float64
+	Zoom, Render         float64
+	Pinch                float64
+	Visual               layout.Rect
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
 	Hidden, Scroll, Dark bool
 }
 
+// Limits of the viewport: at most maxScale device px per CSS px of the
+// page, maxPixels device px in all, page zoom from minZoom to maxZoom and
+// pinches up to maxPinch.
+const (
+	maxScale  = 16
+	maxPixels = 32 << 20
+	minZoom   = 0.25
+	maxZoom   = 5
+	maxPinch  = 5
+)
+
 func (in input) validSize() bool {
 	return in.Width >= 1 && in.Width <= 8192 && in.Height >= 1 && in.Height <= 8192 &&
-		in.Scale > 0 && in.Scale <= 4 && in.Width*in.Height*in.Scale*in.Scale <= 32<<20
+		in.Scale > 0 && in.Scale <= maxScale && in.Width*in.Height*in.Scale*in.Scale <= maxPixels
 }
 
 func (in input) validViewport() bool {
-	return in.validSize() && in.Ratio >= 0.25 && in.Ratio <= 16 && math.Abs(in.Left) <= 32768 && math.Abs(in.Top) <= 32768
+	return in.validSize() && in.Ratio >= 0.25 && in.Ratio <= 16 && math.Abs(in.Left) <= 32768 && math.Abs(in.Top) <= 32768 &&
+		(in.Zoom == 0 || in.Zoom >= minZoom && in.Zoom <= maxZoom)
+}
+
+// render is the scale to render the page at while a pinch magnifies it,
+// 0 for the page's own.
+func (in input) render() float64 {
+	if in.Render > in.Scale && in.Render <= maxScale && in.Width*in.Height*in.Render*in.Render <= maxPixels {
+		return in.Render
+	}
+	return 0
+}
+
+// visual is the part of the viewport a pinch shows, empty for all of it.
+func (in input) visual() layout.Rect {
+	if in.Pinch <= 1 || !in.validPinch() {
+		return layout.Rect{}
+	}
+	return in.Visual
+}
+
+func (in input) validPinch() bool {
+	v := in.Visual
+	finite := func(x float64) bool { return math.Abs(x) <= 1<<20 } // (not NaN)
+	return in.Pinch == 0 || in.Pinch >= 1 && in.Pinch <= maxPinch &&
+		finite(v.X) && finite(v.Y) && v.W >= 0 && v.H >= 0 && finite(v.W) && finite(v.H)
 }
 
 func (in input) apply(t *engine.Tab) {
@@ -105,6 +155,11 @@ func (in input) apply(t *engine.Tab) {
 	case "resize":
 		if in.validSize() {
 			t.Resize(in.Width, in.Height, in.Scale)
+			t.Magnify(in.render())
+		}
+	case "magnify":
+		if in.validSize() {
+			t.Magnify(in.render())
 		}
 	case "hidden":
 		t.SetHidden(in.Hidden)
@@ -132,6 +187,7 @@ func (in input) apply(t *engine.Tab) {
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
 		t.ScrollTo(m.X, m.Y, in.Seq)
+		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)
 	case "insert":

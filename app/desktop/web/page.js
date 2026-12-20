@@ -1,6 +1,24 @@
 // The web view owns input, document geometry and scrolling. In canvas mode
 // it also applies the compositor's pixel updates in paint order.
+//
+// Two zooms scale the page. The page zoom (Zoom In, Zoom Out) lays the page
+// out in a viewport that many times smaller, at as many more device pixels
+// per CSS px, as browsers zoom pages. A pinch magnifies the page without
+// laying it out again, as Safari does: the window shows part of the
+// viewport, the visual viewport, which scrolls within the viewport and
+// pushes it along at its edges, as in Chrome. Spreading two fingers
+// magnifies the page up to maxPinch times; pinching them shrinks it back,
+// to no less than its size.
 const mac = navigator.platform.startsWith('Mac');
+
+// Safari's page zoom levels
+export const zoomLevels = [0.5, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const maxPinch = 5;
+// At most maxScale device px per CSS px of the page, and maxPixels device
+// px for a viewport of the page (see input.validSize in tab.go).
+const maxScale = 16, maxPixels = 32e6;
+// A pinch reported as wheel events ends this long (ms) after the last.
+const pinchEnd = 200;
 
 export class Page {
   constructor(panel, send) {
@@ -12,11 +30,39 @@ export class Page {
     this.scrollers = [];
     this.overlay = document.createElement('div');
     this.overlay.className = 'highlight';
+    // the page zoom (CSS px of the window per CSS px of the page), the
+    // pinch, and the pinch the page's tiles are rendered for
+    this.zoom = 1;
+    this.pinch = this.rendered = 1;
+    // the page's scroll position, and where the visual viewport is in the
+    // viewport (CSS px of the page)
+    this.scroll = { x: 0, y: 0 };
+    this.visual = { x: 0, y: 0 };
+    // the document's scrollable size (CSS px of the page), and whether the
+    // user may scroll it on either axis
+    this.doc = { width: 0, height: 0, x: true, y: true };
+    this.pointer = { x: 0, y: 0 }; // where the mouse is (client coordinates)
     this.view.onscroll = () => {
+      this.follow();
       this.position();
-      this.send('scroll', { Mouse: { X: this.view.scrollLeft, Y: this.view.scrollTop }, Seq: ++this.seq });
+      this.report();
     };
     this.view.addEventListener('wheel', e => this.wheel(e), { passive: false });
+    // WebKit reports a pinch on the trackpad as gesture events, whose scale
+    // grows from 1 as the fingers spread.
+    this.view.addEventListener('gesturestart', e => {
+      e.preventDefault();
+      this.gesture = 1;
+    });
+    this.view.addEventListener('gesturechange', e => {
+      e.preventDefault();
+      this.magnify(e.scale / this.gesture, e.clientX ?? this.pointer.x, e.clientY ?? this.pointer.y);
+      this.gesture = e.scale;
+    });
+    this.view.addEventListener('gestureend', e => {
+      e.preventDefault();
+      this.settle();
+    });
     this.view.oncontextmenu = e => e.preventDefault();
     this.view.onpointerdown = e => this.view.setPointerCapture(e.pointerId);
     this.view.onmousedown = e => {
@@ -25,11 +71,14 @@ export class Page {
       if (e.button === 3 || e.button === 4) return send(e.button === 3 ? 'back' : 'forward');
       // On macOS a Control-click is a right-click, till the button goes up.
       this.secondary = mac && e.button === 0 && e.ctrlKey;
-      send('down', { Mouse: mouse(e, this.secondary) });
+      send('down', { Mouse: this.mouse(e, this.secondary) });
     };
-    this.view.onmousemove = this.view.onmouseleave = e => send('move', { Mouse: mouse(e, this.secondary) });
+    this.view.onmousemove = this.view.onmouseleave = e => {
+      this.pointer = { x: e.clientX, y: e.clientY };
+      send('move', { Mouse: this.mouse(e, this.secondary) });
+    };
     this.view.onmouseup = e => {
-      send('up', { Mouse: mouse(e, this.secondary && e.button === 0) });
+      send('up', { Mouse: this.mouse(e, this.secondary && e.button === 0) });
       if (e.button === 0) this.secondary = false;
     };
     // Native Edit menu actions may arrive without a key event. Only a
@@ -53,11 +102,136 @@ export class Page {
     };
   }
 
+  // size is the viewport, in CSS px of the page, and the device px per CSS
+  // px to lay the page out for (Scale) and to render it at (Render, for the
+  // pinch rendered).
   size() {
-    const Width = Math.min(8192, this.view.clientWidth), Height = Math.min(8192, this.view.clientHeight);
-    const Scale = Math.min(devicePixelRatio, 4, Math.sqrt(32000000 / (Width * Height)));
+    const { width, height } = this.viewport();
+    const Width = Math.min(8192, width), Height = Math.min(8192, height);
+    const most = Math.min(maxScale, Math.sqrt(maxPixels / (Width * Height)));
+    const Scale = Math.min(devicePixelRatio * this.zoom, most);
+    const Render = Math.min(Scale * this.rendered, most);
     const { left: Left, top: Top } = this.view.getBoundingClientRect();
-    return { Width, Height, Scale, Left, Top, Ratio: devicePixelRatio };
+    return { Width, Height, Scale, Left, Top, Ratio: devicePixelRatio, Zoom: this.zoom, Render };
+  }
+
+  // viewport is the viewport's size in CSS px of the page.
+  viewport() {
+    return { width: this.view.clientWidth / this.zoom, height: this.view.clientHeight / this.zoom };
+  }
+
+  // resized tells Scout the viewport's new size, and keeps the visual
+  // viewport within it.
+  resized() {
+    this.send('resize', this.size());
+    if (this.pinch > 1) {
+      this.place(this.scroll.x + this.visual.x, this.scroll.y + this.visual.y);
+      this.report();
+    }
+  }
+
+  // reset forgets the pinch, for a new page in the tab.
+  reset() {
+    this.seq = 0;
+    this.pinch = this.rendered = 1;
+    this.visual = { x: 0, y: 0 };
+  }
+
+  // setZoom sets the page zoom: Scout lays the page out anew in a viewport
+  // as many times smaller, where it was scrolled. It ends a pinch.
+  setZoom(zoom) {
+    if (zoom === this.zoom) return;
+    const x = this.scroll.x + this.visual.x, y = this.scroll.y + this.visual.y;
+    this.zoom = zoom;
+    this.pinch = this.rendered = 1;
+    this.place(x, y);
+    this.send('resize', this.size());
+    this.report();
+  }
+
+  // unpinch shows the page at its size again, from where the pinch showed
+  // it.
+  unpinch() {
+    if (this.pinch === 1) return;
+    this.pinch = 1;
+    this.place(this.scroll.x + this.visual.x, this.scroll.y + this.visual.y);
+    this.report();
+    this.settle();
+  }
+
+  // magnify pinches the page by factor around a point of the window (client
+  // coordinates), which stays where it is.
+  magnify(factor, x, y) {
+    const from = this.pinch, to = Math.min(maxPinch, Math.max(1, from * factor));
+    if (!Number.isFinite(to) || to === from) return;
+    const r = this.view.getBoundingClientRect(), z = this.zoom;
+    const dx = (x - r.left) / z * (1 / from - 1 / to), dy = (y - r.top) / z * (1 / from - 1 / to);
+    this.pinch = to;
+    this.place(this.scroll.x + this.visual.x + dx, this.scroll.y + this.visual.y + dy);
+    this.report();
+  }
+
+  // settle renders the page anew for the pinch, sharp, once it ended (as
+  // far as maxPixels allows).
+  settle() {
+    clearTimeout(this.settling);
+    if (this.rendered === this.pinch) return;
+    this.rendered = this.pinch;
+    this.send('magnify', this.size());
+  }
+
+  // place shows the visual viewport from (x, y) of the document, as far as
+  // the page lets it.
+  place(x, y) {
+    const { width, height } = this.viewport(), p = this.pinch, k = this.zoom * p;
+    const h = along(x, this.scroll.x, width, width / p, this.doc.width, this.doc.x);
+    const v = along(y, this.scroll.y, height, height / p, this.doc.height, this.doc.y);
+    this.scroll = { x: h.scroll, y: v.scroll };
+    this.visual = { x: h.visual, y: v.visual };
+    this.fit();
+    this.view.scrollTo({ left: (h.scroll + h.visual) * k, top: (v.scroll + v.visual) * k, behavior: 'instant' });
+    this.position();
+  }
+
+  // follow takes the window's scroll position, where the user scrolled.
+  follow() {
+    const k = this.zoom * this.pinch, x = this.view.scrollLeft / k, y = this.view.scrollTop / k;
+    if (this.pinch === 1) {
+      this.scroll = { x, y };
+      this.visual = { x: 0, y: 0 };
+      return;
+    }
+    const { width, height } = this.viewport(), p = this.pinch;
+    const h = along(x, this.scroll.x, width, width / p, this.doc.width, this.doc.x);
+    const v = along(y, this.scroll.y, height, height / p, this.doc.height, this.doc.y);
+    this.scroll = { x: h.scroll, y: v.scroll };
+    this.visual = { x: h.visual, y: v.visual };
+    // (the page does not scroll that far on an axis)
+    const left = (h.scroll + h.visual) * k, top = (v.scroll + v.visual) * k;
+    if (Math.abs(left - this.view.scrollLeft) > 1 || Math.abs(top - this.view.scrollTop) > 1) {
+      this.view.scrollTo({ left, top, behavior: 'instant' });
+    }
+  }
+
+  // report tells Scout where the window scrolled the page, and the part of
+  // the viewport it shows.
+  report() {
+    const { width, height } = this.viewport(), p = this.pinch;
+    this.send('scroll', {
+      Mouse: { X: this.scroll.x, Y: this.scroll.y }, Seq: ++this.seq,
+      Pinch: p, Visual: { X: this.visual.x, Y: this.visual.y, W: width / p, H: height / p },
+    });
+  }
+
+  // fit sizes the document in the window, at the page zoom and pinch. The
+  // user may scroll a page they magnified on either axis.
+  fit() {
+    const k = this.zoom * this.pinch, pinched = this.pinch > 1;
+    if (this.k !== k) this.page.style.zoom = this.k = k;
+    this.page.style.width = this.doc.width + 'px';
+    this.page.style.height = this.doc.height + 'px';
+    this.view.style.overflowX = this.doc.x || pinched ? 'auto' : 'hidden';
+    this.view.style.overflowY = this.doc.y || pinched ? 'auto' : 'hidden';
   }
 
   apply(buffer) {
@@ -115,13 +289,16 @@ export class Page {
     if (f.WheelCanceled) this.handlesWheel = true;
     const { R, G, B, A } = f.Background;
     this.page.style.background = 'rgba(' + [R, G, B, A / 255].join(',') + ')';
-    this.page.style.width = f.Width + 'px';
-    this.page.style.height = f.Height + 'px';
-    this.view.style.overflowX = f.UserScrollX ? 'auto' : 'hidden';
-    this.view.style.overflowY = f.UserScrollY ? 'auto' : 'hidden';
+    this.doc = { width: f.Width, height: f.Height, x: f.UserScrollX, y: f.UserScrollY };
+    this.fit();
     // Never undo a newer local scroll with an older frame from Scout.
     if (f.PageScrolled && f.UserSeq === this.seq) {
-      this.view.scrollTo({ left: f.X, top: f.Y, behavior: f.Smooth ? 'smooth' : 'instant' });
+      const k = this.zoom * this.pinch;
+      this.scroll = { x: f.X, y: f.Y };
+      this.view.scrollTo({
+        left: (f.X + this.visual.x) * k, top: (f.Y + this.visual.y) * k,
+        behavior: f.Smooth && this.pinch === 1 ? 'smooth' : 'instant',
+      });
     }
     this.position();
     if (!f.Native) this.send('painted');
@@ -135,7 +312,7 @@ export class Page {
   }
 
   position() {
-    const x = this.view.scrollLeft, y = this.view.scrollTop;
+    const { x, y } = this.scroll;
     for (const { node, info } of this.layers.values()) {
       if (info.Kind === 0) continue;
       let dx = x, dy = y; // fixed layer
@@ -151,21 +328,50 @@ export class Page {
   // The web view scrolls the document. Scout handles nested scroll
   // containers and pages which cancel the default wheel action.
   wheel(e) {
-    const m = mouse(e);
-    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.view.clientHeight : 1;
+    // Chromium reports a pinch on the touchpad as wheel events with the
+    // Control key, and so a mouse wheel turned with it.
+    if (e.ctrlKey && !mac) return this.zoomWheel(e);
+    const m = this.mouse(e), k = this.zoom * this.pinch;
+    const scale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? this.view.clientHeight : 1) / k;
     m.DeltaX = e.deltaX * scale;
     m.DeltaY = e.deltaY * scale;
     const vertical = Math.abs(m.DeltaY) >= Math.abs(m.DeltaX);
     const overflow = vertical ? this.view.style.overflowY : this.view.style.overflowX;
     const Scroll = this.handlesWheel || overflow === 'hidden' || this.scrollers.some(s => {
-      const x = m.X + (s.Fixed ? 0 : this.view.scrollLeft) - s.Rect.X;
-      const y = m.Y + (s.Fixed ? 0 : this.view.scrollTop) - s.Rect.Y;
+      const x = m.X + (s.Fixed ? 0 : this.scroll.x) - s.Rect.X;
+      const y = m.Y + (s.Fixed ? 0 : this.scroll.y) - s.Rect.Y;
       if (x < 0 || y < 0 || x >= s.Rect.W || y >= s.Rect.H) return false;
       return (s.X && canScroll(m.DeltaX, s.ScrollX, s.MaxX)) ||
              (s.Y && canScroll(m.DeltaY, s.ScrollY, s.MaxY));
     });
     if (Scroll) e.preventDefault();
     this.send('wheel', { Mouse: m, Scroll });
+  }
+
+  // zoomWheel pinches for small steps; whole notches of a mouse wheel zoom
+  // the page in or out (onzoom), as in Chrome.
+  zoomWheel(e) {
+    e.preventDefault();
+    if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) {
+      if (e.deltaY) this.onzoom?.(e.deltaY < 0 ? 1 : -1);
+      return;
+    }
+    this.magnify(Math.exp(-e.deltaY / 100), e.clientX, e.clientY);
+    clearTimeout(this.settling);
+    this.settling = setTimeout(() => this.settle(), pinchEnd);
+  }
+
+  // mouse is where a mouse event is in CSS px of the page's viewport.
+  // secondary reports the left button as the right one.
+  mouse(e, secondary = false) {
+    const r = this.view.getBoundingClientRect(), k = this.zoom * this.pinch;
+    let { button: Button, buttons: Buttons } = e;
+    if (secondary) {
+      if (Button === 0) Button = 2;
+      if (Buttons & 1) Buttons = (Buttons & ~1) | 2;
+    }
+    return { X: (e.clientX - r.left) / k + this.visual.x, Y: (e.clientY - r.top) / k + this.visual.y,
+             Button, Buttons, ClickCount: e.detail || 1, Modifiers: modifiers(e) };
   }
 
   highlight(h) {
@@ -179,13 +385,30 @@ export class Page {
     const label = document.createElement('span');
     label.textContent = h.Label;
     label.style.left = Math.max(0, h.Border.X) + 'px';
-    label.style.top = Math.max(this.view.scrollTop, h.Border.Y - 26) + 'px';
+    label.style.top = Math.max(this.scroll.y + this.visual.y, h.Border.Y - 26) + 'px';
     this.overlay.append(label);
   }
 }
 
 function tileKey(ref) { return ref.X + ',' + ref.Y; }
 function canScroll(delta, pos, max) { return delta < 0 ? pos > 0 : delta > 0 && pos < max; }
+function clamp(v, min, max) { return Math.min(Math.max(v, min), max); }
+
+// along places the visual viewport, part long, at x on an axis of the
+// document (length long), whose viewport (view long) is scrolled to scroll.
+// The visual viewport moves within the viewport and pushes it along at its
+// edges, unless the user may not scroll the document on the axis. It
+// returns the viewport's scroll position and the visual viewport's in it.
+export function along(x, scroll, view, part, length, user) {
+  length = Math.max(length, view);
+  if (user) {
+    x = clamp(x, 0, length - part);
+    scroll = clamp(scroll, Math.max(0, x + part - view), Math.min(x, length - view));
+  } else {
+    x = clamp(x, scroll, scroll + view - part);
+  }
+  return { scroll, visual: x - scroll };
+}
 
 // layout.StickyConstraint.Offset on one axis. Null insets mean auto.
 function shift(scroll, view, pos, size, start, length, before, after) {
@@ -197,16 +420,4 @@ function shift(scroll, view, pos, size, start, length, before, after) {
 
 function modifiers(e) {
   return +e.altKey + 2 * e.ctrlKey + 4 * e.metaKey + 8 * e.shiftKey;
-}
-
-// secondary reports the left button as the right one.
-function mouse(e, secondary = false) {
-  const rect = e.currentTarget.getBoundingClientRect();
-  let { button: Button, buttons: Buttons } = e;
-  if (secondary) {
-    if (Button === 0) Button = 2;
-    if (Buttons & 1) Buttons = (Buttons & ~1) | 2;
-  }
-  return { X: e.clientX - rect.left, Y: e.clientY - rect.top, Button,
-           Buttons, ClickCount: e.detail || 1, Modifiers: modifiers(e) };
 }

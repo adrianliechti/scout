@@ -32,6 +32,8 @@ func main() {
 		Renderer:   renderer,
 		OnShutdown: shutdown,
 		Width:      1280, Height: 800, MinWidth: 480, MinHeight: 320,
+		// The page zooms, not the window's interface.
+		ZoomCommands: true,
 		TitleBar: shell.TitleBarOptions{
 			Overlay: true, Height: 40, ControlsOffsetX: 6, ControlsOffsetY: 4,
 		},

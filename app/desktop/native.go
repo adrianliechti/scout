@@ -19,16 +19,22 @@ type drawingSurface interface {
 }
 
 type nativePage struct {
-	surface      drawingSurface
-	bounds       image.Rectangle
-	ratio, scale float64
-	hidden       bool
-	x, y         float64
-	seq          uint64
-	nextID       uint64
-	layers       []browser.CompositorLayer
-	tiles        map[browser.TileRef]*nativeTile
-	ordered      map[int][]*nativeTile
+	surface drawingSurface
+	bounds  image.Rectangle
+	// device px per CSS px of the window, the page zoom (CSS px of the
+	// window per CSS px of the page), and the frames' device px per CSS px
+	// of the page
+	ratio, zoom, scale float64
+	hidden             bool
+	x, y               float64 // the page's scroll position
+	seq                uint64
+	// a pinch magnifies the viewport pinch times, showing it from vx, vy
+	// (CSS px of the page's viewport)
+	pinch, vx, vy float64
+	nextID        uint64
+	layers        []browser.CompositorLayer
+	tiles         map[browser.TileRef]*nativeTile
+	ordered       map[int][]*nativeTile
 	overlays
 	// video returns a player's video (the tab's mediaHost), videoIDs the
 	// shell layer of each video layer.
@@ -46,22 +52,35 @@ type nativeTile struct {
 func (n *nativePage) viewport(in input) {
 	switch in.Type {
 	case "open", "resize":
-		n.ratio = in.Ratio
-		n.bounds = image.Rect(n.pixel(in.Left), n.pixel(in.Top), n.pixel(in.Left+in.Width), n.pixel(in.Top+in.Height))
+		n.ratio, n.zoom = in.Ratio, cmp.Or(in.Zoom, 1)
+		w, h := in.Width*n.zoom, in.Height*n.zoom
+		n.bounds = image.Rect(n.pixel(in.Left), n.pixel(in.Top), n.pixel(in.Left+w), n.pixel(in.Top+h))
 		if in.Type == "open" {
 			n.hidden = in.Hidden
+			n.pinch = 1
 		}
 	case "hidden":
 		n.hidden = in.Hidden
 	case "scroll":
 		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y, in.Seq
+		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
+		if n.pinch == 1 {
+			n.vx, n.vy = 0, 0
+		}
 	case "disconnect":
 		n.highlight = nil
 	}
 }
 
+// pixel converts CSS px of the window to device px.
 func (n *nativePage) pixel(css float64) int {
 	return int(math.Round(css * n.ratio))
+}
+
+// device converts CSS px of the page's viewport, from where a pinch shows
+// it, to device px of the surface.
+func (n *nativePage) device(css float64) int {
+	return int(math.Round(css * n.ratio * n.zoom * max(1, n.pinch)))
 }
 
 func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
@@ -150,10 +169,10 @@ func (n *nativePage) present() error {
 			}
 			continue
 		}
-		dx, dy := -n.x, -n.y
+		dx, dy := -n.x-n.vx, -n.y-n.vy
 		switch l.Kind {
 		case browser.FixedLayer:
-			dx, dy = 0, 0
+			dx, dy = -n.vx, -n.vy
 		case browser.StickyLayer:
 			x, y := l.Sticky.Offset(n.x, n.y)
 			dx += x
@@ -162,8 +181,8 @@ func (n *nativePage) present() error {
 		// Round shared edges together at fractional DPI.
 		for _, t := range n.ordered[l.ID] {
 			x, y := t.x+dx, t.y+dy
-			left, top := n.pixel(x), n.pixel(y)
-			right, bottom := n.pixel(x+float64(t.size.X)/n.scale), n.pixel(y+float64(t.size.Y)/n.scale)
+			left, top := n.device(x), n.device(y)
+			right, bottom := n.device(x+float64(t.size.X)/n.scale), n.device(y+float64(t.size.Y)/n.scale)
 			r := image.Rect(left, top, max(left+1, right), max(top+1, bottom))
 			order = append(order, shell.Layer{ID: t.id, Size: t.size, Bounds: r, Updates: t.updates})
 			t.updates = nil
@@ -185,9 +204,9 @@ func (n *nativePage) videoLayer(l browser.CompositorLayer) (shell.Layer, bool) {
 	if v == nil {
 		return shell.Layer{}, false
 	}
-	dx, dy := -n.x, -n.y
+	dx, dy := -n.x-n.vx, -n.y-n.vy
 	if p.Fixed {
-		dx, dy = 0, 0
+		dx, dy = -n.vx, -n.vy
 	}
 	if p.Stuck {
 		x, y := l.Sticky.Offset(n.x, n.y)
@@ -195,7 +214,7 @@ func (n *nativePage) videoLayer(l browser.CompositorLayer) (shell.Layer, bool) {
 		dy += y
 	}
 	x, y := p.Rect.X+dx, p.Rect.Y+dy
-	r := image.Rect(n.pixel(x), n.pixel(y), n.pixel(x+p.Rect.W), n.pixel(y+p.Rect.H))
+	r := image.Rect(n.device(x), n.device(y), n.device(x+p.Rect.W), n.device(y+p.Rect.H))
 	if r.Empty() {
 		return shell.Layer{}, false
 	}

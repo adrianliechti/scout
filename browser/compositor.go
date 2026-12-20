@@ -113,6 +113,10 @@ type CompositeOptions struct {
 	// page holds the frame back, Frame paints the tiles there off the
 	// event loop (see Compositor.raster).
 	Window func() (x, y float64, scrolled bool)
+	// Visual, unless empty, is the part of the viewport the window shows
+	// (CSS px of the viewport) while it magnifies the page, as a pinch
+	// does: the tiles in view, and those painted ahead, are this part's.
+	Visual layout.Rect
 }
 
 // LayerKind is how a layer moves when the viewport scrolls.
@@ -976,6 +980,9 @@ type compJob struct {
 // paint (raster).
 func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f *CompositorFrame, live bool, snap *compSnap) []compJob {
 	s := f.Scale
+	if v := o.Visual; v.W > 0 && v.H > 0 {
+		sx, sy, vw, vh = sx+v.X, sy+v.Y, min(v.W, vw), min(v.H, vh)
+	}
 	doc := image.Rect(0, 0, cp.pw, cp.ph)
 	view := image.Rect(int(math.Floor(sx*s)), int(math.Floor(sy*s)),
 		int(math.Ceil((sx+vw)*s)), int(math.Ceil((sy+vh)*s))).Intersect(doc)

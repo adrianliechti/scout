@@ -104,6 +104,63 @@ func TestNativePresentation(t *testing.T) {
 	show(0)
 }
 
+// TestNativeZoom checks how the page zoom and a pinch place the page's
+// layers: the zoom scales CSS px of the page to the window's, and a pinch
+// magnifies the viewport from the part it shows. Fixed layers move with
+// that part, the viewport's own bounds and the link preview do not.
+func TestNativeZoom(t *testing.T) {
+	s := new(recordingSurface)
+	n := nativePage{surface: s}
+	// a 320x200 viewport (CSS px of the window) zoomed to 200%
+	n.viewport(input{Type: "open", Top: 40, Width: 160, Height: 100, Zoom: 2, Ratio: 1.5})
+	p := image.NewRGBA(image.Rect(0, 0, 30, 30)) // at 3 device px per CSS px of the page
+	n.apply(browser.CompositorFrame{
+		Reset: true, LayersChanged: true, TileSize: 30, Scale: 3, Height: 1000,
+		Layers:   []browser.CompositorLayer{{ID: 1}, {ID: 2, Kind: browser.FixedLayer}},
+		Tiles:    []browser.TileUpdate{{TileRef: browser.TileRef{Layer: 1, X: 2, Y: 3}, Size: p.Rect.Size(), Image: p}},
+		Contents: []browser.LayerContent{{Layer: 2, X: 4, Y: 6, Image: p}},
+	}, engine.ScrollState{})
+	n.link = "https://example.com/"
+	present := func() {
+		t.Helper()
+		if err := n.present(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	present()
+	if want := image.Rect(0, 60, 480, 360); s.bounds != want {
+		t.Errorf("viewport %v, want %v", s.bounds, want)
+	}
+	// the tile's CSS px (20, 30, 10 wide) at 3 device px each
+	if want := image.Rect(60, 90, 90, 120); s.layers[0].Bounds != want {
+		t.Errorf("zoomed tile at %v, want %v", s.layers[0].Bounds, want)
+	}
+	status := s.layers[2].Bounds
+	if status.Min.X != 9 || status.Max.Y != 300-9 {
+		t.Errorf("link preview at %v, scaled with the page", status)
+	}
+
+	// a pinch magnifies twice, showing the viewport from (10, 20), and the
+	// page scrolled down by 5
+	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 5}, Seq: 1, Pinch: 2, Visual: layout.Rect{X: 10, Y: 20, W: 80, H: 50}})
+	present()
+	if want := image.Rect(60, 30, 120, 90); s.layers[0].Bounds != want {
+		t.Errorf("magnified tile at %v, want %v", s.layers[0].Bounds, want)
+	}
+	if want := image.Rect(-36, -84, 24, -24); s.layers[1].Bounds != want {
+		t.Errorf("magnified fixed layer at %v, want %v", s.layers[1].Bounds, want)
+	}
+	if s.bounds != image.Rect(0, 60, 480, 360) || s.layers[2].Bounds != status {
+		t.Errorf("a pinch moved the viewport (%v) or the link preview (%v)", s.bounds, s.layers[2].Bounds)
+	}
+
+	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 5}, Seq: 2, Pinch: 1, Visual: layout.Rect{X: 10, Y: 20, W: 160, H: 100}})
+	present()
+	if want := image.Rect(60, 75, 90, 105); s.layers[0].Bounds != want {
+		t.Errorf("tile at %v after the pinch, want %v", s.layers[0].Bounds, want)
+	}
+}
+
 func TestNativeFallback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

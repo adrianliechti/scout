@@ -120,6 +120,30 @@ clicked:
 Inspect, at the end of every menu, opens Scout's inspector on the element
 that was clicked.
 
+### Zoom
+
+View › Zoom In and Zoom Out (⌘+ and ⌘−; on Windows Ctrl with + or −, or
+with the mouse wheel) step through Safari's levels, from 50% to 300%. As
+in browsers, the page is laid out anew in a viewport that many times
+smaller or larger, at as many more device pixels per CSS px: the page
+sees the zoom in `innerWidth` and `devicePixelRatio`. Each site keeps its
+level, which all its tabs in the window share. The address field shows a
+level other than 100%. Clicking it, or Actual Size (⌘0), restores 100%.
+
+Spreading two fingers on the trackpad magnifies the page without laying it
+out again, up to 500%, as in Safari. Pinching them shrinks it back to its
+size, and no further. The magnified part scrolls within the viewport and
+pushes the viewport along at its edges, as in Chrome. While the fingers
+move, the window scales the page's layers. When they lift, Scout renders
+the part shown sharp, up to 32 megapixels for a viewport. Another page,
+another zoom level and Actual Size end the pinch. The page does not see
+the pinch.
+
+The engine renders a magnified page at the window's scale with
+`browser.CompositeOptions.Visual`, which paints the tiles of the part
+shown first. go-shell's `ZoomCommands` gives the View menu's zoom items to
+Scout rather than zooming the window's interface.
+
 ### Shortcuts
 
 | Action | macOS | Windows |
@@ -131,6 +155,8 @@ that was clicked.
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
 | Reload tab | ⌘R | Ctrl+R or F5 |
+| Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
+| Actual size | ⌘0 | Ctrl+0 |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
 
 The start page shows [Scout](engine/standing.svg) above a search field

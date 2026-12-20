@@ -86,8 +86,8 @@ func (n *nativePage) appendOverlays(order []shell.Layer) []shell.Layer {
 		{hl.Margin, 0xf6b26b}, {hl.Border, 0xffe599}, {hl.Padding, 0x93c47d}, {hl.Content, 0x6fa8dc},
 	} {
 		b := box.rect
-		x, y := b.X-n.x, b.Y-n.y
-		r := image.Rect(n.pixel(x), n.pixel(y), n.pixel(x+b.W), n.pixel(y+b.H)).Intersect(image.Rect(0, 0, w, h))
+		x, y := b.X-n.x-n.vx, b.Y-n.y-n.vy
+		r := image.Rect(n.device(x), n.device(y), n.device(x+b.W), n.device(y+b.H)).Intersect(image.Rect(0, 0, w, h))
 		if r.Empty() {
 			n.boxes[i] = false
 			continue
@@ -102,8 +102,8 @@ func (n *nativePage) appendOverlays(order []shell.Layer) []shell.Layer {
 		order = append(order, layer)
 	}
 	l := n.caption(&n.label, math.MaxUint64-1, hl.Label, w)
-	x := max(0, min(w-l.Bounds.Dx(), n.pixel(hl.Border.X-n.x)))
-	y := max(0, n.pixel(hl.Border.Y-n.y-26))
+	x := max(0, min(w-l.Bounds.Dx(), n.device(hl.Border.X-n.x-n.vx)))
+	y := max(0, n.device(hl.Border.Y-n.y-n.vy)-n.pixel(26))
 	l.Bounds = l.Bounds.Add(image.Pt(x, y))
 	return append(order, l)
 }

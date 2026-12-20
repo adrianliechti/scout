@@ -10,6 +10,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/layout"
 )
 
 func TestResolveInput(t *testing.T) {
@@ -235,6 +236,56 @@ func TestTabScrolling(t *testing.T) {
 	if loc.Title != "Tall" || loc.Loading {
 		t.Errorf("location %+v", loc)
 	}
+}
+
+// TestTabZoom zooms a page to 200%, as the window does: its resize
+// listeners find the viewport halved and devicePixelRatio doubled.
+func TestTabZoom(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	page := `<!doctype html><title>Zoom</title><script>
+		addEventListener('resize', () => document.title = innerWidth + ' ' + devicePixelRatio)</script>`
+	tab := NewTab(b, v, 400, 300, 2, false, dataURL(page))
+	defer tab.Close()
+	v.waitFor(t, "the page", func() bool { return v.loc.Title == "Zoom" })
+	tab.Resize(200, 150, 4)
+	v.waitFor(t, "the zoomed page", func() bool { return v.loc.Title != "Zoom" })
+	v.mu.Lock()
+	title := v.loc.Title
+	v.mu.Unlock()
+	if title != "200 4" {
+		t.Errorf("resize listener found %q, want innerWidth 200, devicePixelRatio 4", title)
+	}
+}
+
+// TestTabMagnify renders a page that a pinch magnifies at the scale the
+// window asks for, which the page's devicePixelRatio does not follow, and
+// at the page's own scale again when the pinch ends.
+func TestTabMagnify(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, 400, 300, 2, false, dataURL("<!doctype html><title>Pinch</title><p>Hello"))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Scale == 2 })
+
+	tab.SetVisualViewport(layout.Rect{X: 100, Y: 50, W: 160, H: 120})
+	tab.Magnify(5)
+	v.wait(t, "the magnified page", func(s shown) bool { return s.f.Reset && s.f.Scale == 5 })
+	var ratio string
+	tab.do(func(c *browser.Context) {
+		if r, err := c.Evaluate("devicePixelRatio"); err == nil {
+			ratio = r.String()
+		}
+	})
+	if ratio != "2" {
+		t.Errorf("devicePixelRatio %q while magnified, want 2", ratio)
+	}
+
+	tab.SetVisualViewport(layout.Rect{})
+	tab.Magnify(0)
+	v.wait(t, "the page at its own scale", func(s shown) bool { return s.f.Reset && s.f.Scale == 2 })
 }
 
 // A site reloads after dismissing a dialog. The first frame of the

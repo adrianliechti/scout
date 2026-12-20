@@ -20,6 +20,7 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // View is the window that shows a Tab. Its methods are called from the
@@ -122,6 +123,10 @@ type Tab struct {
 	wheel  *wheel // fired without scrolling
 	pwheel *wheel // fired, and the page scrolls
 	size   viewport
+	// how the window magnifies the page (a pinch): the scale to render it
+	// at (0: the page's), and the part of the viewport it shows (empty: all)
+	render float64
+	visual layout.Rect
 
 	// where the window scrolled the page last (userSeq), and where the
 	// page was then or since (the frames)
@@ -314,6 +319,26 @@ func (t *Tab) Resize(width, height, scale float64) {
 	t.resize = &viewport{width, height, scale}
 	t.mu.Unlock()
 	t.signal(t.wake)
+}
+
+// Magnify renders the page at scale device pixels per CSS px, for a window
+// that magnifies it as a pinch does, rather than at the page's own (see
+// Resize). 0 renders it at the page's again.
+func (t *Tab) Magnify(scale float64) {
+	t.mu.Lock()
+	t.render = scale
+	t.mu.Unlock()
+	t.signal(t.repaint)
+}
+
+// SetVisualViewport tells the tab the part of the viewport (CSS px) that
+// the window shows while it magnifies the page: the tiles there are
+// painted first. An empty part is the whole viewport.
+func (t *Tab) SetVisualViewport(part layout.Rect) {
+	t.mu.Lock()
+	t.visual = part
+	t.mu.Unlock()
+	t.signal(t.repaint)
 }
 
 // ScrollTo tells the page where the window scrolled it (CSS px). seq
@@ -575,8 +600,9 @@ func (t *Tab) applyPending() {
 	t.mu.Unlock()
 
 	if size != nil {
-		t.page.SetViewport(int(math.Round(size.width)), int(math.Round(size.height)))
+		// (the scale first: the page's resize listeners read both)
 		t.page.SetDeviceScaleFactor(size.scale)
+		t.page.SetViewport(int(math.Round(size.width)), int(math.Round(size.height)))
 	}
 	if wh != nil {
 		t.do(func(c *browser.Context) {
@@ -726,10 +752,10 @@ func (t *Tab) paint() {
 			continue
 		}
 		t.mu.Lock()
-		scale := t.size.scale
+		scale, visual := max(t.size.scale, t.render), t.visual
 		t.mu.Unlock()
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full, Before: t.applyScroll, Window: t.window})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full, Before: t.applyScroll, Window: t.window, Visual: visual})
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}

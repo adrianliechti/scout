@@ -1,4 +1,4 @@
-import { Page } from './page.js';
+import { Page, zoomLevels } from './page.js';
 
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
@@ -10,6 +10,10 @@ darkMode.addEventListener('change', e => {
   for (const tab of tabs) tab.send('appearance', { Dark: e.matches });
 });
 let active, dragging, serial = 0;
+// The page zoom of each site (host) other than 100%, which its tabs share,
+// as browsers keep it.
+const zooms = new Map();
+const site = url => { try { return new URL(url).host; } catch { return ''; } };
 
 class Tab {
   constructor(text) {
@@ -51,13 +55,14 @@ class Tab {
       this.item.classList.remove('dragging');
     };
     this.page = new Page(this.panel, (type, data) => this.send(type, data));
+    this.page.onzoom = step => zoom(this, step);
     this.location({ URL: text, Title: '', Loading: true });
     this.connect(text);
   }
 
   connect(text) {
     this.panel.querySelector('[role=alert]').hidden = true;
-    this.page.seq = 0;
+    this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
@@ -90,10 +95,11 @@ class Tab {
     };
   }
 
+  // (Before the socket, open tells the page what it needs.)
   send(Type, data) {
     const msg = JSON.stringify({ Type, ...data });
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(msg);
-    else if (this.socket.readyState === WebSocket.CONNECTING) this.pending.push(msg);
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(msg);
+    else if (this.socket?.readyState === WebSocket.CONNECTING) this.pending.push(msg);
   }
 
   location(loc) {
@@ -107,6 +113,14 @@ class Tab {
     img.hidden = !loc.Icon;
     if (loc.Icon) img.src = loc.Icon;
     this.button.querySelector('svg').style.display = loc.Icon ? 'none' : '';
+    // Another document ends the pinch; another site has its own zoom.
+    const doc = loc.URL.split('#')[0];
+    if (doc !== this.doc) {
+      this.doc = doc;
+      this.site = site(loc.URL);
+      this.page.unpinch();
+      this.page.setZoom(zooms.get(this.site) ?? 1);
+    }
     if (this === active) toolbar();
   }
 
@@ -169,6 +183,21 @@ function activate(tab) {
   toolbar();
 }
 
+// zoom steps the page zoom of a tab's site through zoomLevels: in (1), out
+// (-1), or to the actual size (0), which also ends a pinch.
+function zoom(tab, step) {
+  const z = tab.page.zoom;
+  const next = step === 0 ? 1 : step > 0 ? zoomLevels.find(l => l > z + 1e-6) : zoomLevels.findLast(l => l < z - 1e-6);
+  if (step === 0) tab.page.unpinch();
+  if (next === undefined || next === z) return;
+  if (next === 1) zooms.delete(tab.site);
+  else zooms.set(tab.site, next);
+  for (const t of tabs) {
+    if (t.site === tab.site) t.page.setZoom(next);
+  }
+  toolbar();
+}
+
 function closeTab(tab) {
   const i = tabs.indexOf(tab);
   tabs.splice(i, 1);
@@ -209,6 +238,10 @@ function toolbar() {
   reload.title = loc.Loading ? 'Stop' : 'Reload';
   reload.setAttribute('aria-label', reload.title);
   byId('inspect').setAttribute('aria-pressed', !!active.inspector);
+  const level = byId('zoom'), percent = Math.round(active.page.zoom * 100) + '%';
+  level.hidden = active.page.zoom === 1;
+  level.textContent = percent;
+  level.setAttribute('aria-label', 'Zoom ' + percent + ', reset to actual size');
 }
 
 function focusAddress() {
@@ -239,6 +272,9 @@ function command(name) {
     case 'close': return closeTab(active);
     case 'address': return focusAddress();
     case 'inspect': return active.toggleInspector();
+    case 'zoom-in': return zoom(active, 1);
+    case 'zoom-out': return zoom(active, -1);
+    case 'actual-size': return zoom(active, 0);
     case 'back': case 'forward': case 'reload': case 'stop': case 'home':
       active.send(name);
       active.page.view.focus();
@@ -256,7 +292,9 @@ function shortcut(e) {
   else if (key === 'f12' || ((e.metaKey && e.altKey || e.ctrlKey && e.shiftKey) && key === 'i')) name = 'inspect';
   else if (e.altKey && key === 'arrowleft') name = 'back';
   else if (e.altKey && key === 'arrowright') name = 'forward';
-  else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+  else if ((e.metaKey || e.ctrlKey) && !e.altKey && ['=', '+', '-', '0'].includes(key)) {
+    name = key === '0' ? 'actual-size' : key === '-' ? 'zoom-out' : 'zoom-in';
+  } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
       name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward' }[key];
@@ -270,20 +308,23 @@ function shortcut(e) {
 for (const button of document.querySelectorAll('header > button, nav > button')) {
   button.onclick = () => command(button.id === 'reload' && active.loc.Loading ? 'stop' : button.id);
 }
+byId('zoom').onclick = () => command('actual-size');
 addEventListener('shell:command', e => command(e.detail));
 addEventListener('keydown', shortcut, true);
 document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: document.hidden }));
-const resize = new ResizeObserver(() => active.send('resize', active.page.size()));
-addEventListener('resize', () => active.send('resize', active.page.size()));
+const resize = new ResizeObserver(() => active.page.resized());
+addEventListener('resize', () => active.page.resized());
 
 // The native View menu can reload the entire window. Keep the open
-// addresses for that reload, scoped to this window's session.
+// addresses and zoom levels for that reload, scoped to this window's
+// session.
 addEventListener('pagehide', () => {
-  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), selected: tabs.indexOf(active) }));
+  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), selected: tabs.indexOf(active), zooms: [...zooms] }));
 });
 const saved = JSON.parse(sessionStorage.getItem('tabs'));
 if (saved) {
   sessionStorage.removeItem('tabs');
+  for (const [s, z] of saved.zooms ?? []) zooms.set(s, z);
   for (const url of saved.urls) newTab(url);
   activate(tabs[saved.selected]);
 } else {

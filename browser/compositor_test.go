@@ -547,6 +547,46 @@ func TestCompositorPrefetchWhileScrolling(t *testing.T) {
 	}
 }
 
+// TestCompositorVisual checks that a window magnifying part of the
+// viewport (CompositeOptions.Visual) has the tiles of that part painted
+// first, at the scale it magnifies them to, and not the rest of the
+// viewport's: a frame without time for tiles out of view paints just them.
+func TestCompositorVisual(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(500, 400)
+	loadHTML(t, p, `<!DOCTYPE html><html><body style="margin:0">`+strings.Repeat(`<p style="height:100px;margin:0;background:#cde">text</p>`, 100)+`</body></html>`)
+	scrollPage(t, p, 0, 1000)
+	const ts, scale = 128, 4
+	visual := layout.Rect{X: 200, Y: 100, W: 125, H: 100} // magnified 4 times
+	cp := p.NewCompositor(nil)
+	f, err := cp.Frame(CompositeOptions{Scale: scale, TileSize: ts, Budget: time.Nanosecond, Visual: visual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := image.Rect(int(visual.X*scale), int((1000+visual.Y)*scale), int((visual.X+visual.W)*scale), int((1000+visual.Y+visual.H)*scale))
+	want := map[image.Point]bool{}
+	for y := view.Min.Y / ts; y*ts < view.Max.Y; y++ {
+		for x := view.Min.X / ts; x*ts < view.Max.X; x++ {
+			want[image.Pt(x, y)] = true
+		}
+	}
+	got := map[image.Point]bool{}
+	for _, tile := range f.Tiles {
+		got[image.Pt(tile.X, tile.Y)] = true
+	}
+	if len(got) != len(want) {
+		t.Errorf("painted %d tiles, want the %d of the visual viewport", len(got), len(want))
+	}
+	for pt := range want {
+		if !got[pt] {
+			t.Errorf("tile %v of the visual viewport not painted", pt)
+		}
+	}
+	if !f.More {
+		t.Error("tiles near the visual viewport are not left for the next frames")
+	}
+}
+
 // TestCompositorBefore checks that CompositeOptions.Before runs in the
 // frame's task, before it renders: a frame paints where Before scrolled.
 func TestCompositorBefore(t *testing.T) {
