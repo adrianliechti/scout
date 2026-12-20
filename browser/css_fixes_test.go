@@ -236,3 +236,43 @@ func TestAncestorFilter(t *testing.T) {
 		}
 	}
 }
+
+// TestRuleIndexKeys covers the rule index keys of subject compounds
+// without an id, class, tag or attribute of their own: :root (and :scope,
+// the root outside @scope), and :is() and :where() whose arguments all
+// have keys; and the ancestors the selector of an :is() needs.
+func TestRuleIndexKeys(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var props strings.Builder
+	for _, n := range "rsiwnxzkd" {
+		fmt.Fprintf(&props, "@property --%c { syntax: '*'; inherits: false }\n", n)
+	}
+	if err := p.SetContent(ctx, `<!DOCTYPE html><style>`+props.String()+`
+:root { --r: r } :scope { --s: s }
+:is(.a, #b, [data-c], p):hover, :is(.a, #b, [data-c], p) { --i: i }
+:where(:is(.d, .e), span.f) { --w: w } :is(.g, :not(.h)) { --n: n }
+:where(.x > *) { --x: x } :is(.y .z) { --z: z } :is(:where(.y) .k) { --k: k }
+</style><div class=x id=x><p id=p1></p><span class="f" id=s1></span></div><div id=b></div><div data-c id=c1></div>
+<i class=e id=e1></i><b class=g id=g1></b><b class=h id=h1></b><div class=y><i class=z id=z1></i><i class=k id=k1></i></div><i class=z id=z2></i>
+<div id=host></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(() => {
+		const sr = document.getElementById("host").attachShadow({mode: "open"});
+		sr.innerHTML = "<style>:root { --r: r } :is(:root, div) { --d: d } :scope { --s: s }</style><div id=sd></div>";
+		const props = ["--r", "--s", "--i", "--w", "--n", "--x", "--z", "--k", "--d"];
+		const v = e => props.map(p => getComputedStyle(e).getPropertyValue(p) || "-").join("");
+		const out = [v(document.documentElement)];
+		for (const id of ["x", "p1", "s1", "b", "c1", "e1", "g1", "h1", "z1", "k1", "z2"]) out.push(id + ":" + v(document.getElementById(id)));
+		out.push("sd:" + v(sr.getElementById("sd")));
+		document.getElementById("b").className = "x"; document.getElementById("b").append(document.createElement("em"));
+		out.push("em:" + v(document.querySelector("#b em")));
+		return out.join(" ") })()`)
+	want := "rs--n---- x:----n---- p1:--i-nx--- s1:---wnx--- b:--i-n---- c1:--i-n---- e1:---wn---- g1:----n---- h1:--------- " +
+		"z1:----n-z-- k1:----n--k- z2:----n---- sd:--------d em:----nx---"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -64,14 +64,24 @@ func cssFeatureHash(kind byte, name string) uint64 {
 // needs among the ancestors, or nil when there is nothing to check (or
 // several selectors).
 func cssAncestorHashes(l *selectorList) []uint64 {
-	if l == nil || len(l.sels) != 1 {
+	if l == nil || len(l.sels) != 1 || l.sels[0].rel != 0 {
 		return nil
 	}
-	cs := l.sels[0]
-	if cs.rel != 0 {
-		return nil
+	return cssAncestorFeatures(l.sels[0], nil)
+}
+
+// cssAncestorFeatures adds the hashes of the features cs needs among the
+// ancestors of its subject: those of its compounds that are ancestors of
+// it, and those of the selector of an :is() or :where() of one selector
+// in its subject compound (the subject matches it).
+func cssAncestorFeatures(cs *complexSel, out []uint64) []uint64 {
+	last := cs.comps[len(cs.comps)-1]
+	for i := range last.simples {
+		s := &last.simples[i]
+		if s.kind == skPseudo && (s.pc == pcIs || s.pc == pcWhere) && s.list != nil && len(s.list.sels) == 1 && s.list.sels[0].rel == 0 {
+			out = cssAncestorFeatures(s.list.sels[0], out)
+		}
 	}
-	var out []uint64
 	for i, comb := range cs.combs {
 		if comb != ' ' && comb != '>' {
 			continue

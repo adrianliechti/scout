@@ -5,6 +5,7 @@ package browser
 // Matching itself is delegated to the DOM selector engine (cssMatchSelector).
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -825,6 +826,49 @@ func (cs *cssComplexSel) key() string {
 		return tag
 	}
 	return att
+}
+
+// cssRootKey is the rule-index key of the subject compounds that only the
+// root element matches.
+const cssRootKey = ":root"
+
+// keys returns the rule-index keys of a complex selector's subject
+// compound: its key, else cssRootKey for :root (and for :scope outside
+// @scope rules, where it is the root: scoped tells), else the keys of the
+// arguments of an :is() or :where() when each has some (an element that
+// matches the compound matches one of them), else none.
+func (cs *cssComplexSel) keys(scoped bool) []string {
+	if k := cs.key(); k != "" {
+		return []string{k}
+	}
+	last := cs.compounds[len(cs.compounds)-1]
+	for _, s := range last.simples {
+		if s.kind == cssSelPseudo && (s.name == "root" || s.name == "scope" && !scoped) {
+			return []string{cssRootKey}
+		}
+	}
+	for _, s := range last.simples {
+		if s.kind != cssSelPseudo || s.name != "is" && s.name != "where" || len(s.sub) == 0 {
+			continue
+		}
+		var out []string
+		for _, arg := range s.sub {
+			ks := arg.keys(scoped)
+			if len(ks) == 0 {
+				out = nil
+				break
+			}
+			for _, k := range ks {
+				if !slices.Contains(out, k) {
+					out = append(out, k)
+				}
+			}
+		}
+		if out != nil {
+			return out
+		}
+	}
+	return nil
 }
 
 // stateDependent reports whether matching depends on state other than the

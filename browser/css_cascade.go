@@ -923,14 +923,14 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
-		key := cs.key()
+		keys := cs.keys(scope != nil)
 		if !cc.ua && cssBlockAnimates(b) {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
-			k := key
 			if e.slotted != nil || e.host {
-				k = "" // the key is not the element's
+				cc.sc.anim.add("", idx) // the key is not the element's
+			} else {
+				cc.sc.anim.addAll(keys, idx)
 			}
-			cc.sc.anim.add(k, idx)
 		}
 		if e.slotted != nil {
 			cc.sc.slotted = append(cc.sc.slotted, idx)
@@ -939,7 +939,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		if e.host {
 			cc.sc.hostIdx = append(cc.sc.hostIdx, idx)
 		}
-		cc.sc.indexFor(e.pseudo).add(key, idx)
+		cc.sc.indexFor(e.pseudo).addAll(keys, idx)
 	}
 }
 
@@ -976,10 +976,22 @@ func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int 
 
 // cssIndex finds the entries whose subject compound may match an element
 // by the id, class, tag or attribute name the compound requires (Blink's
-// rule set buckets).
+// rule set buckets), or because it requires the root element.
 type cssIndex struct {
 	other                        []int // entries with no key
+	root                         []int // entries for the root element (cssRootKey)
 	byID, byClass, byTag, byAttr map[string][]int
+}
+
+// addAll indexes entry idx by each of keys (cssComplexSel.keys), or as
+// one with no key.
+func (ix *cssIndex) addAll(keys []string, idx int) {
+	if len(keys) == 0 {
+		ix.add("", idx)
+	}
+	for _, k := range keys {
+		ix.add(k, idx)
+	}
 }
 
 // add indexes entry idx by key, its subject compound's id, class, tag or
@@ -995,6 +1007,8 @@ func (ix *cssIndex) add(key string, idx int) {
 	switch {
 	case key == "":
 		ix.other = append(ix.other, idx)
+	case key == cssRootKey:
+		ix.root = append(ix.root, idx)
 	case key[0] == '#':
 		put(&ix.byID, strings.ToLower(key[1:]))
 	case key[0] == '.':
@@ -1010,6 +1024,9 @@ func (ix *cssIndex) add(key string, idx int) {
 // source order.
 func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
 	buf = append(buf, ix.other...)
+	if p := n.Parent; p != nil && p.Type == html.DocumentNode {
+		buf = append(buf, ix.root...) // (a superset of what :root matches)
+	}
 	// (duplicates are removed below)
 	for _, a := range n.Attr {
 		key := a.Key
