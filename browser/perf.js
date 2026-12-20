@@ -152,9 +152,10 @@
     PerformanceScriptTiming: entryClass('PerformanceScriptTiming', ['invokerType', 'invoker', 'executionStart', 'forcedStyleAndLayoutDuration', 'pauseDuration', 'sourceURL', 'sourceFunctionName', 'sourceCharPosition', 'forcedStyleDuration', 'forcedLayoutDuration', 'windowAttribution', 'window']),
     PerformanceElementTiming: entryClass('PerformanceElementTiming', ['renderTime', 'loadTime', 'intersectionRect', 'identifier', 'naturalWidth', 'naturalHeight', 'id', 'element', 'url', 'paintTime', 'presentationTime']),
     VisibilityStateEntry: entryClass('VisibilityStateEntry', []),
-    PerformanceServerTiming: plainClass('PerformanceServerTiming', ['name', 'duration', 'description']),
     PerformanceTimingConfidence: plainClass('PerformanceTimingConfidence', ['randomizedTriggerRate', 'value']),
   } : {};
+  // workers time resources too
+  entryClasses.PerformanceServerTiming = plainClass('PerformanceServerTiming', ['name', 'duration', 'description']);
   const visibilityEntry = isWindow ? newEntry(entryClasses.VisibilityStateEntry, { name: 'visible', entryType: 'visibility-state', startTime: 0, duration: 0 }) : null;
 
   // ---------------------------------------------------------------- navigation entry
@@ -304,7 +305,7 @@
   const supported = isWindow
     ? ['element', 'event', 'first-input', 'interaction-contentful-paint', 'largest-contentful-paint', 'layout-shift', 'long-animation-frame',
       'longtask', 'mark', 'measure', 'navigation', 'paint', 'resource', 'soft-navigation', 'visibility-state']
-    : ['mark', 'measure', 'navigation', 'resource'];
+    : ['mark', 'measure', 'resource'];
   const frozenSupported = Object.freeze(supported.slice());
   function queueObserverTask() {
     if (taskQueued) return;

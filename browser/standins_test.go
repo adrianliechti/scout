@@ -60,3 +60,22 @@ func TestUnavailableServices(t *testing.T) {
 		}
 	}
 }
+
+// TestStandInsInWorkers checks which of the stand-ins a dedicated worker
+// has, as in Chromium 158: WebGL, WebGPU, RTCDataChannel, push, sync and
+// reporting, but no peer connection, media stream, credential, gamepad or
+// audio worklet.
+func TestStandInsInWorkers(t *testing.T) {
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA})
+	got := await(t, p, `new Promise((r) => {
+		const names = ['WebGLRenderingContext', 'WebGLContextEvent', 'GPUBuffer', 'GPUBufferUsage', 'RTCDataChannel', 'RTCEncodedVideoFrame', 'PushManager', 'SyncManager',
+		  'ReportingObserver', 'ImageBitmapRenderingContext', 'PerformanceServerTiming', 'RTCPeerConnection', 'MediaStream', 'MediaStreamTrack', 'MediaRecorder',
+		  'PasswordCredential', 'PublicKeyCredential', 'Gamepad', 'AudioWorkletNode', 'PerformancePaintTiming', 'VisibilityStateEntry'];
+		const src = "postMessage(" + JSON.stringify(names) + ".map(n => typeof self[n] === 'undefined' ? '-' : '+').join('') + ' ' + JSON.stringify(PerformanceObserver.supportedEntryTypes))";
+		const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+		w.onmessage = (e) => r(e.data);
+	})`)
+	if want := `+++++++++++---------- ["mark","measure","resource"]`; got != want {
+		t.Errorf("worker globals = %q, want %q", got, want)
+	}
+}
