@@ -395,8 +395,9 @@ type cssScopeCond struct {
 type cssScope struct {
 	root       *html.Node
 	entries    []*cssEntry
-	cssIndex         // of the entries
-	hostIdx    []int // entries that may match the host
+	cssIndex                        // of the entries of elements (not pseudo-elements)
+	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
+	hostIdx    []int                // entries that may match the host
 	slotted    []int
 	layers     *cssLayer
 	hasState   bool
@@ -939,8 +940,39 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		if e.host {
 			cc.sc.hostIdx = append(cc.sc.hostIdx, idx)
 		}
-		cc.sc.add(key, idx)
+		cc.sc.indexFor(e.pseudo).add(key, idx)
 	}
+}
+
+// indexFor returns the index of the entries for a pseudo-element ("" for
+// the element itself), as Blink keeps the rules of pseudo-elements apart:
+// an element's ::before is not matched against every rule of the element.
+func (sc *cssScope) indexFor(pseudo string) *cssIndex {
+	if pseudo == "" {
+		return &sc.cssIndex
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		if sc.pseudoIdx == nil {
+			sc.pseudoIdx = map[string]*cssIndex{}
+		}
+		ix = &cssIndex{}
+		sc.pseudoIdx[pseudo] = ix
+	}
+	return ix
+}
+
+// candidatesFor returns the entries for pseudo whose subject compound may
+// match n, in source order.
+func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int {
+	if pseudo == "" {
+		return sc.candidates(n, buf)
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		return buf
+	}
+	return ix.candidates(n, buf)
 }
 
 // cssIndex finds the entries whose subject compound may match an element
@@ -1347,7 +1379,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		ua := c.cssUAScope()
 		m := c.newSelMatcher(n, c.doc)
 		st := c.cssState()
-		buf := ua.candidates(n, st.takeCandBuf())
+		buf := ua.candidatesFor(n, pseudo, st.takeCandBuf())
 		for _, i := range buf {
 			e := ua.entries[i]
 			if e.pseudo != pseudo {
@@ -1394,7 +1426,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 	}
 	var bloom *cssBloom
 	st := c.css
-	buf := sc.candidates(n, st.takeCandBuf())
+	buf := sc.candidatesFor(n, pseudo, st.takeCandBuf())
 	defer func() { st.candBuf = buf }()
 	for _, i := range buf {
 		e := sc.entries[i]
