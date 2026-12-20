@@ -1,7 +1,8 @@
 // Package paint renders a laid-out document (scout/layout) into an image:
 // backgrounds (colors, images, gradients), borders with radii, text in its
 // fonts, images, form controls and list markers, in CSS paint order with
-// overflow clipping, opacity and visibility, at a device scale factor.
+// overflow clipping, opacity and visibility, filters, backdrop-filters,
+// blend modes and clip-path shapes (effects.go), at a device scale factor.
 package paint
 
 import (

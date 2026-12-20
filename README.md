@@ -26,11 +26,12 @@ or as a Go library.
   Navigation API, cookies and storage.
 - **Layout and painting.** An approximate CSS layout engine (block, inline,
   flex, grid, tables, positioning, transforms) gives elements real geometry
-  for hit testing and renders screenshots. Text is set in the page's web
-  fonts (`@font-face` with TrueType, OpenType, WOFF and WOFF2, variable
-  fonts and `unicode-range` subsets, as Google Fonts serves them) and in
-  embedded fonts metric-compatible with Arial, Times New Roman and
-  Courier New.
+  for hit testing and renders screenshots, with filters, backdrop-filters,
+  blend modes and clip-path shapes painted as Chrome paints them. Text is
+  set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF
+  and WOFF2, variable fonts and `unicode-range` subsets, as Google Fonts
+  serves them) and in embedded fonts metric-compatible with Arial, Times
+  New Roman and Courier New.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
