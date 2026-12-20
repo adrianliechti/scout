@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/layout/font"
@@ -203,90 +204,126 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	indent := st.TextIndent.Or(cw, 0)
 	y := 0.0
 	var pendingFloats []int
-	var stack []int // open items at the line start
+	var placed []int // the float items a try at the current line placed
+	var stack []int  // open items at the line start
 	atoms := d.atoms
 	firstLine := true
+	wraps := st.WhiteSpace.wraps()
 	b.hasBaseline, b.hasFirstBL = false, false
 	for start := 0; start < len(atoms); {
 		lineH := rootM.lh
-		l, r := f.avail(cy+y, cy+y+lineH, cx, cx+cw)
-		left, availW := l-cx, r-l
-		x := 0.0
-		if firstLine {
-			x = indent
-		}
-		end := len(atoms)
-		lastBrk := -1
-		content := false
-		for j := start; j < len(atoms); j++ {
-			a := &atoms[j]
-			switch a.kind {
-			case iFloat:
-				fb := d.items[a.it].box
-				lc.layout(fb, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
-				if x+fb.W+fb.mH() <= availW || !content {
-					lc.placeFloat(fb, cw, f, cx, cy+y, ox, oy, cx, cy)
-					l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
-					left, availW = l-cx, r-l
-				} else {
-					pendingFloats = append(pendingFloats, a.it)
+		placed = placed[:0]
+		var saved []atom // d.atoms before a try at this line split one of them
+		var left, availW float64
+		var end int
+		for {
+			l, r := f.avail(cy+y, cy+y+lineH, cx, cx+cw)
+			left, availW = l-cx, r-l
+			x := 0.0
+			if firstLine {
+				x = indent
+			}
+			x0 := x
+			end = len(atoms)
+			lastBrk := -1
+			content := false
+			for j := start; j < len(atoms); j++ {
+				a := &atoms[j]
+				switch a.kind {
+				case iFloat:
+					if slices.Contains(placed, a.it) {
+						continue // an earlier try at this line placed it
+					}
+					fb := d.items[a.it].box
+					lc.layout(fb, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+					if x+fb.W+fb.mH() <= availW || !content {
+						lc.placeFloat(fb, cw, f, cx, cy+y, ox, oy, cx, cy)
+						placed = append(placed, a.it)
+						l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
+						left, availW = l-cx, r-l
+					} else {
+						pendingFloats = append(pendingFloats, a.it)
+					}
+					continue
+				case iAbs:
+					continue // its static position: finishLine
+				case iBreak:
+					end = j + 1
+					content = true
 				}
-				continue
-			case iAbs:
-				continue // its static position: finishLine
-			case iBreak:
-				end = j + 1
-				content = true
-			}
-			if a.kind == iBreak {
-				break
-			}
-			if a.brkBefore && j > start && atoms[j-1].kind != iOpen && content {
-				lastBrk = j - 1
-			}
-			if a.w > 0 && x+a.w > availW+0.001 && content {
-				if lastBrk >= start {
-					end = lastBrk + 1
+				if a.kind == iBreak {
 					break
 				}
-				if a.kind == iText && lc.canSplit(d, a) {
+				if a.brkBefore && j > start && atoms[j-1].kind != iOpen && content {
+					lastBrk = j - 1
+				}
+				if a.w > 0 && x+a.w > availW+0.001 && content {
+					if lastBrk >= start {
+						end = lastBrk + 1
+						break
+					}
+					if a.kind == iText && lc.canSplit(d, a) {
+						if saved == nil && (l > cx || r < cx+cw) {
+							saved = slices.Clone(atoms) // a later try may need the word whole
+						}
+						if lc.splitAtom(d, j, availW-x) {
+							atoms = d.atoms
+							end = j + 1
+							x += atoms[j].w
+							break
+						}
+					}
+				} else if a.w > availW+0.001 && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
+					if saved == nil && (l > cx || r < cx+cw) {
+						saved = slices.Clone(atoms)
+					}
 					if lc.splitAtom(d, j, availW-x) {
 						atoms = d.atoms
 						end = j + 1
 						x += atoms[j].w
+						content = true
 						break
 					}
 				}
-			} else if a.w > availW+0.001 && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
-				if lc.splitAtom(d, j, availW-x) {
-					atoms = d.atoms
-					end = j + 1
-					x += atoms[j].w
+				x += a.w + a.sw
+				if a.kind == iText || a.kind == iAtomic || a.w > 0 {
 					content = true
+				}
+				if a.kind == iText && a.sw > 0 && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNormal && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNowrap {
+					content = true // preserved spaces
+				}
+				if a.brk {
+					lastBrk = j
+				}
+				if a.forced {
+					end = j + 1
 					break
 				}
 			}
-			x += a.w + a.sw
-			if a.kind == iText || a.kind == iAtomic || a.w > 0 {
-				content = true
+			// keep the end edges of boxes closing at the break on this line
+			for end < len(atoms) && atoms[end].kind == iClose {
+				end++
 			}
-			if a.kind == iText && a.sw > 0 && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNormal && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNowrap {
-				content = true // preserved spaces
+			if end <= start {
+				end = start + 1
 			}
-			if a.brk {
-				lastBrk = j
-			}
-			if a.forced {
-				end = j + 1
+			// A line box that floats narrow too much for its content moves
+			// down to the next float bottom, until it fits or no float
+			// narrows it (CSS 2 §9.5; Chrome tries the next layout
+			// opportunity when the line overflows one floats shortened and
+			// the container wraps lines). A float the try placed stays.
+			if !wraps || (l <= cx && r >= cx+cw) || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], x0, availW) {
 				break
 			}
-		}
-		// keep the end edges of boxes closing at the break on this line
-		for end < len(atoms) && atoms[end].kind == iClose {
-			end++
-		}
-		if end <= start {
-			end = start + 1
+			nb, ok := f.nextBottom(cy + y)
+			if !ok {
+				break
+			}
+			y = nb - cy
+			pendingFloats = pendingFloats[:0]
+			if saved != nil {
+				d.atoms, atoms, saved = saved, saved, nil
+			}
 		}
 		last := end >= len(atoms)
 		forcedEnd := atoms[end-1].forced
@@ -317,6 +354,22 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		start = end
 	}
 	return y
+}
+
+// lineOverflows reports whether atoms laid on a line from x go past w, by
+// the test the line breaker applies to each atom (the spaces after an atom
+// that overflows hang).
+func lineOverflows(atoms []atom, x, w float64) bool {
+	for _, a := range atoms {
+		if a.kind == iFloat || a.kind == iAbs {
+			continue
+		}
+		if a.w > 0 && x+a.w > w+0.001 {
+			return true
+		}
+		x += a.w + a.sw
+	}
+	return false
 }
 
 func lineHasContent(d *ifcData, atoms []atom) bool {
