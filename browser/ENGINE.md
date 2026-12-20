@@ -228,6 +228,12 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi
   `emulation.setTimezoneOverride`.
+- `Intl` and the `toLocale*String` methods use the profile's first
+  language (`navigator.language`) as the default locale
+  (`Runtime.SetLocale` in jsruntime.go). `Intl` is the engine's
+  (js/internal/intl), with Chrome's locale lists and data, and is
+  realized per realm on first use; the IDL fixup (idl.js) leaves it alone
+  for that reason.
 - Requests carry what Chrome sends: client hints, fetch metadata
   (fetch_metadata.go) and per-destination Accept headers.
 - `performance.now()` is coarsened to 100 µs.

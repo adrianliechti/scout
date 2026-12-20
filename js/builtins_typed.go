@@ -1291,7 +1291,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			}
 			v := get(ta, i)
 			if !v.IsNullish() {
-				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"))))
+				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"), arg(args, 0), arg(args, 1))))
 			}
 		}
 		return strVal(b.String())

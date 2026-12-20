@@ -506,25 +506,6 @@ IntersectionObserver !new -length:1 -name -prototype
 IntersectionObserver.prototype root rootMargin scrollMargin thresholds delay trackVisibility disconnect:0 observe:1 takeRecords:0 unobserve:1 -constructor:1 -@Symbol.toStringTag
 IntersectionObserverEntry !illegal -length:0 -name -prototype
 IntersectionObserverEntry.prototype time rootBounds boundingClientRect intersectionRect isIntersecting isVisible intersectionRatio target -constructor:0 -@Symbol.toStringTag
-Intl -getCanonicalLocales:1 -supportedValuesOf:1 -DateTimeFormat:0 -NumberFormat:0 -Collator:0 -PluralRules:0 -RelativeTimeFormat:0 -ListFormat:0 -Locale:1 -DisplayNames:2 -Segmenter:0 -@Symbol.toStringTag
-Intl.Collator -length:0 -name -prototype -supportedLocalesOf:1
-Intl.Collator.prototype -constructor:0 -resolvedOptions:0 -@Symbol.toStringTag
-Intl.DateTimeFormat -length:0 -name -prototype -supportedLocalesOf:1
-Intl.DateTimeFormat.prototype -constructor:0 -resolvedOptions:0 -formatToParts:1 -format -formatRange:2 -@Symbol.toStringTag
-Intl.DisplayNames -length:2 -name -prototype
-Intl.DisplayNames.prototype -constructor:2 -of:1 -@Symbol.toStringTag
-Intl.ListFormat -length:0 -name -prototype
-Intl.ListFormat.prototype -constructor:0 -format:1 -@Symbol.toStringTag
-Intl.Locale -length:1 -name -prototype
-Intl.Locale.prototype -constructor:1 -toString:0 -maximize:0 -minimize:0 -@Symbol.toStringTag
-Intl.NumberFormat -length:0 -name -prototype -supportedLocalesOf:1
-Intl.NumberFormat.prototype -constructor:0 -resolvedOptions:0 -formatToParts:1 -format -@Symbol.toStringTag
-Intl.PluralRules -length:0 -name -prototype
-Intl.PluralRules.prototype -constructor:0 -resolvedOptions:0 -select:1 -@Symbol.toStringTag
-Intl.RelativeTimeFormat -length:0 -name -prototype
-Intl.RelativeTimeFormat.prototype -constructor:0 -format:2 -@Symbol.toStringTag
-Intl.Segmenter -length:0 -name -prototype
-Intl.Segmenter.prototype -constructor:0 -segment:1 -@Symbol.toStringTag
 Keyboard !illegal -length:0 -name -prototype
 Keyboard.prototype getLayoutMap:0 lock:0 unlock:0 -constructor:0 -@Symbol.toStringTag
 KeyboardEvent !new -length:1 -name -prototype DOM_KEY_LOCATION_STANDARD DOM_KEY_LOCATION_LEFT DOM_KEY_LOCATION_RIGHT DOM_KEY_LOCATION_NUMPAD

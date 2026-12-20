@@ -71,37 +71,6 @@ func loadZone(name string) (*time.Location, error) {
 	return l, nil
 }
 
-// installTimeZoneNatives adds the helpers of the Intl polyfill:
-// N.timeZone() names the page's zone, N.zonedFields(ms, zone) breaks a
-// time value down in a zone ("" for the page's): [year, month (0-11),
-// day, hours, minutes, seconds, weekday, offset in minutes, zone ID,
-// daylight saving time, English zone name or ""], or null for an unknown
-// zone.
-func (c *Context) installTimeZoneNatives(n *js.Object) {
-	vm := c.realm
-	rt := c.page.jsRuntime()
-	_ = n.Set("timeZone", newFn(vm, "timeZone", func(*js.Call) (js.Value, error) {
-		return js.Str(rt.TimeZoneName()), nil
-	}))
-	_ = n.Set("zonedFields", newFn(vm, "zonedFields", func(call *js.Call) (js.Value, error) {
-		ms := toNum(call.Arg(0))
-		loc, id := rt.TimeZone(), rt.TimeZoneName()
-		if z := call.Arg(1); !z.IsUndefined() && !z.IsNull() && toStr(z) != "" {
-			l, err := loadZone(toStr(z))
-			if err != nil {
-				return js.Null, nil
-			}
-			loc, id = l, js.CanonicalTimeZone(l.String())
-		}
-		t := time.UnixMilli(int64(ms)).In(loc)
-		_, off := t.Zone()
-		vals := []js.Value{js.Int(int64(t.Year())), js.Int(int64(t.Month()) - 1), js.Int(int64(t.Day())), js.Int(int64(t.Hour())),
-			js.Int(int64(t.Minute())), js.Int(int64(t.Second())), js.Int(int64(t.Weekday())), js.Int(int64(off / 60)), js.Str(id),
-			js.Bool(t.IsDST()), js.Str(js.ZoneLongName(id, t.IsDST()))}
-		return vm.NewArray(vals...).Value(), nil
-	}))
-}
-
 // CheckTimeZone reports whether name is a time zone Options.TimeZone and
 // SetTimeZone accept.
 func CheckTimeZone(name string) error {

@@ -62,6 +62,29 @@ Int32Array length name prototype BYTES_PER_ELEMENT
 Int32Array.prototype constructor BYTES_PER_ELEMENT
 Int8Array length name prototype BYTES_PER_ELEMENT
 Int8Array.prototype constructor BYTES_PER_ELEMENT
+Intl getCanonicalLocales supportedValuesOf DateTimeFormat NumberFormat Collator v8BreakIterator PluralRules RelativeTimeFormat ListFormat Locale DisplayNames Segmenter DurationFormat @Symbol.toStringTag
+Intl.Collator length name prototype supportedLocalesOf
+Intl.Collator.prototype constructor resolvedOptions compare @Symbol.toStringTag
+Intl.DateTimeFormat length name prototype supportedLocalesOf
+Intl.DateTimeFormat.prototype constructor resolvedOptions formatToParts format formatRange formatRangeToParts @Symbol.toStringTag
+Intl.DisplayNames length name prototype supportedLocalesOf
+Intl.DisplayNames.prototype constructor resolvedOptions of @Symbol.toStringTag
+Intl.DurationFormat length name prototype supportedLocalesOf
+Intl.DurationFormat.prototype constructor resolvedOptions format formatToParts @Symbol.toStringTag
+Intl.ListFormat length name prototype supportedLocalesOf
+Intl.ListFormat.prototype constructor resolvedOptions format formatToParts @Symbol.toStringTag
+Intl.Locale length name prototype
+Intl.Locale.prototype constructor toString maximize minimize language script region variants baseName calendar caseFirst collation firstDayOfWeek hourCycle numeric numberingSystem getCalendars getCollations getHourCycles getNumberingSystems getTimeZones getTextInfo getWeekInfo @Symbol.toStringTag
+Intl.NumberFormat length name prototype supportedLocalesOf
+Intl.NumberFormat.prototype constructor resolvedOptions formatToParts format formatRange formatRangeToParts @Symbol.toStringTag
+Intl.PluralRules length name prototype supportedLocalesOf
+Intl.PluralRules.prototype constructor resolvedOptions select selectRange @Symbol.toStringTag
+Intl.RelativeTimeFormat length name prototype supportedLocalesOf
+Intl.RelativeTimeFormat.prototype constructor resolvedOptions format formatToParts @Symbol.toStringTag
+Intl.Segmenter length name prototype supportedLocalesOf
+Intl.Segmenter.prototype constructor resolvedOptions segment @Symbol.toStringTag
+Intl.v8BreakIterator length name prototype supportedLocalesOf
+Intl.v8BreakIterator.prototype constructor resolvedOptions adoptText first next current breakType @Symbol.toStringTag
 Iterator length name prototype from concat zip zipKeyed
 Iterator.prototype constructor reduce toArray forEach some every find map filter take drop flatMap includes @Symbol.iterator @Symbol.toStringTag @Symbol.dispose
 JSON parse stringify rawJSON isRawJSON @Symbol.toStringTag

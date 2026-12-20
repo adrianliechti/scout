@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/js/internal/intl"
 	"github.com/adrianliechti/scout/js/parser"
 )
 
@@ -86,7 +87,8 @@ func (r *Runtime) initNumber() {
 		return StringValue(numberToRadixString(x, int(radix)))
 	})
 	r.defineFunc(proto, "toLocaleString", 0, func(r *Runtime, this Value, args []Value) Value {
-		return strVal(r.numberToString(r.thisNumberValue(this, "toLocaleString")))
+		x := r.thisNumberValue(this, "toLocaleString")
+		return r.numberToLocaleString(intl.FromFloat(x), arg(args, 0), arg(args, 1))
 	})
 	r.defineFunc(proto, "toFixed", 1, func(r *Runtime, this Value, args []Value) Value {
 		x := r.thisNumberValue(this, "toFixed")
@@ -825,7 +827,8 @@ func (r *Runtime) initBigInt() {
 		return StringValue(b.Text(int(radix)))
 	})
 	r.defineFunc(proto, "toLocaleString", 0, func(r *Runtime, this Value, args []Value) Value {
-		return StringValue(r.thisBigIntValue(this).String())
+		b := r.thisBigIntValue(this)
+		return r.numberToLocaleString(intl.FromInt(b.String()), arg(args, 0), arg(args, 1))
 	})
 	r.defineFunc(proto, "valueOf", 0, func(r *Runtime, this Value, args []Value) Value {
 		return bigVal(r.thisBigIntValue(this))

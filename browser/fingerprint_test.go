@@ -132,6 +132,20 @@ func TestTimeZone(t *testing.T) {
 	}
 }
 
+// TestIntlLocale checks that Intl's default locale is the profile's
+// language (navigator.language), as Chrome's is its UI language.
+func TestIntlLocale(t *testing.T) {
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA, Languages: []string{"de-DE", "de"}, TimeZone: "UTC"})
+	expectEval(t, p, [][2]string{
+		{`navigator.language + ',' + new Intl.NumberFormat().resolvedOptions().locale`, "de-DE,de-DE"},
+		{`(1234567.891).toLocaleString()`, "1.234.567,891"},
+		{`new Date(Date.UTC(2026, 0, 5, 14, 3)).toLocaleString()`, "5.1.2026, 14:03:00"},
+		{`new Date(Date.UTC(2026, 0, 5)).toLocaleDateString(undefined, {dateStyle: 'long'})`, "5. Januar 2026"},
+		{`['b', 'ä', 'a', 'z'].sort((x, y) => x.localeCompare(y)).join('')`, "aäbz"},
+		{`new Intl.NumberFormat('ja-JP', {style: 'currency', currency: 'JPY'}).format(1234)`, "￥1,234"},
+	})
+}
+
 // TestCrossOriginIsolation checks that SharedArrayBuffer exists only in a
 // document served with COOP same-origin and COEP require-corp.
 func TestCrossOriginIsolation(t *testing.T) {
