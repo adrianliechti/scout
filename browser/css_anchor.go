@@ -424,9 +424,9 @@ func cssPositionAreaComputed(v string) string {
 }
 
 // lyPositionArea maps a computed position-area to the layout's tracks;
-// rtl is the inline direction (of the box and, as scout assumes, its
-// containing block), the writing mode horizontal.
-func lyPositionArea(v string, rtl bool) *layout.PositionArea {
+// rtl and wm are the inline direction and writing mode (of the box and,
+// as scout assumes, its containing block).
+func lyPositionArea(v string, rtl bool, wm layout.WritingMode) *layout.PositionArea {
 	f := strings.Fields(v)
 	if len(f) == 0 || f[0] == "none" {
 		return nil
@@ -449,15 +449,27 @@ func lyPositionArea(v string, rtl bool) *layout.PositionArea {
 		}
 	}
 	// the axis each keyword is on: x or y; generic keywords and those of
-	// either axis are block (y) first, inline (x) second
+	// either axis are block first, inline second; the inline axis is y in
+	// vertical writing modes
+	vert := wm.Vertical()
 	axisOf := func(i int) byte {
 		switch ks[i].axis {
-		case 'x', 'X', 'p', 'i', 'I':
+		case 'x', 'X', 'p':
 			return 'x'
-		case 'y', 'Y', 'q', 'b', 'B':
+		case 'y', 'Y', 'q':
+			return 'y'
+		case 'i', 'I':
+			if vert {
+				return 'y'
+			}
+			return 'x'
+		case 'b', 'B':
+			if vert {
+				return 'x'
+			}
 			return 'y'
 		case 'g', 'G':
-			if i == 0 {
+			if (i == 0) != vert {
 				return 'y'
 			}
 			return 'x'
@@ -483,14 +495,23 @@ func lyPositionArea(v string, rtl bool) *layout.PositionArea {
 		return nil
 	}
 	var pa layout.PositionArea
+	// an axis whose start is at its right or bottom (right to left,
+	// blocks flowing right to left...) mirrors the logical keywords
+	far := [2]bool{
+		vert && wm.FlowRL() || !vert && rtl,
+		vert && rtl != (wm == layout.SidewaysLR),
+	}
 	for i, k := range ks {
 		s := k.span
 		if ax[i] == 'x' {
-			if rtl && k.axis != 'x' {
-				s = mirror(s) // the inline axis runs right to left
+			if far[0] && k.axis != 'x' {
+				s = mirror(s)
 			}
 			pa.X = s
 		} else {
+			if far[1] && k.axis != 'y' {
+				s = mirror(s)
+			}
 			pa.Y = s
 		}
 	}
@@ -691,7 +712,7 @@ func (s *lyStyler) anchorStyle(st *layout.Style, es *cssElemStyle, n *html.Node,
 	if pa := get("position-anchor"); pa != "normal" {
 		st.PositionAnchor = pa
 	}
-	st.PositionArea = lyPositionArea(get("position-area"), st.RTL)
+	st.PositionArea = lyPositionArea(get("position-area"), st.RTL, st.WritingMode)
 	switch get("position-try-order") {
 	case "most-width", "most-inline-size":
 		st.TryOrder = layout.TryMostWidth
@@ -728,7 +749,7 @@ func (s *lyStyler) anchorStyle(st *layout.Style, es *cssElemStyle, n *html.Node,
 		}
 		var o layout.TryOption
 		if _, ok := cssAreaKws[f[0]]; ok {
-			o.Area = lyPositionArea(strings.Join(f, " "), st.RTL)
+			o.Area = lyPositionArea(strings.Join(f, " "), st.RTL, st.WritingMode)
 			st.PositionTry = append(st.PositionTry, o)
 			continue
 		}
@@ -790,10 +811,7 @@ func (s *lyStyler) tryStyle(st *layout.Style, es *cssElemStyle, r *cssRule, fs f
 			}
 		}
 		if p, ok := cssLogicalToPhysical[name]; ok && p != "" {
-			name = p
-			if rtl && cssSidedLR(p) {
-				name = cssSwapLR(p)
-			}
+			name = s.c.cssFlowOf(es).physical(name) // (its writing mode and direction)
 		}
 		v = strings.TrimSpace(v)
 		if cssIsWideKeyword(v) {
@@ -831,7 +849,7 @@ func (s *lyStyler) tryStyle(st *layout.Style, es *cssElemStyle, r *cssRule, fs f
 				u.PositionAnchor = ""
 			}
 		case name == "position-area":
-			u.PositionArea = lyPositionArea(v, rtl)
+			u.PositionArea = lyPositionArea(v, rtl, st.WritingMode)
 		}
 	}
 	return &u

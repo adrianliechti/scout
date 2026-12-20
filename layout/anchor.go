@@ -294,6 +294,20 @@ type anchorEnv struct {
 	def    *Box // the default anchor of anchor() and anchor-size()
 	cb     Rect // the containing block the insets are relative to
 	rtl    bool // the containing block's inline direction is right to left
+	wm     WritingMode
+}
+
+// farStart reports whether the start of a physical axis (vertical: the y
+// axis) is at its far end, the right or the bottom, in a writing mode
+// and direction: the logical keywords' sides (css-anchor-position-1 §2.1).
+func farStart(vertical bool, wm WritingMode, rtl bool) bool {
+	if vertical {
+		return wm.Vertical() && rtl != (wm == SidewaysLR)
+	}
+	if wm.Vertical() {
+		return wm.FlowRL()
+	}
+	return rtl
 }
 
 // prop names what a length with anchor functions is the value of.
@@ -336,8 +350,8 @@ func (e *anchorEnv) value(prop int, fn AnchorFn) (float64, bool) {
 	if vertical {
 		lo, hi = r.Y, r.Bottom()
 	}
-	rtl := !vertical && e.rtl
-	selfRTL := !vertical && e.q.Style.RTL
+	rtl := farStart(vertical, e.wm, e.rtl)
+	selfRTL := farStart(vertical, e.q.Style.WritingMode, e.q.Style.RTL)
 	var pos float64
 	switch fn.Side {
 	case AnchorTop, AnchorBottom:
@@ -786,13 +800,13 @@ func (lc *lctx) placeAnchored(b *Box, cr Rect, cbFixed bool, cbBox *Box, sx, sy 
 		cb = lc.scrollableCB(cr, cbBox, cbFixed)
 		anchor, compX, compY = lc.anchorRect(defArea, cbBox, cbFixed)
 	}
-	rtl := false
+	rtl, wm := false, HorizontalTB
 	if cbBox != nil {
-		rtl = cbBox.Style.RTL
+		rtl, wm = cbBox.Style.RTL, cbBox.Style.WritingMode
 	} else if lc.t.Root != nil {
-		rtl = lc.t.Root.Style.RTL
+		rtl, wm = lc.t.Root.Style.RTL, lc.t.Root.Style.WritingMode
 	}
-	env := &anchorEnv{lc: lc, q: b, qcb: cbBox, qFixed: cbFixed, def: defFn, cb: cb, rtl: rtl}
+	env := &anchorEnv{lc: lc, q: b, qcb: cbBox, qFixed: cbFixed, def: defFn, cb: cb, rtl: rtl, wm: wm}
 	// the options' inset-modified containing blocks, for
 	// position-try-order
 	type cand struct {
@@ -829,8 +843,8 @@ func (lc *lctx) placeAnchored(b *Box, cr Rect, cbFixed bool, cbBox *Box, sx, sy 
 		if ar != nil {
 			tx, ty = &ar.X, &ar.Y
 		}
-		px := planAxis(us, true, base.X, ends[0], cb.X, cb.Right(), cr.X, cr.Right(), tx, anchor, defArea != nil, rtl)
-		py := planAxis(us, false, base.Y, ends[1], cb.Y, cb.Bottom(), cr.Y, cr.Bottom(), ty, anchor, defArea != nil, false)
+		px := planAxis(us, true, base.X, ends[0], cb.X, cb.Right(), cr.X, cr.Right(), tx, anchor, defArea != nil, farStart(false, wm, rtl))
+		py := planAxis(us, false, base.Y, ends[1], cb.Y, cb.Bottom(), cr.Y, cr.Bottom(), ty, anchor, defArea != nil, farStart(true, wm, rtl))
 		cs[i] = cand{i: i, us: us, base: base, x1: ends[0], y1: ends[1], w: px.hi - px.lo, h: py.hi - py.lo}
 	}
 	order := make([]cand, len(cs))
@@ -850,8 +864,8 @@ func (lc *lctx) placeAnchored(b *Box, cr Rect, cbFixed bool, cbBox *Box, sx, sy 
 		if us.PositionArea != nil {
 			tx, ty = &us.PositionArea.X, &us.PositionArea.Y
 		}
-		px := planAxis(us, true, base.X, c.x1, cb.X, cb.Right(), cr.X, cr.Right(), tx, anchor, defArea != nil, rtl)
-		py := planAxis(us, false, base.Y, c.y1, cb.Y, cb.Bottom(), cr.Y, cr.Bottom(), ty, anchor, defArea != nil, false)
+		px := planAxis(us, true, base.X, c.x1, cb.X, cb.Right(), cr.X, cr.Right(), tx, anchor, defArea != nil, farStart(false, wm, rtl))
+		py := planAxis(us, false, base.Y, c.y1, cb.Y, cb.Bottom(), cr.Y, cr.Bottom(), ty, anchor, defArea != nil, farStart(true, wm, rtl))
 		b.edges(base.W)
 		cons := cons{cbW: base.W, cbH: base.H, w: -1, h: -1, shrink: true}
 		cons.availW = math.Max(0, px.avail()-b.mH()) + b.mH()
