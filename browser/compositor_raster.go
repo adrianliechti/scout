@@ -1,0 +1,376 @@
+package browser
+
+import (
+	"errors"
+	"image"
+	"maps"
+	"math"
+	"net/url"
+	"slices"
+	"time"
+
+	"golang.org/x/image/draw"
+	"golang.org/x/net/html"
+
+	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/paint"
+)
+
+// Frames off the event loop. A frame on the loop lays the page out and
+// paints what changed and what came into view; a task the page runs holds
+// it back (a script, its style and layout), for hundreds of milliseconds
+// on busy pages, while the window scrolls on. Chrome rasterizes tiles on
+// other threads from the tree the main thread committed last, so that
+// scrolling shows the page as it was rather than nothing. The Compositor
+// does the same: a frame on the loop leaves a snapshot of what painting
+// the document layers reads (compSnap), and when Frame's frame has not
+// started on the loop after rasterWait, Frame paints the tiles near where
+// the window scrolled from the snapshot, on its own goroutines (raster).
+// The frame on the loop, when it runs, finds the tiles those frames
+// painted as the window has them, and repaints what changed since.
+
+// rasterWait is how long Frame waits for its frame to start on the event
+// loop before it paints off the loop.
+const rasterWait = 2 * time.Millisecond
+
+// loopFrame is a frame queued on the event loop (Page.DoFirst).
+type loopFrame struct {
+	done chan struct{}
+	full bool
+	// set on the loop, with the Compositor's mu held: ran, the frame ran
+	// (a frame off the loop then gives way to it)
+	ran   bool
+	f     CompositorFrame
+	err   error
+	fetch []string
+	base  *url.URL
+	doc   *Context
+}
+
+// queue queues a frame on the event loop.
+func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
+	q := &loopFrame{done: make(chan struct{}), full: o.Full}
+	go func() {
+		defer close(q.done)
+		err := cp.page.DoFirst(func(c *Context) {
+			if c != nil {
+				// the window's scroll position and the layout, before the
+				// frames off the loop give way (they paint meanwhile)
+				if o.Before != nil {
+					o.Before(c)
+				}
+				c.layoutTree()
+			}
+			cp.mu.Lock()
+			defer cp.mu.Unlock()
+			if q.ran {
+				return // (given up: the page closed first)
+			}
+			q.ran = true
+			if c == nil {
+				q.err = errors.New("composite: no document")
+				return
+			}
+			q.f, q.fetch, q.err = cp.frame(c, o)
+			q.base, q.doc = c.url, c
+		})
+		if err != nil {
+			// the page closed: the task may run still, later, and then
+			// leaves q as it is
+			cp.mu.Lock()
+			if !q.ran {
+				q.ran, q.err = true, err
+			}
+			cp.mu.Unlock()
+		}
+	}()
+	return q
+}
+
+// take returns the frame of a loop frame that is done, and fetches the
+// images it found missing.
+func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
+	if q.err != nil {
+		return CompositorFrame{}, q.err
+	}
+	if len(q.fetch) > 0 {
+		cp.loader.fetch(q.fetch, q.base, q.doc)
+	}
+	return q.f, nil
+}
+
+// metrics returns the sizes and colors a frame tells the window, without
+// what it changes.
+func (f *CompositorFrame) metrics() CompositorFrame {
+	return CompositorFrame{Generation: f.Generation, Scale: f.Scale, TileSize: f.TileSize, Width: f.Width, Height: f.Height,
+		ViewportWidth: f.ViewportWidth, ViewportHeight: f.ViewportHeight, ScrollX: f.ScrollX, ScrollY: f.ScrollY,
+		UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY, Background: f.Background}
+}
+
+// compSnap is what painting the tiles of document layers reads, as a frame
+// on the loop left it, for frames off the loop: a copy of the layout's
+// boxes, the layers' display items of those, and the images and the
+// controls' states, which the page changes meanwhile.
+type compSnap struct {
+	commit, gen uint64
+	y           float64 // the viewport's scroll position (reach)
+	tree        *layout.Tree
+	// items are the display items of the document layers that frames off
+	// the loop paint (not those that paint what is below them, or the
+	// parts of frames and videos)
+	items map[*compLayer][]layout.DisplayItem
+	// loopOnly are the areas (device px of the document) of a layer's
+	// items that only frames on the loop paint: canvases, videos, frames,
+	// live items, SVG images too large to sign
+	loopOnly map[*compLayer][]image.Rectangle
+	opt      paint.Options
+}
+
+// svgRender is an inline SVG image rendered at a size: its element, what
+// it paints (svgSig) and the size in device pixels.
+type svgRender struct {
+	n    *html.Node
+	sig  uint64
+	w, h int
+}
+
+// snapshot leaves frames off the loop a snapshot of the frame just
+// rendered, when the layers changed since the last, or the viewport moved
+// a screen away from where it was (the images it renders are near it).
+func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options) {
+	if s := cp.snap; s != nil && s.commit == cp.commits && s.gen == cp.gen && math.Abs(cp.sy-s.y) < cp.last.ViewportHeight {
+		return
+	}
+	old := cp.snap
+	cp.snap = nil
+	if tree == nil || tree.Root == nil {
+		return
+	}
+	s := &compSnap{commit: cp.commits, gen: cp.gen, y: cp.sy, items: map[*compLayer][]layout.DisplayItem{},
+		loopOnly: map[*compLayer][]image.Rectangle{}}
+
+	// the elements whose attributes painting reads, copied: the page may
+	// change them while a frame off the loop paints
+	frozen := map[*html.Node]*html.Node{}
+	var freeze func(n *html.Node) *html.Node
+	freeze = func(n *html.Node) *html.Node {
+		if f, ok := frozen[n]; ok {
+			return f
+		}
+		var f *html.Node
+		if n.Type == html.ElementNode && n.Namespace == "" {
+			switch n.Data {
+			case "input", "progress", "meter", "img", "html":
+				f = copyNode(n, false)
+			case "select":
+				f = copyNode(n, true) // (and its options)
+			case "body":
+				// (the body's background propagates to the canvas while it
+				// is the root's child)
+				f = copyNode(n, false)
+				if p := n.Parent; p != nil && isHTMLTag(p, "html") {
+					f.Parent = freeze(p)
+				}
+			}
+		}
+		frozen[n] = f
+		return f
+	}
+	var reuse *layout.Tree // (no frame off the loop paints the last any more: they hold mu)
+	if old != nil {
+		reuse = old.tree
+	}
+	clone, box := tree.Clone(func(b *layout.Box) *html.Node {
+		if b.Node == nil {
+			return nil
+		}
+		return freeze(b.Node)
+	}, reuse)
+	s.tree = clone
+	node := func(n *html.Node) *html.Node {
+		if f := frozen[n]; f != nil {
+			return f
+		}
+		return n
+	}
+
+	// what the callbacks answer, for the replaced elements of the layers
+	images := map[*html.Node]image.Image{}
+	checked := map[*html.Node]bool{}
+	svgs := map[svgRender]*image.RGBA{}
+	list := tree.DisplayList()
+	sc := opt.Scale
+	reach := cp.reach()
+	for _, l := range cp.layers {
+		if l.Kind != DocumentLayer || l.backdrop || l.frameParts != nil || l.videoParts != nil {
+			continue
+		}
+		items := make([]layout.DisplayItem, len(l.items))
+		ok := true
+		for i, it := range l.items {
+			if it.Box != nil {
+				if it.Box = box(it.Box); it.Box == nil {
+					ok = false
+				}
+			}
+			if it.RoundClip != nil {
+				if it.RoundClip = box(it.RoundClip); it.RoundClip == nil {
+					ok = false
+				}
+			}
+			items[i] = it
+		}
+		if !ok {
+			continue
+		}
+		var loopOnly []image.Rectangle
+		for _, sg := range l.sigs {
+			it := &list[sg.index]
+			b := it.Box
+			if sg.live {
+				loopOnly = append(loopOnly, sg.area)
+				continue
+			}
+			if it.Kind != layout.ItemReplaced || b == nil || b.Node == nil || b.Pseudo != "" {
+				continue
+			}
+			n := b.Node
+			switch {
+			case n.Namespace == "svg" && n.Data == "svg":
+				// (rendering reads the page's styles: those near the
+				// viewport, not all of them again when the page restyles)
+				if !sg.area.Overlaps(reach) {
+					loopOnly = append(loopOnly, sg.area)
+					continue
+				}
+				if im, ok := cp.inlineSVG(c, b, opt, sc, svgs); ok {
+					images[n] = im
+				} else {
+					loopOnly = append(loopOnly, sg.area)
+				}
+			case n.Namespace == "svg", isHTMLTag(n, "canvas"), isFrameElement(n), isMediaElement(n):
+				loopOnly = append(loopOnly, sg.area)
+			default:
+				if opt.Image != nil {
+					images[node(n)] = opt.Image(n)
+				}
+				if opt.Checked != nil && isHTMLTag(n, "input") {
+					checked[node(n)] = opt.Checked(n)
+				}
+			}
+		}
+		s.items[l], s.loopOnly[l] = items, loopOnly
+	}
+	cp.svgs = svgs
+
+	urls := maps.Clone(c.lyState().images)
+	s.opt = opt
+	s.opt.Image = func(n *html.Node) image.Image { return images[n] }
+	s.opt.URLImage = func(u string) image.Image {
+		im := urls[u]
+		if _, undecoded := im.(undecodedImage); undecoded {
+			return nil
+		}
+		return im
+	}
+	s.opt.Checked = func(n *html.Node) bool { return checked[n] }
+	s.opt.MediaControls = nil
+	if n := s.opt.Selection.Node; n != nil {
+		s.opt.Selection.Node = node(n)
+	}
+	cp.snap = s
+}
+
+// reach returns the part of the document (device px) where the window may
+// scroll before the next frame on the loop: the tiles kept around the
+// viewport, and further ahead in the direction it scrolls, as far as it
+// scrolls in a second.
+func (cp *Compositor) reach() image.Rectangle {
+	f := &cp.last
+	s, vw, vh := f.Scale, f.ViewportWidth, f.ViewportHeight
+	before, after := 2.5*vh, 2.5*vh+min(math.Abs(cp.vel), skewLimit*vh)
+	if cp.dir < 0 {
+		before, after = after, before
+	}
+	return image.Rect(int((cp.sx-vw)*s), int((cp.sy-before)*s), int(math.Ceil((cp.sx+2*vw)*s)), int(math.Ceil((cp.sy+vh+after)*s)))
+}
+
+// inlineSVG returns an inline SVG image for frames off the loop: its
+// renderings at the size its box shows it, made now (or for a frame
+// before, if it paints the same), and scaled from those for other sizes
+// (a transformed image). ok is false for an image too large to sign.
+func (cp *Compositor) inlineSVG(c *Context, b *layout.Box, opt paint.Options, sc float64, svgs map[svgRender]*image.RGBA) (image.Image, bool) {
+	n := b.Node
+	h := sigHash{h: 14695981039346656037}
+	if !svgSig(&h, c, n) {
+		return nil, false
+	}
+	var sv *paint.SVG
+	if opt.Image != nil {
+		sv, _ = opt.Image(n).(*paint.SVG)
+	}
+	if sv == nil {
+		return nil, true
+	}
+	cb := b.ContentBox()
+	k := svgRender{n: n, sig: h.h,
+		w: int(math.Round((cb.X+cb.W)*sc) - math.Round(cb.X*sc)),
+		h: int(math.Round((cb.Y+cb.H)*sc) - math.Round(cb.Y*sc))}
+	if k.w <= 0 || k.h <= 0 {
+		return nil, true
+	}
+	im := cp.svgs[k]
+	if im == nil {
+		im = sv.Render(k.w, k.h)
+	}
+	svgs[k] = im
+	return &paint.SVG{W: sv.W, H: sv.H, Raster: func(w, h int) *image.RGBA {
+		if w == k.w && h == k.h {
+			return im
+		}
+		scaled := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), im, im.Bounds(), draw.Src, nil)
+		return scaled
+	}}, true
+}
+
+// copyNode returns a copy of an element without parent and siblings:
+// with its attributes, and with copies of its children if deep.
+func copyNode(n *html.Node, deep bool) *html.Node {
+	c := &html.Node{Type: n.Type, DataAtom: n.DataAtom, Data: n.Data, Namespace: n.Namespace, Attr: slices.Clone(n.Attr)}
+	if deep {
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			c.AppendChild(copyNode(ch, true))
+		}
+	}
+	return c
+}
+
+// raster renders a frame off the event loop, while the frame q waits
+// there: the tiles of the document layers near where the window scrolled,
+// from the snapshot of the last frame on the loop. ok is false when q ran
+// meanwhile (its frame comes first), or there is no snapshot of the
+// layers as they are.
+func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFrame, ok bool) {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	s := cp.snap
+	if q.ran || s == nil || s.commit != cp.commits || s.gen != cp.gen || cp.last.Scale == 0 {
+		return f, false
+	}
+	x, y, scrolled := o.Window()
+	if !scrolled {
+		return f, false
+	}
+	f = cp.last
+	vw, vh := f.ViewportWidth, f.ViewportHeight
+	x = min(max(x, 0), max(f.Width-vw, 0))
+	y = min(max(y, 0), max(f.Height-vh, 0))
+	cp.track(y, time.Now())
+	jobs := cp.jobs(o, f.TileSize, x, y, vw, vh, &f, false, s)
+	if len(jobs) == 0 && len(f.Drops) == 0 {
+		return f, false // (nothing to show: wait for the loop)
+	}
+	cp.paint(jobs, s.tree, s.opt, o, &f, func(l *compLayer) []layout.DisplayItem { return s.items[l] })
+	return f, true
+}

@@ -260,20 +260,19 @@ allow the agent to navigate to files. File reads bypass `HTTPClient`.
 The module path is `scout`. To use it from another module, add a `replace`
 directive that points to a checkout.
 
-## Desktop apps
+## Desktop app
 
-Both [desktop apps](app) run pages in scout, display the layers painted
-by `browser.Compositor` and dock the [web inspector](devtools/README.md)
-under the page. They share a tab engine and a separate Go module that
-points at the local checkout.
+[Scout](app/desktop), for macOS and Windows 11, runs pages in scout,
+displays the layers painted by `browser.Compositor` and docks the
+[web inspector](devtools/README.md) under the page. It is a separate Go
+module that points at the local checkout. Run it from the repository root
+with [Task](https://taskfile.dev):
 
-| App | Platforms | Run from the repository root |
-|---|---|---|
-| [Scout](app/desktop) | macOS and Windows 11 | `task -d app/desktop run -- go.dev` |
-| [Scout for Mac](app/mac) | macOS | `task -d app/mac run -- go.dev` |
+```sh
+task -d app/desktop run -- go.dev
+```
 
-Each app has its own [Taskfile](https://taskfile.dev). Run `task build`
-or `task test` in the app's directory.
+Run `task build` or `task test` in `app/desktop`.
 
 ## Web inspector
 
@@ -404,7 +403,7 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   `<video>` read MP4, WebM and MP3 files, and Media Source Extensions
   take fragmented MP4 and WebM (hls.js, dash.js and the like), for their
   duration and video size, and play on a clock, with their events; a
-  `browser.MediaHost` (the [Scout app](app/mac)'s) decodes and
+  `browser.MediaHost` (the [Scout app](app/desktop)'s) decodes and
   presents them. `controls` show Chrome's bar (play, time, timeline,
   mute), in screenshots too. WebCodecs' `VideoDecoder` and
   `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,

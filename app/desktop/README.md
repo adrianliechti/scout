@@ -23,6 +23,13 @@ Windows display the tabs, toolbar and inspector. The tab strip reserves
 space for the native window buttons on either side. Drag a tab to reorder
 it, or drag the empty strip to move the window.
 
+[`engine`](engine) drives each tab: its page, its `browser.Compositor`
+and its web inspector. Input and the window's scroll position go to the
+page ahead of the page's own tasks, and frames go ahead of them while you
+scroll. When a script of the page holds the frames back, the tiles you
+scroll to are painted off the page's event loop, from the page as the last
+frame left it, as Chrome's compositor does.
+
 [`tab.go`](tab.go) gives each tab one WebSocket on go-shell's
 authenticated loopback server. Tabs share cookies and storage through
 one `browser.Browser`, with separate history, scroll positions and
@@ -103,12 +110,11 @@ The default edit inserts plain text. Canceling the shortcut, `paste` or
 | Reload tab | ⌘R | Ctrl+R or F5 |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
 
-The start page shows [Scout](../internal/engine/standing.svg) above a
-search field and follows the window's light or dark appearance. Its tab
-and the app icon use a [close-up](../internal/engine/mascot.svg).
-The macOS build uses [Scout for Mac's icon tool](../mac/Tools/icon.swift)
-for the rounded background. The Windows build uses Scout's SVG renderer
-to keep the background transparent.
+The start page shows [Scout](engine/standing.svg) above a search field
+and follows the window's light or dark appearance. Its tab and the app
+icon use a [close-up](engine/mascot.svg), which [`tools/icon.go`](tools/icon.go)
+renders with Scout's SVG renderer on a transparent background. On macOS,
+`appbundle` puts it in the rounded square of macOS icons.
 
 `task build` packages the app with go-shell's `appbundle` tool. The output is
 `build/Scout.app` on macOS or `build/Scout.exe` on Windows.

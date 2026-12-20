@@ -1,20 +1,10 @@
-# Scout apps
+# Scout app
 
-Choose a window and run its commands from that directory.
+[Scout](desktop) is a tabbed browser for macOS 14+ and Windows 11 built on
+scout. Run its commands from [`desktop`](desktop): `task run -- go.dev` to
+open a page, `task build` to package the app and `task test` to run its
+tests.
 
-| App | Platform | Window |
-|---|---|---|
-| [Scout](desktop) | macOS and Windows 11 | go-shell with a draggable tab strip |
-| [Scout for Mac](mac) | macOS | AppKit with native window tabs |
-
-Both directories have their own Taskfile. Run `task run -- go.dev` to
-open a page, `task build` to package the app and `task test` to run its tests.
-
-The apps share [the Go tab engine](internal/engine). Each tab drives a
-Scout page, its compositor and its web inspector. Scout draws into
-go-shell native surfaces and exchanges input and page metrics over a
-local WebSocket. Scout for Mac calls Go through [a C bridge](mac/bridge).
-
-The [app module](go.mod) uses Scout from this checkout. Go downloads
-[go-shell](https://github.com/adrianliechti/go-shell) and the other desktop
-dependencies automatically.
+This directory is a [Go module](go.mod) of its own, which uses scout from
+this checkout. Go downloads [go-shell](https://github.com/adrianliechti/go-shell)
+and the other desktop dependencies automatically.

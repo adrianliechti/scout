@@ -311,14 +311,3 @@ func TestTabIcon(t *testing.T) {
 		return v.loc.Title == "Scout" && v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).A != 0
 	})
 }
-
-func TestParseTypes(t *testing.T) {
-	got := ParseMediaTypes(" video/mp4:avc1, mp4a.40.2 ;video/webm:vp09;; audio/mpeg")
-	if len(got) != 3 || got[0].MIME != "video/mp4" || len(got[0].Codecs) != 2 || got[0].Codecs[1] != "mp4a.40.2" ||
-		got[1].Codecs[0] != "vp09" || got[2].MIME != "audio/mpeg" || got[2].Codecs != nil {
-		t.Errorf("ParseMediaTypes: %+v", got)
-	}
-	if ParseMediaTypes("") != nil {
-		t.Errorf("ParseMediaTypes of nothing")
-	}
-}

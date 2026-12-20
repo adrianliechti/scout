@@ -11,13 +11,7 @@ tasks:
     vars:
       TARGET: '{{.TARGET_OS | default OS}}'
     cmds:
-      - |
-        {{if eq .TARGET "darwin"}}
-        swift ../mac/Tools/icon.swift ../internal/engine/mascot.svg build/icons
-        cp build/icons/AppIcon.iconset/icon_512x512@2x.png build/icon.png
-        {{else}}
-        go run ./tools/icon.go
-        {{end}}
+      - go run ./tools/icon.go
       - >-
         go tool appbundle -name Scout -id com.adrianliechti.scout
         -company "Adrian Liechti" -copyright "© Adrian Liechti"
@@ -37,7 +31,7 @@ tasks:
   test:
     desc: Test the tab engine and desktop window
     cmds:
-      - go test ../internal/engine ./...
+      - go test ./...
 
   clean:
     desc: Remove generated packages and Task cache

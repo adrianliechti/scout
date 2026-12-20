@@ -1,4 +1,5 @@
-// Package engine drives the Scout tabs shared by the Swift and go-shell windows.
+// Package engine drives the tabs of the Scout window: each tab's page, its
+// compositor and its web inspector.
 package engine
 
 import (
@@ -108,7 +109,7 @@ type Tab struct {
 	// page was then or since (the frames)
 	userSeq  uint64
 	expect   [2]float64
-	smooth   bool // a key scrolled the page
+	smooth   *[2]float64 // where a key scrolled the page, till a frame finds it there
 	canceled bool // a wheel listener canceled a wheel event
 
 	// The tab's own pages, the start page and error pages, are data: URLs.
@@ -121,10 +122,10 @@ type Tab struct {
 	locMu         sync.Mutex
 	loc           Location // the location shown
 	locShown      bool
-	icon          tabIcon     // owned by the paint goroutine
-	navigated     atomic.Bool // the location may have changed
-	full          atomic.Bool // the view lost its retained pixels
-	hidden        atomic.Bool // a background tab keeps running but needn't paint
+	icon          tabIcon       // owned by the locate goroutine
+	relocate      chan struct{} // the location may have changed
+	full          atomic.Bool   // the view lost its retained pixels
+	hidden        atomic.Bool   // a background tab keeps running but needn't paint
 	frameInterval time.Duration
 }
 
@@ -151,6 +152,7 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bo
 		tasks:         make(chan func(), 256),
 		wake:          make(chan struct{}, 1),
 		repaint:       make(chan struct{}, 1),
+		relocate:      make(chan struct{}, 1),
 		done:          make(chan struct{}),
 		size:          viewport{width, height, scale},
 		cursor:        "default",
@@ -167,6 +169,7 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bo
 	t.page.Subscribe(t.onEvent)
 	go t.drive()
 	go t.paint()
+	go t.locate()
 	if input == "" {
 		t.Home()
 	} else {
@@ -396,8 +399,9 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				if _, y := c.ViewportUserScrolls(); y {
 					v, _ := c.CallFunction(scrollKeyJS, js.Undefined, js.StringValue(k.Key), js.Bool(k.Modifiers&8 != 0))
 					if v.Truthy() {
+						x, y := c.ViewportScroll()
 						t.mu.Lock()
-						t.smooth = true
+						t.smooth = &[2]float64{x, y}
 						t.mu.Unlock()
 					}
 				}
@@ -575,7 +579,7 @@ func (t *Tab) onEvent(ev browser.Event) {
 	switch ev.(type) {
 	case browser.NavigationStartedEvent, browser.NavigatedEvent, browser.NavigationFailedEvent, browser.NavigationDownloadEvent,
 		browser.LifecycleEvent, browser.ContextCreatedEvent:
-		t.navigated.Store(true)
+		t.signal(t.relocate)
 	}
 	switch ev := ev.(type) {
 	case browser.WindowOpenEvent:
@@ -628,13 +632,32 @@ const (
 	locationInterval = 250 * time.Millisecond
 )
 
-func (t *Tab) paint() {
+// locate shows the page's location: when the page navigated, and a few
+// times a second for its title and loading state. It reads them on the
+// page's event loop, which a busy page holds, on a goroutine of its own:
+// the frames go on meanwhile.
+func (t *Tab) locate() {
 	defer t.icon.stop()
+	tick := time.NewTicker(locationInterval)
+	defer tick.Stop()
+	for {
+		if loc, ok := t.location(); ok {
+			t.showLocation(loc)
+		}
+		select {
+		case <-t.done:
+			return
+		case <-t.relocate:
+		case <-tick.C:
+		}
+	}
+}
+
+func (t *Tab) paint() {
 	comp := t.page.NewCompositor(func() { t.signal(t.repaint) }) // images loaded
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	changed := time.Now()
-	var located time.Time
 	var last browser.CompositorFrame // what the window was told last
 	sent := false
 	for {
@@ -644,33 +667,15 @@ func (t *Tab) paint() {
 		case <-t.repaint:
 		case <-timer.C:
 		}
-		// the location: when the page navigated, and a few times a second
-		// for its title and loading state
-		if t.navigated.Swap(false) || time.Since(located) > locationInterval {
-			located = time.Now()
-			if loc, ok := t.location(); ok {
-				t.showLocation(loc)
-			}
-		}
 		if t.hidden.Load() {
-			timer.Reset(locationInterval)
+			timer.Reset(idleInterval)
 			continue
 		}
 		t.mu.Lock()
-		scale, scroll := t.size.scale, t.scroll
-		t.scroll = nil
+		scale := t.size.scale
 		t.mu.Unlock()
-		if scroll != nil {
-			t.do(func(c *browser.Context) {
-				c.ScrollViewportTo(scroll.x, scroll.y)
-				x, y := c.ViewportScroll()
-				t.mu.Lock()
-				t.userSeq, t.expect = scroll.seq, [2]float64{x, y}
-				t.mu.Unlock()
-			})
-		}
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full, Before: t.applyScroll, Window: t.window})
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}
@@ -693,6 +698,36 @@ func (t *Tab) paint() {
 	}
 }
 
+// applyScroll scrolls the page to where the window scrolled it last, as a
+// frame starts: a frame that waited for a busy page paints where the
+// window is now.
+func (t *Tab) applyScroll(c *browser.Context) {
+	t.mu.Lock()
+	scroll := t.scroll
+	t.scroll = nil
+	t.mu.Unlock()
+	if scroll == nil {
+		return
+	}
+	c.ScrollViewportTo(scroll.x, scroll.y)
+	x, y := c.ViewportScroll()
+	t.mu.Lock()
+	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
+	t.mu.Unlock()
+}
+
+// window returns where the window scrolled the page last, if the page has
+// not been told yet (applyScroll): a busy page's frames paint there off
+// its event loop.
+func (t *Tab) window() (x, y float64, scrolled bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s := t.scroll; s != nil {
+		return s.x, s.y, true
+	}
+	return 0, 0, false
+}
+
 // sameMetrics reports whether two frames tell the window the same sizes
 // and colors.
 func sameMetrics(a, b *browser.CompositorFrame) bool {
@@ -707,11 +742,12 @@ func sameMetrics(a, b *browser.CompositorFrame) bool {
 func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// (a frame rendered before the key scrolled leaves its scrolling to
+	// the frame that finds the page there)
 	if p := [2]float64{f.ScrollX, f.ScrollY}; p != t.expect {
-		s.PageScrolled, s.Smooth = true, t.smooth
-		t.expect = p
+		s.PageScrolled, s.Smooth = true, t.smooth != nil && *t.smooth == p
+		t.expect, t.smooth = p, nil
 	}
-	t.smooth = false
 	s.X, s.Y, s.UserSeq = f.ScrollX, f.ScrollY, t.userSeq
 	s.WheelCanceled, t.canceled = t.canceled, false
 	return s

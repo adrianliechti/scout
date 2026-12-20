@@ -35,7 +35,7 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 ```
 
 An application that shows the frontend in a web view of its own (the
-[Scout for Mac](../app/mac) app's WKWebView) passes the messages itself:
+[Scout app](../app/desktop)'s) passes the messages itself:
 `Inspector.Connect` takes the function that delivers the Inspector's
 messages, and `Frontend.Handle` the frontend's. `Options.Highlight` draws
 the element highlighted over the page and `Options.InspectMode` tells the

@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"net/url"
 	"runtime"
 	"slices"
 	"sort"
@@ -41,7 +40,9 @@ import (
 // A frame that only scrolled paints the tiles that came near the viewport
 // and nothing else. Images are fetched in the background: a frame shows
 // the ones loaded, and the Compositor calls its onChange function when more
-// have. Frames go ahead of the page's queued tasks (Page.DoFirst).
+// have. Frames go ahead of the page's queued tasks (Page.DoFirst), and
+// while a task the page runs holds them back, the tiles that the window
+// scrolls to are painted off the event loop (compositor_raster.go).
 type Compositor struct {
 	page    *Page
 	loader  imageLoader
@@ -57,7 +58,10 @@ type Compositor struct {
 	tile                 int
 	pw, ph               int // the document's size in device pixels
 	sx, sy               float64
-	dir                  float64 // where the viewport scrolled last: 1 down, -1 up
+	dir                  float64   // where the viewport scrolled last: 1 down, -1 up
+	vel                  float64   // how fast it scrolls down (CSS px a second; up: < 0)
+	ty                   float64   // where a frame found it last, on the loop or off it (track)
+	at, moved            time.Time // when the frame before rendered, when one found the viewport scrolled
 	nonce                uint64
 	nextID               int
 	layers               []*compLayer
@@ -65,6 +69,14 @@ type Compositor struct {
 	liveHash             map[liveKey]uint64
 
 	selection paint.TextSelection
+
+	// frames off the event loop (compositor_raster.go)
+	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
+	queued  *loopFrame      // the frame queued on the loop, not returned yet (Frame's)
+	commits uint64          // counts the layerings (relayer)
+	snap    *compSnap       // what frames off the loop paint
+	last    CompositorFrame // the sizes and colors of the last frame on the loop
+	svgs    map[svgRender]*image.RGBA
 }
 
 // CompositeOptions say how to render a frame.
@@ -77,8 +89,10 @@ type CompositeOptions struct {
 	TileSize int
 	// Prefetch is how far beyond the viewport tiles are painted, in
 	// viewport heights in the direction of the scrolling (half that in the
-	// other; default 1). Keep is how far the window keeps them (default
-	// 2.5): a frame drops the tiles further away.
+	// other; default 1), and further while the viewport scrolls fast: as
+	// far as it scrolls in skewTime, up to skewLimit viewports. Keep is
+	// how far the window keeps them (default 2.5, and at least that far
+	// ahead): a frame drops the tiles further away.
 	Prefetch, Keep float64
 	// Budget bounds the time a frame paints tiles out of view (default
 	// 8ms). Tiles in view and what changed in view are painted whatever it
@@ -89,6 +103,16 @@ type CompositeOptions struct {
 	Live bool
 	// Full renders the page afresh, as a new generation.
 	Full bool
+	// Before, if not nil, runs on the event loop as the frame starts, in
+	// the same task: a window scrolls the viewport there to where it is
+	// now (Context.ScrollViewportTo), so that a frame that waited for a
+	// busy page paints the tiles where the window is when it runs.
+	Before func(c *Context)
+	// Window, if not nil, returns where the window scrolled the viewport
+	// (CSS px) since Before told the page, if it did: while a task of the
+	// page holds the frame back, Frame paints the tiles there off the
+	// event loop (see Compositor.raster).
+	Window func() (x, y float64, scrolled bool)
 }
 
 // LayerKind is how a layer moves when the viewport scrolls.
@@ -241,6 +265,15 @@ func (f *CompositorFrame) Changed() bool {
 	return f.Reset || f.LayersChanged || f.ScrollersChanged || len(f.Drops) > 0 || len(f.Tiles) > 0 || len(f.Contents) > 0
 }
 
+// Prefetching while the viewport scrolls: the tiles as far ahead as it
+// scrolls in skewTime, up to skewLimit viewport heights. The speed is
+// taken as 0 when the viewport has not moved for scrollStill.
+const (
+	skewTime    = 500 * time.Millisecond
+	skewLimit   = 4
+	scrollStill = 100 * time.Millisecond
+)
+
 // Layer limits: a page whose fixed and sticky boxes cut the document into
 // more document layers than maxDocLayers has the further ones painted in
 // the last (above fixed layers they should be below of); the same for
@@ -315,28 +348,42 @@ func (p *Page) NewCompositor(onChange func()) *Compositor {
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
 // on the event loop ahead of the tasks the page has queued (Page.DoFirst),
-// so a window gets its frames while the page is busy.
+// so a window gets its frames while the page is busy. A task the page is
+// running holds it back all the same: then, when the window has scrolled
+// (CompositeOptions.Window), Frame paints the tiles that came into view
+// off the loop, from the page as the last frame on the loop left it, as
+// Chrome's compositor rasterizes the tree it committed last (see raster).
+// The frame on the loop comes with a later call.
 func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
-	var f CompositorFrame
-	var err error
-	var fetch []string
-	var base *url.URL
-	var doc *Context
-	perr := cp.page.DoFirst(func(c *Context) {
-		if c == nil {
-			err = errors.New("composite: no document")
-			return
+	q := cp.queued
+	if q != nil && o.Full && !q.full {
+		// (a frame afresh replaces what the one queued changes)
+		<-q.done
+		cp.take(q)
+		q = nil
+	}
+	if q == nil {
+		q = cp.queue(o)
+		cp.queued = q
+	}
+	if o.Window != nil && !o.Full {
+		// (the window may start scrolling while the loop is busy)
+		t := time.NewTicker(rasterWait)
+		defer t.Stop()
+		for done := false; !done; {
+			select {
+			case <-q.done:
+				done = true
+			case <-t.C:
+				if f, ok := cp.raster(o, q); ok {
+					return f, nil
+				}
+			}
 		}
-		f, fetch, err = cp.frame(c, o)
-		base, doc = c.url, c
-	})
-	if perr != nil {
-		return CompositorFrame{}, perr
 	}
-	if len(fetch) > 0 {
-		cp.loader.fetch(fetch, base, doc)
-	}
-	return f, err
+	<-q.done
+	cp.queued = nil
+	return cp.take(q)
 }
 
 // frame renders the next frame on the event loop, and lists the images to
@@ -379,14 +426,15 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
 		ScrollX: sx, ScrollY: sy, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
+	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll = nil, nil, nil
 		clear(cp.liveHash)
 		f.Reset = true
-		cp.dir = 1
-	} else if sy != cp.sy {
-		cp.dir = math.Copysign(1, sy-cp.sy)
+		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
+	} else {
+		cp.track(sy, now)
 	}
 	f.Generation = cp.gen
 
@@ -412,6 +460,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 		fetch = cp.loader.missing(c)
 	}
 	if relayered {
+		cp.commits++
 		cp.relayer(c, tree, opt, ts, pw, ph, &f)
 		// The root background can cover tiles outside its box.
 		if sig := canvasImages(c.lyState(), tree); sig != cp.canvasImages {
@@ -436,9 +485,33 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
 
-	jobs := cp.jobs(o, ts, vw, vh, &f, o.Live && !relayered)
-	cp.paint(jobs, tree, opt, o, &f)
+	jobs := cp.jobs(o, ts, cp.sx, cp.sy, vw, vh, &f, o.Live && !relayered, nil)
+	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
+	cp.last = f.metrics()
+	if o.Window != nil {
+		cp.snapshot(c, tree, opt)
+	}
 	return f, fetch, nil
+}
+
+// track follows the viewport's scrolling, to paint ahead of it: y is
+// where a frame finds the viewport, on the loop or, off it, where the
+// window scrolled it.
+func (cp *Compositor) track(y float64, now time.Time) {
+	if y != cp.ty {
+		cp.dir = math.Copysign(1, y-cp.ty)
+		if dt := now.Sub(cp.at).Seconds(); dt > 0 {
+			v := (y - cp.ty) / dt
+			if v*cp.vel > 0 {
+				v = (v + cp.vel) / 2 // (frames come unevenly)
+			}
+			cp.vel = v
+		}
+		cp.ty, cp.moved = y, now
+	} else if now.Sub(cp.moved) > scrollStill {
+		cp.vel = 0
+	}
+	cp.at = now
 }
 
 // devicePixels rounds a length in device pixels up, as paint.Size does.
@@ -897,13 +970,15 @@ type compJob struct {
 	empty bool // a new tile of a transparent layer whose items miss it
 }
 
-// jobs lists what the frame paints, and drops the tiles out of reach.
-// live: repaint the live items in view.
-func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *CompositorFrame, live bool) []compJob {
+// jobs lists what the frame paints with the viewport at (sx, sy), and
+// drops the tiles out of reach. live: repaint the live items in view. A
+// frame off the loop paints from snap: the document layers' tiles it can
+// paint (raster).
+func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f *CompositorFrame, live bool, snap *compSnap) []compJob {
 	s := f.Scale
 	doc := image.Rect(0, 0, cp.pw, cp.ph)
-	view := image.Rect(int(math.Floor(cp.sx*s)), int(math.Floor(cp.sy*s)),
-		int(math.Ceil((cp.sx+vw)*s)), int(math.Ceil((cp.sy+vh)*s))).Intersect(doc)
+	view := image.Rect(int(math.Floor(sx*s)), int(math.Floor(sy*s)),
+		int(math.Ceil((sx+vw)*s)), int(math.Ceil((sy+vh)*s))).Intersect(doc)
 	prefetch, keep := o.Prefetch, o.Keep
 	if prefetch <= 0 {
 		prefetch = 1
@@ -912,21 +987,32 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 		keep = 2.5
 	}
 	keep = max(keep, prefetch)
+	// the tiles where the viewport will be soon at the speed it scrolls,
+	// like Chrome's skewport, as the budget allows (nearest first)
 	ahead := int(prefetch * vh * s)
-	before, after := ahead/2, ahead
+	before, after := ahead/2, max(ahead, int(min(math.Abs(cp.vel)*skewTime.Seconds(), skewLimit*vh)*s))
+	reach := int(keep * vh * s)
+	behind, beyond := reach, max(reach, after)
 	if cp.dir < 0 {
 		before, after = after, before
+		behind, beyond = beyond, behind
 	}
 	side := int(vw * s / 2)
 	want := image.Rect(view.Min.X-side, view.Min.Y-before, view.Max.X+side, view.Max.Y+after).Intersect(doc)
-	reach := int(keep * vh * s)
-	kept := image.Rect(view.Min.X-int(vw*s), view.Min.Y-reach, view.Max.X+int(vw*s), view.Max.Y+reach).Intersect(doc)
+	kept := image.Rect(view.Min.X-int(vw*s), view.Min.Y-behind, view.Max.X+int(vw*s), view.Max.Y+beyond).Intersect(doc)
 	center := image.Pt((view.Min.X+view.Max.X)/2, (view.Min.Y+view.Max.Y)/2)
 
 	var jobs []compJob
 	for _, l := range cp.layers {
 		if l.Kind == VideoLayer {
 			continue // (the window draws it)
+		}
+		var loopOnly []image.Rectangle
+		if snap != nil {
+			if _, ok := snap.items[l]; !ok {
+				continue
+			}
+			loopOnly = snap.loopOnly[l]
 		}
 		if l.Kind != DocumentLayer {
 			if l.stale {
@@ -955,6 +1041,9 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 			near := !tr.Overlaps(view)
 			t.dirty = coalesce(t.dirty, image.Rectangle{Max: t.size})
 			for _, d := range t.dirty {
+				if overlapsAny(loopOnly, d.Add(tr.Min)) {
+					continue
+				}
 				jobs = append(jobs, compJob{l: l, tile: p, t: t, rect: d, near: near, dist: dist(tr, center)})
 			}
 			if live && !near && !t.empty {
@@ -980,6 +1069,9 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 				}
 				size := tileSize(p, ts, cp.pw, cp.ph)
 				tr := image.Rectangle{Min: p.Mul(ts), Max: p.Mul(ts).Add(size)}
+				if overlapsAny(loopOnly, tr) {
+					continue
+				}
 				j := compJob{l: l, tile: p, rect: image.Rectangle{Max: size}, near: !tr.Overlaps(view), dist: dist(tr, center)}
 				if !l.Opaque && !l.paints(tr, reach) {
 					j.empty = true
@@ -989,6 +1081,16 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, vw, vh float64, f *Compos
 		}
 	}
 	return jobs
+}
+
+// overlapsAny reports whether r overlaps any of rs.
+func overlapsAny(rs []image.Rectangle, r image.Rectangle) bool {
+	for _, x := range rs {
+		if x.Overlaps(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // paints reports whether an item of a transparent document layer paints
@@ -1012,7 +1114,8 @@ func dist(r image.Rectangle, p image.Point) int {
 
 // paint paints the jobs, those in view first and all of them, those out
 // of view as the budget allows, and adds what it painted to the frame.
-func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options, o CompositeOptions, f *CompositorFrame) {
+// items returns a layer's display items (of tree's boxes).
+func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options, o CompositeOptions, f *CompositorFrame, items func(*compLayer) []layout.DisplayItem) {
 	sort.SliceStable(jobs, func(i, j int) bool {
 		if jobs[i].near != jobs[j].near {
 			return !jobs[i].near
@@ -1039,7 +1142,16 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 	}
 	opt = serializeCallbacks(opt)
 	opt.Parallel = 1
-	painted := cp.run(jobs, tree, opt, f.TileSize, time.Now().Add(budget), parts)
+	// what layers that filter or blend with it paint below them, built
+	// before the painters share the tree
+	var below []layout.DisplayItem
+	for i := range jobs {
+		if jobs[i].l.backdrop {
+			below = tree.DisplayList()
+			break
+		}
+	}
+	painted := cp.run(jobs, tree, opt, f.TileSize, time.Now().Add(budget), parts, items, below)
 	for i := range jobs {
 		if painted[i] {
 			cp.commit(&jobs[i], f)
@@ -1052,16 +1164,16 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 // run paints jobs in parallel, in order: the workers take the next job as
 // they finish one, all of those in view, and those out of view until the
 // deadline. It reports the jobs painted.
-func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, ts int, deadline time.Time, parts map[*compLayer]map[*html.Node]image.Image) []bool {
+func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, ts int, deadline time.Time, parts map[*compLayer]map[*html.Node]image.Image, items func(*compLayer) []layout.DisplayItem, below []layout.DisplayItem) []bool {
 	painted := make([]bool, len(jobs))
 	work := func(j *compJob) {
 		if j.empty {
 			return
 		}
 		o := opt
-		o.Items = j.l.items
+		o.Items = items(j.l)
 		if j.l.backdrop {
-			o.Below = tree.DisplayList()[:j.l.first]
+			o.Below = below[:j.l.first]
 		}
 		if p := parts[j.l]; p != nil || j.l.videoParts != nil {
 			vp := j.l.videoParts
