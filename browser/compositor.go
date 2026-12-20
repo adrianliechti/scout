@@ -445,9 +445,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 func devicePixels(v float64) int { return max(1, int(math.Ceil(v-0.001))) }
 
 // canvasBackground is the color of the canvas: the root's background color, or
-// the body's, propagated to it (white when it has none).
+// the body's, propagated to it (paint.CanvasColor when it has none).
 func canvasBackground(t *layout.Tree) color.NRGBA {
-	white := color.NRGBA{255, 255, 255, 255}
+	base := paint.CanvasColor(t)
 	r := t.Root
 	has := func(st *layout.Style) bool { return st != nil && (st.BgColor.A > 0 || len(st.BgLayers) > 0) }
 	src := r
@@ -465,14 +465,14 @@ func canvasBackground(t *layout.Tree) color.NRGBA {
 		}
 	}
 	if src == nil || src.Style.BgColor.A == 0 {
-		return white
+		return base
 	}
 	c := src.Style.BgColor
 	if c.A < 255 {
-		// over the white of the window
+		// over the canvas color of the window
 		a := float64(c.A) / 255
-		mix := func(v uint8) uint8 { return uint8(math.Round(float64(v)*a + 255*(1-a))) }
-		c = color.NRGBA{mix(c.R), mix(c.G), mix(c.B), 255}
+		mix := func(v, b uint8) uint8 { return uint8(math.Round(float64(v)*a + float64(b)*(1-a))) }
+		c = color.NRGBA{mix(c.R, base.R), mix(c.G, base.G), mix(c.B, base.B), 255}
 	}
 	return c
 }

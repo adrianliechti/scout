@@ -41,7 +41,7 @@ type Options struct {
 	// Scale is the device scale factor (default 1).
 	Scale float64
 	// Background is the canvas color where the document has none
-	// (default white; transparent: a zero color.NRGBA).
+	// (default CanvasColor; transparent: a zero color.NRGBA).
 	Background color.Color
 	// Image returns the decoded content of a replaced element (img, video
 	// poster, canvas, input type=image, svg), nil if none.
@@ -243,7 +243,7 @@ func splitBands(r image.Rectangle, parallel int) []image.Rectangle {
 
 // paint paints the display items into the painter's area.
 func (p *painter) paint(items []layout.DisplayItem) {
-	var bg color.Color = color.White
+	var bg color.Color = CanvasColor(p.tree)
 	if p.opt.NoCanvas {
 		bg = color.Transparent
 	}
@@ -462,6 +462,18 @@ func simpleXform(x layout.Xform) bool {
 	_, ok := x.Uniform()
 	return ok
 }
+
+// CanvasColor is the color of a document's canvas where it has no
+// background: the Canvas system color in the root's color scheme (white,
+// or Chrome's dark gray).
+func CanvasColor(t *layout.Tree) color.NRGBA {
+	if t != nil && t.Root != nil && t.Root.Style != nil && t.Root.Style.DarkScheme {
+		return darkCanvas
+	}
+	return white
+}
+
+var darkCanvas = color.NRGBA{0x12, 0x12, 0x12, 0xff}
 
 // canvas paints the root's background (or the body's, propagated to it)
 // over the whole canvas.

@@ -23,6 +23,40 @@ var (
 	white        = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 )
 
+// controlColors are the colors Chrome paints its native form controls
+// in, in a color scheme.
+type controlColors struct {
+	border      color.NRGBA // of text fields, menu lists, checkboxes and radio buttons
+	button      color.NRGBA // a button's border
+	buttonFace  color.NRGBA // a file input's button
+	fill        color.NRGBA // of checkboxes, radio buttons and menu lists
+	accent      color.NRGBA // checked, and the value of sliders and progress bars
+	mark        color.NRGBA // the check mark
+	track       color.NRGBA // of sliders, progress bars and meters
+	trackBorder color.NRGBA
+	meter       color.NRGBA // a meter's value
+}
+
+var (
+	lightControls = controlColors{border: controlGray, button: controlGray, buttonFace: controlTrack, fill: white,
+		accent: controlBlue, mark: white, track: controlTrack, trackBorder: color.NRGBA{0xb2, 0xb2, 0xb2, 0xff},
+		meter: color.NRGBA{0x10, 0x7c, 0x10, 0xff}}
+	darkControls = controlColors{border: color.NRGBA{0x85, 0x85, 0x85, 0xff}, button: color.NRGBA{0x6b, 0x6b, 0x6b, 0xff},
+		buttonFace: color.NRGBA{0x6b, 0x6b, 0x6b, 0xff}, fill: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff},
+		accent: color.NRGBA{0x99, 0xc8, 0xff, 0xff}, mark: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff},
+		track: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff}, trackBorder: color.NRGBA{0x85, 0x85, 0x85, 0xff},
+		meter: color.NRGBA{0x74, 0xb3, 0x74, 0xff}}
+)
+
+// controls returns the colors of a native control with style st: those of
+// its color scheme.
+func controls(st *layout.Style) *controlColors {
+	if st != nil && st.DarkScheme {
+		return &darkControls
+	}
+	return &lightControls
+}
+
 func attr(n *html.Node, name string) (string, bool) {
 	for _, a := range n.Attr {
 		if a.Namespace == "" && a.Key == name {
@@ -214,7 +248,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		} else {
 			_, checked = attr(n, "checked")
 		}
-		p.checkbox(dst, r, typ == "radio", checked)
+		p.checkbox(dst, r, typ == "radio", checked, controls(st))
 		return
 	case "range":
 		p.rangeControl(dst, b, r)
@@ -235,8 +269,9 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		bw := measure(f, size, btn) + 12*p.s
 		bh := math.Min(r.h(), size*1.4)
 		br := frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2}
-		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(controlTrack))
-		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(controlGray), math.Max(1, p.s))
+		cc := controls(st)
+		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
+		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
 		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.s, y, 0, p.col(st.Color))
 		text := st.ControlText
 		if text == "" {
@@ -290,7 +325,7 @@ func (p *painter) strokeRounded(dst *image.RGBA, r frect, rad radii, c color.NRG
 }
 
 // checkbox draws a checkbox or radio button in Chrome's look.
-func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
+func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, cc *controlColors) {
 	sz := math.Min(r.w(), r.h())
 	if sz <= 0 {
 		return
@@ -303,18 +338,18 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
 		rad = uniformRadii(sz / 2)
 	}
 	if !checked {
-		p.fillRounded(dst, box, rad, p.col(white))
-		p.strokeRounded(dst, box, rad, p.col(controlGray), lw)
+		p.fillRounded(dst, box, rad, p.col(cc.fill))
+		p.strokeRounded(dst, box, rad, p.col(cc.border), lw)
 		return
 	}
 	if radio {
-		p.fillRounded(dst, box, rad, p.col(white))
-		p.strokeRounded(dst, box, rad, p.col(controlBlue), lw)
+		p.fillRounded(dst, box, rad, p.col(cc.fill))
+		p.strokeRounded(dst, box, rad, p.col(cc.accent), lw)
 		in := box.inset(sz*0.25, sz*0.25, sz*0.25, sz*0.25)
-		p.fillRounded(dst, in, uniformRadii(in.w()/2), p.col(controlBlue))
+		p.fillRounded(dst, in, uniformRadii(in.w()/2), p.col(cc.accent))
 		return
 	}
-	p.fillRounded(dst, box, rad, p.col(controlBlue))
+	p.fillRounded(dst, box, rad, p.col(cc.accent))
 	// the check mark
 	var pa path
 	w := sz * 0.12
@@ -328,7 +363,7 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
 	pa.lineTo(x2+w*0.7, y2+w*0.7)
 	pa.lineTo(x1, y1+w*0.6)
 	pa.close()
-	p.fillPath(dst, &pa, p.col(white))
+	p.fillPath(dst, &pa, p.col(cc.mark))
 }
 
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
@@ -359,11 +394,12 @@ func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	thumb := 16 * p.s
 	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
 	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
-	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(controlBlue))
-	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(controlTrack))
-	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
+	cc := controls(b.Style)
+	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(cc.accent))
+	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.track))
+	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
 	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
-	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(controlBlue))
+	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(cc.accent))
 }
 
 func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
@@ -384,13 +420,14 @@ func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 		frac = math.Max(0, math.Min(1, (v-lo)/(hi-lo)))
 	}
 	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
-	fill := controlBlue
+	cc := controls(b.Style)
+	fill := cc.accent
 	if n.Data == "meter" {
-		fill = color.NRGBA{0x10, 0x7c, 0x10, 0xff}
+		fill = cc.meter
 		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
 	}
-	p.fillRounded(dst, r, rad, p.col(controlTrack))
-	p.strokeRounded(dst, r, rad, p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
+	p.fillRounded(dst, r, rad, p.col(cc.track))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
 	if n.Data == "progress" && !hasVal {
 		return // indeterminate
 	}

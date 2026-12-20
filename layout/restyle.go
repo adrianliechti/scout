@@ -77,6 +77,7 @@ func clearPaint(s *Style) {
 	s.PlaceholderColor = color.NRGBA{}
 	s.CaretColor = color.NRGBA{}
 	s.NativeAppearance = false
+	s.DarkScheme = false
 	if s.Transform != nil {
 		s.Transform = &Transform{}
 	}

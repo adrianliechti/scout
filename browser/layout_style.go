@@ -930,6 +930,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
 			st.MenuList = s.c.cssMenuList(es)
+			if isTag(n, "input", "button", "select", "textarea", "progress", "meter", "iframe", "frame") {
+				st.DarkScheme = c.cssUsedDark(es) // (their look; a frame's canvas)
+			}
+		}
+		if n.Parent != nil && n.Parent.Type == html.DocumentNode {
+			st.DarkScheme = c.cssUsedDark(es) // (the canvas's color)
 		}
 	}
 	s.anchorStyle(st, es, n, get, fs)

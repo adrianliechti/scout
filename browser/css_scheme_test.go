@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,52 @@ func TestColorSchemeMeta(t *testing.T) {
 			if got := eval(t, p, probe); got != want {
 				t.Errorf("%s (prefers dark %v) = %q, want %q", tc.head, dark, got, want)
 			}
+		}
+	}
+}
+
+// TestColorSchemePaint checks the colors painted in the dark scheme: the
+// canvas, the native look of form controls, frames whose scheme differs
+// from their element's, and borders and outlines without a color.
+func TestColorSchemePaint(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><html style="color-scheme: dark"><body style="margin: 0">
+<div style="position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; border: 4px solid; color: red"></div>
+<div style="position: absolute; left: 60px; top: 10px; width: 30px; height: 20px; outline: 4px solid; color: lime"></div>
+<input type=checkbox style="position: absolute; left: 110px; top: 10px; margin: 0; width: 20px; height: 20px">
+<input type=checkbox checked style="position: absolute; left: 140px; top: 10px; margin: 0; width: 20px; height: 20px">
+<select style="position: absolute; left: 200px; top: 10px; width: 60px"><option></option></select>
+<iframe style="position: absolute; left: 10px; top: 60px; width: 60px; height: 40px; border: 0" srcdoc="<body>"></iframe>
+<iframe style="position: absolute; left: 100px; top: 60px; width: 60px; height: 40px; border: 0" srcdoc="<html style='color-scheme: dark'>"></iframe>
+</body></html>`); err != nil {
+		t.Fatal(err)
+	}
+	img, err := p.ScreenshotImage(ctx, ScreenshotOptions{Clip: &Rect{Width: 300, Height: 120}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(x, y int) color.NRGBA {
+		r, g, b, a := img.At(x, y).RGBA()
+		return color.NRGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)}
+	}
+	for _, tc := range []struct {
+		what string
+		x, y int
+		want color.NRGBA
+	}{
+		{"canvas", 280, 110, color.NRGBA{0x12, 0x12, 0x12, 0xff}},
+		{"border without a color", 11, 11, color.NRGBA{0xff, 0, 0, 0xff}},
+		{"outline without a color", 58, 20, color.NRGBA{0, 0xff, 0, 0xff}},
+		{"checkbox", 120, 20, color.NRGBA{0x3b, 0x3b, 0x3b, 0xff}},
+		{"checked checkbox", 143, 13, color.NRGBA{0x99, 0xc8, 0xff, 0xff}},
+		{"menu list", 205, 20, color.NRGBA{0x3b, 0x3b, 0x3b, 0xff}},
+		{"light frame in a dark page", 40, 80, color.NRGBA{0xff, 0xff, 0xff, 0xff}},
+		{"dark frame in a dark page", 130, 80, color.NRGBA{0x12, 0x12, 0x12, 0xff}},
+	} {
+		if got := at(tc.x, tc.y); got != tc.want {
+			t.Errorf("%s at %d,%d: %v, want %v", tc.what, tc.x, tc.y, got, tc.want)
 		}
 	}
 }
