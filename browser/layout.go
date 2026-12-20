@@ -42,9 +42,13 @@ type lyState struct {
 	styled int
 	// layouts and restyles count the layouts computed, anew or
 	// incrementally, and the updates that kept the layout (tests)
-	layouts, restyles              int
-	scroll                         map[*html.Node][2]float64 // element scroll offsets
-	images                         map[string]image.Image    // decoded images (screenshots)
+	layouts, restyles int
+	scroll            map[*html.Node][2]float64 // element scroll offsets
+	images            map[string]image.Image    // decoded images (screenshots)
+	// kept is the image an img element showed before its source changed,
+	// by element: it is painted until the new one has loaded, as Chrome
+	// keeps painting the old image (image_kept.go)
+	kept                           map[*html.Node]string
 	animations                     map[string]*imagePlayback
 	imageRevision, subtreeRevision uint64
 	cvSurfaces                     map[*html.Node]*cvSurface // canvas elements' 2D surfaces (canvas2d.go)

@@ -252,6 +252,29 @@ the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches
 the fonts its text needs as Chrome does, and its load event waits for
 them.
 
+A painted page fetches its images nearest the viewport first and shows
+each as it arrives. An image whose source changes keeps showing until the
+new one has loaded, as in Chrome.
+
+With `browser.Options{Cache: ...}` the browser keeps an HTTP cache, as a
+browser's disk cache: responses that may be reused answer later requests
+while they are fresh, after a 304 to a conditional request, or within
+their `stale-while-revalidate` window at once, while the cache checks
+them with the server in the background. Entries
+are partitioned by the requesting document's site. `Cache` is a
+`browser.CacheFS`: an `fs.FS` that can also write and remove files.
+`browser.DirCache(dir)` and `browser.RootCache(root)` keep the entries in
+a directory (an `os.Root`), across runs; `browser.MemoryCache()` keeps
+them in memory. `CacheSize` bounds it (256 MiB by default).
+
+```go
+cache, err := browser.DirCache(filepath.Join(os.TempDir(), "scout-cache"))
+if err != nil {
+	log.Fatal(err)
+}
+b := browser.New(browser.Options{Cache: cache})
+```
+
 By default, the browser blocks `file:` navigations and subresources. For
 trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
@@ -264,7 +287,9 @@ directive that points to a checkout.
 
 [Scout](app/desktop), for macOS and Windows 11, runs pages in scout,
 displays the layers painted by `browser.Compositor` and docks the
-[web inspector](devtools/README.md) under the page. It is a separate Go
+[web inspector](devtools/README.md) under the page. It keeps an HTTP
+cache in `Scout/http` in the user's cache directory; set `SCOUT_CACHE` to
+another directory, or to `off`. It is a separate Go
 module that points at the local checkout. Run it from the repository root
 with [Task](https://taskfile.dev):
 

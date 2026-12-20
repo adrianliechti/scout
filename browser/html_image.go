@@ -483,6 +483,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 		}
 		c.imgSupersede(st)
 		st.url, st.broken, st.natW, st.natH = "", true, 0, 0
+		c.dropKeptImage(n)
 		c.lyImageChanged(n)
 		if hasAttr(n, "src") || usesSrcset {
 			c.imgQueue(n, st.gen, false)
@@ -493,6 +494,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 	if u == nil {
 		c.imgSupersede(st)
 		st.url, st.broken, st.natW, st.natH = sel, true, 0, 0
+		c.dropKeptImage(n)
 		c.lyImageChanged(n)
 		c.imgQueue(n, st.gen, false)
 		return
@@ -502,6 +504,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 		return
 	}
 	c.imgSupersede(st)
+	c.keepImage(n, st.url, us)
 	st.url, st.pending, st.broken = us, true, false
 	if u.scheme == "blob" {
 		entry, ok := c.localBlob(us)
@@ -531,6 +534,11 @@ func (c *Context) imgFetch(n *html.Node, gen int, u *url.URL) {
 	req := c.imgRequest(u, n)
 	pre := c.imgPreloads[preloadKey(u, n)] // the speculative parser's download
 	delete(c.imgPreloads, preloadKey(u, n))
+	var own *imgPrefetch // (painting takes it, rather than downloading the image again)
+	if pre == nil && p.painted.Load() {
+		own = &imgPrefetch{done: make(chan struct{})}
+		c.imgShare(u.String(), own)
+	}
 	c.noteFetched(u.String())
 	timeout := p.resourceTimeout()
 	go func() {
@@ -569,6 +577,10 @@ func (c *Context) imgFetch(n *html.Node, gen int, u *url.URL) {
 			}
 		} else {
 			res, err = p.doRequest(ctx, req)
+			if own != nil {
+				own.res, own.err = res, err
+				close(own.done)
+			}
 		}
 		if err != nil || res.status == 0 || res.status >= 400 {
 			return
@@ -627,6 +639,9 @@ func (c *Context) imgSettle(n *html.Node, gen int, ok bool, w, h int) {
 	st.pending = false
 	st.broken = !ok
 	st.natW, st.natH = w, h
+	if !ok {
+		c.dropKeptImage(n)
+	}
 	c.lyImageChanged(n)
 	c.imgSettleDecodes(st, ok)
 	typ := "error"

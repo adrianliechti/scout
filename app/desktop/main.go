@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/adrianliechti/go-shell"
@@ -61,7 +62,7 @@ func main() {
 // get renderers of their own.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	opts := browser.Options{FilePicker: pickFiles, Download: saveDownload}
+	opts := browser.Options{FilePicker: pickFiles, Download: saveDownload, Cache: httpCache()}
 	if renderer != nil { // (videos show in its surfaces)
 		opts.Video, opts.Audio = mediaPlayers()
 	}
@@ -104,4 +105,27 @@ window.receive = batch => DevTools.receive(batch);
 		cancel()
 		a.browser.Close()
 	}
+}
+
+// httpCache is where the tabs' HTTP cache keeps responses across runs, as
+// a browser's disk cache: Scout/http in the user's cache directory, or the
+// directory SCOUT_CACHE names. SCOUT_CACHE=off turns it off (nil).
+func httpCache() browser.CacheFS {
+	dir := os.Getenv("SCOUT_CACHE")
+	switch dir {
+	case "off":
+		return nil
+	case "":
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return nil
+		}
+		dir = filepath.Join(base, "Scout", "http")
+	}
+	fsys, err := browser.DirCache(dir)
+	if err != nil {
+		log.Printf("http cache: %v", err)
+		return nil
+	}
+	return fsys
 }

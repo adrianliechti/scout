@@ -235,6 +235,7 @@ func (c *Context) mergeImages(fetched map[string]image.Image) {
 		}
 	}
 	if changed {
+		c.settleKeptImages(nil)
 		c.layoutChanged() // natural sizes of images not loaded before
 	}
 }
@@ -333,22 +334,54 @@ func (c *Context) paintImageURLs() []string {
 // missingImageURLs lists the images the rendered document shows that
 // are not loaded yet.
 func (c *Context) missingImageURLs() []string {
+	var out []string
+	c.missingImages(func(u string, _ imageUse) { out = append(out, u) })
+	return out
+}
+
+// imageUse is how the rendered document uses an image it shows.
+type imageUse struct {
+	// layout: the image's size lays a box out (a replaced element's other
+	// than an img, generated content's, a list marker's), not only what it
+	// paints (a background); img: an img element's natural size
+	layout, img bool
+	// dist is how far from the viewport it is shown, in CSS px (0: in view)
+	dist float64
+	// lazy: only img elements with loading=lazy show it
+	lazy bool
+}
+
+// missingImages calls fn with the images the rendered document shows
+// that are not loaded yet, once per URL in document order, with their uses
+// together: whether one lays a box out, and the one nearest the viewport.
+func (c *Context) missingImages(fn func(u string, use imageUse)) {
 	tree := c.layoutTree()
 	if tree == nil || tree.Root == nil {
-		return nil
+		return
 	}
 	ly := c.lyState()
-	seen := map[string]bool{}
-	var out []string
-	add := func(u string) {
-		if u == "" || seen[u] {
+	vw, vh := c.viewport()
+	var order []string
+	uses := map[string]*imageUse{}
+	var dist float64 // (of the box being walked)
+	lazy := false    // (of the box being walked)
+	add := func(u string, layout, img bool) {
+		if u == "" {
 			return
 		}
-		seen[u] = true
-		if _, ok := ly.images[u]; ok {
-			return
+		use := uses[u]
+		if use == nil {
+			if _, ok := ly.images[u]; ok {
+				return
+			}
+			use = &imageUse{dist: dist, lazy: true}
+			uses[u] = use
+			order = append(order, u)
 		}
-		out = append(out, u)
+		use.layout = use.layout || layout
+		use.img = use.img || img
+		use.dist = min(use.dist, dist)
+		use.lazy = use.lazy && lazy
 	}
 	tree.Root.Walk(func(b *layout.Box) bool {
 		st := b.Style
@@ -358,28 +391,33 @@ func (c *Context) missingImageURLs() []string {
 		if st.Display == layout.DisplayNone {
 			return false
 		}
+		r := c.toViewport(b, b.BorderBox())
+		dist = max(0, -(r.x+r.w), r.x-vw) + max(0, -(r.y+r.h), r.y-vh)
+		lazy = false
 		for _, l := range st.BgLayers {
-			add(l.URL)
+			add(l.URL, false, false)
 		}
 		for _, l := range st.MaskLayers {
-			add(l.URL)
+			add(l.URL, false, false)
 		}
 		if st.ListStyleImage != "" && b.Marker != nil {
-			add(st.ListStyleImage)
+			add(st.ListStyleImage, true, false)
 		}
-		add(st.ContentImage)
+		add(st.ContentImage, true, false)
 		if b.Node != nil && b.Pseudo == "" && b.Node.Namespace == "svg" && b.Node.Data == "svg" {
 			// documents its <use>s show (icon sprites)
 			walkSVGUses(b.Node, func(href string) {
 				if doc, _ := c.svgExternalRef(href); doc != "" {
-					add(doc)
+					add(doc, true, false)
 				}
 			})
 		}
 		if b.Node != nil && b.Pseudo == "" && b.IsReplaced() {
-			add(c.replacedURL(b.Node))
-			if isHTMLTag(b.Node, "img") {
-				add(c.imgPaintFallback(b.Node))
+			img := isHTMLTag(b.Node, "img")
+			lazy = img && strings.EqualFold(strings.TrimSpace(attr(b.Node, "loading")), "lazy")
+			add(c.replacedURL(b.Node), !img, img)
+			if img {
+				add(c.imgPaintFallback(b.Node), false, false)
 			}
 			if shotDebug {
 				fmt.Fprintf(os.Stderr, "shot: replaced %s %q %v\n", b.Node.Data, c.replacedURL(b.Node), b.BorderBox())
@@ -387,7 +425,9 @@ func (c *Context) missingImageURLs() []string {
 		}
 		return true
 	})
-	return out
+	for _, u := range order {
+		fn(u, *uses[u])
+	}
 }
 
 // walkSVGUses calls fn with the href of every <use> under an inline svg.
@@ -534,6 +574,12 @@ func (c *Context) paintImage(n *html.Node) image.Image {
 				return im
 			}
 		}
+		// the image it showed before its source changed, until the new
+		// one has loaded (image_kept.go)
+		ly := c.lyState()
+		if k := ly.keptImage(n, c.replacedURL(n)); k != "" {
+			return ly.paintable(k)
+		}
 	}
 	return nil
 }
@@ -623,39 +669,50 @@ func (p *Page) fetchImages(ctx context.Context, urls []string, base *url.URL, ti
 				return
 			}
 			defer func() { <-sem }()
-			// Prefer widely supported formats. Some AVIF coding tools are unsupported.
-			res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Image", referrer: referrer,
-				headers: http.Header{"Accept": {"image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.5"}}})
-			if err != nil || res.status == 0 || res.status >= 400 || len(res.body) == 0 {
-				if shotDebug {
-					st := 0
-					if res != nil {
-						st = res.status
-					}
-					fmt.Fprintf(os.Stderr, "shot: fetch %s: %v %d\n", raw, err, st)
-				}
-				return
+			if im := p.fetchImage(ctx, u, referrer); im != nil {
+				mu.Lock()
+				out[raw] = im
+				mu.Unlock()
 			}
-			im := decodeImage(res.body, res.headers.Get("Content-Type"))
-			if im == nil {
-				// an unsupported encoding: its size alone
-				if w, h, ok := imageSize(res.body, res.headers.Get("Content-Type")); ok && w > 0 && h > 0 {
-					im = undecodedImage{image.Rect(0, 0, w, h)}
-				}
-			}
-			if shotDebug {
-				fmt.Fprintf(os.Stderr, "shot: %s %s %d bytes -> %v\n", raw, res.headers.Get("Content-Type"), len(res.body), im != nil)
-			}
-			if im == nil {
-				return
-			}
-			mu.Lock()
-			out[raw] = im
-			mu.Unlock()
 		}(raw, u)
 	}
 	wg.Wait()
 	return out
+}
+
+// fetchImage downloads and decodes an image to paint (nil: it failed).
+func (p *Page) fetchImage(ctx context.Context, u *url.URL, referrer string) image.Image {
+	// Prefer widely supported formats. Some AVIF coding tools are unsupported.
+	initiator, _ := url.Parse(referrer) // (the document's: the HTTP cache's partition)
+	res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Image", referrer: referrer, initiator: initiator,
+		headers: http.Header{"Accept": {"image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.5"}}})
+	if err != nil || res.status == 0 || res.status >= 400 || len(res.body) == 0 {
+		if shotDebug {
+			st := 0
+			if res != nil {
+				st = res.status
+			}
+			fmt.Fprintf(os.Stderr, "shot: fetch %s: %v %d\n", u, err, st)
+		}
+		return nil
+	}
+	return decodePaintImage(u.String(), res.body, res.headers.Get("Content-Type"))
+}
+
+// decodePaintImage decodes the image to paint of a response body; an
+// encoding scout cannot decode gives its size alone (nil: no image).
+func decodePaintImage(raw string, body []byte, typ string) image.Image {
+	im := decodeImage(body, typ)
+	if im == nil {
+		// an unsupported encoding: its size alone
+		if w, h, ok := imageSize(body, typ); ok && w > 0 && h > 0 {
+			im = undecodedImage{image.Rect(0, 0, w, h)}
+		}
+	}
+	if shotDebug {
+		fmt.Fprintf(os.Stderr, "shot: %s %s %d bytes -> %v\n", raw, typ, len(body), im != nil)
+	}
+	return im
 }
 
 const maxRasterPixels = 50_000_000

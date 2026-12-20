@@ -145,12 +145,15 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   over several tasks (`parserBudget` tokens each), so timers and observer
   callbacks run in between. Mutation observers, custom elements and
   `<template for>` patches therefore see the parser's own insertions. When
-  the parser starts waiting for a script, a speculative parser
-  (speculate.go; `Parser.Speculate` copies the parser's state) parses the
-  input not parsed yet on another goroutine, and the scripts, script
-  preload hints, style sheets and images it finds are fetched ahead, once
-  per URL; the first element asking for one of those URLs takes its
-  download. The whole response body is fetched
+  the parser starts waiting for a script, or first yields to the event
+  loop in a long document, a speculative parser (speculate.go;
+  `Parser.Speculate` copies the parser's state) parses the input not
+  parsed yet on another goroutine, as Chrome's preload scanner reads
+  ahead, and the scripts, script preload hints, style sheets and images
+  (with `LoadImages`, or when the page is painted; not `loading=lazy`
+  ones) it finds are fetched ahead, once per URL; the first element
+  asking for one of those URLs takes its download, and painting takes the
+  images' (image_loader.go). The whole response body is fetched
   before parsing starts. XML documents are still parsed whole and
   replayed node by node (`loadTree`).
 - **Classic page scripts** run with `Realm.RunScript`. They are compiled per

@@ -1111,6 +1111,8 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		if ly := c.ly; ly != nil && is != nil && is.url != "" {
 			if im := ly.images[is.url]; im != nil {
 				lyNatural(st, im)
+			} else if k := ly.keptImage(n, is.url); k != "" {
+				lyNatural(st, ly.images[k]) // (the image it still shows)
 			}
 		}
 	case "input":

@@ -2,15 +2,12 @@ package browser
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"hash/maphash"
 	"image"
 	"math"
-	"net/url"
 	"runtime"
 	"sort"
-	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -93,6 +90,7 @@ func (f RenderFrame) Changed() bool { return len(f.Damage) > 0 || f.Shift != (im
 // called from another goroutine when images the page shows have loaded,
 // and a new frame would show them.
 func (p *Page) NewRenderer(onChange func()) *Renderer {
+	p.painted.Store(true)
 	return &Renderer{page: p, parallel: runtime.GOMAXPROCS(0), loader: newImageLoader(p, onChange)}
 }
 
@@ -101,33 +99,27 @@ func (p *Page) NewRenderer(onChange func()) *Renderer {
 func (r *Renderer) Render(o RenderOptions) (RenderFrame, error) {
 	var f RenderFrame
 	var err error
-	var fetch []string
-	var base *url.URL
-	var doc *Context
 	perr := r.page.Do(func(c *Context) {
 		if c == nil {
 			err = errors.New("render: no document")
 			return
 		}
-		f, fetch, err = r.frame(c, o)
-		base, doc = c.url, c
+		f, err = r.frame(c, o)
 	})
 	if perr != nil {
 		return RenderFrame{}, perr
 	}
-	if len(fetch) > 0 {
-		r.loader.fetch(fetch, base, doc)
-	}
 	return f, err
 }
 
-// frame paints the next frame on the event loop, and lists the images to
-// fetch.
-func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, error) {
+// frame paints the next frame on the event loop, and starts fetching the
+// images it lacks.
+func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
+	r.loader.merge(c) // (the images that arrived, before the layout)
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
-		return RenderFrame{}, nil, errors.New("render: no document")
+		return RenderFrame{}, errors.New("render: no document")
 	}
 	scale := o.Scale
 	if scale <= 0 {
@@ -153,9 +145,6 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 
 	// (a frame's document changed out of sight: paint everything)
 	stale := r.loader.takeMerged()
-	if c != r.ctx {
-		r.loader.forget()
-	}
 	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
@@ -169,12 +158,9 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 		if o.Live && r.live {
 			f.Damage = r.repaintLive(tree, opt)
 		}
-		return f, nil, nil
+		return f, nil
 	}
-	var fetch []string
-	if full || layoutChanged {
-		fetch = r.loader.missing(c)
-	}
+	r.loader.update(c, full || layoutChanged || sx != r.sx || sy != r.sy)
 
 	// the pixels move with the document when it scrolled by whole pixels
 	var shift image.Point
@@ -279,7 +265,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 			break
 		}
 	}
-	return f, fetch, nil
+	return f, nil
 }
 
 // withBackdrops adds to damage the areas of the backdrop-filters that
@@ -534,6 +520,10 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 			if _, fallback := ly.images[u].(undecodedImage); fallback {
 				ly.signImage(h, c.imgPaintFallback(n))
 			}
+			if k := ly.keptImage(n, u); k != "" {
+				h.str(k)
+				ly.signImage(h, k)
+			}
 		}
 		h.bool(c.isChecked(n))
 	}
@@ -702,143 +692,6 @@ func (s *sigHash) xform(x layout.Xform) {
 func (s *sigHash) ptr(p any) { s.u64(maphash.Comparable(sigSeed, p)) }
 
 var sigSeed = maphash.MakeSeed()
-
-// imageLoader fetches the images a document shows in the background
-// and adds them to it.
-type imageLoader struct {
-	page     *Page
-	onChange func()
-
-	mu       sync.Mutex // the fetches, from their goroutines
-	fetching map[string]bool
-	failed   map[string]bool
-	merged   bool // images were added to the document since takeMerged
-	fontWait bool // waiting for the document's fonts (watchFonts)
-}
-
-func newImageLoader(p *Page, onChange func()) imageLoader {
-	return imageLoader{page: p, onChange: onChange, fetching: map[string]bool{}, failed: map[string]bool{}}
-}
-
-// watchFonts starts loading the fonts c's document asked for and calls
-// onChange once they have loaded.
-func (l *imageLoader) watchFonts(c *Context) {
-	waits := c.fontsPending()
-	if len(waits) == 0 {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.fontWait {
-		return // (a watch is on: it will ask for the frame that shows them)
-	}
-	l.fontWait = true
-	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go func() {
-			select {
-			case <-l.page.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		waitFonts(ctx, waits)
-		l.mu.Lock()
-		l.fontWait = false
-		l.mu.Unlock()
-		if ctx.Err() == nil && l.onChange != nil {
-			l.onChange()
-		}
-	}()
-}
-
-// takeMerged reports whether images were added to the document since it
-// was called before.
-func (l *imageLoader) takeMerged() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	m := l.merged
-	l.merged = false
-	return m
-}
-
-// forget forgets the fetches for another document (they are dropped).
-func (l *imageLoader) forget() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	clear(l.fetching)
-	clear(l.failed)
-}
-
-// missing lists the images c's document and its frames show that are not
-// loaded, fetched or failed.
-func (l *imageLoader) missing(c *Context) []string {
-	urls := c.paintImageURLs()
-	l.watchFonts(c)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := urls[:0]
-	for _, u := range urls {
-		if !l.fetching[u] && !l.failed[u] {
-			out = append(out, u)
-		}
-	}
-	const batch = 300 // (fetchImages' limit)
-	if len(out) > batch {
-		out = out[:batch]
-	}
-	for _, u := range out {
-		l.fetching[u] = true
-	}
-	return out
-}
-
-// fetch fetches images in the background and adds them to the documents
-// of doc that show them.
-func (l *imageLoader) fetch(urls []string, base *url.URL, doc *Context) {
-	go func() {
-		got := l.page.fetchImages(context.Background(), urls, base, 30*time.Second)
-		merged := false
-		_ = l.page.Do(func(c *Context) {
-			if c != doc || c.disposed {
-				return
-			}
-			var merge func(c *Context, depth int)
-			merge = func(c *Context, depth int) {
-				if len(c.missingImageURLs()) > 0 {
-					merged = true
-				}
-				c.mergeImages(got)
-				if depth+1 >= maxPaintedFrameDepth {
-					return
-				}
-				for _, f := range c.childFrames() {
-					if f.ctx != nil && !f.ctx.disposed {
-						merge(f.ctx, depth+1)
-					}
-				}
-			}
-			merge(c, 0)
-		})
-		l.mu.Lock()
-		for _, u := range urls {
-			delete(l.fetching, u)
-			if got[u] == nil {
-				l.failed[u] = true
-			}
-		}
-		if merged {
-			// what the items with these images paint changed, not their
-			// signatures
-			l.merged = true
-		}
-		l.mu.Unlock()
-		if len(got) > 0 && l.onChange != nil {
-			l.onChange()
-		}
-	}()
-}
 
 // shiftImage moves the pixels of img by (dx, dy); the uncovered pixels
 // keep what they had.

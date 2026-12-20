@@ -972,7 +972,7 @@
         const res = await new Promise((ok, fail) => {
           try {
             reqId = N.request({
-              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode,
+              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache,
             }, (x) => { reqId = null; ok(x); });
           } catch (e) { fail(new TypeError('Failed to fetch')); }
         });

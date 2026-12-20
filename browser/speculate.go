@@ -133,7 +133,7 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 				}
 			}
 		case "img":
-			if c.page == nil || c.page.b == nil || !c.page.b.opts.LoadImages || strings.EqualFold(strings.TrimSpace(attr(n, "loading")), "lazy") {
+			if c.page == nil || c.page.b == nil || !c.page.b.opts.LoadImages && !c.page.painted.Load() || strings.EqualFold(strings.TrimSpace(attr(n, "loading")), "lazy") {
 				continue
 			}
 			var sel string
@@ -236,18 +236,22 @@ type imgPrefetch struct {
 	err  error
 }
 
-// imgPreload starts the speculative download of image u.
+// imgPreload starts the speculative download of image u, for the img
+// element (with LoadImages) and for painting (when the page is painted).
 func (c *Context) imgPreload(u *url.URL, n *html.Node) {
 	p := c.page
 	k := preloadKey(u, n)
 	if c.imgPreloads[k] != nil {
 		return
 	}
-	if c.imgPreloads == nil {
-		c.imgPreloads = map[string]*imgPrefetch{}
-	}
 	f := &imgPrefetch{done: make(chan struct{})}
-	c.imgPreloads[k] = f
+	if p.b.opts.LoadImages {
+		if c.imgPreloads == nil {
+			c.imgPreloads = map[string]*imgPrefetch{}
+		}
+		c.imgPreloads[k] = f
+	}
+	c.imgShare(u.String(), f)
 	p.requestStarted()
 	req := c.imgRequest(u, n)
 	go func() {
@@ -304,4 +308,19 @@ func (p *Page) resourceTimeout() time.Duration {
 		return t
 	}
 	return 30 * time.Second
+}
+
+// imgShare offers image download f of URL u to painting, when the page is
+// painted: the image loader takes it rather than downloading the image
+// again (image_loader.go).
+func (c *Context) imgShare(u string, f *imgPrefetch) {
+	if c.page == nil || !c.page.painted.Load() {
+		return
+	}
+	if c.imgShared == nil {
+		c.imgShared = map[string]*imgPrefetch{}
+	}
+	if c.imgShared[u] == nil {
+		c.imgShared[u] = f
+	}
 }

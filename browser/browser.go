@@ -81,6 +81,17 @@ type Options struct {
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.
 	WebMCP bool
+	// Cache, if not nil, is where the HTTP cache keeps the responses it
+	// may reuse, as a browser's disk cache does: a later request for
+	// them, from any page of the browser, is answered from it while they
+	// are fresh, or once the server confirmed them (a 304 to a conditional
+	// request). DirCache keeps them in a directory, across runs;
+	// MemoryCache keeps them in memory. With nil, every request goes to
+	// the network. See httpcache.go.
+	Cache CacheFS
+	// CacheSize bounds the HTTP cache, in bytes (default 256 MiB): past
+	// it, the responses used least recently are removed.
+	CacheSize int64
 	// PrefersDark makes the preferred color scheme of new pages dark
 	// (prefers-color-scheme: dark), as an operating system in dark mode
 	// does: pages that support it (color-scheme, <meta
@@ -98,6 +109,7 @@ type Browser struct {
 	client        *http.Client
 	jar           *CookieJar      // the cookie store of the default client (cookies.go)
 	transport     *http.Transport // only the pool owned by this browser
+	cache         *httpCache      // nil without Options.Cache (httpcache.go)
 	log           *slog.Logger
 
 	mu       sync.Mutex
@@ -151,6 +163,18 @@ func New(opts Options) *Browser {
 		jar = newCookieJar()
 		client.Transport = &cookieTransport{next: client.Transport, jar: jar}
 	}
+	var cache *httpCache
+	if opts.Cache != nil {
+		// above the cookies: a response from the cache sets none
+		cache = newHTTPCache(opts.Cache, opts.CacheSize)
+		next := client.Transport
+		if next == nil {
+			next = http.DefaultTransport
+		}
+		cl := *client
+		cl.Transport = &cacheTransport{cache: cache, next: next}
+		client = &cl
+	}
 	downloadCtx, stopDownloads := context.WithCancel(context.Background())
 	return &Browser{
 		downloadCtx:   downloadCtx,
@@ -159,6 +183,7 @@ func New(opts Options) *Browser {
 		client:        client,
 		jar:           jar,
 		transport:     transport,
+		cache:         cache,
 		log:           opts.Logger,
 		origins:       map[string]*originStorage{},
 		pages:         map[string]*Page{},
@@ -193,6 +218,9 @@ func (b *Browser) Page(id string) *Page {
 // Close cancels active downloads and closes every page.
 func (b *Browser) Close() {
 	b.stopDownloads()
+	if b.cache != nil {
+		b.cache.close()
+	}
 	for _, p := range b.Pages() {
 		p.Close()
 	}

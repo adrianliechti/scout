@@ -465,6 +465,11 @@ func (lp *liveParser) run() {
 		s, paused := lp.ps.PumpLimit(budget)
 		lp.flushText()
 		if paused && !lp.stopped {
+			if lp.main {
+				// the preload scanner reads the rest of a long document
+				// ahead, as Chrome's does whatever the parser waits for
+				lp.speculate()
+			}
 			lp.postResume() // the rest of the input from a later task
 			return
 		}

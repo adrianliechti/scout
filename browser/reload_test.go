@@ -76,7 +76,7 @@ func TestReloadWhileScrolling(t *testing.T) {
 	unsubscribe := p.Subscribe(func(ev Event) {
 		if e, ok := ev.(ContextCreatedEvent); ok {
 			e.Context.ScrollViewportTo(0, 900)
-			if f, _, err := cp.frame(e.Context, opts); err != nil || !f.Deferred {
+			if f, err := cp.frame(e.Context, opts); err != nil || !f.Deferred {
 				t.Errorf("frame before layout: deferred=%t err=%v", f.Deferred, err)
 			}
 		}

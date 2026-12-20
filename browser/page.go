@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/html"
@@ -46,6 +47,10 @@ type Page struct {
 	first     chan func() // DoFirst's tasks, which go before those in tasks
 	closed    chan struct{}
 	closeOnce sync.Once
+	// painted: a Renderer or Compositor paints the page, so the images its
+	// documents show are fetched (image_loader.go), and the speculative
+	// parser fetches those it finds ahead (speculate.go)
+	painted atomic.Bool
 
 	subsMu sync.Mutex
 	subs   map[int]func(Event)

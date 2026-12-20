@@ -76,6 +76,7 @@ type Compositor struct {
 	commits uint64          // counts the layerings (relayer)
 	snap    *compSnap       // what frames off the loop paint
 	last    CompositorFrame // the sizes and colors of the last frame on the loop
+	more    bool            // the last frame off the loop had more to paint (More)
 	svgs    map[svgRender]*image.RGBA
 }
 
@@ -346,6 +347,7 @@ type liveKey struct {
 // from another goroutine when images the page shows have loaded, and a
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
+	p.painted.Store(true)
 	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0),
 		liveHash: map[liveKey]uint64{}}
 }
@@ -390,18 +392,18 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 	return cp.take(q)
 }
 
-// frame renders the next frame on the event loop, and lists the images to
-// fetch.
-func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []string, error) {
+// frame renders the next frame on the event loop, and starts fetching the
+// images it lacks.
+func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, error) {
 	// A live window would take an intermediate frame at (0, 0) for a
 	// request to scroll back to the top.
 	if o.Live && !o.Full && c.reloadScroll != nil {
-		return CompositorFrame{Deferred: true}, nil, nil
+		return CompositorFrame{Deferred: true}, nil
 	}
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
-		return CompositorFrame{}, nil, errors.New("composite: no document")
+		return CompositorFrame{}, errors.New("composite: no document")
 	}
 	scale := o.Scale
 	if scale <= 0 {
@@ -424,9 +426,6 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	pw, ph := devicePixels(w*scale), devicePixels(h*scale)
 
 	merged := cp.loader.takeMerged()
-	if c != cp.ctx {
-		cp.loader.forget()
-	}
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
 		ScrollX: sx, ScrollY: sy, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
@@ -453,16 +452,15 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 		Checked:       c.isChecked,
 		Selection:     selection,
 	}
-	var fetch []string
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
 	layoutChanged := f.Reset || tree != cp.tree || merged || cp.selection != selection
 	relayered := layoutChanged || cp.images != images || cp.frames != frames
 	cp.images, cp.frames = images, frames
 	cp.selection = selection
-	if layoutChanged {
-		fetch = cp.loader.missing(c)
-	}
+	// (the images nearest the viewport first: when it scrolled, the order
+	// changes)
+	cp.loader.update(c, layoutChanged || sx != cp.sx || sy != cp.sy)
 	if relayered {
 		cp.commits++
 		cp.relayer(c, tree, opt, ts, pw, ph, &f)
@@ -495,7 +493,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	if o.Window != nil {
 		cp.snapshot(c, tree, opt)
 	}
-	return f, fetch, nil
+	return f, nil
 }
 
 // track follows the viewport's scrolling, to paint ahead of it: y is

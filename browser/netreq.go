@@ -269,6 +269,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
 		noCookie: creds == "omit" || creds == "same-origin" && cross,
 		redirect: str("redirect", "follow"), onRedirect: onRedirect,
+		cache: strings.TrimPrefix(str("cache", "default"), "default"),
 	}, timeout
 }
 
