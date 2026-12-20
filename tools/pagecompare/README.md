@@ -57,7 +57,9 @@ ran differently): paths after the first mismatch are not compared.
   device, so it is given a mouse, as scout's desktop Chrome has: both
   match `(hover: hover)` and `(pointer: fine)`. Both render at a device
   scale factor of 1 (scout's Mac profile would have 2, and match
-  `(min-resolution: 2dppx)` and `(color-gamut: p3)`).
+  `(min-resolution: 2dppx)` and `(color-gamut: p3)`), and Chrome's
+  screen is the one scout's profile has for the viewport (headless
+  Chrome's own is 800x600, which device-width queries see).
 - `-freeze` runs CSS animations and transitions to their end at once in
   both (with `-snapshot` too), so that the screenshots do not catch them
   at different moments.
