@@ -32,3 +32,19 @@ func TestEmphasisValues(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// TestEmphasisLayout: lines make room for emphasis marks as Chrome's do
+// (layout/emphasis_test.go has more), and the rectangles of the text
+// don't include the marks.
+func TestEmphasisLayout(t *testing.T) {
+	got := anchorCase(t, `<style>div{width:200px;margin-bottom:10px;line-height:1}</style>
+<div id=a style="text-emphasis:dot">Hello world hello world hello world</div>
+<div id=b style="-webkit-text-emphasis:sesame red;text-emphasis-position:under">Hello world hello world hello world</div>
+<div id=c style="writing-mode:vertical-rl;height:100px;width:auto;display:inline-block;text-emphasis:filled">日本語の文章です。日本語</div>`,
+		`["a","b","c"].map(r).join(" ") + " | " + ["a","b"].map(id => { const g = document.createRange(); g.selectNodeContents(document.getElementById(id).firstChild);
+		  return [...g.getClientRects()].map(q => [q.y, q.height].join(",")).join(" ") }).join(" | ")`)
+	want := "0,0,200,48 0,58,200,48 0,116,25,100 | 7,17 31,17 | 57,17 81,17"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

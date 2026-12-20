@@ -57,6 +57,8 @@ type ifcData struct {
 	bidi  bool  // has right-to-left text or direction (bidi.go)
 	base  uint8 // the paragraph's base level
 	ruby  bool  // has ruby columns (ruby.go)
+	// emphasis: has text with emphasis marks (emphasis.go)
+	emphasis bool
 }
 
 // prepareInline collects the inline content of b, the inline boxes'
@@ -81,6 +83,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 					continue
 				}
 				d.items = append(d.items, item{kind: iText, box: ch, text: td.out, segs: td.segs, m: td.m, parent: parent})
+				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
 			case ch.kind == kBreak:
 				if layout {
 					ch.Frags = ch.Frags[:0]
@@ -114,6 +117,9 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				d.items = append(d.items, item{kind: iAtomic, box: ch, parent: parent})
 				prevSpace = false
 				d.ruby = d.ruby || ch.kind == kRubyCol
+				// (Chrome sets the emphasis marks of an atomic inline's own
+				// style beside its line box: lineContent)
+				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
 			}
 		}
 	}
@@ -218,13 +224,12 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	st := b.Style
 	rootM := lc.metrics(st)
 	rootA, rootD := rootM.leading()
-	_, rootEmD := rootM.emBox()
 	indent := st.TextIndent.Or(cw, 0)
 	y := 0.0
 	var pendingFloats []int
 	var placed []int // the float items a try at the current line placed
 	var stack []int  // open items at the line start
-	var rs rubyLines
+	var rs annotLines
 	atoms := d.atoms
 	firstLine := true
 	wraps := st.WhiteSpace.wraps()
@@ -348,18 +353,23 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		forcedEnd := atoms[end-1].forced
 		h, bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, firstLine, last || forcedEnd, indent, rootA, rootD, ox, oy)
 		if h > 0 || lineHasContent(d, atoms[start:end]) {
-			if d.ruby {
-				// annotations push the line down (ruby.go)
-				if dy := lc.rubySpacing(d, b, atoms[start:end], &rs, f, y, bl, oy, cy); dy > 0 {
+			if (d.ruby || d.emphasis) && !rubyPart(b) {
+				// annotations and emphasis marks push the line down (ruby.go)
+				if dy := lc.annotSpacing(d, b, atoms[start:end], len(b.Lines), &rs, f, y, h, bl, oy, cy); dy > 0 {
 					shiftLine(d, atoms[start:end], len(b.Lines), dy)
 					y += dy
 				}
 			}
 			if f != nil {
 				f.hasLine = true
-				f.lineLower = cy + y + bl + rootEmD
-				if d.ruby {
+				switch {
+				case (d.ruby || d.emphasis) && !rubyPart(b):
 					f.lineLower = cy - oy + rs.lower
+				case last && lc.t.annot:
+					// where the content of a block's last line ends, for
+					// the annotations of the lines after it (ruby.go)
+					_, lower, _ := lc.lineContent(d, b, atoms[start:end], len(b.Lines), oy+y, h, bl)
+					f.lineLower = cy - oy + lower
 				}
 			}
 			b.Lines = append(b.Lines, Line{})
@@ -386,8 +396,9 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		pendingFloats = pendingFloats[:0]
 		start = end
 	}
-	if rs.annot && rs.lower > oy+y {
-		y = rs.lower - oy // the last line's under-annotations
+	if ov := rs.lower - (oy + y); rs.annot && ov > 0 {
+		// the last line's annotations below it: past the block's padding
+		y += math.Max(0, ov-b.Padding[Bottom])
 	}
 	return y
 }

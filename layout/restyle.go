@@ -61,6 +61,7 @@ func clearPaint(s *Style) {
 	s.Color = color.NRGBA{}
 	s.Decoration = 0
 	s.DecoColor = color.NRGBA{}
+	s.EmphasisColor = color.NRGBA{}
 	s.PointerEvents = false
 	s.TextShadow = nil
 	s.BgColor = color.NRGBA{}
@@ -401,7 +402,7 @@ func (r *restyler) copyTree() *Tree {
 	r.markers = make([]Marker, 0, r.counts.markers)
 	r.firsts = map[*Box]*Box{}
 	r.index = make(map[*html.Node]*Box, len(t.boxes))
-	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, principal: t.principal}
+	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, annot: t.annot, principal: t.principal}
 	nt.Root = r.copyBox(t.Root, nil)
 	if len(r.pending) > 0 {
 		r.resolvePending()

@@ -56,6 +56,9 @@ type Tree struct {
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool
+	// annot: the tree has ruby or emphasis marks, which lines make room
+	// for (ruby.go)
+	annot bool
 	// principal: an HTML root's style, its body's, and the style its box
 	// takes from them (builder.principalStyle)
 	principal [3]*Style
@@ -149,6 +152,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	r := t.Root
 	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
 	t.vertical = bd.vertical || prev != nil && prev.vertical
+	t.annot = bd.annot || prev != nil && prev.annot
 	if t.vertical {
 		// the initial containing block takes the root's writing mode
 		// (css-writing-modes-4 §8)

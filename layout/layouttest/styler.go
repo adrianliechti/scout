@@ -894,6 +894,57 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		st.TextOrientation = map[string]layout.TextOrientation{"upright": layout.OrientUpright, "sideways": layout.OrientSideways}[lv]
 	case "text-combine-upright":
 		st.TextCombine = lv == "all"
+	case "text-emphasis", "text-emphasis-style":
+		// (set writing-mode and color first: a fill alone resolves by the
+		// writing mode, the marks take the color)
+		st.Emphasis, st.EmphasisColor = "", st.Color
+		if q := strings.IndexAny(v, `"'`); q >= 0 {
+			if e := strings.IndexByte(v[q+1:], v[q]); e >= 0 {
+				st.Emphasis = v[q+1 : q+1+e]
+			}
+			break
+		}
+		open, shape := false, ""
+		for _, w := range strings.Fields(lv) {
+			switch w {
+			case "open":
+				open = true
+			case "filled":
+			case "dot", "circle", "double-circle", "triangle", "sesame":
+				shape = w
+			default:
+				if c, ok := Color(w); ok {
+					st.EmphasisColor = c
+				} else if w != "none" {
+					return
+				}
+			}
+		}
+		if shape == "" && (open || strings.Contains(lv, "filled")) {
+			shape = "dot"
+			if st.WritingMode == layout.VerticalRL || st.WritingMode == layout.VerticalLR {
+				shape = "sesame"
+			}
+		}
+		marks := map[string][2]string{"dot": {"\u2022", "\u25e6"}, "circle": {"\u25cf", "\u25cb"},
+			"double-circle": {"\u25c9", "\u25ce"}, "triangle": {"\u25b2", "\u25b3"}, "sesame": {"\ufe45", "\ufe46"}}
+		if m, ok := marks[shape]; ok {
+			st.Emphasis = m[0]
+			if open {
+				st.Emphasis = m[1]
+			}
+		}
+	case "text-emphasis-position":
+		switch wm := st.WritingMode; {
+		case !wm.Vertical():
+			st.EmphasisUnder = strings.HasPrefix(lv, "under")
+		case wm == layout.SidewaysLR:
+			st.EmphasisUnder = !strings.Contains(lv, "left")
+		default:
+			st.EmphasisUnder = strings.Contains(lv, "left")
+		}
+	case "text-emphasis-color":
+		st.EmphasisColor, _ = Color(lv)
 	case "direction":
 		st.RTL = lv == "rtl"
 	case "text-align":

@@ -144,8 +144,12 @@ func scale26(x, upem int64) int64 {
 // EmBox returns the ascent and descent of the em box at size px: the em
 // split in the ratio of the OS/2 typographic ascender and descender (else
 // of the line ascent and descent), in 1/64 px as Chrome keeps them. Canvas
-// text sits on its top, middle or bottom for those text baselines.
+// text sits on its top, middle or bottom for those text baselines. A
+// composite's is its primary face's.
 func (f *Font) EmBox(size float64) (ascent, descent float64) {
+	if f.comp != nil {
+		f = f.comp.primaryFace()
+	}
 	f.load()
 	a, d := f.typoAscent, f.typoDescent
 	if !(a > 0 && a+d > 0 && d >= 0) {
