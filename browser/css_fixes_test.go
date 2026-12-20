@@ -242,6 +242,10 @@ func TestCSSAuditFixes(t *testing.T) {
 		{filter(`drop-shadow(1px red 2px)`), "false"},
 		{filter(`url(#x) blur() opacity(50%) hue-rotate(0) drop-shadow(red 1px 2px)`), "true"},
 		{filter(`blur(calc(2px + 1px)) drop-shadow(0 0 2px rgba(0,0,0,.5))`), "true"},
+		// at-rule() (airbnb.com tests @supports at-rule(@starting-style))
+		{`['@starting-style', '@layer', ' @LAYER ', '@scope', '@-webkit-keyframes', '@swash', '@top-left', '@charset', '@foo', 'layer', '@custom-media']
+			.map(n => CSS.supports('at-rule(' + n + ')')).join()`, "true,true,true,true,true,true,true,false,false,false,false"},
+		{`CSS.supports('not at-rule(@scope)')`, "false"},
 	}
 	for _, tc := range cases {
 		if got := eval(t, p, tc.src); got != tc.want {

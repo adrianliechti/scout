@@ -839,6 +839,20 @@ func cssParseSupports(vals []cssValue) (bool, bool) {
 	return res, true
 }
 
+// cssKnownAtRules are the at-rules at-rule() reports as supported, as
+// Chrome 158 does: the rules, the @font-feature-values blocks and the
+// @page margin rules.
+var cssKnownAtRules = map[string]bool{
+	"container": true, "counter-style": true, "font-face": true, "font-feature-values": true,
+	"font-palette-values": true, "function": true, "import": true, "keyframes": true, "-webkit-keyframes": true,
+	"layer": true, "media": true, "namespace": true, "page": true, "position-try": true, "property": true,
+	"scope": true, "starting-style": true, "supports": true, "view-transition": true,
+	"stylistic": true, "styleset": true, "character-variant": true, "swash": true, "ornaments": true, "annotation": true,
+	"top-left-corner": true, "top-left": true, "top-center": true, "top-right": true, "top-right-corner": true,
+	"bottom-left-corner": true, "bottom-left": true, "bottom-center": true, "bottom-right": true, "bottom-right-corner": true,
+	"left-top": true, "left-middle": true, "left-bottom": true, "right-top": true, "right-middle": true, "right-bottom": true,
+}
+
 func cssSupportsInParens(v *cssValue) (bool, bool) {
 	if v.fn {
 		name := strings.ToLower(v.tok.value)
@@ -852,6 +866,11 @@ func cssSupportsInParens(v *cssValue) (bool, bool) {
 			// (the source text: serializing would drop the sign of :nth-child(3n+1))
 			_, err := compileSelector(cssRawText(cssTrimWS(v.children)))
 			return err == nil, true
+		case "at-rule":
+			// at-rule(@name): an at-rule the parser knows (Chrome's
+			// CSSAtRuleID; @charset is not one)
+			arg := cssTrimWS(v.children)
+			return len(arg) == 1 && arg[0].isToken(tkAtKeyword) && cssKnownAtRules[strings.ToLower(arg[0].tok.value)], true
 		case "font-tech", "font-format":
 			arg := strings.ToLower(strings.TrimSpace(cssSerializeValues(v.children)))
 			switch arg {
