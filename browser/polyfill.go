@@ -42,6 +42,8 @@ var (
 	mediaSource string
 	//go:embed canvas.js
 	canvasSource string
+	//go:embed gpu.js
+	gpuSource string
 	//go:embed rtc.js
 	rtcSource string
 	//go:embed webrtc.js
@@ -88,6 +90,7 @@ var polyfillPrograms = func() []polyfillFile {
 		{"cache.js", cacheSource},
 		{"media.js", mediaSource},
 		{"canvas.js", canvasSource},
+		{"gpu.js", gpuSource},       // after canvas.js: WebGL's and WebGPU's interfaces
 		{"rtc.js", rtcSource},       // after canvas.js: canvas capture
 		{"webrtc.js", webrtcSource}, // after rtc.js: its media streams
 		{"clipboard.js", clipboardSource},

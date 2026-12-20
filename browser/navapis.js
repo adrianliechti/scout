@@ -913,7 +913,15 @@
       const gpu = one(iface('GPU', null, {
         get wgslLanguageFeatures() { return wgsl(); },
         getPreferredCanvasFormat() { return canvasFormat; },
-        requestAdapter: op(0, (options = undefined) => null),
+        // no adapter
+        requestAdapter: op(0, (options = undefined) => {
+          if (options === undefined || options === null) return null;
+          if (!isObject(options)) throw typeError(fail('requestAdapter', 'GPU', "The provided value is not of type 'GPURequestAdapterOptions'."));
+          if (options.powerPreference !== undefined && !['low-power', 'high-performance'].includes(String(options.powerPreference))) {
+            throw typeError(fail('requestAdapter', 'GPU', `Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value '${options.powerPreference}' is not a valid enum value of type GPUPowerPreference.`));
+          }
+          return null;
+        }),
       }));
       accessor('gpu', function () { return gpu(); });
 

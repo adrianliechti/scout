@@ -44,6 +44,22 @@ func (c *Context) installImageBitmap(n *js.Object) {
 		}
 		return c.cvHandle(newCvImage(out))
 	})
+	// cvShow(surface, bitmap) makes a surface show a bitmap (an
+	// ImageBitmapRenderingContext's canvas): it takes the bitmap's size
+	// and pixels.
+	def("cvShow", func(call *js.Call) js.Value {
+		s := c.cvSurfaceArg(call.Arg(0))
+		src, im, ok := c.cvSource(call.Arg(1))
+		if s == nil || !ok || src.w <= 0 || src.h <= 0 {
+			return js.False
+		}
+		s.resize(src.w, src.h)
+		s.alloc()
+		w, h := float64(src.w), float64(src.h)
+		st := cvState{m: identity6, alpha: 1, cs: s.cs, float: s.float}
+		s.drawImage(srcIn(src, im, s.cs, s.float), 0, 0, w, h, 0, 0, w, h, &st)
+		return js.True
+	})
 	// cvImageFromData(data, w, h, colorSpace, float16): a bitmap of
 	// unpremultiplied RGBA (an ImageData's: bytes or half floats).
 	def("cvImageFromData", func(call *js.Call) js.Value {
