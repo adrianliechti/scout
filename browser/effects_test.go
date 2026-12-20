@@ -154,3 +154,43 @@ func TestEffectValues(t *testing.T) {
 		}
 	}
 }
+
+// TestBackgroundBlendMode checks background layers that blend with those
+// and the color below them, and not with what is behind the element,
+// against Chromium's pixels (within 2 levels).
+func TestBackgroundBlendMode(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(720, 300)
+	loadHTML(t, p, `<!doctype html><style>body{margin:0;background:#fff} div{position:absolute;width:150px;height:100px;top:20px}</style>
+<div style="left:20px;background:linear-gradient(90deg,#f00,#00f),#0f0;background-blend-mode:multiply"></div>
+<div style="left:190px;background:linear-gradient(#ff0,#0ff),linear-gradient(90deg,#f00,#00f);background-blend-mode:screen,normal"></div>
+<div style="left:360px;background:linear-gradient(90deg,#f80,#08f) #888;background-blend-mode:luminosity;border-radius:20px"></div>
+<div style="left:530px;background:linear-gradient(90deg,rgba(255,0,0,.5),rgba(0,0,255,.5)) #ffeb3b;background-blend-mode:difference;opacity:.7"></div>
+<div style="left:20px;top:160px;background:radial-gradient(circle,#fff,#000) #e91e63;background-blend-mode:overlay"></div>
+<div style="left:360px;top:160px;background:linear-gradient(#000,#fff) #4caf50;background-blend-mode:color-dodge"></div>
+<div style="left:530px;top:160px;background:linear-gradient(90deg,#f00,#0f0) #00f;background-blend-mode:hue"></div>`)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	img, err := p.ScreenshotImage(ctx, ScreenshotOptions{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		x, y    int
+		r, g, b int
+	}{
+		{95, 70, 0, 0, 0},        // multiply: red to blue over green
+		{265, 40, 229, 255, 155}, // screen over the layer below
+		{435, 70, 133, 133, 133}, // luminosity over gray
+		{605, 70, 210, 240, 121}, // difference, at opacity 0.7 over white
+		{95, 210, 255, 60, 197},  // overlay
+		{435, 180, 96, 220, 101}, // color-dodge
+		{605, 210, 31, 32, 0},    // hue
+	} {
+		c := img.RGBAAt(tc.x, tc.y)
+		d := max(abs(int(c.R)-tc.r), abs(int(c.G)-tc.g), abs(int(c.B)-tc.b))
+		if d > 2 {
+			t.Errorf("(%d, %d): %v, want %v", tc.x, tc.y, c, [3]int{tc.r, tc.g, tc.b})
+		}
+	}
+}

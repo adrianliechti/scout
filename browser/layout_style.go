@@ -1502,6 +1502,10 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		posX, posY = get("background-position-x"), get("background-position-y")
 	}
 	repeats, clips, origins := get(pre+"repeat"), get(pre+"clip"), get(pre+"origin")
+	var blends []string
+	if !mask {
+		blends = get("background-blend-mode")
+	}
 	at := func(l []string, i int) string {
 		if len(l) == 0 {
 			return ""
@@ -1571,6 +1575,9 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		}
 		l.RepeatX, l.RepeatY = rx, ry
 		l.Clip = area(at(clips, i))
+		if !mask {
+			l.Blend = lyBlendModes[at(blends, i)]
+		}
 		l.Origin = layout.AreaPadding // mask-origin is border-box
 		if o := at(origins, i); o != "" || mask {
 			l.Origin = area(o)

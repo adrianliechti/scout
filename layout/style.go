@@ -487,6 +487,9 @@ type BackgroundLayer struct {
 	RepeatX      bool
 	RepeatY      bool
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
+	// Blend is the layer's background-blend-mode: how it blends with the
+	// layers and the color below it.
+	Blend BlendMode
 }
 
 // FilterOp is a filter function (Filter Effects 1 §13): Fn is its name, V
@@ -883,10 +886,10 @@ const (
 type ClipKind uint8
 
 const (
-	ClipNone     ClipKind = iota
-	ClipRectKind          // the clip property's rect()
-	ClipInset             // clip-path: inset() of the border box, without round (ClipBox)
-	ClipShapeKind         // clip-path: another basic shape (Style.ClipShape)
+	ClipNone      ClipKind = iota
+	ClipRectKind           // the clip property's rect()
+	ClipInset              // clip-path: inset() of the border box, without round (ClipBox)
+	ClipShapeKind          // clip-path: another basic shape (Style.ClipShape)
 )
 
 // Transform is a 2D affine transform (CSS matrix(a, b, c, d, e, f)) applied
