@@ -138,13 +138,15 @@ func (d *digest) mayHave(g uint16) bool {
 
 // addCoverage adds a coverage table's glyphs.
 func (d *digest) addCoverage(c reader) {
+	// (counts bounded by the data, as everywhere a malformed font's
+	// counts could make long loops)
 	switch c.u16(0) {
 	case 1:
-		for i, n := 0, c.u16(2); i < n; i++ {
+		for i, n := 0, min(c.u16(2), (len(c.b)-4)/2); i < n; i++ {
 			d.add(uint16(c.u16(4 + 2*i)))
 		}
 	case 2:
-		for i, n := 0, c.u16(2); i < n; i++ {
+		for i, n := 0, min(c.u16(2), (len(c.b)-4)/6); i < n; i++ {
 			o := 4 + 6*i
 			if a, b := c.u16(o), c.u16(o+2); a <= b {
 				d.addRange(uint16(a), uint16(b))
@@ -238,13 +240,12 @@ type otTable struct {
 // otLookup is a lookup of the lookup list: its type (extensions
 // resolved, per subtable), flags and subtables.
 type otLookup struct {
-	flag     uint16
-	markSet  uint16
-	reverse  bool // a reverse chaining single substitution
-	subs     []otSubtable
-	digest   digest // the glyphs the lookup may apply at
-	gsub     bool
-	parsedOK bool
+	flag    uint16
+	markSet uint16
+	reverse bool // a reverse chaining single substitution
+	subs    []otSubtable
+	digest  digest // the glyphs the lookup may apply at
+	gsub    bool
 }
 
 type otSubtable struct {
@@ -252,8 +253,12 @@ type otSubtable struct {
 	r   reader
 }
 
-// maxLookups bounds the lookups read from a table.
-const maxLookups = 8192
+// maxLookups bounds the lookups read from a table, maxOTSubtables their
+// subtables.
+const (
+	maxLookups     = 8192
+	maxOTSubtables = 1 << 15
+)
 
 func parseOTTable(b []byte, gsub bool, o *otFace) otTable {
 	var t otTable
@@ -274,6 +279,7 @@ func parseOTTable(b []byte, gsub bool, o *otFace) otTable {
 	if gsub {
 		ext = 7
 	}
+	budget := maxOTSubtables
 	for i := range n {
 		lk := ll.sub(ll.u16(2 + 2*i))
 		l := &t.lookups[i]
@@ -284,6 +290,8 @@ func parseOTTable(b []byte, gsub bool, o *otFace) otTable {
 		if l.flag&lfUseMarkFilteringSet != 0 {
 			l.markSet = uint16(lk.u16(6 + 2*ns))
 		}
+		ns = min(ns, max(len(lk.b)-6, 0)/2, budget)
+		budget -= ns
 		l.subs = make([]otSubtable, 0, ns)
 		for j := range ns {
 			st := lk.sub(lk.u16(6 + 2*j))
@@ -302,7 +310,6 @@ func parseOTTable(b []byte, gsub bool, o *otFace) otTable {
 			l.digest.addCoverage(firstCoverage(st, ty, gsub))
 		}
 		l.reverse = gsub && len(l.subs) > 0 && l.subs[0].typ == 8
-		l.parsedOK = true
 	}
 	return t
 }

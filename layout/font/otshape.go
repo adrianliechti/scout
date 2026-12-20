@@ -126,6 +126,7 @@ func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabl
 	b.reset()
 	b.pre = pre
 	b.maxOps = max(len(text)*64, 16384)
+	b.maxLen = max(len(text)*64, 16384)
 	for i := 0; i < len(text); {
 		r, n := utf8.DecodeRuneInString(text[i:])
 		b.info = append(b.info, otGlyph{cp: r, cluster: int32(i)})

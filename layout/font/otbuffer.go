@@ -163,6 +163,7 @@ type otBuffer struct {
 	haveOutput bool
 	successful bool
 	maxOps     int
+	maxLen     int // the most glyphs substitutions may make (HarfBuzz's max_len)
 	serial     uint32
 	// scratch flags
 	hasBroken, hasIgnorables, hasCGJ, hasAttachment, hasContinuations bool
@@ -230,6 +231,10 @@ func (b *otBuffer) replaceGlyph(g uint16) {
 // one at the end) as glyph g, without consuming the current one.
 func (b *otBuffer) outputGlyph(g uint16) *otGlyph {
 	var o otGlyph
+	if len(b.out) >= b.maxLen {
+		b.successful = false
+		return &otGlyph{}
+	}
 	switch {
 	case b.idx < len(b.info):
 		o = b.info[b.idx]
@@ -244,7 +249,13 @@ func (b *otBuffer) outputGlyph(g uint16) *otGlyph {
 	return &b.out[len(b.out)-1]
 }
 
-func (b *otBuffer) outputInfo(g otGlyph) { b.out = append(b.out, g) }
+func (b *otBuffer) outputInfo(g otGlyph) {
+	if len(b.out) >= b.maxLen {
+		b.successful = false
+		return
+	}
+	b.out = append(b.out, g)
+}
 
 // backtrackLen is the number of glyphs before the current one (in the
 // output, if any).

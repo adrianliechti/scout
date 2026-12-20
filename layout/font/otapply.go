@@ -602,8 +602,14 @@ func (c *otApply) applyContext(st reader) bool {
 	return false
 }
 
+// count returns the count at off of an array of size-byte records after
+// it, bounded by the data (a malformed font's counts make no long loops).
+func count(r reader, off, size int) int {
+	return min(r.u16(off), max(len(r.b)-off-2, 0)/size)
+}
+
 func (c *otApply) applyRuleSet(rs reader, fn matchFn) bool {
-	for i, n := 0, rs.u16(0); i < n; i++ {
+	for i, n := 0, count(rs, 0, 2); i < n; i++ {
 		r := rs.sub(rs.u16(2 + 2*i))
 		cnt, nrec := r.u16(0), r.u16(2)
 		if cnt == 0 {
@@ -658,7 +664,7 @@ func (c *otApply) applyChainContext(st reader) bool {
 }
 
 func (c *otApply) applyChainRuleSet(rs reader, bfn, ifn, lfn matchFn) bool {
-	for i, n := 0, rs.u16(0); i < n; i++ {
+	for i, n := 0, count(rs, 0, 2); i < n; i++ {
 		r := rs.sub(rs.u16(2 + 2*i))
 		nb := r.u16(0)
 		o := 2 + 2*nb
@@ -740,7 +746,7 @@ func (t *otTable) wouldApplySubtable(sub *otSubtable, gs []uint16, zeroContext b
 		}
 		ls := st.sub(st.u16(6 + 2*i))
 	next:
-		for j, n := 0, ls.u16(0); j < n; j++ {
+		for j, n := 0, count(ls, 0, 2); j < n; j++ {
 			lg := ls.sub(ls.u16(2 + 2*j))
 			if lg.u16(2) != len(gs) {
 				continue
@@ -776,7 +782,7 @@ func wouldMatch(gs []uint16, count int, vals values, fn matchFn) bool {
 func wouldApplyContext(st reader, gs []uint16) bool {
 	g := gs[0]
 	ruleSet := func(rs reader, fn matchFn) bool {
-		for i, n := 0, rs.u16(0); i < n; i++ {
+		for i, n := 0, count(rs, 0, 2); i < n; i++ {
 			r := rs.sub(rs.u16(2 + 2*i))
 			if wouldMatch(gs, r.u16(0), values{r, 4}, fn) {
 				return true
@@ -814,7 +820,7 @@ func wouldApplyContext(st reader, gs []uint16) bool {
 func wouldApplyChain(st reader, gs []uint16, zeroContext bool) bool {
 	g := gs[0]
 	ruleSet := func(rs reader, fn matchFn) bool {
-		for i, n := 0, rs.u16(0); i < n; i++ {
+		for i, n := 0, count(rs, 0, 2); i < n; i++ {
 			r := rs.sub(rs.u16(2 + 2*i))
 			nb := r.u16(0)
 			o := 2 + 2*nb

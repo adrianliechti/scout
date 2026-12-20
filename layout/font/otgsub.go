@@ -35,7 +35,7 @@ func (c *otApply) applyGSUB(sub *otSubtable) bool {
 			return false
 		}
 		seq := st.sub(st.u16(6 + 2*i))
-		n := seq.u16(0)
+		n := count(seq, 0, 2)
 		switch n {
 		case 1:
 			// in place, not a multiplication
@@ -84,7 +84,7 @@ func (c *otApply) applyGSUB(sub *otSubtable) bool {
 			return false
 		}
 		set := st.sub(st.u16(6 + 2*i))
-		for j, n := 0, set.u16(0); j < n; j++ {
+		for j, n := 0, count(set, 0, 2); j < n; j++ {
 			lg := set.sub(set.u16(2 + 2*j))
 			if c.applyLigature(lg) {
 				return true
