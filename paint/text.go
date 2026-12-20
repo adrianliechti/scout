@@ -363,6 +363,10 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 	if st.FontSize <= 0 {
 		return
 	}
+	if fr.Vertical {
+		p.verticalText(dst, b, fr) // (vtext.go)
+		return
+	}
 	if e := fr.Ellipsis; e != nil {
 		defer p.ellipsis(dst, b, fr, e)
 	}
