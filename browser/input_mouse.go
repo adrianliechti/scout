@@ -457,7 +457,18 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 		}
 	}
 	if m.Button == 2 && !c.contextMenuOnMouseUp() && !c.disposed {
-		c.fireMouse(mouseEv{typ: "contextmenu", target: target, button: 2}, m)
+		c.contextMenu(target, m)
+	}
+}
+
+// contextMenu fires contextmenu at target. Unless a listener cancels it,
+// the embedder shows its context menu (ContextMenuEvent).
+func (c *Context) contextMenu(target *html.Node, m MouseInit) {
+	if target == nil {
+		return
+	}
+	if c.fireMouse(mouseEv{typ: "contextmenu", target: target, button: 2}, m) && !c.disposed {
+		c.page.emit(ContextMenuEvent{Context: c, Target: target})
 	}
 }
 
@@ -627,7 +638,7 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	pressed := c.pressed
 	c.pressed = nil
 	if m.Button == 2 && c.contextMenuOnMouseUp() {
-		c.fireMouse(mouseEv{typ: "contextmenu", target: target, button: 2}, m)
+		c.contextMenu(target, m)
 	}
 	if pressed != nil && m.ClickCount > 0 && !c.disposed {
 		c.clickAfterRelease(pressed, target, m)

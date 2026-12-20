@@ -36,6 +36,11 @@ one `browser.Browser`, with separate history, scroll positions and
 inspectors. A hidden tab stops painting. Closing its socket releases the
 page. Closing the last tab opens the start page.
 
+[`window.go`](window.go) opens further windows (File › New Window, or
+Open Link in New Window) with the same interface. The tabs of every
+window share the one `browser.Browser`. Each window gets a go-shell
+`Renderer` of its own, which it gives back when it closes.
+
 [`native.go`](native.go) maps Scout's tiles, fixed content and sticky
 content to ordered go-shell image layers. Only changed rectangles need
 pixels. Scrolling moves retained images. Core Animation presents IOSurfaces
@@ -98,11 +103,29 @@ The default edit inserts plain text. Canceling the shortcut, `paste` or
 `beforeinput` prevents that edit. The page's asynchronous
 `navigator.clipboard` API uses Scout's separate browser clipboard.
 
+### Context menu
+
+Right-clicking a page (Control-click on macOS) fires `contextmenu`. Unless
+the page cancels it, [`contextmenu.go`](contextmenu.go) shows go-shell's
+native menu at the pointer: an `NSMenu` on macOS, a themed Win32 popup
+menu on Windows. Like Chrome's, it offers what fits the spot that was
+clicked:
+
+- a link: open it in a new background tab or a new window, copy its address
+- an image: open it in a new background tab, copy its address
+- a text field: cut, copy, paste and select all
+- selected text: copy it, search DuckDuckGo for it in a new tab
+- anywhere else: back, forward and reload
+
+Inspect, at the end of every menu, opens Scout's inspector on the element
+that was clicked.
+
 ### Shortcuts
 
 | Action | macOS | Windows |
 |---|---|---|
 | New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
+| New window | ⌘N | Ctrl+N |
 | Address bar | ⌘L | Ctrl+L or Alt+D |
 | Select all | ⌘A | Ctrl+A |
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |

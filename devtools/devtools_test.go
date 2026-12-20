@@ -630,3 +630,37 @@ func TestHandler(t *testing.T) {
 		t.Errorf("reply %.200s", msg)
 	}
 }
+
+// A context menu's Inspect opens the frontend: the element is selected
+// once it enables.
+func TestInspectBeforeTheFrontendEnables(t *testing.T) {
+	srv := testServer(t)
+	_, _, in := openPage(t, srv.URL, Options{})
+	in.Inspect(20, 40) // the second paragraph
+	tf := connect(t, in)
+	tf.mustCall("Inspector.enable", nil, nil)
+	tf.event("DOM.inspectPending", nil)
+	tf.mustCall("DOM.getDocument", nil, nil)
+	inspected := func(want string) {
+		t.Helper()
+		// the frontend selects the node DOM.inspect names
+		var p struct {
+			ID int `json:"id"`
+		}
+		tf.event("DOM.inspect", func(v jsontext.Value) bool { return json.Unmarshal(v, &p) == nil })
+		tf.mu.Lock()
+		tf.events = nil
+		tf.mu.Unlock()
+		tf.mustCall("DOM.setSelected", map[string]any{"id": p.ID}, nil)
+		var res struct{ Result *remoteObject }
+		tf.mustCall("Console.evaluate", map[string]any{"expression": "$0.textContent"}, &res)
+		if res.Result == nil || res.Result.Description != want {
+			t.Errorf("inspected %+v, want %q", res.Result, want)
+		}
+	}
+	inspected("Second")
+
+	// with the frontend enabled, at once
+	in.Inspect(20, 20)
+	inspected("Hello world")
+}

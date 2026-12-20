@@ -96,7 +96,8 @@ type Inspector struct {
 	objSeq   int64
 	lastEval js.Value // $_
 
-	inspecting bool // the element picker is on
+	inspecting bool      // the element picker is on
+	inspect    *domEntry // an element to select when a frontend enables
 
 	// the frontend whose mutation hook each document has (on the loop)
 	hookOwner map[*browser.Context]*Frontend
@@ -454,6 +455,18 @@ func init() {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		f.enabled = true
+		if e := in.inspect; e != nil {
+			// (after the reply, as DOM.getDocument reveals its pending node)
+			in.inspect = nil
+			go func() {
+				_ = in.page.Do(func(*browser.Context) {
+					if !e.c.Disposed() {
+						f.dom.selected, f.dom.selCtx = e.n, e.c
+						_, _ = f.dom.reveal(e.c, e.n, true)
+					}
+				})
+			}()
+		}
 		msgs := make([]*consoleMessage, len(in.msgs))
 		copy(msgs, in.msgs)
 		reqs := make([]*netRequest, len(in.reqs))

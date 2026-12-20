@@ -3,6 +3,7 @@ import { Page } from './page.js';
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
 const strip = byId('tabs'), address = byId('address');
+const windowID = document.body.dataset.window;
 const tabs = [];
 const darkMode = matchMedia('(prefers-color-scheme: dark)');
 darkMode.addEventListener('change', e => {
@@ -19,6 +20,9 @@ class Tab {
     this.button.id = 'tab-' + serial;
     this.button.setAttribute('aria-controls', this.panel.id);
     this.panel.setAttribute('aria-labelledby', this.button.id);
+    this.panel.inert = true; // until activated
+    this.button.setAttribute('aria-selected', 'false');
+    this.button.tabIndex = -1;
     this.button.onclick = () => activate(this);
     this.item.querySelector('.close').onclick = () => closeTab(this);
     this.item.onauxclick = e => { if (e.button === 1) closeTab(this); };
@@ -54,7 +58,7 @@ class Tab {
   connect(text) {
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.seq = 0;
-    const ws = this.socket = new WebSocket('ws://' + location.host + '/tab');
+    const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
@@ -67,7 +71,8 @@ class Tab {
       const { Type, Data } = JSON.parse(e.data);
       switch (Type) {
         case 'location': this.location(Data); break;
-        case 'open': newTab(Data); break;
+        case 'open': newTab(Data.URL, { background: Data.Background, opener: this }); break;
+        case 'inspect': if (!this.inspector) this.toggleInspector(); break;
         case 'hover':
           this.page.view.style.cursor = Data.Cursor;
           this.panel.querySelector('output').textContent = Data.Link;
@@ -125,11 +130,20 @@ class Tab {
   }
 }
 
-function newTab(text = '') {
+// A tab a page opens goes after its opener and the tabs opened from it
+// before, as in Chrome. A background tab opens without switching to it.
+function newTab(text = '', { background = false, opener = null } = {}) {
   const tab = new Tab(text);
-  tabs.push(tab);
-  strip.append(tab.item);
+  let i = tabs.length;
+  if (opener && tabs.includes(opener)) {
+    tab.opener = opener;
+    i = tabs.indexOf(opener) + 1;
+    while (i < tabs.length && tabs[i].opener === opener) i++;
+  }
+  strip.insertBefore(tab.item, tabs[i]?.item ?? null);
+  tabs.splice(i, 0, tab);
   document.querySelector('main').append(tab.panel);
+  if (background) return;
   activate(tab);
   if (!text) focusAddress();
 }
@@ -221,6 +235,7 @@ address.form.onsubmit = e => {
 function command(name) {
   switch (name) {
     case 'new': return newTab();
+    case 'window': return fetch('/window', { method: 'POST' });
     case 'close': return closeTab(active);
     case 'address': return focusAddress();
     case 'inspect': return active.toggleInspector();
@@ -244,7 +259,7 @@ function shortcut(e) {
   else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward' }[key];
       if (!name) return;
     }
   } else return;

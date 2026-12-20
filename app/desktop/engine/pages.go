@@ -20,6 +20,31 @@ const hoverJS = `function () {
 	return cursor + '\n' + (a ? a.href : '');
 }`
 
+// contextMenuJS describes the right-clicked element for its context menu
+// (ContextMenu, as JSON). A password's text is neither shown nor copied.
+const contextMenuJS = `function () {
+	const el = this.nodeType === 1 ? this : this.parentElement;
+	if (!el) return '{}';
+	const a = el.closest('a[href], area[href]');
+	const img = el.closest('img');
+	const field = el.closest('textarea, input');
+	const text = field && (field.localName === 'textarea' ||
+		!/^(button|submit|reset|checkbox|radio|image|range|color|file|hidden)$/.test(field.type));
+	let selection = '';
+	if (text) {
+		if (field.type !== 'password' && typeof field.selectionStart === 'number')
+			selection = field.value.slice(field.selectionStart, field.selectionEnd);
+	} else {
+		selection = String(getSelection());
+	}
+	return JSON.stringify({
+		Link: a ? a.href : '',
+		Image: img ? img.currentSrc || img.src : '',
+		Selection: selection.trim() ? selection : '',
+		Editable: !!(el.isContentEditable || (text && !field.readOnly && !field.disabled)),
+	});
+}`
+
 // scrollKeyJS scrolls the page for a key when no element has the focus,
 // and reports whether it did.
 const scrollKeyJS = `function (key, shift) {

@@ -38,7 +38,7 @@ func TestTabSocket(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveTab(ctx, b, nil, w, r)
+		serveTab(&app{ctx: ctx, browser: b}, w, r)
 	}))
 	defer server.Close()
 	_, resp, err := websocket.Dial(ctx, server.URL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})

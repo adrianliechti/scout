@@ -268,3 +268,31 @@ func TestInputDeviceCapabilities(t *testing.T) {
 		{`new PointerEvent('pointermove').getCoalescedEvents().length + new PointerEvent('x').getPredictedEvents().length`, "0"},
 	})
 }
+
+// The embedder's context menu is the default action of contextmenu.
+func TestContextMenuEvent(t *testing.T) {
+	p := inputTestPage(t, inputBoxes+`<script>document.getElementById('btn').oncontextmenu = e => e.preventDefault()</script>`)
+	var menus []string
+	stop := p.Subscribe(func(ev Event) {
+		if ev, ok := ev.(ContextMenuEvent); ok && ev.Context != nil {
+			menus = append(menus, ev.Target.Data)
+		}
+	})
+	defer stop()
+	_ = p.Do(func(c *Context) {
+		for _, id := range []string{"inner", "btn"} {
+			b := c.box(c.byID(id))
+			m := MouseInit{X: b.x + 2, Y: b.y + 2, Button: 2, ClickCount: 1, Buttons: 2}
+			c.MouseEvent("mousePressed", m)
+			m.Buttons = 0
+			c.MouseEvent("mouseReleased", m)
+		}
+		// the left button opens none
+		b := c.box(c.byID("box"))
+		c.MouseEvent("mousePressed", MouseInit{X: b.x + 2, Y: b.y + 2, ClickCount: 1, Buttons: 1})
+		c.MouseEvent("mouseReleased", MouseInit{X: b.x + 2, Y: b.y + 2, ClickCount: 1})
+	})
+	if len(menus) != 1 || menus[0] != "span" {
+		t.Fatalf("context menus over %v, want one over the span (the button's is canceled)", menus)
+	}
+}

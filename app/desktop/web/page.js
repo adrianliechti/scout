@@ -1,5 +1,7 @@
 // The web view owns input, document geometry and scrolling. In canvas mode
 // it also applies the compositor's pixel updates in paint order.
+const mac = navigator.platform.startsWith('Mac');
+
 export class Page {
   constructor(panel, send) {
     this.view = panel.querySelector('.viewport');
@@ -21,10 +23,15 @@ export class Page {
       e.preventDefault();
       this.view.focus({ preventScroll: true });
       if (e.button === 3 || e.button === 4) return send(e.button === 3 ? 'back' : 'forward');
-      send('down', { Mouse: mouse(e) });
+      // On macOS a Control-click is a right-click, till the button goes up.
+      this.secondary = mac && e.button === 0 && e.ctrlKey;
+      send('down', { Mouse: mouse(e, this.secondary) });
     };
-    this.view.onmousemove = this.view.onmouseleave = e => send('move', { Mouse: mouse(e) });
-    this.view.onmouseup = e => send('up', { Mouse: mouse(e) });
+    this.view.onmousemove = this.view.onmouseleave = e => send('move', { Mouse: mouse(e, this.secondary) });
+    this.view.onmouseup = e => {
+      send('up', { Mouse: mouse(e, this.secondary && e.button === 0) });
+      if (e.button === 0) this.secondary = false;
+    };
     // Native Edit menu actions may arrive without a key event. Only a
     // trusted paste may ask the host to read the system clipboard.
     this.view.oncopy = this.view.oncut = this.view.onpaste = e => {
@@ -192,8 +199,14 @@ function modifiers(e) {
   return +e.altKey + 2 * e.ctrlKey + 4 * e.metaKey + 8 * e.shiftKey;
 }
 
-function mouse(e) {
+// secondary reports the left button as the right one.
+function mouse(e, secondary = false) {
   const rect = e.currentTarget.getBoundingClientRect();
-  return { X: e.clientX - rect.left, Y: e.clientY - rect.top, Button: e.button,
-           Buttons: e.buttons, ClickCount: e.detail || 1, Modifiers: modifiers(e) };
+  let { button: Button, buttons: Buttons } = e;
+  if (secondary) {
+    if (Button === 0) Button = 2;
+    if (Buttons & 1) Buttons = (Buttons & ~1) | 2;
+  }
+  return { X: e.clientX - rect.left, Y: e.clientY - rect.top, Button,
+           Buttons, ClickCount: e.detail || 1, Modifiers: modifiers(e) };
 }

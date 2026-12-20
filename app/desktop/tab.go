@@ -21,14 +21,16 @@ import (
 
 // Each socket owns one tab. Switching tabs leaves the page, history and
 // inspector alive. Closing the tab or losing the window closes the socket.
-func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Renderer, w http.ResponseWriter, r *http.Request) {
+// Its window's renderer (the window query parameter) paints the page.
+func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
+	renderer := a.renderer(r.URL.Query().Get("window"))
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(2 << 20)
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(a.ctx)
 	defer cancel()
 
 	var open input
@@ -36,7 +38,7 @@ func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Render
 		return
 	}
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
-		mediaHost: newMediaHost(renderer)}
+		mediaHost: newMediaHost(renderer), app: a}
 	defer v.mediaHost.close()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
@@ -47,8 +49,9 @@ func serveTab(parent context.Context, b *browser.Browser, renderer *shell.Render
 			log.Printf("Using canvas: %v", err)
 		}
 	}
-	tab := engine.NewTab(b, v, open.Width, open.Height, open.Scale, open.Dark, open.Text)
+	tab := engine.NewTab(a.browser, v, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
+	v.tab = tab // (before any input: the context menu acts on it)
 	hasSurface := native != nil
 	go v.write(conn, tab, native)
 	for {
@@ -158,6 +161,8 @@ type view struct {
 	frames  chan paintRequest
 	painted chan struct{}
 	*mediaHost
+	app *app        // opens windows
+	tab *engine.Tab // what the context menu acts on
 }
 
 type event struct {
@@ -302,7 +307,14 @@ func (v *view) ShowHover(cursor, link string) {
 	v.send("hover", hover{cursor, link})
 }
 
-func (v *view) OpenTab(url string) { v.send("open", url) }
+// openTab is a tab for the window to open, next to this one. Background
+// tabs open without switching to them.
+type openTab struct {
+	URL        string
+	Background bool
+}
+
+func (v *view) OpenTab(url string) { v.send("open", openTab{URL: url}) }
 func (v *view) SetClipboard(item browser.ClipboardItem) {
 	if err := shell.WriteClipboard(shell.ClipboardItem(item)); err != nil {
 		log.Printf("scout: write clipboard: %v", err)

@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json/v2"
 	"html"
 	"image"
 	"log"
@@ -36,6 +37,10 @@ type View interface {
 	ShowHover(cursor, link string)
 	// OpenTab opens a URL in a new tab.
 	OpenTab(url string)
+	// ShowContextMenu shows the context menu for what the user
+	// right-clicked, where the page let the contextmenu event through. The
+	// menu waits for the user; the view does not.
+	ShowContextMenu(m ContextMenu)
 	// SetClipboard writes the representations of one clipboard item.
 	SetClipboard(item browser.ClipboardItem)
 	// DevToolsMessages gives the web inspector's frontend the
@@ -61,6 +66,19 @@ type ScrollState struct {
 	// WheelCanceled: a wheel listener canceled a wheel event the window
 	// scrolled for.
 	WheelCanceled bool
+}
+
+// ContextMenu is what the user right-clicked: the items a context menu
+// offers for it.
+type ContextMenu struct {
+	X, Y float64 // the mouse, in CSS px of the viewport (for Inspect)
+	// the link and the image under the mouse ("" none), the selected text
+	Link, Image, Selection string
+	// Editable: a text field or editable content, whose text can be cut and
+	// pasted
+	Editable bool
+	// the history, for Back and Forward
+	CanGoBack, CanGoForward bool
 }
 
 // Location is what the toolbar shows.
@@ -110,15 +128,16 @@ type Tab struct {
 	userSeq  uint64
 	expect   [2]float64
 	smooth   *[2]float64 // where a key scrolled the page, till a frame finds it there
-	canceled bool // a wheel listener canceled a wheel event
+	canceled bool        // a wheel listener canceled a wheel event
 
 	// The tab's own pages, the start page and error pages, are data: URLs.
 	// shown maps them to the URL the address bar shows instead: "" for the
 	// start page, the URL that failed for an error page.
 	shown map[string]string
 
-	hovered       any    // the element under the mouse (input goroutine)
-	cursor, link  string // what the window shows (input goroutine)
+	menuEvent     *browser.ContextMenuEvent // the page let a contextmenu through (event loop)
+	hovered       any                       // the element under the mouse (input goroutine)
+	cursor, link  string                    // what the window shows (input goroutine)
 	locMu         sync.Mutex
 	loc           Location // the location shown
 	locShown      bool
@@ -338,8 +357,41 @@ func (t *Tab) mouse(kind string, m browser.MouseInit) {
 			t.pickingUp = false
 			return
 		}
-		t.do(func(c *browser.Context) { c.MouseEvent(kind, m) })
+		var menu ContextMenu
+		var show bool
+		if !t.do(func(c *browser.Context) {
+			t.menuEvent = nil
+			c.MouseEvent(kind, m)
+			if ev := t.menuEvent; ev != nil {
+				t.menuEvent = nil
+				menu, show = contextMenuAt(ev), true
+			}
+		}) || !show {
+			return
+		}
+		menu.X, menu.Y = m.X, m.Y
+		t.locMu.Lock()
+		menu.CanGoBack, menu.CanGoForward = t.loc.CanGoBack, t.loc.CanGoForward
+		t.locMu.Unlock()
+		t.view.ShowContextMenu(menu)
 	})
+}
+
+// contextMenuAt reads what the context menu is for, on the page's event
+// loop: the right-clicked element's link and image, and the selection.
+func contextMenuAt(ev *browser.ContextMenuEvent) ContextMenu {
+	var menu ContextMenu
+	c := ev.Context
+	if v, err := c.CallFunction(contextMenuJS, c.Wrap(ev.Target)); err == nil {
+		_ = json.Unmarshal([]byte(v.String()), &menu)
+	}
+	return menu
+}
+
+// Inspect opens the element at (x, y), in CSS px of the viewport, in the
+// web inspector, which the view opens for it (DevToolsConnect).
+func (t *Tab) Inspect(x, y float64) {
+	t.post(func() { t.insp.Inspect(x, y) })
 }
 
 // Wheel fires a wheel event of (dx, dy) CSS px at (x, y). With scroll the
@@ -582,6 +634,8 @@ func (t *Tab) onEvent(ev browser.Event) {
 		t.signal(t.relocate)
 	}
 	switch ev := ev.(type) {
+	case browser.ContextMenuEvent:
+		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
 		if u := ev.URL; u != "" && u != "about:blank" {
 			t.view.OpenTab(u)
@@ -856,5 +910,10 @@ func resolveInput(s string) string {
 			return "https://" + s
 		}
 	}
-	return "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(s)
+	return SearchURL(s)
+}
+
+// SearchURL is the address of a web search for text.
+func SearchURL(text string) string {
+	return "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(text)
 }

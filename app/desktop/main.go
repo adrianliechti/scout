@@ -37,6 +37,7 @@ func main() {
 		},
 		FileMenu: []shell.MenuItem{
 			{Title: "New Tab", Command: "new", Key: "t"},
+			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "Close Tab", Command: "close", Key: "w"},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},
@@ -53,25 +54,39 @@ func main() {
 }
 
 // go-shell serves this handler on its authenticated loopback listener.
-// Only the window UI and the inspector run in the web view.
+// Only the window UI and the inspector run in the web view. The first
+// window paints with renderer (nil: in canvas mode); the windows it opens
+// get renderers of their own.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	opts := browser.Options{FilePicker: pickFiles, Download: saveDownload}
 	if renderer != nil { // (videos show in its surfaces)
 		opts.Video, opts.Audio = mediaPlayers()
 	}
-	b := browser.New(opts)
+	a := newApp(ctx, browser.New(opts), renderer)
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		// A further window has its ID and what it opens in its address.
+		page := struct{ Start, Window string }{Start: start}
+		if q := r.URL.Query(); q.Get("window") != "" {
+			page = struct{ Start, Window string }{q.Get("open"), q.Get("window")}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = index.Execute(w, start)
+		_ = index.Execute(w, page)
+	})
+	mux.HandleFunc("POST /window", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.newWindow(""); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
-		serveTab(ctx, b, renderer, w, r)
+		serveTab(a, w, r)
 	})
 	mux.HandleFunc("GET /inspector", func(w http.ResponseWriter, r *http.Request) {
 		// Install the frontend's host before it connects. Its owning tab
@@ -85,6 +100,6 @@ window.receive = batch => DevTools.receive(batch);
 	})
 	return mux, func() {
 		cancel()
-		b.Close()
+		a.browser.Close()
 	}
 }

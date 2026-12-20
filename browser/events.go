@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/js"
+	"golang.org/x/net/html"
 )
 
 // Event is emitted by a Page to its subscribers (see Page.Subscribe).
@@ -125,6 +126,15 @@ type PageClosedEvent struct{}
 // WindowOpenEvent: page script called window.open or followed target=_blank.
 type WindowOpenEvent struct{ URL string }
 
+// ContextMenuEvent: the right mouse button opened a context menu over
+// Target, an element of Context's document, and no listener canceled the
+// contextmenu event. The embedder shows its menu. It is emitted on the event
+// loop, while the page handles the mouse input.
+type ContextMenuEvent struct {
+	Context *Context
+	Target  *html.Node
+}
+
 // FrameEvent reports the life of one browsing context of the page: the
 // top-level one, a popup or an iframe. The page-level events above only
 // cover the top-level document; FrameEvent is for automation protocols that
@@ -182,3 +192,4 @@ func (DialogEvent) pageEvent()             {}
 func (BindingCalledEvent) pageEvent()      {}
 func (PageClosedEvent) pageEvent()         {}
 func (WindowOpenEvent) pageEvent()         {}
+func (ContextMenuEvent) pageEvent()        {}

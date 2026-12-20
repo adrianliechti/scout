@@ -560,6 +560,33 @@ func (in *Inspector) InspectAt(x, y float64, pick bool) {
 	}
 }
 
+// Inspect selects the element at (x, y), in CSS px of the page's viewport,
+// in the frontend, as a context menu's Inspect item does: at once when a
+// frontend is enabled, else in the next one that enables (the host opens
+// its frontend for it).
+func (in *Inspector) Inspect(x, y float64) {
+	_ = in.page.Do(func(c *browser.Context) {
+		if c == nil {
+			return
+		}
+		n, nc := hitTest(c, x, y)
+		if n == nil {
+			return
+		}
+		in.mu.Lock()
+		f := in.front
+		if f == nil || !f.enabled {
+			in.inspect = &domEntry{n, nc}
+			in.mu.Unlock()
+			return
+		}
+		in.inspect = nil
+		in.mu.Unlock()
+		f.dom.selected, f.dom.selCtx = n, nc
+		_, _ = f.dom.reveal(nc, n, true)
+	})
+}
+
 // SetInspectMode turns the element picker on or off, as the frontend's
 // picker button does (a host turns it off for Escape in the page).
 func (in *Inspector) SetInspectMode(on bool) { in.setInspecting(on) }

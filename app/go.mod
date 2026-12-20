@@ -3,7 +3,7 @@ module github.com/adrianliechti/scout/app
 go 1.27.5
 
 require (
-	github.com/adrianliechti/go-shell v0.1.13-0.20261220132131-82498907d256
+	github.com/adrianliechti/go-shell v0.1.13-0.20261220151133-d9098707da09
 	github.com/adrianliechti/scout v0.0.0
 	github.com/coder/websocket v1.8.16
 	golang.org/x/image v0.49.0
