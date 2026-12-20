@@ -2,6 +2,7 @@ package font
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +83,54 @@ func TestShapeIndic(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRunComplex measures and sets Devanagari through a run: a syllable
+// whose matra is drawn before its conjunct is one cluster, its glyphs in
+// visual order; the run keeps the span it shaped across clusters and
+// copies.
+func TestRunComplex(t *testing.T) {
+	f := freefont(t, "FreeSans", 8536)
+	c := NewComposite([]Part{{Font: f}}, faces[Serif][0], false)
+	r := c.NewRun(20)
+	s := "क्षि हिन्दी"
+	var clusters []string
+	var glyphs [][]uint16
+	w := 0.0
+	for i := 0; i < len(s); {
+		gs, n, kern, adv := r.Glyphs(s[i:], nil)
+		clusters = append(clusters, s[i:i+n])
+		var ids []uint16
+		for _, g := range gs {
+			ids = append(ids, g.ID)
+		}
+		glyphs = append(glyphs, ids)
+		w += kern + adv
+		i += n
+	}
+	if got := strings.Join(clusters, "|"); got != "क्षि| |हि|न्|दी" {
+		t.Errorf("clusters %s", got)
+	}
+	// ि before क्ष; ि before ह
+	if len(glyphs[0]) != 2 || glyphs[0][0] != 1484 || glyphs[0][1] != 6976 || glyphs[2][0] != 1484 {
+		t.Errorf("glyphs %v", glyphs)
+	}
+	// (226+609 + 226+486+318+500+226) font units, and a space
+	want := float64(226+609+226+486+318+500+226)*20/1000 + f.Advance(' ', 20)
+	if w < want-1e-9 || w > want+1e-9 {
+		t.Errorf("width %v, want %v", w, want)
+	}
+	if m := c.Measure(s, 20); m < want-1e-9 || m > want+1e-9 {
+		t.Errorf("Measure %v, want %v", m, want)
+	}
+	// a copy of the run measures the rest alike
+	r = c.NewRun(20)
+	n, _ := r.Cluster(s)
+	cp := r
+	n2, w2 := cp.Cluster(s[n:])
+	n3, w3 := r.Cluster(s[n:])
+	if n2 != n3 || w2 != w3 {
+		t.Errorf("copies: %d %v, %d %v", n2, w2, n3, w3)
 	}
 }

@@ -39,6 +39,13 @@ type Run struct {
 	used  []*Font
 	ubuf  [8]ligUnit
 	gbuf  [4]Glyph
+
+	// the span of complex-script text being set and its next cluster
+	// (complex.go), and the last character set (its context)
+	cx   *complexSpan
+	cxAt int
+	last rune
+	sbuf []shapedGlyph
 }
 
 // NewRun starts measuring text in f at size px.
@@ -85,7 +92,7 @@ func (r *Run) Font() *Font { return r.f }
 func (r *Run) Size() float64 { return r.size }
 
 // Break ends kerning: the next rune isn't kerned against the previous one.
-func (r *Run) Break() { r.prev, r.joinPrev = 0, false }
+func (r *Run) Break() { r.prev, r.joinPrev, r.last = 0, false, 0 }
 
 // joined notes that c was set: whether the next letter joins to it (a
 // mark leaves it as it was).
@@ -215,9 +222,19 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		_, n, kern, adv := r.GlyphCluster(s)
 		return n, kern + adv
 	}
+	if r.cx != nil && r.cxAt < len(r.cx.clusters) {
+		if cl, _ := r.spanNext(s); cl != nil {
+			return cl.n, cl.adv
+		}
+	}
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
+		if c >= 0x0900 {
+			if size, w, ok := r.complexCluster(s, c, n); ok {
+				return size, w
+			}
+		}
 		if arabicLetter(c) {
 			if _, size, kern, adv, ok := r.arabic(c, n, s); ok {
 				return size, kern + adv
@@ -232,6 +249,10 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		if _, size, adv, ok := r.emoji(s, c, n, r.gbuf[:0]); ok {
 			return size, adv
 		}
+	} else if r.cx != nil && c >= ' ' || c > ' ' && len(s) > 1 && (c < 'A' || c > 'z' || c > 'Z' && c < 'a') {
+		if size, w, ok := r.complexCommon(s, c); ok {
+			return size, w
+		}
 	}
 	gi := r.f.glyph(c)
 	if t := r.f.lig; t != nil && r.Ligatures != 0 && int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
@@ -242,6 +263,10 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		}
 	}
 	r.joined(c)
+	r.last = c
+	if r.cx != nil && !keepsContext(c) {
+		r.cx = nil
+	}
 	// (Next, inlined by hand: most text takes this path)
 	if gi.g == 0 {
 		r.prev = 0
@@ -281,13 +306,27 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 // bytes, its kerning against the glyph before (the cluster is drawn at
 // the pen position plus kern) and its advance.
 func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float64) {
+	if r.cx != nil && r.cxAt < len(r.cx.clusters) {
+		if cl, sp := r.spanNext(s); cl != nil {
+			return sp.clusterGlyphs(cl, out), cl.n, 0, cl.adv
+		}
+	}
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
+		if c >= 0x0900 {
+			if gs, size, adv, ok := r.complexGlyphs(s, c, n, out); ok {
+				return gs, size, 0, adv
+			}
+		}
 		if arabicLetter(c) {
 			if g, size, kern, adv, ok := r.arabic(c, n, s); ok {
 				return append(out, g), size, kern, adv
 			}
+		}
+	} else if r.cx != nil && c >= ' ' || c > ' ' && len(s) > 1 && (c < 'A' || c > 'z' || c > 'Z' && c < 'a') {
+		if gs, size, adv, ok := r.complexCommonGlyphs(s, c, out); ok {
+			return gs, size, 0, adv
 		}
 	}
 	if (c >= 0xa9 || c <= '9' && len(s) > 1 && s[1] >= 0xe2) && mayStartEmoji(c, s) {
@@ -316,6 +355,10 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 		}
 	}
 	g, kern, adv := r.Glyph(c)
+	r.last = c
+	if r.cx != nil && !keepsContext(c) {
+		r.cx = nil
+	}
 	return append(out, g), n, kern, adv
 }
 
@@ -536,8 +579,9 @@ type Glyph struct {
 	Font          *Font
 	ID            uint16
 	Bold, Oblique bool
-	// X is the glyph's offset from its cluster's pen position (Run.Glyphs)
-	X float64
+	// X and Y are the glyph's offset from its cluster's pen position on
+	// the baseline (Run.Glyphs; Y down), in px
+	X, Y float64
 }
 
 // Glyph returns the glyph of c with its kerning against the previous rune

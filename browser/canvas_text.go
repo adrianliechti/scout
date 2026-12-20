@@ -504,6 +504,7 @@ type cvGlyph struct {
 	g    uint16
 	r    rune
 	x    float64 // pen position from the text's left end, in px
+	y    float64 // offset below the baseline (a mark shaping placed), in px
 	size float64 // a synthesized small capital's is smaller
 }
 
@@ -565,6 +566,41 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 					i += n
 					continue
 				}
+			}
+			// complex-script text (Indic): the characters one face sets,
+			// shaped together cluster by cluster
+			if font.IsComplex(r) {
+				fc := tf.faceFor(r)
+				j := i + rn
+				for j < len(rt) {
+					d, dn := utf8.DecodeRuneInString(rt[j:])
+					if d == ' ' || d != 0x200c && d != 0x200d && tf.faceFor(d) != fc {
+						break
+					}
+					j += dn
+				}
+				cr := fc.f.NewRun(size)
+				cr.LetterSpacing, cr.WordSpacing, cr.Hinted = ts.letter, ts.word, fc.hinted
+				for k := i; k < j; {
+					cgs, n, kern, adv := cr.Glyphs(rt[k:j], nil)
+					c0, _ := utf8.DecodeRuneInString(rt[k:])
+					for m, g := range cgs {
+						lg := logical{cvGlyph{face: fc, g: g.ID, r: c0, y: g.Y, size: size}, 0, 0}
+						end := adv
+						if m+1 < len(cgs) {
+							end = cgs[m+1].X
+						}
+						if m == 0 {
+							lg.kern = kern + g.X
+						}
+						lg.adv = end - g.X
+						gs = append(gs, lg)
+					}
+					k += n
+				}
+				cur = nil
+				i = j
+				continue
 			}
 			i += rn
 			gr, gsize := r, size
@@ -825,6 +861,7 @@ func (l *cvLayout) ink() (x0, y0, x1, y1 float64, ok bool) {
 			continue
 		}
 		gx0, gx1 = gx0+g.x, gx1+g.x
+		gy0, gy1 = gy0+g.y, gy1+g.y
 		if !ok {
 			x0, y0, x1, y1, ok = gx0, gy0, gx1, gy1, true
 			continue
@@ -876,7 +913,7 @@ func (l *cvLayout) textSubs() (all, bold []cvSub, boldWidth float64) {
 			if g.face.oblique {
 				x -= y * obliqueSkew
 			}
-			return vec{g.x + x, y}
+			return vec{g.x + x, g.y + y}
 		}
 		var subs []cvSub
 		cur := -1
@@ -1009,7 +1046,7 @@ func (l *cvLayout) drawColorGlyphs(s *cvSurface, m mat6, p *cvPaint, st *cvState
 		gs := *st
 		gs.m = m
 		s.drawImage(cvPix{w: b.Dx(), h: b.Dy(), img: img}, 0, 0, float64(b.Dx()), float64(b.Dy()),
-			g.x+float64(cg.Off.X)/k, float64(cg.Off.Y)/k, float64(b.Dx())/k, float64(b.Dy())/k, &gs)
+			g.x+float64(cg.Off.X)/k, g.y+float64(cg.Off.Y)/k, float64(b.Dx())/k, float64(b.Dy())/k, &gs)
 	}
 }
 
