@@ -221,6 +221,9 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		}
 	}
 	b.Lines = b.Lines[:0]
+	if f != nil && lc.t.annot {
+		f.endSpace = annotStart(b, f) // (no lines)
+	}
 	st := b.Style
 	rootM := lc.metrics(st)
 	rootA, rootD := rootM.leading()
@@ -361,15 +364,16 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 				}
 			}
 			if f != nil {
-				f.hasLine = true
+				f.lines++
 				switch {
 				case (d.ruby || d.emphasis) && !rubyPart(b):
-					f.lineLower = cy - oy + rs.lower
+					f.endSpace = oy + y + h - rs.lower
 				case last && lc.t.annot:
-					// where the content of a block's last line ends, for
-					// the annotations of the lines after it (ruby.go)
+					// the room the block's last line leaves under its
+					// content, for the annotations of the line after it
+					// (ruby.go)
 					_, lower, _ := lc.lineContent(d, b, atoms[start:end], len(b.Lines), oy+y, h, bl)
-					f.lineLower = cy - oy + lower
+					f.endSpace = oy + y + h - lower
 				}
 			}
 			b.Lines = append(b.Lines, Line{})

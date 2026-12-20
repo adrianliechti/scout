@@ -268,22 +268,38 @@ func (lc *lctx) annotSpacing(d *ifcData, b *Box, atoms []atom, line int, rs *ann
 	if rs.prev {
 		dy = math.Max(0, rs.lower-upper)
 	} else {
-		// the block's first line: after a line of its formatting context,
-		// what is between them; before any, its margin and padding (as
-		// Chrome: an empty block's height above doesn't count then); in
-		// its own formatting context, its padding
-		avail := b.Padding[Top]
-		if b.Border[Top] == 0 && !b.bfcRoot {
-			if f != nil && f.hasLine {
-				avail = cy + y - f.lineLower
-			} else {
-				avail += math.Max(0, b.Margin[Top])
-			}
-		}
-		dy = math.Max(0, top-upper-avail)
+		// the block's first line: the room above it
+		dy = math.Max(0, top-upper-annotStart(b, f))
 	}
 	rs.lower, rs.prev, rs.annot = lower+dy, true, endAnnot
 	return dy
+}
+
+// annotStart returns the room for the annotations over the first line
+// of block b in formatting context f: its padding and, unless a border or
+// the start of the formatting context is above it, the margins collapsing
+// at its top and the room the block before it leaves below its content
+// (layoutBlockChildren), as Chrome's ComputeInitialBlockStartAnnotationSpace
+// counts them.
+func annotStart(b *Box, f *floats) float64 {
+	pad := b.Padding[Top]
+	if f == nil || b.Border[Top] != 0 || b.bfcRoot {
+		return pad
+	}
+	return math.Max(pad, pad+f.room.margins+math.Max(0, f.room.prev))
+}
+
+// annotEnd sets the room block b (not a formatting context's root, its
+// content contentH high) leaves below its content for the annotations of
+// the line after it, from what its content leaves (f.endSpace): with
+// some, it also has its padding, as Chrome's BlockLayoutAlgorithm counts
+// it; with none, or a border below, none.
+func (lc *lctx) annotEnd(b *Box, f *floats, contentH float64) {
+	if f.endSpace <= 0 || b.Border[Bottom] != 0 {
+		f.endSpace = 0
+		return
+	}
+	f.endSpace += b.H - b.Border[Bottom] - b.Border[Top] - b.Padding[Top] - contentH
 }
 
 // lineContent returns the block-start and block-end edges of the content

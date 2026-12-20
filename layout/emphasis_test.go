@@ -115,3 +115,33 @@ func TestEmphasisTakes(t *testing.T) {
 		}
 	}
 }
+
+// TestEmphasisRoom: the room above a block's first line for its marks is
+// its padding, the margins collapsing at its top and what the block
+// before it leaves below its last line (with that block's padding, when
+// there is some), through blocks without lines; not its parent's padding,
+// nor anything past a border or at the start of a formatting context.
+func TestEmphasisRoom(t *testing.T) {
+	d := lay(t, `<style>body { margin: 8px; font-family: Arial; font-size: 16px } .e { text-emphasis: dot; line-height: 1 } .lh { line-height: 1 } .lo { line-height: 20px }</style>
+<div id=a0 class=e>first block</div>
+<div style="padding-top: 3px"><div id=a1 class=e>nested in padding</div></div>
+<div class=lh style="padding-bottom: 3px">text with padding bottom</div>
+<div id=a2 class=e>after padding</div>
+<div class=lh style="margin-bottom: 20px">text</div>
+<div id=a3 class=e style="margin-top: -15px">negative margin</div>
+<div class=lo>x</div>
+<div style="height: 3px"></div>
+<div id=a4 class=e>after empty after space</div>
+<div class=lo style="padding-bottom: 2px">y</div>
+<div id=a5 class=e>after padded</div>
+<div class=lo>x</div>
+<div style="height: 1px; border-bottom: 1px solid"></div>
+<div id=a6 class=e>after border block</div>`)
+	d.rect("a0", 8, 8, 784, 16)
+	d.rect("a1", 8, 27, 784, 24)
+	d.rect("a2", 8, 70, 784, 24)
+	d.rect("a3", 8, 115, 784, 19)
+	d.rect("a4", 8, 157, 784, 19)
+	d.rect("a5", 8, 198, 784, 20)
+	d.rect("a6", 8, 240, 784, 24)
+}
