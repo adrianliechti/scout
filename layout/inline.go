@@ -3,8 +3,8 @@ package layout
 import (
 	"math"
 	"slices"
-	"unicode/utf8"
 
+	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -44,6 +44,7 @@ type atom struct {
 	ts, twe, te int // text: byte range (start, word end, end)
 	ss, swe, se int // the same in the node's data
 	w, sw       float64
+	fa, fd      float64 // text: its fallback fonts' ascent and descent (seg)
 	spaces      int
 	brk, forced bool
 	brkBefore   bool
@@ -126,7 +127,8 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 		case iText:
 			for _, s := range it.segs {
 				d.atoms = append(d.atoms, atom{kind: iText, it: i, ts: s.start, twe: s.wordEnd, te: s.end,
-					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, spaces: s.spaces, brk: s.brk, forced: s.forced})
+					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, fa: s.fa, fd: s.fd, spaces: s.spaces,
+					brk: s.brk, forced: s.forced})
 			}
 		case iOpen, iClose:
 			d.atoms = append(d.atoms, atom{kind: it.kind, it: i, w: it.edge})
@@ -447,10 +449,11 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 
 // innerFit returns the longest proper prefix of a ligature's text (its
 // characters shaped alone, after the text run measured) that fits in w,
-// and its width (0, 0 if none does).
+// and its width (0, 0 if none does). It ends at a grapheme cluster
+// boundary: an emoji sequence is never split.
 func innerFit(run font.Run, lig string, w float64) (int, float64) {
 	best, bw := 0, 0.0
-	_, q := utf8.DecodeRuneInString(lig)
+	q := grapheme.Next(lig)
 	for q < len(lig) {
 		r := run
 		x := 0.0
@@ -463,8 +466,7 @@ func innerFit(run font.Run, lig string, w float64) (int, float64) {
 			break
 		}
 		best, bw = q, x
-		_, n := utf8.DecodeRuneInString(lig[q:])
-		q += n
+		q += grapheme.Next(lig[q:])
 	}
 	return best, bw
 }
@@ -494,6 +496,16 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		for _, oi := range active {
 			it := &d.items[oi]
 			include(it.a, it.d, it.shift)
+		}
+		// the fallback fonts of text of line-height normal
+		for _, a := range atoms {
+			if a.kind == iText && a.fa+a.fd > 0 && a.twe > a.ts {
+				shift := 0.0
+				if p := d.items[a.it].parent; p >= 0 {
+					shift = d.items[p].shift
+				}
+				include(a.fa, a.fd, shift)
+			}
 		}
 	}
 	type alignedTB struct {
