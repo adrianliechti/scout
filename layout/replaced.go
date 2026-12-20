@@ -201,7 +201,8 @@ func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " "
 // PlatformInit and LayoutTextControl's GetAvgCharWidth): the advance of
 // "x" and the larger of it and the ascent, both rounded. A font family
 // Blink deems to have no valid average width sizes by the width of "0"
-// and has no maximum.
+// and has no maximum. They are the font's horizontal metrics in any
+// writing mode: a vertical field is as long as a horizontal one is wide.
 func (lc *lctx) charWidths(st *Style) (avg, max float64) {
 	m := lc.metrics(st)
 	if len(st.FontFamily) == 0 || invalidAvgCharWidth[st.FontFamily[0]] {
@@ -211,7 +212,11 @@ func (lc *lctx) charWidths(st *Style) (avg, max float64) {
 	if avg <= 0 {
 		avg = m.xh
 	}
-	return math.Round(avg), math.Round(math.Max(avg, m.asc))
+	asc := m.asc
+	if st.CentralBaseline() {
+		asc = m.f.Metrics(m.size).Ascent // (m's is the central baseline's)
+	}
+	return math.Round(avg), math.Round(math.Max(avg, asc))
 }
 
 // invalidAvgCharWidth are the font families Blink does not size text
