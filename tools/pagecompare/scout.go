@@ -155,8 +155,12 @@ const snapshotJS = `((scripted) => {
     } catch (e) {}
   }
   for (const s of document.querySelectorAll(scripted ? 'script, base, noscript' : 'script, base')) s.remove();
+  // (through Element.prototype: a bot check may trap an element's own
+  // properties, as walmart.com's does on an iframe, whose attributes is
+  // then undefined)
+  const attrNames = Element.prototype.getAttributeNames, removeAttr = Element.prototype.removeAttribute;
   for (const el of document.querySelectorAll('*')) {
-    for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name);
+    for (const n of attrNames.call(el)) if (/^on/i.test(n)) removeAttr.call(el, n);
   }
   const head = document.head || document.documentElement;
   const base = document.createElement('base');

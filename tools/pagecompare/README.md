@@ -44,6 +44,9 @@ ran differently): paths after the first mismatch are not compared.
   painting, not the site's scripts, ads or the news of the minute. When a
   sheet cannot be fetched, scout's serialization of the rules it parsed
   stands in, and a rule scout dropped is then missing for Chrome too.
+  The page errors listed are then all those scout's load threw: Chrome
+  runs none of the page's scripts, so check an error in Chrome before
+  taking it for scout's.
 - `-font Arial` forces one font on every element: scout sets text
   without shaping or hinting, and in its own metric-compatible fonts
   where a page names system fonts, so without it every text width
