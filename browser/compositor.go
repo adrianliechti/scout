@@ -41,7 +41,7 @@ import (
 // A frame that only scrolled paints the tiles that came near the viewport
 // and nothing else. Images are fetched in the background: a frame shows
 // the ones loaded, and the Compositor calls its onChange function when more
-// have.
+// have. Frames go ahead of the page's queued tasks (Page.DoFirst).
 type Compositor struct {
 	page    *Page
 	loader  imageLoader
@@ -307,14 +307,16 @@ func (p *Page) NewCompositor(onChange func()) *Compositor {
 		liveHash: map[liveKey]uint64{}}
 }
 
-// Frame renders the next frame. It is for one goroutine at a time.
+// Frame renders the next frame. It is for one goroutine at a time. It runs
+// on the event loop ahead of the tasks the page has queued (Page.DoFirst),
+// so a window gets its frames while the page is busy.
 func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 	var f CompositorFrame
 	var err error
 	var fetch []string
 	var base *url.URL
 	var doc *Context
-	perr := cp.page.Do(func(c *Context) {
+	perr := cp.page.DoFirst(func(c *Context) {
 		if c == nil {
 			err = errors.New("composite: no document")
 			return
