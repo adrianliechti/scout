@@ -177,3 +177,33 @@ func TestLongClassLists(t *testing.T) {
 		t.Errorf("quirks: got %s, want 5", got)
 	}
 }
+
+// TestStyleSheetInInertDocument: a <style> in a document without a
+// browsing context has a sheet, as in Chrome 158. google.com builds a
+// style rule in one (createHTMLDocument, then style.sheet.insertRule) and
+// threw "Cannot read properties of null (reading 'insertRule')".
+func TestStyleSheetInInertDocument(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><body>`); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ src, want string }{
+		{`(() => { const a = document.implementation.createHTMLDocument(''); const b = a.createElement('style'); a.head.appendChild(b);
+			b.sheet.insertRule('.x{color:red}', 0); return b.sheet.cssRules[0].cssText + ' ' + a.styleSheets.length })()`, ".x { color: red; } 1"},
+		{`new DOMParser().parseFromString('<style>p{}</style>', 'text/html').querySelector('style').sheet.cssRules.length`, "1"},
+		{`(() => { const x = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'html');
+			const s = x.createElementNS('http://www.w3.org/1999/xhtml', 'style'); x.documentElement.append(s); return String(s.sheet) })()`, "[object CSSStyleSheet]"},
+		{`(() => { const t = document.createElement('template'); t.innerHTML = '<style>p{}</style>'; return t.content.querySelector('style').sheet })()`, "null"},
+		{`document.createElement('style').sheet`, "null"},
+		{`(() => { const a = document.implementation.createHTMLDocument(''); const l = a.createElement('link'); l.rel = 'stylesheet';
+			l.href = 'data:text/css,p{}'; a.head.append(l); return l.sheet })()`, "null"},
+		{`document.styleSheets.length`, "0"},
+	}
+	for _, tc := range cases {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

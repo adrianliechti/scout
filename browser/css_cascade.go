@@ -284,7 +284,7 @@ func (c *Context) cssOwnerSheets(root *html.Node) []*cssSheet {
 		return nil
 	}
 	var out []*cssSheet
-	if c.isConnected(root) || c.shadowHosts[root] != nil {
+	if c.inAnyDocument(root) || c.shadowHosts[root] != nil {
 		walkDescendants(root, func(n *html.Node) bool {
 			if n.Type != html.ElementNode {
 				return true
