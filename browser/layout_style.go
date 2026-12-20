@@ -1137,7 +1137,9 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 			if s.count > 1 {
 				st.ControlText = itoa(s.count) + " files"
 			}
-		case "checkbox", "radio", "range", "color", "hidden":
+		case "range":
+			st.ControlText = c.controlValue(n) // (its thumb's position)
+		case "checkbox", "radio", "color", "hidden":
 		default:
 			v := c.controlValue(n)
 			if v == "" {

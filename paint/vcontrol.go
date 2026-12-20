@@ -244,7 +244,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 // vRange paints a slider along the inline axis: its minimum at the
 // inline start.
 func (p *painter) vRange(dst *image.RGBA, b *layout.Box, fr cframe) {
-	frac := rangeFraction(b.Node)
+	frac := rangeFraction(b.Node, b.Style)
 	th := 4 * p.s
 	thumb := 16 * p.s
 	bc := fr.bl / 2

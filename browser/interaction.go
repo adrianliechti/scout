@@ -263,6 +263,9 @@ func (c *Context) KeyDown(k KeyInit) bool {
 	if k.Key == " " && isButtonLike(t) {
 		c.spaceTarget = t // Space activates it when it goes up
 	}
+	if c.sliderKey(t, k) {
+		return false
+	}
 	if k.Text != "" && k.Modifiers&(2|4) == 0 {
 		if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keypress", k)) || c.disposed {
 			return false

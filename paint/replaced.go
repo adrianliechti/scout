@@ -388,7 +388,7 @@ func hflip(st *layout.Style, r, f frect) frect {
 
 // rangeControl paints a slider, its minimum at the inline start.
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
-	frac := rangeFraction(b.Node)
+	frac := rangeFraction(b.Node, b.Style)
 	st := b.Style
 	th := 4 * p.s
 	cy := (r.y0 + r.y1) / 2
@@ -405,8 +405,9 @@ func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 }
 
 // rangeFraction returns where a range input's value is between its
-// minimum and maximum (0 to 1).
-func rangeFraction(n *html.Node) float64 {
+// minimum and maximum (0 to 1): its current value, which the style
+// carries, else its value attribute.
+func rangeFraction(n *html.Node, st *layout.Style) float64 {
 	lo, hi, v := 0.0, 100.0, 50.0
 	if s, ok := attr(n, "min"); ok {
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
@@ -419,7 +420,11 @@ func rangeFraction(n *html.Node) float64 {
 		}
 	}
 	v = lo + (hi-lo)/2
-	if s, ok := attr(n, "value"); ok {
+	s, ok := attr(n, "value")
+	if st.ControlText != "" {
+		s, ok = st.ControlText, true // its current value
+	}
+	if ok {
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
 			v = f
 		}
