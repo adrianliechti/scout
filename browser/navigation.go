@@ -880,6 +880,7 @@ func (c *Context) navigateFragment(req *navRequest) {
 	c.url = e.url
 	c.emptyFragment = empty
 	c.historyState = js.Null
+	c.swURLChanged() // serviceworker.go
 	if c == c.page.ctx {
 		c.page.emit(NavigatedEvent{URL: c.href(), LoaderID: c.loaderID, Context: c, SameDocument: true})
 	}
@@ -967,6 +968,7 @@ func (c *Context) urlAndHistoryUpdate(u *url.URL, emptyFrag bool, state *js.Valu
 	}
 	c.url = e.url
 	c.emptyFragment = emptyFrag
+	c.swURLChanged()
 	if c == c.page.ctx {
 		c.page.emit(NavigatedEvent{URL: c.href(), LoaderID: c.loaderID, Context: c, SameDocument: true})
 	}
@@ -1034,6 +1036,7 @@ func (c *Context) applyTraversal(h *sessionHistory, i int) {
 	nu := *e.url
 	c.url = &nu
 	c.emptyFragment = e.emptyFrag
+	c.swURLChanged()
 	c.historyState = c.restoreClassicState(e)
 	if c == c.page.ctx {
 		c.page.emit(NavigatedEvent{URL: c.href(), LoaderID: c.loaderID, Context: c, SameDocument: true})

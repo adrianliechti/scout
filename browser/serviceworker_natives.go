@@ -131,8 +131,9 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 	if !available {
 		return
 	}
+	cl := c.swClientOf()
 	b.sw.mu.Lock()
-	b.sw.clients[c] = true
+	b.sw.clients[c] = cl
 	b.sw.mu.Unlock()
 	c.onDispose = append(c.onDispose, func() { b.swClientGone(c) })
 
@@ -271,7 +272,7 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 			return js.Undefined, nil
 		}
 		data := storeValue(call.Arg(1))
-		info := c.swClientInfo()
+		info := c.swClientOf().info()
 		origin := c.origin()
 		v.host.post(func() {
 			if v.ctx == nil || v.ctx.disposed {
@@ -329,13 +330,13 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 		defer b.sw.mu.Unlock()
 		var out []any
 		for _, cl := range b.swClientsOf(v.reg.key, nil) {
-			if !strings.HasPrefix(cl.url.String(), v.reg.scope) && !includeUncontrolled {
+			if !strings.HasPrefix(cl.url, v.reg.scope) && !includeUncontrolled {
 				continue
 			}
-			if !includeUncontrolled && cl.swController != v {
+			if !includeUncontrolled && cl.ctx.swController != v {
 				continue
 			}
-			out = append(out, cl.swClientInfo())
+			out = append(out, cl.info())
 		}
 		return loadValue(vm, append([]any{}, out...)), nil
 	})
@@ -344,8 +345,8 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 		b.sw.mu.Lock()
 		defer b.sw.mu.Unlock()
 		for _, cl := range b.swClientsOf(v.reg.key, nil) {
-			if cl.swID == id {
-				return loadValue(vm, cl.swClientInfo()), nil
+			if cl.id == id {
+				return loadValue(vm, cl.info()), nil
 			}
 		}
 		return js.Undefined, nil
@@ -358,14 +359,14 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 				return nil, &swError{"InvalidStateError", "Failed to execute 'claim' on 'Clients': Only the active worker can claim clients."}
 			}
 			for _, cl := range b.swClientsOf(v.reg.key, nil) {
-				if cl.swController == v || !strings.HasPrefix(cl.url.String(), v.reg.scope) {
+				if cl.ctx.swController == v || !strings.HasPrefix(cl.url, v.reg.scope) {
 					continue
 				}
-				if r := b.swMatch(v.reg.key, cl.url.String()); r != v.reg {
+				if r := b.swMatch(v.reg.key, cl.url); r != v.reg {
 					continue
 				}
-				cl.swController = v
-				cl.swControllerChange(v)
+				cl.ctx.swController = v
+				cl.ctx.swControllerChange(v)
 			}
 			return storedUndefined, nil
 		}), nil
@@ -377,22 +378,12 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 		b.sw.mu.Lock()
 		defer b.sw.mu.Unlock()
 		for _, cl := range b.swClientsOf(v.reg.key, nil) {
-			if cl.swID == id {
-				cl.swPost("message", data, float64(v.id), c.origin())
+			if cl.id == id {
+				cl.ctx.swPost("message", data, float64(v.id), c.origin())
 			}
 		}
 		return js.Undefined, nil
 	})
-}
-
-// swClientInfo describes the document as a WindowClient.
-func (c *Context) swClientInfo() any {
-	frameType := "top-level"
-	if c.fr != nil && c.fr.frame != nil && c.fr.frame.parent != nil {
-		frameType = "nested"
-	}
-	return nobj([]string{"id", "url", "type", "frameType", "focused", "visibilityState"},
-		c.swClientID(), c.url.String(), "window", frameType, true, "visible")
 }
 
 // swRegisterURLs checks register()'s script and scope URLs.
