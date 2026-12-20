@@ -479,6 +479,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 	}
 	st.RubyUnder = get("ruby-position") == "under"
+	st.RubyNoOverhang = get("ruby-overhang") == "none"
 	switch get("ruby-align") {
 	case "start":
 		st.RubyAlign = layout.RubyStart

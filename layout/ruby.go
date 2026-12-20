@@ -189,7 +189,7 @@ func rubyOpportunities(base *Box) int {
 // edge).
 func (lc *lctx) rubyOverhang(d *ifcData, i int, col *Box) {
 	ruby := col.Parent
-	if !ruby.isRuby() || col.rubyOH == ([2]float64{}) {
+	if !ruby.isRuby() || col.rubyOH == ([2]float64{}) || ruby.Style.RubyNoOverhang {
 		return
 	}
 	text := func(step int) bool {

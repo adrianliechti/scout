@@ -332,6 +332,7 @@ right - l auto auto
 rotate - a none
 row-gap - L normal normal
 ruby-align i k space-around space-around,start,center,space-between
+ruby-overhang i k auto auto,none
 ruby-position i k over over,under
 rx - L auto auto
 ry - L auto auto

@@ -814,9 +814,10 @@ type Style struct {
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
 	// RubyUnder is ruby-position: under (annotations below their base);
-	// RubyAlign is ruby-align
-	RubyUnder bool
-	RubyAlign RubyAlign
+	// RubyAlign is ruby-align; RubyNoOverhang is ruby-overhang: none
+	RubyUnder      bool
+	RubyAlign      RubyAlign
+	RubyNoOverhang bool
 	// LigaturesOff are the ligature features font-variant-ligatures and
 	// font-feature-settings turn off, LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
@@ -1158,7 +1159,7 @@ func Inherit(parent *Style) *Style {
 	s.CaptionBottom = parent.CaptionBottom
 	s.IconFont = parent.IconFont
 	s.TextShadow = parent.TextShadow
-	s.RubyUnder, s.RubyAlign = parent.RubyUnder, parent.RubyAlign
+	s.RubyUnder, s.RubyAlign, s.RubyNoOverhang = parent.RubyUnder, parent.RubyAlign, parent.RubyNoOverhang
 	return s
 }
 
