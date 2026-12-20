@@ -490,9 +490,14 @@ func (c *Context) dispose() {
 	// runtime is shared by the page's realms: only interrupt script that is
 	// running now (a guard at depth 0 clears the interrupt).
 	if c.realm != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
-		c.rt.Interrupt("context disposed")
+		c.rt.Interrupt(interruptDisposed)
 	}
 }
+
+// interruptDisposed interrupts the script of a document that went away
+// (its page navigated) while it ran. Chrome stops such a script silently:
+// it is not a page error.
+const interruptDisposed = "context disposed"
 
 // ---------------------------------------------------------------------------
 // Realm setup
@@ -1164,6 +1169,10 @@ func (c *Context) reportException(err error) {
 	var intr *js.InterruptedError
 	switch {
 	case errors.As(err, &intr):
+		if intr.Value() == interruptDisposed {
+			c.page.log.Debug("script stopped", "reason", intr.Value(), "url", c.url.String())
+			return
+		}
 		c.page.log.Warn("script interrupted", "reason", intr.Value(), "url", c.url.String())
 		c.page.emit(ExceptionEvent{Context: c, Message: fmt.Sprint("Script interrupted: ", intr.Value())})
 		return

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -154,5 +155,41 @@ func TestInsertedScriptSyntaxError(t *testing.T) {
 	got := eval(t, p, `R.join('\n')`)
 	if w := strings.Join(want, "\n"); got != w {
 		t.Errorf("error events:\n%s\nwant\n%s", got, w)
+	}
+}
+
+// TestDisposedInterruptNotReported: a script stopped because its document
+// went away (interruptDisposed) is not a page error, as in Chrome, where
+// navigating away stops scripts silently; other interrupts are reported.
+// pagecompare counted "Script interrupted: context disposed" on elpais.com
+// and coop.ch, which navigate while their scripts run.
+func TestDisposedInterruptNotReported(t *testing.T) {
+	b := New(Options{ScriptTimeout: 2 * time.Second}) // (bounds a missed interrupt)
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><body>`); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []string
+	p.Subscribe(func(e Event) {
+		if ev, ok := e.(ExceptionEvent); ok {
+			mu.Lock()
+			got = append(got, ev.Message)
+			mu.Unlock()
+		}
+	})
+	for _, reason := range []string{interruptDisposed, "too long"} {
+		eval(t, p, `setTimeout(() => { for (;;); }, 0); ''`)
+		// pending until the timer's script runs
+		p.jsRuntime().Interrupt(reason)
+		eval(t, p, `''`)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(got, "|") != "Script interrupted: too long" {
+		t.Errorf("page errors %q, want only the second interrupt", got)
 	}
 }
