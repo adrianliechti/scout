@@ -33,6 +33,10 @@ func newScout(o options) *scoutPage {
 		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	pp := &scoutPage{b: b, p: b.NewPage()}
+	// Chrome renders at a device scale factor of 1 (chrome.load); scout's
+	// Mac profile would have 2, and match (min-resolution: 2dppx) and
+	// (color-gamut: p3) where Chrome does not.
+	pp.p.SetDeviceScaleFactor(1)
 	pp.p.Subscribe(func(ev browser.Event) {
 		if e, ok := ev.(browser.ExceptionEvent); ok {
 			stack := e.Stack

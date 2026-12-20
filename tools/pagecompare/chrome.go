@@ -106,9 +106,13 @@ func startChrome(ctx context.Context, bin string, w, h int) (*chrome, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Headless Chrome has no pointing device: (hover: none), (pointer:
+	// none). scout presents a desktop Chrome, with a mouse; so does this
+	// one (Blink's HoverType 2 is hover, PointerType 4 is fine).
 	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0",
 		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
 		"--hide-scrollbars", "--disable-gpu", "--mute-audio", "--disable-extensions",
+		"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
 		fmt.Sprintf("--window-size=%d,%d", w, h), "about:blank")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
