@@ -34,3 +34,30 @@ func TestWorkerGlobalHasNoWindowMembers(t *testing.T) {
 		t.Errorf("worker globals = %q, want %q", got, want)
 	}
 }
+
+// Scripts added with AddInitScript (CDP Page.addScriptToEvaluateOnNewDocument)
+// run in documents only, not in workers, as in Chrome: one that reads
+// window threw "ReferenceError: window is not defined" in every worker.
+func TestInitScriptNotInWorker(t *testing.T) {
+	_, p := newTestPage(t)
+	p.AddInitScript(`self.inits = (self.inits || 0) + 1`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><script>
+		window.result = '';
+		const w = new Worker(URL.createObjectURL(new Blob(["postMessage(String(self.inits))"], {type: 'text/javascript'})));
+		w.onmessage = e => { window.result = 'worker ' + e.data + ', window ' + window.inits; };
+	</script>`); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for i := 0; i < 100; i++ {
+		if got = evalIn(t, p, "", "window.result"); got != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if want := "worker undefined, window 1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

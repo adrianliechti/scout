@@ -534,8 +534,13 @@ func (c *Context) installRealm() {
 }
 
 // installConfigured installs the bindings and runs the new-document
-// scripts that automation clients registered for c's world.
+// scripts that automation clients registered for c's world. Workers get
+// neither: CDP's Page.addScriptToEvaluateOnNewDocument and
+// Runtime.addBinding are a page's, and a worker is a target of its own.
 func (c *Context) installConfigured() {
+	if c.worker != nil {
+		return
+	}
 	inits, bindings, _ := c.page.config()
 	for _, b := range bindings {
 		if b.World == c.worldName {
