@@ -567,7 +567,7 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 		if !ok || st == b.Style {
 			return
 		}
-		if st == nil || b.Style == nil || !same.Same(b.Style, st) || b.styleMod != 0 ||
+		if st == nil || b.Style == nil || !same.Same(b.Style, st) || b.styleMod&^modFieldset != 0 ||
 			b.Style.TextOverflow != 0 || b.Style.LineClamp > 0 || st.TextOverflow != 0 || st.LineClamp > 0 {
 			ok = false
 			return
@@ -593,6 +593,11 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				if ch.styleOf == n {
 					set(ch, est)
 				}
+			case ch.fs == fsContent:
+				// a fieldset's content box: made from its computed style
+				st := derived(ch.Style, fieldsetContentStyle(est))
+				set(ch, st)
+				region(ch, st, base)
 			case ch.anonymous || ch.Pseudo == "marker" && ch.kind == kInline:
 				// Inherit(parent's style), as built
 				st := ch.Style
@@ -637,6 +642,13 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 			return nil
 		}
 		for _, b := range boxes {
+			if b.fs == fsBox {
+				// a fieldset's box: made from its computed style
+				fst := derived(b.Style, fieldsetStyle(est, b.inlineLevel))
+				set(b, fst)
+				region(b, fst, est)
+				continue
+			}
 			set(b, est)
 			if b.Marker != nil && b.Marker.Style != est {
 				if !same.Same(b.Marker.Style, est) {

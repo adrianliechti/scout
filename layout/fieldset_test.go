@@ -351,9 +351,10 @@ func equalRects(a, b []layout.Rect) bool {
 	return true
 }
 
-// Restyling a fieldset gives its box and its content box their styles
-// made from its new one: a change of what painting reads keeps the
-// layout, one of its padding or overflow (its content box's) doesn't.
+// Restyling a fieldset (Restyle, RestyleNodes) gives its box and its
+// content box their styles made from its new one: a change of what
+// painting reads keeps the layout, one of its padding or overflow (its
+// content box's) doesn't.
 func TestFieldsetRestyle(t *testing.T) {
 	doc, ts := layouttest.Parse(fieldsetUA + `<fieldset id=f style="overflow:hidden"><legend id=l>Legend</legend>text <b>bold</b></fieldset>`)
 	s := &overStyler{base: ts}
@@ -379,6 +380,18 @@ func TestFieldsetRestyle(t *testing.T) {
 	if f.Style.BorderCol[0].B != 255 || c.Style.Color.R != 255 || c.Style.Padding != s2.Style(f.Node).Padding || f.IsScrollContainer() || !c.IsScrollContainer() {
 		t.Errorf("restyled fieldset: border %v, content color %v, padding %v", f.Style.BorderCol[0], c.Style.Color, c.Style.Padding)
 	}
+	// the same in place
+	t3 := layout.Layout(doc, s, opt).RestyleNodes(s2, []*html.Node{f.Node}, nil)
+	if t3 == nil {
+		t.Fatal("RestyleNodes = nil, want the tree restyled")
+	}
+	if g, w := t3.Geometry(), fresh.Geometry(); g != w {
+		t.Errorf("geometry restyled in place differs from a new layout's:\n%s", firstDiff(g, w))
+	}
+	f3 := t3.Box(f.Node)
+	if c3 := f3.ScrollBox(); f3.Style.BorderCol[0].B != 255 || c3.Style.Color.R != 255 || !c3.IsScrollContainer() || f3.IsScrollContainer() {
+		t.Errorf("fieldset restyled in place: border %v, content color %v", f3.Style.BorderCol[0], c3.Style.Color)
+	}
 	for name, fn := range map[string]func(*layout.Style){
 		"padding":  func(st *layout.Style) { st.Padding[0] = layout.Px(20) },
 		"overflow": func(st *layout.Style) { st.OverflowX, st.OverflowY = layout.OverflowVisible, layout.OverflowVisible },
@@ -388,4 +401,12 @@ func TestFieldsetRestyle(t *testing.T) {
 			t.Errorf("%s: Restyle made a tree, want nil", name)
 		}
 	}
+}
+
+// Size containment sizes a fieldset as if it had neither legend nor
+// content (Chromium's values).
+func TestFieldsetContainedSize(t *testing.T) {
+	d := lay(t, fieldsetUA+`<fieldset id=k style="contain:size;width:100px"><legend id=kl>Contained</legend>x</fieldset>`)
+	d.rect("k", 2, 0, 128, 19.59375)
+	d.rect("kl", 16, 0, 76.953125, 18)
 }

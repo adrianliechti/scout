@@ -176,11 +176,18 @@ func (lc *lctx) layoutFieldset(b *Box, c cons) {
 	// content box is no shorter than nothing
 	minH := b.bpV() + blockStart - bt
 	cc := cons{cbW: c.cbW, cbH: -1, w: innerW, h: -1} // (its padding is the fieldset's: percentages of the same)
-	if hasDefH {
+	ch, contained := b.containedSize(1)
+	switch {
+	case hasDefH:
 		b.H = math.Max(defH, minH)
 		cc.h = b.H - blockStart - bb
 		lc.layout(content, cc, nil, 0, 0)
-	} else {
+	case contained:
+		// size containment: as tall as with nothing in it, the legend
+		// too (its content overflows)
+		b.H = b.clampH(ch+b.bpV(), c.cbH)
+		lc.layout(content, cc, nil, 0, 0)
+	default:
 		lc.layout(content, cc, nil, 0, 0)
 		b.H = math.Max(b.clampH(blockStart+content.H+bb, c.cbH), minH)
 		if room := b.H - blockStart - bb; room < content.H {
