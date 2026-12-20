@@ -273,6 +273,36 @@ func (p *painter) outline(dst *image.RGBA, b *layout.Box, o frect, rad radii) {
 			}
 		}
 		p.drawMasked(dst, area, m, c)
+	case layout.BorderInset, layout.BorderOutset, layout.BorderGroove, layout.BorderRidge:
+		// each side in the dark or light shade of a 3D border (the
+		// outer and inner halves of a groove or ridge in opposite ones)
+		dark, light := insetShades(ol.Color)
+		dark, light = p.col(dark), p.col(light)
+		h := w / 2
+		mid := frect{outer.x0 + h, outer.y0 + h, outer.x1 - h, outer.y1 - h}
+		for side := range 4 {
+			topLeft := side == layout.Top || side == layout.Left
+			out, in := pick(topLeft, dark, light), pick(topLeft, dark, light)
+			switch ol.Style {
+			case layout.BorderOutset:
+				out, in = pick(topLeft, light, dark), pick(topLeft, light, dark)
+			case layout.BorderGroove:
+				in = pick(topLeft, light, dark)
+			case layout.BorderRidge:
+				out = pick(topLeft, light, dark)
+			}
+			if out == in {
+				var sp path
+				sidePoly(&sp, outer, inner, side)
+				p.fillPath(dst, &sp, out)
+				continue
+			}
+			var so, si path
+			sidePoly(&so, outer, mid, side)
+			p.fillPath(dst, &so, out)
+			sidePoly(&si, mid, inner, side)
+			p.fillPath(dst, &si, in)
+		}
 	default:
 		ring(outer, inner, orad, irad)
 	}

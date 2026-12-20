@@ -418,15 +418,33 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.MinHeight = length("min-height")
 	st.MaxWidth = length("max-width")
 	st.MaxHeight = length("max-height")
+	// a table part of a table that collapses its borders
+	collapsing := st.Display >= layout.DisplayTable && st.Display <= layout.DisplayTableColumn && get("border-collapse") == "collapse"
 	for i, side := range [4]string{"top", "right", "bottom", "left"} {
 		st.Margin[i] = length("margin-" + side)
 		st.Padding[i] = length("padding-" + side)
 		bs := lyBorderStyles[get("border-"+side+"-style")]
+		if collapsing {
+			// a collapsed border draws inset as ridge and outset as
+			// groove (CSS 2.1 §17.6.3)
+			switch bs {
+			case layout.BorderInset:
+				bs = layout.BorderRidge
+			case layout.BorderOutset:
+				bs = layout.BorderGroove
+			}
+		}
 		st.BorderSt[i] = bs
 		if bs > layout.BorderHidden {
 			st.Border[i] = s.px(es, get("border-"+side+"-width"), fs)
 		}
 		st.BorderCol[i] = lyColor(get("border-" + side + "-color"))
+		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, "border-"+side+"-color") {
+			// Blink paints a groove, ridge, inset or outset border whose
+			// color is currentcolor in the shades of #eeeeee, whatever
+			// the text's color (not a collapsed table border)
+			st.BorderCol[i] = color.NRGBA{0xee, 0xee, 0xee, 0xff}
+		}
 	}
 	for i, corner := range [4]string{"top-left", "top-right", "bottom-right", "bottom-left"} {
 		v := get("border-" + corner + "-radius")
@@ -2737,4 +2755,28 @@ func cssGridAreaRow(s string) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// lyBorderCurrentColor reports whether the border color prop of es is
+// used as currentcolor: not declared, initial, inherited from a parent
+// whose border color is, or a value that takes currentcolor (directly,
+// through var(), mixed, or as the branch light-dark() picks).
+func (c *Context) lyBorderCurrentColor(es *cssElemStyle, prop string) bool {
+	for range 64 {
+		v, _, inherit := c.cssSpecified(es, prop)
+		if v == "" && inherit {
+			if es = c.cssParentStyle(es); es != nil {
+				continue
+			}
+			return true // the root inherits the initial currentcolor
+		}
+		if v == "" {
+			return true
+		}
+		if !strings.Contains(strings.ToLower(v), "currentcolor") {
+			return false
+		}
+		return strings.Contains(strings.ToLower(cssResolveScheme(v, c.cssUsedDark(es))), "currentcolor")
+	}
+	return false
 }
