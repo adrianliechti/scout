@@ -655,11 +655,13 @@
   }
 
   // ---------------------------------------------------------------- MediaDevices
-  // A Mac's built-in microphone, camera and speakers, as Chrome lists them
-  // before the page has a permission: one device of each kind, without
-  // ids or labels. Capture is never granted: the prompt is dismissed, so
-  // the camera and microphone permissions stay "prompt".
+  // The devices of a machine with no camera, microphone or speakers
+  // attached, as Chrome lists them on one: none. Capture finds no device,
+  // so the camera and microphone permissions stay "prompt". MediaDevices,
+  // MediaDeviceInfo and navigator.mediaDevices are secure-context only;
+  // InputDeviceInfo is exposed everywhere, as in Chrome.
   {
+    const secure = !!G.isSecureContext;
     const own = new WeakSet();
     const check = (o) => own.has(o) || illegalInvocation();
     const info = new WeakMap();
@@ -695,7 +697,7 @@
     attributes(MediaDevices.prototype, {
       enumerateDevices() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
-        return Promise.resolve([new InputDeviceInfo(KEY, 'audioinput'), new InputDeviceInfo(KEY, 'videoinput'), new MediaDeviceInfo(KEY, 'audiooutput')]);
+        return Promise.resolve([]);
       },
       getSupportedConstraints() {
         check(this);
@@ -709,7 +711,7 @@
         if (c === undefined || c === null || typeof c !== 'object' || (!c.audio && !c.video)) {
           return Promise.reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
         }
-        return notAllowed('Permission dismissed');
+        return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
       },
       getDisplayMedia() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
@@ -718,9 +720,13 @@
       setCaptureHandleConfig() { check(this); },
     });
     tag(MediaDevices, 'MediaDevices');
-    for (const [n, c] of Object.entries({ MediaDevices, MediaDeviceInfo, InputDeviceInfo })) defineGlobal(n, c);
-    const mediaDevices = new MediaDevices(KEY);
-    accessor('mediaDevices', function () { return mediaDevices; });
+    defineGlobal('InputDeviceInfo', InputDeviceInfo);
+    if (secure) {
+      defineGlobal('MediaDevices', MediaDevices);
+      defineGlobal('MediaDeviceInfo', MediaDeviceInfo);
+      const mediaDevices = new MediaDevices(KEY);
+      accessor('mediaDevices', function () { return mediaDevices; });
+    }
   }
 
   // ---------------------------------------------------------------- Chrome's other navigator members
@@ -861,8 +867,8 @@
     }));
     accessor('mediaCapabilities', function () { return mediaCapabilities(); });
 
-    // the legacy callback getUserMedia: mediaDevices' answer
-    for (const name of ['getUserMedia', 'webkitGetUserMedia']) {
+    // the legacy callback getUserMedia (secure contexts): mediaDevices' answer
+    for (const name of secure ? ['getUserMedia', 'webkitGetUserMedia'] : []) {
       navMethod(name, 3, function (constraints, success, error) {
         required(3, arguments, name, 'Navigator');
         for (const [i, f] of [[2, success], [3, error]]) {

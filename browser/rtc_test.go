@@ -127,11 +127,13 @@ func TestMediaStreams(t *testing.T) {
 		{`(async () => { const s = await new ImageCapture(document.createElement('canvas').captureStream().getVideoTracks()[0]).getPhotoSettings(); return JSON.stringify(s); })()`, `{"imageHeight":0,"imageWidth":0}`},
 		{`(async () => { const ac = new AudioContext(); const d = ac.createMediaStreamDestination(); const t = d.stream.getAudioTracks()[0];
 		   return [t.label, d.numberOfInputs, d.numberOfOutputs, ac.createMediaStreamSource(d.stream).mediaStream === d.stream].join(); })()`, "MediaStreamAudioDestinationNode,1,0,true"},
-		// scout lists a Mac's devices (navapis.js) and capture is never
-		// granted: the prompt is dismissed and the permissions stay
-		// "prompt" (Chrome without devices rejects with NotFoundError).
+		// no devices attached, as Chrome on a machine without any lists
+		// them: capture finds none and the permissions stay "prompt".
 		// PermissionStatus reports Chrome's internal names.
-		{`navigator.mediaDevices.getUserMedia({ video: true }).catch(e => e.name + ': ' + e.message)`, "NotAllowedError: Permission dismissed"},
+		{`navigator.mediaDevices.enumerateDevices().then(d => JSON.stringify(d))`, "[]"},
+		{`Promise.all([{ video: true }, { audio: true }, { audio: true, video: true }, { video: { deviceId: { exact: 'abc' } } }].map(c => navigator.mediaDevices.getUserMedia(c).catch(e => e.name + ': ' + e.message))).then(l => l.join('|'))`,
+			"NotFoundError: Requested device not found|NotFoundError: Requested device not found|NotFoundError: Requested device not found|NotFoundError: Requested device not found"},
+		{`new Promise(r => navigator.webkitGetUserMedia({ video: true }, () => r('ok'), e => r(e.name + ': ' + e.message)))`, "NotFoundError: Requested device not found"},
 		{`Promise.all(['camera', 'microphone', 'clipboard-write', 'accelerometer'].map(n => navigator.permissions.query({ name: n }))).then(l => l.map(s => s.name + '=' + s.state).join())`,
 			"video_capture=prompt,audio_capture=prompt,clipboard_write=granted,sensors=granted"},
 		{`navigator.permissions.query({ name: 'push' }).catch(e => e.name + ': ' + e.message)`, "NotSupportedError: Failed to execute 'query' on 'Permissions': Push Permission without userVisibleOnly:true isn't supported yet."},
@@ -140,5 +142,19 @@ func TestMediaStreams(t *testing.T) {
 		if g := await(t, p, c[0]); g != c[1] {
 			t.Errorf("%s\n got %q\nwant %q", strings.TrimSpace(c[0]), g, c[1])
 		}
+	}
+}
+
+// TestMediaDevicesInsecure checks that an insecure page has no media
+// devices API, as in Chrome: MediaDevices, MediaDeviceInfo and the
+// getUserMedia methods are secure-context only, InputDeviceInfo is not.
+func TestMediaDevicesInsecure(t *testing.T) {
+	b := New(Options{Transport: &swSite{scripts: map[string]string{}}})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "http://insecure.test/")
+	if got, want := eval(t, p, `[isSecureContext, typeof navigator.mediaDevices, 'mediaDevices' in navigator, typeof MediaDevices, typeof InputDeviceInfo, typeof MediaDeviceInfo, typeof navigator.getUserMedia, typeof navigator.webkitGetUserMedia].join()`),
+		"false,undefined,false,undefined,function,undefined,undefined,undefined"; got != want {
+		t.Errorf("insecure context:\n got %s\nwant %s", got, want)
 	}
 }
