@@ -708,9 +708,16 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 				// HTML ancestors (fill set on a wrapping icon element)
 				return c.cssGet(c.cssStyleOf(e, ""), name)
 			}
-			spec, _, inherit := c.cssSpecified(c.cssStyleOf(e, ""), name)
+			es := c.cssStyleOf(e, "")
+			spec, _, inherit := c.cssSpecified(es, name)
 			if inherit {
 				return ""
+			}
+			switch name {
+			case "fill", "stroke", "stop-color", "flood-color", "lighting-color":
+				// light-dark() and system colors in the element's color
+				// scheme
+				spec = c.cssSchemeIn(es, spec)
 			}
 			return spec
 		},

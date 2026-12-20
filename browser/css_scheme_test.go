@@ -251,6 +251,7 @@ func TestColorSchemePaint(t *testing.T) {
 <select style="position: absolute; left: 200px; top: 10px; width: 60px"><option></option></select>
 <iframe style="position: absolute; left: 10px; top: 60px; width: 60px; height: 40px; border: 0" srcdoc="<body>"></iframe>
 <iframe style="position: absolute; left: 100px; top: 60px; width: 60px; height: 40px; border: 0" srcdoc="<html style='color-scheme: dark'>"></iframe>
+<svg style="position: absolute; left: 200px; top: 60px" width=60 height=40><rect width=20 height=40 style="fill: light-dark(red, blue)"/><rect x=30 width=20 height=40 fill=CanvasText /></svg>
 </body></html>`); err != nil {
 		t.Fatal(err)
 	}
@@ -275,6 +276,8 @@ func TestColorSchemePaint(t *testing.T) {
 		{"menu list", 205, 20, color.NRGBA{0x3b, 0x3b, 0x3b, 0xff}},
 		{"light frame in a dark page", 40, 80, color.NRGBA{0xff, 0xff, 0xff, 0xff}},
 		{"dark frame in a dark page", 130, 80, color.NRGBA{0x12, 0x12, 0x12, 0xff}},
+		{"SVG fill: light-dark()", 210, 80, color.NRGBA{0, 0, 0xff, 0xff}},
+		{"SVG fill=CanvasText", 240, 80, color.NRGBA{0xff, 0xff, 0xff, 0xff}},
 	} {
 		if got := at(tc.x, tc.y); got != tc.want {
 			t.Errorf("%s at %d,%d: %v, want %v", tc.what, tc.x, tc.y, got, tc.want)
