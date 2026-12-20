@@ -1065,6 +1065,22 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return c.cssComputeContent(es, spec)
 	case "transform":
 		return c.cssComputeTransform(es, spec)
+	case "filter", "backdrop-filter":
+		return c.cssComputeFilter(es, spec)
+	case "background-blend-mode":
+		// a mode per background-image layer, the list repeated or cut
+		modes := strings.Split(spec, ",")
+		n := len(cssSplitCommas(cssParseComponents(c.cssGet(es, "background-image"))))
+		out := make([]string, max(n, 1))
+		for i := range out {
+			out[i] = strings.TrimSpace(modes[i%len(modes)])
+		}
+		return strings.Join(out, ", ")
+	case "clip-path":
+		if s, ok := cssNormalizeClipPath(cssTrimWS(cssParseComponents(spec)), true); ok {
+			return s
+		}
+		return spec
 	case "object-position":
 		return cssComputePosition(c.cssComputeLengths(es, spec, false))
 	}

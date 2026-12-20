@@ -742,7 +742,9 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cssSerializeValues(vals), true
 	case "text-combine-upright":
 		return "", false
-	case "shape-outside", "clip-path", "offset-path":
+	case "clip-path":
+		return cssNormalizeClipPath(vals, false)
+	case "shape-outside", "offset-path":
 		return cssNormalizeShape(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
 		"background-repeat", "background-size", "background-attachment", "background-origin", "background-clip":
@@ -979,6 +981,9 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 	switch name {
 	case "content":
 		return cssSerializeValues(vals), true, true
+	case "filter", "backdrop-filter":
+		s, ok := cssNormalizeFilter(vals)
+		return s, ok, true
 	case "fill", "stroke":
 		s, ok := cssNormalizePaint(vals)
 		return s, ok, true

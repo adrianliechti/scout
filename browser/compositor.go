@@ -263,8 +263,8 @@ type compLayer struct {
 	// from the display items before first (paint.Options.Below), and a
 	// fixed or sticky one again when the viewport scrolled
 	backdrop bool
-	sigs  []itemSig            // its items' (areas: of the document, the viewport, or without the sticky offset)
-	live  []image.Rectangle    // its live items' areas
+	sigs     []itemSig         // its items' (areas: of the document, the viewport, or without the sticky offset)
+	live     []image.Rectangle // its live items' areas
 
 	// a document layer's tiles the window has
 	tiles map[image.Point]*compTile

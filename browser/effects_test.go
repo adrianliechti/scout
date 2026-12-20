@@ -111,3 +111,46 @@ func TestCompositorEffects(t *testing.T) {
 		w.check(p, fmt.Sprintf("step %d (y %v)", i, y))
 	}
 }
+
+// TestEffectValues checks the specified and computed values of filter,
+// backdrop-filter, clip-path and background-blend-mode against
+// Chromium's.
+func TestEffectValues(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!DOCTYPE html><div id=d></div>`)
+	for _, tc := range []struct{ prop, value, specified, computed string }{
+		{"filter", "blur(1em)", "blur(1em)", "blur(16px)"},
+		{"filter", "blur()", "blur()", "blur(0px)"},
+		{"filter", "grayscale(50%)", "grayscale(50%)", "grayscale(0.5)"},
+		{"filter", "grayscale()", "grayscale()", "grayscale(1)"},
+		{"filter", "grayscale(2)", "grayscale(1)", "grayscale(1)"},
+		{"filter", "brightness(150%) contrast(2)", "brightness(150%) contrast(2)", "brightness(1.5) contrast(2)"},
+		{"filter", "hue-rotate(1turn)", "hue-rotate(1turn)", "hue-rotate(360deg)"},
+		{"filter", "hue-rotate(0)", "hue-rotate(0deg)", "hue-rotate(0deg)"},
+		{"filter", "drop-shadow(2px 3px 4px red)", "drop-shadow(red 2px 3px 4px)", "drop-shadow(rgb(255, 0, 0) 2px 3px 4px)"},
+		{"filter", "drop-shadow(2px 3px)", "drop-shadow(2px 3px)", "drop-shadow(rgb(0, 0, 0) 2px 3px 0px)"},
+		{"filter", "drop-shadow(1em 0 0 rgb(0 0 0 / 50%))", "drop-shadow(rgba(0, 0, 0, 0.5) 1em 0px 0px)", "drop-shadow(rgba(0, 0, 0, 0.5) 16px 0px 0px)"},
+		{"filter", "invert(.5) sepia(1) saturate(200%) opacity(0.3)", "invert(0.5) sepia(1) saturate(200%) opacity(0.3)", "invert(0.5) sepia(1) saturate(2) opacity(0.3)"},
+		{"filter", "url(#f) blur(2px)", `url("#f") blur(2px)`, `url("#f") blur(2px)`},
+		{"filter", "BLUR(2PX)", "blur(2px)", "blur(2px)"},
+		{"filter", "blur(calc(2px + 1em))", "blur(calc(1em + 2px))", "blur(18px)"},
+		{"filter", "blur(-1px)", "", "none"},
+		{"backdrop-filter", "saturate(180%) blur(20px)", "saturate(180%) blur(20px)", "saturate(1.8) blur(20px)"},
+		{"clip-path", "circle(closest-side at left top)", "circle(at left top)", "circle(at 0% 0%)"},
+		{"clip-path", "circle(at center)", "circle(at center center)", "circle(at 50% 50%)"},
+		{"clip-path", "inset(0 round 10px 10px 10px 10px)", "inset(0px round 10px)", "inset(0px round 10px)"},
+		{"clip-path", "polygon(50% 0, 100% 100%, 0 100%)", "polygon(50% 0px, 100% 100%, 0px 100%)", "polygon(50% 0px, 100% 100%, 0px 100%)"},
+		{"clip-path", `path(evenodd, "M0 0L1 1")`, `path(evenodd, "M 0 0 L 1 1")`, `path(evenodd, "M 0 0 L 1 1")`},
+		{"clip-path", "padding-box circle(5px)", "circle(5px) padding-box", "circle(5px) padding-box"},
+		{"clip-path", "url(#c)", `url("#c")`, `url("#c")`},
+		{"clip-path", "xywh(10px 20px 50% 40px round 5px)", "xywh(10px 20px 50% 40px round 5px)", "inset(20px calc(50% - 10px) calc(100% - 60px) 10px round 5px)"},
+		{"clip-path", "rect(10px 80px 60px 20px)", "rect(10px 80px 60px 20px)", "inset(10px calc(100% - 80px) calc(100% - 60px) 20px)"},
+		{"clip-path", "circle(calc(10px + 5%))", "circle(calc(5% + 10px))", "circle(calc(5% + 10px))"},
+		{"background-blend-mode", "multiply, screen", "multiply, screen", "multiply"},
+	} {
+		src := fmt.Sprintf(`d.style.cssText = ''; d.style.setProperty(%q, %q); d.style.getPropertyValue(%[1]q) + '|' + getComputedStyle(d).getPropertyValue(%[1]q)`, tc.prop, tc.value)
+		if got, want := eval(t, p, src), tc.specified+"|"+tc.computed; got != want {
+			t.Errorf("%s: %s: %q, want %q", tc.prop, tc.value, got, want)
+		}
+	}
+}
