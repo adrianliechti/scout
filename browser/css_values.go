@@ -7,7 +7,56 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+// cssMemo caches the results of a function of values that depends on
+// nothing else: styling every element parses the same few hundred colors
+// and values again and again. Safe for concurrent use (pages style on
+// goroutines of their own).
+type cssMemo[K comparable, V any] struct {
+	mu sync.Mutex
+	m  map[K]V
+}
+
+// cssMemoMax bounds a memo's entries (past it, it starts afresh).
+const cssMemoMax = 1 << 12
+
+// get returns f(k), from the memo when it has it.
+func (m *cssMemo[K, V]) get(k K, f func(K) V) V {
+	m.mu.Lock()
+	v, ok := m.m[k]
+	m.mu.Unlock()
+	if ok {
+		return v
+	}
+	v = f(k)
+	k, v = cssMemoCopy(k), cssMemoCopy(v)
+	m.mu.Lock()
+	if m.m == nil || len(m.m) >= cssMemoMax {
+		m.m = map[K]V{}
+	}
+	m.m[k] = v
+	m.mu.Unlock()
+	return v
+}
+
+// cssMemoCopy copies the strings of a key or result a memo keeps: a value
+// is often part of a style sheet's text, which the memo would keep
+// otherwise.
+func cssMemoCopy[T any](x T) T {
+	switch y := any(x).(type) {
+	case string:
+		return any(strings.Clone(y)).(T)
+	case [2]string:
+		return any([2]string{strings.Clone(y[0]), strings.Clone(y[1])}).(T)
+	}
+	return x
+}
+
+// cssMemoKeyMax is the longest string memoized: longer values are rare and
+// would hold on to their text.
+const cssMemoKeyMax = 256
 
 var cssLengthUnits = map[string]bool{
 	"px": true, "em": true, "rem": true, "ex": true, "rex": true, "ch": true, "rch": true, "cap": true, "rcap": true,

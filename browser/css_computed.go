@@ -1255,6 +1255,23 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 	if strings.Contains(spec, "url(") {
 		return c.cssResolveURLs(spec, base)
 	}
+	hasLen := false
+	if len(spec) > cssMemoKeyMax {
+		hasLen = cssHasRelLength(spec)
+	} else {
+		hasLen = cssHasRelLengthMemo.get(spec, func(s string) bool { return cssHasRelLength(s) })
+	}
+	if hasLen {
+		return c.cssComputeLengths(es, spec, false)
+	}
+	return spec
+}
+
+var cssHasRelLengthMemo cssMemo[string, bool]
+
+// cssHasRelLength reports whether a value has lengths to compute: a length
+// in a unit other than px (also in rect()), or a math function.
+func cssHasRelLength(spec string) bool {
 	vals := cssParseComponents(spec)
 	hasLen := false
 	var scan func(vals []cssValue)
@@ -1274,10 +1291,7 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 		}
 	}
 	scan(vals)
-	if hasLen {
-		return c.cssComputeLengths(es, spec, false)
-	}
-	return spec
+	return hasLen
 }
 
 func (c *Context) cssComputeImages(spec string, base *url.URL) string {

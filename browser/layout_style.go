@@ -1242,6 +1242,15 @@ func lyColor(v string) color.NRGBA {
 	case "rgb(255, 255, 255)":
 		return color.NRGBA{255, 255, 255, 255}
 	}
+	if len(v) > cssMemoKeyMax {
+		return lyParseColor(v)
+	}
+	return lyColorMemo.get(v, func(v string) color.NRGBA { return lyParseColor(v) })
+}
+
+var lyColorMemo cssMemo[string, color.NRGBA]
+
+func lyParseColor(v string) color.NRGBA {
 	vals := cssTrimWS(cssParseComponents(v))
 	if len(vals) != 1 {
 		return color.NRGBA{}
