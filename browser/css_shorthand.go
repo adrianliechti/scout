@@ -67,8 +67,7 @@ func init() {
 			cssPhysicalToLogical[p] = l
 		}
 	}
-	// the logical border shorthands set the physical longhands
-	// (horizontal-tb, ltr), like border-top and the others
+	// the logical border shorthands set the logical longhands
 	for _, name := range []string{"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end"} {
 		cssWholeShorthands[name] = cssLeafLonghands(name)
 	}
@@ -137,16 +136,12 @@ func cssLeafLonghands(name string) []string {
 			"font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-size-adjust", "font-language-override"}
 	case "background-position":
 		return []string{"background-position-x", "background-position-y"}
-	case "border-block":
-		return []string{"border-top-width", "border-bottom-width", "border-top-style", "border-bottom-style", "border-top-color", "border-bottom-color"}
-	case "border-inline":
-		return []string{"border-left-width", "border-right-width", "border-left-style", "border-right-style", "border-left-color", "border-right-color"}
-	case "border-block-start":
-		return cssWholeShorthands["border-top"]
-	case "border-block-end":
-		return cssWholeShorthands["border-bottom"]
-	case "border-inline-start", "border-inline-end":
-		// logical longhands: their side depends on the direction
+	case "border-block", "border-inline":
+		// logical longhands: their sides depend on the writing mode and
+		// direction (css_logical.go)
+		return []string{name + "-start-width", name + "-end-width", name + "-start-style", name + "-end-style",
+			name + "-start-color", name + "-end-color"}
+	case "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return []string{name + "-width", name + "-style", name + "-color"}
 	}
 	return cssWholeShorthands[name]
@@ -1004,8 +999,8 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 		"border-right":  {"right"},
 		"border-bottom": {"bottom"},
 		"border-left":   {"left"},
-		"border-block":  {"top", "bottom"}, "border-inline": {"left", "right"},
-		"border-block-start": {"top"}, "border-block-end": {"bottom"},
+		"border-block":  {"block-start", "block-end"}, "border-inline": {"inline-start", "inline-end"},
+		"border-block-start": {"block-start"}, "border-block-end": {"block-end"},
 		"border-inline-start": {"inline-start"}, "border-inline-end": {"inline-end"},
 	}
 	var out [][2]string

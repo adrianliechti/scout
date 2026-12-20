@@ -103,10 +103,8 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return c.cssComputedShorthand(es, name)
 	}
 	if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
-		name = l
-		if cssSidedLR(l) && c.cssGet(es, "direction") == "rtl" {
-			name = cssSwapLR(l)
-		}
+		// a logical property's computed value is its physical twin's
+		name = c.cssFlowOf(es).physical(name)
 	}
 	v := c.cssGet(es, name)
 	if tv, ok := c.cssTryComputed(es, name); ok {
@@ -406,9 +404,10 @@ func cssInitial(prop string) string {
 func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
 	ex, k, m, ok := es.cascaded(prop, nil, false)
 	twin := cssPhysicalToLogical[prop]
-	if twin != "" && cssSidedLR(prop) && c.cssGet(es, "direction") == "rtl" {
-		// right to left: the inline start is the right side
-		twin = cssPhysicalToLogical[cssSwapLR(prop)]
+	if twin != "" {
+		// the logical property mapping to prop in the element's writing
+		// mode and direction (css_logical.go)
+		twin = c.cssFlowOf(es).logical(prop)
 	}
 	if twin != "" {
 		ex2, k2, m2, ok2 := es.cascaded(twin, nil, false)
@@ -976,6 +975,22 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		}
 		return cssColorComputed(spec, c.cssInherited(es, "color"))
 	case "position":
+		return spec
+	case "writing-mode":
+		// the SVG 1.1 values (css-writing-modes-4 §2.1)
+		switch strings.ToLower(spec) {
+		case "lr", "lr-tb", "rl", "rl-tb":
+			return "horizontal-tb"
+		case "tb", "tb-rl":
+			return "vertical-rl"
+		}
+		return spec
+	case "-webkit-writing-mode":
+		return c.cssGet(es, "writing-mode")
+	case "text-orientation":
+		if strings.EqualFold(spec, "sideways-right") {
+			return "sideways"
+		}
 		return spec
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
 		// Chrome computes the flex-* positions to their flow-* names.
@@ -1838,6 +1853,13 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 	// a legend is blockified, as in Chrome (Blink's StyleAdjuster)
 	if n.Namespace == "" && n.Data == "legend" {
 		return cssBlockify(spec)
+	}
+	// an inline box in another writing mode than its parent is an
+	// inline-block (css-writing-modes-4 §3.3)
+	if spec == "inline" {
+		if p := c.cssLayoutParent(n); p != nil && c.cssGet(c.cssStyleOf(p, ""), "writing-mode") != c.cssGet(es, "writing-mode") {
+			return "inline-block"
+		}
 	}
 	// A form control with a native appearance is an atomic box (Blink's
 	// LayoutTheme::AdjustStyle): the inline and table display types

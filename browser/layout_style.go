@@ -376,18 +376,21 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Display = d
 		}
 	}
-	switch get("float") {
-	case "left", "inline-start":
+	// left and right are line-left and line-right; inline-start is
+	// line-right right to left (css-logical-1 §2.3)
+	rtl := get("direction") == "rtl"
+	switch f := get("float"); {
+	case f == "left" || f == "inline-start" && !rtl || f == "inline-end" && rtl:
 		st.Float = layout.FloatLeft
-	case "right", "inline-end":
+	case f == "right" || f == "inline-end" || f == "inline-start":
 		st.Float = layout.FloatRight
 	}
-	switch get("clear") {
-	case "left", "inline-start":
+	switch cl := get("clear"); {
+	case cl == "left" || cl == "inline-start" && !rtl || cl == "inline-end" && rtl:
 		st.Clear = layout.ClearLeft
-	case "right", "inline-end":
+	case cl == "right" || cl == "inline-end" || cl == "inline-start":
 		st.Clear = layout.ClearRight
-	case "both":
+	case cl == "both":
 		st.Clear = layout.ClearBoth
 	}
 	for i, p := range [4]string{"top", "right", "bottom", "left"} {
