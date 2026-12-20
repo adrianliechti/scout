@@ -365,12 +365,21 @@ func (f *Font) parseData(data []byte) error {
 	for r := rune(0); r < denseRunes; r++ {
 		f.dense[r] = f.lookupGlyph(&buf, r)
 	}
-	for _, rg := range [...][2]rune{{0x0900, 0x0eff}, {0x1000, 0x109f}, {0x1780, 0x17ff}} {
+	f.other = map[rune]glyphInfo{}
+	for _, rg := range [...][2]rune{{0x0900, 0x109f}, {0x1700, 0x1c4f}} {
 		for r := rg[0]; r <= rg[1] && !f.complex; r++ {
 			f.complex = f.dense[r].g != 0
 		}
 	}
-	f.other = map[rune]glyphInfo{}
+	// (and a letter of each script shaped beyond the dense table)
+	for _, r := range [...]rune{0xa800, 0xa882, 0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xabc0, 0x11005,
+		0x11083, 0x11103, 0x11183, 0x11200, 0x112b0, 0x11305, 0x11400, 0x11481, 0x11580, 0x11600, 0x11680,
+		0x11700} {
+		if f.complex {
+			break
+		}
+		f.complex = f.glyph(r).g != 0
+	}
 	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
 	advance := func(g uint16) uint16 {
 		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))

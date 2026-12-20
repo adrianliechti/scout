@@ -28,8 +28,10 @@ func complexScript(c rune) *otScript {
 			return scriptKhmer
 		case c >= 0xa8e0 && c <= 0xa8ff:
 			return scriptDevanagari // Devanagari Extended
+		case c == 0xa9cf:
+			return nil // the Javanese pangrangkep: Common
 		}
-		return nil
+		return useScriptOf(c)
 	}
 	switch c >> 7 {
 	case 0x0900 >> 7:
@@ -54,7 +56,7 @@ func complexScript(c rune) *otScript {
 	case 0x0d00 >> 7:
 		return scriptMalayalam
 	case 0x0d80 >> 7:
-		return nil // Sinhala: not yet
+		return scriptSinhala
 	case 0x0e00 >> 7:
 		if c == 0x0e3f {
 			return nil // the baht sign: Common
