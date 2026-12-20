@@ -38,6 +38,9 @@ import (
 //   - concurrent requests for the same entry wait for the first one (the
 //     cache lock), so an image the page and the painter ask for at once
 //     is downloaded once;
+//   - a stale response with stale-while-revalidate (RFC 5861) answers
+//     at once while it is within that window, and the cache revalidates
+//     it in the background, once at a time, for the next request;
 //   - fetch()'s cache modes are honored, and a reload revalidates the
 //     document;
 //   - the cache has a size, beyond which the entries used least recently
@@ -46,10 +49,15 @@ type httpCache struct {
 	fsys  CacheFS
 	limit int64
 
-	mu       sync.Mutex
-	index    map[string]*cacheIndexEntry // by file name; nil until loaded
-	size     int64
-	inflight map[string]chan struct{} // the requests that fetch an entry
+	mu           sync.Mutex
+	index        map[string]*cacheIndexEntry // by file name; nil until loaded
+	size         int64
+	inflight     map[string]chan struct{} // the requests that fetch an entry
+	revalidating map[string]bool          // the entries revalidated in the background
+
+	ctx    context.Context // canceled when the browser closes (close)
+	cancel context.CancelFunc
+	bg     sync.WaitGroup // the background revalidations
 }
 
 type cacheIndexEntry struct {
@@ -61,12 +69,20 @@ type cacheIndexEntry struct {
 // Options.CacheSize says otherwise.
 const defaultCacheSize = 256 << 20
 
+// revalidateTimeout bounds a background revalidation.
+const revalidateTimeout = 30 * time.Second
+
 func newHTTPCache(fsys CacheFS, limit int64) *httpCache {
 	if limit <= 0 {
 		limit = defaultCacheSize
 	}
-	return &httpCache{fsys: fsys, limit: limit, inflight: map[string]chan struct{}{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &httpCache{fsys: fsys, limit: limit, inflight: map[string]chan struct{}{}, revalidating: map[string]bool{},
+		ctx: ctx, cancel: cancel}
 }
+
+// close stops the background revalidations.
+func (c *httpCache) close() { c.cancel() }
 
 // cacheRequest is how a request uses the cache: its partition, and the
 // fetch cache mode ("" is "default").
@@ -210,6 +226,12 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 			c.touch(name)
 			return stored.response(req), nil
 		}
+		if cr.mode == "" && len(reqCC) == 0 && stored.staleWhileRevalidate(now) {
+			c.touch(name)
+			res := stored.response(req)
+			c.revalidate(req, name, key, stored, next)
+			return res, nil
+		}
 	}
 	if cr.mode == "only-if-cached" {
 		return nil, errors.New("only-if-cached: not in the cache")
@@ -239,6 +261,68 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 		return stored.response(req), nil
 	}
 	return c.maybeStore(name, key, req, res, sent, received), nil
+}
+
+// revalidate revalidates a stale entry in the background, unless that is
+// under way: it is updated (a 304), replaced (a response that may be
+// stored), or removed (one that may not); a server error leaves it.
+func (c *httpCache) revalidate(req *http.Request, name, key string, stored *storedResponse, next http.RoundTripper) {
+	c.mu.Lock()
+	if c.revalidating[name] || c.ctx.Err() != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.revalidating[name] = true
+	c.bg.Add(1)
+	c.mu.Unlock()
+	// (the request's cookie settings, not its cancellation: the page may
+	// go before the answer comes)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), revalidateTimeout)
+	stop := context.AfterFunc(c.ctx, cancel)
+	out := req.Clone(ctx)
+	conditional := stored.validatable()
+	if etag := stored.Header.Get("ETag"); etag != "" {
+		out.Header.Set("If-None-Match", etag)
+	}
+	if lm := stored.Header.Get("Last-Modified"); lm != "" {
+		out.Header.Set("If-Modified-Since", lm)
+	}
+	s := *stored
+	s.Header = stored.Header.Clone()
+	go func() {
+		defer c.bg.Done()
+		defer func() {
+			c.mu.Lock()
+			delete(c.revalidating, name)
+			c.mu.Unlock()
+		}()
+		defer cancel()
+		defer stop()
+		sent := time.Now()
+		res, err := next.RoundTrip(out)
+		if err != nil {
+			return
+		}
+		received := time.Now()
+		if conditional && res.StatusCode == http.StatusNotModified {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+			res.Body.Close()
+			s.update(res.Header, sent, received)
+			c.store(name, &s)
+			return
+		}
+		if !storable(res) {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+			res.Body.Close()
+			if res.StatusCode < 500 {
+				c.remove(name)
+			}
+			return
+		}
+		res = c.maybeStore(name, key, out, res, sent, received)
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}()
 }
 
 // bypassesCache reports whether a request passes the cache by: one the
@@ -503,6 +587,28 @@ func (s *storedResponse) fresh(now time.Time, reqCC map[string]string) bool {
 		}
 	}
 	return age < lifetime
+}
+
+// staleWhileRevalidate reports whether the stale response may answer a
+// request while the cache revalidates it (RFC 5861): its age is within its
+// stale-while-revalidate window past its lifetime, and nothing asks for a
+// revalidation first (no-cache, must-revalidate).
+func (s *storedResponse) staleWhileRevalidate(now time.Time) bool {
+	cc := parseCacheControl(s.Header.Values("Cache-Control"))
+	v, ok := cc["stale-while-revalidate"]
+	if !ok {
+		return false
+	}
+	for _, d := range []string{"no-cache", "must-revalidate", "proxy-revalidate"} {
+		if _, ok := cc[d]; ok {
+			return false
+		}
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return false
+	}
+	return s.age(now) < s.lifetime(cc)+time.Duration(min(n, 1<<31))*time.Second
 }
 
 // lifetime is the freshness lifetime of the stored response.

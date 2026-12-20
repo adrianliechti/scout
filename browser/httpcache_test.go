@@ -400,3 +400,104 @@ func mustParse(s string) *url.URL {
 	}
 	return u
 }
+
+// A stale response with stale-while-revalidate answers at once within its
+// window, and the cache revalidates it in the background, once, for the
+// next request. Past the window, or when the response or the request asks
+// for a revalidation, the server answers first.
+func TestHTTPCacheStaleWhileRevalidate(t *testing.T) {
+	var mu sync.Mutex
+	version, age := "1", "0"
+	cc := "max-age=0, stale-while-revalidate=60"
+	release := make(chan struct{}, 10)
+	slow := false
+	o := &origin{handler: func(r *http.Request) (int, http.Header, string) {
+		mu.Lock()
+		v, a, c, s := version, age, cc, slow
+		mu.Unlock()
+		if s {
+			<-release
+		}
+		etag := `"` + v + `"`
+		h := http.Header{"Cache-Control": {c}, "ETag": {etag}, "Age": {a}, "Date": {time.Now().UTC().Format(http.TimeFormat)}}
+		if r.Header.Get("If-None-Match") == etag {
+			return 304, h, ""
+		}
+		return 200, h, "v" + v
+	}}
+	set := func(f func()) {
+		mu.Lock()
+		f()
+		mu.Unlock()
+	}
+	c := newHTTPCache(MemoryCache(), 0)
+	defer c.close()
+	rt := &cacheTransport{cache: c, next: o}
+	u := "https://a.test/swr"
+	get(t, rt, "https://a.test", u)
+
+	// stale, within the window: the stored response, then the new one
+	set(func() { version = "2" })
+	if _, body, _ := get(t, rt, "https://a.test", u); body != "v1" {
+		t.Errorf("within the window: %q, want the stored v1", body)
+	}
+	c.bg.Wait()
+	if n := o.count("/swr"); n != 2 {
+		t.Errorf("revalidations: %d requests reached the server, want 2", n)
+	}
+	if got := o.last["/swr"].Header.Get("If-None-Match"); got != `"1"` {
+		t.Errorf("background revalidation: If-None-Match = %q", got)
+	}
+	if _, body, _ := get(t, rt, "https://a.test", u); body != "v2" {
+		t.Errorf("after the revalidation: %q, want v2", body)
+	}
+	c.bg.Wait()
+
+	// concurrent stale requests: one revalidation, and none waits for it
+	set(func() { slow = true })
+	before := o.count("/swr")
+	for range 3 {
+		done := make(chan string)
+		go func() { _, body, _ := get(t, rt, "https://a.test", u); done <- body }()
+		select {
+		case body := <-done:
+			if body != "v2" {
+				t.Errorf("concurrent: %q", body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a stale request waited for the revalidation")
+		}
+	}
+	release <- struct{}{}
+	c.bg.Wait()
+	set(func() { slow = false })
+	if n := o.count("/swr") - before; n != 1 {
+		t.Errorf("concurrent: %d revalidations, want 1", n)
+	}
+
+	// past the window: the server answers first
+	set(func() { version, age = "3", "100" })
+	get(t, rt, "https://a.test", u)
+	c.bg.Wait() // (stores v3, 100s old)
+	set(func() { version = "4" })
+	if _, body, _ := get(t, rt, "https://a.test", u); body != "v4" {
+		t.Errorf("past the window: %q, want v4", body)
+	}
+
+	// must-revalidate, and a request's no-cache, revalidate first
+	set(func() { version, age, cc = "5", "0", "max-age=0, stale-while-revalidate=60, must-revalidate" })
+	get(t, rt, "https://a.test", u)
+	c.bg.Wait()
+	set(func() { version = "6" })
+	if _, body, _ := get(t, rt, "https://a.test", u); body != "v6" {
+		t.Errorf("must-revalidate: %q, want v6", body)
+	}
+	set(func() { cc = "max-age=0, stale-while-revalidate=60" })
+	get(t, rt, "https://a.test", u)
+	c.bg.Wait()
+	set(func() { version = "7" })
+	if _, body, _ := get(t, rt, "https://a.test", u, "Cache-Control", "no-cache"); body != "v7" {
+		t.Errorf("a no-cache request: %q, want v7", body)
+	}
+	c.bg.Wait()
+}

@@ -218,6 +218,9 @@ func (b *Browser) Page(id string) *Page {
 // Close cancels active downloads and closes every page.
 func (b *Browser) Close() {
 	b.stopDownloads()
+	if b.cache != nil {
+		b.cache.close()
+	}
 	for _, p := range b.Pages() {
 		p.Close()
 	}

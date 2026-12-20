@@ -258,7 +258,9 @@ new one has loaded, as in Chrome.
 
 With `browser.Options{Cache: ...}` the browser keeps an HTTP cache, as a
 browser's disk cache: responses that may be reused answer later requests
-while they are fresh, or after a 304 to a conditional request. Entries
+while they are fresh, after a 304 to a conditional request, or within
+their `stale-while-revalidate` window at once, while the cache checks
+them with the server in the background. Entries
 are partitioned by the requesting document's site. `Cache` is a
 `browser.CacheFS`: an `fs.FS` that can also write and remove files.
 `browser.DirCache(dir)` and `browser.RootCache(root)` keep the entries in
