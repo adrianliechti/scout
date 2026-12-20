@@ -56,6 +56,9 @@ type Tree struct {
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool
+	// principal: an HTML root's style, its body's, and the style its box
+	// takes from them (builder.principalStyle)
+	principal [3]*Style
 }
 
 // Layout lays out the document of root (a document node or its root

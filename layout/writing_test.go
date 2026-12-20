@@ -125,3 +125,14 @@ func TestVerticalRelayout(t *testing.T) {
 		}
 	}
 }
+
+// An HTML root takes its body's writing mode and direction, the
+// document's principal writing mode (css-writing-modes-4 §8): a
+// vertical-rl body makes the root a vertical-rl block at the right of
+// the viewport, whose overflow is to the left.
+func TestPrincipalWritingMode(t *testing.T) {
+	d := lay(t, `<html id=h><body id=b style="writing-mode:vertical-rl;margin:8px;font:16px Arial"><p id=p style="margin:0;height:100px">text</p></body></html>`)
+	d.rect("h", 766, 0, 34, 600)
+	d.rect("b", 774, 8, 18, 584)
+	d.rect("p", 774, 8, 18, 100)
+}

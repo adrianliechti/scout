@@ -62,18 +62,59 @@ func (bd *builder) build(root *html.Node) *Box {
 	if contents {
 		st = contentsRootStyle(st)
 	}
-	b := bd.newBox(root, st, nil)
+	pst := bd.principalStyle(root, st)
+	b := bd.newBox(root, pst, nil)
 	if b == nil {
 		return nil
 	}
 	if contents {
 		b.styleMod |= modContents
 	}
+	if pst != st {
+		b.styleMod |= modPrincipal
+		st = pst
+	}
 	b.inlineLevel = false
 	b.bfcRoot = true
 	bd.setSkip(b, root)
 	bd.fill(b, root, st)
 	return b
+}
+
+// principalStyle returns the style an HTML root's box is laid out with:
+// its writing mode and direction are its body's, the document's
+// principal writing mode (css-writing-modes-4 §8), as in Chrome. The
+// style is the previous layout's while the root's and the body's are.
+func (bd *builder) principalStyle(root *html.Node, st *Style) *Style {
+	if !isTag(root, "html") {
+		return st
+	}
+	var bs *Style
+	for _, c := range bd.children(root) {
+		if isTag(c, "body") {
+			bs = bd.s.Style(c)
+			break
+		}
+	}
+	if bs == nil || bs.WritingMode == st.WritingMode && bs.RTL == st.RTL && bs.TextOrientation == st.TextOrientation {
+		return st
+	}
+	if p := bd.prev; p != nil && p.principal[0] == st && p.principal[1] == bs {
+		bd.t.principal = p.principal
+		return p.principal[2]
+	}
+	u := principalRootStyle(st, bs)
+	bd.t.principal = [3]*Style{st, bs, u}
+	return u
+}
+
+// principalRootStyle is a root's style with its body's writing mode and
+// direction.
+func principalRootStyle(st, body *Style) *Style {
+	u := *st
+	u.twins = nil
+	u.WritingMode, u.TextOrientation, u.RTL = body.WritingMode, body.TextOrientation, body.RTL
+	return &u
 }
 
 func isReplacedTag(n *html.Node) bool {
