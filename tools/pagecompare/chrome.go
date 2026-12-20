@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 
@@ -285,8 +286,12 @@ func (c *chrome) load(ctx context.Context, o options, url string) error {
 	c.mu.Lock()
 	c.errors = nil
 	c.mu.Unlock()
+	// The screen of scout's desktop profile for this viewport (headless
+	// Chrome's is 800x600, which device-width media queries see).
+	prof := browser.DeriveProfile(browser.DefaultUserAgent, nil, o.w, o.h)
 	if err := c.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": o.w, "height": o.h, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+		"width": o.w, "height": o.h, "deviceScaleFactor": 1, "mobile": false,
+		"screenWidth": prof.ScreenWidth, "screenHeight": prof.ScreenHeight}, nil); err != nil {
 		return err
 	}
 	// scout's preferences: light, no reduced motion.
