@@ -68,3 +68,49 @@ func TestClearanceCached(t *testing.T) {
 		t.Error("the layout differs with the cache")
 	}
 }
+
+// A wrapping line that floats leave too little room for moves down to the
+// next float bottom where it fits, or below the floats (CSS 2 §9.5); a
+// float placed at the start of the line stays where it is (Chrome's values).
+func TestLineBelowFloats(t *testing.T) {
+	const style = `<style>.c{display:flow-root;width:300px;line-height:20px}
+		.f{float:left;width:100px;height:100px}
+		.m{display:inline-block;height:10px;vertical-align:top}</style>`
+	for _, tc := range []struct {
+		name, src  string
+		x, y, w, h float64 // #m
+		bh         float64 // #b's height
+	}{
+		{"narrow block", `<div class=f></div><div id=b style="width:77px"><span class=m id=m style="width:5px"></span></div>`, 0, 100, 5, 10, 120},
+		{"wide atom", `<div class=f></div><div id=b><span class=m id=m style="width:250px"></span></div>`, 0, 100, 250, 10, 120},
+		{"wider than the block", `<div class=f></div><div id=b><span class=m id=m style="width:350px"></span></div>`, 0, 100, 350, 10, 120},
+		{"fits", `<div class=f></div><div id=b><span class=m id=m style="width:200px"></span></div>`, 100, 0, 200, 10, 20},
+		{"nowrap stays", `<div class=f></div><div id=b style="width:77px;white-space:nowrap"><span class=m id=m style="width:5px"></span></div>`, 100, 0, 5, 10, 20},
+		{"pre-wrap moves", `<div class=f></div><div id=b style="white-space:pre-wrap"><span class=m id=m style="width:250px"></span></div>`, 0, 100, 250, 10, 120},
+		{"next float bottom", `<div class=f style="width:200px;height:40px"></div><div class=f style="width:120px;height:40px;clear:left"></div>
+			<div id=b><span class=m id=m style="width:150px"></span></div>`, 120, 40, 150, 10, 60},
+		{"right float", `<div class=f style="float:right;width:250px;height:50px"></div><div id=b><span class=m id=m style="width:80px"></span></div>`, 0, 50, 80, 10, 70},
+		{"text-indent", `<div class=f></div><div id=b style="text-indent:150px"><span class=m id=m style="width:100px"></span></div>`, 150, 100, 100, 10, 120},
+		{"second line", `<div class=f></div><div id=b><span class=m style="width:10px"></span> <span class=m id=m style="width:250px"></span></div>`, 0, 100, 250, 10, 120},
+		{"centered", `<div class=f></div><div id=b style="width:77px;text-align:center"><span class=m id=m style="width:7px"></span></div>`, 35, 100, 7, 10, 120},
+		{"float at the line start", `<div id=b style="width:200px"><span class=f id=f style="width:150px;height:50px"></span><span class=m id=m style="width:100px"></span></div>`, 0, 50, 100, 10, 70},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := lay(t, sans+style+`<div class=c>`+tc.src+`</div>`)
+			d.rect("m", tc.x, tc.y, tc.w, tc.h)
+			d.eq("#b height", d.find("b").H, tc.bh)
+			if tc.name == "float at the line start" {
+				d.rect("f", 0, 0, 150, 50)
+			}
+		})
+	}
+
+	// A word overflow-wrap broke for a narrow line is whole again on the
+	// line below the float.
+	for _, wrap := range []string{"anywhere", "break-word"} {
+		const word = `<span id=m>WWWWW</span>`
+		free := lay(t, sans+style+`<div class=c style="overflow-wrap:`+wrap+`">`+word+`</div>`).find("m")
+		d := lay(t, sans+style+`<div class=c><div class=f style="width:290px;height:30px"></div><div style="overflow-wrap:`+wrap+`">`+word+`</div></div>`)
+		d.rect("m", 0, free.Y+30, free.W, free.H)
+	}
+}
