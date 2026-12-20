@@ -235,7 +235,7 @@ input[type=checkbox i], input[type=radio i] { background-color: transparent; cur
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
 input[type=radio i] { margin: 3px 3px 0px 5px; border-radius: 50%; }
 input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: rgb(157, 150, 142); }
-input[type=color i] { background-color: rgb(239, 239, 239); cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; width: 50px; height: 27px; }
+input[type=color i] { background-color: rgb(239, 239, 239); cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; inline-size: 50px; block-size: 27px; }
 button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset black; background-color: rgb(239, 239, 239); box-sizing: border-box; }
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
 textarea { background-color: white; border: 1px solid rgb(118, 118, 118); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
