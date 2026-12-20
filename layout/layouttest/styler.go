@@ -419,6 +419,9 @@ func (s *Styler) length(v string, fs float64) (layout.Length, bool) {
 	case "0":
 		return layout.Px(0), true
 	}
+	if strings.HasPrefix(v, "anchor(") || strings.HasPrefix(v, "anchor-size(") {
+		return anchorLength(v, s, fs)
+	}
 	if strings.HasPrefix(v, "calc(") && strings.HasSuffix(v, ")") {
 		inner := v[5 : len(v)-1]
 		var total layout.Length
@@ -978,12 +981,100 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		st.AlignItems = align(lv)
 	case "align-self":
 		st.AlignSelf = align(lv)
+		if lv == "anchor-center" {
+			st.AlignSelf = layout.AlignAnchorCenter
+		}
 	case "align-content":
 		st.AlignContent = align(lv)
 	case "justify-items":
 		st.JustifyItems = align(lv)
 	case "justify-self":
 		st.JustifySelf = align(lv)
+		if lv == "anchor-center" {
+			st.JustifySelf = layout.AlignAnchorCenter
+		}
+	case "anchor-name":
+		st.AnchorNames = strings.Fields(strings.ReplaceAll(v, ",", " "))
+	case "position-anchor":
+		st.PositionAnchor = strings.TrimSpace(v)
+	case "position-area":
+		st.PositionArea = positionArea(lv)
+	case "position-try-fallbacks":
+		for _, o := range strings.Split(lv, ",") {
+			var opt layout.TryOption
+			if a := positionArea(o); a != nil {
+				opt.Area = a
+			}
+			for _, w := range strings.Fields(o) {
+				switch w {
+				case "flip-block":
+					opt.Tactics = append(opt.Tactics, layout.FlipBlock)
+				case "flip-inline":
+					opt.Tactics = append(opt.Tactics, layout.FlipInline)
+				case "flip-start":
+					opt.Tactics = append(opt.Tactics, layout.FlipStart)
+				}
+			}
+			st.PositionTry = append(st.PositionTry, opt)
+		}
+	case "position-visibility":
+		st.PositionVisibility = 0
+		if strings.Contains(lv, "anchor") {
+			st.PositionVisibility |= layout.VisAnchorVisible
+		}
+		if strings.Contains(lv, "no-overflow") {
+			st.PositionVisibility |= layout.VisNoOverflow
+		}
+	case "contain":
+		for _, w := range strings.Fields(lv) {
+			switch w {
+			case "size":
+				st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+			case "inline-size":
+				st.Contain |= layout.ContainSizeW
+			case "layout":
+				st.Contain |= layout.ContainLayout
+			case "paint":
+				st.Contain |= layout.ContainPaint
+			case "content", "strict":
+				st.Contain |= layout.ContainLayout | layout.ContainPaint
+				if w == "strict" {
+					st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+				}
+			}
+		}
+	case "content-visibility":
+		if lv == "hidden" {
+			st.ContentVisibility = layout.CVHidden
+			st.Contain |= layout.ContainLayout | layout.ContainPaint
+		}
+	case "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height":
+		var sizes []layout.IntrinsicSize
+		auto := false
+		for _, w := range strings.Fields(lv) {
+			if w == "auto" {
+				auto = true
+				continue
+			}
+			is := layout.IntrinsicSize{Auto: auto, None: w == "none"}
+			if !is.None {
+				is.Px = L(w).Px
+			}
+			sizes, auto = append(sizes, is), false
+		}
+		if len(sizes) == 1 {
+			sizes = append(sizes, sizes[0])
+		}
+		if len(sizes) == 2 {
+			switch name {
+			case "contain-intrinsic-width":
+				st.IntrinsicW = sizes[0]
+			case "contain-intrinsic-height":
+				st.IntrinsicH = sizes[0]
+			default:
+				st.IntrinsicW, st.IntrinsicH = sizes[0], sizes[1]
+			}
+		}
 	case "gap", "grid-gap":
 		f := strings.Fields(lv)
 		if len(f) >= 1 {
@@ -1310,4 +1401,84 @@ func (s *Styler) clipShape(v string, fs float64) *layout.ClipShape {
 		return g
 	}
 	return nil
+}
+
+// anchorLength parses anchor([<dashed-ident>] <side>[, <length>]) or
+// anchor-size([<dashed-ident>] [<size>][, <length>]), without math
+// functions around or in them.
+func anchorLength(v string, s *Styler, fs float64) (layout.Length, bool) {
+	open := strings.IndexByte(v, '(')
+	if !strings.HasSuffix(v, ")") {
+		return layout.Auto, false
+	}
+	args := v[open+1 : len(v)-1]
+	head, fb, comma := strings.Cut(args, ",")
+	fn := layout.AnchorFn{Size: strings.HasPrefix(v, "anchor-size(")}
+	if fn.Size {
+		fn.Side = layout.SizeAxis
+	}
+	sides := map[string]layout.AnchorSide{"top": layout.AnchorTop, "right": layout.AnchorRight, "bottom": layout.AnchorBottom,
+		"left": layout.AnchorLeft, "start": layout.AnchorStart, "end": layout.AnchorEnd, "self-start": layout.AnchorSelfStart,
+		"self-end": layout.AnchorSelfEnd, "center": layout.AnchorCenter, "inside": layout.AnchorInside, "outside": layout.AnchorOutside,
+		"width": layout.SizeWidth, "height": layout.SizeHeight, "block": layout.SizeBlock, "inline": layout.SizeInline}
+	for _, w := range strings.Fields(head) {
+		switch {
+		case strings.HasPrefix(w, "--"):
+			fn.Name = w
+		case strings.HasSuffix(w, "%"):
+			fn.Side = layout.AnchorPct
+			fn.Pct, _ = strconv.ParseFloat(strings.TrimSuffix(w, "%"), 64)
+		default:
+			fn.Side = sides[w]
+		}
+	}
+	var fallback layout.Length
+	if comma {
+		fallback, _ = s.length(fb, fs)
+	}
+	eval := func(base float64, res func(layout.AnchorFn) (float64, bool)) (float64, bool) {
+		if res != nil {
+			if x, ok := res(fn); ok {
+				return x, true
+			}
+		}
+		if !comma {
+			return 0, false
+		}
+		return fallback.Resolve(base)
+	}
+	return layout.Length{Anchor: &layout.AnchorExpr{Text: v, Eval: eval}}, true
+}
+
+// positionArea parses a position-area of physical keywords (top, center,
+// bottom, left, right, span-*, span-all); nil for none or others.
+func positionArea(v string) *layout.PositionArea {
+	tracks := map[string][2]int8{"left": {0, 0}, "top": {0, 0}, "center": {1, 1}, "right": {2, 2}, "bottom": {2, 2},
+		"span-left": {0, 1}, "span-top": {0, 1}, "span-right": {1, 2}, "span-bottom": {1, 2}, "span-all": {0, 2}}
+	f := strings.Fields(v)
+	if len(f) == 0 || len(f) > 2 {
+		return nil
+	}
+	a := &layout.PositionArea{X: [2]int8{0, 2}, Y: [2]int8{0, 2}}
+	isY := func(w string) bool { return strings.Contains(w, "top") || strings.Contains(w, "bottom") }
+	isX := func(w string) bool { return strings.Contains(w, "left") || strings.Contains(w, "right") }
+	for i, w := range f {
+		t, ok := tracks[w]
+		if !ok {
+			return nil
+		}
+		switch {
+		case isY(w):
+			a.Y = t
+		case isX(w):
+			a.X = t
+		case len(f) == 1:
+			a.X, a.Y = t, t
+		case isY(f[1-i]):
+			a.X = t
+		default:
+			a.Y = t
+		}
+	}
+	return a
 }

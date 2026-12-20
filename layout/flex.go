@@ -361,6 +361,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	if hasDefH {
 		b.H = defH
+	} else if h, ok := b.containedSize(1); ok {
+		b.H = b.clampH(h+b.bpV(), c.cbH) // size containment
 	} else if row {
 		b.H = b.clampH(containerCross+b.bpV(), c.cbH)
 	} else {

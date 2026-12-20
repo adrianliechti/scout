@@ -277,7 +277,8 @@ var lyDisplays = map[string]layout.Display{
 	"inline grid": layout.DisplayInlineGrid, "block flow": layout.DisplayBlock, "inline flow": layout.DisplayInline,
 	"block list-item": layout.DisplayListItem, "list-item block": layout.DisplayListItem, "block table": layout.DisplayTable,
 	"inline table": layout.DisplayInlineTable, "-webkit-box": layout.DisplayFlex, "-webkit-inline-box": layout.DisplayInlineFlex,
-	"ruby": layout.DisplayInline, "ruby-text": layout.DisplayInline, "math": layout.DisplayInline, "block math": layout.DisplayBlock,
+	"ruby": layout.DisplayRuby, "ruby-text": layout.DisplayRubyText, "block ruby": layout.DisplayBlockRuby,
+	"math": layout.DisplayInline, "block math": layout.DisplayBlock,
 	"inline-list-item": layout.DisplayInline, "inline list-item": layout.DisplayInline,
 }
 
@@ -318,7 +319,7 @@ var lyAligns = map[string]layout.Align{
 	"center": layout.AlignCenter, "baseline": layout.AlignBaseline, "first baseline": layout.AlignBaseline,
 	"last baseline": layout.AlignLastBaseline, "space-between": layout.AlignSpaceBetween, "space-around": layout.AlignSpaceAround,
 	"space-evenly": layout.AlignSpaceEvenly, "left": layout.AlignLeft, "right": layout.AlignRight, "auto": layout.AlignAuto,
-	"legacy": layout.AlignNormal,
+	"legacy": layout.AlignNormal, "anchor-center": layout.AlignAnchorCenter,
 }
 
 func lyAlign(v string, def layout.Align) layout.Align {
@@ -462,8 +463,14 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainLayout
 		case "paint":
 			st.Contain |= layout.ContainPaint
-		case "content", "strict":
+		case "content":
 			st.Contain |= layout.ContainLayout | layout.ContainPaint
+		case "strict":
+			st.Contain |= layout.ContainLayout | layout.ContainPaint | layout.ContainSizeW | layout.ContainSizeH
+		case "size":
+			st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+		case "inline-size":
+			st.Contain |= layout.ContainSizeW
 		}
 	}
 	for _, v := range strings.Fields(get("container-type")) {
@@ -471,8 +478,35 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainSizeQuery
 		}
 	}
-	if get("content-visibility") == "auto" {
+	st.RubyUnder = get("ruby-position") == "under"
+	st.RubyNoOverhang = get("ruby-overhang") == "none"
+	switch get("ruby-align") {
+	case "start":
+		st.RubyAlign = layout.RubyStart
+	case "center":
+		st.RubyAlign = layout.RubyCenter
+	case "space-between":
+		st.RubyAlign = layout.RubySpaceBetween
+	}
+	switch get("content-visibility") {
+	case "auto":
+		// layout, paint and style containment; size containment while
+		// its contents are skipped (layout/contain.go)
 		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVAuto
+	case "hidden":
+		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVHidden
+		s.c.lyState().hiddenCV = true
+	}
+	st.IntrinsicW = s.intrinsicSize(es, get("contain-intrinsic-width"), fs)
+	st.IntrinsicH = s.intrinsicSize(es, get("contain-intrinsic-height"), fs)
+	if st.ContentVisibility == layout.CVAuto {
+		// it remembers its size, as contain-intrinsic-size: auto says
+		st.IntrinsicW.Auto, st.IntrinsicH.Auto = true, true
+	}
+	if st.ContentVisibility == layout.CVAuto || st.IntrinsicW.Auto || st.IntrinsicH.Auto {
+		s.c.lyState().avStyles = true
 	}
 	st.Isolated = get("isolation") == "isolate" || get("mix-blend-mode") != "normal" ||
 		get("filter") != "none" || get("backdrop-filter") != "none" || get("clip-path") != "none" ||
@@ -862,6 +896,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.MenuList = s.c.cssMenuList(es)
 		}
 	}
+	s.anchorStyle(st, es, n, get, fs)
 	return st
 }
 
@@ -1155,6 +1190,11 @@ func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length 
 	if strings.HasSuffix(v, "px") {
 		if f, err := strconv.ParseFloat(v[:len(v)-2], 64); err == nil {
 			return layout.Px(f)
+		}
+	}
+	if strings.Contains(v, "anchor") {
+		if l, ok := s.anchorLength(es, v, fs); ok {
+			return l
 		}
 	}
 	vals := cssTrimWS(cssParseComponents(v))

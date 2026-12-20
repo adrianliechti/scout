@@ -130,6 +130,7 @@ func (c *Context) lyBump(form bool, nodes ...*html.Node) {
 // lyScrolled notes that an element scrolled: the boxes in it move.
 func (c *Context) lyScrolled() {
 	c.lyState().scrolled++
+	c.cvFrame()
 }
 
 // lyRelayoutAll makes the next layout one computed anew (a change the

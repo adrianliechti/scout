@@ -65,6 +65,7 @@ const (
 	kRow
 	kCell // a table cell: a block container
 	kColumn
+	kRubyCol // a ruby column: a base and its annotation (ruby.go)
 )
 
 // Box is a box of the box tree. Geometry is in CSS px; positions in the
@@ -127,11 +128,24 @@ type Box struct {
 
 	baseline    float64 // distance from the border-box top to the box's baseline
 	hasBaseline bool
-	hDef        bool              // its height was definite when it was laid out
-	cleared     bool              // it has clearance (set by its parent's layout)
-	fixed       bool              // position: fixed, or inside one
-	stick       *StickyConstraint // a sticky positioned box's (absPass)
-	text        *textData
+	hDef        bool // its height was definite when it was laid out
+	cleared     bool // it has clearance (set by its parent's layout)
+	fixed       bool // position: fixed, or inside one
+	// anchor positioning (anchor.go): position-visibility hides the box;
+	// the position option its layout used (0: its own style), and the
+	// last one that fit
+	anchorHidden    bool
+	tryIdx, lastTry int
+	// a ruby column's: how far its annotation may overhang the text
+	// before and after its ruby container (ruby.go)
+	rubyOH [2]float64
+	// content-visibility (contain.go): skip, it skips its contents; its
+	// last remembered content size on each axis (rem, hasRem)
+	skip   bool
+	rem    [2]float64
+	hasRem [2]bool
+	stick  *StickyConstraint // a sticky positioned box's (absPass)
+	text   *textData
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
@@ -241,6 +255,8 @@ func (b *Box) Kind() string {
 		return "cell"
 	case kColumn:
 		return "column"
+	case kRubyCol:
+		return "ruby-column"
 	}
 	return "block"
 }

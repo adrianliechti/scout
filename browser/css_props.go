@@ -158,7 +158,7 @@ contain-intrinsic-height - a none
 contain-intrinsic-inline-size - a none
 contain-intrinsic-width - a none
 container-name - a none
-container-type - k normal normal,size,inline-size,scroll-state
+container-type - k normal normal,size,inline-size,scroll-state,anchored
 content - a normal
 content-visibility - k visible visible,auto,hidden
 counter-increment - a none
@@ -317,11 +317,11 @@ perspective - L none none
 perspective-origin - a 50%_50%
 pointer-events i k auto auto,none,visiblepainted,visiblefill,visiblestroke,visible,painted,fill,stroke,all,bounding-box
 position - k static static,relative,absolute,fixed,sticky
-position-anchor - a auto
+position-anchor - a normal
 position-area - a none
 position-try-fallbacks - a none
 position-try-order - k normal normal,most-width,most-height,most-block-size,most-inline-size
-position-visibility - a anchors-visible
+position-visibility - a anchor-visible
 print-color-adjust i k economy economy,exact
 quotes i a auto
 r - L 0px
@@ -332,7 +332,8 @@ right - l auto auto
 rotate - a none
 row-gap - L normal normal
 ruby-align i k space-around space-around,start,center,space-between
-ruby-position i k over over,under,alternate
+ruby-overhang i k auto auto,none
+ruby-position i k over over,under
 rx - L auto auto
 ry - L auto auto
 scale - a none
@@ -757,6 +758,8 @@ var cssBlockShorthands = map[string][]string{
 	"padding-inline":      {"padding-inline-start", "padding-inline-end"},
 	"inset-block":         {"inset-block-start", "inset-block-end"},
 	"inset-inline":        {"inset-inline-start", "inset-inline-end"},
+	// [auto]? [none | <length>], once or for each axis
+	"contain-intrinsic-size": {"contain-intrinsic-width", "contain-intrinsic-height"},
 	// Tailwind's border-x and border-y utilities set these
 	"border-block-width":  {"border-block-start-width", "border-block-end-width"},
 	"border-inline-width": {"border-inline-start-width", "border-inline-end-width"},
@@ -829,8 +832,9 @@ var cssWholeShorthands = map[string][]string{
 	"container": {"container-name", "container-type"},
 	"font-variant": {"font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian",
 		"font-variant-alternates", "font-variant-position", "font-variant-emoji"},
-	"text-wrap": {"text-wrap-mode", "text-wrap-style"},
-	"text-box":  {"text-box-trim", "text-box-edge"},
+	"text-wrap":    {"text-wrap-mode", "text-wrap-style"},
+	"text-box":     {"text-box-trim", "text-box-edge"},
+	"position-try": {"position-try-order", "position-try-fallbacks"},
 }
 
 func cssShorthandLonghands(name string) []string { return cssWholeShorthands[name] }
@@ -839,6 +843,9 @@ func cssShorthandLonghands(name string) []string { return cssWholeShorthands[nam
 // longhands' values.
 func cssExpandShorthand(name string, vals []cssValue) ([]string, bool) {
 	longs := cssBlockShorthands[name]
+	if name == "contain-intrinsic-size" {
+		return cssExpandIntrinsicSize(vals)
+	}
 	parts := cssSplitSpaces(cssTrimWS(vals))
 	if len(parts) == 0 {
 		return nil, false

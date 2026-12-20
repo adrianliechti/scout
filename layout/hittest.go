@@ -188,6 +188,9 @@ func hasEffects(b *Box) bool {
 // stackingContext paints a stacking context (or a positioned box or float
 // painted as if it were one).
 func (pb *plBuilder) stackingContext(b *Box) {
+	if b.anchorHidden {
+		return // position-visibility hides it and its subtree
+	}
 	op := b.Style.Opacity
 	start := len(pb.items)
 	fx := hasEffects(b)
@@ -206,50 +209,52 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		pb.blends = false
 	}
 	pb.emitBox(b)
-	// A box painted as if it made a stacking context (a positioned box with
-	// z-index auto, a float, an atomic inline) leaves its positioned
-	// descendants and stacking contexts to the enclosing stacking context
-	// (CSS 2.1 Appendix E), which collects them through it.
-	var layers []*Box
-	var collect func(p *Box)
-	collect = func(p *Box) {
-		for _, ch := range p.Children {
-			if isLayer(ch) {
-				layers = append(layers, ch)
-				if createsSC(ch) {
-					continue
+	if !b.skip { // (content-visibility skips its contents: not painted, nor hit)
+		// A box painted as if it made a stacking context (a positioned box with
+		// z-index auto, a float, an atomic inline) leaves its positioned
+		// descendants and stacking contexts to the enclosing stacking context
+		// (CSS 2.1 Appendix E), which collects them through it.
+		var layers []*Box
+		var collect func(p *Box)
+		collect = func(p *Box) {
+			for _, ch := range p.Children {
+				if isLayer(ch) {
+					layers = append(layers, ch)
+					if createsSC(ch) {
+						continue
+					}
 				}
+				collect(ch)
 			}
-			collect(ch)
 		}
-	}
-	if b == pb.root || createsSC(b) {
-		collect(b)
-	}
-	var neg, zero, pos []*Box
-	for _, l := range layers {
-		switch z := zOf(l); {
-		case z < 0:
-			neg = append(neg, l)
-		case z > 0:
-			pos = append(pos, l)
-		default:
-			zero = append(zero, l)
+		if b == pb.root || createsSC(b) {
+			collect(b)
 		}
-	}
-	sort.SliceStable(neg, func(i, j int) bool { return zOf(neg[i]) < zOf(neg[j]) })
-	sort.SliceStable(pos, func(i, j int) bool { return zOf(pos[i]) < zOf(pos[j]) })
-	for _, l := range neg {
-		pb.stackingContext(l)
-	}
-	pb.blocks(b)
-	pb.floats(b)
-	pb.inlines(b)
-	for _, l := range zero {
-		pb.stackingContext(l)
-	}
-	for _, l := range pos {
-		pb.stackingContext(l)
+		var neg, zero, pos []*Box
+		for _, l := range layers {
+			switch z := zOf(l); {
+			case z < 0:
+				neg = append(neg, l)
+			case z > 0:
+				pos = append(pos, l)
+			default:
+				zero = append(zero, l)
+			}
+		}
+		sort.SliceStable(neg, func(i, j int) bool { return zOf(neg[i]) < zOf(neg[j]) })
+		sort.SliceStable(pos, func(i, j int) bool { return zOf(pos[i]) < zOf(pos[j]) })
+		for _, l := range neg {
+			pb.stackingContext(l)
+		}
+		pb.blocks(b)
+		pb.floats(b)
+		pb.inlines(b)
+		for _, l := range zero {
+			pb.stackingContext(l)
+		}
+		for _, l := range pos {
+			pb.stackingContext(l)
+		}
 	}
 	if sc {
 		// what blends in a stacking context blends with what it paints

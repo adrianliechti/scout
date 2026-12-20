@@ -64,12 +64,18 @@ const (
 	DisplayTableColumnGroup
 	DisplayTableColumn
 	DisplayTableCaption
+	// ruby (css-ruby-1, as Chrome 158 has it): a ruby container is an
+	// inline box (block ruby: in a block box) whose bases pair with its
+	// ruby-text annotations
+	DisplayRuby
+	DisplayBlockRuby
+	DisplayRubyText
 )
 
 // IsInlineLevel reports whether the display's outer type is inline.
 func (d Display) IsInlineLevel() bool {
 	switch d {
-	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable:
+	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby, DisplayRubyText:
 		return true
 	}
 	return false
@@ -101,7 +107,64 @@ type Length struct {
 	// max(), clamp() ... of a percentage): Resolve evaluates it, and Px and
 	// Pct are 0.
 	Calc *Calc
+	// Anchor, when set, is a length with anchor() or anchor-size()
+	// functions (css-anchor-position-1 §6, §7): they resolve only where
+	// layout positions an absolutely positioned box against its anchors
+	// (anchor.go). Elsewhere, and where an anchor is missing, a function
+	// takes its fallback, or makes the length auto (invalid at computed-
+	// value time).
+	Anchor *AnchorExpr
 }
+
+// AnchorExpr is a length with anchor() or anchor-size() functions.
+type AnchorExpr struct {
+	// Eval evaluates it against a percentage basis; anchor answers each
+	// function (ok false: no such anchor, or the function is not valid
+	// where it is: its fallback counts then). anchor may be nil: every
+	// function takes its fallback.
+	Eval func(base float64, anchor func(AnchorFn) (float64, bool)) (float64, bool)
+	// Text is the value it was computed from (styles compare by it).
+	Text string
+}
+
+// AnchorFn is an anchor() or anchor-size() function of a length.
+type AnchorFn struct {
+	// Name is the anchor name (a dashed ident), "" for the box's default
+	// anchor (position-anchor).
+	Name string
+	// Size: anchor-size(); Side is then one of the Size* dimensions.
+	Size bool
+	Side AnchorSide
+	// Pct is the <percentage> of anchor(<percentage>) (Side AnchorPct).
+	Pct float64
+}
+
+// AnchorSide is the side of anchor() or the dimension of anchor-size().
+type AnchorSide uint8
+
+const (
+	AnchorTop AnchorSide = iota
+	AnchorRight
+	AnchorBottom
+	AnchorLeft
+	AnchorStart
+	AnchorEnd
+	AnchorSelfStart
+	AnchorSelfEnd
+	AnchorCenter
+	AnchorInside
+	AnchorOutside
+	AnchorPct
+	// anchor-size() dimensions; SizeAxis: none given, the axis of the
+	// property
+	SizeAxis
+	SizeWidth
+	SizeHeight
+	SizeBlock
+	SizeInline
+	SizeSelfBlock
+	SizeSelfInline
+)
 
 // Calc is a length calculated from its percentage basis.
 type Calc struct {
@@ -132,13 +195,21 @@ func (l Length) IsAuto() bool { return l.Kind == LengthAuto }
 func (l Length) Fixed() bool { return l.Kind == LengthFixed }
 
 // HasPct reports whether l depends on a percentage base.
-func (l Length) HasPct() bool { return l.Kind == LengthFixed && (l.Pct != 0 || l.Calc != nil) }
+func (l Length) HasPct() bool {
+	return l.Kind == LengthFixed && (l.Pct != 0 || l.Calc != nil || l.Anchor != nil)
+}
 
 // Resolve returns l against a percentage base; ok is false for keywords and
 // for percentages of an unknown (negative) base.
 func (l Length) Resolve(base float64) (float64, bool) {
 	if l.Kind != LengthFixed {
 		return 0, false
+	}
+	if l.Anchor != nil {
+		if base < 0 {
+			base = 0
+		}
+		return l.Anchor.Eval(base, nil)
 	}
 	if l.Calc != nil {
 		if base < 0 {
@@ -388,6 +459,9 @@ const (
 	AlignAuto      // align-self/justify-self: auto
 	AlignSelfStart // self-start: the item's own start edge
 	AlignSelfEnd   // self-end
+	// AlignAnchorCenter: anchor-center, an absolutely positioned box
+	// centered on its default anchor (css-anchor-position-1 §4.2)
+	AlignAnchorCenter
 )
 
 // TrackKind is a grid track sizing function.
@@ -674,9 +748,17 @@ type Style struct {
 	// "auto && <ratio>", so a replaced element's natural ratio wins.
 	AspectRatio     float64
 	AspectRatioAuto bool
-	// Contain is the layout and paint containment of contain, and whether
-	// container-type makes the box a size container.
+	// Contain is the layout, paint and size containment of contain (and
+	// content-visibility), and whether container-type makes the box a size
+	// container.
 	Contain Contain
+	// ContentVisibility is content-visibility (css-contain-2 §4): auto or
+	// hidden skip the box's contents (Box.Skipped), which are laid out
+	// but not painted, the box sized as if it had none.
+	ContentVisibility ContentVisibility
+	// IntrinsicW and IntrinsicH are contain-intrinsic-width and -height:
+	// the content size of a box with size containment.
+	IntrinsicW, IntrinsicH IntrinsicSize
 	// Isolated: a property layout doesn't otherwise model makes the box a
 	// stacking context (filter, isolation: isolate, mix-blend-mode,
 	// will-change and the like).
@@ -686,6 +768,22 @@ type Style struct {
 	// descendants, as a transform does (Filter Effects 1 §5, css-transforms-2
 	// §6, css-will-change-1); not on the root element.
 	FixedCB bool
+
+	// Anchor positioning (css-anchor-position-1). AnchorNames are the
+	// box's anchor-name; AnchorScope and AnchorScopeAll its anchor-scope,
+	// which limits those names in its subtree to the boxes positioned in
+	// it. PositionAnchor is position-anchor: "" (normal), "none", "auto"
+	// or an anchor name. PositionArea is position-area (nil: none),
+	// PositionTry the options of position-try-fallbacks in order,
+	// TryOrder position-try-order, and Visibility position-visibility.
+	AnchorNames        []string
+	AnchorScope        []string
+	AnchorScopeAll     bool
+	PositionAnchor     string
+	PositionArea       *PositionArea
+	PositionTry        []TryOption
+	TryOrder           TryOrder
+	PositionVisibility PositionVisibility
 
 	// Text
 	FontFamily []string
@@ -715,6 +813,11 @@ type Style struct {
 	VerticalAlign  VerticalAlign
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
+	// RubyUnder is ruby-position: under (annotations below their base);
+	// RubyAlign is ruby-align; RubyNoOverhang is ruby-overhang: none
+	RubyUnder      bool
+	RubyAlign      RubyAlign
+	RubyNoOverhang bool
 	// LigaturesOff are the ligature features font-variant-ligatures and
 	// font-feature-settings turn off, LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
@@ -868,6 +971,82 @@ const (
 	ContainLayout Contain = 1 << iota
 	ContainPaint
 	ContainSizeQuery
+	// size containment (contain: size, inline-size): the box's size on
+	// that axis is that of an empty box, its contain-intrinsic-size
+	// (css-contain-2 §3.2)
+	ContainSizeW
+	ContainSizeH
+)
+
+// ContentVisibility is the content-visibility property.
+type ContentVisibility uint8
+
+const (
+	CVVisible ContentVisibility = iota
+	CVAuto
+	CVHidden
+)
+
+// IntrinsicSize is a contain-intrinsic-width or -height: none, a length,
+// or auto and either, which a last remembered size replaces.
+type IntrinsicSize struct {
+	Auto bool
+	None bool
+	Px   float64
+}
+
+// PositionArea is a position-area (css-anchor-position-1 §3): the area
+// of the 3x3 grid the default anchor box makes of the containing block,
+// as its first and last track on each axis: X (0 left, 1 center, 2
+// right) and Y (0 top, 1 center, 2 bottom).
+type PositionArea struct{ X, Y [2]int8 }
+
+// TryOption is a position option of position-try-fallbacks (css-anchor-
+// position-1 §5.1): the style of an @position-try rule (nil: the box's
+// own) or a position-area, then try tactics applied in order.
+type TryOption struct {
+	Style   *Style
+	Area    *PositionArea
+	Tactics []TryTactic
+}
+
+// TryTactic is a <try-tactic>.
+type TryTactic uint8
+
+const (
+	FlipBlock TryTactic = iota + 1
+	FlipInline
+	FlipStart
+)
+
+// TryOrder is position-try-order: the options sorted by the size of
+// their inset-modified containing block.
+type TryOrder uint8
+
+const (
+	TryNormal TryOrder = iota
+	TryMostWidth
+	TryMostHeight
+)
+
+// PositionVisibility is position-visibility: when an anchor-positioned
+// box is hidden.
+type PositionVisibility uint8
+
+const (
+	VisAnchorVisible PositionVisibility = 1 << iota // its default anchor is clipped away
+	VisNoOverflow                                   // it overflows its inset-modified containing block
+)
+
+// RubyAlign is the ruby-align property: how a base or annotation narrower
+// than its ruby column is placed in it.
+type RubyAlign uint8
+
+const (
+	RubySpaceAround RubyAlign = iota
+	RubyStart
+	RubyCenter
+	RubySpaceBetween
 )
 
 // WebkitAlign is a text-align of -webkit-left, -webkit-center or
@@ -935,6 +1114,7 @@ func NewStyle() *Style {
 		GridColumnStart: GridLine{Auto: true}, GridColumnEnd: GridLine{Auto: true},
 		GridRowStart: GridLine{Auto: true}, GridRowEnd: GridLine{Auto: true},
 		BorderSpacingX: 0, BorderSpacingY: 0,
+		PositionVisibility: VisAnchorVisible,
 	}
 	return s
 }
@@ -979,6 +1159,7 @@ func Inherit(parent *Style) *Style {
 	s.CaptionBottom = parent.CaptionBottom
 	s.IconFont = parent.IconFont
 	s.TextShadow = parent.TextShadow
+	s.RubyUnder, s.RubyAlign, s.RubyNoOverhang = parent.RubyUnder, parent.RubyAlign, parent.RubyNoOverhang
 	return s
 }
 

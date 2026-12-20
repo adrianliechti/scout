@@ -123,6 +123,9 @@ func (b *Builder) Tree() *Node {
 func (b *Builder) title() string { return b.c.Title() }
 
 func (b *Builder) children(parent *Node, n *html.Node, hidden bool) {
+	if n.Type == html.ElementNode && b.c.IsConnected(n) && b.c.SkipsContents(n) {
+		hidden = true // content-visibility: hidden (auto's skipped contents stay)
+	}
 	kids := n.FirstChild
 	if root, _ := b.c.ShadowRoot(n); root != nil {
 		// Composed tree: render the shadow root instead of light children

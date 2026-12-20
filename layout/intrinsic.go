@@ -82,6 +82,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		w = clamp(w)
 		return w, w
 	}
+	if w, ok := b.containedSize(0); ok && b.kind != kReplaced {
+		// size containment: an empty box's, its contain-intrinsic-width
+		return clamp(w + bp), clamp(w + bp)
+	}
 	var mn, mx float64
 	switch b.kind {
 	case kReplaced:
@@ -90,6 +94,13 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 			return clamp(bp), w
 		}
 		return w, w
+	case kRubyCol:
+		// unbreakable: as wide as its base or annotation
+		for _, ch := range b.Children {
+			_, cmx := lc.intrinsic(ch)
+			mx = math.Max(mx, cmx+fixedM(ch.Style))
+		}
+		return mx, mx
 	case kFlex:
 		mn, mx = lc.flexIntrinsic(b)
 	case kGrid:

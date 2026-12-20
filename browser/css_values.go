@@ -280,9 +280,22 @@ func cssLengthValue(v *cssValue, allowPct, nonNeg, quirk bool) (string, bool) {
 		return cssNumberString(v.tok.num) + "%", true
 	case v.fn:
 		if strings.EqualFold(v.tok.value, "anchor-size") {
+			if !cssAnchorFnOK(v, true, true) {
+				return "", false
+			}
 			return cssAnchorSize(v)
 		}
 		if strings.EqualFold(v.tok.value, "anchor") {
+			if !cssAnchorFnOK(v, true, true) {
+				return "", false
+			}
+			return cssSerializeValues([]cssValue{*v}), true
+		}
+		if cssMathFunctions[strings.ToLower(v.tok.value)] && cssHasAnchorFn(v.children) {
+			// a math function of anchor functions: kept as written
+			if !cssAnchorLengthOK(v, true, true) {
+				return "", false
+			}
 			return cssSerializeValues([]cssValue{*v}), true
 		}
 		c, ok := cssParseCalc(v)
@@ -420,6 +433,13 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		}
 		if !single {
 			return "", false
+		}
+		if cssHasAnchorFn(vals) {
+			// anchor() in the insets, anchor-size() in them, the sizes
+			// and the margins (css-anchor-position-1 §6, §7)
+			if a, sz := cssAnchorAllowed(name); !cssAnchorLengthOK(v, a, sz) {
+				return "", false
+			}
 		}
 		return cssLengthValue(v, true, p.nonNeg, false)
 	case pkBorderWidth:
@@ -1027,7 +1047,16 @@ func cssLowerKeywordsValue(vals []cssValue) string {
 // cssNormalizeSpecial handles properties whose serialization differs from
 // their generic kind. handled is false to fall through.
 func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
+	if s, ok, handled := cssNormalizeAnchorProp(name, vals); handled {
+		return s, ok, true
+	}
 	switch name {
+	case "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-block-size", "contain-intrinsic-inline-size":
+		parts, ok := cssExpandIntrinsicSize(vals)
+		if !ok || len(cssSplitSpaces(vals)) > 2 || parts[0] != parts[1] {
+			return "", false, true
+		}
+		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
 	case "filter", "backdrop-filter":

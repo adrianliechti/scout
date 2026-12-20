@@ -137,6 +137,7 @@ func (c *Context) runScrollSteps() {
 	if c.disposed {
 		return
 	}
+	c.cvFrame()
 	if s.pendingScroll {
 		s.pendingScroll = false
 		c.dispatchSimple(c.wrap(c.doc), "scroll", true, false)

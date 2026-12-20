@@ -26,7 +26,8 @@ or as a Go library.
   IndexedDB, the origin private file system, Web Crypto, XPath, the
   Navigation API, cookies and storage.
 - **Layout and painting.** An approximate CSS layout engine (block, inline,
-  flex, grid, tables, positioning, transforms) gives elements real geometry
+  flex, grid, tables, positioning, anchor positioning, containment and
+  content-visibility, ruby, transforms) gives elements real geometry
   for hit testing and renders screenshots, with filters, backdrop-filters,
   blend modes and clip-path shapes painted as Chrome paints them. Text is
   set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF
@@ -93,7 +94,8 @@ apart, and blocks rendered side by side (a navigation bar, table cells)
 share a line. Text a reader can't see is left out: `visibility: hidden`,
 closed menus and accordions, off-canvas panels and skip links. Text written
 for screen readers stays, and so does content scrolled out of view in a
-scroller or carousel. Tables that lay out the page become rows of text;
+scroller or carousel, or that `content-visibility: auto` skips while it is
+off screen. Tables that lay out the page become rows of text;
 tables of data become Markdown tables. The page's Markdown starts with its
 metadata (title, site, author, publication date, language, description)
 as YAML front matter; `-meta=false` leaves it out.

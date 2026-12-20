@@ -63,6 +63,21 @@ type lyState struct {
 	incremental int  // incremental layouts since the last computed anew
 	// elements whose generated content counts them among their siblings
 	posDep map[*html.Node]bool
+	// content-visibility: auto (content_visibility.go): the elements'
+	// states, the update that last saw each (avGen), the tree, window
+	// scroll position and focus of the last update, and the view a
+	// full-page screenshot makes relevant (x, y, w, h)
+	av       map[*html.Node]*autoVisState
+	avGen    int
+	avTree   *layout.Tree
+	avScroll [2]float64
+	avView   *[4]float64
+	avFocus  *html.Node
+	avStyles bool // a layout style had content-visibility: auto or contain-intrinsic-size: auto
+	hiddenCV bool // a layout style had content-visibility: hidden
+	// a script listens for contentvisibilityautostatechange events, and a
+	// frame that updates the states is queued (cvFrame)
+	avListen, avFrame bool
 }
 
 func (c *Context) lyState() *lyState {
@@ -119,8 +134,29 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 }
 
 // layoutTree returns the document's layout, computing it when stale:
-// incrementally when it can (layout_incr.go), else anew.
+// incrementally when it can (layout_incr.go), else anew. A layout that
+// finds elements with content-visibility: auto more or less relevant to
+// the user than it laid them out lays them out again
+// (content_visibility.go).
 func (c *Context) layoutTree() *layout.Tree {
+	tree := c.computeLayoutTree()
+	ly := c.lyState()
+	for pass := 0; tree != nil && pass < 4 && ly.avStyles; pass++ {
+		sx, sy := c.windowScroll()
+		if tree == ly.avTree && ly.avScroll == [2]float64{sx, sy} && ly.avFocus == c.focused && ly.avView == nil {
+			break
+		}
+		ly.avFocus = c.focused
+		if !c.cvUpdate(tree) {
+			break
+		}
+		tree = c.computeLayoutTree()
+	}
+	return tree
+}
+
+// computeLayoutTree is layoutTree without content-visibility's passes.
+func (c *Context) computeLayoutTree() *layout.Tree {
 	if c.doc == nil {
 		return nil
 	}
@@ -416,7 +452,14 @@ func (c *Context) isRendered(n *html.Node) bool {
 }
 
 // IsVisible reports whether an element is rendered.
-func (c *Context) IsVisible(n *html.Node) bool { return n.Type == html.ElementNode && c.isRendered(n) }
+func (c *Context) IsVisible(n *html.Node) bool {
+	return n.Type == html.ElementNode && c.isRendered(n) && !(c.lyState().hiddenCV && c.cssInSkippedContents(n))
+}
+
+// SkipsContents reports whether n's content-visibility: hidden skips its
+// contents: they are not rendered (unlike content-visibility: auto's,
+// which stay in the text and accessibility tree when off screen).
+func (c *Context) SkipsContents(n *html.Node) bool { return c.cssSkipsContents(n) }
 
 func (c *Context) isRenderedSelf(n *html.Node) bool {
 	return c.renderedSelf(n, n.Type == html.ElementNode && c.isConnected(n))

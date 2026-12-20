@@ -131,13 +131,14 @@ func (s *Style) Equal(o *Style) bool {
 }
 
 var (
-	calcPtr = reflect.TypeFor[*Calc]()
-	fontPtr = reflect.TypeFor[*font.Font]()
+	calcPtr   = reflect.TypeFor[*Calc]()
+	anchorPtr = reflect.TypeFor[*AnchorExpr]()
+	fontPtr   = reflect.TypeFor[*font.Font]()
 )
 
 // deepEqual compares two values of a style field. Unlike
-// reflect.DeepEqual it compares font faces by identity, calc() lengths
-// by their text (a computed value makes one function), floats by their
+// reflect.DeepEqual it compares font faces by identity, calc() and
+// anchor() lengths by their text (a computed value makes one function), floats by their
 // bits (NaN is itself) and nil slices as empty ones.
 func deepEqual(a, b reflect.Value) bool {
 	switch a.Kind() {
@@ -178,7 +179,7 @@ func deepEqual(a, b reflect.Value) bool {
 		if a.Type() == fontPtr {
 			return false // fonts are equal when they are the same
 		}
-		if a.Type() == calcPtr {
+		if a.Type() == calcPtr || a.Type() == anchorPtr {
 			return a.Elem().FieldByName("Text").String() == b.Elem().FieldByName("Text").String()
 		}
 		return deepEqual(a.Elem(), b.Elem())

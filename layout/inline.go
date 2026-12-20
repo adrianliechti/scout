@@ -55,6 +55,7 @@ type ifcData struct {
 	atoms []atom
 	bidi  bool  // has right-to-left text or direction (bidi.go)
 	base  uint8 // the paragraph's base level
+	ruby  bool  // has ruby columns (ruby.go)
 }
 
 // prepareInline collects the inline content of b, the inline boxes'
@@ -111,6 +112,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 			default:
 				d.items = append(d.items, item{kind: iAtomic, box: ch, parent: parent})
 				prevSpace = false
+				d.ruby = d.ruby || ch.kind == kRubyCol
 			}
 		}
 	}
@@ -129,13 +131,23 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, spaces: s.spaces, brk: s.brk, forced: s.forced})
 			}
 		case iOpen, iClose:
-			d.atoms = append(d.atoms, atom{kind: it.kind, it: i, w: it.edge})
+			a := atom{kind: it.kind, it: i, w: it.edge}
+			if it.kind == iOpen && it.box.isRuby() && len(it.box.Children) > 0 && it.box.Children[0].kind == kRubyCol &&
+				it.box.Style.WhiteSpace.wraps() {
+				// a line may break before a ruby whose base allows it
+				a.brkBefore, _ = rubyBreaks(it.box.Children[0])
+			}
+			d.atoms = append(d.atoms, a)
 		case iAtomic:
 			ws := it.box.Style.WhiteSpace
 			if it.box.Parent != nil {
 				ws = it.box.Parent.Style.WhiteSpace
 			}
-			d.atoms = append(d.atoms, atom{kind: iAtomic, it: i, brk: ws.wraps(), brkBefore: ws.wraps()})
+			before, after := ws.wraps(), ws.wraps()
+			if it.box.kind == kRubyCol && before {
+				before, after = rubyBreaks(it.box)
+			}
+			d.atoms = append(d.atoms, atom{kind: iAtomic, it: i, brk: after, brkBefore: before})
 		case iBreak:
 			d.atoms = append(d.atoms, atom{kind: iBreak, it: i, forced: true})
 		default:
@@ -194,6 +206,9 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		if a.kind == iAtomic {
 			ab := d.items[a.it].box
 			lc.layout(ab, cons{cbW: cw, cbH: cbH, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+			if ab.kind == kRubyCol {
+				lc.rubyOverhang(d, a.it, ab)
+			}
 			a.w = ab.W + ab.mH()
 		}
 	}
@@ -201,11 +216,13 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	st := b.Style
 	rootM := lc.metrics(st)
 	rootA, rootD := rootM.leading()
+	_, rootEmD := rootM.emBox()
 	indent := st.TextIndent.Or(cw, 0)
 	y := 0.0
 	var pendingFloats []int
 	var placed []int // the float items a try at the current line placed
 	var stack []int  // open items at the line start
+	var rs rubyLines
 	atoms := d.atoms
 	firstLine := true
 	wraps := st.WhiteSpace.wraps()
@@ -329,6 +346,20 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		forcedEnd := atoms[end-1].forced
 		h, bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, firstLine, last || forcedEnd, indent, rootA, rootD, ox, oy)
 		if h > 0 || lineHasContent(d, atoms[start:end]) {
+			if d.ruby {
+				// annotations push the line down (ruby.go)
+				if dy := lc.rubySpacing(d, b, atoms[start:end], &rs, f, y, bl, oy, cy); dy > 0 {
+					shiftLine(d, atoms[start:end], len(b.Lines), dy)
+					y += dy
+				}
+			}
+			if f != nil {
+				f.hasLine = true
+				f.lineLower = cy + y + bl + rootEmD
+				if d.ruby {
+					f.lineLower = cy - oy + rs.lower
+				}
+			}
 			b.Lines = append(b.Lines, Line{})
 			ln := &b.Lines[len(b.Lines)-1]
 			ln.rx, ln.ry, ln.W, ln.H = ox+left, oy+y, availW, h
@@ -352,6 +383,9 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		}
 		pendingFloats = pendingFloats[:0]
 		start = end
+	}
+	if rs.annot && rs.lower > oy+y {
+		y = rs.lower - oy // the last line's under-annotations
 	}
 	return y
 }
@@ -889,6 +923,9 @@ func (lc *lctx) inlineFrag(ib *Box, it *item, x0, x1, by float64, line int, firs
 // top: an inline-block's last line, unless it clips; none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
+	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
+		return 0, false // layout containment: none (css-contain-2 §3.3, as Chrome)
+	}
 	switch b.kind {
 	case kReplaced:
 		if b.hasBaseline {

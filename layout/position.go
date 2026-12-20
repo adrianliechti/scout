@@ -61,42 +61,12 @@ func (lc *lctx) placeAbs(b *Box) {
 	}
 	cr, cbFixed := lc.cbRect(b)
 	cbW, cbH := cr.W, cr.H
-	b.edges(cbW)
-	left, okL := st.Inset[Left].Resolve(cbW)
-	right, okR := st.Inset[Right].Resolve(cbW)
-	top, okT := st.Inset[Top].Resolve(cbH)
-	bottom, okB := st.Inset[Bottom].Resolve(cbH)
-	c := cons{cbW: cbW, cbH: cbH, w: -1, h: -1, shrink: true}
-	_, wSpec := b.specW(cbW)
-	avail := cbW - b.mH()
-	if okL {
-		avail -= left
-	}
-	if okR {
-		avail -= right
-	}
-	c.availW = math.Max(0, avail) + b.mH()
-	if !wSpec && okL && okR && b.kind != kReplaced && b.kind != kTable && st.Width.Kind == LengthAuto {
-		c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
-	}
-	_, hSpec := b.specH(cbH)
-	if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
-		c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
-	}
-	lc.layout(b, c, nil, 0, 0)
 	// container origin (scrolled) in document coordinates
 	cx, cy := cont.ax-cont.scrollX, cont.ay-cont.scrollY
 	// scrolling a container between the box and its containing block
 	// doesn't move its static position
 	stx, sty := cx, cy
-	var cbBox *Box
-	for p := b.Parent; p != nil; p = p.Parent {
-		if b.Style.Position == PositionFixed && p.Style.containsFixed() ||
-			b.Style.Position != PositionFixed && p.Style.containsAbs() {
-			cbBox = p
-			break
-		}
-	}
+	cbBox := cbBoxOf(b)
 	for p := cont; p != nil && p != cbBox; p = p.Parent {
 		if !p.IsInline() && p.Style.isScrollContainer() {
 			stx, sty = stx+p.scrollX, sty+p.scrollY
@@ -106,53 +76,82 @@ func (lc *lctx) placeAbs(b *Box) {
 	if !b.static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
-	if b.Style.Position == PositionFixed && !cbFixed && cont.fixed {
-		// static position inside a fixed ancestor: already viewport-relative
-	}
 	var x, y float64
-	switch {
-	case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
-		free := cbW - left - right - b.W
-		if free > 0 {
-			b.Margin[Left], b.Margin[Right] = free/2, free/2
+	b.anchorHidden, b.tryIdx = false, 0
+	if st.anchored() {
+		x, y = lc.placeAnchored(b, cr, cbFixed, cbBox, sx, sy)
+	} else {
+		b.edges(cbW)
+		left, okL := st.Inset[Left].Resolve(cbW)
+		right, okR := st.Inset[Right].Resolve(cbW)
+		top, okT := st.Inset[Top].Resolve(cbH)
+		bottom, okB := st.Inset[Bottom].Resolve(cbH)
+		c := cons{cbW: cbW, cbH: cbH, w: -1, h: -1, shrink: true}
+		_, wSpec := b.specW(cbW)
+		avail := cbW - b.mH()
+		if okL {
+			avail -= left
 		}
-		x = cr.X + left + b.Margin[Left]
-	case okL && okR && st.Margin[Left].IsAuto():
-		// one auto margin takes the room left (CSS 2.1 §10.3.7)
-		b.Margin[Left] = cbW - left - right - b.W - b.Margin[Right]
-		x = cr.X + left + b.Margin[Left]
-	case okL:
-		x = cr.X + left + b.Margin[Left]
-	case okR:
-		x = cr.X + cbW - right - b.Margin[Right] - b.W
-	default:
-		x = sx + b.static.fx*(b.static.w-b.W-b.mH()) + b.Margin[Left]
-	}
-	switch {
-	case okT && okB && st.Margin[Top].IsAuto() && st.Margin[Bottom].IsAuto():
-		free := cbH - top - bottom - b.H
-		if free > 0 {
-			b.Margin[Top], b.Margin[Bottom] = free/2, free/2
+		if okR {
+			avail -= right
 		}
-		y = cr.Y + top + b.Margin[Top]
-	case okT && okB && st.Margin[Top].IsAuto():
-		b.Margin[Top] = cbH - top - bottom - b.H - b.Margin[Bottom]
-		y = cr.Y + top + b.Margin[Top]
-	case okT:
-		y = cr.Y + top + b.Margin[Top]
-	case okB:
-		y = cr.Y + cbH - bottom - b.Margin[Bottom] - b.H
-	default:
-		y = sy + b.static.fy*(b.static.h-b.H-b.mV()) + b.Margin[Top]
+		c.availW = math.Max(0, avail) + b.mH()
+		if !wSpec && okL && okR && b.kind != kReplaced && b.kind != kTable && st.Width.Kind == LengthAuto {
+			c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
+		}
+		_, hSpec := b.specH(cbH)
+		if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
+			c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
+		}
+		lc.layout(b, c, nil, 0, 0)
+		switch {
+		case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
+			free := cbW - left - right - b.W
+			if free > 0 {
+				b.Margin[Left], b.Margin[Right] = free/2, free/2
+			}
+			x = cr.X + left + b.Margin[Left]
+		case okL && okR && st.Margin[Left].IsAuto():
+			// one auto margin takes the room left (CSS 2.1 §10.3.7)
+			b.Margin[Left] = cbW - left - right - b.W - b.Margin[Right]
+			x = cr.X + left + b.Margin[Left]
+		case okL:
+			x = cr.X + left + b.Margin[Left]
+		case okR:
+			x = cr.X + cbW - right - b.Margin[Right] - b.W
+		default:
+			x = sx + b.static.fx*(b.static.w-b.W-b.mH()) + b.Margin[Left]
+		}
+		switch {
+		case okT && okB && st.Margin[Top].IsAuto() && st.Margin[Bottom].IsAuto():
+			free := cbH - top - bottom - b.H
+			if free > 0 {
+				b.Margin[Top], b.Margin[Bottom] = free/2, free/2
+			}
+			y = cr.Y + top + b.Margin[Top]
+		case okT && okB && st.Margin[Top].IsAuto():
+			b.Margin[Top] = cbH - top - bottom - b.H - b.Margin[Bottom]
+			y = cr.Y + top + b.Margin[Top]
+		case okT:
+			y = cr.Y + top + b.Margin[Top]
+		case okB:
+			y = cr.Y + cbH - bottom - b.Margin[Bottom] - b.H
+		default:
+			y = sy + b.static.fy*(b.static.h-b.H-b.mV()) + b.Margin[Top]
+		}
+		b.insets = [4]float64{
+			Top:    y - b.Margin[Top] - cr.Y,
+			Right:  cr.X + cbW - (x + b.W + b.Margin[Right]),
+			Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
+			Left:   x - b.Margin[Left] - cr.X,
+		}
 	}
 	b.x, b.y = x-cx, y-cy
-	b.insets = [4]float64{
-		Top:    y - b.Margin[Top] - cr.Y,
-		Right:  cr.X + cbW - (x + b.W + b.Margin[Right]),
-		Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
-		Left:   x - b.Margin[Left] - cr.X,
-	}
 	b.hasInsets = true
+	if lc.placed == nil {
+		lc.placed = map[*Box]bool{}
+	}
+	lc.placed[b] = true
 	fixed := cont.fixed
 	if b.Style.Position == PositionFixed {
 		fixed = cbFixed // in the viewport, unless its containing block is not

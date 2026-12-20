@@ -46,8 +46,12 @@ func (c *Context) cssInnerText(n *html.Node) string {
 	if !c.isRendered(n) {
 		return textContent(n)
 	}
-	if c.cssSkipsContents(n) {
-		return ""
+	// content-visibility skips the contents (hidden, or auto off screen:
+	// Chrome's innerText leaves them out too)
+	for p := n; p != nil; p = c.cssInheritParent(p) {
+		if c.cvSkipped(p) {
+			return ""
+		}
 	}
 	t := &cssTextCollector{c: c, lineStart: true, prev: '\n'}
 	t.children(n)
@@ -250,7 +254,7 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 		}
 		return
 	}
-	skip := c.cssSkipsContents(n)
+	skip := c.cvSkipped(n)
 	block := cssTextIsBlockLevel(display)
 	atomic := !block && display != "inline" && display != "contents" && !strings.HasPrefix(display, "table-") &&
 		!strings.HasPrefix(display, "ruby")

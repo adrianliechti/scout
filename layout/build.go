@@ -68,6 +68,7 @@ func (bd *builder) build(root *html.Node) *Box {
 	}
 	b.inlineLevel = false
 	b.bfcRoot = true
+	bd.setSkip(b, root)
 	bd.fill(b, root, st)
 	return b
 }
@@ -111,6 +112,11 @@ func isTag(n *html.Node, tag string) bool {
 	return n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data == tag
 }
 
+// formattingContain is the containment that makes a box an independent
+// formatting context: layout and paint containment, size containers (not
+// size containment alone).
+const formattingContain = ContainLayout | ContainPaint | ContainSizeQuery
+
 // newBox makes the box of element n; parent is the box it goes into.
 func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	if n.Namespace == "svg" && n.Data != "svg" {
@@ -138,11 +144,18 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		}
 	default:
 		switch disp {
-		case DisplayInline:
+		case DisplayInline, DisplayRuby:
 			b.kind = kInline
 			b.inlineLevel = true
 			if isTag(n, "button") || n.Namespace == "" && (n.DataAtom == hatom.Input) {
 				b.kind = kBlock // buttons are inline-blocks
+			}
+		case DisplayRubyText:
+			// an annotation of a ruby container (fixupRuby); elsewhere an
+			// inline box
+			b.kind, b.inlineLevel = kInline, true
+			if parent != nil && parent.isRuby() {
+				b.kind = kBlock
 			}
 		case DisplayInlineBlock:
 			b.kind, b.inlineLevel = kBlock, true
@@ -171,7 +184,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		}
 	}
 	b.bfcRoot = b.kind != kBlock && b.kind != kInline || b.inlineLevel || st.Float != FloatNone ||
-		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain != 0 || disp == DisplayTableCaption ||
+		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
 		b.kind == kBlock && st.multicol() // a multi-column container
@@ -312,8 +325,10 @@ func blockified(d Display) Display {
 	case DisplayInlineTable:
 		return DisplayTable
 	case DisplayTableRowGroup, DisplayTableHeaderGroup, DisplayTableFooterGroup, DisplayTableRow,
-		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption:
+		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption, DisplayRubyText:
 		return DisplayBlock
+	case DisplayRuby:
+		return DisplayBlockRuby
 	}
 	return d
 }
@@ -363,6 +378,7 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 			if cb == nil {
 				continue
 			}
+			bd.setSkip(cb, c)
 			b.add(cb)
 			bd.fill(cb, c, cs)
 		}
@@ -399,7 +415,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain != 0 || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || b.kind == kFlex || b.kind == kGrid
 	}
 	if st.Content != "" {
 		pb.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: st.Content}})
@@ -581,6 +597,9 @@ func (bd *builder) fixup(b *Box) {
 	case kInline:
 		// inline children are fine; blocks inside are split out by the
 		// enclosing block container's fixup
+		if b.isRuby() {
+			bd.fixupRuby(b)
+		}
 	}
 }
 
@@ -632,6 +651,19 @@ func (b *Box) isTablePart() bool {
 }
 
 func (bd *builder) fixupBlock(b *Box) {
+	if b.Style.Display == DisplayBlockRuby && !b.anonymous {
+		// block ruby: a block box holding an inline ruby container
+		rs := Inherit(b.Style)
+		rs.Display = DisplayRuby
+		r := &Box{Style: rs, kind: kInline, anonymous: true, inlineLevel: true}
+		for _, c := range b.origChildren() {
+			r.add(c)
+		}
+		bd.fixupRuby(r)
+		b.add(r)
+		b.inlineFC = true
+		return
+	}
 	// Stray table parts get an anonymous table.
 	bd.wrapTableParts(b)
 	hasBlock := false

@@ -171,8 +171,9 @@ tr { display: table-row; vertical-align: inherit; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
 input, select, button, textarea, meter, progress, marquee, keygen { display: inline-block; }
-ruby { display: ruby; }
-rt { display: ruby-text; }
+ruby { display: ruby; text-indent: 0; }
+rt { line-height: normal; text-emphasis: none; text-indent: 0; }
+ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; }
 slot { display: contents; }
 body { margin: 8px; }
@@ -213,6 +214,7 @@ select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"],
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: white; color: black; width: fit-content; height: fit-content; }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
@@ -406,8 +408,9 @@ type cssScope struct {
 	fontFaces  []*cssRule
 	keyframes  []*cssRule
 	properties []*cssRule
-	animIdx    []int    // entries whose block declares animations (css_anim.go)
-	anim       cssIndex // of those
+	tryRules   []*cssRule // @position-try rules (css_anchor.go)
+	animIdx    []int      // entries whose block declares animations (css_anim.go)
+	anim       cssIndex   // of those
 	features   cssFeatures
 	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
 	states     []cssStateDep // compounds with element states (css_invalidate.go)
@@ -830,6 +833,8 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cc.sc.fontFaces = append(cc.sc.fontFaces, r)
 	case cssRuleKeyframes:
 		cc.sc.keyframes = append(cc.sc.keyframes, r)
+	case cssRulePositionTry:
+		cc.sc.tryRules = append(cc.sc.tryRules, r)
 	case cssRuleProperty:
 		cc.sc.properties = append(cc.sc.properties, r)
 	}
