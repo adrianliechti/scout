@@ -20,7 +20,12 @@ func (p *Page) jsRuntime() *js.Runtime {
 		return p.rt
 	}
 	rt := js.New()
-	rt.SetMaxCallStackSize(2000)
+	// V8's limit is its stack's size, so its depth depends on the frames:
+	// in Chrome 158 a function calling itself gets 16,195 calls deep, one
+	// with a few locals about 8,900, one recursing through forEach about
+	// 3,900. A count of frames that lets the first get as deep keeps pages
+	// that recurse deeply working, as in Chrome.
+	rt.SetMaxCallStackSize(16200)
 	rt.SetTimeZone(p.zone())
 	// Intl's default locale is the UI language, navigator.language
 	rt.SetLocale(p.profile().Languages[0])

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -313,4 +314,33 @@ func TestUnhandledRejectionMessage(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	t.Errorf("got %q\nwant %q", strings.Join(got, "|"), want)
+}
+
+// TestCallStackDepth checks that page scripts recurse at least as deep as
+// they can in Chrome 158 (whose limit is its stack's size: 16,195 calls of
+// a function calling itself, 8,887 with a few locals, 6,350 through a
+// getter, 3,890 through forEach) and then get V8's RangeError.
+func TestCallStackDepth(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><p>x</p>`)
+	for _, tc := range []struct {
+		name, src string
+		min       int
+	}{
+		{"simple", `function f() { d++; f(); } f();`, 16195},
+		{"locals", `function g(a, b, c) { d++; const x = a + 1, y = b + 2; g(x, y, [x, y]); } g(1, 2, 3);`, 8887},
+		{"getter", `const o = { get p() { d++; return this.p; } }; o.p;`, 6350},
+		{"forEach", `function h() { d++; [1].forEach(h); } h();`, 3890},
+	} {
+		got := eval(t, p, `(() => { let d = 0; try { `+tc.src+` } catch (e) { return d + ' ' + e; } return 'no error'; })()`)
+		var n int
+		var msg string
+		if i := strings.IndexByte(got, ' '); i > 0 {
+			n, _ = strconv.Atoi(got[:i])
+			msg = got[i+1:]
+		}
+		if n < tc.min || msg != "RangeError: Maximum call stack size exceeded" {
+			t.Errorf("%s: %q, want at least %d calls, then V8's RangeError", tc.name, got, tc.min)
+		}
+	}
 }
