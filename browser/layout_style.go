@@ -478,6 +478,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		get("filter") != "none" || get("backdrop-filter") != "none" || get("clip-path") != "none" ||
 		get("mask-image") != "none" || get("perspective") != "none" || get("transform-style") == "preserve-3d" ||
 		lyWillChangeIsolates(get("will-change"))
+	if pseudo != "" || documentElement(c.ownerDocument(n)) != n {
+		// (the root's filter doesn't contain its fixed descendants)
+		st.FixedCB = get("filter") != "none" || get("backdrop-filter") != "none" || get("perspective") != "none" ||
+			get("transform-style") == "preserve-3d" || lyWillChangeContains(get("will-change"))
+	}
 
 	// text
 	st.FontFamily = lyFamilies(get("font-family"))
@@ -854,6 +859,19 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 	}
 	return st
+}
+
+// lyWillChangeContains reports whether a will-change value names a
+// property whose non-initial values make the box the containing block of
+// its fixed positioned descendants, which makes it one (as in Chrome).
+func lyWillChangeContains(v string) bool {
+	for _, p := range strings.Split(v, ",") {
+		switch strings.TrimSpace(p) {
+		case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective", "contain":
+			return true
+		}
+	}
+	return false
 }
 
 // lyWillChangeIsolates reports whether a will-change value names a

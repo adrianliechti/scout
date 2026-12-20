@@ -73,7 +73,7 @@ func (t *Tree) DisplayList() []DisplayItem {
 	}
 	if t.paint == nil {
 		pb := &plBuilder{clips: map[*Box]clipInfo{}, root: t.Root}
-		pb.computeClips(t.Root, clipInfo{xf: Identity}, clipInfo{xf: Identity})
+		pb.computeClips(t.Root, clipInfo{xf: Identity}, clipInfo{xf: Identity}, clipInfo{xf: Identity})
 		pb.stackingContext(t.Root)
 		t.paint = &paintList{items: pb.items}
 	}
@@ -83,17 +83,16 @@ func (t *Tree) DisplayList() []DisplayItem {
 // computeClips records the clip of each box: the intersection of the
 // clipping padding boxes of the ancestors in its containing block chain
 // (an absolutely positioned box escapes the clips of ancestors below its
-// containing block, a fixed one all of them), and its own clip or
-// clip-path. abs is the clip for absolutely positioned descendants.
-func (pb *plBuilder) computeClips(b *Box, flow, abs clipInfo) {
+// containing block, a fixed one all of them but those of its containing
+// block, if not the viewport), and its own clip or clip-path. abs and fix
+// are the clips for absolutely and fixed positioned descendants.
+func (pb *plBuilder) computeClips(b *Box, flow, abs, fix clipInfo) {
 	c := flow
-	switch {
-	case b.Style.Position == PositionAbsolute:
+	switch b.Style.Position {
+	case PositionAbsolute:
 		c = abs
-	case b.Style.Position == PositionFixed && abs.xf.IsIdentity():
-		c = clipInfo{xf: Identity} // the viewport is a fixed box's clip
-	case b.Style.Position == PositionFixed:
-		c = abs // a transformed ancestor is its containing block
+	case PositionFixed:
+		c = fix // the viewport's, or a transformed (filtered...) ancestor's
 	}
 	if b.transformed() {
 		c.xf = b.ownXform().Then(c.xf)
@@ -126,14 +125,17 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs clipInfo) {
 			cc.round = b
 		}
 	}
-	ca := abs
+	ca, cf := abs, fix
 	if b.Style.containsAbs() || b == pb.root {
 		ca = cc // b is its absolutely positioned descendants' containing block
 	} else {
 		ca.xf = cc.xf
 	}
+	if b.Style.containsFixed() && b != pb.root {
+		cf = cc // and its fixed positioned descendants'
+	}
 	for _, ch := range b.Children {
-		pb.computeClips(ch, cc, ca)
+		pb.computeClips(ch, cc, ca, cf)
 	}
 }
 

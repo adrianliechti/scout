@@ -145,7 +145,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 // scrollable overflow.
 func (lc *lctx) position() {
 	t, r := lc.t, lc.t.Root
-	lc.absPass(r, 0, 0, false)
+	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
 	_, ow, oh := lc.overflow(r)
 	// The viewport scrolls the root's scrollable area: the body's margins
@@ -812,9 +812,6 @@ func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
 // absPass computes document positions: (ox, oy) is the document position
 // of the box b's x/y are relative to.
 func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
-	if b.Style.Position == PositionFixed {
-		fixed = true
-	}
 	b.fixed = fixed
 	b.ax, b.ay = ox+b.x, oy+b.y
 	b.stick = nil

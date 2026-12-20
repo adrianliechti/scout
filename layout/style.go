@@ -678,6 +678,11 @@ type Style struct {
 	// stacking context (filter, isolation: isolate, mix-blend-mode,
 	// will-change and the like).
 	Isolated bool
+	// FixedCB: filter, backdrop-filter, perspective or will-change make
+	// the box the containing block of its absolutely and fixed positioned
+	// descendants, as a transform does (Filter Effects 1 §5, css-transforms-2
+	// §6, css-will-change-1); not on the root element.
+	FixedCB bool
 
 	// Text
 	FontFamily []string
@@ -1012,7 +1017,13 @@ func (s *Style) clipsAxes() (x, y bool) {
 
 // containsAbs reports whether the box is the containing block of its
 // absolutely positioned descendants.
-func (s *Style) containsAbs() bool { return s.isPositioned() || s.Transform != nil || s.contained() }
+func (s *Style) containsAbs() bool { return s.isPositioned() || s.containsFixed() }
+
+// containsFixed reports whether the box is the containing block of its
+// fixed positioned descendants (instead of the viewport), as in Chrome: a
+// transform, filter, backdrop-filter, perspective, layout or paint
+// containment, or will-change of those.
+func (s *Style) containsFixed() bool { return s.Transform != nil || s.FixedCB || s.contained() }
 
 // Font returns the font of a style and whether it is synthesized oblique
 // (no italic face; a composite's faces say so per glyph).

@@ -28,13 +28,13 @@ func containerOf(b *Box) *Box {
 }
 
 // cbRect returns the containing block of an absolutely or fixed
-// positioned box in document coordinates.
+// positioned box in document coordinates, and whether it stays in the
+// viewport: a fixed box's is the viewport, unless an ancestor's transform,
+// filter or the like makes it that ancestor's.
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
-	if b.Style.Position == PositionFixed {
-		return Rect{0, 0, lc.vw, lc.vh}, true
-	}
+	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
-		if p.Style.containsAbs() {
+		if fixed && p.Style.containsFixed() && p.Parent != nil || !fixed && p.Style.containsAbs() {
 			r := p.PaddingBox()
 			if p.IsInline() {
 				r = p.BorderBox()
@@ -50,7 +50,7 @@ func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 			return r, p.fixed
 		}
 	}
-	return Rect{0, 0, lc.vw, lc.vh}, false
+	return Rect{0, 0, lc.vw, lc.vh}, fixed
 }
 
 func (lc *lctx) placeAbs(b *Box) {
@@ -90,12 +90,11 @@ func (lc *lctx) placeAbs(b *Box) {
 	// doesn't move its static position
 	stx, sty := cx, cy
 	var cbBox *Box
-	if b.Style.Position != PositionFixed {
-		for p := b.Parent; p != nil; p = p.Parent {
-			if p.Style.containsAbs() {
-				cbBox = p
-				break
-			}
+	for p := b.Parent; p != nil; p = p.Parent {
+		if b.Style.Position == PositionFixed && p.Style.containsFixed() && p.Parent != nil ||
+			b.Style.Position != PositionFixed && p.Style.containsAbs() {
+			cbBox = p
+			break
 		}
 	}
 	for p := cont; p != nil && p != cbBox; p = p.Parent {
@@ -154,7 +153,11 @@ func (lc *lctx) placeAbs(b *Box) {
 		Left:   x - b.Margin[Left] - cr.X,
 	}
 	b.hasInsets = true
-	lc.absPass(b, cx, cy, cont.fixed || b.Style.Position == PositionFixed)
+	fixed := cont.fixed
+	if b.Style.Position == PositionFixed {
+		fixed = cbFixed // in the viewport, unless its containing block is not
+	}
+	lc.absPass(b, cx, cy, fixed)
 }
 
 // overflow computes scroll sizes; it returns the extent (left, right,
@@ -181,7 +184,7 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		oy = math.Max(oy, ln.Y+ln.H)
 	}
 	for _, ch := range b.Children {
-		if ch.Style.Position == PositionFixed && !b.fixed {
+		if ch.fixed && !b.fixed {
 			lc.overflow(ch)
 			continue
 		}

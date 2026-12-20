@@ -806,6 +806,7 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			st.BackdropFilter = ops
 		}
 		st.Isolated = st.Isolated || len(ops) > 0
+		st.FixedCB = st.FixedCB || len(ops) > 0
 	case "mix-blend-mode":
 		st.Blend = blendModes[lv]
 		st.Isolated = st.Isolated || st.Blend != layout.BlendNormal

@@ -114,3 +114,23 @@ func TestLineBelowFloats(t *testing.T) {
 		d.rect("m", 0, free.Y+30, free.W, free.H)
 	}
 }
+
+// A filter (as a transform, and paint containment) makes a box the
+// containing block of its fixed positioned descendants, which then scroll
+// with it (Chrome's geometry); one with a fixed containing block stays
+// in the viewport.
+func TestFixedContainingBlock(t *testing.T) {
+	d := lay(t, `<body style="margin:0"><div style="height:100px"></div>
+		<div style="filter:grayscale(1);margin-left:50px;width:200px;height:100px"><div id=in style="position:fixed;left:10px;top:10px;width:20px;height:20px"></div></div>
+		<div id=out style="position:fixed;left:10px;top:10px;width:20px;height:20px"></div>
+		<div style="height:2000px"></div></body>`)
+	d.rect("in", 60, 110, 20, 20)
+	d.rect("out", 10, 10, 20, 20)
+	if d.box("in").Fixed() || !d.box("out").Fixed() {
+		t.Errorf("fixed: in %v, out %v; want false, true", d.box("in").Fixed(), d.box("out").Fixed())
+	}
+	// its percentages are of the containing block's
+	d = lay(t, `<body style="margin:0"><div style="filter:blur(1px);width:200px;height:100px;margin-top:30px">
+		<div id=in style="position:fixed;right:0;bottom:0;width:50%;height:50%"></div></div></body>`)
+	d.rect("in", 100, 80, 100, 50)
+}
