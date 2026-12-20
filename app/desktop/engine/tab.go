@@ -1,4 +1,5 @@
-// Package engine drives the Scout tabs shared by the Swift and go-shell windows.
+// Package engine drives the tabs of the Scout window: each tab's page, its
+// compositor and its web inspector.
 package engine
 
 import (

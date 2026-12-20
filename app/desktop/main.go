@@ -75,7 +75,7 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	})
 	mux.HandleFunc("GET /inspector", func(w http.ResponseWriter, r *http.Request) {
 		// Install the frontend's host before it connects. Its owning tab
-		// supplies the transport, just as it does in the Swift window.
+		// supplies the transport.
 		const host = `<script>
 window.devtoolsHost = {post: s => frameElement.post(s)};
 window.receive = batch => DevTools.receive(batch);

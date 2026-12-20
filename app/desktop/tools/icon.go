@@ -1,4 +1,5 @@
-// Render Scout's portrait on a transparent background for the Windows icon.
+// Render Scout's portrait on a transparent background for the app icon:
+// appbundle gives it the shape of macOS icons on macOS.
 package main
 
 import (
@@ -10,7 +11,7 @@ import (
 )
 
 func main() {
-	data, err := os.ReadFile("../internal/engine/mascot.svg")
+	data, err := os.ReadFile("engine/mascot.svg")
 	if err != nil {
 		log.Fatal(err)
 	}
