@@ -198,3 +198,55 @@ func BenchmarkEffects(b *testing.B) {
 		Paint(tree, Options{Scale: 2})
 	}
 }
+
+// TestEvenOddMask checks the even-odd rasterizer against coverage
+// sampled 32×32 times per pixel: a triangle crossing both sides of the
+// mask, and a square with a square hole drawn in the same direction (a
+// hole only by the even-odd rule).
+func TestEvenOddMask(t *testing.T) {
+	for _, polys := range [][][][2]float64{
+		{{{-30, 5}, {70, 40}, {-10, 60}}},
+		{{{2, 2}, {40, 2}, {40, 40}, {2, 40}}, {{10.5, 10.25}, {30.5, 10.25}, {30.5, 30.75}, {10.5, 30.75}}},
+	} {
+		var pa path
+		for _, poly := range polys {
+			pa.moveTo(poly[0][0], poly[0][1])
+			for _, pt := range poly[1:] {
+				pa.lineTo(pt[0], pt[1])
+			}
+			pa.close()
+		}
+		b := image.Rect(10, 0, 50, 64)
+		m := evenOddMask(b, &pa)
+		// the number of polygon edges a ray to the right crosses
+		inside := func(x, y float64) bool {
+			in := false
+			for _, poly := range polys {
+				for i := range poly {
+					a, c := poly[i], poly[(i+1)%len(poly)]
+					if (a[1] > y) != (c[1] > y) && x < a[0]+(y-a[1])*(c[0]-a[0])/(c[1]-a[1]) {
+						in = !in
+					}
+				}
+			}
+			return in
+		}
+		worst := 0
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				n := 0
+				for sy := range 32 {
+					for sx := range 32 {
+						if inside(float64(x)+(float64(sx)+0.5)/32, float64(y)+(float64(sy)+0.5)/32) {
+							n++
+						}
+					}
+				}
+				worst = max(worst, max(int(m.AlphaAt(x, y).A)-n*255/1024, n*255/1024-int(m.AlphaAt(x, y).A)))
+			}
+		}
+		if worst > 2 {
+			t.Errorf("%v: coverage off by %d", polys, worst)
+		}
+	}
+}

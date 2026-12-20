@@ -492,21 +492,136 @@ func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *ima
 			subs = append(subs, pa)
 		}
 	}
-	m := image.NewAlpha(bounds)
+	var all path
 	for i := range subs {
 		pa := subs[i].mapped(dev).flattened(0.02)
-		sm := p.maskPath(bounds, &pa)
-		if i == 0 {
-			copy(m.Pix, sm.Pix)
-			continue
+		all.ops = append(all.ops, pa.ops...)
+		if pa.started {
+			all.ext(pa.minX, pa.minY)
+			all.ext(pa.maxX, pa.maxY)
 		}
-		for j, v := range sm.Pix {
-			a, x := int(m.Pix[j]), int(v)
-			if g.EvenOdd {
-				m.Pix[j] = uint8(a + x - 2*a*x/255) // (subpaths xor)
-			} else {
-				m.Pix[j] = uint8(min(255, a+x))
+	}
+	if g.EvenOdd {
+		return evenOddMask(bounds, &all)
+	}
+	return p.maskPath(bounds, &all) // (nonzero)
+}
+
+// evenOddMask rasterizes a path of lines into a mask with the even-odd
+// fill rule, antialiased by area: the signed areas the edges cover are
+// accumulated along each row, as font rasterizers do, and the winding
+// folded (two windings are none).
+func evenOddMask(bounds image.Rectangle, pa *path) *image.Alpha {
+	m := image.NewAlpha(bounds)
+	w, h := bounds.Dx(), bounds.Dy()
+	if w == 0 || h == 0 {
+		return m
+	}
+	stride := w + 2
+	acc := make([]float32, stride*h)
+	ox, oy := float64(bounds.Min.X), float64(bounds.Min.Y)
+	var line func(x0, y0, x1, y1 float64)
+	var edge func(x0, y0, x1, y1 float64)
+	line = func(x0, y0, x1, y1 float64) {
+		// split where it crosses the mask's sides: beyond them, a piece
+		// counts as if along them (it covers the row from there, or
+		// nothing in the mask)
+		for _, bx := range [2]float64{0, float64(w)} {
+			if (x0 < bx) != (x1 < bx) && x0 != bx && x1 != bx {
+				y := y0 + (y1-y0)*(bx-x0)/(x1-x0)
+				line(x0, y0, bx, y) // (the other side may cross too)
+				line(bx, y, x1, y1)
+				return
 			}
+		}
+		edge(x0, y0, x1, y1)
+	}
+	edge = func(x0, y0, x1, y1 float64) {
+		x0, x1 = math.Max(0, math.Min(float64(w), x0)), math.Max(0, math.Min(float64(w), x1))
+		dir := float32(1)
+		if y0 > y1 {
+			x0, y0, x1, y1 = x1, y1, x0, y0
+			dir = -1
+		}
+		if y1-y0 < 1e-9 {
+			return
+		}
+		dxdy := (x1 - x0) / (y1 - y0)
+		x := x0
+		if y0 < 0 {
+			x -= y0 * dxdy
+		}
+		for y := max(0, int(y0)); y < min(h, int(math.Ceil(y1))); y++ {
+			row := acc[y*stride : (y+1)*stride]
+			dy := math.Min(float64(y+1), y1) - math.Max(float64(y), y0)
+			xn := x + dxdy*dy
+			d := float32(dy) * dir
+			xa, xb := math.Min(x, xn), math.Max(x, xn)
+			fa := math.Floor(xa)
+			ia := int(fa)
+			ib := int(math.Ceil(xb))
+			if ib <= ia+1 {
+				mid := float32(0.5*(x+xn) - fa)
+				row[ia] += d - d*mid
+				row[ia+1] += d * mid
+			} else {
+				sl := 1 / (xb - xa)
+				fx := xa - fa
+				a0 := float32(0.5 * sl * (1 - fx) * (1 - fx))
+				fx1 := xb - math.Ceil(xb) + 1
+				am := float32(0.5 * sl * fx1 * fx1)
+				row[ia] += d * a0
+				if ib == ia+2 {
+					row[ia+1] += d * (1 - a0 - am)
+				} else {
+					a1 := float32(sl * (1.5 - fx))
+					row[ia+1] += d * (a1 - a0)
+					for k := ia + 2; k < ib-1; k++ {
+						row[k] += d * float32(sl)
+					}
+					a2 := a1 + float32(ib-ia-3)*float32(sl)
+					row[ib-1] += d * (1 - a2 - am)
+				}
+				row[ib] += d * am
+			}
+			x = xn
+		}
+	}
+	var sx, sy, cx, cy float64
+	open := false
+	for _, op := range pa.ops {
+		switch op.kind {
+		case 0:
+			if open {
+				line(cx, cy, sx, sy)
+			}
+			sx, sy = op.p[0][0]-ox, op.p[0][1]-oy
+			cx, cy, open = sx, sy, true
+		case 1:
+			x, y := op.p[0][0]-ox, op.p[0][1]-oy
+			line(cx, cy, x, y)
+			cx, cy = x, y
+		case 4:
+			if open {
+				line(cx, cy, sx, sy)
+				cx, cy, open = sx, sy, false
+			}
+		}
+	}
+	if open {
+		line(cx, cy, sx, sy)
+	}
+	for y := 0; y < h; y++ {
+		var sum float32
+		row := acc[y*stride:]
+		out := m.Pix[y*m.Stride:][:w]
+		for x := range out {
+			sum += row[x]
+			a := float32(math.Mod(math.Abs(float64(sum)), 2))
+			if a > 1 {
+				a = 2 - a
+			}
+			out[x] = to8(a)
 		}
 	}
 	return m
