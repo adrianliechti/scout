@@ -109,6 +109,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		}
 	}
 	v := c.cssGet(es, name)
+	if tv, ok := c.cssTryComputed(es, name); ok {
+		v = tv // the position option layout chose (css_anchor.go)
+	}
 	// resolved values that differ from the computed ones
 	switch name {
 	case "caret-color":
@@ -142,6 +145,8 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		}
 	case "top", "right", "bottom", "left":
 		return c.cssResolvedInset(es, name, v)
+	case "position-area":
+		return cssPositionAreaComputed(v)
 	case "grid-template-columns", "grid-template-rows":
 		return c.cssResolvedTracks(es, name, v)
 	case "grid-auto-flow":

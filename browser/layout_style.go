@@ -318,7 +318,7 @@ var lyAligns = map[string]layout.Align{
 	"center": layout.AlignCenter, "baseline": layout.AlignBaseline, "first baseline": layout.AlignBaseline,
 	"last baseline": layout.AlignLastBaseline, "space-between": layout.AlignSpaceBetween, "space-around": layout.AlignSpaceAround,
 	"space-evenly": layout.AlignSpaceEvenly, "left": layout.AlignLeft, "right": layout.AlignRight, "auto": layout.AlignAuto,
-	"legacy": layout.AlignNormal,
+	"legacy": layout.AlignNormal, "anchor-center": layout.AlignAnchorCenter,
 }
 
 func lyAlign(v string, def layout.Align) layout.Align {
@@ -862,6 +862,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.MenuList = s.c.cssMenuList(es)
 		}
 	}
+	s.anchorStyle(st, es, n, get, fs)
 	return st
 }
 
@@ -1155,6 +1156,11 @@ func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length 
 	if strings.HasSuffix(v, "px") {
 		if f, err := strconv.ParseFloat(v[:len(v)-2], 64); err == nil {
 			return layout.Px(f)
+		}
+	}
+	if strings.Contains(v, "anchor") {
+		if l, ok := s.anchorLength(es, v, fs); ok {
+			return l
 		}
 	}
 	vals := cssTrimWS(cssParseComponents(v))

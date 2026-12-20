@@ -134,6 +134,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
+	lc.anchorer, _ = s.(Anchorer)
 	r := t.Root
 	lc.layout(r, cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}, nil, 0, 0)
 	r.x, r.y = r.Margin[Left], r.Margin[Top]
@@ -145,6 +146,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 // scrollable overflow.
 func (lc *lctx) position() {
 	t, r := lc.t, lc.t.Root
+	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
 	_, ow, oh := lc.overflow(r)
@@ -297,8 +299,15 @@ type lctx struct {
 	sx, sy   float64 // the viewport's scroll position
 	sticky   bool    // the tree has sticky positioned boxes
 	scroller Scroller
-	fm       map[*Style]*fmetrics
-	layouts  int // boxes laid out, not from the cache
+	anchorer Anchorer
+	// anchor positioning (anchor.go): the anchors of the current
+	// position pass, the out-of-flow boxes it placed so far, and the
+	// document's extent (docW < 0: not known yet)
+	anchors    *anchorIndex
+	placed     map[*Box]bool
+	docW, docH float64
+	fm         map[*Style]*fmetrics
+	layouts    int // boxes laid out, not from the cache
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,

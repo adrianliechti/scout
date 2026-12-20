@@ -127,11 +127,18 @@ type Box struct {
 
 	baseline    float64 // distance from the border-box top to the box's baseline
 	hasBaseline bool
-	hDef        bool              // its height was definite when it was laid out
-	cleared     bool              // it has clearance (set by its parent's layout)
-	fixed       bool              // position: fixed, or inside one
-	stick       *StickyConstraint // a sticky positioned box's (absPass)
-	text        *textData
+	hDef        bool // its height was definite when it was laid out
+	cleared     bool // it has clearance (set by its parent's layout)
+	fixed       bool // position: fixed, or inside one
+	// anchor positioning (anchor.go): position-visibility hides the box;
+	// the position option its layout used (0: its own style), and the
+	// last one that fit
+	anchorHidden    bool
+	tryIdx, lastTry int
+	// skip: content-visibility skips its contents (skipsContents)
+	skip  bool
+	stick *StickyConstraint // a sticky positioned box's (absPass)
+	text  *textData
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
@@ -421,3 +428,8 @@ func (b *Box) inFlexOrGrid() bool {
 
 // isInFlowBlock: a block-level in-flow box.
 func (b *Box) inFlow() bool { return !b.isOutOfFlow() && !b.isFloat() }
+
+// skipsContents reports whether content-visibility skips b's contents:
+// they are laid out, but neither painted nor hit, and b is sized as if
+// it had none.
+func (b *Box) skipsContents() bool { return b.skip }

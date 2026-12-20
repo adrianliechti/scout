@@ -188,6 +188,9 @@ func hasEffects(b *Box) bool {
 // stackingContext paints a stacking context (or a positioned box or float
 // painted as if it were one).
 func (pb *plBuilder) stackingContext(b *Box) {
+	if b.anchorHidden {
+		return // position-visibility hides it and its subtree
+	}
 	op := b.Style.Opacity
 	start := len(pb.items)
 	fx := hasEffects(b)

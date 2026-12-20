@@ -501,6 +501,17 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return nil, false
 	case "grid":
 		return cssExpandGrid(vals)
+	case "position-try":
+		v, ok, _ := cssNormalizeAnchorProp(name, vals)
+		if !ok {
+			return nil, false
+		}
+		order := "normal"
+		switch f := strings.Fields(v); f[0] {
+		case "most-width", "most-height", "most-block-size", "most-inline-size":
+			order, v = f[0], strings.TrimSpace(strings.TrimPrefix(v, f[0]))
+		}
+		return [][2]string{{"position-try-order", order}, {"position-try-fallbacks", v}}, true
 	case "container", "text-emphasis":
 		longs := cssWholeShorthands[name]
 		parts := cssSplitOn(vals, "/")

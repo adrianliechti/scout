@@ -381,7 +381,16 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		case "view-transition":
 			r.kind = cssRuleViewTransition
 		default:
+			// @position-try <dashed-ident>: a declaration block of the
+			// properties it may set (css-anchor-position-1 §5.1.2)
+			if len(prelude) != 1 || !cssIsDashedIdent(&prelude[0]) {
+				return nil
+			}
 			r.kind = cssRulePositionTry
+			r.name = prelude[0].tok.value
+			r.prelude = r.name
+			r.decls = bc.declBlock(raw.srcBody, r, false)
+			return r
 		}
 		r.prelude = cssRoundNumbers(cssSerializeValues(prelude))
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
@@ -1029,7 +1038,7 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 		return true
 	}
 	name = cssCanonicalProperty(name)
-	if name == "" {
+	if name == "" || b.rule != nil && b.rule.kind == cssRulePositionTry && !cssPositionTryAllowed(name) {
 		return false
 	}
 	vals = cssSeparate(cssTrimWS(vals))
