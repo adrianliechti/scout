@@ -179,9 +179,6 @@ func untranspose(t *Style, wm WritingMode) *Style {
 	return &p
 }
 
-// wm returns the box's writing mode.
-func (b *Box) wm() WritingMode { return b.Style.WritingMode }
-
 // wmRoot reports whether b's writing mode differs from that of the
 // coordinates its box is laid out in: its contents are laid out in its
 // own.
@@ -190,6 +187,27 @@ func (b *Box) wmRoot() bool { return b.Style.WritingMode != b.owm }
 // orthogonal reports whether b is an orthogonal flow: its inline axis is
 // the block axis of the coordinates its box is laid out in.
 func (b *Box) orthogonal() bool { return b.Style.WritingMode.Vertical() != b.owm.Vertical() }
+
+// wmState is what a box in a vertical writing mode keeps: its
+// layout-space geometry (lg), an out-of-flow box's static position mapped
+// from a vertical container's coordinates (static), an orthogonal flow's
+// intrinsic contributions to its parent (ortho). It is replaced, never
+// changed: a restyled copy of the tree shares it.
+type wmState struct {
+	lg     *logicalGeom
+	static *staticPos
+	ortho  *[2]float64
+}
+
+// setWM replaces b's writing-mode state by a copy changed by f.
+func (b *Box) setWM(f func(*wmState)) {
+	var s wmState
+	if b.wm != nil {
+		s = *b.wm
+	}
+	f(&s)
+	b.wm = &s
+}
 
 // logicalGeom is the layout-space geometry of a box that toPhysical
 // mapped to physical coordinates, which toLayout gives back.
@@ -207,7 +225,7 @@ type logicalGeom struct {
 // physical.
 func (lc *lctx) toLayout(b *Box, owm WritingMode) {
 	if b.phys {
-		g := b.lg
+		g := b.wm.lg
 		b.x, b.y, b.W, b.H = g.x, g.y, g.w, g.h
 		b.Margin, b.Border, b.Padding = g.margin, g.border, g.padding
 		b.Lines = append(b.Lines[:0], g.lines...)
@@ -225,7 +243,9 @@ func (lc *lctx) toLayout(b *Box, owm WritingMode) {
 		cw := wm
 		if ch.Style.isOutOfFlow() && ch.kind != kText {
 			cw = HorizontalTB
-			ch.staticPhys = nil // (toPhysical maps b's static positions)
+			if ch.wm != nil && ch.wm.static != nil {
+				ch.setWM(func(s *wmState) { s.static = nil }) // (toPhysical maps b's static positions)
+			}
 		}
 		lc.toLayout(ch, cw)
 	}
@@ -234,8 +254,8 @@ func (lc *lctx) toLayout(b *Box, owm WritingMode) {
 // staticPos returns an out-of-flow box's static position relative to its
 // container, in physical coordinates.
 func (b *Box) staticPos() staticPos {
-	if b.staticPhys != nil {
-		return *b.staticPhys
+	if b.wm != nil && b.wm.static != nil {
+		return *b.wm.static
 	}
 	return b.static
 }
@@ -317,9 +337,9 @@ func (lc *lctx) toPhysical(b *Box, pw, ph float64) {
 		}
 		return
 	}
-	// (a new record each time: a restyled copy of the tree shares it)
-	b.lg = &logicalGeom{x: b.x, y: b.y, w: b.W, h: b.H, margin: b.Margin, border: b.Border, padding: b.Padding,
+	g := &logicalGeom{x: b.x, y: b.y, w: b.W, h: b.H, margin: b.Margin, border: b.Border, padding: b.Padding,
 		lines: append([]Line(nil), b.Lines...), frags: append([]Frag(nil), b.Frags...)}
+	b.setWM(func(s *wmState) { s.lg = g })
 	b.phys = true
 	if own {
 		ow := b.owm
@@ -360,7 +380,8 @@ func (lc *lctx) toPhysical(b *Box, pw, ph float64) {
 				case SidewaysLR:
 					fy = 1 - s.fx
 				}
-				c.staticPhys = &staticPos{x: x, y: y, w: w, h: h, fx: fx, fy: fy, set: true}
+				sp := &staticPos{x: x, y: y, w: w, h: h, fx: fx, fy: fy, set: true}
+				c.setWM(func(s *wmState) { s.static = sp })
 			}
 			continue
 		}

@@ -9,11 +9,11 @@ import "math"
 func (lc *lctx) intrinsic(b *Box) (float64, float64) {
 	outer := b.wmRoot() && !b.inner // (its parent's view)
 	if outer && b.orthogonal() {
-		if b.orthoIntr == nil {
+		if b.wm == nil || b.wm.ortho == nil {
 			mn, mx := lc.intrinsicWMRoot(b)
-			b.orthoIntr = &[2]float64{mn, mx}
+			b.setWM(func(s *wmState) { s.ortho = &[2]float64{mn, mx} })
 		}
-		return b.orthoIntr[0], b.orthoIntr[1]
+		return b.wm.ortho[0], b.wm.ortho[1]
 	}
 	if b.intrValid {
 		return b.minC, b.maxC

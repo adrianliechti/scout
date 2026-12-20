@@ -445,7 +445,13 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	reshaped := false
 	for p := a.ts; p < a.twe; {
 		before := run
-		n, cw := clusterIn(&run, st, vert, text[p:])
+		var n int
+		var cw float64
+		if vert {
+			n, cw = verticalCluster(&run, st, text[p:])
+		} else {
+			n, cw = run.Cluster(text[p:])
+		}
 		if x+cw > w {
 			switch q, qw := innerFit(before, text[p:p+n], w-x); {
 			case q > 0:

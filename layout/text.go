@@ -351,7 +351,13 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 				pos++
 				continue
 			}
-			n, w := clusterIn(&run, st, vert, text[pos:end])
+			var n int
+			var w float64
+			if vert {
+				n, w = verticalCluster(&run, st, text[pos:end])
+			} else {
+				n, w = run.Cluster(text[pos:end])
+			}
 			x += w
 			pos += n
 		}
@@ -410,7 +416,13 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		if pos >= lim {
 			lim = st.ShapeEnd(s, pos)
 		}
-		n, cw := clusterIn(&run, st, vert, s[pos:lim])
+		var n int
+		var cw float64
+		if vert {
+			n, cw = verticalCluster(&run, st, s[pos:lim])
+		} else {
+			n, cw = run.Cluster(s[pos:lim])
+		}
 		if pos+n > at { // inside a ligature
 			cw *= float64(utf8.RuneCountInString(s[pos:at])) / float64(utf8.RuneCountInString(s[pos:pos+n]))
 		}

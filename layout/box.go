@@ -154,12 +154,8 @@ type Box struct {
 	stick  *StickyConstraint // a sticky positioned box's (absPass)
 	text   *textData
 
-	// writing modes (writing.go): an out-of-flow box's static position
-	// mapped from a vertical container's coordinates, and an orthogonal
-	// flow's intrinsic contributions to its parent
-	lg         *logicalGeom
-	staticPhys *staticPos
-	orthoIntr  *[2]float64
+	// wm is what the writing modes keep of the box (writing.go)
+	wm *wmState
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker

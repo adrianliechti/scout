@@ -404,7 +404,7 @@ func (lc *lctx) layoutTable(b *Box, c cons) {
 			}
 			if d > 0 && cb.wmRoot() && cb.orthogonal() {
 				// the table's block axis is the cell's inline axis
-				if cb.wm() == SidewaysLR {
+				if cb.Style.WritingMode == SidewaysLR {
 					d = -d
 				}
 				shiftContentInline(cb, d)
