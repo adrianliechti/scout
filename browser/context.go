@@ -490,9 +490,14 @@ func (c *Context) dispose() {
 	// runtime is shared by the page's realms: only interrupt script that is
 	// running now (a guard at depth 0 clears the interrupt).
 	if c.realm != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
-		c.rt.Interrupt("context disposed")
+		c.rt.Interrupt(interruptDisposed)
 	}
 }
+
+// interruptDisposed interrupts the script of a document that went away
+// (its page navigated) while it ran. Chrome stops such a script silently:
+// it is not a page error.
+const interruptDisposed = "context disposed"
 
 // ---------------------------------------------------------------------------
 // Realm setup
@@ -529,8 +534,13 @@ func (c *Context) installRealm() {
 }
 
 // installConfigured installs the bindings and runs the new-document
-// scripts that automation clients registered for c's world.
+// scripts that automation clients registered for c's world. Workers get
+// neither: CDP's Page.addScriptToEvaluateOnNewDocument and
+// Runtime.addBinding are a page's, and a worker is a target of its own.
 func (c *Context) installConfigured() {
+	if c.worker != nil {
+		return
+	}
 	inits, bindings, _ := c.page.config()
 	for _, b := range bindings {
 		if b.World == c.worldName {
@@ -1164,6 +1174,10 @@ func (c *Context) reportException(err error) {
 	var intr *js.InterruptedError
 	switch {
 	case errors.As(err, &intr):
+		if intr.Value() == interruptDisposed {
+			c.page.log.Debug("script stopped", "reason", intr.Value(), "url", c.url.String())
+			return
+		}
 		c.page.log.Warn("script interrupted", "reason", intr.Value(), "url", c.url.String())
 		c.page.emit(ExceptionEvent{Context: c, Message: fmt.Sprint("Script interrupted: ", intr.Value())})
 		return
@@ -1258,13 +1272,21 @@ func (c *Context) trackRejection(p *js.Object, op js.RejectionOp) {
 			delete(c.pendingRejections, p)
 			return
 		}
-		msg := "Uncaught (in promise)"
+		// as Chrome reports it (CDP's text and the exception's description):
+		// "Uncaught (in promise) TypeError: ...", "... undefined", "...
+		// XMLHttpRequest"
+		msg := "Uncaught (in promise) "
 		if o, ok := asObj(reason); ok {
 			if m := jsGet(o, "message"); !m.IsUndefined() {
-				msg += " " + toStr(m)
+				if n := jsGet(o, "name"); !n.IsUndefined() && toStr(n) != "" {
+					msg += toStr(n) + ": "
+				}
+				msg += toStr(m)
+			} else {
+				msg += o.ConstructorName()
 			}
-		} else if !reason.IsUndefined() {
-			msg += " " + toStr(reason)
+		} else {
+			msg += toStr(reason)
 		}
 		ev := c.newEventObject("PromiseRejectionEvent", "unhandledrejection", false, true)
 		c.setEventField(ev, "reason", reason)

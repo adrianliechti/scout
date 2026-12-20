@@ -260,7 +260,7 @@ func (fs *funcState) emitArrayLit(n *parser.ArrayLit, sc *scope) {
 		case *parser.SpreadElement:
 			fs.emitExpr(x.X, sc)
 			fs.setPos(x)
-			fs.op(OpArraySpread)
+			fs.emit(OpArraySpread, 0, fs.calleeAtom(x.X))
 		default:
 			fs.emitExpr(x, sc)
 			fs.op(OpArrayPush)
@@ -633,7 +633,7 @@ func (fs *funcState) emitArgsArray(args []parser.Expr, sc *scope) {
 	for _, a := range args {
 		if s, ok := a.(*parser.SpreadElement); ok {
 			fs.emitExpr(s.X, sc)
-			fs.op(OpArraySpread)
+			fs.emit(OpArraySpread, 1, fs.calleeAtom(s.X))
 		} else {
 			fs.emitExpr(a, sc)
 			fs.op(OpArrayPush)
@@ -1215,7 +1215,12 @@ func (fs *funcState) emitObjectPattern(t *parser.ObjectPattern, sc *scope, decl 
 }
 
 func (fs *funcState) emitArrayPattern(t *parser.ArrayPattern, sc *scope, decl bool) {
-	fs.emit(OpGetIter, 0, 0)
+	desc := int32(0)
+	if fs.patSrc != nil {
+		desc = fs.calleeAtom(fs.patSrc)
+		fs.patSrc = nil // (not for the patterns nested in this one)
+	}
+	fs.emit(OpGetIter, 0, desc)
 	iter := fs.newReg()
 	fs.emit(OpPutLoc, int32(iter), 0)
 	catchL := fs.newLabel()

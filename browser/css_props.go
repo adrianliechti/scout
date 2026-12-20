@@ -600,7 +600,7 @@ var cssAliases = map[string]string{
 	"-webkit-transform": "transform", "-webkit-transform-origin": "transform-origin", "-webkit-transform-style": "transform-style",
 	"-webkit-transition": "transition", "-webkit-transition-delay": "transition-delay", "-webkit-transition-duration": "transition-duration",
 	"-webkit-transition-property": "transition-property", "-webkit-transition-timing-function": "transition-timing-function",
-	"-webkit-user-select": "user-select", "-webkit-font-kerning": "font-kerning", "-webkit-margin-before": "margin-block-start",
+	"-webkit-user-select": "user-select", "-webkit-margin-before": "margin-block-start",
 	"-webkit-margin-after": "margin-block-end", "-webkit-margin-start": "margin-inline-start", "-webkit-margin-end": "margin-inline-end",
 	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
 	"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
@@ -608,9 +608,12 @@ var cssAliases = map[string]string{
 	"-webkit-min-logical-height": "min-block-size", "-webkit-max-logical-width": "max-inline-size", "-webkit-max-logical-height": "max-block-size",
 	"-webkit-box-decoration-break": "box-decoration-break", "-webkit-writing-mode": "writing-mode",
 	"-webkit-text-orientation": "text-orientation", "-webkit-print-color-adjust": "print-color-adjust",
-	"-webkit-line-break": "line-break", "-webkit-hyphens": "hyphens", "-webkit-text-decoration-skip-ink": "text-decoration-skip-ink",
-	"-webkit-shape-outside-": "shape-outside", "-webkit-initial-letter": "initial-letter",
-	"-epub-word-break": "word-break", "-epub-text-transform": "text-transform", "-webkit-font-variant-ligatures": "font-variant-ligatures",
+	"-webkit-line-break": "line-break",
+	// (Chrome 158 has no -webkit-hyphens, -webkit-font-kerning,
+	// -webkit-text-decoration-skip-ink, -webkit-initial-letter or
+	// -webkit-font-variant-ligatures: Tailwind tests @supports
+	// (-webkit-hyphens: none) to tell Safari)
+	"-epub-word-break": "word-break", "-epub-text-transform": "text-transform",
 	"-webkit-border-before-color": "border-block-start-color", "-webkit-border-before-style": "border-block-start-style",
 	"-webkit-border-before-width": "border-block-start-width", "-webkit-border-after-color": "border-block-end-color",
 	"-webkit-border-after-style": "border-block-end-style", "-webkit-border-after-width": "border-block-end-width",

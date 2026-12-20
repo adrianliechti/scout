@@ -66,6 +66,15 @@ func (o *Object) SetAtom(key Atom, v Value) error {
 	})
 }
 
+// TrySet performs o[name] = v as Reflect.set does: it reports whether the
+// assignment took effect, where a strict one would throw.
+func (o *Object) TrySet(name string, v Value) (ok bool, err error) {
+	r := o.shape.rt
+	key := r.atoms.internGo(name)
+	err = r.enter(nil, func() { ok = r.set(o, key, v, objVal(o)) })
+	return ok, err
+}
+
 // SetIndex performs o[i] = v (strict).
 func (o *Object) SetIndex(i int, v Value) error {
 	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && o.arr[i].k != kindEmpty {

@@ -1634,6 +1634,8 @@ type selMatcher struct {
 	// the element whose class set hasClass looked up last
 	lastNode *html.Node
 	lastSet  *selClassSet
+	// the scoping roots of @scope conditions, by element (css_cascade.go)
+	scopeRoots map[cssScopeRootsKey][]*html.Node
 }
 
 // newSelMatcher prepares matching for elements of ref's document; scope is

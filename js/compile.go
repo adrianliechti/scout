@@ -303,6 +303,10 @@ type funcState struct {
 	// evalVarDefs lists var/function names declared by a sloppy direct eval
 	evalVarDefs []string
 	inParams    bool // emitting non-simple parameter initializers
+
+	// patSrc is the expression whose value an array pattern destructures,
+	// for V8's "x is not iterable" (emitArrayPattern takes it once)
+	patSrc parser.Expr
 }
 
 func (fs *funcState) isDerivedCtor() bool {
@@ -1802,7 +1806,9 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 		if n.Kind == parser.DeclUsing || n.Kind == parser.DeclAwaitUsing {
 			fs.emitUsing(n.Kind == parser.DeclAwaitUsing, sc)
 		}
+		fs.patSrc = d.Init
 		fs.emitBindingInit(d.Target, sc, n.Kind != parser.DeclVar)
+		fs.patSrc = nil
 	}
 }
 

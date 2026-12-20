@@ -191,6 +191,39 @@ func TestHostExotic(t *testing.T) {
 	}
 }
 
+// TestProxyUnchecked: a proxy marked with SetProxyUnchecked reports and
+// defines properties its target does not have (HTML's WindowProxy), while
+// a plain one keeps the invariants (§10.5.5, §10.5.6); TrySet reports a
+// failed assignment.
+func TestProxyUnchecked(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	src := `var store = {}; var handler = {
+		getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(store, k),
+		defineProperty: (t, k, d) => Reflect.defineProperty(store, k, d) };
+	var plain = new Proxy({}, handler); var host = new Proxy({}, handler); host`
+	mustRun(t, re, src).Object().SetProxyUnchecked()
+	cases := []struct{ src, want string }{
+		{`Object.defineProperty(host, 'a', { value: 1, configurable: false }); Object.getOwnPropertyDescriptor(host, 'a').configurable`, "false"},
+		{`try { Object.defineProperty(host, 'a', { value: 2 }) } catch (e) { e.message }`, "Cannot redefine property: a"},
+		{`try { Object.defineProperty(plain, 'b', { value: 1, configurable: false }); 'defined' } catch (e) { e.name }`, "TypeError"},
+		{`try { Object.getOwnPropertyDescriptor(plain, 'a'); 'reported' } catch (e) { e.name }`, "TypeError"},
+		{`Object.defineProperty(host, 'c', { value: 1, configurable: true }); delete store.c; Object.getOwnPropertyDescriptor(host, 'c')`, "undefined"},
+	}
+	for _, c := range cases {
+		if got := mustRun(t, re, c.src).String(); got != c.want {
+			t.Errorf("%s = %q, want %q", c.src, got, c.want)
+		}
+	}
+	o := mustRun(t, re, `Object.defineProperty({}, 'x', { value: 1 })`).Object()
+	if ok, err := o.TrySet("x", Int(2)); ok || err != nil {
+		t.Errorf("TrySet on a read-only property = %v, %v", ok, err)
+	}
+	if ok, err := o.TrySet("y", Int(2)); !ok || err != nil {
+		t.Errorf("TrySet = %v, %v", ok, err)
+	}
+}
+
 func TestRealms(t *testing.T) {
 	r := New()
 	top := r.Realm()

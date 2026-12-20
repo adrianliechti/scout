@@ -902,7 +902,7 @@ const windowProxyFactory = `'use strict'; (function (get, set, has, del, keys, t
     ownKeys(t) { const w = target(); return w ? Reflect.ownKeys(w) : keys(); },
     getOwnPropertyDescriptor(t, k) {
       const w = target();
-      if (w) { const d = Reflect.getOwnPropertyDescriptor(w, k); if (d) d.configurable = true; return d; }
+      if (w) return Reflect.getOwnPropertyDescriptor(w, k);
       if (!sym(k) && has(k)) return { value: get(k), writable: false, enumerable: false, configurable: true };
       return undefined;
     },
@@ -941,6 +941,10 @@ func (c *Context) newWindowProxy(w *windowProxy) *js.Object {
 	if err != nil {
 		panic(err)
 	}
+	// HTML's WindowProxy [[GetOwnProperty]] and [[DefineOwnProperty]] are
+	// the Window's, which a proxy's invariants would not allow: defining a
+	// non-configurable property threw, and `document` read as configurable
+	p.Object().SetProxyUnchecked()
 	return p.Object()
 }
 
@@ -1009,13 +1013,17 @@ func (w *windowProxy) Set(key string, val js.Value) bool {
 		w.c.throwDOM("SecurityError", fmt.Sprintf("Failed to set a named property '%s' on 'Window': Blocked a frame with origin \"%s\" from accessing a cross-origin frame.", key, w.c.origin()))
 	}
 	v := s.importValue(w.c, val)
+	ok := true
 	w.c.callIn(s, func() {
 		defer w.c.pushRealm(w.c)()
-		if err := s.window.Set(key, v); err != nil {
+		var err error
+		// (false for a read-only property: the assignment throws in
+		// strict code only)
+		if ok, err = s.window.TrySet(key, v); err != nil {
 			throwErr(err)
 		}
 	})
-	return true
+	return ok
 }
 
 func (w *windowProxy) Has(key string) bool {

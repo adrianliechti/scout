@@ -33,6 +33,10 @@ func newScout(o options) *scoutPage {
 		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	pp := &scoutPage{b: b, p: b.NewPage()}
+	// Chrome renders at a device scale factor of 1 (chrome.load); scout's
+	// Mac profile would have 2, and match (min-resolution: 2dppx) and
+	// (color-gamut: p3) where Chrome does not.
+	pp.p.SetDeviceScaleFactor(1)
 	pp.p.Subscribe(func(ev browser.Event) {
 		if e, ok := ev.(browser.ExceptionEvent); ok {
 			stack := e.Stack
@@ -151,8 +155,12 @@ const snapshotJS = `((scripted) => {
     } catch (e) {}
   }
   for (const s of document.querySelectorAll(scripted ? 'script, base, noscript' : 'script, base')) s.remove();
+  // (through Element.prototype: a bot check may trap an element's own
+  // properties, as walmart.com's does on an iframe, whose attributes is
+  // then undefined)
+  const attrNames = Element.prototype.getAttributeNames, removeAttr = Element.prototype.removeAttribute;
   for (const el of document.querySelectorAll('*')) {
-    for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name);
+    for (const n of attrNames.call(el)) if (/^on/i.test(n)) removeAttr.call(el, n);
   }
   const head = document.head || document.documentElement;
   const base = document.createElement('base');

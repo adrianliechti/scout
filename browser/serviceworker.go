@@ -407,13 +407,7 @@ type swError struct{ name, msg string }
 func (e *swError) Error() string { return e.msg }
 
 func isJavaScriptMIME(ct string) bool {
-	m, _, _ := mime.ParseMediaType(ct)
-	switch m {
-	case "text/javascript", "application/javascript", "application/x-javascript", "application/ecmascript",
-		"text/ecmascript", "text/x-javascript", "text/jscript", "text/livescript", "application/x-ecmascript":
-		return true
-	}
-	return false
+	return jsMIMEEssence(mimeEssence(ct))
 }
 
 // swRegisterJob registers (or updates) the worker of scope with script,

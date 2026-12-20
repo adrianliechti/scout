@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -222,6 +223,7 @@ func (c *Context) startFetch(u *url.URL, cors string) *scriptFetch {
 		c.setCredentialed(u.String())
 	}
 	ctx, untrack := c.stoppableLoad() // window.stop() aborts it (navigation.go)
+	origin := c.origin()
 	go func() {
 		defer close(f.done)
 		defer p.post(func() { untrack(); p.requestFinished() })
@@ -232,6 +234,11 @@ func (c *Context) startFetch(u *url.URL, cors string) *scriptFetch {
 		}
 		if res.status >= 400 {
 			f.err = fmt.Errorf("HTTP %d", res.status)
+			return
+		}
+		// (orb.go) a no-cors response from another origin is opaque
+		if why := scriptResponseBlocked(res.headers, res.body, cors == "" && responseCrossOrigin(origin, res)); why != "" {
+			f.err = errors.New(why)
 			return
 		}
 		f.setBody(res.body, res.headers.Get("Content-Type")) // encoding.go
