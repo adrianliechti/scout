@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/net/html"
 
@@ -111,6 +112,9 @@ func (c *Context) lyImageChanged(n *html.Node) { c.lyBump(false, n) }
 // match: a control's state, when selectors read form state.
 func (c *Context) lyBump(form bool, nodes ...*html.Node) {
 	c.mutationVersion++
+	if form {
+		c.autoDirChanged(nodes)
+	}
 	if st := c.css; st != nil && st.accounted == c.mutationVersion-1 && !(form && st.formState) {
 		st.accounted = c.mutationVersion
 	}
@@ -125,6 +129,28 @@ func (c *Context) lyBump(form bool, nodes ...*html.Node) {
 		}
 	}
 	ly.bound()
+}
+
+// autoDirChanged notes the directionality of dir=auto text controls,
+// which their values decide: when it changes, so may what :dir() matches
+// and the direction the control computes (an element state selectors
+// read).
+func (c *Context) autoDirChanged(nodes []*html.Node) {
+	for _, n := range nodes {
+		if n == nil || n.Type != html.ElementNode || !strings.EqualFold(strings.TrimSpace(attr(n, "dir")), "auto") ||
+			!isTag(n, "textarea") && !isTextLike(n) {
+			continue
+		}
+		d := c.selAutoDirection(n)
+		if old, ok := c.autoDirs[n]; ok && old == d {
+			continue
+		}
+		if c.autoDirs == nil {
+			c.autoDirs = map[*html.Node]string{}
+		}
+		c.autoDirs[n] = d
+		c.elemStateVersion++
+	}
 }
 
 // lyScrolled notes that an element scrolled: the boxes in it move.

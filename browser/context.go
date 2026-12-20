@@ -129,6 +129,7 @@ type docState struct {
 	customElements          map[string]*customElementDef
 	customState             map[*html.Node]string
 	elemStateVersion        uint64                      // bumped when an element state selectors read changes (cssElemStateFingerprint)
+	autoDirs                map[*html.Node]string       // the directionality of dir=auto text controls (autoDirChanged)
 	urlCache                *urlCache                   // parseURLW
 	classSets               map[*html.Node]*selClassSet // class attributes, split (selector.go)
 	ce                      ceState
