@@ -2,6 +2,7 @@ package font
 
 import (
 	"math"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -80,6 +81,8 @@ func (r *Run) fallsBack(c rune, seg *segment) bool {
 	return seg.Dynamic != nil || seg == &r.f.comp.segs[len(r.f.comp.segs)-1] && seg.Font.glyph(c).g == 0
 }
 
+var shapedPool = sync.Pool{New: func() any { return new([]shapedGlyph) }}
+
 // complexSpan is a span shaped, its clusters measured and drawn from it.
 type complexSpan struct {
 	text     string // the span
@@ -108,37 +111,75 @@ func keepsContext(c rune) bool {
 	return c == 0xa0 || c >= 0x2000 && c <= 0x206f
 }
 
-// complexCommon measures, for Cluster, a span that starts with the
-// digits or punctuation that start s (c the first, ASCII), or a space
-// set in the script of the span before it.
-func (r *Run) complexCommon(s string, c rune) (size int, w float64, ok bool) {
-	if c == ' ' {
-		_, adv, ok := r.complexSpace()
-		return 1, adv, ok
-	}
-	if r.cx == nil && !r.leadsComplex(s) {
-		return 0, 0, false
-	}
-	cl, _, ok := r.complex(s, c, 1)
-	if !ok {
-		return 0, 0, false
-	}
-	return cl.n, cl.adv, true
+// mayComplex reports whether s may start a cluster complexText sets: a
+// span is being set, or s starts with a character of three or more
+// bytes, an ASCII digit or punctuation (the test is inlined in the
+// runs' paths, which most text takes).
+func (r *Run) mayComplex(s string) bool {
+	b := s[0]
+	return r.cx != nil || b >= 0xe0 || b > ' ' && b < 'A' || b > 'Z' && b < 'a' || b > 'z' && b < 0x80
 }
 
-// complexCommonGlyphs is complexCommon for Glyphs.
-func (r *Run) complexCommonGlyphs(s string, c rune, out []Glyph) (gs []Glyph, size int, adv float64, ok bool) {
-	if c == ' ' {
-		g, adv, ok := r.complexSpace()
-		if !ok {
-			return out, 0, 0, false
+// complexCluster is Cluster for a run that may set complex-script text
+// (and a font that is no composite): the cluster complexText sets, else
+// the character.
+func (r *Run) complexCluster(s string) (n int, w float64) {
+	if r.mayComplex(s) {
+		if cl, _, _, adv, ok := r.complexText(s); ok {
+			if cl == nil {
+				return 1, adv // a space
+			}
+			return cl.n, adv
 		}
-		return append(out, g), 1, adv, true
 	}
-	if c >= 0x80 || r.cx == nil && !r.leadsComplex(s) {
-		return out, 0, 0, false
+	// (the character as Cluster sets it, through Glyphs)
+	_, n, kern, adv := r.Glyphs(s, r.gbuf[:0])
+	return n, kern + adv
+}
+
+// noteContext notes c, set outside a span: the context of the next span,
+// and the end of the script of the span before when c is of another.
+func (r *Run) noteContext(c rune) {
+	r.last = c
+	if r.cx != nil && !keepsContext(c) {
+		r.cx = nil
 	}
-	return r.complexGlyphs(s, c, 1, out)
+}
+
+// complexText sets the cluster of complex-script text that starts s:
+// the next cluster of the span being set, a cluster of a span shaped now
+// (complex-script text, or digits and punctuation in the script of the
+// text before or after them), or a space after a span (cl nil, its
+// glyph space). ok is false for other text.
+func (r *Run) complexText(s string) (cl *complexCluster, sp *complexSpan, space Glyph, adv float64, ok bool) {
+	if r.cx != nil && int(r.cxAt) < len(r.cx.clusters) {
+		if cl, sp := r.spanNext(s); cl != nil {
+			return cl, sp, space, cl.adv, true
+		}
+	}
+	c, n := rune(s[0]), 1
+	switch {
+	case c >= utf8.RuneSelf:
+		if c, n = utf8.DecodeRuneInString(s); c < 0x0900 {
+			return nil, nil, space, 0, false
+		}
+	case c == ' ':
+		if r.cx == nil {
+			return nil, nil, space, 0, false
+		}
+		space, adv, ok = r.complexSpace()
+		return nil, nil, space, adv, ok
+	case c < ' ', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		return nil, nil, space, 0, false
+	default:
+		if r.cx == nil && !r.leadsComplex(s) {
+			return nil, nil, space, 0, false
+		}
+	}
+	if cl, sp, ok = r.complex(s, c, n); !ok {
+		return nil, nil, space, 0, false
+	}
+	return cl, sp, space, cl.adv, true
 }
 
 // leadsComplex reports whether the ASCII digits and punctuation that
@@ -146,8 +187,16 @@ func (r *Run) complexCommonGlyphs(s string, c rune, out []Glyph) (gs []Glyph, si
 // itemization gives them the script after them; a face's features may
 // differ by script).
 func (r *Run) leadsComplex(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
 	if a, ok := spanCommon(rune(s[0]), nil); !ok || a {
 		return false
+	}
+	if r.f.comp != nil {
+		if cf, _ := r.f.comp.pick(rune(s[0])); !cf.complex {
+			return false
+		}
 	}
 	for i := 1; i < len(s); {
 		if s[i] < 0x80 {
@@ -205,7 +254,7 @@ func (r *Run) complexSpace() (Glyph, float64, bool) {
 // span it shapes now. ok is false when c is not shaped so; c may be a
 // digit or punctuation that leads to such text (leadsComplex).
 func (r *Run) complex(s string, c rune, n int) (cl *complexCluster, sp *complexSpan, ok bool) {
-	if r.cx != nil && r.cxAt < len(r.cx.clusters) {
+	if r.cx != nil && int(r.cxAt) < len(r.cx.clusters) {
 		if cl, sp := r.spanNext(s); cl != nil {
 			return cl, sp, true
 		}
@@ -282,8 +331,9 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 	if r.Ligatures&Clig == 0 {
 		disabled |= Clig
 	}
-	gs := f.shape(text, r.last, sc, disabled, r.sbuf[:0])
-	r.sbuf = gs[:0]
+	buf := shapedPool.Get().(*[]shapedGlyph)
+	gs := f.shape(text, r.last, sc, disabled, (*buf)[:0])
+	defer func() { *buf = gs[:0]; shapedPool.Put(buf) }()
 	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, disabled: disabled, glyphs: make([]Glyph, len(gs))}
 	scale := r.size / f.advUpem
 	var bold, oblique bool
@@ -363,24 +413,4 @@ func (sp *complexSpan) clusterGlyphs(cl *complexCluster, out []Glyph) []Glyph {
 		}
 	}
 	return out
-}
-
-// complexCluster measures the complex-script cluster that starts s for
-// Cluster; ok is false when s doesn't start one.
-func (r *Run) complexCluster(s string, c rune, n int) (size int, w float64, ok bool) {
-	cl, _, ok := r.complex(s, c, n)
-	if !ok {
-		return 0, 0, false
-	}
-	return cl.n, cl.adv, true
-}
-
-// complexGlyphs appends the glyphs of the complex-script cluster that
-// starts s for Glyphs.
-func (r *Run) complexGlyphs(s string, c rune, n int, out []Glyph) (gs []Glyph, size int, adv float64, ok bool) {
-	cl, sp, ok := r.complex(s, c, n)
-	if !ok {
-		return out, 0, 0, false
-	}
-	return sp.clusterGlyphs(cl, out), cl.n, cl.adv, true
 }

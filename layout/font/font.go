@@ -114,9 +114,11 @@ type Font struct {
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
 
-	// the layout tables the shaper of complex scripts reads (otl.go)
-	otOnce sync.Once
-	otData *otFace
+	// the layout tables the shaper of complex scripts reads (otl.go);
+	// complex: the face has glyphs of such scripts (complex.go)
+	otOnce  sync.Once
+	otData  *otFace
+	complex bool
 }
 
 type glyphInfo struct {
@@ -362,6 +364,9 @@ func (f *Font) parseData(data []byte) error {
 	f.dense = make([]glyphInfo, denseRunes)
 	for r := rune(0); r < denseRunes; r++ {
 		f.dense[r] = f.lookupGlyph(&buf, r)
+	}
+	for r := rune(0x0900); r < 0x0d80 && !f.complex; r++ {
+		f.complex = f.dense[r].g != 0
 	}
 	f.other = map[rune]glyphInfo{}
 	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())

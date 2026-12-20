@@ -567,14 +567,19 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 					continue
 				}
 			}
-			// complex-script text (Indic): the characters one face sets,
-			// shaped together cluster by cluster
-			if font.IsComplex(r) {
+			// complex-script text (Indic), with the digits and punctuation
+			// before it in a word: the characters of a word one face sets,
+			// shaped together cluster by cluster (Chrome's canvas shapes
+			// text word by word, and spaces alone)
+			if font.IsComplex(r) || r > ' ' && r < 0x80 && cvLeadsComplex(rt[i:]) {
 				fc := tf.faceFor(r)
 				j := i + rn
 				for j < len(rt) {
 					d, dn := utf8.DecodeRuneInString(rt[j:])
-					if d == ' ' || d != 0x200c && d != 0x200d && tf.faceFor(d) != fc {
+					// (a character the faces lack stays in a fallback face
+					// that has it, as in element text)
+					if d == ' ' || d != 0x200c && d != 0x200d && tf.faceFor(d) != fc &&
+						!(fc.f.HasGlyph(d) && tf.fallback[fc.f] == fc && tf.fallback[tf.faceFor(d).f] != nil) {
 						break
 					}
 					j += dn
@@ -643,6 +648,20 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		}
 	}
 	return out, pen
+}
+
+// cvLeadsComplex reports whether the ASCII digits and punctuation that
+// start s precede complex-script text in a word.
+func cvLeadsComplex(s string) bool {
+	for _, c := range s {
+		switch {
+		case font.IsComplex(c):
+			return true
+		case c <= ' ' || c >= 0x80 || unicode.IsLetter(c):
+			return false
+		}
+	}
+	return false
 }
 
 // cvSmallCap reports whether fontVariantCaps sets r as a synthesized

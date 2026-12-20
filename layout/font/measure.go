@@ -41,19 +41,21 @@ type Run struct {
 	gbuf  [4]Glyph
 
 	// the span of complex-script text being set and its next cluster
-	// (complex.go), and the last character set (its context)
+	// (complex.go), and the last character set (its context); cplx says
+	// the run may set such text (a face of its font has its glyphs)
 	cx   *complexSpan
-	cxAt int
+	cxAt int32
 	last rune
-	sbuf []shapedGlyph
+	cplx bool
 }
 
 // NewRun starts measuring text in f at size px.
 func (f *Font) NewRun(size float64) Run {
 	f.load()
-	r := Run{f: f, size: size, Ligatures: DefaultFeatures}
+	r := Run{f: f, size: size, Ligatures: DefaultFeatures, cplx: true}
 	if f.comp == nil {
 		r.scale = size / f.advUpem
+		r.cplx = f.complex
 	}
 	return r
 }
@@ -222,19 +224,13 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		_, n, kern, adv := r.GlyphCluster(s)
 		return n, kern + adv
 	}
-	if r.cx != nil && r.cxAt < len(r.cx.clusters) {
-		if cl, _ := r.spanNext(s); cl != nil {
-			return cl.n, cl.adv
-		}
+	if r.cplx {
+		// (apart: the calls would slow the path most text takes)
+		return r.complexCluster(s)
 	}
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
-		if c >= 0x0900 {
-			if size, w, ok := r.complexCluster(s, c, n); ok {
-				return size, w
-			}
-		}
 		if arabicLetter(c) {
 			if _, size, kern, adv, ok := r.arabic(c, n, s); ok {
 				return size, kern + adv
@@ -249,10 +245,6 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		if _, size, adv, ok := r.emoji(s, c, n, r.gbuf[:0]); ok {
 			return size, adv
 		}
-	} else if r.cx != nil && c >= ' ' || c > ' ' && len(s) > 1 && (c < 'A' || c > 'z' || c > 'Z' && c < 'a') {
-		if size, w, ok := r.complexCommon(s, c); ok {
-			return size, w
-		}
 	}
 	gi := r.f.glyph(c)
 	if t := r.f.lig; t != nil && r.Ligatures != 0 && int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
@@ -263,10 +255,6 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		}
 	}
 	r.joined(c)
-	r.last = c
-	if r.cx != nil && !keepsContext(c) {
-		r.cx = nil
-	}
 	// (Next, inlined by hand: most text takes this path)
 	if gi.g == 0 {
 		r.prev = 0
@@ -306,27 +294,21 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 // bytes, its kerning against the glyph before (the cluster is drawn at
 // the pen position plus kern) and its advance.
 func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float64) {
-	if r.cx != nil && r.cxAt < len(r.cx.clusters) {
-		if cl, sp := r.spanNext(s); cl != nil {
-			return sp.clusterGlyphs(cl, out), cl.n, 0, cl.adv
+	if r.cplx && r.mayComplex(s) {
+		if cl, sp, space, adv, ok := r.complexText(s); ok {
+			if cl == nil {
+				return append(out, space), 1, 0, adv
+			}
+			return sp.clusterGlyphs(cl, out), cl.n, 0, adv
 		}
 	}
 	c, n := rune(s[0]), 1
 	if c >= utf8.RuneSelf {
 		c, n = utf8.DecodeRuneInString(s)
-		if c >= 0x0900 {
-			if gs, size, adv, ok := r.complexGlyphs(s, c, n, out); ok {
-				return gs, size, 0, adv
-			}
-		}
 		if arabicLetter(c) {
 			if g, size, kern, adv, ok := r.arabic(c, n, s); ok {
 				return append(out, g), size, kern, adv
 			}
-		}
-	} else if r.cx != nil && c >= ' ' || c > ' ' && len(s) > 1 && (c < 'A' || c > 'z' || c > 'Z' && c < 'a') {
-		if gs, size, adv, ok := r.complexCommonGlyphs(s, c, out); ok {
-			return gs, size, 0, adv
 		}
 	}
 	if (c >= 0xa9 || c <= '9' && len(s) > 1 && s[1] >= 0xe2) && mayStartEmoji(c, s) {
@@ -355,9 +337,8 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 		}
 	}
 	g, kern, adv := r.Glyph(c)
-	r.last = c
-	if r.cx != nil && !keepsContext(c) {
-		r.cx = nil
+	if r.cplx {
+		r.noteContext(c)
 	}
 	return append(out, g), n, kern, adv
 }
