@@ -253,3 +253,38 @@ func TestCSSAuditFixes(t *testing.T) {
 		}
 	}
 }
+
+// TestNestedDeclarations: declarations after a nested rule form a
+// CSSNestedDeclarations rule that comes after that rule in the cascade,
+// as in Chrome 158 (whose CSSOM and colors these are); an invalid rule
+// ends no run. scout put them with the rule's own declarations: fastly.com
+// had 145 such rules.
+func TestNestedDeclarations(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><style>
+.t { color: rgb(1, 0, 0); & { color: rgb(2, 0, 0) } color: rgb(3, 0, 0) }
+.u { color: rgb(1, 0, 0); &.u { color: rgb(2, 0, 0) } color: rgb(3, 0, 0) }
+</style><p class=t id=t>t</p><p class=u id=u>u</p>`); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `window.dump = text => { const s = new CSSStyleSheet(); s.replaceSync(text);
+		const d = rules => [...rules].map(x => x.constructor.name.replace(/^CSS|Rule$/g, '') + (x.selectorText ? '(' + x.selectorText + ')' : '') +
+			(x.style ? '{' + x.style.cssText + '}' : '') + (x.cssRules && x.cssRules.length ? '[' + d(x.cssRules) + ']' : '')).join(',');
+		return d(s.cssRules); }; ''`)
+	cases := []struct{ src, want string }{
+		{`dump('.t { color: red; & th { color: blue } color: green; & td {} width: 1px }')`,
+			"Style(.t){color: red;}[Style(& th){color: blue;},NestedDeclarations{color: green;},Style(& td){},NestedDeclarations{width: 1px;}]"},
+		{`dump('.t { color: red; @foo {} color: green }')`, "Style(.t){color: green;}"},
+		{`dump('.t { color: red; @media screen { color: blue } color: green }')`,
+			"Style(.t){color: red;}[Media[NestedDeclarations{color: blue;}],NestedDeclarations{color: green;}]"},
+		{`dump('.t { & th {} ; }')`, "Style(.t){}[Style(& th){}]"},
+		{`getComputedStyle(t).color + ' ' + getComputedStyle(u).color`, "rgb(3, 0, 0) rgb(2, 0, 0)"},
+	}
+	for _, tc := range cases {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Errorf("%s\n got %s\nwant %s", tc.src, got, tc.want)
+		}
+	}
+}

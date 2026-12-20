@@ -673,11 +673,20 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 	}
 	blk := cssParseBlock(raw.srcBody, true)
 	r.decls = &cssDeclBlock{rule: r}
-	for _, d := range blk.decls {
-		cssBlockAppendRaw(r.decls, d, bc.base())
-	}
+	// The declarations before the first nested rule are the rule's own;
+	// each run after a nested rule is a CSSNestedDeclarations rule, which
+	// the cascade orders after that rule (an invalid rule ends no run).
+	decls := r.decls
+	var nd *cssRule
 	for _, item := range blk.order {
 		if !item.rule {
+			if decls == nil {
+				nd = &cssRule{kind: cssRuleNestedDecls, parent: r, sheet: bc.sheet}
+				nd.decls = &cssDeclBlock{rule: nd}
+				r.children = append(r.children, nd)
+				decls = nd.decls
+			}
+			cssBlockAppendRaw(decls, blk.decls[item.idx], bc.base())
 			continue
 		}
 		rr := blk.rules[item.idx]
@@ -689,6 +698,17 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 			continue
 		}
 		r.children = append(r.children, child)
+		decls = nil
+	}
+	if nd != nil {
+		// an empty nested declarations rule is not kept
+		out := r.children[:0]
+		for _, ch := range r.children {
+			if ch.kind != cssRuleNestedDecls || len(ch.decls.decls) > 0 {
+				out = append(out, ch)
+			}
+		}
+		r.children = out
 	}
 	return r
 }
