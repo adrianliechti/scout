@@ -271,3 +271,40 @@ func (b *Box) ScrollNode() *html.Node {
 	}
 	return b.Node
 }
+
+// LegendGap returns how a fieldset's box with a rendered legend paints
+// its decorations (Chrome's FieldsetPainter): its background, shadows
+// and border in its border box less inset on the block-start side, by
+// half of what the legend is taller than the border there; its border
+// not behind gap, where the legend's border box is laid out (before a
+// relative offset), across the border's side (document coordinates). ok
+// is false for other boxes.
+func (b *Box) LegendGap() (inset [4]float64, gap Rect, ok bool) {
+	legend, _ := b.fieldsetParts()
+	if legend == nil {
+		return inset, gap, false
+	}
+	bb, lb := b.BorderBox(), legend.BorderBox()
+	if legend.hasInsets && legend.Style.Position == PositionRelative {
+		// where the legend is laid out: a relative offset doesn't move it
+		lb.X, lb.Y = lb.X-legend.insets[Left], lb.Y-legend.insets[Top]
+	}
+	side := Top
+	switch b.Style.WritingMode {
+	case VerticalRL, SidewaysRL:
+		side = Right
+	case VerticalLR, SidewaysLR:
+		side = Left
+	}
+	if side == Top {
+		inset[Top] = math.Max(0, (lb.H-b.Border[Top])/2)
+		return inset, Rect{lb.X, bb.Y, lb.W, math.Max(lb.H, b.Border[Top])}, true
+	}
+	w := math.Max(lb.W, b.Border[side])
+	inset[side] = math.Max(0, (lb.W-b.Border[side])/2)
+	gap = Rect{bb.X, lb.Y, w, lb.H}
+	if side == Right {
+		gap.X = bb.Right() - w
+	}
+	return inset, gap, true
+}

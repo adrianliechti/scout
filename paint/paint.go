@@ -109,6 +109,10 @@ type painter struct {
 
 	canvasBox *layout.Box // the box whose background paints the canvas
 
+	// legend is set while the decorations of a fieldset with a rendered
+	// legend paint (legendDecorations)
+	legend *legendPaint
+
 	// the items being painted and their effect groups (effects.go); dead
 	// counts the open effect groups that paint nothing here, depth the
 	// effect groups open
@@ -649,6 +653,10 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			return
 		}
 		canvas := b == p.tree.Root || b == p.canvasBox
+		if inset, gap, ok := b.LegendGap(); ok {
+			p.legendDecorations(dst, b, bb, inset, gap, !canvas)
+			return
+		}
 		p.decorations(dst, b, bb, true, true, !canvas)
 	case layout.ItemInline:
 		f := b.Frags[it.Frag]
