@@ -113,6 +113,10 @@ type Font struct {
 	lazy map[string]blob
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
+
+	// the layout tables the shaper of complex scripts reads (otl.go)
+	otOnce sync.Once
+	otData *otFace
 }
 
 type glyphInfo struct {
