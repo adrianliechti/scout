@@ -562,10 +562,16 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		a, _ := m.leading()
 		top := b.Border[Top] + b.Padding[Top] + math.Max(0, (inner-m.lh)/2)
 		b.baseline, b.hasBaseline = top+a, true
+		if st.WritingMode == VerticalLR {
+			// the line-over side of its text, and of the line it sits
+			// on, is its block end (mirrorLine)
+			b.baseline = b.H - (b.Border[Bottom] + b.Padding[Bottom] + math.Max(0, (inner-m.lh)/2) + a)
+		}
 		b.firstBL, b.hasFirstBL = b.baseline, true
-	} else if n := b.Node; n != nil && n.Namespace == "" && n.Data == "input" && strings.EqualFold(strings.TrimSpace(attr(n, "type")), "color") {
+	} else if n := b.Node; n != nil && n.Namespace == "" && n.Data == "input" && !st.CentralBaseline() &&
+		strings.EqualFold(strings.TrimSpace(attr(n, "type")), "color") {
 		// Chrome: the bottom of the color swatch, 4px above the content
-		// box's end
+		// box's end (on vertical lines, the middle of its margin box)
 		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom]-4, true
 		b.firstBL, b.hasFirstBL = b.baseline, true
 	}

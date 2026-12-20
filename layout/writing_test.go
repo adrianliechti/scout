@@ -151,3 +151,16 @@ func TestVerticalTextFieldSize(t *testing.T) {
 	d.rect("f", 0, 400, 19, 149)
 	d.rect("g", 19, 535, 149, 19)
 }
+
+// A vertical-lr line's over side is its block end (the right): an atomic
+// inline aligned on it keeps its block-start margin on the left, as in
+// Chrome.
+func TestVerticalLRAtomicMargins(t *testing.T) {
+	d := lay(t, sans+`<div style="writing-mode:vertical-lr;height:200px">
+	<div style="width:40px"><img id=a style="width:13px;height:13px;margin-left:10px"></div>
+	<div style="width:40px"><img id=b style="width:13px;height:13px;margin-right:10px"></div>
+	<div style="width:40px">x<span id=c style="display:inline-block;width:13px;height:13px;margin-left:30px"></span>y</div></div>`)
+	d.rect("a", 10, 0, 13, 13)
+	d.rect("b", 40, 0, 13, 13)
+	d.rect("c", 110, 8, 13, 13)
+}
