@@ -191,6 +191,9 @@ func (r *Runtime) initArray() {
 		if mapping && !mapFn.isCallable() {
 			panic(r.newTypeError("Array.from: mapFn is not a function"))
 		}
+		if items.k == KindUndefined || items.k == KindNull {
+			panic(r.notIterable(items, ""))
+		}
 		using := r.getMethod(items, symIterator)
 		if using.k != KindUndefined {
 			var a *Object

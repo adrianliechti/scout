@@ -467,6 +467,15 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			a.arr = append(a.arr, empty)
 		case OpArraySpread:
 			sp--
+			if v := stack[sp]; (v.k == KindUndefined || v.k == KindNull) && in.b != 0 {
+				// V8's message names the spread expression; a call's
+				// spread (a=1) adds its own odd suffix
+				desc := r.exprRefText(in.b, consts)
+				if in.a == 1 {
+					panic(r.newTypeError("%s is not iterable (cannot read property %s)", desc, r.safeToString(v)))
+				}
+				panic(r.notIterable(v, desc))
+			}
 			r.arraySpread(stack[sp-1].obj(), stack[sp])
 		case OpObjectLit:
 			n := int(in.a)

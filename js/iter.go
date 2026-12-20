@@ -104,7 +104,7 @@ func (r *Runtime) valueDescIter(v Value) string {
 	case KindUndefined:
 		return "undefined"
 	case KindNull:
-		return "null"
+		return "object null"
 	case KindSymbol:
 		return "symbol"
 	case KindBigInt:
