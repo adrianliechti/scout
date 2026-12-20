@@ -273,3 +273,44 @@ func TestCollectionStackFrames(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestUnhandledRejectionMessage: an unhandled rejection's page error reads
+// as Chrome 158 reports it (CDP's text and the exception's description),
+// with the error's name (corriere.it's "Uncaught (in promise) TypeError:
+// Cannot read properties of null"), and an object other than an error by
+// its class (ok.ru's XMLHttpRequest).
+func TestUnhandledRejectionMessage(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var got []string
+	p.Subscribe(func(e Event) {
+		if ev, ok := e.(ExceptionEvent); ok {
+			mu.Lock()
+			got = append(got, ev.Message)
+			mu.Unlock()
+		}
+	})
+	if err := p.SetContent(ctx, `<!DOCTYPE html><script>
+		Promise.reject(new TypeError('boom'));
+		Promise.reject(undefined);
+		Promise.reject('text');
+		Promise.reject(new XMLHttpRequest());
+	</script>`); err != nil {
+		t.Fatal(err)
+	}
+	want := "Uncaught (in promise) TypeError: boom|Uncaught (in promise) undefined|Uncaught (in promise) text|Uncaught (in promise) XMLHttpRequest"
+	for i := 0; i < 50; i++ {
+		mu.Lock()
+		s := strings.Join(got, "|")
+		mu.Unlock()
+		if s == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Errorf("got %q\nwant %q", strings.Join(got, "|"), want)
+}

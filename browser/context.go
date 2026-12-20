@@ -1272,13 +1272,21 @@ func (c *Context) trackRejection(p *js.Object, op js.RejectionOp) {
 			delete(c.pendingRejections, p)
 			return
 		}
-		msg := "Uncaught (in promise)"
+		// as Chrome reports it (CDP's text and the exception's description):
+		// "Uncaught (in promise) TypeError: ...", "... undefined", "...
+		// XMLHttpRequest"
+		msg := "Uncaught (in promise) "
 		if o, ok := asObj(reason); ok {
 			if m := jsGet(o, "message"); !m.IsUndefined() {
-				msg += " " + toStr(m)
+				if n := jsGet(o, "name"); !n.IsUndefined() && toStr(n) != "" {
+					msg += toStr(n) + ": "
+				}
+				msg += toStr(m)
+			} else {
+				msg += o.ConstructorName()
 			}
-		} else if !reason.IsUndefined() {
-			msg += " " + toStr(reason)
+		} else {
+			msg += toStr(reason)
 		}
 		ev := c.newEventObject("PromiseRejectionEvent", "unhandledrejection", false, true)
 		c.setEventField(ev, "reason", reason)
