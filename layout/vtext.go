@@ -20,26 +20,15 @@ func uprightText(st *Style) bool {
 }
 
 // Upright reports whether character c of text in style st is set
-// upright in a vertical line, its glyph g in its face f ('vert'
-// alternates count for the characters set upright only with one).
+// upright in a vertical line, its glyph g in its face f. As in Blink
+// (Character::IsUprightInMixedVertical), the characters UAX #50 turns
+// only when the font has no vertical alternate (Tr) are set upright
+// whatever the font has.
 func Upright(st *Style, c rune, f *font.Font, g uint16) bool {
 	if !uprightText(st) {
 		return false
 	}
-	if st.TextOrientation == OrientUpright {
-		return true
-	}
-	switch font.VerticalOrientation(c) {
-	case font.OrientU, font.OrientTu:
-		return true
-	case font.OrientTr:
-		if f == nil || g == 0 {
-			return false
-		}
-		_, ok := f.VerticalAlternate(g)
-		return ok
-	}
-	return false
+	return st.TextOrientation == OrientUpright || font.VerticalOrientation(c) != font.OrientR
 }
 
 // verticalCluster is font.Run's Cluster for text set in a vertical line

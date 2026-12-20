@@ -544,6 +544,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		return d.items[p].shift, d.items[p].m
 	}
 	atomicShift := make(map[int]float64)
+	central := st.CentralBaseline()
 	for _, a := range atoms {
 		if a.kind != iAtomic {
 			continue
@@ -551,10 +552,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		it := &d.items[a.it]
 		ab := it.box
 		mh := ab.H + ab.mV()
-		asc := mh // bottom margin edge on the baseline
-		if bl, ok := atomicBaseline(ab); ok {
-			asc = ab.Margin[Top] + bl
-		}
+		asc := atomicAscent(ab, central)
 		ps, pm := parentShift(it.parent)
 		switch ab.Style.VerticalAlign {
 		case VATop, VABottom:
@@ -788,11 +786,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			it := &d.items[a.it]
 			ab := it.box
 			if s, ok := atomicShift[a.it]; ok {
-				asc := ab.H + ab.mV()
-				if bl, ok := atomicBaseline(ab); ok {
-					asc = ab.Margin[Top] + bl
-				}
-				ab.y = by + s - asc + ab.Margin[Top]
+				ab.y = by + s - atomicAscent(ab, central) + ab.Margin[Top]
 			} else if ab.Style.VerticalAlign == VABottom {
 				ab.y = oy + y + h - ab.H - ab.Margin[Bottom]
 			} else {
@@ -959,6 +953,22 @@ func (lc *lctx) inlineFrag(ib *Box, it *item, x0, x1, by float64, line int, firs
 	fr.rx, fr.ry, fr.W, fr.H = x0, top, math.Max(0, x1-x0), h
 	fr.rb = by + it.shift
 	ib.Frags = append(ib.Frags, fr)
+}
+
+// atomicAscent returns how far an atomic inline's margin box extends
+// over the baseline it aligns by: to its own baseline, else one
+// synthesized from its margin box (css-inline-3 §4.1.1): its under edge
+// on the alphabetic baseline, its middle on the central baseline of
+// vertical text.
+func atomicAscent(ab *Box, central bool) float64 {
+	mh := ab.H + ab.mV()
+	if bl, ok := atomicBaseline(ab); ok {
+		return ab.Margin[Top] + bl
+	}
+	if central {
+		return mh / 2
+	}
+	return mh
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border
