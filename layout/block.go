@@ -81,6 +81,9 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	if b.Style.TextBoxTrim != 0 && b.inlineFC && len(b.Lines) > 0 {
 		contentH = lc.trimTextBox(b, contentH)
 	}
+	if h, ok := b.containedSize(1); ok {
+		contentH = h // size containment: the content counts for nothing
+	}
 	if hasDefH {
 		b.H = defH
 		if lc.heightFromRatio(b, c) && b.Style.MinHeight.IsAuto() && !b.Style.clips() {

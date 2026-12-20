@@ -1135,6 +1135,9 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		sumRows += r
 	}
 	contentH := sumRows
+	if h, ok := b.containedSize(1); ok {
+		contentH = h // size containment
+	}
 	if hasDefH {
 		b.H = defH
 	} else {

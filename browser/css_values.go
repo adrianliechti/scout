@@ -1002,6 +1002,12 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return s, ok, true
 	}
 	switch name {
+	case "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-block-size", "contain-intrinsic-inline-size":
+		parts, ok := cssExpandIntrinsicSize(vals)
+		if !ok || len(cssSplitSpaces(vals)) > 2 || parts[0] != parts[1] {
+			return "", false, true
+		}
+		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
 	case "filter", "backdrop-filter":

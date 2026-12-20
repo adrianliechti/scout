@@ -135,10 +135,13 @@ type Box struct {
 	// last one that fit
 	anchorHidden    bool
 	tryIdx, lastTry int
-	// skip: content-visibility skips its contents (skipsContents)
-	skip  bool
-	stick *StickyConstraint // a sticky positioned box's (absPass)
-	text  *textData
+	// content-visibility (contain.go): skip, it skips its contents; its
+	// last remembered content size on each axis (rem, hasRem)
+	skip   bool
+	rem    [2]float64
+	hasRem [2]bool
+	stick  *StickyConstraint // a sticky positioned box's (absPass)
+	text   *textData
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
@@ -428,8 +431,3 @@ func (b *Box) inFlexOrGrid() bool {
 
 // isInFlowBlock: a block-level in-flow box.
 func (b *Box) inFlow() bool { return !b.isOutOfFlow() && !b.isFloat() }
-
-// skipsContents reports whether content-visibility skips b's contents:
-// they are laid out, but neither painted nor hit, and b is sized as if
-// it had none.
-func (b *Box) skipsContents() bool { return b.skip }

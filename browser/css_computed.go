@@ -147,6 +147,12 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return c.cssResolvedInset(es, name, v)
 	case "position-area":
 		return cssPositionAreaComputed(v)
+	case "contain-intrinsic-width", "contain-intrinsic-height":
+		v = c.cssComputeLengths(es, v, true)
+		if !strings.HasPrefix(v, "auto ") && c.cssGet(es, "content-visibility") == "auto" {
+			v = "auto " + v // content-visibility: auto remembers its size (css-contain-2 §4)
+		}
+		return v
 	case "grid-template-columns", "grid-template-rows":
 		return c.cssResolvedTracks(es, name, v)
 	case "grid-auto-flow":

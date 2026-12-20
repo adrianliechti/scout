@@ -889,6 +889,9 @@ func (lc *lctx) inlineFrag(ib *Box, it *item, x0, x1, by float64, line int, firs
 // top: an inline-block's last line, unless it clips; none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
+	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
+		return 0, false // layout containment: none (css-contain-2 §3.3, as Chrome)
+	}
 	switch b.kind {
 	case kReplaced:
 		if b.hasBaseline {

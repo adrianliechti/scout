@@ -262,8 +262,14 @@
         str = String(str);
         const body = G.document.body;
         if (!str || !body) return false;
-        const text = body.innerText || '';
-        return caseSensitive ? text.includes(str) : text.toLowerCase().includes(str.toLowerCase());
+        const has = (t) => caseSensitive ? t.includes(str) : t.toLowerCase().includes(str.toLowerCase());
+        if (has(body.innerText || '')) return true;
+        // find-in-page also finds the contents content-visibility: auto
+        // skips (innerText leaves them out)
+        for (const el of body.querySelectorAll('*')) {
+          if (G.getComputedStyle(el).contentVisibility === 'auto' && has(el.textContent || '')) return true;
+        }
+        return false;
       },
     });
     for (const k of ['webkitRequestAnimationFrame', 'webkitCancelAnimationFrame', 'find']) Object.defineProperty(G[k], 'length', { value: k === 'find' ? 0 : 1 });

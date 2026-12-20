@@ -355,6 +355,9 @@ var inline = map[string]bool{
 }
 
 func (w *writer) children(n *html.Node) {
+	if n.Type == html.ElementNode && w.c.IsConnected(n) && w.c.SkipsContents(n) {
+		return // content-visibility: hidden (auto's skipped contents stay)
+	}
 	kids := n.FirstChild
 	if root, _ := w.c.ShadowRoot(n); root != nil {
 		kids = root.FirstChild

@@ -754,6 +754,8 @@ var cssBlockShorthands = map[string][]string{
 	"padding-inline":      {"padding-inline-start", "padding-inline-end"},
 	"inset-block":         {"inset-block-start", "inset-block-end"},
 	"inset-inline":        {"inset-inline-start", "inset-inline-end"},
+	// [auto]? [none | <length>], once or for each axis
+	"contain-intrinsic-size": {"contain-intrinsic-width", "contain-intrinsic-height"},
 	// Tailwind's border-x and border-y utilities set these
 	"border-block-width":  {"border-block-start-width", "border-block-end-width"},
 	"border-inline-width": {"border-inline-start-width", "border-inline-end-width"},
@@ -837,6 +839,9 @@ func cssShorthandLonghands(name string) []string { return cssWholeShorthands[nam
 // longhands' values.
 func cssExpandShorthand(name string, vals []cssValue) ([]string, bool) {
 	longs := cssBlockShorthands[name]
+	if name == "contain-intrinsic-size" {
+		return cssExpandIntrinsicSize(vals)
+	}
 	parts := cssSplitSpaces(cssTrimWS(vals))
 	if len(parts) == 0 {
 		return nil, false

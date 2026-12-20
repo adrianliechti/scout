@@ -82,6 +82,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		w = clamp(w)
 		return w, w
 	}
+	if w, ok := b.containedSize(0); ok && b.kind != kReplaced {
+		// size containment: an empty box's, its contain-intrinsic-width
+		return clamp(w + bp), clamp(w + bp)
+	}
 	var mn, mx float64
 	switch b.kind {
 	case kReplaced:

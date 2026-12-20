@@ -742,9 +742,17 @@ type Style struct {
 	// "auto && <ratio>", so a replaced element's natural ratio wins.
 	AspectRatio     float64
 	AspectRatioAuto bool
-	// Contain is the layout and paint containment of contain, and whether
-	// container-type makes the box a size container.
+	// Contain is the layout, paint and size containment of contain (and
+	// content-visibility), and whether container-type makes the box a size
+	// container.
 	Contain Contain
+	// ContentVisibility is content-visibility (css-contain-2 §4): auto or
+	// hidden skip the box's contents (Box.Skipped), which are laid out
+	// but not painted, the box sized as if it had none.
+	ContentVisibility ContentVisibility
+	// IntrinsicW and IntrinsicH are contain-intrinsic-width and -height:
+	// the content size of a box with size containment.
+	IntrinsicW, IntrinsicH IntrinsicSize
 	// Isolated: a property layout doesn't otherwise model makes the box a
 	// stacking context (filter, isolation: isolate, mix-blend-mode,
 	// will-change and the like).
@@ -952,7 +960,29 @@ const (
 	ContainLayout Contain = 1 << iota
 	ContainPaint
 	ContainSizeQuery
+	// size containment (contain: size, inline-size): the box's size on
+	// that axis is that of an empty box, its contain-intrinsic-size
+	// (css-contain-2 §3.2)
+	ContainSizeW
+	ContainSizeH
 )
+
+// ContentVisibility is the content-visibility property.
+type ContentVisibility uint8
+
+const (
+	CVVisible ContentVisibility = iota
+	CVAuto
+	CVHidden
+)
+
+// IntrinsicSize is a contain-intrinsic-width or -height: none, a length,
+// or auto and either, which a last remembered size replaces.
+type IntrinsicSize struct {
+	Auto bool
+	None bool
+	Px   float64
+}
 
 // PositionArea is a position-area (css-anchor-position-1 §3): the area
 // of the 3x3 grid the default anchor box makes of the containing block,

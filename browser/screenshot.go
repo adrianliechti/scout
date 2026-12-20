@@ -72,9 +72,19 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 	var urls []string
 	var base *url.URL
 	var loads []<-chan struct{}
+	var restore func()
+	defer func() {
+		if restore != nil {
+			_ = p.Do(func(*Context) { restore() })
+		}
+	}()
 	err := p.Do(func(c *Context) {
 		if c == nil {
 			return
+		}
+		if o.FullPage && o.Selector == "" && o.Element == nil && (o.Clip == nil || o.Clip.Width <= 0) {
+			// all of the document is on screen (content_visibility.go)
+			restore = c.cvFullPage()
 		}
 		urls = c.paintImageURLs()
 		loads = c.fontsPending()

@@ -462,8 +462,14 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainLayout
 		case "paint":
 			st.Contain |= layout.ContainPaint
-		case "content", "strict":
+		case "content":
 			st.Contain |= layout.ContainLayout | layout.ContainPaint
+		case "strict":
+			st.Contain |= layout.ContainLayout | layout.ContainPaint | layout.ContainSizeW | layout.ContainSizeH
+		case "size":
+			st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+		case "inline-size":
+			st.Contain |= layout.ContainSizeW
 		}
 	}
 	for _, v := range strings.Fields(get("container-type")) {
@@ -471,8 +477,25 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainSizeQuery
 		}
 	}
-	if get("content-visibility") == "auto" {
+	switch get("content-visibility") {
+	case "auto":
+		// layout, paint and style containment; size containment while
+		// its contents are skipped (layout/contain.go)
 		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVAuto
+	case "hidden":
+		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVHidden
+		s.c.lyState().hiddenCV = true
+	}
+	st.IntrinsicW = s.intrinsicSize(es, get("contain-intrinsic-width"), fs)
+	st.IntrinsicH = s.intrinsicSize(es, get("contain-intrinsic-height"), fs)
+	if st.ContentVisibility == layout.CVAuto {
+		// it remembers its size, as contain-intrinsic-size: auto says
+		st.IntrinsicW.Auto, st.IntrinsicH.Auto = true, true
+	}
+	if st.ContentVisibility == layout.CVAuto || st.IntrinsicW.Auto || st.IntrinsicH.Auto {
+		s.c.lyState().avStyles = true
 	}
 	st.Isolated = get("isolation") == "isolate" || get("mix-blend-mode") != "normal" ||
 		get("filter") != "none" || get("backdrop-filter") != "none" || get("clip-path") != "none" ||
