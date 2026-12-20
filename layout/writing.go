@@ -391,7 +391,15 @@ func (lc *lctx) layoutWMRoot(b *Box, c cons) {
 				avail = lc.vw
 			}
 		}
-		ic = cons{cbW: avail, cbH: c.cbW, w: c.h, h: c.w, shrink: c.h < 0, availW: avail}
+		// (percentages of its inline size resolve against the containing
+		// block's block size: auto when that is indefinite)
+		ic = cons{cbW: c.cbH, cbH: c.cbW, w: c.h, h: c.w, shrink: c.h < 0, availW: avail}
+		if ic.cbW < 0 {
+			ic.cbW = -1
+		}
+		if !ic.shrink {
+			ic.availW = 0
+		}
 	}
 	b.Style, b.inner = inner, true
 	b.edges(c.cbW) // percentages of the containing block's inline size
