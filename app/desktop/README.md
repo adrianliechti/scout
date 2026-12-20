@@ -26,7 +26,9 @@ it, or drag the empty strip to move the window.
 [`engine`](engine) drives each tab: its page, its `browser.Compositor`
 and its web inspector. Input and the window's scroll position go to the
 page ahead of the page's own tasks, and frames go ahead of them while you
-scroll.
+scroll. When a script of the page holds the frames back, the tiles you
+scroll to are painted off the page's event loop, from the page as the last
+frame left it, as Chrome's compositor does.
 
 [`tab.go`](tab.go) gives each tab one WebSocket on go-shell's
 authenticated loopback server. Tabs share cookies and storage through

@@ -47,6 +47,10 @@ type SVG struct {
 	// Root: an inline <svg> may use a symbol of another <svg> of its HTML
 	// document (an icon sprite). nil: only Root's own elements.
 	ByID func(id string) *html.Node
+	// Raster, if not nil, renders the image in place of Root and the
+	// callbacks: it returns renderings made before, for painters that run
+	// while the page changes the document and its styles.
+	Raster func(w, h int) *image.RGBA
 
 	once  sync.Once
 	img   *image.RGBA
@@ -59,7 +63,7 @@ type SVG struct {
 // painters that render it, or other images of its page, at once: the
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
-	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor}
+	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Raster: s.Raster}
 	if f := s.Prop; f != nil {
 		l.Prop = func(n *html.Node, name string) string {
 			mu.Lock()
@@ -221,6 +225,9 @@ func (s *SVG) At(x, y int) color.Color {
 func (s *SVG) Render(w, h int) *image.RGBA {
 	if w <= 0 || h <= 0 || w*h > 8192*8192 {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1))
+	}
+	if s.Raster != nil {
+		return s.Raster(w, h)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	if s.Root == nil {
