@@ -216,11 +216,12 @@ func (p *painter) vRange(dst *image.RGBA, b *layout.Box, fr cframe) {
 	thumb := 16 * p.s
 	bc := fr.bl / 2
 	tx := thumb/2 + frac*(fr.il-thumb)
-	p.fillRounded(dst, fr.rect(0, bc-th/2, tx, bc+th/2), uniformRadii(th/2), p.col(controlBlue))
+	cc := controls(b.Style)
+	p.fillRounded(dst, fr.rect(0, bc-th/2, tx, bc+th/2), uniformRadii(th/2), p.col(cc.accent))
 	rest := fr.rect(tx, bc-th/2, fr.il, bc+th/2)
-	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(controlTrack))
-	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
-	p.fillRounded(dst, fr.rect(tx-thumb/2, bc-thumb/2, tx+thumb/2, bc+thumb/2), uniformRadii(thumb/2), p.col(controlBlue))
+	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
+	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	p.fillRounded(dst, fr.rect(tx-thumb/2, bc-thumb/2, tx+thumb/2, bc+thumb/2), uniformRadii(thumb/2), p.col(cc.accent))
 }
 
 // vBar paints a meter or progress bar filling from the inline start.
@@ -229,13 +230,14 @@ func (p *painter) vBar(dst *image.RGBA, b *layout.Box, fr cframe) {
 	frac, determinate := barFraction(n)
 	r := fr.r
 	rad := uniformRadii(math.Min(r.w()/2, 5*p.s))
-	fill := controlBlue
+	cc := controls(b.Style)
+	fill := cc.accent
 	if n.Data == "meter" {
-		fill = meterGreen
+		fill = cc.meter
 		rad = uniformRadii(math.Min(r.w()/2, 2*p.s))
 	}
-	p.fillRounded(dst, r, rad, p.col(controlTrack))
-	p.strokeRounded(dst, r, rad, p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
+	p.fillRounded(dst, r, rad, p.col(cc.track))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
 	if determinate && frac > 0 {
 		p.fillRounded(dst, fr.rect(0, 0, fr.il*frac, fr.bl), rad, p.col(fill))
 	}
@@ -302,8 +304,9 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 	bw := tw + 12*p.s
 	bh := math.Min(fr.bl, size*1.4)
 	br := fr.rect(0, (fr.bl-bh)/2, bw, (fr.bl+bh)/2)
-	p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(controlTrack))
-	p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(controlGray), math.Max(1, p.s))
+	cc := controls(st)
+	p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
+	p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
 	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.s, tw, 0, fr.bl, p.col(st.Color))
 	text := st.ControlText
 	if text == "" {

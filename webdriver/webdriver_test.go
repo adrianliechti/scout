@@ -559,3 +559,20 @@ func TestHelpersInvisible(t *testing.T) {
 	d.ok("GET", d.s("/window/rect"), nil)
 	eq(t, "page code run by commands", d.exec(`return seen`), []any{})
 }
+
+// TestColorSchemeCapability: scout:options colorScheme and Chrome's
+// --force-dark-mode make pages prefer the dark color scheme.
+func TestColorSchemeCapability(t *testing.T) {
+	for _, tc := range []struct {
+		caps map[string]any
+		want bool
+	}{
+		{map[string]any{}, false},
+		{map[string]any{"scout:options": map[string]any{"colorScheme": "dark"}}, true},
+		{map[string]any{"goog:chromeOptions": map[string]any{"args": []any{"--force-dark-mode"}}}, true},
+	} {
+		d := newDriver(t)
+		d.start(tc.caps)
+		eq(t, "prefers dark", d.exec(`return matchMedia('(prefers-color-scheme: dark)').matches`), tc.want)
+	}
+}

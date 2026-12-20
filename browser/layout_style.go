@@ -340,7 +340,15 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	get := func(p string) string { return c.cssGet(es, p) }
+	get := func(p string) string {
+		v := c.cssGet(es, p)
+		if v == "currentcolor" {
+			// an inherited color property keeps the keyword: the
+			// element's own color
+			return c.cssGet(es, "color")
+		}
+		return v
+	}
 	st := layout.NewStyle()
 	st.Display = lyDisplay(get("display"))
 	if st.Display == layout.DisplayNone {
@@ -922,6 +930,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
 			st.MenuList = s.c.cssMenuList(es)
+			if isTag(n, "input", "button", "select", "textarea", "progress", "meter", "iframe", "frame") {
+				st.DarkScheme = c.cssUsedDark(es) // (their look; a frame's canvas)
+			}
+		}
+		if n.Parent != nil && n.Parent.Type == html.DocumentNode {
+			st.DarkScheme = c.cssUsedDark(es) // (the canvas's color)
 		}
 	}
 	s.anchorStyle(st, es, n, get, fs)

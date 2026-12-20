@@ -170,6 +170,7 @@ func (b *Browser) newPage(browserContextID string, listed bool) *Page {
 		sessionStorage:   map[string]*storageArea{},
 		hist:             sessionHistory{idx: -1},
 		dialogAccepts:    true,
+		prefersDark:      b.opts.PrefersDark,
 	}
 	if listed {
 		b.mu.Lock()

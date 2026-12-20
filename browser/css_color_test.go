@@ -124,7 +124,7 @@ func TestCSSColorSerialize(t *testing.T) {
 		if tc.spec != "" && spec != tc.spec {
 			t.Errorf("%s: specified %q, want %q", tc.src, spec, tc.spec)
 		}
-		if got := cssColorComputed(spec, "rgb(0, 128, 0)"); tc.comp != "" && got != tc.comp {
+		if got := cssColorComputed(spec, "rgb(0, 128, 0)", false); tc.comp != "" && got != tc.comp {
 			t.Errorf("%s: computed %q, want %q", tc.src, got, tc.comp)
 		}
 	}
@@ -178,7 +178,7 @@ func TestCSSColorInterpolationSpaces(t *testing.T) {
 		return true
 	}
 	for _, tc := range cases {
-		got := cssColorComputed(tc.src, "rgb(0, 0, 0)")
+		got := cssColorComputed(tc.src, "rgb(0, 0, 0)", false)
 		if !close(got, tc.want) {
 			t.Errorf("%s = %q, want about %q", tc.src, got, tc.want)
 		}
@@ -191,12 +191,12 @@ func TestCSSColorInterpolationSpaces(t *testing.T) {
 func TestCSSColorMemo(t *testing.T) {
 	for _, cur := range []string{"rgb(0, 128, 0)", "rgb(1, 2, 3)", "rgb(0, 128, 0)"} {
 		for _, src := range []string{"currentcolor", "CurrentColor"} {
-			if got := cssColorComputed(src, cur); got != cur {
+			if got := cssColorComputed(src, cur, false); got != cur {
 				t.Errorf("%s with %s = %q", src, cur, got)
 			}
 		}
 		src := "rgb(from currentcolor r g b)"
-		if got, want := cssColorComputed(src, cur), cssColorCompute(src, cur); got != want || !strings.Contains(got, "srgb") {
+		if got, want := cssColorComputed(src, cur, false), cssColorCompute(src, cur, false); got != want || !strings.Contains(got, "srgb") {
 			t.Errorf("%s with %s = %q, want %q", src, cur, got, want)
 		}
 		if got, want := lyColor(cur), lyParseColor(cur); got != want {

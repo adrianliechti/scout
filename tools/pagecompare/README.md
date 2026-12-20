@@ -52,8 +52,9 @@ ran differently): paths after the first mismatch are not compared.
   in its own metric-compatible fonts where a page names system fonts, so
   without it every text width differs a little.
 - `-no-js` turns off the page's JavaScript in both.
-- Chrome runs headless with the light color scheme and the viewport of
-  `-viewport` (1440x900), as scout does. Headless Chrome has no pointing
+- Chrome runs headless with the light color scheme (with `-dark`, both
+  prefer the dark one) and the viewport of `-viewport` (1440x900), as
+  scout does. Headless Chrome has no pointing
   device, so it is given a mouse, as scout's desktop Chrome has: both
   match `(hover: hover)` and `(pointer: fine)`. Both render at a device
   scale factor of 1 (scout's Mac profile would have 2, and match

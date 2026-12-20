@@ -50,6 +50,8 @@ func cssMemoCopy[T any](x T) T {
 		return any(strings.Clone(y)).(T)
 	case [2]string:
 		return any([2]string{strings.Clone(y[0]), strings.Clone(y[1])}).(T)
+	case cssSchemeColor:
+		return any(cssSchemeColor{strings.Clone(y.v), y.dep}).(T)
 	}
 	return x
 }

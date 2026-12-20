@@ -971,6 +971,10 @@ type Style struct {
 	// MenuList: a drop-down <select> with a (native or author-styled)
 	// menu list appearance, not appearance: none
 	MenuList bool
+	// DarkScheme: the element's used color scheme is dark (set on the
+	// root, whose scheme gives the canvas its color, on form controls,
+	// painted in the platform's dark look, and on iframes)
+	DarkScheme bool
 
 	// twins: the style's twins in the writing modes it is laid out in, or
 	// the physical style of a twin (writing.go)

@@ -294,9 +294,13 @@ func (c *chrome) load(ctx context.Context, o options, url string) error {
 		"screenWidth": prof.ScreenWidth, "screenHeight": prof.ScreenHeight}, nil); err != nil {
 		return err
 	}
-	// scout's preferences: light, no reduced motion.
+	// scout's preferences: light (or -dark), no reduced motion.
+	scheme := "light"
+	if o.dark {
+		scheme = "dark"
+	}
 	if err := c.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{
-		{"name": "prefers-color-scheme", "value": "light"},
+		{"name": "prefers-color-scheme", "value": scheme},
 		{"name": "prefers-reduced-motion", "value": "no-preference"},
 	}}, nil); err != nil {
 		return err

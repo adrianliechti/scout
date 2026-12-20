@@ -39,6 +39,9 @@ type cssPropInfo struct {
 	noPercent bool
 	unitless  bool // quirky unitless lengths allowed
 	listed    bool // enumerated by getComputedStyle
+	// hasColors: not a color, but colors in its value follow the color
+	// scheme (cssSchemeColorProps)
+	hasColors bool
 }
 
 var cssProps = map[string]*cssPropInfo{}
@@ -87,13 +90,13 @@ background-size - a auto
 baseline-shift - a 0px
 baseline-source - k auto auto,first,last
 block-size - l auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
-border-block-end-color - c rgb(0,_0,_0) currentcolor
+border-block-end-color - c currentcolor currentcolor
 border-block-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-block-end-width - b 3px
-border-block-start-color - c rgb(0,_0,_0) currentcolor
+border-block-start-color - c currentcolor currentcolor
 border-block-start-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-block-start-width - b 3px
-border-bottom-color - c rgb(0,_0,_0) currentcolor
+border-bottom-color - c currentcolor currentcolor
 border-bottom-left-radius - s 0px
 border-bottom-right-radius - s 0px
 border-bottom-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -106,22 +109,22 @@ border-image-repeat - a stretch
 border-image-slice - a 100%
 border-image-source - a none
 border-image-width - a 1
-border-inline-end-color - c rgb(0,_0,_0) currentcolor
+border-inline-end-color - c currentcolor currentcolor
 border-inline-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-inline-end-width - b 3px
-border-inline-start-color - c rgb(0,_0,_0) currentcolor
+border-inline-start-color - c currentcolor currentcolor
 border-inline-start-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-inline-start-width - b 3px
-border-left-color - c rgb(0,_0,_0) currentcolor
+border-left-color - c currentcolor currentcolor
 border-left-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-left-width - b 3px
-border-right-color - c rgb(0,_0,_0) currentcolor
+border-right-color - c currentcolor currentcolor
 border-right-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-right-width - b 3px
 border-spacing i s 0px
 border-start-end-radius - s 0px
 border-start-start-radius - s 0px
-border-top-color - c rgb(0,_0,_0) currentcolor
+border-top-color - c currentcolor currentcolor
 border-top-left-radius - s 0px
 border-top-right-radius - s 0px
 border-top-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -140,14 +143,14 @@ clear - k none none,left,right,both,inline-start,inline-end
 clip - a auto
 clip-path - a none
 clip-rule i k nonzero nonzero,evenodd
-color i c rgb(0,_0,_0)
+color i c canvastext
 color-interpolation i k srgb auto,srgb,linearrgb
 color-interpolation-filters i k linearrgb auto,srgb,linearrgb
 color-rendering i k auto auto,optimizespeed,optimizequality
 color-scheme i a normal
 column-count - a auto
 column-gap - L normal normal
-column-rule-color - c rgb(0,_0,_0) currentcolor
+column-rule-color - c currentcolor currentcolor
 column-rule-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 column-rule-width - b 3px
 column-span - k none none,all
@@ -288,7 +291,7 @@ offset-rotate - a auto_0deg
 opacity - n 1
 order - I 0
 orphans i P 2
-outline-color - c rgb(0,_0,_0) currentcolor,auto
+outline-color - c currentcolor currentcolor,auto
 outline-offset - l 0px
 outline-style - k none none,auto,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 outline-width - b 3px
@@ -389,12 +392,12 @@ text-autospace i a normal
 text-box-edge i a auto
 text-box-trim - k none none,trim-start,trim-end,trim-both
 text-combine-upright i k none none,all
-text-decoration-color - c rgb(0,_0,_0) currentcolor
+text-decoration-color - c currentcolor currentcolor
 text-decoration-line - a none
 text-decoration-skip-ink i k auto auto,none,all
 text-decoration-style - k solid solid,double,dotted,dashed,wavy
 text-decoration-thickness - l auto auto,from-font
-text-emphasis-color i c rgb(0,_0,_0) currentcolor
+text-emphasis-color i c currentcolor currentcolor
 text-emphasis-position i a over
 text-emphasis-style i a none
 text-indent i a 0px
@@ -470,10 +473,10 @@ zoom - a 1
 -webkit-tap-highlight-color i c rgba(0,_0,_0,_0.18)
 -webkit-text-combine i k none none,horizontal
 -webkit-text-decorations-in-effect i a none
--webkit-text-fill-color i c rgb(0,_0,_0) currentcolor
+-webkit-text-fill-color i c currentcolor currentcolor
 -webkit-text-orientation i k vertical-right vertical-right,upright,sideways,sideways-right,mixed
 -webkit-text-security i k none none,disc,circle,square
--webkit-text-stroke-color i c rgb(0,_0,_0) currentcolor
+-webkit-text-stroke-color i c currentcolor currentcolor
 -webkit-text-stroke-width i l 0px
 -webkit-user-drag - k auto auto,none,element
 -webkit-user-modify i k read-only read-only,read-write,read-write-plaintext-only
@@ -683,6 +686,9 @@ func init() {
 		}
 		cssProps[p.name] = p
 		cssComputedList = append(cssComputedList, p.name)
+	}
+	for _, n := range cssSchemeColorProps {
+		cssProps[n].hasColors = true
 	}
 	for _, line := range strings.Split(cssShorthandTable, "\n") {
 		f := strings.Fields(line)

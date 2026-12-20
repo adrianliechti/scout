@@ -634,10 +634,12 @@ func cssInterpolate(a, b cssColor, t float64, s cssColorSpace, hm cssHueMethod) 
 
 // cssColorParser parses colors; cur is the current color (currentcolor),
 // nil when it is not known, in which case currentcolor reads as black and
-// usedCur records that it was read.
+// usedCur records that it was read. dark picks the dark colors of
+// light-dark() and of the system colors.
 type cssColorParser struct {
 	cur     *cssColor
 	usedCur bool
+	dark    bool
 }
 
 // cssModernColorFunction reports whether a color function is parsed here:
@@ -679,20 +681,21 @@ func (p *cssColorParser) color(v *cssValue) (cssColor, bool) {
 		return p.modern(v)
 	}
 	if v.fn && strings.EqualFold(v.tok.value, "light-dark") {
-		parts := cssSplitCommas(v.children)
-		if len(parts) != 2 {
+		l, d, ok := cssLightDarkArgs(v)
+		if !ok {
 			return cssColor{}, false
 		}
-		first, second := cssTrimWS(parts[0]), cssTrimWS(parts[1])
-		if len(first) != 1 || len(second) != 1 {
+		if p.dark {
+			l, d = d, l
+		}
+		// (both must be colors; currentcolor is read only if used)
+		q := cssColorParser{cur: p.cur, dark: p.dark}
+		if _, ok := q.color(d); !ok {
 			return cssColor{}, false
 		}
-		if _, ok := p.color(&second[0]); !ok {
-			return cssColor{}, false
-		}
-		return p.color(&first[0])
+		return p.color(l)
 	}
-	c, kw, ok := cssParseColor(v)
+	c, kw, ok := cssParseColorIn(v, p.dark)
 	if !ok || kw != "" {
 		return cssColor{}, false
 	}
@@ -1281,8 +1284,8 @@ func cssModernColorSpecified(v *cssValue) (string, bool) {
 // cssModernColorComputed computes a color handled here: cur is the
 // current color's computed value ("" when unknown, which keeps a color
 // that reads currentcolor as specified).
-func cssModernColorComputed(v *cssValue, cur string) (string, bool) {
-	p := cssColorParser{}
+func cssModernColorComputed(v *cssValue, cur string, dark bool) (string, bool) {
+	p := cssColorParser{dark: dark}
 	if cur != "" {
 		vals := cssTrimWS(cssParseComponents(cur))
 		if len(vals) == 1 {

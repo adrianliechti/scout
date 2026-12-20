@@ -111,6 +111,11 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		v = tv // the position option layout chose (css_anchor.go)
 	}
 	// resolved values that differ from the computed ones
+	if v == "currentcolor" {
+		if p := cssProps[name]; p != nil && p.kind == pkColor {
+			return c.cssGet(es, "color") // (inherited colors keep the keyword)
+		}
+	}
 	switch name {
 	case "caret-color":
 		if v == "auto" {
@@ -449,6 +454,10 @@ func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 	if ps := c.cssParentStyle(es); ps != nil {
 		return c.cssGet(ps, prop)
 	}
+	if prop == "color" {
+		// CanvasText, in the root's color scheme
+		return c.cssColorIn(es, cssInitial(prop), "")
+	}
 	return cssInitial(prop)
 }
 
@@ -589,10 +598,12 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	ex, _, _, ok := es.cascaded(name, nil, false)
 	var v string
 	valid := true
+	own := true // v is not the parent's computed value
 	if !ok {
 		if inherits {
 			if ps := c.cssParentStyle(es); ps != nil {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -600,7 +611,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			valid = false
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	} else {
 		raw := ex.value
@@ -608,6 +619,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		case "inherit", "unset":
 			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -621,15 +633,40 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			}
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	}
 	if !valid {
 		es.values()[key] = cssInvalidCustom
 		return "", false
 	}
+	if own && reg != nil && reg.syntax == "<color>" {
+		v = c.cssRegisteredColor(es, v)
+	}
 	es.values()[key] = v
 	return v, true
+}
+
+// cssRegisteredColor computes the value of a custom property registered
+// as a <color>, as Chrome does: a color computes where it is declared (in
+// that element's color scheme, which light-dark() and system colors
+// follow), and descendants inherit the computed color; currentcolor stays
+// the keyword, each element's own color.
+func (c *Context) cssRegisteredColor(es *cssElemStyle, v string) string {
+	vals := cssTrimWS(cssParseComponents(v))
+	if len(vals) != 1 {
+		return v
+	}
+	if vals[0].isIdent("currentcolor") {
+		return "currentcolor"
+	}
+	if _, ok := cssColorSpecified(&vals[0]); !ok {
+		return v
+	}
+	if cssSchemeDependent(v) && c.cssColorIn(es, v, "currentcolor") == "currentcolor" {
+		return "currentcolor" // light-dark(currentcolor, ...)
+	}
+	return c.cssColorIn(es, v, "") // (a color that reads currentcolor stays as specified)
 }
 
 // cssSubstituteVars replaces var() functions in a value. It reports false
@@ -966,6 +1003,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	if strings.EqualFold(spec, "-webkit-fill-available") {
 		spec = "stretch" // a legacy alias
 	}
+	if info.hasColors {
+		spec = c.cssSchemeIn(es, spec) // light-dark() and system colors in them
+	}
 	switch prop {
 	case "display":
 		return c.cssComputeDisplay(es, spec)
@@ -984,7 +1024,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if strings.EqualFold(spec, "currentcolor") {
 			return c.cssInherited(es, "color")
 		}
-		return cssColorComputed(spec, c.cssInherited(es, "color"))
+		return c.cssColorIn(es, spec, c.cssInherited(es, "color"))
 	case "position":
 		return spec
 	case "writing-mode":
@@ -1047,7 +1087,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 					t = c.cssResolveURLs(t, base)
 				}
 			default:
-				t = cssColorComputed(t, c.cssGet(es, "color"))
+				t = c.cssColorIn(es, t, c.cssGet(es, "color"))
 			}
 			parts = append(parts, t)
 		}
@@ -1117,9 +1157,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	switch info.kind {
 	case pkColor:
 		if strings.EqualFold(spec, "currentcolor") {
+			if info.inherited {
+				// inherited as the keyword: each element's own color
+				// (resolved by getComputedStyle and the layout style)
+				return "currentcolor"
+			}
 			return c.cssGet(es, "color")
 		}
-		return cssColorComputed(spec, c.cssGet(es, "color"))
+		if info.inherited && cssSchemeDependent(spec) && c.cssColorIn(es, spec, "currentcolor") == "currentcolor" {
+			return "currentcolor" // light-dark(currentcolor, ...)
+		}
+		return c.cssColorIn(es, spec, c.cssGet(es, "color"))
 	case pkBorderWidth:
 		switch spec {
 		case "thin":
@@ -1160,6 +1208,14 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return cssComputeTimes(spec)
 	}
 	return c.cssComputeAny(es, prop, spec, base)
+}
+
+// cssSchemeColorProps are the properties that are not colors but have
+// colors (shadows, filters, gradients): their light-dark() functions and
+// system colors are resolved in the element's color scheme.
+var cssSchemeColorProps = []string{
+	"background-image", "mask-image", "border-image-source", "list-style-image", "shape-outside", "box-shadow",
+	"text-shadow", "filter", "backdrop-filter", "scrollbar-color", "-webkit-box-reflect",
 }
 
 // cssComputeMathValue computes a math function of numbers, angles, times
@@ -1380,7 +1436,7 @@ func cssComputeGradient(v *cssValue) {
 			}
 			x := p[0]
 			if _, kw, ok := cssParseColor(&x); ok && kw == "" && !(x.isToken(tkIdent) && cssGradientKeyword(x.tok.value)) {
-				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "")
+				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "", false) // (scheme resolved: cssSchemeIn)
 				continue
 			} else if ok && kw == "currentcolor" {
 				color = "currentcolor"

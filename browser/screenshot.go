@@ -251,9 +251,22 @@ func (c *Context) paintImages(fetched map[string]image.Image, scale float64, dep
 	}
 }
 
+// frameCanvas is the color of the canvas of a frame's document (tree)
+// where it has no background: transparent, the frame element (b) shows
+// its container's background through, as in Chrome, unless the frame
+// element's color scheme is not its document root's: then the document's
+// Canvas (css-color-adjust-1 §2.2).
+func frameCanvas(b *layout.Box, tree *layout.Tree) color.NRGBA {
+	if tree.Root != nil && tree.Root.Style != nil && b.Style != nil && tree.Root.Style.DarkScheme != b.Style.DarkScheme {
+		return paint.CanvasColor(tree)
+	}
+	return color.NRGBA{}
+}
+
 // frameImage paints the document of the frame element n at its content
 // box's size, transparent where the document has no background (an
-// iframe shows its container's background through, as in Chrome).
+// iframe shows its container's background through, as in Chrome; see
+// frameCanvas).
 func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale float64, depth int) image.Image {
 	if depth >= maxPaintedFrameDepth {
 		return nil
@@ -283,7 +296,7 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
-		Background:    color.NRGBA{},
+		Background:    frameCanvas(b, tree),
 		Image:         cc.paintImages(fetched, scale, depth+1),
 		URLImage:      ly.paintable,
 		MediaControls: cc.mediaControls,
@@ -695,9 +708,16 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 				// HTML ancestors (fill set on a wrapping icon element)
 				return c.cssGet(c.cssStyleOf(e, ""), name)
 			}
-			spec, _, inherit := c.cssSpecified(c.cssStyleOf(e, ""), name)
+			es := c.cssStyleOf(e, "")
+			spec, _, inherit := c.cssSpecified(es, name)
 			if inherit {
 				return ""
+			}
+			switch name {
+			case "fill", "stroke", "stop-color", "flood-color", "lighting-color":
+				// light-dark() and system colors in the element's color
+				// scheme
+				spec = c.cssSchemeIn(es, spec)
 			}
 			return spec
 		},

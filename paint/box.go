@@ -127,7 +127,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 		p.boxShadows(dst, b, o, rad, bw, false)
 	}
 	if bg && native && b.Node.Data == "select" {
-		p.fillRounded(dst, o, rad, p.col(white)) // menu lists are white whatever their background-color
+		p.fillRounded(dst, o, rad, p.col(controls(st).fill)) // menu lists are white (dark: gray) whatever their background-color
 	} else if bg && hasBackground(st) {
 		p.background(dst, b, o, rad, bw)
 	}
@@ -169,6 +169,24 @@ func (p *painter) borderWidths(b *layout.Box, first, last bool) [4]float64 {
 func nativeControl(b *layout.Box) bool {
 	n := b.Node
 	return b.Style.NativeAppearance && n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data != "iframe"
+}
+
+// nativeBorder returns the color of a native control's border: Chrome's
+// gray, which in the dark color scheme is lighter for text fields and
+// menu lists and the button face's for buttons.
+func nativeBorder(b *layout.Box) color.NRGBA {
+	cc := controls(b.Style)
+	switch n := b.Node; {
+	case n.Data == "button":
+		return cc.button
+	case n.Data == "input":
+		t, _ := attr(n, "type")
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "button", "submit", "reset", "color", "file", "image":
+			return cc.button
+		}
+	}
+	return cc.border
 }
 
 // selfPainted reports whether a native control draws its whole look in
@@ -485,7 +503,9 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		if native {
 			// the native gray, as opaque as the UA's border color (less
 			// for disabled controls)
-			cols[i] = p.col(color.NRGBA{0x76, 0x76, 0x76, st.BorderCol[i].A})
+			g := nativeBorder(b)
+			g.A = st.BorderCol[i].A
+			cols[i] = p.col(g)
 			continue
 		}
 		base := st.BorderCol[i]

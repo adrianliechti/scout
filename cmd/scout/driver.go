@@ -46,6 +46,7 @@ flags:`)
 	ua := fs.String("user-agent", "", "default user agent (default: scout.UserAgent, Chrome on macOS)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	viewport := fs.String("viewport", "1920x1080", "default viewport (window) size WxH")
+	dark := fs.Bool("dark", false, "prefer the dark color scheme (prefers-color-scheme: dark): pages that support it render dark")
 	navTimeout := fs.Duration("nav-timeout", 60*time.Second, "network timeout of a request")
 	scriptTimeout := fs.Duration("script-timeout", 30*time.Second, "max run time of one synchronous script task")
 	logLevel := fs.String("log", "warn", "log level: debug, info, warn, error")
@@ -90,6 +91,7 @@ flags:`)
 			ScriptTimeout:     *scriptTimeout,
 			ViewportWidth:     w,
 			ViewportHeight:    h,
+			PrefersDark:       *dark,
 			Logger:            logger,
 		},
 		URLBase:      *urlBase,
