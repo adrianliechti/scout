@@ -31,6 +31,9 @@ type builder struct {
 	// the previous boxes of the nodes whose entries the build replaced
 	// (the map of boxes is the previous layout's)
 	replaced map[*html.Node]*Box
+
+	// vertical: a box built has a vertical writing mode
+	vertical bool
 }
 
 // markerSrc is what a list item's marker is made from.
@@ -124,6 +127,16 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	}
 	b := &Box{Node: n, Style: st, made: madeIn(parent)}
 	disp := st.Display
+	// a box in another writing mode than its parent is an independent
+	// formatting context, an inline one an inline-block
+	// (css-writing-modes-4 §3.3)
+	wmRoot := parent != nil && parent.Style != nil && st.WritingMode != parent.Style.WritingMode
+	if wmRoot && disp == DisplayInline && !isReplacedTag(n) {
+		disp = DisplayInlineBlock
+	}
+	if st.WritingMode.Vertical() {
+		bd.vertical = true
+	}
 	blockify := parent == nil || st.isOutOfFlow() || st.Float != FloatNone || parent.blockifiesItems()
 	if blockify {
 		disp = blockified(disp)
@@ -187,7 +200,8 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
-		b.kind == kBlock && st.multicol() // a multi-column container
+		b.kind == kBlock && st.multicol() || // a multi-column container
+		wmRoot
 	if b.kind == kInline {
 		b.bfcRoot = false
 	}

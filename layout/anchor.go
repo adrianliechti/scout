@@ -863,9 +863,10 @@ func (lc *lctx) placeAnchored(b *Box, cr Rect, cbFixed bool, cbBox *Box, sx, sy 
 		if !hSpec && py.stretches() && b.kind != kReplaced && b.kind != kTable && us.Height.IsAuto() {
 			cons.h = b.clampH(math.Max(0, py.hi-py.lo-b.mV()), base.H)
 		}
-		lc.layout(b, cons, nil, 0, 0)
-		x := px.place(b.W, b.Margin[Left], b.Margin[Right], sx+b.static.fx*(b.static.w-b.W-b.mH())+b.Margin[Left])
-		y := py.place(b.H, b.Margin[Top], b.Margin[Bottom], sy+b.static.fy*(b.static.h-b.H-b.mV())+b.Margin[Top])
+		lc.layoutOutOfFlow(b, cons)
+		sp := b.staticPos()
+		x := px.place(b.W, b.Margin[Left], b.Margin[Right], sx+sp.fx*(sp.w-b.W-b.mH())+b.Margin[Left])
+		y := py.place(b.H, b.Margin[Top], b.Margin[Bottom], sy+sp.fy*(sp.h-b.H-b.mV())+b.Margin[Top])
 		if px.autoMarg && px.okLo && px.okHi {
 			if free := px.hi - px.lo - b.W; free > 0 {
 				b.Margin[Left], b.Margin[Right] = free/2, free/2

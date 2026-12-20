@@ -107,10 +107,6 @@ func (b *Box) ownXform() Xform {
 	if !b.transformed() {
 		return Identity
 	}
-	if b.kind == kText {
-		r := b.Parent.ContentBox()
-		return Xform{B: 1, C: -1, E: r.Right() + r.Y, F: r.Y - r.X}
-	}
 	t := b.Style.Transform
 	r := b.BorderBox()
 	ox, _ := t.Origin[0].Resolve(r.W)
@@ -137,7 +133,7 @@ func (b *Box) ownXform() Xform {
 // shares its element's style, but not its transform.
 func (b *Box) transformed() bool {
 	if b.kind == kText {
-		return b.Parent != nil && b.Parent.verticalText()
+		return false
 	}
 	return b.Style.Transform != nil
 }

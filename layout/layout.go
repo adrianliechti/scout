@@ -48,6 +48,9 @@ type Tree struct {
 	all   map[*html.Node][]*Box
 	paint *paintList
 	lc    *lctx
+	// vertical: the tree has boxes in vertical writing modes, laid out in
+	// logical coordinates (writing.go)
+	vertical bool
 }
 
 // Layout lays out the document of root (a document node or its root
@@ -136,8 +139,22 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	lc.scroller, _ = s.(Scroller)
 	lc.anchorer, _ = s.(Anchorer)
 	r := t.Root
-	lc.layout(r, cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}, nil, 0, 0)
+	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
+	t.vertical = bd.vertical || prev != nil && prev.vertical
+	if t.vertical {
+		// the initial containing block takes the root's writing mode
+		// (css-writing-modes-4 §8)
+		wm := r.Style.physical().WritingMode
+		lc.toLayout(r, wm)
+		if wm.Vertical() {
+			rc.cbW, rc.cbH = lc.vh, lc.vw
+		}
+	}
+	lc.layout(r, rc, nil, 0, 0)
 	r.x, r.y = r.Margin[Left], r.Margin[Top]
+	if t.vertical {
+		lc.toPhysical(r, lc.vw, lc.vh)
+	}
 	lc.position()
 	return t
 }
@@ -572,7 +589,28 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		return
 	}
 	lc.layouts++
-	b.edges(c.cbW)
+	if b.wmRoot() {
+		lc.layoutWMRoot(b, c)
+	} else {
+		b.edges(c.cbW)
+		lc.dispatch(b, c, f, fx, fy)
+	}
+	switch {
+	case b.bfcRoot:
+		if b.laidOut {
+			b.keep(b.cur)
+		}
+		b.cur, b.laidOut = b.result(c), true
+	case inFlow:
+		b.cur, b.laidOut = b.result(c), true
+		b.cur.noFloats = len(f.list) == 0
+	default:
+		b.laidOut = false
+	}
+}
+
+// dispatch lays out b by its kind, its edges set.
+func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
 	switch b.kind {
 	case kFlex:
 		lc.layoutFlex(b, c)
@@ -586,18 +624,6 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		lc.layoutRubyCol(b, c)
 	default:
 		lc.layoutFlow(b, c, f, fx, fy)
-	}
-	switch {
-	case b.bfcRoot:
-		if b.laidOut {
-			b.keep(b.cur)
-		}
-		b.cur, b.laidOut = b.result(c), true
-	case inFlow:
-		b.cur, b.laidOut = b.result(c), true
-		b.cur.noFloats = len(f.list) == 0
-	default:
-		b.laidOut = false
 	}
 }
 
@@ -1015,22 +1041,32 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue
 		}
-		x0 := f.X
+		// along the inline axis, from the fragment's start
+		x, length := f.X, f.W
+		if f.Vertical {
+			x, length = f.Y, f.H
+		}
+		x0 := x
 		if start > f.Start {
 			x0 += t.textWidth(b, n.Data[f.Start:f.End], min(start, f.End)-f.Start)
 		}
-		x1 := f.X + f.W
+		x1 := x + length
 		if end < f.End {
-			x1 = f.X + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
+			x1 = x + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
 		}
 		if x1 < x0 {
 			x1 = x0
 		}
-		if f.RTL {
-			// right to left: offsets run from the right edge
-			x0, x1 = 2*f.X+f.W-x1, 2*f.X+f.W-x0
+		if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
+			// right to left (sideways-lr: upwards): offsets run from the
+			// end edge
+			x0, x1 = 2*x+length-x1, 2*x+length-x0
 		}
-		out = append(out, b.Xform().Rect(Rect{x0, f.Y, x1 - x0, f.H}))
+		r := Rect{x0, f.Y, x1 - x0, f.H}
+		if f.Vertical {
+			r = Rect{f.X, x0, f.W, x1 - x0}
+		}
+		out = append(out, b.Xform().Rect(r))
 	}
 	return out
 }
@@ -1044,24 +1080,34 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 	}
 	best := 0
 	for i, f := range b.Frags {
-		if y >= f.Y && y < f.Y+f.H {
+		// the fragment across the block axis (y; x in vertical lines,
+		// whose block axis may run leftwards)
+		bp, b0, b1 := y, f.Y, f.Y+f.H
+		if f.Vertical {
+			bp, b0, b1 = x, f.X, f.X+f.W
+		}
+		if bp >= b0 && bp < b1 {
 			best = i
 			break
 		}
-		if y >= f.Y {
+		if bp >= b0 != (f.Vertical && b.Style.WritingMode.FlowRL()) {
 			best = i
 		}
 	}
 	f := b.Frags[best]
-	if f.RTL {
-		x = 2*f.X + f.W - x // offsets run from the right edge
+	fx, fw := f.X, f.W
+	if f.Vertical {
+		x, fx, fw = y, f.Y, f.H
+	}
+	if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
+		x = 2*fx + fw - x // offsets run from the end edge
 	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
 		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
-		if f.X+w > x {
+		if fx+w > x {
 			pw := t.textWidth(b, n.Data[f.Start:f.End], prev-f.Start)
-			if x-(f.X+pw) < f.X+w-x {
+			if x-(fx+pw) < fx+w-x {
 				return prev, true
 			}
 			return off, true
@@ -1093,6 +1139,13 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 	}
 	off = min(max(off, f.Start), f.End)
 	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	if f.Vertical {
+		// a vertical line's caret is a zero-height rectangle across it
+		if b.Style.WritingMode == SidewaysLR {
+			return Rect{X: f.X, Y: f.Y + f.H - w, W: f.W}, true
+		}
+		return Rect{X: f.X, Y: f.Y + w, W: f.W}, true
+	}
 	if f.RTL {
 		return Rect{X: f.X + f.W - w, Y: f.Y, H: f.H}, true
 	}

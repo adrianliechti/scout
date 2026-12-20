@@ -802,8 +802,6 @@ type Style struct {
 	LetterSpacing  float64
 	WordSpacing    float64
 	TextTransform  TextTransform
-	VerticalRL     bool // vertical-rl with sideways text
-	Vertical       bool // any vertical writing mode (direction then runs vertically)
 	WhiteSpace     WhiteSpace
 	WordBreak      WordBreak
 	OverflowWrap   OverflowWrap
@@ -813,6 +811,13 @@ type Style struct {
 	VerticalAlign  VerticalAlign
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
+
+	// WritingMode is writing-mode, TextOrientation text-orientation and
+	// TextCombine text-combine-upright: all (writing.go)
+	WritingMode     WritingMode
+	TextOrientation TextOrientation
+	TextCombine     bool
+
 	// RubyUnder is ruby-position: under (annotations below their base);
 	// RubyAlign is ruby-align; RubyNoOverhang is ruby-overhang: none
 	RubyUnder      bool
@@ -957,6 +962,10 @@ type Style struct {
 	// MenuList: a drop-down <select> with a (native or author-styled)
 	// menu list appearance, not appearance: none
 	MenuList bool
+
+	// twins: the style's twins in the writing modes it is laid out in, or
+	// the physical style of a twin (writing.go)
+	twins *styleTwins
 }
 
 // Contain flags (css-contain-2). Layout and paint containment make the box
@@ -1138,8 +1147,7 @@ func Inherit(parent *Style) *Style {
 	s.LineHeightZero = parent.LineHeightZero
 	s.LetterSpacing = parent.LetterSpacing
 	s.WordSpacing = parent.WordSpacing
-	s.VerticalRL = parent.VerticalRL
-	s.Vertical = parent.Vertical
+	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
 	s.TextTransform = parent.TextTransform
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak

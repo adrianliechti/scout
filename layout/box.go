@@ -147,6 +147,20 @@ type Box struct {
 	stick  *StickyConstraint // a sticky positioned box's (absPass)
 	text   *textData
 
+	// writing modes (writing.go): the writing mode of the coordinates
+	// the box is laid out in, whether its geometry is mapped to physical
+	// coordinates (and its layout-space geometry, kept for the next
+	// layout), and an out-of-flow box's static position mapped from a
+	// vertical container's coordinates
+	owm        WritingMode
+	phys       bool
+	lg         *logicalGeom
+	staticPhys staticPos
+	// inner: the box is being laid out in its own writing mode; orthoIntr
+	// are an orthogonal flow's intrinsic contributions to its parent
+	inner     bool
+	orthoIntr *[2]float64
+
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
 
@@ -190,8 +204,10 @@ type Marker struct {
 // Line is a line box.
 type Line struct {
 	X, Y, W, H float64 // document coordinates
-	Baseline   float64 // document y of the baseline
+	Baseline   float64 // document y of the baseline (x when Vertical)
 	rx, ry, rb float64 // relative to the container's border box
+	// Vertical: the line runs vertically (a vertical writing mode)
+	Vertical bool
 }
 
 // Frag is a fragment of an inline box or text run on one line. For text,
@@ -200,7 +216,10 @@ type Line struct {
 type Frag struct {
 	Rect
 	Line     int     // index in the container's Lines
-	Baseline float64 // document y
+	Baseline float64 // document y (x when Vertical)
+	// Vertical: the fragment is on a vertical line (a vertical writing
+	// mode): its text runs down its rectangle, or up in sideways-lr
+	Vertical bool
 	// Text runs: the rendered (collapsed, transformed) text and its range
 	// of the node's data.
 	Text       string

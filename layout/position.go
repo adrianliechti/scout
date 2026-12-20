@@ -72,8 +72,9 @@ func (lc *lctx) placeAbs(b *Box) {
 			stx, sty = stx+p.scrollX, sty+p.scrollY
 		}
 	}
-	sx, sy := stx+b.static.x, sty+b.static.y
-	if !b.static.set {
+	static := b.staticPos()
+	sx, sy := stx+static.x, sty+static.y
+	if !static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
 	var x, y float64
@@ -103,7 +104,7 @@ func (lc *lctx) placeAbs(b *Box) {
 		if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
 			c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
 		}
-		lc.layout(b, c, nil, 0, 0)
+		lc.layoutOutOfFlow(b, c)
 		switch {
 		case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
 			free := cbW - left - right - b.W
@@ -120,7 +121,7 @@ func (lc *lctx) placeAbs(b *Box) {
 		case okR:
 			x = cr.X + cbW - right - b.Margin[Right] - b.W
 		default:
-			x = sx + b.static.fx*(b.static.w-b.W-b.mH()) + b.Margin[Left]
+			x = sx + static.fx*(static.w-b.W-b.mH()) + b.Margin[Left]
 		}
 		switch {
 		case okT && okB && st.Margin[Top].IsAuto() && st.Margin[Bottom].IsAuto():
@@ -137,7 +138,7 @@ func (lc *lctx) placeAbs(b *Box) {
 		case okB:
 			y = cr.Y + cbH - bottom - b.Margin[Bottom] - b.H
 		default:
-			y = sy + b.static.fy*(b.static.h-b.H-b.mV()) + b.Margin[Top]
+			y = sy + static.fy*(static.h-b.H-b.mV()) + b.Margin[Top]
 		}
 		b.insets = [4]float64{
 			Top:    y - b.Margin[Top] - cr.Y,
@@ -243,8 +244,13 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 // padding box width) to 0.
 func (b *Box) ScrollsRTL() bool {
 	st := b.Style
-	if st == nil || st.Vertical || b.Field != nil {
+	if st == nil || b.Field != nil {
 		return false
+	}
+	if st.WritingMode.Vertical() {
+		// blocks flowing right to left start at the right
+		// (css-writing-modes-4 §7.1)
+		return st.WritingMode.FlowRL()
 	}
 	rtl := st.RTL
 	if b.kind == kFlex {

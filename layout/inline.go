@@ -439,12 +439,13 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	st := it.box.Style
 	text := it.text[:a.twe]
 	run := st.NewRun(it.m.f, it.m.size)
+	vert := uprightText(st)
 	x := 0.0
 	cut := -1
 	reshaped := false
 	for p := a.ts; p < a.twe; {
 		before := run
-		n, cw := run.Cluster(text[p:])
+		n, cw := clusterIn(&run, st, vert, text[p:])
 		if x+cw > w {
 			switch q, qw := innerFit(before, text[p:p+n], w-x); {
 			case q > 0:
@@ -810,12 +811,12 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 				ab.static = staticPos{x: cx, y: oy + y, set: true}
 			case lineHasContent(d, atoms[:i]):
 				ab.static = staticPos{x: ox, y: oy + y + h, set: true}
-				if b.Style.RTL && !b.Style.Vertical {
+				if b.Style.RTL {
 					ab.static.w, ab.static.fx = b.W-b.bpH(), 1
 				}
 			default:
 				ab.static = staticPos{x: ox + left, y: oy + y, set: true}
-				if b.Style.RTL && !b.Style.Vertical {
+				if b.Style.RTL {
 					ab.static.w, ab.static.fx = availW, 1
 				}
 			}
@@ -848,7 +849,48 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		}
 	}
 	*stack = next
+	if st.WritingMode == VerticalLR {
+		// the line's over side (right) is its block-end side
+		mirrorLine(d, atoms, active, lineIdx, oy+y, h)
+		baseline = h - baseline
+	}
 	return h, baseline
+}
+
+// mirrorLine turns what finishLine placed on a line of a vertical-lr
+// container (whose line-over side, the right, is its block-end side)
+// around the line's middle: it was aligned with the over side toward
+// the block start, as in the other writing modes (css-writing-modes-4
+// §4.3). top and h are the line's top and height.
+func mirrorLine(d *ifcData, atoms []atom, active []int, line int, top, h float64) {
+	mid := 2*top + h
+	done := map[*Box]bool{}
+	flip := func(b *Box) {
+		if done[b] {
+			return
+		}
+		done[b] = true
+		if !b.IsInline() {
+			b.y = mid - b.y - b.H
+			return
+		}
+		for i := range b.Frags {
+			if f := &b.Frags[i]; f.Line == line {
+				f.ry, f.rb = mid-f.ry-f.H, mid-f.rb
+			}
+		}
+	}
+	for _, a := range atoms {
+		switch a.kind {
+		case iText, iOpen, iAtomic, iBreak:
+			flip(d.items[a.it].box)
+		case iClose:
+			flip(d.items[d.items[a.it].parent].box)
+		}
+	}
+	for _, oi := range active {
+		flip(d.items[oi].box)
+	}
 }
 
 // alignShift returns the offset text-align gives a line's content with
@@ -954,6 +996,9 @@ func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
 		ln := &b.Lines[i]
 		ln.X, ln.Y = ox+ln.rx, oy+ln.ry
 		ln.Baseline = oy + ln.rb
+		if ln.Vertical {
+			ln.Baseline = ox + ln.rb
+		}
 	}
 	// relative offsets of inline boxes move their descendants too
 	var walk func(p *Box, adx, ady float64)
@@ -971,6 +1016,9 @@ func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
 				fr := &ch.Frags[i]
 				fr.X, fr.Y = ox+fr.rx+dx, oy+fr.ry+dy
 				fr.Baseline = oy + fr.rb + dy
+				if fr.Vertical {
+					fr.Baseline = ox + fr.rb + dx
+				}
 			}
 			ch.ax, ch.ay = ox, oy
 			walk(ch, dx, dy)

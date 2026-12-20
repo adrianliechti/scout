@@ -134,6 +134,7 @@ var (
 	calcPtr   = reflect.TypeFor[*Calc]()
 	anchorPtr = reflect.TypeFor[*AnchorExpr]()
 	fontPtr   = reflect.TypeFor[*font.Font]()
+	twinsPtr  = reflect.TypeFor[*styleTwins]()
 )
 
 // deepEqual compares two values of a style field. Unlike
@@ -170,6 +171,9 @@ func deepEqual(a, b reflect.Value) bool {
 		}
 		return true
 	case reflect.Pointer:
+		if a.Type() == twinsPtr {
+			return true // (a cache)
+		}
 		if a.IsNil() || b.IsNil() {
 			return a.IsNil() == b.IsNil()
 		}

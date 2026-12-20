@@ -27,13 +27,6 @@ func (s *strut) addStrut(o strut) {
 
 func (s strut) sum() float64 { return s.pos + s.neg }
 
-// verticalText handles labels consisting of a single text run. Lay the
-// run out along the block's height and turn it at the content box's
-// upper right corner (ownXform), before applying any CSS transforms.
-func (b *Box) verticalText() bool {
-	return b.Style.VerticalRL && b.inlineFC && len(b.Children) == 1 && b.Children[0].kind == kText
-}
-
 // layoutFlow lays out a block container.
 func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	b.W = lc.resolveWidth(b, c)
@@ -53,14 +46,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	// (fx, fy): b's border-box origin in BFC coordinates
 	var contentH float64
 	b.hasBaseline = false
-	if b.verticalText() {
-		if !hasDefH {
-			_, extent := lc.inlineIntrinsic(b)
-			cbH = b.clampH(extent+b.bpV(), c.cbH) - b.bpV()
-		}
-		lc.layoutInline(b, cbH, cw, &floats{}, 0, 0)
-		contentH = cbH
-	} else if b.inlineFC {
+	if b.inlineFC {
 		contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
 	} else if n, colW, gap := b.columns(cw); n > 1 {
 		contentH = lc.layoutColumns(b, n, colW, gap, cbH, f, fx+ox, fy+oy)
@@ -372,7 +358,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
 			if ch.Style.Display.IsInlineLevel() {
 				ch.static.x += alignShift(b.Style, cw) // on an empty line
-			} else if b.Style.RTL && !b.Style.Vertical {
+			} else if b.Style.RTL {
 				// right to left: a block-level box starts at the right
 				ch.static.w, ch.static.fx = cw, 1
 			}

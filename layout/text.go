@@ -98,6 +98,12 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 		m.lh = fm.LineHeight
 	}
 	m.space = f.Advance(' ', size) + st.WordSpacing + st.LetterSpacing
+	if st.CentralBaseline() {
+		// vertical text aligns on the central baseline, halfway through
+		// the font's height (Blink's FontMetrics::FloatAscent(kCentral))
+		h := m.asc + m.desc
+		m.asc, m.desc = h/2, h/2
+	}
 	lc.fm[st] = m
 	return m
 }
@@ -322,6 +328,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 	// a ligature joins characters only within a segment's word: never
 	// across a soft wrap opportunity (Style.ShapeEnd)
 	run := st.NewRun(m.f, m.size)
+	vert := uprightText(st)
 	x := 0.0
 	pos := 0
 	advance := func(end int) float64 {
@@ -332,7 +339,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 				pos++
 				continue
 			}
-			n, w := run.Cluster(text[pos:end])
+			n, w := clusterIn(&run, st, vert, text[pos:end])
 			x += w
 			pos += n
 		}
@@ -370,6 +377,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		return snap(w + float64(strings.Count(s[:at], " "))*m.space)
 	}
 	run := st.NewRun(m.f, m.size)
+	vert := uprightText(st)
 	lim := len(s) // where the piece ligatures may join in ends
 	if run.Ligating() {
 		lim = 0
@@ -384,7 +392,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 		if pos >= lim {
 			lim = st.ShapeEnd(s, pos)
 		}
-		n, cw := run.Cluster(s[pos:lim])
+		n, cw := clusterIn(&run, st, vert, s[pos:lim])
 		if pos+n > at { // inside a ligature
 			cw *= float64(utf8.RuneCountInString(s[pos:at])) / float64(utf8.RuneCountInString(s[pos:pos+n]))
 		}

@@ -636,9 +636,14 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TextOverflow = 1
 	}
 	st.Color = lyColor(get("color"))
-	st.VerticalRL = get("writing-mode") == "vertical-rl" && get("text-orientation") != "upright"
-	wm := get("writing-mode")
-	st.Vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
+	st.WritingMode = lyWritingModes[get("writing-mode")]
+	switch get("text-orientation") {
+	case "upright":
+		st.TextOrientation = layout.OrientUpright
+	case "sideways", "sideways-right":
+		st.TextOrientation = layout.OrientSideways
+	}
+	st.TextCombine = get("text-combine-upright") == "all"
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
@@ -790,10 +795,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		// the box's own start edge in the (horizontal) inline axis: its
 		// direction, or its block start when its writing is vertical
 		start := layout.AlignLeft
-		switch wm := get("writing-mode"); {
-		case wm == "vertical-rl" || wm == "sideways-rl":
+		switch wm := lyWritingModes[get("writing-mode")]; {
+		case wm.FlowRL():
 			start = layout.AlignRight
-		case strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways"):
+		case wm.Vertical():
 		case st.RTL:
 			start = layout.AlignRight
 		}
@@ -2585,6 +2590,11 @@ func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGB
 }
 
 // lyBlendModes are the mix-blend-mode keywords.
+// lyWritingModes are the writing modes by computed writing-mode (the
+// SVG 1.1 values compute to these).
+var lyWritingModes = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
+	"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR, "tb": layout.VerticalRL, "tb-rl": layout.VerticalRL}
+
 var lyBlendModes = map[string]layout.BlendMode{
 	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
 	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
