@@ -266,8 +266,9 @@ func (t *Tab) Stop() {
 // Reload reloads the page, or retries the navigation its error page is for.
 func (t *Tab) Reload() {
 	t.post(func() {
+		u := t.url()
 		t.mu.Lock()
-		failed := t.shown[t.page.URL()]
+		failed := t.shown[u]
 		t.mu.Unlock()
 		if failed == "" {
 			t.page.Reload(func(string, error) {})
@@ -467,14 +468,25 @@ func (t *Tab) signal(ch chan struct{}) {
 }
 
 // do runs fn on the page's event loop, if the page has a document, and
-// reports whether fn returned. When the page closes first, do returns at
-// once while fn may run still, later: what fn sets is not to be read then.
+// reports whether fn returned. fn runs before the tasks that the page has
+// queued (Page.DoFirst). The window's input and frames thus get through
+// while the page is busy. When the page closes first, do returns at once
+// while fn may run still, later: what fn sets is not to be read then.
 func (t *Tab) do(fn func(c *browser.Context)) bool {
-	return t.page.Do(func(c *browser.Context) {
+	return t.page.DoFirst(func(c *browser.Context) {
 		if c != nil {
 			fn(c)
 		}
 	}) == nil
+}
+
+// url returns the document's URL ("" without a document).
+func (t *Tab) url() string {
+	var u string
+	if !t.do(func(c *browser.Context) { u = c.URL().String() }) {
+		return ""
+	}
+	return u
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +604,7 @@ func (t *Tab) showError(failed string, err error) {
 	t.mu.Lock()
 	t.shown[u] = failed
 	t.mu.Unlock()
-	if t.page.URL() == u {
+	if t.url() == u {
 		return // retrying failed the same way
 	}
 	t.page.StartNavigation(u, "", func(string, error) {})
@@ -707,7 +719,6 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 
 // location reads the page's location.
 func (t *Tab) location() (Location, bool) {
-	urls, current := t.page.HistoryEntries()
 	var read Location
 	var iconURL string
 	var ran bool // (the page has a document)
@@ -718,12 +729,13 @@ func (t *Tab) location() (Location, bool) {
 		if !read.Loading {
 			iconURL = c.FaviconURL()
 		}
+		urls, current := c.History()
+		read.CanGoBack = current > 0
+		read.CanGoForward = current < len(urls)-1
 	}) || !ran {
 		return Location{}, false
 	}
 	loc := read
-	loc.CanGoBack = current > 0
-	loc.CanGoForward = current < len(urls)-1
 	t.mu.Lock()
 	if shown, ok := t.shown[loc.URL]; ok {
 		loc.URL = shown

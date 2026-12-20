@@ -43,6 +43,7 @@ type Page struct {
 	}
 
 	tasks     chan func()
+	first     chan func() // DoFirst's tasks, which go before those in tasks
 	closed    chan struct{}
 	closeOnce sync.Once
 
@@ -54,6 +55,7 @@ type Page struct {
 	ctx            *Context
 	js             scriptSwitch // SetScriptsEnabled (scripting.go)
 	pendingNav     *navRequest
+	firstNext      time.Time   // until then the page's queued tasks go before DoFirst's (firstShare)
 	fx             *pageFrames // browsing contexts (frames.go)
 	inflight       int
 	loaded         bool
@@ -162,6 +164,7 @@ func (b *Browser) newPage(browserContextID string, listed bool) *Page {
 		b:                b,
 		log:              b.log,
 		tasks:            make(chan func(), 1024),
+		first:            make(chan func(), 16),
 		closed:           make(chan struct{}),
 		subs:             map[int]func(Event){},
 		sessionStorage:   map[string]*storageArea{},
@@ -248,7 +251,19 @@ var ErrPageClosed = errors.New("page closed")
 
 // Do runs fn on the page's event loop with the current document context and
 // waits for it to return.
-func (p *Page) Do(fn func(c *Context)) error {
+func (p *Page) Do(fn func(c *Context)) error { return p.do(p.tasks, fn) }
+
+// DoFirst is Do for what a user waits on, such as a window's frames and
+// input. fn runs at a task boundary, between two tasks or two timers,
+// ahead of the tasks that the page has queued (network responses, scripts
+// and parsing), however many there are. Browsers render and take input
+// between tasks in the same way. A busy page keeps a share of its event
+// loop (firstShare), so fn can wait for the page's turn to end. DoFirst
+// calls run in order. A DoFirst call runs after a Do call only if it
+// starts after that Do returns.
+func (p *Page) DoFirst(fn func(c *Context)) error { return p.do(p.first, fn) }
+
+func (p *Page) do(queue chan func(), fn func(c *Context)) error {
 	done := make(chan struct{})
 	var panicVal any
 	task := func() {
@@ -261,7 +276,7 @@ func (p *Page) Do(fn func(c *Context)) error {
 		fn(p.ctx)
 	}
 	select {
-	case p.tasks <- task:
+	case queue <- task:
 	case <-p.closed:
 		return ErrPageClosed
 	}
@@ -285,9 +300,19 @@ func (p *Page) Do(fn func(c *Context)) error {
 func (p *Page) run() {
 	p.timer = time.NewTimer(time.Hour)
 	for {
+		p.runFirst()
 		p.runDueTimers()
 		p.handlePendingNav()
 		p.endOfTask()
+		// the page's turn (firstShare): its queued tasks go first
+		if len(p.first) > 0 && time.Now().Before(p.firstNext) {
+			select {
+			case fn := <-p.tasks:
+				p.runTask(fn)
+				continue
+			default:
+			}
+		}
 		wait := time.Hour
 		if d, ok := p.nextTimerDelay(); ok {
 			wait = d
@@ -300,6 +325,8 @@ func (p *Page) run() {
 		}
 		p.timer.Reset(wait)
 		select {
+		case fn := <-p.first:
+			p.runFirstTask(fn)
 		case fn := <-p.tasks:
 			p.runTask(fn)
 		case <-p.timer.C:
@@ -308,6 +335,41 @@ func (p *Page) run() {
 			return
 		}
 	}
+}
+
+// firstShare and firstTurn limit DoFirst tasks when the page has queued
+// tasks of its own. After a DoFirst task that took d, those tasks keep the
+// event loop for firstShare×d, up to firstTurn, before the next DoFirst
+// task can go ahead of them. A window's frames lay the page out again as
+// it changes. They thus take about a seventh of a busy page's time, as
+// much as they had behind its queue, but evenly: one comes at least every
+// firstTurn plus the task running. When the page has nothing queued, a
+// DoFirst task runs at once.
+const (
+	firstShare = 6
+	firstTurn  = 250 * time.Millisecond
+)
+
+// runFirst runs the DoFirst tasks that are waiting, at a task boundary,
+// unless it is the page's turn (firstShare). It runs only the tasks that
+// were queued when it started.
+func (p *Page) runFirst() {
+	for n := len(p.first); n > 0 && !time.Now().Before(p.firstNext); n-- {
+		select {
+		case fn := <-p.first:
+			p.runFirstTask(fn)
+		default:
+			return
+		}
+	}
+}
+
+// runFirstTask runs a DoFirst task and starts the page's turn after it.
+func (p *Page) runFirstTask(fn func()) {
+	start := time.Now()
+	p.runTask(fn)
+	end := time.Now()
+	p.firstNext = end.Add(min(firstShare*end.Sub(start), firstTurn))
 }
 
 func (p *Page) runDueTimers() {
@@ -601,13 +663,15 @@ func (p *Page) GoHistory(delta int) {
 
 // HistoryEntries returns the URLs in session history and the current index.
 func (p *Page) HistoryEntries() (urls []string, current int) {
-	_ = p.Do(func(c *Context) {
-		for _, e := range p.hist.entries {
-			urls = append(urls, e.href())
-		}
-		current = p.hist.idx
-	})
+	_ = p.Do(func(*Context) { urls, current = p.historyEntries() })
 	return
+}
+
+func (p *Page) historyEntries() (urls []string, current int) {
+	for _, e := range p.hist.entries {
+		urls = append(urls, e.href())
+	}
+	return urls, p.hist.idx
 }
 
 func (p *Page) resolveURL(raw string) (*url.URL, error) {

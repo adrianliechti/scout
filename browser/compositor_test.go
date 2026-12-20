@@ -211,8 +211,16 @@ func TestCompositorScroll(t *testing.T) {
 			}
 			w.check(p, fmt.Sprintf("scale %v, step %d (y %v)", scale, step, f.ScrollY))
 			// the window composites the sticky headings where they move to
-			// before the page has caught up
+			// before the page has caught up (once it has the tiles near the
+			// viewport: the out of view ones a frame paints depend on how
+			// fast it paints, as Budget allows)
 			if step%4 == 1 {
+				for g := f; g.More; {
+					if g, err = cp.Frame(o); err != nil {
+						t.Fatal(err)
+					}
+					w.apply(g)
+				}
 				ahead := min(f.ScrollY+90, f.Height-f.ViewportHeight)
 				pre := w.compose(f.ScrollX, ahead)
 				scrollPage(t, p, 0, ahead)

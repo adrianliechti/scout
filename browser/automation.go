@@ -44,6 +44,10 @@ func (c *Context) LoadState() (navigating, loaded bool, inflight int) {
 	return p.pendingNav != nil, p.loaded, p.inflight
 }
 
+// History returns what Page.HistoryEntries does: the URLs in the page's
+// session history and the current index. Call it on the event loop.
+func (c *Context) History() (urls []string, current int) { return c.page.historyEntries() }
+
 // Title returns the document's title.
 func (c *Context) Title() string { return c.documentTitle() }
 

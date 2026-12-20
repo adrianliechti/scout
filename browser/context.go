@@ -1412,6 +1412,8 @@ func (c *Context) runDueTimers() {
 		} else if !isNullish(t.fn) {
 			c.runScriptSource(toStr(t.fn), "")
 		}
+		// (each timer is a task: a window's frame or input can go between)
+		c.page.runFirst()
 		if c.page.pendingNav != nil {
 			return
 		}
