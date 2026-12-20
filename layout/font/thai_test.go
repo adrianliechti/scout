@@ -29,7 +29,7 @@ func TestShapeThai(t *testing.T) {
 		{"ป่ำ", "231:0:1300:0:0 277:0:0:-240:0 272:0:0:-240:0 254:0:1150:0:0"},
 		{"ภาษาไทย", "236:0:1350:0:0 254:3:1150:0:0 245:6:1350:0:0 254:9:1150:0:0 268:12:1030:0:0 227:15:1350:0:0 238:18:1200:0:0"},
 	} {
-		if got := dumpShaped(f.shape(tc.text, 0, scriptThai, 0, nil)); got != tc.want {
+		if got := dumpShaped(f.shape(tc.text, 0, scriptThai, otLanguage(""), 0, nil)); got != tc.want {
 			t.Errorf("%q:\n got %s\nwant %s", tc.text, got, tc.want)
 		}
 	}

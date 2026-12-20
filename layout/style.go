@@ -826,6 +826,9 @@ type Style struct {
 	// EmojiVariant is font-variant-emoji: which emoji characters and
 	// sequences show as emoji, in the system's color emoji font.
 	EmojiVariant font.EmojiVariant
+	// Lang is the content language (the lang attribute), whose glyph
+	// forms text of complex scripts takes (Run.Lang).
+	Lang string
 	// LineClamp is the -webkit-line-clamp of a legacy -webkit-box that
 	// clamps (Chrome lays it out as a block container): its content ends
 	// after that many lines (0: no clamp).
@@ -1134,6 +1137,7 @@ func Inherit(parent *Style) *Style {
 	s.Face = parent.Face
 	s.LigaturesOff, s.LigaturesOn = parent.LigaturesOff, parent.LigaturesOn
 	s.EmojiVariant = parent.EmojiVariant
+	s.Lang = parent.Lang
 	s.FontSize = parent.FontSize
 	s.FontWeight = parent.FontWeight
 	s.Italic = parent.Italic
@@ -1234,6 +1238,7 @@ func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run := f.NewRun(size)
 	run.LetterSpacing, run.WordSpacing = s.LetterSpacing, s.WordSpacing
 	run.Emoji = s.EmojiVariant
+	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
 	if s.LetterSpacing != 0 {
 		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn

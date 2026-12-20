@@ -35,7 +35,7 @@ func TestShapeKhmerMyanmar(t *testing.T) {
 		{scriptMyanmar, "မြန်မာ", "4122:0:64:0:0 4157:0:0:0:0 4117:6:64:0:0 4155:6:0:0:0 4122:12:64:0:0 4141:12:0:0:0"},
 		{scriptMyanmar, "ကြော", "4097:0:64:0:0 4157:0:0:0:0 4146:0:0:0:0 4141:0:0:0:0"},
 	} {
-		if got := dumpShaped(f.shape(tc.text, 0, tc.sc, 0, nil)); got != tc.want {
+		if got := dumpShaped(f.shape(tc.text, 0, tc.sc, otLanguage(""), 0, nil)); got != tc.want {
 			t.Errorf("%s %q:\n got %s\nwant %s", tc.sc.name, tc.text, got, tc.want)
 		}
 	}

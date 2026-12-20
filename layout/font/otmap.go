@@ -108,8 +108,8 @@ type stageMap struct {
 // planKey identifies a plan of a face.
 type planKey struct {
 	script   *otScript
-	lang     uint32
-	disabled Features // the optional ligature features turned off
+	lang     [2]uint32 // language system tags, preferred first
+	disabled Features  // the optional ligature features turned off
 }
 
 // otPlan is a compiled shape plan.
@@ -191,8 +191,10 @@ func (o *otFace) plan(f *Font, key planKey) *otPlan {
 func newPlan(o *otFace, key planKey) *otPlan {
 	p := &otPlan{face: o, script: key.script}
 	var langs []uint32
-	if key.lang != 0 {
-		langs = []uint32{key.lang}
+	for _, l := range key.lang {
+		if l != 0 {
+			langs = append(langs, l)
+		}
 	}
 	var ls [2]reader
 	for t, tbl := range []*otTable{&o.gsub, &o.gpos} {

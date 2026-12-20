@@ -31,6 +31,9 @@ type Run struct {
 	// Emoji is font-variant-emoji: which characters and sequences show as
 	// emoji (emoji.go), set as one cluster in a color font.
 	Emoji EmojiVariant
+	// Lang is the text's language (BCP 47), whose glyph forms complex
+	// scripts take (lang.go).
+	Lang string
 	// Hinted rounds the advances of a run in one face to whole pixels
 	// (Part.Hinted).
 	Hinted bool

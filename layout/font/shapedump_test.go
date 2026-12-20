@@ -57,7 +57,7 @@ func TestShapeDump(t *testing.T) {
 			}
 			fonts[parts[0]] = f
 		}
-		gs := f.shape(parts[2], 0, scripts[parts[1]], 0, nil)
+		gs := f.shape(parts[2], 0, scripts[parts[1]], otLanguage(""), 0, nil)
 		// clusters as character indices
 		idx := map[int32]int{}
 		n := 0

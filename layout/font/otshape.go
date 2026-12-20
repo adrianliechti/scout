@@ -87,9 +87,9 @@ type shapeKey struct {
 // measures them, painting draws them, and pages repeat them, as
 // Chrome's word cache does): it returns the glyphs of text, which the
 // caller must not change.
-func (f *Font) shapeCached(text string, pre rune, sc *otScript, disabled Features) []shapedGlyph {
+func (f *Font) shapeCached(text string, pre rune, sc *otScript, lang [2]uint32, disabled Features) []shapedGlyph {
 	f.load()
-	p := f.ot().plan(f, planKey{script: sc, lang: tagENG, disabled: disabled})
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
 	k := shapeKey{text: text}
 	switch gc := genCatOf(pre); {
 	case pre == 0:
@@ -104,7 +104,7 @@ func (f *Font) shapeCached(text string, pre rune, sc *otScript, disabled Feature
 	if ok {
 		return gs
 	}
-	gs = f.shape(text, pre, sc, disabled, nil)
+	gs = f.shape(text, pre, sc, lang, disabled, nil)
 	k.text = strings.Clone(text) // (not the page's text it is part of)
 	p.cacheMu.Lock()
 	if p.cache == nil || len(p.cache) >= maxShapeCache {
@@ -117,10 +117,10 @@ func (f *Font) shapeCached(text string, pre rune, sc *otScript, disabled Feature
 
 // shape shapes text, all of script sc and set in face f, appending its
 // glyphs to out; pre is the character before the text (0: none).
-func (f *Font) shape(text string, pre rune, sc *otScript, disabled Features, out []shapedGlyph) []shapedGlyph {
+func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabled Features, out []shapedGlyph) []shapedGlyph {
 	f.load()
 	o := f.ot()
-	p := o.plan(f, planKey{script: sc, lang: tagENG, disabled: disabled})
+	p := o.plan(f, planKey{script: sc, lang: lang, disabled: disabled})
 	b := bufferPool.Get().(*otBuffer)
 	defer bufferPool.Put(b)
 	b.reset()
@@ -217,10 +217,10 @@ var tagENG = tag("ENG ")
 
 // spaceGlyph returns the glyph and advance (font units) a space set
 // alone in script sc gets (shaped once per plan).
-func (f *Font) spaceGlyph(sc *otScript, disabled Features) (uint16, int32) {
-	p := f.ot().plan(f, planKey{script: sc, lang: tagENG, disabled: disabled})
+func (f *Font) spaceGlyph(sc *otScript, lang [2]uint32, disabled Features) (uint16, int32) {
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
 	p.spaceOnce.Do(func() {
-		if gs := f.shape(" ", ' ', sc, disabled, nil); len(gs) == 1 {
+		if gs := f.shape(" ", ' ', sc, lang, disabled, nil); len(gs) == 1 {
 			p.space, p.spaceAdv = gs[0].gid, gs[0].xAdv
 		} else {
 			gi := f.glyph(' ')

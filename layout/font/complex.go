@@ -103,6 +103,7 @@ type complexSpan struct {
 	face     *Font
 	seg      *segment
 	script   *otScript
+	lang     [2]uint32
 	disabled Features
 	clusters []complexCluster
 	glyphs   []Glyph
@@ -252,7 +253,7 @@ func (r *Run) complexSpace() (Glyph, float64, bool) {
 	} else if r.f != f {
 		return Glyph{}, 0, false
 	}
-	g, a := f.spaceGlyph(sp.script, sp.disabled)
+	g, a := f.spaceGlyph(sp.script, sp.lang, sp.disabled)
 	gl := Glyph{Font: f, ID: g}
 	if seg != nil {
 		gl.Bold, gl.Oblique = seg.Bold, seg.Oblique
@@ -344,8 +345,10 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 	if r.Ligatures&Clig == 0 {
 		disabled |= Clig
 	}
-	gs := f.shapeCached(text, r.last, sc, disabled)
-	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, disabled: disabled, glyphs: make([]Glyph, len(gs))}
+	lang := otLanguage(r.Lang)
+	gs := f.shapeCached(text, r.last, sc, lang, disabled)
+	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, lang: lang, disabled: disabled,
+		glyphs: make([]Glyph, len(gs))}
 	scale := r.size / f.advUpem
 	var bold, oblique bool
 	if seg != nil {

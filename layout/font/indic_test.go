@@ -78,7 +78,7 @@ func TestShapeIndic(t *testing.T) {
 		t.Run(set.font, func(t *testing.T) {
 			f := freefont(t, set.font, set.n)
 			for _, tc := range set.cases {
-				if got := dumpShaped(f.shape(tc.text, 0, tc.sc, 0, nil)); got != tc.want {
+				if got := dumpShaped(f.shape(tc.text, 0, tc.sc, otLanguage(""), 0, nil)); got != tc.want {
 					t.Errorf("%s %q:\n got %s\nwant %s", tc.sc.name, tc.text, got, tc.want)
 				}
 			}
@@ -132,5 +132,33 @@ func TestRunComplex(t *testing.T) {
 	n3, w3 := r.Cluster(s[n:])
 	if n2 != n3 || w2 != w3 {
 		t.Errorf("copies: %d %v, %d %v", n2, w2, n3, w3)
+	}
+}
+
+// TestShapeLanguage shapes Devanagari in the Sanskrit language system of
+// FreeSans, which forms रृ otherwise than the default one (HarfBuzz's
+// glyphs), and maps languages to their tags.
+func TestShapeLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		lang string
+		want [2]uint32
+	}{
+		{"", [2]uint32{tagENG}}, {"mr", [2]uint32{tag("MAR ")}}, {"ne-NP", [2]uint32{tag("NEP ")}},
+		{"ml", [2]uint32{tag("MAL "), tag("MLR ")}}, {"SA", [2]uint32{tag("SAN ")}}, {"sat", [2]uint32{tag("SAT ")}},
+		{"xx", [2]uint32{}},
+	} {
+		if got := otLanguage(tc.lang); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.lang, got, tc.want)
+		}
+	}
+	f := freefont(t, "FreeSans", 8536)
+	for _, tc := range []struct{ lang, want string }{
+		{"", "1469:0:435:0:0 1488:0:0:42:35"},
+		{"hi", "1469:0:435:0:0 1488:0:0:42:35"},
+		{"sa", "1432:0:921:0:0 7076:0:0:-327:-1"},
+	} {
+		if got := dumpShaped(f.shape("रृ", 0, scriptDevanagari, otLanguage(tc.lang), 0, nil)); got != tc.want {
+			t.Errorf("%q:\n got %s\nwant %s", tc.lang, got, tc.want)
+		}
 	}
 }
