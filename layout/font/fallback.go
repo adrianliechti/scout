@@ -1,6 +1,9 @@
 package font
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // Fallback faces: what a composite sets the characters its own faces and
 // its fallback face lack in, before that face's .notdef box. The embedded
@@ -55,4 +58,61 @@ func FallbackFace(r rune) *Font {
 		return f
 	}
 	return nil
+}
+
+var withEmoji struct {
+	sync.Mutex
+	m map[emojiKey]*Font
+}
+
+type emojiKey struct {
+	families string
+	weight   int
+	italic   bool
+}
+
+// LookupFamilies returns the font of a CSS font-family list, weight and
+// style, with the fallback faces of other scripts (WithFallback): the
+// embedded face Lookup picks, and the installed emoji fonts the list
+// names ("Noto Color Emoji", the generic emoji, EmojiFamily) where they
+// stand in it.
+func LookupFamilies(families []string, weight int, italic bool) *Font {
+	var parts []Part
+	known := false
+	for _, name := range families {
+		if _, ok := classOfName(name); ok {
+			known = true
+			continue
+		}
+		if p, ok := EmojiPart(name, known); ok {
+			parts = append(parts, p)
+		}
+	}
+	f, obl := Lookup(families, weight, italic)
+	if len(parts) == 0 {
+		return WithFallback(f, obl)
+	}
+	k := emojiKey{strings.Join(families, "\x00"), weight, italic}
+	withEmoji.Lock()
+	defer withEmoji.Unlock()
+	if c := withEmoji.m[k]; c != nil {
+		return c
+	}
+	if withEmoji.m == nil || len(withEmoji.m) > 256 {
+		withEmoji.m = map[emojiKey]*Font{}
+	}
+	c := NewComposite(parts, f, obl)
+	withEmoji.m[k] = c
+	return c
+}
+
+// EmojiPart returns the composite part of the installed emoji font a
+// font-family name names (EmojiFamily), ok false for none; after: the
+// list names it after a family the fallback face stands for.
+func EmojiPart(name string, after bool) (p Part, ok bool) {
+	e := EmojiFamily(name)
+	if e == nil {
+		return p, false
+	}
+	return Part{Font: e, Hinted: e.color != nil && e.color.bitmapOnly, After: after}, true
 }

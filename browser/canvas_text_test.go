@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Canvas text against Chrome 158: its measureText values for the fonts
@@ -729,5 +731,49 @@ const y = c.getContext('2d'); y.font = '40px Arial'; y.fillStyle = 'rgb(255, 0, 
 	}
 	if want := image.Rect(13, 17, 18, 45); ink.Empty() || iabs(ink.Min.X-want.Min.X) > 1 || iabs(ink.Min.Y-want.Min.Y) > 1 || iabs(ink.Max.X-want.Max.X) > 1 || iabs(ink.Max.Y-want.Max.Y) > 1 {
 		t.Errorf("screenshot: red text at %v, want %v", ink, want)
+	}
+}
+
+// Emoji in canvas text: set in the installed Noto Color Emoji and drawn
+// in its colors at the fill style's alpha, as Chrome 158 on Linux does
+// (fingerprinting scripts hash such pixels).
+func TestCanvasEmoji(t *testing.T) {
+	if e := font.EmojiFont(); e == nil || e.Name() != "NotoColorEmoji" {
+		t.Skip("Noto Color Emoji is not installed")
+	}
+	p := newCanvasPage(t, `<canvas id=c width=200 height=100></canvas><script>const g = c.getContext('2d');</script>`)
+	for _, tc := range []struct {
+		font, text string
+		want       [10]float64
+	}{
+		{`16px Arial`, "😀", [10]float64{19.963302612304688, 0, 20, 14, 3, 15, 4, 11.199999809265137, 0, -3}},
+		{`12px Arial`, "👨‍👩‍👧", [10]float64{14.97247314453125, 0, 15, 11, 3, 12, 3, 8.800000190734863, 0, -3}},
+		{`16px Arial`, "a😀b", [10]float64{37.76017761230469, 0, 37.86174011230469, 14, 3, 15, 4, 11.199999809265137, 0, -3}},
+		{`16px emoji`, "😀", [10]float64{20, 0, 20, 15, 4, 15, 4, 12, 0, -4}},
+		{`100px Arial`, "🇨🇭", [10]float64{124.7706298828125, 0, 125, 91, 21, 93, 25, 72.80000305175781, 0, -21}},
+	} {
+		var got [10]float64
+		jsonEval(t, p, `g.font = `+jsQuote(tc.font)+`; `+metricsJS+`(g.measureText(`+jsQuote(tc.text)+`))`, &got)
+		checkMetrics(t, tc.font+" "+jsQuote(tc.text), got, tc.want)
+	}
+	var px struct{ Face, Mouth, Half, None []int }
+	jsonEval(t, p, `g.font = '48px Arial'; g.fillText('😀', 10, 60);
+		g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillText('😀', 100, 60);
+		const at = (a, b) => [...g.getImageData(a, b, 1, 1).data];
+		JSON.stringify({face: at(40, 43), mouth: at(40, 60), half: at(130, 43), none: at(5, 5)})`, &px)
+	for _, tc := range []struct {
+		name      string
+		got, want []int
+	}{
+		{"face", px.Face, []int{253, 224, 48, 255}}, {"mouth", px.Mouth, []int{243, 162, 79, 255}},
+		{"half alpha", px.Half, []int{253, 223, 48, 128}}, {"background", px.None, []int{0, 0, 0, 0}},
+	} {
+		ok := len(tc.got) == 4
+		for i := 0; ok && i < 4; i++ {
+			ok = iabs(tc.got[i]-tc.want[i]) <= 3
+		}
+		if !ok {
+			t.Errorf("%s: %v, want Chrome's %v", tc.name, tc.got, tc.want)
+		}
 	}
 }

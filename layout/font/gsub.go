@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sort"
 	"unicode/utf8"
+
+	"golang.org/x/image/font/sfnt"
 )
 
 // Ligatures from the GSUB table: the ligature substitutions (lookup type
@@ -11,6 +13,12 @@ import (
 // default ('liga', 'clig' and 'rlig'), per the OpenType specification.
 // Other lookup types ('clig' is often contextual) and lookup flags are not
 // read: a ligature joins consecutive glyphs.
+//
+// The ligatures of 'ccmp' (glyph composition, which HarfBuzz applies to
+// all text) are kept apart: they join the characters of a cluster set as
+// one (Run.Glyphs, shapeCluster), such as the emoji sequences of Noto
+// Color Emoji, skipping the joiners and variation selectors a ligature
+// does not list as HarfBuzz does (auto-ZWJ).
 //
 // HarfBuzz picks a script's features by the text's script, falling back
 // to the DFLT script, and applies the enabled lookups in lookup order,
@@ -24,8 +32,10 @@ const (
 	Liga Features = 1 << iota // standard ligatures
 	Clig                      // contextual ligatures (their ligature lookups)
 	Rlig                      // required ligatures
+	Ccmp                      // glyph composition (the ligatures of clusters)
 
-	// DefaultFeatures are the ligature features browsers apply by default.
+	// DefaultFeatures are the ligature features browsers apply by default
+	// (Ccmp, which they apply too, joins the characters of a cluster).
 	DefaultFeatures = Liga | Clig | Rlig
 )
 
@@ -37,6 +47,8 @@ func featureOf(tag string) Features {
 		return Clig
 	case "rlig":
 		return Rlig
+	case "ccmp":
+		return Ccmp
 	}
 	return 0
 }
@@ -102,6 +114,7 @@ const (
 )
 
 type ligLookup struct {
+	index int                  // in the GSUB lookup list
 	feats [numScripts]Features // the features enabling it, by script class
 	first []uint16             // the glyphs ligatures start with, ascending
 	sets  [][]ligature         // their ligatures, in order of preference
@@ -117,7 +130,8 @@ type ligature struct {
 // for.
 type ligUnit struct {
 	g, adv   uint16
-	n, chars int // length in bytes and characters
+	n, chars int  // length in bytes and characters
+	ign      bool // a default ignorable (shapeCluster)
 }
 
 // apply substitutes the lookup's ligatures in u, left to right.
@@ -167,9 +181,9 @@ next:
 	return 0, nil
 }
 
-// parseGSUBLigatures reads the ligature lookups of a GSUB table; advance
-// returns a glyph's advance in font units.
-func parseGSUBLigatures(gsub []byte, numGlyphs int, advance func(uint16) uint16) *ligTable {
+// parseGSUBLigatures reads the ligature lookups of the features want of
+// a GSUB table; advance returns a glyph's advance in font units.
+func parseGSUBLigatures(gsub []byte, numGlyphs int, want Features, advance func(uint16) uint16) *ligTable {
 	if len(gsub) < 10 {
 		return nil
 	}
@@ -197,7 +211,7 @@ func parseGSUBLigatures(gsub []byte, numGlyphs int, advance func(uint16) uint16)
 			if fi >= nFeatures || rec+6 > len(features.b) {
 				continue
 			}
-			ft := featureOf(string(features.b[rec : rec+4]))
+			ft := featureOf(string(features.b[rec:rec+4])) & want
 			if ft == 0 {
 				continue
 			}
@@ -248,7 +262,7 @@ func parseGSUBLigatures(gsub []byte, numGlyphs int, advance func(uint16) uint16)
 		if len(sets) == 0 {
 			continue
 		}
-		l := ligLookup{feats: *enabled[li]}
+		l := ligLookup{index: li, feats: *enabled[li]}
 		for first := range sets {
 			l.first = append(l.first, first)
 		}
@@ -412,5 +426,125 @@ func (f *Font) Ligature(s string, size float64) (g Glyph, adv float64, ok bool) 
 	if seg != nil {
 		g.Bold, g.Oblique = seg.Bold, seg.Oblique
 	}
-	return g, float64(u[0].adv) * size / face.upem, true
+	return g, float64(u[0].adv) * size / face.advUpem, true
+}
+
+// shapeCluster sets s, the characters of a cluster, in face f: their
+// glyphs (a variation sequence's from cmap format 14, else the
+// character's, its selector consumed), joined by the
+// face's 'ccmp' and ligature lookups of feats, in lookup order, a
+// ligature skipping the default ignorables it does not list (HarfBuzz's
+// auto-ZWJ matching; it takes those between its components). Ignorables
+// no ligature took are hidden by the caller. It appends to buf.
+func (f *Font) shapeCluster(s string, feats Features, buf []ligUnit) []ligUnit {
+	u := buf
+	for i := 0; i < len(s) && len(u) < 64; {
+		c, cn := utf8.DecodeRuneInString(s[i:])
+		if i+cn < len(s) {
+			if vs, vn := utf8.DecodeRuneInString(s[i+cn:]); vs >= 0xfe00 && vs <= 0xfe0f || vs >= 0xe0100 && vs <= 0xe01ef {
+				// the sequence's glyph; else, as Blink's HarfBuzz callbacks
+				// answer, the character's own, the selector consumed
+				// (a ligature listing it does not form, as in Chrome)
+				g, ok := f.variant(c, vs)
+				if !ok {
+					g = f.glyph(c).g
+				}
+				if g != 0 {
+					var buf sfnt.Buffer
+					adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))
+					u = append(u, ligUnit{g: g, adv: adv, n: cn + vn, chars: 2})
+					i += cn + vn
+					continue
+				}
+			}
+		}
+		gi := f.glyph(c)
+		u = append(u, ligUnit{g: gi.g, adv: gi.adv, n: cn, chars: 1, ign: isIgnorable(c)})
+		i += cn
+	}
+	if len(u) == len(buf) {
+		return u
+	}
+	base, _ := utf8.DecodeRuneInString(s)
+	sc := scriptOf(base)
+	// the lookups of both tables, in lookup order
+	var a, b []ligLookup
+	if f.ccmp != nil {
+		a = f.ccmp.lookups
+	}
+	if f.lig != nil {
+		b = f.lig.lookups
+	}
+	shaped := u[len(buf):]
+	for len(a) > 0 || len(b) > 0 {
+		var lk *ligLookup
+		if len(b) == 0 || len(a) > 0 && a[0].index < b[0].index {
+			lk, a = &a[0], a[1:]
+			if lk.feats[sc]&Ccmp == 0 {
+				continue
+			}
+		} else {
+			lk, b = &b[0], b[1:]
+			if lk.feats[sc]&feats == 0 {
+				continue
+			}
+		}
+		shaped = lk.applySkipping(shaped)
+	}
+	return u[:len(buf)+len(shaped)]
+}
+
+// applySkipping is apply for shapeCluster: a ligature's components may be
+// separated by default ignorables, which it takes.
+func (lk *ligLookup) applySkipping(u []ligUnit) []ligUnit {
+	w := 0
+	for i := 0; i < len(u); {
+		k := 0
+		var lig *ligature
+		if !u[i].ign {
+			k, lig = lk.matchSkipping(u[i:])
+		}
+		if k == 0 {
+			u[w] = u[i]
+			w++
+			i++
+			continue
+		}
+		m := ligUnit{g: lig.glyph, adv: lig.adv}
+		for _, x := range u[i : i+k] {
+			m.n += x.n
+			m.chars += x.chars
+		}
+		u[w] = m
+		w++
+		i += k
+	}
+	return u[:w]
+}
+
+// matchSkipping returns the number of units at the start of u a ligature
+// takes (its components and the ignorables between them), and the
+// ligature (0 for none).
+func (lk *ligLookup) matchSkipping(u []ligUnit) (int, *ligature) {
+	i, ok := slices.BinarySearch(lk.first, u[0].g)
+	if !ok {
+		return 0, nil
+	}
+	set := lk.sets[i]
+next:
+	for j := range set {
+		lig := &set[j]
+		p := 1
+		for _, c := range lig.comps {
+			for p < len(u) && u[p].g != c && u[p].ign {
+				p++
+			}
+			if p >= len(u) || u[p].g != c {
+				continue next
+			}
+			p++
+		}
+		return p, lig
+	}
+	return 0, nil
 }

@@ -185,25 +185,21 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 	}
 	src := image.NewUniform(c)
 	pen := 0.0 // CSS px
-	by := int(math.Round(y))
 	bounds := dst.Bounds()
+	var gbuf [4]font.Glyph
 	for i := 0; i < len(s); {
 		if pieces && i >= lim {
 			lim = st.ShapeEnd(s, i)
 		}
 		r, _ := utf8.DecodeRuneInString(s[i:])
-		g, n, kern, adv := run.GlyphCluster(s[i:lim])
+		gs, n, kern, adv := run.Glyphs(s[i:lim], gbuf[:0])
+		g := gs[0]
 		i += n
 		pen += kern
 		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
-			gx := x + pen*p.s
-			ix := math.Floor(gx)
-			sub := uint8(math.Floor((gx - ix) * 4))
-			gi := p.glyph(g.Font, g.ID, size, sub, obl || g.Oblique, g.Bold)
-			if gi.mask != nil {
-				r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
-				if r.Overlaps(bounds) {
-					draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+			for _, g := range gs {
+				if g.ID != 0 {
+					p.drawGlyph(dst, g, x+(pen+g.X)*p.s, y, size, obl, src, c, bounds)
 				}
 			}
 		} else if g.ID == 0 && !font.IsZeroWidth(r) && r > ' ' && r != 0xa0 {
@@ -227,6 +223,42 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 	return pen * p.s
 }
 
+// drawGlyph draws glyph g of a run with its pen at device (gx, y) in
+// color c (src): a color glyph (emoji) in its own colors, modulated by
+// c's alpha (as Skia draws color glyphs with the paint's alpha), or as a
+// mask of c while text shadows paint.
+func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, obl bool, src *image.Uniform, c color.NRGBA, bounds image.Rectangle) {
+	ix := math.Floor(gx)
+	sub := uint8(math.Floor((gx - ix) * 4))
+	by := int(math.Round(y))
+	if g.Font.IsColor() {
+		// (Skia places a glyph at the nearest quarter pixel)
+		cx := math.Floor(gx*4+0.5) / 4
+		cix := math.Floor(cx)
+		if cg, ok := g.Font.ColorGlyph(g.ID, size, uint8((cx-cix)*4), c, obl || g.Oblique); ok {
+			r := cg.Img.Bounds().Add(image.Pt(int(cix)+cg.Off.X, by+cg.Off.Y))
+			if !r.Overlaps(bounds) {
+				return
+			}
+			if p.glyphMasks {
+				draw.DrawMask(dst, r, src, image.Point{}, cg.Img, image.Point{}, draw.Over)
+			} else if c.A == 255 {
+				draw.Draw(dst, r, cg.Img, image.Point{}, draw.Over)
+			} else {
+				draw.DrawMask(dst, r, cg.Img, image.Point{}, image.NewUniform(color.Alpha{c.A}), image.Point{}, draw.Over)
+			}
+			return
+		}
+	}
+	gi := p.glyph(g.Font, g.ID, size, sub, obl || g.Oblique, g.Bold)
+	if gi.mask != nil {
+		r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
+		if r.Overlaps(bounds) {
+			draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+		}
+	}
+}
+
 // mirrored are the characters right-to-left text shows mirrored (the
 // Bidi_Mirroring_Glyph pairs of ASCII and common brackets).
 var mirrored = map[rune]rune{'(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<',
@@ -243,6 +275,7 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 	run := st.NewRun(f, size/p.s)
 	type cluster struct {
 		g    font.Glyph
+		more []font.Glyph
 		r    rune
 		w    float64 // CSS px
 		adv  float64
@@ -258,21 +291,23 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 		var g font.Glyph
 		var n int
 		var kern, adv float64
+		var more []font.Glyph // a cluster's glyphs after the first
 		if m, ok := mirrored[r]; ok {
 			g, kern, adv = run.Glyph(m)
 			n = utf8.RuneLen(r)
 		} else {
-			g, n, kern, adv = run.GlyphCluster(s[i:lim])
+			var gs []font.Glyph
+			gs, n, kern, adv = run.Glyphs(s[i:lim], nil)
+			g, more = gs[0], gs[1:]
 		}
 		i += n
 		w := kern + adv
 		if r == ' ' || r == 0xa0 {
 			w += wordGap / p.s
 		}
-		cls = append(cls, cluster{g: g, r: r, w: w, adv: adv, void: g.ID == 0 || r == ' ' || r == '\t' || r == 0xa0})
+		cls = append(cls, cluster{g: g, more: more, r: r, w: w, adv: adv, void: g.ID == 0 || r == ' ' || r == '\t' || r == 0xa0})
 	}
 	src := image.NewUniform(c)
-	by := int(math.Round(y))
 	bounds := dst.Bounds()
 	right := x + width // device px
 	baseLeft, baseW := right, 0.0
@@ -298,13 +333,10 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 		} else {
 			baseLeft, baseW = right, cl.adv*p.s
 		}
-		ix := math.Floor(gx)
-		sub := uint8(math.Floor((gx - ix) * 4))
-		gi := p.glyph(cl.g.Font, cl.g.ID, size, sub, obl || cl.g.Oblique, cl.g.Bold)
-		if gi.mask != nil {
-			r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
-			if r.Overlaps(bounds) {
-				draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+		p.drawGlyph(dst, cl.g, gx, y, size, obl, src, c, bounds)
+		for _, g := range cl.more {
+			if g.ID != 0 {
+				p.drawGlyph(dst, g, gx+g.X*p.s, y, size, obl, src, c, bounds)
 			}
 		}
 	}
@@ -390,18 +422,25 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 			return
 		}
+		// underlines and overlines paint under the text, line-throughs
+		// over it (css-text-decor-3 §2.5): under a color emoji, Chrome's
+		if d := st.Decoration &^ layout.DecoLineThrough; d != 0 {
+			p.decorate(dst, d, f, size, x+dx, y+dy, w*p.s, deco)
+		}
 		if fr.RTL {
 			p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
 		} else {
 			p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 		}
-		if st.Decoration != 0 {
-			p.decorate(dst, st.Decoration, f, size, x+dx, y+dy, w*p.s, deco)
+		if d := st.Decoration & layout.DecoLineThrough; d != 0 {
+			p.decorate(dst, d, f, size, x+dx, y+dy, w*p.s, deco)
 		}
 	}
 	if len(st.TextShadow) > 0 {
 		ext := p.boxRect(b, layout.Rect{X: fr.X, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(size / 2)))
+		p.glyphMasks = true
 		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c) })
+		p.glyphMasks = false
 	}
 	run(dst, 0, 0, p.col(st.Color), p.col(dc))
 }

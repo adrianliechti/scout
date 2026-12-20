@@ -33,7 +33,9 @@ or as a Go library.
   set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF
   and WOFF2, variable fonts and `unicode-range` subsets, as Google Fonts
   serves them) and in embedded fonts metric-compatible with Arial, Times
-  New Roman and Courier New.
+  New Roman and Courier New; emoji in the system's color emoji font
+  (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
+  in canvas text, as Chrome sets and draws them.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
@@ -381,10 +383,14 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
   memory64, multiple memories or relaxed SIMD. Workers share the page's
   event loop, so `memory.atomic.wait` cannot block.
 - Text is set with kerning and standard ligatures (`liga`, `clig`,
-  `rlig`) and no other shaping: no complex scripts (Arabic, Indic), no
-  contextual alternates. No color fonts. `local()` font sources match
-  only Arial, Times New Roman and Courier New (the embedded fonts stand
-  in for them), and characters no font has get approximate widths.
+  `rlig`; `ccmp` joins emoji sequences) and no other shaping: no complex
+  scripts (Arabic, Indic), no contextual alternates. Color glyphs are
+  read from CBDT, sbix and COLR (v0, and v1 at a variable font's default
+  instance), not from the SVG table; emoji need an installed emoji font
+  (none is embedded), else they take wide characters' widths and show as
+  boxes. `local()` font sources match only Arial, Times New Roman and
+  Courier New (the embedded fonts stand in for them), and characters no
+  font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

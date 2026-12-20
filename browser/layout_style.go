@@ -551,6 +551,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v, f := get("font-variant-ligatures"), get("font-feature-settings"); v != "normal" || f != "normal" {
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, f)
 	}
+	if v := get("font-variant-emoji"); v != "normal" {
+		st.EmojiVariant = layout.ParseEmojiVariant(v)
+	}
 	if v := get("word-spacing"); v != "normal" {
 		st.WordSpacing = s.px(es, v, fs)
 	}

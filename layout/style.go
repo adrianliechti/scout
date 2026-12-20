@@ -823,6 +823,9 @@ type Style struct {
 	// font-feature-settings turns on (which letter spacing then leaves
 	// on): ParseLigatures.
 	LigaturesOff, LigaturesOn font.Features
+	// EmojiVariant is font-variant-emoji: which emoji characters and
+	// sequences show as emoji, in the system's color emoji font.
+	EmojiVariant font.EmojiVariant
 	// LineClamp is the -webkit-line-clamp of a legacy -webkit-box that
 	// clamps (Chrome lays it out as a block container): its content ends
 	// after that many lines (0: no clamp).
@@ -1130,6 +1133,7 @@ func Inherit(parent *Style) *Style {
 	s.FontFamily = parent.FontFamily
 	s.Face = parent.Face
 	s.LigaturesOff, s.LigaturesOn = parent.LigaturesOff, parent.LigaturesOn
+	s.EmojiVariant = parent.EmojiVariant
 	s.FontSize = parent.FontSize
 	s.FontWeight = parent.FontWeight
 	s.Italic = parent.Italic
@@ -1215,9 +1219,10 @@ func (s *Style) Font() (*font.Font, bool) {
 	if s.Face != nil {
 		return s.Face, false
 	}
-	// with the faces of the scripts it lacks (Arabic, CJK, ...), which say
-	// per glyph whether they are synthesized oblique
-	return font.WithFallback(font.Lookup(s.FontFamily, s.FontWeight, s.Italic)), false
+	// with the installed emoji fonts the list names and the faces of the
+	// scripts it lacks (Arabic, CJK, ...), which say per glyph whether
+	// they are synthesized oblique
+	return font.LookupFamilies(s.FontFamily, s.FontWeight, s.Italic), false
 }
 
 // NewRun starts measuring text of the style in f at size px (CSS px for
@@ -1228,11 +1233,25 @@ func (s *Style) Font() (*font.Font, bool) {
 func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run := f.NewRun(size)
 	run.LetterSpacing, run.WordSpacing = s.LetterSpacing, s.WordSpacing
+	run.Emoji = s.EmojiVariant
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
 	if s.LetterSpacing != 0 {
 		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
 	}
 	return run
+}
+
+// ParseEmojiVariant returns the font-variant-emoji of a computed value.
+func ParseEmojiVariant(v string) font.EmojiVariant {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "text":
+		return font.EmojiText
+	case "emoji":
+		return font.EmojiEmoji
+	case "unicode":
+		return font.EmojiUnicode
+	}
+	return font.EmojiNormal
 }
 
 // ParseLigatures returns the ligature features the computed values of
