@@ -176,4 +176,20 @@ func TestLongClassLists(t *testing.T) {
 	if got := eval(t, p, `getComputedStyle(document.getElementById("q")).order`); got != "5" {
 		t.Errorf("quirks: got %s, want 5", got)
 	}
+	// a few classes (searched as a list), long ones and an attribute
+	// changed in place, in both modes
+	for _, mode := range []struct{ doctype, want string }{{"", "6 6 7 0 6"}, {"<!DOCTYPE html>", "0 6 0 0 6"}} {
+		if err := p.SetContent(ctx, mode.doctype+`<style>.ABC{order:5} .Some-Long-Class-Name{order:6} .xYz.yy{order:7}</style>`+
+			`<p id=q class="some-long-class-name abc"></p><p id=r class="Some-Long-Class-Name"></p><p id=s class="`+long+` XYZ yy"></p>`); err != nil {
+			t.Fatal(err)
+		}
+		got := eval(t, p, `(() => {
+			const o = id => getComputedStyle(document.getElementById(id)).order, out = [o("q"), o("r"), o("s")];
+			document.getElementById("s").className += "y"; out.push(o("s"));
+			document.getElementById("q").className = "SOME-LONG-CLASS-NAME Some-Long-Class-Name"; out.push(o("q"));
+			return out.join(" ") })()`)
+		if got != mode.want {
+			t.Errorf("%q: got %s, want %s", mode.doctype, got, mode.want)
+		}
+	}
 }
