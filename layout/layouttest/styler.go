@@ -885,6 +885,15 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			"break-word": layout.WordBreakBreakWord}[lv]
 	case "overflow-wrap", "word-wrap":
 		st.OverflowWrap = map[string]layout.OverflowWrap{"break-word": layout.OverflowWrapBreakWord, "anywhere": layout.OverflowWrapAnywhere}[lv]
+	case "writing-mode":
+		st.WritingMode = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
+			"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR}[lv]
+	case "text-orientation":
+		st.TextOrientation = map[string]layout.TextOrientation{"upright": layout.OrientUpright, "sideways": layout.OrientSideways}[lv]
+	case "text-combine-upright":
+		st.TextCombine = lv == "all"
+	case "direction":
+		st.RTL = lv == "rtl"
 	case "text-align":
 		st.TextAlign = map[string]layout.TextAlign{"left": layout.TextAlignLeft, "right": layout.TextAlignRight,
 			"center": layout.TextAlignCenter, "justify": layout.TextAlignJustify, "end": layout.TextAlignEnd}[lv]

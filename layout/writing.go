@@ -383,6 +383,9 @@ func (lc *lctx) layoutWMRoot(b *Box, c cons) {
 		// when definite, else the initial containing block's size on
 		// that axis (§7.3); the box's inline size is fit-content
 		avail := c.cbH
+		if c.availH > 0 {
+			avail = c.availH
+		}
 		if avail < 0 {
 			avail = lc.vh
 			if !iw.Vertical() {

@@ -10,7 +10,7 @@ import "math"
 
 func (lc *lctx) positionOutOfFlow(b *Box) {
 	for _, ch := range b.Children {
-		if ch.isOutOfFlow() {
+		if ch.isOutOfFlow() && ch.kind != kText { // (a text run has its element's style)
 			lc.placeAbs(ch)
 		}
 		lc.positionOutOfFlow(ch)
@@ -97,6 +97,18 @@ func (lc *lctx) placeAbs(b *Box) {
 			avail -= right
 		}
 		c.availW = math.Max(0, avail) + b.mH()
+		if b.Style.WritingMode.Vertical() {
+			// an orthogonal flow's inline size fits in the containing
+			// block's height less the insets
+			availH := cbH - b.mV()
+			if okT {
+				availH -= top
+			}
+			if okB {
+				availH -= bottom
+			}
+			c.availH = math.Max(0, availH) + b.mV()
+		}
 		if !wSpec && okL && okR && b.kind != kReplaced && b.kind != kTable && st.Width.Kind == LengthAuto {
 			c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
 		}

@@ -335,6 +335,9 @@ type cons struct {
 	shrink   bool    // auto width shrinks to fit
 	// the available width for shrink-to-fit (defaults to cbW)
 	availW float64
+	// the available height, for the inline size of an orthogonal flow
+	// (writing.go; 0: cbH, else the initial containing block's)
+	availH float64
 	// ignoreH: lay out as if height were auto (content-based sizes)
 	ignoreH bool
 }
@@ -358,7 +361,8 @@ func (c cons) normalize(b *Box) cons {
 	if c.h >= 0 || st.Height.IsAuto() && st.AspectRatio <= 0 {
 		c.ignoreH = false
 	}
-	if !st.Height.HasPct() && !st.MinHeight.HasPct() && !st.MaxHeight.HasPct() {
+	if !st.Height.HasPct() && !st.MinHeight.HasPct() && !st.MaxHeight.HasPct() && !(b.wmRoot() && b.orthogonal()) {
+		// (an orthogonal flow's inline size fits in it, writing.go)
 		c.cbH = -1
 	}
 	return c

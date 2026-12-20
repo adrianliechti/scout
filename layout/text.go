@@ -100,9 +100,11 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	m.space = f.Advance(' ', size) + st.WordSpacing + st.LetterSpacing
 	if st.CentralBaseline() {
 		// vertical text aligns on the central baseline, halfway through
-		// the font's height (Blink's FontMetrics::FloatAscent(kCentral))
+		// the font's height, the odd pixel above it (Blink's
+		// FontMetrics::Ascent(kCentralBaseline))
 		h := m.asc + m.desc
-		m.asc, m.desc = h/2, h/2
+		m.desc = math.Floor(h / 2)
+		m.asc = h - m.desc
 	}
 	lc.fm[st] = m
 	return m
