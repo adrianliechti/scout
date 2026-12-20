@@ -193,3 +193,46 @@ func TestLongClassLists(t *testing.T) {
 		}
 	}
 }
+
+// TestAncestorFilter covers the ancestor Bloom filter, which holds the
+// features rules need among ancestors: deep elements below many classes
+// that rules need, a sheet added after the filters were made (whose rules
+// need other features), and ids, tags and quirks mode's case-insensitive
+// names.
+func TestAncestorFilter(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var css, open, shut strings.Builder
+	for d := range 30 {
+		var cls []string
+		for k := range 20 {
+			cls = append(cls, fmt.Sprintf("c%d-%d", d, k))
+			fmt.Fprintf(&css, ".c%d-%d > .zz { color: red }\n", d, k)
+		}
+		fmt.Fprintf(&open, `<div class="%s">`, strings.Join(cls, " "))
+		shut.WriteString("</div>")
+	}
+	for _, mode := range []struct{ doctype, want string }{{"", "a b - c d - q n"}, {"<!DOCTYPE html>", "a b - c d - - n"}} {
+		if err := p.SetContent(ctx, mode.doctype+`<style>`+css.String()+`
+.c3-7 .leaf { --a: a } .c29-19 > div > .leaf { --b: b } #top .leaf.b { --c: c } section .leaf.c { --d: d }
+.c3-7 .nope .leaf { --x: x } .C5-5 .leaf.d { --q: q }</style>`+
+			`<section id=top>`+open.String()+`<div><p class=leaf id=a></p><p class="leaf b" id=b></p><p class="leaf c" id=c></p>`+
+			`<p class="leaf d" id=d></p><p class="leaf e" id=e></p></div>`+shut.String()+`</section>`); err != nil {
+			t.Fatal(err)
+		}
+		got := eval(t, p, `(() => {
+			const v = (id, p) => getComputedStyle(document.getElementById(id)).getPropertyValue(p) || "-";
+			const out = [v("a", "--a"), v("a", "--b")];
+			document.querySelector(".c3-7").classList.remove("c3-7");
+			out.push(v("a", "--a"), v("b", "--c"), v("c", "--d"), v("a", "--x"), v("d", "--q"));
+			const s = document.createElement("style");
+			s.textContent = ".c4-11 div .leaf.e { --n: n }";
+			document.head.append(s);
+			out.push(v("e", "--n"));
+			return out.join(" ") })()`)
+		if got != mode.want {
+			t.Errorf("%q: got %s, want %s", mode.doctype, got, mode.want)
+		}
+	}
+}

@@ -49,7 +49,7 @@ type cssState struct {
 	// one (cssScopeFor)
 	compiled     map[string]*cssScope
 	styles       map[*html.Node]*cssElemStyle            // element styles
-	blooms       map[*html.Node]*cssBloom                // ancestor filters (css_match.go)
+	blooms       map[*html.Node]*cssBloomEntry           // ancestor filters (css_match.go)
 	pseudoStyles map[*html.Node]map[string]*cssElemStyle // by element, then pseudo-element
 	// styles dropped by DOM mutations and element state changes, which
 	// cssStyleOf reuses while their inputs hold (reuseStyle)
@@ -407,6 +407,7 @@ type cssScope struct {
 	animIdx    []int    // entries whose block declares animations (css_anim.go)
 	anim       cssIndex // of those
 	features   cssFeatures
+	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
 	states     []cssStateDep // compounds with element states (css_invalidate.go)
 	containers bool          // container-type or @container rules (css_container.go)
 	refs       *cssRefs      // names its selectors use (css_invalidate.go)
@@ -879,6 +880,12 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		cc.sc.collectHas(compiled)
 		cc.sc.states = cssCollectStates(compiled, stateSelf, nil, cc.sc.states)
 		e.anc = cssAncestorHashes(compiled)
+		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
+			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
+		}
+		for _, h := range e.anc {
+			cc.sc.ancFeat.m[h] = struct{}{}
+		}
 		e.spec = cs.specificity(0)
 		if len(compiled.sels) == 1 {
 			// the selector engine drops the invalid arguments of :is() and
@@ -1396,7 +1403,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		}
 		if e.anc != nil {
 			if bloom == nil {
-				bloom = c.cssAncestorBloom(c.css, n)
+				bloom = c.cssAncestorBloom(c.css, n, sc.ancFeat)
 			}
 			if !bloom.hasAll(e.anc) {
 				continue
