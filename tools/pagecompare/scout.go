@@ -30,6 +30,7 @@ func newScout(o options) *scoutPage {
 		ViewportHeight:    o.h,
 		NavigationTimeout: o.timeout,
 		LoadFonts:         true, // (geometry with web fonts, as Chrome's)
+		PrefersDark:       o.dark,
 		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	pp := &scoutPage{b: b, p: b.NewPage()}
