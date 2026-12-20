@@ -101,11 +101,18 @@ func (c *Context) scrollViewportTo(x, y float64) {
 		}
 		return v
 	}
-	x, y = clamp(x), clamp(y)
+	lo := 0.0
 	if root := documentElement(c.doc); root != nil {
-		// not beyond the document's end
+		// not beyond the document's end (its start, leftwards, where its
+		// scroll origin is at the right)
 		mx, my, _ := c.maxScroll(root)
-		x, y = math.Min(x, mx), math.Min(y, my)
+		lo, mx = c.scrollRangeX(root, mx)
+		if math.IsNaN(x) {
+			x = 0
+		}
+		x, y = math.Min(math.Max(x, lo), mx), math.Min(clamp(y), my)
+	} else {
+		x, y = clamp(x), clamp(y)
 	}
 	s := c.scrollState()
 	if x == s.x && y == s.y {

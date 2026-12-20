@@ -141,10 +141,16 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 // with the furthest one mx: 0 to mx, or -mx to 0 when its scroll origin is
 // at the right (right to left).
 func (c *Context) scrollRangeX(n *html.Node, mx float64) (float64, float64) {
-	if !c.isRootScroller(n) {
-		if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+	if c.isRootScroller(n) {
+		// the viewport's origin is at the right when the root's is (a
+		// vertical-rl or right-to-left root): its document runs left
+		if t := c.layoutTree(); t != nil && t.Root != nil && t.Root.ScrollsRTL() {
 			return -mx, 0
 		}
+		return 0, mx
+	}
+	if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+		return -mx, 0
 	}
 	return 0, mx
 }

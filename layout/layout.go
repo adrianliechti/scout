@@ -43,6 +43,11 @@ type Tree struct {
 	// Width and Height are the document's scrollable size (at least the
 	// viewport's).
 	Width, Height float64
+	// Left is where the document's scrollable area starts on the x axis:
+	// 0, or less when the root's scroll origin is at its right (a
+	// vertical-rl or right-to-left root), whose overflow is to the left;
+	// the area then runs from Left to the viewport's right edge.
+	Left float64
 
 	boxes map[*html.Node]*Box
 	all   map[*html.Node][]*Box
@@ -166,13 +171,20 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	_, ow, oh := lc.overflow(r)
+	lx, ow, oh := lc.overflow(r)
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
 	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
 	t.Width = math.Max(lc.vw, ow)
 	t.Height = math.Max(lc.vh, oh)
+	t.Left = 0
+	if r.ScrollsRTL() {
+		// the scroll origin is at the right: the area runs left from the
+		// viewport's right edge (CSSOM View's scrolling area origin)
+		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW))
+		t.Width = lc.vw - t.Left
+	}
 }
 
 // Scroll moves the sticky positioned boxes to where a scroll position of

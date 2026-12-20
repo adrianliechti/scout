@@ -205,7 +205,7 @@ func (o *Options) area(t *layout.Tree) layout.Rect {
 	clip := o.Clip
 	if clip.W <= 0 || clip.H <= 0 {
 		if o.FullPage {
-			clip = layout.Rect{X: 0, Y: 0, W: t.Width, H: t.Height}
+			clip = layout.Rect{X: t.Left, Y: 0, W: t.Width, H: t.Height}
 		} else {
 			clip = layout.Rect{X: o.ScrollX, Y: o.ScrollY, W: t.Viewport.W, H: t.Viewport.H}
 		}

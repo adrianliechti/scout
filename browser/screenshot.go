@@ -175,7 +175,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	case o.FullPage:
 		opt.FullPage = true
 		vw, vh := c.viewport()
-		opt.Clip = layout.Rect{W: max(vw, tree.Width), H: max(vh, tree.Height)}
+		opt.Clip = layout.Rect{X: tree.Left, W: max(vw, tree.Width), H: max(vh, tree.Height)}
 		if o.MaxHeight > 0 && opt.Clip.H > o.MaxHeight {
 			opt.Clip.H = o.MaxHeight
 		}
