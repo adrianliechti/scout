@@ -419,13 +419,26 @@
   }
 
   // ---------------------------------------------------------------- Permissions
+  // Chrome's answers for a page with nothing granted: each permission's
+  // default state, and the name its PermissionStatus reports (Chrome's
+  // internal one); names Chrome knows but has turned off throw.
   {
-    const names = ['accelerometer', 'ambient-light-sensor', 'background-fetch', 'background-sync', 'bluetooth',
-      'camera', 'captured-surface-control', 'clipboard-read', 'clipboard-write', 'display-capture', 'fullscreen',
-      'geolocation', 'gyroscope', 'idle-detection', 'keyboard-lock', 'local-fonts', 'magnetometer', 'microphone',
-      'midi', 'nfc', 'notifications', 'payment-handler', 'periodic-background-sync', 'persistent-storage',
-      'pointer-lock', 'push', 'screen-wake-lock', 'speaker-selection', 'storage-access', 'system-wake-lock',
-      'top-level-storage-access', 'web-app-installation', 'window-management'];
+    const TABLE = {
+      accelerometer: ['sensors', 'granted'], 'background-fetch': ['background_fetch', 'granted'], 'background-sync': ['background_sync', 'granted'],
+      camera: ['video_capture', 'prompt'], 'captured-surface-control': ['captured-surface-control', 'prompt'], 'clipboard-read': ['clipboard_read', 'prompt'],
+      'clipboard-write': ['clipboard_write', 'granted'], 'display-capture': ['display_capture', 'prompt'], fullscreen: ['fullscreen', 'denied'],
+      geolocation: ['geolocation', 'prompt'], gyroscope: ['sensors', 'granted'], 'idle-detection': ['idle_detection', 'prompt'],
+      'keyboard-lock': ['keyboard-lock', 'granted'], 'local-fonts': ['local_fonts', 'prompt'], magnetometer: ['sensors', 'granted'],
+      microphone: ['audio_capture', 'prompt'], midi: ['midi', 'prompt'], notifications: ['notifications', 'prompt'],
+      'payment-handler': ['payment_handler', 'granted'], 'periodic-background-sync': ['periodic_background_sync', 'denied'],
+      'persistent-storage': ['durable_storage', 'prompt'], 'pointer-lock': ['pointer-lock', 'granted'], push: ['notifications', 'prompt'],
+      'screen-wake-lock': ['screen_wake_lock', 'granted'], 'storage-access': ['storage-access', 'granted'],
+      'web-app-installation': ['web-app-installation', 'prompt'], 'window-management': ['window-management', 'prompt'],
+    };
+    const DISABLED = {
+      'ambient-light-sensor': 'GenericSensorExtraClasses flag is not enabled.', nfc: 'Web NFC is not enabled.',
+      'speaker-selection': 'The Speaker Selection API is not enabled.', 'system-wake-lock': 'System Wake Lock is not enabled.',
+    };
     const PS = new WeakMap();
     class PermissionStatus extends EventTarget {
       constructor(k) { if (k !== KEY) illegal(); super(); }
@@ -435,22 +448,27 @@
     if (N.defineEventHandler) N.defineEventHandler(PermissionStatus.prototype, 'change');
     tag(PermissionStatus, 'PermissionStatus');
     // N.permissionState(name) may be provided by other parts of the platform
-    // (e.g. a CDP grant); without it, everything is "prompt".
+    // (e.g. a CDP grant); without one, a permission has Chrome's default.
     const stateOf = (name) => {
       const s = typeof N.permissionState === 'function' ? N.permissionState(name) : undefined;
-      return s === 'granted' || s === 'denied' ? s : 'prompt';
+      return s === 'granted' || s === 'denied' ? s : TABLE[name] ? TABLE[name][1] : 'prompt';
     };
     N.stateOfPermission = stateOf;
     class Permissions {
       constructor(k) { if (k !== KEY) illegal(); }
       query(descriptor) {
         try {
-          if (!isObject(descriptor)) throw new TypeError("Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'.");
-          if (descriptor.name === undefined) throw new TypeError("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined.");
+          const fail = (m) => `Failed to execute 'query' on 'Permissions': ${m}`;
+          if (!arguments.length) throw new TypeError(fail('1 argument required, but only 0 present.'));
+          if (!isObject(descriptor)) throw new TypeError(fail("parameter 1 is not of type 'object'."));
+          if (descriptor.name === undefined) throw new TypeError(fail("Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined."));
           const name = String(descriptor.name);
-          if (!names.includes(name)) throw new TypeError(`Failed to execute 'query' on 'Permissions': The provided value '${name}' is not a valid enum value of type PermissionName.`);
+          if (DISABLED[name]) throw new TypeError(fail(DISABLED[name]));
+          if (!TABLE[name]) throw new TypeError(fail(`Failed to read the 'name' property from 'PermissionDescriptor': The provided value '${name}' is not a valid enum value of type PermissionName.`));
+          if (name === 'push' && !descriptor.userVisibleOnly) throw new DOMException(fail("Push Permission without userVisibleOnly:true isn't supported yet."), 'NotSupportedError');
+          if (name === 'fullscreen' && !descriptor.allowWithoutGesture) throw new TypeError(fail('Fullscreen Permission only supports allowWithoutGesture:true.'));
           const status = new PermissionStatus(KEY);
-          PS.set(status, { name, state: () => stateOf(name) });
+          PS.set(status, { name: TABLE[name][0], state: () => stateOf(name) });
           return Promise.resolve(status);
         } catch (e) { return Promise.reject(e); }
       }
@@ -633,7 +651,8 @@
   // ---------------------------------------------------------------- MediaDevices
   // A Mac's built-in microphone, camera and speakers, as Chrome lists them
   // before the page has a permission: one device of each kind, without
-  // ids or labels. Capture is never granted.
+  // ids or labels. Capture is never granted: the prompt is dismissed, so
+  // the camera and microphone permissions stay "prompt".
   {
     const own = new WeakSet();
     const check = (o) => own.has(o) || illegalInvocation();
@@ -657,7 +676,7 @@
       getCapabilities() { fields(this); return {}; },
     });
     tag(InputDeviceInfo, 'InputDeviceInfo');
-    const notAllowed = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+    const notAllowed = (msg) => Promise.reject(new DOMException(msg, 'NotAllowedError'));
     const constraints = ['aspectRatio', 'autoGainControl', 'brightness', 'channelCount', 'colorTemperature', 'contrast', 'deviceId',
       'displaySurface', 'echoCancellation', 'exposureCompensation', 'exposureMode', 'exposureTime', 'facingMode', 'focusDistance',
       'focusMode', 'frameRate', 'groupId', 'height', 'iso', 'latency', 'noiseSuppression', 'pan', 'pointsOfInterest', 'resizeMode',
@@ -684,11 +703,11 @@
         if (c === undefined || c === null || typeof c !== 'object' || (!c.audio && !c.video)) {
           return Promise.reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
         }
-        return notAllowed();
+        return notAllowed('Permission dismissed');
       },
       getDisplayMedia() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
-        return notAllowed();
+        return notAllowed('Permission denied');
       },
       setCaptureHandleConfig() { check(this); },
     });

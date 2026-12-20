@@ -40,6 +40,10 @@ var (
 	mediaSource string
 	//go:embed canvas.js
 	canvasSource string
+	//go:embed rtc.js
+	rtcSource string
+	//go:embed webrtc.js
+	webrtcSource string
 	//go:embed clipboard.js
 	clipboardSource string
 	//go:embed webapis.js
@@ -81,6 +85,8 @@ var polyfillPrograms = func() []polyfillFile {
 		{"cache.js", cacheSource},
 		{"media.js", mediaSource},
 		{"canvas.js", canvasSource},
+		{"rtc.js", rtcSource},       // after canvas.js: canvas capture
+		{"webrtc.js", webrtcSource}, // after rtc.js: its media streams
 		{"clipboard.js", clipboardSource},
 		{"webapis.js", webapisSource},
 		{"dom.js", domPolyfillSource},

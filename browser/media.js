@@ -1341,7 +1341,7 @@
           constructor(context, options = undefined) {
             const what = `Failed to construct '${name}'`;
             if (kind.illegal && arguments[2] !== KEY) illegal();
-            argc(arguments, 1, what);
+            argc(arguments, kind.argc || 1, what);
             const c = CONTEXTS.get(context);
             if (!c || (kind.realtime && c.offline)) throw new TypeError(`${what}: parameter 1 is not of type '${kind.realtime ? 'AudioContext' : 'BaseAudioContext'}'.`);
             const o = dictionary(options, `${name.replace(/Node$/, '')}Options`, what);
@@ -1641,6 +1641,32 @@
       },
       proto: { get mediaElement() { return own(this, 'MediaElementAudioSourceNode').mediaElement; } },
     });
+    // Media stream nodes (rtc.js has the streams): a source plays a
+    // stream's audio track, a destination makes a stream of one.
+    const media = () => N.rtcMedia;
+    const MediaStreamAudioSourceNode = makeNode('MediaStreamAudioSourceNode', {
+      inputs: 0, outputs: 1, realtime: true, argc: 2,
+      init(node, s, o, what) {
+        const ms = required(o, 'mediaStream', 'MediaStreamAudioSourceOptions', what);
+        if (!media() || !media().isStream(ms)) throw new TypeError(`${what}: Failed to read the 'mediaStream' property from 'MediaStreamAudioSourceOptions': Failed to convert value to 'MediaStream'.`);
+        if (!ms.getAudioTracks().length) throw dom(`${what}: MediaStream has no audio track`, 'InvalidStateError');
+        s.mediaStream = ms;
+      },
+      proto: { get mediaStream() { return own(this, 'MediaStreamAudioSourceNode').mediaStream; } },
+    });
+    const MediaStreamAudioDestinationNode = makeNode('MediaStreamAudioDestinationNode', {
+      inputs: 1, outputs: 0, count: 2, mode: 'explicit', realtime: true,
+      init(node, s) {
+        const m = media();
+        if (!m) { s.stream = null; return; }
+        const deviceId = `WebAudio-${m.uuid()}`, rate = CONTEXTS.get(node.context).rate;
+        s.stream = m.newStream([m.newTrack(m.MediaStreamTrack, {
+          kind: 'audio', id: m.uuid(), label: 'MediaStreamAudioDestinationNode',
+          settings: () => ({ channelCount: 2, deviceId, latency: 0.01, sampleRate: rate, sampleSize: 16 }),
+        })]);
+      },
+      proto: { get stream() { return own(this, 'MediaStreamAudioDestinationNode').stream; } },
+    });
     const OscillatorNode = makeNode('OscillatorNode', {
       inputs: 0, outputs: 1,
       params: [['frequency', 440, '-nyquist', 'nyquist'], ['detune', 0, -DETUNE, DETUNE]],
@@ -1896,6 +1922,18 @@
         argc(arguments, 1, "Failed to execute 'createMediaElementSource' on 'AudioContext'");
         return new MediaElementAudioSourceNode(this, { mediaElement });
       }
+      createMediaStreamDestination(options = undefined) {
+        realtime(this);
+        return new MediaStreamAudioDestinationNode(this, options);
+      }
+      createMediaStreamSource(mediaStream) {
+        realtime(this);
+        const what = "Failed to execute 'createMediaStreamSource' on 'AudioContext'";
+        argc(arguments, 1, what);
+        if (!media() || !media().isStream(mediaStream)) throw new TypeError(`${what}: parameter 1 is not of type 'MediaStream'.`);
+        if (!mediaStream.getAudioTracks().length) throw dom(`${what}: MediaStream has no audio track`, 'InvalidStateError');
+        return new MediaStreamAudioSourceNode(this, { mediaStream });
+      }
     }
     tag(AudioContext, 'AudioContext');
 
@@ -2029,7 +2067,7 @@
       BaseAudioContext, AudioContext, OfflineAudioContext, OfflineAudioCompletionEvent,
       GainNode, DelayNode, StereoPannerNode, DynamicsCompressorNode, BiquadFilterNode, IIRFilterNode, WaveShaperNode,
       ConvolverNode, AnalyserNode, PannerNode, ChannelSplitterNode, ChannelMergerNode, ScriptProcessorNode,
-      MediaElementAudioSourceNode, OscillatorNode, ConstantSourceNode, AudioBufferSourceNode,
+      MediaElementAudioSourceNode, MediaStreamAudioSourceNode, MediaStreamAudioDestinationNode, OscillatorNode, ConstantSourceNode, AudioBufferSourceNode,
     })) {
       defineGlobal(name, cls);
     }
