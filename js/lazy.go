@@ -18,6 +18,7 @@ const (
 	lazyDate
 	lazyTyped
 	lazyDisposable
+	lazyIntl
 	numLazyGroups
 )
 
@@ -34,6 +35,7 @@ var lazyGroupKeys = [numLazyGroups][]string{
 	lazyTyped: append([]string{"ArrayBuffer", "SharedArrayBuffer"},
 		append(taNames[:], "DataView", "Atomics")...),
 	lazyDisposable: {"DisposableStack", "AsyncDisposableStack"},
+	lazyIntl:       {"Intl"},
 }
 
 func (r *Runtime) initLazyGroup(g lazyGroup) {
@@ -54,6 +56,8 @@ func (r *Runtime) initLazyGroup(g lazyGroup) {
 		r.initTypedArrays()
 	case lazyDisposable:
 		r.initDisposableStacks()
+	case lazyIntl:
+		r.initIntl()
 	}
 }
 

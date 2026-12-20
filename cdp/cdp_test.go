@@ -270,6 +270,23 @@ func TestCDPFlow(t *testing.T) {
 	}
 	c.call(sid, "Emulation.clearDeviceMetricsOverride", nil)
 
+	// prefers-color-scheme (Playwright's emulateMedia, Puppeteer's
+	// emulateMediaFeatures): unlisted features go back to the default
+	scheme := func() any {
+		ev := c.call(sid, "Runtime.evaluate", map[string]any{"returnByValue": true,
+			"expression": `matchMedia('(prefers-color-scheme: dark)').matches`})
+		return ev["result"].(map[string]any)["value"]
+	}
+	c.call(sid, "Emulation.setEmulatedMedia", map[string]any{"media": "", "features": []any{
+		map[string]any{"name": "prefers-color-scheme", "value": "dark"}}})
+	if v := scheme(); v != true {
+		t.Fatalf("prefers-color-scheme dark: %v", v)
+	}
+	c.call(sid, "Emulation.setEmulatedMedia", map[string]any{"features": []any{}})
+	if v := scheme(); v != false {
+		t.Fatalf("prefers-color-scheme reset: %v", v)
+	}
+
 	ax := c.call(sid, "Accessibility.queryAXTree", map[string]any{"nodeId": root, "accessibleName": "Go", "role": "button"})
 	if n := ax["nodes"].([]any); len(n) != 1 {
 		t.Fatalf("queryAXTree: %v", ax)

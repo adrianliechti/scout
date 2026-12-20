@@ -65,6 +65,7 @@ const (
 	kRow
 	kCell // a table cell: a block container
 	kColumn
+	kRubyCol // a ruby column: a base and its annotation (ruby.go)
 )
 
 // Box is a box of the box tree. Geometry is in CSS px; positions in the
@@ -85,8 +86,14 @@ type Box struct {
 	anonymous   bool
 	bfcRoot     bool  // establishes a block formatting context
 	styleMod    uint8 // how the box's style was made from its source's (restyle.go)
-	cont        *Box  // the first box of a split inline (block-in-inline)
-	container   *Box  // inline-level boxes: the block container of their line
+	// writing modes (writing.go): the writing mode of the coordinates
+	// the box is laid out in, and whether its geometry is mapped to
+	// physical coordinates (lg: its layout-space geometry, kept for the
+	// next layout)
+	owm       WritingMode
+	phys      bool
+	cont      *Box // the first box of a split inline (block-in-inline)
+	container *Box // inline-level boxes: the block container of their line
 	// styleOf is the element whose style a text run takes: its flat tree
 	// parent, which may have no box (display: contents)
 	styleOf *html.Node
@@ -127,11 +134,28 @@ type Box struct {
 
 	baseline    float64 // distance from the border-box top to the box's baseline
 	hasBaseline bool
-	hDef        bool              // its height was definite when it was laid out
-	cleared     bool              // it has clearance (set by its parent's layout)
-	fixed       bool              // position: fixed, or inside one
-	stick       *StickyConstraint // a sticky positioned box's (absPass)
-	text        *textData
+	hDef        bool // its height was definite when it was laid out
+	cleared     bool // it has clearance (set by its parent's layout)
+	fixed       bool // position: fixed, or inside one
+	// anchor positioning (anchor.go): position-visibility hides the box;
+	// the position option its layout used (0: its own style), and the
+	// last one that fit
+	anchorHidden    bool
+	tryIdx, lastTry int
+	// a ruby column's: how far its annotation may overhang the text
+	// before and after its ruby container (ruby.go)
+	rubyOH [2]float64
+	// content-visibility (contain.go): skip, it skips its contents; its
+	// last remembered content size on each axis (rem, hasRem)
+	skip   bool
+	inner  bool // being laid out in its own writing mode (writing.go)
+	rem    [2]float64
+	hasRem [2]bool
+	stick  *StickyConstraint // a sticky positioned box's (absPass)
+	text   *textData
+
+	// wm is what the writing modes keep of the box (writing.go)
+	wm *wmState
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
@@ -171,12 +195,15 @@ type Marker struct {
 	Bullet  rune // a drawn bullet (disc, circle, square), 0 for text
 	BulletR Rect
 	Style   *Style
+	// Vertical: the item's lines are vertical; X is the first line's
+	// baseline and Y where the marker's text starts above it
+	Vertical bool
 }
 
 // Line is a line box.
 type Line struct {
 	X, Y, W, H float64 // document coordinates
-	Baseline   float64 // document y of the baseline
+	Baseline   float64 // document y of the baseline (x in a vertical writing mode)
 	rx, ry, rb float64 // relative to the container's border box
 }
 
@@ -186,7 +213,7 @@ type Line struct {
 type Frag struct {
 	Rect
 	Line     int     // index in the container's Lines
-	Baseline float64 // document y
+	Baseline float64 // document y (x when Vertical)
 	// Text runs: the rendered (collapsed, transformed) text and its range
 	// of the node's data.
 	Text       string
@@ -196,6 +223,9 @@ type Frag struct {
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
+	// Vertical: the fragment is on a vertical line (a vertical writing
+	// mode): its text runs down its rectangle, or up in sideways-lr.
+	Vertical bool
 	// Inline boxes: whether the fragment has the box's start and end edges.
 	First, Last bool
 	// Text cut by text-overflow: only Text[:TruncN] (TruncW px wide) is
@@ -211,7 +241,7 @@ type Frag struct {
 // Ellipsis is the text-overflow marker of a line, drawn in the block
 // container's style after the line's last visible character.
 type Ellipsis struct {
-	X     float64 // document x of its start
+	X     float64 // document x of its start (y on a vertical line)
 	Text  string
 	Style *Style
 }
@@ -241,6 +271,8 @@ func (b *Box) Kind() string {
 		return "cell"
 	case kColumn:
 		return "column"
+	case kRubyCol:
+		return "ruby-column"
 	}
 	return "block"
 }

@@ -20,8 +20,43 @@ var (
 	controlGray  = color.NRGBA{0x76, 0x76, 0x76, 0xff}
 	controlBlue  = color.NRGBA{0x00, 0x75, 0xff, 0xff}
 	controlTrack = color.NRGBA{0xef, 0xef, 0xef, 0xff}
+	meterGreen   = color.NRGBA{0x10, 0x7c, 0x10, 0xff}
 	white        = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 )
+
+// controlColors are the colors Chrome paints its native form controls
+// in, in a color scheme.
+type controlColors struct {
+	border      color.NRGBA // of text fields, menu lists, checkboxes and radio buttons
+	button      color.NRGBA // a button's border
+	buttonFace  color.NRGBA // a file input's button
+	fill        color.NRGBA // of checkboxes, radio buttons and menu lists
+	accent      color.NRGBA // checked, and the value of sliders and progress bars
+	mark        color.NRGBA // the check mark
+	track       color.NRGBA // of sliders, progress bars and meters
+	trackBorder color.NRGBA
+	meter       color.NRGBA // a meter's value
+}
+
+var (
+	lightControls = controlColors{border: controlGray, button: controlGray, buttonFace: controlTrack, fill: white,
+		accent: controlBlue, mark: white, track: controlTrack, trackBorder: color.NRGBA{0xb2, 0xb2, 0xb2, 0xff},
+		meter: color.NRGBA{0x10, 0x7c, 0x10, 0xff}}
+	darkControls = controlColors{border: color.NRGBA{0x85, 0x85, 0x85, 0xff}, button: color.NRGBA{0x6b, 0x6b, 0x6b, 0xff},
+		buttonFace: color.NRGBA{0x6b, 0x6b, 0x6b, 0xff}, fill: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff},
+		accent: color.NRGBA{0x99, 0xc8, 0xff, 0xff}, mark: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff},
+		track: color.NRGBA{0x3b, 0x3b, 0x3b, 0xff}, trackBorder: color.NRGBA{0x85, 0x85, 0x85, 0xff},
+		meter: color.NRGBA{0x74, 0xb3, 0x74, 0xff}}
+)
+
+// controls returns the colors of a native control with style st: those of
+// its color scheme.
+func controls(st *layout.Style) *controlColors {
+	if st != nil && st.DarkScheme {
+		return &darkControls
+	}
+	return &lightControls
+}
 
 func attr(n *html.Node, name string) (string, bool) {
 	for _, a := range n.Attr {
@@ -57,21 +92,14 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 		img = p.opt.Image(n)
 	}
 	if img != nil && !img.Bounds().Empty() {
-		if len(b.Style.Filter) > 0 {
-			// filter: the image goes through its color functions
-			if ar := cr.snap().Intersect(dst.Bounds()); !ar.Empty() {
-				layer := image.NewRGBA(ar)
-				p.drawFitted(layer, img, cr, b.Style)
-				applyFilter(layer, b.Style.Filter)
-				draw.Draw(dst, ar, layer, ar.Min, draw.Over)
-			}
-			return
-		}
 		p.drawFitted(dst, img, cr, b.Style)
 		return
 	}
 	if b.Field != nil {
 		p.textField(dst, b, cr)
+		return
+	}
+	if b.Style.WritingMode.Vertical() && p.verticalControl(dst, b, cr) {
 		return
 	}
 	switch n.Data {
@@ -224,7 +252,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		} else {
 			_, checked = attr(n, "checked")
 		}
-		p.checkbox(dst, r, typ == "radio", checked)
+		p.checkbox(dst, r, typ == "radio", checked, controls(st))
 		return
 	case "range":
 		p.rangeControl(dst, b, r)
@@ -245,8 +273,9 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		bw := measure(f, size, btn) + 12*p.s
 		bh := math.Min(r.h(), size*1.4)
 		br := frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2}
-		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(controlTrack))
-		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(controlGray), math.Max(1, p.s))
+		cc := controls(st)
+		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
+		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
 		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.s, y, 0, p.col(st.Color))
 		text := st.ControlText
 		if text == "" {
@@ -300,7 +329,7 @@ func (p *painter) strokeRounded(dst *image.RGBA, r frect, rad radii, c color.NRG
 }
 
 // checkbox draws a checkbox or radio button in Chrome's look.
-func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
+func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, cc *controlColors) {
 	sz := math.Min(r.w(), r.h())
 	if sz <= 0 {
 		return
@@ -313,18 +342,18 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
 		rad = uniformRadii(sz / 2)
 	}
 	if !checked {
-		p.fillRounded(dst, box, rad, p.col(white))
-		p.strokeRounded(dst, box, rad, p.col(controlGray), lw)
+		p.fillRounded(dst, box, rad, p.col(cc.fill))
+		p.strokeRounded(dst, box, rad, p.col(cc.border), lw)
 		return
 	}
 	if radio {
-		p.fillRounded(dst, box, rad, p.col(white))
-		p.strokeRounded(dst, box, rad, p.col(controlBlue), lw)
+		p.fillRounded(dst, box, rad, p.col(cc.fill))
+		p.strokeRounded(dst, box, rad, p.col(cc.accent), lw)
 		in := box.inset(sz*0.25, sz*0.25, sz*0.25, sz*0.25)
-		p.fillRounded(dst, in, uniformRadii(in.w()/2), p.col(controlBlue))
+		p.fillRounded(dst, in, uniformRadii(in.w()/2), p.col(cc.accent))
 		return
 	}
-	p.fillRounded(dst, box, rad, p.col(controlBlue))
+	p.fillRounded(dst, box, rad, p.col(cc.accent))
 	// the check mark
 	var pa path
 	w := sz * 0.12
@@ -338,11 +367,27 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
 	pa.lineTo(x2+w*0.7, y2+w*0.7)
 	pa.lineTo(x1, y1+w*0.6)
 	pa.close()
-	p.fillPath(dst, &pa, p.col(white))
+	p.fillPath(dst, &pa, p.col(cc.mark))
 }
 
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
-	n := b.Node
+	frac := rangeFraction(b.Node)
+	th := 4 * p.s
+	cy := (r.y0 + r.y1) / 2
+	thumb := 16 * p.s
+	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
+	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
+	cc := controls(b.Style)
+	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(cc.accent))
+	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.track))
+	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
+	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(cc.accent))
+}
+
+// rangeFraction returns where a range input's value is between its
+// minimum and maximum (0 to 1).
+func rangeFraction(n *html.Node) float64 {
 	lo, hi, v := 0.0, 100.0, 50.0
 	if s, ok := attr(n, "min"); ok {
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
@@ -364,20 +409,34 @@ func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	if hi > lo {
 		frac = math.Max(0, math.Min(1, (v-lo)/(hi-lo)))
 	}
-	th := 4 * p.s
-	cy := (r.y0 + r.y1) / 2
-	thumb := 16 * p.s
-	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
-	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
-	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(controlBlue))
-	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(controlTrack))
-	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
-	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
-	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(controlBlue))
+	return frac
 }
 
 func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 	n := b.Node
+	frac, determinate := barFraction(n)
+	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
+	cc := controls(b.Style)
+	fill := cc.accent
+	if n.Data == "meter" {
+		fill = cc.meter
+		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
+	}
+	p.fillRounded(dst, r, rad, p.col(cc.track))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
+	if !determinate {
+		return // indeterminate
+	}
+	if frac > 0 {
+		fr := r
+		fr.x1 = r.x0 + r.w()*frac
+		p.fillRounded(dst, fr, rad, p.col(fill))
+	}
+}
+
+// barFraction returns how full a meter or progress bar is (0 to 1), and
+// false for an indeterminate progress bar.
+func barFraction(n *html.Node) (float64, bool) {
 	val, hasVal := attr(n, "value")
 	v, _ := strconv.ParseFloat(strings.TrimSpace(val), 64)
 	lo, hi := 0.0, 1.0
@@ -393,36 +452,15 @@ func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 	if hi > lo {
 		frac = math.Max(0, math.Min(1, (v-lo)/(hi-lo)))
 	}
-	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
-	fill := controlBlue
-	if n.Data == "meter" {
-		fill = color.NRGBA{0x10, 0x7c, 0x10, 0xff}
-		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
-	}
-	p.fillRounded(dst, r, rad, p.col(controlTrack))
-	p.strokeRounded(dst, r, rad, p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
-	if n.Data == "progress" && !hasVal {
-		return // indeterminate
-	}
-	if frac > 0 {
-		fr := r
-		fr.x1 = r.x0 + r.w()*frac
-		p.fillRounded(dst, fr, rad, p.col(fill))
-	}
+	return frac, n.Data != "progress" || hasVal
 }
 
 func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
 	text := st.ControlText
-	_, multiple := attr(b.Node, "multiple")
-	if sz, ok := attr(b.Node, "size"); ok {
-		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
-			multiple = true
-		}
-	}
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	if multiple {
+	if listBox(b.Node) {
 		// a list box: the options, one per line
 		m := f.Metrics(size)
 		y := r.y0 + m.Ascent
@@ -470,6 +508,17 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	p.fillPath(dst, &pa, p.col(st.Color))
 }
 
+// listBox reports whether a select shows its options as a list box.
+func listBox(n *html.Node) bool {
+	_, multiple := attr(n, "multiple")
+	if sz, ok := attr(n, "size"); ok {
+		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
+			multiple = true
+		}
+	}
+	return multiple
+}
+
 func options(n *html.Node) []string {
 	var out []string
 	var walk func(c *html.Node)
@@ -501,6 +550,10 @@ func options(n *html.Node) []string {
 func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 	st, field := b.Style, b.Field
 	if r.empty() || field.LineHeight <= 0 {
+		return
+	}
+	if st.WritingMode.Vertical() {
+		p.vTextField(dst, b, r)
 		return
 	}
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
@@ -632,6 +685,10 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 	if mk.Text == "" || mk.Font == nil {
 		return
 	}
+	if mk.Vertical {
+		p.drawVertical(dst, mk.Text, mk.Font, mk.Oblique, mk.Size*p.s, st, p.fx(b, mk.X), p.fy(b, mk.Y), 0, 0, c)
+		return
+	}
 	p.drawString(dst, mk.Text, mk.Font, mk.Oblique, mk.Size*p.s, nil, p.fx(b, mk.X), p.fy(b, mk.Y), 0, c)
 }
 
@@ -659,9 +716,13 @@ func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect, text string
 	p.drawString(clip, text, f, obl, size, st, r.x0+p.s, y, 0, p.col(st.Color))
 	// the icon, about 11x12, 2px before the content box's end
 	cy := (r.y0 + r.y1) / 2
-	ic := frect{r.x1 - 13*p.s, cy - 6*p.s, r.x1 - 2*p.s, cy + 6*p.s}
+	p.dateIcon(dst, frect{r.x1 - 13*p.s, cy - 6*p.s, r.x1 - 2*p.s, cy + 6*p.s}, cy, clock, p.col(st.Color))
+}
+
+// dateIcon draws a date picker's calendar icon in ic, or a time
+// picker's clock, centered on cy.
+func (p *painter) dateIcon(dst *image.RGBA, ic frect, cy float64, clock bool, c color.NRGBA) {
 	lw := math.Max(1, math.Round(p.s))
-	c := p.col(st.Color)
 	if clock {
 		ic = frect{ic.x0, cy - 5.5*p.s, ic.x1, cy + 5.5*p.s}
 		p.strokeRounded(dst, ic, uniformRadii(ic.w()/2), c, lw)
@@ -747,65 +808,4 @@ func dateDisplay(typ, v, format string) string {
 		}
 	}
 	return format
-}
-
-// applyFilter runs the pixels of a layer through CSS filter color
-// functions (Filter Effects 1 §13), in order, each clamped, on
-// un-premultiplied sRGB values.
-func applyFilter(m *image.RGBA, ops []layout.FilterOp) {
-	type mat [9]float64
-	matrix := func(op layout.FilterOp) (mat, bool) {
-		a := math.Max(0, op.V)
-		switch op.Fn {
-		case "grayscale":
-			g := 1 - math.Min(1, a)
-			return mat{0.2126 + 0.7874*g, 0.7152 - 0.7152*g, 0.0722 - 0.0722*g, 0.2126 - 0.2126*g, 0.7152 + 0.2848*g, 0.0722 - 0.0722*g,
-				0.2126 - 0.2126*g, 0.7152 - 0.7152*g, 0.0722 + 0.9278*g}, true
-		case "sepia":
-			g := 1 - math.Min(1, a)
-			return mat{0.393 + 0.607*g, 0.769 - 0.769*g, 0.189 - 0.189*g, 0.349 - 0.349*g, 0.686 + 0.314*g, 0.168 - 0.168*g,
-				0.272 - 0.272*g, 0.534 - 0.534*g, 0.131 + 0.869*g}, true
-		case "saturate":
-			return mat{0.213 + 0.787*a, 0.715 - 0.715*a, 0.072 - 0.072*a, 0.213 - 0.213*a, 0.715 + 0.285*a, 0.072 - 0.072*a,
-				0.213 - 0.213*a, 0.715 - 0.715*a, 0.072 + 0.928*a}, true
-		case "hue-rotate":
-			r := op.V * math.Pi / 180
-			c, s := math.Cos(r), math.Sin(r)
-			return mat{0.213 + c*0.787 - s*0.213, 0.715 - c*0.715 - s*0.715, 0.072 - c*0.072 + s*0.928,
-				0.213 - c*0.213 + s*0.143, 0.715 + c*0.285 + s*0.140, 0.072 - c*0.072 - s*0.283,
-				0.213 - c*0.213 - s*0.787, 0.715 - c*0.715 + s*0.715, 0.072 + c*0.928 + s*0.072}, true
-		}
-		return mat{}, false
-	}
-	clamp := func(v float64) float64 { return math.Max(0, math.Min(1, v)) }
-	for i := 0; i+3 < len(m.Pix); i += 4 {
-		al := float64(m.Pix[i+3]) / 255
-		if al == 0 {
-			continue
-		}
-		r, g, b := float64(m.Pix[i])/255/al, float64(m.Pix[i+1])/255/al, float64(m.Pix[i+2])/255/al
-		for _, op := range ops {
-			a := math.Max(0, op.V)
-			switch op.Fn {
-			case "invert":
-				a = math.Min(1, a)
-				r, g, b = r*(1-2*a)+a, g*(1-2*a)+a, b*(1-2*a)+a
-			case "brightness":
-				r, g, b = r*a, g*a, b*a
-			case "contrast":
-				r, g, b = (r-0.5)*a+0.5, (g-0.5)*a+0.5, (b-0.5)*a+0.5
-			case "opacity":
-				al *= math.Min(1, a)
-			default:
-				if x, ok := matrix(op); ok {
-					r, g, b = x[0]*r+x[1]*g+x[2]*b, x[3]*r+x[4]*g+x[5]*b, x[6]*r+x[7]*g+x[8]*b
-				}
-			}
-			r, g, b = clamp(r), clamp(g), clamp(b)
-		}
-		m.Pix[i] = uint8(r*al*255 + 0.5)
-		m.Pix[i+1] = uint8(g*al*255 + 0.5)
-		m.Pix[i+2] = uint8(b*al*255 + 0.5)
-		m.Pix[i+3] = uint8(al*255 + 0.5)
-	}
 }

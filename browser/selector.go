@@ -935,7 +935,7 @@ loop:
 			if pe != nil || i+1 >= len(toks) || toks[i+1].typ != stIdent {
 				return nil, i, errBadSelector
 			}
-			comp.simples = append(comp.simples, simpleSel{kind: skClass, name: toks[i+1].val})
+			comp.simples = append(comp.simples, simpleSel{kind: skClass, name: toks[i+1].val, lname: selLower(toks[i+1].val)})
 			i += 2
 		case t.typ == stDelim && t.delim == '&':
 			if pe != nil {
@@ -1631,6 +1631,11 @@ type selMatcher struct {
 	quirks   bool
 	nthCache map[nthKey]int64
 	hasMemo  map[hasKey]bool
+	// the element whose class set hasClass looked up last
+	lastNode *html.Node
+	lastSet  *selClassSet
+	// the scoping roots of @scope conditions, by element (css_cascade.go)
+	scopeRoots map[cssScopeRootsKey][]*html.Node
 }
 
 // newSelMatcher prepares matching for elements of ref's document; scope is
@@ -1840,51 +1845,94 @@ func selIsSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
 
-// selHasToken reports whether the whitespace-separated list v contains tok.
-// selClassSet is the classes of a long class attribute, split once: a
-// style computation tests one class per candidate rule, and utility-class
-// pages have elements with dozens of rules and hundreds of bytes of classes
-// (Blink keeps class lists split, as atoms).
+// selClassSet is the classes of a class attribute, split once: a style
+// computation tests one class per candidate rule (and per ancestor a
+// descendant combinator reaches), and utility-class pages have elements
+// with dozens of rules and hundreds of bytes of classes (Blink keeps class
+// lists split, as atoms). In quirks mode, which matches classes ASCII
+// case-insensitively, the classes are lowercased.
 type selClassSet struct {
-	val string // the attribute value split
-	set map[string]struct{}
+	val    string   // the attribute value split
+	folded bool     // the classes are ASCII-lowercased (quirks mode)
+	list   []string // the classes, when they are few
+	set    map[string]struct{}
 }
 
-// selClassSetMin is the attribute length from which a set pays off.
-const selClassSetMin = 64
+// selClassSetMin is the attribute length from which splitting it pays off;
+// selClassListMax the number of classes up to which a list is searched
+// rather than a set.
+const (
+	selClassSetMin  = 16
+	selClassListMax = 12
+)
 
-// hasClass reports whether n, with class attribute v, has class name.
-func (m *selMatcher) hasClass(n *html.Node, v, name string) bool {
+// hasClass reports whether n, with class attribute v, has class name
+// (lname: name ASCII-lowercased).
+func (m *selMatcher) hasClass(n *html.Node, v, name, lname string) bool {
 	c := m.c
-	if len(v) < selClassSetMin || m.quirks || c == nil {
+	if len(v) < selClassSetMin || c == nil {
 		return selHasToken(v, name, m.quirks)
 	}
-	cs := c.classSets[n]
-	// (an unchanged attribute is the same string: compared by pointer)
-	if cs == nil || cs.val != v {
-		if c.classSets == nil || len(c.classSets) >= 1<<14 {
-			c.classSets = map[*html.Node]*selClassSet{}
+	cs := m.lastSet
+	if m.lastNode != n || cs == nil || cs.val != v || cs.folded != m.quirks {
+		cs = c.classSets[n]
+		// (an unchanged attribute is the same string: compared by pointer)
+		if cs == nil || cs.val != v || cs.folded != m.quirks {
+			if c.classSets == nil || len(c.classSets) >= 1<<16 {
+				c.classSets = map[*html.Node]*selClassSet{}
+			}
+			cs = newSelClassSet(v, m.quirks)
+			c.classSets[n] = cs
 		}
-		cs = &selClassSet{val: v, set: map[string]struct{}{}}
-		for i := 0; i < len(v); {
-			for i < len(v) && selIsSpace(v[i]) {
-				i++
-			}
-			j := i
-			for j < len(v) && !selIsSpace(v[j]) {
-				j++
-			}
-			if j > i {
-				cs.set[v[i:j]] = struct{}{}
-			}
-			i = j
-		}
-		c.classSets[n] = cs
+		m.lastNode, m.lastSet = n, cs
 	}
-	_, ok := cs.set[name]
-	return ok
+	if m.quirks {
+		name = lname
+	}
+	if cs.set != nil {
+		_, ok := cs.set[name]
+		return ok
+	}
+	for _, x := range cs.list {
+		if x == name {
+			return true
+		}
+	}
+	return false
 }
 
+// newSelClassSet splits a class attribute.
+func newSelClassSet(v string, fold bool) *selClassSet {
+	cs := &selClassSet{val: v, folded: fold}
+	for i := 0; i < len(v); {
+		for i < len(v) && selIsSpace(v[i]) {
+			i++
+		}
+		j := i
+		for j < len(v) && !selIsSpace(v[j]) {
+			j++
+		}
+		if j > i {
+			tok := v[i:j]
+			if fold {
+				tok = selLower(tok)
+			}
+			cs.list = append(cs.list, tok)
+		}
+		i = j
+	}
+	if len(cs.list) > selClassListMax {
+		cs.set = make(map[string]struct{}, len(cs.list))
+		for _, x := range cs.list {
+			cs.set[x] = struct{}{}
+		}
+		cs.list = nil
+	}
+	return cs
+}
+
+// selHasToken reports whether the whitespace-separated list v contains tok
+// (ASCII case-insensitively: ci).
 func selHasToken(v, tok string, ci bool) bool {
 	for i := 0; i < len(v); {
 		for i < len(v) && selIsSpace(v[i]) {
@@ -1958,7 +2006,7 @@ func (m *selMatcher) matchSimple(s *simpleSel, n *html.Node) bool {
 	case skClass:
 		for _, a := range n.Attr {
 			if a.Key == "class" && a.Namespace == "" {
-				return m.hasClass(n, a.Val, s.name)
+				return m.hasClass(n, a.Val, s.name, s.lname)
 			}
 		}
 		return false

@@ -164,6 +164,30 @@ func init() {
 		r.s.target.page.SetScriptsEnabled(!p.Value)
 		return nil, nil
 	}
+	handlers["Emulation.setEmulatedMedia"] = func(r *request) (any, error) {
+		// prefers-color-scheme: a feature the call does not list (or
+		// lists with an empty value) goes back to the browser's default
+		var p struct {
+			Features []struct{ Name, Value string }
+		}
+		if err := r.decode(&p); err != nil {
+			return nil, err
+		}
+		pg := r.s.target.page
+		dark := pg.Browser().Options().PrefersDark
+		for _, f := range p.Features {
+			if f.Name == "prefers-color-scheme" {
+				switch f.Value {
+				case "dark":
+					dark = true
+				case "light":
+					dark = false
+				}
+			}
+		}
+		pg.SetPrefersDark(dark)
+		return nil, nil
+	}
 	handlers["Emulation.canEmulate"] = func(r *request) (any, error) { return map[string]any{"result": true}, nil }
 	handlers["Emulation.setTimezoneOverride"] = func(r *request) (any, error) {
 		var p struct {

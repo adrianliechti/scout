@@ -135,6 +135,18 @@ func (o *Object) ProxyTarget() (target, handler *Object, ok bool) {
 	return d.target, d.handler, true
 }
 
+// SetProxyUnchecked exempts o, a Proxy, from the checks of its
+// getOwnPropertyDescriptor and defineProperty traps' results against its
+// target (ECMA-262 §10.5.5, §10.5.6): for a host object written as a proxy
+// whose internal methods violate those invariants, as HTML's WindowProxy
+// does, which reports and defines the non-configurable properties of a
+// Window its target does not have.
+func (o *Object) SetProxyUnchecked() {
+	if d, ok := o.internal.(*proxyData); ok && o.class == classProxy {
+		d.unchecked = true
+	}
+}
+
 // PeekLength returns the length of an Array or typed array, the size of a
 // Map or Set, or the byte length of an ArrayBuffer, from internal state.
 func (o *Object) PeekLength() (int, bool) {

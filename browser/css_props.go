@@ -39,6 +39,9 @@ type cssPropInfo struct {
 	noPercent bool
 	unitless  bool // quirky unitless lengths allowed
 	listed    bool // enumerated by getComputedStyle
+	// hasColors: not a color, but colors in its value follow the color
+	// scheme (cssSchemeColorProps)
+	hasColors bool
 }
 
 var cssProps = map[string]*cssPropInfo{}
@@ -87,13 +90,13 @@ background-size - a auto
 baseline-shift - a 0px
 baseline-source - k auto auto,first,last
 block-size - l auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
-border-block-end-color - c rgb(0,_0,_0) currentcolor
+border-block-end-color - c currentcolor currentcolor
 border-block-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-block-end-width - b 3px
-border-block-start-color - c rgb(0,_0,_0) currentcolor
+border-block-start-color - c currentcolor currentcolor
 border-block-start-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-block-start-width - b 3px
-border-bottom-color - c rgb(0,_0,_0) currentcolor
+border-bottom-color - c currentcolor currentcolor
 border-bottom-left-radius - s 0px
 border-bottom-right-radius - s 0px
 border-bottom-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -106,22 +109,22 @@ border-image-repeat - a stretch
 border-image-slice - a 100%
 border-image-source - a none
 border-image-width - a 1
-border-inline-end-color - c rgb(0,_0,_0) currentcolor
+border-inline-end-color - c currentcolor currentcolor
 border-inline-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-inline-end-width - b 3px
-border-inline-start-color - c rgb(0,_0,_0) currentcolor
+border-inline-start-color - c currentcolor currentcolor
 border-inline-start-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-inline-start-width - b 3px
-border-left-color - c rgb(0,_0,_0) currentcolor
+border-left-color - c currentcolor currentcolor
 border-left-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-left-width - b 3px
-border-right-color - c rgb(0,_0,_0) currentcolor
+border-right-color - c currentcolor currentcolor
 border-right-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-right-width - b 3px
 border-spacing i s 0px
 border-start-end-radius - s 0px
 border-start-start-radius - s 0px
-border-top-color - c rgb(0,_0,_0) currentcolor
+border-top-color - c currentcolor currentcolor
 border-top-left-radius - s 0px
 border-top-right-radius - s 0px
 border-top-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -140,14 +143,14 @@ clear - k none none,left,right,both,inline-start,inline-end
 clip - a auto
 clip-path - a none
 clip-rule i k nonzero nonzero,evenodd
-color i c rgb(0,_0,_0)
+color i c canvastext
 color-interpolation i k srgb auto,srgb,linearrgb
 color-interpolation-filters i k linearrgb auto,srgb,linearrgb
 color-rendering i k auto auto,optimizespeed,optimizequality
 color-scheme i a normal
 column-count - a auto
 column-gap - L normal normal
-column-rule-color - c rgb(0,_0,_0) currentcolor
+column-rule-color - c currentcolor currentcolor
 column-rule-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 column-rule-width - b 3px
 column-span - k none none,all
@@ -158,7 +161,7 @@ contain-intrinsic-height - a none
 contain-intrinsic-inline-size - a none
 contain-intrinsic-width - a none
 container-name - a none
-container-type - k normal normal,size,inline-size,scroll-state
+container-type - k normal normal,size,inline-size,scroll-state,anchored
 content - a normal
 content-visibility - k visible visible,auto,hidden
 counter-increment - a none
@@ -288,7 +291,7 @@ offset-rotate - a auto_0deg
 opacity - n 1
 order - I 0
 orphans i P 2
-outline-color - c rgb(0,_0,_0) currentcolor,auto
+outline-color - c currentcolor currentcolor,auto
 outline-offset - l 0px
 outline-style - k none none,auto,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 outline-width - b 3px
@@ -317,11 +320,11 @@ perspective - L none none
 perspective-origin - a 50%_50%
 pointer-events i k auto auto,none,visiblepainted,visiblefill,visiblestroke,visible,painted,fill,stroke,all,bounding-box
 position - k static static,relative,absolute,fixed,sticky
-position-anchor - a auto
+position-anchor - a normal
 position-area - a none
 position-try-fallbacks - a none
 position-try-order - k normal normal,most-width,most-height,most-block-size,most-inline-size
-position-visibility - a anchors-visible
+position-visibility - a anchor-visible
 print-color-adjust i k economy economy,exact
 quotes i a auto
 r - L 0px
@@ -332,7 +335,8 @@ right - l auto auto
 rotate - a none
 row-gap - L normal normal
 ruby-align i k space-around space-around,start,center,space-between
-ruby-position i k over over,under,alternate
+ruby-overhang i k auto auto,none
+ruby-position i k over over,under
 rx - L auto auto
 ry - L auto auto
 scale - a none
@@ -388,12 +392,12 @@ text-autospace i a normal
 text-box-edge i a auto
 text-box-trim - k none none,trim-start,trim-end,trim-both
 text-combine-upright i k none none,all
-text-decoration-color - c rgb(0,_0,_0) currentcolor
+text-decoration-color - c currentcolor currentcolor
 text-decoration-line - a none
 text-decoration-skip-ink i k auto auto,none,all
 text-decoration-style - k solid solid,double,dotted,dashed,wavy
 text-decoration-thickness - l auto auto,from-font
-text-emphasis-color i c rgb(0,_0,_0) currentcolor
+text-emphasis-color i c currentcolor currentcolor
 text-emphasis-position i a over
 text-emphasis-style i a none
 text-indent i a 0px
@@ -469,10 +473,10 @@ zoom - a 1
 -webkit-tap-highlight-color i c rgba(0,_0,_0,_0.18)
 -webkit-text-combine i k none none,horizontal
 -webkit-text-decorations-in-effect i a none
--webkit-text-fill-color i c rgb(0,_0,_0) currentcolor
+-webkit-text-fill-color i c currentcolor currentcolor
 -webkit-text-orientation i k vertical-right vertical-right,upright,sideways,sideways-right,mixed
 -webkit-text-security i k none none,disc,circle,square
--webkit-text-stroke-color i c rgb(0,_0,_0) currentcolor
+-webkit-text-stroke-color i c currentcolor currentcolor
 -webkit-text-stroke-width i l 0px
 -webkit-user-drag - k auto auto,none,element
 -webkit-user-modify i k read-only read-only,read-write,read-write-plaintext-only
@@ -600,7 +604,7 @@ var cssAliases = map[string]string{
 	"-webkit-transform": "transform", "-webkit-transform-origin": "transform-origin", "-webkit-transform-style": "transform-style",
 	"-webkit-transition": "transition", "-webkit-transition-delay": "transition-delay", "-webkit-transition-duration": "transition-duration",
 	"-webkit-transition-property": "transition-property", "-webkit-transition-timing-function": "transition-timing-function",
-	"-webkit-user-select": "user-select", "-webkit-font-kerning": "font-kerning", "-webkit-margin-before": "margin-block-start",
+	"-webkit-user-select": "user-select", "-webkit-margin-before": "margin-block-start",
 	"-webkit-margin-after": "margin-block-end", "-webkit-margin-start": "margin-inline-start", "-webkit-margin-end": "margin-inline-end",
 	"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
 	"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
@@ -608,9 +612,12 @@ var cssAliases = map[string]string{
 	"-webkit-min-logical-height": "min-block-size", "-webkit-max-logical-width": "max-inline-size", "-webkit-max-logical-height": "max-block-size",
 	"-webkit-box-decoration-break": "box-decoration-break", "-webkit-writing-mode": "writing-mode",
 	"-webkit-text-orientation": "text-orientation", "-webkit-print-color-adjust": "print-color-adjust",
-	"-webkit-line-break": "line-break", "-webkit-hyphens": "hyphens", "-webkit-text-decoration-skip-ink": "text-decoration-skip-ink",
-	"-webkit-shape-outside-": "shape-outside", "-webkit-initial-letter": "initial-letter",
-	"-epub-word-break": "word-break", "-epub-text-transform": "text-transform", "-webkit-font-variant-ligatures": "font-variant-ligatures",
+	"-webkit-line-break": "line-break",
+	// (Chrome 158 has no -webkit-hyphens, -webkit-font-kerning,
+	// -webkit-text-decoration-skip-ink, -webkit-initial-letter or
+	// -webkit-font-variant-ligatures: Tailwind tests @supports
+	// (-webkit-hyphens: none) to tell Safari)
+	"-epub-word-break": "word-break", "-epub-text-transform": "text-transform",
 	"-webkit-border-before-color": "border-block-start-color", "-webkit-border-before-style": "border-block-start-style",
 	"-webkit-border-before-width": "border-block-start-width", "-webkit-border-after-color": "border-block-end-color",
 	"-webkit-border-after-style": "border-block-end-style", "-webkit-border-after-width": "border-block-end-width",
@@ -679,6 +686,9 @@ func init() {
 		}
 		cssProps[p.name] = p
 		cssComputedList = append(cssComputedList, p.name)
+	}
+	for _, n := range cssSchemeColorProps {
+		cssProps[n].hasColors = true
 	}
 	for _, line := range strings.Split(cssShorthandTable, "\n") {
 		f := strings.Fields(line)
@@ -754,6 +764,8 @@ var cssBlockShorthands = map[string][]string{
 	"padding-inline":      {"padding-inline-start", "padding-inline-end"},
 	"inset-block":         {"inset-block-start", "inset-block-end"},
 	"inset-inline":        {"inset-inline-start", "inset-inline-end"},
+	// [auto]? [none | <length>], once or for each axis
+	"contain-intrinsic-size": {"contain-intrinsic-width", "contain-intrinsic-height"},
 	// Tailwind's border-x and border-y utilities set these
 	"border-block-width":  {"border-block-start-width", "border-block-end-width"},
 	"border-inline-width": {"border-inline-start-width", "border-inline-end-width"},
@@ -826,8 +838,9 @@ var cssWholeShorthands = map[string][]string{
 	"container": {"container-name", "container-type"},
 	"font-variant": {"font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian",
 		"font-variant-alternates", "font-variant-position", "font-variant-emoji"},
-	"text-wrap": {"text-wrap-mode", "text-wrap-style"},
-	"text-box":  {"text-box-trim", "text-box-edge"},
+	"text-wrap":    {"text-wrap-mode", "text-wrap-style"},
+	"text-box":     {"text-box-trim", "text-box-edge"},
+	"position-try": {"position-try-order", "position-try-fallbacks"},
 }
 
 func cssShorthandLonghands(name string) []string { return cssWholeShorthands[name] }
@@ -836,6 +849,9 @@ func cssShorthandLonghands(name string) []string { return cssWholeShorthands[nam
 // longhands' values.
 func cssExpandShorthand(name string, vals []cssValue) ([]string, bool) {
 	longs := cssBlockShorthands[name]
+	if name == "contain-intrinsic-size" {
+		return cssExpandIntrinsicSize(vals)
+	}
 	parts := cssSplitSpaces(cssTrimWS(vals))
 	if len(parts) == 0 {
 		return nil, false

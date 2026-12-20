@@ -70,7 +70,7 @@ func TestFingerprintDesktop(t *testing.T) {
 		{`JSON.stringify(Object.getOwnPropertyDescriptor(window, 'chrome').configurable)`, "true"},
 		// Navigator methods are data properties with V8's natives.
 		{`typeof Object.getOwnPropertyDescriptor(Navigator.prototype, 'getGamepads').value`, "function"},
-		{`navigator.getGamepads().length`, "4"},
+		{`navigator.getGamepads().length`, "8"},
 		{`String(navigator.vibrate)`, "function vibrate() { [native code] }"},
 		// Built-in functions read as V8's.
 		{`String(Object.getOwnPropertyDescriptor(Navigator.prototype, 'plugins').get)`, "function get plugins() { [native code] }"},
@@ -130,6 +130,20 @@ func TestTimeZone(t *testing.T) {
 	if err := p.SetTimeZone("Nowhere/Land"); err == nil {
 		t.Error("SetTimeZone accepted an unknown zone")
 	}
+}
+
+// TestIntlLocale checks that Intl's default locale is the profile's
+// language (navigator.language), as Chrome's is its UI language.
+func TestIntlLocale(t *testing.T) {
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA, Languages: []string{"de-DE", "de"}, TimeZone: "UTC"})
+	expectEval(t, p, [][2]string{
+		{`navigator.language + ',' + new Intl.NumberFormat().resolvedOptions().locale`, "de-DE,de-DE"},
+		{`(1234567.891).toLocaleString()`, "1.234.567,891"},
+		{`new Date(Date.UTC(2026, 0, 5, 14, 3)).toLocaleString()`, "5.1.2026, 14:03:00"},
+		{`new Date(Date.UTC(2026, 0, 5)).toLocaleDateString(undefined, {dateStyle: 'long'})`, "5. Januar 2026"},
+		{`['b', 'ä', 'a', 'z'].sort((x, y) => x.localeCompare(y)).join('')`, "aäbz"},
+		{`new Intl.NumberFormat('ja-JP', {style: 'currency', currency: 'JPY'}).format(1234)`, "￥1,234"},
+	})
 }
 
 // TestCrossOriginIsolation checks that SharedArrayBuffer exists only in a

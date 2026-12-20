@@ -210,3 +210,20 @@ func TestYAMLValue(t *testing.T) {
 		}
 	}
 }
+
+// Ruby: a base and its annotation run together as in Chrome's innerText;
+// content-visibility: auto's skipped contents stay (as content scrolled
+// out of view does), hidden's are left out like display: none.
+func TestLayoutRubyAndContentVisibility(t *testing.T) {
+	runCases(t, []mdCase{
+		{name: "ruby",
+			html: `<p>x<ruby>東京<rp>(</rp><rt>とうきょう</rt><rp>)</rp></ruby>y and <ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> b</p>`,
+			want: "x東京とうきょうy and 漢kan字ji b\n"},
+		{name: "content-visibility auto off screen",
+			html: `<p>top</p><section style="content-visibility:auto;contain-intrinsic-size:auto 500px;margin-top:5000px"><h2>Far</h2><p>far text</p></section>`,
+			want: "top\n\n## Far\n\nfar text\n"},
+		{name: "content-visibility hidden",
+			html: `<p>top</p><div style="content-visibility:hidden"><p>hidden text</p></div><div hidden=until-found><p>found later</p></div><p>end</p>`,
+			want: "top\n\nend\n"},
+	}, Options{Links: true})
+}

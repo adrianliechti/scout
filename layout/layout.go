@@ -43,11 +43,25 @@ type Tree struct {
 	// Width and Height are the document's scrollable size (at least the
 	// viewport's).
 	Width, Height float64
+	// Left is where the document's scrollable area starts on the x axis:
+	// 0, or less when the root's scroll origin is at its right (a
+	// vertical-rl or right-to-left root), whose overflow is to the left;
+	// the area then runs from Left to the viewport's right edge.
+	Left float64
 
 	boxes map[*html.Node]*Box
 	all   map[*html.Node][]*Box
 	paint *paintList
 	lc    *lctx
+	// vertical: the tree has boxes in vertical writing modes, laid out in
+	// logical coordinates (writing.go)
+	vertical bool
+	// annot: the tree has ruby or emphasis marks, which lines make room
+	// for (ruby.go)
+	annot bool
+	// principal: an HTML root's style, its body's, and the style its box
+	// takes from them (builder.principalStyle)
+	principal [3]*Style
 }
 
 // Layout lays out the document of root (a document node or its root
@@ -134,9 +148,25 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
+	lc.anchorer, _ = s.(Anchorer)
 	r := t.Root
-	lc.layout(r, cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}, nil, 0, 0)
+	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
+	t.vertical = bd.vertical || prev != nil && prev.vertical
+	t.annot = bd.annot || prev != nil && prev.annot
+	if t.vertical {
+		// the initial containing block takes the root's writing mode
+		// (css-writing-modes-4 §8)
+		wm := r.Style.physical().WritingMode
+		lc.toLayout(r, wm)
+		if wm.Vertical() {
+			rc.cbW, rc.cbH = lc.vh, lc.vw
+		}
+	}
+	lc.layout(r, rc, nil, 0, 0)
 	r.x, r.y = r.Margin[Left], r.Margin[Top]
+	if t.vertical {
+		lc.toPhysical(r, lc.vw, lc.vh)
+	}
 	lc.position()
 	return t
 }
@@ -145,15 +175,23 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 // scrollable overflow.
 func (lc *lctx) position() {
 	t, r := lc.t, lc.t.Root
-	lc.absPass(r, 0, 0, false)
+	lc.anchors, lc.placed, lc.docW = nil, nil, -1
+	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	_, ow, oh := lc.overflow(r)
+	lx, ow, oh := lc.overflow(r)
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
 	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
 	t.Width = math.Max(lc.vw, ow)
 	t.Height = math.Max(lc.vh, oh)
+	t.Left = 0
+	if r.ScrollsRTL() {
+		// the scroll origin is at the right: the area runs left from the
+		// viewport's right edge (CSSOM View's scrolling area origin)
+		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW))
+		t.Width = lc.vw - t.Left
+	}
 }
 
 // Scroll moves the sticky positioned boxes to where a scroll position of
@@ -297,8 +335,15 @@ type lctx struct {
 	sx, sy   float64 // the viewport's scroll position
 	sticky   bool    // the tree has sticky positioned boxes
 	scroller Scroller
-	fm       map[*Style]*fmetrics
-	layouts  int // boxes laid out, not from the cache
+	anchorer Anchorer
+	// anchor positioning (anchor.go): the anchors of the current
+	// position pass, the out-of-flow boxes it placed so far, and the
+	// document's extent (docW < 0: not known yet)
+	anchors    *anchorIndex
+	placed     map[*Box]bool
+	docW, docH float64
+	fm         map[*Style]*fmetrics
+	layouts    int // boxes laid out, not from the cache
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,
@@ -309,6 +354,9 @@ type cons struct {
 	shrink   bool    // auto width shrinks to fit
 	// the available width for shrink-to-fit (defaults to cbW)
 	availW float64
+	// the available height, for the inline size of an orthogonal flow
+	// (writing.go; 0: cbH, else the initial containing block's)
+	availH float64
 	// ignoreH: lay out as if height were auto (content-based sizes)
 	ignoreH bool
 }
@@ -332,7 +380,8 @@ func (c cons) normalize(b *Box) cons {
 	if c.h >= 0 || st.Height.IsAuto() && st.AspectRatio <= 0 {
 		c.ignoreH = false
 	}
-	if !st.Height.HasPct() && !st.MinHeight.HasPct() && !st.MaxHeight.HasPct() {
+	if !st.Height.HasPct() && !st.MinHeight.HasPct() && !st.MaxHeight.HasPct() && !(b.wmRoot() && b.orthogonal()) {
+		// (an orthogonal flow's inline size fits in it, writing.go)
 		c.cbH = -1
 	}
 	return c
@@ -351,6 +400,13 @@ type result struct {
 	// a block in flow: the layout placed no float in its block formatting
 	// context (else laying it out places them again)
 	noFloats bool
+	// a block in flow: the room for annotations above it, the room it
+	// left below its content and the lines it laid out (ruby.go)
+	// (annot: laid out in a tree with annotations, which computes them)
+	room     annotRoom
+	endSpace float64
+	lines    int
+	annot    bool
 }
 
 func (b *Box) result(c cons) result {
@@ -556,25 +612,26 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	c = c.normalize(b)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
-	if (b.bfcRoot || inFlow && b.cur.noFloats) && b.laidOut && b.cur.c == c && !noCache {
+	if (b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room && b.cur.annot == lc.t.annot) && b.laidOut && b.cur.c == c && !noCache {
 		// a measure since may have given b other values, and the parent
 		// other edges (flexBase, layoutGrid)
 		b.cur.apply(b)
+		if inFlow {
+			f.endSpace, f.lines = b.cur.endSpace, f.lines+b.cur.lines
+		}
 		return
 	}
+	var room annotRoom
+	lines := 0
+	if inFlow {
+		room, lines = f.room, f.lines
+	}
 	lc.layouts++
-	b.edges(c.cbW)
-	switch b.kind {
-	case kFlex:
-		lc.layoutFlex(b, c)
-	case kGrid:
-		lc.layoutGrid(b, c)
-	case kTable:
-		lc.layoutTable(b, c)
-	case kReplaced:
-		lc.layoutReplaced(b, c)
-	default:
-		lc.layoutFlow(b, c, f, fx, fy)
+	if b.wmRoot() {
+		lc.layoutWMRoot(b, c)
+	} else {
+		b.edges(c.cbW)
+		lc.dispatch(b, c, f, fx, fy)
 	}
 	switch {
 	case b.bfcRoot:
@@ -585,8 +642,28 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	case inFlow:
 		b.cur, b.laidOut = b.result(c), true
 		b.cur.noFloats = len(f.list) == 0
+		// (the room for annotations it had, and left: ruby.go)
+		b.cur.room, b.cur.endSpace, b.cur.lines, b.cur.annot = room, f.endSpace, f.lines-lines, lc.t.annot
 	default:
 		b.laidOut = false
+	}
+}
+
+// dispatch lays out b by its kind, its edges set.
+func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
+	switch b.kind {
+	case kFlex:
+		lc.layoutFlex(b, c)
+	case kGrid:
+		lc.layoutGrid(b, c)
+	case kTable:
+		lc.layoutTable(b, c)
+	case kReplaced:
+		lc.layoutReplaced(b, c)
+	case kRubyCol:
+		lc.layoutRubyCol(b, c)
+	default:
+		lc.layoutFlow(b, c, f, fx, fy)
 	}
 }
 
@@ -812,9 +889,6 @@ func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
 // absPass computes document positions: (ox, oy) is the document position
 // of the box b's x/y are relative to.
 func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
-	if b.Style.Position == PositionFixed {
-		fixed = true
-	}
 	b.fixed = fixed
 	b.ax, b.ay = ox+b.x, oy+b.y
 	b.stick = nil
@@ -1007,22 +1081,32 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue
 		}
-		x0 := f.X
+		// along the inline axis, from the fragment's start
+		x, length := f.X, f.W
+		if f.Vertical {
+			x, length = f.Y, f.H
+		}
+		x0 := x
 		if start > f.Start {
 			x0 += t.textWidth(b, n.Data[f.Start:f.End], min(start, f.End)-f.Start)
 		}
-		x1 := f.X + f.W
+		x1 := x + length
 		if end < f.End {
-			x1 = f.X + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
+			x1 = x + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
 		}
 		if x1 < x0 {
 			x1 = x0
 		}
-		if f.RTL {
-			// right to left: offsets run from the right edge
-			x0, x1 = 2*f.X+f.W-x1, 2*f.X+f.W-x0
+		if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
+			// right to left (sideways-lr: upwards): offsets run from the
+			// end edge
+			x0, x1 = 2*x+length-x1, 2*x+length-x0
 		}
-		out = append(out, b.Xform().Rect(Rect{x0, f.Y, x1 - x0, f.H}))
+		r := Rect{x0, f.Y, x1 - x0, f.H}
+		if f.Vertical {
+			r = Rect{f.X, x0, f.W, x1 - x0}
+		}
+		out = append(out, b.Xform().Rect(r))
 	}
 	return out
 }
@@ -1036,24 +1120,34 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 	}
 	best := 0
 	for i, f := range b.Frags {
-		if y >= f.Y && y < f.Y+f.H {
+		// the fragment across the block axis (y; x in vertical lines,
+		// whose block axis may run leftwards)
+		bp, b0, b1 := y, f.Y, f.Y+f.H
+		if f.Vertical {
+			bp, b0, b1 = x, f.X, f.X+f.W
+		}
+		if bp >= b0 && bp < b1 {
 			best = i
 			break
 		}
-		if y >= f.Y {
+		if bp >= b0 != (f.Vertical && b.Style.WritingMode.FlowRL()) {
 			best = i
 		}
 	}
 	f := b.Frags[best]
-	if f.RTL {
-		x = 2*f.X + f.W - x // offsets run from the right edge
+	fx, fw := f.X, f.W
+	if f.Vertical {
+		x, fx, fw = y, f.Y, f.H
+	}
+	if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
+		x = 2*fx + fw - x // offsets run from the end edge
 	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
 		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
-		if f.X+w > x {
+		if fx+w > x {
 			pw := t.textWidth(b, n.Data[f.Start:f.End], prev-f.Start)
-			if x-(f.X+pw) < f.X+w-x {
+			if x-(fx+pw) < fx+w-x {
 				return prev, true
 			}
 			return off, true
@@ -1085,6 +1179,13 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 	}
 	off = min(max(off, f.Start), f.End)
 	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	if f.Vertical {
+		// a vertical line's caret is a zero-height rectangle across it
+		if b.Style.WritingMode == SidewaysLR {
+			return Rect{X: f.X, Y: f.Y + f.H - w, W: f.W}, true
+		}
+		return Rect{X: f.X, Y: f.Y + w, W: f.W}, true
+	}
 	if f.RTL {
 		return Rect{X: f.X + f.W - w, Y: f.Y, H: f.H}, true
 	}

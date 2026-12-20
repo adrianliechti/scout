@@ -6,6 +6,10 @@ package js
 type proxyData struct {
 	target  *Object
 	handler *Object // nil when revoked
+	// unchecked: a host object written as a proxy (Object.SetProxyUnchecked),
+	// whose [[GetOwnProperty]] and [[DefineOwnProperty]] results are not
+	// checked against its target
+	unchecked bool
 }
 
 type proxyExotic struct{}
@@ -148,7 +152,7 @@ func (proxyExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDesc
 	}
 	targetDesc, has := r.getOwnProperty(pd.target, key)
 	if res.k == KindUndefined {
-		if !has {
+		if !has || pd.unchecked {
 			return PropertyDescriptor{}, false
 		}
 		if !targetDesc.Configurable {
@@ -159,9 +163,12 @@ func (proxyExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDesc
 		}
 		return PropertyDescriptor{}, false
 	}
-	ext := r.isExtensible(pd.target)
 	d := r.toPropertyDescriptor(res)
 	completePropertyDescriptor(&d)
+	if pd.unchecked {
+		return d, true
+	}
+	ext := r.isExtensible(pd.target)
 	if !r.validateAndApplyPropertyDescriptor(nil, key, ext, &d, targetDesc, has) {
 		panic(r.newTypeError("proxy: getOwnPropertyDescriptor trap returned an incompatible descriptor"))
 	}
@@ -213,6 +220,9 @@ func (proxyExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Propert
 	descObj := r.fromPropertyDescriptor(*d)
 	if !toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key), objVal(descObj))) {
 		return false
+	}
+	if pd.unchecked {
+		return true
 	}
 	targetDesc, has := r.getOwnProperty(pd.target, key)
 	ext := r.isExtensible(pd.target)

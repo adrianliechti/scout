@@ -277,7 +277,8 @@ var lyDisplays = map[string]layout.Display{
 	"inline grid": layout.DisplayInlineGrid, "block flow": layout.DisplayBlock, "inline flow": layout.DisplayInline,
 	"block list-item": layout.DisplayListItem, "list-item block": layout.DisplayListItem, "block table": layout.DisplayTable,
 	"inline table": layout.DisplayInlineTable, "-webkit-box": layout.DisplayFlex, "-webkit-inline-box": layout.DisplayInlineFlex,
-	"ruby": layout.DisplayInline, "ruby-text": layout.DisplayInline, "math": layout.DisplayInline, "block math": layout.DisplayBlock,
+	"ruby": layout.DisplayRuby, "ruby-text": layout.DisplayRubyText, "block ruby": layout.DisplayBlockRuby,
+	"math": layout.DisplayInline, "block math": layout.DisplayBlock,
 	"inline-list-item": layout.DisplayInline, "inline list-item": layout.DisplayInline,
 }
 
@@ -318,7 +319,7 @@ var lyAligns = map[string]layout.Align{
 	"center": layout.AlignCenter, "baseline": layout.AlignBaseline, "first baseline": layout.AlignBaseline,
 	"last baseline": layout.AlignLastBaseline, "space-between": layout.AlignSpaceBetween, "space-around": layout.AlignSpaceAround,
 	"space-evenly": layout.AlignSpaceEvenly, "left": layout.AlignLeft, "right": layout.AlignRight, "auto": layout.AlignAuto,
-	"legacy": layout.AlignNormal,
+	"legacy": layout.AlignNormal, "anchor-center": layout.AlignAnchorCenter,
 }
 
 func lyAlign(v string, def layout.Align) layout.Align {
@@ -339,7 +340,15 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	get := func(p string) string { return c.cssGet(es, p) }
+	get := func(p string) string {
+		v := c.cssGet(es, p)
+		if v == "currentcolor" {
+			// an inherited color property keeps the keyword: the
+			// element's own color
+			return c.cssGet(es, "color")
+		}
+		return v
+	}
 	st := layout.NewStyle()
 	st.Display = lyDisplay(get("display"))
 	if st.Display == layout.DisplayNone {
@@ -375,18 +384,21 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Display = d
 		}
 	}
-	switch get("float") {
-	case "left", "inline-start":
+	// left and right are line-left and line-right; inline-start is
+	// line-right right to left (css-logical-1 §2.3)
+	rtl := get("direction") == "rtl"
+	switch f := get("float"); {
+	case f == "left" || f == "inline-start" && !rtl || f == "inline-end" && rtl:
 		st.Float = layout.FloatLeft
-	case "right", "inline-end":
+	case f == "right" || f == "inline-end" || f == "inline-start":
 		st.Float = layout.FloatRight
 	}
-	switch get("clear") {
-	case "left", "inline-start":
+	switch cl := get("clear"); {
+	case cl == "left" || cl == "inline-start" && !rtl || cl == "inline-end" && rtl:
 		st.Clear = layout.ClearLeft
-	case "right", "inline-end":
+	case cl == "right" || cl == "inline-end" || cl == "inline-start":
 		st.Clear = layout.ClearRight
-	case "both":
+	case cl == "both":
 		st.Clear = layout.ClearBoth
 	}
 	for i, p := range [4]string{"top", "right", "bottom", "left"} {
@@ -462,8 +474,14 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainLayout
 		case "paint":
 			st.Contain |= layout.ContainPaint
-		case "content", "strict":
+		case "content":
 			st.Contain |= layout.ContainLayout | layout.ContainPaint
+		case "strict":
+			st.Contain |= layout.ContainLayout | layout.ContainPaint | layout.ContainSizeW | layout.ContainSizeH
+		case "size":
+			st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+		case "inline-size":
+			st.Contain |= layout.ContainSizeW
 		}
 	}
 	for _, v := range strings.Fields(get("container-type")) {
@@ -471,13 +489,49 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.Contain |= layout.ContainSizeQuery
 		}
 	}
-	if get("content-visibility") == "auto" {
+	st.RubyUnder = get("ruby-position") == "under"
+	st.RubyNoOverhang = get("ruby-overhang") == "none"
+	switch get("ruby-align") {
+	case "start":
+		st.RubyAlign = layout.RubyStart
+	case "center":
+		st.RubyAlign = layout.RubyCenter
+	case "space-between":
+		st.RubyAlign = layout.RubySpaceBetween
+	}
+	switch get("content-visibility") {
+	case "auto":
+		// layout, paint and style containment; size containment while
+		// its contents are skipped (layout/contain.go)
 		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVAuto
+	case "hidden":
+		st.Contain |= layout.ContainLayout | layout.ContainPaint
+		st.ContentVisibility = layout.CVHidden
+		s.c.lyState().hiddenCV = true
+	}
+	st.IntrinsicW = s.intrinsicSize(es, get("contain-intrinsic-width"), fs)
+	st.IntrinsicH = s.intrinsicSize(es, get("contain-intrinsic-height"), fs)
+	if st.ContentVisibility == layout.CVAuto {
+		// it remembers its size, as contain-intrinsic-size: auto says
+		st.IntrinsicW.Auto, st.IntrinsicH.Auto = true, true
+	}
+	if st.ContentVisibility == layout.CVAuto || st.IntrinsicW.Auto || st.IntrinsicH.Auto {
+		s.c.lyState().avStyles = true
 	}
 	st.Isolated = get("isolation") == "isolate" || get("mix-blend-mode") != "normal" ||
 		get("filter") != "none" || get("backdrop-filter") != "none" || get("clip-path") != "none" ||
 		get("mask-image") != "none" || get("perspective") != "none" || get("transform-style") == "preserve-3d" ||
 		lyWillChangeIsolates(get("will-change"))
+	st.FixedCB = get("perspective") != "none" || get("transform-style") == "preserve-3d"
+	if pseudo != "" || documentElement(c.ownerDocument(n)) != n {
+		st.FixedCB = st.FixedCB || get("filter") != "none" || get("backdrop-filter") != "none" ||
+			lyWillChangeContains(get("will-change"), true)
+	} else {
+		// the root's filters don't contain its fixed descendants; its
+		// transform, perspective and containment do (Chrome)
+		st.FixedCB = st.FixedCB || lyWillChangeContains(get("will-change"), false)
+	}
 
 	// text
 	st.FontFamily = lyFamilies(get("font-family"))
@@ -507,6 +561,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	if v, f := get("font-variant-ligatures"), get("font-feature-settings"); v != "normal" || f != "normal" {
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, f)
+	}
+	if v := get("font-variant-emoji"); v != "normal" {
+		st.EmojiVariant = layout.ParseEmojiVariant(v)
+	}
+	if lang, ok := c.selLanguage(n); ok {
+		st.Lang = lang
 	}
 	if v := get("word-spacing"); v != "normal" {
 		st.WordSpacing = s.px(es, v, fs)
@@ -593,9 +653,31 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TextOverflow = 1
 	}
 	st.Color = lyColor(get("color"))
-	st.VerticalRL = get("writing-mode") == "vertical-rl" && get("text-orientation") != "upright"
-	wm := get("writing-mode")
-	st.Vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
+	st.WritingMode = lyWritingModes[get("writing-mode")]
+	switch get("text-orientation") {
+	case "upright":
+		st.TextOrientation = layout.OrientUpright
+	case "sideways", "sideways-right":
+		st.TextOrientation = layout.OrientSideways
+	}
+	st.TextCombine = get("text-combine-upright") == "all"
+	if st.WritingMode == layout.VerticalRL || st.WritingMode == layout.VerticalLR {
+		// text-underline-position: auto puts it on the right of Japanese
+		// and Korean vertical text (css-text-decor-4 §2.3), as Chrome does
+		switch tup := get("text-underline-position"); {
+		case strings.Contains(tup, "right"):
+			st.UnderlineRight = true
+		case strings.Contains(tup, "left"):
+		default:
+			if lang, ok := s.c.selLanguage(n); ok {
+				lang = strings.ToLower(lang)
+				st.UnderlineRight = lang == "ja" || lang == "ko" || strings.HasPrefix(lang, "ja-") || strings.HasPrefix(lang, "ko-")
+			}
+		}
+	}
+	if ems := get("text-emphasis-style"); ems != "none" && ems != "" {
+		lyEmphasis(st, cssResolveEmphasisStyle(ems, get("writing-mode")), get("text-emphasis-position"), get("text-emphasis-color"))
+	}
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
@@ -645,9 +727,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if img := get("mask-image"); img != "" && img != "none" {
 		st.MaskLayers = s.imageLayers(es, img, fs, true)
 	}
-	if f := get("filter"); f != "" && f != "none" {
-		st.Filter = lyFilter(f)
-	}
+	st.Filter = s.filter(es, get("filter"), fs, st.Color)
+	st.BackdropFilter = s.filter(es, get("backdrop-filter"), fs, st.Color)
+	st.Blend = lyBlendModes[get("mix-blend-mode")]
 
 	// lists
 	st.ListStyleType = get("list-style-type")
@@ -747,10 +829,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		// the box's own start edge in the (horizontal) inline axis: its
 		// direction, or its block start when its writing is vertical
 		start := layout.AlignLeft
-		switch wm := get("writing-mode"); {
-		case wm == "vertical-rl" || wm == "sideways-rl":
+		switch wm := lyWritingModes[get("writing-mode")]; {
+		case wm.FlowRL():
 			start = layout.AlignRight
-		case strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways"):
+		case wm.Vertical():
 		case st.RTL:
 			start = layout.AlignRight
 		}
@@ -851,9 +933,34 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
 			st.MenuList = s.c.cssMenuList(es)
+			if isTag(n, "input", "button", "select", "textarea", "progress", "meter", "iframe", "frame") {
+				st.DarkScheme = c.cssUsedDark(es) // (their look; a frame's canvas)
+			}
+		}
+		if n.Parent != nil && n.Parent.Type == html.DocumentNode {
+			st.DarkScheme = c.cssUsedDark(es) // (the canvas's color)
 		}
 	}
+	s.anchorStyle(st, es, n, get, fs)
 	return st
+}
+
+// lyWillChangeContains reports whether a will-change value names a
+// property whose non-initial values make the box the containing block of
+// its fixed positioned descendants, which makes it one (as in Chrome);
+// filters counts filter and backdrop-filter, which don't on the root.
+func lyWillChangeContains(v string, filters bool) bool {
+	for _, p := range strings.Split(v, ",") {
+		switch strings.TrimSpace(p) {
+		case "transform", "translate", "rotate", "scale", "perspective", "contain":
+			return true
+		case "filter", "backdrop-filter":
+			if filters {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // lyWillChangeIsolates reports whether a will-change value names a
@@ -1130,6 +1237,11 @@ func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length 
 			return layout.Px(f)
 		}
 	}
+	if strings.Contains(v, "anchor") {
+		if l, ok := s.anchorLength(es, v, fs); ok {
+			return l
+		}
+	}
 	vals := cssTrimWS(cssParseComponents(v))
 	if len(vals) != 1 {
 		return layout.Auto
@@ -1242,6 +1354,15 @@ func lyColor(v string) color.NRGBA {
 	case "rgb(255, 255, 255)":
 		return color.NRGBA{255, 255, 255, 255}
 	}
+	if len(v) > cssMemoKeyMax {
+		return lyParseColor(v)
+	}
+	return lyColorMemo.get(v, func(v string) color.NRGBA { return lyParseColor(v) })
+}
+
+var lyColorMemo cssMemo[string, color.NRGBA]
+
+func lyParseColor(v string) color.NRGBA {
 	vals := cssTrimWS(cssParseComponents(v))
 	if len(vals) != 1 {
 		return color.NRGBA{}
@@ -1484,6 +1605,10 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		posX, posY = get("background-position-x"), get("background-position-y")
 	}
 	repeats, clips, origins := get(pre+"repeat"), get(pre+"clip"), get(pre+"origin")
+	var blends []string
+	if !mask {
+		blends = get("background-blend-mode")
+	}
 	at := func(l []string, i int) string {
 		if len(l) == 0 {
 			return ""
@@ -1553,6 +1678,9 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		}
 		l.RepeatX, l.RepeatY = rx, ry
 		l.Clip = area(at(clips, i))
+		if !mask {
+			l.Blend = lyBlendModes[at(blends, i)]
+		}
 		l.Origin = layout.AreaPadding // mask-origin is border-box
 		if o := at(origins, i); o != "" || mask {
 			l.Origin = area(o)
@@ -2029,29 +2157,366 @@ func (s *lyStyler) clip(st *layout.Style, es *cssElemStyle, get func(string) str
 			return
 		}
 	}
-	if v := get("clip-path"); strings.HasPrefix(v, "inset(") && strings.HasSuffix(v, ")") {
-		inner := v[6 : len(v)-1]
-		if i := strings.Index(inner, " round "); i >= 0 {
-			inner = inner[:i]
+	if v := get("clip-path"); v != "" && v != "none" {
+		st.ClipShape = s.clipShape(es, v, fs, st.Radius)
+		if g := st.ClipShape; g != nil {
+			st.ClipKind = layout.ClipShapeKind
+			if g.Kind == layout.ShapeInset && g.Box == layout.AreaBorder && g.Radius == ([4]layout.Corner{}) {
+				// a rectangle: the clip of the box and its descendants
+				st.ClipKind, st.ClipBox, st.ClipShape = layout.ClipInset, g.Inset, nil
+			}
 		}
-		args := lyFields(inner)
-		if len(args) == 0 || len(args) > 4 {
-			return
-		}
-		var l [4]layout.Length
-		for i, a := range args {
-			l[i] = s.length(es, a, fs)
-		}
-		switch len(args) {
-		case 1:
-			l[1], l[2], l[3] = l[0], l[0], l[0]
-		case 2:
-			l[2], l[3] = l[0], l[1]
-		case 3:
-			l[3] = l[1]
-		}
-		st.ClipKind, st.ClipBox = layout.ClipInset, l
 	}
+}
+
+// clipShape maps a clip-path value: a basic shape and its reference box,
+// or a reference box alone (the box with its border radii); nil for none,
+// url() references and what scout doesn't parse.
+func (s *lyStyler) clipShape(es *cssElemStyle, v string, fs float64, radius [4]layout.Corner) *layout.ClipShape {
+	var g *layout.ClipShape
+	box, boxSet := layout.AreaBorder, false
+	for _, t := range cssParseComponents(v) {
+		switch {
+		case t.isWS():
+		case t.fn && g == nil:
+			g = s.basicShape(es, &t, fs)
+			if g == nil {
+				return nil
+			}
+		case t.isToken(tkIdent) && !boxSet:
+			switch strings.ToLower(t.tok.value) {
+			case "border-box", "stroke-box", "view-box":
+				box = layout.AreaBorder
+			case "padding-box":
+				box = layout.AreaPadding
+			case "content-box", "fill-box":
+				box = layout.AreaContent
+			case "margin-box":
+				box = layout.AreaMargin
+			default:
+				return nil
+			}
+			boxSet = true
+		default:
+			return nil // url(), or invalid
+		}
+	}
+	if g == nil {
+		if !boxSet {
+			return nil
+		}
+		// the reference box with its rounded corners (CSS Masking 1 §6.1)
+		g = &layout.ClipShape{Kind: layout.ShapeInset, Radius: radius, BoxCorners: true}
+	}
+	g.Box = box
+	return g
+}
+
+// basicShape maps a basic shape function (CSS Shapes 1 §3.1); xywh() and
+// rect() become the inset() they compute to.
+func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout.ClipShape {
+	var args []cssValue
+	for _, a := range f.children {
+		if !a.isWS() {
+			args = append(args, a)
+		}
+	}
+	length := func(v *cssValue) (layout.Length, bool) {
+		l, ok := s.lengthVal(es, v, fs)
+		return l, ok && l.Kind == layout.LengthFixed
+	}
+	// the arguments before and after a keyword (at, round)
+	cut := func(kw string) (before, after []cssValue, found bool) {
+		for i := range args {
+			if args[i].isIdent(kw) {
+				return args[:i], args[i+1:], true
+			}
+		}
+		return args, nil, false
+	}
+	center := [2]layout.Length{layout.Pct(50), layout.Pct(50)}
+	position := func(vals []cssValue) ([2]layout.Length, bool) {
+		return s.shapePosition(es, vals, fs)
+	}
+	switch strings.ToLower(f.tok.value) {
+	case "circle", "ellipse":
+		g := &layout.ClipShape{Kind: layout.ShapeCircle, RXKind: layout.ClosestSide, RYKind: layout.ClosestSide, Center: center}
+		if strings.EqualFold(f.tok.value, "ellipse") {
+			g.Kind = layout.ShapeEllipse
+		}
+		radii, at, hasAt := cut("at")
+		if hasAt {
+			c, ok := position(at)
+			if !ok {
+				return nil
+			}
+			g.Center = c
+		}
+		n := 1
+		if g.Kind == layout.ShapeEllipse {
+			n = 2
+		}
+		if len(radii) != 0 && len(radii) != n {
+			return nil
+		}
+		for i := range radii {
+			kind, l := layout.ExplicitSize, layout.Length{}
+			switch {
+			case radii[i].isIdent("closest-side"):
+				kind = layout.ClosestSide
+			case radii[i].isIdent("farthest-side"):
+				kind = layout.FarthestSide
+			case radii[i].isIdent("closest-corner"):
+				kind = layout.ClosestCorner
+			case radii[i].isIdent("farthest-corner"):
+				kind = layout.FarthestCorner
+			default:
+				var ok bool
+				if l, ok = length(&radii[i]); !ok {
+					return nil
+				}
+			}
+			if i == 0 {
+				g.RXKind, g.RX = kind, l
+			} else {
+				g.RYKind, g.RY = kind, l
+			}
+		}
+		return g
+	case "inset", "xywh", "rect":
+		vals, round, hasRound := cut("round")
+		g := &layout.ClipShape{Kind: layout.ShapeInset}
+		if hasRound {
+			r, ok := s.shapeRadii(es, round, fs)
+			if !ok {
+				return nil
+			}
+			g.Radius = r
+		}
+		var l []layout.Length
+		for i := range vals {
+			if vals[i].isIdent("auto") && strings.EqualFold(f.tok.value, "rect") {
+				l = append(l, layout.Auto)
+				continue
+			}
+			x, ok := length(&vals[i])
+			if !ok {
+				return nil
+			}
+			l = append(l, x)
+		}
+		// the edges from the far sides: 100% less a length
+		from := func(a ...layout.Length) layout.Length {
+			r := layout.Pct(100)
+			for _, x := range a {
+				if x.Calc != nil {
+					return layout.Length{} // (approximated)
+				}
+				r.Px -= x.Px
+				r.Pct -= x.Pct
+			}
+			return r
+		}
+		switch strings.ToLower(f.tok.value) {
+		case "inset":
+			switch len(l) {
+			case 1:
+				g.Inset = [4]layout.Length{l[0], l[0], l[0], l[0]}
+			case 2:
+				g.Inset = [4]layout.Length{l[0], l[1], l[0], l[1]}
+			case 3:
+				g.Inset = [4]layout.Length{l[0], l[1], l[2], l[1]}
+			case 4:
+				g.Inset = [4]layout.Length{l[0], l[1], l[2], l[3]}
+			default:
+				return nil
+			}
+		case "xywh":
+			if len(l) != 4 {
+				return nil
+			}
+			g.Inset = [4]layout.Length{l[1], from(l[0], l[2]), from(l[1], l[3]), l[0]}
+		case "rect":
+			if len(l) != 4 {
+				return nil
+			}
+			auto := func(x, def layout.Length) layout.Length {
+				if x.IsAuto() {
+					return def
+				}
+				return x
+			}
+			t, r := auto(l[0], layout.Px(0)), auto(l[1], layout.Pct(100))
+			b, lf := auto(l[2], layout.Pct(100)), auto(l[3], layout.Px(0))
+			g.Inset = [4]layout.Length{t, from(r), from(b), lf}
+		}
+		return g
+	case "polygon", "path":
+		g := &layout.ClipShape{Kind: layout.ShapePolygon}
+		parts := cssSplitCommas(f.children)
+		if len(parts) == 0 {
+			return nil
+		}
+		if p := cssTrimWS(parts[0]); len(p) == 1 && (p[0].isIdent("evenodd") || p[0].isIdent("nonzero")) {
+			g.EvenOdd = p[0].isIdent("evenodd")
+			parts = parts[1:]
+		}
+		if strings.EqualFold(f.tok.value, "path") {
+			if len(parts) != 1 {
+				return nil
+			}
+			p := cssTrimWS(parts[0])
+			if len(p) != 1 || !p[0].isToken(tkString) {
+				return nil
+			}
+			g.Kind, g.Path = layout.ShapePath, p[0].tok.value
+			return g
+		}
+		for _, part := range parts {
+			var xy []cssValue
+			for _, v := range part {
+				if !v.isWS() {
+					xy = append(xy, v)
+				}
+			}
+			if len(xy) != 2 {
+				return nil
+			}
+			x, ok1 := length(&xy[0])
+			y, ok2 := length(&xy[1])
+			if !ok1 || !ok2 {
+				return nil
+			}
+			g.Points = append(g.Points, [2]layout.Length{x, y})
+		}
+		return g
+	}
+	return nil
+}
+
+// shapePosition maps a basic shape's <position> (1 to 4 values).
+func (s *lyStyler) shapePosition(es *cssElemStyle, vals []cssValue, fs float64) ([2]layout.Length, bool) {
+	kw := func(v *cssValue) (string, bool) {
+		if v.isToken(tkIdent) {
+			return strings.ToLower(v.tok.value), true
+		}
+		return "", false
+	}
+	edge := map[string]layout.Length{"left": layout.Pct(0), "top": layout.Pct(0), "center": layout.Pct(50),
+		"right": layout.Pct(100), "bottom": layout.Pct(100)}
+	horiz := func(k string) bool { return k == "left" || k == "right" }
+	vert := func(k string) bool { return k == "top" || k == "bottom" }
+	one := func(v *cssValue) (layout.Length, string, bool) {
+		if k, ok := kw(v); ok {
+			l, ok := edge[k]
+			return l, k, ok
+		}
+		l, ok := s.lengthVal(es, v, fs)
+		return l, "", ok && l.Kind == layout.LengthFixed
+	}
+	c := [2]layout.Length{layout.Pct(50), layout.Pct(50)}
+	switch len(vals) {
+	case 1:
+		l, k, ok := one(&vals[0])
+		if !ok {
+			return c, false
+		}
+		if vert(k) {
+			c[1] = l
+		} else {
+			c[0] = l
+		}
+		return c, true
+	case 2:
+		a, ka, ok1 := one(&vals[0])
+		b, kb, ok2 := one(&vals[1])
+		if !ok1 || !ok2 {
+			return c, false
+		}
+		if vert(ka) || horiz(kb) {
+			a, b = b, a
+		}
+		return [2]layout.Length{a, b}, true
+	case 3, 4:
+		// keyword offset pairs: the offsets from those edges
+		i := 0
+		for i < len(vals) {
+			k, ok := kw(&vals[i])
+			if !ok {
+				return c, false
+			}
+			l := edge[k]
+			i++
+			if i < len(vals) {
+				if _, isKw := kw(&vals[i]); !isKw {
+					off, ok := s.lengthVal(es, &vals[i], fs)
+					if !ok || off.Calc != nil {
+						return c, false
+					}
+					if k == "right" || k == "bottom" {
+						off.Px, off.Pct = -off.Px, 100-off.Pct
+					}
+					l = off
+					i++
+				}
+			}
+			if vert(k) {
+				c[1] = l
+			} else {
+				c[0] = l
+			}
+		}
+		return c, true
+	}
+	return c, false
+}
+
+// shapeRadii maps the <border-radius> of an inset() (round ...).
+func (s *lyStyler) shapeRadii(es *cssElemStyle, vals []cssValue, fs float64) ([4]layout.Corner, bool) {
+	var out [4]layout.Corner
+	var h, v []layout.Length
+	cur := &h
+	for i := range vals {
+		if vals[i].isDelim("/") {
+			if cur == &v {
+				return out, false
+			}
+			cur = &v
+			continue
+		}
+		l, ok := s.lengthVal(es, &vals[i], fs)
+		if !ok || l.Kind != layout.LengthFixed {
+			return out, false
+		}
+		*cur = append(*cur, l)
+	}
+	expand := func(l []layout.Length) ([4]layout.Length, bool) {
+		switch len(l) {
+		case 1:
+			return [4]layout.Length{l[0], l[0], l[0], l[0]}, true
+		case 2:
+			return [4]layout.Length{l[0], l[1], l[0], l[1]}, true
+		case 3:
+			return [4]layout.Length{l[0], l[1], l[2], l[1]}, true
+		case 4:
+			return [4]layout.Length{l[0], l[1], l[2], l[3]}, true
+		}
+		return [4]layout.Length{}, false
+	}
+	hx, ok := expand(h)
+	if !ok {
+		return out, false
+	}
+	vy := hx
+	if v != nil {
+		if vy, ok = expand(v); !ok {
+			return out, false
+		}
+	}
+	for i := range out {
+		out[i] = layout.Corner{X: hx[i], Y: vy[i]}
+	}
+	return out, true
 }
 
 // lyIsIconFont reports whether a font family is an icon web font (whose
@@ -2066,48 +2531,159 @@ func lyIsIconFont(f string) bool {
 	return false
 }
 
-// lyFilter parses the color functions of a filter value ("invert(1)
-// brightness(2)"); an empty argument is the function's default.
-func lyFilter(v string) []layout.FilterOp {
+// filter maps a filter or backdrop-filter value: its functions, in order
+// (Filter Effects 1 §13), their arguments' defaults applied and amounts
+// clamped as Chrome clamps them; url() references are left out. cur is
+// the color a drop-shadow without one has.
+func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGBA) []layout.FilterOp {
+	if v == "" || v == "none" {
+		return nil
+	}
 	var out []layout.FilterOp
-	for _, f := range lyFields(strings.ToLower(v)) {
-		name, arg, ok := strings.Cut(f, "(")
-		if !ok {
+	for _, f := range cssParseComponents(v) {
+		if !f.fn {
 			continue
 		}
-		arg = strings.TrimSpace(strings.TrimSuffix(arg, ")"))
+		name := strings.ToLower(f.tok.value)
+		var args []cssValue
+		for _, a := range f.children {
+			if !a.isWS() {
+				args = append(args, a)
+			}
+		}
 		switch name {
 		case "invert", "brightness", "grayscale", "sepia", "saturate", "contrast", "opacity":
 			amt := 1.0
-			if arg != "" {
-				pct := strings.HasSuffix(arg, "%")
-				n, err := strconv.ParseFloat(strings.TrimSuffix(arg, "%"), 64)
-				if err != nil {
+			if len(args) == 1 {
+				switch a := &args[0]; {
+				case a.isToken(tkNumber):
+					amt = a.tok.num
+				case a.isToken(tkPercentage):
+					amt = a.tok.num / 100
+				case a.fn:
+					cl, ok := cssParseCalc(a)
+					if !ok || cl.opaque != "" {
+						continue
+					}
+					amt = cl.terms[""] + cl.terms["%"]/100
+				default:
 					continue
 				}
-				if pct {
-					n /= 100
-				}
-				amt = n
+			}
+			amt = math.Max(0, amt)
+			switch name {
+			case "invert", "grayscale", "sepia", "opacity":
+				amt = math.Min(1, amt)
 			}
 			out = append(out, layout.FilterOp{Fn: name, V: amt})
 		case "hue-rotate":
 			deg := 0.0
-			for _, u := range []struct {
-				suf string
-				f   float64
-			}{{"deg", 1}, {"grad", 0.9}, {"rad", 180 / math.Pi}, {"turn", 360}} {
-				if strings.HasSuffix(arg, u.suf) {
-					if n, err := strconv.ParseFloat(strings.TrimSuffix(arg, u.suf), 64); err == nil {
-						deg = n * u.f
-					}
-					break
+			if len(args) == 1 {
+				d, ok := cssAngleDeg(&args[0])
+				if !ok {
+					continue
 				}
+				deg = d
 			}
 			out = append(out, layout.FilterOp{Fn: name, V: deg})
+		case "blur":
+			r := 0.0
+			if len(args) == 1 {
+				l, ok := s.lengthVal(es, &args[0], fs)
+				if !ok || l.Kind != layout.LengthFixed || l.Pct != 0 || l.Calc != nil {
+					continue
+				}
+				r = math.Max(0, l.Px)
+			}
+			out = append(out, layout.FilterOp{Fn: name, V: r})
+		case "drop-shadow":
+			sh := layout.Shadow{Color: cur}
+			var lens []float64
+			for i := range args {
+				t := &args[i]
+				switch {
+				case t.isToken(tkDimension) || t.isToken(tkNumber) || t.fn && cssMathFunctions[strings.ToLower(t.tok.value)]:
+					l, ok := s.lengthVal(es, t, fs)
+					if !ok || l.Kind != layout.LengthFixed || l.Pct != 0 || l.Calc != nil {
+						lens = nil
+					} else {
+						lens = append(lens, l.Px)
+					}
+				case t.isIdent("currentcolor"):
+				default:
+					if c := cssSerializeValues([]cssValue{*t}); lyIsColor(c) {
+						sh.Color = lyColor(c)
+					}
+				}
+			}
+			if len(lens) < 2 || len(lens) > 3 {
+				continue
+			}
+			sh.X, sh.Y = lens[0], lens[1]
+			if len(lens) == 3 {
+				sh.Blur = math.Max(0, lens[2])
+			}
+			out = append(out, layout.FilterOp{Fn: name, Shadow: sh})
 		}
 	}
 	return out
+}
+
+// lyBlendModes are the mix-blend-mode keywords.
+// lyEmphasisMarks are the marks of text-emphasis-style's shapes, filled
+// and open (Chrome's ComputedStyle::TextEmphasisMarkString).
+var lyEmphasisMarks = map[string][2]string{
+	"dot": {"\u2022", "\u25e6"}, "circle": {"\u25cf", "\u25cb"}, "double-circle": {"\u25c9", "\u25ce"},
+	"triangle": {"\u25b2", "\u25b3"}, "sesame": {"\ufe45", "\ufe46"},
+}
+
+// lyEmphasis sets the text-emphasis of st, whose writing mode is set,
+// from the resolved text-emphasis-style (a shape, "open" and a shape, or
+// a string), text-emphasis-position and text-emphasis-color: the mark
+// and the side of the line it is on (in vertical writing modes, right is
+// the over side, but left in sideways-lr).
+func lyEmphasis(st *layout.Style, style, pos, color string) {
+	if strings.HasPrefix(style, `"`) {
+		if v := cssTrimWS(cssParseComponents(style)); len(v) == 1 && v[0].isToken(tkString) {
+			st.Emphasis = v[0].tok.value
+		}
+	} else {
+		shape, open := strings.CutPrefix(style, "open ")
+		st.Emphasis = lyEmphasisMarks[shape][boolIndex(open)]
+	}
+	switch {
+	case !st.WritingMode.Vertical():
+		st.EmphasisUnder = strings.HasPrefix(pos, "under")
+	case st.WritingMode == layout.SidewaysLR:
+		st.EmphasisUnder = !strings.HasSuffix(pos, "left")
+	default:
+		st.EmphasisUnder = strings.HasSuffix(pos, "left")
+	}
+	st.EmphasisColor = st.Color
+	if color != "currentcolor" {
+		st.EmphasisColor = lyColor(color)
+	}
+}
+
+func boolIndex(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// lyWritingModes are the writing modes by computed writing-mode (the
+// SVG 1.1 values compute to these).
+var lyWritingModes = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
+	"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR, "tb": layout.VerticalRL, "tb-rl": layout.VerticalRL}
+
+var lyBlendModes = map[string]layout.BlendMode{
+	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
+	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
+	"color-burn": layout.BlendColorBurn, "hard-light": layout.BlendHardLight, "soft-light": layout.BlendSoftLight,
+	"difference": layout.BlendDifference, "exclusion": layout.BlendExclusion, "hue": layout.BlendHue,
+	"saturation": layout.BlendSaturation, "color": layout.BlendColor, "luminosity": layout.BlendLuminosity,
+	"plus-lighter": layout.BlendPlusLighter,
 }
 
 // cssGridAreas parses a grid-template-areas value into its rows of cell

@@ -207,8 +207,11 @@ func TestVerticalTextLabel(t *testing.T) {
 			t.Errorf("bad label geometry: %v", c.box(n))
 			return
 		}
-		x := b.Children[0].Xform()
-		if x.B > -0.99 || x.C < 0.99 {
+		if fr := b.Children[0].Frags; len(fr) != 1 || !fr[0].Vertical || fr[0].H < 35 || fr[0].W > 16 {
+			t.Errorf("label text should run down one vertical line: %+v", fr)
+		}
+		// rotate: 180deg turns the line to read bottom to top
+		if x := b.Children[0].Xform(); x.A > -0.99 || x.D > -0.99 {
 			t.Errorf("label should read bottom to top: %+v", x)
 		}
 	})

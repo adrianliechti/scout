@@ -352,9 +352,15 @@ func (r *Runtime) initDate() {
 	strFn("toString", func(t float64) string { return dateToString(r.zone(), t, 0) })
 	strFn("toDateString", func(t float64) string { return dateToString(r.zone(), t, 1) })
 	strFn("toTimeString", func(t float64) string { return dateToString(r.zone(), t, 2) })
-	strFn("toLocaleString", func(t float64) string { return dateToString(r.zone(), t, 3) })
-	strFn("toLocaleDateString", func(t float64) string { return dateToString(r.zone(), t, 4) })
-	strFn("toLocaleTimeString", func(t float64) string { return dateToString(r.zone(), t, 5) })
+	locFn := func(name, required, defaults string) {
+		r.defineFunc(proto, name, 0, func(r *Runtime, this Value, args []Value) Value {
+			_, t := r.thisTimeValue(this, name)
+			return r.dateToLocaleString(t, arg(args, 0), arg(args, 1), required, defaults)
+		})
+	}
+	locFn("toLocaleString", "any", "all")
+	locFn("toLocaleDateString", "date", "date")
+	locFn("toLocaleTimeString", "time", "time")
 	utc := r.defineFunc(proto, "toUTCString", 0, func(r *Runtime, this Value, args []Value) Value {
 		_, t := r.thisTimeValue(this, "toUTCString")
 		if math.IsNaN(t) {

@@ -402,7 +402,13 @@ func (lc *lctx) layoutTable(b *Box, c cons) {
 			case VABottom:
 				d = free
 			}
-			if d > 0 {
+			if d > 0 && cb.wmRoot() && cb.orthogonal() {
+				// the table's block axis is the cell's inline axis
+				if cb.Style.WritingMode == SidewaysLR {
+					d = -d
+				}
+				shiftContentInline(cb, d)
+			} else if d > 0 {
 				shiftContent(cb, d)
 			}
 		}
@@ -453,6 +459,28 @@ func shiftContent(b *Box, d float64) {
 	}
 	b.baseline += d
 	b.firstBL += d
+}
+
+// shiftContentInline moves a block container's content along its
+// inline axis by d (an orthogonal cell's vertical-align).
+func shiftContentInline(b *Box, d float64) {
+	for i := range b.Lines {
+		b.Lines[i].rx += d
+	}
+	var walk func(p *Box)
+	walk = func(p *Box) {
+		for _, ch := range p.Children {
+			if ch.IsInline() {
+				for i := range ch.Frags {
+					ch.Frags[i].rx += d
+				}
+				walk(ch)
+			} else if !ch.isOutOfFlow() {
+				ch.x += d
+			}
+		}
+	}
+	walk(b)
 }
 
 // tablePercents returns the percentage width of each column (from its

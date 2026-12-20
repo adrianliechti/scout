@@ -43,7 +43,8 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 			i := b.Field.LineAt(off)
 			r := b.ContentBox()
 			sx, sy := b.ScrollOffset()
-			cr := layout.Rect{X: r.X + b.Field.Lines[i].XAt(off) - sx, Y: r.Y + float64(i)*b.Field.LineHeight - sy, H: b.Field.LineHeight}
+			fr := b.FieldRect(b.Field.Lines[i].XAt(off), float64(i)*b.Field.LineHeight, 0, b.Field.LineHeight)
+			cr := layout.Rect{X: r.X + fr.X - sx, Y: r.Y + fr.Y - sy, W: fr.W, H: fr.H}
 			return caretPos{node: h, off: off, field: true, rect: c.toViewport(b, cr)}, true
 		}
 	}
@@ -69,6 +70,9 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 			for _, f := range frags {
 				dy := math.Max(0, math.Max(f.Y-py, py-(f.Y+f.H)))
 				dx := math.Max(0, math.Max(f.X-px, px-(f.X+f.W)))
+				if f.Vertical {
+					dx, dy = dy, dx // (across the line first: x on a vertical one)
+				}
 				if dy < bestDy || dy == bestDy && dx < bestDx {
 					best, bestFrag, bestDy, bestDx = ch, f, dy, dx
 				}
@@ -80,11 +84,14 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 		return caretPos{node: h}, true
 	}
 	_, fixed := t.TextFrags(best)
-	px := x + sx
+	px, py := x+sx, y+sy
 	if fixed {
-		px = x
+		px, py = x, y
 	}
 	boff, ok := t.TextOffsetAt(best, px, bestFrag.Y+bestFrag.H/2)
+	if bestFrag.Vertical {
+		boff, ok = t.TextOffsetAt(best, bestFrag.X+bestFrag.W/2, py)
+	}
 	if !ok {
 		return caretPos{node: h}, true
 	}

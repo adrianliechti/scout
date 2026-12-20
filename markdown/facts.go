@@ -38,6 +38,9 @@ type place struct {
 	r    layout.Rect // document px
 	size float64     // font size
 	ok   bool
+	// vertical: text on a vertical line (a vertical writing mode), whose
+	// lines run down the page
+	vertical bool
 }
 
 // textFacts is what the layout says about a text node.
@@ -132,13 +135,50 @@ func newFacts(t *layout.Tree) *facts {
 			tf.shown = s
 		}
 		if !r.Empty() {
-			p := place{r: r, size: it.Box.Style.FontSize, ok: true}
+			p := place{r: r, size: it.Box.Style.FontSize, ok: true, vertical: it.Box.Style.WritingMode.Vertical()}
 			if !tf.first.ok {
 				tf.first = p
 			}
 			tf.last = p
 		}
 	}
+	// the contents content-visibility: auto skips are not painted, but
+	// laid out where they would be: they are read as drawn there, like
+	// content scrolled out of view
+	t.Root.Walk(func(b *layout.Box) bool {
+		if !b.Skipped() || b.Style.ContentVisibility != layout.CVAuto {
+			return true
+		}
+		b.Walk(func(x *layout.Box) bool {
+			n := x.Node
+			if n == nil || x == b {
+				return true
+			}
+			if n.Type == html.ElementNode && x.Pseudo == "" {
+				if f.elems[n] == unknown {
+					f.elems[n] = drawn
+				}
+				return true
+			}
+			if !x.IsText() || n.Type != html.TextNode || f.text[n] != nil {
+				return true
+			}
+			tf := &textFacts{shown: drawn}
+			for _, fr := range x.Frags {
+				if fr.Rect.Empty() {
+					continue
+				}
+				p := place{r: fr.Rect, size: x.Style.FontSize, ok: true, vertical: fr.Vertical}
+				if !tf.first.ok {
+					tf.first = p
+				}
+				tf.last = p
+			}
+			f.text[n] = tf
+			return true
+		})
+		return false
+	})
 	return f
 }
 
@@ -327,6 +367,15 @@ func (f *facts) span(n *html.Node) (first, last place) {
 	return
 }
 
+// isRuby reports whether n's box is a ruby container.
+func (f *facts) isRuby(n *html.Node) bool {
+	if f == nil {
+		return false
+	}
+	b := f.t.Box(n)
+	return b != nil && b.Style != nil && b.Style.Display == layout.DisplayRuby && b.IsInline()
+}
+
 // boxPlace returns where an element's box (an image) was painted.
 func (f *facts) boxPlace(n *html.Node) place {
 	if f == nil {
@@ -340,7 +389,7 @@ func (f *facts) boxPlace(n *html.Node) place {
 	if r.Empty() {
 		return place{}
 	}
-	return place{r: b.Xform().Rect(r), size: b.Style.FontSize, ok: true}
+	return place{r: b.Xform().Rect(r), size: b.Style.FontSize, ok: true, vertical: b.Style.WritingMode.Vertical() && b.IsInline()}
 }
 
 // apart reports whether two pieces of text render apart, so that a space
@@ -348,6 +397,7 @@ func (f *facts) boxPlace(n *html.Node) place {
 // items, table cells): unless b continues a's line where a ends (or, right
 // to left, ends where a starts) within a fraction of a space.
 func apart(a, b place) bool {
+	a, b = lineAxes(a, b)
 	overlap := math.Min(a.r.Bottom(), b.r.Bottom()) - math.Max(a.r.Y, b.r.Y)
 	if overlap < 0.5*math.Min(a.r.H, b.r.H) {
 		return true
@@ -356,9 +406,20 @@ func apart(a, b place) bool {
 	return math.Abs(b.r.X-a.r.Right()) > near && math.Abs(a.r.X-b.r.Right()) > near
 }
 
+// lineAxes returns two places with x along their lines: vertical lines'
+// rectangles transposed.
+func lineAxes(a, b place) (place, place) {
+	if a.vertical && b.vertical {
+		a.r = layout.Rect{X: a.r.Y, Y: a.r.X, W: a.r.H, H: a.r.W}
+		b.r = layout.Rect{X: b.r.Y, Y: b.r.X, W: b.r.H, H: b.r.W}
+	}
+	return a, b
+}
+
 // sameLine reports whether text painted at b is on the line of text
 // painted at a, beside it: blocks side by side.
 func sameLine(a, b place) bool {
+	a, b = lineAxes(a, b)
 	overlap := math.Min(a.r.Bottom(), b.r.Bottom()) - math.Max(a.r.Y, b.r.Y)
 	if overlap < 0.5*math.Min(a.r.H, b.r.H) {
 		return false

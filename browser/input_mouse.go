@@ -475,12 +475,13 @@ func (c *Context) fieldOffset(n *html.Node, m MouseInit) (int, bool) {
 	}
 	r := b.ContentBox()
 	sx, sy := b.ScrollOffset()
+	x, y = b.FieldPoint(x-r.X+sx, y-r.Y+sy)
 	index := 0
 	if b.Field.LineHeight > 0 {
-		index = int(math.Floor((y - r.Y + sy) / b.Field.LineHeight))
+		index = int(math.Floor(y / b.Field.LineHeight))
 	}
 	line := b.Field.Lines[max(0, min(index, len(b.Field.Lines)-1))]
-	return line.OffsetAt(x - r.X + sx), true
+	return line.OffsetAt(x), true
 }
 
 func (c *Context) pressField(n *html.Node, m MouseInit) bool {

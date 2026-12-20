@@ -191,6 +191,9 @@ func (r *Runtime) initArray() {
 		if mapping && !mapFn.isCallable() {
 			panic(r.newTypeError("Array.from: mapFn is not a function"))
 		}
+		if items.k == KindUndefined || items.k == KindNull {
+			panic(r.notIterable(items, ""))
+		}
 		using := r.getMethod(items, symIterator)
 		if using.k != KindUndefined {
 			var a *Object
@@ -550,7 +553,8 @@ func (r *Runtime) initArray() {
 			}
 			v := r.getIdx(o, k)
 			if !v.IsNullish() {
-				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"))))
+				// ECMA-402: the elements get the locales and options
+				b.writeString(r.toString(r.invoke(v, r.atoms.internGo("toLocaleString"), arg(args, 0), arg(args, 1))))
 			}
 		}
 		return strVal(b.String())

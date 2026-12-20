@@ -23,8 +23,9 @@ import (
 // parent box's style (Inherit), and generated text takes its parent
 // box's.
 const (
-	modContents uint8 = 1 << iota // a display: contents root, laid out as a block
-	modLegacy                     // an item of a -webkit-box (legacyItemStyle)
+	modContents  uint8 = 1 << iota // a display: contents root, laid out as a block
+	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
+	modPrincipal                   // a root with its body's writing mode and direction (principalStyle)
 )
 
 // contentsRootStyle is the style of a root element with display:
@@ -60,12 +61,15 @@ func clearPaint(s *Style) {
 	s.Color = color.NRGBA{}
 	s.Decoration = 0
 	s.DecoColor = color.NRGBA{}
+	s.EmphasisColor = color.NRGBA{}
 	s.PointerEvents = false
 	s.TextShadow = nil
 	s.BgColor = color.NRGBA{}
 	s.BgLayers = nil
 	s.MaskLayers = nil
-	s.Filter = nil
+	s.Filter, s.BackdropFilter = nil, nil
+	s.Blend = BlendNormal
+	s.ClipShape = nil
 	s.BoxShadow = nil
 	s.Outline = Outline{}
 	s.ListStyleImage = ""
@@ -74,6 +78,7 @@ func clearPaint(s *Style) {
 	s.PlaceholderColor = color.NRGBA{}
 	s.CaretColor = color.NRGBA{}
 	s.NativeAppearance = false
+	s.DarkScheme = false
 	if s.Transform != nil {
 		s.Transform = &Transform{}
 	}
@@ -129,13 +134,15 @@ func (s *Style) Equal(o *Style) bool {
 }
 
 var (
-	calcPtr = reflect.TypeFor[*Calc]()
-	fontPtr = reflect.TypeFor[*font.Font]()
+	calcPtr   = reflect.TypeFor[*Calc]()
+	anchorPtr = reflect.TypeFor[*AnchorExpr]()
+	fontPtr   = reflect.TypeFor[*font.Font]()
+	twinsPtr  = reflect.TypeFor[*styleTwins]()
 )
 
 // deepEqual compares two values of a style field. Unlike
-// reflect.DeepEqual it compares font faces by identity, calc() lengths
-// by their text (a computed value makes one function), floats by their
+// reflect.DeepEqual it compares font faces by identity, calc() and
+// anchor() lengths by their text (a computed value makes one function), floats by their
 // bits (NaN is itself) and nil slices as empty ones.
 func deepEqual(a, b reflect.Value) bool {
 	switch a.Kind() {
@@ -167,6 +174,9 @@ func deepEqual(a, b reflect.Value) bool {
 		}
 		return true
 	case reflect.Pointer:
+		if a.Type() == twinsPtr {
+			return true // (a cache)
+		}
 		if a.IsNil() || b.IsNil() {
 			return a.IsNil() == b.IsNil()
 		}
@@ -176,7 +186,7 @@ func deepEqual(a, b reflect.Value) bool {
 		if a.Type() == fontPtr {
 			return false // fonts are equal when they are the same
 		}
-		if a.Type() == calcPtr {
+		if a.Type() == calcPtr || a.Type() == anchorPtr {
 			return a.Elem().FieldByName("Text").String() == b.Elem().FieldByName("Text").String()
 		}
 		return deepEqual(a.Elem(), b.Elem())
@@ -330,6 +340,23 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 			r.rootStyle = derived(old, contentsRootStyle(base))
 			base = r.rootStyle
 		}
+		if base != nil && b.styleMod&modPrincipal != 0 {
+			// (the body's writing mode and direction: a body that changes
+			// them changes the layout, which check tells)
+			var bs *Style
+			for c := b.Node.FirstChild; c != nil; c = c.NextSibling {
+				if isTag(c, "body") {
+					bs = r.s.Style(c)
+					break
+				}
+			}
+			if bs == nil {
+				return false
+			}
+			r.root = b.Node
+			r.rootStyle = derived(old, principalRootStyle(base, bs))
+			base = r.rootStyle
+		}
 	}
 	if base == nil {
 		return false
@@ -376,7 +403,7 @@ func (r *restyler) copyTree() *Tree {
 	r.markers = make([]Marker, 0, r.counts.markers)
 	r.firsts = map[*Box]*Box{}
 	r.index = make(map[*html.Node]*Box, len(t.boxes))
-	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, boxes: r.index}
+	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, annot: t.annot, principal: t.principal}
 	nt.Root = r.copyBox(t.Root, nil)
 	if len(r.pending) > 0 {
 		r.resolvePending()

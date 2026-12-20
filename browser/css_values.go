@@ -7,7 +7,58 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+// cssMemo caches the results of a function of values that depends on
+// nothing else: styling every element parses the same few hundred colors
+// and values again and again. Safe for concurrent use (pages style on
+// goroutines of their own).
+type cssMemo[K comparable, V any] struct {
+	mu sync.Mutex
+	m  map[K]V
+}
+
+// cssMemoMax bounds a memo's entries (past it, it starts afresh).
+const cssMemoMax = 1 << 12
+
+// get returns f(k), from the memo when it has it.
+func (m *cssMemo[K, V]) get(k K, f func(K) V) V {
+	m.mu.Lock()
+	v, ok := m.m[k]
+	m.mu.Unlock()
+	if ok {
+		return v
+	}
+	v = f(k)
+	k, v = cssMemoCopy(k), cssMemoCopy(v)
+	m.mu.Lock()
+	if m.m == nil || len(m.m) >= cssMemoMax {
+		m.m = map[K]V{}
+	}
+	m.m[k] = v
+	m.mu.Unlock()
+	return v
+}
+
+// cssMemoCopy copies the strings of a key or result a memo keeps: a value
+// is often part of a style sheet's text, which the memo would keep
+// otherwise.
+func cssMemoCopy[T any](x T) T {
+	switch y := any(x).(type) {
+	case string:
+		return any(strings.Clone(y)).(T)
+	case [2]string:
+		return any([2]string{strings.Clone(y[0]), strings.Clone(y[1])}).(T)
+	case cssSchemeColor:
+		return any(cssSchemeColor{strings.Clone(y.v), y.dep}).(T)
+	}
+	return x
+}
+
+// cssMemoKeyMax is the longest string memoized: longer values are rare and
+// would hold on to their text.
+const cssMemoKeyMax = 256
 
 var cssLengthUnits = map[string]bool{
 	"px": true, "em": true, "rem": true, "ex": true, "rex": true, "ch": true, "rch": true, "cap": true, "rcap": true,
@@ -231,9 +282,22 @@ func cssLengthValue(v *cssValue, allowPct, nonNeg, quirk bool) (string, bool) {
 		return cssNumberString(v.tok.num) + "%", true
 	case v.fn:
 		if strings.EqualFold(v.tok.value, "anchor-size") {
+			if !cssAnchorFnOK(v, true, true) {
+				return "", false
+			}
 			return cssAnchorSize(v)
 		}
 		if strings.EqualFold(v.tok.value, "anchor") {
+			if !cssAnchorFnOK(v, true, true) {
+				return "", false
+			}
+			return cssSerializeValues([]cssValue{*v}), true
+		}
+		if cssMathFunctions[strings.ToLower(v.tok.value)] && cssHasAnchorFn(v.children) {
+			// a math function of anchor functions: kept as written
+			if !cssAnchorLengthOK(v, true, true) {
+				return "", false
+			}
 			return cssSerializeValues([]cssValue{*v}), true
 		}
 		c, ok := cssParseCalc(v)
@@ -371,6 +435,13 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		}
 		if !single {
 			return "", false
+		}
+		if cssHasAnchorFn(vals) {
+			// anchor() in the insets, anchor-size() in them, the sizes
+			// and the margins (css-anchor-position-1 §6, §7)
+			if a, sz := cssAnchorAllowed(name); !cssAnchorLengthOK(v, a, sz) {
+				return "", false
+			}
 		}
 		return cssLengthValue(v, true, p.nonNeg, false)
 	case pkBorderWidth:
@@ -742,7 +813,9 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cssSerializeValues(vals), true
 	case "text-combine-upright":
 		return "", false
-	case "shape-outside", "clip-path", "offset-path":
+	case "clip-path":
+		return cssNormalizeClipPath(vals, false)
+	case "shape-outside", "offset-path":
 		return cssNormalizeShape(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
 		"background-repeat", "background-size", "background-attachment", "background-origin", "background-clip":
@@ -976,9 +1049,24 @@ func cssLowerKeywordsValue(vals []cssValue) string {
 // cssNormalizeSpecial handles properties whose serialization differs from
 // their generic kind. handled is false to fall through.
 func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
+	if s, ok, handled := cssNormalizeAnchorProp(name, vals); handled {
+		return s, ok, true
+	}
 	switch name {
+	case "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-block-size", "contain-intrinsic-inline-size":
+		parts, ok := cssExpandIntrinsicSize(vals)
+		if !ok || len(cssSplitSpaces(vals)) > 2 || parts[0] != parts[1] {
+			return "", false, true
+		}
+		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
+	case "text-emphasis", "text-emphasis-style", "text-emphasis-position":
+		s, ok := cssNormalizeEmphasis(name, vals)
+		return s, ok, true
+	case "filter", "backdrop-filter":
+		s, ok := cssNormalizeFilter(vals)
+		return s, ok, true
 	case "fill", "stroke":
 		s, ok := cssNormalizePaint(vals)
 		return s, ok, true

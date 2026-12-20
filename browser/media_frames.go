@@ -188,12 +188,16 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 	ly := cc.lyState()
 	sx, sy := cc.windowScroll()
 	images := cc.paintImages(nil, scale, 1)
+	bg := frameCanvas(b, tree)
+	if part.from != nil {
+		bg = color.NRGBA{} // (over the video)
+	}
 	return paint.Paint(tree, paint.Options{
 		Clip:       layout.Rect{X: sx, Y: sy, W: cb.W, H: cb.H},
 		ScrollX:    sx,
 		ScrollY:    sy,
 		Scale:      scale,
-		Background: color.NRGBA{},
+		Background: bg,
 		Items:      items,
 		NoCanvas:   part.from != nil,
 		Image: func(n *html.Node) image.Image {

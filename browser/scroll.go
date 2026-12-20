@@ -101,11 +101,18 @@ func (c *Context) scrollViewportTo(x, y float64) {
 		}
 		return v
 	}
-	x, y = clamp(x), clamp(y)
+	lo := 0.0
 	if root := documentElement(c.doc); root != nil {
-		// not beyond the document's end
+		// not beyond the document's end (its start, leftwards, where its
+		// scroll origin is at the right)
 		mx, my, _ := c.maxScroll(root)
-		x, y = math.Min(x, mx), math.Min(y, my)
+		lo, mx = c.scrollRangeX(root, mx)
+		if math.IsNaN(x) {
+			x = 0
+		}
+		x, y = math.Min(math.Max(x, lo), mx), math.Min(clamp(y), my)
+	} else {
+		x, y = clamp(x), clamp(y)
 	}
 	s := c.scrollState()
 	if x == s.x && y == s.y {
@@ -137,6 +144,7 @@ func (c *Context) runScrollSteps() {
 	if c.disposed {
 		return
 	}
+	c.cvFrame()
 	if s.pendingScroll {
 		s.pendingScroll = false
 		c.dispatchSimple(c.wrap(c.doc), "scroll", true, false)
@@ -228,7 +236,7 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 	}))
 	for _, name := range []string{"scroll", "scrollTo", "scrollBy"} {
 		if f, ok := asObj(jsGet(w, name)); ok {
-			_ = defineData(f, "name", js.Str(name), false, false, true)
+			_ = defineData(f, "name", js.Str(name), false, true, false)
 		}
 	}
 	for _, name := range []string{"scrollX", "pageXOffset"} {

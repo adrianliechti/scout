@@ -64,12 +64,18 @@ const (
 	DisplayTableColumnGroup
 	DisplayTableColumn
 	DisplayTableCaption
+	// ruby (css-ruby-1, as Chrome 158 has it): a ruby container is an
+	// inline box (block ruby: in a block box) whose bases pair with its
+	// ruby-text annotations
+	DisplayRuby
+	DisplayBlockRuby
+	DisplayRubyText
 )
 
 // IsInlineLevel reports whether the display's outer type is inline.
 func (d Display) IsInlineLevel() bool {
 	switch d {
-	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable:
+	case DisplayInline, DisplayInlineBlock, DisplayInlineFlex, DisplayInlineGrid, DisplayInlineTable, DisplayRuby, DisplayRubyText:
 		return true
 	}
 	return false
@@ -101,7 +107,64 @@ type Length struct {
 	// max(), clamp() ... of a percentage): Resolve evaluates it, and Px and
 	// Pct are 0.
 	Calc *Calc
+	// Anchor, when set, is a length with anchor() or anchor-size()
+	// functions (css-anchor-position-1 §6, §7): they resolve only where
+	// layout positions an absolutely positioned box against its anchors
+	// (anchor.go). Elsewhere, and where an anchor is missing, a function
+	// takes its fallback, or makes the length auto (invalid at computed-
+	// value time).
+	Anchor *AnchorExpr
 }
+
+// AnchorExpr is a length with anchor() or anchor-size() functions.
+type AnchorExpr struct {
+	// Eval evaluates it against a percentage basis; anchor answers each
+	// function (ok false: no such anchor, or the function is not valid
+	// where it is: its fallback counts then). anchor may be nil: every
+	// function takes its fallback.
+	Eval func(base float64, anchor func(AnchorFn) (float64, bool)) (float64, bool)
+	// Text is the value it was computed from (styles compare by it).
+	Text string
+}
+
+// AnchorFn is an anchor() or anchor-size() function of a length.
+type AnchorFn struct {
+	// Name is the anchor name (a dashed ident), "" for the box's default
+	// anchor (position-anchor).
+	Name string
+	// Size: anchor-size(); Side is then one of the Size* dimensions.
+	Size bool
+	Side AnchorSide
+	// Pct is the <percentage> of anchor(<percentage>) (Side AnchorPct).
+	Pct float64
+}
+
+// AnchorSide is the side of anchor() or the dimension of anchor-size().
+type AnchorSide uint8
+
+const (
+	AnchorTop AnchorSide = iota
+	AnchorRight
+	AnchorBottom
+	AnchorLeft
+	AnchorStart
+	AnchorEnd
+	AnchorSelfStart
+	AnchorSelfEnd
+	AnchorCenter
+	AnchorInside
+	AnchorOutside
+	AnchorPct
+	// anchor-size() dimensions; SizeAxis: none given, the axis of the
+	// property
+	SizeAxis
+	SizeWidth
+	SizeHeight
+	SizeBlock
+	SizeInline
+	SizeSelfBlock
+	SizeSelfInline
+)
 
 // Calc is a length calculated from its percentage basis.
 type Calc struct {
@@ -132,13 +195,21 @@ func (l Length) IsAuto() bool { return l.Kind == LengthAuto }
 func (l Length) Fixed() bool { return l.Kind == LengthFixed }
 
 // HasPct reports whether l depends on a percentage base.
-func (l Length) HasPct() bool { return l.Kind == LengthFixed && (l.Pct != 0 || l.Calc != nil) }
+func (l Length) HasPct() bool {
+	return l.Kind == LengthFixed && (l.Pct != 0 || l.Calc != nil || l.Anchor != nil)
+}
 
 // Resolve returns l against a percentage base; ok is false for keywords and
 // for percentages of an unknown (negative) base.
 func (l Length) Resolve(base float64) (float64, bool) {
 	if l.Kind != LengthFixed {
 		return 0, false
+	}
+	if l.Anchor != nil {
+		if base < 0 {
+			base = 0
+		}
+		return l.Anchor.Eval(base, nil)
 	}
 	if l.Calc != nil {
 		if base < 0 {
@@ -388,6 +459,9 @@ const (
 	AlignAuto      // align-self/justify-self: auto
 	AlignSelfStart // self-start: the item's own start edge
 	AlignSelfEnd   // self-end
+	// AlignAnchorCenter: anchor-center, an absolutely positioned box
+	// centered on its default anchor (css-anchor-position-1 §4.2)
+	AlignAnchorCenter
 )
 
 // TrackKind is a grid track sizing function.
@@ -487,12 +561,80 @@ type BackgroundLayer struct {
 	RepeatX      bool
 	RepeatY      bool
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
+	// Blend is the layer's background-blend-mode: how it blends with the
+	// layers and the color below it.
+	Blend BlendMode
 }
 
-// FilterOp is a filter function and its amount (1 is 100%).
+// FilterOp is a filter function (Filter Effects 1 §13): Fn is its name, V
+// its amount (1 is 100%), hue-rotate's angle in degrees or blur's standard
+// deviation in CSS px; Shadow is a drop-shadow's offset, standard
+// deviation (Blur) and color.
 type FilterOp struct {
-	Fn string
-	V  float64
+	Fn     string
+	V      float64
+	Shadow Shadow
+}
+
+// BlendMode is a mix-blend-mode (Compositing and Blending 1 §10).
+type BlendMode uint8
+
+const (
+	BlendNormal BlendMode = iota
+	BlendMultiply
+	BlendScreen
+	BlendOverlay
+	BlendDarken
+	BlendLighten
+	BlendColorDodge
+	BlendColorBurn
+	BlendHardLight
+	BlendSoftLight
+	BlendDifference
+	BlendExclusion
+	BlendHue
+	BlendSaturation
+	BlendColor
+	BlendLuminosity
+	BlendPlusLighter
+)
+
+// ShapeKind is the kind of a clip-path basic shape.
+type ShapeKind uint8
+
+const (
+	ShapeCircle ShapeKind = iota + 1
+	ShapeEllipse
+	ShapeInset
+	ShapePolygon
+	ShapePath
+)
+
+// ClipShape is a clip-path basic shape (CSS Shapes 1 §3, CSS Masking 1
+// §6.1) in its reference box. Lengths resolve against the reference box
+// (percentages of a circle's radius against its normalized diagonal).
+type ClipShape struct {
+	Kind ShapeKind
+	// Box is the reference box: AreaBorder, AreaPadding, AreaContent or
+	// AreaMargin.
+	Box uint8
+	// circle() and ellipse(): the radii, by a keyword (ClosestSide,
+	// FarthestSide, ClosestCorner, FarthestCorner) or explicit
+	// (ExplicitSize); a circle has RX alone. Center is the position.
+	RX, RY         Length
+	RXKind, RYKind RadialSize
+	Center         [2]Length
+	// inset(): the insets (top, right, bottom, left) and corner radii.
+	Inset  [4]Length
+	Radius [4]Corner
+	// polygon(): the vertices; path(): the SVG path data, in px from the
+	// reference box's origin.
+	Points  [][2]Length
+	Path    string
+	EvenOdd bool
+	// BoxCorners: a reference box alone, an inset(0) with the box's
+	// border radii (Radius), shrunk or grown to the box.
+	BoxCorners bool
 }
 
 // Background size kinds.
@@ -503,11 +645,12 @@ const (
 	SizeExplicit
 )
 
-// Box areas for background-clip/origin.
+// Box areas for background-clip/origin (and clip-path reference boxes).
 const (
 	AreaBorder uint8 = iota
 	AreaPadding
 	AreaContent
+	AreaMargin
 )
 
 // Gradient is a linear (Angle in degrees, CSS convention: 180 = to
@@ -605,13 +748,42 @@ type Style struct {
 	// "auto && <ratio>", so a replaced element's natural ratio wins.
 	AspectRatio     float64
 	AspectRatioAuto bool
-	// Contain is the layout and paint containment of contain, and whether
-	// container-type makes the box a size container.
+	// Contain is the layout, paint and size containment of contain (and
+	// content-visibility), and whether container-type makes the box a size
+	// container.
 	Contain Contain
+	// ContentVisibility is content-visibility (css-contain-2 §4): auto or
+	// hidden skip the box's contents (Box.Skipped), which are laid out
+	// but not painted, the box sized as if it had none.
+	ContentVisibility ContentVisibility
+	// IntrinsicW and IntrinsicH are contain-intrinsic-width and -height:
+	// the content size of a box with size containment.
+	IntrinsicW, IntrinsicH IntrinsicSize
 	// Isolated: a property layout doesn't otherwise model makes the box a
 	// stacking context (filter, isolation: isolate, mix-blend-mode,
 	// will-change and the like).
 	Isolated bool
+	// FixedCB: filter, backdrop-filter, perspective or will-change make
+	// the box the containing block of its absolutely and fixed positioned
+	// descendants, as a transform does (Filter Effects 1 §5, css-transforms-2
+	// §6, css-will-change-1); not on the root element.
+	FixedCB bool
+
+	// Anchor positioning (css-anchor-position-1). AnchorNames are the
+	// box's anchor-name; AnchorScope and AnchorScopeAll its anchor-scope,
+	// which limits those names in its subtree to the boxes positioned in
+	// it. PositionAnchor is position-anchor: "" (normal), "none", "auto"
+	// or an anchor name. PositionArea is position-area (nil: none),
+	// PositionTry the options of position-try-fallbacks in order,
+	// TryOrder position-try-order, and Visibility position-visibility.
+	AnchorNames        []string
+	AnchorScope        []string
+	AnchorScopeAll     bool
+	PositionAnchor     string
+	PositionArea       *PositionArea
+	PositionTry        []TryOption
+	TryOrder           TryOrder
+	PositionVisibility PositionVisibility
 
 	// Text
 	FontFamily []string
@@ -630,8 +802,6 @@ type Style struct {
 	LetterSpacing  float64
 	WordSpacing    float64
 	TextTransform  TextTransform
-	VerticalRL     bool // vertical-rl with sideways text
-	Vertical       bool // any vertical writing mode (direction then runs vertically)
 	WhiteSpace     WhiteSpace
 	WordBreak      WordBreak
 	OverflowWrap   OverflowWrap
@@ -641,11 +811,40 @@ type Style struct {
 	VerticalAlign  VerticalAlign
 	VerticalLen    Length // for VALength (percent of line-height)
 	TextOverflow   uint8  // 0 clip, 1 ellipsis
+
+	// WritingMode is writing-mode, TextOrientation text-orientation and
+	// TextCombine text-combine-upright: all (writing.go); UnderlineRight
+	// puts the underline of vertical text on its right (its
+	// text-underline-position, or Japanese or Korean text)
+	WritingMode     WritingMode
+	TextOrientation TextOrientation
+	TextCombine     bool
+	UnderlineRight  bool
+
+	// RubyUnder is ruby-position: under (annotations below their base);
+	// RubyAlign is ruby-align; RubyNoOverhang is ruby-overhang: none
+	RubyUnder      bool
+	RubyAlign      RubyAlign
+	RubyNoOverhang bool
+	// Emphasis is the mark of text-emphasis-style, "" for none: the first
+	// glyph of the string is set over each character of the text that
+	// takes one (emphasis.go), at half its size, on the line's over side
+	// or, EmphasisUnder, its under side (text-emphasis-position, by the
+	// writing mode), in EmphasisColor.
+	Emphasis      string
+	EmphasisUnder bool
+	EmphasisColor color.NRGBA
 	// LigaturesOff are the ligature features font-variant-ligatures and
 	// font-feature-settings turn off, LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
 	// on): ParseLigatures.
 	LigaturesOff, LigaturesOn font.Features
+	// EmojiVariant is font-variant-emoji: which emoji characters and
+	// sequences show as emoji, in the system's color emoji font.
+	EmojiVariant font.EmojiVariant
+	// Lang is the content language (the lang attribute), whose glyph
+	// forms text of complex scripts takes (Run.Lang).
+	Lang string
 	// LineClamp is the -webkit-line-clamp of a legacy -webkit-box that
 	// clamps (Chrome lays it out as a block container): its content ends
 	// after that many lines (0: no clamp).
@@ -683,10 +882,16 @@ type Style struct {
 	// MaskLayers are the mask-image layers (alpha masks, the first on
 	// top), positioned and sized like background layers.
 	MaskLayers []BackgroundLayer
-	// Filter is the filter property's color functions, in order (invert,
-	// brightness, grayscale, sepia, saturate, contrast, opacity,
-	// hue-rotate in degrees); others are left out.
-	Filter []FilterOp
+	// Filter is the filter property's functions, in order (blur,
+	// drop-shadow, invert, brightness, grayscale, sepia, saturate,
+	// contrast, opacity, hue-rotate); url() references are left out.
+	// BackdropFilter is backdrop-filter's.
+	Filter, BackdropFilter []FilterOp
+	// Blend is mix-blend-mode.
+	Blend BlendMode
+	// ClipShape is a clip-path basic shape (nil: none; ClipKind and
+	// ClipBox also clip to its bounding box).
+	ClipShape *ClipShape
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline
@@ -774,6 +979,14 @@ type Style struct {
 	// MenuList: a drop-down <select> with a (native or author-styled)
 	// menu list appearance, not appearance: none
 	MenuList bool
+	// DarkScheme: the element's used color scheme is dark (set on the
+	// root, whose scheme gives the canvas its color, on form controls,
+	// painted in the platform's dark look, and on iframes)
+	DarkScheme bool
+
+	// twins: the style's twins in the writing modes it is laid out in, or
+	// the physical style of a twin (writing.go)
+	twins *styleTwins
 }
 
 // Contain flags (css-contain-2). Layout and paint containment make the box
@@ -788,6 +1001,82 @@ const (
 	ContainLayout Contain = 1 << iota
 	ContainPaint
 	ContainSizeQuery
+	// size containment (contain: size, inline-size): the box's size on
+	// that axis is that of an empty box, its contain-intrinsic-size
+	// (css-contain-2 §3.2)
+	ContainSizeW
+	ContainSizeH
+)
+
+// ContentVisibility is the content-visibility property.
+type ContentVisibility uint8
+
+const (
+	CVVisible ContentVisibility = iota
+	CVAuto
+	CVHidden
+)
+
+// IntrinsicSize is a contain-intrinsic-width or -height: none, a length,
+// or auto and either, which a last remembered size replaces.
+type IntrinsicSize struct {
+	Auto bool
+	None bool
+	Px   float64
+}
+
+// PositionArea is a position-area (css-anchor-position-1 §3): the area
+// of the 3x3 grid the default anchor box makes of the containing block,
+// as its first and last track on each axis: X (0 left, 1 center, 2
+// right) and Y (0 top, 1 center, 2 bottom).
+type PositionArea struct{ X, Y [2]int8 }
+
+// TryOption is a position option of position-try-fallbacks (css-anchor-
+// position-1 §5.1): the style of an @position-try rule (nil: the box's
+// own) or a position-area, then try tactics applied in order.
+type TryOption struct {
+	Style   *Style
+	Area    *PositionArea
+	Tactics []TryTactic
+}
+
+// TryTactic is a <try-tactic>.
+type TryTactic uint8
+
+const (
+	FlipBlock TryTactic = iota + 1
+	FlipInline
+	FlipStart
+)
+
+// TryOrder is position-try-order: the options sorted by the size of
+// their inset-modified containing block.
+type TryOrder uint8
+
+const (
+	TryNormal TryOrder = iota
+	TryMostWidth
+	TryMostHeight
+)
+
+// PositionVisibility is position-visibility: when an anchor-positioned
+// box is hidden.
+type PositionVisibility uint8
+
+const (
+	VisAnchorVisible PositionVisibility = 1 << iota // its default anchor is clipped away
+	VisNoOverflow                                   // it overflows its inset-modified containing block
+)
+
+// RubyAlign is the ruby-align property: how a base or annotation narrower
+// than its ruby column is placed in it.
+type RubyAlign uint8
+
+const (
+	RubySpaceAround RubyAlign = iota
+	RubyStart
+	RubyCenter
+	RubySpaceBetween
 )
 
 // WebkitAlign is a text-align of -webkit-left, -webkit-center or
@@ -806,9 +1095,10 @@ const (
 type ClipKind uint8
 
 const (
-	ClipNone     ClipKind = iota
-	ClipRectKind          // the clip property's rect()
-	ClipInset             // clip-path: inset()
+	ClipNone      ClipKind = iota
+	ClipRectKind           // the clip property's rect()
+	ClipInset              // clip-path: inset() of the border box, without round (ClipBox)
+	ClipShapeKind          // clip-path: another basic shape (Style.ClipShape)
 )
 
 // Transform is a 2D affine transform (CSS matrix(a, b, c, d, e, f)) applied
@@ -854,6 +1144,7 @@ func NewStyle() *Style {
 		GridColumnStart: GridLine{Auto: true}, GridColumnEnd: GridLine{Auto: true},
 		GridRowStart: GridLine{Auto: true}, GridRowEnd: GridLine{Auto: true},
 		BorderSpacingX: 0, BorderSpacingY: 0,
+		PositionVisibility: VisAnchorVisible,
 	}
 	return s
 }
@@ -869,6 +1160,8 @@ func Inherit(parent *Style) *Style {
 	s.FontFamily = parent.FontFamily
 	s.Face = parent.Face
 	s.LigaturesOff, s.LigaturesOn = parent.LigaturesOff, parent.LigaturesOn
+	s.EmojiVariant = parent.EmojiVariant
+	s.Lang = parent.Lang
 	s.FontSize = parent.FontSize
 	s.FontWeight = parent.FontWeight
 	s.Italic = parent.Italic
@@ -877,8 +1170,8 @@ func Inherit(parent *Style) *Style {
 	s.LineHeightZero = parent.LineHeightZero
 	s.LetterSpacing = parent.LetterSpacing
 	s.WordSpacing = parent.WordSpacing
-	s.VerticalRL = parent.VerticalRL
-	s.Vertical = parent.Vertical
+	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
+	s.UnderlineRight = parent.UnderlineRight
 	s.TextTransform = parent.TextTransform
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak
@@ -898,6 +1191,8 @@ func Inherit(parent *Style) *Style {
 	s.CaptionBottom = parent.CaptionBottom
 	s.IconFont = parent.IconFont
 	s.TextShadow = parent.TextShadow
+	s.RubyUnder, s.RubyAlign, s.RubyNoOverhang = parent.RubyUnder, parent.RubyAlign, parent.RubyNoOverhang
+	s.Emphasis, s.EmphasisUnder, s.EmphasisColor = parent.Emphasis, parent.EmphasisUnder, parent.EmphasisColor
 	return s
 }
 
@@ -939,7 +1234,13 @@ func (s *Style) clipsAxes() (x, y bool) {
 
 // containsAbs reports whether the box is the containing block of its
 // absolutely positioned descendants.
-func (s *Style) containsAbs() bool { return s.isPositioned() || s.Transform != nil || s.contained() }
+func (s *Style) containsAbs() bool { return s.isPositioned() || s.containsFixed() }
+
+// containsFixed reports whether the box is the containing block of its
+// fixed positioned descendants (instead of the viewport), as in Chrome: a
+// transform, filter, backdrop-filter, perspective, layout or paint
+// containment, or will-change of those.
+func (s *Style) containsFixed() bool { return s.Transform != nil || s.FixedCB || s.contained() }
 
 // Font returns the font of a style and whether it is synthesized oblique
 // (no italic face; a composite's faces say so per glyph).
@@ -947,9 +1248,10 @@ func (s *Style) Font() (*font.Font, bool) {
 	if s.Face != nil {
 		return s.Face, false
 	}
-	// with the faces of the scripts it lacks (Arabic, CJK, ...), which say
-	// per glyph whether they are synthesized oblique
-	return font.WithFallback(font.Lookup(s.FontFamily, s.FontWeight, s.Italic)), false
+	// with the installed emoji fonts the list names and the faces of the
+	// scripts it lacks (Arabic, CJK, ...), which say per glyph whether
+	// they are synthesized oblique
+	return font.LookupFamilies(s.FontFamily, s.FontWeight, s.Italic), false
 }
 
 // NewRun starts measuring text of the style in f at size px (CSS px for
@@ -960,11 +1262,26 @@ func (s *Style) Font() (*font.Font, bool) {
 func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run := f.NewRun(size)
 	run.LetterSpacing, run.WordSpacing = s.LetterSpacing, s.WordSpacing
+	run.Emoji = s.EmojiVariant
+	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
 	if s.LetterSpacing != 0 {
 		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
 	}
 	return run
+}
+
+// ParseEmojiVariant returns the font-variant-emoji of a computed value.
+func ParseEmojiVariant(v string) font.EmojiVariant {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "text":
+		return font.EmojiText
+	case "emoji":
+		return font.EmojiEmoji
+	case "unicode":
+		return font.EmojiUnicode
+	}
+	return font.EmojiNormal
 }
 
 // ParseLigatures returns the ligature features the computed values of

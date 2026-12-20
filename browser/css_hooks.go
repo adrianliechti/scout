@@ -236,8 +236,9 @@ func (c *Context) cssCheckVisibility(n *html.Node, opts js.Value) bool {
 		return false
 	}
 	if flag("contentVisibilityAuto") {
+		// an ancestor's content-visibility: auto skips its contents
 		for p := c.cssInheritParent(n); p != nil; p = c.cssInheritParent(p) {
-			if c.cssProp(p, "content-visibility") == "auto" {
+			if c.cssProp(p, "content-visibility") == "auto" && c.cvSkipped(p) {
 				return false
 			}
 		}

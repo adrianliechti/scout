@@ -1,7 +1,8 @@
 // Package paint renders a laid-out document (scout/layout) into an image:
 // backgrounds (colors, images, gradients), borders with radii, text in its
 // fonts, images, form controls and list markers, in CSS paint order with
-// overflow clipping, opacity and visibility, at a device scale factor.
+// overflow clipping, opacity and visibility, filters, backdrop-filters,
+// blend modes and clip-path shapes (effects.go), at a device scale factor.
 package paint
 
 import (
@@ -40,7 +41,7 @@ type Options struct {
 	// Scale is the device scale factor (default 1).
 	Scale float64
 	// Background is the canvas color where the document has none
-	// (default white; transparent: a zero color.NRGBA).
+	// (default CanvasColor; transparent: a zero color.NRGBA).
 	Background color.Color
 	// Image returns the decoded content of a replaced element (img, video
 	// poster, canvas, input type=image, svg), nil if none.
@@ -70,6 +71,11 @@ type Options struct {
 	// display list as it is (Tree.DisplayList builds it when the tree
 	// changed): several goroutines can paint one tree with their Items.
 	Items []layout.DisplayItem
+	// Below, with Items, are the display items painted below them (in
+	// layers below): a backdrop-filter filters what they paint, and an
+	// element of Items that blends (mix-blend-mode) in a transparent
+	// layer (NoCanvas) blends with it, painted into the layer.
+	Below []layout.DisplayItem
 	// NoCanvas leaves out the canvas background (the root's or the
 	// body's): the image is transparent where no item paints, unless
 	// Background is set.
@@ -93,11 +99,24 @@ type painter struct {
 	alpha  float64 // the opacity of the current group
 	// masking is set while decorations paint into the layer of a mask
 	masking bool
-	stack   []float64
+	stack   []frame // the open groups
 	rz      vector.Rasterizer
 	buf     sfnt.Buffer
 
+	// glyphMasks is set while text shadows paint: color glyphs (emoji)
+	// paint as masks of the shadow's color
+	glyphMasks bool
+
 	canvasBox *layout.Box // the box whose background paints the canvas
+
+	// the items being painted and their effect groups (effects.go); dead
+	// counts the open effect groups that paint nothing here, depth the
+	// effect groups open
+	items      []layout.DisplayItem
+	fxs        map[*layout.DisplayItem]*fxInfo
+	dead       int
+	depth      int
+	rootCanvas bool // the root's effect group paints the canvas
 }
 
 // Paint renders a laid-out document.
@@ -190,7 +209,7 @@ func (o *Options) area(t *layout.Tree) layout.Rect {
 	clip := o.Clip
 	if clip.W <= 0 || clip.H <= 0 {
 		if o.FullPage {
-			clip = layout.Rect{X: 0, Y: 0, W: t.Width, H: t.Height}
+			clip = layout.Rect{X: t.Left, Y: 0, W: t.Width, H: t.Height}
 		} else {
 			clip = layout.Rect{X: o.ScrollX, Y: o.ScrollY, W: t.Viewport.W, H: t.Viewport.H}
 		}
@@ -224,7 +243,7 @@ func splitBands(r image.Rectangle, parallel int) []image.Rectangle {
 
 // paint paints the display items into the painter's area.
 func (p *painter) paint(items []layout.DisplayItem) {
-	var bg color.Color = color.White
+	var bg color.Color = CanvasColor(p.tree)
 	if p.opt.NoCanvas {
 		bg = color.Transparent
 	}
@@ -233,8 +252,22 @@ func (p *painter) paint(items []layout.DisplayItem) {
 	}
 	draw.Draw(p.dst, p.dst.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	if !p.opt.NoCanvas {
-		p.canvas()
+		if len(items) > 0 && items[0].Kind == layout.ItemPushOpacity && items[0].Effects && items[0].Box == p.tree.Root {
+			p.rootCanvas = true // (painted in the root's group)
+		} else {
+			p.canvas()
+		}
 	}
+	p.run(items)
+}
+
+// run paints display items, and ends the groups they leave open.
+func (p *painter) run(items []layout.DisplayItem) {
+	if len(items) == 0 {
+		return
+	}
+	items0, fxs0, open := p.items, p.fxs, len(p.stack)
+	p.items, p.fxs = items, p.sh.effects(p, items)
 	for i := 0; i < len(items); {
 		it := &items[i]
 		if isOpacity(it) || simpleXform(it.Xform) {
@@ -243,11 +276,15 @@ func (p *painter) paint(items []layout.DisplayItem) {
 			continue
 		}
 		// a run of items under the same rotation, skew or non-uniform
-		// scale paints into one layer, drawn transformed
+		// scale paints into one layer, drawn transformed (up to an effect
+		// group's start or end)
 		j := i + 1
 		for ; j < len(items); j++ {
 			o := &items[j]
 			if isOpacity(o) {
+				if o.Effects || o.Kind == layout.ItemPopOpacity && p.endsEffect(items[i:j]) {
+					break
+				}
 				continue
 			}
 			if o.Xform != it.Xform || o.Clipped != it.Clipped || o.Clip != it.Clip || o.Box.Fixed() != it.Box.Fixed() {
@@ -257,6 +294,27 @@ func (p *painter) paint(items []layout.DisplayItem) {
 		p.layer(items[i:j])
 		i = j
 	}
+	for len(p.stack) > open {
+		p.pop()
+	}
+	p.items, p.fxs = items0, fxs0
+}
+
+// endsEffect reports whether a group's end after run ends an effect group
+// (one open before the run).
+func (p *painter) endsEffect(run []layout.DisplayItem) bool {
+	depth := 0
+	for i := range run {
+		switch run[i].Kind {
+		case layout.ItemPushOpacity:
+			depth++
+		case layout.ItemPopOpacity:
+			depth--
+		}
+	}
+	// the group the end closes is open depth groups above the run's start
+	k := len(p.stack) - 1 + depth
+	return k >= 0 && k < len(p.stack) && p.stack[k].fx != nil
 }
 
 // shared is what the painters of one image share: the callbacks' results,
@@ -268,6 +326,37 @@ type shared struct {
 	checked map[*html.Node]bool
 	tiles   map[tileKey]*image.RGBA
 	svgs    map[svgKey]*image.RGBA
+	// the effect groups of lists of items (by their first item and
+	// length)
+	fxs map[fxKey]map[*layout.DisplayItem]*fxInfo
+}
+
+type fxKey struct {
+	first *layout.DisplayItem
+	n     int
+}
+
+// effects returns the effect groups of items (nil if none), found the
+// first time.
+func (sh *shared) effects(p *painter, items []layout.DisplayItem) map[*layout.DisplayItem]*fxInfo {
+	if len(items) == 0 {
+		return nil
+	}
+	k := fxKey{&items[0], len(items)}
+	sh.mu.Lock()
+	m, ok := sh.fxs[k]
+	sh.mu.Unlock()
+	if ok {
+		return m
+	}
+	m = p.effectInfo(items)
+	sh.mu.Lock()
+	if sh.fxs == nil {
+		sh.fxs = map[fxKey]map[*layout.DisplayItem]*fxInfo{}
+	}
+	sh.fxs[k] = m
+	sh.mu.Unlock()
+	return m
 }
 
 // svgKey identifies an SVG image rendered at a size in device pixels.
@@ -374,6 +463,18 @@ func simpleXform(x layout.Xform) bool {
 	return ok
 }
 
+// CanvasColor is the color of a document's canvas where it has no
+// background: the Canvas system color in the root's color scheme (white,
+// or Chrome's dark gray).
+func CanvasColor(t *layout.Tree) color.NRGBA {
+	if t != nil && t.Root != nil && t.Root.Style != nil && t.Root.Style.DarkScheme {
+		return darkCanvas
+	}
+	return white
+}
+
+var darkCanvas = color.NRGBA{0x12, 0x12, 0x12, 0xff}
+
 // canvas paints the root's background (or the body's, propagated to it)
 // over the whole canvas.
 func (p *painter) canvas() {
@@ -420,17 +521,18 @@ func hasBackground(st *layout.Style) bool {
 func (p *painter) item(it *layout.DisplayItem) {
 	switch it.Kind {
 	case layout.ItemPushOpacity:
-		p.stack = append(p.stack, p.alpha)
+		if it.Effects {
+			p.pushEffect(it)
+			return
+		}
+		p.stack = append(p.stack, frame{alpha: p.alpha})
 		p.alpha *= it.Opacity
 		return
 	case layout.ItemPopOpacity:
-		if n := len(p.stack); n > 0 {
-			p.alpha = p.stack[n-1]
-			p.stack = p.stack[:n-1]
-		}
+		p.pop()
 		return
 	}
-	if p.alpha <= 0.002 {
+	if p.alpha <= 0.002 || p.dead > 0 {
 		return
 	}
 	b := it.Box
@@ -463,6 +565,21 @@ func (p *painter) item(it *layout.DisplayItem) {
 		defer func() { p.s, p.ox, p.oy = s0, ox0, oy0 }()
 	}
 	p.paintClipped(dst, it)
+}
+
+// pop ends the innermost group.
+func (p *painter) pop() {
+	n := len(p.stack)
+	if n == 0 {
+		return
+	}
+	f := p.stack[n-1]
+	p.stack = p.stack[:n-1]
+	if f.fx != nil {
+		p.popEffect(f.fx)
+		return
+	}
+	p.alpha = f.alpha
 }
 
 // paintClipped paints an item, clipped to the curve of its rounded
@@ -640,7 +757,7 @@ func (p *painter) layer(run []layout.DisplayItem) {
 			}
 		}
 	}
-	if first == nil {
+	if first == nil || p.dead > 0 {
 		keepAlpha()
 		return
 	}
@@ -809,6 +926,10 @@ type ItemArea struct {
 	Index int             // the item's, in the tree's display list
 	Area  image.Rectangle // device pixels: its extent, with shadows and outlines, transformed and clipped (it may reach beyond the image)
 	Alpha float64         // the opacity of its group
+	// Effects are the boxes of the effect groups it is in, outermost
+	// first: what it paints depends on their filters, clip-path shapes and
+	// blend modes, and its Area includes how far their filters move it.
+	Effects []*layout.Box
 }
 
 // ItemAreas returns where the display items that paint (all but opacity
@@ -822,33 +943,93 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
 	items := t.DisplayList()
 	out := make([]ItemArea, 0, len(items))
+	// the effect groups open: their boxes, how far their filters reach
+	// and their clips
+	type group struct {
+		reach int
+		clip  image.Rectangle
+		ok    bool
+	}
+	var groups []group
+	var boxes []*layout.Box
+	var open []bool // the groups open: effect groups or not
 	for i := range items {
 		it := &items[i]
 		switch it.Kind {
 		case layout.ItemPushOpacity:
-			p.stack = append(p.stack, p.alpha)
+			p.stack = append(p.stack, frame{alpha: p.alpha})
 			p.alpha *= it.Opacity
+			open = append(open, it.Effects)
+			if it.Effects {
+				g := group{ok: it.Clipped}
+				sc, lin := p.fxScale(it)
+				for _, op := range it.Box.Style.Filter {
+					g.reach += opReach(op, sc, lin)
+				}
+				if it.Clipped {
+					g.clip = p.boxRect(it.Box, it.Clip).Inset(-1)
+				}
+				groups = append(groups, g)
+				boxes = append(boxes[:len(boxes):len(boxes)], it.Box) // (a new array: areas keep the one before)
+			}
 			continue
 		case layout.ItemPopOpacity:
 			if n := len(p.stack); n > 0 {
-				p.alpha = p.stack[n-1]
+				p.alpha = p.stack[n-1].alpha
 				p.stack = p.stack[:n-1]
+			}
+			if n := len(open); n > 0 {
+				if open[n-1] {
+					groups = groups[:len(groups)-1]
+					boxes = boxes[:len(boxes)-1]
+				}
+				open = open[:n-1]
 			}
 			continue
 		}
 		a := ItemArea{Index: i, Alpha: p.alpha}
+		if len(boxes) > 0 {
+			a.Effects = boxes
+		}
 		if it.Box != nil {
-			r := p.extent(it)
-			if !it.Xform.IsIdentity() {
-				r = it.Xform.Rect(r)
-			}
-			d := p.boxRect(it.Box, r).Inset(-2) // antialiasing (as visible)
-			if it.Clipped {
-				d = d.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
+			d := p.itemArea(it)
+			for k := len(groups) - 1; k >= 0; k-- {
+				g := groups[k]
+				d = d.Inset(-g.reach)
+				if g.ok {
+					d = d.Intersect(g.clip)
+				}
 			}
 			a.Area = d
 		}
 		out = append(out, a)
+	}
+	return out
+}
+
+// BackdropAreas returns the areas (device pixels) where a backdrop-filter
+// filters what is painted below it: what is painted there depends on all
+// that is painted below it within the area.
+func BackdropAreas(t *layout.Tree, opt Options) []image.Rectangle {
+	if t == nil {
+		return nil
+	}
+	opt.normalize()
+	clip := opt.area(t)
+	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
+	var out []image.Rectangle
+	for i := range t.DisplayList() {
+		it := &t.DisplayList()[i]
+		if it.Kind != layout.ItemPushOpacity || !it.Effects || !hasSpatial(it.Box.Style.BackdropFilter) {
+			continue
+		}
+		_, r := p.borderShape(it)
+		if it.Clipped {
+			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
+		}
+		if !r.Empty() {
+			out = append(out, r)
+		}
 	}
 	return out
 }

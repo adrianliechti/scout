@@ -12,7 +12,8 @@ or as a Go library.
 
 - **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
   to bytecode and interprets it. It supports ES2023+ and modules, and passes
-  99.2% of test262 (excluding `intl402` and Temporal).
+  99.2% of test262 (excluding `intl402` and Temporal). `Intl` formats with
+  CLDR locale data the way Chrome does.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
   and compiles them to machine code on x86-64 and ARM64 (Linux, macOS and
   Windows), and to bytecode for an interpreter elsewhere. It has
@@ -25,12 +26,17 @@ or as a Go library.
   IndexedDB, the origin private file system, Web Crypto, XPath, the
   Navigation API, cookies and storage.
 - **Layout and painting.** An approximate CSS layout engine (block, inline,
-  flex, grid, tables, positioning, transforms) gives elements real geometry
-  for hit testing and renders screenshots. Text is set in the page's web
-  fonts (`@font-face` with TrueType, OpenType, WOFF and WOFF2, variable
-  fonts and `unicode-range` subsets, as Google Fonts serves them) and in
-  embedded fonts metric-compatible with Arial, Times New Roman and
-  Courier New.
+  flex, grid, tables, positioning, anchor positioning, containment and
+  content-visibility, ruby and emphasis marks, vertical writing modes and
+  logical properties, transforms) gives elements real geometry
+  for hit testing and renders screenshots, with filters, backdrop-filters,
+  blend modes and clip-path shapes painted as Chrome paints them. Text is
+  set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF
+  and WOFF2, variable fonts and `unicode-range` subsets, as Google Fonts
+  serves them) and in embedded fonts metric-compatible with Arial, Times
+  New Roman and Courier New; emoji in the system's color emoji font
+  (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
+  in canvas text, as Chrome sets and draws them.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
@@ -91,7 +97,8 @@ apart, and blocks rendered side by side (a navigation bar, table cells)
 share a line. Text a reader can't see is left out: `visibility: hidden`,
 closed menus and accordions, off-canvas panels and skip links. Text written
 for screen readers stays, and so does content scrolled out of view in a
-scroller or carousel. Tables that lay out the page become rows of text;
+scroller or carousel, or that `content-visibility: auto` skips while it is
+off screen. Tables that lay out the page become rows of text;
 tables of data become Markdown tables. The page's Markdown starts with its
 metadata (title, site, author, publication date, language, description)
 as YAML front matter; `-meta=false` leaves it out.
@@ -366,19 +373,30 @@ go run ./tools/pagecompare -snapshot -font Arial https://www.blick.ch/
 
 - Layout is approximate, so screenshots will not match Chrome's pixel for
   pixel.
-- A minimal `Intl`: dates format in English, German, French and Italian
-  (other locales as en-US), numbers as en-US. No Temporal.
+- `Intl` has the Gregorian, Buddhist, Japanese, Persian and ROC calendars
+  only (Islamic, Chinese, Hebrew and the others fall back to Gregorian),
+  and segments words without dictionaries (Chinese, Japanese and Thai
+  text breaks differently from Chrome). No Temporal.
 - WebAssembly's machine code is plain: a function keeps its most used
   values in registers and the rest in memory, and atomics go through Go.
   On other systems, or with `SCOUT_WASM_INTERPRET=1`, it is interpreted,
   five to twenty times slower. No GC, typed function references,
   memory64, multiple memories or relaxed SIMD. Workers share the page's
   event loop, so `memory.atomic.wait` cannot block.
-- Text is set with kerning and standard ligatures (`liga`, `clig`,
-  `rlig`) and no other shaping: no complex scripts (Arabic, Indic), no
-  contextual alternates. No color fonts. `local()` font sources match
-  only Arial, Times New Roman and Courier New (the embedded fonts stand
-  in for them), and characters no font has get approximate widths.
+- Latin, Greek, Cyrillic, CJK and Hebrew text is set with kerning and
+  standard ligatures (`liga`, `clig`, `rlig`; `ccmp` joins emoji
+  sequences), Arabic joined through presentation forms; no contextual
+  alternates or mark positioning for them. The Indic scripts, Sinhala,
+  Thai, Lao, Khmer, Myanmar, Tibetan and the other Brahmic scripts are
+  shaped as HarfBuzz shapes them (reordering, conjuncts, GSUB and GPOS, in
+  the language system of their `lang`); Thai, Lao, Khmer and Myanmar lines
+  break only at spaces (Chrome breaks their words by dictionary). Color
+  glyphs are read from CBDT, sbix and COLR (v0, and v1 at a variable
+  font's default instance), not from the SVG table; emoji need an
+  installed emoji font (none is embedded), else they take wide characters'
+  widths and show as boxes. `local()` font sources match only Arial, Times
+  New Roman and Courier New (the embedded fonts stand in for them), and
+  characters no font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

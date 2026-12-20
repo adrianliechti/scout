@@ -19,9 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// The ECMAScript globals, whose order is V8's: the engine's builtins go to
-// js/v8order.txt, Intl (a polyfill of the browser layer) to the browser's
-// table.
+// The ECMAScript globals (and Intl), whose order is V8's: the engine's
+// builtins go to js/v8order.txt.
 const esGlobals = new Set(('Object Function Array Number Boolean String Symbol Date Promise RegExp Error ' +
   'AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError SuppressedError JSON Math ' +
   'Intl ArrayBuffer SharedArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array ' +
@@ -200,7 +199,7 @@ try {
   // defines it then.
   const both = Object.keys(c.objects).filter((k) => k in p.objects).sort();
   const name = (t) => t.replace(/^-/, '').replace(/=.*$/, '').replace(/:\d+$/, '');
-  const isES = (k) => k.startsWith('%') || (esGlobals.has(k.split('.')[0]) && !k.startsWith('Intl'));
+  const isES = (k) => k.startsWith('%') || esGlobals.has(k.split('.')[0]);
   const keep = (has, es) => (t) => {
     if (has.has(name(t)) || t.startsWith('!')) return true;
     const same = t.split('=')[1];

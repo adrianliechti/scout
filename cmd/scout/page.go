@@ -28,7 +28,7 @@ type options struct {
 	selector, waitFor, until, userAgent, timeZone, viewport, logLevel, cpuProfile string
 	traceProbes                                                                   string
 	out                                                                           string
-	links, images, meta, verbose, noJS, full, media                               bool
+	links, images, meta, verbose, noJS, full, media, dark                         bool
 	wait, timeout                                                                 time.Duration
 	max, quality                                                                  int
 	scale                                                                         float64
@@ -135,6 +135,7 @@ func newFlags(o *options) *flag.FlagSet {
 	fs.StringVar(&o.timeZone, "timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	fs.BoolVar(&o.media, "media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	fs.StringVar(&o.viewport, "viewport", "1440x900", "viewport size WxH")
+	fs.BoolVar(&o.dark, "dark", false, "prefer the dark color scheme (prefers-color-scheme: dark): pages that support it render dark")
 	fs.BoolVar(&o.verbose, "v", false, "print what happened (navigation, dialogs, page errors) to stderr")
 	fs.StringVar(&o.logLevel, "log", "error", "browser log level (stderr): debug, info, warn, error")
 	fs.StringVar(&o.cpuProfile, "cpuprofile", "", "write a CPU profile to this file (go tool pprof)")
@@ -185,6 +186,7 @@ func run(ctx context.Context, cmd string, pos []string, o options) (string, erro
 		NavigationTimeout: o.timeout,
 		ViewportWidth:     w,
 		ViewportHeight:    h,
+		PrefersDark:       o.dark,
 		Logger:            slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})),
 	}.WithMedia(o.media))
 	defer b.Close()

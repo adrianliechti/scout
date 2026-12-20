@@ -278,7 +278,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	reverse := st.FlexDirection == FlexRowReverse || st.FlexDirection == FlexColumnReverse
 	// right to left (horizontal writing): a row starts at the right,
 	// row-reverse at the left, and columns stack from the right
-	rtl := st.RTL && !st.Vertical
+	rtl := st.RTL
 	if row && rtl {
 		reverse = !reverse
 	}
@@ -361,6 +361,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	if hasDefH {
 		b.H = defH
+	} else if h, ok := b.containedSize(1); ok {
+		b.H = b.clampH(h+b.bpV(), c.cbH) // size containment
 	} else if row {
 		b.H = b.clampH(containerCross+b.bpV(), c.cbH)
 	} else {
@@ -460,7 +462,7 @@ func itemAlign(b *Box, container *Style) Align {
 		// a column's cross axis is the inline one: the item's own start is
 		// the container's cross start when their directions agree
 		col := container.FlexDirection == FlexColumn || container.FlexDirection == FlexColumnReverse
-		if col && b.Style.RTL != container.RTL && !container.Vertical {
+		if col && b.Style.RTL != container.RTL {
 			if a == AlignSelfStart {
 				return AlignEnd
 			}

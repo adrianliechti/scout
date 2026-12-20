@@ -778,14 +778,14 @@ func (c *Context) cssInstall() {
 		return js.Str(c.cssThisRule(this).selText), nil
 	}, func(this js.Value, v js.Value) error {
 		r := c.cssThisRule(this)
-		nested := r.parent != nil && (r.parent.kind == cssRuleStyle || r.parent.inStyleRule() || r.parent.kind == cssRuleScope)
+		nested := r.parent != nil && r.parent.relativeSelectors()
 		sl, ok := cssParseSelectorList(cssParseComponents(toStr(v)), nested)
 		if !ok {
 			return nil
 		}
 		r.sel = sl
 		r.selText = sl.String()
-		if r.parent != nil && (r.parent.kind == cssRuleStyle || r.parent.inStyleRule()) {
+		if r.parent != nil && r.parent.inStyleNesting() {
 			r.selText = sl.nestedString()
 		}
 		r.resolved, r.resolvedFor = nil, nil
@@ -1072,10 +1072,12 @@ func (c *Context) cssFreeze(o *js.Object) {
 // Element sheets
 
 // cssStyleSheetFor returns the sheet of a connected <style> element,
-// creating or re-creating it when its text or media changed.
+// creating or re-creating it when its text or media changed. It may be in
+// a document without a browsing context (createHTMLDocument, DOMParser):
+// google.com reads the sheet of a <style> it puts in one.
 func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	st := c.cssState()
-	if !c.isConnected(n) || !cssStyleTypeOK(n) {
+	if !c.inAnyDocument(n) || !cssStyleTypeOK(n) {
 		if s := st.elemSheets[n]; s != nil {
 			s.ownerNode = nil
 			delete(st.elemSheets, n)
@@ -1105,7 +1107,10 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	s.rules = cssParseSheetText(c, s, text)
 	st.elemSheets[n] = s
 	st.version++
-	c.cssLoadImports(s)
+	if c.isConnected(n) {
+		// (a document without a browsing context fetches nothing)
+		c.cssLoadImports(s)
+	}
 	return s
 }
 

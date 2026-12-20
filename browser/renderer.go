@@ -235,6 +235,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 		if changed {
 			damage = append(damage, diffItems(r.items, items, shift)...)
 		}
+		damage = withBackdrops(damage, tree, opt)
 		damage = coalesce(damage, bounds)
 		area := 0
 		for _, d := range damage {
@@ -279,6 +280,24 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, []string, er
 		}
 	}
 	return f, fetch, nil
+}
+
+// withBackdrops adds to damage the areas of the backdrop-filters that
+// filter what is painted in it (paint.BackdropAreas).
+func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) []image.Rectangle {
+	if len(damage) == 0 {
+		return damage
+	}
+	n := len(damage)
+	for _, a := range paint.BackdropAreas(t, opt) {
+		for _, d := range damage[:n] {
+			if d.Overlaps(a) {
+				damage = append(damage, a)
+				break
+			}
+		}
+	}
+	return damage
 }
 
 // repaintLive repaints the live items of the frame and returns the areas
@@ -378,6 +397,15 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		h.u64(uint64(it.Kind))
 		h.u64(uint64(it.Frag))
 		h.f64(a.Alpha)
+		for _, e := range a.Effects {
+			// the effect groups it is in: their filters, shapes, blending
+			// and geometry
+			h.ptr(e.Style)
+			rect(&h, e.BorderBox())
+			h.f64s(e.Margin[:])
+			h.f64s(e.Border[:])
+			h.f64s(e.Padding[:])
+		}
 		h.bool(it.Clipped)
 		if it.Clipped {
 			rect(&h, it.Clip)

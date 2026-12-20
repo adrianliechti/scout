@@ -158,6 +158,8 @@ type Runtime struct {
 
 	atoms     *atomTable
 	tz        *time.Location // the local time zone of Date (nil: time.Local)
+	locale    string         // the default locale of Intl ("": en-US)
+	localeFmt localeCaches   // builtins_intl.go
 	rootShape *Shape
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
@@ -278,6 +280,7 @@ type realm struct {
 	setAdd                                                           *Object
 	regexpExecFn                                                     *Object
 	iterResultShape                                                  *Shape
+	intl                                                             *intlRealm
 }
 
 const smallIntCache = 1024
@@ -817,7 +820,9 @@ func (r *Runtime) receiverTypeName(this Value) string {
 		return ""
 	}
 	o := this.obj()
-	if o.hclass != nil {
+	if o.hclass != nil && !o.hclass.spec.NoToStringTag {
+		// (a class without a tag of its own, such as one shared by
+		// several interfaces, is named by its prototype's)
 		return o.hclass.spec.Name
 	}
 	if o.flags&objCallable != 0 {
@@ -1384,6 +1389,13 @@ func (r *Runtime) intrinsicIn(re *realm, def *Object) *Object {
 			for j := range f.Len() {
 				if (*Object)(f.Index(j).UnsafePointer()) == def {
 					return (*Object)(other.Field(i).Index(j).UnsafePointer())
+				}
+			}
+		case f.Type() == reflect.TypeFor[*intlRealm]() && !f.IsNil() && !other.Field(i).IsNil():
+			ci, oi := f.Elem(), other.Field(i).Elem()
+			for j := range ci.NumField() {
+				if ci.Field(j).Type() == objType && (*Object)(ci.Field(j).UnsafePointer()) == def {
+					return (*Object)(oi.Field(j).UnsafePointer())
 				}
 			}
 		}

@@ -697,6 +697,25 @@ func (c *Context) isConnected(n *html.Node) bool {
 	return false
 }
 
+// inAnyDocument reports whether n is connected in the DOM's sense: its
+// shadow-including root is a document, this context's or one without a
+// browsing context (createHTMLDocument, DOMParser). isConnected is for
+// this context's document only.
+func (c *Context) inAnyDocument(n *html.Node) bool {
+	r := rootOf(n)
+	for r != nil {
+		if r.Type == html.DocumentNode && !c.fragments[r] {
+			return true
+		}
+		host := c.shadowHosts[r]
+		if host == nil {
+			return false
+		}
+		r = rootOf(host)
+	}
+	return false
+}
+
 // SetMutationHook registers a callback for every DOM change.
 func (c *Context) SetMutationHook(h MutationHook) { c.mutationHook = h }
 

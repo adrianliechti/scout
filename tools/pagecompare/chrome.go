@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 
@@ -106,9 +107,13 @@ func startChrome(ctx context.Context, bin string, w, h int) (*chrome, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Headless Chrome has no pointing device: (hover: none), (pointer:
+	// none). scout presents a desktop Chrome, with a mouse; so does this
+	// one (Blink's HoverType 2 is hover, PointerType 4 is fine).
 	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0",
 		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
 		"--hide-scrollbars", "--disable-gpu", "--mute-audio", "--disable-extensions",
+		"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
 		fmt.Sprintf("--window-size=%d,%d", w, h), "about:blank")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -281,13 +286,21 @@ func (c *chrome) load(ctx context.Context, o options, url string) error {
 	c.mu.Lock()
 	c.errors = nil
 	c.mu.Unlock()
+	// The screen of scout's desktop profile for this viewport (headless
+	// Chrome's is 800x600, which device-width media queries see).
+	prof := browser.DeriveProfile(browser.DefaultUserAgent, nil, o.w, o.h)
 	if err := c.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": o.w, "height": o.h, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+		"width": o.w, "height": o.h, "deviceScaleFactor": 1, "mobile": false,
+		"screenWidth": prof.ScreenWidth, "screenHeight": prof.ScreenHeight}, nil); err != nil {
 		return err
 	}
-	// scout's preferences: light, no reduced motion.
+	// scout's preferences: light (or -dark), no reduced motion.
+	scheme := "light"
+	if o.dark {
+		scheme = "dark"
+	}
 	if err := c.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{
-		{"name": "prefers-color-scheme", "value": "light"},
+		{"name": "prefers-color-scheme", "value": scheme},
 		{"name": "prefers-reduced-motion", "value": "no-preference"},
 	}}, nil); err != nil {
 		return err

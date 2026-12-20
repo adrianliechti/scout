@@ -419,6 +419,9 @@ func (s *Styler) length(v string, fs float64) (layout.Length, bool) {
 	case "0":
 		return layout.Px(0), true
 	}
+	if strings.HasPrefix(v, "anchor(") || strings.HasPrefix(v, "anchor-size(") {
+		return anchorLength(v, s, fs)
+	}
 	if strings.HasPrefix(v, "calc(") && strings.HasSuffix(v, ")") {
 		inner := v[5 : len(v)-1]
 		var total layout.Length
@@ -798,6 +801,24 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		st.Visibility = map[string]layout.Visibility{"hidden": layout.Hidden, "collapse": layout.Collapse}[lv]
 	case "opacity":
 		st.Opacity, _ = strconv.ParseFloat(lv, 64)
+	case "filter", "backdrop-filter":
+		ops := s.filter(lv, fs, st.Color)
+		if name == "filter" {
+			st.Filter = ops
+		} else {
+			st.BackdropFilter = ops
+		}
+		st.Isolated = st.Isolated || len(ops) > 0
+		st.FixedCB = st.FixedCB || len(ops) > 0
+	case "mix-blend-mode":
+		st.Blend = blendModes[lv]
+		st.Isolated = st.Isolated || st.Blend != layout.BlendNormal
+	case "isolation":
+		st.Isolated = st.Isolated || lv == "isolate"
+	case "clip-path":
+		if g := s.clipShape(lv, fs); g != nil {
+			st.ClipKind, st.ClipShape, st.Isolated = layout.ClipShapeKind, g, true
+		}
 	case "aspect-ratio":
 		if a, b, ok := strings.Cut(lv, "/"); ok {
 			x, _ := strconv.ParseFloat(strings.TrimSpace(a), 64)
@@ -821,6 +842,8 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		}
 	case "font-variant-ligatures":
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "normal")
+	case "font-variant-emoji":
+		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	case "font-feature-settings":
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", v)
 	case "font-weight":
@@ -864,6 +887,66 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			"break-word": layout.WordBreakBreakWord}[lv]
 	case "overflow-wrap", "word-wrap":
 		st.OverflowWrap = map[string]layout.OverflowWrap{"break-word": layout.OverflowWrapBreakWord, "anywhere": layout.OverflowWrapAnywhere}[lv]
+	case "writing-mode":
+		st.WritingMode = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
+			"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR}[lv]
+	case "text-orientation":
+		st.TextOrientation = map[string]layout.TextOrientation{"upright": layout.OrientUpright, "sideways": layout.OrientSideways}[lv]
+	case "text-combine-upright":
+		st.TextCombine = lv == "all"
+	case "text-emphasis", "text-emphasis-style":
+		// (set writing-mode and color first: a fill alone resolves by the
+		// writing mode, the marks take the color)
+		st.Emphasis, st.EmphasisColor = "", st.Color
+		if q := strings.IndexAny(v, `"'`); q >= 0 {
+			if e := strings.IndexByte(v[q+1:], v[q]); e >= 0 {
+				st.Emphasis = v[q+1 : q+1+e]
+			}
+			break
+		}
+		open, shape := false, ""
+		for _, w := range strings.Fields(lv) {
+			switch w {
+			case "open":
+				open = true
+			case "filled":
+			case "dot", "circle", "double-circle", "triangle", "sesame":
+				shape = w
+			default:
+				if c, ok := Color(w); ok {
+					st.EmphasisColor = c
+				} else if w != "none" {
+					return
+				}
+			}
+		}
+		if shape == "" && (open || strings.Contains(lv, "filled")) {
+			shape = "dot"
+			if st.WritingMode == layout.VerticalRL || st.WritingMode == layout.VerticalLR {
+				shape = "sesame"
+			}
+		}
+		marks := map[string][2]string{"dot": {"\u2022", "\u25e6"}, "circle": {"\u25cf", "\u25cb"},
+			"double-circle": {"\u25c9", "\u25ce"}, "triangle": {"\u25b2", "\u25b3"}, "sesame": {"\ufe45", "\ufe46"}}
+		if m, ok := marks[shape]; ok {
+			st.Emphasis = m[0]
+			if open {
+				st.Emphasis = m[1]
+			}
+		}
+	case "text-emphasis-position":
+		switch wm := st.WritingMode; {
+		case !wm.Vertical():
+			st.EmphasisUnder = strings.HasPrefix(lv, "under")
+		case wm == layout.SidewaysLR:
+			st.EmphasisUnder = !strings.Contains(lv, "left")
+		default:
+			st.EmphasisUnder = strings.Contains(lv, "left")
+		}
+	case "text-emphasis-color":
+		st.EmphasisColor, _ = Color(lv)
+	case "direction":
+		st.RTL = lv == "rtl"
 	case "text-align":
 		st.TextAlign = map[string]layout.TextAlign{"left": layout.TextAlignLeft, "right": layout.TextAlignRight,
 			"center": layout.TextAlignCenter, "justify": layout.TextAlignJustify, "end": layout.TextAlignEnd}[lv]
@@ -960,12 +1043,100 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		st.AlignItems = align(lv)
 	case "align-self":
 		st.AlignSelf = align(lv)
+		if lv == "anchor-center" {
+			st.AlignSelf = layout.AlignAnchorCenter
+		}
 	case "align-content":
 		st.AlignContent = align(lv)
 	case "justify-items":
 		st.JustifyItems = align(lv)
 	case "justify-self":
 		st.JustifySelf = align(lv)
+		if lv == "anchor-center" {
+			st.JustifySelf = layout.AlignAnchorCenter
+		}
+	case "anchor-name":
+		st.AnchorNames = strings.Fields(strings.ReplaceAll(v, ",", " "))
+	case "position-anchor":
+		st.PositionAnchor = strings.TrimSpace(v)
+	case "position-area":
+		st.PositionArea = positionArea(lv)
+	case "position-try-fallbacks":
+		for _, o := range strings.Split(lv, ",") {
+			var opt layout.TryOption
+			if a := positionArea(o); a != nil {
+				opt.Area = a
+			}
+			for _, w := range strings.Fields(o) {
+				switch w {
+				case "flip-block":
+					opt.Tactics = append(opt.Tactics, layout.FlipBlock)
+				case "flip-inline":
+					opt.Tactics = append(opt.Tactics, layout.FlipInline)
+				case "flip-start":
+					opt.Tactics = append(opt.Tactics, layout.FlipStart)
+				}
+			}
+			st.PositionTry = append(st.PositionTry, opt)
+		}
+	case "position-visibility":
+		st.PositionVisibility = 0
+		if strings.Contains(lv, "anchor") {
+			st.PositionVisibility |= layout.VisAnchorVisible
+		}
+		if strings.Contains(lv, "no-overflow") {
+			st.PositionVisibility |= layout.VisNoOverflow
+		}
+	case "contain":
+		for _, w := range strings.Fields(lv) {
+			switch w {
+			case "size":
+				st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+			case "inline-size":
+				st.Contain |= layout.ContainSizeW
+			case "layout":
+				st.Contain |= layout.ContainLayout
+			case "paint":
+				st.Contain |= layout.ContainPaint
+			case "content", "strict":
+				st.Contain |= layout.ContainLayout | layout.ContainPaint
+				if w == "strict" {
+					st.Contain |= layout.ContainSizeW | layout.ContainSizeH
+				}
+			}
+		}
+	case "content-visibility":
+		if lv == "hidden" {
+			st.ContentVisibility = layout.CVHidden
+			st.Contain |= layout.ContainLayout | layout.ContainPaint
+		}
+	case "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height":
+		var sizes []layout.IntrinsicSize
+		auto := false
+		for _, w := range strings.Fields(lv) {
+			if w == "auto" {
+				auto = true
+				continue
+			}
+			is := layout.IntrinsicSize{Auto: auto, None: w == "none"}
+			if !is.None {
+				is.Px = L(w).Px
+			}
+			sizes, auto = append(sizes, is), false
+		}
+		if len(sizes) == 1 {
+			sizes = append(sizes, sizes[0])
+		}
+		if len(sizes) == 2 {
+			switch name {
+			case "contain-intrinsic-width":
+				st.IntrinsicW = sizes[0]
+			case "contain-intrinsic-height":
+				st.IntrinsicH = sizes[0]
+			default:
+				st.IntrinsicW, st.IntrinsicH = sizes[0], sizes[1]
+			}
+		}
 	case "gap", "grid-gap":
 		f := strings.Fields(lv)
 		if len(f) >= 1 {
@@ -1201,4 +1372,175 @@ func Find(n *html.Node, id string) *html.Node {
 		}
 	}
 	return nil
+}
+
+var blendModes = map[string]layout.BlendMode{
+	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
+	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
+	"color-burn": layout.BlendColorBurn, "hard-light": layout.BlendHardLight, "soft-light": layout.BlendSoftLight,
+	"difference": layout.BlendDifference, "exclusion": layout.BlendExclusion, "hue": layout.BlendHue,
+	"saturation": layout.BlendSaturation, "color": layout.BlendColor, "luminosity": layout.BlendLuminosity,
+	"plus-lighter": layout.BlendPlusLighter,
+}
+
+// filter parses filter functions: amounts as numbers or percentages,
+// blur(<px>), hue-rotate(<deg>), drop-shadow(<x> <y> [<blur>] [<color>]).
+func (s *Styler) filter(v string, fs float64, cur color.NRGBA) []layout.FilterOp {
+	var out []layout.FilterOp
+	for _, f := range strings.SplitAfter(v, ")") {
+		name, arg, ok := strings.Cut(strings.TrimSpace(f), "(")
+		if !ok {
+			continue
+		}
+		arg = strings.TrimSpace(strings.TrimSuffix(arg, ")"))
+		switch name {
+		case "blur":
+			out = append(out, layout.FilterOp{Fn: name, V: s.px(arg, fs)})
+		case "hue-rotate":
+			d, _ := strconv.ParseFloat(strings.TrimSuffix(arg, "deg"), 64)
+			out = append(out, layout.FilterOp{Fn: name, V: d})
+		case "drop-shadow":
+			sh := layout.Shadow{Color: cur}
+			var lens []float64
+			for _, a := range strings.Fields(arg) {
+				if c, ok := Color(a); ok {
+					sh.Color = c
+					continue
+				}
+				lens = append(lens, s.px(a, fs))
+			}
+			if len(lens) < 2 {
+				continue
+			}
+			sh.X, sh.Y = lens[0], lens[1]
+			if len(lens) > 2 {
+				sh.Blur = lens[2]
+			}
+			out = append(out, layout.FilterOp{Fn: name, Shadow: sh})
+		default:
+			n, err := strconv.ParseFloat(strings.TrimSuffix(arg, "%"), 64)
+			if err != nil {
+				n = 1
+			} else if strings.HasSuffix(arg, "%") {
+				n /= 100
+			}
+			out = append(out, layout.FilterOp{Fn: name, V: n})
+		}
+	}
+	return out
+}
+
+// clipShape parses circle(<r> [at <x> <y>]) and polygon(<x> <y>, ...)
+// clip-path shapes of the border box.
+func (s *Styler) clipShape(v string, fs float64) *layout.ClipShape {
+	name, arg, ok := strings.Cut(v, "(")
+	if !ok {
+		return nil
+	}
+	arg = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(arg), ")"))
+	L := func(x string) layout.Length {
+		l, _ := s.length(x, fs)
+		return l
+	}
+	switch name {
+	case "circle":
+		g := &layout.ClipShape{Kind: layout.ShapeCircle, RXKind: layout.ClosestSide, Center: [2]layout.Length{layout.Pct(50), layout.Pct(50)}}
+		r, at, _ := strings.Cut(arg, "at")
+		if r = strings.TrimSpace(r); r != "" {
+			g.RXKind, g.RX = layout.ExplicitSize, L(r)
+		}
+		if f := strings.Fields(at); len(f) == 2 {
+			g.Center = [2]layout.Length{L(f[0]), L(f[1])}
+		}
+		return g
+	case "polygon":
+		g := &layout.ClipShape{Kind: layout.ShapePolygon}
+		for _, pt := range strings.Split(arg, ",") {
+			if f := strings.Fields(pt); len(f) == 2 {
+				g.Points = append(g.Points, [2]layout.Length{L(f[0]), L(f[1])})
+			}
+		}
+		return g
+	}
+	return nil
+}
+
+// anchorLength parses anchor([<dashed-ident>] <side>[, <length>]) or
+// anchor-size([<dashed-ident>] [<size>][, <length>]), without math
+// functions around or in them.
+func anchorLength(v string, s *Styler, fs float64) (layout.Length, bool) {
+	open := strings.IndexByte(v, '(')
+	if !strings.HasSuffix(v, ")") {
+		return layout.Auto, false
+	}
+	args := v[open+1 : len(v)-1]
+	head, fb, comma := strings.Cut(args, ",")
+	fn := layout.AnchorFn{Size: strings.HasPrefix(v, "anchor-size(")}
+	if fn.Size {
+		fn.Side = layout.SizeAxis
+	}
+	sides := map[string]layout.AnchorSide{"top": layout.AnchorTop, "right": layout.AnchorRight, "bottom": layout.AnchorBottom,
+		"left": layout.AnchorLeft, "start": layout.AnchorStart, "end": layout.AnchorEnd, "self-start": layout.AnchorSelfStart,
+		"self-end": layout.AnchorSelfEnd, "center": layout.AnchorCenter, "inside": layout.AnchorInside, "outside": layout.AnchorOutside,
+		"width": layout.SizeWidth, "height": layout.SizeHeight, "block": layout.SizeBlock, "inline": layout.SizeInline}
+	for _, w := range strings.Fields(head) {
+		switch {
+		case strings.HasPrefix(w, "--"):
+			fn.Name = w
+		case strings.HasSuffix(w, "%"):
+			fn.Side = layout.AnchorPct
+			fn.Pct, _ = strconv.ParseFloat(strings.TrimSuffix(w, "%"), 64)
+		default:
+			fn.Side = sides[w]
+		}
+	}
+	var fallback layout.Length
+	if comma {
+		fallback, _ = s.length(fb, fs)
+	}
+	eval := func(base float64, res func(layout.AnchorFn) (float64, bool)) (float64, bool) {
+		if res != nil {
+			if x, ok := res(fn); ok {
+				return x, true
+			}
+		}
+		if !comma {
+			return 0, false
+		}
+		return fallback.Resolve(base)
+	}
+	return layout.Length{Anchor: &layout.AnchorExpr{Text: v, Eval: eval}}, true
+}
+
+// positionArea parses a position-area of physical keywords (top, center,
+// bottom, left, right, span-*, span-all); nil for none or others.
+func positionArea(v string) *layout.PositionArea {
+	tracks := map[string][2]int8{"left": {0, 0}, "top": {0, 0}, "center": {1, 1}, "right": {2, 2}, "bottom": {2, 2},
+		"span-left": {0, 1}, "span-top": {0, 1}, "span-right": {1, 2}, "span-bottom": {1, 2}, "span-all": {0, 2}}
+	f := strings.Fields(v)
+	if len(f) == 0 || len(f) > 2 {
+		return nil
+	}
+	a := &layout.PositionArea{X: [2]int8{0, 2}, Y: [2]int8{0, 2}}
+	isY := func(w string) bool { return strings.Contains(w, "top") || strings.Contains(w, "bottom") }
+	isX := func(w string) bool { return strings.Contains(w, "left") || strings.Contains(w, "right") }
+	for i, w := range f {
+		t, ok := tracks[w]
+		if !ok {
+			return nil
+		}
+		switch {
+		case isY(w):
+			a.Y = t
+		case isX(w):
+			a.X = t
+		case len(f) == 1:
+			a.X, a.Y = t, t
+		case isY(f[1-i]):
+			a.X = t
+		default:
+			a.Y = t
+		}
+	}
+	return a
 }

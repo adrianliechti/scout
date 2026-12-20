@@ -125,6 +125,7 @@ type writer struct {
 	space    bool     // a space is owed before the next inline text
 	pre      int
 	fresh    bool // the line holds only a list marker or a heading's #s
+	ruby     int  // in a ruby: its bases and annotations run together, as innerText has them
 
 	// where the first and the last text written on the current line were
 	// painted
@@ -211,7 +212,7 @@ func (w *writer) marker(s string) {
 // for blocks painted side by side (table cells, flex items) rather than a
 // line each.
 func (w *writer) sep(p place) {
-	if !p.ok || !w.last.ok || w.space || w.fresh || !w.lineOpen {
+	if !p.ok || !w.last.ok || w.space || w.fresh || !w.lineOpen || w.ruby > 0 {
 		return
 	}
 	switch w.pending {
@@ -355,6 +356,9 @@ var inline = map[string]bool{
 }
 
 func (w *writer) children(n *html.Node) {
+	if n.Type == html.ElementNode && w.c.IsConnected(n) && w.c.SkipsContents(n) {
+		return // content-visibility: hidden (auto's skipped contents stay)
+	}
 	kids := n.FirstChild
 	if root, _ := w.c.ShadowRoot(n); root != nil {
 		kids = root.FirstChild
@@ -400,6 +404,19 @@ func (w *writer) node(n *html.Node) {
 		return
 	}
 	blk, laid := w.f.block(n)
+	if w.f.isRuby(n) {
+		// a ruby: annotations follow their bases with no space between
+		// (innerText's "漢kan"); the text after it continues its line
+		p := w.f.boxPlace(n)
+		w.sep(p)
+		w.ruby++
+		w.children(n)
+		w.ruby--
+		if p.ok {
+			w.last = p
+		}
+		return
+	}
 	if w.o.Plain {
 		w.plain(n, tag, blk, laid)
 		return

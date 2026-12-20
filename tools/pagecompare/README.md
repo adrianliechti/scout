@@ -44,13 +44,26 @@ ran differently): paths after the first mismatch are not compared.
   painting, not the site's scripts, ads or the news of the minute. When a
   sheet cannot be fetched, scout's serialization of the rules it parsed
   stands in, and a rule scout dropped is then missing for Chrome too.
+  The page errors listed are then all those scout's load threw: Chrome
+  runs none of the page's scripts, so check an error in Chrome before
+  taking it for scout's.
 - `-font Arial` forces one font on every element: scout sets text
-  without shaping or hinting, and in its own metric-compatible fonts
-  where a page names system fonts, so without it every text width
-  differs a little.
+  without hinting (and Latin-like text without contextual shaping), and
+  in its own metric-compatible fonts where a page names system fonts, so
+  without it every text width differs a little.
 - `-no-js` turns off the page's JavaScript in both.
-- Chrome runs headless with the light color scheme and the viewport of
-  `-viewport` (1440x900), as scout does.
+- Chrome runs headless with the light color scheme (with `-dark`, both
+  prefer the dark one) and the viewport of `-viewport` (1440x900), as
+  scout does. Headless Chrome has no pointing
+  device, so it is given a mouse, as scout's desktop Chrome has: both
+  match `(hover: hover)` and `(pointer: fine)`. Both render at a device
+  scale factor of 1 (scout's Mac profile would have 2, and match
+  `(min-resolution: 2dppx)` and `(color-gamut: p3)`), and Chrome's
+  screen is the one scout's profile has for the viewport (headless
+  Chrome's own is 800x600, which device-width queries see).
+- `-freeze` runs CSS animations and transitions to their end at once in
+  both (with `-snapshot` too), so that the screenshots do not catch them
+  at different moments.
 
 `-full` compares whole pages (up to `-max-height` px). `-pixel-tol` sets
 the per-channel color difference below which pixels count as equal (24):

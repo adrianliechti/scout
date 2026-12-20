@@ -155,6 +155,7 @@ var eventClassDefs = []eventClassDef{
 	{"CloseEvent", "Event", []eventField{fld("wasClean", 'b', false), fld("code", 'S', 0), fld("reason", 't', "")}},
 	{"ToggleEvent", "Event", []eventField{fld("oldState", 't', ""), fld("newState", 't', ""), fld("source", 'o', nil)}},
 	{"CommandEvent", "Event", []eventField{fld("command", 't', ""), fld("source", 'o', nil)}},
+	{"ContentVisibilityAutoStateChangeEvent", "Event", []eventField{fld("skipped", 'b', false)}},
 	{"AnimationEvent", "Event", []eventField{fld("animationName", 't', ""), fld("elapsedTime", 'd', 0), fld("pseudoElement", 't', "")}},
 	{"TransitionEvent", "Event", []eventField{fld("propertyName", 't', ""), fld("elapsedTime", 'd', 0), fld("pseudoElement", 't', "")}},
 	{"ClipboardEvent", "Event", []eventField{fld("clipboardData", 'o', nil)}},
@@ -852,6 +853,7 @@ func (c *Context) targetOf(this js.Value) *js.Object {
 
 func (c *Context) addEventListener(target *js.Object, typv, fn, options js.Value) {
 	typ := toStr(typv)
+	c.cvListen(typ)
 	l := &listener{typ: typ, fn: fn}
 	var signal *js.Object
 	passiveSet := false
@@ -1688,6 +1690,7 @@ func (c *Context) ensureHandlerSlot(t *js.Object, typ string) {
 }
 
 func (c *Context) setEventHandler(t *js.Object, typ string, v js.Value) {
+	c.cvListen(typ)
 	if c.handlerProps == nil {
 		c.handlerProps = map[*js.Object]map[string]js.Value{}
 	}

@@ -49,7 +49,7 @@ type cssState struct {
 	// one (cssScopeFor)
 	compiled     map[string]*cssScope
 	styles       map[*html.Node]*cssElemStyle            // element styles
-	blooms       map[*html.Node]*cssBloom                // ancestor filters (css_match.go)
+	blooms       map[*html.Node]*cssBloomEntry           // ancestor filters (css_match.go)
 	pseudoStyles map[*html.Node]map[string]*cssElemStyle // by element, then pseudo-element
 	// styles dropped by DOM mutations and element state changes, which
 	// cssStyleOf reuses while their inputs hold (reuseStyle)
@@ -93,6 +93,10 @@ type cssState struct {
 	transRules bool // a sheet or style attribute declares transitions (css_anim.go)
 	imports    []*cssImportFetch
 	cq         cssCQ // container queries (css_container.go)
+	// the page's color schemes (css_scheme.go), known until a <meta>
+	// changes
+	metaScheme string
+	metaKnown  bool
 }
 
 type cssStyleKey struct {
@@ -111,6 +115,7 @@ type cssCacheKey struct {
 	form, elems                  uint64
 	designMode                   string
 	vw, vh                       float64
+	pageScheme                   string // <meta name=color-scheme>
 }
 
 func (c *Context) cssState() *cssState {
@@ -159,7 +164,6 @@ dialog:not([open]) { display: none; }
 dialog:popover-open { display: block; }
 li { display: list-item; text-align: match-parent; }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
-table, td, th { border-color: gray; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: -webkit-center; }
 colgroup { display: table-column-group; }
@@ -171,8 +175,9 @@ tr { display: table-row; vertical-align: inherit; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
 input, select, button, textarea, meter, progress, marquee, keygen { display: inline-block; }
-ruby { display: ruby; }
-rt { display: ruby-text; }
+ruby { display: ruby; text-indent: 0; }
+rt { line-height: normal; text-emphasis: none; text-indent: 0; }
+ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; }
 slot { display: contents; }
 body { margin: 8px; }
@@ -200,18 +205,20 @@ sup { vertical-align: super; font-size: smaller; }
 center { text-align: -webkit-center; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }
-mark { background-color: yellow; color: black; }
-a:any-link { color: rgb(0, 0, 238); text-decoration: underline; cursor: pointer; }
+mark { background-color: Mark; color: MarkText; }
+a:any-link { color: LinkText; text-decoration: underline; cursor: pointer; }
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }
-fieldset { margin-inline: 2px; border: 2px groove rgb(192, 192, 192); padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
+fieldset { margin-inline: 2px; border: 2px groove ThreeDFace; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 iframe { border: 2px inset; }
 img, video, canvas, iframe, embed, object, select { overflow: clip; overflow-clip-margin: content-box; }
+iframe, embed, object { overflow: clip !important; overflow-clip-margin: content-box !important; }
 input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio" i]) { overflow: clip !important; overflow-clip-margin: 0px !important; }
 select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
-dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: white; color: black; width: fit-content; height: fit-content; }
+dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
@@ -221,8 +228,8 @@ bdo { unicode-bidi: bidi-override; }
 [dir="ltr" i] { direction: ltr; }
 address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext, pre, search, xmp { unicode-bidi: isolate; }
 button { text-align: center; }
-input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: black; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
-input { padding-block: 1px; padding-inline: 2px; background-color: white; border: 2px inset rgb(118, 118, 118); cursor: text; }
+input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: FieldText; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
+input { padding-block: 1px; padding-inline: 2px; background-color: Field; border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); cursor: text; }
 input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
@@ -232,15 +239,15 @@ input[type=checkbox i], input[type=radio i] { background-color: transparent; cur
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
 input[type=radio i] { margin: 3px 3px 0px 5px; border-radius: 50%; }
 input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: rgb(157, 150, 142); }
-input[type=color i] { background-color: rgb(239, 239, 239); cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; width: 50px; height: 27px; }
-button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset black; background-color: rgb(239, 239, 239); box-sizing: border-box; }
+input[type=color i] { color: ButtonText; background-color: ButtonFace; cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; inline-size: 50px; block-size: 27px; }
+button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; color: ButtonText; background-color: ButtonFace; box-sizing: border-box; }
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
-textarea { background-color: white; border: 1px solid rgb(118, 118, 118); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
-select { box-sizing: border-box; align-items: center; border: 1px solid rgb(118, 118, 118); white-space: pre; background-color: rgb(255, 255, 255); cursor: default; }
-select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: white; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
-input:disabled, textarea:disabled { color: rgb(84, 84, 84); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
-button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
-select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); }
+textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
+select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
+input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
+select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
 `
 
@@ -284,7 +291,7 @@ func (c *Context) cssOwnerSheets(root *html.Node) []*cssSheet {
 		return nil
 	}
 	var out []*cssSheet
-	if c.isConnected(root) || c.shadowHosts[root] != nil {
+	if c.inAnyDocument(root) || c.shadowHosts[root] != nil {
 		walkDescendants(root, func(n *html.Node) bool {
 			if n.Type != html.ElementNode {
 				return true
@@ -395,8 +402,9 @@ type cssScopeCond struct {
 type cssScope struct {
 	root       *html.Node
 	entries    []*cssEntry
-	cssIndex         // of the entries
-	hostIdx    []int // entries that may match the host
+	cssIndex                        // of the entries of elements (not pseudo-elements)
+	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
+	hostIdx    []int                // entries that may match the host
 	slotted    []int
 	layers     *cssLayer
 	hasState   bool
@@ -404,9 +412,11 @@ type cssScope struct {
 	fontFaces  []*cssRule
 	keyframes  []*cssRule
 	properties []*cssRule
-	animIdx    []int    // entries whose block declares animations (css_anim.go)
-	anim       cssIndex // of those
+	tryRules   []*cssRule // @position-try rules (css_anchor.go)
+	animIdx    []int      // entries whose block declares animations (css_anim.go)
+	anim       cssIndex   // of those
 	features   cssFeatures
+	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
 	states     []cssStateDep // compounds with element states (css_invalidate.go)
 	containers bool          // container-type or @container rules (css_container.go)
 	refs       *cssRefs      // names its selectors use (css_invalidate.go)
@@ -433,6 +443,7 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	key.elems = c.cssElemStateFingerprint()
 	key.designMode = c.designMode
+	key.pageScheme = c.cssPageScheme()
 	if st.validMut != c.mutationVersion {
 		st.validMut = c.mutationVersion
 		if !c.cssAdoptedUnchanged(st) {
@@ -442,7 +453,8 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
 		// scopes only depend on the tree's sheets (cssScopeFor)
-		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh
+		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
+			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
 		if rules {
 			// other sheets or another viewport: other rules (a shadow
 			// root attached or adopting sheets restyles its host's
@@ -728,6 +740,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			// top-level nested declarations act like `:where(:scope)`
 			return
 		}
+		// (in @scope, parents is cssScopeParents: :where(:scope))
 		cc.addBlock(parents, r.decls, r, sheet, layer, scope, true)
 	case cssRuleMedia:
 		if cc.c.cssMediaMatches(r.media) {
@@ -761,11 +774,21 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			layer.path(n)
 		}
 	case cssRuleScope:
+		// the prelude's :scope is the root of the @scope around (matched
+		// with it), its & the parent style rule's selector or, in an @scope,
+		// :where(:scope); the limit's selectors are relative to the root
 		cond := &cssScopeCond{parent: scope}
+		inScope := cssIsScopeParents(parents)
 		if r.scopeStart != nil {
 			for _, cs := range r.scopeStart.list {
-				for _, res := range cs.resolveNesting(parents) {
-					if l, err := compileSelector(res.matchText()); err == nil {
+				var res []*cssComplexSel
+				if inScope {
+					res = cs.resolveScoped()
+				} else {
+					res = cs.resolveNesting(parents)
+				}
+				for _, x := range res {
+					if l, err := compileSelector(x.matchText()); err == nil {
 						cond.start = append(cond.start, l)
 					}
 				}
@@ -776,8 +799,16 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		}
 		if r.scopeEnd != nil {
 			for _, cs := range r.scopeEnd.list {
-				if l, err := compileSelector(cs.matchText()); err == nil {
-					cond.end = append(cond.end, l)
+				var res []*cssComplexSel
+				if parents != nil && !inScope && cs.hasNesting() {
+					res = cs.resolveNesting(parents)
+				} else {
+					res = cs.resolveScoped()
+				}
+				for _, x := range res {
+					if l, err := compileSelector(x.matchText()); err == nil {
+						cond.end = append(cond.end, l)
+					}
 				}
 			}
 		}
@@ -787,7 +818,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			cc.sc.collectHas(l)
 			cc.sc.states = cssCollectStates(l, stateAny, nil, cc.sc.states)
 		}
-		cc.addRules(r.children, sheet, layer, nil, cond, depth+1)
+		cc.addRules(r.children, sheet, layer, cssScopeParents, cond, depth+1)
 	case cssRuleImport:
 		if r.importSheet == nil || !r.importSheet.loaded || !cc.c.cssMediaMatches(r.media) {
 			return
@@ -808,20 +839,36 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cc.sc.fontFaces = append(cc.sc.fontFaces, r)
 	case cssRuleKeyframes:
 		cc.sc.keyframes = append(cc.sc.keyframes, r)
+	case cssRulePositionTry:
+		cc.sc.tryRules = append(cc.sc.tryRules, r)
 	case cssRuleProperty:
 		cc.sc.properties = append(cc.sc.properties, r)
 	}
 }
 
+// cssScopeParents stands for the parent selectors of the rules directly in
+// an @scope rule: their selectors are scoped (cssComplexSel.resolveScoped),
+// and their nested declarations are :where(:scope)'s.
+var cssScopeParents = []*cssComplexSel{cssWhereScope}
+
+func cssIsScopeParents(parents []*cssComplexSel) bool {
+	return len(parents) == 1 && parents[0] == cssWhereScope
+}
+
 // resolvedSelectors returns the rule's selectors made absolute (cached).
 func (r *cssRule) resolvedSelectors(parents []*cssComplexSel) []*cssComplexSel {
-	if parents == nil {
+	if scoped := cssIsScopeParents(parents); parents == nil || scoped {
+		// (a rule is either at the top or in an @scope: the cache holds one)
 		if r.resolvedFor == r.sel && r.resolved != nil {
 			return r.resolved
 		}
 		var out []*cssComplexSel
 		for _, cs := range r.sel.list {
-			out = append(out, cs.resolveNesting(nil)...)
+			if scoped {
+				out = append(out, cs.resolveScoped()...)
+			} else {
+				out = append(out, cs.resolveNesting(nil)...)
+			}
 		}
 		r.resolved, r.resolvedFor = out, r.sel
 		return out
@@ -867,8 +914,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 	}
 	for _, cs := range sels {
-		text := cs.matchText()
-		compiled, err := compileSelector(text)
+		text, compiled, err := cs.compiled()
 		if err != nil {
 			continue
 		}
@@ -879,6 +925,12 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		cc.sc.collectHas(compiled)
 		cc.sc.states = cssCollectStates(compiled, stateSelf, nil, cc.sc.states)
 		e.anc = cssAncestorHashes(compiled)
+		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
+			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
+		}
+		for _, h := range e.anc {
+			cc.sc.ancFeat.m[h] = struct{}{}
+		}
 		e.spec = cs.specificity(0)
 		if len(compiled.sels) == 1 {
 			// the selector engine drops the invalid arguments of :is() and
@@ -916,14 +968,14 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
-		key := cs.key()
+		keys := cs.keys(scope != nil)
 		if !cc.ua && cssBlockAnimates(b) {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
-			k := key
 			if e.slotted != nil || e.host {
-				k = "" // the key is not the element's
+				cc.sc.anim.add("", idx) // the key is not the element's
+			} else {
+				cc.sc.anim.addAll(keys, idx)
 			}
-			cc.sc.anim.add(k, idx)
 		}
 		if e.slotted != nil {
 			cc.sc.slotted = append(cc.sc.slotted, idx)
@@ -932,16 +984,59 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		if e.host {
 			cc.sc.hostIdx = append(cc.sc.hostIdx, idx)
 		}
-		cc.sc.add(key, idx)
+		cc.sc.indexFor(e.pseudo).addAll(keys, idx)
 	}
+}
+
+// indexFor returns the index of the entries for a pseudo-element ("" for
+// the element itself), as Blink keeps the rules of pseudo-elements apart:
+// an element's ::before is not matched against every rule of the element.
+func (sc *cssScope) indexFor(pseudo string) *cssIndex {
+	if pseudo == "" {
+		return &sc.cssIndex
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		if sc.pseudoIdx == nil {
+			sc.pseudoIdx = map[string]*cssIndex{}
+		}
+		ix = &cssIndex{}
+		sc.pseudoIdx[pseudo] = ix
+	}
+	return ix
+}
+
+// candidatesFor returns the entries for pseudo whose subject compound may
+// match n, in source order.
+func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int {
+	if pseudo == "" {
+		return sc.candidates(n, buf)
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		return buf
+	}
+	return ix.candidates(n, buf)
 }
 
 // cssIndex finds the entries whose subject compound may match an element
 // by the id, class, tag or attribute name the compound requires (Blink's
-// rule set buckets).
+// rule set buckets), or because it requires the root element.
 type cssIndex struct {
 	other                        []int // entries with no key
+	root                         []int // entries for the root element (cssRootKey)
 	byID, byClass, byTag, byAttr map[string][]int
+}
+
+// addAll indexes entry idx by each of keys (cssComplexSel.keys), or as
+// one with no key.
+func (ix *cssIndex) addAll(keys []string, idx int) {
+	if len(keys) == 0 {
+		ix.add("", idx)
+	}
+	for _, k := range keys {
+		ix.add(k, idx)
+	}
 }
 
 // add indexes entry idx by key, its subject compound's id, class, tag or
@@ -957,6 +1052,8 @@ func (ix *cssIndex) add(key string, idx int) {
 	switch {
 	case key == "":
 		ix.other = append(ix.other, idx)
+	case key == cssRootKey:
+		ix.root = append(ix.root, idx)
 	case key[0] == '#':
 		put(&ix.byID, strings.ToLower(key[1:]))
 	case key[0] == '.':
@@ -972,6 +1069,9 @@ func (ix *cssIndex) add(key string, idx int) {
 // source order.
 func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
 	buf = append(buf, ix.other...)
+	if p := n.Parent; p != nil && p.Type == html.DocumentNode {
+		buf = append(buf, ix.root...) // (a superset of what :root matches)
+	}
 	// (duplicates are removed below)
 	for _, a := range n.Attr {
 		key := a.Key
@@ -1035,6 +1135,9 @@ type cssMatched struct {
 	order  int
 	base   *url.URL
 	anim   uint8 // the animation or transition origin (css_anim.go), not a matched rule
+	// scope proximity: 0 outside @scope, else 0xffff less the generations
+	// between the element and its scoping root (the nearer, the stronger)
+	prox uint16
 }
 
 // The origins of the effect values css_anim.go adds to an element's
@@ -1051,7 +1154,30 @@ type cssElemStyle struct {
 	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
 	vals       *cssVals      // computed values, maybe shared (cssShare)
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
-	inProgress map[string]bool
+	inProgress []string      // the properties being computed (cycles), innermost last
+}
+
+// begin marks prop as being computed, reporting false when it is already
+// (a cycle). The properties being computed at once are few (a value
+// depending on another), so a list is cheaper than a set.
+func (es *cssElemStyle) begin(prop string) bool {
+	for _, p := range es.inProgress {
+		if p == prop {
+			return false
+		}
+	}
+	es.inProgress = append(es.inProgress, prop)
+	return true
+}
+
+// end marks prop as computed.
+func (es *cssElemStyle) end(prop string) {
+	for i := len(es.inProgress) - 1; i >= 0; i-- {
+		if es.inProgress[i] == prop {
+			es.inProgress = append(es.inProgress[:i], es.inProgress[i+1:]...)
+			return
+		}
+	}
 }
 
 // cssVals holds the computed values of an element (and of its custom
@@ -1314,7 +1440,7 @@ func cssMatchedKey(ms []cssMatched) string {
 		if m.inline {
 			flags |= 2
 		}
-		flags |= uint64(m.anim) << 2
+		flags |= uint64(m.anim)<<2 | uint64(m.prox)<<40
 		for _, x := range [...]uint64{uint64(uintptr(unsafe.Pointer(m.block))), uint64(uintptr(unsafe.Pointer(m.base))),
 			flags | uint64(uint32(m.ctx))<<8, uint64(int64(m.layer)), uint64(m.spec)<<32 | uint64(uint32(m.order))} {
 			b = binary.LittleEndian.AppendUint64(b, x)
@@ -1340,7 +1466,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		ua := c.cssUAScope()
 		m := c.newSelMatcher(n, c.doc)
 		st := c.cssState()
-		buf := ua.candidates(n, st.takeCandBuf())
+		buf := ua.candidatesFor(n, pseudo, st.takeCandBuf())
 		for _, i := range buf {
 			e := ua.entries[i]
 			if e.pseudo != pseudo {
@@ -1387,7 +1513,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 	}
 	var bloom *cssBloom
 	st := c.css
-	buf := sc.candidates(n, st.takeCandBuf())
+	buf := sc.candidatesFor(n, pseudo, st.takeCandBuf())
 	defer func() { st.candBuf = buf }()
 	for _, i := range buf {
 		e := sc.entries[i]
@@ -1396,14 +1522,14 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		}
 		if e.anc != nil {
 			if bloom == nil {
-				bloom = c.cssAncestorBloom(c.css, n)
+				bloom = c.cssAncestorBloom(c.css, n, sc.ancFeat)
 			}
 			if !bloom.hasAll(e.anc) {
 				continue
 			}
 		}
-		if c.cssEntryMatches(m, e, n) {
-			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
+		if ok, prox := c.cssEntryMatchesProx(m, e, n); ok {
+			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 		}
 	}
 	// a shadow host: its shadow tree's :host rules
@@ -1416,8 +1542,8 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 			if e.pseudo != pseudo {
 				continue
 			}
-			if c.cssEntryMatches(hm, e, n) {
-				out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
+			if ok, prox := c.cssEntryMatchesProx(hm, e, n); ok {
+				out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 			}
 		}
 	}
@@ -1445,53 +1571,134 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 }
 
 func (c *Context) cssEntryMatches(m *selMatcher, e *cssEntry, n *html.Node) bool {
-	if !m.matchList(e.compiled, n) {
-		return false
-	}
-	if e.scope != nil && !c.cssInScope(e.scope, n, m) {
-		return false
-	}
-	if e.cq != nil {
-		return c.cssContainerCondMatches(e.cq, n, e.pseudo != "")
-	}
-	return true
+	ok, _ := c.cssEntryMatchesProx(m, e, n)
+	return ok
 }
 
-// cssInScope checks an @scope condition: n must be a descendant (or self) of
-// a scoping root and not below a scoping limit.
-func (c *Context) cssInScope(sc *cssScopeCond, n *html.Node, m *selMatcher) bool {
-	var roots []*html.Node
-	if sc.rootIsScope {
-		if sc.owner != nil && sc.owner.Type == html.ElementNode {
-			roots = append(roots, sc.owner)
-		} else {
-			roots = append(roots, documentElement(c.doc))
+// cssEntryMatchesProx matches an entry against n, and returns the scope
+// proximity of the match (cssMatched.prox). A rule in @scope matches with
+// :scope set to one of n's scoping roots, the nearest first.
+func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
+	var prox uint16
+	if e.scope == nil {
+		if !m.matchList(e.compiled, n) {
+			return false, 0
 		}
-	}
-	for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-		for _, l := range sc.start {
-			if m.matchList(l, p) {
-				roots = append(roots, p)
+	} else {
+		top := m.scope
+		ok := false
+		for _, r := range c.cssScopeRoots(e.scope, n, m, top) {
+			cssSetScope(m, r)
+			if m.matchList(e.compiled, n) {
+				ok, prox = true, cssScopeProximity(r, n)
 				break
 			}
 		}
-	}
-	for _, r := range roots {
-		if r == nil || !containsNode(r, n) {
-			continue
+		cssSetScope(m, top)
+		if !ok {
+			return false, 0
 		}
-		limited := false
-		for p := n; p != nil && p != r; p = p.Parent {
-			for _, l := range sc.end {
-				if m.matchList(l, p) {
-					limited = true
+	}
+	if e.cq != nil {
+		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
+	}
+	return true, prox
+}
+
+// cssSetScope sets the element :scope matches.
+func cssSetScope(m *selMatcher, scope *html.Node) {
+	if m.scope != scope {
+		m.scope = scope
+		m.hasMemo = nil // :has() results may depend on it
+	}
+}
+
+// cssScopeProximity is cssMatched.prox for an element and its scoping root.
+func cssScopeProximity(root, n *html.Node) uint16 {
+	d := 0
+	for p := n; p != nil && p != root; p = p.Parent {
+		d++
+	}
+	return uint16(0xffff - min(d, 0xfffe))
+}
+
+type cssScopeRootsKey struct {
+	sc *cssScopeCond
+	n  *html.Node
+}
+
+// cssScopeRoots returns the scoping roots of an @scope condition that n is
+// in scope of, the nearest first: n and the ancestors that match the
+// scope's start, with no element matching its limit between them and n (n
+// included). The start of an @scope in another is matched with :scope set
+// to a root of the outer one, which the inner root must be in scope of;
+// top is the :scope of a top-level @scope's start (the document element).
+func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, top *html.Node) []*html.Node {
+	key := cssScopeRootsKey{sc, n}
+	if roots, ok := m.scopeRoots[key]; ok {
+		return roots
+	}
+	saved := m.scope
+	var roots []*html.Node
+	if sc.rootIsScope {
+		r := sc.owner
+		if r == nil || r.Type != html.ElementNode {
+			r = documentElement(c.doc)
+		}
+		if r != nil && containsNode(r, n) && (sc.parent == nil || len(c.cssScopeRoots(sc.parent, r, m, top)) > 0) {
+			roots = append(roots, r)
+		}
+	} else {
+		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
+			if c.cssIsScopeRoot(sc, p, m, top) {
+				roots = append(roots, p)
+			}
+		}
+	}
+	if len(sc.end) > 0 {
+		out := roots[:0]
+		for _, r := range roots {
+			cssSetScope(m, r)
+			limited := false
+			for p := n; p != nil && p != r && !limited; p = p.Parent {
+				for _, l := range sc.end {
+					if m.matchList(l, p) {
+						limited = true
+						break
+					}
 				}
 			}
-		}
-		if !limited {
-			if sc.parent != nil && !c.cssInScope(sc.parent, r, m) {
-				continue
+			if !limited {
+				out = append(out, r)
 			}
+		}
+		roots = out
+	}
+	cssSetScope(m, saved)
+	if m.scopeRoots == nil {
+		m.scopeRoots = map[cssScopeRootsKey][]*html.Node{}
+	}
+	m.scopeRoots[key] = roots
+	return roots
+}
+
+// cssIsScopeRoot reports whether p matches an @scope's start.
+func (c *Context) cssIsScopeRoot(sc *cssScopeCond, p *html.Node, m *selMatcher, top *html.Node) bool {
+	match := func() bool {
+		for _, l := range sc.start {
+			if m.matchList(l, p) {
+				return true
+			}
+		}
+		return false
+	}
+	if sc.parent == nil {
+		cssSetScope(m, top)
+		return match()
+	}
+	for _, pr := range c.cssScopeRoots(sc.parent, p, m, top) {
+		cssSetScope(m, pr)
+		if match() {
 			return true
 		}
 	}
@@ -1576,6 +1783,7 @@ type cssKey struct {
 	inline int
 	layer  int
 	spec   cssSpecificity
+	prox   uint16 // scope proximity, after specificity (css-cascade-6)
 	order  int
 }
 
@@ -1595,11 +1803,14 @@ func (a cssKey) less(b cssKey) bool {
 	if a.spec != b.spec {
 		return a.spec < b.spec
 	}
+	if a.prox != b.prox {
+		return a.prox < b.prox
+	}
 	return a.order < b.order
 }
 
 func cssKeyOf(m *cssMatched, important bool) cssKey {
-	k := cssKey{spec: m.spec, order: m.order}
+	k := cssKey{spec: m.spec, prox: m.prox, order: m.order}
 	switch {
 	case m.anim == cssOriginAnimation:
 		k.tier = 2

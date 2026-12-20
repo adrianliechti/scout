@@ -257,8 +257,14 @@ type compLayer struct {
 	key   layerKey
 	items []layout.DisplayItem // its display items, in opacity groups
 	open  []int                // the opacity groups open at its last item (display list indexes)
-	sigs  []itemSig            // its items' (areas: of the document, the viewport, or without the sticky offset)
-	live  []image.Rectangle    // its live items' areas
+	first int                  // the display list index of its first item
+	// backdrop: an item filters or blends with what is painted below it
+	// (backdrop-filter, mix-blend-mode): the layer paints that below it,
+	// from the display items before first (paint.Options.Below), and a
+	// fixed or sticky one again when the viewport scrolled
+	backdrop bool
+	sigs     []itemSig         // its items' (areas: of the document, the viewport, or without the sticky offset)
+	live     []image.Rectangle // its live items' areas
 
 	// a document layer's tiles the window has
 	tiles map[image.Point]*compTile
@@ -419,6 +425,15 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 	if pw != cp.pw || ph != cp.ph {
 		cp.resize(pw, ph, ts, &f)
 	}
+	if sx != cp.sx || sy != cp.sy {
+		// what is below a fixed or sticky layer moved: what it filters or
+		// blends with is painted again
+		for _, l := range cp.layers {
+			if l.backdrop && l.Kind != DocumentLayer {
+				l.stale = true
+			}
+		}
+	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
 
 	jobs := cp.jobs(o, ts, vw, vh, &f, o.Live && !relayered)
@@ -430,9 +445,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, []
 func devicePixels(v float64) int { return max(1, int(math.Ceil(v-0.001))) }
 
 // canvasBackground is the color of the canvas: the root's background color, or
-// the body's, propagated to it (white when it has none).
+// the body's, propagated to it (paint.CanvasColor when it has none).
 func canvasBackground(t *layout.Tree) color.NRGBA {
-	white := color.NRGBA{255, 255, 255, 255}
+	base := paint.CanvasColor(t)
 	r := t.Root
 	has := func(st *layout.Style) bool { return st != nil && (st.BgColor.A > 0 || len(st.BgLayers) > 0) }
 	src := r
@@ -450,14 +465,14 @@ func canvasBackground(t *layout.Tree) color.NRGBA {
 		}
 	}
 	if src == nil || src.Style.BgColor.A == 0 {
-		return white
+		return base
 	}
 	c := src.Style.BgColor
 	if c.A < 255 {
-		// over the white of the window
+		// over the canvas color of the window
 		a := float64(c.A) / 255
-		mix := func(v uint8) uint8 { return uint8(math.Round(float64(v)*a + 255*(1-a))) }
-		c = color.NRGBA{mix(c.R), mix(c.G), mix(c.B), 255}
+		mix := func(v, b uint8) uint8 { return uint8(math.Round(float64(v)*a + float64(b)*(1-a))) }
+		c = color.NRGBA{mix(c.R, base.R), mix(c.G, base.G), mix(c.B, base.B), 255}
 	}
 	return c
 }
@@ -646,6 +661,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		old[l.key] = l
 	}
 	same := len(layers) == len(cp.layers)
+	docChanged := false
 	for i, l := range layers {
 		if l.Kind == FixedLayer || l.Kind == StickyLayer {
 			l.rect = l.bounds(pw, ph, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
@@ -667,12 +683,22 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		}
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
-			for _, d := range diffItems(p.sigs, l.sigs, image.Point{}) {
+			diffs := diffItems(p.sigs, l.sigs, image.Point{})
+			docChanged = docChanged || len(diffs) > 0
+			for _, d := range withBackdrops(diffs, tree, opt) {
 				l.damage(d, ts)
 			}
 			continue
 		}
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig })
+	}
+	if docChanged {
+		// what the fixed and sticky layers filter or blend with changed
+		for _, l := range layers {
+			if l.backdrop && l.Kind != DocumentLayer {
+				l.stale = true
+			}
+		}
 	}
 	cp.layers = layers
 	if !same {
@@ -687,6 +713,19 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 // add adds a display item to the layer, in the opacity groups it is in
 // (the display list indexes of their starts).
 func (l *compLayer) add(list []layout.DisplayItem, open []int, it *layout.DisplayItem, sig itemSig) {
+	if len(l.items) == 0 {
+		l.first = sig.index
+		if len(open) > 0 {
+			l.first = open[0]
+		}
+	}
+	for _, j := range open {
+		if g := &list[j]; g.Effects {
+			// (what blends in an effect group blends with what it paints)
+			l.backdrop = l.backdrop || len(g.Box.Style.BackdropFilter) > 0 || g.Box.Style.Blend != layout.BlendNormal
+			break
+		}
+	}
 	n := 0
 	for n < len(l.open) && n < len(open) && l.open[n] == open[n] {
 		n++
@@ -1021,6 +1060,9 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 		}
 		o := opt
 		o.Items = j.l.items
+		if j.l.backdrop {
+			o.Below = tree.DisplayList()[:j.l.first]
+		}
 		if p := parts[j.l]; p != nil || j.l.videoParts != nil {
 			vp := j.l.videoParts
 			o.Image = func(n *html.Node) image.Image {

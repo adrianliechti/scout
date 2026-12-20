@@ -141,10 +141,16 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 // with the furthest one mx: 0 to mx, or -mx to 0 when its scroll origin is
 // at the right (right to left).
 func (c *Context) scrollRangeX(n *html.Node, mx float64) (float64, float64) {
-	if !c.isRootScroller(n) {
-		if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+	if c.isRootScroller(n) {
+		// the viewport's origin is at the right when the root's is (a
+		// vertical-rl or right-to-left root): its document runs left
+		if t := c.layoutTree(); t != nil && t.Root != nil && t.Root.ScrollsRTL() {
 			return -mx, 0
 		}
+		return 0, mx
+	}
+	if b := c.lyBox(n); b != nil && b.ScrollsRTL() {
+		return -mx, 0
 	}
 	return 0, mx
 }
@@ -264,6 +270,36 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 	alignIn := func(pos, size, view, viewSize, padStart, padEnd float64, how string) float64 {
 		return align(pos-padStart, size, view, viewSize-padStart-padEnd, how)
 	}
+	// the physical axes' alignments in a scroller of style st: block and
+	// inline are its writing mode's axes, start its start edges (the right
+	// in vertical-rl or right to left, the bottom of upward lines)
+	axes := func(st *layout.Style) (hx, hy string) {
+		hx, hy = inline, block
+		if st == nil {
+			return
+		}
+		far := [2]bool{st.RTL, false}
+		if st.WritingMode.Vertical() {
+			hx, hy = block, inline
+			far = [2]bool{st.WritingMode.FlowRL(), st.RTL != (st.WritingMode == layout.SidewaysLR)}
+		}
+		flip := func(h string) string {
+			switch h {
+			case "start":
+				return "end"
+			case "end":
+				return "start"
+			}
+			return h
+		}
+		if far[0] {
+			hx = flip(hx)
+		}
+		if far[1] {
+			hy = flip(hy)
+		}
+		return
+	}
 	// scroll containers between n and the viewport
 	r := target()
 	for a := b.Parent; a != nil; a = a.Parent {
@@ -280,8 +316,9 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 				break
 			}
 		}
-		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], inline)
-		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], block)
+		hx, hy := axes(a.Style)
+		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], hx)
+		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], hy)
 		c.setElementScroll(a.Node, nx, ny)
 		if nearestOnly {
 			return
@@ -295,7 +332,12 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 	vw, vh := c.viewport()
 	sx, sy := c.windowScroll()
 	p := c.scrollEdges(documentElement(c.doc), "scroll-padding-", vw, vh)
-	c.scrollViewportTo(alignIn(r.X, r.W, sx, vw, p[3], p[1], inline), alignIn(r.Y, r.H, sy, vh, p[0], p[2], block))
+	var rootSt *layout.Style
+	if t.Root != nil {
+		rootSt = t.Root.Style // (with the body's writing mode)
+	}
+	hx, hy := axes(rootSt)
+	c.scrollViewportTo(alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy))
 }
 
 // ScrollIntoView scrolls n into view if needed (CDP

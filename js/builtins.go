@@ -41,6 +41,7 @@ func (r *Runtime) initBuiltins() {
 	r.registerLazy(lazyDate)
 	r.registerLazy(lazyTyped)
 	r.registerLazy(lazyDisposable)
+	r.registerLazy(lazyIntl)
 	r.initIteratorHelpers()
 	r.orderBuiltins(-1) // v8order.go
 }
@@ -388,7 +389,9 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(ctor, "fromEntries", 1, func(r *Runtime, this Value, args []Value) Value {
 		it := arg(args, 0)
-		r.requireObjectCoercible(it)
+		if it.k == KindUndefined || it.k == KindNull {
+			panic(r.newTypeError("%s is not iterable", r.safeToString(it)))
+		}
 		o := r.NewObject()
 		r.forEachIter(r.getIterator(it, false), func(e Value) {
 			if e.k != KindObject {

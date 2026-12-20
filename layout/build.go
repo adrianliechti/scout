@@ -31,6 +31,11 @@ type builder struct {
 	// the previous boxes of the nodes whose entries the build replaced
 	// (the map of boxes is the previous layout's)
 	replaced map[*html.Node]*Box
+
+	// vertical: a box built has a vertical writing mode
+	vertical bool
+	// annot: a box built has ruby or emphasis marks
+	annot bool
 }
 
 // markerSrc is what a list item's marker is made from.
@@ -59,17 +64,59 @@ func (bd *builder) build(root *html.Node) *Box {
 	if contents {
 		st = contentsRootStyle(st)
 	}
-	b := bd.newBox(root, st, nil)
+	pst := bd.principalStyle(root, st)
+	b := bd.newBox(root, pst, nil)
 	if b == nil {
 		return nil
 	}
 	if contents {
 		b.styleMod |= modContents
 	}
+	if pst != st {
+		b.styleMod |= modPrincipal
+		st = pst
+	}
 	b.inlineLevel = false
 	b.bfcRoot = true
+	bd.setSkip(b, root)
 	bd.fill(b, root, st)
 	return b
+}
+
+// principalStyle returns the style an HTML root's box is laid out with:
+// its writing mode and direction are its body's, the document's
+// principal writing mode (css-writing-modes-4 §8), as in Chrome. The
+// style is the previous layout's while the root's and the body's are.
+func (bd *builder) principalStyle(root *html.Node, st *Style) *Style {
+	if !isTag(root, "html") {
+		return st
+	}
+	var bs *Style
+	for _, c := range bd.children(root) {
+		if isTag(c, "body") {
+			bs = bd.s.Style(c)
+			break
+		}
+	}
+	if bs == nil || bs.WritingMode == st.WritingMode && bs.RTL == st.RTL && bs.TextOrientation == st.TextOrientation {
+		return st
+	}
+	if p := bd.prev; p != nil && p.principal[0] == st && p.principal[1] == bs {
+		bd.t.principal = p.principal
+		return p.principal[2]
+	}
+	u := principalRootStyle(st, bs)
+	bd.t.principal = [3]*Style{st, bs, u}
+	return u
+}
+
+// principalRootStyle is a root's style with its body's writing mode and
+// direction.
+func principalRootStyle(st, body *Style) *Style {
+	u := *st
+	u.twins = nil
+	u.WritingMode, u.TextOrientation, u.RTL = body.WritingMode, body.TextOrientation, body.RTL
+	return &u
 }
 
 func isReplacedTag(n *html.Node) bool {
@@ -111,6 +158,11 @@ func isTag(n *html.Node, tag string) bool {
 	return n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data == tag
 }
 
+// formattingContain is the containment that makes a box an independent
+// formatting context: layout and paint containment, size containers (not
+// size containment alone).
+const formattingContain = ContainLayout | ContainPaint | ContainSizeQuery
+
 // newBox makes the box of element n; parent is the box it goes into.
 func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	if n.Namespace == "svg" && n.Data != "svg" {
@@ -118,6 +170,19 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	}
 	b := &Box{Node: n, Style: st, made: madeIn(parent)}
 	disp := st.Display
+	// a box in another writing mode than its parent is an independent
+	// formatting context, an inline one an inline-block
+	// (css-writing-modes-4 §3.3)
+	wmRoot := parent != nil && parent.Style != nil && st.WritingMode != parent.Style.WritingMode
+	if wmRoot && disp == DisplayInline && !isReplacedTag(n) {
+		disp = DisplayInlineBlock
+	}
+	if st.WritingMode.Vertical() {
+		bd.vertical = true
+	}
+	if st.Emphasis != "" || disp == DisplayRuby || disp == DisplayBlockRuby {
+		bd.annot = true
+	}
 	blockify := parent == nil || st.isOutOfFlow() || st.Float != FloatNone || parent.blockifiesItems()
 	if blockify {
 		disp = blockified(disp)
@@ -138,11 +203,18 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		}
 	default:
 		switch disp {
-		case DisplayInline:
+		case DisplayInline, DisplayRuby:
 			b.kind = kInline
 			b.inlineLevel = true
 			if isTag(n, "button") || n.Namespace == "" && (n.DataAtom == hatom.Input) {
 				b.kind = kBlock // buttons are inline-blocks
+			}
+		case DisplayRubyText:
+			// an annotation of a ruby container (fixupRuby); elsewhere an
+			// inline box
+			b.kind, b.inlineLevel = kInline, true
+			if parent != nil && parent.isRuby() {
+				b.kind = kBlock
 			}
 		case DisplayInlineBlock:
 			b.kind, b.inlineLevel = kBlock, true
@@ -171,10 +243,11 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		}
 	}
 	b.bfcRoot = b.kind != kBlock && b.kind != kInline || b.inlineLevel || st.Float != FloatNone ||
-		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain != 0 || disp == DisplayTableCaption ||
+		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
-		b.kind == kBlock && st.multicol() // a multi-column container
+		b.kind == kBlock && st.multicol() || // a multi-column container
+		wmRoot
 	if b.kind == kInline {
 		b.bfcRoot = false
 	}
@@ -312,8 +385,10 @@ func blockified(d Display) Display {
 	case DisplayInlineTable:
 		return DisplayTable
 	case DisplayTableRowGroup, DisplayTableHeaderGroup, DisplayTableFooterGroup, DisplayTableRow,
-		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption:
+		DisplayTableCell, DisplayTableColumn, DisplayTableColumnGroup, DisplayTableCaption, DisplayRubyText:
 		return DisplayBlock
+	case DisplayRuby:
+		return DisplayBlockRuby
 	}
 	return d
 }
@@ -363,6 +438,7 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 			if cb == nil {
 				continue
 			}
+			bd.setSkip(cb, c)
 			b.add(cb)
 			bd.fill(cb, c, cs)
 		}
@@ -399,7 +475,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain != 0 || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || b.kind == kFlex || b.kind == kGrid
 	}
 	if st.Content != "" {
 		pb.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: st.Content}})
@@ -581,6 +657,9 @@ func (bd *builder) fixup(b *Box) {
 	case kInline:
 		// inline children are fine; blocks inside are split out by the
 		// enclosing block container's fixup
+		if b.isRuby() {
+			bd.fixupRuby(b)
+		}
 	}
 }
 
@@ -632,6 +711,19 @@ func (b *Box) isTablePart() bool {
 }
 
 func (bd *builder) fixupBlock(b *Box) {
+	if b.Style.Display == DisplayBlockRuby && !b.anonymous {
+		// block ruby: a block box holding an inline ruby container
+		rs := Inherit(b.Style)
+		rs.Display = DisplayRuby
+		r := &Box{Style: rs, kind: kInline, anonymous: true, inlineLevel: true}
+		for _, c := range b.origChildren() {
+			r.add(c)
+		}
+		bd.fixupRuby(r)
+		b.add(r)
+		b.inlineFC = true
+		return
+	}
 	// Stray table parts get an anonymous table.
 	bd.wrapTableParts(b)
 	hasBlock := false

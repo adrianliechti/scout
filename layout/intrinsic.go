@@ -7,10 +7,23 @@ import "math"
 // flex bases, grid tracks and table columns. Percentages count as auto.
 
 func (lc *lctx) intrinsic(b *Box) (float64, float64) {
+	outer := b.wmRoot() && !b.inner // (its parent's view)
+	if outer && b.orthogonal() {
+		if b.wm == nil || b.wm.ortho == nil {
+			mn, mx := lc.intrinsicWMRoot(b)
+			b.setWM(func(s *wmState) { s.ortho = &[2]float64{mn, mx} })
+		}
+		return b.wm.ortho[0], b.wm.ortho[1]
+	}
 	if b.intrValid {
 		return b.minC, b.maxC
 	}
-	mn, mx := lc.computeIntrinsic(b)
+	var mn, mx float64
+	if outer {
+		mn, mx = lc.intrinsicWMRoot(b)
+	} else {
+		mn, mx = lc.computeIntrinsic(b)
+	}
 	b.minC, b.maxC, b.intrValid = mn, mx, true
 	return mn, mx
 }
@@ -32,7 +45,7 @@ func fixedM(st *Style) float64 {
 // contentIntrinsic returns the min- and max-content sizes of b's content,
 // ignoring its own width (flex items' automatic minimum size).
 func (lc *lctx) contentIntrinsic(b *Box) (float64, float64) {
-	if b.Style.Width.Fixed() && b.kind != kInline {
+	if b.Style.Width.Fixed() && b.kind != kInline && (!b.wmRoot() || b.inner) {
 		return lc.computeIntrinsicW(b, true)
 	}
 	return lc.intrinsic(b)
@@ -82,6 +95,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		w = clamp(w)
 		return w, w
 	}
+	if w, ok := b.containedSize(0); ok && b.kind != kReplaced {
+		// size containment: an empty box's, its contain-intrinsic-width
+		return clamp(w + bp), clamp(w + bp)
+	}
 	var mn, mx float64
 	switch b.kind {
 	case kReplaced:
@@ -90,6 +107,13 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 			return clamp(bp), w
 		}
 		return w, w
+	case kRubyCol:
+		// unbreakable: as wide as its base or annotation
+		for _, ch := range b.Children {
+			_, cmx := lc.intrinsic(ch)
+			mx = math.Max(mx, cmx+fixedM(ch.Style))
+		}
+		return mx, mx
 	case kFlex:
 		mn, mx = lc.flexIntrinsic(b)
 	case kGrid:
@@ -99,9 +123,7 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 	case kInline, kText:
 		mn, mx = 0, 0
 	default:
-		if b.verticalText() {
-			mn, mx = lc.metrics(st).lh, lc.metrics(st).lh
-		} else if b.inlineFC {
+		if b.inlineFC {
 			mn, mx = lc.inlineIntrinsic(b)
 		} else {
 			floatsW := 0.0

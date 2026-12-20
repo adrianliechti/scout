@@ -10,7 +10,7 @@ import "math"
 
 func (lc *lctx) positionOutOfFlow(b *Box) {
 	for _, ch := range b.Children {
-		if ch.isOutOfFlow() {
+		if ch.isOutOfFlow() && ch.kind != kText { // (a text run has its element's style)
 			lc.placeAbs(ch)
 		}
 		lc.positionOutOfFlow(ch)
@@ -28,13 +28,13 @@ func containerOf(b *Box) *Box {
 }
 
 // cbRect returns the containing block of an absolutely or fixed
-// positioned box in document coordinates.
+// positioned box in document coordinates, and whether it stays in the
+// viewport: a fixed box's is the viewport, unless an ancestor's transform,
+// filter or the like makes it that ancestor's.
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
-	if b.Style.Position == PositionFixed {
-		return Rect{0, 0, lc.vw, lc.vh}, true
-	}
+	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
-		if p.Style.containsAbs() {
+		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
 			r := p.PaddingBox()
 			if p.IsInline() {
 				r = p.BorderBox()
@@ -50,7 +50,7 @@ func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 			return r, p.fixed
 		}
 	}
-	return Rect{0, 0, lc.vw, lc.vh}, false
+	return Rect{0, 0, lc.vw, lc.vh}, fixed
 }
 
 func (lc *lctx) placeAbs(b *Box) {
@@ -61,100 +61,115 @@ func (lc *lctx) placeAbs(b *Box) {
 	}
 	cr, cbFixed := lc.cbRect(b)
 	cbW, cbH := cr.W, cr.H
-	b.edges(cbW)
-	left, okL := st.Inset[Left].Resolve(cbW)
-	right, okR := st.Inset[Right].Resolve(cbW)
-	top, okT := st.Inset[Top].Resolve(cbH)
-	bottom, okB := st.Inset[Bottom].Resolve(cbH)
-	c := cons{cbW: cbW, cbH: cbH, w: -1, h: -1, shrink: true}
-	_, wSpec := b.specW(cbW)
-	avail := cbW - b.mH()
-	if okL {
-		avail -= left
-	}
-	if okR {
-		avail -= right
-	}
-	c.availW = math.Max(0, avail) + b.mH()
-	if !wSpec && okL && okR && b.kind != kReplaced && b.kind != kTable && st.Width.Kind == LengthAuto {
-		c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
-	}
-	_, hSpec := b.specH(cbH)
-	if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
-		c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
-	}
-	lc.layout(b, c, nil, 0, 0)
 	// container origin (scrolled) in document coordinates
 	cx, cy := cont.ax-cont.scrollX, cont.ay-cont.scrollY
 	// scrolling a container between the box and its containing block
 	// doesn't move its static position
 	stx, sty := cx, cy
-	var cbBox *Box
-	if b.Style.Position != PositionFixed {
-		for p := b.Parent; p != nil; p = p.Parent {
-			if p.Style.containsAbs() {
-				cbBox = p
-				break
-			}
-		}
-	}
+	cbBox := cbBoxOf(b)
 	for p := cont; p != nil && p != cbBox; p = p.Parent {
 		if !p.IsInline() && p.Style.isScrollContainer() {
 			stx, sty = stx+p.scrollX, sty+p.scrollY
 		}
 	}
-	sx, sy := stx+b.static.x, sty+b.static.y
-	if !b.static.set {
+	static := b.staticPos()
+	sx, sy := stx+static.x, sty+static.y
+	if !static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
-	if b.Style.Position == PositionFixed && !cbFixed && cont.fixed {
-		// static position inside a fixed ancestor: already viewport-relative
-	}
 	var x, y float64
-	switch {
-	case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
-		free := cbW - left - right - b.W
-		if free > 0 {
-			b.Margin[Left], b.Margin[Right] = free/2, free/2
+	b.anchorHidden, b.tryIdx = false, 0
+	if st.anchored() {
+		x, y = lc.placeAnchored(b, cr, cbFixed, cbBox, sx, sy)
+	} else {
+		b.edges(cbW)
+		left, okL := st.Inset[Left].Resolve(cbW)
+		right, okR := st.Inset[Right].Resolve(cbW)
+		top, okT := st.Inset[Top].Resolve(cbH)
+		bottom, okB := st.Inset[Bottom].Resolve(cbH)
+		c := cons{cbW: cbW, cbH: cbH, w: -1, h: -1, shrink: true}
+		_, wSpec := b.specW(cbW)
+		avail := cbW - b.mH()
+		if okL {
+			avail -= left
 		}
-		x = cr.X + left + b.Margin[Left]
-	case okL && okR && st.Margin[Left].IsAuto():
-		// one auto margin takes the room left (CSS 2.1 §10.3.7)
-		b.Margin[Left] = cbW - left - right - b.W - b.Margin[Right]
-		x = cr.X + left + b.Margin[Left]
-	case okL:
-		x = cr.X + left + b.Margin[Left]
-	case okR:
-		x = cr.X + cbW - right - b.Margin[Right] - b.W
-	default:
-		x = sx + b.static.fx*(b.static.w-b.W-b.mH()) + b.Margin[Left]
-	}
-	switch {
-	case okT && okB && st.Margin[Top].IsAuto() && st.Margin[Bottom].IsAuto():
-		free := cbH - top - bottom - b.H
-		if free > 0 {
-			b.Margin[Top], b.Margin[Bottom] = free/2, free/2
+		if okR {
+			avail -= right
 		}
-		y = cr.Y + top + b.Margin[Top]
-	case okT && okB && st.Margin[Top].IsAuto():
-		b.Margin[Top] = cbH - top - bottom - b.H - b.Margin[Bottom]
-		y = cr.Y + top + b.Margin[Top]
-	case okT:
-		y = cr.Y + top + b.Margin[Top]
-	case okB:
-		y = cr.Y + cbH - bottom - b.Margin[Bottom] - b.H
-	default:
-		y = sy + b.static.fy*(b.static.h-b.H-b.mV()) + b.Margin[Top]
+		c.availW = math.Max(0, avail) + b.mH()
+		if b.Style.WritingMode.Vertical() {
+			// an orthogonal flow's inline size fits in the containing
+			// block's height less the insets
+			availH := cbH - b.mV()
+			if okT {
+				availH -= top
+			}
+			if okB {
+				availH -= bottom
+			}
+			c.availH = math.Max(0, availH) + b.mV()
+		}
+		if !wSpec && okL && okR && b.kind != kReplaced && b.kind != kTable && st.Width.Kind == LengthAuto {
+			c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
+		}
+		_, hSpec := b.specH(cbH)
+		if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
+			c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
+		}
+		lc.layoutOutOfFlow(b, c)
+		switch {
+		case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
+			free := cbW - left - right - b.W
+			if free > 0 {
+				b.Margin[Left], b.Margin[Right] = free/2, free/2
+			}
+			x = cr.X + left + b.Margin[Left]
+		case okL && okR && st.Margin[Left].IsAuto():
+			// one auto margin takes the room left (CSS 2.1 §10.3.7)
+			b.Margin[Left] = cbW - left - right - b.W - b.Margin[Right]
+			x = cr.X + left + b.Margin[Left]
+		case okL:
+			x = cr.X + left + b.Margin[Left]
+		case okR:
+			x = cr.X + cbW - right - b.Margin[Right] - b.W
+		default:
+			x = sx + static.fx*(static.w-b.W-b.mH()) + b.Margin[Left]
+		}
+		switch {
+		case okT && okB && st.Margin[Top].IsAuto() && st.Margin[Bottom].IsAuto():
+			free := cbH - top - bottom - b.H
+			if free > 0 {
+				b.Margin[Top], b.Margin[Bottom] = free/2, free/2
+			}
+			y = cr.Y + top + b.Margin[Top]
+		case okT && okB && st.Margin[Top].IsAuto():
+			b.Margin[Top] = cbH - top - bottom - b.H - b.Margin[Bottom]
+			y = cr.Y + top + b.Margin[Top]
+		case okT:
+			y = cr.Y + top + b.Margin[Top]
+		case okB:
+			y = cr.Y + cbH - bottom - b.Margin[Bottom] - b.H
+		default:
+			y = sy + static.fy*(static.h-b.H-b.mV()) + b.Margin[Top]
+		}
+		b.insets = [4]float64{
+			Top:    y - b.Margin[Top] - cr.Y,
+			Right:  cr.X + cbW - (x + b.W + b.Margin[Right]),
+			Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
+			Left:   x - b.Margin[Left] - cr.X,
+		}
 	}
 	b.x, b.y = x-cx, y-cy
-	b.insets = [4]float64{
-		Top:    y - b.Margin[Top] - cr.Y,
-		Right:  cr.X + cbW - (x + b.W + b.Margin[Right]),
-		Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
-		Left:   x - b.Margin[Left] - cr.X,
-	}
 	b.hasInsets = true
-	lc.absPass(b, cx, cy, cont.fixed || b.Style.Position == PositionFixed)
+	if lc.placed == nil {
+		lc.placed = map[*Box]bool{}
+	}
+	lc.placed[b] = true
+	fixed := cont.fixed
+	if b.Style.Position == PositionFixed {
+		fixed = cbFixed // in the viewport, unless its containing block is not
+	}
+	lc.absPass(b, cx, cy, fixed)
 }
 
 // overflow computes scroll sizes; it returns the extent (left, right,
@@ -181,7 +196,7 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		oy = math.Max(oy, ln.Y+ln.H)
 	}
 	for _, ch := range b.Children {
-		if ch.Style.Position == PositionFixed && !b.fixed {
+		if ch.fixed && !b.fixed {
 			lc.overflow(ch)
 			continue
 		}
@@ -223,8 +238,12 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 	}
 	b.ScrollH = math.Max(pb.H, ey-pb.Y)
 	if field := b.Field; field != nil {
-		b.ScrollW = math.Max(pb.W, field.Width+b.Padding[Left]+b.Padding[Right])
-		b.ScrollH = math.Max(pb.H, float64(len(field.Lines))*field.LineHeight+b.Padding[Top]+b.Padding[Bottom])
+		w, h := field.Width, float64(len(field.Lines))*field.LineHeight
+		if b.Style.WritingMode.Vertical() {
+			w, h = h, w
+		}
+		b.ScrollW = math.Max(pb.W, w+b.Padding[Left]+b.Padding[Right])
+		b.ScrollH = math.Max(pb.H, h+b.Padding[Top]+b.Padding[Bottom])
 	}
 	cx, cy := b.Style.clipsAxes()
 	if cx {
@@ -241,8 +260,17 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 // padding box width) to 0.
 func (b *Box) ScrollsRTL() bool {
 	st := b.Style
-	if st == nil || st.Vertical || b.Field != nil {
+	if st == nil {
 		return false
+	}
+	if b.Field != nil {
+		// a field's lines go right to left in vertical-rl
+		return st.WritingMode.FlowRL()
+	}
+	if st.WritingMode.Vertical() {
+		// blocks flowing right to left start at the right
+		// (css-writing-modes-4 §7.1)
+		return st.WritingMode.FlowRL()
 	}
 	rtl := st.RTL
 	if b.kind == kFlex {
@@ -286,6 +314,26 @@ func firstBaseline(b *Box) (float64, bool) {
 	return 0, false
 }
 
+// firstLineBaselineX returns the physical x of the baseline of b's first
+// vertical line relative to its border box, descending into block
+// children.
+func firstLineBaselineX(b *Box) (float64, bool) {
+	if b.inlineFC {
+		if len(b.Lines) > 0 {
+			return b.Lines[0].rb, true
+		}
+		return 0, false
+	}
+	for _, ch := range b.Children {
+		if ch.inFlow() && !ch.IsInline() && (ch.kind == kBlock || ch.kind == kCell) {
+			if v, ok := firstLineBaselineX(ch); ok {
+				return ch.x + v, true
+			}
+		}
+	}
+	return 0, false
+}
+
 // placeMarker positions a list item's outside marker left of its first
 // line; (ox, oy) is the item's border-box origin.
 func (lc *lctx) placeMarker(b *Box, ox, oy float64) {
@@ -297,6 +345,22 @@ func (lc *lctx) placeMarker(b *Box, ox, oy float64) {
 		text = "• "
 	}
 	w := lc.measureText(text, b.Style)
+	mk.Vertical = b.Style.WritingMode.Vertical()
+	if mk.Vertical {
+		// before the first line, at its inline start: above it, on its
+		// (central) baseline
+		bx, ok := firstLineBaselineX(b)
+		if !ok {
+			bx = b.W / 2
+		}
+		mk.X = ox + bx
+		mk.Y = oy + b.Border[Top] + b.Padding[Top] - w
+		if mk.Bullet != 0 {
+			d := math.Round(m.size * 0.35)
+			mk.BulletR = Rect{mk.X - d/2, mk.Y + (lc.measureText("•", b.Style)-d)/2, d, d}
+		}
+		return
+	}
 	bl, ok := firstBaseline(b)
 	if !ok {
 		a, _ := m.leading()

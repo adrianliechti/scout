@@ -14,9 +14,19 @@
 //
 // Measurement shapes only what browsers do by default to Latin-like text:
 // glyph advances, the GSUB ligatures of 'liga', 'clig' and 'rlig' (gsub.go)
-// and GPOS pair kerning. Line metrics are rounded like Chrome's (ascent,
-// descent and line gap each to a whole pixel). glyph.go has the outlines
-// and ink bounds text drawn as shapes needs.
+// and GPOS pair kerning. Text of the complex scripts (the Indic scripts,
+// Sinhala, Thai, Lao, Khmer, Myanmar, Tibetan and other Brahmic ones) is
+// shaped as HarfBuzz shapes it, by an OpenType layout engine (otl.go,
+// otshape.go) and the scripts' shapers (indic.go, thai.go, khmer.go,
+// use.go), a word at a time (complex.go). Line metrics are rounded like
+// Chrome's (ascent, descent and line gap each to a whole pixel). glyph.go
+// has the outlines and ink bounds text drawn as shapes needs.
+//
+// Emoji (emoji.go) are set as Chrome sets them: an emoji presentation
+// sequence is one cluster, in the system's color emoji font (sysemoji.go)
+// unless the font-family list has it, joined by the font's 'ccmp'
+// ligatures. Color glyphs (CBDT, sbix, COLR; color.go, colr.go) are drawn
+// as images (colorglyph.go).
 package font
 
 import (
@@ -24,6 +34,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"io"
+	"math"
 	"strings"
 	"sync"
 
@@ -86,6 +97,10 @@ type Font struct {
 	// whatever USE_TYPO_METRICS says; zero without the table
 	typoAscent, typoDescent float64
 
+	// advUpem is the units per em of glyph advances: upem, or the ppem of
+	// the bitmap strike a font without outlines takes them from (color.go)
+	advUpem float64
+
 	// dense rune table for runes < denseRunes: glyph index and advance
 	dense []glyphInfo
 	mu    sync.Mutex
@@ -93,8 +108,21 @@ type Font struct {
 
 	kern kernTable
 	lig  *ligTable // GSUB ligatures (gsub.go), nil: none
+	ccmp *ligTable // GSUB 'ccmp' ligatures, nil: none
+
+	color *colorFont // color glyphs (color.go), nil: none
+	uvs   *uvsTable  // variation sequences (cmap format 14), nil: none
+	// lazy are tables read from the font's file when needed (a large
+	// system emoji font's bitmaps, sysemoji.go)
+	lazy map[string]blob
 
 	glyphs glyphCache // outlines and their bounds (glyph.go)
+
+	// the layout tables the shaper of complex scripts reads (otl.go);
+	// complex: the face has glyphs of such scripts (complex.go)
+	otOnce  sync.Once
+	otData  *otFace
+	complex bool
 }
 
 type glyphInfo struct {
@@ -184,8 +212,8 @@ func ClassOf(families []string) Class {
 		if ok {
 			return c
 		}
-		if name != "" {
-			unknown = true
+		if name != "" && !strings.Contains(strings.ToLower(name), "emoji") {
+			unknown = true // (an emoji font's name says nothing of the text's family)
 		}
 	}
 	if unknown {
@@ -296,7 +324,13 @@ func (f *Font) parseData(data []byte) error {
 		return err
 	}
 	f.upem = float64(f.sf.UnitsPerEm())
+	f.advUpem = f.upem
 	tables := tableDir(f.data)
+	f.color = parseColor(tables, f.lazy, f.sf.NumGlyphs())
+	if c := f.color; c != nil && c.bitmapOnly {
+		f.advUpem = float64(c.strikes[len(c.strikes)-1].ppem)
+	}
+	f.uvs = parseUVS(tables["cmap"])
 	if t := tables["hhea"]; len(t) >= 36 {
 		f.ascent = float64(i16(t, 4))
 		f.descent = -float64(i16(t, 6))
@@ -331,33 +365,68 @@ func (f *Font) parseData(data []byte) error {
 		f.xHeight, f.capHeight = m[0]*f.upem/2048, m[1]*f.upem/2048
 	}
 	var buf sfnt.Buffer
-	ppem := fixed.Int26_6(f.upem * 64)
 	f.dense = make([]glyphInfo, denseRunes)
 	for r := rune(0); r < denseRunes; r++ {
-		f.dense[r] = f.lookupGlyph(&buf, r, ppem)
+		f.dense[r] = f.lookupGlyph(&buf, r)
 	}
 	f.other = map[rune]glyphInfo{}
-	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
-	f.lig = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), func(g uint16) uint16 {
-		adv, err := f.sf.GlyphAdvance(&buf, sfnt.GlyphIndex(g), ppem, 0)
-		if err != nil {
-			return 0
+	for _, rg := range [...][2]rune{{0x0900, 0x109f}, {0x1700, 0x1c4f}} {
+		for r := rg[0]; r <= rg[1] && !f.complex; r++ {
+			f.complex = f.dense[r].g != 0
 		}
-		return uint16((adv + 32) >> 6)
-	})
+	}
+	// (and a letter of each script shaped beyond the dense table)
+	for _, r := range [...]rune{0xa800, 0xa882, 0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xabc0, 0x11005,
+		0x11083, 0x11103, 0x11183, 0x11200, 0x112b0, 0x11305, 0x11400, 0x11481, 0x11580, 0x11600, 0x11680,
+		0x11700} {
+		if f.complex {
+			break
+		}
+		f.complex = f.glyph(r).g != 0
+	}
+	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
+	advance := func(g uint16) uint16 {
+		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))
+		return adv
+	}
+	f.lig = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), Liga|Clig|Rlig, advance)
+	f.ccmp = parseGSUBLigatures(tables["GSUB"], f.sf.NumGlyphs(), Ccmp, advance)
+	if f.color != nil && f.color.bitmapOnly {
+		f.kern = kernTable{} // (its units would be the strike's)
+	}
 	return nil
 }
 
-func (f *Font) lookupGlyph(buf *sfnt.Buffer, r rune, ppem fixed.Int26_6) glyphInfo {
+// glyphAdvance returns the advance of glyph g in the units of advUpem: a
+// bitmap-only font's from its strike, where the glyph has a bitmap, else
+// from hmtx.
+func (f *Font) glyphAdvance(buf *sfnt.Buffer, g sfnt.GlyphIndex) (uint16, bool) {
+	if f.color != nil && f.color.bitmapOnly {
+		if a, ok := f.color.bitmapAdvance(uint16(g)); ok {
+			return uint16(a), true
+		}
+	}
+	adv, err := f.sf.GlyphAdvance(buf, g, fixed.Int26_6(f.upem*64), 0)
+	if err != nil {
+		return 0, false
+	}
+	a := float64(adv) / 64
+	if f.advUpem != f.upem {
+		a *= f.advUpem / f.upem
+	}
+	return uint16(math.Round(a)), true
+}
+
+func (f *Font) lookupGlyph(buf *sfnt.Buffer, r rune) glyphInfo {
 	g, err := f.sf.GlyphIndex(buf, r)
 	if err != nil || g == 0 {
 		return glyphInfo{}
 	}
-	adv, err := f.sf.GlyphAdvance(buf, g, ppem, 0)
-	if err != nil {
+	adv, ok := f.glyphAdvance(buf, g)
+	if !ok {
 		return glyphInfo{}
 	}
-	return glyphInfo{g: uint16(g), adv: uint16((adv + 32) >> 6)}
+	return glyphInfo{g: uint16(g), adv: adv}
 }
 
 func (f *Font) glyph(r rune) glyphInfo {
@@ -372,7 +441,7 @@ func (f *Font) otherGlyph(r rune) glyphInfo {
 	gi, ok := f.other[r]
 	if !ok {
 		var buf sfnt.Buffer
-		gi = f.lookupGlyph(&buf, r, fixed.Int26_6(f.upem*64))
+		gi = f.lookupGlyph(&buf, r)
 		f.other[r] = gi
 	}
 	f.mu.Unlock()

@@ -38,25 +38,6 @@ var cssLogicalToPhysical = map[string]string{
 
 var cssPhysicalToLogical = map[string]string{}
 
-// cssSidedLR reports whether a physical property names a left or right
-// side (or corner): its logical twin depends on the direction.
-func cssSidedLR(prop string) bool {
-	return strings.Contains(prop, "left") || strings.Contains(prop, "right")
-}
-
-// cssSwapLR swaps left and right in a physical property name: the
-// mapping of the inline-axis logical properties right to left
-// (horizontal writing modes).
-func cssSwapLR(prop string) string {
-	if i := strings.Index(prop, "left"); i >= 0 {
-		return prop[:i] + "right" + prop[i+4:]
-	}
-	if i := strings.Index(prop, "right"); i >= 0 {
-		return prop[:i] + "left" + prop[i+5:]
-	}
-	return prop
-}
-
 // cssLigatureGroups are the keywords of font-variant-ligatures, each also
 // with "no-".
 var cssLigatureGroups = []string{"common-ligatures", "discretionary-ligatures", "historical-ligatures", "contextual"}
@@ -67,8 +48,7 @@ func init() {
 			cssPhysicalToLogical[p] = l
 		}
 	}
-	// the logical border shorthands set the physical longhands
-	// (horizontal-tb, ltr), like border-top and the others
+	// the logical border shorthands set the logical longhands
 	for _, name := range []string{"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end"} {
 		cssWholeShorthands[name] = cssLeafLonghands(name)
 	}
@@ -137,16 +117,12 @@ func cssLeafLonghands(name string) []string {
 			"font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-size-adjust", "font-language-override"}
 	case "background-position":
 		return []string{"background-position-x", "background-position-y"}
-	case "border-block":
-		return []string{"border-top-width", "border-bottom-width", "border-top-style", "border-bottom-style", "border-top-color", "border-bottom-color"}
-	case "border-inline":
-		return []string{"border-left-width", "border-right-width", "border-left-style", "border-right-style", "border-left-color", "border-right-color"}
-	case "border-block-start":
-		return cssWholeShorthands["border-top"]
-	case "border-block-end":
-		return cssWholeShorthands["border-bottom"]
-	case "border-inline-start", "border-inline-end":
-		// logical longhands: their side depends on the direction
+	case "border-block", "border-inline":
+		// logical longhands: their sides depend on the writing mode and
+		// direction (css_logical.go)
+		return []string{name + "-start-width", name + "-end-width", name + "-start-style", name + "-end-style",
+			name + "-start-color", name + "-end-color"}
+	case "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return []string{name + "-width", name + "-style", name + "-color"}
 	}
 	return cssWholeShorthands[name]
@@ -501,7 +477,20 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return nil, false
 	case "grid":
 		return cssExpandGrid(vals)
-	case "container", "text-emphasis":
+	case "position-try":
+		v, ok, _ := cssNormalizeAnchorProp(name, vals)
+		if !ok {
+			return nil, false
+		}
+		order := "normal"
+		switch f := strings.Fields(v); f[0] {
+		case "most-width", "most-height", "most-block-size", "most-inline-size":
+			order, v = f[0], strings.TrimSpace(strings.TrimPrefix(v, f[0]))
+		}
+		return [][2]string{{"position-try-order", order}, {"position-try-fallbacks", v}}, true
+	case "text-emphasis":
+		return cssExpandEmphasis(vals)
+	case "container":
 		longs := cssWholeShorthands[name]
 		parts := cssSplitOn(vals, "/")
 		out := [][2]string{}
@@ -509,9 +498,6 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			v := "none"
 			if i == 1 {
 				v = "normal"
-				if name == "text-emphasis" {
-					v = "currentcolor"
-				}
 			}
 			if i < len(parts) {
 				v = cssSerializeValues(cssTrimWS(parts[i]))
@@ -993,8 +979,8 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 		"border-right":  {"right"},
 		"border-bottom": {"bottom"},
 		"border-left":   {"left"},
-		"border-block":  {"top", "bottom"}, "border-inline": {"left", "right"},
-		"border-block-start": {"top"}, "border-block-end": {"bottom"},
+		"border-block":  {"block-start", "block-end"}, "border-inline": {"inline-start", "inline-end"},
+		"border-block-start": {"block-start"}, "border-block-end": {"block-end"},
 		"border-inline-start": {"inline-start"}, "border-inline-end": {"inline-end"},
 	}
 	var out [][2]string

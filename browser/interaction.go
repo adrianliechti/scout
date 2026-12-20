@@ -9,6 +9,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // clickFromScript implements HTMLElement.click().
@@ -484,6 +485,27 @@ func (c *Context) moveCaret(t *html.Node, k KeyInit) {
 	row := field.LineAt(pos)
 	line := field.Lines[row]
 	key := k.Key
+	if wm := b.Style.WritingMode; wm.Vertical() {
+		// the arrows along vertical lines move along them, the others
+		// to the next or previous line
+		fwd, back, next, prev := "ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"
+		if wm == layout.SidewaysLR {
+			fwd, back = back, fwd
+		}
+		if wm.FlowRL() {
+			next, prev = prev, next
+		}
+		switch key {
+		case fwd:
+			key = "ArrowRight"
+		case back:
+			key = "ArrowLeft"
+		case next:
+			key = "ArrowDown"
+		case prev:
+			key = "ArrowUp"
+		}
+	}
 	if k.Modifiers&4 != 0 {
 		switch key {
 		case "ArrowLeft":

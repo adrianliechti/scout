@@ -103,18 +103,30 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return c.cssComputedShorthand(es, name)
 	}
 	if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
-		name = l
-		if cssSidedLR(l) && c.cssGet(es, "direction") == "rtl" {
-			name = cssSwapLR(l)
-		}
+		// a logical property's computed value is its physical twin's
+		name = c.cssFlowOf(es).physical(name)
 	}
 	v := c.cssGet(es, name)
+	if tv, ok := c.cssTryComputed(es, name); ok {
+		v = tv // the position option layout chose (css_anchor.go)
+	}
 	// resolved values that differ from the computed ones
+	if v == "currentcolor" {
+		if p := cssProps[name]; p != nil && p.kind == pkColor {
+			return c.cssGet(es, "color") // (inherited colors keep the keyword)
+		}
+	}
 	switch name {
 	case "caret-color":
 		if v == "auto" {
 			return c.cssGet(es, "color")
 		}
+	case "text-emphasis-color":
+		if v == "currentcolor" {
+			return c.cssGet(es, "color")
+		}
+	case "text-emphasis-style":
+		return cssResolveEmphasisStyle(v, c.cssGet(es, "writing-mode"))
 	case "letter-spacing":
 		if v == "0px" {
 			return "normal"
@@ -142,6 +154,14 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		}
 	case "top", "right", "bottom", "left":
 		return c.cssResolvedInset(es, name, v)
+	case "position-area":
+		return cssPositionAreaComputed(v)
+	case "contain-intrinsic-width", "contain-intrinsic-height":
+		v = c.cssComputeLengths(es, v, true)
+		if !strings.HasPrefix(v, "auto ") && c.cssGet(es, "content-visibility") == "auto" {
+			v = "auto " + v // content-visibility: auto remembers its size (css-contain-2 §4)
+		}
+		return v
 	case "grid-template-columns", "grid-template-rows":
 		return c.cssResolvedTracks(es, name, v)
 	case "grid-auto-flow":
@@ -395,9 +415,12 @@ func cssInitial(prop string) string {
 func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
 	ex, k, m, ok := es.cascaded(prop, nil, false)
 	twin := cssPhysicalToLogical[prop]
-	if twin != "" && cssSidedLR(prop) && c.cssGet(es, "direction") == "rtl" {
-		// right to left: the inline start is the right side
-		twin = cssPhysicalToLogical[cssSwapLR(prop)]
+	if twin != "" {
+		// the logical property mapping to prop in the element's writing
+		// mode and direction (css_logical.go)
+		twin = c.cssFlowOf(es).logical(prop)
+	} else {
+		twin = cssSurrogates[prop]
 	}
 	if twin != "" {
 		ex2, k2, m2, ok2 := es.cascaded(twin, nil, false)
@@ -424,15 +447,11 @@ func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 	if v, ok := vals[prop]; ok {
 		return v
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[prop] {
+	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
-	es.inProgress[prop] = true
 	v := c.cssCompute(es, prop)
-	delete(es.inProgress, prop)
+	es.end(prop)
 	vals[prop] = v
 	return v
 }
@@ -440,6 +459,10 @@ func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 	if ps := c.cssParentStyle(es); ps != nil {
 		return c.cssGet(ps, prop)
+	}
+	if prop == "color" {
+		// CanvasText, in the root's color scheme
+		return c.cssColorIn(es, cssInitial(prop), "")
 	}
 	return cssInitial(prop)
 }
@@ -572,23 +595,21 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		}
 		return v, true
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[key] {
+	if !es.begin(key) {
 		return "", false // cycle: invalid at computed-value time
 	}
-	es.inProgress[key] = true
-	defer delete(es.inProgress, key)
+	defer es.end(key)
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
 	var v string
 	valid := true
+	own := true // v is not the parent's computed value
 	if !ok {
 		if inherits {
 			if ps := c.cssParentStyle(es); ps != nil {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -596,7 +617,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			valid = false
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	} else {
 		raw := ex.value
@@ -604,6 +625,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		case "inherit", "unset":
 			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
 				v, valid = c.cssCustom(ps, name)
+				own = false
 			} else {
 				valid = false
 			}
@@ -617,15 +639,40 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			}
 		}
 		if !valid && reg != nil && reg.hasInitial {
-			v, valid = reg.initial, true
+			v, valid, own = reg.initial, true, true
 		}
 	}
 	if !valid {
 		es.values()[key] = cssInvalidCustom
 		return "", false
 	}
+	if own && reg != nil && reg.syntax == "<color>" {
+		v = c.cssRegisteredColor(es, v)
+	}
 	es.values()[key] = v
 	return v, true
+}
+
+// cssRegisteredColor computes the value of a custom property registered
+// as a <color>, as Chrome does: a color computes where it is declared (in
+// that element's color scheme, which light-dark() and system colors
+// follow), and descendants inherit the computed color; currentcolor stays
+// the keyword, each element's own color.
+func (c *Context) cssRegisteredColor(es *cssElemStyle, v string) string {
+	vals := cssTrimWS(cssParseComponents(v))
+	if len(vals) != 1 {
+		return v
+	}
+	if vals[0].isIdent("currentcolor") {
+		return "currentcolor"
+	}
+	if _, ok := cssColorSpecified(&vals[0]); !ok {
+		return v
+	}
+	if cssSchemeDependent(v) && c.cssColorIn(es, v, "currentcolor") == "currentcolor" {
+		return "currentcolor" // light-dark(currentcolor, ...)
+	}
+	return c.cssColorIn(es, v, "") // (a color that reads currentcolor stays as specified)
 }
 
 // cssSubstituteVars replaces var() functions in a value. It reports false
@@ -938,6 +985,15 @@ func cssClampCalcPx(px float64) float64 {
 
 // cssCompute computes a longhand's value.
 func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
+	switch prop {
+	case "-webkit-writing-mode":
+		return c.cssGet(es, "writing-mode") // (writing-mode's value)
+	case "-webkit-text-orientation":
+		if v := c.cssGet(es, "text-orientation"); v != "mixed" {
+			return v
+		}
+		return "vertical-right" // (mixed's legacy name)
+	}
 	spec, base, inherit := c.cssSpecified(es, prop)
 	if inherit {
 		return c.cssInherited(es, prop)
@@ -952,6 +1008,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	}
 	if strings.EqualFold(spec, "-webkit-fill-available") {
 		spec = "stretch" // a legacy alias
+	}
+	if info.hasColors {
+		spec = c.cssSchemeIn(es, spec) // light-dark() and system colors in them
 	}
 	switch prop {
 	case "display":
@@ -971,12 +1030,40 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if strings.EqualFold(spec, "currentcolor") {
 			return c.cssInherited(es, "color")
 		}
-		return cssColorComputed(spec, c.cssInherited(es, "color"))
+		return c.cssColorIn(es, spec, c.cssInherited(es, "color"))
 	case "position":
+		return spec
+	case "writing-mode":
+		// the SVG 1.1 values (css-writing-modes-4 §2.1)
+		switch strings.ToLower(spec) {
+		case "lr", "lr-tb", "rl", "rl-tb":
+			return "horizontal-tb"
+		case "tb", "tb-rl":
+			return "vertical-rl"
+		}
+		return spec
+	case "text-orientation":
+		switch strings.ToLower(spec) {
+		case "sideways-right":
+			return "sideways"
+		case "vertical-right": // (-webkit-text-orientation's)
+			return "mixed"
+		}
 		return spec
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
 		// Chrome computes the flex-* positions to their flow-* names.
 		return cssFlowAlign(spec)
+	case "text-emphasis-style":
+		return cssComputeEmphasisStyle(spec)
+	case "text-emphasis-position":
+		return cssComputeEmphasisPosition(spec)
+	case "text-emphasis-color":
+		// currentcolor inherits as itself: the marks take the color of
+		// the text they are on (resolved by cssComputedValue and layout)
+		if strings.EqualFold(spec, "currentcolor") {
+			return "currentcolor"
+		}
+		return c.cssColorIn(es, spec, c.cssGet(es, "color"))
 	case "overflow-x", "overflow-y":
 		// visible and clip compute to auto and hidden when the other
 		// axis is neither (css-overflow-3 §3.1)
@@ -1017,7 +1104,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 					t = c.cssResolveURLs(t, base)
 				}
 			default:
-				t = cssColorComputed(t, c.cssGet(es, "color"))
+				t = c.cssColorIn(es, t, c.cssGet(es, "color"))
 			}
 			parts = append(parts, t)
 		}
@@ -1065,15 +1152,39 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return c.cssComputeContent(es, spec)
 	case "transform":
 		return c.cssComputeTransform(es, spec)
+	case "filter", "backdrop-filter":
+		return c.cssComputeFilter(es, spec)
+	case "background-blend-mode":
+		// a mode per background-image layer, the list repeated or cut
+		modes := strings.Split(spec, ",")
+		n := len(cssSplitCommas(cssParseComponents(c.cssGet(es, "background-image"))))
+		out := make([]string, max(n, 1))
+		for i := range out {
+			out[i] = strings.TrimSpace(modes[i%len(modes)])
+		}
+		return strings.Join(out, ", ")
+	case "clip-path":
+		if s, ok := cssNormalizeClipPath(cssTrimWS(cssParseComponents(spec)), true); ok {
+			return s
+		}
+		return spec
 	case "object-position":
 		return cssComputePosition(c.cssComputeLengths(es, spec, false))
 	}
 	switch info.kind {
 	case pkColor:
 		if strings.EqualFold(spec, "currentcolor") {
+			if info.inherited {
+				// inherited as the keyword: each element's own color
+				// (resolved by getComputedStyle and the layout style)
+				return "currentcolor"
+			}
 			return c.cssGet(es, "color")
 		}
-		return cssColorComputed(spec, c.cssGet(es, "color"))
+		if info.inherited && cssSchemeDependent(spec) && c.cssColorIn(es, spec, "currentcolor") == "currentcolor" {
+			return "currentcolor" // light-dark(currentcolor, ...)
+		}
+		return c.cssColorIn(es, spec, c.cssGet(es, "color"))
 	case pkBorderWidth:
 		switch spec {
 		case "thin":
@@ -1114,6 +1225,14 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return cssComputeTimes(spec)
 	}
 	return c.cssComputeAny(es, prop, spec, base)
+}
+
+// cssSchemeColorProps are the properties that are not colors but have
+// colors (shadows, filters, gradients): their light-dark() functions and
+// system colors are resolved in the element's color scheme.
+var cssSchemeColorProps = []string{
+	"background-image", "mask-image", "border-image-source", "list-style-image", "shape-outside", "box-shadow",
+	"text-shadow", "filter", "backdrop-filter", "scrollbar-color", "-webkit-box-reflect",
 }
 
 // cssComputeMathValue computes a math function of numbers, angles, times
@@ -1263,6 +1382,23 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 	if strings.Contains(spec, "url(") {
 		return c.cssResolveURLs(spec, base)
 	}
+	hasLen := false
+	if len(spec) > cssMemoKeyMax {
+		hasLen = cssHasRelLength(spec)
+	} else {
+		hasLen = cssHasRelLengthMemo.get(spec, func(s string) bool { return cssHasRelLength(s) })
+	}
+	if hasLen {
+		return c.cssComputeLengths(es, spec, false)
+	}
+	return spec
+}
+
+var cssHasRelLengthMemo cssMemo[string, bool]
+
+// cssHasRelLength reports whether a value has lengths to compute: a length
+// in a unit other than px (also in rect()), or a math function.
+func cssHasRelLength(spec string) bool {
 	vals := cssParseComponents(spec)
 	hasLen := false
 	var scan func(vals []cssValue)
@@ -1282,10 +1418,7 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 		}
 	}
 	scan(vals)
-	if hasLen {
-		return c.cssComputeLengths(es, spec, false)
-	}
-	return spec
+	return hasLen
 }
 
 func (c *Context) cssComputeImages(spec string, base *url.URL) string {
@@ -1320,7 +1453,7 @@ func cssComputeGradient(v *cssValue) {
 			}
 			x := p[0]
 			if _, kw, ok := cssParseColor(&x); ok && kw == "" && !(x.isToken(tkIdent) && cssGradientKeyword(x.tok.value)) {
-				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "")
+				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "", false) // (scheme resolved: cssSchemeIn)
 				continue
 			} else if ok && kw == "currentcolor" {
 				color = "currentcolor"
@@ -1800,6 +1933,32 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 		pd := c.cssGet(c.cssStyleOf(p, ""), "display")
 		if strings.Contains(pd, "flex") || strings.Contains(pd, "grid") {
 			return cssBlockify(spec)
+		}
+	}
+	// a legend is blockified, as in Chrome (Blink's StyleAdjuster)
+	if n.Namespace == "" && n.Data == "legend" {
+		return cssBlockify(spec)
+	}
+	// an inline box in another writing mode than its parent is an
+	// inline-block (css-writing-modes-4 §3.3)
+	if spec == "inline" {
+		if p := c.cssLayoutParent(n); p != nil && c.cssGet(c.cssStyleOf(p, ""), "writing-mode") != c.cssGet(es, "writing-mode") {
+			return "inline-block"
+		}
+	}
+	// A form control with a native appearance is an atomic box (Blink's
+	// LayoutTheme::AdjustStyle): the inline and table display types
+	// compute to inline-block, list-item and table to block.
+	if n.Namespace == "" && c.cssGet(es, "appearance") != "none" {
+		switch n.Data {
+		case "button", "input", "select", "textarea", "meter", "progress":
+			switch spec {
+			case "inline", "inline-table", "table-row-group", "table-header-group", "table-footer-group",
+				"table-row", "table-column-group", "table-column", "table-cell", "table-caption":
+				return "inline-block"
+			case "list-item", "table":
+				return "block"
+			}
 		}
 	}
 	return spec
