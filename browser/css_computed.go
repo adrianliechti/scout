@@ -103,8 +103,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return c.cssComputedShorthand(es, name)
 	}
 	if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
-		// a logical property's computed value is its physical twin's
-		name = c.cssFlowOf(es).physical(name)
+		// a logical property's computed value is its physical twin's,
+		// in the computed writing mode and direction
+		name = cssFlow{c.cssGet(es, "writing-mode"), c.cssGet(es, "direction") == "rtl"}.physical(name)
 	}
 	v := c.cssGet(es, name)
 	if tv, ok := c.cssTryComputed(es, name); ok {
@@ -993,6 +994,13 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return v
 		}
 		return "vertical-right" // (mixed's legacy name)
+	case "direction":
+		if cssTemporalInput(es) {
+			// Chrome sets a date or time input in its locale's
+			// direction, left to right for en-US, once its logical
+			// properties have taken the cascaded one (cssFlowOf)
+			return "ltr"
+		}
 	}
 	spec, base, inherit := c.cssSpecified(es, prop)
 	if inherit {
@@ -1966,6 +1974,21 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 
 // cssMenuList reports whether es is a drop-down <select> (not a list box)
 // with a native appearance.
+// cssTemporalInput reports whether es is the style of a date or time
+// input, whose fields Chrome lays out in the locale's direction
+// (MultipleFieldsTemporalInputTypeView::AdjustStyle).
+func cssTemporalInput(es *cssElemStyle) bool {
+	n := es.n
+	if es.pseudo != "" || n == nil || n.Type != html.ElementNode || n.Namespace != "" || n.Data != "input" {
+		return false
+	}
+	switch inputType(n) {
+	case "date", "time", "datetime-local", "month", "week":
+		return true
+	}
+	return false
+}
+
 func (c *Context) cssMenuList(es *cssElemStyle) bool {
 	n := es.n
 	if es.pseudo != "" || n == nil || n.Namespace != "" || n.Data != "select" || hasAttr(n, "multiple") {
