@@ -488,7 +488,9 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			order, v = f[0], strings.TrimSpace(strings.TrimPrefix(v, f[0]))
 		}
 		return [][2]string{{"position-try-order", order}, {"position-try-fallbacks", v}}, true
-	case "container", "text-emphasis":
+	case "text-emphasis":
+		return cssExpandEmphasis(vals)
+	case "container":
 		longs := cssWholeShorthands[name]
 		parts := cssSplitOn(vals, "/")
 		out := [][2]string{}
@@ -496,9 +498,6 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			v := "none"
 			if i == 1 {
 				v = "normal"
-				if name == "text-emphasis" {
-					v = "currentcolor"
-				}
 			}
 			if i < len(parts) {
 				v = cssSerializeValues(cssTrimWS(parts[i]))

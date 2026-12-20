@@ -394,7 +394,7 @@ text-decoration-line - a none
 text-decoration-skip-ink i k auto auto,none,all
 text-decoration-style - k solid solid,double,dotted,dashed,wavy
 text-decoration-thickness - l auto auto,from-font
-text-emphasis-color i c rgb(0,_0,_0) currentcolor
+text-emphasis-color i c currentcolor currentcolor
 text-emphasis-position i a over
 text-emphasis-style i a none
 text-indent i a 0px

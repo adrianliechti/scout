@@ -116,6 +116,12 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		if v == "auto" {
 			return c.cssGet(es, "color")
 		}
+	case "text-emphasis-color":
+		if v == "currentcolor" {
+			return c.cssGet(es, "color")
+		}
+	case "text-emphasis-style":
+		return cssResolveEmphasisStyle(v, c.cssGet(es, "writing-mode"))
 	case "letter-spacing":
 		if v == "0px" {
 			return "normal"
@@ -1007,6 +1013,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
 		// Chrome computes the flex-* positions to their flow-* names.
 		return cssFlowAlign(spec)
+	case "text-emphasis-style":
+		return cssComputeEmphasisStyle(spec)
+	case "text-emphasis-position":
+		return cssComputeEmphasisPosition(spec)
+	case "text-emphasis-color":
+		// currentcolor inherits as itself: the marks take the color of
+		// the text they are on (resolved by cssComputedValue and layout)
+		if strings.EqualFold(spec, "currentcolor") {
+			return "currentcolor"
+		}
+		return cssColorComputed(spec, c.cssGet(es, "color"))
 	case "overflow-x", "overflow-y":
 		// visible and clip compute to auto and hidden when the other
 		// axis is neither (css-overflow-3 §3.1)
