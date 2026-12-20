@@ -225,6 +225,15 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - The device profile (automation_profile.go) derives from the User-Agent
   the navigator, screen, client hints, media features (hover, pointer,
   resolution, color-gamut), plugins and `window.chrome`.
+- What scout cannot do is there as Chrome has it on a machine without
+  the hardware or service, rather than missing: WebRTC that negotiates
+  but gathers no ICE candidate (webrtc.js, with a real DTLS certificate
+  from rtc.go), media streams and recorders that carry no frames
+  (rtc.js), WebAuthn with no authenticator (credentials.js), WebGL and
+  WebGPU with no GPU (canvas.js fires webglcontextcreationerror; gpu.js
+  has the interfaces' members from a table generated from Chrome), push,
+  sync and background fetch with no push service or installed app
+  (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi
   `emulation.setTimezoneOverride`.

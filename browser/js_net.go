@@ -80,6 +80,7 @@ func (c *Context) installNetwork() {
 	c.installPerfNatives(n)
 	c.installNavTimingNatives(n) // perf_nav.go
 	c.installNavNatives(n)
+	c.installRTCNatives(n) // rtc.go
 	c.installWebCrypto(n)
 	c.installCanvasNatives(n)
 	c.installCanvas2D(n)       // canvas2d.go
