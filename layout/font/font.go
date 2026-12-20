@@ -365,8 +365,10 @@ func (f *Font) parseData(data []byte) error {
 	for r := rune(0); r < denseRunes; r++ {
 		f.dense[r] = f.lookupGlyph(&buf, r)
 	}
-	for r := rune(0x0900); r < 0x0f00 && !f.complex; r++ {
-		f.complex = f.dense[r].g != 0
+	for _, rg := range [...][2]rune{{0x0900, 0x0eff}, {0x1000, 0x109f}, {0x1780, 0x17ff}} {
+		for r := rg[0]; r <= rg[1] && !f.complex; r++ {
+			f.complex = f.dense[r].g != 0
+		}
 	}
 	f.other = map[rune]glyphInfo{}
 	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())

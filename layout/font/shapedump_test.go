@@ -17,7 +17,7 @@ func TestShapeDump(t *testing.T) {
 	}
 	scripts := map[string]*otScript{"deva": scriptDevanagari, "beng": scriptBengali, "guru": scriptGurmukhi,
 		"gujr": scriptGujarati, "orya": scriptOriya, "taml": scriptTamil, "telu": scriptTelugu,
-		"knda": scriptKannada, "mlym": scriptMalayalam, "thai": scriptThai, "lao": scriptLao}
+		"knda": scriptKannada, "mlym": scriptMalayalam, "thai": scriptThai, "lao": scriptLao, "khmr": scriptKhmer, "mymr": scriptMyanmar}
 	fonts := map[string]*Font{}
 	if os.Getenv("SCOUT_SHAPE_TRACE") != "" {
 		shapeTrace = func(msg string, b *otBuffer) {

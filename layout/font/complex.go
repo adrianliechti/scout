@@ -19,7 +19,14 @@ import (
 // nil otherwise.
 func complexScript(c rune) *otScript {
 	if c < 0x0900 || c > 0x0eff {
-		if c >= 0xa8e0 && c <= 0xa8ff {
+		switch {
+		case c < 0x1000:
+			return nil
+		case c <= 0x109f, c >= 0xa9e0 && c <= 0xa9ff, c >= 0xaa60 && c <= 0xaa7f:
+			return scriptMyanmar
+		case c >= 0x1780 && c <= 0x17ff, c >= 0x19e0 && c <= 0x19ff:
+			return scriptKhmer
+		case c >= 0xa8e0 && c <= 0xa8ff:
 			return scriptDevanagari // Devanagari Extended
 		}
 		return nil
