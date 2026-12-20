@@ -20,6 +20,7 @@ var (
 	controlGray  = color.NRGBA{0x76, 0x76, 0x76, 0xff}
 	controlBlue  = color.NRGBA{0x00, 0x75, 0xff, 0xff}
 	controlTrack = color.NRGBA{0xef, 0xef, 0xef, 0xff}
+	meterGreen   = color.NRGBA{0x10, 0x7c, 0x10, 0xff}
 	white        = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 )
 
@@ -62,6 +63,9 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 	}
 	if b.Field != nil {
 		p.textField(dst, b, cr)
+		return
+	}
+	if b.Style.WritingMode.Vertical() && p.verticalControl(dst, b, cr) {
 		return
 	}
 	switch n.Data {
@@ -332,7 +336,22 @@ func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool) {
 }
 
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
-	n := b.Node
+	frac := rangeFraction(b.Node)
+	th := 4 * p.s
+	cy := (r.y0 + r.y1) / 2
+	thumb := 16 * p.s
+	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
+	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
+	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(controlBlue))
+	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(controlTrack))
+	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
+	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
+	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(controlBlue))
+}
+
+// rangeFraction returns where a range input's value is between its
+// minimum and maximum (0 to 1).
+func rangeFraction(n *html.Node) float64 {
 	lo, hi, v := 0.0, 100.0, 50.0
 	if s, ok := attr(n, "min"); ok {
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
@@ -354,20 +373,33 @@ func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	if hi > lo {
 		frac = math.Max(0, math.Min(1, (v-lo)/(hi-lo)))
 	}
-	th := 4 * p.s
-	cy := (r.y0 + r.y1) / 2
-	thumb := 16 * p.s
-	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
-	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
-	p.fillRounded(dst, frect{track.x0, track.y0, tx, track.y1}, uniformRadii(th/2), p.col(controlBlue))
-	p.fillRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(controlTrack))
-	p.strokeRounded(dst, frect{tx, track.y0, track.x1, track.y1}, uniformRadii(th/2), p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
-	tr := frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2}
-	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(controlBlue))
+	return frac
 }
 
 func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 	n := b.Node
+	frac, determinate := barFraction(n)
+	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
+	fill := controlBlue
+	if n.Data == "meter" {
+		fill = meterGreen
+		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
+	}
+	p.fillRounded(dst, r, rad, p.col(controlTrack))
+	p.strokeRounded(dst, r, rad, p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
+	if !determinate {
+		return // indeterminate
+	}
+	if frac > 0 {
+		fr := r
+		fr.x1 = r.x0 + r.w()*frac
+		p.fillRounded(dst, fr, rad, p.col(fill))
+	}
+}
+
+// barFraction returns how full a meter or progress bar is (0 to 1), and
+// false for an indeterminate progress bar.
+func barFraction(n *html.Node) (float64, bool) {
 	val, hasVal := attr(n, "value")
 	v, _ := strconv.ParseFloat(strings.TrimSpace(val), 64)
 	lo, hi := 0.0, 1.0
@@ -383,36 +415,15 @@ func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
 	if hi > lo {
 		frac = math.Max(0, math.Min(1, (v-lo)/(hi-lo)))
 	}
-	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
-	fill := controlBlue
-	if n.Data == "meter" {
-		fill = color.NRGBA{0x10, 0x7c, 0x10, 0xff}
-		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
-	}
-	p.fillRounded(dst, r, rad, p.col(controlTrack))
-	p.strokeRounded(dst, r, rad, p.col(color.NRGBA{0xb2, 0xb2, 0xb2, 0xff}), math.Max(1, p.s))
-	if n.Data == "progress" && !hasVal {
-		return // indeterminate
-	}
-	if frac > 0 {
-		fr := r
-		fr.x1 = r.x0 + r.w()*frac
-		p.fillRounded(dst, fr, rad, p.col(fill))
-	}
+	return frac, n.Data != "progress" || hasVal
 }
 
 func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
 	text := st.ControlText
-	_, multiple := attr(b.Node, "multiple")
-	if sz, ok := attr(b.Node, "size"); ok {
-		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
-			multiple = true
-		}
-	}
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	if multiple {
+	if listBox(b.Node) {
 		// a list box: the options, one per line
 		m := f.Metrics(size)
 		y := r.y0 + m.Ascent
@@ -460,6 +471,17 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	p.fillPath(dst, &pa, p.col(st.Color))
 }
 
+// listBox reports whether a select shows its options as a list box.
+func listBox(n *html.Node) bool {
+	_, multiple := attr(n, "multiple")
+	if sz, ok := attr(n, "size"); ok {
+		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
+			multiple = true
+		}
+	}
+	return multiple
+}
+
 func options(n *html.Node) []string {
 	var out []string
 	var walk func(c *html.Node)
@@ -491,6 +513,10 @@ func options(n *html.Node) []string {
 func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 	st, field := b.Style, b.Field
 	if r.empty() || field.LineHeight <= 0 {
+		return
+	}
+	if st.WritingMode.Vertical() {
+		p.vTextField(dst, b, r)
 		return
 	}
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
@@ -653,9 +679,13 @@ func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect, text string
 	p.drawString(clip, text, f, obl, size, st, r.x0+p.s, y, 0, p.col(st.Color))
 	// the icon, about 11x12, 2px before the content box's end
 	cy := (r.y0 + r.y1) / 2
-	ic := frect{r.x1 - 13*p.s, cy - 6*p.s, r.x1 - 2*p.s, cy + 6*p.s}
+	p.dateIcon(dst, frect{r.x1 - 13*p.s, cy - 6*p.s, r.x1 - 2*p.s, cy + 6*p.s}, cy, clock, p.col(st.Color))
+}
+
+// dateIcon draws a date picker's calendar icon in ic, or a time
+// picker's clock, centered on cy.
+func (p *painter) dateIcon(dst *image.RGBA, ic frect, cy float64, clock bool, c color.NRGBA) {
 	lw := math.Max(1, math.Round(p.s))
-	c := p.col(st.Color)
 	if clock {
 		ic = frect{ic.x0, cy - 5.5*p.s, ic.x1, cy + 5.5*p.s}
 		p.strokeRounded(dst, ic, uniformRadii(ic.w()/2), c, lw)

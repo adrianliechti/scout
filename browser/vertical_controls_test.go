@@ -1,10 +1,14 @@
 package browser
 
 import (
+	"context"
+	"image"
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Form controls in vertical writing modes, which Chrome lays out and
@@ -169,5 +173,94 @@ ghi</textarea>`)
 	}
 	if g, want := strings.Join(got, " "), "6 4 9 1 6 4 1 9 4 6 0 6"; g != want {
 		t.Errorf("got  %s\nwant %s", g, want)
+	}
+}
+
+// TestVerticalControlPaint checks what vertical controls paint: a text
+// field's text runs down its length, a slider's thumb and a meter's fill
+// start at the inline start, the top, or the bottom when right to left,
+// and a menu list's chevron sits at the inline end.
+func TestVerticalControlPaint(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><body style="margin:0;font:16px Arial">
+<div style="writing-mode:vertical-rl;height:300px">
+<input id=t value="WWWWWWWW" style="font:16px Arial"><div style="block-size:10px"></div>
+<input id=r type=range value=20><div style="block-size:10px"></div>
+<input id=r2 type=range value=20 dir=rtl><div style="block-size:10px"></div>
+<meter id=m value=0.25></meter><div style="block-size:10px"></div>
+<meter id=m2 value=0.25 dir=rtl></meter><div style="block-size:10px"></div>
+<select id=s style="font-family:Arial"><option>One</select>
+</div>`); err != nil {
+		t.Fatal(err)
+	}
+	img, err := p.ScreenshotImage(ctx, ScreenshotOptions{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := func(id string) image.Rectangle {
+		var r image.Rectangle
+		p.Do(func(c *Context) {
+			v, _ := c.Evaluate(`(() => { const r = document.getElementById('` + id + `').getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom].map(Math.round).join() })()`)
+			f := strings.Split(v.String(), ",")
+			n := func(i int) int { v, _ := strconv.Atoi(f[i]); return v }
+			r = image.Rect(n(0), n(1), n(2), n(3))
+		})
+		return r
+	}
+	dark := func(c color.RGBA) bool { return c.R < 100 && c.G < 100 && c.B < 100 }
+	ink := func(r image.Rectangle, is func(color.RGBA) bool) image.Rectangle {
+		var out image.Rectangle
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				if is(img.RGBAAt(x, y)) {
+					out = out.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		return out
+	}
+	// the text: a column within the field's content box
+	t1 := box("t")
+	if in := ink(t1.Inset(3), dark); in.Dy() < 80 || in.Dx() > 14 || in.Min.Y > t1.Min.Y+6 {
+		t.Errorf("text ink %v in field %v: want a column from the top", in, t1)
+	}
+	blue := func(c color.RGBA) bool { return c.B > 200 && c.R < 60 && c.G < 160 }
+	// the thumb at 20% from the top, or the bottom
+	for _, tc := range []struct {
+		id  string
+		rtl bool
+	}{{"r", false}, {"r2", true}} {
+		r := box(tc.id)
+		want := r.Min.Y + 8 + int(0.2*float64(r.Dy()-16))
+		if tc.rtl {
+			want = r.Max.Y - 8 - int(0.2*float64(r.Dy()-16))
+		}
+		in := ink(r, blue)
+		// the thumb is the widest part of the blue
+		thumb := ink(image.Rect(r.Min.X, r.Min.Y, r.Min.X+2, r.Max.Y), blue)
+		if thumb.Empty() || (thumb.Min.Y+thumb.Max.Y)/2 < want-2 || (thumb.Min.Y+thumb.Max.Y)/2 > want+2 {
+			t.Errorf("#%s thumb %v (blue %v), want centered at y=%d", tc.id, thumb, in, want)
+		}
+	}
+	green := func(c color.RGBA) bool { return c.G > 100 && c.R < 60 && c.B < 60 }
+	for _, tc := range []struct {
+		id  string
+		rtl bool
+	}{{"m", false}, {"m2", true}} {
+		r := box(tc.id)
+		in := ink(r, green)
+		if in.Empty() || in.Dy() > r.Dy()/4+2 || !tc.rtl && in.Min.Y > r.Min.Y+1 || tc.rtl && in.Max.Y < r.Max.Y-1 {
+			t.Errorf("#%s fill %v in %v (right to left: %v)", tc.id, in, r, tc.rtl)
+		}
+	}
+	// the chevron in the last 12px, the text above it
+	s := box("s")
+	if in := ink(image.Rect(s.Min.X+1, s.Max.Y-14, s.Max.X-1, s.Max.Y-1), dark); in.Empty() || in.Dx() > 8 {
+		t.Errorf("select chevron ink %v in %v", in, s)
+	}
+	if in := ink(image.Rect(s.Min.X+1, s.Min.Y+1, s.Max.X-1, s.Max.Y-14), dark); in.Dy() < 15 {
+		t.Errorf("select text ink %v in %v", in, s)
 	}
 }
