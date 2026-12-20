@@ -24,7 +24,19 @@ import (
 // and decorations.
 func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 	st := b.Style
-	if fr.Text == "" || st.FontSize <= 0 {
+	if st.FontSize <= 0 {
+		return
+	}
+	if e := fr.Ellipsis; e != nil && e.Style != nil && e.Style.Visibility == layout.Visible {
+		// text-overflow's marker, after the last character that fits
+		ef, eobl := e.Style.Font()
+		defer p.drawVertical(dst, e.Text, ef, eobl, e.Style.FontSize*p.s, e.Style, p.fx(b, fr.Baseline), p.fy(b, e.X), 0, 0, p.col(e.Style.Color))
+	}
+	text := fr.Text
+	if fr.Trunc {
+		text = fr.Text[:fr.TruncN]
+	}
+	if text == "" {
 		return
 	}
 	f, obl := st.Font()
@@ -37,9 +49,13 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) 
 		dc = st.Color
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, deco color.NRGBA) {
-		p.drawVertical(dst, fr.Text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
+		p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
 		if st.Decoration != 0 {
-			p.decorateVertical(dst, st, f, size, x0+dx, y0+dy, w, h, deco)
+			dh := h
+			if fr.Trunc {
+				dh = fr.TruncW * p.s
+			}
+			p.decorateVertical(dst, st, f, size, x0+dx, y0+dy, w, dh, deco)
 		}
 	}
 	if len(st.TextShadow) > 0 {

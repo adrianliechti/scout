@@ -245,7 +245,7 @@ type Frag struct {
 // Ellipsis is the text-overflow marker of a line, drawn in the block
 // container's style after the line's last visible character.
 type Ellipsis struct {
-	X     float64 // document x of its start
+	X     float64 // document x of its start (y on a vertical line)
 	Text  string
 	Style *Style
 }

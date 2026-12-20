@@ -24,13 +24,30 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 	}
 	reset(b)
 	st := b.Style
+	// on vertical lines the inline axis is the y axis (the lines of
+	// sideways-lr, which run up, aside)
+	vert := st.WritingMode.Vertical()
 	// text-overflow, and the line a line clamp ends with (clampLines)
-	textOverflow := st.TextOverflow != 0 && st.OverflowX != OverflowVisible
+	clipsInline := st.OverflowX != OverflowVisible
+	if vert {
+		clipsInline = st.OverflowY != OverflowVisible
+	}
+	textOverflow := st.TextOverflow != 0 && clipsInline
 	forced := b.clampLine()
-	if !textOverflow && forced < 0 || st.RTL || len(b.Lines) == 0 || st.FontSize <= 0 || st.WritingMode.Vertical() {
-		return // (vertical lines: not supported)
+	if !textOverflow && forced < 0 || st.RTL || len(b.Lines) == 0 || st.FontSize <= 0 || st.WritingMode == SidewaysLR {
+		return
 	}
 	edge := b.ax + b.W - b.Border[Right] - b.Padding[Right]
+	if vert {
+		edge = b.ay + b.H - b.Border[Bottom] - b.Padding[Bottom]
+	}
+	// a fragment's start and length on the inline axis
+	span := func(fr *Frag) (float64, float64) {
+		if vert {
+			return fr.Y, fr.H
+		}
+		return fr.X, fr.W
+	}
 	type piece struct {
 		fr  *Frag
 		box *Box
@@ -55,15 +72,16 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 	const mark = "…"
 	run := f.NewRun(st.FontSize)
 	ew := 0.0
-	for _, r := range mark {
-		_, k, a := run.Glyph(r)
-		ew += k + a
+	for i := 0; i < len(mark); {
+		n, w := clusterIn(&run, st, uprightText(st), mark[i:])
+		ew += w
+		i += n
 	}
 	limit := edge - ew
 	for i, ps := range lines {
 		overflow := i == forced
 		for _, pc := range ps {
-			if textOverflow && pc.fr.X+pc.fr.W > edge+0.01 {
+			if x, w := span(pc.fr); textOverflow && x+w > edge+0.01 {
 				overflow = true
 				break
 			}
@@ -79,20 +97,21 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 			if pc.box.kind != kText {
 				continue
 			}
+			fx, fw := span(fr)
 			if firstText == nil {
 				firstText = fr
-				endX = fr.X
+				endX = fx
 			}
 			switch {
-			case cut || fr.X >= limit:
+			case cut || fx >= limit:
 				fr.Trunc, fr.TruncN, fr.TruncW = true, 0, 0
 				cut = true
-			case fr.X+fr.W <= limit+0.01:
-				last, endX = fr, fr.X+fr.W
+			case fx+fw <= limit+0.01:
+				last, endX = fr, fx+fw
 			default:
-				n, w := fitPrefix(pc.box.Style, fr.Text, fr.WordGap, limit-fr.X)
+				n, w := fitPrefix(pc.box.Style, fr.Text, fr.WordGap, limit-fx)
 				fr.Trunc, fr.TruncN, fr.TruncW = true, n, w
-				last, endX = fr, fr.X+w
+				last, endX = fr, fx+w
 				cut = true
 			}
 		}
@@ -120,12 +139,13 @@ func fitPrefix(st *Style, s string, wordGap, w float64) (int, float64) {
 		lim = 0
 	}
 	pen := 0.0
+	vert := uprightText(st)
 	for i := 0; i < len(s); {
 		if i >= lim {
 			lim = st.ShapeEnd(s, i)
 		}
-		_, n, kern, adv := run.GlyphCluster(s[i:lim])
-		end := pen + kern + adv
+		n, adv := clusterIn(&run, st, vert, s[i:lim])
+		end := pen + adv
 		if end > w+0.01 {
 			return i, pen
 		}
