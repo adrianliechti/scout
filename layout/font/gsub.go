@@ -412,5 +412,5 @@ func (f *Font) Ligature(s string, size float64) (g Glyph, adv float64, ok bool) 
 	if seg != nil {
 		g.Bold, g.Oblique = seg.Bold, seg.Oblique
 	}
-	return g, float64(u[0].adv) * size / face.upem, true
+	return g, float64(u[0].adv) * size / face.advUpem, true
 }

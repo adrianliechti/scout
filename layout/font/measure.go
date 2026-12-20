@@ -31,7 +31,7 @@ func (f *Font) NewRun(size float64) Run {
 	f.load()
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures}
 	if f.comp == nil {
-		r.scale = size / f.upem
+		r.scale = size / f.advUpem
 	}
 	return r
 }
@@ -68,7 +68,7 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.upem
+		scale = r.size / f.advUpem
 	}
 	gi := f.glyph(form)
 	if gi.g == 0 {
@@ -122,7 +122,7 @@ func ligating(t *ligTable, feats Features) bool {
 // run's scale in it.
 func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 	f, s := r.f.comp.pick(c)
-	return f, s, f.glyph(c), r.size / f.upem
+	return f, s, f.glyph(c), r.size / f.advUpem
 }
 
 // kerns reports whether the glyph of face f kerns against the previous
@@ -228,7 +228,7 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.upem
+		scale = r.size / f.advUpem
 	}
 	if t := f.lig; t != nil && r.Ligatures != 0 {
 		if gi := f.glyph(c); int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
@@ -336,7 +336,7 @@ func (f *Font) Advance(c rune, size float64) float64 {
 	if gi.g == 0 {
 		return Fallback(c) * size
 	}
-	return float64(gi.adv) * size / f.upem
+	return float64(gi.adv) * size / f.advUpem
 }
 
 // Measure returns the width of s at size px, with the font's default
