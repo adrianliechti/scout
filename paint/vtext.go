@@ -48,8 +48,11 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) 
 	if dc.A == 0 {
 		dc = st.Color
 	}
-	run := func(dst *image.RGBA, dx, dy float64, c, deco color.NRGBA) {
+	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
 		p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
+		if st.Emphasis != "" {
+			p.verticalEmphasis(dst, b, f, obl, text, base+dx, fr.Baseline, y0+dy, h, fr.WordGap*p.s, em)
+		}
 		if st.Decoration != 0 {
 			dh := h
 			if fr.Trunc {
@@ -59,10 +62,14 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) 
 		}
 	}
 	if len(st.TextShadow) > 0 {
-		ext := p.boxRect(b, fr.Rect).Inset(-int(math.Ceil(size / 2)))
-		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c) })
+		pad := size / 2
+		if st.Emphasis != "" {
+			pad = size // (the marks beside the text)
+		}
+		ext := p.boxRect(b, fr.Rect).Inset(-int(math.Ceil(pad)))
+		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
 	}
-	run(dst, 0, 0, p.col(st.Color), p.col(dc))
+	run(dst, 0, 0, p.col(st.Color), p.col(dc), p.col(st.EmphasisColor))
 }
 
 // drawVertical draws the text of a vertical fragment whose baseline is at

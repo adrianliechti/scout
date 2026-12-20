@@ -675,6 +675,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			}
 		}
 	}
+	if ems := get("text-emphasis-style"); ems != "none" && ems != "" {
+		lyEmphasis(st, cssResolveEmphasisStyle(ems, get("writing-mode")), get("text-emphasis-position"), get("text-emphasis-color"))
+	}
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
@@ -2627,6 +2630,48 @@ func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGB
 }
 
 // lyBlendModes are the mix-blend-mode keywords.
+// lyEmphasisMarks are the marks of text-emphasis-style's shapes, filled
+// and open (Chrome's ComputedStyle::TextEmphasisMarkString).
+var lyEmphasisMarks = map[string][2]string{
+	"dot": {"\u2022", "\u25e6"}, "circle": {"\u25cf", "\u25cb"}, "double-circle": {"\u25c9", "\u25ce"},
+	"triangle": {"\u25b2", "\u25b3"}, "sesame": {"\ufe45", "\ufe46"},
+}
+
+// lyEmphasis sets the text-emphasis of st, whose writing mode is set,
+// from the resolved text-emphasis-style (a shape, "open" and a shape, or
+// a string), text-emphasis-position and text-emphasis-color: the mark
+// and the side of the line it is on (in vertical writing modes, right is
+// the over side, but left in sideways-lr).
+func lyEmphasis(st *layout.Style, style, pos, color string) {
+	if strings.HasPrefix(style, `"`) {
+		if v := cssTrimWS(cssParseComponents(style)); len(v) == 1 && v[0].isToken(tkString) {
+			st.Emphasis = v[0].tok.value
+		}
+	} else {
+		shape, open := strings.CutPrefix(style, "open ")
+		st.Emphasis = lyEmphasisMarks[shape][boolIndex(open)]
+	}
+	switch {
+	case !st.WritingMode.Vertical():
+		st.EmphasisUnder = strings.HasPrefix(pos, "under")
+	case st.WritingMode == layout.SidewaysLR:
+		st.EmphasisUnder = !strings.HasSuffix(pos, "left")
+	default:
+		st.EmphasisUnder = strings.HasSuffix(pos, "left")
+	}
+	st.EmphasisColor = st.Color
+	if color != "currentcolor" {
+		st.EmphasisColor = lyColor(color)
+	}
+}
+
+func boolIndex(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // lyWritingModes are the writing modes by computed writing-mode (the
 // SVG 1.1 values compute to these).
 var lyWritingModes = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,

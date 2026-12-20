@@ -53,6 +53,9 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	} else {
 		contentH = lc.layoutBlockChildren(b, cw, cbH, f, fx+ox, fy+oy)
 	}
+	if lc.t.annot && !b.bfcRoot {
+		defer lc.annotEnd(b, f, contentH)
+	}
 	if b.bfcRoot {
 		if fb := f.bottom(); fb > oy+contentH {
 			contentH = fb - oy
@@ -353,6 +356,12 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 	var pending strut
 	first := true
 	var last *Box
+	// the room the box before leaves below its content, and what b leaves
+	// (ruby.go): with no content, the room above it
+	var sibSpace, endSpace float64
+	if lc.t.annot {
+		endSpace = annotStart(b, f)
+	}
 	for _, ch := range b.Children {
 		if ch.isOutOfFlow() {
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
@@ -421,9 +430,29 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 				off = nb - cy
 			}
 		}
+		if lc.t.annot {
+			// the room for the annotations over the first line of ch (or
+			// of the first box in it that its top margin collapses with):
+			// the margins collapsing there, and what the box before leaves
+			// (a first child's are those of its parent's top)
+			if collapseWithParent {
+				f.room.prev = 0
+			} else {
+				s := pending
+				s.addStrut(ts)
+				f.room = annotRoom{s.sum(), sibSpace}
+			}
+		}
 		lc.layout(ch, chc, f, cx+shiftX, cy+off)
 		ch.x = ox + shiftX + ch.Margin[Left]
 		ch.y = oy + off
+		if lc.t.annot {
+			sibSpace = 0
+			if !ch.bfcRoot && !lc.collapsesThrough(ch, cw) {
+				sibSpace = f.endSpace
+			}
+			endSpace = sibSpace
+		}
 		if lc.collapsesThrough(ch, cw) {
 			if !collapseWithParent {
 				pending.addStrut(ts)
@@ -443,6 +472,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		}
 	}
 	_ = last
+	f.endSpace = endSpace
 	if b.bottomCollapses() {
 		b.endStrut = pending
 		return y
@@ -493,12 +523,20 @@ func (lc *lctx) placeFloat(ch *Box, cw float64, f *floats, fx, fy, ox, oy, cx, c
 type floats struct {
 	list []floatBox
 	top  float64 // a float's top can't be above an earlier float's
-	// the bottom of the content of the formatting context's last line
-	// (its em box and annotations), in its coordinates, for the ruby
-	// annotations of the next (ruby.go)
-	lineLower float64
-	hasLine   bool
+	// For the ruby annotations and emphasis marks over the first line of a
+	// block (ruby.go): the room above the block laid out, set by its
+	// parent's layoutBlockChildren; endSpace, the room it leaves below its
+	// content for the next; lines, the lines laid out.
+	room     annotRoom
+	endSpace float64
+	lines    int
 }
+
+// annotRoom is the room above a block for the annotations over its first
+// line, as Chrome counts it in ComputeInitialBlockStartAnnotationSpace:
+// the margins collapsing at its top, and the room the block before it in
+// its parent leaves below its content.
+type annotRoom struct{ margins, prev float64 }
 
 type floatBox struct {
 	x0, y0, x1, y1 float64

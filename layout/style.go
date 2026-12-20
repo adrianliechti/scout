@@ -826,6 +826,14 @@ type Style struct {
 	RubyUnder      bool
 	RubyAlign      RubyAlign
 	RubyNoOverhang bool
+	// Emphasis is the mark of text-emphasis-style, "" for none: the first
+	// glyph of the string is set over each character of the text that
+	// takes one (emphasis.go), at half its size, on the line's over side
+	// or, EmphasisUnder, its under side (text-emphasis-position, by the
+	// writing mode), in EmphasisColor.
+	Emphasis      string
+	EmphasisUnder bool
+	EmphasisColor color.NRGBA
 	// LigaturesOff are the ligature features font-variant-ligatures and
 	// font-feature-settings turn off, LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
@@ -1184,6 +1192,7 @@ func Inherit(parent *Style) *Style {
 	s.IconFont = parent.IconFont
 	s.TextShadow = parent.TextShadow
 	s.RubyUnder, s.RubyAlign, s.RubyNoOverhang = parent.RubyUnder, parent.RubyAlign, parent.RubyNoOverhang
+	s.Emphasis, s.EmphasisUnder, s.EmphasisColor = parent.Emphasis, parent.EmphasisUnder, parent.EmphasisColor
 	return s
 }
 

@@ -421,7 +421,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 	if dc.A == 0 {
 		dc = st.Color
 	}
-	run := func(dst *image.RGBA, dx, dy float64, c, deco color.NRGBA) {
+	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
 		if icons {
 			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 			return
@@ -436,17 +436,24 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 		} else {
 			p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 		}
+		if st.Emphasis != "" && !icons {
+			p.emphasis(dst, b, f, obl, text, x+dx, y+dy, fr.Baseline, w*p.s, fr.WordGap*p.s, fr.RTL, em)
+		}
 		if d := st.Decoration & layout.DecoLineThrough; d != 0 {
 			p.decorate(dst, d, f, size, x+dx, y+dy, w*p.s, deco)
 		}
 	}
 	if len(st.TextShadow) > 0 {
-		ext := p.boxRect(b, layout.Rect{X: fr.X, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(size / 2)))
+		pad := size / 2
+		if st.Emphasis != "" {
+			pad = size // (the marks beside the text)
+		}
+		ext := p.boxRect(b, layout.Rect{X: fr.X, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(pad)))
 		p.glyphMasks = true
-		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c) })
+		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
 		p.glyphMasks = false
 	}
-	run(dst, 0, 0, p.col(st.Color), p.col(dc))
+	run(dst, 0, 0, p.col(st.Color), p.col(dc), p.col(st.EmphasisColor))
 }
 
 // ellipsis draws the text-overflow marker of a line in its block

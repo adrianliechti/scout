@@ -27,8 +27,8 @@ or as a Go library.
   Navigation API, cookies and storage.
 - **Layout and painting.** An approximate CSS layout engine (block, inline,
   flex, grid, tables, positioning, anchor positioning, containment and
-  content-visibility, ruby, vertical writing modes and logical
-  properties, transforms) gives elements real geometry
+  content-visibility, ruby and emphasis marks, vertical writing modes and
+  logical properties, transforms) gives elements real geometry
   for hit testing and renders screenshots, with filters, backdrop-filters,
   blend modes and clip-path shapes painted as Chrome paints them. Text is
   set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF

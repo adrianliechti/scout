@@ -1061,6 +1061,9 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
+	case "text-emphasis", "text-emphasis-style", "text-emphasis-position":
+		s, ok := cssNormalizeEmphasis(name, vals)
+		return s, ok, true
 	case "filter", "backdrop-filter":
 		s, ok := cssNormalizeFilter(vals)
 		return s, ok, true

@@ -23,6 +23,10 @@ func (b *Box) isRuby() bool {
 	return b != nil && b.kind == kInline && b.Style != nil && b.Style.Display == DisplayRuby
 }
 
+// rubyPart reports whether b is the base or the annotation of a ruby
+// column, whose lines are those of the ruby's line (lineContent).
+func rubyPart(b *Box) bool { return b.Parent != nil && b.Parent.kind == kRubyCol }
+
 // fixupRuby groups a ruby container's children into ruby columns: the
 // content before each annotation is its base; consecutive annotations
 // have empty bases.
@@ -241,60 +245,191 @@ func slideInline(b *Box, dx float64) {
 	walk(b)
 }
 
-// rubyLines is what laying out the lines of a block container with ruby
-// reads of the line before.
-type rubyLines struct {
-	lower float64 // the bottom of the previous line's content and annotations
+// annotLines is what laying out the lines of a block container with
+// ruby annotations or emphasis marks reads of the line before.
+type annotLines struct {
+	lower float64 // the block-end edge of the previous line's content and annotations
 	prev  bool    // there is a previous line
-	annot bool    // it has annotations
+	annot bool    // its annotations or emphasis marks reach past its block end
 }
 
-// rubySpacing returns how far a line (atoms, at y with baseline bl from
-// its top, in the content box at cy in its formatting context f) moves
-// down so that its annotations clear the content of the line before, in
-// the block or before it in the formatting context, and that line's
-// under-annotations clear its own, and updates rs. At the start of a
-// block they may overlap its padding and the margins above, not its
-// border; at the start of a formatting context they make room.
-func (lc *lctx) rubySpacing(d *ifcData, b *Box, atoms []atom, rs *rubyLines, f *floats, y, bl, oy, cy float64) float64 {
-	emA, emD := lc.metrics(b.Style).emBox()
+// annotSpacing returns how far a line (atoms, the line'th of b, at y with
+// height h and baseline bl from its top, in the content box at cy in its
+// formatting context f) moves down so that its annotations and emphasis
+// marks clear the content of the line before, in the block or before it
+// in the formatting context, and that line's clear its own, and updates
+// rs. At the start of a block they may overlap its padding and the
+// margins above, not its border; at the start of a formatting context
+// they make room.
+func (lc *lctx) annotSpacing(d *ifcData, b *Box, atoms []atom, line int, rs *annotLines, f *floats, y, h, bl, oy, cy float64) float64 {
 	top := oy + y
-	upper, lower := top+bl-emA, top+bl+emD
-	annot := false
-	for _, a := range atoms {
-		if a.kind != iAtomic {
-			continue
-		}
-		col := d.items[a.it].box
-		if col.kind != kRubyCol || len(col.Children) < 2 {
-			continue
-		}
-		ann := col.Children[1]
-		annot = true
-		upper, lower = math.Min(upper, col.y+ann.y), math.Max(lower, col.y+ann.y+ann.H)
-	}
+	upper, lower, endAnnot := lc.lineContent(d, b, atoms, line, top, h, bl)
 	var dy float64
-	switch {
-	case rs.prev:
-		if annot || rs.annot {
-			dy = math.Max(0, rs.lower-upper)
+	if rs.prev {
+		dy = math.Max(0, rs.lower-upper)
+	} else {
+		// the block's first line: the room above it
+		dy = math.Max(0, top-upper-annotStart(b, f))
+	}
+	rs.lower, rs.prev, rs.annot = lower+dy, true, endAnnot
+	return dy
+}
+
+// annotStart returns the room for the annotations over the first line
+// of block b in formatting context f: its padding and, unless a border or
+// the start of the formatting context is above it, the margins collapsing
+// at its top and the room the block before it leaves below its content
+// (layoutBlockChildren), as Chrome's ComputeInitialBlockStartAnnotationSpace
+// counts them.
+func annotStart(b *Box, f *floats) float64 {
+	pad := b.Padding[Top]
+	if f == nil || b.Border[Top] != 0 || b.bfcRoot {
+		return pad
+	}
+	return math.Max(pad, pad+f.room.margins+math.Max(0, f.room.prev))
+}
+
+// annotEnd sets the room block b (not a formatting context's root, its
+// content contentH high) leaves below its content for the annotations of
+// the line after it, from what its content leaves (f.endSpace): with
+// some, it also has its padding, as Chrome's BlockLayoutAlgorithm counts
+// it; with none, or a border below, none.
+func (lc *lctx) annotEnd(b *Box, f *floats, contentH float64) {
+	if f.endSpace <= 0 || b.Border[Bottom] != 0 {
+		f.endSpace = 0
+		return
+	}
+	f.endSpace += b.H - b.Border[Bottom] - b.Border[Top] - b.Padding[Top] - contentH
+}
+
+// lineContent returns the block-start and block-end edges of the content
+// of a line (the line'th of b, its atoms, at top, h high, its baseline bl
+// below the top) and whether annotations or emphasis marks set the
+// block-end one, as Chrome's ComputeAnnotationOverflow takes them: the
+// em boxes of its text (EmphasisEm), with the emphasis marks beyond them
+// and the annotations of its ruby columns. The edges stay inside the line
+// box but where marks or annotations reach out of it.
+func (lc *lctx) lineContent(d *ifcData, b *Box, atoms []atom, line int, top, h, bl float64) (upper, lower float64, endAnnot bool) {
+	// distances from the line's over edge, toward its under edge (the
+	// over side is the block end of vertical-lr lines)
+	flip := b.Style.WritingMode == VerticalLR
+	u := func(y float64) float64 {
+		if flip {
+			return top + h - y
 		}
-	case annot:
-		// the block's first line: after a line of its formatting context,
-		// what is between them; before any, its margin and padding (as
-		// Chrome: an empty block's height above doesn't count then)
-		avail := b.Padding[Top]
-		if b.Border[Top] == 0 {
-			if f != nil && f.hasLine {
-				avail = cy + y - f.lineLower
+		return y - top
+	}
+	over, under := u(top+bl), u(top+bl)
+	var hasOver, hasUnder bool
+	// ann: the annotation of a ruby column (at colY) the text is the base
+	// of, on the side of its emphasis marks, which go beyond it; dy: the
+	// offset of the text's container
+	text := func(tb *Box, m *fmetrics, fr *Frag, dy float64, ann *Box, colY float64) {
+		st := tb.Style
+		base := u(fr.rb + dy)
+		eo, eu := lc.emAdjust(st, m, fr.Text)
+		o, un := base-m.asc+eo, base+m.desc-eu
+		if st.Emphasis != "" {
+			mh := EmphasisSize(st.FontSize)
+			var ao, au float64 // the annotation's em box
+			if ann != nil {
+				top, bottom := annotationEm(ann)
+				t0, t1 := u(colY+ann.y+top), u(colY+ann.y+bottom)
+				ao, au = math.Min(t0, t1), math.Max(t0, t1)
+			}
+			if st.EmphasisUnder {
+				if ann != nil {
+					un = au
+				}
+				un += mh
+				hasUnder = true
 			} else {
-				avail += math.Max(0, b.Margin[Top])
+				if ann != nil {
+					o = ao
+				}
+				o -= mh
+				hasOver = true
 			}
 		}
-		dy = math.Max(0, top-upper-avail)
+		over, under = math.Min(over, o), math.Max(under, un)
 	}
-	rs.lower, rs.prev, rs.annot = lower+dy, true, annot
-	return dy
+	last := -1
+	for _, a := range atoms {
+		switch a.kind {
+		case iText:
+			if a.it == last {
+				continue
+			}
+			last = a.it
+			it := &d.items[a.it]
+			fr := it.box.Frags
+			for k := len(fr) - 1; k >= 0 && fr[k].Line == line; k-- {
+				text(it.box, it.m, &fr[k], 0, nil, 0)
+			}
+		case iAtomic:
+			ab := d.items[a.it].box
+			if ab.kind != kRubyCol {
+				// an atomic inline: its margin box's over edge, its height
+				// below the line's (Chrome's ComputeEmHeight); with emphasis
+				// marks of its own, theirs from its over edge, either way
+				// (Chrome's line item has no block size)
+				edge := math.Min(u(ab.y-ab.Margin[Top]), u(ab.y+ab.H+ab.Margin[Bottom]))
+				o, un := edge, ab.H
+				if st := ab.Style; st.Emphasis != "" {
+					if mh := EmphasisSize(st.FontSize); st.EmphasisUnder {
+						un, hasUnder = edge+mh, true
+					} else {
+						o, hasOver = edge-mh, true
+					}
+				}
+				over, under = math.Min(over, o), math.Max(under, un)
+				continue
+			}
+			if len(ab.Children) == 0 {
+				continue
+			}
+			base := ab.Children[0]
+			base.Walk(func(x *Box) bool {
+				if x.kind == kText {
+					m := lc.metrics(x.Style)
+					var ann *Box
+					if x.Style.Emphasis != "" {
+						ann = rubyAnnotation(x)
+					}
+					for k := range x.Frags {
+						text(x, m, &x.Frags[k], ab.y+base.y, ann, ab.y)
+					}
+				}
+				return true
+			})
+			if len(ab.Children) > 1 {
+				ann := ab.Children[1]
+				t0, t1 := u(ab.y+ann.y), u(ab.y+ann.y+ann.H)
+				t0, t1 = math.Min(t0, t1), math.Max(t0, t1)
+				over, under = math.Min(over, t0), math.Max(under, t1)
+				if t0+t1 < 2*u(top+bl) {
+					hasOver = true
+				} else {
+					hasUnder = true
+				}
+			}
+		}
+	}
+	// a line with less: its font size, centered
+	if fs := b.Style.FontSize; under-over < fs {
+		hl := math.Max(0, (h-fs)/2)
+		over, under = hl, h-hl
+	}
+	if over < 0 && !hasOver {
+		over = 0
+	}
+	if under > h && !hasUnder {
+		under = h
+	}
+	if flip {
+		return top + h - under, top + h - over, hasOver
+	}
+	return top + over, top + under, hasUnder
 }
 
 // shiftLine moves the fragments and atomic inlines of the line being laid

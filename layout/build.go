@@ -34,6 +34,8 @@ type builder struct {
 
 	// vertical: a box built has a vertical writing mode
 	vertical bool
+	// annot: a box built has ruby or emphasis marks
+	annot bool
 }
 
 // markerSrc is what a list item's marker is made from.
@@ -177,6 +179,9 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	}
 	if st.WritingMode.Vertical() {
 		bd.vertical = true
+	}
+	if st.Emphasis != "" || disp == DisplayRuby || disp == DisplayBlockRuby {
+		bd.annot = true
 	}
 	blockify := parent == nil || st.isOutOfFlow() || st.Float != FloatNone || parent.blockifiesItems()
 	if blockify {

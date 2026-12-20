@@ -56,6 +56,9 @@ type Tree struct {
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool
+	// annot: the tree has ruby or emphasis marks, which lines make room
+	// for (ruby.go)
+	annot bool
 	// principal: an HTML root's style, its body's, and the style its box
 	// takes from them (builder.principalStyle)
 	principal [3]*Style
@@ -149,6 +152,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	r := t.Root
 	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
 	t.vertical = bd.vertical || prev != nil && prev.vertical
+	t.annot = bd.annot || prev != nil && prev.annot
 	if t.vertical {
 		// the initial containing block takes the root's writing mode
 		// (css-writing-modes-4 §8)
@@ -396,6 +400,13 @@ type result struct {
 	// a block in flow: the layout placed no float in its block formatting
 	// context (else laying it out places them again)
 	noFloats bool
+	// a block in flow: the room for annotations above it, the room it
+	// left below its content and the lines it laid out (ruby.go)
+	// (annot: laid out in a tree with annotations, which computes them)
+	room     annotRoom
+	endSpace float64
+	lines    int
+	annot    bool
 }
 
 func (b *Box) result(c cons) result {
@@ -601,11 +612,19 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	c = c.normalize(b)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
-	if (b.bfcRoot || inFlow && b.cur.noFloats) && b.laidOut && b.cur.c == c && !noCache {
+	if (b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room && b.cur.annot == lc.t.annot) && b.laidOut && b.cur.c == c && !noCache {
 		// a measure since may have given b other values, and the parent
 		// other edges (flexBase, layoutGrid)
 		b.cur.apply(b)
+		if inFlow {
+			f.endSpace, f.lines = b.cur.endSpace, f.lines+b.cur.lines
+		}
 		return
+	}
+	var room annotRoom
+	lines := 0
+	if inFlow {
+		room, lines = f.room, f.lines
 	}
 	lc.layouts++
 	if b.wmRoot() {
@@ -623,6 +642,8 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	case inFlow:
 		b.cur, b.laidOut = b.result(c), true
 		b.cur.noFloats = len(f.list) == 0
+		// (the room for annotations it had, and left: ruby.go)
+		b.cur.room, b.cur.endSpace, b.cur.lines, b.cur.annot = room, f.endSpace, f.lines-lines, lc.t.annot
 	default:
 		b.laidOut = false
 	}
