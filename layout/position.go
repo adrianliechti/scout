@@ -34,7 +34,7 @@ func containerOf(b *Box) *Box {
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
-		if fixed && p.Style.containsFixed() && p.Parent != nil || !fixed && p.Style.containsAbs() {
+		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
 			r := p.PaddingBox()
 			if p.IsInline() {
 				r = p.BorderBox()
@@ -91,7 +91,7 @@ func (lc *lctx) placeAbs(b *Box) {
 	stx, sty := cx, cy
 	var cbBox *Box
 	for p := b.Parent; p != nil; p = p.Parent {
-		if b.Style.Position == PositionFixed && p.Style.containsFixed() && p.Parent != nil ||
+		if b.Style.Position == PositionFixed && p.Style.containsFixed() ||
 			b.Style.Position != PositionFixed && p.Style.containsAbs() {
 			cbBox = p
 			break

@@ -194,3 +194,32 @@ func TestBackgroundBlendMode(t *testing.T) {
 		}
 	}
 }
+
+// TestRootFixedContainingBlock checks which properties of the root element
+// make it the containing block of its fixed positioned descendants, which
+// then scroll with the page: its transform, perspective and containment
+// do, its filters and container-type don't (Chromium's geometry).
+func TestRootFixedContainingBlock(t *testing.T) {
+	_, p := newTestPage(t)
+	for _, tc := range []struct {
+		decl string
+		top  string // the fixed box's top after scrolling 500px
+	}{
+		{"transform:translateX(0)", "-490"},
+		{"perspective:100px", "-490"},
+		{"transform-style:preserve-3d", "-490"},
+		{"contain:paint", "-490"},
+		{"will-change:transform", "-490"},
+		{"will-change:contain", "-490"},
+		{"filter:blur(0px)", "10"},
+		{"backdrop-filter:blur(1px)", "10"},
+		{"will-change:filter", "10"},
+		{"container-type:inline-size", "10"},
+	} {
+		loadHTML(t, p, `<!doctype html><style>html{`+tc.decl+`}body{margin:0;height:3000px}
+#f{position:fixed;top:10px;left:0;width:50px;height:50px}</style><div style="height:100px"></div><div id=f></div>`)
+		if got := eval(t, p, `scrollTo(0, 500); String(Math.round(document.getElementById('f').getBoundingClientRect().top))`); got != tc.top {
+			t.Errorf("html{%s}: fixed box at %s, want %s", tc.decl, got, tc.top)
+		}
+	}
+}

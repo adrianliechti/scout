@@ -478,10 +478,14 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		get("filter") != "none" || get("backdrop-filter") != "none" || get("clip-path") != "none" ||
 		get("mask-image") != "none" || get("perspective") != "none" || get("transform-style") == "preserve-3d" ||
 		lyWillChangeIsolates(get("will-change"))
+	st.FixedCB = get("perspective") != "none" || get("transform-style") == "preserve-3d"
 	if pseudo != "" || documentElement(c.ownerDocument(n)) != n {
-		// (the root's filter doesn't contain its fixed descendants)
-		st.FixedCB = get("filter") != "none" || get("backdrop-filter") != "none" || get("perspective") != "none" ||
-			get("transform-style") == "preserve-3d" || lyWillChangeContains(get("will-change"))
+		st.FixedCB = st.FixedCB || get("filter") != "none" || get("backdrop-filter") != "none" ||
+			lyWillChangeContains(get("will-change"), true)
+	} else {
+		// the root's filters don't contain its fixed descendants; its
+		// transform, perspective and containment do (Chrome)
+		st.FixedCB = st.FixedCB || lyWillChangeContains(get("will-change"), false)
 	}
 
 	// text
@@ -863,12 +867,17 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 
 // lyWillChangeContains reports whether a will-change value names a
 // property whose non-initial values make the box the containing block of
-// its fixed positioned descendants, which makes it one (as in Chrome).
-func lyWillChangeContains(v string) bool {
+// its fixed positioned descendants, which makes it one (as in Chrome);
+// filters counts filter and backdrop-filter, which don't on the root.
+func lyWillChangeContains(v string, filters bool) bool {
 	for _, p := range strings.Split(v, ",") {
 		switch strings.TrimSpace(p) {
-		case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective", "contain":
+		case "transform", "translate", "rotate", "scale", "perspective", "contain":
 			return true
+		case "filter", "backdrop-filter":
+			if filters {
+				return true
+			}
 		}
 	}
 	return false
