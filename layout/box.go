@@ -86,8 +86,14 @@ type Box struct {
 	anonymous   bool
 	bfcRoot     bool  // establishes a block formatting context
 	styleMod    uint8 // how the box's style was made from its source's (restyle.go)
-	cont        *Box  // the first box of a split inline (block-in-inline)
-	container   *Box  // inline-level boxes: the block container of their line
+	// writing modes (writing.go): the writing mode of the coordinates
+	// the box is laid out in, and whether its geometry is mapped to
+	// physical coordinates (lg: its layout-space geometry, kept for the
+	// next layout)
+	owm       WritingMode
+	phys      bool
+	cont      *Box // the first box of a split inline (block-in-inline)
+	container *Box // inline-level boxes: the block container of their line
 	// styleOf is the element whose style a text run takes: its flat tree
 	// parent, which may have no box (display: contents)
 	styleOf *html.Node
@@ -142,24 +148,18 @@ type Box struct {
 	// content-visibility (contain.go): skip, it skips its contents; its
 	// last remembered content size on each axis (rem, hasRem)
 	skip   bool
+	inner  bool // being laid out in its own writing mode (writing.go)
 	rem    [2]float64
 	hasRem [2]bool
 	stick  *StickyConstraint // a sticky positioned box's (absPass)
 	text   *textData
 
-	// writing modes (writing.go): the writing mode of the coordinates
-	// the box is laid out in, whether its geometry is mapped to physical
-	// coordinates (and its layout-space geometry, kept for the next
-	// layout), and an out-of-flow box's static position mapped from a
-	// vertical container's coordinates
-	owm        WritingMode
-	phys       bool
+	// writing modes (writing.go): an out-of-flow box's static position
+	// mapped from a vertical container's coordinates, and an orthogonal
+	// flow's intrinsic contributions to its parent
 	lg         *logicalGeom
-	staticPhys staticPos
-	// inner: the box is being laid out in its own writing mode; orthoIntr
-	// are an orthogonal flow's intrinsic contributions to its parent
-	inner     bool
-	orthoIntr *[2]float64
+	staticPhys *staticPos
+	orthoIntr  *[2]float64
 
 	// marker of a list item (outside), painted, not laid out
 	Marker *Marker
@@ -204,10 +204,8 @@ type Marker struct {
 // Line is a line box.
 type Line struct {
 	X, Y, W, H float64 // document coordinates
-	Baseline   float64 // document y of the baseline (x when Vertical)
+	Baseline   float64 // document y of the baseline (x in a vertical writing mode)
 	rx, ry, rb float64 // relative to the container's border box
-	// Vertical: the line runs vertically (a vertical writing mode)
-	Vertical bool
 }
 
 // Frag is a fragment of an inline box or text run on one line. For text,
@@ -217,9 +215,6 @@ type Frag struct {
 	Rect
 	Line     int     // index in the container's Lines
 	Baseline float64 // document y (x when Vertical)
-	// Vertical: the fragment is on a vertical line (a vertical writing
-	// mode): its text runs down its rectangle, or up in sideways-lr
-	Vertical bool
 	// Text runs: the rendered (collapsed, transformed) text and its range
 	// of the node's data.
 	Text       string
@@ -229,6 +224,9 @@ type Frag struct {
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
+	// Vertical: the fragment is on a vertical line (a vertical writing
+	// mode): its text runs down its rectangle, or up in sideways-lr.
+	Vertical bool
 	// Inline boxes: whether the fragment has the box's start and end edges.
 	First, Last bool
 	// Text cut by text-overflow: only Text[:TruncN] (TruncW px wide) is

@@ -992,11 +992,12 @@ func atomicBaseline(b *Box) (float64, bool) {
 // placeInline sets the document positions of b's lines and of its inline
 // descendants' fragments; (ox, oy) is b's border-box origin (scrolled).
 func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
+	vertical := b.Style.WritingMode.Vertical()
 	for i := range b.Lines {
 		ln := &b.Lines[i]
 		ln.X, ln.Y = ox+ln.rx, oy+ln.ry
 		ln.Baseline = oy + ln.rb
-		if ln.Vertical {
+		if vertical {
 			ln.Baseline = ox + ln.rb
 		}
 	}

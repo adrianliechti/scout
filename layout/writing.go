@@ -225,7 +225,7 @@ func (lc *lctx) toLayout(b *Box, owm WritingMode) {
 		cw := wm
 		if ch.Style.isOutOfFlow() && ch.kind != kText {
 			cw = HorizontalTB
-			ch.staticPhys = staticPos{} // (toPhysical maps b's static positions)
+			ch.staticPhys = nil // (toPhysical maps b's static positions)
 		}
 		lc.toLayout(ch, cw)
 	}
@@ -234,8 +234,8 @@ func (lc *lctx) toLayout(b *Box, owm WritingMode) {
 // staticPos returns an out-of-flow box's static position relative to its
 // container, in physical coordinates.
 func (b *Box) staticPos() staticPos {
-	if b.staticPhys.set {
-		return b.staticPhys
+	if b.staticPhys != nil {
+		return *b.staticPhys
 	}
 	return b.static
 }
@@ -340,7 +340,6 @@ func (lc *lctx) toPhysical(b *Box, pw, ph float64) {
 			ln := &b.Lines[i]
 			ln.rx, ln.ry, ln.W, ln.H = physRect(wm, ln.rx, ln.ry, ln.W, ln.H, b.W, b.H)
 			ln.rb = physBlock(wm, ln.rb, b.W)
-			ln.Vertical = true
 		}
 	}
 	cw, ch := b.W, b.H
@@ -361,7 +360,7 @@ func (lc *lctx) toPhysical(b *Box, pw, ph float64) {
 				case SidewaysLR:
 					fy = 1 - s.fx
 				}
-				c.staticPhys = staticPos{x: x, y: y, w: w, h: h, fx: fx, fy: fy, set: true}
+				c.staticPhys = &staticPos{x: x, y: y, w: w, h: h, fx: fx, fy: fy, set: true}
 			}
 			continue
 		}
