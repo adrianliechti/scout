@@ -66,7 +66,9 @@ type Options struct {
 	// Items, if not nil, are the display items to paint in place of the
 	// tree's: a part of its display list, in paint order, with the starts
 	// and ends of the opacity groups around them. A compositor paints the
-	// layers it moves by itself this way.
+	// layers it moves by itself this way. PaintInto then leaves the tree's
+	// display list as it is (Tree.DisplayList builds it when the tree
+	// changed): several goroutines can paint one tree with their Items.
 	Items []layout.DisplayItem
 	// NoCanvas leaves out the canvas background (the root's or the
 	// body's): the image is transparent where no item paints, unless
@@ -136,9 +138,9 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 		return
 	}
 	clip := opt.area(t)
-	items := t.DisplayList() // built once, before painters share it
-	if opt.Items != nil {
-		items = opt.Items
+	items := opt.Items
+	if items == nil {
+		items = t.DisplayList() // built once, before painters share it
 	}
 	sh := &shared{}
 	bands := splitBands(r, opt.Parallel)
