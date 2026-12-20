@@ -778,14 +778,14 @@ func (c *Context) cssInstall() {
 		return js.Str(c.cssThisRule(this).selText), nil
 	}, func(this js.Value, v js.Value) error {
 		r := c.cssThisRule(this)
-		nested := r.parent != nil && (r.parent.kind == cssRuleStyle || r.parent.inStyleRule() || r.parent.kind == cssRuleScope)
+		nested := r.parent != nil && r.parent.relativeSelectors()
 		sl, ok := cssParseSelectorList(cssParseComponents(toStr(v)), nested)
 		if !ok {
 			return nil
 		}
 		r.sel = sl
 		r.selText = sl.String()
-		if r.parent != nil && (r.parent.kind == cssRuleStyle || r.parent.inStyleRule()) {
+		if r.parent != nil && r.parent.inStyleNesting() {
 			r.selText = sl.nestedString()
 		}
 		r.resolved, r.resolvedFor = nil, nil

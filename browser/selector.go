@@ -1631,6 +1631,8 @@ type selMatcher struct {
 	quirks   bool
 	nthCache map[nthKey]int64
 	hasMemo  map[hasKey]bool
+	// the scoping roots of @scope conditions, by element (css_cascade.go)
+	scopeRoots map[cssScopeRootsKey][]*html.Node
 }
 
 // newSelMatcher prepares matching for elements of ref's document; scope is

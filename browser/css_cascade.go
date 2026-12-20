@@ -728,6 +728,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			// top-level nested declarations act like `:where(:scope)`
 			return
 		}
+		// (in @scope, parents is cssScopeParents: :where(:scope))
 		cc.addBlock(parents, r.decls, r, sheet, layer, scope, true)
 	case cssRuleMedia:
 		if cc.c.cssMediaMatches(r.media) {
@@ -761,11 +762,21 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			layer.path(n)
 		}
 	case cssRuleScope:
+		// the prelude's :scope is the root of the @scope around (matched
+		// with it), its & the parent style rule's selector or, in an @scope,
+		// :where(:scope); the limit's selectors are relative to the root
 		cond := &cssScopeCond{parent: scope}
+		inScope := cssIsScopeParents(parents)
 		if r.scopeStart != nil {
 			for _, cs := range r.scopeStart.list {
-				for _, res := range cs.resolveNesting(parents) {
-					if l, err := compileSelector(res.matchText()); err == nil {
+				var res []*cssComplexSel
+				if inScope {
+					res = cs.resolveScoped()
+				} else {
+					res = cs.resolveNesting(parents)
+				}
+				for _, x := range res {
+					if l, err := compileSelector(x.matchText()); err == nil {
 						cond.start = append(cond.start, l)
 					}
 				}
@@ -776,8 +787,16 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		}
 		if r.scopeEnd != nil {
 			for _, cs := range r.scopeEnd.list {
-				if l, err := compileSelector(cs.matchText()); err == nil {
-					cond.end = append(cond.end, l)
+				var res []*cssComplexSel
+				if parents != nil && !inScope && cs.hasNesting() {
+					res = cs.resolveNesting(parents)
+				} else {
+					res = cs.resolveScoped()
+				}
+				for _, x := range res {
+					if l, err := compileSelector(x.matchText()); err == nil {
+						cond.end = append(cond.end, l)
+					}
 				}
 			}
 		}
@@ -787,7 +806,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			cc.sc.collectHas(l)
 			cc.sc.states = cssCollectStates(l, stateAny, nil, cc.sc.states)
 		}
-		cc.addRules(r.children, sheet, layer, nil, cond, depth+1)
+		cc.addRules(r.children, sheet, layer, cssScopeParents, cond, depth+1)
 	case cssRuleImport:
 		if r.importSheet == nil || !r.importSheet.loaded || !cc.c.cssMediaMatches(r.media) {
 			return
@@ -813,15 +832,29 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 	}
 }
 
+// cssScopeParents stands for the parent selectors of the rules directly in
+// an @scope rule: their selectors are scoped (cssComplexSel.resolveScoped),
+// and their nested declarations are :where(:scope)'s.
+var cssScopeParents = []*cssComplexSel{cssWhereScope}
+
+func cssIsScopeParents(parents []*cssComplexSel) bool {
+	return len(parents) == 1 && parents[0] == cssWhereScope
+}
+
 // resolvedSelectors returns the rule's selectors made absolute (cached).
 func (r *cssRule) resolvedSelectors(parents []*cssComplexSel) []*cssComplexSel {
-	if parents == nil {
+	if scoped := cssIsScopeParents(parents); parents == nil || scoped {
+		// (a rule is either at the top or in an @scope: the cache holds one)
 		if r.resolvedFor == r.sel && r.resolved != nil {
 			return r.resolved
 		}
 		var out []*cssComplexSel
 		for _, cs := range r.sel.list {
-			out = append(out, cs.resolveNesting(nil)...)
+			if scoped {
+				out = append(out, cs.resolveScoped()...)
+			} else {
+				out = append(out, cs.resolveNesting(nil)...)
+			}
 		}
 		r.resolved, r.resolvedFor = out, r.sel
 		return out
@@ -1035,6 +1068,9 @@ type cssMatched struct {
 	order  int
 	base   *url.URL
 	anim   uint8 // the animation or transition origin (css_anim.go), not a matched rule
+	// scope proximity: 0 outside @scope, else 0xffff less the generations
+	// between the element and its scoping root (the nearer, the stronger)
+	prox uint16
 }
 
 // The origins of the effect values css_anim.go adds to an element's
@@ -1314,7 +1350,7 @@ func cssMatchedKey(ms []cssMatched) string {
 		if m.inline {
 			flags |= 2
 		}
-		flags |= uint64(m.anim) << 2
+		flags |= uint64(m.anim)<<2 | uint64(m.prox)<<40
 		for _, x := range [...]uint64{uint64(uintptr(unsafe.Pointer(m.block))), uint64(uintptr(unsafe.Pointer(m.base))),
 			flags | uint64(uint32(m.ctx))<<8, uint64(int64(m.layer)), uint64(m.spec)<<32 | uint64(uint32(m.order))} {
 			b = binary.LittleEndian.AppendUint64(b, x)
@@ -1402,8 +1438,8 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 				continue
 			}
 		}
-		if c.cssEntryMatches(m, e, n) {
-			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
+		if ok, prox := c.cssEntryMatchesProx(m, e, n); ok {
+			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 		}
 	}
 	// a shadow host: its shadow tree's :host rules
@@ -1416,8 +1452,8 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 			if e.pseudo != pseudo {
 				continue
 			}
-			if c.cssEntryMatches(hm, e, n) {
-				out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
+			if ok, prox := c.cssEntryMatchesProx(hm, e, n); ok {
+				out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 			}
 		}
 	}
@@ -1445,53 +1481,134 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 }
 
 func (c *Context) cssEntryMatches(m *selMatcher, e *cssEntry, n *html.Node) bool {
-	if !m.matchList(e.compiled, n) {
-		return false
-	}
-	if e.scope != nil && !c.cssInScope(e.scope, n, m) {
-		return false
-	}
-	if e.cq != nil {
-		return c.cssContainerCondMatches(e.cq, n, e.pseudo != "")
-	}
-	return true
+	ok, _ := c.cssEntryMatchesProx(m, e, n)
+	return ok
 }
 
-// cssInScope checks an @scope condition: n must be a descendant (or self) of
-// a scoping root and not below a scoping limit.
-func (c *Context) cssInScope(sc *cssScopeCond, n *html.Node, m *selMatcher) bool {
-	var roots []*html.Node
-	if sc.rootIsScope {
-		if sc.owner != nil && sc.owner.Type == html.ElementNode {
-			roots = append(roots, sc.owner)
-		} else {
-			roots = append(roots, documentElement(c.doc))
+// cssEntryMatchesProx matches an entry against n, and returns the scope
+// proximity of the match (cssMatched.prox). A rule in @scope matches with
+// :scope set to one of n's scoping roots, the nearest first.
+func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
+	var prox uint16
+	if e.scope == nil {
+		if !m.matchList(e.compiled, n) {
+			return false, 0
 		}
-	}
-	for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-		for _, l := range sc.start {
-			if m.matchList(l, p) {
-				roots = append(roots, p)
+	} else {
+		top := m.scope
+		ok := false
+		for _, r := range c.cssScopeRoots(e.scope, n, m, top) {
+			cssSetScope(m, r)
+			if m.matchList(e.compiled, n) {
+				ok, prox = true, cssScopeProximity(r, n)
 				break
 			}
 		}
-	}
-	for _, r := range roots {
-		if r == nil || !containsNode(r, n) {
-			continue
+		cssSetScope(m, top)
+		if !ok {
+			return false, 0
 		}
-		limited := false
-		for p := n; p != nil && p != r; p = p.Parent {
-			for _, l := range sc.end {
-				if m.matchList(l, p) {
-					limited = true
+	}
+	if e.cq != nil {
+		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
+	}
+	return true, prox
+}
+
+// cssSetScope sets the element :scope matches.
+func cssSetScope(m *selMatcher, scope *html.Node) {
+	if m.scope != scope {
+		m.scope = scope
+		m.hasMemo = nil // :has() results may depend on it
+	}
+}
+
+// cssScopeProximity is cssMatched.prox for an element and its scoping root.
+func cssScopeProximity(root, n *html.Node) uint16 {
+	d := 0
+	for p := n; p != nil && p != root; p = p.Parent {
+		d++
+	}
+	return uint16(0xffff - min(d, 0xfffe))
+}
+
+type cssScopeRootsKey struct {
+	sc *cssScopeCond
+	n  *html.Node
+}
+
+// cssScopeRoots returns the scoping roots of an @scope condition that n is
+// in scope of, the nearest first: n and the ancestors that match the
+// scope's start, with no element matching its limit between them and n (n
+// included). The start of an @scope in another is matched with :scope set
+// to a root of the outer one, which the inner root must be in scope of;
+// top is the :scope of a top-level @scope's start (the document element).
+func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, top *html.Node) []*html.Node {
+	key := cssScopeRootsKey{sc, n}
+	if roots, ok := m.scopeRoots[key]; ok {
+		return roots
+	}
+	saved := m.scope
+	var roots []*html.Node
+	if sc.rootIsScope {
+		r := sc.owner
+		if r == nil || r.Type != html.ElementNode {
+			r = documentElement(c.doc)
+		}
+		if r != nil && containsNode(r, n) && (sc.parent == nil || len(c.cssScopeRoots(sc.parent, r, m, top)) > 0) {
+			roots = append(roots, r)
+		}
+	} else {
+		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
+			if c.cssIsScopeRoot(sc, p, m, top) {
+				roots = append(roots, p)
+			}
+		}
+	}
+	if len(sc.end) > 0 {
+		out := roots[:0]
+		for _, r := range roots {
+			cssSetScope(m, r)
+			limited := false
+			for p := n; p != nil && p != r && !limited; p = p.Parent {
+				for _, l := range sc.end {
+					if m.matchList(l, p) {
+						limited = true
+						break
+					}
 				}
 			}
-		}
-		if !limited {
-			if sc.parent != nil && !c.cssInScope(sc.parent, r, m) {
-				continue
+			if !limited {
+				out = append(out, r)
 			}
+		}
+		roots = out
+	}
+	cssSetScope(m, saved)
+	if m.scopeRoots == nil {
+		m.scopeRoots = map[cssScopeRootsKey][]*html.Node{}
+	}
+	m.scopeRoots[key] = roots
+	return roots
+}
+
+// cssIsScopeRoot reports whether p matches an @scope's start.
+func (c *Context) cssIsScopeRoot(sc *cssScopeCond, p *html.Node, m *selMatcher, top *html.Node) bool {
+	match := func() bool {
+		for _, l := range sc.start {
+			if m.matchList(l, p) {
+				return true
+			}
+		}
+		return false
+	}
+	if sc.parent == nil {
+		cssSetScope(m, top)
+		return match()
+	}
+	for _, pr := range c.cssScopeRoots(sc.parent, p, m, top) {
+		cssSetScope(m, pr)
+		if match() {
 			return true
 		}
 	}
@@ -1576,6 +1693,7 @@ type cssKey struct {
 	inline int
 	layer  int
 	spec   cssSpecificity
+	prox   uint16 // scope proximity, after specificity (css-cascade-6)
 	order  int
 }
 
@@ -1595,11 +1713,14 @@ func (a cssKey) less(b cssKey) bool {
 	if a.spec != b.spec {
 		return a.spec < b.spec
 	}
+	if a.prox != b.prox {
+		return a.prox < b.prox
+	}
 	return a.order < b.order
 }
 
 func cssKeyOf(m *cssMatched, important bool) cssKey {
-	k := cssKey{spec: m.spec, order: m.order}
+	k := cssKey{spec: m.spec, prox: m.prox, order: m.order}
 	switch {
 	case m.anim == cssOriginAnimation:
 		k.tier = 2

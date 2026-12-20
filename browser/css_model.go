@@ -215,9 +215,10 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 	if depth > cssMaxNesting {
 		return nil
 	}
-	inStyle := parent != nil && (parent.kind == cssRuleStyle || parent.inStyleRule())
+	// in a style rule (not in an @scope of one): Blink's kNesting context
+	inStyle := parent != nil && parent.inStyleNesting()
 	if !raw.at {
-		return bc.buildStyleRule(raw, parent, depth, inStyle)
+		return bc.buildStyleRule(raw, parent, depth, parent != nil && parent.relativeSelectors())
 	}
 	prelude := cssTrimWS(raw.prelude)
 	r := &cssRule{parent: parent, sheet: bc.sheet}
@@ -370,7 +371,8 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		r.name = prelude[0].tok.value
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
 	case "font-feature-values", "font-palette-values", "view-transition", "position-try":
-		if !raw.hasBody || inStyle {
+		// @view-transition is one of the nested group rules
+		if !raw.hasBody || inStyle && raw.name != "view-transition" {
 			return nil
 		}
 		switch raw.name {
@@ -383,6 +385,13 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		default:
 			r.kind = cssRulePositionTry
 		}
+		if r.kind == cssRulePositionTry || r.kind == cssRuleFontPaletteValues {
+			// named by one <dashed-ident>
+			if len(prelude) != 1 || !prelude[0].isToken(tkIdent) || !strings.HasPrefix(prelude[0].tok.value, "--") {
+				return nil
+			}
+			r.name = prelude[0].tok.value
+		}
 		r.prelude = cssRoundNumbers(cssSerializeValues(prelude))
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
 	default:
@@ -391,9 +400,29 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 	return r
 }
 
-func (r *cssRule) inStyleRule() bool {
+// inStyleNesting reports whether the rules in r (r included) are nested in
+// a style rule rather than in an @scope rule: whether the nearest style or
+// @scope rule is a style rule. Blink parses them as CSSNestingType::kNesting:
+// group rules hold declarations, only the nested group rules are allowed,
+// and @layer statements are not. In @scope (kScope) they are, and the group
+// rules nested in one hold rules of every kind but no declarations.
+func (r *cssRule) inStyleNesting() bool {
 	for p := r; p != nil; p = p.parent {
-		if p.kind == cssRuleStyle {
+		switch p.kind {
+		case cssRuleStyle:
+			return true
+		case cssRuleScope:
+			return false
+		}
+	}
+	return false
+}
+
+// relativeSelectors reports whether style rules in r (r included) take
+// relative selectors: whether r is a style or @scope rule or nested in one.
+func (r *cssRule) relativeSelectors() bool {
+	for p := r; p != nil; p = p.parent {
+		if p.kind == cssRuleStyle || p.kind == cssRuleScope {
 			return true
 		}
 	}
@@ -578,10 +607,7 @@ func (bc *cssBuildCtx) buildChildren(r *cssRule, raw *cssRawRule, depth int, inS
 	for _, cr := range cssRulesFromValues(raw.srcBody) {
 		cr := cr
 		child := bc.buildRule(&cr, r, depth+1, false)
-		if child != nil {
-			if child.kind == cssRuleImport || child.kind == cssRuleNamespace {
-				continue
-			}
+		if child != nil && cssAllowedChild(r, child.kind) {
 			r.children = append(r.children, child)
 		}
 	}
@@ -642,7 +668,7 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 		return nil
 	}
 	r := &cssRule{kind: cssRuleStyle, parent: parent, sheet: bc.sheet, sel: sl, selText: sl.String()}
-	if nested && parent != nil && (parent.kind == cssRuleStyle || parent.inStyleRule()) {
+	if nested && parent != nil && parent.inStyleNesting() {
 		r.selText = sl.nestedString()
 	}
 	blk := cssParseBlock(raw.srcBody, true)
@@ -659,7 +685,7 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 		if child == nil {
 			continue
 		}
-		if !cssAllowedInStyle(child.kind) {
+		if !cssAllowedChild(r, child.kind) {
 			continue
 		}
 		r.children = append(r.children, child)
@@ -684,7 +710,7 @@ func (bc *cssBuildCtx) buildNestedContents(r *cssRule, blk *cssBlock, depth int)
 		cur = nil
 		rr := blk.rules[item.idx]
 		child := bc.buildRule(&rr, r, depth+1, false)
-		if child == nil || !cssAllowedInStyle(child.kind) {
+		if child == nil || !cssAllowedChild(r, child.kind) {
 			continue
 		}
 		r.children = append(r.children, child)
@@ -700,11 +726,31 @@ func (bc *cssBuildCtx) buildNestedContents(r *cssRule, blk *cssBlock, depth int)
 	r.children = out
 }
 
-func cssAllowedInStyle(k cssRuleKind) bool {
+// cssAllowedChild reports whether a rule of kind k is kept in parent (a
+// group or style rule), as Blink's parser keeps it:
+//   - in a style rule, and in the group rules in one, the nested group rules
+//     and declarations;
+//   - in an @scope rule in a style rule, the same and @layer statements;
+//   - in any other @scope rule, declarations and rules of every kind but
+//     @import and @namespace;
+//   - in other group rules, rules of every kind but @import and @namespace.
+func cssAllowedChild(parent *cssRule, k cssRuleKind) bool {
+	switch k {
+	case cssRuleImport, cssRuleNamespace:
+		return false
+	case cssRuleNestedDecls:
+		return parent.kind == cssRuleScope || parent.inStyleNesting()
+	}
+	inStyle := parent.inStyleNesting()
+	if !inStyle && (parent.kind != cssRuleScope || parent.parent == nil || !parent.parent.inStyleNesting()) {
+		return true
+	}
 	switch k {
 	case cssRuleStyle, cssRuleMedia, cssRuleSupports, cssRuleContainer, cssRuleLayerBlock, cssRuleScope,
-		cssRuleStartingStyle, cssRuleNestedDecls:
+		cssRuleStartingStyle, cssRuleViewTransition:
 		return true
+	case cssRuleLayerStatement:
+		return !inStyle
 	}
 	return false
 }
@@ -927,7 +973,7 @@ func cssParseOneRule(c *Context, sheet *cssSheet, text string, parent *cssRule, 
 		return nil, "SyntaxError"
 	}
 	var raw cssRawRule
-	inStyle := parent != nil && (parent.kind == cssRuleStyle || parent.inStyleRule())
+	inStyle := parent != nil && parent.inStyleNesting()
 	if p.peek().typ == tkAtKeyword {
 		raw = p.consumeAtRule(false)
 	} else {
@@ -971,7 +1017,7 @@ func cssParseOneRule(c *Context, sheet *cssSheet, text string, parent *cssRule, 
 		}
 		return nil, "SyntaxError"
 	}
-	if inStyle && !cssAllowedInStyle(r.kind) {
+	if parent != nil && !cssAllowedChild(parent, r.kind) {
 		return nil, "HierarchyRequestError"
 	}
 	return r, ""

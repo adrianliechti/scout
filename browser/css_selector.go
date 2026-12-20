@@ -622,6 +622,44 @@ func (cs *cssComplexSel) hasNesting() bool {
 	return false
 }
 
+// hasScope reports whether a selector holds :scope, in any compound or
+// argument.
+func (cs *cssComplexSel) hasScope() bool {
+	for _, comp := range cs.compounds {
+		for _, s := range comp.simples {
+			if s.kind == cssSelPseudo && s.name == "scope" {
+				return true
+			}
+			for _, sub := range s.sub {
+				if sub.hasScope() {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// cssWhereScope is :where(:scope): what & stands for in an @scope rule, and
+// what the selectors in one are relative to.
+var cssWhereScope = &cssComplexSel{
+	compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "where", text: ":where(:scope)",
+		sub: []*cssComplexSel{{compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "scope", text: ":scope"}}}}, combs: []string{""}}}}}}},
+	combs: []string{""},
+}
+
+// resolveScoped makes a selector of a style rule in @scope absolute, as
+// css-cascade-6 scopes it: & is :where(:scope), and a selector that starts
+// with a combinator or holds neither & nor :scope is relative to the
+// scoping root (`.b` is `:where(:scope) .b`, and does not match the root).
+// The caller matches it with :scope set to the root.
+func (cs *cssComplexSel) resolveScoped() []*cssComplexSel {
+	if cs.combs[0] == "" && !cs.hasNesting() && cs.hasScope() {
+		return []*cssComplexSel{cs}
+	}
+	return cs.resolveNesting([]*cssComplexSel{cssWhereScope})
+}
+
 // resolveNesting makes a nested selector absolute: `&` is replaced by the
 // parent selector, and a selector without `&` is relative to it. The result
 // is a list because a parent list is expanded rather than wrapped in :is().
