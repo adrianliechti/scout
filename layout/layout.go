@@ -402,9 +402,11 @@ type result struct {
 	noFloats bool
 	// a block in flow: the room for annotations above it, the room it
 	// left below its content and the lines it laid out (ruby.go)
+	// (annot: laid out in a tree with annotations, which computes them)
 	room     annotRoom
 	endSpace float64
 	lines    int
+	annot    bool
 }
 
 func (b *Box) result(c cons) result {
@@ -610,7 +612,7 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	c = c.normalize(b)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
-	if (b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room) && b.laidOut && b.cur.c == c && !noCache {
+	if (b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room && b.cur.annot == lc.t.annot) && b.laidOut && b.cur.c == c && !noCache {
 		// a measure since may have given b other values, and the parent
 		// other edges (flexBase, layoutGrid)
 		b.cur.apply(b)
@@ -641,7 +643,7 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		b.cur, b.laidOut = b.result(c), true
 		b.cur.noFloats = len(f.list) == 0
 		// (the room for annotations it had, and left: ruby.go)
-		b.cur.room, b.cur.endSpace, b.cur.lines = room, f.endSpace, f.lines-lines
+		b.cur.room, b.cur.endSpace, b.cur.lines, b.cur.annot = room, f.endSpace, f.lines-lines, lc.t.annot
 	default:
 		b.laidOut = false
 	}
