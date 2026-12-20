@@ -16,7 +16,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image"
 	"image/png"
+	"slices"
 	"sync"
 	"syscall/js"
 
@@ -63,6 +65,8 @@ type view struct {
 	// painted holds a token while the page may take a frame: it applied
 	// the last one (canvas frames are deltas, as on the desktop)
 	painted chan struct{}
+	visit   int64
+	visits  []engine.Suggestion // this page's recent history, in memory
 }
 
 // receive queues a message of the page for run. It must not block: it
@@ -100,7 +104,11 @@ func (v *view) run() {
 				t.SetHidden(in.Hidden)
 				continue
 			}
-			in.apply(t)
+			if in.Type == "suggest" {
+				v.post("suggestions", v.suggest(in))
+			} else {
+				in.apply(t)
+			}
 		}
 	}
 }
@@ -138,18 +146,62 @@ func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 	js.Global().Call("postMessage", buf, []any{buf})
 }
 
-func (v *view) ShowLocation(loc engine.Location) {
-	var icon string
-	if loc.Icon != nil {
+// The web app has a single tab. Only the latest visit can receive a
+// title or icon update from the engine.
+func (v *view) Visit(url, title string) int64 {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.visit++
+	if len(v.visits) == 256 {
+		v.visits = slices.Delete(v.visits, 0, 1)
+	}
+	v.visits = append(v.visits, engine.Suggestion{URL: url, Title: title})
+	return v.visit
+}
+
+func (v *view) Retitle(id int64, title string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.visit == id {
+		v.visits[len(v.visits)-1].Title = title
+	}
+}
+
+func (v *view) Favicon(id int64, icon *image.RGBA) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.visit == id {
+		v.visits[len(v.visits)-1].Icon = iconURL(icon)
+	}
+}
+
+func (v *view) suggest(in input) engine.Suggestions {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return engine.Suggest(in.Seq, in.Text, func(yield func(engine.Suggestion) bool) {
+		for _, page := range slices.Backward(v.visits) {
+			if !yield(page) {
+				break
+			}
+		}
+	})
+}
+
+func iconURL(icon *image.RGBA) string {
+	if icon != nil {
 		var buf bytes.Buffer
-		if png.Encode(&buf, loc.Icon) == nil {
-			icon = "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+		if png.Encode(&buf, icon) == nil {
+			return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 		}
 	}
+	return ""
+}
+
+func (v *view) ShowLocation(loc engine.Location) {
 	v.post("location", struct {
 		URL, Title, Icon       string
 		Back, Forward, Loading bool
-	}{loc.URL, loc.Title, icon, loc.CanGoBack, loc.CanGoForward, loc.Loading})
+	}{loc.URL, loc.Title, iconURL(loc.Icon), loc.CanGoBack, loc.CanGoForward, loc.Loading})
 }
 
 func (v *view) ShowHover(cursor, link string) {

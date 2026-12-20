@@ -878,11 +878,13 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		u := *c.url
 		target = &u
 	} else {
-		u, err := c.resolve(action)
-		if err != nil {
+		// Use the same URL as form.action. In particular, net/url leaves
+		// spaces in a POST action's query, making the request invalid.
+		u := c.parseURLW(action)
+		if u == nil {
 			return
 		}
-		target = u
+		target = u.toNetURL()
 	}
 	enctype, _ := pick("formenctype", "enctype")
 	enctype = strings.ToLower(enctype)
@@ -914,6 +916,7 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		req.url = target
 	} else {
 		req.method = http.MethodPost
+		req.origin = c.origin()
 		req.url = target
 		switch enctype {
 		case "multipart/form-data":

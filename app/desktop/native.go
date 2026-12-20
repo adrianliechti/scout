@@ -26,6 +26,7 @@ type nativePage struct {
 	// of the page
 	ratio, zoom, scale float64
 	hidden             bool
+	cover              float64 // height covered by the omnibar, in window CSS px
 	x, y               float64 // the page's scroll position
 	seq                uint64
 	// a pinch magnifies the viewport pinch times, showing it from vx, vy
@@ -61,6 +62,8 @@ func (n *nativePage) viewport(in input) {
 		}
 	case "hidden":
 		n.hidden = in.Hidden
+	case "cover":
+		n.cover = min(8192, max(0, in.Height))
 	case "scroll":
 		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y, in.Seq
 		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
@@ -189,6 +192,15 @@ func (n *nativePage) present() error {
 		}
 	}
 	order = n.appendOverlays(order)
+	// Native layers sit above the web view. Clip off just the strip the
+	// omnibar covers, keeping every layer at its original window position.
+	if !n.hidden && n.cover > 0 {
+		dy := min(bounds.Dy(), n.pixel(n.cover))
+		bounds.Min.Y += dy
+		for i := range order {
+			order[i].Bounds = order[i].Bounds.Sub(image.Pt(0, dy))
+		}
+	}
 	return n.surface.Present(bounds, order)
 }
 

@@ -464,6 +464,7 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	nc.referrer = res.referrer
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
+	nc.setRefresh(res.refresh)
 	nc.load()
 }
 

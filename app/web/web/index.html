@@ -7,6 +7,7 @@
   <title>Scout</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="omnibar.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -27,9 +28,11 @@
     <form>
       <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
       <input id="address" aria-label="Address" placeholder="Search DuckDuckGo or enter an address"
+             role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false"
              autocomplete="off" autocapitalize="off" spellcheck="false">
       <button id="zoom" type="button" hidden title="Actual Size"></button>
     </form>
+    <div id="suggestions" role="listbox" aria-label="Address suggestions" hidden></div>
     <span id="direct" hidden title="This page is served without Scout's proxy: Scout can load only the sites that allow cross-origin requests, without cookies">No proxy</span>
   </nav>
   <main>

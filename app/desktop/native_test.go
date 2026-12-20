@@ -64,6 +64,23 @@ func TestNativePresentation(t *testing.T) {
 		t.Fatalf("wrong viewport, order or scaling: %v %+v", s.bounds, s.layers)
 	}
 	old := s.layers
+	// The omnibar clips the page in window coordinates. It must not
+	// move the content, including fixed layers, or reupload its pixels.
+	n.viewport(input{Type: "cover", Height: 60})
+	show(3)
+	if s.bounds != image.Rect(0, 216, 480, 426) {
+		t.Fatalf("covered viewport: %v", s.bounds)
+	}
+	for i, l := range s.layers {
+		if l.Bounds.Add(image.Pt(0, 90)) != old[i].Bounds || len(l.Updates) > 0 {
+			t.Fatalf("covered layer %d: %+v", i, l)
+		}
+	}
+	n.viewport(input{Type: "cover"})
+	show(3)
+	if s.bounds.Min.Y != 126 || s.layers[2].Bounds != old[2].Bounds {
+		t.Fatal("dismissing the omnibar did not restore the surface")
+	}
 	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 100}, Seq: 2})
 	show(3)
 	for i, y := range []int{-150, 0, 15} {

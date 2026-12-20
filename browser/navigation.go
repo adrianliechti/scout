@@ -1128,6 +1128,10 @@ func (c *Context) stopLoading() {
 	if !c.fullyActive() {
 		return
 	}
+	if c.refresh != nil {
+		c.clearTimer(c.refresh.timer)
+		c.refresh = nil
+	}
 	p := c.page
 	if c.isTopTraversable() && p.ctx == c && p.pendingNav != nil {
 		p.pendingNav = nil

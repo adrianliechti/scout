@@ -539,12 +539,16 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 			scripts = append(scripts, n)
 		} else if isTag(n, "link") {
 			c.linkConnected(n)
+		} else if isTag(n, "meta") {
+			c.metaConnected(n)
 		}
 		walkDescendants(n, func(d *html.Node) bool {
 			if isScriptElement(d) {
 				scripts = append(scripts, d)
 			} else if isTag(d, "link") {
 				c.linkConnected(d)
+			} else if isTag(d, "meta") {
+				c.metaConnected(d)
 			}
 			return true
 		})

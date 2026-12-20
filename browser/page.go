@@ -124,6 +124,7 @@ type navRequest struct {
 	method      string
 	body        []byte
 	contentType string
+	origin      string // the submitting document's origin for a POST
 	referrer    navigationReferrer
 	noopener    bool    // a new window it opens has no opener (rel, target=_blank)
 	content     *string // literal document content (about:blank, setContent)
@@ -906,6 +907,7 @@ func (p *Page) navigate(req *navRequest) {
 	p.emit(FrameEvent{Kind: FrameCommitted, Frame: Frame{p.pf().top}, URL: res.url.String(), LoaderID: loaderID, Context: c})
 	commit(loaderID, nil)
 
+	c.setRefresh(res.refresh)
 	c.load()
 }
 

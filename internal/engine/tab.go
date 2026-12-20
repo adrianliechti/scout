@@ -1146,9 +1146,15 @@ func (t *Tab) showLocation(loc Location) {
 // stay as they are, host names get a scheme, anything else is searched for.
 func resolveInput(s string) string {
 	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
+	if u := addressURL(s); u != "" || s == "" {
+		return u
 	}
+	return SearchURL(s)
+}
+
+// addressURL returns "" for search terms. The omnibar uses the same
+// decision as Navigate to label the action for the typed text.
+func addressURL(s string) string {
 	if strings.EqualFold(strings.TrimSuffix(s, "/"), HistoryURL) {
 		return historyURL
 	}
@@ -1167,7 +1173,7 @@ func resolveInput(s string) string {
 			return "https://" + s
 		}
 	}
-	return SearchURL(s)
+	return ""
 }
 
 // SearchURL is the address of a web search for text.

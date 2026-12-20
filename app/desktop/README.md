@@ -34,8 +34,9 @@ frame left it, as Chrome's compositor does.
 authenticated loopback server. Tabs share cookies and storage through
 one `browser.Browser`, with separate history, scroll positions and
 inspectors. Tabs in private windows use a separate browser. A hidden tab
-stops painting. Closing its socket releases the page. Closing the last tab
-opens the start page.
+stops painting. Closing its socket releases the page. Closing the last
+web page opens the start page. When the only tab is blank or on the
+start page, its close button disappears and Close Tab is disabled.
 
 [`main.go`](main.go) gives the `browser.Browser` an HTTP cache on disk
 (`browser.DirCache`) in `Scout/http` under the user's cache directory, so
@@ -66,6 +67,20 @@ share a `browser.Browser` of their own, with an HTTP cache in memory and
 no storage on disk. Their visits are left out of History. A private
 window's new windows and links opened in a new window are private too.
 What its pages stored goes when the last private window closes.
+
+### Address bar
+
+Click the address bar or press ⌘L (Ctrl+L on Windows) to see up to six
+recent pages. Type to match words in titles and addresses. Address
+prefixes rank first, followed by title prefixes, with frequent and recent
+visits breaking ties. Suggestions come from local History. Private
+windows show only the search or navigation action.
+
+Enter opens the address or searches DuckDuckGo for the text you typed.
+Use ↑ and ↓ to preview a suggestion and Enter to open it, or click it.
+Middle-click or ⌘-click (Ctrl-click on Windows) opens a background tab.
+Escape dismisses suggestions and restores your typing. Press it again
+to return to the page.
 
 ### History
 

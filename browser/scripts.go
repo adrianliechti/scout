@@ -619,6 +619,7 @@ func (c *Context) afterParsing() {
 		c.dispatch(c.window, ev)
 		c.emitFrame(FrameLoaded)
 		c.page.onDocumentLoaded(c)
+		c.startRefresh()
 	})
 }
 

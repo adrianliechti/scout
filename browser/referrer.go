@@ -99,7 +99,10 @@ type navigationReferrer struct {
 
 func (c *Context) navigationReferrer(n *html.Node) navigationReferrer {
 	source := c.referrerSource()
-	if source == nil || n != nil && hasToken(attr(n, "rel"), "noreferrer") {
+	if n != nil && hasToken(attr(n, "rel"), "noreferrer") {
+		return navigationReferrer{policy: "no-referrer"}
+	}
+	if source == nil {
 		return navigationReferrer{}
 	}
 	var policy string

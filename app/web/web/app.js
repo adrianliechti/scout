@@ -3,6 +3,7 @@
 // takes the place of the desktop app's socket: it gets page.js's input as
 // JSON, and posts frames (ArrayBuffers) and events (JSON) back.
 import { Page, zoomLevels } from './page.js';
+import { omnibar } from './omnibar.js';
 
 const byId = id => document.getElementById(id);
 const address = byId('address'), reload = byId('reload'), status = byId('status');
@@ -49,6 +50,7 @@ async function start() {
         break;
       }
       case 'location': showLocation(Data); break;
+      case 'suggestions': bar.show(Data); break;
       case 'hover':
         page.view.style.cursor = Data.Cursor;
         output.textContent = Data.Link;
@@ -154,19 +156,12 @@ byId('forward').onclick = () => send('forward');
 reload.onclick = () => send(loc.Loading ? 'stop' : 'reload');
 byId('home').onclick = () => send('home');
 byId('zoom').onclick = () => zoom(0);
-address.onfocus = () => address.select();
-address.onkeydown = e => {
-  if (e.key !== 'Escape') return;
-  address.value = loc.URL;
-  page.view.focus();
-};
-address.form.onsubmit = e => {
-  e.preventDefault();
-  const Text = address.value.trim();
-  if (!Text) return;
-  send('navigate', { Text });
-  page.view.focus();
-};
+const bar = omnibar(address, {
+  send,
+  current: () => loc.URL,
+  focusPage: () => page.view.focus(),
+  open: Text => send('navigate', { Text }),
+});
 
 // The browser's shortcuts for the page go to Scout's page (reloading this
 // one would restart Scout).
@@ -175,7 +170,7 @@ addEventListener('keydown', e => {
   let action;
   if (mod && !e.altKey && !e.shiftKey) {
     action = {
-      l: () => { address.focus(); address.select(); },
+      l: () => bar.focus(),
       r: () => send('reload'),
       '=': () => zoom(1), '+': () => zoom(1), '-': () => zoom(-1), '0': () => zoom(0),
       '[': () => send('back'), ']': () => send('forward'),

@@ -1,0 +1,38 @@
+nav { position: relative; z-index: 1; }
+form:has(#address:focus) { outline-width: 1.5px; }
+#suggestions {
+  position: absolute;
+  top: calc(100% + 1px);
+  inset-inline: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px var(--right, 9px) 4px var(--left, 9px);
+  color: var(--dim);
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
+  cursor: default;
+}
+#suggestions [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 5px;
+}
+#suggestions [role=option]:hover { background: var(--hover); }
+#suggestions [role=option][aria-selected=true] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+#suggestions :is(img, svg) { width: 14px; height: 14px; object-fit: contain; }
+#suggestions span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#suggestions span:first-of-type { color: var(--ink); }
+#suggestions span + span { color: var(--dim); font-size: 12px; }
+#suggestions span + span::before { content: '–  '; color: var(--dim); }
+#suggestions [data-url] span + span { color: var(--accent); direction: ltr; }
+#suggestions :not([data-url]) > span + span { flex: none; }
+@media (max-width: 680px) {
+  #suggestions { padding-inline: 8px; }
+}

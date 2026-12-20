@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -130,5 +131,59 @@ func TestTabSocket(t *testing.T) {
 	case <-remaining.Done():
 	case <-time.After(3 * time.Second):
 		t.Fatal("window shutdown left a tab open")
+	}
+}
+
+// The same query in a private tab can offer a web search but must never
+// return a page from the profile's history.
+func TestTabSuggestions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	h := openHistory("")
+	h.Visit("https://example.org/", "Example")
+	a := newApp(ctx, browser.New(browser.Options{}), h, nil)
+	a.private["1"], a.incognito = true, a.newPrivate()
+	defer a.close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveTab(a, w, r)
+	}))
+	defer server.Close()
+	for _, window := range []string{"", "1"} {
+		c, _, err := websocket.Dial(ctx, server.URL+"?window="+window, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseNow()
+		c.SetReadLimit(4 << 20)
+		for _, in := range []input{
+			{Type: "open", Width: 320, Height: 180, Scale: 1, Hidden: true},
+			{Type: "suggest", Seq: 4, Text: "example"},
+		} {
+			if err := wsjson.Write(ctx, c, in); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for {
+			kind, data, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind != websocket.MessageText {
+				continue
+			}
+			var msg struct {
+				Type string
+				Data engine.Suggestions
+			}
+			if json.Unmarshal(data, &msg) != nil || msg.Type != "suggestions" {
+				continue
+			}
+			d := msg.Data
+			if d.Seq != 4 || !d.Search || window == "1" && len(d.Pages) != 0 ||
+				window == "" && (len(d.Pages) != 1 || d.Pages[0].URL != "https://example.org/") {
+				t.Errorf("window %q: %+v", window, d)
+			}
+			break
+		}
 	}
 }

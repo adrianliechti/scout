@@ -191,6 +191,7 @@ type docState struct {
 	nnmOwners               map[*js.Object]*html.Node
 	shadowModes             map[*html.Node]string
 	referrer                string
+	refresh                 *documentRefresh
 	refPolicy               struct { // referrerPolicy's, for a DOM version
 		value   string
 		version int

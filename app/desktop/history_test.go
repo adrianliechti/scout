@@ -186,3 +186,28 @@ func TestHistoryRequests(t *testing.T) {
 		t.Errorf("after removing: %s", w.Body)
 	}
 }
+
+func TestHistorySuggestions(t *testing.T) {
+	h := openHistory("")
+	now := time.Now()
+	h.now = func() time.Time { return now.Add(-historyAge - time.Hour) }
+	h.Visit("https://example.org/expired", "Expired")
+	h.now = func() time.Time { return now }
+	h.Visit("https://example.org/doc", "Old")
+	id := h.Visit("https://example.org/doc", "")
+	h.Retitle(id, "Guide")
+	h.Favicon(id, image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	if got := h.suggest(2, "example"); len(got.Pages) != 1 || got.Pages[0].Title != "Guide" ||
+		got.Pages[0].Icon != "/history/icon?site=https%3A%2F%2Fexample.org" {
+		t.Fatalf("suggestions: %+v", got)
+	}
+	h.remove([]pageDay{{"https://example.org/doc", dayOf(now)}}, nil)
+	if got := h.suggest(3, ""); len(got.Pages) != 0 {
+		t.Errorf("suggestions after removal: %+v", got)
+	}
+	h.Visit("https://example.org/new", "New")
+	h.clear()
+	if got := h.suggest(4, "new"); len(got.Pages) != 0 {
+		t.Errorf("suggestions after clearing: %+v", got)
+	}
+}

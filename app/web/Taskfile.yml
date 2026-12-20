@@ -12,7 +12,7 @@ tasks:
       - mkdir -p build
       - GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o build/scout.wasm .
       - cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" build/
-      - cp web/* ../desktop/web/page.js build/
+      - cp web/* ../desktop/web/page.js ../desktop/web/omnibar.js ../desktop/web/omnibar.css build/
 
   run:
     desc: Serve the page with its proxy on http://localhost:8080 (task run -- -addr 127.0.0.1:9000)

@@ -1,4 +1,5 @@
 import { Page, zoomLevels } from './page.js';
+import { omnibar } from './omnibar.js';
 
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
@@ -33,7 +34,8 @@ class Tab {
     this.button.setAttribute('aria-selected', 'false');
     this.button.tabIndex = -1;
     this.button.onclick = () => activate(this);
-    this.item.querySelector('.close').onclick = () => closeTab(this);
+    this.closeButton = this.item.querySelector('.close');
+    this.closeButton.onclick = () => closeTab(this);
     this.item.onauxclick = e => { if (e.button === 1) closeTab(this); };
     this.button.onkeydown = e => {
       let i = tabs.indexOf(this);
@@ -83,6 +85,7 @@ class Tab {
       const { Type, Data } = JSON.parse(e.data);
       switch (Type) {
         case 'location': this.location(Data); break;
+        case 'suggestions': if (this === active) bar.show(Data); break;
         case 'open': newTab(Data.URL, { background: Data.Background, opener: this }); break;
         case 'command': command(Data); break;
         case 'history-page-menu': this.history?.contentWindow.menuCommand?.(Data); break;
@@ -97,6 +100,7 @@ class Tab {
       }
     };
     ws.onclose = () => {
+      if (this === active) bar.dismiss();
       if (this.inspector) this.toggleInspector();
       this.showHistory(false);
       const error = this.panel.querySelector('[role=alert]');
@@ -222,14 +226,15 @@ function newTab(text = '', { background = false, opener = null } = {}) {
   strip.insertBefore(tab.item, tabs[i]?.item ?? null);
   tabs.splice(i, 0, tab);
   document.querySelector('main').append(tab.panel);
-  if (background) return;
+  if (background) return updateCloseButtons();
   activate(tab);
-  if (!text) focusAddress();
+  if (!text) bar.focus(false);
 }
 
 function activate(tab) {
   if (active !== tab) {
     if (active) {
+      address.blur(); // dismiss suggestions and uncover the old tab
       active.button.setAttribute('aria-selected', 'false');
       active.button.tabIndex = -1;
       active.panel.inert = true;
@@ -276,14 +281,26 @@ function zoom(tab, step) {
   toolbar();
 }
 
+// Closing the only start page would just replace it with another one.
+// The engine shows an empty address for both it and about:blank.
+function canClose(tab) {
+  return tabs.length > 1 || !!tab.loc.URL;
+}
+
+function updateCloseButtons() {
+  for (const tab of tabs) tab.closeButton.hidden = !canClose(tab);
+  dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'close', enabled: canClose(active) } }));
+}
+
 function closeTab(tab) {
   const i = tabs.indexOf(tab);
+  if (i < 0 || !canClose(tab)) return;
   tabs.splice(i, 1);
   tab.socket.onopen = tab.socket.onmessage = tab.socket.onclose = null;
   tab.socket.close();
   tab.item.remove();
   tab.panel.remove();
-  if (active !== tab) return;
+  if (active !== tab) return updateCloseButtons();
   if (tabs.length) activate(tabs[i] ?? tabs[i - 1]);
   else newTab();
 }
@@ -305,6 +322,7 @@ strip.ondrop = e => e.preventDefault();
 
 function toolbar() {
   const loc = active.loc;
+  updateCloseButtons();
   const app = privateWindow ? 'Scout Private' : 'Scout';
   document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
   if (document.activeElement !== address) address.value = active.submitted ?? loc.URL;
@@ -323,26 +341,17 @@ function toolbar() {
   level.setAttribute('aria-label', 'Zoom ' + percent + ', reset to actual size');
 }
 
-function focusAddress() {
-  address.focus();
-  address.select();
-}
-
-address.onfocus = () => address.select();
-address.onkeydown = e => {
-  if (e.key === 'Escape') {
-    active.focus();
-    toolbar();
-  }
-};
-address.form.onsubmit = e => {
-  e.preventDefault();
-  const Text = address.value.trim();
-  if (!Text) return;
-  active.submitted = Text;
-  active.send('navigate', { Text });
-  active.focus();
-};
+const bar = omnibar(address, {
+  send: (type, data) => active.send(type, data),
+  current: () => active.submitted ?? active.loc.URL,
+  focusPage: () => active.focus(),
+  cover: Height => active.send('cover', { Height }),
+  open(Text, background) {
+    if (background) return newTab(Text, { background: true, opener: active });
+    active.submitted = Text;
+    active.send('navigate', { Text });
+  },
+});
 
 function command(name) {
   switch (name) {
@@ -350,7 +359,7 @@ function command(name) {
     case 'window': return fetch('/window', { method: 'POST' });
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
-    case 'address': return focusAddress();
+    case 'address': return bar.focus();
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
     case 'zoom-in': return zoom(active, 1);

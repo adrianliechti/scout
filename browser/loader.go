@@ -31,6 +31,7 @@ type fetchedDocument struct {
 	controller *swVersion // the service worker that controls the document
 	loaderID   string     // the navigation, for documents of child frames and popups
 	referrer   string     // the referrer it was requested with: document.referrer
+	refresh    string     // HTTP Refresh, processed before the document's meta elements
 	// Character encoding (encoding.go): the canonical name, whether the
 	// document declared none, and then its non-ASCII original bytes.
 	encoding   string
@@ -100,6 +101,10 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	if req.contentType != "" {
 		h.Set("Content-Type", req.contentType)
 	}
+	origin := req.origin
+	if origin != "" {
+		h.Set("Origin", requestOrigin(origin, req.referrer.policy, req.url, false, method))
+	}
 	timing := &navTiming{start: time.Now(), typ: "navigate"}
 	switch {
 	case req.reload:
@@ -114,9 +119,22 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
 		cache: map[bool]string{true: "no-cache"}[req.reload], // (a reload revalidates the document)
 		onRedirect: func(next *http.Request, via []*http.Request) {
+			prev := via[len(via)-1]
+			if origin != "" {
+				// A 307/308 can carry the POST across origins. Once a
+				// foreign origin redirects it elsewhere its origin is opaque.
+				if urlOrigin(prev.URL) != origin && urlOrigin(prev.URL) != urlOrigin(next.URL) {
+					origin = "null"
+				}
+				if o := requestOrigin(origin, req.referrer.policy, next.URL, false, next.Method); o != "" {
+					next.Header.Set("Origin", o)
+				} else {
+					next.Header.Del("Origin")
+				}
+			}
 			// net/http otherwise uses the previous hop's URL, even for
 			// noreferrer or a navigation from an embedded data: page.
-			source, _ := url.Parse(via[len(via)-1].Referer())
+			source, _ := url.Parse(prev.Referer())
 			if ref := referrerFor(req.referrer.policy, referrerURL(source), next.URL); ref != "" {
 				next.Header.Set("Referer", ref)
 			} else {
@@ -164,7 +182,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	coop, coep := isolationHeaders(res.headers)
 	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
-		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url)}, nil
+		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through
@@ -266,6 +284,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 			return errors.New("too many redirects")
 		}
 		redirected = true
+		// net/http leaves spaces and other unescaped characters in a
+		// Location query verbatim. Keep existing escapes and separators.
+		req.URL.RawQuery = pctEncodeString(req.URL.RawQuery, inSpecialQuerySet)
 		// Keep the page's headers across redirects (Go drops some by default).
 		for k, vs := range via[0].Header {
 			if k == "Authorization" || k == "Cookie" {
@@ -273,6 +294,13 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 			}
 			if _, ok := req.Header[k]; !ok {
 				req.Header[k] = vs
+			}
+		}
+		// Do not restore the body's headers when a redirect changed a
+		// POST to a GET, including on later hops (Fetch, HTTP-redirect fetch).
+		if req.Method == http.MethodGet && via[0].Method != http.MethodGet {
+			for _, k := range []string{"Content-Encoding", "Content-Language", "Content-Location", "Content-Type"} {
+				req.Header.Del(k)
 			}
 		}
 		if r.onRedirect != nil {

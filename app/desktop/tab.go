@@ -82,6 +82,13 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch in.Type {
+		case "suggest":
+			if !private && a.history != nil {
+				v.send("suggestions", a.history.suggest(in.Seq, in.Text))
+			} else {
+				v.send("suggestions", engine.Suggest(in.Seq, in.Text, nil))
+			}
+			continue
 		case "export":
 			v.export(in.Text)
 			continue
@@ -91,7 +98,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		case "history-page-menu":
 			v.showHistoryPageMenu(strings.Fields(in.Text))
 			continue
-		case "resize", "scroll", "hidden", "disconnect":
+		case "resize", "scroll", "hidden", "disconnect", "cover":
 			if hasSurface && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
 				case v.events <- event{"viewport", in}:

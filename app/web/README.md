@@ -18,6 +18,12 @@ task test                         # vet, and test the proxy
 Open `http://localhost:8080/?url=go.dev` to start with a page. The page's
 address follows the tab's, so reloading it opens the same page.
 
+The address bar suggests recent pages and matches words in their titles
+and addresses. Use ↑ and ↓ to preview a page, Enter to open it and
+Escape to dismiss suggestions. The web app keeps the last 256 visits in
+memory until you reload or close it. Typing sends no queries to a search
+provider until you submit a search.
+
 ## How it works
 
 [`main.go`](main.go) is the worker. It opens a tab of

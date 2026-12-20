@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // history is the browsing history: the pages the tabs of the profile's
@@ -314,6 +316,27 @@ type historyPage struct {
 }
 
 func dayOf(t time.Time) string { return t.Local().Format(time.DateOnly) }
+
+// suggest consults the same visits as the History page, including edits
+// made in other windows. Only the returned pages need favicon lookups.
+func (h *history) suggest(seq uint64, text string) engine.Suggestions {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old := h.now().Add(-historyAge)
+	out := engine.Suggest(seq, text, func(yield func(engine.Suggestion) bool) {
+		for _, v := range slices.Backward(h.visits) {
+			if !v.Time.Before(old) && !yield(engine.Suggestion{URL: v.URL, Title: v.Title}) {
+				break
+			}
+		}
+	})
+	for i, p := range out.Pages {
+		if site := siteOf(p.URL); h.icons[site] != nil {
+			out.Pages[i].Icon = "/history/icon?site=" + url.QueryEscape(site)
+		}
+	}
+	return out
+}
 
 // days lists the days with visits that match q (see matches), newest
 // first, with how many pages each lists.
