@@ -419,6 +419,15 @@ func cssColorSpecified(v *cssValue) (string, bool) {
 // cssColorComputed returns the computed value of a color; currentcolor
 // resolves to cur.
 func cssColorComputed(s, cur string) string {
+	if len(s)+len(cur) > cssMemoKeyMax {
+		return cssColorCompute(s, cur)
+	}
+	return cssColorMemo.get([2]string{s, cur}, func(k [2]string) string { return cssColorCompute(k[0], k[1]) })
+}
+
+var cssColorMemo cssMemo[[2]string, string]
+
+func cssColorCompute(s, cur string) string {
 	vals := cssTrimWS(cssParseComponents(s))
 	if len(vals) != 1 {
 		return s
@@ -434,7 +443,7 @@ func cssColorComputed(s, cur string) string {
 		if parts := cssSplitCommas(v.children); len(parts) == 2 {
 			if first := cssTrimWS(parts[0]); len(first) == 1 {
 				if _, _, ok := cssParseColor(v); ok {
-					return cssColorComputed(cssSerializeValues(first), cur)
+					return cssColorCompute(cssSerializeValues(first), cur)
 				}
 			}
 		}

@@ -185,6 +185,26 @@ func TestCSSColorInterpolationSpaces(t *testing.T) {
 	}
 }
 
+// TestCSSColorMemo covers the memo of computed colors: currentcolor and
+// relative colors from it compute from the color given, whichever was
+// asked before.
+func TestCSSColorMemo(t *testing.T) {
+	for _, cur := range []string{"rgb(0, 128, 0)", "rgb(1, 2, 3)", "rgb(0, 128, 0)"} {
+		for _, src := range []string{"currentcolor", "CurrentColor"} {
+			if got := cssColorComputed(src, cur); got != cur {
+				t.Errorf("%s with %s = %q", src, cur, got)
+			}
+		}
+		src := "rgb(from currentcolor r g b)"
+		if got, want := cssColorComputed(src, cur), cssColorCompute(src, cur); got != want || !strings.Contains(got, "srgb") {
+			t.Errorf("%s with %s = %q, want %q", src, cur, got, want)
+		}
+		if got, want := lyColor(cur), lyParseColor(cur); got != want {
+			t.Errorf("lyColor(%s) = %v, want %v", cur, got, want)
+		}
+	}
+}
+
 func parseFloatOK(s string) (float64, bool) {
 	f := cssParseFloat(s)
 	if f == 0 && strings.Trim(s, "0.-") != "" {

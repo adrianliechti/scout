@@ -49,7 +49,7 @@ type cssState struct {
 	// one (cssScopeFor)
 	compiled     map[string]*cssScope
 	styles       map[*html.Node]*cssElemStyle            // element styles
-	blooms       map[*html.Node]*cssBloom                // ancestor filters (css_match.go)
+	blooms       map[*html.Node]*cssBloomEntry           // ancestor filters (css_match.go)
 	pseudoStyles map[*html.Node]map[string]*cssElemStyle // by element, then pseudo-element
 	// styles dropped by DOM mutations and element state changes, which
 	// cssStyleOf reuses while their inputs hold (reuseStyle)
@@ -395,8 +395,9 @@ type cssScopeCond struct {
 type cssScope struct {
 	root       *html.Node
 	entries    []*cssEntry
-	cssIndex         // of the entries
-	hostIdx    []int // entries that may match the host
+	cssIndex                        // of the entries of elements (not pseudo-elements)
+	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
+	hostIdx    []int                // entries that may match the host
 	slotted    []int
 	layers     *cssLayer
 	hasState   bool
@@ -407,6 +408,7 @@ type cssScope struct {
 	animIdx    []int    // entries whose block declares animations (css_anim.go)
 	anim       cssIndex // of those
 	features   cssFeatures
+	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
 	states     []cssStateDep // compounds with element states (css_invalidate.go)
 	containers bool          // container-type or @container rules (css_container.go)
 	refs       *cssRefs      // names its selectors use (css_invalidate.go)
@@ -867,8 +869,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 	}
 	for _, cs := range sels {
-		text := cs.matchText()
-		compiled, err := compileSelector(text)
+		text, compiled, err := cs.compiled()
 		if err != nil {
 			continue
 		}
@@ -879,6 +880,12 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		cc.sc.collectHas(compiled)
 		cc.sc.states = cssCollectStates(compiled, stateSelf, nil, cc.sc.states)
 		e.anc = cssAncestorHashes(compiled)
+		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
+			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
+		}
+		for _, h := range e.anc {
+			cc.sc.ancFeat.m[h] = struct{}{}
+		}
 		e.spec = cs.specificity(0)
 		if len(compiled.sels) == 1 {
 			// the selector engine drops the invalid arguments of :is() and
@@ -916,14 +923,14 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
-		key := cs.key()
+		keys := cs.keys(scope != nil)
 		if !cc.ua && cssBlockAnimates(b) {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
-			k := key
 			if e.slotted != nil || e.host {
-				k = "" // the key is not the element's
+				cc.sc.anim.add("", idx) // the key is not the element's
+			} else {
+				cc.sc.anim.addAll(keys, idx)
 			}
-			cc.sc.anim.add(k, idx)
 		}
 		if e.slotted != nil {
 			cc.sc.slotted = append(cc.sc.slotted, idx)
@@ -932,16 +939,59 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		if e.host {
 			cc.sc.hostIdx = append(cc.sc.hostIdx, idx)
 		}
-		cc.sc.add(key, idx)
+		cc.sc.indexFor(e.pseudo).addAll(keys, idx)
 	}
+}
+
+// indexFor returns the index of the entries for a pseudo-element ("" for
+// the element itself), as Blink keeps the rules of pseudo-elements apart:
+// an element's ::before is not matched against every rule of the element.
+func (sc *cssScope) indexFor(pseudo string) *cssIndex {
+	if pseudo == "" {
+		return &sc.cssIndex
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		if sc.pseudoIdx == nil {
+			sc.pseudoIdx = map[string]*cssIndex{}
+		}
+		ix = &cssIndex{}
+		sc.pseudoIdx[pseudo] = ix
+	}
+	return ix
+}
+
+// candidatesFor returns the entries for pseudo whose subject compound may
+// match n, in source order.
+func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int {
+	if pseudo == "" {
+		return sc.candidates(n, buf)
+	}
+	ix := sc.pseudoIdx[pseudo]
+	if ix == nil {
+		return buf
+	}
+	return ix.candidates(n, buf)
 }
 
 // cssIndex finds the entries whose subject compound may match an element
 // by the id, class, tag or attribute name the compound requires (Blink's
-// rule set buckets).
+// rule set buckets), or because it requires the root element.
 type cssIndex struct {
 	other                        []int // entries with no key
+	root                         []int // entries for the root element (cssRootKey)
 	byID, byClass, byTag, byAttr map[string][]int
+}
+
+// addAll indexes entry idx by each of keys (cssComplexSel.keys), or as
+// one with no key.
+func (ix *cssIndex) addAll(keys []string, idx int) {
+	if len(keys) == 0 {
+		ix.add("", idx)
+	}
+	for _, k := range keys {
+		ix.add(k, idx)
+	}
 }
 
 // add indexes entry idx by key, its subject compound's id, class, tag or
@@ -957,6 +1007,8 @@ func (ix *cssIndex) add(key string, idx int) {
 	switch {
 	case key == "":
 		ix.other = append(ix.other, idx)
+	case key == cssRootKey:
+		ix.root = append(ix.root, idx)
 	case key[0] == '#':
 		put(&ix.byID, strings.ToLower(key[1:]))
 	case key[0] == '.':
@@ -972,6 +1024,9 @@ func (ix *cssIndex) add(key string, idx int) {
 // source order.
 func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
 	buf = append(buf, ix.other...)
+	if p := n.Parent; p != nil && p.Type == html.DocumentNode {
+		buf = append(buf, ix.root...) // (a superset of what :root matches)
+	}
 	// (duplicates are removed below)
 	for _, a := range n.Attr {
 		key := a.Key
@@ -1051,7 +1106,30 @@ type cssElemStyle struct {
 	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
 	vals       *cssVals      // computed values, maybe shared (cssShare)
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
-	inProgress map[string]bool
+	inProgress []string      // the properties being computed (cycles), innermost last
+}
+
+// begin marks prop as being computed, reporting false when it is already
+// (a cycle). The properties being computed at once are few (a value
+// depending on another), so a list is cheaper than a set.
+func (es *cssElemStyle) begin(prop string) bool {
+	for _, p := range es.inProgress {
+		if p == prop {
+			return false
+		}
+	}
+	es.inProgress = append(es.inProgress, prop)
+	return true
+}
+
+// end marks prop as computed.
+func (es *cssElemStyle) end(prop string) {
+	for i := len(es.inProgress) - 1; i >= 0; i-- {
+		if es.inProgress[i] == prop {
+			es.inProgress = append(es.inProgress[:i], es.inProgress[i+1:]...)
+			return
+		}
+	}
 }
 
 // cssVals holds the computed values of an element (and of its custom
@@ -1340,7 +1418,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		ua := c.cssUAScope()
 		m := c.newSelMatcher(n, c.doc)
 		st := c.cssState()
-		buf := ua.candidates(n, st.takeCandBuf())
+		buf := ua.candidatesFor(n, pseudo, st.takeCandBuf())
 		for _, i := range buf {
 			e := ua.entries[i]
 			if e.pseudo != pseudo {
@@ -1387,7 +1465,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 	}
 	var bloom *cssBloom
 	st := c.css
-	buf := sc.candidates(n, st.takeCandBuf())
+	buf := sc.candidatesFor(n, pseudo, st.takeCandBuf())
 	defer func() { st.candBuf = buf }()
 	for _, i := range buf {
 		e := sc.entries[i]
@@ -1396,7 +1474,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		}
 		if e.anc != nil {
 			if bloom == nil {
-				bloom = c.cssAncestorBloom(c.css, n)
+				bloom = c.cssAncestorBloom(c.css, n, sc.ancFeat)
 			}
 			if !bloom.hasAll(e.anc) {
 				continue

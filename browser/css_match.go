@@ -6,26 +6,31 @@ package browser
 // form a Bloom filter, and a rule whose hashes are not all in it can't
 // match. Names are ASCII-lowercased on both sides, so quirks mode (which
 // matches classes and ids case-insensitively) needs nothing special.
+//
+// Only the features some rule of the tree's scope needs among ancestors go
+// into the filter (cssScope.ancFeat): on pages of utility classes, elements
+// have dozens of classes that rules only name in their subject compound,
+// and with them the filters of deep elements would have every bit set.
 
 import (
 	"golang.org/x/net/html"
 )
 
-// cssBloom is a 256-bit Bloom filter with two bits per feature.
-type cssBloom [4]uint64
+// cssBloom is a 1024-bit Bloom filter with two bits per feature.
+type cssBloom [16]uint64
 
 func (b *cssBloom) add(h uint64) {
-	b[h&3] |= 1 << (h >> 2 & 63)
-	h >>= 8
-	b[h&3] |= 1 << (h >> 2 & 63)
+	b[h&15] |= 1 << (h >> 4 & 63)
+	h >>= 16
+	b[h&15] |= 1 << (h >> 4 & 63)
 }
 
 func (b *cssBloom) has(h uint64) bool {
-	if b[h&3]&(1<<(h>>2&63)) == 0 {
+	if b[h&15]&(1<<(h>>4&63)) == 0 {
 		return false
 	}
-	h >>= 8
-	return b[h&3]&(1<<(h>>2&63)) != 0
+	h >>= 16
+	return b[h&15]&(1<<(h>>4&63)) != 0
 }
 
 func (b *cssBloom) hasAll(hs []uint64) bool {
@@ -59,14 +64,24 @@ func cssFeatureHash(kind byte, name string) uint64 {
 // needs among the ancestors, or nil when there is nothing to check (or
 // several selectors).
 func cssAncestorHashes(l *selectorList) []uint64 {
-	if l == nil || len(l.sels) != 1 {
+	if l == nil || len(l.sels) != 1 || l.sels[0].rel != 0 {
 		return nil
 	}
-	cs := l.sels[0]
-	if cs.rel != 0 {
-		return nil
+	return cssAncestorFeatures(l.sels[0], nil)
+}
+
+// cssAncestorFeatures adds the hashes of the features cs needs among the
+// ancestors of its subject: those of its compounds that are ancestors of
+// it, and those of the selector of an :is() or :where() of one selector
+// in its subject compound (the subject matches it).
+func cssAncestorFeatures(cs *complexSel, out []uint64) []uint64 {
+	last := cs.comps[len(cs.comps)-1]
+	for i := range last.simples {
+		s := &last.simples[i]
+		if s.kind == skPseudo && (s.pc == pcIs || s.pc == pcWhere) && s.list != nil && len(s.list.sels) == 1 && s.list.sels[0].rel == 0 {
+			out = cssAncestorFeatures(s.list.sels[0], out)
+		}
 	}
-	var out []uint64
 	for i, comb := range cs.combs {
 		if comb != ' ' && comb != '>' {
 			continue
@@ -89,9 +104,26 @@ func cssAncestorHashes(l *selectorList) []uint64 {
 	return out
 }
 
-// cssElemFeatures adds an element's tag, id and classes to a filter.
-func cssElemFeatures(b *cssBloom, n *html.Node) {
-	b.add(cssFeatureHash('t', selLocalName(n)))
+// cssAncFeat is the set of the features the rules of a scope need among
+// ancestors (cssEntry.anc).
+type cssAncFeat struct {
+	m map[uint64]struct{}
+}
+
+// addIf adds the feature h to b if a rule needs it.
+func (rel *cssAncFeat) addIf(b *cssBloom, h uint64) {
+	if _, ok := rel.m[h]; ok {
+		b.add(h)
+	}
+}
+
+// cssElemFeatures adds an element's tag, id and classes to a filter, those
+// in rel.
+func cssElemFeatures(b *cssBloom, n *html.Node, rel *cssAncFeat) {
+	if rel == nil {
+		return
+	}
+	rel.addIf(b, cssFeatureHash('t', selLocalName(n)))
 	for _, a := range n.Attr {
 		if a.Namespace != "" {
 			continue
@@ -99,7 +131,7 @@ func cssElemFeatures(b *cssBloom, n *html.Node) {
 		switch a.Key {
 		case "id":
 			if a.Val != "" {
-				b.add(cssFeatureHash('#', a.Val))
+				rel.addIf(b, cssFeatureHash('#', a.Val))
 			}
 		case "class":
 			v := a.Val
@@ -112,7 +144,7 @@ func cssElemFeatures(b *cssBloom, n *html.Node) {
 					j++
 				}
 				if j > i {
-					b.add(cssFeatureHash('.', v[i:j]))
+					rel.addIf(b, cssFeatureHash('.', v[i:j]))
 				}
 				i = j
 			}
@@ -121,30 +153,37 @@ func cssElemFeatures(b *cssBloom, n *html.Node) {
 }
 
 // cssAncestorBloom returns the filter of n's ancestor elements in its tree
-// (a shadow tree stops at its root: the host is featureless there). The
-// filters of ancestors are cached with the styles (css_invalidate.go drops
-// them together).
-func (c *Context) cssAncestorBloom(st *cssState, n *html.Node) *cssBloom {
+// (a shadow tree stops at its root: the host is featureless there), with
+// the features in rel, those of the tree's scope. The filters of ancestors
+// are cached with the styles (css_invalidate.go drops them together).
+func (c *Context) cssAncestorBloom(st *cssState, n *html.Node, rel *cssAncFeat) *cssBloom {
 	p := n.Parent
 	if p == nil || p.Type != html.ElementNode {
 		return &cssBloom{}
 	}
-	return c.cssInclusiveBloom(st, p)
+	return &c.cssInclusiveBloom(st, p, rel).b
+}
+
+// cssBloomEntry is the cached filter of an element and its ancestors, and
+// the features it was made with: a scope compiled again may need others.
+type cssBloomEntry struct {
+	b   cssBloom
+	rel *cssAncFeat
 }
 
 // cssInclusiveBloom is the filter of n and its ancestor elements.
-func (c *Context) cssInclusiveBloom(st *cssState, n *html.Node) *cssBloom {
-	if b := st.blooms[n]; b != nil {
-		return b
+func (c *Context) cssInclusiveBloom(st *cssState, n *html.Node, rel *cssAncFeat) *cssBloomEntry {
+	if e := st.blooms[n]; e != nil && e.rel == rel {
+		return e
 	}
-	b := new(cssBloom)
+	e := &cssBloomEntry{rel: rel}
 	if p := n.Parent; p != nil && p.Type == html.ElementNode {
-		*b = *c.cssInclusiveBloom(st, p)
+		e.b = c.cssInclusiveBloom(st, p, rel).b
 	}
-	cssElemFeatures(b, n)
+	cssElemFeatures(&e.b, n, rel)
 	if st.blooms == nil {
-		st.blooms = map[*html.Node]*cssBloom{}
+		st.blooms = map[*html.Node]*cssBloomEntry{}
 	}
-	st.blooms[n] = b
-	return b
+	st.blooms[n] = e
+	return e
 }

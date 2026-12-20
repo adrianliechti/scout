@@ -424,15 +424,11 @@ func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 	if v, ok := vals[prop]; ok {
 		return v
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[prop] {
+	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
-	es.inProgress[prop] = true
 	v := c.cssCompute(es, prop)
-	delete(es.inProgress, prop)
+	es.end(prop)
 	vals[prop] = v
 	return v
 }
@@ -572,14 +568,10 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		}
 		return v, true
 	}
-	if es.inProgress == nil {
-		es.inProgress = map[string]bool{}
-	}
-	if es.inProgress[key] {
+	if !es.begin(key) {
 		return "", false // cycle: invalid at computed-value time
 	}
-	es.inProgress[key] = true
-	defer delete(es.inProgress, key)
+	defer es.end(key)
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
@@ -1279,6 +1271,23 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 	if strings.Contains(spec, "url(") {
 		return c.cssResolveURLs(spec, base)
 	}
+	hasLen := false
+	if len(spec) > cssMemoKeyMax {
+		hasLen = cssHasRelLength(spec)
+	} else {
+		hasLen = cssHasRelLengthMemo.get(spec, func(s string) bool { return cssHasRelLength(s) })
+	}
+	if hasLen {
+		return c.cssComputeLengths(es, spec, false)
+	}
+	return spec
+}
+
+var cssHasRelLengthMemo cssMemo[string, bool]
+
+// cssHasRelLength reports whether a value has lengths to compute: a length
+// in a unit other than px (also in rect()), or a math function.
+func cssHasRelLength(spec string) bool {
 	vals := cssParseComponents(spec)
 	hasLen := false
 	var scan func(vals []cssValue)
@@ -1298,10 +1307,7 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 		}
 	}
 	scan(vals)
-	if hasLen {
-		return c.cssComputeLengths(es, spec, false)
-	}
-	return spec
+	return hasLen
 }
 
 func (c *Context) cssComputeImages(spec string, base *url.URL) string {
