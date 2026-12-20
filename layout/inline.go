@@ -1008,7 +1008,9 @@ func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
 				continue
 			}
 			dx, dy := adx, ady
-			if ch.Style.Position == PositionRelative {
+			// (a text run has its element's style: the element's offset
+			// moved it already)
+			if ch.kind == kInline && ch.Style.Position == PositionRelative {
 				rx, ry := lc.relOffset(ch)
 				dx, dy = dx+rx, dy+ry
 			}
