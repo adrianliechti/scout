@@ -869,8 +869,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 	}
 	for _, cs := range sels {
-		text := cs.matchText()
-		compiled, err := compileSelector(text)
+		text, compiled, err := cs.compiled()
 		if err != nil {
 			continue
 		}

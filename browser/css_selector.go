@@ -37,6 +37,11 @@ type cssComplexSel struct {
 	// combinator of a relative selector)
 	compounds []cssCompound
 	combs     []string
+	// the selector compiled for matching (compiled)
+	compiledOK  bool
+	mtext       string
+	compiledSel *selectorList
+	compileErr  error
 }
 
 // cssSelectorList is a parsed selector list.
@@ -773,6 +778,19 @@ func (cs *cssComplexSel) matchText() string {
 		}
 	}
 	return sb.String()
+}
+
+// compiled returns matchText and the selector it compiles to, cached: a
+// tree's rules are compiled again whenever its style sheets change, and
+// with more selectors than compileSelector's cache keeps (sites have tens
+// of thousands), each would be parsed again every time.
+func (cs *cssComplexSel) compiled() (string, *selectorList, error) {
+	if !cs.compiledOK {
+		cs.mtext = cs.matchText()
+		cs.compiledSel, cs.compileErr = compileSelector(cs.mtext)
+		cs.compiledOK = true
+	}
+	return cs.mtext, cs.compiledSel, cs.compileErr
 }
 
 // key returns the rule-index key of a complex selector's subject compound:
