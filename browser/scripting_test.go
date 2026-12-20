@@ -193,3 +193,28 @@ func TestDisposedInterruptNotReported(t *testing.T) {
 		t.Errorf("page errors %q, want only the second interrupt", got)
 	}
 }
+
+// TestWindowFunctionLengths: setTimeout's length and scrollTo's name are
+// non-enumerable and configurable, like every function's (Chrome 158).
+// They were enumerable, so nzz.ch's Object.assign(wrapper, setTimeout)
+// copied length onto an arrow function and threw "Cannot assign to read
+// only property 'length' of function".
+func TestWindowFunctionLengths(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><body>`); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ src, want string }{
+		{`['setTimeout', 'setInterval', 'scroll', 'scrollTo', 'scrollBy'].map(n => Object.keys(window[n]).length).join()`, "0,0,0,0,0"},
+		{`JSON.stringify(Object.getOwnPropertyDescriptor(setTimeout, 'length'))`, `{"value":1,"writable":false,"enumerable":false,"configurable":true}`},
+		{`JSON.stringify(Object.getOwnPropertyDescriptor(scrollTo, 'name'))`, `{"value":"scrollTo","writable":false,"enumerable":false,"configurable":true}`},
+		{`'use strict'; const w = (...a) => setTimeout(...a); Object.assign(w, setTimeout); typeof w`, "function"},
+	}
+	for _, tc := range cases {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

@@ -228,7 +228,7 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 	}))
 	for _, name := range []string{"scroll", "scrollTo", "scrollBy"} {
 		if f, ok := asObj(jsGet(w, name)); ok {
-			_ = defineData(f, "name", js.Str(name), false, false, true)
+			_ = defineData(f, "name", js.Str(name), false, true, false)
 		}
 	}
 	for _, name := range []string{"scrollX", "pageXOffset"} {

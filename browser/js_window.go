@@ -140,7 +140,7 @@ func (c *Context) installWindow() {
 	_ = w.Set("clearInterval", newFn(vm, "clearInterval", clear))
 	for _, name := range []string{"setTimeout", "setInterval"} {
 		if f, ok := asObj(jsGet(w, name)); ok {
-			_ = defineData(f, "length", js.Int(1), false, false, true)
+			_ = defineData(f, "length", js.Int(1), false, true, false)
 		}
 	}
 	_ = w.Set("requestAnimationFrame", newFn(vm, "requestAnimationFrame", func(call *js.Call) (js.Value, error) {
