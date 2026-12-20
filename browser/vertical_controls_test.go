@@ -95,3 +95,79 @@ func nearNumbers(got, want string, tol float64) bool {
 	}
 	return true
 }
+
+// TestVerticalFieldScroll: a vertical textarea's lines overflow in the
+// block direction, leftwards in vertical-rl, whose scroll origin is then
+// at the right (negative scrollLeft); a vertical input's text overflows
+// downwards.
+func TestVerticalFieldScroll(t *testing.T) {
+	got := anchorCase(t, `<style>textarea,input{font:13.333px Arial}</style>
+<textarea id=a style="writing-mode:vertical-rl" rows=3 cols=10>line one
+line two
+line three
+line four
+line five
+line six</textarea>
+<textarea id=b style="writing-mode:vertical-lr" rows=3 cols=10>line one
+line two
+line three
+line four
+line five
+line six</textarea>
+<input id=c style="writing-mode:vertical-rl" size=5 value="a long value that overflows the box">`,
+		`["a","b","c"].map(id => { const e = document.getElementById(id), o = [e.scrollWidth, e.clientWidth];
+  e.scrollLeft = -1000; o.push(e.scrollLeft); e.scrollLeft = 1000; o.push(e.scrollLeft);
+  e.scrollTop = 1000; o.push(e.scrollTop > 0 && Math.abs(e.scrollTop - (e.scrollHeight - e.clientHeight)) < 1); return o.join(",") }).join(" ")`)
+	if want := "94,49,-45,0,false 94,49,0,45,false 17,17,0,0,true"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestVerticalFieldCaret finds the insertion point under a point of a
+// vertical field (caretPositionFromPoint, as a click does) along its
+// lines, which run down (up in sideways-lr) and follow one another
+// leftwards in vertical-rl and rightwards in vertical-lr. The caret's
+// rectangle spans its line, as scout's horizontal ones do (Chrome's are
+// 1px thinner: 24,19,0).
+func TestVerticalFieldCaret(t *testing.T) {
+	got := anchorCase(t, `<input id=i value="abcdef" style="font:16px monospace;writing-mode:vertical-rl">
+<input id=j value="abcdef" style="font:16px monospace;writing-mode:sideways-lr">
+<textarea id=t rows=3 cols=6 style="font:16px/20px monospace;writing-mode:vertical-rl">abc
+def
+ghi</textarea>
+<textarea id=u rows=3 cols=6 style="font:16px/20px monospace;writing-mode:vertical-lr">abc
+def
+ghi</textarea>`,
+		`[["i",3,20],["i",8,40],["j",8,20],["t",5,30],["t",25,30],["t",45,30],["u",5,30],["u",25,30],["u",45,22]].map(([id, dx, dy]) => {
+  const b = document.getElementById(id).getBoundingClientRect(), c = document.caretPositionFromPoint(b.x + dx, b.y + dy);
+  return c.offsetNode.id + c.offset }).join(" ") + " " + (() => { const b = t.getBoundingClientRect(), r = document.caretPositionFromPoint(b.x + 25, b.y + 30).getClientRect();
+  return [r.x - b.x, r.width, r.height].join(",") })()`)
+	if want := "i2 i4 j6 t11 t7 t3 u3 u7 u10 23,20,0"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestVerticalFieldKeys: in a vertical field the arrows along the lines
+// move the caret along them (ArrowDown forward, but backward in
+// sideways-lr, whose lines run up) and the others to the next line, on
+// the left in vertical-rl, on the right in vertical-lr and sideways-lr.
+func TestVerticalFieldKeys(t *testing.T) {
+	p := inputTestPage(t, `<input id=j value="abcdef" style="font:16px monospace;writing-mode:sideways-lr">
+<textarea id=t rows=3 cols=6 style="font:16px/20px monospace;writing-mode:vertical-rl">abc
+def
+ghi</textarea>
+<textarea id=u rows=3 cols=6 style="font:16px/20px monospace;writing-mode:vertical-lr">abc
+def
+ghi</textarea>`)
+	var got []string
+	for _, id := range []string{"t", "u", "j"} {
+		for _, key := range []string{"ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"} {
+			eval(t, p, `(() => { const e = document.getElementById('`+id+`'); e.focus(); e.setSelectionRange(5, 5) })()`)
+			_ = p.Do(func(c *Context) { c.KeyDown(KeyInit{Key: key}) })
+			got = append(got, eval(t, p, id+`.selectionStart`))
+		}
+	}
+	if g, want := strings.Join(got, " "), "6 4 9 1 6 4 1 9 4 6 0 6"; g != want {
+		t.Errorf("got  %s\nwant %s", g, want)
+	}
+}

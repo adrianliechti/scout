@@ -124,6 +124,17 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	cr := charRun{run: st.NewRun(m.f, m.size)}
 	text := st.ControlText
 	start := 0
+	align := st.TextAlign
+	if st.RTL && st.WritingMode.Vertical() {
+		// a right-to-left vertical field starts at its line-right end
+		// (horizontal ones are set from the left, as before)
+		switch align {
+		case TextAlignStart:
+			align = TextAlignEnd
+		case TextAlignEnd:
+			align = TextAlignStart
+		}
+	}
 	// Share backing storage across lines, keeping the initial allocation
 	// small for long values with many multi-byte characters.
 	stops := make([]fieldStop, 0, min(len(text), 1024)+1)
@@ -172,9 +183,9 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			line.Text = strings.Repeat("•", len(stops)-1)
 		}
 		field.Width = math.Max(field.Width, last.x)
-		if st.TextAlign == TextAlignCenter || st.TextAlign == TextAlignRight || st.TextAlign == TextAlignEnd {
+		if align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd {
 			dx := math.Max(0, width-last.x)
-			if st.TextAlign == TextAlignCenter {
+			if align == TextAlignCenter {
 				dx /= 2
 			}
 			for i := range stops {
@@ -194,4 +205,37 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		text = text[end:]
 	}
 	return field
+}
+
+// FieldRect maps a rectangle of b's text field, x along its lines from
+// their line-left edge and y across them from the content box's
+// block-start edge, to coordinates relative to b's content box, before
+// scrolling. In vertical writing modes the lines run down (up in
+// sideways-lr) and follow one another leftwards (vertical-rl,
+// sideways-rl) or rightwards.
+func (b *Box) FieldRect(x, y, w, h float64) Rect {
+	wm := b.Style.WritingMode
+	if !wm.Vertical() {
+		return Rect{X: x, Y: y, W: w, H: h}
+	}
+	cb := b.ContentBox()
+	px, py, pw, ph := physRect(wm, x, y, w, h, cb.W, cb.H)
+	return Rect{X: px, Y: py, W: pw, H: ph}
+}
+
+// FieldPoint maps a point relative to b's content box, before scrolling,
+// to its text field's coordinates: FieldRect's inverse.
+func (b *Box) FieldPoint(x, y float64) (float64, float64) {
+	wm := b.Style.WritingMode
+	if !wm.Vertical() {
+		return x, y
+	}
+	cb := b.ContentBox()
+	switch wm {
+	case VerticalRL, SidewaysRL:
+		return y, cb.W - x
+	case SidewaysLR:
+		return cb.H - y, x
+	}
+	return y, x
 }

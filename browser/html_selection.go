@@ -108,10 +108,16 @@ func (c *Context) fieldSelection(live bool) paint.TextSelection {
 		if b := c.lyBox(n); b != nil && b.Field != nil {
 			field := b.Field
 			i := field.LineAt(pos)
-			x, y := field.Lines[i].XAt(pos), float64(i)*field.LineHeight
+			cr := b.FieldRect(field.Lines[i].XAt(pos), float64(i)*field.LineHeight, 0, field.LineHeight)
 			r := b.ContentBox()
 			sx, sy := b.ScrollOffset()
-			c.setElementScroll(n, max(x-r.W+1, min(sx, x)), max(y+field.LineHeight-r.H, min(sy, y)))
+			// the caret is 1px along its line
+			if b.Style.WritingMode.Vertical() {
+				cr.H = 1
+			} else {
+				cr.W = 1
+			}
+			c.setElementScroll(n, max(cr.X+cr.W-r.W, min(sx, cr.X)), max(cr.Y+cr.H-r.H, min(sy, cr.Y)))
 		}
 	}
 	if start == end && (!live || hasAttr(n, "readonly") || time.Since(c.caretSince)/(500*time.Millisecond)%2 != 0) {
