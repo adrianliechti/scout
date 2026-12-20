@@ -3,9 +3,10 @@
   // The interfaces of WebGL's contexts and objects and of WebGPU, whose
   // objects scout never makes: there is no GPU, so no WebGL context
   // (canvas.js) and no WebGPU adapter (navapis.js). SHAPES has their
-  // members as Chrome 158 has them (tools: generated from Chrome's
-  // interface objects), one interface a line: "name|parent|statics|
-  // members". A member is "x" (a readonly attribute), "x=" (an
+  // members as Chromium 158 has them, read from its interface objects
+  // (each one's own keys in order; a promise operation is one that
+  // returns a promise when called on another object), one interface a
+  // line: "name|parent|statics|members". A member is "x" (a readonly attribute), "x=" (an
   // attribute), "f()" (an operation), "f()p" (a promise operation),
   // "K:v" (a constant) or "@@iterator=f"; statics "+" repeat the
   // constants, and parent "*" makes a namespace object of constants.
