@@ -194,6 +194,14 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		if disp.isTablePart() || disp == DisplayFlex || disp == DisplayGrid || disp == DisplayTable {
 			b.inlineLevel = false
 		}
+	case isTag(n, "fieldset"):
+		// a block container (fieldset.go)
+		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel()
+		b.fs, b.fsSrc, b.styleMod = fsBox, st, modFieldset
+		b.Style = fieldsetStyle(st, b.inlineLevel)
+		if old := bd.oldBox(n); bd.prev != nil && old != nil && old.fs == fsBox && old.fsSrc == st && old.inlineLevel == b.inlineLevel {
+			b.Style = old.Style // (its children's boxes may be the previous ones)
+		}
 	case isTag(n, "br"):
 		b.kind = kBreak
 		b.inlineLevel = true
@@ -247,7 +255,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
 		b.kind == kBlock && st.multicol() || // a multi-column container
-		wmRoot
+		wmRoot || b.fs == fsBox
 	if b.kind == kInline {
 		b.bfcRoot = false
 	}
@@ -316,9 +324,20 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 		return nil
 	}
 	old := bd.oldBox(c)
-	if old == nil || old.Node != c || old.Pseudo != "" || old.Style != cs || old.styleMod != 0 ||
-		old.kind == kInline || old.cont != nil || old.made != madeIn(parent) || bd.reused[old] {
+	if old == nil || old.Node != c || old.Pseudo != "" || old.kind == kInline || old.cont != nil ||
+		old.made != madeIn(parent) || bd.reused[old] {
 		return nil
+	}
+	if old.fs == fsBox {
+		// a fieldset's box: made from its computed style (fieldset.go)
+		if old.fsSrc != cs || old.styleMod != modFieldset {
+			return nil
+		}
+	} else if old.Style != cs || old.styleMod != 0 {
+		return nil
+	}
+	if parent.fs == fsContent && isTag(c, "legend") {
+		return nil // (which legend is the rendered one is the fieldset's)
 	}
 	if bd.ps != nil && (bd.ps.PseudoStyle(c, "before") != old.pseudoSt[0] || bd.ps.PseudoStyle(c, "after") != old.pseudoSt[1]) {
 		return nil
@@ -339,6 +358,17 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 // previous layout's: b's style is the one its previous box had (laying
 // out a child reads its parent's style here and there).
 func (bd *builder) kidsReusable(b *Box) bool {
+	if b.fs == fsContent && b.Parent != nil {
+		// a fieldset's content box: the fieldset's style and its content
+		// box's are the previous ones (fillFieldset)
+		f := b.Parent
+		old := bd.oldBox(f.Node)
+		if bd.prev == nil || old == nil || old.Style != f.Style || old.fs != fsBox {
+			return false
+		}
+		_, oc := old.fieldsetParts()
+		return oc != nil && oc.Style == b.Style
+	}
 	if bd.prev == nil || b.Node == nil {
 		return false
 	}
@@ -397,6 +427,10 @@ func blockified(d Display) Display {
 // fixes up the child list for b's formatting context.
 func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	if b.kind == kReplaced || b.kind == kBreak {
+		return
+	}
+	if b.fs == fsBox {
+		bd.fillFieldset(b, n, st)
 		return
 	}
 	if st.Display == DisplayListItem && b.kind == kBlock {

@@ -123,7 +123,9 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 	case kInline, kText:
 		mn, mx = 0, 0
 	default:
-		if b.inlineFC {
+		if b.fs == fsBox {
+			mn, mx = lc.fieldsetIntrinsic(b)
+		} else if b.inlineFC {
 			mn, mx = lc.inlineIntrinsic(b)
 		} else {
 			floatsW := 0.0

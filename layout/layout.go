@@ -651,6 +651,10 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 
 // dispatch lays out b by its kind, its edges set.
 func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
+	if b.fs == fsBox {
+		lc.layoutFieldset(b, c)
+		return
+	}
 	switch b.kind {
 	case kFlex:
 		lc.layoutFlex(b, c)
@@ -906,8 +910,8 @@ func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
 		return // fragments are positioned by their container
 	}
 	cx, cy := b.ax, b.ay
-	if b.IsScrollContainer() && lc.scroller != nil && b.Node != nil && b.Pseudo == "" {
-		b.scrollX, b.scrollY = lc.scroller.ScrollOffset(b.Node)
+	if n := b.ScrollNode(); b.IsScrollContainer() && lc.scroller != nil && n != nil {
+		b.scrollX, b.scrollY = lc.scroller.ScrollOffset(n)
 		cx -= b.scrollX
 		cy -= b.scrollY
 	}

@@ -26,6 +26,7 @@ const (
 	modContents  uint8 = 1 << iota // a display: contents root, laid out as a block
 	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
 	modPrincipal                   // a root with its body's writing mode and direction (principalStyle)
+	modFieldset                    // a fieldset's box or its content box (fieldset.go)
 )
 
 // contentsRootStyle is the style of a root element with display:
@@ -311,6 +312,12 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	old := b.Style
 	var base *Style
 	switch {
+	case b.fs == fsContent:
+		// made from the fieldset's computed style
+		if pbase == nil {
+			return false
+		}
+		base = derived(old, fieldsetContentStyle(pbase))
 	case b.anonymous || b.Pseudo == "marker" && b.kind == kInline:
 		// an anonymous box or an inside marker: Inherit(parent's style)
 		base = old
@@ -364,6 +371,9 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	st := base
 	if b.styleMod&modLegacy != 0 && (base != old || !b.anonymous) {
 		st = derived(old, legacyItemStyle(base))
+	}
+	if b.fs == fsBox {
+		st = derived(old, fieldsetStyle(base, b.inlineLevel))
 	}
 	if !r.check(old, st) {
 		return false

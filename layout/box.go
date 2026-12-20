@@ -97,6 +97,10 @@ type Box struct {
 	// styleOf is the element whose style a text run takes: its flat tree
 	// parent, which may have no box (display: contents)
 	styleOf *html.Node
+	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
+	// fieldset box's computed style, which its style was made from
+	fs    uint8
+	fsSrc *Style
 
 	// Used box model values.
 	Margin, Border, Padding [4]float64
