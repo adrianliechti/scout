@@ -196,7 +196,7 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		oy = math.Max(oy, ln.Y+ln.H)
 	}
 	for _, ch := range b.Children {
-		if ch.fixed && !b.fixed {
+		if ch.fixed && !b.fixed || escapesScroller(ch) {
 			lc.overflow(ch)
 			continue
 		}
@@ -253,6 +253,25 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		oy = y1
 	}
 	return lx, ox, oy
+}
+
+// escapesScroller reports whether b is positioned against a containing
+// block outside a scroll container it is in. That container's scrolling
+// does not move b, and b is no part of its scrollable overflow (as in
+// Chrome); counted, it would grow the container's scroll range by every
+// pixel scrolled (a dialog's tooltips placed against the dialog). The
+// container clips the overflow it shows its ancestors, so b's is dropped.
+func escapesScroller(b *Box) bool {
+	if b.kind == kText || !b.isOutOfFlow() { // (a text run has its element's style)
+		return false
+	}
+	cb := cbBoxOf(b)
+	for p := b.Parent; p != nil && p != cb; p = p.Parent {
+		if p.IsScrollContainer() {
+			return true
+		}
+	}
+	return false
 }
 
 // ScrollsRTL reports whether b's scroll origin is at its right edge (right

@@ -112,6 +112,20 @@ func TestFlowFixes(t *testing.T) {
 			</span></div>`,
 			`[a1, a2, a3, a4, a5, a6].map(e => e.offsetLeft + ',' + e.offsetTop).join(' ') + ' | ' + w1.getBoundingClientRect().width`,
 			"720,0 717,0 0,18 1440,0 720,18 0,0 | 12"},
+		// An absolutely positioned box whose containing block is outside a
+		// scroll container (YouTube's consent dialog: tooltips placed
+		// against the dialog, in its scrolling content) neither scrolls
+		// with it nor extends its scroll range; counted, the range grew by
+		// every pixel scrolled. One inside its scroll container does.
+		{"escaping abs", `<style>body{margin:0}
+			#dlg{position:fixed;top:0;left:0;width:200px;height:300px}
+			.s{overflow:auto;height:100px}
+			.tip{position:absolute;top:250px;left:0;width:10px;height:10px}
+			</style>
+			<div id=dlg><div class=s id=s1><div style="height:150px"></div><span class=tip></span></div>
+			<div class=s id=s2 style="position:relative"><div style="height:150px"></div><span class=tip></span></div></div>`,
+			`[s1, s2].map(s => { const r = [s.scrollHeight]; for (let i = 0; i < 3; i++) s.scrollTop += 400; return r.concat([s.scrollTop, s.scrollHeight]).join(',') }).join(' ')`,
+			"150,50,150 260,160,260"},
 	}
 	for _, tc := range cases {
 		_, p := newTestPage(t)
