@@ -61,12 +61,59 @@ type swRegistry struct {
 	regs     []*swRegistration
 	versions map[int64]*swVersion
 	pending  map[int64]chan swEvent
-	clients  map[*Context]bool // live documents that service workers may serve
+	clients  map[*Context]*swClient // live documents that service workers may serve
 	hosts    []*Page
 	// stamp orders the registry's changes: documents keep a view of it
 	// that the changes' messages update, and a view read later (newer) is
 	// not set back by an older change's message still on their loop.
 	stamp int64
+}
+
+// swClient is a document that service workers may serve, as the registry
+// sees it. The document belongs to its page's loop, and the registry runs
+// on other loops (the workers' and other pages') too. So it reads this
+// record, which the document's loop keeps up to date under sw.mu, and the
+// document's swController, which changes only under sw.mu once the
+// document is a client.
+type swClient struct {
+	ctx       *Context
+	key       string // storage key
+	url       string
+	id        string
+	frameType string // top-level or nested
+}
+
+// swClientOf describes c, on its loop.
+func (c *Context) swClientOf() *swClient {
+	frameType := "top-level"
+	if c.fr != nil && c.fr.frame != nil && c.fr.frame.parent != nil {
+		frameType = "nested"
+	}
+	return &swClient{ctx: c, key: c.storageKey(), url: c.url.String(), id: c.swClientID(), frameType: frameType}
+}
+
+// info describes the client as a WindowClient.
+func (cl *swClient) info() any {
+	return nobj([]string{"id", "url", "type", "frameType", "focused", "visibilityState"},
+		cl.id, cl.url, "window", cl.frameType, true, "visible")
+}
+
+// swURLChanged tells the registry the URL of c, if a client, after a
+// same-document navigation (on c's loop).
+func (c *Context) swURLChanged() {
+	b := c.page.b
+	b.sw.mu.Lock()
+	if cl := b.sw.clients[c]; cl != nil {
+		cl.url = c.url.String()
+	}
+	b.sw.mu.Unlock()
+}
+
+// swControllerOf is the worker that handles c's requests.
+func (b *Browser) swControllerOf(c *Context) *swVersion {
+	b.sw.mu.Lock()
+	defer b.sw.mu.Unlock()
+	return c.swController
 }
 
 func (r *swRegistry) next() int64 {
@@ -81,7 +128,7 @@ func (b *Browser) swInit() {
 	if b.sw.versions == nil {
 		b.sw.versions = map[int64]*swVersion{}
 		b.sw.pending = map[int64]chan swEvent{}
-		b.sw.clients = map[*Context]bool{}
+		b.sw.clients = map[*Context]*swClient{}
 	}
 }
 
@@ -126,14 +173,14 @@ func (b *Browser) swRemove(r *swRegistration) {
 }
 
 // swClientsOf lists the live clients of the storage key (controlled by v,
-// when v is not nil).
-func (b *Browser) swClientsOf(key string, v *swVersion) []*Context {
-	var out []*Context
-	for c := range b.sw.clients {
-		if c.disposed || c.storageKey() != key || (v != nil && c.swController != v) {
+// when v is not nil). A document stops being one as it is discarded.
+func (b *Browser) swClientsOf(key string, v *swVersion) []*swClient {
+	var out []*swClient
+	for _, cl := range b.sw.clients {
+		if cl.key != key || (v != nil && cl.ctx.swController != v) {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, cl)
 	}
 	return out
 }
@@ -144,8 +191,8 @@ func (b *Browser) swClientsOf(key string, v *swVersion) []*Context {
 // swNotify runs N.swEvent(kind, args...) in every client of the key, on
 // its page's loop.
 func (b *Browser) swNotify(key string, kind string, args ...any) {
-	for _, c := range b.swClientsOf(key, nil) {
-		c.swPost(kind, args...)
+	for _, cl := range b.swClientsOf(key, nil) {
+		cl.ctx.swPost(kind, args...)
 	}
 }
 
@@ -500,9 +547,9 @@ func (b *Browser) swTryActivate(reg *swRegistration) {
 	b.swSlots(reg)
 	b.swSetState(v, "activating")
 	if old != nil {
-		for _, c := range b.swClientsOf(reg.key, old) {
-			c.swController = v
-			c.swControllerChange(v)
+		for _, cl := range b.swClientsOf(reg.key, old) {
+			cl.ctx.swController = v
+			cl.ctx.swControllerChange(v)
 		}
 	}
 	b.swNotify(reg.key, "ready")
@@ -739,15 +786,19 @@ func (p *Page) swIntercept(r *resourceRequest) (*resourceResponse, bool, error) 
 		return nil, false, nil
 	}
 	b.sw.mu.Lock()
-	v := c.swController
+	v, id := c.swController, ""
+	if cl := b.sw.clients[c]; cl != nil {
+		id = cl.id
+	}
 	b.sw.mu.Unlock()
 	if v == nil || v.ctx == c {
 		return nil, false, nil
 	}
-	return b.swFetch(v, *r, c.swClientID(), "", nil)
+	return b.swFetch(v, *r, id, "", nil)
 }
 
-// swClientID is the document's client id, made on first use.
+// swClientID is the document's client id, made on first use, on its loop:
+// the registry has it once the document is a client (swClient).
 func (c *Context) swClientID() string {
 	if c.swID == "" {
 		c.swID = uuidString()

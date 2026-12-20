@@ -260,7 +260,7 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 		r.origin, r.originKey = "null", "" // a unique opaque origin (originKey)
 	}
 	if creator != nil && u.Scheme == "about" && nc.swController == nil && r.origin != "null" && r.origin == creator.origin() {
-		nc.swController = creator.swController // inherits its creator's worker
+		nc.swController = f.page.b.swControllerOf(creator) // inherits its creator's worker
 		nc.swControllerSeen = nc.swController
 	}
 	old := f.ctx

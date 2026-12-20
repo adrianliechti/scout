@@ -43,7 +43,7 @@ type Context struct {
 	onDispose []func()
 	// worker is set in a dedicated worker's realm (worker.go).
 	worker           *workerState
-	swController     *swVersion  // the service worker controlling the document (serviceworker.go)
+	swController     *swVersion  // the service worker controlling the document (serviceworker.go): under sw.mu once a client
 	swControllerSeen *swVersion  // navigator.serviceWorker.controller: swController as the loop has heard of it
 	swID             string      // its client id
 	rt               *js.Runtime // shared by every realm of the page (Page.jsRuntime)

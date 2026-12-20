@@ -167,3 +167,37 @@ func TestServiceWorkerRegisterErrors(t *testing.T) {
 		t.Errorf("insecure context: serviceWorker in navigator = %s", got)
 	}
 }
+
+// TestServiceWorkerClients checks the clients a worker sees: their URLs,
+// also after a same-document navigation, frame types and ids.
+func TestServiceWorkerClients(t *testing.T) {
+	site := &swSite{scripts: map[string]string{"/sw.js": `
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('message', (e) => e.waitUntil((async () => {
+  const all = await self.clients.matchAll();
+  const me = await self.clients.get(e.source.id);
+  e.source.postMessage([all.map((c) => c.url + ' ' + c.frameType).sort().join(', '), me.url, me.id === e.source.id].join(' | '));
+})()));
+`}}
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/index.html")
+	if got := await(t, p, `(async () => {
+		const changed = new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+		await navigator.serviceWorker.register('/sw.js');
+		await changed;
+		return !!navigator.serviceWorker.controller;
+	})()`); got != "true" {
+		t.Fatalf("controlled: %s", got)
+	}
+	q := b.NewPage()
+	swNavigate(t, q, "https://a.test/second.html")
+	if got := await(t, p, `new Promise((res) => {
+		history.pushState(null, '', '/moved.html?x');
+		navigator.serviceWorker.onmessage = (e) => res(e.data);
+		navigator.serviceWorker.controller.postMessage('clients');
+	})`); got != "https://a.test/moved.html?x top-level, https://a.test/second.html top-level | https://a.test/moved.html?x | true" {
+		t.Errorf("clients: %s", got)
+	}
+}
