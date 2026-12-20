@@ -57,16 +57,6 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 		img = p.opt.Image(n)
 	}
 	if img != nil && !img.Bounds().Empty() {
-		if len(b.Style.Filter) > 0 {
-			// filter: the image goes through its color functions
-			if ar := cr.snap().Intersect(dst.Bounds()); !ar.Empty() {
-				layer := image.NewRGBA(ar)
-				p.drawFitted(layer, img, cr, b.Style)
-				applyFilter(layer, b.Style.Filter)
-				draw.Draw(dst, ar, layer, ar.Min, draw.Over)
-			}
-			return
-		}
 		p.drawFitted(dst, img, cr, b.Style)
 		return
 	}
@@ -749,63 +739,3 @@ func dateDisplay(typ, v, format string) string {
 	return format
 }
 
-// applyFilter runs the pixels of a layer through CSS filter color
-// functions (Filter Effects 1 §13), in order, each clamped, on
-// un-premultiplied sRGB values.
-func applyFilter(m *image.RGBA, ops []layout.FilterOp) {
-	type mat [9]float64
-	matrix := func(op layout.FilterOp) (mat, bool) {
-		a := math.Max(0, op.V)
-		switch op.Fn {
-		case "grayscale":
-			g := 1 - math.Min(1, a)
-			return mat{0.2126 + 0.7874*g, 0.7152 - 0.7152*g, 0.0722 - 0.0722*g, 0.2126 - 0.2126*g, 0.7152 + 0.2848*g, 0.0722 - 0.0722*g,
-				0.2126 - 0.2126*g, 0.7152 - 0.7152*g, 0.0722 + 0.9278*g}, true
-		case "sepia":
-			g := 1 - math.Min(1, a)
-			return mat{0.393 + 0.607*g, 0.769 - 0.769*g, 0.189 - 0.189*g, 0.349 - 0.349*g, 0.686 + 0.314*g, 0.168 - 0.168*g,
-				0.272 - 0.272*g, 0.534 - 0.534*g, 0.131 + 0.869*g}, true
-		case "saturate":
-			return mat{0.213 + 0.787*a, 0.715 - 0.715*a, 0.072 - 0.072*a, 0.213 - 0.213*a, 0.715 + 0.285*a, 0.072 - 0.072*a,
-				0.213 - 0.213*a, 0.715 - 0.715*a, 0.072 + 0.928*a}, true
-		case "hue-rotate":
-			r := op.V * math.Pi / 180
-			c, s := math.Cos(r), math.Sin(r)
-			return mat{0.213 + c*0.787 - s*0.213, 0.715 - c*0.715 - s*0.715, 0.072 - c*0.072 + s*0.928,
-				0.213 - c*0.213 + s*0.143, 0.715 + c*0.285 + s*0.140, 0.072 - c*0.072 - s*0.283,
-				0.213 - c*0.213 - s*0.787, 0.715 - c*0.715 + s*0.715, 0.072 + c*0.928 + s*0.072}, true
-		}
-		return mat{}, false
-	}
-	clamp := func(v float64) float64 { return math.Max(0, math.Min(1, v)) }
-	for i := 0; i+3 < len(m.Pix); i += 4 {
-		al := float64(m.Pix[i+3]) / 255
-		if al == 0 {
-			continue
-		}
-		r, g, b := float64(m.Pix[i])/255/al, float64(m.Pix[i+1])/255/al, float64(m.Pix[i+2])/255/al
-		for _, op := range ops {
-			a := math.Max(0, op.V)
-			switch op.Fn {
-			case "invert":
-				a = math.Min(1, a)
-				r, g, b = r*(1-2*a)+a, g*(1-2*a)+a, b*(1-2*a)+a
-			case "brightness":
-				r, g, b = r*a, g*a, b*a
-			case "contrast":
-				r, g, b = (r-0.5)*a+0.5, (g-0.5)*a+0.5, (b-0.5)*a+0.5
-			case "opacity":
-				al *= math.Min(1, a)
-			default:
-				if x, ok := matrix(op); ok {
-					r, g, b = x[0]*r+x[1]*g+x[2]*b, x[3]*r+x[4]*g+x[5]*b, x[6]*r+x[7]*g+x[8]*b
-				}
-			}
-			r, g, b = clamp(r), clamp(g), clamp(b)
-		}
-		m.Pix[i] = uint8(r*al*255 + 0.5)
-		m.Pix[i+1] = uint8(g*al*255 + 0.5)
-		m.Pix[i+2] = uint8(b*al*255 + 0.5)
-		m.Pix[i+3] = uint8(al*255 + 0.5)
-	}
-}

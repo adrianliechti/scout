@@ -798,6 +798,23 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 		st.Visibility = map[string]layout.Visibility{"hidden": layout.Hidden, "collapse": layout.Collapse}[lv]
 	case "opacity":
 		st.Opacity, _ = strconv.ParseFloat(lv, 64)
+	case "filter", "backdrop-filter":
+		ops := s.filter(lv, fs, st.Color)
+		if name == "filter" {
+			st.Filter = ops
+		} else {
+			st.BackdropFilter = ops
+		}
+		st.Isolated = st.Isolated || len(ops) > 0
+	case "mix-blend-mode":
+		st.Blend = blendModes[lv]
+		st.Isolated = st.Isolated || st.Blend != layout.BlendNormal
+	case "isolation":
+		st.Isolated = st.Isolated || lv == "isolate"
+	case "clip-path":
+		if g := s.clipShape(lv, fs); g != nil {
+			st.ClipKind, st.ClipShape, st.Isolated = layout.ClipShapeKind, g, true
+		}
 	case "aspect-ratio":
 		if a, b, ok := strings.Cut(lv, "/"); ok {
 			x, _ := strconv.ParseFloat(strings.TrimSpace(a), 64)
@@ -1199,6 +1216,97 @@ func Find(n *html.Node, id string) *html.Node {
 		if f := Find(c, id); f != nil {
 			return f
 		}
+	}
+	return nil
+}
+
+var blendModes = map[string]layout.BlendMode{
+	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
+	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
+	"color-burn": layout.BlendColorBurn, "hard-light": layout.BlendHardLight, "soft-light": layout.BlendSoftLight,
+	"difference": layout.BlendDifference, "exclusion": layout.BlendExclusion, "hue": layout.BlendHue,
+	"saturation": layout.BlendSaturation, "color": layout.BlendColor, "luminosity": layout.BlendLuminosity,
+	"plus-lighter": layout.BlendPlusLighter,
+}
+
+// filter parses filter functions: amounts as numbers or percentages,
+// blur(<px>), hue-rotate(<deg>), drop-shadow(<x> <y> [<blur>] [<color>]).
+func (s *Styler) filter(v string, fs float64, cur color.NRGBA) []layout.FilterOp {
+	var out []layout.FilterOp
+	for _, f := range strings.SplitAfter(v, ")") {
+		name, arg, ok := strings.Cut(strings.TrimSpace(f), "(")
+		if !ok {
+			continue
+		}
+		arg = strings.TrimSpace(strings.TrimSuffix(arg, ")"))
+		switch name {
+		case "blur":
+			out = append(out, layout.FilterOp{Fn: name, V: s.px(arg, fs)})
+		case "hue-rotate":
+			d, _ := strconv.ParseFloat(strings.TrimSuffix(arg, "deg"), 64)
+			out = append(out, layout.FilterOp{Fn: name, V: d})
+		case "drop-shadow":
+			sh := layout.Shadow{Color: cur}
+			var lens []float64
+			for _, a := range strings.Fields(arg) {
+				if c, ok := Color(a); ok {
+					sh.Color = c
+					continue
+				}
+				lens = append(lens, s.px(a, fs))
+			}
+			if len(lens) < 2 {
+				continue
+			}
+			sh.X, sh.Y = lens[0], lens[1]
+			if len(lens) > 2 {
+				sh.Blur = lens[2]
+			}
+			out = append(out, layout.FilterOp{Fn: name, Shadow: sh})
+		default:
+			n, err := strconv.ParseFloat(strings.TrimSuffix(arg, "%"), 64)
+			if err != nil {
+				n = 1
+			} else if strings.HasSuffix(arg, "%") {
+				n /= 100
+			}
+			out = append(out, layout.FilterOp{Fn: name, V: n})
+		}
+	}
+	return out
+}
+
+// clipShape parses circle(<r> [at <x> <y>]) and polygon(<x> <y>, ...)
+// clip-path shapes of the border box.
+func (s *Styler) clipShape(v string, fs float64) *layout.ClipShape {
+	name, arg, ok := strings.Cut(v, "(")
+	if !ok {
+		return nil
+	}
+	arg = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(arg), ")"))
+	L := func(x string) layout.Length {
+		l, _ := s.length(x, fs)
+		return l
+	}
+	switch name {
+	case "circle":
+		g := &layout.ClipShape{Kind: layout.ShapeCircle, RXKind: layout.ClosestSide, Center: [2]layout.Length{layout.Pct(50), layout.Pct(50)}}
+		r, at, _ := strings.Cut(arg, "at")
+		if r = strings.TrimSpace(r); r != "" {
+			g.RXKind, g.RX = layout.ExplicitSize, L(r)
+		}
+		if f := strings.Fields(at); len(f) == 2 {
+			g.Center = [2]layout.Length{L(f[0]), L(f[1])}
+		}
+		return g
+	case "polygon":
+		g := &layout.ClipShape{Kind: layout.ShapePolygon}
+		for _, pt := range strings.Split(arg, ",") {
+			if f := strings.Fields(pt); len(f) == 2 {
+				g.Points = append(g.Points, [2]layout.Length{L(f[0]), L(f[1])})
+			}
+		}
+		return g
 	}
 	return nil
 }

@@ -489,10 +489,75 @@ type BackgroundLayer struct {
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
 }
 
-// FilterOp is a filter function and its amount (1 is 100%).
+// FilterOp is a filter function (Filter Effects 1 §13): Fn is its name, V
+// its amount (1 is 100%), hue-rotate's angle in degrees or blur's standard
+// deviation in CSS px; Shadow is a drop-shadow's offset, standard
+// deviation (Blur) and color.
 type FilterOp struct {
-	Fn string
-	V  float64
+	Fn     string
+	V      float64
+	Shadow Shadow
+}
+
+// BlendMode is a mix-blend-mode (Compositing and Blending 1 §10).
+type BlendMode uint8
+
+const (
+	BlendNormal BlendMode = iota
+	BlendMultiply
+	BlendScreen
+	BlendOverlay
+	BlendDarken
+	BlendLighten
+	BlendColorDodge
+	BlendColorBurn
+	BlendHardLight
+	BlendSoftLight
+	BlendDifference
+	BlendExclusion
+	BlendHue
+	BlendSaturation
+	BlendColor
+	BlendLuminosity
+	BlendPlusLighter
+)
+
+// ShapeKind is the kind of a clip-path basic shape.
+type ShapeKind uint8
+
+const (
+	ShapeCircle ShapeKind = iota + 1
+	ShapeEllipse
+	ShapeInset
+	ShapePolygon
+	ShapePath
+)
+
+// ClipShape is a clip-path basic shape (CSS Shapes 1 §3, CSS Masking 1
+// §6.1) in its reference box. Lengths resolve against the reference box
+// (percentages of a circle's radius against its normalized diagonal).
+type ClipShape struct {
+	Kind ShapeKind
+	// Box is the reference box: AreaBorder, AreaPadding, AreaContent or
+	// AreaMargin.
+	Box uint8
+	// circle() and ellipse(): the radii, by a keyword (ClosestSide,
+	// FarthestSide, ClosestCorner, FarthestCorner) or explicit
+	// (ExplicitSize); a circle has RX alone. Center is the position.
+	RX, RY         Length
+	RXKind, RYKind RadialSize
+	Center         [2]Length
+	// inset(): the insets (top, right, bottom, left) and corner radii.
+	Inset  [4]Length
+	Radius [4]Corner
+	// polygon(): the vertices; path(): the SVG path data, in px from the
+	// reference box's origin.
+	Points  [][2]Length
+	Path    string
+	EvenOdd bool
+	// BoxCorners: a reference box alone, an inset(0) with the box's
+	// border radii (Radius), shrunk or grown to the box.
+	BoxCorners bool
 }
 
 // Background size kinds.
@@ -503,11 +568,12 @@ const (
 	SizeExplicit
 )
 
-// Box areas for background-clip/origin.
+// Box areas for background-clip/origin (and clip-path reference boxes).
 const (
 	AreaBorder uint8 = iota
 	AreaPadding
 	AreaContent
+	AreaMargin
 )
 
 // Gradient is a linear (Angle in degrees, CSS convention: 180 = to
@@ -683,10 +749,16 @@ type Style struct {
 	// MaskLayers are the mask-image layers (alpha masks, the first on
 	// top), positioned and sized like background layers.
 	MaskLayers []BackgroundLayer
-	// Filter is the filter property's color functions, in order (invert,
-	// brightness, grayscale, sepia, saturate, contrast, opacity,
-	// hue-rotate in degrees); others are left out.
-	Filter []FilterOp
+	// Filter is the filter property's functions, in order (blur,
+	// drop-shadow, invert, brightness, grayscale, sepia, saturate,
+	// contrast, opacity, hue-rotate); url() references are left out.
+	// BackdropFilter is backdrop-filter's.
+	Filter, BackdropFilter []FilterOp
+	// Blend is mix-blend-mode.
+	Blend BlendMode
+	// ClipShape is a clip-path basic shape (nil: none; ClipKind and
+	// ClipBox also clip to its bounding box).
+	ClipShape *ClipShape
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline
@@ -808,7 +880,8 @@ type ClipKind uint8
 const (
 	ClipNone     ClipKind = iota
 	ClipRectKind          // the clip property's rect()
-	ClipInset             // clip-path: inset()
+	ClipInset             // clip-path: inset() of the border box, without round (ClipBox)
+	ClipShapeKind         // clip-path: another basic shape (Style.ClipShape)
 )
 
 // Transform is a 2D affine transform (CSS matrix(a, b, c, d, e, f)) applied

@@ -1,0 +1,157 @@
+package paint
+
+import (
+	"image"
+	"image/color"
+	"testing"
+
+	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/layout/layouttest"
+)
+
+// effectsTestPage has filters, blend modes, backdrop-filters and clip-path
+// shapes; TestEffects checks pixels of it against Chromium's (a screenshot
+// of the same page, 600x400 at scale 1, Chromium 158).
+const effectsTestPage = `<!DOCTYPE html><html><head><style>
+body { margin: 0; background-color: #ffffff }
+div { position: absolute; width: 80px; height: 80px }
+#blur { left: 20px; top: 20px; background-color: #ff0000; filter: blur(5px) }
+#gray { left: 140px; top: 20px; background-color: #ff0000; filter: grayscale(1) }
+#chain { left: 260px; top: 20px; background-color: #3a7bd5; filter: sepia(40%) hue-rotate(200deg) invert(0.2) }
+#shadow { left: 380px; top: 20px; background-color: #ff0000; filter: drop-shadow(10px 10px 0 #0000ff) }
+#soft { left: 500px; top: 20px; width: 40px; height: 40px; background-color: #0000ff; filter: drop-shadow(0 0 8px #000000) }
+#bg { left: 20px; top: 160px; width: 360px; height: 80px; background-color: #ff0000 }
+#mul { left: 40px; top: 180px; width: 40px; height: 40px; background-color: #00ff00; mix-blend-mode: multiply }
+#dif { left: 100px; top: 180px; width: 40px; height: 40px; background-color: #2a9d8f; mix-blend-mode: difference }
+#lum { left: 160px; top: 180px; width: 40px; height: 40px; background-color: #2a9d8f; mix-blend-mode: luminosity }
+#iso { left: 220px; top: 180px; width: 40px; height: 40px; isolation: isolate }
+#iso2 { left: 0px; top: 0px; width: 40px; height: 40px; background-color: #00ff00; mix-blend-mode: multiply }
+#half { left: 280px; top: 180px; width: 40px; height: 40px; background-color: #0000ff; mix-blend-mode: screen; opacity: 0.5 }
+#left { left: 400px; top: 160px; width: 60px; height: 100px; background-color: #ff0000 }
+#right { left: 460px; top: 160px; width: 60px; height: 100px; background-color: #0000ff }
+#inv { left: 420px; top: 170px; width: 80px; height: 30px; backdrop-filter: invert(1) }
+#bblur { left: 420px; top: 220px; width: 80px; height: 30px; backdrop-filter: blur(4px) }
+#dot { left: 482px; top: 226px; width: 8px; height: 8px; background-color: #000000 }
+#circle { left: 20px; top: 280px; background-color: #ff0000; clip-path: circle(10px) }
+#poly { left: 140px; top: 280px; background-color: #ff0000; clip-path: polygon(50% 0, 100% 100%, 0 100%) }
+</style></head><body>
+<div id=blur></div><div id=gray></div><div id=chain></div><div id=shadow></div><div id=soft></div>
+<div id=bg></div><div id=mul></div><div id=dif></div><div id=lum></div><div id=iso><div id=iso2></div></div><div id=half></div>
+<div id=left></div><div id=right></div><div id=dot></div><div id=inv></div><div id=bblur></div>
+<div id=circle></div><div id=poly></div>
+</body></html>`
+
+// effectsTestPixels are Chromium's pixels of effectsTestPage at scale 1
+// (at scale 2, the same at twice the coordinates).
+var effectsTestPixels = []struct {
+	what    string
+	x, y    int
+	r, g, b uint8
+}{
+	{"blur: inside", 60, 60, 255, 0, 0},
+	{"blur: at the edge", 20, 60, 255, 117, 117},
+	{"blur: 5px out", 15, 60, 255, 213, 213},
+	{"blur: 10px out", 10, 60, 255, 252, 252},
+	{"grayscale", 180, 60, 54, 54, 54},
+	{"sepia, hue-rotate, invert", 300, 60, 133, 128, 95},
+	{"drop-shadow: the box", 420, 60, 255, 0, 0},
+	{"drop-shadow: the shadow", 465, 105, 0, 0, 255},
+	{"drop-shadow: outside", 385, 105, 255, 255, 255},
+	{"blurred drop-shadow: the box", 520, 40, 0, 0, 255},
+	{"blurred drop-shadow: 1px out", 540, 40, 134, 134, 134},
+	{"blurred drop-shadow: 6px out", 545, 40, 194, 194, 194},
+	{"multiply", 60, 200, 0, 0, 0},
+	{"difference", 120, 200, 213, 157, 143},
+	{"luminosity", 180, 200, 255, 64, 64},
+	{"multiply in an isolated group", 240, 200, 0, 255, 0},
+	{"screen at opacity 0.5", 300, 200, 255, 0, 128},
+	{"backdrop invert: red", 430, 185, 0, 255, 255},
+	{"backdrop invert: blue", 490, 185, 255, 255, 0},
+	{"backdrop blur: left", 450, 235, 253, 0, 2},
+	{"backdrop blur: middle", 458, 235, 162, 0, 93},
+	{"backdrop blur: right", 466, 235, 15, 0, 240},
+	{"backdrop blur: at its edge", 421, 235, 255, 0, 0},
+	{"clip-path circle: center", 60, 320, 255, 0, 0},
+	{"clip-path circle: outside", 45, 320, 255, 255, 255},
+	{"clip-path circle: corner", 22, 282, 255, 255, 255},
+	{"clip-path polygon: inside", 180, 350, 255, 0, 0},
+	{"clip-path polygon: outside", 150, 290, 255, 255, 255},
+}
+
+// TestEffects checks filters, blend modes, backdrop-filters and clip-path
+// shapes against Chromium's pixels: within 2 levels at scale 1 (blurs are
+// the box blurs Skia makes them of), and painted in bands.
+func TestEffects(t *testing.T) {
+	for _, opt := range []Options{{}, {Parallel: 4}} {
+		img, _, _ := render(t, effectsTestPage, opt)
+		for _, p := range effectsTestPixels {
+			if c := px(img, p.x, p.y); !within(c, p.r, p.g, p.b, 2) {
+				t.Errorf("parallel %d: %s (%d, %d): %v, want %v", opt.Parallel, p.what, p.x, p.y, c, [3]uint8{p.r, p.g, p.b})
+			}
+		}
+	}
+	// at scale 2 the blurs are of twice the deviation: away from edges,
+	// the same colors
+	img, _, _ := render(t, effectsTestPage, Options{Scale: 2})
+	for _, p := range effectsTestPixels {
+		switch p.what {
+		case "grayscale", "sepia, hue-rotate, invert", "multiply", "difference", "luminosity", "multiply in an isolated group",
+			"screen at opacity 0.5", "backdrop invert: red", "backdrop invert: blue", "blur: inside", "clip-path circle: center":
+			if c := px(img, 2*p.x, 2*p.y); !within(c, p.r, p.g, p.b, 2) {
+				t.Errorf("scale 2: %s: %v, want %v", p.what, c, [3]uint8{p.r, p.g, p.b})
+			}
+		}
+	}
+}
+
+func within(c color.RGBA, r, g, b uint8, tol int) bool {
+	d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
+	return d(c.R, r) <= tol && d(c.G, g) <= tol && d(c.B, b) <= tol
+}
+
+// TestEffectsInParts paints a page with effects in parts (as a renderer
+// repaints damage, and a compositor tiles): the parts join up to what a
+// whole paint paints, though blurs and backdrops reach across them.
+func TestEffectsInParts(t *testing.T) {
+	root, s := layouttest.Parse(effectsTestPage)
+	tree := layout.Layout(root, s, layout.Options{ViewportWidth: 600, ViewportHeight: 400})
+	want := Paint(tree, Options{})
+	got := image.NewRGBA(want.Bounds())
+	for y := 0; y < 400; y += 37 {
+		for x := 0; x < 600; x += 53 {
+			PaintInto(got, image.Rect(x, y, x+53, y+37), tree, Options{})
+		}
+	}
+	n, worst := 0, 0
+	for i := range want.Pix {
+		d := max(int(want.Pix[i])-int(got.Pix[i]), int(got.Pix[i])-int(want.Pix[i]))
+		if d > 1 {
+			n++
+		}
+		worst = max(worst, d)
+	}
+	if n > 0 {
+		t.Errorf("%d channels differ from a whole paint (worst %d)", n, worst)
+	}
+}
+
+// TestBlurBoxes checks the box blurs of Gaussian blurs against the sizes
+// SVG gives (and Skia uses).
+func TestBlurBoxes(t *testing.T) {
+	for _, tc := range []struct {
+		sigma      float64
+		n          int
+		size, offs [3]int
+	}{
+		{0.5, 0, [3]int{}, [3]int{}},
+		{1, 3, [3]int{2, 2, 3}, [3]int{1, 0, 1}},
+		{2, 3, [3]int{4, 4, 5}, [3]int{2, 1, 2}},
+		{5, 3, [3]int{9, 9, 9}, [3]int{4, 4, 4}},
+		{20, 3, [3]int{38, 38, 39}, [3]int{19, 18, 19}},
+	} {
+		n, size, off := blurBoxes(tc.sigma)
+		if n != tc.n || size != tc.size || off != tc.offs {
+			t.Errorf("sigma %v: %d boxes %v at %v, want %d %v at %v", tc.sigma, n, size, off, tc.n, tc.size, tc.offs)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -31,7 +32,14 @@ type DisplayItem struct {
 	Clip    Rect // the clip (from overflow, clip and clip-path), if Clipped, transformed
 	Clipped bool
 	Opacity float64 // for ItemPushOpacity
-	Xform   Xform   // the box's transform (Identity if none)
+	// Effects: an ItemPushOpacity group is painted offscreen, then through
+	// its box's filter and clip-path shape, over its backdrop-filtered
+	// backdrop, blended as its mix-blend-mode says (Filter Effects 1 and
+	// 2, CSS Masking 1, Compositing and Blending 1); or it is an isolated
+	// group a descendant blends with. Its Clip, Xform and RoundClip are
+	// its box's, which clip and transform what it paints as a whole.
+	Effects bool
+	Xform   Xform // the box's transform (Identity if none)
 	// RoundClip is the innermost ancestor (under the same transform)
 	// whose overflow clip has rounded corners: the item is also clipped
 	// to its padding box curve. nil: none.
@@ -53,6 +61,9 @@ type plBuilder struct {
 	items []DisplayItem
 	clips map[*Box]clipInfo
 	root  *Box
+	// blends: a box blends (mix-blend-mode) with the stacking context
+	// being built, which is an isolated group then
+	blends bool
 }
 
 // DisplayList returns the document's display items in paint order.
@@ -165,12 +176,32 @@ func zOf(b *Box) int {
 	return b.Style.ZIndex
 }
 
+// hasEffects reports whether a stacking context paints through effects
+// that need it painted offscreen first (DisplayItem.Effects).
+func hasEffects(b *Box) bool {
+	st := b.Style
+	return len(st.Filter) > 0 || len(st.BackdropFilter) > 0 || st.Blend != BlendNormal || st.ClipShape != nil
+}
+
 // stackingContext paints a stacking context (or a positioned box or float
 // painted as if it were one).
 func (pb *plBuilder) stackingContext(b *Box) {
 	op := b.Style.Opacity
-	if op < 1 {
-		pb.items = append(pb.items, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: math.Max(0, op)})
+	start := len(pb.items)
+	fx := hasEffects(b)
+	if b == pb.root && len(b.Style.Filter) == 0 && len(b.Style.BackdropFilter) == 0 && b.Style.ClipShape == nil {
+		fx = false // the root blends with nothing
+	}
+	group := op < 1 || fx
+	if group {
+		c := pb.clips[b]
+		pb.items = append(pb.items, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: math.Max(0, math.Min(1, op)), Effects: fx,
+			Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+	}
+	sc := b == pb.root || createsSC(b)
+	outer := pb.blends
+	if sc {
+		pb.blends = false
 	}
 	pb.emitBox(b)
 	// A box painted as if it made a stacking context (a positioned box with
@@ -218,7 +249,26 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	for _, l := range pos {
 		pb.stackingContext(l)
 	}
-	if op < 1 {
+	if sc {
+		// what blends in a stacking context blends with what it paints
+		// alone: it is an isolated group (Compositing and Blending 1 §3.3);
+		// the root's is the canvas
+		if pb.blends && b != pb.root {
+			if group {
+				pb.items[start].Effects = true
+			} else {
+				c := pb.clips[b]
+				pb.items = slices.Insert(pb.items, start, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: 1, Effects: true,
+					Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+				group = true
+			}
+		}
+		pb.blends = outer
+	}
+	if b.Style.Blend != BlendNormal && b != pb.root {
+		pb.blends = true
+	}
+	if group {
 		pb.items = append(pb.items, DisplayItem{Kind: ItemPopOpacity, Box: b})
 	}
 }

@@ -1,0 +1,1143 @@
+package paint
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"github.com/adrianliechti/scout/layout"
+)
+
+// Effects (Filter Effects 1 and 2, CSS Masking 1, Compositing and Blending
+// 1): a stacking context with a filter, a clip-path shape, a
+// backdrop-filter or a mix-blend-mode, or one a descendant blends in
+// (layout.DisplayItem.Effects), is painted offscreen, into a layer of its
+// own. At its end the layer goes through the filter functions, is clipped
+// to the shape and is drawn over (or blended with) what is below it, at
+// the group's opacity, as Chrome draws its effect nodes. A backdrop-filter
+// first filters what is painted below the box, within its border box.
+//
+// A layer covers what the group paints within reach of the area painted:
+// a blur or a drop shadow there may come from content outside it.
+
+// fxInfo is what the painters know of an effect group before painting it.
+type fxInfo struct {
+	index int             // the group's start, in its items
+	ext   image.Rectangle // where it may paint, its filters' outsets included (device px)
+	reach int             // how far its filters move paint (device px)
+}
+
+// frame is an open group: an opacity group, or an effect group (fx).
+type frame struct {
+	alpha float64 // the painter's group opacity before it
+	fx    *fxGroup
+}
+
+// fxGroup is an effect group being painted.
+type fxGroup struct {
+	it    *layout.DisplayItem
+	dst   *image.RGBA // the target it is drawn into at its end
+	alpha float64     // the opacity of the groups it is in
+	layer *image.RGBA // what it paints; nil: nothing in the area painted
+}
+
+// effectInfo finds the extent of each effect group in items, and the
+// filters' reach.
+func (p *painter) effectInfo(items []layout.DisplayItem) map[*layout.DisplayItem]*fxInfo {
+	var out map[*layout.DisplayItem]*fxInfo
+	type open struct {
+		it *layout.DisplayItem
+		g  *fxInfo
+	}
+	var stack []open
+	effects := 0
+	unite := func(r image.Rectangle) {
+		for k := len(stack) - 1; k >= 0; k-- {
+			if g := stack[k].g; g != nil {
+				g.ext = g.ext.Union(r)
+				return
+			}
+		}
+	}
+	finish := func(o open) {
+		effects--
+		p.groupExtent(o.it, o.g)
+		unite(o.g.ext)
+	}
+	for i := range items {
+		it := &items[i]
+		switch it.Kind {
+		case layout.ItemPushOpacity:
+			var g *fxInfo
+			if it.Effects {
+				if out == nil {
+					out = map[*layout.DisplayItem]*fxInfo{}
+				}
+				g = &fxInfo{index: i}
+				out[it] = g
+				effects++
+			}
+			stack = append(stack, open{it, g})
+			continue
+		case layout.ItemPopOpacity:
+			if n := len(stack); n > 0 {
+				o := stack[n-1]
+				stack = stack[:n-1]
+				if o.g != nil {
+					finish(o)
+				}
+			}
+			continue
+		}
+		if effects > 0 && it.Box != nil {
+			unite(p.itemArea(it))
+		}
+	}
+	for k := len(stack) - 1; k >= 0; k-- {
+		if stack[k].g != nil {
+			finish(stack[k])
+		}
+		stack = stack[:k]
+	}
+	return out
+}
+
+// itemArea is where an item may paint, in device pixels (as ItemAreas).
+func (p *painter) itemArea(it *layout.DisplayItem) image.Rectangle {
+	r := p.extent(it)
+	if !it.Xform.IsIdentity() {
+		r = it.Xform.Rect(r)
+	}
+	d := p.boxRect(it.Box, r).Inset(-2) // antialiasing (as visible)
+	if it.Clipped {
+		d = d.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
+	}
+	return d
+}
+
+// everywhere is a group's extent when it paints the canvas.
+var everywhere = image.Rect(-1<<24, -1<<24, 1<<24, 1<<24)
+
+// groupExtent grows the extent of what an effect group's items paint by
+// its filters' outsets and its border box (a backdrop-filter paints
+// there), and cuts it to the group's clip.
+func (p *painter) groupExtent(it *layout.DisplayItem, g *fxInfo) {
+	b := it.Box
+	if b == p.tree.Root {
+		g.ext = everywhere // (with the canvas)
+	}
+	st := b.Style
+	sc, lin := p.fxScale(it)
+	g.reach = 0
+	for _, op := range st.Filter {
+		g.reach += opReach(op, sc, lin)
+	}
+	g.ext = g.ext.Inset(-g.reach)
+	if len(st.BackdropFilter) > 0 {
+		bb := b.BorderBox()
+		if !it.Xform.IsIdentity() {
+			bb = it.Xform.Rect(bb)
+		}
+		g.ext = g.ext.Union(p.boxRect(b, bb).Inset(-1))
+	}
+	if it.Clipped {
+		g.ext = g.ext.Intersect(p.boxRect(b, it.Clip).Inset(-1))
+	}
+}
+
+// fxScale returns the scale from a group's CSS px to device pixels (a
+// transform's mean scale), and its transform's linear part.
+func (p *painter) fxScale(it *layout.DisplayItem) (float64, layout.Xform) {
+	x := it.Xform
+	k := math.Sqrt(math.Abs(x.Det()))
+	if !(k > 0) || math.IsInf(k, 0) {
+		k = 1
+	}
+	return p.s * k, layout.Xform{A: x.A * p.s, B: x.B * p.s, C: x.C * p.s, D: x.D * p.s}
+}
+
+// opReach returns how far a filter function moves paint, in device pixels.
+func opReach(op layout.FilterOp, sc float64, lin layout.Xform) int {
+	switch op.Fn {
+	case "blur":
+		return blurReach(op.V * sc)
+	case "drop-shadow":
+		dx, dy := lin.Point(op.Shadow.X, op.Shadow.Y)
+		return int(math.Ceil(math.Max(math.Abs(dx), math.Abs(dy)))) + blurReach(op.Shadow.Blur*sc)
+	}
+	return 0
+}
+
+// hasSpatial reports whether filter functions move paint (or read
+// around a pixel).
+func hasSpatial(ops []layout.FilterOp) bool {
+	for _, op := range ops {
+		if op.Fn == "blur" || op.Fn == "drop-shadow" {
+			return true
+		}
+	}
+	return false
+}
+
+// pushEffect starts an effect group: the backdrop-filter filters what is
+// below, and what the group paints goes to a layer.
+func (p *painter) pushEffect(it *layout.DisplayItem) {
+	g := &fxGroup{it: it, dst: p.dst, alpha: p.alpha}
+	p.stack = append(p.stack, frame{alpha: p.alpha, fx: g})
+	info := p.fxs[it]
+	opacity := p.alpha * it.Opacity
+	if p.dead > 0 || info == nil || opacity <= 0.002 {
+		p.dead++
+		return
+	}
+	b := it.Box
+	// the area within reach of what is painted, of what the group paints
+	need := p.dst.Bounds().Inset(-info.reach)
+	if it.Clipped {
+		need = need.Intersect(p.boxRect(b, it.Clip).Inset(-1 - info.reach))
+	}
+	area := info.ext.Intersect(need)
+	if area.Empty() {
+		p.dead++
+		return
+	}
+	if len(b.Style.BackdropFilter) > 0 && b.Style.Visibility == layout.Visible {
+		p.backdrop(it, info, opacity)
+	}
+	g.layer = image.NewRGBA(area)
+	p.dst, p.alpha = g.layer, 1
+	p.depth++
+	if b == p.tree.Root && p.rootCanvas {
+		p.canvas() // the canvas is the root's to filter
+	}
+}
+
+// popEffect ends an effect group: its layer is filtered, clipped and
+// drawn into the target below.
+func (p *painter) popEffect(g *fxGroup) {
+	p.dst, p.alpha = g.dst, g.alpha
+	if g.layer == nil {
+		p.dead--
+		return
+	}
+	p.depth--
+	it := g.it
+	b := it.Box
+	st := b.Style
+	layer := g.layer
+	if len(st.Filter) > 0 {
+		sc, lin := p.fxScale(it)
+		applyFilters(layer, st.Filter, sc, lin, false)
+	}
+	if st.ClipShape != nil {
+		if m := p.shapeMask(it, layer.Bounds()); m != nil {
+			mulAlpha(layer, m)
+		}
+	}
+	r := layer.Bounds().Intersect(p.dst.Bounds())
+	if it.Clipped {
+		r = r.Intersect(p.boxRect(b, it.Clip))
+	}
+	if r.Empty() {
+		return
+	}
+	var m *image.Alpha
+	if rb := it.RoundClip; rb != nil {
+		area, rad := p.roundClipArea(rb)
+		if !rad.zero() && touchesCorners(r, area, rad) {
+			m = p.roundedMask(r, area, rad)
+		}
+	}
+	mode := st.Blend
+	if b == p.tree.Root {
+		mode = layout.BlendNormal
+	}
+	if mode != layout.BlendNormal && p.depth == 0 && p.opt.NoCanvas && p.opt.Below != nil {
+		// a transparent layer of a compositor: what it blends with is
+		// below it, which it paints there
+		p.fillBelow(it, r)
+	}
+	composite(p.dst, r, layer, g.alpha*it.Opacity, m, mode)
+}
+
+// roundClipArea returns the padding box curve a rounded overflow clip
+// clips to, in device pixels.
+func (p *painter) roundClipArea(rb *layout.Box) (frect, radii) {
+	bb := rb.BorderBox()
+	o := p.frect(rb, bb)
+	sr := o.snap()
+	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
+	bw := p.borderWidths(rb, true, true)
+	rad := p.boxRadii(rb.Style, bb.W, bb.H, true, true).shrink(bw[0], bw[1], bw[2], bw[3])
+	return o.inset(bw[0], bw[1], bw[2], bw[3]), rad
+}
+
+// backdrop applies a box's backdrop-filter (Filter Effects 2 §3): what is
+// painted below it within its border box is filtered, as Chrome reads it:
+// from that box alone, mirrored at its edges, and drawn back in its
+// border box (rounded), at the box's opacity.
+func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64) {
+	b := it.Box
+	ops := b.Style.BackdropFilter
+	shape, bounds := p.borderShape(it)
+	full := p.full
+	if full.Empty() {
+		full = p.dst.Bounds()
+	}
+	box := bounds.Intersect(full)
+	out := box.Intersect(p.dst.Bounds())
+	if it.Clipped {
+		out = out.Intersect(p.boxRect(b, it.Clip))
+	}
+	if out.Empty() {
+		return
+	}
+	src := out
+	if hasSpatial(ops) {
+		src = box
+	}
+	var img *image.RGBA
+	switch {
+	case src.In(p.dst.Bounds()) && (p.depth > 0 || p.opt.Below == nil):
+		img = image.NewRGBA(src)
+		copyRect(img, p.dst, src)
+	case p.depth == 0:
+		// what is below, out of the area painted (or in layers below):
+		// painted again
+		img = p.paintBelow(info.index, src)
+	default:
+		src = src.Intersect(p.dst.Bounds())
+		img = image.NewRGBA(src)
+		copyRect(img, p.dst, src)
+	}
+	sc, lin := p.fxScale(it)
+	applyFilters(img, ops, sc, lin, true)
+	m := p.maskPath(out, shape)
+	lerpInto(p.dst, out, img, m, opacity)
+}
+
+// borderShape returns the outline of an item's border box (with its
+// radii) in device pixels, and its pixel bounds.
+func (p *painter) borderShape(it *layout.DisplayItem) (*path, image.Rectangle) {
+	b := it.Box
+	bb := b.BorderBox()
+	var pa path
+	xf := it.Xform
+	if k, ok := xf.Uniform(); ok || xf.IsIdentity() {
+		if xf.IsIdentity() {
+			k = 1
+		}
+		o := p.frect(b, xf.Rect(bb))
+		sr := o.snap()
+		o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
+		rad := p.boxRadii(b.Style, bb.W, bb.H, true, true)
+		for i := range rad {
+			rad[i][0] *= k
+			rad[i][1] *= k
+		}
+		pa.roundRect(o, rad, false)
+		return &pa, sr
+	}
+	q := xf.Quad(bb)
+	for i, c := range q {
+		x, y := p.fx(b, c[0]), p.fy(b, c[1])
+		if i == 0 {
+			pa.moveTo(x, y)
+		} else {
+			pa.lineTo(x, y)
+		}
+	}
+	pa.close()
+	return &pa, pathBounds(&pa, everywhere).Inset(-1)
+}
+
+// paintBelow paints what is below the item at index i of the items
+// painted (and Options.Below) in r, for a backdrop.
+func (p *painter) paintBelow(i int, r image.Rectangle) *image.RGBA {
+	img := image.NewRGBA(r)
+	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh,
+		canvasBox: p.canvasBox}
+	sub.opt.NoCanvas = p.opt.NoCanvas && len(p.opt.Below) == 0
+	sub.opt.Below = nil
+	sub.paint(nil)
+	if len(p.opt.Below) > 0 {
+		sub.run(p.opt.Below)
+	}
+	sub.run(p.items[:i])
+	return img
+}
+
+// fillBelow paints what is below an effect group into r of a transparent
+// layer, for the group to blend with.
+func (p *painter) fillBelow(it *layout.DisplayItem, r image.Rectangle) {
+	info := p.fxs[it]
+	if info == nil {
+		return
+	}
+	below := p.paintBelow(info.index, r)
+	copyRect(p.dst, below, r)
+}
+
+// copyRect copies the pixels of r from src to dst.
+func copyRect(dst, src *image.RGBA, r image.Rectangle) {
+	r = r.Intersect(dst.Bounds()).Intersect(src.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		d := dst.PixOffset(r.Min.X, y)
+		s := src.PixOffset(r.Min.X, y)
+		copy(dst.Pix[d:d+4*r.Dx()], src.Pix[s:s+4*r.Dx()])
+	}
+}
+
+// lerpInto replaces the pixels of r in dst with src's, through a mask and
+// at an opacity.
+func lerpInto(dst *image.RGBA, r image.Rectangle, src *image.RGBA, m *image.Alpha, opacity float64) {
+	r = r.Intersect(dst.Bounds()).Intersect(src.Bounds())
+	k := uint32(math.Round(math.Max(0, math.Min(1, opacity)) * 255))
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		d := dst.PixOffset(r.Min.X, y)
+		s := src.PixOffset(r.Min.X, y)
+		mi := -1
+		if m != nil {
+			mi = m.PixOffset(r.Min.X, y)
+		}
+		for x := 0; x < r.Dx(); x++ {
+			a := k
+			if mi >= 0 {
+				a = (a*uint32(m.Pix[mi+x]) + 127) / 255
+			}
+			if a == 0 {
+				continue
+			}
+			for c := 0; c < 4; c++ {
+				dv, sv := uint32(dst.Pix[d+4*x+c]), uint32(src.Pix[s+4*x+c])
+				dst.Pix[d+4*x+c] = uint8((dv*(255-a) + sv*a + 127) / 255)
+			}
+		}
+	}
+}
+
+// mulAlpha scales the pixels of img by a mask (zero outside it).
+func mulAlpha(img *image.RGBA, m *image.Alpha) {
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		row := img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()]
+		for x := 0; x < b.Dx(); x++ {
+			pt := image.Pt(b.Min.X+x, y)
+			k := uint32(0)
+			if pt.In(m.Rect) {
+				k = uint32(m.Pix[m.PixOffset(pt.X, pt.Y)])
+			}
+			if k == 255 {
+				continue
+			}
+			for c := 0; c < 4; c++ {
+				row[4*x+c] = uint8((uint32(row[4*x+c])*k + 127) / 255)
+			}
+		}
+	}
+}
+
+// shapeMask rasterizes an item's clip-path shape (layout.Box.ClipPath)
+// over bounds; nil when it has none.
+func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *image.Alpha {
+	b := it.Box
+	g, ok := b.ClipPath()
+	if !ok {
+		return nil
+	}
+	xf := it.Xform
+	dev := func(x, y float64) (float64, float64) {
+		x, y = xf.Point(x, y)
+		return p.fx(b, x), p.fy(b, y)
+	}
+	var subs []path
+	switch g.Kind {
+	case layout.ShapeCircle, layout.ShapeEllipse:
+		var pa path
+		if g.RX > 0 && g.RY > 0 {
+			pa.ellipse(frect{g.CX - g.RX, g.CY - g.RY, g.CX + g.RX, g.CY + g.RY}, false)
+		}
+		subs = append(subs, pa)
+	case layout.ShapeInset:
+		var pa path
+		r := g.Rect
+		pa.roundRect(frect{r.X, r.Y, r.Right(), r.Bottom()}, radii(g.Radii), false)
+		subs = append(subs, pa)
+	case layout.ShapePolygon:
+		var pa path
+		for i, pt := range g.Points {
+			if i == 0 {
+				pa.moveTo(pt[0], pt[1])
+			} else {
+				pa.lineTo(pt[0], pt[1])
+			}
+		}
+		pa.close()
+		subs = append(subs, pa)
+	case layout.ShapePath:
+		sp := parsePathData(g.Path)
+		for _, s := range sp.subs {
+			if len(s.pts) < 2 {
+				continue
+			}
+			var pa path
+			for i, pt := range s.pts {
+				if i == 0 {
+					pa.moveTo(g.Ref.X+pt[0], g.Ref.Y+pt[1])
+				} else {
+					pa.lineTo(g.Ref.X+pt[0], g.Ref.Y+pt[1])
+				}
+			}
+			pa.close()
+			subs = append(subs, pa)
+		}
+	}
+	m := image.NewAlpha(bounds)
+	for i := range subs {
+		pa := subs[i].mapped(dev).flattened(0.02)
+		sm := p.maskPath(bounds, &pa)
+		if i == 0 {
+			copy(m.Pix, sm.Pix)
+			continue
+		}
+		for j, v := range sm.Pix {
+			a, x := int(m.Pix[j]), int(v)
+			if g.EvenOdd {
+				m.Pix[j] = uint8(a + x - 2*a*x/255) // (subpaths xor)
+			} else {
+				m.Pix[j] = uint8(min(255, a+x))
+			}
+		}
+	}
+	return m
+}
+
+// mapped returns the path with its points mapped by f (an affine map, for
+// which mapping the control points maps the curves).
+func (pa *path) mapped(f func(x, y float64) (float64, float64)) path {
+	var out path
+	for _, op := range pa.ops {
+		var q [3][2]float64
+		n := [5]int{1, 1, 2, 3, 0}[op.kind]
+		for i := 0; i < n; i++ {
+			q[i][0], q[i][1] = f(op.p[i][0], op.p[i][1])
+		}
+		switch op.kind {
+		case 0:
+			out.moveTo(q[0][0], q[0][1])
+		case 1:
+			out.lineTo(q[0][0], q[0][1])
+		case 2:
+			out.quadTo(q[0][0], q[0][1], q[1][0], q[1][1])
+		case 3:
+			out.cubeTo(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1])
+		case 4:
+			out.close()
+		}
+	}
+	return out
+}
+
+// flattened returns the path with its curves cut into lines that stray
+// at most about tol pixels from them (the rasterizer's own cuts are
+// coarser: a circle's edges would come out inside it).
+func (pa path) flattened(tol float64) path {
+	var out path
+	var x0, y0 float64
+	segments := func(dd float64) int {
+		return max(1, min(256, int(math.Ceil(math.Sqrt(0.75*dd/tol)))))
+	}
+	for _, op := range pa.ops {
+		switch op.kind {
+		case 0:
+			out.moveTo(op.p[0][0], op.p[0][1])
+			x0, y0 = op.p[0][0], op.p[0][1]
+		case 1:
+			out.lineTo(op.p[0][0], op.p[0][1])
+			x0, y0 = op.p[0][0], op.p[0][1]
+		case 2:
+			q := op.p
+			n := segments(math.Hypot(x0-2*q[0][0]+q[1][0], y0-2*q[0][1]+q[1][1]))
+			for i := 1; i <= n; i++ {
+				t := float64(i) / float64(n)
+				u := 1 - t
+				out.lineTo(u*u*x0+2*u*t*q[0][0]+t*t*q[1][0], u*u*y0+2*u*t*q[0][1]+t*t*q[1][1])
+			}
+			x0, y0 = q[1][0], q[1][1]
+		case 3:
+			q := op.p
+			dd := math.Max(math.Hypot(x0-2*q[0][0]+q[1][0], y0-2*q[0][1]+q[1][1]),
+				math.Hypot(q[0][0]-2*q[1][0]+q[2][0], q[0][1]-2*q[1][1]+q[2][1]))
+			n := segments(3 * dd)
+			for i := 1; i <= n; i++ {
+				t := float64(i) / float64(n)
+				u := 1 - t
+				out.lineTo(u*u*u*x0+3*u*u*t*q[0][0]+3*u*t*t*q[1][0]+t*t*t*q[2][0],
+					u*u*u*y0+3*u*u*t*q[0][1]+3*u*t*t*q[1][1]+t*t*t*q[2][1])
+			}
+			x0, y0 = q[2][0], q[2][1]
+		case 4:
+			out.close()
+		}
+	}
+	return out
+}
+
+// composite draws src over dst in r through a mask (nil: none) at an
+// opacity, blended in a mode (Compositing and Blending 1 §5.8): on
+// premultiplied pixels, co = cs·(1 − αb) + cb·(1 − αs) + αs·αb·B(Cb, Cs).
+func composite(dst *image.RGBA, r image.Rectangle, src *image.RGBA, opacity float64, m *image.Alpha, mode layout.BlendMode) {
+	r = r.Intersect(dst.Bounds()).Intersect(src.Bounds())
+	if r.Empty() {
+		return
+	}
+	k := uint32(math.Round(math.Max(0, math.Min(1, opacity)) * 255))
+	if k == 0 {
+		return
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		d := dst.Pix[dst.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		s := src.Pix[src.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		var mr []uint8
+		if m != nil {
+			mr = m.Pix[m.PixOffset(r.Min.X, y):][:r.Dx()]
+		}
+		for x := 0; x < r.Dx(); x++ {
+			a := k
+			if mr != nil {
+				a = (a*uint32(mr[x]) + 127) / 255
+			}
+			sa := uint32(s[4*x+3])
+			if a == 0 || sa == 0 && mode != layout.BlendPlusLighter {
+				continue
+			}
+			sp := s[4*x : 4*x+4 : 4*x+4]
+			dp := d[4*x : 4*x+4 : 4*x+4]
+			if mode == layout.BlendNormal {
+				// source-over
+				var sv [4]uint32
+				for c := 0; c < 4; c++ {
+					sv[c] = (uint32(sp[c])*a + 127) / 255
+				}
+				ia := 255 - sv[3]
+				for c := 0; c < 4; c++ {
+					dp[c] = uint8(sv[c] + (uint32(dp[c])*ia+127)/255)
+				}
+				continue
+			}
+			blendPixel(dp, sp, float32(a)/255, mode)
+		}
+	}
+}
+
+// blendPixel blends one premultiplied source pixel (at an opacity) into a
+// premultiplied backdrop pixel.
+func blendPixel(dp, sp []uint8, k float32, mode layout.BlendMode) {
+	as := float32(sp[3]) / 255 * k
+	ab := float32(dp[3]) / 255
+	var cs, cb [3]float32 // unpremultiplied
+	for c := 0; c < 3; c++ {
+		if sp[3] > 0 {
+			cs[c] = float32(sp[c]) / float32(sp[3])
+		}
+		if dp[3] > 0 {
+			cb[c] = float32(dp[c]) / float32(dp[3])
+		}
+	}
+	if mode == layout.BlendPlusLighter {
+		for c := 0; c < 3; c++ {
+			v := cs[c]*as + cb[c]*ab
+			dp[c] = to8(min(v, 1))
+		}
+		dp[3] = to8(min(as+ab, 1))
+		return
+	}
+	var bl [3]float32
+	if mode >= layout.BlendHue {
+		bl = blendNonSeparable(cb, cs, mode)
+	} else {
+		for c := 0; c < 3; c++ {
+			bl[c] = blendChannel(cb[c], cs[c], mode)
+		}
+	}
+	ao := as + ab - as*ab
+	for c := 0; c < 3; c++ {
+		v := cs[c]*as*(1-ab) + cb[c]*ab*(1-as) + as*ab*bl[c]
+		dp[c] = to8(min(v, ao))
+	}
+	dp[3] = to8(ao)
+}
+
+func to8(v float32) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return uint8(v*255 + 0.5)
+}
+
+// blendChannel is a separable blend function B(Cb, Cs) (Compositing and
+// Blending 1 §10.1).
+func blendChannel(cb, cs float32, mode layout.BlendMode) float32 {
+	switch mode {
+	case layout.BlendMultiply:
+		return cb * cs
+	case layout.BlendScreen:
+		return cb + cs - cb*cs
+	case layout.BlendOverlay:
+		return blendChannel(cs, cb, layout.BlendHardLight)
+	case layout.BlendDarken:
+		return min(cb, cs)
+	case layout.BlendLighten:
+		return max(cb, cs)
+	case layout.BlendColorDodge:
+		switch {
+		case cb == 0:
+			return 0
+		case cs >= 1:
+			return 1
+		}
+		return min(1, cb/(1-cs))
+	case layout.BlendColorBurn:
+		switch {
+		case cb >= 1:
+			return 1
+		case cs <= 0:
+			return 0
+		}
+		return 1 - min(1, (1-cb)/cs)
+	case layout.BlendHardLight:
+		if cs <= 0.5 {
+			return cb * 2 * cs
+		}
+		return blendChannel(cb, 2*cs-1, layout.BlendScreen)
+	case layout.BlendSoftLight:
+		if cs <= 0.5 {
+			return cb - (1-2*cs)*cb*(1-cb)
+		}
+		var d float32
+		if cb <= 0.25 {
+			d = ((16*cb-12)*cb + 4) * cb
+		} else {
+			d = float32(math.Sqrt(float64(cb)))
+		}
+		return cb + (2*cs-1)*(d-cb)
+	case layout.BlendDifference:
+		if cb > cs {
+			return cb - cs
+		}
+		return cs - cb
+	case layout.BlendExclusion:
+		return cb + cs - 2*cb*cs
+	}
+	return cs
+}
+
+// blendNonSeparable is a non-separable blend function (Compositing and
+// Blending 1 §10.2).
+func blendNonSeparable(cb, cs [3]float32, mode layout.BlendMode) [3]float32 {
+	switch mode {
+	case layout.BlendHue:
+		return setLum(setSat(cs, sat(cb)), lum(cb))
+	case layout.BlendSaturation:
+		return setLum(setSat(cb, sat(cs)), lum(cb))
+	case layout.BlendColor:
+		return setLum(cs, lum(cb))
+	}
+	return setLum(cb, lum(cs)) // luminosity
+}
+
+func lum(c [3]float32) float32 { return 0.3*c[0] + 0.59*c[1] + 0.11*c[2] }
+
+func setLum(c [3]float32, l float32) [3]float32 {
+	d := l - lum(c)
+	c = [3]float32{c[0] + d, c[1] + d, c[2] + d}
+	// clip color
+	l = lum(c)
+	n := min(c[0], c[1], c[2])
+	x := max(c[0], c[1], c[2])
+	for i := range c {
+		if n < 0 && l-n != 0 {
+			c[i] = l + (c[i]-l)*l/(l-n)
+		}
+		if x > 1 && x-l != 0 {
+			c[i] = l + (c[i]-l)*(1-l)/(x-l)
+		}
+	}
+	return c
+}
+
+func sat(c [3]float32) float32 { return max(c[0], c[1], c[2]) - min(c[0], c[1], c[2]) }
+
+func setSat(c [3]float32, s float32) [3]float32 {
+	// the indexes of the max, mid and min components
+	i0, i1, i2 := 0, 1, 2
+	if c[i0] < c[i1] {
+		i0, i1 = i1, i0
+	}
+	if c[i1] < c[i2] {
+		i1, i2 = i2, i1
+	}
+	if c[i0] < c[i1] {
+		i0, i1 = i1, i0
+	}
+	var out [3]float32
+	if c[i0] > c[i2] {
+		out[i1] = (c[i1] - c[i2]) * s / (c[i0] - c[i2])
+		out[i0] = s
+	}
+	return out
+}
+
+// colorOp is a color filter function as an affine map of unpremultiplied
+// sRGB (Filter Effects 1 §13: Chrome applies the shorthands in sRGB),
+// clamped, and an alpha factor.
+type colorOp struct {
+	m [12]float32 // r' = m0 r + m1 g + m2 b + m3, ...
+	a float32
+}
+
+// colorOpOf returns the map of a color filter function.
+func colorOpOf(op layout.FilterOp) (colorOp, bool) {
+	a := float32(math.Max(0, op.V))
+	id := colorOp{m: [12]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, a: 1}
+	mat := func(m [9]float64) colorOp {
+		return colorOp{m: [12]float32{float32(m[0]), float32(m[1]), float32(m[2]), 0, float32(m[3]), float32(m[4]), float32(m[5]), 0,
+			float32(m[6]), float32(m[7]), float32(m[8]), 0}, a: 1}
+	}
+	g := 1 - math.Min(1, float64(a))
+	s := float64(a)
+	switch op.Fn {
+	case "invert":
+		a = min(a, 1)
+		return colorOp{m: [12]float32{1 - 2*a, 0, 0, a, 0, 1 - 2*a, 0, a, 0, 0, 1 - 2*a, a}, a: 1}, true
+	case "brightness":
+		return colorOp{m: [12]float32{a, 0, 0, 0, 0, a, 0, 0, 0, 0, a, 0}, a: 1}, true
+	case "contrast":
+		o := 0.5 - 0.5*a
+		return colorOp{m: [12]float32{a, 0, 0, o, 0, a, 0, o, 0, 0, a, o}, a: 1}, true
+	case "opacity":
+		id.a = min(a, 1)
+		return id, true
+	case "grayscale":
+		return mat([9]float64{0.2126 + 0.7874*g, 0.7152 - 0.7152*g, 0.0722 - 0.0722*g, 0.2126 - 0.2126*g, 0.7152 + 0.2848*g, 0.0722 - 0.0722*g,
+			0.2126 - 0.2126*g, 0.7152 - 0.7152*g, 0.0722 + 0.9278*g}), true
+	case "sepia":
+		return mat([9]float64{0.393 + 0.607*g, 0.769 - 0.769*g, 0.189 - 0.189*g, 0.349 - 0.349*g, 0.686 + 0.314*g, 0.168 - 0.168*g,
+			0.272 - 0.272*g, 0.534 - 0.534*g, 0.131 + 0.869*g}), true
+	case "saturate":
+		return mat([9]float64{0.213 + 0.787*s, 0.715 - 0.715*s, 0.072 - 0.072*s, 0.213 - 0.213*s, 0.715 + 0.285*s, 0.072 - 0.072*s,
+			0.213 - 0.213*s, 0.715 - 0.715*s, 0.072 + 0.928*s}), true
+	case "hue-rotate":
+		r := op.V * math.Pi / 180
+		c, sn := math.Cos(r), math.Sin(r)
+		return mat([9]float64{0.213 + c*0.787 - sn*0.213, 0.715 - c*0.715 - sn*0.715, 0.072 - c*0.072 + sn*0.928,
+			0.213 - c*0.213 + sn*0.143, 0.715 + c*0.285 + sn*0.140, 0.072 - c*0.072 - sn*0.283,
+			0.213 - c*0.213 - sn*0.787, 0.715 - c*0.715 + sn*0.715, 0.072 + c*0.928 + sn*0.072}), true
+	}
+	return id, false
+}
+
+// applyColorOps runs the pixels of img through color functions, each
+// clamped as Chrome clamps them.
+func applyColorOps(img *image.RGBA, ops []colorOp) {
+	if len(ops) == 0 {
+		return
+	}
+	clamp := func(v float32) float32 { return max(0, min(1, v)) }
+	var lastIn, lastOut [4]uint8
+	have := false
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		row := img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()]
+		for i := 0; i < len(row); i += 4 {
+			px := [4]uint8{row[i], row[i+1], row[i+2], row[i+3]}
+			if px[3] == 0 {
+				continue
+			}
+			if have && px == lastIn {
+				copy(row[i:i+4], lastOut[:])
+				continue
+			}
+			al := float32(px[3]) / 255
+			r, g, bl := float32(px[0])/255/al, float32(px[1])/255/al, float32(px[2])/255/al
+			for _, o := range ops {
+				m := &o.m
+				r, g, bl = clamp(m[0]*r+m[1]*g+m[2]*bl+m[3]), clamp(m[4]*r+m[5]*g+m[6]*bl+m[7]), clamp(m[8]*r+m[9]*g+m[10]*bl+m[11])
+				al *= o.a
+			}
+			out := [4]uint8{to8(r * al), to8(g * al), to8(bl * al), to8(al)}
+			copy(row[i:i+4], out[:])
+			lastIn, lastOut, have = px, out, true
+		}
+	}
+}
+
+// applyFilters runs a layer through filter functions, in order: sc is the
+// scale of CSS px to device pixels, lin the transform of offsets; mirror:
+// a blur reads the layer mirrored beyond its edges (a backdrop), else
+// transparent.
+func applyFilters(img *image.RGBA, ops []layout.FilterOp, sc float64, lin layout.Xform, mirror bool) {
+	var run []colorOp
+	flush := func() {
+		applyColorOps(img, run)
+		run = run[:0]
+	}
+	for _, op := range ops {
+		if c, ok := colorOpOf(op); ok {
+			run = append(run, c)
+			continue
+		}
+		flush()
+		switch op.Fn {
+		case "blur":
+			blurRGBA(img, op.V*sc, mirror)
+		case "drop-shadow":
+			sh := op.Shadow
+			dx, dy := lin.Point(sh.X, sh.Y)
+			dropShadow(img, dx, dy, sh.Blur*sc, sh.Color)
+		}
+	}
+	flush()
+}
+
+// blurBoxes returns the box blurs whose three passes make a Gaussian blur
+// of standard deviation sigma, as SVG 1.1 §15.17 (feGaussianBlur) gives
+// them and Chrome (Skia) blurs: boxes of size d = ⌊σ·3·√(2π)/4 + 0.5⌋
+// centered on the pixel when d is odd; else two of size d centered on its
+// left and right edges, and one of size d + 1. off is how many pixels
+// before the pixel a box starts.
+func blurBoxes(sigma float64) (n int, size, off [3]int) {
+	d := int(math.Floor(sigma*3*math.Sqrt(2*math.Pi)/4 + 0.5))
+	if d <= 1 {
+		return 0, size, off
+	}
+	if d%2 == 1 {
+		r := (d - 1) / 2
+		return 3, [3]int{d, d, d}, [3]int{r, r, r}
+	}
+	return 3, [3]int{d, d, d + 1}, [3]int{d / 2, d/2 - 1, d / 2}
+}
+
+// blurReach returns how far a blur of standard deviation sigma spreads
+// paint, in pixels.
+func blurReach(sigma float64) int {
+	n, size, _ := blurBoxes(sigma)
+	if n == 0 {
+		return 0
+	}
+	return 3*size[2]/2 + 1
+}
+
+// blurRGBA blurs a premultiplied image in place (blurBoxes), reading
+// beyond its edges transparent, or mirrored.
+func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
+	n, size, off := blurBoxes(sigma)
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if n == 0 || w == 0 || h == 0 {
+		return
+	}
+	pad := blurReach(sigma)
+	// rows
+	buf := make([]float32, (w+2*pad)*4)
+	tmp := make([]float32, len(buf))
+	for y := 0; y < h; y++ {
+		row := img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):][:4*w]
+		for i := range buf {
+			buf[i] = 0
+		}
+		for x := -pad; x < w+pad; x++ {
+			sx := x
+			if sx < 0 || sx >= w {
+				if !mirror {
+					continue
+				}
+				sx = mirrorIndex(sx, w)
+			}
+			for c := 0; c < 4; c++ {
+				buf[4*(x+pad)+c] = float32(row[4*sx+c])
+			}
+		}
+		out := boxPasses(buf, tmp, 4, size, off)
+		for x := 0; x < w; x++ {
+			for c := 0; c < 4; c++ {
+				row[4*x+c] = round8(out[4*(x+pad)+c])
+			}
+		}
+		fixPremul(row)
+	}
+	// columns, in strips
+	const strip = 32
+	ch := strip * 4
+	buf = make([]float32, (h+2*pad)*ch)
+	tmp = make([]float32, len(buf))
+	for x0 := 0; x0 < w; x0 += strip {
+		sw := min(strip, w-x0)
+		for i := range buf {
+			buf[i] = 0
+		}
+		for y := -pad; y < h+pad; y++ {
+			sy := y
+			if sy < 0 || sy >= h {
+				if !mirror {
+					continue
+				}
+				sy = mirrorIndex(sy, h)
+			}
+			src := img.Pix[img.PixOffset(b.Min.X+x0, b.Min.Y+sy):][:4*sw]
+			dst := buf[(y+pad)*ch:][:4*sw]
+			for i, v := range src {
+				dst[i] = float32(v)
+			}
+		}
+		out := boxPasses(buf, tmp, ch, size, off)
+		for y := 0; y < h; y++ {
+			row := img.Pix[img.PixOffset(b.Min.X+x0, b.Min.Y+y):][:4*sw]
+			o := out[(y+pad)*ch:][:4*sw]
+			for i := range row {
+				row[i] = round8(o[i])
+			}
+			fixPremul(row)
+		}
+	}
+}
+
+// mirrorIndex reflects an index outside [0, n) back into it (edge pixels
+// repeated, as Skia's mirror tile mode).
+func mirrorIndex(i, n int) int {
+	p := 2 * n
+	i %= p
+	if i < 0 {
+		i += p
+	}
+	if i >= n {
+		i = p - 1 - i
+	}
+	return i
+}
+
+func round8(v float32) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return uint8(v + 0.5)
+}
+
+// fixPremul keeps premultiplied colors within their alpha (rounding).
+func fixPremul(row []uint8) {
+	for i := 0; i+3 < len(row); i += 4 {
+		a := row[i+3]
+		row[i] = min(row[i], a)
+		row[i+1] = min(row[i+1], a)
+		row[i+2] = min(row[i+2], a)
+	}
+}
+
+// boxPasses runs three box blurs over a signal of interleaved channels
+// (zero beyond it), alternating between buf and tmp, and returns the
+// result.
+func boxPasses(buf, tmp []float32, ch int, size, off [3]int) []float32 {
+	in, out := buf, tmp
+	n := len(buf) / ch
+	for pass := 0; pass < 3; pass++ {
+		d, o := size[pass], off[pass]
+		inv := 1 / float32(d)
+		for c := 0; c < ch; c++ {
+			// out[i] = Σ in[i-o .. i-o+d-1] / d
+			var sum float32
+			for j := -o; j < d-o; j++ {
+				if j >= 0 && j < n {
+					sum += in[j*ch+c]
+				}
+			}
+			for i := 0; i < n; i++ {
+				out[i*ch+c] = sum * inv
+				if j := i - o + d; j < n {
+					sum += in[j*ch+c]
+				}
+				if j := i - o; j >= 0 {
+					sum -= in[j*ch+c]
+				}
+			}
+		}
+		in, out = out, in
+	}
+	return in
+}
+
+// dropShadow draws a layer over its drop shadow (Filter Effects 1 §13.11):
+// its alpha offset by (dx, dy) device pixels, blurred and colored.
+func dropShadow(img *image.RGBA, dx, dy, sigma float64, col color.NRGBA) {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w == 0 || h == 0 || col.A == 0 {
+		return
+	}
+	ox, oy := int(math.Round(dx)), int(math.Round(dy))
+	sh := image.NewAlpha(b)
+	for y := 0; y < h; y++ {
+		sy := y - oy
+		if sy < 0 || sy >= h {
+			continue
+		}
+		for x := 0; x < w; x++ {
+			sx := x - ox
+			if sx < 0 || sx >= w {
+				continue
+			}
+			sh.Pix[y*sh.Stride+x] = img.Pix[sy*img.Stride+4*sx+3]
+		}
+	}
+	if n, size, off := blurBoxes(sigma); n > 0 {
+		pad := blurReach(sigma)
+		buf := make([]float32, w+2*pad)
+		tmp := make([]float32, len(buf))
+		for y := 0; y < h; y++ {
+			row := sh.Pix[y*sh.Stride:][:w]
+			clear(buf)
+			for x, v := range row {
+				buf[x+pad] = float32(v)
+			}
+			out := boxPasses(buf, tmp, 1, size, off)
+			for x := range row {
+				row[x] = round8(out[x+pad])
+			}
+		}
+		buf = make([]float32, h+2*pad)
+		tmp = make([]float32, len(buf))
+		for x := 0; x < w; x++ {
+			clear(buf)
+			for y := 0; y < h; y++ {
+				buf[y+pad] = float32(sh.Pix[y*sh.Stride+x])
+			}
+			out := boxPasses(buf, tmp, 1, size, off)
+			for y := 0; y < h; y++ {
+				sh.Pix[y*sh.Stride+x] = round8(out[y+pad])
+			}
+		}
+	}
+	ca := float32(col.A) / 255
+	cr, cg, cb := float32(col.R)*ca, float32(col.G)*ca, float32(col.B)*ca // premultiplied
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride:][:4*w]
+		for x := 0; x < w; x++ {
+			s := sh.Pix[y*sh.Stride+x]
+			if s == 0 {
+				continue
+			}
+			p := row[4*x : 4*x+4 : 4*x+4]
+			// the shadow (c·αc·s) under the layer
+			k := float32(s) / 255 * float32(255-p[3]) / 255
+			p[0] = round8(float32(p[0]) + cr*k)
+			p[1] = round8(float32(p[1]) + cg*k)
+			p[2] = round8(float32(p[2]) + cb*k)
+			p[3] = round8(float32(p[3]) + 255*ca*k)
+		}
+	}
+}

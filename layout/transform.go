@@ -196,6 +196,173 @@ func (b *Box) ownClip() (Rect, bool) {
 		bb, _ := v(2, r.H)
 		l, _ := v(3, r.W)
 		return Rect{r.X + l, r.Y + t, math.Max(0, r.W-l-rr), math.Max(0, r.H-t-bb)}, true
+	case ClipShapeKind:
+		// the shape's bounding box (painting clips to the shape itself)
+		if g, ok := b.ClipPath(); ok && g.Kind != ShapePath {
+			return g.Bounds(), true
+		}
 	}
 	return Rect{}, false
+}
+
+// Shape is a clip-path basic shape resolved against its reference box, in
+// the box's layout coordinates (CSS px).
+type Shape struct {
+	Kind ShapeKind
+	// Ref is the reference box.
+	Ref Rect
+	// circle() and ellipse(): the center and radii.
+	CX, CY, RX, RY float64
+	// inset(): the rectangle and its corner radii (top-left, top-right,
+	// bottom-right, bottom-left; horizontal and vertical), scaled down
+	// where they overlap.
+	Rect  Rect
+	Radii [4][2]float64
+	// polygon(): the vertices; path(): the SVG path data, relative to
+	// Ref's top left corner.
+	Points  [][2]float64
+	Path    string
+	EvenOdd bool
+}
+
+// Bounds returns the box the shape fits in (Ref for a path).
+func (g *Shape) Bounds() Rect {
+	switch g.Kind {
+	case ShapeCircle, ShapeEllipse:
+		return Rect{g.CX - g.RX, g.CY - g.RY, 2 * g.RX, 2 * g.RY}
+	case ShapeInset:
+		return g.Rect
+	case ShapePolygon:
+		if len(g.Points) == 0 {
+			return Rect{}
+		}
+		x0, y0, x1, y1 := g.Points[0][0], g.Points[0][1], g.Points[0][0], g.Points[0][1]
+		for _, p := range g.Points[1:] {
+			x0, y0 = math.Min(x0, p[0]), math.Min(y0, p[1])
+			x1, y1 = math.Max(x1, p[0]), math.Max(y1, p[1])
+		}
+		return Rect{x0, y0, x1 - x0, y1 - y0}
+	}
+	return g.Ref
+}
+
+// ClipPath resolves b's clip-path basic shape (CSS Shapes 1 §3.1) against
+// its reference box; false if it has none.
+func (b *Box) ClipPath() (Shape, bool) {
+	cs := b.Style.ClipShape
+	if cs == nil || b.kind == kText {
+		return Shape{}, false
+	}
+	ref := b.BorderBox()
+	switch cs.Box {
+	case AreaPadding:
+		ref = b.PaddingBox()
+	case AreaContent:
+		ref = b.ContentBox()
+	case AreaMargin:
+		ref = b.MarginBox()
+	}
+	g := Shape{Kind: cs.Kind, Ref: ref, Path: cs.Path, EvenOdd: cs.EvenOdd}
+	w, h := ref.W, ref.H
+	res := func(l Length, base float64) float64 { return l.Or(base, 0) }
+	switch cs.Kind {
+	case ShapeCircle, ShapeEllipse:
+		cx, cy := res(cs.Center[0], w), res(cs.Center[1], h)
+		g.CX, g.CY = ref.X+cx, ref.Y+cy
+		// the distances to the sides and corners
+		dx0, dx1, dy0, dy1 := math.Abs(cx), math.Abs(w-cx), math.Abs(cy), math.Abs(h-cy)
+		radius := func(kind RadialSize, l Length, base float64, near, far float64) float64 {
+			switch kind {
+			case ExplicitSize:
+				return math.Max(0, res(l, base))
+			case FarthestSide:
+				return far
+			case ClosestCorner:
+				return math.Hypot(math.Min(dx0, dx1), math.Min(dy0, dy1))
+			case FarthestCorner:
+				return math.Hypot(math.Max(dx0, dx1), math.Max(dy0, dy1))
+			}
+			return near
+		}
+		if cs.Kind == ShapeCircle {
+			// percentages of the normalized diagonal
+			d := math.Hypot(w, h) / math.Sqrt2
+			r := radius(cs.RXKind, cs.RX, d, math.Min(math.Min(dx0, dx1), math.Min(dy0, dy1)), math.Max(math.Max(dx0, dx1), math.Max(dy0, dy1)))
+			g.RX, g.RY = r, r
+		} else {
+			g.RX = radius(cs.RXKind, cs.RX, w, math.Min(dx0, dx1), math.Max(dx0, dx1))
+			g.RY = radius(cs.RYKind, cs.RY, h, math.Min(dy0, dy1), math.Max(dy0, dy1))
+		}
+	case ShapeInset:
+		t, r := res(cs.Inset[0], h), res(cs.Inset[1], w)
+		bt, l := res(cs.Inset[2], h), res(cs.Inset[3], w)
+		if l+r > w { // (CSS Shapes 1: insets past each other scale down)
+			l, r = l*w/(l+r), r*w/(l+r)
+		}
+		if t+bt > h {
+			t, bt = t*h/(t+bt), bt*h/(t+bt)
+		}
+		g.Rect = Rect{ref.X + l, ref.Y + t, math.Max(0, w-l-r), math.Max(0, h-t-bt)}
+		rw, rh := g.Rect.W, g.Rect.H
+		if cs.BoxCorners {
+			// the border radii, of the border box, to the reference box
+			bb := b.BorderBox()
+			rw, rh = bb.W, bb.H
+		}
+		f := 1.0
+		for i, c := range cs.Radius {
+			rx, ry := math.Max(0, res(c.X, rw)), math.Max(0, res(c.Y, rh))
+			if c.Y.Px == 0 && c.Y.Pct == 0 && c.Y.Calc == nil {
+				ry = math.Max(0, res(c.X, rh)) // a single value
+			}
+			if rx > 0 && ry > 0 {
+				g.Radii[i] = [2]float64{rx, ry}
+			}
+		}
+		// overlapping radii scale down (CSS Backgrounds 3 §5.5)
+		for _, s := range [][3]float64{
+			{rw, g.Radii[0][0] + g.Radii[1][0]}, {rw, g.Radii[3][0] + g.Radii[2][0]},
+			{rh, g.Radii[0][1] + g.Radii[3][1]}, {rh, g.Radii[1][1] + g.Radii[2][1]},
+		} {
+			if s[1] > 0 && s[0]/s[1] < f {
+				f = s[0] / s[1]
+			}
+		}
+		for i := range g.Radii {
+			g.Radii[i][0] *= f
+			g.Radii[i][1] *= f
+		}
+		if cs.BoxCorners && cs.Box != AreaBorder {
+			// the inner (outer) edges' curves (CSS Backgrounds 3 §5.2)
+			var d [4]float64 // top, right, bottom, left
+			for i := range d {
+				switch cs.Box {
+				case AreaPadding:
+					d[i] = b.Border[i]
+				case AreaContent:
+					d[i] = b.Border[i] + b.Padding[i]
+				case AreaMargin:
+					d[i] = -b.Margin[i]
+				}
+			}
+			adj := func(v, by float64) float64 {
+				if v <= 0 {
+					return 0
+				}
+				return math.Max(0, v-by)
+			}
+			g.Radii = [4][2]float64{
+				{adj(g.Radii[0][0], d[Left]), adj(g.Radii[0][1], d[Top])},
+				{adj(g.Radii[1][0], d[Right]), adj(g.Radii[1][1], d[Top])},
+				{adj(g.Radii[2][0], d[Right]), adj(g.Radii[2][1], d[Bottom])},
+				{adj(g.Radii[3][0], d[Left]), adj(g.Radii[3][1], d[Bottom])},
+			}
+		}
+	case ShapePolygon:
+		g.Points = make([][2]float64, len(cs.Points))
+		for i, p := range cs.Points {
+			g.Points[i] = [2]float64{ref.X + res(p[0], w), ref.Y + res(p[1], h)}
+		}
+	}
+	return g, true
 }
