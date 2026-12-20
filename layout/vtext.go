@@ -46,22 +46,19 @@ func verticalCluster(run *font.Run, st *Style, s string) (int, float64) {
 		return run.Cluster(s) // (sideways)
 	}
 	before := *run
-	g, n, kern, adv := run.GlyphCluster(s)
+	g, n, _, _ := run.GlyphCluster(s)
 	if g.ID == 0 || !Upright(st, c, g.Font, g.ID) {
 		*run = before
 		return run.Cluster(s)
 	}
-	_ = kern
-	run.Break() // (no kerning across an upright glyph)
-	id := g.ID
-	if alt, ok := g.Font.VerticalAlternate(id); ok {
-		id = alt // (HarfBuzz substitutes before it measures)
-	}
+	// no kerning across an upright glyph; its advance is that of the
+	// glyph HarfBuzz substitutes for it
+	run.Break()
+	id := g.Font.VerticalGlyph(c, g.ID)
 	w := g.Font.VerticalAdvance(id, run.Size()) + run.LetterSpacing
 	if c == ' ' || c == 0xa0 || c == 0x3000 {
 		w += run.WordSpacing
 	}
-	_ = adv
 	return n, w
 }
 

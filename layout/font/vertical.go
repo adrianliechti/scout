@@ -161,6 +161,37 @@ func (f *Font) VerticalAlternate(g uint16) (uint16, bool) {
 	return a, ok
 }
 
+// VerticalGlyph returns the glyph character c (glyph g of the face) is
+// set with upright in a vertical line: its 'vert' alternate; with a face
+// that has none, the glyph of its vertical presentation form, as
+// HarfBuzz's hb_ot_rotate_chars substitutes it (「 by ﹁).
+func (f *Font) VerticalGlyph(c rune, g uint16) uint16 {
+	v := f.face().vertical()
+	if a, ok := v.vert[g]; ok {
+		return a
+	}
+	if len(v.vert) == 0 {
+		if vc, ok := verticalForms[c]; ok {
+			if vg := f.face().Glyph(vc); vg != 0 {
+				return uint16(vg)
+			}
+		}
+	}
+	return g
+}
+
+// verticalForms are the vertical presentation forms of characters
+// (HarfBuzz's hb_vert_char_for).
+var verticalForms = map[rune]rune{
+	0x2013: 0xfe32, 0x2014: 0xfe31, 0x2025: 0xfe30, 0x2026: 0xfe19,
+	0x3001: 0xfe11, 0x3002: 0xfe12, 0x3008: 0xfe3f, 0x3009: 0xfe40, 0x300a: 0xfe3d, 0x300b: 0xfe3e,
+	0x300c: 0xfe41, 0x300d: 0xfe42, 0x300e: 0xfe43, 0x300f: 0xfe44, 0x3010: 0xfe3b, 0x3011: 0xfe3c,
+	0x3014: 0xfe39, 0x3015: 0xfe3a, 0x3016: 0xfe17, 0x3017: 0xfe18,
+	0xfe4f: 0xfe34,
+	0xff01: 0xfe15, 0xff08: 0xfe35, 0xff09: 0xfe36, 0xff0c: 0xfe10, 0xff1a: 0xfe13, 0xff1b: 0xfe14,
+	0xff1f: 0xfe16, 0xff3b: 0xfe47, 0xff3d: 0xfe48, 0xff3f: 0xfe33, 0xff5b: 0xfe37, 0xff5d: 0xfe38,
+}
+
 // parseVert reads the single substitutions of a GSUB table's 'vert'
 // features, of all its scripts.
 func parseVert(gsub []byte, numGlyphs int) map[uint16]uint16 {
