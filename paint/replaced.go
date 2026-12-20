@@ -622,6 +622,10 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 	if mk.Text == "" || mk.Font == nil {
 		return
 	}
+	if mk.Vertical {
+		p.drawVertical(dst, mk.Text, mk.Font, mk.Oblique, mk.Size*p.s, st, p.fx(b, mk.X), p.fy(b, mk.Y), 0, 0, c)
+		return
+	}
 	p.drawString(dst, mk.Text, mk.Font, mk.Oblique, mk.Size*p.s, nil, p.fx(b, mk.X), p.fy(b, mk.Y), 0, c)
 }
 

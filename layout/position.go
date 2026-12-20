@@ -306,6 +306,26 @@ func firstBaseline(b *Box) (float64, bool) {
 	return 0, false
 }
 
+// firstLineBaselineX returns the physical x of the baseline of b's first
+// vertical line relative to its border box, descending into block
+// children.
+func firstLineBaselineX(b *Box) (float64, bool) {
+	if b.inlineFC {
+		if len(b.Lines) > 0 {
+			return b.Lines[0].rb, true
+		}
+		return 0, false
+	}
+	for _, ch := range b.Children {
+		if ch.inFlow() && !ch.IsInline() && (ch.kind == kBlock || ch.kind == kCell) {
+			if v, ok := firstLineBaselineX(ch); ok {
+				return ch.x + v, true
+			}
+		}
+	}
+	return 0, false
+}
+
 // placeMarker positions a list item's outside marker left of its first
 // line; (ox, oy) is the item's border-box origin.
 func (lc *lctx) placeMarker(b *Box, ox, oy float64) {
@@ -317,6 +337,22 @@ func (lc *lctx) placeMarker(b *Box, ox, oy float64) {
 		text = "• "
 	}
 	w := lc.measureText(text, b.Style)
+	mk.Vertical = b.Style.WritingMode.Vertical()
+	if mk.Vertical {
+		// before the first line, at its inline start: above it, on its
+		// (central) baseline
+		bx, ok := firstLineBaselineX(b)
+		if !ok {
+			bx = b.W / 2
+		}
+		mk.X = ox + bx
+		mk.Y = oy + b.Border[Top] + b.Padding[Top] - w
+		if mk.Bullet != 0 {
+			d := math.Round(m.size * 0.35)
+			mk.BulletR = Rect{mk.X - d/2, mk.Y + (lc.measureText("•", b.Style)-d)/2, d, d}
+		}
+		return
+	}
 	bl, ok := firstBaseline(b)
 	if !ok {
 		a, _ := m.leading()

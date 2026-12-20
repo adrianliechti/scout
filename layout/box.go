@@ -199,6 +199,9 @@ type Marker struct {
 	Bullet  rune // a drawn bullet (disc, circle, square), 0 for text
 	BulletR Rect
 	Style   *Style
+	// Vertical: the item's lines are vertical; X is the first line's
+	// baseline and Y where the marker's text starts above it
+	Vertical bool
 }
 
 // Line is a line box.
