@@ -164,7 +164,6 @@ dialog:not([open]) { display: none; }
 dialog:popover-open { display: block; }
 li { display: list-item; text-align: match-parent; }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
-table, td, th { border-color: gray; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: -webkit-center; }
 colgroup { display: table-column-group; }
@@ -206,10 +205,10 @@ sup { vertical-align: super; font-size: smaller; }
 center { text-align: -webkit-center; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }
-mark { background-color: yellow; color: black; }
-a:any-link { color: rgb(0, 0, 238); text-decoration: underline; cursor: pointer; }
+mark { background-color: Mark; color: MarkText; }
+a:any-link { color: LinkText; text-decoration: underline; cursor: pointer; }
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }
-fieldset { margin-inline: 2px; border: 2px groove rgb(192, 192, 192); padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
+fieldset { margin-inline: 2px; border: 2px groove ThreeDFace; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 iframe { border: 2px inset; }
 img, video, canvas, iframe, embed, object, select { overflow: clip; overflow-clip-margin: content-box; }
@@ -218,7 +217,7 @@ input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio"
 select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
-dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: white; color: black; width: fit-content; height: fit-content; }
+dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
@@ -229,8 +228,8 @@ bdo { unicode-bidi: bidi-override; }
 [dir="ltr" i] { direction: ltr; }
 address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext, pre, search, xmp { unicode-bidi: isolate; }
 button { text-align: center; }
-input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: black; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
-input { padding-block: 1px; padding-inline: 2px; background-color: white; border: 2px inset rgb(118, 118, 118); cursor: text; }
+input, textarea, select, button { margin: 0em; font: -webkit-small-control; color: FieldText; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: start; appearance: auto; }
+input { padding-block: 1px; padding-inline: 2px; background-color: Field; border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); cursor: text; }
 input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
@@ -240,15 +239,15 @@ input[type=checkbox i], input[type=radio i] { background-color: transparent; cur
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
 input[type=radio i] { margin: 3px 3px 0px 5px; border-radius: 50%; }
 input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: rgb(157, 150, 142); }
-input[type=color i] { background-color: rgb(239, 239, 239); cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; width: 50px; height: 27px; }
-button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset black; background-color: rgb(239, 239, 239); box-sizing: border-box; }
+input[type=color i] { color: ButtonText; background-color: ButtonFace; cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; width: 50px; height: 27px; }
+button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; color: ButtonText; background-color: ButtonFace; box-sizing: border-box; }
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
-textarea { background-color: white; border: 1px solid rgb(118, 118, 118); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
-select { box-sizing: border-box; align-items: center; border: 1px solid rgb(118, 118, 118); white-space: pre; background-color: rgb(255, 255, 255); cursor: default; }
-select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: white; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
-input:disabled, textarea:disabled { color: rgb(84, 84, 84); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
-button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
-select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); }
+textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
+select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
+input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
+select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
 `
 
