@@ -889,23 +889,7 @@
       });
       navMethod('unregisterProtocolHandler', 2, function (scheme, url) { required(2, arguments, 'unregisterProtocolHandler', 'Navigator'); });
 
-      const credentials = one(iface('CredentialsContainer', null, {
-        create: op(0, (options = undefined) => {
-          if (isObject(options) && options.publicKey !== undefined) throw domError('The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.', 'NotAllowedError');
-          throw domError("Only exactly one of 'password', 'federated', and 'publicKey' credential types are currently supported.", 'NotSupportedError');
-        }),
-        get: op(0, (options = undefined) => {
-          if (isObject(options) && options.publicKey !== undefined) throw domError('The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.', 'NotAllowedError');
-          if (isObject(options) && (options.password || options.federated !== undefined)) return null; // nothing saved
-          throw domError('No credential type was specified in the request.', 'NotSupportedError');
-        }),
-        preventSilentAccess: op(0, () => {}),
-        store: op(1, function (credential) {
-          required(1, arguments, 'store', 'CredentialsContainer');
-          throw typeError(fail('store', 'CredentialsContainer', "parameter 1 is not of type 'Credential'."));
-        }),
-      }));
-      accessor('credentials', function () { return credentials(); });
+      // navigator.credentials: credentials.js
 
       const devicePosture = one(iface('DevicePosture', EventTarget, { get type() { return 'continuous'; } }, ['change']));
       accessor('devicePosture', function () { return devicePosture(); });

@@ -34,6 +34,8 @@ var (
 	observersSource string
 	//go:embed navapis.js
 	navapisSource string
+	//go:embed credentials.js
+	credentialsSource string
 	//go:embed cache.js
 	cacheSource string
 	//go:embed media.js
@@ -82,6 +84,7 @@ var polyfillPrograms = func() []polyfillFile {
 		{"perf.js", perfSource},
 		{"observers.js", observersSource},
 		{"navapis.js", navapisSource},
+		{"credentials.js", credentialsSource},
 		{"cache.js", cacheSource},
 		{"media.js", mediaSource},
 		{"canvas.js", canvasSource},
