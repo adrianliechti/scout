@@ -14,9 +14,13 @@
 //
 // Measurement shapes only what browsers do by default to Latin-like text:
 // glyph advances, the GSUB ligatures of 'liga', 'clig' and 'rlig' (gsub.go)
-// and GPOS pair kerning. Line metrics are rounded like Chrome's (ascent,
-// descent and line gap each to a whole pixel). glyph.go has the outlines
-// and ink bounds text drawn as shapes needs.
+// and GPOS pair kerning. Text of the complex scripts (the Indic scripts,
+// Sinhala, Thai, Lao, Khmer, Myanmar, Tibetan and other Brahmic ones) is
+// shaped as HarfBuzz shapes it, by an OpenType layout engine (otl.go,
+// otshape.go) and the scripts' shapers (indic.go, thai.go, khmer.go,
+// use.go), a word at a time (complex.go). Line metrics are rounded like
+// Chrome's (ascent, descent and line gap each to a whole pixel). glyph.go
+// has the outlines and ink bounds text drawn as shapes needs.
 //
 // Emoji (emoji.go) are set as Chrome sets them: an emoji presentation
 // sequence is one cluster, in the system's color emoji font (sysemoji.go)
