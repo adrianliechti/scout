@@ -1,6 +1,6 @@
 # Scout
 
-A tabbed browser for macOS 14+ and Windows 11. Scout loads, runs and
+A tabbed browser for macOS 26+ and Windows 11. Scout loads, runs and
 paints the pages. Native surfaces display the page pixels. The platform
 web view supplies the controls and Scout's web inspector.
 
@@ -268,8 +268,12 @@ Scout rather than zooming the window's interface.
 The start page shows [Scout](../../internal/engine/standing.svg) above a search field
 and follows the window's light or dark appearance. Its tab and the app
 icon use a [close-up](../../internal/engine/mascot.svg), which [`tools/icon.go`](tools/icon.go)
-renders with Scout's SVG renderer on a transparent background. On macOS,
-`appbundle` puts it in the rounded square of macOS icons.
+renders with Scout's SVG renderer on a transparent background.
+
+On macOS, `appbundle` turns the portrait into a layered icon. The Dock and
+Finder follow **System Settings → Appearance → Icon & widget style**.
+Choose **Dark → Auto** to switch between light and dark backgrounds with
+the system appearance, or **Tinted** to use your chosen color.
 
 `task build` packages the app with go-shell's `appbundle` tool. The output is
 `build/Scout.app` on macOS or `build/Scout.exe` on Windows.

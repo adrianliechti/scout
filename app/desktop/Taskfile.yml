@@ -10,7 +10,7 @@ tasks:
         go tool appbundle -name Scout -id com.adrianliechti.scout
         -company "Adrian Liechti" -copyright "© Adrian Liechti"
         -version {{.APP_VERSION | default "0.0.0"}}
-        -package . -out build -icon build/icon.png -minos 14.0
+        -package . -out build -icon build/icon.png -minos 26.0
         -os {{.TARGET}} -arch {{.TARGET_ARCH | default ARCH}}
 
   install:

@@ -1,5 +1,5 @@
-// Render Scout's portrait on a transparent background for the app icon:
-// appbundle gives it the shape of macOS icons on macOS.
+// Keep the portrait transparent so appbundle can put the macOS icon
+// background on a separate layer for light, dark and tinted appearances.
 package main
 
 import (
