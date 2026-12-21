@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/net/html"
 
@@ -37,6 +38,26 @@ type cvSurface struct {
 	stale  bool        // img lags f
 	node   *html.Node  // a canvas element's
 	owner  *Context
+	// version names what the bitmap shows: it changes whenever the bitmap
+	// does (changed), so that a window repaints a canvas only then
+	version uint64
+}
+
+// cvVersions gives out the surfaces' versions: unique, so that a surface
+// that takes another's place differs from it too. (Surfaces are drawn on
+// the event loops of different pages and workers.)
+var cvVersions atomic.Uint64
+
+// changed records that the bitmap changed.
+func (s *cvSurface) changed() { s.version = cvVersions.Add(1) }
+
+// canvasVersion returns the version of the bitmap the canvas element n
+// shows (cvSurface.version), as paintImage finds it: 0 without one.
+func (c *Context) canvasVersion(n *html.Node) uint64 {
+	if s := c.lyState().cvSurfaces[n]; s != nil {
+		return s.version
+	}
+	return 0
 }
 
 // cvClip is a clipping region: coverage over the whole surface.
@@ -96,6 +117,7 @@ func (s *cvSurface) alloc() bool {
 	if s.w <= 0 || s.h <= 0 || s.w > cvMaxPixels/s.h {
 		return false
 	}
+	s.changed()
 	if s.float {
 		s.f = make([]float32, s.w*s.h*4)
 		s.stale = true
@@ -137,6 +159,7 @@ func (s *cvSurface) allocated() bool { return s.f != nil || (s.img != nil && !s.
 
 func (s *cvSurface) resize(w, h int) {
 	s.w, s.h, s.img, s.f, s.stale = max(w, 0), max(h, 0), nil, nil, false
+	s.changed()
 }
 
 // pix returns the surface's pixels (not copied).
@@ -663,6 +686,7 @@ func (s *cvSurface) draw(l *cvLayer, st *cvState) {
 }
 
 func (s *cvSurface) composite(l *cvLayer, st *cvState) {
+	s.changed()
 	if s.opaque {
 		defer func() {
 			r := l.r
@@ -1305,6 +1329,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		if clip != nil && (clip.w != s.w || clip.h != s.h) {
 			clip = nil
 		}
+		s.changed()
 		for yy := r.Min.Y; yy < r.Max.Y; yy++ {
 			for xx := r.Min.X; xx < r.Max.X; xx++ {
 				cv := cov[(yy-r.Min.Y)*r.Dx()+xx-r.Min.X]

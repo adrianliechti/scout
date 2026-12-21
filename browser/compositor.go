@@ -2,7 +2,6 @@ package browser
 
 import (
 	"errors"
-	"hash/maphash"
 	"image"
 	"image/color"
 	"math"
@@ -66,7 +65,6 @@ type Compositor struct {
 	nextID               int
 	layers               []*compLayer
 	scroll               []Scroller
-	liveHash             map[liveKey]uint64
 
 	selection paint.TextSelection
 
@@ -99,8 +97,8 @@ type CompositeOptions struct {
 	// 8ms). Tiles in view and what changed in view are painted whatever it
 	// takes, so that a frame never shows parts of two layouts.
 	Budget time.Duration
-	// Live blinks the text caret and repaints canvases in view. The
-	// frame includes those whose pixels changed.
+	// Live blinks the text caret and repaints the canvases whose bitmaps
+	// changed (as the page draws, not in every frame).
 	Live bool
 	// Full renders the page afresh, as a new generation.
 	Full bool
@@ -301,8 +299,8 @@ type compLayer struct {
 	// from the display items before first (paint.Options.Below), and a
 	// fixed or sticky one again when the viewport scrolled
 	backdrop bool
-	sigs     []itemSig         // its items' (areas: of the document, the viewport, or without the sticky offset)
-	live     []image.Rectangle // its live items' areas
+	sigs     []itemSig // its items' (areas: of the document, the viewport, or without the sticky offset)
+	live     []int     // its canvases' items (indexes in sigs)
 
 	// a document layer's tiles the window has
 	tiles map[image.Point]*compTile
@@ -337,19 +335,12 @@ type layerKey struct {
 	pseudo string
 }
 
-type liveKey struct {
-	layer int
-	tile  image.Point
-	rect  image.Rectangle
-}
-
 // NewCompositor returns a compositor of p. onChange, if not nil, is called
 // from another goroutine when images the page shows have loaded, and a
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0),
-		liveHash: map[liveKey]uint64{}}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0)}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -433,7 +424,6 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll = nil, nil, nil
-		clear(cp.liveHash)
 		f.Reset = true
 		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
 	} else {
@@ -487,7 +477,12 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
 
-	jobs := cp.jobs(o, ts, cp.sx, cp.sy, vw, vh, &f, o.Live && !relayered, nil)
+	if o.Live && !relayered {
+		// (relayering signs the canvases' bitmaps, and repaints those that
+		// changed with the rest)
+		cp.redraw(c, tree, opt, ts)
+	}
+	jobs := cp.jobs(o, ts, cp.sx, cp.sy, vw, vh, &f, nil)
 	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
 	cp.last = f.metrics()
 	if o.Window != nil {
@@ -765,7 +760,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			}
 			continue
 		}
-		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig })
+		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	if docChanged {
 		// what the fixed and sticky layers filter or blend with changed
@@ -814,8 +809,8 @@ func (l *compLayer) add(list []layout.DisplayItem, open []int, it *layout.Displa
 	l.open = append(l.open[:n], open[n:]...)
 	l.items = append(l.items, *it)
 	l.sigs = append(l.sigs, sig)
-	if sig.live {
-		l.live = append(l.live, sig.area)
+	if sig.canvas != nil {
+		l.live = append(l.live, len(l.sigs)-1)
 	}
 }
 
@@ -967,16 +962,14 @@ type compJob struct {
 	rect  image.Rectangle
 	near  bool // out of view: painted as the budget allows
 	dist  int
-	live  bool
 	img   *image.RGBA
 	empty bool // a new tile of a transparent layer whose items miss it
 }
 
 // jobs lists what the frame paints with the viewport at (sx, sy), and
-// drops the tiles out of reach. live: repaint the live items in view. A
-// frame off the loop paints from snap: the document layers' tiles it can
-// paint (raster).
-func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f *CompositorFrame, live bool, snap *compSnap) []compJob {
+// drops the tiles out of reach. A frame off the loop paints from snap: the
+// document layers' tiles it can paint (raster).
+func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f *CompositorFrame, snap *compSnap) []compJob {
 	s := f.Scale
 	if v := o.Visual; v.W > 0 && v.H > 0 {
 		sx, sy, vw, vh = sx+v.X, sy+v.Y, min(v.W, vw), min(v.H, vh)
@@ -1022,8 +1015,6 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 		if l.Kind != DocumentLayer {
 			if l.stale {
 				jobs = append(jobs, compJob{l: l, rect: l.rect})
-			} else if live && len(l.live) > 0 {
-				jobs = append(jobs, compJob{l: l, rect: l.rect, live: true})
 			}
 			continue
 		}
@@ -1050,13 +1041,6 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 					continue
 				}
 				jobs = append(jobs, compJob{l: l, tile: p, t: t, rect: d, near: near, dist: dist(tr, center)})
-			}
-			if live && !near && !t.empty {
-				for _, a := range l.live {
-					if r := a.Intersect(tr).Intersect(view); !r.Empty() {
-						jobs = append(jobs, compJob{l: l, tile: p, t: t, rect: r.Sub(tr.Min), live: true})
-					}
-				}
 			}
 		}
 		// the tiles wanted that the window doesn't have
@@ -1248,9 +1232,6 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	l := j.l
 	if l.Kind != DocumentLayer {
-		if j.live && j.img != nil && !cp.liveChanged(liveKey{layer: l.ID, rect: l.rect}, j.img) {
-			return
-		}
 		f.Contents = append(f.Contents, LayerContent{Layer: l.ID, X: l.origin[0] / f.Scale, Y: l.origin[1] / f.Scale, Image: j.img})
 		l.stale = false
 		return
@@ -1262,28 +1243,43 @@ func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 		if !j.empty {
 			f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: size, Image: j.img})
 		}
-	case j.live:
-		if cp.liveChanged(liveKey{l.ID, j.tile, j.rect}, j.img) {
-			f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: j.t.size, Image: j.img})
-		}
 	default:
 		j.t.dirty = slices.DeleteFunc(j.t.dirty, func(r image.Rectangle) bool { return r == j.rect })
 		f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: j.t.size, Image: j.img})
 	}
 }
 
-// liveChanged reports whether the pixels of a live area differ from those
-// it had before.
-func (cp *Compositor) liveChanged(k liveKey, img *image.RGBA) bool {
-	h := maphash.Bytes(sigSeed, img.Pix)
-	if old, ok := cp.liveHash[k]; ok && old == h {
-		return false
+// redraw marks the canvases to repaint whose bitmaps changed since the
+// layers had them painted, and what filters them from above, as relayer
+// does for the items that changed. (A window that has the tiles a canvas
+// is in out of view gets them again when it scrolls to them.)
+func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, ts int) {
+	docChanged := false
+	for _, l := range cp.layers {
+		var areas []image.Rectangle
+		for _, k := range l.live {
+			if sg := &l.sigs[k]; sg.redrawn(c) {
+				areas = append(areas, sg.area)
+			}
+		}
+		switch {
+		case len(areas) == 0:
+		case l.Kind != DocumentLayer:
+			l.stale = true
+		default:
+			docChanged = true
+			for _, d := range withBackdrops(areas, tree, opt) {
+				l.damage(d, ts)
+			}
+		}
 	}
-	if len(cp.liveHash) > 4096 {
-		clear(cp.liveHash)
+	if docChanged {
+		for _, l := range cp.layers {
+			if l.backdrop && l.Kind != DocumentLayer {
+				l.stale = true
+			}
+		}
 	}
-	cp.liveHash[k] = h
-	return true
 }
 
 // serializeCallbacks returns opt with callbacks that call opt's one at a

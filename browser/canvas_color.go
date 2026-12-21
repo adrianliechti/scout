@@ -342,6 +342,7 @@ func (s *cvSurface) readPixels(out []byte, rect image.Rectangle, cs *colorSpace,
 // of data, iw pixels wide) at offset (dx, dy), converting them from color
 // space cs; data is bytes, or little-endian half floats.
 func (s *cvSurface) writePixels(data []byte, iw int, r image.Rectangle, dx, dy int, cs *colorSpace, float bool) {
+	s.changed()
 	exact := !float && !s.float && sameSpace(s.cs, cs)
 	xf := newColorXform(cs, s.cs)
 	for y := r.Min.Y; y < r.Max.Y; y++ {

@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"bytes"
 	"errors"
 	"hash/maphash"
 	"image"
@@ -46,9 +45,8 @@ type Renderer struct {
 	frames uint64 // the frames' documents (framesRevision)
 	canvas uint64 // its canvas background's signature
 	sticky bool   // its layout has sticky boxes
-	live   bool   // it has live items in view
+	live   bool   // it has canvases in view
 	nonce  uint64
-	saved  []byte // the pixels of live areas, compared after repainting
 
 	selection paint.TextSelection
 }
@@ -60,8 +58,8 @@ type RenderOptions struct {
 	Scale float64
 	// Full repaints the whole viewport.
 	Full bool
-	// Live blinks the text caret and repaints canvases in view. The
-	// frame's damage includes those whose pixels changed.
+	// Live blinks the text caret and repaints the canvases in view whose
+	// bitmaps changed. The frame's damage includes them.
 	Live bool
 }
 
@@ -156,7 +154,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 		// (sticky boxes move with the scroll position only)
 		f := RenderFrame{Image: r.img, Scale: scale}
 		if o.Live && r.live {
-			f.Damage = r.repaintLive(tree, opt)
+			f.Damage = r.repaintLive(c, tree, opt)
 		}
 		return f, nil
 	}
@@ -221,6 +219,10 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 		if changed {
 			damage = append(damage, diffItems(r.items, items, shift)...)
 		}
+		if o.Live {
+			// (items moved along keep the versions they were signed with)
+			damage = append(damage, redrawn(c, items)...)
+		}
 		damage = withBackdrops(damage, tree, opt)
 		damage = coalesce(damage, bounds)
 		area := 0
@@ -230,15 +232,6 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 		if area > w*h*3/5 {
 			full = true // as fast in one go
 		}
-	}
-
-	if !full && o.Live {
-		for _, it := range items {
-			if it.live {
-				damage = append(damage, it.area)
-			}
-		}
-		damage = coalesce(damage, bounds)
 	}
 
 	f := RenderFrame{Scale: scale}
@@ -260,7 +253,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	r.items, r.canvas = items, canvas
 	r.live = false
 	for _, it := range items {
-		if it.live && it.area.Overlaps(bounds) {
+		if it.canvas != nil && it.area.Overlaps(bounds) {
 			r.live = true
 			break
 		}
@@ -286,35 +279,30 @@ func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) 
 	return damage
 }
 
-// repaintLive repaints the live items of the frame and returns the areas
-// whose pixels changed.
-func (r *Renderer) repaintLive(tree *layout.Tree, opt paint.Options) []image.Rectangle {
-	var areas []image.Rectangle
-	for _, it := range r.items {
-		if it.live {
-			areas = append(areas, it.area)
-		}
+// repaintLive repaints the canvases of the frame whose bitmaps changed,
+// and what filters them from above, and returns where.
+func (r *Renderer) repaintLive(c *Context, tree *layout.Tree, opt paint.Options) []image.Rectangle {
+	areas := redrawn(c, r.items)
+	if len(areas) == 0 {
+		return nil
 	}
-	var out []image.Rectangle
-	for _, a := range coalesce(areas, r.img.Bounds()) {
-		r.saved = r.saved[:0]
-		for y := a.Min.Y; y < a.Max.Y; y++ {
-			i := r.img.PixOffset(a.Min.X, y)
-			r.saved = append(r.saved, r.img.Pix[i:i+4*a.Dx()]...)
-		}
+	areas = coalesce(withBackdrops(areas, tree, opt), r.img.Bounds())
+	for _, a := range areas {
 		paint.PaintInto(r.img, a, tree, opt)
-		k := 0
-		for y := a.Min.Y; y < a.Max.Y; y++ {
-			i := r.img.PixOffset(a.Min.X, y)
-			n := 4 * a.Dx()
-			if !bytes.Equal(r.saved[k:k+n], r.img.Pix[i:i+n]) {
-				out = append(out, a)
-				break
-			}
-			k += n
+	}
+	return areas
+}
+
+// redrawn returns the areas of the canvases among items whose bitmaps
+// changed since they were painted, and records that they are painted now.
+func redrawn(c *Context, items []itemSig) []image.Rectangle {
+	var areas []image.Rectangle
+	for i := range items {
+		if items[i].redrawn(c) {
+			areas = append(areas, items[i].area)
 		}
 	}
-	return out
+	return areas
 }
 
 // itemSig is a display item as painted in a frame: what it paints and
@@ -325,7 +313,25 @@ type itemSig struct {
 	index int             // its index in the display list
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
-	live  bool            // a canvas or video: what it shows changes without the layout
+	// canvas is a canvas element's: what it shows changes without the
+	// layout, when its bitmap does; drawn is the version of the bitmap
+	// painted (canvasVersion)
+	canvas *html.Node
+	drawn  uint64
+}
+
+// redrawn reports whether the item is a canvas whose bitmap changed since
+// it was painted, and records that it is painted now.
+func (it *itemSig) redrawn(c *Context) bool {
+	if it.canvas == nil {
+		return false
+	}
+	v := c.canvasVersion(it.canvas)
+	if v == it.drawn {
+		return false
+	}
+	it.drawn = v
+	return true
 }
 
 // signatures returns the items of a frame, and records whether the layout
@@ -475,8 +481,10 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if dx != 0 || dy != 0 {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
-		out[k] = itemSig{sig: h.h, area: area, index: a.Index, fixed: b != nil && b.Fixed(),
-			live: it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas")}
+		out[k] = itemSig{sig: h.h, area: area, index: a.Index, fixed: b != nil && b.Fixed()}
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas") {
+			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
+		}
 	}
 	return out
 }
@@ -485,9 +493,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 // image of a URL, its animation frame and whether it is loaded,
 // the checkedness of a control, the layout of a frame's document, an
 // inline SVG document's elements and their styles (a video: its poster, or
-// nothing while a video layer shows its frames); canvases and very large
-// SVG documents, painted from what the layout does not show, differ in
-// every frame.
+// nothing while a video layer shows its frames); very large SVG documents,
+// painted from what the layout does not show, differ in every frame. (A
+// canvas's bitmap is not signed: diffItems compares itemSig.drawn.)
 func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 	n := b.Node
 	if n == nil || b.Pseudo != "" {
@@ -495,7 +503,8 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 	}
 	switch {
 	case n.Namespace == "svg" && svgSig(h, c, n):
-	case isHTMLTag(n, "canvas"), n.Namespace == "svg":
+	case isHTMLTag(n, "canvas"):
+	case n.Namespace == "svg":
 		*nonce++
 		h.u64(*nonce)
 	case isFrameElement(n):
@@ -620,6 +629,9 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 	i, j := 0, 0
 	for i < len(old) && j < len(cur) {
 		if old[i].sig == cur[j].sig {
+			if old[i].drawn != cur[j].drawn {
+				came(cur[j]) // a canvas whose bitmap changed
+			}
 			i++
 			j++
 			continue

@@ -372,6 +372,78 @@ func TestCompositorChanges(t *testing.T) {
 	w.check(p, "another document")
 }
 
+// TestCompositorCanvas checks that live frames repaint a canvas when the
+// page draws on it, and only then: not in every frame, nor when the layout
+// changes elsewhere; and that a canvas drawn on out of view shows what was
+// drawn when the window scrolls back to it.
+func TestCompositorCanvas(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(300, 200)
+	loadHTML(t, p, `<!DOCTYPE html><body style="margin:0"><canvas id=c width=100 height=50></canvas>`+
+		`<p id=t style="margin:0;position:absolute;top:150px">text</p><div style="height:2000px"></div>`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	o := CompositeOptions{Scale: 1, TileSize: 64, Live: true}
+	frame := func() CompositorFrame {
+		t.Helper()
+		f, err := cp.Frame(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		return f
+	}
+	settle := func() {
+		t.Helper()
+		for f := frame(); f.More; {
+			f = frame()
+		}
+	}
+	unchanged := func(what string) {
+		t.Helper()
+		if f := frame(); f.Changed() {
+			t.Errorf("%s: %d tiles, %d contents painted", what, len(f.Tiles), len(f.Contents))
+		}
+	}
+	draw := func(color string) {
+		t.Helper()
+		eval(t, p, `{ const g = document.getElementById('c').getContext('2d'); g.fillStyle = '`+color+`'; g.fillRect(0, 0, 100, 50) }`)
+	}
+	settle()
+	unchanged("an empty canvas")
+
+	draw("lime")
+	f := frame()
+	if len(f.Tiles) == 0 {
+		t.Fatal("drawing on the canvas: no tiles painted")
+	}
+	for _, u := range f.Tiles {
+		if u.Y > 0 {
+			t.Errorf("drawing on the canvas painted tile %v", u.TileRef)
+		}
+	}
+	w.check(p, "canvas drawn")
+	unchanged("a canvas drawn on before")
+
+	eval(t, p, `document.getElementById('t').textContent = 'other text'`)
+	for _, u := range frame().Tiles {
+		if u.Y == 0 {
+			t.Errorf("a change below the canvas painted its tile %v", u.TileRef)
+		}
+	}
+	w.check(p, "text changed")
+	unchanged("a canvas after the layout changed")
+
+	// (the window keeps the canvas's tiles out of view)
+	scrollPage(t, p, 0, 120)
+	settle()
+	draw("blue")
+	settle()
+	scrollPage(t, p, 0, 0)
+	settle()
+	w.check(p, "canvas drawn on out of view")
+}
+
 // TestCompositorImagesLoad checks that images loading repaint their
 // items.
 func TestCompositorImagesLoad(t *testing.T) {
