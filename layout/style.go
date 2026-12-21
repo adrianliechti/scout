@@ -28,7 +28,8 @@ type FlatTree interface {
 }
 
 // PseudoStyler supplies the styles of generated content: ::before and
-// ::after (with Style.Content set) and ::marker. nil: no such box.
+// ::after (with Style.Content or Style.ContentImage set) and ::marker.
+// nil: no such box.
 type PseudoStyler interface {
 	PseudoStyle(n *html.Node, pseudo string) *Style
 }
@@ -951,8 +952,8 @@ type Style struct {
 	HasNatural         bool
 	NaturalW, NaturalH float64
 	NaturalRatio       float64
-	// ContentImage is the URL of the image content: url() replaces an
-	// element's content with: it is a replaced element then.
+	// ContentImage is a content: url() image. It replaces an element's
+	// content or supplies the image inside a ::before or ::after box.
 	ContentImage          string
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y

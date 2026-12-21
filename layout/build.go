@@ -486,7 +486,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		return nil
 	}
 	st := bd.ps.PseudoStyle(n, which)
-	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" {
+	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" && st.ContentImage == "" {
 		return st
 	}
 	pb := &Box{Node: n, Style: st, Pseudo: which}
@@ -511,13 +511,28 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind = kBlock
 		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || b.kind == kFlex || b.kind == kGrid
 	}
-	if st.Content != "" {
+	if st.ContentImage != "" {
+		// A generated image is an inline child of the pseudo-element.
+		// The pseudo-element's own width and height don't resize it.
+		pb.add(&Box{Style: anonymousStyle(st, kReplaced), kind: kReplaced, inlineLevel: true, anonymous: true})
+	} else if st.Content != "" {
 		pb.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: st.Content}})
 	}
 	if pb.kind != kInline {
 		bd.fixup(pb)
 	}
 	b.add(pb)
+	return st
+}
+
+// Anonymous boxes inherit from their parent. A generated image also
+// takes its source and natural size from the pseudo-element.
+func anonymousStyle(parent *Style, k kind) *Style {
+	st := Inherit(parent)
+	if k == kReplaced {
+		st.ContentImage, st.HasNatural = parent.ContentImage, parent.HasNatural
+		st.NaturalW, st.NaturalH, st.NaturalRatio = parent.NaturalW, parent.NaturalH, parent.NaturalRatio
+	}
 	return st
 }
 

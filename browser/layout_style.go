@@ -73,15 +73,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
-			// a control's value or an image's size changes without its
-			// style changing
-			cp := *e.ls
-			s.replaced(&cp, n)
-			if !cp.Equal(e.ls) {
-				// (an equal style is the old one: painting tells changed
-				// boxes by their style pointers)
-				e.ls = &cp
-			}
+			e.ls = s.refreshReplaced(e.ls, n)
 		}
 		s.styles[n] = e
 		return e.ls
@@ -154,7 +146,9 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	es := s.c.cssStyleOf(n, pseudo)
 	if e, ok := s.oldPseudo[k]; ok && e.es == es {
 		e.ls = s.refont(e.ls)
-		if e.ls != nil {
+		if e.ls != nil && e.ls.ContentImage != "" {
+			e.ls = s.refreshReplaced(e.ls, n)
+		} else if e.ls != nil {
 			// the text can depend on attributes and on the list position
 			if txt, _ := s.content(n, s.c.cssGet(es, "content")); txt != e.ls.Content {
 				cp := *e.ls
@@ -171,7 +165,14 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		if txt, ok := s.content(n, content); ok {
 			ls = s.compute(es, n, pseudo)
 			if ls != nil {
-				ls.Content = txt
+				if pseudo == "before" || pseudo == "after" {
+					ls.ContentImage = lyContentImage(content)
+				}
+				if ls.ContentImage != "" {
+					s.replaced(ls, n)
+				} else {
+					ls.Content = txt
+				}
 			}
 		}
 	}
@@ -1074,6 +1075,17 @@ func lyNatural(st *layout.Style, im image.Image) {
 // placeholderColor returns the color of control n's ::placeholder.
 func (s *lyStyler) placeholderColor(n *html.Node) color.NRGBA {
 	return lyColor(s.c.cssGet(s.c.cssStyleOf(n, "placeholder"), "color"))
+}
+
+// A control's value or an image's size can change without the style
+// changing. Keep the old pointer when equal so painting can tell.
+func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style {
+	cp := *st
+	s.replaced(&cp, n)
+	if cp.Equal(st) {
+		return st
+	}
+	return &cp
 }
 
 // replaced fills in the data of replaced elements and controls.

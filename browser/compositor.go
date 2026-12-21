@@ -454,8 +454,8 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
-	layoutChanged := f.Reset || tree != cp.tree || merged || cp.selection != selection
-	relayered := layoutChanged || cp.images != images || cp.frames != frames
+	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
+	relayered := layoutChanged || cp.images != images
 	cp.images, cp.frames = images, frames
 	cp.selection = selection
 	// (the images nearest the viewport first: when it scrolled, the order

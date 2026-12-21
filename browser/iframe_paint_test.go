@@ -2,6 +2,8 @@ package browser
 
 import (
 	"context"
+	"encoding/base64"
+	"image"
 	"image/color"
 	"io"
 	"net/http"
@@ -9,6 +11,54 @@ import (
 	"testing"
 	"time"
 )
+
+// An iframe can acquire images after the parent has finished laying out.
+// The next paint must discover them without scrolling or resizing the page.
+func TestFrameImagesAfterFirstPaint(t *testing.T) {
+	red := color.RGBA{255, 0, 0, 255}
+	src := "data:image/png;base64," + base64.StdEncoding.EncodeToString(solidPNG(t, red))
+	for _, mode := range []string{"compositor", "renderer"} {
+		t.Run(mode, func(t *testing.T) {
+			_, p := newTestPage(t)
+			p.SetViewport(100, 80)
+			loadHTML(t, p, `<!doctype html><body style="margin:0"><iframe id=f style="border:0;width:80px;height:60px" srcdoc="<body style='margin:0'>"></iframe>`)
+			changed := make(chan struct{}, 1)
+			onChange := func() { changed <- struct{}{} }
+			var paint func() *image.RGBA
+			if mode == "compositor" {
+				cp := p.NewCompositor(onChange)
+				w := newTestWindow(t)
+				paint = func() *image.RGBA {
+					f, err := cp.Frame(CompositeOptions{Scale: 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+					w.apply(f)
+					return w.compose(0, 0)
+				}
+			} else {
+				r := p.NewRenderer(onChange)
+				paint = func() *image.RGBA {
+					f, err := r.Render(RenderOptions{Scale: 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return f.Image
+				}
+			}
+			paint()
+			eval(t, p, `f.contentDocument.body.innerHTML = '<img style="display:block" src="`+src+`"><div style="height:20px;background:url(`+src+`)"></div>'`)
+			paint()
+			waitChange(t, changed)
+			img := paint()
+			for _, pt := range []image.Point{{4, 4}, {20, 16}} {
+				if got := img.RGBAAt(pt.X, pt.Y); got != red {
+					t.Errorf("frame at %v: got %v, want red", pt, got)
+				}
+			}
+		})
+	}
+}
 
 // TestIframeScreenshot checks that screenshots paint frame documents in
 // their iframes' content boxes, transparent where the document has no

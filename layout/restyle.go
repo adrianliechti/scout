@@ -322,7 +322,7 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 		// an anonymous box or an inside marker: Inherit(parent's style)
 		base = old
 		if pnew != pold {
-			st := Inherit(pnew)
+			st := anonymousStyle(pnew, b.kind)
 			st.Display = old.Display
 			if b.styleMod&modLegacy != 0 {
 				base = st
@@ -602,7 +602,7 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				// Inherit(parent's style), as built
 				st := ch.Style
 				if pnew != b.Style {
-					in := Inherit(pnew)
+					in := anonymousStyle(pnew, ch.kind)
 					in.Display = ch.Style.Display
 					st = derived(ch.Style, in)
 				}

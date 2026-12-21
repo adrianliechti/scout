@@ -148,8 +148,8 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
-	layoutChanged := tree != r.tree || r.selection != selection
-	changed := layoutChanged || images != r.images || frames != r.frames
+	layoutChanged := tree != r.tree || frames != r.frames || r.selection != selection
+	changed := layoutChanged || images != r.images
 	r.images, r.frames = images, frames
 	r.selection = selection
 	if !full && !changed && sx == r.sx && sy == r.sy {

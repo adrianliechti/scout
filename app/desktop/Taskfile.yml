@@ -1,13 +1,7 @@
 version: '3'
 
 tasks:
-  default:
-    desc: Build Scout
-    cmds:
-      - task: build
-
   build:
-    desc: Package Scout for macOS or Windows
     vars:
       TARGET: '{{.TARGET_OS | default OS}}'
     cmds:
@@ -18,6 +12,34 @@ tasks:
         -version {{.APP_VERSION | default "0.0.0"}}
         -package . -out build -icon build/icon.png -minos 14.0
         -os {{.TARGET}} -arch {{.TARGET_ARCH | default ARCH}}
+
+  install:
+    desc: Build and install Scout
+    platforms: [darwin, windows]
+    env:
+      INSTALL_DIR: '{{.INSTALL_DIR}}'
+    cmds:
+      - task: build
+        vars:
+          TARGET_OS: '{{OS}}'
+          TARGET_ARCH: '{{ARCH}}'
+      - cmd: |
+          dir="${INSTALL_DIR:-/Applications}"
+          app="$dir/Scout.app"
+          codesign --verify --strict build/Scout.app
+          if [ -L "$app" ]; then
+            echo "Cannot install over symbolic link $app" >&2
+            exit 1
+          fi
+          mkdir -p "$dir"
+          rsync -a --checksum --delete-after build/Scout.app/ "$app/"
+          codesign --verify --strict "$app"
+        platforms: [darwin]
+      - cmd: |
+          dir="${INSTALL_DIR:-$LOCALAPPDATA/Programs/Scout}"
+          mkdir -p "$dir"
+          cp build/Scout.exe "$dir/Scout.exe"
+        platforms: [windows]
 
   run:
     desc: Run Scout (task run -- go.dev)
@@ -34,6 +56,5 @@ tasks:
       - go test ./...
 
   clean:
-    desc: Remove generated packages and Task cache
     cmds:
       - rm -rf build .task

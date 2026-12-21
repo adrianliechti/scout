@@ -115,7 +115,8 @@ func (l *imageLoader) reset(c *Context) {
 // update brings the fetches up to date with what c's document and its
 // frames show, on the event loop: the images they show that are not loaded
 // are fetched, nearest the viewport first. changed is false when neither
-// the layout nor the scroll position changed since the last update.
+// the layout nor the scroll position changed in the document or its
+// frames since the last update.
 func (l *imageLoader) update(c *Context, changed bool) {
 	l.mu.Lock()
 	if c != l.doc {

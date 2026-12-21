@@ -12,8 +12,15 @@ cd app/desktop
 task run             # start page
 task run -- go.dev   # open a page
 task build           # package the app
+task install         # build and install the app
 task test            # run the window and engine tests
 ```
+
+Quit Scout before updating it. `task install` builds for this computer and
+installs to `/Applications/Scout.app` on macOS or
+`%LOCALAPPDATA%\Programs\Scout\Scout.exe` on Windows. To choose another
+folder, use `INSTALL_DIR`, e.g. `task install INSTALL_DIR="$HOME/Applications"`
+on macOS.
 
 ## How it works
 

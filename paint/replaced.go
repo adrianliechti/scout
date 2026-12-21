@@ -69,13 +69,11 @@ func attr(n *html.Node, name string) (string, bool) {
 
 // replaced paints the content of a replaced element.
 func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
+	// Generated images inside ::before and ::after have no DOM node.
 	n := b.Node
-	if n == nil {
-		return
-	}
 	cb := b.ContentBox()
 	cr := p.frect(b, cb)
-	if (n.Data == "video" || n.Data == "audio") && n.Namespace == "" && p.opt.MediaControls != nil {
+	if n != nil && (n.Data == "video" || n.Data == "audio") && n.Namespace == "" && p.opt.MediaControls != nil {
 		// the controls, over what it shows
 		defer func() {
 			if mc := p.opt.MediaControls(n); mc != nil {
@@ -86,13 +84,15 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 	var img image.Image
 	switch {
 	case b.Style.ContentImage != "" && p.opt.URLImage != nil:
-		// content: url() replaces the element's content
 		img = p.opt.URLImage(b.Style.ContentImage)
-	case p.opt.Image != nil:
+	case n != nil && p.opt.Image != nil:
 		img = p.opt.Image(n)
 	}
 	if img != nil && !img.Bounds().Empty() {
 		p.drawFitted(dst, img, cr, b.Style)
+		return
+	}
+	if n == nil {
 		return
 	}
 	if b.Field != nil {

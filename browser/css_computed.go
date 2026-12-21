@@ -1157,7 +1157,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if spec == "normal" && (es.pseudo == "before" || es.pseudo == "after") {
 			return "none" // as Chrome computes it
 		}
-		return c.cssComputeContent(es, spec)
+		return c.cssComputeContent(es, spec, base)
 	case "transform":
 		return c.cssComputeTransform(es, spec)
 	case "filter", "backdrop-filter":
@@ -2084,7 +2084,7 @@ func (c *Context) cssProp(n *html.Node, prop string) string {
 
 // cssComputeContent serializes content: components separated by single
 // spaces, keywords lowercase; none and normal compute to normal on elements.
-func (c *Context) cssComputeContent(es *cssElemStyle, spec string) string {
+func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL) string {
 	vals := cssTrimWS(cssParseComponents(spec))
 	if len(vals) == 1 && vals[0].isToken(tkIdent) {
 		k := strings.ToLower(vals[0].tok.value)
@@ -2105,8 +2105,8 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string) string {
 		if v.fn {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
-		if v.isToken(tkURL) {
-			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), nil))
+		if v.isToken(tkURL) || v.fn && v.tok.value == "url" {
+			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), base))
 			continue
 		}
 		parts = append(parts, cssSerializeValues([]cssValue{v}))
