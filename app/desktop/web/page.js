@@ -319,8 +319,15 @@ export class Page {
     }
     if (f.ScrollersChanged) this.scrollers = f.Scrollers ?? [];
     if (f.WheelCanceled) this.handlesWheel = true;
+    // The web view owns the scrollbar, including any gutter beside the
+    // native surface. Follow the page's canvas even in a differently themed window.
     const { R, G, B, A } = f.Background;
-    this.page.style.background = 'rgba(' + [R, G, B, A / 255].join(',') + ')';
+    const prev = this.background;
+    if (!prev || R !== prev.R || G !== prev.G || B !== prev.B || A !== prev.A) {
+      this.background = f.Background;
+      this.view.style.backgroundColor = `rgba(${R}, ${G}, ${B}, ${A / 255})`;
+      this.view.style.colorScheme = (299 * R + 587 * G + 114 * B) < 128000 ? 'dark' : 'light';
+    }
     this.doc = { width: f.Width, height: f.Height, x: f.UserScrollX, y: f.UserScrollY };
     this.fit();
     // Never undo a newer local scroll with an older frame from Scout: it

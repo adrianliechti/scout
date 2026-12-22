@@ -156,10 +156,11 @@ section { position: absolute; inset: 0; display: flex; flex-direction: column; }
   overflow-anchor: none;
   overscroll-behavior: none;
   outline: none;
-  background: white;
-  color-scheme: light;
+  background: light-dark(white, #1e1e1e);
+  scrollbar-width: thin;
+  scrollbar-color: light-dark(#0006, #fff6) transparent;
 }
-.page { position: relative; overflow: clip; pointer-events: none; }
+.page { position: relative; overflow: clip; pointer-events: none; background: inherit; }
 .layer, canvas, .highlight, .highlight div, .highlight span { position: absolute; top: 0; left: 0; }
 .layer { transform-origin: 0 0; }
 .highlight span { background: #26282c; color: white; padding: 4px 8px; font-size: 12px; border-radius: 4px; white-space: nowrap; }

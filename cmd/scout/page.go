@@ -26,7 +26,7 @@ import (
 
 type options struct {
 	selector, waitFor, until, userAgent, timeZone, viewport, logLevel, cpuProfile string
-	traceProbes                                                                   string
+	config, traceProbes                                                           string
 	out                                                                           string
 	links, images, meta, verbose, noJS, full, media, dark, systemFonts            bool
 	wait, timeout                                                                 time.Duration
@@ -117,6 +117,7 @@ func runPage(cmd string, args []string) {
 func newFlags(o *options) *flag.FlagSet {
 	fs := flag.NewFlagSet("scout", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	fs.StringVar(&o.config, "config", "", configHelp)
 	fs.StringVar(&o.selector, "selector", "", "only this element (CSS selector): markdown, text, html, screenshot")
 	fs.StringVar(&o.out, "o", "screenshot.png", "screenshot: output file (.png, .jpg or .jpeg; - for stdout)")
 	fs.BoolVar(&o.full, "full", false, "screenshot: the whole page, not just the viewport")
@@ -180,7 +181,12 @@ func run(ctx context.Context, cmd string, pos []string, o options) (string, erro
 	if err != nil {
 		return "", err
 	}
+	blocker, err := loadBlocker(ctx, o.config)
+	if err != nil {
+		return "", fmt.Errorf("-config: %w", err)
+	}
 	b := browser.New(browser.Options{
+		ContentBlocker:    blocker,
 		UserAgent:         o.userAgent,
 		AllowFileURLs:     allowFiles,
 		TimeZone:          o.timeZone,

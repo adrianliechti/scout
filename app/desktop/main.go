@@ -28,6 +28,7 @@ func main() {
 		renderer = new(shell.Renderer)
 	}
 	handler, shutdown := application(strings.Join(os.Args[1:], " "), renderer)
+	prepareSettingsMenu()
 	err := shell.Run(shell.Options{
 		Title:      "Scout",
 		Handler:    handler,
@@ -55,6 +56,7 @@ func main() {
 			{Separator: true},
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
+			{Title: "Settings…", Command: "settings", Key: ","},
 			{Separator: true},
 		},
 	})
@@ -64,15 +66,17 @@ func main() {
 }
 
 // go-shell serves this handler on its authenticated loopback listener.
-// Only the window UI, the History page and the inspector run in the web
+// Only the window UI, Settings, History and the inspector run in the web
 // view. The first window paints with renderer (nil: in canvas mode); the
 // windows it opens get renderers of their own.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
 	engine.ManageMemory()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := profileDir()
+	prefs := openPreferences(ctx, dir)
 	options := func(private bool) browser.Options {
-		opts := browser.Options{FilePicker: pickFiles, Download: saveDownload,
+		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
+			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true}
 		if renderer != nil { // (videos show in its surfaces)
@@ -87,14 +91,20 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		}
 		return opts
 	}
-	hist := openHistory(dir)
+	hist := openHistoryWithAge(dir, prefs.general().HistoryAge())
+	prefs.history = hist
 	a := newApp(ctx, browser.New(options(false)), hist, renderer)
+	a.prefs = prefs
 	a.newPrivate = func() *browser.Browser { return browser.New(options(true)) }
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("settings") == "1" {
+			http.ServeFileFS(w, r, files, "settings.html")
+			return
+		}
 		// A further window has its ID and what it opens in its address.
 		page := struct {
 			Start, Window string
@@ -103,6 +113,10 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		if q := r.URL.Query(); q.Get("window") != "" {
 			page.Start, page.Window = q.Get("open"), q.Get("window")
 			page.Private = a.isPrivate(page.Window)
+		}
+		if page.Start == "" {
+			g := prefs.general()
+			page.Start = g.StartPage(g.NewWindows)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -116,6 +130,8 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	hist.handle(mux)
+	prefs.handle(mux)
+	a.settingsRoutes(mux)
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
 		serveTab(a, w, r)
 	})
@@ -131,6 +147,7 @@ window.receive = batch => DevTools.receive(batch);
 	})
 	return mux, func() {
 		cancel()
+		<-prefs.done
 		a.close()
 		hist.close()
 	}

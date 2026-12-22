@@ -20,12 +20,15 @@ import (
 	"weak"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/adblock"
 	"github.com/adrianliechti/scout/js"
 )
 
 // cssState is a context's style state.
 type cssState struct {
-	version int // bumped on any change to sheets, rules or declarations
+	version int       // bumped on any change to sheets, rules or declarations
+	ua      *cssScope // user agent sheet with element hiding rules (blocker.go)
+	hiding  *adblock.Elements
 
 	// <style>/<link> element -> its current sheet
 	elemSheets map[*html.Node]*cssSheet
@@ -146,6 +149,9 @@ func (c *Context) cssState() *cssState {
 		c.css = &cssState{
 			elemSheets: map[*html.Node]*cssSheet{},
 			links:      map[*html.Node]*cssLinkState{},
+		}
+		if c.page != nil && c.page.b != nil && c.page.b.opts.ContentBlocker != nil {
+			c.page.b.opts.ContentBlocker.styles(c.css, c.siteURL())
 		}
 	}
 	return c.css
@@ -763,6 +769,13 @@ var cssUAScope struct {
 }
 
 func (c *Context) cssUAScope() *cssScope {
+	if c.css != nil && c.css.ua != nil {
+		return c.css.ua
+	}
+	return defaultUAScope()
+}
+
+func defaultUAScope() *cssScope {
 	cssUAScope.once.Do(func() {
 		cssUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true).shared()
 	})
@@ -778,12 +791,16 @@ text { white-space: nowrap; }
 :focus-visible { outline: auto 5px -webkit-focus-ring-color; }
 `
 
-var cssNoscriptBlock func() *cssDeclBlock
+var cssHidden struct {
+	once  sync.Once
+	block *cssDeclBlock
+}
 
-func init() { // (a declaration would depend on itself)
-	cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
-		return cssParseInlineStyle("display: none !important", false).shared()
+func cssDisplayNone() *cssDeclBlock {
+	cssHidden.once.Do(func() {
+		cssHidden.block = cssParseInlineStyle("display: none !important", false).shared()
 	})
+	return cssHidden.block
 }
 
 var cssSVGUAScope struct {
@@ -1817,7 +1834,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 		if pseudo == "" && n.Data == "noscript" && c.scripting {
 			// HTML's rendering section: noscript { display: none !important }
 			// only while scripting is enabled
-			out = append(out, cssMatched{block: cssNoscriptBlock(), ua: true, spec: cssSpec(0, 0, 1), order: 1 << 29})
+			out = append(out, cssMatched{block: cssDisplayNone(), ua: true, spec: cssSpec(0, 0, 1), order: 1 << 29})
 		}
 		if pseudo == "" && connected {
 			if b := c.cssQuirksBlock(n); b != nil {
@@ -1841,6 +1858,9 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 	}
 	if !connected {
 		return out
+	}
+	if st := c.css; pseudo == "" && st != nil && st.hiding != nil && st.hiddenElement(n) {
+		out = append(out, cssMatched{block: cssDisplayNone(), ua: true, order: 1 << 29})
 	}
 	root := rootOf(n)
 	sc := c.cssScopeFor(root)

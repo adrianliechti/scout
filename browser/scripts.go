@@ -627,6 +627,7 @@ func (c *Context) afterParsing() {
 	if c.disposed {
 		return
 	}
+	c.watchCookiePrompts()
 	// Async and ordered scripts, and child frames still loading, delay the
 	// load event (frames.go).
 	c.finishLoad(func() {

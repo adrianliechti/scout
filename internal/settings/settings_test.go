@@ -1,0 +1,58 @@
+package settings
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSettingsJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"privacy":{"cookie_banners":true}}`)
+	want := Default()
+	want.Privacy.CookieBanners = true
+	if got, err := Read(path); err != nil || got != want {
+		t.Fatalf("partial configuration: %+v, %v", got, err)
+	}
+	write(`{"general":{"homepage":"  example.org/news feed ", "new_tabs":"homepage"}}`)
+	want = Default()
+	want.General.Homepage = "https://example.org/news%20feed"
+	want.General.NewTabs = "homepage"
+	if got, err := Read(path); err != nil || got != want {
+		t.Fatalf("normalized homepage: %+v, %v", got, err)
+	}
+	want.General.Homepage = "http://localhost:8080/"
+	want.Privacy = Privacy{Ads: true, Trackers: true}
+	if err := want.Write(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(path); err != nil || got != want {
+		t.Fatalf("round trip: %+v, %v", got, err)
+	}
+	for _, data := range []string{
+		`{"general":{"homepage":"file:///tmp/info.html"}}`,
+		`{"general":{"homepage":"javascript:alert(1)"}}`,
+		`{"general":{"homepage":"https://user:secret@example.com"}}`,
+		`{"general":{"homepage":"http://"}}`,
+		`{"general":{"homepage":"https://example.org:99999"}}`,
+		`{"general":{"homepage":"javascript:"}}`,
+		`{"general":{"homepage":"not a website"}}`,
+		`{"general":{"new_windows":"homepage"}}`,
+		`{"general":{"new_tabs":"blank"}}`,
+		`{"privacy":{"unknown":true}}`,
+		`{"privacy":{"ads":"yes"}}`,
+		`{"privacy":{"ads":false,"ads":true}}`,
+		`{oops`,
+	} {
+		write(data)
+		if _, err := Read(path); err == nil {
+			t.Errorf("accepted invalid settings: %s", data)
+		}
+	}
+}

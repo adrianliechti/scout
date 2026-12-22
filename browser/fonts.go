@@ -1534,7 +1534,7 @@ func fontAllowed(c *Context, res *resourceResponse) bool {
 		return true
 	}
 	o := c.origin()
-	if urlOrigin(u) == o {
+	if urlOrigin(u) == o || c.page.b.corsDisabled() {
 		return true
 	}
 	a := strings.TrimSpace(res.headers.Get("Access-Control-Allow-Origin"))

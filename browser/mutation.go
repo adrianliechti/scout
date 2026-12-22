@@ -82,6 +82,9 @@ func (c *Context) queueMutation(rec mutationRecord) {
 	if c.suppressObservers > 0 {
 		return // the caller queues one combined record (replaceChild)
 	}
+	if c.cookiePrompt != nil {
+		c.MainWorld().cookieMutation(&rec)
+	}
 	c.notifyObservers(rec)
 }
 

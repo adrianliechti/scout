@@ -542,6 +542,14 @@ func (c *Context) openPopup(req *navRequest, name string) *frame {
 // its own browsing context group (its name isn't visible to ours).
 func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *frame {
 	p := c.page
+	if req != nil && req.url != nil {
+		// The desktop opens WindowOpenEvent URLs as new tabs. Check
+		// permissions here while the initiating document is still known.
+		r := resourceRequest{typ: "Popup", initiator: c.siteURL()}
+		if req.url.Scheme == "file" && !p.b.localFileAllowed(&r) || p.b.opts.ContentBlocker.blocks(&r, req.url) {
+			return nil
+		}
+	}
 	pf := p.pf()
 	f := &frame{page: p, popup: true, name: name}
 	if noopener {
@@ -1351,7 +1359,7 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			name = ""
 		}
 		nf = c.openAuxiliary(req, name, noopener)
-		if noopener {
+		if nf == nil || noopener {
 			return js.Null, nil
 		}
 		return c.windowFor(nf), nil

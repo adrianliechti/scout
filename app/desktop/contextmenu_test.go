@@ -57,6 +57,9 @@ func TestContextMenuItems(t *testing.T) {
 	if search := mac[len(mac)-3].Title; search != "Search DuckDuckGo for “a very long selection that goes…”" {
 		t.Errorf("search item %q", search)
 	}
+	if got := menu(contextMenuItems(engine.ContextMenu{}, true)); !strings.Contains(got, " - settings - ") {
+		t.Errorf("missing Windows Settings item in %q", got)
+	}
 }
 
 func TestExcerpt(t *testing.T) {

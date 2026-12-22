@@ -190,8 +190,12 @@ func (c *Context) installWebSocket(n *js.Object) {
 				}
 			})
 		}
-		origin := c.origin()
-		go c.page.wsRun(ctx, s, u, protocols, origin, deliver)
+		if c.page.b.opts.ContentBlocker.blocks(&resourceRequest{typ: "WebSocket", initiator: c.siteURL()}, u) {
+			deliver("fail")
+			s.shutdown()
+		} else {
+			go c.page.wsRun(ctx, s, u, protocols, c.origin(), deliver)
+		}
 		return js.Int(int64(id)), nil
 	}))
 	_ = n.Set("wsSend", newFn(vm, "wsSend", func(fc *js.Call) (js.Value, error) {

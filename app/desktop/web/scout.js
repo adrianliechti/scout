@@ -22,7 +22,7 @@ const zooms = new Map();
 const site = url => { try { return new URL(url).host; } catch { return ''; } };
 
 class Tab {
-  constructor(text) {
+  constructor(text, useNewTabPage) {
     this.item = clone('tab');
     this.button = this.item.querySelector('[role=tab]');
     this.panel = clone('panel');
@@ -66,17 +66,17 @@ class Tab {
     // The start page needs no load, so a new tab is free for the History
     // page at once.
     this.location({ URL: text, Title: '', Loading: !!text });
-    this.connect(text);
+    this.connect(text, useNewTabPage);
   }
 
-  connect(text) {
+  connect(text, useNewTabPage = false) {
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
+      this.send('open', { Text: text, NewTab: useNewTabPage, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };
@@ -215,8 +215,10 @@ class Tab {
 
 // A tab a page opens goes after its opener and the tabs opened from it
 // before, as in Chrome. A background tab opens without switching to it.
-function newTab(text = '', { background = false, opener = null } = {}) {
-  const tab = new Tab(text);
+function newTab(text, { background = false, opener = null } = {}) {
+  // A window's first tab and restored tabs already know what to show,
+  // including an explicit empty string for the Start Page.
+  const tab = new Tab(text ?? '', text == null);
   let i = tabs.length;
   if (opener && tabs.includes(opener)) {
     tab.opener = opener;
@@ -302,7 +304,7 @@ function closeTab(tab) {
   tab.panel.remove();
   if (active !== tab) return updateCloseButtons();
   if (tabs.length) activate(tabs[i] ?? tabs[i - 1]);
-  else newTab();
+  else newTab('');
 }
 
 strip.ondragover = e => {
@@ -325,7 +327,7 @@ function toolbar() {
   updateCloseButtons();
   const app = privateWindow ? 'Scout Private' : 'Scout';
   document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
-  if (document.activeElement !== address) address.value = active.submitted ?? loc.URL;
+  bar.sync();
   for (const [command, enabled] of [['back', !!loc.Back], ['forward', !!loc.Forward]]) {
     byId(command).disabled = !enabled;
     dispatchEvent(new CustomEvent('shell:command-state', { detail: { command, enabled } }));
@@ -347,6 +349,7 @@ const bar = omnibar(address, {
   focusPage: () => active.focus(),
   cover: Height => active.send('cover', { Height }),
   open(Text, background) {
+    if (/^scout:\/\/(settings|preferences)\/?$/i.test(Text)) return command('settings');
     if (background) return newTab(Text, { background: true, opener: active });
     active.submitted = Text;
     active.send('navigate', { Text });
@@ -362,6 +365,10 @@ function command(name) {
     case 'address': return bar.focus();
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
+    case 'settings':
+      return fetch('/settings/window?window=' + encodeURIComponent(windowID), {
+        method: 'POST', body: !privateWindow && /^https?:\/\//i.test(active.loc.URL) ? active.loc.URL : '',
+      }).then(async r => { if (!r.ok) alert(await r.text()); });
     case 'zoom-in': return zoom(active, 1);
     case 'zoom-out': return zoom(active, -1);
     case 'actual-size': return zoom(active, 0);
@@ -396,7 +403,7 @@ function shortcut(e) {
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
       if (!name) return;
     }
   } else return;
