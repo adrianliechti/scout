@@ -46,6 +46,10 @@ func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 					r.X, r.Y = f0.X+p.Border[Left], f0.Y+p.Border[Top]
 				}
 			}
+			if s := &b.static; s.area && p == b.Parent {
+				bb := p.BorderBox()
+				r = Rect{bb.X + s.x, bb.Y + s.y, s.w, s.h}
+			}
 			if !p.IsInline() && p.Style.isScrollContainer() {
 				r.X -= p.scrollX
 				r.Y -= p.scrollY

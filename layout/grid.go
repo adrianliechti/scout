@@ -150,6 +150,29 @@ func trackFixed(s TrackSize, avail float64) float64 {
 	return v
 }
 
+// autoTrack returns the size of the implicit track i after the explicit
+// ones, or before them (negative): those of grid-auto-* in turn.
+func autoTrack(list []TrackSize, i int) TrackSize {
+	n := len(list)
+	if n == 0 {
+		return TrackSize{Min: TrackBreadth{Kind: TrackAuto}, Max: TrackBreadth{Kind: TrackAuto}}
+	}
+	return list[(i%n+n)%n]
+}
+
+// shifted returns the names of the lines n further on.
+func (ln lineNames) shifted(n int) lineNames {
+	out := make(lineNames, len(ln))
+	for name, ls := range ln {
+		l := make([]int, len(ls))
+		for i, v := range ls {
+			l[i] = v + n
+		}
+		out[name] = l
+	}
+	return out
+}
+
 func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items []*gridItem, colGap, rowGap float64) {
 	st := b.Style
 	colGap = st.ColumnGap.Or(math.Max(cw, 0), 0)
@@ -175,6 +198,7 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 			rowGap = sg.gap[1]
 		}
 	}
+	explC, explR := len(cols), len(rows)
 	// template areas: name-start/name-end lines
 	if len(st.GridAreas) > 0 {
 		nr := len(st.GridAreas)
@@ -183,10 +207,10 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 			nc = maxInt(nc, len(r))
 		}
 		for len(rows) < nr {
-			rows = append(rows, TrackSize{Min: TrackBreadth{Kind: TrackAuto}, Max: TrackBreadth{Kind: TrackAuto}})
+			rows = append(rows, autoTrack(st.GridAutoRows, len(rows)-explR))
 		}
 		for len(cols) < nc {
-			cols = append(cols, TrackSize{Min: TrackBreadth{Kind: TrackAuto}, Max: TrackBreadth{Kind: TrackAuto}})
+			cols = append(cols, autoTrack(st.GridAutoColumns, len(cols)-explC))
 		}
 		seen := map[string]bool{}
 		for ri, r := range st.GridAreas {
@@ -216,6 +240,44 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 		it.c0, it.c1, it.fixedCol = resolveLines(ist.GridColumnStart, ist.GridColumnEnd, len(cols), cnames)
 		it.r0, it.r1, it.fixedRow = resolveLines(ist.GridRowStart, ist.GridRowEnd, len(rows), rnames)
 		items = append(items, it)
+	}
+	// items placed before the explicit grid make implicit tracks there
+	leadC, leadR := 0, 0
+	for _, it := range items {
+		leadC, leadR = max(leadC, -it.c0), max(leadR, -it.r0)
+	}
+	if sg != nil && sg.n[0] > 0 {
+		leadC = 0
+	}
+	if sg != nil && sg.n[1] > 0 {
+		leadR = 0
+	}
+	for _, x := range b.Children {
+		if x.isOutOfFlow() {
+			x.static.lines = absGridLines(x.Style, len(cols), len(rows), cnames, rnames, leadC, leadR)
+		}
+	}
+	if leadC > 0 {
+		lead := make([]TrackSize, leadC, leadC+len(cols))
+		for i := range lead {
+			lead[i] = autoTrack(st.GridAutoColumns, i-leadC)
+		}
+		cols, cnames = append(lead, cols...), cnames.shifted(leadC)
+	}
+	if leadR > 0 {
+		lead := make([]TrackSize, leadR, leadR+len(rows))
+		for i := range lead {
+			lead[i] = autoTrack(st.GridAutoRows, i-leadR)
+		}
+		rows, rnames = append(lead, rows...), rnames.shifted(leadR)
+	}
+	for _, it := range items {
+		if it.fixedCol {
+			it.c0, it.c1 = max(0, it.c0+leadC), max(1, it.c1+leadC)
+		}
+		if it.fixedRow {
+			it.r0, it.r1 = max(0, it.r0+leadR), max(1, it.r1+leadR)
+		}
 	}
 	// placement (sparse auto-placement, css-grid-1 §8.5)
 	occ := map[[2]int]bool{}
@@ -358,17 +420,11 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 		}
 	}
 	// implicit tracks
-	autoTrack := func(list []TrackSize, i int) TrackSize {
-		if len(list) == 0 {
-			return TrackSize{Min: TrackBreadth{Kind: TrackAuto}, Max: TrackBreadth{Kind: TrackAuto}}
-		}
-		return list[i%len(list)]
-	}
 	for i := len(cols); i < ncols; i++ {
-		cols = append(cols, autoTrack(st.GridAutoColumns, i-len(st.GridTemplateColumns)))
+		cols = append(cols, autoTrack(st.GridAutoColumns, i-leadC-explC))
 	}
 	for i := len(rows); i < nrows; i++ {
-		rows = append(rows, autoTrack(st.GridAutoRows, i))
+		rows = append(rows, autoTrack(st.GridAutoRows, i-leadR-explR))
 	}
 	for _, it := range items {
 		it.jalign = gridSelf(it.b, st, true)
@@ -578,50 +634,99 @@ func gridSelf(b *Box, cst *Style, inline bool) Align {
 	return a
 }
 
+// line returns the line a grid-*-start (or -end) value names, negative for
+// one before the explicit grid, false for auto and spans.
+func (g GridLine) line(end bool, explicit int, names lineNames) (int, bool) {
+	if g.Auto || g.Span > 0 {
+		return 0, false
+	}
+	if g.Name != "" {
+		suffix := "-start"
+		if end {
+			suffix = "-end"
+		}
+		ls := names[g.Name+suffix]
+		if len(ls) == 0 {
+			ls = names[g.Name]
+		}
+		// the Nth line of the name, or the Nth from the end: all lines of
+		// the implicit grid have it
+		switch n := max(g.Line, 1); {
+		case g.Line < 0 && -g.Line <= len(ls):
+			return ls[len(ls)+g.Line], true
+		case g.Line < 0:
+			return len(ls) + g.Line, true
+		case n <= len(ls):
+			return ls[n-1], true
+		default:
+			return explicit + n - len(ls), true
+		}
+	}
+	if g.Line > 0 {
+		return g.Line - 1, true
+	}
+	if g.Line < 0 {
+		return explicit + 1 + g.Line, true
+	}
+	return 0, false
+}
+
+// absLines are the lines the placement of an absolutely positioned child of
+// a grid names: column start and end, row start and end, each plus 1 (0:
+// auto).
+type absLines [4]int16
+
+func absGridLines(st *Style, ncols, nrows int, cnames, rnames lineNames, leadC, leadR int) (l absLines) {
+	for i, g := range [4]GridLine{st.GridColumnStart, st.GridColumnEnd, st.GridRowStart, st.GridRowEnd} {
+		explicit, names, lead := ncols, cnames, leadC
+		if i > 1 {
+			explicit, names, lead = nrows, rnames, leadR
+		}
+		if n, ok := g.line(i%2 == 1, explicit, names); ok && n+lead >= 0 {
+			l[i] = int16(min(n+lead, math.MaxInt16-2)) + 1
+		}
+	}
+	span := func(l []int16, s, e GridLine) {
+		switch {
+		case l[0] > 0 && l[1] > 0:
+			if l[0] > l[1] {
+				l[0], l[1] = l[1], l[0]
+			} else if l[0] == l[1] {
+				l[1]++
+			}
+		case l[0] > 0 && e.Span > 0:
+			l[1] = l[0] + int16(min(e.Span, 1000))
+		case l[1] > 0 && s.Span > 0:
+			l[0] = max(0, l[1]-int16(min(s.Span, 1000)))
+		}
+	}
+	span(l[:2], st.GridColumnStart, st.GridColumnEnd)
+	span(l[2:], st.GridRowStart, st.GridRowEnd)
+	return l
+}
+
+// absArea returns the start and end on an axis of the area between the
+// lines l of tracks at pos, sized sizes, from start to end where it names
+// none (css-grid-2 §9.1).
+func absArea(l0, l1 int16, pos, sizes []float64, start, end float64) (float64, float64) {
+	if i := int(l0) - 1; i >= 0 && i <= len(sizes) && len(sizes) > 0 {
+		if start = pos[i]; i == len(sizes) {
+			start = pos[i-1] + sizes[i-1]
+		}
+	}
+	if i := int(l1) - 1; i >= 0 && i <= len(sizes) && len(sizes) > 0 {
+		if end = pos[0]; i > 0 {
+			end = pos[i-1] + sizes[i-1]
+		}
+	}
+	return start, max(start, end)
+}
+
 // resolveLines resolves a grid-*-start/end pair to a track range; ok is
 // false for automatic placement (the range is then the span at 0).
 func resolveLines(s, e GridLine, explicit int, names lineNames) (int, int, bool) {
-	line := func(g GridLine, end bool) (int, bool) {
-		if g.Auto || g.Span > 0 {
-			return 0, false
-		}
-		if g.Name != "" {
-			suffix := "-start"
-			if end {
-				suffix = "-end"
-			}
-			ls := names[g.Name+suffix]
-			if len(ls) == 0 {
-				ls = names[g.Name]
-			}
-			if len(ls) == 0 {
-				return 0, false
-			}
-			idx := 0 // the Nth line of the name, or the Nth from the end
-			if g.Line > 0 {
-				idx = g.Line - 1
-			} else if g.Line < 0 {
-				idx = max(0, len(ls)+g.Line)
-			}
-			if idx >= len(ls) {
-				idx = len(ls) - 1
-			}
-			return ls[idx], true
-		}
-		if g.Line > 0 {
-			return g.Line - 1, true
-		}
-		if g.Line < 0 {
-			l := explicit + 1 + g.Line
-			if l < 0 {
-				l = 0
-			}
-			return l, true
-		}
-		return 0, false
-	}
-	a, aok := line(s, false)
-	b, bok := line(e, true)
+	a, aok := s.line(false, explicit, names)
+	b, bok := e.line(true, explicit, names)
 	span := 1
 	switch {
 	case aok && bok:
@@ -641,11 +746,7 @@ func resolveLines(s, e GridLine, explicit int, names lineNames) (int, int, bool)
 		if s.Span > 0 {
 			span = s.Span
 		}
-		a = b - span
-		if a < 0 {
-			a, b = 0, span
-		}
-		return a, b, true
+		return b - span, b, true
 	}
 	if s.Span > 0 {
 		span = s.Span
@@ -1315,14 +1416,24 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	// §10.1, auto lines)
 	for _, x := range b.Children {
 		if x.isOutOfFlow() {
-			sp := staticPos{x: ox, y: oy, set: true, w: cw, h: b.H - b.bpV(),
+			sp := staticPos{x: ox, y: oy, set: true, w: cw, h: b.H - b.bpV(), lines: x.static.lines,
 				fx: alignFrac(gridSelf(x, st, true)), fy: alignFrac(gridSelf(x, st, false))}
 			if rtl {
 				sp.fx = 1 - sp.fx
 			}
-			if x.Style.Position == PositionAbsolute && (st.isPositioned() || st.Transform != nil) {
-				sp.x, sp.y = b.Border[Left], b.Border[Top]
-				sp.w, sp.h = b.W-b.Border[Left]-b.Border[Right], b.H-b.Border[Top]-b.Border[Bottom]
+			if x.Style.Position == PositionAbsolute && b.containsAbs() {
+				l := sp.lines
+				start, end := b.Padding[Left], b.Padding[Right]
+				if rtl {
+					start, end = end, start
+				}
+				x0, x1 := absArea(l[0], l[1], colPos, cols, -start, cw+end)
+				if rtl {
+					x0, x1 = cw-x1, cw-x0
+				}
+				y0, y1 := absArea(l[2], l[3], rowPos, rows, -b.Padding[Top], b.H-b.bpV()+b.Padding[Bottom])
+				sp.x, sp.y, sp.w, sp.h = ox+x0, oy+y0, x1-x0, y1-y0
+				sp.area = l != absLines{}
 			}
 			x.static = sp
 		}
