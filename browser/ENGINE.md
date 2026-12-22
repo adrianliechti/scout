@@ -226,8 +226,12 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   (with `LoadImages`, or when the page is painted; not `loading=lazy`
   ones) it finds are fetched ahead, once per URL; the first element
   asking for one of those URLs takes its download, and painting takes the
-  images' (image_loader.go). The whole response body is fetched
-  before parsing starts. XML documents are still parsed whole and
+  images' (image_loader.go). With `LoadImages` the images of a document
+  share their downloads (image_resource.go): elements, `new Image()`,
+  hints and painting. Lazy ones download when the viewport comes near
+  (html_image_lazy.go), and a source set is chosen from by the display's
+  density, again when the viewport or the density changes. The whole
+  response body is fetched before parsing starts. XML documents are still parsed whole and
   replayed node by node (`loadTree`).
 - **Classic page scripts** run with `Realm.RunScript`. They are compiled per
   runtime, so page code does not intern names in the process-global atom

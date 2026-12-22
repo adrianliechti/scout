@@ -4,17 +4,19 @@ package browser
 // source selection from src, srcset, sizes and <picture> sources; the
 // current request's URL (currentSrc), completeness and natural size;
 // load/error events and decode(). Images are fetched only with the
-// LoadImages option (data: and local blob: URLs need no network);
+// LoadImages option (data: and local blob: URLs need no network), those with
+// loading=lazy when the viewport comes near (html_image_lazy.go);
 // otherwise a request completes with load as soon as its task runs, with no
 // natural size. The natural size comes from the encoded image's header.
 
 import (
 	"bytes"
-	"context"
+	"cmp"
 	"encoding/binary"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,17 +27,50 @@ import (
 
 // imgState is an img element's current image request.
 type imgState struct {
-	url        string // current request's URL (currentSrc)
-	gen        int    // bumped by every new request; stale tasks compare it
-	pending    bool   // a request is in flight
-	broken     bool   // the last request failed or selected nothing
-	waiting    bool   // the node document is not fully active
-	doc        *html.Node
-	natW, natH int
-	encoded    []byte // current image data, also available after its blob URL is revoked
-	mime       string
-	decodes    []imgDecode // pending decode() promises
+	w, h     int     // the image's pixels
+	url      string  // current request's URL (currentSrc)
+	density  float64 // the image's pixels per CSS pixel, by its srcset
+	gen      int     // bumped by every new request; stale tasks compare it
+	pending  bool    // a request is in flight
+	deferred bool    // (or waits for the viewport to come near: loading=lazy)
+	near     bool    // the viewport came near before: later requests don't wait
+	broken   bool    // the last request failed or selected nothing
+	waiting  bool    // the node document is not fully active
+	doc      *html.Node
+	natural  imgNatural
+	load     *imageLoad
+	encoded  []byte // current image data, also available after its blob URL is revoked
+	mime     string
+	decodes  []imgDecode // pending decode() promises
 }
+
+// imgNatural is the natural size of an img's image in CSS pixels. Scripts
+// read w and h; an SVG that has only a ratio, or one of the two, lays out
+// with those alone.
+type imgNatural struct {
+	w, h                    float64
+	layoutW, layoutH, ratio float64
+}
+
+// imageNatural is the size of an image of w by h pixels.
+func imageNatural(data []byte, w, h int, density float64) (n imgNatural) {
+	if density <= 0 {
+		density = 1
+	}
+	n.w, n.h = dense(float64(w), density), dense(float64(h), density)
+	n.layoutW, n.layoutH = n.w, n.h
+	if h > 0 {
+		n.ratio = float64(w) / float64(h)
+	}
+	if sw, sh, ratio, ok := svgNaturalSize(data); ok {
+		n.layoutW, n.layoutH, n.ratio = dense(sw, density), dense(sh, density), ratio
+	}
+	return n
+}
+
+// dense is the length of v pixels of an image, as precise as Chrome's
+// layout.
+func dense(v, density float64) float64 { return math.Round(v/density*64) / 64 }
 
 type imgDecode struct {
 	resolve, reject func(js.Value)
@@ -208,12 +243,19 @@ func parseHTMLNonNegIntStrict(s string) (int, bool) {
 	return v, err == nil
 }
 
-// sourceSize implements "parse a sizes attribute": the size of the first
-// entry whose media condition matches, else 100vw.
-func (c *Context) sourceSize(sizes string, has bool) float64 {
+// sourceSize implements "parse a sizes attribute", src's, for img n: the
+// size of the first entry whose media condition matches, else 100vw. auto
+// is the width a lazy image is laid out with.
+func (c *Context) sourceSize(src, n *html.Node) float64 {
 	vw, _ := c.viewport()
+	sizes, has := getAttr(src, "sizes")
 	if !has {
 		return vw
+	}
+	if v := strings.TrimSpace(sizes); len(v) >= 4 && strings.EqualFold(v[:4], "auto") && imgIsLazy(n) {
+		if w := c.lazyWidth(n); w > 0 {
+			return w
+		}
 	}
 	var entries [][]cssValue
 	var cur []cssValue
@@ -326,107 +368,49 @@ func supportedImageType(t string) bool {
 	return false
 }
 
-// pickCandidate selects from a source set for a device pixel ratio of 1:
-// the smallest density not below 1, else the largest.
-func pickCandidate(set []imgCandidate, size float64) (string, bool) {
-	best, bestD := -1, 0.0
-	over := false
-	for i, cand := range set {
-		d := cand.density
+// pickCandidate selects from a source set as Chrome does: the smallest
+// density not below the display's, or in its place a denser one that is
+// loaded already. It gives the image's density too.
+func pickCandidate(set []imgCandidate, size, dpr float64, loaded func(string) bool) (u string, density float64, ok bool) {
+	if len(set) == 0 {
+		return "", 0, false
+	}
+	list := make([]imgCandidate, 0, len(set))
+	for _, cand := range set {
 		if cand.width > 0 {
-			if size <= 0 {
-				d = math.Inf(1)
-			} else {
-				d = float64(cand.width) / size
+			cand.density = math.MaxFloat32
+			if size > 0 {
+				cand.density = float64(cand.width) / size
 			}
 		}
-		switch {
-		case best < 0:
-		case d >= 1 && (!over || d < bestD):
-		case !over && d > bestD:
-		default:
-			continue
+		list = append(list, cand)
+	}
+	slices.SortStableFunc(list, func(a, b imgCandidate) int { return cmp.Compare(a.density, b.density) })
+	// (the first of those with the same density counts)
+	list = slices.CompactFunc(list, func(a, b imgCandidate) bool { return a.density == b.density })
+	i := 0
+	for i < len(list)-1 && list[i].density < dpr {
+		i++
+	}
+	for j := len(list) - 1; j > i; j-- {
+		if loaded(list[j].url) {
+			i = j
+			break
 		}
-		best, bestD, over = i, d, d >= 1
 	}
-	if best < 0 {
-		return "", false
-	}
-	return set[best].url, true
+	return list[i].url, list[i].density, true
 }
 
-// imgSelectSource implements "select an image source" for an img that
-// uses srcset or picture.
-func (c *Context) imgSelectSource(n *html.Node) (string, bool) {
-	return c.imgSelectSourceOf(n, supportedImageType)
-}
-
-// imgPaintFallback returns, for an img whose selected source is an AVIF
-// image, the alternative to paint if its coding tools are unsupported.
-// Select again without AVIF sources ("" when there is no alternative).
-func (c *Context) imgPaintFallback(n *html.Node) string {
-	if !isHTMLTag(n.Parent, "picture") {
-		return ""
+// imgSelectSource implements "select an image source" for an img: the URL
+// of its image, and how many of its pixels make a CSS pixel.
+func (c *Context) imgSelectSource(n *html.Node) (u string, density float64, ok bool) {
+	if !imgUsesSrcset(n) {
+		u = attr(n, "src")
+		return u, 1, u != ""
 	}
-	u, ok := c.imgSelectSourceOf(n, func(t string) bool { return supportedImageType(t) && !isAVIFType(t) })
-	if !ok || u == "" {
-		return ""
-	}
-	pu := c.parseURLW(u)
-	if pu == nil {
-		return ""
-	}
-	return pu.String()
-}
-
-// isAVIFType reports whether a MIME type names AVIF.
-func isAVIFType(t string) bool {
-	t = strings.ToLower(strings.TrimSpace(t))
-	if i := strings.IndexByte(t, ';'); i >= 0 {
-		t = strings.TrimSpace(t[:i])
-	}
-	return t == "image/avif"
-}
-
-// imgPictureSource returns the <source> of img n's <picture> that "update
-// the source set" selects: the first before n with a srcset, a matching
-// media and a type that passes typeOK; nil for none.
-func (c *Context) imgPictureSource(n *html.Node, typeOK func(string) bool) *html.Node {
-	p := n.Parent
-	if !isHTMLTag(p, "picture") {
-		return nil
-	}
-	for ch := p.FirstChild; ch != nil && ch != n; ch = ch.NextSibling {
-		if !isHTMLTag(ch, "source") || len(parseSrcset(attr(ch, "srcset"))) == 0 {
-			continue
-		}
-		if m, ok := getAttr(ch, "media"); ok && !c.cssMediaTextMatches(m) {
-			continue
-		}
-		if t, ok := getAttr(ch, "type"); ok && !typeOK(t) {
-			continue
-		}
-		return ch
-	}
-	return nil
-}
-
-// imgDimensionSource returns the element whose width and height attributes
-// size img n (HTML's dimension attribute source): the selected <source>
-// of its <picture> when that has either, else n.
-func (c *Context) imgDimensionSource(n *html.Node) *html.Node {
-	if src := c.imgPictureSource(n, supportedImageType); src != nil && (hasAttr(src, "width") || hasAttr(src, "height")) {
-		return src
-	}
-	return n
-}
-
-// imgSelectSourceOf selects the source of an img, using the <source>s of
-// a <picture> whose type passes typeOK.
-func (c *Context) imgSelectSourceOf(n *html.Node, typeOK func(string) bool) (string, bool) {
-	if src := c.imgPictureSource(n, typeOK); src != nil {
-		sizes, has := getAttr(src, "sizes")
-		return pickCandidate(parseSrcset(attr(src, "srcset")), c.sourceSize(sizes, has))
+	dpr := c.page.profile().DevicePixelRatio
+	if src := c.imgPictureSource(n); src != nil {
+		return pickCandidate(parseSrcset(attr(src, "srcset")), c.sourceSize(src, n), dpr, c.imageAvailable)
 	}
 	set := parseSrcset(attr(n, "srcset"))
 	if src := attr(n, "src"); src != "" {
@@ -441,8 +425,71 @@ func (c *Context) imgSelectSourceOf(n *html.Node, typeOK func(string) bool) (str
 			set = append(set, imgCandidate{url: src, density: 1})
 		}
 	}
-	sizes, has := getAttr(n, "sizes")
-	return pickCandidate(set, c.sourceSize(sizes, has))
+	return pickCandidate(set, c.sourceSize(n, n), dpr, c.imageAvailable)
+}
+
+// imageAvailable reports whether the document has the image of a source,
+// which it shows rather than load another.
+func (c *Context) imageAvailable(src string) bool {
+	if len(src) >= 5 && strings.EqualFold(src[:5], "data:") {
+		return true
+	}
+	if len(c.imgLoads) == 0 && (c.ly == nil || len(c.ly.images) == 0) {
+		return false
+	}
+	w := c.parseURLW(src)
+	if w == nil {
+		return false
+	}
+	us := w.String()
+	if l := c.imgLoads[us].Value(); l != nil {
+		return l.settled && l.ok
+	}
+	return c.ly != nil && c.ly.paintable(us) != nil
+}
+
+// imgPictureSource returns the <source> of img n's <picture> that "update
+// the source set" selects: the first before n with a srcset, a matching
+// media and a type that is supported; nil for none.
+func (c *Context) imgPictureSource(n *html.Node) *html.Node {
+	p := n.Parent
+	if !isHTMLTag(p, "picture") {
+		return nil
+	}
+	for ch := p.FirstChild; ch != nil && ch != n; ch = ch.NextSibling {
+		if !isHTMLTag(ch, "source") || len(parseSrcset(attr(ch, "srcset"))) == 0 {
+			continue
+		}
+		if m, ok := getAttr(ch, "media"); ok && !c.cssMediaTextMatches(m) {
+			continue
+		}
+		if t, ok := getAttr(ch, "type"); ok && !supportedImageType(t) {
+			continue
+		}
+		return ch
+	}
+	return nil
+}
+
+// imgDimensionSource returns the element whose width and height attributes
+// size img n (HTML's dimension attribute source): the selected <source>
+// of its <picture> when that has either, else n.
+func (c *Context) imgDimensionSource(n *html.Node) *html.Node {
+	if src := c.imgPictureSource(n); src != nil && (hasAttr(src, "width") || hasAttr(src, "height")) {
+		return src
+	}
+	return n
+}
+
+// imgIsLazy reports whether img n loads when the viewport comes near.
+func imgIsLazy(n *html.Node) bool {
+	return strings.EqualFold(attr(n, "loading"), "lazy")
+}
+
+// imgDownloads reports whether image u is downloaded for the elements that
+// show it.
+func (c *Context) imgDownloads(u *url.URL) bool {
+	return u.Scheme == "data" || c.page != nil && c.page.b != nil && c.page.b.opts.LoadImages
 }
 
 // updateImage runs "update the image data" for img n. A forced update
@@ -464,14 +511,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 		force = true
 	}
 	st.waiting, st.doc = false, c.doc
-	usesSrcset := imgUsesSrcset(n)
-	var sel string
-	ok := false
-	if usesSrcset {
-		sel, ok = c.imgSelectSource(n)
-	} else if v := attr(n, "src"); v != "" {
-		sel, ok = v, true
-	}
+	sel, density, ok := c.imgSelectSource(n)
 	if !ok {
 		// Nothing selected: the request is broken, and an error fires when
 		// a source was given at all.
@@ -479,10 +519,10 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 			return
 		}
 		c.imgSupersede(st)
-		st.url, st.broken, st.natW, st.natH = "", true, 0, 0
+		st.url, st.broken, st.natural = "", true, imgNatural{}
 		c.dropKeptImage(n)
 		c.lyImageChanged(n)
-		if hasAttr(n, "src") || usesSrcset {
+		if hasAttr(n, "src") || imgUsesSrcset(n) {
 			c.imgQueue(n, st.gen, false)
 		}
 		return
@@ -490,7 +530,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 	u := c.parseURLW(sel)
 	if u == nil {
 		c.imgSupersede(st)
-		st.url, st.broken, st.natW, st.natH = sel, true, 0, 0
+		st.url, st.broken, st.natural = sel, true, imgNatural{}
 		c.dropKeptImage(n)
 		c.lyImageChanged(n)
 		c.imgQueue(n, st.gen, false)
@@ -498,11 +538,15 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 	}
 	us := u.String()
 	if !force && us == st.url && (st.pending || !st.broken) {
+		c.imgSetDensity(n, st, density)
+		if st.deferred {
+			c.watchLazyImage(n)
+		}
 		return
 	}
 	c.imgSupersede(st)
-	c.keepImage(n, st.url, us)
-	st.url, st.pending, st.broken = us, true, false
+	c.keepImage(n, st, us)
+	st.url, st.density, st.pending, st.broken = us, density, true, false
 	if u.scheme == "blob" {
 		entry, ok := c.localBlob(us)
 		if ok {
@@ -511,88 +555,109 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 		c.imgQueue(n, st.gen, ok)
 		return
 	}
-	if pu, err := url.Parse(us); err == nil && (pu.Scheme == "data" || c.page != nil && c.page.b != nil && c.page.b.opts.LoadImages) {
-		c.imgFetch(n, st.gen, pu)
+	if pu, err := url.Parse(us); err == nil && c.imgDownloads(pu) {
+		if c.imgWaits(n, st) {
+			st.deferred = true
+			c.watchLazyImage(n)
+			return
+		}
+		c.imgFetch(n, st, pu)
 		return
 	}
 	c.imgQueue(n, st.gen, true)
 }
 
-// imgFetch downloads request gen of n in the background and completes it
-// from the response: an error status or a body that is no image fails it.
-func (c *Context) imgFetch(n *html.Node, gen int, u *url.URL) {
-	p := c.page
-	if p == nil {
-		c.imgQueue(n, gen, false)
+// imgWaits reports whether n's image is one to download only when the
+// viewport comes near.
+func (c *Context) imgWaits(n *html.Node, st *imgState) bool {
+	return !st.near && imgIsLazy(n) && c.page != nil && c.page.b.opts.LoadImages
+}
+
+// imgSetDensity updates the size of n's image for another density.
+func (c *Context) imgSetDensity(n *html.Node, st *imgState, density float64) {
+	if density == st.density {
 		return
 	}
-	delayed := c.delayLoad()
-	p.requestStarted()
-	req := c.imgRequest(u, n)
-	pre := c.imgPreloads[preloadKey(u, n)] // the speculative parser's download
-	delete(c.imgPreloads, preloadKey(u, n))
-	var own *imgPrefetch // (painting takes it, rather than downloading the image again)
-	if pre == nil && p.painted.Load() {
-		own = &imgPrefetch{done: make(chan struct{})}
-		c.imgShare(u.String(), own)
+	st.density = density
+	if st.natural != (imgNatural{}) {
+		st.natural = imageNatural(st.encoded, st.w, st.h, density)
 	}
-	c.noteFetched(u.String())
-	timeout := p.resourceTimeout()
-	go func() {
-		ok, w, h := false, 0, 0
-		var data []byte
-		var mime string
-		defer c.post(p.requestFinished)
-		defer c.post(func() {
-			if delayed {
-				defer c.undelayLoad()
+	c.lyImageChanged(n)
+}
+
+// imgEnvironmentChanged reruns the selection of the imgs that depend on
+// the viewport's size or the display's density, after either changed
+// (HTML's "react to environment changes"). An image that stays the same
+// loads no more, and neither does a broken one.
+func (c *Context) imgEnvironmentChanged() {
+	if c.hs == nil {
+		return
+	}
+	for _, n := range slices.Clone(c.hs.imgs.all()) {
+		st := c.hs.img.get(n)
+		if st == nil || st.waiting || st.doc != c.doc || !isHTMLTag(n, "img") || !imgUsesSrcset(n) {
+			continue
+		}
+		if sel, density, ok := c.imgSelectSource(n); ok {
+			if u := c.parseURLW(sel); u != nil && u.String() == st.url {
+				c.imgSetDensity(n, st, density)
+				continue
 			}
-			if !c.disposed {
-				if st := c.hstate().img.get(n); ok && st != nil && st.gen == gen {
-					st.encoded, st.mime = data, mime
-				}
-				c.imgSettle(n, gen, ok, w, h)
+		}
+		c.updateImage(n, false)
+	}
+}
+
+// imgFetch downloads n's image and completes its request with it: an error
+// status or a body that is no image fails it. An image that the document
+// has is there at once, but for the event.
+func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL) {
+	if c.page == nil {
+		c.imgQueue(n, st.gen, false)
+		return
+	}
+	l := c.imageLoadOf(u, n)
+	if l == nil {
+		l = c.startImageLoad(u, n)
+	}
+	delete(c.imgPreloads, preloadKey(u, n)) // (the element holds it now)
+	c.noteFetched(u.String())
+	st.load = l
+	gen := st.gen
+	if l.settled {
+		st.take(l)
+		c.imgComplete(n, st, true, l.w, l.h)
+		c.queueTask(0, func() {
+			if !c.disposed && st.gen == gen {
+				c.fire(n, "load", false, false)
 			}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		var res *resourceResponse
-		var err error
-		if pre != nil {
-			select {
-			case <-pre.done:
-				res, err = pre.res, pre.err
-			case <-ctx.Done():
-				return
-			}
-		} else {
-			res, err = p.doRequest(ctx, req)
-			if own != nil {
-				own.res, own.err = res, err
-				close(own.done)
-			}
+		return
+	}
+	delayed := !st.near && c.delayLoad() // (lazy images don't)
+	l.then = append(l.then, func() {
+		if delayed {
+			defer c.undelayLoad()
 		}
-		if err != nil || res.status == 0 || res.status >= 400 {
-			return
+		if !c.disposed && st.gen == gen {
+			if l.ok {
+				st.take(l)
+			}
+			c.imgSettle(n, gen, l.ok, l.w, l.h)
 		}
-		data, mime = res.body, res.headers.Get("Content-Type")
-		w, h, ok = imageSize(data, mime)
-	}()
+	})
+}
+
+func (st *imgState) take(l *imageLoad) {
+	st.encoded, st.mime = l.res.body, l.res.headers.Get("Content-Type")
 }
 
 // imgSupersede abandons the current request: its queued task is ignored
 // and pending decode() promises reject.
 func (c *Context) imgSupersede(st *imgState) {
 	st.gen++
-	st.pending = false
-	st.encoded, st.mime = nil, ""
+	st.pending, st.deferred = false, false
+	st.load, st.encoded, st.mime = nil, nil, ""
 	c.imgSettleDecodes(st, false)
 }
 
@@ -632,19 +697,24 @@ func (c *Context) imgSettle(n *html.Node, gen int, ok bool, w, h int) {
 	if st == nil || st.gen != gen {
 		return
 	}
-	st.pending = false
-	st.broken = !ok
-	st.natW, st.natH = w, h
-	if !ok {
-		c.dropKeptImage(n)
-	}
-	c.lyImageChanged(n)
-	c.imgSettleDecodes(st, ok)
+	c.imgComplete(n, st, ok, w, h)
 	typ := "error"
 	if ok {
 		typ = "load"
 	}
 	c.fire(n, typ, false, false)
+}
+
+func (c *Context) imgComplete(n *html.Node, st *imgState, ok bool, w, h int) {
+	st.pending = false
+	st.broken = !ok
+	st.w, st.h = w, h
+	st.natural = imageNatural(st.encoded, w, h, st.density)
+	if !ok {
+		c.dropKeptImage(n)
+	}
+	c.lyImageChanged(n)
+	c.imgSettleDecodes(st, ok)
 }
 
 var (
@@ -852,6 +922,10 @@ func (c *Context) imgMutation(rec *mutationRecord) {
 			switch rec.attrName {
 			case "src", "srcset", "sizes", "crossorigin", "referrerpolicy":
 				c.updateImage(t, true)
+			case "loading":
+				if st := c.hstate().img.get(t); st != nil && st.deferred && !imgIsLazy(t) {
+					c.startLazyImage(t, st)
+				}
 			}
 		case "input":
 			if rec.attrName == "src" || rec.attrName == "type" {
@@ -962,7 +1036,7 @@ func (c *Context) installHTMLImage(img *class) {
 		return n, c.hstate().img.get(n)
 	}
 	img.getter("currentSrc", func(this js.Value) (js.Value, error) {
-		if _, st := state(this); st != nil {
+		if _, st := state(this); st != nil && !st.deferred {
 			return js.Str(st.url), nil
 		}
 		return js.Str(""), nil
@@ -981,21 +1055,21 @@ func (c *Context) installHTMLImage(img *class) {
 	})
 	img.getter("naturalWidth", func(this js.Value) (js.Value, error) {
 		if _, st := state(this); st != nil {
-			return js.Int(int64(st.natW)), nil
+			return js.Int(int64(math.Round(st.natural.w))), nil
 		}
 		return js.Int(0), nil
 	})
 	img.getter("naturalHeight", func(this js.Value) (js.Value, error) {
 		if _, st := state(this); st != nil {
-			return js.Int(int64(st.natH)), nil
+			return js.Int(int64(math.Round(st.natural.h))), nil
 		}
 		return js.Int(0), nil
 	})
 	// width/height: the attribute, else (no rendering) the natural size.
 	for _, d := range []struct {
 		name    string
-		natural func(*imgState) int
-	}{{"width", func(st *imgState) int { return st.natW }}, {"height", func(st *imgState) int { return st.natH }}} {
+		natural func(*imgState) float64
+	}{{"width", func(st *imgState) float64 { return st.natural.w }}, {"height", func(st *imgState) float64 { return st.natural.h }}} {
 		d := d
 		img.accessor(d.name, func(this js.Value) (js.Value, error) {
 			n, st := state(this)
@@ -1003,7 +1077,7 @@ func (c *Context) installHTMLImage(img *class) {
 				return js.Int(v), nil
 			}
 			if st != nil {
-				return js.Int(int64(d.natural(st))), nil
+				return js.Int(int64(math.Round(d.natural(st)))), nil
 			}
 			return js.Int(0), nil
 		}, func(this js.Value, v js.Value) error {

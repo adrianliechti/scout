@@ -16,6 +16,30 @@ import (
 // natural returns the natural content size of a replaced element; hasW
 // and hasH say which dimensions it has, ratio its aspect ratio (0: none).
 func (lc *lctx) natural(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
+	w, h, hasW, hasH, ratio = lc.naturalSize(b)
+	cw, inW := b.containedSize(0)
+	ch, inH := b.containedSize(1)
+	if !inW && !inH {
+		return
+	}
+	// Size containment: the element is sized as if it had no contents.
+	// The width and height of a canvas give its aspect-ratio property,
+	// those of an svg are its width and height properties.
+	if n := b.Node; n == nil || n.Data != "canvas" {
+		ratio = 0
+	}
+	attribute := func(k string) bool { return b.Node != nil && b.Node.Namespace == "svg" && hasAttr(b.Node, k) }
+	if inW && !(hasW && attribute("width")) {
+		w, hasW = cw, true
+	}
+	if inH && !(hasH && attribute("height")) {
+		h, hasH = ch, true
+	}
+	return
+}
+
+// naturalSize is natural without containment.
+func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	st := b.Style
 	n := b.Node
 	if st.HasNatural {

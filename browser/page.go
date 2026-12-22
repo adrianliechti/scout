@@ -967,6 +967,10 @@ func (p *Page) dialogPromptText() string {
 // SetViewport changes the viewport size reported to scripts.
 func (p *Page) SetViewport(w, h int) {
 	_ = p.Do(func(c *Context) {
+		if c != nil && !c.viewportKnown { // (nothing was laid out yet)
+			vw, vh := c.viewport()
+			c.viewportSeen, c.viewportKnown = [2]float64{vw, vh}, true
+		}
 		p.viewportW, p.viewportH = w, h
 		if c != nil {
 			c.layoutCache = nil

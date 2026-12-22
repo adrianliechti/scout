@@ -41,7 +41,6 @@ type fetchedDocument struct {
 }
 
 type resourceRequest struct {
-	key      string // what a set of downloads knows it by (fetchImages)
 	download *downloadRequest
 	url      *url.URL
 	method   string

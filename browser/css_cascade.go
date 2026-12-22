@@ -277,7 +277,7 @@ iframe, embed, object { overflow: clip !important; overflow-clip-margin: content
 input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio" i]) { overflow: clip !important; overflow-clip-margin: 0px !important; }
 select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
-img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
+img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }

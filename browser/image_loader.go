@@ -41,17 +41,12 @@ type imageWant struct {
 	use     imageUse // how they show it, nearest the viewport
 	started bool     // a goroutine fetches it
 	// shared is the download of an img element or of the speculative
-	// parser, which painting takes when it can decode it
-	shared *imgPrefetch
+	// parser, if there is one
+	shared *imageLoad
 }
 
 // imageWorkers is how many images a loader fetches at once.
 const imageWorkers = 12
-
-// lazyImageMargin is how near the viewport an img with loading=lazy comes
-// before painting fetches it, in CSS px: Chrome's margin for images on a
-// fast connection (lazyLoadingImageMarginPx4G).
-const lazyImageMargin = 1250
 
 // imageTimeout bounds the download of one image.
 const imageTimeout = 30 * time.Second
@@ -189,15 +184,21 @@ func (l *imageLoader) update(c *Context, changed bool) {
 			l.failed[u] = true
 			continue
 		}
-		w.req = w.ctxs[0].paintRequest(pu, w.use.node)
+		w.req = w.ctxs[0].imgRequest(pu, w.use.node)
 		for _, c := range w.ctxs {
-			if f := c.imgShared[u]; f != nil {
-				w.shared = f
-				delete(c.imgShared, u)
+			if w.shared = c.imageLoadOf(pu, w.use.node); w.shared != nil {
+				if !l.page.b.opts.LoadImages { // (no element takes it)
+					delete(c.imgPreloads, preloadKey(pu, w.use.node))
+				}
 				break
 			}
 		}
 		l.want[u] = w
+		if w.shared != nil && !w.shared.settled {
+			w.started = true
+			go l.await(l.gen, u, w)
+			continue
+		}
 		l.queue = append(l.queue, u)
 	}
 	// what is no longer shown waits until it is again
@@ -238,6 +239,25 @@ func paintableURL(u string) (*url.URL, bool) {
 	return nil, false
 }
 
+// await queues an image that is being downloaded once it is there.
+func (l *imageLoader) await(gen int, u string, w *imageWant) {
+	select {
+	case <-w.shared.done:
+	case <-l.page.closed:
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if gen != l.gen {
+		return
+	}
+	l.queue = append(l.queue, u)
+	if l.workers < imageWorkers {
+		l.workers++
+		go l.work(gen)
+	}
+}
+
 // work fetches the images queued for generation gen, one after the other,
 // until none is left.
 func (l *imageLoader) work(gen int) {
@@ -267,11 +287,11 @@ func (l *imageLoader) work(gen int) {
 
 		var im image.Image
 		fctx, fcancel := context.WithTimeout(ctx, imageTimeout)
-		if w.shared != nil {
-			im = sharedImage(fctx, u, w.shared)
-		}
-		if im == nil {
+		if s := w.shared; s == nil {
 			im = l.page.fetchImage(fctx, w.req)
+		} else {
+			im = s.image(fctx, u)
+			w.shared = nil
 		}
 		fcancel()
 
@@ -382,29 +402,4 @@ func (c *Context) imageSized(u string, use imageUse) {
 	if use.layout {
 		c.layoutChanged()
 	}
-}
-
-// sharedImage waits for the download of an img element or of the
-// speculative parser, and decodes it to paint. It gives nil for one that
-// failed, or that painting would rather download itself: AVIF, which
-// those ask for as Chrome does and painting does not decode in full.
-func sharedImage(ctx context.Context, u string, f *imgPrefetch) image.Image {
-	select {
-	case <-f.done:
-	case <-ctx.Done():
-		return nil
-	}
-	res := f.res
-	if f.err != nil || res == nil || res.status == 0 || res.status >= 400 || len(res.body) == 0 {
-		return nil
-	}
-	typ := res.headers.Get("Content-Type")
-	if isAVIFType(typ) {
-		return nil
-	}
-	im := decodePaintImage(u, res.body, typ)
-	if _, undecoded := im.(undecodedImage); undecoded {
-		return nil
-	}
-	return im
 }

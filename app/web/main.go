@@ -43,9 +43,10 @@ func main() {
 // computer.
 func newBrowser(proxy string) *browser.Browser {
 	opts := browser.Options{
-		Transport: &fetchTransport{proxy: proxy},
-		Cache:     browser.MemoryCache(),
-		CacheSize: 64 << 20,
+		Transport:  &fetchTransport{proxy: proxy},
+		Cache:      browser.MemoryCache(),
+		CacheSize:  64 << 20,
+		LoadImages: true, LoadFonts: true,
 	}
 	zone := js.Global().Get("Intl").Get("DateTimeFormat").New().Call("resolvedOptions").Get("timeZone")
 	if zone.Type() == js.TypeString && browser.CheckTimeZone(zone.String()) == nil {

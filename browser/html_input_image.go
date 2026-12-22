@@ -42,7 +42,7 @@ func (c *Context) inputImageSize(n *html.Node) (w, h float64, ok bool) {
 	}
 	w, h, ratio, isSVG := svgNaturalSize(st.encoded)
 	if !isSVG {
-		w, h = float64(st.natW), float64(st.natH)
+		w, h = st.natural.w, st.natural.h
 		return w, h, w > 0 && h > 0
 	}
 	switch {

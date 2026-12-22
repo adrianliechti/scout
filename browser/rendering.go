@@ -59,12 +59,18 @@ func (c *Context) cancelFrame(id int) {
 	}
 }
 
+// rendersFrames reports whether c's document can have work for a frame:
+// scripts, or lazy images.
+func (c *Context) rendersFrames() bool {
+	return !c.disposed && (c.realmIfMade != nil || len(c.rendering.observing.lazy) > 0)
+}
+
 // queueFrame has a frame made at the next point of the grid, not before
 // after. A frame that took long leaves the page's other tasks time before
 // the next one.
 func (c *Context) queueFrame(after time.Time) {
 	r := &c.rendering
-	if c.disposed || c.realmIfMade == nil || c.page.hidden.Load() && c.worker == nil {
+	if !c.rendersFrames() || c.page.hidden.Load() && c.worker == nil {
 		return // (SetVisible queues it)
 	}
 	t := time.Now()
@@ -89,7 +95,7 @@ func (c *Context) queueFrame(after time.Time) {
 func (c *Context) runFrame() {
 	r := &c.rendering
 	r.timer = 0
-	if c.disposed || c.realmIfMade == nil || c.page.hidden.Load() && c.worker == nil {
+	if !c.rendersFrames() || c.page.hidden.Load() && c.worker == nil {
 		return
 	}
 	if c.worker == nil && c.renderBlocked() { // render_blocking.go
@@ -217,7 +223,7 @@ func (p *Page) setHidden(hidden bool) {
 	}
 	p.throttleTimers(false)
 	for _, c := range append(docs, p.worldContexts(docs)...) {
-		if r := &c.rendering; !c.disposed && (len(r.callbacks) > 0 || r.observing.on) {
+		if r := &c.rendering; !c.disposed && (len(r.callbacks) > 0 || r.observing.on || len(r.observing.lazy) > 0) {
 			c.queueFrame(time.Time{})
 		}
 	}

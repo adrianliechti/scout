@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
@@ -163,9 +164,10 @@ type docState struct {
 	credentialed            map[string]bool         // scripts of crossorigin=use-credentials (URLs, module names): their imports send cookies
 	importCredentials       bool                    // an import() from a use-credentials classic script is being fetched
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
-	imgPreloads             map[string]*imgPrefetch // URL -> unconsumed speculative image fetch
-	imgShared               map[string]*imgPrefetch // URL -> image download painting has not taken (image_loader.go)
-	specURLs                map[string]bool         // URLs fetched while parsing (speculate.go)
+	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
+	imgLoads                map[string]weak.Pointer[imageLoad]
+	imgLoadsMax             int             // when to drop those that are gone
+	specURLs                map[string]bool // URLs fetched while parsing (speculate.go)
 	linkHints               nodeMap[bool]
 	hintedURLs              map[string]bool
 	scriptPos               nodeMap[[2]int]

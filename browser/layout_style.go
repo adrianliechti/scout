@@ -1087,6 +1087,13 @@ func lyNatural(st *layout.Style, im image.Image) {
 	}
 }
 
+// lyDensity divides st's natural size by its image's density.
+func lyDensity(st *layout.Style, d float64) {
+	if d > 0 {
+		st.NaturalW, st.NaturalH = dense(st.NaturalW, d), dense(st.NaturalH, d)
+	}
+}
+
 // placeholderColor returns the color of control n's ::placeholder.
 func (s *lyStyler) placeholderColor(n *html.Node) color.NRGBA {
 	return lyColor(s.c.cssGet(s.c.cssStyleOf(n, "placeholder"), "color"))
@@ -1126,20 +1133,18 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		}
 	case "img":
 		is := c.hstate().img.get(n)
-		if is != nil && !is.broken && is.natW > 0 && is.natH > 0 {
-			w, h, ratio, isSVG := svgNaturalSize(is.encoded)
-			if !isSVG {
-				w, h = float64(is.natW), float64(is.natH)
-				ratio = w / h
-			}
-			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, ratio
+		if is != nil && !is.broken && is.natural.w > 0 && is.natural.h > 0 {
+			nat := &is.natural
+			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, nat.layoutW, nat.layoutH, nat.ratio
 			return
 		}
 		if ly := c.ly; ly != nil && is != nil && is.url != "" {
 			if im := ly.images[is.url]; im != nil {
 				lyNatural(st, im)
+				lyDensity(st, is.density)
 			} else if k := ly.keptImage(n, is.url); k != "" {
 				lyNatural(st, ly.images[k]) // (the image it still shows)
+				lyDensity(st, ly.kept[n].density)
 			}
 		}
 	case "input":

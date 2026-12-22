@@ -533,9 +533,6 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 		if u != "" {
 			ly := c.lyState()
 			ly.signImage(h, u)
-			if _, fallback := ly.images[u].(undecodedImage); fallback {
-				ly.signImage(h, c.imgPaintFallback(n))
-			}
 			if k := ly.keptImage(n, u); k != "" {
 				h.str(k)
 				ly.signImage(h, k)

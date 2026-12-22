@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -67,7 +66,7 @@ func (p *Page) Screenshot(ctx context.Context, o ScreenshotOptions) ([]byte, err
 // ScreenshotImage renders the page into an image.
 func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image.RGBA, error) {
 	// 1. lay out and list the images to fetch and the fonts loading
-	var reqs []resourceRequest
+	var reqs []paintedImage
 	var loads []<-chan struct{}
 	var restore func()
 	defer func() {
@@ -117,7 +116,31 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 // SetDeviceScaleFactor sets the device pixel ratio of screenshots (and
 // window.devicePixelRatio); 0 restores the default.
 func (p *Page) SetDeviceScaleFactor(f float64) {
-	_ = p.Do(func(*Context) { p.deviceScale = f })
+	_ = p.Do(func(c *Context) {
+		if f == p.deviceScale {
+			return
+		}
+		p.deviceScale = f
+		if c != nil {
+			c.densityChanged()
+		}
+	})
+}
+
+// densityChanged runs what follows from another device pixel ratio: the
+// change events of media queries, and the choice among images' sources.
+func (c *Context) densityChanged() {
+	c.post(func() {
+		if !c.disposed {
+			c.evaluateMediaQueries()
+			c.imgEnvironmentChanged()
+		}
+	})
+	for _, f := range c.childFrames() {
+		if f.ctx != nil && !f.ctx.disposed {
+			f.ctx.densityChanged()
+		}
+	}
 }
 
 // DeviceScaleFactor returns the device scale factor set (0: default).
@@ -304,12 +327,20 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 	})
 }
 
+// paintedImage is an image to paint: the request for it, or its download
+// when an element has one.
+type paintedImage struct {
+	url  string
+	req  resourceRequest
+	load *imageLoad
+}
+
 // paintImageRequests lists the requests for the images that the rendered
 // document and the documents of its frames show and that are not loaded
 // yet.
-func (c *Context) paintImageRequests() []resourceRequest {
+func (c *Context) paintImageRequests() []paintedImage {
 	seen := map[string]bool{}
-	var out []resourceRequest
+	var out []paintedImage
 	var walk func(c *Context, depth int)
 	walk = func(c *Context, depth int) {
 		c.missingImages(func(u string, use imageUse) {
@@ -318,9 +349,7 @@ func (c *Context) paintImageRequests() []resourceRequest {
 			}
 			seen[u] = true
 			if pu, ok := paintableURL(u); ok {
-				req := c.paintRequest(pu, use.node)
-				req.key = u
-				out = append(out, req)
+				out = append(out, paintedImage{u, c.imgRequest(pu, use.node), c.imageLoadOf(pu, use.node)})
 			}
 		})
 		if depth+1 >= maxPaintedFrameDepth {
@@ -426,14 +455,13 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		}
 		if b.Node != nil && b.Pseudo == "" && b.IsReplaced() {
 			img := isHTMLTag(b.Node, "img")
-			lazy = img && strings.EqualFold(strings.TrimSpace(attr(b.Node, "loading")), "lazy")
 			if img {
-				node = b.Node
+				node, lazy = b.Node, imgIsLazy(b.Node)
+				if st := c.hstate().img.get(b.Node); st != nil && (st.deferred || st.broken) {
+					return true // (the element's request decides)
+				}
 			}
 			add(c.replacedURL(b.Node), !img, img)
-			if img {
-				add(c.imgPaintFallback(b.Node), false, false)
-			}
 			node = nil
 			if shotDebug {
 				fmt.Fprintf(os.Stderr, "shot: replaced %s %q %v\n", b.Node.Data, c.replacedURL(b.Node), b.BorderBox())
@@ -581,15 +609,6 @@ func (c *Context) paintImage(n *html.Node) image.Image {
 		}
 	}
 	if isHTMLTag(n, "img") {
-		// an AVIF image: the picture's other image, cut to its shape
-		if u := c.imgPaintFallback(n); u != "" {
-			if im := c.lyState().images[u]; im != nil {
-				if is := c.hstate().img.get(n); is != nil && is.natW > 0 && is.natH > 0 {
-					return cropToAspect(im, float64(is.natW)/float64(is.natH))
-				}
-				return im
-			}
-		}
 		// the image it showed before its source changed, until the new
 		// one has loaded (image_kept.go)
 		ly := c.lyState()
@@ -617,35 +636,9 @@ func (u undecodedImage) ColorModel() color.Model { return color.RGBAModel }
 func (u undecodedImage) Bounds() image.Rectangle { return u.r }
 func (u undecodedImage) At(x, y int) color.Color { return color.RGBA{} }
 
-// cropToAspect returns the centered part of im with the aspect ratio r.
-func cropToAspect(im image.Image, r float64) image.Image {
-	b := im.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w == 0 || h == 0 {
-		return im
-	}
-	cw, ch := w, h
-	if float64(w)/float64(h) > r {
-		cw = int(math.Round(float64(h) * r))
-	} else {
-		ch = int(math.Round(float64(w) / r))
-	}
-	if cw == w && ch == h || cw <= 0 || ch <= 0 {
-		return im
-	}
-	sub, ok := im.(interface {
-		SubImage(image.Rectangle) image.Image
-	})
-	if !ok {
-		return im
-	}
-	x, y := b.Min.X+(w-cw)/2, b.Min.Y+(h-ch)/2
-	return sub.SubImage(image.Rect(x, y, x+cw, y+ch))
-}
-
 // fetchImages downloads and decodes images concurrently, by URL.
-func (p *Page) fetchImages(ctx context.Context, reqs []resourceRequest, timeout time.Duration) map[string]image.Image {
-	if len(reqs) == 0 {
+func (p *Page) fetchImages(ctx context.Context, images []paintedImage, timeout time.Duration) map[string]image.Image {
+	if len(images) == 0 {
 		return nil
 	}
 	if timeout <= 0 {
@@ -660,14 +653,14 @@ func (p *Page) fetchImages(ctx context.Context, reqs []resourceRequest, timeout 
 		case <-ctx.Done():
 		}
 	}()
-	if len(reqs) > 300 {
-		reqs = reqs[:300]
+	if len(images) > 300 {
+		images = images[:300]
 	}
 	var mu sync.Mutex
 	out := map[string]image.Image{}
 	sem := make(chan struct{}, 12)
 	var wg sync.WaitGroup
-	for _, req := range reqs {
+	for _, r := range images {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -677,24 +670,21 @@ func (p *Page) fetchImages(ctx context.Context, reqs []resourceRequest, timeout 
 				return
 			}
 			defer func() { <-sem }()
-			if im := p.fetchImage(ctx, req); im != nil {
+			var im image.Image
+			if r.load == nil {
+				im = p.fetchImage(ctx, r.req)
+			} else {
+				im = r.load.image(ctx, r.url)
+			}
+			if im != nil {
 				mu.Lock()
-				out[req.key] = im
+				out[r.url] = im
 				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
 	return out
-}
-
-// paintRequest is the request for an image that painting fetches: image u
-// of the img element n (nil: of a style).
-func (c *Context) paintRequest(u *url.URL, n *html.Node) resourceRequest {
-	r := c.imgRequest(u, n)
-	// Prefer widely supported formats. Some AVIF coding tools are unsupported.
-	r.headers.Set("Accept", "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-	return r
 }
 
 // fetchImage downloads and decodes an image to paint (nil: it failed).

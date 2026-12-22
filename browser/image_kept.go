@@ -10,24 +10,29 @@ import "github.com/adrianliechti/scout/html"
 // responsive images that swap a placeholder or a smaller size for the
 // image they want would otherwise blink out while it downloads.
 
-// keepImage notes that img n's source changes from old to new: old's
-// image is painted until new's has loaded, if it is loaded itself. When
-// the source changes again before that, the image kept stays.
-func (c *Context) keepImage(n *html.Node, old, new string) {
-	ly := c.ly
+type keptImage struct {
+	url     string
+	density float64
+}
+
+// keepImage notes that img n's source changes from st's to new: st's image
+// is painted until new's has loaded, if it is loaded itself. When the
+// source changes again before that, the image kept stays.
+func (c *Context) keepImage(n *html.Node, st *imgState, new string) {
+	ly, old := c.ly, st.url
 	if ly == nil || old == new || old == "" || ly.paintable(old) == nil {
 		return
 	}
 	if ly.kept == nil {
-		ly.kept = map[*html.Node]string{}
+		ly.kept = map[*html.Node]keptImage{}
 	}
-	ly.kept[n] = old
+	ly.kept[n] = keptImage{old, st.density}
 }
 
 // dropKeptImage stops painting the image n kept: its new request failed,
 // and it shows as broken.
 func (c *Context) dropKeptImage(n *html.Node) {
-	if ly := c.ly; ly != nil && ly.kept[n] != "" {
+	if ly := c.ly; ly != nil && ly.kept[n].url != "" {
 		delete(ly.kept, n)
 		ly.imageRevision++
 	}
@@ -36,7 +41,7 @@ func (c *Context) dropKeptImage(n *html.Node) {
 // keptImage returns the URL of the image n paints in place of u, its own,
 // while u's has not loaded ("" when there is none).
 func (ly *lyState) keptImage(n *html.Node, u string) string {
-	k := ly.kept[n]
+	k := ly.kept[n].url
 	if k == "" || ly.paintable(u) != nil || ly.paintable(k) == nil {
 		return ""
 	}

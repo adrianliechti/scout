@@ -19,15 +19,19 @@ import (
 
 // observing is what the observers of a realm saw last.
 type observing struct {
-	on     bool
-	frames bool // there are cross-origin documents to tell their size (sizeFrames)
-	fresh  bool // there are new targets: look at the layout even if it is the same
+	on        bool
+	frames    bool         // there are cross-origin documents to tell their size (sizeFrames)
+	fresh     bool         // there are new targets: look at the layout even if it is the same
+	lazy      []*html.Node // the imgs that wait for the viewport to come near (html_image_lazy.go)
+	lazyFresh bool         // there are new ones
 	// gen is layoutGen when the observers last looked, seen the layouts
 	// they looked at
 	gen  int
 	seen layoutSeen
-	next time.Time     // when they may look again: they leave a slow page time in between
-	took time.Duration // by the last look
+	// lazySeen is the one the lazy images were looked for in
+	lazySeen layoutSeen
+	next     time.Time     // when they may look again: they leave a slow page time in between
+	took     time.Duration // by the last look
 }
 
 // layoutInputs is what a document's layout and its place in the viewport
@@ -118,12 +122,8 @@ func (c *Context) observe(on bool) {
 		c.stopObserving()
 		return
 	}
-	if !o.on {
-		o.on = true
-		if !o.frames {
-			c.page.observing = append(c.page.observing, c)
-		}
-	}
+	c.observingStarts()
+	o.on = true
 	if !o.fresh {
 		o.fresh = true
 		c.queueFrame(time.Time{})
@@ -135,8 +135,19 @@ func (c *Context) stopObserving() {
 	if !o.on {
 		return
 	}
-	*o = observing{frames: o.frames, gen: o.gen, next: o.next, took: o.took}
+	o.on, o.fresh, o.seen = false, false, layoutSeen{}
 	c.observingEnded()
+}
+
+// looks reports whether something looks at the document's layout.
+func (o *observing) looks() bool { return o.on || o.frames || len(o.lazy) > 0 }
+
+// observingStarts puts c on the list of those with something that looks at
+// their layout, before it does.
+func (c *Context) observingStarts() {
+	if !c.rendering.observing.looks() {
+		c.page.observing = append(c.page.observing, c)
+	}
 }
 
 // watchFrames has frames look at the size of cross-origin documents in it.
@@ -145,11 +156,11 @@ func (c *Context) watchFrames() {
 	if o.frames {
 		return
 	}
-	o.frames = true
-	if !o.on {
+	if !o.looks() {
 		o.gen = c.layoutGen()
-		c.page.observing = append(c.page.observing, c)
 	}
+	c.observingStarts()
+	o.frames = true
 }
 
 func (c *Context) unwatchFrames() {
@@ -159,7 +170,7 @@ func (c *Context) unwatchFrames() {
 
 // observingEnded takes c off the list when nothing looks at its layout.
 func (c *Context) observingEnded() {
-	if o := &c.rendering.observing; !o.on && !o.frames {
+	if !c.rendering.observing.looks() {
 		c.page.observing = slices.DeleteFunc(slices.Clone(c.page.observing), func(x *Context) bool { return x == c })
 	}
 }
@@ -167,7 +178,7 @@ func (c *Context) observingEnded() {
 // observeLayout is a frame's step for the observers.
 func (c *Context) observeLayout() {
 	o := &c.rendering.observing
-	if !o.on && !o.frames || c.disposed {
+	if !o.looks() || c.disposed {
 		return
 	}
 	start := time.Now()
@@ -182,7 +193,12 @@ func (c *Context) observeLayout() {
 	if o.frames {
 		c.sizeFrames()
 	}
-	if seen := c.layoutSeen(); o.on && (o.fresh || seen != o.seen) {
+	seen := c.layoutSeen()
+	if len(o.lazy) > 0 && (o.lazyFresh || seen != o.lazySeen) {
+		o.lazySeen = seen
+		c.loadNearImages()
+	}
+	if o.on && (o.fresh || seen != o.seen) {
 		o.fresh, o.seen = false, seen
 		c.resizeSteps()
 		if c.disposed || !o.on {
@@ -520,7 +536,11 @@ func (c *Context) intersect(o *observerRoot, n *html.Node) (is intersection) {
 		// on in the document the frame is in
 		f := d.bctx()
 		vw, vh := d.viewport()
-		in = in.intersect(edges{0, 0, vw, vh})
+		clip := edges{0, 0, vw, vh}
+		if grow != nil {
+			clip = clip.grow(grow(vw, vh))
+		}
+		in = in.intersect(clip)
 		if in.empty() || !f.owner.isRendered(f.element) {
 			return is
 		}

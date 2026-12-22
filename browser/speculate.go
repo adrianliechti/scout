@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -131,16 +130,10 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 				}
 			}
 		case "img":
-			if c.page == nil || c.page.b == nil || !c.page.b.opts.LoadImages && !c.page.painted.Load() || strings.EqualFold(strings.TrimSpace(attr(n, "loading")), "lazy") {
+			if c.page == nil || c.page.b == nil || !c.page.b.opts.LoadImages && !c.page.painted.Load() || imgIsLazy(n) {
 				continue
 			}
-			var sel string
-			ok := false
-			if imgUsesSrcset(n) {
-				sel, ok = c.imgSelectSource(n)
-			} else if v := attr(n, "src"); v != "" {
-				sel, ok = v, true
-			}
+			sel, _, ok := c.imgSelectSource(n)
 			if !ok {
 				continue
 			}
@@ -227,45 +220,17 @@ func (c *Context) specImageURL(ref string, base *url.URL) *url.URL {
 	return u
 }
 
-// imgPrefetch is a speculative image download, which imgFetch takes.
-type imgPrefetch struct {
-	done chan struct{}
-	res  *resourceResponse
-	err  error
-}
-
 // imgPreload starts the speculative download of image u, for the img
 // element (with LoadImages) and for painting (when the page is painted).
 func (c *Context) imgPreload(u *url.URL, n *html.Node) {
-	p := c.page
 	k := preloadKey(u, n)
 	if c.imgPreloads[k] != nil {
 		return
 	}
-	f := &imgPrefetch{done: make(chan struct{})}
-	if p.b.opts.LoadImages {
-		if c.imgPreloads == nil {
-			c.imgPreloads = map[string]*imgPrefetch{}
-		}
-		c.imgPreloads[k] = f
+	if c.imgPreloads == nil {
+		c.imgPreloads = map[string]*imageLoad{}
 	}
-	c.imgShare(u.String(), f)
-	p.requestStarted()
-	req := c.imgRequest(u, n)
-	go func() {
-		defer c.post(p.requestFinished)
-		defer close(f.done)
-		ctx, cancel := context.WithTimeout(context.Background(), p.resourceTimeout())
-		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		f.res, f.err = p.doRequest(ctx, req)
-	}()
+	c.imgPreloads[k] = c.startImageLoad(u, n)
 }
 
 // imgRequest is the request for image u of element n: a CORS request when
@@ -303,7 +268,7 @@ func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
 // preloadKey keys a speculative image download: its URL, and whether it
 // is a CORS request, which a later request must match to adopt it.
 func preloadKey(u *url.URL, n *html.Node) string {
-	if hasAttr(n, "crossorigin") {
+	if n != nil && hasAttr(n, "crossorigin") {
 		return u.String() + "\x00cors"
 	}
 	return u.String()
@@ -315,19 +280,4 @@ func (p *Page) resourceTimeout() time.Duration {
 		return t
 	}
 	return 30 * time.Second
-}
-
-// imgShare offers image download f of URL u to painting, when the page is
-// painted: the image loader takes it rather than downloading the image
-// again (image_loader.go).
-func (c *Context) imgShare(u string, f *imgPrefetch) {
-	if c.page == nil || !c.page.painted.Load() {
-		return
-	}
-	if c.imgShared == nil {
-		c.imgShared = map[string]*imgPrefetch{}
-	}
-	if c.imgShared[u] == nil {
-		c.imgShared[u] = f
-	}
 }

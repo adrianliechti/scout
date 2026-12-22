@@ -47,7 +47,7 @@ type lyState struct {
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome
 	// keeps painting the old image (image_kept.go)
-	kept                           map[*html.Node]string
+	kept                           map[*html.Node]keptImage
 	animations                     map[string]*imagePlayback
 	imageRevision, subtreeRevision uint64
 	cvSurfaces                     nodeMap[*cvSurface] // canvas elements' 2D surfaces (canvas2d.go)
@@ -662,6 +662,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 				}
 				c.fireWindow("resize", false, false)
 				c.evaluateMediaQueries()
+				c.imgEnvironmentChanged()
 			})
 		}
 	}
