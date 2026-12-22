@@ -24,10 +24,12 @@ import (
 //     their ancestors, reusing the boxes of the rest and their layouts
 //     (layout.Relayout);
 //   - scrolling moves the boxes in scroll containers (layout.Tree.Reposition);
+//   - another size of the viewport lays out what it gives other
+//     constraints, reusing the boxes (layout.Relayout);
 //   - a web font that loads gives the styles of the text it sets other
 //     fonts (lyStyler.refont), and those elements are laid out again.
 //
-// What the changes can't describe (another viewport, the image sizes a
+// What the changes can't describe (the image sizes a
 // screenshot loads, an attached shadow root, too many changes, a change
 // of state not recorded) lays the document out anew, as does every
 // lyMaxIncremental-th layout.
@@ -208,7 +210,7 @@ func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, ful
 func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	ly := c.lyState()
 	last := ly.last
-	if !lyIncremental || last == nil || ly.full || last.vw != vw || last.vh != vh || last.epoch != ly.epoch ||
+	if !lyIncremental || last == nil || ly.full || last.epoch != ly.epoch ||
 		c.mutationVersion-ly.lastMut != ly.seen || ly.incremental >= lyMaxIncremental {
 		return nil
 	}
@@ -379,7 +381,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
-	if len(self) == 0 {
+	if len(self) == 0 && last.vw == vw && last.vh == vh {
 		// (restyled: kept the layout)
 		ly.restyles++
 		if scrolled {

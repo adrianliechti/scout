@@ -350,6 +350,12 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
+	reads := c.viewReads
+	defer func() {
+		if c.viewReads != reads {
+			es.ofView("")
+		}
+	}()
 	get := func(p string) string {
 		v := c.cssGet(es, p)
 		if v == "currentcolor" {

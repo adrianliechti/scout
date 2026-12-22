@@ -33,7 +33,7 @@ type options struct {
 	scale          float64
 	settle         time.Duration
 	timeout        time.Duration
-	scroll         int
+	scroll, resize int
 	seed           int
 	cpu, mem, heap string
 	scrollProfile  bool
@@ -52,6 +52,10 @@ type result struct {
 	// how long the frames took that the scrolling waited for, ms
 	ScrollP50 float64 `json:"scrollP50"`
 	ScrollMax float64 `json:"scrollMax"`
+	// the same of the resizing
+	ResizeCPU float64 `json:"resizeCpu"`
+	ResizeP50 float64 `json:"resizeP50"`
+	ResizeMax float64 `json:"resizeMax"`
 	// MB: allocated in all, live after a collection, the most resident
 	Alloc float64 `json:"alloc"`
 	Live  float64 `json:"live"`
@@ -76,11 +80,12 @@ func main() {
 	flag.DurationVar(&o.settle, "settle", 2*time.Second, "how long the page runs on after its load event")
 	flag.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long to wait for the load event")
 	flag.IntVar(&o.scroll, "scroll", 20, "steps to scroll the page by, of 0.8 viewports (0: none)")
+	flag.IntVar(&o.resize, "resize", 0, "steps to resize the viewport by, as someone who drags the window's edge does (0: none)")
 	flag.IntVar(&o.seed, "seed", 1, "seed of the page's Math.random, for runs that take the same path (0: random)")
 	flag.StringVar(&o.cpu, "cpuprofile", "", "write a CPU profile of the page (one URL)")
 	flag.StringVar(&o.mem, "memprofile", "", "write a profile of the page's allocations (one URL)")
 	flag.StringVar(&o.heap, "heapprofile", "", "write a profile of the page's live heap (one URL)")
-	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the scrolling alone")
+	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the scrolling and resizing alone")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
@@ -207,7 +212,7 @@ func runChild(u string) (result, error) {
 
 // fields are the numbers of a result, to take medians and sums of.
 func (r *result) fields() []*float64 {
-	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.Alloc, &r.Live, &r.RSS, &r.Rest}
+	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.ResizeCPU, &r.ResizeP50, &r.ResizeMax, &r.Alloc, &r.Live, &r.RSS, &r.Rest}
 }
 
 func medians(runs []result) result {
@@ -242,6 +247,13 @@ func show(r result, before map[string]result) {
 		fmt.Printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.1f %7.1f %7.0f %7.0f %7.1f %7.0f %7.0f %4d %5d\n", name, r.Frame, r.DCL, r.Load, r.CPU, r.ScrollP50, r.ScrollMax, r.ScrollCPU, r.Alloc, r.Live, r.RSS, r.Rest, r.GCs, r.Misses)
 	}
 	line(name, r)
+	if r.ResizeP50 > 0 {
+		fmt.Printf("%-44s resize: p50 %.1f ms, max %.1f ms, cpu %.0f ms", "", r.ResizeP50, r.ResizeMax, r.ResizeCPU)
+		if b := before[r.URL]; b.ResizeP50 > 0 {
+			fmt.Printf(" (was %.1f, %.1f, %.0f)", b.ResizeP50, b.ResizeMax, b.ResizeCPU)
+		}
+		fmt.Println()
+	}
 	if b, ok := before[r.URL]; ok && b.CPU > 0 {
 		pct := func(now, was float64) string {
 			if was == 0 {
@@ -260,6 +272,7 @@ type view struct {
 	frames int
 	first  time.Time // the first frame that shows something of the page
 	h      float64
+	vw     float64 // the viewport's width
 	more   bool
 	tick   chan struct{}
 	loaded chan struct{}
@@ -268,7 +281,7 @@ type view struct {
 func (v *view) ShowFrame(f browser.CompositorFrame, _ engine.ScrollState) {
 	v.mu.Lock()
 	v.frames++
-	v.h, v.more = f.Height, f.More
+	v.h, v.vw, v.more = f.Height, f.ViewportWidth, f.More
 	if v.first.IsZero() && len(f.Tiles) > 0 {
 		v.first = time.Now()
 	}
@@ -431,6 +444,32 @@ steps:
 		r.ScrollP50, r.ScrollMax = waits[len(waits)/2], waits[len(waits)-1]
 	}
 	r.ScrollCPU = ms(cpuTime() - cpu1)
+
+	cpu1 = cpuTime()
+	waits = waits[:0]
+	for i := range o.resize {
+		at := time.Now()
+		w := float64(o.w - 8*(i+1))
+		tab.Resize(w, float64(o.h), o.scale)
+		for time.Since(at) < 5*time.Second {
+			v.mu.Lock()
+			done := v.vw == w
+			v.mu.Unlock()
+			if done {
+				break
+			}
+			select {
+			case <-v.tick:
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+		waits = append(waits, ms(time.Since(at)))
+	}
+	if len(waits) > 0 {
+		slices.Sort(waits)
+		r.ResizeP50, r.ResizeMax = waits[len(waits)/2], waits[len(waits)-1]
+	}
+	r.ResizeCPU = ms(cpuTime() - cpu1)
 
 	if o.mem != "" {
 		if err := writeProfile("allocs", o.mem); err != nil {

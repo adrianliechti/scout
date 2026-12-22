@@ -453,20 +453,31 @@ func (b *cssDeclBlock) index(prop string) int {
 func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 	vals := es.values()
 	if v, ok := vals[prop]; ok {
+		if es.vals.view[prop] {
+			c.viewReads++
+		}
 		return v
 	}
 	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
+	reads := c.viewReads
 	v := c.cssCompute(es, prop)
 	es.end(prop)
 	vals[prop] = v
+	if c.viewReads != reads {
+		es.ofView(prop)
+	}
 	return v
 }
 
 func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 	if ps := c.cssParentStyle(es); ps != nil {
-		return c.cssGet(ps, prop)
+		v := c.cssGet(ps, prop)
+		if info := cssProps[prop]; info != nil && !info.inherited {
+			ps.vals.given = true
+		}
+		return v
 	}
 	if prop == "color" {
 		// CanvasText, in the root's color scheme
@@ -602,6 +613,9 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		v, ok = es.values()[key]
 	}
 	if ok {
+		if es.vals != nil && es.vals.view[key] {
+			c.viewReads++
+		}
 		if v == cssInvalidCustom {
 			return "", false
 		}
@@ -614,7 +628,13 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		es.cyclic = append(es.cyclic, es.inProgress[i:]...)
 		return "", false
 	}
-	defer es.end(key)
+	reads := c.viewReads
+	defer func() {
+		es.end(key)
+		if c.viewReads != reads {
+			es.ofView(key)
+		}
+	}()
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
@@ -934,8 +954,13 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 // pctBase < 0 leaves percentages unresolved.
 func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, pctBase float64) (float64, bool) {
 	unit := func(n float64, u string) (float64, bool) {
-		vw, vh := c.viewport()
-		switch strings.ToLower(u) {
+		var vw, vh float64
+		u = strings.ToLower(u)
+		if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
+			vw, vh = c.viewport()
+			c.viewReads++
+		}
+		switch u {
 		case "px":
 			return n, true
 		case "em":
@@ -949,13 +974,13 @@ func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, p
 			}
 			return n * rs, true
 		case "ex", "cap", "ch":
-			return n * c.cssFontMetric(es, strings.ToLower(u), fontSize), true
+			return n * c.cssFontMetric(es, u, fontSize), true
 		case "rex", "rcap", "rch":
 			fe, fs := es, fontSize
 			if r := c.cssRootStyle(es); r != nil {
 				fe, fs = r, c.cssFontSize(r)
 			}
-			return n * c.cssFontMetric(fe, strings.ToLower(u[1:]), fs), true
+			return n * c.cssFontMetric(fe, u[1:], fs), true
 		case "ic", "ric":
 			return n * fontSize, true
 		case "lh", "rlh":
@@ -969,7 +994,7 @@ func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, p
 		case "vmax", "svmax", "lvmax", "dvmax":
 			return n * math.Max(vw, vh) / 100, true
 		case "cqw", "cqi", "cqh", "cqb", "cqmin", "cqmax":
-			return n * c.cssCQLength(es, strings.ToLower(u)) / 100, true
+			return n * c.cssCQLength(es, u) / 100, true
 		case "cm":
 			return n * 96 / 2.54, true
 		case "mm":

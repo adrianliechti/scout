@@ -504,6 +504,7 @@ type cssScope struct {
 	adopted []*cssSheet
 	key     string
 	stale   bool
+	media   []cssMediaUse // the media queries around the rules (css_viewport.go)
 }
 
 // pin has the styles stay valid until unpin: nothing changes meanwhile.
@@ -534,6 +535,11 @@ func (c *Context) cssValidateCache() *cssState {
 			c.cssTreeChanged(c.doc)
 		}
 	}
+	moved := false // an element state, a sheet or the viewport: what no mutation tells
+	if (vw != st.cacheKey.vw || vh != st.cacheKey.vh) && st.scopes != nil && !st.dropAll && st.accounted == c.mutationVersion {
+		c.cssViewportChanged(st, vw, vh)
+		moved = true
+	}
 	if st.stale {
 		st.stale = false
 		if same := key; st.scopes != nil {
@@ -545,9 +551,8 @@ func (c *Context) cssValidateCache() *cssState {
 			}
 		}
 	}
-	moved := false // an element state, a sheet or the viewport: what no mutation tells
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
-		moved = key != st.cacheKey
+		moved = moved || key != st.cacheKey
 		// scopes only depend on the tree's sheets (cssScopeFor)
 		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
 			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
@@ -793,7 +798,7 @@ func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *
 	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs(), ix: &cssRefIndex{}}
 	cc := &cssCompiler{c: c, sc: sc, ua: ua}
 	for _, s := range sheets {
-		if s.disabled || !c.cssMediaMatches(s.media) {
+		if s.disabled || !cc.mediaMatches(s.media) {
 			continue
 		}
 		cc.addRules(s.rules, s, sc.layers, nil, nil, 0)
@@ -826,7 +831,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		// (in @scope, parents is cssScopeParents: :where(:scope))
 		cc.addBlock(parents, r.decls, r, sheet, layer, scope, true)
 	case cssRuleMedia:
-		if cc.c.cssMediaMatches(r.media) {
+		if cc.mediaMatches(r.media) {
 			cc.addRules(r.children, sheet, layer, parents, scope, depth+1)
 		}
 	case cssRuleSupports:
@@ -902,7 +907,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		}
 		cc.addRules(r.children, sheet, layer, cssScopeParents, cond, depth+1)
 	case cssRuleImport:
-		if r.importSheet == nil || !r.importSheet.loaded || !cc.c.cssMediaMatches(r.media) {
+		if r.importSheet == nil || !r.importSheet.loaded || !cc.mediaMatches(r.media) {
 			return
 		}
 		if r.supportsText != "" && !cssSupportsCondition(r.supportsText) {
@@ -1277,7 +1282,12 @@ func (es *cssElemStyle) end(prop string) {
 // cssVals holds the computed values of an element (and of its custom
 // properties, cssInvalidCustom for one invalid at computed-value time),
 // filled as they are asked for.
-type cssVals struct{ m map[string]string }
+type cssVals struct {
+	m    map[string]string
+	view map[string]bool // those computed from the viewport's size (css_viewport.go)
+	// a child inherits one explicitly, of a property that is not inherited
+	given bool
+}
 
 // cssInvalidCustom marks a custom property invalid at computed-value time.
 const cssInvalidCustom = "\x00"

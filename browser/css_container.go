@@ -182,6 +182,7 @@ func (c *Context) cssContainerSize(n *html.Node) (w, h float64, ok bool) {
 		ly := c.lyState()
 		if ly.last == nil || ly.last.tree.Box(n) == nil && !c.layoutCurrent() {
 			w, h = c.viewport()
+			c.viewReads++
 			return w, h, true
 		}
 		s = cssContainerBox(ly.last.tree, n)
@@ -215,12 +216,16 @@ func (cq *cssCQ) put(n *html.Node, size [2]float64) {
 // axis, from the query container (the viewport without one).
 func (c *Context) cssCQLength(es *cssElemStyle, unit string) float64 {
 	size := func(block bool) float64 {
-		vw, vh := c.viewport()
 		if cn := c.cssQueryContainer(es.n, es.pseudo != "", "", block); cn != nil {
 			if w, h, ok := c.cssContainerSize(cn); ok {
-				vw, vh = w, h
+				if block {
+					return h
+				}
+				return w
 			}
 		}
+		c.viewReads++
+		vw, vh := c.viewport()
 		if block {
 			return vh
 		}

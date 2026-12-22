@@ -585,7 +585,6 @@ func cssMCompare(actual float64, op string, want float64) bool {
 }
 
 func (c *Context) cssMFeatureValue(name string) (float64, string) {
-	vw, vh := c.viewport()
 	if q := c.cqEval; q != nil {
 		// a container query: the container's size (css_container.go)
 		switch name {
@@ -605,6 +604,11 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 			return 0, "landscape"
 		}
 		return 0, ""
+	}
+	var vw, vh float64
+	switch name {
+	case "width", "height", "aspect-ratio", "orientation", "device-width", "device-height", "device-aspect-ratio":
+		vw, vh = c.viewport() // (that of a frame may take a layout of the page)
 	}
 	sw, sh := vw, vh
 	if (name == "device-width" || name == "device-height" || name == "device-aspect-ratio") && c.page != nil {

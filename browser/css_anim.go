@@ -672,6 +672,9 @@ func (c *Context) cssAnimSig(k cssStyleKey, now float64) uint64 {
 func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 	n := k.n
 	deep := false
+	for _, es := range [...]*cssElemStyle{st.styles[n], st.staleStyles[n]} {
+		deep = deep || es != nil && es.vals != nil && es.vals.given
+	}
 	a := st.anim
 	if ae := a.elems[k]; ae != nil && k.pseudo == "" {
 		for _, b := range [2]*cssDeclBlock{ae.animBlock, ae.transBlock} {

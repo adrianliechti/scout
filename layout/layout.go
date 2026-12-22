@@ -73,8 +73,8 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 }
 
 // Relayout lays out the document of root again after changes since prev
-// was laid out from the same document, styles and options, reusing the
-// boxes of prev, and their layouts, where nothing changed: dirty reports
+// was laid out from the same document and styles, reusing the boxes of
+// prev, and their layouts, where nothing changed: dirty reports
 // whether a node (an element or a text node), or one in its subtree of
 // the flat tree, changed since (its children, data, attributes, styles,
 // or the state of a control or image). The result is the layout Layout
@@ -88,7 +88,8 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	if prev == nil || prev.Root == nil || prev.boxes == nil || dirty == nil ||
-		prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight {
+		prev.vertical && (prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight) {
+		// (orthogonal flows read the viewport's size: layoutWMRoot)
 		return Layout(root, s, opt)
 	}
 	return layoutTree(prev, root, s, dirty, opt)

@@ -124,6 +124,9 @@ type docState struct {
 	mimeType  string
 	disposed  bool
 
+	// viewReads counts the reads of the viewport's size, and of what was
+	// computed from it, by the values of styles (css_viewport.go)
+	viewReads uint64
 	// inFrameViewport: laying out for a child frame's viewport (frames.go)
 	inFrameViewport bool
 

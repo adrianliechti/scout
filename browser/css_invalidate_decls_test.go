@@ -101,7 +101,7 @@ func TestCSSInlineStyleRandom(t *testing.T) {
 // testCSSKept changes random pages styled by the rules at random and
 // compares their styles and layouts with those computed from scratch.
 // change returns more kinds of changes to the element el (or nothing; "hover"
-// and an element moves the mouse there).
+// and an element moves the mouse there, "viewport" and a size resizes it).
 func testCSSKept(t *testing.T, rules []string, shadowRules string, names, tags, props, decls []string, change func(r *rand.Rand, el string) string) {
 	defer func(v bool) { lyVerify = v }(lyVerify)
 	lyVerify = true
@@ -192,6 +192,8 @@ for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' 
 								t.Fatal(err)
 							}
 							c.hovered = c.nodeArg(v)
+						} else if size, ok := strings.CutPrefix(js, "viewport "); ok {
+							fmt.Sscan(size, &c.page.viewportW, &c.page.viewportH)
 						} else {
 							run(c, js)
 						}
@@ -351,6 +353,43 @@ func TestCSSSheetsRandom(t *testing.T) {
 			return fmt.Sprintf(`{ const e = %s; if (e.parentNode.parentNode && !e.matches('body, slot')) e.remove() }`, el)
 		case k < 28:
 			return `document.body.offsetWidth`
+		}
+		return ""
+	})
+}
+
+// So do those kept as the viewport takes other sizes: what media queries,
+// viewport units and what is computed from them decide changes.
+func TestCSSViewportRandom(t *testing.T) {
+	rules := []string{
+		`.a { width: 41px } .a.b { height: 13px } .b + .c { padding-left: 4px } .d ~ .e > .f { border: 2px solid } :not(.a) > .g { left: 6px; position: relative }`,
+		`.a { width: 10vw } .b { min-width: max(3vmin, 20px) } .c { margin-left: calc(1vw + 2px) } .d { font-size: 2vw } .e { padding-left: 2em; width: 5rem } .f { height: 3dvh }`,
+		`.g { width: inherit } .h { margin-top: inherit; --w: 1vw } .i { padding-top: var(--w, 1px) } .j { --l: 3vw } .x { margin-left: var(--l) } .y { font-size: 80% } .y::before { content: "y"; padding-left: 2em; min-width: 1vh }`,
+		`@media (min-width: 700px) { .a { height: 21px } .d { font-size: 14px } } @media (max-width: 699px) { .b { color: teal } .j { display: none } @media (min-height: 500px) { .c { width: 33px } } }`,
+		`@media (orientation: portrait) { .e { opacity: 0.3 } html { font-size: 3vw } } @media (min-aspect-ratio: 2) { @layer l { .f { top: 5px } .a { width: 22px !important } } }`,
+		`.k { animation: k 10s -5s paused } @keyframes k { from { margin-top: 1vw } to { margin-top: 5vw } } .f { transform: translateX(3vw); line-height: 1.5 } .g { line-height: 2vw } .h { animation: j 10s -5s paused } @keyframes j { to { padding-left: 50px } } .h, .h > * { padding-left: 2vw }`,
+	}
+	hosts := `:host(.a) .b { margin-top: 4vw } :host(.b) { left: 8px } ::slotted(.a) { height: 2vh } @media (min-width: 900px) { .c { width: 1vw } :host { padding-top: 1vw } }`
+	more := []string{
+		`@media (min-width: 800px) { .e { width: 31px } .g { padding-top: 1vh } }`, `html { font-size: 2vw }`, `.a { width: 5cqw } .f { container-type: inline-size } @container (min-width: 200px) { .b { width: 9cqw } }`,
+		`@property --l { syntax: "<length>"; inherits: true; initial-value: 2px }`, `@property --w { syntax: "<length>"; inherits: false; initial-value: 2px }`, `:root { --w: 2vw } body { font-size: 1.5vw }`,
+		`@media print { .a { width: 1px } } .b { width: 3vw }`, `.h { width: clamp(10px, 2vw + 1rem, 40px); background-color: currentcolor }`,
+	}
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "x", "y", "j", "k"}
+	tags := []string{"div", "section", "span", "x-s", "p"}
+	props := []string{"top", "width", "height", "min-width", "left", "margin-left", "margin-top", "padding-left", "padding-top", "color", "transform", "line-height",
+		"background-color", "opacity", "display", "font-size", "border-top-width", "content", "--w", "--l"}
+	decls := []string{"width", "inherit", "--w", "2vw", "width", "50vw", "display", "inline-block", "margin-top", "1px", "font-size", "1.2em", "--l", "2vh", "--w", "2px", "font-size", "2vmax"}
+	testCSSKept(t, rules, hosts, names, tags, props, decls, func(r *rand.Rand, el string) string {
+		switch k := r.IntN(12); {
+		case k < 5:
+			return fmt.Sprintf("viewport %d %d", 300+100*r.IntN(9), 300+100*r.IntN(5))
+		case k < 6:
+			return fmt.Sprintf(`{ const e = document.createElement('style'); e.textContent = %q; document.head.append(e) }`, more[r.IntN(len(more))])
+		case k < 7:
+			return `{ const s = document.querySelectorAll('style'); if (s.length > 1) s[s.length - 1].remove() }`
+		case k < 8:
+			return "hover " + el
 		}
 		return ""
 	})
