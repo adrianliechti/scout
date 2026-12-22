@@ -329,20 +329,33 @@ func (r *Runtime) makeDict(o *Object) {
 	}
 }
 
-// removeSlot deletes the own property at shape index i.
+// removeSlot deletes the own property at shape index i. In a large
+// dictionary, as an object used as a cache is, it leaves a hole: moving the
+// properties after it would make emptying it take quadratic time.
 func (r *Runtime) removeSlot(o *Object, i int) {
 	r.makeDict(o)
 	r.protoChanged(o)
 	s := o.shape
-	copy(s.entries[i:], s.entries[i+1:])
-	s.entries = s.entries[:len(s.entries)-1]
-	copy(o.slots[i:], o.slots[i+1:])
-	o.slots[len(o.slots)-1] = Undefined
-	o.slots = o.slots[:len(o.slots)-1]
-	if len(s.entries) > shapeLinearMax {
+	last := len(s.entries) - 1
+	if last < shapeLinearMax {
+		copy(s.entries[i:], s.entries[i+1:])
+		copy(o.slots[i:], o.slots[i+1:])
+		o.slots[last] = Undefined
+		s.entries, o.slots, s.index = s.entries[:last], o.slots[:last], nil
+		return
+	}
+	if s.index == nil {
 		s.buildIndex()
-	} else {
-		s.index = nil
+	}
+	delete(s.index, s.entries[i].key)
+	s.entries[i], o.slots[i] = shapeEntry{}, Undefined
+	s.holes++
+	for ; last >= 0 && s.entries[last].key == atomInvalid; last-- {
+		s.entries, o.slots = s.entries[:last], o.slots[:last]
+		s.holes--
+	}
+	if 2*s.holes > len(s.entries) {
+		o.compact()
 	}
 }
 
@@ -1290,7 +1303,7 @@ func (r *Runtime) ordinaryOwnPropertyKeys(o *Object) []Atom {
 		keys = append(keys, atomLength)
 	}
 	for _, e := range o.shape.entries {
-		if e.key.isIndex() {
+		if e.key.isIndex() || e.key == atomInvalid {
 			continue
 		}
 		ent := r.atoms.entry(e.key)

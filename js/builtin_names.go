@@ -54,6 +54,7 @@ func (o *Object) ConformLength(key Atom, n int) {
 // nameMembers names o's members, and with depth 1 those of the interface
 // objects and namespaces among them.
 func (r *Runtime) nameMembers(o *Object, depth int) {
+	o.compact()
 	for i := 0; i < len(o.shape.entries); i++ {
 		fo := r.nameMember(o, i)
 		if fo == nil || depth == 0 {

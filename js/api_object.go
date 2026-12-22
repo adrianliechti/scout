@@ -535,6 +535,7 @@ func (o *Object) Elements() ([]Value, error) {
 // in dictionary mode keeps a shared shape.
 func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) bool) {
 	r := o.shape.rt
+	o.compact()
 	var flags []propFlags
 	for i, e := range o.shape.entries {
 		if e.key.isIndex() {
@@ -592,6 +593,7 @@ type KeyShape struct {
 // changed object is left in dictionary mode.
 func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key string, v Value, enumerable bool) bool) {
 	r := o.shape.rt
+	o.compact()
 	old := o.shape
 	n := len(old.entries)
 	items := r.conformBuf[:0]
@@ -726,6 +728,7 @@ func (o *Object) OwnDataAtom(key Atom) (v Value, ok bool) {
 // them. An object that is not in dictionary mode keeps a shared shape.
 func (o *Object) SortOwn(rank func(key string) int) {
 	r := o.shape.rt
+	o.compact()
 	n := len(o.shape.entries)
 	type sortKey struct{ class, rank int }
 	keys := make([]sortKey, n)
