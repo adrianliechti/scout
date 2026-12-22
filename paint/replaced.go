@@ -1,13 +1,11 @@
 package paint
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/image/draw"
 
@@ -268,7 +266,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		} else {
 			_, checked = attr(n, "checked")
 		}
-		p.checkbox(dst, r, typ == "radio", checked, controls(st))
+		p.checkbox(dst, r, typ == "radio", checked, st)
 		return
 	case "range":
 		p.rangeControl(dst, b, r)
@@ -277,9 +275,9 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		v, _ := attr(n, "value")
 		c := parseHex(v)
 		// Chrome's swatch: 4px and 2px in, with a 1px gray border
-		box := r.inset(4*p.s, 2*p.s, 4*p.s, 2*p.s).snap()
+		box := r.inset(4*p.zs(st), 2*p.zs(st), 4*p.zs(st), 2*p.zs(st)).snap()
 		fillRect(dst, box, p.col(color.NRGBA{0x77, 0x77, 0x77, 0xff}))
-		bw := int(math.Max(1, math.Round(p.s)))
+		bw := int(math.Max(1, math.Round(p.zs(st))))
 		fillRect(dst, box.Inset(bw), p.col(c))
 		return
 	case "file":
@@ -287,21 +285,21 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		f, obl, size := p.controlFont(st)
 		y := p.centeredBaseline(f, size, r)
 		btn := "Choose File"
-		bw := measure(f, size, btn) + 12*p.s
+		bw := measure(f, size, btn) + 12*p.zs(st)
 		bh := math.Min(r.h(), size*1.4)
 		br := hflip(st, r, frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2})
 		cc := controls(st)
-		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
-		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
-		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.s, y, 0, p.col(st.Color))
+		p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
+		p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
+		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.zs(st), y, 0, p.col(st.Color))
 		text := st.ControlText
 		if text == "" {
 			text = "No file chosen"
 		}
 		clip := dst.SubImage(r.snap()).(*image.RGBA)
-		x := br.x1 + 4*p.s
+		x := br.x1 + 4*p.zs(st)
 		if st.RTL {
-			x = br.x0 - 4*p.s - measure(f, size, text)
+			x = br.x0 - 4*p.zs(st) - measure(f, size, text)
 		}
 		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.Color))
 		return
@@ -311,8 +309,8 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		}
 		return
 	}
-	if format, _ := layout.DateFieldFormat(typ); format != "" {
-		p.dateField(dst, b, r, dateDisplay(typ, st.ControlText, format), typ == "time")
+	if st.Date != nil {
+		p.dateField(dst, b, r)
 		return
 	}
 	text := st.ControlText
@@ -350,15 +348,15 @@ func (p *painter) strokeRounded(dst *image.RGBA, r frect, rad radii, c color.NRG
 }
 
 // checkbox draws a checkbox or radio button in Chrome's look.
-func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, cc *controlColors) {
+func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, st *layout.Style) {
 	sz := math.Min(r.w(), r.h())
 	if sz <= 0 {
 		return
 	}
 	box := frect{r.x0 + (r.w()-sz)/2, r.y0 + (r.h()-sz)/2, 0, 0}
 	box.x1, box.y1 = box.x0+sz, box.y0+sz
-	lw := math.Max(1, p.s)
-	rad := uniformRadii(2 * p.s)
+	cc, lw := controls(st), math.Max(1, p.zs(st))
+	rad := uniformRadii(2 * p.zs(st))
 	if radio {
 		rad = uniformRadii(sz / 2)
 	}
@@ -406,16 +404,16 @@ func hflip(st *layout.Style, r, f frect) frect {
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	frac := rangeFraction(b.Node, b.Style)
 	st := b.Style
-	th := 4 * p.s
+	th := 4 * p.zs(st)
 	cy := (r.y0 + r.y1) / 2
-	thumb := 16 * p.s
+	thumb := 16 * p.zs(st)
 	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
 	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
 	cc := controls(st)
 	p.fillRounded(dst, hflip(st, r, frect{track.x0, track.y0, tx, track.y1}), uniformRadii(th/2), p.col(cc.accent))
 	rest := hflip(st, r, frect{tx, track.y0, track.x1, track.y1})
 	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
-	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	tr := hflip(st, r, frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2})
 	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(cc.accent))
 }
@@ -453,17 +451,17 @@ func rangeFraction(n *html.Node, st *layout.Style) float64 {
 }
 
 func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
-	n := b.Node
+	n, st := b.Node, b.Style
 	frac, determinate := barFraction(n)
-	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
+	rad := uniformRadii(math.Min(r.h()/2, 5*p.zs(st)))
 	cc := controls(b.Style)
 	fill := cc.accent
 	if n.Data == "meter" {
 		fill = cc.meter
-		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
+		rad = uniformRadii(math.Min(r.h()/2, 2*p.zs(st)))
 	}
 	p.fillRounded(dst, r, rad, p.col(cc.track))
-	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	if !determinate {
 		return // indeterminate
 	}
@@ -515,23 +513,23 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	}
 	// Chrome's menu list (Mac): the text 4px in, a chevron in the 12px
 	// after it (mirrored, right to left)
-	textR := hflip(st, r, frect{r.x0, r.y0, r.x1 - 12*p.s, r.y1})
+	textR := hflip(st, r, frect{r.x0, r.y0, r.x1 - 12*p.zs(st), r.y1})
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		x := r.x0 + 4*p.s
+		x := r.x0 + 4*p.zs(st)
 		if st.RTL {
-			x = r.x1 - 4*p.s - measure(f, size, text)
+			x = r.x1 - 4*p.zs(st) - measure(f, size, text)
 		}
 		p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
 	}
 	// the chevron: 45° arms 3.6px wide, a 2px stroke, its apex 6.5px
 	// before the content box's end and 1.3px below the middle
-	w, k := 3.6*p.s, p.s // half width, half stroke
-	cx, cy := r.x1-6.5*p.s, (r.y0+r.y1)/2
+	w, k := 3.6*p.zs(st), p.zs(st) // half width, half stroke
+	cx, cy := r.x1-6.5*p.zs(st), (r.y0+r.y1)/2
 	if st.RTL {
-		cx = r.x0 + 6.5*p.s
+		cx = r.x0 + 6.5*p.zs(st)
 	}
-	ty := cy - 2.3*p.s
+	ty := cy - 2.3*p.zs(st)
 	d := k / math.Sqrt2
 	var pa path
 	pa.moveTo(cx-w+d, ty-d)
@@ -615,7 +613,7 @@ func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 			}
 		}
 		if focused && sel.Start == sel.End && i == caret {
-			w := math.Max(1, math.Round(p.s))
+			w := math.Max(1, math.Round(p.zs(st)))
 			left := math.Min(at(sel.End), r.x1-w)
 			fillRect(clip, frect{left, top + ascent, left + w, top + ascent + m.Ascent + m.Descent}.snap(), p.col(st.CaretColor))
 		}
@@ -703,7 +701,7 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 			if d := st.ListStyleDensity; d > 0 {
 				w, h = w/d, h/d
 			}
-			x := p.fx(b, mk.X) - (w+8)*p.s
+			x := p.fx(b, mk.X) - (w+8)*p.zs(st)
 			y := p.fy(b, mk.Y) - h*p.s
 			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)
 			return
@@ -716,7 +714,7 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 			fillRect(dst, r.snap(), c)
 		case '◦':
 			var pa path
-			lw := math.Max(1, p.s)
+			lw := math.Max(1, p.zs(st))
 			pa.ellipse(r, false)
 			pa.ellipse(r.inset(lw, lw, lw, lw), true)
 			p.fillPath(dst, &pa, c)
@@ -750,107 +748,85 @@ func parseHex(s string) color.NRGBA {
 	return color.NRGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 0xff}
 }
 
-// dateField draws a date or time input as Chrome does: its fields (the
-// value, or the placeholder format) and the picker's icon, a calendar or
-// for times a clock.
-func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect, text string, clock bool) {
+// dateField draws a date or time input as Chrome does: its fields, the one
+// with the focus highlighted, and the icon of the picker's button.
+func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect) {
 	st := b.Style
-	f, obl, size := p.controlFont(st)
-	y := p.centeredBaseline(f, size, r)
-	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	p.drawString(clip, text, f, obl, size, st, r.x0+p.s, y, 0, p.col(st.Color))
-	// the icon, about 11x12, 2px before the content box's end
-	cy := (r.y0 + r.y1) / 2
-	p.dateIcon(dst, frect{r.x1 - 13*p.s, cy - 6*p.s, r.x1 - 2*p.s, cy + 6*p.s}, cy, clock, p.col(st.Color))
-}
-
-// dateIcon draws a date picker's calendar icon in ic, or a time
-// picker's clock, centered on cy.
-func (p *painter) dateIcon(dst *image.RGBA, ic frect, cy float64, clock bool, c color.NRGBA) {
-	lw := math.Max(1, math.Round(p.s))
-	if clock {
-		ic = frect{ic.x0, cy - 5.5*p.s, ic.x1, cy + 5.5*p.s}
-		p.strokeRounded(dst, ic, uniformRadii(ic.w()/2), c, lw)
-		cx := (ic.x0 + ic.x1) / 2
-		fillRect(dst, frect{cx - lw/2, cy - 3.5*p.s, cx + lw/2, cy + lw/2}.snap(), c)
-		fillRect(dst, frect{cx - lw/2, cy - lw/2, cx + 2.5*p.s, cy + lw/2}.snap(), c)
+	d, at := st.Date, b.DateField()
+	if at == nil {
 		return
 	}
-	p.strokeRounded(dst, ic, uniformRadii(p.s), c, lw)
-	fillRect(dst, frect{ic.x0, ic.y0, ic.x1, ic.y0 + 3*p.s}.snap(), c)
+	f, obl, size := p.controlFont(st)
+	x := func(v float64) float64 { return r.x0 + v*p.s }
+	y := func(v float64) float64 { return r.y0 + v*p.s }
+	clip := dst.SubImage(frect{r.x0, r.y0, x(at.TextW), r.y1}.snap()).(*image.RGBA)
+	base := math.Round(y(at.Baseline))
+	for i, part := range d.Parts {
+		c, box := st.Color, frect{x(at.X[i]), y(at.Y), x(at.X[i] + at.W[i]), y(at.Y + at.H)}
+		if i == d.At {
+			c = d.MarkText
+			fillRect(clip, box.snap(), p.col(d.Mark))
+		}
+		if d.All {
+			fillRect(clip, box.snap(), p.col(DefaultHighlight))
+		}
+		if part.Room != nil {
+			box.x0 += p.s
+		}
+		p.drawString(clip, part.Text, f, obl, size, st, box.x0, base, 0, p.col(c))
+	}
+	if d.Button {
+		bt := at.Button
+		box := frect{x(bt.X), y(bt.Y), x(bt.X + bt.W), y(bt.Y + bt.H)}
+		p.dateIcon(dst, box.x0+at.Inset*p.s, box.y0+at.Inset*p.s, at.Icon*p.s, d.Clock, st)
+		if d.At == len(d.Parts) {
+			ring := color.NRGBA{16, 16, 16, 255}
+			if st.DarkScheme {
+				ring = color.NRGBA{255, 255, 255, 255}
+			}
+			p.strokeRounded(dst, frect{box.x0 - p.zs(st), box.y0 - p.zs(st), box.x1 + p.zs(st), box.y1 + p.zs(st)}, uniformRadii(p.zs(st)), p.col(ring), 2*math.Max(1, math.Round(p.zs(st)/2)))
+		}
+	}
 }
 
-// dateDisplay returns the text a date or time input shows for its value,
-// formatted for en-US like Chrome, or the placeholder format when the
-// value is empty or not valid for the type.
-func dateDisplay(typ, v, format string) string {
-	num := func(s string, lo, hi int) (int, bool) {
-		n, err := strconv.Atoi(s)
-		return n, err == nil && n >= lo && n <= hi
+// dateIcon draws the icon of a date picker's button, a calendar, or a time
+// picker's, a clock (Chrome's, 24 units to size).
+func (p *painter) dateIcon(dst *image.RGBA, x, y, size float64, clock bool, st *layout.Style) {
+	c := color.NRGBA{A: 255}
+	if st.DarkScheme {
+		c = color.NRGBA{255, 255, 255, 255}
 	}
-	clock := func(s string) (string, bool) {
-		if len(s) < 5 || s[2] != ':' {
-			return "", false
-		}
-		h, ok1 := num(s[:2], 0, 23)
-		m, ok2 := num(s[3:5], 0, 59)
-		if !ok1 || !ok2 {
-			return "", false
-		}
-		ap := "AM"
-		if h >= 12 {
-			ap = "PM"
-		}
-		if h = h % 12; h == 0 {
-			h = 12
-		}
-		return fmt.Sprintf("%02d:%02d %s", h, m, ap), true
+	var pa path
+	// (a background image of whole pixels, the calendar 16 wide and 15 high)
+	x1, y1 := math.Round(x+size), math.Round(y+size)
+	x, y = math.Round(x), math.Round(y)
+	size = math.Min(x1-x, y1-y)
+	if !clock {
+		h := math.Round(size * 15 / 16)
+		x, size = x+(size-h)/2, h
 	}
-	day := func(s string) (string, bool) {
-		if len(s) != 10 || s[4] != '-' || s[7] != '-' {
-			return "", false
+	k := size / 24
+	poly := func(xy ...float64) {
+		pa.moveTo(x+xy[0]*k, y+xy[1]*k)
+		for i := 2; i < len(xy); i += 2 {
+			pa.lineTo(x+xy[i]*k, y+xy[i+1]*k)
 		}
-		y, ok1 := num(s[:4], 1, 9999)
-		mo, ok2 := num(s[5:7], 1, 12)
-		d, ok3 := num(s[8:], 1, 31)
-		if !ok1 || !ok2 || !ok3 {
-			return "", false
-		}
-		return fmt.Sprintf("%02d/%02d/%04d", mo, d, y), true
+		pa.close()
 	}
-	switch typ {
-	case "date":
-		if s, ok := day(v); ok {
-			return s
-		}
-	case "time":
-		if s, ok := clock(v); ok {
-			return s
-		}
-	case "datetime-local":
-		if i := strings.IndexAny(v, "T "); i > 0 {
-			d, ok1 := day(v[:i])
-			t, ok2 := clock(v[i+1:])
-			if ok1 && ok2 {
-				return d + ", " + t
-			}
-		}
-	case "month":
-		if len(v) == 7 && v[4] == '-' {
-			if mo, ok := num(v[5:], 1, 12); ok {
-				if y, ok := num(v[:4], 1, 9999); ok {
-					return fmt.Sprintf("%s %04d", time.Month(mo).String(), y)
-				}
-			}
-		}
-	case "week":
-		if len(v) == 8 && v[4] == '-' && (v[5] == 'W' || v[5] == 'w') {
-			if w, ok := num(v[6:], 1, 53); ok {
-				if y, ok := num(v[:4], 1, 9999); ok {
-					return fmt.Sprintf("Week %02d, %04d", w, y)
-				}
-			}
-		}
+	box := func(x0, y0, x1, y1 float64) frect { return frect{x + x0*k, y + y0*k, x + x1*k, y + y1*k} }
+	if clock {
+		pa.ellipse(box(2, 2, 22, 22), false)
+		pa.ellipse(box(4, 4, 20, 20), true)
+		p.fillPath(dst, &pa, p.col(c))
+		pa = path{}
+		poly(12.5, 7, 11, 7, 11, 13, 16.25, 16.15, 17, 14.92, 12.5, 12.25)
+	} else {
+		pa.roundRect(box(2, 3, 22, 23), uniformRadii(2*k), false)
+		pa.roundRect(box(4, 8, 20, 21), uniformRadii(0), true)
+		p.fillPath(dst, &pa, p.col(c))
+		pa = path{}
+		poly(5, 1, 7, 1, 7, 4, 5, 4)
+		poly(17, 1, 19, 1, 19, 4, 17, 4)
 	}
-	return format
+	p.fillPath(dst, &pa, p.col(c))
 }

@@ -805,7 +805,9 @@ func (c *Context) installDOMClasses() {
 		if child.Parent != parent {
 			return js.Undefined, js.DOMException("NotFoundError", "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.")
 		}
-		c.removeNode(child)
+		if !c.removeNode(child) {
+			return js.Undefined, js.DOMException("NotFoundError", "Failed to execute 'removeChild' on 'Node': "+movedByBlur)
+		}
 		return call.Arg(0), nil
 	})
 	node.method("replaceChild", func(call *js.Call) (js.Value, error) {
@@ -1022,7 +1024,9 @@ func (c *Context) installDOMClasses() {
 	// ChildNode
 	for _, cl := range childNode {
 		cl.method("remove", func(call *js.Call) (js.Value, error) {
-			c.removeNode(c.thisNode(call.This()))
+			if !c.removeNode(c.thisNode(call.This())) {
+				return js.Undefined, js.DOMException("NotFoundError", "Failed to execute 'remove' on 'Element': "+movedByBlur)
+			}
 			return js.Undefined, nil
 		})
 		cl.method("before", func(call *js.Call) (js.Value, error) {
@@ -2702,3 +2706,7 @@ func (c *Context) installPutForwards() {
 		throwErr(err)
 	}
 }
+
+// movedByBlur is Chrome's message for a node that a script takes away as
+// it loses the focus for its removal.
+const movedByBlur = "The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?"

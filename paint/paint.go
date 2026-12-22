@@ -113,13 +113,15 @@ type painter struct {
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
 	// paint as masks of the shadow's color
 	glyphMasks bool
+	// ink, while a decoration line asks which parts of it the glyphs of its
+	// text cross, takes them in place of the picture (decoration.go)
+	ink *inkGaps
 
 	canvasBox *layout.Box // the box whose background paints the canvas
 
 	// legend is set while the decorations of a fieldset with a rendered
 	// legend paint (legendDecorations)
 	legend *legendPaint
-	piece  *piecePaint // the part of a box in several columns it paints
 
 	// the items being painted and their effect groups (effects.go); dead
 	// counts the open effect groups that paint nothing here, depth the
@@ -256,6 +258,15 @@ func splitBands(r image.Rectangle, parallel int) []image.Rectangle {
 		out = append(out, image.Rect(r.Min.X, y0, r.Max.X, y1))
 	}
 	return out
+}
+
+// zs is the scale of what the painter gives a size to: the look of
+// controls, which zooms with their style (layout's lengths are zoomed).
+func (p *painter) zs(st *layout.Style) float64 {
+	if st == nil || st.Zoom == 0 {
+		return p.s
+	}
+	return p.s * st.Zoom
 }
 
 // paint paints the display items into the painter's area.
@@ -676,8 +687,6 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			defer func(dst *image.RGBA, b *layout.Box) { r := b.BorderBox(); p.caret(dst, b, c, r.X, r.Y) }(dst, b)
 		}
 		if whole, clip, ok := b.PieceBox(it.Frag); ok {
-			p.piece = &piecePaint{b.Pieces()[it.Frag], dst}
-			defer func() { p.piece = nil }()
 			dst = dst.SubImage(p.boxRect(b, clip)).(*image.RGBA)
 			b = whole
 		} else {
@@ -705,6 +714,10 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 	case layout.ItemTableBorders:
 		if p.visible(b, p.extent(it), dst) {
 			p.tableBorders(dst, b, it.Frag)
+		}
+	case layout.ItemOutline:
+		if p.visible(b, p.extent(it), dst) {
+			p.outlineItem(dst, b)
 		}
 	case layout.ItemInline:
 		f := b.Frags[it.Frag]
@@ -750,7 +763,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 }
 
 // extent returns the area an item may paint, in its box's layout
-// coordinates: its rectangle grown by shadows and outlines.
+// coordinates: its rectangle grown by shadows, or by an outline.
 func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 	b := it.Box
 	switch it.Kind {
@@ -777,6 +790,21 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return b.BorderBox()
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
+	case layout.ItemOutline:
+		rs := b.OutlineRects()
+		if len(rs) == 0 {
+			return layout.Rect{}
+		}
+		r := rs[0]
+		for _, o := range rs {
+			r = r.Union(o)
+		}
+		w := b.Style.Outline.Width
+		if b.Style.Outline.Auto {
+			w = 3
+		}
+		w += math.Max(0, b.Style.Outline.Offset)
+		return layout.Rect{X: r.X - w, Y: r.Y - w, W: r.W + 2*w, H: r.H + 2*w}
 	}
 	r := b.BorderBox()
 	if part, _, ok := b.Piece(it.Frag); ok && it.Kind == layout.ItemBox {
@@ -792,11 +820,7 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		bb := b.BorderBox()
 		r = p.highlightExtent(r, b.Node, it.Frag, bb.X, bb.Y)
 	}
-	r = growShadows(r, b.Style.BoxShadow)
-	if o := b.Style.Outline; o.Style > layout.BorderHidden && o.Width > 0 {
-		r = r.Union(layout.Rect{X: r.X - o.Width - o.Offset, Y: r.Y - o.Width - o.Offset, W: r.W + 2*(o.Width+o.Offset), H: r.H + 2*(o.Width+o.Offset)})
-	}
-	return r
+	return growShadows(r, b.Style.BoxShadow)
 }
 
 // growShadows grows r by the area outer shadows cover.

@@ -68,7 +68,7 @@ func (c *Context) cancelFrame(id int) {
 // rendersFrames reports whether c's document can have work for a frame:
 // scripts, or lazy images.
 func (c *Context) rendersFrames() bool {
-	return !c.disposed && (c.realmIfMade != nil || len(c.rendering.observing.lazy) > 0)
+	return !c.disposed && (c.realmIfMade != nil || len(c.rendering.observing.lazy) > 0 || len(c.focus.auto.waiting) > 0)
 }
 
 // queueFrame has a frame made at the next point of the grid, not before
@@ -110,7 +110,8 @@ func (c *Context) runFrame() {
 	}
 	start := time.Now()
 	if c.worker == nil {
-		c.focusFixup() // html_dialog.go
+		c.flushAutofocus() // focus.go
+		c.focusFixup()
 		c.stepSmoothScrolls(start)
 		c.stepSelectScroll()
 		c.runScrollSteps()

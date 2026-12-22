@@ -1,0 +1,384 @@
+img font-size:30px;line-height:40px  | 20 16 40
+img font-size:30px;line-height:40px padding:3px 0 | 20 16 40
+img font-size:30px;line-height:40px height:40px | 20 16 40
+img font-size:30px;line-height:40px vertical-align:top | 0 16 40
+img font-size:30px;line-height:40px border:2px solid | 20 16 40
+img font-size:30px;line-height:40px vertical-align:text-top | 20 16 40
+img font-size:30px;line-height:40px vertical-align:4px | 20 16 40
+img font-size:30px;line-height:40px vertical-align:super | 20 16 40
+img vertical-align:top;height:50px  | 5 1 50
+img vertical-align:top;height:50px padding:3px 0 | 5 1 50
+img vertical-align:top;height:50px height:40px | 5 1 50
+img vertical-align:top;height:50px vertical-align:top | 0 1 50
+img vertical-align:top;height:50px border:2px solid | 5 1 50
+img vertical-align:top;height:50px vertical-align:text-top | 5 1 50
+img vertical-align:top;height:50px vertical-align:4px | 5 1 50
+img vertical-align:top;height:50px vertical-align:super | 5 1 50
+img vertical-align:bottom;height:50px  | 5 1 50
+img vertical-align:bottom;height:50px padding:3px 0 | 5 1 50
+img vertical-align:bottom;height:50px height:40px | 5 1 50
+img vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+img vertical-align:bottom;height:50px border:2px solid | 5 1 50
+img vertical-align:bottom;height:50px vertical-align:text-top | 5 1 50
+img vertical-align:bottom;height:50px vertical-align:4px | 5 1 50
+img vertical-align:bottom;height:50px vertical-align:super | 5 1 50
+img padding-top:20px  | 25 21 40
+img padding-top:20px padding:3px 0 | 25 21 40
+img padding-top:20px height:40px | 25 21 40
+img padding-top:20px vertical-align:top | 0 21 40
+img padding-top:20px border:2px solid | 25 21 40
+img padding-top:20px vertical-align:text-top | 25 21 40
+img padding-top:20px vertical-align:4px | 25 21 40
+img padding-top:20px vertical-align:super | 25 21 40
+emp font-size:30px;line-height:40px  | 0 16 40
+emp font-size:30px;line-height:40px padding:3px 0 | 0 16 40
+emp font-size:30px;line-height:40px height:40px | 0 16 40
+emp font-size:30px;line-height:40px vertical-align:top | 0 16 40
+emp font-size:30px;line-height:40px border:2px solid | 0 16 40
+emp font-size:30px;line-height:40px vertical-align:text-top | 0 16 40
+emp font-size:30px;line-height:40px vertical-align:4px | 0 16 40
+emp font-size:30px;line-height:40px vertical-align:super | 0 16 40
+emp vertical-align:top;height:50px  | 0 1 50
+emp vertical-align:top;height:50px padding:3px 0 | 0 1 50
+emp vertical-align:top;height:50px height:40px | 0 1 50
+emp vertical-align:top;height:50px vertical-align:top | 0 1 50
+emp vertical-align:top;height:50px border:2px solid | 0 1 50
+emp vertical-align:top;height:50px vertical-align:text-top | 0 1 50
+emp vertical-align:top;height:50px vertical-align:4px | 0 1 50
+emp vertical-align:top;height:50px vertical-align:super | 0 1 50
+emp vertical-align:bottom;height:50px  | 0 1 50
+emp vertical-align:bottom;height:50px padding:3px 0 | 0 1 50
+emp vertical-align:bottom;height:50px height:40px | 0 1 50
+emp vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+emp vertical-align:bottom;height:50px border:2px solid | 0 1 50
+emp vertical-align:bottom;height:50px vertical-align:text-top | 0 1 50
+emp vertical-align:bottom;height:50px vertical-align:4px | 0 1 50
+emp vertical-align:bottom;height:50px vertical-align:super | 0 1 50
+emp padding-top:20px  | 0 21 40
+emp padding-top:20px padding:3px 0 | 0 21 40
+emp padding-top:20px height:40px | 0 21 40
+emp padding-top:20px vertical-align:top | 0 21 40
+emp padding-top:20px border:2px solid | 0 21 40
+emp padding-top:20px vertical-align:text-top | 0 21 40
+emp padding-top:20px vertical-align:4px | 0 21 40
+emp padding-top:20px vertical-align:super | 0 21 40
+box font-size:30px;line-height:40px  | 20 16 40
+box font-size:30px;line-height:40px padding:3px 0 | 20 16 40
+box font-size:30px;line-height:40px height:40px | 20 16 40
+box font-size:30px;line-height:40px vertical-align:top | 0 16 40
+box font-size:30px;line-height:40px border:2px solid | 20 16 40
+box font-size:30px;line-height:40px vertical-align:text-top | 20 16 40
+box font-size:30px;line-height:40px vertical-align:4px | 20 16 40
+box font-size:30px;line-height:40px vertical-align:super | 20 16 40
+box vertical-align:top;height:50px  | 5 1 50
+box vertical-align:top;height:50px padding:3px 0 | 5 1 50
+box vertical-align:top;height:50px height:40px | 5 1 50
+box vertical-align:top;height:50px vertical-align:top | 0 1 50
+box vertical-align:top;height:50px border:2px solid | 5 1 50
+box vertical-align:top;height:50px vertical-align:text-top | 5 1 50
+box vertical-align:top;height:50px vertical-align:4px | 5 1 50
+box vertical-align:top;height:50px vertical-align:super | 5 1 50
+box vertical-align:bottom;height:50px  | 5 1 50
+box vertical-align:bottom;height:50px padding:3px 0 | 5 1 50
+box vertical-align:bottom;height:50px height:40px | 5 1 50
+box vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+box vertical-align:bottom;height:50px border:2px solid | 5 1 50
+box vertical-align:bottom;height:50px vertical-align:text-top | 5 1 50
+box vertical-align:bottom;height:50px vertical-align:4px | 5 1 50
+box vertical-align:bottom;height:50px vertical-align:super | 5 1 50
+box padding-top:20px  | 25 21 40
+box padding-top:20px padding:3px 0 | 25 21 40
+box padding-top:20px height:40px | 25 21 40
+box padding-top:20px vertical-align:top | 0 21 40
+box padding-top:20px border:2px solid | 25 21 40
+box padding-top:20px vertical-align:text-top | 25 21 40
+box padding-top:20px vertical-align:4px | 25 21 40
+box padding-top:20px vertical-align:super | 25 21 40
+txt font-size:30px;line-height:40px  | 16 16 40
+txt font-size:30px;line-height:40px padding:3px 0 | 16 16 40
+txt font-size:30px;line-height:40px height:40px | 16 16 40
+txt font-size:30px;line-height:40px vertical-align:top | 1 16 40
+txt font-size:30px;line-height:40px border:2px solid | 16 16 40
+txt font-size:30px;line-height:40px vertical-align:text-top | 16 16 40
+txt font-size:30px;line-height:40px vertical-align:4px | 16 16 40
+txt font-size:30px;line-height:40px vertical-align:super | 16 16 40
+txt vertical-align:top;height:50px  | 1 1 50
+txt vertical-align:top;height:50px padding:3px 0 | 4 4 50
+txt vertical-align:top;height:50px height:40px | 1 1 50
+txt vertical-align:top;height:50px vertical-align:top | 1 1 50
+txt vertical-align:top;height:50px border:2px solid | 3 3 50
+txt vertical-align:top;height:50px vertical-align:text-top | 1 1 50
+txt vertical-align:top;height:50px vertical-align:4px | 1 1 50
+txt vertical-align:top;height:50px vertical-align:super | 1 1 50
+txt vertical-align:bottom;height:50px  | 1 1 50
+txt vertical-align:bottom;height:50px padding:3px 0 | 4 4 50
+txt vertical-align:bottom;height:50px height:40px | 1 1 50
+txt vertical-align:bottom;height:50px vertical-align:top | 1 1 50
+txt vertical-align:bottom;height:50px border:2px solid | 3 3 50
+txt vertical-align:bottom;height:50px vertical-align:text-top | 1 1 50
+txt vertical-align:bottom;height:50px vertical-align:4px | 1 1 50
+txt vertical-align:bottom;height:50px vertical-align:super | 1 1 50
+txt padding-top:20px  | 21 21 40
+txt padding-top:20px padding:3px 0 | 21 21 43
+txt padding-top:20px height:40px | 21 21 40
+txt padding-top:20px vertical-align:top | 1 21 40
+txt padding-top:20px border:2px solid | 21 21 42
+txt padding-top:20px vertical-align:text-top | 21 21 40
+txt padding-top:20px vertical-align:4px | 21 21 40
+txt padding-top:20px vertical-align:super | 21 21 40
+flt font-size:30px;line-height:40px  | 20 16 40
+flt font-size:30px;line-height:40px padding:3px 0 | 20 16 40
+flt font-size:30px;line-height:40px height:40px | 20 16 40
+flt font-size:30px;line-height:40px vertical-align:top | 0 16 40
+flt font-size:30px;line-height:40px border:2px solid | 20 16 40
+flt font-size:30px;line-height:40px vertical-align:text-top | 20 16 40
+flt font-size:30px;line-height:40px vertical-align:4px | 20 16 40
+flt font-size:30px;line-height:40px vertical-align:super | 20 16 40
+flt vertical-align:top;height:50px  | 5 1 50
+flt vertical-align:top;height:50px padding:3px 0 | 5 1 50
+flt vertical-align:top;height:50px height:40px | 5 1 50
+flt vertical-align:top;height:50px vertical-align:top | 0 1 50
+flt vertical-align:top;height:50px border:2px solid | 5 1 50
+flt vertical-align:top;height:50px vertical-align:text-top | 5 1 50
+flt vertical-align:top;height:50px vertical-align:4px | 5 1 50
+flt vertical-align:top;height:50px vertical-align:super | 5 1 50
+flt vertical-align:bottom;height:50px  | 5 1 50
+flt vertical-align:bottom;height:50px padding:3px 0 | 5 1 50
+flt vertical-align:bottom;height:50px height:40px | 5 1 50
+flt vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+flt vertical-align:bottom;height:50px border:2px solid | 5 1 50
+flt vertical-align:bottom;height:50px vertical-align:text-top | 5 1 50
+flt vertical-align:bottom;height:50px vertical-align:4px | 5 1 50
+flt vertical-align:bottom;height:50px vertical-align:super | 5 1 50
+flt padding-top:20px  | 25 21 40
+flt padding-top:20px padding:3px 0 | 25 21 40
+flt padding-top:20px height:40px | 25 21 40
+flt padding-top:20px vertical-align:top | 0 21 40
+flt padding-top:20px border:2px solid | 25 21 40
+flt padding-top:20px vertical-align:text-top | 25 21 40
+flt padding-top:20px vertical-align:4px | 25 21 40
+flt padding-top:20px vertical-align:super | 25 21 40
+abs font-size:30px;line-height:40px  | 0 16 40
+abs font-size:30px;line-height:40px padding:3px 0 | 3 16 40
+abs font-size:30px;line-height:40px height:40px | 0 16 40
+abs font-size:30px;line-height:40px vertical-align:top | 0 16 40
+abs font-size:30px;line-height:40px border:2px solid | 2 16 40
+abs font-size:30px;line-height:40px vertical-align:text-top | 0 16 40
+abs font-size:30px;line-height:40px vertical-align:4px | 0 16 40
+abs font-size:30px;line-height:40px vertical-align:super | 0 16 40
+abs vertical-align:top;height:50px  | 0 1 50
+abs vertical-align:top;height:50px padding:3px 0 | 3 1 50
+abs vertical-align:top;height:50px height:40px | 0 1 50
+abs vertical-align:top;height:50px vertical-align:top | 0 1 50
+abs vertical-align:top;height:50px border:2px solid | 2 1 50
+abs vertical-align:top;height:50px vertical-align:text-top | 0 1 50
+abs vertical-align:top;height:50px vertical-align:4px | 0 1 50
+abs vertical-align:top;height:50px vertical-align:super | 0 1 50
+abs vertical-align:bottom;height:50px  | 0 1 50
+abs vertical-align:bottom;height:50px padding:3px 0 | 3 1 50
+abs vertical-align:bottom;height:50px height:40px | 0 1 50
+abs vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+abs vertical-align:bottom;height:50px border:2px solid | 2 1 50
+abs vertical-align:bottom;height:50px vertical-align:text-top | 0 1 50
+abs vertical-align:bottom;height:50px vertical-align:4px | 0 1 50
+abs vertical-align:bottom;height:50px vertical-align:super | 0 1 50
+abs padding-top:20px  | 0 21 40
+abs padding-top:20px padding:3px 0 | 3 21 40
+abs padding-top:20px height:40px | 0 21 40
+abs padding-top:20px vertical-align:top | 0 21 40
+abs padding-top:20px border:2px solid | 2 21 40
+abs padding-top:20px vertical-align:text-top | 0 21 40
+abs padding-top:20px vertical-align:4px | 0 21 40
+abs padding-top:20px vertical-align:super | 0 21 40
+tbl font-size:30px;line-height:40px  | 0 0 60
+tbl font-size:30px;line-height:40px padding:3px 0 | 3 3 66
+tbl font-size:30px;line-height:40px height:40px | 0 0 60
+tbl font-size:30px;line-height:40px vertical-align:top | 0 0 60
+tbl font-size:30px;line-height:40px border:2px solid | 2 2 64
+tbl font-size:30px;line-height:40px vertical-align:text-top | 0 0 60
+tbl font-size:30px;line-height:40px vertical-align:4px | 0 0 60
+tbl font-size:30px;line-height:40px vertical-align:super | 0 0 60
+tbl vertical-align:top;height:50px  | 0 0 70
+tbl vertical-align:top;height:50px padding:3px 0 | 3 3 76
+tbl vertical-align:top;height:50px height:40px | 0 0 70
+tbl vertical-align:top;height:50px vertical-align:top | 0 0 70
+tbl vertical-align:top;height:50px border:2px solid | 2 2 74
+tbl vertical-align:top;height:50px vertical-align:text-top | 0 0 70
+tbl vertical-align:top;height:50px vertical-align:4px | 0 0 70
+tbl vertical-align:top;height:50px vertical-align:super | 0 0 70
+tbl vertical-align:bottom;height:50px  | 0 0 70
+tbl vertical-align:bottom;height:50px padding:3px 0 | 3 3 76
+tbl vertical-align:bottom;height:50px height:40px | 0 0 70
+tbl vertical-align:bottom;height:50px vertical-align:top | 0 0 70
+tbl vertical-align:bottom;height:50px border:2px solid | 2 2 74
+tbl vertical-align:bottom;height:50px vertical-align:text-top | 0 0 70
+tbl vertical-align:bottom;height:50px vertical-align:4px | 0 0 70
+tbl vertical-align:bottom;height:50px vertical-align:super | 0 0 70
+tbl padding-top:20px  | 0 0 60
+tbl padding-top:20px padding:3px 0 | 3 3 66
+tbl padding-top:20px height:40px | 0 0 60
+tbl padding-top:20px vertical-align:top | 0 0 60
+tbl padding-top:20px border:2px solid | 2 2 64
+tbl padding-top:20px vertical-align:text-top | 0 0 60
+tbl padding-top:20px vertical-align:4px | 0 0 60
+tbl padding-top:20px vertical-align:super | 0 0 60
+flx font-size:30px;line-height:40px  | 18 16 40
+flx font-size:30px;line-height:40px padding:3px 0 | 18 16 40
+flx font-size:30px;line-height:40px height:40px | 18 16 40
+flx font-size:30px;line-height:40px vertical-align:top | 0 16 40
+flx font-size:30px;line-height:40px border:2px solid | 18 16 40
+flx font-size:30px;line-height:40px vertical-align:text-top | 18 16 40
+flx font-size:30px;line-height:40px vertical-align:4px | 18 16 40
+flx font-size:30px;line-height:40px vertical-align:super | 18 16 40
+flx vertical-align:top;height:50px  | 3 1 50
+flx vertical-align:top;height:50px padding:3px 0 | 3 1 50
+flx vertical-align:top;height:50px height:40px | 3 1 50
+flx vertical-align:top;height:50px vertical-align:top | 0 1 50
+flx vertical-align:top;height:50px border:2px solid | 3 1 50
+flx vertical-align:top;height:50px vertical-align:text-top | 3 1 50
+flx vertical-align:top;height:50px vertical-align:4px | 3 1 50
+flx vertical-align:top;height:50px vertical-align:super | 3 1 50
+flx vertical-align:bottom;height:50px  | 3 1 50
+flx vertical-align:bottom;height:50px padding:3px 0 | 3 1 50
+flx vertical-align:bottom;height:50px height:40px | 3 1 50
+flx vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+flx vertical-align:bottom;height:50px border:2px solid | 3 1 50
+flx vertical-align:bottom;height:50px vertical-align:text-top | 3 1 50
+flx vertical-align:bottom;height:50px vertical-align:4px | 3 1 50
+flx vertical-align:bottom;height:50px vertical-align:super | 3 1 50
+flx padding-top:20px  | 23 21 40
+flx padding-top:20px padding:3px 0 | 23 21 40
+flx padding-top:20px height:40px | 23 21 40
+flx padding-top:20px vertical-align:top | 0 21 40
+flx padding-top:20px border:2px solid | 23 21 40
+flx padding-top:20px vertical-align:text-top | 23 21 40
+flx padding-top:20px vertical-align:4px | 23 21 40
+flx padding-top:20px vertical-align:super | 23 21 40
+fli font-size:30px;line-height:40px  | 20 16 40
+fli font-size:30px;line-height:40px padding:3px 0 | 20 16 40
+fli font-size:30px;line-height:40px height:40px | 20 16 40
+fli font-size:30px;line-height:40px vertical-align:top | 0 16 40
+fli font-size:30px;line-height:40px border:2px solid | 20 16 40
+fli font-size:30px;line-height:40px vertical-align:text-top | 20 16 40
+fli font-size:30px;line-height:40px vertical-align:4px | 20 16 40
+fli font-size:30px;line-height:40px vertical-align:super | 20 16 40
+fli vertical-align:top;height:50px  | 5 1 50
+fli vertical-align:top;height:50px padding:3px 0 | 5 1 50
+fli vertical-align:top;height:50px height:40px | 5 1 50
+fli vertical-align:top;height:50px vertical-align:top | 0 1 50
+fli vertical-align:top;height:50px border:2px solid | 5 1 50
+fli vertical-align:top;height:50px vertical-align:text-top | 5 1 50
+fli vertical-align:top;height:50px vertical-align:4px | 5 1 50
+fli vertical-align:top;height:50px vertical-align:super | 5 1 50
+fli vertical-align:bottom;height:50px  | 5 1 50
+fli vertical-align:bottom;height:50px padding:3px 0 | 5 1 50
+fli vertical-align:bottom;height:50px height:40px | 5 1 50
+fli vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+fli vertical-align:bottom;height:50px border:2px solid | 5 1 50
+fli vertical-align:bottom;height:50px vertical-align:text-top | 5 1 50
+fli vertical-align:bottom;height:50px vertical-align:4px | 5 1 50
+fli vertical-align:bottom;height:50px vertical-align:super | 5 1 50
+fli padding-top:20px  | 25 21 40
+fli padding-top:20px padding:3px 0 | 25 21 40
+fli padding-top:20px height:40px | 25 21 40
+fli padding-top:20px vertical-align:top | 0 21 40
+fli padding-top:20px border:2px solid | 25 21 40
+fli padding-top:20px vertical-align:text-top | 25 21 40
+fli padding-top:20px vertical-align:4px | 25 21 40
+fli padding-top:20px vertical-align:super | 25 21 40
+ov font-size:30px;line-height:40px  | 16 16 40
+ov font-size:30px;line-height:40px padding:3px 0 | 16 16 40
+ov font-size:30px;line-height:40px height:40px | 16 16 40
+ov font-size:30px;line-height:40px vertical-align:top | 0 16 40
+ov font-size:30px;line-height:40px border:2px solid | 16 16 40
+ov font-size:30px;line-height:40px vertical-align:text-top | 16 16 40
+ov font-size:30px;line-height:40px vertical-align:4px | 16 16 40
+ov font-size:30px;line-height:40px vertical-align:super | 16 16 40
+ov vertical-align:top;height:50px  | 1 1 50
+ov vertical-align:top;height:50px padding:3px 0 | 3 3 50
+ov vertical-align:top;height:50px height:40px | 1 1 50
+ov vertical-align:top;height:50px vertical-align:top | 0 1 50
+ov vertical-align:top;height:50px border:2px solid | 2 2 50
+ov vertical-align:top;height:50px vertical-align:text-top | 1 1 50
+ov vertical-align:top;height:50px vertical-align:4px | 1 1 50
+ov vertical-align:top;height:50px vertical-align:super | 1 1 50
+ov vertical-align:bottom;height:50px  | 1 1 50
+ov vertical-align:bottom;height:50px padding:3px 0 | 3 3 50
+ov vertical-align:bottom;height:50px height:40px | 1 1 50
+ov vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+ov vertical-align:bottom;height:50px border:2px solid | 2 2 50
+ov vertical-align:bottom;height:50px vertical-align:text-top | 1 1 50
+ov vertical-align:bottom;height:50px vertical-align:4px | 1 1 50
+ov vertical-align:bottom;height:50px vertical-align:super | 1 1 50
+ov padding-top:20px  | 21 21 40
+ov padding-top:20px padding:3px 0 | 21 21 40
+ov padding-top:20px height:40px | 21 21 40
+ov padding-top:20px vertical-align:top | 0 21 40
+ov padding-top:20px border:2px solid | 21 21 40
+ov padding-top:20px vertical-align:text-top | 21 21 40
+ov padding-top:20px vertical-align:4px | 21 21 40
+ov padding-top:20px vertical-align:super | 21 21 40
+mix font-size:30px;line-height:40px  | 5 16 40
+mix font-size:30px;line-height:40px padding:3px 0 | 5 16 40
+mix font-size:30px;line-height:40px height:40px | 5 16 40
+mix font-size:30px;line-height:40px vertical-align:top | 0 16 40
+mix font-size:30px;line-height:40px border:2px solid | 5 16 40
+mix font-size:30px;line-height:40px vertical-align:text-top | 5 16 40
+mix font-size:30px;line-height:40px vertical-align:4px | 5 16 40
+mix font-size:30px;line-height:40px vertical-align:super | 5 16 40
+mix vertical-align:top;height:50px  | 0 11 50
+mix vertical-align:top;height:50px padding:3px 0 | 3 14 50
+mix vertical-align:top;height:50px height:40px | 0 11 50
+mix vertical-align:top;height:50px vertical-align:top | 0 1 50
+mix vertical-align:top;height:50px border:2px solid | 2 13 50
+mix vertical-align:top;height:50px vertical-align:text-top | 0 11 50
+mix vertical-align:top;height:50px vertical-align:4px | 0 11 50
+mix vertical-align:top;height:50px vertical-align:super | 0 11 50
+mix vertical-align:bottom;height:50px  | 0 11 50
+mix vertical-align:bottom;height:50px padding:3px 0 | 3 14 50
+mix vertical-align:bottom;height:50px height:40px | 0 11 50
+mix vertical-align:bottom;height:50px vertical-align:top | 0 1 50
+mix vertical-align:bottom;height:50px border:2px solid | 2 13 50
+mix vertical-align:bottom;height:50px vertical-align:text-top | 0 11 50
+mix vertical-align:bottom;height:50px vertical-align:4px | 0 11 50
+mix vertical-align:bottom;height:50px vertical-align:super | 0 11 50
+mix padding-top:20px  | 10 21 40
+mix padding-top:20px padding:3px 0 | 10 21 43
+mix padding-top:20px height:40px | 10 21 40
+mix padding-top:20px vertical-align:top | 0 21 40
+mix padding-top:20px border:2px solid | 10 21 42
+mix padding-top:20px vertical-align:text-top | 10 21 40
+mix padding-top:20px vertical-align:4px | 10 21 40
+mix padding-top:20px vertical-align:super | 10 21 40
+imt font-size:30px;line-height:40px  | 21 16 40
+imt font-size:30px;line-height:40px padding:3px 0 | 21 16 40
+imt font-size:30px;line-height:40px height:40px | 21 16 40
+imt font-size:30px;line-height:40px vertical-align:top | 6 16 40
+imt font-size:30px;line-height:40px border:2px solid | 21 16 40
+imt font-size:30px;line-height:40px vertical-align:text-top | 21 16 40
+imt font-size:30px;line-height:40px vertical-align:4px | 21 16 40
+imt font-size:30px;line-height:40px vertical-align:super | 21 16 40
+imt vertical-align:top;height:50px  | 6 1 50
+imt vertical-align:top;height:50px padding:3px 0 | 9 4 50
+imt vertical-align:top;height:50px height:40px | 6 1 50
+imt vertical-align:top;height:50px vertical-align:top | 6 1 50
+imt vertical-align:top;height:50px border:2px solid | 8 3 50
+imt vertical-align:top;height:50px vertical-align:text-top | 6 1 50
+imt vertical-align:top;height:50px vertical-align:4px | 6 1 50
+imt vertical-align:top;height:50px vertical-align:super | 6 1 50
+imt vertical-align:bottom;height:50px  | 6 1 50
+imt vertical-align:bottom;height:50px padding:3px 0 | 9 4 50
+imt vertical-align:bottom;height:50px height:40px | 6 1 50
+imt vertical-align:bottom;height:50px vertical-align:top | 6 1 50
+imt vertical-align:bottom;height:50px border:2px solid | 8 3 50
+imt vertical-align:bottom;height:50px vertical-align:text-top | 6 1 50
+imt vertical-align:bottom;height:50px vertical-align:4px | 6 1 50
+imt vertical-align:bottom;height:50px vertical-align:super | 6 1 50
+imt padding-top:20px  | 26 21 40
+imt padding-top:20px padding:3px 0 | 26 21 43
+imt padding-top:20px height:40px | 26 21 40
+imt padding-top:20px vertical-align:top | 6 21 40
+imt padding-top:20px border:2px solid | 26 21 42
+imt padding-top:20px vertical-align:text-top | 26 21 40
+imt padding-top:20px vertical-align:4px | 26 21 40
+imt padding-top:20px vertical-align:super | 26 21 40

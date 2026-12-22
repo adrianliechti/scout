@@ -264,6 +264,22 @@ func calcParseFn(name string, args []cssValue, depth int) (*calcNode, calcStatus
 			fn.fn, parts = "max", parts[:2]
 		}
 	case "min", "max", "hypot":
+	case "progress":
+		if len(parts) != 3 {
+			return nil, calcInvalid
+		}
+	case "random", cssRandomFn:
+		// random(fixed <number>, min, max, step?)
+		fn.fn = "random"
+		p := cssTrimWS(parts[0])
+		if len(parts) < 3 || len(parts) > 4 || len(p) == 0 || !p[0].isIdent("fixed") {
+			return nil, calcInvalid
+		}
+		p = cssTrimWS(p[1:])
+		if len(p) != 1 || !p[0].isToken(tkNumber) || p[0].tok.num < 0 || p[0].tok.num > 1 {
+			return nil, calcInvalid
+		}
+		fn.mode, parts = strconv.FormatFloat(p[0].tok.num, 'g', -1, 64), parts[1:]
 	case "mod", "rem", "atan2", "pow":
 		if len(parts) != 2 {
 			return nil, calcInvalid
@@ -317,7 +333,14 @@ func (n *calcNode) typeFunc() bool {
 		return true
 	}
 	switch n.fn {
-	case "min", "max", "clamp", "hypot", "mod", "rem", "round":
+	case "progress":
+		for _, x := range k[1:] {
+			if x.typ.exp != k[0].typ.exp {
+				return false
+			}
+		}
+		n.typ = calcType{}
+	case "min", "max", "clamp", "hypot", "mod", "rem", "round", "random":
 		t, ok := same()
 		if !ok || n.fn == "round" && len(k) == 1 && !t.isNumber() {
 			return false
@@ -723,7 +746,7 @@ func (e *calcEnv) fn(n *calcNode) *calcNode {
 		case i > 0 && k.unit != unit:
 			ok = false
 		case k.unit == "%":
-			ok = e.computed && (n.fn == "min" || n.fn == "max" || n.fn == "clamp")
+			ok = e.computed && (n.fn == "min" || n.fn == "max" || n.fn == "clamp" || n.fn == "random")
 		case k.unit != "" && !calcCanonical(k.unit):
 			ok = false
 		}
@@ -739,7 +762,7 @@ func (e *calcEnv) fn(n *calcNode) *calcNode {
 		}
 		v := calcApply(n.fn, n.mode, args, unit == "deg")
 		switch n.fn {
-		case "sign", "sin", "cos", "tan", "pow", "sqrt", "log", "exp":
+		case "sign", "sin", "cos", "tan", "pow", "sqrt", "log", "exp", "progress":
 			unit = ""
 		case "asin", "acos", "atan", "atan2":
 			unit = "deg"
@@ -784,6 +807,22 @@ func calcApply(fn, mode string, a []float64, deg bool) float64 {
 			b = a[1]
 		}
 		return calcRound(mode, a[0], b)
+	case "progress":
+		if a[1] == a[2] {
+			if a[0] > a[1] {
+				return 1
+			}
+			return 0
+		}
+		return math.Max(0, math.Min(1, (a[0]-a[1])/(a[2]-a[1])))
+	case "random":
+		r, _ := strconv.ParseFloat(mode, 64)
+		lo, hi := a[0], math.Max(a[0], a[1])
+		if len(a) > 2 && a[2] > 0 {
+			n := math.Floor((hi-lo)/a[2] + 1e-9)
+			return lo + a[2]*math.Min(n, math.Floor(r*(n+1)))
+		}
+		return lo + r*(hi-lo)
 	case "mod", "rem":
 		x, y := a[0], a[1]
 		if y == 0 || math.IsInf(x, 0) {
@@ -980,6 +1019,9 @@ func (n *calcNode) str(nested bool) string {
 		b.WriteString(n.fn)
 		b.WriteByte('(')
 		if n.mode != "" {
+			if n.fn == "random" {
+				b.WriteString("fixed ")
+			}
 			b.WriteString(n.mode)
 			b.WriteString(", ")
 		}

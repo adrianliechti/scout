@@ -54,6 +54,7 @@ type eventState struct {
 	legacy           bool // typ is the legacy type for now (prefixedEvents)
 	path             []evPathEntry
 	fields           map[string]js.Value
+	mouse            *mouseRelation // MouseEvent: offsetX, layerX...
 	class            string
 	targetRanges     []js.Value // InputEvent
 	// worldObjs are the event's objects in the document's worlds, the
@@ -344,6 +345,7 @@ func (c *Context) installEventClasses() {
 			}
 			name := f.name
 			floor := d.name == "MouseEvent" && isMouseCoord(name)
+			relative := name == "offsetX" || name == "offsetY" || name == "layerX" || name == "layerY"
 			isRelated := name == "relatedTarget"
 			isSource := name == "source" && (d.name == "CommandEvent" || d.name == "ToggleEvent")
 			anyType := f.conv == 'a' // keeps an undefined set on purpose (a message's data)
@@ -351,6 +353,9 @@ func (c *Context) installEventClasses() {
 				es := st(this)
 				if isRelated && es.dispatching && !es.relatedTarget.IsUndefined() {
 					return c.own(es.relatedTarget), nil
+				}
+				if relative {
+					return js.Number(c.mouseRelative(es, name)), nil
 				}
 				if isSource {
 					// retargeted against the current target (none outside
@@ -795,14 +800,14 @@ func (c *Context) defineIsTrusted(o *js.Object) {
 }
 
 // deriveMouseCoords sets the MouseEvent attributes computed from the client
-// coordinates (no scrolling, no target box yet).
+// coordinates; the page's are the same for an event without a view.
 func (c *Context) deriveMouseCoords(es *eventState) {
 	x, y := nilToNull(es.fields["clientX"]), nilToNull(es.fields["clientY"])
-	for _, k := range []string{"x", "pageX", "offsetX", "layerX"} {
-		es.fields[k] = x
-	}
-	for _, k := range []string{"y", "pageY", "offsetY", "layerY"} {
-		es.fields[k] = y
+	es.fields["x"], es.fields["y"] = x, y
+	es.fields["pageX"], es.fields["pageY"] = x, y
+	if v := es.fields["view"]; v.IsObject() {
+		sx, sy := c.windowScroll()
+		es.fields["pageX"], es.fields["pageY"] = js.Number(toNum(x)+sx), js.Number(toNum(y)+sy)
 	}
 }
 

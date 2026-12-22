@@ -1,0 +1,11 @@
+207	q writing-mode:vertical-rl;height:200px;width:auto position:absolute | -1440 0 1440 720 0 200
+208	q writing-mode:vertical-rl;height:200px;width:auto position:absolute;left:10px;right:10px | 10 0 1440 720 0 200
+236	q writing-mode:vertical-rl;height:200px;width:auto;display:flex position:absolute | -1440 0 1440 720 0 200
+237	q writing-mode:vertical-rl;height:200px;width:auto;display:flex position:absolute;left:10px;right:10px | 10 0 1440 720 0 200
+323	q writing-mode:vertical-lr;height:80px;width:100px;display:grid position:absolute | 0 0 1440 720 100 80
+324	q writing-mode:vertical-lr;height:80px;width:100px;display:grid position:absolute;left:10px;right:10px | 10 0 1440 720 100 80
+350	q display:table-cell;width:auto display:block | 0 0 0 0 0 155
+351	q display:table-cell;width:auto float:right | 0 0 0 0 0 155
+355	q display:table-cell;width:auto max-width:10px;max-height:30px;display:block | 0 0 0 0 0 155
+356	q display:table-cell;width:auto justify-self:stretch;display:block | 0 0 0 0 0 155
+357	q display:table-cell;width:auto margin:auto;display:block | 0 0 0 0 0 155

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<style>
+@property --reg { syntax: "<length>"; inherits: true; initial-value: 0px }
+@property --num { syntax: "<number>"; inherits: true; initial-value: 0 }
+@function --double(--v <length>) returns <length> { result: calc(var(--v) * 2) }
+@function --def(--a: 7px, --b: var(--a)) { result: calc(var(--a) + var(--b)) }
+@function --loc() { --y: 5px; --z: calc(var(--y) + var(--outer, 1px)); result: var(--z) }
+@function --med() { result: 1px; @media (width > 100px) { result: 22px } @media (width < 100px) { result: 33px } @supports (width: 1px) { --q: 1 } }
+@function --list(--l) { result: var(--l) }
+@function --noresult() { --a: 1px }
+@function --bad() returns <length> { result: red }
+@function --nest(--v <length>) { result: calc(--double(var(--v)) + 1px) }
+@function --rec(--v) { result: --rec(var(--v)) }
+@function --ov() { result: 1px } @function --ov() { result: 2px }
+@layer hi { @function --lay() { result: 9px } } @function --lay() { result: 4px }
+@function --sib() { result: calc(sibling-index() * 10px) }
+@function --iff(--v) { result: if(style(--v: a): 1px; style(--v: b): 2px; else: 3px) }
+@function --ctx() { result: calc(var(--outer) * 3) }
+@function --typed(--v <number>: 3, --c type(<color> | none)) returns type(<length> | <color>) { result: calc(var(--v) * 1px) }
+@function --unit(--v <length>) { result: var(--v) }
+#h { width: 1000px; font-size: 20px; --outer: 3px }
+#h > * { font-size: 10px }
+</style>
+<div id=h></div>

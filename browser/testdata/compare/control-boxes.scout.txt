@@ -1,0 +1,177 @@
+150	m direction:rtl writing-mode:vertical-rl;display:block | 0 0 16 80 300 80
+224	b  writing-mode:vertical-rl | 0 0 21 64 300 69
+249	b display:flex;height:60px writing-mode:vertical-rl | 0 0 21 60 300 60
+250	b display:flex;height:60px writing-mode:vertical-rl;display:block | 0 0 21 60 300 60
+274	b display:grid;height:60px writing-mode:vertical-rl | 0 0 300 64 300 60
+275	b display:grid;height:60px writing-mode:vertical-rl;display:block | 0 0 300 64 300 60
+324	b width:12px writing-mode:vertical-rl | 0 0 21 64 12 69
+349	b direction:rtl writing-mode:vertical-rl | 279 0 21 64 300 69
+350	b direction:rtl writing-mode:vertical-rl;display:block | 0 0 21 64 300 64
+374	b display:inline-block;width:auto writing-mode:vertical-rl | 0 0 21 64 21 69
+399	b display:table-cell writing-mode:vertical-rl | 0 0 21 64 300 69
+401	a   | 0 0 162 36 300 41
+402	a  font-size:32px | 0 0 342 80 300 85
+403	a  height:auto | 0 0 162 36 300 41
+404	a  height:auto;width:auto | 0 0 162 36 300 41
+405	a  display:block;height:auto | 0 0 162 36 300 36
+406	a  appearance:none | 0 0 162 36 300 41
+407	a  appearance:none;width:auto;display:block;height:auto | 0 0 162 36 300 36
+409	a  display:block;overflow-y:clip | 0 0 146 36 300 36
+410	a  overflow-x:hidden | 0 0 162 36 300 41
+411	a  position:absolute;width:auto;height:auto | 0 0 162 36 300 0
+412	a  float:left;width:auto | 0 0 162 36 300 0
+414	a  justify-self:start;display:block | 0 0 162 36 300 36
+415	a  align-self:stretch;height:auto | 0 0 162 36 300 41
+416	a  align-self:start | 0 0 162 36 300 41
+417	a  border:3px solid;padding:2px 5px;display:block | 0 0 172 40 300 40
+418	a  border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 40 300 40
+419	a  margin:3px 10px;display:block;width:auto | 10 0 162 36 300 36
+420	a  margin-left:auto;display:block | 138 0 162 36 300 36
+421	a  aspect-ratio:2;display:block | 0 0 162 84 300 84
+424	a  writing-mode:vertical-rl | 0 0 36 162 300 167
+425	a  writing-mode:vertical-rl;display:block | 0 0 36 162 300 162
+426	a display:flex;height:60px  | 0 0 162 60 300 60
+428	a display:flex;height:60px height:auto | 0 0 162 60 300 60
+429	a display:flex;height:60px height:auto;width:auto | 0 0 162 60 300 60
+430	a display:flex;height:60px display:block;height:auto | 0 0 162 60 300 60
+431	a display:flex;height:60px appearance:none | 0 0 162 60 300 60
+432	a display:flex;height:60px appearance:none;width:auto;display:block;height:auto | 0 0 162 60 300 60
+434	a display:flex;height:60px display:block;overflow-y:clip | 0 0 146 60 300 60
+435	a display:flex;height:60px overflow-x:hidden | 0 0 162 60 300 60
+436	a display:flex;height:60px position:absolute;width:auto;height:auto | 0 0 162 36 300 60
+437	a display:flex;height:60px float:left;width:auto | 0 0 162 60 300 60
+438	a display:flex;height:60px justify-self:stretch;display:block | 0 0 162 60 300 60
+439	a display:flex;height:60px justify-self:start;display:block | 0 0 162 60 300 60
+440	a display:flex;height:60px align-self:stretch;height:auto | 0 0 162 60 300 60
+441	a display:flex;height:60px align-self:start | 0 0 162 36 300 60
+442	a display:flex;height:60px border:3px solid;padding:2px 5px;display:block | 0 0 172 60 300 60
+443	a display:flex;height:60px border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 60 300 60
+444	a display:flex;height:60px margin:3px 10px;display:block;width:auto | 10 3 162 54 300 60
+445	a display:flex;height:60px margin-left:auto;display:block | 138 0 162 60 300 60
+461	a display:grid;height:60px position:absolute;width:auto;height:auto | 0 0 162 36 300 60
+464	a display:grid;height:60px justify-self:start;display:block | 0 0 162 60 300 60
+470	a display:grid;height:60px margin-left:auto;display:block | 138 0 162 60 300 60
+476	a display:grid;grid-template-columns:auto 1fr;gap:4px  | 0 0 162 36 300 36
+478	a display:grid;grid-template-columns:auto 1fr;gap:4px height:auto | 0 0 162 36 300 36
+479	a display:grid;grid-template-columns:auto 1fr;gap:4px height:auto;width:auto | 0 0 162 36 300 36
+480	a display:grid;grid-template-columns:auto 1fr;gap:4px display:block;height:auto | 0 0 162 36 300 36
+481	a display:grid;grid-template-columns:auto 1fr;gap:4px appearance:none | 0 0 162 36 300 36
+482	a display:grid;grid-template-columns:auto 1fr;gap:4px appearance:none;width:auto;display:block;height:auto | 0 0 162 36 300 36
+483	a display:grid;grid-template-columns:auto 1fr;gap:4px width:50% | 0 0 87 36 300 36
+484	a display:grid;grid-template-columns:auto 1fr;gap:4px display:block;overflow-y:clip | 0 0 146 36 300 36
+485	a display:grid;grid-template-columns:auto 1fr;gap:4px overflow-x:hidden | 0 0 162 36 300 36
+486	a display:grid;grid-template-columns:auto 1fr;gap:4px position:absolute;width:auto;height:auto | 0 0 162 36 300 20
+487	a display:grid;grid-template-columns:auto 1fr;gap:4px float:left;width:auto | 0 0 162 36 300 36
+488	a display:grid;grid-template-columns:auto 1fr;gap:4px justify-self:stretch;display:block | 0 0 162 36 300 36
+489	a display:grid;grid-template-columns:auto 1fr;gap:4px justify-self:start;display:block | 0 0 162 36 300 36
+490	a display:grid;grid-template-columns:auto 1fr;gap:4px align-self:stretch;height:auto | 0 0 162 36 300 36
+491	a display:grid;grid-template-columns:auto 1fr;gap:4px align-self:start | 0 0 162 36 300 36
+492	a display:grid;grid-template-columns:auto 1fr;gap:4px border:3px solid;padding:2px 5px;display:block | 0 0 172 40 300 40
+493	a display:grid;grid-template-columns:auto 1fr;gap:4px border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 40 300 40
+494	a display:grid;grid-template-columns:auto 1fr;gap:4px margin:3px 10px;display:block;width:auto | 10 3 162 36 300 42
+495	a display:grid;grid-template-columns:auto 1fr;gap:4px margin-left:auto;display:block | 0 0 162 36 300 36
+496	a display:grid;grid-template-columns:auto 1fr;gap:4px aspect-ratio:2;display:block | 0 0 162 84 300 84
+497	a display:grid;grid-template-columns:auto 1fr;gap:4px min-width:90%;display:block | 0 0 162 36 300 36
+499	a display:grid;grid-template-columns:auto 1fr;gap:4px writing-mode:vertical-rl | 0 0 36 162 300 162
+500	a display:grid;grid-template-columns:auto 1fr;gap:4px writing-mode:vertical-rl;display:block | 0 0 36 162 300 162
+501	a width:12px  | 0 0 162 36 12 41
+502	a width:12px font-size:32px | 0 0 342 80 12 85
+503	a width:12px height:auto | 0 0 162 36 12 41
+504	a width:12px height:auto;width:auto | 0 0 162 36 12 41
+505	a width:12px display:block;height:auto | 0 0 162 36 12 36
+506	a width:12px appearance:none | 0 0 162 36 12 41
+507	a width:12px appearance:none;width:auto;display:block;height:auto | 0 0 162 36 12 36
+509	a width:12px display:block;overflow-y:clip | 0 0 146 36 12 36
+510	a width:12px overflow-x:hidden | 0 0 162 36 12 41
+511	a width:12px position:absolute;width:auto;height:auto | 0 0 162 36 12 0
+512	a width:12px float:left;width:auto | 0 0 162 36 12 0
+514	a width:12px justify-self:start;display:block | 0 0 162 36 12 36
+515	a width:12px align-self:stretch;height:auto | 0 0 162 36 12 41
+516	a width:12px align-self:start | 0 0 162 36 12 41
+517	a width:12px border:3px solid;padding:2px 5px;display:block | 0 0 172 40 12 40
+518	a width:12px border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 40 12 40
+519	a width:12px margin:3px 10px;display:block;width:auto | 10 0 162 36 12 36
+520	a width:12px margin-left:auto;display:block | 0 0 162 36 12 36
+521	a width:12px aspect-ratio:2;display:block | 0 0 162 84 12 84
+522	a width:12px min-width:90%;display:block | 0 0 162 36 12 36
+524	a width:12px writing-mode:vertical-rl | 0 0 36 162 12 167
+525	a width:12px writing-mode:vertical-rl;display:block | 0 0 36 162 12 162
+526	a direction:rtl  | 138 0 162 36 300 41
+527	a direction:rtl font-size:32px | -42 0 342 80 300 85
+528	a direction:rtl height:auto | 138 0 162 36 300 41
+529	a direction:rtl height:auto;width:auto | 138 0 162 36 300 41
+530	a direction:rtl display:block;height:auto | 138 0 162 36 300 36
+531	a direction:rtl appearance:none | 138 0 162 36 300 41
+532	a direction:rtl appearance:none;width:auto;display:block;height:auto | 138 0 162 36 300 36
+534	a direction:rtl display:block;overflow-y:clip | 154 0 146 36 300 36
+535	a direction:rtl overflow-x:hidden | 138 0 162 36 300 41
+536	a direction:rtl position:absolute;width:auto;height:auto | 138 0 162 36 300 0
+537	a direction:rtl float:left;width:auto | 0 0 162 36 300 0
+539	a direction:rtl justify-self:start;display:block | 138 0 162 36 300 36
+540	a direction:rtl align-self:stretch;height:auto | 138 0 162 36 300 41
+541	a direction:rtl align-self:start | 138 0 162 36 300 41
+542	a direction:rtl border:3px solid;padding:2px 5px;display:block | 128 0 172 40 300 40
+543	a direction:rtl border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 128 0 172 40 300 40
+544	a direction:rtl margin:3px 10px;display:block;width:auto | 128 0 162 36 300 36
+545	a direction:rtl margin-left:auto;display:block | 138 0 162 36 300 36
+546	a direction:rtl aspect-ratio:2;display:block | 138 0 162 84 300 84
+549	a direction:rtl writing-mode:vertical-rl | 264 0 36 162 300 167
+550	a direction:rtl writing-mode:vertical-rl;display:block | 0 0 36 162 300 162
+551	a display:inline-block;width:auto  | 0 0 162 36 162 41
+552	a display:inline-block;width:auto font-size:32px | 0 0 342 80 342 85
+553	a display:inline-block;width:auto height:auto | 0 0 162 36 162 41
+554	a display:inline-block;width:auto height:auto;width:auto | 0 0 162 36 162 41
+555	a display:inline-block;width:auto display:block;height:auto | 0 0 162 36 162 36
+556	a display:inline-block;width:auto appearance:none | 0 0 162 36 162 41
+557	a display:inline-block;width:auto appearance:none;width:auto;display:block;height:auto | 0 0 162 36 162 36
+558	a display:inline-block;width:auto width:50% | 0 0 87 36 162 41
+559	a display:inline-block;width:auto display:block;overflow-y:clip | 0 0 146 36 146 36
+560	a display:inline-block;width:auto overflow-x:hidden | 0 0 162 36 162 41
+561	a display:inline-block;width:auto position:absolute;width:auto;height:auto | 0 0 162 36 0 0
+562	a display:inline-block;width:auto float:left;width:auto | 0 0 162 36 162 36
+563	a display:inline-block;width:auto justify-self:stretch;display:block | 0 0 162 36 162 36
+564	a display:inline-block;width:auto justify-self:start;display:block | 0 0 162 36 162 36
+565	a display:inline-block;width:auto align-self:stretch;height:auto | 0 0 162 36 162 41
+566	a display:inline-block;width:auto align-self:start | 0 0 162 36 162 41
+567	a display:inline-block;width:auto border:3px solid;padding:2px 5px;display:block | 0 0 172 40 172 40
+568	a display:inline-block;width:auto border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 40 172 40
+569	a display:inline-block;width:auto margin:3px 10px;display:block;width:auto | 10 3 162 36 182 42
+570	a display:inline-block;width:auto margin-left:auto;display:block | 0 0 162 36 162 36
+571	a display:inline-block;width:auto aspect-ratio:2;display:block | 0 0 162 84 162 84
+572	a display:inline-block;width:auto min-width:90%;display:block | 0 0 162 36 162 36
+574	a display:inline-block;width:auto writing-mode:vertical-rl | 0 0 36 162 36 167
+575	a display:inline-block;width:auto writing-mode:vertical-rl;display:block | 0 0 36 162 36 162
+576	a display:table-cell  | 0 0 162 36 300 41
+577	a display:table-cell font-size:32px | 0 0 342 80 342 85
+578	a display:table-cell height:auto | 0 0 162 36 300 41
+579	a display:table-cell height:auto;width:auto | 0 0 162 36 300 41
+580	a display:table-cell display:block;height:auto | 0 0 162 36 300 36
+581	a display:table-cell appearance:none | 0 0 162 36 300 41
+582	a display:table-cell appearance:none;width:auto;display:block;height:auto | 0 0 162 36 300 36
+584	a display:table-cell display:block;overflow-y:clip | 0 0 146 36 300 36
+585	a display:table-cell overflow-x:hidden | 0 0 162 36 300 41
+586	a display:table-cell position:absolute;width:auto;height:auto | 0 0 162 36 300 0
+587	a display:table-cell float:left;width:auto | 0 0 162 36 300 36
+589	a display:table-cell justify-self:start;display:block | 0 0 162 36 300 36
+590	a display:table-cell align-self:stretch;height:auto | 0 0 162 36 300 41
+591	a display:table-cell align-self:start | 0 0 162 36 300 41
+592	a display:table-cell border:3px solid;padding:2px 5px;display:block | 0 0 172 40 300 40
+593	a display:table-cell border:3px solid;padding:2px 5px;display:block;box-sizing:content-box | 0 0 172 40 300 40
+594	a display:table-cell margin:3px 10px;display:block;width:auto | 10 3 162 36 300 42
+595	a display:table-cell margin-left:auto;display:block | 138 0 162 36 300 36
+596	a display:table-cell aspect-ratio:2;display:block | 0 0 162 84 300 84
+599	a display:table-cell writing-mode:vertical-rl | 0 0 36 162 300 167
+600	a display:table-cell writing-mode:vertical-rl;display:block | 0 0 36 162 300 162
+646	c display:flex;height:60px aspect-ratio:2;display:block | 0 0 13 60 300 60
+671	c display:grid;height:60px aspect-ratio:2;display:block | 0 0 300 13 300 60
+696	c display:grid;grid-template-columns:auto 1fr;gap:4px aspect-ratio:2;display:block | 0 0 13 13 300 20
+750	c direction:rtl writing-mode:vertical-rl;display:block | 0 0 13 13 300 13
+824	i  writing-mode:vertical-rl | 0 0 21 31 300 36
+846	i display:flex;height:60px aspect-ratio:2;display:block | 0 0 124 60 300 60
+871	i display:grid;height:60px aspect-ratio:2;display:block | 0 0 300 148 300 60
+896	i display:grid;grid-template-columns:auto 1fr;gap:4px aspect-ratio:2;display:block | 0 0 31 21 300 21
+924	i width:12px writing-mode:vertical-rl | 0 0 21 31 12 36
+949	i direction:rtl writing-mode:vertical-rl | 279 0 21 31 300 36
+950	i direction:rtl writing-mode:vertical-rl;display:block | 0 0 21 31 300 31
+974	i display:inline-block;width:auto writing-mode:vertical-rl | 0 0 21 31 21 36
+999	i display:table-cell writing-mode:vertical-rl | 0 0 21 31 300 36

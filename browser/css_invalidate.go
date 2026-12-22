@@ -268,6 +268,13 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 				after = t.FirstChild
 			}
 		}
+		if inv.st.siblingReads && cssHasElement(rec.added, rec.removed) {
+			for ch := t.FirstChild; ch != nil; ch = ch.NextSibling {
+				if es := inv.st.styles[ch]; es != nil && es.siblings {
+					inv.dropTree(ch)
+				}
+			}
+		}
 		const places = cssFeatNext | cssFeatAllNext | cssFeatPrev | cssFeatAllPrev
 		if inv.feat&places != 0 && cssHasElement(rec.added, rec.removed) && !inv.placesChanged(t, before, after) {
 			inv.siblings(before, after, inv.feat&cssFeatNext != 0, inv.feat&cssFeatAllNext != 0,
@@ -292,6 +299,11 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		}
 		if inv.scanOnly || inv.all {
 			return
+		}
+		// attr() read it
+		read := inv.st.attrReads[strings.ToLower(rec.attrName)]
+		if read {
+			inv.dropTree(t)
 		}
 		reslot := true
 		switch {
@@ -323,7 +335,7 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		}
 		names, only := inv.attrNames(t, rec)
 		if only && len(names) == 0 {
-			inv.inert = !reslot // no selector reads it, in :has() neither
+			inv.inert = !reslot && !read // no selector reads it, in :has() neither
 			return
 		}
 		if !only || !inv.namesChanged(t, names) {
@@ -1565,7 +1577,7 @@ func cssStateOf(pc pcKind) int {
 // false when it cannot tell.
 func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	k := old
-	k.focused, k.hovered, k.pressed, k.t = key.focused, key.hovered, key.pressed, key.t
+	k.focused, k.shown, k.hovered, k.pressed, k.t = key.focused, key.shown, key.hovered, key.pressed, key.t
 	if k != key || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
@@ -1574,7 +1586,7 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
 	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
 		{old.focused, key.focused}, {old.t, key.t}} {
-		if pair[0] == pair[1] {
+		if pair[0] == pair[1] && (g != stateFocus || old.shown == key.shown) {
 			continue
 		}
 		flips := c.cssStateFlips(pair[0], pair[1])

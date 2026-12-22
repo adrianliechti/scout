@@ -97,6 +97,10 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	default:
 		m.lh = fm.LineHeight
 	}
+	m.lh = math.Floor(float64(float32(m.lh))*64) / 64 // (a float, then a LayoutUnit)
+	if st.LineHeightMin {
+		m.lh = math.Max(m.lh, fm.LineHeight)
+	}
 	m.space = f.Advance(' ', size) + st.WordSpacing + st.LetterSpacing
 	if st.CentralBaseline() {
 		// vertical text aligns on the central baseline, halfway through

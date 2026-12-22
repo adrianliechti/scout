@@ -300,6 +300,7 @@ func (s *Styler) Style(n *html.Node) *layout.Style {
 		parent = s.Style(n.Parent)
 	}
 	st := s.compute(n, "", parent)
+	st.NativeAppearance = n.Data == "input"
 	s.styles[n] = st
 	return st
 }
@@ -967,15 +968,18 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			st.BgColor = c
 		}
 	case "text-decoration", "text-decoration-line":
-		st.Decoration = 0
+		d := layout.TextDecoration{Thickness: layout.DecoAuto, OffsetAuto: true, Color: st.Color}
 		if strings.Contains(lv, "underline") {
-			st.Decoration |= layout.DecoUnderline
+			d.Lines |= layout.DecoUnderline
 		}
 		if strings.Contains(lv, "line-through") {
-			st.Decoration |= layout.DecoLineThrough
+			d.Lines |= layout.DecoLineThrough
 		}
 		if strings.Contains(lv, "overline") {
-			st.Decoration |= layout.DecoOverline
+			d.Lines |= layout.DecoOverline
+		}
+		if st.Decorations = nil; d.Lines != 0 {
+			st.Decorations = []layout.TextDecoration{d}
 		}
 	case "list-style-type", "list-style":
 		st.ListStyleType = strings.Fields(lv + " disc")[0]

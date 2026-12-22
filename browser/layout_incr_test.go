@@ -70,6 +70,13 @@ body { font: 14px Arial; margin: 8px; width: 700px }
 .bef::before { content: "[" attr(data-x) "]" }
 .aft::after { content: counter(list-item) "!"; display: block }
 .cnt::before { content: counter(list-item) ". " }
+.ci { counter-increment: c }
+.cr { counter-reset: c 2 }
+.cu::before { content: counters(c, ".") open-quote }
+.cu::after { content: close-quote; counter-increment: c }
+.cs { contain: style }
+.sib { width: calc(20px * sibling-index()) }
+.atw { padding-left: attr(data-x px, 3px) }
 .li { display: list-item; list-style: decimal inside }
 .outside { list-style-position: outside }
 .ratio { aspect-ratio: 2; width: 50px }
@@ -114,7 +121,7 @@ const rnd = () => { state |= 0; state = state + 0x6D2B79F5 | 0; let t = Math.imu
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const pick = a => a[Math.floor(rnd() * a.length)];
 const classes = ['flex','grid','ib','blk','none','contents','abs','absauto','rel','sticky','fixed','fl','fr','clr','w','wp','h','hp',
-  'pad','mar','mneg','big','lh','nowrap','pre','ovh','ova','ell','grow','center','col','wrap','red','vis','op','tf','bef','aft','cnt',
+  'pad','mar','mneg','ci','cr','cu','cs','sib','atw','big','lh','nowrap','pre','ovh','ova','ell','grow','center','col','wrap','red','vis','op','tf','bef','aft','cnt',
   'li','outside','ratio','minc','maxc','bb','span2','ord','vam','vat','legacy','cq','cqc','par'];
 const tags = ['div','span','p','b','a','li','section','em','button'];
 const words = ['a','word','some longer words','x','text that is long enough to wrap in a narrow box','', ' ', '\n'];

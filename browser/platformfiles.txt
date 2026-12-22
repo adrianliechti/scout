@@ -84,7 +84,7 @@ reads AbortController AbortSignal Array Boolean CharacterData DOMException Date 
 file dom.js
 reads Attr DOMException DOMImplementation Document Node Object Set String Symbol TypeError WeakMap
 file cssom.js
-reads Array ArrayBuffer DOMException Event EventTarget Map Math Object Promise Set String Symbol TypeError Uint8Array WeakMap WeakRef
+reads Array ArrayBuffer DOMException Event EventTarget Math Object Promise Set String Symbol TypeError Uint8Array WeakMap WeakRef WeakSet
 lazy svg.js
 reads Array CSSStyleDeclaration DOMException DOMMatrix DOMPoint Element Map Math Number Object SVGElement SVGGradientElement SVGGraphicsElement SVGMarkerElement SVGSVGElement SVGTextContentElement SVGTextPathElement Set String Symbol TypeError WeakMap getComputedStyle parseFloat
 window SVGPointList:wc SVGTransformList:wc SVGLengthList:wc SVGNumberList:wc SVGStringList:wc SVGAnimatedTransformList:wc SVGAnimatedLengthList:wc SVGAnimatedNumberList:wc SVGLength:wc SVGAnimatedLength:wc SVGAngle:wc SVGNumber:wc SVGAnimatedNumber:wc SVGAnimatedEnumeration:wc SVGAnimatedString:wc SVGRect:wc SVGAnimatedRect:wc SVGPreserveAspectRatio:wc SVGAnimatedPreserveAspectRatio:wc SVGTransform:wc SVGUnitTypes:wc SVGPoint:wc SVGMatrix:wc

@@ -129,6 +129,9 @@ func (d *cssStyleDecl) get(name string) string {
 	if d.kind == sdComputed {
 		return cssExposedValue(name, d.c.cssComputedValue(d.n, d.pseudo, name))
 	}
+	if d.block().isFace() {
+		return d.block().get(name)
+	}
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
 		if name == "" {
@@ -159,7 +162,7 @@ func (d *cssStyleDecl) setProperty(name, value, priority string) {
 	d.readOnly(name)
 	if !strings.HasPrefix(name, "--") {
 		name = strings.ToLower(name)
-		if !cssKnownProperty(name) {
+		if !cssKnownProperty(name) && !(d.block().isFace() && cssFaceProperty(name) != "") {
 			return
 		}
 	}

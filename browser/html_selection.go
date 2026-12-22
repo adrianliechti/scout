@@ -139,9 +139,14 @@ func (c *Context) scrollFieldToCaret(n *html.Node) (layout.Rect, bool) {
 
 // showCaret scrolls the caret into view after the user typed or moved it.
 func (c *Context) showCaret(t *html.Node) {
-	if c.disposed || c.focused != t || !c.isConnected(t) {
-		return
+	if !c.disposed && c.focused == t && c.isConnected(t) {
+		c.scrollToCaret(t, "nearest")
 	}
+}
+
+// scrollToCaret scrolls the caret in t into view, aligned as how says, and
+// reports whether there is one.
+func (c *Context) scrollToCaret(t *html.Node, how string) bool {
 	if hasSelectableText(t) {
 		if cr, ok := c.scrollFieldToCaret(t); ok {
 			c.scrollRectIntoView(t, func(lt *layout.Tree) layout.Rect {
@@ -152,21 +157,25 @@ func (c *Context) showCaret(t *html.Node) {
 				box, in := lt.BoundingRect(t), b.ContentBox()
 				bb := b.BorderBox()
 				return layout.Rect{X: box.X + in.X - bb.X + cr.X, Y: box.Y + in.Y - bb.Y + cr.Y, W: cr.W, H: cr.H}
-			}, "nearest", "nearest", "auto", false)
+			}, how, how, "auto", reachAll)
+			return true
 		}
-		return
+		return false
+	}
+	if c.ranges == nil {
+		return false
 	}
 	r := c.docSelection().r
 	if r == nil {
-		return
+		return false
 	}
 	n, off := r.start.node, r.start.off
 	el := n
 	if n.Type != html.ElementNode {
 		el = c.flatParentElement(n)
 	}
-	if el == nil || n.Type != html.TextNode {
-		return
+	if el == nil || n.Type != html.TextNode || !containsNode(t, n) {
+		return false
 	}
 	c.scrollRectIntoView(el, func(lt *layout.Tree) layout.Rect {
 		cr, ok := lt.CaretRect(n, byteOffset16(n.Data, off))
@@ -174,7 +183,8 @@ func (c *Context) showCaret(t *html.Node) {
 			return lt.BoundingRect(el)
 		}
 		return cr
-	}, "nearest", "nearest", "auto", false)
+	}, how, how, "auto", reachAll)
+	return true
 }
 
 // selectionEnds returns the stationary anchor and moving end, in that order.
@@ -288,7 +298,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 			return js.Undefined, nil
 		}
 		setSelection(n, 0, math.MaxInt32, "none")
-		c.focus(n)
+		c.focusTo(n, focusHow{still: true})
 		return js.Undefined, nil
 	})
 	cl.method("setSelectionRange", func(call *js.Call) (js.Value, error) {

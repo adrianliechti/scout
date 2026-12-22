@@ -211,7 +211,7 @@ func TestFontFaceDescriptors(t *testing.T) {
 	base, _ := url.Parse("https://a.test/css/site.css")
 	var srcs []string
 	for _, s := range parseFontSrc(`local("Inter Regular"), url(a.eot) format("embedded-opentype"), url(b.woff2) format("woff2"),
-		url("c.ttf") format(truetype) tech(variations), url(d.ttf) tech(color-COLRv1), url(e.svg#f) format("svg"), url(/f.woff)`, base) {
+		url("c.ttf") format(truetype) tech(variations), url(d.ttf) tech(color-COLRv1), url(g.ttf) tech(color-SVG), url(e.svg#f) format("svg"), url(/f.woff)`, base) {
 		switch {
 		case s.url == nil:
 			srcs = append(srcs, "local")
@@ -221,7 +221,7 @@ func TestFontFaceDescriptors(t *testing.T) {
 	}
 	// (local() sources and unknown formats are passed over when loading;
 	// a technology scout lacks drops the source)
-	if got := strings.Join(srcs, " "); got != "local https://a.test/css/b.woff2 https://a.test/css/c.ttf https://a.test/f.woff" {
+	if got := strings.Join(srcs, " "); got != "local https://a.test/css/b.woff2 https://a.test/css/c.ttf https://a.test/css/d.ttf https://a.test/f.woff" {
 		t.Errorf("src: %s", got)
 	}
 }

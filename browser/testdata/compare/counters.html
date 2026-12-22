@@ -1,0 +1,15 @@
+<!DOCTYPE html><style>
+body{font:16px serif;margin:0} .c{counter-reset:s} .c h2{counter-reset:q;font:20px serif;margin:0} .c h2::before{counter-increment:s;content:counter(s) ". "} .c h3{font:16px serif;margin:0} .c h3::before{counter-increment:q;content:counter(s) "." counter(q, lower-roman) " "}
+ol.n{counter-reset:i;list-style:none;padding:0;margin:0} ol.n>li::before{counter-increment:i;content:counters(i,"-") ") "}
+.k{counter-set:z 7;counter-increment:z 2} span,b,i{display:inline-block} .k span::before{content:counter(z)} .none{display:none;counter-increment:z 100} .cont{display:contents;counter-increment:z 5}
+.li::before{content:counter(list-item) ":"} .rev::after{content:counter(list-item)}
+</style><div class=c><h2>a</h2><h3>x</h3><h3>y</h3><h2>b</h2><h3>z</h3></div>
+<ol class=n><li>a<ol class=n><li>b</li><li>c<ol class=n><li>d</li></ol></li></ol></li><li>e</li></ol>
+<div class=k><span></span><div class=none></div><span></span><div class=cont><span></span></div><span></span></div>
+<ol start=5><li class=li>a<li class=li>b<li value=20 class=li>c<li class=li>d</ol><ol reversed><li class=rev>a<li class=rev>b<li class=rev>c</ol><ul><li class=li>x<li class=li>y</ul>
+<style>q{font:30px Arial}.qq{quotes:"a" "bb" "ccc" "dddd"}.st{contain:style}.w::before{content:counter(w)}.w{counter-increment:w}</style>
+<div><q>x<q>y<q>z</q></q></q><span lang=fr><q>x<q>y</q></q></span><q class=qq>x<q>y<q>z</q></q></q><span lang=de><q>x</q></span></div>
+<div class=x><b class=w></b><b class=w></b><div class=st><b class=w></b></div><b class=w></b></div>
+<ol style="list-style:none;counter-reset:list-item 7"><li class=li>a<li class=li style="counter-increment:list-item 3">b<li class=li>c</ol>
+<table style="counter-reset:r"><tr style="counter-increment:r 11"><td class=tr>x</td></tr><tr style="counter-increment:r"><td class=tr>y</td></tr></table><style>.tr::before{content:counter(r,upper-roman)}</style>
+<i class=cs data-s=decimal></i><style>.cs::before{content:counter(v,lower-greek) counter(v,decimal-leading-zero) counter(v,upper-latin) counter(v,cjk-decimal) counter(v,arabic-indic) counter(v,none) counter(v,foo)}.cs{counter-reset:v 27;font:16px Arial}</style>

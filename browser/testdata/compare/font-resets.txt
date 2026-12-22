@@ -1,0 +1,22 @@
+a auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 20px Arial
+b normal | "kern" | "wght" 400 | none | none | small-caps | 0.5 | "TRK" | dark | text | none |  | 
+c auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 16px Arial
+d auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 12px Arial
+e normal | "kern" | "wght" 400 | none | normal | normal | 0.5 | "TRK" | dark | normal | none | normal | 
+f normal | "kern" | "wght" 400 | none | none | normal | 0.5 | "TRK" | dark | normal | none | none | 
+n normal | "kern" | "wght" 400 | none | none | normal | 0.5 | "TRK" | dark | normal | none | none | 
+g normal | "kern" | "wght" 400 | none | none | normal | 0.5 | "TRK" | dark | normal | none | none | 
+INPUT auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 13.3333px Arial
+SELECT auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 13.3333px Arial
+P normal | "kern" | "wght" 400 | none | none | small-caps | 0.5 | "TRK" | dark | text | none |  | 
+2
+A1 normal 320 700 normal U+0-10FFFF normal normal auto error; A2 italic normal normal U+0-10FFFF normal normal auto unloaded
+NetworkError: A network error occurred.
+loaded
+false
+false
+true
+3
+A1,A2,Z
+3
+1

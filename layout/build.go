@@ -456,12 +456,32 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	bd.fixup(b)
 }
 
+// summaryFirst returns the children of a <details> as it shows them: its
+// first <summary>, then the rest.
+func summaryFirst(kids []*html.Node) []*html.Node {
+	i := slices.IndexFunc(kids, func(c *html.Node) bool {
+		return c.Type == html.ElementNode && c.Namespace == "" && c.Data == "summary"
+	})
+	if i <= 0 {
+		return kids
+	}
+	out := make([]*html.Node, 0, len(kids))
+	out = append(out, kids[i])
+	out = append(out, kids[:i]...)
+	return append(out, kids[i+1:]...)
+}
+
 func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 	kidsOK := bd.kidsReusable(b)
-	for _, c := range bd.children(n) {
+	closed := n.Namespace == "" && n.Data == "details" && !hasAttr(n, "open") // (its elements have no display)
+	kids := bd.children(n)
+	if n.Namespace == "" && n.Data == "details" {
+		kids = summaryFirst(kids)
+	}
+	for _, c := range kids {
 		switch c.Type {
 		case html.TextNode:
-			if c.Data == "" {
+			if c.Data == "" || closed {
 				continue
 			}
 			t := &Box{Node: c, Style: st, kind: kText, inlineLevel: true, styleOf: n}
@@ -619,26 +639,16 @@ func (bd *builder) markerText(n *html.Node, st *Style) string {
 	if strings.HasPrefix(typ, "\"") || strings.HasPrefix(typ, "'") {
 		return strings.Trim(typ, "\"'")
 	}
-	v := bd.ordinal(n)
-	var s string
-	switch typ {
-	case "lower-alpha", "lower-latin":
-		s = alpha(v, 'a')
-	case "upper-alpha", "upper-latin":
-		s = alpha(v, 'A')
-	case "lower-roman":
-		s = strings.ToLower(roman(v))
-	case "upper-roman":
-		s = roman(v)
-	case "decimal-leading-zero":
-		s = strconv.Itoa(v)
-		if v >= 0 && v < 10 {
-			s = "0" + s
-		}
-	default:
-		s = strconv.Itoa(v)
+	return CounterText(typ, bd.ordinal(n)) + counterSuffix(typ)
+}
+
+// counterSuffix returns what follows the number in a list item's marker.
+func counterSuffix(style string) string {
+	switch {
+	case style == "cjk-decimal", strings.HasPrefix(style, "hiragana"), strings.HasPrefix(style, "katakana"):
+		return "、"
 	}
-	return s + "."
+	return "."
 }
 
 // ordinal returns a list item's number: <ol start>, reversed and <li value>.
@@ -676,19 +686,6 @@ func (bd *builder) ordinal(n *html.Node) int {
 		bd.counter[list] = next + 1
 	}
 	return next
-}
-
-func alpha(v int, base rune) string {
-	if v <= 0 {
-		return strconv.Itoa(v)
-	}
-	var out []rune
-	for v > 0 {
-		v--
-		out = append([]rune{base + rune(v%26)}, out...)
-		v /= 26
-	}
-	return string(out)
 }
 
 func roman(v int) string {
@@ -1025,7 +1022,7 @@ func (bd *builder) fixupTable(b *Box) {
 			rows = nil
 			b.add(c)
 		case c.kind == kRow || c.kind == kCell || !isWhitespaceText(c) && c.kind != kText || c.kind == kText && !isWhitespaceText(c):
-			if c.Style.isOutOfFlow() {
+			if c.isOutOfFlow() {
 				b.add(c)
 				continue
 			}

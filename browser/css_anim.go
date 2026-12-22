@@ -325,7 +325,7 @@ func (c *Context) cssEffectValues(e *cssEffect, base *cssElemStyle, now float64,
 	if !ok {
 		return
 	}
-	if e.cParent != base.parent || !cssSameMatched(e.cBase, base.matched) {
+	if e.cParent != base.parent || !c.cssState().sameMatched(e.cBase, base.matched) {
 		e.cBase, e.cParent = base.matched, base.parent
 		for _, f := range e.frames {
 			f.es = nil
@@ -464,7 +464,7 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 		if before == nil {
 			before = a.last[n]
 		}
-		if before == nil || old != nil && old.changed == nil && cssSameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
+		if before == nil || old != nil && old.changed == nil && st.sameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
 			a.last[n] = es
 			return
 		}
@@ -546,7 +546,7 @@ func (c *Context) cssAnimSample(a *cssAnimState, k cssStyleKey, ae *cssAnimElem,
 	}
 	now := a.sampled
 	base := ae.base
-	if base == nil || base.parent != es.parent || !cssSameMatched(base.matched, es.matched) {
+	if base == nil || base.parent != es.parent || !c.cssState().sameMatched(base.matched, es.matched) {
 		base = &cssElemStyle{n: k.n, pseudo: k.pseudo, matched: es.matched, parent: es.parent}
 		ae.base = base
 	}

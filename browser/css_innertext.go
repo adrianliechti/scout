@@ -497,6 +497,7 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 	if pos == "fixed" || c.inTopLayer(n) {
 		return nil
 	}
+	zoom := c.zoomOf(n)
 	// the trees n is in (shadow-including ancestors' roots)
 	trees := map[*html.Node]bool{}
 	for r := rootOf(n); r != nil && !trees[r]; {
@@ -524,6 +525,9 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 		}
 		if pos == "static" && isTag(p, "td", "th", "table") {
 			return p
+		}
+		if c.zoomOf(p) != zoom {
+			return p // (Chrome)
 		}
 	}
 	return nil

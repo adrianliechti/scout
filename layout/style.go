@@ -102,6 +102,7 @@ const (
 	LengthMaxContent                   // max-content
 	LengthFitContent                   // fit-content
 	LengthContent                      // content (flex-basis)
+	LengthStretch                      // stretch: the containing block's size less the margins; auto where that has none
 )
 
 // Length is a computed length: a px value plus a percentage (calc() of the
@@ -179,7 +180,7 @@ const (
 type Calc struct {
 	// Eval returns the length in px for a basis (>= 0).
 	Eval func(base float64) float64
-	// Text is the computed value it was made from.
+	// Text tells it apart from others: the computed value it was made from.
 	Text string
 }
 
@@ -195,10 +196,14 @@ var (
 	MinContent = Length{Kind: LengthMinContent}
 	MaxContent = Length{Kind: LengthMaxContent}
 	FitContent = Length{Kind: LengthFitContent}
+	Stretch    = Length{Kind: LengthStretch}
 )
 
 // IsAuto reports whether l is auto.
-func (l Length) IsAuto() bool { return l.Kind == LengthAuto }
+func (l Length) IsAuto() bool { return l.Kind == LengthAuto || l.Kind == LengthStretch }
+
+// ofContainer reports whether l depends on the containing block's size.
+func (l Length) ofContainer() bool { return l.Kind == LengthStretch || l.HasPct() }
 
 // Fixed reports whether l is a length (not a keyword).
 func (l Length) Fixed() bool { return l.Kind == LengthFixed }
@@ -563,11 +568,49 @@ const (
 	ListInside
 )
 
-// TextDecoration flags.
+// The lines of a TextDecoration.
 const (
 	DecoUnderline = 1 << iota
 	DecoOverline
 	DecoLineThrough
+)
+
+// DecoStyle is text-decoration-style.
+type DecoStyle uint8
+
+const (
+	DecoSolid DecoStyle = iota
+	DecoDouble
+	DecoDotted
+	DecoDashed
+	DecoWavy
+)
+
+// Thicknesses of a TextDecoration that are not lengths.
+const (
+	DecoAuto     = -1
+	DecoFromFont = -2
+)
+
+// TextDecoration are the lines an element draws along its text.
+type TextDecoration struct {
+	Lines     uint8 // DecoUnderline | ...
+	Style     DecoStyle
+	Color     color.NRGBA
+	Thickness float64 // px, DecoAuto or DecoFromFont
+	// Offset is text-underline-offset, which auto (OffsetAuto) leaves to
+	// the font size.
+	Offset     float64
+	OffsetAuto bool
+}
+
+// UnderlinePosition is where text-underline-position puts underlines.
+type UnderlinePosition uint8
+
+const (
+	UnderlineAuto UnderlinePosition = iota
+	UnderlineFromFont
+	UnderlineUnder
 )
 
 // BackgroundLayer is one background-image layer.
@@ -749,6 +792,8 @@ func (s *Style) widows() int {
 // Outline is the outline property: drawn outside the border box, grown
 // by Offset, taking no space.
 type Outline struct {
+	Auto          bool // a focus ring (outline-style: auto)
+	Dark          bool // one in the dark color scheme
 	Width, Offset float64
 	Style         BorderStyle
 	Color         color.NRGBA
@@ -834,7 +879,10 @@ type Style struct {
 	// Face is the font when FontFamily names web fonts: a composite of
 	// their faces and an embedded fallback (font.NewComposite); nil for
 	// the embedded font of FontFamily (font.Lookup).
-	Face          *font.Font
+	Face *font.Font
+	// Zoom is the effective zoom, by which all lengths here are
+	// multiplied; 0 is 1.
+	Zoom          float64
 	FontSize      float64
 	FontWeight    int
 	Italic        bool
@@ -843,18 +891,21 @@ type Style struct {
 	// LineHeightZero is line-height: 0 (both fields above are 0 then,
 	// which alone means normal).
 	LineHeightZero bool
-	LetterSpacing  float64
-	WordSpacing    float64
-	TextTransform  TextTransform
-	WhiteSpace     WhiteSpace
-	WordBreak      WordBreak
-	OverflowWrap   OverflowWrap
-	TextAlign      TextAlign
-	WebkitAlign    WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
-	TextIndent     Length
-	VerticalAlign  VerticalAlign
-	VerticalLen    Length // for VALength (percent of line-height)
-	TextOverflow   uint8  // 0 clip, 1 ellipsis
+	// LineHeightMin: no line is lower than the font's normal one (Chrome:
+	// the text of an <input>).
+	LineHeightMin bool
+	LetterSpacing float64
+	WordSpacing   float64
+	TextTransform TextTransform
+	WhiteSpace    WhiteSpace
+	WordBreak     WordBreak
+	OverflowWrap  OverflowWrap
+	TextAlign     TextAlign
+	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
+	TextIndent    Length
+	VerticalAlign VerticalAlign
+	VerticalLen   Length // for VALength (percent of line-height)
+	TextOverflow  uint8  // 0 clip, 1 ellipsis
 
 	// WritingMode is writing-mode, TextOrientation text-orientation and
 	// TextCombine text-combine-upright: all (writing.go); UnderlineRight
@@ -917,14 +968,17 @@ type Style struct {
 	// TextBoxTrim trims a block container's first line above the over
 	// edge (TrimStart) and its last line below the under edge (TrimEnd),
 	// with the edges of text-box-edge.
-	TextBoxTrim   uint8
-	TextBoxOver   TextEdge
-	TextBoxUnder  TextEdge
-	BoxFlex       float64 // -webkit-box-flex
-	BoxOrdinal    int     // -webkit-box-ordinal-group - 1
-	Color         color.NRGBA
-	Decoration    uint8 // DecoUnderline | ...
-	DecoColor     color.NRGBA
+	TextBoxTrim  uint8
+	TextBoxOver  TextEdge
+	TextBoxUnder TextEdge
+	BoxFlex      float64 // -webkit-box-flex
+	BoxOrdinal   int     // -webkit-box-ordinal-group - 1
+	Color        color.NRGBA
+	// Decorations are the lines drawn along the text, those of the
+	// ancestors that pass theirs on before the element's own.
+	Decorations   []TextDecoration
+	UnderlinePos  UnderlinePosition
+	InkOverlap    bool    // text-decoration-skip-ink: none
 	TabSize       float64 // in spaces
 	RTL           bool
 	PointerEvents bool // false: pointer-events: none
@@ -1016,6 +1070,7 @@ type Style struct {
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
 	ControlText           string      // the text shown in a form control (its value or placeholder)
+	Date                  *DateText   // of a date or time input
 	FieldSizingContent    bool        // size a textarea to its lines
 	ControlPlaceholder    bool        // ControlText is a placeholder
 	PlaceholderColor      color.NRGBA // of ::placeholder, when ControlPlaceholder
@@ -1170,6 +1225,14 @@ type Transform struct {
 	PctX, PctY, PctXY, PctYX float64
 	// Origin is the transform origin (zero: the center).
 	Origin [2]Length
+}
+
+// zoom is the style's effective zoom.
+func (s *Style) zoom() float64 {
+	if s == nil || s.Zoom == 0 {
+		return 1
+	}
+	return s.Zoom
 }
 
 // NewStyle returns the initial style (display inline, as for an unknown

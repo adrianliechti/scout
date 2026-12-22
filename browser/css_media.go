@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // cssMediaList is a parsed media query list.
@@ -28,11 +29,30 @@ type cssMQ struct {
 }
 
 type cssMCond struct {
-	op   string // "and", "or", "not", "feature", "unknown"
+	op   string // "and", "or", "not", "feature", "test", "unknown"
 	kids []*cssMCond
 	feat *cssMFeature
+	test func(c *Context) int // of "test": what cssEvalMCond returns
 	text string
 }
+
+// cssCondGrammar reads the leaves of conditions: what is in parentheses,
+// and functions. A condition whose leaf cannot be read is invalid.
+type cssCondGrammar struct {
+	parens func(children []cssValue) (*cssMCond, bool)
+	fn     func(v *cssValue) (*cssMCond, bool)
+}
+
+// cssEnclosed is a condition of a future syntax: unknown.
+func cssEnclosed(v *cssValue) (*cssMCond, bool) {
+	return &cssMCond{op: "unknown", text: cssSerializeValues([]cssValue{*v})}, true
+}
+
+// cssMediaGrammar reads the features of media queries.
+var cssMediaGrammar = cssCondGrammar{parens: func(children []cssValue) (*cssMCond, bool) {
+	f, text, ok := cssParseMFeature(children)
+	return &cssMCond{op: "feature", feat: f, text: text}, ok
+}, fn: cssEnclosed}
 
 type cssMFeature struct {
 	name   string // lowercase, without min-/max-
@@ -167,6 +187,11 @@ func cssParseMQ(vals []cssValue) *cssMQ {
 
 // cssParseMCond parses a <media-condition> from non-whitespace tokens.
 func cssParseMCond(toks []cssValue, allowOr bool) (*cssMCond, bool) {
+	return cssMediaGrammar.parse(toks, allowOr)
+}
+
+// parse parses a condition from non-whitespace tokens.
+func (g *cssCondGrammar) parse(toks []cssValue, allowOr bool) (*cssMCond, bool) {
 	if len(toks) == 0 {
 		return nil, false
 	}
@@ -174,13 +199,13 @@ func cssParseMCond(toks []cssValue, allowOr bool) (*cssMCond, bool) {
 		if len(toks) != 2 {
 			return nil, false
 		}
-		in, ok := cssParseMInParens(&toks[1])
+		in, ok := g.inParens(&toks[1])
 		if !ok {
 			return nil, false
 		}
 		return &cssMCond{op: "not", kids: []*cssMCond{in}, text: "not " + in.text}, true
 	}
-	first, ok := cssParseMInParens(&toks[0])
+	first, ok := g.inParens(&toks[0])
 	if !ok {
 		return nil, false
 	}
@@ -202,7 +227,7 @@ func cssParseMCond(toks []cssValue, allowOr bool) (*cssMCond, bool) {
 		} else if op != kw {
 			return nil, false
 		}
-		k, ok := cssParseMInParens(&toks[i+1])
+		k, ok := g.inParens(&toks[i+1])
 		if !ok {
 			return nil, false
 		}
@@ -217,10 +242,9 @@ func cssParseMCond(toks []cssValue, allowOr bool) (*cssMCond, bool) {
 	return c, true
 }
 
-func cssParseMInParens(v *cssValue) (*cssMCond, bool) {
+func (g *cssCondGrammar) inParens(v *cssValue) (*cssMCond, bool) {
 	if v.fn {
-		// general-enclosed
-		return &cssMCond{op: "unknown", text: cssSerializeValues([]cssValue{*v})}, true
+		return g.fn(v)
 	}
 	if v.block != '(' {
 		return nil, false
@@ -236,17 +260,13 @@ func cssParseMInParens(v *cssValue) (*cssMCond, bool) {
 	}
 	// nested condition
 	if inner[0].block == '(' || inner[0].isIdent("not") && len(inner) == 2 && inner[1].block == '(' || inner[0].fn {
-		c, ok := cssParseMCond(inner, true)
+		c, ok := g.parse(inner, true)
 		if !ok {
 			return &cssMCond{op: "unknown", text: "(" + cssSerializeValues(cssTrimWS(v.children)) + ")"}, true
 		}
-		return &cssMCond{op: c.op, kids: c.kids, feat: c.feat, text: "(" + c.text + ")"}, true
+		return &cssMCond{op: c.op, kids: c.kids, feat: c.feat, test: c.test, text: "(" + c.text + ")"}, true
 	}
-	f, text, ok := cssParseMFeature(v.children)
-	if !ok {
-		return nil, false
-	}
-	return &cssMCond{op: "feature", feat: f, text: text}, true
+	return g.parens(v.children)
 }
 
 var cssMRangeFeatures = map[string]bool{
@@ -361,26 +381,7 @@ func cssMValidValue(name string, value []cssValue) bool {
 }
 
 func cssParseMRange(vals []cssValue) (*cssMFeature, string, bool) {
-	// split into operands and comparison operators
-	var parts [][]cssValue
-	var ops []string
-	cur := []cssValue{}
-	for i := 0; i < len(vals); i++ {
-		v := vals[i]
-		if v.isDelim("<") || v.isDelim(">") || v.isDelim("=") {
-			op := v.tok.value
-			if op != "=" && i+1 < len(vals) && vals[i+1].isDelim("=") {
-				op += "="
-				i++
-			}
-			parts = append(parts, cssTrimWS(cur))
-			ops = append(ops, op)
-			cur = []cssValue{}
-			continue
-		}
-		cur = append(cur, v)
-	}
-	parts = append(parts, cssTrimWS(cur))
+	parts, ops := cssSplitComparisons(vals)
 	if len(ops) == 0 || len(ops) > 2 {
 		return nil, "", false
 	}
@@ -489,6 +490,8 @@ func (c *Context) cssEvalMCond(m *cssMCond) int {
 	switch m.op {
 	case "unknown":
 		return -1
+	case "test":
+		return m.test(c)
 	case "feature":
 		if c.cssEvalMFeature(m.feat) {
 			return 1
@@ -531,38 +534,42 @@ func (c *Context) cssEvalMCond(m *cssMCond) int {
 	return -1
 }
 
-// cssMLength converts a media query length to px. Only px, em and rem are
-// supported; other units fail closed.
-func cssMLength(value []cssValue) (float64, bool) {
+// cssMLength converts the length of a media feature to px, or that of a
+// container's size.
+func (c *Context) cssMLength(value []cssValue) (float64, bool) {
 	if len(value) != 1 {
 		return 0, false
 	}
-	v := value[0]
-	switch {
-	case v.isToken(tkNumber) && v.tok.num == 0:
-		return 0, true
-	case v.isToken(tkDimension):
-		switch strings.ToLower(v.tok.value) {
-		case "px":
-			return v.tok.num, true
-		case "em", "rem":
-			return v.tok.num * 16, true
+	if q := c.cqEval; q != nil && q.size != nil {
+		// relative to the query container's own font (css-conditional-5 §5)
+		return c.cssLengthPx(q.es, &value[0], c.cssFontSize(q.es), -1)
+	}
+	return cssLengthIn(&value[0], c.cssMediaUnitPx)
+}
+
+// cssMediaUnitPx converts a length of a media query to px: relative ones
+// are of the initial font (Media Queries 4 §1.3).
+func (c *Context) cssMediaUnitPx(n float64, unit string) (float64, bool) {
+	const size = 16
+	unit = strings.ToLower(unit)
+	if px, ok := c.cssOuterUnitPx(n, unit); ok {
+		return px, true
+	}
+	switch strings.TrimPrefix(unit, "r") {
+	case "em", "ic":
+		return n * size, true
+	case "ex", "cap", "ch", "lh":
+		f, _ := font.Lookup(lyFamilies(cssInitial("font-family")), 400, false)
+		m := f.Metrics(size)
+		switch strings.TrimPrefix(unit, "r") {
+		case "ex":
+			return n * m.XHeight, true
+		case "cap":
+			return n * m.CapHeight, true
+		case "lh":
+			return n * m.LineHeight, true
 		}
-	case v.fn:
-		if cl, ok := cssParseCalc(&v); ok && cl.opaque == "" {
-			total := 0.0
-			for u, x := range cl.terms {
-				switch u {
-				case "px":
-					total += x
-				case "em", "rem":
-					total += x * 16
-				default:
-					return 0, false
-				}
-			}
-			return total, true
-		}
+		return n * f.Advance('0', size), true
 	}
 	return 0, false
 }
@@ -585,20 +592,21 @@ func cssMCompare(actual float64, op string, want float64) bool {
 }
 
 func (c *Context) cssMFeatureValue(name string) (float64, string) {
-	if q := c.cqEval; q != nil {
+	if q := c.cqEval; q != nil && q.size != nil {
 		// a container query: the container's size (css_container.go)
+		size := q.size
 		switch name {
 		case "width":
-			return q[0], ""
+			return size[0], ""
 		case "height":
-			return q[1], ""
+			return size[1], ""
 		case "aspect-ratio":
-			if q[1] == 0 {
+			if size[1] == 0 {
 				return math.Inf(1), ""
 			}
-			return q[0] / q[1], ""
+			return size[0] / size[1], ""
 		case "orientation":
-			if q[1] > q[0] {
+			if size[1] > size[0] {
 				return 0, "portrait"
 			}
 			return 0, "landscape"
@@ -703,7 +711,7 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 func (c *Context) cssMNumeric(name string, value []cssValue) (float64, bool) {
 	switch name {
 	case "width", "height", "device-width", "device-height":
-		return cssMLength(value)
+		return c.cssMLength(value)
 	case "aspect-ratio", "device-aspect-ratio":
 		return cssMRatio(value)
 	case "resolution":
@@ -877,12 +885,10 @@ func cssSupportsInParens(v *cssValue) (bool, bool) {
 			return len(arg) == 1 && arg[0].isToken(tkAtKeyword) && cssKnownAtRules[strings.ToLower(arg[0].tok.value)], true
 		case "font-tech", "font-format":
 			arg := strings.ToLower(strings.TrimSpace(cssSerializeValues(v.children)))
-			switch arg {
-			case "woff", "woff2", "truetype", "opentype", "collection", "color-colrv0", "color-colrv1",
-				"color-svg", "color-sbix", "color-cbdt", "variations", "palettes", "features-opentype", "incremental":
-				return true, true
+			if strings.EqualFold(v.tok.value, "font-tech") {
+				return fontTechs[arg], true
 			}
-			return false, true
+			return fontFormats[arg], true
 		}
 		return false, true // general-enclosed: false
 	}
@@ -914,7 +920,8 @@ func cssSupportsInParens(v *cssValue) (bool, bool) {
 // cssSupportsDecl reports whether `name: value` is a supported declaration.
 func cssSupportsDecl(name string, value []cssValue) bool {
 	if strings.HasPrefix(name, "--") {
-		return true
+		elem := false
+		return !cssHasSubstFn(value) || cssSubstValid(value, &elem)
 	}
 	name = strings.ToLower(name)
 	important := false

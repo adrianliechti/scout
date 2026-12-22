@@ -264,7 +264,11 @@ func (c *Context) clipboardTarget(t *html.Node) *html.Node {
 // nothing.
 func (c *Context) selectedItem(t *html.Node) ClipboardItem {
 	item := ClipboardItem{}
-	if isTextLike(t) {
+	if isDateInput(t) {
+		if e := c.dateEditOf(t); e.all {
+			item["text/plain"] = []byte(c.dateText(t).String())
+		}
+	} else if isTextLike(t) {
 		item["text/plain"] = []byte(c.selectedFieldText(t))
 	} else if r := c.docSelection().r; r != nil && !r.collapsed() {
 		item["text/plain"] = []byte(c.selectionText(r))
@@ -392,6 +396,9 @@ func (c *Context) deleteCut(t *html.Node, quiet bool) {
 		c.deletePage(t, byChar, true, editEvent{typ: "deleteByCut", quiet: quiet, at: c.clipboardTarget(t)})
 		return
 	}
+	if isDateInput(t) {
+		return
+	}
 	ev := editEvent{typ: "deleteByCut", quiet: quiet}
 	if !c.beforeInput(t, ev) || c.keyTarget() != t || !c.selReadWrite(t) {
 		return
@@ -411,7 +418,7 @@ func (c *Context) Paste(item ClipboardItem) {
 		return
 	}
 	entries := c.clipboardEntries(item)
-	if !c.fireClipboard(c.clipboardTarget(t), "paste", entries).Truthy() || c.keyTarget() != t {
+	if !c.fireClipboard(c.clipboardTarget(t), "paste", entries).Truthy() || c.keyTarget() != t || isDateInput(t) {
 		return
 	}
 	c.pasteEdit(t, normalizeNewlines(string(item["text/plain"])), item, entries)

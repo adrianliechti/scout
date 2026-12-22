@@ -394,6 +394,9 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 		c.framesConnected(n) // iframes get browsing contexts (frames.go)
 		c.cssInserted(n)     // style load events, stylesheet links (css_hooks.go)
 		var scripts []*html.Node
+		if hasAttr(n, "autofocus") {
+			c.autofocusInserted(n)
+		}
 		if isScriptElement(n) {
 			scripts = append(scripts, n)
 		} else if isTag(n, "link") {
@@ -409,6 +412,9 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 			} else if isTag(d, "meta") {
 				c.metaConnected(d)
 			}
+			if hasAttr(d, "autofocus") {
+				c.autofocusInserted(d)
+			}
 			return true
 		})
 		for _, s := range scripts {
@@ -420,11 +426,17 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 	}
 }
 
-// removeNode detaches node from its parent.
-func (c *Context) removeNode(node *html.Node) {
+// removeNode detaches node from its parent. It reports false when a script,
+// told that the node loses the focus, did so or moved it.
+func (c *Context) removeNode(node *html.Node) bool {
 	parent := node.Parent
 	if parent == nil {
-		return
+		return true
+	}
+	if c.focused != nil {
+		if c.focusRemoving(node); node.Parent != parent {
+			return false
+		}
 	}
 	prev, next := node.PrevSibling, node.NextSibling
 	connected := c.connectedAnywhere(node)
@@ -437,9 +449,7 @@ func (c *Context) removeNode(node *html.Node) {
 	if doc != c.doc {
 		c.nodeDocs.set(node, doc)
 	}
-	if c.focused != nil && containsNode(node, c.focused) {
-		c.focused = nil
-	}
+	c.focusRemoved(node, parent, next)
 	c.queueMutation(mutationRecord{typ: "childList", target: parent, removed: []*html.Node{node}, prev: prev, next: next})
 	if connected {
 		c.disconnectedCallbacks(node)
@@ -449,10 +459,16 @@ func (c *Context) removeNode(node *html.Node) {
 			c.topLayerRemoved()
 		}
 	}
+	return true
 }
 
 // replaceChildren removes all children of parent and inserts nodes.
 func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
+	if c.focused != nil && c.focused != parent {
+		if f := c.focused; containsNode(parent, f) {
+			c.focusRemoving(f)
+		}
+	}
 	removed := childNodes(parent)
 	wasConnected := len(removed) > 0 && c.connectedAnywhere(parent)
 	oldDoc := c.ownerDocument(parent)
@@ -476,8 +492,8 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 			c.topLayerRemoved()
 		}
 	}
-	if c.focused != nil && c.focused != parent && containsNode(parent, c.focused) {
-		c.focused = nil
+	for _, n := range removed {
+		c.focusRemoved(n, parent, nil)
 	}
 	var added []*html.Node
 	for _, n := range nodes {

@@ -2,7 +2,9 @@ package browser
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -278,13 +280,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				self[a] = true
 				move(a)
 			}
-			// generated content counting the element among its siblings
-			for k := n.FirstChild; k != nil; k = k.NextSibling {
-				if ly.posDep[k] {
-					self[k] = true
-					move(k)
-				}
-			}
 			if c.shadowRoots.get(n) != nil {
 				c.lySlotsChanged(n, self) // other nodes are assigned
 			}
@@ -343,6 +338,14 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				ly.pseudo[k] = lyEntry{e.es, nl}
 			}
 		}
+	}
+	if g := &ly.generated; g.used && (g.stale || len(ly.changes) > 0 || len(old) > 0 || len(oldPseudo) > 0) {
+		s.lyRegenerate(documentElement(c.doc), func(k cssStyleKey) {
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		})
 	}
 	// the restyled elements whose new styles change only painting (past
 	// lyMaxCompared changed styles, comparing them costs more than laying
@@ -461,13 +464,17 @@ func (c *Context) lyCheck(tree *layout.Tree, st *cssState, vw, vh, sx, sy float6
 	ly := c.lyState()
 	s := &lyStyler{c: c, st: st, old: ly.styles, oldPseudo: ly.pseudo,
 		styles: map[*html.Node]lyEntry{}, pseudo: map[cssStyleKey]lyEntry{}}
-	posDep := ly.posDep
-	ly.posDep = map[*html.Node]bool{}
 	st.pin()
+	d := ""
+	if g := &ly.generated; g.used && !maps.EqualFunc(g.texts, s.lyGenerate(documentElement(c.doc)), slices.Equal[[]string]) {
+		d = "other counters"
+	}
 	full := layout.Layout(documentElement(c.doc), s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 	st.unpin()
-	ly.posDep = posDep
-	if d := layout.Diff(tree, full); d != "" {
+	if d == "" {
+		d = layout.Diff(tree, full)
+	}
+	if d != "" {
 		if lyVerifyFailed != nil {
 			lyVerifyFailed(d)
 			return

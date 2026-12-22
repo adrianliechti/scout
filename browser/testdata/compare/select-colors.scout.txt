@@ -1,0 +1,5 @@
+1	a rgb(255, 255, 255) rgb(0, 0, 0) rgb(118, 118, 118) solid 1px 0px 1
+4	d rgb(255, 255, 255) rgb(0, 0, 0) rgb(118, 118, 118) solid 1px 0px 1
+5	e rgb(255, 255, 255) rgb(128, 128, 128) rgba(118, 118, 118, 0.3) solid 1px 0px 0.7
+6	f rgb(255, 255, 255) rgb(0, 0, 0) rgb(0, 0, 0) solid 1px 0px 1
+8	h rgb(59, 59, 59) rgb(255, 255, 255) rgb(133, 133, 133) solid 1px 0px 1

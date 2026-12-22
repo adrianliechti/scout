@@ -2319,7 +2319,7 @@ func (m *selMatcher) matchPseudo(s *simpleSel, n *html.Node) bool {
 	case pcFocus:
 		return c.selFocused(n)
 	case pcFocusVisible:
-		return c.focused != nil && c.focused == n
+		return c.focused != nil && c.focused == n && c.focus.shown && !c.dateButtonFocused()
 	case pcFocusWithin:
 		return c.focused != nil && c.selFlatContains(n, c.focused)
 	case pcEnabled, pcDisabled:
@@ -2434,7 +2434,7 @@ func (c *Context) selFocused(n *html.Node) bool {
 		return false
 	}
 	if f == n {
-		return true
+		return !c.dateButtonFocused()
 	}
 	if c.shadowRoots.get(n) == nil {
 		return false

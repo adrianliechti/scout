@@ -248,7 +248,7 @@ func lyEvalAnchor(c *Context, es *cssElemStyle, fs float64, v *cssValue, base fl
 					if !ok {
 						return nil, false
 					}
-					x = cssValue{tok: cssTk{typ: tkDimension, num: px, value: "px"}}
+					x = cssValue{tok: cssTk{typ: tkDimension, num: px / c.cssZoom(es), value: "px"}}
 				case x.fn || x.block != 0:
 					kids, ok := subst(x.children)
 					if !ok {
@@ -266,7 +266,7 @@ func lyEvalAnchor(c *Context, es *cssElemStyle, fs float64, v *cssValue, base fl
 		}
 		expr.children = kids
 	}
-	ls := &lyStyler{c: c}
+	ls := &lyStyler{c: c, zoom: c.cssZoom(es)}
 	l, ok := ls.lengthVal(es, &expr, fs)
 	if !ok {
 		return 0, false
@@ -785,7 +785,7 @@ func (s *lyStyler) tryStyle(st *layout.Style, es *cssElemStyle, r *cssRule, fs f
 	rtl := st.RTL
 	for _, d := range r.decls.longhands() {
 		name, v := d.name, d.value
-		if d.shorthand != "" || cssHasVarText(v) {
+		if d.shorthand != "" || cssHasSubstText(v) {
 			text := v
 			if d.shorthand != "" {
 				text = d.raw

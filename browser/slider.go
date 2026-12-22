@@ -62,7 +62,7 @@ func (c *Context) slideTo(n *html.Node, m MouseInit) {
 		pos, length = y-r.Y, r.H
 	}
 	// the thumb's center travels the slider less the thumb (16px)
-	const thumb = 16.0
+	thumb := 16 * c.zoomOf(n)
 	frac := 0.0
 	if length > thumb {
 		frac = math.Max(0, math.Min(1, (pos-thumb/2)/(length-thumb)))

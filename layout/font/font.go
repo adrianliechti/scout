@@ -505,6 +505,34 @@ func (f *Font) Metrics(size float64) Metrics {
 	return m
 }
 
+// Descent returns how far the font reaches below the baseline at size px,
+// which Metrics rounds.
+func (f *Font) Descent(size float64) float64 {
+	if f.comp != nil {
+		f = f.comp.primaryFace()
+	}
+	f.load()
+	return f.descent * size / f.upem
+}
+
+// Underline returns where the font's underline starts below the baseline
+// and how thick it is at size px; 0, 0 if it doesn't say.
+func (f *Font) Underline(size float64) (pos, thick float64) {
+	if f.comp != nil {
+		f = f.comp.primaryFace()
+	}
+	f.load()
+	if f.sf == nil || f.upem <= 0 {
+		return 0, 0
+	}
+	post := f.sf.PostTable()
+	if post == nil {
+		return 0, 0
+	}
+	s := size / f.upem
+	return -float64(post.UnderlinePosition) * s, float64(post.UnderlineThickness) * s
+}
+
 func u16(b []byte, i int) uint16 { return uint16(b[i])<<8 | uint16(b[i+1]) }
 func i16(b []byte, i int) int16  { return int16(u16(b, i)) }
 func u32(b []byte, i int) uint32 {

@@ -231,7 +231,11 @@ func (c *Context) numberToInput(t string, f float64) string {
 	case "datetime-local":
 		ms := int64(math.Round(f))
 		day := floorDiv64(ms, msPerDay)
-		return formatDate(time.Unix(day*86400, 0).UTC()) + "T" + formatTimeMS(ms-day*msPerDay)
+		s := formatTimeMS(ms - day*msPerDay)
+		if ms%1000 != 0 {
+			s = strings.TrimRight(s, "0") // (a time keeps them, as in Chrome)
+		}
+		return formatDate(time.Unix(day*86400, 0).UTC()) + "T" + s
 	}
 	return ""
 }
@@ -250,6 +254,22 @@ func floorDiv64(a, b int64) int64 {
 		q--
 	}
 	return q
+}
+
+// setNumber sets the value of an input to a number, a time as precisely as
+// its step is.
+func (c *Context) setNumber(n *html.Node, t string, f float64) {
+	v := c.numberToInput(t, f)
+	if si := c.inputSteps(n, t); t == "time" && !si.any {
+		step := math.Round(si.step)
+		if math.Mod(step, 60000) != 0 && len(v) == 5 {
+			v += ":00"
+		}
+		if math.Mod(step, 1000) != 0 && len(v) == 8 {
+			v += ".000"
+		}
+	}
+	c.setControlValue(n, v)
 }
 
 // jsNumber formats f as JavaScript's Number::toString does.
@@ -506,7 +526,7 @@ func (c *Context) stepInput(n *html.Node, dir float64, nv js.Value) {
 		value = 0
 	}
 	if v, ok := c.stepped(n, si, value, dir, k); ok {
-		c.setControlValue(n, c.numberToInput(t, v))
+		c.setNumber(n, t, v)
 	}
 }
 
@@ -568,7 +588,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 		v.valueMissing = required && mutable && val == ""
 	}
 	if val == "" {
-		v.badInput = t == "number" && c.fieldText(n) != ""
+		v.badInput = t == "number" && c.fieldText(n) != "" || isDateType(t) && c.dateBad(n)
 		return
 	}
 	switch t {
@@ -685,7 +705,7 @@ func (c *Context) installInputValueAs(input *class) {
 			c.setControlValue(n, "")
 			return nil
 		}
-		c.setControlValue(n, c.numberToInput(t, f))
+		c.setNumber(n, t, f)
 		return nil
 	})
 	input.accessor("valueAsDate", func(this js.Value) (js.Value, error) {
@@ -732,7 +752,7 @@ func (c *Context) installInputValueAs(input *class) {
 			tm := time.UnixMilli(int64(f)).UTC()
 			f = float64((tm.Year()-1970)*12 + int(tm.Month()) - 1)
 		}
-		c.setControlValue(n, c.numberToInput(t, f))
+		c.setNumber(n, t, f)
 		return nil
 	})
 }

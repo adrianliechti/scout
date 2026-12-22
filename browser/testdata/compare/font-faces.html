@@ -1,0 +1,15 @@
+<!DOCTYPE html><script>
+window.ev = [];
+const F = document.fonts;
+ev.push('start ' + F.size + ' ' + F.status);
+for (const t of ['loading', 'loadingdone', 'loadingerror']) F.addEventListener(t, (e) => ev.push(
+  t + ' ' + e.constructor.name + ' [' + e.fontfaces.map((f) => f.family + ' ' + f.status).join() + '] ' + F.status));
+F.onloadingdone = () => ev.push('on');
+</script><style>
+@font-face { font-family: "Good One"; src: url(good.woff2) format("woff2"); font-weight: 320 700; font-display: swap;
+  unicode-range: u+0-7f, U+4??; ascent-override: 90%; font-stretch: 75% 125% }
+@font-face { font-family: Bad; src: url(none.woff2) }
+@font-face { font-family: Lazy; src: url(lazy.woff2); font-weight: lighter; color: red }
+@font-face { font-family: NoSrc }
+@media print { @font-face { font-family: Print; src: url(lazy.woff2) } }
+</style><p style="font-family: Good One">loads</p><p style="font-family: Bad">x</p>

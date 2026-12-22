@@ -928,7 +928,16 @@ func (c *Context) scrollToFragment() {
 	c.target = el
 	switch {
 	case el != nil:
-		c.scrollIntoView(el, "start", "nearest", "auto")
+		// (it gets the focus, or else Tab goes on from there)
+		if c.isFocusable(el) || c.delegatesFocus(el) {
+			c.Focus(el)
+		} else {
+			c.blur()
+			c.focus.start = focusStart{node: el}
+		}
+		if !c.disposed {
+			c.scrollIntoViewIn(el, "start", "nearest", "auto", reachSameOrigin)
+		}
 	case top:
 		c.scrollTo(documentElement(c.doc), 0, 0, "auto")
 	}

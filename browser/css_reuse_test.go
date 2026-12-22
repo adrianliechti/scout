@@ -26,7 +26,7 @@ body.on .a { width: 50px }
 .p { display: inline-block }
 li::before { content: counter(list-item) ". " }
 ul { list-style: none }
-li { display: inline-block }
+li { width: max-content }
 </style><body>
 <div class=a id=a></div>
 <div id=box><span class=em id=em></span></div><div class=big id=big></div>
@@ -194,7 +194,7 @@ func TestCSSStandIn(t *testing.T) {
 		p.Do(func(c *Context) {
 			c.Evaluate(js + `; document.body.offsetWidth`)
 			if e := c.ly.styles[findByID(c.doc, id)]; e.ls != nil {
-				u = e.ls.Decoration != 0
+				u = len(e.ls.Decorations) > 0
 			}
 		})
 		return u

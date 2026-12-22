@@ -266,11 +266,11 @@ func (c *Context) showPopover(n *html.Node, throw bool, invoker *html.Node) {
 // the focus gets it.
 func (c *Context) focusPopover(n *html.Node) {
 	if isTag(n, "dialog") {
-		c.focusTo(c.dialogFocusDelegate(n), true)
+		c.focusTo(c.dialogFocusDelegate(n), focusHow{force: true})
 		return
 	}
 	if hasAttr(n, "autofocus") {
-		c.focus(n)
+		c.Focus(n)
 		return
 	}
 	var auto *html.Node
@@ -284,7 +284,7 @@ func (c *Context) focusPopover(n *html.Node) {
 		return auto == nil
 	})
 	if auto != nil {
-		c.focus(auto)
+		c.Focus(auto)
 	}
 }
 
@@ -361,7 +361,7 @@ func (c *Context) hideShownPopover(n *html.Node, st *popoverState, restore, even
 		c.queuePopoverToggle(n, "open", "closed", source)
 	}
 	if restore && previous != nil && c.focused != nil && c.selFlatContains(n, c.focused) {
-		c.focusTo(previous, false)
+		c.focusTo(previous, focusHow{still: true})
 	}
 }
 

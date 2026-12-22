@@ -24,9 +24,10 @@ type htmlState struct {
 	fieldsetLists  js.ObjectMap[js.Value]
 	datalistOpts   js.ObjectMap[js.Value]
 	resetting      nodeMap[bool]
-	typed          nodeMap[string]   // what the user typed that is not the value (fieldText)
-	cleanValue     nodeMap[bool]     // input value carried over a type change, not dirty
-	listBox        nodeMap[*listBox] // what the user selects in lists (keys.go)
+	typed          nodeMap[string]    // what the user typed that is not the value (fieldText)
+	cleanValue     nodeMap[bool]      // input value carried over a type change, not dirty
+	dates          nodeMap[*dateEdit] // the fields of date and time inputs the user edits (date_edit.go)
+	listBox        nodeMap[*listBox]  // what the user selects in lists (keys.go)
 	selDir         nodeMap[string]
 	selChange      nodeMap[bool] // selectionchange event scheduled
 	selEvent       nodeMap[bool] // select event scheduled

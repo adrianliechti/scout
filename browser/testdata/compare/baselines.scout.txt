@@ -1,0 +1,14 @@
+1	 <input> | 21 | 0.00 153 21 1.00 | inline-block baseline
+7	 <input type=date> | 22.125 | 0.83 125.34375 21.3333 1.00 | inline-block baseline
+8	 <input type=submit> | 21 | 0.00 57.5 21 1.00 | inline-block baseline
+17	 <select><option>a</select> | 20 | 1.00 26 19 1.00 | inline-block baseline
+30	 <input type=search> | 21 | 0.00 153 21 1.00 | inline-block baseline
+31	 <input type=number> | 21 | 0.00 153 21 1.00 | inline-block baseline
+37	 <details style="display:inline-block"><summary>a</summary></details> | 20 | 0.00 21.390625 20 1.00 | inline-block baseline
+40	m <input> | 32 | 4.00 153 21 5.00 | inline-block baseline
+46	m <input type=date> | 32.375 | 4.00 125.34375 21.3333 4.17 | inline-block baseline
+47	m <input type=submit> | 32 | 4.00 57.5 21 5.00 | inline-block baseline
+56	m <select><option>a</select> | 30 | 4.00 26 19 4.00 | inline-block baseline
+69	m <input type=search> | 32 | 4.00 153 21 5.00 | inline-block baseline
+70	m <input type=number> | 32 | 4.00 153 21 5.00 | inline-block baseline
+76	m <details style="display:inline-block"><summary>a</summary></details> | 31 | 4.00 21.390625 20 5.00 | inline-block baseline

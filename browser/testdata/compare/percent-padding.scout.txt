@@ -1,0 +1,8 @@
+488	width:300px;writing-mode:vertical-lr;height:200px > position:absolute padding:5% 10px | 0 0 60 128 300 200
+490	width:300px;writing-mode:vertical-lr;height:200px > position:absolute padding:2%;border:1px solid | 0 0 93.188 88.25 300 200
+499	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px padding:0 5% | 0 0 30 200 300 200
+500	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px padding:5% 10px | 0 0 30 200 300 200
+501	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px padding:0 calc(5% + 3px) | 0 0 36 200 300 200
+502	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px padding:2%;border:1px solid | 0 0 20 200 300 200
+503	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px padding:0 0 0 20% | 0 0 50 200 300 200
+504	width:300px;writing-mode:vertical-lr;height:200px > min-width:max-content;width:10px margin:0 5% | 10 0 10 200 300 200

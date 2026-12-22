@@ -132,13 +132,13 @@
 
   // A live iterator over a [name, value] list (index-based, like WebIDL pair
   // iterators: entries added or removed during iteration are seen).
-  const iterProtos = {};
+  const iterProtos = {}, iterStates = new WeakMap();
   function listIterator(listOrFn, kind, name) {
     let proto = iterProtos[name];
     if (!proto) {
       proto = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
       define(proto, 'next', function next() {
-        const st = this.__st;
+        const st = iterStates.get(this);
         if (!st) throw new TypeError('Illegal invocation');
         const list = typeof st.list === 'function' ? st.list() : st.list;
         if (st.i >= list.length) return { value: undefined, done: true };
@@ -149,7 +149,7 @@
       iterProtos[name] = proto;
     }
     const it = Object.create(proto);
-    Object.defineProperty(it, '__st', { value: { list: listOrFn, kind, i: 0 } });
+    iterStates.set(it, { list: listOrFn, kind, i: 0 });
     return it;
   }
 

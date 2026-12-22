@@ -71,7 +71,9 @@ func (c *Context) installChromeMembers() {
 	}
 
 	if e := cls("Element"); e != nil {
-		e.getter("currentCSSZoom", constant(js.Int(1)))
+		e.getter("currentCSSZoom", func(this js.Value) (js.Value, error) {
+			return js.Number(c.zoomOf(c.thisElement(this))), nil
+		})
 		c.reflectString(e, "elementTiming", "elementtiming")
 		for _, name := range []string{"webkitRequestFullScreen", "webkitRequestFullscreen"} {
 			e.method(name, func(call *js.Call) (js.Value, error) { return js.Undefined, nil })

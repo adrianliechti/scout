@@ -66,7 +66,15 @@ type cssState struct {
 	// elements whose dropped styles still have their matched rules: only
 	// what they inherit may have changed (cssInvalidator.dropInherited)
 	matchKept map[*html.Node]bool
-	rematch   bool // they are matched again nevertheless: other query containers
+	// the attributes attr() read, and whether sibling-index() or
+	// sibling-count() was computed
+	attrReads    map[string]bool
+	siblingReads bool
+	passesLate   bool // a style has a block that does (cssDeclBlock.passesLate)
+	substCustom  bool // replacing the functions of a custom property
+	randomSeed   uint64
+	randomCalls  int  // the calls of random() in the value being computed
+	rematch      bool // they are matched again nevertheless: other query containers
 	// styles that other rules dropped before they were computed again:
 	// no computed value is reusable, but a transition starts from them
 	// (the before-change style, CSS Transitions 1 §3)
@@ -126,6 +134,7 @@ type cssInlineCache struct {
 type cssCacheKey struct {
 	css                          int
 	focused, hovered, pressed, t *html.Node
+	shown                        focusLook
 	form, elems                  uint64
 	designMode                   string
 	vw, vh                       float64
@@ -244,7 +253,8 @@ input, select, button, textarea, meter, progress, marquee, keygen { display: inl
 ruby { display: ruby; text-indent: 0; }
 rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
-details > summary:first-of-type { display: list-item; }
+details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 slot { display: contents; }
 body { margin: 8px; }
 p, blockquote, figure, dl, ul, ol, menu, dir, pre, xmp, listing, plaintext { margin-block: 1em; }
@@ -252,7 +262,9 @@ blockquote, figure { margin-inline: 40px; }
 dd { margin-inline-start: 40px; }
 ul, ol, menu, dir { padding-inline-start: 40px; }
 ol { list-style-type: decimal; }
-ul ul, ol ul, menu ul, ul menu, ol menu, menu menu { list-style-type: circle; }
+:is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
+:is(dl, ul, ol, menu, dir) :is(dl, ul, ol, menu, dir) { margin-block: 0; }
 h1 { font-size: 2em; margin-block: 0.67em; font-weight: bold; }
 h2 { font-size: 1.5em; margin-block: 0.83em; font-weight: bold; }
 h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold; }
@@ -270,6 +282,11 @@ sub { vertical-align: sub; font-size: smaller; }
 sup { vertical-align: super; font-size: smaller; }
 center { text-align: -webkit-center; }
 u, ins { text-decoration: underline; }
+abbr[title], acronym[title] { text-decoration: underline dotted; }
+nobr { white-space: nowrap; }
+label { cursor: default; }
+video { object-fit: contain; }
+marquee { inline-size: -webkit-fill-available; overflow: hidden !important; white-space: nowrap !important; text-align: initial; }
 s, strike, del { text-decoration: line-through; }
 mark { background-color: Mark; color: MarkText; }
 a:any-link { color: LinkText; text-decoration: underline; cursor: pointer; }
@@ -296,6 +313,10 @@ dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(
 dialog:modal::backdrop { position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.1); }
 [popover]:popover-open::backdrop { position: fixed; inset: 0; pointer-events: none !important; background-color: transparent !important; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
+:focus-visible { outline: auto 1px -webkit-focus-ring-color; }
+a:any-link:focus-visible { outline-offset: 1px; }
+input:is([type="checkbox" i], [type="radio" i]):focus-visible { outline-offset: 2px; }
+html:focus-visible, body:focus-visible, dialog:modal:focus-visible { outline: none; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
@@ -314,21 +335,28 @@ input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; padding: 0; background-color: transparent; border: none; cursor: default; }
-input[type=file i] { align-items: baseline; white-space: pre; }
+input[type=file i] { align-items: baseline; white-space: pre; text-overflow: ellipsis !important; }
+input[type=image i] { cursor: pointer; }
+input[type=image i] { overflow: clip; overflow-clip-margin: content-box; }
+input[type=password i] { -webkit-text-security: disc !important; }
 input[type=checkbox i], input[type=radio i] { background-color: transparent; cursor: default; padding: 0; border: none; box-sizing: border-box; }
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
 input[type=radio i] { margin: 3px 3px 0px 5px; border-radius: 50%; }
-input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: rgb(157, 150, 142); }
+input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: light-dark(rgb(16, 16, 16), rgb(255, 255, 255)); }
 input[type=color i] { color: ButtonText; background-color: ButtonFace; cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; inline-size: 50px; block-size: 27px; }
 button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; color: ButtonText; background-color: ButtonFace; box-sizing: border-box; }
-input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
+input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; user-select: none; }
 textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
 select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
 select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; overflow-inline: hidden; overflow-block: scroll; }
-input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+input:disabled, textarea:disabled { cursor: default; color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+input:is([type=checkbox i], [type=radio i], [type=range i], [type=file i], [type=image i], [type=hidden i]):disabled { background-color: transparent; }
+input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
+input[type=range i]:disabled { color: rgb(197, 197, 197); }
 button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
-select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
-progress, meter { appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
+select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
+progress, meter { appearance: auto; box-sizing: border-box; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
+meter { inline-size: 5em; }
 `
 
 var (
@@ -545,30 +573,32 @@ type cssScopeCond struct {
 }
 
 type cssScope struct {
-	root       *html.Node
-	entries    []*cssEntry
-	cssIndex                        // of the entries of elements (not pseudo-elements)
-	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
-	hostIdx    []int                // entries that may match the host
-	slotted    []int
-	parts      []int // entries with ::part()
-	partStates bool  // one has a state after it (::part(p):hover)
-	layers     *cssLayer
-	hasState   bool
-	hasForm    bool
-	fontFaces  []*cssRule
-	keyframes  []*cssRule
-	properties []*cssRule
-	tryRules   []*cssRule // @position-try rules (css_anchor.go)
-	animIdx    []int      // entries whose block declares animations (css_anim.go)
-	anim       cssIndex   // of those
-	features   cssFeatures
-	ancFeat    *cssAncFeat  // the features entries need among ancestors (css_match.go)
-	containers bool         // container-type or @container rules (css_container.go)
-	refs       *cssRefs     // names its selectors use (css_invalidate.go)
-	ix         *cssRefIndex // where they use them (css_invalidate_rules.go)
-	hostCtx    bool         // a selector has :host-context()
-	hasAnchors []cssHasAnchor
+	root         *html.Node
+	entries      []*cssEntry
+	cssIndex                          // of the entries of elements (not pseudo-elements)
+	pseudoIdx    map[string]*cssIndex // of the entries of each pseudo-element
+	hostIdx      []int                // entries that may match the host
+	slotted      []int
+	parts        []int // entries with ::part()
+	partStates   bool  // one has a state after it (::part(p):hover)
+	layers       *cssLayer
+	hasState     bool
+	hasForm      bool
+	fontFaces    []*cssRule
+	keyframes    []*cssRule
+	properties   []*cssRule
+	tryRules     []*cssRule       // @position-try rules (css_anchor.go)
+	functions    []cssLayeredRule // @function rules
+	animIdx      []int            // entries whose block declares animations (css_anim.go)
+	anim         cssIndex         // of those
+	features     cssFeatures
+	ancFeat      *cssAncFeat  // the features entries need among ancestors (css_match.go)
+	containers   bool         // container-type or @container rules (css_container.go)
+	styleQueries []string     // the custom properties style() conditions read
+	refs         *cssRefs     // names its selectors use (css_invalidate.go)
+	ix           *cssRefIndex // where they use them (css_invalidate_rules.go)
+	hostCtx      bool         // a selector has :host-context()
+	hasAnchors   []cssHasAnchor
 	// the sheets it was compiled from and what the rules depended on
 	// besides them (cssState.scopeKey), to reuse it when neither changed;
 	// stale: the tree's sheets may have changed since
@@ -591,7 +621,7 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	st := c.cssState()
 	vw, vh := c.viewport()
-	key := cssCacheKey{css: st.resets, focused: c.focused, hovered: c.hovered,
+	key := cssCacheKey{css: st.resets, focused: c.focused, shown: c.focusLook(), hovered: c.hovered,
 		pressed: c.pressed, t: c.target, vw: vw, vh: vh}
 	if st.scopes == nil || st.formState {
 		key.form = c.cssFormFingerprint()
@@ -615,7 +645,7 @@ func (c *Context) cssValidateCache() *cssState {
 	if st.stale {
 		st.stale = false
 		if same := key; st.scopes != nil {
-			same.focused, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
+			same.focused, same.shown, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.shown, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
 			if same == st.cacheKey && !st.dropAll && st.accounted == c.mutationVersion {
 				if c.cssSheetsChanged(st); st.formState {
 					key.form = c.cssFormFingerprint()
@@ -670,7 +700,7 @@ func (c *Context) cssValidateCache() *cssState {
 		st.accounted = c.mutationVersion
 		st.dropAll = false
 	}
-	if sc := st.scopes[c.doc]; sc != nil && sc.stale && !slices.Equal(sc.properties, c.cssTreeScope(st, c.doc).properties) {
+	if sc := st.scopes[c.doc]; sc != nil && sc.stale && sc.otherValues(c.cssTreeScope(st, c.doc)) {
 		st.dropValues()
 	}
 	if a := st.anim; a != nil {
@@ -745,11 +775,16 @@ func (c *Context) cssUAScope() *cssScope {
 const cssSVGUA = `svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }
 svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
+:focus-visible { outline: auto 5px -webkit-focus-ring-color; }
 `
 
-var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
-	return cssParseInlineStyle("display: none !important", false).shared()
-})
+var cssNoscriptBlock func() *cssDeclBlock
+
+func init() { // (a declaration would depend on itself)
+	cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
+		return cssParseInlineStyle("display: none !important", false).shared()
+	})
+}
 
 var cssSVGUAScope struct {
 	once  sync.Once
@@ -955,6 +990,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cond.parent = cc.cq
 		cc.cq = cond
 		cc.sc.containers = true
+		cc.sc.styleQueries = append(cc.sc.styleQueries, cond.styles...)
 		cc.addRules(r.children, sheet, layer, parents, scope, depth+1)
 		cc.cq = cond.parent
 	case cssRuleLayerBlock:
@@ -1038,6 +1074,8 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cc.sc.tryRules = append(cc.sc.tryRules, r)
 	case cssRuleProperty:
 		cc.sc.properties = append(cc.sc.properties, r)
+	case cssRuleFunction:
+		cc.sc.functions = append(cc.sc.functions, cssLayeredRule{r, layer})
 	}
 }
 
@@ -1310,15 +1348,18 @@ const (
 )
 
 type cssElemStyle struct {
-	n          *html.Node
-	pseudo     string
-	matched    []cssMatched
-	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
-	vals       *cssVals      // computed values, maybe shared (cssShare)
-	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
-	dropped    bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
-	inProgress []string      // the properties being computed (cycles), innermost last
-	cyclic     []string      // those of them in a cycle
+	n       *html.Node
+	pseudo  string
+	matched []cssMatched
+	base    []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
+	vals    *cssVals      // computed values, maybe shared (cssShare)
+	parent  *cssElemStyle // the inherited style (cssParentStyle) when matched
+	dropped bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
+	// a value of the element or of a pseudo-element of it has
+	// sibling-index() or sibling-count()
+	siblings   bool
+	inProgress []string // the properties being computed (cycles), innermost last
+	cyclic     []string // those of them in a cycle
 
 	// the values of custom properties inherited so far. (Not in vals: the
 	// elements that share those may be below others that declare them, when
@@ -1366,8 +1407,13 @@ func (es *cssElemStyle) end(prop string) {
 type cssVals struct {
 	m    map[string]string
 	view map[string]bool // those computed from the viewport's size (css_viewport.go)
+	zoom float64         // the element's effective zoom (cssZoom); 0: not computed yet
 	// a child inherits one explicitly, of a property that is not inherited
 	given bool
+	// what the font size comes from and whether the font family is the
+	// generic monospace (cssComputeFontSize)
+	size uint8
+	mono bool
 }
 
 // cssInvalidCustom marks a custom property invalid at computed-value time.
@@ -1380,6 +1426,12 @@ func (es *cssElemStyle) baseMatched() []cssMatched {
 		return es.base
 	}
 	return es.matched
+}
+
+// computedVals returns es's computed values and what goes with them.
+func (es *cssElemStyle) computedVals() *cssVals {
+	es.values()
+	return es.vals
 }
 
 // values returns es's computed values.
@@ -1411,7 +1463,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 			}
 		}
 	}
-	if old != nil && st.matchKept[n] && !st.rematch {
+	if old != nil && st.matchKept[n] && !st.rematch && !st.styleQueried(nil) {
 		es.matched = old.baseMatched()
 	} else {
 		es.matched = c.cssMatch(n, pseudo)
@@ -1472,13 +1524,13 @@ func (st *cssState) takeStale(n *html.Node, pseudo string) *cssElemStyle {
 // changes discard the dropped styles. Keeping the old style keeps its
 // computed values, and the layout styles mapped from it (layout_style.go).
 func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
-	return old.changed == nil && st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
+	return old.changed == nil && st.sameInherited(old, es) && st.sameMatched(old.matched, es.matched)
 }
 
-// cssSameMatched reports whether two lists have the same declarations in the
-// same order of the cascade.
-func cssSameMatched(a, b []cssMatched) bool {
-	if len(a) != len(b) {
+// sameMatched reports whether two lists have the same declarations in the
+// same order of the cascade, which have the same values for an element.
+func (st *cssState) sameMatched(a, b []cssMatched) bool {
+	if len(a) != len(b) || st.elemDep(b) {
 		return false
 	}
 	for i := range a {
@@ -1674,6 +1726,9 @@ func (c *Context) cssShare(st *cssState, es *cssElemStyle) {
 		if es.matched[i].inline {
 			return // the element's own style attribute
 		}
+	}
+	if st.elemDep(es.matched) {
+		return
 	}
 	p := c.cssInheritParent(n)
 	if p == nil {
@@ -2417,7 +2472,7 @@ func (b *cssDeclBlock) expand() {
 			continue
 		}
 		if longs := cssWholeShorthands[d.name]; longs != nil {
-			if cssHasVarText(d.value) {
+			if cssHasSubstText(d.value) {
 				for _, l := range cssLeafLonghands(d.name) {
 					put(cssExpanded{name: l, important: d.important, shorthand: d.name, raw: d.value})
 				}
@@ -2434,11 +2489,6 @@ func (b *cssDeclBlock) expand() {
 		}
 		put(cssExpanded{name: d.name, value: d.value, important: d.important})
 	}
-}
-
-func cssHasVarText(s string) bool {
-	ls := strings.ToLower(s)
-	return strings.Contains(ls, "var(") || strings.Contains(ls, "env(") || strings.Contains(ls, "attr(")
 }
 
 // cssBlockAnimates reports whether a block declares animations.

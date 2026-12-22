@@ -102,9 +102,7 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 		if ctl != nil && !containsNode(ctl, target) && target != ctl {
 			// Chrome focuses the control, then forwards the click: trusted
 			// if the label's was, with its pointer and position.
-			c.focusSource = true
-			c.focus(ctl)
-			c.focusSource = false
+			c.focusTo(ctl, focusHow{mouse: true})
 			if !(isFormControl(ctl) && c.isDisabled(ctl)) {
 				under := c.clickEvent
 				c.simulatedClick(ctl, under, under != nil && under.trusted)
@@ -257,6 +255,7 @@ func (c *Context) KeyDown(k KeyInit) bool {
 	if k.Key != "Escape" {
 		c.notifyActivation()
 	}
+	c.keyPressed(k)
 	c.interactions++ // performance.interactionCount: a key press
 	if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keydown", k)) || c.disposed {
 		return false
@@ -297,7 +296,9 @@ func (c *Context) KeyDown(k KeyInit) bool {
 			return false
 		}
 	case "Tab":
-		c.moveFocus(k.Modifiers&8 != 0)
+		if k.Modifiers&^modShift == 0 {
+			c.moveFocus(k.Modifiers&modShift != 0)
+		}
 	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown":
 		if !c.moveCaret(t, k) {
 			c.scrollKey(k)
@@ -343,6 +344,11 @@ func (c *Context) SelectAll() {
 	}
 	if hasSelectableText(t) {
 		c.selectField(t, 0, utf16Len(c.fieldText(t)))
+		return
+	}
+	if isDateInput(t) {
+		c.dateEditOf(t).all = true
+		c.lyStateChanged(t)
 		return
 	}
 	if host := c.editingHost(t); host == nil {
@@ -422,7 +428,7 @@ func (c *Context) enterKey(t *html.Node, k KeyInit) {
 		return
 	}
 	if isTag(t, "input") {
-		if isTextLike(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
+		if isTextLike(t) && !isDateInput(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
 			// a line break a single line control drops
 			c.beforeInput(t, editEvent{typ: "insertLineBreak"})
 			c.edits.open = nil
@@ -463,56 +469,6 @@ func (c *Context) commitChange(n *html.Node) {
 	}
 }
 
-// moveFocus is sequential focus navigation (Tab, Shift+Tab). Past either
-// end focus leaves the page for the browser and, the browser having no
-// other place for it (as in headless Chrome), comes back: to no element
-// going forward, to the last one going backward.
-func (c *Context) moveFocus(backward bool) {
-	var focusables []*html.Node
-	walkDescendants(c.doc, func(n *html.Node) bool {
-		if n.Type == html.ElementNode && c.isFocusable(n) && c.isRendered(n) {
-			if ti, ok := parseHTMLInt(attr(n, "tabindex")); !ok || ti >= 0 {
-				focusables = append(focusables, n)
-			}
-		}
-		return true
-	})
-	if len(focusables) == 0 {
-		return
-	}
-	idx := -1
-	for i, n := range focusables {
-		if n == c.focused {
-			idx = i
-		}
-	}
-	switch {
-	case backward && idx == -1:
-		idx = len(focusables) - 1
-	case backward:
-		idx--
-	default:
-		idx++
-	}
-	if idx < 0 || idx >= len(focusables) {
-		c.blur()
-		if c.disposed {
-			return
-		}
-		w := c.window().Value()
-		c.dispatchSimple(w, "blur", false, false)
-		c.dispatchSimple(w, "focus", false, false)
-		if !backward {
-			c.dispatchSimple(w, "focus", false, false)
-			return
-		}
-		idx = len(focusables) - 1
-	}
-	c.focusSource = true
-	c.focus(focusables[idx])
-	c.focusSource = false
-}
-
 // ---------------------------------------------------------------------------
 // Same-document navigation
 
@@ -521,9 +477,6 @@ func (c *Context) moveFocus(backward bool) {
 func (c *Context) fragmentNavigate(u *url.URL) {
 	c.navigateFragment(&navRequest{url: u, method: http.MethodGet, histIndex: -1})
 }
-
-// Focus moves focus to n (if it is focusable), firing focus events.
-func (c *Context) Focus(n *html.Node) { c.focus(n) }
 
 // href is the document's URL as Location.href shows it (an empty fragment
 // keeps its "#").

@@ -1,0 +1,21 @@
+<!DOCTYPE html><style>
+@property --len{syntax:"<length>";inherits:true;initial-value:3px}
+@property --len2{syntax:"<length>";inherits:false;initial-value:3px}
+@property --pct{syntax:"<length-percentage>";inherits:true;initial-value:0px}
+@property --num{syntax:"<number>";inherits:true;initial-value:1}
+@property --int{syntax:"<integer>";inherits:true;initial-value:1}
+@property --ang{syntax:"<angle>";inherits:true;initial-value:0deg}
+@property --tim{syntax:"<time>";inherits:true;initial-value:0s}
+@property --col{syntax:"<color>";inherits:true;initial-value:red}
+@property --kw{syntax:"small | big";inherits:true;initial-value:small}
+@property --lst{syntax:"<length>+";inherits:true;initial-value:0px}
+@property --lsc{syntax:"<length>#";inherits:true;initial-value:0px}
+@property --img{syntax:"<image>";inherits:true;initial-value:url(a)}
+@property --tf{syntax:"<transform-list>";inherits:true;initial-value:scale(1)}
+@property --any{syntax:"*";inherits:true}
+@property --cid{syntax:"<custom-ident>";inherits:true;initial-value:a}
+@property --mix{syntax:"<length> | auto | <number>#";inherits:true;initial-value:auto}
+@function --dbl(--x){result:calc(var(--x) * 2)}
+@function --def(--x <length>: 7px, --y: 1) returns <length>{--z:3px;result:calc(var(--x) + var(--z) * var(--y))}
+#p{font-size:20px;color:rgb(1,2,3)}
+</style><div id=p><div id=t></div><b></b><i></i></div>

@@ -1,0 +1,8 @@
+7	font-family:inherit => @font-face { font-family: zz; } | 0  zz zz
+66	font-variant:small-caps => @font-face { font-variant: small-caps; } | 1 small-caps zz small-caps
+67	color:red => @font-face { } | 0   
+68	--x:1 => @font-face { } | 0   
+70	font-size:3px => @font-face { } | 0   
+72	@page{size:A4;margin:1in;color:red} => CSSPageRule @page { size: A4; margin: 1in; color: red; }
+78	@counter-style y{system:fixed 3;symbols:a b;range:1 5;pad:3 "0";fallback:decimal;negative:"-";speak-as:auto;prefix:"("} => CSSCounterStyleRule @counter-style y { system: fixed 3; symbols: a b; range: 1 5; pad: 3 "0"; fallback: decimal; negative: "-"; speak-as: auto; prefix: "("; }
+83	@font-feature-values Foo{@styleset{nice:12}} => CSSFontFeatureValuesRule @font-feature-values Foo { }

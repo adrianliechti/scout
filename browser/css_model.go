@@ -38,6 +38,8 @@ const (
 	cssRuleViewTransition
 	cssRulePositionTry
 	cssRuleMargin
+	cssRuleFunction      // css_function.go
+	cssRuleFunctionDecls // the declarations in one
 )
 
 // cssMaxNesting bounds nested grouping rules: deeper ones are dropped.
@@ -89,6 +91,8 @@ type cssRule struct {
 	sel      *cssSelectorList // as written (relative to the parent when nested)
 	selText  string
 	decls    *cssDeclBlock
+	reg      *cssRegProp // of @property
+	fn       *cssFunction
 	children []*cssRule // grouping rules and nested rules
 
 	name                         string // at-rule name (unknown rules), layer name, keyframes name, keyText
@@ -145,6 +149,11 @@ type cssDeclBlock struct {
 	// the custom properties it reads (varNames)
 	vars      []string
 	varsKnown bool
+	elemDep   bool // see cssState.elemDep
+	// a custom property may pass on functions whose value depends on the
+	// element that reads it (cssIsLateFn)
+	passesLate bool
+	counts     bool // declares counters
 }
 
 type cssExpanded struct {
@@ -157,9 +166,22 @@ type cssExpanded struct {
 	base      *url.URL
 }
 
+// elemDep reports whether a value declared depends on the element itself
+// (its attributes, its place among its siblings), not only on the
+// declarations that match and what it inherits.
+func (st *cssState) elemDep(matched []cssMatched) bool {
+	for i := range matched {
+		b := matched[i].block
+		if st.passesLate = st.passesLate || b.passesLate; b.elemDep || st.passesLate && len(b.varNames()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // clone copies the declarations of a block, without its caches.
 func (b *cssDeclBlock) clone() *cssDeclBlock {
-	return &cssDeclBlock{decls: slices.Clone(b.decls), rule: b.rule, descriptors: b.descriptors, quirks: b.quirks}
+	return &cssDeclBlock{decls: slices.Clone(b.decls), rule: b.rule, descriptors: b.descriptors, quirks: b.quirks, elemDep: b.elemDep, passesLate: b.passesLate, counts: b.counts}
 }
 
 func (b *cssDeclBlock) touch() {
@@ -254,7 +276,11 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 			return nil
 		}
 		r.kind = cssRuleContainer
-		r.condition = strings.TrimSpace(cssSerializeValues(prelude))
+		if cc := cssParseContainerCond(cssRawText(prelude)); cc != nil {
+			r.condition = cc.text()
+		} else {
+			r.condition = strings.TrimSpace(cssSerializeValues(prelude))
+		}
 		bc.buildChildren(r, raw, depth, inStyle)
 	case "layer":
 		names, ok := cssParseLayerNames(prelude)
@@ -369,6 +395,10 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		if !raw.hasBody || len(prelude) != 1 || !prelude[0].isToken(tkIdent) || inStyle {
 			return nil
 		}
+		switch strings.ToLower(prelude[0].tok.value) {
+		case "none", "decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed":
+			return nil // (not overridable, css-counter-styles-3 §2)
+		}
 		r.kind = cssRuleCounterStyle
 		r.name = prelude[0].tok.value
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
@@ -379,6 +409,19 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		r.kind = cssRuleProperty
 		r.name = prelude[0].tok.value
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
+		if r.reg = r.registration(); r.reg == nil {
+			return nil
+		}
+	case "function":
+		if !raw.hasBody {
+			return nil
+		}
+		var ok bool
+		if r.name, r.fn, ok = cssParseFunctionPrelude(prelude); !ok {
+			return nil
+		}
+		r.kind = cssRuleFunction
+		bc.buildChildren(r, raw, depth, true)
 	case "font-feature-values", "font-palette-values", "view-transition", "position-try":
 		// @view-transition is one of the nested group rules
 		if !raw.hasBody || inStyle && raw.name != "view-transition" {
@@ -427,10 +470,20 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 func (r *cssRule) inStyleNesting() bool {
 	for p := r; p != nil; p = p.parent {
 		switch p.kind {
-		case cssRuleStyle:
+		case cssRuleStyle, cssRuleFunction:
 			return true
 		case cssRuleScope:
 			return false
+		}
+	}
+	return false
+}
+
+// inFunction reports whether r is an @function rule or in one.
+func (r *cssRule) inFunction() bool {
+	for ; r != nil; r = r.parent {
+		if r.kind == cssRuleFunction {
+			return true
 		}
 	}
 	return false
@@ -735,10 +788,14 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 // declarations become CSSNestedDeclarations rules.
 func (bc *cssBuildCtx) buildNestedContents(r *cssRule, blk *cssBlock, depth int) {
 	var cur *cssRule
+	kind := cssRuleNestedDecls
+	if r.inFunction() {
+		kind = cssRuleFunctionDecls
+	}
 	for _, item := range blk.order {
 		if !item.rule {
 			if cur == nil {
-				cur = &cssRule{kind: cssRuleNestedDecls, parent: r, sheet: bc.sheet}
+				cur = &cssRule{kind: kind, parent: r, sheet: bc.sheet}
 				cur.decls = &cssDeclBlock{rule: cur}
 				r.children = append(r.children, cur)
 			}
@@ -756,7 +813,7 @@ func (bc *cssBuildCtx) buildNestedContents(r *cssRule, blk *cssBlock, depth int)
 	// an empty nested declarations block isn't kept
 	out := r.children[:0]
 	for _, ch := range r.children {
-		if ch.kind == cssRuleNestedDecls && len(ch.decls.decls) == 0 {
+		if ch.kind == kind && len(ch.decls.decls) == 0 {
 			continue
 		}
 		out = append(out, ch)
@@ -778,6 +835,9 @@ func cssAllowedChild(parent *cssRule, k cssRuleKind) bool {
 		return false
 	case cssRuleNestedDecls:
 		return parent.kind == cssRuleScope || parent.inStyleNesting()
+	}
+	if parent.inFunction() {
+		return k == cssRuleMedia || k == cssRuleSupports || k == cssRuleContainer
 	}
 	inStyle := parent.inStyleNesting()
 	if !inStyle && (parent.kind != cssRuleScope || parent.parent == nil || !parent.parent.inStyleNesting()) {
@@ -817,16 +877,11 @@ func (bc *cssBuildCtx) descriptorBlock(vals []cssValue, owner *cssRule) *cssDecl
 	b := &cssDeclBlock{rule: owner, descriptors: true}
 	blk := cssParseBlock(vals, false)
 	for _, d := range blk.decls {
-		v := strings.TrimSpace(cssSerializeValues(d.value))
-		if owner != nil && owner.kind == cssRuleFontFace && strings.EqualFold(d.name, "unicode-range") {
-			// <urange> is read from the tokens' text (CSS Syntax 3 §7.1),
-			// which serializing the tokens would lose
-			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(d.value)))
-			if !ok {
-				continue
-			}
-			v = serializeUnicodeRange(rs)
+		if b.isFace() {
+			cssBlockSet(b, d.name, d.value, d.important, true)
+			continue
 		}
+		v := strings.TrimSpace(cssSerializeValues(d.value))
 		if v == "" {
 			continue
 		}
@@ -876,8 +931,14 @@ func (r *cssRule) cssText() string {
 			return r.selText + " { }"
 		}
 		return r.selText + " { " + strings.Join(parts, " ") + " }"
-	case cssRuleNestedDecls:
+	case cssRuleNestedDecls, cssRuleFunctionDecls:
 		return r.decls.cssText()
+	case cssRuleFunction:
+		head := "@function " + r.fn.text(r.name) + " { "
+		for _, ch := range r.children {
+			head += ch.cssText() + " "
+		}
+		return head + "}"
 	case cssRuleMedia:
 		return cssGroupText("@media "+r.media.text()+" ", r.children)
 	case cssRuleSupports:
@@ -1092,20 +1153,36 @@ func cssBlockAppendRaw(b *cssDeclBlock, d cssRawDecl, base *url.URL) {
 // a whole block is parsed (an earlier !important declaration then wins over a
 // later normal one). It reports whether the value was valid.
 func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, parsing bool) bool {
-	if strings.HasPrefix(name, "--") {
+	if b.isFace() {
+		if name = cssFaceProperty(name); name == "" || important {
+			return false
+		}
+		v, ok := cssFaceValue(name, vals)
+		if ok {
+			cssBlockPut(b, cssDecl{name: name, value: v}, parsing)
+		}
+		return ok
+	}
+	inFunction := b.rule != nil && b.rule.kind == cssRuleFunctionDecls
+	if strings.HasPrefix(name, "--") || inFunction && strings.EqualFold(name, "result") {
+		if cssHasSubstFn(vals) {
+			if !cssSubstValid(vals, &b.elemDep) {
+				return false
+			}
+			b.passesLate = b.passesLate || !cssOnlyEarly(vals)
+		}
 		v := cssCustomValueText(vals)
+		if inFunction {
+			name, important = strings.Replace(name, "RESULT", "result", 1), false
+		}
 		cssBlockPut(b, cssDecl{name: name, value: v, important: important}, parsing)
 		return true
 	}
+	if inFunction {
+		return false
+	}
 	if b.descriptors {
 		v := strings.TrimSpace(cssSerializeValues(cssTrimWS(vals)))
-		if b.rule != nil && b.rule.kind == cssRuleFontFace && strings.EqualFold(name, "unicode-range") {
-			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(vals)))
-			if !ok {
-				return false
-			}
-			v = serializeUnicodeRange(rs)
-		}
 		if v == "" {
 			return false
 		}
@@ -1124,7 +1201,13 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 		vals = cssQuirkyLengths(vals)
 	}
 	// CSS-wide keywords and var() are valid for any property
-	if cssHasVar(vals) {
+	if cssHasSubstFn(vals) {
+		if !cssSubstValid(vals, &b.elemDep) {
+			return false
+		}
+		if cssOnlyLate(vals) && !cssBlockSet(&cssDeclBlock{rule: b.rule, quirks: b.quirks}, name, cssLateSample(vals), important, true) {
+			return false
+		}
 		text := strings.TrimSpace(cssSerializeValues(vals))
 		if longs := cssBlockExpansion(name); longs != nil {
 			for _, l := range longs {
@@ -1189,6 +1272,7 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 
 func cssBlockPut(b *cssDeclBlock, d cssDecl, parsing bool) {
 	b.touch()
+	b.counts = b.counts || strings.HasPrefix(d.name, "counter-")
 	if (d.name == "animation" || d.name == "animation-name" || d.pendingFrom == "animation") &&
 		b.rule != nil && b.rule.sheet != nil && b.rule.sheet.c != nil {
 		b.rule.sheet.c.cssState().animRules = true // css_anim.go
@@ -1212,22 +1296,6 @@ func cssBlockPut(b *cssDeclBlock, d cssDecl, parsing bool) {
 	b.decls = append(b.decls, d)
 }
 
-func cssHasVar(vals []cssValue) bool {
-	for i := range vals {
-		v := &vals[i]
-		if v.fn {
-			n := strings.ToLower(v.tok.value)
-			if n == "var" || n == "env" || n == "attr" {
-				return true
-			}
-		}
-		if (v.fn || v.block != 0) && cssHasVar(v.children) {
-			return true
-		}
-	}
-	return false
-}
-
 func cssIsWideKeyword(s string) bool {
 	switch strings.ToLower(s) {
 	case "initial", "inherit", "unset", "revert", "revert-layer":
@@ -1244,6 +1312,12 @@ func cssCustomValueText(vals []cssValue) string {
 
 // get returns a property's value as the CSSOM serializes it.
 func (b *cssDeclBlock) get(name string) string {
+	if b.isFace() {
+		if i := b.find(name); i >= 0 {
+			return b.decls[i].value
+		}
+		return ""
+	}
 	if strings.HasPrefix(name, "--") {
 		if i := b.find(name); i >= 0 {
 			return b.decls[i].value
@@ -1328,7 +1402,9 @@ func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool
 
 func (b *cssDeclBlock) remove(name string) string {
 	old := b.get(name)
-	if longs := cssBlockExpansion(name); longs != nil {
+	if b.isFace() {
+		// (font-variant is one descriptor)
+	} else if longs := cssBlockExpansion(name); longs != nil {
 		for _, l := range longs {
 			if i := b.find(l); i >= 0 {
 				b.decls = append(b.decls[:i], b.decls[i+1:]...)
@@ -1406,6 +1482,13 @@ func (b *cssDeclBlock) setCSSText(s string) {
 // longhands, a shorthand kept whole (border-radius, flex, background...)
 // standing for its longhands as in Chrome.
 func (b *cssDeclBlock) names() []string {
+	if b.isFace() {
+		out := make([]string, len(b.decls))
+		for i, d := range b.decls {
+			out[i] = d.name
+		}
+		return out
+	}
 	ls := b.longhands()
 	out := make([]string, len(ls))
 	for i, d := range ls {

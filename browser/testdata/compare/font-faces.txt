@@ -1,0 +1,11 @@
+start 0 loaded; loading FontFaceSetLoadEvent [] loading; loadingdone FontFaceSetLoadEvent [Good One loaded] loaded; on; loadingerror FontFaceSetLoadEvent [Bad error] loaded
+Good One/320 700/normal/75% 125%/U+0-7F, U+400-4FF/swap/90%/loaded; Bad/normal/normal/normal/U+0-10FFFF/auto/normal/error; Lazy/normal/normal/normal/U+0-10FFFF/auto/normal/unloaded
+true,true,true,false,3,true,[object FontFaceSet Iterator]
+load: loading; loading; true; loading FontFaceSetLoadEvent [] loading; p; loadingdone FontFaceSetLoadEvent [Lazy loaded] loaded; on; ready
+set: 1; true; 0; NetworkError; SyntaxError
+add: loading; Good One,Bad,Lazy,New; loading FontFaceSetLoadEvent [] loading; m; loadingdone FontFaceSetLoadEvent [New loaded] loaded; on
+fail: loading FontFaceSetLoadEvent [] loading; NetworkError; loadingdone FontFaceSetLoadEvent [] loaded; on; loadingerror FontFaceSetLoadEvent [New2 error] loaded
+rule: url("none.woff2"),2,@font-face { font-family: Bad; src: url("none.woff2"); }
+false,900
+3
+2,false

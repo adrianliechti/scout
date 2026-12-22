@@ -1,0 +1,27 @@
+<!DOCTYPE html><html data-size=1000x660 data-differ=650><meta charset=utf-8><!-- the lines along transparent text --><style>body{margin:0;font:16px/20px Arial;color:transparent}b,i{font-weight:400;font-style:normal}.l{position:absolute;white-space:pre;text-decoration:underline black}</style><body><script>
+let y = 4;
+const add = (x, css, html = 'nnnnnn') => { const s = document.createElement('span'); s.className = 'l'; s.style.cssText = `${css};left:${x}px;top:${y}px`; s.innerHTML = html; document.body.append(s); };
+// the thickness, the place and the styles of lines by the font size
+for (const f of [10, 13, 16, 20, 25, 35]) {
+  ['', 'line:overline', 'line:line-through', 'style:double', 'style:wavy', 'style:dotted', 'style:dashed'].forEach((d, i) => add(4 + i * 140, `font-size:${f}px;` + (d && 'text-decoration-' + d)));
+  y += 46;
+}
+// text-decoration-thickness, text-underline-offset and -position
+['thickness:3px', 'thickness:.4px', 'thickness:20%', 'thickness:from-font', 'thickness:5px;text-decoration-style:wavy', 'line:line-through;text-decoration-style:double'].forEach((d, i) => add(4 + i * 140, 'text-decoration-' + d));
+y += 40;
+['offset:4px', 'offset:.5em', 'offset:-4px', 'position:under', 'position:under;text-underline-offset:3px', 'position:from-font', 'offset:3px;text-decoration-line:overline'].forEach((d, i) => add(4 + i * 140, 'text-underline-' + d));
+y += 40;
+// gaps where glyphs cross a line
+add(4, 'font-size:30px', 'pppp qqq'); add(190, 'font-size:30px;text-decoration-skip-ink:none', 'pppp qqq'); add(380, 'font-size:30px', '日本語 ggg');
+add(570, 'font-size:30px;text-decoration-style:double', 'pppp qqq'); add(760, 'font-size:30px;text-decoration-thickness:4px', 'pppp qqq');
+y += 50;
+// the lines of a box go on under what is in it, whatever its font and place
+add(4, 'font-size:16px', 'nn <b style="font-size:30px">nn</b> <b style="font-size:8px">nn</b> <b style="vertical-align:super">nn</b> <b style="vertical-align:-6px">nn</b> <b style="display:inline-block">nn</b> <b style="position:relative;top:4px">nn</b>');
+add(400, 'font-size:16px', 'nn <b style="text-decoration:underline red">nn</b> <b style="text-decoration:overline 3px green;font-size:24px">nn <i>nn</i></b> <b style="text-decoration:line-through blue">nn</b> <b style="text-decoration:none">nn</b>');
+y += 60;
+// what takes them over
+['block', 'flex', 'grid', 'table', 'table-cell', 'list-item', 'contents', 'inline-block', 'inline-flex', 'inline-table', 'block;float:left', 'block;position:absolute', 'block;position:relative', 'block;overflow:hidden'].forEach((d, i) => { add(4 + i % 7 * 100, 'width:80px', `<div style="list-style:none;display:${d}">nnnn</div>`); if (i == 6) y += 30; });
+y += 40;
+// right to left, justified and spaced
+add(4, 'width:120px;direction:rtl', 'nnnn שלום'); add(200, 'width:120px;white-space:normal;text-align:justify', 'nnn nn nn nnn nnn'); add(400, 'letter-spacing:5px;word-spacing:9px', 'nn nn nnn'); add(600, 'text-shadow:30px 0 red', 'nnn');
+</script>

@@ -578,15 +578,8 @@ func (c *Context) popupPress(target *html.Node, m MouseInit) {
 			return
 		default:
 			// the indicator at the end of a date field opens its picker
-			if b := c.lyBox(n); b != nil && b.Style != nil && p.popupClosed != n {
-				r := c.box(n)
-				end := r.x + r.w - b.Border[layout.Right] - b.Padding[layout.Right] - m.X
-				if b.Style.RTL {
-					end = m.X - r.x - b.Border[layout.Left] - b.Padding[layout.Left]
-				}
-				if end <= 20 {
-					c.openPicker(n)
-				}
+			if p.popupClosed != n && c.datePartAt(n, m.X, m.Y) == len(c.dateEditOf(n).fields) {
+				c.openPicker(n)
 			}
 			return
 		}

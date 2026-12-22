@@ -215,8 +215,10 @@ func (c *Context) cssHintText(n *html.Node) string {
 			switch strings.ToLower(strings.TrimSpace(v)) {
 			case "left":
 				decl("float", "left")
+				decl("vertical-align", "top")
 			case "right":
 				decl("float", "right")
+				decl("vertical-align", "top")
 			case "top":
 				decl("vertical-align", "top")
 			case "middle", "absmiddle", "abscenter", "center":
@@ -344,12 +346,7 @@ func (c *Context) cssHintText(n *html.Node) string {
 			}
 		}
 	case "p", "h1", "h2", "h3", "h4", "h5", "h6":
-		if v, ok := get("align"); ok {
-			switch v := strings.ToLower(strings.TrimSpace(v)); v {
-			case "left", "right", "center", "justify":
-				decl("text-align", v)
-			}
-		}
+		blockAlign()
 	case "img":
 		sizes(c.imgDimensionSource(n), true)
 		replacedAlign()
@@ -397,14 +394,14 @@ func (c *Context) cssHintText(n *html.Node) string {
 		}
 	case "hr":
 		dim("width", "width", false)
-		color("color", "color")
 		if v, ok := get("color"); ok {
+			decl("border-style", "solid")
 			if col, ok := cssLegacyColor(v); ok {
 				decl("border-color", col)
 				decl("background-color", col)
 			}
 		}
-		if _, ok := get("noshade"); ok {
+		if _, ok := get("noshade"); ok && !hasAttr(n, "color") {
 			decl("border-style", "solid")
 			decl("border-color", "gray")
 			decl("background-color", "gray")

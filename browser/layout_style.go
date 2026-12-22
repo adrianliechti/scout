@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,9 @@ type lyStyler struct {
 	// resolve to now (refont)
 	refonts  bool
 	refonted map[*layout.Style]*layout.Style
+	// zoom is the effective zoom of the element whose style is computed:
+	// layout's lengths are so many times the computed ones (css_zoom.go)
+	zoom float64
 }
 
 // refont returns a layout style of the previous layout with the font its
@@ -168,7 +172,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 			e.ls = s.refreshReplaced(e.ls, n)
 		} else if e.ls != nil {
 			// the text can depend on attributes and on the list position
-			if txt, _ := s.content(n, s.c.cssGet(es, "content")); txt != e.ls.Content {
+			if txt, _ := s.content(n, pseudo, s.c.cssGet(es, "content")); txt != e.ls.Content {
 				cp := *e.ls
 				cp.Content = txt
 				e.ls = &cp
@@ -180,7 +184,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	var ls *layout.Style
 	if len(es.matched) > 0 || pseudo == "marker" {
 		content := s.c.cssGet(es, "content")
-		if txt, ok := s.content(n, content); ok {
+		if txt, ok := s.content(n, pseudo, content); ok {
 			ls = s.compute(es, n, pseudo)
 			if ls != nil {
 				if pseudo == "before" || pseudo == "after" {
@@ -201,49 +205,34 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	return ls
 }
 
-// content evaluates a computed content value: strings, attr(), quotes;
-// ok false for none/normal (no box).
-func (s *lyStyler) content(n *html.Node, v string) (string, bool) {
+// content evaluates a computed content value of a pseudo-element: strings,
+// counters and quotes; ok false for none/normal (no box).
+func (s *lyStyler) content(n *html.Node, pseudo, v string) (string, bool) {
 	switch v {
 	case "", "none", "normal":
 		return "", false
 	}
+	var texts []string
+	if cssCounts(v) {
+		g := &s.c.lyState().generated
+		texts = g.texts[cssStyleKey{n, pseudo}]
+		g.missed = g.missed || !g.used
+	}
 	var sb strings.Builder
 	for _, x := range cssParseComponents(v) {
 		switch {
+		case x.isDelim("/"):
+			return sb.String(), true // (the alternative text)
 		case x.isToken(tkString):
 			sb.WriteString(x.tok.value)
-		case x.fn && strings.EqualFold(x.tok.value, "attr"):
-			args := cssTrimWS(x.children)
-			if len(args) > 0 && args[0].isToken(tkIdent) {
-				sb.WriteString(attr(n, strings.ToLower(args[0].tok.value)))
+		case cssIsCounterFn(&x), x.isIdent("open-quote"), x.isIdent("close-quote"):
+			if len(texts) > 0 {
+				sb.WriteString(texts[0])
+				texts = texts[1:]
 			}
-		case x.fn && (strings.EqualFold(x.tok.value, "counter") || strings.EqualFold(x.tok.value, "counters")):
-			if ly := s.c.lyState(); ly.posDep != nil {
-				ly.posDep[n] = true // (incremental layout styles it again when its siblings change)
-			}
-			args := cssTrimWS(x.children)
-			if len(args) > 0 && args[0].isIdent("list-item") {
-				sb.WriteString(strconv.Itoa(listIndex(n)))
-			}
-		case x.isIdent("open-quote"):
-			sb.WriteString("“")
-		case x.isIdent("close-quote"):
-			sb.WriteString("”")
 		}
 	}
 	return sb.String(), true
-}
-
-// listIndex returns the ordinal of a list item among its siblings.
-func listIndex(n *html.Node) int {
-	i := 1
-	for p := n.PrevSibling; p != nil; p = p.PrevSibling {
-		if isTag(p, "li") {
-			i++
-		}
-	}
-	return i
 }
 
 func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
@@ -363,8 +352,10 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	reads := c.viewReads
+	reads, zoom := c.viewReads, s.zoom
+	s.zoom = c.cssZoom(es)
 	defer func() {
+		s.zoom = zoom
 		if c.viewReads != reads {
 			es.ofView("")
 		}
@@ -389,7 +380,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 	}
 	fs := c.cssFontSize(es)
-	st.FontSize = fs
+	st.Zoom, st.FontSize = s.zoom, fs*s.zoom
 	length := func(p string) layout.Length { return s.length(es, get(p), fs) }
 
 	switch get("position") {
@@ -465,7 +456,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		st.BorderSt[i] = bs
 		if bs > layout.BorderHidden {
-			st.Border[i] = s.px(es, get("border-"+side+"-width"), fs)
+			st.Border[i] = s.line(get("border-" + side + "-width"))
 		}
 		st.BorderCol[i] = lyColor(get("border-" + side + "-color"))
 		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, "border-"+side+"-color") {
@@ -596,7 +587,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
-	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"), c.fontAxesOf(es, fs))
+	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, st.FontSize))
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):
@@ -605,7 +596,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		if f, err := strconv.ParseFloat(lh, 64); err == nil {
 			st.LineHeightNum = f
 		} else if l := s.length(es, lh, fs); l.Kind == layout.LengthFixed {
-			st.LineHeight = l.Or(fs, 0)
+			st.LineHeight = l.Or(st.FontSize, 0)
 		}
 		st.LineHeightZero = st.LineHeight <= 0 && st.LineHeightNum <= 0
 	}
@@ -738,39 +729,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TabSize = ts
 	}
 	st.PointerEvents = get("pointer-events") != "none"
-	// text decorations propagate to in-flow descendants
-	for _, d := range strings.Fields(get("text-decoration-line")) {
-		switch d {
-		case "underline":
-			st.Decoration |= layout.DecoUnderline
-		case "overline":
-			st.Decoration |= layout.DecoOverline
-		case "line-through":
-			st.Decoration |= layout.DecoLineThrough
-		}
-	}
-	if st.Decoration != 0 {
-		st.DecoColor = lyColor(get("text-decoration-color"))
-	}
-	atomic := st.Display != layout.DisplayInline && st.Display != layout.DisplayContents
-	if pseudo == "" && (!atomic || st.Display == layout.DisplayBlock || st.Display == layout.DisplayListItem) &&
-		st.Float == layout.FloatNone && st.Position != layout.PositionAbsolute && st.Position != layout.PositionFixed {
-		if p := c.cssInheritParent(n); p != nil && p.Type == html.ElementNode {
-			if ps := s.Style(p); ps != nil && ps.Decoration != 0 {
-				if st.Decoration == 0 {
-					st.DecoColor = ps.DecoColor
-				}
-				st.Decoration |= ps.Decoration
-			}
-		}
-	} else if pseudo != "" {
-		if ps := s.Style(n); ps != nil && ps.Decoration != 0 {
-			if st.Decoration == 0 {
-				st.DecoColor = ps.DecoColor
-			}
-			st.Decoration |= ps.Decoration
-		}
-	}
+	s.decorations(st, es, get, n, pseudo, fs)
 
 	// backgrounds
 	st.BgColor = lyColor(get("background-color"))
@@ -790,7 +749,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.ListStylePosition = layout.ListInside
 	}
 	if li, d := s.imageSet(get("list-style-image")); strings.HasPrefix(li, "url(") {
-		st.ListStyleImage, st.ListStyleDensity = lyURL(li), d
+		st.ListStyleImage, st.ListStyleDensity = lyURL(li), s.density(d)
 	}
 
 	// flex and grid
@@ -919,7 +878,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.ColumnFillAuto = get("column-fill") == "auto"
 	st.ColumnSpanAll = get("column-span") == "all"
 	if rs := lyBorderStyles[get("column-rule-style")]; rs > layout.BorderHidden {
-		st.ColumnRule = layout.Outline{Width: s.px(es, get("column-rule-width"), fs), Style: rs, Color: lyColor(get("column-rule-color"))}
+		st.ColumnRule = layout.Outline{Width: s.line(get("column-rule-width")), Style: rs, Color: lyColor(get("column-rule-color"))}
 	}
 	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
 	st.BreakInside = lyBreaks[get("break-inside")]
@@ -1062,15 +1021,31 @@ func (s *lyStyler) nativeAppearance(es *cssElemStyle, n *html.Node, get func(str
 	if get("appearance") == "none" {
 		return false
 	}
-	for _, p := range authorStyledControlProps {
-		if n.Data == "iframe" && strings.HasPrefix(p, "background") {
-			continue
-		}
-		if _, _, m, ok := s.c.cssDeclFor(es, p); ok && (m == nil || !m.ua) {
-			return false
+	if n.Data == "meter" {
+		return true
+	}
+	if n.Data == "input" {
+		switch inputType(n) {
+		case "checkbox", "radio", "range":
+			return true // (their boxes are the control's own)
 		}
 	}
-	return true
+	return !s.c.cssAuthorStyledControl(es, n.Data == "iframe")
+}
+
+// cssAuthorStyledControl reports whether the author gave a control a
+// background or border, which end its native look; onlyBorder: whether a
+// border.
+func (c *Context) cssAuthorStyledControl(es *cssElemStyle, onlyBorder bool) bool {
+	for _, p := range authorStyledControlProps {
+		if onlyBorder && strings.HasPrefix(p, "background") {
+			continue
+		}
+		if _, _, m, ok := c.cssDeclFor(es, p); ok && (m == nil || !m.ua) {
+			return true
+		}
+	}
+	return false
 }
 
 // chosenColors returns the colors of an option selected in a list box,
@@ -1125,8 +1100,8 @@ func (s *lyStyler) size(es *cssElemStyle, prop string, fs float64) layout.Length
 	switch spec {
 	case "initial", "unset", "revert", "revert-layer":
 		return layout.Auto
-	case "-webkit-fill-available", "stretch", "-moz-available":
-		return layout.Auto
+	case "-webkit-fill-available", "stretch":
+		return layout.Stretch
 	}
 	return s.length(es, spec, fs)
 }
@@ -1172,9 +1147,38 @@ func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style
 
 // replaced fills in the data of replaced elements and controls.
 func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
+	s.replacedData(st, n)
+	if z := st.Zoom; z != 1 {
+		st.NaturalW, st.NaturalH = st.NaturalW*z, st.NaturalH*z
+	}
+}
+
+// density is the density of an image of the element whose style is
+// computed: it zooms with it.
+func (s *lyStyler) density(d float64) float64 {
+	switch {
+	case s.zoom == 1:
+		return d
+	case d <= 0:
+		return 1 / s.zoom
+	}
+	return d / s.zoom
+}
+
+// line returns the used width of a computed border, outline or rule width:
+// whole pixels of the device.
+func (s *lyStyler) line(v string) float64 {
+	w, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+	if err != nil || s.zoom == 1 {
+		return w
+	}
+	return s.c.lineWidth(math.Round(w*s.zoom*1024) / 1024)
+}
+
+func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 	c := s.c
 	st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = false, 0, 0, 0
-	st.ControlText, st.ControlPlaceholder = "", false
+	st.ControlText, st.ControlPlaceholder, st.Date = "", false, nil
 	if st.ContentImage != "" {
 		if ly := c.ly; ly != nil {
 			if im := ly.images[st.ContentImage]; im != nil {
@@ -1235,7 +1239,10 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		case "range":
 			st.ControlText = c.controlValue(n) // (its thumb's position)
 		case "checkbox", "radio", "color", "hidden":
+		case "date", "month", "week", "time", "datetime-local":
+			st.Date = c.dateText(n)
 		default:
+			st.LineHeightMin = true
 			v := c.fieldText(n)
 			if v == "" {
 				if ph, ok := getAttr(n, "placeholder"); ok {
@@ -1344,12 +1351,14 @@ func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length 
 		return layout.MaxContent
 	case "fit-content", "-webkit-fit-content":
 		return layout.FitContent
+	case "stretch", "-webkit-fill-available":
+		return layout.Stretch
 	case "0px", "0":
 		return layout.Px(0)
 	}
 	if strings.HasSuffix(v, "px") {
 		if f, err := strconv.ParseFloat(v[:len(v)-2], 64); err == nil {
-			return layout.Px(f)
+			return layout.Px(f * s.zoom)
 		}
 	}
 	if strings.Contains(v, "anchor") {
@@ -1373,7 +1382,7 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 	case v.isToken(tkPercentage):
 		return layout.Pct(v.tok.num), true
 	case v.isToken(tkNumber):
-		return layout.Px(v.tok.num), true
+		return layout.Px(v.tok.num * s.zoom), true
 	case v.fn:
 		name := strings.ToLower(v.tok.value)
 		if name == "fit-content" {
@@ -1402,13 +1411,14 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 				if !ok {
 					return layout.Length{}, false
 				}
-				l.Px += px
+				l.Px += px * s.zoom
 			}
 		}
+		l.Px = cssClampCalcPx(l.Px)
 		return l, true
 	}
 	px, ok := s.c.cssLengthPx(es, v, fs, -1)
-	return layout.Px(px), ok
+	return layout.Px(px * s.zoom), ok
 }
 
 // calcLength maps a math function of a percentage (min(10%, 20px)...): its
@@ -1432,24 +1442,28 @@ func (s *lyStyler) calcLength(es *cssElemStyle, cl *cssCalc, fs float64) (layout
 				l.Pct += x
 				l.ZeroPct = l.Pct == 0
 			case "px":
-				l.Px += x
+				l.Px += x * s.zoom
 			default:
 				return layout.Length{}, false
 			}
 		}
 		return l, true
 	}
-	return layout.Length{Calc: &layout.Calc{Text: n.String(), Eval: func(base float64) float64 {
+	zoom, text := s.zoom, n.String()
+	if zoom != 1 {
+		text += "|" + cssNumberString(zoom)
+	}
+	return layout.Length{Calc: &layout.Calc{Text: text, Eval: func(base float64) float64 {
 		v, ok := n.eval(func(x float64, u string) (float64, bool) {
 			if u == "%" {
-				return x * base / 100, true
+				return x * base / 100 / zoom, true
 			}
 			return 0, false
 		})
 		if !ok {
 			return 0
 		}
-		return cssClampCalcPx(v)
+		return cssClampCalcPx(v * zoom)
 	}}}, true
 }
 
@@ -1749,6 +1763,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
 		im, l.Density = s.imageSet(im)
+		l.Density = s.density(l.Density)
 		switch {
 		case im == "none" || im == "":
 			continue
@@ -1895,6 +1910,7 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 		for _, pos := range positions {
 			stop := layout.GradientStop{Color: col}
 			stop.Pos, stop.Px, stop.IsPx = lyStopPos(pos, g.Conic)
+			stop.Px *= s.zoom
 			g.Stops = append(g.Stops, stop)
 		}
 	}
@@ -2164,7 +2180,7 @@ func (s *lyStyler) transform(es *cssElemStyle, get func(string) string, fs float
 	}
 	mx, _ := s.c.cssTransformCompose(es, spec, 100, 0)
 	my, _ := s.c.cssTransformCompose(es, spec, 0, 100)
-	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3], m0[1][3]
+	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3]*s.zoom, m0[1][3]*s.zoom
 	t.PctX, t.PctY = mx[0][3]-m0[0][3], my[1][3]-m0[1][3]
 	t.PctXY, t.PctYX = mx[1][3]-m0[1][3], my[0][3]-m0[0][3]
 	if o := lyFields(get("transform-origin")); len(o) >= 2 {
@@ -2237,28 +2253,17 @@ func (s *lyStyler) outline(st *layout.Style, es *cssElemStyle, get func(string) 
 	if !ok || bs <= layout.BorderHidden {
 		return
 	}
-	w := s.px(es, get("outline-width"), fs)
-	switch get("outline-width") {
-	case "thin":
-		w = 1
-	case "medium":
-		w = 3
-	case "thick":
-		w = 5
-	}
+	w := s.line(get("outline-width"))
 	if w <= 0 {
 		return
 	}
 	c := get("outline-color")
 	col := lyColor(c)
 	switch c {
-	case "", "auto", "invert", "currentcolor", "-webkit-focus-ring-color":
+	case "", "currentcolor":
 		col = st.Color
-		if c == "auto" || c == "-webkit-focus-ring-color" {
-			col = color.NRGBA{0x10, 0x10, 0x10, 0xff}
-		}
 	}
-	st.Outline = layout.Outline{Width: w, Offset: s.px(es, get("outline-offset"), fs), Style: bs, Color: col}
+	st.Outline = layout.Outline{Auto: style == "auto", Dark: style == "auto" && s.c.cssUsedDark(es), Width: w, Offset: s.px(es, get("outline-offset"), fs), Style: bs, Color: col}
 }
 
 // clip maps the clip property (absolutely positioned boxes) and
@@ -2883,4 +2888,76 @@ func (c *Context) lyBorderCurrentColor(es *cssElemStyle, prop string) bool {
 		return strings.Contains(strings.ToLower(cssResolveScheme(v, c.cssUsedDark(es))), "currentcolor")
 	}
 	return false
+}
+
+// decorations sets the lines drawn along the text: those of the parent,
+// which floats, positioned boxes, atomic inline boxes and ruby
+// annotations don't take over (css-text-decor-3 §2.1), and its own.
+func (s *lyStyler) decorations(st *layout.Style, es *cssElemStyle, get func(string) string, n *html.Node, pseudo string, fs float64) {
+	c := s.c
+	switch st.Display {
+	case layout.DisplayInlineBlock, layout.DisplayInlineFlex, layout.DisplayInlineGrid, layout.DisplayInlineTable, layout.DisplayRubyText:
+	default:
+		if st.Float != layout.FloatNone || st.Position == layout.PositionAbsolute || st.Position == layout.PositionFixed || pseudo == "marker" {
+			break
+		}
+		p := n
+		if pseudo == "" {
+			p = c.cssInheritParent(n)
+		}
+		if p != nil && p.Type == html.ElementNode {
+			if ps := s.Style(p); ps != nil {
+				st.Decorations = ps.Decorations
+			}
+		}
+	}
+	d := layout.TextDecoration{Thickness: layout.DecoAuto, OffsetAuto: true}
+	for _, l := range strings.Fields(get("text-decoration-line")) {
+		switch l {
+		case "underline":
+			d.Lines |= layout.DecoUnderline
+		case "overline":
+			d.Lines |= layout.DecoOverline
+		case "line-through":
+			d.Lines |= layout.DecoLineThrough
+		}
+	}
+	if d.Lines != 0 {
+		d.Color = lyColor(get("text-decoration-color"))
+		switch get("text-decoration-style") {
+		case "double":
+			d.Style = layout.DecoDouble
+		case "dotted":
+			d.Style = layout.DecoDotted
+		case "dashed":
+			d.Style = layout.DecoDashed
+		case "wavy":
+			d.Style = layout.DecoWavy
+		}
+		px := func(v string) (float64, bool) {
+			return s.length(es, v, fs).Resolve(fs)
+		}
+		switch v := get("text-decoration-thickness"); v {
+		case "", "auto":
+		case "from-font":
+			d.Thickness = layout.DecoFromFont
+		default:
+			if t, ok := px(v); ok {
+				d.Thickness = max(0, t)
+			}
+		}
+		if o, ok := px(get("text-underline-offset")); ok {
+			d.Offset, d.OffsetAuto = o, false
+		}
+		st.Decorations = append(slices.Clip(st.Decorations), d)
+	}
+	if len(st.Decorations) > 0 {
+		st.InkOverlap = get("text-decoration-skip-ink") == "none"
+		switch up := get("text-underline-position"); {
+		case strings.Contains(up, "under"):
+			st.UnderlinePos = layout.UnderlineUnder
+		case strings.Contains(up, "from-font"):
+			st.UnderlinePos = layout.UnderlineFromFont
+		}
+	}
 }

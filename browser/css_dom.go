@@ -29,6 +29,7 @@ var cssRuleClassNames = map[cssRuleKind]string{
 	cssRuleFontFeatureValues: "CSSFontFeatureValuesRule", cssRuleStartingStyle: "CSSStartingStyleRule",
 	cssRuleFontPaletteValues: "CSSFontPaletteValuesRule", cssRuleViewTransition: "CSSViewTransitionRule",
 	cssRulePositionTry: "CSSPositionTryRule", cssRuleMargin: "CSSMarginRule",
+	cssRuleFunction: "CSSFunctionRule", cssRuleFunctionDecls: "CSSFunctionDeclarations",
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1003,7 @@ func (c *Context) cssInstall() {
 			return nil
 		})
 	}
+	c.cssInstallFunctionRules(rule, grouping)
 	prop := c.defineClass("CSSPropertyRule", rule, nil)
 	prop.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil })
 	prop.getter("syntax", func(this js.Value) (js.Value, error) {

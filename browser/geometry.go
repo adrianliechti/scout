@@ -36,7 +36,8 @@ func hasDoctype(doc *html.Node) bool {
 	return false
 }
 
-// offsetRect returns offsetLeft, offsetTop, offsetWidth and offsetHeight.
+// offsetRect returns offsetLeft, offsetTop, offsetWidth and offsetHeight,
+// in px of the unzoomed element, as are the values of clientRect.
 func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	b := c.lyBox(n)
 	if b == nil {
@@ -77,7 +78,8 @@ func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 		x -= pr.X
 		y -= pr.Y
 	}
-	return x, y, w, h
+	z := c.zoomOf(n)
+	return x / z, y / z, w / z, h / z
 }
 
 // clientRect returns clientLeft, clientTop, clientWidth and clientHeight.
@@ -94,11 +96,33 @@ func (c *Context) clientRect(n *html.Node) (l, t, w, h float64) {
 		vw, vh := c.viewport()
 		return 0, 0, vw, vh
 	}
-	pr := b.PaddingBox()
+	pr, l, t := b.PaddingBox(), b.Border[layout.Left], b.Border[layout.Top]
 	if b.IsTable() {
 		pr = b.BorderBox() // (Chrome)
 	}
-	return b.Border[layout.Left], b.Border[layout.Top], pr.W, pr.H
+	if x, y := c.fieldPadding(n, b); x != 0 || y != 0 {
+		pr.W, pr.H = pr.W-x, pr.H-y
+		if x != 0 {
+			l += b.Padding[layout.Left]
+		} else {
+			t += b.Padding[layout.Top]
+		}
+	}
+	z := c.zoomOf(n)
+	return l / z, t / z, pr.W / z, pr.H / z
+}
+
+// fieldPadding returns the padding along the lines of a text input: Chrome
+// has it around what scrolls, not in it (the other inputs' and a
+// textarea's scrolls).
+func (c *Context) fieldPadding(n *html.Node, b *layout.Box) (x, y float64) {
+	if !isTag(n, "input") || b.Field == nil {
+		return 0, 0
+	}
+	if b.Style.WritingMode.Vertical() {
+		return 0, b.Padding[layout.Top] + b.Padding[layout.Bottom]
+	}
+	return b.Padding[layout.Left] + b.Padding[layout.Right], 0
 }
 
 // scrollSize returns scrollWidth and scrollHeight.
@@ -117,7 +141,8 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 		return 0, 0
 	}
 	c.layoutTree().UpdateScrollSizes()
-	return b.ScrollW, b.ScrollH
+	x, y := c.fieldPadding(n, b)
+	return b.ScrollW - x, b.ScrollH - y
 }
 
 // elementScroll returns scrollLeft and scrollTop: 0 for an element that
@@ -267,7 +292,7 @@ func (c *Context) clampElementScroll(n *html.Node, x, y float64) (float64, float
 // visible, aligned as block and inline say ("start", "center", "end",
 // "nearest"), with a ScrollBehavior.
 func (c *Context) scrollIntoView(n *html.Node, block, inline, behavior string) {
-	c.scrollIntoViewIn(n, block, inline, behavior, false)
+	c.scrollIntoViewIn(n, block, inline, behavior, reachAll)
 }
 
 // scrollEdges returns the scroll-margin (prefix "scroll-margin-") or
@@ -295,6 +320,7 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 		switch {
 		case strings.HasSuffix(v, "px"):
 			out[i], _ = strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+			out[i] *= c.cssZoom(es)
 		case strings.HasSuffix(v, "%"):
 			f, _ := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
 			out[i] = f * base / 100
@@ -303,21 +329,28 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 	return out
 }
 
-// scrollIntoViewIn is scrollIntoView, scrolling only the nearest scroll
-// container (or the viewport) when nearestOnly is set (container:
-// "nearest"). The target's scroll-margin widens it and each scroller's
+// scrollReach says how far out scrolling something into view goes.
+type scrollReach uint8
+
+const (
+	reachAll        scrollReach = iota
+	reachSameOrigin             // not into documents of another origin around c's
+	reachNearest                // the nearest scroll container (container: "nearest")
+)
+
+// scrollIntoViewIn is scrollIntoView, reaching as far as reach says. The target's scroll-margin widens it and each scroller's
 // scroll-padding narrows its scrollport.
-func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, nearestOnly bool) {
+func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, reach scrollReach) {
 	c.scrollRectIntoView(n, func(t *layout.Tree) layout.Rect {
 		r := t.BoundingRect(n)
 		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
 		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
-	}, block, inline, behavior, nearestOnly)
+	}, block, inline, behavior, reach)
 }
 
 // scrollRectIntoView scrolls the scrollers around n's box until a place in
 // it, which rect returns in a layout, is in view.
-func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layout.Rect, block, inline, behavior string, nearestOnly bool) {
+func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layout.Rect, block, inline, behavior string, reach scrollReach) {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
@@ -325,6 +358,11 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	}
 	align := func(pos, size, viewStart, viewSize float64, how string) float64 {
 		switch how {
+		case "if-hidden":
+			if pos+size <= viewStart || pos >= viewStart+viewSize {
+				return pos + size/2 - viewSize/2
+			}
+			return viewStart
 		case "center":
 			return pos + size/2 - viewSize/2
 		case "end":
@@ -386,6 +424,9 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	// inline are its writing mode's axes, start its start edges (the right
 	// in vertical-rl or right to left, the bottom of upward lines)
 	axes := func(st *layout.Style) (hx, hy string) {
+		if block == "focus" { // (what gets the focus: sideways only if no part shows)
+			return "if-hidden", "if-needed"
+		}
 		hx, hy = inline, block
 		if st == nil {
 			return
@@ -439,7 +480,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 			}
 		}
 		c.scrollTo(an, nx, ny, behavior)
-		if nearestOnly {
+		if reach == reachNearest {
 			return
 		}
 		t = c.layoutTree()
@@ -447,6 +488,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 		r = target()
 	}
 	if b.Fixed() {
+		c.scrollFrameIntoView(r, block, inline, behavior, reach)
 		return
 	}
 	vw, vh := c.viewport()
@@ -458,6 +500,30 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	}
 	hx, hy := axes(rootSt)
 	c.scrollTo(documentElement(c.doc), alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
+	c.scrollFrameIntoView(r, block, inline, behavior, reach)
+}
+
+// scrollFrameIntoView goes on with a place of c's document in the document
+// around it.
+func (c *Context) scrollFrameIntoView(r layout.Rect, block, inline, behavior string, reach scrollReach) {
+	f := c.bctx()
+	if f == nil || f.parent == nil || f.owner == nil || f.element == nil || f.owner.disposed ||
+		reach == reachNearest || reach == reachSameOrigin && !sameOrigin(c, f.owner) {
+		return
+	}
+	sx, sy := c.windowScroll()
+	vw, vh := c.viewport()
+	x0, y0 := min(max(r.X-sx, 0), vw), min(max(r.Y-sy, 0), vh)
+	x1, y1 := min(max(r.X+r.W-sx, 0), vw), min(max(r.Y+r.H-sy, 0), vh)
+	n := f.element
+	f.owner.scrollRectIntoView(n, func(lt *layout.Tree) layout.Rect {
+		b := lt.Box(n)
+		if b == nil {
+			return layout.Rect{}
+		}
+		box, in, bb := lt.BoundingRect(n), b.ContentBox(), b.BorderBox()
+		return layout.Rect{X: box.X + in.X - bb.X + x0, Y: box.Y + in.Y - bb.Y + y0, W: x1 - x0, H: y1 - y0}
+	}, block, inline, behavior, reach)
 }
 
 // ScrollIntoView scrolls n into view if needed (CDP
@@ -488,7 +554,7 @@ func (c *Context) installElementGeometry(elem *class) {
 	elem.method("checkVisibility", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.cssCheckVisibility(c.thisElement(call.This()), call.Arg(0))), nil
 	})
-	num := func(v float64) js.Value { return js.Number(math.Round(v)) }
+	num := func(v float64) js.Value { return js.Number(math.Floor(v + 0.5)) }
 	elem.getter("clientTop", func(this js.Value) (js.Value, error) {
 		_, t, _, _ := c.clientRect(c.thisElement(this))
 		return num(t), nil
@@ -505,13 +571,32 @@ func (c *Context) installElementGeometry(elem *class) {
 		_, _, _, h := c.clientRect(c.thisElement(this))
 		return num(h), nil
 	})
+	// the zoom of what scrolls (the viewport has none)
+	zoomOf := func(n *html.Node) float64 {
+		if c.isRootScroller(n) {
+			return 1
+		}
+		return c.zoomOf(n)
+	}
+	scrollPos := func(n *html.Node) (x, y float64) {
+		x, y = c.elementScroll(n)
+		if x == 0 && y == 0 {
+			return
+		}
+		if z := zoomOf(n); z != 1 {
+			x, y = float64(float32(x/z)), float64(float32(y/z)) // (Chrome's precision)
+		}
+		return x, y
+	}
 	elem.getter("scrollWidth", func(this js.Value) (js.Value, error) {
-		w, _ := c.scrollSize(c.thisElement(this))
-		return num(w), nil
+		n := c.thisElement(this)
+		w, _ := c.scrollSize(n)
+		return num(w / zoomOf(n)), nil
 	})
 	elem.getter("scrollHeight", func(this js.Value) (js.Value, error) {
-		_, h := c.scrollSize(c.thisElement(this))
-		return num(h), nil
+		n := c.thisElement(this)
+		_, h := c.scrollSize(n)
+		return num(h / zoomOf(n)), nil
 	})
 	finite := func(v js.Value) float64 {
 		f := toNum(v)
@@ -521,26 +606,26 @@ func (c *Context) installElementGeometry(elem *class) {
 		return f
 	}
 	elem.accessor("scrollTop", func(this js.Value) (js.Value, error) {
-		_, y := c.elementScroll(c.thisElement(this))
+		_, y := scrollPos(c.thisElement(this))
 		return js.Number(y), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		x, _ := c.elementScroll(n)
-		c.scrollTo(n, x, finite(v), "auto")
+		c.scrollTo(n, x, finite(v)*zoomOf(n), "auto")
 		return nil
 	})
 	elem.accessor("scrollLeft", func(this js.Value) (js.Value, error) {
-		x, _ := c.elementScroll(c.thisElement(this))
+		x, _ := scrollPos(c.thisElement(this))
 		return js.Number(x), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		_, y := c.elementScroll(n)
-		c.scrollTo(n, finite(v), y, "auto")
+		c.scrollTo(n, finite(v)*zoomOf(n), y, "auto")
 		return nil
 	})
 	scrollArgs := func(call *js.Call, name string, rel bool) (float64, float64, string, bool) {
 		n := c.thisElement(call.This())
-		x, y := c.elementScroll(n)
+		x, y := scrollPos(n)
 		if call.Len() >= 2 {
 			dx, dy := finite(call.Args()[0]), finite(call.Args()[1])
 			if rel {
@@ -577,7 +662,9 @@ func (c *Context) installElementGeometry(elem *class) {
 		elem.method(name, func(call *js.Call) (js.Value, error) {
 			return c.scrollPromise(func() {
 				if x, y, behavior, ok := scrollArgs(call, name, name == "scrollBy"); ok {
-					c.scrollTo(c.thisElement(call.This()), x, y, behavior)
+					n := c.thisElement(call.This())
+					z := zoomOf(n)
+					c.scrollTo(n, x*z, y*z, behavior)
 				}
 			})
 		})
@@ -606,7 +693,11 @@ func (c *Context) installElementGeometry(elem *class) {
 				// false; null and undefined are an empty dictionary
 				block = "end"
 			}
-			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, behavior, nearest)
+			reach := reachAll
+			if nearest {
+				reach = reachNearest
+			}
+			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, behavior, reach)
 		})
 	})
 	elem.method("scrollIntoViewIfNeeded", func(call *js.Call) (js.Value, error) {
@@ -623,7 +714,7 @@ func (c *Context) installElementGeometry(elem *class) {
 
 // installOffsetGeometry defines HTMLElement's offset* attributes.
 func (c *Context) installOffsetGeometry(he *class) {
-	num := func(v float64) js.Value { return js.Number(math.Round(v)) }
+	num := func(v float64) js.Value { return js.Number(math.Floor(v + 0.5)) }
 	he.getter("offsetTop", func(this js.Value) (js.Value, error) {
 		_, y, _, _ := c.offsetRect(c.thisElement(this))
 		return num(y), nil

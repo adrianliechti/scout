@@ -76,7 +76,7 @@ var cssResolutionUnits = map[string]bool{"dpi": true, "dpcm": true, "dppx": true
 var cssMathFunctions = map[string]bool{
 	"calc": true, "min": true, "max": true, "clamp": true, "round": true, "mod": true, "rem": true, "sin": true,
 	"cos": true, "tan": true, "asin": true, "acos": true, "atan": true, "atan2": true, "pow": true, "sqrt": true,
-	"hypot": true, "log": true, "exp": true, "abs": true, "sign": true, "-webkit-calc": true, "calc-size": true,
+	"hypot": true, "progress": true, "random": true, cssRandomFn: true, "log": true, "exp": true, "abs": true, "sign": true, "-webkit-calc": true, "calc-size": true,
 }
 
 // cssCalc is a parsed math function: a sum of unit terms ("" for numbers,
@@ -825,15 +825,18 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
 		"background-repeat", "background-size", "background-attachment", "background-origin", "background-clip":
 		return cssLowerKeywordsValue(vals), true
-	case "content":
-		return cssSerializeValues(vals), true
 	case "zoom":
 		if len(vals) == 1 {
-			if vals[0].isIdent("normal") || vals[0].isIdent("reset") {
-				return strings.ToLower(vals[0].tok.value), true
+			if vals[0].isIdent("normal") {
+				return "normal", true
 			}
 			if vals[0].isToken(tkNumber) && vals[0].tok.num >= 0 || vals[0].isToken(tkPercentage) && vals[0].tok.num >= 0 {
 				return cssSerializeValues(vals), true
+			}
+			if cl, ok := cssParseCalc(&vals[0]); vals[0].fn && ok {
+				if k := cl.kind(); k == "number" || k == "percentage" {
+					return cl.String(), true
+				}
 			}
 		}
 		return "", false
@@ -911,7 +914,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 				return "", false
 			}
 		}
-		return cssLowerIdents(vals), true
+		return cssDecorationLines(strings.Fields(cssLowerIdents(vals))), true
 	case "scroll-snap-align", "place-content", "place-items", "place-self", "overscroll-behavior", "gap":
 		parts := cssSplitSpaces(vals)
 		if len(parts) == 2 && cssSerializeValues(parts[0]) == cssSerializeValues(parts[1]) {
@@ -940,7 +943,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		return cssLowerIdents(vals), true
 	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
-		"flex", "flex-flow", "list-style", "column-rule", "columns", "text-decoration", "border-radius",
+		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
 		"all":
 		if _, ok := cssExpandWhole(name, vals, nil); !ok {
@@ -982,7 +985,7 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 	copy(cp, vals)
 	zeroPx := false
 	switch name {
-	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule",
+	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule", "-webkit-text-stroke",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		zeroPx = true
 	}
@@ -999,7 +1002,58 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
 	}
+	if zeroPx {
+		if s, ok := cssLineText(name, cp); ok {
+			return s
+		}
+	}
 	return cssSerializeValues(cp)
+}
+
+// cssLineText serializes the shorthand of a border, an outline or a column
+// rule: its width, style and color in this order, less those that are the
+// initial value (which an outline keeps).
+func cssLineText(name string, vals []cssValue) (string, bool) {
+	var part [3]string
+	for _, f := range cssSplitSpaces(vals) {
+		if len(f) != 1 {
+			return "", false
+		}
+		v := &f[0]
+		at := 0
+		if v.isToken(tkIdent) {
+			switch k := v.tok.value; {
+			case cssBorderStyles[k] || k == "auto":
+				at = 1
+			case k != "thin" && k != "medium" && k != "thick":
+				at = 2
+			}
+		} else if _, ok := cssColorSpecified(v); ok && !v.isToken(tkNumber) {
+			at = 2
+		}
+		if part[at] != "" {
+			return "", false
+		}
+		part[at] = cssSerializeValues(f)
+	}
+	if name != "outline" && name != "border-block-start" && name != "border-block-end" && name != "border-inline-start" && name != "border-inline-end" {
+		kept := part
+		for i, initial := range [3]string{"medium", "none", "currentcolor"} {
+			if part[i] == initial {
+				part[i] = ""
+			}
+		}
+		if part == ([3]string{}) {
+			part = kept
+		}
+	}
+	out := part[:0]
+	for _, p := range part {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " "), true
 }
 
 func cssNormalizeShape(vals []cssValue) (string, bool) {
@@ -1064,8 +1118,12 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 			return "", false, true
 		}
 		return parts[0], true, true
+	case "counter-reset", "counter-increment", "counter-set":
+		s, ok := cssNormalizeCounterOps(name, vals)
+		return s, ok, true
 	case "content":
-		return cssSerializeValues(vals), true, true
+		s, ok := cssNormalizeContent(vals)
+		return s, ok, true
 	case "font-variation-settings", "font-feature-settings":
 		s, ok := cssNormalizeFontSettings(vals, name == "font-feature-settings")
 		return s, ok, true

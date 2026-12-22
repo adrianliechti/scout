@@ -244,7 +244,6 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	b.hasBaseline, b.hasFirstBL = false, false
 	for start := 0; start < len(atoms); {
 		lineH := rootM.lh
-		placed = placed[:0]
 		var saved []atom // d.atoms before a try at this line split one of them
 		var left, availW float64
 		var end int
@@ -259,6 +258,8 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			end = len(atoms)
 			lastBrk := -1
 			content := false
+			trail := 0.0                   // the collapsible spaces x ends with
+			whole := l <= cx && r >= cx+cw // no float narrows the line, but those in it
 			for j := start; j < len(atoms); j++ {
 				a := &atoms[j]
 				switch a.kind {
@@ -267,12 +268,21 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 						continue // an earlier try at this line placed it
 					}
 					fb := d.items[a.it].box
-					lc.layout(fb, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
-					if x+fb.W+fb.mH() <= availW || !content {
-						lc.placeFloat(fb, cw, f, cx, cy+y, ox, oy, cx, cy)
+					lc.layout(fb, cons{cbW: cw, cbH: lc.childCbH(b, fb, cbH), w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+					// It goes below the line when there is no room left, or
+					// it has to clear or stay below floats that end or start
+					// further down.
+					fits := x-trail+fb.W+fb.mH() <= availW && len(pendingFloats) == 0 && f.top <= cy+y
+					if fits && fb.Style.Clear != ClearNone {
+						cl, ok := f.clearY(fb.Style.Clear)
+						fits = !ok || cl <= cy+y
+					}
+					if fits || !content {
+						lc.placeFloat(fb, cw, lc.childCbH(b, fb, cbH), f, cx, cy+y, ox, oy, cx, cy)
 						placed = append(placed, a.it)
 						l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
 						left, availW = l-cx, r-l
+						whole = whole && (content || l <= cx && r >= cx+cw)
 					} else {
 						pendingFloats = append(pendingFloats, a.it)
 					}
@@ -322,6 +332,12 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 					}
 				}
 				x += a.w + a.sw
+				if a.w+a.sw > 0 {
+					trail = 0
+					if a.kind == iText && d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
+						trail = a.sw
+					}
+				}
 				if a.kind == iText || a.kind == iAtomic || a.w > 0 {
 					content = true
 				}
@@ -348,7 +364,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			// narrows it (CSS 2 §9.5; Chrome tries the next layout
 			// opportunity when the line overflows one floats shortened and
 			// the container wraps lines). A float the try placed stays.
-			if !wraps || (l <= cx && r >= cx+cw) || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], x0, availW) {
+			if !wraps || whole || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], x0, availW) {
 				break
 			}
 			nb, ok := f.nextBottom(cy + y)
@@ -403,8 +419,15 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 				}
 			}
 		}
+		// floats after the break are the next line's; it finds those placed
+		// already
+		lastIt := atoms[end-1].it
+		placed = slices.DeleteFunc(placed, func(it int) bool { return it <= lastIt })
 		for _, fi := range pendingFloats {
-			lc.placeFloat(d.items[fi].box, cw, f, cx, cy+y, ox, oy, cx, cy)
+			if fi > lastIt {
+				continue
+			}
+			lc.placeFloat(d.items[fi].box, cw, lc.childCbH(b, d.items[fi].box, cbH), f, cx, cy+y, ox, oy, cx, cy)
 		}
 		pendingFloats = pendingFloats[:0]
 		start = end
@@ -853,6 +876,9 @@ trailing:
 			switch {
 			case ab.Style.Display.IsInlineLevel():
 				ab.static = staticPos{x: cx, y: oy + y, set: true}
+				if b.Style.RTL {
+					ab.static.fx = 1 // (it ends there)
+				}
 			case lineHasContent(d, atoms[:i]):
 				ab.static = staticPos{x: ox, y: oy + y + h, set: true}
 				if b.Style.RTL {
@@ -1151,7 +1177,8 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border
-// top: an inline-block's last line, unless it clips; none for replaced
+// top: an inline-block's last line, unless it clips (which doesn't matter
+// for a button); none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
 	switch b.kind {
@@ -1166,7 +1193,7 @@ func atomicBaseline(b *Box) (float64, bool) {
 		}
 		return 0, false
 	}
-	if b.Style.clips() {
+	if b.Style.clips() && !isTag(b.Node, "button") {
 		return 0, false
 	}
 	if b.hasBaseline {

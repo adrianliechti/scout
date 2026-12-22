@@ -38,7 +38,7 @@ func (c *Context) cssSheetsChanged(st *cssState) {
 		if sc == old {
 			continue
 		}
-		if host == nil && !slices.Equal(old.properties, sc.properties) {
+		if host == nil && old.otherValues(sc) || !cssSameFunctions(old, sc) {
 			st.dropValues()
 			return
 		}
@@ -49,6 +49,18 @@ func (c *Context) cssSheetsChanged(st *cssState) {
 			c.cssTreeDropped(root)
 		}
 	}
+}
+
+// otherValues reports whether the declarations of a tree may be computed to
+// other values with the rules of x: @property and @function ones differ.
+func (sc *cssScope) otherValues(x *cssScope) bool {
+	return !slices.Equal(sc.properties, x.properties) || !cssSameFunctions(sc, x)
+}
+
+func cssSameFunctions(a, b *cssScope) bool {
+	return slices.EqualFunc(a.functions, b.functions, func(x, y cssLayeredRule) bool {
+		return x.rule == y.rule && x.layer.rank == y.layer.rank
+	})
 }
 
 // dropValues drops every style, with its computed values: other @property

@@ -97,6 +97,18 @@ func (c *Context) selectionChanged() {
 	})
 }
 
+// scriptSelected does that for a script's selection. One in an editing host
+// gives the host the focus.
+func (c *Context) scriptSelected() {
+	c.selectionChanged()
+	if c.focusedDoc() != c {
+		return
+	}
+	if host := c.editingHost(c.docSelection().focus().node); host != nil && host != c.focused {
+		c.focusTo(host, focusHow{still: true})
+	}
+}
+
 // fieldInSelection returns the focused text control if the document's
 // selection is in it: right before it, seen from the document.
 func (c *Context) fieldInSelection(s *selectionState) *html.Node {
@@ -473,7 +485,7 @@ func (c *Context) installSelection() {
 			return js.Undefined, nil
 		}
 		c.setSelection(r, call.Arg(0).Object(), 0)
-		c.selectionChanged()
+		c.scriptSelected()
 		return js.Undefined, nil
 	})
 	sel.method("removeRange", func(call *js.Call) (js.Value, error) {
@@ -513,7 +525,7 @@ func (c *Context) installSelection() {
 				return js.Undefined, nil
 			}
 			c.collapseSelection(n, off)
-			c.selectionChanged()
+			c.scriptSelected()
 			return js.Undefined, nil
 		})
 	}
@@ -530,7 +542,7 @@ func (c *Context) installSelection() {
 				p = s.r.start
 			}
 			c.collapseSelection(p.node, p.off)
-			c.selectionChanged()
+			c.scriptSelected()
 			return js.Undefined, nil
 		})
 	}
@@ -557,7 +569,7 @@ func (c *Context) installSelection() {
 		default:
 			c.setSelection(&liveRange{start: focus, end: anchor}, nil, -1)
 		}
-		c.selectionChanged()
+		c.scriptSelected()
 		return js.Undefined, nil
 	})
 	sel.method("setBaseAndExtent", func(call *js.Call) (js.Value, error) {
@@ -583,7 +595,7 @@ func (c *Context) installSelection() {
 			r.end = focus
 		}
 		c.setSelection(r, nil, dir)
-		c.selectionChanged()
+		c.scriptSelected()
 		return js.Undefined, nil
 	})
 	sel.method("selectAllChildren", func(call *js.Call) (js.Value, error) {
@@ -601,7 +613,7 @@ func (c *Context) installSelection() {
 			children++
 		}
 		c.setSelection(&liveRange{start: boundary{n, 0}, end: boundary{n, children}}, nil, 1)
-		c.selectionChanged()
+		c.scriptSelected()
 		return js.Undefined, nil
 	})
 	sel.method("deleteFromDocument", func(call *js.Call) (js.Value, error) {

@@ -187,16 +187,7 @@ func (c *Context) installHTMLClasses() {
 				c.setAttribute(c.thisElement(this), "style", toStr(v))
 				return nil
 			})
-		cl.method("focus", func(call *js.Call) (js.Value, error) {
-			c.focus(c.thisElement(call.This()))
-			return js.Undefined, nil
-		})
-		cl.method("blur", func(call *js.Call) (js.Value, error) {
-			if n := c.thisElement(call.This()); c.focused == n {
-				c.blur()
-			}
-			return js.Undefined, nil
-		})
+		c.focusMethods(cl)
 		cl.accessor("tabIndex", func(this js.Value) (js.Value, error) {
 			n := c.thisElement(this)
 			if v, ok := parseHTMLInt(attr(n, "tabindex")); ok {
@@ -423,8 +414,7 @@ func (c *Context) installHTMLClasses() {
 			c.setAttribute(c.thisElement(this), "style", toStr(v))
 			return nil
 		})
-	svg.method("focus", func(call *js.Call) (js.Value, error) { c.focus(c.thisElement(call.This())); return js.Undefined, nil })
-	svg.method("blur", func(call *js.Call) (js.Value, error) { c.blur(); return js.Undefined, nil })
+	c.focusMethods(svg)
 	svg.getter("ownerSVGElement", func(this js.Value) (js.Value, error) {
 		for p := c.thisElement(this).Parent; p != nil; p = p.Parent {
 			if p.Namespace == "svg" && p.Data == "svg" {
@@ -449,8 +439,7 @@ func (c *Context) installHTMLClasses() {
 			return nil
 		})
 	c.reflectBool(math, "autofocus", "autofocus")
-	math.method("focus", func(call *js.Call) (js.Value, error) { c.focus(c.thisElement(call.This())); return js.Undefined, nil })
-	math.method("blur", func(call *js.Call) (js.Value, error) { c.blur(); return js.Undefined, nil })
+	c.focusMethods(math)
 	c.defineHandlerProps(math.proto, globalEventHandlers)
 	gfx := c.defineClass("SVGGraphicsElement", svg, nil)
 	gfx.method("getBBox", func(call *js.Call) (js.Value, error) { return c.domRect(c.box(c.thisElement(call.This()))), nil })
@@ -1356,136 +1345,6 @@ func (c *Context) computedStyle(n *html.Node) js.Value { return c.cssComputedSty
 func (c *Context) installStyleDecl() {
 	c.defineClass("DOMStringMap", nil, nil)
 	c.cssInstall()
-}
-
-// ---------------------------------------------------------------------------
-// Focus
-
-func (c *Context) naturallyFocusable(n *html.Node) bool {
-	if n.Namespace == "svg" && n.Data == "a" {
-		return hasAttr(n, "href") || hasAttr(n, "xlink:href")
-	}
-	if n.Namespace != "" {
-		return false
-	}
-	switch n.Data {
-	case "a", "area":
-		return hasAttr(n, "href")
-	case "button", "select", "textarea", "iframe", "summary":
-		return true
-	case "input":
-		return !strings.EqualFold(attr(n, "type"), "hidden")
-	}
-	return c.isEditable(n) && (n.Parent == nil || !c.isEditable(n.Parent))
-}
-
-func (c *Context) isFocusable(n *html.Node) bool {
-	if n == nil || n.Type != html.ElementNode || !c.isConnected(n) {
-		return false
-	}
-	if c.isDisabled(n) || c.inertAttr(n) {
-		return false
-	}
-	// An element that is not being rendered is not a focusable area
-	// (image map areas have no box of their own).
-	if !isTag(n, "area") && !c.isRendered(n) {
-		return false
-	}
-	if _, ok := parseHTMLInt(attr(n, "tabindex")); ok {
-		return true
-	}
-	return c.naturallyFocusable(n)
-}
-
-// inertAttr reports whether n is inert through the inert attribute on
-// itself or a flat-tree inclusive ancestor (slots, shadow hosts).
-func (c *Context) inertAttr(n *html.Node) bool {
-	if m := c.topModal(); m != nil && !c.flatContains(m, n) {
-		return true
-	}
-	for x, i := n, 0; x != nil && i < 4096; i++ {
-		if x.Type == html.ElementNode && x.Namespace == "" && hasAttr(x, "inert") {
-			return true
-		}
-		if s := c.assignedSlot(x); s != nil {
-			x = s
-		} else {
-			x = c.parentOrHost(x)
-		}
-	}
-	return false
-}
-
-func (c *Context) isEditable(n *html.Node) bool {
-	return c.selEditable(n) // selector.go: contenteditable inheritance, designMode on connected nodes
-}
-
-func (c *Context) focus(n *html.Node) { c.focusTo(n, false) }
-
-// focusTo runs the focusing steps for n; force focuses an element that
-// isn't focusable (a dialog with no focusable descendant).
-func (c *Context) focusTo(n *html.Node, force bool) {
-	if c.focused == n || n == nil {
-		return
-	}
-	if !c.isFocusable(n) && !(force && n.Type == html.ElementNode && c.isConnected(n)) {
-		return
-	}
-	if !c.focusChain(n) { // frames.go
-		return
-	}
-	old := c.focused
-	if old != nil {
-		if c.commitChange(old); c.disposed || c.focused != old || !c.isConnected(n) {
-			return
-		}
-	}
-	c.focused = n
-	c.listFocusChanged(old, n)
-	if !slices.Contains(c.page.focusing, c) {
-		c.page.focusing = append(c.page.focusing, c)
-	}
-	c.restartCaret(n)
-	if old != nil {
-		c.fireFocusEvent(old, "blur", false, n)
-		c.fireFocusEvent(old, "focusout", true, n)
-	}
-	if c.focused != n {
-		return
-	}
-	c.focusCaret(n) // an editing host gets the caret (selection.go)
-	if isTextLike(n) {
-		c.selectionToField(n)
-	}
-	c.fireFocusEvent(n, "focus", false, old)
-	c.fireFocusEvent(n, "focusin", true, old)
-}
-
-func (c *Context) blur() {
-	old := c.focused
-	if old == nil {
-		return
-	}
-	if c.commitChange(old); c.focused != old {
-		return
-	}
-	c.focused = nil
-	c.listFocusChanged(old)
-	c.fireFocusEvent(old, "blur", false, nil)
-	c.fireFocusEvent(old, "focusout", true, nil)
-}
-
-func (c *Context) fireFocusEvent(n *html.Node, typ string, bubbles bool, related *html.Node) {
-	ev := c.newEventObject("FocusEvent", typ, bubbles, false)
-	c.events.Get(ev).composed = true
-	c.setEventField(ev, "view", c.window())
-	if related != nil {
-		c.setEventField(ev, "relatedTarget", c.wrap(related))
-	}
-	if c.focusSource {
-		c.setEventField(ev, "sourceCapabilities", false) // moved by the mouse or keyboard
-	}
-	c.dispatch(c.wrap(n).Object(), ev)
 }
 
 // ---------------------------------------------------------------------------

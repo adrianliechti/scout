@@ -2,6 +2,7 @@ package browser
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -45,6 +46,8 @@ func (c *Context) controlKey(n *html.Node, k KeyInit) bool {
 		return c.radioKey(n, k)
 	case "number":
 		return c.numberKey(n, k)
+	case "date", "month", "week", "time", "datetime-local":
+		return c.dateKeyDown(n, k)
 	case "search":
 		if k.Key != "Escape" || c.isDisabled(n) || hasAttr(n, "readonly") || c.controlValue(n) == "" {
 			return false
@@ -58,13 +61,6 @@ func (c *Context) controlKey(n *html.Node, k KeyInit) bool {
 			c.fire(n, "search", true, false)
 		}
 		return true
-	default:
-		if c.popupKind(n) == "" || t == "color" || !c.page.popups {
-			return false
-		}
-		if k.Key == "ArrowDown" && k.Modifiers == modAlt || k.Key == " " && k.Modifiers == 0 || k.Key == "F4" && !c.onMac() {
-			return c.openPicker(n)
-		}
 	}
 	return false
 }
@@ -101,9 +97,7 @@ func (c *Context) radioKey(n *html.Node, k KeyInit) bool {
 		if !c.isFocusable(o) || !c.isRendered(o) {
 			continue
 		}
-		c.focusSource = true
-		c.focus(o)
-		c.focusSource = false
+		c.focusTo(o, focusHow{keys: true})
 		if !c.disposed && c.focused == o {
 			c.keyboardClick(o)
 		}
@@ -304,7 +298,13 @@ func (a *typeAhead) active(n *html.Node) bool {
 // with the focus.
 func (c *Context) controlChar(n *html.Node, k KeyInit) bool {
 	r := []rune(k.Text)
-	if !isTag(n, "select") || len(r) == 0 || k.Modifiers&(modAlt|modCtrl|modMeta) != 0 {
+	if len(r) == 0 || k.Modifiers&(modAlt|modCtrl|modMeta) != 0 {
+		return false
+	}
+	if isDateInput(n) {
+		return c.dateChar(n, r[0])
+	}
+	if !isTag(n, "select") {
 		return false
 	}
 	if r[0] == '\r' || r[0] == '\n' {
@@ -332,12 +332,25 @@ func (c *Context) controlChar(n *html.Node, k KeyInit) bool {
 	return true
 }
 
-// typeAheadFind returns the option that a letter typed looks up (Blink's
-// TypeAhead).
+// typeAheadFind returns the option that a letter typed looks up.
 func (c *Context) typeAheadFind(sel *html.Node, r rune) *html.Node {
+	options := c.selectOptions(sel)
+	at := slices.IndexFunc(options, c.optionSelected)
+	i := c.typeAheadIndex(sel, r, len(options), at, func(i int) (string, bool) {
+		return c.optionLabel(options[i]), !c.isDisabled(options[i])
+	})
+	if i < 0 {
+		return nil
+	}
+	return options[i]
+}
+
+// typeAheadIndex returns which of count labels a letter typed in n looks
+// up, at being the selected one, or -1 (Blink's TypeAhead).
+func (c *Context) typeAheadIndex(n *html.Node, r rune, count, at int, label func(int) (string, bool)) int {
 	a := &c.typed
-	if !a.active(sel) {
-		*a = typeAhead{n: sel}
+	if !a.active(n) {
+		*a = typeAhead{n: n}
 	}
 	a.at = time.Now()
 	a.text += string(r)
@@ -350,24 +363,15 @@ func (c *Context) typeAheadFind(sel *html.Node, r rune) *html.Node {
 	default:
 		a.same = r
 	}
-	options := c.selectOptions(sel)
-	for i, o := range options {
-		if c.optionSelected(o) {
-			from += i
-			break
-		}
-	}
+	from += max(at, 0)
 	find = strings.ToLower(find)
-	for i := range options {
-		o := options[(from+i)%len(options)]
-		if c.isDisabled(o) {
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(strings.TrimLeft(c.optionLabel(o), " \t\r\n\f")), find) {
-			return o
+	for i := range count {
+		i = (from + i) % count
+		if s, ok := label(i); ok && strings.HasPrefix(strings.ToLower(strings.TrimLeft(s, " \t\r\n\f")), find) {
+			return i
 		}
 	}
-	return nil
+	return -1
 }
 
 // ---------------------------------------------------------------------------
@@ -465,7 +469,7 @@ func (c *Context) listFocusChanged(selects ...*html.Node) {
 }
 
 func (c *Context) listBoxReveal(o *html.Node) {
-	c.scrollIntoViewIn(o, "nearest", "nearest", "instant", true)
+	c.scrollIntoViewIn(o, "nearest", "nearest", "instant", reachNearest)
 }
 
 // listBoxKey moves through a list box's options.

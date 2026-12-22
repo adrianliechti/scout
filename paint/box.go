@@ -97,8 +97,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 		}
 	}
 	hasShadow := len(st.BoxShadow) > 0
-	hasOutline := st.Outline.Style > layout.BorderHidden && st.Outline.Width > 0
-	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow && !hasOutline {
+	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow {
 		return
 	}
 	native := nativeControl(b)
@@ -144,45 +143,23 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 			p.borders(dst, b, o, rad, bw, first, last, native)
 		}
 	}
-	if hasOutline {
-		if lg := p.legend; lg != nil {
-			o, rad = lg.box, p.boxRadii(st, lg.r.W, lg.r.H, first, last)
-		}
-		if pc := p.piece; pc != nil {
-			pr := p.frect(b, pc.r).snap()
-			o = frect{float64(pr.Min.X), float64(pr.Min.Y), float64(pr.Max.X), float64(pr.Max.Y)}
-			dst, rad = pc.dst, p.boxRadii(st, pc.r.W, pc.r.H, first, last)
-		}
-		p.outline(dst, b, o, rad)
-	}
-}
-
-// piecePaint is a part of a box in several columns, whose decorations are
-// the whole box's, cut, but for its outline: around the part, in dst.
-type piecePaint struct {
-	r   layout.Rect
-	dst *image.RGBA
 }
 
 // legendPaint is what the decorations of a fieldset with a rendered
-// legend, or of a table with a caption, paint differently: its border not in gap (device pixels), its
-// image layers in the box less the inset (in), its outline around its
-// whole border box r (box, in device pixels).
+// legend, or of a table with a caption, paint differently: its border not
+// in gap (device pixels), its image layers in the box less the inset (in).
 type legendPaint struct {
-	gap   image.Rectangle
-	r, in layout.Rect
-	box   frect
+	gap image.Rectangle
+	in  layout.Rect
 }
 
 // legendDecorations paints the decorations of a fieldset's box r with a
 // rendered legend, as Chrome does: its background, shadows and border
 // in r less inset, its border not behind gap (layout.Box.LegendGap).
 func (p *painter) legendDecorations(dst *image.RGBA, b *layout.Box, r layout.Rect, inset [4]float64, gap layout.Rect, bg bool) {
-	sr := p.frect(b, r).snap()
 	cr := layout.Rect{X: r.X + inset[layout.Left], Y: r.Y + inset[layout.Top],
 		W: math.Max(0, r.W-inset[layout.Left]-inset[layout.Right]), H: math.Max(0, r.H-inset[layout.Top]-inset[layout.Bottom])}
-	p.legend = &legendPaint{gap: p.boxRect(b, gap), r: r, in: cr,
-		box: frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}}
+	p.legend = &legendPaint{gap: p.boxRect(b, gap), in: cr}
 	defer func() { p.legend = nil }()
 	p.decorations(dst, b, cr, true, true, bg)
 }
