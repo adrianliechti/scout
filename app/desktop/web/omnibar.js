@@ -79,6 +79,17 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
     if (recent) request('');
   }
 
+  // A new tab can learn its homepage after it has already focused the
+  // address field. Keep it selected until the user types or picks a row.
+  function sync() {
+    const focused = document.activeElement === address;
+    if (focused && (editing || pending || !list.hidden)) return;
+    const value = current();
+    if (address.value === value) return;
+    address.value = value;
+    if (focused) address.select();
+  }
+
   address.onfocus = () => address.select();
   address.onclick = () => {
     if (list.hidden && !pending) request(editing ? address.value : '');
@@ -141,7 +152,7 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
   });
   resize.observe(address.form);
   resize.observe(list, { box: 'border-box' });
-  return { focus, show, dismiss };
+  return { focus, show, dismiss, sync };
 }
 
 const paths = {

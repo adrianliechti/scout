@@ -18,6 +18,7 @@ type app struct {
 	ctx     context.Context // ends with the app
 	browser *browser.Browser
 	history *history
+	prefs   *preferences
 	native  bool // windows paint natively: each gets a renderer
 
 	mu        sync.Mutex

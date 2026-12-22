@@ -1,5 +1,6 @@
 import { Page, zoomLevels } from './page.js';
 import { omnibar } from './omnibar.js';
+import { settingsDialog } from './settings.js';
 
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
@@ -16,13 +17,15 @@ darkMode.addEventListener('change', e => {
   for (const tab of tabs) tab.send('appearance', { Dark: e.matches });
 });
 let active, dragging, serial = 0;
+// The native page surface would otherwise sit above the dialog.
+const settings = settingsDialog(() => active.loc.URL, () => active.send('hidden', { Hidden: active.hidden() }));
 // The page zoom of each site (host) other than 100%, which its tabs share,
 // as browsers keep it.
 const zooms = new Map();
 const site = url => { try { return new URL(url).host; } catch { return ''; } };
 
 class Tab {
-  constructor(text) {
+  constructor(text, useNewTabPage) {
     this.item = clone('tab');
     this.button = this.item.querySelector('[role=tab]');
     this.panel = clone('panel');
@@ -66,17 +69,17 @@ class Tab {
     // The start page needs no load, so a new tab is free for the History
     // page at once.
     this.location({ URL: text, Title: '', Loading: !!text });
-    this.connect(text);
+    this.connect(text, useNewTabPage);
   }
 
-  connect(text) {
+  connect(text, useNewTabPage = false) {
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
+      this.send('open', { Text: text, NewTab: useNewTabPage, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };
@@ -112,7 +115,7 @@ class Tab {
   // hidden reports whether the tab's page is out of sight: in a tab not
   // shown, or one that shows the History page in its place.
   hidden() {
-    return this !== active || document.hidden || !!this.history;
+    return this !== active || document.hidden || !!this.history || settings.visible;
   }
 
   // (Before the socket, open tells the page what it needs.)
@@ -215,8 +218,10 @@ class Tab {
 
 // A tab a page opens goes after its opener and the tabs opened from it
 // before, as in Chrome. A background tab opens without switching to it.
-function newTab(text = '', { background = false, opener = null } = {}) {
-  const tab = new Tab(text);
+function newTab(text, { background = false, opener = null } = {}) {
+  // A window's first tab and restored tabs already know what to show,
+  // including an explicit empty string for the Start Page.
+  const tab = new Tab(text ?? '', text == null);
   let i = tabs.length;
   if (opener && tabs.includes(opener)) {
     tab.opener = opener;
@@ -302,7 +307,7 @@ function closeTab(tab) {
   tab.panel.remove();
   if (active !== tab) return updateCloseButtons();
   if (tabs.length) activate(tabs[i] ?? tabs[i - 1]);
-  else newTab();
+  else newTab('');
 }
 
 strip.ondragover = e => {
@@ -325,7 +330,7 @@ function toolbar() {
   updateCloseButtons();
   const app = privateWindow ? 'Scout Private' : 'Scout';
   document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
-  if (document.activeElement !== address) address.value = active.submitted ?? loc.URL;
+  bar.sync();
   for (const [command, enabled] of [['back', !!loc.Back], ['forward', !!loc.Forward]]) {
     byId(command).disabled = !enabled;
     dispatchEvent(new CustomEvent('shell:command-state', { detail: { command, enabled } }));
@@ -354,6 +359,10 @@ const bar = omnibar(address, {
 });
 
 function command(name) {
+  if (settings.visible) {
+    if (name === 'close') settings.dismiss();
+    return;
+  }
   switch (name) {
     case 'new': return newTab();
     case 'window': return fetch('/window', { method: 'POST' });
@@ -362,6 +371,7 @@ function command(name) {
     case 'address': return bar.focus();
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
+    case 'settings': return settings.open();
     case 'zoom-in': return zoom(active, 1);
     case 'zoom-out': return zoom(active, -1);
     case 'actual-size': return zoom(active, 0);
@@ -377,6 +387,13 @@ function command(name) {
 
 function shortcut(e) {
   const key = e.key.toLowerCase();
+  if (settings.visible) {
+    if ((e.metaKey || e.ctrlKey) && key === 'w') {
+      e.preventDefault();
+      settings.dismiss();
+    }
+    return;
+  }
   let name;
   if (e.ctrlKey && key === 'tab') {
     const i = tabs.indexOf(active) + (e.shiftKey ? -1 : 1);
@@ -396,7 +413,7 @@ function shortcut(e) {
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
       if (!name) return;
     }
   } else return;

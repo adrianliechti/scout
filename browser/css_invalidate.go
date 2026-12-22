@@ -453,6 +453,9 @@ func (inv *cssInvalidator) attrNames(t *html.Node, rec *mutationRecord) (names [
 	if rec.oldValue != nil && has && old == cur {
 		return nil, true // set to the same value (an empty value is not an absent one)
 	}
+	if inv.st.hiding != nil && inv.st.hides(t.Data, name, old) != inv.st.hides(t.Data, name, cur) {
+		return nil, false // a simple element hiding rule changed its match
+	}
 	add := func(kind byte, name string) {
 		if name = strings.ToLower(name); inv.refHas(kind, name) {
 			if key := string(kind) + name; !slices.Contains(names, key) {

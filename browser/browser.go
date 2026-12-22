@@ -48,6 +48,9 @@ type Options struct {
 	// client (tests use it to serve pages in-process).
 	Transport http.RoundTripper
 	Logger    *slog.Logger
+	// ContentBlocker optionally blocks subresources and hides elements
+	// according to filter lists. With nil, no content is filtered.
+	ContentBlocker *ContentBlocker
 	// ViewportWidth/Height are reported to scripts (window.innerWidth...).
 	ViewportWidth, ViewportHeight int
 	// Languages are the preferred languages (navigator.languages and
