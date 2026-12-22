@@ -4,6 +4,7 @@ package avif
 // region. Block/transform sizes and coordinates themselves are in pixels.
 type neighbor struct {
 	size, tx, mode, skip int
+	copied               bool
 	palette              [2][]sample
 }
 
@@ -11,6 +12,8 @@ type context struct{ level, sign int }
 
 type txInfo struct {
 	w, h, mode uint8
+	segment    uint8
+	level      [2]uint8 // the deblocking of its vertical and its horizontal edges
 	skip       bool
 }
 
@@ -19,10 +22,14 @@ type sample uint16
 
 func clipSample(x, depth int) sample { return sample(max(0, min((1<<depth)-1, x))) }
 
+// planeEdge is how many samples CDEF reads beside a block.
+const planeEdge = 2
+
 type plane struct {
 	depth        int
 	w, h, stride int
-	pix          []sample
+	pix          []sample // with room for blocks that end outside the picture
+	all          []sample // pix from planeEdge samples above and left on
 	top, left    []context
 	blocks       []txInfo
 }
@@ -33,7 +40,11 @@ type block struct {
 	mode, angle [2]int
 	filter      int
 	alpha       [3]int
+	segment     int
+	level       [3][2]uint8
 	skip        bool
+	copied      bool
+	x, y        int
 }
 
 func (f *frame) partition(x, y, n int) {
@@ -141,16 +152,25 @@ func blockIndex(w, h int) int {
 func (f *frame) block(x, y, w, h int) {
 	a, l := f.top[x/4], f.left[y/4]
 	idx := blockIndex(w, h)
-	chroma := !f.mono && (f.sub == 0 || (w > 4 || x&4 != 0) && (h > 4 || y&4 != 0))
-	var b block
+	chroma := !f.mono && (f.subX == 0 || w > 4 || x&4 != 0) && (f.subY == 0 || h > 4 || y&4 != 0)
+	b := block{x: x, y: y}
 	for p := 0; p <= btoi(chroma); p++ {
-		s := p * f.sub
+		sx, sy := f.subsampling(p)
 		pl := &f.planes[p]
-		i, j := (x>>s)&^3, (y>>s)&^3
+		i, j := (x>>sx)&^3, (y>>sy)&^3
 		b.smooth[p] = smooth(pl.atBlock(i-1, j).mode) || smooth(pl.atBlock(i, j-1).mode)
 	}
-	skip := f.symbol(f.m.skip[a.skip+l.skip][:])
+	if f.segmentFirst {
+		b.segment = f.segmentOf(x, y, false)
+	}
+	skip := 1
+	if !f.segments[b.segment].on[segSkip] {
+		skip = f.symbol(f.m.skip[a.skip+l.skip][:])
+	}
 	b.skip = skip != 0
+	if !f.segmentFirst {
+		b.segment = f.segmentOf(x, y, b.skip)
+	}
 	if !b.skip && f.damping != 0 {
 		stride := (f.width + 63) / 64
 		i := y/64*stride + x/64
@@ -163,8 +183,32 @@ func (f *frame) block(x, y, w, h int) {
 			}
 		}
 	}
-	if f.intrabc && f.symbol(f.m.intrabc[:]) != 0 {
-		panic(unsupported)
+	if !b.skip || w != f.sb || h != f.sb {
+		f.blockDeltas()
+	}
+	if f.segmented || f.deltaQ {
+		f.quantizer(b.segment)
+	}
+	for p := range f.channels() {
+		b.level[p] = [2]uint8{f.filterLevel(p, 0, b.segment), f.filterLevel(p, 1, b.segment)}
+	}
+	if f.intrabc {
+		var c copied
+		if b.copied = f.symbol(f.m.intrabc[:]) != 0; b.copied {
+			dx, dy := f.copyVector(x, y, w, h)
+			c.on, c.dx, c.dy = true, int16(dx), int16(dy)
+		}
+		c.w, c.h = uint8(w), uint8(h)
+		stride := f.planes[0].w / 4
+		for j := y / 4; j < min(y+h, f.planes[0].h)/4; j++ {
+			for i := x / 4; i < min(x+w, f.planes[0].w)/4; i++ {
+				f.copies[j*stride+i] = c
+			}
+		}
+		if b.copied {
+			f.copied(&b, w, h, chroma, int(c.dx), int(c.dy))
+			return
+		}
 	}
 	ctx := [...]int{0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0}
 	b.mode[0] = f.symbol(f.m.intraFrameYMode[ctx[a.mode]][ctx[l.mode]][:])
@@ -176,7 +220,7 @@ func (f *frame) block(x, y, w, h int) {
 	}
 	b.angle[0] = angle(b.mode[0])
 	if chroma {
-		if (!f.lossless && max(w, h) <= 32) || (f.lossless && max(w, h) <= 4<<f.sub) {
+		if (!f.lossless && max(w, h) <= 32) || (f.lossless && w <= 4<<f.subX && h <= 4<<f.subY) {
 			b.mode[1] = f.symbol(f.m.uvModeCflAllowed[b.mode[0]][:])
 		} else {
 			b.mode[1] = f.symbol(f.m.uvModeCflNotAllowed[b.mode[0]][:])
@@ -210,7 +254,14 @@ func (f *frame) block(x, y, w, h int) {
 	if f.lossless {
 		tw, th = 4, 4
 	} else if f.selectTx && idx > 0 {
-		ctx := btoi(a.tx >= tw) + btoi(l.tx >= th)
+		above, left := a.tx, l.tx
+		if a.copied {
+			above = a.size
+		}
+		if l.copied {
+			left = l.size
+		}
+		ctx := btoi(above >= tw) + btoi(left >= th)
 		depth := 0
 		switch max(tw, th) {
 		case 8:
@@ -234,25 +285,74 @@ func (f *frame) block(x, y, w, h int) {
 		}
 	}
 	for i := x / 4; i < (x+w)/4; i++ {
-		f.top[i] = neighbor{w, tw, b.mode[0], skip, [2][]sample{b.palette[0], b.palette[1]}}
+		f.top[i] = neighbor{w, tw, b.mode[0], skip, false, [2][]sample{b.palette[0], b.palette[1]}}
 	}
 	for i := y / 4; i < (y+h)/4; i++ {
-		f.left[i] = neighbor{h, th, b.mode[0], skip, [2][]sample{b.palette[0], b.palette[1]}}
+		f.left[i] = neighbor{h, th, b.mode[0], skip, false, [2][]sample{b.palette[0], b.palette[1]}}
 	}
+	f.residual(&b, w, h, tw, th, chroma)
+}
+
+// copied decodes the rest of a block that copies its samples from dx, dy.
+func (f *frame) copied(b *block, w, h int, chroma bool, dx, dy int) {
+	x, y := b.x, b.y
+	f.setTypes(x, y, w, h, dct)
+	tw, th := min(w, 64), min(h, 64)
+	f.txBlocks = f.txBlocks[:0]
+	if f.lossless {
+		tw, th = 4, 4
+	} else if f.selectTx && !b.skip && max(w, h) > 4 {
+		for j := y; j < y+h; j += th {
+			for i := x; i < x+w; i += tw {
+				f.splitTransforms(x, y, max(tw, th), i, j, tw, th, 0)
+			}
+		}
+	}
+	edge := func(n []neighbor, size, tx int) {
+		for i := range n {
+			if b.skip {
+				tx = size
+			} else if len(f.txBlocks) > 0 {
+				tx = n[i].tx
+			}
+			n[i] = neighbor{size: size, tx: tx, skip: btoi(b.skip), copied: true}
+		}
+	}
+	edge(f.top[x/4:(x+w)/4], w, tw)
+	edge(f.left[y/4:(y+h)/4], h, th)
+	for p := 0; p <= 2*btoi(chroma); p++ {
+		sx, sy := f.subsampling(p)
+		f.copyBlock(p, (x>>sx)&^3, (y>>sy)&^3, max(4, w>>sx), max(4, h>>sy), dx, dy)
+	}
+	f.residual(b, w, h, tw, th, chroma)
+}
+
+// residual decodes the transforms of a block, of tw by th luma samples or
+// f.txBlocks.
+func (f *frame) residual(b *block, w, h, tw, th int, chroma bool) {
+	x, y := b.x, b.y
 	// Residuals are interleaved by 64x64 luma region, then by plane.
 	for cy := y; cy < y+h; cy += 64 {
 		for cx := x; cx < x+w; cx += 64 {
 			for p := 0; p <= 2*btoi(chroma); p++ {
-				s := min(p, 1) * f.sub
-				px, py := (cx>>s)&^3, (cy>>s)&^3
-				bw, bh := max(4, w>>s), max(4, h>>s)
+				if p == 0 && b.copied && len(f.txBlocks) > 0 {
+					for _, t := range f.txBlocks {
+						if t.x >= cx && t.x < cx+64 && t.y >= cy && t.y < cy+64 {
+							f.decodeTransform(b, 0, t.x, t.y, t.w, t.h, w, h)
+						}
+					}
+					continue
+				}
+				sx, sy := f.subsampling(p)
+				px, py := (cx>>sx)&^3, (cy>>sy)&^3
+				bw, bh := max(4, w>>sx), max(4, h>>sy)
 				tx, ty := tw, th
 				if p > 0 && !f.lossless {
 					tx, ty = min(32, bw), min(32, bh)
 				}
-				for j := py; j < py+min(bh, 64>>s) && j < f.planes[p].h; j += ty {
-					for i := px; i < px+min(bw, 64>>s) && i < f.planes[p].w; i += tx {
-						f.transform(&b, p, i, j, tx, ty, bw, bh)
+				for j := py; j < py+min(bh, 64>>sy) && j < f.planes[p].h; j += ty {
+					for i := px; i < px+min(bw, 64>>sx) && i < f.planes[p].w; i += tx {
+						f.decodeTransform(b, p, i, j, tx, ty, bw, bh)
 					}
 				}
 			}

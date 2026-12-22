@@ -73,9 +73,9 @@ func (f *frame) readPalette(b *block, a, l neighbor, y, w, h int, chroma bool) {
 }
 
 func (f *frame) palettePixels(b *block, p, x, y, w, h int) {
-	s := p * f.sub
-	x, y = (x>>s)&^3, (y>>s)&^3
-	w, h = max(4, w>>s), max(4, h>>s)
+	sx, sy := f.subsampling(p)
+	x, y = (x>>sx)&^3, (y>>sy)&^3
+	w, h = max(4, w>>sx), max(4, h>>sy)
 	width, height := min(w, f.planes[p].w-x), min(h, f.planes[p].h-y)
 	n := len(b.palette[p])
 	var indices [4096]byte
