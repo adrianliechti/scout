@@ -2,6 +2,7 @@ package js
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -131,15 +132,28 @@ type evalSite struct {
 type ref struct {
 	name string
 	sc   *scope
-	// private names: source position, and the class scopes whose names are
-	// not visible (references in the heritage)
+}
+
+// privateRef is a reference to a private name: its source position, and
+// the class scopes whose names are not visible (references in the
+// heritage).
+type privateRef struct {
+	ref
 	pos  int
 	skip []*scope
 }
 
+// refChunk is a part of a program's references: large scripts have
+// hundreds of thousands.
+type refChunk [1024]ref
+
+var refChunks = sync.Pool{New: func() any { return new(refChunk) }}
+
 type resolver struct {
 	c         *compiler
-	refs      []ref
+	refs      []*refChunk // the last one filled up to nrefs
+	nrefs     int
+	private   []privateRef
 	evalSites []evalSite
 	heritage  []*scope // class scopes whose heritage is being walked
 }
@@ -149,11 +163,15 @@ func (c *compiler) scopeOf(n any) *scope { return c.scopes[n] }
 
 // addPrivateRef records a reference to a private name (AllPrivateIdentifiersValid).
 func (rs *resolver) addPrivateRef(name string, sc *scope, pos int) {
-	rs.refs = append(rs.refs, ref{name: "#" + name, sc: sc, pos: pos, skip: slices.Clone(rs.heritage)})
+	rs.private = append(rs.private, privateRef{ref{"#" + name, sc}, pos, slices.Clone(rs.heritage)})
 }
 
 func (rs *resolver) addRef(name string, sc *scope) {
-	rs.refs = append(rs.refs, ref{name: name, sc: sc})
+	if len(rs.refs) == 0 || rs.nrefs == len(refChunk{}) {
+		rs.refs, rs.nrefs = append(rs.refs, refChunks.Get().(*refChunk)), 0
+	}
+	rs.refs[len(rs.refs)-1][rs.nrefs] = ref{name, sc}
+	rs.nrefs++
 }
 
 // declarePseudoVars declares the implicit bindings of a non-arrow function.
@@ -965,12 +983,24 @@ func (rs *resolver) walkFuncNode(f *parser.Func, outer *scope) *parser.Func {
 
 // resolve resolves all recorded references, marking captured variables.
 func (rs *resolver) resolve() {
-	for _, r := range rs.refs {
-		if r.name[0] == '#' && !rs.privateVisible(r) {
+	for _, r := range rs.private {
+		if !rs.privateVisible(r) {
 			rs.c.syntaxErrorAt(r.pos, "Private field '"+r.name+"' must be declared in an enclosing class")
 		}
 		rs.resolveRef(r.name, r.sc)
 	}
+	for i, chunk := range rs.refs {
+		n := len(chunk)
+		if i == len(rs.refs)-1 {
+			n = rs.nrefs
+		}
+		for _, r := range chunk[:n] {
+			rs.resolveRef(r.name, r.sc)
+		}
+		clear(chunk[:n])
+		refChunks.Put(chunk)
+	}
+	rs.refs, rs.nrefs = nil, 0
 	for _, es := range rs.evalSites {
 		for s := es.sc; s != nil; s = s.parent {
 			for _, v := range s.order {
@@ -991,7 +1021,7 @@ func (rs *resolver) resolve() {
 
 // privateVisible reports whether a private name reference resolves to a
 // class's private name (or may, inside direct eval code).
-func (rs *resolver) privateVisible(r ref) bool {
+func (rs *resolver) privateVisible(r privateRef) bool {
 	for s := r.sc; s != nil; s = s.parent {
 		if s.kind == scEvalOuter {
 			if _, ok := s.vars[r.name]; ok {

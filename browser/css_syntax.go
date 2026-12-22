@@ -5,8 +5,10 @@ package browser
 
 import (
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -534,8 +536,66 @@ func (p *cssParser) consumeUntil(end cssTT) []cssValue {
 	}
 }
 
-// cssParseComponents parses a whole string into component values.
+// cssParseComponents parses a whole string into component values. They are
+// shared: styles ask for the same few values again and again. Callers must
+// not change them (cssParseOwned returns some to change).
 func cssParseComponents(s string) []cssValue {
+	if len(s) > cssParsedMaxLen {
+		return cssParseOwned(s)
+	}
+	return cssParsed.get(s)
+}
+
+// cssParsedCache keeps the component values of short strings, those asked
+// for last: when a generation is full, it takes the place of the one before.
+type cssParsedCache struct {
+	mu       sync.Mutex
+	now, old map[string][]cssValue
+	verify   bool // panic when shared values were changed (tests)
+}
+
+var cssParsed cssParsedCache
+
+const (
+	cssParsedMaxLen = 256
+	cssParsedCount  = 1024 // of a generation
+)
+
+func (c *cssParsedCache) get(s string) []cssValue {
+	c.mu.Lock()
+	vals, ok := c.now[s]
+	if !ok {
+		if vals, ok = c.old[s]; ok {
+			c.put(s, vals)
+		}
+	}
+	c.mu.Unlock()
+	if ok {
+		if c.verify && !reflect.DeepEqual(vals, cssParseOwned(s)) {
+			panic("css: shared component values of " + strconv.Quote(s) + " were changed")
+		}
+		return vals
+	}
+	s = strings.Clone(s) // (not the style sheet it is of)
+	vals = cssParseOwned(s)
+	vals = vals[:len(vals):len(vals)]
+	c.mu.Lock()
+	c.put(s, vals)
+	c.mu.Unlock()
+	return vals
+}
+
+// put adds the values of s, with mu held.
+func (c *cssParsedCache) put(s string, vals []cssValue) {
+	if len(c.now) >= cssParsedCount || c.now == nil {
+		c.now, c.old = make(map[string][]cssValue, cssParsedCount), c.now
+	}
+	c.now[s] = vals
+}
+
+// cssParseOwned parses a whole string into component values of the
+// caller's own.
+func cssParseOwned(s string) []cssValue {
 	p := &cssParser{toks: cssTokenize(s)}
 	var out []cssValue
 	for p.peek().typ != tkEOF {
@@ -809,7 +869,7 @@ func cssTrimWS(vals []cssValue) []cssValue {
 	for len(vals) > 0 && vals[len(vals)-1].isWS() {
 		vals = vals[:len(vals)-1]
 	}
-	return vals
+	return vals[:len(vals):len(vals)] // (appending copies: see cssParseComponents)
 }
 
 // cssParseDecl parses `name: value [!important]`.
@@ -1138,11 +1198,11 @@ func cssSplitCommas(vals []cssValue) [][]cssValue {
 	start := 0
 	for i := range vals {
 		if vals[i].isToken(tkComma) {
-			out = append(out, vals[start:i])
+			out = append(out, vals[start:i:i])
 			start = i + 1
 		}
 	}
-	return append(out, vals[start:])
+	return append(out, vals[start:len(vals):len(vals)])
 }
 
 // cssSplitSpaces splits component values at top-level whitespace.

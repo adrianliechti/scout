@@ -1459,7 +1459,21 @@ func cssMatchedKey(ms []cssMatched) string {
 }
 
 func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
-	var out []cssMatched
+	// collected in a buffer, and kept at their size
+	buf := cssMatchBufs.Get().(*[]cssMatched)
+	out := c.cssMatchInto((*buf)[:0], n, pseudo)
+	matched := slices.Clip(slices.Clone(out))
+	clear(out)
+	*buf = out[:0]
+	cssMatchBufs.Put(buf)
+	return matched
+}
+
+var cssMatchBufs = sync.Pool{New: func() any { return new([]cssMatched) }}
+
+// cssMatchInto appends the declarations that match n (one of its
+// pseudo-elements) to out.
+func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []cssMatched {
 	connected := c.isConnected(n)
 	if n.Namespace == "svg" && pseudo == "" {
 		ua := c.cssSVGUAScope()

@@ -41,7 +41,7 @@ type cssContainerCond struct {
 // nothing).
 func cssParseContainerCond(cond string) *cssContainerCond {
 	var toks []cssValue
-	for _, v := range cssParseComponents(cond) {
+	for _, v := range cssParseOwned(cond) {
 		if !v.isWS() {
 			toks = append(toks, v)
 		}

@@ -218,9 +218,7 @@ func (p *painter) scaledImage(img image.Image, w, h int, still bool) *image.RGBA
 		return nil
 	}
 	return p.cache(still).get(k, nil, func() *image.RGBA {
-		dst := image.NewRGBA(image.Rect(0, 0, w, h))
-		draw.CatmullRom.Scale(dst, dst.Rect, img, img.Bounds(), draw.Src, nil)
-		return dst
+		return downscale(img, w, h)
 	})
 }
 

@@ -35,6 +35,7 @@ type options struct {
 	scroll         int
 	seed           int
 	cpu, mem, heap string
+	scrollProfile  bool
 }
 
 // result is one run of a page.
@@ -76,6 +77,7 @@ func main() {
 	flag.StringVar(&o.cpu, "cpuprofile", "", "write a CPU profile of the page (one URL)")
 	flag.StringVar(&o.mem, "memprofile", "", "write a profile of the page's allocations (one URL)")
 	flag.StringVar(&o.heap, "heapprofile", "", "write a profile of the page's live heap (one URL)")
+	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the scrolling alone")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
@@ -296,16 +298,20 @@ const seeded = `{
 func measure(o options, url string) (result, error) {
 	r := result{URL: url}
 	tr := &replay{dir: o.dir, record: o.record, next: http.DefaultTransport}
-	if o.cpu != "" {
+	profile := func() error {
 		f, err := os.Create(o.cpu)
 		if err != nil {
-			return r, err
+			return err
 		}
-		defer f.Close()
-		if err := pprof.StartCPUProfile(f); err != nil {
-			return r, err
-		}
+		return pprof.StartCPUProfile(f)
+	}
+	if o.cpu != "" {
 		defer pprof.StopCPUProfile()
+		if !o.scrollProfile {
+			if err := profile(); err != nil {
+				return r, err
+			}
+		}
 	}
 	if o.mem != "" {
 		runtime.MemProfileRate = 64 << 10
@@ -369,8 +375,14 @@ func measure(o options, url string) (result, error) {
 	}
 	v.mu.Unlock()
 
+	if o.cpu != "" && o.scrollProfile {
+		if err := profile(); err != nil {
+			return r, err
+		}
+	}
 	cpu1 := cpuTime()
 	var waits []float64
+steps:
 	for i := range o.scroll {
 		at := time.Now()
 		y := float64(i+1) * 0.8 * float64(o.h)
@@ -392,7 +404,11 @@ func measure(o options, url string) (result, error) {
 			})
 			v.mu.Lock()
 			more := v.more
+			end := v.h - float64(o.h)
 			v.mu.Unlock()
+			if y > end {
+				break steps // (a dialog of the page's locks the scrolling)
+			}
 			if math.Abs(now-y) < 1 && !more {
 				break
 			}

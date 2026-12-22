@@ -453,11 +453,11 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			if img == nil {
 				return gradientImage(l.Gradient, itw, ith, p.s, image.Rect(0, 0, itw, ith))
 			}
+			if itw <= img.Bounds().Dx() && ith <= img.Bounds().Dy() && (itw*2 < img.Bounds().Dx() || ith*2 < img.Bounds().Dy()) {
+				return downscale(img, itw, ith)
+			}
 			tile := image.NewRGBA(image.Rect(0, 0, itw, ith))
 			draw.ApproxBiLinear.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
-			if itw <= img.Bounds().Dx() && ith <= img.Bounds().Dy() && (itw*2 < img.Bounds().Dx() || ith*2 < img.Bounds().Dy()) {
-				draw.CatmullRom.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
-			}
 			return tile
 		}
 		var tile, layer *image.RGBA
@@ -552,7 +552,52 @@ func (p *painter) fillRounded(dst *image.RGBA, r frect, rad radii, c color.NRGBA
 	}
 	var pa path
 	pa.roundRect(r, rad, false)
-	p.fillPath(dst, &pa, c)
+	cs, rest, ok := roundParts(r, rad, dst.Bounds())
+	if !ok {
+		p.fillPath(dst, &pa, c)
+		return
+	}
+	for _, a := range rest {
+		fillRect(dst, a, c)
+	}
+	for _, a := range cs {
+		if !a.Empty() {
+			p.fillPath(dst.SubImage(a).(*image.RGBA), &pa, c)
+		}
+	}
+}
+
+// roundParts splits what of a rounded rectangle is within clip into its
+// corners, whose edges are antialiased, and the rectangles between them.
+// ok is false for one with edges between pixels, and where the corners are
+// most of it.
+func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rectangle, rest [3]image.Rectangle, ok bool) {
+	x0, y0, x1, y1 := int(r.x0), int(r.y0), int(r.x1), int(r.y1)
+	if float64(x0) != r.x0 || float64(y0) != r.y0 || float64(x1) != r.x1 || float64(y1) != r.y1 {
+		return corners, rest, false
+	}
+	up := func(v float64) int { return int(math.Ceil(v)) }
+	// the rows of the top corners and of the bottom ones, and those between
+	top, bottom := y0+up(max(rad[0][1], rad[1][1])), y1-up(max(rad[2][1], rad[3][1]))
+	tl, tr := x0+up(rad[0][0]), x1-up(rad[1][0])
+	bl, br := x0+up(rad[3][0]), x1-up(rad[2][0])
+	if top > bottom || tl > tr || bl > br {
+		return corners, rest, false // (they meet within a pixel)
+	}
+	corners = [4]image.Rectangle{image.Rect(x0, y0, tl, top), image.Rect(tr, y0, x1, top), image.Rect(br, bottom, x1, y1), image.Rect(x0, bottom, bl, y1)}
+	rest = [3]image.Rectangle{image.Rect(tl, y0, tr, top), image.Rect(x0, top, x1, bottom), image.Rect(bl, bottom, br, y1)}
+	n, m := 0, 0
+	for i, a := range corners {
+		a = a.Intersect(clip)
+		corners[i] = a
+		n += a.Dx() * a.Dy()
+	}
+	for i, a := range rest {
+		a = a.Intersect(clip)
+		rest[i] = a
+		m += a.Dx() * a.Dy()
+	}
+	return corners, rest, m > n
 }
 
 // roundedMask rasterizes a rounded rectangle into an alpha mask covering
@@ -560,7 +605,31 @@ func (p *painter) fillRounded(dst *image.RGBA, r frect, rad radii, c color.NRGBA
 func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image.Alpha {
 	var pa path
 	pa.roundRect(r, rad, false)
-	return p.maskPath(bounds, &pa)
+	cs, rest, ok := roundParts(r, rad, bounds)
+	if !ok {
+		return p.maskPath(bounds, &pa)
+	}
+	m := image.NewAlpha(bounds)
+	for _, a := range rest {
+		if a.Empty() {
+			continue
+		}
+		row := m.Pix[m.PixOffset(a.Min.X, a.Min.Y):][:a.Dx()]
+		for i := range row {
+			row[i] = 255
+		}
+		for y := a.Min.Y + 1; y < a.Max.Y; y++ {
+			copy(m.Pix[m.PixOffset(a.Min.X, y):], row)
+		}
+	}
+	for _, a := range cs {
+		if !a.Empty() {
+			p.rasterize(a, &pa)
+			p.rz.DrawOp = draw.Src
+			p.rz.Draw(m, a, image.Opaque, image.Point{})
+		}
+	}
+	return m
 }
 
 // borders paints the border of a box.

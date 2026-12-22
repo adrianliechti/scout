@@ -594,10 +594,50 @@ func (p *painter) roundClipped(dst *image.RGBA, ext image.Rectangle, area frect,
 		paint(dst)
 		return
 	}
+	if cs, _, ok := roundParts(area, rad, r); ok {
+		// Painting over dst, and mixing it by the mask with what was there,
+		// gives what painting into a layer and that through the mask over
+		// dst does: only the corners need it.
+		var under [4]*image.RGBA
+		for i, a := range cs {
+			if !a.Empty() {
+				under[i] = image.NewRGBA(a)
+				draw.Draw(under[i], a, dst, a.Min, draw.Src)
+			}
+		}
+		paint(dst.SubImage(r).(*image.RGBA))
+		for i, a := range cs {
+			if !a.Empty() {
+				unmask(dst, under[i], p.roundedMask(a, area, rad))
+			}
+		}
+		return
+	}
 	tmp := image.NewRGBA(r)
 	paint(tmp)
 	m := p.roundedMask(r, area, rad)
 	draw.DrawMask(dst, r, tmp, r.Min, m, r.Min, draw.Over)
+}
+
+// unmask puts under back into dst where m is transparent (and mixes them
+// where it is partly).
+func unmask(dst, under *image.RGBA, m *image.Alpha) {
+	r := m.Rect
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		d := dst.Pix[dst.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		u := under.Pix[under.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		for x, a := range m.Pix[m.PixOffset(r.Min.X, y):][:r.Dx()] {
+			switch a {
+			case 255:
+			case 0:
+				copy(d[4*x:4*x+4], u[4*x:4*x+4])
+			default:
+				for i := 4 * x; i < 4*x+4; i++ {
+					d[i] = uint8(div255(uint32(d[i])*uint32(a) + uint32(u[i])*uint32(255-a)))
+				}
+			}
+		}
+	}
 }
 
 // touchesCorners reports whether r reaches into a rounded corner of area.

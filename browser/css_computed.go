@@ -691,6 +691,9 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	if depth > 32 {
 		return nil, false
 	}
+	if !cssHasSubstFn(vals) {
+		return vals, true
+	}
 	// Substitution is of tokens: words meeting at its edges stay apart
 	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
 	// the result serializes to is re-tokenized, so spaces keep them apart.
@@ -774,6 +777,18 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 		out = append(out, v)
 	}
 	return out, true
+}
+
+// cssHasSubstFn reports whether vals contain functions cssSubstVals
+// replaces.
+func cssHasSubstFn(vals []cssValue) bool {
+	for i := range vals {
+		v := &vals[i]
+		if v.fn && (strings.EqualFold(v.tok.value, "var") || strings.EqualFold(v.tok.value, "env")) || len(v.children) > 0 && cssHasSubstFn(v.children) {
+			return true
+		}
+	}
+	return false
 }
 
 // cssEnvVars are the environment variables Chrome defines on a desktop
@@ -1277,7 +1292,7 @@ func cssComputeTimes(spec string) string {
 	if !strings.Contains(spec, "(") {
 		return spec
 	}
-	vals := cssParseComponents(spec)
+	vals := cssParseOwned(spec)
 	changed := false
 	for i := range vals {
 		v := &vals[i]
@@ -1300,7 +1315,10 @@ func cssComputeTimes(spec string) string {
 // cssComputeLengths converts every length in a value to px. With nonNeg,
 // math functions clamp to 0 (as calc() clamps to the property's range).
 func (c *Context) cssComputeLengths(es *cssElemStyle, spec string, nonNeg bool) string {
-	vals := cssParseComponents(spec)
+	if !strings.ContainsAny(spec, "0123456789") {
+		return spec // (no lengths)
+	}
+	vals := slices.Clone(cssParseComponents(spec))
 	fs := c.cssFontSize(es)
 	changed := false
 	var walk func(vals []cssValue)
@@ -1322,6 +1340,7 @@ func (c *Context) cssComputeLengths(es *cssElemStyle, spec string, nonNeg bool) 
 					changed = true
 				}
 			} else if v.fn && strings.EqualFold(v.tok.value, "rect") {
+				v.children = slices.Clone(v.children)
 				walk(v.children)
 			}
 		}
@@ -1607,7 +1626,7 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 	if base == nil {
 		base = c.baseURL()
 	}
-	vals := cssParseComponents(spec)
+	vals := cssParseOwned(spec)
 	var fix func(vs []cssValue)
 	fix = func(vs []cssValue) {
 		for i := range vs {
