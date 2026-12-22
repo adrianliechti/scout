@@ -62,6 +62,7 @@ type cssState struct {
 	// elements whose dropped styles still have their matched rules: only
 	// what they inherit may have changed (cssInvalidator.dropInherited)
 	matchKept map[*html.Node]bool
+	rematch   bool // they are matched again nevertheless: other query containers
 	// styles that other rules dropped before they were computed again:
 	// no computed value is reusable, but a transition starts from them
 	// (the before-change style, CSS Transitions 1 §3)
@@ -74,6 +75,7 @@ type cssState struct {
 	// style invalidation (css_invalidate.go)
 	accounted  int  // the mutationVersion the cached styles reflect
 	dropAll    bool // a mutation dropped every style
+	stale      bool // the sheets of a scope may have changed (cssScope.stale)
 	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
 	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
 	validMut   int  // mutationVersion at the last validation
@@ -175,14 +177,23 @@ func (c *Context) cssSheetChanged(s *cssSheet) {
 	}
 }
 
-// cssTreeChanged drops the styles that the sheets of a tree (a document's
-// or a shadow root's), which may have changed, decide. A shadow root's
-// style its tree, its host and the host's children (::slotted).
+// cssTreeChanged notes that the sheets of a tree (a document's or a shadow
+// root's) may have changed. Before a style is read again, those that they
+// decide otherwise are dropped (cssSheetsChanged).
 func (c *Context) cssTreeChanged(root *html.Node) {
 	st := c.cssState()
 	if sc := st.scopes[root]; sc != nil {
-		sc.stale = true
+		sc.stale, st.stale = true, true
+		return
 	}
+	c.cssTreeDropped(root) // (no style knows its rules)
+}
+
+// cssTreeDropped drops the styles that the sheets of a tree may decide. A
+// shadow root's style its tree, its host and the host's children
+// (::slotted).
+func (c *Context) cssTreeDropped(root *html.Node) {
+	st := c.cssState()
 	if st.dropAll || st.accounted != c.mutationVersion {
 		return // every style is dropped already
 	}
@@ -519,6 +530,17 @@ func (c *Context) cssValidateCache() *cssState {
 			c.cssTreeChanged(c.doc)
 		}
 	}
+	if st.stale {
+		st.stale = false
+		if same := key; st.scopes != nil {
+			same.focused, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
+			if same == st.cacheKey && !st.dropAll && st.accounted == c.mutationVersion {
+				if c.cssSheetsChanged(st); st.formState {
+					key.form = c.cssFormFingerprint()
+				}
+			}
+		}
+	}
 	moved := false // an element state, a sheet or the viewport: what no mutation tells
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
 		moved = key != st.cacheKey
@@ -568,13 +590,7 @@ func (c *Context) cssValidateCache() *cssState {
 		st.dropAll = false
 	}
 	if sc := st.scopes[c.doc]; sc != nil && sc.stale && !slices.Equal(sc.properties, c.cssTreeScope(st, c.doc).properties) {
-		// other @property rules: other values
-		st.dropForRules()
-		st.styles = map[*html.Node]*cssElemStyle{}
-		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
-		st.share = nil
-		st.droppedAll = true
-		st.changedAll()
+		st.dropValues()
 	}
 	if a := st.anim; a != nil {
 		if (a.scheduled || moved) && !a.updating {
@@ -914,26 +930,19 @@ func cssIsScopeParents(parents []*cssComplexSel) bool {
 
 // resolvedSelectors returns the rule's selectors made absolute (cached).
 func (r *cssRule) resolvedSelectors(parents []*cssComplexSel) []*cssComplexSel {
-	if scoped := cssIsScopeParents(parents); parents == nil || scoped {
-		// (a rule is either at the top or in an @scope: the cache holds one)
-		if r.resolvedFor == r.sel && r.resolved != nil {
-			return r.resolved
-		}
-		var out []*cssComplexSel
-		for _, cs := range r.sel.list {
-			if scoped {
-				out = append(out, cs.resolveScoped()...)
-			} else {
-				out = append(out, cs.resolveNesting(nil)...)
-			}
-		}
-		r.resolved, r.resolvedFor = out, r.sel
-		return out
+	if r.resolvedFor == r.sel && r.resolved != nil && len(parents) == len(r.resolvedIn) && (len(parents) == 0 || &parents[0] == &r.resolvedIn[0]) {
+		return r.resolved
 	}
+	scoped := cssIsScopeParents(parents)
 	var out []*cssComplexSel
 	for _, cs := range r.sel.list {
-		out = append(out, cs.resolveNesting(parents)...)
+		if scoped {
+			out = append(out, cs.resolveScoped()...)
+		} else {
+			out = append(out, cs.resolveNesting(parents)...)
+		}
 	}
+	r.resolved, r.resolvedFor, r.resolvedIn = out, r.sel, parents
 	return out
 }
 
@@ -1302,7 +1311,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 			}
 		}
 	}
-	if old != nil && st.matchKept[n] {
+	if old != nil && st.matchKept[n] && !st.rematch {
 		es.matched = old.baseMatched()
 	} else {
 		es.matched = c.cssMatch(n, pseudo)

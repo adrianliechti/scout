@@ -104,6 +104,7 @@ type cssRule struct {
 	// resolved for the cascade
 	resolved    []*cssComplexSel
 	resolvedFor *cssSelectorList
+	resolvedIn  []*cssComplexSel // the parent selectors
 
 	obj            *js.Object
 	rulesObj       *js.Object

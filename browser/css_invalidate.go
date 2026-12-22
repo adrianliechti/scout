@@ -1351,9 +1351,9 @@ func (st *cssState) moveStale(n *html.Node) bool {
 		return false
 	}
 	if st.staleStyles == nil || len(st.staleStyles) >= cssMaxStale {
-		befores := st.befores // (not dropped styles to reuse)
+		befores, rematch := st.befores, st.rematch // (not dropped styles to reuse)
 		st.clearStale()
-		st.befores = befores
+		st.befores, st.rematch = befores, rematch
 		st.staleStyles = map[*html.Node]*cssElemStyle{}
 		st.stalePseudo = map[*html.Node]map[string]*cssElemStyle{}
 	}
@@ -1467,7 +1467,7 @@ func (st *cssState) takeDropped() (dropped []*html.Node, all bool) {
 // clearStale forgets the dropped styles.
 func (st *cssState) clearStale() {
 	st.staleStyles, st.stalePseudo, st.standIns, st.matchKept = nil, nil, nil, nil
-	st.befores = nil
+	st.befores, st.rematch = nil, false
 }
 
 // dropForRules clears the dropped styles as other rules (or another
@@ -1569,8 +1569,8 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	if k != key || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
-	defer func(v bool) { st.pinned = v }(st.pinned)
-	st.pinned, st.looked = true, 0 // (matching validates no cache)
+	defer st.hold()()
+	st.looked = 0
 	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
 	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
 		{old.focused, key.focused}, {old.t, key.t}} {

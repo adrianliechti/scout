@@ -173,10 +173,10 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	vw, vh := c.viewport()
 	ly := c.lyState()
 	sx, sy := c.windowScroll()
-	if lc := c.layoutCache; lc != nil && lc.mut == c.mutationVersion && lc.epoch == ly.epoch && lc.vw == vw && lc.vh == vh &&
-		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled && lc.fonts == fonts {
-		lc.tree.Scroll(sx, sy) // sticky boxes follow the viewport
-		return lc.tree
+	if c.layoutCurrent() {
+		tree := c.layoutCache.tree
+		tree.Scroll(sx, sy) // sticky boxes follow the viewport
+		return tree
 	}
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
 		// a layout that gives query containers other sizes than the
@@ -221,6 +221,17 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		c.lyLaidOut(tree, st, vw, vh, true)
 	}
 	return tree
+}
+
+// layoutCurrent reports whether nothing changed since the last layout.
+func (c *Context) layoutCurrent() bool {
+	lc, ly, st := c.layoutCache, c.lyState(), c.css
+	if lc == nil || st == nil {
+		return false
+	}
+	vw, vh := c.viewport()
+	return lc.mut == c.mutationVersion && lc.epoch == ly.epoch && lc.vw == vw && lc.vh == vh &&
+		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled && lc.fonts == c.fontsGen()
 }
 
 // lyBox returns the principal box of n, nil if it has none.

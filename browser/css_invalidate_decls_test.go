@@ -283,3 +283,75 @@ func TestCSSRulesRandom(t *testing.T) {
 		return ""
 	})
 }
+
+// So do those kept up to date as sheets come, go, move and change, in the
+// document and in shadow trees.
+func TestCSSSheetsRandom(t *testing.T) {
+	rules := []string{
+		`.a { width: 41px } .a.b { height: 13px } .b + .c { padding-left: 4px } .d ~ .e > .f { border: 2px solid } :not(.a) > .g { left: 6px; position: relative }`,
+		`.x .y { --w: 5px } .h { margin-left: var(--w, 1px) } .j { color: inherit; display: inline-block } .i { display: none } .e::before { content: "e" }`,
+		`.a:hover { outline: 1px solid } .f:has(.g) .h { top: 3px } #q { width: 70px } [data-x] { max-width: 55px } .c { .d & { width: 44px } }`,
+		`@layer one, two; @layer two { .b { width: 99px } .c { color: teal } } @layer one { .b { width: 98px } }`,
+	}
+	hosts := `:host(.a) .b { margin-top: 4px } :host(.b) { left: 8px } ::slotted(.a) { height: 23px }`
+	more := []string{
+		`.a { color: rgb(1, 1, 1) }`, `.b { color: rgb(2, 2, 2) } .a { width: 42px }`, `.c.d { margin-top: 5px } .e { opacity: 0.3 }`, `p { padding-top: 3px }`, `* { min-width: 4px }`,
+		`.f .g { left: 7px } .x > * { height: 11px }`, `.h { --w: 9px } .g { --w: 8px }`, `.i { display: block } .j { display: flex }`, `.d::before { content: "d" } .e::before { width: 5px; display: block }`,
+		`@layer two { .a { width: 97px } } .b { top: 1px }`, `@layer zero { .b { width: 96px } }`, `@layer one.sub { .c { color: olive } .b { width: 95px !important } }`, `@layer { .d { width: 94px } }`,
+		`@media (min-width: 1px) { .c { font-size: 15px } }`, `@media (max-width: 1px) { .c { font-size: 16px } }`,
+		`@scope (.f) { .a { background: yellow } :scope { padding-left: 1px } }`, `@scope { .h { margin-left: 3px } }`,
+		`.k, .a { container-type: inline-size }`, `@container (min-width: 1px) { .b { padding-left: 13px } .c::before { content: "c" } }`,
+		`:host { padding-top: 2px } :host(.c) > div { width: 30px }`, `::slotted(.b) { opacity: 0.6 } .b::slotted(*) { margin-top: 6px }`, `x-s::part(p) { width: 61px } ::part(q) { color: navy }`,
+		`.a:hover { top: 4px } .b:focus { top: 5px }`, `.g { & .h { height: 7px } .i & { height: 8px } }`, `.y:has(> .a) { margin-top: 8px } :empty { height: 3px }`,
+		`@property --w { syntax: "<length>"; inherits: false; initial-value: 2px }`, `@keyframes k { from { color: red } }`,
+	}
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "x", "y", "j"}
+	tags := []string{"div", "section", "span", "x-s", "p"}
+	props := []string{"top", "outline-style", "width", "height", "min-width", "max-width", "left", "position", "margin-left", "margin-top", "padding-left", "padding-top", "color",
+		"background-color", "opacity", "display", "font-size", "border-top-width", "content", "--w"}
+	decls := []string{"color", "purple", "--w", "3px", "width", "50px", "display", "inline-block", "margin-top", "1px"}
+	testCSSKept(t, rules, hosts, names, tags, props, decls, func(r *rand.Rand, el string) string {
+		pick := func(vs ...string) string { return vs[r.IntN(len(vs))] }
+		// the document, or a shadow root
+		root := pick("document", "document", fmt.Sprintf(`((l) => l.length ? l[%d %% l.length].shadowRoot : document)(document.querySelectorAll('x-s'))`, r.IntN(1000)))
+		style := fmt.Sprintf(`const R = %s, S = [...R.querySelectorAll('style')], s = S[%d %% S.length], o = S[%d %% S.length]; `, root, r.IntN(1000), r.IntN(1000))
+		text := func() string {
+			var l []string
+			for range 1 + r.IntN(3) {
+				l = append(l, pick(more...))
+			}
+			return strings.Join(l, "\n")
+		}
+		switch k := r.IntN(30); {
+		case k < 5:
+			return fmt.Sprintf(`{ %s const e = document.createElement('style'); e.textContent = %q; const at = S[%d %% (S.length + 1)]; if (at) at.before(e); else (R.head || R).append(e) }`, style, text(), r.IntN(1000))
+		case k < 7:
+			return `{ ` + style + ` if (S.length > 1) s.remove() }`
+		case k < 9:
+			return `{ ` + style + ` if (s && s != o) o.before(s) }`
+		case k < 12:
+			return fmt.Sprintf(`{ %s if (s) try { s.sheet.insertRule(%q, %d %% (s.sheet.cssRules.length + 1)) } catch (e) { } }`, style, pick(more...), r.IntN(1000))
+		case k < 14:
+			return fmt.Sprintf(`{ %s if (s && s.sheet.cssRules.length > 1) s.sheet.deleteRule(%d %% s.sheet.cssRules.length) }`, style, r.IntN(1000))
+		case k < 15:
+			return `{ ` + style + ` if (s) s.sheet.disabled = !s.sheet.disabled }`
+		case k < 16:
+			return fmt.Sprintf(`{ %s if (s) s.textContent = %q }`, style, text())
+		case k < 18:
+			return fmt.Sprintf(`{ %s const n = new CSSStyleSheet(); n.replaceSync(%q); R.adoptedStyleSheets = [%s] }`, style, text(), pick("n", "...R.adoptedStyleSheets, n", "n, ...R.adoptedStyleSheets", "...R.adoptedStyleSheets.slice(1)", "n, n", "...R.adoptedStyleSheets.reverse()", "...R.adoptedStyleSheets.reverse()"))
+		case k < 19:
+			return fmt.Sprintf(`{ %s if (s) s.media = '%s' }`, style, pick("", "print", "screen"))
+		case k < 23:
+			return fmt.Sprintf(`%s.classList.toggle('%s')`, el, pick(names...))
+		case k < 24:
+			return fmt.Sprintf(`%s.setAttribute('part', '%s')`, el, pick("p", "q", "p q"))
+		case k < 25:
+			return "hover " + el
+		case k < 26:
+			return fmt.Sprintf(`{ const e = %s; if (e.parentNode.parentNode && !e.matches('body, slot')) e.remove() }`, el)
+		case k < 28:
+			return `document.body.offsetWidth`
+		}
+		return ""
+	})
+}

@@ -260,6 +260,7 @@ func (inv *cssInvalidator) declsChanged(t *html.Node, old *cssElemStyle, diff []
 		}
 	}
 	if !d.add(props) {
+		inv.containersChanged(props)
 		return false
 	}
 	w := cssDeclWalk{inv: inv}
@@ -284,6 +285,15 @@ func (inv *cssInvalidator) declsChanged(t *html.Node, old *cssElemStyle, diff []
 		a.inherited = nil
 	}
 	return true
+}
+
+// containersChanged has the @container rules matched again below an element
+// whose properties props change, when it may become a query container or no
+// longer be one.
+func (inv *cssInvalidator) containersChanged(props []string) {
+	if slices.ContainsFunc(props, func(p string) bool { return strings.HasPrefix(p, "container") }) {
+		inv.st.rematch, inv.st.cq.nearest = true, nil
+	}
 }
 
 // registered reports whether one of the names is a registered property.
@@ -368,6 +378,10 @@ func (w *cssDeclWalk) element(n *html.Node, d cssDeclChange, env *cssEnv) bool {
 	}
 	below := cssDeclChange{names: d.names}
 	open := true // the elements below read no other property that changes
+	closed := func(props []string) {
+		open = false
+		w.drops = append(w.drops, func() { inv.containersChanged(props) })
+	}
 	hit := false
 	for _, es := range styles {
 		matched := es.baseMatched()
@@ -382,11 +396,11 @@ func (w *cssDeclWalk) element(n *html.Node, d cssDeclChange, env *cssEnv) bool {
 				}
 			}
 			if es.pseudo == "" && !below.add(props) {
-				open = false
+				closed(props)
 			}
 			props = append(props, own...)
 		} else if es.pseudo == "" && !below.add(props) {
-			open = false
+			closed(props)
 		}
 		if len(props) == 0 {
 			if len(d.names) > 0 {

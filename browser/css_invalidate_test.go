@@ -36,6 +36,9 @@ func testCSSInvalidation(t *testing.T, src string, drops []cssDropCase, cases []
 			before := c.css.styles[n]
 			cached = before != nil
 			c.Evaluate(tc.js)
+			if c.css.stale {
+				c.cssValidateCache() // (other sheets drop styles only then)
+			}
 			kept = before != nil && c.css.styles[n] == before && !c.css.dropAll
 		})
 		if !cached {

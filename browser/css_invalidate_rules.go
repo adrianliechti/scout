@@ -304,6 +304,10 @@ type cssRuleWalk struct {
 	in      string // cssRefHost, cssRefSlotted: the rules are those of the element's shadow tree, or of its parent's
 	ua      bool
 	buf     []int
+	// diff: the first added entries are rules that came, the others went
+	diff  bool
+	added int
+	noted *html.Node // the last subtree without styles noted as changed
 }
 
 // lookedAt counts an element or a rule looked at. When the changes since the
@@ -429,7 +433,9 @@ func (w *cssRuleWalk) below(n *html.Node, ix *cssIndex) {
 			return
 		}
 		w.look(ch, ix)
-		w.below(ch, ix)
+		if !isTag(ch, "template") {
+			w.below(ch, ix)
+		}
 	}
 }
 
@@ -450,12 +456,18 @@ func (w *cssRuleWalk) check(n *html.Node, idx []int) {
 	for _, i := range idx {
 		e := w.entries[i]
 		inv.lookedAt()
-		now, prox := w.matches(e, n)
+		now, prox := false, uint16(0)
+		if !w.diff || i < w.added {
+			now, prox = w.matches(e, n)
+		}
 		if es == nil {
 			if now || len(st.anims(n)) > 0 {
 				// not styled: its first style may start animations, as may
 				// those below when it was not rendered
-				inv.c.cssChangedTree(n)
+				if w.noted == nil || !containsNode(w.noted, n) {
+					inv.c.cssChangedTree(n)
+					w.noted = n
+				}
 				return
 			}
 			continue
@@ -473,7 +485,11 @@ func (w *cssRuleWalk) check(n *html.Node, idx []int) {
 				continue
 			}
 		}
-		if w.matched(of, n, e, now, prox) == now {
+		if w.diff && i < w.added {
+			if !now {
+				continue
+			}
+		} else if w.matched(of, n, e, now, prox) == now {
 			continue
 		}
 		if e.pseudo == "" {

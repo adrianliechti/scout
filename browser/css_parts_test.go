@@ -121,3 +121,74 @@ q 9px | auto | 10% | 0px | 0px | 0px | 0px | 0px | 0px 0px 0px 10%`},
 		}
 	}
 }
+
+// Elements become query containers and cease to be, change size, and have no
+// box or an inline one: what the @container rules below give then (Chrome's
+// values).
+func TestCSSContainerChanges(t *testing.T) {
+	b := New(Options{ViewportWidth: 1280, ViewportHeight: 720})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, tc := range []struct{ page, js, want string }{
+		{`<!DOCTYPE html><style>@container (min-width: 1px) { .x { color: rgb(1, 1, 1) } } .k { container-type: inline-size }</style><div id=o><p class=x id=x>t</p></div>`, `(() => { const g = () => getComputedStyle(x).color, r = [g()]; o.style.containerType = 'inline-size'; r.push(g()); o.style.containerType = ''; r.push(g()); o.className = 'k'; r.push(g()); o.className = ''; r.push(g()); const s = document.createElement('style'); s.textContent = 'div { container-type: inline-size }'; document.head.append(s); r.push(g()); s.remove(); r.push(g()); return r.join(' ') })()`, `rgb(0, 0, 0) rgb(1, 1, 1) rgb(0, 0, 0) rgb(1, 1, 1) rgb(0, 0, 0) rgb(1, 1, 1) rgb(0, 0, 0)`},
+		{`<!DOCTYPE html><style>@container (min-width: 100px) { .x { color: rgb(1, 1, 1) } } @container (max-width: 99px) { .x { color: rgb(2, 2, 2) } } .k { container-type: inline-size }</style><div id=o style="width: 50px"><p class=x id=x>t</p></div>`, `(() => { const g = () => getComputedStyle(x).color, r = [g()]; o.className = 'k'; r.push(g()); o.style.width = '200px'; r.push(g()); o.style.width = '20px'; r.push(g()); document.body.className = 'k'; o.className = ''; r.push(g()); document.body.style.width = '90px'; r.push(g()); return r.join(' ') })()`, `rgb(0, 0, 0) rgb(2, 2, 2) rgb(1, 1, 1) rgb(2, 2, 2) rgb(1, 1, 1) rgb(2, 2, 2)`},
+		{`<!DOCTYPE html><style>body { margin: 0 } .k { container-type: inline-size } @container (min-width: 100px) { p { color: rgb(1, 1, 1) } } @container (max-width: 99px) { p { color: rgb(2, 2, 2) } } @container not (max-width: 99px) { p { background-color: rgb(4, 4, 4) } } p { width: 10cqw }
+.n { container-name: n } @container n { p { opacity: 0.5 } }</style>
+<div style="display:none" id=h><div class="k n"><p id=a>a</p></div></div>
+<span class="k n"><p id=b>b</p></span>
+<div class="k n" style="display:none" id=own><p id=c>c</p></div>
+<div class="k n" style="display:contents"><p id=d>d</p></div>
+<div class="k n" style="width: 50px"><p id=e>e</p></div>
+<div class="k n" style="width: 150px"><div style="display:none"><p id=f>e</p></div></div>`, `(() => { const g = () => [a, b, c, d, e, f].map(x => { const s = getComputedStyle(x); return x.id + ' ' + s.color + ' ' + s.backgroundColor + ' ' + s.opacity + ' ' + s.width }).join('\n'); const r = [g()]; h.style.display = 'block'; own.style.display = 'block'; r.push(g()); h.style.display = 'none'; r.push(g()); return r.join('\n\n') })()`, `a rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+b rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+c rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+d rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+e rgb(2, 2, 2) rgba(0, 0, 0, 0) 0.5 5px
+f rgb(1, 1, 1) rgb(4, 4, 4) 0.5 15px
+
+a rgb(1, 1, 1) rgb(4, 4, 4) 0.5 128px
+b rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+c rgb(1, 1, 1) rgb(4, 4, 4) 0.5 128px
+d rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+e rgb(2, 2, 2) rgba(0, 0, 0, 0) 0.5 5px
+f rgb(1, 1, 1) rgb(4, 4, 4) 0.5 15px
+
+a rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+b rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+c rgb(1, 1, 1) rgb(4, 4, 4) 0.5 128px
+d rgb(0, 0, 0) rgba(0, 0, 0, 0) 0.5 128px
+e rgb(2, 2, 2) rgba(0, 0, 0, 0) 0.5 5px
+f rgb(1, 1, 1) rgb(4, 4, 4) 0.5 15px`},
+	} {
+		if err := p.SetContent(ctx, tc.page); err != nil {
+			t.Fatal(err)
+		}
+		if got := eval(t, p, tc.js); got != tc.want {
+			t.Errorf("got\n%s\nwant\n%s", got, tc.want)
+		}
+	}
+}
+
+// Sheets that change places decide the same elements in another order.
+func TestCSSSheetsReordered(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><p class="a b c" id=x>x</p>`); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(() => {
+const sheets = ['.a { color: rgb(1, 1, 1); top: 1px }', '.b { color: rgb(2, 2, 2) }', '.c { color: rgb(3, 3, 3); left: 3px }'].map(t => { const s = new CSSStyleSheet(); s.replaceSync(t); return s });
+const out = [];
+for (const order of [[0, 1, 2], [2, 0, 1], [1, 2, 0], [0, 2, 1], [0, 1], [1, 0], [2, 1, 0, 1]]) {
+	document.adoptedStyleSheets = order.map(i => sheets[i]);
+	const s = getComputedStyle(x);
+	out.push([s.color.slice(4, 5), s.top, s.left].join(' '));
+}
+return out.join(', ') })()`)
+	if want := "3 1px 3px, 2 1px 3px, 1 1px 3px, 2 1px 3px, 2 1px auto, 1 1px auto, 2 1px 3px"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

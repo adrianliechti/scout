@@ -86,9 +86,14 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	if !c.cssHasComputedStyle(n) {
 		return ""
 	}
-	if st := c.css; st != nil && !st.pinned && len(st.cq.used) > 0 {
+	if st := c.cssState(); !st.pinned {
 		// container queries read the sizes of a current layout
-		c.layoutTree()
+		if len(st.cq.used) == 0 {
+			c.cssStyleOf(n, pseudo) // (the first may)
+		}
+		if len(st.cq.used) > 0 {
+			c.layoutTree()
+		}
 	}
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
