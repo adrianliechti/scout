@@ -31,8 +31,17 @@ type cssCQ struct {
 type cssContainerCond struct {
 	name   string    // the container's name ("" any)
 	mc     *cssMCond // nil: a name alone
+	size   bool      // queries the size: needs an inline-size or size container
 	block  bool      // queries the block axis: needs a size container
+	styles []string  // the custom properties style() queries
+	never  bool      // has a part of a future syntax: matches nothing, negated or not
 	parent *cssContainerCond
+}
+
+// cssCQEval is the container a condition is evaluated for.
+type cssCQEval struct {
+	es   *cssElemStyle // its style
+	size *[2]float64   // its size, nil when the condition doesn't ask for it
 }
 
 // cssParseContainerCond parses an @container prelude: an optional name
@@ -65,25 +74,39 @@ func cssParseContainerCond(cond string) *cssContainerCond {
 	for i := range toks {
 		cssContainerFeatureNames(&toks[i])
 	}
-	mc, ok := cssParseMCond(toks, true)
-	if !ok {
-		return nil
-	}
-	cc.mc = mc
-	var walk func(m *cssMCond)
-	walk = func(m *cssMCond) {
-		if m.feat != nil {
+	g := cssCondGrammar{parens: func(children []cssValue) (*cssMCond, bool) {
+		m, ok := cssMediaGrammar.parens(children)
+		if ok {
+			cc.size = true
 			switch m.feat.name {
 			case "height", "aspect-ratio", "orientation":
 				cc.block = true
 			}
 		}
-		for _, k := range m.kids {
-			walk(k)
+		return m, ok
+	}, fn: func(v *cssValue) (*cssMCond, bool) {
+		if strings.EqualFold(v.tok.value, "style") {
+			if m, ok := cssParseStyleQuery(v, &cc.styles); ok && m.op != "unknown" {
+				return m, true
+			}
 		}
+		cc.never = true
+		return cssEnclosed(v)
+	}}
+	mc, ok := g.parse(toks, true)
+	if !ok {
+		return nil
 	}
-	walk(mc)
+	cc.mc = mc
 	return cc
+}
+
+// text serializes the condition.
+func (cc *cssContainerCond) text() string {
+	if cc.mc == nil {
+		return cc.name
+	}
+	return cssJoin(cc.name, cc.mc.text)
 }
 
 // cssContainerFeatureNames renames inline-size and block-size (and their
@@ -110,19 +133,26 @@ func cssContainerFeatureNames(v *cssValue) {
 // container may be n itself).
 func (c *Context) cssContainerCondMatches(cc *cssContainerCond, n *html.Node, pseudo bool) bool {
 	for ; cc != nil; cc = cc.parent {
-		cn := c.cssQueryContainer(n, pseudo, cc.name, cc.block)
+		cn := c.cssQueryContainer(n, pseudo, cc.name, cc.size, cc.block)
 		if cn == nil {
 			return false
 		}
 		if cc.mc == nil {
 			continue
 		}
-		w, h, ok := c.cssContainerSize(cn)
-		if !ok {
-			return false // (unknown, and so is not (...))
+		if cc.never {
+			return false
+		}
+		q := &cssCQEval{es: c.cssStyleOf(cn, "")}
+		if cc.size {
+			w, h, ok := c.cssContainerSize(cn)
+			if !ok {
+				return false // (unknown, and so is not (...))
+			}
+			q.size = &[2]float64{w, h}
 		}
 		saved := c.cqEval
-		c.cqEval = &[2]float64{w, h}
+		c.cqEval = q
 		r := c.cssEvalMCond(cc.mc)
 		c.cqEval = saved
 		if r != 1 {
@@ -134,21 +164,24 @@ func (c *Context) cssContainerCondMatches(cc *cssContainerCond, n *html.Node, ps
 
 // cssQueryContainer returns the nearest flat-tree ancestor of n (or n
 // itself, with self) that is a query container named name ("" any) able
-// to answer a query on the inline axis, or the block axis too.
-func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, block bool) *html.Node {
+// to answer the query: any element does that of a style, those with a
+// container-type that of a size, on the inline axis or the block axis too.
+func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, sized, block bool) *html.Node {
 	a := n
 	if !self {
 		a = c.cssInheritParent(n)
 	}
 	for ; a != nil && a.Type == html.ElementNode; a = c.cssInheritParent(a) {
 		es := c.cssStyleOf(a, "")
-		size, inline := false, false
-		for _, f := range strings.Fields(c.cssGet(es, "container-type")) {
-			size = size || f == "size"
-			inline = inline || f == "inline-size"
-		}
-		if !size && !(inline && !block) {
-			continue
+		if sized {
+			size, inline := false, false
+			for _, f := range strings.Fields(c.cssGet(es, "container-type")) {
+				size = size || f == "size"
+				inline = inline || f == "inline-size"
+			}
+			if !size && !(inline && !block) {
+				continue
+			}
 		}
 		if name != "" {
 			found := false
@@ -220,7 +253,7 @@ func (cq *cssCQ) put(n *html.Node, size [2]float64) {
 // axis, from the query container (the viewport without one).
 func (c *Context) cssCQLength(es *cssElemStyle, unit string) float64 {
 	size := func(block bool) float64 {
-		if cn := c.cssQueryContainer(es.n, es.pseudo != "", "", block); cn != nil {
+		if cn := c.cssQueryContainer(es.n, es.pseudo != "", "", true, block); cn != nil {
 			if w, h, ok := c.cssContainerSize(cn); ok {
 				if block {
 					return h

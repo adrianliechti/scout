@@ -1,0 +1,126 @@
+width: --double(4px) {} => 8px
+width: --double(2em) {} => 40px
+width: --double(4) {} => 1000px
+width: --double() {} => 1000px
+width: --double(1px,2px) {} => 1000px
+width: --def() {} => 14px
+width: --def(1px) {} => 2px
+width: --def(1px,2px) {} => 3px
+width: --loc() {} => 8px
+width: --med() {} => 22px
+width: --noresult() {} => 1000px
+width: --bad() {} => 1000px
+width: --nest(3px) {} => 7px
+width: --rec(1px) {} => 1000px
+width: --ov() {} => 2px
+width: --lay() {} => 4px
+width: --sib() {} => 10px
+width: --iff(a) {} => 1px
+width: --iff(b) {} => 2px
+width: --iff(c) {} => 3px
+width: --ctx() {} => 9px
+width: --typed(4,none) {} => 4px
+width: --typed(4) {} => 1000px
+width: --typed(x,red) {} => 3px
+width: --missing(1px) {} => 1000px
+width: calc(--double(1px) + --double(2px)) {} => 6px
+width: --unit(1em) {} => 10px
+width: var(--none, --double(8px)) {} => 16px
+width: --def({1px}) {} => 2px
+width: --list({1px}) {} => 1px
+font-family: --list({serif, monospace}) {} => serif, monospace
+font-family: --list(serif, monospace) {} => "Times New Roman"
+--reg: --double(3em) {} => 60px
+--plain: --double(3em) {} => 60px
+--plain: --sib() {} => calc(sibling-index() * 10px)
+--plain: sibling-index() {} => sibling-index()
+--num: sibling-index() {} => 1
+--num: calc(2*sibling-count()) {} => 2
+--num: random(fixed .5,1,2) {} => 1.5
+--plain: random(fixed .5,1,2) {} => random(fixed .5,1,2)
+width: if(style(--k: 1): 10px; else: 20px) {}--k:1; => 10px
+width: if(style(--k: 2): 10px; else: 20px) {}--k:1; => 20px
+width: if(style(--k): 10px) {}--k:1; => 10px
+width: if(style(--nok): 10px) {}--k:1; => 1000px
+width: if(media(width > 10px): 1px; else: 2px) {}--k:1; => 1px
+width: if(media(print): 1px; else: 2px) {}--k:1; => 2px
+width: if(media(screen and (width > 10px)): 1px; else: 2px) {}--k:1; => 2px
+width: if(supports(width: 1px): 1px; else: 2px) {}--k:1; => 1px
+width: if(supports(foo: 1px): 1px; else: 2px) {}--k:1; => 2px
+width: if(supports(not (foo: 1px)): 1px; else: 2px) {}--k:1; => 1px
+width: if(style(--k: 1) and media(print): 1px; else: 2px) {}--k:1; => 2px
+width: if(style(--k: 1) or media(print): 1px; else: 2px) {}--k:1; => 1px
+width: if(not media(print): 1px; else: 2px) {}--k:1; => 2px
+width: calc(if(style(--k:1): 3; else: 4) * 1px) {}--k:1; => 3px
+width: if(else: 5px) {}--k:1; => 5px
+width: if(else: 5px; style(--k:1): 6px) {}--k:1; => 5px
+width: if(style(--k: 1): ; else: 6px) {}--k:1; => 1000px
+width: if(style(--k: 1): red; else: 6px) {}--k:1; => 1000px
+width: if(style(--k > 0): 7px; else: 6px) {}--k:1; => 7px
+width: if(foo(x): 1px; else: 2px) {}--k:1; => 2px
+width: if(not foo(x): 1px; else: 2px) {}--k:1; => 2px
+width: if(foo(x) or style(--k:1): 1px; else: 2px) {}--k:1; => 1px
+margin: if(style(--k:1): 1px 2px; else: 3px) {}--k:1; => 1px 2px
+border-top: 1px if(style(--k:1): solid; else: dashed) red {}--k:1; => 1px solid rgb(255, 0, 0)
+width: attr(data-w px) {"data-w":"12"} => 12px
+width: attr(data-w px) {"data-w":" 12 "} => 1000px
+width: attr(data-w px) {"data-w":"12px"} => 1000px
+width: attr(data-w px, 5px) {"data-w":"x"} => 5px
+width: attr(data-w px, 5px) {} => 5px
+width: attr(data-w px) {} => 1000px
+width: attr(data-w em) {"data-w":"2"} => 20px
+width: attr(data-w %) {"data-w":"20"} => 200px
+width: attr(data-w number) {"data-w":"20"} => 1000px
+width: calc(attr(data-w number) * 1px) {"data-w":"20"} => 20px
+width: attr(data-w type(<length>)) {"data-w":"3em"} => 30px
+width: attr(data-w type(<length>)) {"data-w":"30%"} => 1000px
+width: attr(data-w type(<length-percentage>)) {"data-w":"30%"} => 300px
+width: attr(data-w type(<length>), 9px) {"data-w":"red"} => 9px
+width: attr(data-w type(*)) {"data-w":"calc(1px + 2px)"} => 3px
+width: attr(data-w type(*)) {"data-w":"var(--outer)"} => 3px
+width: attr(data-w type(<length>)) {"data-w":"var(--outer)"} => 3px
+width: attr(data-w type(*)) {"data-w":"attr(data-x px)","data-x":"4"} => 4px
+width: attr(data-w type(*)) {"data-w":"attr(data-w type(*))"} => 1000px
+width: attr(data-w) {"data-w":"3px"} => 1000px
+width: calc(1px * attr(data-w number, 3)) {} => 3px
+width: attr(data-w px,) {} => 1000px
+width: attr(DATA-W px) {"data-w":"12"} => 12px
+width: attr(data-w type(<number>)) {"data-w":"1e1"} => 1000px
+width: calc(attr(data-w type(<integer>)) * 1px) {"data-w":"7"} => 7px
+width: calc(attr(data-w type(<integer>),1) * 1px) {"data-w":"7.5"} => 1px
+width: attr(data-w raw-string) {"data-w":"7"} => 1000px
+color: attr(data-w type(<color>)) {"data-w":"RED"} => rgb(255, 0, 0)
+color: attr(data-w type(<color>), blue) {"data-w":"x"} => rgb(0, 0, 255)
+display: attr(data-w type(<custom-ident>)) {"data-w":"block"} => block
+--plain: attr(data-w) {"data-w":"a\"b"} => "a\"b"
+--plain: attr(data-w raw-string) {"data-w":"a\"b"} => "a\"b"
+--plain: attr(data-w type(<string>)) {"data-w":"\"ab\""} => "ab"
+background-image: attr(data-w type(<url>)) {"data-w":"url(x.png)"} => dropped none
+background-image: url(attr(data-w)) {"data-w":"x.png"} => dropped none
+background-image: image-set(attr(data-w)) {"data-w":"x.png"} => none
+content: attr(data-w) {"data-w":"x"} => "x"
+content: attr(data-w) {} => ""
+margin: attr(data-w type(<length>+)) {"data-w":"1px 2px"} => 1px 2px
+--plain: attr(data-w type(<length>#)) {"data-w":"1px, 2px"} => 1px, 2px
+--plain: attr(data-w type(<angle>)) {"data-w":"1turn"} => 1turn
+transform: rotate(attr(data-w deg)) {"data-w":"90"} => matrix(0, 1, -1, 0, 0, 0)
+--reg: attr(data-w px) {"data-w":"3"} => 3px
+width: calc(var(--p) * 2) {"data-w":"3"}--p:attr(data-w px); => 6px
+start 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"|",1px,3px 40px,4px,4px,"|",1px,4px
+removed 10px,3px,1px,"|",1px,1px 20px,3px,2px,"|",1px,2px 30px,3px,3px,"|",1px,3px
+added 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"|",1px,3px 40px,4px,4px,"|",1px,4px
+attr 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"|",8px,3px 40px,4px,4px,"|",1px,4px
+attr2 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"T|",8px,3px 40px,4px,4px,"|",1px,4px
+attr3 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"T|",1px,3px 40px,4px,4px,"|",1px,4px
+text 10px,4px,1px,"|",1px,1px 20px,4px,2px,"|",1px,2px 30px,4px,3px,"T|",1px,3px 40px,4px,4px,"|",1px,4px
+moved 10px,4px,1px,"|",1px,1px 20px,4px,2px,"T|",1px,2px 30px,4px,3px,"|",1px,3px 40px,4px,4px,"|",1px,4px
+empty 10px,4px,1px,"|",1px,1px 20px,4px,2px,"T|",1px,2px 30px,4px,3px,"|",1px,3px 40px,4px,4px,"|",1px,4px
+random 6 1 6 true
+stable true
+2px
+77px
+2px
+9px
+15px
+1px
+2px

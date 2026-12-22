@@ -1,0 +1,5 @@
+14	style(--s:a b) => 1 | style(--s: a b) | style(--s: a b)
+15	style(--s:a  b) => 1 | style(--s: a b) | style(--s: a b)
+54	style(--x:1;) =>  | style(--x: 1;) | style(--x: 1;)
+55	scroll-state(stuck:top) =>  | scroll-state(stuck:top) | scroll-state(stuck:top)
+56	not scroll-state(stuck:top) =>  | not scroll-state(stuck:top) | not scroll-state(stuck:top)

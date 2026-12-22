@@ -172,7 +172,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 			e.ls = s.refreshReplaced(e.ls, n)
 		} else if e.ls != nil {
 			// the text can depend on attributes and on the list position
-			if txt, _ := s.content(n, s.c.cssGet(es, "content")); txt != e.ls.Content {
+			if txt, _ := s.content(n, pseudo, s.c.cssGet(es, "content")); txt != e.ls.Content {
 				cp := *e.ls
 				cp.Content = txt
 				e.ls = &cp
@@ -184,7 +184,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	var ls *layout.Style
 	if len(es.matched) > 0 || pseudo == "marker" {
 		content := s.c.cssGet(es, "content")
-		if txt, ok := s.content(n, content); ok {
+		if txt, ok := s.content(n, pseudo, content); ok {
 			ls = s.compute(es, n, pseudo)
 			if ls != nil {
 				if pseudo == "before" || pseudo == "after" {
@@ -205,49 +205,34 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	return ls
 }
 
-// content evaluates a computed content value: strings, attr(), quotes;
-// ok false for none/normal (no box).
-func (s *lyStyler) content(n *html.Node, v string) (string, bool) {
+// content evaluates a computed content value of a pseudo-element: strings,
+// counters and quotes; ok false for none/normal (no box).
+func (s *lyStyler) content(n *html.Node, pseudo, v string) (string, bool) {
 	switch v {
 	case "", "none", "normal":
 		return "", false
 	}
+	var texts []string
+	if cssCounts(v) {
+		g := &s.c.lyState().generated
+		texts = g.texts[cssStyleKey{n, pseudo}]
+		g.missed = g.missed || !g.used
+	}
 	var sb strings.Builder
 	for _, x := range cssParseComponents(v) {
 		switch {
+		case x.isDelim("/"):
+			return sb.String(), true // (the alternative text)
 		case x.isToken(tkString):
 			sb.WriteString(x.tok.value)
-		case x.fn && strings.EqualFold(x.tok.value, "attr"):
-			args := cssTrimWS(x.children)
-			if len(args) > 0 && args[0].isToken(tkIdent) {
-				sb.WriteString(attr(n, strings.ToLower(args[0].tok.value)))
+		case cssIsCounterFn(&x), x.isIdent("open-quote"), x.isIdent("close-quote"):
+			if len(texts) > 0 {
+				sb.WriteString(texts[0])
+				texts = texts[1:]
 			}
-		case x.fn && (strings.EqualFold(x.tok.value, "counter") || strings.EqualFold(x.tok.value, "counters")):
-			if ly := s.c.lyState(); ly.posDep != nil {
-				ly.posDep[n] = true // (incremental layout styles it again when its siblings change)
-			}
-			args := cssTrimWS(x.children)
-			if len(args) > 0 && args[0].isIdent("list-item") {
-				sb.WriteString(strconv.Itoa(listIndex(n)))
-			}
-		case x.isIdent("open-quote"):
-			sb.WriteString("“")
-		case x.isIdent("close-quote"):
-			sb.WriteString("”")
 		}
 	}
 	return sb.String(), true
-}
-
-// listIndex returns the ordinal of a list item among its siblings.
-func listIndex(n *html.Node) int {
-	i := 1
-	for p := n.PrevSibling; p != nil; p = p.PrevSibling {
-		if isTag(p, "li") {
-			i++
-		}
-	}
-	return i
 }
 
 func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
@@ -1429,6 +1414,7 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 				l.Px += px * s.zoom
 			}
 		}
+		l.Px = cssClampCalcPx(l.Px)
 		return l, true
 	}
 	px, ok := s.c.cssLengthPx(es, v, fs, -1)

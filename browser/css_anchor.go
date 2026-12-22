@@ -785,7 +785,7 @@ func (s *lyStyler) tryStyle(st *layout.Style, es *cssElemStyle, r *cssRule, fs f
 	rtl := st.RTL
 	for _, d := range r.decls.longhands() {
 		name, v := d.name, d.value
-		if d.shorthand != "" || cssHasVarText(v) {
+		if d.shorthand != "" || cssHasSubstText(v) {
 			text := v
 			if d.shorthand != "" {
 				text = d.raw

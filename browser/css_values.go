@@ -76,7 +76,7 @@ var cssResolutionUnits = map[string]bool{"dpi": true, "dpcm": true, "dppx": true
 var cssMathFunctions = map[string]bool{
 	"calc": true, "min": true, "max": true, "clamp": true, "round": true, "mod": true, "rem": true, "sin": true,
 	"cos": true, "tan": true, "asin": true, "acos": true, "atan": true, "atan2": true, "pow": true, "sqrt": true,
-	"hypot": true, "log": true, "exp": true, "abs": true, "sign": true, "-webkit-calc": true, "calc-size": true,
+	"hypot": true, "progress": true, "random": true, cssRandomFn: true, "log": true, "exp": true, "abs": true, "sign": true, "-webkit-calc": true, "calc-size": true,
 }
 
 // cssCalc is a parsed math function: a sum of unit terms ("" for numbers,
@@ -825,8 +825,6 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
 		"background-repeat", "background-size", "background-attachment", "background-origin", "background-clip":
 		return cssLowerKeywordsValue(vals), true
-	case "content":
-		return cssSerializeValues(vals), true
 	case "zoom":
 		if len(vals) == 1 {
 			if vals[0].isIdent("normal") {
@@ -1120,8 +1118,12 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 			return "", false, true
 		}
 		return parts[0], true, true
+	case "counter-reset", "counter-increment", "counter-set":
+		s, ok := cssNormalizeCounterOps(name, vals)
+		return s, ok, true
 	case "content":
-		return cssSerializeValues(vals), true, true
+		s, ok := cssNormalizeContent(vals)
+		return s, ok, true
 	case "font-variation-settings", "font-feature-settings":
 		s, ok := cssNormalizeFontSettings(vals, name == "font-feature-settings")
 		return s, ok, true

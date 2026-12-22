@@ -121,7 +121,8 @@ type docState struct {
 	// scripting is whether scripting was enabled when the document was
 	// created: it decides how <noscript> parses, renders and serializes
 	scripting bool
-	cqEval    *[2]float64 // the container size a container query reads (css_container.go)
+	fnScope   *cssFnScope // the custom properties of the function called (css_function.go)
+	cqEval    *cssCQEval  // the container a container query reads (css_container.go)
 	loaderID  string
 	mimeType  string
 	disposed  bool

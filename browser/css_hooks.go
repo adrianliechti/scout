@@ -457,8 +457,15 @@ func (c *Context) cssNatives() *js.Object {
 		}
 		if iv := jsGet(o, "initialValue"); !iv.IsUndefined() {
 			rp.initial, rp.hasInitial = strings.TrimSpace(toStr(iv)), true
-		} else if rp.syntax != "*" {
-			return js.Undefined, js.DOMException("SyntaxError", "An initial value must be provided if the syntax is not '*'")
+		}
+		if _, ok := cssParseSyntax(rp.syntax); !ok {
+			return js.Undefined, js.DOMException("SyntaxError", "Failed to execute 'registerProperty' on 'CSS': The syntax provided is not a valid custom property syntax.")
+		}
+		if !rp.hasInitial && strings.TrimSpace(rp.syntax) != "*" {
+			return js.Undefined, js.DOMException("SyntaxError", "Failed to execute 'registerProperty' on 'CSS': An initial value must be provided if the syntax is not '*'")
+		}
+		if !rp.parse() {
+			return js.Undefined, js.DOMException("SyntaxError", "Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax.")
 		}
 		st.registered[nm] = rp
 		c.cssChanged()

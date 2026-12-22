@@ -1,0 +1,7 @@
+<!DOCTYPE html><style>html{font-size:20px}body{margin:0}
+.c{container-type:inline-size;width:400px;font-size:10px}.c p{font-size:40px;margin:0}
+@container (min-width:39em){.c p{--em:1}}@container (min-width:19rem){.c p{--rem:1}}@container (min-width:41em){.c p{--emx:1}}@container (min-width:21rem){.c p{--remx:1}}
+@container (min-width:calc(30em + 90px)){.c p{--calc:1}}@container (width > 60ex){.c p{--ex:1}}@container (width > 100vw){.c p{--vw:1}}@container (min-width:50cqw){.c p{--cq:1}}
+@media (min-width:63em){.c p{--m:1}}@container (min-width:10lh){.c p{--lh:1}}@container (min-width: 30rlh){.c p{--rlh:1}}@container (min-width:calc(1px * 10em / 1px)){.c p{--k:1}}
+@container style(font-size:10px){.c p{--st:1}}@container style(--x:1){.c p{--sx:1}}@container (aspect-ratio > 1/2){.c p{--ar:1}}@container (orientation:landscape){.c p{--or:1}}
+</style><div class=c style="line-height:39px;--x:1"><p>x</p></div><div class=c style="font-size:2em"><p>x</p></div><div class=c style="font-size:0;container-type:size;height:100px"><p>x</p></div>

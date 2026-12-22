@@ -66,7 +66,15 @@ type cssState struct {
 	// elements whose dropped styles still have their matched rules: only
 	// what they inherit may have changed (cssInvalidator.dropInherited)
 	matchKept map[*html.Node]bool
-	rematch   bool // they are matched again nevertheless: other query containers
+	// the attributes attr() read, and whether sibling-index() or
+	// sibling-count() was computed
+	attrReads    map[string]bool
+	siblingReads bool
+	passesLate   bool // a style has a block that does (cssDeclBlock.passesLate)
+	substCustom  bool // replacing the functions of a custom property
+	randomSeed   uint64
+	randomCalls  int  // the calls of random() in the value being computed
+	rematch      bool // they are matched again nevertheless: other query containers
 	// styles that other rules dropped before they were computed again:
 	// no computed value is reusable, but a transition starts from them
 	// (the before-change style, CSS Transitions 1 §3)
@@ -565,30 +573,32 @@ type cssScopeCond struct {
 }
 
 type cssScope struct {
-	root       *html.Node
-	entries    []*cssEntry
-	cssIndex                        // of the entries of elements (not pseudo-elements)
-	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
-	hostIdx    []int                // entries that may match the host
-	slotted    []int
-	parts      []int // entries with ::part()
-	partStates bool  // one has a state after it (::part(p):hover)
-	layers     *cssLayer
-	hasState   bool
-	hasForm    bool
-	fontFaces  []*cssRule
-	keyframes  []*cssRule
-	properties []*cssRule
-	tryRules   []*cssRule // @position-try rules (css_anchor.go)
-	animIdx    []int      // entries whose block declares animations (css_anim.go)
-	anim       cssIndex   // of those
-	features   cssFeatures
-	ancFeat    *cssAncFeat  // the features entries need among ancestors (css_match.go)
-	containers bool         // container-type or @container rules (css_container.go)
-	refs       *cssRefs     // names its selectors use (css_invalidate.go)
-	ix         *cssRefIndex // where they use them (css_invalidate_rules.go)
-	hostCtx    bool         // a selector has :host-context()
-	hasAnchors []cssHasAnchor
+	root         *html.Node
+	entries      []*cssEntry
+	cssIndex                          // of the entries of elements (not pseudo-elements)
+	pseudoIdx    map[string]*cssIndex // of the entries of each pseudo-element
+	hostIdx      []int                // entries that may match the host
+	slotted      []int
+	parts        []int // entries with ::part()
+	partStates   bool  // one has a state after it (::part(p):hover)
+	layers       *cssLayer
+	hasState     bool
+	hasForm      bool
+	fontFaces    []*cssRule
+	keyframes    []*cssRule
+	properties   []*cssRule
+	tryRules     []*cssRule       // @position-try rules (css_anchor.go)
+	functions    []cssLayeredRule // @function rules
+	animIdx      []int            // entries whose block declares animations (css_anim.go)
+	anim         cssIndex         // of those
+	features     cssFeatures
+	ancFeat      *cssAncFeat  // the features entries need among ancestors (css_match.go)
+	containers   bool         // container-type or @container rules (css_container.go)
+	styleQueries []string     // the custom properties style() conditions read
+	refs         *cssRefs     // names its selectors use (css_invalidate.go)
+	ix           *cssRefIndex // where they use them (css_invalidate_rules.go)
+	hostCtx      bool         // a selector has :host-context()
+	hasAnchors   []cssHasAnchor
 	// the sheets it was compiled from and what the rules depended on
 	// besides them (cssState.scopeKey), to reuse it when neither changed;
 	// stale: the tree's sheets may have changed since
@@ -690,7 +700,7 @@ func (c *Context) cssValidateCache() *cssState {
 		st.accounted = c.mutationVersion
 		st.dropAll = false
 	}
-	if sc := st.scopes[c.doc]; sc != nil && sc.stale && !slices.Equal(sc.properties, c.cssTreeScope(st, c.doc).properties) {
+	if sc := st.scopes[c.doc]; sc != nil && sc.stale && sc.otherValues(c.cssTreeScope(st, c.doc)) {
 		st.dropValues()
 	}
 	if a := st.anim; a != nil {
@@ -768,9 +778,13 @@ text { white-space: nowrap; }
 :focus-visible { outline: auto 5px -webkit-focus-ring-color; }
 `
 
-var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
-	return cssParseInlineStyle("display: none !important", false).shared()
-})
+var cssNoscriptBlock func() *cssDeclBlock
+
+func init() { // (a declaration would depend on itself)
+	cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
+		return cssParseInlineStyle("display: none !important", false).shared()
+	})
+}
 
 var cssSVGUAScope struct {
 	once  sync.Once
@@ -976,6 +990,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cond.parent = cc.cq
 		cc.cq = cond
 		cc.sc.containers = true
+		cc.sc.styleQueries = append(cc.sc.styleQueries, cond.styles...)
 		cc.addRules(r.children, sheet, layer, parents, scope, depth+1)
 		cc.cq = cond.parent
 	case cssRuleLayerBlock:
@@ -1059,6 +1074,8 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		cc.sc.tryRules = append(cc.sc.tryRules, r)
 	case cssRuleProperty:
 		cc.sc.properties = append(cc.sc.properties, r)
+	case cssRuleFunction:
+		cc.sc.functions = append(cc.sc.functions, cssLayeredRule{r, layer})
 	}
 }
 
@@ -1331,15 +1348,18 @@ const (
 )
 
 type cssElemStyle struct {
-	n          *html.Node
-	pseudo     string
-	matched    []cssMatched
-	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
-	vals       *cssVals      // computed values, maybe shared (cssShare)
-	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
-	dropped    bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
-	inProgress []string      // the properties being computed (cycles), innermost last
-	cyclic     []string      // those of them in a cycle
+	n       *html.Node
+	pseudo  string
+	matched []cssMatched
+	base    []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
+	vals    *cssVals      // computed values, maybe shared (cssShare)
+	parent  *cssElemStyle // the inherited style (cssParentStyle) when matched
+	dropped bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
+	// a value of the element or of a pseudo-element of it has
+	// sibling-index() or sibling-count()
+	siblings   bool
+	inProgress []string // the properties being computed (cycles), innermost last
+	cyclic     []string // those of them in a cycle
 
 	// the values of custom properties inherited so far. (Not in vals: the
 	// elements that share those may be below others that declare them, when
@@ -1443,7 +1463,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 			}
 		}
 	}
-	if old != nil && st.matchKept[n] && !st.rematch {
+	if old != nil && st.matchKept[n] && !st.rematch && !st.styleQueried(nil) {
 		es.matched = old.baseMatched()
 	} else {
 		es.matched = c.cssMatch(n, pseudo)
@@ -1504,13 +1524,13 @@ func (st *cssState) takeStale(n *html.Node, pseudo string) *cssElemStyle {
 // changes discard the dropped styles. Keeping the old style keeps its
 // computed values, and the layout styles mapped from it (layout_style.go).
 func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
-	return old.changed == nil && st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
+	return old.changed == nil && st.sameInherited(old, es) && st.sameMatched(old.matched, es.matched)
 }
 
-// cssSameMatched reports whether two lists have the same declarations in the
-// same order of the cascade.
-func cssSameMatched(a, b []cssMatched) bool {
-	if len(a) != len(b) {
+// sameMatched reports whether two lists have the same declarations in the
+// same order of the cascade, which have the same values for an element.
+func (st *cssState) sameMatched(a, b []cssMatched) bool {
+	if len(a) != len(b) || st.elemDep(b) {
 		return false
 	}
 	for i := range a {
@@ -1706,6 +1726,9 @@ func (c *Context) cssShare(st *cssState, es *cssElemStyle) {
 		if es.matched[i].inline {
 			return // the element's own style attribute
 		}
+	}
+	if st.elemDep(es.matched) {
+		return
 	}
 	p := c.cssInheritParent(n)
 	if p == nil {
@@ -2449,7 +2472,7 @@ func (b *cssDeclBlock) expand() {
 			continue
 		}
 		if longs := cssWholeShorthands[d.name]; longs != nil {
-			if cssHasVarText(d.value) {
+			if cssHasSubstText(d.value) {
 				for _, l := range cssLeafLonghands(d.name) {
 					put(cssExpanded{name: l, important: d.important, shorthand: d.name, raw: d.value})
 				}
@@ -2466,11 +2489,6 @@ func (b *cssDeclBlock) expand() {
 		}
 		put(cssExpanded{name: d.name, value: d.value, important: d.important})
 	}
-}
-
-func cssHasVarText(s string) bool {
-	ls := strings.ToLower(s)
-	return strings.Contains(ls, "var(") || strings.Contains(ls, "env(") || strings.Contains(ls, "attr(")
 }
 
 // cssBlockAnimates reports whether a block declares animations.

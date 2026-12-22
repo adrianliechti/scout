@@ -64,13 +64,12 @@ type lyState struct {
 	// the changes since, which the next layout updates it with
 	last        *layoutState
 	changes     []lyChange
-	lastMut     int  // the mutation version of last
-	seen        int  // the mutation versions since lastMut the changes account for
-	full        bool // a change they don't describe: the next layout is computed anew
-	scrolled    int  // bumped when an element scrolls
-	incremental int  // incremental layouts since the last computed anew
-	// elements whose generated content counts them among their siblings
-	posDep map[*html.Node]bool
+	lastMut     int         // the mutation version of last
+	seen        int         // the mutation versions since lastMut the changes account for
+	full        bool        // a change they don't describe: the next layout is computed anew
+	scrolled    int         // bumped when an element scrolls
+	incremental int         // incremental layouts since the last computed anew
+	generated   lyGenerated // counters and quotes (css_counters.go)
 	// content-visibility: auto (content_visibility.go): the elements'
 	// states, the update that last saw each (avGen), the tree, window
 	// scroll position and focus of the last update, and the view a
@@ -137,13 +136,6 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 	default:
 		return false
 	}
-	// content: attr() of the element's pseudo-elements
-	for _, p := range [...]string{"before", "after", "marker"} {
-		if e, ok := c.lyState().pseudo[cssStyleKey{t, p}]; ok && e.ls != nil &&
-			strings.Contains(strings.ToLower(c.cssGet(e.es, "content")), "attr(") {
-			return false
-		}
-	}
 	return true
 }
 
@@ -189,7 +181,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
 		// a layout that gives query containers other sizes than the
 		// styles read lays out again with them (css_container.go)
-		for pass := 1; tree != nil && pass <= 2 && c.cssUpdateContainerSizes(tree); pass++ {
+		for pass := 1; tree != nil && pass <= 2 && (c.cssUpdateContainerSizes(tree) || ly.generated.again()); pass++ {
 			st = c.cssValidateCache()
 			tree = c.lyUpdate(st, vw, vh, sx, sy)
 		}
@@ -203,7 +195,6 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	root := documentElement(c.doc)
 	var tree *layout.Tree
 	st.takeDropped() // (the layout styles every element)
-	ly.posDep = map[*html.Node]bool{}
 	for pass := 0; root != nil; pass++ {
 		s := &lyStyler{c: c, st: st, old: ly.styles, oldPseudo: ly.pseudo,
 			styles: make(map[*html.Node]lyEntry, len(ly.styles)+16), pseudo: map[cssStyleKey]lyEntry{},
@@ -211,6 +202,9 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		st.pin()
 		func() {
 			defer st.unpin()
+			if ly.generated.used {
+				ly.generated.texts, ly.generated.stale = s.lyGenerate(root), false
+			}
 			tree = layout.Layout(root, s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 		}()
 		ly.layouts++
@@ -220,6 +214,11 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		// or unrendered elements
 		st.clearStale()
 		c.lyLaidOut(tree, st, vw, vh, true)
+		if ly.generated.again() {
+			if t := c.lyUpdate(st, vw, vh, sx, sy); t != nil {
+				tree = t
+			}
+		}
 		if pass >= 2 || !c.cssUpdateContainerSizes(tree) {
 			break
 		}

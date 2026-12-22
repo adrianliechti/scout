@@ -578,7 +578,7 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 			if !valid {
 				return "", nil, inheritedProp
 			}
-		} else if cssHasVarText(v) {
+		} else if cssHasSubstText(v) {
 			sub, valid := c.cssSubstituteVars(es, v)
 			if !valid {
 				return "", nil, inheritedProp
@@ -708,6 +708,12 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	}()
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
+	initial := func() (string, bool) {
+		if reg == nil || !reg.hasInitial {
+			return "", false
+		}
+		return c.cssRegisteredInitial(es, reg), true
+	}
 	ex, _, _, ok := es.cascaded(name, nil, false)
 	v = ""
 	valid := true
@@ -723,8 +729,9 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		} else {
 			valid = false
 		}
-		if !valid && reg != nil && reg.hasInitial {
-			v, valid, own = reg.initial, true, true
+		if !valid {
+			v, valid = initial()
+			own = own || valid
 		}
 	} else {
 		raw := ex.value
@@ -739,14 +746,24 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		case "initial":
 			valid = false
 		default:
-			if cssHasVarText(raw) {
-				v, valid = c.cssSubstituteVars(es, raw)
+			if cssHasSubstText(raw) {
+				v, valid = c.cssSubstitute(es, raw, true)
 			} else {
 				v = raw
 			}
+			if valid && reg != nil {
+				v, valid = c.cssRegisteredValue(es, reg, v)
+			}
+			if !valid && reg != nil && inherits {
+				// invalid at computed-value time: as unset
+				if ps := c.cssParentStyle(es); ps != nil {
+					v, valid = c.cssCustom(ps, name)
+				}
+			}
 		}
-		if !valid && reg != nil && reg.hasInitial {
-			v, valid, own = reg.initial, true, true
+		if !valid {
+			v, valid = initial()
+			own = own || valid
 		}
 	}
 	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
@@ -765,9 +782,6 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	if !valid {
 		vals[key] = cssInvalidCustom
 		return "", false
-	}
-	if own && reg != nil && reg.syntax == "<color>" {
-		v = c.cssRegisteredColor(es, v)
 	}
 	vals[key] = v
 	return v, true
@@ -793,170 +807,6 @@ func (c *Context) cssRegisteredColor(es *cssElemStyle, v string) string {
 		return "currentcolor" // light-dark(currentcolor, ...)
 	}
 	return c.cssColorIn(es, v, "") // (a color that reads currentcolor stays as specified)
-}
-
-// cssSubstituteVars replaces var() functions in a value. It reports false
-// when the value is invalid at computed-value time.
-func (c *Context) cssSubstituteVars(es *cssElemStyle, text string) (string, bool) {
-	vals := cssParseComponents(text)
-	out, ok := c.cssSubstVals(es, vals, 0)
-	if !ok {
-		return "", false
-	}
-	return strings.TrimSpace(cssRawText(out)), true
-}
-
-func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]cssValue, bool) {
-	if depth > 32 {
-		return nil, false
-	}
-	if !cssHasSubstFn(vals) {
-		return vals, true
-	}
-	// Substitution is of tokens: words meeting at its edges stay apart
-	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
-	// the result serializes to is re-tokenized, so spaces keep them apart.
-	var out []cssValue
-	subst := false // the last values appended were substituted
-	join := func(sub []cssValue) {
-		sub = cssTrimWS(sub)
-		if len(sub) > 0 && len(out) > 0 && cssWordLike(&out[len(out)-1]) && cssWordLike(&sub[0]) {
-			out = append(out, cssSpace)
-		}
-		out = append(out, sub...)
-		subst = true
-	}
-	for i := range vals {
-		v := vals[i]
-		if subst && len(out) > 0 && cssWordLike(&out[len(out)-1]) && cssWordLike(&v) {
-			out = append(out, cssSpace)
-		}
-		subst = false
-		if v.fn && strings.EqualFold(v.tok.value, "var") {
-			args := cssTrimWS(v.children)
-			if len(args) == 0 || !args[0].isToken(tkIdent) || !strings.HasPrefix(args[0].tok.value, "--") {
-				return nil, false
-			}
-			name := args[0].tok.value
-			rest := cssTrimWS(args[1:])
-			val, ok := c.cssCustom(es, name)
-			// An empty value is a valid one (the "space toggle" idiom
-			// relies on it): only the guaranteed-invalid value takes the
-			// fallback.
-			if ok {
-				sub, ok2 := c.cssSubstVals(es, cssParseComponents(val), depth+1)
-				if !ok2 {
-					return nil, false
-				}
-				join(sub)
-				continue
-			}
-			if len(rest) > 0 && rest[0].isToken(tkComma) {
-				fb, ok2 := c.cssSubstVals(es, rest[1:], depth+1)
-				if !ok2 {
-					return nil, false
-				}
-				join(fb)
-				continue
-			}
-			return nil, false
-		}
-		if v.fn && strings.EqualFold(v.tok.value, "env") {
-			// env(name [, fallback]): a known variable is used even when
-			// its fallback is invalid
-			args := cssTrimWS(v.children)
-			comma := slices.IndexFunc(args, func(a cssValue) bool { return a.isToken(tkComma) })
-			name := args
-			if comma >= 0 {
-				name = cssTrimWS(args[:comma])
-			}
-			if len(name) == 1 && name[0].isToken(tkIdent) {
-				if tk, ok := cssEnvVars[name[0].tok.value]; ok {
-					join([]cssValue{{tok: tk}})
-					continue
-				}
-			}
-			if comma < 0 {
-				return nil, false
-			}
-			fb, ok := c.cssSubstVals(es, args[comma+1:], depth+1)
-			if !ok {
-				return nil, false
-			}
-			join(fb)
-			continue
-		}
-		if v.fn || v.block != 0 {
-			ch, ok := c.cssSubstVals(es, v.children, depth)
-			if !ok {
-				return nil, false
-			}
-			v.children = ch
-		}
-		out = append(out, v)
-	}
-	return out, true
-}
-
-// cssHasSubstFn reports whether vals contain functions cssSubstVals
-// replaces.
-func cssHasSubstFn(vals []cssValue) bool {
-	for i := range vals {
-		v := &vals[i]
-		if v.fn && (strings.EqualFold(v.tok.value, "var") || strings.EqualFold(v.tok.value, "env")) || len(v.children) > 0 && cssHasSubstFn(v.children) {
-			return true
-		}
-	}
-	return false
-}
-
-// cssEnvVars are the environment variables Chrome defines on a desktop
-// screen (css-env §2): no unsafe area, no virtual keyboard. Other names
-// (titlebar-area-*, viewport-segment-*) are undefined there and take the
-// fallback. Names are case-sensitive.
-var cssEnvVars = func() map[string]cssTk {
-	zero := cssTk{typ: tkDimension, value: "px", repr: "0", isInt: true}
-	m := map[string]cssTk{"preferred-text-scale": {typ: tkNumber, num: 1, repr: "1", isInt: true}}
-	for _, side := range []string{"top", "right", "bottom", "left"} {
-		m["safe-area-inset-"+side] = zero
-		m["safe-area-max-inset-"+side] = zero
-		m["keyboard-inset-"+side] = zero
-	}
-	m["keyboard-inset-width"] = zero
-	m["keyboard-inset-height"] = zero
-	return m
-}()
-
-// registered custom properties (@property, CSS.registerProperty)
-type cssRegProp struct {
-	syntax     string
-	inherits   bool
-	initial    string
-	hasInitial bool
-}
-
-func (c *Context) cssRegisteredProperty(name string) *cssRegProp {
-	st := c.cssState()
-	if p := st.registered[name]; p != nil {
-		return p
-	}
-	if c.doc == nil {
-		return nil
-	}
-	sc := c.cssScopeFor(c.doc)
-	for _, r := range sc.properties {
-		if r.name == name && r.decls != nil {
-			p := &cssRegProp{syntax: strings.Trim(r.decls.get("syntax"), "\"'"), inherits: r.decls.get("inherits") == "true"}
-			if r.decls.find("initial-value") >= 0 {
-				p.initial, p.hasInitial = r.decls.get("initial-value"), true
-			}
-			if p.syntax == "" {
-				continue
-			}
-			return p
-		}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,8 +879,9 @@ func (c *Context) fontSynthesis(es *cssElemStyle) string {
 	return v
 }
 
-// cssFontMetric returns the x height (ex), cap height (cap) or the
-// advance of "0" (ch) of es's font at size, the font layout uses.
+// cssFontMetric returns the x height (ex), cap height (cap), normal line
+// height (lh) or the advance of "0" (ch) of es's font at size, the font
+// layout uses.
 func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) float64 {
 	weight := 400
 	if w, err := strconv.Atoi(c.cssGet(es, "font-weight")); err == nil {
@@ -1049,6 +900,8 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 		return f.Metrics(size).XHeight
 	case "cap":
 		return f.Metrics(size).CapHeight
+	case "lh":
+		return f.Metrics(size).LineHeight
 	}
 	return f.Advance('0', size)
 }
@@ -1056,68 +909,100 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 // cssLengthPx converts an absolute or font/viewport-relative length to px.
 // pctBase < 0 leaves percentages unresolved.
 func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, pctBase float64) (float64, bool) {
-	unit := func(n float64, u string) (float64, bool) {
-		var vw, vh float64
-		u = strings.ToLower(u)
-		if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
-			vw, vh = c.viewport()
-			c.viewReads++
+	return cssLengthIn(v, func(n float64, u string) (float64, bool) {
+		if u = strings.ToLower(u); u == "%" {
+			return n * pctBase / 100, pctBase >= 0
 		}
-		switch u {
-		case "px":
-			return n, true
-		case "em":
-			return n * fontSize, true
-		case "rem":
-			rs := 16.0
-			if r := c.cssRootStyle(es); r != nil {
-				rs = c.cssFontSize(r)
-			} else if es.pseudo == "" && es.n == documentElement(c.ownerDocument(es.n)) {
-				rs = fontSize
-			}
-			return n * rs, true
-		case "ex", "cap", "ch":
-			return n * c.cssFontMetric(es, u, fontSize), true
-		case "rex", "rcap", "rch":
-			fe, fs := es, fontSize
+		if px, ok := c.cssOuterUnitPx(n, u); ok {
+			return px, true
+		}
+		// (the root's units on the root: its own font)
+		fe, fs := es, fontSize
+		if len(u) > 2 && u[0] == 'r' {
+			u = u[1:]
 			if r := c.cssRootStyle(es); r != nil {
 				fe, fs = r, c.cssFontSize(r)
+			} else if es.pseudo != "" || es.n != documentElement(c.ownerDocument(es.n)) {
+				fs = 16
 			}
-			return n * c.cssFontMetric(fe, u[1:], fs), true
-		case "ic", "ric":
-			return n * fontSize, true
-		case "lh", "rlh":
-			return n * fontSize * 1.2, true
-		case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi":
-			return n * vw / 100, true
-		case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb":
-			return n * vh / 100, true
-		case "vmin", "svmin", "lvmin", "dvmin":
-			return n * math.Min(vw, vh) / 100, true
-		case "vmax", "svmax", "lvmax", "dvmax":
-			return n * math.Max(vw, vh) / 100, true
+		}
+		switch u {
+		case "em", "ic":
+			return n * fs, true
+		case "ex", "cap", "ch":
+			return n * c.cssFontMetric(fe, u, fs), true
+		case "lh":
+			return n * c.cssLineHeightPx(fe, fs), true
 		case "cqw", "cqi", "cqh", "cqb", "cqmin", "cqmax":
 			return n * c.cssCQLength(es, u) / 100, true
-		case "cm":
-			return n * 96 / 2.54, true
-		case "mm":
-			return n * 96 / 25.4, true
-		case "q":
-			return n * 96 / 101.6, true
-		case "in":
-			return n * 96, true
-		case "pt":
-			return n * 96 / 72, true
-		case "pc":
-			return n * 16, true
-		case "%":
-			if pctBase < 0 {
-				return 0, false
-			}
-			return n * pctBase / 100, true
 		}
 		return 0, false
+	})
+}
+
+// cssLineHeightPx returns the used line height of es, whose font size is
+// size (lh). The properties it depends on read the parent's.
+func (c *Context) cssLineHeightPx(es *cssElemStyle, size float64) float64 {
+	for es != nil && (slices.Contains(es.inProgress, "line-height") || slices.Contains(es.inProgress, "font-size")) {
+		if es = c.cssParentStyle(es); es != nil {
+			size = c.cssFontSize(es)
+		}
 	}
+	if es == nil {
+		h, _ := c.cssMediaUnitPx(1, "lh")
+		return h
+	}
+	v := c.cssGet(es, "line-height")
+	if v == "normal" {
+		return c.cssFontMetric(es, "lh", size)
+	}
+	num, px := strings.CutSuffix(v, "px")
+	h, _ := strconv.ParseFloat(num, 64)
+	if !px {
+		h *= size
+	}
+	return h
+}
+
+// cssOuterUnitPx converts a length that depends on no element to px: an
+// absolute one, or one of the viewport.
+func (c *Context) cssOuterUnitPx(n float64, u string) (float64, bool) {
+	switch u {
+	case "px":
+		return n, true
+	case "cm":
+		return n * 96 / 2.54, true
+	case "mm":
+		return n * 96 / 25.4, true
+	case "q":
+		return n * 96 / 101.6, true
+	case "in":
+		return n * 96, true
+	case "pt":
+		return n * 96 / 72, true
+	case "pc":
+		return n * 16, true
+	}
+	if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
+		vw, vh := c.viewport()
+		c.viewReads++
+		switch strings.TrimLeft(u, "sld") {
+		case "vw", "vi":
+			return n * vw / 100, true
+		case "vh", "vb":
+			return n * vh / 100, true
+		case "vmin":
+			return n * math.Min(vw, vh) / 100, true
+		case "vmax":
+			return n * math.Max(vw, vh) / 100, true
+		}
+	}
+	return 0, false
+}
+
+// cssLengthIn converts a length or a calculation of one to px, unit
+// converting the units.
+func cssLengthIn(v *cssValue, unit func(n float64, u string) (float64, bool)) (float64, bool) {
 	switch {
 	case v.isToken(tkNumber) && v.tok.num == 0:
 		return 0, true
@@ -1585,6 +1470,13 @@ func (c *Context) cssComputeLengths(es *cssElemStyle, spec string, nonNeg bool) 
 // cssComputeCalcPct computes a calc() mixing a percentage with lengths:
 // the lengths become one px term.
 func (c *Context) cssComputeCalcPct(es *cssElemStyle, v *cssValue, fs float64) (string, bool) {
+	return cssCalcPct(v, func(x float64, u string) (float64, bool) {
+		return c.cssLengthPx(es, &cssValue{tok: cssTk{typ: tkDimension, num: x, value: u}}, fs, -1)
+	})
+}
+
+// cssCalcPct is cssComputeCalcPct with what converts units to px.
+func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (string, bool) {
 	if !v.fn {
 		return "", false
 	}
@@ -1599,9 +1491,7 @@ func (c *Context) cssComputeCalcPct(es *cssElemStyle, v *cssValue, fs float64) (
 			return "", false
 		}
 		// relative units resolve now; percentages stay for layout
-		env := calcEnv{pct: -1, computed: true, unit: func(x float64, u string) (float64, bool) {
-			return c.cssLengthPx(es, &cssValue{tok: cssTk{typ: tkDimension, num: x, value: u}}, fs, -1)
-		}}
+		env := calcEnv{pct: -1, computed: true, unit: unit}
 		n := env.simplify(cl.node)
 		t, ok := n.linear()
 		if !ok {
@@ -1622,7 +1512,7 @@ func (c *Context) cssComputeCalcPct(es *cssElemStyle, v *cssValue, fs float64) (
 				return "", false
 			}
 		default:
-			px, ok := c.cssLengthPx(es, &cssValue{tok: cssTk{typ: tkDimension, num: x, value: u}}, fs, -1)
+			px, ok := unit(x, u)
 			if !ok {
 				return "", false
 			}
@@ -2523,11 +2413,24 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 		return k
 	}
 	var parts []string
+	str := false // the part before is a string, which the next one joins
+	joined := cssValue{}
+	alt := false // (those of the alternative text stay apart)
 	for i := range vals {
 		v := vals[i]
 		if v.isWS() {
 			continue
 		}
+		if v.isToken(tkString) && !alt {
+			if str {
+				joined.tok.value += v.tok.value
+				parts[len(parts)-1] = cssSerializeValues([]cssValue{joined})
+				continue
+			}
+			joined = v
+		}
+		str = v.isToken(tkString)
+		alt = alt || v.isDelim("/")
 		if v.isToken(tkIdent) {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}

@@ -1,0 +1,55 @@
+"33" 16
+"" 0
+"fb" 12.453125
+"x33y" 30.203125
+none 0
+counter(x) "33" 24
+"a\"b\\c" 34.265625
+var(x) falsefalse
+var() falsefalse
+var(--x) truetrue
+var(--x,) truetrue
+var(--x y) falsefalse
+var(--x truetrue
+env() falsefalse
+env(a b) falsefalse
+env(a 1) truetrue
+env(a 1 2,x) truetrue
+attr() falsefalse
+attr(1) falsefalse
+attr(a b c) falsefalse
+attr(a px,) truetrue
+attr(a|b) falsefalse
+attr(|b) falsefalse
+attr(*|b) falsefalse
+attr(a type(x y)) falsefalse
+attr(a type(<foo>)) falsefalse
+attr(a type(*)) truetrue
+attr(a raw-string) truetrue
+attr(a %) truetrue
+attr(a number) truetrue
+if() falsefalse
+if(else:1px) truetrue
+if(else 1px) falsefalse
+if(foo:1px) falsefalse
+if(style(--x):1px;) truetrue
+if(style(--x):1px;;else:2px) falsefalse
+if(not style(--x):1px) truetrue
+if(style(--x) and media(print):1px) truetrue
+if((style(--x)):1px) truetrue
+if(1px) falsefalse
+--f falsetrue
+--f() truetrue
+--f(a,{b,c}) truetrue
+sibling-index() falsetrue
+calc(sibling-index() * 1px) truetrue
+sibling-index(1) falsetrue
+calc(sibling-count(x)*1px) falsetrue
+inherit(--x) falsetrue
+inherit(--x, 1px) falsetrue
+inherit(width) falsetrue
+random(1px,2px) truetrue
+random-item(auto,1px,2px) falsetrue
+progress(1px,2px,3px) falsetrue
+calc(1px*progress(1px,2px,3px)) truetrue
+calc(1px*progress(1px,2,3px)) falsetrue

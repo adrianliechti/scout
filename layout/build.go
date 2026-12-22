@@ -639,26 +639,16 @@ func (bd *builder) markerText(n *html.Node, st *Style) string {
 	if strings.HasPrefix(typ, "\"") || strings.HasPrefix(typ, "'") {
 		return strings.Trim(typ, "\"'")
 	}
-	v := bd.ordinal(n)
-	var s string
-	switch typ {
-	case "lower-alpha", "lower-latin":
-		s = alpha(v, 'a')
-	case "upper-alpha", "upper-latin":
-		s = alpha(v, 'A')
-	case "lower-roman":
-		s = strings.ToLower(roman(v))
-	case "upper-roman":
-		s = roman(v)
-	case "decimal-leading-zero":
-		s = strconv.Itoa(v)
-		if v >= 0 && v < 10 {
-			s = "0" + s
-		}
-	default:
-		s = strconv.Itoa(v)
+	return CounterText(typ, bd.ordinal(n)) + counterSuffix(typ)
+}
+
+// counterSuffix returns what follows the number in a list item's marker.
+func counterSuffix(style string) string {
+	switch {
+	case style == "cjk-decimal", strings.HasPrefix(style, "hiragana"), strings.HasPrefix(style, "katakana"):
+		return "、"
 	}
-	return s + "."
+	return "."
 }
 
 // ordinal returns a list item's number: <ol start>, reversed and <li value>.
@@ -696,19 +686,6 @@ func (bd *builder) ordinal(n *html.Node) int {
 		bd.counter[list] = next + 1
 	}
 	return next
-}
-
-func alpha(v int, base rune) string {
-	if v <= 0 {
-		return strconv.Itoa(v)
-	}
-	var out []rune
-	for v > 0 {
-		v--
-		out = append([]rune{base + rune(v%26)}, out...)
-		v /= 26
-	}
-	return string(out)
 }
 
 func roman(v int) string {

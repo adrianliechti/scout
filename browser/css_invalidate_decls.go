@@ -36,7 +36,7 @@ func (e *cssExpanded) varNames() []string {
 	if e.shorthand != "" {
 		text = e.raw
 	}
-	if !strings.Contains(cssLowerASCII(text), "var(") {
+	if !cssHasSubstText(text) {
 		return nil
 	}
 	var out []string
@@ -44,7 +44,16 @@ func (e *cssExpanded) varNames() []string {
 	scan = func(vals []cssValue) {
 		for i := range vals {
 			v := &vals[i]
-			if v.fn && strings.EqualFold(v.tok.value, "var") {
+			switch {
+			case !v.fn:
+			case strings.HasPrefix(v.tok.value, "--"):
+				out = append(out, cssAnyVar) // (its body may read any)
+			case strings.EqualFold(v.tok.value, "if"):
+				branches, _ := cssParseIf(v.children)
+				for _, b := range branches {
+					out = append(out, b.names...)
+				}
+			case strings.EqualFold(v.tok.value, "var"):
 				if args := cssTrimWS(v.children); len(args) > 0 && args[0].isToken(tkIdent) {
 					out = append(out, args[0].tok.value)
 				}
@@ -56,9 +65,13 @@ func (e *cssExpanded) varNames() []string {
 	return out
 }
 
+// cssAnyVar stands for every custom property in the names a declaration
+// reads.
+const cssAnyVar = "--*"
+
 func cssAnyIn(list, names []string) bool {
 	for _, v := range list {
-		if slices.Contains(names, v) {
+		if v == cssAnyVar && len(names) > 0 || slices.Contains(names, v) {
 			return true
 		}
 	}
@@ -255,8 +268,8 @@ func (inv *cssInvalidator) declsChanged(t *html.Node, old *cssElemStyle, diff []
 		}
 		more, own := cssVarProps(matched, d.names)
 		props, d.names = append(props, more...), cssUnion(d.names, own)
-		if inv.registered(d.names) {
-			return false // (they may not be inherited, or transition)
+		if inv.registered(d.names) || inv.st.styleQueried(d.names) {
+			return false // (they may not be inherited, or transition; or decide which rules match)
 		}
 	}
 	if !d.add(props) {
@@ -514,7 +527,7 @@ func cssInherited(matched []cssMatched, props map[string]bool) []string {
 	for i := range matched {
 		for _, e := range matched[i].block.longhands() {
 			if props[cssFamily(e.name)] &&
-				(e.shorthand != "" || cssHasVarText(e.value) || strings.Contains(cssLowerASCII(e.value), "inherit")) {
+				(e.shorthand != "" || cssHasSubstText(e.value) || strings.Contains(cssLowerASCII(e.value), "inherit")) {
 				out = append(out, e.name)
 			}
 		}

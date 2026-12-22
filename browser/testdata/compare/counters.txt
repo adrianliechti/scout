@@ -1,0 +1,74 @@
+width 1234567px => 1.23457e+06px | 1.23457e+06px
+width 123456px => 123456px | 123456px
+width 0.0000012px => 1.2e-06px | 0px
+z-index 1234567 => 1234567 | 1234567
+opacity 0.1234567 => 0.123457 | 0.123457
+left -33554433px => -3.35544e+07px | -3.35544e+07px
+margin-left 99999999px => 1e+08px | 3.35544e+07px
+counter-reset a => a 0 | a 0
+counter-increment a => a 1 | a 1
+counter-set a => a 0 | a 0
+counter-reset a 1 => a 1 | a 1
+counter-increment a 1 => a 1 | a 1
+counter-set a 1 => a 1 | a 1
+counter-reset a 1 b => a 1 b 0 | a 1 b 0
+counter-increment a 1 b => a 1 b 1 | a 1 b 1
+counter-set a 1 b => a 1 b 0 | a 1 b 0
+counter-reset a b 2 c => a 0 b 2 c 0 | a 0 b 2 c 0
+counter-increment a b 2 c => a 1 b 2 c 1 | a 1 b 2 c 1
+counter-set a b 2 c => a 0 b 2 c 0 | a 0 b 2 c 0
+counter-reset 1 =>  | none
+counter-increment 1 =>  | none
+counter-set 1 =>  | none
+counter-reset a 1.5 =>  | none
+counter-increment a 1.5 =>  | none
+counter-set a 1.5 =>  | none
+counter-reset none => none | none
+counter-increment none => none | none
+counter-set none => none | none
+counter-reset none a =>  | none
+counter-increment none a =>  | none
+counter-set none a =>  | none
+counter-reset a none =>  | none
+counter-increment a none =>  | none
+counter-set a none =>  | none
+counter-reset a a => a 0 a 0 | a 0 a 0
+counter-increment a a => a 1 a 1 | a 1 a 1
+counter-set a a => a 0 a 0 | a 0 a 0
+counter-reset reversed(a) =>  | none
+counter-increment reversed(a) =>  | none
+counter-set reversed(a) =>  | none
+counter-reset reversed(a) 5 =>  | none
+counter-increment reversed(a) 5 =>  | none
+counter-set reversed(a) 5 =>  | none
+counter-reset a calc(1 + 1) => a calc(2) | a 2
+counter-increment a calc(1 + 1) => a calc(2) | a 2
+counter-set a calc(1 + 1) => a calc(2) | a 2
+counter-reset inherit a =>  | none
+counter-increment inherit a =>  | none
+counter-set inherit a =>  | none
+counter-reset A => A 0 | A 0
+counter-increment A => A 1 | A 1
+counter-set A => A 0 | A 0
+counter-reset a 1 2 =>  | none
+counter-increment a 1 2 =>  | none
+counter-set a 1 2 =>  | none
+counter-reset sibling-index() =>  | none
+counter-increment sibling-index() =>  | none
+counter-set sibling-index() =>  | none
+counter-reset a sibling-index() => a sibling-index() | a 15
+counter-increment a sibling-index() => a sibling-index() | a 15
+counter-set a sibling-index() => a sibling-index() | a 15
+counter-resetnone|none|none|none|none|none|none|none|list-item 7|none|none|none
+counter-incrementnone|none|none|none|none|none|none|none|none|none|list-item 3|none
+counter-setnone|none|none|none|none|none|none|none|none|none|none|none
+H2 1280 20 H3 1280 20 H3 1280 25 H2 1280 20 H3 1280 20 LI 1280 0 LI 1280 31 LI 1280 0 LI 1280 44 LI 1280 17 SPAN 8 0 SPAN 8 0 SPAN 8 0 SPAN 8 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+removed H2 1280 20 H3 1280 20 H2 1280 20 H3 1280 20 LI 1280 0 LI 1280 31 LI 1280 0 LI 1280 44 LI 1280 17 SPAN 8 0 SPAN 8 0 SPAN 8 0 SPAN 8 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+added H2 1280 20 H2 1280 20 H3 1280 20 H2 1280 20 H3 1280 20 LI 1280 0 LI 1280 31 LI 1280 0 LI 1280 44 LI 1280 17 SPAN 8 0 SPAN 8 0 SPAN 8 0 SPAN 8 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+reset H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 1280 0 LI 1280 31 LI 1280 0 LI 1280 44 LI 1280 17 SPAN 8 0 SPAN 8 0 SPAN 8 0 SPAN 8 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+shown H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 1280 0 LI 1280 31 LI 1280 0 LI 1280 44 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+hidden H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 0 0 LI 0 0 LI 0 0 LI 0 0 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+start H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 0 0 LI 0 0 LI 0 0 LI 0 0 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 Q 91 10 Q 56 32 Q 28 53 SPAN 97 91 Q 97 108 Q 48 140 Q 319 205 Q 254 265 Q 127 325 SPAN 35 506 Q 35 516 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+q H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 0 0 LI 0 0 LI 0 0 LI 0 0 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 SPAN 97 8 Q 97 25 Q 48 56 Q 319 121 Q 254 181 Q 127 241 SPAN 35 423 Q 35 433 B 8 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+w H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 0 0 LI 0 0 LI 0 0 LI 0 0 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 SPAN 97 8 Q 97 25 Q 48 56 Q 319 121 Q 254 181 Q 127 241 SPAN 35 423 Q 35 433 B 0 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0
+st H2 1280 50 H2 1280 60 H3 1280 52 H2 1280 60 H3 1280 52 LI 0 0 LI 0 0 LI 0 0 LI 0 0 LI 1280 17 SPAN 8 0 SPAN 24 0 SPAN 24 0 SPAN 24 0 LI 1240 52 LI 1240 52 LI 1240 60 LI 1240 52 LI 1240 40 LI 1240 40 LI 1240 40 LI 1240 52 LI 1240 52 SPAN 97 8 Q 97 25 Q 48 56 Q 319 121 Q 254 181 Q 127 241 SPAN 35 423 Q 35 433 B 0 0 B 8 0 B 8 0 B 8 0 LI 1240 52 LI 1240 60 LI 1240 60 TD 32 20 TD 32 25 I 123 0

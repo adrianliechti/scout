@@ -1,0 +1,1 @@
+[...document.querySelectorAll('p')].map(p=>['em','rem','emx','remx','calc','ex','vw','cq','m','lh','rlh','k','st','sx','ar','or'].map(k=>k+':'+getComputedStyle(p).getPropertyValue('--'+k)).join(' ')).join('\n')
