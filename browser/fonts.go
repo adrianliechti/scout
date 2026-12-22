@@ -1030,7 +1030,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	var sig []partSig
 	var rest []string // the families without web fonts, for the fallback
 	seen := map[string]bool{}
-	known := false
+	known, loading := false, false
 	for _, name := range families {
 		key := strings.ToLower(name)
 		if seen[key] {
@@ -1061,6 +1061,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 				p.Font = c.fontInstance(f, float64(weight), k.stretch, k.axes)
 			} else {
 				p.Load = c.wantFace(f)
+				loading = true
 			}
 			p.Bold = synthBold && weight >= 600 && !fontReaches(f, 600)
 			p.Oblique = synthStyle && wantStyle != styleNormal && f.style == styleNormal && (f.font == nil || !f.font.Italic())
@@ -1072,13 +1073,13 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	if len(parts) > 0 {
 		// Until a web font loads, Chrome sets its text in the families
 		// after it ("Roboto, 'Courier New'": Courier New; no other family:
-		// the default serif). With LoadFonts scout does too. Without, the
-		// fonts load only when something paints, and the embedded font
-		// font.Lookup guesses from all the names (Roboto: sans-serif) stands
-		// in for them better meanwhile.
-		fams := families
-		if c.page != nil && c.page.b.opts.LoadFonts {
-			fams = rest
+		// the default serif), and scout does too. Without LoadFonts the fonts
+		// load only when something paints: the embedded font of a name
+		// font.Lookup knows (Roboto: sans-serif), else sans-serif, stands in
+		// for them better meanwhile.
+		fams := rest
+		if loading && (c.page == nil || !c.page.b.opts.LoadFonts) {
+			fams = append(slices.Clone(families), "sans-serif")
 		}
 		fb, obl := font.Lookup(fams, weight, wantStyle != styleNormal)
 		sig = append(sig, partSig{font: fb, oblique: obl})

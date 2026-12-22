@@ -559,10 +559,9 @@ R.before = W('16px Webby', 'Hello, world!');
 	if r.Error != "" {
 		t.Fatal(r.Error)
 	}
-	// before it loads, text falls back to the face element text in an
-	// unknown family uses
-	if !near(r.Before, 88.03125) {
-		t.Errorf("width before the font loaded = %v, want the fallback's (Arial's) 88.03125", r.Before)
+	// before it loads, text falls back to the default serif, as in Chrome
+	if !near(r.Before, 86.203125) {
+		t.Errorf("width before the font loaded = %v, want the fallback's (Times') 86.203125", r.Before)
 	}
 	if r.CheckBefore || !r.CheckAfter || r.CheckBold {
 		t.Errorf("document.fonts.check before, after loading, of the bold face: %v %v %v, want false true false", r.CheckBefore, r.CheckAfter, r.CheckBold)
@@ -588,8 +587,8 @@ R.before = W('16px Webby', 'Hello, world!');
 	}
 	// a face with only a WOFF2 source measures in its font once loaded: as
 	// the same font does from WOFF 1.0, not as the fallback did
-	if !near(r.TwoffBefore, 80.03125) || len(r.Twoff) != 7 || !slices.Equal(r.Twoff, r.Woffy) || math.Abs(r.Twoff[0]-r.TwoffBefore) < 1 {
-		t.Errorf("the WOFF2 face measures 'Wimbledon' %v (%v before it loaded), want its WOFF's %v (the fallback's 80.03125 before)", r.Twoff, r.TwoffBefore, r.Woffy)
+	if !near(r.TwoffBefore, 74.8984375) || len(r.Twoff) != 7 || !slices.Equal(r.Twoff, r.Woffy) || math.Abs(r.Twoff[0]-r.TwoffBefore) < 1 {
+		t.Errorf("the WOFF2 face measures 'Wimbledon' %v (%v before it loaded), want its WOFF's %v (the fallback's 74.8984375 before)", r.Twoff, r.TwoffBefore, r.Woffy)
 	}
 	mu.Lock()
 	defer mu.Unlock()

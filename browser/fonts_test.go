@@ -137,8 +137,8 @@ func TestWebFontsPainting(t *testing.T) {
 		t.Fatal(err)
 	}
 	// NoCors: blocked. Caps: its five capitals in mono, its five i in
-	// the fallback.
-	if got, want := fontWidths(t, p), strings.Join([]string{mono, mono, sans, "82.234375", sans}, " "); got != want {
+	// the fallback, the default serif (its i is 0.278 em)
+	if got, want := fontWidths(t, p), strings.Join([]string{mono, mono, "55.578125", "87.796875", sans}, " "); got != want {
 		t.Errorf("after painting: %s, want %s", got, want)
 	}
 	var paths []string
@@ -190,7 +190,7 @@ window.onload = () => { window.atLoad = widths(); };
 	}
 	// (Caps' lower case falls back to the default serif, as in Chrome: no
 	// family follows it)
-	if got, want := eval(t, p, `window.atLoad`), "120.03125 120.03125 44.4375 87.796875 44.4375"; got != want {
+	if got, want := eval(t, p, `window.atLoad`), "120.03125 120.03125 55.578125 87.796875 44.4375"; got != want {
 		t.Errorf("widths at load: %s, want %s", got, want)
 	}
 }
