@@ -149,6 +149,7 @@ color-interpolation-filters i k linearrgb auto,srgb,linearrgb
 color-rendering i k auto auto,optimizespeed,optimizequality
 color-scheme i a normal
 column-count - a auto
+column-fill - k balance balance,auto
 column-gap - L normal normal
 column-rule-color - c currentcolor currentcolor
 column-rule-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset

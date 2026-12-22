@@ -117,6 +117,7 @@ type painter struct {
 	// legend is set while the decorations of a fieldset with a rendered
 	// legend paint (legendDecorations)
 	legend *legendPaint
+	piece  *piecePaint // the part of a box in several columns it paints
 
 	// the items being painted and their effect groups (effects.go); dead
 	// counts the open effect groups that paint nothing here, depth the
@@ -666,10 +667,18 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 	b := it.Box
 	switch it.Kind {
 	case layout.ItemBox:
-		bb := b.BorderBox()
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
+		if whole, clip, ok := b.PieceBox(it.Frag); ok {
+			p.piece = &piecePaint{b.Pieces()[it.Frag], dst}
+			defer func() { p.piece = nil }()
+			dst = dst.SubImage(p.boxRect(b, clip)).(*image.RGBA)
+			b = whole
+		} else {
+			defer p.columnRules(dst, b)
+		}
+		bb := b.BorderBox()
 		canvas := b == p.tree.Root || b == p.canvasBox
 		if inset, gap, ok := b.LegendGap(); ok {
 			p.legendDecorations(dst, b, bb, inset, gap, !canvas)
@@ -757,6 +766,9 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return b.RowBorders(it.Frag)
 	}
 	r := b.BorderBox()
+	if part, _, ok := b.Piece(it.Frag); ok && it.Kind == layout.ItemBox {
+		r = part
+	}
 	if it.Kind == layout.ItemInline {
 		if it.Frag >= len(b.Frags) {
 			return layout.Rect{}

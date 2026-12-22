@@ -41,7 +41,8 @@ type Tree struct {
 	// Viewport is the initial containing block.
 	Viewport Rect
 	// Width and Height are the document's scrollable size (at least the
-	// viewport's).
+	// viewport's). After a Restyle, they and the boxes' ScrollW and
+	// ScrollH are the transforms' before it: UpdateScrollSizes.
 	Width, Height float64
 	// Left is where the document's scrollable area starts on the x axis:
 	// 0, or less when the root's scroll origin is at its right (a
@@ -56,6 +57,8 @@ type Tree struct {
 	// before it, had
 	painted int
 	lc      *lctx
+	// unsized: transforms changed since the scroll sizes were computed
+	unsized bool
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool
@@ -185,19 +188,34 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	lx, ow, oh := lc.overflow(r)
+	t.scrollSizes()
+}
+
+// UpdateScrollSizes computes the scrollable sizes of the document and of
+// its boxes again, if transforms moved something since.
+func (t *Tree) UpdateScrollSizes() {
+	if t != nil && t.unsized && t.Root != nil {
+		t.scrollSizes()
+	}
+}
+
+func (t *Tree) scrollSizes() {
+	t.unsized = false
+	r := t.Root
+	lx, _, ow, oh := r.overflow()
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
 	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
-	t.Width = math.Max(lc.vw, ow)
-	t.Height = math.Max(lc.vh, oh)
+	vw, vh := t.Viewport.W, t.Viewport.H
+	t.Width = math.Max(vw, ow)
+	t.Height = math.Max(vh, oh)
 	t.Left = 0
 	if r.ScrollsRTL() {
 		// the scroll origin is at the right: the area runs left from the
 		// viewport's right edge (CSSOM View's scrolling area origin)
 		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW))
-		t.Width = lc.vw - t.Left
+		t.Width = vw - t.Left
 	}
 }
 
@@ -920,7 +938,7 @@ func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
 func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
 	b.fixed = fixed
 	b.ax, b.ay = ox+b.x, oy+b.y
-	b.stick = nil
+	b.stick, b.split = nil, nil
 	switch b.Style.Position {
 	case PositionRelative:
 		dx, dy := lc.relOffset(b)
@@ -955,6 +973,9 @@ func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
 			continue // placeAbs
 		}
 		lc.absPass(ch, cx, cy, fixed)
+	}
+	if b.cols != nil {
+		b.placeColumns()
 	}
 }
 

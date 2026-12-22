@@ -307,6 +307,7 @@ func (c *Context) cvFullPage() (restore func()) {
 		if tree == nil {
 			break
 		}
+		tree.UpdateScrollSizes()
 		w, h := max(vw, tree.Width), max(vh, tree.Height)
 		if ly.avView != nil && ly.avView[2] >= w && ly.avView[3] >= h {
 			break

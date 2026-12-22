@@ -93,3 +93,19 @@ func (p *painter) tableBorder(dst *image.RGBA, r image.Rectangle, t layout.Table
 		fillRect(dst, r, c)
 	}
 }
+
+// columnRules paints the lines between the columns of a multi-column
+// container, over its background.
+func (p *painter) columnRules(dst *image.RGBA, b *layout.Box) {
+	b.ColumnRules(func(r layout.Rect) {
+		q := p.frect(b, r).snap()
+		if !q.Overlaps(dst.Bounds()) {
+			return
+		}
+		t := layout.TableBorder{Rect: r, Side: layout.Left, Style: b.Style.ColumnRule.Style, Color: b.Style.ColumnRule.Color}
+		if b.Style.WritingMode.Vertical() {
+			t.Side = layout.Top
+		}
+		p.tableBorder(dst, q, t)
+	})
+}

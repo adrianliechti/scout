@@ -776,7 +776,7 @@ func (bd *builder) fixupBlock(b *Box) {
 	}
 	// Stray table parts get an anonymous table.
 	bd.wrapTableParts(b)
-	hasBlock := false
+	hasBlock := b.kind == kBlock && b.Style.multicol() // (columns hold blocks)
 	for _, c := range b.Children {
 		if c.isBlockLevelInFlow() || c.kind == kInline && containsBlock(c) {
 			hasBlock = true

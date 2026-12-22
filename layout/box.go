@@ -127,6 +127,10 @@ type Box struct {
 	hasInsets bool
 	// used track sizes of a grid container
 	gridCols, gridRows []float64
+	// the columns of a multi-column container, and the parts of a box in
+	// several (columns.go)
+	cols  *columnFlow
+	split *splitBox
 	// what a table's layout keeps of a table, or of a cell (table.go)
 	tb *tableBox
 	// a cell's: the height its content needs, as a border box, and how far
@@ -368,6 +372,13 @@ func (b *Box) Rects() []Rect {
 		out := make([]Rect, 0, len(b.Frags))
 		for _, f := range b.Frags {
 			out = append(out, xf.Rect(f.Rect))
+		}
+		return out
+	}
+	if ps := b.Pieces(); ps != nil {
+		out := make([]Rect, 0, len(ps))
+		for _, r := range ps {
+			out = append(out, xf.Rect(r))
 		}
 		return out
 	}

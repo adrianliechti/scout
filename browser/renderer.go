@@ -440,6 +440,11 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			}
 			switch it.Kind {
 			case layout.ItemBox:
+				if part, whole, ok := b.Piece(it.Frag); ok {
+					rect(&h, part)
+					rect(&h, whole)
+				}
+				b.ColumnRules(func(r layout.Rect) { rect(&h, r) })
 				for _, part := range b.BehindCell() {
 					if part == nil || part.Style.BgColor.A == 0 && len(part.Style.BgLayers) == 0 {
 						continue

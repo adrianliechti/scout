@@ -1,0 +1,18 @@
+<!DOCTYPE html><style>body{margin:0} .o{width:100px;height:50px;margin:5px} .o>div,.o>span{width:50px;height:20px;display:block}</style>
+<div class=o><div style="transform:translate(80px,60px)"></div></div>
+<div class=o style="overflow:hidden"><div style="transform:translate(80px,60px)"></div></div>
+<div class=o style="overflow:auto"><div style="transform:translate(80px,60px)"></div></div>
+<div class=o style="overflow:auto"><div style="transform:scale(4)"></div></div>
+<div class=o style="overflow:auto"><div style="transform:rotate(45deg);width:100px;height:50px"></div></div>
+<div class=o style="overflow:auto"><div style="transform:translate(-80px,-60px);width:200px;height:100px"></div></div>
+<div class=o style="overflow:auto"><div style="transform:translate(-80px,-60px);width:200px;height:100px"><div style="width:300px;height:10px"></div></div></div>
+<div class=o style="overflow:auto"><div><div style="transform:translate(80px,60px);width:50px;height:20px"></div></div></div>
+<div class=o style="overflow:auto"><div style="translate:80px 60px"></div></div>
+<div class=o style="overflow:auto"><div style="position:relative;left:80px;top:60px"></div></div>
+<div class=o style="overflow:auto;position:relative"><div style="position:absolute;left:80px;top:60px;transform:translate(50%,-50%)"></div></div>
+<div class=o style="overflow:auto;transform:scale(2);transform-origin:0 0"><div style="transform:translate(80px,60px)"></div></div>
+<div class=o style="overflow:auto;padding:5px"><div style="transform:translate(80px,60px)"></div></div>
+<div class=o style="overflow:auto"><div style="transform:translate(80px,60px);overflow:hidden"><div style="width:500px;height:300px"></div></div></div>
+<div class=o style="overflow:auto"><div style="transform:translate3d(80px,60px,0)"></div></div>
+<div style="transform:translate(2000px,3000px);width:10px;height:10px"></div>
+<script type="text/plain" id=check>[...document.querySelectorAll(".o")].map((m,i)=>i+" "+m.scrollWidth+"x"+m.scrollHeight).join("\n")+"\n"+document.documentElement.scrollWidth+"x"+document.documentElement.scrollHeight</script>

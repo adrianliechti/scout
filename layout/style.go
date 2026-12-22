@@ -706,6 +706,29 @@ type Shadow struct {
 	Inset              bool
 }
 
+// Break is whether a column may, may not or has to end at a place.
+type Break uint8
+
+const (
+	BreakAuto Break = iota
+	BreakAvoid
+	BreakForce
+)
+
+func (s *Style) orphans() int {
+	if s.Orphans == 0 {
+		return 2
+	}
+	return s.Orphans
+}
+
+func (s *Style) widows() int {
+	if s.Widows == 0 {
+		return 2
+	}
+	return s.Widows
+}
+
 // Outline is the outline property: drawn outside the border box, grown
 // by Offset, taking no space.
 type Outline struct {
@@ -858,6 +881,16 @@ type Style struct {
 	// gap between its columns (normal: 1em).
 	ColumnCount int
 	ColumnWidth Length
+	// ColumnFillAuto fills the columns of a definite height one after the
+	// other; ColumnSpanAll is a box across all columns; ColumnRule is the
+	// line between columns
+	ColumnFillAuto, ColumnSpanAll bool
+	ColumnRule                    Outline
+	// where columns may end: before, after and inside the box; Orphans and
+	// Widows are the lines a paragraph keeps at least at the end of a
+	// column and at the start of the next (0: 2)
+	BreakBefore, BreakAfter, BreakInside Break
+	Orphans, Widows                      int
 	// LegacyBox marks a -webkit-box (or -webkit-inline-box) flex
 	// container: its items take their flexibility and order from
 	// BoxFlex and BoxOrdinal, and its alignment ignores their align-self.
@@ -1194,6 +1227,7 @@ func Inherit(parent *Style) *Style {
 	s.ListStylePosition = parent.ListStylePosition
 	s.BorderCollapse = parent.BorderCollapse
 	s.HideEmptyCells = parent.HideEmptyCells
+	s.Orphans, s.Widows = parent.Orphans, parent.Widows
 	s.BorderSpacingX = parent.BorderSpacingX
 	s.BorderSpacingY = parent.BorderSpacingY
 	s.CaptionBottom = parent.CaptionBottom

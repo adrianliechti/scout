@@ -64,6 +64,7 @@ func newFacts(t *layout.Tree) *facts {
 		return nil
 	}
 	f := &facts{t: t, text: map[*html.Node]*textFacts{}, elems: map[*html.Node]shown{}, painted: map[*html.Node]bool{}}
+	t.UpdateScrollSizes()
 	doc := layout.Rect{W: t.Width, H: t.Height}
 	items := t.DisplayList()
 	// first the elements' boxes, which the text's classification reads

@@ -74,6 +74,16 @@ func (lc *lctx) placeAbs(b *Box) {
 	}
 	static := b.staticPos()
 	sx, sy := stx+static.x, sty+static.y
+	if cont.cols != nil || cont.split != nil {
+		dx, dy := staticMove(cont, static.x, static.y)
+		sx, sy = sx+dx, sy+dy
+	}
+	// (the parts of a containing block in several columns, as one)
+	var back func(x, y float64) (float64, float64)
+	if cbBox != nil && cbBox.split != nil && !b.Style.WritingMode.Vertical() {
+		cr, back = cbBox.stitched(cr)
+		cbH = cr.H
+	}
 	if !static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
@@ -158,6 +168,9 @@ func (lc *lctx) placeAbs(b *Box) {
 			Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
 			Left:   x - b.Margin[Left] - cr.X,
 		}
+		if back != nil && (okT || okB) {
+			x, y = back(x, y)
+		}
 	}
 	b.x, b.y = x-cx, y-cy
 	b.hasInsets = true
@@ -172,24 +185,24 @@ func (lc *lctx) placeAbs(b *Box) {
 	lc.absPass(b, cx, cy, fixed)
 }
 
-// overflow computes scroll sizes; it returns the extent (left, right,
-// bottom) of b and its descendants as seen by its ancestors: border boxes,
-// without the margins and padding that only extend b's own scrollable
-// area. That area extends right and down, but left instead of right when
+// overflow computes scroll sizes; it returns the extent (left, top, right,
+// bottom) of b and its descendants as seen by its ancestors: border boxes
+// where their transforms put them, without the margins and padding that
+// only extend b's own scrollable area. That area extends right and down, but left instead of right when
 // b is right to left (its scroll origin is at the right).
-func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
-	r := b.BorderBox()
-	x0, x1, y1 := r.X, r.Right(), r.Bottom()
+func (b *Box) overflow() (left, top, right, bottom float64) {
+	r := b.bounds()
+	x0, y0, x1, y1 := r.X, r.Y, r.Right(), r.Bottom()
 	if b.IsInline() {
 		for _, ch := range b.Children {
-			cl, cx, cy := lc.overflow(ch)
-			x0, x1, y1 = math.Min(x0, cl), math.Max(x1, cx), math.Max(y1, cy)
+			cl, ct, cx, cy := ch.overflow()
+			x0, y0, x1, y1 = math.Min(x0, cl), math.Min(y0, ct), math.Max(x1, cx), math.Max(y1, cy)
 		}
-		return x0, x1, y1
+		return x0, y0, x1, y1
 	}
 	pb := b.PaddingBox()
 	sx, ex, ey := pb.X, pb.Right(), pb.Bottom() // b's scrollable area
-	lx, ox, oy := x0, x1, y1                    // what b's ancestors see
+	lx, ly, ox, oy := x0, y0, x1, y1            // what b's ancestors see
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
@@ -197,21 +210,21 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 	}
 	for _, ch := range b.Children {
 		if ch.fixed && !b.fixed || escapesScroller(ch) {
-			lc.overflow(ch)
+			ch.overflow()
 			continue
 		}
-		cl, cx, cy := lc.overflow(ch)
-		lx, ox, oy = math.Min(lx, cl), math.Max(ox, cx), math.Max(oy, cy)
+		cl, ct, cx, cy := ch.overflow()
+		lx, ly, ox, oy = math.Min(lx, cl), math.Min(ly, ct), math.Max(ox, cx), math.Max(oy, cy)
 		if ch.IsInline() || ch.inFlow() {
 			// in-flow content ends after the child's margin (a negative
 			// one too) and b's padding; the overflow of its positioned
 			// descendants doesn't
-			own := ch.BorderBox().Bottom()
-			if !ch.IsInline() {
+			own := ch.bounds().Bottom()
+			if !ch.IsInline() && b.cols == nil {
 				own += ch.Margin[Bottom]
 				if b.bottomCollapses() {
 					// a margin collapsing through b's bottom is b's own
-					own = math.Min(own, math.Max(ch.BorderBox().Bottom(), pb.Bottom()))
+					own = math.Min(own, math.Max(ch.bounds().Bottom(), pb.Bottom()))
 				}
 				// likewise at the inline end, with the margin as specified
 				// (Chrome: not the one an over-constrained width adjusts)
@@ -253,9 +266,13 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		lx, ox = x0, x1
 	}
 	if cy {
-		oy = y1
+		ly, oy = y0, y1
 	}
-	return lx, ox, oy
+	if b.transformed() {
+		m := b.ownXform().Rect(Rect{lx, ly, ox - lx, oy - ly})
+		return m.X, m.Y, m.Right(), m.Bottom()
+	}
+	return lx, ly, ox, oy
 }
 
 // escapesScroller reports whether b is positioned against a containing

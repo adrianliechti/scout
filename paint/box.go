@@ -148,8 +148,20 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 		if lg := p.legend; lg != nil {
 			o, rad = lg.box, p.boxRadii(st, lg.r.W, lg.r.H, first, last)
 		}
+		if pc := p.piece; pc != nil {
+			pr := p.frect(b, pc.r).snap()
+			o = frect{float64(pr.Min.X), float64(pr.Min.Y), float64(pr.Max.X), float64(pr.Max.Y)}
+			dst, rad = pc.dst, p.boxRadii(st, pc.r.W, pc.r.H, first, last)
+		}
 		p.outline(dst, b, o, rad)
 	}
+}
+
+// piecePaint is a part of a box in several columns, whose decorations are
+// the whole box's, cut, but for its outline: around the part, in dst.
+type piecePaint struct {
+	r   layout.Rect
+	dst *image.RGBA
 }
 
 // legendPaint is what the decorations of a fieldset with a rendered

@@ -1,0 +1,42 @@
+columns:2;width:min-content 110x40
+columns:2;width:max-content 178.91x20
+columns:2;width:fit-content 178.91x20
+columns:3;width:min-content 170x40
+columns:3;width:max-content 273.36x20
+columns:3;width:fit-content 273.36x20
+columns:20px;width:min-content 20x40
+columns:20px;width:max-content 84.45x40
+columns:20px;width:fit-content 84.45x40
+columns:100px;width:min-content 50x40
+columns:100px;width:max-content 100x20
+columns:100px;width:fit-content 100x20
+columns:20px 3;width:min-content 20x40
+columns:20px 3;width:max-content 273.36x20
+columns:20px 3;width:fit-content 273.36x20
+columns:100px 3;width:min-content 50x40
+columns:100px 3;width:max-content 320x20
+columns:100px 3;width:fit-content 320x20
+columns:60px 2;width:min-content 50x40
+columns:60px 2;width:max-content 178.91x20
+columns:60px 2;width:fit-content 178.91x20
+columns:1;width:min-content 50x40
+columns:1;width:max-content 84.45x20
+columns:1;width:fit-content 84.45x20
+columns:2;column-gap:normal;width:min-content 116x40
+columns:2;column-gap:normal;width:max-content 184.91x20
+columns:2;column-gap:normal;width:fit-content 184.91x20
+columns:2;padding:5px;width:min-content 120x50
+columns:2;padding:5px;width:max-content 188.91x30
+columns:2;padding:5px;width:fit-content 188.91x30
+columns:2;float:left 130x40
+columns:3;float:left 170x40
+columns:20px;float:left 84.45x40
+columns:100px;float:left 100x20
+columns:20px 3;float:left 130x40
+columns:100px 3;float:left 130x20
+columns:60px 2;float:left 130x40
+columns:1;float:left 84.45x20
+columns:2;column-gap:normal;float:left 130x40
+columns:2;padding:5px;float:left 130x50
+columns:2;width:max-content 300x40
+columns:2;width:min-content 300x40

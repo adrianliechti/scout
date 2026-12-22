@@ -319,6 +319,10 @@ var lyBorderStyles = map[string]layout.BorderStyle{"none": layout.BorderNone, "h
 	"solid": layout.BorderSolid, "dotted": layout.BorderDotted, "dashed": layout.BorderDashed, "double": layout.BorderDouble,
 	"groove": layout.BorderGroove, "ridge": layout.BorderRidge, "inset": layout.BorderInset, "outset": layout.BorderOutset}
 
+// lyBreaks are the values of the break properties that apply to columns.
+var lyBreaks = map[string]layout.Break{"avoid": layout.BreakAvoid, "avoid-column": layout.BreakAvoid,
+	"column": layout.BreakForce, "always": layout.BreakForce, "all": layout.BreakForce}
+
 var lyOverflows = map[string]layout.Overflow{"visible": layout.OverflowVisible, "hidden": layout.OverflowHidden,
 	"clip": layout.OverflowClip, "scroll": layout.OverflowScroll, "auto": layout.OverflowAuto, "overlay": layout.OverflowAuto}
 
@@ -903,6 +907,15 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if w := get("column-width"); w != "auto" && w != "" {
 		st.ColumnWidth = s.length(es, w, fs)
 	}
+	st.ColumnFillAuto = get("column-fill") == "auto"
+	st.ColumnSpanAll = get("column-span") == "all"
+	if rs := lyBorderStyles[get("column-rule-style")]; rs > layout.BorderHidden {
+		st.ColumnRule = layout.Outline{Width: s.px(es, get("column-rule-width"), fs), Style: rs, Color: lyColor(get("column-rule-color"))}
+	}
+	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
+	st.BreakInside = lyBreaks[get("break-inside")]
+	st.Orphans, _ = strconv.Atoi(get("orphans"))
+	st.Widows, _ = strconv.Atoi(get("widows"))
 	if st.Display == layout.DisplayGrid || st.Display == layout.DisplayInlineGrid {
 		cols, rows := get("grid-template-columns"), get("grid-template-rows")
 		st.GridTemplateColumns, st.SubgridColumns = s.tracks(es, cols, fs), strings.HasPrefix(cols, "subgrid")

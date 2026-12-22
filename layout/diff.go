@@ -13,6 +13,8 @@ import (
 // box is a node's. Tests and checks of incremental layouts (Relayout)
 // against complete ones use it.
 func Diff(a, b *Tree) string {
+	a.UpdateScrollSizes()
+	b.UpdateScrollSizes()
 	if a == nil || b == nil {
 		if a != b {
 			return "one tree is nil"

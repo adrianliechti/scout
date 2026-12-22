@@ -46,10 +46,15 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	// (fx, fy): b's border-box origin in BFC coordinates
 	var contentH float64
 	b.hasBaseline, b.hasFirstBL = false, false
+	b.cols = nil
 	if b.inlineFC {
 		contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
-	} else if n, colW, gap := b.columns(cw); n > 1 {
-		contentH = lc.layoutColumns(b, n, colW, gap, cbH, f, fx+ox, fy+oy)
+	} else if n, colW, gap := b.columns(cw); n > 0 {
+		maxH := -1.0
+		if v, ok := b.Style.MaxHeight.Resolve(c.cbH); ok {
+			maxH = math.Max(0, b.toBorderH(v)-b.bpV())
+		}
+		contentH = lc.layoutColumns(b, n, colW, gap, cw, cbH, maxH)
 	} else {
 		contentH = lc.layoutBlockChildren(b, cw, cbH, f, fx+ox, fy+oy)
 	}
@@ -682,11 +687,7 @@ func (b *Box) columns(cw float64) (n int, w, gap float64) {
 	if !st.multicol() || b.kind != kBlock {
 		return 0, 0, 0
 	}
-	gap = st.ColumnGap.Or(cw, st.FontSize) // normal: 1em
-	if st.ColumnGap.IsAuto() {
-		gap = st.FontSize
-	}
-	gap = math.Max(0, gap)
+	gap = b.columnGap(cw)
 	cw = math.Max(0, cw)
 	if st.ColumnWidth.IsAuto() {
 		n = st.ColumnCount
@@ -706,82 +707,11 @@ func (b *Box) columns(cw float64) (n int, w, gap float64) {
 	return n, math.Max(0, (cw+gap)/float64(n)-gap), gap
 }
 
-// layoutColumns lays out the block children of a multi-column container
-// in n columns colW wide: in one column first, then into the shortest
-// height that holds them in n balanced columns, each child whole (scout
-// does not split a box across columns). A definite height caps the
-// columns; what does not fit goes on in more columns. It returns the
-// height of the content.
-func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cbH float64, f *floats, cx, cy float64) float64 {
-	total := lc.layoutBlockChildren(b, colW, cbH, f, cx, cy)
-	_, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
-	// the in-flow children, each a piece that goes in one column, with its
-	// extent in the single column (from its top margin)
-	type piece struct {
-		ch         *Box
-		top, bot   float64
-		marginLess float64
+// columnGap returns the gap between the columns of a container cw wide.
+func (b *Box) columnGap(cw float64) float64 {
+	st := b.Style
+	if st.ColumnGap.IsAuto() {
+		return st.FontSize // normal: 1em
 	}
-	var ps []piece
-	tallest := 0.0
-	for _, ch := range b.Children {
-		if ch.isOutOfFlow() || ch.isFloat() {
-			continue
-		}
-		top := ch.y - oy - ch.Margin[Top]
-		bot := ch.y - oy + ch.H // a margin at a column's end is truncated
-		ps = append(ps, piece{ch: ch, top: top, bot: bot, marginLess: ch.y - oy})
-		tallest = math.Max(tallest, bot-top)
-	}
-	if len(ps) == 0 {
-		return total
-	}
-	// pack places the pieces into columns at most h tall; it returns the
-	// first piece of each column.
-	pack := func(h float64) []int {
-		starts := []int{0}
-		start := ps[0].top
-		for i := 1; i < len(ps); i++ {
-			if ps[i].bot-start > h+0.01 {
-				starts = append(starts, i)
-				start = ps[i].marginLess // no margin at a column's top
-			}
-		}
-		return starts
-	}
-	lo, hi := math.Max(tallest, total/float64(n)), math.Max(total, tallest)
-	if len(pack(lo)) > n {
-		for i := 0; i < 40 && hi-lo > 0.5; i++ {
-			mid := (lo + hi) / 2
-			if len(pack(mid)) <= n {
-				hi = mid
-			} else {
-				lo = mid
-			}
-		}
-		lo = hi
-	}
-	h := lo
-	if cbH >= 0 && cbH < h {
-		h = math.Max(cbH, tallest) // a definite height: more columns
-	}
-	starts := pack(h)
-	used := 0.0
-	for k, s := range starts {
-		end := len(ps)
-		if k+1 < len(starts) {
-			end = starts[k+1]
-		}
-		shiftY := 0.0
-		if k > 0 {
-			shiftY = ps[s].marginLess
-		}
-		dx := float64(k) * (colW + gap)
-		for _, p := range ps[s:end] {
-			p.ch.x += dx
-			p.ch.y -= shiftY
-		}
-		used = math.Max(used, ps[end-1].bot-shiftY)
-	}
-	return used
+	return math.Max(0, st.ColumnGap.Or(cw, st.FontSize))
 }

@@ -108,12 +108,14 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 		if t == nil {
 			return vw, vh
 		}
+		t.UpdateScrollSizes()
 		return math.Max(vw, t.Width), math.Max(vh, t.Height)
 	}
 	b := c.lyBox(n).ScrollBox() // (a fieldset's content box scrolls)
 	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return 0, 0
 	}
+	c.layoutTree().UpdateScrollSizes()
 	return b.ScrollW, b.ScrollH
 }
 
@@ -141,6 +143,7 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 	if b == nil || !b.IsScrollContainer() {
 		return 0, 0, false
 	}
+	c.layoutTree().UpdateScrollSizes()
 	pr := b.PaddingBox()
 	return math.Max(0, b.ScrollW-pr.W), math.Max(0, b.ScrollH-pr.H), true
 }
@@ -607,6 +610,7 @@ func (c *Context) LayoutMetrics() LayoutMetrics {
 	m := LayoutMetrics{ViewportW: vw, ViewportH: vh, ContentW: vw, ContentH: vh, DeviceScale: 1}
 	m.ScrollX, m.ScrollY = c.windowScroll()
 	if t := c.layoutTree(); t != nil {
+		t.UpdateScrollSizes()
 		m.ContentW, m.ContentH = max(vw, t.Width), max(vh, t.Height)
 	}
 	if f := c.page.deviceScale; f > 0 {

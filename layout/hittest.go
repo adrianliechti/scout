@@ -313,12 +313,19 @@ func (pb *plBuilder) emitBox(b *Box) {
 		}
 		return
 	}
-	pb.emit(ItemBox, b, 0)
+	pb.box(b)
 	if b.kind == kReplaced {
 		pb.emit(ItemReplaced, b, 0)
 	}
 	if b.Marker != nil {
 		pb.emit(ItemMarker, b, 0)
+	}
+}
+
+// box emits a box's background and borders: in each column it is in.
+func (pb *plBuilder) box(b *Box) {
+	for i := range max(1, len(b.Pieces())) {
+		pb.emit(ItemBox, b, i)
 	}
 }
 
@@ -328,7 +335,7 @@ func (pb *plBuilder) blocks(p *Box) {
 		if isLayer(ch) || ch.isFloat() || ch.IsInline() || ch.inlineLevel {
 			continue
 		}
-		pb.emit(ItemBox, ch, 0)
+		pb.box(ch)
 		if ch.kind == kReplaced {
 			pb.emit(ItemReplaced, ch, 0)
 		}
@@ -434,6 +441,10 @@ func (it *DisplayItem) Rect() Rect {
 		return Rect{}
 	case ItemTableBorders:
 		return it.Box.RowBorders(it.Frag)
+	case ItemBox:
+		if part, _, ok := it.Box.Piece(it.Frag); ok {
+			return part
+		}
 	}
 	return it.Box.BorderBox()
 }

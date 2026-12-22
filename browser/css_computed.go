@@ -1859,7 +1859,7 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 	if prop == "width" {
 		return cssPx(r.W)
 	}
-	return cssPx(r.H)
+	return cssPx(math.Max(0, r.H+b.UsedHeight()-b.H))
 }
 
 // cssResolvedEdge is the resolved value of a margin or padding that
