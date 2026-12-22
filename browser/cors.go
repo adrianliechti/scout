@@ -120,7 +120,7 @@ func safelistedHeader(name, value string) bool {
 // covers the request. h are its headers, and origin its Origin.
 func (p *Page) checkCORS(ctx context.Context, r *resourceRequest, u *url.URL, method string, h http.Header, origin string) error {
 	s := r.cors
-	if urlOrigin(u) == s.origin || u.Scheme != "http" && u.Scheme != "https" {
+	if p.b.corsDisabled() || urlOrigin(u) == s.origin || u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
 	unsafe := s.unsafeHeaders(h)

@@ -223,3 +223,51 @@ func TestContentBlockerStreamsAndPopups(t *testing.T) {
 		t.Errorf("sent %d blocked requests", got)
 	}
 }
+
+func TestContentBlockerStyleExceptions(t *testing.T) {
+	const page = `<!doctype html><body><div id="generic">G</div><aside>S</aside><div id="common">C</div><footer>F</footer>`
+	var unexpected atomic.Int32
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Host != "news.test" {
+			unexpected.Add(1)
+		}
+		return siteResponse(r, 200, "text/html", []byte(page))
+	})
+	var blocker ContentBlocker
+	blocker.SetFilters([]string{`###generic
+news.test##aside
+@@||news.test/partial$generichide
+@@||news.test/exempt$elemhide
+@@||news.test/allow$document`}, &ContentStyles{
+		CSS: `@import "https://external.test/style.css"; #common {display:none!important} body {background-image:url(https://external.test/image)}`,
+		Match: func(host string) string {
+			if host == "news.test" {
+				return "footer {display:none!important}"
+			}
+			return ""
+		},
+	})
+	b := New(Options{Transport: site, ContentBlocker: &blocker, LoadImages: true})
+	defer b.Close()
+	p := b.NewPage()
+	check := func(path, want string) {
+		t.Helper()
+		if err := p.Navigate(t.Context(), "https://news.test/"+path); err != nil {
+			t.Fatal(err)
+		}
+		if got := eval(t, p, `document.body.innerText.replace(/\s+/g,'')`); got != want {
+			t.Errorf("on /%s got visible text %q, want %q", path, got, want)
+		}
+	}
+	check("story", "")
+	check("more", "")
+	check("partial", "GC")
+	check("exempt", "GSCF")
+	check("allow", "GSCF")
+	check("story", "")
+	blocker.SetLists("###generic")
+	check("more", "SCF")
+	if unexpected.Load() != 0 {
+		t.Fatal("loaded an external stylesheet or image from a filter")
+	}
+}

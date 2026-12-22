@@ -3,8 +3,11 @@ const form = document.querySelector('form');
 const tabs = [...document.querySelectorAll('[role=tab]')];
 const included = ['ads', 'cookie_banners', 'social'];
 let saved, privacy, currentURL, busy;
+let sizing = Promise.resolve();
 
 function select(tab) {
+  const compact = tab.id === 'developer';
+  const wasCompact = !$('developer-panel').hidden;
   for (const button of tabs) {
     const on = button === tab;
     button.setAttribute('aria-selected', String(on));
@@ -12,6 +15,10 @@ function select(tab) {
     $(button.getAttribute('aria-controls')).hidden = !on;
   }
   document.querySelector('h1').textContent = tab.textContent.trim();
+  if (compact !== wasCompact) {
+    // Preserve the order of quick keyboard switches between tabs.
+    sizing = sizing.then(() => request(compact ? '/size?compact' : '/size', {})).catch(() => {});
+  }
 }
 
 for (const tab of tabs) {
@@ -19,7 +26,8 @@ for (const tab of tabs) {
   tab.onkeydown = e => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1) : tabs.find(t => t !== tab);
+    const index = (tabs.indexOf(tab) + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1) : tabs[index];
     select(next);
     next.focus();
   };
@@ -94,6 +102,7 @@ async function submit(refresh) {
   const body = { revision: saved.revision };
   if (!refresh) {
     body.privacy = privacy;
+    body.developer = Object.fromEntries(Object.keys(saved.developer).map(key => [key, $(key).checked]));
     body.general = Object.fromEntries(Object.keys(saved.general).map(key => [key, $(key).value.trim()]));
     body.general.history_days = Number(body.general.history_days);
   }
@@ -140,6 +149,7 @@ try {
   await Promise.all([request('/ready', {}), currentPage()]);
   saved = await request('');
   for (const [key, value] of Object.entries(saved.general)) $(key).value = value;
+  for (const [key, value] of Object.entries(saved.developer)) $(key).checked = value;
   privacy = { ...saved.privacy };
   filters();
   lock(false);

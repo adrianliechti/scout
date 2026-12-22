@@ -56,7 +56,6 @@ func main() {
 			{Separator: true},
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
-			{Separator: true},
 			{Title: "Settings…", Command: "settings", Key: ","},
 			{Separator: true},
 		},
@@ -77,8 +76,8 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	prefs := openPreferences(ctx, dir)
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
-			ContentBlocker: &prefs.blocker,
-			UserAgent:      userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
+			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
+			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true}
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()

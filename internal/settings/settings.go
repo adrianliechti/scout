@@ -18,8 +18,9 @@ import (
 )
 
 type Settings struct {
-	General General `json:"general"`
-	Privacy Privacy `json:"privacy"`
+	General   General   `json:"general"`
+	Privacy   Privacy   `json:"privacy"`
+	Developer Developer `json:"developer"`
 }
 
 type General struct {
@@ -28,6 +29,11 @@ type General struct {
 	NewTabs     string `json:"new_tabs"`
 	HistoryDays int    `json:"history_days"`
 	Downloads   string `json:"downloads"`
+}
+
+type Developer struct {
+	DisableLocalFileRestrictions bool `json:"disable_local_file_restrictions"`
+	DisableCORS                  bool `json:"disable_cors"`
 }
 
 type Privacy struct {

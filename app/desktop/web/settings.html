@@ -20,6 +20,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V4a1.5 1.5 0 0 1 3 0v7-8a1.5 1.5 0 0 1 3 0v8-6.5a1.5 1.5 0 0 1 3 0v9l2.2-3.3a1.6 1.6 0 0 1 2.8 1.5l-3.5 7a6.8 6.8 0 0 1-6.1 3.7h-.8A6.6 6.6 0 0 1 5 15.8V6a1.5 1.5 0 0 1 3 0"/></svg>
         Privacy
       </button>
+      <button type="button" role="tab" id="developer" aria-controls="developer-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.2a5 5 0 0 1 6-4l-3.1 3.1.5 2.7 2.7.5 2-2a5 5 0 0 1-6.6 5l-1.2 1.2M9.5 14l-6.9 6.9a1.8 1.8 0 0 0 2.5 2.5l6.9-6.9M2.4 2.2l3.8 1.6 8.3 8.3-2.5 2.5-8.3-8.3-1.3-4.1zM10.8 15.8l5-5m-4 4 7 7a2.1 2.1 0 0 0 3-3l-7-7"/></svg>
+        Developer
+      </button>
     </div>
   </header>
   <main>
@@ -75,6 +79,13 @@
           <div class="updates">
             <p id="list-status">Filters update automatically. Reload open pages after changes.</p>
             <button type="button" id="update" disabled>Update Now</button>
+          </div>
+        </section>
+        <section id="developer-panel" role="tabpanel" aria-labelledby="developer" hidden>
+          <div class="group-title" id="security">Security:</div>
+          <div role="group" aria-labelledby="security">
+            <label><input type="checkbox" id="disable_local_file_restrictions">Disable local file restrictions</label>
+            <label><input type="checkbox" id="disable_cors">Disable cross-origin restrictions</label>
           </div>
         </section>
       </fieldset>

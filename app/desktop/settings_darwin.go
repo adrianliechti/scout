@@ -29,6 +29,7 @@ static void ScoutSettingsMenu(void) {
 // its own web view's URL, never by the title of a page the user visits.
 static void ScoutSettingsWindow(int action) {
 	dispatch_async(dispatch_get_main_queue(), ^{
+		static CGFloat expandedHeight;
 		for (NSWindow *window in NSApp.windows) {
 			if (![window.contentView isKindOfClass:WKWebView.class]) continue;
 			WKWebView *view = (WKWebView *)window.contentView;
@@ -40,9 +41,23 @@ static void ScoutSettingsWindow(int action) {
 				return;
 			}
 			if (action == 1) {
+				expandedHeight = 0;
 				[window setContentSize:NSMakeSize(660, 486)];
 				window.minSize = NSMakeSize(480, 360);
 				[window center];
+			}
+			if (action == 3 || action == 4) {
+				// Keep the toolbar stationary and restore the user's height.
+				BOOL compact = action == 3;
+				if (compact == (expandedHeight > 0)) return;
+				NSRect frame = window.frame;
+				CGFloat height = compact ? 236 : expandedHeight;
+				expandedHeight = compact ? frame.size.height : 0;
+				frame.origin.y += frame.size.height - height;
+				frame.size.height = height;
+				window.minSize = NSMakeSize(480, compact ? 224 : 360);
+				[window setFrame:frame display:YES];
+				return;
 			}
 			[window makeKeyAndOrderFront:nil];
 			return;
@@ -67,6 +82,10 @@ func settingsWindow(action string) {
 		C.ScoutSettingsWindow(1)
 	case "close":
 		C.ScoutSettingsWindow(2)
+	case "compact":
+		C.ScoutSettingsWindow(3)
+	case "expand":
+		C.ScoutSettingsWindow(4)
 	}
 }
 

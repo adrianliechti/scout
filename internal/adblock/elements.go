@@ -90,18 +90,34 @@ func (e *Elements) HidesLink(tag, href string) bool {
 	return false
 }
 
-func (f *Rules) HasGenericSelectors() bool { return len(f.complex) != 0 }
+// GenericSelectors returns the shared selectors requiring CSS compilation.
+func (f *Rules) GenericSelectors() []string { return f.complex }
+
+// ElementKey identifies documents that may share one compiled stylesheet.
+// Check the whole URL first since exceptions can depend on the path.
+type ElementKey struct {
+	Host                 string
+	SkipAll, SkipGeneric bool
+}
+
+func (f *Rules) ElementKey(u *url.URL) ElementKey {
+	except := f.except(u, document|elemHide|genericHide)
+	return ElementKey{Host: host(u), SkipAll: except&(document|elemHide) != 0, SkipGeneric: except&genericHide != 0}
+}
 
 func (f *Rules) Elements(u *url.URL) *Elements {
-	except := f.except(u, document|elemHide|genericHide)
-	if except&(document|elemHide) != 0 {
+	return f.ElementsFor(f.ElementKey(u))
+}
+
+func (f *Rules) ElementsFor(k ElementKey) *Elements {
+	if k.SkipAll {
 		return nil
 	}
 	e := &Elements{}
-	if except&genericHide == 0 {
+	if !k.SkipGeneric {
 		e.simple, e.links, e.Generic = f.simple, f.links, f.complex
 	}
-	h := host(u)
+	h := k.Host
 	add := func(key string) {
 		for _, r := range f.sites[key] {
 			if matchesDomain(h, r.excluded) {
@@ -112,7 +128,7 @@ func (f *Rules) Elements(u *url.URL) *Elements {
 					e.Exceptions = make(map[string]bool)
 				}
 				e.Exceptions[r.selector] = true
-			} else if key != "" || except&genericHide == 0 {
+			} else if key != "" || !k.SkipGeneric {
 				e.Specific = append(e.Specific, r.selector)
 			}
 		}

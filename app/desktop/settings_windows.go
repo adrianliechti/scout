@@ -18,8 +18,9 @@ var (
 	settingsDLL = windows.NewLazySystemDLL("user32.dll")
 	panel       struct {
 		sync.Mutex
-		before map[uintptr]bool
-		hwnd   uintptr
+		before         map[uintptr]bool
+		hwnd           uintptr
+		expandedHeight uintptr
 	}
 )
 
@@ -50,6 +51,7 @@ func settingsWindow(action string) {
 	case "opening":
 		panel.before = map[uintptr]bool{}
 		panel.hwnd = 0
+		panel.expandedHeight = 0
 		settingsDLL.NewProc("EnumWindows").Call(eachWebView, 0)
 		return
 	case "ready":
@@ -67,12 +69,26 @@ func settingsWindow(action string) {
 		return
 	}
 	switch action {
-	case "ready":
+	case "ready", "compact", "expand":
 		dpi, _, _ := settingsDLL.NewProc("GetDpiForWindow").Call(h)
 		if dpi == 0 {
 			dpi = 96
 		}
-		settingsDLL.NewProc("SetWindowPos").Call(h, 0, 0, 0, 660*dpi/96, 486*dpi/96, 0x0006) // SWP_NOMOVE | SWP_NOZORDER
+		width, height := 660*dpi/96, 486*dpi/96
+		if action != "ready" {
+			var rect windows.Rect
+			if ok, _, _ := settingsDLL.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&rect))); ok == 0 {
+				return
+			}
+			width = uintptr(rect.Right - rect.Left)
+			if action == "compact" {
+				panel.expandedHeight = uintptr(rect.Bottom - rect.Top)
+				height = 236 * dpi / 96
+			} else if panel.expandedHeight != 0 {
+				height = panel.expandedHeight
+			}
+		}
+		settingsDLL.NewProc("SetWindowPos").Call(h, 0, 0, 0, width, height, 0x0006) // SWP_NOMOVE | SWP_NOZORDER
 	case "focus":
 		if iconic, _, _ := settingsDLL.NewProc("IsIconic").Call(h); iconic != 0 {
 			settingsDLL.NewProc("ShowWindowAsync").Call(h, 9) // SW_RESTORE

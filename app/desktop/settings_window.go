@@ -37,6 +37,14 @@ func (a *app) settingsRoutes(mux *http.ServeMux) {
 		settingsWindow("ready")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /settings/size", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("compact") {
+			settingsWindow("compact")
+		} else {
+			settingsWindow("expand")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("POST /settings/close", func(w http.ResponseWriter, r *http.Request) {
 		settingsWindow("close")
 		w.WriteHeader(http.StatusNoContent)

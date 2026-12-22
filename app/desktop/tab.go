@@ -68,6 +68,9 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		g := a.prefs.general()
 		open.Text = g.StartPage(g.NewTabs)
 	}
+	if open.Text != "" && !a.prefs.waitForFilters(ctx) {
+		return
+	}
 	tab := engine.NewTab(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	v.tab = tab // (before any input: the context menu acts on it)
@@ -116,6 +119,9 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		}
+		if in.Type == "navigate" && !a.prefs.waitForFilters(ctx) {
+			return
 		}
 		in.apply(tab)
 	}

@@ -2,9 +2,9 @@ package browser
 
 import (
 	"errors"
+	"hash/maphash"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/adrianliechti/scout/html"
@@ -28,9 +28,16 @@ type ContentStyles struct {
 type contentRules struct {
 	*adblock.Rules
 	styles    *ContentStyles
-	once      sync.Once
 	selectors [][]*cssComplexSel // parsed once, including for sites with exceptions
 	generic   *cssScope          // shared by documents with no site-specific rules
+	seed      maphash.Seed
+	sites     [8]atomic.Pointer[siteStyle] // bounded, discarded when lists change
+}
+
+type siteStyle struct {
+	key    adblock.ElementKey
+	hiding *adblock.Elements
+	ua     *cssScope
 }
 
 // SetLists replaces the active filters with the combined text of the
@@ -48,7 +55,18 @@ func (b *ContentBlocker) SetFilters(lists []string, styles *ContentStyles) {
 		b.current.Store(nil)
 		return
 	}
-	b.current.Store(&contentRules{Rules: adblock.Parse(lists...), styles: styles})
+	f := &contentRules{Rules: adblock.Parse(lists...), styles: styles, seed: maphash.MakeSeed()}
+	// Build the shared selector index on the caller's update goroutine,
+	// away from the first page's render and mutation hooks.
+	generic := f.GenericSelectors()
+	if len(generic) > 0 || styles != nil {
+		f.selectors = make([][]*cssComplexSel, len(generic))
+		for i, text := range generic {
+			f.selectors[i] = hidingSelectors(text)
+		}
+		f.generic = f.hidingScope(&adblock.Elements{Generic: generic}, "", true)
+	}
+	b.current.Store(f)
 }
 
 var errBlocked = errors.New("net::ERR_BLOCKED_BY_CLIENT")
@@ -102,39 +120,37 @@ func (b *ContentBlocker) styles(st *cssState, u *url.URL) {
 	if f == nil || u == nil || u.Scheme != "http" && u.Scheme != "https" {
 		return
 	}
-	var css string
-	if f.styles != nil && f.styles.Match != nil {
-		css = f.styles.Match(filterHost(u))
-	}
-	e := f.Elements(u)
-	if e == nil {
-		if f.styles == nil {
-			return
-		}
-		e = &adblock.Elements{}
-	}
-	st.hiding = e
-	if len(e.Generic)+len(e.Specific) == 0 && f.styles == nil {
+	key := f.ElementKey(u)
+	if key.SkipAll {
 		return
 	}
-	if len(e.Generic) > 0 || !f.HasGenericSelectors() {
-		f.once.Do(func() {
-			for _, text := range e.Generic {
-				f.selectors = append(f.selectors, hidingSelectors(text))
-			}
-			// Compile all the selectors before sharing them with other pages.
-			f.generic = f.hidingScope(&adblock.Elements{Generic: e.Generic}, "")
-		})
-		if len(e.Specific)+len(e.Exceptions) == 0 && css == "" {
-			st.ua = f.generic
-			return
-		}
+	slot := &f.sites[maphash.Comparable(f.seed, key)%uint64(len(f.sites))]
+	style := slot.Load()
+	if style == nil || style.key != key {
+		style = f.siteStyle(key)
+		slot.Store(style)
 	}
-	st.ua = f.hidingScope(e, css)
+	st.hiding, st.ua = style.hiding, style.ua
 }
 
-func filterHost(u *url.URL) string {
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+func (f *contentRules) siteStyle(key adblock.ElementKey) *siteStyle {
+	var css string
+	if f.styles != nil && f.styles.Match != nil {
+		css = f.styles.Match(key.Host)
+	}
+	e := f.ElementsFor(key)
+	s := &siteStyle{key: key, hiding: e}
+	if e == nil {
+		e = &adblock.Elements{}
+	}
+	if css == "" && len(e.Specific)+len(e.Exceptions) == 0 {
+		if !key.SkipGeneric {
+			s.ua = f.generic
+		}
+	} else {
+		s.ua = f.hidingScope(e, css, !key.SkipGeneric)
+	}
+	return s
 }
 
 // Only parse a selector. A list cannot supply declarations, imports or scripts.
@@ -145,7 +161,7 @@ func hidingSelectors(text string) []*cssComplexSel {
 	return nil
 }
 
-func (f *contentRules) hidingScope(e *adblock.Elements, css string) *cssScope {
+func (f *contentRules) hidingScope(e *adblock.Elements, css string, generic bool) *cssScope {
 	defaultUAScope() // fill the shared user agent sheet's selector caches first
 	sc := cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true)
 	cc := cssCompiler{sc: sc, ua: true, order: sc.order}
@@ -159,10 +175,10 @@ func (f *contentRules) hidingScope(e *adblock.Elements, css string) *cssScope {
 			cc.addBlockSels(hidingSelectors(text), cssDisplayNone(), nil, sc.layers, nil, nil)
 		}
 	}
-	if f.styles != nil {
+	if generic && f.styles != nil {
 		cc.contentCSS(f.styles.CSS)
-		cc.contentCSS(css)
 	}
+	cc.contentCSS(css)
 	return sc.shared()
 }
 

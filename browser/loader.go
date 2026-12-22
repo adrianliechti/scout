@@ -318,10 +318,14 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	case "about":
 		return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"text/html"}}}, nil
 	case "file":
-		if !p.b.opts.AllowFileURLs {
+		if !p.b.localFileAllowed(&r) {
 			return nil, errors.New("file URLs are disabled")
 		}
-		b, err := os.ReadFile(r.url.Path)
+		path, ok := localFilePath(r.url)
+		if !ok {
+			return nil, errors.New("invalid local file URL")
+		}
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}

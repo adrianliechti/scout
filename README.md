@@ -154,15 +154,20 @@ scout text -config settings.json https://example.com
 scout cdp -config settings.json
 ```
 
-The other switches are `ads`, `social` and `annoyances`. Each command
-loads the selected [EasyList](https://easylist.to/) and
-[Fanboy](https://secure.fanboy.co.nz/) lists at startup, refreshing expired
-copies and keeping cached lists available offline. The CLI reads the
-desktop profile only if you pass its settings file explicitly.
+Other list switches are `ads`, `social`, `annoyances` and `cookie_rules`.
+Each command loads the selected [EasyList](https://easylist.to/) and
+[Fanboy](https://secure.fanboy.co.nz/) lists and optional static rules from
+[I still don’t care about cookies](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies)
+at startup. It refreshes expired copies and keeps cached lists available
+offline. The CLI uses only the privacy settings from the specified file.
+The desktop's Developer switches have no effect on CLI commands or servers.
 
 Scout blocks matching subresource requests and hides matching elements
 from rendering, text and Markdown. The elements remain in the DOM and
-HTML. Hiding a cookie notice never clicks a consent button. Scout supports
+HTML. The filter lists never click consent buttons. The separate
+`cookie_consent` option enables Scout's built-in responder. It prefers
+rejecting optional cookies or accepting only necessary ones. **It may
+accept all cookies** if neither option is recognized. Scout supports
 common Adblock Plus network, CSS and exception rules. It skips unsupported
 modifiers, scriptlets, redirects and extended selectors. Some sites may
 still show notices or require a choice before you can use them.
@@ -296,7 +301,8 @@ new one has loaded, as in Chrome.
 To enable [content blocking](#content-blocking) in Go, supply the text of
 one or more lists. The library leaves downloads and updates to the caller.
 Calling `SetLists` again replaces the rules for subsequent requests and
-new documents. Calling it with no arguments turns filtering off.
+new documents. Calling it with no arguments clears the lists. Automatic
+cookie responses are controlled separately by `SetCookieConsent`.
 
 ```go
 var blocker browser.ContentBlocker
@@ -362,7 +368,8 @@ another directory, or to `off`. Its profile, in `Scout/Default` in the
 user's configuration directory, keeps cookies, site storage and the
 browsing history across runs. Set `SCOUT_PROFILE` to another directory,
 or to `off`. [Settings](app/desktop/README.md#settings) controls the
-homepage and optional content filters in all windows. Private windows
+homepage, history, downloads, optional content filters and developer
+overrides across all windows. Private windows
 discard their browsing data when closed. The app is a separate Go
 module that points at the local checkout. Run it from the repository root
 with [Task](https://taskfile.dev):
@@ -434,6 +441,16 @@ trackers and annoyances in the macOS desktop app, run
 filters="$HOME/Library/Caches/Scout/filters"
 go test ./internal/adblock -bench=BenchmarkLists -benchmem -args \
   "$filters/easylist.txt" "$filters/easyprivacy.txt" "$filters/fanboy-annoyance.txt"
+```
+
+To include static cookie rules, enable **Hide additional cookie notices**.
+With ads and cookie notices also enabled, measure archive parsing, filter
+installation, request and style lookups, article loads and prompt scans with
+
+```sh
+SCOUT_CONSENT_ZIP="$filters/cookie-rules.zip" go test ./internal/consent -bench=BenchmarkParse -benchmem
+go test ./browser -run '^$' -bench 'Benchmark(ContentBlocker|CookiePrompt)$' -benchmem -args \
+  "$filters/easylist.txt" "$filters/fanboy-cookiemonster.txt" "$filters/cookie-rules.zip"
 ```
 
 Two conformance runners need external checkouts:

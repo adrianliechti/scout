@@ -17,7 +17,16 @@ func (b *ContentBlocker) SetCookieConsent(enabled bool) { b.consent.Store(enable
 // No injected script, polling timer or work in the style matcher. Batch
 // the candidates so a later Reject button wins over an earlier Accept.
 type cookiePrompt struct {
+	work    []cookieWork
 	buttons []*html.Node
+}
+
+// A subtree is walked incrementally, with one entry per level. A label
+// change only needs a look at the nearest button. All DOM access stays
+// on the page loop, outside parser and mutation callbacks.
+type cookieWork struct {
+	node              *html.Node
+	subtree, siblings bool
 }
 
 func (c *Context) watchCookiePrompts() {
@@ -26,58 +35,98 @@ func (c *Context) watchCookiePrompts() {
 		return
 	}
 	c.cookiePrompt = new(cookiePrompt)
-	c.cookieButtons(c.doc)
+	c.queueCookieWork(c.doc, true)
 }
 
 func (c *Context) cookieMutation(rec *mutationRecord) {
-	if !c.page.b.opts.ContentBlocker.consent.Load() {
-		c.cookiePrompt = nil
-		return
-	}
-	n := rec.target
 	switch rec.typ {
 	case "childList":
-		for _, added := range rec.added {
-			if isElement(added) {
-				c.cookieButtons(added)
+		for _, n := range rec.added {
+			if isElement(n) {
+				c.queueCookieWork(n, true)
 			}
+		}
+		if len(rec.added) != 0 {
+			c.queueCookieWork(rec.target, false)
 		}
 	case "attributes":
 		switch rec.attrName {
-		case "id", "class", "hidden", "open", "style", "aria-hidden", "inert":
-			if cookieContainer(n) {
-				c.cookieButtons(n)
-				return
-			}
-		case "disabled", "aria-disabled", "aria-label", "value", "role":
-		default:
-			return
+		case "id", "class", "hidden", "open", "style", "aria-hidden", "inert", "disabled", "aria-disabled", "aria-label", "value", "role":
+			c.queueCookieWork(rec.target, false)
 		}
 	case "characterData":
-		n = n.Parent
-	}
-	// A button's label may be added or edited in a separate step.
-	for i := 0; i < 4 && isElement(n); i++ {
-		if cookieControl(n) {
-			c.cookieButton(n)
-			break
-		}
-		n = n.Parent
+		c.queueCookieWork(rec.target.Parent, false)
 	}
 }
 
-func (c *Context) cookieButtons(n *html.Node) {
-	if n.Type == html.ElementNode {
-		if cookieControl(n) {
-			c.cookieButton(n)
-		}
-		if root := c.shadowRoots.get(n); root != nil {
-			c.cookieButtons(root)
-		}
+func (c *Context) queueCookieWork(n *html.Node, tree bool) {
+	p := c.cookiePrompt
+	if n == nil {
+		return
 	}
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		if isElement(child) {
-			c.cookieButtons(child)
+	if len(p.work) == 0 {
+		c.scheduleCookieScan()
+	} else if p.work[0].node == c.doc {
+		return // the first scan covers everything inserted before it starts
+	}
+	if len(p.work) >= 256 {
+		// A burst of changes is cheaper to cover with one incremental walk.
+		clear(p.work)
+		p.work = append(p.work[:0], cookieWork{node: c.doc, subtree: true})
+		return
+	}
+	p.work = append(p.work, cookieWork{node: n, subtree: tree})
+}
+
+func (c *Context) scheduleCookieScan() {
+	id := c.queueTask(time.Millisecond, c.scanCookiePrompts)
+	c.timerMap[id].quiet = true
+}
+
+func (c *Context) scanCookiePrompts() {
+	p := c.cookiePrompt
+	if p == nil || !c.page.b.opts.ContentBlocker.consent.Load() {
+		c.cookiePrompt = nil
+		return
+	}
+	c.cookieBatch()
+	if len(p.work) > 0 {
+		c.scheduleCookieScan()
+	}
+}
+
+func (c *Context) cookieBatch() {
+	p := c.cookiePrompt
+	// Yield to input and rendering between chunks, even for large pages.
+	for budget := 512; budget > 0 && len(p.work) > 0; budget-- {
+		i := len(p.work) - 1
+		job := p.work[i]
+		p.work[i] = cookieWork{}
+		p.work = p.work[:i]
+		n := job.node
+		if !job.subtree && !cookieContainer(n) {
+			for depth := 0; depth < 4 && isElement(n); depth++ {
+				if cookieControl(n) {
+					c.cookieButton(n)
+					break
+				}
+				n = n.Parent
+			}
+			continue
+		}
+		if job.siblings && n.NextSibling != nil {
+			p.work = append(p.work, cookieWork{n.NextSibling, true, true})
+		}
+		if isElement(n) {
+			if cookieControl(n) {
+				c.cookieButton(n)
+			}
+			if root := c.shadowRoots.get(n); root != nil {
+				p.work = append(p.work, cookieWork{root, true, false})
+			}
+		}
+		if n.FirstChild != nil {
+			p.work = append(p.work, cookieWork{n.FirstChild, true, true})
 		}
 	}
 }

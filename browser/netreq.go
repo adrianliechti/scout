@@ -224,7 +224,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	// origin against the new URL) and widens Sec-Fetch-Site.
 	page := c.page
 	request.onRedirect = func(req *http.Request, via []*http.Request) error {
-		if cors != nil && len(via) > 0 && req.Response != nil {
+		if cors != nil && !page.b.corsDisabled() && len(via) > 0 && req.Response != nil {
 			// a redirect of another origin is a response to check, too
 			prev := via[len(via)-1]
 			if urlOrigin(prev.URL) != cors.origin {
@@ -382,6 +382,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 	// documentOrigin is the origin requests are made with: the document's,
 	// which its URL does not tell for srcdoc, blank and sandboxed ones.
 	_ = n.Set("documentOrigin", newFn(vm, "documentOrigin", func(*js.Call) (js.Value, error) { return js.Str(c.origin()), nil }))
+	_ = n.Set("corsDisabled", newFn(vm, "corsDisabled", func(*js.Call) (js.Value, error) { return js.Bool(c.page.b.corsDisabled()), nil }))
 	_ = n.Set("request", newFn(vm, "request", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
 		req, timeout := c.buildRequest(spec)

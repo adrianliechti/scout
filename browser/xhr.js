@@ -102,7 +102,7 @@
     let headers = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
     const tainted = list.some((u) => !local(u) && originOf(u) !== origin);
     let type = 'basic';
-    if (tainted) {
+    if (tainted && !N.corsDisabled()) {
       const reqOrigin = N.redirectOrigin(list.map(originOf), origin);
       const acao = res.headers.filter((h) => h[0] === 'access-control-allow-origin').map((h) => h[1].trim());
       if (acao.length !== 1) return null;

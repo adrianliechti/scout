@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/internal/settings"
 )
 
@@ -161,5 +163,138 @@ func TestSettingsFileError(t *testing.T) {
 	settingsRequest(t, h, "/settings", `{"general":{"new_windows":"start","new_tabs":"start"}}`, 409)
 	if data, err := os.ReadFile(file); err != nil || string(data) != "{" {
 		t.Fatalf("overwrote the original settings: %s, %v", data, err)
+	}
+}
+
+func TestDeveloperSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	for _, initial := range []bool{false, true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		p := openPreferences(ctx, dir)
+		mux := http.NewServeMux()
+		p.handle(mux)
+		check := func(enabled bool) {
+			t.Helper()
+			if p.developer.AllowLocalFiles.Load() != enabled || p.developer.DisableCORS.Load() != enabled {
+				t.Fatalf("both developer overrides should be %v", enabled)
+			}
+		}
+		check(initial)
+		body := `{"developer":{"disable_local_file_restrictions":true,"disable_cors":true},"privacy":{"cookie_consent":true}}`
+		if initial {
+			body = `{"developer":{"disable_local_file_restrictions":false,"disable_cors":false}}`
+		}
+		settingsRequest(t, mux, "/settings", body, 204)
+		check(!initial)
+		cancel()
+		<-p.done
+		s, err := settings.Read(path)
+		if err != nil || s.Privacy.CookieConsent != !initial || s.Developer.DisableCORS != !initial || s.Developer.DisableLocalFileRestrictions != !initial {
+			t.Fatalf("saved preferences: %+v, %v", s, err)
+		}
+		if s.General != settings.Default().General {
+			t.Fatalf("unrelated defaults changed: %+v", s.General)
+		}
+	}
+}
+
+// A slow or offline publisher must not prevent the user from turning
+// security checks back on or changing other unrelated settings.
+func TestPendingFilterStartup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SCOUT_CACHE", "off")
+	s := settings.Default()
+	s.Privacy.Ads = true
+	s.Developer.DisableCORS = true
+	if err := s.Write(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	http.DefaultTransport = listPublisher(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+				return nil, errors.New("offline")
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		data := "[Adblock Plus 2.0]\n##.notice"
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	p := openPreferences(ctx, dir)
+	defer func() { cancel(); <-p.done }()
+	mux := http.NewServeMux()
+	p.handle(mux)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("startup download did not start")
+	}
+	blocked, stop := context.WithCancel(ctx)
+	stop()
+	if p.waitForFilters(blocked) {
+		t.Fatal("first navigation passed incomplete filters")
+	}
+	if !p.developer.DisableCORS.Load() {
+		t.Fatal("startup did not apply Developer settings immediately")
+	}
+	settingsRequest(t, mux, "/settings", `{"privacy":{"ads":true},"developer":{"disable_cors":false}}`, 204)
+	if p.developer.DisableCORS.Load() {
+		t.Fatal("failed to restore CORS during a download")
+	}
+	close(release)
+	if !p.waitForFilters(ctx) || !strings.Contains(p.current.Load().Warning, "offline") || p.current.Load().Developer.DisableCORS {
+		t.Fatalf("startup result overwrote preferences: %+v", p.current.Load())
+	}
+	settingsRequest(t, mux, "/settings", `{"revision":1,"privacy":{"ads":true},"general":{"history_days":7}}`, 204)
+	if calls.Load() != 1 || p.current.Load().Warning == "" {
+		t.Fatal("a General change retried a failed download or hid its error")
+	}
+	settingsRequest(t, mux, "/settings/update", `{"revision":2}`, 204)
+	if calls.Load() != 2 || p.current.Load().Warning != "" || p.general().HistoryDays != 7 {
+		t.Fatalf("manual retry: %+v", p.current.Load())
+	}
+}
+
+func TestSettingsWindow(t *testing.T) {
+	a := newApp(t.Context(), nil, nil, nil)
+	a.private["2"] = true
+	var opened []shell.WindowOptions
+	a.open = func(o shell.WindowOptions) error {
+		opened = append(opened, o)
+		return nil
+	}
+	mux := http.NewServeMux()
+	a.settingsRoutes(mux)
+	current := func(id, page, want string) {
+		t.Helper()
+		settingsRequest(t, mux, "/settings/window?window="+id, page, 204)
+		var u string
+		if err := json.Unmarshal([]byte(settingsRequest(t, mux, "/settings/current", "", 200)), &u); err != nil || u != want {
+			t.Fatalf("set to current page: %q, %v, want %q", u, err, want)
+		}
+	}
+	current("1", "https://example.org/page", "https://example.org/page")
+	current("2", "https://private.test/", "")
+	current("1", "file:///tmp/index.html", "")
+	current("1", "https://me:password@example.org/", "")
+	if len(opened) != 1 || !opened[0].Auxiliary || opened[0].Params["settings"] != "1" {
+		t.Fatalf("expected a single auxiliary window, got %+v", opened)
+	}
+	opened[0].OnClose()
+	current("1", "https://other.test/", "https://other.test/")
+	if len(opened) != 2 {
+		t.Fatal("settings failed to reopen")
+	}
+	opened[1].OnClose()
+	if a.settingsCurrent != "" || a.settingsOpen {
+		t.Fatal("retained current page after Settings closed")
 	}
 }

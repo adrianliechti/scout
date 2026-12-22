@@ -52,7 +52,11 @@ func Parse(data []byte) (*Rules, error) {
 	if err != nil {
 		return nil, err
 	}
+	networkSize := filters.Len()
 	r.CSS = styles(&filters, string(css))
+	if filters.Len() == networkSize {
+		return nil, errors.New("missing common cookie selectors")
+	}
 	r.Filters = filters.String()
 	return r, nil
 }
@@ -110,9 +114,11 @@ func (r *Rules) tables(src string) error {
 	}
 	commons := make(map[string]string)
 	for _, prop := range tables["commons"] {
-		if str, ok := prop.Value.(*parser.StringLit); ok {
-			commons[prop.Key] = str.Value
+		str, ok := prop.Value.(*parser.StringLit)
+		if !ok || prop.Computed || prop.Key == "" {
+			return errors.New("invalid shared cookie style")
 		}
+		commons[prop.Key] = str.Value
 	}
 	if len(commons) == 0 || len(tables["rules"]) == 0 {
 		return errors.New("missing cookie rule tables")
@@ -133,7 +139,18 @@ func (r *Rules) tables(src string) error {
 			case "s":
 				css += value
 			case "c":
-				css += commons[value]
+				shared, ok := commons[value]
+				if !ok {
+					return fmt.Errorf("unknown shared cookie style in %s", prop.Key)
+				}
+				css += shared
+			case "j":
+				// The extension's script handlers are deliberately skipped.
+			default:
+				return fmt.Errorf("unsupported cookie rule in %s", prop.Key)
+			}
+			if len(css) > 16<<10 {
+				return fmt.Errorf("oversized cookie style in %s", prop.Key)
 			}
 		}
 		r.sites[strings.ToLower(prop.Key)] = css
@@ -200,18 +217,18 @@ func network(out *strings.Builder, data []byte) error {
 		out.WriteByte('$')
 		out.WriteString(strings.Join(c.Types, ","))
 		var domains []string
-		for _, d := range c.Include {
-			domains = append(domains, d)
-		}
-		for _, d := range c.Exclude {
-			domains = append(domains, "~"+d)
-		}
-		if len(domains) > 0 {
-			for _, d := range domains {
-				if strings.ContainsAny(d, " |,\t\r\n#$") {
+		for i, list := range [][]string{c.Include, c.Exclude} {
+			for _, d := range list {
+				if d == "" || strings.ContainsAny(d, " ~|,\t\r\n#$") {
 					return errors.New("invalid cookie rule domain")
 				}
+				if i == 1 {
+					d = "~" + d
+				}
+				domains = append(domains, d)
 			}
+		}
+		if len(domains) > 0 {
 			out.WriteString(",domain=")
 			out.WriteString(strings.Join(domains, "|"))
 		}

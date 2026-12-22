@@ -19,14 +19,17 @@ import (
 // All windows, including private ones, share the user's preferences and
 // the compiled filters. A download must not delay Home or opening a tab.
 type preferences struct {
-	history *history
-	path    string
-	readErr error
-	blocker browser.ContentBlocker
-	current atomic.Pointer[settingsState]
-	mu      sync.Mutex // serializes saves and refreshes
-	next    time.Time
-	done    chan struct{}
+	history   *history
+	path      string
+	readErr   error
+	blocker   browser.ContentBlocker
+	developer browser.DeveloperSettings
+	current   atomic.Pointer[settingsState]
+	mu        sync.Mutex    // serializes edits to current
+	updates   sync.Mutex    // only list changes and updates wait for downloads
+	next      time.Time     // protected by updates
+	ready     chan struct{} // first enabled list snapshot is installed
+	done      chan struct{}
 }
 
 type settingsState struct {
@@ -38,7 +41,7 @@ type settingsState struct {
 }
 
 func openPreferences(ctx context.Context, dir string) *preferences {
-	p := &preferences{done: make(chan struct{})}
+	p := &preferences{ready: make(chan struct{}), done: make(chan struct{})}
 	s := &settingsState{Settings: settings.Default(), Temporary: dir == ""}
 	if dir != "" {
 		p.path = filepath.Join(dir, "settings.json")
@@ -50,32 +53,43 @@ func openPreferences(ctx context.Context, dir string) *preferences {
 		}
 	}
 	p.current.Store(s)
-	p.blocker.SetCookieConsent(s.Privacy.CookieConsent)
-	if s.Privacy.ListsOnly() != (settings.Privacy{}) {
-		if err := p.refresh(ctx, settings.PreferCache); err != nil {
-			log.Printf("content filters: %v", err)
-		}
-	}
-	go p.checkUpdates(ctx)
+	p.apply(s.Settings)
+	go p.checkUpdates(ctx, s.Privacy.ListsOnly() != (settings.Privacy{}))
 	return p
+}
+
+func (p *preferences) apply(s settings.Settings) {
+	p.blocker.SetCookieConsent(s.Privacy.CookieConsent)
+	p.developer.AllowLocalFiles.Store(s.Developer.DisableLocalFileRestrictions)
+	p.developer.DisableCORS.Store(s.Developer.DisableCORS)
 }
 
 func (p *preferences) general() settings.General { return p.current.Load().General }
 
 // Check only the selected subscriptions, when their published lifetime
 // expires. A failed download leaves the installed filters in use.
-func (p *preferences) checkUpdates(ctx context.Context) {
+func (p *preferences) checkUpdates(ctx context.Context, enabled bool) {
 	defer close(p.done)
+	if enabled {
+		p.updates.Lock()
+		if p.next.IsZero() {
+			if err := p.refresh(ctx, settings.PreferCache); err != nil && ctx.Err() == nil {
+				log.Printf("content filters: %v", err)
+			}
+		}
+		p.updates.Unlock()
+	}
+	close(p.ready)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
-		p.mu.Lock()
+		p.updates.Lock()
 		if !p.next.IsZero() && !time.Now().Before(p.next) {
 			if err := p.refresh(ctx, settings.IfExpired); err != nil {
 				log.Printf("content filters: %v", err)
 			}
 		}
-		p.mu.Unlock()
+		p.updates.Unlock()
 		select {
 		case <-ctx.Done():
 			return
@@ -84,16 +98,34 @@ func (p *preferences) checkUpdates(ctx context.Context) {
 	}
 }
 
-// refresh runs at startup or under mu.
+// A new window and its Start Page can open immediately. Only the first
+// navigation waits on its tab's goroutine, keeping the first page covered
+// even when the initial filters are still being prepared.
+func (p *preferences) waitForFilters(ctx context.Context) bool {
+	if p == nil {
+		return true
+	}
+	select {
+	case <-p.ready:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// refresh runs under updates. General and Developer changes can still
+// save during a slow download, so merge the result into the latest state.
 func (p *preferences) refresh(ctx context.Context, mode settings.UpdateMode) error {
+	lists, err := p.current.Load().Privacy.Lists(ctx, mode)
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	s := *p.current.Load()
-	lists, err := s.Privacy.Lists(ctx, mode)
 	if err != nil {
 		// At startup one missing source must not disable other usable lists.
 		// Later failures leave the complete installed set in use.
 		if mode == settings.PreferCache {
 			p.install(&s, lists)
-			s.Warning = err.Error() + ". Save to retry."
+			s.Warning = err.Error() + ". Choose Update Now to retry."
 			p.current.Store(&s)
 		}
 		p.next = time.Now().Add(time.Hour)
@@ -136,14 +168,18 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid settings.", http.StatusBadRequest)
 		return
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	s := *p.current.Load()
-	if p.readErr != nil || req.Revision != s.Revision {
+	initial := p.current.Load()
+	if p.readErr != nil || req.Revision != initial.Revision {
 		http.Error(w, "Settings changed. Close and reopen Settings.", http.StatusConflict)
 		return
 	}
-	if r.URL.Path == "/settings/update" {
+	update := r.URL.Path == "/settings/update"
+	change := req.Privacy.ListsOnly() != initial.Privacy.ListsOnly()
+	if update || change {
+		p.updates.Lock()
+		defer p.updates.Unlock()
+	}
+	if update {
 		if err := p.refresh(r.Context(), settings.Force); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -157,7 +193,6 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 	}
 	// Get every requested list before replacing the file or the active
 	// rules. Changing only the homepage needs no downloads.
-	change := s.Warning != "" || req.Privacy.ListsOnly() != s.Privacy.ListsOnly()
 	var lists settings.Lists
 	if change {
 		var err error
@@ -167,20 +202,27 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := *p.current.Load()
+	if req.Revision != s.Revision {
+		http.Error(w, "Settings changed. Close and reopen Settings.", http.StatusConflict)
+		return
+	}
 	if p.path != "" {
 		if err := req.Write(p.path); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
-	p.blocker.SetCookieConsent(req.Privacy.CookieConsent)
+	p.apply(req.Settings)
 	if change {
 		p.install(&s, lists)
 	}
 	if p.history != nil && req.General.HistoryDays != s.General.HistoryDays {
 		p.history.setAge(req.General.HistoryAge())
 	}
-	s.Settings, s.Warning = req.Settings, ""
+	s.Settings = req.Settings
 	s.Revision++
 	p.current.Store(&s)
 	w.WriteHeader(http.StatusNoContent)
