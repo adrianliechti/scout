@@ -1,0 +1,19 @@
+<!DOCTYPE html><style>body{margin:0}.s{overflow:auto;width:100px;height:100px}.s>div{width:500px;height:500px}</style>
+<div class=s id=s><div id=t></div></div><div id=tall style="height:3000px"></div>
+<script type="text/plain" id=check>(async()=>{const out=[];const s=document.getElementById('s'),t=document.getElementById('t'),tall=document.getElementById('tall');
+let log=[];const L=x=>log.push(x);
+for(const [o,n] of [[s,'s'],[document,'doc'],[window,'win']])for(const e of ['scroll','scrollend'])o.addEventListener(e,ev=>L(n+':'+e+(ev.bubbles?'b':'')+(ev.cancelable?'c':'')+ev.eventPhase+ev.constructor.name));
+const frame=()=>new Promise(r=>requestAnimationFrame(()=>{L('raf');r()}));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const flush=async n=>{await wait(150);out.push(n+' '+log.join(' '));log=[]};
+await frame();await frame();await flush('start');
+s.scrollTop=10;s.scrollTop=20;s.scrollLeft=5;L('set');Promise.resolve().then(()=>L('micro'));await frame();await flush('el');
+scrollTo(0,50);L('set');await frame();await flush('win');
+scrollTo(0,70);s.scrollTop=40;await frame();await flush('win+el');
+s.scrollTop=40;await frame();await flush('same');
+s.scrollTop=400;await frame();await flush('400');t.style.height='200px';s.scrollHeight;await frame();await flush('shrink');
+scrollTo(0,2000);await frame();await flush('2000');tall.style.height='1000px';s.scrollHeight;await frame();await flush('winshrink '+scrollY);
+let n=0;s.addEventListener('scroll',()=>{if(n++<2)s.scrollTop=n*10});s.scrollTop=5;await frame();await flush('in handler');
+s.scrollTop=50;s.scrollTop=10;await frame();await flush('back');
+s.scrollTop=50;s.remove();scrollY;await frame();await flush('removed');
+return out.join('\n')})()</script>

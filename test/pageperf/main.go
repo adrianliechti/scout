@@ -286,15 +286,16 @@ type view struct {
 	first  time.Time // the first frame that shows something of the page
 	h      float64
 	vw     float64 // the viewport's width
+	shift  float64 // engine.ScrollState.Shift
 	more   bool
 	tick   chan struct{}
 	loaded chan struct{}
 }
 
-func (v *view) ShowFrame(f browser.CompositorFrame, _ engine.ScrollState) {
+func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 	v.mu.Lock()
 	v.frames++
-	v.h, v.vw, v.more = f.Height, f.ViewportWidth, f.More
+	v.h, v.vw, v.more, v.shift = f.Height, f.ViewportWidth, f.More, s.Shift
 	if v.first.IsZero() && len(f.Tiles) > 0 {
 		v.first = time.Now()
 	}
@@ -422,19 +423,22 @@ steps:
 		at := time.Now()
 		y := float64(i+1) * 0.8 * float64(o.h)
 		v.mu.Lock()
-		end := v.h - float64(o.h)
+		end, shift := v.h-float64(o.h), v.shift
 		v.mu.Unlock()
 		if y > end {
 			break
 		}
 		// A step is done once the page is there and no tile near it waits
 		// for a later frame. (The tab shows no frame where none changed.)
-		tab.ScrollTo(0, y, uint64(i+1))
+		tab.ScrollTo(0, y, shift, uint64(i+1))
 		for time.Since(at) < 5*time.Second {
 			var now float64
 			_ = pages[0].DoFirst(func(c *browser.Context) {
 				if c != nil {
+					// (less what scroll anchoring moved it since)
+					moved := c.ScrollShift() - shift
 					_, now = c.ViewportScroll()
+					now -= moved
 				}
 			})
 			v.mu.Lock()

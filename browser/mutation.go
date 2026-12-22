@@ -84,9 +84,9 @@ func (c *Context) queueMutation(rec mutationRecord) {
 
 // statesRemoved moves the mouse's hover and press from a removed element to
 // the one it was in, until the mouse moves or releases, as Chrome does
-// (no click follows then), and forgets a removed :target. The states the
-// styles were computed with are then those of what is left of the chain
-// (cssStatesChanged).
+// (no click follows then), and forgets a removed :target and the scroll
+// positions of what is removed. The states the styles were computed with
+// are then those of what is left of the chain (cssStatesChanged).
 func (c *Context) statesRemoved(rec *mutationRecord) {
 	gone := func(n *html.Node) bool {
 		for n != nil {
@@ -117,6 +117,7 @@ func (c *Context) statesRemoved(rec *mutationRecord) {
 	if gone(c.target) {
 		c.target = nil
 	}
+	c.scrollsRemoved(gone)
 	if c.css != nil {
 		k := &c.css.cacheKey
 		for _, n := range [...]**html.Node{&k.hovered, &k.pressed, &k.focused, &k.t} {

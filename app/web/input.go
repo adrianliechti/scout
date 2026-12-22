@@ -26,6 +26,7 @@ type input struct {
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
+	Shift                float64
 	Hidden, Scroll, Dark bool
 	Proxy                string
 }
@@ -103,7 +104,7 @@ func (in input) apply(t *engine.Tab) {
 	case "wheel":
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
-		t.ScrollTo(m.X, m.Y, in.Seq)
+		t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
 		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)

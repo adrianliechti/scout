@@ -1,0 +1,10 @@
+<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial}.m{columns:3;width:430px;column-gap:20px}p{margin:0 0 10px}</style>
+<div class=m id=m><p>a<br>b<br>c</p><p>a<br>b<br>c<br>d<b id=abs style="position:absolute;width:3px;height:3px"></b></p><p id=q>x</p></div>
+<div id=s style="overflow:auto;width:100px;height:50px"><div id=t style="width:20px;height:20px"></div></div>
+<script type="text/plain" id=check>(()=>{const out=[];const f=()=>[...document.querySelectorAll('.m,.m *')].filter(e=>e.localName!='br').map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v*10)/10).join(',')).join(' ')).join('|');
+const m=document.getElementById('m'),q=document.getElementById('q'),s=document.getElementById('s'),t=document.getElementById('t');
+out.push(f()); q.innerHTML='x<br>y<br>z<br>w<br>v'; out.push(f()); m.style.columnCount=2; out.push(f()); m.style.height='60px'; out.push(f()); m.style.height=''; q.style.breakBefore='column'; out.push(f()); q.remove(); out.push(f()); m.style.columns='auto'; out.push(f()); m.style.columns='100px'; out.push(f());
+m.style.columnRule='3px solid red'; out.push(f()+getComputedStyle(m).columnRule);
+const z=()=>s.scrollWidth+'x'+s.scrollHeight+' '+s.scrollLeft+','+s.scrollTop;
+out.push(z()); t.style.transform='translate(200px,100px)'; out.push(z()); s.scrollTo(1000,1000); out.push(z()); t.style.transform='translate(100px,50px)'; out.push(z()); t.style.transform=''; out.push(z());
+m.style.transform='translateX(3000px)'; out.push(document.documentElement.scrollWidth); return out.join('\n')})()</script>

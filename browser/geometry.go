@@ -2,6 +2,7 @@ package browser
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -119,13 +120,15 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 	return b.ScrollW, b.ScrollH
 }
 
-// elementScroll returns scrollLeft and scrollTop.
+// elementScroll returns scrollLeft and scrollTop: 0 for an element that
+// does not scroll, as laid out.
 func (c *Context) elementScroll(n *html.Node) (float64, float64) {
 	if c.isRootScroller(n) {
-		return c.windowScroll()
+		return c.laidOutScroll()
 	}
-	if ly := c.ly; ly != nil {
-		if o, ok := ly.scroll.lookup(n); ok {
+	if ly := c.ly; ly != nil && ly.scroll.get(n) != [2]float64{} {
+		if b := c.lyBox(n).ScrollBox(); b != nil && b.IsScrollContainer() {
+			o := ly.scroll.get(n)
 			return o[0], o[1]
 		}
 	}
@@ -144,8 +147,27 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 		return 0, 0, false
 	}
 	c.layoutTree().UpdateScrollSizes()
+	mx, my := scrollRoom(b)
+	return mx, my, true
+}
+
+// scrollRoom returns how far a scroll container scrolls in each direction.
+func scrollRoom(b *layout.Box) (x, y float64) {
 	pr := b.PaddingBox()
-	return math.Max(0, b.ScrollW-pr.W), math.Max(0, b.ScrollH-pr.H), true
+	return math.Max(0, b.ScrollW-pr.W), math.Max(0, b.ScrollH-pr.H)
+}
+
+// scrollRange returns the scroll offsets of a scroll container: from 0, or
+// to 0 where its scroll origin is at its right or bottom.
+func scrollRange(b *layout.Box) (x0, x1, y0, y1 float64) {
+	x1, y1 = scrollRoom(b)
+	if b.ScrollsRTL() {
+		x0, x1 = -x1, 0
+	}
+	if b.ScrollsUp() {
+		y0, y1 = -y1, 0
+	}
+	return
 }
 
 // scrollRangeX returns the horizontal scroll offsets of a scroll container
@@ -179,9 +201,11 @@ func (c *Context) scrollRangeY(n *html.Node, my float64) (float64, float64) {
 }
 
 // setElementScroll scrolls an element (the viewport for the root).
-func (c *Context) setElementScroll(n *html.Node, x, y float64) {
+func (c *Context) setElementScroll(n *html.Node, x, y float64) { c.scrollElement(n, x, y, false) }
+
+func (c *Context) scrollElement(n *html.Node, x, y float64, user bool) {
 	if c.isRootScroller(n) {
-		c.scrollViewportTo(x, y)
+		c.scrollViewport(x, y, user)
 		return
 	}
 	mx, my, ok := c.maxScroll(n)
@@ -202,12 +226,12 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 		return
 	}
 	ly.scroll.set(n, [2]float64{x, y})
+	if !slices.Contains(ly.scrollers, n) {
+		ly.scrollers = append(ly.scrollers, n)
+	}
+	clear(ly.anchors) // (its own, and those in it)
 	c.lyScrolled()
-	c.queueTask(0, func() {
-		if c.isConnected(n) {
-			c.fire(n, "scroll", false, false)
-		}
-	})
+	c.scrolled(n, user)
 }
 
 // scrollIntoView scrolls the viewport (and scroll containers) so that n is
@@ -225,10 +249,14 @@ func (c *Context) scrollEdges(n *html.Node, prefix string, baseW, baseH float64)
 	if n == nil || n.Type != html.ElementNode {
 		return out
 	}
-	es := c.cssStyleOf(n, "")
-	if es == nil {
-		return out
+	if es := c.cssStyleOf(n, ""); es != nil {
+		return c.scrollEdgesOf(es, prefix, baseW, baseH)
 	}
+	return out
+}
+
+func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH float64) [4]float64 {
+	var out [4]float64
 	for i, side := range []string{"top", "right", "bottom", "left"} {
 		v := c.cssGet(es, prefix+side)
 		base := baseH

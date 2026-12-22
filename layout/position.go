@@ -202,7 +202,11 @@ func (b *Box) overflow() (left, top, right, bottom float64) {
 	}
 	pb := b.PaddingBox()
 	sx, ex, ey := pb.X, pb.Right(), pb.Bottom() // b's scrollable area
-	lx, ly, ox, oy := x0, y0, x1, y1            // what b's ancestors see
+	if b.Style.isScrollContainer() {
+		// (its content is scrolled by that much, the box is not)
+		sx, ex, ey = sx-b.scrollX, ex-b.scrollX, ey-b.scrollY
+	}
+	lx, ly, ox, oy := x0, y0, x1, y1 // what b's ancestors see
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])

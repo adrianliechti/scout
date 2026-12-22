@@ -85,6 +85,10 @@ type ScrollState struct {
 	PageScrolled, Smooth bool
 	X, Y                 float64
 	UserSeq              uint64
+	// Shift is how far the page moved down to keep in place what the user
+	// sees, in all (browser.Context.ScrollShift): a window that scrolled on
+	// since UserSeq moves by what it grew.
+	Shift float64
 	// WheelCanceled: a wheel listener canceled a wheel event the window
 	// scrolled for.
 	WheelCanceled bool
@@ -142,8 +146,9 @@ type Tab struct {
 	resize *viewport
 	placed *browser.Window // where the window is now
 	scroll *scrollTo
-	wheel  *wheel // fired without scrolling
-	pwheel *wheel // fired, and the page scrolls
+	shift  float64 // the last frame's ScrollState.Shift
+	wheel  *wheel  // fired without scrolling
+	pwheel *wheel  // fired, and the page scrolls
 	size   viewport
 	// how the window magnifies the page (a pinch): the scale to render it
 	// at (0: the page's), and the part of the viewport it shows (empty: all)
@@ -203,8 +208,8 @@ type wheel struct{ x, y, dx, dy float64 }
 type viewport struct{ width, height, scale float64 }
 
 type scrollTo struct {
-	x, y float64
-	seq  uint64
+	x, y, shift float64
+	seq         uint64
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
@@ -513,11 +518,12 @@ func (t *Tab) SetVisualViewport(part layout.Rect) {
 	t.signal(t.repaint)
 }
 
-// ScrollTo tells the page where the window scrolled it (CSS px). seq
-// grows with every call. The next frame applies the latest.
-func (t *Tab) ScrollTo(x, y float64, seq uint64) {
+// ScrollTo tells the page where the window scrolled it (CSS px), as of the
+// Shift of the last frame it was shown. seq grows with every call. The next
+// frame applies the latest.
+func (t *Tab) ScrollTo(x, y, shift float64, seq uint64) {
 	t.mu.Lock()
-	t.scroll = &scrollTo{x, y, seq}
+	t.scroll = &scrollTo{x, y, shift, seq}
 	t.mu.Unlock()
 	t.signal(t.repaint)
 }
@@ -969,7 +975,7 @@ func (t *Tab) applyScroll(c *browser.Context) {
 	if scroll == nil {
 		return
 	}
-	c.ScrollViewportTo(scroll.x, scroll.y)
+	c.ScrollViewportTo(scroll.x, scroll.y+c.ScrollShift()-scroll.shift)
 	x, y := c.ViewportScroll()
 	t.mu.Lock()
 	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
@@ -983,7 +989,7 @@ func (t *Tab) window() (x, y float64, scrolled bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s := t.scroll; s != nil {
-		return s.x, s.y, true
+		return s.x, s.y + t.shift - s.shift, true
 	}
 	return 0, 0, false
 }
@@ -1009,6 +1015,7 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 		t.expect, t.smooth = p, nil
 	}
 	s.X, s.Y, s.UserSeq = f.ScrollX, f.ScrollY, t.userSeq
+	s.Shift, t.shift = f.ScrollShift, f.ScrollShift
 	s.WheelCanceled, t.canceled = t.canceled, false
 	return s
 }

@@ -1,0 +1,11 @@
+<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial} #s{overflow:auto;height:900px;width:300px} .i{height:50px}</style>
+<div id=top style="height:300px"></div><div id=s></div><div id=after style="height:3000px"></div>
+<script>for(let i=0;i<60;i++){const d=document.createElement('div');d.className='i';d.id='i'+i;d.textContent=i;s.append(d)}</script>
+<script type="text/plain" id=check>(()=>{const out=[];const $=i=>document.getElementById(i);
+const z=l=>out.push(l+' win '+scrollY+' s '+$('s').scrollTop+' i5 '+Math.round($('i5').getBoundingClientRect().top));
+scrollTo(0,510);z('a'); $('i1').style.height='80px'; z('grow in nested'); $('top').style.height='340px'; z('grow top');
+$('s').scrollTop=30; z('nested scrolled'); $('top').style.height='360px'; z('grow top');
+$('s').style.overflow='hidden'; z('hidden'); $('i1').style.height='100px'; z('grow in hidden');
+$('s').style.overflow='clip'; z('clip'); $('i1').style.height='130px'; z('grow in clip');
+$('s').style.overflow='visible'; z('visible'); $('i1').style.height='150px'; z('grow in visible');
+return out.join('\n')})()</script>

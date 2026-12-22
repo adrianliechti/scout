@@ -1,0 +1,10 @@
+<!DOCTYPE html><style>body{margin:0}.s{overflow:auto;width:100px;height:100px}.s>div{width:500px;height:500px}</style>
+<div class=s id=s><div id=t></div></div><div id=tall style="height:3000px;width:3000px"></div>
+<script type="text/plain" id=check>(()=>{const out=[];const s=document.getElementById('s'),t=document.getElementById('t'),tall=document.getElementById('tall');
+const z=l=>out.push(l+' '+s.scrollLeft+','+s.scrollTop+' '+s.scrollWidth+'x'+s.scrollHeight+' '+t.getBoundingClientRect().top+' w '+scrollX+','+scrollY+' '+document.documentElement.scrollHeight);
+s.scrollTo(300,300); z('to'); t.style.height='200px'; z('shrink'); t.style.height='500px'; z('grow'); s.scrollTop=350; s.style.display='none'; z('none'); s.style.display=''; z('back');
+s.style.overflow='visible'; z('visible'); s.style.overflow='auto'; z('auto'); s.scrollTop=300; s.style.overflow='hidden'; z('hidden'); s.style.overflow='clip'; z('clip'); s.style.overflow='auto'; z('auto2');
+s.scrollTop=300; const p=s.parentNode,nx=s.nextSibling; s.remove(); z('removed'); p.insertBefore(s,nx); z('inserted');
+s.scrollTop=300; s.style.height='450px'; z('taller'); s.style.height=''; s.scrollTop=200; s.style.position='absolute'; z('abs'); s.style.display='flex'; z('flex'); s.style.display='';s.style.position='';
+s.scrollTop=100; const u=document.createElement('div'); u.style.cssText='height:50px;width:10px'; s.insertBefore(u,t); z('before'); u.remove(); z('removedbefore');
+scrollTo(0,2000); z('win'); tall.style.height='1500px'; z('winshrink'); tall.style.height='3000px'; z('wingrow'); return out.join('\n')})()</script>

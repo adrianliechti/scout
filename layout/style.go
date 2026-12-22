@@ -891,6 +891,8 @@ type Style struct {
 	// column and at the start of the next (0: 2)
 	BreakBefore, BreakAfter, BreakInside Break
 	Orphans, Widows                      int
+	// NoScrollAnchor is overflow-anchor: none (scrollanchor.go)
+	NoScrollAnchor bool
 	// LegacyBox marks a -webkit-box (or -webkit-inline-box) flex
 	// container: its items take their flexibility and order from
 	// BoxFlex and BoxOrdinal, and its alignment ignores their align-self.

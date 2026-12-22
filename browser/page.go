@@ -64,6 +64,7 @@ type Page struct {
 	idlePeriods    int                     // how many idle periods began, and the end of the last (idle.go)
 	idleEnd        time.Time
 	firstNext      time.Time   // until then the page's queued tasks go before DoFirst's (firstShare)
+	scrollShift    float64     // see Context.ScrollShift
 	userScrolled   time.Time   // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames // browsing contexts (frames.go)
 	inflight       int

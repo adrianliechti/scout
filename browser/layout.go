@@ -42,9 +42,13 @@ type lyState struct {
 	// layouts and restyles count the layouts computed, anew or
 	// incrementally, and the updates that kept the layout (tests)
 	layouts, restyles int
-	scroll            nodeMap[[2]float64]    // element scroll offsets
-	images            map[string]image.Image // decoded images (screenshots)
-	imageSets         bool                   // styles picked among image-set()s
+	scroll            nodeMap[[2]float64] // element scroll offsets
+	scrollers         []*html.Node        // the elements that have one
+	// anchors are the scroll anchors of scrolled elements, and of the
+	// viewport (nil), until they scroll again (scroll.go)
+	anchors   map[*html.Node]*html.Node
+	images    map[string]image.Image // decoded images (screenshots)
+	imageSets bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome
 	// keeps painting the old image (image_kept.go)
@@ -179,6 +183,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		tree.Scroll(sx, sy) // sticky boxes follow the viewport
 		return tree
 	}
+	anchors := c.scrollAnchors()
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
 		// a layout that gives query containers other sizes than the
 		// styles read lays out again with them (css_container.go)
@@ -187,7 +192,8 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 			tree = c.lyUpdate(st, vw, vh, sx, sy)
 		}
 		if tree != nil {
-			tree.Scroll(sx, sy)
+			tree = c.keepScrolls(tree, anchors)
+			tree.Scroll(c.windowScroll())
 			return tree
 		}
 		st = c.cssValidateCache()
@@ -220,7 +226,10 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	}
 	if tree == nil {
 		c.lyLaidOut(tree, st, vw, vh, true)
+		return nil
 	}
+	tree = c.keepScrolls(tree, anchors)
+	tree.Scroll(c.windowScroll())
 	return tree
 }
 

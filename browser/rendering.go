@@ -8,8 +8,8 @@ import (
 )
 
 // A document's rendering updates (HTML's "update the rendering"): at a
-// frame, its animation frame callbacks run, then the observers of its
-// layout (observe.go). Frames are 1/60 s apart, on a grid that starts at
+// frame, its scroll events fire (scroll.go), its animation frame callbacks
+// run, then the observers of its layout (observe.go). Frames are 1/60 s apart, on a grid that starts at
 // the document's time origin, and are only made when something waits for
 // one: callbacks, or observers whose layout may have changed. A hidden
 // page (SetVisible) has none.
@@ -30,6 +30,10 @@ type rendering struct {
 	timer     int       // the timer of the queued frame (0: none)
 	at        time.Time // and its time
 	ended     time.Time // the end of the last frame
+	// scroll events for the next frame, and what the user scrolls, whose
+	// scrollend comes when it rests (scroll.go)
+	scrolls   []scrollEvent
+	scrolling []*html.Node
 	rest      time.Duration
 	observing observing // observe.go
 }
@@ -105,6 +109,7 @@ func (c *Context) runFrame() {
 	start := time.Now()
 	if c.worker == nil {
 		c.focusFixup() // html_dialog.go
+		c.runScrollSteps()
 	}
 	if len(r.callbacks) > 0 {
 		// Every callback gets the frame's time.
@@ -137,9 +142,14 @@ func (c *Context) runFrame() {
 	c.observeLayout()
 	r.ended = time.Now()
 	r.rest = min(r.ended.Sub(start)/2, frameInterval)
-	if len(r.callbacks) > 0 {
+	if r.pending() {
 		c.queueFrame(time.Time{})
 	}
+}
+
+// pending reports whether something waits for a frame.
+func (r *rendering) pending() bool {
+	return len(r.callbacks) > 0 || len(r.scrolls) > 0 || len(r.scrolling) > 0
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +233,7 @@ func (p *Page) setHidden(hidden bool) {
 	}
 	p.throttleTimers(false)
 	for _, c := range append(docs, p.worldContexts(docs)...) {
-		if r := &c.rendering; !c.disposed && (len(r.callbacks) > 0 || r.observing.on || len(r.observing.lazy) > 0) {
+		if r := &c.rendering; !c.disposed && (r.pending() || r.observing.on || len(r.observing.lazy) > 0) {
 			c.queueFrame(time.Time{})
 		}
 	}

@@ -914,6 +914,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
 	st.BreakInside = lyBreaks[get("break-inside")]
+	st.NoScrollAnchor = get("overflow-anchor") == "none"
 	st.Orphans, _ = strconv.Atoi(get("orphans"))
 	st.Widows, _ = strconv.Atoi(get("widows"))
 	if st.Display == layout.DisplayGrid || st.Display == layout.DisplayInlineGrid {

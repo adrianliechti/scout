@@ -53,6 +53,7 @@ func legacyItemStyle(st *Style) *Style {
 func clearPaint(s *Style) {
 	s.HideEmptyCells = false
 	s.ColumnRule = Outline{}
+	s.NoScrollAnchor = false
 	if !s.BorderCollapse {
 		s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
 	}

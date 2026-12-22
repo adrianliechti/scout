@@ -1,0 +1,43 @@
+<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial} .b{height:100px;border:1px solid} #s{overflow:auto;height:150px;width:300px} .i{height:50px}</style>
+<div id=top></div><div id=list></div><div id=s></div><div id=after style="height:3000px"></div>
+<script>for(let i=0;i<30;i++){const d=document.createElement('div');d.className='b';d.id='b'+i;d.innerHTML='<p>x'+i+'</p>';list.append(d)}
+for(let i=0;i<30;i++){const d=document.createElement('div');d.className='i';d.id='i'+i;d.textContent=i;s.append(d)}</script>
+<script type="text/plain" id=check>(()=>{const out=[];const $=i=>document.getElementById(i);
+const box=(h,st)=>{const d=document.createElement('div');d.style.cssText='height:'+h+'px;'+(st||'');d.className='new';return d};
+const z=l=>out.push(l+' win '+scrollY+' s '+$('s').scrollTop+' b10 '+Math.round($('b10').getBoundingClientRect().top)+' i10 '+Math.round($('i10').getBoundingClientRect().top-$('s').getBoundingClientRect().top));
+const reset=()=>{document.querySelectorAll('.new').forEach(e=>e.remove());document.querySelectorAll('[style]').forEach(e=>{if(e.id!='after')e.removeAttribute('style')});scrollTo(0,0);$('s').scrollTop=0;scrollY;};
+const t=(l,f,y=1050,sy=510)=>{reset();scrollTo(0,y);$('s').scrollTop=sy;z(l+' before');f();z(l+' after')};
+t('prepend',()=>$('top').append(box(70)));
+t('prepend0',()=>$('top').append(box(70)),0,0);
+t('grow',()=>$('b3').style.height='300px');
+t('shrink',()=>$('b3').style.height='10px');
+t('grow partially visible',()=>$('b10').style.height='300px');
+t('insert before visible',()=>$('list').insertBefore(box(40),$('b10')));
+t('insert in view',()=>$('list').insertBefore(box(40),$('b12')));
+t('margin on anchor path',()=>$('list').style.marginTop='50px');
+t('padding on body',()=>document.body.style.paddingTop='50px');
+t('margin on b9',()=>$('b9').style.marginBottom='50px');
+t('margin on b10',()=>$('b10').style.marginTop='50px');
+t('margin on b11',()=>$('b11').style.marginTop='50px');
+t('el prepend',()=>$('s').prepend(box(70)));
+t('el grow',()=>$('i2').style.height='100px');
+t('el remove above',()=>{$('i2').remove()});
+t('none on body',()=>{document.body.style.overflowAnchor='none';scrollY;$('top').append(box(70))});
+t('none on s',()=>{$('s').style.overflowAnchor='none';scrollY;$('s').prepend(box(70))});
+t('none on b10',()=>{$('b10').style.overflowAnchor='none';scrollY;$('top').append(box(70))});
+t('remove many above',()=>{for(let i=0;i<5;i++)$('b'+i).style.display='none'});
+t('remove anchor',()=>{$('b10').style.display='none'});
+t('remove anchor+prepend',()=>{$('b10').style.display='none';$('top').append(box(70))});
+t('collapse to clamp',()=>{for(let i=0;i<9;i++)$('b'+i).style.display='none'},4000);
+t('scroll then prepend',()=>{scrollTo(0,1200);$('top').append(box(70))});
+t('prepend then scroll',()=>{$('top').append(box(70));scrollTo(0,1200)});
+t('prepend twice',()=>{$('top').append(box(70));scrollY;$('top').append(box(70))});
+t('sticky',()=>{$('b10').style.position='sticky';$('b10').style.top='0';z('sticky set');$('top').append(box(70))});
+t('abs',()=>{const a=box(20,'position:absolute;top:1080px;left:0;width:50px');document.body.prepend(a);z('abs set');$('top').append(box(70))});
+t('transform',()=>{$('list').style.transform='translateY(30px)'});
+t('position rel',()=>{$('list').style.position='relative';$('list').style.top='30px'});
+t('width',()=>{$('list').style.width='100px';});
+t('scroll padding',()=>{document.documentElement.style.scrollPaddingTop='120px';z('sp');$('list').insertBefore(box(40),$('b11'))});
+t('fraction',()=>$('top').append(box(70.4)));
+t('html height',()=>{document.documentElement.style.height='100%';document.body.style.height='100%';z('h100');$('top').append(box(70))});
+return out.join('\n')})()</script>

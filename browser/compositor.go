@@ -243,6 +243,9 @@ type CompositorFrame struct {
 	// ScrollX and ScrollY are the page's scroll position: where the
 	// window scrolled it, or where the page itself did.
 	ScrollX, ScrollY float64
+	// ScrollShift is how much of it is scroll anchoring's
+	// (Context.ScrollShift).
+	ScrollShift float64
 	// UserScrollX and UserScrollY: the user may scroll the viewport on
 	// that axis (not when the document's overflow is hidden there).
 	UserScrollX, UserScrollY bool
@@ -428,7 +431,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 
 	merged := cp.loader.takeMerged()
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
-		ScrollX: sx, ScrollY: sy, Background: canvasBackground(tree)}
+		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
 	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {

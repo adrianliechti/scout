@@ -26,6 +26,7 @@ export class Page {
     this.page = panel.querySelector('.page');
     this.send = send;
     this.seq = 0;
+    this.shift = 0; // the last frame's Shift (engine.ScrollState)
     this.layers = new Map();
     this.scrollers = [];
     this.overlay = document.createElement('div');
@@ -163,7 +164,7 @@ export class Page {
 
   // reset forgets the pinch, for a new page in the tab.
   reset() {
-    this.seq = 0;
+    this.seq = this.shift = 0;
     this.pinch = this.rendered = 1;
     this.visual = { x: 0, y: 0 };
   }
@@ -249,7 +250,7 @@ export class Page {
   report() {
     const { width, height } = this.viewport(), p = this.pinch;
     this.send('scroll', {
-      Mouse: { X: this.scroll.x, Y: this.scroll.y }, Seq: ++this.seq,
+      Mouse: { X: this.scroll.x, Y: this.scroll.y }, Shift: this.shift, Seq: ++this.seq,
       Pinch: p, Visual: { X: this.visual.x, Y: this.visual.y, W: width / p, H: height / p },
     });
   }
@@ -322,9 +323,16 @@ export class Page {
     this.page.style.background = 'rgba(' + [R, G, B, A / 255].join(',') + ')';
     this.doc = { width: f.Width, height: f.Height, x: f.UserScrollX, y: f.UserScrollY };
     this.fit();
-    // Never undo a newer local scroll with an older frame from Scout.
-    if (f.PageScrolled && f.UserSeq === this.seq) {
-      const k = this.zoom * this.pinch;
+    // Never undo a newer local scroll with an older frame from Scout: it
+    // moves along when the page kept what the user sees in place.
+    const k = this.zoom * this.pinch, moved = f.Shift - this.shift;
+    this.shift = f.Shift;
+    if (f.UserSeq !== this.seq) {
+      if (moved) {
+        this.scroll.y += moved;
+        this.view.scrollTo({ top: this.view.scrollTop + moved * k, behavior: 'instant' });
+      }
+    } else if (f.PageScrolled) {
       this.scroll = { x: f.X, y: f.Y };
       this.view.scrollTo({
         left: (f.X + this.visual.x) * k, top: (f.Y + this.visual.y) * k,
