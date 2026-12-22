@@ -46,8 +46,9 @@ const cssMaxNesting = 32
 // cssSheet is a CSSStyleSheet.
 type cssSheet struct {
 	c           *Context
-	rules       []*cssRule
-	rev         int // changes of the rules and of disabled (cssSheetChanged)
+	rules       []*cssRule   // (scripts get those of own())
+	contents    *cssContents // set while other sheets may share the rules (css_contents.go)
+	rev         int          // changes of the rules and of disabled (cssSheetChanged)
 	ownerNode   *html.Node
 	ownerRule   *cssRule
 	href        string

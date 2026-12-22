@@ -323,7 +323,7 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
 			s.disabled = cssRelTokens(n)["alternate"]
 			s.quirks = c.cssQuirksMode(n)
-			s.rules = cssParseSheetText(c, s, f.text)
+			c.cssSetText(s, f.text)
 			ls.sheet = s
 			c.cssLoadImports(s)
 			c.cssSheetChanged(s)
@@ -605,7 +605,7 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 	if f.final != nil {
 		imp.child.base = f.final
 	}
-	imp.child.rules = cssParseSheetText(c, imp.child, f.text)
+	c.cssSetText(imp.child, f.text)
 	imp.child.loaded = true
 	c.cssLoadImports(imp.child)
 	c.cssSheetChanged(imp.child)

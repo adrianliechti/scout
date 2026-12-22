@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+	"weak"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
@@ -28,7 +29,10 @@ type cssState struct {
 
 	// <style>/<link> element -> its current sheet
 	elemSheets map[*html.Node]*cssSheet
-	links      map[*html.Node]*cssLinkState
+	// what the texts of the sheets parse to (css_contents.go)
+	contents    map[cssContentsKey]weak.Pointer[cssContents]
+	contentsMax int
+	links       map[*html.Node]*cssLinkState
 	// document or shadow root -> adopted sheets
 	adopted    nodeMap[[]*cssSheet]
 	adoptedArr nodeMap[*js.Object]
@@ -736,6 +740,11 @@ func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
 func (c *Context) cssScopeKey(sheets []*cssSheet) string {
 	key := make([]byte, 0, 40*len(sheets))
 	for _, s := range sheets {
+		if s.contents != nil {
+			// (as every sheet with this text)
+			key = fmt.Appendf(key, "%p.%t,", s.contents, !s.disabled && c.cssMediaMatches(s.media))
+			continue
+		}
 		var in *html.Node
 		if s.ownerNode != nil {
 			in = s.ownerNode.Parent

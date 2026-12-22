@@ -5,6 +5,7 @@ package browser
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,7 +142,7 @@ func (c *Context) cssRuleListObject(holder **js.Object, rules func() []*cssRule)
 }
 
 func (c *Context) cssSheetRules(s *cssSheet) *js.Object {
-	return c.cssRuleListObject(&s.rulesObj, func() []*cssRule { return s.rules })
+	return c.cssRuleListObject(&s.rulesObj, s.own)
 }
 
 func (c *Context) cssChildRules(r *cssRule) *js.Object {
@@ -287,7 +288,7 @@ func (c *Context) cssInsertRule(sheet *cssSheet, parent *cssRule, text string, i
 	if parent != nil {
 		list = parent.children
 	} else {
-		list = sheet.rules
+		list = sheet.own()
 	}
 	if index < 0 || index > len(list) {
 		if !clamp || index < 0 {
@@ -362,7 +363,7 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 	if parent != nil {
 		list = parent.children
 	} else {
-		list = sheet.rules
+		list = sheet.own()
 	}
 	if index < 0 || index >= len(list) {
 		c.throwDOM("IndexSizeError", "The index provided ("+strconv.Itoa(index)+") is larger than the maximum index ("+strconv.Itoa(len(list)-1)+").")
@@ -389,17 +390,15 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 // cssReplaceSheet parses new text into a constructed sheet (@import rules
 // are dropped).
 func (c *Context) cssReplaceSheet(s *cssSheet, text string) {
-	rules := cssParseSheetText(c, s, text)
-	out := rules[:0]
-	for _, r := range rules {
-		if r.kind != cssRuleImport {
-			out = append(out, r)
+	if s.contents == nil {
+		for _, r := range s.rules {
+			r.setSheet(nil)
 		}
 	}
-	for _, r := range s.rules {
-		r.setSheet(nil)
+	c.cssSetText(s, text)
+	if s.contents == nil {
+		s.rules = slices.DeleteFunc(s.rules, func(r *cssRule) bool { return r.kind == cssRuleImport })
 	}
-	s.rules = out
 	c.cssSheetChanged(s)
 }
 
@@ -662,7 +661,7 @@ func (c *Context) cssInstall() {
 		if block == "" {
 			text = sel + " { }"
 		}
-		c.cssInsertRule(s, nil, text, cssArgIndex(call.Arg(2), len(s.rules)), true)
+		c.cssInsertRule(s, nil, text, cssArgIndex(call.Arg(2), len(s.own())), true)
 		return js.Int(-1), nil
 	})
 	css.method("removeRule", func(call *js.Call) (js.Value, error) {
@@ -1105,7 +1104,7 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	s = &cssSheet{c: c, ownerNode: n, srcText: text, srcMedia: media, title: title, loaded: true, quirks: c.cssQuirksMode(n)}
 	s.media = cssParseMediaListText(media)
 	s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
-	s.rules = cssParseSheetText(c, s, text)
+	c.cssSetText(s, text)
 	st.elemSheets[n] = s
 	st.version++
 	if c.isConnected(n) {
