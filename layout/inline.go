@@ -876,6 +876,9 @@ trailing:
 			switch {
 			case ab.Style.Display.IsInlineLevel():
 				ab.static = staticPos{x: cx, y: oy + y, set: true}
+				if b.Style.RTL {
+					ab.static.fx = 1 // (it ends there)
+				}
 			case lineHasContent(d, atoms[:i]):
 				ab.static = staticPos{x: ox, y: oy + y + h, set: true}
 				if b.Style.RTL {
@@ -1174,7 +1177,8 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border
-// top: an inline-block's last line, unless it clips; none for replaced
+// top: an inline-block's last line, unless it clips (which doesn't matter
+// for a button); none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
 	switch b.kind {
@@ -1189,7 +1193,7 @@ func atomicBaseline(b *Box) (float64, bool) {
 		}
 		return 0, false
 	}
-	if b.Style.clips() {
+	if b.Style.clips() && !isTag(b.Node, "button") {
 		return 0, false
 	}
 	if b.hasBaseline {

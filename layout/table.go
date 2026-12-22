@@ -1096,7 +1096,7 @@ func (lc *lctx) tableRows(g *tgrid, cellSpan func(*tcell) span, innerW, vs float
 					wide = append(wide, cl)
 				}
 				cl.h = h
-				if bl, ok := cb.cellBaseline(); ok {
+				if bl, ok := cb.cellBaseline(cb.H); ok {
 					ascent = math.Max(ascent, bl)
 					if cl.rspan > 1 {
 						descent = math.Max(descent, 0)
@@ -1151,8 +1151,10 @@ func percentHeight(st *Style) float64 {
 	return 0
 }
 
-// cellBaseline returns the baseline of a cell that is aligned by it.
-func (b *Box) cellBaseline() (float64, bool) {
+// cellBaseline returns the baseline of a cell that is aligned by it, h
+// high as its content makes it: that of its first line or, without one, the
+// bottom of its content (CSS 2.1 §17.5.3).
+func (b *Box) cellBaseline(h float64) (float64, bool) {
 	if b.Style.AlignContent != AlignNormal {
 		return 0, false
 	}
@@ -1163,7 +1165,10 @@ func (b *Box) cellBaseline() (float64, bool) {
 	if b.orthogonal() {
 		return 0, false
 	}
-	return firstBaseline(b)
+	if bl, ok := firstBaseline(b); ok {
+		return bl, true
+	}
+	return h - b.Border[Bottom] - b.Padding[Bottom], true
 }
 
 func rowsHeight(rows []trow, vs float64) float64 {
@@ -1412,7 +1417,7 @@ func (lc *lctx) alignCell(cl *tcell, r *trow, cbW, h float64) {
 		lc.layout(cb, c, nil, 0, 0)
 		lc.measuring = outer
 	}
-	bl, isBL := cb.cellBaseline()
+	bl, isBL := cb.cellBaseline(cb.cellH)
 	free := math.Max(0, h-cb.cellH)
 	across := cb.wmRoot() && cb.orthogonal()
 	if across {
@@ -1428,8 +1433,8 @@ func (lc *lctx) alignCell(cl *tcell, r *trow, cbW, h float64) {
 		d = free / 2
 	case va == VABottom:
 		d = free
-	case isBL && r.hasBL:
-		d = r.baseline - bl
+	case isBL && r.hasBL && cb.cellH > cb.bpV():
+		d = r.baseline - bl // (nothing to move without content)
 	}
 	if r.collapsed {
 		d = 0

@@ -526,6 +526,9 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 			return lc.flexContentHeight(it, cw, ch)
 		}
 		if row {
+			if ib.kind == kReplaced && ratioMain >= 0 && st.Width.IsAuto() {
+				return ratioMain
+			}
 			if ib.kind == kReplaced {
 				// sized into the available space: one with a ratio and no
 				// natural size fills it (Chrome)
@@ -541,6 +544,14 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		}
 		return lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: -1, shrink: w < 0, availW: math.Max(0, cw)}).h
 	}
+	if row && ib.kind == kReplaced && st.Height.IsAuto() && it.stretchesRow(cst, ch) {
+		// a replaced element with a ratio: its stretched height gives its
+		// content width, whatever its flex basis
+		if _, _, _, _, ratio := lc.sizing(ib); ratio > 0 {
+			h := ib.clampH(math.Max(0, ch-it.c0-it.c1), ch)
+			ratioMain = ib.clampW(math.Max(0, h-ib.bpV())*ratio+ib.bpH(), cw)
+		}
+	}
 	if !ok && row && basis.Kind == LengthAuto {
 		// a preferred aspect ratio and a definite cross size: the base
 		// size is the cross size through the ratio (§9.2.3 B; a column's
@@ -548,7 +559,7 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		h := -1.0
 		if v, ok2 := ib.specH(ch); ok2 {
 			h = ib.clampH(v, ch)
-		} else if ch >= 0 && cst.FlexWrap == FlexNoWrap && it.align == AlignStretch && st.Height.IsAuto() && !it.ac0 && !it.ac1 {
+		} else if st.Height.IsAuto() && it.stretchesRow(cst, ch) {
 			// stretched in a single-line container of definite height
 			// (§9.8: definite)
 			h = ib.clampH(math.Max(0, ch-it.c0-it.c1), ch)
@@ -598,9 +609,13 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		var content float64
 		if row {
 			if ib.kind == kReplaced {
-				content = ib.toBorderW(lc.replacedIntrinsicW(ib))
-				if ib.Style.Width.HasPct() {
-					content = ib.bpH()
+				content = ib.bpH()
+				if ratioMain >= 0 {
+					content = ratioMain
+				} else if _, _, hasW, _, ratio := lc.sizing(ib); ratio > 0 && !hasW && st.Width.IsAuto() {
+					content = lc.measure(ib, cons{cbW: cw, cbH: ch, w: -1, h: -1, shrink: true, availW: cw}).w
+				} else if !st.Width.HasPct() {
+					content += lc.replacedIntrinsicW(ib)
 				}
 			} else {
 				content, _ = lc.contentIntrinsic(ib)
@@ -624,6 +639,13 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 	return it
 }
 
+// stretchesRow reports whether an item of auto height is as high as its
+// row's container, cst, whose content height ch is definite: stretched on
+// the only line (css-flexbox-1 §9.8).
+func (it *flexItem) stretchesRow(cst *Style, ch float64) bool {
+	return ch >= 0 && cst.FlexWrap == FlexNoWrap && it.align == AlignStretch && !it.ac0 && !it.ac1
+}
+
 func mainSpec(b *Box, row bool, cw, ch float64) (float64, bool) {
 	if row {
 		return b.specW(cw)
@@ -635,9 +657,6 @@ func mainSpec(b *Box, row bool, cw, ch float64) (float64, bool) {
 // cross size.
 func (lc *lctx) flexContentHeight(it *flexItem, cw, ch float64) float64 {
 	ib := it.b
-	if ib.kind == kReplaced {
-		return lc.measure(ib, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}).h
-	}
 	w := -1.0
 	if it.align == AlignStretch && ib.Style.Width.IsAuto() && !it.ac0 && !it.ac1 {
 		w = math.Max(0, cw-it.c0-it.c1)

@@ -792,6 +792,12 @@ func (lc *lctx) measure(b *Box, c cons) result {
 	return b.result(c)
 }
 
+// fitsContent reports whether a block-level box of auto width is as wide as
+// its content where other boxes fill the containing block, as form controls
+// are (Blink's ShouldBlockContainerChildStretchAutoInlineSize; the others
+// are replaced boxes here).
+func fitsContent(b *Box) bool { return isTag(b.Node, "button") && !b.anonymous }
+
 // resolveWidth returns b's border-box width as a block-level box in normal
 // flow, or shrink-to-fit, and sets auto margins.
 func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
@@ -820,7 +826,8 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 		w, ok = math.Max(b.bpH(), avail), true
 	}
 	if !ok {
-		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent || justify != AlignNormal {
+		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent ||
+			justify != AlignNormal && justify != AlignStretch || justify == AlignNormal && fitsContent(b) {
 			mn, mx := lc.usedIntrinsic(b)
 			w = math.Min(math.Max(mn, avail), mx)
 		} else {
@@ -829,46 +836,53 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 	}
 	w = lc.clampContentW(b, w, c.cbW, avail)
 	if !c.shrink && !b.inlineLevel && c.cbW >= 0 {
-		// auto margins of a block-level box (CSS 2.1 §10.3.3)
-		ml, mr := st.Margin[Left].IsAuto(), st.Margin[Right].IsAuto()
-		free := c.cbW - w - b.mH()
-		switch {
-		case ml && mr:
-			if free > 0 {
-				b.Margin[Left] += free / 2
-				b.Margin[Right] += free / 2
-			}
-		case ml:
-			b.Margin[Left] += free
-		case mr:
-			b.Margin[Right] += free
-		default:
-			if justify == AlignNormal && webkitShift(b, free) {
-				break
-			}
-			// over-constrained: justify-self places the box, by default at
-			// the containing block's start (the end margin gives way)
-			rtl := b.Parent != nil && b.Parent.Style != nil && b.Parent.Style.RTL
-			if free < 0 && st.JustifySelfSafe {
-				justify = AlignStart
-			}
-			f := 0.0 // the fraction of the free space left of the box
-			switch justify {
-			case AlignEnd:
-				f = 1
-			case AlignCenter:
-				f = 0.5
-			case AlignRight:
-				f = 1
-			}
-			if rtl && (justify == AlignNormal || justify == AlignStart || justify == AlignEnd) {
-				f = 1 - f
-			}
-			b.Margin[Left] += f * free
-			b.Margin[Right] += (1 - f) * free
-		}
+		b.alignBlock(c.cbW-w-b.mH(), justify)
 	}
 	return w
+}
+
+// alignBlock places a block-level box in its containing block, which it
+// leaves free space in (or overflows: less than 0), by adding to its
+// margins (CSS 2.1 §10.3.3, css-align-3).
+func (b *Box) alignBlock(free float64, justify Align) {
+	st := b.Style
+	ml, mr := st.Margin[Left].IsAuto(), st.Margin[Right].IsAuto()
+	// (auto margins are 0 of a box that overflows)
+	switch {
+	case free > 0 && ml && mr:
+		b.Margin[Left] += free / 2
+		b.Margin[Right] += free / 2
+		return
+	case free > 0 && ml:
+		b.Margin[Left] += free
+		return
+	case free > 0 && mr:
+		b.Margin[Right] += free
+		return
+	}
+	if justify == AlignNormal && webkitShift(b, free) {
+		return
+	}
+	// over-constrained: justify-self places the box, by default at the
+	// containing block's start (the end margin gives way)
+	rtl := b.Parent != nil && b.Parent.Style != nil && b.Parent.Style.RTL
+	if free < 0 && st.JustifySelfSafe {
+		justify = AlignStart
+	}
+	f := 0.0 // the fraction of the free space left of the box
+	switch justify {
+	case AlignEnd:
+		f = 1
+	case AlignCenter:
+		f = 0.5
+	case AlignRight:
+		f = 1
+	}
+	if rtl && (justify == AlignNormal || justify == AlignStretch || justify == AlignStart || justify == AlignEnd) {
+		f = 1 - f
+	}
+	b.Margin[Left] += f * free
+	b.Margin[Right] += (1 - f) * free
 }
 
 // blockJustify returns the justify-self of a block-level box in a block
@@ -886,7 +900,7 @@ func blockJustify(b *Box) Align {
 		a = p.Style.JustifyItems
 	}
 	switch a {
-	case AlignStart, AlignEnd, AlignCenter, AlignLeft, AlignRight:
+	case AlignStart, AlignEnd, AlignCenter, AlignLeft, AlignRight, AlignStretch:
 		return a
 	case AlignSelfStart, AlignSelfEnd:
 		if (a == AlignSelfStart) == st.RTL {

@@ -552,7 +552,7 @@ func gridSelf(b *Box, cst *Style, inline bool) Align {
 	switch a {
 	case AlignNormal:
 		switch {
-		case b.kind == kReplaced:
+		case b.kind == kReplaced && !formControl(b):
 			return AlignStart
 		case st.AspectRatio <= 0:
 			return AlignStretch
@@ -702,6 +702,12 @@ const (
 	phMaxContentMax        // of auto and max-content maximums, by max-content contributions
 )
 
+// Indefinite sizes to give tracks: a max-content or a min-content one.
+const (
+	maxContentAvail = -1
+	minContentAvail = -2
+)
+
 // sizeTracks runs the track sizing algorithm on one axis. contrib gives an
 // item's contributions on the axis; avail < 0 is an indefinite size.
 func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap float64, stretch bool,
@@ -711,9 +717,14 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	for i, s := range sizes {
 		t := &tr[i]
 		t.size = s
-		if s.Min.Kind == TrackLength && s.Max.Kind == TrackLength && avail < 0 && (s.Max.Len.HasPct() || s.Min.Len.HasPct()) {
+		if avail < 0 {
 			// a percentage of an indefinite size: auto
-			t.size = TrackSize{Min: TrackBreadth{Kind: TrackAuto}, Max: TrackBreadth{Kind: TrackAuto}}
+			if s.Min.Kind == TrackLength && s.Min.Len.HasPct() {
+				t.size.Min = TrackBreadth{Kind: TrackAuto}
+			}
+			if s.Max.Kind == TrackLength && s.Max.Len.HasPct() {
+				t.size.Max = TrackBreadth{Kind: TrackAuto}
+			}
 		}
 		if t.size.Min.Kind == TrackLength {
 			t.base = s.Min.Len.Or(avail, 0)
@@ -859,7 +870,7 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			return t.limit
 		}
 		beyondLimit := func(i int) float64 {
-			if ph == phMaxContentMin || ph == phMaxContentMax {
+			if ph >= phMaxContentMin {
 				return fitArg(&tr[i])
 			}
 			return math.Inf(1)
@@ -967,6 +978,17 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		if math.IsInf(tr[i].limit, 1) {
 			tr[i].limit = tr[i].base
 		}
+	}
+	base := func() []float64 {
+		out := make([]float64, n)
+		for i := range tr {
+			out[i] = tr[i].base
+		}
+		return out
+	}
+	if avail == minContentAvail {
+		// no free space: tracks stay at their base sizes (§12.6, §12.7)
+		return base()
 	}
 	gaps := gap * float64(maxInt(n-1, 0))
 	sumBase := func() float64 {
@@ -1078,11 +1100,7 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			}
 		}
 	}
-	out := make([]float64, n)
-	for i := range tr {
-		out[i] = tr[i].base
-	}
-	return out
+	return base()
 }
 
 func (lc *lctx) layoutGrid(b *Box, c cons) {
@@ -1116,7 +1134,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		cols = sizeTracks(colsT, sizing, true, cw, colGap, stretchCols, func(it *gridItem) contribs {
 			mn, mx := lc.intrinsic(it.b)
 			m := it.b.mH() + it.edge
-			if it.b.kind == kReplaced && !it.b.Style.Width.Fixed() {
+			if it.b.kind == kReplaced && !it.b.Style.Width.Fixed() && !formControl(it.b) && lc.hasNaturalSize(it.b) {
 				w := lc.measure(it.b, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}).w
 				mn, mx = w, w
 			}
@@ -1364,12 +1382,10 @@ func trackPositions(sizes []float64, gap, avail float64, a Align) []float64 {
 func (lc *lctx) gridIntrinsic(b *Box) (float64, float64) {
 	colsT, _, items, colGap, _ := lc.gridSetup(b, -1, -1)
 	items = lc.sizingItems(items, 0, -1)
-	// under a min- or max-content constraint, min-content contributions
-	// stand for the minimum ones (css-grid-2 §12.5)
 	contrib := func(it *gridItem) contribs {
 		mn, mx := lc.intrinsic(it.b)
 		m := fixedM(it.b.Style) + it.edge
-		return contribs{minimum: mn + m, minContent: mn + m, maxContent: mx + m}
+		return gridContribs(it.b.Style, true, mn+m, mx+m, fixedBP(it.b.Style), m)
 	}
 	sum := func(s []float64) float64 {
 		t := colGap * float64(maxInt(len(s)-1, 0))
@@ -1378,12 +1394,8 @@ func (lc *lctx) gridIntrinsic(b *Box) (float64, float64) {
 		}
 		return t
 	}
-	mx := sum(sizeTracks(colsT, items, true, -1, colGap, false, contrib))
-	mn := sum(sizeTracks(colsT, items, true, -1, colGap, false, func(it *gridItem) contribs {
-		c := contrib(it)
-		c.maxContent = c.minContent
-		return c
-	}))
+	mn := sum(sizeTracks(colsT, items, true, minContentAvail, colGap, false, contrib))
+	mx := sum(sizeTracks(colsT, items, true, maxContentAvail, colGap, false, contrib))
 	return math.Min(mn, mx), mx
 }
 

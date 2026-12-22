@@ -14,28 +14,10 @@
 877	display:flex button - min-width -webkit-fill-available | 9 8 16 56 72
 878	display:flex button - min-width stretch | 9 8 16 56 72
 1067	display:grid div display:table max-width fit-content | 9 8 390.375 56 72
-1111	display:grid input - width -webkit-fill-available | 9 8 294 21 72
-1112	display:grid input - width stretch | 9 8 294 21 72
-1113	display:grid input - width max-content | 9 8 153 21 72
-1114	display:grid input - width min-content | 9 8 153 21 72
-1115	display:grid input - width fit-content | 9 8 153 21 72
-1116	display:grid input - width -webkit-max-content | 9 8 153 21 72
-1117	display:grid input - min-width -webkit-fill-available | 9 8  21 72
-1118	display:grid input - min-width stretch | 9 8  21 72
-1119	display:grid input - min-width max-content | 9 8  21 72
-1120	display:grid input - min-width min-content | 9 8  21 72
-1121	display:grid input - min-width fit-content | 9 8  21 72
-1122	display:grid input - min-width -webkit-max-content | 9 8  21 72
-1123	display:grid input - max-width -webkit-fill-available | 9 8  21 72
-1124	display:grid input - max-width stretch | 9 8  21 72
-1125	display:grid input - max-width max-content | 9 8  21 72
-1126	display:grid input - max-width min-content | 9 8  21 72
-1127	display:grid input - max-width fit-content | 9 8  21 72
-1128	display:grid input - max-width -webkit-max-content | 9 8  21 72
-1137	display:grid input - min-height max-content | 9 8  21 72
-1138	display:grid input - min-height min-content | 9 8  21 72
-1139	display:grid input - min-height fit-content | 9 8  21 72
-1140	display:grid input - min-height -webkit-max-content | 9 8  21 72
+1113	display:grid input - width max-content | 9 8 153 56 72
+1114	display:grid input - width min-content | 9 8 153 56 72
+1115	display:grid input - width fit-content | 9 8 153 56 72
+1116	display:grid input - width -webkit-max-content | 9 8 153 56 72
 1413	display:flex;flex-direction:column input - width max-content | 9 8 153 21 72
 1414	display:flex;flex-direction:column input - width min-content | 9 8 153 21 72
 1415	display:flex;flex-direction:column input - width fit-content | 9 8 153 21 72

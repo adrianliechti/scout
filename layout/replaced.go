@@ -17,6 +17,12 @@ import (
 // and hasH say which dimensions it has, ratio its aspect ratio (0: none).
 func (lc *lctx) natural(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	w, h, hasW, hasH, ratio = lc.naturalSize(b)
+	if b.Style.WritingMode.Vertical() && !b.Style.HasNatural && physicalSize(b.Node) {
+		w, h, hasW, hasH = h, w, hasH, hasW
+		if ratio > 0 {
+			ratio = 1 / ratio
+		}
+	}
 	cw, inW := b.containedSize(0)
 	ch, inH := b.containedSize(1)
 	if !inW && !inH {
@@ -38,7 +44,23 @@ func (lc *lctx) natural(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	return
 }
 
-// naturalSize is natural without containment.
+// physicalSize reports whether an element's natural size is one of width
+// and height, not of inline and block size as a form control's is.
+func physicalSize(n *html.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Namespace == "svg" {
+		return true
+	}
+	switch n.Data {
+	case "img", "canvas", "video", "audio", "iframe", "embed", "object", "frame":
+		return true
+	}
+	return false
+}
+
+// naturalSize is natural without containment, of a horizontal box.
 func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	st, z := b.Style, b.Style.zoom()
 	n := b.Node
@@ -127,10 +149,8 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		return 300 * z, 54 * z, true, true, 0
 	case "iframe", "embed", "object", "frame":
 		return 300 * z, 150 * z, true, true, 0
-	case "meter":
-		return 80 * z, 16 * z, true, true, 0
-	case "progress":
-		return 160 * z, 16 * z, true, true, 0
+	case "meter", "progress":
+		return 0, 0, true, true, 0 // (the default style sheet sizes them)
 	case "textarea":
 		m := lc.metrics(st)
 		if st.FieldSizingContent {
@@ -142,7 +162,11 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		avg, _ := lc.charWidths(st)
 		cols := intAttr(n, "cols", 20)
 		rows := intAttr(n, "rows", 2)
-		return math.Ceil(float64(cols)*avg) + 16*z, float64(rows) * m.lh, true, true, 0
+		bar := 16 * z // (room for the scroll bar)
+		if st.OverflowY == OverflowHidden || st.OverflowY == OverflowClip {
+			bar = 0
+		}
+		return math.Ceil(float64(cols)*avg) + bar, float64(rows) * m.lh, true, true, 0
 	case "select":
 		m := lc.metrics(st)
 		wmax := 0.0
@@ -394,6 +418,32 @@ func controlBaseline(b *Box) bool {
 	return false
 }
 
+// formControl reports whether a replaced box here is a form control, a
+// block to Blink: as a grid item of auto size it fills its area.
+func formControl(b *Box) bool {
+	n := b.Node
+	if n == nil || n.Namespace != "" {
+		return false
+	}
+	switch n.Data {
+	case "input":
+		return !strings.EqualFold(strings.TrimSpace(attr(n, "type")), "image")
+	case "select", "textarea", "meter", "progress":
+		return true
+	}
+	return false
+}
+
+// fillsBlock reports whether a block-level replaced box of auto width is as
+// wide as its containing block: one aligned by justify-self: stretch, and a
+// meter or progress bar, plain blocks to Blink.
+func fillsBlock(b *Box, c cons) bool {
+	if b.inlineLevel || c.shrink || c.cbW < 0 || b.Style.Width.Kind != LengthAuto {
+		return false
+	}
+	return isTag(b.Node, "meter") || isTag(b.Node, "progress") || blockJustify(b) == AlignStretch
+}
+
 // tickBox reports whether b is a checkbox or a radio button in the
 // platform's look.
 func tickBox(b *Box) bool {
@@ -444,35 +494,42 @@ func autoSize(nw, nh float64, hasW, hasH bool, ratio, zoom float64) (w, h float6
 }
 
 // constrain applies min and max sizes to the auto size w x h of a replaced
-// box with a ratio, keeping the ratio as far as they allow (the table of
+// box with a ratio, keeping it as far as they allow (the table of
 // CSS 2.1 §10.4).
-func constrain(w, h, minW, maxW, minH, maxH float64) (float64, float64) {
+func constrain(w, h, ratio, minW, maxW, minH, maxH float64) (float64, float64) {
 	maxW, maxH = math.Max(minW, maxW), math.Max(minH, maxH)
 	switch {
 	case w > maxW && h > maxH:
-		if maxW*h <= maxH*w {
-			return maxW, math.Max(minH, maxW*h/w)
+		if maxW <= maxH*ratio {
+			return maxW, math.Max(minH, maxW/ratio)
 		}
-		return math.Max(minW, maxH*w/h), maxH
+		return math.Max(minW, maxH*ratio), maxH
 	case w < minW && h < minH:
-		if minW*h <= minH*w {
-			return math.Min(maxW, minH*w/h), minH
+		if minW <= minH*ratio {
+			return math.Min(maxW, minH*ratio), minH
 		}
-		return minW, math.Min(maxH, minW*h/w)
+		return minW, math.Min(maxH, minW/ratio)
 	case w < minW && h > maxH:
 		return minW, maxH
 	case w > maxW && h < minH:
 		return maxW, minH
 	case w > maxW:
-		return maxW, math.Max(minH, maxW*h/w)
+		return maxW, math.Max(minH, maxW/ratio)
 	case w < minW:
-		return minW, math.Min(maxH, minW*h/w)
+		return minW, math.Min(maxH, minW/ratio)
 	case h > maxH:
-		return math.Max(minW, maxH*w/h), maxH
+		return math.Max(minW, maxH*ratio), maxH
 	case h < minH:
-		return math.Min(maxW, minH*w/h), minH
+		return math.Min(maxW, minH*ratio), minH
 	}
 	return w, h
+}
+
+// hasNaturalSize reports whether a replaced box has a natural width or
+// height, not only a ratio.
+func (lc *lctx) hasNaturalSize(b *Box) bool {
+	_, _, hasW, hasH, ratio := lc.sizing(b)
+	return hasW || hasH || ratio <= 0
 }
 
 // replacedIntrinsicW returns the content width of a replaced box with an
@@ -489,12 +546,16 @@ func (lc *lctx) replacedIntrinsicW(b *Box) float64 {
 	}
 	w, h, ok := autoSize(nw, nh, hasW, hasH, ratio, b.Style.zoom())
 	if !ok {
-		return 0
+		// only a ratio: no width of its own, or for a percentage the
+		// default object's
+		if w, h = 0, 0; st.Width.HasPct() {
+			return 300 * st.zoom()
+		}
 	}
 	if ratio > 0 {
 		minW, maxW := fixedLimits(st.MinWidth, st.MaxWidth, fixedBP(st), st.BoxSizing)
 		minH, maxH := fixedLimits(st.MinHeight, st.MaxHeight, fixedBPV(st), st.BoxSizing)
-		w, _ = constrain(w, h, minW, maxW, minH, maxH)
+		w, _ = constrain(w, h, ratio, minW, maxW, minH, maxH)
 	}
 	return w
 }
@@ -518,6 +579,30 @@ func fixedLimits(min, max Length, bp float64, bs BoxSizing) (lo, hi float64) {
 	return lo, hi
 }
 
+// stretchedH returns the height of an auto-height item stretched on the
+// only line of a row flex container of fixed height, definite before
+// layout.
+func stretchedH(b *Box) (float64, bool) {
+	st, p := b.Style, b.Parent
+	if p == nil || p.Style == nil || p.kind != kFlex || !st.Height.IsAuto() || st.isOutOfFlow() ||
+		p.Style.FlexDirection != FlexRow && p.Style.FlexDirection != FlexRowReverse || p.Style.FlexWrap != FlexNoWrap ||
+		st.Margin[Top].IsAuto() || st.Margin[Bottom].IsAuto() {
+		return 0, false
+	}
+	a := st.AlignSelf
+	if a == AlignAuto {
+		a = p.Style.AlignItems
+	}
+	h, ok := p.Style.Height.Resolve(-1)
+	if !ok || a != AlignNormal && a != AlignStretch {
+		return 0, false
+	}
+	if p.Style.BoxSizing == BorderBox {
+		h -= fixedBPV(p.Style)
+	}
+	return math.Max(0, h-st.Margin[Top].Or(-1, 0)-st.Margin[Bottom].Or(-1, 0)), true
+}
+
 // replacedDefiniteH returns the content height of a replaced box when it
 // is definite before layout: a length, or a percentage of a parent with a
 // fixed height (an <img style="height:100%"> in a 28px link), clamped by
@@ -534,10 +619,13 @@ func (lc *lctx) replacedDefiniteH(b *Box) (float64, bool) {
 		}
 	}
 	h, ok := st.Height.Resolve(cbH)
-	if !ok {
-		return 0, false
+	if ok && st.BoxSizing == BorderBox {
+		h -= fixedBPV(st)
 	}
-	if st.BoxSizing == BorderBox {
+	if !ok {
+		if h, ok = stretchedH(b); !ok {
+			return 0, false
+		}
 		h -= fixedBPV(st)
 	}
 	toContent := func(v float64) float64 {
@@ -573,6 +661,9 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 	}
 	if c.h >= 0 {
 		h, hok = c.h, true
+	}
+	if !wok && fillsBlock(b, c) {
+		w, wok = math.Max(b.bpH(), c.cbW-b.mH()), true
 	}
 	bpH, bpV := b.bpH(), b.bpV()
 	clampW := func(cw float64) float64 {
@@ -640,10 +731,13 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		}
 		if ratio > 0 {
 			minW, maxW, minH, maxH := b.limits(c.cbW, c.cbH)
-			cw, ch = constrain(cw, ch, minW, maxW, minH, maxH)
+			cw, ch = constrain(cw, ch, ratio, minW, maxW, minH, maxH)
 		} else {
 			cw, ch = clampW(cw), clampH(ch)
 		}
+	}
+	if !hok && ratio > 0 && st.AspectRatio > 0 && st.MinHeight.IsAuto() && formControl(b) {
+		ch = math.Max(ch, clampH(nh)) // (its content: a block to Blink)
 	}
 	b.Field = lc.textField(b, cw)
 	if !hok && st.FieldSizingContent && b.Field != nil {
@@ -651,17 +745,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 	}
 	b.W, b.H = cw+bpH, ch+bpV
 	if !b.inlineLevel && c.w < 0 && c.cbW >= 0 && !c.shrink {
-		ml, mr := st.Margin[Left].IsAuto(), st.Margin[Right].IsAuto()
-		free := c.cbW - b.W - b.mH()
-		switch {
-		case ml && mr && free > 0:
-			b.Margin[Left] += free / 2
-			b.Margin[Right] += free / 2
-		case ml:
-			b.Margin[Left] += free
-		case !mr:
-			webkitShift(b, free)
-		}
+		b.alignBlock(c.cbW-b.W-b.mH(), blockJustify(b))
 	}
 	b.hasBaseline = false
 	if !st.CentralBaseline() && (tickBox(b) || b.Node != nil && b.Node.Namespace == "" && b.Node.Data == "input" &&

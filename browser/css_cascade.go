@@ -347,7 +347,8 @@ input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolo
 input[type=range i]:disabled { color: rgb(197, 197, 197); }
 button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
-progress, meter { appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
+progress, meter { appearance: auto; box-sizing: border-box; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
+meter { inline-size: 5em; }
 `
 
 var (
