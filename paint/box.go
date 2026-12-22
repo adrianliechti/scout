@@ -129,7 +129,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, false)
 	}
-	if bg && native && b.Node.Data == "select" {
+	if bg && native && b.Node.Data == "select" && b.IsReplaced() {
 		p.fillRounded(dst, o, rad, p.col(controls(st).fill)) // menu lists are white (dark: gray) whatever their background-color
 	} else if bg && hasBackground(st) {
 		p.background(dst, b, o, rad, bw)

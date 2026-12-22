@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -228,7 +229,7 @@ func TestTabScrolling(t *testing.T) {
 	tab.Key(true, k)
 	tab.Key(false, k)
 	s = v.wait(t, "scrolled by a key", func(s shown) bool { return s.s.PageScrolled })
-	if want := 500 + 300*0.875; s.s.Y != want || !s.s.Smooth || s.s.UserSeq != 1 {
+	if want := 500 + math.Floor(300*0.875); s.s.Y != want || !s.s.Smooth || s.s.UserSeq != 1 {
 		t.Errorf("Page Down: %+v, want the page at %v, smoothly", s.s, want)
 	}
 

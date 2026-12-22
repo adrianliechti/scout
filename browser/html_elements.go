@@ -24,7 +24,9 @@ type htmlState struct {
 	fieldsetLists  js.ObjectMap[js.Value]
 	datalistOpts   js.ObjectMap[js.Value]
 	resetting      nodeMap[bool]
-	cleanValue     nodeMap[bool] // input value carried over a type change, not dirty
+	typed          nodeMap[string]   // what the user typed that is not the value (fieldText)
+	cleanValue     nodeMap[bool]     // input value carried over a type change, not dirty
+	listBox        nodeMap[*listBox] // what the user selects in lists (keys.go)
 	selDir         nodeMap[string]
 	selChange      nodeMap[bool] // selectionchange event scheduled
 	files          nodeMap[fileSelection]

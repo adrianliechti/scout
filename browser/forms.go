@@ -137,6 +137,16 @@ func (c *Context) controlValue(n *html.Node) string {
 	return ""
 }
 
+// fieldText is the text a field shows and its user edits: its value, or
+// what was typed, which the value may not have as it is (the start of a
+// number, spaces around an address).
+func (c *Context) fieldText(n *html.Node) string {
+	if v, ok := c.hstate().typed.lookup(n); ok {
+		return v
+	}
+	return c.controlValue(n)
+}
+
 // setControlValue sets the value of a form control as a script would.
 func (c *Context) setControlValue(n *html.Node, v string) {
 	switch {
@@ -144,9 +154,10 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 		t := inputType(n)
 		switch valueMode(t) {
 		case "value":
-			old := c.controlValue(n)
+			old := c.fieldText(n)
 			v = c.sanitize(n, t, v)
 			c.values.set(n, v)
+			c.hstate().typed.del(n)
 			c.hstate().cleanValue.del(n)
 			if v != old {
 				c.caretToEnd(n)
@@ -1297,6 +1308,7 @@ func (c *Context) resetForm(form *html.Node) {
 	}
 	for _, n := range c.listedElements(form) {
 		c.values.del(n)
+		c.hstate().typed.del(n)
 		hs.cleanValue.del(n)
 		hs.files.del(n)
 		c.checkedState.del(n)

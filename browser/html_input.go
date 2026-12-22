@@ -501,16 +501,24 @@ func (c *Context) stepInput(n *html.Node, dir float64, nv js.Value) {
 	if count := dir * k; count != 0 {
 		dir, k = math.Copysign(1, count), math.Abs(count)
 	}
-	if si.hasMin && si.hasMax && si.min > si.max {
-		return
-	}
 	value, ok := inputToNumber(t, c.controlValue(n))
 	if !ok {
 		value = 0
 	}
+	if v, ok := c.stepped(n, si, value, dir, k); ok {
+		c.setControlValue(n, c.numberToInput(t, v))
+	}
+}
+
+// stepped returns a value k steps up or down (dir) from another; not ok
+// when there is none.
+func (c *Context) stepped(n *html.Node, si stepInfo, value, dir, k float64) (v float64, ok bool) {
+	if si.hasMin && si.hasMax && si.min > si.max {
+		return 0, false
+	}
 	l := c.newLadder(si, value)
 	if si.hasMin && si.hasMax && l.rung(si.min, 1) > si.max {
-		return
+		return 0, false
 	}
 	before := value
 	if !l.onLadder(value) {
@@ -529,9 +537,9 @@ func (c *Context) stepInput(n *html.Node, dir float64, nv js.Value) {
 		value = l.rung(si.max, -1)
 	}
 	if (dir < 0 && value > before) || (dir > 0 && value < before) {
-		return
+		return 0, false
 	}
-	c.setControlValue(n, c.numberToInput(t, value))
+	return value, true
 }
 
 // inputValidity computes the validity flags of an input.
@@ -560,6 +568,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 		v.valueMissing = required && mutable && val == ""
 	}
 	if val == "" {
+		v.badInput = t == "number" && c.fieldText(n) != ""
 		return
 	}
 	switch t {

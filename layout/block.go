@@ -78,6 +78,9 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	if h, ok := b.containedSize(1); ok {
 		contentH = h // size containment: the content counts for nothing
 	}
+	if b.Node != nil && b.kind == kBlock && b.Node.Data == "select" {
+		contentH = lc.listBoxHeight(b)
+	}
 	b.cellH = contentH + b.bpV()
 	if hasDefH {
 		b.H = defH

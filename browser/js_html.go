@@ -1435,7 +1435,13 @@ func (c *Context) focusTo(n *html.Node, force bool) {
 		return
 	}
 	old := c.focused
+	if old != nil {
+		if c.commitChange(old); c.disposed || c.focused != old || !c.isConnected(n) {
+			return
+		}
+	}
 	c.focused = n
+	c.listFocusChanged(old, n)
 	if !slices.Contains(c.page.focusing, c) {
 		c.page.focusing = append(c.page.focusing, c)
 	}
@@ -1460,7 +1466,11 @@ func (c *Context) blur() {
 	if old == nil {
 		return
 	}
+	if c.commitChange(old); c.focused != old {
+		return
+	}
 	c.focused = nil
+	c.listFocusChanged(old)
 	c.fireFocusEvent(old, "blur", false, nil)
 	c.fireFocusEvent(old, "focusout", true, nil)
 }

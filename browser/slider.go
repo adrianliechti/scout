@@ -95,12 +95,10 @@ func (c *Context) releaseSlider() {
 	}
 }
 
-// setSliderValue sets a slider's value as the user does: its value is
-// dirty.
+// setSliderValue sets a slider's value as the user does.
 func (c *Context) setSliderValue(n *html.Node, v string) {
 	c.values.set(n, v)
 	c.hstate().cleanValue.del(n)
-	c.dirty.set(n, true)
 	c.userValidity.set(n, true)
 	c.lyStateChanged(n)
 }

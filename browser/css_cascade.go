@@ -277,8 +277,16 @@ iframe { border: 2px inset; }
 img, video, canvas, iframe, embed, object, select { overflow: clip; overflow-clip-margin: content-box; }
 iframe, embed, object { overflow: clip !important; overflow-clip-margin: content-box !important; }
 input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio" i]) { overflow: clip !important; overflow-clip-margin: 0px !important; }
-select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
-select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
+option { padding-block: 0 1px; padding-inline: 2px; white-space: nowrap; font-weight: normal; min-block-size: 1.2em; }
+optgroup { font-weight: bolder; }
+select option { min-block-size: 24px; }
+select optgroup, select hr { white-space: normal; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) :is(option, optgroup) { line-height: initial !important; min-block-size: 1.2em; white-space: nowrap; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { min-block-size: 0; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup option { padding-inline-start: 20px; }
+optgroup::before { content: attr(label); display: block; min-block-size: 1.2em; padding-block: 0 1px; padding-inline: 2px; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) hr { white-space: nowrap; border: none; margin: 0.5em 0 0; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
 dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
@@ -313,7 +321,7 @@ button, input[type=button i], input[type=submit i], input[type=reset i] { text-a
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
 textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
 select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
-select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; overflow-inline: hidden; overflow-block: scroll; }
 input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
 button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }

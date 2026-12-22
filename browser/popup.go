@@ -432,13 +432,12 @@ func (u *popup) picked(what, v string) {
 		// change once it closes
 		if v = c.sanitize(n, inputType(n), v); v != c.controlValue(n) {
 			c.setControlValue(n, v)
-			c.dirty.set(n, true)
 			c.userValidity.set(n, true)
 			if u.kind == "color" {
 				c.sliderInput(n)
 			} else {
 				c.fireInputChange(n)
-				c.dirty.del(n)
+				c.edited.del(n)
 			}
 		}
 		if what == "value" && p.popup == u {
@@ -619,7 +618,7 @@ func (c *Context) suggestions(n *html.Node) (items []popupItem, picks []*html.No
 	if l == nil || c.isDisabled(n) || hasAttr(n, "readonly") {
 		return nil, nil
 	}
-	text := strings.ToLower(c.controlValue(n))
+	text := strings.ToLower(c.fieldText(n))
 	if inputType(n) == "email" && hasAttr(n, "multiple") {
 		text = strings.TrimSpace(text[strings.LastIndex(text, ",")+1:])
 	}
@@ -673,7 +672,7 @@ func (c *Context) suggest(n *html.Node, open bool) {
 
 // takeSuggestion puts a suggestion in its field, as an edit of the user's.
 func (c *Context) takeSuggestion(n *html.Node, v string) {
-	old := c.controlValue(n)
+	old := c.fieldText(n)
 	start := 0
 	if inputType(n) == "email" && hasAttr(n, "multiple") {
 		start = utf16Len(old[:strings.LastIndex(old, ",")+1])

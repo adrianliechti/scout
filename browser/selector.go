@@ -2544,7 +2544,7 @@ func (c *Context) selPlaceholderShown(n *html.Node) bool {
 	if !ok || strings.Trim(ph, "\r\n") == "" {
 		return false
 	}
-	return c.controlValue(n) == ""
+	return c.fieldText(n) == ""
 }
 
 func (c *Context) selDefault(n *html.Node) bool {

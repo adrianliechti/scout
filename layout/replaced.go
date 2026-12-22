@@ -149,16 +149,6 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		walkOptions(n, func(o *html.Node) {
 			wmax = math.Max(wmax, lc.measureText(collapseSpace(textContent(o)), st))
 		})
-		size := intAttr(n, "size", 0)
-		if hasAttr(n, "multiple") && size == 0 {
-			size = 4
-		}
-		if size > 1 {
-			// Chrome's list box options: line-height normal, at least
-			// 1.2em (in 1/64 px), and 1px of padding below
-			row := math.Max(m.f.Metrics(m.size).LineHeight, math.Floor(1.2*m.size*64)/64) + 1
-			return wmax + 4, float64(size) * row, true, true, 0
-		}
 		if !st.MenuList {
 			// appearance: none: the text on a line box, no arrow
 			return math.Ceil(wmax), m.lh, true, true, 0
@@ -186,6 +176,31 @@ func intAttr(n *html.Node, k string, def int) int {
 		return def
 	}
 	return v
+}
+
+// listBoxHeight is the content height of a select's list: a row for each
+// of its size, as high as its highest option.
+func (lc *lctx) listBoxHeight(b *Box) float64 {
+	size := intAttr(b.Node, "size", 0)
+	if size < 1 {
+		size = 4
+	}
+	row := 0.0
+	var walk func(p *Box)
+	walk = func(p *Box) {
+		for _, ch := range p.Children {
+			if ch.Node != nil && ch.Node.Data == "option" {
+				row = math.Max(row, ch.H)
+			} else {
+				walk(ch)
+			}
+		}
+	}
+	if walk(b); row == 0 {
+		m := lc.metrics(b.Style)
+		row = m.asc + m.desc + 1
+	}
+	return float64(size) * row
 }
 
 func walkOptions(n *html.Node, f func(*html.Node)) {

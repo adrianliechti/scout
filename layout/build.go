@@ -133,13 +133,21 @@ func isReplacedTag(n *html.Node) bool {
 		return false
 	}
 	switch n.DataAtom {
-	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea, hatom.Select,
+	case hatom.Select:
+		return !ListBox(n)
+	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea,
 		hatom.Meter, hatom.Progress, hatom.Audio, hatom.Frame:
 		return true
 	case hatom.Object:
 		return hasAttr(n, "data") || hasAttr(n, "width")
 	}
 	return false
+}
+
+// ListBox reports whether a select shows its options as a list: its box is
+// a scroller with theirs, as high as its size says.
+func ListBox(n *html.Node) bool {
+	return n.Data == "select" && n.Namespace == "" && (hasAttr(n, "multiple") || intAttr(n, "size", 0) > 1)
 }
 
 func attr(n *html.Node, key string) string {

@@ -112,6 +112,7 @@ type Page struct {
 	popup                *popup     // the one it shows
 	popupClosed          *html.Node // the control whose popup the current press closed
 	nextPopup            int
+	keyScrolled          bool           // a key scrolled the viewport (KeyScrolled)
 	deviceScale          float64        // screenshots' device scale factor (0: 1)
 	timeZone             *time.Location // emulated time zone (nil: Options.TimeZone)
 	dialogMu             sync.Mutex

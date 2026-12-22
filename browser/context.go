@@ -238,12 +238,13 @@ type docState struct {
 	optionListOwner    js.ObjectMap[*html.Node]
 	formElementLists   js.ObjectMap[js.Value]
 	clicking           nodeMap[bool]
-	dirty              nodeMap[bool]
+	edited             nodeMap[string] // fields the user edits, with their values before (commitChange)
 	hovered, pressed   *html.Node
 	drag               *dragState  // the drag of a document without a browsing context (dnd.go dragSlot)
 	hoverDoc, pressDoc *Context    // the child frame documents the pointer is over and was pressed in
 	pressFrame         *html.Node  // the frame element of pressDoc
 	mouse              mouseState  // input_mouse.go
+	typed              typeAhead   // looks up a select's option (keys.go)
 	focusSource        bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent         *eventState // the click whose activation behavior runs
 	scrubbing          *mediaState // the media element whose timeline is dragged (media_controls.go)

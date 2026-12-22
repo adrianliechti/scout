@@ -132,11 +132,13 @@ func inputKey(r *request) (any, error) {
 	}
 	return r.s.onPage(func(c *browser.Context) (any, error) {
 		switch p.Type {
-		case "keyDown":
-			c.KeyDown(k)
-		case "rawKeyDown":
-			k.Text = ""
-			c.KeyDown(k)
+		case "keyDown", "rawKeyDown":
+			if p.Type == "rawKeyDown" {
+				k.Text = ""
+			}
+			if c.KeyDown(k) {
+				c.ClipboardKey(k)
+			}
 		case "keyUp":
 			c.KeyUp(k)
 		case "char":

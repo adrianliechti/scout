@@ -151,6 +151,27 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 func (c *Context) Copy() ClipboardItem { return c.focusedContext().copyOrCut("copy") }
 func (c *Context) Cut() ClipboardItem  { return c.focusedContext().copyOrCut("cut") }
 
+// ClipboardKey runs the clipboard command of a shortcut (Ctrl, or Command,
+// with C, X or V) whose KeyDown the page let through, with the browser's
+// own clipboard: for automation, which has no window that does.
+func (c *Context) ClipboardKey(k KeyInit) {
+	if k.Modifiers != modCtrl && k.Modifiers != modMeta || c.disposed {
+		return
+	}
+	switch k.Key {
+	case "c", "C":
+		c.Copy()
+	case "x", "X":
+		c.Cut()
+	case "v", "V":
+		s := c.page.b.shared()
+		s.mu.Lock()
+		item := s.clipboard
+		s.mu.Unlock()
+		c.Paste(item)
+	}
+}
+
 func (c *Context) fireClipboard(t *html.Node, cmd string, entries js.Value) js.Value {
 	fire, ok := assertFunction(jsGet(c.native(), "fireClipboard"))
 	if !ok {
@@ -173,7 +194,7 @@ func (c *Context) selectedFieldText(t *html.Node) string {
 	if start == end {
 		return ""
 	}
-	v := c.controlValue(t)
+	v := c.fieldText(t)
 	return v[byteOffset16(v, start):byteOffset16(v, end)]
 }
 

@@ -75,7 +75,13 @@ type mouseState struct {
 	// (slider.go)
 	slider     *html.Node
 	sliderFrom string
+	last       *html.Node     // pressed last: its scroller scrolls with the keys
+	list       *html.Node     // the list box it selects in (keys.go)
 	text       mouseSelection // the page's text selected (mouse_select.go)
+	// the element the wheel scrolled last (nil: the viewport), and the part
+	// of a device pixel it is to scroll yet
+	wheeled   *html.Node
+	wheelRest [2]float64
 }
 
 // mouseEv describes one trusted mouse or pointer event.
@@ -182,6 +188,10 @@ func (c *Context) fireMouse(e mouseEv, m MouseInit) bool {
 		c.interactions++ // performance.interactionCount: a tap or click
 	}
 	switch e.typ {
+	case "mousedown", "mouseup", "click", "auxclick", "dblclick":
+		if isFormControl(e.target) && !isTag(e.target, "fieldset") && c.isDisabled(e.target) {
+			return true
+		}
 	case "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave",
 		"pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave", "pointerrawupdate":
 		if c.unheard() {
@@ -444,6 +454,9 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	if c.mouse.slider != nil && m.Buttons&1 != 0 {
 		c.slideTo(c.mouse.slider, m)
 	}
+	if c.mouse.list != nil && m.Buttons&1 != 0 && !c.disposed {
+		c.dragListBox(m)
+	}
 	c.mouse.known, c.mouse.x, c.mouse.y = true, m.X, m.Y
 }
 
@@ -465,7 +478,7 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 		}
 		return
 	}
-	c.pressed, c.mouse.pressLost = target, false
+	c.pressed, c.mouse.pressLost, c.mouse.last = target, false, target
 	c.mouse.selecting, c.mouse.collapse = false, false
 	*in.root.dragSlot() = nil
 	up := ancestorsOf(target)
@@ -480,6 +493,7 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	if ok && !c.disposed && c.isConnected(target) {
 		c.mouseDownDefault(target)
 		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) &&
+			!c.pressListBox(target, m) &&
 			(c.inControl(target) || !c.selectPress(target, m)) && !c.disposed {
 			c.dragPress(target, m, in)
 		}
@@ -545,9 +559,9 @@ func (c *Context) pressField(n *html.Node, m MouseInit) bool {
 	anchor := pos
 	switch {
 	case m.ClickCount >= 3:
-		anchor, pos = 0, utf16Len(c.controlValue(n))
+		anchor, pos = 0, utf16Len(c.fieldText(n))
 	case m.ClickCount == 2:
-		value := toUTF16(c.controlValue(n))
+		value := toUTF16(c.fieldText(n))
 		for anchor > 0 {
 			r, size := unitBefore(value, anchor)
 			if !isWordRune(r) {
@@ -664,6 +678,9 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	if c.mouse.slider != nil {
 		c.releaseSlider()
 	}
+	if c.mouse.list != nil {
+		c.releaseListBox()
+	}
 	if !c.disposed {
 		c.selectRelease(m)
 	}
@@ -724,7 +741,7 @@ func (c *Context) clickAfterRelease(pressed, target *html.Node, m MouseInit) {
 	if t == nil || t.Type != html.ElementNode {
 		return
 	}
-	if isFormControl(t) && c.isDisabled(t) {
+	if isFormControl(t) && !isTag(t, "fieldset") && c.isDisabled(t) {
 		return
 	}
 	if m.Button != 0 {
@@ -794,8 +811,14 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		x, y := c.elementScroll(p)
 		lo, hi := c.scrollRangeX(p, mx)
 		top, bottom := c.scrollRangeY(p, my)
-		nx, ny := math.Min(math.Max(x+dx, lo), hi), math.Min(math.Max(y+dy, top), bottom)
+		// the parts of a pixel add up
+		m := &c.mouse
+		if m.wheeled != p {
+			m.wheeled, m.wheelRest = p, [2]float64{}
+		}
+		nx, ny := math.Min(math.Max(x+dx+m.wheelRest[0], lo), hi), math.Min(math.Max(y+dy+m.wheelRest[1], top), bottom)
 		if nx != x || ny != y {
+			m.wheelRest = [2]float64{nx - c.snapScroll(nx), ny - c.snapScroll(ny)}
 			c.scrollElement(p, nx, ny, scrollByUser)
 			return
 		}
@@ -810,8 +833,14 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 	if dx == 0 && dy == 0 {
 		return
 	}
+	m := &c.mouse
+	if m.wheeled != nil {
+		m.wheeled, m.wheelRest = nil, [2]float64{}
+	}
 	sx, sy := c.windowScroll()
-	c.scrollViewport(sx+dx, sy+dy, scrollByUser)
+	nx, ny := sx+dx+m.wheelRest[0], sy+dy+m.wheelRest[1]
+	m.wheelRest = [2]float64{nx - c.snapScroll(nx), ny - c.snapScroll(ny)}
+	c.scrollViewport(nx, ny, scrollByUser)
 }
 
 // ViewportUserScrolls reports whether the user may scroll the viewport

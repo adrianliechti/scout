@@ -125,7 +125,7 @@ func lyShareable(n *html.Node) bool {
 		return false
 	}
 	switch n.Data {
-	case "img", "input", "textarea", "select", "button", "progress", "meter", "iframe":
+	case "img", "input", "textarea", "select", "option", "button", "progress", "meter", "iframe":
 		return false
 	}
 	return true
@@ -138,7 +138,7 @@ func lyHasState(n *html.Node) bool {
 		return false
 	}
 	switch n.Data {
-	case "img", "input", "textarea", "select":
+	case "img", "input", "textarea", "select", "option":
 		return true
 	}
 	return false
@@ -994,6 +994,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			if !isTag(n, "button", "input", "select", "textarea") { // as in Chrome
 				st.ContentImage, st.ContentDensity = s.contentImage(get("content"))
 			}
+			if isTag(n, "option") {
+				if bg, fg, ok := c.chosenColors(es, n); ok {
+					st.BgColor, st.Color = bg, fg
+				}
+			}
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
 			st.MenuList = s.c.cssMenuList(es)
@@ -1066,6 +1071,31 @@ func (s *lyStyler) nativeAppearance(es *cssElemStyle, n *html.Node, get func(str
 		}
 	}
 	return true
+}
+
+// chosenColors returns the colors of an option selected in a list box,
+// whatever the author's.
+func (c *Context) chosenColors(es *cssElemStyle, n *html.Node) (bg, fg color.NRGBA, ok bool) {
+	sel := c.selectOf(n)
+	if sel == nil || !layout.ListBox(sel) || !c.optionSelected(n) {
+		return bg, fg, false
+	}
+	dark, off := c.cssUsedDark(es), c.isDisabled(n) || c.isDisabled(sel)
+	bg, fg = color.NRGBA{0xce, 0xce, 0xce, 255}, color.NRGBA{0x10, 0x10, 0x10, 255}
+	if dark {
+		bg, fg = color.NRGBA{0x54, 0x54, 0x54, 255}, color.NRGBA{255, 255, 255, 255}
+	}
+	if c.focused == sel {
+		if fg = (color.NRGBA{255, 255, 255, 255}); off {
+			bg = color.NRGBA{0xc8, 0xc8, 0xc8, 255}
+		} else if bg = (color.NRGBA{0x19, 0x67, 0xd2, 255}); dark {
+			bg, fg = color.NRGBA{0x99, 0xc8, 0xff, 255}, color.NRGBA{0x3b, 0x3b, 0x3b, 255}
+		}
+	}
+	if off && c.focused != sel {
+		fg = lyColor(c.cssGet(es, "color"))
+	}
+	return bg, fg, true
 }
 
 var authorStyledControlProps = func() []string {
@@ -1206,7 +1236,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 			st.ControlText = c.controlValue(n) // (its thumb's position)
 		case "checkbox", "radio", "color", "hidden":
 		default:
-			v := c.controlValue(n)
+			v := c.fieldText(n)
 			if v == "" {
 				if ph, ok := getAttr(n, "placeholder"); ok {
 					st.ControlText, st.ControlPlaceholder = strings.ReplaceAll(ph, "\n", ""), true

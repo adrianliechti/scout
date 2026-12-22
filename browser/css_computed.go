@@ -107,6 +107,14 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		v, _ := c.cssCustom(es, name)
 		return v
 	}
+	if (name == "color" || name == "background-color") && pseudo == "" && isTag(n, "option") {
+		if bg, fg, ok := c.chosenColors(es, n); ok {
+			if name == "color" {
+				bg = fg
+			}
+			return cssRGBA{float64(bg.R), float64(bg.G), float64(bg.B), float64(bg.A) / 255}.String()
+		}
+	}
 	if p := cssProps[name]; p != nil && p.kind == pkAny && (cssBlockShorthands[name] != nil || cssWholeShorthands[name] != nil) {
 		return c.cssComputedShorthand(es, name)
 	}
@@ -273,7 +281,7 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return first
 	case "outline":
-		return get("outline-color") + " " + get("outline-style") + " " + get("outline-width")
+		return get("outline-width") + " " + get("outline-style") + " " + get("outline-color")
 	case "column-rule":
 		return get("column-rule-width") + " " + get("column-rule-style") + " " + get("column-rule-color")
 	case "flex":

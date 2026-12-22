@@ -140,27 +140,28 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 	if c.isRootScroller(n) {
 		sw, sh := c.scrollSize(documentElement(c.doc))
 		vw, vh := c.viewport()
-		return math.Max(0, sw-vw), math.Max(0, sh-vh), true
+		return math.Max(0, c.snapScroll(sw)-vw), math.Max(0, c.snapScroll(sh)-vh), true
 	}
 	b := c.lyBox(n).ScrollBox()
 	if b == nil || !b.IsScrollContainer() {
 		return 0, 0, false
 	}
 	c.layoutTree().UpdateScrollSizes()
-	mx, my := scrollRoom(b)
+	mx, my := c.scrollRoom(b)
 	return mx, my, true
 }
 
-// scrollRoom returns how far a scroll container scrolls in each direction.
-func scrollRoom(b *layout.Box) (x, y float64) {
+// scrollRoom returns how far a scroll container scrolls in each direction:
+// whole pixels of the device, as its content's and its own sizes are.
+func (c *Context) scrollRoom(b *layout.Box) (x, y float64) {
 	pr := b.PaddingBox()
-	return math.Max(0, b.ScrollW-pr.W), math.Max(0, b.ScrollH-pr.H)
+	return math.Max(0, c.snapScroll(b.ScrollW)-c.snapScroll(pr.W)), math.Max(0, c.snapScroll(b.ScrollH)-c.snapScroll(pr.H))
 }
 
 // scrollRange returns the scroll offsets of a scroll container: from 0, or
 // to 0 where its scroll origin is at its right or bottom.
-func scrollRange(b *layout.Box) (x0, x1, y0, y1 float64) {
-	x1, y1 = scrollRoom(b)
+func (c *Context) scrollRange(b *layout.Box) (x0, x1, y0, y1 float64) {
+	x1, y1 = c.scrollRoom(b)
 	if b.ScrollsRTL() {
 		x0, x1 = -x1, 0
 	}
@@ -234,6 +235,16 @@ func (c *Context) scrollElement(n *html.Node, x, y float64, by scrollKind) {
 	c.scrolled(n, by)
 }
 
+// snapScroll returns the scroll position nearest to v on the device's
+// pixels, where Chrome's scrollers stop.
+func (c *Context) snapScroll(v float64) float64 {
+	r := c.page.profile().DevicePixelRatio
+	if r <= 0 || math.IsInf(v, 0) {
+		return v
+	}
+	return math.Round(v*r) / r
+}
+
 // clampElementScroll returns the scroll position of an element nearest to
 // (x, y), if it is a scroll container.
 func (c *Context) clampElementScroll(n *html.Node, x, y float64) (float64, float64, bool) {
@@ -245,7 +256,7 @@ func (c *Context) clampElementScroll(n *html.Node, x, y float64) (float64, float
 		if math.IsNaN(v) {
 			return 0
 		}
-		return math.Min(math.Max(v, lo), hi)
+		return c.snapScroll(math.Min(math.Max(v, lo), hi))
 	}
 	lo, hi := c.scrollRangeX(n, mx)
 	top, bottom := c.scrollRangeY(n, my)
@@ -297,6 +308,16 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 // "nearest"). The target's scroll-margin widens it and each scroller's
 // scroll-padding narrows its scrollport.
 func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, nearestOnly bool) {
+	c.scrollRectIntoView(n, func(t *layout.Tree) layout.Rect {
+		r := t.BoundingRect(n)
+		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
+		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+	}, block, inline, behavior, nearestOnly)
+}
+
+// scrollRectIntoView scrolls the scrollers around n's box until a place in
+// it, which rect returns in a layout, is in view.
+func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layout.Rect, block, inline, behavior string, nearestOnly bool) {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
@@ -329,8 +350,8 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string,
 		}
 		return pos
 	}
-	// the target's box, widened by its scroll-margin, where the smooth
-	// scrolls of the scrollers in it bring it
+	// the target where the smooth scrolls of the scrollers around it
+	// bring it
 	var ahead [2]float64
 	// the scrollers in the target's way already scrolled, whose scrollports
 	// are what the ones around them bring into view
@@ -341,10 +362,8 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string,
 	}
 	var ports []port
 	target := func() layout.Rect {
-		r := t.BoundingRect(n)
+		r := rect(t)
 		r.X, r.Y = r.X-ahead[0], r.Y-ahead[1]
-		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
-		r = layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
 		for _, p := range ports {
 			b := t.Box(p.b).ScrollBox()
 			if b == nil {

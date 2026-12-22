@@ -501,27 +501,6 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	f, obl, size := p.controlFont(st)
 	text := st.ControlText
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	if listBox(b.Node) {
-		// a list box: the options, one per line
-		m := f.Metrics(size)
-		y := r.y0 + m.Ascent
-		// a row per option, as layout sizes them: line-height normal, at
-		// least 1.2em, and 1px of padding below
-		row := math.Max(m.LineHeight, 1.2*size) + p.s
-		for _, o := range options(b.Node) {
-			// 2px from the inline start
-			x := r.x0 + 2*p.s
-			if st.RTL {
-				x = r.x1 - 2*p.s - measure(f, size, o)
-			}
-			p.drawString(clip, o, f, obl, size, nil, x, y, 0, p.col(st.Color))
-			y += row
-			if y-m.Ascent > r.y1 {
-				break
-			}
-		}
-		return
-	}
 	y := p.centeredBaseline(f, size, r)
 	if !st.MenuList {
 		// appearance: none: just the text, from the content box's start
@@ -563,42 +542,6 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	pa.lineTo(cx-w-d, ty+d)
 	pa.close()
 	p.fillPath(dst, &pa, p.col(st.Color))
-}
-
-// listBox reports whether a select shows its options as a list box.
-func listBox(n *html.Node) bool {
-	_, multiple := attr(n, "multiple")
-	if sz, ok := attr(n, "size"); ok {
-		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
-			multiple = true
-		}
-	}
-	return multiple
-}
-
-func options(n *html.Node) []string {
-	var out []string
-	var walk func(c *html.Node)
-	walk = func(c *html.Node) {
-		for ch := c.FirstChild; ch != nil; ch = ch.NextSibling {
-			if ch.Type != html.ElementNode {
-				continue
-			}
-			if ch.Data == "option" {
-				var sb strings.Builder
-				for t := ch.FirstChild; t != nil; t = t.NextSibling {
-					if t.Type == html.TextNode {
-						sb.WriteString(t.Data)
-					}
-				}
-				out = append(out, strings.Join(strings.Fields(sb.String()), " "))
-			} else if ch.Data == "optgroup" {
-				walk(ch)
-			}
-		}
-	}
-	walk(n)
-	return out
 }
 
 // textField paints the same lines used by hit testing, including the

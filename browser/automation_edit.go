@@ -250,7 +250,6 @@ func (c *Context) CommitValue(n *html.Node, v string) error {
 	}
 	return c.edit(func() {
 		c.setControlValue(n, v)
-		c.dirty.set(n, true)
 		c.userValidity.set(n, true)
 		c.fireInputChange(n)
 	})

@@ -152,7 +152,7 @@ func (c *Context) clampViewportScroll(x, y float64) (float64, float64) {
 		if math.IsNaN(x) {
 			x = 0
 		}
-		return math.Min(math.Max(x, lo), mx), math.Min(clamp(y), my)
+		return c.snapScroll(math.Min(math.Max(x, lo), mx)), c.snapScroll(math.Min(clamp(y), my))
 	}
 	return clamp(x), clamp(y)
 }
@@ -357,7 +357,7 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 			continue
 		}
 		tree.UpdateScrollSizes()
-		x0, x1, y0, y1 := scrollRange(b)
+		x0, x1, y0, y1 := c.scrollRange(b)
 		o := ly.scroll.get(n)
 		y := o[1] + c.anchorMoved(tree, anchors, n, o[1])
 		if to := [2]float64{math.Min(math.Max(o[0], x0), x1), math.Min(math.Max(y, y0), y1)}; to != o {
@@ -379,7 +379,7 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 	if x, y := c.windowScroll(); (x != 0 || y != 0) && tree.Root != nil {
 		tree.UpdateScrollSizes()
 		vw, vh := c.viewport()
-		mx, my := math.Max(0, tree.Width-vw), math.Max(0, tree.Height-vh)
+		mx, my := math.Max(0, c.snapScroll(tree.Width)-vw), math.Max(0, c.snapScroll(tree.Height)-vh)
 		lo := 0.0
 		if tree.Root.ScrollsRTL() {
 			lo, mx = -mx, 0

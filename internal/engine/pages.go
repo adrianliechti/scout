@@ -45,25 +45,6 @@ const contextMenuJS = `function () {
 	});
 }`
 
-// scrollKeyJS scrolls the page for a key when no element has the focus,
-// and reports whether it did.
-const scrollKeyJS = `function (key, shift) {
-	const active = document.activeElement;
-	if (active && active !== document.body && active !== document.documentElement) return false;
-	const page = innerHeight * 0.875;
-	switch (key) {
-	case 'ArrowDown': scrollBy(0, 40); break;
-	case 'ArrowUp': scrollBy(0, -40); break;
-	case 'PageDown': scrollBy(0, page); break;
-	case 'PageUp': scrollBy(0, -page); break;
-	case ' ': scrollBy(0, shift ? -page : page); break;
-	case 'Home': scrollTo(0, 0); break;
-	case 'End': scrollTo(0, document.documentElement.scrollHeight); break;
-	default: return false;
-	}
-	return true;
-}`
-
 // captureJS describes the document for a picture of all of it (Tab.Capture,
 // as JSON): its size and its links, in CSS px of the document from where
 // the picture starts (left: the leftmost content of a right-to-left page).

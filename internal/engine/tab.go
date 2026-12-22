@@ -632,7 +632,14 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				c.KeyUp(k)
 				return
 			}
-			if !c.KeyDown(k) {
+			ok := c.KeyDown(k)
+			if c.KeyScrolled() && !c.Disposed() {
+				x, y := c.ViewportScroll()
+				t.mu.Lock()
+				t.smooth = &[2]float64{x, y}
+				t.mu.Unlock()
+			}
+			if !ok {
 				// The web view has to let the native paste through to
 				// obtain the text. Ignore it if the page took the key.
 				preventPaste = k.Modifiers&(2|4) != 0 && (k.Key == "v" || k.Key == "V")
@@ -644,22 +651,6 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 					item = c.Copy()
 				case "x", "X":
 					item = c.Cut()
-				}
-			}
-			// Keys that scroll the page when nothing has the focus.
-			switch k.Key {
-			case "ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End":
-				if k.Modifiers&^8 != 0 {
-					return
-				}
-				if _, y := c.ViewportUserScrolls(); y {
-					v, _ := c.CallFunction(scrollKeyJS, js.Undefined, js.StringValue(k.Key), js.Bool(k.Modifiers&8 != 0))
-					if v.Truthy() {
-						x, y := c.ViewportScroll()
-						t.mu.Lock()
-						t.smooth = &[2]float64{x, y}
-						t.mu.Unlock()
-					}
 				}
 			}
 		}) {

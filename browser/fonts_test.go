@@ -462,10 +462,10 @@ document.fonts.ready.then(() => {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// Arial's 0 is 0.556 em, Liberation Mono's (Courier New's) 0.6
-	if got := eval(t, p, `window.before`); got != "111.23046875" {
-		t.Errorf("10ch before the font loaded: %s, want Arial's 111.23046875", got)
+	if got := eval(t, p, `window.before`); got != "111.21875" {
+		t.Errorf("10ch before the font loaded: %s, want Arial's 111.21875", got)
 	}
-	if got, want := eval(t, p, `window.after`), "120.01953125 120.03125"; got != want {
+	if got, want := eval(t, p, `window.after`), "120.015625 120.03125"; got != want {
 		t.Errorf("10ch in the web font, and text in local(\"Courier New\"): %s, want %s", got, want)
 	}
 	for _, r := range site.fontRequests() {

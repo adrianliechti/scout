@@ -208,6 +208,17 @@ func (l Length) HasPct() bool {
 	return l.Kind == LengthFixed && (l.Pct != 0 || l.ZeroPct || l.Calc != nil || l.Anchor != nil)
 }
 
+// unit cuts a length to Chrome's layout units, 1/64 px.
+func unit(v float64) float64 {
+	if v == math.Trunc(v) {
+		return v
+	}
+	if v < 0 {
+		return math.Ceil(v*64-1e-6) / 64
+	}
+	return math.Floor(v*64+1e-6) / 64
+}
+
 // Resolve returns l against a percentage base; ok is false for keywords and
 // for percentages of an unknown (negative) base.
 func (l Length) Resolve(base float64) (float64, bool) {
@@ -228,15 +239,15 @@ func (l Length) Resolve(base float64) (float64, bool) {
 		if math.IsNaN(v) {
 			v = 0
 		}
-		return v, true
+		return unit(v), true
 	}
 	if l.Pct == 0 && !l.ZeroPct {
-		return l.Px, true
+		return unit(l.Px), true
 	}
 	if base < 0 {
 		return 0, false
 	}
-	return l.Px + l.Pct*base/100, true
+	return unit(l.Px + l.Pct*base/100), true
 }
 
 // Or resolves l, or returns def.

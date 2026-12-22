@@ -1,0 +1,61 @@
+select#a 10 30.1875 88.71875 62.5625 inline-block hidden scroll 62.5625px rgb(0, 0, 0)
+87,61,87,81
+option 11 31.1875 86.71875 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 11 51.375 86.71875 20.1875 0px 2px 1px 19.2px rgb(16, 16, 16) rgb(206, 206, 206) 400 nowrap auto
+option 11 71.5625 86.71875 20.1875 0px 2px 1px 19.2px rgb(128, 128, 128) rgba(0, 0, 0, 0) 400 nowrap auto
+option 11 91.75 86.71875 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#b 108.71875 10 86.890625 82.75 inline-block hidden scroll 82.75px rgb(0, 0, 0)
+85,81,85,109
+optgroup 109.71875 11 84.890625 60.5625 0px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 700 nowrap auto
+option 109.71875 31.1875 84.890625 20.1875 0px 2px 1px 20px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 109.71875 51.375 84.890625 20.1875 0px 2px 1px 20px 19.2px rgb(16, 16, 16) rgb(206, 206, 206) 400 nowrap auto
+option 109.71875 71.5625 84.890625 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+hr 109.71875 99.75 84.890625 0 0px 0px rgb(128, 128, 128) rgba(0, 0, 0, 0) 400 nowrap auto
+option 109.71875 99.75 84.890625 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#c 205.609375 22.75 200 70 inline-block hidden scroll 70px rgb(0, 0, 0)
+198,68,198,68
+option 211.609375 28.75 188 27.1875 4px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 211.609375 55.9375 188 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#d 420.0625 10 36.25 82.75 inline-block hidden scroll 82.75px rgb(0, 0, 0)
+34,81,34,81
+option 421.0625 11 34.25 20.1875 0px 2px 1px 19.2px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#e 501 54.75 2 38 inline-block hidden scroll 38px rgb(0, 0, 0)
+0,36,0,36
+select#f 10 104.75 43.8125 77 block hidden scroll 77px rgb(0, 0, 0)
+42,75,42,75
+option 11 105.75 41.8125 25 0px 2px 1px 24px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 0 0 0 0 0px 2px 1px 24px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#g 10 209 36.25 62.5625 inline-block hidden scroll 62.5625px rgb(128, 128, 128)
+34,61,34,81
+option 11 210 34.25 20.1875 0px 2px 1px 19.2px rgb(128, 128, 128) rgb(206, 206, 206) 400 nowrap auto
+optgroup 11 230.1875 34.25 40.375 0px 0px rgb(128, 128, 128) rgba(0, 0, 0, 0) 700 nowrap auto
+option 11 250.375 34.25 20.1875 0px 2px 1px 20px 19.2px rgb(128, 128, 128) rgba(0, 0, 0, 0) 400 nowrap auto
+option 11 270.5625 34.25 20.1875 0px 2px 1px 19.2px rgb(128, 128, 128) rgba(0, 0, 0, 0) 400 nowrap auto
+select#h 60.703125 211.3125 62.5625 60.25 inline-block scroll hidden 60.25px rgb(0, 0, 0)
+61,58,61,58
+option 102.078125 212.3125 20.1875 58.25 2px 0px 2px 1px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 81.890625 212.3125 20.1875 58.25 2px 0px 2px 1px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 61.703125 212.3125 20.1875 58.25 2px 0px 2px 1px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+select#i 133.265625 191.75 70 79.8125 inline-block scroll hidden 79.8125px rgb(0, 0, 0)
+68,78,84,78
+option 177.265625 192.75 25 77.8125 2px 0px 2px 1px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 143.265625 192.75 34 77.8125 5px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+option 118.265625 192.75 25 77.8125 2px 0px 2px 1px 0px rgb(0, 0, 0) rgba(0, 0, 0, 0) 400 nowrap auto
+optgroup#j 10 283.5625 980 42
+option 10 304.5625 980 21
+option 11 31.1875 86.71875 20.1875 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+option 11 51.375 86.71875 20.1875 rgb(255, 255, 255) rgb(25, 103, 210)
+option 11 71.5625 86.71875 20.1875 rgb(128, 128, 128) rgba(0, 0, 0, 0)
+option 11 91.75 86.71875 20.1875 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+option 11 31.1875 86.71875 20.1875 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+option 11 51.375 86.71875 20.1875 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+option 11 71.5625 86.71875 20.1875 rgb(128, 128, 128) rgb(206, 206, 206)
+option 11 91.75 86.71875 20.1875 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+20
+20
+-0.8125
+option Two, longer
+option In b
+option One
+select undefined
+select undefined

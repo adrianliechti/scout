@@ -262,19 +262,26 @@ func (c *Context) KeyDown(k KeyInit) bool {
 	if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keydown", k)) || c.disposed {
 		return false
 	}
-	if k.Key == " " && isButtonLike(t) {
+	if k.Key == " " && k.Modifiers&^modShift == 0 && c.clickedByKeys(t) {
 		c.spaceTarget = t // Space activates it when it goes up
 	}
-	if c.sliderKey(t, k) {
+	if c.controlKey(t, k) || c.disposed {
 		return false
 	}
 	if k.Text != "" && k.Modifiers&(2|4) == 0 {
 		if !c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keypress", k)) || c.disposed {
 			return false
 		}
-		if k.Text == "\r" || k.Text == "\n" {
+		switch {
+		case c.controlChar(t, k):
+			return false
+		case k.Text == "\r" || k.Text == "\n":
 			c.enterKey(t)
-		} else {
+		case k.Text == " " && !c.selReadWrite(t):
+			if c.spaceTarget == nil && k.Modifiers&modAlt == 0 {
+				c.scrollKey(k)
+			}
+		default:
 			c.InsertText(k.Text)
 		}
 		return true
@@ -292,8 +299,10 @@ func (c *Context) KeyDown(k KeyInit) bool {
 		}
 	case "Tab":
 		c.moveFocus(k.Modifiers&8 != 0)
-	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":
-		c.moveCaret(t, k)
+	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown":
+		if !c.moveCaret(t, k) {
+			c.scrollKey(k)
+		}
 	case "a", "A":
 		if k.Modifiers == 2 || k.Modifiers == 4 {
 			c.SelectAll()
@@ -310,7 +319,7 @@ func (c *Context) SelectAll() {
 		return
 	}
 	if hasSelectableText(t) {
-		c.selectFrom(t, 0, utf16Len(c.controlValue(t)))
+		c.selectFrom(t, 0, utf16Len(c.fieldText(t)))
 		return
 	}
 	if !c.isEditable(t) {
@@ -337,7 +346,7 @@ func (c *Context) KeyUp(k KeyInit) {
 	ok := c.dispatch(c.wrap(t).Object(), c.keyboardEvent("keyup", k))
 	space := c.spaceTarget
 	c.spaceTarget = nil
-	if ok && k.Key == " " && space == t && !c.disposed {
+	if ok && k.Key == " " && space == t && !c.disposed && (inputType(t) != "radio" || !c.isChecked(t)) {
 		c.keyboardClick(t)
 	}
 }
@@ -355,6 +364,14 @@ func isButtonLike(n *html.Node) bool {
 		return true
 	}
 	return false
+}
+
+// clickedByKeys reports whether Space and Enter click n.
+func (c *Context) clickedByKeys(n *html.Node) bool { return isButtonLike(n) || isMainSummary(n) }
+
+// isMainSummary reports whether n is the summary of its details.
+func isMainSummary(n *html.Node) bool {
+	return isTag(n, "summary") && isTag(n.Parent, "details") && firstChildTag(n.Parent, "summary") == n
 }
 
 // InsertText inserts text at the caret of the focused editable element,
@@ -380,9 +397,17 @@ func (c *Context) insertWithData(text, inputType, data string, entries js.Value)
 		ins := normalizeNewlines(text)
 		if isTag(t, "input") {
 			ins = strings.ReplaceAll(ins, "\n", "")
+			if strings.EqualFold(attr(t, "type"), "number") {
+				v := c.fieldText(t)
+				i := byteOffset16(v, start)
+				if ins = numberText(v[:i], ins, v[i+byteOffset16(v[i:], end-start):]); ins == "" {
+					return
+				}
+				data = ins
+			}
 		}
 		if ml, ok := parseHTMLInt(attr(t, "maxlength")); ok && ml >= 0 {
-			room := int(ml) - (utf16Len(c.controlValue(t)) - (end - start))
+			room := int(ml) - (utf16Len(c.fieldText(t)) - (end - start))
 			if room <= 0 {
 				return
 			}
@@ -415,6 +440,7 @@ func (c *Context) insertWithData(text, inputType, data string, entries js.Value)
 	}
 	c.inputWithData(t, "input", inputType, data, entries)
 	c.selectionChanged()
+	c.showCaret(t)
 }
 
 // A page can move the selection outside the editor in an event handler.
@@ -444,7 +470,7 @@ func (c *Context) deleteText(t *html.Node, backward bool) {
 			other := b.Field.Step(start, !backward)
 			start, end = min(start, other), max(end, other)
 		} else {
-			val := toUTF16(c.controlValue(t))
+			val := toUTF16(c.fieldText(t))
 			if backward && start > 0 {
 				_, size := unitBefore(val, start)
 				start -= size
@@ -467,39 +493,72 @@ func (c *Context) deleteText(t *html.Node, backward bool) {
 	c.editField(t, start, end, "", it, "")
 }
 
+// setTyped sets the text of a field as its user does.
+func (c *Context) setTyped(n *html.Node, text string) {
+	if _, ok := c.edited.lookup(n); !ok {
+		c.edited.set(n, c.controlValue(n))
+	}
+	v := text
+	if isTag(n, "input") {
+		switch t := inputType(n); t {
+		case "number":
+			v = c.sanitize(n, t, strings.TrimSuffix(text, "."))
+		case "email", "url":
+			v = c.sanitize(n, t, text)
+		}
+	}
+	c.values.set(n, v)
+	if v != text {
+		c.hstate().typed.set(n, text)
+	} else {
+		c.hstate().typed.del(n)
+	}
+}
+
 // editField replaces a UTF-16 range without re-encoding the whole value.
 func (c *Context) editField(t *html.Node, start, end int, text, inputType, data string) {
-	val := c.controlValue(t)
+	val := c.fieldText(t)
 	i := byteOffset16(val, start)
 	j := i + byteOffset16(val[i:], end-start)
-	c.values.set(t, val[:i]+text+val[j:])
+	c.setTyped(t, val[:i]+text+val[j:])
 	pos := start + utf16Len(text)
 	c.selection.set(t, [2]int{pos, pos})
 	c.hstate().selDir.del(t)
-	c.dirty.set(t, true)
 	c.userValidity.set(t, true)
 	c.lyStateChanged(t)
 	c.fireInputEvent(t, "input", inputType, data)
 	c.scheduleSelectionChange(t)
+	c.showCaret(t)
 	if hasAttr(t, "list") && c.focused == t {
 		c.suggest(t, inputType != "insertReplacementText")
 	}
 }
 
-func (c *Context) moveCaret(t *html.Node, k KeyInit) {
-	if !hasSelectableText(t) {
-		return
+// moveCaret moves the caret of a text field for a key, and reports
+// whether the key is the field's.
+func (c *Context) moveCaret(t *html.Node, k KeyInit) bool {
+	if !hasSelectableText(t) || k.Modifiers&modShift == 0 && (c.isDisabled(t) || hasAttr(t, "readonly")) {
+		return false
 	}
 	b := c.lyBox(t)
-	if b == nil || b.Field == nil || b.Style.ControlPlaceholder {
-		return
+	if b == nil || b.Field == nil {
+		return false
+	}
+	if b.Style.ControlPlaceholder {
+		return true
 	}
 	field := b.Field
 	anchor, pos := c.selectionEnds(t)
 	extend := k.Modifiers&8 != 0
+	from := pos
 	row := field.LineAt(pos)
 	line := field.Lines[row]
 	key := k.Key
+	if key == "PageUp" || key == "PageDown" {
+		if len(field.Lines) == 1 && !isTag(t, "textarea") || k.Modifiers&(modAlt|modCtrl|modMeta) != 0 {
+			return false
+		}
+	}
 	if wm := b.Style.WritingMode; wm.Vertical() {
 		// the arrows along vertical lines move along them, the others
 		// to the next or previous line
@@ -565,15 +624,47 @@ func (c *Context) moveCaret(t *html.Node, k KeyInit) {
 		} else {
 			pos = field.Lines[row].OffsetNear(line.XAt(pos))
 		}
+	case "PageUp", "PageDown":
+		// as many lines as show but for one, or an eighth
+		size := b.PaddingBox().H
+		if b.Style.WritingMode.Vertical() {
+			size = b.PaddingBox().W
+		}
+		by := size * .875
+		if c.onMac() {
+			by = max(by, size-40)
+		}
+		x := line.XAt(pos)
+		n := max(1, int(by/field.LineHeight))
+		if key == "PageUp" {
+			n = -n
+		}
+		to := min(max(row+n, 0), len(field.Lines)-1)
+		switch {
+		case to != row:
+			pos = field.Lines[to].OffsetNear(x)
+		case key == "PageUp":
+			pos = 0
+		default:
+			pos = field.Lines[row].End
+		}
+		if pos == from && (extend || anchor == from) {
+			return false // the page scrolls
+		}
 	case "Home":
 		pos = line.Start
 	case "End":
 		pos = line.End
 	}
+	moved := pos != from || !extend && anchor != from
 	if !extend {
 		anchor = pos
 	}
 	c.selectFrom(t, anchor, pos)
+	if moved {
+		c.showCaret(t)
+	}
+	return true
 }
 
 func (c *Context) enterKey(t *html.Node) {
@@ -585,7 +676,7 @@ func (c *Context) enterKey(t *html.Node) {
 		c.insertTextAs("\n", "insertParagraph", "")
 		return
 	}
-	if isTag(t, "a") && hasAttr(t, "href") || isButtonLike(t) && !isCheckable(t) {
+	if isTag(t, "a") && hasAttr(t, "href") || c.clickedByKeys(t) && !isCheckable(t) {
 		c.keyboardClick(t)
 		return
 	}
@@ -593,6 +684,13 @@ func (c *Context) enterKey(t *html.Node) {
 		if isTextLike(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
 			// a line break a single line control drops
 			c.fireInputEvent(t, "beforeinput", "insertLineBreak", "")
+		}
+		if inputType(t) == "search" {
+			c.post(func() {
+				if !c.disposed {
+					c.fire(t, "search", true, false)
+				}
+			})
 		}
 		c.commitChange(t)
 		form := c.formOwner(t)
@@ -612,11 +710,14 @@ func (c *Context) enterKey(t *html.Node) {
 	}
 }
 
-// commitChange fires change if the value was edited since focus.
+// commitChange ends the user's editing of a field: change fires if its
+// value is another than before.
 func (c *Context) commitChange(n *html.Node) {
-	if c.dirty.get(n) {
-		c.dirty.del(n)
-		c.fire(n, "change", true, false)
+	if before, ok := c.edited.lookup(n); ok {
+		c.edited.del(n)
+		if c.controlValue(n) != before {
+			c.fire(n, "change", true, false)
+		}
 	}
 }
 
@@ -642,9 +743,6 @@ func (c *Context) moveFocus(backward bool) {
 		if n == c.focused {
 			idx = i
 		}
-	}
-	if c.focused != nil {
-		c.commitChange(c.focused)
 	}
 	switch {
 	case backward && idx == -1:

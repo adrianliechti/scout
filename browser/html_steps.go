@@ -188,6 +188,7 @@ func (c *Context) inputTypeChanged(n *html.Node, oldAttr *string) {
 	oldMode, newMode := valueMode(oldType), valueMode(newType)
 	hs := c.hstate()
 	before := c.controlValue(n)
+	c.hstate().typed.del(n)
 	tmp := &html.Node{Type: html.ElementNode, Data: "input"}
 	setAttrRaw(tmp, "type", oldType)
 	selectable := selectionAPIApplies(tmp)
