@@ -221,6 +221,29 @@ func findByID(n *html.Node, id string) *html.Node {
 	return nil
 }
 
+// The overflow of the body is the viewport's while the root has none: when
+// the root gets some, the body's is its own, and its margins no longer
+// collapse with those in it.
+func TestLayoutBodyOverflow(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><style>body { margin: 8px; overflow: hidden } p { margin: 20px 0; height: 10px }</style><body><p id=q></p></body>`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{
+		{`document.body.offsetHeight`, "10"},
+		{`document.documentElement.style.overflow = 'hidden'; document.body.offsetHeight`, "50"},
+		{`document.documentElement.style.color = 'red'; document.body.offsetHeight`, "50"},
+		{`document.documentElement.style.overflow = ''; document.body.offsetHeight`, "10"},
+		{`document.body.style.overflow = 'visible'; document.documentElement.style.overflow = 'hidden'; document.body.offsetHeight`, "10"},
+	} {
+		if got := eval(t, p, tc[0]); got != tc[1] {
+			t.Errorf("%s = %s, want %s", tc[0], got, tc[1])
+		}
+	}
+}
+
 // TestLayoutKeptOnInertChange checks that changes no style and no layout
 // reads keep the computed layout, and that the others recompute it.
 func TestLayoutKeptOnInertChange(t *testing.T) {
@@ -316,8 +339,9 @@ func TestCSSInlineStyleKeepsMatches(t *testing.T) {
 	var kept bool
 	p.Do(func(c *Context) {
 		c.Evaluate(`document.body.offsetWidth`)
-		c.Evaluate(`p.style.paddingLeft = '3px'`)
+		c.Evaluate(`p.style.color = 'red'`)
 		kept = c.css.matchKept[findByID(c.doc, "c")] && !c.css.matchKept[findByID(c.doc, "p")]
+		c.Evaluate(`p.style.color = ''`)
 	})
 	if !kept {
 		t.Error("the matched rules below the element are not kept")

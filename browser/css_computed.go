@@ -592,20 +592,28 @@ func cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
 // cssCustom returns the computed value of a custom property.
 func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	key := name
-	if v, ok := es.values()[key]; ok {
+	v, ok := es.inherited[key]
+	if !ok {
+		v, ok = es.values()[key]
+	}
+	if ok {
 		if v == cssInvalidCustom {
 			return "", false
 		}
 		return v, true
 	}
 	if !es.begin(key) {
-		return "", false // cycle: invalid at computed-value time
+		// a cycle: each of its properties is invalid at computed-value
+		// time, whatever their fallbacks
+		i := slices.Index(es.inProgress, key)
+		es.cyclic = append(es.cyclic, es.inProgress[i:]...)
+		return "", false
 	}
 	defer es.end(key)
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
-	var v string
+	v = ""
 	valid := true
 	own := true // v is not the parent's computed value
 	if !ok {
@@ -645,14 +653,27 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			v, valid, own = reg.initial, true, true
 		}
 	}
+	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
+		if es.cyclic = slices.DeleteFunc(es.cyclic, func(p string) bool { return p == key }); own {
+			valid = false
+		}
+	}
+	vals := es.inherited
+	switch {
+	case own:
+		vals = es.values()
+	case vals == nil:
+		vals = map[string]string{}
+		es.inherited = vals
+	}
 	if !valid {
-		es.values()[key] = cssInvalidCustom
+		vals[key] = cssInvalidCustom
 		return "", false
 	}
 	if own && reg != nil && reg.syntax == "<color>" {
 		v = c.cssRegisteredColor(es, v)
 	}
-	es.values()[key] = v
+	vals[key] = v
 	return v, true
 }
 

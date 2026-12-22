@@ -68,7 +68,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		return e.ls
 	}
 	es := s.c.cssStyleOf(n, "")
-	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") {
+	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
@@ -103,6 +103,16 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	}
 	s.styles[n] = lyEntry{es, ls}
 	return ls
+}
+
+// bodyOverflows reports whether n is a body whose overflow is the
+// viewport's or its own depending on that of the root, which is styled again.
+func (s *lyStyler) bodyOverflows(n *html.Node, es *cssElemStyle) bool {
+	if !isTag(n, "body") {
+		return false
+	}
+	_, root := s.old[n.Parent]
+	return root && (s.c.cssGet(es, "overflow-x") != "visible" || s.c.cssGet(es, "overflow-y") != "visible")
 }
 
 // lyShareable reports whether n's layout style depends only on its

@@ -454,7 +454,7 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 		if before == nil {
 			before = a.last[n]
 		}
-		if before == nil || old != nil && cssSameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
+		if before == nil || old != nil && old.changed == nil && cssSameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
 			a.last[n] = es
 			return
 		}
@@ -1840,7 +1840,10 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 	}
 	// the inherited values that changed, and the declared ones that may be
 	// relative to them (em, currentcolor, var())
-	if ch := c.cssInheritedChanges(before.parent, base.parent); len(ch) > 0 {
+	if ch := c.cssInheritedChanges(before.parent, base.parent); len(ch) > 0 || before.changed != nil {
+		for name := range before.changed {
+			add(name)
+		}
 		for _, name := range ch {
 			add(name)
 		}
@@ -1869,15 +1872,18 @@ func (c *Context) cssInheritedChanges(bp, np *cssElemStyle) []string {
 	// only what the declarations that differ set, and what bp and np inherit
 	// themselves, can change, and what is relative to it
 	may := map[string]bool{}
-	set := func(b *cssDeclBlock) {
-		note := func(name string) {
-			if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
-				name = l
-			}
-			if info := cssProps[name]; info != nil && info.inherited || strings.HasPrefix(name, "--") {
-				may[name] = true
-			}
+	note := func(name string) {
+		if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
+			name = l
 		}
+		if info := cssProps[name]; info != nil && info.inherited || strings.HasPrefix(name, "--") {
+			may[name] = true
+		}
+	}
+	for name := range bp.changed {
+		note(name)
+	}
+	set := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
 			note(e.name)
 			if e.shorthand != "" {

@@ -136,6 +136,9 @@ type cssDeclBlock struct {
 	version      int
 	// quirks: parsed for a quirks mode document (the unitless length quirk)
 	quirks bool
+	// the custom properties it reads (varNames)
+	vars      []string
+	varsKnown bool
 }
 
 type cssExpanded struct {
@@ -155,7 +158,7 @@ func (b *cssDeclBlock) clone() *cssDeclBlock {
 
 func (b *cssDeclBlock) touch() {
 	b.version++
-	b.expanded = nil
+	b.expanded, b.varsKnown = nil, false
 }
 
 func (b *cssDeclBlock) find(name string) int {

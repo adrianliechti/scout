@@ -1207,7 +1207,24 @@ type cssElemStyle struct {
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
 	dropped    bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
 	inProgress []string      // the properties being computed (cycles), innermost last
+	cyclic     []string      // those of them in a cycle
+
+	// the values of custom properties inherited so far. (Not in vals: the
+	// elements that share those may be below others that declare them, when
+	// no declaration of theirs reads them.)
+	inherited map[string]string
+	// env tells apart, for the elements that inherit from this one and one
+	// with the same vals, other values of the custom properties inherited
+	env *cssEnv
+	// changed are the properties whose values changed with those of an
+	// ancestor, though the element matches the same declarations; kept that
+	// elements that inherit from this one kept their styles (cssDeclWalk)
+	changed map[string]bool
+	kept    bool
 }
+
+// cssEnv is an identity (cssElemStyle.env).
+type cssEnv struct{ _ byte }
 
 // begin marks prop as being computed, reporting false when it is already
 // (a cycle). The properties being computed at once are few (a value
@@ -1283,13 +1300,15 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 	} else {
 		es.matched = c.cssMatch(n, pseudo)
 	}
-	es.parent = c.cssParentStyle(es)
+	if es.parent = c.cssParentStyle(es); es.parent != nil {
+		es.env = es.parent.env
+	}
 	if st.anim != nil || st.transRules {
 		c.cssAnimApply(st, es, before)
 	}
 	if old != nil && st.reuseStyle(old, es) {
 		old.parent, old.matched, old.base = es.parent, es.matched, es.base // (the rules' order may be another)
-		old.dropped = false
+		old.dropped, old.kept, old.env = false, false, es.env
 		st.putStyle(old)
 		return old
 	}
@@ -1297,6 +1316,9 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 		c.cssShare(st, es)
 	}
 	if old != nil {
+		if old.kept {
+			c.cssReparent(old, es)
+		}
 		st.standIn(old, es)
 	}
 	return es
@@ -1334,7 +1356,7 @@ func (st *cssState) takeStale(n *html.Node, pseudo string) *cssElemStyle {
 // changes discard the dropped styles. Keeping the old style keeps its
 // computed values, and the layout styles mapped from it (layout_style.go).
 func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
-	return st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
+	return old.changed == nil && st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
 }
 
 // cssSameMatched reports whether two lists have the same declarations in the
@@ -1425,7 +1447,7 @@ func (st *cssState) sameInherited(old, es *cssElemStyle) bool {
 		return true
 	}
 	si, ok := st.standIns[es.parent]
-	return ok && si.old == old.parent && !cssInheritsAny(es.matched, si.changed)
+	return ok && si.old == old.parent && len(cssInherited(es.matched, si.changed)) == 0
 }
 
 // cssStandIn is a style replacing a dropped style old of the same element
@@ -1451,8 +1473,14 @@ func (st *cssState) standIn(old, es *cssElemStyle) {
 			if !cssChildBlind(e.name) {
 				return
 			}
-			changed[e.name] = true
+			changed[cssFamily(e.name)] = true
 		}
+	}
+	for name := range old.changed {
+		if !cssChildBlind(name) {
+			return
+		}
+		changed[cssFamily(name)] = true
 	}
 	if st.standIns == nil || len(st.standIns) >= cssMaxStale {
 		st.standIns = map[*cssElemStyle]cssStandIn{}
@@ -1477,21 +1505,28 @@ func cssChildBlind(prop string) bool {
 	return !strings.HasPrefix(prop, "text-decoration") && !strings.HasPrefix(prop, "container")
 }
 
-// cssInheritsAny reports whether the declarations may give one of props
-// the parent's value: inherit, or a var() that may give inherit.
-func cssInheritsAny(matched []cssMatched, props map[string]bool) bool {
-	if len(props) == 0 {
-		return false
-	}
-	for _, m := range matched {
-		for _, e := range m.block.longhands() {
-			if props[e.name] &&
-				(e.shorthand != "" || cssHasVarText(e.value) || strings.Contains(strings.ToLower(e.value), "inherit")) {
-				return true
-			}
+// cssReparent has the styles of the elements that inherit from the element
+// of old and kept theirs (cssInvalidator.styleAttr) inherit from es.
+func (c *Context) cssReparent(old, es *cssElemStyle) {
+	st, n := c.css, es.n
+	child := func(ch *html.Node) {
+		if s := st.styles[ch]; s != nil && s.parent == old {
+			s.parent = es
 		}
 	}
-	return false
+	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		child(ch)
+	}
+	if sr := c.shadowRoots.get(n); sr != nil {
+		for ch := sr.FirstChild; ch != nil; ch = ch.NextSibling {
+			child(ch)
+		}
+	}
+	if isSlot(n) {
+		for _, ch := range c.slottables(n) {
+			child(ch)
+		}
+	}
 }
 
 // cssNoShare turns style sharing off (tests compare with it).
@@ -1501,6 +1536,7 @@ var cssNoShare bool
 // parent's values and its matched declarations.
 type cssShareKey struct {
 	parent  *cssVals
+	env     *cssEnv
 	ns      string
 	matched string
 	cq      *html.Node // the nearest query container, on pages with any
@@ -1529,7 +1565,7 @@ func (c *Context) cssShare(st *cssState, es *cssElemStyle) {
 	}
 	ps := c.cssStyleOf(p, "")
 	ps.values()
-	k := cssShareKey{parent: ps.vals, ns: n.Namespace, matched: cssMatchedKey(es.matched)}
+	k := cssShareKey{parent: ps.vals, env: ps.env, ns: n.Namespace, matched: cssMatchedKey(es.matched)}
 	if c.cssUsesContainers(st) {
 		k.cq = c.cssNearestContainer(n)
 	}

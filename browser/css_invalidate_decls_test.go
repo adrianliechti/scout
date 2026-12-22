@@ -1,0 +1,204 @@
+package browser
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Writing a style attribute drops the styles of the elements that read what
+// it changes, no others.
+func TestCSSInlineStyleDrops(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	src := `<!DOCTYPE html><style>
+#b { width: var(--w, 10px) }
+#c { color: var(--c, red) }
+#e { --own: calc(var(--w) * 2) }
+#f { height: var(--own, 5px) }
+#g { padding: inherit }
+#h { padding-left: inherit }
+#i::before { content: var(--t, "x") }
+#j { --w: 7px }
+</style><body><div id=a><div id=b><p id=b1>b</p></div><div id=c><p id=c1>c</p></div><div id=d><p id=d1></p></div>
+<div id=e><p id=f>f</p></div><div id=g><p id=h>h</p><p id=h1>h</p></div><div id=i>i</div><div id=j><p id=j1></p></div></div></body>`
+	if err := p.SetContent(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ js, want string }{
+		{`a.style.maxWidth = '500px'`, "a"},
+		{`a.style.margin = '3px'`, "a"},
+		{`a.style.setProperty('--x', '1px')`, "a"},
+		{`a.style.setProperty('--w', '20px')`, "a b e f"},
+		{`a.style.setProperty('--w', '20px')`, ""},
+		{`a.style.setProperty('--w', '30px')`, "a b e f"},
+		{`a.style.setProperty('--c', 'blue')`, "a c c1"},
+		{`a.style.setProperty('--t', '"y"')`, "a i"},
+		{`a.style.setProperty('--own', '9px')`, "a f"},
+		{`a.style.paddingLeft = '9px'`, "a g h"},
+		{`g.style.color = 'red'`, "g h h1"},
+		{`a.removeAttribute('style')`, "a b c c1 e f g h i"},
+	} {
+		var got []string
+		p.Do(func(c *Context) {
+			c.Evaluate(`document.body.offsetWidth`)
+			ids := strings.Fields("a b b1 c c1 d d1 e f g h h1 i j j1")
+			for _, id := range ids {
+				if c.css.styles[findByID(c.doc, id)] == nil {
+					t.Fatalf("%s has no style", id)
+				}
+			}
+			c.Evaluate(tc.js)
+			for _, id := range ids {
+				if c.css.styles[findByID(c.doc, id)] == nil {
+					got = append(got, id)
+				}
+			}
+		})
+		if g := strings.Join(got, " "); g != tc.want {
+			t.Errorf("%s drops %q, want %q", tc.js, g, tc.want)
+		}
+	}
+}
+
+// Styles and layouts kept up to date across random changes of style
+// attributes equal those computed from scratch: with custom properties that
+// elements declare from others, explicit inheritance, generated content,
+// shadow trees and slots, elements that share their computed values.
+func TestCSSInlineStyleRandom(t *testing.T) {
+	defer func(v bool) { lyVerify = v }(lyVerify)
+	lyVerify = true
+	rules := []string{
+		`.a { width: var(--w, 40px); --q: calc(var(--w, 1px) + 1px) }`,
+		`.b { color: var(--c, red); border: 1px solid }`,
+		`.c { margin: inherit; border-width: inherit; border-style: inherit }`,
+		`.d { --w: 11px; padding-left: var(--q, 2px) }`,
+		`.e::before { content: var(--t, "e"); width: var(--w); padding: inherit; display: inline-block }`,
+		`.f { font-size: var(--fs, 13px); height: 2em }`,
+		`.g { --c: var(--c2, green); --t: "g" attr(id) }`,
+		`.h { display: var(--d, block); overflow: inherit; background: var(--bg) }`,
+		`.i { padding: var(--p, 1px 2px); --c2: inherit }`,
+		`.x .y { margin-left: var(--w) } .y { --fs: initial }`,
+		`.j { --w: var(--q); min-width: var(--w) }`,
+		`section { position: relative; left: var(--w) }`,
+	}
+	decls := []string{"--w", "3px", "--w", "17px", "--q", "9px", "--c", "blue", "--c", "rgb(1, 2, 3)", "--c2", "lime", "--t", `"t"`, "--t", `"tt"`,
+		"--fs", "19px", "--fs", "9px", "--d", "inline-block", "--d", "none", "--bg", "yellow", "--p", "4px", "--p", "inherit", "--none", "1",
+		"margin", "5px", "margin-top", "2px", "margin-inline-start", "8px", "margin-left", "1px", "border", "2px solid red", "border-style", "dotted",
+		"padding", "6px", "padding-left", "var(--w)", "overflow", "hidden", "max-width", "90px", "color", "purple", "color", "var(--c)", "font-size", "21px",
+		"display", "flex", "--w", "var(--q, 5px)", "--w", "inherit", "width", "inherit", "background", "red", "opacity", "0.5"}
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "x", "y", "j"}
+	tags := []string{"div", "section", "span", "x-s", "p"}
+	props := []string{"--w", "--q", "--c", "--c2", "--t", "--fs", "--d", "--p", "--none", "width", "color", "margin-left", "margin-top", "border-top-width", "border-left-color",
+		"padding-left", "padding-top", "font-size", "height", "display", "overflow-x", "background-color", "min-width", "left", "max-width", "opacity"}
+	dump := `(() => { const ps = ["` + strings.Join(props, `", "`) + `"], out = [];
+const walk = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; for (const q of [undefined, '::before']) { const s = getComputedStyle(e, q); out.push(out.length + e.localName + '.' + e.className + (q || '') + ': ' + ps.map(p => p + '=' + s.getPropertyValue(p)).join(';') + (q ? '' : ';box=' + [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight])) } if (e.shadowRoot) walk(e.shadowRoot) } };
+walk(document.documentElement); return out.join('\n') })()`
+	seeds := uint64(60)
+	if testing.Short() {
+		seeds = 15
+	}
+	const shards = 4
+	for shard := range uint64(shards) {
+		t.Run(fmt.Sprint(shard), func(t *testing.T) {
+			t.Parallel()
+			_, p := newTestPage(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
+			defer cancel()
+			for seed := shard + 1; seed <= seeds; seed += shards {
+				r := rand.New(rand.NewPCG(seed, 11))
+				pick := func(vs []string) string { return vs[r.IntN(len(vs))] }
+				style := strings.Join(rules, "\n")
+				var tree func(sb *strings.Builder, depth int)
+				tree = func(sb *strings.Builder, depth int) {
+					for range 1 + r.IntN(3) {
+						tag := pick(tags)
+						fmt.Fprintf(sb, `<%s class="%s %s"`, tag, pick(names), pick(names))
+						if r.IntN(6) == 0 {
+							i := r.IntN(len(decls)/2) * 2
+							fmt.Fprintf(sb, ` style='%s: %s'`, decls[i], decls[i+1])
+						}
+						sb.WriteString(">")
+						if depth < 5 && r.IntN(3) > 0 {
+							tree(sb, depth+1)
+						}
+						fmt.Fprintf(sb, "t</%s>", tag)
+					}
+				}
+				var body, shadow strings.Builder
+				tree(&body, 0)
+				tree(&shadow, 3)
+				if err := p.SetContent(ctx, `<!DOCTYPE html><style>`+style+`</style><body>`+body.String()+`</body>`); err != nil {
+					t.Fatal(err)
+				}
+				setup := fmt.Sprintf(`globalThis.all = () => { const l = [document.documentElement, document.body], w = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; l.push(e); if (e.shadowRoot) w(e.shadowRoot) } }; w(document.body); return l };
+for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' }).innerHTML = %q; 0`, `<style>`+style+` :host { --c: var(--c2) } ::slotted(*) { padding-top: var(--w) }</style><div class=a><slot class=b></slot></div>`+strings.ReplaceAll(shadow.String(), "x-s", "p"))
+				steps := []string{setup}
+				run := func(c *Context, js string) string {
+					v, err := c.Evaluate(js)
+					if err != nil {
+						t.Fatalf("seed %d: %s: %v", seed, js, err)
+					}
+					return v.String()
+				}
+				p.Do(func(c *Context) { run(c, setup) })
+				for step := range 40 {
+					var js string
+					el := fmt.Sprintf(`all()[%d %% all().length]`, []int{r.IntN(3), r.IntN(1000)}[r.IntN(2)])
+					i := r.IntN(len(decls)/2) * 2
+					switch k := r.IntN(16); {
+					case k < 9:
+						js = fmt.Sprintf(`%s.style.setProperty(%q, %q)`, el, decls[i], decls[i+1])
+					case k < 11:
+						js = fmt.Sprintf(`%s.style.removeProperty(%q)`, el, decls[i])
+					case k < 12:
+						js = fmt.Sprintf(`%s.className = '%s %s'`, el, pick(names), pick(names))
+					case k < 13:
+						js = fmt.Sprintf(`{ const a = %s, b = all()[%d %% all().length]; if (a.parentNode.parentNode && a.localName != 'body' && a.localName != 'html' && !a.contains(b) && a.getRootNode() == b.getRootNode()) b.prepend(a) }`, el, 1+r.IntN(1000))
+					case k < 14:
+						js = fmt.Sprintf(`{ const e = document.createElement('p'); e.className = '%s %s'; e.append('n'); all()[1 + %d %% (all().length - 1)].append(e) }`, pick(names), pick(names), r.IntN(1000))
+					case k < 15:
+						js = `document.body.offsetWidth`
+					default:
+						js = fmt.Sprintf(`getComputedStyle(%s).getPropertyValue(%q)`, el, pick(props))
+					}
+					steps = append(steps, js)
+					var inc, full string
+					check := r.IntN(3) == 0 || step == 39
+					p.Do(func(c *Context) {
+						run(c, js)
+						if !check {
+							return
+						}
+						inc = run(c, dump)
+						c.cssChanged()
+						full = run(c, dump)
+					})
+					if inc == full {
+						continue
+					}
+					il, fl := strings.Split(inc, "\n"), strings.Split(full, "\n")
+					for i := range min(len(il), len(fl)) {
+						if il[i] == fl[i] {
+							continue
+						}
+						is, fs := strings.Split(il[i], ";"), strings.Split(fl[i], ";")
+						for j := range is {
+							if is[j] != fs[j] {
+								t.Errorf("seed %d after step %d: %s: kept up to date %s, from scratch %s", seed, step, is[0], is[j], fs[j])
+							}
+						}
+						break
+					}
+					t.Logf("steps:\n%s\npage:\n%s", strings.Join(slices.Clone(steps), "\n"), body.String())
+					return
+				}
+			}
+		})
+	}
+}

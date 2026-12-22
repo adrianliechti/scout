@@ -303,6 +303,16 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			move(n)
 		}
 	}
+	if root := documentElement(c.doc); root != nil {
+		if _, ok := old[root]; ok {
+			// (whose overflow the viewport takes: bodyOverflows)
+			for k := root.FirstChild; k != nil; k = k.NextSibling {
+				if isTag(k, "body") {
+					move(k)
+				}
+			}
+		}
+	}
 	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo,
 		refonts: last.fonts != c.fontsGen()}
 	defer func() { s.old, s.oldPseudo = nil, nil }() // (the tree keeps the styler)

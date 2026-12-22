@@ -302,7 +302,9 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		if rec.attrName == "style" && !inv.styleAttrRead(t, rec) {
 			// only the element's own declarations change
 			inv.ownDecls = true
-			inv.dropInherited(t)
+			if !inv.styleAttr(t) {
+				inv.dropInherited(t)
+			}
 			return
 		}
 		if inv.feat&(cssFeatForm|cssFeatFormState) != 0 && inv.formy(t) {
