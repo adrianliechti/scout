@@ -215,7 +215,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	}
 	request := resourceRequest{
 		url: u, method: str("method", "GET"), headers: headers, body: body,
-		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
+		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
 		noCookie: creds == "omit" || creds == "same-origin" && cross,
 		redirect: str("redirect", "follow"), cors: cors,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),

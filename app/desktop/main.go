@@ -56,6 +56,8 @@ func main() {
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
 			{Separator: true},
+			{Title: "Settings…", Command: "settings", Key: ","},
+			{Separator: true},
 		},
 	})
 	if err != nil {
@@ -71,9 +73,11 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	engine.ManageMemory()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := profileDir()
+	prefs := openPreferences(ctx, dir)
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: saveDownload,
-			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
+			ContentBlocker: &prefs.blocker,
+			UserAgent:      userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true}
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
@@ -89,6 +93,7 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	}
 	hist := openHistory(dir)
 	a := newApp(ctx, browser.New(options(false)), hist, renderer)
+	a.prefs = prefs
 	a.newPrivate = func() *browser.Browser { return browser.New(options(true)) }
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
@@ -104,6 +109,9 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 			page.Start, page.Window = q.Get("open"), q.Get("window")
 			page.Private = a.isPrivate(page.Window)
 		}
+		if g := prefs.general(); page.Start == "" && g.NewWindows == "homepage" {
+			page.Start = g.Homepage
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = index.Execute(w, page)
@@ -116,6 +124,7 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	hist.handle(mux)
+	prefs.handle(mux)
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
 		serveTab(a, w, r)
 	})

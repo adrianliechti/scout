@@ -6,6 +6,7 @@
   <title>Scout</title>
   <link rel="stylesheet" href="scout.css">
   <link rel="stylesheet" href="omnibar.css">
+  <link rel="stylesheet" href="settings.css">
   <script type="module" src="scout.js"></script>
 </head>
 <body data-start="{{.Start}}" data-window="{{.Window}}" data-private="{{.Private}}"{{if .Private}} class="private"{{end}}>
@@ -30,7 +31,7 @@
       <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/></svg>
       <svg viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></svg>
     </button>
-    <button id="home" title="Start page" aria-label="Start page">
+    <button id="home" title="Home" aria-label="Home">
       <svg viewBox="0 0 24 24"><path d="M3 10l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
     </button>
     <form>
@@ -49,6 +50,57 @@
     </button>
   </nav>
   <main></main>
+  <dialog id="preferences" aria-label="Settings">
+    <div class="settings-toolbar">
+      <button type="button" id="dismiss-settings" aria-label="Close Settings">
+        <svg viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+      <h1>General</h1>
+      <div role="tablist" aria-label="Settings panes">
+        <button type="button" id="general-tab" role="tab" aria-selected="true" aria-controls="general" autofocus>
+          <svg viewBox="0 0 24 24"><path d="M10 2h4l.6 2.4 1.4.6 2.1-1.3 2.8 2.8-1.3 2.1.6 1.4 2.4.6v3.8l-2.4.6-.6 1.4 1.3 2.1-2.8 2.8-2.1-1.3-1.4.6-.6 2.4h-4l-.6-2.4L8 20l-2.1 1.3-2.8-2.8 1.3-2.1-.6-1.4-2.4-.6v-3.8l2.4-.6.6-1.4-1.3-2.1 2.8-2.8L8 5l1.4-.6Z"/><circle cx="12" cy="12.5" r="3.6"/></svg>General
+        </button>
+        <button type="button" id="privacy-tab" role="tab" aria-selected="false" aria-controls="privacy" tabindex="-1">
+          <svg viewBox="0 0 24 24"><path d="M12 2 3.8 5.4v5.2c0 5.7 3.9 9.6 8.2 11.4 4.3-1.8 8.2-5.7 8.2-11.4V5.4Z"/><path d="m8.5 11.6 2.4 2.5 4.8-5.2"/></svg>Privacy
+        </button>
+      </div>
+    </div>
+    <form id="settings-form">
+      <fieldset disabled>
+        <div id="general" role="tabpanel" aria-labelledby="general-tab">
+          <label for="new-windows">New windows open with</label>
+          <select name="new_windows" id="new-windows">
+            <option value="start">Start Page</option><option value="homepage">Homepage</option>
+          </select>
+          <label for="new-tabs">New tabs open with</label>
+          <select name="new_tabs" id="new-tabs">
+            <option value="start">Start Page</option><option value="homepage">Homepage</option>
+          </select>
+          <label for="homepage">Homepage</label>
+          <input name="homepage" id="homepage" type="text" inputmode="url" placeholder="Start Page" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="button" id="current-page">Set to Current Page</button>
+          <p>The Home button opens this address. Leave it blank to use the Start Page.</p>
+        </div>
+        <div id="privacy" role="tabpanel" aria-labelledby="privacy-tab" hidden>
+          <label><input type="checkbox" name="ads">Block ads <span>EasyList</span></label>
+          <label><input type="checkbox" name="trackers">Block trackers <span>EasyPrivacy</span></label>
+          <label><input type="checkbox" name="cookie_banners">Hide cookie banners <span>EasyList Cookie List</span></label>
+          <label><input type="checkbox" name="social">Hide social widgets <span>Fanboy’s Social List</span></label>
+          <label><input type="checkbox" name="annoyances">Block annoyances <span>Fanboy’s Annoyance List</span></label>
+          <p>Annoyances includes ads, cookie banners and social widgets. Hiding a banner never accepts cookies.</p>
+          <div class="list-updates">
+            <p id="list-status">Filter lists update automatically.</p>
+            <button type="button" id="update-lists">Update Now</button>
+          </div>
+        </div>
+      </fieldset>
+      <footer>
+        <p id="settings-status" role="status"></p>
+        <button type="button" id="cancel-settings">Cancel</button>
+        <button type="submit" id="save-settings" disabled>Save</button>
+      </footer>
+    </form>
+  </dialog>
   <template id="tab">
     <div class="tab" draggable="true">
       <button role="tab">

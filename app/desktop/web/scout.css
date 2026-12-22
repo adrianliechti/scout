@@ -130,7 +130,7 @@ body.private { color-scheme: dark; --strip: #18191c; --bar: #2b2d31; --field: #1
 #private svg { width: 16px; height: 16px; }
 nav { display: flex; align-items: center; gap: 2px; padding: 6px 9px; border-bottom: 1px solid var(--line); }
 #reload:not(.loading) svg:last-child, #reload.loading svg:first-child { display: none; }
-form {
+nav form {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -143,10 +143,10 @@ form {
   color: var(--dim);
   background: var(--field);
 }
-form:focus-within { outline: 2px solid var(--accent); background: var(--bar); }
-form svg { width: 14px; height: 14px; }
+nav form:focus-within { outline: 2px solid var(--accent); background: var(--bar); }
+nav form svg { width: 14px; height: 14px; }
 #zoom { width: auto; height: 23px; margin-right: -7px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
-input { min-width: 0; flex: 1; outline: none; border: none; padding: 0; color: var(--ink); background: transparent; font: inherit; }
+#address { min-width: 0; flex: 1; outline: none; border: none; padding: 0; color: var(--ink); background: transparent; font: inherit; }
 
 main { position: relative; flex: 1; min-height: 0; }
 section { position: absolute; inset: 0; display: flex; flex-direction: column; }

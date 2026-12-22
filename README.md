@@ -133,6 +133,40 @@ scout eval -trace-probes probes.txt https://example.com 'document.title'
 | `cdp` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
 | `driver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
 
+### Content blocking
+
+Filtering is off by default. Pass `-config settings.json` to a page
+command or a server to opt in. You can use the [desktop settings
+file](app/desktop/README.md#settings) or a JSON file containing just the
+filters you want.
+
+```json
+{
+  "privacy": {
+    "cookie_banners": true,
+    "trackers": true
+  }
+}
+```
+
+```sh
+scout text -config settings.json https://example.com
+scout cdp -config settings.json
+```
+
+The other switches are `ads`, `social` and `annoyances`. Each command
+loads the selected [EasyList](https://easylist.to/) and
+[Fanboy](https://secure.fanboy.co.nz/) lists at startup, refreshing expired
+copies and keeping cached lists available offline. The CLI reads the
+desktop profile only if you pass its settings file explicitly.
+
+Scout blocks matching subresource requests and hides matching elements
+from rendering, text and Markdown. The elements remain in the DOM and
+HTML. Hiding a cookie notice never clicks a consent button. Scout supports
+common Adblock Plus network, CSS and exception rules. It skips unsupported
+modifiers, scriptlets, redirects and extended selectors. Some sites may
+still show notices or require a choice before you can use them.
+
 ## MCP server
 
 `scout mcp` gives an AI agent a browser through MCP tools. By default it
@@ -259,6 +293,18 @@ A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
 new one has loaded, as in Chrome.
 
+To enable [content blocking](#content-blocking) in Go, supply the text of
+one or more lists. The library leaves downloads and updates to the caller.
+Calling `SetLists` again replaces the rules for subsequent requests and
+new documents. Calling it with no arguments turns filtering off.
+
+```go
+var blocker browser.ContentBlocker
+blocker.SetLists("||ads.example^\n##.cookie-banner")
+b := browser.New(browser.Options{ContentBlocker: &blocker})
+defer b.Close()
+```
+
 With `browser.Options{Cache: ...}` the browser keeps an HTTP cache, as a
 browser's disk cache: responses that may be reused answer later requests
 while they are fresh, after a 304 to a conditional request, or within
@@ -314,8 +360,10 @@ displays the layers painted by `browser.Compositor` and docks the
 cache in `Scout/http` in the user's cache directory; set `SCOUT_CACHE` to
 another directory, or to `off`. Its profile, in `Scout/Default` in the
 user's configuration directory, keeps cookies, site storage and the
-browsing history across runs; set `SCOUT_PROFILE` to another directory,
-or to `off`. Private windows keep nothing. It is a separate Go
+browsing history across runs. Set `SCOUT_PROFILE` to another directory,
+or to `off`. [Settings](app/desktop/README.md#settings) controls the
+homepage and optional content filters in all windows. Private windows
+discard their browsing data when closed. The app is a separate Go
 module that points at the local checkout. Run it from the repository root
 with [Task](https://taskfile.dev):
 
@@ -376,6 +424,16 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 
 ```sh
 go test ./...
+```
+
+To benchmark filter parsing and request matching without network access,
+pass the full paths of the lists to measure. For example, after enabling
+trackers and annoyances in the macOS desktop app, run
+
+```sh
+filters="$HOME/Library/Caches/Scout/filters"
+go test ./internal/adblock -bench=BenchmarkLists -benchmem -args \
+  "$filters/easylist.txt" "$filters/easyprivacy.txt" "$filters/fanboy-annoyance.txt"
 ```
 
 Two conformance runners need external checkouts:

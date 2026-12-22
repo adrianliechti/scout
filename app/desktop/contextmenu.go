@@ -150,6 +150,8 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 		v.tab.Forward()
 	case "reload":
 		v.tab.Reload()
+	case "settings":
+		v.send("command", command)
 	case "export-pdf":
 		v.export("pdf")
 	case "export-image":
@@ -223,6 +225,9 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 			shell.MenuItem{Title: label("Export as PDF…", "Export as PDF…"), Command: "export-pdf"},
 			shell.MenuItem{Title: label("Export as Image…", "Export as image…"), Command: "export-image"},
 		)
+		if windows { // Windows has no File menu.
+			add(shell.MenuItem{Title: "Settings…", Command: "settings"})
+		}
 	}
 	add(shell.MenuItem{Title: label("Inspect", "Inspect"), Command: "inspect"})
 

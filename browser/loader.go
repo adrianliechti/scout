@@ -205,11 +205,16 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 // doRequest performs a request on behalf of the page and reports it through
 // page events. It is safe to call from any goroutine.
 func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceResponse, error) {
-	if res, ok, err := p.swIntercept(&r); ok { // serviceworker.go
-		if err == nil && r.download != nil {
-			res.download = r.download.file(res.url, res.status, res.headers, int64(len(res.body)), io.NopCloser(bytes.NewReader(res.body)))
+	// Filter before a service worker, a CORS preflight or the cache can
+	// handle the request. Report blocked requests to the inspector too.
+	blocked := p.b.opts.ContentBlocker.blocks(&r, r.url)
+	if !blocked {
+		if res, ok, err := p.swIntercept(&r); ok { // serviceworker.go
+			if err == nil && r.download != nil {
+				res.download = r.download.file(res.url, res.status, res.headers, int64(len(res.body)), io.NopCloser(bytes.NewReader(res.body)))
+			}
+			return res, err
 		}
-		return res, err
 	}
 	id := fmt.Sprintf("%d", requestSeq.Add(1))
 	if r.method == "" {
@@ -237,7 +242,9 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	var res *resourceResponse
 	var err error
-	if r.cors != nil {
+	if blocked {
+		err = errBlocked
+	} else if r.cors != nil {
 		err = p.checkCORS(ctx, &r, r.url, r.method, headers, r.cors.origin)
 	}
 	if err == nil {
@@ -360,6 +367,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		// net/http leaves spaces and other unescaped characters in a
 		// Location query verbatim. Keep existing escapes and separators.
 		req.URL.RawQuery = pctEncodeString(req.URL.RawQuery, inSpecialQuerySet)
+		if p.b.opts.ContentBlocker.blocks(&r, req.URL) {
+			return errBlocked
+		}
 		// Keep the page's headers across redirects (Go drops some by default).
 		for k, vs := range via[0].Header {
 			if k == "Authorization" || k == "Cookie" {

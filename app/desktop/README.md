@@ -22,6 +22,57 @@ installs to `/Applications/Scout.app` on macOS or
 folder, use `INSTALL_DIR`, e.g. `task install INSTALL_DIR="$HOME/Applications"`
 on macOS.
 
+## Settings
+
+Open **File › Settings…** on macOS (⌘,) or press **Ctrl+,** on Windows.
+On Windows you can also right-click the page background and choose
+**Settings…**. Click **Save** to apply changes across windows, including
+private ones. **Cancel** and Escape discard the draft.
+
+**General** sets the Home button's destination. Enter a web address or
+choose **Set to Current Page**. A bare host name uses HTTPS. Leave the
+field empty for Scout's Start Page. New windows and tabs each have their
+own choice of Start Page or Homepage. An explicit address always wins.
+
+**Privacy** controls optional [content blocking](../../README.md#content-blocking).
+All filters start off. Scout downloads only lists you enable.
+
+| Setting | JSON key | Source |
+|---|---|---|
+| Block ads | `ads` | [EasyList](https://easylist.to/) |
+| Block trackers | `trackers` | [EasyPrivacy](https://easylist.to/) |
+| Hide cookie banners | `cookie_banners` | [EasyList Cookie List](https://secure.fanboy.co.nz/) |
+| Hide social widgets | `social` | [Fanboy’s Social List](https://easylist.to/) |
+| Block annoyances | `annoyances` | [Fanboy’s Annoyance List](https://secure.fanboy.co.nz/) with EasyList |
+
+The combined Annoyance List includes the cookie and social rules and
+requires EasyList. Scout remembers your individual choices when you turn
+it off. Hiding a notice leaves your cookie preferences unchanged.
+
+Scout caches lists in `Scout/filters` under the user's cache directory
+(or `$SCOUT_CACHE/filters`, unless `SCOUT_CACHE=off`). It checks for
+expired lists at startup and hourly while running, using each publisher's
+update interval. **Update Now** fetches the saved selection immediately.
+A failed refresh leaves the previous rules in use. Reload open pages
+after changing filters to apply the new rules to the whole page.
+
+The app stores `settings.json` in the [profile](#profile-and-private-windows).
+You can edit it while Scout is closed. Omitted fields take their defaults.
+With `SCOUT_PROFILE=off`, changes last until Scout quits.
+
+```json
+{
+  "general": {
+    "homepage": "https://example.com/",
+    "new_windows": "homepage",
+    "new_tabs": "start"
+  },
+  "privacy": {
+    "cookie_banners": true
+  }
+}
+```
+
 ## How it works
 
 [`main.go`](main.go) starts [go-shell](https://github.com/adrianliechti/go-shell)
@@ -77,6 +128,7 @@ The profile keeps what you would expect a browser to remember, in
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
 - `History`: the browsing history ([History](#history)).
+- `settings.json` holds the [homepage and filter choices](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
 keep nothing on disk. Only one Scout should use a profile at a time.
@@ -271,6 +323,7 @@ Scout rather than zooming the window's interface.
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
 | Show all history | ⌘Y | Ctrl+H |
+| Settings | ⌘, | Ctrl+, |
 | New private window | ⇧⌘N | Ctrl+Shift+N |
 | Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
 | Reload tab | ⌘R | Ctrl+R or F5 |
