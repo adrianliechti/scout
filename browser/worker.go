@@ -62,10 +62,9 @@ var workerReg = struct {
 }{bridges: map[int64]*portBridge{}}
 
 // workerContexts lists the live worker realms of the page.
-func (p *Page) workerContexts() []*Context {
+func (p *Page) appendWorkerContexts(out []*Context) []*Context {
 	workerReg.Lock()
 	defer workerReg.Unlock()
-	var out []*Context
 	for _, ws := range workerReg.list {
 		if ws.page == p && ws.ctx != nil && !ws.ctx.disposed {
 			out = append(out, ws.ctx)
@@ -90,7 +89,7 @@ func (ws *workerState) unregister() {
 	defer workerReg.Unlock()
 	for i, x := range workerReg.list {
 		if x == ws {
-			workerReg.list = append(workerReg.list[:i:i], workerReg.list[i+1:]...)
+			workerReg.list = without(workerReg.list, i)
 			return
 		}
 	}
@@ -175,7 +174,7 @@ func importNeutral(vm *js.Realm, x any) js.Value {
 // installWorkerNatives adds the helpers worker.js uses, in every realm (any
 // realm can create workers); N.isWorker marks a worker realm.
 func (c *Context) installWorkerNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	_ = n.Set("isWorker", js.Bool(c.worker != nil))
 
 	// N.workerNew(obj, url, type, name, blob) -> id. blob is undefined
@@ -211,7 +210,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		if fresh {
 			ws.begin(call.Arg(4))
 		} else if ws.ready {
-			c.page.post(ws.deliverOne)
+			ws.post(ws.deliverOne)
 		}
 		return js.Undefined, nil
 	}))
@@ -222,7 +221,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		}
 		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(1)))
 		if ws.ready {
-			c.page.post(ws.deliverOne)
+			ws.post(ws.deliverOne)
 		}
 		return js.Undefined, nil
 	}))
@@ -252,7 +251,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		e := &b.ends[side]
 		e.ctx, e.fn = c, call.Arg(2)
 		for range e.pending {
-			c.page.post(func() { b.deliverOne(side) })
+			c.post(func() { b.deliverOne(side) })
 		}
 		id := toInt(call.Arg(0))
 		c.onDispose = append(c.onDispose, func() { // drop the realm's end
@@ -280,7 +279,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		}
 		e.pending = append(e.pending, exportNeutral(call.Arg(2)))
 		if e.ctx != nil {
-			c.page.post(func() { b.deliverOne(to) })
+			e.ctx.post(func() { b.deliverOne(to) })
 		}
 		return js.Undefined, nil
 	}))
@@ -322,8 +321,8 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		data := exportNeutral(call.Arg(0))
 		ws.toOwner(func() {
 			o := ws.owner
-			if fn, ok := assertFunction(jsGet(o.native, "workerMessage")); ok {
-				_, _ = o.Call(fn, js.Undefined, ws.obj.Value(), importNeutral(o.realm, data))
+			if fn, ok := assertFunction(jsGet(o.native(), "workerMessage")); ok {
+				_, _ = o.Call(fn, js.Undefined, ws.obj.Value(), importNeutral(o.realm(), data))
 			}
 		})
 		return js.Undefined, nil
@@ -334,7 +333,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		ws.ready = false
 		c.timers = nil // closing: no more tasks run here
 		c.timerMap = map[int]*jsTimer{}
-		c.page.post(ws.terminate)
+		c.post(ws.terminate)
 		return js.Undefined, nil
 	}))
 	// N.importScriptFetch(url) -> source text, fetched synchronously.
@@ -343,7 +342,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		u, err := url.Parse(raw)
 		if err == nil {
 			res, err2 := c.page.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
-				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}})
+				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}, client: c})
 			if err2 == nil && res.status < 400 {
 				return js.Str(string(res.body)), nil
 			}
@@ -359,7 +358,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	// owner (or its owners).
 	_ = n.Set("ownerBlob", newFn(vm, "ownerBlob", func(call *js.Call) (js.Value, error) {
 		for o := ws.owner; o != nil && !o.disposed; {
-			if fn, ok := assertFunction(jsGet(o.native, "blobLookup")); ok {
+			if fn, ok := assertFunction(jsGet(o.native(), "blobLookup")); ok {
 				if v, err := fn(js.Undefined, call.Arg(0)); err == nil && !v.IsNull() && !v.IsUndefined() {
 					return importNeutral(vm, exportNeutral(v)), nil
 				}
@@ -393,13 +392,16 @@ func (c *Context) newWorker(call *js.Call, shared bool) *workerState {
 	return ws
 }
 
+// post queues a task of the worker's.
+func (ws *workerState) post(fn func()) { ws.page.tasks.push(laneAside, fn) }
+
 // begin loads the worker's script: blob is undefined (fetch the URL), null
 // (a revoked blob URL: load failure) or the {bytes, type} of a blob URL
 // resolved at construction.
 func (ws *workerState) begin(blob js.Value) {
 	switch {
 	case blob.IsNull():
-		ws.page.post(ws.loadFailed)
+		ws.owner.post(ws.loadFailed)
 	case !blob.IsUndefined():
 		src := ""
 		if o, ok := asObj(blob); ok {
@@ -407,7 +409,7 @@ func (ws *workerState) begin(blob js.Value) {
 				src = string(b)
 			}
 		}
-		ws.page.post(func() { ws.start(src, ws.url) })
+		ws.post(func() { ws.start(src, ws.url) })
 	default:
 		ws.fetch()
 	}
@@ -479,6 +481,7 @@ func (ws *workerState) start(src string, u *url.URL) {
 	c := newContext(ws.page, u, []byte("<!DOCTYPE html><html><head></head><body></body></html>"), "text/html", ws.loaderID)
 	c.parseWhole()
 	c.worker = ws
+	c.lane.set(laneAside)
 	c.isolated = ws.owner.isolated // a worker shares its owner's agent cluster
 	ws.ctx = c
 	if u.Scheme == "blob" { // a blob URL worker has its creator's origin
@@ -507,7 +510,7 @@ func (ws *workerState) scriptRan() {
 	}
 	ws.ready = true
 	for range ws.inbox {
-		ws.page.post(ws.deliverOne)
+		ws.post(ws.deliverOne)
 	}
 }
 
@@ -523,15 +526,15 @@ func (ws *workerState) deliverOne() {
 	if ws.shared {
 		deliver = "globalConnect"
 	}
-	if fn, ok := assertFunction(jsGet(c.native, deliver)); ok {
-		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm, data))
+	if fn, ok := assertFunction(jsGet(c.native(), deliver)); ok {
+		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm(), data))
 	}
 }
 
 // toOwner queues f as a task of the owner, in order.
 func (ws *workerState) toOwner(f func()) {
 	ws.outbox = append(ws.outbox, f)
-	ws.page.post(func() {
+	ws.owner.post(func() {
 		if ws.terminated || len(ws.outbox) == 0 || ws.owner.disposed {
 			return
 		}
@@ -572,6 +575,6 @@ func (b *portBridge) deliverOne(i int) {
 		return
 	}
 	if fn, ok := assertFunction(e.fn); ok {
-		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm, data))
+		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm(), data))
 	}
 }

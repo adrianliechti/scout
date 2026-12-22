@@ -1,24 +1,25 @@
 package browser
 
 // Style invalidation: computed styles are kept across DOM mutations, and
-// each mutation record drops only the styles it may change, from what the
-// selectors of the compiled style sheets can depend on (siblings, :empty,
-// :has()...). A change of the hovered, pressed or focused element or of
-// the target drops the styles of the elements whose state flips that the
-// selectors with that state reach (cssStatesChanged). Changes that are
-// not DOM mutation records (form state, slot assignment...), style sheet
-// and viewport changes drop every style. Dropped styles are kept: cssStyleOf
-// takes one back when its element still matches the same declarations
-// and inherits from the same style (reuseStyle), with its computed
-// values and the layout style mapped from them; children of an element
-// whose new style only changes what they do not read keep theirs too
-// (cssStandIn).
+// each mutation record drops only the styles it changes: those of the
+// elements for which a rule matches otherwise than when they were styled
+// (css_invalidate_rules.go), and of the elements below that read a
+// declaration of these (css_invalidate_decls.go). So does a change of the
+// hovered, pressed or focused element or of the target (cssStatesChanged).
+// Changes that are not DOM mutation records (form state, slot
+// assignment...), style sheet and viewport changes drop every style.
+// Dropped styles are kept: cssStyleOf takes one back when its element still
+// matches the same declarations and inherits from the same style
+// (reuseStyle), with its computed values and the layout style mapped from
+// them; children of an element whose new style only changes what they do
+// not read keep theirs too (cssStandIn).
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssFeatures are the selector features that make a style depend on
@@ -153,9 +154,7 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 	}
 	if st.accounted != c.mutationVersion-1 {
 		// an earlier change drops every style already
-		if c.cssMutationTouchesSheets(rec) {
-			st.sheetEpoch++
-		}
+		c.cssMutationSheets(rec)
 		return false
 	}
 	st.accounted = c.mutationVersion
@@ -163,9 +162,8 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 		// nothing cached: only sheet changes matter, and every dropped
 		// style is matched again (its matched rules may no longer hold)
 		st.matchKept = nil
-		if c.cssMutationTouchesSheets(rec) {
-			st.sheetEpoch++
-		}
+		st.changedAll()
+		c.cssMutationSheets(rec)
 		return false
 	}
 	// (past a budget of dropped styles, dropping them all is cheaper)
@@ -174,32 +172,43 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 	if inv.all {
 		st.dropAll = true
 	}
-	if inv.sheets {
-		st.sheetEpoch++
-		st.dropAll = true
-	}
-	return inv.inert && !inv.all && !inv.sheets
+	inv.sheetsChanged()
+	return inv.inert && !inv.all && len(inv.sheets) == 0
 }
 
-// cssMutationTouchesSheets reports whether a mutation may change the style
-// sheets of a tree.
-func (c *Context) cssMutationTouchesSheets(rec *mutationRecord) bool {
+// cssMutationSheets only notes the trees whose style sheets a mutation may
+// change.
+func (c *Context) cssMutationSheets(rec *mutationRecord) {
 	inv := cssInvalidator{c: c, st: c.css, scanOnly: true}
 	inv.record(rec)
-	return inv.sheets
+	inv.sheetsChanged()
+}
+
+func (inv *cssInvalidator) sheetsChanged() {
+	for _, root := range inv.sheets {
+		inv.c.cssTreeChanged(root)
+	}
+}
+
+// sheet notes that the style sheets of a tree may have changed.
+func (inv *cssInvalidator) sheet(root *html.Node) {
+	if !slices.Contains(inv.sheets, root) {
+		inv.sheets = append(inv.sheets, root)
+	}
 }
 
 type cssInvalidator struct {
 	c        *Context
 	st       *cssState
 	feat     cssFeatures
-	all      bool // drop every style
-	sheets   bool // the style sheets of a tree may have changed
-	scanOnly bool // only look for sheet changes
-	inert    bool // the change cannot change what any selector matches
-	ownDecls bool // only the declarations of the element change (no selector's result)
-	visits   int  // elements visited to drop styles
+	all      bool         // drop every style
+	sheets   []*html.Node // the trees whose style sheets may have changed
+	scanOnly bool         // only look for sheet changes
+	inert    bool         // the change cannot change what any selector matches
+	ownDecls bool         // only the declarations of the element change (no selector's result)
+	visits   int          // elements visited to drop styles
 	budget   int
+	slotted  map[*html.Node]bool // the hosts whose children were dropped, and whether they kept their rules (dropSlotted)
 }
 
 func (inv *cssInvalidator) record(rec *mutationRecord) {
@@ -211,26 +220,26 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 	if !inv.scanOnly {
 		inv.feat = c.cssFeaturesInUse(inv.st)
 		if !inv.all {
-			defer inv.hasAnchors(rec)
+			defer inv.hasAnchors(rec, nil)
 		}
 	}
 	switch rec.typ {
 	case "childList":
 		if cssIsSheetOwner(t) {
-			inv.sheets = true // <style> text
+			inv.sheet(rootOf(t)) // <style> text
 			return
 		}
 		for _, n := range rec.removed {
-			inv.drop(n, true, false)
+			inv.drop(n, rootOf(t), false)
 		}
 		for _, n := range rec.added {
-			inv.drop(n, true, false)
+			inv.drop(n, rootOf(t), false)
 		}
-		if inv.scanOnly || inv.all || inv.sheets {
+		if inv.scanOnly || inv.all {
 			return
 		}
-		if t.Type == html.DocumentNode && c.shadowHosts[t] == nil || c.shadowRoots[t] != nil || isTag(t, "slot") {
-			inv.all = true // the root element, slot assignment
+		if t.Type == html.DocumentNode && c.shadowHosts.get(t) == nil {
+			inv.all = true // the root element
 			return
 		}
 		if inv.feat&(cssFeatForm|cssFeatFormState) != 0 {
@@ -259,33 +268,46 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 				after = t.FirstChild
 			}
 		}
-		inv.siblings(before, after, inv.feat&cssFeatNext != 0, inv.feat&cssFeatAllNext != 0,
-			inv.feat&cssFeatPrev != 0, inv.feat&cssFeatAllPrev != 0)
+		const places = cssFeatNext | cssFeatAllNext | cssFeatPrev | cssFeatAllPrev
+		if inv.feat&places != 0 && cssHasElement(rec.added, rec.removed) && !inv.placesChanged(t, before, after) {
+			inv.siblings(before, after, inv.feat&cssFeatNext != 0, inv.feat&cssFeatAllNext != 0,
+				inv.feat&cssFeatPrev != 0, inv.feat&cssFeatAllPrev != 0)
+		}
 		if inv.feat&cssFeatEmpty != 0 && t.Type == html.ElementNode && cssWasEmpty(rec) != cssIsEmpty(t) {
-			inv.elementChanged(t)
+			inv.emptyChanged(t)
 		}
 	case "attributes":
 		if t.Type != html.ElementNode {
 			return
 		}
 		if cssIsSheetOwner(t) {
-			inv.sheets = true // media, type, rel, href...
+			inv.sheet(rootOf(t)) // media, type, rel, href...
 			return
 		}
 		if cssIsMetaScheme(t) {
 			inv.st.metaKnown = false // name, content: the page's color schemes
 		}
+		if isTag(t, "base") {
+			inv.st.resets++ // the URLs in <style> elements
+		}
 		if inv.scanOnly || inv.all {
 			return
 		}
-		if rec.attrName == "slot" || isTag(t, "slot") {
-			inv.all = true
-			return
+		reslot := true
+		switch {
+		case rec.attrName == "slot":
+			inv.dropTree(t) // it may inherit from another slot now
+		case rec.attrName == "name" && isTag(t, "slot"):
+			inv.dropSlotted(rootOf(t), false)
+		default:
+			reslot = false
 		}
 		if rec.attrName == "style" && !inv.styleAttrRead(t, rec) {
 			// only the element's own declarations change
 			inv.ownDecls = true
-			inv.dropInherited(t)
+			if !inv.styleAttr(t) {
+				inv.dropInherited(t)
+			}
 			return
 		}
 		if inv.feat&(cssFeatForm|cssFeatFormState) != 0 && inv.formy(t) {
@@ -299,18 +321,21 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 			inv.formChanged(t)
 			return
 		}
-		if !inv.attrMatters(t, rec) {
-			inv.inert = true // no selector reads it, in :has() neither
+		names, only := inv.attrNames(t, rec)
+		if only && len(names) == 0 {
+			inv.inert = !reslot // no selector reads it, in :has() neither
 			return
 		}
-		inv.elementChanged(t)
+		if !only || !inv.namesChanged(t, names) {
+			inv.elementChanged(t)
+		}
 	case "characterData":
 		p := t.Parent
 		if p == nil {
 			return
 		}
 		if cssIsSheetOwner(p) {
-			inv.sheets = true
+			inv.sheet(rootOf(p))
 			return
 		}
 		if inv.scanOnly || inv.all {
@@ -327,9 +352,14 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		if rec.oldValue != nil {
 			old = *rec.oldValue
 		}
-		if p.Type == html.ElementNode && (inv.feat&cssFeatEmpty != 0 && (old == "") != (t.Data == "") || isTag(p, "textarea", "option")) {
+		switch {
+		case p.Type != html.ElementNode:
+		case isTag(p, "textarea", "option"):
 			inv.inert = false
 			inv.elementChanged(p)
+		case inv.feat&cssFeatEmpty != 0 && (old == "") != (t.Data == ""):
+			inv.inert = false
+			inv.emptyChanged(p)
 		}
 		if isTag(p, "textarea", "option") && inv.feat&(cssFeatForm|cssFeatFormState) != 0 {
 			inv.formChanged(p)
@@ -408,10 +438,12 @@ func cssDirAutoOf(t *html.Node) *html.Node {
 	return nil
 }
 
-// attrMatters reports whether an attribute change may change styles: a
-// class or id that some selector names, an attribute some attribute
-// selector names, or one that pseudo-classes and style attributes read.
-func (inv *cssInvalidator) attrMatters(t *html.Node, rec *mutationRecord) bool {
+// attrNames returns the names (".class", "#id", "[attr", lowercased) of
+// what an attribute change changed that some selector reads: a class or id
+// one names, an attribute one compares and gets another result for. only
+// is false when pseudo-classes, presentational hints or style attributes
+// may read it too.
+func (inv *cssInvalidator) attrNames(t *html.Node, rec *mutationRecord) (names []string, only bool) {
 	name := rec.attrName
 	old := ""
 	if rec.oldValue != nil {
@@ -419,32 +451,39 @@ func (inv *cssInvalidator) attrMatters(t *html.Node, rec *mutationRecord) bool {
 	}
 	cur, has := getAttr(t, name)
 	if rec.oldValue != nil && has && old == cur {
-		return false // set to the same value (an empty value is not an absent one)
+		return nil, true // set to the same value (an empty value is not an absent one)
 	}
-	switch name {
-	case "class":
-		changed := false
-		cssEachToken(old, func(tok string) {
-			if !changed && !cssHasToken(cur, tok) && inv.refHas('.', strings.ToLower(tok)) {
-				changed = true
+	add := func(kind byte, name string) {
+		if name = strings.ToLower(name); inv.refHas(kind, name) {
+			if key := string(kind) + name; !slices.Contains(names, key) {
+				names = append(names, key)
 			}
-		})
-		cssEachToken(cur, func(tok string) {
-			if !changed && !cssHasToken(old, tok) && inv.refHas('.', strings.ToLower(tok)) {
-				changed = true
-			}
-		})
-		return changed || inv.attrSelsChange("class", old, rec.oldValue != nil, cur, has)
-	case "id":
-		return inv.refHas('#', strings.ToLower(old)) || inv.refHas('#', strings.ToLower(cur)) ||
-			inv.attrSelsChange("id", old, rec.oldValue != nil, cur, has)
+		}
 	}
 	lname := strings.ToLower(name)
 	if inv.attrSelsChange(lname, old, rec.oldValue != nil, cur, has) {
-		return true
+		names = append(names, "["+lname)
+	}
+	switch name {
+	case "class":
+		cssEachToken(old, func(tok string) {
+			if !cssHasToken(cur, tok) {
+				add('.', tok)
+			}
+		})
+		cssEachToken(cur, func(tok string) {
+			if !cssHasToken(old, tok) {
+				add('.', tok)
+			}
+		})
+		return names, true
+	case "id":
+		add('#', old)
+		add('#', cur)
+		return names, true
 	}
 	if strings.HasPrefix(lname, "data-") || strings.HasPrefix(lname, "aria-") || strings.HasPrefix(lname, "on") {
-		return false
+		return names, true
 	}
 	switch lname {
 	case "role", "title", "alt", "src", "srcset", "sizes", "loading", "decoding", "tabindex", "draggable",
@@ -452,9 +491,9 @@ func (inv *cssInvalidator) attrMatters(t *html.Node, rec *mutationRecord) bool {
 		"itemid", "itemref", "nonce", "integrity", "crossorigin", "referrerpolicy", "fetchpriority",
 		"target", "download", "ping", "rel", "hreflang", "allow", "sandbox", "poster", "preload",
 		"autoplay", "controls", "loop", "muted", "playsinline", "enterkeyhint", "inputmode", "accesskey":
-		return false
+		return names, true
 	}
-	return true
+	return names, false
 }
 
 // cssRefs are the class names and ids selectors name, and their attribute
@@ -588,7 +627,9 @@ type cssHasAnchor struct {
 	// reads what an insertion changes one level up (:empty, the state of a
 	// select or textarea)
 	next, up bool
-	args     *cssHasArgs // what its :has() arguments read
+	host     bool            // a shadow host (:host)
+	args     *cssHasArgs     // what its :has() arguments read
+	lists    []*selectorList // these arguments (cssRefIndex.has)
 }
 
 // cssHasArgs is what the arguments of a :has() read: the classes, ids,
@@ -604,6 +645,8 @@ type cssHasArgs struct {
 	// :valid, :checked, :placeholder-shown...: form state, which the text
 	// of a textarea or option and the options of a select change too
 	form bool
+	// the element states they read (1<<stateHover...)
+	states uint8
 }
 
 // collectHas adds the anchors of the :has() of a selector list to the
@@ -634,6 +677,7 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 				keys.classes = append(keys.classes, outer.classes...)
 				keys.attrs = append(keys.attrs, outer.attrs...)
 				keys.next = outer.next
+				keys.host = keys.host || outer.host
 			}
 			var a *cssHasAnchor
 			for i := range comp.simples {
@@ -644,7 +688,7 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 				switch s.pc {
 				case pcHas:
 					if a == nil {
-						a = &cssHasAnchor{tag: keys.tag, id: keys.id, classes: keys.classes, attrs: keys.attrs, next: keys.next,
+						a = &cssHasAnchor{tag: keys.tag, id: keys.id, classes: keys.classes, attrs: keys.attrs, next: keys.next, host: keys.host,
 							args: &cssHasArgs{classes: map[string]bool{}, ids: map[string]bool{}, attrs: map[string]bool{}, tags: map[string]bool{}}}
 					}
 					for _, rel := range s.list.sels {
@@ -672,6 +716,7 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 							cssSelReads(rel, pcPlaceholderShown) || cssSelReads(rel, pcIndeterminate)
 					}
 					a.args.add(s.list)
+					a.lists = append(a.lists, s.list)
 					out = cssCollectHas(s.list, other, out)
 				case pcIs, pcWhere, pcNot:
 					out = cssCollectHas(s.list, &keys, out)
@@ -727,6 +772,8 @@ func cssHasKeys(comp *compoundSel) cssHasAnchor {
 			k.classes = append(k.classes, strings.ToLower(s.name))
 		case skAttr:
 			k.attrs = append(k.attrs, strings.ToLower(s.name))
+		case skPseudo:
+			k.host = k.host || s.pc == pcHost || s.pc == pcHostFn || s.pc == pcHostContext
 		}
 	}
 	return k
@@ -766,10 +813,12 @@ func (h *cssHasArgs) add(l *selectorList) {
 						h.attrState, h.form = true, true
 					case pcIs, pcWhere, pcNot, pcHas, pcNever, pcRoot, pcScope, pcHover, pcActive, pcFocus, pcFocusVisible,
 						pcFocusWithin, pcHost, pcHostFn, pcHostContext:
-						// their arguments count; hover and focus are state changes
-						// that restyle everything
+						// their arguments count, and the states (cssStatesChanged)
 					default:
 						h.attrState = true // :disabled, :checked, :lang(), :open...: attributes
+					}
+					if g := cssStateOf(s.pc); g >= 0 {
+						h.states |= 1 << g
 					}
 					if s.list != nil {
 						h.add(s.list)
@@ -791,6 +840,7 @@ type cssMutation struct {
 	elems                     bool // childList: elements were inserted or removed
 	attr                      string
 	tags, classes, ids, attrs map[string]bool
+	states                    uint8 // not a mutation: these element states changed (cssHasArgs.states)
 }
 
 func newCSSMutation(rec *mutationRecord) *cssMutation {
@@ -848,6 +898,9 @@ func newCSSMutation(rec *mutationRecord) *cssMutation {
 // relevant reports whether a mutation may change what an argument of a
 // :has() matches.
 func (h *cssHasArgs) relevant(m *cssMutation) bool {
+	if m.states != 0 {
+		return h.states&m.states != 0
+	}
 	switch m.typ {
 	case "attributes":
 		if h.attrState || h.attrs[m.attr] {
@@ -936,31 +989,40 @@ func hasAttrFold(e *html.Node, name string) bool {
 }
 
 // hasAnchors drops the styles that :has() may change after a mutation:
-// those of the anchors whose descendants (or siblings) changed, with their
-// subtrees and following siblings. Like Blink, it first asks whether the
-// change touches anything the arguments of :has() read, and an anchor is
-// only looked for where its relative selectors reach from the change.
-func (inv *cssInvalidator) hasAnchors(rec *mutationRecord) {
+// those of the elements for which the rules with a :has() match otherwise,
+// where these are from the anchors whose descendants (or siblings) changed.
+// Like Blink, it first asks whether the change touches anything the
+// arguments of :has() read, and an anchor is only looked for where its
+// relative selectors reach from the change (m: what it touches, nil to find
+// out).
+func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 	if inv.all || inv.scanOnly || inv.inert || inv.ownDecls {
 		return
 	}
 	// the anchors whose arguments the mutation touches
-	var anchors []*cssHasAnchor
-	var m *cssMutation
-	add := func(as []cssHasAnchor) {
-		for i := range as {
-			if m == nil {
-				m = newCSSMutation(rec)
-			}
-			if as[i].args.relevant(m) {
-				anchors = append(anchors, &as[i])
+	type anchor struct {
+		*cssHasAnchor
+		sc *cssScope
+	}
+	var anchors []anchor
+	add := func(sc *cssScope, own bool) {
+		for i := range sc.hasAnchors {
+			if a := &sc.hasAnchors[i]; own || a.host {
+				if m == nil {
+					m = newCSSMutation(rec)
+				}
+				if a.args.relevant(m) {
+					anchors = append(anchors, anchor{a, sc})
+				}
 			}
 		}
 	}
-	add(inv.c.cssUAScope().hasAnchors)
-	for _, sc := range inv.st.scopes {
-		add(sc.hasAnchors)
+	add(inv.c.cssUAScope(), true)
+	tree := rootOf(rec.target)
+	for root, sc := range inv.st.scopes {
+		add(sc, root == tree)
 	}
+	walks := map[*cssScope]*cssRuleWalk{}
 	if len(anchors) == 0 {
 		return
 	}
@@ -977,8 +1039,8 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord) {
 	if rec.typ != "attributes" {
 		slack = 1
 	}
+	var dropped *html.Node
 	check := func(e *html.Node, level, dist int) {
-		dropped := false
 		for _, a := range anchors {
 			if dist > 0 && (a.reach == 0 || a.reach > 0 && dist > a.reach) {
 				continue
@@ -989,9 +1051,22 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord) {
 			if !a.matches(e) {
 				continue
 			}
-			if !dropped {
+			if ix := a.sc.refIndex(); !a.host && !a.sc.stale && !ix.wide[cssRefHas] {
+				for _, l := range a.lists {
+					if refs := ix.has[l]; len(refs) > 0 {
+						w := walks[a.sc]
+						if w == nil {
+							w = inv.ruleWalk(a.sc, e, "")
+							walks[a.sc] = w
+						}
+						w.follow(e, refs, nil)
+					}
+				}
+				continue
+			}
+			if dropped != e {
 				inv.dropTree(e)
-				dropped = true
+				dropped = e
 			}
 			if a.next {
 				for s := e.NextSibling; s != nil; s = s.NextSibling {
@@ -1088,6 +1163,18 @@ func (inv *cssInvalidator) siblings(before, after *html.Node, next, allNext, pre
 	}
 }
 
+// cssHasElement reports whether one of the lists has an element.
+func cssHasElement(lists ...[]*html.Node) bool {
+	for _, l := range lists {
+		for _, n := range l {
+			if n.Type == html.ElementNode {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cssIsEmpty reports whether :empty matches an element: no element and no
 // non-empty text child.
 func cssIsEmpty(n *html.Node) bool {
@@ -1124,13 +1211,13 @@ func cssWasEmpty(rec *mutationRecord) bool {
 }
 
 // dropTree drops the cached styles of a subtree (with its shadow trees).
-func (inv *cssInvalidator) dropTree(root *html.Node) { inv.drop(root, false, false) }
+func (inv *cssInvalidator) dropTree(root *html.Node) { inv.drop(root, nil, false) }
 
 // dropInherited drops the cached styles of a subtree after a change of the
 // root's own declarations: below the root, the matched rules still hold
 // (only what the elements inherit may change), so cssStyleOf does not
 // match them again.
-func (inv *cssInvalidator) dropInherited(root *html.Node) { inv.drop(root, false, true) }
+func (inv *cssInvalidator) dropInherited(root *html.Node) { inv.drop(root, nil, true) }
 
 // styleAttrRead reports whether a change of the style attribute changes
 // what a selector matches ([style] selectors).
@@ -1143,14 +1230,36 @@ func (inv *cssInvalidator) styleAttrRead(t *html.Node, rec *mutationRecord) bool
 	return inv.attrSelsChange("style", old, rec.oldValue != nil, cur, has)
 }
 
-// drop drops the cached styles of a subtree; for inserted and removed
-// trees (sheets), it also looks for <style> and <link> elements. kept
+// dropSlotted drops the cached styles of the elements that may be in the
+// slots of a tree: the children of its shadow host.
+func (inv *cssInvalidator) dropSlotted(tree *html.Node, kept bool) {
+	host := inv.c.shadowHosts.get(tree)
+	if was, done := inv.slotted[host]; host == nil || done && (kept || !was) {
+		return
+	}
+	if inv.slotted == nil {
+		inv.slotted = map[*html.Node]bool{}
+	}
+	inv.slotted[host] = kept
+	for ch := host.FirstChild; ch != nil; ch = ch.NextSibling {
+		if kept {
+			inv.dropInherited(ch)
+		} else {
+			inv.dropTree(ch)
+		}
+	}
+}
+
+// drop drops the cached styles of a subtree. For one inserted in or removed
+// from a tree (in), it also looks for <style> and <link> elements. kept
 // keeps the matched rules of the elements below the root (dropInherited).
-func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
+func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
+	sheets := in != nil
 	if !sheets && (inv.all || inv.scanOnly) {
 		return
 	}
 	c, st := inv.c, inv.st
+	depth := 0 // of shadow trees in the subtree
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if !sheets && inv.all {
@@ -1158,14 +1267,23 @@ func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
 		}
 		if n.Type == html.ElementNode {
 			if sheets && cssIsSheetOwner(n) {
-				inv.sheets = true
+				inv.sheet(in)
 			}
 			if sheets && cssIsMetaScheme(n) {
 				st.metaKnown = false // the page's color schemes
 			}
+			if sheets && isTag(n, "base") {
+				st.resets++ // the URLs in <style> elements
+			}
 			if !inv.scanOnly && !inv.all {
-				if isTag(n, "slot") {
-					inv.all = true // slotted elements inherit from it
+				if depth == 0 && isTag(n, "slot") {
+					// slotted elements inherit from it (those of the shadow
+					// trees in the subtree are in it too)
+					if in != nil {
+						inv.dropSlotted(in, false) // (others are assigned)
+					} else {
+						inv.dropSlotted(rootOf(n), kept)
+					}
 				}
 				if kept && n != root {
 					st.dropKept(n)
@@ -1178,8 +1296,15 @@ func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
 					inv.all = true
 				}
 			}
-			if sr := c.shadowRoots[n]; sr != nil {
+			if sr := c.shadowRoots.get(n); sr != nil {
+				tree := in
+				if sheets {
+					in = sr
+				}
+				depth++
 				walk(sr)
+				depth--
+				in = tree
 			}
 		}
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -1197,6 +1322,7 @@ const cssMaxStale = 1 << 17
 // inherit from it) to the dropped styles cssStyleOf may reuse.
 func (st *cssState) dropStyles(n *html.Node) {
 	delete(st.matchKept, n)
+	st.changed(n)
 	st.moveStale(n)
 }
 
@@ -1205,6 +1331,7 @@ func (st *cssState) dropStyles(n *html.Node) {
 // mark covers every dropped style of n: one dropped by an earlier change
 // that changed what matches leaves them all to be matched again.
 func (st *cssState) dropKept(n *html.Node) {
+	st.changed(n)
 	_, had := st.staleStyles[n]
 	had = had || len(st.stalePseudo[n]) > 0
 	if !st.moveStale(n) || had && !st.matchKept[n] {
@@ -1224,22 +1351,93 @@ func (st *cssState) moveStale(n *html.Node) bool {
 		return false
 	}
 	if st.staleStyles == nil || len(st.staleStyles) >= cssMaxStale {
-		befores := st.befores // (not dropped styles to reuse)
+		befores, rematch := st.befores, st.rematch // (not dropped styles to reuse)
 		st.clearStale()
-		st.befores = befores
+		st.befores, st.rematch = befores, rematch
 		st.staleStyles = map[*html.Node]*cssElemStyle{}
 		st.stalePseudo = map[*html.Node]map[string]*cssElemStyle{}
 	}
 	if es != nil {
+		es.dropped = true
 		st.staleStyles[n] = es
 		delete(st.styles, n)
 	}
 	if ps != nil {
+		for _, es := range ps {
+			es.dropped = true
+		}
 		st.stalePseudo[n] = ps
 		delete(st.pseudoStyles, n)
 	}
 	st.noteDropped(n)
 	return true
+}
+
+// cssDirty is what a step for animations or transitions has to look at: the
+// elements something may have styled anew since it last ran, in the order
+// they changed. known is false when that is every element.
+type cssDirty struct {
+	known bool
+	nodes []*html.Node
+	in    map[*html.Node]bool
+}
+
+func (d *cssDirty) note(n *html.Node, limit int) {
+	switch {
+	case !d.known || d.in[n]:
+	case len(d.nodes) >= limit:
+		*d = cssDirty{} // (looking at every element is cheaper)
+	default:
+		if d.in == nil {
+			d.in = map[*html.Node]bool{}
+		}
+		d.in[n] = true
+		d.nodes = append(d.nodes, n)
+	}
+}
+
+// take returns the elements (all: every one) and starts anew.
+func (d *cssDirty) take() (nodes []*html.Node, all bool) {
+	nodes, all = d.nodes, !d.known
+	*d = cssDirty{known: true}
+	return nodes, all
+}
+
+// changed notes that n may match other rules or inherit other values,
+// whether or not it had a style.
+func (st *cssState) changed(n *html.Node) {
+	if st.animDirty.known || st.transDirty.known {
+		limit := len(st.styles)/2 + 64
+		st.animDirty.note(n, limit)
+		st.transDirty.note(n, limit)
+	}
+}
+
+// cssChangedTree notes every element rendered in a subtree as changed: with
+// its shadow trees and the nodes its slots take.
+func (c *Context) cssChangedTree(n *html.Node) {
+	if n.Type != html.ElementNode {
+		return
+	}
+	c.css.changed(n)
+	if sr := c.shadowRoots.get(n); sr != nil {
+		for ch := sr.FirstChild; ch != nil; ch = ch.NextSibling {
+			c.cssChangedTree(ch)
+		}
+	}
+	if isSlot(n) {
+		for _, s := range c.slottables(n) {
+			c.cssChangedTree(s)
+		}
+	}
+	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		c.cssChangedTree(ch)
+	}
+}
+
+// changedAll notes that every element may.
+func (st *cssState) changedAll() {
+	st.animDirty, st.transDirty = cssDirty{}, cssDirty{}
 }
 
 // cssMaxDropped bounds the dropped elements a restyle styles again: past
@@ -1269,7 +1467,7 @@ func (st *cssState) takeDropped() (dropped []*html.Node, all bool) {
 // clearStale forgets the dropped styles.
 func (st *cssState) clearStale() {
 	st.staleStyles, st.stalePseudo, st.standIns, st.matchKept = nil, nil, nil, nil
-	st.befores = nil
+	st.befores, st.rematch = nil, false
 }
 
 // dropForRules clears the dropped styles as other rules (or another
@@ -1287,6 +1485,7 @@ func (st *cssState) dropForRules() {
 				befores = make(map[*html.Node]*cssElemStyle, len(st.styles)+len(st.staleStyles))
 			}
 			if befores[n] == nil {
+				es.dropped = true
 				befores[n] = es
 			}
 		}
@@ -1329,19 +1528,9 @@ func cssIsSheetOwner(n *html.Node) bool {
 // Element states: :hover, :active, the :focus pseudo-classes and :target
 // read the hovered, pressed and focused elements and the target. When
 // one of these changes, the state flips for the elements of one flat
-// tree chain and not the other's, and only the styles that selectors
-// with the state reach from those elements change (cssStatesChanged):
-// moving the mouse from one link to the next restyles the two links,
-// not the document.
-
-// cssStateDep is a compound of a selector that has an element-state
-// pseudo-class: what an element needs to match it (keys), and whose
-// styles its state decides (reach).
-type cssStateDep struct {
-	group uint8 // the state (stateHover...)
-	reach uint8
-	keys  cssHasAnchor
-}
+// tree chain and not the other's, and only the styles that rules with the
+// state decide from there change (cssStatesChanged): moving the mouse
+// from one link to the next restyles the two links, not the document.
 
 // the states, by the element they read
 const (
@@ -1352,14 +1541,8 @@ const (
 	stateCount
 )
 
-// what the state of an element decides (cssStateDep.reach)
-const (
-	stateSelf    uint8 = iota // its own style (and what its descendants inherit)
-	stateTree                 // the styles of its subtree
-	stateNext                 // of its next element sibling's subtree
-	stateAllNext              // of its following siblings' subtrees
-	stateAny                  // of any element (:has(), :nth-child(of), :host()...)
-)
+// cssStateNames are the names of the states in a cssRefIndex.
+var cssStateNames = [stateCount]string{":hover", ":active", ":focus", ":target"}
 
 func cssStateOf(pc pcKind) int {
 	switch pc {
@@ -1375,123 +1558,50 @@ func cssStateOf(pc pcKind) int {
 	return -1
 }
 
-// cssCollectStates adds the state dependencies of a selector list whose
-// subjects' states decide the styles outer reaches; keys are what is
-// known of its subjects (an :is() argument's are its compound's).
-func cssCollectStates(l *selectorList, outer uint8, keys *cssHasAnchor, out []cssStateDep) []cssStateDep {
-	if l == nil {
-		return out
-	}
-	for _, cs := range l.sels {
-		for ci, comp := range cs.comps {
-			r := cssStateReach(cs, ci, outer)
-			k := cssHasKeys(comp)
-			if ci == len(cs.comps)-1 && keys != nil {
-				k.tag = cmp.Or(k.tag, keys.tag)
-				k.id = cmp.Or(k.id, keys.id)
-				k.classes = append(k.classes, keys.classes...)
-				k.attrs = append(k.attrs, keys.attrs...)
-			}
-			for i := range comp.simples {
-				s := &comp.simples[i]
-				if s.kind != skPseudo {
-					continue
-				}
-				if g := cssStateOf(s.pc); g >= 0 {
-					out = append(out, cssStateDep{group: uint8(g), reach: r, keys: k})
-				}
-				switch s.pc {
-				case pcIs, pcWhere, pcNot:
-					out = cssCollectStates(s.list, r, &k, out)
-				default:
-					out = cssCollectStates(s.list, stateAny, nil, out)
-				}
-			}
-		}
-	}
-	return out
-}
-
-// cssStateReach returns whose styles the state of an element matching
-// the compound ci of cs decides, the subjects of cs deciding outer.
-func cssStateReach(cs *complexSel, ci int, outer uint8) uint8 {
-	if outer == stateAny || cs.rel != 0 {
-		return stateAny // (a relative selector: in a :has())
-	}
-	if ci == len(cs.comps)-1 {
-		return outer
-	}
-	switch cs.combs[ci] {
-	case ' ', '>':
-		// the subjects are in the subtree, and their siblings too
-		return stateTree
-	case '+':
-		// the next sibling's subtree, unless another sibling combinator
-		// follows, or the outer selector's reaches the subjects' siblings
-		if (ci+1 >= len(cs.combs) || cs.combs[ci+1] == ' ' || cs.combs[ci+1] == '>') && (outer == stateSelf || outer == stateTree) {
-			return stateNext
-		}
-	}
-	return stateAllNext
-}
-
 // cssStatesChanged drops the styles that a change of the element states
 // from those of the cache key old to key's may change (the keys being
-// otherwise the same): for each element whose state flips, what the
-// selectors it may match with that state reach. It reports false when it
-// cannot tell, and drops nothing then.
+// otherwise the same): for each element whose state flips, those of the
+// elements for which a rule with that state matches otherwise. It reports
+// false when it cannot tell.
 func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	k := old
 	k.focused, k.hovered, k.pressed, k.t = key.focused, key.hovered, key.pressed, key.t
 	if k != key || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
-	scopes := []*cssScope{c.cssUAScope(), c.cssSVGUAScope()}
-	for _, sc := range st.scopes {
-		scopes = append(scopes, sc)
-	}
-	type drop struct {
-		e     *html.Node
-		reach [stateAny]bool
-	}
-	var drops []drop
+	defer st.hold()()
+	st.looked = 0
+	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
 	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
 		{old.focused, key.focused}, {old.t, key.t}} {
 		if pair[0] == pair[1] {
 			continue
 		}
-		for _, e := range c.cssStateFlips(pair[0], pair[1]) {
-			d := drop{e: e}
-			for _, sc := range scopes {
-				for i := range sc.states {
-					dep := &sc.states[i]
-					if int(dep.group) != g || !dep.keys.matches(e) {
-						continue
+		flips := c.cssStateFlips(pair[0], pair[1])
+		if g >= stateFocus {
+			// :focus and :target are the element's own state, and its hosts'
+			for _, e := range pair {
+				for ; e != nil; e = c.shadowHosts.get(rootOf(e)) {
+					if !slices.Contains(flips, e) {
+						flips = append(flips, e)
 					}
-					if dep.reach == stateAny {
-						return false
-					}
-					d.reach[dep.reach] = true
 				}
 			}
-			if d.reach != ([stateAny]bool{}) {
-				drops = append(drops, d)
+		}
+		for _, e := range flips {
+			if !c.isConnected(e) {
+				continue
+			}
+			if !inv.namesChanged(e, cssStateNames[g:g+1]) {
+				return false
+			}
+			inv.hasAnchors(&mutationRecord{typ: "attributes", target: e}, &cssMutation{states: 1 << g})
+			if inv.all {
+				return false
 			}
 		}
 	}
-	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
-	for _, d := range drops {
-		switch {
-		case d.reach[stateTree]:
-			inv.dropTree(d.e)
-		case d.reach[stateSelf]:
-			inv.dropInherited(d.e)
-		}
-		if d.reach[stateNext] || d.reach[stateAllNext] {
-			inv.siblings(d.e, d.e, true, d.reach[stateAllNext], false, false)
-		}
-	}
-	return !inv.all
+	return true
 }
 
 // cssStateFlips returns the elements of the flat tree chain of a or the

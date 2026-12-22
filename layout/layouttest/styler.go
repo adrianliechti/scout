@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -46,7 +46,7 @@ type decl struct{ name, value string }
 
 // Parse parses an HTML document and returns it with a styler for it.
 func Parse(src string) (*html.Node, *Styler) {
-	doc, err := html.Parse(strings.NewReader(src))
+	doc, err := htmlparse.Parse(strings.NewReader(src))
 	if err != nil {
 		panic(err)
 	}

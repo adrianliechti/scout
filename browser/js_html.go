@@ -10,8 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -174,7 +173,7 @@ func parseHTMLInt(s string) (int64, bool) {
 func (c *Context) installHTMLClasses() {
 	c.installTokenList()
 	c.installStyleDecl()
-	elem := c.classes["Element"]
+	elem := c.classes()["Element"]
 	he := c.defineClass("HTMLElement", elem, func(call *js.Call, this *js.Object) (*js.Object, error) {
 		return c.constructCustomElement(call, this)
 	})
@@ -459,12 +458,12 @@ func (c *Context) installHTMLClasses() {
 	gfx.method("getScreenCTM", func(call *js.Call) (js.Value, error) { return js.Null, nil })
 	c.defineClass("SVGSVGElement", gfx, nil)
 	c.installSVGClasses(svg, gfx) // svg.go
-	c.defineHandlerProps(c.classes["Document"].proto, slices.Concat(globalEventHandlers, documentEventHandlers, elementEventHandlers))
-	c.defineHandlerProps(c.classes["Element"].proto, elementEventHandlers)
+	c.defineHandlerProps(c.classes()["Document"].proto, slices.Concat(globalEventHandlers, documentEventHandlers, elementEventHandlers))
+	c.defineHandlerProps(c.classes()["Element"].proto, elementEventHandlers)
 
 	// Specific HTML elements
 	sub := func(name string) *class {
-		if cl := c.classes[name]; cl != nil {
+		if cl := c.classes()[name]; cl != nil {
 			return cl
 		}
 		return c.defineClass(name, he, nil)
@@ -647,7 +646,6 @@ func setURLPart(u *url.URL, part, v string) {
 }
 
 func (c *Context) installMiscElements(sub func(string) *class) {
-	vm := c.realm
 	img := sub("HTMLImageElement")
 	c.reflectURL(img, "src", "src")
 	c.reflectString(img, "srcset", "srcset")
@@ -676,10 +674,10 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	c.reflectNullableString(script, "crossOrigin", "crossorigin")
 	script.accessor("async", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		return js.Bool(hasAttr(n, "async") || !c.nonAsync[n]), nil
+		return js.Bool(hasAttr(n, "async") || !c.nonAsync.get(n)), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
-		c.nonAsync[n] = !v.Truthy()
+		c.nonAsync.set(n, !v.Truthy())
 		if v.Truthy() {
 			c.setAttribute(n, "async", "")
 		} else {
@@ -761,7 +759,7 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	canvas.method("toDataURL", func(call *js.Call) (js.Value, error) { return js.Str("data:,"), nil })
 	canvas.method("toBlob", func(call *js.Call) (js.Value, error) {
 		if fn, ok := assertFunction(call.Arg(0)); ok {
-			c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) { _, _ = fn(js.Undefined, js.Null); return js.Undefined, nil }), 0, false, nil)
+			c.queueTask(0, func() { _, _ = fn(js.Undefined, js.Null) })
 		}
 		return js.Undefined, nil
 	})
@@ -769,10 +767,10 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	tmpl := sub("HTMLTemplateElement")
 	tmpl.getter("content", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		f := c.templateContent[n]
+		f := c.templateContent.get(n)
 		if f == nil {
 			f = c.newTemplateContent(n)
-			c.templateContent[n] = f
+			c.setTemplateContent(n, f)
 		}
 		return c.wrap(f), nil
 	})
@@ -950,20 +948,25 @@ func (t *tokenList) Keys() []string {
 func (c *Context) tokenList(n *html.Node, attrName string) js.Value {
 	key := n
 	if attrName != "class" {
-		// One list per (element, attribute): use a derived map key.
-		if c.otherTokenLists[attrKey{n, attrName}] != nil {
-			return c.otherTokenLists[attrKey{n, attrName}].Value()
+		// one list per (element, attribute)
+		if o := c.otherTokenLists.get(n)[attrName]; o != nil {
+			return o.Value()
 		}
-	} else if o := c.tokenLists[key]; o != nil {
+	} else if o := c.tokenLists.get(key); o != nil {
 		return o.Value()
 	}
 	tl := &tokenList{c: c, n: n, attr: attrName}
-	o := c.newDynamic(dynKindList, tl, c.classes["DOMTokenList"].proto)
-	c.tokenListState[o] = tl
+	o := c.newDynamic(dynKindList, tl, c.classes()["DOMTokenList"].proto)
+	c.tokenListState.Set(o, tl)
 	if attrName == "class" {
-		c.tokenLists[key] = o
+		c.tokenLists.set(key, o)
 	} else {
-		c.otherTokenLists[attrKey{n, attrName}] = o
+		m := c.otherTokenLists.get(n)
+		if m == nil {
+			m = map[string]*js.Object{}
+			c.otherTokenLists.set(n, m)
+		}
+		m[attrName] = o
 	}
 	return o.Value()
 }
@@ -972,7 +975,7 @@ func (c *Context) installTokenList() {
 	cl := c.defineClass("DOMTokenList", nil, nil)
 	get := func(this js.Value) *tokenList {
 		o, _ := asObj(this)
-		if t := c.tokenListState[o]; t != nil {
+		if t := c.tokenListState.Get(o); t != nil {
 			return t
 		}
 		c.throwType("Illegal invocation")
@@ -1235,11 +1238,11 @@ func (d *datasetMap) Keys() []string {
 }
 
 func (c *Context) dataset(n *html.Node) js.Value {
-	if o := c.datasets[n]; o != nil {
+	if o := c.datasets.get(n); o != nil {
 		return o.Value()
 	}
-	o := c.newDynamic(dynKindMap, &datasetMap{c: c, n: n}, c.classes["DOMStringMap"].proto)
-	c.datasets[n] = o
+	o := c.newDynamic(dynKindMap, &datasetMap{c: c, n: n}, c.classes()["DOMStringMap"].proto)
+	c.datasets.set(n, o)
 	return o.Value()
 }
 
@@ -1397,6 +1400,9 @@ func (c *Context) isFocusable(n *html.Node) bool {
 // inertAttr reports whether n is inert through the inert attribute on
 // itself or a flat-tree inclusive ancestor (slots, shadow hosts).
 func (c *Context) inertAttr(n *html.Node) bool {
+	if m := c.topModal(); m != nil && !c.flatContains(m, n) {
+		return true
+	}
 	for x, i := n, 0; x != nil && i < 4096; i++ {
 		if x.Type == html.ElementNode && x.Namespace == "" && hasAttr(x, "inert") {
 			return true
@@ -1429,7 +1435,16 @@ func (c *Context) focusTo(n *html.Node, force bool) {
 		return
 	}
 	old := c.focused
+	if old != nil {
+		if c.commitChange(old); c.disposed || c.focused != old || !c.isConnected(n) {
+			return
+		}
+	}
 	c.focused = n
+	c.listFocusChanged(old, n)
+	if !slices.Contains(c.page.focusing, c) {
+		c.page.focusing = append(c.page.focusing, c)
+	}
 	c.restartCaret(n)
 	if old != nil {
 		c.fireFocusEvent(old, "blur", false, n)
@@ -1439,6 +1454,9 @@ func (c *Context) focusTo(n *html.Node, force bool) {
 		return
 	}
 	c.focusCaret(n) // an editing host gets the caret (selection.go)
+	if isTextLike(n) {
+		c.selectionToField(n)
+	}
 	c.fireFocusEvent(n, "focus", false, old)
 	c.fireFocusEvent(n, "focusin", true, old)
 }
@@ -1448,15 +1466,19 @@ func (c *Context) blur() {
 	if old == nil {
 		return
 	}
+	if c.commitChange(old); c.focused != old {
+		return
+	}
 	c.focused = nil
+	c.listFocusChanged(old)
 	c.fireFocusEvent(old, "blur", false, nil)
 	c.fireFocusEvent(old, "focusout", true, nil)
 }
 
 func (c *Context) fireFocusEvent(n *html.Node, typ string, bubbles bool, related *html.Node) {
 	ev := c.newEventObject("FocusEvent", typ, bubbles, false)
-	c.events[ev].composed = true
-	c.setEventField(ev, "view", c.window)
+	c.events.Get(ev).composed = true
+	c.setEventField(ev, "view", c.window())
 	if related != nil {
 		c.setEventField(ev, "relatedTarget", c.wrap(related))
 	}

@@ -1,0 +1,198 @@
+click text:
+	click a@brave: Caret a/0:6 a/0:6 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+click right of line:
+	click a+490: Caret a/2:5 a/2:5 "" mousedown@a,selectstart@a,mouseup@a,click@a
+click below:
+	click 600,650: Caret br/4:5 br/4:5 "" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+click left margin:
+	click 2,20: Caret a/0:0 a/0:0 "" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+click between:
+	click k1+150: Caret k2/0:8 k2/0:8 "" mousedown@k,selectstart@k,mouseup@k,click@k
+drag:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+drag back:
+	drag a@world a@brave: Range a/0:16 a/0:6 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+drag across:
+	drag a@new b@line: Range a/0:12 b/0:7 "new world. bold text tail\n\nSecond " mousedown@a,selectstart@a/0,mouseup@b,click@BODY
+drag across back:
+	drag b@line a@new: Range b/0:7 a/0:12 "new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@a,click@BODY
+drag to below:
+	drag b@line 600,650: Range b/0:7 br/4:5 "line here, don't foo-bar a_b 3.14 example.com/path (x)\n\nlong long long long long long long long long long long long long long long long long long long long long long long long\n\n\nall or nothing\n\na link here and  image button  end\n\nflex one\nflex two\ncell one\tcell two\ncell three\tcell four\neditable words here\nfirst\nsecond part\nthird" mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+drag to above:
+	drag b@line 300,1: Range b/0:7 a/0:0 "Hello brave new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+drag past right:
+	drag a@brave 900,20: Range a/0:6 a/2:5 "brave new world. bold text tail" mousedown@a,selectstart@a/0,mouseup@BODY,click@BODY
+drag wrap:
+	drag c@long 100,95: Range c/0:0 c/0:13 "long long lon" mousedown@c,selectstart@c/0,mouseup@c,click@c
+dbl word:
+	dbl a@brave: Range a/0:6 a/0:11 "brave" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl space:
+	dbl a@_brave: Range a/0:5 a/0:6 " " mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl dont:
+	dbl b@don't: Range b/0:18 b/0:23 "don't" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl foobar:
+	dbl b@foo: Range b/0:24 b/0:27 "foo" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl a_b:
+	dbl b@a_b: Range b/0:32 b/0:35 "a_b" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl num:
+	dbl b@3.14: Range b/0:36 b/0:40 "3.14" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl url:
+	dbl b@example: Range b/0:41 b/0:48 "example" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl paren:
+	dbl b@(x: Range b/0:58 b/0:59 "(" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl comma:
+	dbl b@, don: Range b/0:16 b/0:17 "," mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+dbl right of line:
+	dbl a+490: Range a/2:5 b:0 "\n" mousedown@a,selectstart@a,mouseup@a,click@a,mousedown@a,selectstart@a,mouseup@a,click@a
+dbl bold:
+	dbl bb@bold: Range bb/0:0 bb/0:4 "bold" mousedown@bb,selectstart@bb/0,mouseup@bb,click@bb,mousedown@bb,selectstart@bb/0,mouseup@bb,click@bb
+dbl below:
+	dbl 600,650: Range br/4:0 br/4:5 "third" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML,mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+dbl drag:
+	dbldrag a@brave a@world: Range a/0:6 a/0:21 "brave new world" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl drag back:
+	dbldrag a@world a@brave: Range a/0:21 a/0:6 "brave new world" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl drag across:
+	dbldrag a@brave b@line: Range a/0:6 b/0:11 "brave new world. bold text tail\n\nSecond line" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@b,click@BODY
+triple:
+	triple a@brave: Range a/0:0 b:0 "Hello brave new world. bold text tail\n\n" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+triple br:
+	triple br@second: Range br/2:0 br:4 "second part\n" mousedown@br,selectstart@br/2,mouseup@br,click@br,mousedown@br,selectstart@br/2,mouseup@br,click@br,mousedown@br,selectstart@br/2,mouseup@br,click@br
+triple cell:
+	triple t1@cell: Range t1/0:0 t1/0:8 "cell one" mousedown@t1,selectstart@t1/0,mouseup@t1,click@t1,mousedown@t1,selectstart@t1/0,mouseup@t1,click@t1,mousedown@t1,selectstart@t1/0,mouseup@t1,click@t1
+triple flex:
+	triple k1@flex: Range k1/0:0 k2:0 "flex one\n" mousedown@k1,selectstart@k1/0,mouseup@k1,click@k1,mousedown@k1,selectstart@k1/0,mouseup@k1,click@k1,mousedown@k1,selectstart@k1/0,mouseup@k1,click@k1
+triple drag:
+	tripledrag a@brave b@line: Range a/0:0 c:0 "Hello brave new world. bold text tail\n\nSecond line here, don't foo-bar a_b 3.14 example.com/path (x)\n\n" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@b,click@BODY
+triple drag back:
+	tripledrag b@line a@brave: Range c:0 a/0:0 "Hello brave new world. bold text tail\n\nSecond line here, don't foo-bar a_b 3.14 example.com/path (x)\n\n" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@a,click@BODY
+shift:
+	click a@brave: Caret a/0:6 a/0:6 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+shift back:
+	click a@world: Caret a/0:16 a/0:16 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift a@brave: Range a/0:16 a/0:6 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+shift twice:
+	click a@brave: Caret a/0:6 a/0:6 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift b@line: Range a/0:6 b/0:7 "brave new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@b,click@b
+	shift a@new: Range a/0:6 a/0:12 "brave " mousedown@a,selectstart@a/0,mouseup@a,click@a
+shift after dbl:
+	dbl a@brave: Range a/0:6 a/0:11 "brave" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift a@world: Range a/0:6 a/0:21 "brave new world" mousedown@a,selectstart@a/0,mouseup@a,click@a
+shift after dbl back:
+	dbl a@new: Range a/0:12 a/0:15 "new" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift a@Hello: Range a/0:15 a/0:0 "Hello brave new" mousedown@a,selectstart@a/0,mouseup@a,click@a
+shift from nothing:
+	shift a@brave: Caret a/0:6 a/0:6 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+press in selection:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	down a@new: Range a/0:6 a/0:16 "brave new " mousedown@a
+	up: None null:0 null:0 "" mouseup@a,click@a
+dbl then click:
+	dbl a@brave: Range a/0:6 a/0:11 "brave" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+	wait: Range a/0:6 a/0:11 "brave" 
+	click a@world: Caret a/0:16 a/0:16 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl then click inside:
+	dbl a@brave: Range a/0:6 a/0:11 "brave" mousedown@a,selectstart@a/0,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+	wait: Range a/0:6 a/0:11 "brave" 
+	click a@rave: None null:0 null:0 "" mousedown@a,mouseup@a,click@a
+none:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	click n@select: Range a/0:6 a/0:16 "brave new " mousedown@n,mouseup@n,click@n
+none drag:
+	drag n@select b@line: None null:0 null:0 "" mousedown@n,mouseup@b,click@BODY
+into none:
+	drag c@long n@select: Range c/0:0 al:0 "long long long long long long long long long long long long long long long long long long long long long long long long\n\n\n" mousedown@c,selectstart@c/0,mouseup@n,click@BODY
+over none:
+	drag a@brave l@and: Range a/0:6 l/2:1 "brave new world. bold text tail\n\nSecond line here, don't foo-bar a_b 3.14 example.com/path (x)\n\nlong long long long long long long long long long long long long long long long long long long long long long long long\n\n\nall or nothing\n\na link here " mousedown@a,selectstart@a/0,mouseup@l,click@BODY
+all:
+	click al@or: Range al/0:0 al/0:14 "all or nothing" mousedown@al,selectstart@al/0,mouseup@al,click@al
+all drag:
+	drag a@brave al@or: Range a/0:6 al/0:14 "brave new world. bold text tail\n\nSecond line here, don't foo-bar a_b 3.14 example.com/path (x)\n\nlong long long long long long long long long long long long long long long long long long long long long long long long\n\n\nall or nothing" mousedown@a,selectstart@a/0,mouseup@al,click@BODY
+pd mousedown:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	pd mousedown: Range a/0:6 a/0:16 "brave new " 
+	click b@line: Range a/0:6 a/0:16 "brave new " mousedown@b,mouseup@b,click@b
+pd selectstart:
+	pd selectstart: None null:0 null:0 "" 
+	drag b@line b@foo: None null:0 null:0 "" mousedown@b,selectstart@b/0,mouseup@b,click@b
+pd selectstart dbl:
+	pd selectstart: None null:0 null:0 "" 
+	dbl b@line: None null:0 null:0 "" mousedown@b,selectstart@b/0,mouseup@b,click@b,mousedown@b,selectstart@b/0,mouseup@b,click@b
+button:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	click bt: Range a/0:6 a/0:16 "brave new " mousedown@bt,mouseup@bt,click@bt
+input:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	click in+20: Caret l:7 l:7 "" mousedown@in,mouseup@in,click@in
+link:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	click ln+10: Range a/0:6 a/0:16 "brave new " mousedown@ln,mouseup@ln,click@ln
+link drag:
+	drag ln+10 b@line: None null:0 null:0 "" mousedown@ln,dragstart@ln
+image:
+	click im: None null:0 null:0 "" mousedown@im,mouseup@im,click@im
+image drag:
+	drag im+10 b@line: None null:0 null:0 "" mousedown@im,dragstart@im
+over image:
+	drag l@and l@image: Range l/2:1 l/4:1 "and  " mousedown@l,selectstart@l/2,mouseup@l,click@l
+over controls:
+	drag l@image l@end: Range l/4:1 l/8:1 "image button  " mousedown@l,selectstart@l/4,mouseup@l,click@l
+dbl image:
+	dbl im+10: None null:0 null:0 "" mousedown@im,mouseup@im,click@im,mousedown@im,mouseup@im,click@im
+right:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	right a@new: Range a/0:6 a/0:16 "brave new " mousedown@a,mouseup@a
+right outside:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	right b@line: Caret b/0:7 b/0:7 "" mousedown@b,selectstart@b/0,mouseup@b
+cells:
+	drag t1@one t2@two: Range t1/0:5 t2/0:5 "one\tcell " mousedown@t1,selectstart@t1/0,mouseup@t2,click@TR
+cells down:
+	drag t1@one t3@three: Range t1/0:5 t3/0:5 "one\tcell two\ncell " mousedown@t1,selectstart@t1/0,mouseup@t3,click@TBODY
+below left:
+	click 30,650: Caret br/4:5 br/4:5 "" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+above right:
+	click 300,1: Caret a/0:0 a/0:0 "" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+above left:
+	click 40,1: Caret a/0:0 a/0:0 "" mousedown@HTML,selectstart@HTML,mouseup@HTML,click@HTML
+drag above left:
+	drag b@line 60,1: Range b/0:7 a/0:0 "Hello brave new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+drag below left:
+	drag b@line 30,650: Range b/0:7 br/4:5 "line here, don't foo-bar a_b 3.14 example.com/path (x)\n\nlong long long long long long long long long long long long long long long long long long long long long long long long\n\n\nall or nothing\n\na link here and  image button  end\n\nflex one\nflex two\ncell one\tcell two\ncell three\tcell four\neditable words here\nfirst\nsecond part\nthird" mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+dbl link:
+	dbl ln+10: None null:0 null:0 "" mousedown@ln,mouseup@ln,click@ln,mousedown@ln,mouseup@ln,click@ln
+triple link:
+	triple ln+10: None null:0 null:0 "" mousedown@ln,mouseup@ln,click@ln,mousedown@ln,mouseup@ln,click@ln,mousedown@ln,mouseup@ln,click@ln
+shift link:
+	click a@brave: Caret a/0:6 a/0:6 "" mousedown@a,selectstart@a/0,mouseup@a,click@a
+	shift ln+10: Caret a/0:6 a/0:6 "" mousedown@ln,mouseup@ln,click@ln
+dbl button:
+	dbl bt+10: None null:0 null:0 "" mousedown@bt,mouseup@bt,click@bt,mousedown@bt,mouseup@bt,click@bt
+dbl none:
+	dbl n@select: None null:0 null:0 "" mousedown@n,mouseup@n,click@n,mousedown@n,mouseup@n,click@n
+triple ce:
+	triple ce@words: Range ce/0:0 ce/0:19 "editable words here" mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce,mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce,mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce
+all dbl:
+	dbl al@or: Range al/0:0 al/0:14 "all or nothing" mousedown@al,selectstart@al/0,mouseup@al,click@al,mousedown@al,mouseup@al,click@al
+dbl sel:
+	drag a@brave a@world: Range a/0:6 a/0:16 "brave new " mousedown@a,selectstart@a/0,mouseup@a,click@a
+	dbl a@new: Range a/0:12 a/0:15 "new" mousedown@a,mouseup@a,click@a,mousedown@a,selectstart@a/0,mouseup@a,click@a
+dbl over control:
+	dbldrag l@and l@end: Range l/2:1 l/8:4 "and  image button  end" mousedown@l,selectstart@l/2,mouseup@l,click@l,mousedown@l,selectstart@l/2,mouseup@l,click@l
+drag outside top:
+	drag b@line 60,-20: Range b/0:7 a/0:0 "Hello brave new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+drag outside bottom:
+	drag b@line 60,740: Range b/0:7 br/4:5 "line here, don't foo-bar a_b 3.14 example.com/path (x)\n\nlong long long long long long long long long long long long long long long long long long long long long long long long\n\n\nall or nothing\n\na link here and  image button  end\n\nflex one\nflex two\ncell one\tcell two\ncell three\tcell four\neditable words here\nfirst\nsecond part\nthird" mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+drag outside left:
+	drag b@line -5,20: Range b/0:7 a/0:0 "Hello brave new world. bold text tail\n\nSecond " mousedown@b,selectstart@b/0,mouseup@HTML,click@HTML
+editable:
+	click ce@words: Caret ce/0:9 ce/0:9 "" mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce
+editable drag:
+	drag ce@words ce@here: Range ce/0:9 ce/0:15 "words " mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce
+editable drag out:
+	drag ce@words a@brave: Range ce/0:9 ce/0:0 "editable " mousedown@ce,selectstart@ce/0,mouseup@a,click@BODY
+into editable:
+	drag br@part ce@words: Range br/2:7 ce:1 "\nfirst\nsecond " mousedown@br,selectstart@br/2,mouseup@ce,click@BODY
+dbl editable:
+	dbl ce@words: Range ce/0:9 ce/0:14 "words" mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce,mousedown@ce,selectstart@ce/0,mouseup@ce,click@ce

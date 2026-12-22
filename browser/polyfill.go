@@ -3,6 +3,8 @@ package browser
 import (
 	_ "embed"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/adrianliechti/scout/js"
 )
@@ -68,13 +70,19 @@ var (
 	wasmSource string
 )
 
+// polyfillFile is a file of the platform's JavaScript.
 type polyfillFile struct {
-	name string
-	prg  *js.Script
+	name, src     string
+	*platformFile // its entry in platformfiles.txt
+	// prg is the compiled file: a function that takes the globals it reads
+	// (platformFile.reads) and returns the file's own. It is compiled on
+	// first use.
+	prg func() *js.Script
 }
 
-var polyfillPrograms = func() []polyfillFile {
-	var out []polyfillFile
+var polyfillFiles = sync.OnceValue(func() []*polyfillFile {
+	table := platformFiles()
+	var out []*polyfillFile
 	for _, f := range []struct{ name, src string }{
 		{"polyfill.js", polyfillSource},
 		{"webcrypto.js", webcryptoSource},
@@ -106,71 +114,64 @@ var polyfillPrograms = func() []polyfillFile {
 		{"swservices.js", swServicesSource},       // after serviceworker.js: its registrations' managers
 		{"opfs.js", opfsSource},                   // after worker.js: it needs the shaped worker globals
 		{"wasm.js", wasmSource},                   // wasm.go
-		{"idl.js", idlFixupSource},                // last: WebIDL shape of the interfaces above
 	} {
-		p, err := js.CompileBuiltin("scout:"+f.name, f.src)
-		if err != nil {
-			panic(fmt.Sprintf("%s: %v", f.name, err))
+		pf := &polyfillFile{name: f.name, src: f.src, platformFile: table[f.name]}
+		if pf.platformFile == nil {
+			pf.platformFile = &platformFile{} // new: the test adds it
 		}
-		out = append(out, polyfillFile{f.name, p})
+		pf.prg = sync.OnceValue(func() *js.Script {
+			p, err := js.CompileBuiltin("scout:"+f.name, "(function ({"+strings.Join(pf.reads, ",")+"}) { return ("+f.src+"\n)})")
+			if err != nil {
+				panic(fmt.Sprintf("%s: %v", f.name, err))
+			}
+			return p
+		})
+		out = append(out, pf)
 	}
 	return out
-}()
+})
 
-// idlFixupSource gives the interfaces defined with JavaScript class syntax
-// the property attributes of WebIDL: their attributes and operations,
-// static ones included, are enumerable (class members are not).
-const idlFixupSource = `(function () {
-  'use strict';
-  const G = globalThis;
-  const fnToString = Function.prototype.toString;
-  const enumerate = (obj, skip) => {
-    for (const k of Object.getOwnPropertyNames(obj)) {
-      if (skip.has(k)) continue;
-      const d = Object.getOwnPropertyDescriptor(obj, k);
-      if (d.enumerable || !d.configurable) continue;
-      d.enumerable = true;
-      Object.defineProperty(obj, k, d);
-    }
-  };
-  const protoSkip = new Set(['constructor']);
-  const staticSkip = new Set(['length', 'name', 'prototype']);
-  for (const k of Object.getOwnPropertyNames(G)) {
-    // Intl is the engine's, built on first use: reading it would build it
-    if (!/^[A-Z]/.test(k) || k === 'Intl') continue;
-    const v = Object.getOwnPropertyDescriptor(G, k).value;
-    if (typeof v !== 'function' || !v.prototype) continue;
-    let src;
-    try { src = fnToString.call(v); } catch (e) { continue; }
-    if (!src.startsWith('class')) continue;
-    enumerate(v.prototype, protoSkip);
-    enumerate(v, staticSkip);
-  }
-})`
+// preparePolyfill readies what the files need before the first runtime:
+// their names (js.ShareNames), and the files every page runs, compiled in
+// the background.
+var preparePolyfill = sync.OnceFunc(func() {
+	for _, f := range polyfillFiles() {
+		if f.lazy {
+			js.ShareNames(f.src)
+		} else {
+			go f.prg()
+		}
+	}
+})
 
 // runPolyfill installs the JavaScript part of the platform (URL, fetch,
 // Blob, observers, ...). Each file receives the native helper object.
 func (c *Context) runPolyfill() {
 	c.installEventParents()
-	c.installWebAPIHelpers(c.native)
-	c.installClipboardNatives(c.native)
-	c.installWorkerNatives(c.native)
-	c.installStorageNatives(c.native)       // storage_natives.go
-	c.installServiceWorkerNatives(c.native) // serviceworker_natives.go
-	c.installWasmNatives(c.native)          // wasm_natives.go
-	c.installNavigationNatives(c.native)    // navigation.go
-	c.installCustomStateNatives(c.native)   // internals.go
-	for _, f := range polyfillPrograms {
-		fn, err := c.realm.Run(f.prg)
-		if err != nil {
+	c.installWebAPIHelpers(c.native())
+	c.installClipboardNatives(c.native())
+	c.installWorkerNatives(c.native())
+	c.installStorageNatives(c.native())       // storage_natives.go
+	c.installServiceWorkerNatives(c.native()) // serviceworker_natives.go
+	c.installWasmNatives(c.native())          // wasm_natives.go
+	c.installNavigationNatives(c.native())    // navigation.go
+	c.installCustomStateNatives(c.native())   // internals.go
+	c.installObserverNatives(c.native())      // observe.go
+	c.installLazyNatives(c.native())          // platformfiles.go
+	ft := c.page.filesTest
+	if ft != nil && ft.after != nil {
+		ft.after(c, "")
+	}
+	for _, f := range polyfillFiles() {
+		if c.deferrable(f) {
+			c.deferFile(f)
+			continue
+		}
+		if err := c.runFile(f); err != nil {
 			panic(fmt.Sprintf("%s: %v", f.name, err))
 		}
-		call, ok := assertFunction(fn)
-		if !ok {
-			panic(f.name + ": not a function")
-		}
-		if _, err := call(js.Undefined, c.native.Value()); err != nil {
-			panic(fmt.Sprintf("%s: %v", f.name, err))
+		if ft != nil && ft.after != nil {
+			ft.after(c, f.name)
 		}
 	}
 }

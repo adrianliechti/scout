@@ -1,0 +1,55 @@
+# attribute seen by two
+m2: attributes/b///x/
+m1: attributes/b///x/
+# old value for one
+m2: attributes/b///x/1
+m1: attributes/b///x/
+# order of making, not of observing
+m2: attributes/b///x/2
+m1: attributes/b///x/
+m3: attributes/b///x/
+# no record twice
+m1: attributes/c///y/
+m3: attributes/c///y/
+# changes in a tree just removed
+m1: childList/root//a// attributes/c///z/ characterData/#text//// childList/b/d///
+# not after the call
+m1: childList/root/a///
+# removed twice
+m1: childList/a//b// childList/b//c// attributes/c///z/
+m1: childList/a/b/// childList/b/c///
+# disconnect ends it
+# no childList record, but the attribute
+m1: attributes/c///z/
+# and not later
+# observing again ends the transient ones
+# replaced
+m1: childList/a/e/b// attributes/c///z/
+# replaceChildren
+m1: childList/a/b/e// attributes/c///z/ childList/a//b// attributes/c///z/
+# innerHTML
+m1: childList/a/i/// childList/a//i// characterData/#text////
+# filter
+m1: attributes/a///p/
+# empty filter
+# takeRecords
+taken: attributes/a///p/
+# made in a callback
+m1: attributes/a///p/
+first 1 true
+m1: attributes/a///p/ attributes/a///p/ attributes/a///p/
+first 3 true
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeFilter' when 'attributes' is true or not present.
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.
+ok {"attributeOldValue":true}
+ok {"characterDataOldValue":true}
+ok {"attributeOldValue":false}
+TypeError: Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.
+TypeError: Failed to construct 'MutationObserver': 1 argument required, but only 0 present.
+TypeError: Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.
+TypeError: Failed to construct 'MutationObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+TypeError: Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.
+TypeError: Illegal invocation

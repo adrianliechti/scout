@@ -6,10 +6,11 @@ import (
 	"strconv"
 	"strings"
 	"unsafe"
+	"weak"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -20,7 +21,7 @@ func (c *Context) wrap(n *html.Node) js.Value {
 	if n == nil {
 		return js.Null
 	}
-	if o := c.wrappers[n]; o != nil {
+	if o := c.wrapper(n); o != nil {
 		return o.Value()
 	}
 	if n.Type == html.DocumentNode && n != c.doc {
@@ -50,7 +51,7 @@ func (c *Context) wrap(n *html.Node) js.Value {
 // realm's document, null for others.
 func (c *Context) defineDocumentLocation(o *js.Object) {
 	if c.docLocation[0].IsUndefined() {
-		vm := c.realm
+		vm := c.realm()
 		c.docLocation[0] = newFn(vm, "get location", func(call *js.Call) (js.Value, error) {
 			if c.nodeArg(call.This()) == c.doc && c.location != nil {
 				return c.location.Value(), nil
@@ -112,63 +113,63 @@ func (c *Context) nodeParam(call *js.Call, i int, method, iface string) *html.No
 func (c *Context) classFor(n *html.Node) *class {
 	switch n.Type {
 	case html.DocumentNode:
-		if c.fragments[n] {
-			if c.shadowHosts[n] != nil {
-				return c.classes["ShadowRoot"]
+		if c.fragments.get(n) {
+			if c.shadowHosts.get(n) != nil {
+				return c.classes()["ShadowRoot"]
 			}
-			return c.classes["DocumentFragment"]
+			return c.classes()["DocumentFragment"]
 		}
-		if c.plainDocs[n] {
-			return c.classes["Document"]
+		if c.plainDocs.get(n) {
+			return c.classes()["Document"]
 		}
-		if c.xmlDocs[n] {
-			return c.classes["XMLDocument"]
+		if c.xmlDocs.get(n) {
+			return c.classes()["XMLDocument"]
 		}
-		if n == c.doc || !c.plainDocs[n] {
-			return c.classes["HTMLDocument"]
+		if n == c.doc || !c.plainDocs.get(n) {
+			return c.classes()["HTMLDocument"]
 		}
-		return c.classes["Document"]
+		return c.classes()["Document"]
 	case html.TextNode:
-		if c.cdata[n] {
-			return c.classes["CDATASection"]
+		if c.cdata.get(n) {
+			return c.classes()["CDATASection"]
 		}
-		return c.classes["Text"]
+		return c.classes()["Text"]
 	case html.CommentNode:
-		return c.classes["Comment"]
+		return c.classes()["Comment"]
 	case html.DoctypeNode:
-		return c.classes["DocumentType"]
+		return c.classes()["DocumentType"]
 	case html.RawNode:
-		return c.classes["ProcessingInstruction"]
+		return c.classes()["ProcessingInstruction"]
 	case html.ElementNode:
 		switch n.Namespace {
 		case "":
-			if c.ce.unknown[n] {
-				return c.classes["HTMLUnknownElement"]
+			if c.ce.unknown.get(n) {
+				return c.classes()["HTMLUnknownElement"]
 			}
 			if name, ok := htmlTagClass[n.Data]; ok {
-				return c.classes[name]
+				return c.classes()[name]
 			}
 			if strings.Contains(n.Data, "-") || knownHTMLElements[n.Data] {
-				return c.classes["HTMLElement"]
+				return c.classes()["HTMLElement"]
 			}
-			return c.classes["HTMLUnknownElement"]
+			return c.classes()["HTMLUnknownElement"]
 		case "math":
-			if cl := c.classes["MathMLElement"]; cl != nil {
+			if cl := c.classes()["MathMLElement"]; cl != nil {
 				return cl
 			}
 		case "svg":
 			local := elementLocalName(n) // XML may give SVG elements a prefix
 			if local == "svg" {
-				return c.classes["SVGSVGElement"]
+				return c.classes()["SVGSVGElement"]
 			}
-			if cl := c.classes[svgTagClass[local]]; cl != nil {
+			if cl := c.classes()[svgTagClass[local]]; cl != nil {
 				return cl
 			}
-			return c.classes["SVGElement"]
+			return c.classes()["SVGElement"]
 		}
-		return c.classes["Element"]
+		return c.classes()["Element"]
 	}
-	return c.classes["Node"]
+	return c.classes()["Node"]
 }
 
 func nodeName(n *html.Node) string {
@@ -192,7 +193,7 @@ func (c *Context) nodeType(n *html.Node) int {
 	case html.ElementNode:
 		return 1
 	case html.TextNode:
-		if c.cdata[n] {
+		if c.cdata.get(n) {
 			return 4
 		}
 		return 3
@@ -201,7 +202,7 @@ func (c *Context) nodeType(n *html.Node) int {
 	case html.CommentNode:
 		return 8
 	case html.DocumentNode:
-		if c.fragments[n] {
+		if c.fragments.get(n) {
 			return 11
 		}
 		return 9
@@ -214,14 +215,14 @@ func (c *Context) nodeType(n *html.Node) int {
 // ownerDocument returns the document node a node belongs to.
 func (c *Context) ownerDocument(n *html.Node) *html.Node {
 	for a := n; a != nil; a = a.Parent {
-		if d := c.nodeDocs[a]; d != nil {
+		if d := c.nodeDocs.get(a); d != nil {
 			return d
 		}
 		if a.Parent == nil {
-			if a.Type == html.DocumentNode && !c.fragments[a] {
+			if a.Type == html.DocumentNode && !c.fragments.get(a) {
 				return a
 			}
-			if host := c.shadowHosts[a]; host != nil {
+			if host := c.shadowHosts.get(a); host != nil {
 				return c.ownerDocument(host)
 			}
 		}
@@ -236,23 +237,55 @@ type listObject struct {
 	c       *Context
 	compute func() []*html.Node
 	live    bool
+	named   bool
+	valid   bool
+	// What a live list depends on besides its root: the children of node
+	// of, or the tree's structure (tree), else attributes and form state too.
+	of      *html.Node
+	tree    bool
 	version int
 	cache   []*html.Node
-	named   bool
 }
 
 func (l *listObject) items() []*html.Node {
 	if !l.live {
-		if l.cache == nil {
-			l.cache = l.compute()
+		if !l.valid {
+			l.cache, l.valid = l.compute(), true
 		}
 		return l.cache
 	}
-	if l.cache == nil || l.version != l.c.mutationVersion {
-		l.cache = l.compute()
-		l.version = l.c.mutationVersion
+	v := l.c.mutationVersion
+	if l.of != nil || l.tree {
+		v = l.c.childListVersion
+	}
+	if l.valid && l.version != v && l.of != nil && l.c.childrenSame(l.of, l.version) {
+		l.version = v
+	}
+	if !l.valid || l.version != v {
+		l.cache, l.version, l.valid = l.compute(), v, true
 	}
 	return l.cache
+}
+
+// childrenChanged notes that n's list of children changed.
+func (c *Context) childrenChanged(n *html.Node) {
+	c.childListVersion++
+	c.childLog[c.childListVersion%len(c.childLog)] = uintptr(unsafe.Pointer(n))
+}
+
+// childrenSame reports whether n's children are those it had at a version,
+// as far as the log knows. (It holds addresses, which keep no node alive:
+// one that n has now was not another node's while n lived.)
+func (c *Context) childrenSame(n *html.Node, version int) bool {
+	if c.childListVersion-version >= len(c.childLog) {
+		return false
+	}
+	for v := version + 1; v <= c.childListVersion; v++ {
+		if c.childLog[v%len(c.childLog)] == uintptr(unsafe.Pointer(n)) {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *listObject) Get(key string) js.Value {
@@ -289,11 +322,15 @@ func (l *listObject) Keys() []string {
 }
 
 func (c *Context) newList(class string, live, named bool, compute func() []*html.Node) js.Value {
-	l := &listObject{c: c, compute: compute, live: live, named: named, version: -1}
-	o := c.newDynamic(dynKindList, l, c.classes[class].proto)
-	c.lists[o] = l
-	return o.Value()
+	return c.listOf(class, &listObject{c: c, compute: compute, live: live, named: named})
 }
+
+func (c *Context) listOf(class string, l *listObject) js.Value {
+	return c.newDynamic(dynKindList, l, c.classes()[class].proto).Value()
+}
+
+// listItemer is the host data of a list of nodes.
+type listItemer interface{ items() []*html.Node }
 
 func (c *Context) staticNodeList(nodes []*html.Node) js.Value {
 	if nodes == nil {
@@ -306,10 +343,43 @@ func (c *Context) liveCollection(compute func() []*html.Node) js.Value {
 	return c.newList("HTMLCollection", true, true, compute)
 }
 
-// nodeList and htmlCollection (used by older call sites) build static lists.
+// treeCollection is a live collection that depends on the structure of the
+// tree only: an attribute that changes leaves it as it is.
+func (c *Context) treeCollection(compute func() []*html.Node) js.Value {
+	return c.listOf("HTMLCollection", &listObject{c: c, compute: compute, live: true, named: true, tree: true})
+}
+
+// keptCollection returns the live collection a node's method gave before for
+// the same argument, while a script holds it, as Chrome does.
+func (c *Context) keptCollection(this js.Value, kind, arg string, create func() js.Value) js.Value {
+	o := this.Object()
+	if o == nil || len(arg) > 256 {
+		return create()
+	}
+	kept := c.keptLists.Get(o)
+	key := kind + "\x00" + arg
+	if l := kept[key].Value(); l != nil {
+		return l.Value()
+	}
+	v := create()
+	if kept == nil {
+		kept = map[string]weak.Pointer[js.Object]{}
+		c.keptLists.Set(o, kept)
+	} else if len(kept) >= 32 {
+		for k, p := range kept {
+			if p.Value() == nil {
+				delete(kept, k)
+			}
+		}
+	}
+	kept[key] = weak.Make(v.Object())
+	return v
+}
+
+// listItems returns the nodes of a list object.
 func (c *Context) listItems(v js.Value) []*html.Node {
 	if o, ok := asObj(v); ok {
-		if l := c.lists[o]; l != nil {
+		if l, ok := o.Host().(listItemer); ok {
 			return l.items()
 		}
 	}
@@ -337,7 +407,65 @@ func (c *Context) querySelectorAll(root *html.Node, sel string, first bool) []*h
 		method = "querySelector"
 	}
 	l := c.selectorFor(sel, method)
-	return c.newSelMatcher(root, root).queryAll(l, root, first)
+	m, within, inside := c.newSelMatcher(root, root), root, true
+	if !m.quirks {
+		if within, inside = c.queryWithin(l, root); within == nil {
+			return nil
+		}
+	}
+	if !inside { // the element an id names, itself
+		if m.matchList(l, within) {
+			return []*html.Node{within}
+		}
+		return nil
+	}
+	return m.queryAll(l, within, first)
+}
+
+// queryWithin narrows a query below root whose selector has an #id to the
+// element with that id: it returns the node whose descendants to try, or
+// the node itself if inside is false, or nil if nothing can match.
+func (c *Context) queryWithin(l *selectorList, root *html.Node) (within *html.Node, inside bool) {
+	if len(l.sels) != 1 || l.sels[0].rel != 0 {
+		return root, true
+	}
+	cs := l.sels[0]
+	parent := false // a sibling combinator follows: it may be any child of the parent
+	for i := len(cs.comps) - 1; i >= 0; i-- {
+		if i < len(cs.combs) && (cs.combs[i] == '+' || cs.combs[i] == '~') {
+			parent = true
+		}
+		for _, s := range cs.comps[i].simples {
+			if s.kind != skID {
+				continue
+			}
+			n, only := c.idElement(root, s.name)
+			switch {
+			case !only:
+				return root, true
+			case n == nil:
+				return nil, true
+			case i == len(cs.comps)-1:
+				if n == root || !containsNode(root, n) {
+					return nil, true
+				}
+				return n, false
+			}
+			if parent {
+				if n = n.Parent; n == nil {
+					return root, true
+				}
+			}
+			switch {
+			case containsNode(n, root):
+				return root, true
+			case containsNode(root, n):
+				return n, true
+			}
+			return nil, true
+		}
+	}
+	return root, true
 }
 
 // matches implements Element.matches (n is the scoping root).
@@ -429,6 +557,7 @@ func (c *Context) nodesFromArgs(args []js.Value) *html.Node {
 				n.RemoveChild(ch)
 				frag.AppendChild(ch)
 			}
+			c.childrenChanged(n)
 			continue
 		}
 		c.validateInsert(frag, n, nil) // e.g. a doctype can't go in a fragment
@@ -518,7 +647,7 @@ type attrKey struct {
 }
 
 func (c *Context) installDOMClasses() {
-	et := c.classes["EventTarget"]
+	et := c.classes()["EventTarget"]
 
 	// Collections
 	nl := c.defineClass("NodeList", nil, nil)
@@ -568,7 +697,7 @@ func (c *Context) installDOMClasses() {
 		case 4:
 			return js.Str("#cdata-section"), nil
 		case 7:
-			return js.Str(c.piTarget[n]), nil
+			return js.Str(c.piTarget.get(n)), nil
 		}
 		if n.Type == html.ElementNode && n.Namespace == "" && !c.isHTMLDoc(n) {
 			return js.Str(n.Data), nil // HTML elements in XML documents keep their case
@@ -621,11 +750,11 @@ func (c *Context) installDOMClasses() {
 	node.getter("childNodes", func(this js.Value) (js.Value, error) {
 		n := c.thisNode(this)
 		o := this.Object()
-		if v := c.childLists[o]; !v.IsUndefined() {
+		if v := c.childLists.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.newList("NodeList", true, false, func() []*html.Node { return childNodes(n) })
-		c.childLists[o] = v
+		v := c.listOf("NodeList", &listObject{c: c, compute: func() []*html.Node { return childNodes(n) }, live: true, of: n})
+		c.childLists.Set(o, v)
 		return v, nil
 	})
 	node.getter("firstChild", func(this js.Value) (js.Value, error) { return c.wrap(c.thisNode(this).FirstChild), nil })
@@ -647,8 +776,8 @@ func (c *Context) installDOMClasses() {
 		n := rootOf(c.thisNode(call.This()))
 		if o, ok := asObj(call.Arg(0)); ok {
 			if v := jsGet(o, "composed"); !v.IsUndefined() && v.Truthy() {
-				for c.shadowHosts[n] != nil {
-					n = rootOf(c.shadowHosts[n])
+				for c.shadowHosts.get(n) != nil {
+					n = rootOf(c.shadowHosts.get(n))
 				}
 			}
 		}
@@ -758,13 +887,13 @@ func (c *Context) installDOMClasses() {
 	})
 	_ = comment
 	pi := c.defineClass("ProcessingInstruction", cdata, nil)
-	pi.getter("target", func(this js.Value) (js.Value, error) { return js.Str(c.piTarget[c.thisNode(this)]), nil })
+	pi.getter("target", func(this js.Value) (js.Value, error) { return js.Str(c.piTarget.get(c.thisNode(this))), nil })
 	c.installPIAttributes(pi)
 	doctype := c.defineClass("DocumentType", node, nil)
 	document := c.defineClass("Document", node, func(call *js.Call, this *js.Object) (*js.Object, error) {
 		d := &html.Node{Type: html.DocumentNode}
-		c.plainDocs[d] = true
-		c.xmlDocs[d] = true // an XML document, but not an XMLDocument
+		c.plainDocs.set(d, true)
+		c.xmlDocs.set(d, true) // an XML document, but not an XMLDocument
 		c.setWrapper(d, this)
 		this.SetHost(d)
 		c.defineDocumentLocation(this)
@@ -960,15 +1089,15 @@ func (c *Context) installDOMClasses() {
 		cl.getter("children", func(this js.Value) (js.Value, error) {
 			n := c.thisNode(this)
 			o := this.Object()
-			if v := c.childrenLists[o]; !v.IsUndefined() {
+			if v := c.childrenLists.Get(o); !v.IsUndefined() {
 				return v, nil
 			}
-			v := c.liveCollection(func() []*html.Node { return elementChildren(n) })
-			c.childrenLists[o] = v
+			v := c.listOf("HTMLCollection", &listObject{c: c, compute: func() []*html.Node { return elementChildren(n) }, live: true, named: true, of: n})
+			c.childrenLists.Set(o, v)
 			return v, nil
 		})
 		cl.getter("childElementCount", func(this js.Value) (js.Value, error) {
-			return js.Int(int64(len(elementChildren(c.thisNode(this))))), nil
+			return js.Int(int64(elementCount(c.thisNode(this)))), nil
 		})
 		cl.getter("firstElementChild", func(this js.Value) (js.Value, error) {
 			for ch := c.thisNode(this).FirstChild; ch != nil; ch = ch.NextSibling {
@@ -1032,7 +1161,10 @@ func (c *Context) installDOMClasses() {
 			continue // Chrome's DocumentFragment has no getElementsBy*
 		}
 		cl.method("getElementsByTagName", func(call *js.Call) (js.Value, error) {
-			return c.liveCollection(getElementsByTagName(c.thisNode(call.This()), call.String(0))), nil
+			name := call.String(0)
+			return c.keptCollection(call.This(), "tag", name, func() js.Value {
+				return c.treeCollection(getElementsByTagName(c.thisNode(call.This()), name))
+			}), nil
 		})
 		cl.method("getElementsByTagNameNS", func(call *js.Call) (js.Value, error) {
 			nsArg0 := call.Arg(0)
@@ -1043,14 +1175,23 @@ func (c *Context) installDOMClasses() {
 			}
 			local := call.String(1)
 			root := c.thisNode(call.This())
-			return c.liveCollection(func() []*html.Node {
-				return findAll(root, func(n *html.Node) bool {
-					return (anyNS || n.Namespace == ns) && (local == "*" || elementLocalName(n) == local)
+			key := ns + " " + local
+			if anyNS {
+				key = "* " + local
+			}
+			return c.keptCollection(call.This(), "ns", key, func() js.Value {
+				return c.treeCollection(func() []*html.Node {
+					return findAll(root, func(n *html.Node) bool {
+						return (anyNS || n.Namespace == ns) && (local == "*" || elementLocalName(n) == local)
+					})
 				})
 			}), nil
 		})
 		cl.method("getElementsByClassName", func(call *js.Call) (js.Value, error) {
-			return c.liveCollection(getElementsByClassName(c.thisNode(call.This()), call.String(0))), nil
+			names := call.String(0)
+			return c.keptCollection(call.This(), "class", names, func() js.Value {
+				return c.liveCollection(getElementsByClassName(c.thisNode(call.This()), names))
+			}), nil
 		})
 	}
 	for _, cl := range []*class{document, frag} {
@@ -1061,6 +1202,23 @@ func (c *Context) installDOMClasses() {
 			}
 			return c.wrap(c.elementByID(c.thisNode(call.This()), id)), nil
 		})
+	}
+
+	// (what scripts with these names in scope would miss: in with
+	// statements and event handler attributes)
+	for cl, names := range map[*class]string{
+		elem:     "after append before prepend remove replaceChildren replaceWith slot",
+		document: "append fullscreen prepend replaceChildren",
+		frag:     "append prepend replaceChildren",
+		cdata:    "after before remove replaceWith",
+		doctype:  "after before remove replaceWith",
+	} {
+		o := c.realm().NewObject()
+		_ = o.SetPrototype(nil)
+		for _, k := range strings.Fields(names) {
+			_ = o.Set(k, js.Bool(true))
+		}
+		_ = defineDataAtom(cl.proto, js.SymbolUnscopables, o.Value(), false, true, false)
 	}
 
 	c.installElement(elem)
@@ -1090,7 +1248,7 @@ func (c *Context) clone(n *html.Node, deep bool) *html.Node {
 // cloneInto clones n into document doc (nil: n's node document). Custom
 // element upgrades are reactions: they run once the whole clone is built.
 func (c *Context) cloneInto(n *html.Node, deep bool, doc *html.Node) *html.Node {
-	if c.shadowHosts[n] != nil {
+	if c.shadowHosts.get(n) != nil {
 		c.throwDOM("NotSupportedError", "ShadowRoot nodes are not clonable.")
 	}
 	cl := c.cloneNodeTree(n, deep)
@@ -1098,7 +1256,7 @@ func (c *Context) cloneInto(n *html.Node, deep bool, doc *html.Node) *html.Node 
 		doc = c.ownerDocument(n)
 	}
 	if doc != c.doc && !c.isDocument(n) {
-		c.nodeDocs[cl] = doc
+		c.nodeDocs.set(cl, doc)
 	}
 	var created []*html.Node
 	if cl.Type == html.ElementNode {
@@ -1119,41 +1277,41 @@ func (c *Context) cloneNodeTree(n *html.Node, deep bool) *html.Node {
 	if len(n.Attr) > 0 {
 		cl.Attr = append([]html.Attribute(nil), n.Attr...)
 	}
-	if c.fragments[n] {
-		c.fragments[cl] = true
+	if c.fragments.get(n) {
+		c.fragments.set(cl, true)
 	}
-	if c.cdata[n] {
-		c.cdata[cl] = true
+	if c.cdata.get(n) {
+		c.cdata.set(cl, true)
 	}
-	if n.Type == html.ElementNode && c.shadowRoots[n] != nil {
+	if n.Type == html.ElementNode && c.shadowRoots.get(n) != nil {
 		c.cloneShadow(n, cl)
 	}
-	if t, ok := c.piTarget[n]; ok {
-		c.piTarget[cl] = t
+	if t, ok := c.piTarget.lookup(n); ok {
+		c.piTarget.set(cl, t)
 	}
-	if v, ok := c.values[n]; ok && isTag(n, "input", "textarea") {
-		c.values[cl] = v
+	if v, ok := c.values.lookup(n); ok && isTag(n, "input", "textarea") {
+		c.values.set(cl, v)
 	}
-	if c.indeterminate[n] && isTag(n, "input") {
-		c.indeterminate[cl] = true // (HTML's input cloning steps)
+	if c.indeterminate.get(n) && isTag(n, "input") {
+		c.indeterminate.set(cl, true) // (HTML's input cloning steps)
 	}
-	if v, ok := c.checkedState[n]; ok {
-		c.checkedState[cl] = v
+	if v, ok := c.checkedState.lookup(n); ok {
+		c.checkedState.set(cl, v)
 	}
-	if c.startedScripts[n] {
-		c.startedScripts[cl] = true
+	if c.startedScripts.get(n) {
+		c.startedScripts.set(cl, true)
 	}
 	if isTag(n, "template") {
 		frag := c.newTemplateContent(n)
-		if src := c.templateContent[n]; src != nil && deep {
+		if src := c.templateContent.get(n); src != nil && deep {
 			for ch := src.FirstChild; ch != nil; ch = ch.NextSibling {
 				frag.AppendChild(c.cloneNodeTree(ch, true))
 			}
 		}
-		c.templateContent[cl] = frag
+		c.setTemplateContent(cl, frag)
 	}
-	if is, ok := c.ce.isValues[n]; ok {
-		c.ce.isValues[cl] = is
+	if is, ok := c.ce.isValues.lookup(n); ok {
+		c.ce.isValues.set(cl, is)
 	}
 	if deep {
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -1186,13 +1344,13 @@ func (c *Context) equalNodes(a, b *html.Node) bool {
 func (c *Context) normalize(n *html.Node) {
 	for ch := n.FirstChild; ch != nil; {
 		next := ch.NextSibling
-		if ch.Type == html.TextNode && !c.cdata[ch] { // exclusive Text nodes only
+		if ch.Type == html.TextNode && !c.cdata.get(ch) { // exclusive Text nodes only
 			if ch.Data == "" {
 				c.removeNode(ch)
 				ch = next
 				continue
 			}
-			for next != nil && next.Type == html.TextNode && !c.cdata[next] {
+			for next != nil && next.Type == html.TextNode && !c.cdata.get(next) {
 				after := next.NextSibling
 				l := utf16Len(ch.Data)
 				c.replaceData(ch, l, 0, next.Data) // range.go
@@ -1233,10 +1391,10 @@ func (c *Context) attrName(n *html.Node, name string) string {
 	return name
 }
 
-func (c *Context) isHTMLDoc(n *html.Node) bool { return !c.xmlDocs[c.ownerDocument(n)] }
+func (c *Context) isHTMLDoc(n *html.Node) bool { return !c.xmlDocs.get(c.ownerDocument(n)) }
 
 func (c *Context) installElement(elem *class) {
-	vm := c.realm
+	vm := c.realm()
 	elem.getter("namespaceURI", func(this js.Value) (js.Value, error) {
 		if ns := elementNamespace(c.thisElement(this)); ns != "" {
 			return js.Str(ns), nil
@@ -1400,8 +1558,8 @@ func (c *Context) installElement(elem *class) {
 		for i, a := range n.Attr {
 			if attrMatchesNS(a, ns, local) {
 				qn := qualifiedAttrName(a)
-				n.Attr = append(n.Attr[:i:i], n.Attr[i+1:]...)
-				if o := c.attrNodes[attrKey{n, qn}]; o != nil {
+				n.Attr = without(n.Attr, i)
+				if o := c.attrNodes.get(n)[qn]; o != nil {
 					c.detachAttr(n, qn, o, a.Val)
 				}
 				old := a.Val
@@ -1490,11 +1648,11 @@ func (c *Context) installElement(elem *class) {
 	elem.method("removeAttributeNode", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		a, _ := asObj(call.Arg(0))
-		if _, ok := c.attrNamesOf[a]; a == nil || !ok {
+		if _, ok := c.attrNamesOf.Lookup(a); a == nil || !ok {
 			return js.Undefined, js.TypeError("Failed to execute 'removeAttributeNode' on 'Element': parameter 1 is not of type 'Attr'.")
 		}
-		name := c.attrNamesOf[a]
-		if !hasAttr(n, name) || c.attrOwners[a] != n {
+		name := c.attrNamesOf.Get(a)
+		if !hasAttr(n, name) || c.attrOwners.Get(a) != n {
 			return js.Undefined, js.DOMException("NotFoundError", "The attribute was not found.")
 		}
 		c.attrNode(n, name)
@@ -1603,7 +1761,7 @@ func qualifiedAttrName(a html.Attribute) string {
 func (c *Context) setInnerHTML(n *html.Node, markup string) {
 	target := n
 	if isTag(n, "template") {
-		if f := c.templateContent[n]; f != nil {
+		if f := c.templateContent.get(n); f != nil {
 			target = f
 		}
 	}
@@ -1644,8 +1802,8 @@ func (c *Context) installAttr(node *class) {
 	attrCls := c.defineClass("Attr", node, nil)
 	owner := func(this js.Value) (*html.Node, string) {
 		o, _ := asObj(this)
-		n := c.attrOwners[o]
-		name := c.attrNamesOf[o]
+		n := c.attrOwners.Get(o)
+		name := c.attrNamesOf.Get(o)
 		return n, name
 	}
 	attrCls.getter("name", func(this js.Value) (js.Value, error) { _, name := owner(this); return js.Str(name), nil })
@@ -1675,10 +1833,10 @@ func (c *Context) installAttr(node *class) {
 	attrCls.getter("specified", func(this js.Value) (js.Value, error) { return js.Bool(true), nil })
 	attrCls.getter("ownerDocument", func(this js.Value) (js.Value, error) {
 		o, _ := asObj(this)
-		if n := c.attrOwners[o]; n != nil {
+		if n := c.attrOwners.Get(o); n != nil {
 			return c.wrap(c.ownerDocument(n)), nil
 		}
-		if d := c.attrDocs[o]; d != nil {
+		if d := c.attrDocs.Get(o); d != nil {
 			return c.wrap(d), nil
 		}
 		return c.wrap(c.doc), nil
@@ -1698,7 +1856,7 @@ func (c *Context) installAttr(node *class) {
 				return js.Str(v), nil
 			}
 		}
-		return js.Str(c.attrValues[o]), nil
+		return js.Str(c.attrValues.Get(o)), nil
 	}
 	valSet := func(this js.Value, v js.Value) error {
 		o, _ := asObj(this)
@@ -1717,7 +1875,7 @@ func (c *Context) installAttr(node *class) {
 				}
 			}
 		}
-		c.attrValues[o] = toStr(v)
+		c.attrValues.Set(o, toStr(v))
 		return nil
 	}
 	attrCls.accessor("value", valGet, valSet)
@@ -1730,18 +1888,18 @@ func (c *Context) installAttr(node *class) {
 		if o == nil {
 			return js.Undefined, js.TypeError("Illegal invocation")
 		}
-		if _, ok := c.attrNamesOf[o]; !ok {
+		if _, ok := c.attrNamesOf.Lookup(o); !ok {
 			return js.Undefined, js.TypeError("Illegal invocation")
 		}
-		cl := c.classes["Attr"].instance()
-		c.attrNamesOf[cl] = c.attrNamesOf[o]
-		c.attrValues[cl] = toStr(must(valGet(o.Value())))
-		d := c.attrDocs[o]
-		if n := c.attrOwners[o]; n != nil {
+		cl := c.classes()["Attr"].instance()
+		c.attrNamesOf.Set(cl, c.attrNamesOf.Get(o))
+		c.attrValues.Set(cl, toStr(must(valGet(o.Value()))))
+		d := c.attrDocs.Get(o)
+		if n := c.attrOwners.Get(o); n != nil {
 			d = c.ownerDocument(n)
 		}
 		if d != nil && d != c.doc {
-			c.attrDocs[cl] = d
+			c.attrDocs.Set(cl, d)
 		}
 		return cl.Value(), nil
 	})
@@ -1751,7 +1909,7 @@ func (c *Context) installAttr(node *class) {
 		if !ok {
 			return false
 		}
-		_, ok = c.attrNamesOf[o]
+		_, ok = c.attrNamesOf.Lookup(o)
 		return ok
 	}, "nodeType", "nodeName", "nodeValue", "textContent", "ownerDocument", "cloneNode")
 
@@ -1828,8 +1986,8 @@ func (c *Context) installAttr(node *class) {
 		dt := &html.Node{Type: html.DoctypeNode, Data: name}
 		dt.Attr = []html.Attribute{{Key: "public", Val: call.String(1)}, {Key: "system", Val: call.String(2)}}
 		if o, ok := asObj(call.This()); ok {
-			if d := c.implDocs[o]; d != nil && d != c.doc {
-				c.nodeDocs[dt] = d // its node document is the implementation's
+			if d := c.implDocs.Get(o); d != nil && d != c.doc {
+				c.nodeDocs.set(dt, d) // its node document is the implementation's
 			}
 		}
 		return c.wrap(dt), nil
@@ -1838,7 +1996,7 @@ func (c *Context) installAttr(node *class) {
 
 func (c *Context) nnmOwner(this js.Value) *html.Node {
 	o, _ := asObj(this)
-	if n := c.nnmOwners[o]; n != nil {
+	if n := c.nnmOwners.Get(o); n != nil {
 		return n
 	}
 	c.throwType("Illegal invocation")
@@ -1874,12 +2032,12 @@ func (m *namedNodeMap) Keys() []string {
 }
 
 func (c *Context) namedNodeMap(n *html.Node) js.Value {
-	if v := c.nnms[n]; v != nil {
+	if v := c.nnms.get(n); v != nil {
 		return v.Value()
 	}
-	o := c.newDynamic(dynKindList, &namedNodeMap{c: c, n: n}, c.classes["NamedNodeMap"].proto)
-	c.nnms[n] = o
-	c.nnmOwners[o] = n
+	o := c.newDynamic(dynKindList, &namedNodeMap{c: c, n: n}, c.classes()["NamedNodeMap"].proto)
+	c.nnms.set(n, o)
+	c.nnmOwners.Set(o, n)
 	return o.Value()
 }
 
@@ -1887,17 +2045,17 @@ func (c *Context) namedNodeMap(n *html.Node) js.Value {
 // (setAttributeNode, setNamedItem): it returns the Attr it replaced.
 func (c *Context) setAttrNode(n *html.Node, v js.Value) js.Value {
 	a, _ := asObj(v)
-	name, ok := c.attrNamesOf[a]
+	name, ok := c.attrNamesOf.Lookup(a)
 	if a == nil || !ok {
 		c.throwType("parameter 1 is not of type 'Attr'.")
 	}
-	if owner := c.attrOwners[a]; owner != nil {
+	if owner := c.attrOwners.Get(a); owner != nil {
 		if owner != n {
 			c.throwDOM("InUseAttributeError", "The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.")
 		}
 		return a.Value()
 	}
-	val := c.attrValues[a]
+	val := c.attrValues.Get(a)
 	oldVal, had := getAttr(n, name)
 	var old *js.Object
 	if had {
@@ -1907,9 +2065,9 @@ func (c *Context) setAttrNode(n *html.Node, v js.Value) js.Value {
 	if old != nil {
 		c.detachAttr(n, name, old, oldVal) // keeps the value it had
 	}
-	c.attrNodes[attrKey{n, name}] = a
-	c.attrOwners[a] = n
-	delete(c.attrDocs, a)
+	c.keepAttrNode(n, name, a)
+	c.attrOwners.Set(a, n)
+	c.attrDocs.Delete(a)
 	if old == nil {
 		return js.Null
 	}
@@ -1919,28 +2077,36 @@ func (c *Context) setAttrNode(n *html.Node, v js.Value) js.Value {
 // detachAttr turns the Attr a of n into a standalone one holding val, which
 // keeps its node document.
 func (c *Context) detachAttr(n *html.Node, name string, a *js.Object, val string) {
-	c.attrValues[a] = val
-	c.attrNamesOf[a] = name
+	c.attrValues.Set(a, val)
+	c.attrNamesOf.Set(a, name)
 	if d := c.ownerDocument(n); d != c.doc {
-		c.attrDocs[a] = d
+		c.attrDocs.Set(a, d)
 	} else {
-		delete(c.attrDocs, a)
+		c.attrDocs.Delete(a)
 	}
-	if c.attrNodes[attrKey{n, name}] == a {
-		delete(c.attrNodes, attrKey{n, name})
+	if m := c.attrNodes.get(n); m[name] == a {
+		delete(m, name)
 	}
-	delete(c.attrOwners, a)
+	c.attrOwners.Delete(a)
+}
+
+func (c *Context) keepAttrNode(n *html.Node, name string, a *js.Object) {
+	m := c.attrNodes.get(n)
+	if m == nil {
+		m = map[string]*js.Object{}
+		c.attrNodes.set(n, m)
+	}
+	m[name] = a
 }
 
 func (c *Context) attrNode(n *html.Node, name string) js.Value {
-	key := attrKey{n, name}
-	if o := c.attrNodes[key]; o != nil {
+	if o := c.attrNodes.get(n)[name]; o != nil {
 		return o.Value()
 	}
-	o := c.classes["Attr"].instance()
-	c.attrNodes[key] = o
-	c.attrOwners[o] = n
-	c.attrNamesOf[o] = name
+	o := c.classes()["Attr"].instance()
+	c.keepAttrNode(n, name, o)
+	c.attrOwners.Set(o, n)
+	c.attrNamesOf.Set(o, name)
 	return o.Value()
 }
 
@@ -1948,7 +2114,7 @@ func (c *Context) attrNode(n *html.Node, name string) js.Value {
 // Document
 
 func (c *Context) installDocument(document *class) {
-	vm := c.realm
+	vm := c.realm()
 	docOf := func(this js.Value) *html.Node {
 		n := c.thisNode(this)
 		if !c.isDocument(n) {
@@ -2055,7 +2221,7 @@ func (c *Context) installDocument(document *class) {
 	})
 	document.getter("compatMode", func(this js.Value) (js.Value, error) {
 		d := docOf(this)
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			return js.Str("CSS1Compat"), nil
 		}
 		for ch := d.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -2069,10 +2235,10 @@ func (c *Context) installDocument(document *class) {
 		document.getter(name, func(this js.Value) (js.Value, error) { return js.Str(c.documentCharset(docOf(this))), nil }) // encoding.go
 	}
 	document.getter("contentType", func(this js.Value) (js.Value, error) {
-		if t := c.docContentTypes[docOf(this)]; t != "" {
+		if t := c.docContentTypes.get(docOf(this)); t != "" {
 			return js.Str(t), nil
 		}
-		if c.xmlDocs[docOf(this)] {
+		if c.xmlDocs.get(docOf(this)) {
 			return js.Str("application/xml"), nil
 		}
 		return js.Str("text/html"), nil
@@ -2087,7 +2253,7 @@ func (c *Context) installDocument(document *class) {
 	})
 	document.getter("defaultView", func(this js.Value) (js.Value, error) {
 		if docOf(this) == c.doc && !c.disposed { // a discarded document has none
-			return c.window.Value(), nil
+			return c.window().Value(), nil
 		}
 		return js.Null, nil
 	})
@@ -2098,16 +2264,16 @@ func (c *Context) installDocument(document *class) {
 		}
 		// Focus inside a shadow tree is reported as the host.
 		if c.focused != nil {
-			for r := rootOf(c.focused); c.shadowHosts[r] != nil; r = rootOf(c.shadowHosts[r]) {
-				if rootOf(c.shadowHosts[r]) == d {
-					return c.wrap(c.shadowHosts[r]), nil
+			for r := rootOf(c.focused); c.shadowHosts.get(r) != nil; r = rootOf(c.shadowHosts.get(r)) {
+				if rootOf(c.shadowHosts.get(r)) == d {
+					return c.wrap(c.shadowHosts.get(r)), nil
 				}
 			}
 		}
 		return c.wrap(docBody(d)), nil
 	})
-	document.getter("visibilityState", func(this js.Value) (js.Value, error) { return js.Str("visible"), nil })
-	document.getter("hidden", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
+	document.getter("visibilityState", func(this js.Value) (js.Value, error) { return js.Str(c.visibility(docOf(this))), nil })
+	document.getter("hidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
 	// [LegacyLenientSetter]: assigning them does nothing
 	lenient := func(this js.Value, v js.Value) error { return nil }
 	document.accessor("fullscreenElement", func(this js.Value) (js.Value, error) { return js.Null, nil }, lenient)
@@ -2135,56 +2301,54 @@ func (c *Context) installDocument(document *class) {
 			return nil
 		})
 	c.cssInstallRootSheets(document) // styleSheets, adoptedStyleSheets (css_hooks.go)
-	collection := func(name string, pred func(n *html.Node) bool) {
+	collection := func(name string, tree bool, pred func(n *html.Node) bool) {
 		document.getter(name, func(this js.Value) (js.Value, error) {
 			d := docOf(this)
 			key := name
 			if key == "plugins" {
 				key = "embeds" // the spec makes plugins return the embeds collection
 			}
-			if v := c.docCollections[d][key]; !v.IsUndefined() {
+			if v := c.docCollections.get(d)[key]; !v.IsUndefined() {
 				return v, nil
 			}
-			v := c.liveCollection(func() []*html.Node { return findAll(d, pred) })
-			if c.docCollections[d] == nil {
-				c.docCollections[d] = map[string]js.Value{}
+			v := c.listOf("HTMLCollection", &listObject{c: c, compute: func() []*html.Node { return findAll(d, pred) }, live: true, named: true, tree: tree})
+			if c.docCollections.get(d) == nil {
+				c.docCollections.set(d, map[string]js.Value{})
 			}
-			c.docCollections[d][key] = v
+			c.docCollections.get(d)[key] = v
 			return v, nil
 		})
 	}
-	collection("forms", func(n *html.Node) bool { return isTag(n, "form") })
-	collection("images", func(n *html.Node) bool { return isTag(n, "img") })
-	collection("links", func(n *html.Node) bool { return isTag(n, "a", "area") && hasAttr(n, "href") })
-	collection("anchors", func(n *html.Node) bool { return isTag(n, "a") && hasAttr(n, "name") })
-	collection("scripts", func(n *html.Node) bool { return isTag(n, "script") })
-	collection("embeds", func(n *html.Node) bool { return isTag(n, "embed") })
-	collection("plugins", func(n *html.Node) bool { return isTag(n, "embed") })
-	collection("applets", func(n *html.Node) bool { return false })
+	collection("forms", true, func(n *html.Node) bool { return isTag(n, "form") })
+	collection("images", true, func(n *html.Node) bool { return isTag(n, "img") })
+	collection("links", false, func(n *html.Node) bool { return isTag(n, "a", "area") && hasAttr(n, "href") })
+	collection("anchors", false, func(n *html.Node) bool { return isTag(n, "a") && hasAttr(n, "name") })
+	collection("scripts", true, func(n *html.Node) bool { return isTag(n, "script") })
+	collection("embeds", true, func(n *html.Node) bool { return isTag(n, "embed") })
+	collection("plugins", true, func(n *html.Node) bool { return isTag(n, "embed") })
+	collection("applets", true, func(n *html.Node) bool { return false })
 	document.getter("all", func(this js.Value) (js.Value, error) {
 		d := docOf(this)
-		if v := c.docCollections[d]["all"]; !v.IsUndefined() {
+		if v := c.docCollections.get(d)["all"]; !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.newList("HTMLAllCollection", true, true, func() []*html.Node {
+		v := c.listOf("HTMLAllCollection", &listObject{c: c, compute: func() []*html.Node {
 			return findAll(d, func(n *html.Node) bool { return n.Type == html.ElementNode })
-		})
-		if c.docCollections[d] == nil {
-			c.docCollections[d] = map[string]js.Value{}
+		}, live: true, named: true, tree: true})
+		if c.docCollections.get(d) == nil {
+			c.docCollections.set(d, map[string]js.Value{})
 		}
-		c.docCollections[d]["all"] = v
+		c.docCollections.get(d)["all"] = v
 		return v, nil
 	})
 	document.getter("implementation", func(this js.Value) (js.Value, error) {
 		// one per document: the nodes it creates belong to that document
 		d := docOf(this)
-		if c.domImpls == nil {
-			c.domImpls, c.implDocs = map[*html.Node]*js.Object{}, map[*js.Object]*html.Node{}
-		}
-		impl := c.domImpls[d]
+		impl := c.domImpls.get(d)
 		if impl == nil {
-			impl = c.classes["DOMImplementation"].instance()
-			c.domImpls[d], c.implDocs[impl] = impl, d
+			impl = c.classes()["DOMImplementation"].instance()
+			c.domImpls.set(d, impl)
+			c.implDocs.Set(impl, d)
 		}
 		return impl.Value(), nil
 	})
@@ -2201,7 +2365,7 @@ func (c *Context) installDocument(document *class) {
 		c.validateElementName(name)
 		d := docOf(call.This())
 		ns := ""
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			ns = "\x00xml"
 		}
 		var n *html.Node
@@ -2209,15 +2373,15 @@ func (c *Context) installDocument(document *class) {
 			n = newElement(name, "")
 		} else {
 			n = &html.Node{Type: html.ElementNode, Data: name}
-			if c.docContentTypes[d] != "application/xhtml+xml" {
+			if c.docContentTypes.get(d) != "application/xhtml+xml" {
 				n.Namespace = "\x00none" // DOM: null unless an XHTML document
 			}
 		}
 		if d != c.doc {
-			c.nodeDocs[n] = d
+			c.nodeDocs.set(n, d)
 		}
 		if isTag(n, "template") {
-			c.templateContent[n] = c.newTemplateContent(n)
+			c.setTemplateContent(n, c.newTemplateContent(n))
 		}
 		is := ""
 		if o, ok := asObj(call.Arg(1)); ok {
@@ -2244,7 +2408,7 @@ func (c *Context) installDocument(document *class) {
 			n = &html.Node{Type: html.ElementNode, Data: qname, Namespace: ns, DataAtom: atom.Lookup([]byte(qname))}
 		}
 		if isTag(n, "template") {
-			c.templateContent[n] = c.newTemplateContent(n)
+			c.setTemplateContent(n, c.newTemplateContent(n))
 		}
 		return c.createdElement(n), nil
 	})
@@ -2255,14 +2419,14 @@ func (c *Context) installDocument(document *class) {
 		return c.wrap(c.createdIn(docOf(call.This()), &html.Node{Type: html.CommentNode, Data: call.String(0)})), nil
 	})
 	document.method("createCDATASection", func(call *js.Call) (js.Value, error) {
-		if d := docOf(call.This()); !c.xmlDocs[d] && !c.plainDocs[d] {
+		if d := docOf(call.This()); !c.xmlDocs.get(d) && !c.plainDocs.get(d) {
 			return js.Undefined, js.DOMException("NotSupportedError", "This operation is not supported for HTML documents.")
 		}
 		if strings.Contains(call.String(0), "]]>") {
 			return js.Undefined, js.DOMException("InvalidCharacterError", "String cannot contain ']]>' since it is used as the ending delimiter of CDATA sections.")
 		}
 		n := c.createdIn(docOf(call.This()), newText(call.String(0)))
-		c.cdata[n] = true
+		c.cdata.set(n, true)
 		return c.wrap(n), nil
 	})
 	document.method("createProcessingInstruction", func(call *js.Call) (js.Value, error) {
@@ -2275,7 +2439,7 @@ func (c *Context) installDocument(document *class) {
 			return js.Undefined, js.DOMException("InvalidCharacterError", "The data provided contains '?>'.")
 		}
 		n := c.createdIn(docOf(call.This()), &html.Node{Type: html.RawNode, Data: data})
-		c.piTarget[n] = target
+		c.piTarget.set(n, target)
 		return c.wrap(n), nil
 	})
 	document.method("createDocumentFragment", func(call *js.Call) (js.Value, error) {
@@ -2284,14 +2448,14 @@ func (c *Context) installDocument(document *class) {
 	document.method("createAttribute", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
 		c.validateAttrName(name)
-		o := c.classes["Attr"].instance()
+		o := c.classes()["Attr"].instance()
 		d := docOf(call.This())
 		if c.isHTMLDoc(d) {
 			name = strings.ToLower(name)
 		}
-		c.attrNamesOf[o] = name
+		c.attrNamesOf.Set(o, name)
 		if d != c.doc {
-			c.attrDocs[o] = d
+			c.attrDocs.Set(o, d)
 		}
 		return o.Value(), nil
 	})
@@ -2315,17 +2479,17 @@ func (c *Context) installDocument(document *class) {
 	document.method("adoptNode", func(call *js.Call) (js.Value, error) {
 		d := docOf(call.This())
 		if a, ok := asObj(call.Arg(0)); ok {
-			if _, isAttr := c.attrNamesOf[a]; isAttr && c.nodeOfObj(a) == nil {
-				if owner := c.attrOwners[a]; owner != nil {
-					name := c.attrNamesOf[a]
+			if _, isAttr := c.attrNamesOf.Lookup(a); isAttr && c.nodeOfObj(a) == nil {
+				if owner := c.attrOwners.Get(a); owner != nil {
+					name := c.attrNamesOf.Get(a)
 					val := attr(owner, name)
 					c.removeAttribute(owner, name)
 					c.detachAttr(owner, name, a, val)
 				}
 				if d != c.doc {
-					c.attrDocs[a] = d
+					c.attrDocs.Set(a, d)
 				} else {
-					delete(c.attrDocs, a)
+					c.attrDocs.Delete(a)
 				}
 				return a.Value(), nil
 			}
@@ -2338,16 +2502,16 @@ func (c *Context) installDocument(document *class) {
 		if c.isDocument(n) {
 			return js.Undefined, js.DOMException("NotSupportedError", "The node provided is a document, which may not be adopted.")
 		}
-		if c.shadowHosts[n] != nil {
+		if c.shadowHosts.get(n) != nil {
 			return js.Undefined, js.DOMException("HierarchyRequestError", "The node provided is a shadow root, which may not be adopted.")
 		}
 		c.ceScope(func() {
 			c.removeNode(n)
 			c.adopt(n, d)
 			if d != c.doc {
-				c.nodeDocs[n] = d
+				c.nodeDocs.set(n, d)
 			} else {
-				delete(c.nodeDocs, n)
+				c.nodeDocs.del(n)
 			}
 		})
 		return call.Arg(0), nil
@@ -2355,8 +2519,10 @@ func (c *Context) installDocument(document *class) {
 	document.method("getElementsByName", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
 		d := docOf(call.This())
-		return c.newList("NodeList", true, false, func() []*html.Node {
-			return findAll(d, func(n *html.Node) bool { return n.Namespace == "" && attr(n, "name") == name })
+		return c.keptCollection(call.This(), "name", name, func() js.Value {
+			return c.newList("NodeList", true, false, func() []*html.Node {
+				return findAll(d, func(n *html.Node) bool { return n.Namespace == "" && attr(n, "name") == name })
+			})
 		}), nil
 	})
 	document.method("elementFromPoint", func(call *js.Call) (js.Value, error) {
@@ -2399,10 +2565,7 @@ func (c *Context) installDocument(document *class) {
 		c.documentClose(docOf(call.This()))
 		return js.Undefined, nil
 	})
-	document.method("execCommand", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandSupported", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandEnabled", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandState", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
+	c.installExecCommand(document, docOf)
 	document.method("exitFullscreen", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
 	document.method("exitPointerLock", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 	document.method("getAnimations", func(call *js.Call) (js.Value, error) { return vm.NewArray().Value(), nil })
@@ -2450,7 +2613,7 @@ func (c *Context) docURL(d *html.Node) string {
 	if d == c.doc {
 		return c.url.String()
 	}
-	if u, ok := c.fx().docURLs[d]; ok { // membrane.go
+	if u, ok := c.fx().docURLs.lookup(d); ok { // membrane.go
 		return u
 	}
 	return "about:blank"
@@ -2474,8 +2637,12 @@ func (c *Context) documentWrite(d *html.Node, markup string) {
 		return
 	}
 	c.checkDynamicMarkup("write")
-	if c.xmlDocs[d] {
+	if c.xmlDocs.get(d) {
 		c.throwDOM("InvalidStateError", "Failed to execute 'write' on 'Document': Only HTML documents support write().")
+	}
+	if m := c.mainWorld; m != nil {
+		m.documentWrite(d, markup)
+		return
 	}
 	if c.scriptParser != nil {
 		c.scriptParserWrite(markup) // after document.open() (docwrite.go)
@@ -2499,11 +2666,11 @@ func (c *Context) documentWrite(d *html.Node, markup string) {
 
 func (c *Context) unmarkScripts(n *html.Node) {
 	if isTag(n, "script") {
-		delete(c.startedScripts, n)
+		c.startedScripts.del(n)
 	}
 	walkDescendants(n, func(d *html.Node) bool {
 		if isTag(d, "script") {
-			delete(c.startedScripts, d)
+			c.startedScripts.del(d)
 		}
 		return true
 	})
@@ -2513,10 +2680,10 @@ func (c *Context) unmarkScripts(n *html.Node) {
 // [PutForwards=value] setters (el.classList = "a b" sets the attribute),
 // and SVGAElement its relList.
 func (c *Context) installPutForwards() {
-	if a := c.classes["SVGAElement"]; a != nil {
+	if a := c.classes()["SVGAElement"]; a != nil {
 		a.getter("relList", func(this js.Value) (js.Value, error) { return c.tokenList(c.thisElement(this), "rel"), nil })
 	}
-	_, err := c.realm.RunBuiltin("", `(() => {
+	_, err := c.realm().RunBuiltin("", `(() => {
   const list = [['Element', 'classList'], ['Element', 'part'], ['HTMLLinkElement', 'relList'],
     ['HTMLLinkElement', 'sizes'], ['HTMLLinkElement', 'blocking'], ['HTMLScriptElement', 'blocking'],
     ['HTMLStyleElement', 'blocking'], ['HTMLAnchorElement', 'relList'], ['HTMLAreaElement', 'relList'],

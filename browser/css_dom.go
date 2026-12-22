@@ -5,11 +5,11 @@ package browser
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -41,9 +41,9 @@ func (c *Context) cssSheetObject(s *cssSheet) js.Value {
 	if s.obj != nil {
 		return s.obj.Value()
 	}
-	o := c.classes["CSSStyleSheet"].instance()
+	o := c.classes()["CSSStyleSheet"].instance()
 	s.obj = o
-	c.cssState().sheetObjs[o] = s
+	c.cssState().sheetObjs.Set(o, s)
 	return o.Value()
 }
 
@@ -52,7 +52,7 @@ func (c *Context) cssSheetOf(v js.Value) *cssSheet {
 	if o == nil {
 		return nil
 	}
-	return c.cssState().sheetObjs[o]
+	return c.cssState().sheetObjs.Get(o)
 }
 
 func (c *Context) cssThisSheet(v js.Value) *cssSheet {
@@ -71,9 +71,9 @@ func (c *Context) cssRuleObject(r *cssRule) js.Value {
 		return r.obj.Value()
 	}
 	name := cssRuleClassNames[r.kind]
-	cl := c.classes[name]
+	cl := c.classes()[name]
 	if cl == nil {
-		cl = c.classes["CSSRule"]
+		cl = c.classes()["CSSRule"]
 	}
 	var o *js.Object
 	if r.kind == cssRuleKeyframes {
@@ -82,14 +82,14 @@ func (c *Context) cssRuleObject(r *cssRule) js.Value {
 		o = cl.instance()
 	}
 	r.obj = o
-	c.cssState().ruleObjs[o] = r
+	c.cssState().ruleObjs.Set(o, r)
 	return o.Value()
 }
 
 func (c *Context) cssThisRule(v js.Value) *cssRule {
 	o, _ := asObj(v)
 	if o != nil {
-		if r := c.cssState().ruleObjs[o]; r != nil {
+		if r := c.cssState().ruleObjs.Get(o); r != nil {
 			return r
 		}
 	}
@@ -135,14 +135,14 @@ func (c *Context) cssRuleListObject(holder **js.Object, rules func() []*cssRule)
 		return *holder
 	}
 	l := &cssRuleList{c: c, rules: rules}
-	o := c.newDynamic(dynKindList, l, c.classes["CSSRuleList"].proto)
-	c.cssState().ruleLists[o] = l
+	o := c.newDynamic(dynKindList, l, c.classes()["CSSRuleList"].proto)
+	c.cssState().ruleLists.Set(o, l)
 	*holder = o
 	return o
 }
 
 func (c *Context) cssSheetRules(s *cssSheet) *js.Object {
-	return c.cssRuleListObject(&s.rulesObj, func() []*cssRule { return s.rules })
+	return c.cssRuleListObject(&s.rulesObj, s.own)
 }
 
 func (c *Context) cssChildRules(r *cssRule) *js.Object {
@@ -215,13 +215,13 @@ func (l *cssStyleSheetList) Keys() []string {
 // cssStyleSheets returns the StyleSheetList of a document or shadow root.
 func (c *Context) cssStyleSheets(root *html.Node) js.Value {
 	st := c.cssState()
-	if o := st.listObjs[root]; o != nil {
+	if o := st.listObjs.get(root); o != nil {
 		return o.Value()
 	}
 	l := &cssStyleSheetList{c: c, root: root}
-	o := c.newDynamic(dynKindList, l, c.classes["StyleSheetList"].proto)
-	st.listObjs[root] = o
-	st.sheetLists[o] = l
+	o := c.newDynamic(dynKindList, l, c.classes()["StyleSheetList"].proto)
+	st.listObjs.set(root, o)
+	st.sheetLists.Set(o, l)
 	return o.Value()
 }
 
@@ -262,16 +262,16 @@ func (c *Context) cssMediaObject(ml *cssMediaList) js.Value {
 	if ml.obj != nil {
 		return ml.obj.Value()
 	}
-	o := c.newDynamic(dynKindList, &cssMediaListObj{c: c, ml: ml}, c.classes["MediaList"].proto)
+	o := c.newDynamic(dynKindList, &cssMediaListObj{c: c, ml: ml}, c.classes()["MediaList"].proto)
 	ml.obj = o
-	c.cssState().mediaObjs[o] = ml
+	c.cssState().mediaObjs.Set(o, ml)
 	return o.Value()
 }
 
 func (c *Context) cssThisMedia(v js.Value) *cssMediaList {
 	o, _ := asObj(v)
 	if o != nil {
-		if ml := c.cssState().mediaObjs[o]; ml != nil {
+		if ml := c.cssState().mediaObjs.Get(o); ml != nil {
 			return ml
 		}
 	}
@@ -288,7 +288,7 @@ func (c *Context) cssInsertRule(sheet *cssSheet, parent *cssRule, text string, i
 	if parent != nil {
 		list = parent.children
 	} else {
-		list = sheet.rules
+		list = sheet.own()
 	}
 	if index < 0 || index > len(list) {
 		if !clamp || index < 0 {
@@ -354,7 +354,7 @@ func (c *Context) cssInsertRule(sheet *cssSheet, parent *cssRule, text string, i
 	if r.kind == cssRuleImport {
 		c.cssLoadImport(sheet, r)
 	}
-	c.cssChanged()
+	c.cssSheetChanged(sheet)
 	return index
 }
 
@@ -363,7 +363,7 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 	if parent != nil {
 		list = parent.children
 	} else {
-		list = sheet.rules
+		list = sheet.own()
 	}
 	if index < 0 || index >= len(list) {
 		c.throwDOM("IndexSizeError", "The index provided ("+strconv.Itoa(index)+") is larger than the maximum index ("+strconv.Itoa(len(list)-1)+").")
@@ -376,7 +376,7 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 			}
 		}
 	}
-	list = append(list[:index:index], list[index+1:]...)
+	list = without(list, index)
 	if parent != nil {
 		parent.children = list
 	} else {
@@ -384,24 +384,22 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 	}
 	r.parent = nil
 	r.setSheet(nil)
-	c.cssChanged()
+	c.cssSheetChanged(sheet)
 }
 
 // cssReplaceSheet parses new text into a constructed sheet (@import rules
 // are dropped).
 func (c *Context) cssReplaceSheet(s *cssSheet, text string) {
-	rules := cssParseSheetText(c, s, text)
-	out := rules[:0]
-	for _, r := range rules {
-		if r.kind != cssRuleImport {
-			out = append(out, r)
+	if s.contents == nil {
+		for _, r := range s.rules {
+			r.setSheet(nil)
 		}
 	}
-	for _, r := range s.rules {
-		r.setSheet(nil)
+	c.cssSetText(s, text)
+	if s.contents == nil {
+		s.rules = slices.DeleteFunc(s.rules, func(r *cssRule) bool { return r.kind == cssRuleImport })
 	}
-	s.rules = out
-	c.cssChanged()
+	c.cssSheetChanged(s)
 }
 
 // cssArgIndex converts an optional unsigned long argument.
@@ -421,7 +419,7 @@ func cssArgIndex(v js.Value, def int) int {
 // Installation
 
 func (c *Context) cssInstall() {
-	vm := c.realm
+	vm := c.realm()
 	st := c.cssState()
 	_ = st
 
@@ -497,7 +495,7 @@ func (c *Context) cssInstall() {
 	ssl := c.defineClass("StyleSheetList", nil, nil)
 	sslThis := func(v js.Value) *cssStyleSheetList {
 		o, _ := asObj(v)
-		if l := st.sheetLists[o]; l != nil {
+		if l := st.sheetLists.Get(o); l != nil {
 			return l
 		}
 		c.throwType("Illegal invocation")
@@ -515,7 +513,7 @@ func (c *Context) cssInstall() {
 	rl := c.defineClass("CSSRuleList", nil, nil)
 	rlThis := func(v js.Value) *cssRuleList {
 		o, _ := asObj(v)
-		if l := st.ruleLists[o]; l != nil {
+		if l := st.ruleLists.Get(o); l != nil {
 			return l
 		}
 		c.throwType("Illegal invocation")
@@ -587,7 +585,7 @@ func (c *Context) cssInstall() {
 		s := c.cssThisSheet(this)
 		if s.disabled != v.Truthy() {
 			s.disabled = v.Truthy()
-			c.cssChanged()
+			c.cssSheetChanged(s)
 		}
 		return nil
 	})
@@ -604,7 +602,7 @@ func (c *Context) cssInstall() {
 				s.base = c.baseURL().ResolveReference(u)
 			}
 			if m := jsGet(opts, "media"); !m.IsUndefined() {
-				if ml := st.mediaObjs[toObject(m)]; ml != nil {
+				if ml := st.mediaObjs.Get(toObject(m)); ml != nil {
 					s.media.setText(ml.text())
 				} else {
 					s.media.setText(toStr(m))
@@ -621,7 +619,7 @@ func (c *Context) cssInstall() {
 			}
 		}
 		s.obj = o
-		st.sheetObjs[o] = s
+		st.sheetObjs.Set(o, s)
 		return o, nil
 	})
 	css.getter("ownerRule", func(this js.Value) (js.Value, error) {
@@ -663,7 +661,7 @@ func (c *Context) cssInstall() {
 		if block == "" {
 			text = sel + " { }"
 		}
-		c.cssInsertRule(s, nil, text, cssArgIndex(call.Arg(2), len(s.rules)), true)
+		c.cssInsertRule(s, nil, text, cssArgIndex(call.Arg(2), len(s.own())), true)
 		return js.Int(-1), nil
 	})
 	css.method("removeRule", func(call *js.Call) (js.Value, error) {
@@ -789,7 +787,9 @@ func (c *Context) cssInstall() {
 			r.selText = sl.nestedString()
 		}
 		r.resolved, r.resolvedFor = nil, nil
-		c.cssChanged()
+		if r.sheet != nil {
+			c.cssSheetChanged(r.sheet)
+		}
 		return nil
 	})
 	// style is [PutForwards=cssText]: assigning it sets the declarations.
@@ -900,7 +900,7 @@ func (c *Context) cssInstall() {
 		r := c.cssThisRule(call.This())
 		if i := findKey(r, call.String(0)); i >= 0 {
 			r.children[i].parent = nil
-			r.children = append(r.children[:i:i], r.children[i+1:]...)
+			r.children = without(r.children, i)
 			c.cssChanged()
 		}
 		return js.Undefined, nil
@@ -1036,7 +1036,7 @@ func (c *Context) cssInstall() {
 	})
 
 	c.cssInstallStyleDecl()
-	_ = defineData(c.window, "__scoutCSS", c.cssNatives().Value(), true, true, false)
+	_ = defineData(c.window(), "__scoutCSS", c.cssNatives().Value(), true, true, false)
 }
 
 func toObject(v js.Value) *js.Object {
@@ -1063,7 +1063,7 @@ func cssSplitContainerPrelude(cond string) (string, string) {
 }
 
 func (c *Context) cssFreeze(o *js.Object) {
-	if freeze, ok := assertFunction(jsGet(jsGet(c.realm.Global(), "Object").Object(), "freeze")); ok {
+	if freeze, ok := assertFunction(jsGet(jsGet(c.realm().Global(), "Object").Object(), "freeze")); ok {
 		_, _ = freeze(js.Undefined, o.Value())
 	}
 }
@@ -1104,7 +1104,7 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	s = &cssSheet{c: c, ownerNode: n, srcText: text, srcMedia: media, title: title, loaded: true, quirks: c.cssQuirksMode(n)}
 	s.media = cssParseMediaListText(media)
 	s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
-	s.rules = cssParseSheetText(c, s, text)
+	c.cssSetText(s, text)
 	st.elemSheets[n] = s
 	st.version++
 	if c.isConnected(n) {
@@ -1112,6 +1112,37 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 		c.cssLoadImports(s)
 	}
 	return s
+}
+
+// cssStyleImports starts loading what the text of the <style> element n
+// imports: nothing may ask for its sheet for a while.
+func (c *Context) cssStyleImports(n *html.Node, text string) {
+	if strings.Contains(text, "@import") && c.isConnected(n) {
+		c.cssStyleSheetFor(n)
+	}
+}
+
+// cssStyleLoaded fires load at the <style> element n in a task, or error,
+// once the sheets that it imports have loaded.
+func (c *Context) cssStyleLoaded(n *html.Node) {
+	p := c.page
+	if p == nil {
+		return
+	}
+	p.requestStarted()
+	c.cssDelayLoad()
+	c.post(func() {
+		if c.disposed {
+			p.requestFinished()
+			return
+		}
+		c.cssWhenImported(c.cssState().elemSheets[n], func(ok bool) {
+			defer p.requestFinished()
+			defer c.cssUndelayLoad()
+			c.fire(n, map[bool]string{true: "load", false: "error"}[ok], false, false)
+			c.microtaskCheckpoint()
+		})
+	})
 }
 
 // cssChildText is the concatenation of an element's text node children.

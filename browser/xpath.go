@@ -22,7 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // xpathError is raised while compiling or evaluating an expression. code is a
@@ -1009,8 +1009,8 @@ func xisXMLSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\r' || r =
 // Evaluation
 
 type xpathEnv struct {
-	xmlDoc   bool                  // the context node belongs to an XML document
-	piTarget map[*html.Node]string // processing instruction targets
+	xmlDoc   bool             // the context node belongs to an XML document
+	piTarget *nodeMap[string] // processing instruction targets
 }
 
 type xeval struct {
@@ -1653,7 +1653,7 @@ func (ev *xeval) matchNode(n *html.Node, t *xnodeTest) bool {
 	case ntComment:
 		return n.Type == html.CommentNode
 	case ntPI:
-		return n.Type == html.RawNode && (!t.hasTarget || ev.piTarget[n] == t.local)
+		return n.Type == html.RawNode && (!t.hasTarget || ev.piTarget.get(n) == t.local)
 	}
 	if n.Type != html.ElementNode {
 		return false
@@ -2028,7 +2028,7 @@ func (ev *xeval) nameOf(x xnode, fn xfn) string {
 		if fn == fnNamespaceURI {
 			return ""
 		}
-		return ev.piTarget[n]
+		return ev.piTarget.get(n)
 	}
 	return ""
 }

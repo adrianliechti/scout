@@ -39,6 +39,9 @@ type Shape struct {
 	dict      bool
 	// hasIndex is set when some key is an array index.
 	hasIndex bool
+	// holes counts the entries of deleted properties in a large dictionary,
+	// whose key is atomInvalid (removeSlot): what lists entries skips them.
+	holes int
 }
 
 const (
@@ -72,7 +75,31 @@ func (s *Shape) find(key Atom) int {
 func (s *Shape) buildIndex() {
 	s.index = make(map[Atom]int32, len(s.entries))
 	for i, e := range s.entries {
-		s.index[e.key] = int32(i)
+		if e.key != atomInvalid {
+			s.index[e.key] = int32(i)
+		}
+	}
+}
+
+// compact closes the holes deleted properties left in o.
+func (o *Object) compact() {
+	s := o.shape
+	if s.holes == 0 {
+		return
+	}
+	entries, slots := s.entries[:0], o.slots[:0]
+	if n := len(s.entries) - s.holes; 4*n < cap(s.entries) { // (a cache that was emptied)
+		entries, slots = make([]shapeEntry, 0, 2*n), make([]Value, 0, 2*n)
+	}
+	for i, e := range s.entries {
+		if e.key != atomInvalid {
+			entries, slots = append(entries, e), append(slots, o.slots[i])
+		}
+	}
+	clear(o.slots[min(len(slots), len(o.slots)):])
+	s.entries, o.slots, s.holes, s.index = entries, slots, 0, nil
+	if len(entries) > shapeLinearMax {
+		s.buildIndex()
 	}
 }
 

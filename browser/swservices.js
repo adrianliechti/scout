@@ -8,7 +8,7 @@
   // background fetches start but make no progress. Runs after
   // serviceworker.js.
   const G = globalThis;
-  const SWR = G.ServiceWorkerRegistration;
+  const SWR = typeof ServiceWorkerRegistration === 'function' ? ServiceWorkerRegistration : null;
   if (typeof SWR !== 'function' || !G.isSecureContext) return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
@@ -58,7 +58,7 @@
       if (!/^[A-Za-z0-9_-]*={0,2}$/.test(k)) return null;
       try {
         const s = k.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
-        return Uint8Array.from(G.atob(s + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+        return Uint8Array.from(atob(s + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
       } catch (e) { return null; }
     }
     if (k instanceof ArrayBuffer) return new Uint8Array(k);
@@ -168,7 +168,7 @@
       return promise(() => {
         const s = fs(this);
         need(arguments, 1, 'match', 'BackgroundFetchRegistration');
-        const url = new G.Request(request).url;
+        const url = new Request(request).url;
         return s.records.find((r) => RECORDS.get(r).request.url === url);
       });
     },
@@ -176,7 +176,7 @@
       return promise(() => {
         const s = fs(this);
         if (request === undefined) return s.records.slice();
-        const url = new G.Request(request).url;
+        const url = new Request(request).url;
         return s.records.filter((r) => RECORDS.get(r).request.url === url);
       });
     },
@@ -191,9 +191,9 @@
         const reg = ownerOf(this);
         need(arguments, 2, 'fetch', 'BackgroundFetchManager');
         const key = String(id);
-        const list = isObject(requests) && typeof requests[Symbol.iterator] === 'function' && !(requests instanceof G.Request) ? Array.from(requests) : [requests];
+        const list = isObject(requests) && typeof requests[Symbol.iterator] === 'function' && !(requests instanceof Request) ? Array.from(requests) : [requests];
         if (!list.length) throw new TypeError(execMsg('fetch', 'BackgroundFetchManager', 'At least one request must be given.'));
-        const reqs = list.map((r) => new G.Request(r));
+        const reqs = list.map((r) => new Request(r));
         activeOrFail(reg);
         const s = stateOf(reg);
         if (s.fetches.has(key)) throw new TypeError(execMsg('fetch', 'BackgroundFetchManager', 'There already is a registration for the given id.'));

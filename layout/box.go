@@ -3,8 +3,7 @@ package layout
 import (
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -100,6 +99,8 @@ type Box struct {
 	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
 	// fieldset box's computed style, which its style was made from
 	fs    uint8
+	clip  int32 // its index in plBuilder.clips
+	col   int32 // a cell's column in its table (table.go)
 	fsSrc *Style
 
 	// Used box model values.
@@ -126,6 +127,15 @@ type Box struct {
 	hasInsets bool
 	// used track sizes of a grid container
 	gridCols, gridRows []float64
+	// the columns of a multi-column container, and the parts of a box in
+	// several (columns.go)
+	cols  *columnFlow
+	split *splitBox
+	// what a table's layout keeps of a table, or of a cell (table.go)
+	tb *tableBox
+	// a cell's: the height its content needs, as a border box, and how far
+	// its layout moved the content down since (alignCell)
+	cellH, cellD float64
 	// what a subgrid takes from its parent grid (gridSetup)
 	sub *subgrid
 	// ellipsisLine is 1 + the index of the line that ends with an
@@ -141,6 +151,8 @@ type Box struct {
 	hDef        bool // its height was definite when it was laid out
 	cleared     bool // it has clearance (set by its parent's layout)
 	fixed       bool // position: fixed, or inside one
+	// top: the box is in the top layer (toplayer.go), a child of the root
+	top bool
 	// anchor positioning (anchor.go): position-visibility hides the box;
 	// the position option its layout used (0: its own style), and the
 	// last one that fit
@@ -224,6 +236,9 @@ type Frag struct {
 	Start, End int
 	// WordGap is the extra width of each space of justified text.
 	WordGap float64
+	// Hang is how much of it, at the end of its line, are spaces that hang
+	// (white-space: pre-wrap): nothing scrolls to see them.
+	Hang float64
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
@@ -365,6 +380,13 @@ func (b *Box) Rects() []Rect {
 		}
 		return out
 	}
+	if ps := b.Pieces(); ps != nil {
+		out := make([]Rect, 0, len(ps))
+		for _, r := range ps {
+			out = append(out, xf.Rect(r))
+		}
+		return out
+	}
 	return []Rect{xf.Rect(b.BorderBox())}
 }
 
@@ -417,6 +439,19 @@ func (b *Box) Baseline() (float64, bool) { return b.ay + b.baseline, b.hasBaseli
 // IsScrollContainer reports whether b clips and scrolls its overflow.
 func (b *Box) IsScrollContainer() bool {
 	return b.Field != nil || b.Style != nil && b.Style.isScrollContainer() && !b.IsInline()
+}
+
+// IsTable reports whether b is a table's box.
+func (b *Box) IsTable() bool { return b.kind == kTable }
+
+// clipArea returns the area b's overflow is clipped to: its padding box,
+// or the border box of a table whose collapsed borders are inside it
+// (Chrome).
+func (b *Box) clipArea() Rect {
+	if b.IsTable() && b.CollapsedBorders() {
+		return b.BorderBox()
+	}
+	return b.PaddingBox()
 }
 
 // ClientSize returns the padding box size without scrollbars.

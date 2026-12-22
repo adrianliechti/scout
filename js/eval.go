@@ -162,6 +162,11 @@ func (r *Runtime) compileScript(name, src string, strict bool) (*funcCode, error
 	return r.compileSource(&sourceInfo{file: name, src: src}, strict)
 }
 
+// compileBuiltin is compileScript for the embedder's code (CompileBuiltin).
+func (r *Runtime) compileBuiltin(name, src string) (*funcCode, error) {
+	return r.compileSource(&sourceInfo{file: name, src: src, builtin: true}, false)
+}
+
 // compileScriptAt compiles a script that starts lineOff lines and colOff
 // columns into its resource.
 func (r *Runtime) compileScriptAt(name, src string, lineOff, colOff int, strict bool) (*funcCode, error) {

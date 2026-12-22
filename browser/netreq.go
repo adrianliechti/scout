@@ -2,28 +2,26 @@ package browser
 
 import (
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/codec/brotli"
-
 	"github.com/adrianliechti/scout/js"
+	"golang.org/x/net/publicsuffix"
 )
 
 // The network primitive behind fetch(), XMLHttpRequest and EventSource:
 //
-//	N.request(spec[, callback]) -> result (sync) or request id (async)
+//	N.request(spec[, callback[, onHead, onData]]) -> result (sync) or request id (async)
 //	N.requestAbort(id)
 //	N.requestStream(spec, onResponse, onChunk, onEnd) -> request id
 //
@@ -31,6 +29,10 @@ import (
 // credentials, timeout}. A result is {status, statusText, url, urlList,
 // redirected, headers: [[lowercase name, value]...], body: ArrayBuffer,
 // bodyError} or {error: "network" | "timeout" | "abort", message}.
+//
+// With onHead and onData, a response that takes its time is given as it
+// arrives: onHead(result without its body), onData(ArrayBuffer) for each
+// part, and at the end callback(null), or callback(error result).
 
 type netRequests struct {
 	seq      int
@@ -87,32 +89,8 @@ func decodeBody(res *resourceResponse) ([]byte, bool) {
 	return b, err != nil
 }
 
-// decodeContent undoes a Content-Encoding: gzip, deflate (zlib or raw) or
-// br; other codings are left as they are.
-func decodeContent(encoding string, body []byte) ([]byte, error) {
-	var r io.Reader
-	var err error
-	switch strings.ToLower(strings.TrimSpace(encoding)) {
-	case "br":
-		return brotli.Decode(body, maxBodySize)
-	case "gzip", "x-gzip":
-		r, err = gzip.NewReader(bytes.NewReader(body))
-	case "deflate":
-		r, err = zlib.NewReader(bytes.NewReader(body))
-		if err != nil {
-			r, err = flate.NewReader(bytes.NewReader(body)), nil
-		}
-	default:
-		return body, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return io.ReadAll(io.LimitReader(r, maxBodySize))
-}
-
 func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	o := vm.NewObject()
 	if err != nil {
 		kind := "network"
@@ -155,10 +133,10 @@ func (c *Context) headerPairs(h http.Header) js.Value {
 	var pairs []any
 	for _, k := range keys {
 		for _, v := range h[k] {
-			pairs = append(pairs, c.realm.NewArray(js.Str(strings.ToLower(k)), js.Str(v)))
+			pairs = append(pairs, c.realm().NewArray(js.Str(strings.ToLower(k)), js.Str(v)))
 		}
 	}
-	return toValue(c.realm, pairs).Object().Value()
+	return toValue(c.realm(), pairs).Object().Value()
 }
 
 // buildRequest turns a JS request spec into a resourceRequest.
@@ -175,17 +153,20 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		c.throwType("Failed to fetch: invalid URL")
 	}
 	headers := http.Header{}
+	var names []string
 	if arr, ok := asObj(jsGet(spec, "headers")); ok {
 		var pairs [][]string
 		_ = exportTo(arr.Value(), &pairs)
 		for _, p := range pairs {
 			if len(p) == 2 {
 				headers.Add(p[0], p[1])
+				names = append(names, strings.ToLower(p[0]))
 			}
 		}
 	}
 	// The browser's own User-Agent and client hints win over authored ones.
 	headers.Del("User-Agent")
+	names = slices.DeleteFunc(names, func(n string) bool { return n == "user-agent" })
 	if headers.Get("Accept") == "" {
 		headers.Set("Accept", "*/*")
 	}
@@ -225,9 +206,33 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		headers.Set("Sec-Fetch-Mode", str("mode", "cors"))
 		headers.Set("Sec-Fetch-Dest", "empty")
 	}
+	var cors *corsState
+	if mode == "cors" {
+		cors = &corsState{origin: c.origin(), credentials: creds == "include", names: names, force: jsGet(spec, "preflight").Truthy()}
+		if str("type", "Fetch") == "EventSource" {
+			cors.names = nil // (its headers are the browser's own)
+		}
+	}
+	request := resourceRequest{
+		url: u, method: str("method", "GET"), headers: headers, body: body,
+		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
+		noCookie: creds == "omit" || creds == "same-origin" && cross,
+		redirect: str("redirect", "follow"), cors: cors,
+		cache: strings.TrimPrefix(str("cache", "default"), "default"),
+	}
 	// Each redirect hop recomputes the Referer (strict-origin-when-cross-
 	// origin against the new URL) and widens Sec-Fetch-Site.
-	onRedirect := func(req *http.Request, via []*http.Request) {
+	page := c.page
+	request.onRedirect = func(req *http.Request, via []*http.Request) error {
+		if cors != nil && len(via) > 0 && req.Response != nil {
+			// a redirect of another origin is a response to check, too
+			prev := via[len(via)-1]
+			if urlOrigin(prev.URL) != cors.origin {
+				if err := cors.allowed(req.Response.Header, prev.Header.Get("Origin")); err != nil {
+					return fmt.Errorf("redirect: %w", err)
+				}
+			}
+		}
 		// a CORS request redirected to another origin sends Origin; a
 		// redirect from another origin to yet another taints it
 		if len(via) > 0 && (req.URL.Scheme == "http" || req.URL.Scheme == "https") {
@@ -259,18 +264,16 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 			req.Header.Del("Sec-Fetch-Mode")
 			req.Header.Del("Sec-Fetch-Dest")
 		}
+		if cors != nil {
+			return page.checkCORS(req.Context(), &request, req.URL, req.Method, req.Header, req.Header.Get("Origin"))
+		}
+		return nil
 	}
 	timeout := c.page.b.opts.NavigationTimeout
 	if t := jsGet(spec, "timeout"); !isNullish(t) && toInt(t) > 0 {
 		timeout = time.Duration(toInt(t)) * time.Millisecond
 	}
-	return resourceRequest{
-		url: u, method: str("method", "GET"), headers: headers, body: body,
-		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
-		noCookie: creds == "omit" || creds == "same-origin" && cross,
-		redirect: str("redirect", "follow"), onRedirect: onRedirect,
-		cache: strings.TrimPrefix(str("cache", "default"), "default"),
-	}, timeout
+	return request, timeout
 }
 
 // strictOriginReferrer applies the strict-origin-when-cross-origin policy:
@@ -323,21 +326,30 @@ func fetchSite(initiator, target *url.URL, prev string) string {
 	return site
 }
 
-// registrable approximates the registrable domain (no public suffix list):
-// IP addresses and single-label hosts stand alone, else the last two labels.
+// sameSiteOrigins reports whether two serialized origins are of one site.
+func sameSiteOrigins(a, b string) bool {
+	if a == b {
+		return true
+	}
+	u, err := url.Parse(a)
+	v, err2 := url.Parse(b)
+	return err == nil && err2 == nil && u.Scheme == v.Scheme && registrable(u.Hostname()) == registrable(v.Hostname())
+}
+
+// registrable is the registrable domain of a host, by the public suffix
+// list. IP addresses and hosts that are a suffix themselves stand alone.
 func registrable(host string) string {
 	if net.ParseIP(host) != nil {
 		return host
 	}
-	parts := strings.Split(host, ".")
-	if len(parts) <= 2 {
-		return host
+	if d, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(host)); err == nil {
+		return d
 	}
-	return strings.Join(parts[len(parts)-2:], ".")
+	return host
 }
 
 func (c *Context) installNetRequest(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	reqs := &netRequests{inflight: map[int]context.CancelFunc{}, onStop: map[int]func(){}}
 	c.onDispose = append(c.onDispose, func() {
 		for id, cancel := range reqs.inflight {
@@ -367,6 +379,9 @@ func (c *Context) installNetRequest(n *js.Object) {
 			c.reportException(err)
 		}
 	}
+	// documentOrigin is the origin requests are made with: the document's,
+	// which its URL does not tell for srcdoc, blank and sandboxed ones.
+	_ = n.Set("documentOrigin", newFn(vm, "documentOrigin", func(*js.Call) (js.Value, error) { return js.Str(c.origin()), nil }))
 	_ = n.Set("request", newFn(vm, "request", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
 		req, timeout := c.buildRequest(spec)
@@ -384,15 +399,84 @@ func (c *Context) installNetRequest(n *js.Object) {
 			cancel()
 			return c.requestResult(res, err), nil
 		}
-		id, ctx := start(timeout)
+		onHead, _ := assertFunction(fc.Arg(2))
+		onData, _ := assertFunction(fc.Arg(3))
+		if onHead == nil || onData == nil {
+			id, ctx := start(timeout)
+			reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
+			p.requestStarted()
+			go func() {
+				res, err := do(ctx)
+				c.post(func() {
+					p.requestFinished()
+					if finish(id) {
+						call(cb, c.requestResult(res, err))
+					}
+				})
+			}()
+			return js.Int(int64(id)), nil
+		}
+		reqs.seq++
+		id := reqs.seq
+		ctx, cancel := context.WithCancelCause(context.Background())
+		reqs.inflight[id] = func() { cancel(nil) }
 		reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
+		live := func() bool { _, ok := reqs.inflight[id]; return ok && !c.disposed }
 		p.requestStarted()
+		counted := true // (on the loop) the page waits for the request
+		uncount := func() {
+			if counted {
+				counted = false
+				p.requestFinished()
+			}
+		}
+		// The deadline is for the response; its body may take longer.
+		deadline := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+		s := &responseStream{arrived: func() { deadline.Stop() }}
+		s.ready = func() {
+			c.post(func() {
+				head, data := s.take()
+				if head != nil {
+					time.AfterFunc(streamSettled, func() { c.post(uncount) })
+					if live() {
+						call(onHead, c.requestResult(head, nil))
+					}
+				}
+				if len(data) > 0 && live() {
+					call(onData, vm.NewArrayBuffer(data).Value())
+				}
+			})
+		}
+		req.stream = s
 		go func() {
 			res, err := do(ctx)
-			p.post(func() {
-				p.requestFinished()
-				if finish(id) {
+			deadline.Stop()
+			if err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+				err = context.DeadlineExceeded
+			}
+			c.post(func() {
+				uncount()
+				head, data := s.rest()
+				if head != nil && err == nil { // whole
+					if finish(id) {
+						whole := *head
+						whole.body = data
+						call(cb, c.requestResult(&whole, nil))
+					}
+					return
+				}
+				if head != nil && live() {
+					call(onHead, c.requestResult(head, nil))
+				}
+				if len(data) > 0 && live() {
+					call(onData, vm.NewArrayBuffer(data).Value())
+				}
+				switch {
+				case !finish(id):
+				case err != nil || !s.started:
 					call(cb, c.requestResult(res, err))
+				default:
+					call(cb, js.Null)
 				}
 			})
 		}()
@@ -446,7 +530,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 		live := func() bool { _, ok := reqs.inflight[id]; return ok && !c.disposed }
 		go func() {
 			end := func(kind string) {
-				p.post(func() {
+				c.post(func() {
 					if finish(id) {
 						v := js.Null
 						if kind != "" {
@@ -463,7 +547,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 			}
 			defer resp.Body.Close()
 			head := make(chan struct{})
-			p.post(func() {
+			c.post(func() {
 				defer close(head)
 				if !live() {
 					return
@@ -484,7 +568,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 				n, err := resp.Body.Read(buf)
 				if n > 0 {
 					chunk := append([]byte(nil), buf[:n]...)
-					p.post(func() {
+					c.post(func() {
 						if live() {
 							call(onChunk, vm.NewArrayBuffer(chunk).Value())
 						}
@@ -516,7 +600,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	for k, vs := range extra {
 		headers[k] = vs
 	}
-	p.identify(r.url, headers)
+	p.setRequestHeaders(&r, headers)
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
@@ -548,6 +632,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
 	}
+	restoreCoding(resp.Header)
 	p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: resp.Request.URL.String(), Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), Headers: resp.Header, MimeType: mimeOf(resp.Header.Get("Content-Type")), Type: r.typ, Time: time.Now()})
 	resp.Body = &finishOnClose{ReadCloser: resp.Body, done: func() {
 		p.emit(RequestFinishedEvent{ID: id, Time: time.Now()})

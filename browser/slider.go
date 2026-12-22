@@ -3,8 +3,7 @@ package browser
 import (
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -83,7 +82,7 @@ func (c *Context) slideTo(n *html.Node, m MouseInit) {
 // plain Event, composed, as Chrome's.
 func (c *Context) sliderInput(n *html.Node) {
 	ev := c.newEventObject("Event", "input", true, false)
-	c.events[ev].composed = true
+	c.events.Get(ev).composed = true
 	c.dispatch(c.wrap(n).Object(), ev)
 }
 
@@ -92,17 +91,15 @@ func (c *Context) releaseSlider() {
 	n, from := c.mouse.slider, c.mouse.sliderFrom
 	c.mouse.slider = nil
 	if n != nil && !c.disposed && c.isConnected(n) && c.controlValue(n) != from {
-		c.dispatchSimple(c.wrap(n), "change", true, false)
+		c.fire(n, "change", true, false)
 	}
 }
 
-// setSliderValue sets a slider's value as the user does: its value is
-// dirty.
+// setSliderValue sets a slider's value as the user does.
 func (c *Context) setSliderValue(n *html.Node, v string) {
-	c.values[n] = v
-	delete(c.hstate().cleanValue, n)
-	c.dirty[n] = true
-	c.userValidity[n] = true
+	c.values.set(n, v)
+	c.hstate().cleanValue.del(n)
+	c.userValidity.set(n, true)
 	c.lyStateChanged(n)
 }
 
@@ -166,7 +163,7 @@ func (c *Context) sliderKey(n *html.Node, k KeyInit) bool {
 		c.setSliderValue(n, s)
 		c.sliderInput(n)
 		if !c.disposed && c.isConnected(n) {
-			c.dispatchSimple(c.wrap(n), "change", true, false)
+			c.fire(n, "change", true, false)
 		}
 	}
 	return true

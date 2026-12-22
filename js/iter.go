@@ -63,8 +63,8 @@ func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord 
 	if v.k == KindObject && r.isPlainArrayIteration(v.obj()) {
 		return &iterRecord{arr: v.obj()}
 	}
-	m := r.getMethod(v, symIterator)
-	if m.k == KindUndefined {
+	m := r.getV(v, symIterator)
+	if !m.isCallable() {
 		panic(r.notIterable(v, desc))
 	}
 	it := r.call(m, v)
@@ -119,7 +119,7 @@ func (r *Runtime) valueDescIter(v Value) string {
 func (r *Runtime) getIteratorFromMethod(v Value, m Value) *iterRecord {
 	it := r.call(m, v)
 	if it.k != KindObject {
-		panic(r.newTypeError("iterator must be an object"))
+		panic(r.newTypeError("Result of the Symbol.iterator method is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
 }
@@ -322,10 +322,17 @@ func (r *Runtime) yieldStarStep(it *iterRecord, mode int, received Value, async 
 // for-in (§14.7.5.9 EnumerateObjectProperties)
 
 type forInIterator struct {
-	obj     *Object
-	keys    []Atom
-	pos     int
+	obj  *Object
+	keys []Atom
+	pos  int
+	slot int // where the last key was found in the shape: the next one follows
+	// before has the keys of the objects before obj in the prototype chain,
+	// without those gone by the time they were reached: a key is visited
+	// once. They are only looked up for an enumerable one of a prototype
+	// (visited), which few objects have.
+	before  [][]Atom
 	visited map[Atom]bool
+	dups    bool // obj may list a key twice
 	started bool
 }
 
@@ -341,34 +348,102 @@ func (r *Runtime) forInNext(it *forInIterator) (Value, bool) {
 	for it.obj != nil {
 		if !it.started {
 			it.started = true
+			if noneEnumerable(it.obj) {
+				break
+			}
 			it.keys = r.ownPropertyKeys(it.obj)
-			it.pos = 0
+			it.pos, it.slot = 0, 0
+			it.dups = it.obj.exotic != nil
 		}
 		for it.pos < len(it.keys) {
 			k := it.keys[it.pos]
 			it.pos++
-			if r.atoms.isSymbol(k) {
+			if k == atomInvalid || r.atoms.isSymbol(k) {
 				continue
 			}
-			if it.visited[k] {
+			if it.dups && it.seen(r, k) {
 				continue
 			}
-			d, ok := r.getOwnProperty(it.obj, k)
+			enumerable, ok := r.ownEnumerable(it.obj, k, &it.slot)
 			if !ok {
+				if !it.dups {
+					it.keys[it.pos-1] = atomInvalid // (a prototype may have it)
+				}
 				continue
 			}
-			if it.visited == nil {
-				it.visited = map[Atom]bool{}
+			if it.dups {
+				it.visited[k] = true
 			}
-			it.visited[k] = true
-			if !d.Enumerable {
+			if !enumerable || !it.dups && it.before != nil && it.seen(r, k) {
 				continue
 			}
 			return r.atoms.toValue(k), true
 		}
-		// mark remaining shadowing keys and move to the prototype
+		if it.dups {
+			it.keys = nil // (visited has them)
+		}
+		it.before = append(it.before, it.keys)
 		it.obj = r.getPrototypeOf(it.obj)
 		it.started = false
 	}
+	it.obj = nil
 	return Undefined, false
+}
+
+// seen reports whether an object before the one enumerated has the key k.
+func (it *forInIterator) seen(r *Runtime, k Atom) bool {
+	if it.visited == nil {
+		it.visited = map[Atom]bool{}
+	}
+	for i, keys := range it.before {
+		for _, k := range keys {
+			it.visited[k] = true
+		}
+		it.before[i] = nil
+	}
+	return it.visited[k]
+}
+
+// noneEnumerable reports whether for-in finds nothing in o and its
+// prototypes: the built-in ones and those of classes.
+func noneEnumerable(o *Object) bool {
+	for ; o != nil; o = o.proto {
+		if o.exotic != nil || len(o.arr) > 0 {
+			return false
+		}
+		for i := range o.shape.entries {
+			if o.shape.entries[i].flags&propEnumerable != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ownEnumerable reports whether o has its own property key, and whether it
+// is enumerable. slot is where the key before it was found: keys are listed
+// in the shape's order.
+func (r *Runtime) ownEnumerable(o *Object, key Atom, slot *int) (enumerable, ok bool) {
+	if o.exotic == nil && r.filling == nil {
+		if o.flags&objFastArray != 0 && key.isIndex() {
+			i := int(key.index())
+			ok = i < len(o.arr) && o.arr[i].k != kindEmpty
+			return ok, ok
+		}
+		if es := o.shape.entries; *slot < len(es) && (o.class != classArray || key != atomLength) {
+			i := *slot
+			if es[i].key != key {
+				i = o.shape.find(key)
+			}
+			if i < 0 {
+				return false, false
+			}
+			if o.slots[i].k != kindLazy {
+				*slot = i + 1
+				return es[i].flags&propEnumerable != 0, true
+			}
+		}
+	}
+	d, ok := r.getOwnProperty(o, key)
+	return d.Enumerable, ok
 }

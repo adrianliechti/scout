@@ -3,8 +3,7 @@ package browser
 import (
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -14,8 +13,8 @@ import (
 // dictionaries.
 
 type touchRealm struct {
-	touches map[*js.Object]map[string]js.Value
-	lists   map[*js.Object][]js.Value
+	touches js.ObjectMap[map[string]js.Value]
+	lists   js.ObjectMap[[]js.Value]
 	// eventLists holds a TouchEvent's touches/targetTouches/changedTouches.
 	eventLists map[*eventState]map[string]*js.Object
 	iterate    callable // JS: iterable -> array, or null
@@ -29,8 +28,8 @@ var touchFields = []eventField{fld("clientX", 'd', 0),
 
 func (c *Context) touchState() *touchRealm {
 	if c.evr.touch == nil {
-		c.evr.touch = &touchRealm{touches: map[*js.Object]map[string]js.Value{},
-			lists: map[*js.Object][]js.Value{}, eventLists: map[*eventState]map[string]*js.Object{}}
+		c.evr.touch = &touchRealm{
+			eventLists: map[*eventState]map[string]*js.Object{}}
 	}
 	return c.evr.touch
 }
@@ -40,7 +39,7 @@ func (c *Context) touchState() *touchRealm {
 func (c *Context) iterableToArray(v js.Value) ([]js.Value, bool) {
 	ts := c.touchState()
 	if ts.iterate == nil {
-		f, err := c.realm.RunBuiltin("", `(function (v) {
+		f, err := c.realm().RunBuiltin("", `(function (v) {
   if (v === null || (typeof v !== 'object' && typeof v !== 'function') || typeof v[Symbol.iterator] !== 'function') return null;
   return Array.from(v);
 })`)
@@ -79,7 +78,7 @@ func (c *Context) sequenceArg(v js.Value, method, iface string) []js.Value {
 
 func (c *Context) frozenArray(items []js.Value) js.Value {
 	arr := c.array(items)
-	if freeze, ok := assertFunction(jsGet(jsGet(c.realm.Global(), "Object").Object(), "freeze")); ok {
+	if freeze, ok := assertFunction(jsGet(jsGet(c.realm().Global(), "Object").Object(), "freeze")); ok {
 		_, _ = freeze(js.Undefined, arr.Value())
 	}
 	return arr.Value()
@@ -90,14 +89,14 @@ func (c *Context) isEventTarget(v js.Value) bool {
 	if !ok {
 		return false
 	}
-	if o == c.window || c.nodeOfObj(o) != nil {
+	if o == c.window() || c.nodeOfObj(o) != nil {
 		return true
 	}
-	return c.instanceOf(o, c.classes["EventTarget"].ctor.Value())
+	return c.instanceOf(o, c.classes()["EventTarget"].ctor.Value())
 }
 
 func (c *Context) installEventExtras() {
-	vm := c.realm
+	vm := c.realm()
 	// Touch
 	touch := c.defineClass("Touch", nil, func(call *js.Call, this *js.Object) (*js.Object, error) {
 		if call.Len() == 0 {
@@ -140,13 +139,13 @@ func (c *Context) installEventExtras() {
 				vals["target"] = t
 			}
 		}
-		c.touchState().touches[this] = vals
+		c.touchState().touches.Set(this, vals)
 		return nil, nil
 	})
 	c.requireNew(touch)
 	tv := func(this js.Value) map[string]js.Value {
 		if o, ok := asObj(this); ok {
-			if m := c.touchState().touches[o]; m != nil {
+			if m := c.touchState().touches.Get(o); m != nil {
 				return m
 			}
 		}
@@ -166,7 +165,7 @@ func (c *Context) installEventExtras() {
 	tl := c.defineClass("TouchList", nil, nil)
 	items := func(this js.Value) []js.Value {
 		if o, ok := asObj(this); ok {
-			if l, ok := c.touchState().lists[o]; ok {
+			if l, ok := c.touchState().lists.Lookup(o); ok {
 				return l
 			}
 		}
@@ -182,12 +181,12 @@ func (c *Context) installEventExtras() {
 		}
 		return js.Null, nil
 	})
-	if vals, ok := asObj(jsGet(jsGet(jsGet(c.realm.Global(), "Array").Object(), "prototype").Object(), "values")); ok {
+	if vals, ok := asObj(jsGet(jsGet(jsGet(c.realm().Global(), "Array").Object(), "prototype").Object(), "values")); ok {
 		_ = defineDataAtom(tl.proto, js.SymbolIterator, vals.Value(), true, true, false)
 	}
 
 	// TouchEvent lists
-	te := c.classes["TouchEvent"]
+	te := c.classes()["TouchEvent"]
 	for _, name := range []string{"touches", "targetTouches", "changedTouches"} {
 		name := name
 		te.getter(name, func(this js.Value) (js.Value, error) {
@@ -197,7 +196,7 @@ func (c *Context) installEventExtras() {
 	}
 
 	// InputEvent.getTargetRanges()
-	c.classes["InputEvent"].method("getTargetRanges", func(call *js.Call) (js.Value, error) {
+	c.classes()["InputEvent"].method("getTargetRanges", func(call *js.Call) (js.Value, error) {
 		es := c.eventState(call.This())
 		var cur *html.Node
 		if o, ok := asObj(es.currentTarget); ok && es.dispatching {
@@ -229,7 +228,7 @@ func (c *Context) rangeVisibleFrom(v js.Value, cur *html.Node) bool {
 		return true
 	}
 	root := rootOf(n)
-	if c.shadowHosts[root] == nil {
+	if c.shadowHosts.get(root) == nil {
 		return true
 	}
 	return cur != nil && c.shadowIncludingInclusiveAncestor(root, cur)
@@ -247,11 +246,11 @@ func (c *Context) touchList(es *eventState, name string, items []js.Value) js.Va
 	if l := m[name]; l != nil {
 		return l.Value()
 	}
-	l := c.classes["TouchList"].instance()
+	l := c.classes()["TouchList"].instance()
 	for i, t := range items {
 		_ = defineData(l, itoaPos(i), t, false, false, true)
 	}
-	ts.lists[l] = items
+	ts.lists.Set(l, items)
 	m[name] = l
 	return l.Value()
 }
@@ -288,7 +287,7 @@ func (c *Context) constructEventExtras(class string, es *eventState, init *js.Ob
 		}
 	case class == "MessageEvent":
 		ports := c.sequenceArg(get("ports"), "MessageEvent", "MessageEvent")
-		if mp := jsGet(c.realm.Global(), "MessagePort"); !mp.IsUndefined() {
+		if mp := jsGet(c.realm().Global(), "MessagePort"); !mp.IsUndefined() {
 			for _, p := range ports {
 				if o, ok := asObj(p); !ok || !c.instanceOf(o, mp) {
 					c.throwType("Failed to construct 'MessageEvent': Failed to read the 'ports' property from 'MessageEventInit': Failed to convert value to 'MessagePort'.")
@@ -302,7 +301,7 @@ func (c *Context) constructEventExtras(class string, es *eventState, init *js.Ob
 			if !ok {
 				c.throwType("Failed to construct 'InputEvent': Failed to read the 'targetRanges' property from 'InputEventInit': The provided value cannot be converted to a sequence.")
 			}
-			sr := jsGet(c.realm.Global(), "StaticRange")
+			sr := jsGet(c.realm().Global(), "StaticRange")
 			for _, r := range items {
 				if o, ok := asObj(r); !ok || sr.IsUndefined() || !c.instanceOf(o, sr) {
 					c.throwType("Failed to construct 'InputEvent': Failed to read the 'targetRanges' property from 'InputEventInit': Failed to convert value to 'StaticRange'.")
@@ -311,7 +310,7 @@ func (c *Context) constructEventExtras(class string, es *eventState, init *js.Ob
 			es.targetRanges = items
 		}
 	case class == "TouchEvent":
-		tc := c.classes["Touch"].ctor
+		tc := c.classes()["Touch"].ctor
 		for _, name := range []string{"changedTouches", "targetTouches", "touches"} {
 			items := c.sequenceArg(get(name), "TouchEvent", "TouchEvent")
 			for _, t := range items {

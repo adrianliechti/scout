@@ -7,10 +7,11 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssMaxSheetSize bounds a fetched style sheet.
@@ -34,6 +35,7 @@ type cssFetch struct {
 	final   *url.URL
 	applied bool
 	parser  bool // parser-inserted: blocks scripts
+	renders bool // rendering waits for it
 	media   string
 }
 
@@ -50,7 +52,6 @@ func (c *Context) cssLinkSheet(n *html.Node) *cssSheet {
 	if !c.isConnected(n) {
 		return nil
 	}
-	c.cssSettle()
 	ls := c.cssState().links[n]
 	if ls == nil || ls.sheet == nil {
 		return nil
@@ -81,7 +82,7 @@ func (c *Context) cssLinkInserted(n *html.Node) {
 	if ls := st.links[n]; ls != nil && !ls.connected {
 		if ls.sheet != nil {
 			ls.sheet.ownerNode = nil
-			c.cssChanged()
+			c.cssSheetChanged(ls.sheet)
 		}
 		delete(st.links, n)
 	}
@@ -118,7 +119,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		if ls != nil {
 			if ls.sheet != nil {
 				ls.sheet.ownerNode = nil
-				c.cssChanged()
+				c.cssSheetChanged(ls.sheet)
 			}
 			delete(st.links, n)
 		}
@@ -141,6 +142,10 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 			want := u.String()
 			c.cssQueueEvent(n, "load", func() bool { return c.isConnected(n) && c.cssLinkURL(n) == want })
 		}
+		return
+	}
+	if hasAttr(n, "disabled") {
+		drop() // (loaded once it is enabled)
 		return
 	}
 	if t, ok := getAttr(n, "type"); ok && strings.TrimSpace(t) != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
@@ -175,57 +180,61 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	}
 	// Only a sheet the parser inserted blocks scripts (the replay of an XML
 	// document has no parser that marks its links).
-	parser := c.parsing && (c.mainParser == nil || c.parserLinks[n])
+	parser := c.parsing && (c.mainParser == nil || c.parserLinks.get(n))
 	c.noteFetched(u.String())
-	f := c.cssPreloads[u.String()]
+	cors := scriptCORS(n)
+	key := scriptKey(u, cors)
+	f := c.cssPreloads[key]
 	if f != nil {
-		delete(c.cssPreloads, u.String()) // the preload scanner's download
-		f.parser = parser
+		delete(c.cssPreloads, key) // the preload scanner's download
 	} else {
-		f = c.cssStartFetch(u, parser)
+		f = c.cssStartFetch(u, cors, nil, parser)
 	}
 	f.media = attr(n, "media")
+	f.parser = parser && !rel["alternate"]
 	ls.fetch = f
+	if f.media == "" || c.cssMediaTextMatches(f.media) {
+		switch head := docBody(c.doc) == nil; {
+		case head:
+			f.renders = f.parser || hasToken(attr(n, "blocking"), "render")
+		case f.parser:
+			c.cssPauseParser()
+		}
+	}
 	st.inflight++
 	c.cssDelayLoad()
-	p := c.page
 	go func() {
 		<-f.done
-		p.post(func() {
-			if lp := c.mainParser; lp != nil && lp.waiting && f.parser && !c.disposed {
-				// The parser waiting for the sheet goes on first, and the
-				// load event follows in a task of its own (as in Chrome:
-				// scripts after the link run before its load event).
-				c.cssLinkFetched(n, ls, f, false)
-				lp.kick()
-				p.post(func() {
+		c.post(func() {
+			if c.disposed {
+				c.cssUndelayLoad()
+				return
+			}
+			c.cssLinkFetched(n, ls, f, false)
+			c.cssArrived(func() {
+				c.cssWhenImported(ls.sheet, func(bool) {
 					defer c.cssUndelayLoad()
 					if !c.disposed {
 						c.cssLinkFetched(n, ls, f, true)
 					}
 				})
-				return
-			}
-			defer c.cssUndelayLoad()
-			if c.disposed {
-				return
-			}
-			c.cssLinkFetched(n, ls, f, true)
+			})
 		})
 	}()
 }
 
-// cssPreload starts the preload scanner's download of a style sheet, which
-// the first link that asks for its URL takes.
-func (c *Context) cssPreload(u *url.URL) {
+// cssPreload starts the preload scanner's download of a style sheet with
+// CORS setting cors (scriptCORS), which the first link that asks for it
+// takes.
+func (c *Context) cssPreload(u *url.URL, cors string) {
 	if c.cssSkipStylesheets() || c.page == nil {
 		return
 	}
 	if c.cssPreloads == nil {
 		c.cssPreloads = map[string]*cssFetch{}
 	}
-	if c.cssPreloads[u.String()] == nil {
-		c.cssPreloads[u.String()] = c.cssStartFetch(u, true)
+	if key := scriptKey(u, cors); c.cssPreloads[key] == nil {
+		c.cssPreloads[key] = c.cssStartFetch(u, cors, nil, true)
 	}
 }
 
@@ -237,8 +246,10 @@ func (c *Context) cssLinkURL(n *html.Node) string {
 	return u.String()
 }
 
-// cssStartFetch downloads a style sheet in the background.
-func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
+// cssStartFetch downloads a style sheet in the background, with CORS
+// setting cors (a link's crossorigin attribute, see scriptCORS). importer
+// is the sheet that imports it, if one does: the referrer.
+func (c *Context) cssStartFetch(u *url.URL, cors string, importer *url.URL, parser bool) *cssFetch {
 	f := &cssFetch{url: u, done: make(chan struct{}), parser: parser}
 	p := c.page
 	if p == nil {
@@ -247,15 +258,21 @@ func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
 		return f
 	}
 	p.requestStarted()
-	referrer, docURL := c.url.String(), c.siteURL()
-	loaderID := c.loaderID
+	req := resourceRequest{url: u, typ: "Stylesheet", loaderID: c.loaderID, referrer: c.referrerTo(u),
+		dest: "style", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, client: c}
+	if importer != nil {
+		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
+	}
+	if cors != "" {
+		c.corsRequest(&req, cors)
+	}
 	timeout := p.b.opts.NavigationTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
 	go func() {
 		defer close(f.done)
-		defer p.post(p.requestFinished)
+		defer c.post(p.requestFinished)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		go func() {
@@ -265,8 +282,7 @@ func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
 			case <-ctx.Done():
 			}
 		}()
-		res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Stylesheet", loaderID: loaderID,
-			referrer: referrer, dest: "style", mode: "no-cors", initiator: docURL, headers: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, client: c})
+		res, err := p.doRequest(ctx, req)
 		if err != nil || res.status >= 400 || res.status == 0 {
 			f.err = true
 			return
@@ -293,9 +309,9 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			st.inflight--
 		}
 		if current && f.err && ls.sheet != nil {
-			ls.sheet.ownerNode = nil
-			ls.sheet = nil
-			c.cssChanged()
+			s := ls.sheet
+			s.ownerNode, ls.sheet = nil, nil
+			c.cssSheetChanged(s)
 		}
 		if current && !f.err {
 			s := ls.sheet
@@ -314,10 +330,10 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
 			s.disabled = cssRelTokens(n)["alternate"]
 			s.quirks = c.cssQuirksMode(n)
-			s.rules = cssParseSheetText(c, s, f.text)
+			c.cssSetText(s, f.text)
 			ls.sheet = s
 			c.cssLoadImports(s)
-			c.cssChanged()
+			c.cssSheetChanged(s)
 		}
 	}
 	if !event || !current {
@@ -325,110 +341,138 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 	}
 	ls.fetch = nil
 	typ := "load"
-	if f.err {
+	if f.err || ls.sheet != nil && ls.sheet.importFailed {
 		typ = "error"
 	}
-	c.dispatchSimple(c.wrap(n), typ, false, false)
+	c.fire(n, typ, false, false)
 }
 
-// cssSettle applies the style sheets still loading, waiting for their
-// downloads: the CSSOM and the cascade reflect every sheet requested so far
-// (load and error events still come from their own tasks).
-func (c *Context) cssSettle() {
-	if c.css == nil || c.css.inflight == 0 || c.page == nil {
+// Until a style sheet has loaded, the CSSOM and the cascade do without it,
+// as in browsers: a script that measures then sees the page without it. What
+// waits are the scripts after a parser-inserted sheet, the parser itself
+// after one in the body, and rendering (render_blocking.go) for one in the
+// head. Each goes on in a task as the last sheet it waits for arrives.
+
+// cssBlocking visits the downloads of the style sheets that block scripts,
+// and of those they import, not applied yet, until visit returns false.
+func (c *Context) cssBlocking(visit func(f *cssFetch, apply func()) bool) {
+	if c.css == nil || c.css.inflight == 0 {
 		return
 	}
-	st := c.css
-	for guard := 0; st.inflight > 0 && guard < 8; guard++ {
-		type pend struct {
-			n  *html.Node
-			ls *cssLinkState
-			f  *cssFetch
+	blocks := func(f *cssFetch) bool {
+		return f != nil && f.parser && !f.applied && (f.media == "" || c.cssMediaTextMatches(f.media))
+	}
+	for n, ls := range c.css.links {
+		if f := ls.fetch; blocks(f) && !visit(f, func() { c.cssLinkFetched(n, ls, f, false) }) {
+			return
 		}
-		var list []pend
-		for n, ls := range st.links {
-			if f := ls.fetch; f != nil && !f.applied {
-				list = append(list, pend{n, ls, f})
-			}
-		}
-		for _, imp := range st.imports {
-			if !imp.f.applied {
-				select {
-				case <-imp.f.done:
-				case <-c.page.closed:
-					return
-				}
-				c.cssImportFetched(imp)
-			}
-		}
-		st.imports = st.imports[:0]
-		for _, x := range list {
-			select {
-			case <-x.f.done:
-			case <-c.page.closed:
-				return
-			}
-			if c.disposed {
-				return
-			}
-			c.cssLinkFetched(x.n, x.ls, x.f, false)
-		}
-		if len(list) == 0 {
-			break
+	}
+	for _, imp := range slices.Clone(c.css.imports) {
+		if blocks(imp.f) && !visit(imp.f, func() { c.cssImportFetched(imp) }) {
+			return
 		}
 	}
 }
 
-// cssBlockingWait waits for the parser-inserted style sheets a parser-blocking
-// script must wait for, and applies them.
+// cssBlocksScripts reports whether scripts wait for a style sheet.
+func (c *Context) cssBlocksScripts() (blocks bool) {
+	c.cssBlocking(func(*cssFetch, func()) bool {
+		blocks = true
+		return false
+	})
+	return blocks
+}
+
+// cssBlockingWait waits for the style sheets that block scripts, and applies
+// them: where a script can't run later (the replay of an XML document).
 func (c *Context) cssBlockingWait() {
-	if c.css == nil {
-		return
-	}
-	st := c.css
-	for n, ls := range st.links {
-		f := ls.fetch
-		if f == nil || !f.parser || f.applied {
-			continue
-		}
-		if f.media != "" && !c.cssMediaTextMatches(f.media) {
-			continue
-		}
+	for c.cssBlocksScripts() {
+		c.cssBlocking(func(f *cssFetch, apply func()) bool {
+			select {
+			case <-f.done:
+				apply()
+				return true
+			case <-c.page.closed:
+				return false
+			}
+		})
 		select {
-		case <-f.done:
 		case <-c.page.closed:
 			return
+		default:
 		}
-		if c.disposed {
-			return
-		}
-		c.cssLinkFetched(n, ls, f, false)
 	}
 }
 
-// cssScriptBlocking returns the downloads that the parser-inserted style
-// sheets blocking scripts still wait for (cssBlockingWait's sheets): a
-// parser waits for them without blocking the event loop.
-func (c *Context) cssScriptBlocking() []chan struct{} {
-	if c.css == nil {
-		return nil
+// cssWhenUnblocked calls fn once no style sheet blocks scripts: at once, or
+// from a task.
+func (c *Context) cssWhenUnblocked(fn func()) {
+	if !c.cssBlocksScripts() {
+		fn()
+		return
 	}
-	var out []chan struct{}
+	c.css.waiting = append(c.css.waiting, fn)
+}
+
+// cssArrived has what waited for a style sheet that was applied, or failed,
+// go on, and loaded run: both from tasks.
+func (c *Context) cssArrived(loaded func()) {
+	lp := c.mainParser
+	if c.cssBlocksScripts() {
+		c.post(loaded)
+		return
+	}
+	waiting := c.css.waiting
+	c.css.waiting = nil
+	for _, fn := range waiting {
+		c.post(func() {
+			if !c.disposed {
+				c.cssWhenUnblocked(fn)
+			}
+		})
+	}
+	switch {
+	case lp == nil || !lp.waiting:
+		c.post(loaded)
+	case lp.blocking != nil:
+		// The script that waits runs before the load event, and the rest
+		// of the document is parsed after it.
+		lp.yields = true
+		lp.kick()
+		c.post(loaded)
+	default:
+		c.post(loaded)
+		lp.kick()
+	}
+}
+
+// cssRenderBlocking reports whether a style sheet that rendering waits for
+// is still loading.
+func (c *Context) cssRenderBlocking() bool {
+	if c.css == nil || c.css.inflight == 0 {
+		return false
+	}
 	for _, ls := range c.css.links {
-		f := ls.fetch
-		if f == nil || !f.parser || f.applied {
-			continue
-		}
-		if f.media != "" && !c.cssMediaTextMatches(f.media) {
-			continue
-		}
-		select {
-		case <-f.done:
-		default:
-			out = append(out, f.done)
+		if f := ls.fetch; f != nil && f.renders && !f.applied {
+			return true
 		}
 	}
-	return out
+	for _, imp := range c.css.imports {
+		if imp.f.renders && imp.r.importSheet == imp.child {
+			return true
+		}
+	}
+	return false
+}
+
+// cssPauseParser has the document's parser wait for a style sheet it
+// inserted in the body: the content before it may show, what follows would
+// show without its styles.
+func (c *Context) cssPauseParser() {
+	if lp := c.mainParser; lp != nil {
+		lp.sheetWait = true
+		lp.ps.Pause()
+	}
 }
 
 // cssDelayLoad/cssUndelayLoad hold the document's load event while a
@@ -454,7 +498,7 @@ func (c *Context) cssUndelayLoad() {
 	if r.delayCount == 0 && r.loadWaiter != nil {
 		w := r.loadWaiter
 		r.loadWaiter = nil
-		c.page.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				w()
 			}
@@ -535,9 +579,26 @@ func (c *Context) cssLoadImports(s *cssSheet) {
 
 // cssImportFetch is the download of an @import rule's sheet.
 type cssImportFetch struct {
+	root  *cssSheet // of the element
 	r     *cssRule
 	child *cssSheet
 	f     *cssFetch
+}
+
+// cssWhenImported calls fn, once the sheets that s imports have loaded, with
+// whether all did: at once, or from a task.
+func (c *Context) cssWhenImported(s *cssSheet, fn func(ok bool)) {
+	if s == nil {
+		fn(true)
+		return
+	}
+	for _, imp := range c.css.imports {
+		if imp.root == s {
+			s.onImported = append(s.onImported, fn)
+			return
+		}
+	}
+	fn(!s.importFailed)
 }
 
 // cssLoadImport loads an @import rule's sheet (bounded depth).
@@ -563,19 +624,46 @@ func (c *Context) cssLoadImport(s *cssSheet, r *cssRule) {
 		child.media = &cssMediaList{}
 	}
 	r.importSheet = child
-	imp := &cssImportFetch{r: r, child: child, f: c.cssStartFetch(u, c.parsing)}
+	// (it blocks what the sheet blocks that imports it)
+	root := s
+	for root.ownerRule != nil {
+		root = root.ownerRule.sheet
+	}
 	st := c.cssState()
+	imp := &cssImportFetch{root: root, r: r, child: child, f: c.cssStartFetch(u, "", base, false)}
+	if n := root.ownerNode; n != nil {
+		if ls := st.links[n]; ls != nil && ls.fetch != nil {
+			imp.f.parser, imp.f.renders, imp.f.media = ls.fetch.parser, ls.fetch.renders, ls.fetch.media
+		} else if ls == nil && c.parsing && (c.mainParser == nil || c.parserLinks.get(n)) {
+			imp.f.parser = true // a <style>'s
+			if docBody(c.doc) == nil {
+				imp.f.renders = true
+			} else {
+				c.cssPauseParser()
+			}
+		}
+	}
 	st.inflight++
 	st.imports = append(st.imports, imp)
 	c.cssDelayLoad()
-	p := c.page
 	go func() {
 		<-imp.f.done
-		p.post(func() {
-			defer c.cssUndelayLoad()
-			if !c.disposed {
-				c.cssImportFetched(imp)
+		c.post(func() {
+			if c.disposed {
+				c.cssUndelayLoad()
+				return
 			}
+			c.cssImportFetched(imp)
+			c.cssArrived(func() {
+				defer c.cssUndelayLoad()
+				if !c.disposed {
+					fns := imp.root.onImported
+					imp.root.onImported = nil
+					for _, fn := range fns {
+						c.cssWhenImported(imp.root, fn)
+					}
+				}
+			})
 		})
 	}()
 }
@@ -591,14 +679,20 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 	if st.inflight > 0 {
 		st.inflight--
 	}
+	if i := slices.Index(st.imports, imp); i >= 0 {
+		st.imports = slices.Delete(st.imports, i, i+1)
+	}
+	if f.err {
+		imp.root.importFailed = true
+	}
 	if imp.r.importSheet != imp.child || f.err {
 		return
 	}
 	if f.final != nil {
 		imp.child.base = f.final
 	}
-	imp.child.rules = cssParseSheetText(c, imp.child, f.text)
+	c.cssSetText(imp.child, f.text)
 	imp.child.loaded = true
 	c.cssLoadImports(imp.child)
-	c.cssChanged()
+	c.cssSheetChanged(imp.child)
 }

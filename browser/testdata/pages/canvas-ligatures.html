@@ -1,0 +1,13 @@
+<!DOCTYPE html><canvas id=c></canvas>
+<script type="text/plain" id=check>(() => {
+  // (Liberation's "fi" is as wide as f and i: a font whose ligature is not)
+  const x = c.getContext('2d'), out = [];
+  for (const f of ['20px Arial', '20px "Times New Roman"', 'bold 20px Arial'])
+    for (const t of ['fi', 'office', 'a fi b', 'fl fi', 'AV fi']) {
+      x.font = f; x.letterSpacing = '0px';
+      const w = x.measureText(t).width.toFixed(2);
+      x.letterSpacing = '2px';
+      out.push(f + ' ' + t + ' ' + w + ' ' + x.measureText(t).width.toFixed(2));
+    }
+  return out.join('\n');
+})()</script>

@@ -7,57 +7,50 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
 // htmlState is per-document state of HTML elements that isn't stored in
 // the tree.
 type htmlState struct {
-	outputOverride map[*html.Node]string // <output> default value override
-	hasOverride    map[*html.Node]bool
-	selInit        map[*html.Node]bool // selects whose selectedness was set up
-	optDirty       map[*html.Node]bool // option dirtiness
-	selectedOpts   map[*js.Object]js.Value
-	fieldsetLists  map[*js.Object]js.Value
-	formControls   map[*js.Object]*formControlsDyn
-	datalistOpts   map[*js.Object]js.Value
-	resetting      map[*html.Node]bool
-	cleanValue     map[*html.Node]bool // input value carried over a type change, not dirty
-	selDir         map[*html.Node]string
-	selChange      map[*html.Node]bool // selectionchange event scheduled
-	files          map[*html.Node]fileSelection
-	sameObj        map[*html.Node]map[string]js.Value
-	dialogFocus    map[*html.Node]*html.Node // previously focused element of open dialogs
-	img            map[*html.Node]*imgState  // image requests (html_image.go)
-	media          map[*html.Node]*mediaState
-	mediaSources   map[*js.Object]*msObj // (media_source.go)
-	sourceBuffers  map[*js.Object]*sbObj
+	outputOverride nodeMap[string] // <output> default value override
+	hasOverride    nodeMap[bool]
+	// selInit has the selects whose selectedness was set up, with the one
+	// option it left selected, if it did.
+	selInit        nodeMap[*html.Node]
+	optDirty       nodeMap[bool] // option dirtiness
+	selectedOpts   js.ObjectMap[js.Value]
+	fieldsetLists  js.ObjectMap[js.Value]
+	datalistOpts   js.ObjectMap[js.Value]
+	resetting      nodeMap[bool]
+	typed          nodeMap[string]   // what the user typed that is not the value (fieldText)
+	cleanValue     nodeMap[bool]     // input value carried over a type change, not dirty
+	listBox        nodeMap[*listBox] // what the user selects in lists (keys.go)
+	selDir         nodeMap[string]
+	selChange      nodeMap[bool] // selectionchange event scheduled
+	selEvent       nodeMap[bool] // select event scheduled
+	gen            nodeMap[int]  // how often scripts set the text of fields the user edits (edit_history.go)
+	files          nodeMap[fileSelection]
+	sameObj        nodeMap[map[string]js.Value]
+	dialogFocus    nodeMap[*html.Node] // previously focused element of open dialogs
+	dialogWatchers nodeMap[*closeWatcher]
+	img            nodeMap[*imgState] // image requests (html_image.go)
+	imgs           nodeList           // the elements that have one
+	media          nodeMap[*mediaState]
+	medias         nodeList
+	busyMedia      map[*mediaState]bool // those with a resource: they live until it is closed
+	mediaSources   js.ObjectMap[*msObj] // (media_source.go)
+	mediaLists     js.ObjectMap[*msObj] // by its buffers lists
+	sourceBuffers  js.ObjectMap[*sbObj]
 	msURLs         map[string]*msObj // object URLs of media sources
-	timeRanges     map[*js.Object][]float64
-	submitDefer    map[*html.Node]*submitDeferral // forms whose submit button is being clicked
+	timeRanges     js.ObjectMap[[]float64]
+	submitDefer    nodeMap[*submitDeferral] // forms whose submit button is being clicked
 }
 
 func (c *Context) hstate() *htmlState {
 	if c.hs == nil {
-		c.hs = &htmlState{
-			outputOverride: map[*html.Node]string{},
-			hasOverride:    map[*html.Node]bool{},
-			selInit:        map[*html.Node]bool{},
-			optDirty:       map[*html.Node]bool{},
-			selectedOpts:   map[*js.Object]js.Value{},
-			fieldsetLists:  map[*js.Object]js.Value{},
-			formControls:   map[*js.Object]*formControlsDyn{},
-			datalistOpts:   map[*js.Object]js.Value{},
-			resetting:      map[*html.Node]bool{},
-			cleanValue:     map[*html.Node]bool{},
-			selDir:         map[*html.Node]string{},
-			selChange:      map[*html.Node]bool{},
-			files:          map[*html.Node]fileSelection{},
-			sameObj:        map[*html.Node]map[string]js.Value{},
-			dialogFocus:    map[*html.Node]*html.Node{},
-		}
+		c.hs = &htmlState{}
 	}
 	return c.hs
 }
@@ -65,10 +58,10 @@ func (c *Context) hstate() *htmlState {
 // resetOutput implements the output element's reset algorithm.
 func (c *Context) resetOutput(n *html.Node) {
 	hs := c.hstate()
-	if hs.hasOverride[n] {
-		v := hs.outputOverride[n]
-		delete(hs.hasOverride, n)
-		delete(hs.outputOverride, n)
+	if hs.hasOverride.get(n) {
+		v := hs.outputOverride.get(n)
+		hs.hasOverride.del(n)
+		hs.outputOverride.del(n)
 		c.setTextContent(n, v)
 	}
 }
@@ -76,7 +69,7 @@ func (c *Context) resetOutput(n *html.Node) {
 // legacyFactory defines a legacy factory function (new Image(), new
 // Option(), new Audio()) creating elements with the given prototype.
 func (c *Context) legacyFactory(name string, proto *js.Object, build func(call *js.Call) *html.Node) {
-	vm := c.realm
+	vm := c.realm()
 	create := newFn(vm, "", func(call *js.Call) (js.Value, error) {
 		return c.wrap(build(call)), nil
 	})
@@ -97,7 +90,7 @@ func (c *Context) legacyFactory(name string, proto *js.Object, build func(call *
 	}
 	ctor := v.Object()
 	_ = defineData(ctor, "prototype", proto.Value(), false, false, false)
-	_ = defineData(c.window, name, ctor.Value(), true, true, false)
+	_ = defineData(c.window(), name, ctor.Value(), true, true, false)
 }
 
 // installHTMLElementsExtra completes the HTML element interfaces. It runs
@@ -163,7 +156,7 @@ func (c *Context) installHTMLElementsExtra(sub func(string) *class) {
 		if call.Bool(2) {
 			setAttrRaw(n, "selected", "")
 		}
-		c.selectedState[n] = call.Bool(3)
+		c.selectedState.set(n, call.Bool(3))
 		return n
 	})
 	opt.getter("index", func(this js.Value) (js.Value, error) {
@@ -182,13 +175,13 @@ func (c *Context) installHTMLElementsExtra(sub func(string) *class) {
 		n := c.thisElement(this)
 		o := this.Object()
 		hs := c.hstate()
-		if v := hs.datalistOpts[o]; !v.IsUndefined() {
+		if v := hs.datalistOpts.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
 		v := c.liveCollection(func() []*html.Node {
 			return findAll(n, func(x *html.Node) bool { return x != n && isTag(x, "option") })
 		})
-		hs.datalistOpts[o] = v
+		hs.datalistOpts.Set(o, v)
 		return v, nil
 	})
 
@@ -317,23 +310,23 @@ func (c *Context) installHTMLElementsExtra(sub func(string) *class) {
 		func(this js.Value, v js.Value) error {
 			n := c.thisElement(this)
 			hs := c.hstate()
-			if !hs.hasOverride[n] {
-				hs.outputOverride[n] = textContent(n)
-				hs.hasOverride[n] = true
+			if !hs.hasOverride.get(n) {
+				hs.outputOverride.set(n, textContent(n))
+				hs.hasOverride.set(n, true)
 			}
 			c.setTextContent(n, toStr(v))
 			return nil
 		})
 	out.accessor("defaultValue", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		if hs := c.hstate(); hs.hasOverride[n] {
-			return js.Str(hs.outputOverride[n]), nil
+		if hs := c.hstate(); hs.hasOverride.get(n) {
+			return js.Str(hs.outputOverride.get(n)), nil
 		}
 		return js.Str(textContent(n)), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
-		if hs := c.hstate(); hs.hasOverride[n] {
-			hs.outputOverride[n] = toStr(v)
+		if hs := c.hstate(); hs.hasOverride.get(n) {
+			hs.outputOverride.set(n, toStr(v))
 			return nil
 		}
 		c.setTextContent(n, toStr(v))

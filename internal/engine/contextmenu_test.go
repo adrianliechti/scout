@@ -21,7 +21,7 @@ func TestTabContextMenu(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := &menuView{testView: newTestView(), menus: make(chan ContextMenu, 4)}
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(`<!doctype html><title>Menus</title>
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(`<!doctype html><title>Menus</title>
 	<body style="margin:0;font:16px/20px sans-serif">
 	<div style="height:20px"><a href="https://example.com/a">a link</a></div>
 	<div style="height:20px" oncontextmenu="event.preventDefault()">own menu</div>

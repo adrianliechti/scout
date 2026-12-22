@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
-	"golang.org/x/net/html"
 )
 
 // Event is emitted by a Page to its subscribers (see Page.Subscribe).
@@ -135,6 +135,17 @@ type ContextMenuEvent struct {
 	Target  *html.Node
 }
 
+// DragStartEvent reports a drag that mouse input started, intercepted
+// (Page.InterceptDrags): the strings it carries, and the operations it
+// allows, a mask (1 copy, 2 link, 16 move).
+type DragStartEvent struct {
+	Items      []DragItem
+	Operations int
+}
+
+// DragItem is a string dragged, and its MIME type.
+type DragItem struct{ Type, Data string }
+
 // FrameEvent reports the life of one browsing context of the page: the
 // top-level one, a popup or an iframe. The page-level events above only
 // cover the top-level document; FrameEvent is for automation protocols that
@@ -175,6 +186,7 @@ const (
 	FrameDestroyed
 )
 
+func (DragStartEvent) pageEvent()          {}
 func (FrameEvent) pageEvent()              {}
 func (NavigationStartedEvent) pageEvent()  {}
 func (NavigationDownloadEvent) pageEvent() {}

@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -13,15 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
 func (c *Context) installWindow() {
-	vm := c.realm
-	w := c.window
-	et := c.classes["EventTarget"]
+	vm := c.realm()
+	w := c.window()
+	et := c.classes()["EventTarget"]
 	win := c.defineClass("Window", et, nil)
 	_ = w.SetPrototype(win.proto)
 	c.installWindowNamed()
@@ -70,12 +68,16 @@ func (c *Context) installWindow() {
 	// the viewport follows resizes (Page.SetViewport)
 	rw("innerWidth", func() js.Value { w, _ := c.viewport(); return js.Number(w) })
 	rw("innerHeight", func() js.Value { _, h := c.viewport(); return js.Number(h) })
-	prof := c.page.profile() // outer size, position and pixel ratio agree with screen
-	for name, v := range map[string]float64{
-		"outerWidth": float64(prof.OuterWidth), "outerHeight": float64(prof.OuterHeight),
-		"screenX": 0, "screenY": float64(prof.AvailTop), "screenLeft": 0, "screenTop": float64(prof.AvailTop)} {
-		v := v
-		rw(name, func() js.Value { return js.Number(v) })
+	// so do its outer size, position and pixel ratio, which agree with screen
+	for _, v := range []struct {
+		name string
+		get  func(Profile) int
+	}{
+		{"outerWidth", func(p Profile) int { return p.OuterWidth }}, {"outerHeight", func(p Profile) int { return p.OuterHeight }},
+		{"screenX", func(p Profile) int { return p.WindowX }}, {"screenY", func(p Profile) int { return p.WindowY }},
+		{"screenLeft", func(p Profile) int { return p.WindowX }}, {"screenTop", func(p Profile) int { return p.WindowY }},
+	} {
+		rw(v.name, func() js.Value { return js.Int(int64(v.get(c.page.profile()))) })
 	}
 	rw("devicePixelRatio", func() js.Value { return js.Number(c.page.profile().DevicePixelRatio) })
 	status := ""
@@ -123,17 +125,19 @@ func (c *Context) installWindow() {
 	}
 	_ = w.Set("setTimeout", newFn(vm, "setTimeout", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
-		return js.Int(int64(c.addTimer(fn, d, false, args))), nil
+		return js.Int(int64(c.addScriptTimer(fn, d, false, args))), nil
 	}))
 	_ = w.Set("setInterval", newFn(vm, "setInterval", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
 		if c.liveIntervals >= maxLiveIntervals {
 			return js.Undefined, js.DOMException("QuotaExceededError", "Failed to execute 'setInterval' on 'Window': too many active intervals.")
 		}
-		return js.Int(int64(c.addTimer(fn, d, true, args))), nil
+		return js.Int(int64(c.addScriptTimer(fn, d, true, args))), nil
 	}))
 	clear := func(call *js.Call) (js.Value, error) {
-		c.clearTimer(int(toInt(call.Arg(0))))
+		if id := int(toInt(call.Arg(0))); id > 0 { // (others are not scripts')
+			c.clearTimer(id)
+		}
 		return js.Undefined, nil
 	}
 	_ = w.Set("clearTimeout", newFn(vm, "clearTimeout", clear))
@@ -149,59 +153,13 @@ func (c *Context) installWindow() {
 		if !ok {
 			return js.Undefined, js.TypeError("Failed to execute 'requestAnimationFrame' on 'Window': The callback provided as parameter 1 is not a function.")
 		}
-		var id int
-		var wrapped js.Value
-		wrapped = newFn(vm, "", func(*js.Call) (js.Value, error) {
-			if c.renderBlocked() { // render_blocking.go
-				c.rearmTimer(id, wrapped, 16*time.Millisecond)
-				return js.Undefined, nil
-			}
-			c.focusFixup() // the rendering update's focus fixup rule (html_dialog.go)
-			v, err := cb(w.Value(), js.Number(c.now()))
-			if err != nil {
-				return js.Undefined, err // reported like any callback's exception
-			}
-			return v, nil
-		})
-		id = c.addTimer(wrapped, 16*time.Millisecond, false, nil)
-		return js.Int(int64(id)), nil
+		return js.Int(int64(c.requestFrame(cb))), nil // rendering.go
 	}))
-	_ = w.Set("cancelAnimationFrame", newFn(vm, "cancelAnimationFrame", clear))
-	_ = w.Set("requestIdleCallback", newFn(vm, "requestIdleCallback", func(call *js.Call) (js.Value, error) {
-		cb, ok := assertFunction(call.Arg(0))
-		if !ok {
-			return js.Undefined, js.TypeError("Failed to execute 'requestIdleCallback' on 'Window': parameter 1 is not of type 'IdleRequestCallback'.")
-		}
-		wrapped := newFn(vm, "", func(*js.Call) (js.Value, error) {
-			// A fresh IdleDeadline per callback, with up to 50ms of idle time.
-			deadline := c.classes["IdleDeadline"].instance()
-			start := time.Now()
-			c.idleStarts[deadline] = start
-			defer delete(c.idleStarts, deadline) // the idle period ends with the callback
-			v, err := cb(w.Value(), deadline.Value())
-			if err != nil {
-				return js.Undefined, err
-			}
-			return v, nil
-		})
-		return js.Int(int64(c.addTimer(wrapped, time.Millisecond, false, nil))), nil
+	_ = w.Set("cancelAnimationFrame", newFn(vm, "cancelAnimationFrame", func(call *js.Call) (js.Value, error) {
+		c.cancelFrame(int(toInt(call.Arg(0))))
+		return js.Undefined, nil
 	}))
-	_ = w.Set("cancelIdleCallback", newFn(vm, "cancelIdleCallback", clear))
-	idle := c.defineClass("IdleDeadline", nil, nil)
-	c.idleStarts = map[*js.Object]time.Time{}
-	idle.method("timeRemaining", func(call *js.Call) (js.Value, error) {
-		o, _ := asObj(call.This())
-		start, ok := c.idleStarts[o]
-		if !ok {
-			return js.Int(0), nil
-		}
-		left := 50 - float64(time.Since(start).Microseconds())/1000
-		if left < 0 {
-			left = 0
-		}
-		return js.Number(left), nil
-	})
-	idle.getter("didTimeout", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
+	c.installIdleCallbacks() // idle.go
 
 	// Base64
 	_ = w.Set("btoa", newFn(vm, "btoa", func(call *js.Call) (js.Value, error) {
@@ -305,7 +263,7 @@ func (c *Context) installWindow() {
 		data := call.Arg(0)
 		var ports js.Value = vm.NewArray().Value()
 		// polyfill.js: structured serialization with the transfer list.
-		if prep, ok := assertFunction(jsGet(c.native, "prepareWindowMessage")); ok {
+		if prep, ok := assertFunction(jsGet(c.native(), "prepareWindowMessage")); ok {
 			r, err := prep(js.Undefined, call.Args()...)
 			if err != nil {
 				return js.Undefined, err
@@ -314,15 +272,14 @@ func (c *Context) installWindow() {
 			data, ports = jsGet(o, "data"), jsGet(o, "ports")
 		}
 		origin := c.origin()
-		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
+		c.queueTask(0, func() {
 			ev := c.newEventObject("MessageEvent", "message", false, false)
 			c.setEventField(ev, "data", data)
 			c.setEventField(ev, "origin", origin)
 			c.setEventField(ev, "source", w)
 			c.setEventField(ev, "ports", ports)
 			c.dispatch(w, ev)
-			return js.Undefined, nil
-		}), 0, false, nil)
+		})
 		return js.Undefined, nil
 	}))
 	_ = w.Set("getComputedStyle", newFn(vm, "getComputedStyle", func(call *js.Call) (js.Value, error) {
@@ -350,7 +307,7 @@ func (c *Context) installWindow() {
 // attribute name: get answers until a script assigns it, and assigning
 // replaces the accessor with a data property (WebIDL).
 func (c *Context) defineReplaceable(w *js.Object, name string, get func() js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	_ = defineAccessorProp(w, name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
 		if !c.windowThis(call.This()) {
 			return js.Undefined, js.TypeError("Illegal invocation")
@@ -376,11 +333,11 @@ func (c *Context) windowThis(this js.Value) bool {
 	if !ok {
 		return false
 	}
-	if o == c.window {
+	if o == c.window() {
 		return true
 	}
 	if c.page != nil {
-		if f := c.page.proxyFrames[o]; f != nil && f.ctx == c {
+		if f := c.page.proxyFrames.Get(o); f != nil && f.ctx == c {
 			return true
 		}
 	}
@@ -391,7 +348,7 @@ func (c *Context) windowThis(this js.Value) bool {
 // Location
 
 func (c *Context) installLocation() {
-	vm := c.realm
+	vm := c.realm()
 	cl := c.defineClass("Location", nil, nil)
 	loc := cl.instance()
 	c.location = loc
@@ -508,7 +465,7 @@ func (c *Context) installLocation() {
 	var anc js.Value
 	_ = defineAccessorProp(loc, "ancestorOrigins", newFn(vm, "", func(*js.Call) (js.Value, error) {
 		if anc.IsUndefined() {
-			mk, _ := assertFunction(jsGet(c.native, "stringList"))
+			mk, _ := assertFunction(jsGet(c.native(), "stringList"))
 			if mk == nil {
 				return js.Undefined, nil
 			}
@@ -567,7 +524,7 @@ func (c *Context) installHistory() {
 // Navigator and screen
 
 func (c *Context) installNavigator() *js.Object {
-	vm := c.realm
+	vm := c.realm()
 	cl := c.defineClass("Navigator", nil, nil)
 	nav := cl.instance()
 	prof := c.page.profile() // one coherent identity, derived from the user agent
@@ -578,7 +535,7 @@ func (c *Context) installNavigator() *js.Object {
 		"product": "Gecko", "productSub": "20030107", "vendor": prof.Vendor, "vendorSub": "",
 		"platform": prof.Platform, "language": prof.Languages[0], "cookieEnabled": true, "onLine": true,
 		"webdriver": false, "hardwareConcurrency": prof.HardwareConcurrency, "maxTouchPoints": prof.MaxTouchPoints,
-		"doNotTrack": nil, "pdfViewerEnabled": false, "deviceMemory": prof.DeviceMemory,
+		"doNotTrack": nil, "deviceMemory": prof.DeviceMemory,
 	}
 	if prof.DeviceMemory == 0 { // Safari and Firefox have no navigator.deviceMemory
 		delete(props, "deviceMemory")
@@ -606,43 +563,32 @@ func (c *Context) installNavigator() *js.Object {
 	cl.getter("languages", func(js.Value) (js.Value, error) { return langs.Value(), nil })
 	c.installUAData(cl, prof)
 	cl.method("javaEnabled", func(*js.Call) (js.Value, error) { return js.Bool(false), nil })
-	cl.method("sendBeacon", func(call *js.Call) (js.Value, error) {
-		u, err := c.resolve(call.String(0))
-		if err != nil {
-			return js.Undefined, js.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL")
-		}
-		body := []byte{}
-		if d := call.Arg(1); !isNullish(d) {
-			body = []byte(toStr(d))
-		}
-		p := c.page
-		go func() {
-			_, _ = p.doRequest(context.Background(), resourceRequest{url: u, method: http.MethodPost, body: body, typ: "Ping",
-				headers: http.Header{"Content-Type": {"text/plain;charset=UTF-8"}}})
-		}()
-		return js.Bool(true), nil
-	})
 	c.navigator = nav
 	return nav
 }
 
+// installScreen defines screen: the profile's, larger than the window, as
+// on a real desktop. It follows the window (Page.SetWindow) to another one.
 func (c *Context) installScreen() *js.Object {
-	vm := c.realm
-	cl := c.defineClass("Screen", c.classes["EventTarget"], nil)
+	cl := c.defineClass("Screen", c.classes()["EventTarget"], nil)
 	s := cl.instance()
-	// A screen larger than the window, as on a real desktop (see Profile).
-	prof := c.page.profile()
-	sw, sh := float64(prof.ScreenWidth), float64(prof.ScreenHeight)
-	for k, v := range map[string]float64{"width": sw, "height": sh, "availWidth": sw,
-		"availHeight": sh - float64(prof.AvailTop+prof.AvailBottom), "availLeft": 0, "availTop": float64(prof.AvailTop),
-		"colorDepth": float64(prof.ColorDepth), "pixelDepth": float64(prof.ColorDepth)} {
-		v := v
-		cl.getter(k, func(js.Value) (js.Value, error) { return js.Number(v), nil })
+	for _, v := range []struct {
+		name string
+		get  func(Profile) int
+	}{
+		{"width", func(p Profile) int { return p.ScreenWidth }}, {"height", func(p Profile) int { return p.ScreenHeight }},
+		{"availWidth", func(p Profile) int { return p.ScreenWidth - p.AvailLeft - p.AvailRight }},
+		{"availHeight", func(p Profile) int { return p.ScreenHeight - p.AvailTop - p.AvailBottom }},
+		{"availLeft", func(p Profile) int { return p.AvailLeft }}, {"availTop", func(p Profile) int { return p.AvailTop }},
+		{"colorDepth", func(p Profile) int { return p.ColorDepth }}, {"pixelDepth", func(p Profile) int { return p.ColorDepth }},
+	} {
+		cl.getter(v.name, func(js.Value) (js.Value, error) { return js.Int(int64(v.get(c.page.profile()))), nil })
 	}
-	orient, _ := vm.RunBuiltin("", `({type: "landscape-primary", angle: 0, addEventListener(){}, removeEventListener(){}, lock(){ return Promise.resolve() }, unlock(){}})`)
-	cl.getter("orientation", func(js.Value) (js.Value, error) { return orient, nil })
-	cl.getter("isExtended", func(js.Value) (js.Value, error) { return js.Bool(false), nil }) // one screen
+	orientation := c.installScreenOrientation()
+	cl.getter("orientation", func(js.Value) (js.Value, error) { return orientation.Value(), nil })
+	cl.getter("isExtended", func(js.Value) (js.Value, error) { return js.Bool(c.page.profile().extended), nil })
 	c.defineHandlerProps(cl.proto, []string{"change"})
+	c.screen = s
 	return s
 }
 
@@ -685,8 +631,8 @@ func (s *storageMap) Keys() []string { return s.area.list() }
 
 func (c *Context) storageObject(area *storageArea, kind string) *js.Object {
 	sm := &storageMap{c: c, area: area, kind: kind}
-	o := c.newDynamic(dynKindStorage, sm, c.classes["Storage"].proto)
-	c.storages[o] = sm
+	o := c.newDynamic(dynKindStorage, sm, c.classes()["Storage"].proto)
+	c.storages.Set(o, sm)
 	return o
 }
 
@@ -723,7 +669,7 @@ func (c *Context) storageEvent(s *storageMap, key, old string, had bool, nv *str
 		url := c.url.String()
 		p.post(func() {
 			oc := p.ctx
-			if oc == nil || oc.disposed || oc.realm == nil || oc.origin() != origin {
+			if oc == nil || oc.disposed || oc.realmIfMade == nil || oc.origin() != origin {
 				return
 			}
 			ev := oc.newEventObject("StorageEvent", "storage", false, false)
@@ -735,7 +681,7 @@ func (c *Context) storageEvent(s *storageMap, key, old string, had bool, nv *str
 				oc.setEventField(ev, "newValue", *nv)
 			}
 			oc.setEventField(ev, "url", url)
-			oc.dispatch(oc.window, ev)
+			oc.dispatch(oc.window(), ev)
 		})
 	}
 }
@@ -744,7 +690,7 @@ func (c *Context) installStorage() {
 	cl := c.defineClass("Storage", nil, nil)
 	get := func(this js.Value) *storageMap {
 		o, _ := asObj(this)
-		if s := c.storages[o]; s != nil {
+		if s := c.storages.Get(o); s != nil {
 			return s
 		}
 		c.throwType("Illegal invocation")
@@ -781,7 +727,7 @@ func (c *Context) installStorage() {
 // Console
 
 func (c *Context) installConsole() {
-	vm := c.realm
+	vm := c.realm()
 	console := vm.NewObject()
 	counts := map[string]int{}
 	timers := map[string]time.Time{}
@@ -868,7 +814,7 @@ func (c *Context) installConsole() {
 	_ = console.Set("timeStamp", newFn(vm, "timeStamp", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
 	_ = console.Set("profile", newFn(vm, "profile", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
 	_ = console.Set("profileEnd", newFn(vm, "profileEnd", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
-	_ = defineData(c.window, "console", console.Value(), true, true, false)
+	_ = defineData(c.window(), "console", console.Value(), true, true, false)
 }
 
 // formatConsole renders console arguments roughly like browsers do.
@@ -1040,8 +986,8 @@ func (c *Context) FormatValue(v js.Value, depth int) string {
 // Performance, matchMedia
 
 func (c *Context) installPerformance() {
-	vm := c.realm
-	et := c.classes["EventTarget"]
+	vm := c.realm()
+	et := c.classes()["EventTarget"]
 	cl := c.defineClass("Performance", et, nil)
 	perf := cl.instance()
 	origin := float64(c.timeOrigin.UnixMicro()/100) / 10 // coarsened like now()
@@ -1053,12 +999,12 @@ func (c *Context) installPerformance() {
 		_ = o.Set("timeOrigin", js.Number(origin))
 		return o.Value(), nil
 	})
-	c.defineReplaceable(c.window, "performance", func() js.Value { return perf.Value() })
+	c.defineReplaceable(c.window(), "performance", func() js.Value { return perf.Value() })
 	c.performance = perf
 }
 
 func (c *Context) mediaQueryList(q string) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	matches := c.evalMediaQuery(q)
 	o := vm.NewObject()
 	_ = o.Set("media", js.Str(q))

@@ -8,7 +8,7 @@
   // SDP, with a real DTLS certificate from rtc.go) but gathers no ICE
   // candidate, so it never connects and its data channels never open.
   const G = globalThis;
-  if (typeof G.document !== 'object' || typeof G.EventTarget !== 'function') return;
+  if (typeof G.document !== 'object' || typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);
@@ -19,14 +19,14 @@
   const invalid = () => { throw new TypeError('Illegal invocation'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const apply = Reflect.apply;
-  const setTimeout_ = G.setTimeout;
+  const setTimeout_ = setTimeout;
   const later = (fn, ms = 0) => apply(setTimeout_, G, [fn, ms]);
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
   const cryptoObj = G.crypto;
   const getRandomValues = cryptoObj && cryptoObj.getRandomValues;
   const random = (n) => apply(getRandomValues, cryptoObj, [new Uint8Array(n)]);
-  const btoa_ = G.btoa;
+  const btoa_ = btoa;
   const perf = G.performance;
   const perfNow = perf && perf.now;
   const now = () => (perf ? perf.timeOrigin + apply(perfNow, perf, []) : Date.now());
@@ -154,7 +154,7 @@
       const kind = String(o.kind);
       if (kind !== 'audio' && kind !== 'video') throw new TypeError(ctorMsg('MediaStreamTrackGenerator', 'Invalid track generator kind'));
       super(KEY, { kind, id: uuid(), label: '', enabled: true, muted: false, readyState: 'live', contentHint: '', constraints: {}, streams: new Set() });
-      GENERATORS.set(this, typeof G.WritableStream === 'function' ? new G.WritableStream({ write(frame) { if (frame && typeof frame.close === 'function') frame.close(); } }) : null);
+      GENERATORS.set(this, typeof WritableStream === 'function' ? new WritableStream({ write(frame) { if (frame && typeof frame.close === 'function') frame.close(); } }) : null);
     }
     get writable() { if (!GENERATORS.has(this)) invalid(); return GENERATORS.get(this); }
   }
@@ -169,7 +169,7 @@
       if (!isTrack(o.track)) throw new TypeError(ctorMsg('MediaStreamTrackProcessor', "Failed to read the 'track' property from 'MediaStreamTrackProcessorInit': Failed to convert value to 'MediaStreamTrack'."));
       if (ts(o.track).readyState === 'ended') throw new TypeError(ctorMsg('MediaStreamTrackProcessor', 'Input track cannot be ended'));
       // no frame ever comes
-      PROCESSORS.set(this, typeof G.ReadableStream === 'function' ? new G.ReadableStream({}) : null);
+      PROCESSORS.set(this, typeof ReadableStream === 'function' ? new ReadableStream({}) : null);
     }
   }
   members(MediaStreamTrackProcessor.prototype, {
@@ -314,11 +314,11 @@
   iface(OverconstrainedError, 'OverconstrainedError');
 
   // ---------------------------------------------------------------- canvas capture
-  const CP = typeof G.HTMLCanvasElement === 'function' ? G.HTMLCanvasElement.prototype : null;
+  const CP = typeof HTMLCanvasElement === 'function' ? HTMLCanvasElement.prototype : null;
   if (CP) {
     const captureStream = {
       captureStream(frameRequestRate = undefined) {
-        if (!(this instanceof G.HTMLCanvasElement)) invalid();
+        if (!(this instanceof HTMLCanvasElement)) invalid();
         let rate = 60;
         if (frameRequestRate !== undefined) {
           rate = Number(frameRequestRate);
@@ -343,7 +343,7 @@
   }
 
   // HTMLMediaElement.srcObject takes a MediaStream (it plays nothing).
-  const MP = typeof G.HTMLMediaElement === 'function' ? G.HTMLMediaElement.prototype : null;
+  const MP = typeof HTMLMediaElement === 'function' ? HTMLMediaElement.prototype : null;
   const srcDesc = MP && Object.getOwnPropertyDescriptor(MP, 'srcObject');
   if (srcDesc && srcDesc.get && srcDesc.set) {
     const SRC = new WeakMap();
@@ -390,7 +390,7 @@
     constructor(type, init) {
       needCtor(arguments, 2, 'BlobEvent');
       const o = dictionary(init, 'BlobEventInit', ctorMsg('BlobEvent', ''));
-      const data = initMember(o, 'data', (v) => v instanceof G.Blob, 'BlobEvent', 'BlobEventInit', 'Blob', true);
+      const data = initMember(o, 'data', (v) => v instanceof Blob, 'BlobEvent', 'BlobEventInit', 'Blob', true);
       super(type, o);
       this.#data = data;
       this.#timecode = o.timecode === undefined ? 0 : Number(o.timecode);
@@ -428,7 +428,7 @@
     if (want ? s.state !== want : s.state === 'inactive') throw domError(execMsg(method, 'MediaRecorder', `The MediaRecorder's state is '${s.state}'.`), 'InvalidStateError');
     return s;
   };
-  const blobEvent = (r, s) => new BlobEvent('dataavailable', { data: new G.Blob([], { type: s.mimeType }), timecode: now() });
+  const blobEvent = (r, s) => new BlobEvent('dataavailable', { data: new Blob([], { type: s.mimeType }), timecode: now() });
   members(MediaRecorder.prototype, {
     get stream() { return rs(this).stream; },
     get mimeType() { return rs(this).mimeType; },
@@ -532,7 +532,7 @@
     define(cls, 'fromElement', { fromElement(element) {
       return promise(() => {
         needExec(arguments, 1, 'fromElement', name);
-        if (!(element instanceof G.Element)) throw new TypeError(execMsg('fromElement', name, "parameter 1 is not of type 'Element'."));
+        if (!(element instanceof Element)) throw new TypeError(execMsg('fromElement', name, "parameter 1 is not of type 'Element'."));
         return new cls(KEY);
       });
     } }.fromElement);

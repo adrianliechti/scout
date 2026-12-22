@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Documents loaded from XML resources (HTML "navigate to an XML document"):
@@ -34,10 +34,10 @@ func (c *Context) parseNavigatedXML(body []byte, mimeType string) *html.Node {
 	src := strings.TrimPrefix(string(body), "\uFEFF")
 	// The text is UTF-8 now: drop the encoding declaration it was decoded by.
 	src = xmlDeclEncoding.ReplaceAllString(src, "$1")
-	d, err := parseXMLTree(src, c.cdata, c.piTarget)
+	d, err := parseXMLTree(src, &c.cdata, &c.piTarget)
 	if err != nil || d == nil || documentElement(d) == nil {
 		return nil
 	}
-	c.xmlDocs[d] = true
+	c.xmlDocs.set(d, true)
 	return d
 }

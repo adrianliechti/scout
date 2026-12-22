@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -298,7 +297,7 @@ body { margin: 0 }
 
 // TestCSSStateInvalidation checks that a change of the hovered element
 // drops only the styles selectors with :hover may change from the
-// elements whose state flips, and all of them where it cannot tell.
+// elements whose state flips.
 func TestCSSStateInvalidation(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -334,12 +333,12 @@ func TestCSSStateInvalidation(t *testing.T) {
 	if got := eval(t, p, `getComputedStyle(title).color`); got != "rgb(0, 0, 0)" {
 		t.Errorf("title color without hover = %s", got)
 	}
-	// a :has(:hover) may change any element's style
+	// through :has(:hover): the paragraphs of the links
 	eval(t, p, `document.head.insertAdjacentHTML('beforeend', '<style>p:has(:hover) { color: gray }</style>')`)
 	p.Do(func(c *Context) {
 		dropped(c, "a1")
-		if _, all := dropped(c, "a2"); !all {
-			t.Error(":has(:hover): not every style dropped")
+		if n, all := dropped(c, "a2"); all || n > 8 {
+			t.Errorf("a1 to a2 in :has(:hover): %d dropped (all %v)", n, all)
 		}
 	})
 	if got := eval(t, p, `getComputedStyle(a1.parentNode).color + ' ' + getComputedStyle(a2.parentNode).color`); got != "rgb(0, 0, 0) rgb(128, 128, 128)" {
@@ -422,4 +421,140 @@ a:hover { color: red; background: #eee }
 			t.Error("the restyled layout paints otherwise than a new one")
 		}
 	})
+}
+
+const sheetChangesPage = `<!DOCTYPE html><html><head><style id=first>
+@layer base, theme;
+@layer base { p { color: red !important; margin: 1px } .a { padding: 2px; --v: base } }
+@layer theme { p { color: blue !important; margin: 2px } .a { padding: revert-layer } }
+:root { --size: 10px; --v: root }
+.b { color: green; font-size: 2em; width: calc(var(--size) * 2) }
+.c { background: var(--bg, white) }
+.d::before { content: 'x'; color: inherit }
+</style><style id=second>.a { border: 1px solid } .b { margin-left: var(--size) } .e > * { letter-spacing: 1px }</style></head>
+<body class=c><div class=a><p class=b>one <i>two</i></p><p class=d>three <b class=c>four</b></p></div>
+<ul class=e><li class=a>1<li class=b>2<li class="c d">3</ul><div id=host></div><x-y class=a></x-y></body>`
+
+// TestSheetChanges checks that sheets and rules that come, go or change
+// give every element the computed values it has when they are computed
+// anew, and that the styles of the elements no rule changes for are kept.
+func TestSheetChanges(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, sheetChangesPage)
+	eval(t, p, `host.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { color: teal } p { margin: 3px }</style><p>in <span>shadow</span></p>';
+window.add = (css, before) => { const s = document.createElement('style'); s.textContent = css; document.head.insertBefore(s, before || null); return s; };
+window.dump = () => {
+  const out = [];
+  const walk = (root) => {
+    for (const e of root.querySelectorAll('*')) {
+      for (const pseudo of [null, '::before']) {
+        const s = getComputedStyle(e, pseudo);
+        out.push(e.tagName + '.' + e.className + (pseudo || '') + ' ' + [...s].map((k) => k + ':' + s.getPropertyValue(k)).join(';') + ';--v:' + s.getPropertyValue('--v') + ';--size:' + s.getPropertyValue('--size'));
+      }
+      if (e.shadowRoot) walk(e.shadowRoot);
+    }
+  };
+  walk(document);
+  return out.join('\n');
+}; dump().length`)
+	dropped := func(fresh bool) (kept int) {
+		_ = p.Do(func(c *Context) {
+			if fresh {
+				c.cssChanged()
+				return
+			}
+			before := map[*html.Node]*cssElemStyle{}
+			c.layoutTree()
+			for n := range c.lyState().styles { // (what the layout styled)
+				if es := c.cssState().styles[n]; es != nil {
+					before[n] = es
+				}
+			}
+			_, _ = c.Evaluate(`add('.nothing, .has > .none { color: red } @media print { p { color: red } }')`)
+			c.layoutTree()
+			for n, es := range before {
+				if c.cssState().styles[n] == es {
+					kept++
+				}
+			}
+			kept = 100 * kept / len(before)
+		})
+		return kept
+	}
+	for _, change := range []string{
+		`add('.b { color: orange }')`,
+		`add('.b { color: purple; padding: 3px } i { color: red }', first)`,
+		`add('p { color: black }', second)`,
+		`add('@layer early { .a { padding: 9px !important; color: olive } }', first)`,
+		`add('@layer theme { p { color: gray !important } } .a { --v: later }')`,
+		`first.sheet.insertRule('.c { background: pink; margin-top: 5px }', 4)`,
+		`first.sheet.insertRule('.a { --size: 14px }', 5)`,
+		`first.sheet.deleteRule(4)`,
+		`second.sheet.cssRules[1].style.marginLeft = '7px'`,
+		`second.sheet.cssRules[1].style.setProperty('--size', '3px')`,
+		`second.sheet.cssRules[0].selectorText = '.d'`,
+		`second.sheet.disabled = true`,
+		`add('@property --size { syntax: "<length>"; inherits: false; initial-value: 21px }')`,
+		`second.sheet.disabled = false`,
+		`document.head.lastChild.remove()`,
+		`CSS.registerProperty({ name: '--v', syntax: '*', inherits: false })`,
+		`host.shadowRoot.querySelector('style').after(Object.assign(document.createElement('style'), { textContent: 'p { color: navy } span { color: inherit; margin: inherit }' }))`,
+		`second.media = 'print'`,
+		`(() => { const s = new CSSStyleSheet(); s.replaceSync('.e { color: brown } p { font-size: 1.5em }'); document.adoptedStyleSheets = [s]; window.s = s; })()`,
+		`s.insertRule('.a { font-size: 30px }')`,
+		`s.replaceSync('.a > p { font-size: 11px }')`,
+		`document.adoptedStyleSheets = []`,
+		`first.remove()`,
+		// shadow trees: with slots, nested ones and shared sheets
+		`(() => { window.t = new CSSStyleSheet(); t.replaceSync('p { color: olive } ::slotted(b) { color: crimson }');
+			for (const id of ['h1', 'h2', 'h3']) {
+				const h = document.createElement('div'); h.id = id; h.className = 'a'; h.innerHTML = '<b class=c>slotted <i>x</i></b>';
+				h.attachShadow({ mode: 'open' }).innerHTML = '<p>top <slot></slot></p><div class=in></div>';
+				if (id != 'h3') h.shadowRoot.adoptedStyleSheets = [t];
+				const inner = h.shadowRoot.querySelector('.in');
+				inner.attachShadow({ mode: 'open' }).innerHTML = '<style>p { margin: 1px }</style><p>inner</p>';
+				document.body.append(h);
+			}
+			window.inner = (h) => h.shadowRoot.querySelector('.in').shadowRoot; })()`,
+		`t.insertRule('::slotted(*) { letter-spacing: 2px }')`,
+		`t.cssRules[1].selectorText = 'slot'`,
+		`h1.shadowRoot.append(Object.assign(document.createElement('style'), { id: 'late', textContent: ':host { font-size: 20px; border: 2px solid } p { color: gold !important }' }))`,
+		`inner(h1).querySelector('style').textContent = 'p { margin: 4px; color: cyan }'`,
+		`inner(h2).append(Object.assign(document.createElement('style'), { textContent: ':host { color: magenta }' }))`,
+		`h1.shadowRoot.getElementById('late').media = 'print'`,
+		`h1.shadowRoot.getElementById('late').media = ''`,
+		`h1.shadowRoot.adoptedStyleSheets = []`,
+		`h2.after(h1)`,
+		`(() => { h2.remove(); inner(h2).append(Object.assign(document.createElement('style'), { textContent: 'p { padding: 6px }' })); document.body.prepend(h2); })()`,
+		`h3.shadowRoot.adoptedStyleSheets = [t, s]`,
+		`t.disabled = true`,
+		`h1.shadowRoot.getElementById('late').remove()`,
+		`document.body.prepend(Object.assign(document.createElement('div'), { id: 'moved', innerHTML: '<style>@scope { p { color: teal } i { margin: 5px } }</style><p>scoped <i>y</i></p>' }))`,
+		`h1.append(moved.firstChild)`,
+		`document.head.prepend(Object.assign(document.createElement('base'), { href: 'http://other.test/dir/' }))`,
+		`add('.a { background-image: url(x.png) }')`,
+		`document.querySelector('base').href = 'http://third.test/'`,
+		`document.querySelector('base').remove()`,
+	} {
+		eval(t, p, change+"; 0")
+		got := eval(t, p, "dump()")
+		dropped(true)
+		if want := eval(t, p, "dump()"); got != want {
+			g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+			for i := range w {
+				if i < len(g) && g[i] != w[i] {
+					gs, ws := strings.Split(g[i], ";"), strings.Split(w[i], ";")
+					for j := range ws {
+						if j >= len(gs) || gs[j] != ws[j] {
+							t.Errorf("after %s\n%.40s: kept %s, computed anew %s", change, w[i], gs[min(j, len(gs)-1)], ws[j])
+							break
+						}
+					}
+				}
+			}
+		}
+		if kept := dropped(false); kept != 100 {
+			t.Errorf("after %s, a sheet that matches nothing keeps %d%% of the styles", change, kept)
+		}
+	}
 }

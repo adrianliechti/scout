@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -134,7 +135,7 @@ func TestTabDevTools(t *testing.T) {
 	page := `<!doctype html><title>Inspect</title><body style="margin:0">
 		<div id="box" style="height:100px" onclick="console.log('clicked')">box</div>
 		<script>console.log('early', 1)</script>`
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 0 })
 
@@ -213,12 +214,12 @@ func TestTabScrolling(t *testing.T) {
 		fmt.Fprintf(&page, "<p style='height:40px;margin:0'>Line %d</p>", i)
 	}
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page.String()))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page.String()))
 	defer tab.Close()
 
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height >= 4000 })
 
-	tab.ScrollTo(0, 500, 1)
+	tab.ScrollTo(0, 500, 0, 1)
 	s := v.wait(t, "scrolled by the window", func(s shown) bool { return s.s.UserSeq == 1 && s.f.ScrollY == 500 })
 	if s.s.PageScrolled {
 		t.Errorf("the window's scrolling taken for the page's: %+v", s.s)
@@ -228,14 +229,23 @@ func TestTabScrolling(t *testing.T) {
 	tab.Key(true, k)
 	tab.Key(false, k)
 	s = v.wait(t, "scrolled by a key", func(s shown) bool { return s.s.PageScrolled })
-	if want := 500 + 300*0.875; s.s.Y != want || !s.s.Smooth || s.s.UserSeq != 1 {
+	if want := 500 + math.Floor(300*0.875); s.s.Y != want || !s.s.Smooth || s.s.UserSeq != 1 {
 		t.Errorf("Page Down: %+v, want the page at %v, smoothly", s.s, want)
 	}
 
-	v.mu.Lock()
-	loc := v.loc
-	v.mu.Unlock()
-	if loc.Title != "Tall" || loc.Loading {
+	// (its load may end after its first frames)
+	loc := func() Location {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.loc
+	}
+	for range 200 {
+		if !loc().Loading {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if loc := loc(); loc.Title != "Tall" || loc.Loading {
 		t.Errorf("location %+v", loc)
 	}
 }
@@ -248,7 +258,7 @@ func TestTabZoom(t *testing.T) {
 	v := newTestView()
 	page := `<!doctype html><title>Zoom</title><script>
 		addEventListener('resize', () => document.title = innerWidth + ' ' + devicePixelRatio)</script>`
-	tab := NewTab(b, v, 400, 300, 2, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL(page))
 	defer tab.Close()
 	v.waitFor(t, "the page", func() bool { return v.loc.Title == "Zoom" })
 	tab.Resize(200, 150, 4)
@@ -268,7 +278,7 @@ func TestTabMagnify(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 2, false, dataURL("<!doctype html><title>Pinch</title><p>Hello"))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL("<!doctype html><title>Pinch</title><p>Hello"))
 	defer tab.Close()
 	v.wait(t, "the page", func(s shown) bool { return s.f.Scale == 2 })
 
@@ -290,6 +300,34 @@ func TestTabMagnify(t *testing.T) {
 	v.wait(t, "the page at its own scale", func(s shown) bool { return s.f.Reset && s.f.Scale == 2 })
 }
 
+// TestTabScrollAnchoring loads something above what the user sees: the
+// window scrolls along, also when it scrolled on since the frame.
+func TestTabScrollAnchoring(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(`<!doctype html><body style="margin:0">
+		<div id="ad"></div>`+strings.Repeat("<p style='height:40px;margin:0'>Line</p>", 100)))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height == 4000 })
+	grow := func(h int) {
+		tab.do(func(c *browser.Context) { _, _ = c.Evaluate(fmt.Sprintf("ad.style.height = '%dpx'", h)) })
+	}
+	tab.ScrollTo(0, 500, 0, 1)
+	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 500 })
+	grow(100)
+	s := v.wait(t, "the ad", func(s shown) bool { return s.f.Height == 4100 })
+	if s.s.Y != 600 || s.s.Shift != 100 || !s.s.PageScrolled || s.s.UserSeq != 1 {
+		t.Errorf("content above grew by 100: %+v", s.s)
+	}
+	// the window scrolled by 50 before it got that frame
+	tab.ScrollTo(0, 550, 0, 2)
+	s = v.wait(t, "the next scroll", func(s shown) bool { return s.s.UserSeq == 2 })
+	if s.s.Y != 650 || s.s.PageScrolled {
+		t.Errorf("scrolled by 50 from before: %+v", s.s)
+	}
+}
+
 // A site reloads after dismissing a dialog. The first frame of the
 // replacement document must keep the window where the user scrolled.
 func TestTabScrollDuringReload(t *testing.T) {
@@ -298,13 +336,13 @@ func TestTabScrollDuringReload(t *testing.T) {
 	v := newTestView()
 	page := `<!doctype html><body style="margin:0;height:4000px">
 		<button onclick="this.remove(); document.title = 'Closed'">Close</button>`
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	first := v.wait(t, "the page", func(s shown) bool { return s.f.Height == 4000 })
 	tab.MouseDown(10, 10, 0, 1, 0)
 	tab.MouseUp(10, 10, 0, 1, 0)
 	v.waitFor(t, "the dismissal", func() bool { return v.loc.Title == "Closed" })
-	tab.ScrollTo(0, 850, 1)
+	tab.ScrollTo(0, 850, 0, 1)
 	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 850 })
 	tab.do(func(c *browser.Context) { _, _ = c.Evaluate("location.reload()") })
 	next := v.wait(t, "the first frame of the reload", func(s shown) bool { return s.f.Generation > first.f.Generation })
@@ -318,10 +356,10 @@ func TestTabClose(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 2, false, "")
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, "")
 	v.wait(t, "the start page", func(s shown) bool { return s.f.Height > 0 })
 	tab.MouseMove(100, 100, 0)
-	tab.ScrollTo(0, 10, 1)
+	tab.ScrollTo(0, 10, 0, 1)
 	tab.Close()
 	tab.MouseMove(120, 100, 0)
 	tab.Resize(500, 300, 2)
@@ -338,9 +376,9 @@ func TestTabCloseLoading(t *testing.T) {
 	for _, u := range []string{"https://en.wikipedia.org/wiki/Giant_panda", "https://www.blick.ch", "https://go.dev"} {
 		for _, after := range []time.Duration{300 * time.Millisecond, 3 * time.Second} {
 			v := newTestView()
-			tab := NewTab(b, v, 800, 600, 2, false, u)
+			tab := NewTab(b, v, browser.Window{}, 800, 600, 2, false, u)
 			time.Sleep(after)
-			tab.ScrollTo(0, 400, 1)
+			tab.ScrollTo(0, 400, 0, 1)
 			tab.MouseMove(200, 200, 0)
 			time.Sleep(50 * time.Millisecond)
 			tab.Close()
@@ -355,7 +393,7 @@ func TestTabIcon(t *testing.T) {
 	defer b.Close()
 	v := newTestView()
 	page := "<!doctype html><title>Icon</title><link rel=icon href='data:image/x-icon;base64,AAABAAEAAQEAAAEAIAAwAAAAFgAAACgAAAABAAAAAgAAAAEAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//AAAAAA=='>"
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	v.waitFor(t, "tab icon", func() bool { return v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).R == 255 })
 	tab.Navigate(dataURL("<!doctype html><title>Next</title>"))

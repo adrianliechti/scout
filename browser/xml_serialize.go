@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // xmlPrefixMap is a namespace prefix map: namespace ("" for null) -> the
@@ -129,7 +129,7 @@ func (s *xmlSerializer) node(n *html.Node, ns string, hasNS bool, m xmlPrefixMap
 	case html.ElementNode:
 		s.element(n, ns, hasNS, m)
 	case html.DocumentNode:
-		if c.fragments[n] {
+		if c.fragments.get(n) {
 			for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 				s.node(ch, ns, hasNS, m)
 			}
@@ -142,7 +142,7 @@ func (s *xmlSerializer) node(n *html.Node, ns string, hasNS bool, m xmlPrefixMap
 			s.node(ch, ns, hasNS, m)
 		}
 	case html.TextNode:
-		if c.cdata[n] {
+		if c.cdata.get(n) {
 			s.sb.WriteString("<![CDATA[")
 			s.sb.WriteString(n.Data)
 			s.sb.WriteString("]]>")
@@ -160,7 +160,7 @@ func (s *xmlSerializer) node(n *html.Node, ns string, hasNS bool, m xmlPrefixMap
 		s.sb.WriteString(n.Data)
 		s.sb.WriteString("-->")
 	case html.RawNode:
-		target := c.piTarget[n]
+		target := c.piTarget.get(n)
 		if s.wellFormed && (strings.IndexByte(target, ':') >= 0 || strings.EqualFold(target, "xml") ||
 			!xmlAllChars(n.Data) || strings.Contains(n.Data, "?>")) {
 			s.fail()
@@ -305,7 +305,7 @@ func (s *xmlSerializer) element(n *html.Node, inheritedNS string, hasInherited b
 
 	content := n
 	if ns == nsHTML && local == "template" {
-		if f := s.c.templateContent[n]; f != nil {
+		if f := s.c.templateContent.get(n); f != nil {
 			content = f
 		}
 	}

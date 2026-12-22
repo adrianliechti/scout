@@ -16,8 +16,7 @@ import (
 	"strings"
 	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -47,9 +46,15 @@ type rangeState struct {
 	staticMax int
 	edit      dataEdit
 	sel       *selectionState // the document's selection (selection.go)
-	rangeCls  *class
-	staticCls *class
-	selCls    *class
+}
+
+// rangeObjects are the classes of ranges in one world, and its objects for
+// the document's selection.
+type rangeObjects struct {
+	rangeCls, staticCls *class
+	sel                 *js.Object // the Selection
+	selRange            *js.Object // the Range of selRangeOf
+	selRangeOf          *liveRange
 }
 
 func (c *Context) rangeReg() *rangeState {
@@ -86,7 +91,16 @@ func (c *Context) registerRange(o *js.Object, r *liveRange) *js.Object {
 
 // newRangeObject returns a new Range object for r.
 func (c *Context) newRangeObject(r *liveRange) *js.Object {
-	return c.registerRange(c.ranges.rangeCls.instance(), r)
+	return c.registerRange(c.rangeObjs.rangeCls.instance(), r)
+}
+
+// newStaticRange returns a new StaticRange object for r.
+func (c *Context) newStaticRange(r *liveRange) *js.Object {
+	rs := c.rangeReg()
+	o := c.rangeObjs.staticCls.instance()
+	pruneRanges(rs.static, &rs.staticMax)
+	rs.static[weak.Make(o)] = r
+	return o
 }
 
 func (c *Context) liveRangeOf(v js.Value) *liveRange {
@@ -106,17 +120,34 @@ func (c *Context) thisRange(v js.Value) *liveRange {
 
 // forEachBoundary calls fn on both boundary points of every live range.
 func (c *Context) forEachBoundary(fn func(b *boundary)) {
+	sel := c.docSelection().r
+	if sel != nil {
+		fn(&sel.start)
+		fn(&sel.end)
+	}
+	var seen map[*liveRange]bool // (a range has an object per world)
 	for k, r := range c.ranges.live {
 		if k.Value() == nil {
 			delete(c.ranges.live, k)
 			continue
+		}
+		if r == sel || seen[r] {
+			continue
+		}
+		if len(c.worlds) > 0 || c.mainWorld != nil {
+			if seen == nil {
+				seen = map[*liveRange]bool{}
+			}
+			seen[r] = true
 		}
 		fn(&r.start)
 		fn(&r.end)
 	}
 }
 
-func (c *Context) hasLiveRanges() bool { return c.ranges != nil && len(c.ranges.live) > 0 }
+func (c *Context) hasLiveRanges() bool {
+	return c.ranges != nil && (len(c.ranges.live) > 0 || c.ranges.sel != nil && c.ranges.sel.r != nil)
+}
 
 // ---------------------------------------------------------------------------
 // Mutation hooks
@@ -174,7 +205,7 @@ func (c *Context) rangesOnSetData(n *html.Node, old, data string) {
 	}
 	e := c.ranges.edit
 	c.ranges.edit = dataEdit{}
-	if len(c.ranges.live) == 0 {
+	if !c.hasLiveRanges() {
 		return
 	}
 	off, cnt, ins := 0, utf16Len(old), utf16Len(data)
@@ -191,6 +222,9 @@ func (c *Context) rangesOnSetData(n *html.Node, old, data string) {
 			b.off = off
 		}
 	})
+	if s := c.ranges.sel; s != nil && s.r != nil && (s.r.start.node == n || s.r.end.node == n) {
+		c.selectionChanged()
+	}
 }
 
 // replaceData implements "replace data": count code units of n's data at
@@ -216,8 +250,8 @@ func (c *Context) splitText(n *html.Node, off int) *html.Node {
 		c.throwDOM("IndexSizeError", fmt.Sprintf("The offset %d is larger than the Text node's length.", off))
 	}
 	nt := c.createdIn(c.ownerDocument(n), newText(fromUTF16(u[off:])))
-	if c.cdata[n] {
-		c.cdata[nt] = true
+	if c.cdata.get(n) {
+		c.cdata.set(nt, true)
 	}
 	if parent := n.Parent; parent != nil {
 		c.insertBefore(parent, nt, n.NextSibling)
@@ -761,7 +795,7 @@ func (c *Context) contextualFragment(r *liveRange, markup string) *html.Node {
 	// Unlike innerHTML's, the fragment's scripts run once inserted.
 	walkDescendants(frag, func(d *html.Node) bool {
 		if isScriptElement(d) {
-			delete(c.startedScripts, d)
+			c.startedScripts.del(d)
 		}
 		return true
 	})
@@ -861,7 +895,7 @@ func (c *Context) rectList(rs []rect) js.Value {
 		items[i] = c.domRect(b)
 	}
 	arr := c.array(items)
-	if mk, ok := assertFunction(jsGet(c.native, "makeRectList")); ok {
+	if mk, ok := assertFunction(jsGet(c.native(), "makeRectList")); ok {
 		if v, err := mk(js.Undefined, arr.Value()); err == nil {
 			return v
 		}
@@ -902,7 +936,7 @@ func (c *Context) rangeNodeArg(call *js.Call, i int, method, iface string) *html
 	n := c.nodeArg(v)
 	if n == nil {
 		if o, ok := asObj(v); ok {
-			if _, isAttr := c.attrNamesOf[o]; isAttr {
+			if _, isAttr := c.attrNamesOf.Lookup(o); isAttr {
 				c.throwDOM("InvalidNodeTypeError", "The node provided is of type 'Attr'.")
 			}
 		}
@@ -934,7 +968,7 @@ func (c *Context) installRanges() {
 		c.registerRange(this, &liveRange{start: boundary{c.doc, 0}, end: boundary{c.doc, 0}})
 		return nil, nil
 	})
-	rs.rangeCls = rng
+	c.rangeObjs.rangeCls = rng
 	static := c.defineClass("StaticRange", nodeRange, func(call *js.Call, this *js.Object) (*js.Object, error) {
 		const pre = "Failed to construct 'StaticRange': "
 		if call.Len() == 0 {
@@ -964,7 +998,7 @@ func (c *Context) installRanges() {
 				return n, n.Type == html.DoctypeNode
 			}
 			if o, ok := asObj(v); ok {
-				if _, isAttr := c.attrNamesOf[o]; isAttr {
+				if _, isAttr := c.attrNamesOf.Lookup(o); isAttr {
 					return nil, true
 				}
 			}
@@ -983,7 +1017,7 @@ func (c *Context) installRanges() {
 		rs.static[weak.Make(this)] = &liveRange{start: boundary{sc, int(so)}, end: boundary{ec, int(eo)}}
 		return nil, nil
 	})
-	rs.staticCls = static
+	c.rangeObjs.staticCls = static
 
 	anyRange := func(this js.Value) *liveRange {
 		if o, ok := asObj(this); ok {
@@ -1175,13 +1209,17 @@ func (c *Context) installRanges() {
 		return c.wrap(c.contextualFragment(r, htmlString(call.Arg(0)))), nil
 	})
 	rng.method("getClientRects", func(call *js.Call) (js.Value, error) {
-		return c.rectList(c.rangeRects(c.thisRange(call.This()))), nil
+		r := c.thisRange(call.This())
+		c.cssAnimCatchUp(r.start.node, true)
+		return c.rectList(c.rangeRects(r)), nil
 	})
 	rng.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
-		return c.domRect(unionRects(c.rangeRects(c.thisRange(call.This())))), nil
+		r := c.thisRange(call.This())
+		c.cssAnimCatchUp(r.start.node, true)
+		return c.domRect(unionRects(c.rangeRects(r))), nil
 	})
 
-	if doc := c.classes["Document"]; doc != nil {
+	if doc := c.classes()["Document"]; doc != nil {
 		doc.method("createRange", func(call *js.Call) (js.Value, error) {
 			d := c.thisNode(call.This())
 			return c.newRangeObject(&liveRange{start: boundary{d, 0}, end: boundary{d, 0}}).Value(), nil

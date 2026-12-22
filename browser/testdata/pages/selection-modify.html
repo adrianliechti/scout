@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:8px;font:16px/20px Arial}p,ul,pre{margin:0}#w{width:200px}</style><div id=w><p>One two. Three <b>fo</b>ur, five! Six</p><p>seven  eight x</p>
+<p><br></p><ul><li>nine</li><li>ten<br>eleven</li></ul><pre>a b
+c</pre><p dir=rtl>שלום abc</p></div>
+<script type="text/plain" id=check>
+(()=>{const s=getSelection(),w=document.getElementById('w');const P=(n,o)=>{let i=[];for(let x=n;x!=w&&x&&x.parentNode;x=x.parentNode)i.unshift([...x.parentNode.childNodes].indexOf(x));return i.join('.')+':'+o};
+const st=()=>P(s.focusNode,s.focusOffset)+(s.isCollapsed?'':'^'+P(s.anchorNode,s.anchorOffset));const out=[];
+const ps=w.querySelectorAll('p,li,pre');
+const run=(name,node,off,alter,dir,g,n)=>{s.collapse(node,off);const o=[];for(let i=0;i<n;i++){s.modify(alter,dir,g);o.push(st())}out.push(name+' '+alter+' '+dir+' '+g+': '+o.join(' '))};
+const a=ps[0].firstChild,z=ps[ps.length-1].firstChild;
+for(const g of ['character','word','line','paragraph','sentence']){run('a',a,0,'move','forward',g,g=='character'?60:14);run('z',z,8,'move','backward',g,g=='character'?60:14)}
+for(const g of ['lineboundary','paragraphboundary','documentboundary','sentenceboundary'])for(const d of ['forward','backward']){run('a4',a,4,'move',d,g,3);run('b',ps[4].lastChild,3,'move',d,g,3)}
+run('a',a,4,'extend','forward','word',4);run('a',a,4,'extend','backward','word',4);run('a',a,4,'extend','forward','line',3);run('z',z,2,'move','left','character',4);run('z',z,2,'move','right','character',4);run('z',z,2,'move','left','word',2);run('z',z,2,'extend','right','character',4);
+run('li',ps[3].firstChild,0,'move','forward','word',12);
+s.setBaseAndExtent(a,2,a,5);s.modify('move','forward','character');out.push(st());s.setBaseAndExtent(a,2,a,5);s.modify('move','backward','character');out.push(st());s.setBaseAndExtent(a,2,a,5);s.modify('move','forward','word');out.push(st());s.setBaseAndExtent(a,5,a,2);s.modify('move','backward','word');out.push(st());s.setBaseAndExtent(a,5,a,2);s.modify('extend','backward','word');out.push(st());s.setBaseAndExtent(a,5,a,2);s.modify('extend','forward','word');out.push(st());s.setBaseAndExtent(a,2,a,5);s.modify('move','forward','line');out.push(st());s.setBaseAndExtent(a,5,a,2);s.modify('move','forward','line');out.push(st());
+return out.join('\n')})()
+</script>

@@ -4,13 +4,15 @@ import (
 	"errors"
 	"hash/maphash"
 	"image"
+	"image/color"
 	"math"
+	"net/url"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -49,6 +51,7 @@ type Renderer struct {
 	nonce  uint64
 
 	selection paint.TextSelection
+	highlight *paint.Highlight
 }
 
 // RenderOptions say how to render a frame.
@@ -114,6 +117,7 @@ func (r *Renderer) Render(o RenderOptions) (RenderFrame, error) {
 // images it lacks.
 func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	r.loader.merge(c) // (the images that arrived, before the layout)
+	c.page.liveFrame = o.Live
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -126,11 +130,13 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	if scale <= 0 || math.IsNaN(scale) {
 		scale = 1
 	}
+	highlight := c.highlight(o.Live)
 	sx, sy := c.windowScroll()
 	opt := paint.Options{
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
+		Highlight:     highlight,
 		Image:         c.paintImages(nil, scale, 0),
 		URLImage:      c.lyState().paintable,
 		MediaControls: c.mediaControls,
@@ -148,9 +154,14 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	frames := c.framesRevision(0)
 	layoutChanged := tree != r.tree || frames != r.frames || r.selection != selection
 	changed := layoutChanged || images != r.images
+	shown := r.highlight
 	r.images, r.frames = images, frames
-	r.selection = selection
-	if !full && !changed && sx == r.sx && sy == r.sy {
+	r.selection, r.highlight = selection, highlight
+	if !full && !changed && highlight != shown && !r.sticky {
+		// only what is selected, or the caret, changed
+	} else if highlight != shown {
+		changed = true
+	} else if !full && !changed && sx == r.sx && sy == r.sy {
 		// (sticky boxes move with the scroll position only)
 		f := RenderFrame{Image: r.img, Scale: scale}
 		if o.Live && r.live {
@@ -189,6 +200,9 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	}
 
 	var damage []image.Rectangle
+	if !full && !changed && highlight != shown {
+		damage = rehighlight(items, tree, opt, shown, func(it *itemSig, a image.Rectangle) image.Rectangle { return a })
+	}
 	if !full {
 		switch {
 		case shift.Y < 0:
@@ -261,20 +275,26 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	return f, nil
 }
 
-// withBackdrops adds to damage the areas of the backdrop-filters that
-// filter what is painted in it (paint.BackdropAreas).
+// withBackdrops adds to damage what the backdrop-filters above it make of it
+// (paint.BackdropAreas), and those above them.
 func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) []image.Rectangle {
 	if len(damage) == 0 {
 		return damage
 	}
-	n := len(damage)
 	for _, a := range paint.BackdropAreas(t, opt) {
-		for _, d := range damage[:n] {
-			if d.Overlaps(a) {
-				damage = append(damage, a)
-				break
+		var rs []image.Rectangle
+		for _, d := range damage {
+			if r := a.Changed(d); !r.Empty() {
+				rs = append(rs, r)
 			}
 		}
+		if len(rs) > 4 {
+			for _, r := range rs[1:] {
+				rs[0] = rs[0].Union(r)
+			}
+			rs = rs[:1]
+		}
+		damage = append(damage, rs...)
 	}
 	return damage
 }
@@ -308,9 +328,11 @@ func redrawn(c *Context, items []itemSig) []image.Rectangle {
 // itemSig is a display item as painted in a frame: what it paints and
 // where.
 type itemSig struct {
-	sig   uint64          // its content, geometry, style, clip, transform, opacity
+	sig   uint64          // its content, geometry, style, clip, transform, opacity, highlight
+	base  uint64          // sig without the highlight
 	area  image.Rectangle // where it may paint in the frame's image (beyond it too)
 	index int             // its index in the display list
+	reach int             // how far the filters it is in move it (device px)
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
 	// canvas is a canvas element's: what it shows changes without the
@@ -432,6 +454,28 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 				}
 			}
 			switch it.Kind {
+			case layout.ItemBox:
+				if part, whole, ok := b.Piece(it.Frag); ok {
+					rect(&h, part)
+					rect(&h, whole)
+				}
+				b.ColumnRules(func(r layout.Rect) { rect(&h, r) })
+				for _, part := range b.BehindCell() {
+					if part == nil || part.Style.BgColor.A == 0 && len(part.Style.BgLayers) == 0 {
+						continue
+					}
+					h.ptr(part.Style)
+					rect(&h, part.BorderBox())
+					for _, l := range part.Style.BgLayers {
+						loaded(&h, l.URL)
+					}
+				}
+			case layout.ItemTableBorders:
+				b.TableBorders(it.Frag, func(t layout.TableBorder) {
+					rect(&h, t.Rect)
+					h.u64(uint64(t.Side)<<8 | uint64(t.Style))
+					h.u64(uint64(t.Color.R)<<24 | uint64(t.Color.G)<<16 | uint64(t.Color.B)<<8 | uint64(t.Color.A))
+				})
 			case layout.ItemInline, layout.ItemText:
 				if it.Frag < len(b.Frags) {
 					fr := &b.Frags[it.Frag]
@@ -481,12 +525,70 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if dx != 0 || dy != 0 {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
-		out[k] = itemSig{sig: h.h, area: area, index: a.Index, fixed: b != nil && b.Fixed()}
+		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed()}
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas") {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}
 	}
 	return out
+}
+
+// highlightSig adds the selection and the caret an item shows to its
+// signature.
+func highlightSig(base uint64, hl *paint.Highlight, it *layout.DisplayItem) uint64 {
+	b := it.Box
+	if hl == nil || b == nil || b.Node == nil || b.Pseudo != "" {
+		return base
+	}
+	h := sigHash{h: base}
+	switch it.Kind {
+	case layout.ItemReplaced:
+		if col, ok := hl.Tint[b.Node]; ok {
+			h.color(col)
+		}
+	case layout.ItemBox, layout.ItemText:
+		if sp := hl.Span(b.Node, it.Frag); sp != nil {
+			h.rect(sp.Rect)
+			h.color(sp.Background)
+			h.bool(sp.Keep)
+			h.color(sp.Color)
+		}
+		if k := hl.CaretIn(b.Node, it.Frag); k != nil {
+			h.rect(k.Rect)
+			h.color(k.Color)
+		}
+	}
+	return h.h
+}
+
+// rehighlight signs the items of a frame again whose highlight is another
+// than the frame before's, old, with everything else the same. It returns
+// where they paint; at moves an item's area to where its area is in items.
+func rehighlight(items []itemSig, t *layout.Tree, opt paint.Options, old *paint.Highlight, at func(it *itemSig, area image.Rectangle) image.Rectangle) []image.Rectangle {
+	nodes := opt.Highlight.Changed(old)
+	if len(nodes) == 0 {
+		return nil
+	}
+	var damage []image.Rectangle
+	list := t.DisplayList()
+	area := paint.HighlightAreas(t, opt)
+	for k := range items {
+		s := &items[k]
+		it := &list[s.index]
+		if it.Box == nil || !nodes[it.Box.Node] {
+			continue
+		}
+		sig := highlightSig(s.base, opt.Highlight, it)
+		if sig == s.sig {
+			continue
+		}
+		s.sig = sig
+		if a := area(it); !a.Empty() {
+			s.area = s.area.Union(at(s, a.Inset(-s.reach)))
+		}
+		damage = append(damage, s.area)
+	}
+	return damage
 }
 
 // replacedSig adds what a replaced element shows to its signature: the
@@ -526,9 +628,6 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 		if u != "" {
 			ly := c.lyState()
 			ly.signImage(h, u)
-			if _, fallback := ly.images[u].(undecodedImage); fallback {
-				ly.signImage(h, c.imgPaintFallback(n))
-			}
 			if k := ly.keptImage(n, u); k != "" {
 				h.str(k)
 				ly.signImage(h, k)
@@ -542,7 +641,11 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 // nodes, their attributes, text and styles, and whether the documents its
 // <use>s show are loaded. It reports false for a document too large to
 // sign.
-func svgSig(h *sigHash, c *Context, n *html.Node) bool {
+func svgSig(h *sigHash, c *Context, n *html.Node) bool { return svgSigOf(h, c, n, nil) }
+
+// svgSigOf is svgSig; it adds the pointers signed to of, if not nil, whose
+// holder keeps them from meaning another node or style.
+func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 	const maxNodes = 2000
 	count := 0
 	var walk func(e *html.Node) bool
@@ -551,6 +654,9 @@ func svgSig(h *sigHash, c *Context, n *html.Node) bool {
 			return false
 		}
 		h.ptr(e)
+		if of != nil {
+			*of = append(*of, e)
+		}
 		switch e.Type {
 		case html.ElementNode:
 			h.str(e.Data)
@@ -559,7 +665,11 @@ func svgSig(h *sigHash, c *Context, n *html.Node) bool {
 				h.str(a.Key)
 				h.str(a.Val)
 			}
-			h.ptr(c.cssStyleOf(e, ""))
+			es := c.cssStyleOf(e, "")
+			h.ptr(es)
+			if of != nil {
+				*of = append(*of, es)
+			}
 		case html.TextNode:
 			h.str(e.Data)
 		}
@@ -574,14 +684,55 @@ func svgSig(h *sigHash, c *Context, n *html.Node) bool {
 	if !walk(n) {
 		return false
 	}
+	// what its <use>s show: symbols of other <svg>s of the document (an
+	// icon sprite), or of other documents
 	ly := c.lyState()
-	walkSVGUses(n, func(href string) {
-		if doc, _ := c.svgExternalRef(href); doc != "" {
-			h.str(doc)
-			h.bool(ly.images[doc] != nil)
-		}
-	})
-	return true
+	ok := true
+	var seen map[*html.Node]bool
+	var uses func(e *html.Node)
+	uses = func(e *html.Node) {
+		walkSVGUses(e, func(href string) {
+			if doc, _ := c.svgExternalRef(href); doc != "" {
+				h.str(doc)
+				h.bool(ly.images[doc] != nil)
+				return
+			}
+			t := c.svgUseTarget(n, href)
+			h.bool(t != nil)
+			if t == nil || seen[t] || containsNode(n, t) || !ok {
+				return
+			}
+			if seen == nil {
+				seen = map[*html.Node]bool{}
+			}
+			seen[t] = true
+			if ok = walk(t); ok {
+				uses(t)
+			}
+		})
+	}
+	uses(n)
+	return ok
+}
+
+// svgUseTarget returns the element of n's document that the href of a
+// <use> references ("#icon"), nil if there is none.
+func (c *Context) svgUseTarget(n *html.Node, href string) *html.Node {
+	id, ok := strings.CutPrefix(strings.TrimSpace(href), "#")
+	if !ok {
+		return nil
+	}
+	if f, err := url.PathUnescape(id); err == nil {
+		id = f
+	}
+	root := n
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	if id == "" || root == n {
+		return nil
+	}
+	return c.elementByID(root, id)
 }
 
 // canvasSig is the signature of the canvas background: the root's or the
@@ -606,6 +757,20 @@ func canvasSig(t *layout.Tree) uint64 {
 // frame before, in the same order, and of the items of the frame before
 // that are not in it, moved by shift.
 func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
+	// most frames change a few items: what is the same before and after
+	// them needs no index
+	same := func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn }
+	at := 0
+	for at < len(old) && at < len(cur) && same(old[at], cur[at]) {
+		at++
+	}
+	old, cur = old[at:], cur[at:]
+	for len(old) > 0 && len(cur) > 0 && same(old[len(old)-1], cur[len(cur)-1]) {
+		old, cur = old[:len(old)-1], cur[:len(cur)-1]
+	}
+	if len(old) == 0 && len(cur) == 0 {
+		return nil
+	}
 	index := func(items []itemSig) map[uint64][]int32 {
 		m := make(map[uint64][]int32, len(items))
 		for i, it := range items {
@@ -694,6 +859,10 @@ func (s *sigHash) rect(r layout.Rect) {
 	s.f64(r.Y)
 	s.f64(r.W)
 	s.f64(r.H)
+}
+
+func (s *sigHash) color(c color.NRGBA) {
+	s.u64(uint64(c.R)<<24 | uint64(c.G)<<16 | uint64(c.B)<<8 | uint64(c.A))
 }
 
 func (s *sigHash) xform(x layout.Xform) {

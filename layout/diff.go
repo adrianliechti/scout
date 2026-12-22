@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Diff describes the first difference between two layouts of a
@@ -13,6 +13,8 @@ import (
 // box is a node's. Tests and checks of incremental layouts (Relayout)
 // against complete ones use it.
 func Diff(a, b *Tree) string {
+	a.UpdateScrollSizes()
+	b.UpdateScrollSizes()
 	if a == nil || b == nil {
 		if a != b {
 			return "one tree is nil"

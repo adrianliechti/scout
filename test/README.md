@@ -10,6 +10,7 @@ and Chrome.
 | [`wpttest`](wpttest) | [web-platform-tests](https://web-platform-tests.org) testharness.js tests, with a WPT server |
 | [`chromecompare`](chromecompare) | Selenium, WebdriverIO and Puppeteer suites against `scout driver` and Chromium ([README](chromecompare/README.md)) |
 | [`pagecompare`](pagecompare) | pages rendered in scout and in Chrome, and where they differ ([README](pagecompare/README.md)) |
+| [`pageperf`](pageperf) | recorded pages, and the time, CPU and memory they take ([README](pageperf/README.md)) |
 
 ```sh
 go run ./test/test262 -dir /path/to/test262  # ECMAScript conformance

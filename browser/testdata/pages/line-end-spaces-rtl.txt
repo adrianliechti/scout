@@ -1,0 +1,108 @@
+normal left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+normal left [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+normal left [AAA BBB   CCC D] 0,-1 85 | 0,19 63 ## 0,-1 85 | 0,19 63 h40 sw100
+normal left [AAA BBBB    CCC] 0,-1 98 | 0,19 43 ## 0,-1 98 | 0,19 43 h40 sw100
+normal left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+normal left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 0,-1 0 h20 sw100
+normal left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 6,-1 13 ## 0,-1 6 h20 sw100
+normal left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+normal left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 76 | 0,19 55 ## 37,-1 39 ## 0,-1 37 | 16,19 39 h40 sw100
+normal right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+normal right [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+normal right [AAA BBB   CCC D] 16,-1 85 | 37,19 63 ## 16,-1 85 | 37,19 63 h40 sw100
+normal right [AAA BBBB    CCC] 2,-1 98 | 57,19 43 ## 2,-1 98 | 57,19 43 h40 sw100
+normal right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+normal right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+normal right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+normal right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+normal right [אבג <b style="padding:0 3px">abc אבג</b> x ] 24,-1 76 | 45,19 55 ## 61,-1 39 ## 24,-1 37 | 61,19 39 h40 sw100
+normal center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+normal center [A  \nB] 34,-1 31 ## 34,-1 31 h20 sw100
+normal center [AAA BBB   CCC D] 8,-1 85 | 18,19 63 ## 8,-1 85 | 18,19 63 h40 sw100
+normal center [AAA BBBB    CCC] 1,-1 98 | 28,19 43 ## 1,-1 98 | 28,19 43 h40 sw100
+normal center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+normal center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 43,-1 0 h20 sw100
+normal center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 46,-1 13 ## 40,-1 6 h20 sw100
+normal center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+normal center [אבג <b style="padding:0 3px">abc אבג</b> x ] 12,-1 76 | 23,19 55 ## 49,-1 39 ## 12,-1 37 | 38,19 39 h40 sw100
+normal justify [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+normal justify [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+normal justify [AAA BBB   CCC D] 0,-1 100 | 37,19 63 ## 0,-1 100 | 37,19 63 h40 sw100
+normal justify [AAA BBBB    CCC] 0,-1 100 | 57,19 43 ## 0,-1 100 | 57,19 43 h40 sw100
+normal justify [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+normal justify [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+normal justify [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+normal justify [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+normal justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 100 | 45,19 55 ## 37,-1 63 ## 0,-1 37 | 61,19 39 h40 sw100
+nowrap left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+nowrap left [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+nowrap left [AAA BBB   CCC D] -53,-1 153 ## -53,-1 153 h20 sw153
+nowrap left [AAA BBBB    CCC] -47,-1 147 ## -47,-1 147 h20 sw147
+nowrap left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+nowrap left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 0,-1 0 h20 sw100
+nowrap left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 6,-1 13 ## 0,-1 6 h20 sw100
+nowrap left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+nowrap left [אבג <b style="padding:0 3px">abc אבג</b> x ] -36,-1 136 ## 61,-1 39 ## -21,-1 82 h20 sw136
+nowrap right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+nowrap right [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+nowrap right [AAA BBB   CCC D] -53,-1 153 ## -53,-1 153 h20 sw153
+nowrap right [AAA BBBB    CCC] -47,-1 147 ## -47,-1 147 h20 sw147
+nowrap right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+nowrap right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+nowrap right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+nowrap right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+nowrap right [אבג <b style="padding:0 3px">abc אבג</b> x ] -36,-1 136 ## 61,-1 39 ## -21,-1 82 h20 sw136
+nowrap center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+nowrap center [A  \nB] 34,-1 31 ## 34,-1 31 h20 sw100
+nowrap center [AAA BBB   CCC D] -53,-1 153 ## -53,-1 153 h20 sw153
+nowrap center [AAA BBBB    CCC] -47,-1 147 ## -47,-1 147 h20 sw147
+nowrap center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+nowrap center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 43,-1 0 h20 sw100
+nowrap center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 46,-1 13 ## 40,-1 6 h20 sw100
+nowrap center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+nowrap center [אבג <b style="padding:0 3px">abc אבג</b> x ] -36,-1 136 ## 61,-1 39 ## -21,-1 82 h20 sw136
+nowrap justify [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+nowrap justify [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+nowrap justify [AAA BBB   CCC D] -53,-1 153 ## -53,-1 153 h20 sw153
+nowrap justify [AAA BBBB    CCC] -47,-1 147 ## -47,-1 147 h20 sw147
+nowrap justify [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+nowrap justify [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+nowrap justify [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+nowrap justify [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+nowrap justify [אבג <b style="padding:0 3px">abc אבג</b> x ] -36,-1 136 ## 61,-1 39 ## -21,-1 82 h20 sw136
+pre-line left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+pre-line left [A  \nB] 0,-1 13 | 0,19 13 ## 0,-1 13 | 0,19 13 h40 sw100
+pre-line left [AAA BBB   CCC D] 0,-1 85 | 0,19 63 ## 0,-1 85 | 0,19 63 h40 sw100
+pre-line left [AAA BBBB    CCC] 0,-1 98 | 0,19 43 ## 0,-1 98 | 0,19 43 h40 sw100
+pre-line left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+pre-line left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 0,-1 0 h20 sw100
+pre-line left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 6,-1 13 ## 0,-1 6 h20 sw100
+pre-line left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre-line left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 76 | 0,19 55 ## 37,-1 39 ## 0,-1 37 | 16,19 39 h40 sw100
+pre-line right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+pre-line right [A  \nB] 87,-1 13 | 87,19 13 ## 87,-1 13 | 87,19 13 h40 sw100
+pre-line right [AAA BBB   CCC D] 16,-1 85 | 37,19 63 ## 16,-1 85 | 37,19 63 h40 sw100
+pre-line right [AAA BBBB    CCC] 2,-1 98 | 57,19 43 ## 2,-1 98 | 57,19 43 h40 sw100
+pre-line right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+pre-line right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+pre-line right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+pre-line right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+pre-line right [אבג <b style="padding:0 3px">abc אבג</b> x ] 24,-1 76 | 45,19 55 ## 61,-1 39 ## 24,-1 37 | 61,19 39 h40 sw100
+pre-line center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+pre-line center [A  \nB] 43,-1 13 | 43,19 13 ## 43,-1 13 | 43,19 13 h40 sw100
+pre-line center [AAA BBB   CCC D] 8,-1 85 | 18,19 63 ## 8,-1 85 | 18,19 63 h40 sw100
+pre-line center [AAA BBBB    CCC] 1,-1 98 | 28,19 43 ## 1,-1 98 | 28,19 43 h40 sw100
+pre-line center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+pre-line center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 43,-1 0 h20 sw100
+pre-line center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 46,-1 13 ## 40,-1 6 h20 sw100
+pre-line center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+pre-line center [אבג <b style="padding:0 3px">abc אבג</b> x ] 12,-1 76 | 23,19 55 ## 49,-1 39 ## 12,-1 37 | 38,19 39 h40 sw100
+pre-line justify [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+pre-line justify [A  \nB] 87,-1 13 | 87,19 13 ## 87,-1 13 | 87,19 13 h40 sw100
+pre-line justify [AAA BBB   CCC D] 0,-1 100 | 37,19 63 ## 0,-1 100 | 37,19 63 h40 sw100
+pre-line justify [AAA BBBB    CCC] 0,-1 100 | 57,19 43 ## 0,-1 100 | 57,19 43 h40 sw100
+pre-line justify [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+pre-line justify [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 87,-1 0 h20 sw100
+pre-line justify [A <b style="padding:0 3px"></b>] 81,-1 19 ## 87,-1 13 ## 81,-1 6 h20 sw100
+pre-line justify [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+pre-line justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 100 | 45,19 55 ## 37,-1 63 ## 0,-1 37 | 61,19 39 h40 sw100

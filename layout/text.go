@@ -175,6 +175,9 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			capNext = true
 		case isSpace && collapse:
 			if *prevSpace {
+				if out.Len() == cur.start {
+					cur.src = i + n // (the text starts after the space)
+				}
 				break
 			}
 			if !inSpaces {
@@ -188,6 +191,9 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			prev2, prev = prev, ' '
 			capNext = true
 		case isSpace: // preserved
+			if inSpaces && ws == WhiteSpaceBreakSpaces {
+				closeSeg(i, true, false) // (a line may end after each space)
+			}
 			if !inSpaces {
 				cur.wordEnd = out.Len()
 				cur.srcWordEnd = i

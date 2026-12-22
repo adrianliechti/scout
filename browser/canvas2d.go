@@ -18,8 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -54,7 +53,7 @@ func (s *cvSurface) changed() { s.version = cvVersions.Add(1) }
 // canvasVersion returns the version of the bitmap the canvas element n
 // shows (cvSurface.version), as paintImage finds it: 0 without one.
 func (c *Context) canvasVersion(n *html.Node) uint64 {
-	if s := c.lyState().cvSurfaces[n]; s != nil {
+	if s := c.lyState().cvSurfaces.get(n); s != nil {
 		return s.version
 	}
 	return 0
@@ -99,7 +98,7 @@ func (im *cvImage) in(cs *colorSpace, float bool) cvPix {
 	return p
 }
 
-func (c *Context) cvHandle(v any) js.Value { return c.realm.NewInstance(cvHandleClass, v).Value() }
+func (c *Context) cvHandle(v any) js.Value { return c.realm().NewInstance(cvHandleClass, v).Value() }
 
 func cvHost(v js.Value) any {
 	if o, ok := asObj(v); ok && o.Class() == cvHandleClass {
@@ -1087,12 +1086,12 @@ func (c *Context) cvSource(v js.Value) (src cvPix, im *cvImage, ok bool) {
 	}
 	switch {
 	case isHTMLTag(n, "canvas"):
-		if sf := owner.lyState().cvSurfaces[n]; sf != nil {
+		if sf := owner.lyState().cvSurfaces.get(n); sf != nil {
 			return sf.pix(), nil, true
 		}
 		return cvPix{w: canvasDim(n, "width", 300), h: canvasDim(n, "height", 150)}, nil, true
 	case isHTMLTag(n, "img") || (n.Namespace == "svg" && n.Data == "image"):
-		st := owner.hstate().img[n]
+		st := owner.hstate().img.get(n)
 		if st == nil || st.broken || st.pending || len(st.encoded) == 0 {
 			return cvPix{}, nil, false
 		}
@@ -1233,7 +1232,7 @@ func (c *Context) cvSurfaceArg(v js.Value) *cvSurface {
 }
 
 func (c *Context) installCanvas2D(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}
@@ -1246,14 +1245,11 @@ func (c *Context) installCanvas2D(n *js.Object) {
 				owner = c
 			}
 			ly := owner.lyState()
-			if ly.cvSurfaces == nil {
-				ly.cvSurfaces = map[*html.Node]*cvSurface{}
-			}
-			s := ly.cvSurfaces[node]
+			s := ly.cvSurfaces.get(node)
 			if s == nil {
 				s = &cvSurface{node: node, owner: owner}
 				s.resize(w, h)
-				ly.cvSurfaces[node] = s
+				ly.cvSurfaces.set(node, s)
 			}
 			return c.cvHandle(s)
 		}

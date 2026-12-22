@@ -96,6 +96,8 @@ type Font struct {
 	// the OS/2 table's typographic ascender and descender (positive),
 	// whatever USE_TYPO_METRICS says; zero without the table
 	typoAscent, typoDescent float64
+	// tall adds 15% of the font's height to its ascent (tallenMac)
+	tall bool
 
 	// advUpem is the units per em of glyph advances: upem, or the ppem of
 	// the bitmap strike a font without outlines takes them from (color.go)
@@ -203,21 +205,12 @@ func Lookup(families []string, weight int, italic bool) (f *Font, synthOblique b
 }
 
 // ClassOf maps a font-family list to the class of its first family the
-// package knows. Unknown names (web fonts) default to sans-serif, an empty
-// list to serif (browsers' default font).
+// package knows. Without one it is serif, browsers' standard font.
 func ClassOf(families []string) Class {
-	unknown := false
 	for _, name := range families {
-		c, ok := classOfName(name)
-		if ok {
+		if c, ok := classOfName(name); ok {
 			return c
 		}
-		if name != "" && !strings.Contains(strings.ToLower(name), "emoji") {
-			unknown = true // (an emoji font's name says nothing of the text's family)
-		}
-	}
-	if unknown {
-		return Sans
 	}
 	return Serif
 }
@@ -242,7 +235,13 @@ func classOfName(name string) (Class, bool) {
 		"open sans", "noto sans", "ubuntu", "cantarell", "fira sans", "inter", "lucida grande", "lucida sans",
 		"lucida sans unicode", "geneva", "calibri", "dejavu sans", "source sans pro", "lato", "montserrat",
 		"helvetica neue for number", "pingfang sc", "microsoft yahei", "hiragino sans", "oxygen", "oxygen-sans",
-		"arial nova", "nimbus sans", "nimbus sans l", "freesans", "sans", "android emoji":
+		"arial nova", "nimbus sans", "nimbus sans l", "freesans", "sans", "android emoji",
+		// (installed with macOS or Windows)
+		"arial black", "arial narrow", "avenir", "avenir next", "gill sans", "gill sans mt", "futura", "optima",
+		"century gothic", "franklin gothic medium", "candara", "corbel", "impact", "segoe", "sf pro text", "sf pro display",
+		"hiragino sans gb", "hiragino kaku gothic pro", "hiragino kaku gothic pron", "microsoft jhenghei", "meiryo",
+		"yu gothic", "ms gothic", "ms pgothic", "malgun gothic", "apple sd gothic neo", "pingfang tc", "pingfang hk",
+		"heiti sc", "heiti tc", "simhei":
 		c = int(Sans)
 	case "serif", "times", "times new roman", "georgia", "liberation serif", "tinos", "cambria", "garamond",
 		"palatino", "palatino linotype", "book antiqua", "ui-serif", "noto serif", "dejavu serif", "droid serif",
@@ -498,6 +497,9 @@ func (f *Font) Metrics(size float64) Metrics {
 		CapHeight:    f.capHeight * s,
 		AvgCharWidth: f.avgCharWidth * s,
 		MaxCharWidth: f.maxCharWidth * s,
+	}
+	if f.tall {
+		m.Ascent += math.Floor((m.Ascent+m.Descent)*0.15 + 0.5)
 	}
 	m.LineHeight = m.Ascent + m.Descent + m.LineGap
 	return m

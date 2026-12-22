@@ -12,7 +12,7 @@
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const illegalInvocation = () => { throw new TypeError('Illegal invocation'); };
   const KEY = Symbol('internal');
-  const setTimeout_ = G.setTimeout;
+  const setTimeout_ = setTimeout;
   const cloneSym = N.cloneSym;
 
   // ---------------------------------------------------------------- FileList
@@ -388,9 +388,9 @@
   }
   tag(Clipboard, 'Clipboard');
   defineGlobal('Clipboard', Clipboard);
-  if (typeof G.Navigator === 'function') {
+  if (typeof Navigator === 'function') {
     let clipboard = null;
-    Object.defineProperty(G.Navigator.prototype, 'clipboard', {
+    Object.defineProperty(Navigator.prototype, 'clipboard', {
       get() {
         if (typeof N.implementsInterface === 'function' && !N.implementsInterface(this, 'Navigator')) throw new TypeError('Illegal invocation');
         return clipboard || (clipboard = new Clipboard(KEY));
@@ -400,8 +400,8 @@
   }
 
   // ---------------------------------------------------------------- execCommand copy / cut / paste
-  if (typeof G.Document !== 'function' || !G.document) return;
-  const D = G.Document.prototype;
+  if (typeof Document !== 'function' || !G.document) return;
+  const D = Document.prototype;
   const origExec = D.execCommand, origSupported = D.queryCommandSupported, origEnabled = D.queryCommandEnabled;
   const selectable = new Set(['text', 'search', 'url', 'tel', 'password']);
   const textControl = (el) => {
@@ -483,16 +483,6 @@
     return out;
   };
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
-  // Keeps the spaces around a deletion point in a text node visible.
-  function keepSpaces(range) {
-    const n = range.startContainer;
-    if (!n || n.nodeType !== 3) return;
-    const o = range.startOffset;
-    let d = n.data;
-    if (d[o] === ' ' && (o === 0 || d[o - 1] === ' ')) d = d.slice(0, o) + ' ' + d.slice(o + 1);
-    if (o > 0 && d[o - 1] === ' ' && (o === d.length || d[o] === ' ')) d = d.slice(0, o - 1) + ' ' + d.slice(o);
-    if (d !== n.data) n.data = d;
-  }
   let running = false;
   // User actions and execCommand share event dispatch. Return true for the
   // default action, false for cancellation, or replacement MIME entries.
@@ -519,21 +509,9 @@
       return true;
     }
     if (s.collapsed) return true;
-    if (cmd === 'copy') { writeText(s.text); return true; }
+    if (cmd === 'copy') { N.copySelection(false); return true; }
     if (!s.editable) return true;
-    writeText(s.text);
-    let inputTarget;
-    if (s.control) {
-      const v = String(s.control.value);
-      s.control.value = v.slice(0, s.start) + v.slice(s.end);
-      s.control.setSelectionRange(s.start, s.start);
-      inputTarget = s.control;
-    } else {
-      s.range.deleteContents();
-      keepSpaces(s.range);
-      inputTarget = s.host;
-    }
-    fire(inputTarget, new InputEvent('input', { bubbles: true, cancelable: false, composed: true, inputType: 'deleteByCut' }));
+    N.copySelection(true);
     return true;
   }
   const clipboardCommands = { copy: true, cut: true, paste: false };

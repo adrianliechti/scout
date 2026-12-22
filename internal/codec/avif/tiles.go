@@ -94,6 +94,7 @@ func (f *frame) tileGroup(data cursor) bool {
 		panic(invalid)
 	}
 	if start == 0 {
+		f.wholeW, f.wholeH = (f.width+7)&^7, (f.height+7)&^7
 		f.allocate()
 	}
 	for i := start; i <= end; i++ {
@@ -121,6 +122,7 @@ func (f *frame) tileGroup(data cursor) bool {
 		col, row := i%cols, i/cols
 		x, y := t.cols[col], t.rows[row]
 		tile := *f
+		tile.tileX, tile.tileY = x, y
 		tile.width, tile.height = t.cols[col+1]-x, t.rows[row+1]-y
 		tile.allocate()
 		tile.decodeTile(buf)
@@ -132,9 +134,9 @@ func (f *frame) tileGroup(data cursor) bool {
 
 func (f *frame) placeTile(t *frame, x, y int) {
 	for i := range f.channels() {
-		s := min(1, i) * f.sub
+		sx, sy := f.subsampling(i)
 		dst, src := &f.planes[i], &t.planes[i]
-		ox, oy := x>>s, y>>s
+		ox, oy := x>>sx, y>>sy
 		for j := range src.h {
 			copy(dst.pix[(oy+j)*dst.stride+ox:], src.pix[j*src.stride:j*src.stride+src.w])
 		}

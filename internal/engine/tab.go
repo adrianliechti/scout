@@ -85,6 +85,10 @@ type ScrollState struct {
 	PageScrolled, Smooth bool
 	X, Y                 float64
 	UserSeq              uint64
+	// Shift is how far the page moved down to keep in place what the user
+	// sees, in all (browser.Context.ScrollShift): a window that scrolled on
+	// since UserSeq moves by what it grew.
+	Shift float64
 	// WheelCanceled: a wheel listener canceled a wheel event the window
 	// scrolled for.
 	WheelCanceled bool
@@ -99,6 +103,8 @@ type ContextMenu struct {
 	// Editable: a text field or editable content, whose text can be cut and
 	// pasted
 	Editable bool
+	// edits to undo and redo
+	CanUndo, CanRedo bool
 	// the history, for Back and Forward
 	CanGoBack, CanGoForward bool
 }
@@ -140,9 +146,11 @@ type Tab struct {
 	mu     sync.Mutex
 	move   *mouseMove
 	resize *viewport
+	placed *browser.Window // where the window is now
 	scroll *scrollTo
-	wheel  *wheel // fired without scrolling
-	pwheel *wheel // fired, and the page scrolls
+	shift  float64 // the last frame's ScrollState.Shift
+	wheel  *wheel  // fired without scrolling
+	pwheel *wheel  // fired, and the page scrolls
 	size   viewport
 	// how the window magnifies the page (a pinch): the scale to render it
 	// at (0: the page's), and the part of the viewport it shows (empty: all)
@@ -202,13 +210,14 @@ type wheel struct{ x, y, dx, dy float64 }
 type viewport struct{ width, height, scale float64 }
 
 type scrollTo struct {
-	x, y float64
-	seq  uint64
+	x, y, shift float64
+	seq         uint64
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
-// when input is "".
-func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bool, input string) *Tab {
+// when input is "". The page learns of window (the zero Window: of a common
+// one, see browser.Page.SetWindow).
+func NewTab(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input string) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -226,7 +235,9 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bo
 	t.recorder, _ = view.(Recorder)
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
+	t.page.ShowPopups(true)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
@@ -258,10 +269,12 @@ func (t *Tab) Repaint() {
 	t.signal(t.repaint)
 }
 
-// SetHidden suspends painting while a view is offscreen. The view keeps
-// its layers, so the next visible frame can still be incremental.
+// SetHidden suspends painting while a view is offscreen, and tells the page
+// (browser.Page.SetVisible). The view keeps its layers, so the next visible
+// frame can still be incremental.
 func (t *Tab) SetHidden(hidden bool) {
 	t.hidden.Store(hidden)
+	t.page.SetVisible(!hidden)
 	t.signal(t.repaint)
 }
 
@@ -479,6 +492,15 @@ func (t *Tab) Resize(width, height, scale float64) {
 	t.signal(t.wake)
 }
 
+// SetWindow tells the page where the window that shows it is, and its
+// screen (see browser.Page.SetWindow).
+func (t *Tab) SetWindow(w browser.Window) {
+	t.mu.Lock()
+	t.placed = &w
+	t.mu.Unlock()
+	t.signal(t.wake)
+}
+
 // Magnify renders the page at scale device pixels per CSS px, for a window
 // that magnifies it as a pinch does, rather than at the page's own (see
 // Resize). 0 renders it at the page's again.
@@ -499,11 +521,12 @@ func (t *Tab) SetVisualViewport(part layout.Rect) {
 	t.signal(t.repaint)
 }
 
-// ScrollTo tells the page where the window scrolled it (CSS px). seq
-// grows with every call. The next frame applies the latest.
-func (t *Tab) ScrollTo(x, y float64, seq uint64) {
+// ScrollTo tells the page where the window scrolled it (CSS px), as of the
+// Shift of the last frame it was shown. seq grows with every call. The next
+// frame applies the latest.
+func (t *Tab) ScrollTo(x, y, shift float64, seq uint64) {
 	t.mu.Lock()
-	t.scroll = &scrollTo{x, y, seq}
+	t.scroll = &scrollTo{x, y, shift, seq}
 	t.mu.Unlock()
 	t.signal(t.repaint)
 }
@@ -568,6 +591,7 @@ func contextMenuAt(ev *browser.ContextMenuEvent) ContextMenu {
 	if v, err := c.CallFunction(contextMenuJS, c.Wrap(ev.Target)); err == nil {
 		_ = json.Unmarshal([]byte(v.String()), &menu)
 	}
+	menu.CanUndo, menu.CanRedo = c.CanUndo(), c.CanRedo()
 	return menu
 }
 
@@ -611,7 +635,14 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				c.KeyUp(k)
 				return
 			}
-			if !c.KeyDown(k) {
+			ok := c.KeyDown(k)
+			if c.KeyScrolled() && !c.Disposed() {
+				x, y := c.ViewportScroll()
+				t.mu.Lock()
+				t.smooth = &[2]float64{x, y}
+				t.mu.Unlock()
+			}
+			if !ok {
 				// The web view has to let the native paste through to
 				// obtain the text. Ignore it if the page took the key.
 				preventPaste = k.Modifiers&(2|4) != 0 && (k.Key == "v" || k.Key == "V")
@@ -623,22 +654,6 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 					item = c.Copy()
 				case "x", "X":
 					item = c.Cut()
-				}
-			}
-			// Keys that scroll the page when nothing has the focus.
-			switch k.Key {
-			case "ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End":
-				if k.Modifiers&^8 != 0 {
-					return
-				}
-				if _, y := c.ViewportUserScrolls(); y {
-					v, _ := c.CallFunction(scrollKeyJS, js.Undefined, js.StringValue(k.Key), js.Bool(k.Modifiers&8 != 0))
-					if v.Truthy() {
-						x, y := c.ViewportScroll()
-						t.mu.Lock()
-						t.smooth = &[2]float64{x, y}
-						t.mu.Unlock()
-					}
 				}
 			}
 		}) {
@@ -683,6 +698,11 @@ func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardI
 		}
 	})
 }
+
+// Undo takes back the last edit of a field or editable content, and Redo
+// does it again.
+func (t *Tab) Undo() { t.post(func() { t.do((*browser.Context).Undo) }) }
+func (t *Tab) Redo() { t.post(func() { t.do((*browser.Context).Redo) }) }
 
 // SelectAll selects the text of the focused field, or of the page.
 func (t *Tab) SelectAll() {
@@ -750,13 +770,16 @@ func (t *Tab) drive() {
 // sent, and the wheel events. (The frames apply the scroll position.)
 func (t *Tab) applyPending() {
 	t.mu.Lock()
-	size, move, wh, pwh := t.resize, t.move, t.wheel, t.pwheel
-	t.resize, t.move, t.wheel, t.pwheel = nil, nil, nil, nil
+	size, window, move, wh, pwh := t.resize, t.placed, t.move, t.wheel, t.pwheel
+	t.resize, t.placed, t.move, t.wheel, t.pwheel = nil, nil, nil, nil, nil
 	if size != nil {
 		t.size = *size
 	}
 	t.mu.Unlock()
 
+	if window != nil {
+		t.page.SetWindow(*window)
+	}
 	if size != nil {
 		// (the scale first: the page's resize listeners read both)
 		t.page.SetDeviceScaleFactor(size.scale)
@@ -933,6 +956,9 @@ func (t *Tab) paint() {
 				t.signal(t.repaint)
 			}
 		}
+		if f.Deferred {
+			changed = time.Now() // (a new page is about to show)
+		}
 		next := t.frameInterval
 		if time.Since(changed) > idleAfter {
 			next = idleInterval
@@ -952,7 +978,7 @@ func (t *Tab) applyScroll(c *browser.Context) {
 	if scroll == nil {
 		return
 	}
-	c.ScrollViewportTo(scroll.x, scroll.y)
+	c.ScrollViewportTo(scroll.x, scroll.y+c.ScrollShift()-scroll.shift)
 	x, y := c.ViewportScroll()
 	t.mu.Lock()
 	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
@@ -966,15 +992,15 @@ func (t *Tab) window() (x, y float64, scrolled bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s := t.scroll; s != nil {
-		return s.x, s.y, true
+		return s.x, s.y + t.shift - s.shift, true
 	}
 	return 0, 0, false
 }
 
 // sameMetrics reports whether two frames tell the window the same sizes
-// and colors.
+// and colors, and whether there is more to come.
 func sameMetrics(a, b *browser.CompositorFrame) bool {
-	return a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
+	return a.More == b.More && a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
 		a.ViewportHeight == b.ViewportHeight && a.UserScrollX == b.UserScrollX &&
 		a.UserScrollY == b.UserScrollY && a.Background == b.Background && a.Scale == b.Scale
 }
@@ -992,6 +1018,7 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 		t.expect, t.smooth = p, nil
 	}
 	s.X, s.Y, s.UserSeq = f.ScrollX, f.ScrollY, t.userSeq
+	s.Shift, t.shift = f.ScrollShift, f.ScrollShift
 	s.WheelCanceled, t.canceled = t.canceled, false
 	return s
 }

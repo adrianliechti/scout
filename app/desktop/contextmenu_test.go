@@ -41,8 +41,8 @@ func TestContextMenuItems(t *testing.T) {
 		{"selection", engine.ContextMenu{Selection: "gopher"}, "copy search - inspect"},
 		{"selected link", engine.ContextMenu{Link: "https://go.dev/", Selection: "Go"},
 			"link-tab link-window - copy-link - copy search - inspect"},
-		{"field", engine.ContextMenu{Editable: true}, "(cut) (copy) paste select-all - inspect"},
-		{"field selection", engine.ContextMenu{Editable: true, Selection: "x"}, "cut copy paste select-all - inspect"},
+		{"field", engine.ContextMenu{Editable: true}, "(undo) (redo) - (cut) (copy) paste select-all - inspect"},
+		{"field selection", engine.ContextMenu{Editable: true, CanUndo: true, Selection: "x"}, "undo (redo) - cut copy paste select-all - inspect"},
 	} {
 		if got := menu(contextMenuItems(tc.m, false)); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)

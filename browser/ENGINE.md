@@ -5,15 +5,66 @@ ran on goja, with esbuild lowering modern syntax and converting ES modules to
 CommonJS. This file describes how the bindings sit on the engine, and how to
 port code that was written for goja. `tools/gojaport` does most of that work.
 
+## Event loop
+
+A page has one event loop (`Page.run`, loop.go). Its documents, their
+frames and its workers all run on it.
+
+- Timers and queued tasks run one at a time, in the order they became due:
+  a timer when it is due, a task when it was queued. `Context.post` queues a
+  task of a document's, `Page.post` one of the page's. `Page.DoFirst` goes
+  ahead of both, for a window's frames and input.
+- Chrome runs other sites' frames in processes and workers on threads of
+  their own. Here both are in a second lane, which gets a quarter of the
+  time while the page has work waiting (`asideShare`) and all of it
+  otherwise.
+- Idle callbacks run when nothing is due (idle.go).
+- The browser's own timers (`addTimer`, `addTask`) have negative ids: pages
+  clear ranges of ids.
+
+## Styles
+
+- The style sheets of each tree (the document, each shadow root) compile to
+  a `cssScope`. It is kept while they stay the same (`cssScopeKey`), and
+  extended when others come after them (`cssExtendScope`); what follows from
+  a selector alone stays with the selector (`cssSelInfo`). A sheet
+  that comes, goes or changes marks its tree only (`cssTreeChanged`):
+  a shadow tree's drops the styles of its host's subtree, the document's
+  drops all. `cssChanged` is for changes that no rule or computed value
+  outlives, such as a declaration edited in place.
+- A dropped style is matched again when it is next read. If the same
+  declarations match and it inherits the same, the element keeps its
+  computed values and its layout style (`keepStyles`, `reuseStyle`), so a
+  sheet costs a layout only where it changes something.
+- Elements in a slot inherit from it: dropping the styles of a slot drops
+  those of its host's children (`dropSlotted`).
+
+- The steps that start animations and transitions (`cssAnimUpdate`,
+  `cssTransFlush`) look at the elements `cssState.changed` noted since they
+  last ran (`cssDirty`), not at the document. Whatever may style an element
+  anew, or have it rendered, must note it: dropping its style does, also when
+  it had none. `TestEffectsRandom` compares with looking at every element. A
+  DOM change queues the steps; a hovered or focused element, form state and
+  the viewport do through `checkLayouts`.
+
 ## Runtime and realms
 
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's
   top-level document, its frames, its popups and its workers all share it,
   because they all run on the page's event loop. **Each Context has its own
-  Realm** (`Context.realm`). `Realm.SetData(c)` links a realm back to its
+  Realm** (`Context.realm()`). `Realm.SetData(c)` links a realm back to its
   Context. Runtime-wide hooks find the Context through `ctxOf(realm)` and
   `Page.currentContext()`. Those hooks are the rejection tracker, the error
   reporter, the module fetcher and import.meta.
+- **A child frame's realm is made when something needs it** (`realm.go`):
+  its document's first script, a script that reaches in, a listener or an
+  event handler attribute, an automation client. Read it through `realm()`,
+  `window()`, `native()` and `classes()`, which make it. Code that only acts
+  when there is one checks `realmIfMade`; `hasRealm` also counts one still
+  to be made. Fire events that may have no listener with `fire` and
+  `fireWindow`, or check `unheard` before creating one, and queue Go work
+  with `queueTask`, which needs no function object. What a document records
+  for its later realm lies in Go: `timingMarks`, `resources`.
 - **Objects cross realms directly.** The goja-era membrane, which used
   proxies, is gone. What membrane.go keeps:
   - `incumbent`: the realm of the innermost script on the stack
@@ -36,13 +87,11 @@ port code that was written for goja. `tools/gojaport` does most of that work.
 - **WindowProxy** (frames.go, `windowFor` / `newWindowProxy`) is a JavaScript
   `Proxy`. Its traps call `windowProxy`'s Go methods, which forward to the
   frame's current Window and enforce cross-origin rules.
-- **Node wrappers.** A node has one wrapper per page.
-  `Context.wrappers` is the page-wide map (`Page.nodeWrappers`). A wrapper
-  holds its `*html.Node` in the host slot. `nodeOfObj` is therefore a brand
-  check that works for wrappers from any realm. `setWrapper` records the
-  nodes a realm wrapped. `dispose` moves them to a map of the disposed
-  realm's own (`unmapWrappers`): code still holding the realm's objects keeps
-  their identity, and the page does not keep a gone document alive.
+- **Node wrappers.** A node has one wrapper per page, kept with the node
+  (`Context.wrappers`, shared by the page's realms; `setWrapper`, `wrapper`).
+  A wrapper holds its `*html.Node` in the host slot. `nodeOfObj` is therefore
+  a brand check that works for wrappers from any realm. Once a realm is
+  gone, others make wrappers of their own for its nodes.
 - **Gone realms.** `dispose` calls `Realm.SetCallbacksEnabled(false)`: the
   realm's own functions are no longer called back by promise jobs, while its
   builtins and awaits, still used by other realms, run on (as in Chrome).
@@ -56,6 +105,32 @@ port code that was written for goja. `tools/gojaport` does most of that work.
   a script end tag the parser reaches, or the end of the task
   (`Page.endOfTask`). Job exceptions go to the error reporter, which calls
   `reportException`.
+
+## What is kept, and for how long (sidemaps.go)
+
+Pages make and drop nodes, lists, events and frames all the time, and a tab
+shows many documents. Nothing may outlive what it is about:
+
+- **No Go map with nodes or script objects as keys** outside a layout or a
+  style pass: it would keep every node a page ever made, with its tree and
+  its script object, also when a value is all that refers to the key. Use a
+  `nodeMap[V]` or a `js.ObjectMap[V]`. Their entries lie in a list at the
+  node or object (`internal/side`), so an entry goes with its key even when
+  the value refers to it. That is why the tree has its own node type,
+  `scout/html`: `x/net/html`'s with a place for that list.
+- `weakList` and `nodeList` list objects without keeping them, for the few
+  places that visit all (images waiting for a download, media elements).
+  What must go on without a reference, such as a playing audio element,
+  is held by what runs it (`htmlState.busyMedia`, timers).
+- State a cache depends on counts its changes (`stateMap`).
+- A realm's compiled scripts and their inline caches belong to the realm.
+  The runtime, which lives as long as the tab, wipes its empty stacks after
+  each task.
+- `append(s[:i:i], s[i+1:]...)` keeps the array when it drops the only
+  element; `without` does not.
+
+`TestDiscarded` and `TestPagesFreed` check this: give new features a line
+there.
 
 ## Classes (context.go)
 
@@ -153,16 +228,47 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   (with `LoadImages`, or when the page is painted; not `loading=lazy`
   ones) it finds are fetched ahead, once per URL; the first element
   asking for one of those URLs takes its download, and painting takes the
-  images' (image_loader.go). The whole response body is fetched
-  before parsing starts. XML documents are still parsed whole and
+  images' (image_loader.go). With `LoadImages` the images of a document
+  share their downloads (image_resource.go): elements, `new Image()`,
+  hints and painting. Lazy ones download when the viewport comes near
+  (html_image_lazy.go), and a source set is chosen from by the display's
+  density, again when the viewport or the density changes. The whole
+  response body is fetched before parsing starts. XML documents are still parsed whole and
   replayed node by node (`loadTree`).
+- **Style sheets that load** (css_link.go) never block the event loop: a
+  script that measures sees the page without them. The scripts after a sheet
+  the parser inserted wait for it (`cssBlocksScripts`: parsing-blocking and
+  deferred ones), the parser waits at one in the body (`cssPauseParser`), and
+  the page is not rendered before those of its head are there
+  (`cssRenderBlocking`); a sheet blocks as long as those it imports. As the
+  last one arrives, `cssArrived` has these go on, each in a task, and then
+  fires the load event. A frame that is not to be rendered yet leaves its
+  place empty.
 - **Classic page scripts** run with `Realm.RunScript`. They are compiled per
   runtime, so page code does not intern names in the process-global atom
-  table. The browser's own polyfills are compiled once with
-  `js.CompileBuiltin` (`polyfillPrograms`) and run in every realm; internal
-  snippets run with `Realm.RunBuiltin`. Either way their functions print as
-  native code and their frames stay out of `Error.stack`, as Chrome's
-  platform code does.
+  table. The platform's own files (`polyfillFiles`) are compiled once, on
+  first use, with `js.CompileBuiltin`; internal snippets run with
+  `Realm.RunBuiltin`. Either way their functions print as native code and
+  their frames stay out of `Error.stack`, as Chrome's platform code does,
+  and the members of their classes are enumerable, as WebIDL has them.
+- **Platform files run when a page needs them** (platformfiles.go). A
+  window's realm runs the lazy ones (IndexedDB, WebGL, WebRTC, media, SVG's
+  interfaces...) when something first uses a property they define. Until
+  then the property is a placeholder of a `js.LazyGroup`, in its place and
+  with its attributes, so a page can't tell. Workers run every file.
+  - `platformfiles.txt` says what each file reads and defines. After a
+    change run `UPDATE_PLATFORMFILES=1 go test ./browser -run
+    'TestPlatformFiles$'`; the test fails when the table is stale.
+    `TestLazyRealm` compares whole realms with and without lazy files.
+  - A file gets the globals it uses by name, as they were before the page's
+    scripts: a page that replaces `Promise` or `Object.keys` changes nothing
+    in the platform. So write `Blob`, not `G.Blob`; `G` is for accessors
+    (`G.document`) and definitions. `N.global(name)` gives what a later or a
+    lazy file defines, `N.hasRun(file)` says whether that file ran, so that
+    a brand check need not run it.
+  - A lazy file may only change the window, `N`, `N.realmDecoders` and the
+    objects the table names. Anything else belongs in a file that always
+    runs.
 - **ES modules** are native.
   - `runModule` calls `Realm.LoadModule`.
   - The runtime's `ModuleFetcher` is `Page.fetchModule`. It resolves the
@@ -177,6 +283,32 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
     unique.
 - Error messages keep Chromium's wording: the class layer, `v8Message`,
   and the engine's own messages.
+
+## Frames and observers
+
+- `rendering.go` makes a document's frames: animation frame callbacks, which
+  all get the frame's time, then the observers of its layout. They lie on a
+  60 Hz grid from the time origin, and one is made only when callbacks or
+  observers wait for it. `Context.addTask` runs Go code from the timer queue.
+- `ResizeObserver` and `IntersectionObserver` (`observers.js`) look at the
+  layout in a frame. `Page.checkLayouts` compares, after every task, the
+  counts of what a layout depends on (`layoutGen`: mutations, sheets, element
+  states, scroll positions, fonts, the viewport, and those of the enclosing
+  documents), so a document at rest makes no frames, whatever changed it.
+  `observe.go` measures boxes and intersections on the layout itself;
+  observers of a page whose layout is slow wait in between (`observeRest`).
+  While animations run they look every few frames, from timers that
+  `Page.WaitIdle` does not wait for (`jsTimer.quiet`).
+- Mutation observers (`mutation_observer.go`) are registered at the nodes they
+  observe, as in the DOM standard: a change looks at the nodes above it only,
+  and an observer goes with its nodes.
+- `Page.SetVisible(false)` hides a page, as the desktop app does for the tabs
+  behind and a minimized window: `visibilitychange`, no frames, and after
+  10 s script timers at whole seconds only, unless it plays sound.
+  `testdata/observers` has pages with what Chrome logs for them.
+- A cross-origin document in a frame is told the size of its viewport in the
+  outer document's frames (`sizeFrames`), so reading its own layout does not
+  lay out the page around it. Painting uses the size of the moment.
 
 ## What pages see
 
@@ -244,10 +376,24 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   language (`navigator.language`) as the default locale
   (`Runtime.SetLocale` in jsruntime.go). `Intl` is the engine's
   (js/internal/intl), with Chrome's locale lists and data, and is
-  realized per realm on first use; the IDL fixup (idl.js) leaves it alone
-  for that reason.
-- Requests carry what Chrome sends: client hints, fetch metadata
-  (fetch_metadata.go) and per-destination Accept headers.
+  realized per realm on first use.
+- Requests carry what Chrome sends: fetch metadata (fetch_metadata.go),
+  per-destination Accept headers, the referrer that the policy allows, and
+  the client hints a site asked for with Accept-CH, delegated to others
+  with Permissions-Policy, a navigation again if a Critical-CH hint was
+  missing (client_hints.go).
+- Responses may come in gzip, deflate, Brotli or Zstandard
+  (content_coding.go, internal/codec). Bodies of `fetch` and
+  `XMLHttpRequest` are read as they arrive (fetch_stream.go); a response
+  that is complete within a moment is handed over whole.
+- Scripts' requests to other origins follow CORS (cors.go): a preflight
+  goes ahead of one that a form or link could not make, redirects are
+  checked, and documents without an address of their own (srcdoc, blank,
+  sandboxed) request with the origin they have.
+- `Options.Device` is the computer a person uses the browser on (device.go):
+  its cores, memory and system version. `Page.SetWindow` tells where the
+  window is and what screen it is on. Without them, a page sees the
+  profile's.
 - `performance.now()` is coarsened to 100 µs.
 
 `fingerprint_test.go` and `fetch_metadata_test.go` check these against

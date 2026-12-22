@@ -6,6 +6,7 @@ package browser
 // styles, layers, specificity and order.
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"net/url"
@@ -16,9 +17,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -28,26 +29,30 @@ type cssState struct {
 
 	// <style>/<link> element -> its current sheet
 	elemSheets map[*html.Node]*cssSheet
-	links      map[*html.Node]*cssLinkState
+	// what the texts of the sheets parse to (css_contents.go)
+	contents    map[cssContentsKey]weak.Pointer[cssContents]
+	contentsMax int
+	links       map[*html.Node]*cssLinkState
 	// document or shadow root -> adopted sheets
-	adopted    map[*html.Node][]*cssSheet
-	adoptedArr map[*html.Node]*js.Object
+	adopted    nodeMap[[]*cssSheet]
+	adoptedArr nodeMap[*js.Object]
 
-	sheetObjs  map[*js.Object]*cssSheet
-	ruleObjs   map[*js.Object]*cssRule
-	listObjs   map[*html.Node]*js.Object // StyleSheetList per root
-	mediaObjs  map[*js.Object]*cssMediaList
-	ruleLists  map[*js.Object]*cssRuleList
-	sheetLists map[*js.Object]*cssStyleSheetList
-	declObjs   map[*js.Object]*cssStyleDecl
-	inlineObjs map[*html.Node]*js.Object
+	sheetObjs  js.ObjectMap[*cssSheet]
+	ruleObjs   js.ObjectMap[*cssRule]
+	listObjs   nodeMap[*js.Object] // StyleSheetList per root
+	mediaObjs  js.ObjectMap[*cssMediaList]
+	ruleLists  js.ObjectMap[*cssRuleList]
+	sheetLists js.ObjectMap[*cssStyleSheetList]
+	declObjs   js.ObjectMap[*cssStyleDecl]
+	inlineObjs nodeMap[*js.Object]
 
 	// cascade cache
 	cacheKey cssCacheKey
 	scopes   map[*html.Node]*cssScope
 	// compiled scopes by their sheets: roots with the same sheets share
 	// one (cssScopeFor)
-	compiled     map[string]*cssScope
+	compiled     map[string]*cssScope                    // the compiled rules by cssScopeKey
+	scopesMax    int                                     // (cssForgetScopes)
 	styles       map[*html.Node]*cssElemStyle            // element styles
 	blooms       map[*html.Node]*cssBloomEntry           // ancestor filters (css_match.go)
 	pseudoStyles map[*html.Node]map[string]*cssElemStyle // by element, then pseudo-element
@@ -61,23 +66,29 @@ type cssState struct {
 	// elements whose dropped styles still have their matched rules: only
 	// what they inherit may have changed (cssInvalidator.dropInherited)
 	matchKept map[*html.Node]bool
+	rematch   bool // they are matched again nevertheless: other query containers
 	// styles that other rules dropped before they were computed again:
 	// no computed value is reusable, but a transition starts from them
 	// (the before-change style, CSS Transitions 1 §3)
 	befores     map[*html.Node]*cssElemStyle
 	share       map[cssShareKey]*cssVals // shared computed values (cssShare)
-	inline      map[*html.Node]*cssInlineCache
-	hints       map[*html.Node]*cssInlineCache // presentational hints (css_hints.go)
-	hintBlocks  map[string]*cssDeclBlock       // hint blocks by text
+	inline      nodeMap[*cssInlineCache]
+	hints       nodeMap[*cssInlineCache] // presentational hints (css_hints.go)
+	hintBlocks  map[string]*cssDeclBlock // hint blocks by text
 	quirkBlocks map[string]*cssDeclBlock
 	// style invalidation (css_invalidate.go)
 	accounted  int  // the mutationVersion the cached styles reflect
 	dropAll    bool // a mutation dropped every style
-	sheetEpoch int  // bumped when a tree's <style>/<link> elements may have changed
+	stale      bool // the sheets of a scope may have changed (cssScope.stale)
+	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
+	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
 	validMut   int  // mutationVersion at the last validation
 	formState  bool // a compiled selector reads form state (cssFormFingerprint)
 	layoutSize int  // elements in the last layout (layout.go)
 	pinned     bool // validated for a layout pass (layout.go)
+	// while pinned: the elements that match the start of an @scope, of an
+	// element and its ancestors, the nearest first (cssStartRoots)
+	startRoots map[cssScopeRootsKey][]*html.Node
 	// the elements whose styles were dropped since the last layout began
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
@@ -86,11 +97,14 @@ type cssState struct {
 
 	ruleSeq    int
 	registered map[string]*cssRegProp
-	delays     int // load-event delays held by style sheet loads
-	inflight   int // style sheet downloads not applied yet (css_link.go)
+	delays     int      // load-event delays held by style sheet loads
+	inflight   int      // style sheet downloads not applied yet (css_link.go)
+	waiting    []func() // for the sheets that block scripts (cssWhenUnblocked)
 	anim       *cssAnimState
-	animRules  bool // a sheet or style attribute declares animations
-	transRules bool // a sheet or style attribute declares transitions (css_anim.go)
+	animRules  bool     // a sheet or style attribute declares animations
+	transRules bool     // a sheet or style attribute declares transitions (css_anim.go)
+	animDirty  cssDirty // for cssAnimUpdate
+	transDirty cssDirty // for cssTransFlush
 	imports    []*cssImportFetch
 	cq         cssCQ // container queries (css_container.go)
 	// the page's color schemes (css_scheme.go), known until a <meta>
@@ -123,28 +137,76 @@ func (c *Context) cssState() *cssState {
 		c.css = &cssState{
 			elemSheets: map[*html.Node]*cssSheet{},
 			links:      map[*html.Node]*cssLinkState{},
-			adopted:    map[*html.Node][]*cssSheet{},
-			adoptedArr: map[*html.Node]*js.Object{},
-			sheetObjs:  map[*js.Object]*cssSheet{},
-			ruleObjs:   map[*js.Object]*cssRule{},
-			listObjs:   map[*html.Node]*js.Object{},
-			mediaObjs:  map[*js.Object]*cssMediaList{},
-			ruleLists:  map[*js.Object]*cssRuleList{},
-			sheetLists: map[*js.Object]*cssStyleSheetList{},
-			declObjs:   map[*js.Object]*cssStyleDecl{},
-			inlineObjs: map[*html.Node]*js.Object{},
-			inline:     map[*html.Node]*cssInlineCache{},
 		}
 	}
 	return c.css
 }
 
-// cssChanged invalidates the cascade after a CSSOM change.
+// cssChanged invalidates the cascade after a change that any rule or
+// computed value may depend on: a declaration changed in place, a property
+// registered, another color scheme...
 func (c *Context) cssChanged() {
-	st := c.cssState()
-	st.version++
+	c.cssState().resets++
+	c.cssSheetsMoved()
+}
+
+// cssSheetsMoved notes that sheets came, went or changed: what depends on
+// any of them follows (fonts, animations, the layout).
+func (c *Context) cssSheetsMoved() {
+	c.cssState().version++
 	c.layoutCache = nil
 	c.cssAnimSchedule()
+}
+
+// cssSheetChanged invalidates the trees s styles after its rules changed,
+// or after it came, went, or was enabled or disabled. Other rules match,
+// but the declarations of the rules that stay are the same: elements for
+// which the same ones match keep their computed values.
+func (c *Context) cssSheetChanged(s *cssSheet) {
+	st := c.cssState()
+	c.cssSheetsMoved()
+	s.rev++
+	for s.ownerRule != nil && s.ownerRule.sheet != nil {
+		s = s.ownerRule.sheet // (@import)
+		s.rev++
+	}
+	var owner *html.Node
+	if s.ownerNode != nil {
+		owner = rootOf(s.ownerNode)
+		c.cssTreeChanged(owner)
+	}
+	for root, sc := range st.scopes {
+		if root != owner && slices.Contains(sc.sheets, s) {
+			c.cssTreeChanged(root)
+		}
+	}
+}
+
+// cssTreeChanged notes that the sheets of a tree (a document's or a shadow
+// root's) may have changed. Before a style is read again, those that they
+// decide otherwise are dropped (cssSheetsChanged).
+func (c *Context) cssTreeChanged(root *html.Node) {
+	st := c.cssState()
+	if sc := st.scopes[root]; sc != nil {
+		sc.stale, st.stale = true, true
+		return
+	}
+	c.cssTreeDropped(root) // (no style knows its rules)
+}
+
+// cssTreeDropped drops the styles that the sheets of a tree may decide. A
+// shadow root's style its tree, its host and the host's children
+// (::slotted).
+func (c *Context) cssTreeDropped(root *html.Node) {
+	st := c.cssState()
+	if st.dropAll || st.accounted != c.mutationVersion {
+		return // every style is dropped already
+	}
+	if host := c.shadowHosts.get(root); host != nil {
+		c.cssDropTree(host)
+	} else {
+		st.dropAll = true
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -163,6 +225,9 @@ dialog:not([open]) { display: none; }
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }
 dialog:popover-open { display: block; }
 li { display: list-item; text-align: match-parent; }
+[contenteditable=""], [contenteditable=true i], [contenteditable=plaintext-only i] { -webkit-user-modify: read-write; overflow-wrap: break-word; line-break: after-white-space; }
+[contenteditable=plaintext-only i] { -webkit-user-modify: read-write-plaintext-only; white-space-collapse: preserve !important; }
+[contenteditable=false i] { -webkit-user-modify: read-only; }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: -webkit-center; }
@@ -170,6 +235,7 @@ colgroup { display: table-column-group; }
 col { display: table-column; }
 thead { display: table-header-group; vertical-align: middle; }
 tbody { display: table-row-group; vertical-align: middle; }
+table > tr { vertical-align: middle; }
 tfoot { display: table-footer-group; vertical-align: middle; }
 tr { display: table-row; vertical-align: inherit; }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
@@ -214,10 +280,21 @@ iframe { border: 2px inset; }
 img, video, canvas, iframe, embed, object, select { overflow: clip; overflow-clip-margin: content-box; }
 iframe, embed, object { overflow: clip !important; overflow-clip-margin: content-box !important; }
 input:not([type="image" i], [type="range" i], [type="checkbox" i], [type="radio" i]) { overflow: clip !important; overflow-clip-margin: 0px !important; }
-select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"], [size="1"]) option,
-select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
-img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size; }
+option { padding-block: 0 1px; padding-inline: 2px; white-space: nowrap; font-weight: normal; min-block-size: 1.2em; }
+optgroup { font-weight: bolder; }
+select option { min-block-size: 24px; }
+select optgroup, select hr { white-space: normal; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) :is(option, optgroup) { line-height: initial !important; min-block-size: 1.2em; white-space: nowrap; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { min-block-size: 0; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup option { padding-inline-start: 20px; }
+optgroup::before { content: attr(label); display: block; min-block-size: 1.2em; padding-block: 0 1px; padding-inline: 2px; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) hr { white-space: nowrap; border: none; margin: 0.5em 0 0; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); }
+img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
+dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog:modal::backdrop { position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.1); }
+[popover]:popover-open::backdrop { position: fixed; inset: 0; pointer-events: none !important; background-color: transparent !important; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
@@ -247,7 +324,7 @@ button, input[type=button i], input[type=submit i], input[type=reset i] { text-a
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
 textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
 select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
-select[multiple], select[size]:not([size="0"]):not([size="1"]) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; overflow-inline: hidden; overflow-block: scroll; }
 input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
 button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
@@ -289,12 +366,11 @@ func cssStyleTypeOK(n *html.Node) bool {
 // cssOwnerSheets lists the sheets of a tree root in order: <style> and
 // <link> sheets in tree order, then adopted sheets.
 func (c *Context) cssOwnerSheets(root *html.Node) []*cssSheet {
-	c.cssSettle()
 	if root == nil {
 		return nil
 	}
 	var out []*cssSheet
-	if c.inAnyDocument(root) || c.shadowHosts[root] != nil {
+	if c.inAnyDocument(root) || c.shadowHosts.get(root) != nil {
 		walkDescendants(root, func(n *html.Node) bool {
 			if n.Type != html.ElementNode {
 				return true
@@ -377,22 +453,88 @@ func (l *cssLayer) assignRanks(next *int) {
 }
 
 type cssEntry struct {
+	*cssSelInfo
+	block *cssDeclBlock
+	order int
+	layer *cssLayer
+	scope *cssScopeCond
+	cq    *cssContainerCond
+	base  *url.URL
+	ua    bool
+}
+
+// cssSelInfo is what follows from a selector alone, in whichever scope its
+// rule is compiled (cssComplexSel.info).
+type cssSelInfo struct {
 	sel      *cssComplexSel
-	compiled *selectorList
+	compiled *selectorList // nil: the selector is invalid
 	spec     cssSpecificity
 	pseudo   string
-	block    *cssDeclBlock
-	order    int
-	layer    *cssLayer
 	state    bool
-	ua       bool
 	host     bool // the selector can match the shadow host (from its own tree)
-	slotted  *cssComplexSel
-	scope    *cssScopeCond
-	cq       *cssContainerCond
-	base     *url.URL
-	starting bool
+	hostCtx  bool // it has a :host-context()
+	// how the selector of a rule in @scope depends on the scoping root
+	usesScope    bool // it has a :scope
+	scopeSubject bool // only the scoping root itself can match
+	slotted      *cssComplexSel
+	// of a ::slotted() rule: what the slotted element matches (nil: nothing);
+	// of a ::part() rule, the names of the part, and what it matches (nil:
+	// anything). The slot, or the host of the part, matches compiled.
+	slotArg  *selectorList
+	part     []string
+	partSel  *selectorList
 	anc      []uint64 // features needed among the ancestors (css_match.go)
+	features cssFeatures
+	keys     []string // of a rule not in @scope (cssComplexSel.keys)
+	has      []cssHasAnchor
+}
+
+// info returns the facts about the selector (cached).
+func (cs *cssComplexSel) info() *cssSelInfo {
+	if cs.facts != nil {
+		return cs.facts
+	}
+	e := &cssSelInfo{sel: cs}
+	cs.facts = e
+	text := cs.matchText()
+	compiled, err := compileSelector(text)
+	if err != nil {
+		return e
+	}
+	e.compiled, e.pseudo = compiled, cs.pseudoElement()
+	e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
+	e.anc = cssAncestorHashes(compiled)
+	e.spec = cs.specificity(0)
+	if len(compiled.sels) == 1 {
+		// the selector engine drops the invalid arguments of :is() and
+		// :where()
+		x := compiled.sels[0].spec
+		e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)).add(cs.omittedSpec())
+	}
+	if strings.Contains(strings.ToLower(text), ":defined") {
+		cssUsesDefined.Store(true)
+	}
+	e.state = cs.stateDependent()
+	for _, comp := range cs.compounds {
+		for _, s := range comp.simples {
+			if s.kind == cssSelPseudo && (s.name == "host" || s.name == "host-context") {
+				e.host = true
+			}
+			if strings.Contains(s.text, ":host-context") {
+				e.hostCtx = true
+			}
+		}
+	}
+	if pe, rest := cs.elsewhere(); pe != nil {
+		e.compileElsewhere(cs, pe, rest)
+	}
+	e.features = cssSelFeatures(compiled)
+	if e.part == nil && e.slotted != nil {
+		e.features |= cssSelFeatures(e.slotArg)
+	}
+	e.keys = cs.keys(false)
+	e.has = cssCollectHas(compiled, &cssHasAnchor{}, nil)
+	return e
 }
 
 type cssScopeCond struct {
@@ -409,6 +551,8 @@ type cssScope struct {
 	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
 	hostIdx    []int                // entries that may match the host
 	slotted    []int
+	parts      []int // entries with ::part()
+	partStates bool  // one has a state after it (::part(p):hover)
 	layers     *cssLayer
 	hasState   bool
 	hasForm    bool
@@ -419,27 +563,35 @@ type cssScope struct {
 	animIdx    []int      // entries whose block declares animations (css_anim.go)
 	anim       cssIndex   // of those
 	features   cssFeatures
-	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
-	states     []cssStateDep // compounds with element states (css_invalidate.go)
-	containers bool          // container-type or @container rules (css_container.go)
-	refs       *cssRefs      // names its selectors use (css_invalidate.go)
+	ancFeat    *cssAncFeat  // the features entries need among ancestors (css_match.go)
+	containers bool         // container-type or @container rules (css_container.go)
+	refs       *cssRefs     // names its selectors use (css_invalidate.go)
+	ix         *cssRefIndex // where they use them (css_invalidate_rules.go)
+	hostCtx    bool         // a selector has :host-context()
 	hasAnchors []cssHasAnchor
-	// the sheets it was compiled from, and whether each applied, to reuse
-	// it after DOM mutations that leave them alone
-	sheets     []*cssSheet
-	adopted    []*cssSheet
-	active     []bool
-	sheetEpoch int
+	// the sheets it was compiled from and what the rules depended on
+	// besides them (cssState.scopeKey), to reuse it when neither changed;
+	// stale: the tree's sheets may have changed since
+	sheets  []*cssSheet
+	adopted []*cssSheet
+	key     string
+	stale   bool
+	media   []cssMediaUse // the media queries around the rules (css_viewport.go)
+	order   int           // of the last rule in the cascade
 }
+
+// pin has the styles stay valid until unpin: nothing changes meanwhile.
+func (st *cssState) pin() { st.pinned, st.startRoots = true, nil }
+
+func (st *cssState) unpin() { st.pinned, st.startRoots = false, nil }
 
 func (c *Context) cssValidateCache() *cssState {
 	if c.css != nil && c.css.pinned {
 		return c.css // a layout pass: nothing changes meanwhile
 	}
-	c.cssSettle()
 	st := c.cssState()
 	vw, vh := c.viewport()
-	key := cssCacheKey{css: st.version, focused: c.focused, hovered: c.hovered,
+	key := cssCacheKey{css: st.resets, focused: c.focused, hovered: c.hovered,
 		pressed: c.pressed, t: c.target, vw: vw, vh: vh}
 	if st.scopes == nil || st.formState {
 		key.form = c.cssFormFingerprint()
@@ -448,20 +600,37 @@ func (c *Context) cssValidateCache() *cssState {
 	key.designMode = c.designMode
 	key.pageScheme = c.cssPageScheme()
 	if st.validMut != c.mutationVersion {
-		st.validMut = c.mutationVersion
+		st.validMut, st.looked = c.mutationVersion, 0
 		if !c.cssAdoptedUnchanged(st) {
-			st.version++ // the document's adoptedStyleSheets changed in place
-			key.css = st.version
+			// the document's adoptedStyleSheets changed in place
+			c.cssSheetsMoved()
+			c.cssTreeChanged(c.doc)
+		}
+	}
+	moved := false // an element state, a sheet or the viewport: what no mutation tells
+	if (vw != st.cacheKey.vw || vh != st.cacheKey.vh) && st.scopes != nil && !st.dropAll && st.accounted == c.mutationVersion {
+		c.cssViewportChanged(st, vw, vh)
+		moved = true
+	}
+	if st.stale {
+		st.stale = false
+		if same := key; st.scopes != nil {
+			same.focused, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
+			if same == st.cacheKey && !st.dropAll && st.accounted == c.mutationVersion {
+				if c.cssSheetsChanged(st); st.formState {
+					key.form = c.cssFormFingerprint()
+				}
+			}
 		}
 	}
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
+		moved = moved || key != st.cacheKey
 		// scopes only depend on the tree's sheets (cssScopeFor)
 		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
 			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
 		if rules {
-			// other sheets or another viewport: other rules (a shadow
-			// root attached or adopting sheets restyles its host's
-			// subtree only: cssShadowAttached, cssAdoptedChanged)
+			// another viewport or color scheme: other rules (other sheets
+			// change those of their tree only: cssTreeChanged)
 			st.scopes = map[*html.Node]*cssScope{}
 			st.compiled = nil
 			st.formState = c.cssFeaturesInUse(st)&cssFeatFormState != 0
@@ -481,13 +650,13 @@ func (c *Context) cssValidateCache() *cssState {
 			// dropped
 		default:
 			if rules {
-				// other rules or another viewport: no computed value is
+				// other values or another viewport: no computed value is
 				// reusable
 				st.dropForRules()
 				st.cq.nearest = nil
 			} else {
-				// a mutation or a state change: only which rules match
-				// changes
+				// other sheets, a mutation or a state change: only which
+				// rules match changes
 				st.keepStyles()
 			}
 			st.styles = map[*html.Node]*cssElemStyle{}
@@ -495,29 +664,22 @@ func (c *Context) cssValidateCache() *cssState {
 			st.share = nil
 			st.blooms = nil
 			st.droppedAll = true
+			st.changedAll()
 		}
 		st.cacheKey = key
 		st.accounted = c.mutationVersion
 		st.dropAll = false
 	}
+	if sc := st.scopes[c.doc]; sc != nil && sc.stale && !slices.Equal(sc.properties, c.cssTreeScope(st, c.doc).properties) {
+		st.dropValues()
+	}
 	if a := st.anim; a != nil {
-		if a.scheduled && !a.updating {
+		if (a.scheduled || moved) && !a.updating {
 			c.cssAnimRunUpdate(a) // animations the changes start
 		}
 		c.cssAnimTick(st)
 	}
 	return st
-}
-
-// sheetsParsed notes, after a layout or restyle pass, that the sheets
-// created during it are in the cache: a <style> element's sheet is made
-// when the scope of its tree is first compiled (cssStyleSheetFor), which
-// bumps the version, and the styles of that tree were computed with it.
-// Nothing else changes sheets while styles are pinned. Without this, the
-// next validation would take them for other sheets and drop every style:
-// the first layout of a page would be computed twice.
-func (st *cssState) sheetsParsed() {
-	st.cacheKey.css = st.version
 }
 
 // cssAdoptedUnchanged reports whether the document's adoptedStyleSheets
@@ -526,11 +688,11 @@ func (st *cssState) sheetsParsed() {
 func (c *Context) cssAdoptedUnchanged(st *cssState) bool {
 	same := true
 	for root, sc := range st.scopes {
-		if st.adoptedArr[root] == nil && len(sc.adopted) == 0 {
+		if st.adoptedArr.get(root) == nil && len(sc.adopted) == 0 {
 			continue
 		}
 		if !slices.Equal(c.cssAdoptedSheets(root), sc.adopted) {
-			if c.shadowHosts[root] == nil {
+			if c.shadowHosts.get(root) == nil {
 				same = false
 			} else {
 				c.cssAdoptedChanged(root)
@@ -553,42 +715,7 @@ func (c *Context) cssElemStateFingerprint() uint64 {
 
 // cssFormFingerprint summarizes form state selectors may depend on.
 func (c *Context) cssFormFingerprint() uint64 {
-	h := uint64(len(c.checkedState)*31 + len(c.selectedState)*17 + len(c.values)*7 + len(c.indeterminate)*3 + len(c.userValidity))
-	flags := func(m map[*html.Node]bool, salt uint64) {
-		for n, v := range m {
-			if v {
-				h += cssNodeHash(n) * salt
-			}
-		}
-	}
-	flags(c.checkedState, 3)
-	flags(c.selectedState, 5)
-	flags(c.indeterminate, 7)
-	flags(c.userValidity, 11)
-	if c.valueHashes == nil || len(c.valueHashes) > 2*len(c.values)+64 {
-		c.valueHashes = map[*html.Node]cssValueHash{} // (forget removed controls')
-	}
-	for n, v := range c.values {
-		// a string with the data and length of the one hashed is that
-		// string (the entry keeps it alive): long values are hashed once
-		e, ok := c.valueHashes[n]
-		if !ok || len(e.v) != len(v) || unsafe.StringData(e.v) != unsafe.StringData(v) {
-			x := cssNodeHash(n)
-			for i := 0; i < len(v); i++ {
-				x = (x ^ uint64(v[i])) * 0x100000001b3
-			}
-			e = cssValueHash{v, x}
-			c.valueHashes[n] = e
-		}
-		h += e.h
-	}
-	return h
-}
-
-// cssValueHash is a control value and its hash in cssFormFingerprint.
-type cssValueHash struct {
-	v string
-	h uint64
+	return c.checkedState.changes + c.selectedState.changes + c.indeterminate.changes + c.userValidity.changes + c.values.changes
 }
 
 // cssNodeHash mixes a node's address (state fingerprints).
@@ -607,7 +734,7 @@ var cssUAScope struct {
 
 func (c *Context) cssUAScope() *cssScope {
 	cssUAScope.once.Do(func() {
-		cssUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true)
+		cssUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true).shared()
 	})
 	return cssUAScope.scope
 }
@@ -620,7 +747,9 @@ svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
 `
 
-var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock { return cssParseInlineStyle("display: none !important", false) })
+var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
+	return cssParseInlineStyle("display: none !important", false).shared()
+})
 
 var cssSVGUAScope struct {
 	once  sync.Once
@@ -631,70 +760,102 @@ func (c *Context) cssSVGUAScope() *cssScope {
 	cssSVGUAScope.once.Do(func() {
 		s := &cssSheet{ua: true, loaded: true}
 		s.rules = cssParseSheetText(nil, s, cssSVGUA)
-		cssSVGUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{s}, true)
+		cssSVGUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{s}, true).shared()
 	})
 	return cssSVGUAScope.scope
 }
 
 func (c *Context) cssScopeFor(root *html.Node) *cssScope {
-	st := c.cssValidateCache()
-	sc := st.scopes[root]
-	if sc != nil && sc.sheetEpoch == st.sheetEpoch {
-		return sc
+	return c.cssTreeScope(c.cssValidateCache(), root)
+}
+
+func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
+	old := st.scopes[root]
+	if old != nil && !old.stale {
+		return old
 	}
 	sheets := c.cssAllSheets(root)
-	if sc != nil && len(sc.sheets) == len(sheets) {
-		same := true
-		for i, s := range sheets {
-			if s != sc.sheets[i] || sc.active[i] != (!s.disabled && c.cssMediaMatches(s.media)) {
-				same = false
-				break
-			}
-		}
-		if same {
-			sc.sheetEpoch = st.sheetEpoch
-			return sc
-		}
-	}
-	if sc != nil {
-		// other sheets: the computed styles change
-		st.dropForRules()
-		st.styles = map[*html.Node]*cssElemStyle{}
-		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
-		st.droppedAll = true
-		st.share = nil
+	key := c.cssScopeKey(sheets)
+	if old != nil && old.key == key {
+		old.stale = false
+		return old
 	}
 	// roots with the same sheets (the shadow roots of a component's
 	// instances, which adopt the same sheets) share the compiled rules, as
 	// Blink shares a sheet's rule set: a copy gets its own root's fields
-	key := make([]byte, 0, 20*len(sheets))
-	for _, s := range sheets {
-		key = fmt.Appendf(key, "%p%t,", s, !s.disabled && c.cssMediaMatches(s.media))
-	}
-	if base := st.compiled[string(key)]; base != nil {
+	var sc *cssScope
+	if base := st.compiled[key]; base != nil {
 		cp := *base
 		sc = &cp
-		sc.root = root
+		sc.root, sc.stale = root, false
 	} else {
-		sc = cssCompileScope(c, root, sheets, false)
+		if sc = c.cssExtendScope(st, old, sheets, key); sc == nil {
+			sc = cssCompileScope(c, root, sheets, false)
+		}
+		sc.key = key
+		c.cssForgetScopes(st)
 		if st.compiled == nil {
 			st.compiled = map[string]*cssScope{}
 		}
-		st.compiled[string(key)] = sc
+		st.compiled[key] = sc
 	}
 	sc.sheets = sheets
 	sc.adopted = c.cssAdoptedSheets(root)
-	sc.active = make([]bool, len(sheets))
-	for i, s := range sheets {
-		sc.active[i] = !s.disabled && c.cssMediaMatches(s.media)
-	}
-	sc.sheetEpoch = st.sheetEpoch
 	st.scopes[root] = sc
+	if old != nil {
+		st.version++
+		if old.containers || sc.containers {
+			st.cq.nearest = nil
+		}
+	}
 	if sc.features&cssFeatFormState != 0 && !st.formState {
 		st.formState = true
 		st.cacheKey.form = c.cssFormFingerprint()
 	}
 	return sc
+}
+
+// cssScopeKey identifies what the rules of sheets are compiled from: the
+// sheets as they are now, which of them apply, and where a <style> element
+// is, which the @scope rules in it are about.
+func (c *Context) cssScopeKey(sheets []*cssSheet) string {
+	key := make([]byte, 0, 40*len(sheets))
+	for _, s := range sheets {
+		if s.contents != nil {
+			// (as every sheet with this text)
+			key = fmt.Appendf(key, "%p.%t,", s.contents, !s.disabled && c.cssMediaMatches(s.media))
+			continue
+		}
+		var in *html.Node
+		if s.ownerNode != nil {
+			in = s.ownerNode.Parent
+		}
+		key = fmt.Appendf(key, "%p.%d%t%p,", s, s.rev, !s.disabled && c.cssMediaMatches(s.media), in)
+	}
+	return string(key)
+}
+
+// cssForgetScopes forgets the compiled rules of trees that are gone, and
+// of sheets no tree has any more, when there are twice as many as there
+// were left the last time.
+func (c *Context) cssForgetScopes(st *cssState) {
+	if len(st.scopes)+len(st.compiled) < st.scopesMax {
+		return
+	}
+	used := map[string]bool{}
+	for root, sc := range st.scopes {
+		if host := c.shadowHosts.get(root); host != nil && !c.isConnected(host) {
+			delete(st.scopes, root)
+			continue
+		}
+		used[sc.key] = true
+	}
+	for key := range st.compiled {
+		if !used[key] {
+			delete(st.compiled, key)
+		}
+	}
+	st.scopesMax = 2*(len(st.scopes)+len(st.compiled)) + 16
 }
 
 type cssCompiler struct {
@@ -710,17 +871,49 @@ type cssCompiler struct {
 }
 
 func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *cssScope {
-	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs()}
+	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs(), ix: &cssRefIndex{}}
 	cc := &cssCompiler{c: c, sc: sc, ua: ua}
+	cc.addSheets(sheets)
+	return sc
+}
+
+// cssExtendScope compiles the rules of sheets by adding to those of old,
+// whose sheets they are but for more at the end: a page whose body has a
+// style sheet for each of its parts gets them one after the other. It
+// returns nil if that is not what changed. old can't be used any more.
+func (c *Context) cssExtendScope(st *cssState, old *cssScope, sheets []*cssSheet, key string) *cssScope {
+	if old == nil || old.key == "" || len(old.sheets) >= len(sheets) || !strings.HasPrefix(key, old.key) || st.compiled[old.key] == nil {
+		return nil
+	}
+	for _, sc := range st.scopes {
+		if sc != old && sc.key == old.key {
+			return nil // (it shares the rules)
+		}
+	}
+	delete(st.compiled, old.key)
+	sc := new(cssScope)
+	*sc = *old
+	sc.stale = false
+	if old.ancFeat != nil {
+		// (the filters made before don't have the features to come)
+		sc.ancFeat = &cssAncFeat{m: old.ancFeat.m}
+	}
+	cc := &cssCompiler{c: c, sc: sc, order: sc.order}
+	cc.addSheets(sheets[len(old.sheets):])
+	return sc
+}
+
+// addSheets adds the rules of sheets after those there are.
+func (cc *cssCompiler) addSheets(sheets []*cssSheet) {
 	for _, s := range sheets {
-		if s.disabled || !c.cssMediaMatches(s.media) {
+		if s.disabled || !cc.mediaMatches(s.media) {
 			continue
 		}
-		cc.addRules(s.rules, s, sc.layers, nil, nil, 0)
+		cc.addRules(s.rules, s, cc.sc.layers, nil, nil, 0)
 	}
 	next := 0
-	sc.layers.assignRanks(&next)
-	return sc
+	cc.sc.layers.assignRanks(&next)
+	cc.sc.order = cc.order
 }
 
 func (cc *cssCompiler) addRules(rules []*cssRule, sheet *cssSheet, layer *cssLayer, parents []*cssComplexSel, scope *cssScopeCond, depth int) {
@@ -746,7 +939,7 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 		// (in @scope, parents is cssScopeParents: :where(:scope))
 		cc.addBlock(parents, r.decls, r, sheet, layer, scope, true)
 	case cssRuleMedia:
-		if cc.c.cssMediaMatches(r.media) {
+		if cc.mediaMatches(r.media) {
 			cc.addRules(r.children, sheet, layer, parents, scope, depth+1)
 		}
 	case cssRuleSupports:
@@ -819,11 +1012,10 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			cc.sc.features |= cssSelFeatures(l)
 			cc.sc.refs.add(l)
 			cc.sc.collectHas(l)
-			cc.sc.states = cssCollectStates(l, stateAny, nil, cc.sc.states)
 		}
 		cc.addRules(r.children, sheet, layer, cssScopeParents, cond, depth+1)
 	case cssRuleImport:
-		if r.importSheet == nil || !r.importSheet.loaded || !cc.c.cssMediaMatches(r.media) {
+		if r.importSheet == nil || !r.importSheet.loaded || !cc.mediaMatches(r.media) {
 			return
 		}
 		if r.supportsText != "" && !cssSupportsCondition(r.supportsText) {
@@ -860,26 +1052,19 @@ func cssIsScopeParents(parents []*cssComplexSel) bool {
 
 // resolvedSelectors returns the rule's selectors made absolute (cached).
 func (r *cssRule) resolvedSelectors(parents []*cssComplexSel) []*cssComplexSel {
-	if scoped := cssIsScopeParents(parents); parents == nil || scoped {
-		// (a rule is either at the top or in an @scope: the cache holds one)
-		if r.resolvedFor == r.sel && r.resolved != nil {
-			return r.resolved
-		}
-		var out []*cssComplexSel
-		for _, cs := range r.sel.list {
-			if scoped {
-				out = append(out, cs.resolveScoped()...)
-			} else {
-				out = append(out, cs.resolveNesting(nil)...)
-			}
-		}
-		r.resolved, r.resolvedFor = out, r.sel
-		return out
+	if r.resolvedFor == r.sel && r.resolved != nil && len(parents) == len(r.resolvedIn) && (len(parents) == 0 || &parents[0] == &r.resolvedIn[0]) {
+		return r.resolved
 	}
+	scoped := cssIsScopeParents(parents)
 	var out []*cssComplexSel
 	for _, cs := range r.sel.list {
-		out = append(out, cs.resolveNesting(parents)...)
+		if scoped {
+			out = append(out, cs.resolveScoped()...)
+		} else {
+			out = append(out, cs.resolveNesting(parents)...)
+		}
 	}
+	r.resolved, r.resolvedFor, r.resolvedIn = out, r.sel, parents
 	return out
 }
 
@@ -904,6 +1089,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 			}
 		}
 	}
+	animates := !cc.ua && cssBlockAnimates(b)
 	var base *url.URL
 	if sheet != nil && !sheet.ua {
 		// (once per sheet: the document base URL is looked up in the tree)
@@ -917,70 +1103,43 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 	}
 	for _, cs := range sels {
-		text, compiled, err := cs.compiled()
-		if err != nil {
+		info := cs.info()
+		if info.compiled == nil {
 			continue
 		}
-		e := &cssEntry{sel: cs, compiled: compiled, pseudo: cs.pseudoElement(), block: b, order: cc.order,
-			layer: layer, ua: cc.ua, scope: scope, base: base, cq: cc.cq}
-		cc.sc.features |= cssSelFeatures(compiled)
-		cc.sc.refs.add(compiled)
-		cc.sc.collectHas(compiled)
-		cc.sc.states = cssCollectStates(compiled, stateSelf, nil, cc.sc.states)
-		e.anc = cssAncestorHashes(compiled)
+		e := &cssEntry{cssSelInfo: info, block: b, order: cc.order, layer: layer, ua: cc.ua, scope: scope, base: base, cq: cc.cq}
+		cc.sc.features |= e.features
+		cc.sc.refs.add(e.compiled)
+		cc.sc.hasAnchors = append(cc.sc.hasAnchors, e.has...)
+		cc.sc.hasState = cc.sc.hasState || e.state
+		cc.sc.hostCtx = cc.sc.hostCtx || e.hostCtx
 		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
 			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
 		}
 		for _, h := range e.anc {
 			cc.sc.ancFeat.m[h] = struct{}{}
 		}
-		e.spec = cs.specificity(0)
-		if len(compiled.sels) == 1 {
-			// the selector engine drops the invalid arguments of :is() and
-			// :where(); matchText leaves out pseudo-elements, (0,0,1) each
-			x := compiled.sels[0].spec
-			pe := 0
-			if e.pseudo != "" {
-				pe = 1 + strings.Count(e.pseudo, "::")
-			}
-			e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)+pe)
-		}
-		if strings.Contains(strings.ToLower(text), ":defined") {
-			cssUsesDefined.Store(true)
-		}
-		e.state = cs.stateDependent()
-		if e.state {
-			cc.sc.hasState = true
-		}
-		for _, comp := range cs.compounds {
-			for _, s := range comp.simples {
-				if s.kind == cssSelPseudo && (s.name == "host" || s.name == "host-context") {
-					e.host = true
-				}
-				if s.kind == cssSelPseudoElt && s.name == "slotted" {
-					e.slotted = cs
-				}
-				if e.state && s.kind == cssSelPseudoElt && len(s.sub) > 0 {
-					// a state in the argument of ::slotted() or ::part(),
-					// which the compiled selector leaves out
-					for g := range stateCount {
-						cc.sc.states = append(cc.sc.states, cssStateDep{group: uint8(g), reach: stateAny})
-					}
-				}
-			}
-		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
-		keys := cs.keys(scope != nil)
-		if !cc.ua && cssBlockAnimates(b) {
+		keys := e.keys
+		if scope != nil {
+			keys = cs.keys(true)
+		}
+		if animates {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
-			if e.slotted != nil || e.host {
+			if e.slotted != nil || e.part != nil || e.host {
 				cc.sc.anim.add("", idx) // the key is not the element's
 			} else {
 				cc.sc.anim.addAll(keys, idx)
 			}
 		}
+		if e.part != nil {
+			cc.sc.parts = append(cc.sc.parts, idx)
+			cc.sc.partStates = cc.sc.partStates || e.partSel != nil
+			continue
+		}
 		if e.slotted != nil {
+			cc.sc.refs.add(e.slotArg)
 			cc.sc.slotted = append(cc.sc.slotted, idx)
 			continue
 		}
@@ -1157,8 +1316,26 @@ type cssElemStyle struct {
 	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
 	vals       *cssVals      // computed values, maybe shared (cssShare)
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
+	dropped    bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
 	inProgress []string      // the properties being computed (cycles), innermost last
+	cyclic     []string      // those of them in a cycle
+
+	// the values of custom properties inherited so far. (Not in vals: the
+	// elements that share those may be below others that declare them, when
+	// no declaration of theirs reads them.)
+	inherited map[string]string
+	// env tells apart, for the elements that inherit from this one and one
+	// with the same vals, other values of the custom properties inherited
+	env *cssEnv
+	// changed are the properties whose values changed with those of an
+	// ancestor, though the element matches the same declarations; kept that
+	// elements that inherit from this one kept their styles (cssDeclWalk)
+	changed map[string]bool
+	kept    bool
 }
+
+// cssEnv is an identity (cssElemStyle.env).
+type cssEnv struct{ _ byte }
 
 // begin marks prop as being computed, reporting false when it is already
 // (a cycle). The properties being computed at once are few (a value
@@ -1186,7 +1363,12 @@ func (es *cssElemStyle) end(prop string) {
 // cssVals holds the computed values of an element (and of its custom
 // properties, cssInvalidCustom for one invalid at computed-value time),
 // filled as they are asked for.
-type cssVals struct{ m map[string]string }
+type cssVals struct {
+	m    map[string]string
+	view map[string]bool // those computed from the viewport's size (css_viewport.go)
+	// a child inherits one explicitly, of a property that is not inherited
+	given bool
+}
 
 // cssInvalidCustom marks a custom property invalid at computed-value time.
 const cssInvalidCustom = "\x00"
@@ -1229,17 +1411,20 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 			}
 		}
 	}
-	if old != nil && st.matchKept[n] {
+	if old != nil && st.matchKept[n] && !st.rematch {
 		es.matched = old.baseMatched()
 	} else {
 		es.matched = c.cssMatch(n, pseudo)
 	}
-	es.parent = c.cssParentStyle(es)
+	if es.parent = c.cssParentStyle(es); es.parent != nil {
+		es.env = es.parent.env
+	}
 	if st.anim != nil || st.transRules {
 		c.cssAnimApply(st, es, before)
 	}
 	if old != nil && st.reuseStyle(old, es) {
-		old.parent = es.parent
+		old.parent, old.matched, old.base = es.parent, es.matched, es.base // (the rules' order may be another)
+		old.dropped, old.kept, old.env = false, false, es.env
 		st.putStyle(old)
 		return old
 	}
@@ -1247,6 +1432,9 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 		c.cssShare(st, es)
 	}
 	if old != nil {
+		if old.kept {
+			c.cssReparent(old, es)
+		}
 		st.standIn(old, es)
 	}
 	return es
@@ -1284,19 +1472,87 @@ func (st *cssState) takeStale(n *html.Node, pseudo string) *cssElemStyle {
 // changes discard the dropped styles. Keeping the old style keeps its
 // computed values, and the layout styles mapped from it (layout_style.go).
 func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
-	return st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
+	return old.changed == nil && st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
 }
 
+// cssSameMatched reports whether two lists have the same declarations in the
+// same order of the cascade.
 func cssSameMatched(a, b []cssMatched) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !a[i].same(&b[i]) {
 			return false
 		}
 	}
+	return cssSameLayers(a, b)
+}
+
+// same reports whether two lists of declarations have the same one in m and
+// x. A sheet more or less gives the rules of the others another number and
+// rank (order and layer). Each list is in the rules' order.
+func (m *cssMatched) same(x *cssMatched) bool {
+	return m.block == x.block && m.ua == x.ua && m.ctx == x.ctx && m.inline == x.inline && m.spec == x.spec && m.anim == x.anim &&
+		m.prox == x.prox && (m.base == x.base || m.base != nil && x.base != nil && *m.base == *x.base)
+}
+
+// cssSameLayers reports whether the layers of the declarations of two lists
+// of the same length are in the same order.
+func cssSameLayers(a, b []cssMatched) bool {
+	i := 0
+	for i < len(a) && a[i].layer == b[i].layer {
+		i++
+	}
+	if i == len(a) {
+		return true
+	}
+	for i := range a {
+		for j := range a[:i] {
+			if cmp.Compare(a[i].layer, a[j].layer) != cmp.Compare(b[i].layer, b[j].layer) {
+				return false
+			}
+		}
+	}
 	return true
+}
+
+// cssMatchedDiff returns the declarations of a that b does not have and
+// those of b that a does not have: all of both when those they share are in
+// another order.
+func cssMatchedDiff(a, b []cssMatched) []*cssMatched {
+	var out []*cssMatched
+	var as, bs []cssMatched // the shared ones
+	j := 0
+	for i := range a {
+		k := j
+		for k < len(b) && !a[i].same(&b[k]) {
+			k++
+		}
+		if k == len(b) {
+			out = append(out, &a[i])
+			continue
+		}
+		for ; j < k; j++ {
+			out = append(out, &b[j])
+		}
+		as, bs = append(as, a[i]), append(bs, b[k])
+		j = k + 1
+	}
+	for ; j < len(b); j++ {
+		out = append(out, &b[j])
+	}
+	if cssSameLayers(as, bs) {
+		return out // (one that moved is in it twice)
+	}
+	out = out[:0]
+	for i := range a {
+		out = append(out, &a[i])
+	}
+	for i := range b {
+		out = append(out, &b[i])
+	}
+	return out
 }
 
 // sameInherited reports whether es inherits the values old inherited:
@@ -1307,7 +1563,7 @@ func (st *cssState) sameInherited(old, es *cssElemStyle) bool {
 		return true
 	}
 	si, ok := st.standIns[es.parent]
-	return ok && si.old == old.parent && !cssInheritsAny(es.matched, si.changed)
+	return ok && si.old == old.parent && len(cssInherited(es.matched, si.changed)) == 0
 }
 
 // cssStandIn is a style replacing a dropped style old of the same element
@@ -1328,18 +1584,19 @@ func (st *cssState) standIn(old, es *cssElemStyle) {
 		return
 	}
 	changed := map[string]bool{}
-	for _, d := range [2][2][]cssMatched{{old.matched, es.matched}, {es.matched, old.matched}} {
-		for _, m := range d[0] {
-			if slices.Contains(d[1], m) {
-				continue // the same block in the same place of the cascade
+	for _, m := range cssMatchedDiff(old.matched, es.matched) {
+		for _, e := range m.block.longhands() {
+			if !cssChildBlind(e.name) {
+				return
 			}
-			for _, e := range m.block.longhands() {
-				if !cssChildBlind(e.name) {
-					return
-				}
-				changed[e.name] = true
-			}
+			changed[cssFamily(e.name)] = true
 		}
+	}
+	for name := range old.changed {
+		if !cssChildBlind(name) {
+			return
+		}
+		changed[cssFamily(name)] = true
 	}
 	if st.standIns == nil || len(st.standIns) >= cssMaxStale {
 		st.standIns = map[*cssElemStyle]cssStandIn{}
@@ -1364,21 +1621,28 @@ func cssChildBlind(prop string) bool {
 	return !strings.HasPrefix(prop, "text-decoration") && !strings.HasPrefix(prop, "container")
 }
 
-// cssInheritsAny reports whether the declarations may give one of props
-// the parent's value: inherit, or a var() that may give inherit.
-func cssInheritsAny(matched []cssMatched, props map[string]bool) bool {
-	if len(props) == 0 {
-		return false
-	}
-	for _, m := range matched {
-		for _, e := range m.block.longhands() {
-			if props[e.name] &&
-				(e.shorthand != "" || cssHasVarText(e.value) || strings.Contains(strings.ToLower(e.value), "inherit")) {
-				return true
-			}
+// cssReparent has the styles of the elements that inherit from the element
+// of old and kept theirs (cssInvalidator.styleAttr) inherit from es.
+func (c *Context) cssReparent(old, es *cssElemStyle) {
+	st, n := c.css, es.n
+	child := func(ch *html.Node) {
+		if s := st.styles[ch]; s != nil && s.parent == old {
+			s.parent = es
 		}
 	}
-	return false
+	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		child(ch)
+	}
+	if sr := c.shadowRoots.get(n); sr != nil {
+		for ch := sr.FirstChild; ch != nil; ch = ch.NextSibling {
+			child(ch)
+		}
+	}
+	if isSlot(n) {
+		for _, ch := range c.slottables(n) {
+			child(ch)
+		}
+	}
 }
 
 // cssNoShare turns style sharing off (tests compare with it).
@@ -1388,6 +1652,7 @@ var cssNoShare bool
 // parent's values and its matched declarations.
 type cssShareKey struct {
 	parent  *cssVals
+	env     *cssEnv
 	ns      string
 	matched string
 	cq      *html.Node // the nearest query container, on pages with any
@@ -1416,7 +1681,7 @@ func (c *Context) cssShare(st *cssState, es *cssElemStyle) {
 	}
 	ps := c.cssStyleOf(p, "")
 	ps.values()
-	k := cssShareKey{parent: ps.vals, ns: n.Namespace, matched: cssMatchedKey(es.matched)}
+	k := cssShareKey{parent: ps.vals, env: ps.env, ns: n.Namespace, matched: cssMatchedKey(es.matched)}
 	if c.cssUsesContainers(st) {
 		k.cq = c.cssNearestContainer(n)
 	}
@@ -1453,7 +1718,21 @@ func cssMatchedKey(ms []cssMatched) string {
 }
 
 func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
-	var out []cssMatched
+	// collected in a buffer, and kept at their size
+	buf := cssMatchBufs.Get().(*[]cssMatched)
+	out := c.cssMatchInto((*buf)[:0], n, pseudo)
+	matched := slices.Clip(slices.Clone(out))
+	clear(out)
+	*buf = out[:0]
+	cssMatchBufs.Put(buf)
+	return matched
+}
+
+var cssMatchBufs = sync.Pool{New: func() any { return new([]cssMatched) }}
+
+// cssMatchInto appends the declarations that match n (one of its
+// pseudo-elements) to out.
+func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []cssMatched {
 	connected := c.isConnected(n)
 	if n.Namespace == "svg" && pseudo == "" {
 		ua := c.cssSVGUAScope()
@@ -1511,8 +1790,8 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 	root := rootOf(n)
 	sc := c.cssScopeFor(root)
 	m := c.newSelMatcher(n, c.doc)
-	if c.shadowHosts[root] != nil {
-		m.host, m.hostRoot = c.shadowHosts[root], root
+	if c.shadowHosts.get(root) != nil {
+		m.host, m.hostRoot = c.shadowHosts.get(root), root
 	}
 	var bloom *cssBloom
 	st := c.css
@@ -1536,7 +1815,7 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		}
 	}
 	// a shadow host: its shadow tree's :host rules
-	if sr := c.shadowRoots[n]; sr != nil {
+	if sr := c.shadowRoots.get(n); sr != nil {
 		inner := c.cssScopeFor(sr)
 		hm := c.newSelMatcher(n, c.doc)
 		hm.host, hm.hostRoot = n, sr
@@ -1551,19 +1830,24 @@ func (c *Context) cssMatch(n *html.Node, pseudo string) []cssMatched {
 		}
 	}
 	// a slotted element: ::slotted() rules of the host's shadow tree
-	if p := n.Parent; p != nil && pseudo == "" {
-		if sr := c.shadowRoots[p]; sr != nil {
+	if p := n.Parent; p != nil {
+		if sr := c.shadowRoots.get(p); sr != nil {
 			if slot := c.cssAssignedSlot(n); slot != nil {
 				inner := c.cssScopeFor(sr)
 				hm := c.newSelMatcher(slot, c.doc)
 				hm.host, hm.hostRoot = p, sr
 				for _, i := range inner.slotted {
 					e := inner.entries[i]
-					if c.cssSlottedMatches(hm, e, n, slot) {
+					if e.pseudo == pseudo && c.cssSlottedMatches(hm, e, n, slot) {
 						out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
 					}
 				}
 			}
+		}
+	}
+	if m.host != nil {
+		if v, ok := getAttr(n, "part"); ok {
+			out = c.cssMatchParts(out, n, m.host, strings.Fields(v), pseudo)
 		}
 	}
 	// the style attribute
@@ -1582,6 +1866,16 @@ func (c *Context) cssEntryMatches(m *selMatcher, e *cssEntry, n *html.Node) bool
 // proximity of the match (cssMatched.prox). A rule in @scope matches with
 // :scope set to one of n's scoping roots, the nearest first.
 func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
+	ok, prox := c.cssEntrySelMatches(m, e, n)
+	if ok && e.cq != nil {
+		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
+	}
+	return ok, prox
+}
+
+// cssEntrySelMatches is cssEntryMatchesProx without the conditions of the
+// @container rules around the entry.
+func (c *Context) cssEntrySelMatches(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
 	var prox uint16
 	if e.scope == nil {
 		if !m.matchList(e.compiled, n) {
@@ -1589,8 +1883,24 @@ func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) 
 		}
 	} else {
 		top := m.scope
+		// Finding the scoping roots takes matching every ancestor: rule out
+		// what the selector or the element alone tells first.
+		if !e.usesScope && !m.matchList(e.compiled, n) {
+			return false, 0
+		}
+		if e.scopeSubject && !e.scope.rootIsScope {
+			root := c.cssIsScopeRoot(e.scope, n, m, top)
+			cssSetScope(m, top)
+			if !root {
+				return false, 0
+			}
+		}
 		ok := false
 		for _, r := range c.cssScopeRoots(e.scope, n, m, top) {
+			if !e.usesScope {
+				ok, prox = true, cssScopeProximity(r, n)
+				break
+			}
 			cssSetScope(m, r)
 			if m.matchList(e.compiled, n) {
 				ok, prox = true, cssScopeProximity(r, n)
@@ -1602,10 +1912,51 @@ func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) 
 			return false, 0
 		}
 	}
-	if e.cq != nil {
-		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
-	}
 	return true, prox
+}
+
+// selUsesScope reports whether a selector has a :scope anywhere.
+func selUsesScope(l *selectorList) bool {
+	if l == nil {
+		return false
+	}
+	for _, cs := range l.sels {
+		for _, comp := range cs.comps {
+			for i := range comp.simples {
+				if s := &comp.simples[i]; s.kind == skPseudo && s.pc == pcScope || selUsesScope(s.list) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// selSubjectIsScope reports whether all that a selector can match is the
+// :scope element: each of its alternatives has a :scope in its last
+// compound, itself or as all an :is() or :where() there takes.
+func selSubjectIsScope(l *selectorList) bool {
+	if l == nil || len(l.sels) == 0 {
+		return false
+	}
+	for _, cs := range l.sels {
+		if len(cs.comps) == 0 {
+			return false
+		}
+		found := false
+		last := cs.comps[len(cs.comps)-1]
+		for i := range last.simples {
+			s := &last.simples[i]
+			if s.kind == skPseudo && (s.pc == pcScope || (s.pc == pcIs || s.pc == pcWhere) && selSubjectIsScope(s.list)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // cssSetScope sets the element :scope matches.
@@ -1652,14 +2003,14 @@ func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, t
 			roots = append(roots, r)
 		}
 	} else {
-		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-			if c.cssIsScopeRoot(sc, p, m, top) {
-				roots = append(roots, p)
-			}
+		roots = c.cssStartRoots(sc, n, m, top)
+		if len(roots) == 0 || len(sc.end) == 0 && c.css.pinned {
+			cssSetScope(m, saved)
+			return roots // (nothing worth a memo)
 		}
 	}
 	if len(sc.end) > 0 {
-		out := roots[:0]
+		var out []*html.Node
 		for _, r := range roots {
 			cssSetScope(m, r)
 			limited := false
@@ -1682,6 +2033,37 @@ func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, t
 		m.scopeRoots = map[cssScopeRootsKey][]*html.Node{}
 	}
 	m.scopeRoots[key] = roots
+	return roots
+}
+
+// cssStartRoots returns n and its ancestors that match the start of an
+// @scope, the nearest first. A layout pass, which asks for one element
+// after the other, finds those of n's parent once.
+func (c *Context) cssStartRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, top *html.Node) []*html.Node {
+	if !c.css.pinned || m.host != nil || sc.parent != nil {
+		var roots []*html.Node
+		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
+			if c.cssIsScopeRoot(sc, p, m, top) {
+				roots = append(roots, p)
+			}
+		}
+		return roots
+	}
+	if n == nil || n.Type != html.ElementNode {
+		return nil
+	}
+	key := cssScopeRootsKey{sc, n}
+	roots, ok := c.css.startRoots[key]
+	if !ok {
+		roots = c.cssStartRoots(sc, n.Parent, m, top)
+		if c.cssIsScopeRoot(sc, n, m, top) {
+			roots = append([]*html.Node{n}, roots...)
+		}
+		if c.css.startRoots == nil {
+			c.css.startRoots = map[cssScopeRootsKey][]*html.Node{}
+		}
+		c.css.startRoots[key] = roots
+	}
 	return roots
 }
 
@@ -1708,35 +2090,124 @@ func (c *Context) cssIsScopeRoot(sc *cssScopeCond, p *html.Node, m *selMatcher, 
 	return false
 }
 
-func (c *Context) cssSlottedMatches(m *selMatcher, e *cssEntry, n, slot *html.Node) bool {
-	cs := e.slotted
-	last := cs.compounds[len(cs.compounds)-1]
-	var arg *cssComplexSel
-	for _, s := range last.simples {
-		if s.kind == cssSelPseudoElt && s.name == "slotted" && len(s.sub) == 1 {
-			arg = s.sub[0]
+// omittedSpec is the specificity of the simple selectors matchText leaves
+// out: pseudo-elements, and what follows a ::slotted() or ::part().
+func (cs *cssComplexSel) omittedSpec() cssSpecificity {
+	var sp cssSpecificity
+	for _, comp := range cs.compounds {
+		other := false
+		for i := range comp.simples {
+			s := &comp.simples[i]
+			if s.kind == cssSelPseudoElt || other {
+				sp = sp.add(s.specificity(0))
+				other = other || s.name == "slotted" || s.name == "part"
+			}
 		}
 	}
-	if arg == nil {
-		return false
+	return sp
+}
+
+// compileElsewhere compiles what the elements that the ::slotted() or
+// ::part() pe of cs stands for match: its argument, and the pseudo-classes
+// rest after it.
+func (e *cssSelInfo) compileElsewhere(cs *cssComplexSel, pe *cssSimpleSel, rest []cssSimpleSel) {
+	var comp cssCompound
+	if pe.name == "slotted" {
+		e.slotted = cs
+		if len(pe.sub) != 1 {
+			return
+		}
+		comp = pe.sub[0].compounds[0]
 	}
-	// the part before ::slotted matches the slot
-	head := &cssComplexSel{compounds: append([]cssCompound(nil), cs.compounds...), combs: cs.combs}
-	lastComp := cssCompound{}
-	for _, s := range last.simples {
+	comp.simples = slices.Clip(comp.simples)
+	for _, s := range rest {
 		if s.kind != cssSelPseudoElt {
-			lastComp.simples = append(lastComp.simples, s)
+			comp.simples = append(comp.simples, s)
 		}
 	}
-	head.compounds[len(head.compounds)-1] = lastComp
-	if l, err := compileSelector(head.matchText()); err != nil || !m.matchList(l, slot) {
-		return false
+	var l *selectorList
+	if len(comp.simples) > 0 {
+		l, _ = compileSelector((&cssComplexSel{compounds: []cssCompound{comp}, combs: []string{""}}).matchText())
 	}
-	l, err := compileSelector(arg.matchText())
-	if err != nil {
-		return false
+	if pe.name == "slotted" {
+		e.slotArg = l
+	} else {
+		e.part, e.partSel = cssIdents(pe.args), l
 	}
-	return c.newSelMatcher(n, c.doc).matchList(l, n)
+}
+
+// cssSlottedMatches matches a ::slotted() rule against an element in slot;
+// m matches for the slot's tree.
+func (c *Context) cssSlottedMatches(m *selMatcher, e *cssEntry, n, slot *html.Node) bool {
+	return e.slotArg != nil && m.matchList(e.compiled, slot) && c.newSelMatcher(n, c.doc).matchList(e.slotArg, n)
+}
+
+// cssMatchParts adds the ::part() declarations that match n, an element of
+// the shadow tree of host with the part names: those of the rules of the
+// host's tree, of the trees around it as far as each host exports the part
+// (exportparts), and :host::part() in these shadow trees.
+func (c *Context) cssMatchParts(out []cssMatched, n, host *html.Node, names []string, pseudo string) []cssMatched {
+	for ctx := 0; host != nil && len(names) > 0; ctx-- {
+		tree := rootOf(host)
+		outer := c.shadowHosts.get(tree)
+		for _, in := range [...]struct {
+			root, host *html.Node // the scope's tree and its host
+			ctx        int
+		}{{c.shadowRoots.get(host), host, ctx}, {tree, outer, ctx - 1}} {
+			sc := c.cssScopeFor(in.root)
+			var m *selMatcher
+			for _, i := range sc.parts {
+				e := sc.entries[i]
+				if e.pseudo != pseudo || ctx-in.ctx == 0 && !e.host || !cssAllIn(e.part, names) {
+					continue
+				}
+				if m == nil {
+					m = c.newSelMatcher(host, c.doc)
+					if in.host != nil {
+						m.host, m.hostRoot = in.host, in.root
+					}
+				}
+				if e.partSel != nil && !c.newSelMatcher(n, c.doc).matchList(e.partSel, n) {
+					continue
+				}
+				if ok, prox := c.cssEntryMatchesProx(m, e, host); ok {
+					out = append(out, cssMatched{block: e.block, ctx: in.ctx, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
+				}
+			}
+		}
+		names = cssExportedParts(attr(host, "exportparts"), names)
+		host = outer
+	}
+	return out
+}
+
+func cssAllIn(list, names []string) bool {
+	for _, v := range list {
+		if !slices.Contains(names, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// cssExportedParts returns the names an exportparts attribute gives the
+// parts names outside: "inner: outer", or the name itself.
+func cssExportedParts(v string, names []string) []string {
+	var out []string
+	if v == "" {
+		return out
+	}
+	for _, item := range strings.Split(v, ",") {
+		inner, outer, ok := strings.Cut(item, ":")
+		inner = strings.TrimSpace(inner)
+		if !ok {
+			outer = inner
+		}
+		if outer = strings.TrimSpace(outer); outer != "" && slices.Contains(names, inner) {
+			out = append(out, outer)
+		}
+	}
+	return out
 }
 
 // cssAssignedSlot finds the slot a host's child is assigned to.
@@ -1745,7 +2216,7 @@ func (c *Context) cssAssignedSlot(n *html.Node) *html.Node {
 	if p == nil {
 		return nil
 	}
-	sr := c.shadowRoots[p]
+	sr := c.shadowRoots.get(p)
 	if sr == nil {
 		return nil
 	}
@@ -1759,11 +2230,11 @@ func (c *Context) cssInlineBlock(n *html.Node) *cssDeclBlock {
 		return nil
 	}
 	st := c.cssState()
-	if ic := st.inline[n]; ic != nil && ic.text == s {
+	if ic := st.inline.get(n); ic != nil && ic.text == s {
 		return ic.block
 	}
 	b := cssParseInlineStyle(s, c.cssQuirksMode(n))
-	st.inline[n] = &cssInlineCache{text: s, block: b}
+	st.inline.set(n, &cssInlineCache{text: s, block: b})
 	return b
 }
 
@@ -1890,6 +2361,24 @@ func (b *cssDeclBlock) lookup(prop string) (cssExpanded, bool) {
 		return cssExpanded{}, false
 	}
 	return b.expandedList[i], true
+}
+
+// shared fills the caches of a block that pages share: they use it at the
+// same time.
+func (b *cssDeclBlock) shared() *cssDeclBlock {
+	b.varNames() // (and longhands)
+	return b
+}
+
+// shared fills the caches of a scope that pages share.
+func (sc *cssScope) shared() *cssScope {
+	for _, e := range sc.entries {
+		if e.block != nil {
+			e.block.shared()
+		}
+	}
+	sc.refIndex()
+	return sc
 }
 
 // longhands returns the declarations of a block with shorthands kept

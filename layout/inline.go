@@ -194,11 +194,15 @@ func vshift(st *Style, pm *fmetrics, a, d, lh float64) float64 {
 func inlineEdges(b *Box, cw float64) (start, end float64) {
 	st := b.Style
 	pb := math.Max(0, cw)
+	l, r := Left, Right
+	if st.RTL {
+		l, r = r, l
+	}
 	if !b.noStart {
-		start = st.Margin[Left].Or(pb, 0) + st.Border[Left] + math.Max(0, st.Padding[Left].Or(pb, 0))
+		start = st.Margin[l].Or(pb, 0) + st.Border[l] + math.Max(0, st.Padding[l].Or(pb, 0))
 	}
 	if !b.noEnd {
-		end = st.Margin[Right].Or(pb, 0) + st.Border[Right] + math.Max(0, st.Padding[Right].Or(pb, 0))
+		end = st.Margin[r].Or(pb, 0) + st.Border[r] + math.Max(0, st.Padding[r].Or(pb, 0))
 	}
 	return start, end
 }
@@ -214,7 +218,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		a := &d.atoms[i]
 		if a.kind == iAtomic {
 			ab := d.items[a.it].box
-			lc.layout(ab, cons{cbW: cw, cbH: cbH, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+			lc.layout(ab, cons{cbW: cw, cbH: lc.childCbH(b, ab, cbH), w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
 			if ab.kind == kRubyCol {
 				lc.rubyOverhang(d, a.it, ab)
 			}
@@ -285,12 +289,16 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 				if a.brkBefore && j > start && atoms[j-1].kind != iOpen && content {
 					lastBrk = j - 1
 				}
-				if a.w > 0 && x+a.w > availW+0.001 && content {
+				need := a.w
+				if a.kind == iText && d.items[a.it].box.Style.WhiteSpace == WhiteSpaceBreakSpaces {
+					need += a.sw // (a space does not hang: the line has to hold it)
+				}
+				if need > 0 && x+need > availW+0.001 && content {
 					if lastBrk >= start {
 						end = lastBrk + 1
 						break
 					}
-					if a.kind == iText && lc.canSplit(d, a) {
+					if a.kind == iText && x+a.w > availW+0.001 && lc.canSplit(d, a) {
 						if saved == nil && (l > cx || r < cx+cw) {
 							saved = slices.Clone(atoms) // a later try may need the word whole
 						}
@@ -615,51 +623,62 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	baseline := -top // from the line top
 	// horizontal alignment
 	used := 0.0
-	lastText := -1
 	spaces := 0
-	for i, a := range atoms {
+	for _, a := range atoms {
 		used += a.w + a.sw
-		if a.kind == iText {
-			lastText = i
-		}
 		if a.kind == iText {
 			spaces += a.spaces
 		}
 	}
-	hang := 0.0
-	// trailing spaces hang: from the last content atom to the line end
+	// the spaces ending the line, from the last content atom on: collapsible
+	// ones are removed, those of pre-wrap hang where the line wraps (else as
+	// far as they overflow it), and those of pre and break-spaces are content
+	removed, hang := 0.0, 0.0
+	trailing := make([]bool, len(atoms))
+trailing:
 	for i := len(atoms) - 1; i >= 0; i-- {
 		a := atoms[i]
-		if a.kind == iText {
-			if d.items[a.it].box.Style.WhiteSpace != WhiteSpaceBreakSpaces {
+		switch a.kind {
+		case iText:
+			trailing[i] = true
+			switch d.items[a.it].box.Style.WhiteSpace {
+			case WhiteSpaceBreakSpaces, WhiteSpacePre:
+			case WhiteSpacePreWrap:
 				hang += a.sw
-				spaces -= a.spaces
+			default:
+				removed += a.sw
 			}
+			spaces -= a.spaces // (justification leaves them as they are)
 			if a.twe > a.ts {
-				break
+				break trailing
 			}
-			continue
+		case iClose, iFloat, iAbs, iOpen:
+		default:
+			break trailing
 		}
-		if a.kind == iClose || a.kind == iFloat || a.kind == iAbs || a.kind == iOpen && a.w == 0 {
-			continue
-		}
-		break
 	}
-	_ = lastText
-	used -= hang
+	used -= removed
 	if first {
 		used += indent
 	}
+	if last {
+		hang = min(hang, max(0, used-availW))
+	}
+	used -= hang
 	free := availW - used
 	shift := alignShift(st, free)
 	gap := 0.0
 	if st.TextAlign == TextAlignJustify && !last && spaces > 0 && free > 0 {
-		gap = free / float64(spaces)
+		gap, shift = free/float64(spaces), 0
 	}
 	x := left + shift
-	if first {
+	if first && !st.RTL {
 		x += indent
 	}
+	if st.RTL {
+		x -= hang // (they hang at the left)
+	}
+	startX := x
 	lineIdx := len(b.Lines)
 	by := oy + y + baseline // baseline, relative to the container's border box
 	// fragments
@@ -684,45 +703,11 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	// reversed; an inline box's edges take the level of the content next
 	// to them, spaces ending the line the paragraph's (rule L1)
 	order := make([]int, len(atoms))
-	trailing := make([]bool, len(atoms))
 	for i := range atoms {
 		order[i] = i
-		trailing[i] = isTrailing(atoms[i+1:])
 	}
 	if d.bidi {
-		lv := make([]uint8, len(atoms))
-		content := func(k itemKind) bool { return k == iText || k == iAtomic }
-		for i := range atoms {
-			lv[i] = atoms[i].level
-			switch atoms[i].kind {
-			case iOpen:
-				lv[i] = d.base
-				for j := i + 1; j < len(atoms); j++ {
-					if content(atoms[j].kind) {
-						lv[i] = atoms[j].level
-						break
-					}
-				}
-			case iClose:
-				lv[i] = d.base
-				for j := i - 1; j >= 0; j-- {
-					if content(atoms[j].kind) {
-						lv[i] = atoms[j].level
-						break
-					}
-				}
-			}
-		}
-		for i := len(atoms) - 1; i >= 0; i-- {
-			a := &atoms[i]
-			if a.kind == iText && a.twe > a.ts || a.kind == iAtomic {
-				break
-			}
-			if a.kind == iText {
-				lv[i] = d.base // (whitespace: inline box edges keep theirs)
-			}
-		}
-		order = visualOrder(lv)
+		order = visualOrder(d.lineLevels(atoms, trailing))
 	}
 	var cur []int // the atoms of the text run being placed, in visual order
 	var curStartX float64
@@ -749,7 +734,21 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		it.box.Frags = append(it.box.Frags, fr)
 		cur = cur[:0]
 	}
-	closedFirst := map[int]bool{} // right to left: a box's end came first
+	// on a line with right-to-left text an inline box takes the extent of
+	// what is in it, wherever its edges come
+	var extent map[int][2]float64
+	extend := func(item int, x0, x1 float64) {
+		for ; item >= 0; item = d.items[item].parent {
+			e, ok := extent[item]
+			if !ok {
+				e = [2]float64{x0, x1}
+			}
+			extent[item] = [2]float64{min(e[0], x0), max(e[1], x1)}
+		}
+	}
+	if d.bidi {
+		extent = map[int][2]float64{}
+	}
 	for _, i := range order {
 		a := &atoms[i]
 		cx := ox + x
@@ -769,25 +768,30 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			}
 			cur = append(cur, i)
 			w := a.w + a.sw
-			if gap > 0 {
+			switch {
+			case !trailing[i]:
 				w += gap * float64(a.spaces)
+			case d.items[a.it].box.Style.WhiteSpace.collapsesSpaces():
+				w = a.w // (removed)
 			}
-			if trailing[i] {
-				// spaces at the line end hang: neither the text nor the
-				// inline boxes ending after them include them
-				w = a.w
+			if d.bidi {
+				extend(d.items[a.it].parent, cx, cx+w)
 			}
 			x += w
 			continue
 		case iOpen:
 			flushText(cx)
 			it := &d.items[a.it]
-			if closedFirst[a.it] {
-				// right to left: the box started at its end edge
-				lc.inlineFrag(it.box, it, opens[a.it], cx+a.w, by, lineIdx, !it.box.noStart, !it.box.noEnd)
-				phantom(it.box)
-				delete(opens, a.it)
-				delete(closedFirst, a.it)
+			if d.bidi {
+				x0, x1 := cx, cx+a.w
+				switch m := it.box.Margin; {
+				case it.box.noStart:
+				case it.box.Style.RTL:
+					x1 -= m[Right]
+				default:
+					x0 += m[Left]
+				}
+				extend(a.it, x0, x1)
 				x += a.w
 				continue
 			}
@@ -802,9 +806,16 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			oi := d.items[a.it].parent
 			it := &d.items[oi]
 			ib := it.box
-			if _, ok := opens[oi]; !ok {
-				opens[oi] = cx // right to left: its start edge comes after
-				closedFirst[oi] = true
+			if d.bidi {
+				x0, x1 := cx, cx+a.w
+				switch {
+				case ib.noEnd:
+				case ib.Style.RTL:
+					x0 += ib.Margin[Left]
+				default:
+					x1 -= ib.Margin[Right]
+				}
+				extend(oi, x0, x1)
 				x += a.w
 				continue
 			}
@@ -829,6 +840,9 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 				ab.y = oy + y + over
 			}
 			ab.x = cx + ab.Margin[Left]
+			if d.bidi {
+				extend(it.parent, cx, cx+a.w)
+			}
 			x += a.w
 		case iAbs:
 			// the static position: where an inline-level box would be on
@@ -870,6 +884,20 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	// boxes continuing on the next line
 	lineEnd := ox + x
 	var next []int
+	if d.bidi {
+		for _, oi := range active {
+			it := &d.items[oi]
+			closed := slices.ContainsFunc(atoms, func(a atom) bool { return a.kind == iClose && d.items[a.it].parent == oi })
+			if e, ok := extent[oi]; ok {
+				lc.inlineFrag(it.box, it, e[0], e[1], by, lineIdx, !it.box.noStart && openedHere(atoms, oi), !it.box.noEnd && closed)
+				phantom(it.box)
+			}
+			if !closed {
+				next = append(next, oi)
+			}
+			delete(opens, oi)
+		}
+	}
 	for _, oi := range active {
 		if sx, ok := opens[oi]; ok {
 			it := &d.items[oi]
@@ -879,12 +907,129 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		}
 	}
 	*stack = next
+	if hang > 0 {
+		from := lineEnd - hang
+		if st.RTL {
+			from = ox + startX + hang
+		}
+		hangFrags(d, atoms, active, lineIdx, from, st.RTL)
+	}
 	if st.WritingMode == VerticalLR {
 		// the line's over side (right) is its block-end side
 		mirrorLine(d, atoms, active, lineIdx, oy+y, h)
 		baseline = h - baseline
 	}
 	return h, baseline
+}
+
+// lineLevels returns the bidi levels of a line's atoms. The edges of an
+// inline box take the lowest level of its content on the line, so that they
+// end up around all of it, those of an empty box the level of the content
+// on either side of it. The spaces that end the line take the paragraph's (rule L1),
+// unless they are removed: then they stay with the text before them.
+func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
+	lv := make([]uint8, len(atoms))
+	for i := range atoms {
+		if k := atoms[i].kind; k == iText || k == iAtomic {
+			lv[i] = atoms[i].level
+			if k == iText && trailing[i] && atoms[i].twe == atoms[i].ts {
+				lv[i] = d.base
+				if i > 0 && d.items[atoms[i].it].box.Style.WhiteSpace.collapsesSpaces() {
+					for j := i - 1; j >= 0; j-- {
+						if k := atoms[j].kind; k == iText || k == iAtomic {
+							lv[i] = lv[j]
+							break
+						}
+					}
+				}
+			}
+		} else {
+			lv[i] = d.base
+		}
+	}
+	const none = 255
+	content := func(j int) bool {
+		a := &atoms[j]
+		return a.kind == iAtomic || a.kind == iText &&
+			(!trailing[j] || a.twe > a.ts || !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces())
+	}
+	// the lowest level of the content of an item from its edge at i
+	edge := func(i, step, item int) uint8 {
+		low := uint8(none)
+		for j := i + step; j >= 0 && j < len(atoms); j += step {
+			switch atoms[j].kind {
+			case iText, iAtomic:
+				if content(j) {
+					low = min(low, lv[j])
+				}
+			case iOpen:
+				if atoms[j].it == item {
+					return low
+				}
+			case iClose:
+				if d.items[atoms[j].it].parent == item {
+					return low
+				}
+			}
+		}
+		return low
+	}
+	for i := range atoms {
+		step, item := 0, 0
+		switch atoms[i].kind {
+		case iOpen:
+			step, item = 1, atoms[i].it
+		case iClose:
+			step, item = -1, d.items[atoms[i].it].parent
+		default:
+			continue
+		}
+		if l := edge(i, step, item); l != none {
+			lv[i] = l
+			continue
+		}
+		// (an empty box)
+		var beside [2]uint8
+		for k, step := range [2]int{-1, 1} {
+			beside[k] = d.base
+			for j := i + step; j >= 0 && j < len(atoms); j += step {
+				if content(j) {
+					beside[k] = atoms[j].level
+					break
+				}
+			}
+		}
+		lv[i] = min(beside[0], beside[1])
+	}
+	return lv
+}
+
+// hangFrags notes the part of what finishLine placed on a line that lies
+// past from, where its hanging spaces start (rtl: before it, where they
+// end).
+func hangFrags(d *ifcData, atoms []atom, active []int, line int, from float64, rtl bool) {
+	note := func(b *Box) {
+		if !b.IsInline() {
+			return
+		}
+		for i := range b.Frags {
+			if f := &b.Frags[i]; f.Line == line {
+				f.Hang = max(0, f.rx+f.W-from)
+				if rtl {
+					f.Hang = max(0, from-f.rx)
+				}
+			}
+		}
+	}
+	for _, a := range atoms {
+		switch a.kind {
+		case iText, iOpen:
+			note(d.items[a.it].box)
+		}
+	}
+	for _, oi := range active {
+		note(d.items[oi].box)
+	}
 }
 
 // mirrorLine turns what finishLine placed on a line of a vertical-lr
@@ -927,10 +1072,14 @@ func mirrorLine(d *ifcData, atoms []atom, active []int, line int, top, h float64
 // free space left over (justification aside).
 func alignShift(st *Style, free float64) float64 {
 	if free < 0 {
-		return 0 // overflowing lines start at the start edge
+		// overflowing lines start at the start edge
+		if st.RTL {
+			return free
+		}
+		return 0
 	}
 	align := st.TextAlign
-	if align == TextAlignStart && st.RTL || align == TextAlignEnd && !st.RTL {
+	if (align == TextAlignStart || align == TextAlignJustify) && st.RTL || align == TextAlignEnd && !st.RTL {
 		align = TextAlignRight
 	}
 	switch align {
@@ -947,27 +1096,6 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// isTrailing reports whether the atoms after a text atom add nothing
-// visible to the line (so its spaces hang).
-func isTrailing(rest []atom) bool {
-	for _, a := range rest {
-		switch a.kind {
-		case iClose, iFloat, iAbs:
-			continue
-		case iOpen:
-			if a.w == 0 {
-				continue
-			}
-		case iText:
-			if a.twe == a.ts {
-				continue
-			}
-		}
-		return false
-	}
-	return true
 }
 
 func openedHere(atoms []atom, oi int) bool {
@@ -1026,9 +1154,6 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 // top: an inline-block's last line, unless it clips; none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
-	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
-		return 0, false // layout containment: none (css-contain-2 §3.3, as Chrome)
-	}
 	switch b.kind {
 	case kReplaced:
 		if b.hasBaseline {

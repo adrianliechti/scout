@@ -1,0 +1,9 @@
+<!DOCTYPE html><body>
+<div id=a contenteditable>x<b id=a1>y</b><i id=a2 contenteditable=false>z</i></div><div id=b contenteditable=plaintext-only><span id=b1>x</span></div><div id=c contenteditable=true></div><div id=d contenteditable=FALSE></div><div id=f contenteditable=bogus></div>
+<pre id=g contenteditable=plaintext-only>x</pre><div id=h contenteditable=plaintext-only style="white-space:normal"></div><textarea id=t></textarea>
+<div style="text-align:start"><p id=m1 style="text-align:match-parent">x</p><p id=m2 style="text-align:-webkit-match-parent">x</p></div>
+<div dir=rtl><p id=m3 dir=ltr style="text-align:match-parent">x</p><p id=m4 dir=ltr style="text-align:-webkit-match-parent">x</p><ul><li id=m5 dir=ltr>x</li></ul></div>
+<div style="text-align:end"><p id=m6 style="text-align:match-parent">x</p><ul><li id=m7>x</li></ul></div><div style="text-align:right"><ul><li id=m8>x</li></ul></div>
+<script type="text/plain" id=check>
+[...document.querySelectorAll('[id]:not(#check)')].map(e=>{const s=getComputedStyle(e);return [e.id,s.webkitUserModify,s.whiteSpace,s.overflowWrap,s.lineBreak,s.textAlign,s.caretColor==s.color].join(' ')}).join('\n')
+</script>

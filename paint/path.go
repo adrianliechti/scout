@@ -126,7 +126,7 @@ func (pa *path) ellipse(r frect, rev bool) {
 
 // rasterize sizes the rasterizer to bounds and adds the path.
 func (p *painter) rasterize(bounds image.Rectangle, pa *path) {
-	z := &p.rz
+	z := p.rz
 	z.Reset(bounds.Dx(), bounds.Dy())
 	ox, oy := float64(bounds.Min.X), float64(bounds.Min.Y)
 	f := func(x, y float64) (float32, float32) { return float32(x - ox), float32(y - oy) }

@@ -28,7 +28,7 @@ func storageQuotaExceeded(a *storageArea, k, v string) bool {
 
 // installNavNatives adds helpers for navapis.js.
 func (c *Context) installNavNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	// nativeFn(fn) wraps a JS function in a native one (its source text is
 	// "[native code]", like the platform's own functions).
 	// implementsInterface(o, name): o is a platform object (of any realm)

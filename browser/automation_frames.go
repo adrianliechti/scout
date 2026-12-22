@@ -4,8 +4,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -70,7 +69,7 @@ func (c *Context) WindowFrame(v js.Value) Frame {
 	if gc := c.page.globals[o]; gc != nil {
 		return Frame{gc.bctx()}
 	}
-	if f := c.page.proxyFrames[o]; f != nil {
+	if f := c.page.proxyFrames.Get(o); f != nil {
 		return Frame{f}
 	}
 	return Frame{}

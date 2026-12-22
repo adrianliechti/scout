@@ -362,3 +362,65 @@ func (b *Box) ClipPath() (Shape, bool) {
 	}
 	return g, true
 }
+
+// ContainerBox is the next box up b's containing block chain: b's parent,
+// or for an absolutely or fixed positioned box the nearest ancestor it is
+// positioned in. nil: the viewport.
+func (b *Box) ContainerBox() *Box {
+	p := b.Parent
+	if p == nil || b.Style == nil || b.kind == kText {
+		return p
+	}
+	switch b.Style.Position {
+	case PositionAbsolute:
+		for p.Parent != nil && !p.Style.containsAbs() {
+			p = p.Parent
+		}
+	case PositionFixed:
+		for p.Parent != nil && !p.Style.containsFixed() {
+			p = p.Parent
+		}
+		if p.Parent == nil {
+			return nil // the root box never contains fixed boxes
+		}
+	}
+	return p
+}
+
+// OverflowClip returns the rectangle b clips its contents to, transformed;
+// ok is false for a box that shows what overflows it. grow, if set, gives
+// the edges by which a scroll container's rectangle of the given size is
+// enlarged (top, right, bottom, left).
+func (b *Box) OverflowClip(grow func(w, h float64) [4]float64) (r Rect, ok bool) {
+	if b.Style == nil || b.IsInline() || b.kind == kReplaced {
+		return Rect{}, false
+	}
+	cx, cy := b.Style.clipsAxes()
+	if !cx && !cy {
+		return Rect{}, false
+	}
+	r = b.clipArea()
+	if grow != nil && b.IsScrollContainer() {
+		g := grow(r.W, r.H)
+		r = Rect{r.X - g[Left], r.Y - g[Top], r.W + g[Left] + g[Right], r.H + g[Top] + g[Bottom]}
+	}
+	if !cx {
+		r.X, r.W = -1e9, 2e9
+	}
+	if !cy {
+		r.Y, r.H = -1e9, 2e9
+	}
+	return b.Xform().Rect(r), true
+}
+
+// OwnClip returns the bounds of the clip or clip-path that applies to b
+// and its contents, transformed; ok is false without one.
+func (b *Box) OwnClip() (r Rect, ok bool) {
+	if b.Style == nil {
+		return Rect{}, false
+	}
+	if r, ok = b.ownClip(); ok {
+		r = b.Xform().Rect(r)
+	}
+	return r, ok
+}

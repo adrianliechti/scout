@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset=utf-8>
+<style>
+body { margin: 0; font: 16px/20px Arial; height: 3000px; width: 3000px; }
+.s { overflow: auto; width: 100px; }
+p { margin: 0; }
+</style>
+<div class=s style="height:60.56px"><p style="height:80.75px;width:120.3px"></div>
+<div class=s style="height:60.3px"><p style="height:80.9px;width:100.4px"></div>
+<div class=s style="height:60.8px;margin-top:.4px"><p style="height:80.2px;width:100.6px"></div>
+<div class=s style="height:60px;padding:3.3px;border:.6px solid"><p style="height:60.4px"></div>
+<div class=s style="height:60px"><p style="height:60.4px"></div>
+<div class=s style="height:60px"><p style="height:60.6px"></div>
+<div class=s style="height:60.4px;width:50.7px"><p style="height:100.3px;width:70.3px"></div>
+<div class=s style="height:100px" id=a><p style="height:1000px;width:1000px"></div>
+<script type="text/plain" id=check>
+(() => {
+  const o = [];
+  for (const d of document.querySelectorAll('div')) {
+    d.scrollTop = d.scrollLeft = 10000;
+    o.push([d.scrollTop, d.scrollLeft, d.scrollHeight, d.clientHeight, d.scrollWidth, d.clientWidth].join(' '));
+  }
+  for (const v of [10.2, 10.5, 10.7, 11.5, 0.4, 0.6]) {
+    a.scrollTop = a.scrollLeft = v;
+    const at = [v, a.scrollTop, a.scrollLeft];
+    a.scrollTo(v, v), scrollTo(v, v);
+    o.push([...at, a.scrollTop, scrollY, scrollX].join(' '));
+  }
+  a.scrollTop = 10;
+  a.scrollBy(0, 0.4), o.push(a.scrollTop), a.scrollBy(0, 0.4), o.push(a.scrollTop), a.scrollBy(0, 0.6), o.push(a.scrollTop);
+  return o.join('\n');
+})()
+</script>

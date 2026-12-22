@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- widths of columns with percentages and of cells spanning several -->
+<style>body{margin:0;font:0/0 a;width:400px} i{display:inline-block} td{font-size:0;padding:1px}</style>
+<div id=t1><table><tr><td style="width:40px"><i style="width:110px"></i></td><td style="width:0%;max-width:60px"><i style="width:10px;"></i> <i style="width:110px;"></i> </td><td colspan=2 style="width:33%"><i style="width:70px;height:4px"></i><i style="width:10px;height:33px"></i> <i style="width:10px;height:10px"></i> </td><td colspan=5 style="max-width:60px;padding:5px 9px"><i style="width:45px;height:33px"></i></td></tr></table></div>
+<div id=t2><table><tr><td style="width:0%;max-width:60px"><i style="width:10px;"></i> <i style="width:110px;"></i> </td></table></div>
+<div id=t3><table><tr><td style="max-width:60px"><i style="width:10px;"></i> <i style="width:110px;"></i> </td></table></div>
+<div id=t4><table><tr><td style="max-width:60px;width:100px"><i style="width:10px;"></i> <i style="width:110px;"></i> </td></table></div>
+<div id=t5><table><tr><td style="max-width:60px;padding:5px 9px"><i style="width:45px;height:33px"></i></td></table></div>
+<div id=t6><table><tr><td><i style="width:40px"></i></td><td colspan=2 style="width:33%"><i style="width:80px;height:4px"></i> <i style="width:10px;height:10px"></i> </td></table></div>
+<div id=t7><table><tr><td>a<td colspan=2><i style="width:80px;height:4px"></i></td><td style="max-width:60px">b</td></tr><tr><td>a<td colspan=2><i style="width:80px;height:4px"></i></td><td></td></tr></table></div>
+<script type="text/plain" id=check>[...document.querySelectorAll('table')].map((t,i)=>i+1+' '+t.offsetWidth+': '+[...t.querySelectorAll('td')].map(e=>Math.round(e.getBoundingClientRect().width)).join(' ')).join('\n')</script>

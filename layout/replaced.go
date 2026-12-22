@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Replaced elements (CSS 2.1 §10.3.2, §10.6.2) and form controls, sized
@@ -16,6 +16,30 @@ import (
 // natural returns the natural content size of a replaced element; hasW
 // and hasH say which dimensions it has, ratio its aspect ratio (0: none).
 func (lc *lctx) natural(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
+	w, h, hasW, hasH, ratio = lc.naturalSize(b)
+	cw, inW := b.containedSize(0)
+	ch, inH := b.containedSize(1)
+	if !inW && !inH {
+		return
+	}
+	// Size containment: the element is sized as if it had no contents.
+	// The width and height of a canvas give its aspect-ratio property,
+	// those of an svg are its width and height properties.
+	if n := b.Node; n == nil || n.Data != "canvas" {
+		ratio = 0
+	}
+	attribute := func(k string) bool { return b.Node != nil && b.Node.Namespace == "svg" && hasAttr(b.Node, k) }
+	if inW && !(hasW && attribute("width")) {
+		w, hasW = cw, true
+	}
+	if inH && !(hasH && attribute("height")) {
+		h, hasH = ch, true
+	}
+	return
+}
+
+// naturalSize is natural without containment.
+func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	st := b.Style
 	n := b.Node
 	if st.HasNatural {
@@ -125,16 +149,6 @@ func (lc *lctx) natural(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 		walkOptions(n, func(o *html.Node) {
 			wmax = math.Max(wmax, lc.measureText(collapseSpace(textContent(o)), st))
 		})
-		size := intAttr(n, "size", 0)
-		if hasAttr(n, "multiple") && size == 0 {
-			size = 4
-		}
-		if size > 1 {
-			// Chrome's list box options: line-height normal, at least
-			// 1.2em (in 1/64 px), and 1px of padding below
-			row := math.Max(m.f.Metrics(m.size).LineHeight, math.Floor(1.2*m.size*64)/64) + 1
-			return wmax + 4, float64(size) * row, true, true, 0
-		}
 		if !st.MenuList {
 			// appearance: none: the text on a line box, no arrow
 			return math.Ceil(wmax), m.lh, true, true, 0
@@ -162,6 +176,31 @@ func intAttr(n *html.Node, k string, def int) int {
 		return def
 	}
 	return v
+}
+
+// listBoxHeight is the content height of a select's list: a row for each
+// of its size, as high as its highest option.
+func (lc *lctx) listBoxHeight(b *Box) float64 {
+	size := intAttr(b.Node, "size", 0)
+	if size < 1 {
+		size = 4
+	}
+	row := 0.0
+	var walk func(p *Box)
+	walk = func(p *Box) {
+		for _, ch := range p.Children {
+			if ch.Node != nil && ch.Node.Data == "option" {
+				row = math.Max(row, ch.H)
+			} else {
+				walk(ch)
+			}
+		}
+	}
+	if walk(b); row == 0 {
+		m := lc.metrics(b.Style)
+		row = m.asc + m.desc + 1
+	}
+	return float64(size) * row
 }
 
 func walkOptions(n *html.Node, f func(*html.Node)) {
@@ -268,13 +307,57 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		return math.Ceil((lc.measureText(f, st)+2*float64(fields)+2.188*m.size+4.82)*64) / 64, math.Max(m.lh, 1.3*m.size), true, true, 0
 	}
 	avg, maxc := lc.charWidths(st)
-	size := intAttr(n, "size", 20)
+	size, stepper := 20, 0.0
+	if typ != "number" { // (the attribute does not apply there)
+		size = intAttr(n, "size", 20)
+	} else if s, ok := numberSize(n); ok {
+		size, stepper = s, stepperWidth
+	}
 	cw := avg * float64(size)
 	if maxc > 0 {
 		// (Blink: "IE adds some extra width")
 		cw += maxc - avg
 	}
-	return math.Ceil(cw), m.lh, true, true, 0
+	return math.Ceil(cw) + stepper, m.lh, true, true, 0
+}
+
+// stepperWidth is the width of a number input's stepper buttons.
+const stepperWidth = 15
+
+// numberSize returns the characters a number input with a min and a max is
+// wide: enough for each of its min, max and step (Blink's
+// NumberInputType::SizeShouldIncludeDecoration).
+func numberSize(n *html.Node) (int, bool) {
+	step := strings.TrimSpace(attr(n, "step"))
+	if strings.EqualFold(step, "any") {
+		return 0, false
+	}
+	b0, a0, ok0 := digitsOf(attr(n, "min"))
+	b1, a1, ok1 := digitsOf(attr(n, "max"))
+	if !ok0 || !ok1 {
+		return 0, false
+	}
+	b2, a2, ok := digitsOf(step)
+	if !ok {
+		b2, a2 = 1, 0
+	}
+	size := max(b0, b1, b2)
+	if after := max(a0, a1, a2); after > 0 {
+		size += 1 + after
+	}
+	return size, true
+}
+
+// digitsOf returns the characters number s takes before and after its
+// decimal point.
+func digitsOf(s string) (before, after int, ok bool) {
+	s = strings.TrimSpace(s)
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsInf(v, 0) || math.IsNaN(v) || strings.HasPrefix(s, "+") {
+		return 0, 0, false
+	}
+	i, f, _ := strings.Cut(strconv.FormatFloat(v, 'f', -1, 64), ".")
+	return len(i), len(f), true
 }
 
 // DateFieldFormat returns the placeholder Chrome shows in an empty date or

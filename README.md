@@ -21,7 +21,7 @@ or as a Go library.
   exception handling (both proposals), and suspends for JS Promise
   Integration.
 - **DOM and Web APIs.** HTML parsing, the CSS cascade and selectors, events,
-  forms, shadow DOM and custom elements, mutation and intersection observers,
+  forms, shadow DOM and custom elements, mutation, resize and intersection observers,
   `fetch`, XHR, WebSocket, workers and service workers, WebAssembly,
   IndexedDB, the origin private file system, Web Crypto, XPath, the
   Navigation API, cookies and storage.
@@ -250,7 +250,10 @@ Pages fetch web fonts when something paints them (screenshots, the
 desktop apps), as they fetch images; until then layout measures text in
 the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches
 the fonts its text needs as Chrome does, and its load event waits for
-them.
+them. With `SystemFonts: true` pages also find the fonts installed on the
+computer, and get the generic families Chrome takes there, as in the
+desktop app and with `scout -system-fonts`; otherwise they look the same on
+every computer.
 
 A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
@@ -355,6 +358,7 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 |---|---|
 | [`browser`](browser) | pages, DOM, CSS, JavaScript bindings, networking, event loop ([ENGINE.md](browser/ENGINE.md)) |
 | [`browser/ax`](browser/ax) | the accessibility tree of a page, for `agent`, `cdp` and `webdriver` |
+| [`html`](html) | the document tree: `golang.org/x/net/html`'s nodes, with a place for what the browser keeps with them |
 | [`js`](js) | the JavaScript engine ([README](js/README.md)) |
 | [`wasm`](wasm) | the WebAssembly runtime: decoder, validator, compilers to bytecode and to machine code, interpreter |
 | [`layout`](layout) | approximate CSS layout: box tree, line boxes, hit testing |
@@ -428,6 +432,10 @@ and painting differ ([README](test/pagecompare/README.md)).
 go run ./test/pagecompare -snapshot -font Arial https://www.blick.ch/
 ```
 
+[`test/pageperf`](test/pageperf) replays recorded pages and measures the time,
+CPU and memory that loading and scrolling them take, compared to a run before
+([README](test/pageperf/README.md)).
+
 ## Limitations
 
 - Layout is approximate, so screenshots will not match Chrome's pixel for
@@ -453,9 +461,9 @@ go run ./test/pagecompare -snapshot -font Arial https://www.blick.ch/
   glyphs are read from CBDT, sbix and COLR (v0, and v1 at a variable
   font's default instance), not from the SVG table; emoji need an
   installed emoji font (none is embedded), else they take wide characters'
-  widths and show as boxes. `local()` font sources match only Arial, Times
-  New Roman and Courier New (the embedded fonts stand in for them), and
-  characters no font has get approximate widths.
+  widths and show as boxes. Without `SystemFonts`, `local()` font sources
+  match only Arial, Times New Roman and Courier New (the embedded fonts
+  stand in for them). Characters no font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

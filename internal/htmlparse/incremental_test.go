@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 func render(t *testing.T, n *Node) string {

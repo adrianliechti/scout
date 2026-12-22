@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -38,6 +38,7 @@ type Context struct {
 	hidden    bool
 	mainWorld *Context
 	// rejected promises without a handler yet (reported after a checkpoint)
+	mutationObservers weakList[mutationObserver] // those made in this realm
 	pendingRejections map[*js.Object]bool
 	// onDispose hooks run once when the document is discarded (perf.go).
 	onDispose []func()
@@ -47,52 +48,62 @@ type Context struct {
 	swControllerSeen *swVersion  // navigator.serviceWorker.controller: swController as the loop has heard of it
 	swID             string      // its client id
 	rt               *js.Runtime // shared by every realm of the page (Page.jsRuntime)
-	realm            *js.Realm
-	isolated         bool // cross-origin isolated: SharedArrayBuffer (window_surface.go)
-	thrower          callable
-	docBuiltins      map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
-	importsInFlight  map[string]js.Value // module URL -> pending import() promise
-	validityObjs     map[*html.Node]*js.Object
-	attrNodes        map[attrKey]*js.Object
-	tokenLists       map[*html.Node]*js.Object
-	styleObjs        map[*html.Node]*js.Object
-	datasets         map[*html.Node]*js.Object
-	nnms             map[*html.Node]*js.Object
-	docCollections   map[*html.Node]map[string]js.Value
-	domImpls         map[*html.Node]*js.Object // each document's DOMImplementation
-	implDocs         map[*js.Object]*html.Node // and its document
-	fonts            js.Value
-	otherTokenLists  map[attrKey]*js.Object
-	customRegistry   *js.Object
-	navigator        *js.Object
-	performance      *js.Object
-	depth            int
-	idleStarts       map[*js.Object]time.Time // IdleDeadline -> idle period start
-	interrupt        *time.Timer
+	// The realm, its window, native helpers (N of the polyfills) and
+	// classes, or nil: a child frame's is made when first needed (realm.go).
+	// Read them through realm(), window(), native() and classes().
+	realmIfMade     *js.Realm
+	windowIfMade    *js.Object
+	nativeIfMade    *js.Object
+	classesIfMade   map[string]*class
+	rangeObjs       rangeObjects             // range.go
+	deferred        bool                     // the realm is still to be made
+	eventAttrs      bool                     // the document has content attributes that handle events
+	lazyGroups      map[string]*js.LazyGroup // platformfiles.go
+	kept            map[string]js.Value      // the globals lazy files read (platformfiles.go)
+	resources       *resourceTimings         // perf.go
+	timingMarks     []timingMark             // perf_nav.go
+	isolated        bool                     // cross-origin isolated: SharedArrayBuffer (window_surface.go)
+	thrower         callable
+	docBuiltins     map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
+	importsInFlight map[string]js.Value // module URL -> pending import() promise
+	validityObjs    nodeMap[*js.Object]
+	attrNodes       nodeMap[map[string]*js.Object] // Attr objects by qualified name
+	tokenLists      nodeMap[*js.Object]
+	styleObjs       nodeMap[*js.Object]
+	datasets        nodeMap[*js.Object]
+	nnms            nodeMap[*js.Object]
+	docCollections  nodeMap[map[string]js.Value]
+	domImpls        nodeMap[*js.Object]      // each document's DOMImplementation
+	implDocs        js.ObjectMap[*html.Node] // and its document
+	fonts           js.Value
+	otherTokenLists nodeMap[map[string]*js.Object]
+	customRegistry  *js.Object
+	navigator       *js.Object
+	screen          *js.Object
+	orientation     *js.Object // screen.orientation (device.go)
+	performance     *js.Object
+	depth           int
+	idle            idleCallbacks // idle.go
+	interrupt       *time.Timer
 
 	// wrappers maps nodes to their wrapper objects; a wrapper carries its
 	// node in the host slot (nodeOfObj). The map is shared by the realms of
-	// the page (Page.nodeWrappers) so that a node has one wrapper; wrapped
-	// lists the nodes wrapped by this realm, unmapped on dispose.
-	wrappers map[*html.Node]*js.Object
-	wrapped  []*html.Node
-	classes  map[string]*class
+	// the page so that a node has one wrapper; see wrapper (sidemaps.go).
+	wrappers *nodeMap[nodeWrapper]
 	nodeCls  *js.Class   // this realm's Node interface, for brand checks
 	evr      *eventRealm // per-realm event binding state (js_events.go)
 
-	timers   timerQueue
-	timerMap map[int]*jsTimer
-	timerSeq int
-	// namedFrame resolves a child browsing context by name or index for
-	// window named access (nil value: none).
-	namedFrame func(name string) js.Value
+	lane      laneOf // loop.go
+	timers    timerQueue
+	timerMap  map[int]*jsTimer
+	rendering rendering // rendering.go
+	timerSeq  int       // the last id of a script's timer
+	taskSeq   int       // and of the browser's own (addTimer, addTask)
 	// fr is the frame/membrane state of the realm (frames.go, membrane.go).
 	fr *frameRealm
 
-	window         *js.Object
 	location       *js.Object
 	history        *js.Object
-	native         *js.Object
 	helpers        jsHelpers
 	modules        map[string]*js.Object
 	liveIntervals  int // setInterval timers not cleared (maxLiveIntervals)
@@ -115,6 +126,14 @@ type docState struct {
 	mimeType  string
 	disposed  bool
 
+	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)
+	paintMarks []paintMark // the first frames a window showed (timePaint)
+
+	iterationEvents bool // someone listens for animationiteration (cssAnimListen)
+
+	// viewReads counts the reads of the viewport's size, and of what was
+	// computed from it, by the values of styles (css_viewport.go)
+	viewReads uint64
 	// inFrameViewport: laying out for a child frame's viewport (frames.go)
 	inFrameViewport bool
 
@@ -122,24 +141,26 @@ type docState struct {
 	readyState      string
 	timeOrigin      time.Time
 	inErrorDispatch bool
-	handlerProps    map[*js.Object]map[string]js.Value
+	handlerProps    js.ObjectMap[map[string]js.Value]
 
 	mutationDeliveryQueued  bool
 	mutationHook            MutationHook
 	customElements          map[string]*customElementDef
-	customState             map[*html.Node]string
-	elemStateVersion        uint64                      // bumped when an element state selectors read changes (cssElemStateFingerprint)
-	autoDirs                map[*html.Node]string       // the directionality of dir=auto text controls (autoDirChanged)
-	urlCache                *urlCache                   // parseURLW
-	classSets               map[*html.Node]*selClassSet // class attributes, split (selector.go)
+	customState             nodeMap[string]
+	elemStateVersion        uint64                // bumped when an element state selectors read changes (cssElemStateFingerprint)
+	autoDirs                nodeMap[string]       // the directionality of dir=auto text controls (autoDirChanged)
+	urlCache                *urlCache             // parseURLW
+	classSets               nodeMap[*selClassSet] // class attributes, split (selector.go)
 	ce                      ceState
-	calls                   []domCall                 // the DOM methods and setters running, innermost last
-	inertDocs               map[*html.Node]*html.Node // document -> template contents owner
+	calls                   []domCall           // the DOM methods and setters running, innermost last
+	inertDocs               nodeMap[*html.Node] // document -> template contents owner
+	inert                   nodeMap[bool]       // the documents of inertDocs
 	dynamicMarkupBlock      int
-	attrDocs                map[*js.Object]*html.Node
-	shadowInfos             map[*html.Node]*shadowInfo
+	attrDocs                js.ObjectMap[*html.Node]
+	shadowInfos             nodeMap[*shadowInfo]
 	serialShadows           func(host *html.Node) *html.Node
-	manualAssigned          map[*html.Node][]*html.Node
+	manualAssigned          nodeMap[[]*html.Node]
+	manualSlot              nodeMap[*html.Node] // the slot of a manually assigned node
 	dsdParse                bool
 	dsdNoContextHost        bool // ShadowRoot.setHTMLUnsafe: top-level templates stay templates
 	forceHTMLParse          bool // the HTML parsing methods: the HTML parser in XML documents too
@@ -149,47 +170,50 @@ type docState struct {
 	credentialed            map[string]bool         // scripts of crossorigin=use-credentials (URLs, module names): their imports send cookies
 	importCredentials       bool                    // an import() from a use-credentials classic script is being fetched
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
-	imgPreloads             map[string]*imgPrefetch // URL -> unconsumed speculative image fetch
-	imgShared               map[string]*imgPrefetch // URL -> image download painting has not taken (image_loader.go)
-	specURLs                map[string]bool         // URLs fetched while parsing (speculate.go)
-	linkHints               map[*html.Node]bool
+	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
+	imgLoads                map[string]weak.Pointer[imageLoad]
+	imgLoadsMax             int             // when to drop those that are gone
+	specURLs                map[string]bool // URLs fetched while parsing (speculate.go)
+	linkHints               nodeMap[bool]
 	hintedURLs              map[string]bool
-	scriptPos               map[*html.Node][2]int
-	handlerPos              map[*html.Node][2]int   // where handler attributes' code starts
+	scriptPos               nodeMap[[2]int]
+	handlerPos              nodeMap[[2]int]         // where handler attributes' code starts
 	moduleSrc               map[string]*scriptFetch // module URL -> prefetched source
 	docDomain               string                  // document.domain after a valid assignment
 	emptyFragment           bool                    // the URL ends with an empty fragment ("#")
 	nextEmptyFragment       bool                    // the fragment navigation in progress is to "#"
 	treeVersion             int                     // bumped on every DOM mutation record
 	childListVersion        int                     // bumped on every childList mutation record (sibling indexes)
+	childLog                [64]uintptr             // the nodes of the last ones (childrenChanged)
 	nthShared               map[nthKey]int64        // sibling indexes of :nth-*() without "of S", valid for nthSharedVer
 	nthSharedVer            int
-	ids                     idIndex                     // getElementById's index (dom.go)
-	suppressObservers       int                         // >0: mutation records aren't delivered (replace)
-	firingLoad              int                         // >0 while the window load event is dispatched
-	slotAssigned            map[*html.Node][]*html.Node // last known assigned nodes per slot (slotchange.go)
-	signalSlots             []*html.Node                // slots awaiting slotchange
-	parseGen                int                         // bumped by document.open() (aborts the parser)
-	iframeLoadInProgress    bool                        // the container's load event is being fired
-	muteIframeLoad          bool                        // document.open() during that event
-	ignoreDestructiveWrites int                         // HTML: external/module script executing
-	validityNodes           map[*js.Object]*html.Node
-	plainDocs               map[*html.Node]bool
+	ids                     idIndex               // getElementById's index (dom.go)
+	otherIDs                idIndex               // that of another tree than the document
+	suppressObservers       int                   // >0: mutation records aren't delivered (replace)
+	firingLoad              int                   // >0 while the window load event is dispatched
+	slotAssigned            nodeMap[[]*html.Node] // last known assigned nodes per slot (slotchange.go)
+	signalSlots             []*html.Node          // slots awaiting slotchange
+	parseGen                int                   // bumped by document.open() (aborts the parser)
+	iframeLoadInProgress    bool                  // the container's load event is being fired
+	muteIframeLoad          bool                  // document.open() during that event
+	ignoreDestructiveWrites int                   // HTML: external/module script executing
+	validityNodes           js.ObjectMap[*html.Node]
+	plainDocs               nodeMap[bool]
 	ranges                  *rangeState // live ranges and the selection (range.go)
-	lists                   map[*js.Object]*listObject
-	childLists              map[*js.Object]js.Value
-	childrenLists           map[*js.Object]js.Value
-	cdata                   map[*html.Node]bool
-	piTarget                map[*html.Node]string
-	nodeDocs                map[*html.Node]*html.Node
-	xmlDocs                 map[*html.Node]bool
-	docContentTypes         map[*html.Node]string // XML document -> content type (xml.go)
-	charset                 string                // the document's character encoding; "" = UTF-8 (encoding.go)
-	attrOwners              map[*js.Object]*html.Node
-	attrNamesOf             map[*js.Object]string
-	attrValues              map[*js.Object]string
-	nnmOwners               map[*js.Object]*html.Node
-	shadowModes             map[*html.Node]string
+	childLists              js.ObjectMap[js.Value]
+	childrenLists           js.ObjectMap[js.Value]
+	keptLists               js.ObjectMap[map[string]weak.Pointer[js.Object]] // keptCollection
+	cdata                   nodeMap[bool]
+	piTarget                nodeMap[string]
+	nodeDocs                nodeMap[*html.Node]
+	xmlDocs                 nodeMap[bool]
+	docContentTypes         nodeMap[string] // XML document -> content type (xml.go)
+	charset                 string          // the document's character encoding; "" = UTF-8 (encoding.go)
+	attrOwners              js.ObjectMap[*html.Node]
+	attrNamesOf             js.ObjectMap[string]
+	attrValues              js.ObjectMap[string]
+	nnmOwners               js.ObjectMap[*html.Node]
+	shadowModes             nodeMap[string]
 	referrer                string
 	refresh                 *documentRefresh
 	refPolicy               struct { // referrerPolicy's, for a DOM version
@@ -198,26 +222,34 @@ type docState struct {
 		ok      bool
 	}
 	designMode         string
-	mediaProps         map[*js.Object]map[string]js.Value
-	nonAsync           map[*html.Node]bool
-	dialogReturn       map[*html.Node]string
-	tokenListState     map[*js.Object]*tokenList
-	selection          map[*html.Node][2]int
-	indeterminate      map[*html.Node]bool
-	customValidity     map[*html.Node]string
-	userValidity       map[*html.Node]bool
-	submitting         map[*html.Node]bool
-	parserForm         map[*html.Node]*html.Node // forms the parser associated controls with (forms.go)
-	selectOptionLists  map[*js.Object]js.Value
-	optionListOwner    map[*js.Object]*html.Node
-	formElementLists   map[*js.Object]js.Value
-	clicking           map[*html.Node]bool
-	dirty              map[*html.Node]bool
+	mediaProps         js.ObjectMap[map[string]js.Value]
+	nonAsync           nodeMap[bool]
+	dialogReturn       nodeMap[string]
+	dialogAsked        *html.Node // the dialog requestClose() asks to close,
+	dialogResult       *string    // and its return value
+	tokenListState     js.ObjectMap[*tokenList]
+	selection          nodeMap[[2]int]
+	indeterminate      stateMap[bool]
+	customValidity     nodeMap[string]
+	userValidity       stateMap[bool]
+	submitting         nodeMap[bool]
+	parserForm         nodeMap[*html.Node]   // forms the parser associated controls with (forms.go)
+	parserControls     nodeMap[[]*html.Node] // and back
+	selectOptionLists  js.ObjectMap[js.Value]
+	optionListOwner    js.ObjectMap[*html.Node]
+	formElementLists   js.ObjectMap[js.Value]
+	clicking           nodeMap[bool]
+	edited             nodeMap[string] // fields the user edits, with their values before (commitChange)
+	edits              editHistory     // edit_history.go
+	executing          bool            // in document.execCommand
+	targetRanges       []liveRange     // of the beforeinput event being fired
+	caretX             caretX          // caret_move.go
 	hovered, pressed   *html.Node
 	drag               *dragState  // the drag of a document without a browsing context (dnd.go dragSlot)
 	hoverDoc, pressDoc *Context    // the child frame documents the pointer is over and was pressed in
 	pressFrame         *html.Node  // the frame element of pressDoc
 	mouse              mouseState  // input_mouse.go
+	typed              typeAhead   // looks up a select's option (keys.go)
 	focusSource        bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent         *eventState // the click whose activation behavior runs
 	scrubbing          *mediaState // the media element whose timeline is dragged (media_controls.go)
@@ -228,43 +260,47 @@ type docState struct {
 	scrollRestoration  string
 	reloadScroll       *[2]float64 // viewport to restore once the reloaded document has layout
 	cloneDepth         int
-	storages           map[*js.Object]*storageMap
+	storages           js.ObjectMap[*storageMap]
 	sel                selectorState // selector.go
 
-	listeners map[*js.Object][]*listener
+	listeners js.ObjectMap[[]*listener]
 	wasm      wasmRealm // WebAssembly (wasm.go)
 	// interactions counts the user's taps, clicks and key presses
 	// (performance.interactionCount)
 	interactions int
 	// docLocation is the getter and setter of documents' own location
 	docLocation [2]js.Value
-	events      map[*js.Object]*eventState
+	events      js.ObjectMap[*eventState]
 	// eventParents links script-implemented event targets to their parent
 	// in the event path (idb.go).
-	eventParents map[*js.Object]*js.Object
+	eventParents js.ObjectMap[*js.Object]
+	// mediaLists are the MediaQueryLists; listening holds those with change
+	// listeners, which live on when the page keeps no reference to them.
+	mediaLists js.ObjectMap[bool]
+	listening  map[*js.Object]bool
 
-	values         map[*html.Node]string
-	valueHashes    map[*html.Node]cssValueHash // hashes of values (cssFormFingerprint)
-	checkedState   map[*html.Node]bool
-	selectedState  map[*html.Node]bool
+	values         stateMap[string]
+	checkedState   stateMap[bool]
+	selectedState  stateMap[bool]
 	focused        *html.Node
 	caretSince     time.Time
 	revealCaret    bool
 	currentScript  *html.Node
-	startedScripts map[*html.Node]bool
-	parserScripts  map[*html.Node]bool
-	parserLinks    map[*html.Node]bool // <link> elements the document's parser created (css_link.go)
+	startedScripts nodeMap[bool]
+	parserScripts  nodeMap[bool]
+	parserLinks    nodeMap[bool] // <link> and <style> elements the document's parser created (css_link.go)
 	// renderBlocked's answer at DOM version renderBlockVer (render_blocking.go)
 	renderBlockVer                 int
 	renderBlockSet, renderBlockVal bool
 	parsing                        bool
-	fragments                      map[*html.Node]bool
-	templateContent                map[*html.Node]*html.Node
-	handlerCache                   map[*html.Node]map[string]js.Value
-	shadowRoots                    map[*html.Node]*html.Node
+	fragments                      *nodeMap[bool]
+	templateContent                nodeMap[*html.Node]
+	templateHost                   nodeMap[*html.Node] // and back
+	handlerCache                   nodeMap[map[string]js.Value]
+	shadowRoots                    nodeMap[*html.Node]
 	attrElements                   map[attrElemKey]*html.Node   // explicitly set attr-elements (popover.go)
 	attrElementLists               map[attrElemKey][]*html.Node // explicitly set ARIA element lists (chrome_members.go)
-	shadowHosts                    map[*html.Node]*html.Node
+	shadowHosts                    nodeMap[*html.Node]
 	mutationVersion                int
 	layoutCache                    *layoutState
 	viewportSeen                   [2]float64 // the viewport size the rendering update last saw (viewportChanged)
@@ -308,21 +344,15 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 	// An HTML document starts empty: load() parses its source.
 	doc := &html.Node{Type: html.DocumentNode}
 	c := &Context{
-		ID:              contextSeq.Add(1),
-		page:            p,
-		wrappers:        p.nodeWrappers(),
-		classes:         map[string]*class{},
-		timerMap:        map[int]*jsTimer{},
-		modules:         map[string]*js.Object{},
-		modulePromises:  map[string]js.Value{},
-		attrNodes:       map[attrKey]*js.Object{},
-		tokenLists:      map[*html.Node]*js.Object{},
-		styleObjs:       map[*html.Node]*js.Object{},
-		datasets:        map[*html.Node]*js.Object{},
-		nnms:            map[*html.Node]*js.Object{},
-		docCollections:  map[*html.Node]map[string]js.Value{},
-		otherTokenLists: map[attrKey]*js.Object{},
+		ID:             contextSeq.Add(1),
+		page:           p,
+		classesIfMade:  map[string]*class{},
+		timerMap:       map[int]*jsTimer{},
+		modules:        map[string]*js.Object{},
+		modulePromises: map[string]js.Value{},
+		wrappers:       &p.wrappers,
 		docState: &docState{
+			fragments:         &p.fragments,
 			scripting:         scripting,
 			doc:               doc,
 			url:               u,
@@ -330,64 +360,20 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 			mimeType:          mimeType,
 			readyState:        "loading",
 			timeOrigin:        time.Now(),
-			listeners:         map[*js.Object][]*listener{},
-			events:            map[*js.Object]*eventState{},
-			values:            map[*html.Node]string{},
-			checkedState:      map[*html.Node]bool{},
-			selectedState:     map[*html.Node]bool{},
-			startedScripts:    map[*html.Node]bool{},
-			parserScripts:     map[*html.Node]bool{},
-			parserLinks:       map[*html.Node]bool{},
-			fragments:         p.fragmentSet(),
-			templateContent:   map[*html.Node]*html.Node{},
-			handlerCache:      map[*html.Node]map[string]js.Value{},
-			shadowRoots:       map[*html.Node]*html.Node{},
-			shadowHosts:       map[*html.Node]*html.Node{},
 			customElements:    map[string]*customElementDef{},
-			customState:       map[*html.Node]string{},
-			lists:             map[*js.Object]*listObject{},
-			childLists:        map[*js.Object]js.Value{},
-			childrenLists:     map[*js.Object]js.Value{},
-			cdata:             map[*html.Node]bool{},
-			piTarget:          map[*html.Node]string{},
-			nodeDocs:          map[*html.Node]*html.Node{},
-			xmlDocs:           map[*html.Node]bool{},
-			attrOwners:        map[*js.Object]*html.Node{},
-			attrNamesOf:       map[*js.Object]string{},
-			attrValues:        map[*js.Object]string{},
-			attrDocs:          map[*js.Object]*html.Node{},
-			plainDocs:         map[*html.Node]bool{},
-			nnmOwners:         map[*js.Object]*html.Node{},
-			shadowModes:       map[*html.Node]string{},
 			designMode:        "off",
-			mediaProps:        map[*js.Object]map[string]js.Value{},
-			nonAsync:          map[*html.Node]bool{},
-			dialogReturn:      map[*html.Node]string{},
-			tokenListState:    map[*js.Object]*tokenList{},
-			selection:         map[*html.Node][2]int{},
-			indeterminate:     map[*html.Node]bool{},
-			customValidity:    map[*html.Node]string{},
-			userValidity:      map[*html.Node]bool{},
-			submitting:        map[*html.Node]bool{},
-			selectOptionLists: map[*js.Object]js.Value{},
-			optionListOwner:   map[*js.Object]*html.Node{},
-			formElementLists:  map[*js.Object]js.Value{},
-			clicking:          map[*html.Node]bool{},
-			dirty:             map[*html.Node]bool{},
 			scrollRestoration: "auto",
-			storages:          map[*js.Object]*storageMap{},
 		},
 	}
 	c.takeNavTiming(p)                                      // perf_nav.go
 	if d := c.parseNavigatedXML(body, mimeType); d != nil { // xml_nav.go
 		doc = d
 		c.doc = d
-		c.scriptPos, c.handlerPos = scriptPositions(body, doc)
+		c.scriptPositions(body, doc)
 		c.extractTemplates(doc)
 		c.attachDeclarativeShadows(doc, nil)
 	} else {
 		c.source, c.parsePending = body, true
-		c.scriptPos, c.handlerPos = map[*html.Node][2]int{}, map[*html.Node][2]int{}
 	}
 	if mimeType != "" && mimeType != "text/html" {
 		c.setDocContentType(doc, mimeType) // document.contentType
@@ -426,7 +412,7 @@ func (c *Context) parseWhole() {
 func (c *Context) Page() *Page { return c.page }
 
 // VM returns the JavaScript runtime. Only use it on the event loop.
-func (c *Context) VM() *js.Realm { return c.realm }
+func (c *Context) VM() *js.Realm { return c.realm() }
 
 // Document returns the root document node.
 func (c *Context) Document() *html.Node { return c.doc }
@@ -462,36 +448,40 @@ func (c *Context) dispose() {
 	if c.disposed {
 		return
 	}
-	if c.realm != nil && c.readyState == "complete" {
-		c.dispatchSimple(c.window.Value(), "pagehide", false, false)
-		c.dispatchSimple(c.window.Value(), "unload", false, false)
+	if c.hasRealm() && c.readyState == "complete" {
+		c.fireWindow("pagehide", false, false)
+		c.fireWindow("unload", false, false)
 	}
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
 	c.disposed = true
+	if u := c.page.popup; u != nil && u.owner == c {
+		c.page.closePopup()
+	}
 	if c.cancelFilePicker != nil {
 		c.cancelFilePicker()
 		c.cancelFilePicker = nil
 	}
-	c.dropObservers() // mutation.go
+	c.dropObservers() // mutation_observer.go
+	c.stopObserving() // observe.go
 	for _, f := range c.onDispose {
 		f()
 	}
 	c.onDispose = nil
 	c.page.releaseDocument(c)
-	c.unmapWrappers()
-	if c.realm != nil {
+	c.unmapWindow()
+	if c.realmIfMade != nil {
 		// The realm's functions are no longer called back by promise jobs
 		// (HTML: its document is not fully active); its builtins and
 		// awaits, which other realms may still use, run on.
-		c.realm.SetCallbacksEnabled(false)
+		c.realm().SetCallbacksEnabled(false)
 	}
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
 	// A frame's realm stays usable by the realms holding its objects. The
 	// runtime is shared by the page's realms: only interrupt script that is
 	// running now (a guard at depth 0 clears the interrupt).
-	if c.realm != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
+	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
 		c.rt.Interrupt(interruptDisposed)
 	}
 }
@@ -512,14 +502,14 @@ func (c *Context) install() {
 // installRealm creates c's realm with the window's interfaces.
 func (c *Context) installRealm() {
 	c.rt = c.page.jsRuntime()
-	c.realm = c.rt.NewRealm()
-	c.realm.SetData(c)
+	c.realmIfMade = c.rt.NewRealm()
+	c.realm().SetData(c)
 	if c.page.globals == nil {
 		c.page.globals = map[*js.Object]*Context{}
 	}
-	c.page.globals[c.realm.Global()] = c
+	c.page.globals[c.realm().Global()] = c
 
-	c.window = c.realm.Global()
+	c.windowIfMade = c.realm().Global()
 
 	c.installEventClasses()
 	c.installDOMClasses()
@@ -531,8 +521,9 @@ func (c *Context) installRealm() {
 	c.installPutForwards()
 	c.tagClasses()
 	c.runPolyfill()
-	c.realm.NameBuiltins() // anonymous natives read as V8's: "get x", "x"
-	c.arrangeGlobal()      // window_surface.go
+	c.realm().NameBuiltins() // anonymous natives read as V8's: "get x", "x"
+	c.arrangeGlobal()        // window_surface.go
+	c.keepGlobals()          // platformfiles.go
 }
 
 // installConfigured installs the bindings and runs the new-document
@@ -633,9 +624,9 @@ func (c *Context) defineExoticClass(name string, parent *class, construct ctorFu
 		}
 	}
 	cls := js.NewClass(spec)
-	c.realm.Install(cls)
-	cl := &class{name: name, js: cls, ctor: c.realm.Constructor(cls), proto: c.realm.Prototype(cls), parent: parent, c: c}
-	c.classes[name] = cl
+	c.realm().Install(cls)
+	cl := &class{name: name, js: cls, ctor: c.realm().Constructor(cls), proto: c.realm().Prototype(cls), parent: parent, c: c}
+	c.classes()[name] = cl
 	if c.page.classOwner == nil {
 		c.page.classOwner = map[*js.Class]*Context{}
 	}
@@ -693,7 +684,7 @@ func (c *Context) boundary(v *js.Value, err *error, call *js.Call, name string, 
 // realm owning the receiver (foreignOwner): its state lives there.
 func (c *Context) forwardMember(d *Context, cl *class, call *js.Call, name string, kind memberKind) (js.Value, error) {
 	var fn js.Func
-	if dcl := d.classes[cl.name]; dcl != nil && dcl.members[name] != nil {
+	if dcl := d.classes()[cl.name]; dcl != nil && dcl.members[name] != nil {
 		m := dcl.members[name]
 		switch kind {
 		case memberGet:
@@ -792,7 +783,7 @@ func (c *Context) implements(call *js.Call, cl *class) bool {
 			return false
 		}
 	}
-	w := c.classes["Window"]
+	w := c.classes()["Window"]
 	if w == nil || !w.js.Is(cl.js) {
 		return false
 	}
@@ -800,8 +791,8 @@ func (c *Context) implements(call *js.Call, cl *class) bool {
 		if !this.IsUndefined() && !this.IsNull() {
 			return false
 		}
-		if c.window != nil {
-			call.SetThis(c.window.Value())
+		if c.windowIfMade != nil {
+			call.SetThis(c.window().Value())
 		}
 	}
 	return true
@@ -821,7 +812,7 @@ var promiseMembers = map[string]bool{
 // does not implement its interface.
 func (c *Context) illegalInvocation(name string) (js.Value, error) {
 	if promiseMembers[name] {
-		return c.rejectedPromise(c.realm.NewError(js.KindTypeError, "Illegal invocation").Value()), nil
+		return c.rejectedPromise(c.realm().NewError(js.KindTypeError, "Illegal invocation").Value()), nil
 	}
 	return js.Undefined, js.TypeError("Illegal invocation")
 }
@@ -858,11 +849,11 @@ func (c *Context) callContext() string {
 // tagClasses gives the prototypes of the Go-defined interfaces their
 // Symbol.toStringTag (so Object.prototype.toString reports the interface).
 func (c *Context) tagClasses() {
-	names := make([]string, 0, len(c.classes))
-	for name := range c.classes {
+	names := make([]string, 0, len(c.classes()))
+	for name := range c.classes() {
 		names = append(names, strconv.Quote(name))
 	}
-	_, _ = c.realm.RunBuiltin("", `(function (names) {
+	_, _ = c.realm().RunBuiltin("", `(function (names) {
   // The engine's own tag on the global object hides Window.prototype's.
   if (Object.prototype.hasOwnProperty.call(globalThis, Symbol.toStringTag)) delete globalThis[Symbol.toStringTag];
   for (const n of names) {
@@ -904,20 +895,20 @@ var idlMethodLength = map[string]int{
 }
 
 func (cl *class) static(name string, v any) *class {
-	_ = defineData(cl.ctor, name, toValue(cl.c.realm, v), false, false, true)
+	_ = defineData(cl.ctor, name, toValue(cl.c.realm(), v), false, false, true)
 	return cl
 }
 
 // staticMethod defines a static operation of the interface (writable,
 // configurable and enumerable, as WebIDL's operations are).
 func (cl *class) staticMethod(name string, length int, fn js.Func) *class {
-	_ = defineData(cl.ctor, name, newFnN(cl.c.realm, name, length, fn), true, true, true)
+	_ = defineData(cl.ctor, name, newFnN(cl.c.realm(), name, length, fn), true, true, true)
 	return cl
 }
 
 func (cl *class) constant(name string, v any) *class {
 	cl.static(name, v)
-	_ = defineData(cl.proto, name, toValue(cl.c.realm, v), false, false, true)
+	_ = defineData(cl.proto, name, toValue(cl.c.realm(), v), false, false, true)
 	return cl
 }
 
@@ -997,7 +988,7 @@ func defineAccessor(vm *js.Realm, obj *js.Object, name string, get getterFunc, s
 
 // instance creates an instance of the class (an empty host slot).
 func (cl *class) instance() *js.Object {
-	return cl.c.realm.NewInstance(cl.js, nil)
+	return cl.c.realm().NewInstance(cl.js, nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,7 +1015,7 @@ func (c *Context) strOrNull(s string, ok bool) js.Value {
 }
 
 func (c *Context) array(items []js.Value) *js.Object {
-	return c.realm.NewArray(items...)
+	return c.realm().NewArray(items...)
 }
 
 // nodeList returns a static NodeList of node wrappers.
@@ -1093,7 +1084,7 @@ func (c *Context) Call(fn callable, this js.Value, args ...js.Value) (js.Value, 
 }
 
 func (c *Context) runScriptSource(src, name string) (js.Value, error) {
-	v, err := c.guard(func() (js.Value, error) { return c.realm.RunScript(name, src) })
+	v, err := c.guard(func() (js.Value, error) { return c.realm().RunScript(name, src) })
 	if err != nil {
 		c.reportException(err)
 	}
@@ -1103,7 +1094,7 @@ func (c *Context) runScriptSource(src, name string) (js.Value, error) {
 // runScriptAt runs a script that starts at line and col (1-based) of the
 // resource name names (0 when unknown), reporting exceptions to the page.
 func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error) {
-	v, err := c.guard(func() (js.Value, error) { return c.realm.RunScriptAt(name, src, line, col) })
+	v, err := c.guard(func() (js.Value, error) { return c.realm().RunScriptAt(name, src, line, col) })
 	if err != nil {
 		c.reportException(err)
 	}
@@ -1113,7 +1104,7 @@ func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error)
 // Evaluate runs source in the global scope without reporting exceptions to
 // the page. It is meant for automation clients.
 func (c *Context) Evaluate(src string) (js.Value, error) {
-	return c.guard(func() (js.Value, error) { return c.realm.RunScript("", src) })
+	return c.guard(func() (js.Value, error) { return c.realm().RunScript("", src) })
 }
 
 // CallFunction compiles functionDeclaration and calls it with this and args,
@@ -1220,7 +1211,7 @@ func (c *Context) reportException(err error) {
 		// An error a host hook returned (a module fetch's TypeError...).
 		var t js.Throwable
 		errors.As(err, &t)
-		val := t.JSValue(c.realm)
+		val := t.JSValue(c.realm())
 		c.page.emit(ExceptionEvent{Context: c, Message: err.Error(), URL: c.url.String(), Value: val})
 		c.dispatchErrorEventAt(err.Error(), val, "", 0, 0)
 	default:
@@ -1229,7 +1220,7 @@ func (c *Context) reportException(err error) {
 		text := err.Error()
 		file, line, col := errorPosition(text)
 		errVal := js.Str(text)
-		if ctor, ok := asObj(jsGet(c.realm.Global(), "SyntaxError")); ok {
+		if ctor, ok := asObj(jsGet(c.realm().Global(), "SyntaxError")); ok {
 			m := strings.TrimPrefix(text, "SyntaxError: ")
 			if i := strings.LastIndex(m, " at "); i > 0 && line > 0 {
 				m = m[:i]
@@ -1266,7 +1257,7 @@ func (c *Context) trackRejection(p *js.Object, op js.RejectionOp) {
 		c.pendingRejections = map[*js.Object]bool{}
 	}
 	c.pendingRejections[p] = true
-	c.page.post(func() {
+	c.post(func() {
 		if !c.pendingRejections[p] {
 			return
 		}
@@ -1293,12 +1284,12 @@ func (c *Context) trackRejection(p *js.Object, op js.RejectionOp) {
 		ev := c.newEventObject("PromiseRejectionEvent", "unhandledrejection", false, true)
 		c.setEventField(ev, "reason", reason)
 		c.setEventField(ev, "promise", p)
-		c.dispatch(c.window, ev)
+		c.dispatch(c.window(), ev)
 		if c.pendingRejections[p] { // still unhandled after the listeners
 			c.markRejectionOutstanding(p) // js_events.go
 		}
 		delete(c.pendingRejections, p)
-		if !c.events[ev].defaultPrevented {
+		if !c.events.Get(ev).defaultPrevented {
 			c.page.emit(ExceptionEvent{Context: c, Message: msg, URL: c.url.String(), Value: reason})
 		}
 	})
@@ -1311,7 +1302,7 @@ func (c *Context) installBinding(name string) {
 		page.emit(BindingCalledEvent{Context: c, Name: name, Payload: payload})
 		return js.Undefined, nil
 	}
-	_ = c.window.Set(name, newFn(c.realm, "", fn))
+	_ = c.window().Set(name, newFn(c.realm(), "", fn))
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,22 +1311,28 @@ func (c *Context) installBinding(name string) {
 type jsTimer struct {
 	id       int
 	when     time.Time
+	due      time.Time // when a script's timer would run were it not throttled (throttleTimers)
 	interval time.Duration
 	repeat   bool
+	script   bool // set by a script
+	quiet    bool // one that does not keep the page busy (WaitIdle)
 	fn       js.Value
 	args     []js.Value
+	run      func() // instead of fn
 	seq      int
 	index    int
 }
 
 type timerQueue []*jsTimer
 
-func (q timerQueue) Len() int { return len(q) }
-func (q timerQueue) Less(i, j int) bool {
-	if q[i].when.Equal(q[j].when) {
-		return q[i].seq < q[j].seq
+func (q timerQueue) Len() int           { return len(q) }
+func (q timerQueue) Less(i, j int) bool { return q[i].before(q[j]) }
+
+func (t *jsTimer) before(o *jsTimer) bool {
+	if t.when.Equal(o.when) {
+		return t.seq < o.seq
 	}
-	return q[i].when.Before(q[j].when)
+	return t.when.Before(o.when)
 }
 func (q timerQueue) Swap(i, j int) {
 	q[i], q[j] = q[j], q[i]
@@ -1359,15 +1356,22 @@ func (q *timerQueue) Pop() any {
 
 var seqCounter atomic.Int64
 
+// addTimer has fn called after delay, for the browser's own needs. Its id is
+// negative: pages clear ranges of timer ids, which must not reach the
+// browser's own timers, and count on theirs following each other.
 func (c *Context) addTimer(fn js.Value, delay time.Duration, repeat bool, args []js.Value) int {
+	c.taskSeq--
+	return c.newTimer(c.taskSeq, fn, delay, repeat, args)
+}
+
+func (c *Context) newTimer(id int, fn js.Value, delay time.Duration, repeat bool, args []js.Value) int {
 	if delay < 0 {
 		delay = 0
 	}
 	if repeat && delay < 4*time.Millisecond {
 		delay = 4 * time.Millisecond
 	}
-	c.timerSeq++
-	t := &jsTimer{id: c.timerSeq, when: time.Now().Add(delay), interval: delay, repeat: repeat, fn: fn, args: args, seq: int(seqCounter.Add(1))}
+	t := &jsTimer{id: id, when: time.Now().Add(delay), interval: delay, repeat: repeat, fn: fn, args: args, seq: int(seqCounter.Add(1))}
 	c.timerMap[t.id] = t
 	heap.Push(&c.timers, t)
 	if repeat {
@@ -1376,12 +1380,72 @@ func (c *Context) addTimer(fn js.Value, delay time.Duration, repeat bool, args [
 	return t.id
 }
 
-// rearmTimer schedules again, under the same id, the one-shot timer id
-// whose callback fn is running: it fires delay later.
-func (c *Context) rearmTimer(id int, fn js.Value, delay time.Duration) {
-	t := &jsTimer{id: id, when: time.Now().Add(delay), interval: delay, fn: fn, seq: int(seqCounter.Add(1))}
-	c.timerMap[id] = t
+// addScriptTimer adds a script's timer, which a hidden page runs less often.
+func (c *Context) addScriptTimer(fn js.Value, delay time.Duration, repeat bool, args []js.Value) int {
+	c.timerSeq++
+	id := c.newTimer(c.timerSeq, fn, delay, repeat, args)
+	t := c.timerMap[id]
+	t.script, t.due = true, t.when
+	if c.page.throttled {
+		t.when = c.throttled(t.due)
+		heap.Fix(&c.timers, t.index)
+	}
+	return id
+}
+
+// addTask runs run at the time at, on the event loop.
+func (c *Context) addTask(at time.Time, run func()) int {
+	c.taskSeq--
+	t := &jsTimer{id: c.taskSeq, when: at, run: run, seq: int(seqCounter.Add(1))}
+	c.timerMap[t.id] = t
 	heap.Push(&c.timers, t)
+	return t.id
+}
+
+// queueTask runs fn as a task of its own after delay, in the order of the
+// timers: what it throws is reported, and the microtasks it queued follow.
+func (c *Context) queueTask(delay time.Duration, fn func()) int {
+	return c.addTask(time.Now().Add(delay), func() {
+		if c.disposed {
+			return
+		}
+		c.page.turn++
+		if err := c.runGo(fn); err != nil {
+			c.reportException(err)
+		}
+		c.microtaskCheckpoint()
+	})
+}
+
+// runGo runs fn, returning what a helper in it throws.
+func (c *Context) runGo(fn func()) (err error) {
+	defer c.pushRealm(c)()
+	defer catchThrow(&err)
+	fn()
+	return nil
+}
+
+// throttleEpoch is what throttled timers' whole seconds count from: every
+// page's run together, so that the process sleeps in between.
+var throttleEpoch = time.Now()
+
+// throttled is when a script's timer due at due runs.
+func (c *Context) throttled(due time.Time) time.Time {
+	if !c.page.throttled || c.worker != nil || c.page.audible() {
+		return due
+	}
+	return throttleEpoch.Add((due.Sub(throttleEpoch) + timerThrottle - 1) / timerThrottle * timerThrottle)
+}
+
+// retimeTimers applies a change of the page's throttling to the timers
+// that wait.
+func (c *Context) retimeTimers() {
+	for _, t := range c.timers {
+		if t.script {
+			t.when = c.throttled(t.due)
+		}
+	}
+	heap.Init(&c.timers)
 }
 
 // maxLiveIntervals caps a document's live setInterval timers: a runaway
@@ -1402,45 +1466,50 @@ func (c *Context) clearTimer(id int) {
 	}
 }
 
-func (c *Context) nextTimerDelay() (time.Duration, bool) {
-	if len(c.timers) == 0 || c.disposed {
+// nextBusyTimer returns the delay until the next timer that keeps the page
+// busy, or an idle callback.
+func (c *Context) nextBusyTimer() (time.Duration, bool) {
+	if c.disposed {
 		return 0, false
 	}
-	d := time.Until(c.timers[0].when)
-	if d < 0 {
-		d = 0
+	if len(c.idle.waiting) > 0 {
+		return 0, true
 	}
-	return d, true
+	var first *jsTimer
+	for _, t := range c.timers {
+		if !t.quiet && (first == nil || t.when.Before(first.when)) {
+			first = t
+		}
+	}
+	if first == nil {
+		return 0, false
+	}
+	return max(time.Until(first.when), 0), true
 }
 
 // PendingTimers returns the number of scheduled timers.
 func (c *Context) PendingTimers() int { return len(c.timers) }
 
-func (c *Context) runDueTimers() {
-	now := time.Now()
-	for i := 0; i < 256 && len(c.timers) > 0 && !c.disposed; i++ {
-		t := c.timers[0]
-		if t.when.After(now) {
-			return
+// runTimer runs c's first timer.
+func (c *Context) runTimer() {
+	t := heap.Pop(&c.timers).(*jsTimer)
+	if t.repeat {
+		t.when = time.Now().Add(t.interval)
+		if t.script {
+			t.due = t.when
+			t.when = c.throttled(t.due)
 		}
-		heap.Pop(&c.timers)
-		if t.repeat {
-			t.when = time.Now().Add(t.interval)
-			t.seq = int(seqCounter.Add(1))
-			heap.Push(&c.timers, t)
-		} else {
-			delete(c.timerMap, t.id)
-		}
-		if fn, ok := c.callable(t.fn); ok {
-			_, _ = c.Call(fn, c.window.Value(), t.args...)
-		} else if !isNullish(t.fn) {
-			c.runScriptSource(toStr(t.fn), "")
-		}
-		// (each timer is a task: a window's frame or input can go between)
-		c.page.runFirst()
-		if c.page.pendingNav != nil {
-			return
-		}
+		t.seq = int(seqCounter.Add(1))
+		heap.Push(&c.timers, t)
+	} else {
+		delete(c.timerMap, t.id)
+	}
+	if t.run != nil {
+		t.run()
+	} else if fn, ok := c.callable(t.fn); ok {
+		_, _ = c.Call(fn, c.window().Value(), t.args...)
+	} else if !isNullish(t.fn) {
+		c.runScriptSource(toStr(t.fn), "")
 	}
 }
 
@@ -1452,9 +1521,9 @@ func (c *Context) runDueTimers() {
 // end tag the parser reaches, or at the end of the task (Page.runTask), not
 // right away when no script runs (the parser inserting nodes).
 func (c *Context) queueMicrotask(fn func()) {
-	if c.helpers.queueMicrotask == nil || c.realm == nil {
+	if c.helpers.queueMicrotask == nil || c.realmIfMade == nil {
 		fn()
 		return
 	}
-	c.realm.EnqueueJob(func() error { fn(); return nil })
+	c.realm().EnqueueJob(func() error { fn(); return nil })
 }

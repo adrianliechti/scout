@@ -26,7 +26,7 @@ var esGlobals = map[string]bool{
 // SharedArrayBuffer unless the realm is cross-origin isolated, as
 // browsers do since Spectre.
 func (c *Context) arrangeGlobal() {
-	g := c.window
+	g := c.window()
 	if !c.isolated {
 		_ = g.Delete("SharedArrayBuffer")
 	}

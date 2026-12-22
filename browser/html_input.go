@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -502,16 +501,24 @@ func (c *Context) stepInput(n *html.Node, dir float64, nv js.Value) {
 	if count := dir * k; count != 0 {
 		dir, k = math.Copysign(1, count), math.Abs(count)
 	}
-	if si.hasMin && si.hasMax && si.min > si.max {
-		return
-	}
 	value, ok := inputToNumber(t, c.controlValue(n))
 	if !ok {
 		value = 0
 	}
+	if v, ok := c.stepped(n, si, value, dir, k); ok {
+		c.setControlValue(n, c.numberToInput(t, v))
+	}
+}
+
+// stepped returns a value k steps up or down (dir) from another; not ok
+// when there is none.
+func (c *Context) stepped(n *html.Node, si stepInfo, value, dir, k float64) (v float64, ok bool) {
+	if si.hasMin && si.hasMax && si.min > si.max {
+		return 0, false
+	}
 	l := c.newLadder(si, value)
 	if si.hasMin && si.hasMax && l.rung(si.min, 1) > si.max {
-		return
+		return 0, false
 	}
 	before := value
 	if !l.onLadder(value) {
@@ -530,9 +537,9 @@ func (c *Context) stepInput(n *html.Node, dir float64, nv js.Value) {
 		value = l.rung(si.max, -1)
 	}
 	if (dir < 0 && value > before) || (dir > 0 && value < before) {
-		return
+		return 0, false
 	}
-	c.setControlValue(n, c.numberToInput(t, value))
+	return value, true
 }
 
 // inputValidity computes the validity flags of an input.
@@ -555,12 +562,13 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 			v.valueMissing = !checked // (disabled: not validated, still missing)
 		}
 	case "file":
-		v.valueMissing = required && c.hstate().files[n].count == 0
+		v.valueMissing = required && c.hstate().files.get(n).count == 0
 	case "hidden", "range", "color", "submit", "image", "reset", "button":
 	default:
 		v.valueMissing = required && mutable && val == ""
 	}
 	if val == "" {
+		v.badInput = t == "number" && c.fieldText(n) != ""
 		return
 	}
 	switch t {
@@ -595,7 +603,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 			}
 		}
 	}
-	if c.userValidity[n] {
+	if c.userValidity.get(n) {
 		if ml, ok := parseHTMLNonNegInt(attr(n, "maxlength")); ok && int64(utf16Len(val)) > ml {
 			v.tooLong = true
 		}
@@ -630,7 +638,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 // patternValid reports whether a pattern compiles with the v flag (an
 // invalid one is ignored: no pattern mismatch).
 func (c *Context) patternValid(p string) bool {
-	re := jsGet(c.realm.Global(), "RegExp")
+	re := jsGet(c.realm().Global(), "RegExp")
 	if _, err := jsConstruct(re, js.Str(p), js.Str("v")); err != nil {
 		return false // (alone: a)(b escapes the group it is wrapped in)
 	}
@@ -652,7 +660,7 @@ func (c *Context) patternMatches(p, s string) bool {
 }
 
 func (c *Context) installInputValueAs(input *class) {
-	vm := c.realm
+	vm := c.realm()
 	input.accessor("valueAsNumber", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		t := inputType(n)

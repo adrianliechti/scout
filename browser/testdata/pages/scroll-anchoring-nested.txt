@@ -1,0 +1,11 @@
+a win 510 s 0 i5 40
+grow in nested win 540 s 0 i5 40
+grow top win 580 s 0 i5 40
+nested scrolled win 580 s 30 i5 10
+grow top win 600 s 30 i5 10
+hidden win 600 s 30 i5 10
+grow in hidden win 620 s 30 i5 10
+clip win 650 s 0 i5 10
+grow in clip win 680 s 0 i5 10
+visible win 680 s 0 i5 10
+grow in visible win 700 s 0 i5 10

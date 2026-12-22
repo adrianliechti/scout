@@ -1,8 +1,6 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -100,39 +98,32 @@ func (c *Context) IsolatedWorld(name string) *Context {
 // newWorld makes an isolated world of the main world m's document; a
 // hidden one is its private world.
 func (m *Context) newWorld(name string, hidden bool) *Context {
-	if m.disposed || m.realm == nil || m.worker != nil {
+	if m.disposed || !m.hasRealm() || m.worker != nil {
 		return nil
 	}
 	w := &Context{
-		hidden:          hidden,
-		docState:        m.docState,
-		ID:              contextSeq.Add(1),
-		page:            m.page,
-		worldName:       name,
-		mainWorld:       m,
-		isolated:        m.isolated,
-		wrappers:        map[*html.Node]*js.Object{},
-		classes:         map[string]*class{},
-		timerMap:        map[int]*jsTimer{},
-		modules:         map[string]*js.Object{},
-		modulePromises:  map[string]js.Value{},
-		attrNodes:       map[attrKey]*js.Object{},
-		tokenLists:      map[*html.Node]*js.Object{},
-		styleObjs:       map[*html.Node]*js.Object{},
-		datasets:        map[*html.Node]*js.Object{},
-		nnms:            map[*html.Node]*js.Object{},
-		docCollections:  map[*html.Node]map[string]js.Value{},
-		otherTokenLists: map[attrKey]*js.Object{},
-		Handles:         newHandleTable(),
+		hidden:         hidden,
+		docState:       m.docState,
+		ID:             contextSeq.Add(1),
+		page:           m.page,
+		worldName:      name,
+		mainWorld:      m,
+		isolated:       m.isolated,
+		classesIfMade:  map[string]*class{},
+		timerMap:       map[int]*jsTimer{},
+		modules:        map[string]*js.Object{},
+		modulePromises: map[string]js.Value{},
+		wrappers:       &nodeMap[nodeWrapper]{},
+		Handles:        newHandleTable(),
 	}
+	w.lane.set(m.lane.load())
 	if m.fr != nil {
 		// The frame, its children and the inherited origin are the
 		// document's; WindowProxy views and window.event are the realm's.
 		fr := *m.fr
 		fr.currentEvent = js.Undefined
 		fr.xoLocations = nil
-		fr.winProxies = map[*frame]*js.Object{}
-		fr.winFrames = map[*js.Object]*frame{}
+		fr.winFrames = map[*frame]bool{}
 		fr.proxyFactory = nil
 		fr.objToString = nil
 		w.fr = &fr
@@ -201,10 +192,10 @@ func (c *Context) own(v js.Value) js.Value {
 		if w == c {
 			continue
 		}
-		if o == w.window {
-			return c.window.Value()
+		if o == w.window() {
+			return c.window().Value()
 		}
-		if n := w.nodeOfObj(o); n != nil && w.wrappers[n] == o {
+		if n := w.nodeOfObj(o); n != nil && w.wrapper(n) == o {
 			return c.wrap(n)
 		}
 	}
@@ -218,11 +209,11 @@ func (c *Context) sameTarget(w *Context, t *js.Object) *js.Object {
 	if w == c {
 		return t
 	}
-	if t == c.window {
-		return w.window
+	if t == c.window() {
+		return w.window()
 	}
-	if n := c.nodeOfObj(t); n != nil && c.wrappers[n] == t {
-		return w.wrappers[n]
+	if n := c.nodeOfObj(t); n != nil && c.wrapper(n) == t {
+		return w.wrapper(n)
 	}
 	return nil
 }
@@ -238,12 +229,12 @@ func (c *Context) eventIn(w *Context, ev *js.Object, es *eventState) *js.Object 
 	if o := es.worldObjs[w]; o != nil {
 		return o
 	}
-	cl := w.classes[es.class]
+	cl := w.classes()[es.class]
 	if cl == nil {
-		cl = w.classes["Event"]
+		cl = w.classes()["Event"]
 	}
 	o := cl.instance()
-	w.events[o] = es
+	w.events.Set(o, es)
 	w.defineIsTrusted(o)
 	es.worldObjs[w] = o
 	return o
@@ -252,11 +243,12 @@ func (c *Context) eventIn(w *Context, ev *js.Object, es *eventState) *js.Object 
 // disposeRealm stops a world's script: its timers, its wrappers, its
 // callbacks.
 func (c *Context) disposeRealm() {
+	c.stopObserving() // observe.go
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
-	c.unmapWrappers()
-	if c.realm != nil {
-		c.realm.SetCallbacksEnabled(false)
+	c.unmapWindow()
+	if c.realmIfMade != nil {
+		c.realm().SetCallbacksEnabled(false)
 	}
 	for _, f := range c.onDispose {
 		f()

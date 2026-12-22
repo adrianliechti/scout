@@ -43,6 +43,17 @@ func (t *fetchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported protocol scheme %q", req.URL.Scheme)
 	}
+	if method := req.Header.Get("Access-Control-Request-Method"); t.proxy == "" && req.Method == http.MethodOptions && method != "" {
+		// a preflight: the host browser makes its own ahead of the request
+		h := http.Header{}
+		h.Set("Access-Control-Allow-Origin", req.Header.Get("Origin"))
+		h.Set("Access-Control-Allow-Credentials", "true")
+		h.Set("Access-Control-Allow-Methods", method)
+		h.Set("Access-Control-Allow-Headers", req.Header.Get("Access-Control-Request-Headers"))
+		h.Set("Access-Control-Max-Age", "0")
+		return &http.Response{Status: "204 No Content", StatusCode: http.StatusNoContent, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+			Header: h, Body: http.NoBody, Request: req}, nil
+	}
 	ctx := req.Context()
 	var body []byte
 	if req.Body != nil && req.Body != http.NoBody {

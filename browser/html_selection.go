@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
 
@@ -48,14 +48,14 @@ func hasSelectableText(n *html.Node) bool {
 
 // textSelection returns n's selection clamped to its value.
 func (c *Context) textSelection(n *html.Node) (int, int) {
-	l := utf16Len(c.controlValue(n))
-	s := c.selection[n]
+	l := utf16Len(c.fieldText(n))
+	s := c.selection.get(n)
 	end := min(s[1], l)
 	return min(s[0], end), end
 }
 
 func (c *Context) selectionDirection(n *html.Node) string {
-	if d, ok := c.hstate().selDir[n]; ok {
+	if d, ok := c.hstate().selDir.lookup(n); ok {
 		return d
 	}
 	return "none"
@@ -63,16 +63,16 @@ func (c *Context) selectionDirection(n *html.Node) string {
 
 // setSelectionRange implements "set the selection range".
 func (c *Context) setTextSelection(n *html.Node, start, end int, dir string) {
-	l := utf16Len(c.controlValue(n))
+	l := utf16Len(c.fieldText(n))
 	end = max(0, min(end, l))
 	start = max(0, min(start, end))
 	if dir != "forward" && dir != "backward" {
 		dir = "none"
 	}
 	os, oe := c.textSelection(n)
-	_, had := c.selection[n]
-	c.selection[n] = [2]int{start, end}
-	c.hstate().selDir[n] = dir
+	_, had := c.selection.lookup(n)
+	c.selection.set(n, [2]int{start, end})
+	c.hstate().selDir.set(n, dir)
 	if !had || os != start || oe != end {
 		c.scheduleSelectionChange(n)
 	}
@@ -81,9 +81,9 @@ func (c *Context) setTextSelection(n *html.Node, start, end int, dir string) {
 // caretToEnd moves the text entry cursor to the end of the value,
 // unselecting any selected text and resetting the selection direction.
 func (c *Context) caretToEnd(n *html.Node) {
-	l := utf16Len(c.controlValue(n))
-	c.selection[n] = [2]int{l, l}
-	delete(c.hstate().selDir, n)
+	l := utf16Len(c.fieldText(n))
+	c.selection.set(n, [2]int{l, l})
+	c.hstate().selDir.del(n)
 	c.restartCaret(n)
 }
 
@@ -101,29 +101,80 @@ func (c *Context) fieldSelection(live bool) paint.TextSelection {
 	if n == nil || !hasSelectableText(n) || !c.isConnected(n) || c.isDisabled(n) {
 		return paint.TextSelection{}
 	}
-	start, end := c.selection[n][0], c.selection[n][1]
+	start, end := c.selection.get(n)[0], c.selection.get(n)[1]
 	if c.revealCaret {
-		c.revealCaret = false
-		_, pos := c.selectionEnds(n)
-		if b := c.lyBox(n); b != nil && b.Field != nil {
-			field := b.Field
-			i := field.LineAt(pos)
-			cr := b.FieldRect(field.Lines[i].XAt(pos), float64(i)*field.LineHeight, 0, field.LineHeight)
-			r := b.ContentBox()
-			sx, sy := b.ScrollOffset()
-			// the caret is 1px along its line
-			if b.Style.WritingMode.Vertical() {
-				cr.H = 1
-			} else {
-				cr.W = 1
-			}
-			c.setElementScroll(n, max(cr.X+cr.W-r.W, min(sx, cr.X)), max(cr.Y+cr.H-r.H, min(sy, cr.Y)))
-		}
+		c.scrollFieldToCaret(n)
 	}
 	if start == end && (!live || hasAttr(n, "readonly") || time.Since(c.caretSince)/(500*time.Millisecond)%2 != 0) {
 		return paint.TextSelection{}
 	}
 	return paint.TextSelection{Node: n, Start: start, End: end}
+}
+
+// scrollFieldToCaret scrolls a field's text until its caret shows, and
+// returns the caret's place in the field's content box.
+func (c *Context) scrollFieldToCaret(n *html.Node) (layout.Rect, bool) {
+	c.revealCaret = false
+	b := c.lyBox(n)
+	if b == nil || b.Field == nil {
+		return layout.Rect{}, false
+	}
+	_, pos := c.selectionEnds(n)
+	field := b.Field
+	i := field.LineAt(pos)
+	cr := b.FieldRect(field.Lines[i].XAt(pos), float64(i)*field.LineHeight, 0, field.LineHeight)
+	r := b.ContentBox()
+	sx, sy := b.ScrollOffset()
+	// the caret is 1px along its line
+	if b.Style.WritingMode.Vertical() {
+		cr.H = 1
+	} else {
+		cr.W = 1
+	}
+	x, y := max(cr.X+cr.W-r.W, min(sx, cr.X)), max(cr.Y+cr.H-r.H, min(sy, cr.Y))
+	c.setElementScroll(n, x, y)
+	cr.X, cr.Y = cr.X-x, cr.Y-y
+	return cr, true
+}
+
+// showCaret scrolls the caret into view after the user typed or moved it.
+func (c *Context) showCaret(t *html.Node) {
+	if c.disposed || c.focused != t || !c.isConnected(t) {
+		return
+	}
+	if hasSelectableText(t) {
+		if cr, ok := c.scrollFieldToCaret(t); ok {
+			c.scrollRectIntoView(t, func(lt *layout.Tree) layout.Rect {
+				b := lt.Box(t)
+				if b == nil {
+					return layout.Rect{}
+				}
+				box, in := lt.BoundingRect(t), b.ContentBox()
+				bb := b.BorderBox()
+				return layout.Rect{X: box.X + in.X - bb.X + cr.X, Y: box.Y + in.Y - bb.Y + cr.Y, W: cr.W, H: cr.H}
+			}, "nearest", "nearest", "auto", false)
+		}
+		return
+	}
+	r := c.docSelection().r
+	if r == nil {
+		return
+	}
+	n, off := r.start.node, r.start.off
+	el := n
+	if n.Type != html.ElementNode {
+		el = c.flatParentElement(n)
+	}
+	if el == nil || n.Type != html.TextNode {
+		return
+	}
+	c.scrollRectIntoView(el, func(lt *layout.Tree) layout.Rect {
+		cr, ok := lt.CaretRect(n, byteOffset16(n.Data, off))
+		if !ok {
+			return lt.BoundingRect(el)
+		}
+		return cr
+	}, "nearest", "nearest", "auto", false)
 }
 
 // selectionEnds returns the stationary anchor and moving end, in that order.
@@ -148,15 +199,14 @@ func (c *Context) selectFrom(n *html.Node, anchor, pos int) {
 func (c *Context) scheduleSelectionChange(n *html.Node) {
 	c.restartCaret(n)
 	hs := c.hstate()
-	if hs.selChange[n] {
+	if hs.selChange.get(n) {
 		return
 	}
-	hs.selChange[n] = true
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
-		delete(hs.selChange, n)
-		c.dispatchSimple(c.wrap(n), "selectionchange", true, false)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	hs.selChange.set(n, true)
+	c.queueTask(0, func() {
+		hs.selChange.del(n)
+		c.fire(n, "selectionchange", true, false)
+	})
 }
 
 // selectionOffset converts a selection IDL value (unsigned long?).
@@ -168,23 +218,10 @@ func selectionOffset(v js.Value) int {
 }
 
 func (c *Context) installSelectionAPI(cl *class) {
-	vm := c.realm
 	check := func(n *html.Node) {
 		if !selectionAPIApplies(n) {
 			c.throwDOM("InvalidStateError", "The input element's type ('"+inputType(n)+"') does not support selection.")
 		}
-	}
-	pending := map[*html.Node]bool{} // a select event is queued
-	fireSelect := func(n *html.Node) {
-		if pending[n] {
-			return // (changes in one task fire one event)
-		}
-		pending[n] = true
-		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
-			delete(pending, n)
-			c.dispatchSimple(c.wrap(n), "select", true, false)
-			return js.Undefined, nil
-		}), 0, false, nil)
 	}
 	// setSelection is the API's "set the selection range": a change queues
 	// a select event (typing moves the selection without one).
@@ -192,8 +229,11 @@ func (c *Context) installSelectionAPI(cl *class) {
 		s0, e0 := c.textSelection(n)
 		d0 := c.selectionDirection(n)
 		c.setTextSelection(n, start, end, dir)
+		if n == c.focused {
+			c.selectionToField(n)
+		}
 		if s1, e1 := c.textSelection(n); s1 != s0 || e1 != e0 || c.selectionDirection(n) != d0 {
-			fireSelect(n)
+			c.fireSelect(n)
 		}
 	}
 	cl.accessor("selectionStart", func(this js.Value) (js.Value, error) {
@@ -248,6 +288,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 			return js.Undefined, nil
 		}
 		setSelection(n, 0, math.MaxInt32, "none")
+		c.focus(n)
 		return js.Undefined, nil
 	})
 	cl.method("setSelectionRange", func(call *js.Call) (js.Value, error) {
@@ -330,11 +371,13 @@ func (c *Context) installSelectionAPI(cl *class) {
 // setRawValue sets the value of an input or textarea as an edit (dirty,
 // sanitized) without moving the text entry cursor.
 func (c *Context) setRawValue(n *html.Node, v string) {
+	c.scriptSetField(n)
+	c.hstate().typed.del(n)
 	if isTag(n, "textarea") {
-		c.values[n] = normalizeNewlines(v)
+		c.values.set(n, normalizeNewlines(v))
 	} else {
-		c.values[n] = c.sanitize(n, inputType(n), v)
-		delete(c.hstate().cleanValue, n)
+		c.values.set(n, c.sanitize(n, inputType(n), v))
+		c.hstate().cleanValue.del(n)
 	}
 	c.lyStateChanged(n)
 }

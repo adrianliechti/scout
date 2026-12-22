@@ -3,7 +3,7 @@ package layout
 import (
 	"slices"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Clone returns a copy of the tree to paint while the document is laid
@@ -96,6 +96,7 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 			b.text = &c
 		}
 		b.gridCols, b.gridRows = slices.Clone(b.gridCols), slices.Clone(b.gridRows)
+		b.tb = b.tb.clone(box)
 		// (what only layout reads)
 		b.sub, b.earlier = nil, nil
 	}

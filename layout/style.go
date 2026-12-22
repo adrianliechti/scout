@@ -6,8 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -32,6 +31,12 @@ type FlatTree interface {
 // nil: no such box.
 type PseudoStyler interface {
 	PseudoStyle(n *html.Node, pseudo string) *Style
+}
+
+// TopLayer supplies the elements of the top layer that are rendered, the
+// lowest first (toplayer.go).
+type TopLayer interface {
+	TopLayer() []*html.Node
 }
 
 // Scroller supplies the scroll offsets of scroll containers. Layout applies
@@ -104,6 +109,9 @@ const (
 type Length struct {
 	Px, Pct float64
 	Kind    LengthKind
+	// ZeroPct is set when a percentage in it is 0: of an unknown reference
+	// that is as unknown as any other (flex: 1 is a basis of 0%).
+	ZeroPct bool
 	// Calc, when set, is a math function Px + Pct can't express (min(),
 	// max(), clamp() ... of a percentage): Resolve evaluates it, and Px and
 	// Pct are 0.
@@ -179,7 +187,7 @@ type Calc struct {
 func Px(v float64) Length { return Length{Px: v} }
 
 // Pct returns a percentage length.
-func Pct(v float64) Length { return Length{Pct: v} }
+func Pct(v float64) Length { return Length{Pct: v, ZeroPct: v == 0} }
 
 var (
 	Auto       = Length{Kind: LengthAuto}
@@ -197,7 +205,18 @@ func (l Length) Fixed() bool { return l.Kind == LengthFixed }
 
 // HasPct reports whether l depends on a percentage base.
 func (l Length) HasPct() bool {
-	return l.Kind == LengthFixed && (l.Pct != 0 || l.Calc != nil || l.Anchor != nil)
+	return l.Kind == LengthFixed && (l.Pct != 0 || l.ZeroPct || l.Calc != nil || l.Anchor != nil)
+}
+
+// unit cuts a length to Chrome's layout units, 1/64 px.
+func unit(v float64) float64 {
+	if v == math.Trunc(v) {
+		return v
+	}
+	if v < 0 {
+		return math.Ceil(v*64-1e-6) / 64
+	}
+	return math.Floor(v*64+1e-6) / 64
 }
 
 // Resolve returns l against a percentage base; ok is false for keywords and
@@ -220,15 +239,15 @@ func (l Length) Resolve(base float64) (float64, bool) {
 		if math.IsNaN(v) {
 			v = 0
 		}
-		return v, true
+		return unit(v), true
 	}
-	if l.Pct == 0 {
-		return l.Px, true
+	if l.Pct == 0 && !l.ZeroPct {
+		return unit(l.Px), true
 	}
 	if base < 0 {
 		return 0, false
 	}
-	return l.Px + l.Pct*base/100, true
+	return unit(l.Px + l.Pct*base/100), true
 }
 
 // Or resolves l, or returns def.
@@ -554,6 +573,7 @@ const (
 // BackgroundLayer is one background-image layer.
 type BackgroundLayer struct {
 	URL      string    // resolved url(), "" for a gradient
+	Density  float64   // pixels of the image to a CSS px (image-set()); 0 is 1
 	Gradient *Gradient // linear-gradient/radial-gradient approximation
 	// Size: SizeAuto/SizeCover/SizeContain or explicit W/H (Auto allowed).
 	SizeKind     uint8
@@ -701,6 +721,29 @@ type Shadow struct {
 	X, Y, Blur, Spread float64
 	Color              color.NRGBA
 	Inset              bool
+}
+
+// Break is whether a column may, may not or has to end at a place.
+type Break uint8
+
+const (
+	BreakAuto Break = iota
+	BreakAvoid
+	BreakForce
+)
+
+func (s *Style) orphans() int {
+	if s.Orphans == 0 {
+		return 2
+	}
+	return s.Orphans
+}
+
+func (s *Style) widows() int {
+	if s.Widows == 0 {
+		return 2
+	}
+	return s.Widows
 }
 
 // Outline is the outline property: drawn outside the border box, grown
@@ -855,6 +898,18 @@ type Style struct {
 	// gap between its columns (normal: 1em).
 	ColumnCount int
 	ColumnWidth Length
+	// ColumnFillAuto fills the columns of a definite height one after the
+	// other; ColumnSpanAll is a box across all columns; ColumnRule is the
+	// line between columns
+	ColumnFillAuto, ColumnSpanAll bool
+	ColumnRule                    Outline
+	// where columns may end: before, after and inside the box; Orphans and
+	// Widows are the lines a paragraph keeps at least at the end of a
+	// column and at the start of the next (0: 2)
+	BreakBefore, BreakAfter, BreakInside Break
+	Orphans, Widows                      int
+	// NoScrollAnchor is overflow-anchor: none (scrollanchor.go)
+	NoScrollAnchor bool
 	// LegacyBox marks a -webkit-box (or -webkit-inline-box) flex
 	// container: its items take their flexibility and order from
 	// BoxFlex and BoxOrdinal, and its alignment ignores their align-self.
@@ -901,6 +956,7 @@ type Style struct {
 	ListStyleType     string // disc, circle, square, decimal, none, ...
 	ListStylePosition ListStylePosition
 	ListStyleImage    string
+	ListStyleDensity  float64 // (as BackgroundLayer.Density)
 
 	// Flexbox
 	FlexDirection  FlexDirection
@@ -938,6 +994,7 @@ type Style struct {
 
 	// Tables
 	BorderCollapse bool
+	HideEmptyCells bool // empty-cells: hide
 	BorderSpacingX float64
 	BorderSpacingY float64
 	TableFixed     bool // table-layout: fixed
@@ -955,6 +1012,7 @@ type Style struct {
 	// ContentImage is a content: url() image. It replaces an element's
 	// content or supplies the image inside a ::before or ::after box.
 	ContentImage          string
+	ContentDensity        float64 // (as BackgroundLayer.Density)
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
 	ControlText           string      // the text shown in a form control (its value or placeholder)
@@ -1187,6 +1245,8 @@ func Inherit(parent *Style) *Style {
 	s.ListStyleType = parent.ListStyleType
 	s.ListStylePosition = parent.ListStylePosition
 	s.BorderCollapse = parent.BorderCollapse
+	s.HideEmptyCells = parent.HideEmptyCells
+	s.Orphans, s.Widows = parent.Orphans, parent.Widows
 	s.BorderSpacingX = parent.BorderSpacingX
 	s.BorderSpacingY = parent.BorderSpacingY
 	s.CaptionBottom = parent.CaptionBottom

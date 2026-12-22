@@ -1,11 +1,13 @@
 package layout
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
 	hatom "golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 // Box tree construction (CSS 2.1 §9.2, css-display-3): boxes for elements,
@@ -36,6 +38,8 @@ type builder struct {
 	vertical bool
 	// annot: a box built has ruby or emphasis marks
 	annot bool
+	// the elements of the top layer (toplayer.go)
+	top []*html.Node
 }
 
 // markerSrc is what a list item's marker is made from.
@@ -79,7 +83,9 @@ func (bd *builder) build(root *html.Node) *Box {
 	b.inlineLevel = false
 	b.bfcRoot = true
 	bd.setSkip(b, root)
+	bd.collectTopLayer(root)
 	bd.fill(b, root, st)
+	bd.addTopLayer(b)
 	return b
 }
 
@@ -127,13 +133,21 @@ func isReplacedTag(n *html.Node) bool {
 		return false
 	}
 	switch n.DataAtom {
-	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea, hatom.Select,
+	case hatom.Select:
+		return !ListBox(n)
+	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea,
 		hatom.Meter, hatom.Progress, hatom.Audio, hatom.Frame:
 		return true
 	case hatom.Object:
 		return hasAttr(n, "data") || hasAttr(n, "width")
 	}
 	return false
+}
+
+// ListBox reports whether a select shows its options as a list: its box is
+// a scroller with theirs, as high as its size says.
+func ListBox(n *html.Node) bool {
+	return n.Data == "select" && n.Namespace == "" && (hasAttr(n, "multiple") || intAttr(n, "size", 0) > 1)
 }
 
 func attr(n *html.Node, key string) string {
@@ -254,7 +268,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
-		b.kind == kBlock && st.multicol() || // a multi-column container
+		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
 		wmRoot || b.fs == fsBox
 	if b.kind == kInline {
 		b.bfcRoot = false
@@ -454,6 +468,9 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 			bd.register(c, t)
 			b.add(t)
 		case html.ElementNode:
+			if len(bd.top) > 0 && slices.Contains(bd.top, c) {
+				continue // (addTopLayer)
+			}
 			cs := bd.s.Style(c)
 			if cs == nil || cs.Display == DisplayNone {
 				continue
@@ -509,7 +526,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid
 	}
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.
@@ -530,7 +547,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 func anonymousStyle(parent *Style, k kind) *Style {
 	st := Inherit(parent)
 	if k == kReplaced {
-		st.ContentImage, st.HasNatural = parent.ContentImage, parent.HasNatural
+		st.ContentImage, st.ContentDensity, st.HasNatural = parent.ContentImage, parent.ContentDensity, parent.HasNatural
 		st.NaturalW, st.NaturalH, st.NaturalRatio = parent.NaturalW, parent.NaturalH, parent.NaturalRatio
 	}
 	return st
@@ -775,7 +792,7 @@ func (bd *builder) fixupBlock(b *Box) {
 	}
 	// Stray table parts get an anonymous table.
 	bd.wrapTableParts(b)
-	hasBlock := false
+	hasBlock := b.kind == kBlock && b.Style.multicol() // (columns hold blocks)
 	for _, c := range b.Children {
 		if c.isBlockLevelInFlow() || c.kind == kInline && containsBlock(c) {
 			hasBlock = true

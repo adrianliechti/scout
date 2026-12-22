@@ -4,6 +4,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,16 +96,26 @@ func timingAllowed(page *url.URL, final string, h http.Header) bool {
 	return false
 }
 
-// installPerfNatives provides N.takeResourceTimings(), and calls
-// N.resourceTimingsReady() (set by perf.js) from a task when new entries
+// resourceTimings are the finished requests of a document that perf.js has
+// not taken yet.
+type resourceTimings struct {
+	mu   sync.Mutex
+	done []*resourceTimingRec
+}
+
+// recordResources records c's requests for its resource timing entries. It
+// calls N.resourceTimingsReady() (set by perf.js) from a task when new ones
 // are available.
-func (c *Context) installPerfNatives(n *js.Object) {
-	vm := c.realm
+func (c *Context) recordResources() {
+	if c.resources != nil {
+		return
+	}
+	rt := &resourceTimings{}
+	c.resources = rt
 	p := c.page
 	loader := c.loaderID
-	var mu sync.Mutex
+	mu := &rt.mu
 	inflight := map[string]*resourceTimingRec{}
-	var done []*resourceTimingRec
 	unsub := p.Subscribe(func(ev Event) {
 		switch e := ev.(type) {
 		case RequestEvent:
@@ -135,15 +146,15 @@ func (c *Context) installPerfNatives(n *js.Object) {
 			if r != nil {
 				delete(inflight, e.ID)
 				r.end, r.size, r.failed = e.Time, e.Size, e.Err != nil
-				done = append(done, r)
+				rt.done = append(rt.done, r)
 			}
 			mu.Unlock()
 			if r != nil {
-				p.post(func() {
-					if c.disposed {
+				c.post(func() {
+					if c.disposed || c.nativeIfMade == nil {
 						return
 					}
-					if fn, ok := assertFunction(jsGet(c.native, "resourceTimingsReady")); ok {
+					if fn, ok := assertFunction(jsGet(c.nativeIfMade, "resourceTimingsReady")); ok {
 						if _, err := fn(js.Undefined); err != nil {
 							c.reportException(err)
 						}
@@ -153,6 +164,13 @@ func (c *Context) installPerfNatives(n *js.Object) {
 		}
 	})
 	c.onDispose = append(c.onDispose, unsub)
+}
+
+// installPerfNatives provides N.takeResourceTimings().
+func (c *Context) installPerfNatives(n *js.Object) {
+	vm := c.realm()
+	c.recordResources()
+	rt := c.resources
 
 	rel := func(t time.Time) float64 {
 		if t.IsZero() {
@@ -165,10 +183,10 @@ func (c *Context) installPerfNatives(n *js.Object) {
 		return d
 	}
 	_ = n.Set("takeResourceTimings", newFn(vm, "takeResourceTimings", func(*js.Call) (js.Value, error) {
-		mu.Lock()
-		list := done
-		done = nil
-		mu.Unlock()
+		rt.mu.Lock()
+		list := rt.done
+		rt.done = nil
+		rt.mu.Unlock()
 		out := make([]any, 0, len(list))
 		for _, r := range list {
 			o := vm.NewObject()
@@ -195,6 +213,11 @@ func (c *Context) installPerfNatives(n *js.Object) {
 			}
 			_ = o.Set("headerSize", js.Int(int64(hdr)))
 			_ = o.Set("bodySize", js.Int(int64(r.size)))
+			encoded := int64(r.size) // as the server says, if it is encoded
+			if n, err := strconv.ParseInt(r.headers.Get("Content-Length"), 10, 64); err == nil && n > 0 && r.headers.Get("Content-Encoding") != "" {
+				encoded = n
+			}
+			_ = o.Set("encodedSize", js.Int(encoded))
 			_ = o.Set("secure", js.Bool(strings.HasPrefix(r.name, "https:")))
 			out = append(out, o)
 		}

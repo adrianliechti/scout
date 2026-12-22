@@ -10,8 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -55,20 +54,23 @@ func (c *Context) cssInheritParent(n *html.Node) *html.Node {
 		return nil
 	}
 	if p.Type == html.ElementNode {
-		if c.shadowRoots[p] != nil {
+		if c.shadowRoots.get(p) != nil {
 			if slot := c.cssAssignedSlot(n); slot != nil {
 				return slot
 			}
 		}
 		return p
 	}
-	if h := c.shadowHosts[p]; h != nil {
+	if h := c.shadowHosts.get(p); h != nil {
 		return h
 	}
 	return nil
 }
 
 func (c *Context) cssParentStyle(es *cssElemStyle) *cssElemStyle {
+	if es.dropped {
+		return es.parent // (values not computed before are the ones it had)
+	}
 	if es.pseudo != "" {
 		return c.cssStyleOf(es.n, "")
 	}
@@ -84,9 +86,15 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	if !c.cssHasComputedStyle(n) {
 		return ""
 	}
-	if st := c.css; st != nil && !st.pinned && len(st.cq.used) > 0 {
+	c.cssAnimCatchUp(n, false)
+	if st := c.cssState(); !st.pinned {
 		// container queries read the sizes of a current layout
-		c.layoutTree()
+		if len(st.cq.used) == 0 {
+			c.cssStyleOf(n, pseudo) // (the first may)
+		}
+		if len(st.cq.used) > 0 {
+			c.layoutTree()
+		}
 	}
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
@@ -98,6 +106,14 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	if strings.HasPrefix(name, "--") {
 		v, _ := c.cssCustom(es, name)
 		return v
+	}
+	if (name == "color" || name == "background-color") && pseudo == "" && isTag(n, "option") {
+		if bg, fg, ok := c.chosenColors(es, n); ok {
+			if name == "color" {
+				bg = fg
+			}
+			return cssRGBA{float64(bg.R), float64(bg.G), float64(bg.B), float64(bg.A) / 255}.String()
+		}
 	}
 	if p := cssProps[name]; p != nil && p.kind == pkAny && (cssBlockShorthands[name] != nil || cssWholeShorthands[name] != nil) {
 		return c.cssComputedShorthand(es, name)
@@ -265,7 +281,7 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return first
 	case "outline":
-		return get("outline-color") + " " + get("outline-style") + " " + get("outline-width")
+		return get("outline-width") + " " + get("outline-style") + " " + get("outline-color")
 	case "column-rule":
 		return get("column-rule-width") + " " + get("column-rule-style") + " " + get("column-rule-color")
 	case "flex":
@@ -446,20 +462,31 @@ func (b *cssDeclBlock) index(prop string) int {
 func (c *Context) cssGet(es *cssElemStyle, prop string) string {
 	vals := es.values()
 	if v, ok := vals[prop]; ok {
+		if es.vals.view[prop] {
+			c.viewReads++
+		}
 		return v
 	}
 	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
+	reads := c.viewReads
 	v := c.cssCompute(es, prop)
 	es.end(prop)
 	vals[prop] = v
+	if c.viewReads != reads {
+		es.ofView(prop)
+	}
 	return v
 }
 
 func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 	if ps := c.cssParentStyle(es); ps != nil {
-		return c.cssGet(ps, prop)
+		v := c.cssGet(ps, prop)
+		if info := cssProps[prop]; info != nil && !info.inherited {
+			ps.vals.given = true
+		}
+		return v
 	}
 	if prop == "color" {
 		// CanvasText, in the root's color scheme
@@ -590,20 +617,37 @@ func cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
 // cssCustom returns the computed value of a custom property.
 func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	key := name
-	if v, ok := es.values()[key]; ok {
+	v, ok := es.inherited[key]
+	if !ok {
+		v, ok = es.values()[key]
+	}
+	if ok {
+		if es.vals != nil && es.vals.view[key] {
+			c.viewReads++
+		}
 		if v == cssInvalidCustom {
 			return "", false
 		}
 		return v, true
 	}
 	if !es.begin(key) {
-		return "", false // cycle: invalid at computed-value time
+		// a cycle: each of its properties is invalid at computed-value
+		// time, whatever their fallbacks
+		i := slices.Index(es.inProgress, key)
+		es.cyclic = append(es.cyclic, es.inProgress[i:]...)
+		return "", false
 	}
-	defer es.end(key)
+	reads := c.viewReads
+	defer func() {
+		es.end(key)
+		if c.viewReads != reads {
+			es.ofView(key)
+		}
+	}()
 	reg := c.cssRegisteredProperty(name)
 	inherits := reg == nil || reg.inherits
 	ex, _, _, ok := es.cascaded(name, nil, false)
-	var v string
+	v = ""
 	valid := true
 	own := true // v is not the parent's computed value
 	if !ok {
@@ -643,14 +687,27 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 			v, valid, own = reg.initial, true, true
 		}
 	}
+	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
+		if es.cyclic = slices.DeleteFunc(es.cyclic, func(p string) bool { return p == key }); own {
+			valid = false
+		}
+	}
+	vals := es.inherited
+	switch {
+	case own:
+		vals = es.values()
+	case vals == nil:
+		vals = map[string]string{}
+		es.inherited = vals
+	}
 	if !valid {
-		es.values()[key] = cssInvalidCustom
+		vals[key] = cssInvalidCustom
 		return "", false
 	}
 	if own && reg != nil && reg.syntax == "<color>" {
 		v = c.cssRegisteredColor(es, v)
 	}
-	es.values()[key] = v
+	vals[key] = v
 	return v, true
 }
 
@@ -690,6 +747,9 @@ func (c *Context) cssSubstituteVars(es *cssElemStyle, text string) (string, bool
 func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]cssValue, bool) {
 	if depth > 32 {
 		return nil, false
+	}
+	if !cssHasSubstFn(vals) {
+		return vals, true
 	}
 	// Substitution is of tokens: words meeting at its edges stay apart
 	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
@@ -776,6 +836,18 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	return out, true
 }
 
+// cssHasSubstFn reports whether vals contain functions cssSubstVals
+// replaces.
+func cssHasSubstFn(vals []cssValue) bool {
+	for i := range vals {
+		v := &vals[i]
+		if v.fn && (strings.EqualFold(v.tok.value, "var") || strings.EqualFold(v.tok.value, "env")) || len(v.children) > 0 && cssHasSubstFn(v.children) {
+			return true
+		}
+	}
+	return false
+}
+
 // cssEnvVars are the environment variables Chrome defines on a desktop
 // screen (css-env §2): no unsafe area, no virtual keyboard. Other names
 // (titlebar-area-*, viewport-segment-*) are undefined there and take the
@@ -837,6 +909,12 @@ func (c *Context) cssRootStyle(es *cssElemStyle) *cssElemStyle {
 	if root == nil || root == es.n && es.pseudo == "" {
 		return nil
 	}
+	if es.dropped {
+		for es.parent != nil {
+			es = es.parent
+		}
+		return es
+	}
 	return c.cssStyleOf(root, "")
 }
 
@@ -867,7 +945,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis")); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis"), c.fontAxesOf(es, size)); wf != nil {
 		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
 		c.webfonts.unitsUsed = true
@@ -885,8 +963,13 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 // pctBase < 0 leaves percentages unresolved.
 func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, pctBase float64) (float64, bool) {
 	unit := func(n float64, u string) (float64, bool) {
-		vw, vh := c.viewport()
-		switch strings.ToLower(u) {
+		var vw, vh float64
+		u = strings.ToLower(u)
+		if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
+			vw, vh = c.viewport()
+			c.viewReads++
+		}
+		switch u {
 		case "px":
 			return n, true
 		case "em":
@@ -900,13 +983,13 @@ func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, p
 			}
 			return n * rs, true
 		case "ex", "cap", "ch":
-			return n * c.cssFontMetric(es, strings.ToLower(u), fontSize), true
+			return n * c.cssFontMetric(es, u, fontSize), true
 		case "rex", "rcap", "rch":
 			fe, fs := es, fontSize
 			if r := c.cssRootStyle(es); r != nil {
 				fe, fs = r, c.cssFontSize(r)
 			}
-			return n * c.cssFontMetric(fe, strings.ToLower(u[1:]), fs), true
+			return n * c.cssFontMetric(fe, u[1:], fs), true
 		case "ic", "ric":
 			return n * fontSize, true
 		case "lh", "rlh":
@@ -920,7 +1003,7 @@ func (c *Context) cssLengthPx(es *cssElemStyle, v *cssValue, fontSize float64, p
 		case "vmax", "svmax", "lvmax", "dvmax":
 			return n * math.Max(vw, vh) / 100, true
 		case "cqw", "cqi", "cqh", "cqb", "cqmin", "cqmax":
-			return n * c.cssCQLength(es, strings.ToLower(u)) / 100, true
+			return n * c.cssCQLength(es, u) / 100, true
 		case "cm":
 			return n * 96 / 2.54, true
 		case "mm":
@@ -1027,6 +1110,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return c.cssComputeFontSize(es, spec)
 	case "font-weight":
 		return c.cssComputeFontWeight(es, spec)
+	case "text-align":
+		if spec == "match-parent" || spec == "-webkit-match-parent" {
+			v := c.cssInherited(es, "text-align")
+			if spec[0] == '-' && (v == "start" || v == "end") {
+				if (c.cssInherited(es, "direction") == "rtl") == (v == "start") {
+					return "right"
+				}
+				return "left"
+			}
+			return v
+		}
 	case "line-height":
 		if c.cssMenuList(es) {
 			// Chrome locks a drop-down select's line height
@@ -1040,6 +1134,10 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		}
 		return c.cssColorIn(es, spec, c.cssInherited(es, "color"))
 	case "position":
+		if (spec == "static" || spec == "relative" || spec == "sticky") &&
+			(es.pseudo == "backdrop" || es.pseudo == "" && c.inTopLayer(es.n)) {
+			return "absolute" // (css-position-4 §3.2)
+		}
 		return spec
 	case "writing-mode":
 		// the SVG 1.1 values (css-writing-modes-4 §2.1)
@@ -1061,6 +1159,8 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
 		// Chrome computes the flex-* positions to their flow-* names.
 		return cssFlowAlign(spec)
+	case "font-variation-settings":
+		return cssComputeFontVariations(spec)
 	case "text-emphasis-style":
 		return cssComputeEmphasisStyle(spec)
 	case "text-emphasis-position":
@@ -1083,7 +1183,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if inh {
 			o = c.cssInherited(es, other)
 		}
-		if o = strings.ToLower(o); o != "" && o != "visible" && o != "clip" && cssProps[other].keywords[o] {
+		if o = strings.ToLower(o); !cssProps[other].keywords[o] {
+			o = "visible"
+		}
+		clips := func(v string) bool { return v == "hidden" || v == "clip" }
+		if v := strings.ToLower(spec); (v != "visible" || o != "visible") && !(clips(v) && clips(o)) {
+			// tables may clip, but do not scroll (Chrome)
+			if d := c.cssGet(es, "display"); d == "table" || d == "inline-table" {
+				return "visible"
+			}
+		}
+		if o != "visible" && o != "clip" {
 			switch strings.ToLower(spec) {
 			case "visible":
 				return "auto"
@@ -1151,7 +1261,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if s := c.cssGet(es, "border-"+side+"-style"); s == "none" || s == "hidden" {
 			return "0px"
 		}
-	case "visibility", "pointer-events", "cursor", "text-transform", "white-space-collapse", "text-wrap-mode":
+	case "cursor":
+		return c.cssComputeImages(spec, base)
+	case "visibility", "pointer-events", "text-transform", "white-space-collapse", "text-wrap-mode":
 		return spec
 	case "content":
 		if spec == "normal" && (es.pseudo == "before" || es.pseudo == "after") {
@@ -1277,7 +1389,7 @@ func cssComputeTimes(spec string) string {
 	if !strings.Contains(spec, "(") {
 		return spec
 	}
-	vals := cssParseComponents(spec)
+	vals := cssParseOwned(spec)
 	changed := false
 	for i := range vals {
 		v := &vals[i]
@@ -1300,7 +1412,10 @@ func cssComputeTimes(spec string) string {
 // cssComputeLengths converts every length in a value to px. With nonNeg,
 // math functions clamp to 0 (as calc() clamps to the property's range).
 func (c *Context) cssComputeLengths(es *cssElemStyle, spec string, nonNeg bool) string {
-	vals := cssParseComponents(spec)
+	if !strings.ContainsAny(spec, "0123456789") {
+		return spec // (no lengths)
+	}
+	vals := slices.Clone(cssParseComponents(spec))
 	fs := c.cssFontSize(es)
 	changed := false
 	var walk func(vals []cssValue)
@@ -1322,6 +1437,7 @@ func (c *Context) cssComputeLengths(es *cssElemStyle, spec string, nonNeg bool) 
 					changed = true
 				}
 			} else if v.fn && strings.EqualFold(v.tok.value, "rect") {
+				v.children = slices.Clone(v.children)
 				walk(v.children)
 			}
 		}
@@ -1387,7 +1503,7 @@ func (c *Context) cssComputeCalcPct(es *cssElemStyle, v *cssValue, fs float64) (
 }
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
-	if strings.Contains(spec, "url(") {
+	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(spec, base)
 	}
 	hasLen := false
@@ -1488,7 +1604,7 @@ func cssComputeGradient(v *cssValue) {
 	var children []cssValue
 	for i, o := range out {
 		if i > 0 {
-			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssValue{tok: cssTk{typ: tkWhitespace}})
+			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
 		}
 		children = append(children, o...)
 	}
@@ -1585,29 +1701,12 @@ func cssGradientPrelude(name string, words []string) []string {
 	return out
 }
 
-// cssImageSetArgs computes image-set() options: a string is a url(), and
-// a resolution is in dppx.
-func cssImageSetArgs(args []cssValue) {
-	for i := range args {
-		a := &args[i]
-		switch {
-		case a.isToken(tkString):
-			*a = cssValue{tok: cssTk{typ: tkURL, value: a.tok.value}}
-		case a.isToken(tkDimension):
-			f := map[string]float64{"x": 1, "dppx": 1, "dpi": 1.0 / 96, "dpcm": 2.54 / 96}[strings.ToLower(a.tok.value)]
-			if f != 0 {
-				a.tok = cssTk{typ: tkDelim, value: cssNum(a.tok.num*f) + "dppx"}
-			}
-		}
-	}
-}
-
 // cssResolveURLs makes url()s absolute and quoted.
 func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 	if base == nil {
 		base = c.baseURL()
 	}
-	vals := cssParseComponents(spec)
+	vals := cssParseOwned(spec)
 	var fix func(vs []cssValue)
 	fix = func(vs []cssValue) {
 		for i := range vs {
@@ -1627,9 +1726,8 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 				cssComputeGradient(v)
 				continue
 			}
-			if v.fn && (strings.EqualFold(v.tok.value, "image-set") || strings.EqualFold(v.tok.value, "-webkit-image-set")) {
-				v.tok.value = strings.ToLower(v.tok.value)
-				cssImageSetArgs(v.children)
+			if cssIsImageSet(v) {
+				cssComputeImageSet(v)
 			}
 			if v.fn || v.block != 0 {
 				fix(v.children)
@@ -1757,9 +1855,18 @@ func (c *Context) cssComputeSize(es *cssElemStyle, prop, spec string) string {
 }
 
 // cssResolvedSize is the resolved value of width or height
-// (getComputedStyle): the used size of a rendered box, except for inline
-// boxes.
+// (getComputedStyle): the used size of a rendered box, and as in Chrome
+// the computed value for inline boxes.
 func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) string {
+	if es.pseudo == "backdrop" && c.inTopLayer(es.n) && c.isRendered(es.n) {
+		if b := c.layoutTree().Backdrop(es.n); b != nil {
+			if r := b.ContentBox(); prop == "width" {
+				return cssPx(r.W)
+			} else {
+				return cssPx(r.H)
+			}
+		}
+	}
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
 	}
@@ -1771,8 +1878,11 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 	if b == nil && es.n.Namespace == "svg" {
 		return computed // an SVG shape's width and height are its own
 	}
-	if b == nil || b.IsInline() && !b.IsReplaced() {
+	if b == nil {
 		return "auto"
+	}
+	if b.IsInline() && !b.IsReplaced() {
+		return computed
 	}
 	r := b.ContentBox()
 	if c.cssGet(es, "box-sizing") == "border-box" {
@@ -1781,12 +1891,12 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 	if prop == "width" {
 		return cssPx(r.W)
 	}
-	return cssPx(r.H)
+	return cssPx(math.Max(0, r.H+b.UsedHeight()-b.H))
 }
 
 // cssResolvedEdge is the resolved value of a margin or padding that
 // depends on a percentage (getComputedStyle): the used value of a rendered
-// box, as in Chrome.
+// box that is not inline, as in Chrome.
 func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) string {
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
@@ -1795,8 +1905,16 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 		return computed
 	}
 	b := c.lyBox(es.n)
-	if b == nil {
+	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return computed
+	}
+	if prop == "margin-right" && strings.Contains(computed, "%") && b.Parent != nil {
+		switch c.cssGet(es, "position") {
+		case "absolute", "fixed":
+		default:
+			// not what is left of the containing block's width
+			return cssPx(b.Style.Margin[layout.Right].Or(b.Parent.ContentBox().W, 0))
+		}
 	}
 	side := layout.Top
 	switch {
@@ -1815,7 +1933,9 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 
 // cssResolvedInset is the resolved value of top, right, bottom or left
 // (getComputedStyle): the used value for a relatively, absolutely or fixed
-// positioned box, as in Chrome (sticky ones keep the computed value).
+// positioned box, as in Chrome (sticky ones keep the computed value). When
+// neither it nor its opposite is auto that is the length given, if the box
+// is of another size.
 func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) string {
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
@@ -1837,6 +1957,25 @@ func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) stri
 		return computed
 	}
 	side := map[string]int{"top": layout.Top, "right": layout.Right, "bottom": layout.Bottom, "left": layout.Left}[prop]
+	opposite := side ^ 2 // (top, right, bottom, left)
+	if in := b.Style.Inset; computed != "auto" && !in[side].IsAuto() && !in[opposite].IsAuto() && in[side].Anchor == nil {
+		var cb float64
+		if b.Style.Position == layout.PositionRelative {
+			if p := b.ContainerBox(); p != nil {
+				r := p.ContentBox()
+				if cb = r.H; side == layout.Left || side == layout.Right {
+					cb = r.W
+				}
+			}
+		} else if side == layout.Left || side == layout.Right {
+			cb = ins[layout.Left] + ins[layout.Right] + b.MarginBox().W
+		} else {
+			cb = ins[layout.Top] + ins[layout.Bottom] + b.MarginBox().H
+		}
+		if v, ok := in[side].Resolve(cb); ok {
+			return cssPx(v)
+		}
+	}
 	return cssPx(ins[side])
 }
 
@@ -1898,6 +2037,9 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 		}
 	}
 	if es.pseudo != "" {
+		if es.pseudo == "backdrop" {
+			return cssBlockify(spec)
+		}
 		if es.pseudo != "before" && es.pseudo != "after" {
 			return spec
 		}
@@ -2105,7 +2247,7 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 		if v.fn {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
-		if v.isToken(tkURL) || v.fn && v.tok.value == "url" {
+		if v.isToken(tkURL) || v.fn && (v.tok.value == "url" || cssIsImageSet(&v)) {
 			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), base))
 			continue
 		}

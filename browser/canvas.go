@@ -55,7 +55,7 @@ func canvasRGBA(c cssRGBA) string {
 
 // installCanvasNatives adds the helpers canvas.js needs.
 func (c *Context) installCanvasNatives(n *js.Object) {
-	_ = n.Set("canvasColor", newFn(c.realm, "canvasColor", func(call *js.Call) (js.Value, error) {
+	_ = n.Set("canvasColor", newFn(c.realm(), "canvasColor", func(call *js.Call) (js.Value, error) {
 		s, ok := canvasColor(call.String(0))
 		if !ok {
 			return js.Null, nil

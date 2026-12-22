@@ -136,7 +136,7 @@ func (c *Context) helper(name string) callable {
 	if f, ok := c.wasm.helpers[name]; ok {
 		return f
 	}
-	f, _ := assertFunction(jsGet(c.native, name))
+	f, _ := assertFunction(jsGet(c.native(), name))
 	if c.wasm.helpers == nil {
 		c.wasm.helpers = map[string]callable{}
 	}
@@ -187,7 +187,7 @@ func (c *Context) toWasm(t wasm.ValType, v js.Value) (uint64, error) {
 		if v.IsNull() {
 			return 0, nil
 		}
-		if f := c.page.wasmFuncs[v.Object()]; f != nil {
+		if f := c.page.wasmFuncs.Get(v.Object()); f != nil {
 			return f.Ref(), nil
 		}
 	}
@@ -301,7 +301,7 @@ func (c *Context) wasmReturn(types []wasm.ValType, bits []uint64) (js.Value, err
 		}
 		out[i] = v
 	}
-	return newArray(c.realm, out).Value(), nil
+	return newArray(c.realm(), out).Value(), nil
 }
 
 // wasmSetResults converts what a JavaScript function returned to the bits
@@ -361,7 +361,7 @@ func (c *Context) wasmFunction(f *wasm.Func, index int) js.Value {
 		index = max(f.Index(), 0)
 	}
 	ft := f.Type()
-	v := newFnN(c.realm, strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
+	v := newFnN(c.realm(), strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
 		var buf [8]uint64
 		args, err := c.wasmArgs(ft.Params, call.Arg, buf[:0])
 		if err != nil {
@@ -383,10 +383,7 @@ func (c *Context) wasmFunction(f *wasm.Func, index int) js.Value {
 		c.wasm.funcs = map[*wasm.Func]*js.Object{}
 	}
 	c.wasm.funcs[f] = o
-	if c.page.wasmFuncs == nil {
-		c.page.wasmFuncs = map[*js.Object]*wasm.Func{}
-	}
-	c.page.wasmFuncs[o] = f
+	c.page.wasmFuncs.Set(o, f)
 	return v
 }
 
@@ -523,7 +520,7 @@ func (c *Context) wasmThrowException(exc *wasm.Exception) error {
 		vals = append(vals, v)
 		i += slotsOf(t)
 	}
-	v, err := c.helper("wasmExceptionNew")(js.Undefined, js.Number(float64(c.wasmOwn(exc.Tag))), newArray(c.realm, vals).Value())
+	v, err := c.helper("wasmExceptionNew")(js.Undefined, js.Number(float64(c.wasmOwn(exc.Tag))), newArray(c.realm(), vals).Value())
 	if err != nil {
 		return err
 	}
@@ -541,7 +538,7 @@ func (c *Context) wasmFromJS(err error) error {
 	if errors.As(err, &ex) {
 		v = ex.Value()
 	} else if tv, ok := err.(interface{ JSValue(*js.Realm) js.Value }); ok {
-		v = tv.JSValue(c.realm)
+		v = tv.JSValue(c.realm())
 	} else {
 		return err
 	}
@@ -587,7 +584,7 @@ func (c *Context) wasmInstantiate(m *wasm.Module, args []js.Value) ([]js.Value, 
 	for i, im := range m.Imports {
 		arg := args[i]
 		if im.Kind == wasm.KindFunc {
-			if f := c.page.wasmFuncs[arg.Object()]; f != nil {
+			if f := c.page.wasmFuncs.Get(arg.Object()); f != nil {
 				imports[i] = f
 			} else if _, ok := assertFunction(arg); ok {
 				imports[i] = wasm.NewHostFunc(im.Func, c.wasmHostFunc(arg, &im.Func, false))
@@ -665,9 +662,9 @@ func (c *Context) wasmMemoryBuffer(m *wasm.Memory) *js.Object {
 	c.wasmRefreshBuffers()
 	var ab *js.Object
 	if m.Shared() {
-		ab = c.realm.NewSharedArrayBuffer(data[:len(data):len(data)])
+		ab = c.realm().NewSharedArrayBuffer(data[:len(data):len(data)])
 	} else {
-		ab = c.realm.NewArrayBuffer(data[:len(data):len(data)])
+		ab = c.realm().NewArrayBuffer(data[:len(data):len(data)])
 	}
 	p.wasmBuffers = append(p.wasmBuffers, &wasmBuffer{c: c, mem: m, ab: ab, size: len(data)})
 	return ab
@@ -703,7 +700,7 @@ func (c *Context) wasmDispose() {
 		in.Close()
 	}
 	for _, o := range c.wasm.funcs {
-		delete(c.page.wasmFuncs, o)
+		c.page.wasmFuncs.Delete(o)
 	}
 	c.wasm.instances, c.wasm.funcs = nil, nil
 	c.page.b.wasmStore().drop(c.wasm.handles)
@@ -734,7 +731,7 @@ func (run *jspiRun) step(res []uint64, err error) {
 	c := run.c
 	c.wasmRefreshBuffers()
 	if err == wasm.ErrSuspended {
-		onValue := newFn(c.realm, "", func(call *js.Call) (js.Value, error) {
+		onValue := newFn(c.realm(), "", func(call *js.Call) (js.Value, error) {
 			if c.disposed {
 				return js.Undefined, nil
 			}
@@ -747,7 +744,7 @@ func (run *jspiRun) step(res []uint64, err error) {
 			run.step(run.t.Resume(bits, nil))
 			return js.Undefined, nil
 		})
-		onError := newFn(c.realm, "", func(call *js.Call) (js.Value, error) {
+		onError := newFn(c.realm(), "", func(call *js.Call) (js.Value, error) {
 			if !c.disposed {
 				run.step(run.t.Resume(nil, c.wasmFromJS(js.Throw(call.Arg(0)))))
 			}
@@ -761,7 +758,7 @@ func (run *jspiRun) step(res []uint64, err error) {
 		return
 	}
 	if err != nil {
-		run.reject(jsErrorValue(c.realm, c.wasmJSErr(err)))
+		run.reject(jsErrorValue(c.realm(), c.wasmJSErr(err)))
 		return
 	}
 	v, err := c.wasmReturn(run.results, res)
@@ -775,8 +772,8 @@ func (run *jspiRun) step(res []uint64, err error) {
 // wasmCallPromising starts a promising call of the exported function fn:
 // a promise of its results.
 func (c *Context) wasmCallPromising(fn js.Value, arg func(int) js.Value) js.Value {
-	p, resolve, reject := c.realm.NewPromise()
-	f := c.page.wasmFuncs[fn.Object()]
+	p, resolve, reject := c.realm().NewPromise()
+	f := c.page.wasmFuncs.Get(fn.Object())
 	if f == nil || f.Instance() == nil {
 		reject(c.wasmErrorValue(&wasmError{"TypeError", "WebAssembly.promising(): Argument 0 must be a WebAssembly exported function"}))
 		return p.Value()
@@ -784,7 +781,7 @@ func (c *Context) wasmCallPromising(fn js.Value, arg func(int) js.Value) js.Valu
 	ft := f.Type()
 	params, err := c.wasmArgs(ft.Params, arg, nil)
 	if err != nil {
-		reject(jsErrorValue(c.realm, c.wasmJSErr(err)))
+		reject(jsErrorValue(c.realm(), c.wasmJSErr(err)))
 		return p.Value()
 	}
 	t := c.newWasmThread()

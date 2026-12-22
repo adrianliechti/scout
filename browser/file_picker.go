@@ -3,8 +3,7 @@ package browser
 import (
 	"context"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -23,17 +22,8 @@ type FilePicker func(ctx context.Context, opts FilePickerOptions) ([]InputFile, 
 
 // pickFiles runs after an uncanceled click (including a label's forwarded
 // click), or for input.showPicker(). Script can open it only on a user gesture.
-func (c *Context) pickFiles(n *html.Node, explicit bool) {
-	if c.isDisabled(n) {
-		if explicit {
-			c.throwDOM("InvalidStateError", "The input is disabled.")
-		}
-		return
-	}
-	if _, active := c.activationState(); !active {
-		if explicit {
-			c.throwDOM("NotAllowedError", "A file picker requires user activation.")
-		}
+func (c *Context) pickFiles(n *html.Node) {
+	if _, active := c.activationState(); !active || c.isDisabled(n) {
 		return
 	}
 	p := c.page
@@ -54,13 +44,13 @@ func (c *Context) pickFiles(n *html.Node, explicit bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.post(func() {
+		c.post(func() {
 			c.cancelFilePicker = nil
 			if c.disposed || inputType(n) != "file" || c.isDisabled(n) {
 				return
 			}
 			if err != nil || len(files) == 0 {
-				c.dispatchSimple(c.wrap(n), "cancel", true, false)
+				c.fire(n, "cancel", true, false)
 				return
 			}
 			if !opts.Multiple && !opts.Directory {
@@ -90,7 +80,7 @@ func (c *Context) setFileList(n *html.Node, list js.Value) {
 				break
 			}
 			if s.count == 0 {
-				if name, ok := assertFunction(jsGet(c.native, "fileName")); ok {
+				if name, ok := assertFunction(jsGet(c.native(), "fileName")); ok {
 					if v, err := name(js.Undefined, f); err == nil {
 						s.first = v.String()
 					}
@@ -99,6 +89,6 @@ func (c *Context) setFileList(n *html.Node, list js.Value) {
 			s.count++
 		}
 	}
-	c.hstate().files[n] = s
+	c.hstate().files.set(n, s)
 	c.lyStateChanged(n)
 }

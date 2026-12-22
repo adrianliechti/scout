@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- overflow on tables and their parts -->
+<style>body{margin:4px;font:0/0 a;} table{float:left;margin:4px 30px 30px 4px;border-spacing:0;background:#ddd} td{width:20px;height:16px;padding:0} i{display:block;width:40px;height:30px;margin-bottom:-30px;background:#f008} td{vertical-align:top}</style>
+<table id=a><tr style="overflow:hidden"><td><i></i></table>
+<table id=b><tbody style="overflow:hidden"><tr><td><i></i></table>
+<table id=c style="overflow:hidden;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=d style="overflow:auto;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=e style="overflow:scroll;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=f style="table-layout:fixed;width:20px"><tr><td style="overflow:hidden"><i></i></table>
+<table id=g style="table-layout:fixed;width:20px"><tr><td style="overflow:auto"><i></i></table>
+<table id=h style="table-layout:fixed;width:20px"><tr style="overflow:auto"><td><i></i></table>
+<table id=i style="table-layout:fixed;width:20px;overflow-x:hidden"><tr><td><i></i></table>
+<table id=j style="table-layout:fixed;width:20px;overflow:clip"><tr><td><i></i></table>
+<table id=k style="table-layout:fixed;width:20px;overflow:hidden;border-radius:6px"><tr><td><i></i></table>
+<table id=l style="table-layout:fixed;width:20px;overflow:hidden;border-collapse:collapse;border:4px solid;border-radius:6px"><tr><td><i></i></table>
+<table id=m><tr style="clip-path:inset(4px)"><td><i></i></table>
+<script type="text/plain" id=check>[...document.querySelectorAll('[style*=overflow]')].map(e=>e.closest('table').id+' '+getComputedStyle(e).overflow+' '+[e.clientWidth,e.clientHeight,e.scrollWidth,e.scrollHeight]+' '+(e.scrollTop=5,e.scrollTop)).join('\n')</script>

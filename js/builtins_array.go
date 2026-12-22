@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -669,11 +670,13 @@ func (r *Runtime) initArray() {
 	})
 	r.defineFunc(proto, "shift", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 && !r.arrayHasHoles(o) {
+		if len(o.arr) > 0 && movable(o) {
 			v := o.arr[0]
-			copy(o.arr, o.arr[1:])
-			o.arr[len(o.arr)-1] = Undefined
-			o.arr = o.arr[:len(o.arr)-1]
+			if v.k == kindEmpty {
+				v = Undefined
+			}
+			o.arr[0] = Undefined
+			o.arr = o.arr[1:] // (the space before it goes when a push finds none after)
 			return v
 		}
 		n := r.lengthOf(o)
@@ -696,10 +699,8 @@ func (r *Runtime) initArray() {
 	r.defineFunc(proto, "unshift", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		argc := int64(len(args))
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&objLengthReadonly == 0 && o.flags&objExtensible != 0 && !r.arrayHasHoles(o) {
-			na := make([]Value, 0, len(o.arr)+len(args))
-			na = append(na, args...)
-			o.arr = append(na, o.arr...)
+		if movable(o) && int64(len(o.arr))+argc < math.MaxInt32 {
+			o.arr = slices.Insert(o.arr, 0, args...)
 			return Number(float64(len(o.arr)))
 		}
 		n := r.lengthOf(o)
@@ -781,6 +782,9 @@ func (r *Runtime) initArray() {
 		itemCount := int64(len(items))
 		if n+itemCount-delCount > 1<<53-1 {
 			panic(r.newTypeError("array too long"))
+		}
+		if movable(o) && int64(len(o.arr)) == n && n+itemCount < math.MaxInt32 && o.proto == r.arrayProto && r.isPlainArrayCtor(o) {
+			return objVal(r.newArrayFrom(spliceValues(&o.arr, int(start), int(delCount), items)))
 		}
 		a := r.arraySpeciesCreate(o, delCount)
 		for k := int64(0); k < delCount; k++ {
@@ -900,6 +904,51 @@ func (r *Runtime) initArray() {
 		r.createDataProperty(uns, r.atoms.internGo(name), True)
 	}
 	r.setOwn(proto, symUnscopables, objVal(uns), propConfigurable)
+}
+
+// movable reports whether the elements of o may be moved as a block: it is
+// a fast array that nothing keeps from changing, and its holes show no
+// element of a prototype.
+func movable(o *Object) bool {
+	if o.flags&objFastArray == 0 || o.class != classArray || o.exotic != nil || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
+		return false
+	}
+	for p := o.proto; p != nil; p = p.proto {
+		if p.exotic != nil || len(p.arr) > 0 || p.shape.hasIndex {
+			return false
+		}
+	}
+	return true
+}
+
+// spliceValues replaces del values at start by items and returns them. Of
+// the values before and after, it moves the fewer.
+func spliceValues(arr *[]Value, start, del int, items []Value) []Value {
+	a := *arr
+	removed := slices.Clone(a[start : start+del])
+	switch less := del - len(items); {
+	case less >= 0 && start < len(a)-start-del:
+		copy(a[less:], a[:start])
+		setAll(a[:less], Undefined)
+		a = a[less:]
+		copy(a[start:], items)
+	case less >= 0:
+		copy(a[start:], items)
+		n := start + len(items) + copy(a[start+len(items):], a[start+del:])
+		setAll(a[n:], Undefined)
+		a = a[:n]
+	default:
+		copy(a[start:], items[:del])
+		a = slices.Insert(a, start+del, items[del:]...)
+	}
+	*arr = a
+	return removed
+}
+
+func setAll(vs []Value, v Value) {
+	for i := range vs {
+		vs[i] = v
+	}
 }
 
 func (r *Runtime) isPlainArrayCtor(o *Object) bool {
@@ -1057,6 +1106,7 @@ func (r *Runtime) enterJoin(o *Object) bool {
 }
 
 func (r *Runtime) leaveJoin(o *Object) {
+	r.joinStack[len(r.joinStack)-1] = nil
 	r.joinStack = r.joinStack[:len(r.joinStack)-1]
 }
 

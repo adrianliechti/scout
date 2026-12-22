@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -91,7 +90,7 @@ func (c *Context) installPIAttributes(pi *class) {
 		for _, a := range parsePIAttrs(node(call).Data) {
 			names = append(names, js.Str(a.name))
 		}
-		return c.realm.NewArray(names...).Value(), nil
+		return c.realm().NewArray(names...).Value(), nil
 	})
 	pi.method("setAttribute", func(call *js.Call) (js.Value, error) {
 		n := node(call)

@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -152,7 +151,7 @@ func (c *Context) locatePrefix(n *html.Node, ns string) (string, bool) {
 func (c *Context) shadowIncludingRoot(n *html.Node) *html.Node {
 	r := rootOf(n)
 	for {
-		host := c.shadowHosts[r]
+		host := c.shadowHosts.get(r)
 		if host == nil {
 			return r
 		}
@@ -174,10 +173,10 @@ func (c *Context) adopt(n, doc *html.Node) {
 	defer c.adoptedCallbacks(n, old, doc)
 	// An attached node's document is its parent's: drop the entries (the
 	// caller inserts n right after).
-	if len(c.nodeDocs) > 0 {
-		delete(c.nodeDocs, n)
+	if c.nodeDocs.some() {
+		c.nodeDocs.del(n)
 		walkDescendants(n, func(d *html.Node) bool {
-			delete(c.nodeDocs, d)
+			c.nodeDocs.del(d)
 			return true
 		})
 	}
@@ -186,7 +185,7 @@ func (c *Context) adopt(n, doc *html.Node) {
 // createdIn records doc as the node document of a new node.
 func (c *Context) createdIn(doc, n *html.Node) *html.Node {
 	if doc != nil && doc != c.doc {
-		c.nodeDocs[n] = doc
+		c.nodeDocs.set(n, doc)
 	}
 	return n
 }
@@ -263,7 +262,7 @@ func (c *Context) hostIncludingContains(a, b *html.Node) bool {
 			n = n.Parent
 			continue
 		}
-		if host := c.shadowHosts[n]; host != nil {
+		if host := c.shadowHosts.get(n); host != nil {
 			n = host
 			continue
 		}
@@ -277,12 +276,12 @@ func (c *Context) templateOf(f *html.Node) *html.Node {
 	if !c.isFragment(f) {
 		return nil
 	}
-	for t, content := range c.templateContent {
-		if content == f {
-			return t
-		}
-	}
-	return nil
+	return c.templateHost.get(f)
+}
+
+func (c *Context) setTemplateContent(t, f *html.Node) {
+	c.templateContent.set(t, f)
+	c.templateHost.set(f, t)
 }
 
 // newTemplateContent creates the contents fragment of template t, owned by
@@ -290,33 +289,24 @@ func (c *Context) templateOf(f *html.Node) *html.Node {
 func (c *Context) newTemplateContent(t *html.Node) *html.Node {
 	f := c.newFragment()
 	doc := c.ownerDocument(t)
-	if c.inertDocs == nil {
-		c.inertDocs = map[*html.Node]*html.Node{}
-	}
-	inert := c.inertDocs[doc]
+	inert := c.inertDocs.get(doc)
 	if inert == nil {
 		if c.isInertDoc(doc) {
 			inert = doc
 		} else {
 			inert = &html.Node{Type: html.DocumentNode}
-			c.inertDocs[doc] = inert
-			if c.xmlDocs[doc] {
-				c.xmlDocs[inert] = true
+			c.inertDocs.set(doc, inert)
+			c.inert.set(inert, true)
+			if c.xmlDocs.get(doc) {
+				c.xmlDocs.set(inert, true)
 			}
 		}
 	}
-	c.nodeDocs[f] = inert
+	c.nodeDocs.set(f, inert)
 	return f
 }
 
-func (c *Context) isInertDoc(d *html.Node) bool {
-	for _, i := range c.inertDocs {
-		if i == d {
-			return true
-		}
-	}
-	return false
-}
+func (c *Context) isInertDoc(d *html.Node) bool { return c.inert.get(d) }
 
 // moveBefore implements ParentNode.moveBefore (DOM "move"): an atomic move
 // that keeps node connected, without removal/insertion side effects.
@@ -379,12 +369,12 @@ func (c *Context) moveBefore(parent, node, child *html.Node) {
 	c.queueMutation(mutationRecord{typ: "childList", target: parent, added: []*html.Node{node}, prev: prev, next: ref})
 	c.ce.faceHold--
 	c.faceRefresh()
-	if len(c.ce.defs) > 0 && c.connectedAnywhere(node) {
+	if c.ce.defs.some() && c.connectedAnywhere(node) {
 		c.walkShadowIncluding(node, func(e *html.Node) {
 			if e.Type != html.ElementNode || !c.isCustom(e) {
 				return
 			}
-			if def := c.ce.defs[e]; def != nil && def.callbacks["connectedMoveCallback"] == nil {
+			if def := c.ce.defs.get(e); def != nil && def.callbacks["connectedMoveCallback"] == nil {
 				c.ceEnqueueCallback(e, "disconnectedCallback")
 				c.ceEnqueueCallback(e, "connectedCallback")
 				return

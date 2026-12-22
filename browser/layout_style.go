@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -69,7 +68,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		return e.ls
 	}
 	es := s.c.cssStyleOf(n, "")
-	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") {
+	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
@@ -106,6 +105,16 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	return ls
 }
 
+// bodyOverflows reports whether n is a body whose overflow is the
+// viewport's or its own depending on that of the root, which is styled again.
+func (s *lyStyler) bodyOverflows(n *html.Node, es *cssElemStyle) bool {
+	if !isTag(n, "body") {
+		return false
+	}
+	_, root := s.old[n.Parent]
+	return root && (s.c.cssGet(es, "overflow-x") != "visible" || s.c.cssGet(es, "overflow-y") != "visible")
+}
+
 // lyShareable reports whether n's layout style depends only on its
 // computed values (and its parent's layout style, the same for elements
 // that share them), not on replaced() data, a native appearance or its
@@ -116,7 +125,7 @@ func lyShareable(n *html.Node) bool {
 		return false
 	}
 	switch n.Data {
-	case "img", "input", "textarea", "select", "button", "progress", "meter", "iframe":
+	case "img", "input", "textarea", "select", "option", "button", "progress", "meter", "iframe":
 		return false
 	}
 	return true
@@ -129,7 +138,7 @@ func lyHasState(n *html.Node) bool {
 		return false
 	}
 	switch n.Data {
-	case "img", "input", "textarea", "select":
+	case "img", "input", "textarea", "select", "option":
 		return true
 	}
 	return false
@@ -144,6 +153,15 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		return e.ls
 	}
 	es := s.c.cssStyleOf(n, pseudo)
+	if pseudo == "backdrop" {
+		s.c.ly.backdrops = true
+		ls := s.compute(es, n, pseudo)
+		if e, ok := s.oldPseudo[k]; ok && ls != nil && e.ls != nil && ls.Equal(e.ls) {
+			ls = e.ls
+		}
+		s.pseudo[k] = lyEntry{es, ls}
+		return ls
+	}
 	if e, ok := s.oldPseudo[k]; ok && e.es == es {
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && e.ls.ContentImage != "" {
@@ -166,7 +184,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 			ls = s.compute(es, n, pseudo)
 			if ls != nil {
 				if pseudo == "before" || pseudo == "after" {
-					ls.ContentImage = lyContentImage(content)
+					ls.ContentImage, ls.ContentDensity = s.contentImage(content)
 				}
 				if ls.ContentImage != "" {
 					s.replaced(ls, n)
@@ -235,11 +253,11 @@ func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
 			buf = append(buf, ch)
 		}
 	}
-	if root := c.shadowRoots[n]; root != nil {
+	if root := c.shadowRoots.get(n); root != nil {
 		add(root)
 		return buf
 	}
-	if isSlot(n) && c.shadowHosts[rootOf(n)] != nil {
+	if isSlot(n) && c.shadowHosts.get(rootOf(n)) != nil {
 		if assigned := c.slottables(n); len(assigned) > 0 {
 			return append(buf, assigned...)
 		}
@@ -253,7 +271,7 @@ func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
 
 func (s *lyStyler) ScrollOffset(n *html.Node) (float64, float64) {
 	if ly := s.c.ly; ly != nil {
-		if o, ok := ly.scroll[n]; ok {
+		if o, ok := ly.scroll.lookup(n); ok {
 			return o[0], o[1]
 		}
 	}
@@ -310,6 +328,10 @@ var lyBorderStyles = map[string]layout.BorderStyle{"none": layout.BorderNone, "h
 	"solid": layout.BorderSolid, "dotted": layout.BorderDotted, "dashed": layout.BorderDashed, "double": layout.BorderDouble,
 	"groove": layout.BorderGroove, "ridge": layout.BorderRidge, "inset": layout.BorderInset, "outset": layout.BorderOutset}
 
+// lyBreaks are the values of the break properties that apply to columns.
+var lyBreaks = map[string]layout.Break{"avoid": layout.BreakAvoid, "avoid-column": layout.BreakAvoid,
+	"column": layout.BreakForce, "always": layout.BreakForce, "all": layout.BreakForce}
+
 var lyOverflows = map[string]layout.Overflow{"visible": layout.OverflowVisible, "hidden": layout.OverflowHidden,
 	"clip": layout.OverflowClip, "scroll": layout.OverflowScroll, "auto": layout.OverflowAuto, "overlay": layout.OverflowAuto}
 
@@ -341,6 +363,12 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
+	reads := c.viewReads
+	defer func() {
+		if c.viewReads != reads {
+			es.ofView("")
+		}
+	}()
 	get := func(p string) string {
 		v := c.cssGet(es, p)
 		if v == "currentcolor" {
@@ -467,6 +495,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if st.OverflowY == layout.OverflowVisible && st.OverflowX != layout.OverflowVisible && st.OverflowX != layout.OverflowClip {
 		st.OverflowY = layout.OverflowAuto
 	}
+	switch st.Display {
+	case layout.DisplayTableRow, layout.DisplayTableRowGroup, layout.DisplayTableHeaderGroup, layout.DisplayTableFooterGroup,
+		layout.DisplayTableColumn, layout.DisplayTableColumnGroup:
+		// (overflow does not apply to them)
+		st.OverflowX, st.OverflowY = layout.OverflowVisible, layout.OverflowVisible
+	}
 	if pseudo == "" && (st.OverflowX != layout.OverflowVisible || st.OverflowY != layout.OverflowVisible) && n.Namespace == "" {
 		// the overflow of the root (or the body) is the viewport's: the
 		// element itself doesn't clip
@@ -562,7 +596,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
-	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"))
+	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"), c.fontAxesOf(es, fs))
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):
@@ -755,8 +789,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if get("list-style-position") == "inside" {
 		st.ListStylePosition = layout.ListInside
 	}
-	if li := get("list-style-image"); strings.HasPrefix(li, "url(") {
-		st.ListStyleImage = lyURL(li)
+	if li, d := s.imageSet(get("list-style-image")); strings.HasPrefix(li, "url(") {
+		st.ListStyleImage, st.ListStyleDensity = lyURL(li), d
 	}
 
 	// flex and grid
@@ -882,6 +916,16 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if w := get("column-width"); w != "auto" && w != "" {
 		st.ColumnWidth = s.length(es, w, fs)
 	}
+	st.ColumnFillAuto = get("column-fill") == "auto"
+	st.ColumnSpanAll = get("column-span") == "all"
+	if rs := lyBorderStyles[get("column-rule-style")]; rs > layout.BorderHidden {
+		st.ColumnRule = layout.Outline{Width: s.px(es, get("column-rule-width"), fs), Style: rs, Color: lyColor(get("column-rule-color"))}
+	}
+	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
+	st.BreakInside = lyBreaks[get("break-inside")]
+	st.NoScrollAnchor = get("overflow-anchor") == "none"
+	st.Orphans, _ = strconv.Atoi(get("orphans"))
+	st.Widows, _ = strconv.Atoi(get("widows"))
 	if st.Display == layout.DisplayGrid || st.Display == layout.DisplayInlineGrid {
 		cols, rows := get("grid-template-columns"), get("grid-template-rows")
 		st.GridTemplateColumns, st.SubgridColumns = s.tracks(es, cols, fs), strings.HasPrefix(cols, "subgrid")
@@ -908,6 +952,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 
 	// tables
 	st.BorderCollapse = get("border-collapse") == "collapse"
+	st.HideEmptyCells = get("empty-cells") == "hide"
 	if bsp := lyFields(get("border-spacing")); len(bsp) > 0 {
 		st.BorderSpacingX = s.px(es, bsp[0], fs)
 		st.BorderSpacingY = st.BorderSpacingX
@@ -947,7 +992,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 				st.FieldSizingContent = get("field-sizing") == "content"
 			}
 			if !isTag(n, "button", "input", "select", "textarea") { // as in Chrome
-				st.ContentImage = lyContentImage(get("content"))
+				st.ContentImage, st.ContentDensity = s.contentImage(get("content"))
+			}
+			if isTag(n, "option") {
+				if bg, fg, ok := c.chosenColors(es, n); ok {
+					st.BgColor, st.Color = bg, fg
+				}
 			}
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
@@ -1023,6 +1073,31 @@ func (s *lyStyler) nativeAppearance(es *cssElemStyle, n *html.Node, get func(str
 	return true
 }
 
+// chosenColors returns the colors of an option selected in a list box,
+// whatever the author's.
+func (c *Context) chosenColors(es *cssElemStyle, n *html.Node) (bg, fg color.NRGBA, ok bool) {
+	sel := c.selectOf(n)
+	if sel == nil || !layout.ListBox(sel) || !c.optionSelected(n) {
+		return bg, fg, false
+	}
+	dark, off := c.cssUsedDark(es), c.isDisabled(n) || c.isDisabled(sel)
+	bg, fg = color.NRGBA{0xce, 0xce, 0xce, 255}, color.NRGBA{0x10, 0x10, 0x10, 255}
+	if dark {
+		bg, fg = color.NRGBA{0x54, 0x54, 0x54, 255}, color.NRGBA{255, 255, 255, 255}
+	}
+	if c.focused == sel {
+		if fg = (color.NRGBA{255, 255, 255, 255}); off {
+			bg = color.NRGBA{0xc8, 0xc8, 0xc8, 255}
+		} else if bg = (color.NRGBA{0x19, 0x67, 0xd2, 255}); dark {
+			bg, fg = color.NRGBA{0x99, 0xc8, 0xff, 255}, color.NRGBA{0x3b, 0x3b, 0x3b, 255}
+		}
+	}
+	if off && c.focused != sel {
+		fg = lyColor(c.cssGet(es, "color"))
+	}
+	return bg, fg, true
+}
+
 var authorStyledControlProps = func() []string {
 	ps := []string{"background-color", "background-image"}
 	for _, side := range []string{"top", "right", "bottom", "left"} {
@@ -1072,6 +1147,13 @@ func lyNatural(st *layout.Style, im image.Image) {
 	}
 }
 
+// lyDensity divides st's natural size by its image's density.
+func lyDensity(st *layout.Style, d float64) {
+	if d > 0 {
+		st.NaturalW, st.NaturalH = dense(st.NaturalW, d), dense(st.NaturalH, d)
+	}
+}
+
 // placeholderColor returns the color of control n's ::placeholder.
 func (s *lyStyler) placeholderColor(n *html.Node) color.NRGBA {
 	return lyColor(s.c.cssGet(s.c.cssStyleOf(n, "placeholder"), "color"))
@@ -1097,6 +1179,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		if ly := c.ly; ly != nil {
 			if im := ly.images[st.ContentImage]; im != nil {
 				lyNatural(st, im)
+				lyDensity(st, st.ContentDensity)
 			}
 		}
 		return
@@ -1105,26 +1188,24 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 	case "video":
 		// the video's size, once its metadata loaded (else the poster's,
 		// or the default object size)
-		if m := c.hstate().media[n]; m != nil && m.videoW > 0 && m.videoH > 0 {
+		if m := c.hstate().media.get(n); m != nil && m.videoW > 0 && m.videoH > 0 {
 			w, h := float64(m.videoW), float64(m.videoH)
 			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 		}
 	case "img":
-		is := c.hstate().img[n]
-		if is != nil && !is.broken && is.natW > 0 && is.natH > 0 {
-			w, h, ratio, isSVG := svgNaturalSize(is.encoded)
-			if !isSVG {
-				w, h = float64(is.natW), float64(is.natH)
-				ratio = w / h
-			}
-			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, ratio
+		is := c.hstate().img.get(n)
+		if is != nil && !is.broken && is.natural.w > 0 && is.natural.h > 0 {
+			nat := &is.natural
+			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, nat.layoutW, nat.layoutH, nat.ratio
 			return
 		}
 		if ly := c.ly; ly != nil && is != nil && is.url != "" {
 			if im := ly.images[is.url]; im != nil {
 				lyNatural(st, im)
+				lyDensity(st, is.density)
 			} else if k := ly.keptImage(n, is.url); k != "" {
 				lyNatural(st, ly.images[k]) // (the image it still shows)
+				lyDensity(st, ly.kept[n].density)
 			}
 		}
 	case "input":
@@ -1146,7 +1227,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 				st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 			}
 		case "file":
-			s := c.hstate().files[n]
+			s := c.hstate().files.get(n)
 			st.ControlText = s.first
 			if s.count > 1 {
 				st.ControlText = itoa(s.count) + " files"
@@ -1155,7 +1236,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 			st.ControlText = c.controlValue(n) // (its thumb's position)
 		case "checkbox", "radio", "color", "hidden":
 		default:
-			v := c.controlValue(n)
+			v := c.fieldText(n)
 			if v == "" {
 				if ph, ok := getAttr(n, "placeholder"); ok {
 					st.ControlText, st.ControlPlaceholder = strings.ReplaceAll(ph, "\n", ""), true
@@ -1310,6 +1391,7 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 			switch u {
 			case "%":
 				l.Pct += x
+				l.ZeroPct = l.Pct == 0
 			case "":
 				if x != 0 {
 					return layout.Length{}, false
@@ -1348,6 +1430,7 @@ func (s *lyStyler) calcLength(es *cssElemStyle, cl *cssCalc, fs float64) (layout
 			switch u {
 			case "%":
 				l.Pct += x
+				l.ZeroPct = l.Pct == 0
 			case "px":
 				l.Px += x
 			default:
@@ -1598,23 +1681,27 @@ func lyURL(v string) string {
 	return ""
 }
 
-// lyContentImage returns the URL of the image the content value v of an
+// contentImage returns the URL and density of the image the content value v of an
 // element replaces its content with: a url(), alone or with "/ alt text";
 // "" for other values.
-func lyContentImage(v string) string {
-	if !strings.HasPrefix(v, "url(") {
-		return ""
+func (s *lyStyler) contentImage(v string) (u string, density float64) {
+	if !strings.HasPrefix(v, "url(") && !strings.HasPrefix(v, "image-set(") {
+		return "", 0
 	}
 	vals := cssTrimWS(cssParseComponents(v))
 	for _, x := range vals[1:] {
 		if !x.isWS() {
 			if !x.isDelim("/") {
-				return ""
+				return "", 0
 			}
 			break
 		}
 	}
-	return lyURL(v)
+	v, density = s.imageSet(cssSerializeValues(vals[:1]))
+	if !strings.HasPrefix(v, "url(") {
+		return "", 0
+	}
+	return lyURL(v), density
 }
 
 // backgrounds maps the background-* lists to layers (top layer first).
@@ -1661,6 +1748,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	var out []layout.BackgroundLayer
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
+		im, l.Density = s.imageSet(im)
 		switch {
 		case im == "none" || im == "":
 			continue

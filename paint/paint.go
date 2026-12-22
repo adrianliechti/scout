@@ -16,8 +16,8 @@ import (
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/f64"
 	"golang.org/x/image/vector"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -57,6 +57,8 @@ type Options struct {
 	// (default: its checked attribute).
 	Checked   func(n *html.Node) bool
 	Selection TextSelection
+	// Highlight is the document's selection (nil: none).
+	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
 	// area is cut at the bottom.
 	MaxPixels int
@@ -86,6 +88,11 @@ type Options struct {
 	// resampled on the larger image's pixel grid, so that its parts
 	// painted apart join.
 	Whole image.Rectangle
+	// Cache, if not nil, keeps the images painters derive from those of
+	// img elements and style sheets, for the images painted after with the
+	// same Cache. Image must then return such an image as another value
+	// when it changes.
+	Cache *Cache
 }
 
 type painter struct {
@@ -100,7 +107,7 @@ type painter struct {
 	// masking is set while decorations paint into the layer of a mask
 	masking bool
 	stack   []frame // the open groups
-	rz      vector.Rasterizer
+	rz      *vector.Rasterizer
 	buf     sfnt.Buffer
 
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
@@ -112,6 +119,7 @@ type painter struct {
 	// legend is set while the decorations of a fieldset with a rendered
 	// legend paint (legendDecorations)
 	legend *legendPaint
+	piece  *piecePaint // the part of a box in several columns it paints
 
 	// the items being painted and their effect groups (effects.go); dead
 	// counts the open effect groups that paint nothing here, depth the
@@ -176,7 +184,8 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 			full = opt.Whole
 		}
 		p := &painter{dst: dst.SubImage(band).(*image.RGBA), full: full, opt: opt, s: opt.Scale,
-			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh}
+			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: rasterizers.Get().(*vector.Rasterizer)}
+		defer rasterizers.Put(p.rz)
 		p.canvasBox = p.canvasSource()
 		p.paint(items)
 	}
@@ -200,6 +209,10 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 	}
 	wg.Wait()
 }
+
+// rasterizers are those of painters done, with their buffers: as large as
+// what they filled.
+var rasterizers = sync.Pool{New: func() any { return new(vector.Rasterizer) }}
 
 // normalize applies the defaults.
 func (o *Options) normalize() {
@@ -328,8 +341,8 @@ type shared struct {
 	images  map[*html.Node]image.Image
 	urls    map[string]image.Image
 	checked map[*html.Node]bool
-	tiles   map[tileKey]*image.RGBA
-	svgs    map[svgKey]*image.RGBA
+	derived derivedCache // (see painter.cache)
+	svg     sync.Mutex   // held to render SVG images with callbacks
 	// the effect groups of lists of items (by their first item and
 	// length)
 	fxs map[fxKey]map[*layout.DisplayItem]*fxInfo
@@ -361,20 +374,6 @@ func (sh *shared) effects(p *painter, items []layout.DisplayItem) map[*layout.Di
 	sh.fxs[k] = m
 	sh.mu.Unlock()
 	return m
-}
-
-// svgKey identifies an SVG image rendered at a size in device pixels.
-type svgKey struct {
-	s    *SVG
-	w, h int
-}
-
-// tileKey identifies a background tile: an image (by URL) or a gradient
-// at a size in device pixels.
-type tileKey struct {
-	url  string
-	grad *layout.Gradient
-	w, h int
 }
 
 // serialize returns opt with callbacks that call opt's one at a time and
@@ -433,24 +432,6 @@ func (sh *shared) serialize(opt Options) Options {
 		}
 	}
 	return opt
-}
-
-// tile returns the background tile k, made by mk the first time.
-func (sh *shared) tile(k tileKey, mk func() *image.RGBA) *image.RGBA {
-	sh.mu.Lock()
-	t, ok := sh.tiles[k]
-	sh.mu.Unlock()
-	if ok {
-		return t
-	}
-	t = mk()
-	sh.mu.Lock()
-	if sh.tiles == nil {
-		sh.tiles = map[tileKey]*image.RGBA{}
-	}
-	sh.tiles[k] = t
-	sh.mu.Unlock()
-	return t
 }
 
 func isOpacity(it *layout.DisplayItem) bool {
@@ -616,10 +597,50 @@ func (p *painter) roundClipped(dst *image.RGBA, ext image.Rectangle, area frect,
 		paint(dst)
 		return
 	}
+	if cs, _, ok := roundParts(area, rad, r); ok {
+		// Painting over dst, and mixing it by the mask with what was there,
+		// gives what painting into a layer and that through the mask over
+		// dst does: only the corners need it.
+		var under [4]*image.RGBA
+		for i, a := range cs {
+			if !a.Empty() {
+				under[i] = image.NewRGBA(a)
+				draw.Draw(under[i], a, dst, a.Min, draw.Src)
+			}
+		}
+		paint(dst.SubImage(r).(*image.RGBA))
+		for i, a := range cs {
+			if !a.Empty() {
+				unmask(dst, under[i], p.roundedMask(a, area, rad))
+			}
+		}
+		return
+	}
 	tmp := image.NewRGBA(r)
 	paint(tmp)
 	m := p.roundedMask(r, area, rad)
 	draw.DrawMask(dst, r, tmp, r.Min, m, r.Min, draw.Over)
+}
+
+// unmask puts under back into dst where m is transparent (and mixes them
+// where it is partly).
+func unmask(dst, under *image.RGBA, m *image.Alpha) {
+	r := m.Rect
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		d := dst.Pix[dst.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		u := under.Pix[under.PixOffset(r.Min.X, y):][:4*r.Dx()]
+		for x, a := range m.Pix[m.PixOffset(r.Min.X, y):][:r.Dx()] {
+			switch a {
+			case 255:
+			case 0:
+				copy(d[4*x:4*x+4], u[4*x:4*x+4])
+			default:
+				for i := 4 * x; i < 4*x+4; i++ {
+					d[i] = uint8(div255(uint32(d[i])*uint32(a) + uint32(u[i])*uint32(255-a)))
+				}
+			}
+		}
+	}
 }
 
 // touchesCorners reports whether r reaches into a rounded corner of area.
@@ -648,31 +669,66 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 	b := it.Box
 	switch it.Kind {
 	case layout.ItemBox:
-		bb := b.BorderBox()
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
+		if c := p.opt.Highlight.CaretIn(b.Node, it.Frag); c != nil && b.Pseudo == "" && b.Node != nil {
+			defer func(dst *image.RGBA, b *layout.Box) { r := b.BorderBox(); p.caret(dst, b, c, r.X, r.Y) }(dst, b)
+		}
+		if whole, clip, ok := b.PieceBox(it.Frag); ok {
+			p.piece = &piecePaint{b.Pieces()[it.Frag], dst}
+			defer func() { p.piece = nil }()
+			dst = dst.SubImage(p.boxRect(b, clip)).(*image.RGBA)
+			b = whole
+		} else {
+			defer p.columnRules(dst, b)
+		}
+		bb := b.BorderBox()
 		canvas := b == p.tree.Root || b == p.canvasBox
 		if inset, gap, ok := b.LegendGap(); ok {
 			p.legendDecorations(dst, b, bb, inset, gap, !canvas)
 			return
 		}
+		if inset, ok := b.CaptionInset(); ok {
+			p.legendDecorations(dst, b, bb, inset, layout.Rect{}, !canvas)
+			return
+		}
+		p.partBackgrounds(dst, b, bb)
+		if b.HiddenCell() {
+			return
+		}
+		if b.UnderBorders() {
+			// (the table's borders were painted before it)
+			dst = dst.SubImage(p.boxRect(b, b.PaddingBox())).(*image.RGBA)
+		}
 		p.decorations(dst, b, bb, true, true, !canvas)
+	case layout.ItemTableBorders:
+		if p.visible(b, p.extent(it), dst) {
+			p.tableBorders(dst, b, it.Frag)
+		}
 	case layout.ItemInline:
 		f := b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
-		p.decorations(dst, b, f.Rect, f.First, f.Last, true)
+		left, right := f.First, f.Last
+		if b.Style.RTL {
+			left, right = right, left
+		}
+		p.decorations(dst, b, f.Rect, left, right, true)
 	case layout.ItemText:
-		f := &b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
-		p.text(dst, b, f)
+		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
 		if !p.visible(b, b.BorderBox(), dst) {
 			return
+		}
+		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
+			if c, ok := h.Tint[b.Node]; ok {
+				defer func() { fillRect(dst, p.boxRect(b, b.BorderBox()), p.col(c)) }()
+			}
 		}
 		if b.Style.HasRadius() && !nativeControl(b) {
 			// replaced content is clipped to the content box's curve
@@ -707,7 +763,7 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		if e := f.Ellipsis; e != nil {
 			r = r.Union(layout.Rect{X: e.X, Y: f.Y, W: e.Style.FontSize * 2, H: f.H})
 		}
-		return growShadows(r, b.Style.TextShadow)
+		return p.highlightExtent(growShadows(r, b.Style.TextShadow), b.Node, it.Frag, f.X, f.Y)
 	case layout.ItemMarker:
 		r := b.BorderBox()
 		if m := b.Marker; m != nil {
@@ -719,13 +775,22 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return r
 	case layout.ItemReplaced:
 		return b.BorderBox()
+	case layout.ItemTableBorders:
+		return b.RowBorders(it.Frag)
 	}
 	r := b.BorderBox()
+	if part, _, ok := b.Piece(it.Frag); ok && it.Kind == layout.ItemBox {
+		r = part
+	}
 	if it.Kind == layout.ItemInline {
 		if it.Frag >= len(b.Frags) {
 			return layout.Rect{}
 		}
 		r = b.Frags[it.Frag].Rect
+	}
+	if it.Kind == layout.ItemBox && p.opt.Highlight != nil && b.Node != nil {
+		bb := b.BorderBox()
+		r = p.highlightExtent(r, b.Node, it.Frag, bb.X, bb.Y)
 	}
 	r = growShadows(r, b.Style.BoxShadow)
 	if o := b.Style.Outline; o.Style > layout.BorderHidden && o.Width > 0 {
@@ -938,6 +1003,8 @@ type ItemArea struct {
 	// first: what it paints depends on their filters, clip-path shapes and
 	// blend modes, and its Area includes how far their filters move it.
 	Effects []*layout.Box
+	// Reach is how far these filters move it (device pixels).
+	Reach int
 }
 
 // ItemAreas returns where the display items that paint (all but opacity
@@ -1004,6 +1071,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 			for k := len(groups) - 1; k >= 0; k-- {
 				g := groups[k]
 				d = d.Inset(-g.reach)
+				a.Reach += g.reach
 				if g.ok {
 					d = d.Intersect(g.clip)
 				}
@@ -1015,17 +1083,32 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 	return out
 }
 
+// BackdropArea is where a backdrop-filter filters what is painted below it.
+type BackdropArea struct {
+	image.Rectangle
+	Reach int // how far it carries a pixel, in device pixels
+}
+
+// Changed returns the part of the area that changes when what is painted
+// below it does in d.
+func (a BackdropArea) Changed(d image.Rectangle) image.Rectangle {
+	if d = d.Intersect(a.Rectangle); d.Empty() {
+		return image.Rectangle{}
+	}
+	return d.Inset(-a.Reach).Intersect(a.Rectangle)
+}
+
 // BackdropAreas returns the areas (device pixels) where a backdrop-filter
-// filters what is painted below it: what is painted there depends on all
-// that is painted below it within the area.
-func BackdropAreas(t *layout.Tree, opt Options) []image.Rectangle {
+// filters what is painted below it, in paint order: what is painted there
+// depends on what is painted below it within Reach.
+func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
 	if t == nil {
 		return nil
 	}
 	opt.normalize()
 	clip := opt.area(t)
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
-	var out []image.Rectangle
+	var out []BackdropArea
 	for i := range t.DisplayList() {
 		it := &t.DisplayList()[i]
 		if it.Kind != layout.ItemPushOpacity || !it.Effects || !hasSpatial(it.Box.Style.BackdropFilter) {
@@ -1036,7 +1119,8 @@ func BackdropAreas(t *layout.Tree, opt Options) []image.Rectangle {
 			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
 		}
 		if !r.Empty() {
-			out = append(out, r)
+			sc, lin := p.fxScale(it)
+			out = append(out, BackdropArea{r, reachOf(it.Box.Style.BackdropFilter, sc, lin)})
 		}
 	}
 	return out

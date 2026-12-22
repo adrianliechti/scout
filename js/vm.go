@@ -476,7 +476,12 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 				panic(r.notIterable(v, desc))
 			}
-			r.arraySpread(stack[sp-1].obj(), stack[sp])
+			if !r.arraySpread(stack[sp-1].obj(), stack[sp]) {
+				if in.a == 1 {
+					panic(r.newTypeError("Spread syntax requires ...iterable[Symbol.iterator] to be a function"))
+				}
+				panic(r.notIterable(stack[sp], r.exprRefText(in.b, consts)))
+			}
 		case OpObjectLit:
 			n := int(in.a)
 			pc := &fr.inst.caches[in.c]
@@ -1215,6 +1220,9 @@ func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
 
 // putFieldCached performs o.key = v and fills the inline cache.
 func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *propCache) {
+	if r.filling != nil && r.filling.fill(o, key, v) {
+		return
+	}
 	if o.exotic == nil && !o.shape.dict && !key.isIndex() && !(o.class == classArray && key == atomLength) {
 		s := o.shape
 		if i := s.find(key); i >= 0 {
@@ -1298,7 +1306,15 @@ func (r *Runtime) getElem(obj, key Value) Value {
 		if key.k == KindNumber && o.flags&objFastArray != 0 {
 			if i := int(key.n); float64(i) == key.n && i >= 0 && i < len(o.arr) {
 				if v := o.arr[i]; v.k != kindEmpty {
-					return v
+					if o.exotic == nil {
+						return v
+					}
+					if ad, ok := o.internal.(*argumentsData); ok {
+						if i < len(ad.cells) && ad.cells[i] != nil {
+							return ad.cells[i].v
+						}
+						return v
+					}
 				}
 			}
 		}
@@ -1598,7 +1614,7 @@ func (r *Runtime) installPrivateMethods(obj, symv Value) {
 	if sym.privMethod != nil {
 		r.addProp(o, sym.atom, objVal(sym.privMethod), 0)
 	} else {
-		r.addProp(o, sym.atom, accessorVal(&accessor{sym.privGet, sym.privSet}), propAccessor)
+		r.addProp(o, sym.atom, accessorVal(&accessor{get: sym.privGet, set: sym.privSet}), propAccessor)
 	}
 }
 
@@ -1638,7 +1654,22 @@ func (r *Runtime) defineMethod(obj *Object, key Atom, fn *Object, flags int) {
 	if c, ok := fn.internal.(*closure); ok {
 		c.home = obj
 	}
-	enum := flags&mdEnumerable != 0
+	enum := flags&mdEnumerable != 0 || flags&mdIDL != 0 && !r.atoms.isSymbol(key)
+	if obj.exotic == nil && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
+		f := propConfigurable
+		if enum {
+			f |= propEnumerable
+		}
+		switch flags & mdKindMask {
+		case mdMethod:
+			r.addProp(obj, key, objVal(fn), f|propWritable)
+		case mdGetter:
+			r.addProp(obj, key, accessorVal(&accessor{get: fn}), f|propAccessor)
+		case mdSetter:
+			r.addProp(obj, key, accessorVal(&accessor{set: fn}), f|propAccessor)
+		}
+		return
+	}
 	switch flags & mdKindMask {
 	case mdMethod:
 		d := PropertyDescriptor{Value: objVal(fn), Writable: true, Enumerable: enum, Configurable: true,
@@ -1688,8 +1719,9 @@ outer:
 	}
 }
 
-// arraySpread appends the elements of an iterable to a literal array.
-func (r *Runtime) arraySpread(a *Object, iterable Value) {
+// arraySpread appends the elements of an iterable to a literal array. It
+// reports whether it is one.
+func (r *Runtime) arraySpread(a *Object, iterable Value) bool {
 	if iterable.k == KindObject {
 		src := iterable.obj()
 		if r.isPlainArrayIteration(src) {
@@ -1702,17 +1734,21 @@ func (r *Runtime) arraySpread(a *Object, iterable Value) {
 			for {
 				v, ok := r.iterStep(&it)
 				if !ok {
-					return
+					return true
 				}
 				a.arr = append(a.arr, v)
 			}
 		}
 	}
-	it := r.getIterator(iterable, false)
+	m := r.getV(iterable, symIterator)
+	if !m.isCallable() {
+		return false
+	}
+	it := r.getIteratorFromMethod(iterable, m)
 	for {
 		v, ok := r.iterStep(it)
 		if !ok {
-			return
+			return true
 		}
 		a.arr = append(a.arr, v)
 	}
@@ -1758,28 +1794,61 @@ func (r *Runtime) incDec(v Value, d int) Value {
 // ---------------------------------------------------------------------------
 // globals
 
+// A globalSite remembers where the realm has a global variable: in a
+// script-level let, const or class binding, or in a slot of the global
+// object. (One that moved or went is noticed: the slot has another key.)
+type globalSite struct {
+	key Atom
+	idx int32
+	lex *globalLexBinding
+}
+
+// global finds the variable key: its binding, or its slot of the global
+// object, an ordinary one (-1: neither).
+func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
+	c := &re.globalSites[key%Atom(len(re.globalSites))]
+	if c.key == key {
+		if c.lex != nil {
+			return c.lex, -1
+		}
+		if e := re.global.shape.entries; int(c.idx) < len(e) && e[c.idx].key == key {
+			return nil, c.idx
+		}
+	}
+	if b, ok := re.globalLex[key]; ok {
+		*c = globalSite{key: key, lex: b}
+		return b, -1
+	}
+	if re.global.exotic == nil {
+		if i := re.global.shape.find(key); i >= 0 {
+			*c = globalSite{key: key, idx: int32(i)}
+			return nil, int32(i)
+		}
+	}
+	return nil, -1
+}
+
 func (r *Runtime) getGlobal(key Atom, typeofMode bool) Value {
-	if b, ok := r.globalLex[key]; ok {
+	b, i := r.lookupGlobal(key)
+	if b != nil {
 		if b.v.k == kindUninit {
 			r.throwUninit(int32(key))
 		}
 		return b.v
 	}
 	g := r.global
-	if g.exotic == nil {
-		if i := g.shape.find(key); i >= 0 {
-			v := g.slots[i]
-			if v.k == kindLazy {
-				v, _ = r.resolveSlot(g, key, i)
-			}
-			if v.k == kindAccessor {
-				if get := v.accessor().get; get != nil {
-					return r.callObj(get, objVal(g), nil)
-				}
-				return Undefined
-			}
-			return v
+	if i >= 0 {
+		v := g.slots[i]
+		if v.k == kindLazy {
+			v, _ = r.resolveSlot(g, key, int(i))
 		}
+		if v.k == kindAccessor {
+			if get := v.accessor().get; get != nil {
+				return r.callObj(get, objVal(g), nil)
+			}
+			return Undefined
+		}
+		return v
 	}
 	if r.hasProperty(g, key) {
 		return r.get(g, key, objVal(g))
@@ -1793,7 +1862,8 @@ func (r *Runtime) getGlobal(key Atom, typeofMode bool) Value {
 // putGlobal assigns a global binding. mode: 0 sloppy, 1 strict, 2 lexical
 // initialization.
 func (r *Runtime) putGlobal(key Atom, v Value, mode int32) {
-	if b, ok := r.globalLex[key]; ok {
+	b, i := r.lookupGlobal(key)
+	if b != nil {
 		if mode != 2 {
 			if b.v.k == kindUninit {
 				r.throwUninit(int32(key))
@@ -1806,11 +1876,9 @@ func (r *Runtime) putGlobal(key Atom, v Value, mode int32) {
 		return
 	}
 	g := r.global
-	if g.exotic == nil {
-		if i := g.shape.find(key); i >= 0 && g.shape.entries[i].flags&(propAccessor|propWritable) == propWritable {
-			g.slots[i] = v
-			return
-		}
+	if i >= 0 && g.shape.entries[i].flags&(propAccessor|propWritable) == propWritable {
+		g.slots[i] = v
+		return
 	}
 	if mode == 1 && !r.hasProperty(g, key) {
 		panic(r.newReferenceError("%s is not defined", r.atoms.goString(key)))
@@ -1890,7 +1958,9 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 		}
 	}
 	for i, name := range gd.lexical {
-		r.globalLex[name] = &globalLexBinding{v: uninit, isConst: gd.consts[i]}
+		b := &globalLexBinding{v: uninit, isConst: gd.consts[i]}
+		r.globalLex[name] = b
+		r.globalSites[name%Atom(len(r.globalSites))] = globalSite{key: name, lex: b} // it hides a property of the global object
 	}
 }
 
@@ -2000,28 +2070,41 @@ type argumentsData struct {
 	mapped bool
 }
 
+// mappedArguments is a mapped arguments object with what it refers to.
+type mappedArguments struct {
+	Object
+	data  argumentsData
+	slots [3]Value
+}
+
 func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 	vals := make([]Value, len(fr.args))
 	copy(vals, fr.args)
-	o := &Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals}
-	r.addProp(o, atomLength, Number(float64(len(vals))), propHidden)
 	if mapped {
-		ad := &argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
+		if r.argumentsShape == nil {
+			o := &Object{shape: r.rootShape}
+			r.addProp(o, atomLength, Undefined, propHidden)
+			r.addProp(o, symIterator, Undefined, propHidden)
+			r.addProp(o, atomCallee, Undefined, propHidden)
+			r.argumentsShape = o.shape
+		}
+		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
+		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals,
+			slots: m.slots[:], internal: &m.data, exotic: argumentsExotic{}}
+		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
 		pc := fr.code.paramCells
-		for i := range vals {
-			if i < len(pc) && pc[i] >= 0 {
-				ad.cells[i] = fr.cells[pc[i]]
+		for i := range min(len(vals), len(pc)) {
+			if pc[i] >= 0 {
+				m.data.cells[i] = fr.cells[pc[i]]
 			}
 		}
-		o.internal = ad
-		o.exotic = &argumentsExotic{}
-		r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
-		r.addProp(o, atomCallee, objVal(fr.fnObj), propHidden)
-	} else {
-		r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
-		acc := accessorVal(&accessor{r.throwTypeErrorFn, r.throwTypeErrorFn})
-		r.addProp(o, atomCallee, acc, propAccessor)
+		return &m.Object
 	}
+	o := &Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals}
+	r.addProp(o, atomLength, Number(float64(len(vals))), propHidden)
+	r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
+	acc := accessorVal(&accessor{get: r.throwTypeErrorFn, set: r.throwTypeErrorFn})
+	r.addProp(o, atomCallee, acc, propAccessor)
 	return o
 }
 

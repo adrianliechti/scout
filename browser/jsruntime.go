@@ -1,8 +1,7 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -19,6 +18,7 @@ func (p *Page) jsRuntime() *js.Runtime {
 	if p.rt != nil {
 		return p.rt
 	}
+	preparePolyfill()
 	rt := js.New()
 	// V8's limit is its stack's size, so its depth depends on the frames:
 	// in Chrome 158 a function calling itself gets 16,195 calls deep, one
@@ -84,53 +84,22 @@ func (c *Context) nodeOfObj(o *js.Object) *html.Node {
 	return n
 }
 
-// nodeWrappers returns the page's node -> wrapper map.
-func (p *Page) nodeWrappers() map[*html.Node]*js.Object {
-	if p.wrappers == nil {
-		p.wrappers = map[*html.Node]*js.Object{}
-	}
-	return p.wrappers
-}
-
-// fragmentSet returns the page's set of DocumentNodes that are
-// DocumentFragments (or template contents and shadow roots), shared by its
-// frames so a fragment from one document is one in another.
-func (p *Page) fragmentSet() map[*html.Node]bool {
-	if p.fragments == nil {
-		p.fragments = map[*html.Node]bool{}
-	}
-	return p.fragments
-}
-
 // setWrapper records o, created by this realm, as n's wrapper.
-func (c *Context) setWrapper(n *html.Node, o *js.Object) {
-	c.wrappers[n] = o
-	c.wrapped = append(c.wrapped, n)
-}
+func (c *Context) setWrapper(n *html.Node, o *js.Object) { c.wrappers.set(n, nodeWrapper{o, c}) }
 
-// unmapWrappers takes the node wrappers of this realm out of the page's map
-// (the realm is gone): they move to a map of the realm's own, which keeps
-// their identity for code still holding the realm's objects and is freed
-// with the realm. It also forgets the realm's window objects.
-func (c *Context) unmapWrappers() {
-	own := make(map[*html.Node]*js.Object, len(c.wrapped))
-	for _, n := range c.wrapped {
-		if o := c.wrappers[n]; o != nil {
-			own[n] = o
-			delete(c.wrappers, n)
-		}
-	}
-	c.wrappers = own
-	c.wrapped = nil
-	if c.window != nil {
-		delete(c.page.globals, c.window)
+// unmapWindow forgets the window objects of this realm, which is gone. (Its
+// node wrappers are of no use to others any more: Context.wrapper.)
+func (c *Context) unmapWindow() {
+	if c.windowIfMade != nil {
+		delete(c.page.globals, c.window())
 	}
 	if c.fr != nil {
-		for o := range c.fr.winFrames {
-			delete(c.page.proxyFrames, o)
+		for f := range c.fr.winFrames {
+			delete(f.proxies, c.fr)
 		}
+		c.fr.winFrames = map[*frame]bool{}
 	}
-	for _, cl := range c.classes {
+	for _, cl := range c.classesIfMade {
 		delete(c.page.classOwner, cl.js)
 	}
 }
@@ -141,7 +110,7 @@ func (c *Context) unmapWrappers() {
 // windowObjFrame returns the browsing context whose WindowProxy (of any
 // realm) or current Window (a realm's global object) is o, or nil.
 func (p *Page) windowObjFrame(o *js.Object) *frame {
-	if f := p.proxyFrames[o]; f != nil {
+	if f := p.proxyFrames.Get(o); f != nil {
 		return f
 	}
 	if c := p.globals[o]; c != nil && c.fr != nil && c.fr.frame != nil && c.fr.frame.ctx == c {
@@ -181,8 +150,8 @@ func (c *Context) unwrapProxyThis(call *js.Call) {
 	if o == nil {
 		return
 	}
-	if f := c.page.proxyFrames[o]; f != nil && f.ctx != nil && f.ctx.window != nil {
-		call.SetThis(f.ctx.window.Value())
+	if f := c.page.proxyFrames.Get(o); f != nil && f.ctx != nil && f.ctx.hasRealm() {
+		call.SetThis(f.ctx.window().Value())
 	}
 }
 
@@ -202,7 +171,7 @@ func (c *Context) foreignOwner(call *js.Call) *Context {
 	} else {
 		d = p.globals[o]
 	}
-	if d == nil || d == c || d.disposed || d.realm == nil {
+	if d == nil || d == c || d.disposed || d.realmIfMade == nil {
 		return nil
 	}
 	return d

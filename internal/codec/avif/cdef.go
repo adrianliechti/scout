@@ -9,7 +9,9 @@ func (f *frame) enhance() {
 	var dst [3][]sample
 	for p := range f.channels() {
 		dst[p] = slices.Clone(f.planes[p].pix)
+		f.planes[p].surround()
 	}
+	r := responses{}
 	shift := f.depth - 8
 	luma := &f.planes[0]
 	for y := 0; y < luma.h; y += 8 {
@@ -45,8 +47,11 @@ func (f *frame) enhance() {
 				if pri == 0 && sec == 0 {
 					continue
 				}
-				s := chroma * f.sub
-				f.planes[p].enhanceBlock(dst[p], x>>s, y>>s, 8>>s, angle, pri, sec, f.damping+shift-chroma)
+				sx, sy := f.subsampling(p)
+				if pri != 0 && sx != sy {
+					angle = [8]int{7, 0, 2, 4, 5, 6, 6, 6}[dir] // (4:2:2: a sample is twice as wide as high)
+				}
+				r.enhance(&f.planes[p], dst[p], x>>sx, y>>sy, 8>>sx, 8>>sy, angle, pri, sec, f.damping+shift-chroma)
 			}
 		}
 	}
@@ -55,67 +60,156 @@ func (f *frame) enhance() {
 	}
 }
 
+// direction finds the direction in which the 8 by 8 samples at x, y vary the
+// least, and how much less than across it: the one whose lines have the
+// largest sums (squared, by the samples they have).
 func (p *plane) direction(x, y int) (int, int) {
-	var sums, counts [8][15]int
+	var lines [8][16]int32
+	shift := p.depth - 8
 	for i := range 8 {
-		for j := range 8 {
-			v := int(p.pix[(y+i)*p.stride+x+j])>>(p.depth-8) - 128
-			for d, k := range [...]int{i + j, i + j/2, i, 3 + i - j/2, 7 + i - j, 3 - i/2 + j, j, i/2 + j} {
-				sums[d][k] += v
-				counts[d][k]++
-			}
+		for j, v := range p.pix[(y+i)*p.stride+x:][:8] {
+			v := int32(v>>shift) - 128
+			lines[0][(i+j)&15] += v
+			lines[1][(i+j/2)&15] += v
+			lines[2][i&15] += v
+			lines[3][(3+i-j/2)&15] += v
+			lines[4][(7+i-j)&15] += v
+			lines[5][(3-i/2+j)&15] += v
+			lines[6][j&15] += v
+			lines[7][(i/2+j)&15] += v
 		}
 	}
-	var score [8]int
+	var score [8]int32
 	best := 0
-	for d := range 8 {
-		for i, t := range sums[d] {
-			if n := counts[d][i]; n != 0 {
-				score[d] += t * t * (840 / n)
+	for d := range &lines {
+		sum := int32(0)
+		switch {
+		case d == 2 || d == 6: // 8 lines of 8
+			for _, t := range lines[d][:8] {
+				sum += t * t
+			}
+			sum *= 840 / 8
+		case d&1 == 0: // 15 lines of 1 to 8 and back to 1
+			l := &lines[d]
+			for i := range int32(7) {
+				sum += (l[i]*l[i] + l[14-i]*l[14-i]) * (840 / (i + 1))
+			}
+			sum += l[7] * l[7] * (840 / 8)
+		default: // 11 lines of 2, 4, 6, 8 (five times), 6, 4, 2
+			l := &lines[d]
+			for i := range int32(3) {
+				sum += (l[i]*l[i] + l[10-i]*l[10-i]) * (840 / (2*i + 2))
+			}
+			for _, t := range l[3:8] {
+				sum += t * t * (840 / 8)
 			}
 		}
-		if score[d] > score[best] {
+		score[d] = sum
+		if sum > score[best] {
 			best = d
 		}
 	}
-	return best, (score[best] - score[best^4]) >> 10
+	return best, int(score[best]-score[best^4]) >> 10
 }
 
-func (p *plane) enhanceBlock(dst []sample, x0, y0, n, dir, pri, sec, damping int) {
-	offsets := [8][2][2]int{
-		{{-1, 1}, {-2, 2}}, {{0, 1}, {-1, 2}}, {{0, 1}, {0, 2}}, {{0, 1}, {1, 2}},
-		{{1, 1}, {2, 2}}, {{1, 0}, {2, 1}}, {{1, 0}, {2, 0}}, {{1, 0}, {2, -1}},
+// outside marks the samples around a plane, which CDEF doesn't use. Its
+// difference to any sample is in the part of a response that is 0.
+const outside = 2048
+
+// surround marks the two samples around each side of the plane.
+func (p *plane) surround() {
+	mark := func(row []sample) {
+		for i := range row {
+			row[i] = outside
+		}
 	}
-	for y := y0; y < y0+n; y++ {
-		for x := x0; x < x0+n; x++ {
-			v := int(p.pix[y*p.stride+x])
-			lo, hi, sum := v, v, 0
-			for _, d := range [...]int{dir, (dir + 2) & 7, (dir + 6) & 7} {
-				strength := sec
-				weights := [2]int{2, 1}
-				if d == dir {
-					strength = pri
-					weights = [2]int{4 - ((pri >> (p.depth - 8)) & 1), 2 + ((pri >> (p.depth - 8)) & 1)}
-				}
-				shift := max(0, damping-log2(strength))
-				for k, t := range offsets[d] {
-					for sign := -1; sign <= 1; sign += 2 {
-						i, j := x+sign*t[1], y+sign*t[0]
-						if i < 0 || j < 0 || i >= p.w || j >= p.h {
-							continue
-						}
-						u := int(p.pix[j*p.stride+i])
-						lo, hi = min(lo, u), max(hi, u)
-						delta := abs(u - v)
-						diff := min(delta, max(0, strength-(delta>>shift)))
-						if u < v {
-							diff = -diff
-						}
-						sum += weights[k] * diff
-					}
-				}
+	mark(p.all[:planeEdge*(p.stride+1)])
+	for y := range p.h {
+		mark(p.pix[y*p.stride+p.w : (y+1)*p.stride]) // (to the start of the next row)
+	}
+	mark(p.pix[p.h*p.stride:][:planeEdge*p.stride])
+}
+
+// A response is by how much a sample changes for one of its neighbors, by
+// the difference to it (modulo 4096).
+type response [4096]int8
+
+type responses map[[2]int]*response
+
+// of gives the response of a strength, with the damping given.
+func (r responses) of(strength, damping int) *response {
+	key := [2]int{strength, damping}
+	t := r[key]
+	if t == nil {
+		t = new(response)
+		r[key] = t
+		shift := max(0, damping-log2(strength))
+		for d := 1; d < 1024; d++ {
+			v := min(d, strength-d>>shift)
+			if v <= 0 {
+				break
 			}
-			dst[y*p.stride+x] = sample(max(lo, min(hi, v+((sum+8-btoi(sum < 0))>>4))))
+			t[d], t[len(t)-d] = int8(v), int8(-v)
+		}
+	}
+	return t
+}
+
+// directions are the two neighbors along each direction, down and right.
+var directions = [8][2][2]int{
+	{{-1, 1}, {-2, 2}}, {{0, 1}, {-1, 2}}, {{0, 1}, {0, 2}}, {{0, 1}, {1, 2}},
+	{{1, 1}, {2, 2}}, {{1, 0}, {2, 1}}, {{1, 0}, {2, 0}}, {{1, 0}, {2, -1}},
+}
+
+func (r responses) enhance(p *plane, dst []sample, x0, y0, w, h, dir, pri, sec, damping int) {
+	offset := func(dir, i int) int {
+		d := &directions[dir&7][i]
+		return d[0]*p.stride + d[1]
+	}
+	a, b := offset(dir, 0), offset(dir, 1)
+	c, d, e, f := offset(dir+2, 0), offset(dir+6, 0), offset(dir+2, 1), offset(dir+6, 1)
+	var first, second *response
+	if pri != 0 {
+		first = r.of(pri, damping)
+	}
+	if sec != 0 {
+		second = r.of(sec, damping)
+	}
+	odd := pri >> (p.depth - 8) & 1
+	near, far := 4-odd, 2+odd
+	for y := y0; y < y0+h; y++ {
+		out := dst[y*p.stride+x0:][:w]
+		window := p.all[y*p.stride:][:(2*planeEdge+1)*p.stride] // the rows from two above to two below
+		at := planeEdge*(p.stride+1) + x0
+		for x := range out {
+			i := at + x
+			s := int(window[i])
+			sum := 0
+			if second == nil {
+				sum = near*(int(first[(int(window[i+a])-s)&4095])+int(first[(int(window[i-a])-s)&4095])) +
+					far*(int(first[(int(window[i+b])-s)&4095])+int(first[(int(window[i-b])-s)&4095]))
+				out[x] = sample(s + (sum+8-btoi(sum < 0))>>4)
+				continue
+			}
+			c0, c1, d0, d1 := int(window[i+c]), int(window[i-c]), int(window[i+d]), int(window[i-d])
+			e0, e1, f0, f1 := int(window[i+e]), int(window[i-e]), int(window[i+f]), int(window[i-f])
+			sum = 2*(int(second[(c0-s)&4095])+int(second[(c1-s)&4095])+int(second[(d0-s)&4095])+int(second[(d1-s)&4095])) +
+				int(second[(e0-s)&4095]) + int(second[(e1-s)&4095]) + int(second[(f0-s)&4095]) + int(second[(f1-s)&4095])
+			if first == nil {
+				out[x] = sample(s + (sum+8-btoi(sum < 0))>>4)
+				continue
+			}
+			a0, a1, b0, b1 := int(window[i+a]), int(window[i-a]), int(window[i+b]), int(window[i-b])
+			sum += near*(int(first[(a0-s)&4095])+int(first[(a1-s)&4095])) + far*(int(first[(b0-s)&4095])+int(first[(b1-s)&4095]))
+			v := s + (sum+8-btoi(sum < 0))>>4
+			// Together the two can overshoot the samples that they use.
+			if v > s {
+				const m = outside - 1
+				v = min(v, max(s, a0&m, a1&m, b0&m, b1&m, c0&m, c1&m, d0&m, d1&m, e0&m, e1&m, f0&m, f1&m))
+			} else {
+				v = max(v, min(s, a0, a1, b0, b1, c0, c1, d0, d1, e0, e1, f0, f1))
+			}
+			out[x] = sample(v)
 		}
 	}
 }

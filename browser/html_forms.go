@@ -7,8 +7,7 @@ package browser
 import (
 	"strconv"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -63,12 +62,9 @@ func (c *Context) radioNodeList(l *listObject, key string) js.Value {
 }
 
 func (c *Context) newFormControls(form *html.Node, compute func() []*html.Node) js.Value {
-	l := &listObject{c: c, compute: compute, live: true, named: true, version: -1}
+	l := &listObject{c: c, compute: compute, live: true, named: true}
 	d := &formControlsDyn{listObject: l, form: form}
-	o := c.newDynamic(dynKindList, d, c.classes["HTMLFormControlsCollection"].proto)
-	c.lists[o] = l
-	c.hstate().formControls[o] = d
-	return o.Value()
+	return c.newDynamic(dynKindList, d, c.classes()["HTMLFormControlsCollection"].proto).Value()
 }
 
 // formNamed is inserted in a form wrapper's prototype chain: it exposes
@@ -196,10 +192,8 @@ func (d *optionsDyn) Set(key string, val js.Value) bool {
 }
 
 func (c *Context) newOptionsCollection(sel *html.Node) js.Value {
-	l := &listObject{c: c, compute: func() []*html.Node { return c.selectOptions(sel) }, live: true, named: true, version: -1}
-	o := c.newDynamic(dynKindOptions, &optionsDyn{listObject: l, sel: sel}, c.classes["HTMLOptionsCollection"].proto)
-	c.lists[o] = l
-	return o.Value()
+	l := &listObject{c: c, compute: func() []*html.Node { return c.selectOptions(sel) }, live: true, named: true, tree: true}
+	return c.newDynamic(dynKindOptions, &optionsDyn{listObject: l, sel: sel}, c.classes()["HTMLOptionsCollection"].proto).Value()
 }
 
 // setOptionsLength implements the length setter of select and its options.
@@ -261,10 +255,13 @@ func (c *Context) removeOptionAt(sel *html.Node, index js.Value) {
 }
 
 func (c *Context) installFormCollections() {
-	fcc := c.classes["HTMLFormControlsCollection"]
+	fcc := c.classes()["HTMLFormControlsCollection"]
 	fcc.method("namedItem", func(call *js.Call) (js.Value, error) {
 		o, _ := asObj(call.This())
-		d := c.hstate().formControls[o]
+		var d *formControlsDyn
+		if o != nil {
+			d, _ = o.Host().(*formControlsDyn)
+		}
 		if d == nil {
 			return js.Undefined, js.TypeError("Illegal invocation")
 		}
@@ -273,7 +270,7 @@ func (c *Context) installFormCollections() {
 		}
 		return js.Null, nil
 	})
-	rnl := c.classes["RadioNodeList"]
+	rnl := c.classes()["RadioNodeList"]
 	rnl.accessor("value", func(this js.Value) (js.Value, error) {
 		for _, n := range c.listItems(this) {
 			if isTag(n, "input") && inputType(n) == "radio" && c.isChecked(n) {

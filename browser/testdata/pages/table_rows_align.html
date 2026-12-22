@@ -1,0 +1,5 @@
+<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial}td{height:60px;width:50px;padding:0}</style><div id=o></div>
+<script type="text/plain" id=check>(() => { const t = document.createElement('table'), r = document.createElement('tr'), d = document.createElement('td'), s = document.createElement('span'); s.textContent = 'x'; d.append(s); r.append(d); t.append(r); o.append(t);
+const h = document.createElement('div'); h.innerHTML = '<table><tr><td><span>x</span></table>'; o.append(h); const st = (e) => getComputedStyle(e).verticalAlign;
+return JSON.stringify([st(r), st(d), s.getBoundingClientRect().y, st(h.querySelector('tr')), st(h.querySelector('td')), st(h.querySelector('tbody')), h.querySelector('span').getBoundingClientRect().y]); })()
+</script>

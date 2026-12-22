@@ -4,8 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -40,17 +39,17 @@ var ariaMixinProps = []string{"role", "ariaActiveDescendantElement", "ariaAtomic
 
 // isFACE reports whether n is a form-associated custom element.
 func (c *Context) isFACE(n *html.Node) bool {
-	if c.ce.defs == nil || c.customState[n] != "custom" {
+	if !c.ce.defs.some() || c.customState.get(n) != "custom" {
 		return false
 	}
-	d := c.ce.defs[n]
+	d := c.ce.defs.get(n)
 	return d != nil && d.formAssociated
 }
 
 func (c *Context) internalsOf(this js.Value) *internalsState {
 	o, _ := asObj(this)
-	if o != nil && c.ce.internalsObj != nil {
-		if st := c.ce.internalsObj[o]; st != nil {
+	if o != nil && c.ce.internalsObj.Some() {
+		if st := c.ce.internalsObj.Get(o); st != nil {
 			return st
 		}
 	}
@@ -74,7 +73,7 @@ func (c *Context) installElementInternals(he *class) {
 		fail := func(msg string) {
 			c.throwDOM("NotSupportedError", "Failed to execute 'attachInternals' on 'HTMLElement': "+msg)
 		}
-		if _, ok := c.ce.isValues[n]; ok {
+		if _, ok := c.ce.isValues.lookup(n); ok {
 			fail("Unable to attach ElementInternals to a customized built-in element.")
 		}
 		def := c.lookupCustomDef(c.ownerDocument(n), n.Namespace, n.Data, "")
@@ -84,21 +83,21 @@ func (c *Context) installElementInternals(he *class) {
 		if def.disableInternals {
 			fail("ElementInternals is disabled by disabledFeature static field.")
 		}
-		if c.ce.internals[n] != nil {
+		if c.ce.internals.get(n) != nil {
 			fail("ElementInternals for the specified element was already attached.")
 		}
-		if s := c.customState[n]; s != "precustomized" && s != "custom" {
+		if s := c.customState.get(n); s != "precustomized" && s != "custom" {
 			fail("The element is not a custom element.")
 		}
 		st := &internalsState{el: n, obj: ei.instance(), aria: map[string]string{}}
-		c.ce.internals[n] = st
-		c.ce.internalsObj[st.obj] = st
+		c.ce.internals.set(n, st)
+		c.ce.internalsObj.Set(st.obj, st)
 		return st.obj.Value(), nil
 	})
 
 	ei.getter("shadowRoot", func(this js.Value) (js.Value, error) {
 		st := c.internalsOf(this)
-		r := c.shadowRoots[st.el]
+		r := c.shadowRoots.get(st.el)
 		if r == nil || !c.shadowOf(r).availableToInternals {
 			return js.Null, nil
 		}
@@ -188,7 +187,7 @@ func (c *Context) installElementInternals(he *class) {
 	ei.getter("states", func(this js.Value) (js.Value, error) {
 		st := c.internalsOf(this)
 		if st.states == nil {
-			if mk, ok := assertFunction(jsGet(c.native, "newCustomStateSet")); ok {
+			if mk, ok := assertFunction(jsGet(c.native(), "newCustomStateSet")); ok {
 				v, err := mk(js.Undefined)
 				if err != nil {
 					return js.Undefined, err
@@ -222,18 +221,18 @@ func (c *Context) installElementInternals(he *class) {
 // installCustomStateNatives adds N.customStatesChanged, which a
 // CustomStateSet calls when its states change: :state() reads them.
 func (c *Context) installCustomStateNatives(n *js.Object) {
-	_ = n.Set("customStatesChanged", newFn(c.realm, "customStatesChanged", func(*js.Call) (js.Value, error) {
+	_ = n.Set("customStatesChanged", newFn(c.realm(), "customStatesChanged", func(*js.Call) (js.Value, error) {
 		c.elemStateVersion++ // cssElemStateFingerprint
 		return js.Undefined, nil
 	}))
 }
 
 func (c *Context) hasCustomState(n *html.Node, name string) bool {
-	st := c.ce.internals[n]
+	st := c.ce.internals.get(n)
 	if st == nil || st.states == nil {
 		return false
 	}
-	has, ok := assertFunction(jsGet(c.native, "customStateHas"))
+	has, ok := assertFunction(jsGet(c.native(), "customStateHas"))
 	if !ok {
 		return false
 	}
@@ -245,16 +244,16 @@ func (c *Context) parentOrHost(n *html.Node) *html.Node {
 	if n.Parent != nil {
 		return n.Parent
 	}
-	return c.shadowHosts[n]
+	return c.shadowHosts.get(n)
 }
 
 func (c *Context) isFormDataLike(o *js.Object) bool {
-	fd := jsGet(c.realm.Global(), "FormData")
+	fd := jsGet(c.realm().Global(), "FormData")
 	return !fd.IsUndefined() && c.instanceOf(o, fd)
 }
 
 func (c *Context) isBlobLike(o *js.Object) bool {
-	b := jsGet(c.realm.Global(), "Blob")
+	b := jsGet(c.realm().Global(), "Blob")
 	return !b.IsUndefined() && c.instanceOf(o, b)
 }
 
@@ -277,7 +276,7 @@ func (c *Context) instanceOf(o *js.Object, ctor js.Value) bool {
 
 // copyFormData snapshots a FormData's entries as an array of [name, value].
 func (c *Context) copyFormData(o *js.Object) js.Value {
-	entries, ok := assertFunction(jsGet(jsGet(c.realm.Global(), "Array").Object(), "from"))
+	entries, ok := assertFunction(jsGet(jsGet(c.realm().Global(), "Array").Object(), "from"))
 	if !ok {
 		return js.Undefined
 	}
@@ -291,7 +290,7 @@ func (c *Context) copyFormData(o *js.Object) js.Value {
 // faceEntries returns the form data set entries of a form-associated
 // custom element.
 func (c *Context) faceEntries(n *html.Node) []formEntry {
-	st := c.ce.internals[n]
+	st := c.ce.internals.get(n)
 	if st == nil || st.value.IsUndefined() {
 		return nil
 	}
@@ -325,11 +324,11 @@ func (c *Context) faceEntry(name string, v js.Value) formEntry {
 // faceRefresh resets the form owner and disabled state of the
 // form-associated custom elements, enqueueing their callbacks on change.
 func (c *Context) faceRefresh() {
-	if len(c.ce.face) == 0 || c.ce.faceHold > 0 {
+	if !c.ce.face.some() || c.ce.faceHold > 0 {
 		return
 	}
-	for _, n := range c.ce.faceList {
-		rec := c.ce.face[n]
+	for _, n := range c.ce.faceList.all() {
+		rec := c.ce.face.get(n)
 		if rec == nil || !c.isFACE(n) {
 			continue
 		}
@@ -347,15 +346,12 @@ func (c *Context) faceRefresh() {
 // faceRegister starts tracking a newly upgraded form-associated custom
 // element: reset its form owner and report a disabled state.
 func (c *Context) faceRegister(n *html.Node) {
-	if c.ce.face == nil {
-		c.ce.face = map[*html.Node]*faceRecord{}
-	}
 	rec := &faceRecord{}
 	c.mutationVersion++
-	if c.ce.face[n] == nil {
-		c.ce.faceList = append(c.ce.faceList, n)
+	if c.ce.face.get(n) == nil {
+		c.ce.faceList.add(n)
 	}
-	c.ce.face[n] = rec
+	c.ce.face.set(n, rec)
 	if f := c.formOwner(n); f != nil {
 		rec.form = f
 		c.ceEnqueueCallback(n, "formAssociatedCallback", c.wrap(f))

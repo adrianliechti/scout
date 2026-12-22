@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 )
 
 // Paint order (CSS 2.1 Appendix E) as a display list, shared by painting
@@ -22,6 +23,9 @@ const (
 	ItemMarker                   // a list marker
 	ItemPushOpacity
 	ItemPopOpacity
+	// the collapsed borders above and in row Frag of a table (or below its
+	// last row; Box.TableBorders)
+	ItemTableBorders
 )
 
 // DisplayItem is one thing to paint.
@@ -59,7 +63,7 @@ type clipInfo struct {
 
 type plBuilder struct {
 	items []DisplayItem
-	clips map[*Box]clipInfo
+	clips []clipInfo // by Box.clip
 	root  *Box
 	// blends: a box blends (mix-blend-mode) with the stacking context
 	// being built, which is an isolated group then
@@ -72,13 +76,23 @@ func (t *Tree) DisplayList() []DisplayItem {
 		return nil
 	}
 	if t.paint == nil {
-		pb := &plBuilder{clips: map[*Box]clipInfo{}, root: t.Root}
-		pb.computeClips(t.Root, clipInfo{xf: Identity}, clipInfo{xf: Identity}, clipInfo{xf: Identity})
+		clips := clipBufs.Get().(*[]clipInfo)
+		pb := &plBuilder{clips: (*clips)[:0], root: t.Root}
+		if t.painted > 0 {
+			pb.items = make([]DisplayItem, 0, t.painted+t.painted/16+8)
+		}
+		pb.computeClips(t.Root, &clipInfo{xf: Identity}, &clipInfo{xf: Identity}, &clipInfo{xf: Identity})
 		pb.stackingContext(t.Root)
-		t.paint = &paintList{items: pb.items}
+		t.paint, t.painted = &paintList{items: pb.items}, len(pb.items)
+		clear(pb.clips) // (their boxes)
+		*clips = pb.clips
+		clipBufs.Put(clips)
 	}
 	return t.paint.items
 }
+
+// clipBufs holds the clips of a display list built before, for the next.
+var clipBufs = sync.Pool{New: func() any { return new([]clipInfo) }}
 
 // computeClips records the clip of each box: the intersection of the
 // clipping padding boxes of the ancestors in its containing block chain
@@ -86,13 +100,16 @@ func (t *Tree) DisplayList() []DisplayItem {
 // containing block, a fixed one all of them but those of its containing
 // block, if not the viewport), and its own clip or clip-path. abs and fix
 // are the clips for absolutely and fixed positioned descendants.
-func (pb *plBuilder) computeClips(b *Box, flow, abs, fix clipInfo) {
-	c := flow
+func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
+	c := *flow
 	switch b.Style.Position {
 	case PositionAbsolute:
-		c = abs
+		c = *abs
 	case PositionFixed:
-		c = fix // the viewport's, or a transformed (filtered...) ancestor's
+		c = *fix // the viewport's, or a transformed (filtered...) ancestor's
+	}
+	if b.top {
+		c = clipInfo{xf: Identity}
 	}
 	if b.transformed() {
 		c.xf = b.ownXform().Then(c.xf)
@@ -106,10 +123,14 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix clipInfo) {
 		}
 		c.r, c.ok = r, true
 	}
-	pb.clips[b] = c
+	b.clip = int32(len(pb.clips))
+	pb.clips = append(pb.clips, c)
+	if len(b.Children) == 0 {
+		return
+	}
 	cc := c
 	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() && b.kind != kReplaced {
-		r := b.PaddingBox()
+		r := b.clipArea()
 		if !cx {
 			r.X, r.W = -1e9, 2e9
 		}
@@ -127,20 +148,22 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix clipInfo) {
 	}
 	ca, cf := abs, fix
 	if b.Style.containsAbs() || b == pb.root {
-		ca = cc // b is its absolutely positioned descendants' containing block
-	} else {
-		ca.xf = cc.xf
+		ca = &cc // b is its absolutely positioned descendants' containing block
+	} else if ca.xf != cc.xf {
+		x := *ca
+		x.xf = cc.xf
+		ca = &x
 	}
 	if b.Style.containsFixed() && b != pb.root {
-		cf = cc // and its fixed positioned descendants'
+		cf = &cc // and its fixed positioned descendants'
 	}
 	for _, ch := range b.Children {
-		pb.computeClips(ch, cc, ca, cf)
+		pb.computeClips(ch, &cc, ca, cf)
 	}
 }
 
 func (pb *plBuilder) emit(kind ItemKind, b *Box, frag int) {
-	c := pb.clips[b]
+	c := &pb.clips[b.clip]
 	pb.items = append(pb.items, DisplayItem{Kind: kind, Box: b, Frag: frag, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
 }
 
@@ -159,6 +182,8 @@ func isLayer(b *Box) bool {
 func createsSC(b *Box) bool {
 	st := b.Style
 	switch {
+	case b.top:
+		return true
 	case st.Opacity < 1 || st.Transform != nil || st.Isolated:
 		return true
 	case st.Position == PositionFixed || st.Position == PositionSticky:
@@ -172,6 +197,9 @@ func createsSC(b *Box) bool {
 }
 
 func zOf(b *Box) int {
+	if b.top {
+		return math.MaxInt // above the document, in tree order
+	}
 	if b.Style.ZAuto {
 		return 0
 	}
@@ -199,7 +227,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	}
 	group := op < 1 || fx
 	if group {
-		c := pb.clips[b]
+		c := &pb.clips[b.clip]
 		pb.items = append(pb.items, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: math.Max(0, math.Min(1, op)), Effects: fx,
 			Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
 	}
@@ -247,6 +275,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 			pb.stackingContext(l)
 		}
 		pb.blocks(b)
+		pb.tableBorders(b)
 		pb.floats(b)
 		pb.inlines(b)
 		for _, l := range zero {
@@ -264,7 +293,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 			if group {
 				pb.items[start].Effects = true
 			} else {
-				c := pb.clips[b]
+				c := &pb.clips[b.clip]
 				pb.items = slices.Insert(pb.items, start, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: 1, Effects: true,
 					Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
 				group = true
@@ -292,12 +321,19 @@ func (pb *plBuilder) emitBox(b *Box) {
 		}
 		return
 	}
-	pb.emit(ItemBox, b, 0)
+	pb.box(b)
 	if b.kind == kReplaced {
 		pb.emit(ItemReplaced, b, 0)
 	}
 	if b.Marker != nil {
 		pb.emit(ItemMarker, b, 0)
+	}
+}
+
+// box emits a box's background and borders: in each column it is in.
+func (pb *plBuilder) box(b *Box) {
+	for i := range max(1, len(b.Pieces())) {
+		pb.emit(ItemBox, b, i)
 	}
 }
 
@@ -307,7 +343,7 @@ func (pb *plBuilder) blocks(p *Box) {
 		if isLayer(ch) || ch.isFloat() || ch.IsInline() || ch.inlineLevel {
 			continue
 		}
-		pb.emit(ItemBox, ch, 0)
+		pb.box(ch)
 		if ch.kind == kReplaced {
 			pb.emit(ItemReplaced, ch, 0)
 		}
@@ -315,6 +351,29 @@ func (pb *plBuilder) blocks(p *Box) {
 			pb.emit(ItemMarker, ch, 0)
 		}
 		pb.blocks(ch)
+		pb.tableBorders(ch)
+	}
+}
+
+// tableBorders emits the collapsed borders of a table, over its cells'
+// backgrounds.
+func (pb *plBuilder) tableBorders(b *Box) {
+	if b.kind != kTable || b.tb == nil || b.tb.edges == nil {
+		return
+	}
+	// (the table's own overflow clips them)
+	clip := b.clip
+	for _, ch := range b.Children {
+		if ch.kind == kRowGroup && !isLayer(ch) {
+			clip = ch.clip
+			break
+		}
+	}
+	c := &pb.clips[clip]
+	for r := 0; r <= b.tb.edges.rows; r++ {
+		if b.rowBorders(r) {
+			pb.items = append(pb.items, DisplayItem{Kind: ItemTableBorders, Box: b, Frag: r, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+		}
 	}
 }
 
@@ -388,6 +447,12 @@ func (it *DisplayItem) Rect() Rect {
 		return Rect{}
 	case ItemMarker:
 		return Rect{}
+	case ItemTableBorders:
+		return it.Box.RowBorders(it.Frag)
+	case ItemBox:
+		if part, _, ok := it.Box.Piece(it.Frag); ok {
+			return part
+		}
 	}
 	return it.Box.BorderBox()
 }
@@ -419,7 +484,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []*Box {
 	seen := map[*Box]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		it := &items[i]
-		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced {
+		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced || it.Kind == ItemTableBorders {
 			continue
 		}
 		b := it.Box

@@ -1306,8 +1306,8 @@
   const subtle = Object.create(SubtleCrypto.prototype);
 
   // ---------------------------------------------------------------- Crypto
-  const INTEGER_ARRAYS = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array',
-    'Uint32Array', 'BigInt64Array', 'BigUint64Array'].map((n) => G[n]).filter((C) => typeof C === 'function');
+  // The name of a typed array's type, of any realm; undefined for others.
+  const arrayType = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
   class Crypto {
     constructor() { throw new TypeError('Illegal constructor'); }
     get subtle() { return subtle; }
@@ -1315,8 +1315,8 @@
       if (!ArrayBuffer.isView(array) || isShared(array.buffer)) {
         throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
       }
-      if (!INTEGER_ARRAYS.some((C) => array instanceof C)) {
-        const type = Object.prototype.toString.call(array).slice(8, -1);
+      const type = arrayType.call(array) || 'DataView';
+      if (type === 'DataView' || type.startsWith('Float')) {
         throw domErr('TypeMismatchError', `Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type '${type}', which is not an integer array type.`);
       }
       const n = array.byteLength;

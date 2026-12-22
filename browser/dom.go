@@ -3,11 +3,12 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
-// The DOM is stored as golang.org/x/net/html nodes. These helpers implement
+// The DOM is stored as the nodes of package html. These helpers implement
 // tree operations that the parser package does not provide.
 
 const (
@@ -65,7 +66,7 @@ func setAttrRaw(n *html.Node, name, val string) {
 func removeAttrRaw(n *html.Node, name string) bool {
 	for i, a := range n.Attr {
 		if a.Key == name && a.Namespace == "" {
-			n.Attr = append(n.Attr[:i:i], n.Attr[i+1:]...)
+			n.Attr = without(n.Attr, i)
 			return true
 		}
 	}
@@ -102,6 +103,16 @@ func childNodes(n *html.Node) []*html.Node {
 	return out
 }
 
+func elementCount(n *html.Node) int {
+	i := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			i++
+		}
+	}
+	return i
+}
+
 func elementChildren(n *html.Node) []*html.Node {
 	var out []*html.Node
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -122,33 +133,84 @@ func walkDescendants(n *html.Node, fn func(*html.Node) bool) {
 	}
 }
 
-// idIndex maps the ids under one root (a document or a fragment) to their
-// first element in tree order, as of one tree version.
+// idIndex maps the ids under one root to their first element in tree order.
+// That of the document is kept up to date as it changes (indexIDs); that of
+// another tree is as of one version.
 type idIndex struct {
 	root    *html.Node
 	version int
 	lookups int
-	m       map[string]*html.Node
+	m       map[string]*html.Node // nil: more than one had it, look
+	dup     map[string]bool       // the ids more than one element has or had
 }
 
 // elementByID is getElementById: the first element under root, in tree
-// order, whose id is id. The second lookup without a DOM change in between
-// indexes the root's ids, so pages that look up many ids pay one tree walk;
-// a lookup after every change walks the tree as before.
+// order, whose id is id. The second lookup indexes the root's ids, so pages
+// that look up many pay one tree walk; for another tree than the document,
+// the second without a DOM change in between.
 func (c *Context) elementByID(root *html.Node, id string) *html.Node {
+	x := c.idIndexOf(root)
+	if x == nil {
+		return findFirst(root, func(n *html.Node) bool { return attr(n, "id") == id })
+	}
+	n, ok := x.get(id)
+	if ok && n == nil {
+		if n = findFirst(root, func(n *html.Node) bool { return attr(n, "id") == id }); n != nil {
+			x.m[id] = n
+		} else {
+			delete(x.m, id)
+			delete(x.dup, id)
+		}
+	}
+	return n
+}
+
+// idElement returns the only element of root's tree that has id, if the
+// index knows it: only is false if there may be more.
+func (c *Context) idElement(root *html.Node, id string) (n *html.Node, only bool) {
+	if id == "" || rootOf(root) != c.doc {
+		return nil, false
+	}
+	x := c.idIndexOf(c.doc)
+	if x == nil || x.dup[id] {
+		return nil, false
+	}
+	n, ok := x.get(id)
+	return n, n != nil || !ok
+}
+
+// get returns the element that has id; ok with nil means to look for it.
+func (x *idIndex) get(id string) (n *html.Node, ok bool) {
+	if n, ok = x.m[id]; n != nil && (attr(n, "id") != id || rootOf(n) != x.root) {
+		// it left while its tree was out of the document
+		n, x.m[id] = nil, nil
+	}
+	return n, ok
+}
+
+// idIndexOf returns root's index, nil if it has none yet.
+func (c *Context) idIndexOf(root *html.Node) *idIndex {
 	x := &c.ids
-	if x.root != root || x.version != c.treeVersion {
-		*x = idIndex{root: root, version: c.treeVersion}
+	if root != c.doc {
+		x = &c.otherIDs
+		if x.version != c.treeVersion {
+			*x = idIndex{version: c.treeVersion}
+		}
+	}
+	if x.root != root {
+		*x = idIndex{root: root, version: x.version}
 	}
 	if x.m == nil {
 		if x.lookups++; x.lookups < 2 {
-			return findFirst(root, func(n *html.Node) bool { return attr(n, "id") == id })
+			return nil
 		}
-		x.m = map[string]*html.Node{}
+		x.m, x.dup = map[string]*html.Node{}, map[string]bool{}
 		walkDescendants(root, func(n *html.Node) bool {
 			if n.Type == html.ElementNode {
 				if v := attr(n, "id"); v != "" {
-					if _, ok := x.m[v]; !ok {
+					if _, ok := x.m[v]; ok {
+						x.dup[v] = true
+					} else {
 						x.m[v] = n
 					}
 				}
@@ -156,7 +218,66 @@ func (c *Context) elementByID(root *html.Node, id string) *html.Node {
 			return true
 		})
 	}
-	return x.m[id]
+	return x
+}
+
+// indexIDs keeps the document's index up to date with a change.
+func (c *Context) indexIDs(rec *mutationRecord) {
+	x := &c.ids
+	if x.m == nil {
+		return
+	}
+	in := 0 // whether the target is in the document: 1 yes, -1 no
+	add := func(n *html.Node, id string, added bool) {
+		if id == "" {
+			return
+		}
+		if in == 0 {
+			if in = -1; rootOf(rec.target) == x.root {
+				in = 1
+			}
+		}
+		if in < 0 {
+			return
+		}
+		switch old, ok := x.m[id]; {
+		case !added && old == n && !x.dup[id]:
+			delete(x.m, id)
+		case !added && ok && old == n:
+			x.m[id] = nil
+		case added && !ok:
+			x.m[id] = n
+		case added && old != n:
+			x.m[id], x.dup[id] = nil, true
+		}
+	}
+	switch rec.typ {
+	case "childList":
+		each := func(nodes []*html.Node, added bool) {
+			for _, n := range nodes {
+				if n.Type != html.ElementNode {
+					continue
+				}
+				add(n, attr(n, "id"), added)
+				walkDescendants(n, func(d *html.Node) bool {
+					if d.Type == html.ElementNode {
+						add(d, attr(d, "id"), added)
+					}
+					return true
+				})
+			}
+		}
+		each(rec.removed, false)
+		each(rec.added, true)
+	case "attributes":
+		if rec.attrName != "id" {
+			return
+		}
+		if rec.oldValue != nil {
+			add(rec.target, *rec.oldValue, false)
+		}
+		add(rec.target, attr(rec.target, "id"), true)
+	}
 }
 
 // findFirst returns the first descendant element matching pred.

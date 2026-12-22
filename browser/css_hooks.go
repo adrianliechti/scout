@@ -4,10 +4,10 @@ package browser
 // mutation hooks, checkVisibility and natives for cssom.js.
 
 import (
+	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -42,7 +42,7 @@ func (c *Context) cssInstallElementSheets(link, style *class) {
 		s := c.cssStyleSheetFor(c.thisElement(this))
 		if s != nil && s.disabled != v.Truthy() {
 			s.disabled = v.Truthy()
-			c.cssChanged()
+			c.cssSheetChanged(s)
 		}
 		return nil
 	})
@@ -64,17 +64,17 @@ func (c *Context) cssInstallRootSheets(cl *class) {
 
 func (c *Context) cssAdoptedArray(root *html.Node) *js.Object {
 	st := c.cssState()
-	if a := st.adoptedArr[root]; a != nil {
+	if a := st.adoptedArr.get(root); a != nil {
 		return a
 	}
-	a := c.realm.NewArray()
-	st.adoptedArr[root] = a
+	a := c.realm().NewArray()
+	st.adoptedArr.set(root, a)
 	return a
 }
 
 // cssSetAdopted implements the adoptedStyleSheets setter.
 func (c *Context) cssSetAdopted(root *html.Node, v js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	if isNullish(v) {
 		c.throwType("Failed to set the 'adoptedStyleSheets' property: The provided value cannot be converted to a sequence.")
 	}
@@ -109,7 +109,7 @@ func (c *Context) cssSetAdopted(root *html.Node, v js.Value) {
 	_ = target.Set("length", js.Int(0))
 	defer c.cssAdoptedChanged(root)
 	doc := c.ownerDocument(root)
-	if root.Type == html.DocumentNode && c.shadowHosts[root] == nil {
+	if root.Type == html.DocumentNode && c.shadowHosts.get(root) == nil {
 		doc = root
 	}
 	for i, s := range sheets {
@@ -145,19 +145,10 @@ func itoa(i int) string {
 	return string(b[p:])
 }
 
-// cssAdoptedChanged invalidates after root's adoptedStyleSheets changed. A
-// shadow root's sheets style its tree, its host and the host's children
-// (::slotted): only the host's subtree restyles, as Blink invalidates the
-// tree scope (each instance of a component adopting its sheets would
-// otherwise restyle the page). The document's restyle everything.
+// cssAdoptedChanged invalidates after root's adoptedStyleSheets changed.
 func (c *Context) cssAdoptedChanged(root *html.Node) {
-	host := c.shadowHosts[root]
-	if host == nil {
-		c.cssChanged()
-		return
-	}
-	delete(c.cssState().scopes, root) // (cssScopeFor compiles it again)
-	c.cssDropHost(host)
+	c.cssSheetsMoved()
+	c.cssTreeChanged(root)
 }
 
 // cssShadowAttached restyles a host's subtree after it got a shadow root:
@@ -171,33 +162,25 @@ func (c *Context) cssShadowAttached(host *html.Node) {
 	c.cssDropHost(host)
 }
 
-// cssDropHost drops the styles of a shadow host's subtree, its shadow
-// trees included.
+// cssDropHost drops the styles and the layout of a shadow host's subtree.
 func (c *Context) cssDropHost(host *html.Node) {
-	st := c.cssState()
 	c.layoutCache = nil
 	c.lyRelayoutAll() // (the host's children in the flat tree change)
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			st.dropStyles(n)
-			delete(st.blooms, n)
-			if sr := c.shadowRoots[n]; sr != nil {
-				walk(sr)
-			}
-		}
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-			walk(ch)
-		}
-	}
-	walk(host)
+	c.cssDropTree(host)
 	c.cssAnimSchedule()
+}
+
+// cssDropTree drops the styles of a shadow host's subtree, its shadow
+// trees included.
+func (c *Context) cssDropTree(host *html.Node) {
+	inv := cssInvalidator{c: c, st: c.cssState(), budget: math.MaxInt}
+	inv.dropTree(host)
 }
 
 // cssAdoptedSheets reads a root's adopted sheets.
 func (c *Context) cssAdoptedSheets(root *html.Node) []*cssSheet {
 	st := c.cssState()
-	a := st.adoptedArr[root]
+	a := st.adoptedArr.get(root)
 	if a == nil {
 		return nil
 	}
@@ -283,15 +266,22 @@ func (c *Context) cssInserted(n *html.Node) {
 			c.cssState().transRules = true
 		}
 	}
-	c.cssAnimSchedule()
+	st := c.cssState()
 	visit := func(e *html.Node) {
-		if e.Type != html.ElementNode || e.Namespace != "" {
+		if e.Type != html.ElementNode {
+			return
+		}
+		if !st.animRules || !st.transRules {
+			c.cssStyleAttrRules(e)
+		}
+		if e.Namespace != "" {
 			return
 		}
 		switch e.Data {
 		case "style":
 			if cssStyleTypeOK(e) {
-				c.cssQueueEvent(e, "load", nil)
+				c.cssStyleImports(e, cssChildText(e))
+				c.cssStyleLoaded(e)
 			}
 		case "link":
 			c.cssLinkInserted(e)
@@ -306,28 +296,39 @@ func (c *Context) cssInserted(n *html.Node) {
 			}
 			visit(d)
 			walk(d)
-			if sr := c.shadowRoots[d]; sr != nil {
+			if sr := c.shadowRoots.get(d); sr != nil {
 				walk(sr)
 			}
 		}
 	}
 	visit(n)
 	walk(n)
-	if sr := c.shadowRoots[n]; sr != nil {
+	if sr := c.shadowRoots.get(n); sr != nil {
 		walk(sr)
+	}
+	c.cssAnimSchedule()
+}
+
+// cssStyleAttrRules notes that n's style attribute declares animations or
+// transitions.
+func (c *Context) cssStyleAttrRules(n *html.Node) {
+	s, ok := getAttr(n, "style")
+	if !ok || len(s) < len("animation:a") {
+		return
+	}
+	s = strings.ToLower(s)
+	if strings.Contains(s, "animation") {
+		c.cssState().animRules = true
+	}
+	if strings.Contains(s, "transition") {
+		c.cssState().transRules = true
 	}
 }
 
 // cssAttrChanged runs after an attribute of n changed.
 func (c *Context) cssAttrChanged(n *html.Node, name string) {
 	if name == "style" {
-		s := strings.ToLower(attr(n, "style"))
-		if strings.Contains(s, "animation") {
-			c.cssState().animRules = true
-		}
-		if strings.Contains(s, "transition") {
-			c.cssState().transRules = true
-		}
+		c.cssStyleAttrRules(n)
 	}
 	c.cssAnimSchedule()
 	if n.Type != html.ElementNode || n.Namespace != "" {
@@ -352,7 +353,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 		return
 	}
 	p.requestStarted()
-	p.post(func() {
+	c.post(func() {
 		defer p.requestFinished()
 		if c.disposed {
 			return
@@ -360,7 +361,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 		if check != nil && !check() {
 			return
 		}
-		c.dispatchSimple(c.wrap(n), typ, false, false)
+		c.fire(n, typ, false, false)
 		c.microtaskCheckpoint()
 	})
 }
@@ -369,7 +370,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 // Natives for cssom.js
 
 func (c *Context) cssNatives() *js.Object {
-	vm := c.realm
+	vm := c.realm()
 	p := vm.NewObject()
 	_ = p.Set("supports", newFn(vm, "supports", func(call *js.Call) (js.Value, error) {
 		if call.Len() >= 2 {
@@ -397,6 +398,10 @@ func (c *Context) cssNatives() *js.Object {
 			return js.Bool(false), nil
 		}
 		return js.Bool(c.cssMediaMatches(cssParseMediaListText(call.String(0)))), nil
+	}))
+	_ = p.Set("mediaList", newFn(vm, "mediaList", func(call *js.Call) (js.Value, error) {
+		c.mediaLists.Set(call.Arg(0).Object(), true)
+		return js.Undefined, nil
 	}))
 	_ = p.Set("mediaText", newFn(vm, "mediaText", func(call *js.Call) (js.Value, error) {
 		return js.Str(cssParseMediaListText(call.String(0)).text()), nil

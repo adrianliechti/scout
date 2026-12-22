@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- first and last baselines of blocks, tables, flex and grid containers -->
+<style>body{margin:0;font:16px/20px Arial;width:1000px} p{margin:0} .f{display:flex;align-items:baseline;margin-bottom:5px} .g{display:grid;grid-auto-flow:column;align-items:baseline;margin-bottom:5px} i{display:inline-block;width:10px;height:50px} s{display:block;height:7px;width:7px}</style>
+<div class=f><i></i><p>a<p></div>
+<div class=f><i></i><div><p>a</p><p>b</p></div></div>
+<div class=f><i></i><div><s></s><p>a</p><p>b</p></div></div>
+<div class=f><i></i><div><s></s><div><p>a</p><p>b</p></div></div></div>
+<div class=f><i></i><div>a<p>a</p><p>b</p></div></div>
+<div class=f><i></i><div><table><tr><td>a<tr><td>b</table><p>b</p></div></div>
+<div class=f><i></i><div><ul style="margin:0"><li>a<li>b</ul><p>b</p></div></div>
+<div class=f><i></i><div><s style="display:flex"></s><p>b</p></div></div>
+<div class=f><i></i><div><s style="display:flex"><b>a</b></s><p>b</p></div></div>
+<div class=f><i></i><div><s style="display:flex;overflow:hidden"><b>a</b></s><p>b</p></div></div>
+<div class=f><i></i><div><s style="overflow:hidden">a</s><p>b</p></div></div>
+<div class=f><i></i><div style="overflow:auto"><s style="overflow:hidden">a</s><p>b</p></div></div>
+<div class=f><i></i><div><s style="float:left">a</s><p>b</p></div></div>
+<div class=f><i></i><div><s style="position:absolute">a</s><p>b</p></div></div>
+<div class=g><i></i><div><p>a</p><p>b</p></div></div>
+<div class=g><i></i><div>a<br>b</div></div>
+<div class=f style="align-items:last baseline"><i></i><div><p>a</p><p>b</p></div></div>
+<div class=g style="align-items:last baseline"><i></i><div><p>a</p><p>b</p></div></div>
+<div><i></i><span style="display:inline-block"><p>a</p><p>b</p></span></div>
+<div><i></i><span style="display:inline-block"><p>a</p><s></s></span></div>
+<div><i></i><span style="display:inline-block"><s></s></span></div>
+<div><i></i><span style="display:inline-block;overflow:hidden"><p>a</p><p>b</p></span></div>
+<div><i></i><span style="display:inline-block;"><table><tr><td>a<tr><td>b</table></span></div>
+<div><i></i><span style="display:inline-block;"><s style="display:flex">b</s></span></div>
+<div><i></i><span style="display:inline-block;"><s style="display:flex;flex-wrap:wrap;width:10px"><b>b</b><b>c</b></s></span></div>
+<div><i></i><span style="display:inline-block;"><s style="display:grid;"><b>b</b><b>c</b></s></span></div>
+<div><i></i><span style="display:inline-flex;"><b>b</b><b>c</b></span></div>
+<div><i></i><span style="display:inline-grid;"><b>b</b><b>c</b></span></div>
+<div><i></i><span style="display:inline-table;"><b>b</b><b>c<br>d</b></span></div>
+<div><i></i><table style="display:inline-table;"><tr><td><s></s><tr><td>c</table></div>
+<div><i></i><table style="display:inline-table;"><caption>x</caption><tr><td>a<tr><td>c</table></div>
+<div><i></i><table style="display:inline-table;"></table></div>
+<div><i></i><table style="display:inline-table;height:40px"></table></div>
+<div><i></i><table style="display:inline-table;"><tr></table></div>
+<div class=f><i></i><table style=""><tr><td>a</table></div>
+<div class=f><i></i><table style=""><caption>x</caption><tr><td>a</table></div>
+<script type="text/plain" id=check>[...document.body.children].map((t,i)=>i+1+' '+[...t.querySelectorAll('*')].map(e=>{const r=e.getBoundingClientRect(),o=t.getBoundingClientRect();return e.localName+[Math.round(r.y-o.y),Math.round(r.height)]}).join(' ')).join('\n')</script>

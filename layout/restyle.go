@@ -7,8 +7,7 @@ import (
 	"reflect"
 	"slices"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -52,7 +51,12 @@ func legacyItemStyle(st *Style) *Style {
 // is one (it makes the box the containing block of its absolutely
 // positioned descendants).
 func clearPaint(s *Style) {
-	s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
+	s.HideEmptyCells = false
+	s.ColumnRule = Outline{}
+	s.NoScrollAnchor = false
+	if !s.BorderCollapse {
+		s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
+	}
 	s.BorderCol = [4]color.NRGBA{}
 	s.Radius = [4]Corner{}
 	s.Visibility = Visible
@@ -73,7 +77,7 @@ func clearPaint(s *Style) {
 	s.ClipShape = nil
 	s.BoxShadow = nil
 	s.Outline = Outline{}
-	s.ListStyleImage = ""
+	s.ListStyleImage, s.ListStyleDensity = "", 0
 	s.ObjectFit = ObjectFill
 	s.ObjectPosition = [2]Length{}
 	s.PlaceholderColor = color.NRGBA{}
@@ -239,6 +243,7 @@ type restyler struct {
 	s       Styler
 	ps      PseudoStyler
 	changed bool
+	moved   bool // a transform changed
 	// styles are the new styles of the boxes in tree order (pre-order),
 	// bases the styles their generated text and outside markers take
 	// (before modLegacy)
@@ -415,6 +420,7 @@ func (r *restyler) copyTree() *Tree {
 	r.index = make(map[*html.Node]*Box, len(t.boxes))
 	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, annot: t.annot, principal: t.principal}
 	nt.Root = r.copyBox(t.Root, nil)
+	nt.unsized = t.unsized || r.moved
 	if len(r.pending) > 0 {
 		r.resolvePending()
 	}
@@ -432,6 +438,7 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 	*nb = *b
 	nb.Style = r.styles[i]
 	nb.Parent = parent
+	r.moved = r.moved || b.transformed() && !b.Style.sameTransform(nb.Style)
 	if b.Node != nil && r.t.boxes[b.Node] == b {
 		r.index[b.Node] = nb
 	}
@@ -487,7 +494,25 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 		nb.Children = cs
 	}
 	r.path = r.path[:len(r.path)-1]
+	if b.kind == kTable && b.tb != nil && (b.tb.edges != nil || b.tb.columns != nil) {
+		copies := map[*Box]*Box{nil: nil, b: nb}
+		tableParts(b, nb, copies)
+		nb.tb = b.tb.clone(func(o *Box) *Box { return copies[o] })
+	}
 	return nb
+}
+
+// tableParts adds the boxes of the rows, cells and columns of a table b to
+// copies, with those of its copy nb.
+func tableParts(b, nb *Box, copies map[*Box]*Box) {
+	for i, ch := range b.Children {
+		if ch.TablePart() || ch.kind == kCell {
+			copies[ch] = nb.Children[i]
+			if ch.kind != kCell {
+				tableParts(ch, nb.Children[i], copies)
+			}
+		}
+	}
 }
 
 // ancestor returns the copy of an ancestor of the box being copied.
@@ -662,13 +687,23 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 			return nil
 		}
 	}
+	unsized := false
 	for _, u := range ups {
+		unsized = unsized || u.b.transformed() && !u.b.Style.sameTransform(u.st)
 		u.b.Style = u.st
 	}
 	for i, m := range marks {
 		m.Style = markSt[i]
 	}
-	return t.shallow()
+	nt := t.shallow()
+	nt.unsized = nt.unsized || unsized
+	return nt
+}
+
+// sameTransform reports whether two styles that lay out the same transform
+// their boxes alike.
+func (s *Style) sameTransform(o *Style) bool {
+	return s.Transform == o.Transform || s.Transform != nil && o.Transform != nil && *s.Transform == *o.Transform
 }
 
 // Reposition returns t with the document positions of its boxes computed

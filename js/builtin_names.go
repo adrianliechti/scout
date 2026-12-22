@@ -18,57 +18,92 @@ package js
 func (re *Realm) NameBuiltins() {
 	r := re.rt
 	g := re.in().global
+	prev := r.realm
+	r.realm = re.in()
+	defer func() { r.realm = prev }()
 	// The walk is two levels deep, so it needs no record of visited
 	// objects; renaming is idempotent, and a function reachable under two
 	// keys keeps the first name it gets.
-	var visit func(o *Object, depth int)
-	visit = func(o *Object, depth int) {
-		for i := 0; i < len(o.shape.entries); i++ {
-			e := o.shape.entries[i]
-			if e.key.isIndex() || r.atoms.isSymbol(e.key) {
-				continue
-			}
-			v := o.slots[i]
-			if e.flags&propAccessor != 0 {
-				if a := v.accessor(); a != nil {
-					if a.get != nil {
-						r.nameBuiltin(a.get, "get ", e.key)
-						r.unmakeConstructor(a.get)
-					}
-					if a.set != nil {
-						r.nameBuiltin(a.set, "set ", e.key)
-						r.unmakeConstructor(a.set)
-					}
-				}
-				continue
-			}
-			if v.k != KindObject || e.key == atomConstructor || e.key == atomPrototype {
-				continue
-			}
-			fo := v.obj()
-			if fo == g {
-				continue
-			}
-			if isBuiltinFunc(fo) {
-				r.nameBuiltin(fo, "", e.key)
-				if !r.atoms.startsUpper(e.key) { // a method, not an interface object
-					r.unmakeConstructor(fo)
-				}
-			}
-			if depth == 0 {
-				continue
-			}
-			// an interface object's static members and prototype, or a
-			// namespace's members
-			visit(fo, depth-1)
-			if j := fo.shape.find(atomPrototype); j >= 0 && fo.shape.entries[j].flags&propAccessor == 0 {
-				if p := fo.slots[j]; p.k == KindObject && p.obj() != g {
-					visit(p.obj(), 0)
-				}
+	r.nameMembers(g, 1)
+}
+
+// NameInterface does as NameBuiltins for the members of an interface object
+// or namespace, and of its prototype.
+func (re *Realm) NameInterface(o *Object) {
+	r := re.rt
+	r.nameMembers(o, 0)
+	if j := o.shape.find(atomPrototype); j >= 0 && o.shape.entries[j].flags&propAccessor == 0 && o.slots[j].k == KindObject {
+		r.nameMembers(o.slots[j].obj(), 0)
+	}
+}
+
+// NameMember does as NameBuiltins for o's own property key.
+func (o *Object) NameMember(key Atom) {
+	if i := o.shape.find(key); i >= 0 {
+		o.shape.rt.nameMember(o, i)
+	}
+}
+
+// ConformLength gives the builtin method o holds as key the length n.
+func (o *Object) ConformLength(key Atom, n int) {
+	if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k == KindObject && isBuiltinFunc(o.slots[i].obj()) {
+		conformLength(o, key, o.slots[i], n, o.slots[i:i+1])
+	}
+}
+
+// nameMembers names o's members, and with depth 1 those of the interface
+// objects and namespaces among them.
+func (r *Runtime) nameMembers(o *Object, depth int) {
+	o.compact()
+	for i := 0; i < len(o.shape.entries); i++ {
+		fo := r.nameMember(o, i)
+		if fo == nil || depth == 0 {
+			continue
+		}
+		// an interface object's static members and prototype, or a
+		// namespace's members
+		r.nameMembers(fo, depth-1)
+		if j := fo.shape.find(atomPrototype); j >= 0 && fo.shape.entries[j].flags&propAccessor == 0 {
+			if p := fo.slots[j]; p.k == KindObject && p.obj() != r.global {
+				r.nameMembers(p.obj(), 0)
 			}
 		}
 	}
-	visit(g, 1)
+}
+
+// nameMember names the functions of o's property at shape index i and
+// returns the object a data property holds, but for a link to the global
+// object or between a constructor and its prototype.
+func (r *Runtime) nameMember(o *Object, i int) *Object {
+	e := o.shape.entries[i]
+	if e.key.isIndex() || r.atoms.isSymbol(e.key) {
+		return nil
+	}
+	v := o.slots[i]
+	if e.flags&propAccessor != 0 {
+		if a := v.rawAccessor(); a != nil {
+			if a.get != nil {
+				r.nameBuiltin(a.get, "get ", e.key)
+				r.unmakeConstructor(a.get)
+			}
+			if a.set != nil {
+				r.nameBuiltin(a.set, "set ", e.key)
+				r.unmakeConstructor(a.set)
+			}
+		}
+		return nil
+	}
+	if v.k != KindObject || e.key == atomConstructor || e.key == atomPrototype || v.obj() == r.global {
+		return nil
+	}
+	fo := v.obj()
+	if isBuiltinFunc(fo) {
+		r.nameBuiltin(fo, "", e.key)
+		if !r.atoms.startsUpper(e.key) { // a method, not an interface object
+			r.unmakeConstructor(fo)
+		}
+	}
+	return fo
 }
 
 // isBuiltinFunc reports whether f is a native function or a function of

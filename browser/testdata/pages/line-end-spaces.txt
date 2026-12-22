@@ -1,0 +1,192 @@
+normal left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+normal left [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+normal left [AAA BBB   CCC D] 0,-1 85 | 0,19 63 ## 0,-1 85 | 0,19 63 h40 sw100
+normal left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+normal left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+normal left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+normal left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+normal left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 76 | 0,19 55 ## 0,-1 39 ## 39,-1 37 | 0,19 39 h40 sw100
+normal right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+normal right [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+normal right [AAA BBB   CCC D] 16,-1 85 | 37,19 63 ## 16,-1 85 | 37,19 63 h40 sw100
+normal right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+normal right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 100,-1 0 h20 sw100
+normal right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+normal right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+normal right [אבג <b style="padding:0 3px">abc אבג</b> x ] 24,-1 76 | 45,19 55 ## 24,-1 39 ## 63,-1 37 | 45,19 39 h40 sw100
+normal center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+normal center [A  \nB] 34,-1 31 ## 34,-1 31 h20 sw100
+normal center [AAA BBB   CCC D] 8,-1 85 | 18,19 63 ## 8,-1 85 | 18,19 63 h40 sw100
+normal center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+normal center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 57,-1 0 h20 sw100
+normal center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 40,-1 13 ## 54,-1 6 h20 sw100
+normal center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+normal center [אבג <b style="padding:0 3px">abc אבג</b> x ] 12,-1 76 | 23,19 55 ## 12,-1 39 ## 51,-1 37 | 23,19 39 h40 sw100
+normal justify [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+normal justify [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+normal justify [AAA BBB   CCC D] 0,-1 100 | 0,19 63 ## 0,-1 100 | 0,19 63 h40 sw100
+normal justify [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+normal justify [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+normal justify [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+normal justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+normal justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 100 | 0,19 55 ## 0,-1 63 ## 63,-1 37 | 0,19 39 h40 sw100
+nowrap left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+nowrap left [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+nowrap left [AAA BBB   CCC D] 0,-1 153 ## 0,-1 153 h20 sw153
+nowrap left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+nowrap left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+nowrap left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+nowrap left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+nowrap left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 136 ## 0,-1 39 ## 39,-1 82 h20 sw136
+nowrap right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+nowrap right [A  \nB] 69,-1 31 ## 69,-1 31 h20 sw100
+nowrap right [AAA BBB   CCC D] 0,-1 153 ## 0,-1 153 h20 sw153
+nowrap right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+nowrap right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 100,-1 0 h20 sw100
+nowrap right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+nowrap right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+nowrap right [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 136 ## 0,-1 39 ## 39,-1 82 h20 sw136
+nowrap center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+nowrap center [A  \nB] 34,-1 31 ## 34,-1 31 h20 sw100
+nowrap center [AAA BBB   CCC D] 0,-1 153 ## 0,-1 153 h20 sw153
+nowrap center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+nowrap center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 57,-1 0 h20 sw100
+nowrap center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 40,-1 13 ## 54,-1 6 h20 sw100
+nowrap center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+nowrap center [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 136 ## 0,-1 39 ## 39,-1 82 h20 sw136
+nowrap justify [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+nowrap justify [A  \nB] 0,-1 31 ## 0,-1 31 h20 sw100
+nowrap justify [AAA BBB   CCC D] 0,-1 153 ## 0,-1 153 h20 sw153
+nowrap justify [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+nowrap justify [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+nowrap justify [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+nowrap justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+nowrap justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 136 ## 0,-1 39 ## 39,-1 82 h20 sw136
+pre left [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+pre left [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+pre left [AAA BBB   CCC D] 0,-1 165 ## 0,-1 165 h20 sw165
+pre left [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+pre left [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre left [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+pre left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 142 ## 0,-1 39 ## 39,-1 82 h20 sw142
+pre right [A  ] 77,-1 23 ## 77,-1 23 h20 sw100
+pre right [A  \nB] 77,-1 23 | 87,19 13 ## 77,-1 23 | 87,19 13 h40 sw100
+pre right [AAA BBB   CCC D] 0,-1 165 ## 0,-1 165 h20 sw165
+pre right [A<b>B </b> ] 61,-1 39 ## 61,-1 13 ## 74,-1 20 h20 sw100
+pre right [A<b> </b><i></i>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+pre right [A <b style="padding:0 3px"></b>] 76,-1 24 ## 76,-1 18 ## 94,-1 6 h20 sw100
+pre right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+pre right [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 142 ## 0,-1 39 ## 39,-1 82 h20 sw142
+pre center [A  ] 38,-1 23 ## 38,-1 23 h20 sw100
+pre center [A  \nB] 38,-1 23 | 43,19 13 ## 38,-1 23 | 43,19 13 h40 sw100
+pre center [AAA BBB   CCC D] 0,-1 165 ## 0,-1 165 h20 sw165
+pre center [A<b>B </b> ] 31,-1 39 ## 31,-1 13 ## 44,-1 20 h20 sw100
+pre center [A<b> </b><i></i>] 41,-1 19 ## 41,-1 13 ## 54,-1 6 h20 sw100
+pre center [A <b style="padding:0 3px"></b>] 38,-1 24 ## 38,-1 18 ## 56,-1 6 h20 sw100
+pre center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+pre center [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 142 ## 0,-1 39 ## 39,-1 82 h20 sw142
+pre justify [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+pre justify [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+pre justify [AAA BBB   CCC D] 0,-1 165 ## 0,-1 165 h20 sw165
+pre justify [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+pre justify [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre justify [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+pre justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 142 ## 0,-1 39 ## 39,-1 82 h20 sw142
+pre-wrap left [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+pre-wrap left [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+pre-wrap left [AAA BBB   CCC D] 0,-1 101 | 0,19 63 ## 0,-1 101 | 0,19 63 h40 sw100
+pre-wrap left [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+pre-wrap left [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre-wrap left [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+pre-wrap left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre-wrap left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 82 | 0,19 60 ## 0,-1 39 ## 39,-1 43 | 0,19 39 h40 sw100
+pre-wrap right [A  ] 77,-1 23 ## 77,-1 23 h20 sw100
+pre-wrap right [A  \nB] 77,-1 23 | 87,19 13 ## 77,-1 23 | 87,19 13 h40 sw100
+pre-wrap right [AAA BBB   CCC D] 16,-1 101 | 37,19 63 ## 16,-1 101 | 37,19 63 h40 sw100
+pre-wrap right [A<b>B </b> ] 61,-1 39 ## 61,-1 13 ## 74,-1 20 h20 sw100
+pre-wrap right [A<b> </b><i></i>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+pre-wrap right [A <b style="padding:0 3px"></b>] 76,-1 24 ## 76,-1 18 ## 94,-1 6 h20 sw100
+pre-wrap right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+pre-wrap right [אבג <b style="padding:0 3px">abc אבג</b> x ] 24,-1 82 | 40,19 60 ## 24,-1 39 ## 63,-1 43 | 40,19 39 h40 sw100
+pre-wrap center [A  ] 38,-1 23 ## 38,-1 23 h20 sw100
+pre-wrap center [A  \nB] 38,-1 23 | 43,19 13 ## 38,-1 23 | 43,19 13 h40 sw100
+pre-wrap center [AAA BBB   CCC D] 8,-1 101 | 18,19 63 ## 8,-1 101 | 18,19 63 h40 sw100
+pre-wrap center [A<b>B </b> ] 31,-1 39 ## 31,-1 13 ## 44,-1 20 h20 sw100
+pre-wrap center [A<b> </b><i></i>] 41,-1 19 ## 41,-1 13 ## 54,-1 6 h20 sw100
+pre-wrap center [A <b style="padding:0 3px"></b>] 38,-1 24 ## 38,-1 18 ## 56,-1 6 h20 sw100
+pre-wrap center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+pre-wrap center [אבג <b style="padding:0 3px">abc אבג</b> x ] 12,-1 82 | 20,19 60 ## 12,-1 39 ## 51,-1 43 | 20,19 39 h40 sw100
+pre-wrap justify [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+pre-wrap justify [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+pre-wrap justify [AAA BBB   CCC D] 0,-1 117 | 0,19 63 ## 0,-1 117 | 0,19 63 h40 sw100
+pre-wrap justify [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+pre-wrap justify [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre-wrap justify [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+pre-wrap justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre-wrap justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 106 | 0,19 60 ## 0,-1 63 ## 63,-1 43 | 0,19 39 h40 sw100
+break-spaces left [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+break-spaces left [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+break-spaces left [AAA BBB   CCC D] 0,-1 96 | 0,19 69 ## 0,-1 96 | 0,19 69 h40 sw100
+break-spaces left [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+break-spaces left [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+break-spaces left [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+break-spaces left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+break-spaces left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 82 | 0,19 60 ## 0,-1 39 ## 39,-1 43 | 0,19 39 h40 sw100
+break-spaces right [A  ] 77,-1 23 ## 77,-1 23 h20 sw100
+break-spaces right [A  \nB] 77,-1 23 | 87,19 13 ## 77,-1 23 | 87,19 13 h40 sw100
+break-spaces right [AAA BBB   CCC D] 4,-1 96 | 31,19 69 ## 4,-1 96 | 31,19 69 h40 sw100
+break-spaces right [A<b>B </b> ] 61,-1 39 ## 61,-1 13 ## 74,-1 20 h20 sw100
+break-spaces right [A<b> </b><i></i>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+break-spaces right [A <b style="padding:0 3px"></b>] 76,-1 24 ## 76,-1 18 ## 94,-1 6 h20 sw100
+break-spaces right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+break-spaces right [אבג <b style="padding:0 3px">abc אבג</b> x ] 18,-1 82 | 40,19 60 ## 18,-1 39 ## 57,-1 43 | 40,19 39 h40 sw100
+break-spaces center [A  ] 38,-1 23 ## 38,-1 23 h20 sw100
+break-spaces center [A  \nB] 38,-1 23 | 43,19 13 ## 38,-1 23 | 43,19 13 h40 sw100
+break-spaces center [AAA BBB   CCC D] 2,-1 96 | 16,19 69 ## 2,-1 96 | 16,19 69 h40 sw100
+break-spaces center [A<b>B </b> ] 31,-1 39 ## 31,-1 13 ## 44,-1 20 h20 sw100
+break-spaces center [A<b> </b><i></i>] 41,-1 19 ## 41,-1 13 ## 54,-1 6 h20 sw100
+break-spaces center [A <b style="padding:0 3px"></b>] 38,-1 24 ## 38,-1 18 ## 56,-1 6 h20 sw100
+break-spaces center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+break-spaces center [אבג <b style="padding:0 3px">abc אבג</b> x ] 9,-1 82 | 20,19 60 ## 9,-1 39 ## 48,-1 43 | 20,19 39 h40 sw100
+break-spaces justify [A  ] 0,-1 23 ## 0,-1 23 h20 sw100
+break-spaces justify [A  \nB] 0,-1 23 | 0,19 13 ## 0,-1 23 | 0,19 13 h40 sw100
+break-spaces justify [AAA BBB   CCC D] 0,-1 100 | 0,19 69 ## 0,-1 100 | 0,19 69 h40 sw100
+break-spaces justify [A<b>B </b> ] 0,-1 39 ## 0,-1 13 ## 13,-1 20 h20 sw100
+break-spaces justify [A<b> </b><i></i>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+break-spaces justify [A <b style="padding:0 3px"></b>] 0,-1 24 ## 0,-1 18 ## 18,-1 6 h20 sw100
+break-spaces justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+break-spaces justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 100 | 0,19 60 ## 0,-1 57 ## 57,-1 43 | 0,19 39 h40 sw100
+pre-line left [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+pre-line left [A  \nB] 0,-1 13 | 0,19 13 ## 0,-1 13 | 0,19 13 h40 sw100
+pre-line left [AAA BBB   CCC D] 0,-1 85 | 0,19 63 ## 0,-1 85 | 0,19 63 h40 sw100
+pre-line left [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+pre-line left [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+pre-line left [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre-line left [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre-line left [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 76 | 0,19 55 ## 0,-1 39 ## 39,-1 37 | 0,19 39 h40 sw100
+pre-line right [A  ] 87,-1 13 ## 87,-1 13 h20 sw100
+pre-line right [A  \nB] 87,-1 13 | 87,19 13 ## 87,-1 13 | 87,19 13 h40 sw100
+pre-line right [AAA BBB   CCC D] 16,-1 85 | 37,19 63 ## 16,-1 85 | 37,19 63 h40 sw100
+pre-line right [A<b>B </b> ] 72,-1 28 ## 72,-1 13 ## 86,-1 14 h20 sw100
+pre-line right [A<b> </b><i></i>] 87,-1 13 ## 87,-1 13 ## 100,-1 0 h20 sw100
+pre-line right [A <b style="padding:0 3px"></b>] 81,-1 19 ## 81,-1 13 ## 94,-1 6 h20 sw100
+pre-line right [abc אבג] 29,-1 71 ## 29,-1 71 h20 sw100
+pre-line right [אבג <b style="padding:0 3px">abc אבג</b> x ] 24,-1 76 | 45,19 55 ## 24,-1 39 ## 63,-1 37 | 45,19 39 h40 sw100
+pre-line center [A  ] 43,-1 13 ## 43,-1 13 h20 sw100
+pre-line center [A  \nB] 43,-1 13 | 43,19 13 ## 43,-1 13 | 43,19 13 h40 sw100
+pre-line center [AAA BBB   CCC D] 8,-1 85 | 18,19 63 ## 8,-1 85 | 18,19 63 h40 sw100
+pre-line center [A<b>B </b> ] 36,-1 28 ## 36,-1 13 ## 49,-1 14 h20 sw100
+pre-line center [A<b> </b><i></i>] 43,-1 13 ## 43,-1 13 ## 57,-1 0 h20 sw100
+pre-line center [A <b style="padding:0 3px"></b>] 40,-1 19 ## 40,-1 13 ## 54,-1 6 h20 sw100
+pre-line center [abc אבג] 15,-1 71 ## 15,-1 71 h20 sw100
+pre-line center [אבג <b style="padding:0 3px">abc אבג</b> x ] 12,-1 76 | 23,19 55 ## 12,-1 39 ## 51,-1 37 | 23,19 39 h40 sw100
+pre-line justify [A  ] 0,-1 13 ## 0,-1 13 h20 sw100
+pre-line justify [A  \nB] 0,-1 13 | 0,19 13 ## 0,-1 13 | 0,19 13 h40 sw100
+pre-line justify [AAA BBB   CCC D] 0,-1 100 | 0,19 63 ## 0,-1 100 | 0,19 63 h40 sw100
+pre-line justify [A<b>B </b> ] 0,-1 28 ## 0,-1 13 ## 13,-1 14 h20 sw100
+pre-line justify [A<b> </b><i></i>] 0,-1 13 ## 0,-1 13 ## 13,-1 0 h20 sw100
+pre-line justify [A <b style="padding:0 3px"></b>] 0,-1 19 ## 0,-1 13 ## 13,-1 6 h20 sw100
+pre-line justify [abc אבג] 0,-1 71 ## 0,-1 71 h20 sw100
+pre-line justify [אבג <b style="padding:0 3px">abc אבג</b> x ] 0,-1 100 | 0,19 55 ## 0,-1 63 ## 63,-1 37 | 0,19 39 h40 sw100

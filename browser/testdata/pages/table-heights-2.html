@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- percentage heights in cells that also scroll, have a height or are stretched -->
+<style>body{margin:0;font:0/0 a;width:1000px} table{border-spacing:0} td{padding:0;width:20px} p{margin:0;height:50%;background:red} i{display:inline-block;height:10px;width:10px}</style>
+<table style="height:100px"><tr><td><p><i></i></p><td><i style="height:40px"></i></table>
+<table style="height:20px"><tr><td><p><i></i></p><td><i style="height:40px"></i></table>
+<table style="height:20px"><tr><td><p><i style="height:30px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:100px"><tr><td><p><i style="height:30px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:100px"><tr><td><p><i style="height:70px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:100px"><tr><td><i></i><p><i style="height:30px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:100px"><tr><td><i></i><p><i style="height:60px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:50px"><tr><td><i></i><p><i style="height:60px"></i></p><td><i style="height:40px"></i></table>
+<table style="height:50px"><tr><td><i></i><p><i style="height:33px"></i></p><td><i style="height:80px"></i></table>
+<table style="height:50px"><tr><td style="height:50px"><i></i><p><i style="height:33px"></i></p><td><i style="height:80px"></i></table>
+<table style="height:50px"><tr><td style=""><i style="height:20px"></i><p style="height:100%"><i style="height:33px"></i></p></table>
+<table style="height:50px"><tr><td style=""><i style="height:20px"></i><p style="height:50%"><i style="height:33px"></i></p></table>
+<table style="height:50px"><thead><tr><td style=""><i style="height:20px"></i><p style="height:50%"><i style="height:33px"></i></p></table>
+<table style="height:100px"><thead><tr><td style=""><i style="height:20px"></i><p style="height:50%"><i style="height:33px"></i></p></table>
+<table style="height:100px"><thead><tr><td style=""><i style="height:20px"></i><p style="height:50%"><i style="height:33px"></i></p><tr><td><p><i></i></p></table>
+<table style="height:60px"><thead><tr><td style=""><i style="height:20px"></i><p style="height:50%"><i style="height:33px"></i></p><tr><td><p><i></i></p></table>
+<script type="text/plain" id=check>[...document.body.children].map((t,i)=>i+1+' '+[t,...t.querySelectorAll('td,p,img,b,div,textarea,table,i')].map(e=>{const r=e.getBoundingClientRect(),o=t.getBoundingClientRect();return e.localName+[Math.round(r.y-o.y),Math.round(r.height)]}).join(' ')).join('\n')</script>

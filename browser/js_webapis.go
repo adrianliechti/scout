@@ -4,9 +4,9 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -15,7 +15,7 @@ import (
 // helper object N: firing trusted events from JS-implemented interfaces and
 // the permissions policy of the frames containing this document.
 func (c *Context) installWebAPIHelpers(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	c.installAnimNatives(n) // css_anim.go
 	// webMCP() reports whether document.modelContext is on (Options.WebMCP).
 	webMCP := c.page != nil && c.page.b != nil && c.page.b.opts.WebMCP
@@ -25,15 +25,18 @@ func (c *Context) installWebAPIHelpers(n *js.Object) {
 	_ = n.Set("windowThis", newFn(vm, "windowThis", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.windowThis(call.Arg(0))), nil
 	}))
+	// closeWatcher(cancel, close) opens a close watcher and returns the
+	// function that destroys, closes or requests to close it.
+	_ = n.Set("closeWatcher", newFn(vm, "closeWatcher", c.closeWatcherHost)) // close_watcher.go
 	// dispatchTrusted(target, event) dispatches event as a user-agent
 	// (isTrusted) event and returns dispatchEvent's result.
 	_ = n.Set("dispatchTrusted", newFn(vm, "dispatchTrusted", func(call *js.Call) (js.Value, error) {
 		t, ok := asObj(call.Arg(0))
 		ev, ok2 := asObj(call.Arg(1))
-		if !ok || !ok2 || c.events[ev] == nil {
+		if !ok || !ok2 || c.events.Get(ev) == nil {
 			return js.Undefined, js.TypeError("dispatchTrusted: invalid target or event")
 		}
-		es := c.events[ev]
+		es := c.events.Get(ev)
 		if es.dispatching {
 			return js.Undefined, js.DOMException("InvalidStateError", "The event is already being dispatched.")
 		}
@@ -45,7 +48,7 @@ func (c *Context) installWebAPIHelpers(n *js.Object) {
 	// root's children (ShadowRoot.setHTMLUnsafe).
 	_ = n.Set("shadowSetHTMLUnsafe", newFn(vm, "shadowSetHTMLUnsafe", func(call *js.Call) (js.Value, error) {
 		root := c.nodeArg(call.Arg(0))
-		host := c.shadowHosts[root]
+		host := c.shadowHosts.get(root)
 		if host == nil {
 			return js.Undefined, js.TypeError("shadowSetHTMLUnsafe: not a shadow root")
 		}
@@ -257,8 +260,8 @@ func (c *Context) htmlInsertionContext(parent *html.Node) (ctx, target *html.Nod
 	switch {
 	case parent == nil:
 		return nil, nil
-	case c.shadowHosts[parent] != nil:
-		return c.shadowHosts[parent], parent
+	case c.shadowHosts.get(parent) != nil:
+		return c.shadowHosts.get(parent), parent
 	case c.isFragment(parent):
 		if t := c.templateHostOf(parent); t != nil {
 			return t, parent
@@ -267,7 +270,7 @@ func (c *Context) htmlInsertionContext(parent *html.Node) (ctx, target *html.Nod
 	case parent.Type != html.ElementNode:
 		return nil, nil
 	case isTag(parent, "template"):
-		if f := c.templateContent[parent]; f != nil {
+		if f := c.templateContent.get(parent); f != nil {
 			return parent, f
 		}
 	}

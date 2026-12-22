@@ -6,7 +6,7 @@
   // element classes come from svg.go. Implemented from SVG 2 and Geometry
   // Interfaces Level 1.
   const G = globalThis;
-  if (typeof G.SVGElement !== 'function' || typeof G.DOMMatrix !== 'function' || typeof G.DOMPoint !== 'function') return;
+  if (typeof SVGElement !== 'function' || typeof DOMMatrix !== 'function' || typeof DOMPoint !== 'function') return;
   const SVGNS = 'http://www.w3.org/2000/svg';
   const XLINK = 'http://www.w3.org/1999/xlink';
   const define = (obj, name, value) =>
@@ -919,75 +919,73 @@
     if (i >= max) throw indexError(i, max, failed(st, m));
     return i;
   };
-  class SVGListBase {
-    constructor(k) { guardNew(k); }
-    get length() { const st = listState(this); syncList(st); return st.items.length; }
-    get numberOfItems() { return this.length; }
-    clear() {
-      const st = listState(this);
-      listWritable(st, 'clear');
-      for (const it of st.items) orphan(it);
-      st.items = [];
-      if (st.kind === 'string') { remA.call(st.el, st.attr); st.synced = null; } else commitList(st);
-    }
-    initialize(v) {
-      const st = listState(this);
-      listWritable(st, 'initialize', v);
-      const item = prepare(st, v, 'initialize');
-      for (const it of st.items) orphan(it);
-      st.items = [item];
-      adopt(st, item);
-      commitList(st);
-      return item;
-    }
-    getItem(i) {
-      const st = listState(this);
-      syncList(st);
-      return st.items[checkIndex(st, i, st.items.length, 'getItem')];
-    }
-    insertItemBefore(v, i) {
-      const st = listState(this);
-      listWritable(st, 'insertItemBefore', v);
-      const item = prepare(st, v, 'insertItemBefore');
-      i = Math.min(Number(i) >>> 0, st.items.length);
-      st.items.splice(i, 0, item);
-      adopt(st, item);
-      commitList(st);
-      return item;
-    }
-    replaceItem(v, i) {
-      const st = listState(this);
-      listWritable(st, 'replaceItem', v);
-      i = checkIndex(st, i, st.items.length, 'replaceItem');
-      const item = prepare(st, v, 'replaceItem');
-      orphan(st.items[i]);
-      st.items[i] = item;
-      adopt(st, item);
-      commitList(st);
-      return item;
-    }
-    removeItem(i) {
-      const st = listState(this);
-      listWritable(st, 'removeItem');
-      i = checkIndex(st, i, st.items.length, 'removeItem');
-      const [item] = st.items.splice(i, 1);
-      orphan(item);
-      commitList(st);
-      return item;
-    }
-    appendItem(v) {
-      const st = listState(this);
-      listWritable(st, 'appendItem', v);
-      const item = prepare(st, v, 'appendItem');
-      st.items.push(item);
-      adopt(st, item);
-      commitList(st);
-      return item;
-    }
-  }
   const listClass = (name) => {
-    const cls = class extends SVGListBase {};
-    Object.defineProperty(cls, 'name', { value: name });
+    const cls = { [name]: class {
+      constructor(k) { guardNew(k); }
+      get length() { const st = listState(this); syncList(st); return st.items.length; }
+      get numberOfItems() { return this.length; }
+      clear() {
+        const st = listState(this);
+        listWritable(st, 'clear');
+        for (const it of st.items) orphan(it);
+        st.items = [];
+        if (st.kind === 'string') { remA.call(st.el, st.attr); st.synced = null; } else commitList(st);
+      }
+      initialize(v) {
+        const st = listState(this);
+        listWritable(st, 'initialize', v);
+        const item = prepare(st, v, 'initialize');
+        for (const it of st.items) orphan(it);
+        st.items = [item];
+        adopt(st, item);
+        commitList(st);
+        return item;
+      }
+      getItem(i) {
+        const st = listState(this);
+        syncList(st);
+        return st.items[checkIndex(st, i, st.items.length, 'getItem')];
+      }
+      insertItemBefore(v, i) {
+        const st = listState(this);
+        listWritable(st, 'insertItemBefore', v);
+        const item = prepare(st, v, 'insertItemBefore');
+        i = Math.min(Number(i) >>> 0, st.items.length);
+        st.items.splice(i, 0, item);
+        adopt(st, item);
+        commitList(st);
+        return item;
+      }
+      replaceItem(v, i) {
+        const st = listState(this);
+        listWritable(st, 'replaceItem', v);
+        i = checkIndex(st, i, st.items.length, 'replaceItem');
+        const item = prepare(st, v, 'replaceItem');
+        orphan(st.items[i]);
+        st.items[i] = item;
+        adopt(st, item);
+        commitList(st);
+        return item;
+      }
+      removeItem(i) {
+        const st = listState(this);
+        listWritable(st, 'removeItem');
+        i = checkIndex(st, i, st.items.length, 'removeItem');
+        const [item] = st.items.splice(i, 1);
+        orphan(item);
+        commitList(st);
+        return item;
+      }
+      appendItem(v) {
+        const st = listState(this);
+        listWritable(st, 'appendItem', v);
+        const item = prepare(st, v, 'appendItem');
+        st.items.push(item);
+        adopt(st, item);
+        commitList(st);
+        return item;
+      }
+    } }[name];
     tag(cls, name);
     defineGlobal(name, cls);
     return cls;
@@ -1017,7 +1015,7 @@
   });
   // A list has indexed properties: list[i] is getItem(i), and setting it
   // replaces the item.
-  const { replaceItem } = SVGListBase.prototype;
+  const { replaceItem } = SVGTransformList.prototype;
   const listLength = (o) => { const st = listState(o); syncList(st); return st.items.length; };
   const listItem = (o, i) => listState(o).items[i];
   const listSet = (o, i, v) => {
@@ -1636,7 +1634,7 @@
     const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   };
-  const gcs = G.getComputedStyle, gpv = CSSStyleDeclaration.prototype.getPropertyValue;
+  const gcs = getComputedStyle, gpv = CSSStyleDeclaration.prototype.getPropertyValue;
   const styleOf = (el, prop) => {
     const v = el.isConnected && gcs ? String(gpv.call(gcs.call(G, el), prop)).trim() : '';
     return v || attr(el, prop) || '';
@@ -1698,7 +1696,7 @@
   // Paint servers and resources
   enums('SVGGradientElement', [['gradientUnits', UNITS_KW, 2], ['spreadMethod', { pad: 1, reflect: 2, repeat: 3 }, 1]]);
   transformProp('SVGGradientElement', 'gradientTransform');
-  if (G.SVGGradientElement) constants(G.SVGGradientElement, { SVG_SPREADMETHOD_UNKNOWN: 0, SVG_SPREADMETHOD_PAD: 1, SVG_SPREADMETHOD_REFLECT: 2, SVG_SPREADMETHOD_REPEAT: 3 });
+  if (SVGGradientElement) constants(SVGGradientElement, { SVG_SPREADMETHOD_UNKNOWN: 0, SVG_SPREADMETHOD_PAD: 1, SVG_SPREADMETHOD_REFLECT: 2, SVG_SPREADMETHOD_REPEAT: 3 });
   lengths('SVGLinearGradientElement', [['x1', 'x', '0%'], ['y1', 'y', '0%'], ['x2', 'x', '100%'], ['y2', 'y', '0%']]);
   lengths('SVGRadialGradientElement', [['cx', 'x', '50%'], ['cy', 'y', '50%'], ['r', '', '50%'], ['fx', 'x', '50%'], ['fy', 'y', '50%'], ['fr', '', '0%']]);
   enums('SVGClipPathElement', [['clipPathUnits', UNITS_KW, 1]]);
@@ -1708,8 +1706,8 @@
   testsProps('SVGMaskElement');
   lengths('SVGMarkerElement', [['refX', 'x', '0'], ['refY', 'y', '0'], ['markerWidth', 'x', '3'], ['markerHeight', 'y', '3']]);
   enums('SVGMarkerElement', [['markerUnits', { userSpaceOnUse: 1, strokeWidth: 2 }, 2]]);
-  if (G.SVGMarkerElement) {
-    constants(G.SVGMarkerElement, { SVG_MARKERUNITS_UNKNOWN: 0, SVG_MARKERUNITS_USERSPACEONUSE: 1, SVG_MARKERUNITS_STROKEWIDTH: 2, SVG_MARKER_ORIENT_UNKNOWN: 0, SVG_MARKER_ORIENT_AUTO: 1, SVG_MARKER_ORIENT_ANGLE: 2 });
+  if (SVGMarkerElement) {
+    constants(SVGMarkerElement, { SVG_MARKERUNITS_UNKNOWN: 0, SVG_MARKERUNITS_USERSPACEONUSE: 1, SVG_MARKERUNITS_STROKEWIDTH: 2, SVG_MARKER_ORIENT_UNKNOWN: 0, SVG_MARKER_ORIENT_AUTO: 1, SVG_MARKER_ORIENT_ANGLE: 2 });
   }
   enums('SVGPatternElement', [['patternUnits', UNITS_KW, 2], ['patternContentUnits', UNITS_KW, 1]]);
   transformProp('SVGPatternElement', 'patternTransform');
@@ -1720,7 +1718,7 @@
   if (TC) {
     lengths('SVGTextContentElement', [['textLength', 'x', '0']]);
     enums('SVGTextContentElement', [['lengthAdjust', { spacing: 1, spacingAndGlyphs: 2 }, 1]]);
-    constants(G.SVGTextContentElement, { LENGTHADJUST_UNKNOWN: 0, LENGTHADJUST_SPACING: 1, LENGTHADJUST_SPACINGANDGLYPHS: 2 });
+    constants(SVGTextContentElement, { LENGTHADJUST_UNKNOWN: 0, LENGTHADJUST_SPACING: 1, LENGTHADJUST_SPACINGANDGLYPHS: 2 });
     method(TC, 'getNumberOfChars', function () { return charCount(this); });
     method(TC, 'getComputedTextLength', function () { return ownedGlyphs(this).reduce((n, g) => n + g.adv, 0); });
     method(TC, 'getSubStringLength', function (from, count) {
@@ -1756,7 +1754,7 @@
   if (P('SVGTextPathElement')) {
     lengths('SVGTextPathElement', [['startOffset', 'x', '0']]);
     enums('SVGTextPathElement', [['method', { align: 1, stretch: 2 }, 1], ['spacing', { auto: 1, exact: 2 }, 2]]);
-    constants(G.SVGTextPathElement, {
+    constants(SVGTextPathElement, {
       TEXTPATH_METHODTYPE_UNKNOWN: 0, TEXTPATH_METHODTYPE_ALIGN: 1, TEXTPATH_METHODTYPE_STRETCH: 2,
       TEXTPATH_SPACINGTYPE_UNKNOWN: 0, TEXTPATH_SPACINGTYPE_AUTO: 1, TEXTPATH_SPACINGTYPE_EXACT: 2,
     });

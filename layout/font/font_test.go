@@ -77,7 +77,7 @@ func TestClassOf(t *testing.T) {
 		{[]string{"\"Segoe UI\"", "Roboto"}, Sans},
 		{[]string{"Georgia", "serif"}, Serif},
 		{[]string{"Menlo", "monospace"}, Mono},
-		{[]string{"SomeWebFont"}, Sans},
+		{[]string{"SomeWebFont"}, Serif},
 		{[]string{"SomeWebFont", "serif"}, Serif},
 		{[]string{"Source Serif Pro"}, Serif},
 		{[]string{"IBM Plex Mono"}, Mono},

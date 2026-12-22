@@ -26,7 +26,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
-| `lazy.go` | lazily realized builtin groups per realm |
+| `lazy.go`, `lazy_group.go` | lazily realized builtin groups per realm, and the embedder's |
 | `api*.go`, `host.go`, `doc.go` | embedding API (values, objects, host classes, exotic objects, realms, modules, errors, console) |
 | `bench/` | benchmarks: binding-heavy workloads, startup, browser page startup |
 | `../cmd/sjs` | small CLI: `go run ./cmd/sjs [-m] [-d] file.js` (no file: REPL) |
@@ -142,7 +142,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   allocated on first execution.
 - **Lazy builtins**: Math, collections, Reflect/Proxy, RegExp, Date, typed
   arrays, disposables and Intl are created per realm on first access, so a
-  new realm costs about 90 µs and 1.6k allocations.
+  new realm costs about 90 µs and 1.6k allocations. An embedder adds lazy
+  properties of its own with `Realm.NewLazyGroup`, and `ShareNames` keeps a
+  script that it compiles later shareable.
 - **Calls** of ordinary functions reuse pooled frames and register buffers;
   native calls reuse pooled `Call` records.
 - **Object literals** with static keys are created by one instruction with

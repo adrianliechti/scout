@@ -25,7 +25,7 @@
   };
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
-  const encode = (v) => N.storableEncode(G.structuredClone(v));
+  const encode = (v) => N.storableEncode(structuredClone(v));
   const decode = (d) => N.storableDecode(d);
   const required = (n, got, method, iface) => {
     if (got < n) throw new TypeError(`Failed to execute '${method}' on '${iface}': ${n} argument${n > 1 ? 's' : ''} required, but only ${got} present.`);
@@ -347,7 +347,7 @@
   class FetchEvent extends ExtendableEvent {
     constructor(type, init) {
       if (arguments.length < 2) throw new TypeError(`Failed to construct 'FetchEvent': 2 arguments required, but only ${arguments.length} present.`);
-      if (!init || !(init.request instanceof G.Request)) throw new TypeError("Failed to construct 'FetchEvent': Failed to read the 'request' property from 'FetchEventInit': Required member is undefined.");
+      if (!init || !(init.request instanceof Request)) throw new TypeError("Failed to construct 'FetchEvent': Failed to read the 'request' property from 'FetchEventInit': Required member is undefined.");
       super(type, init);
       let handledResolve;
       const handled = new Promise((r) => { handledResolve = r; });
@@ -510,7 +510,7 @@
       const f = feOf(ev);
       if (!f.responded) { f.handledResolve(undefined); N.swDone(id, true, undefined); return; }
       f.response.then(async (r) => {
-        if (!(r instanceof G.Response)) throw new TypeError('The FetchEvent for "' + f.request.url + '" resulted in a network error response: an object that was not a Response was passed to respondWith().');
+        if (!(r instanceof Response)) throw new TypeError('The FetchEvent for "' + f.request.url + '" resulted in a network error response: an object that was not a Response was passed to respondWith().');
         if (r.bodyUsed) throw new TypeError('The FetchEvent for "' + f.request.url + '" resulted in a network error response: a Response whose "bodyUsed" is "true" cannot be used to respond to a request.');
         const parts = N.responseParts(r);
         const bytes = r.body === null ? null : await r.arrayBuffer();

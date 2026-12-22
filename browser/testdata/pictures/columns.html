@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html data-size=1000x880 data-differ=500>
+<!-- the rules between columns, and boxes in several columns: borders, backgrounds, shadows, outlines -->
+<style>body{margin:0;font:16px/20px Arial;background:#fff;width:1000px} .m{width:460px;column-gap:20px;margin:0 0 14px 10px;columns:2} p{margin:0 0 10px}
+i{display:inline-block;width:18px;height:12px;background:#0006;vertical-align:top} ol{list-style:none}
+.a{padding:6px;border:3px solid #c33;background:linear-gradient(#fd8,#8df);border-radius:12px;box-shadow:3px 3px 4px #0008}
+.w{display:grid;grid-template-columns:1fr 1fr}</style><div class=w><div>
+<div class=m style="column-rule:2px solid red;background:#eee"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:6px dotted blue;columns:3"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:4px dashed green;columns:3"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:6px double green;columns:3"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:6px ridge #48c;columns:3"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:6px inset #48c;columns:3;padding:5px;border:2px solid"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div>
+<div class=m style="column-rule:3px solid;columns:3;color:purple"><i></i><br><i></i></div>
+<div class=m style="column-rule:3px solid;height:50px"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div></div><div>
+<div class=m><div class=a><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div></div>
+<div class=m><p><i></i></p><div class=a><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div><p><i></i></p></div>
+<div class=m style="columns:3"><div class=a style="outline:2px solid blue"><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div></div>
+<div class=m><ol style="margin:0"><li><i></i><br><i></i><br><i></i><li><i></i><br><i></i><br><i></i><li><i></i></ol></div>
+<div class=m style="direction:rtl;column-rule:2px solid"><div class=a><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div></div>
+<div class=m style="writing-mode:vertical-rl;height:300px;width:auto;column-rule:2px solid"><div class=a><i></i><br><i></i><br><i></i><br><i></i><br><i></i><br><i></i></div></div>
+<div class=m style="column-rule:2px solid"><p><i></i><br><i></i></p><h4 style="column-span:all;background:#ddd;margin:4px 0"><i></i></h4><p><i></i><br><i></i><br><i></i></p></div>
+</div></div>

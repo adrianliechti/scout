@@ -21,7 +21,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Options are the layout's inputs besides the tree and styles.
@@ -41,7 +41,8 @@ type Tree struct {
 	// Viewport is the initial containing block.
 	Viewport Rect
 	// Width and Height are the document's scrollable size (at least the
-	// viewport's).
+	// viewport's). After a Restyle, they and the boxes' ScrollW and
+	// ScrollH are the transforms' before it: UpdateScrollSizes.
 	Width, Height float64
 	// Left is where the document's scrollable area starts on the x axis:
 	// 0, or less when the root's scroll origin is at its right (a
@@ -52,7 +53,12 @@ type Tree struct {
 	boxes map[*html.Node]*Box
 	all   map[*html.Node][]*Box
 	paint *paintList
-	lc    *lctx
+	// painted is how many items a display list of the tree, or of the one
+	// before it, had
+	painted int
+	lc      *lctx
+	// unsized: transforms changed since the scroll sizes were computed
+	unsized bool
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool
@@ -73,8 +79,8 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 }
 
 // Relayout lays out the document of root again after changes since prev
-// was laid out from the same document, styles and options, reusing the
-// boxes of prev, and their layouts, where nothing changed: dirty reports
+// was laid out from the same document and styles, reusing the boxes of
+// prev, and their layouts, where nothing changed: dirty reports
 // whether a node (an element or a text node), or one in its subtree of
 // the flat tree, changed since (its children, data, attributes, styles,
 // or the state of a control or image). The result is the layout Layout
@@ -88,7 +94,8 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	if prev == nil || prev.Root == nil || prev.boxes == nil || dirty == nil ||
-		prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight {
+		prev.vertical && (prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight) {
+		// (orthogonal flows read the viewport's size: layoutWMRoot)
 		return Layout(root, s, opt)
 	}
 	return layoutTree(prev, root, s, dirty, opt)
@@ -123,6 +130,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		// the new tree takes over the map of the boxes: build overwrites
 		// the entries of the boxes it makes, cleanup drops the others'
 		t.boxes, prev.boxes, prev.all, prev.paint = prev.boxes, nil, nil, nil
+		t.painted = prev.painted
 		bd.prev, bd.dirty = prev, dirty
 		bd.reused, bd.pending, bd.replaced = map[*Box]bool{}, map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
 	} else {
@@ -180,19 +188,34 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	lx, ow, oh := lc.overflow(r)
+	t.scrollSizes()
+}
+
+// UpdateScrollSizes computes the scrollable sizes of the document and of
+// its boxes again, if transforms moved something since.
+func (t *Tree) UpdateScrollSizes() {
+	if t != nil && t.unsized && t.Root != nil {
+		t.scrollSizes()
+	}
+}
+
+func (t *Tree) scrollSizes() {
+	t.unsized = false
+	r := t.Root
+	lx, _, ow, oh := r.overflow()
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
 	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
-	t.Width = math.Max(lc.vw, ow)
-	t.Height = math.Max(lc.vh, oh)
+	vw, vh := t.Viewport.W, t.Viewport.H
+	t.Width = math.Max(vw, ow)
+	t.Height = math.Max(vh, oh)
 	t.Left = 0
 	if r.ScrollsRTL() {
 		// the scroll origin is at the right: the area runs left from the
 		// viewport's right edge (CSSOM View's scrolling area origin)
 		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW))
-		t.Width = lc.vw - t.Left
+		t.Width = vw - t.Left
 	}
 }
 
@@ -338,6 +361,9 @@ type lctx struct {
 	sticky   bool    // the tree has sticky positioned boxes
 	scroller Scroller
 	anchorer Anchorer
+	// the cell being measured whose content has percentages of the height
+	// it is to have (table.go)
+	measuring *Box
 	// anchor positioning (anchor.go): the anchors of the current
 	// position pass, the out-of-flow boxes it placed so far, and the
 	// document's extent (docW < 0: not known yet)
@@ -424,12 +450,16 @@ func (r *result) apply(b *Box) {
 	b.hDef, b.endStrut = r.hDef, r.endStrut
 }
 
-// itemBaseline is the baseline a flex or grid item aligns by.
-func (r *result) itemBaseline() (float64, bool) {
-	if r.hasFirstBL {
-		return r.firstBL, true
+// itemBaseline is the first baseline a flex or grid item aligns by, or
+// its last one: without any, its bottom border edge.
+func (r *result) itemBaseline(last bool) float64 {
+	switch {
+	case r.hasBaseline && (last || !r.hasFirstBL):
+		return r.baseline
+	case r.hasFirstBL:
+		return r.firstBL
 	}
-	return r.baseline, r.hasBaseline
+	return r.h
 }
 
 type staticPos struct {
@@ -477,6 +507,9 @@ func (b *Box) edges(cbW float64) {
 	}
 	if b.kind == kTable && b.Style.BorderCollapse {
 		b.Padding = [4]float64{}
+	}
+	if b.tb != nil && b.tb.collapsed {
+		b.Border = b.tb.border
 	}
 }
 
@@ -635,6 +668,14 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		b.edges(c.cbW)
 		lc.dispatch(b, c, f, fx, fy)
 	}
+	b.cellD = 0
+	if b.Style.clips() {
+		// a box that clips has its baselines inside (Chrome)
+		b.baseline, b.firstBL = math.Max(0, math.Min(b.baseline, b.H)), math.Max(0, math.Min(b.firstBL, b.H))
+	}
+	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
+		b.hasBaseline, b.hasFirstBL = false, false // (css-contain-2 §3.3)
+	}
 	switch {
 	case b.bfcRoot:
 		if b.laidOut {
@@ -674,8 +715,8 @@ func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
 }
 
 // altered records that b's parent changed b's layout after laying it out
-// (a table cell stretched to its row): b is no longer in the layout of its
-// constraints, and is laid out anew under them.
+// (a cell with a writing mode of its own, aligned in its row): b is no
+// longer in the layout of its constraints, and is laid out anew under them.
 func (b *Box) altered() {
 	if b.laidOut {
 		b.keep(b.cur)
@@ -897,7 +938,7 @@ func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
 func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
 	b.fixed = fixed
 	b.ax, b.ay = ox+b.x, oy+b.y
-	b.stick = nil
+	b.stick, b.split = nil, nil
 	switch b.Style.Position {
 	case PositionRelative:
 		dx, dy := lc.relOffset(b)
@@ -932,6 +973,9 @@ func (lc *lctx) absPass(b *Box, ox, oy float64, fixed bool) {
 			continue // placeAbs
 		}
 		lc.absPass(ch, cx, cy, fixed)
+	}
+	if b.cols != nil {
+		b.placeColumns()
 	}
 }
 
@@ -1083,6 +1127,15 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		return nil
 	}
 	var out []Rect
+	if len(b.Frags) > 0 {
+		// collapsed spaces before the text are at its start
+		first := b.Frags[0].Start
+		for _, f := range b.Frags[1:] {
+			first = min(first, f.Start)
+		}
+		start = max(start, first)
+		end = max(end, start)
+	}
 	for _, f := range b.Frags {
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue

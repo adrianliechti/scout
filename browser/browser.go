@@ -1,9 +1,9 @@
-// Package browser implements a headless, layout-free web browser in pure Go.
+// Package browser implements a web browser in pure Go.
 //
-// Documents are parsed with golang.org/x/net/html, scripts run in goja and the
-// DOM is exposed to JavaScript through hand-written bindings. There is no
-// rendering: geometry is synthesized so that automation clients can still
-// "click" on elements.
+// Documents are trees of package html, scripts run in package js, and the
+// DOM is exposed to them through hand-written bindings; package layout lays
+// documents out and package paint draws them. ENGINE.md describes how the
+// parts work together.
 package browser
 
 import (
@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout"
+
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -51,6 +53,12 @@ type Options struct {
 	// Languages are the preferred languages (navigator.languages and
 	// Accept-Language); default en-US, en. See Profile.
 	Languages []string
+	// Device is what pages may learn of the computer the browser runs on:
+	// its processor cores, memory and system version. By default scout
+	// presents a common one, so that pages don't learn about the server
+	// it runs on. A browser that a person uses at their computer, as any
+	// other, tells what it is. See Device and Page.SetWindow.
+	Device *Device
 	// SkipStylesheets disables fetching <link rel=stylesheet> and @import
 	// sheets: links fire load without a sheet.
 	SkipStylesheets bool
@@ -68,6 +76,13 @@ type Options struct {
 	// painted (screenshots, Compositor, Renderer), and layout measures
 	// text in the embedded fallback fonts until then (fonts.go).
 	LoadFonts bool
+	// SystemFonts sets text in the fonts of the computer the browser runs
+	// on that a page's font-family lists name, and the generic families in
+	// the ones Chrome takes there, as a browser that a person uses at their
+	// computer does. By default pages find the embedded fonts only, whose
+	// metrics are Arial's, Times New Roman's and Courier New's: they look
+	// the same everywhere.
+	SystemFonts bool
 	// Video and Audio say what the media elements play: the types and
 	// codecs that canPlayType, MediaSource.isTypeSupported and
 	// navigator.mediaCapabilities take. Media of those types load and
@@ -118,6 +133,7 @@ type Browser struct {
 	jar           *CookieJar      // the cookie store of the default client (cookies.go)
 	transport     *http.Transport // only the pool owned by this browser
 	cache         *httpCache      // nil without Options.Cache (httpcache.go)
+	preflights    preflightCache  // cors.go
 	profile       *profile        // nil without Options.Storage (profile.go)
 	log           *slog.Logger
 
@@ -127,12 +143,17 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
-	blobs    sync.Map  // blob URL store: URL -> blobEntry (blob_urls.go)
-	fonts    fontCache // web fonts loaded, by URL (fonts.go)
+	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
+	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
+	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 }
 
 // New creates a Browser.
 func New(opts Options) *Browser {
+	go preparePolyfill() // while the first page's document is on its way
+	if opts.SystemFonts {
+		go font.Installed("") // (finds them)
+	}
 	if opts.UserAgent == "" {
 		opts.UserAgent = DefaultUserAgent
 	}
@@ -165,7 +186,7 @@ func New(opts Options) *Browser {
 			transport = tr.Clone()
 			transport.MaxConnsPerHost = 6
 			transport.MaxIdleConnsPerHost = transport.MaxConnsPerHost
-			client.Transport = transport
+			client.Transport = codingTransport{transport}
 		}
 		// Cookies travel as raw headers (cookies.go), past net/http's
 		// cookie parsing.

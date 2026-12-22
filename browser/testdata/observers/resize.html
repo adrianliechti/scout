@@ -1,0 +1,41 @@
+<!doctype html><title>ro</title><style>body{margin:0}#a{width:100px;height:40px;padding:3px 5px;border:2px solid;box-sizing:content-box;transform:scale(2)}#v{writing-mode:vertical-rl;width:60px;height:30px}#n{display:none}#w{width:50%}</style>
+<body><div id=a></div><div id=v></div><div id=n></div><span id=s>inline text</span><div id=w>x</div><img id=im width=20 height=10 style="padding:2px"><svg id=sv width=50 height=40><rect id=re x=5 y=6 width=10 height=12 /></svg><textarea id=ta style="width:100px;height:50px"></textarea><canvas id=ca width=30 height=20></canvas>
+<script>
+const log=[]; const f=(n)=>new Promise(r=>{let i=0;const s=()=>++i>n?r():requestAnimationFrame(s);s()});
+const d=(e)=>`${e.target.id||e.target.localName} cr=${['x','y','width','height'].map(k=>+e.contentRect[k].toFixed(2))} c=${e.contentBoxSize.map(s=>+s.inlineSize.toFixed(2)+'x'+ +s.blockSize.toFixed(2))} b=${e.borderBoxSize.map(s=>+s.inlineSize.toFixed(2)+'x'+ +s.blockSize.toFixed(2))} p=${e.devicePixelContentBoxSize.map(s=>s.inlineSize+'x'+s.blockSize)}`;
+onerror=(m)=>{log.push('error '+m)};
+const T=(fn)=>{try{fn();return 'ok'}catch(e){return e.name+': '+e.message}};
+(async()=>{try{
+ const w=document.getElementById('w');
+ const ro=new ResizeObserver(function(es,o){log.push('cb '+(o===ro)+(this===ro)+' '+es.map(d).join(' | '))});
+ for(const id of ['a','v','n','s','w','im','sv','re','ta','ca'])ro.observe(document.getElementById(id));
+ log.push('sync'); requestAnimationFrame(()=>log.push('raf'));
+ await f(3);
+ log.push('-- change'); a.style.width='120px'; n.style.display='block'; await f(3);
+ log.push('-- padding only'); a.style.padding='6px'; await f(3);
+ log.push('-- remove'); w.remove(); await f(3);
+ log.push('-- reattach'); document.body.append(w); await f(3);
+ log.push('-- observe again'); ro.observe(a); await f(3);
+ log.push('-- observe again border'); ro.observe(a,{box:'border-box'}); await f(3);
+ log.push('-- border padding'); a.style.padding='7px'; await f(3);
+ log.push('-- raf change'); requestAnimationFrame(()=>{log.push('raf1');a.style.width='130px'}); requestAnimationFrame(()=>log.push('raf2')); setTimeout(()=>log.push('t'),0); await f(3);
+ ro.disconnect();
+ log.push('-- loop'); const p=document.createElement('div');p.style.cssText='width:100px';p.innerHTML='<div id=c1 style="height:10px"><div id=c2 style="height:5px"></div></div>';document.body.append(p);
+ let k=0; const r2=new ResizeObserver((es)=>{log.push('r2 '+es.map(e=>e.target.id+':'+e.contentRect.width+'x'+e.contentRect.height));if(k++<3)c1.style.height=(20+k)+'px'});
+ r2.observe(c1); await f(6); r2.disconnect();
+ log.push('-- deeper'); let j=0; const r3=new ResizeObserver((es)=>{log.push('r3 '+es.map(e=>e.target.id+':'+e.contentRect.height));if(j++==0)c2.style.height='9px'});
+ r3.observe(c1);r3.observe(c2); await f(6); r3.disconnect();
+ log.push('-- throw'); const r4=new ResizeObserver(()=>{throw new Error('boo')});r4.observe(a);await f(3);r4.disconnect();
+ log.push('-- none unobserve'); const r5=new ResizeObserver(()=>log.push('BAD'));r5.observe(a);r5.unobserve(a);await f(3);
+ log.push('-- vis'); const dn=document.createElement('div');dn.id='dn';dn.style.display='none';document.body.append(dn);const r6=new ResizeObserver(es=>log.push('r6 '+es.map(d)));r6.observe(dn);await f(3); const det=document.createElement('p');det.id='det';r6.observe(det);await f(3);
+ let ent; const r7=new ResizeObserver(es=>ent=es[0]);r7.observe(a);await f(3);
+ log.push([Object.isFrozen(ent.contentBoxSize),ent.contentBoxSize===ent.contentBoxSize,Object.prototype.toString.call(ent),Object.prototype.toString.call(ent.contentBoxSize[0]),Object.prototype.toString.call(ent.contentRect),Object.prototype.toString.call(r7),ent.constructor.name].join());
+ log.push(T(()=>new ResizeObserver()),T(()=>new ResizeObserver(1)),T(()=>ResizeObserver(()=>{})),T(()=>r7.observe()),T(()=>r7.observe(1)),T(()=>r7.observe(document)),T(()=>r7.observe(a,{box:'x'})),T(()=>r7.observe(a,1)),T(()=>r7.unobserve()),T(()=>r7.unobserve(1)),T(()=>new ResizeObserverEntry()),T(()=>new ResizeObserverSize()),T(()=>ResizeObserverEntry.prototype.target));
+ log.push(JSON.stringify([ResizeObserver,ResizeObserverEntry,ResizeObserverSize].map(c=>[c.name,c.length,Object.getOwnPropertyNames(c.prototype),Object.keys(c.prototype)])));
+ log.push(ResizeObserver.prototype.observe.length+' '+ResizeObserver.prototype.unobserve.length+' '+ResizeObserver.prototype.observe.toString());
+ const ts=[];await new Promise(r=>{const s=t=>{ts.push(t);ts.length<4?requestAnimationFrame(s):r()};requestAnimationFrame(s)});
+ let same;await new Promise(r=>{let x;requestAnimationFrame(t=>x=t);requestAnimationFrame(t=>{same=x===t;r()})});log.push('same ts '+same);
+ const h=requestAnimationFrame(()=>{});const h2=setTimeout(()=>{},0);log.push('handles '+typeof h+' '+(requestAnimationFrame(()=>{})-h));
+ window.res=log.join('\n');
+}catch(e){log.push('FAILED '+e.stack);window.res=log.join('\n')}})();
+</script>

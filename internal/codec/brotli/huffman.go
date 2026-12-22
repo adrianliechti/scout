@@ -12,7 +12,7 @@ const rootBits = 8
 // sym decodes a symbol with the table of a prefix code.
 func (r *reader) sym(t []uint32) int {
 	if r.n < 15 {
-		r.refill()
+		r.needSym(t)
 	}
 	e := t[r.val&(1<<rootBits-1)]
 	if e&0xff > rootBits {
@@ -47,7 +47,7 @@ func (d *decoder) readCode(dst []uint32, alphabet int) []uint32 {
 	space, num := 32, 0
 	for _, s := range codeLengthOrder[hskip:] {
 		if r.n < 4 {
-			r.refill()
+			r.need(4)
 		}
 		p := r.val & 15
 		r.val >>= codeLengthLen[p]
@@ -87,7 +87,7 @@ func (d *decoder) readCode(dst []uint32, alphabet int) []uint32 {
 	space = 1 << 15
 	for sym < alphabet && space > 0 {
 		if r.n < 8 {
-			r.refill()
+			r.need(8)
 		}
 		e := clTable[r.val&31]
 		r.val >>= e & 0xff

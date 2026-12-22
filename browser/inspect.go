@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Inspection for developer tools (package devtools): what a web inspector
@@ -101,6 +101,23 @@ func (c *Context) MatchedStyles(n *html.Node) (rules []StyleRule, inherited []In
 	return rules, inherited
 }
 
+// cssSheetOfRule returns the sheet with a rule that matches n: of the sheets
+// that share it (css_contents.go) the one in the tree of n.
+func (c *Context) cssSheetOfRule(r *cssRule, n *html.Node) *cssSheet {
+	s := r.sheet
+	if s == nil || s.contents == nil {
+		return s
+	}
+	if sc := c.cssState().scopes[rootOf(n)]; sc != nil {
+		for _, x := range sc.sheets {
+			if x.contents == s.contents {
+				return x
+			}
+		}
+	}
+	return s
+}
+
 // styleRules lists the rules matched by es in a styles pane's order. With
 // nearer (es is an ancestor's style), only declarations of inherited
 // properties are listed, overridden when one of nearer sets the property.
@@ -128,7 +145,7 @@ func (c *Context) styleRules(es *cssElemStyle, nearer []*cssElemStyle) []StyleRu
 		if rule := m.block.rule; rule != nil {
 			r.Selector = ruleSelector(rule)
 			r.Conditions = ruleConditions(rule)
-			if s := rule.sheet; s != nil {
+			if s := c.cssSheetOfRule(rule, es.n); s != nil {
 				for s.ownerRule != nil && s.ownerRule.sheet != nil && s.href == "" {
 					s = s.ownerRule.sheet
 				}

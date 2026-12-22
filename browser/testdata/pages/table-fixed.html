@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- widths of columns of tables with table-layout: fixed -->
+<style>body{margin:0;font:0/0 a;width:1000px} table{table-layout:fixed;border-spacing:0;width:160px} td{padding:0} .m table{width:600px} .m td{padding:0 2px;height:4px}</style>
+<div id=t1><table><col style="width:100%"><col style="width:20%;min-width:80px"><col style="width:20%;min-width:80px"><tr><td><td><td></table></div>
+<div id=t2><table><col style="width:50%"><col style="width:20%;min-width:80px"><col style="width:20%;min-width:80px"><tr><td><td><td></table></div>
+<div id=t3><table><col style="width:50%"><col style="width:20%;min-width:80px"><tr><td><td></table></div>
+<div id=t4><table><col style="width:80%"><col style="width:20%;min-width:80px"><tr><td><td></table></div>
+<div id=t5><table><col style="width:80%"><col style="width:20%;min-width:10px"><tr><td><td></table></div>
+<div id=t6><table><col style="width:90px"><col style="width:20px;min-width:80px"><tr><td><td></table></div>
+<div id=t7><table><col style="width:100%"><col style="width:0;min-width:80px"><col style="width:0%;min-width:80px"><col><tr><td><td><td></table></div>
+<div class=m>
+<table><tr><td style="width:80px;max-width:50px"><td><td></table>
+<table><tr><td style="width:80px;min-width:150px"><td><td></table>
+<table><tr><td style="width:80px;min-width:150px;max-width:50px"><td><td></table>
+<table><tr><td style="max-width:50px"><td><td></table>
+<table><tr><td style="width:30%;max-width:50px"><td><td></table>
+<table><tr><td style="width:80px;max-width:10%"><td><td></table>
+<table><tr><td style="width:80px;max-width:50px;box-sizing:border-box"><td><td></table>
+<table><col style="width:80px;max-width:50px"><tr><td><td><td></table>
+<table><col style="width:80px;min-width:150px"><tr><td><td><td></table>
+<table><tr><td colspan=2 style="width:80px;max-width:50px"><td><td></table>
+</div>
+<script type="text/plain" id=check>[...document.querySelectorAll('table')].map((t,i)=>i+1+' '+t.offsetWidth+': '+[...t.querySelectorAll('td')].map(e=>Math.round(e.getBoundingClientRect().width)).join(' ')).join('\n')</script>

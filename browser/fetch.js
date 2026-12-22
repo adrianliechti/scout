@@ -157,7 +157,7 @@
   const escapeName = (s) => s.replace(/\r\n|\r|\n/g, '\r\n').replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22');
   const escapeFileName = (s) => s.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22');
   function encodeMultipart(fd) {
-    const boundary = '----formdata-scout-' + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+    const boundary = '----WebKitFormBoundary' + Array.from({ length: 16 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 62)]).join('');
     const chunks = [];
     for (const [name, value] of fdList(fd)) {
       if (typeof value === 'string') {
@@ -489,8 +489,64 @@
   const newHeaders = (guard, list = []) => { const h = new Headers(); const st = hs(h); st.guard = guard; st.list = list.map((e) => [e[0], e[1]]); return h; };
 
   // ---------------------------------------------------------------- bodies
-  // A body is { stream, bytes, used, fetch } or null. Byte bodies create
-  // their stream lazily; once created, the stream is the source of truth.
+  // A body is { stream, bytes, used, fetch, feed } or null. Byte bodies
+  // create their stream lazily; once created, the stream is the source of
+  // truth. A body that is still arriving has a feed until all of it came.
+  //
+  // A source is a response's body on its way in: its parts go to the feeds,
+  // one for each body (a response and its clones), which keep them until
+  // something reads the body: a sink { data(bytes), end(error or null) }.
+  const newSource = (cancel) => ({ feeds: new Set(), done: false, error: null, cancel });
+  function newFeed(source, chunks = []) {
+    const feed = { source, chunks, sink: null };
+    source.feeds.add(feed);
+    return feed;
+  }
+  function sourceData(source, bytes) {
+    const shared = source.feeds.size > 1;
+    for (const f of [...source.feeds]) {
+      const b = shared ? bytes.slice() : bytes;
+      if (f.sink) f.sink.data(b); else f.chunks.push(b);
+    }
+  }
+  // error is { reason } or null. An abort ends a source that is done again:
+  // what was not read yet is lost.
+  function sourceEnd(source, error) {
+    source.done = true;
+    source.error = error;
+    for (const f of [...source.feeds]) if (f.sink) f.sink.end(error);
+  }
+  function readFeed(feed, sink) {
+    const { source, chunks } = feed;
+    feed.sink = sink;
+    feed.chunks = [];
+    if (source.error === null) for (const c of chunks) sink.data(c);
+    if (source.done) sink.end(source.error);
+  }
+  // Nobody wants the body any more: when that goes for all, the request ends.
+  function dropFeed(feed) {
+    const { source } = feed;
+    source.feeds.delete(feed);
+    if (!source.feeds.size && !source.done) source.cancel();
+  }
+  // A body that all came in is a byte body.
+  function settleBody(b) {
+    if (!b.feed || b.stream || b.used || !b.feed.source.done || b.feed.source.error) return;
+    b.bytes = concat(b.feed.chunks);
+    b.feed.source.feeds.delete(b.feed);
+    b.feed = null;
+  }
+  function streamFromFeed(feed) {
+    return new ReadableStream({
+      start(c) {
+        readFeed(feed, {
+          data(x) { if (x.length) c.enqueue(x); },
+          end(e) { if (e) c.error(e.reason); else c.close(); },
+        });
+      },
+      cancel() { dropFeed(feed); },
+    });
+  }
   const emptyBytes = () => new Uint8Array(0);
   // extract a body: returns { body, type }.
   function extractBody(object) {
@@ -541,6 +597,8 @@
     });
   }
   function getStream(b) {
+    settleBody(b);
+    if (!b.stream && b.feed && !b.used) b.stream = streamFromFeed(b.feed);
     if (!b.stream) {
       b.stream = streamFromBytes(b);
       if (b.used) {
@@ -584,6 +642,16 @@
           if (!b.stream) b.used = true;
           throw b.fetch.reason;
         }
+        settleBody(b);
+        if (!b.stream && b.feed) {
+          b.used = true;
+          const parts = [];
+          readFeed(b.feed, {
+            data(x) { parts.push(x); },
+            end(e) { if (e) reject(e.reason); else done(parts.length === 1 ? parts[0] : concat(parts)); },
+          });
+          return;
+        }
         if (!b.stream) {
           b.used = true;
           const x = b.bytes || emptyBytes();
@@ -598,6 +666,11 @@
   function cloneBody(b) {
     if (b === null) return null;
     if (unusable(b)) throw new TypeError("Failed to execute 'clone': Response body is already used");
+    settleBody(b);
+    if (!b.stream && b.feed) {
+      const feed = newFeed(b.feed.source, b.feed.chunks.map((c) => c.slice()));
+      return { stream: null, bytes: null, used: false, fetch: b.fetch, feed };
+    }
     if (!b.stream) return { stream: null, bytes: b.bytes, used: false, fetch: b.fetch };
     const [s1, s2] = b.stream.tee();
     b.stream = s1;
@@ -913,12 +986,12 @@
         }, 0);
         reader.read().then(({ value, done }) => {
           ready = true;
-          G.clearTimeout(timer);
+          clearTimeout(timer);
           if (done) { resolve(concat(chunks)); return; }
           if (!(value instanceof Uint8Array)) { reject(new TypeError('Failed to fetch: a body chunk is not a Uint8Array.')); return; }
           chunks.push(value);
           step();
-        }, (e) => { ready = true; G.clearTimeout(timer); reject(e); });
+        }, (e) => { ready = true; clearTimeout(timer); reject(e); });
       };
       step();
     });
@@ -933,7 +1006,11 @@
     const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
     return !!acac && acac[1].trim() === 'true';
   }
-  const originOf = (u) => { try { return new URL(u).origin; } catch (e) { return 'null'; } };
+  const originOf = (u) => { try { return u.startsWith('file:') ? 'file://' : new URL(u).origin; } catch (e) { return 'null'; } };
+  // The origin a request has after its redirects: an opaque one, once
+  // another origin sent it on to yet another.
+  const redirectOrigin = (origins, origin) => (origins.some((o, i) => i > 0 && origins[i - 1] !== o && origins[i - 1] !== origin) ? 'null' : origin);
+  N.redirectOrigin = redirectOrigin;
   const localScheme = (u) => /^(data|blob|about):/.test(u);
   function fetch(input, init = undefined) {
     return new Promise((resolve, reject) => {
@@ -945,13 +1022,14 @@
       if (signal.aborted) { reject(signal.reason); return; }
       if (unusable(st.body)) { reject(new TypeError('Failed to fetch: the request body is already used.')); return; }
       const fr = { aborted: false, reason: undefined };
-      let settled = false, reqId = null;
+      let settled = false, reqId = null, source = null;
       const settle = (fn, v) => { if (!settled) { settled = true; fn(v); } };
       signal.addEventListener('abort', () => {
         fr.aborted = true;
         fr.reason = signal.reason;
         if (reqId !== null) { N.requestAbort(reqId); reqId = null; }
         settle(reject, signal.reason);
+        if (source) sourceEnd(source, { reason: signal.reason });
       });
       (async () => {
         let body = null;
@@ -973,29 +1051,42 @@
           try {
             reqId = N.request({
               method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache,
-            }, (x) => { reqId = null; ok(x); });
+            }, (x) => {
+              reqId = null;
+              if (source) sourceEnd(source, x ? { reason: new TypeError('network error') } : null);
+              else ok(x);
+            }, (head) => {
+              source = newSource(() => { if (reqId !== null) { N.requestAbort(reqId); reqId = null; } });
+              head.feed = newFeed(source);
+              ok(head);
+            }, (part) => sourceData(source, new Uint8Array(part)));
           } catch (e) { fail(new TypeError('Failed to fetch')); }
         });
         if (fr.aborted) throw fr.reason;
         if (res.error) throw new TypeError('Failed to fetch');
+        const feed = res.feed || null;
+        const failed = () => { if (feed) dropFeed(feed); return new TypeError('Failed to fetch'); };
+        // a body the page does not get still goes to the HTTP cache
+        const unseen = () => { if (feed) source.feeds.delete(feed); };
         const finalURL = res.url;
         const isRedirect = [301, 302, 303, 307, 308].includes(res.status) && r.redirect === 'manual';
         if (isRedirect) {
+          unseen();
           return makeResponse({ type: 'opaqueredirect', url, status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
         }
-        const origin = G.location && typeof G.location.origin === 'string' ? G.location.origin : originOf(docBase());
+        const origin = N.documentOrigin();
         const urls = res.urlList && res.urlList.length ? res.urlList : [finalURL];
         const tainted = urls.some((u) => !localScheme(u) && originOf(u) !== origin);
         let type = 'basic';
         let list = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
         if (tainted) {
-          if (r.mode === 'same-origin') throw new TypeError('Failed to fetch');
+          if (r.mode === 'same-origin') throw failed();
           if (r.mode === 'no-cors') {
+            unseen();
             return makeResponse({ type: 'opaque', url: '', status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
           }
-          // after a cross-origin redirect the request's origin is opaque
-          const reqOrigin = urls.slice(0, -1).some((u) => !localScheme(u) && originOf(u) !== origin) ? 'null' : origin;
-          if (origin !== 'null' && !corsCheck(res, reqOrigin, r.credentials)) throw new TypeError('Failed to fetch');
+          const reqOrigin = redirectOrigin(urls.map(originOf), origin);
+          if (!corsCheck(res, reqOrigin, r.credentials)) throw failed();
           type = 'cors';
           const exposeRaw = list.filter((h) => h[0] === 'access-control-expose-headers').map((h) => h[1]).join(',');
           const expose = new Set(exposeRaw.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
@@ -1005,7 +1096,8 @@
         const noBody = nullBodyStatus(res.status) || r.method === 'HEAD';
         // a body that failed to decode errors when read
         const bodyFetch = res.bodyError ? { aborted: true, reason: new TypeError('Failed to fetch: the response body could not be decoded.') } : fr;
-        const bodyRec = noBody ? null : { stream: null, bytes: new Uint8Array(res.body), used: false, fetch: bodyFetch };
+        if (noBody) unseen();
+        const bodyRec = noBody ? null : { stream: null, bytes: feed ? null : new Uint8Array(res.body), used: false, fetch: bodyFetch, feed };
         return makeResponse({ type, url: finalURL, status: res.status, statusText: res.statusText, redirected: !!res.redirected }, bodyRec, newHeaders('immutable', list));
       })().then((v) => settle(resolve, v), (e) => settle(reject, e));
     });

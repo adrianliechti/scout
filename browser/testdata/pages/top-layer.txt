@@ -1,0 +1,23 @@
+p 0,0,80,40 | block fixed 0px 0px 0px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+q 0,0,80,40 | block fixed 0px 920px 560px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+r -30,-40,80,40 | block absolute 0px 920px 560px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+s -30,-40,80,40 | block absolute 0px 920px 560px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+t -30,-40,80,40 | block absolute 0px 920px 560px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+u 890,520,80,40 | block absolute 560px 0px 0px 920px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 560 920
+low 0,0,80,40 | block fixed 0px 920px 560px 0px none auto none none rgb(255, 255, 255) auto 80px 40px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0) auto 1000px 600px none visible | null 0 0
+d 470.25,272,59.25,56 | block fixed 0px 0px 0px 0px none auto calc(100% - 38px) calc(100% - 38px) rgb(255, 255, 255) auto 21px 18px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0.1) auto 1000px 600px auto visible | null DIALOG DIALOG,HTML DIALOG,HTML 272
+e -30,-40,59.25,56 | block absolute 0px 941px 544px 0px none auto calc(100% - 38px) calc(100% - 38px) rgb(255, 255, 255) auto 21px 18px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0.1) auto 1000px 600px auto visible | null DIALOG DIALOG,HTML DIALOG,HTML 0
+f 0,0,3038,600 | block fixed 0px 0px 0px 0px none auto none calc(100% - 38px) rgb(255, 255, 255) auto 3000px 562px auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0.1) auto 1000px 600px auto visible | null DIALOG DIALOG,HTML DIALOG,HTML 0
+g 0,0,0,0 | block fixed 0px 0px 0px 0px none auto calc(100% - 38px) calc(100% - 38px) rgb(255, 255, 255) auto fit-content fit-content auto visible | block fixed 0px 0px 0px 0px none visible none none rgba(0, 0, 0, 0.1) auto auto auto auto visible | null HTML HTML HTML 0
+closed none absolute auto 0px auto 0px none visible none none rgb(255, 255, 255) auto fit-content fit-content auto visible | block absolute auto auto auto auto none visible none none rgba(0, 0, 0, 0) auto auto auto auto visible
+shown 440.25,118,59.25,56 | block absolute 158px 0px 386px 0px none visible none none rgb(255, 255, 255) auto 21px 18px auto visible
+nobackdrop HTML HTML
+order d>HTML
+order d>HTML
+order d>HTML
+order d>HTML
+order d>HTML
+order d>HTML false
+order d>HTML
+order p>DIV>BODY>HTML truefalse
+order p>d>DIV>BODY>HTML truefalseabsolute

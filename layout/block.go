@@ -45,11 +45,16 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	}
 	// (fx, fy): b's border-box origin in BFC coordinates
 	var contentH float64
-	b.hasBaseline = false
+	b.hasBaseline, b.hasFirstBL = false, false
+	b.cols = nil
 	if b.inlineFC {
 		contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
-	} else if n, colW, gap := b.columns(cw); n > 1 {
-		contentH = lc.layoutColumns(b, n, colW, gap, cbH, f, fx+ox, fy+oy)
+	} else if n, colW, gap := b.columns(cw); n > 0 {
+		maxH := -1.0
+		if v, ok := b.Style.MaxHeight.Resolve(c.cbH); ok {
+			maxH = math.Max(0, b.toBorderH(v)-b.bpV())
+		}
+		contentH = lc.layoutColumns(b, n, colW, gap, cw, cbH, maxH)
 	} else {
 		contentH = lc.layoutBlockChildren(b, cw, cbH, f, fx+ox, fy+oy)
 	}
@@ -73,6 +78,10 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	if h, ok := b.containedSize(1); ok {
 		contentH = h // size containment: the content counts for nothing
 	}
+	if b.Node != nil && b.kind == kBlock && b.Node.Data == "select" {
+		contentH = lc.listBoxHeight(b)
+	}
+	b.cellH = contentH + b.bpV()
 	if hasDefH {
 		b.H = defH
 		if lc.heightFromRatio(b, c) && b.Style.MinHeight.IsAuto() && !b.Style.clips() {
@@ -81,9 +90,15 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 		}
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
+		if b.kind == kCell {
+			b.H = b.cellH // (min- and max-height don't apply)
+		}
 	}
-	if b.kind == kBlock && b.Node != nil && isTag(b.Node, "button") {
+	switch {
+	case b.kind == kBlock && b.Node != nil && isTag(b.Node, "button"):
 		lc.centerButton(b, contentH)
+	case b.kind == kBlock && b.bfcRoot && b.Style.AlignContent != AlignNormal:
+		alignContent(b, contentH)
 	}
 }
 
@@ -188,7 +203,9 @@ func (lc *lctx) trimTextBox(b *Box, contentH float64) float64 {
 		bottom = ln.ry + ln.H - ln.rb - under
 	}
 	if top != 0 {
-		shiftBlockContent(b, -top)
+		shiftContent(b, -top)
+		b.baseline -= top
+		b.firstBL -= top
 	}
 	return snap(math.Max(0, contentH-top-bottom))
 }
@@ -199,36 +216,42 @@ func (lc *lctx) centerButton(b *Box, contentH float64) {
 	if free <= 0 {
 		return
 	}
-	shiftBlockContent(b, free/2)
+	shiftContent(b, free/2)
+	b.baseline += free / 2
+	b.firstBL += free / 2
 }
 
-// shiftBlockContent moves the content of a block container down by d: its
-// lines, inline fragments and in-flow children.
-func shiftBlockContent(b *Box, d float64) {
-	for i := range b.Lines {
-		b.Lines[i].ry += d
-		b.Lines[i].rb += d
-	}
-	b.baseline += d
-	b.firstBL += d
-	shiftInline(b, d) // inline-level children, atomic ones included
-	for _, ch := range b.Children {
-		if !ch.IsInline() && !ch.inlineLevel {
-			ch.y += d
+// alignContent moves a block container's content as align-content says,
+// down only (css-align-3 §5.3).
+func alignContent(b *Box, contentH float64) {
+	if free := b.H - b.bpV() - contentH; free > 0 {
+		if d, _ := distribute(b.Style.AlignContent, free, 1, true, false); d > 0 {
+			shiftContent(b, d)
+			b.baseline += d
+			b.firstBL += d
 		}
 	}
 }
 
-func shiftInline(b *Box, d float64) {
+// shiftContent moves the content of a block container down by d: its
+// lines, inline fragments and children.
+func shiftContent(b *Box, d float64) {
+	for i := range b.Lines {
+		b.Lines[i].ry += d
+		b.Lines[i].rb += d
+	}
 	for _, ch := range b.Children {
 		if ch.IsInline() {
 			for i := range ch.Frags {
 				ch.Frags[i].ry += d
 				ch.Frags[i].rb += d
 			}
-			shiftInline(ch, d)
-		} else if ch.inlineLevel {
+			if ch.kind == kInline {
+				shiftContent(ch, d)
+			}
+		} else {
 			ch.y += d
+			ch.static.y += d
 		}
 	}
 }
@@ -250,53 +273,56 @@ func (b *Box) bottomCollapses() bool {
 // topStrut returns the margins collapsing at b's top edge: its own and
 // those of its first children, when adjoining.
 func (lc *lctx) topStrut(b *Box, cbW float64) strut {
-	var s strut
+	s, _ := lc.topEdge(b, cbW)
+	return s
+}
+
+// topEdge returns topStrut and collapsesThrough of b: finding the first
+// takes the second of children, so for nested boxes finding them one by one
+// would visit those inside again and again.
+func (lc *lctx) topEdge(b *Box, cbW float64) (s strut, through bool) {
 	s.add(b.Style.Margin[Top].Or(cbW, 0))
 	if b.Style.Margin[Top].IsAuto() {
 		s = strut{}
 	}
 	if b.kind == kReplaced || b.kind == kTable || b.kind == kFlex || b.kind == kGrid {
-		return s
+		return s, false
 	}
 	if b.bfcRoot || b.inlineFC || b.Style.Border[Top] != 0 || b.Style.Padding[Top].Or(cbW, 0) != 0 {
-		return s
+		return s, lc.collapsesThrough(b, cbW)
 	}
 	cw := cbW
 	if w, ok := b.Style.Width.Resolve(cbW); ok {
 		cw = w
 	}
+	inline := false
 	for _, ch := range b.Children {
-		if !ch.inFlow() || ch.IsInline() {
+		if !ch.inFlow() {
+			continue
+		}
+		if ch.IsInline() {
+			inline = true
 			continue
 		}
 		if ch.Style.Clear != ClearNone {
-			break
+			return s, lc.collapsesThrough(b, cbW)
 		}
-		s.addStrut(lc.topStrut(ch, cw))
-		if !lc.collapsesThrough(ch, cw) {
-			break
+		cs, ok := lc.topEdge(ch, cw)
+		s.addStrut(cs)
+		if !ok {
+			return s, false
 		}
 		s.add(ch.Style.Margin[Bottom].Or(cw, 0))
 	}
-	return s
+	return s, !inline && lc.adjoining(b, cbW)
 }
 
 // collapsesThrough reports whether b's top and bottom margins are
 // adjoining: an empty block with no height and no clearance (Chrome: a
 // box with clearance ends where the floats it clears do).
 func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
-	st := b.Style
-	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared {
+	if !lc.adjoining(b, cbW) {
 		return false
-	}
-	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {
-		return false
-	}
-	if h, ok := st.Height.Resolve(-1); ok && h != 0 || st.Height.HasPct() {
-		return false
-	}
-	if h, ok := st.MinHeight.Resolve(-1); ok && h > 0 || st.AspectRatio > 0 && st.Height.IsAuto() {
-		return false // (an aspect-ratio derives a height from the width)
 	}
 	if b.inlineFC {
 		return !hasLineContent(b)
@@ -317,6 +343,25 @@ func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
 		if ch.Style.Clear&sides != 0 || !lc.collapsesThrough(ch, cbW) {
 			return false
 		}
+	}
+	return true
+}
+
+// adjoining reports whether nothing of b itself, whatever its content,
+// parts its top and bottom margins.
+func (lc *lctx) adjoining(b *Box, cbW float64) bool {
+	st := b.Style
+	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared {
+		return false
+	}
+	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {
+		return false
+	}
+	if h, ok := st.Height.Resolve(-1); ok && h != 0 || st.Height.HasPct() {
+		return false
+	}
+	if h, ok := st.MinHeight.Resolve(-1); ok && h > 0 || st.AspectRatio > 0 && st.Height.IsAuto() {
+		return false // (an aspect-ratio derives a height from the width)
 	}
 	return true
 }
@@ -395,7 +440,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 				ch.cleared = true
 			}
 		}
-		chc := cons{cbW: cw, cbH: cbH, w: -1, h: -1}
+		chc := cons{cbW: cw, cbH: lc.childCbH(b, ch, cbH), w: -1, h: -1}
 		shiftX := 0.0
 		if ch.bfcRoot && len(f.list) > 0 {
 			// A box establishing a BFC doesn't overlap floats: it goes beside
@@ -464,11 +509,12 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		y = off + ch.H
 		pending = lc.bottomStrut(ch)
 		last = ch
-		if !b.hasBaseline || true {
-			if bl, ok := lastBaseline(ch); ok {
-				b.baseline = oy + off + bl
-				b.hasBaseline = true
-			}
+		if bl, ok := firstBaseline(ch); ok && !b.hasFirstBL {
+			b.firstBL, b.hasFirstBL = oy+off+bl, true
+		}
+		if ch.hasBaseline && ch.kind != kTable {
+			// (an inline-block has no baseline from tables in it)
+			b.baseline, b.hasBaseline = oy+off+ch.baseline, true
 		}
 	}
 	_ = last
@@ -491,13 +537,13 @@ func (lc *lctx) bottomStrut(b *Box) strut {
 	return s
 }
 
-// lastBaseline returns the distance from b's border-box top to its last
+// firstBaseline returns the distance from b's border-box top to its first
 // line's baseline.
-func lastBaseline(b *Box) (float64, bool) {
-	if b.hasBaseline {
-		return b.baseline, true
+func firstBaseline(b *Box) (float64, bool) {
+	if b.hasFirstBL {
+		return b.firstBL, true
 	}
-	return 0, false
+	return b.baseline, b.hasBaseline
 }
 
 // placeFloat lays out a float and places it in the float context. (fx, fy)
@@ -644,11 +690,7 @@ func (b *Box) columns(cw float64) (n int, w, gap float64) {
 	if !st.multicol() || b.kind != kBlock {
 		return 0, 0, 0
 	}
-	gap = st.ColumnGap.Or(cw, st.FontSize) // normal: 1em
-	if st.ColumnGap.IsAuto() {
-		gap = st.FontSize
-	}
-	gap = math.Max(0, gap)
+	gap = b.columnGap(cw)
 	cw = math.Max(0, cw)
 	if st.ColumnWidth.IsAuto() {
 		n = st.ColumnCount
@@ -668,82 +710,11 @@ func (b *Box) columns(cw float64) (n int, w, gap float64) {
 	return n, math.Max(0, (cw+gap)/float64(n)-gap), gap
 }
 
-// layoutColumns lays out the block children of a multi-column container
-// in n columns colW wide: in one column first, then into the shortest
-// height that holds them in n balanced columns, each child whole (scout
-// does not split a box across columns). A definite height caps the
-// columns; what does not fit goes on in more columns. It returns the
-// height of the content.
-func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cbH float64, f *floats, cx, cy float64) float64 {
-	total := lc.layoutBlockChildren(b, colW, cbH, f, cx, cy)
-	_, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
-	// the in-flow children, each a piece that goes in one column, with its
-	// extent in the single column (from its top margin)
-	type piece struct {
-		ch         *Box
-		top, bot   float64
-		marginLess float64
+// columnGap returns the gap between the columns of a container cw wide.
+func (b *Box) columnGap(cw float64) float64 {
+	st := b.Style
+	if st.ColumnGap.IsAuto() {
+		return st.FontSize // normal: 1em
 	}
-	var ps []piece
-	tallest := 0.0
-	for _, ch := range b.Children {
-		if ch.isOutOfFlow() || ch.isFloat() {
-			continue
-		}
-		top := ch.y - oy - ch.Margin[Top]
-		bot := ch.y - oy + ch.H // a margin at a column's end is truncated
-		ps = append(ps, piece{ch: ch, top: top, bot: bot, marginLess: ch.y - oy})
-		tallest = math.Max(tallest, bot-top)
-	}
-	if len(ps) == 0 {
-		return total
-	}
-	// pack places the pieces into columns at most h tall; it returns the
-	// first piece of each column.
-	pack := func(h float64) []int {
-		starts := []int{0}
-		start := ps[0].top
-		for i := 1; i < len(ps); i++ {
-			if ps[i].bot-start > h+0.01 {
-				starts = append(starts, i)
-				start = ps[i].marginLess // no margin at a column's top
-			}
-		}
-		return starts
-	}
-	lo, hi := math.Max(tallest, total/float64(n)), math.Max(total, tallest)
-	if len(pack(lo)) > n {
-		for i := 0; i < 40 && hi-lo > 0.5; i++ {
-			mid := (lo + hi) / 2
-			if len(pack(mid)) <= n {
-				hi = mid
-			} else {
-				lo = mid
-			}
-		}
-		lo = hi
-	}
-	h := lo
-	if cbH >= 0 && cbH < h {
-		h = math.Max(cbH, tallest) // a definite height: more columns
-	}
-	starts := pack(h)
-	used := 0.0
-	for k, s := range starts {
-		end := len(ps)
-		if k+1 < len(starts) {
-			end = starts[k+1]
-		}
-		shiftY := 0.0
-		if k > 0 {
-			shiftY = ps[s].marginLess
-		}
-		dx := float64(k) * (colW + gap)
-		for _, p := range ps[s:end] {
-			p.ch.x += dx
-			p.ch.y -= shiftY
-		}
-		used = math.Max(used, ps[end-1].bot-shiftY)
-	}
-	return used
+	return math.Max(0, st.ColumnGap.Or(cw, st.FontSize))
 }

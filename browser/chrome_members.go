@@ -4,8 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -17,7 +16,7 @@ import (
 // enforcement, Private State Tokens, Element Timing) and ARIA element
 // references.
 func (c *Context) installChromeMembers() {
-	cls := func(name string) *class { return c.classes[name] }
+	cls := func(name string) *class { return c.classes()[name] }
 	null := func(this js.Value) (js.Value, error) { return js.Null, nil }
 	ignore := func(this js.Value, v js.Value) error { return nil }
 	constant := func(v js.Value) getterFunc {
@@ -29,7 +28,7 @@ func (c *Context) installChromeMembers() {
 		d.getter("xmlEncoding", null)
 		d.accessor("xmlStandalone", constant(js.Bool(false)), ignore)
 		d.accessor("xmlVersion", func(this js.Value) (js.Value, error) {
-			if c.xmlDocs[docOf(this)] {
+			if c.xmlDocs.get(docOf(this)) {
 				return js.Str("1.0"), nil
 			}
 			return js.Null, nil
@@ -48,8 +47,8 @@ func (c *Context) installChromeMembers() {
 			return c.rejectedPromise(c.domExceptionValue("InvalidStateError", "Failed to execute 'exitPictureInPicture' on 'Document': There is no Picture-in-Picture element in this document.")), nil
 		})
 		// the prefixed Page Visibility and Fullscreen members
-		d.getter("webkitHidden", constant(js.Bool(false)))
-		d.getter("webkitVisibilityState", constant(js.Str("visible")))
+		d.getter("webkitHidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
+		d.getter("webkitVisibilityState", func(this js.Value) (js.Value, error) { return js.Str(c.visibility(docOf(this))), nil })
 		d.getter("webkitFullscreenEnabled", constant(js.Bool(true)))
 		d.getter("webkitFullscreenElement", null)
 		d.getter("webkitCurrentFullScreenElement", null)
@@ -57,8 +56,6 @@ func (c *Context) installChromeMembers() {
 		for _, name := range []string{"webkitExitFullscreen", "webkitCancelFullScreen", "captureEvents", "releaseEvents", "clear"} {
 			d.method(name, func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 		}
-		d.method("queryCommandIndeterm", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-		d.method("queryCommandValue", func(call *js.Call) (js.Value, error) { return js.Str(""), nil })
 		// Storage Access: a top-level document has it
 		d.method("hasStorageAccess", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Bool(true)), nil })
 		d.method("requestStorageAccess", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
@@ -157,11 +154,11 @@ func (c *Context) installChromeMembers() {
 			return nil
 		})
 		sr.method("getSelection", func(call *js.Call) (js.Value, error) {
-			fn, _ := assertFunction(jsGet(c.window, "getSelection"))
+			fn, _ := assertFunction(jsGet(c.window(), "getSelection"))
 			if fn == nil {
 				return js.Null, nil
 			}
-			return c.Call(fn, c.window.Value())
+			return c.Call(fn, c.window().Value())
 		})
 	}
 

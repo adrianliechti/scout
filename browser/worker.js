@@ -14,7 +14,7 @@
   const PI = N.portInternals;
   const MessagePort_ = G.MessagePort;
   const MessageEvent_ = G.MessageEvent;
-  const Blob_ = G.Blob, File_ = G.File, DOMException_ = G.DOMException, ImageData_ = G.ImageData;
+  const Blob_ = G.Blob, File_ = G.File, DOMException_ = G.DOMException;
   const doc = G.document;
   if (typeof serialize !== 'function' || !PI || typeof N.workerNew !== 'function') return;
 
@@ -94,7 +94,7 @@
       }
       if (File_ && v instanceof File_) return ['F', blobBuffer(v), v.type, v.name, v.lastModified];
       if (Blob_ && v instanceof Blob_) return ['b', blobBuffer(v), v.type];
-      if (ImageData_ && v instanceof ImageData_) return ['I', v.data.slice().buffer, v.width, v.height, v.colorSpace];
+      if (N.hasRun('geometry.js') && v instanceof N.global('ImageData')) return ['I', v.data.slice().buffer, v.width, v.height, v.colorSpace];
       const t = toStr(v);
       if (v instanceof Boolean || v instanceof Number || v instanceof String || t === 'BigInt') return ['W', enc(v.valueOf())];
       if (geometry[t] && typeof G[t] === 'function') return ['G', t, geometryInit(t, v)];
@@ -158,7 +158,7 @@
         }
         case 'F': return (made[i] = new File_([rec[1]], rec[3], { type: rec[2], lastModified: rec[4] }));
         case 'b': return (made[i] = new Blob_([rec[1]], { type: rec[2] }));
-        case 'I': return (made[i] = new ImageData_(new Uint8ClampedArray(rec[1]), rec[2], rec[3], { colorSpace: rec[4] }));
+        case 'I': return (made[i] = new (N.global('ImageData'))(new Uint8ClampedArray(rec[1]), rec[2], rec[3], { colorSpace: rec[4] }));
         case 'W': return (made[i] = Object(dec(rec[1])));
         case 'G': if (typeof G[rec[1]] === 'function') return (made[i] = G[rec[1]][geometry[rec[1]]](rec[2])); break;
         case 'P': return (made[i] = makePort(rec[1], rec[2]));

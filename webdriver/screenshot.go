@@ -5,9 +5,8 @@ import (
 	"encoding/base64"
 	"time"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 )
 
 func (ss *Session) capture(o browser.ScreenshotOptions) (any, error) {

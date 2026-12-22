@@ -95,7 +95,7 @@ func (c *Context) swClientOf() *swClient {
 // info describes the client as a WindowClient.
 func (cl *swClient) info() any {
 	return nobj([]string{"id", "url", "type", "frameType", "focused", "visibilityState"},
-		cl.id, cl.url, "window", cl.frameType, true, "visible")
+		cl.id, cl.url, "window", cl.frameType, !cl.ctx.page.hidden.Load(), cl.ctx.page.visibility())
 }
 
 // swURLChanged tells the registry the URL of c, if a client, after a
@@ -166,7 +166,7 @@ func (r *swRegistration) newest() *swVersion {
 func (b *Browser) swRemove(r *swRegistration) {
 	for i, x := range b.sw.regs {
 		if x == r {
-			b.sw.regs = append(b.sw.regs[:i:i], b.sw.regs[i+1:]...)
+			b.sw.regs = without(b.sw.regs, i)
 			return
 		}
 	}
@@ -197,17 +197,17 @@ func (b *Browser) swNotify(key string, kind string, args ...any) {
 }
 
 func (c *Context) swPost(kind string, args ...any) {
-	c.page.post(func() {
-		if c.disposed || c.native == nil {
+	c.post(func() {
+		if c.disposed || c.nativeIfMade == nil {
 			return
 		}
-		fn, ok := assertFunction(jsGet(c.native, "swEvent"))
+		fn, ok := assertFunction(jsGet(c.native(), "swEvent"))
 		if !ok {
 			return
 		}
 		vals := []js.Value{js.Str(kind)}
 		for _, a := range args {
-			vals = append(vals, loadValue(c.realm, a))
+			vals = append(vals, loadValue(c.realm(), a))
 		}
 		_, _ = c.Call(fn, js.Undefined, vals...)
 	})
@@ -218,12 +218,15 @@ func (c *Context) swPost(kind string, args ...any) {
 // controllerchange fires (Chrome's SetController message). Until then the
 // page sees the old controller, though its requests already go to v.
 func (c *Context) swControllerChange(v *swVersion) {
-	c.page.post(func() {
-		if c.disposed || c.native == nil {
+	c.post(func() {
+		if c.disposed {
 			return
 		}
 		c.swControllerSeen = v
-		if fn, ok := assertFunction(jsGet(c.native, "swEvent")); ok {
+		if c.nativeIfMade == nil {
+			return
+		}
+		if fn, ok := assertFunction(jsGet(c.native(), "swEvent")); ok {
 			_, _ = c.Call(fn, js.Undefined, js.Str("controllerchange"), js.Number(float64(v.id)))
 		}
 	})
@@ -250,8 +253,8 @@ func (b *Browser) swSetState(v *swVersion, state string) {
 		seen[x] = true
 		x.host.post(func() {
 			if c := x.ctx; c != nil && !c.disposed {
-				if fn, ok := assertFunction(jsGet(c.native, "swDispatch")); ok {
-					_, _ = c.Call(fn, js.Undefined, js.Str("statechange"), js.Number(0), loadValue(c.realm, nobj([]string{"id", "state"}, float64(v.id), state)))
+				if fn, ok := assertFunction(jsGet(c.native(), "swDispatch")); ok {
+					_, _ = c.Call(fn, js.Undefined, js.Str("statechange"), js.Number(0), loadValue(c.realm(), nobj([]string{"id", "state"}, float64(v.id), state)))
 				}
 			}
 		})
@@ -289,7 +292,7 @@ func (b *Browser) swSnapshot(r *swRegistration) any {
 
 // newHostPage opens a page that is not a tab: it runs a service worker.
 func (b *Browser) newHostPage() *Page {
-	p := b.newPage("", false)
+	p := b.newPage("", false, "")
 	b.sw.mu.Lock()
 	b.sw.hosts = append(b.sw.hosts, p)
 	b.sw.mu.Unlock()
@@ -365,12 +368,12 @@ func (b *Browser) swDispatch(v *swVersion, kind string, payload any, timeout tim
 			ch <- swEvent{}
 			return
 		}
-		fn, ok := assertFunction(jsGet(c.native, "swDispatch"))
+		fn, ok := assertFunction(jsGet(c.native(), "swDispatch"))
 		if !ok {
 			ch <- swEvent{}
 			return
 		}
-		if _, err := c.Call(fn, js.Undefined, js.Str(kind), js.Number(float64(id)), loadValue(c.realm, payload)); err != nil {
+		if _, err := c.Call(fn, js.Undefined, js.Str(kind), js.Number(float64(id)), loadValue(c.realm(), payload)); err != nil {
 			ch <- swEvent{}
 		}
 	})
@@ -421,7 +424,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url,
+		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, cache: "no-cache",
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")

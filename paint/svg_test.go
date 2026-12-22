@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"testing"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // An icon sprite in another document (<use href="sprite.svg#icon">), as

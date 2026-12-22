@@ -7,7 +7,7 @@
   const defineGlobal = (name, value) => define(G, name, value);
   const tag = (cls, name) =>
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
-  const setTimeout_ = G.setTimeout, clearTimeout_ = G.clearTimeout;
+  const setTimeout_ = setTimeout, clearTimeout_ = clearTimeout;
   const dispatch = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
   const constants = (cls, names) => names.forEach((n, i) => {
     Object.defineProperty(cls, n, { value: i, enumerable: true });
@@ -36,7 +36,7 @@
     if (s.lastEventId !== '') headers.push(['Last-Event-ID', s.lastEventId]);
     const gen = ++s.gen;
     s.reqId = N.requestStream({
-      method: 'GET', url: s.url, headers, type: 'EventSource',
+      method: 'GET', url: s.url, headers, type: 'EventSource', cache: 'no-store',
       credentials: s.withCredentials ? 'include' : 'same-origin',
     }, (head) => {
       if (s.gen !== gen || s.state === CLOSED) return;
@@ -276,7 +276,7 @@
         // fail the connection: error and an abnormal close, asynchronously
         s.state = 2;
         if (s.id !== null) { N.wsAbort(s.id); s.id = null; }
-        G.setTimeout(() => wsFail(this, s), 0);
+        setTimeout(() => wsFail(this, s), 0);
         return;
       }
       s.state = 2;

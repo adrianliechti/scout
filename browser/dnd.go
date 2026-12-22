@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -126,13 +125,62 @@ func (c *Context) dragMoved(m MouseInit) {
 		*c.dragSlot() = nil
 		return
 	}
+	if c.page.interceptDrags {
+		c.page.emit(d.startEvent())
+		return // (DragEvent drags on)
+	}
 	c.dragIterate(m)
+}
+
+// InterceptDrags has the drags that mouse input starts reported
+// (DragStartEvent) and left to DragEvent, as CDP's Input.setInterceptDrags
+// does. It is for the event loop.
+func (p *Page) InterceptDrags(on bool) { p.interceptDrags = on }
+
+// DragEvent moves a drag that was intercepted to m ("dragEnter",
+// "dragOver"), ends it there ("drop") or cancels it ("dragCancel").
+func (c *Context) DragEvent(kind string, m MouseInit) {
+	if d := *c.dragSlot(); d == nil || !d.started {
+		return
+	}
+	switch kind {
+	case "dragEnter":
+		c.dragTo(m, false)
+	case "dragOver":
+		c.dragIterate(m)
+	case "drop":
+		c.dragIterate(m)
+		c.dragEnd(m, false)
+	case "dragCancel":
+		c.cancelDrag()
+	}
+}
+
+// startEvent reports what the drag carries.
+func (d *dragState) startEvent() DragStartEvent {
+	e := DragStartEvent{Operations: map[string]int{"none": 0, "copy": 1, "link": 2, "copyLink": 3, "move": 16,
+		"copyMove": 17, "linkMove": 18, "all": 19, "uninitialized": -1}[d.allowed]}
+	o, ok := asObj(d.items)
+	n, ok2 := arrayLen(o)
+	if !ok || !ok2 {
+		return e
+	}
+	for i := range n {
+		if it, ok := asObj(jsGet(o, strconv.Itoa(i))); ok {
+			if k, _ := stringOf(jsGet(it, "kind")); k == "string" {
+				typ, _ := stringOf(jsGet(it, "type"))
+				data, _ := stringOf(jsGet(it, "data"))
+				e.Items = append(e.Items, DragItem{typ, data})
+			}
+		}
+	}
+	return e
 }
 
 func (c *Context) startDrag(m MouseInit) bool {
 	d := *c.dragSlot()
 	sc := d.src
-	if sc.disposed || sc.realm == nil {
+	if sc.disposed || !sc.hasRealm() {
 		return false
 	}
 	px, py := d.startX-d.ox, d.startY-d.oy
@@ -163,7 +211,7 @@ func (c *Context) startDrag(m MouseInit) bool {
 	if items == nil {
 		items = []map[string]any{}
 	}
-	d.items = toValue(sc.realm, items)
+	d.items = toValue(sc.realm(), items)
 	d.allowed = "uninitialized"
 	d.op = "none"
 	if canceled, _ := d.fire(d.atSource(d.startX, d.startY), "dragstart", nil, "readwrite", "none", m); canceled || *c.dragSlot() != d {
@@ -176,7 +224,7 @@ func (c *Context) startDrag(m MouseInit) bool {
 	sm.X, sm.Y = m.X-d.ox, m.Y-d.oy
 	if t := sc.hovered; t != nil && sc.isConnected(t) {
 		sc.fireMouse(mouseEv{typ: "pointercancel", target: t, button: -1}, sm)
-		sc.boundaryEvents(t, nil, sm, "pointer", -1)
+		sc.boundaryEvents(t, nil, false, sm, "pointer", -1)
 	}
 	sc.hovered, sc.pressed = nil, nil
 	sc.mouse.buttons, sc.mouse.noCompat, sc.mouse.capture = 0, false, nil
@@ -204,7 +252,7 @@ func (c *Context) selectionDragAt(hit *html.Node, x, y float64) (*html.Node, str
 	if s.r == nil || s.r.collapsed() || !c.isConnected(s.r.start.node) {
 		return nil, "", false
 	}
-	in := false
+	in := c.mouse.text.inside // (the press was: selectPress)
 	for _, r := range c.rangeRects(s.r) {
 		if x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h {
 			in = true
@@ -248,7 +296,10 @@ func (c *Context) dragHit(x, y float64) dragSpot {
 
 // dragIterate runs one iteration of the processing model at the pointer's
 // position.
-func (c *Context) dragIterate(m MouseInit) {
+func (c *Context) dragIterate(m MouseInit) { c.dragTo(m, true) }
+
+// dragTo is dragIterate; without over it only enters what is there.
+func (c *Context) dragTo(m MouseInit, over bool) {
 	d := *c.dragSlot()
 	if canceled, _ := d.fire(d.atSource(m.X, m.Y), "drag", nil, "protected", "none", m); canceled {
 		d.op = "none"
@@ -273,6 +324,9 @@ func (c *Context) dragIterate(m MouseInit) {
 	d.current = hit
 	if hit.n == nil {
 		d.op = "none"
+		return
+	}
+	if !over {
 		return
 	}
 	canceled, eff := d.fire(hit, "dragover", nil, "protected", d.initialDropEffect(), m)
@@ -432,11 +486,11 @@ func (c *Context) dropText(n *html.Node, s string) {
 // dragstart also takes the store's items and effectAllowed back.
 func (d *dragState) fire(sp dragSpot, typ string, related *html.Node, mode, dropEffect string, m MouseInit) (bool, string) {
 	c := sp.ctx
-	if c == nil || c.disposed || c.realm == nil || sp.n == nil {
+	if c == nil || c.disposed || !c.hasRealm() || sp.n == nil {
 		return false, dropEffect
 	}
-	mk, ok1 := assertFunction(jsGet(c.native, "dragTransfer"))
-	done, ok2 := assertFunction(jsGet(c.native, "dragTransferDone"))
+	mk, ok1 := assertFunction(jsGet(c.native(), "dragTransfer"))
+	done, ok2 := assertFunction(jsGet(c.native(), "dragTransferDone"))
 	if !ok1 || !ok2 {
 		return false, dropEffect
 	}
@@ -446,7 +500,7 @@ func (d *dragState) fire(sp dragSpot, typ string, related *html.Node, mode, drop
 	}
 	m.X, m.Y = sp.x, sp.y
 	ev := c.newMouseEvent(mouseEv{typ: typ, target: sp.n, related: related, button: m.Button}, m)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.fields["dataTransfer"] = dt
 	notCanceled := c.dispatch(c.wrap(sp.n).Object(), ev)
 	eff := dropEffect

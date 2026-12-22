@@ -1,0 +1,62 @@
+I 8 38 none 38 w700 39
+I 12 57 none 57 w700 59
+I 14 66 none 66 w700 69
+I 16 75 none 76 w700 78
+I 20 92 none 95 w700 96
+I 24 109 none 114 w700 114
+I 32 140 none 151 w700 147
+I 48 209 none 227 w700 221
+I 64 279 none 303 w700 295
+"opsz" 14 I 189 R 180
+"opsz" 32 I 174 R 180
+"wght" 900 I 192 R 180
+"wght" 900, "opsz" 32 I 192 R 180
+"opsz" 99 I 174 R 180
+"wdth" 50 I 174 R 162
+"wght" 100, "wght" 700 I 184 R 180
+"opsz" auto I 174 R 180
+canvas 14 66
+canvas 20 92
+canvas 32 140
+canvas 48 209
+"opsz" auto =>  | normal
+"wght" 400 => "wght" 400 | "wght" 400
+"wght" 400, "opsz" 20 => "wght" 400, "opsz" 20 | "opsz" 20, "wght" 400
+"wgh" 4 =>  | normal
+wght 400 =>  | normal
+"wght" =>  | normal
+"wght" calc(1 + 2) => "wght" calc(3) | "wght" 3
+"wght" 1px =>  | normal
+normal => normal | normal
+"wght" 400, =>  | normal
+"liga" 0 => "liga" 0 | "liga" 0
+"liga" on => "liga" | "liga"
+"liga" => "liga" | "liga"
+"liga" auto =>  | normal
+"lig" 1 =>  | normal
+"liga" 1.5 =>  | normal
+"ss01", "ss02" off => "ss01", "ss02" 0 | "ss01", "ss02" 0
+"liga" -1 => "liga" -1 | "liga" -1
+"Roboto" => Roboto | Roboto
+'Roboto', serif => Roboto, serif | Roboto, serif
+"Open Sans" => "Open Sans" | "Open Sans"
+"serif" => "serif" | "serif"
+"3Com" => "3Com" | "3Com"
+Foo Bar => "Foo Bar" | "Foo Bar"
+"Foo  Bar" => "Foo  Bar" | "Foo  Bar"
+"a-b" => a-b | a-b
+"inherit" => "inherit" | "inherit"
+Foo, "Bar" => Foo, Bar | Foo, Bar
+"--x" => "--x" | "--x"
+"-x" => -x | -x
+"-1" => "-1" | "-1"
+"Ünï" => Ünï | Ünï
+"x_y" => x_y | x_y
+"-" => "-" | "-"
+"a.b" => "a.b" | "a.b"
+"math" => "math" | "math"
+"Default" => "Default" | "Default"
+"" => "" | ""
+"foo\"bar" => "foo\"bar" | "foo\"bar"
+a\ b => "a b" | "a b"
+\31 a => "1a" | "1a"

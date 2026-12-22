@@ -11,8 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 // A TokenType is the type of a Token.

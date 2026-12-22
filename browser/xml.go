@@ -19,9 +19,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -60,8 +60,8 @@ type xmlFrame struct {
 type xmlShared struct {
 	src      string // the whole (normalized) document, for error positions
 	doc      *html.Node
-	cdata    map[*html.Node]bool
-	pis      map[*html.Node]string
+	cdata    *nodeMap[bool]
+	pis      *nodeMap[string]
 	bindings []xmlBinding
 	entities map[string]xmlEntityDecl
 	// dtdIncomplete: the document has an external subset or parameter entity
@@ -105,7 +105,7 @@ var xhtmlPublicIDs = map[string]bool{
 // parseXMLTree parses src into a new document node. CDATA sections and
 // processing-instruction targets are recorded in cdata and pis. On a
 // well-formedness error the partial tree is returned with the error.
-func parseXMLTree(src string, cdata map[*html.Node]bool, pis map[*html.Node]string) (doc *html.Node, err *xmlSyntaxError) {
+func parseXMLTree(src string, cdata *nodeMap[bool], pis *nodeMap[string]) (doc *html.Node, err *xmlSyntaxError) {
 	src = strings.TrimPrefix(src, "\uFEFF")
 	if strings.IndexByte(src, '\r') >= 0 {
 		src = strings.ReplaceAll(src, "\r\n", "\n")
@@ -557,7 +557,7 @@ func (p *xmlParser) pi(parent *html.Node) {
 	}
 	if parent != nil {
 		n := &html.Node{Type: html.RawNode, Data: data}
-		p.sh.pis[n] = target
+		p.sh.pis.set(n, target)
 		p.appendChild(parent, n)
 	}
 }
@@ -573,7 +573,7 @@ func (p *xmlParser) cdataSection(parent *html.Node) {
 	p.checkChars(data, p.pos)
 	p.pos += end + 3
 	n := newText(data)
-	p.sh.cdata[n] = true
+	p.sh.cdata.set(n, true)
 	p.appendChild(parent, n)
 }
 
@@ -1214,8 +1214,8 @@ func (c *Context) parseXMLDocument(src, contentType string) *html.Node {
 	if strings.IndexByte(norm, '\r') >= 0 {
 		norm = strings.ReplaceAll(strings.ReplaceAll(norm, "\r\n", "\n"), "\r", "\n")
 	}
-	d, err := parseXMLTree(src, c.cdata, c.piTarget)
-	c.xmlDocs[d] = true
+	d, err := parseXMLTree(src, &c.cdata, &c.piTarget)
+	c.xmlDocs.set(d, true)
 	c.setDocContentType(d, contentType)
 	if err != nil {
 		loc := ""
@@ -1232,10 +1232,7 @@ func (c *Context) parseXMLDocument(src, contentType string) *html.Node {
 
 // setDocContentType records a document's content type (document.contentType).
 func (c *Context) setDocContentType(d *html.Node, t string) {
-	if c.docContentTypes == nil {
-		c.docContentTypes = map[*html.Node]string{}
-	}
-	c.docContentTypes[d] = t
+	c.docContentTypes.set(d, t)
 }
 
 // ---------------------------------------------------------------- namespaced attribute helpers
@@ -1300,7 +1297,7 @@ func attrDOMParts(a html.Attribute, xmlnsNS bool) (ns, prefix string, hasPrefix 
 // attrObjectParts returns attrDOMParts for an Attr object attached to an
 // element (ok false for a detached one).
 func (c *Context) attrObjectParts(o *js.Object) (ns, prefix string, hasPrefix bool, local string, ok bool) {
-	n, name := c.attrOwners[o], c.attrNamesOf[o]
+	n, name := c.attrOwners.Get(o), c.attrNamesOf.Get(o)
 	if n == nil {
 		return "", "", false, "", false
 	}
@@ -1318,7 +1315,7 @@ func (c *Context) attrObjectParts(o *js.Object) (ns, prefix string, hasPrefix bo
 // parseXMLFragmentTree parses markup as the content of an element in whose
 // scope bindings are declared (HTML "XML fragment parsing algorithm") and
 // returns the parsed nodes, detached.
-func parseXMLFragmentTree(markup string, bindings []xmlBinding, cdata map[*html.Node]bool, pis map[*html.Node]string) (nodes []*html.Node, err *xmlSyntaxError) {
+func parseXMLFragmentTree(markup string, bindings []xmlBinding, cdata *nodeMap[bool], pis *nodeMap[string]) (nodes []*html.Node, err *xmlSyntaxError) {
 	if strings.IndexByte(markup, '\r') >= 0 {
 		markup = strings.ReplaceAll(strings.ReplaceAll(markup, "\r\n", "\n"), "\r", "\n")
 	}
@@ -1392,7 +1389,7 @@ func (c *Context) xmlFragmentHook(markup string, ctx *html.Node) (nodes []*html.
 			}
 		}
 	}
-	nodes, err := parseXMLFragmentTree(markup, bindings, c.cdata, c.piTarget)
+	nodes, err := parseXMLFragmentTree(markup, bindings, &c.cdata, &c.piTarget)
 	if err != nil {
 		c.throwDOM("SyntaxError", "Failed to parse the markup as XML: "+err.Error())
 	}
@@ -1404,14 +1401,7 @@ func (c *Context) xmlFragmentHook(markup string, ctx *html.Node) (nodes []*html.
 }
 
 // templateHostOf returns the template element whose contents f is.
-func (c *Context) templateHostOf(f *html.Node) *html.Node {
-	for t, content := range c.templateContent {
-		if content == f {
-			return t
-		}
-	}
-	return nil
-}
+func (c *Context) templateHostOf(f *html.Node) *html.Node { return c.templateHost.get(f) }
 
 // xmlMarkupHook serializes n for innerHTML (inner) or outerHTML in an XML
 // document. ok is false for HTML documents. Nodes that can't be serialized
@@ -1431,7 +1421,7 @@ func (c *Context) xmlMarkupHook(n *html.Node, inner bool) (string, bool) {
 		return ser(n), true
 	}
 	if n.Type == html.ElementNode && elementNamespace(n) == nsHTML && elementLocalName(n) == "template" {
-		if f := c.templateContent[n]; f != nil {
+		if f := c.templateContent.get(n); f != nil {
 			n = f
 		}
 	}

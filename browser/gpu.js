@@ -14,7 +14,7 @@
   // invocation". The WebGPU errors and events, which pages can construct,
   // and GPUCanvasContext, which getContext('webgpu') makes, follow.
   const G = globalThis;
-  if (typeof G.EventTarget !== 'function') return;
+  if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const tag = (cls, name) =>
@@ -76,10 +76,9 @@ WebGLUniformLocation|||
 WebGLVertexArrayObject|WebGLObject||`;
   const made = {};
   // parents before their children
-  const lines = SHAPES.split('\n');
-  const rank = (line) => (lines.some((l) => l.split('|')[1] === line.split('|')[0]) ? 0 : 1);
-  for (const line of lines.sort((a, b) => rank(a) - rank(b))) {
-    const [name, parent, statics, body] = line.split('|');
+  const lines = SHAPES.split('\n').map((l) => l.split('|'));
+  const parents = new Set(lines.map((l) => l[1]));
+  for (const [name, parent, statics, body] of [...lines.filter((l) => parents.has(l[0])), ...lines.filter((l) => !parents.has(l[0]))]) {
     if (name in G || (name.startsWith('GPU') && !secure)) continue;
     const list = body ? body.split(' ') : [];
     if (parent === '*') {
@@ -118,7 +117,7 @@ WebGLVertexArrayObject|WebGLObject||`;
     define(G, name, cls);
     made[name] = cls;
   }
-  if (!secure || typeof G.DOMException !== 'function') return;
+  if (!secure || typeof DOMException !== 'function') return;
 
   // ---------------------------------------------------------------- WebGPU errors
   const ERRORS = new WeakMap();

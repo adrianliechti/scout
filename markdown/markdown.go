@@ -18,9 +18,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Options select what is rendered.

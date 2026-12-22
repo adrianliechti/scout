@@ -4,8 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -41,7 +40,7 @@ type cssContainerCond struct {
 // nothing).
 func cssParseContainerCond(cond string) *cssContainerCond {
 	var toks []cssValue
-	for _, v := range cssParseComponents(cond) {
+	for _, v := range cssParseOwned(cond) {
 		if !v.isWS() {
 			toks = append(toks, v)
 		}
@@ -118,7 +117,10 @@ func (c *Context) cssContainerCondMatches(cc *cssContainerCond, n *html.Node, ps
 		if cc.mc == nil {
 			continue
 		}
-		w, h := c.cssContainerSize(cn)
+		w, h, ok := c.cssContainerSize(cn)
+		if !ok {
+			return false // (unknown, and so is not (...))
+		}
 		saved := c.cqEval
 		c.cqEval = &[2]float64{w, h}
 		r := c.cssEvalMCond(cc.mc)
@@ -166,27 +168,64 @@ func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, block 
 }
 
 // cssContainerSize returns the content-box size of query container n in
-// the last layout, the viewport's before n was laid out.
-func (c *Context) cssContainerSize(n *html.Node) (w, h float64) {
+// the last layout, the viewport's before n was laid out. ok is false when it
+// has no box that contains its size: nothing answers queries of it then.
+func (c *Context) cssContainerSize(n *html.Node) (w, h float64, ok bool) {
 	st := c.cssState()
 	if st.cq.used == nil {
 		st.cq.used = map[*html.Node]bool{}
 	}
 	st.cq.used[n] = true
-	if s, ok := st.cq.sizes[n]; ok {
-		return s[0], s[1]
+	s, known := st.cq.sizes[n]
+	if !known {
+		// (a layout that did not read it has it)
+		ly := c.lyState()
+		if ly.last == nil || ly.last.tree.Box(n) == nil && !c.layoutCurrent() {
+			w, h = c.viewport()
+			c.viewReads++
+			return w, h, true
+		}
+		s = cssContainerBox(ly.last.tree, n)
+		st.cq.put(n, s)
 	}
-	return c.viewport()
+	return s[0], s[1], s != cssNoContainer
+}
+
+// cssNoContainer is the size of a query container without a box, or with
+// an inline one.
+var cssNoContainer = [2]float64{-1, -1}
+
+// cssContainerBox returns the size a layout gives query container n.
+func cssContainerBox(tree *layout.Tree, n *html.Node) [2]float64 {
+	b := tree.Box(n)
+	if b == nil || b.IsInline() && !b.IsReplaced() {
+		return cssNoContainer
+	}
+	r := b.ContentBox()
+	return [2]float64{r.W, r.H}
+}
+
+func (cq *cssCQ) put(n *html.Node, size [2]float64) {
+	if cq.sizes == nil {
+		cq.sizes = map[*html.Node][2]float64{}
+	}
+	cq.sizes[n] = size
 }
 
 // cssCQLength resolves a cq* unit for es: the percentage base of its
 // axis, from the query container (the viewport without one).
 func (c *Context) cssCQLength(es *cssElemStyle, unit string) float64 {
 	size := func(block bool) float64 {
-		vw, vh := c.viewport()
 		if cn := c.cssQueryContainer(es.n, es.pseudo != "", "", block); cn != nil {
-			vw, vh = c.cssContainerSize(cn)
+			if w, h, ok := c.cssContainerSize(cn); ok {
+				if block {
+					return h
+				}
+				return w
+			}
 		}
+		c.viewReads++
+		vw, vh := c.viewport()
 		if block {
 			return vh
 		}
@@ -245,9 +284,6 @@ func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 	if len(st.cq.used) == 0 {
 		return false
 	}
-	if st.cq.sizes == nil {
-		st.cq.sizes = map[*html.Node][2]float64{}
-	}
 	var changed []*html.Node
 	for n := range st.cq.used {
 		if !c.isConnected(n) {
@@ -255,13 +291,9 @@ func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 			delete(st.cq.sizes, n)
 			continue
 		}
-		var size [2]float64
-		if b := tree.Box(n); b != nil {
-			cb := b.ContentBox()
-			size = [2]float64{cb.W, cb.H}
-		}
+		size := cssContainerBox(tree, n)
 		if old, ok := st.cq.sizes[n]; !ok || math.Abs(old[0]-size[0]) > 0.01 || math.Abs(old[1]-size[1]) > 0.01 {
-			st.cq.sizes[n] = size
+			st.cq.put(n, size)
 			changed = append(changed, n)
 		}
 	}
@@ -280,7 +312,7 @@ func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 // slotted into it: the styles of its outermost host's tree go.
 func (c *Context) cssDropContainer(st *cssState, n *html.Node) {
 	for {
-		h := c.shadowHosts[rootOf(n)]
+		h := c.shadowHosts.get(rootOf(n))
 		if h == nil {
 			break
 		}
@@ -292,12 +324,13 @@ func (c *Context) cssDropContainer(st *cssState, n *html.Node) {
 			if st.styles[e] != nil || st.pseudoStyles[e] != nil {
 				st.noteDropped(e)
 			}
+			st.changed(e)
 			delete(st.styles, e)
 			delete(st.pseudoStyles, e)
 			delete(st.staleStyles, e)
 			delete(st.stalePseudo, e)
 			delete(st.matchKept, e)
-			if sr := c.shadowRoots[e]; sr != nil {
+			if sr := c.shadowRoots.get(e); sr != nil {
 				walk(sr)
 			}
 		}

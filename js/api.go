@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -119,10 +121,19 @@ func (re *Realm) RunScriptAt(name, src string, line, col int) (v Value, err erro
 
 // CompileHandler creates the function of an event handler content
 // attribute, "function fnName(params) {\nbody\n}", whose body starts at
-// line and col (1-based) of the resource named name (line 0: unknown).
-func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int) (v Value, err error) {
+// line and col (1-based) of the resource named name (line 0: unknown). The
+// properties of the scope objects, the innermost last, are in its scope.
+func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int, scope ...*Object) (v Value, err error) {
 	r := re.rt
-	si := &sourceInfo{file: name, src: "(function " + fnName + "(" + params + ") {\n" + body + "\n})"}
+	pre, post := "(", ")"
+	if len(scope) > 0 {
+		pre, post = "(function(){", "})"
+		for i := range scope {
+			pre += "with(arguments[" + strconv.Itoa(i) + "])"
+		}
+		pre += "return "
+	}
+	si := &sourceInfo{file: name, src: pre + "function " + fnName + "(" + params + ") {\n" + body + "\n}" + post, handler: fnName}
 	if line > 0 {
 		si.lineOff, si.colOff, si.colLine = line-2, max(col-1, 0), 2
 	}
@@ -131,7 +142,15 @@ func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int
 	if err != nil {
 		return Undefined, err
 	}
-	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
+	args := make([]Value, len(scope))
+	for i, o := range scope {
+		args[i] = o.Value()
+	}
+	err = r.enter(re.in(), func() {
+		if v = r.runProgramCode(fc, r.globalThis()); len(scope) > 0 {
+			v = r.call(v, Undefined, args...)
+		}
+	})
 	return v, err
 }
 
@@ -140,11 +159,10 @@ func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int
 func (re *Realm) RunBuiltin(name, src string) (v Value, err error) {
 	r := re.rt
 	var fc *funcCode
-	r.inRealm(re.in(), func() { fc, err = r.compileScript(name, src, false) })
+	r.inRealm(re.in(), func() { fc, err = r.compileBuiltin(name, src) })
 	if err != nil {
 		return Undefined, err
 	}
-	fc.source.builtin = true
 	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
 	return v, err
 }
@@ -161,7 +179,7 @@ func (r *Runtime) inRealm(re *realm, fn func()) {
 // Run runs a compiled script in the realm.
 func (re *Realm) Run(s *Script) (v Value, err error) {
 	r := re.rt
-	si, err := r.scriptInst(s)
+	si, err := re.in().scriptInst(s)
 	if err != nil {
 		return Undefined, err
 	}
@@ -558,6 +576,32 @@ func Compile(name, src string) (s *Script, err error) {
 	return compileShared(name, src, false)
 }
 
+// ShareNames makes the identifiers of src the same for all runtimes made
+// from now on, as compiling it does. An embedder that compiles a script on
+// first use calls it early: a runtime that met the names before the script
+// was compiled would have to compile it again for itself.
+func ShareNames(src string) {
+	ident := func(c byte) bool {
+		return c|0x20 >= 'a' && c|0x20 <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '$'
+	}
+	seen := map[string]bool{}
+	for i := 0; i < len(src); {
+		if !ident(src[i]) {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(src) && ident(src[j]) {
+			j++
+		}
+		if name := src[i:j]; name[0] > '9' && !seen[name] {
+			seen[name] = true
+			gatoms.intern(name)
+		}
+		i = j
+	}
+}
+
 // CompileBuiltin compiles a classic script that implements part of the
 // platform, such as a Web API written in JavaScript. Its functions behave
 // like the engine's own: Function.prototype.toString gives
@@ -588,40 +632,101 @@ func compileShared(name, src string, builtin bool) (s *Script, err error) {
 	return s, nil
 }
 
+// Snapshot returns a copy of o, a builtin function or namespace, that keeps
+// the properties o has now whatever scripts do to o later.
+func (o *Object) Snapshot() *Object {
+	c := new(Object)
+	*c = *o
+	c.slots = slices.Clone(o.slots)
+	if c.shape.dict {
+		c.shape = c.shape.cloneDict()
+	}
+	return c
+}
+
+// IsLazy reports whether o's own property name was not built yet.
+func (o *Object) IsLazy(name string) bool {
+	i := o.shape.find(o.shape.rt.atoms.internGo(name))
+	if i < 0 {
+		return false
+	}
+	switch v := o.slots[i]; v.k {
+	case kindLazy:
+		return true
+	case kindAccessor:
+		return v.rawAccessor().lazy != nil
+	}
+	return false
+}
+
+// Globals returns the names of the global variables the script reads.
+func (s *Script) Globals() []string {
+	seen := map[Atom]bool{}
+	var names []string
+	var walk func(fc *funcCode)
+	walk = func(fc *funcCode) {
+		for _, in := range fc.code {
+			if a := Atom(in.a); (in.op == OpGetGlobal || in.op == OpGetGlobalTypeof) && !seen[a] {
+				seen[a] = true
+				names = append(names, gatoms.entry(a).str.String())
+			}
+		}
+		for _, f := range fc.funcs {
+			walk(f)
+		}
+	}
+	walk(s.fc)
+	slices.Sort(names)
+	return names
+}
+
 // Name returns the script name.
 func (s *Script) Name() string { return s.name }
 
-// scriptInstance is a runtime's instance of a compiled script.
+// scriptInstance is a realm's instance of a compiled script.
 type scriptInstance struct {
 	fc *funcCode
 	ci *codeInst
 }
 
-// scriptInst returns the runtime's instance of s. A runtime that created a
-// local atom for a name before Compile made the name global cannot run the
-// shared bytecode (its objects are keyed by the local atom): it gets its
-// own compilation of the source.
-func (r *Runtime) scriptInst(s *Script) (*scriptInstance, error) {
-	if si := r.scriptCache[s]; si != nil {
+// scriptInst returns the realm's instance of s: what it caches refers to
+// objects of the realm. A runtime that created a local atom for a
+// name before Compile made the name global cannot run the shared bytecode
+// (its objects are keyed by the local atom): it gets its own compilation of
+// the source.
+func (re *realm) scriptInst(s *Script) (*scriptInstance, error) {
+	if si := re.scripts[s]; si != nil {
 		return si, nil
 	}
-	if r.scriptCache == nil {
-		r.scriptCache = map[*Script]*scriptInstance{}
-	}
-	si := &scriptInstance{fc: s.fc}
-	for _, a := range s.names {
-		if la, ok := r.atoms.m[gatoms.entry(a).key()]; ok && la != a {
-			fc, err := r.compileScript(s.name, s.fc.source.src, false)
-			if err != nil {
-				return nil, err
+	r := re.rt
+	fc := r.recompiled[s]
+	if fc == nil {
+		fc = s.fc
+		for _, a := range s.names {
+			if la, ok := r.atoms.m[gatoms.entry(a).key()]; ok && la != a {
+				compile := r.compileBuiltin
+				if !s.fc.source.builtin {
+					compile = func(name, src string) (*funcCode, error) { return r.compileScript(name, src, false) }
+				}
+				var err error
+				if fc, err = compile(s.name, s.fc.source.src); err != nil {
+					return nil, err
+				}
+				if s.fc.source.builtin {
+					if r.recompiled == nil {
+						r.recompiled = map[*Script]*funcCode{}
+					}
+					r.recompiled[s] = fc
+				}
+				break
 			}
-			fc.source.builtin = s.fc.source.builtin
-			si.fc = fc
-			break
 		}
 	}
-	si.ci = newCodeInst(si.fc)
-	r.scriptCache[s] = si
+	si := &scriptInstance{fc: fc, ci: newCodeInst(fc)}
+	if re.scripts == nil {
+		re.scripts = map[*Script]*scriptInstance{}
+	}
+	re.scripts[s] = si
 	return si, nil
 }
 

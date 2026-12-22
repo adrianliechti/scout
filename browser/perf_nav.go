@@ -37,9 +37,10 @@ func (c *Context) takeNavTiming(p *Page) {
 	c.navTiming = t
 }
 
-// installNavTimingNatives provides N.navigationTiming() for perf.js.
+// installNavTimingNatives provides N.navigationTiming() and N.timingMarks() for
+// perf.js.
 func (c *Context) installNavTimingNatives(n *js.Object) {
-	_ = n.Set("navigationTiming", newFn(c.realm, "navigationTiming", func(*js.Call) (js.Value, error) {
+	_ = n.Set("navigationTiming", newFn(c.realm(), "navigationTiming", func(*js.Call) (js.Value, error) {
 		t := c.navTiming
 		if t == nil {
 			return js.Null, nil
@@ -54,7 +55,7 @@ func (c *Context) installNavTimingNatives(n *js.Object) {
 			}
 			return d
 		}
-		o := c.realm.NewObject()
+		o := c.realm().NewObject()
 		fetchStart := 0.0
 		if t.redirects > 0 {
 			_ = o.Set("redirectCount", js.Int(int64(t.redirects)))
@@ -69,16 +70,75 @@ func (c *Context) installNavTimingNatives(n *js.Object) {
 		_ = o.Set("responseEnd", js.Number(rel(t.responseEnd)))
 		return o.Value(), nil
 	}))
+	// N.timingMarks() passes the milestones reached so far.
+	_ = n.Set("timingMarks", newFn(c.realm(), "timingMarks", func(*js.Call) (js.Value, error) {
+		d := c
+		if c.mainWorld != nil {
+			d = c.mainWorld
+		}
+		for _, m := range d.timingMarks {
+			c.passTimingMark(m)
+		}
+		for _, p := range d.paintMarks {
+			c.passPaint(p)
+		}
+		return js.Undefined, nil
+	}))
 }
 
-// navTimingMark calls the perf.js hook N[name] (e.g. loadEventEnded, right
-// after the load event's dispatch).
-func (c *Context) navTimingMark(name string) {
-	if c.disposed || c.native == nil {
+// timingMark is the time of a milestone of a document's life.
+type timingMark struct {
+	name string // the attribute of PerformanceNavigationTiming
+	at   float64
+}
+
+// markTiming records that a milestone of the document is reached now, the
+// first time it is, for perf.js of its worlds (N.timingMark).
+func (c *Context) markTiming(name string) {
+	for _, m := range c.timingMarks {
+		if m.name == name {
+			return
+		}
+	}
+	m := timingMark{name, c.now()}
+	c.timingMarks = append(c.timingMarks, m)
+	for _, w := range c.allWorlds() {
+		w.passTimingMark(m)
+	}
+}
+
+// paintMark is the first frame that showed something (Paint Timing).
+type paintMark struct {
+	name         string
+	paint, shown float64 // when the frame started, and when it was done
+}
+
+// markPaint records a paint of the document for perf.js of its worlds
+// (N.painted).
+func (c *Context) markPaint(p paintMark) {
+	c.paintMarks = append(c.paintMarks, p)
+	for _, w := range c.allWorlds() {
+		w.passPaint(p)
+	}
+}
+
+func (c *Context) passPaint(p paintMark) {
+	if c.disposed || c.nativeIfMade == nil {
 		return
 	}
-	if fn, ok := assertFunction(jsGet(c.native, name)); ok {
-		if _, err := fn(js.Undefined); err != nil {
+	if fn, ok := assertFunction(jsGet(c.nativeIfMade, "painted")); ok {
+		if _, err := fn(js.Undefined, js.Str(p.name), js.Number(p.paint), js.Number(p.shown)); err != nil {
+			c.reportException(err)
+		}
+	}
+}
+
+func (c *Context) passTimingMark(m timingMark) {
+	if c.disposed || c.nativeIfMade == nil {
+		return
+	}
+	if fn, ok := assertFunction(jsGet(c.nativeIfMade, "timingMark")); ok {
+		if _, err := fn(js.Undefined, js.Str(m.name), js.Number(m.at)); err != nil {
 			c.reportException(err)
 		}
 	}

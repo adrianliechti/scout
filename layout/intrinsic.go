@@ -57,7 +57,13 @@ func (lc *lctx) computeIntrinsic(b *Box) (float64, float64) {
 
 func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 	st := b.Style
+	if b.kind == kTable {
+		return lc.tableIntrinsic(b, ignoreWidth)
+	}
 	bp := fixedBP(st)
+	if b.kind == kCell {
+		bp = b.bpIntrinsic() // (its borders may be collapsed)
+	}
 	toBorder := func(v float64) float64 {
 		if st.BoxSizing == BorderBox {
 			return math.Max(v, bp)
@@ -118,8 +124,6 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		mn, mx = lc.flexIntrinsic(b)
 	case kGrid:
 		mn, mx = lc.gridIntrinsic(b)
-	case kTable:
-		mn, mx = lc.tableIntrinsic(b)
 	case kInline, kText:
 		mn, mx = 0, 0
 	default:
@@ -128,9 +132,15 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		} else if b.inlineFC {
 			mn, mx = lc.inlineIntrinsic(b)
 		} else {
-			floatsW := 0.0
+			floatsW, spanMin, spanMax := 0.0, 0.0, 0.0
+			multicol := st.multicol() && b.kind == kBlock
 			for _, ch := range b.Children {
 				if ch.isOutOfFlow() {
+					continue
+				}
+				if multicol && ch.Style.ColumnSpanAll {
+					cmn, cmx := lc.intrinsic(ch)
+					spanMin, spanMax = math.Max(spanMin, cmn+fixedM(ch.Style)), math.Max(spanMax, cmx+fixedM(ch.Style))
 					continue
 				}
 				cmn, cmx := lc.intrinsic(ch)
@@ -146,6 +156,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 				}
 				mn = math.Max(mn, cmn+m)
 				mx = math.Max(mx, cmx+m)
+			}
+			if multicol {
+				mn, mx = b.columnsIntrinsic(mn, mx)
+				mn, mx = math.Max(mn, spanMin), math.Max(mx, spanMax)
 			}
 		}
 	}

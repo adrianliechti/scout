@@ -8,19 +8,29 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
-	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/paint"
 )
 
 type selectionState struct {
-	obj      *js.Object
-	rangeObj *js.Object
-	r        *liveRange
-	dir      int // 0 directionless, 1 forwards, -1 backwards
-	firing   bool
+	r      *liveRange
+	dir    int  // 0 directionless, 1 forwards, -1 backwards
+	queued bool // a selectionchange event
+	told   selectionTold
+
+	// what the frame shown last showed of it (highlight.go)
+	shown    *paint.Highlight
+	shownKey highlightKey
+}
+
+// selectionTold is the selection the last selectionchange event was queued
+// for.
+type selectionTold struct {
+	some bool
+	r    liveRange
+	dir  int
 }
 
 func (c *Context) docSelection() *selectionState {
@@ -49,21 +59,53 @@ func (s *selectionState) focus() boundary {
 // for a new one), or empties the selection when r is nil.
 func (c *Context) setSelection(r *liveRange, obj *js.Object, dir int) {
 	s := c.docSelection()
-	if r != nil && obj == nil {
-		obj = c.newRangeObject(r)
+	s.r, s.dir = r, dir
+	if obj != nil {
+		c.rangeObjs.selRange, c.rangeObjs.selRangeOf = obj, r
 	}
-	s.r, s.rangeObj, s.dir = r, obj, dir
 }
 
-// selectionChanged fires selectionchange at the document.
+// selectionRange returns the Range object of the selection, which must
+// have a range.
+func (c *Context) selectionRange() *js.Object {
+	o, r := &c.rangeObjs, c.docSelection().r
+	if o.selRange == nil || o.selRangeOf != r {
+		o.selRange, o.selRangeOf = c.newRangeObject(r), r
+	}
+	return o.selRange
+}
+
+// selectionChanged queues a selectionchange event at the document if the
+// selection changed, one for the changes until it fires.
 func (c *Context) selectionChanged() {
 	s := c.docSelection()
-	if s.firing || c.realm == nil {
+	var now selectionTold
+	if s.r != nil {
+		now = selectionTold{some: true, r: *s.r, dir: s.dir}
+	}
+	if s.told == now {
 		return
 	}
-	s.firing = true
-	defer func() { s.firing = false }()
-	c.dispatchSimple(c.wrap(c.doc), "selectionchange", false, false)
+	s.told = now
+	if s.queued || c.realmIfMade == nil {
+		return
+	}
+	s.queued = true
+	c.queueTask(0, func() {
+		s.queued = false
+		c.fire(c.doc, "selectionchange", false, false)
+	})
+}
+
+// fieldInSelection returns the focused text control if the document's
+// selection is in it: right before it, seen from the document.
+func (c *Context) fieldInSelection(s *selectionState) *html.Node {
+	n := c.focused
+	if s.r == nil || n == nil || n.Parent == nil || !hasSelectableText(n) || !s.r.collapsed() ||
+		s.r.start != (boundary{n.Parent, nodeIndex(n)}) {
+		return nil
+	}
+	return n
 }
 
 // collapseSelection collapses the selection to (n, off).
@@ -112,6 +154,8 @@ func (c *Context) focusCaret(n *html.Node) {
 	} else {
 		c.collapseSelection(n, 0)
 	}
+	c.restartPageCaret()
+	c.selectionChanged()
 }
 
 // selectionContains implements containsNode, measuring a node by its place
@@ -134,17 +178,7 @@ func (c *Context) selectionContains(s *selectionState, n *html.Node, partial boo
 
 // selectionText is the selection's stringification: the text of its range
 // that is rendered and selectable (not in inert or non-rendered elements).
-func (c *Context) selectionText(r *liveRange) string {
-	return rangeText(r, func(t *html.Node) bool {
-		for x := t.Parent; x != nil; x = x.Parent {
-			if x.Type == html.ElementNode && x.Namespace == "" && (nonRenderedTags[x.Data] || hasAttr(x, "inert")) {
-				return false
-			}
-		}
-		p := t.Parent
-		return p == nil || p.Type != html.ElementNode || !c.isConnected(t) || c.isRendered(p)
-	})
-}
+func (c *Context) selectionText(r *liveRange) string { return c.renderedRangeText(r, true) }
 
 // ---------------------------------------------------------------------------
 // modify()
@@ -250,13 +284,6 @@ func (c *Context) blockOf(n *html.Node) *html.Node {
 	return nil
 }
 
-func (c *Context) pointBlock(p boundary) *html.Node {
-	if p.node.Type == html.ElementNode {
-		return c.blockOf(p.node)
-	}
-	return c.blockOf(p.node.Parent)
-}
-
 // unitAt returns the character at code unit i of u and its length.
 func unitAt(u []uint16, i int) (rune, int) {
 	if utf16.IsSurrogate(rune(u[i])) && i+1 < len(u) {
@@ -277,173 +304,14 @@ func unitBefore(u []uint16, i int) (rune, int) {
 	return rune(u[i-1]), 1
 }
 
-func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
-
-func (c *Context) moveChar(p boundary, fwd bool) boundary {
-	if p.node.Type == html.TextNode {
-		u := toUTF16(p.node.Data)
-		if fwd && p.off < len(u) {
-			_, l := unitAt(u, p.off)
-			return boundary{p.node, p.off + l}
-		}
-		if !fwd && p.off > 0 {
-			_, l := unitBefore(u, p.off)
-			return boundary{p.node, p.off - l}
-		}
-	}
-	same := func(t *html.Node) bool { return c.blockOf(t.Parent) == c.pointBlock(p) }
-	if fwd {
-		t := c.textAfter(p)
-		if t == nil {
-			return p
-		}
-		if same(t) {
-			return c.moveChar(boundary{t, 0}, true)
-		}
-		return boundary{t, 0}
-	}
-	t := c.textBefore(p)
-	if t == nil {
-		return p
-	}
-	end := boundary{t, nodeLength(t)}
-	if same(t) {
-		return c.moveChar(end, false)
-	}
-	return end
-}
-
-func (c *Context) moveWord(p boundary, fwd bool) boundary {
-	if fwd {
-		if p.node.Type != html.TextNode || p.off >= nodeLength(p.node) {
-			t := c.textAfter(p)
-			if t == nil {
-				return p
-			}
-			p = boundary{t, 0}
-		}
-		inWord := false
-		for {
-			u := toUTF16(p.node.Data)
-			for p.off < len(u) {
-				r, l := unitAt(u, p.off)
-				if isWordRune(r) {
-					inWord = true
-				} else if inWord {
-					return p
-				}
-				p.off += l
-			}
-			if inWord {
-				return p
-			}
-			t := c.textAfter(p)
-			if t == nil {
-				return p
-			}
-			p = boundary{t, 0}
-		}
-	}
-	if p.node.Type != html.TextNode || p.off == 0 {
-		t := c.textBefore(p)
-		if t == nil {
-			return p
-		}
-		p = boundary{t, nodeLength(t)}
-	}
-	inWord := false
-	for {
-		u := toUTF16(p.node.Data)
-		for p.off > 0 {
-			r, l := unitBefore(u, p.off)
-			if isWordRune(r) {
-				inWord = true
-			} else if inWord {
-				return p
-			}
-			p.off -= l
-		}
-		if inWord {
-			return p
-		}
-		t := c.textBefore(p)
-		if t == nil {
-			return p
-		}
-		p = boundary{t, nodeLength(t)}
-	}
-}
-
-// moveBlockBoundary moves p to the start or end of the text of its block;
-// next moves on to the adjacent block when p already is there.
-func (c *Context) moveBlockBoundary(p boundary, fwd, next bool) boundary {
-	block := c.pointBlock(p)
-	in := func(t *html.Node) bool { return t != nil && c.blockOf(t.Parent) == block }
-	q := p
-	if fwd {
-		for t := c.textAfter(q); in(t); t = c.textAfter(q) {
-			q = boundary{t, nodeLength(t)}
-		}
-		if p.node.Type == html.TextNode && in(p.node) && q == p {
-			q = boundary{p.node, nodeLength(p.node)}
-		}
-		if next && q == p {
-			if t := c.textAfter(p); t != nil {
-				return c.moveBlockBoundary(boundary{t, 0}, true, false)
-			}
-		}
-		return q
-	}
-	for t := c.textBefore(q); in(t); t = c.textBefore(q) {
-		q = boundary{t, 0}
-	}
-	if p.node.Type == html.TextNode && in(p.node) && q == p {
-		q = boundary{p.node, 0}
-	}
-	if next && q == p {
-		if t := c.textBefore(p); t != nil {
-			return c.moveBlockBoundary(boundary{t, nodeLength(t)}, false, false)
-		}
-	}
-	return q
-}
-
-func (c *Context) movePoint(p boundary, fwd bool, gran string) boundary {
-	switch gran {
-	case "character":
-		return c.moveChar(p, fwd)
-	case "word":
-		return c.moveWord(p, fwd)
-	case "line", "paragraph", "sentence":
-		return c.moveBlockBoundary(p, fwd, true)
-	case "lineboundary", "paragraphboundary", "sentenceboundary":
-		return c.moveBlockBoundary(p, fwd, false)
-	case "documentboundary":
-		root := rootOf(p.node)
-		if fwd {
-			if root.LastChild == nil {
-				return p
-			}
-			if t := c.textBefore(boundary{root, nodeLength(root)}); t != nil {
-				return boundary{t, nodeLength(t)}
-			}
-			return p
-		}
-		if t := c.textAfter(boundary{root, 0}); t != nil {
-			return boundary{t, 0}
-		}
-	}
-	return p
-}
-
 // modifySelection implements Selection.modify (alter, direction,
-// granularity), with forward/right and backward/left alike.
+// granularity).
 func (c *Context) modifySelection(alter, direction, gran string) {
 	s := c.docSelection()
 	if s.r == nil {
 		return
 	}
-	var extend, fwd bool
+	var extend, fwd, visual bool
 	switch strings.ToLower(alter) {
 	case "move":
 	case "extend":
@@ -452,67 +320,72 @@ func (c *Context) modifySelection(alter, direction, gran string) {
 		return
 	}
 	switch strings.ToLower(direction) {
-	case "forward", "right":
+	case "forward":
 		fwd = true
-	case "backward", "left":
+	case "backward":
+	case "right":
+		fwd, visual = true, true
+	case "left":
+		visual = true
 	default:
 		return
 	}
-	gran = strings.ToLower(gran)
-	switch gran {
-	case "character", "word", "sentence", "line", "paragraph", "lineboundary", "sentenceboundary", "paragraphboundary", "documentboundary":
-	default:
+	step, ok := modifySteps[strings.ToLower(gran)]
+	if !ok {
 		return
 	}
-	if !extend {
-		from := s.focus()
-		if !s.r.collapsed() {
-			from = s.r.start
-			if fwd {
-				from = s.r.end
-			}
-			if gran == "character" {
-				c.collapseSelection(from.node, from.off)
-				c.selectionChanged()
-				return
-			}
+	from := s.focus()
+	if el := from.node; true {
+		if el.Type != html.ElementNode {
+			el = c.flatParentElement(el)
 		}
-		to := c.movePoint(from, fwd, gran)
-		c.collapseSelection(to.node, to.off)
-		c.selectionChanged()
+		if visual && el != nil && c.cssProp(c.blockOf(el), "direction") == "rtl" {
+			fwd = !fwd
+		}
+	}
+	if !extend && !s.r.collapsed() && (step == byChar || c.onMac() && (step == byLine || step == byParagraph)) {
+		if from = s.r.start; fwd {
+			from = s.r.end
+		}
+	}
+	to, ok := c.caretPointAt(c.caretScope(from), from)
+	if !ok {
 		return
 	}
-	anchor := s.anchor()
-	to := c.movePoint(s.focus(), fwd, gran)
-	if cmpBoundary(to, anchor) < 0 {
-		c.setSelection(&liveRange{start: to, end: anchor}, nil, -1)
+	if step != byChar || extend || s.r.collapsed() {
+		to, _ = c.stepCaret(to, from, step, fwd, 0)
+	}
+	if p := to.pos(); extend {
+		c.selectBetween(s.anchor(), p)
 	} else {
-		c.setSelection(&liveRange{start: anchor, end: to}, nil, 1)
+		c.collapseSelection(p.node, p.off)
 	}
 	c.selectionChanged()
+}
+
+// modifySteps are the granularities of Selection.modify.
+var modifySteps = map[string]caretStep{
+	"character": byChar, "word": byWord, "sentence": bySentence, "line": byLine, "paragraph": byParagraph,
+	"lineboundary": toLineEdge, "sentenceboundary": toSentenceEdge, "paragraphboundary": toParagraphEdge, "documentboundary": toEdge,
 }
 
 // ---------------------------------------------------------------------------
 // Bindings
 
 func (c *Context) installSelection() {
-	vm := c.realm
-	rs := c.rangeReg()
+	vm := c.realm()
 	sel := c.defineClass("Selection", nil, nil)
-	rs.selCls = sel
 	get := func(this js.Value) *selectionState {
-		s := c.docSelection()
-		if o, ok := asObj(this); !ok || s.obj == nil || o != s.obj {
+		if o, ok := asObj(this); !ok || o != c.rangeObjs.sel || o == nil {
 			c.throwType("Illegal invocation")
 		}
-		return s
+		return c.docSelection()
 	}
 	object := func() js.Value {
-		s := c.docSelection()
-		if s.obj == nil {
-			s.obj = sel.instance()
+		if c.rangeObjs.sel == nil {
+			c.rangeObjs.sel = sel.instance()
 		}
-		return s.obj.Value()
+		return c.rangeObjs.sel.Value()
 	}
 	inDoc := func(n *html.Node) bool { return c.isConnected(n) }
 	optNode := func(call *js.Call, i int, method string) *html.Node {
@@ -561,6 +434,11 @@ func (c *Context) installSelection() {
 		case s.r == nil:
 			return js.Str("None"), nil
 		case s.r.collapsed():
+			if n := c.fieldInSelection(s); n != nil {
+				if a, b := c.textSelection(n); a != b {
+					break
+				}
+			}
 			return js.Str("Caret"), nil
 		}
 		return js.Str("Range"), nil
@@ -582,7 +460,7 @@ func (c *Context) installSelection() {
 		if s.r == nil || i > 0 {
 			return js.Undefined, js.DOMException("IndexSizeError", "Failed to execute 'getRangeAt' on 'Selection': "+strconv.Itoa(int(i))+" is not a valid index.")
 		}
-		return s.rangeObj.Value(), nil
+		return c.selectionRange().Value(), nil
 	})
 	sel.method("addRange", func(call *js.Call) (js.Value, error) {
 		s := get(call.This())
@@ -772,7 +650,7 @@ func (c *Context) installSelection() {
 		rescope := func(b boundary, end bool) boundary {
 			for {
 				root := rootOf(b.node)
-				host := c.shadowHosts[root]
+				host := c.shadowHosts.get(root)
 				if host == nil || allowed[root] || host.Parent == nil {
 					return b
 				}
@@ -783,9 +661,7 @@ func (c *Context) installSelection() {
 				b = boundary{host.Parent, i}
 			}
 		}
-		st := rs.staticCls.instance()
-		pruneRanges(rs.static, &rs.staticMax)
-		rs.static[weak.Make(st)] = &liveRange{start: rescope(s.r.start, false), end: rescope(s.r.end, true)}
+		st := c.newStaticRange(&liveRange{start: rescope(s.r.start, false), end: rescope(s.r.end, true)})
 		return vm.NewArray(st.Value()).Value(), nil
 	})
 	sel.method("toString", func(call *js.Call) (js.Value, error) {
@@ -793,7 +669,10 @@ func (c *Context) installSelection() {
 		if s.r == nil {
 			return js.Str(""), nil
 		}
-		return js.Str(c.selectionText(s.r)), nil
+		if n := c.fieldInSelection(s); n != nil {
+			return js.Str(c.selectedFieldText(n)), nil
+		}
+		return js.Str(c.renderedRangeText(s.r, false)), nil
 	})
 
 	// WebIDL lengths (required argument counts) of the methods.
@@ -801,11 +680,11 @@ func (c *Context) installSelection() {
 		"setPosition": 1, "extend": 1, "setBaseAndExtent": 4, "selectAllChildren": 1, "containsNode": 1} {
 		c.selSetLength(sel.proto, name, n)
 	}
-	c.selSetLength(rs.rangeCls.proto, "createContextualFragment", 1)
+	c.selSetLength(c.rangeObjs.rangeCls.proto, "createContextualFragment", 1)
 
 	getSelection := func(call *js.Call) (js.Value, error) { return object(), nil }
-	_ = c.window.Set("getSelection", newFn(vm, "getSelection", getSelection))
-	if doc := c.classes["Document"]; doc != nil {
+	_ = c.window().Set("getSelection", newFn(vm, "getSelection", getSelection))
+	if doc := c.classes()["Document"]; doc != nil {
 		doc.method("getSelection", func(call *js.Call) (js.Value, error) {
 			if c.thisNode(call.This()) != c.doc {
 				return js.Null, nil

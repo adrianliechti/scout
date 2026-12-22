@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<title>Collections given again, type names and the members of performance entries</title>
+<div id=d class="a b"><p class=a name=n>x<i class=a></i></p></div><form name=n></form>
+<script type="text/plain" id=check>
+(() => {
+  const out = [], d = document.getElementById('d');
+  const same = (what, f) => out.push(what + ' ' + (f() === f()));
+  same('document tag', () => document.getElementsByTagName('p'));
+  same('document tag *', () => document.getElementsByTagName('*'));
+  same('document ns', () => document.getElementsByTagNameNS('*', 'p'));
+  same('document class', () => document.getElementsByClassName('a'));
+  same('document name', () => document.getElementsByName('n'));
+  same('element tag', () => d.getElementsByTagName('i'));
+  same('element ns', () => d.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'i'));
+  same('element class', () => d.getElementsByClassName('a'));
+  same('children', () => d.children);
+  same('childNodes', () => d.childNodes);
+  same('querySelectorAll', () => d.querySelectorAll('i'));
+  out.push('other element ' + (d.getElementsByTagName('i') === document.getElementsByTagName('i')));
+  out.push('other name ' + (d.getElementsByTagName('i') === d.getElementsByTagName('p')));
+  out.push('tag and class ' + (d.getElementsByTagName('a') === d.getElementsByClassName('a')));
+  const kept = d.getElementsByClassName('a'), n = kept.length;
+  d.appendChild(document.createElement('b')).className = 'a';
+  out.push('live ' + n + ' ' + kept.length + ' ' + (kept === d.getElementsByClassName('a')));
+  for (const o of [new XMLSerializer(), new DOMParser(), document.createTreeWalker(d), document.createNodeIterator(d)]) out.push(String(o));
+  performance.mark('m', { detail: 1 }); performance.measure('me', 'm');
+  for (const t of ['navigation', 'visibility-state', 'mark', 'measure']) {
+    const e = performance.getEntriesByType(t)[0];
+    out.push(t + ' ' + Object.keys(e.toJSON()).join());
+  }
+  out.push('one navigation ' + new Set(performance.getEntries().map((e) => e.navigationId)).size + ' ' + typeof performance.getEntries()[0].navigationId);
+  for (const c of [PerformanceEntry, PerformanceResourceTiming, PerformanceNavigationTiming]) out.push(c.name + ' ' + Object.getOwnPropertyNames(c.prototype).join());
+  return out.join('\n');
+})()
+</script>

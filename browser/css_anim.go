@@ -20,18 +20,19 @@ package browser
 // would, so that transitions run even when nothing reads styles.
 //
 // Events are timers: animationstart/animationend and the transition
-// events (animationiteration is not fired).
+// events (animationiteration where a listener waits for it).
 
 import (
 	"hash/fnv"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -42,6 +43,7 @@ type cssAnimState struct {
 	anims     map[cssStyleKey][]*cssAnimation // CSS animations, of elements and their ::before and ::after
 	scheduled bool                            // cssAnimUpdate is queued
 	flushing  bool                            // cssTransFlush is queued
+	watched   bool                            // in Page.effects
 	turn      uint64                          // the page turn turnTime is the frame time of (cssAnimFrame)
 	turnTime  float64
 	turnSet   bool
@@ -54,8 +56,16 @@ type cssAnimState struct {
 	webOf     map[*html.Node][]*cssWebAnim             // web by target, in composite order
 	webSeq    int
 	elems     map[cssStyleKey]*cssAnimElem
-	last      map[*html.Node]*cssElemStyle // before-change styles (transitions)
-	sampled   float64                      // the sample time (timeline ms)
+	gen       int                           // the layoutGen the queued steps are for (checkLayouts)
+	last      map[*html.Node]*cssElemStyle  // before-change styles (transitions)
+	still     map[[2]*cssVals]bool          // pairs of styles between which nothing transitions (cssTransCheck)
+	inherited map[[2]*cssElemStyle][]string // cssInheritedChanges
+	sampled   float64                       // the sample time (timeline ms)
+	behind    int                           // how many elems the last tick left behind (cssUnseen)
+	endless   float64                       // the last sample of an endless animation in view
+	objects   map[*js.Object]*cssAnimObject // what getAnimations returned (css_anim_objects.go)
+	told      callable                      // tells an object that its animation changed
+	transSeq  int                           // the last cssTransition.seq
 }
 
 // cssAnimElem is what the cascade keeps of an element's effects.
@@ -64,6 +74,11 @@ type cssAnimElem struct {
 	animBlock  *cssDeclBlock
 	transBlock *cssDeclBlock
 	sig        uint64 // the effects' state at the last sample (cssAnimTick)
+	// what cssUnseen found last, and for what; behind when the style is of
+	// an older sample
+	unseen, behind bool
+	seenKey        cssUnseenKey
+	seenAt         time.Time
 }
 
 func (c *Context) cssAnims() *cssAnimState {
@@ -119,11 +134,16 @@ func (c *Context) cssAnimPlay(k cssStyleKey, an *cssAnimation) {
 	an.eff.held = false
 	an.eff.pend++
 	seq := an.eff.pend
+	if c.page != nil {
+		c.cssAnimFrame()
+		an.turn = c.page.turn
+	}
 	c.cssAnimPend(func(shift float64) {
 		if an.eff.pend != seq || an.eff.held || an.ended {
 			return
 		}
 		an.eff.start += shift
+		c.cssAnimTold(an.obj, false, 0)
 		c.cssAnimReschedule(k, an)
 		c.cssAnimChanged(k)
 	})
@@ -150,6 +170,14 @@ func (t *cssTiming) activeDuration() float64 {
 		return 0
 	}
 	return t.duration * t.iterations
+}
+
+// elapsedEnd is the elapsedTime of the animationend event, in seconds.
+func (t *cssTiming) elapsedEnd() float64 {
+	if t.duration == 0 || t.iterations == 0 {
+		return 0
+	}
+	return t.duration / 1000 * t.iterations
 }
 
 func (t *cssTiming) endTime() float64 {
@@ -241,15 +269,12 @@ func (t *cssTiming) progress(local float64, backwards bool) (float64, int, bool)
 // cssEffect is a keyframe effect and the time it plays at.
 type cssEffect struct {
 	tm      cssTiming
-	frames  []*cssFrame // by offset
-	props   []string    // the animated longhands
-	defEase *cssEasing  // the easing of keyframes without one
-	start   float64     // timeline ms: local time = (now - start) * rate
-	hold    float64     // the local time while held
-	held    bool
-	rate    float64
-	idle    bool // no current time: no value
-	pend    int  // bumped when it plays: its start waits for the next frame (cssAnimPend)
+	frames  []*cssFrame     // by offset
+	props   []string        // the animated longhands
+	reach   *cssEffectReach // what they change (cssEffect.reaches), once asked
+	defEase *cssEasing      // the easing of keyframes without one
+	cssClock
+	pend int // bumped when it plays: its start waits for the next frame (cssAnimPend)
 	// the base style the keyframes' values were computed with
 	cBase   []cssMatched
 	cParent *cssElemStyle
@@ -262,16 +287,6 @@ type cssFrame struct {
 	eased  bool // the keyframe sets its own easing
 	block  *cssDeclBlock
 	es     *cssElemStyle // computes its values (cssFrameValue)
-}
-
-func (e *cssEffect) local(now float64) (float64, bool) {
-	switch {
-	case e.idle:
-		return 0, false
-	case e.held:
-		return e.hold, true
-	}
-	return (now - e.start) * e.rate, true
 }
 
 // state is the effect's phase at now, with now when its value changes
@@ -449,7 +464,7 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 		if before == nil {
 			before = a.last[n]
 		}
-		if before == nil || old != nil && cssSameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
+		if before == nil || old != nil && old.changed == nil && cssSameMatched(old.baseMatched(), es.matched) && st.sameInherited(old, es) {
 			a.last[n] = es
 			return
 		}
@@ -458,7 +473,14 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 		ae = &cssAnimElem{}
 		a.elems[k] = ae
 	}
+	// without effects, the values to compare are the element's, which it may
+	// share with others
+	c.cssShare(st, es)
 	base, now := c.cssAnimSample(a, k, ae, es)
+	if base.vals == nil {
+		es.values()
+		base.vals = es.vals
+	}
 	if trans || len(a.trans[n]) > 0 {
 		c.cssTransCheck(es, old, base, ae, now)
 	}
@@ -470,15 +492,17 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 	}
 	ae.transBlock = cssAnimBlockFor(ae.transBlock, tv)
 	es.base = es.matched
-	m := make([]cssMatched, len(es.matched), len(es.matched)+2)
-	copy(m, es.matched)
-	if ae.animBlock != nil {
-		m = append(m, cssMatched{block: ae.animBlock, anim: cssOriginAnimation})
+	if ae.animBlock != nil || ae.transBlock != nil {
+		m := make([]cssMatched, len(es.matched), len(es.matched)+2)
+		copy(m, es.matched)
+		if ae.animBlock != nil {
+			m = append(m, cssMatched{block: ae.animBlock, anim: cssOriginAnimation})
+		}
+		if ae.transBlock != nil {
+			m = append(m, cssMatched{block: ae.transBlock, anim: cssOriginTransition})
+		}
+		es.matched, es.vals = m, nil
 	}
-	if ae.transBlock != nil {
-		m = append(m, cssMatched{block: ae.transBlock, anim: cssOriginTransition})
-	}
-	es.matched = m
 	if trans {
 		a.last[n] = es
 	} else {
@@ -526,6 +550,13 @@ func (c *Context) cssAnimSample(a *cssAnimState, k cssStyleKey, ae *cssAnimElem,
 		base = &cssElemStyle{n: k.n, pseudo: k.pseudo, matched: es.matched, parent: es.parent}
 		ae.base = base
 	}
+	ae.animBlock = cssAnimBlockFor(ae.animBlock, c.cssAnimValues(a, k, base, now))
+	return base, now
+}
+
+// cssAnimValues are the values k's animations give its properties at now,
+// over base.
+func (c *Context) cssAnimValues(a *cssAnimState, k cssStyleKey, base *cssElemStyle, now float64) map[string]string {
 	vals := map[string]string{}
 	for _, an := range a.anims[k] {
 		c.cssEffectValues(&an.eff, base, now, vals)
@@ -533,8 +564,7 @@ func (c *Context) cssAnimSample(a *cssAnimState, k cssStyleKey, ae *cssAnimElem,
 	for _, w := range c.cssWebAnimsOf(k.n, k.pseudo) {
 		c.cssEffectValues(&w.eff, base, now, vals)
 	}
-	ae.animBlock = cssAnimBlockFor(ae.animBlock, vals)
-	return base, now
+	return vals
 }
 
 // cssAnimBlockFor returns a block of the values, prev when it has them.
@@ -602,7 +632,8 @@ func (c *Context) cssAnimTick(st *cssState) {
 	if now == a.sampled {
 		return
 	}
-	a.sampled = now
+	a.sampled, a.behind = now, 0
+	unseen := c.newUnseen(a, now)
 	for k, ae := range a.elems {
 		if !c.isConnected(k.n) {
 			delete(a.elems, k)
@@ -613,10 +644,27 @@ func (c *Context) cssAnimTick(st *cssState) {
 		}
 		sig := c.cssAnimSig(k, now)
 		if sig != ae.sig {
+			if ae.behind = unseen.skips(k, ae); ae.behind {
+				a.behind++
+				continue
+			}
 			ae.sig = sig
+			if c.cssAnimSame(k, ae, now) {
+				continue
+			}
 			c.cssAnimDrop(st, k)
 		}
 	}
+}
+
+// cssAnimSame reports whether k's animations give the values at now that its
+// style was computed with: a blinking caret's most of the time.
+func (c *Context) cssAnimSame(k cssStyleKey, ae *cssAnimElem, now float64) bool {
+	a := c.css.anim
+	if ae.base == nil || ae.animBlock == nil || len(a.trans[k.n]) > 0 {
+		return false
+	}
+	return cssAnimBlockFor(ae.animBlock, c.cssAnimValues(a, k, ae.base, now)) == ae.animBlock
 }
 
 // cssAnimSig hashes the state of an element's (or pseudo-element's)
@@ -643,8 +691,8 @@ func (c *Context) cssAnimSig(k cssStyleKey, now float64) uint64 {
 		return h.Sum64()
 	}
 	for _, t := range a.trans[k.n] {
-		if now >= t.start && now < t.start+t.duration {
-			put(cssPhaseActive, now)
+		if at := t.at(now); at >= t.start && at < t.start+t.duration {
+			put(cssPhaseActive, at)
 		} else {
 			put(cssPhaseBefore, 0)
 		}
@@ -658,6 +706,9 @@ func (c *Context) cssAnimSig(k cssStyleKey, now float64) uint64 {
 func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 	n := k.n
 	deep := false
+	for _, es := range [...]*cssElemStyle{st.styles[n], st.staleStyles[n]} {
+		deep = deep || es != nil && es.vals != nil && es.vals.given
+	}
 	a := st.anim
 	if ae := a.elems[k]; ae != nil && k.pseudo == "" {
 		for _, b := range [2]*cssDeclBlock{ae.animBlock, ae.transBlock} {
@@ -692,7 +743,7 @@ func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 		walk = func(e *html.Node) {
 			if e.Type == html.ElementNode {
 				st.dropKept(e)
-				if sr := c.shadowRoots[e]; sr != nil {
+				if sr := c.shadowRoots.get(e); sr != nil {
 					walk(sr)
 				}
 			}
@@ -716,6 +767,7 @@ func (c *Context) cssAnimChanged(k cssStyleKey) {
 	if a.elems[k] == nil {
 		a.elems[k] = &cssAnimElem{}
 	}
+	a.elems[k].seenAt = time.Time{}
 	c.cssAnimDrop(st, k)
 }
 
@@ -731,6 +783,14 @@ type cssAnimation struct {
 	started bool
 	ended   bool
 	timer   int
+	ease    string  // animation-timing-function
+	paused  bool    // by animation-play-state
+	iter    float64 // the last iteration that began
+	turn    uint64  // the page turn it was played or paused in: it is pending until the next
+	obj     *cssAnimObject
+	// a script plays and pauses it, set its timing, its keyframes: the
+	// style's no longer count
+	scripted, timed, framed bool
 }
 
 // cssAnimSeen is the computed style an element's animations were
@@ -746,17 +806,22 @@ func (c *Context) cssAnimSchedule() {
 	if c.page == nil || c.disposed {
 		return
 	}
-	c.cssTransFlushSchedule()
 	st := c.cssState()
-	if !st.animRules && (st.anim == nil || len(st.anim.anims) == 0) {
+	anims := st.animRules || st.anim != nil && len(st.anim.anims) > 0
+	if !anims && !st.transRules {
 		return
 	}
 	a := c.cssAnims()
-	if a.scheduled {
+	if !a.watched {
+		a.watched = true
+		c.page.effects = append(c.page.effects, c)
+	}
+	c.cssTransFlushSchedule()
+	if !anims || a.scheduled {
 		return
 	}
 	a.scheduled = true
-	c.page.post(func() {
+	c.post(func() {
 		if a.scheduled && !c.disposed {
 			c.cssAnimRunUpdate(a)
 		}
@@ -808,62 +873,62 @@ func (c *Context) cssAnimCandidates(n *html.Node, want [len(cssAnimPseudos)]bool
 // cssAnimPseudos are the pseudo-elements CSS animations run on.
 var cssAnimPseudos = [...]string{"", "before", "after"}
 
+// cssAnimTree is a tree cssAnimUpdate looks at.
+type cssAnimTree struct {
+	root *html.Node
+	sc   *cssScope
+	m    *selMatcher // (one for the tree: it caches only per node)
+}
+
 // cssAnimUpdate starts the animations elements gained and cancels the ones
-// they lost.
+// they lost: of the elements styled anew since the last time, or of all.
 func (c *Context) cssAnimUpdate() {
 	a := c.cssAnims()
-	st := c.cssState()
+	st := c.cssValidateCache()
 	found := map[cssStyleKey]bool{}
+	nodes, all := st.animDirty.take()
+	if !all {
+		trees := map[*html.Node]*cssAnimTree{}
+		var parent *html.Node // the last element's, and its tree
+		var t *cssAnimTree
+		for _, n := range nodes {
+			if n.Parent == nil {
+				continue
+			}
+			if n.Parent != parent {
+				parent = n.Parent
+				root, ok := rootOf(n), false
+				if t, ok = trees[root]; !ok {
+					if c.isConnected(root) {
+						t = &cssAnimTree{root: root, sc: c.cssScopeFor(root)}
+					}
+					trees[root] = t
+				}
+			}
+			if t != nil {
+				c.cssAnimVisit(st, n, t, found)
+			}
+		}
+		for k, list := range a.anims {
+			switch {
+			case found[k]:
+			case c.isConnected(k.n):
+				c.cssAnimElement(k, rootOf(k.n))
+			default:
+				c.cssAnimSet(k, nil, list, false)
+			}
+		}
+		return
+	}
 	var visit func(root *html.Node)
 	visit = func(root *html.Node) {
-		sc := c.cssScopeFor(root)
-		var m *selMatcher // (one for the tree: it caches only per node)
+		t := &cssAnimTree{root: root, sc: c.cssScopeFor(root)}
 		for n := root.FirstChild; n != nil; {
 			skip := false // the subtree: nothing in it is rendered
 			if n.Type == html.ElementNode {
-				// a style computed since the last change answers without
-				// matching (most are: a mutation drops few)
-				es := st.styles[n]
-				if es != nil && c.cssGet(es, "display") == "none" {
-					skip = true
-				} else {
-					if sr := c.shadowRoots[n]; sr != nil {
+				if skip = !c.cssAnimVisit(st, n, t, found); !skip {
+					if sr := c.shadowRoots.get(n); sr != nil {
 						visit(sr)
-					}
-					var cand, match [len(cssAnimPseudos)]bool
-					any := false
-					for i, p := range cssAnimPseudos {
-						kes := es
-						if p != "" {
-							kes = st.pseudoStyles[n][p]
-						}
-						switch {
-						case a.anims[cssStyleKey{n, p}] != nil:
-							cand[i] = true
-						case kes != nil:
-							cand[i] = c.cssGet(kes, "animation-name") != "none"
-						default:
-							match[i], any = true, true
-						}
-					}
-					if any && (len(sc.animIdx) > 0 || c.cssInlineBlock(n) != nil) {
-						if m == nil {
-							m = c.newSelMatcher(n, c.doc)
-							if h := c.shadowHosts[root]; h != nil {
-								m.host, m.hostRoot = h, root
-							}
-						}
-						got := c.cssAnimCandidates(n, match, sc, m)
-						for i := range cand {
-							cand[i] = cand[i] || got[i]
-						}
-					}
-					for i, p := range cssAnimPseudos {
-						if cand[i] {
-							k := cssStyleKey{n, p}
-							found[k] = true
-							c.cssAnimElement(k, root)
-						}
 					}
 				}
 			}
@@ -892,6 +957,85 @@ func (c *Context) cssAnimUpdate() {
 			c.cssAnimSet(k, nil, list, c.isConnected(k.n))
 		}
 	}
+}
+
+// cssAnimShadowRules reports whether the sheets of a shadow tree that may
+// style n from inside (:host for a host, ::slotted for what a slot takes),
+// or those of a tree around that may style it as a part, declare
+// animations.
+func (c *Context) cssAnimShadowRules(st *cssState, n *html.Node) bool {
+	animates := func(sr *html.Node) bool { return len(c.cssTreeScope(st, sr).animIdx) > 0 }
+	if hasAttr(n, "part") {
+		for host := c.shadowHosts.get(rootOf(n)); host != nil; host = c.shadowHosts.get(rootOf(host)) {
+			if animates(rootOf(host)) {
+				return true
+			}
+		}
+	}
+	if sr := c.shadowRoots.get(n); sr != nil && animates(sr) {
+		return true
+	}
+	for n != nil && n.Parent != nil && c.shadowRoots.get(n.Parent) != nil {
+		if animates(c.shadowRoots.get(n.Parent)) {
+			return true
+		}
+		n = c.assignedSlot(n)
+	}
+	return false
+}
+
+// cssAnimVisit reconciles the animations of an element and its
+// pseudo-elements, noting in found those that have some. It reports false
+// for an element that is not rendered.
+func (c *Context) cssAnimVisit(st *cssState, n *html.Node, t *cssAnimTree, found map[cssStyleKey]bool) bool {
+	// a style computed since the last change answers without matching (most
+	// are: a mutation drops few)
+	es := st.styles[n]
+	if es != nil && c.cssGet(es, "display") == "none" {
+		return false
+	}
+	a := st.anim
+	var cand, match [len(cssAnimPseudos)]bool
+	any := false
+	for i, p := range cssAnimPseudos {
+		kes := es
+		if p != "" {
+			kes = st.pseudoStyles[n][p]
+		}
+		switch {
+		case a.anims[cssStyleKey{n, p}] != nil:
+			cand[i] = true
+		case kes != nil:
+			cand[i] = c.cssGet(kes, "animation-name") != "none"
+		default:
+			match[i], any = true, true
+		}
+	}
+	if any && (len(t.sc.animIdx) > 0 || c.cssInlineBlock(n) != nil) {
+		if t.m == nil {
+			t.m = c.newSelMatcher(n, c.doc)
+			if h := c.shadowHosts.get(t.root); h != nil {
+				t.m.host, t.m.hostRoot = h, t.root
+			}
+		}
+		got := c.cssAnimCandidates(n, match, t.sc, t.m)
+		for i := range cand {
+			cand[i] = cand[i] || got[i]
+		}
+	}
+	if any && c.cssAnimShadowRules(st, n) {
+		for i := range cand {
+			cand[i] = cand[i] || match[i]
+		}
+	}
+	for i, p := range cssAnimPseudos {
+		if cand[i] {
+			k := cssStyleKey{n, p}
+			found[k] = true
+			c.cssAnimElement(k, t.root)
+		}
+	}
+	return true
 }
 
 // cssAnimElement reconciles the animations of an element (or of its
@@ -983,13 +1127,17 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 		default:
 			tm.fill = "none"
 		}
-		defEase, _ := cssParseEasing(pick(easings, i))
+		ease := cssEaseText(pick(easings, i))
+		defEase, _ := cssParseEasing(ease)
 		paused := pick(states, i) == "paused"
 		if cur == nil {
-			cur = &cssAnimation{name: name, nth: nth}
+			cur = &cssAnimation{name: name, nth: nth, ease: ease, paused: paused}
 			cur.eff.rate = 1
 			if paused {
 				cur.eff.held, cur.eff.hold = true, 0
+				if c.page != nil {
+					cur.turn = c.page.turn
+				}
 			} else {
 				c.cssAnimPlay(k, cur)
 			}
@@ -998,24 +1146,36 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 			c.cssAnimStart(k, cur)
 			changed = true
 		} else {
-			timingChanged := cur.eff.tm != tm || cur.eff.defEase != defEase && !cssSameEasing(cur.eff.defEase, defEase)
+			timingChanged := !cur.timed && cur.eff.tm != tm || cur.eff.defEase != defEase && !cssSameEasing(cur.eff.defEase, defEase)
+			retimed := timingChanged
 			if timingChanged {
-				cur.eff.tm, cur.eff.defEase = tm, defEase
+				if !cur.timed {
+					cur.eff.tm = tm
+				}
+				cur.eff.defEase, cur.ease = defEase, ease
 				changed = true
 			}
-			if cur.rule != rule || cur.version != version {
+			if !cur.framed && (cur.rule != rule || cur.version != version) {
 				if c.cssAnimFrames(cur, rule, version) {
-					changed = true
+					changed, retimed = true, true
 				}
 			}
 			switch {
+			case cur.scripted || cur.eff.idle || paused == cur.paused:
 			case paused && !cur.eff.held:
 				l, _ := cur.eff.local(c.cssAnimFrameStart())
 				cur.eff.held, cur.eff.hold = true, l
+				if c.page != nil {
+					cur.turn = c.page.turn
+				}
 				changed, timingChanged = true, true
 			case !paused && cur.eff.held:
 				c.cssAnimPlay(k, cur)
 				changed, timingChanged = true, true
+			}
+			cur.paused = paused
+			if timingChanged || retimed {
+				c.cssAnimTold(cur.obj, retimed, 0)
 			}
 			if timingChanged {
 				c.cssAnimReschedule(k, cur)
@@ -1102,7 +1262,7 @@ func (c *Context) cssAnimFrames(an *cssAnimation, rule *cssRule, version int) bo
 	if same && len(props) == len(an.eff.props) {
 		return false
 	}
-	an.eff.frames, an.eff.props = frames, props
+	an.eff.frames, an.eff.props, an.eff.reach = frames, props, nil
 	an.eff.cBase, an.eff.cParent = nil, nil
 	return true
 }
@@ -1117,7 +1277,7 @@ func (c *Context) cssKeyframesRule(root *html.Node, name string) *cssRule {
 				return ks[i]
 			}
 		}
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}
@@ -1146,11 +1306,10 @@ func (c *Context) cssAnimSet(k cssStyleKey, next, old []*cssAnimation, events bo
 			c.clearTimer(o.timer)
 			o.timer = 0
 		}
-		if events && !o.ended && o.started {
-			l, _ := o.eff.local(c.cssAnimFrame())
-			elapsed := math.Max(0, l-o.eff.tm.delay) / 1000
-			c.cssAnimEvent(k, "animationcancel", o.name, math.Round(elapsed*1e6)/1e6)
+		if events {
+			c.cssAnimCancelEvent(k, o)
 		}
+		c.cssAnimTold(o.obj, false, cssAnimCanceled)
 	}
 	if len(next) == 0 {
 		delete(a.anims, k)
@@ -1161,6 +1320,24 @@ func (c *Context) cssAnimSet(k cssStyleKey, next, old []*cssAnimation, events bo
 	if dropped {
 		c.cssAnimChanged(k)
 	}
+}
+
+// cssAnimCancelEvent fires animationcancel, in a task of its own, for an
+// animation whose start event fired, or would have in the frames it had.
+func (c *Context) cssAnimCancelEvent(k cssStyleKey, an *cssAnimation) {
+	l, ok := an.eff.local(c.cssAnimFrame())
+	tm := an.eff.tm
+	if an.ended || !an.started && (!ok || an.turn == 0 || l <= math.Max(0, tm.delay)) {
+		return
+	}
+	started := an.started
+	c.addTimer(newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
+		if !started {
+			c.cssAnimEvent(k, "animationstart", an.name, math.Max(-tm.delay, 0)/1000)
+		}
+		c.cssAnimEvent(k, "animationcancel", an.name, math.Round(math.Max(0, l-tm.delay)*1000)/1e6)
+		return js.Undefined, nil
+	}), 0, false, nil)
 }
 
 // cssAnimStart schedules an animation's start and end events.
@@ -1175,7 +1352,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 		c.clearTimer(an.timer)
 		an.timer = 0
 	}
-	if an.ended {
+	if an.ended || an.eff.idle {
 		return
 	}
 	tm := &an.eff.tm
@@ -1189,33 +1366,57 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 				c.cssAnimEvent(k, "animationstart", an.name, math.Max(-tm.delay, 0)/1000)
 				if ph == cssPhaseAfter {
 					an.ended = true
-					c.cssAnimEvent(k, "animationend", an.name, tm.activeDuration()/1000)
+					c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 				}
+			})
+		} else if an.started && ph == cssPhaseAfter {
+			c.cssAnimTimer(an, 0, func() {
+				an.ended = true
+				c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 			})
 		}
 		return
 	}
+	rate := an.eff.rate
+	if rate <= 0 {
+		return // (it goes back: to its start)
+	}
 	if !an.started {
 		elapsedStart := math.Max(-tm.delay, 0)
-		c.cssAnimTimer(an, math.Max(tm.delay-l, 0), func() {
+		c.cssAnimTimer(an, math.Max(tm.delay-l, 0)/rate, func() {
 			an.started = true
 			c.cssAnimEvent(k, "animationstart", an.name, elapsedStart/1000)
 			c.cssAnimReschedule(k, an)
 		})
 		return
 	}
+	active := tm.activeDuration()
+	if tm.duration > 0 && c.cssAnimWantsIteration() {
+		n := math.Max(an.iter, math.Floor((l-tm.delay)/tm.duration)) + 1
+		if next := n * tm.duration; next < active {
+			c.cssAnimTimer(an, math.Max(tm.delay+next-l, 0)/rate, func() {
+				// (iterations shorter than the timer's delay go by unsaid)
+				l, _ := an.eff.local(c.cssAnimFrame())
+				an.iter = math.Max(n, math.Min(math.Floor((l-tm.delay)/tm.duration), math.Ceil(tm.iterations)-1))
+				c.cssAnimEvent(k, "animationiteration", an.name, an.iter*(tm.duration/1000))
+				if an.timer == 0 {
+					c.cssAnimReschedule(k, an)
+				}
+			})
+			return
+		}
+	}
 	if math.IsInf(tm.iterations, 1) {
 		return
 	}
-	active := tm.activeDuration()
-	c.cssAnimTimer(an, math.Max(tm.delay+active-l, 0), func() {
+	c.cssAnimTimer(an, math.Max(tm.delay+active-l, 0)/rate, func() {
 		an.ended = true
-		c.cssAnimEvent(k, "animationend", an.name, active/1000)
+		c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 	})
 }
 
 func (c *Context) cssAnimTimer(an *cssAnimation, ms float64, fn func()) {
-	f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		an.timer = 0
 		fn()
 		return js.Undefined, nil
@@ -1249,7 +1450,7 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 		for _, k := range c.cssScopeFor(r).keyframes {
 			out[cssAnimName(k.name)] = true
 		}
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}
@@ -1311,9 +1512,14 @@ type cssTransition struct {
 	duration float64 // ms
 	delay    float64 // ms, as specified (events' elapsedTime)
 	easing   *cssEasing
+	ease     string // easing as the style has it
 	timer    int
 	run      bool // transitionrun dispatched
 	started  bool // transitionstart dispatched
+	seq      int  // those that started together have the same
+	turn     uint64
+	clock    *cssClock // the time a script made it play at (at)
+	obj      *cssAnimObject
 }
 
 // cssTransList is an element's transition-* lists.
@@ -1327,19 +1533,64 @@ type cssTransList struct {
 
 func (l *cssTransList) match(prop string) int {
 	for i := len(l.props) - 1; i >= 0; i-- {
-		p := l.props[i]
-		if p == "all" || p == prop {
+		if p := l.props[i]; p == "all" || p == prop || slices.Contains(cssTransLonghands(p), prop) {
 			return i
-		}
-		if longs := cssLeafLonghands(p); longs != nil {
-			for _, x := range longs {
-				if x == prop {
-					return i
-				}
-			}
 		}
 	}
 	return -1
+}
+
+// cssTransLonghands lists the longhands a name in transition-property is
+// about: those of a shorthand, and physical ones for logical ones.
+func cssTransLonghands(name string) []string {
+	if v, ok := cssTransLonghandsOf.Load(name); ok {
+		return v.([]string)
+	}
+	var out []string
+	var add func(name string, depth int)
+	add = func(name string, depth int) {
+		if n := cssCanonicalProperty(name); n != "" {
+			name = n // (-webkit-transform)
+		}
+		if l := cssLogicalToPhysical[name]; l != "" {
+			name = l
+		}
+		subs := cssLeafLonghands(name)
+		if subs == nil {
+			subs = cssBlockShorthands[name]
+		}
+		if len(subs) == 0 || depth > 3 {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+			return
+		}
+		for _, s := range subs {
+			add(s, depth+1)
+		}
+	}
+	add(name, 0)
+	if cssProps[name] != nil {
+		cssTransLonghandsOf.Store(name, out) // (as many as there are properties)
+	}
+	return out
+}
+
+var cssTransLonghandsOf sync.Map
+
+// cssIsCurrentColor reports whether a color computes to currentcolor. It
+// follows the element's color then, and does not transition itself.
+func (c *Context) cssIsCurrentColor(es *cssElemStyle, prop string) bool {
+	if info := cssProps[prop]; info == nil || info.kind != pkColor || prop == "color" {
+		return false
+	}
+	v, _, inherit := c.cssSpecified(es, prop)
+	if inherit {
+		v = c.cssGet(es, prop)
+	} else if v == "" {
+		v = cssInitial(prop)
+	}
+	return strings.EqualFold(v, "currentcolor")
 }
 
 // cssTransCheck starts, reverses and cancels transitions as the style
@@ -1366,6 +1617,7 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		}
 		return
 	}
+	moved := false // something starts, or may on another element
 	list := cssTransList{
 		props:     cssAnimList(c.cssGet(after, "transition-property")),
 		durations: cssAnimList(c.cssGet(after, "transition-duration")),
@@ -1401,6 +1653,25 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 			}
 		}
 	}
+	// elements that share both styles' values start the same transitions,
+	// mostly none: they are compared once
+	still := [2]*cssVals{before.vals, base.vals}
+	if len(running) == 0 && len(animated) == 0 && before.vals != nil {
+		if a.still[still] {
+			return
+		}
+		defer func() {
+			if !moved {
+				if a.still == nil || len(a.still) > 1<<12 {
+					a.still = map[[2]*cssVals]bool{}
+				}
+				a.still[still] = true
+			}
+		}()
+	} else {
+		moved = true
+	}
+	a.transSeq++
 	for _, prop := range c.cssTransCandidates(es, before, base, &list) {
 		if animated[prop] || !cssAnimatable(prop) {
 			continue
@@ -1411,29 +1682,41 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		}
 		dur := cssSeconds(pick(list.durations, i)) * 1000
 		delay := cssSeconds(pick(list.delays, i)) * 1000
-		ease, _ := cssParseEasing(pick(list.easings, i))
+		easing := cssEaseText(pick(list.easings, i))
+		ease, _ := cssParseEasing(easing)
 		discrete := pick(list.behaviors, i) == "allow-discrete"
-		to := c.cssGet(after, prop)
+		combined := math.Max(dur, 0) + delay
 		run := a.trans[n][prop]
+		if run == nil && combined <= 0 {
+			continue
+		}
+		to := c.cssGet(after, prop)
+		// a value inherited from an element in transition is the one it ends
+		// at, and starts one of its own when that does
+		up, animates := c.cssAncestorAnimates(n, prop)
+		moved = moved || animates
+		if animates && up != nil {
+			if _, _, inherits := c.cssSpecified(after, prop); inherits {
+				to = up.to
+				animates = up.start-up.delay != now
+			}
+		}
 		var from string
 		if run != nil {
 			from, _ = c.cssTransValue(run, base, now)
 		} else {
-			if c.cssAncestorAnimates(n, prop) {
-				continue
-			}
 			from = c.cssBeforeValue(before, base, prop)
-		}
-		combined := math.Max(dur, 0) + delay
-		if run == nil {
-			if from == to || combined <= 0 {
+			if from == to || animates || c.cssIsCurrentColor(before, prop) && c.cssIsCurrentColor(after, prop) {
 				continue
 			}
+		}
+		if run == nil {
 			if _, ok := c.cssInterpolate(base, prop, from, to, 0.5); !ok && !discrete {
 				continue
 			}
+			moved = true
 			c.cssTransStart(n, &cssTransition{prop: prop, from: from, to: to, revFrom: from, shorten: 1,
-				start: now + delay, duration: dur, delay: delay, easing: ease})
+				start: now + delay, duration: dur, delay: delay, easing: ease, ease: easing})
 			continue
 		}
 		if run.to == to {
@@ -1447,7 +1730,7 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 			// a reversed transition is shorter by what the old one had done
 			p := 0.0
 			if run.duration > 0 {
-				p = math.Max(0, math.Min(1, (now-run.start)/run.duration))
+				p = math.Max(0, math.Min(1, (run.at(now)-run.start)/run.duration))
 			}
 			f := math.Abs(run.easing.at(p, false)*run.shorten + 1 - run.shorten)
 			f = math.Max(0, math.Min(1, f))
@@ -1457,11 +1740,11 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 			}
 			c.cssTransCancel(n, prop)
 			c.cssTransStart(n, &cssTransition{prop: prop, from: from, to: to, revFrom: run.to, shorten: f,
-				start: now + d, duration: dur * f, delay: d, easing: ease})
+				start: now + d, duration: dur * f, delay: d, easing: ease, ease: easing})
 		default:
 			c.cssTransCancel(n, prop)
 			c.cssTransStart(n, &cssTransition{prop: prop, from: from, to: to, revFrom: from, shorten: 1,
-				start: now + delay, duration: dur, delay: delay, easing: ease})
+				start: now + delay, duration: dur, delay: delay, easing: ease, ease: easing})
 		}
 	}
 }
@@ -1496,7 +1779,7 @@ func (c *Context) cssBeforeValue(before, base *cssElemStyle, prop string) string
 		if _, ok := m.block.lookup(prop); m.anim != cssOriginTransition || !ok {
 			continue
 		}
-		tmp := &cssElemStyle{n: before.n, matched: make([]cssMatched, 0, len(before.matched)), parent: before.parent}
+		tmp := &cssElemStyle{n: before.n, matched: make([]cssMatched, 0, len(before.matched)), parent: before.parent, dropped: before.dropped}
 		for j := range before.matched {
 			if j != i {
 				tmp.matched = append(tmp.matched, before.matched[j])
@@ -1519,7 +1802,7 @@ func (c *Context) cssTransFlushSchedule() {
 		return
 	}
 	a.flushing = true
-	c.page.post(func() { c.cssTransFlush(a) })
+	c.post(func() { c.cssTransFlush(a) })
 }
 
 // cssTransFlush is a rendering opportunity of a page with transitions:
@@ -1535,7 +1818,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 	if c.readyState == "loading" {
 		// the first styles once the document is parsed
 		a.flushing = true
-		f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+		f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 			c.cssTransFlush(a)
 			return js.Undefined, nil
 		})
@@ -1543,6 +1826,32 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 		return
 	}
 	st := c.cssValidateCache()
+	defer func() { a.inherited, a.still = nil, nil }()
+	if nodes, all := st.transDirty.take(); !all {
+		rendered := map[*html.Node]bool{c.doc: true}
+		var isRendered func(n *html.Node) bool // connected ones
+		inRendered := func(n *html.Node) bool {
+			p, ok := c.renderParent(n)
+			return ok && p != nil && isRendered(p)
+		}
+		isRendered = func(n *html.Node) bool {
+			r, ok := rendered[n]
+			if !ok {
+				r = inRendered(n) && c.renderedSelfIn(n, true, st)
+				rendered[n] = r
+			}
+			return r
+		}
+		for _, n := range nodes {
+			switch {
+			case !c.isConnected(n):
+				delete(a.last, n)
+			case st.styles[n] == nil && inRendered(n):
+				c.cssStyleOf(n, "")
+			}
+		}
+		return
+	}
 	var walk func(root *html.Node)
 	walk = func(root *html.Node) {
 		for n := root.FirstChild; n != nil; n = n.NextSibling {
@@ -1556,7 +1865,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 			if c.cssGet(es, "display") == "none" {
 				continue
 			}
-			if sr := c.shadowRoots[n]; sr != nil {
+			if sr := c.shadowRoots.get(n); sr != nil {
 				walk(sr)
 			}
 			if !isTag(n, "template") {
@@ -1574,27 +1883,31 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 
 // cssAncestorAnimates reports whether an ancestor's effects set an
 // inherited property: the element's value changes with them, which starts
-// no transition.
-func (c *Context) cssAncestorAnimates(n *html.Node, prop string) bool {
+// no transition. It returns the transition of the nearest one, if that is
+// what sets it.
+func (c *Context) cssAncestorAnimates(n *html.Node, prop string) (*cssTransition, bool) {
 	info := cssProps[prop]
 	if info == nil || !info.inherited {
-		return false
+		return nil, false
 	}
 	a := c.css.anim
-	for e := n.Parent; e != nil; e = e.Parent {
+	for e := c.cssInheritParent(n); e != nil; e = c.cssInheritParent(e) {
 		ae := a.elems[cssStyleKey{n: e}]
 		if ae == nil {
 			continue
 		}
-		for _, b := range [2]*cssDeclBlock{ae.animBlock, ae.transBlock} {
-			if b != nil {
-				if _, ok := b.lookup(prop); ok {
-					return true
-				}
+		if ae.transBlock != nil {
+			if _, ok := ae.transBlock.lookup(prop); ok {
+				return a.trans[e][prop], true
+			}
+		}
+		if ae.animBlock != nil {
+			if _, ok := ae.animBlock.lookup(prop); ok {
+				return nil, true
 			}
 		}
 	}
-	return false
+	return nil, false
 }
 
 // cssTransCandidates lists the properties whose value may differ between
@@ -1616,15 +1929,10 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 		case p == "all":
 			all = true
 		case p == "none":
-		case cssLeafLonghands(p) != nil:
-			for _, l := range cssLeafLonghands(p) {
+		default:
+			for _, l := range cssTransLonghands(p) {
 				add(l)
 			}
-		default:
-			if l, ok := cssLogicalToPhysical[p]; ok && l != "" {
-				p = l
-			}
-			add(p)
 		}
 	}
 	if !all {
@@ -1633,42 +1941,113 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 	addBlock := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
 			if e.shorthand != "" {
-				for _, l := range cssLeafLonghands(e.shorthand) {
+				for _, l := range cssTransLonghands(e.shorthand) {
 					add(l)
 				}
 				continue
 			}
-			if l, ok := cssLogicalToPhysical[e.name]; ok && l != "" {
+			if l := cssLogicalToPhysical[e.name]; l != "" {
 				add(l)
-			}
-			add(e.name)
-		}
-	}
-	bm := before.baseMatched()
-	for _, d := range [2][2][]cssMatched{{bm, base.matched}, {base.matched, bm}} {
-		for _, m := range d[0] {
-			if !cssContainsMatched(d[1], m) {
-				addBlock(m.block)
+			} else {
+				add(e.name)
 			}
 		}
 	}
-	if bp, np := before.parent, base.parent; bp != np {
-		// the inherited values that changed, and the declared ones that
-		// may be relative to them (em, currentcolor)
-		changed := false
-		for _, name := range cssInheritedAnimatable() {
-			if bp == nil || np == nil || c.cssGet(bp, name) != c.cssGet(np, name) {
-				add(name)
-				changed = true
-			}
+	for _, m := range cssMatchedDiff(before.baseMatched(), base.matched) {
+		addBlock(m.block)
+	}
+	// the inherited values that changed, and the declared ones that may be
+	// relative to them (em, currentcolor, var())
+	if ch := c.cssInheritedChanges(before.parent, base.parent); len(ch) > 0 || before.changed != nil {
+		for name := range before.changed {
+			add(name)
 		}
-		if changed {
-			for _, m := range base.matched {
-				addBlock(m.block)
-			}
+		for _, name := range ch {
+			add(name)
+		}
+		for i := range base.matched {
+			addBlock(base.matched[i].block)
 		}
 	}
 	return out
+}
+
+// cssInheritedChanges lists the inherited properties, custom ones included,
+// that have other values in np than in the style bp of the same element. The
+// children of an element ask for the same two (cssAnimState.inherited).
+func (c *Context) cssInheritedChanges(bp, np *cssElemStyle) []string {
+	if bp == np {
+		return nil
+	}
+	if bp == nil || np == nil {
+		return cssInheritedAnimatable()
+	}
+	a := c.cssAnims()
+	k := [2]*cssElemStyle{bp, np}
+	if ch, ok := a.inherited[k]; ok {
+		return ch
+	}
+	// only what the declarations that differ set, and what bp and np inherit
+	// themselves, can change, and what is relative to it
+	may := map[string]bool{}
+	note := func(name string) {
+		if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
+			name = l
+		}
+		if info := cssProps[name]; info != nil && info.inherited || strings.HasPrefix(name, "--") {
+			may[name] = true
+		}
+	}
+	for name := range bp.changed {
+		note(name)
+	}
+	set := func(b *cssDeclBlock) {
+		for _, e := range b.longhands() {
+			note(e.name)
+			if e.shorthand != "" {
+				for _, l := range cssTransLonghands(e.shorthand) {
+					note(l)
+				}
+			}
+			if e.name == "all" {
+				for _, l := range cssInheritedAnimatable() {
+					may[l] = true
+				}
+			}
+		}
+	}
+	diff := cssMatchedDiff(bp.matched, np.matched)
+	for _, m := range diff {
+		set(m.block)
+	}
+	for _, name := range c.cssInheritedChanges(bp.parent, np.parent) {
+		may[name] = true
+	}
+	if len(may) > 0 {
+		for i := range np.matched {
+			set(np.matched[i].block)
+		}
+	}
+	var ch []string
+	for name := range may {
+		same := false
+		if strings.HasPrefix(name, "--") {
+			v, ok := c.cssCustom(bp, name)
+			w, ok2 := c.cssCustom(np, name)
+			same = v == w && ok == ok2
+		} else {
+			same = c.cssGet(bp, name) == c.cssGet(np, name)
+		}
+		if !same {
+			ch = append(ch, name)
+		}
+	}
+	sort.Strings(ch)
+	if a.inherited == nil || len(a.inherited) > 1<<12 {
+		a.inherited = map[[2]*cssElemStyle][]string{}
+	}
+	a.inherited[k] = ch
+	return ch
 }
 
 var cssInheritedAnimatableList []string
@@ -1688,17 +2067,9 @@ func cssInheritedAnimatable() []string {
 	return cssInheritedAnimatableList
 }
 
-func cssContainsMatched(list []cssMatched, m cssMatched) bool {
-	for _, x := range list {
-		if x == m {
-			return true
-		}
-	}
-	return false
-}
-
 // cssTransValue is a transition's value at now; ok false once it is done.
 func (c *Context) cssTransValue(t *cssTransition, base *cssElemStyle, now float64) (string, bool) {
+	now = t.at(now)
 	if now >= t.start+t.duration {
 		return t.to, false
 	}
@@ -1720,15 +2091,21 @@ func (c *Context) cssTransStart(n *html.Node, t *cssTransition) {
 		a.trans[n] = map[string]*cssTransition{}
 	}
 	a.trans[n][t.prop] = t
+	t.seq = a.transSeq
+	if c.page != nil {
+		c.cssAnimFrame()
+		t.turn = c.page.turn
+	}
 	if k := (cssStyleKey{n: n}); a.elems[k] == nil {
 		a.elems[k] = &cssAnimElem{}
 	}
 	c.cssTransSchedule(n, t)
 	c.cssAnimPend(func(shift float64) {
-		if a.trans[n][t.prop] != t {
+		if a.trans[n][t.prop] != t || t.clock != nil {
 			return
 		}
 		t.start += shift
+		c.cssAnimTold(t.obj, false, 0)
 		if t.timer != 0 {
 			c.clearTimer(t.timer)
 			t.timer = 0
@@ -1743,11 +2120,10 @@ func (c *Context) cssTransStart(n *html.Node, t *cssTransition) {
 // at the end.
 func (c *Context) cssTransSchedule(n *html.Node, t *cssTransition) {
 	now := c.now()
-	var at float64
+	at := t.at(now)
 	var fire func()
 	switch {
 	case !t.run:
-		at = now
 		fire = func() {
 			t.run = true
 			c.cssTransEvent(n, "transitionrun", t.prop, math.Max(math.Min(-t.delay, t.duration), 0)/1000)
@@ -1763,12 +2139,17 @@ func (c *Context) cssTransSchedule(n *html.Node, t *cssTransition) {
 		fire = func() {
 			if a := c.css.anim; a.trans[n][t.prop] == t {
 				delete(a.trans[n], t.prop)
+				c.cssAnimTold(t.obj, false, cssAnimDone)
 				c.cssAnimChanged(cssStyleKey{n: n})
 			}
 			c.cssTransEvent(n, "transitionend", t.prop, t.duration/1000)
 		}
 	}
-	f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	wait, ok := t.when(at, now)
+	if !ok {
+		return // (a script holds it)
+	}
+	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		t.timer = 0
 		fire()
 		if a := c.css.anim; a.trans[n][t.prop] == t {
@@ -1776,7 +2157,7 @@ func (c *Context) cssTransSchedule(n *html.Node, t *cssTransition) {
 		}
 		return js.Undefined, nil
 	})
-	t.timer = c.addTimer(f, time.Duration(math.Max(at-now, 0)*float64(time.Millisecond)), false, nil)
+	t.timer = c.addTimer(f, time.Duration(wait*float64(time.Millisecond)), false, nil)
 }
 
 // cssTransCancel removes a running transition (transitioncancel).
@@ -1794,9 +2175,19 @@ func (c *Context) cssTransCancel(n *html.Node, prop string) {
 		c.clearTimer(t.timer)
 		t.timer = 0
 	}
-	if t.run {
-		elapsed := math.Max(0, c.now()-t.start) / 1000
-		f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.cssAnimTold(t.obj, false, cssAnimCanceled)
+	// (the events of the frames it had fire first)
+	at := t.at(c.cssAnimFrame())
+	if run, started := t.run, t.started; run || t.clock == nil && at > t.start-t.delay {
+		elapsed := math.Max(0, at-t.start) / 1000
+		f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
+			before := math.Max(math.Min(-t.delay, t.duration), 0) / 1000
+			if !run {
+				c.cssTransEvent(n, "transitionrun", prop, before)
+			}
+			if !started && at >= t.start {
+				c.cssTransEvent(n, "transitionstart", prop, before)
+			}
 			c.cssTransEvent(n, "transitioncancel", prop, elapsed)
 			return js.Undefined, nil
 		})
@@ -1808,8 +2199,9 @@ func (c *Context) cssTransCancel(n *html.Node, prop string) {
 func (c *Context) cssTransExpire(n *html.Node, now float64) {
 	a := c.css.anim
 	for p, t := range a.trans[n] {
-		if now >= t.start+t.duration && t.timer == 0 {
+		if t.at(now) >= t.start+t.duration && t.timer == 0 {
 			delete(a.trans[n], p)
+			c.cssAnimTold(t.obj, false, cssAnimDone)
 		}
 	}
 	if len(a.trans[n]) == 0 {
@@ -1871,7 +2263,7 @@ func (a *cssAnimState) cssWebIndex(w *cssWebAnim, old *html.Node) {
 		ws := a.webOf[old]
 		for i, x := range ws {
 			if x == w {
-				ws = append(ws[:i:i], ws[i+1:]...)
+				ws = without(ws, i)
 				break
 			}
 		}
@@ -1897,9 +2289,10 @@ func (a *cssAnimState) cssWebIndex(w *cssWebAnim, old *html.Node) {
 
 // installAnimNatives adds the helpers webapis.js uses for Web Animations.
 func (c *Context) installAnimNatives(nat *js.Object) {
+	c.installAnimObjects(nat)
 	// animSync(anim, target, pseudo, frames, timing, startTime, holdTime,
 	// rate): the animation's effect now; a null target removes it.
-	_ = nat.Set("animSync", newFn(c.realm, "animSync", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animSync", newFn(c.realm(), "animSync", func(call *js.Call) (js.Value, error) {
 		obj, ok := asObj(call.Arg(0))
 		if !ok {
 			return js.Undefined, nil
@@ -1954,15 +2347,25 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 	}))
 	// animValues(anim): the property values of an animation's effect now
 	// (commitStyles), as [name, value] pairs.
-	_ = nat.Set("animValues", newFn(c.realm, "animValues", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animValues", newFn(c.realm(), "animValues", func(call *js.Call) (js.Value, error) {
 		obj, ok := asObj(call.Arg(0))
 		a := c.cssAnims()
 		var pairs []js.Value
-		if w := a.web[obj]; ok && w != nil && c.isConnected(w.n) {
-			es := c.cssStyleOf(w.n, "")
-			base := &cssElemStyle{n: w.n, matched: es.baseMatched(), parent: es.parent}
+		var n *html.Node
+		var eff *cssEffect
+		if w := a.web[obj]; ok && w != nil {
+			n, eff = w.n, &w.eff
+		} else if o := a.objects[obj]; ok && o != nil && o.k.pseudo == "" {
+			if n = o.k.n; o.an != nil {
+				eff = &o.an.eff
+			} else if c.isConnected(n) {
+				pairs = append(pairs, c.realm().NewArray(js.Str(o.tr.prop), js.Str(c.cssGet(c.cssStyleOf(n, ""), o.tr.prop))).Value())
+			}
+		}
+		if eff != nil && c.isConnected(n) {
+			es := c.cssStyleOf(n, "")
+			base := &cssElemStyle{n: n, matched: es.baseMatched(), parent: es.parent}
 			vals := map[string]string{}
-			eff := &w.eff
 			// Chrome commits the end values of an effect that has just
 			// reached its end (finish()), filling or not.
 			now := c.cssAnimFrame()
@@ -1982,18 +2385,18 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 			}
 			sort.Strings(names)
 			for _, k := range names {
-				pairs = append(pairs, c.realm.NewArray(js.Str(k), js.Str(vals[k])).Value())
+				pairs = append(pairs, c.realm().NewArray(js.Str(k), js.Str(vals[k])).Value())
 			}
 		}
-		return c.realm.NewArray(pairs...).Value(), nil
+		return c.realm().NewArray(pairs...).Value(), nil
 	}))
 	// animNow(): the document timeline's time, the current frame's.
-	_ = nat.Set("animNow", newFn(c.realm, "animNow", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animNow", newFn(c.realm(), "animNow", func(call *js.Call) (js.Value, error) {
 		return js.Number(c.cssAnimFrame()), nil
 	}))
 	// easingAt(easing, p, before): an easing function's output; NaN for
 	// an invalid easing.
-	_ = nat.Set("easingAt", newFn(c.realm, "easingAt", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("easingAt", newFn(c.realm(), "easingAt", func(call *js.Call) (js.Value, error) {
 		e, ok := cssParseEasing(call.String(0))
 		if !ok {
 			return js.Number(math.NaN()), nil
@@ -2007,7 +2410,7 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 func (c *Context) cssWebFrames(e *cssEffect, v js.Value) {
 	arr, ok := asObj(v)
 	if !ok {
-		e.frames, e.props = nil, nil
+		e.frames, e.props, e.reach = nil, nil, nil
 		return
 	}
 	n := int(toInt(jsGet(arr, "length")))
@@ -2037,7 +2440,7 @@ func (c *Context) cssWebFrames(e *cssEffect, v js.Value) {
 	for _, f := range frames {
 		props = cssFrameProps(f.block, seen, props)
 	}
-	e.frames, e.props = frames, props
+	e.frames, e.props, e.reach = frames, props, nil
 	e.cBase, e.cParent = nil, nil
 }
 

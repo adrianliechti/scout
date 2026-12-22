@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
@@ -50,8 +49,12 @@ type liveParser struct {
 	onDone  func()        // called once the input is parsed and nothing is pending
 	writing int           // >0 while document.write() feeds markup
 	waiting bool          // the pending parsing-blocking script is downloading
-	waitGen int           // counts the waits: a stale wake-up is ignored
-	posted  bool          // a task resumes the parser
+	// sheetWait: the parser inserted a style sheet in the body, which it is
+	// to wait for (cssPauseParser)
+	sheetWait bool
+	yields    bool // it goes on from another task after the pending script
+	waitGen   int  // counts the waits: a stale wake-up is ignored
+	posted    bool // a task resumes the parser
 
 	// inputs counts the writes to the input; specInputs is its value when
 	// the speculative parser last ran (specced), over the same input when
@@ -108,10 +111,11 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 	r := &html.Node{Type: n.Type, Data: n.Data, DataAtom: n.DataAtom, Namespace: n.Namespace}
 	if len(n.Attr) > 0 {
 		r.Attr = append([]html.Attribute(nil), n.Attr...)
+		c.noteEventAttrs(r.Attr)
 	}
 	c.createdIn(lp.doc, r)
 	if r.Type == html.RawNode {
-		c.piTarget[r] = r.Namespace
+		c.piTarget.set(r, r.Namespace)
 		r.Namespace = ""
 	}
 	if r.Type == html.ElementNode {
@@ -121,32 +125,32 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 			// no registry.
 			if is, ok := getAttr(r, "is"); ok && r.Namespace == "" {
 				c.ceInit()
-				c.ce.isValues[r] = is
+				c.ce.isValues.set(r, is)
 			}
 			if !inert {
 				c.elementsCreatedAsync([]*html.Node{r})
 			} else if validCustomElementName(r.Data) && r.Namespace == "" {
-				c.customState[r] = "undefined"
+				c.customState.set(r, "undefined")
 			}
 		} else {
 			r = c.parserCreateElement(r)
 		}
-		if isTag(r, "template") && c.templateContent[r] == nil {
-			c.templateContent[r] = c.newTemplateContent(r)
+		if isTag(r, "template") && c.templateContent.get(r) == nil {
+			c.setTemplateContent(r, c.newTemplateContent(r))
 		}
-		if !lp.fragment && isTag(r, "link") {
-			c.parserLinks[r] = true
+		if !lp.fragment && isTag(r, "link", "style") {
+			c.parserLinks.set(r, true)
 		}
 		if isScriptElement(r) {
-			c.parserScripts[r] = true
-			c.nonAsync[r] = true
+			c.parserScripts.set(r, true)
+			c.nonAsync.set(r, true)
 			if !lp.scripts {
-				c.startedScripts[r] = true
+				c.startedScripts.set(r, true)
 			}
 		}
 		if lp.pos != nil && lp.writing == 0 {
 			if p, ok := lp.pos.handler(r); ok {
-				c.handlerPos[r] = p
+				c.handlerPos.set(r, p)
 			}
 		}
 	}
@@ -164,7 +168,7 @@ func (lp *liveParser) container(n *html.Node) *html.Node {
 	}
 	r := lp.node(n, nil)
 	if isTag(r, "template") {
-		if f := lp.c.templateContent[r]; f != nil {
+		if f := lp.c.templateContent.get(r); f != nil {
 			return f
 		}
 	}
@@ -314,7 +318,7 @@ func (lp *liveParser) attachDSD(parent, n, r *html.Node) bool {
 		return false // the host would be the fragment's root
 	}
 	host := lp.container(parent)
-	if host.Type != html.ElementNode || lp.c.shadowRoots[host] != nil {
+	if host.Type != html.ElementNode || lp.c.shadowRoots.get(host) != nil {
 		return false
 	}
 	root, msg := lp.c.attachShadowRoot(host, shadowInit{mode: mode,
@@ -406,6 +410,9 @@ func (lp *liveParser) flushText() {
 			prev = t.ref.PrevSibling
 		}
 		t.parent.InsertBefore(t.n, t.ref)
+		if isTag(t.parent, "style") {
+			c.cssStyleImports(t.parent, t.data)
+		}
 		c.queueMutation(mutationRecord{typ: "childList", target: t.parent, added: []*html.Node{t.n}, prev: prev, next: t.ref})
 		c.afterInsert([]*html.Node{t.n})
 	})
@@ -450,7 +457,18 @@ func (lp *liveParser) run() {
 			lp.withParser(func() { c.runBlocking(b) })
 			lp.scriptDepth--
 			lp.ps.LeaveScript()
+			if lp.yields {
+				lp.yields = false
+				lp.postResume()
+				return
+			}
 			continue
+		}
+		if lp.sheetWait {
+			if lp.scriptDepth > 0 || lp.wait() {
+				return // (a nested write: the outer parser waits)
+			}
+			lp.sheetWait = false
 		}
 		if lp.main && lp.scriptDepth == 0 && c.page.pendingNav != nil {
 			// A navigation replaces the document after this task: parsing
@@ -464,6 +482,9 @@ func (lp *liveParser) run() {
 		}
 		s, paused := lp.ps.PumpLimit(budget)
 		lp.flushText()
+		if paused && lp.sheetWait && !lp.stopped {
+			continue
+		}
 		if paused && !lp.stopped {
 			if lp.main {
 				// the preload scanner reads the rest of a long document
@@ -505,27 +526,27 @@ func (lp *liveParser) postResume() {
 		return
 	}
 	lp.posted = true
-	lp.c.page.post(func() {
+	lp.c.post(func() {
 		lp.posted = false
 		lp.resume()
 	})
 }
 
-// wait reports whether the pending parsing-blocking script has to wait:
-// for its download, or for style sheets that block scripts. The event loop
+// wait reports whether the pending parsing-blocking script, or the parser
+// after a style sheet in the body, has to wait: for the script's download,
+// or for style sheets that block scripts. The event loop
 // runs meanwhile, and a task resumes the parser once they arrived.
 func (lp *liveParser) wait() bool {
 	c := lp.c
 	var pending []chan struct{}
-	if f := lp.blocking.fetch; f != nil {
+	if b := lp.blocking; b != nil && b.fetch != nil {
 		select {
-		case <-f.done:
+		case <-b.fetch.done:
 		default:
-			pending = append(pending, f.done)
+			pending = append(pending, b.fetch.done)
 		}
 	}
-	pending = append(pending, c.cssScriptBlocking()...)
-	if len(pending) == 0 {
+	if len(pending) == 0 && !c.cssBlocksScripts() {
 		return false
 	}
 	if lp.waiting {
@@ -536,6 +557,9 @@ func (lp *liveParser) wait() bool {
 	}
 	lp.waiting = true
 	lp.waitGen++
+	if len(pending) == 0 {
+		return true // (cssArrived wakes it)
+	}
 	gen := lp.waitGen
 	p := c.page
 	go func() {
@@ -546,7 +570,7 @@ func (lp *liveParser) wait() bool {
 				return
 			}
 		}
-		p.post(func() { lp.wake(gen) })
+		c.post(func() { lp.wake(gen) })
 	}()
 	return true
 }
@@ -567,7 +591,7 @@ func (lp *liveParser) kick() {
 		return
 	}
 	gen := lp.waitGen
-	lp.c.page.post(func() { lp.wake(gen) })
+	lp.c.post(func() { lp.wake(gen) })
 }
 
 // withParser runs fn as the parser: scripts prepared meanwhile report
@@ -595,7 +619,7 @@ func (lp *liveParser) runScript(s *html.Node) {
 	}
 	if lp.pos != nil && lp.writing == 0 && isTag(r, "script") {
 		if p, ok := lp.pos.script(childText(r)); ok {
-			c.scriptPos[r] = p
+			c.scriptPos.set(r, p)
 		}
 	}
 	lp.ps.EnterScript()

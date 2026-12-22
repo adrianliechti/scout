@@ -99,11 +99,20 @@ func (v Value) Object() *Object {
 	return (*Object)(v.p)
 }
 
-func (v Value) obj() *Object        { return (*Object)(v.p) }
-func (v Value) str() *String        { return (*String)(v.p) }
-func (v Value) sym() *Symbol        { return (*Symbol)(v.p) }
-func (v Value) big() *big.Int       { return (*big.Int)(v.p) }
-func (v Value) accessor() *accessor { return (*accessor)(v.p) }
+func (v Value) obj() *Object  { return (*Object)(v.p) }
+func (v Value) str() *String  { return (*String)(v.p) }
+func (v Value) sym() *Symbol  { return (*Symbol)(v.p) }
+func (v Value) big() *big.Int { return (*big.Int)(v.p) }
+func (v Value) accessor() *accessor {
+	a := (*accessor)(v.p)
+	if a != nil && a.lazy != nil {
+		a.lazy.resolve()
+	}
+	return a
+}
+
+// rawAccessor is accessor for code that must not build a LazyGroup.
+func (v Value) rawAccessor() *accessor { return (*accessor)(v.p) }
 
 // Float returns the number payload (only meaningful for numbers).
 func (v Value) Float() float64 { return v.n }
@@ -190,6 +199,8 @@ func strictEquals(a, b Value) bool {
 type accessor struct {
 	get *Object
 	set *Object
+	// lazy builds get and set when one is first needed (lazy_group.go).
+	lazy *LazyGroup
 }
 
 func (a *accessor) getterValue() Value {

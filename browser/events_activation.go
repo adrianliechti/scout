@@ -3,7 +3,7 @@ package browser
 import (
 	"net/http"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Activation behavior hooks of event dispatch (DOM §2.9): a click
@@ -59,15 +59,15 @@ func (c *Context) legacyPreActivation(act *html.Node) (restore func(), changed b
 	}
 	prev := c.isChecked(act)
 	if inputType(act) == "checkbox" {
-		prevIndet := c.indeterminate[act]
+		prevIndet := c.indeterminate.get(act)
 		c.setChecked(act, !prev)
-		delete(c.indeterminate, act)
+		c.indeterminate.del(act)
 		return func() {
 			c.setChecked(act, prev)
 			if prevIndet {
-				c.indeterminate[act] = true
+				c.indeterminate.set(act, true)
 			} else {
-				delete(c.indeterminate, act)
+				c.indeterminate.del(act)
 			}
 		}, true
 	}

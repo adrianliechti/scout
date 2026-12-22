@@ -5,9 +5,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -191,9 +190,8 @@ func (ss *Session) keyDown(c *browser.Context, kb *keyboard, raw string) {
 	k := browser.KeyInit{Key: d.key, Code: d.code, KeyCode: d.keyCode, Text: d.text, Modifiers: kb.mods, Location: d.location}
 	if kb.mods&(modCtrl|modMeta) != 0 {
 		k.Text = ""
-		c.KeyDown(k)
-		if !c.Disposed() {
-			ss.editingCommand(c, strings.ToLower(d.key))
+		if c.KeyDown(k) {
+			c.ClipboardKey(k)
 		}
 		return
 	}
@@ -280,51 +278,6 @@ func activationTarget(c *browser.Context) bool {
 		}
 	}
 	return false
-}
-
-// editingCommand performs the editing shortcuts of Control/Meta + key:
-// select all, copy, cut and paste (with the browser's clipboard).
-func (ss *Session) editingCommand(c *browser.Context, key string) {
-	switch key {
-	case "a":
-		_, _, _ = helperEval(c, `(() => {
-			const e = document.activeElement;
-			if (e && typeof e.select === 'function') { e.select(); return; }
-			const s = window.getSelection && getSelection();
-			if (!s) return;
-			const r = document.createRange();
-			r.selectNodeContents(e && e.isContentEditable ? e : document.body);
-			s.removeAllRanges();
-			s.addRange(r);
-		})()`)
-	case "c", "x":
-		v, _, err := helperEval(c, `(() => {
-			const e = document.activeElement;
-			try {
-				if (e && typeof e.value === 'string' && typeof e.selectionStart === 'number') {
-					return e.value.slice(e.selectionStart, e.selectionEnd);
-				}
-			} catch (x) {}
-			return String(window.getSelection ? getSelection() : '');
-		})()`)
-		if err != nil {
-			return
-		}
-		text := valueString(v)
-		if text == "" {
-			return
-		}
-		ss.b.SetClipboard(text)
-		if key == "x" {
-			bs := browser.KeyInit{Key: "Backspace", Code: "Backspace", KeyCode: 8}
-			c.KeyDown(bs)
-			c.KeyUp(bs)
-		}
-	case "v":
-		if t := ss.b.Clipboard(); t != "" {
-			c.InsertText(t)
-		}
-	}
 }
 
 func valueString(v js.Value) string {

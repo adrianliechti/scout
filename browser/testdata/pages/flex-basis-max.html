@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- flex bases in a container with a max-height, and what fixed bases add to a shrink-to-fit width -->
+<style>p{margin:0;height:50px} .c{display:flex;flex-direction:column}</style>
+<div id=d style="display:grid;grid-template-rows:50%"><div style="overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=e style="display:grid;grid-template-rows:10% 1fr"><div style="overflow:hidden"><p>a</p><p>b</p></div><div>x</div></div>
+<div id=f class=c style="max-height:60px"><div style="flex:1 1 50%;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=g class=c style="max-height:60px"><div style="flex:1 1 auto;height:50%;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=h class=c style="max-height:200px"><div style="flex:1 1 0%;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=i class=c style="max-height:60px"><div style="flex:1 1 0px;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=j class=c style="max-height:60px"><div style="flex:1 1 0px;min-height:30px"><p>a</p><p>b</p></div><div style="flex:none">x</div></div>
+<div id=k class=c style="max-height:60px;min-height:40px"><div style="flex:1 1 0%;min-height:0"><p>a</p></div><div style="flex:none">x</div></div>
+<div id=l style="display:inline-flex"><div style="flex:0 0 0px;min-width:0">abcd</div></div>
+<div id=m style="display:inline-flex"><div style="flex:0 1 10px;min-width:0">abcd</div></div>
+<div id=n style="display:inline-flex"><div style="flex:0 1 10px;overflow:hidden">abcd</div></div>
+<div id=o style="display:inline-flex"><div style="flex:0 1 10px">abcd</div></div>
+<div id=p style="display:inline-flex"><div style="flex:0 1 10px;min-width:5px">abcd</div></div>
+<div id=q style="display:inline-flex"><div style="flex:1 1 0px;min-width:0">abcd</div></div>
+<div id=r style="display:inline-flex"><div style="flex:1 1 10px;overflow:hidden">abcd</div></div>
+<div id=s style="display:inline-flex"><div style="flex:0 0 50%;overflow:hidden">abcd</div></div>
+<div id=t style="display:inline-flex"><div style="flex:0 1 10px;min-width:0"><img width=30 height=5></div></div>
+<div id=u style="display:inline-flex"><div style="flex:0 0 100px;max-width:20px">abcd</div></div>
+<script type="text/plain" id=check>
+[...document.querySelectorAll('body>[id]')].map(d=>d.id+' '+[d,...d.children].map(k=>k.offsetWidth+'x'+k.offsetHeight+'@'+(k.offsetTop-d.offsetTop)).join(' ')).join('\n')
+</script>

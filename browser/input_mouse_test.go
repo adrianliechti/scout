@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // byID returns the element with the given id.
@@ -142,9 +142,9 @@ func TestMouseButtonsAndCapture(t *testing.T) {
 		c.MouseEvent("mouseReleased", m)
 	})
 	expectEval(t, p, [][2]string{
-		{`log.filter(l => !/over|out/.test(l)).join(' ')`, "pointerdown@box mousedown@box selectstart@box pointerup@box mouseup@box auxclick@box " +
-			"pointerdown@box mousedown@box selectstart@box contextmenu@box pointerup@box mouseup@box auxclick@box " +
-			"pointerdown@box mousedown@box selectstart@box pointerup@box mouseup@box"},
+		{`log.filter(l => !/over|out/.test(l)).join(' ')`, "pointerdown@box mousedown@box selectstart@#text pointerup@box mouseup@box auxclick@box " +
+			"pointerdown@box mousedown@box selectstart@#text contextmenu@box pointerup@box mouseup@box auxclick@box " +
+			"pointerdown@box mousedown@box selectstart@#text pointerup@box mouseup@box"},
 		{`evs.filter(e => /down|context|aux/.test(e.type)).map(e => [e.type, e.button, e.buttons, e.which, e.detail].join('/')).join()`,
 			"pointerdown/1/4/2/0,mousedown/1/4/2/1,auxclick/1/0/2/1,pointerdown/2/2/3/0,mousedown/2/2/3/1,contextmenu/2/2/3/0,auxclick/2/0/3/1,pointerdown/0/1/1/0,mousedown/0/1/1/0"},
 	})
@@ -156,10 +156,11 @@ func TestMouseReleaseOutsideViewport(t *testing.T) {
 	for _, tc := range []struct {
 		name, down, during, after string
 	}{
-		{"without capture", "", "pointerleave@menu mouseleave@menu", ""},
+		{"without capture", "", "pointerleave@menu pointerover@HTML<menu mouseleave@menu mouseover@HTML<menu pointermove@HTML mousemove@HTML",
+			"pointerup@HTML mouseup@HTML click@HTML"},
 		{"with capture", "this.setPointerCapture(event.pointerId)",
 			"gotpointercapture@menu pointermove@menu mousemove@menu",
-			"pointerup@menu mouseup@menu lostpointercapture@menu click@menu pointerleave@menu mouseleave@menu"},
+			"pointerup@menu mouseup@menu lostpointercapture@menu click@menu pointerleave@menu pointerover@HTML<menu mouseleave@menu mouseover@HTML<menu"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := inputTestPage(t, `<!doctype html><body style="margin:0">
@@ -187,7 +188,7 @@ func TestMouseReleaseOutsideViewport(t *testing.T) {
 			expectEval(t, p, [][2]string{
 				{"during", tc.during}, {"after", tc.after},
 				{"menu.hasPointerCapture(1) || menu.matches(':hover')", "false"},
-				{`log.filter(e => /^(pointerover|pointerdown|mousedown)@/.test(e)).join(' ')`, "pointerover@other<null pointerdown@other mousedown@other"},
+				{`log.filter(e => /^(pointerover|pointerdown|mousedown)@/.test(e)).join(' ')`, "pointerover@other<HTML pointerdown@other mousedown@other"},
 			})
 		})
 	}

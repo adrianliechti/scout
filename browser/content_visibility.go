@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
-	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -236,18 +234,17 @@ func (c *Context) cvFocusWithin(n *html.Node) bool {
 
 // cvQueueEvent queues a contentvisibilityautostatechange event at n.
 func (c *Context) cvQueueEvent(n *html.Node, skipped bool) {
-	if c.realm == nil {
+	if c.realmIfMade == nil {
 		return
 	}
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !c.isConnected(n) {
-			return js.Undefined, nil
+			return
 		}
 		ev := c.newEventObject("ContentVisibilityAutoStateChangeEvent", "contentvisibilityautostatechange", true, true)
 		c.setEventField(ev, "skipped", skipped)
 		c.dispatch(c.wrap(n).Object(), ev)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // cvSkipped reports whether n's contents are skipped by its
@@ -268,17 +265,16 @@ func (c *Context) cvSkipped(n *html.Node) bool {
 // changes: scout lays pages out on demand, Chrome at every frame.
 func (c *Context) cvFrame() {
 	ly := c.lyState()
-	if !ly.avListen || ly.avFrame || c.disposed || c.realm == nil {
+	if !ly.avListen || ly.avFrame || c.disposed || c.realmIfMade == nil {
 		return
 	}
 	ly.avFrame = true
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(16*time.Millisecond, func() {
 		ly.avFrame = false
 		if !c.disposed && c.doc != nil {
 			c.layoutTree()
 		}
-		return js.Undefined, nil
-	}), 16*time.Millisecond, false, nil)
+	})
 }
 
 // cvListen notes a listener for contentvisibilityautostatechange events.
@@ -311,6 +307,7 @@ func (c *Context) cvFullPage() (restore func()) {
 		if tree == nil {
 			break
 		}
+		tree.UpdateScrollSizes()
 		w, h := max(vw, tree.Width), max(vh, tree.Height)
 		if ly.avView != nil && ly.avView[2] >= w && ly.avView[3] >= h {
 			break

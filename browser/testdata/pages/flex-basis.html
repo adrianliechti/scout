@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- percentage and zero flex bases and heights where the container has no height -->
+<style>p{margin:0;height:50px} .c{display:flex;flex-direction:column}</style>
+<div id=a class=c><div style="flex:1 1 0%;overflow:auto"><p>a</p><p>b</p></div></div>
+<div id=b class=c><div style="flex:1 1 0px;overflow:auto"><p>a</p><p>b</p></div></div>
+<div id=c class=c><div style="flex:1;overflow:auto"><p>a</p><p>b</p></div></div>
+<div id=d class=c><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=e class=c style="min-height:60px"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=f class=c style="min-height:60px"><div style="flex:1;min-height:100%"><p>a</p><p>b</p></div></div>
+<div id=g class=c style="height:60px"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=h class=c style="max-height:60px"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=i style="display:flex"><div class=c style="flex:1"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div></div>
+<div id=j style="display:flex;height:60px"><div class=c style="flex:1"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div></div>
+<div id=k class=c><div style="flex:1 1 calc(0% + 10px);min-height:0"><p>a</p><p>b</p></div></div>
+<div id=l class=c><div style="flex:1 1 50%;min-height:0"><p>a</p><p>b</p></div><div style="flex:1 1 0px"><p>x</div></div>
+<div id=m class=c style="display:inline-flex"><div style="flex:1 1 50%;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=n class=c style="min-height:200px"><div style="flex:1;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=o class=c style="position:absolute"><div style="flex:1;overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=p style="display:grid"><div class=c><div style="flex:1;overflow:hidden"><p>a</p><p>b</p></div></div></div>
+<div id=q class=c style="height:50%"><div style="flex:1;overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=r class=c><div style="flex:1 1 0%;height:30px;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=s class=c><div style="flex:0 1 50%;height:30px;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=t class=c><div style="flex:0 1 0px;height:30px;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=u><div style="height:0%"><p>a</p><p>b</p></div></div>
+<div id=v><div style="max-height:0%"><p>a</p><p>b</p></div></div>
+<div id=w><div style="height:calc(0% + 10px)"><p>a</p><p>b</p></div></div>
+<div id=x style="height:80px"><div style="height:0%"><p>a</p><p>b</p></div></div>
+<div id=y style="display:grid"><div style="height:0%"><p>a</p><p>b</p></div></div>
+<div id=z style="display:grid;grid-template-rows:0%"><div style="overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=A style="display:grid;grid-template-rows:minmax(0%,1fr)"><div style="overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=B class=c><div style="flex:1 1 0%;min-height:0;height:0"><p>a</p><p>b</p></div></div>
+<div id=C class=c style="flex-wrap:wrap"><div style="flex:1 1 0%;min-height:0"><p>a</p><p>b</p></div></div>
+<div id=D class=c style="row-gap:0%"><div style="flex:1 1 0%;min-height:0"><p>a</p><p>b</p></div><div>x</div></div>
+<div id=E style="display:inline-block"><div style="width:0%;overflow:hidden"><p>a</p><p>b</p></div></div>
+<div id=F style="display:inline-block"><img style="height:0%" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/%3E"></div>
+<div id=G style="display:inline-block"><div style="min-width:0%;max-width:0%">abc</div></div>
+<div id=H style="display:flex"><div style="flex:1 1 0%;min-width:0">abc</div><div style="flex:0 0 0%">abcd</div></div>
+<div id=I style="display:inline-flex"><div style="flex:1 1 0%;min-width:0">abc</div><div style="flex:0 0 0%">abcd</div></div>
+<div id=J style="display:inline-flex"><div style="flex:0 0 0%;min-width:0">abc</div><div style="flex:0 0 0px;min-width:0">abcd</div></div>
+<script type="text/plain" id=check>
+[...document.querySelectorAll('body>[id]')].map(d=>d.id+' '+[d,...d.children].map(k=>k.offsetWidth+'x'+k.offsetHeight+'@'+(k.offsetTop-d.offsetTop)).join(' ')).join('\n')
+</script>

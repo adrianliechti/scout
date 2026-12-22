@@ -2,6 +2,9 @@ package browser
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -255,4 +258,39 @@ func TestNoTransitionFromDisplayNone(t *testing.T) {
   c.style.opacity = '1';
   return [a, b, c].map(e => getComputedStyle(e).display + ' ' + getComputedStyle(e).opacity).join(', ');
 })()`, "block 1, block 1, block 0.5"}})
+}
+
+// TestTransitionsLikeChrome runs the scripts in testdata/transitions and
+// compares what they report with what Chrome does: which transitions start
+// when an element's own or inherited values change (inherited.js), which
+// ones each name in transition-property is about (shorthands.js), and the
+// values a quarter into an animation (midpoints.js).
+func TestTransitionsLikeChrome(t *testing.T) {
+	dir := filepath.Join("testdata", "transitions")
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	for _, name := range []string{"inherited", "shorthands", "midpoints"} {
+		t.Run(name, func(t *testing.T) {
+			_, p := newTestPage(t)
+			loadHTML(t, p, read("page.html"))
+			eval(t, p, `window.report = ''; `+strings.TrimSuffix(read(name+".js"), ";")+`.then((v) => report = v, (e) => report = 'error: ' + e)`)
+			for deadline := time.Now().Add(60 * time.Second); eval(t, p, `report`) == "" && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			got, want := strings.Split(eval(t, p, `report`), "\n"), strings.Split(read(name+".txt"), "\n")
+			if len(got) != len(want) {
+				t.Fatalf("%d lines, want %d", len(got), len(want))
+			}
+			for i := range want {
+				if strings.TrimSpace(got[i]) != strings.TrimSpace(want[i]) {
+					t.Errorf("%s\nChrome: %s", got[i], want[i])
+				}
+			}
+		})
+	}
 }

@@ -1,0 +1,36 @@
+open a: a ab | a ab | beforetoggle@a:open blur@f focus@ab toggle@a:open
+hide a: - f | - f | beforetoggle@a:closed blur@ab focus@f toggle@a:closed
+open b: b f | b f | beforetoggle@b:open toggle@b:open
+open a closes b: a ab | a ab | beforetoggle@a:open beforetoggle@b:closed blur@f focus@ab toggle@b:closed toggle@a:open
+open inner: a+i ab | a+i ab | beforetoggle@i:open toggle@i:open
+open by button: a+n ab | a+n ab | beforetoggle@n:open<an beforetoggle@i:closed toggle@i:closed toggle@n:open<an
+open manual: a+n+m ab | a+n+m ab | beforetoggle@m:open toggle@m:open
+open hint: a+n+m+h ab | a+n+m+h ab | beforetoggle@h:open toggle@h:open
+open other hint: a+n+m+h2 ab | a+n+m+h2 ab | beforetoggle@h2:open beforetoggle@h:closed toggle@h:closed toggle@h2:open
+open b: b+m ab | b+m BODY | beforetoggle@b:open beforetoggle@h2:closed beforetoggle@n:closed beforetoggle@a:closed toggle@h2:closed toggle@n:closed toggle@a:closed toggle@b:open blur@ab
+open dialog: m+d db | m+d db | beforetoggle@d:open beforetoggle@b:closed focus@db toggle@d:open toggle@b:closed
+in dialog: m+d+dp db | m+d+dp db | beforetoggle@dp:open toggle@dp:open
+b under dialog: b+m+d db | b+m+d db | beforetoggle@b:open beforetoggle@dp:closed toggle@dp:closed toggle@b:open
+second dialog: m+d+e e | m+d+e e | beforetoggle@e:open beforetoggle@b:closed blur@db focus@e toggle@e:open toggle@b:closed
+show again: m+d+e e | m+d+e e | InvalidStateError
+close e: m+d db | m+d db | beforetoggle@e:closed blur@e focus@db toggle@e:closed close@e
+close d: m BODY | m BODY | beforetoggle@d:closed blur@db toggle@d:closed close@d
+nothing: - BODY | - BODY | beforetoggle@m:closed NotSupportedError toggle@m:closed
+toggle twice: - ab | - BODY | beforetoggle@a:open focus@ab beforetoggle@a:closed toggle@a:closed blur@ab
+show hide show: a ab | a ab | beforetoggle@a:open focus@ab beforetoggle@a:closed beforetoggle@a:open toggle@a:open
+hide, focus elsewhere: - f | - f | beforetoggle@a:closed toggle@a:closed
+nonmodal: e e | e e | beforetoggle@a:open blur@f focus@ab beforetoggle@e:open beforetoggle@a:closed blur@ab focus@e toggle@e:open toggle@a:closed
+nonmodal close: - e | - BODY | beforetoggle@e:closed toggle@e:closed blur@e close@e
+prevented: - BODY | - BODY | beforetoggle@b:open
+dialog prevented: - BODY | - BODY | beforetoggle@e:open
+requestClose: e e | e e | beforetoggle@e:open focus@e cancel@e toggle@e:open
+requestClose again: - BODY | - BODY | cancel@e beforetoggle@e:closed blur@e toggle@e:closed close@e
+value y
+type change: - ab | - BODY | beforetoggle@a:open focus@ab beforetoggle@a:closed toggle@a:closed blur@ab
+manual: a+b ab | a+b ab | beforetoggle@a:open focus@ab beforetoggle@b:open toggle@a:open toggle@b:open
+attribute gone: b ab | b ab | beforetoggle@a:closed toggle@a:closed
+removed: - ab | - ab | 
+hint in auto: i+h ab | i+h ab | beforetoggle@i:open beforetoggle@h:open toggle@i:open toggle@h:open
+detached: i+h ab | i+h ab | InvalidStateError
+source: - ab | - ab | beforetoggle@x:open<f beforetoggle@h:closed beforetoggle@i:closed beforetoggle@x:closed beforetoggle@x:open<o toggle@h:closed toggle@i:closed toggle@x:open<o
+true,none,any,none,zz,closerequest,none

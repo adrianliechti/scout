@@ -1,0 +1,51 @@
+<!DOCTYPE html><meta charset=utf-8><body style="margin:0"><button id=o popovertarget=a>o</button><div id=a popover>a <button id=ab autofocus>x</button><button id=an popovertarget=n>n</button><div id=i popover>in</div></div><div id=n popover>nested by button</div><div id=b popover>b</div><div id=m popover=manual>m</div><div id=h popover=hint>h</div><div id=h2 popover=hint>h2</div><dialog id=d>d<button id=db>y</button><div id=dp popover>dp</div></dialog><dialog id=e>e</dialog><input id=f>
+<script type="text/plain" id=check>
+(async () => { // events, order and focus of popovers and dialogs opened by scripts
+  const out = [], log = [], wait = () => new Promise((ok) => setTimeout(ok, 60)), all = ['a', 'i', 'n', 'b', 'm', 'h', 'h2', 'd', 'dp', 'e'];
+  const els = Object.fromEntries(all.map((x) => [x, document.getElementById(x)])), by = (id) => els[id], open = () => all.filter((x) => by(x).matches(':popover-open') || by(x).open).join('+') || '-', at = () => document.activeElement.id || document.activeElement.tagName;
+  for (const t of ['beforetoggle', 'toggle', 'close', 'cancel', 'focus', 'blur']) addEventListener(t, (e) => { if (e.target.id) log.push(t + '@' + e.target.id + (e.newState ? ':' + e.newState : '') + (e.source ? '<' + e.source.id : '')); }, true);
+  const step = async (name, ...go) => { for (const g of go) { try { g(); } catch (e) { log.push(e.name); } } const now = open() + ' ' + at(); await wait(); out.push(name + ': ' + now + ' | ' + open() + ' ' + at() + ' | ' + ((l) => [...l.filter((x) => !/^close@/.test(x)), ...l.filter((x) => /^close@/.test(x))].join(' '))(log.splice(0))); };
+  f.focus(); log.length = 0;
+  await step('open a', () => a.showPopover());
+  await step('hide a', () => a.hidePopover());
+  await step('open b', () => b.showPopover());
+  await step('open a closes b', () => a.showPopover());
+  await step('open inner', () => i.showPopover());
+  await step('open by button', () => an.click());
+  await step('open manual', () => m.showPopover());
+  await step('open hint', () => h.showPopover());
+  await step('open other hint', () => h2.showPopover());
+  await step('open b', () => b.showPopover());
+  await step('open dialog', () => d.showModal());
+  await step('in dialog', () => dp.showPopover());
+  await step('b under dialog', () => b.showPopover());
+  await step('second dialog', () => e.showModal());
+  await step('show again', () => e.showModal(), () => e.show());
+  await step('close e', () => e.close('r'));
+  await step('close d', () => d.close());
+  await step('nothing', () => m.hidePopover(), () => m.hidePopover(), () => f.showPopover());
+  await step('toggle twice', () => a.showPopover(), () => a.hidePopover());
+  await step('show hide show', () => a.showPopover(), () => a.hidePopover(), () => a.showPopover());
+  f.focus(); log.length = 0;
+  await step('hide, focus elsewhere', () => a.hidePopover());
+  await step('nonmodal', () => a.showPopover(), () => e.show());
+  await step('nonmodal close', () => e.close());
+  b.addEventListener('beforetoggle', (e) => { if (e.newState === 'open') e.preventDefault(); }, { once: true });
+  await step('prevented', () => b.showPopover());
+  e.addEventListener('beforetoggle', (e) => { if (e.newState === 'open') e.preventDefault(); }, { once: true });
+  await step('dialog prevented', () => e.showModal());
+  e.addEventListener('cancel', (e) => e.preventDefault(), { once: true });
+  await step('requestClose', () => e.showModal(), () => e.requestClose('x'));
+  await step('requestClose again', () => e.requestClose('y'));
+  out.push('value ' + e.returnValue);
+  await step('type change', () => a.showPopover(), () => { a.popover = 'manual'; });
+  await step('manual', () => a.showPopover(), () => b.showPopover());
+  await step('attribute gone', () => a.removeAttribute('popover'));
+  await step('removed', () => b.remove());
+  await step('hint in auto', () => i.showPopover(), () => h.showPopover());
+  const x = document.createElement('div'); x.popover = 'auto'; await step('detached', () => x.showPopover());
+  document.body.append(x); x.id = 'x'; await step('source', () => x.showPopover({ source: f }), () => x.togglePopover(false), () => x.togglePopover({ force: true, source: o }));
+  out.push(['closedBy' in e, e.closedBy, (e.setAttribute('closedby', 'ANY'), e.closedBy), (e.closedBy = 'zz', e.closedBy), e.getAttribute('closedby'), (e.showModal(), e.closedBy), (e.close(), e.removeAttribute('closedby'), e.closedBy)].join());
+  return out.join('\n');
+})()
+</script>

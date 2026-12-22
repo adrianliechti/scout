@@ -1,0 +1,20 @@
+<!DOCTYPE html><style>body{margin:8px;font:16px Arial;height:4000px}#wrap{overflow:hidden;width:50px;height:50px;position:relative;transform:translateX(10px)}.b{width:80px;height:40px;margin:0;border:0;padding:0}</style><p style="margin:0;height:100px">x</p><div id=wrap><div id=p popover class=b>pop</div><div id=q popover class=b style="inset:auto">pop</div><div id=r popover class=b style="inset:auto;position:absolute">pop</div><div id=s popover class=b style="position:relative;inset:auto">pop</div><div id=t popover class=b style="position:static;inset:auto;float:left;display:inline">pop</div><div id=u popover class=b style="position:absolute;inset:auto;bottom:0;right:0">pop</div></div><dialog id=d>dlg</dialog><dialog id=e style="position:absolute;inset:auto;margin:0">dlg</dialog><dialog id=f style="max-width:none;width:3000px;height:3000px">dlg</dialog><div style="display:none"><dialog id=g>dlg</dialog></div><div style="height:3000px;width:2000px"></div><div id=low popover class=b style="inset:auto">pop</div>
+<script type="text/plain" id=check>
+(() => { // where the top layer's elements are, and their styles and backdrops
+const o = []; const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 4) / 4).join(); };
+const px = (v) => v.replace(/[\d.]+(?=px)/g, (x) => Math.round(x));
+const cs = (e, p) => { const c = getComputedStyle(e, p); return px([c.display, c.position, c.top, c.right, c.bottom, c.left, c.float, c.overflow, c.maxWidth, c.maxHeight, c.backgroundColor, c.zIndex, c.width, c.height, c.pointerEvents, c.visibility].join(' ')); };
+const by = (id) => document.getElementById(id);
+scrollTo(30, 40);
+for (const id of ['p', 'q', 'r', 's', 't', 'u', 'low']) { const e = by(id); e.showPopover(); o.push(id + ' ' + r(e) + ' | ' + cs(e) + ' | ' + cs(e, '::backdrop') + ' | ' + (e.offsetParent && e.offsetParent.tagName) + ' ' + e.offsetTop + ' ' + e.offsetLeft); e.hidePopover(); }
+for (const id of ['d', 'e', 'f', 'g']) { const e = by(id); e.showModal(); scrollTo(30, 40); o.push(id + ' ' + r(e) + ' | ' + cs(e) + ' | ' + cs(e, '::backdrop') + ' | ' + (e.offsetParent && e.offsetParent.tagName) + ' ' + document.elementFromPoint(3, 3)?.tagName + ' ' + document.elementsFromPoint(3, 3).map(x => x.tagName) + ' ' + document.elementsFromPoint(640, 360).map(x => x.tagName) + ' ' + e.offsetTop); e.close(); }
+o.push('closed ' + cs(d) + ' | ' + cs(d, '::backdrop'));
+d.show(); o.push('shown ' + r(d) + ' | ' + cs(d));
+const st = document.createElement('style'); st.textContent = 'dialog::backdrop{display:none}'; document.head.append(st); d.close(); d.showModal(); o.push('nobackdrop ' + document.elementFromPoint(3, 3)?.tagName + ' ' + document.elementsFromPoint(3, 3).map(x => x.tagName));
+p.showPopover(); const order = () => document.elementsFromPoint(500, 300).map((x) => x.id || x.tagName).join('>'); st.textContent = 'dialog::backdrop{background:none}.b{left:480px!important;top:290px!important;position:fixed!important}#d{inset:290px auto auto 480px;margin:0}';
+o.push('order ' + order()); q.showPopover(); o.push('order ' + order()); q.hidePopover(); d.close(); d.showModal(); o.push('order ' + order());
+low.popover = 'manual'; p.popover = 'manual'; low.showPopover(); p.showPopover(); o.push('order ' + order()); low.hidePopover(); low.showPopover(); o.push('order ' + order());
+const l = low; l.remove(); o.push('order ' + order() + ' ' + l.matches(':popover-open')); document.body.append(l); o.push('order ' + order());
+const m = d; m.remove(); o.push('order ' + order() + ' ' + m.open + m.matches(':modal')); document.body.append(m); o.push('order ' + order() + ' ' + d.open + d.matches(':modal') + getComputedStyle(d).position);
+return o.join('\n'); })()
+</script>

@@ -1,0 +1,70 @@
+prepend before win 1050 s 510 b10 -30 i10 -10
+prepend after win 1120 s 510 b10 -30 i10 -10
+prepend0 before win 0 s 0 b10 1020 i10 500
+prepend0 after win 0 s 0 b10 1090 i10 500
+grow before win 1050 s 510 b10 -30 i10 -10
+grow after win 1250 s 510 b10 -30 i10 -10
+shrink before win 1050 s 510 b10 -30 i10 -10
+shrink after win 960 s 510 b10 -30 i10 -10
+grow partially visible before win 1050 s 510 b10 -30 i10 -10
+grow partially visible after win 1050 s 510 b10 -30 i10 -10
+insert before visible before win 1050 s 510 b10 -30 i10 -10
+insert before visible after win 1090 s 510 b10 -30 i10 -10
+insert in view before win 1050 s 510 b10 -30 i10 -10
+insert in view after win 1050 s 510 b10 -30 i10 -10
+margin on anchor path before win 1050 s 510 b10 -30 i10 -10
+margin on anchor path after win 1050 s 510 b10 20 i10 -10
+padding on body before win 1050 s 510 b10 -30 i10 -10
+padding on body after win 1050 s 510 b10 20 i10 -10
+margin on b9 before win 1050 s 510 b10 -30 i10 -10
+margin on b9 after win 1100 s 510 b10 -30 i10 -10
+margin on b10 before win 1050 s 510 b10 -30 i10 -10
+margin on b10 after win 1050 s 510 b10 20 i10 -10
+margin on b11 before win 1050 s 510 b10 -30 i10 -10
+margin on b11 after win 1050 s 510 b10 -30 i10 -10
+el prepend before win 1050 s 510 b10 -30 i10 -10
+el prepend after win 1050 s 580 b10 -30 i10 -10
+el grow before win 1050 s 510 b10 -30 i10 -10
+el grow after win 1050 s 560 b10 -30 i10 -10
+el remove above before win 1050 s 510 b10 -30 i10 -10
+el remove above after win 1050 s 460 b10 -30 i10 -10
+none on body before win 1050 s 510 b10 -30 i10 -60
+none on body after win 1050 s 510 b10 40 i10 -60
+none on s before win 1050 s 510 b10 -30 i10 -60
+none on s after win 1050 s 510 b10 -30 i10 10
+none on b10 before win 1050 s 510 b10 -30 i10 -60
+none on b10 after win 1120 s 510 b10 -30 i10 -60
+remove many above before win 1050 s 510 b10 -30 i10 -60
+remove many above after win 540 s 510 b10 -30 i10 -60
+remove anchor before win 1050 s 510 b10 -30 i10 -60
+remove anchor after win 948 s 510 b10 0 i10 -60
+remove anchor+prepend before win 1050 s 510 b10 -30 i10 -60
+remove anchor+prepend after win 1018 s 510 b10 0 i10 -60
+collapse to clamp before win 4000 s 510 b10 -2980 i10 -60
+collapse to clamp after win 3082 s 510 b10 -2980 i10 -60
+scroll then prepend before win 1050 s 510 b10 -30 i10 -60
+scroll then prepend after win 1270 s 510 b10 -180 i10 -60
+prepend then scroll before win 1050 s 510 b10 -30 i10 -60
+prepend then scroll after win 1200 s 510 b10 -110 i10 -60
+prepend twice before win 1050 s 510 b10 -30 i10 -60
+prepend twice after win 1190 s 510 b10 -30 i10 -60
+sticky before win 1050 s 510 b10 -30 i10 -60
+sticky set win 1050 s 510 b10 0 i10 -60
+sticky after win 1120 s 510 b10 0 i10 -60
+abs before win 1050 s 510 b10 -30 i10 -60
+abs set win 1050 s 510 b10 -30 i10 -60
+abs after win 1120 s 510 b10 -30 i10 -60
+transform before win 1050 s 510 b10 -30 i10 -60
+transform after win 1050 s 510 b10 0 i10 -60
+position rel before win 1050 s 510 b10 -30 i10 -60
+position rel after win 1050 s 510 b10 0 i10 -60
+width before win 1050 s 510 b10 -30 i10 -60
+width after win 1050 s 510 b10 -30 i10 -60
+scroll padding before win 1050 s 510 b10 -30 i10 -60
+sp win 1050 s 510 b10 -30 i10 -60
+scroll padding after win 1090 s 510 b10 -70 i10 -60
+fraction before win 1050 s 510 b10 -30 i10 -60
+fraction after win 1120 s 510 b10 -30 i10 -60
+html height before win 1050 s 510 b10 -30 i10 -60
+h100 win 1050 s 510 b10 -30 i10 -60
+html height after win 1120 s 510 b10 -30 i10 -60

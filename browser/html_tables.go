@@ -4,8 +4,7 @@ package browser
 // HTMLTableRowElement and HTMLTableCellElement.
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -45,10 +44,10 @@ func indexOfNode(list []*html.Node, n *html.Node) int {
 // ([SameObject] attributes).
 func (c *Context) sameObject(n *html.Node, key string, create func() js.Value) js.Value {
 	hs := c.hstate()
-	m := hs.sameObj[n]
+	m := hs.sameObj.get(n)
 	if m == nil {
 		m = map[string]js.Value{}
-		hs.sameObj[n] = m
+		hs.sameObj.set(n, m)
 	}
 	if v, ok := m[key]; ok {
 		return v
@@ -79,7 +78,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 			return nil
 		}
 		n := c.nodeArg(v)
-		if n == nil || n.Type != html.ElementNode || c.classFor(n) != c.classes[iface] {
+		if n == nil || n.Type != html.ElementNode || c.classFor(n) != c.classes()[iface] {
 			c.throwType("The provided value is not of type '" + iface + "'.")
 		}
 		return n
@@ -175,7 +174,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 	table.getter("tBodies", func(this js.Value) (js.Value, error) {
 		t := c.thisElement(this)
 		return c.sameObject(t, "tBodies", func() js.Value {
-			return c.liveCollection(func() []*html.Node { return elementChildrenTag(t, "tbody") })
+			return c.treeCollection(func() []*html.Node { return elementChildrenTag(t, "tbody") })
 		}), nil
 	})
 	table.method("createTBody", func(call *js.Call) (js.Value, error) {
@@ -191,7 +190,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 	table.getter("rows", func(this js.Value) (js.Value, error) {
 		t := c.thisElement(this)
 		return c.sameObject(t, "rows", func() js.Value {
-			return c.liveCollection(func() []*html.Node { return tableRows(t) })
+			return c.treeCollection(func() []*html.Node { return tableRows(t) })
 		}), nil
 	})
 	table.method("insertRow", func(call *js.Call) (js.Value, error) {
@@ -250,7 +249,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 	section.getter("rows", func(this js.Value) (js.Value, error) {
 		s := c.thisElement(this)
 		return c.sameObject(s, "rows", func() js.Value {
-			return c.liveCollection(func() []*html.Node { return elementChildrenTag(s, "tr") })
+			return c.treeCollection(func() []*html.Node { return elementChildrenTag(s, "tr") })
 		}), nil
 	})
 	section.method("insertRow", func(call *js.Call) (js.Value, error) {
@@ -266,7 +265,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 	tr.getter("cells", func(this js.Value) (js.Value, error) {
 		r := c.thisElement(this)
 		return c.sameObject(r, "cells", func() js.Value {
-			return c.liveCollection(func() []*html.Node { return rowCells(r) })
+			return c.treeCollection(func() []*html.Node { return rowCells(r) })
 		}), nil
 	})
 	tr.getter("rowIndex", func(this js.Value) (js.Value, error) {

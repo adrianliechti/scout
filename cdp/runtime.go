@@ -11,9 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/wire"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/js/parser"
@@ -461,6 +460,7 @@ func runtimeEvaluate(r *request) (any, error) {
 		ReturnByValue   bool
 		AwaitPromise    bool
 		ReplMode        bool
+		UserGesture     bool
 	}
 	if err := r.decode(&p); err != nil {
 		return nil, err
@@ -483,6 +483,9 @@ func runtimeEvaluate(r *request) (any, error) {
 	}
 	o := evalOpts{byValue: p.ReturnByValue, awaitPromise: p.AwaitPromise, group: p.ObjectGroup}
 	if err := ec.onLoop(func(c *browser.Context) {
+		if p.UserGesture {
+			c.UserGesture()
+		}
 		v, err := c.Evaluate(expr)
 		ec.finishEval(r, v, err, o)
 	}); err != nil {
@@ -538,6 +541,7 @@ func runtimeCallFunctionOn(r *request) (any, error) {
 		ExecutionContextID  int64
 		UniqueContextID     string
 		ObjectGroup         string
+		UserGesture         bool
 	}
 	if err := r.decode(&p); err != nil {
 		return nil, err
@@ -575,6 +579,9 @@ func runtimeCallFunctionOn(r *request) (any, error) {
 				return
 			}
 			args = append(args, v)
+		}
+		if p.UserGesture {
+			c.UserGesture()
 		}
 		v, err := c.CallFunction(p.FunctionDeclaration, this, args...)
 		ec.finishEval(r, v, err, o)

@@ -22,13 +22,15 @@ package browser
 //
 // As in Chrome, @font-face rules in shadow roots are ignored. local()
 // sources match the fonts the embedded faces stand in for (Arial, Times
-// New Roman, Courier New), as if installed, and no others.
+// New Roman, Courier New), as if installed, and with Options.SystemFonts
+// the computer's, which font-family lists find too (systemFace).
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -109,14 +111,17 @@ var localFaces = map[string]localFace{
 
 // webFonts is a document's faces and downloads.
 type webFonts struct {
-	cssKey  [2]int // the style sheet and mutation versions css was read at
-	css     []*webFace
-	byRule  map[*cssRule]*webFace
-	added   []*webFace
-	byObj   map[*js.Object]*webFace
-	loads   map[string]*fontLoad // downloads by URL, shared by faces
-	pending int                  // faces loading
-	idle    []func()             // waiting for no face to be loading
+	system     bool                    // text takes the computer's fonts (Context.systemFonts)
+	sys        map[sysFontKey]*sysFont // systemFace's
+	sysOptical map[string]bool         // systemSized's
+	cssKey     [2]int                  // the style sheet and mutation versions css was read at
+	css        []*webFace
+	byRule     map[*cssRule]*webFace
+	added      []*webFace
+	byObj      js.ObjectMap[*webFace]
+	loads      map[string]*fontLoad // downloads by URL, shared by faces
+	pending    int                  // faces loading
+	idle       []func()             // waiting for no face to be loading
 	// gen changes when a face loads or the faces change, for the fonts
 	// resolved from them (canvas_text.go, webFont)
 	gen int
@@ -131,6 +136,9 @@ type webFonts struct {
 	// keeps its font, and its layout (lyStyler.refont).
 	comps map[fontCompKey]*compEntry
 	keyOf map[*font.Font]fontCompKey
+	// the families with a font that has an axis for the optical size
+	// (opticalSizes)
+	optical map[string]bool
 	// the faces layout or painting asked for, from their goroutines
 	// (wantFace)
 	wantMu sync.Mutex
@@ -147,7 +155,7 @@ type fontLoad struct {
 
 func (c *Context) webFontState() *webFonts {
 	if c.webfonts == nil {
-		c.webfonts = &webFonts{byRule: map[*cssRule]*webFace{}, byObj: map[*js.Object]*webFace{}, loads: map[string]*fontLoad{}}
+		c.webfonts = &webFonts{byRule: map[*cssRule]*webFace{}, loads: map[string]*fontLoad{}, system: c.systemFonts()}
 	}
 	return c.webfonts
 }
@@ -457,6 +465,11 @@ func (wf *webFonts) match(family string, weight, style int, stretch float64) []*
 			}
 		}
 	}
+	return matchFaces(fam, weight, style, stretch)
+}
+
+// matchFaces picks the faces of a family for match. It changes fam.
+func matchFaces(fam []*webFace, weight, style int, stretch float64) []*webFace {
 	if len(fam) == 0 {
 		return nil
 	}
@@ -551,6 +564,14 @@ func (c *Context) loadFaceSrc(f *webFace, i int) {
 		if s.url == nil {
 			// local(): the fonts the embedded faces stand in for (Arial,
 			// Times New Roman, Courier New), as if installed
+			if c.systemFonts() {
+				if in := font.InstalledNamed(s.local); in != nil {
+					if fo := in.Font(); fo != nil {
+						c.fontTask(func() { c.faceSettled(f, fo) })
+						return
+					}
+				}
+			}
 			if l, ok := localFaces[strings.ToLower(s.local)]; ok {
 				fo, _ := font.Face(l.class, l.weight, l.italic)
 				c.fontTask(func() { c.faceSettled(f, fo) })
@@ -581,6 +602,7 @@ func (c *Context) faceSettled(f *webFace, fo *font.Font) {
 	f.status = faceFailed
 	if fo != nil {
 		f.status = faceLoaded
+		wf.opticalSizes(f)
 		if f.onLoad != nil {
 			f.onLoad(fo)
 		}
@@ -649,18 +671,15 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 	}
 	req := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font",
 		mode: "cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
-	if o := c.origin(); o != urlOrigin(u) && (u.Scheme == "http" || u.Scheme == "https") {
-		req.headers.Set("Origin", o)
-		req.noCookie = true
-	}
+	c.corsRequest(&req, "anonymous")
 	c.noteFetched(key)
 	timeout := p.resourceTimeout()
 	delayed := p.b.opts.LoadFonts && c.delayLoad()
 	p.requestStarted()
 	go func() {
 		var fo *font.Font
-		defer p.post(p.requestFinished)
-		defer p.post(func() {
+		defer c.post(p.requestFinished)
+		defer c.post(func() {
 			if delayed {
 				defer c.undelayLoad()
 			}
@@ -693,7 +712,7 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 // fontTask runs fn as a task of c's event loop.
 func (c *Context) fontTask(fn func()) {
 	if p := c.page; p != nil {
-		p.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				fn()
 				c.microtaskCheckpoint()
@@ -762,7 +781,7 @@ func (c *Context) facesFor(fams []string, weight, style int, text string) []*web
 }
 
 func (c *Context) installFontNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}
@@ -811,10 +830,10 @@ func (c *Context) installFontNatives(n *js.Object) {
 			return js.Undefined
 		}
 		wf := c.webFontState()
-		f := wf.byObj[obj]
+		f := wf.byObj.Get(obj)
 		if f == nil {
 			f = &webFace{stretch: [2]float64{100, 100}}
-			wf.byObj[obj] = f
+			wf.byObj.Set(obj, f)
 			wf.added = append(wf.added, f)
 		}
 		f.family = strings.ToLower(strings.Trim(strings.TrimSpace(call.String(1)), `"'`))
@@ -823,6 +842,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 		f.ranges, _ = parseUnicodeRange(call.String(4))
 		if fo := fontOfHandle(call.Arg(5)); fo != nil {
 			f.font, f.status = fo, faceLoaded
+			wf.opticalSizes(f)
 		} else if f.status != faceLoading {
 			f.srcs, f.status = parseFontSrc(call.String(6), c.baseURL()), faceUnloaded
 			loaded := callback(call.Arg(7))
@@ -835,12 +855,13 @@ func (c *Context) installFontNatives(n *js.Object) {
 	def("fontRemove", func(call *js.Call) js.Value {
 		wf := c.webFontState()
 		if obj, ok := asObj(call.Arg(0)); ok {
-			if f := wf.byObj[obj]; f != nil {
-				delete(wf.byObj, obj)
+			if f := wf.byObj.Get(obj); f != nil {
+				wf.byObj.Delete(obj)
 				wf.added = slices.DeleteFunc(wf.added, func(x *webFace) bool { return x == f })
 			}
 		} else {
-			wf.byObj, wf.added = map[*js.Object]*webFace{}, nil
+			wf.byObj.Clear()
+			wf.added = nil
 		}
 		c.fontsMoved()
 		return js.Undefined
@@ -921,6 +942,7 @@ func (c *Context) fontsMoved() {
 		wf.unitsUsed = false
 		if st := c.css; st != nil {
 			st.version++
+			st.resets++
 		}
 	}
 }
@@ -929,7 +951,7 @@ func (c *Context) fontsMoved() {
 // version (webFonts.gen): the layout styles of a layout made at another
 // take the fonts their families resolve to now (lyStyler.refont).
 func (c *Context) fontsGen() int {
-	if c.webfonts == nil && (c.css == nil || len(c.cssScopeFor(c.doc).fontFaces) == 0) {
+	if c.webfonts == nil && !c.systemFonts() && (c.css == nil || len(c.cssScopeFor(c.doc).fontFaces) == 0) {
 		return 0 // no web fonts
 	}
 	return c.webFaces().gen
@@ -945,6 +967,9 @@ func (c *Context) refontFace(ls *layout.Style) *font.Font {
 	if ls.Face != nil {
 		if k, ok := wf.keyOf[ls.Face]; ok {
 			if e := wf.comps[k]; e != nil {
+				if k.optical {
+					k.axes.size = ls.FontSize
+				}
 				return c.resolveFont(k, e.families)
 			}
 		}
@@ -953,7 +978,7 @@ func (c *Context) refontFace(ls *layout.Style) *font.Font {
 	if ls.Italic {
 		style = "italic"
 	}
-	return c.webFont(ls.FontFamily, ls.FontWeight, style, "100%", "")
+	return c.webFont(ls.FontFamily, ls.FontWeight, style, "100%", "", fontAxes{size: ls.FontSize})
 }
 
 // compEntry is a composite font and what it was made of.
@@ -967,6 +992,7 @@ type compEntry struct {
 // partSig is what a part of a composite font is made of.
 type partSig struct {
 	face          *webFace // nil for the fallback
+	sys           *sysFont // a font of the computer
 	font          *font.Font
 	bold, oblique bool
 }
@@ -980,17 +1006,22 @@ type fontCompKey struct {
 	style    string
 	stretch  float64
 	synth    string
+	optical  bool // with optical sizing: axes has the size if it matters
+	axes     fontAxes
 }
 
 // webFont returns the composite font of a font-family list that names a
 // web font family, nil when none applies. style and stretch are computed
 // font-style and font-stretch values, synthesis font-synthesis.
-func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string) *font.Font {
+func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes) *font.Font {
 	wf := c.webfonts
-	if wf == nil || len(wf.css) == 0 && len(wf.added) == 0 || len(families) == 0 {
+	if c.systemFonts() {
+		wf = c.webFontState()
+	} else if wf == nil || len(wf.css) == 0 && len(wf.added) == 0 || len(families) == 0 {
 		return nil
 	}
-	k := fontCompKey{strings.Join(families, "\x00"), weight, style, 0, synthesis}
+	k := fontCompKey{families: strings.Join(families, "\x00"), weight: weight, style: style, synth: synthesis,
+		optical: axes.size > 0, axes: axes}
 	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
 	if k.stretch == 0 {
 		k.stretch = 100
@@ -1002,6 +1033,9 @@ func (c *Context) webFont(families []string, weight int, style, stretch, synthes
 // one made before while its faces hold.
 func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	wf := c.webfonts
+	if k.axes.size != 0 && !wf.sized(families) {
+		k.axes.size = 0
+	}
 	old := wf.comps[k]
 	if old != nil && old.gen == wf.gen {
 		return old.font
@@ -1016,7 +1050,10 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	var sig []partSig
 	var rest []string // the families without web fonts, for the fallback
 	seen := map[string]bool{}
-	known := false
+	known, loading := false, false
+	system := c.systemFonts()
+	want := sysFontKey{weight: weight, style: wantStyle, stretch: k.stretch, axes: k.axes}
+	var first *sysFont // the first family the computer has
 	for _, name := range families {
 		key := strings.ToLower(name)
 		if seen[key] {
@@ -1026,6 +1063,22 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 		faces := wf.match(name, weight, wantStyle, k.stretch) // the last declared first
 		if faces == nil {
 			rest = append(rest, name)
+			if system {
+				if f := c.systemFace(name, want); f != nil {
+					p := font.Part{Bold: synthBold && f.bold, Oblique: synthStyle && f.oblique}
+					if first == nil {
+						first, p.Font = f, f.font()
+					} else {
+						p.Dynamic = f.fontOf
+					}
+					parts = append(parts, p)
+					sig = append(sig, partSig{sys: f, font: p.Font, bold: p.Bold, oblique: p.Oblique})
+				} else if p, ok := font.EmojiPart(name, false); ok {
+					parts = append(parts, p)
+					sig = append(sig, partSig{font: p.Font})
+				}
+				continue
+			}
 			if _, ok := font.Known(name); ok {
 				known = true // the embedded fallback stands for it and the rest
 			} else if p, ok := font.EmojiPart(name, known); ok {
@@ -1044,27 +1097,37 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 			}
 			p := font.Part{Ranges: fontRanges(f.ranges)}
 			if f.status == faceLoaded {
-				p.Font = c.fontInstance(f, float64(weight), k.stretch)
+				p.Font = c.fontInstance(f, float64(weight), k.stretch, k.axes)
 			} else {
 				p.Load = c.wantFace(f)
+				loading = true
 			}
 			p.Bold = synthBold && weight >= 600 && !fontReaches(f, 600)
 			p.Oblique = synthStyle && wantStyle != styleNormal && f.style == styleNormal && (f.font == nil || !f.font.Italic())
 			parts = append(parts, p)
-			sig = append(sig, partSig{f, p.Font, p.Bold, p.Oblique})
+			sig = append(sig, partSig{face: f, font: p.Font, bold: p.Bold, oblique: p.Oblique})
 		}
 	}
 	var comp *font.Font
-	if len(parts) > 0 {
+	if system {
+		std := c.systemFace("", want) // (the standard font, for what the others lack)
+		fb := std.font()
+		sig = append(sig, partSig{sys: std, font: fb, oblique: std.oblique})
+		if old != nil && old.font != nil && slices.Equal(old.sig, sig) {
+			old.gen = wf.gen
+			return old.font
+		}
+		comp = font.NewComposite(parts, fb, std.oblique)
+	} else if len(parts) > 0 {
 		// Until a web font loads, Chrome sets its text in the families
 		// after it ("Roboto, 'Courier New'": Courier New; no other family:
-		// the default serif). With LoadFonts scout does too. Without, the
-		// fonts load only when something paints, and the embedded font
-		// font.Lookup guesses from all the names (Roboto: sans-serif) stands
-		// in for them better meanwhile.
-		fams := families
-		if c.page != nil && c.page.b.opts.LoadFonts {
-			fams = rest
+		// the default serif), and scout does too. Without LoadFonts the fonts
+		// load only when something paints: the embedded font of a name
+		// font.Lookup knows (Roboto: sans-serif), else sans-serif, stands in
+		// for them better meanwhile.
+		fams := rest
+		if loading && (c.page == nil || !c.page.b.opts.LoadFonts) {
+			fams = append(slices.Clone(families), "sans-serif")
 		}
 		fb, obl := font.Lookup(fams, weight, wantStyle != styleNormal)
 		sig = append(sig, partSig{font: fb, oblique: obl})
@@ -1082,6 +1145,99 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 		wf.keyOf[comp] = k
 	}
 	return comp
+}
+
+// sysFontKey is a family and the text it is to set.
+type sysFontKey struct {
+	family        string
+	weight, style int
+	stretch       float64
+	axes          fontAxes
+}
+
+// sysFont is the face of the computer's fonts that sets a sysFontKey.
+type sysFont struct {
+	font          func() *font.Font // loads it
+	has           func(r rune) bool // whether it has r, without loading it; nil: load it
+	bold, oblique bool              // synthesized
+}
+
+// fontOf returns the face if it has r (font.Part.Dynamic).
+func (s *sysFont) fontOf(r rune) *font.Font {
+	if s.has != nil && !s.has(r) {
+		return nil
+	}
+	return s.font()
+}
+
+// systemFonts reports whether text takes the computer's fonts
+// (Options.SystemFonts).
+func (c *Context) systemFonts() bool { return c.page != nil && c.page.b.opts.SystemFonts }
+
+// systemFace returns the installed font that text in a family is set in,
+// nil if the computer does not have the family; k says how the text is. ""
+// is the standard font, which there always is. The embedded fonts stand in
+// for those they have the metrics of.
+func (c *Context) systemFace(family string, k sysFontKey) *sysFont {
+	k.family = strings.ToLower(family)
+	wf := c.webFontState()
+	if s, ok := wf.sys[k]; ok {
+		return s
+	}
+	if wf.sys == nil {
+		wf.sys = map[sysFontKey]*sysFont{}
+	}
+	s := findSystemFace(k)
+	wf.sys[k] = s
+	return s
+}
+
+func findSystemFace(k sysFontKey) *sysFont {
+	k.axes.size = math.Round(k.axes.size) // (few instances of a font for its optical sizes)
+	names, generic := font.GenericFamilies(k.family)
+	if !generic {
+		names = []string{k.family}
+	}
+	if len(names) > 0 {
+		if a := font.FamilyAlias(names[len(names)-1]); a != "" {
+			names = append(slices.Clone(names), a)
+		}
+	}
+	for _, name := range names {
+		var fam []*webFace
+		of := map[*webFace]*font.InstalledFace{}
+		for _, in := range font.Installed(name) {
+			w := &webFace{wmin: in.Weight[0], wmax: in.Weight[1], stretch: in.Stretch}
+			if in.Italic {
+				w.style = styleItalic
+			}
+			fam, of[w] = append(fam, w), in
+		}
+		for _, w := range matchFaces(fam, k.weight, k.style, k.stretch) {
+			in := of[w]
+			if in.Font() == nil {
+				continue // (scout cannot read it)
+			}
+			return &sysFont{
+				font: sync.OnceValue(func() *font.Font {
+					w.font = in.Font()
+					return instanceOf(w, float64(k.weight), k.stretch, k.axes)
+				}),
+				has:     in.Has,
+				bold:    k.weight > w.wmax+200, // (as Chrome decides it)
+				oblique: k.style != styleNormal && w.style == styleNormal,
+			}
+		}
+		class, ok := font.Embedded(name)
+		if generic && name == names[len(names)-1] {
+			class, ok = font.ClassOf([]string{k.family}), true
+		}
+		if ok {
+			f, oblique := font.Face(class, k.weight, k.style != styleNormal)
+			return &sysFont{font: func() *font.Font { return f }, oblique: oblique}
+		}
+	}
+	return nil
 }
 
 func fontRanges(rs [][2]rune) []font.Range {
@@ -1112,8 +1268,14 @@ func fontReaches(f *webFace, w int) bool {
 
 // fontInstance returns the font of a loaded face for a weight and width:
 // a variable font instanced at them, clamped to the face's ranges (its
-// font's axes when the rule left the weight to the font).
-func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
+// font's axes when the rule left the weight to the font), the optical size
+// at the text's size, and the axes that font-variation-settings sets at
+// these values.
+func (c *Context) fontInstance(f *webFace, weight, stretch float64, set fontAxes) *font.Font {
+	return instanceOf(f, weight, stretch, set)
+}
+
+func instanceOf(f *webFace, weight, stretch float64, set fontAxes) *font.Font {
 	axes := f.font.Axes()
 	if len(axes) == 0 {
 		return f.font
@@ -1129,8 +1291,13 @@ func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
 			coords["wght"] = min(max(weight, lo), hi)
 		case "wdth":
 			coords["wdth"] = min(max(stretch, f.stretch[0]), f.stretch[1])
+		case "opsz":
+			if set.size > 0 {
+				coords["opsz"] = set.size
+			}
 		}
 	}
+	maps.Copy(coords, fontVariations(set.values))
 	return f.font.Instance(coords)
 }
 
@@ -1154,7 +1321,7 @@ func (c *Context) wantFace(f *webFace) func() {
 		}
 		wf.wantMu.Unlock()
 		if post {
-			p.post(func() {
+			c.post(func() {
 				if !c.disposed {
 					c.fontsStart()
 				}

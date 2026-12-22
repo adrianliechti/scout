@@ -8,7 +8,7 @@ import (
 // installWasmNatives adds the helpers wasm.js builds the WebAssembly
 // namespace on (wasm.go has the runtime side).
 func (c *Context) installWasmNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	b := c.page.b
 	set := func(name string, f js.Func) { _ = n.Set(name, newFn(vm, name, f)) }
 	store := func() *wasmStore { return b.wasmStore() }
@@ -46,7 +46,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		p, resolve, reject := vm.NewPromise()
 		go func() {
 			h, err := store().compile(bin)
-			c.page.post(func() {
+			c.post(func() {
 				if c.disposed {
 					return
 				}
@@ -125,7 +125,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 
 	// Functions
 	set("wasmIsFunction", func(call *js.Call) (js.Value, error) {
-		return js.Bool(c.page.wasmFuncs[call.Arg(0).Object()] != nil), nil
+		return js.Bool(c.page.wasmFuncs.Get(call.Arg(0).Object()) != nil), nil
 	})
 	// wasmCallPromising(fn, args) -> a promise of the results
 	set("wasmCallPromising", func(call *js.Call) (js.Value, error) {

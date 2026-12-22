@@ -5,8 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -43,16 +42,21 @@ type lyState struct {
 	// layouts and restyles count the layouts computed, anew or
 	// incrementally, and the updates that kept the layout (tests)
 	layouts, restyles int
-	scroll            map[*html.Node][2]float64 // element scroll offsets
-	images            map[string]image.Image    // decoded images (screenshots)
+	scroll            nodeMap[[2]float64] // element scroll offsets
+	scrollers         []*html.Node        // the elements that have one
+	// anchors are the scroll anchors of scrolled elements, and of the
+	// viewport (nil), until they scroll again (scroll.go)
+	anchors   map[*html.Node]*html.Node
+	images    map[string]image.Image // decoded images (screenshots)
+	imageSets bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome
 	// keeps painting the old image (image_kept.go)
-	kept                           map[*html.Node]string
+	kept                           map[*html.Node]keptImage
 	animations                     map[string]*imagePlayback
 	imageRevision, subtreeRevision uint64
-	cvSurfaces                     map[*html.Node]*cvSurface // canvas elements' 2D surfaces (canvas2d.go)
-	cvDecoded                      map[*byte]*cvImage        // images decoded for drawImage, by their data
+	cvSurfaces                     nodeMap[*cvSurface] // canvas elements' 2D surfaces (canvas2d.go)
+	cvDecoded                      map[*byte]*cvImage  // images decoded for drawImage, by their data
 	styles                         map[*html.Node]lyEntry
 	pseudo                         map[cssStyleKey]lyEntry
 
@@ -79,14 +83,20 @@ type lyState struct {
 	avFocus  *html.Node
 	avStyles bool // a layout style had content-visibility: auto or contain-intrinsic-size: auto
 	hiddenCV bool // a layout style had content-visibility: hidden
+	// a ::backdrop was styled (top_layer.go)
+	backdrops bool
 	// a script listens for contentvisibilityautostatechange events, and a
 	// frame that updates the states is queued (cvFrame)
 	avListen, avFrame bool
+	// the count of the changes to what the layout depends on, and what it
+	// was at the last (layoutGen)
+	gen    int
+	inputs layoutInputs
 }
 
 func (c *Context) lyState() *lyState {
 	if c.ly == nil {
-		c.ly = &lyState{scroll: map[*html.Node][2]float64{}}
+		c.ly = &lyState{}
 	}
 	return c.ly
 }
@@ -170,11 +180,12 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	vw, vh := c.viewport()
 	ly := c.lyState()
 	sx, sy := c.windowScroll()
-	if lc := c.layoutCache; lc != nil && lc.mut == c.mutationVersion && lc.epoch == ly.epoch && lc.vw == vw && lc.vh == vh &&
-		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled && lc.fonts == fonts {
-		lc.tree.Scroll(sx, sy) // sticky boxes follow the viewport
-		return lc.tree
+	if c.layoutCurrent() {
+		tree := c.layoutCache.tree
+		tree.Scroll(sx, sy) // sticky boxes follow the viewport
+		return tree
 	}
+	anchors := c.scrollAnchors()
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
 		// a layout that gives query containers other sizes than the
 		// styles read lays out again with them (css_container.go)
@@ -183,7 +194,8 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 			tree = c.lyUpdate(st, vw, vh, sx, sy)
 		}
 		if tree != nil {
-			tree.Scroll(sx, sy)
+			tree = c.keepScrolls(tree, anchors)
+			tree.Scroll(c.windowScroll())
 			return tree
 		}
 		st = c.cssValidateCache()
@@ -196,14 +208,14 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		s := &lyStyler{c: c, st: st, old: ly.styles, oldPseudo: ly.pseudo,
 			styles: make(map[*html.Node]lyEntry, len(ly.styles)+16), pseudo: map[cssStyleKey]lyEntry{},
 			refonts: ly.last != nil && ly.last.fonts != fonts}
-		st.pinned = true
+		st.pin()
 		func() {
-			defer func() { st.pinned = false }()
+			defer st.unpin()
 			tree = layout.Layout(root, s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 		}()
 		ly.layouts++
-		st.sheetsParsed()
 		ly.styles, ly.pseudo = s.styles, s.pseudo
+		s.old, s.oldPseudo = nil, nil // (the tree keeps the styler)
 		// the dropped styles this pass did not take back are of removed
 		// or unrendered elements
 		st.clearStale()
@@ -216,8 +228,22 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	}
 	if tree == nil {
 		c.lyLaidOut(tree, st, vw, vh, true)
+		return nil
 	}
+	tree = c.keepScrolls(tree, anchors)
+	tree.Scroll(c.windowScroll())
 	return tree
+}
+
+// layoutCurrent reports whether nothing changed since the last layout.
+func (c *Context) layoutCurrent() bool {
+	lc, ly, st := c.layoutCache, c.lyState(), c.css
+	if lc == nil || st == nil {
+		return false
+	}
+	vw, vh := c.viewport()
+	return lc.mut == c.mutationVersion && lc.epoch == ly.epoch && lc.vw == vw && lc.vh == vh &&
+		lc.key == st.cacheKey && lc.styled == ly.styled && lc.scrolled == ly.scrolled && lc.fonts == c.fontsGen()
 }
 
 // lyBox returns the principal box of n, nil if it has none.
@@ -421,6 +447,9 @@ func (c *Context) hitElement(b *layout.Box) *html.Node {
 // isInert reports whether n is inert: inside an inert subtree, or outside
 // the topmost modal dialog.
 func (c *Context) isInert(n *html.Node) bool {
+	if m := c.topModal(); m != nil && !c.flatContains(m, n) {
+		return true
+	}
 	for p := n; p != nil; p = c.cssInheritParent(p) {
 		if p.Type == html.ElementNode && p.Namespace == "" && hasAttr(p, "inert") {
 			return true
@@ -429,8 +458,13 @@ func (c *Context) isInert(n *html.Node) bool {
 	return false
 }
 
-// HitTest returns the element at a viewport point.
-func (c *Context) HitTest(x, y float64) *html.Node { return c.hitTest(x, y) }
+// HitTest returns the element at a viewport point (nil: none, or a popup).
+func (c *Context) HitTest(x, y float64) *html.Node {
+	if c.page.popup.contains(x, y) {
+		return nil
+	}
+	return c.hitTest(x, y)
+}
 
 // isRendered reports whether n and all its ancestors produce boxes.
 func (c *Context) isRendered(n *html.Node) bool {
@@ -438,27 +472,33 @@ func (c *Context) isRendered(n *html.Node) bool {
 		return false
 	}
 	st := c.cssValidateCache() // once for the ancestors
-	// up the flat tree
-	for p := n; p != nil; {
+	for p := n; p != nil; {    // up the flat tree
 		if p.Type == html.ElementNode && !c.renderedSelfIn(p, true, st) {
 			return false
 		}
-		par := p.Parent
-		switch {
-		case par == nil:
-			p = c.shadowHosts[p] // a shadow root: its host
-		case par.Type == html.ElementNode && c.shadowRoots[par] != nil:
-			// a shadow host's child: rendered where its slot is, if any
-			if p = c.assignedSlot(p); p == nil {
-				return false
-			}
-		case isSlot(par) && c.shadowHosts[rootOf(par)] != nil && len(c.slottables(par)) > 0:
-			return false // the fallback content of a slot that has assigned nodes
-		default:
-			p = par
+		var ok bool
+		if p, ok = c.renderParent(p); !ok {
+			return false
 		}
 	}
 	return true
+}
+
+// renderParent is the flat tree's parent of a node (nil: none). ok is false
+// when the node is in a place that is not rendered: a shadow host's child
+// that no slot takes, or the fallback content of a slot that has nodes.
+func (c *Context) renderParent(n *html.Node) (p *html.Node, ok bool) {
+	par := n.Parent
+	switch {
+	case par == nil:
+		return c.shadowHosts.get(n), true // a shadow root: its host
+	case par.Type == html.ElementNode && c.shadowRoots.get(par) != nil:
+		p = c.assignedSlot(n)
+		return p, p != nil
+	case isSlot(par) && c.shadowHosts.get(rootOf(par)) != nil && len(c.slottables(par)) > 0:
+		return nil, false
+	}
+	return par, true
 }
 
 // IsVisible reports whether an element is rendered.
@@ -556,14 +596,14 @@ func (c *Context) hiddenBy(n *html.Node, connected bool, st *cssState) bool {
 }
 
 func (c *Context) domRect(b rect) js.Value {
-	ctor, ok := asObj(jsGet(c.window, "DOMRect"))
+	ctor, ok := asObj(jsGet(c.window(), "DOMRect"))
 	if ok {
 		v, err := jsConstruct(ctor.Value(), js.Number(b.x), js.Number(b.y), js.Number(b.w), js.Number(b.h))
 		if err == nil {
 			return v.Value()
 		}
 	}
-	o := c.realm.NewObject()
+	o := c.realm().NewObject()
 	for k, v := range map[string]float64{"x": b.x, "y": b.y, "width": b.w, "height": b.h, "top": b.y, "left": b.x, "right": b.x + b.w, "bottom": b.y + b.h} {
 		_ = o.Set(k, js.Number(v))
 	}
@@ -601,19 +641,31 @@ func (p *Page) SetPrefersDark(dark bool) {
 }
 
 func (c *Context) evaluateMediaQueries() {
-	if c.native == nil || c.disposed {
+	if c.nativeIfMade == nil || c.disposed {
 		return
 	}
-	if f, ok := assertFunction(jsGet(c.native, "mqlEvaluate")); ok {
+	if f, ok := assertFunction(jsGet(c.native(), "mqlEvaluate")); ok {
 		_, _ = c.guard(func() (js.Value, error) { return f(js.Undefined) })
 	}
+}
+
+// hasLocalFrames reports whether c has child frames whose viewports are
+// not told by sizeFrames.
+func (c *Context) hasLocalFrames() bool {
+	for _, f := range c.fr.children {
+		if f.ctx != nil && f.remote != f.ctx {
+			return true
+		}
+	}
+	return false
 }
 
 // viewportChanged records the viewport size a layout of c used. When it
 // differs from the last one seen, a task runs what the rendering update
 // runs for it: the resize event at the window, then media query lists'
 // change events (HTML "update the rendering"). Child frames, whose
-// viewports are their containers' size, are checked after every layout.
+// viewports are their containers' size, are checked after every layout
+// (those of another origin in the next frame: sizeFrames).
 func (c *Context) viewportChanged(vw, vh float64) {
 	v := [2]float64{vw, vh}
 	switch {
@@ -621,27 +673,31 @@ func (c *Context) viewportChanged(vw, vh float64) {
 		c.viewportSeen, c.viewportKnown = v, true
 	case c.viewportSeen != v:
 		c.viewportSeen = v
+		if c.page != nil {
+			c.page.closePopup()
+		}
 		if !c.viewportQueued && c.page != nil {
 			c.viewportQueued = true
-			c.page.post(func() {
+			c.post(func() {
 				c.viewportQueued = false
-				if c.disposed || c.realm == nil || c.window == nil {
+				if c.disposed || c.realmIfMade == nil || c.windowIfMade == nil {
 					return
 				}
-				c.dispatchSimple(c.window.Value(), "resize", false, false)
+				c.fireWindow("resize", false, false)
 				c.evaluateMediaQueries()
+				c.imgEnvironmentChanged()
 			})
 		}
 	}
-	if c.fr != nil && len(c.fr.children) > 0 && c.page != nil && !c.framesCheckQueued {
+	if c.fr != nil && c.page != nil && !c.framesCheckQueued && c.hasLocalFrames() {
 		c.framesCheckQueued = true
-		c.page.post(func() {
+		c.post(func() {
 			c.framesCheckQueued = false
 			if c.disposed {
 				return
 			}
 			for _, f := range c.childFrames() {
-				if cc := f.ctx; cc != nil && !cc.disposed && cc.viewportKnown {
+				if cc := f.ctx; cc != nil && !cc.disposed && cc.viewportKnown && f.remote != cc {
 					w, h := cc.viewport()
 					cc.viewportChanged(w, h)
 				}

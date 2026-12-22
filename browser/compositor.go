@@ -8,12 +8,12 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -65,8 +65,10 @@ type Compositor struct {
 	nextID               int
 	layers               []*compLayer
 	scroll               []Scroller
+	popup                int // the popup's layer (popup.go; 0: none)
 
 	selection paint.TextSelection
+	highlight *paint.Highlight
 
 	// frames off the event loop (compositor_raster.go)
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
@@ -75,8 +77,16 @@ type Compositor struct {
 	snap    *compSnap       // what frames off the loop paint
 	last    CompositorFrame // the sizes and colors of the last frame on the loop
 	more    bool            // the last frame off the loop had more to paint (More)
-	svgs    map[svgRender]*image.RGBA
+
+	// the images derived from those the page shows, for the tiles and
+	// frames after; dropped when nothing painted for a while
+	cache *paint.Cache
+	idle  *time.Timer
 }
+
+// derivedKept is how long a compositor that paints nothing keeps the images
+// it derived: a page at rest does without them.
+const derivedKept = 3 * time.Second
 
 // CompositeOptions say how to render a frame.
 type CompositeOptions struct {
@@ -236,6 +246,9 @@ type CompositorFrame struct {
 	// ScrollX and ScrollY are the page's scroll position: where the
 	// window scrolled it, or where the page itself did.
 	ScrollX, ScrollY float64
+	// ScrollShift is how much of it is scroll anchoring's
+	// (Context.ScrollShift).
+	ScrollShift float64
 	// UserScrollX and UserScrollY: the user may scroll the viewport on
 	// that axis (not when the document's overflow is hidden there).
 	UserScrollX, UserScrollY bool
@@ -340,7 +353,7 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0)}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0)}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -386,11 +399,14 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 // frame renders the next frame on the event loop, and starts fetching the
 // images it lacks.
 func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, error) {
+	c.page.paintingFrames, c.page.liveFrame = true, o.Live
+	defer func() { c.page.paintingFrames = false }()
 	// A live window would take an intermediate frame at (0, 0) for a
 	// request to scroll back to the top.
-	if o.Live && !o.Full && c.reloadScroll != nil {
+	if o.Live && (!o.Full && c.reloadScroll != nil || c.renderBlocked()) {
 		return CompositorFrame{Deferred: true}, nil
 	}
+	start := time.Now()
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -418,12 +434,13 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 
 	merged := cp.loader.takeMerged()
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
-		ScrollX: sx, ScrollY: sy, Background: canvasBackground(tree)}
+		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
 	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll = nil, nil, nil
+		cp.cache.Clear()
 		f.Reset = true
 		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
 	} else {
@@ -431,23 +448,29 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	f.Generation = cp.gen
 
+	highlight := c.highlight(o.Live)
 	opt := paint.Options{
 		Clip:          layout.Rect{W: w, H: h},
+		Highlight:     highlight,
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
-		Image:         c.paintImages(nil, scale, 0),
+		Image:         signedImages(c, c.paintImages(nil, scale, 0)),
 		URLImage:      c.lyState().paintable,
 		MediaControls: c.mediaControls,
 		Checked:       c.isChecked,
 		Selection:     selection,
+		Cache:         cp.cache,
 	}
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
 	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
 	relayered := layoutChanged || cp.images != images
+	if !relayered && cp.highlight != highlight && !cp.rehighlight(tree, opt, ts) {
+		relayered = true
+	}
 	cp.images, cp.frames = images, frames
-	cp.selection = selection
+	cp.selection, cp.highlight = selection, highlight
 	// (the images nearest the viewport first: when it scrolled, the order
 	// changes)
 	cp.loader.update(c, layoutChanged || sx != cp.sx || sy != cp.sy)
@@ -483,12 +506,68 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cp.redraw(c, tree, opt, ts)
 	}
 	jobs := cp.jobs(o, ts, cp.sx, cp.sy, vw, vh, &f, nil)
+	if len(jobs) > 0 {
+		if cp.idle == nil {
+			cp.idle = time.AfterFunc(derivedKept, cp.cache.Clear)
+		} else {
+			cp.idle.Reset(derivedKept)
+		}
+	}
+	paints := time.Now()
 	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
+	if relayered {
+		// what animations cost, for how often they run (cssUnseen)
+		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
+		c.page.frameCost = (c.page.frameCost + float64(cost)/float64(time.Millisecond)) / 2
+	}
+	if o.Live && relayered && len(jobs) > 0 && len(c.paintMarks) < 2 {
+		cp.timePaint(c, tree, opt, start)
+	}
+	cp.popupLayer(c, scale, &f)
 	cp.last = f.metrics()
 	if o.Window != nil {
 		cp.snapshot(c, tree, opt)
 	}
 	return f, nil
+}
+
+// timePaint reports the first frame that shows something of the page, and
+// the first that shows content of it (Paint Timing's first-paint and
+// first-contentful-paint).
+func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options, start time.Time) {
+	something, content := false, false
+	for _, it := range tree.DisplayList() {
+		b := it.Box
+		if b == nil || b.Style == nil {
+			continue
+		}
+		switch it.Kind {
+		case layout.ItemText:
+			content = strings.TrimSpace(b.Frags[it.Frag].Text) != ""
+		case layout.ItemReplaced:
+			content = b.Node != nil && opt.Image != nil && opt.Image(b.Node) != nil
+			something = true
+		case layout.ItemBox, layout.ItemInline:
+			something = something || b.Style.BgColor.A > 0 || len(b.Style.BgLayers) > 0 || b.Border != [4]float64{}
+		}
+		if content {
+			break
+		}
+	}
+	if !something && !content {
+		return
+	}
+	began := float64(start.Sub(c.timeOrigin).Microseconds()/100) / 10
+	if len(c.paintMarks) == 0 {
+		c.markPaint(paintMark{"first-paint", began, c.now()})
+	}
+	if content {
+		shown := c.now()
+		if len(c.paintMarks) == 1 && c.paintMarks[0].paint == began {
+			shown = c.paintMarks[0].shown
+		}
+		c.markPaint(paintMark{"first-contentful-paint", began, shown})
+	}
 }
 
 // track follows the viewport's scrolling, to paint ahead of it: y is
@@ -597,8 +676,17 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	var layers, docs, fixed []*compLayer
 	videos := 0
 	sticky := map[*layout.Box]*compLayer{}
+	old := make(map[layerKey]*compLayer, len(cp.layers))
+	for _, l := range cp.layers {
+		old[l.key] = l
+	}
 	add := func(key layerKey, kind LayerKind) *compLayer {
 		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
+		if p := old[key]; p != nil {
+			// (most frames have about the items of the one before)
+			l.items = make([]layout.DisplayItem, 0, len(p.items)+len(p.items)/16+4)
+			l.sigs = make([]itemSig, 0, len(p.sigs)+len(p.sigs)/16+4)
+		}
 		layers = append(layers, l)
 		switch kind {
 		case DocumentLayer:
@@ -726,12 +814,8 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 
 	// match the layers with those of the frame before, and find what
 	// changed in them
-	old := make(map[layerKey]*compLayer, len(cp.layers))
-	for _, l := range cp.layers {
-		old[l.key] = l
-	}
 	same := len(layers) == len(cp.layers)
-	docChanged := false
+	damaged := map[*compLayer][]image.Rectangle{}
 	for i, l := range layers {
 		if l.Kind == FixedLayer || l.Kind == StickyLayer {
 			l.rect = l.bounds(pw, ph, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
@@ -754,28 +838,91 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
 			diffs := diffItems(p.sigs, l.sigs, image.Point{})
-			docChanged = docChanged || len(diffs) > 0
-			for _, d := range withBackdrops(diffs, tree, opt) {
+			diffs = withBackdrops(diffs, tree, opt)
+			for _, d := range diffs {
 				l.damage(d, ts)
 			}
+			damaged[l] = diffs
 			continue
 		}
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
-	if docChanged {
-		// what the fixed and sticky layers filter or blend with changed
-		for _, l := range layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
-			}
-		}
-	}
+	staleBackdrops(layers, damaged, opt)
 	cp.layers = layers
 	if !same {
 		f.LayersChanged = true
 		f.Layers = make([]CompositorLayer, len(layers))
 		for i, l := range layers {
 			f.Layers[i] = l.CompositorLayer
+		}
+	}
+}
+
+// rehighlight has what is selected, or the caret, shown as opt has it,
+// where only that changed since the frame before. It reports false when
+// the layers have to be made anew.
+func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) bool {
+	damaged := map[*compLayer][]image.Rectangle{}
+	view := image.Pt(int(math.Round(opt.ScrollX*opt.Scale)), int(math.Round(opt.ScrollY*opt.Scale)))
+	for _, l := range cp.layers {
+		areas := rehighlight(l.sigs, tree, opt, cp.highlight, func(it *itemSig, a image.Rectangle) image.Rectangle {
+			if it.fixed {
+				a = a.Sub(view)
+			}
+			return a
+		})
+		switch {
+		case len(areas) == 0:
+		case l.Kind == DocumentLayer:
+			areas = withBackdrops(areas, tree, opt)
+			for _, d := range areas {
+				l.damage(d, ts)
+			}
+			damaged[l] = areas
+		default:
+			l.stale = true
+			if l.Kind == StickyLayer {
+				return false // (its areas are where the box is, not where it sticks)
+			}
+			for _, a := range areas {
+				if !a.In(l.rect) {
+					return false
+				}
+			}
+		}
+	}
+	staleBackdrops(cp.layers, damaged, opt)
+	return true
+}
+
+// staleBackdrops has the fixed and sticky layers painted again that filter
+// or blend with what changed below them: in the damaged areas of the
+// document layers, and in the layers that are painted again.
+func staleBackdrops(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, opt paint.Options) {
+	s := opt.Scale
+	var changed []image.Rectangle // in the viewport, device px
+	for _, l := range layers {
+		if l.Kind == DocumentLayer {
+			view := image.Pt(int(math.Floor(opt.ScrollX*s)), int(math.Floor(opt.ScrollY*s)))
+			for _, d := range damaged[l] {
+				changed = append(changed, d.Sub(view))
+			}
+			continue
+		}
+		r := l.rect
+		if l.Kind == StickyLayer {
+			dx, dy := l.Sticky.Offset(opt.ScrollX, opt.ScrollY)
+			r = r.Add(image.Pt(int(math.Floor((dx-opt.ScrollX)*s)), int(math.Floor((dy-opt.ScrollY)*s))))
+		}
+		if r.Empty() {
+			continue
+		}
+		r = r.Inset(-2) // (rounded)
+		if l.backdrop && !l.stale {
+			l.stale = overlapsAny(changed, r)
+		}
+		if l.stale {
+			changed = append(changed, r)
 		}
 	}
 }
@@ -1249,12 +1396,32 @@ func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	}
 }
 
+// signedImages returns images, an Options.Image of c's document, with a Sig
+// on the inline SVG images: their renderings are kept while they paint the
+// same.
+func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.Node) image.Image {
+	return func(n *html.Node) image.Image {
+		im := images(n)
+		if sv, ok := im.(*paint.SVG); ok && n.Namespace == "svg" && sv.Raster == nil {
+			h := sigHash{h: 14695981039346656037}
+			var of []any
+			if svgSigOf(&h, c, n, &of) {
+				h.f64(sv.W)
+				h.f64(sv.H)
+				sv.Sig, sv.SigOf = max(h.h, 1), of
+			}
+		}
+		return im
+	}
+}
+
 // redraw marks the canvases to repaint whose bitmaps changed since the
 // layers had them painted, and what filters them from above, as relayer
 // does for the items that changed. (A window that has the tiles a canvas
 // is in out of view gets them again when it scrolls to them.)
 func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, ts int) {
-	docChanged := false
+	damaged := map[*compLayer][]image.Rectangle{}
+	some := false
 	for _, l := range cp.layers {
 		var areas []image.Rectangle
 		for _, k := range l.live {
@@ -1265,20 +1432,17 @@ func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, t
 		switch {
 		case len(areas) == 0:
 		case l.Kind != DocumentLayer:
-			l.stale = true
+			l.stale, some = true, true
 		default:
-			docChanged = true
-			for _, d := range withBackdrops(areas, tree, opt) {
+			areas, some = withBackdrops(areas, tree, opt), true
+			for _, d := range areas {
 				l.damage(d, ts)
 			}
+			damaged[l] = areas
 		}
 	}
-	if docChanged {
-		for _, l := range cp.layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
-			}
-		}
+	if some {
+		staleBackdrops(cp.layers, damaged, opt)
 	}
 }
 

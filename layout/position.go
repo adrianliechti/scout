@@ -33,6 +33,9 @@ func containerOf(b *Box) *Box {
 // filter or the like makes it that ancestor's.
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 	fixed := b.Style.Position == PositionFixed
+	if b.top {
+		return Rect{0, 0, lc.vw, lc.vh}, fixed
+	}
 	for p := b.Parent; p != nil; p = p.Parent {
 		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
 			r := p.PaddingBox()
@@ -74,7 +77,19 @@ func (lc *lctx) placeAbs(b *Box) {
 	}
 	static := b.staticPos()
 	sx, sy := stx+static.x, sty+static.y
-	if !static.set {
+	if cont.cols != nil || cont.split != nil {
+		dx, dy := staticMove(cont, static.x, static.y)
+		sx, sy = sx+dx, sy+dy
+	}
+	// (the parts of a containing block in several columns, as one)
+	var back func(x, y float64) (float64, float64)
+	if cbBox != nil && cbBox.split != nil && !b.Style.WritingMode.Vertical() {
+		cr, back = cbBox.stitched(cr)
+		cbH = cr.H
+	}
+	if b.top {
+		static, sx, sy = staticPos{}, 0, 0
+	} else if !static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
 	var x, y float64
@@ -158,6 +173,9 @@ func (lc *lctx) placeAbs(b *Box) {
 			Bottom: cr.Y + cbH - (y + b.H + b.Margin[Bottom]),
 			Left:   x - b.Margin[Left] - cr.X,
 		}
+		if back != nil && (okT || okB) {
+			x, y = back(x, y)
+		}
 	}
 	b.x, b.y = x-cx, y-cy
 	b.hasInsets = true
@@ -172,24 +190,68 @@ func (lc *lctx) placeAbs(b *Box) {
 	lc.absPass(b, cx, cy, fixed)
 }
 
-// overflow computes scroll sizes; it returns the extent (left, right,
-// bottom) of b and its descendants as seen by its ancestors: border boxes,
-// without the margins and padding that only extend b's own scrollable
-// area. That area extends right and down, but left instead of right when
-// b is right to left (its scroll origin is at the right).
-func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
-	r := b.BorderBox()
-	x0, x1, y1 := r.X, r.Right(), r.Bottom()
-	if b.IsInline() {
-		for _, ch := range b.Children {
-			cl, cx, cy := lc.overflow(ch)
-			x0, x1, y1 = math.Min(x0, cl), math.Max(x1, cx), math.Max(y1, cy)
+// hangless returns the box of an inline-level box without the spaces that
+// hang at its lines' ends, ok false when none do.
+func (b *Box) hangless() (r Rect, ok bool) {
+	for i := range b.Frags {
+		ok = ok || b.Frags[i].Hang > 0
+	}
+	if !ok {
+		return r, false
+	}
+	rtl := b.container != nil && b.container.Style.RTL
+	for i, f := range b.Frags {
+		x := f.Rect
+		h := min(f.Hang, x.W)
+		if f.Vertical {
+			h = min(f.Hang, x.H)
+			x.H -= h
+			if rtl {
+				x.Y += h
+			}
+		} else {
+			x.W -= h
+			if rtl {
+				x.X += h
+			}
 		}
-		return x0, x1, y1
+		if i == 0 {
+			r = x
+		} else {
+			r = r.Union(x)
+		}
+	}
+	return r, true
+}
+
+// overflow computes scroll sizes; it returns the extent (left, top, right,
+// bottom) of b and its descendants as seen by its ancestors: border boxes
+// where their transforms put them, without the margins and padding that
+// only extend b's own scrollable area. That area extends right and down, but left instead of right when
+// b is right to left (its scroll origin is at the right).
+func (b *Box) overflow() (left, top, right, bottom float64) {
+	r := b.bounds()
+	x0, y0, x1, y1 := r.X, r.Y, r.Right(), r.Bottom()
+	if b.IsInline() {
+		if len(b.Frags) == 0 { // (it is nowhere)
+			x0, y0, x1, y1 = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		}
+		if r, ok := b.hangless(); ok {
+			x0, y0, x1, y1 = r.X, r.Y, r.Right(), r.Bottom()
+		}
+		for _, ch := range b.Children {
+			cl, ct, cx, cy := ch.overflow()
+			x0, y0, x1, y1 = math.Min(x0, cl), math.Min(y0, ct), math.Max(x1, cx), math.Max(y1, cy)
+		}
+		return x0, y0, x1, y1
 	}
 	pb := b.PaddingBox()
 	sx, ex, ey := pb.X, pb.Right(), pb.Bottom() // b's scrollable area
-	lx, ox, oy := x0, x1, y1                    // what b's ancestors see
+	if b.Style.isScrollContainer() {
+		// (its content is scrolled by that much, the box is not)
+		sx, ex, ey = sx-b.scrollX, ex-b.scrollX, ey-b.scrollY
+	}
+	lx, ly, ox, oy := x0, y0, x1, y1 // what b's ancestors see
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
@@ -197,21 +259,21 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 	}
 	for _, ch := range b.Children {
 		if ch.fixed && !b.fixed || escapesScroller(ch) {
-			lc.overflow(ch)
+			ch.overflow()
 			continue
 		}
-		cl, cx, cy := lc.overflow(ch)
-		lx, ox, oy = math.Min(lx, cl), math.Max(ox, cx), math.Max(oy, cy)
+		cl, ct, cx, cy := ch.overflow()
+		lx, ly, ox, oy = math.Min(lx, cl), math.Min(ly, ct), math.Max(ox, cx), math.Max(oy, cy)
 		if ch.IsInline() || ch.inFlow() {
 			// in-flow content ends after the child's margin (a negative
 			// one too) and b's padding; the overflow of its positioned
 			// descendants doesn't
-			own := ch.BorderBox().Bottom()
-			if !ch.IsInline() {
+			own := ch.bounds().Bottom()
+			if !ch.IsInline() && b.cols == nil {
 				own += ch.Margin[Bottom]
 				if b.bottomCollapses() {
 					// a margin collapsing through b's bottom is b's own
-					own = math.Min(own, math.Max(ch.BorderBox().Bottom(), pb.Bottom()))
+					own = math.Min(own, math.Max(ch.bounds().Bottom(), pb.Bottom()))
 				}
 				// likewise at the inline end, with the margin as specified
 				// (Chrome: not the one an over-constrained width adjusts)
@@ -226,6 +288,9 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 			}
 		}
 		sx, ex, ey = math.Min(sx, cl), math.Max(ex, cx), math.Max(ey, cy)
+	}
+	if b.kind == kTable && b.CollapsedBorders() && !b.Style.isScrollContainer() {
+		ex, ey = math.Max(ex, x1), math.Max(ey, y1) // (Chrome)
 	}
 	if b.Style.isScrollContainer() {
 		sx += b.scrollX
@@ -250,9 +315,13 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		lx, ox = x0, x1
 	}
 	if cy {
-		oy = y1
+		ly, oy = y0, y1
 	}
-	return lx, ox, oy
+	if b.transformed() {
+		m := b.ownXform().Rect(Rect{lx, ly, ox - lx, oy - ly})
+		return m.X, m.Y, m.Right(), m.Bottom()
+	}
+	return lx, ly, ox, oy
 }
 
 // escapesScroller reports whether b is positioned against a containing
@@ -322,32 +391,6 @@ func (b *Box) ScrollsUp() bool {
 		return false
 	}
 	return (st.WritingMode == SidewaysLR) != st.RTL
-}
-
-// firstBaseline returns the baseline of b's first line relative to its
-// border box, descending into block children.
-func firstBaseline(b *Box) (float64, bool) {
-	if b.inlineFC {
-		if len(b.Lines) > 0 {
-			return b.Lines[0].rb, true
-		}
-		return 0, false
-	}
-	if b.kind != kBlock && b.kind != kCell {
-		if b.hasFirstBL {
-			return b.firstBL, true
-		}
-		return 0, false
-	}
-	for _, ch := range b.Children {
-		if !ch.inFlow() || ch.IsInline() {
-			continue
-		}
-		if v, ok := firstBaseline(ch); ok {
-			return ch.y + v, true
-		}
-	}
-	return 0, false
 }
 
 // firstLineBaselineX returns the physical x of the baseline of b's first

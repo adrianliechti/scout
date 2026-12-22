@@ -148,3 +148,26 @@ func TestWorldInitScripts(t *testing.T) {
 		t.Errorf("contexts created: %v", created)
 	}
 }
+
+// document.open(), write() and close() called from an isolated world
+// (Playwright's page.setContent) replace the page's document, which loads.
+func TestIsolatedWorldWritesDocument(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><p>before`); err != nil {
+		t.Fatal(err)
+	}
+	evalIn(t, p, "w", `document.open(); document.write('<!doctype html><p id=x>new</p><script>window.ran = "main"; addEventListener("load", () => { window.loaded = document.readyState })</'+'script>'); document.close()`)
+	for end := time.Now().Add(5 * time.Second); eval(t, p, `window.loaded || ''`) == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no load event:", eval(t, p, `document.readyState + ' ' + document.documentElement.outerHTML`))
+		}
+	}
+	if got := eval(t, p, `[ran, loaded, x.textContent].join()`); got != "main,complete,new" {
+		t.Error(got)
+	}
+	if got := evalIn(t, p, "w", `[typeof ran, x.textContent].join()`); got != "undefined,new" {
+		t.Error(got)
+	}
+}

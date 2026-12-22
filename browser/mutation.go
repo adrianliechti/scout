@@ -1,8 +1,9 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
+	"slices"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -27,19 +28,6 @@ type observerOptions struct {
 	attributeFilter                               []string
 }
 
-type mutationRegistration struct {
-	target *html.Node
-	opts   observerOptions
-}
-
-type mutationObserver struct {
-	ctx      *Context // the world it was made in, which gets its records
-	obj      *js.Object
-	callback callable
-	regs     []mutationRegistration
-	records  []mutationRecord
-}
-
 // MutationHook lets automation layers (CDP's DOM domain) observe changes.
 type MutationHook func(rec MutationInfo)
 
@@ -56,8 +44,15 @@ type MutationInfo struct {
 func (c *Context) queueMutation(rec mutationRecord) {
 	c.mutationVersion++
 	c.treeVersion++ // DOM changes only (mutationVersion also counts form state)
+	if c.baseCacheVer == c.treeVersion-1 && !changesBase(&rec) {
+		c.baseCacheVer = c.treeVersion
+	}
 	if rec.typ == "childList" {
-		c.childListVersion++
+		c.childrenChanged(rec.target)
+	}
+	c.indexIDs(&rec) // (dom.go)
+	if len(rec.removed) > 0 {
+		c.statesRemoved(&rec)
 	}
 	c.lyNoteMutation(&rec)
 	lc := c.layoutCache
@@ -77,7 +72,7 @@ func (c *Context) queueMutation(rec mutationRecord) {
 		}
 	}
 	c.htmlMutation(&rec) // element insertion/removal/attribute steps (html_steps.go)
-	if len(c.ce.face) > 0 {
+	if c.ce.face.some() {
 		c.faceRefresh()
 	}
 	c.slotMutation(&rec) // slotchange (slotchange.go)
@@ -90,109 +85,62 @@ func (c *Context) queueMutation(rec mutationRecord) {
 	c.notifyObservers(rec)
 }
 
-// dropObservers forgets the mutation observers of disposed realms.
-func (c *Context) dropObservers() {
-	var keep []*mutationObserver
-	for _, mo := range c.page.mutationObservers {
-		if !mo.ctx.disposed {
-			keep = append(keep, mo)
-		}
-	}
-	c.page.mutationObservers = keep
-}
-
-// notifyObservers queues rec for the interested mutation observers.
-func (c *Context) notifyObservers(rec mutationRecord) {
-	if len(c.page.mutationObservers) == 0 {
-		return
-	}
-	queued := false
-	for _, mo := range c.page.mutationObservers {
-		if mo.ctx.disposed {
-			continue
-		}
-		var match *observerOptions
-		for i := range mo.regs {
-			r := &mo.regs[i]
-			if !containsNode(r.target, rec.target) {
-				continue
+// statesRemoved moves the mouse's hover and press from a removed element to
+// the one it was in, until the mouse moves or releases, as Chrome does
+// (no click follows then), and forgets a removed :target and the scroll
+// positions of what is removed. The states the styles were computed with
+// are then those of what is left of the chain (cssStatesChanged).
+func (c *Context) statesRemoved(rec *mutationRecord) {
+	gone := func(n *html.Node) bool {
+		for n != nil {
+			if slices.Contains(rec.removed, n) {
+				return true
 			}
-			if r.target != rec.target && !r.opts.subtree {
-				continue
+			if n.Parent != nil {
+				n = n.Parent
+			} else {
+				n = c.shadowHosts.get(n)
 			}
-			switch rec.typ {
-			case "childList":
-				if !r.opts.childList {
-					continue
-				}
-			case "attributes":
-				if !r.opts.attributes {
-					continue
-				}
-				if r.opts.attributeFilter != nil { // an empty filter matches nothing
-					found := false
-					for _, f := range r.opts.attributeFilter {
-						if f == rec.attrName {
-							found = true
-						}
-					}
-					if !found {
-						continue
-					}
-				}
-			case "characterData":
-				if !r.opts.characterData {
-					continue
-				}
+		}
+		return false
+	}
+	up := rec.target
+	if host := c.shadowHosts.get(up); host != nil {
+		up = host
+	}
+	if up.Type != html.ElementNode {
+		up = nil
+	}
+	if gone(c.hovered) {
+		c.hovered, c.mouse.hoverLost = up, true
+	}
+	if gone(c.pressed) {
+		c.pressed, c.mouse.pressLost = up, true
+	}
+	if gone(c.target) {
+		c.target = nil
+	}
+	c.scrollsRemoved(gone)
+	if c.css != nil {
+		k := &c.css.cacheKey
+		for _, n := range [...]**html.Node{&k.hovered, &k.pressed, &k.focused, &k.t} {
+			if gone(*n) {
+				*n = up
 			}
-			match = &r.opts
-			break
 		}
-		if match == nil {
-			continue
-		}
-		r := rec
-		if (rec.typ == "attributes" && !match.attributeOldValue) || (rec.typ == "characterData" && !match.characterDataOldValue) {
-			r.oldValue = nil
-		}
-		mo.records = append(mo.records, r)
-		queued = true
 	}
-	if queued && !c.mutationDeliveryQueued {
-		c.mutationDeliveryQueued = true
-		c.queueMicrotask(c.deliverMutations)
-	}
-}
-
-func (c *Context) deliverMutations() {
-	c.mutationDeliveryQueued = false
-	slots := c.signalSlots
-	c.signalSlots = nil
-	for _, mo := range append([]*mutationObserver(nil), c.page.mutationObservers...) {
-		if len(mo.records) == 0 {
-			continue
-		}
-		if mo.ctx.realm == nil || mo.ctx.disposed || (mo.ctx != c && mo.ctx.mainWorld != nil && !mo.ctx.inDocument()) {
-			mo.records = nil
-			continue
-		}
-		recs := mo.ctx.recordsToJS(mo.records)
-		mo.records = nil
-		_, _ = mo.ctx.Call(mo.callback, mo.obj.Value(), recs, mo.obj.Value())
-	}
-	c.fireSlotChanges(slots)
 }
 
 // recordsToJS makes MutationRecord objects of recs; their attributes are
 // accessors on MutationRecord.prototype reading the record.
 func (c *Context) recordsToJS(recs []mutationRecord) js.Value {
 	items := make([]js.Value, len(recs))
-	cl := c.classes["MutationRecord"]
+	cl := c.classes()["MutationRecord"]
 	for i := range recs {
 		r := recs[i]
 		r.addedList = c.nodeList(r.added)
 		r.removedList = c.nodeList(r.removed)
-		items[i] = c.realm.NewInstance(cl.js, &r).Value()
+		items[i] = c.realm().NewInstance(cl.js, &r).Value()
 	}
 	return c.array(items).Value()
 }
@@ -231,104 +179,15 @@ func (c *Context) installMutationRecord() {
 	cl.getter("oldValue", func(this js.Value) (js.Value, error) { return str(rec(this).oldValue), nil })
 }
 
-func (c *Context) installMutationObserver() {
-	c.installMutationRecord()
-	var mos map[*js.Object]*mutationObserver = map[*js.Object]*mutationObserver{}
-	cl := c.defineClass("MutationObserver", nil, func(call *js.Call, this *js.Object) (*js.Object, error) {
-		fn, ok := assertFunction(call.Arg(0))
-		if !ok {
-			return nil, js.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'MutationCallback'.")
-		}
-		mos[this] = &mutationObserver{ctx: c, obj: this, callback: fn}
-		return nil, nil
-	})
-	get := func(this js.Value) *mutationObserver {
-		o, _ := asObj(this)
-		mo := mos[o]
-		if mo == nil {
-			c.throwType("Illegal invocation")
-		}
-		return mo
-	}
-	cl.method("observe", func(call *js.Call) (js.Value, error) {
-		mo := get(call.This())
-		target := c.nodeArg(call.Arg(0))
-		if target == nil {
-			return js.Undefined, js.TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.")
-		}
-		var opts observerOptions
-		o, _ := asObj(call.Arg(1))
-		has := func(k string) bool { return o != nil && !jsGet(o, k).IsUndefined() && !jsGet(o, k).IsUndefined() }
-		b := func(k string) bool { return has(k) && jsGet(o, k).Truthy() }
-		opts.childList, opts.subtree = b("childList"), b("subtree")
-		opts.attributes, opts.characterData = b("attributes"), b("characterData")
-		opts.attributeOldValue, opts.characterDataOldValue = b("attributeOldValue"), b("characterDataOldValue")
-		if has("attributeFilter") {
-			var f []string
-			_ = exportTo(jsGet(o, "attributeFilter"), &f)
-			if f == nil {
-				f = []string{}
-			}
-			opts.attributeFilter = f
-			if !has("attributes") {
-				opts.attributes = true
-			}
-		}
-		if (opts.attributeOldValue) && !has("attributes") {
-			opts.attributes = true
-		}
-		if opts.characterDataOldValue && !has("characterData") {
-			opts.characterData = true
-		}
-		if !opts.childList && !opts.attributes && !opts.characterData {
-			return js.Undefined, js.TypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.")
-		}
-		for i := range mo.regs {
-			if mo.regs[i].target == target {
-				mo.regs[i].opts = opts
-				return js.Undefined, nil
-			}
-		}
-		mo.regs = append(mo.regs, mutationRegistration{target: target, opts: opts})
-		registered := false
-		for _, x := range c.page.mutationObservers {
-			if x == mo {
-				registered = true
-			}
-		}
-		if !registered {
-			c.page.mutationObservers = append(c.page.mutationObservers, mo)
-		}
-		return js.Undefined, nil
-	})
-	cl.method("disconnect", func(call *js.Call) (js.Value, error) {
-		mo := get(call.This())
-		mo.regs = nil
-		mo.records = nil
-		for i, x := range c.page.mutationObservers {
-			if x == mo {
-				c.page.mutationObservers = append(c.page.mutationObservers[:i:i], c.page.mutationObservers[i+1:]...)
-				break
-			}
-		}
-		return js.Undefined, nil
-	})
-	cl.method("takeRecords", func(call *js.Call) (js.Value, error) {
-		mo := get(call.This())
-		v := c.recordsToJS(mo.records)
-		mo.records = nil
-		return v, nil
-	})
-	_ = c.window.Set("WebKitMutationObserver", cl.ctor.Value())
-}
-
 // ---------------------------------------------------------------------------
 // Mutation primitives
 
-func (c *Context) isFragment(n *html.Node) bool { return n.Type == html.DocumentNode && c.fragments[n] }
+func (c *Context) isFragment(n *html.Node) bool {
+	return n.Type == html.DocumentNode && c.fragments.get(n)
+}
 
 func (c *Context) isDocument(n *html.Node) bool {
-	return n.Type == html.DocumentNode && !c.fragments[n]
+	return n.Type == html.DocumentNode && !c.fragments.get(n)
 }
 
 // validateInsert implements the pre-insertion validity checks.
@@ -572,11 +431,11 @@ func (c *Context) removeNode(node *html.Node) {
 	doc := c.ownerDocument(parent)
 	c.rangesOnRemove(node) // live ranges (range.go)
 	parent.RemoveChild(node)
-	if len(c.parserForm) > 0 {
+	if c.parserForm.some() {
 		c.parserFormRemoved(node) // (forms.go)
 	}
 	if doc != c.doc {
-		c.nodeDocs[node] = doc
+		c.nodeDocs.set(node, doc)
 	}
 	if c.focused != nil && containsNode(node, c.focused) {
 		c.focused = nil
@@ -586,6 +445,9 @@ func (c *Context) removeNode(node *html.Node) {
 		c.disconnectedCallbacks(node)
 		c.framesDisconnected(node)
 		c.cssRemoved(node) // stylesheet links (css_link.go)
+		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
+			c.topLayerRemoved()
+		}
 	}
 }
 
@@ -597,11 +459,11 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 	for _, n := range removed {
 		c.rangesOnRemove(n) // live ranges (range.go)
 		parent.RemoveChild(n)
-		if len(c.parserForm) > 0 {
+		if c.parserForm.some() {
 			c.parserFormRemoved(n) // (forms.go)
 		}
 		if oldDoc != c.doc {
-			c.nodeDocs[n] = oldDoc
+			c.nodeDocs.set(n, oldDoc)
 		}
 	}
 	if wasConnected {
@@ -610,6 +472,9 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 			c.framesDisconnected(n)
 		}
 		c.cssRemoved(parent) // stylesheet links (css_link.go)
+		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
+			c.topLayerRemoved()
+		}
 	}
 	if c.focused != nil && c.focused != parent && containsNode(parent, c.focused) {
 		c.focused = nil
@@ -622,9 +487,13 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 				n.RemoveChild(ch)
 				added = append(added, ch)
 			}
+			c.childrenChanged(n)
 			continue
 		}
 		c.rangesOnRemove(n)
+		if n.Parent != nil {
+			c.childrenChanged(n.Parent)
+		}
 		detach(n)
 		added = append(added, n)
 	}
@@ -663,7 +532,7 @@ func (c *Context) removeAttribute(n *html.Node, name string) {
 		return
 	}
 	removeAttrRaw(n, name)
-	if o := c.attrNodes[attrKey{n, name}]; o != nil {
+	if o := c.attrNodes.get(n)[name]; o != nil {
 		c.detachAttr(n, name, o, old) // the Attr keeps its last value
 	}
 	c.queueMutation(mutationRecord{typ: "attributes", target: n, attrName: name, oldValue: &old})
@@ -687,7 +556,7 @@ func (c *Context) isConnected(n *html.Node) bool {
 		if r == c.doc {
 			return true
 		}
-		host := c.shadowHosts[r]
+		host := c.shadowHosts.get(r)
 		if host == nil {
 			return false
 		}
@@ -703,10 +572,10 @@ func (c *Context) isConnected(n *html.Node) bool {
 func (c *Context) inAnyDocument(n *html.Node) bool {
 	r := rootOf(n)
 	for r != nil {
-		if r.Type == html.DocumentNode && !c.fragments[r] {
+		if r.Type == html.DocumentNode && !c.fragments.get(r) {
 			return true
 		}
-		host := c.shadowHosts[r]
+		host := c.shadowHosts.get(r)
 		if host == nil {
 			return false
 		}

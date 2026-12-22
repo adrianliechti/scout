@@ -4,9 +4,8 @@ import (
 	"encoding/json/v2"
 	"math"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 

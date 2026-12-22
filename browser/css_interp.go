@@ -338,6 +338,13 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 		return a, true
 	}
 	switch prop {
+	case "letter-spacing":
+		if a == "normal" {
+			a = "0px"
+		}
+		if b == "normal" {
+			b = "0px"
+		}
 	case "visibility":
 		// "visible" during the whole interval when one end is visible
 		if a != "visible" && b != "visible" {
@@ -357,8 +364,12 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 	case "display", "content", "font-family", "position", "float", "clear", "overflow-x", "overflow-y",
 		"pointer-events", "white-space-collapse", "text-wrap-mode", "box-sizing", "cursor",
 		// discrete in Chrome, though they hold numbers
-		"counter-increment", "counter-reset", "counter-set", "overflow-clip-margin":
+		"counter-increment", "counter-reset", "counter-set", "overflow-clip-margin",
+		"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+		"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left":
 		return "", false
+	case "translate", "scale", "rotate", "filter", "backdrop-filter":
+		return c.cssInterpEffect(es, prop, a, b, p)
 	case "aspect-ratio":
 		return cssInterpRatio(a, b, p)
 	}
@@ -380,6 +391,76 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 		return "", false
 	}
 	return cssSerializeValues(out), true
+}
+
+// cssFilterNone are the arguments with which filter functions do nothing.
+var cssFilterNone = map[string]string{"blur": "0px", "brightness": "1", "contrast": "1", "saturate": "1", "opacity": "1",
+	"grayscale": "0", "sepia": "0", "invert": "0", "hue-rotate": "0deg", "drop-shadow": "rgba(0, 0, 0, 0) 0px 0px 0px"}
+
+// cssInterpEffect interpolates two values of translate, scale, rotate or a
+// filter: none, and what the shorter one leaves out, is what has no effect.
+func (c *Context) cssInterpEffect(es *cssElemStyle, prop, a, b string, p float64) (string, bool) {
+	parse := func(s string) [][]cssValue {
+		if s == "none" {
+			return nil
+		}
+		return cssSplitSpaces(cssTrimWS(cssParseComponents(s)))
+	}
+	va, vb := parse(a), parse(b)
+	one := func(s string) []cssValue { return cssTrimWS(cssParseComponents(s)) }
+	switch prop {
+	case "scale":
+		for _, v := range []*[][]cssValue{&va, &vb} {
+			if len(*v) == 0 {
+				*v = [][]cssValue{one("1")}
+			}
+			if len(*v) == 1 {
+				*v = append(*v, (*v)[0])
+			}
+		}
+	case "rotate":
+		// (about the same axis)
+		if len(va) == 0 && len(vb) > 0 {
+			va = append(vb[:len(vb)-1:len(vb)-1], one("0deg"))
+		} else if len(vb) == 0 && len(va) > 0 {
+			vb = append(va[:len(va)-1:len(va)-1], one("0deg"))
+		}
+	}
+	fill := func(short, long [][]cssValue) ([][]cssValue, bool) {
+		for i := len(short); i < len(long); i++ {
+			none := map[string]string{"translate": "0px", "scale": "1"}[prop]
+			if long[i][0].fn && none == "" {
+				name := strings.ToLower(long[i][0].tok.value)
+				if none = cssFilterNone[name]; none != "" {
+					none = name + "(" + none + ")"
+				}
+			}
+			if none == "" {
+				return nil, false
+			}
+			short = append(short, one(none))
+		}
+		return short, true
+	}
+	va, ok := fill(va, vb)
+	if ok {
+		vb, ok = fill(vb, va)
+	}
+	if !ok {
+		return "", false
+	}
+	var out []string
+	for i := range va {
+		v, ok := c.cssInterpValues(es, prop, va[i], vb[i], p)
+		if !ok {
+			return "", false
+		}
+		out = append(out, cssSerializeValues(v))
+	}
+	if prop == "scale" && len(out) == 2 && out[0] == out[1] {
+		out = out[:1]
+	}
+	return strings.Join(out, " "), true
 }
 
 // cssInterpRatio interpolates two aspect ratios (CSS Values 4 §10.2.1):
@@ -615,6 +696,9 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 		return *a, true
 	case a.isToken(tkString) && b.isToken(tkString) && a.tok.value == b.tok.value:
 		return *a, true
+	}
+	if a.isToken(tkDimension) && b.isToken(tkDimension) && strings.EqualFold(a.tok.value, "fr") && strings.EqualFold(b.tok.value, "fr") {
+		return raw(cssNumberString(math.Max(0, cssLerp(a.tok.num, b.tok.num, p))) + "fr"), true
 	}
 	// angles
 	if da, ok := cssAngleOnly(a); ok {

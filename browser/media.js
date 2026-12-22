@@ -96,9 +96,9 @@
   // through webcodecs.go (the page's CodecHost, or PCM itself); encoders
   // report every configuration unsupported, so a configured encoder closes
   // with NotSupportedError once its configure message runs.
-  if (typeof G.EventTarget === 'function' && !('AudioDecoder' in G)) {
+  if (typeof EventTarget === 'function' && !('AudioDecoder' in G)) {
     const KEY = {};
-    const setTimeoutRef = G.setTimeout;
+    const setTimeoutRef = setTimeout;
     const queueTask = (fn) => setTimeoutRef(fn, 0);
     const fireTrusted = (target, ev) => (typeof N.dispatchTrusted === 'function' ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
     // Intrinsic accessors: page code can't intercept them with own properties.
@@ -343,7 +343,7 @@
       resetCodec(codec, s, exception);
       s.state = 'closed';
       if (exception.name !== 'AbortError' && !realmGone()) {
-        try { s.error.call(undefined, exception); } catch (e) { if (typeof G.reportError === 'function') G.reportError(e); }
+        try { s.error.call(undefined, exception); } catch (e) { if (typeof reportError === 'function') reportError(e); }
       }
     };
     const abortError = (what) => new DOMException(`Aborted due to ${what}.`, 'AbortError');
@@ -357,7 +357,7 @@
           const out = type === 'frame'
             ? N.makeVideoFrame(a[0], a[1], a[2], a[3], { x: a[4][0], y: a[4][1], width: a[4][2], height: a[4][3] }, a[5], a[6], a[7], a[8], a[9], a[10])
             : N.makeAudioData(a[0], a[1], a[2], a[3], a[4]);
-          try { s.output.call(undefined, out); } catch (e) { if (typeof G.reportError === 'function') G.reportError(e); }
+          try { s.output.call(undefined, out); } catch (e) { if (typeof reportError === 'function') reportError(e); }
           break;
         }
         case 'flushed': {
@@ -891,7 +891,7 @@
       return frameState({ handle, format }, format, w, h, visible, display, rotation, !!flip, timestamp,
         duration === undefined ? null : duration, rgbSpace(), metadata || {});
     };
-    const rectObject = (x, y, w, h) => (typeof G.DOMRectReadOnly === 'function' ? new G.DOMRectReadOnly(x, y, w, h) : { x, y, width: w, height: h });
+    const rectObject = (x, y, w, h) => new (N.global('DOMRectReadOnly'))(x, y, w, h);
     // VideoFrameCopyToOptions -> { rect, format, combined }
     const frameCopyPlan = (s, options, method) => {
       const what = `Failed to execute '${method}' on 'VideoFrame'`;
@@ -1015,10 +1015,10 @@
   // and buffers have the spec's interfaces and state machines, but nothing is
   // rendered (an OfflineAudioContext renders silence, an AudioParam keeps the
   // value it was given) and no audio format can be decoded.
-  if (typeof G.EventTarget === 'function' && !('AudioContext' in G)) {
+  if (typeof EventTarget === 'function' && !('AudioContext' in G)) {
     const KEY = {};
     const illegal = () => { throw new TypeError('Illegal constructor'); };
-    const setTimeoutRef = G.setTimeout, clearTimeoutRef = G.clearTimeout;
+    const setTimeoutRef = setTimeout, clearTimeoutRef = clearTimeout;
     const queueTask = (fn, ms = 0) => setTimeoutRef(fn, ms);
     const fireTrusted = (target, ev) => (typeof N.dispatchTrusted === 'function' ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
     const handlers = (proto, names) => { if (typeof N.defineEventHandler === 'function') for (const n of names) N.defineEventHandler(proto, n); };
@@ -1634,7 +1634,7 @@
       inputs: 0, outputs: 1, realtime: true,
       init(node, s, o, what) {
         const el = required(o, 'mediaElement', 'MediaElementAudioSourceOptions', what);
-        if (typeof G.HTMLMediaElement !== 'function' || !(el instanceof G.HTMLMediaElement)) throw new TypeError(`${what}: Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Failed to convert value to 'HTMLMediaElement'.`);
+        if (typeof HTMLMediaElement !== 'function' || !(el instanceof HTMLMediaElement)) throw new TypeError(`${what}: Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Failed to convert value to 'HTMLMediaElement'.`);
         if (MEDIA_SOURCES.has(el)) throw dom(`${what}: HTMLMediaElement already connected previously to a different MediaElementSourceNode.`, 'InvalidStateError');
         MEDIA_SOURCES.add(el);
         s.mediaElement = el;
@@ -1672,7 +1672,7 @@
     // its source (registerProcessor('name', ...)), so AudioWorkletNodes can
     // be made for them; like every node here, they process nothing.
     const WORKLETS = new WeakMap();
-    const fetchRef = G.fetch;
+    const fetchRef = fetch;
     class Worklet {
       constructor(k) { if (k !== KEY) illegal(); }
       addModule(moduleURL, options = undefined) {
@@ -1731,7 +1731,7 @@
         super(KEY, context, WORKLET_NODE, { inputs, outputs, count: o.channelCount === undefined ? 2 : toULong(o.channelCount), mode: 'max', interp: 'speakers' });
         const s = nodeSlot(this);
         s.parameters = new AudioParamMap(KEY, new Map());
-        s.port = new G.MessageChannel().port1;
+        s.port = new MessageChannel().port1;
       }
       get parameters() { return own(this, 'AudioWorkletNode').parameters; }
       get port() { return own(this, 'AudioWorkletNode').port; }
@@ -1935,7 +1935,7 @@
               if (realmGone()) return;
               reject(error);
               if (typeof errorCallback === 'function') {
-                try { errorCallback.call(undefined, error); } catch (e) { if (typeof G.reportError === 'function') G.reportError(e); }
+                try { errorCallback.call(undefined, error); } catch (e) { if (typeof reportError === 'function') reportError(e); }
               }
             });
           });
@@ -2158,11 +2158,11 @@
   // ---------------------------------------------------------------- Text tracks (HTML + WebVTT)
   // TextTrack, TextTrackList, TextTrackCue/VTTCue, TextTrackCueList, the
   // <track> processing model (fetch + WebVTT parser) and getCueAsHTML.
-  if (typeof G.EventTarget === 'function' && !('VTTCue' in G)) {
+  if (typeof EventTarget === 'function' && !('VTTCue' in G)) {
     const KEY = {};
     const illegal = () => { throw new TypeError('Illegal constructor'); };
-    const setTimeoutRef = G.setTimeout;
-    const fetchRef = G.fetch;
+    const setTimeoutRef = setTimeout;
+    const fetchRef = fetch;
     const queueTask = (fn) => setTimeoutRef(fn, 0);
     const fireTrusted = (target, ev) => (typeof N.dispatchTrusted === 'function' ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
     const handlers = (proto, names) => { if (typeof N.defineEventHandler === 'function') for (const n of names) N.defineEventHandler(proto, n); };
@@ -2291,7 +2291,7 @@
     const TRACKS = new WeakMap();
     const trackSlot = (o) => { const s = TRACKS.get(o); if (!s) throw new TypeError('Illegal invocation'); return s; };
     const HTML_NS = 'http://www.w3.org/1999/xhtml';
-    const isMedia = (n) => typeof G.HTMLMediaElement === 'function' && n instanceof G.HTMLMediaElement;
+    const isMedia = (n) => typeof HTMLMediaElement === 'function' && n instanceof HTMLMediaElement;
     // The media element whose list of text tracks holds track (or null).
     const mediaOf = (s) => (s.el ? (isMedia(s.el.parentNode) ? s.el.parentNode : null) : s.media);
 
@@ -2437,7 +2437,7 @@
       define(G, 'TrackEvent', TrackEvent);
     }
 
-    const MP = typeof G.HTMLMediaElement === 'function' ? G.HTMLMediaElement.prototype : null;
+    const MP = typeof HTMLMediaElement === 'function' ? HTMLMediaElement.prototype : null;
     if (MP && !('textTracks' in MP)) {
       Object.defineProperty(MP, 'textTracks', {
         get: getterOf('textTracks', function () {
@@ -2462,9 +2462,9 @@
       });
     }
 
-    const TP = typeof G.HTMLTrackElement === 'function' ? G.HTMLTrackElement.prototype : null;
+    const TP = typeof HTMLTrackElement === 'function' ? HTMLTrackElement.prototype : null;
     if (TP) {
-      const isTrackEl = (n) => n instanceof G.HTMLTrackElement;
+      const isTrackEl = (n) => n instanceof HTMLTrackElement;
       Object.defineProperty(TP, 'track', {
         get: getterOf('track', function () { if (!isTrackEl(this)) throw new TypeError('Illegal invocation'); return trackOf(this); }),
         enumerable: true, configurable: true,
@@ -2654,7 +2654,7 @@
           } else {
             if (!inHeader && lineCount === 2 && !seenCue) {
               if (/^STYLE[ \t]*$/.test(buffer)) region = null;
-              else if (/^REGION[ \t]*$/.test(buffer)) region = new G.VTTRegion();
+              else if (/^REGION[ \t]*$/.test(buffer)) region = new VTTRegion();
             }
             if (buffer !== '') buffer += '\n';
             buffer += line;
@@ -2823,7 +2823,7 @@
   // playback quality of a video that decodes no frames, Picture-in-Picture
   // (never entered: no video has metadata) and video frame callbacks (no
   // frame is presented). html_media.go has the plain attributes.
-  if (G.HTMLMediaElement && G.HTMLVideoElement && typeof N.implementsInterface === 'function') {
+  if (HTMLMediaElement && HTMLVideoElement && typeof N.implementsInterface === 'function') {
     const is = (o, iface, what) => { if (!N.implementsInterface(o, iface)) throw new TypeError('Illegal invocation'); return o; };
     const reject = (e) => Promise.reject(e);
     const members = (proto, obj) => {

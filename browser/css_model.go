@@ -9,8 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -46,20 +45,26 @@ const cssMaxNesting = 32
 
 // cssSheet is a CSSStyleSheet.
 type cssSheet struct {
-	c           *Context
-	rules       []*cssRule
-	ownerNode   *html.Node
-	ownerRule   *cssRule
-	href        string
-	hasHref     bool
-	base        *url.URL
-	media       *cssMediaList
-	title       string
-	disabled    bool
-	constructed bool
-	ua          bool
-	quirks      bool // owned by a quirks mode document
-	alternate   bool
+	c         *Context
+	rules     []*cssRule   // (scripts get those of own())
+	contents  *cssContents // set while other sheets may share the rules (css_contents.go)
+	rev       int          // changes of the rules and of disabled (cssSheetChanged)
+	ownerNode *html.Node
+	ownerRule *cssRule
+	href      string
+	hasHref   bool
+	base      *url.URL
+	media     *cssMediaList
+	title     string
+	disabled  bool
+	// what waits for the sheets that an element's sheet imports, and
+	// whether one failed (cssWhenImported)
+	onImported   []func(ok bool)
+	importFailed bool
+	constructed  bool
+	ua           bool
+	quirks       bool // owned by a quirks mode document
+	alternate    bool
 	// adopters are the documents/shadow roots whose adoptedStyleSheets hold it
 	obj      *js.Object
 	rulesObj *js.Object
@@ -104,6 +109,7 @@ type cssRule struct {
 	// resolved for the cascade
 	resolved    []*cssComplexSel
 	resolvedFor *cssSelectorList
+	resolvedIn  []*cssComplexSel // the parent selectors
 
 	obj            *js.Object
 	rulesObj       *js.Object
@@ -136,6 +142,9 @@ type cssDeclBlock struct {
 	version      int
 	// quirks: parsed for a quirks mode document (the unitless length quirk)
 	quirks bool
+	// the custom properties it reads (varNames)
+	vars      []string
+	varsKnown bool
 }
 
 type cssExpanded struct {
@@ -155,7 +164,7 @@ func (b *cssDeclBlock) clone() *cssDeclBlock {
 
 func (b *cssDeclBlock) touch() {
 	b.version++
-	b.expanded = nil
+	b.expanded, b.varsKnown = nil, false
 }
 
 func (b *cssDeclBlock) find(name string) int {
@@ -1451,7 +1460,7 @@ func (c *Context) cssQuirksMode(n *html.Node) bool {
 		return false
 	}
 	d := c.ownerDocument(n)
-	if d == nil || c.xmlDocs[d] {
+	if d == nil || c.xmlDocs.get(d) {
 		return false
 	}
 	for ch := d.FirstChild; ch != nil; ch = ch.NextSibling {

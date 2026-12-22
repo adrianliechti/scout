@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -72,9 +72,9 @@ func isHex(b byte) bool {
 // Native helpers for polyfill.js
 
 func (c *Context) installNetwork() {
-	vm := c.realm
+	vm := c.realm()
 	n := vm.NewObject()
-	c.native = n
+	c.nativeIfMade = n
 
 	c.installURLNatives(n)
 	c.installPerfNatives(n)
@@ -151,9 +151,9 @@ func (c *Context) installNetwork() {
 	}))
 	_ = n.Set("formData", newFn(vm, "formData", func(call *js.Call) (js.Value, error) {
 		form := c.nodeArg(call.Arg(0))
-		if src, t := c.foreignTarget(call.Arg(0)); t != nil && src.native != nil {
+		if src, t := c.foreignTarget(call.Arg(0)); t != nil && src.nativeIfMade != nil {
 			// Another realm's form: its entry list is built there (membrane.go).
-			if v, err := c.foreignCall(src, jsGet(src.native, "formData"), call.Args()); err == nil {
+			if v, err := c.foreignCall(src, jsGet(src.native(), "formData"), call.Args()); err == nil {
 				return v, nil
 			}
 		}
@@ -198,7 +198,7 @@ func (c *Context) installNetwork() {
 	_ = n.Set("createDocument", newFn(vm, "createDocument", func(call *js.Call) (js.Value, error) {
 		d := &html.Node{Type: html.DocumentNode}
 		if call.Bool(0) {
-			c.xmlDocs[d] = true
+			c.xmlDocs.set(d, true)
 			if t := call.Arg(1); !isNullish(t) {
 				c.setDocContentType(d, toStr(t))
 			}
@@ -248,7 +248,7 @@ func (c *Context) installNetwork() {
 	// hiddenSymbol keys the polyfills' internal hooks (structured clone,
 	// transfer) on platform prototypes without pages seeing them.
 	_ = n.Set("hiddenSymbol", newFn(vm, "hiddenSymbol", func(call *js.Call) (js.Value, error) {
-		return c.realm.NewHiddenSymbol(call.Arg(0).String()), nil
+		return c.realm().NewHiddenSymbol(call.Arg(0).String()), nil
 	}))
 	// proxyKind is undefined for an object that is not a Proxy, else "array"
 	// or "object" by its innermost target, found without running traps.
@@ -337,7 +337,7 @@ func bytesOf(v js.Value) []byte {
 
 // nativeFetch(method, url, headers [[k,v]], body ArrayBuffer|string|null, redirect) -> Promise
 func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
-	vm := c.realm
+	vm := c.realm()
 	method := strings.ToUpper(call.String(0))
 	u, err := c.resolve(call.String(1))
 	if err != nil {
@@ -371,13 +371,22 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	promise, resolve, reject := vm.NewPromise()
 	p := c.page
 	p.requestStarted()
-	referrer := c.url.String()
+	req := resourceRequest{url: u, method: method, headers: headers, body: body,
+		typ: typ, loaderID: c.loaderID, referrer: c.referrerTo(u), redirect: redirect, client: c,
+		dest: "empty", mode: "no-cors", initiator: c.siteURL()}
+	if ct := headers.Get("Content-Type"); ct != "" && !safelistedHeader("content-type", ct) {
+		// (a beacon: what a form can't send needs the server's consent)
+		req.mode = "cors"
+		req.cors = &corsState{origin: c.origin(), credentials: true, names: []string{"content-type"}}
+	}
+	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, req.mode == "cors" && urlOrigin(u) != c.origin(), method); o != "" {
+		headers.Set("Origin", o)
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), p.b.opts.NavigationTimeout)
 		defer cancel()
-		res, err := p.doRequest(ctx, resourceRequest{url: u, method: method, headers: headers, body: body,
-			typ: typ, loaderID: c.loaderID, referrer: referrer, redirect: redirect, client: c})
-		p.post(func() {
+		res, err := p.doRequest(ctx, req)
+		c.post(func() {
 			p.requestFinished()
 			if c.disposed {
 				return

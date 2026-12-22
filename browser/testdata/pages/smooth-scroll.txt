@@ -1,0 +1,13 @@
+again each frame: moved end 900 ends 1
+by twice: later end 400 ends 1
+noop: later end 0 ends 0
+past end: later end 8500 ends 1
+nested into: later end 3000 ends 2
+nested inner 2000
+css smooth element: later end 500 ends 1
+fragment: later end 5000 ends 1
+html top: later end 800 ends 1
+on body: moved end 800 ends 1
+promise {"interrupted":false} at 300
+interrupted {"interrupted":true}
+on its way true end 3000

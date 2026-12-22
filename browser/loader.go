@@ -32,6 +32,7 @@ type fetchedDocument struct {
 	loaderID   string     // the navigation, for documents of child frames and popups
 	referrer   string     // the referrer it was requested with: document.referrer
 	refresh    string     // HTTP Refresh, processed before the document's meta elements
+	hints      hintPolicy // where the document's client hints go (client_hints.go)
 	// Character encoding (encoding.go): the canonical name, whether the
 	// document declared none, and then its non-ASCII original bytes.
 	encoding   string
@@ -51,8 +52,10 @@ type resourceRequest struct {
 	noCookie bool
 	redirect string // follow (default), manual, error
 	// onRedirect, if set, adjusts each redirected request (netreq.go:
-	// per-hop Referer and Sec-Fetch-Site).
-	onRedirect func(req *http.Request, via []*http.Request)
+	// per-hop Referer and Sec-Fetch-Site), or fails the request.
+	onRedirect func(req *http.Request, via []*http.Request) error
+	// cors is set for a script's request in cors mode (cors.go)
+	cors *corsState
 	// Fetch metadata (fetch_metadata.go): the request's destination
 	// (document, iframe, script, style, image, worker; "" sends none), its
 	// mode, the URL of the document that made it (nil: the user) and
@@ -66,6 +69,9 @@ type resourceRequest struct {
 	client     *Context
 	controller *swVersion
 	noWorker   bool // goes to the network (a navigation preload)
+	// stream, if set, gets a network response as it arrives; the request
+	// may last as long as its body then (fetch_stream.go)
+	stream *responseStream
 	// cache is the request's fetch cache mode for the HTTP cache
 	// (httpcache.go): "" (default), no-store, reload, no-cache,
 	// force-cache or only-if-cached
@@ -112,13 +118,13 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	case req.histEntry != nil || req.histIndex >= 0:
 		timing.typ = "back_forward"
 	}
-	res, err := p.loadNavigation(resourceRequest{
+	fetch := resourceRequest{
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
-		cache: map[bool]string{true: "no-cache"}[req.reload], // (a reload revalidates the document)
-		onRedirect: func(next *http.Request, via []*http.Request) {
+		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
+		onRedirect: func(next *http.Request, via []*http.Request) error {
 			prev := via[len(via)-1]
 			if origin != "" {
 				// A 307/308 can carry the POST across origins. Once a
@@ -142,8 +148,18 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 			}
 			timing.redirects++
 			timing.redirectEnd = time.Now()
+			return nil
 		},
-	})
+	}
+	res, err := p.loadNavigation(fetch)
+	if err == nil && fetch.dest == "document" {
+		sent := p.b.acceptedHints(urlOrigin(res.url))
+		p.b.acceptHints(res.url, res.headers)
+		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) {
+			fetch.url = res.url
+			res, err = p.loadNavigation(fetch)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +198,8 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	coop, coep := isolationHeaders(res.headers)
 	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
-		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
+		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh"),
+		hints: parseHintPolicy(res.headers, urlOrigin(res.url))}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through
@@ -206,30 +223,86 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	for k, vs := range extra {
 		headers[k] = vs
 	}
-	p.identify(r.url, headers)
+	p.setRequestHeaders(&r, headers)
 	setFetchMetadata(&r, headers)
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
 	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()})
 
-	res, err := p.roundTrip(ctx, r, headers)
+	responded := false
+	arrived := func(res *resourceResponse) {
+		responded = true
+		p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status, StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")), Type: r.typ, Time: time.Now()})
+	}
+	var res *resourceResponse
+	var err error
+	if r.cors != nil {
+		err = p.checkCORS(ctx, &r, r.url, r.method, headers, r.cors.origin)
+	}
+	if err == nil {
+		res, err = p.roundTrip(ctx, r, headers, arrived)
+	}
 	if err != nil {
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
 	}
-	p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status, StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")), Type: r.typ, Time: time.Now()})
+	if !responded {
+		arrived(res)
+	}
 	if d := res.download; d != nil {
 		d.Body = &finishOnClose{ReadCloser: d.Body, done: func() {
 			p.emit(RequestFinishedEvent{ID: id, Time: time.Now()})
 		}}
 	} else {
-		p.emit(RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()})
+		ev := RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()}
+		if r.stream != nil && r.stream.started {
+			ev.Size, ev.Body = r.stream.size, r.stream.whole
+		}
+		p.emit(ev)
 	}
 	return res, nil
 }
 
-func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.Header) (*resourceResponse, error) {
+// setRequestHeaders sets what the browser itself says in a request: who it
+// is, and how caches are to treat it.
+func (p *Page) setRequestHeaders(r *resourceRequest, h http.Header) {
+	p.identify(r.url, h)
+	if r.byWorker() || r.method == http.MethodOptions && r.typ == "Preflight" {
+		for _, k := range []string{"Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"} {
+			h.Del(k)
+		}
+	} else {
+		p.setClientHints(r, h)
+	}
+	// Fetch's HTTP-network-or-cache fetch, for the caches on the way
+	setDefault := func(k, v string) {
+		if h.Get(k) == "" {
+			h.Set(k, v)
+		}
+	}
+	switch r.cache {
+	case "no-cache":
+		setDefault("Cache-Control", "max-age=0")
+	case "no-store", "reload":
+		setDefault("Pragma", "no-cache")
+		setDefault("Cache-Control", "no-cache")
+	}
+}
+
+// byWorker reports whether r is for a worker: its script, or what it
+// requests. Chrome sends no client hints with those.
+func (r *resourceRequest) byWorker() bool {
+	switch r.dest {
+	case "worker", "sharedworker", "serviceworker":
+		return true
+	}
+	return r.client != nil && r.client.worker != nil
+}
+
+// roundTrip performs a request. arrived, if set, is called with a response
+// whose body is streamed, before it is.
+func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.Header, arrived func(*resourceResponse)) (*resourceResponse, error) {
 	switch r.url.Scheme {
 	case "data":
 		return fetchDataURL(r.url)
@@ -263,7 +336,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		ctx = withoutCookies(ctx)
 	}
 	if p.b.cache != nil {
-		ctx = withCache(ctx, cacheRequest{partition: cachePartition(r), mode: r.cache})
+		ctx = withCache(ctx, cacheRequest{partition: cachePartition(r), mode: r.cache, stream: r.stream != nil})
 	}
 	hreq, err := http.NewRequestWithContext(ctx, r.method, r.url.String(), body)
 	if err != nil {
@@ -304,20 +377,21 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 			}
 		}
 		if r.onRedirect != nil {
-			r.onRedirect(req, via)
+			return r.onRedirect(req, via)
 		}
 		return nil
 	}
 	if r.noCookie {
 		c.Jar = nil
 	}
-	if r.download != nil && !r.noWorker && p.b.opts.HTTPClient == nil {
-		c.Timeout = 0 // loadNavigation owns the deadline until handoff
+	if (r.download != nil && !r.noWorker || r.stream != nil) && p.b.opts.HTTPClient == nil {
+		c.Timeout = 0 // loadNavigation (or the stream) owns the deadline until handoff
 	}
 	resp, err := c.Do(hreq)
 	if err != nil {
 		return nil, err
 	}
+	decoded := restoreCoding(resp.Header)
 	statusText := http.StatusText(resp.StatusCode)
 	if i := strings.IndexByte(resp.Status, ' '); i > 0 {
 		statusText = resp.Status[i+1:]
@@ -337,18 +411,27 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 	}
 	defer resp.Body.Close()
+	// a Content-Encoding the transport left in place (not the browser's
+	// own, or the request named its codings) is undone here
+	coding := contentCoding(resp.Header.Get("Content-Encoding"))
+	res.decoded = true
+	if r.stream != nil && (decoded || coding == "") {
+		if arrived != nil {
+			arrived(res)
+		}
+		return res, r.stream.read(res, resp.Body)
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if err == nil && !decoded {
+		b, err = decodeContent(coding, b)
+	}
 	if err != nil {
+		if decoded || coding != "" {
+			err = fmt.Errorf("%s: content decoding failed: %w", r.url, err)
+		}
 		return nil, err
 	}
-	// a Content-Encoding the transport left in place (it decodes only the
-	// gzip it asked for): servers send pre-compressed .br files whatever
-	// was asked, and Chrome reads them
-	b, err = decodeContent(resp.Header.Get("Content-Encoding"), b)
-	if err != nil {
-		return nil, fmt.Errorf("%s: content decoding failed: %v", r.url, err)
-	}
-	res.body, res.decoded = b, true
+	res.body = b
 	return res, nil
 }
 

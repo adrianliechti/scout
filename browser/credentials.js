@@ -7,7 +7,7 @@
   // and federated credentials are made but none is saved, and identity
   // providers cannot be reached. [SecureContext] interfaces only.
   const G = globalThis;
-  if (typeof G.Navigator !== 'function' || !G.navigator || !G.isSecureContext || typeof G.document !== 'object') return;
+  if (typeof Navigator !== 'function' || !G.navigator || !G.isSecureContext || typeof G.document !== 'object') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);
@@ -18,7 +18,7 @@
   const invalid = () => { throw new TypeError('Illegal invocation'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const apply = Reflect.apply;
-  const setTimeout_ = G.setTimeout, clearTimeout_ = G.clearTimeout;
+  const setTimeout_ = setTimeout, clearTimeout_ = clearTimeout;
   const later = (fn, ms = 0) => apply(setTimeout_, G, [fn, ms]);
   const native = (fn) => (N.nativeFn ? N.nativeFn(fn) : fn);
   const ctorMsg = (iface, msg) => `Failed to construct '${iface}': ${msg}`;
@@ -67,7 +67,7 @@
   const fromBase64url = (s) => {
     s = String(s).replace(/=+$/, '');
     if (!B64URL.test(s) || s.length % 4 === 1) return null;
-    const bin = G.atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out.buffer;
@@ -141,7 +141,7 @@
     constructor(data) {
       need(arguments, 1, ctorMsg('PasswordCredential', ''));
       let o;
-      if (G.HTMLFormElement && data instanceof G.HTMLFormElement) {
+      if (HTMLFormElement && data instanceof HTMLFormElement) {
         o = formData(data);
         if (!o.id) throw new TypeError(ctorMsg('PasswordCredential', "'id' must not be empty."));
         if (!o.password) throw new TypeError(ctorMsg('PasswordCredential', "'password' must not be empty."));
@@ -395,7 +395,7 @@
   };
   const signalOf = (o, prefix, dictName) => {
     if (o.signal === undefined) return null;
-    if (!(o.signal instanceof G.AbortSignal)) throw new TypeError(prefix + readPrefix(dictName, 'signal') + "Failed to convert value to 'AbortSignal'.");
+    if (!(o.signal instanceof AbortSignal)) throw new TypeError(prefix + readPrefix(dictName, 'signal') + "Failed to convert value to 'AbortSignal'.");
     return o.signal;
   };
   const MEDIATION = ['silent', 'optional', 'conditional', 'required'];
@@ -455,7 +455,7 @@
   });
   iface(CredentialsContainer, 'CredentialsContainer');
   const credentials = new CredentialsContainer(KEY);
-  const NP = G.Navigator.prototype;
+  const NP = Navigator.prototype;
   const isNavigator = (o) => (typeof N.implementsInterface === 'function' ? N.implementsInterface(o, 'Navigator') : o === G.navigator);
   Object.defineProperty(NP, 'credentials', {
     get: native(function () { if (!isNavigator(this)) invalid(); return credentials; }),

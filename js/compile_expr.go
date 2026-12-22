@@ -17,6 +17,7 @@ const (
 	mdKindMask   = 3
 	mdEnumerable = 4
 	mdPrivate    = 8
+	mdIDL        = 32 // a class member of the embedder's code: enumerable, if its key is a string, as in WebIDL
 	mdField      = 16 // OpDefineElem-like data field with name inference
 )
 
@@ -1421,6 +1422,9 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 			} else if m.Kind == parser.ClassSetter {
 				kind = mdSetter
 				prefix = "set "
+			}
+			if fs.c.src.builtin {
+				kind |= mdIDL
 			}
 			if m.Private {
 				// private methods: created once per class evaluation and

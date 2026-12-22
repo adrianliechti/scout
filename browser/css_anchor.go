@@ -11,8 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -866,7 +865,7 @@ func (c *Context) cssPositionTryRule(root *html.Node, name string) *cssRule {
 				return rs[i]
 			}
 		}
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}
@@ -879,7 +878,7 @@ func (c *Context) cssPositionTryRule(root *html.Node, name string) *cssRule {
 // invoker of a showing popover (popovertarget, commandfor, or the source
 // of showPopover()).
 func (s *lyStyler) ImplicitAnchor(n *html.Node) *html.Node {
-	if st := s.c.sel.popovers[n]; st != nil && st.showing && st.invoker != nil && s.c.isConnected(st.invoker) {
+	if st := s.c.sel.popovers.get(n); st != nil && st.showing && st.invoker != nil && s.c.isConnected(st.invoker) {
 		return st.invoker
 	}
 	return nil

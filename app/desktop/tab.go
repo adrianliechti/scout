@@ -64,7 +64,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	if !private && a.history != nil {
 		shown = recordingView{v, a.history}
 	}
-	tab := engine.NewTab(b, shown, open.Width, open.Height, open.Scale, open.Dark, open.Text)
+	tab := engine.NewTab(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	v.tab = tab // (before any input: the context menu acts on it)
 	hasSurface := native != nil
@@ -117,8 +117,11 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 // (CSS px of the window), Ratio device px per CSS px of the window. Render
 // is the scale to render the page at while a pinch magnifies it, which a
 // magnify changes when the pinch ends (with the viewport, unchanged).
+// Window is where the window is, and its screen; a window message tells
+// when it moved.
 //
-// A scroll scrolls the page to Mouse.X, Y (CSS px of the page). The window
+// A scroll scrolls the page to Mouse.X, Y (CSS px of the page), as of the
+// Shift of the last frame shown (engine.ScrollState). The window
 // shows the Visual part of its viewport, which a pinch magnifies Pinch
 // times (1 or 0: none, and all of it).
 type input struct {
@@ -126,11 +129,13 @@ type input struct {
 	Width, Height, Scale float64
 	Left, Top, Ratio     float64
 	Zoom, Render         float64
+	Window               browser.Window
 	Pinch                float64
 	Visual               layout.Rect
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
+	Shift                float64
 	Hidden, Scroll, Dark bool
 }
 
@@ -184,9 +189,12 @@ func (in input) apply(t *engine.Tab) {
 	switch in.Type {
 	case "resize":
 		if in.validSize() {
+			t.SetWindow(in.Window)
 			t.Resize(in.Width, in.Height, in.Scale)
 			t.Magnify(in.render())
 		}
+	case "window":
+		t.SetWindow(in.Window)
 	case "magnify":
 		if in.validSize() {
 			t.Magnify(in.render())
@@ -216,7 +224,7 @@ func (in input) apply(t *engine.Tab) {
 	case "wheel":
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
-		t.ScrollTo(m.X, m.Y, in.Seq)
+		t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
 		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)

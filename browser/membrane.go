@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -45,14 +44,13 @@ type frameRealm struct {
 	listVersion int
 
 	initialBlank bool                  // the initial about:blank document of its frame
-	docURLs      map[*html.Node]string // URLs of other documents of the realm (DOMParser's)
+	docURLs      nodeMap[string]       // URLs of other documents of the realm (DOMParser's)
 	currentEvent js.Value              // window.event
 	xoLocations  map[*frame]*js.Object // cross-origin Location views
 	delayCount   int                   // child navigations delaying this document's load event
 	loadWaiter   func()                // the rest of the load steps, once nothing delays them
 
-	winProxies   map[*frame]*js.Object // WindowProxy objects this realm uses
-	winFrames    map[*js.Object]*frame
+	winFrames    map[*frame]bool // the frames that have a WindowProxy for this realm
 	proxyFactory callable
 	objToString  callable // Object.prototype.toString (foreignBrand)
 }
@@ -61,8 +59,7 @@ func (c *Context) fx() *frameRealm {
 	if c.fr == nil {
 		c.fr = &frameRealm{
 			children:    map[*html.Node]*frame{},
-			winProxies:  map[*frame]*js.Object{},
-			winFrames:   map[*js.Object]*frame{},
+			winFrames:   map[*frame]bool{},
 			listVersion: -1,
 		}
 	}
@@ -77,6 +74,7 @@ func (c *Context) pushRealm(r *Context) func() {
 	n := len(pf.realms)
 	return func() {
 		if len(pf.realms) >= n {
+			clear(pf.realms[n-1:]) // (keep no document that goes)
 			pf.realms = pf.realms[:n-1]
 		}
 	}
@@ -131,27 +129,6 @@ func (c *Context) importValue(src *Context, v js.Value) js.Value {
 	return v
 }
 
-// windowFrame returns the browsing context whose Window is o (a realm's
-// global object or any realm's WindowProxy), or nil.
-func (p *Page) windowFrame(o *js.Object) *frame {
-	cs := append([]*Context{p.ctx}, p.frameContexts()...)
-	if p.ctx != nil {
-		cs = append(cs, p.worldContexts(cs)...)
-	}
-	for _, d := range cs {
-		if d == nil || d.fr == nil {
-			continue
-		}
-		if o == d.window && d.fr.frame != nil {
-			return d.fr.frame
-		}
-		if f := d.fr.winFrames[o]; f != nil {
-			return f
-		}
-	}
-	return nil
-}
-
 // foreignTarget returns the realm owning v and the object behind it when
 // that is another realm of the page (for one of c's WindowProxy objects,
 // the frame's current Window), else nil.
@@ -160,14 +137,14 @@ func (c *Context) foreignTarget(v js.Value) (*Context, *js.Object) {
 	if o == nil {
 		return nil, nil
 	}
-	if f := c.page.proxyFrames[o]; f != nil {
-		if f.ctx != nil && f.ctx != c && f.ctx.window != nil {
-			return f.ctx, f.ctx.window
+	if f := c.page.proxyFrames.Get(o); f != nil {
+		if f.ctx != nil && f.ctx != c && f.ctx.hasRealm() {
+			return f.ctx, f.ctx.window()
 		}
 		return nil, nil
 	}
 	d := c.page.ownerOf(o)
-	if d == nil || d == c || d.realm == nil {
+	if d == nil || d == c || !d.hasRealm() {
 		return nil, nil
 	}
 	return d, o
@@ -180,7 +157,7 @@ func (p *Page) ownerOf(o *js.Object) *Context {
 	if d := p.globals[o]; d != nil {
 		return d
 	}
-	if f := p.proxyFrames[o]; f != nil {
+	if f := p.proxyFrames.Get(o); f != nil {
 		return f.ctx
 	}
 	if cls := o.Class(); cls != nil {
@@ -215,11 +192,11 @@ func (c *Context) foreignReceiver(this js.Value) *js.Object {
 		return nil
 	}
 	d := c.page.ownerOf(o)
-	if d == nil || d == c || d.disposed || d.window == nil {
+	if d == nil || d == c || d.disposed || !d.hasRealm() {
 		return nil
 	}
-	if c.page.proxyFrames[o] != nil {
-		return d.window
+	if c.page.proxyFrames.Get(o) != nil {
+		return d.window()
 	}
 	return o
 }
@@ -283,18 +260,18 @@ func (c *Context) foreignNode(v js.Value) (*Context, *html.Node) {
 // ok is false when the argument is not another realm's node.
 func (c *Context) forwardGlobalCall(call *js.Call, name string) (js.Value, bool) {
 	src, n := c.foreignNode(call.Arg(0))
-	if n == nil || src.window == nil {
+	if n == nil || !src.hasRealm() {
 		return js.Undefined, false
 	}
 	args := src.importArgs(c, call.Args())
 	var res js.Value
 	c.callIn(src, func() {
 		defer c.pushRealm(c)()
-		fn, ok := assertFunction(jsGet(src.window, name))
+		fn, ok := assertFunction(jsGet(src.window(), name))
 		if !ok {
 			throwErr(js.TypeError("Illegal invocation"))
 		}
-		v, err := fn(src.window.Value(), args...)
+		v, err := fn(src.window().Value(), args...)
 		if err != nil {
 			throwErr(err)
 		}
@@ -318,10 +295,7 @@ func (c *Context) setDocURL(d *html.Node, u js.Value) {
 		s = c.url.String()
 	}
 	r := c.fx()
-	if r.docURLs == nil {
-		r.docURLs = map[*html.Node]string{}
-	}
-	r.docURLs[d] = s
+	r.docURLs.set(d, s)
 }
 
 // foreignCall calls fn, a function of realm src, there with c's arguments
@@ -355,10 +329,7 @@ func (c *Context) foreignCall(src *Context, fn js.Value, args []js.Value) (js.Va
 // native of c received).
 func (c *Context) noteForeignNode(src *Context, n *html.Node) {
 	pf := c.page.pf()
-	if pf.homes == nil {
-		pf.homes = map[*html.Node]*Context{}
-	}
-	pf.homes[n] = src
+	pf.homes.set(n, src)
 }
 
 // nodeHome returns the realm, other than c, whose wrapper n must be seen
@@ -366,13 +337,13 @@ func (c *Context) noteForeignNode(src *Context, n *html.Node) {
 // n is in. nil when c wraps n itself.
 func (c *Context) nodeHome(n *html.Node) *Context {
 	pf := c.page.pf()
-	if len(pf.homes) == 0 {
+	if !pf.homes.some() {
 		return nil
 	}
 	a := n
 	for ; ; a = a.Parent {
-		if h := pf.homes[a]; h != nil {
-			if h == c || h.disposed || h.realm == nil {
+		if h := pf.homes.get(a); h != nil {
+			if h == c || h.disposed || !h.hasRealm() {
 				return nil
 			}
 			return h
@@ -381,7 +352,7 @@ func (c *Context) nodeHome(n *html.Node) *Context {
 			break
 		}
 	}
-	if a.Type == html.DocumentNode && a != c.doc && !c.fragments[a] {
+	if a.Type == html.DocumentNode && a != c.doc && !c.fragments.get(a) {
 		return c.docContext(a)
 	}
 	return nil
@@ -392,8 +363,8 @@ func (c *Context) nodeHome(n *html.Node) *Context {
 // its new document (a shadow root drops the adopted sheets of its old one).
 func (c *Context) moveFromOtherRealm(n *html.Node) func() {
 	pf := c.page.pf()
-	src := pf.homes[n]
-	if src == nil || src == c || src.disposed || src.realm == nil {
+	src := pf.homes.get(n)
+	if src == nil || src == c || src.disposed || !src.hasRealm() {
 		return func() {}
 	}
 	if n.Parent != nil {
@@ -402,8 +373,8 @@ func (c *Context) moveFromOtherRealm(n *html.Node) func() {
 	// A script keeps its "already started" flag: inserting it here does
 	// not prepare it again.
 	mark := func(x *html.Node) bool {
-		if src.startedScripts[x] {
-			c.startedScripts[x] = true
+		if src.startedScripts.get(x) {
+			c.startedScripts.set(x, true)
 		}
 		return true
 	}
@@ -417,11 +388,11 @@ func (c *Context) moveFromOtherRealm(n *html.Node) func() {
 func (c *Context) dropOtherDocSheets(n *html.Node) {
 	st := c.cssState()
 	walk := func(el *html.Node) bool {
-		sr := c.shadowRoots[el]
+		sr := c.shadowRoots.get(el)
 		if sr == nil {
 			return true
 		}
-		a := st.adoptedArr[sr]
+		a := st.adoptedArr.get(sr)
 		if a == nil {
 			return true
 		}
@@ -439,7 +410,7 @@ func (c *Context) dropOtherDocSheets(n *html.Node) {
 			for i, v := range keep {
 				_ = a.Set(strconv.Itoa(i), v)
 			}
-			c.cssChanged()
+			c.cssAdoptedChanged(sr)
 		}
 		return true
 	}
@@ -481,7 +452,7 @@ func (c *Context) adoptForeignNode(src *Context, n, d *html.Node) {
 	if src.isDocument(n) {
 		c.throwDOM("NotSupportedError", "The node provided is a document, which may not be adopted.")
 	}
-	if src.shadowHosts[n] != nil {
+	if src.shadowHosts.get(n) != nil {
 		c.throwDOM("HierarchyRequestError", "The node provided is a shadow root, which may not be adopted.")
 	}
 	c.callIn(src, func() {
@@ -489,9 +460,9 @@ func (c *Context) adoptForeignNode(src *Context, n, d *html.Node) {
 			src.removeNode(n)
 			src.adopt(n, d)
 			if d != src.doc {
-				src.nodeDocs[n] = d
+				src.nodeDocs.set(n, d)
 			} else {
-				delete(src.nodeDocs, n)
+				src.nodeDocs.del(n)
 			}
 		})
 	})
@@ -510,7 +481,7 @@ func (c *Context) adoptForeignNode(src *Context, n, d *html.Node) {
 //   - N.foreignBytes(v): a copy (ArrayBuffer) of the bytes of another realm's
 //     Blob or buffer source, or null.
 func (c *Context) installRealmHelpers(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	c.installFunctionSource()
 	_ = n.Set("realmGone", newFn(vm, "realmGone", func(*js.Call) (js.Value, error) { return js.Bool(c.disposed), nil }))
 	// N.listLength(o): the length of an indexed list object (dynobj.go), or -1.
@@ -558,14 +529,14 @@ func (c *Context) installRealmHelpers(n *js.Object) {
 	}))
 	_ = n.Set("foreignNative", newFn(vm, "foreignNative", func(call *js.Call) (js.Value, error) {
 		src, t := c.foreignTarget(call.Arg(0))
-		if t == nil || src.native == nil {
+		if t == nil || !src.hasRealm() {
 			return js.Undefined, nil
 		}
 		args := append([]js.Value{t.Value()}, src.importArgs(c, call.Args()[min(2, call.Len()):])...)
 		name := call.String(1)
 		var res js.Value
 		c.callIn(src, func() {
-			fn, ok := assertFunction(jsGet(src.native, name))
+			fn, ok := assertFunction(jsGet(src.native(), name))
 			if !ok {
 				return
 			}
@@ -600,7 +571,7 @@ func (c *Context) foreignBrand(v js.Value) string {
 	c.callIn(src, func() {
 		r := src.fx()
 		if r.objToString == nil {
-			if op, ok := asObj(jsGet(src.realm.Global(), "Object")); ok {
+			if op, ok := asObj(jsGet(src.realm().Global(), "Object")); ok {
 				if p, ok := asObj(jsGet(op, "prototype")); ok {
 					r.objToString, _ = assertFunction(jsGet(p, "toString"))
 				}
@@ -630,8 +601,8 @@ func (c *Context) foreignBytes(v js.Value) ([]byte, bool) {
 	var out []byte
 	ok := false
 	c.callIn(src, func() {
-		if src.native != nil && !isBuf && !isView {
-			if f, isFn := assertFunction(jsGet(src.native, "blobBytes")); isFn {
+		if src.nativeIfMade != nil && !isBuf && !isView {
+			if f, isFn := assertFunction(jsGet(src.native(), "blobBytes")); isFn {
 				if b, err := f(js.Undefined, t.Value()); err == nil && !isNullish(b) {
 					out, ok = append([]byte(nil), bytesOf(b)...), true
 					return

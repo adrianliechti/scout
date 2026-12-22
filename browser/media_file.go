@@ -94,7 +94,7 @@ func (c *Context) fsPump(fs *fileSource) {
 			k, err = res.ReadAt(data, off)
 			data = data[:k]
 		}
-		c.page.post(func() {
+		c.post(func() {
 			fs.reading = false
 			if fs.closed || c.disposed || gen != fs.gen {
 				c.fsPump(fs)

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -82,14 +82,16 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 		}()
 	}
 	var img image.Image
+	still := true // (another image is another value: Options.Cache)
 	switch {
 	case b.Style.ContentImage != "" && p.opt.URLImage != nil:
 		img = p.opt.URLImage(b.Style.ContentImage)
 	case n != nil && p.opt.Image != nil:
 		img = p.opt.Image(n)
+		still = n.Namespace == "" && n.Data == "img"
 	}
 	if img != nil && !img.Bounds().Empty() {
-		p.drawFitted(dst, img, cr, b.Style)
+		p.drawFitted(dst, img, cr, b.Style, still)
 		return
 	}
 	if n == nil {
@@ -118,7 +120,7 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 
 // drawFitted draws a replaced element's image in its content box as
 // object-fit and object-position say.
-func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layout.Style) {
+func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layout.Style, still bool) {
 	ib := img.Bounds()
 	iw, ih := float64(ib.Dx()), float64(ib.Dy())
 	if sv, ok := img.(*SVG); ok {
@@ -126,7 +128,7 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 	}
 	iw, ih = iw*p.s, ih*p.s
 	if st.ObjectFit == layout.ObjectFill || iw <= 0 || ih <= 0 || r.empty() {
-		p.drawImage(dst, img, r)
+		p.drawImage(dst, img, r, still)
 		return
 	}
 	w, h := iw, ih
@@ -150,17 +152,18 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 	if clip.Empty() {
 		return
 	}
-	p.drawImage(dst.SubImage(clip).(*image.RGBA), img, frect{x, y, x + w, y + h})
+	p.drawImage(dst.SubImage(clip).(*image.RGBA), img, frect{x, y, x + w, y + h}, still)
 }
 
-// drawImage draws an image scaled to fill a rectangle.
-func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
+// drawImage draws an image scaled to fill a rectangle. A still image never
+// changes: what is derived from it can be kept (Options.Cache).
+func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still bool) {
 	dr := r.snap()
 	if dr.Empty() || !dr.Overlaps(dst.Bounds()) {
 		return
 	}
 	if sv, ok := img.(*SVG); ok {
-		img = p.svgImage(sv, dr.Dx(), dr.Dy())
+		img = p.svgImage(sv, dr.Dx(), dr.Dy(), still)
 	}
 	sb := img.Bounds()
 	var opts *draw.Options
@@ -184,6 +187,10 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
 		draw.ApproxBiLinear.Scale(dst.SubImage(vis).(*image.RGBA), dr, img, sb, draw.Over, opts)
 		return
 	}
+	if im := p.scaledImage(img, dr.Dx(), dr.Dy(), still); im != nil {
+		p.drawImage(dst, im, r, still)
+		return
+	}
 	// downscaling: scale only the visible part
 	sr := image.Rect(
 		sb.Min.X+int(math.Floor(float64(vis.Min.X-dr.Min.X)*fx)),
@@ -203,25 +210,34 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
 	draw.CatmullRom.Scale(dst, tr, img, sr, draw.Over, opts) // smoother
 }
 
+// scaledImage returns an image scaled down to w×h device pixels, or nil
+// for one that is not kept (see scaledLimit).
+func (p *painter) scaledImage(img image.Image, w, h int, still bool) *image.RGBA {
+	k, ok := imageKey(img, w, h)
+	if !ok || w*h > scaledLimit {
+		return nil
+	}
+	return p.cache(still).get(k, nil, func() *image.RGBA {
+		return downscale(img, w, h)
+	})
+}
+
+// scaledLimit is the size of the largest image scaled whole: of a larger
+// one only the part painted is.
+const scaledLimit = 4 << 20
+
 // svgImage renders an SVG image at a size in device pixels, once per
-// image painted: its callbacks read the page's styles, so painters render
-// SVG images one at a time.
-func (p *painter) svgImage(sv *SVG, w, h int) *image.RGBA {
-	if p.sh == nil {
+// image painted, or once for all of them if it is still and has a Cache.
+// Callbacks read the page's styles, so painters render the images that
+// have them one at a time.
+func (p *painter) svgImage(sv *SVG, w, h int, still bool) *image.RGBA {
+	return p.cache(still || sv.Sig != 0).get(svgKey(sv, w, h), sv.SigOf, func() *image.RGBA {
+		if sv.Prop != nil {
+			p.sh.svg.Lock()
+			defer p.sh.svg.Unlock()
+		}
 		return sv.Render(w, h)
-	}
-	k := svgKey{sv, w, h}
-	p.sh.mu.Lock()
-	defer p.sh.mu.Unlock()
-	if im, ok := p.sh.svgs[k]; ok {
-		return im
-	}
-	im := sv.Render(w, h)
-	if p.sh.svgs == nil {
-		p.sh.svgs = map[svgKey]*image.RGBA{}
-	}
-	p.sh.svgs[k] = im
-	return im
+	})
 }
 
 // controlFont returns the font and size (device px) of a control's text.
@@ -485,27 +501,6 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	f, obl, size := p.controlFont(st)
 	text := st.ControlText
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	if listBox(b.Node) {
-		// a list box: the options, one per line
-		m := f.Metrics(size)
-		y := r.y0 + m.Ascent
-		// a row per option, as layout sizes them: line-height normal, at
-		// least 1.2em, and 1px of padding below
-		row := math.Max(m.LineHeight, 1.2*size) + p.s
-		for _, o := range options(b.Node) {
-			// 2px from the inline start
-			x := r.x0 + 2*p.s
-			if st.RTL {
-				x = r.x1 - 2*p.s - measure(f, size, o)
-			}
-			p.drawString(clip, o, f, obl, size, nil, x, y, 0, p.col(st.Color))
-			y += row
-			if y-m.Ascent > r.y1 {
-				break
-			}
-		}
-		return
-	}
 	y := p.centeredBaseline(f, size, r)
 	if !st.MenuList {
 		// appearance: none: just the text, from the content box's start
@@ -547,42 +542,6 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	pa.lineTo(cx-w-d, ty+d)
 	pa.close()
 	p.fillPath(dst, &pa, p.col(st.Color))
-}
-
-// listBox reports whether a select shows its options as a list box.
-func listBox(n *html.Node) bool {
-	_, multiple := attr(n, "multiple")
-	if sz, ok := attr(n, "size"); ok {
-		if v, err := strconv.Atoi(sz); err == nil && v > 1 {
-			multiple = true
-		}
-	}
-	return multiple
-}
-
-func options(n *html.Node) []string {
-	var out []string
-	var walk func(c *html.Node)
-	walk = func(c *html.Node) {
-		for ch := c.FirstChild; ch != nil; ch = ch.NextSibling {
-			if ch.Type != html.ElementNode {
-				continue
-			}
-			if ch.Data == "option" {
-				var sb strings.Builder
-				for t := ch.FirstChild; t != nil; t = t.NextSibling {
-					if t.Type == html.TextNode {
-						sb.WriteString(t.Data)
-					}
-				}
-				out = append(out, strings.Join(strings.Fields(sb.String()), " "))
-			} else if ch.Data == "optgroup" {
-				walk(ch)
-			}
-		}
-	}
-	walk(n)
-	return out
 }
 
 // textField paints the same lines used by hit testing, including the
@@ -741,9 +700,12 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 	if st.ListStyleImage != "" && p.opt.URLImage != nil {
 		if img := p.opt.URLImage(st.ListStyleImage); img != nil && !img.Bounds().Empty() {
 			w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+			if d := st.ListStyleDensity; d > 0 {
+				w, h = w/d, h/d
+			}
 			x := p.fx(b, mk.X) - (w+8)*p.s
 			y := p.fy(b, mk.Y) - h*p.s
-			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s})
+			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)
 			return
 		}
 	}

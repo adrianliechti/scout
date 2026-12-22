@@ -1,0 +1,119 @@
+package font
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/binary"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"unicode/utf16"
+)
+
+func embeddedData(t *testing.T, name string) []byte {
+	t.Helper()
+	gz, err := files.Open("fonts/" + name + ".ttf.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	zr, err := gzip.NewReader(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// collection puts fonts in a TrueType collection.
+func collection(fonts ...[]byte) []byte {
+	be := binary.BigEndian
+	out := append([]byte("ttcf\x00\x01\x00\x00"), be.AppendUint32(nil, uint32(len(fonts)))...)
+	at := len(out) + 4*len(fonts)
+	for _, f := range fonts {
+		out = be.AppendUint32(out, uint32(at))
+		at += len(f)
+	}
+	for _, f := range fonts {
+		base := len(out)
+		out = append(out, f...)
+		for i := range int(u16(f, 4)) { // (offsets are of the file)
+			rec := base + 12 + 16*i + 8
+			be.PutUint32(out[rec:], u32(out, rec)+uint32(base))
+		}
+	}
+	return out
+}
+
+// renamed changes a name in a font's name table to one of the same length.
+func renamed(font []byte, from, to string) []byte {
+	wide := func(s string) (b []byte) {
+		for _, u := range utf16.Encode([]rune(s)) {
+			b = binary.BigEndian.AppendUint16(b, u)
+		}
+		return b
+	}
+	return bytes.ReplaceAll(bytes.ReplaceAll(font, []byte(from), []byte(to)), wide(from), wide(to))
+}
+
+func TestInstalled(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, b []byte) {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	face := func(name string) []byte {
+		return renamed(embeddedData(t, name), "Liberation", "Avenir Nxt")
+	}
+	write("Avenir.ttc", collection(face("LiberationSans-Regular"), face("LiberationSans-Bold"), face("LiberationSans-Italic")))
+	write("AvenirMono.ttf", face("LiberationMono-Regular"))
+	write("Hidden.ttf", renamed(embeddedData(t, "LiberationSerif-Regular"), "Liberation", ".Hidden.UI"))
+	write("Broken.ttf", []byte("\x00\x01\x00\x00\xff\xff"))
+	reset := func(dirs []string) {
+		SystemFontDirs = dirs
+		installed.once, installed.families, installed.names = sync.Once{}, nil, nil
+	}
+	reset([]string{dir})
+	defer reset([]string{})
+
+	fam := Installed("AVENIR NXT Sans")
+	if len(fam) != 3 {
+		t.Fatalf("%d faces, want 3", len(fam))
+	}
+	for i, want := range []struct {
+		weight int
+		italic bool
+		width  float64
+	}{{400, false, 88.028}, {700, false, 0}, {400, true, 0}} {
+		f := fam[i]
+		if f.Weight != [2]int{want.weight, want.weight} || f.Italic != want.italic || f.Stretch != [2]float64{100, 100} {
+			t.Errorf("face %d: %+v, want %+v", i, f, want)
+		}
+		if !f.Has('é') || f.Has('一') || f.font != nil {
+			t.Errorf("face %d: é %v, 一 %v, loaded %v", i, f.Has('é'), f.Has('一'), f.font != nil)
+		}
+		if fo := f.Font(); fo == nil || fo.Italic() != want.italic || fo.Bold() != (want.weight == 700) || !fo.HasGlyph('é') {
+			t.Errorf("face %d loaded: %v", i, fo)
+		}
+	}
+	if f := InstalledNamed("avenir nxt sans bold"); f != fam[1] {
+		t.Errorf("by full name: %+v", f)
+	}
+	if f := InstalledNamed("Avenir NxtSans-Italic"); f != fam[2] {
+		t.Errorf("by PostScript name: %+v", f)
+	}
+	if n := len(Installed("avenir nxt mono")); n != 1 {
+		t.Errorf("%d faces of a single font, want 1", n)
+	}
+	for name := range installed.families {
+		if name[0] == '.' {
+			t.Errorf("%s is not hidden", name)
+		}
+	}
+}

@@ -26,6 +26,9 @@ const (
 // function (Value.n of a kindLazy slot outside the global object).
 const lazyFuncProto = 1000
 
+// lazyHost marks a property of a LazyGroup (Value.p).
+const lazyHost = 1001
+
 var lazyGroupKeys = [numLazyGroups][]string{
 	lazyMath:         {"Math"},
 	lazyCollections:  {"Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"},
@@ -75,6 +78,28 @@ func (r *Runtime) need(g lazyGroup) {
 	}
 }
 
+// Builtin returns the value that the engine gave the global variable name of
+// a builtin that it makes on first use, whatever scripts did to the variable
+// since. It is undefined for others.
+func (re *Realm) Builtin(name string) Value {
+	g, ok := lazyGroupOf[name]
+	if !ok {
+		return Undefined
+	}
+	re.rt.realizeLazy(re.in(), g)
+	return re.builtins[re.rt.atoms.internGo(name)]
+}
+
+var lazyGroupOf = func() map[string]lazyGroup {
+	m := map[string]lazyGroup{}
+	for g, names := range lazyGroupKeys {
+		for _, name := range names {
+			m[name] = lazyGroup(g)
+		}
+	}
+	return m
+}()
+
 // resolveLazy materializes the placeholder in o.slots[i].
 func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 	if v.n == lazyFuncProto {
@@ -88,6 +113,10 @@ func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 		p := &Object{shape: re.protoShape(), proto: re.objectProto, class: classObject, flags: objExtensible}
 		p.slots = []Value{objVal(o)}
 		o.slots[i] = objVal(p)
+		return
+	}
+	if v.n == lazyHost {
+		(*LazyGroup)(v.p).resolve()
 		return
 	}
 	r.realizeLazy((*realm)(v.p), lazyGroup(v.n))
@@ -113,6 +142,10 @@ func (r *Runtime) realizeLazy(re *realm, g lazyGroup) {
 // fills placeholders that scripts have not replaced or deleted.
 func (r *Runtime) defineGlobalBuiltin(key Atom, v Value) {
 	if r.realizing > 0 {
+		if r.builtins == nil {
+			r.builtins = map[Atom]Value{}
+		}
+		r.builtins[key] = v
 		g := r.global
 		if i := g.shape.find(key); i >= 0 && g.slots[i].k == kindLazy {
 			g.slots[i] = v
@@ -126,6 +159,12 @@ func (r *Runtime) defineGlobalBuiltin(key Atom, v Value) {
 func (r *Runtime) resolveSlot(o *Object, key Atom, i int) (Value, int) {
 	v := o.slots[i]
 	for v.k == kindLazy {
+		if v.n == lazyHost && (*LazyGroup)(v.p).state == lazyBuilding {
+			if b := (*LazyGroup)(v.p).props[lazyProp{o, key}]; b.v.k != kindEmpty {
+				return b.v, i
+			}
+			return Undefined, i // not defined yet
+		}
 		r.resolveLazy(o, i, v)
 		if i = o.shape.find(key); i < 0 {
 			return Undefined, -1

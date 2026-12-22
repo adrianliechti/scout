@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<!-- client and scroll sizes of tables, whose borders count -->
+<style>body{margin:0;font:0/0 a} td{width:20px;height:16px;padding:0} .c{border-collapse:collapse}</style>
+<table class=c style="border:4px solid"><tr><td></table>
+<table class=c style="border:4px solid;padding:3px"><tr><td></table>
+<table class=c style="border:4px solid"><tr><td style="border:6px solid"></table>
+<table class=c><tr><td style="border:6px solid"></table>
+<table style="border:4px solid"><tr><td style="border:6px solid"></table>
+<table class=c style="border:4px solid"><caption style="height:10px"></caption><tr><td></table>
+<table style="border:4px solid"><caption style="height:10px"></caption><tr><td></table>
+<table style="border:4px solid;width:300px"><tr><td></table>
+<script type="text/plain" id=check>[...document.querySelectorAll('table,td')].map(e=>e.tagName+' '+[e.offsetWidth,e.offsetHeight,e.clientLeft,e.clientTop,e.clientWidth,e.clientHeight,e.scrollWidth,e.scrollHeight]+' '+getComputedStyle(e).borderTopWidth+' '+getComputedStyle(e).width+' '+getComputedStyle(e).height+' '+getComputedStyle(e).paddingTop).join('\n')</script>

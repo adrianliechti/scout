@@ -4,9 +4,8 @@ import (
 	"net/url"
 	"path"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 )
 
 type styleRule struct {

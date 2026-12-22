@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -87,8 +87,11 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if r.W <= 0 && r.H <= 0 {
 		return
 	}
+	if b.TablePart() {
+		bg = false // (partBackgrounds)
+	}
 	hasBorder := false
-	for i := range 4 {
+	for i := 0; i < 4 && !b.CollapsedBorders(); i++ {
 		if b.Border[i] > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
 			hasBorder = true
 		}
@@ -126,7 +129,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, false)
 	}
-	if bg && native && b.Node.Data == "select" {
+	if bg && native && b.Node.Data == "select" && b.IsReplaced() {
 		p.fillRounded(dst, o, rad, p.col(controls(st).fill)) // menu lists are white (dark: gray) whatever their background-color
 	} else if bg && hasBackground(st) {
 		p.background(dst, b, o, rad, bw)
@@ -145,12 +148,24 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 		if lg := p.legend; lg != nil {
 			o, rad = lg.box, p.boxRadii(st, lg.r.W, lg.r.H, first, last)
 		}
+		if pc := p.piece; pc != nil {
+			pr := p.frect(b, pc.r).snap()
+			o = frect{float64(pr.Min.X), float64(pr.Min.Y), float64(pr.Max.X), float64(pr.Max.Y)}
+			dst, rad = pc.dst, p.boxRadii(st, pc.r.W, pc.r.H, first, last)
+		}
 		p.outline(dst, b, o, rad)
 	}
 }
 
+// piecePaint is a part of a box in several columns, whose decorations are
+// the whole box's, cut, but for its outline: around the part, in dst.
+type piecePaint struct {
+	r   layout.Rect
+	dst *image.RGBA
+}
+
 // legendPaint is what the decorations of a fieldset with a rendered
-// legend paint differently: its border not in gap (device pixels), its
+// legend, or of a table with a caption, paint differently: its border not in gap (device pixels), its
 // image layers in the box less the inset (in), its outline around its
 // whole border box r (box, in device pixels).
 type legendPaint struct {
@@ -388,6 +403,9 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		var nw, nh float64 // natural size in device px
 		if img != nil {
 			nw, nh = float64(img.Bounds().Dx())*p.s, float64(img.Bounds().Dy())*p.s
+			if l.Density > 0 {
+				nw, nh = nw/l.Density, nh/l.Density
+			}
 		} else {
 			nw, nh = pos.w(), pos.h()
 		}
@@ -447,52 +465,43 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		if itw*ith > 4096*4096 {
 			continue
 		}
+		ix0, iy0 := int(math.Round(x0)), int(math.Round(y0))
+		single := ar.In(image.Rect(ix0, iy0, ix0+itw, iy0+ith))
 		mk := func() *image.RGBA {
 			if img == nil {
-				return gradientImage(l.Gradient, itw, ith, p.s)
+				return gradientImage(l.Gradient, itw, ith, p.s, image.Rect(0, 0, itw, ith))
 			}
-			if svg, ok := img.(*SVG); ok {
-				return svg.Render(itw, ith) // vector: sharp at any size
+			if itw <= img.Bounds().Dx() && ith <= img.Bounds().Dy() && (itw*2 < img.Bounds().Dx() || ith*2 < img.Bounds().Dy()) {
+				return downscale(img, itw, ith)
 			}
 			tile := image.NewRGBA(image.Rect(0, 0, itw, ith))
 			draw.ApproxBiLinear.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
-			if itw <= img.Bounds().Dx() && ith <= img.Bounds().Dy() && (itw*2 < img.Bounds().Dx() || ith*2 < img.Bounds().Dy()) {
-				draw.CatmullRom.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
-			}
 			return tile
 		}
-		var tile *image.RGBA
-		if p.sh != nil {
-			k := tileKey{url: l.URL, w: itw, h: ith}
-			if img == nil {
-				k = tileKey{grad: l.Gradient, w: itw, h: ith}
+		var tile, layer *image.RGBA
+		svg, isSVG := img.(*SVG)
+		switch {
+		case isSVG:
+			tile = p.svgImage(svg, itw, ith, true) // vector: sharp at any size
+		case img != nil:
+			if k, ok := imageKey(img, itw, ith); ok {
+				tile = p.cache(true).get(k, nil, mk)
+			} else {
+				tile = mk()
 			}
-			tile = p.sh.tile(k, mk)
-		} else {
-			tile = mk()
+		case single:
+			// (a gradient over a long page: only what is painted of it)
+			layer = gradientImage(l.Gradient, itw, ith, p.s, ar.Sub(image.Pt(ix0, iy0)))
+			layer.Rect = ar
+		default:
+			tile = p.cache(true).get(gradientKey(l.Gradient, itw, ith), nil, mk)
 		}
-		layer := image.NewRGBA(ar)
-		ix0, iy0 := int(math.Round(x0)), int(math.Round(y0))
-		startX, startY := ix0, iy0
-		if l.RepeatX {
-			startX = ix0 - ((ix0-ar.Min.X)/itw+1)*itw
+		if layer == nil && single && tile.Rect.Dx() == itw && tile.Rect.Dy() == ith {
+			layer = tile.SubImage(ar.Sub(image.Pt(ix0, iy0))).(*image.RGBA)
+			layer.Rect = ar // (the tile where it is painted: it is only read)
 		}
-		if l.RepeatY {
-			startY = iy0 - ((iy0-ar.Min.Y)/ith+1)*ith
-		}
-		for ty := startY; ty < ar.Max.Y; ty += ith {
-			for tx := startX; tx < ar.Max.X; tx += itw {
-				tr := image.Rect(tx, ty, tx+itw, ty+ith).Intersect(ar)
-				if !tr.Empty() {
-					draw.Draw(layer, tr, tile, image.Pt(tr.Min.X-tx, tr.Min.Y-ty), draw.Src)
-				}
-				if !l.RepeatX {
-					break
-				}
-			}
-			if !l.RepeatY {
-				break
-			}
+		if layer == nil {
+			layer = p.tiled(tile, ar, itw, ith, ix0, iy0, l.RepeatX, l.RepeatY)
 		}
 		var mask image.Image
 		if !crad.zero() {
@@ -516,6 +525,34 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 	}
 }
 
+// tiled repeats a background tile of w×h device pixels over ar; one of the
+// tiles is at (x0, y0).
+func (p *painter) tiled(tile *image.RGBA, ar image.Rectangle, w, h, x0, y0 int, repeatX, repeatY bool) *image.RGBA {
+	layer := image.NewRGBA(ar)
+	startX, startY := x0, y0
+	if repeatX {
+		startX = x0 - ((x0-ar.Min.X)/w+1)*w
+	}
+	if repeatY {
+		startY = y0 - ((y0-ar.Min.Y)/h+1)*h
+	}
+	for ty := startY; ty < ar.Max.Y; ty += h {
+		for tx := startX; tx < ar.Max.X; tx += w {
+			tr := image.Rect(tx, ty, tx+w, ty+h).Intersect(ar)
+			if !tr.Empty() {
+				draw.Draw(layer, tr, tile, image.Pt(tr.Min.X-tx, tr.Min.Y-ty), draw.Src)
+			}
+			if !repeatX {
+				break
+			}
+		}
+		if !repeatY {
+			break
+		}
+	}
+	return layer
+}
+
 func scaleAlpha(m *image.Alpha, a float64) {
 	for i, v := range m.Pix {
 		m.Pix[i] = uint8(float64(v)*a + 0.5)
@@ -533,7 +570,52 @@ func (p *painter) fillRounded(dst *image.RGBA, r frect, rad radii, c color.NRGBA
 	}
 	var pa path
 	pa.roundRect(r, rad, false)
-	p.fillPath(dst, &pa, c)
+	cs, rest, ok := roundParts(r, rad, dst.Bounds())
+	if !ok {
+		p.fillPath(dst, &pa, c)
+		return
+	}
+	for _, a := range rest {
+		fillRect(dst, a, c)
+	}
+	for _, a := range cs {
+		if !a.Empty() {
+			p.fillPath(dst.SubImage(a).(*image.RGBA), &pa, c)
+		}
+	}
+}
+
+// roundParts splits what of a rounded rectangle is within clip into its
+// corners, whose edges are antialiased, and the rectangles between them.
+// ok is false for one with edges between pixels, and where the corners are
+// most of it.
+func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rectangle, rest [3]image.Rectangle, ok bool) {
+	x0, y0, x1, y1 := int(r.x0), int(r.y0), int(r.x1), int(r.y1)
+	if float64(x0) != r.x0 || float64(y0) != r.y0 || float64(x1) != r.x1 || float64(y1) != r.y1 {
+		return corners, rest, false
+	}
+	up := func(v float64) int { return int(math.Ceil(v)) }
+	// the rows of the top corners and of the bottom ones, and those between
+	top, bottom := y0+up(max(rad[0][1], rad[1][1])), y1-up(max(rad[2][1], rad[3][1]))
+	tl, tr := x0+up(rad[0][0]), x1-up(rad[1][0])
+	bl, br := x0+up(rad[3][0]), x1-up(rad[2][0])
+	if top > bottom || tl > tr || bl > br {
+		return corners, rest, false // (they meet within a pixel)
+	}
+	corners = [4]image.Rectangle{image.Rect(x0, y0, tl, top), image.Rect(tr, y0, x1, top), image.Rect(br, bottom, x1, y1), image.Rect(x0, bottom, bl, y1)}
+	rest = [3]image.Rectangle{image.Rect(tl, y0, tr, top), image.Rect(x0, top, x1, bottom), image.Rect(bl, bottom, br, y1)}
+	n, m := 0, 0
+	for i, a := range corners {
+		a = a.Intersect(clip)
+		corners[i] = a
+		n += a.Dx() * a.Dy()
+	}
+	for i, a := range rest {
+		a = a.Intersect(clip)
+		rest[i] = a
+		m += a.Dx() * a.Dy()
+	}
+	return corners, rest, m > n
 }
 
 // roundedMask rasterizes a rounded rectangle into an alpha mask covering
@@ -541,7 +623,31 @@ func (p *painter) fillRounded(dst *image.RGBA, r frect, rad radii, c color.NRGBA
 func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image.Alpha {
 	var pa path
 	pa.roundRect(r, rad, false)
-	return p.maskPath(bounds, &pa)
+	cs, rest, ok := roundParts(r, rad, bounds)
+	if !ok {
+		return p.maskPath(bounds, &pa)
+	}
+	m := image.NewAlpha(bounds)
+	for _, a := range rest {
+		if a.Empty() {
+			continue
+		}
+		row := m.Pix[m.PixOffset(a.Min.X, a.Min.Y):][:a.Dx()]
+		for i := range row {
+			row[i] = 255
+		}
+		for y := a.Min.Y + 1; y < a.Max.Y; y++ {
+			copy(m.Pix[m.PixOffset(a.Min.X, y):], row)
+		}
+	}
+	for _, a := range cs {
+		if !a.Empty() {
+			p.rasterize(a, &pa)
+			p.rz.DrawOp = draw.Src
+			p.rz.Draw(m, a, image.Opaque, image.Point{})
+		}
+	}
+	return m
 }
 
 // borders paints the border of a box.
@@ -635,6 +741,17 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		return
 	}
 	// general case: each side's part of the ring, styled
+	dashed := func(i int) bool {
+		return !native && (st.BorderSt[i] == layout.BorderDashed || st.BorderSt[i] == layout.BorderDotted)
+	}
+	if rad.zero() && same && dashed(0) && dashed(1) && dashed(2) && dashed(3) {
+		// (without joins)
+		p.dashedRect(dst, o, bw, [4]bool{st.BorderSt[0] == layout.BorderDotted, st.BorderSt[1] == layout.BorderDotted,
+			st.BorderSt[2] == layout.BorderDotted, st.BorderSt[3] == layout.BorderDotted}, cols[0])
+		return
+	}
+	oneRing := same && dashed(0) && bw[1] == bw[0] && bw[2] == bw[0] && bw[3] == bw[0] &&
+		st.BorderSt[1] == st.BorderSt[0] && st.BorderSt[2] == st.BorderSt[0] && st.BorderSt[3] == st.BorderSt[0]
 	for i := range 4 {
 		if bw[i] <= 0 || cols[i].A == 0 {
 			continue
@@ -647,17 +764,31 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 			return
 		}
 		m := p.maskPath(bounds, &ring)
-		var side path
-		sidePoly(&side, o, in, i)
-		sm := p.maskPath(bounds, &side)
-		mulMask(m, sm)
+		var sm *image.Alpha
+		if !oneRing {
+			var side path
+			sidePoly(&side, o, in, i)
+			sm = p.maskPath(bounds, &side)
+			mulMask(m, sm)
+		}
 		bs := st.BorderSt[i]
 		if native {
 			bs = layout.BorderSolid
 		}
 		switch bs {
 		case layout.BorderDashed, layout.BorderDotted:
-			dashMask(m, o, bw[i], i, bs == layout.BorderDotted)
+			var pa path
+			if rad.zero() {
+				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted)
+			} else {
+				hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
+				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true)
+			}
+			mulMask(m, p.maskPath(bounds, &pa))
+			if oneRing {
+				draw.DrawMask(dst, bounds, image.NewUniform(cols[i]), image.Point{}, m, bounds.Min, draw.Over)
+				return
+			}
 		case layout.BorderGroove, layout.BorderRidge:
 			// the inner half in its own color
 			hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
@@ -682,6 +813,22 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		}
 		draw.DrawMask(dst, bounds, image.NewUniform(cols[i]), image.Point{}, m, bounds.Min, draw.Over)
 	}
+}
+
+// borderStrip returns the rectangle of a side of a border, the corners
+// included.
+func borderStrip(o frect, bw [4]float64, side int) frect {
+	switch side {
+	case layout.Top:
+		o.y1 = o.y0 + bw[side]
+	case layout.Bottom:
+		o.y0 = o.y1 - bw[side]
+	case layout.Left:
+		o.x1 = o.x0 + bw[side]
+	case layout.Right:
+		o.x0 = o.x1 - bw[side]
+	}
+	return o
 }
 
 // sidePoly adds the trapezoid of a border side between the outer and
@@ -710,43 +857,6 @@ func sidePoly(pa *path, o, in frect, side int) {
 		pa.lineTo(in.x0, in.y1)
 	}
 	pa.close()
-}
-
-// dashMask removes the gaps of a dashed or dotted side from a mask.
-func dashMask(m *image.Alpha, o frect, w float64, side int, dotted bool) {
-	b := m.Bounds()
-	dash := 3 * w
-	gap := 3 * w
-	if dotted {
-		dash, gap = w, w
-	}
-	if dash < 1 {
-		dash, gap = 1, 1
-	}
-	period := dash + gap
-	horiz := side == layout.Top || side == layout.Bottom
-	length := o.w()
-	if !horiz {
-		length = o.h()
-	}
-	// stretch the period so that the side starts and ends with a dash
-	if n := math.Round((length + gap) / period); n >= 1 {
-		period = (length + gap) / n
-		dash = period - gap
-	}
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			var t float64
-			if horiz {
-				t = float64(x) + 0.5 - o.x0
-			} else {
-				t = float64(y) + 0.5 - o.y0
-			}
-			if math.Mod(t, period) >= dash {
-				m.Pix[(y-b.Min.Y)*m.Stride+(x-b.Min.X)] = 0
-			}
-		}
-	}
 }
 
 func mulMask(a, b *image.Alpha) {
@@ -822,11 +932,11 @@ func blinkLight(c color.NRGBA) color.NRGBA {
 	return blinkScale(c, math.Min(1, v+0.33)/v)
 }
 
-// gradientImage renders a gradient into a w×h image; scale is the device
-// scale factor (px lengths are CSS px).
-func gradientImage(g *layout.Gradient, w, h int, scale float64) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if len(g.Stops) == 0 {
+// gradientImage renders the part r of a gradient over w×h pixels; scale is
+// the device scale factor (px lengths are CSS px).
+func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangle) *image.RGBA {
+	img := image.NewRGBA(r)
+	if len(g.Stops) == 0 || r.Empty() {
 		return img
 	}
 	fw, fh := float64(w), float64(h)
@@ -888,31 +998,61 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64) *image.RGBA {
 			repeatLen = last - first
 		}
 	}
+	// index is the color of the point t along the gradient line
+	repeat, first := g.Repeating && len(stops) > 1, stops[0].Pos
+	index := func(t float64) int {
+		if repeat {
+			t = first + math.Mod(t-first, repeatLen)
+			if t < first {
+				t += repeatLen
+			}
+		}
+		t = (t - lo) / (hi - lo)
+		if !(t > 0) { // (or NaN)
+			return 0
+		}
+		if t >= 1 {
+			return n
+		}
+		return int(t*n + 0.5)
+	}
+	put := func(p []uint8, c *color.RGBA) {
+		_ = p[3]
+		p[0], p[1], p[2], p[3] = c.R, c.G, c.B, c.A
+	}
+	rw := 4 * r.Dx()
 	from := g.Angle * math.Pi / 180
-	for y := 0; y < h; y++ {
+	linear := !g.Radial && !g.Conic
+	kx, ky := dx/length, dy/length // the gradient line's progress per pixel
+	for y := r.Min.Y; y < r.Max.Y; y++ {
 		py := float64(y) + 0.5 - cy
-		row := img.Pix[y*img.Stride:]
-		for x := 0; x < w; x++ {
-			px := float64(x) + 0.5 - cx
-			var t float64
-			switch {
-			case g.Radial:
-				t = math.Hypot(px/rx, py/ry)
-			case g.Conic:
-				a := math.Atan2(px, -py) - from
-				t = math.Mod(a/(2*math.Pi)+2, 1)
-			default:
-				t = (px*dx+py*dy)/length + 0.5
+		row := img.Pix[(y-r.Min.Y)*img.Stride:][:rw]
+		switch {
+		case linear && math.Abs(kx)*fw < 1e-9:
+			// down or up the box: each row has one color
+			put(row, &lut[index(py*ky+0.5)])
+			for done := 4; done < rw; done *= 2 {
+				copy(row[done:], row[:done])
 			}
-			if g.Repeating && len(stops) > 1 {
-				t = stops[0].Pos + math.Mod(t-stops[0].Pos, repeatLen)
-				if t < stops[0].Pos {
-					t += repeatLen
-				}
+		case linear && math.Abs(ky)*fh < 1e-9 && y > r.Min.Y:
+			copy(row, img.Pix[:rw]) // across it: all rows are the same
+		case linear:
+			t0 := py*ky + 0.5
+			for x := range r.Dx() {
+				put(row[4*x:4*x+4], &lut[index((float64(r.Min.X+x)+0.5-cx)*kx+t0)])
 			}
-			i := int(math.Round(math.Max(0, math.Min(1, (t-lo)/(hi-lo))) * n))
-			c := lut[i]
-			row[4*x], row[4*x+1], row[4*x+2], row[4*x+3] = c.R, c.G, c.B, c.A
+		case g.Radial:
+			v := py / ry
+			v *= v
+			for x := range r.Dx() {
+				u := (float64(r.Min.X+x) + 0.5 - cx) / rx
+				put(row[4*x:4*x+4], &lut[index(math.Sqrt(u*u+v))])
+			}
+		default:
+			for x := range r.Dx() {
+				a := math.Atan2(float64(r.Min.X+x)+0.5-cx, -py) - from
+				put(row[4*x:4*x+4], &lut[index(math.Mod(a/(2*math.Pi)+2, 1))])
+			}
 		}
 	}
 	return img

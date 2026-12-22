@@ -1,0 +1,141 @@
+# What the platform's files read, and what the lazy ones, which run on first use, define (platformfiles.go).
+# Generated: UPDATE_PLATFORMFILES=1 go test ./browser -run 'TestPlatformFiles$'
+# A property's attributes follow it (a: an accessor); "!" is one of secure contexts only.
+# The late globals are those that N.global gives files that run before the one that defines them.
+late Worker XMLSerializer getComputedStyle matchMedia
+file polyfill.js
+reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa encodeURIComponent parseInt setTimeout
+lazy webcrypto.js
+reads Array ArrayBuffer DOMException JSON Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap
+window Crypto:wc SubtleCrypto:wc CryptoKey:wc crypto:aec
+N.realmDecoders CryptoKey:wec
+lazy idb.js
+reads Array ArrayBuffer Blob DOMException Date ErrorEvent Event EventTarget File JSON Map Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap setTimeout structuredClone
+window IDBFactory:wc IDBRequest:wc IDBOpenDBRequest:wc IDBDatabase:wc IDBTransaction:wc IDBObjectStore:wc IDBIndex:wc IDBCursor:wc IDBCursorWithValue:wc IDBKeyRange:wc IDBVersionChangeEvent:wc IDBRecord:wc DOMStringList:wc indexedDB:aec
+N stringList:wec
+lazy urlpattern.js
+reads Array Object RegExp String Symbol TypeError
+window URLPattern:wc
+file streams.js
+reads AbortController AbortSignal ArrayBuffer DOMException DataView Math Number Object Promise RangeError String Symbol TextDecoder TextEncoder TypeError Uint8Array WeakMap
+lazy geometry.js
+reads Array DOMException Float16Array Float32Array Float64Array Math Number Object String Symbol TypeError Uint8ClampedArray WeakMap
+window DOMPointReadOnly:wc DOMPoint:wc DOMRectReadOnly:wc DOMRect:wc DOMRectList:wc DOMQuad:wc DOMMatrixReadOnly:wc DOMMatrix:wc WebKitCSSMatrix:wc ImageData:wc
+N makeRectList:wec
+file fetch.js
+reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URL URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
+lazy xhr.js
+reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget HTMLDocument JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
+window XMLHttpRequestEventTarget:wc XMLHttpRequestUpload:wc XMLHttpRequest:wc
+lazy net.js
+reads Array ArrayBuffer Blob CloseEvent DOMException Event EventTarget Math MessageEvent Number Object Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
+window EventSource:wc WebSocket:wc
+file perf.js
+reads Array DOMException Event Map Math Number Object Set String Symbol TypeError WeakMap WeakSet
+file observers.js
+reads Array Boolean DOMException Date ErrorEvent Map Math Number Object RangeError String Symbol TypeError WeakMap
+lazy navapis.js
+reads Array DOMException Date Event EventTarget Map Math Navigator Number Object Promise ReadableStream Reflect Set String Symbol TextEncoder TypeError URL Uint8Array WeakMap WeakSet cancelAnimationFrame requestAnimationFrame setTimeout structuredClone
+window Notification:wc Plugin:wc MimeType:wc PluginArray:wc MimeTypeArray:wc chrome:wec BarProp:wc locationbar:aec menubar:aec personalbar:aec scrollbars:aec statusbar:aec toolbar:aec External:wc external:aec styleMedia:aec originAgentCluster:aec credentialless:aec webkitRequestAnimationFrame:wec webkitCancelAnimationFrame:wec find:wec SpeechSynthesisVoice:wc SpeechSynthesisUtterance:wc SpeechSynthesisEvent:wc SpeechSynthesisErrorEvent:wc SpeechSynthesis:wc speechSynthesis:aec BatteryManager:wc! showOpenFilePicker:wec! showSaveFilePicker:wec! showDirectoryPicker:wec! queryLocalFonts:wec! getScreenDetails:wec! Permissions:wc PermissionStatus:wc StorageManager:wc Geolocation:wc GeolocationPositionError:wc GeolocationCoordinates:wc GeolocationPosition:wc NetworkInformation:wc UserActivation:wc InputDeviceInfo:wc MediaDevices:wc! MediaDeviceInfo:wc! Scheduling:wc MediaMetadata:wc MediaSession:wc MediaCapabilities:wc DevicePosture:wc! WGSLLanguageFeatures:wc! GPU:wc! HID:wc! Serial:wc! USB:wc! DelegatedInkTrailPresenter:wc! Ink:wc! KeyboardLayoutMap:wc! Keyboard:wc! NavigatorLogin:wc! NavigatorManagedData:wc! Presentation:wc! VirtualKeyboard:wc! WakeLockSentinel:wc! WakeLock:wc! WindowControlsOverlay:wc! XRSystem:wc! Gamepad:wc GamepadButton:wc GamepadHapticActuator:wc GamepadEvent:wc ReportingObserver:wc ReportBody:wc
+N stateOfPermission:wec
+Navigator.prototype globalPrivacyControl:aec plugins:aec mimeTypes:aec pdfViewerEnabled:aec getBattery:wec! webkitTemporaryStorage:aec webkitPersistentStorage:aec sendBeacon:wec permissions:aec storage:aec geolocation:aec connection:aec userActivation:aec mediaDevices:aec! cpuPerformance:aec scheduling:aec mediaSession:aec mediaCapabilities:aec getUserMedia:wec! webkitGetUserMedia:wec! clearAppBadge:wec! setAppBadge:wec! getInstalledRelatedApps:wec! install:wec! requestMIDIAccess:wec! requestMediaKeySystemAccess:wec! unregisterProtocolHandler:wec! devicePosture:aec! gpu:aec! hid:aec! serial:aec! usb:aec! ink:aec! keyboard:aec! login:aec! managed:aec! presentation:aec! virtualKeyboard:aec! wakeLock:aec! windowControlsOverlay:aec! xr:aec!
+lazy credentials.js
+reads AbortSignal Array ArrayBuffer DOMException HTMLFormElement Math Navigator Number Object Promise Reflect String Symbol TypeError URL Uint8Array WeakMap WeakSet atob clearTimeout setTimeout
+window Credential:wc! PasswordCredential:wc! FederatedCredential:wc! AuthenticatorResponse:wc! AuthenticatorAttestationResponse:wc! AuthenticatorAssertionResponse:wc! PublicKeyCredential:wc! IdentityCredentialError:wc! IdentityCredential:wc! IdentityProvider:wc! CredentialsContainer:wc!
+Navigator.prototype credentials:aec!
+lazy cache.js
+reads Array Boolean Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap fetch
+window Cache:wc CacheStorage:wc caches:aec
+lazy media.js
+reads Array ArrayBuffer Boolean DOMException DataView Date Element Event EventTarget Float32Array HTMLMediaElement HTMLTrackElement HTMLVideoElement Map Math MessageChannel Number Object Promise Proxy RangeError Reflect Set String Symbol TypeError URL Uint8Array WeakMap WeakSet clearTimeout fetch parseFloat parseInt reportError setTimeout
+window MediaError:wc VideoColorSpace:wc AudioData:wc VideoFrame:wc EncodedAudioChunk:wc EncodedVideoChunk:wc AudioDecoder:wc VideoDecoder:wc AudioEncoder:wc VideoEncoder:wc AudioBuffer:wc AudioParam:wc AudioNode:wc AudioScheduledSourceNode:wc AudioDestinationNode:wc AudioListener:wc PeriodicWave:wc BaseAudioContext:wc AudioContext:wc OfflineAudioContext:wc OfflineAudioCompletionEvent:wc GainNode:wc DelayNode:wc StereoPannerNode:wc DynamicsCompressorNode:wc BiquadFilterNode:wc IIRFilterNode:wc WaveShaperNode:wc ConvolverNode:wc AnalyserNode:wc PannerNode:wc ChannelSplitterNode:wc ChannelMergerNode:wc ScriptProcessorNode:wc MediaElementAudioSourceNode:wc MediaStreamAudioSourceNode:wc MediaStreamAudioDestinationNode:wc OscillatorNode:wc ConstantSourceNode:wc AudioBufferSourceNode:wc AudioParamMap:wc Worklet:wc! AudioWorklet:wc! AudioWorkletNode:wc! TrackEvent:wc TextTrackCue:wc VTTCue:wc TextTrackCueList:wc TextTrack:wc TextTrackList:wc RemotePlayback:wc VideoPlaybackQuality:wc
+N newMediaError:wec makeAudioData:wec videoFrameImage:wec makeVideoFrame:wec trackInserted:wec
+N.realmDecoders VideoFrame:wec
+HTMLTrackElement.prototype readyState:aec track:aec
+HTMLMediaElement.prototype textTracks:aec addTextTrack:wec remote:aec
+HTMLVideoElement.prototype getVideoPlaybackQuality:wec requestPictureInPicture:wec requestVideoFrameCallback:wec cancelVideoFrameCallback:wec
+lazy canvas.js
+reads Array Blob DOMException DOMMatrix Event EventTarget Float16Array Float64Array HTMLCanvasElement ImageData Math Number Object Promise RangeError String Symbol TypeError Uint8ClampedArray WeakMap parseFloat setTimeout
+window createImageBitmap:wec CanvasGradient:wc CanvasPattern:wc TextMetrics:wc Path2D:wc CanvasRenderingContext2D:wc OffscreenCanvasRenderingContext2D:wc OffscreenCanvas:wc ImageBitmap:wc ImageBitmapRenderingContext:wc WebGLContextEvent:wc
+N imageSourceFor:wec
+N.realmDecoders ImageBitmap:wec
+HTMLCanvasElement.prototype width:aec height:aec getContext:wec toDataURL:wec toBlob:wec transferControlToOffscreen:wec captureStream:wec
+lazy gpu.js
+reads DOMException Event EventTarget Number Object Promise Set String Symbol TypeError WeakMap
+window WebGLObject:wc GPUAdapter:wc! GPUAdapterInfo:wc! GPUBindGroup:wc! GPUBindGroupLayout:wc! GPUBuffer:wc! GPUBufferUsage:wc! GPUColorWrite:wc! GPUCommandBuffer:wc! GPUCommandEncoder:wc! GPUCompilationInfo:wc! GPUCompilationMessage:wc! GPUComputePassEncoder:wc! GPUComputePipeline:wc! GPUDevice:wc! GPUDeviceLostInfo:wc! GPUExternalTexture:wc! GPUMapMode:wc! GPUPipelineLayout:wc! GPUQuerySet:wc! GPUQueue:wc! GPURenderBundle:wc! GPURenderBundleEncoder:wc! GPURenderPassEncoder:wc! GPURenderPipeline:wc! GPUSampler:wc! GPUShaderModule:wc! GPUShaderStage:wc! GPUSupportedFeatures:wc! GPUSupportedLimits:wc! GPUTexture:wc! GPUTextureUsage:wc! GPUTextureView:wc! WebGL2RenderingContext:wc WebGLActiveInfo:wc WebGLBuffer:wc WebGLFramebuffer:wc WebGLProgram:wc WebGLQuery:wc WebGLRenderbuffer:wc WebGLRenderingContext:wc WebGLSampler:wc WebGLShader:wc WebGLShaderPrecisionFormat:wc WebGLSync:wc WebGLTexture:wc WebGLTransformFeedback:wc WebGLUniformLocation:wc WebGLVertexArrayObject:wc GPUError:wc! GPUValidationError:wc! GPUOutOfMemoryError:wc! GPUInternalError:wc! GPUPipelineError:wc! GPUUncapturedErrorEvent:wc! GPUCanvasContext:wc!
+N gpuCanvasContext:wec!
+lazy rtc.js
+reads Array Blob DOMException Date Element Event EventTarget HTMLCanvasElement HTMLMediaElement Math Number Object Promise ReadableStream Reflect Set String Symbol TypeError Uint8Array WeakMap WeakSet WritableStream btoa setTimeout
+window MediaStreamTrack:wc CanvasCaptureMediaStreamTrack:wc BrowserCaptureMediaStreamTrack:wc MediaStreamTrackGenerator:wc MediaStreamTrackProcessor:wc MediaStreamTrackAudioStats:wc MediaStreamTrackVideoStats:wc MediaStream:wc webkitMediaStream:wc MediaStreamTrackEvent:wc MediaStreamEvent:wc OverconstrainedError:wc BlobEvent:wc MediaRecorder:wc ImageCapture:wc CaptureController:wc CropTarget:wc RestrictionTarget:wc
+N rtcMedia:wec
+HTMLCanvasElement.prototype captureStream:wec
+HTMLMediaElement.prototype srcObject:aec
+lazy webrtc.js
+reads Array ArrayBuffer BigInt DOMException Date Event EventTarget Map Math Number Object Promise RangeError Reflect Set String Symbol TextEncoder TypeError Uint8Array WeakMap WeakSet btoa setTimeout
+window RTCSessionDescription:wc RTCIceCandidate:wc RTCPeerConnectionIceEvent:wc RTCDataChannelEvent:wc RTCDTMFToneChangeEvent:wc RTCErrorEvent:wc RTCPeerConnectionIceErrorEvent:wc RTCTrackEvent:wc RTCError:wc RTCCertificate:wc RTCStatsReport:wc RTCIceTransport:wc RTCDtlsTransport:wc RTCSctpTransport:wc RTCDTMFSender:wc RTCRtpSender:wc RTCRtpReceiver:wc RTCRtpTransceiver:wc RTCDataChannel:wc RTCPeerConnection:wc webkitRTCPeerConnection:wc RTCEncodedAudioFrame:wc RTCEncodedVideoFrame:wc RTCRtpScriptTransform:wc
+lazy clipboard.js
+reads Array Blob ClipboardEvent DOMException Date Document Element EventTarget File HTMLInputElement HTMLTextAreaElement Map Navigator Number Object Promise Set String Symbol TextDecoder TextEncoder TypeError WeakMap setTimeout
+window FileList:wc DataTransfer:wc DataTransferItemList:wc DataTransferItem:wc ClipboardItem:wc Clipboard:wc
+N makeFileList:wec clipboardData:wec detachDataTransfer:wec dragTransfer:wec dragTransferDone:wec fireClipboard:wec
+Document.prototype execCommand:wec queryCommandSupported:wec queryCommandEnabled:wec
+Navigator.prototype clipboard:aec
+file webapis.js
+reads AbortController AbortSignal Array Boolean CharacterData DOMException Date Document Element Event EventTarget JSON Map Math Navigator Number Object Promise RangeError Set ShadowRoot String Symbol TypeError URL WeakMap WritableStream clearTimeout isFinite isNaN queueMicrotask setTimeout
+file dom.js
+reads Attr DOMException DOMImplementation Document Node Object Set String Symbol TypeError WeakMap
+file cssom.js
+reads Array ArrayBuffer DOMException Event EventTarget Map Math Object Promise Set String Symbol TypeError Uint8Array WeakMap WeakRef
+lazy svg.js
+reads Array CSSStyleDeclaration DOMException DOMMatrix DOMPoint Element Map Math Number Object SVGElement SVGGradientElement SVGGraphicsElement SVGMarkerElement SVGSVGElement SVGTextContentElement SVGTextPathElement Set String Symbol TypeError WeakMap getComputedStyle parseFloat
+window SVGPointList:wc SVGTransformList:wc SVGLengthList:wc SVGNumberList:wc SVGStringList:wc SVGAnimatedTransformList:wc SVGAnimatedLengthList:wc SVGAnimatedNumberList:wc SVGLength:wc SVGAnimatedLength:wc SVGAngle:wc SVGNumber:wc SVGAnimatedNumber:wc SVGAnimatedEnumeration:wc SVGAnimatedString:wc SVGRect:wc SVGAnimatedRect:wc SVGPreserveAspectRatio:wc SVGAnimatedPreserveAspectRatio:wc SVGTransform:wc SVGUnitTypes:wc SVGPoint:wc SVGMatrix:wc
+SVGTextContentElement LENGTHADJUST_UNKNOWN:e LENGTHADJUST_SPACING:e LENGTHADJUST_SPACINGANDGLYPHS:e
+SVGTextPathElement TEXTPATH_METHODTYPE_UNKNOWN:e TEXTPATH_METHODTYPE_ALIGN:e TEXTPATH_METHODTYPE_STRETCH:e TEXTPATH_SPACINGTYPE_UNKNOWN:e TEXTPATH_SPACINGTYPE_AUTO:e TEXTPATH_SPACINGTYPE_EXACT:e
+SVGGradientElement SVG_SPREADMETHOD_UNKNOWN:e SVG_SPREADMETHOD_PAD:e SVG_SPREADMETHOD_REFLECT:e SVG_SPREADMETHOD_REPEAT:e
+SVGMarkerElement SVG_MARKERUNITS_UNKNOWN:e SVG_MARKERUNITS_USERSPACEONUSE:e SVG_MARKERUNITS_STROKEWIDTH:e SVG_MARKER_ORIENT_UNKNOWN:e SVG_MARKER_ORIENT_AUTO:e SVG_MARKER_ORIENT_ANGLE:e
+SVGElement.prototype ownerSVGElement:aec viewportElement:aec className:aec
+SVGGraphicsElement.prototype getBBox:wec getCTM:wec getScreenCTM:wec transform:aec requiredExtensions:aec systemLanguage:aec
+SVGSVGElement.prototype x:aec y:aec width:aec height:aec viewBox:aec preserveAspectRatio:aec createSVGNumber:wec createSVGLength:wec createSVGAngle:wec createSVGPoint:wec createSVGMatrix:wec createSVGRect:wec createSVGTransform:wec createSVGTransformFromMatrix:wec getElementById:wec currentScale:aec currentTranslate:aec suspendRedraw:wec unsuspendRedraw:wec unsuspendRedrawAll:wec forceRedraw:wec pauseAnimations:wec unpauseAnimations:wec setCurrentTime:wec deselectAll:wec animationsPaused:wec getCurrentTime:wec checkIntersection:wec checkEnclosure:wec
+SVGGeometryElement.prototype pathLength:aec getTotalLength:wec getPointAtLength:wec isPointInFill:wec isPointInStroke:wec
+SVGRectElement.prototype x:aec y:aec width:aec height:aec rx:aec ry:aec
+SVGCircleElement.prototype cx:aec cy:aec r:aec
+SVGEllipseElement.prototype cx:aec cy:aec rx:aec ry:aec
+SVGLineElement.prototype x1:aec y1:aec x2:aec y2:aec
+SVGPolylineElement.prototype points:aec animatedPoints:aec
+SVGPolygonElement.prototype points:aec animatedPoints:aec
+SVGUseElement.prototype x:aec y:aec width:aec height:aec href:aec
+SVGImageElement.prototype x:aec y:aec width:aec height:aec href:aec preserveAspectRatio:aec
+SVGAElement.prototype href:aec target:aec
+SVGSymbolElement.prototype viewBox:aec preserveAspectRatio:aec
+SVGForeignObjectElement.prototype x:aec y:aec width:aec height:aec
+SVGTextContentElement.prototype textLength:aec lengthAdjust:aec LENGTHADJUST_UNKNOWN:e LENGTHADJUST_SPACING:e LENGTHADJUST_SPACINGANDGLYPHS:e getNumberOfChars:wec getComputedTextLength:wec getSubStringLength:wec getStartPositionOfChar:wec getEndPositionOfChar:wec getExtentOfChar:wec getRotationOfChar:wec getCharNumAtPosition:wec selectSubString:wec
+SVGTextPositioningElement.prototype x:aec y:aec dx:aec dy:aec rotate:aec
+SVGTextPathElement.prototype href:aec startOffset:aec method:aec spacing:aec TEXTPATH_METHODTYPE_UNKNOWN:e TEXTPATH_METHODTYPE_ALIGN:e TEXTPATH_METHODTYPE_STRETCH:e TEXTPATH_SPACINGTYPE_UNKNOWN:e TEXTPATH_SPACINGTYPE_AUTO:e TEXTPATH_SPACINGTYPE_EXACT:e
+SVGGradientElement.prototype href:aec gradientUnits:aec spreadMethod:aec gradientTransform:aec SVG_SPREADMETHOD_UNKNOWN:e SVG_SPREADMETHOD_PAD:e SVG_SPREADMETHOD_REFLECT:e SVG_SPREADMETHOD_REPEAT:e
+SVGLinearGradientElement.prototype x1:aec y1:aec x2:aec y2:aec
+SVGRadialGradientElement.prototype cx:aec cy:aec r:aec fx:aec fy:aec fr:aec
+SVGViewElement.prototype viewBox:aec preserveAspectRatio:aec
+SVGClipPathElement.prototype clipPathUnits:aec transform:aec
+SVGMaskElement.prototype x:aec y:aec width:aec height:aec maskUnits:aec maskContentUnits:aec requiredExtensions:aec systemLanguage:aec
+SVGMarkerElement.prototype viewBox:aec preserveAspectRatio:aec refX:aec refY:aec markerWidth:aec markerHeight:aec markerUnits:aec SVG_MARKERUNITS_UNKNOWN:e SVG_MARKERUNITS_USERSPACEONUSE:e SVG_MARKERUNITS_STROKEWIDTH:e SVG_MARKER_ORIENT_UNKNOWN:e SVG_MARKER_ORIENT_AUTO:e SVG_MARKER_ORIENT_ANGLE:e
+SVGPatternElement.prototype x:aec y:aec width:aec height:aec href:aec viewBox:aec preserveAspectRatio:aec patternUnits:aec patternContentUnits:aec patternTransform:aec
+SVGStopElement.prototype offset:aec
+file navigation.js
+reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap decodeURIComponent
+file worker.js
+reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TextDecoder TypeError URIError URL Uint8ClampedArray WeakMap
+file serviceworker.js
+reads Array Boolean Map Object Promise Request Response String Symbol TypeError URL Uint8Array WeakMap setTimeout structuredClone
+lazy swservices.js
+reads Array ArrayBuffer DOMException EventTarget Map Number Object Promise Reflect Request ServiceWorkerRegistration String Symbol TypeError Uint8Array WeakMap atob
+window PushManager:wc! PushSubscription:wc! PushSubscriptionOptions:wc! SyncManager:wc! PeriodicSyncManager:wc! BackgroundFetchRecord:wc! BackgroundFetchRegistration:wc! BackgroundFetchManager:wc!
+ServiceWorkerRegistration.prototype pushManager:aec! sync:aec! periodicSync:aec! backgroundFetch:aec!
+lazy opfs.js
+reads Array ArrayBuffer Blob DOMException File Math Number Object Promise String Symbol TextEncoder TypeError Uint8Array WeakMap WritableStream
+window FileSystemHandle:wc FileSystemDirectoryHandle:wc FileSystemFileHandle:wc FileSystemWritableFileStream:wc
+N opfsRoot:wec
+N.realmDecoders FileSystemHandle:wec
+lazy wasm.js
+reads Array ArrayBuffer DOMException Error Map Math Number Object Promise RangeError Reflect String Symbol TypeError Uint8Array WeakMap WeakSet
+window WebAssembly:wc
+N wasmError:wec wasmIterate:wec wasmPromise:wec wasmExceptionInfo:wec wasmExceptionNew:wec
+N.realmDecoders WebAssembly.Module:wec WebAssembly.Memory:wec

@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:8px;font:16px/20px Courier New}#e{width:200px;outline:0}p,ul,h1{margin:0}#i{font:13px Arial}</style>
+<div id=e contenteditable></div><input id=i>
+<script type="text/plain" id=check>
+(async () => {
+  // what document.queryCommand* say of each command, and the focus
+  const commands = 'bold italic underline strikeThrough subscript superscript insertUnorderedList insertOrderedList justifyLeft justifyCenter justifyRight justifyFull justifyNone foreColor backColor hiliteColor fontName fontSize fontSizeDelta formatBlock heading createLink unlink undo redo copy cut paste insertHTML insertText insertParagraph insertLineBreak insertTab insertImage insertHorizontalRule delete forwardDelete selectAll unselect styleWithCSS useCSS defaultParagraphSeparator removeFormat indent outdent enableObjectResizing contentReadOnly bogus AlignLeft print transpose findString moveRight yank'.split(' ');
+  const out = [], sel = getSelection();
+  const run = (name) => {
+    out.push(name + ' ' + document.activeElement.nodeName);
+    for (const c of commands) out.push('  ' + c + ': ' + ['Supported', 'Enabled', 'State', 'Indeterm', 'Value'].map((q) => {
+      try { return document['queryCommand' + q](c); } catch (e) { return e.name; }
+    }).join(' '));
+  };
+  const at = (path) => path.reduce((n, i) => n.childNodes[i], e);
+  const show = (html, a, ao, b, bo) => { e.innerHTML = html; e.focus(); sel.setBaseAndExtent(at(a), ao, at(b), bo); };
+  show('<p>abcd</p>', [0, 0], 1, [0, 0], 3);
+  run('plain');
+  show('<ul><li>a<b><i>bc</i></b></li></ul>', [0, 0, 1, 0, 0], 0, [0, 0, 1, 0, 0], 2);
+  run('styled');
+  show('<h1 style="text-align:center;color:red">a<b>b</b><u><font color=blue size=2>c</font></u></h1>', [0, 0], 0, [0, 2, 0, 0], 1);
+  run('mixed');
+  show('<p>abcd</p>', [0, 0], 1, [0, 0], 1);
+  e.contentEditable = false;
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  run('not editable');
+  i.value = 'abc'; i.focus(); i.setSelectionRange(1, 2);
+  run('field');
+  // the ranges of a page's scripts are its own
+  out.push([sel.getRangeAt(0) instanceof Range, sel.getRangeAt(0).constructor === Range].join(' '));
+  return out.join('\n');
+})()
+</script>

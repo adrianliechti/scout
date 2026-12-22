@@ -166,6 +166,10 @@ type Runtime struct {
 	fnShape2   *Shape
 	checkFn    func() // r.checkInterrupt, allocated once
 	fnShape3   *Shape
+	// argumentsShape is that of a mapped arguments object
+	argumentsShape *Shape
+	// tagStrings are the results of Object.prototype.toString by tag
+	tagStrings map[*String]*String
 
 	strUndefined, strNull, strTrue, strFalse               *String
 	strObject, strBoolean, strNumber, strString, strSymbol *String
@@ -196,6 +200,7 @@ type Runtime struct {
 	importScheduler  func(re *Realm, cont func())
 	errorReporter    func(err error)
 	noAutoJobs       bool
+	filling          *LazyGroup // being built (lazy_group.go)
 
 	// misc state
 	inPrepareStack bool
@@ -203,7 +208,6 @@ type Runtime struct {
 	// traces continue from it with async frames, as V8's do
 	curReaction  *promiseReaction
 	callDepthGo  int
-	finRegs      []*Object
 	jsonDepth    int
 	joinStack    []*Object
 	keptAlive    []*Object
@@ -212,11 +216,13 @@ type Runtime struct {
 	callPool     [][]Call
 	nativeFrames [][]frame
 	freeFrames   []*frame
-	scriptCache  map[*Script]*scriptInstance
-	reMachine    *regexp.Machine // reused by every regexp match
-	lengthSets   int             // [[Set]]s of an array's length running (setArrayLengthProp)
-	deadlineMu   sync.Mutex
-	deadline     *time.Timer
+	// recompiled has the builtin scripts the runtime compiled for itself
+	// (scriptInst)
+	recompiled map[*Script]*funcCode
+	reMachine  *regexp.Machine // reused by every regexp match
+	lengthSets int             // [[Set]]s of an array's length running (setArrayLengthProp)
+	deadlineMu sync.Mutex
+	deadline   *time.Timer
 }
 
 // realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
@@ -226,8 +232,10 @@ type realm struct {
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
 	globalLex map[Atom]*globalLexBinding
-	globalVar map[Atom]bool
-	modules   map[string]*moduleRecord
+	// globalSites is where recent globals were found (lookupGlobal)
+	globalSites [256]globalSite
+	globalVar   map[Atom]bool
+	modules     map[string]*moduleRecord
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose
@@ -241,9 +249,11 @@ type realm struct {
 	moduleFetches map[modKey]*modFetch
 	classes       map[*Class]*classRealm
 	templates     map[*templateSite]*Object
+	scripts       map[*Script]*scriptInstance // the compiled scripts that ran in it
 	lazyDone      [numLazyGroups]bool
 	protoShape1   *Shape
 	realizing     int
+	builtins      map[Atom]Value // what lazy groups defined on the global object (Realm.Builtin)
 	hostData      any
 
 	// intrinsics
@@ -730,7 +740,7 @@ func (r *Runtime) methodName(cs *callSiteInfo) string {
 			if v.k != kindAccessor {
 				return false
 			}
-			a := v.accessor()
+			a := v.rawAccessor()
 			return a != nil && (a.get == fn || a.set == fn)
 		}
 		return v.k == KindObject && v.obj() == fn
@@ -1116,7 +1126,7 @@ func (r *Runtime) popFrame() {
 
 // checkInterrupt aborts execution when Interrupt has been called.
 func (r *Runtime) checkInterrupt() {
-	if r.interrupted.Load() {
+	if r.interrupted.Load() && r.filling == nil {
 		r.interrupted.Store(false)
 		v := r.interruptV.Load()
 		var iv any
@@ -1658,7 +1668,33 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 	}
 	r.jobs = nil
 	r.keptAlive = nil
+	if len(r.frames) == 0 {
+		r.wipeStacks()
+	}
 	return nil
+}
+
+// wipeStacks clears what the stacks, empty now, still refer to: what the
+// last calls worked with may be all that keeps a document that is gone.
+func (r *Runtime) wipeStacks() {
+	const blocks = 4 // (most tasks use one)
+	if len(r.nativeFrames) > blocks {
+		r.nativeFrames = r.nativeFrames[:blocks:blocks]
+	}
+	for _, b := range r.nativeFrames {
+		clear(b)
+	}
+	if len(r.callPool) > 2*blocks {
+		r.callPool = r.callPool[: 2*blocks : 2*blocks]
+	}
+	for _, b := range r.callPool {
+		clear(b)
+	}
+	if f := r.frames[:cap(r.frames)]; len(f) > 64*blocks {
+		r.frames = nil
+	} else {
+		clear(f)
+	}
 }
 
 // HasPendingJobs reports whether microtasks are queued (including

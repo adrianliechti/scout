@@ -1,0 +1,12 @@
+start raf raf
+el set micro s:scroll2Event s:scrollend2Event raf
+win set doc:scrollb2Event win:scrollb3Event doc:scrollendb2Event win:scrollendb3Event raf
+win+el doc:scrollb2Event win:scrollb3Event doc:scrollendb2Event win:scrollendb3Event s:scroll2Event s:scrollend2Event raf
+same raf
+400 s:scroll2Event s:scrollend2Event raf
+shrink s:scroll2Event s:scrollend2Event raf
+2000 doc:scrollb2Event win:scrollb3Event doc:scrollendb2Event win:scrollendb3Event raf
+winshrink 500 doc:scrollb2Event win:scrollb3Event doc:scrollendb2Event win:scrollendb3Event raf
+in handler s:scroll2Event s:scrollend2Event raf s:scroll2Event s:scrollend2Event s:scroll2Event s:scrollend2Event
+back s:scroll2Event s:scrollend2Event raf
+removed s:scroll2Event s:scrollend2Event doc:scrollb2Event win:scrollb3Event doc:scrollendb2Event win:scrollendb3Event raf

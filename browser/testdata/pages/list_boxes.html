@@ -1,0 +1,36 @@
+<!DOCTYPE html><meta charset=utf-8>
+<style>
+body { margin: 10px; font: 16px/20px Arial; }
+select { font: 16px Arial; margin: 0 10px 10px 0; }
+.v { writing-mode: vertical-rl; }
+</style>
+<select id=a size=3><option>One<option selected>Two, longer<option disabled>Three<option>Four</select><select id=b multiple><optgroup label="Group one"><option>In a<option selected>In b</optgroup><option>x<hr><option>y</select><select id=c size=2 style="width:200px;height:70px;padding:5px"><option style="padding:4px">One<option>Two</select>
+<select id=d size=4><option>One</select> text <select id=e size=2></select>
+<div style="display:flex"><select id=f size=3 style="font-size:20px"><option>One<option style="display:none">Two</select></div>
+<select id=g size=3 disabled><option selected>One<optgroup label=q disabled><option>k</optgroup><option>x</select>
+<select id=h size=3 class=v><option>one<option>two two<option>three</select><select id=i size=2 class=v style="font-size:20px"><option>one<option style="padding:5px">two two<option>three</select>
+<optgroup id=j label=Lone><option>lone</option></optgroup>
+<script type="text/plain" id=check>
+(() => {
+  const o = [];
+  const show = (e, ...ps) => {
+    const s = getComputedStyle(e), r = e.getBoundingClientRect();
+    o.push([e.localName + (e.id && '#' + e.id), r.x, r.y, r.width, r.height, ...ps.map((p) => s.getPropertyValue(p))].join(' '));
+  };
+  for (const s of document.querySelectorAll('select')) {
+    show(s, 'display', 'overflow', 'height', 'color');
+    o.push([s.clientWidth, s.clientHeight, s.scrollWidth, s.scrollHeight].join());
+    for (const e of s.querySelectorAll('option, optgroup, hr')) show(e, 'padding', 'min-height', 'color', 'background-color', 'font-weight', 'white-space', 'user-select');
+  }
+  show(j), show(j.firstChild);
+  a.focus();
+  for (const e of a.options) show(e, 'color', 'background-color');
+  b.focus(), a.options[2].selected = true;
+  for (const e of a.options) show(e, 'color', 'background-color');
+  a.scrollTop = 1000, b.scrollTop = 20;
+  o.push(a.scrollTop, b.scrollTop, a.options[3].getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+  const at = (e, y) => { const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.x + 10, r.y + y); return t.localName + ' ' + t.text; };
+  o.push(at(a, 10), at(b, 30), at(c, 15), at(c, 60), at(d, 50));
+  return o.join('\n');
+})()
+</script>

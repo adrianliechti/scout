@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Anchor positioning (css-anchor-position-1, as Chrome ships it): an
@@ -80,6 +80,9 @@ func (s *Style) anchored() bool {
 // an absolutely or fixed positioned box, nil for the initial containing
 // block (or the viewport).
 func cbBoxOf(b *Box) *Box {
+	if b.top {
+		return nil
+	}
 	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
 		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
@@ -276,7 +279,7 @@ func anchorClipped(a, qcb *Box) bool {
 			return false
 		}
 		if cx, cy := p.Style.clipsAxes(); (cx || cy) && !p.IsInline() {
-			pb := p.PaddingBox()
+			pb := p.clipArea()
 			if cx && (r.Right() <= pb.X || r.X >= pb.Right()) || cy && (r.Bottom() <= pb.Y || r.Y >= pb.Bottom()) {
 				return true
 			}

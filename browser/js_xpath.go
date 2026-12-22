@@ -10,8 +10,7 @@ import (
 	"fmt"
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -28,7 +27,7 @@ var xpathProgram = func() *js.Script {
 
 // installXPath defines the XPath interfaces (called from installDOMClasses).
 func (c *Context) installXPath() {
-	vm := c.realm
+	vm := c.realm()
 	x := vm.NewObject()
 	// evaluate(expression, contextNode, resolver, type, method, iface)
 	_ = x.Set("evaluate", newFn(vm, "evaluate", func(call *js.Call) (js.Value, error) {
@@ -79,27 +78,27 @@ func (c *Context) xpathNodeOf(v js.Value) (xpathCtx, bool) {
 	if !ok {
 		return xpathCtx{}, false
 	}
-	name, isAttr := c.attrNamesOf[o]
+	name, isAttr := c.attrNamesOf.Lookup(o)
 	if !isAttr {
 		return xpathCtx{}, false
 	}
-	if owner := c.attrOwners[o]; owner != nil {
+	if owner := c.attrOwners.Get(o); owner != nil {
 		for i, a := range owner.Attr {
 			if qualifiedAttrName(a) == name {
 				return xpathCtx{x: xnode{owner, i}, xmlDoc: !c.isHTMLDoc(owner)}, true
 			}
 		}
 	}
-	doc := c.attrDocs[o]
+	doc := c.attrDocs.Get(o)
 	if doc == nil {
 		doc = c.doc
 	}
-	val := c.attrValues[o]
-	if owner := c.attrOwners[o]; owner != nil {
+	val := c.attrValues.Get(o)
+	if owner := c.attrOwners.Get(o); owner != nil {
 		val = attr(owner, name)
 	}
 	fake := &html.Node{Type: html.ElementNode, Data: "#attr", Attr: []html.Attribute{{Key: name, Val: val}}}
-	return xpathCtx{x: xnode{fake, 0}, fake: fake, fakeAttr: o.Value(), xmlDoc: c.xmlDocs[doc]}, true
+	return xpathCtx{x: xnode{fake, 0}, fake: fake, fakeAttr: o.Value(), xmlDoc: c.xmlDocs.get(doc)}, true
 }
 
 func (c *Context) xpathContextNode(v js.Value, method, iface string, param int) xpathCtx {
@@ -171,12 +170,12 @@ func xpathToUint16(v js.Value) int {
 // xpathRun evaluates expr and returns the record behind an XPathResult:
 // {type, value, length, item(i), version}.
 func (c *Context) xpathRun(expr *xpathExpr, ctx xpathCtx, typeArg js.Value, method, iface string) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	typ := xpathToUint16(typeArg)
 	if typ > 9 {
 		c.throwDOM("NotSupportedError", fmt.Sprintf("Failed to execute '%s' on '%s': The value provided (%d) is not a known XPathResult type.", method, iface, typ))
 	}
-	v, err := expr.evaluate(ctx.x, xpathEnv{xmlDoc: ctx.xmlDoc, piTarget: c.piTarget}, ctx.fake)
+	v, err := expr.evaluate(ctx.x, xpathEnv{xmlDoc: ctx.xmlDoc, piTarget: &c.piTarget}, ctx.fake)
 	if err != nil {
 		xe := err.(*xpathError)
 		if xe.code == "TypeError" {

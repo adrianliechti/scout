@@ -116,6 +116,7 @@
       }
     }
   }
+  tag(TreeWalker, 'TreeWalker');
   defineGlobal('TreeWalker', TreeWalker);
   class NodeIterator {
     #s; #ref; #before = true;
@@ -143,6 +144,7 @@
     }
     detach() {}
   }
+  tag(NodeIterator, 'NodeIterator');
   defineGlobal('NodeIterator', NodeIterator);
   define(Document.prototype, 'createTreeWalker', function (root, what, filter) { if (!(root instanceof Node)) throw new TypeError("Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'."); return new TreeWalker(TOKEN, root, what, filter); });
   define(Document.prototype, 'createNodeIterator', function (root, what, filter) { if (!(root instanceof Node)) throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': parameter 1 is not of type 'Node'."); return new NodeIterator(TOKEN, root, what, filter); });
@@ -163,6 +165,7 @@
       throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${type}' is not a valid enum value of type DOMParserSupportedType.`);
     }
   }
+  tag(DOMParser, 'DOMParser');
   defineGlobal('DOMParser', DOMParser);
   class XMLSerializer {
     serializeToString(n) {
@@ -171,6 +174,7 @@
       return N.serialize(n);
     }
   }
+  tag(XMLSerializer, 'XMLSerializer');
   defineGlobal('XMLSerializer', XMLSerializer);
   define(DOMImplementation.prototype, 'createHTMLDocument', function (title) {
     const d = N.parseHTMLDocument('<!DOCTYPE html><html><head></head><body></body></html>');

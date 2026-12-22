@@ -409,6 +409,11 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		if vals[i].isToken(tkBadString) || vals[i].isToken(tkBadURL) || vals[i].isToken(tkRBrace) || vals[i].isToken(tkRParen) || vals[i].isToken(tkRBracket) {
 			return "", false
 		}
+		if cssIsImageSet(&vals[i]) {
+			if _, ok := cssImageSetOptions(&vals[i]); !ok {
+				return "", false
+			}
+		}
 	}
 	if s, ok, handled := cssNormalizeSpecial(name, vals); handled {
 		return s, ok
@@ -657,7 +662,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 			return "", false
 		}
 		if len(part) == 1 && part[0].isToken(tkString) {
-			fams = append(fams, cssQuoteString(part[0].tok.value))
+			fams = append(fams, cssFontFamilyName(part[0].tok.value))
 			continue
 		}
 		var names []string
@@ -677,7 +682,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 				return "", false
 			}
 		}
-		fams = append(fams, strings.Join(names, " "))
+		fams = append(fams, cssFontFamilyName(strings.Join(names, " ")))
 	}
 	return strings.Join(fams, ", "), true
 }
@@ -1061,6 +1066,9 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
+	case "font-variation-settings", "font-feature-settings":
+		s, ok := cssNormalizeFontSettings(vals, name == "font-feature-settings")
+		return s, ok, true
 	case "text-emphasis", "text-emphasis-style", "text-emphasis-position":
 		s, ok := cssNormalizeEmphasis(name, vals)
 		return s, ok, true

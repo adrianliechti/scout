@@ -147,11 +147,11 @@ func TestOriginHeader(t *testing.T) {
 	defer third.Close()
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		record("other"+r.URL.Path, r)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if r.URL.Path == "/bounce" {
 			http.Redirect(w, r, third.URL+"/end", http.StatusFound)
 			return
 		}
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 	}))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

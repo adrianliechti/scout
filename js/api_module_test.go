@@ -809,7 +809,7 @@ func TestCompileAfterLocalAtom(t *testing.T) {
 	if v, err := re2.Run(s); err != nil || v.String() != "7" {
 		t.Fatalf("fresh runtime: %v, %v", v, err)
 	}
-	if si, _ := re2.rt.scriptInst(s); si.fc != s.fc {
+	if si, _ := re2.in().scriptInst(s); si.fc != s.fc {
 		t.Error("fresh runtime did not share the bytecode")
 	}
 }

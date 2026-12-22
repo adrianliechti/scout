@@ -1,13 +1,17 @@
 // Package brotli decodes Brotli compressed data (RFC 7932) in pure Go.
 //
-// It decodes complete streams held in memory, as WOFF2 fonts embed them,
-// with the standard window sizes (not the large-window extension). The
+// It decodes complete streams held in memory, as WOFF2 fonts embed them
+// (Decode), and streams as they arrive, as HTTP's br content coding sends
+// them (Reader), with the standard window sizes (not the large-window
+// extension). The
 // static dictionary and the word transforms are from the reference
 // implementation (MIT license, see LICENSE).
 package brotli
 
 import (
 	"errors"
+	"io"
+	"math"
 	"slices"
 )
 
@@ -21,19 +25,79 @@ var (
 // truncated input, and once the output would exceed maxSize bytes. Input
 // after the stream's last meta-block is ignored.
 func Decode(src []byte, maxSize int) (out []byte, err error) {
-	// All decoding errors are panics with one of the errors above; let
-	// programming errors propagate, including array bounds errors.
-	defer func() {
-		if v := recover(); v != nil {
-			if v != errInvalid && v != errTruncated && v != errTooLarge {
-				panic(v)
-			}
-			out, err = nil, v.(error)
-		}
-	}()
+	defer catch(&err)
 	d := decoder{r: reader{src: src}, max: maxSize}
-	d.decode()
+	d.header()
+	for !d.metaBlock() {
+	}
+	d.end()
 	return d.out, nil
+}
+
+// catch recovers a decoding error, one of the errors above or the
+// input's, in which the decoder panics; programming errors propagate,
+// including array bounds errors.
+func catch(err *error) {
+	switch v := recover(); v {
+	case nil:
+	case errInvalid, errTruncated, errTooLarge:
+		*err = v.(error)
+	default:
+		if e, ok := v.(readError); ok {
+			*err = e.err
+			return
+		}
+		panic(v)
+	}
+}
+
+// A Reader decodes a stream as it arrives. What the compressor flushed can
+// be read once it arrived.
+type Reader struct {
+	d    decoder
+	sent int // d.out[:sent] was read
+	last bool
+	err  error
+}
+
+// NewReader returns a Reader that decodes r.
+func NewReader(r io.Reader) *Reader {
+	return &Reader{d: decoder{r: reader{in: r}, max: math.MaxInt}}
+}
+
+func (z *Reader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for z.sent == len(z.d.out) {
+		if z.err != nil {
+			return 0, z.err
+		}
+		z.err = z.next()
+	}
+	n := copy(p, z.d.out[z.sent:])
+	z.sent += n
+	return n, nil
+}
+
+// next decodes the next meta-block, once the output before was read.
+func (z *Reader) next() (err error) {
+	defer catch(&err)
+	d := &z.d
+	if d.window == 0 {
+		d.header()
+	}
+	if z.last {
+		d.end()
+		return io.EOF
+	}
+	if n := len(d.out); n > 4*d.window {
+		copy(d.out, d.out[n-d.window:]) // what copies reach back to
+		d.out = d.out[:d.window]
+		z.sent = d.window
+	}
+	z.last = d.metaBlock()
+	return nil
 }
 
 type decoder struct {
@@ -56,9 +120,9 @@ type decoder struct {
 	sorted         [704]uint16
 }
 
-func (d *decoder) decode() {
+// header reads the window size (RFC 7932 §9.1).
+func (d *decoder) header() {
 	r := &d.r
-	// The window size (RFC 7932 §9.1).
 	wbits := 16
 	if r.bits(1) == 1 {
 		if n := r.bits(3); n != 0 {
@@ -76,8 +140,11 @@ func (d *decoder) decode() {
 	}
 	d.window = 1<<wbits - 16
 	d.dist, d.idx = [4]int{16, 15, 11, 4}, 3
-	for !d.metaBlock() {
-	}
+}
+
+// end checks the stream's end, after the last meta-block.
+func (d *decoder) end() {
+	r := &d.r
 	r.align()
 	if r.offset() > len(r.src) {
 		panic(errTruncated)
@@ -109,7 +176,7 @@ func (d *decoder) metaBlock() (last bool) {
 			size++
 		}
 		r.align()
-		r.bytes(size)
+		r.bytes(size, func([]byte) {})
 		return last
 	}
 	size := 0
@@ -127,7 +194,7 @@ func (d *decoder) metaBlock() (last bool) {
 	d.out = slices.Grow(d.out, size)
 	if !last && r.bits(1) == 1 { // uncompressed
 		r.align()
-		d.out = append(d.out, r.bytes(size)...)
+		r.bytes(size, func(b []byte) { d.out = append(d.out, b...) })
 		return false
 	}
 	d.compressed(size)

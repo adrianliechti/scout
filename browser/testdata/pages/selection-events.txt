@@ -1,0 +1,38 @@
+page sync Range a:0 a:1 "Hello brave" BODY 0
+page Range a:0 a:1 "Hello brave" BODY 1
+focus sync Caret w:1 w:1 "" INPUT 0
+focus Caret w:1 w:1 "" INPUT 0
+page again sync Range a:0 a:1 "Hello brave" INPUT 0
+page again Range a:0 a:1 "Hello brave" INPUT 1
+blur sync Range a:0 a:1 "Hello brave" BODY 0
+blur Range a:0 a:1 "Hello brave" BODY 0
+editing host sync Caret ce/:0 ce/:0 "" DIV 0
+editing host Caret ce/:0 ce/:0 "" DIV 1
+button sync Caret ce/:0 ce/:0 "" BUTTON 0
+button Caret ce/:0 ce/:0 "" BUTTON 0
+page sync Range a:0 a:1 "Hello brave" BODY 0
+page Range a:0 a:1 "Hello brave" BODY 1
+select() sync Range w:1 w:1 "field" INPUT 0
+select() Range w:1 w:1 "field" INPUT 0
+none sync None null:0 null:0 "" INPUT 0
+none None null:0 null:0 "" INPUT 1
+setSelectionRange sync Range w:1 w:1 "ie" INPUT 0
+setSelectionRange Range w:1 w:1 "ie" INPUT 0
+three sync Caret a:0 a:0 "" INPUT 0
+three Caret a:0 a:0 "" INPUT 1
+same sync Caret a:0 a:0 "" INPUT 0
+same Caret a:0 a:0 "" INPUT 0
+range sync Range c:0 c:1 "two" INPUT 0
+range Range c:0 c:1 "two" INPUT 1
+same start sync Range c:0 c:1 "two" INPUT 0
+same start Range c:0 c:1 "two" INPUT 0
+end sync Caret c:0 c:0 "" INPUT 0
+end Caret c:0 c:0 "" INPUT 1
+none sync None null:0 null:0 "" INPUT 0
+none None null:0 null:0 "" INPUT 1
+none sync None null:0 null:0 "" INPUT 0
+none None null:0 null:0 "" INPUT 0
+in text sync Caret c/:1 c/:1 "" INPUT 0
+in text Caret c/:1 c/:1 "" INPUT 1
+data sync Caret c/:0 c/:0 "" INPUT 0
+data Caret c/:0 c/:0 "" INPUT 1

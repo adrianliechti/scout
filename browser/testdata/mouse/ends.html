@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:8px;font:16px Arial;display:grid;grid-template-columns:1fr 1fr 1fr}p,div,pre{margin:0;line-height:20px;font:inherit}</style>
+<section><p id=br-a>first line</p><p id=br><i id=br-i>one</i><br>two</p><p id=br-z>last line</p></section>
+<section><p id=br2-a>first line</p><p id=br2>one<br><i id=br2-i>two</i></p><p id=br2-z>last line</p></section>
+<section><p id=img-a>first line</p><p id=img>one<img width=20 height=10 src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"><i id=img-i>two</i></p><p id=img-z>last line</p></section>
+<section><p id=ws-a>first line</p><p id=ws> <i id=ws-i> one</i></p><p id=ws-z>last line</p></section>
+<section><p id=com-a>first line</p><p id=com><!--x--> <i id=com-i>one</i></p><p id=com-z>last line</p></section>
+<section><p id=block-a>first line</p><div id=block>one<div id=block-k>mid</div><i id=block-i>two</i></div><p id=block-z>last line</p></section>
+<section><p id=abs-a>first line</p><p id=abs><span style="position:absolute;left:300px">abs</span><i id=abs-i>one</i></p><p id=abs-z>last line</p></section>
+<section><p id=span-a>first line</p><p id=span><span><b></b><i id=span-i>one</i></span></p><p id=span-z>last line</p></section>
+<section><p id=after-a>first line</p><p id=after>one<b></b><i id=after-i>two</i></p><p id=after-z>last line</p></section>
+<section><p id=space-a>first line</p><p id=space>one <i id=space-i> two</i></p><p id=space-z>last line</p></section>
+<section><p id=space2-a>first line</p><p id=space2>one<i id=space2-i> two</i></p><p id=space2-z>last line</p></section>
+<section><p id=nested-a>first line</p><div id=nested><div id=nested-k><i id=nested-i>one</i></div></div><p id=nested-z>last line</p></section>
+<section><p id=hid-a>first line</p><p id=hid>one<span style="display:none">x</span><i id=hid-i>two</i></p><p id=hid-z>last line</p></section>
+<section><p id=btn-a>first line</p><p id=btn>one<button>x</button><i id=btn-i>two</i></p><p id=btn-z>last line</p></section>
+<section><p id=td-a>first line</p><table><tr><td>one<td id=td><i id=td-i>two</i></table><p id=td-z>last line</p></section>
+<section><p id=ib-a>first line</p><p id=ib>one<span style="display:inline-block">ib</span><i id=ib-i>two</i></p><p id=ib-z>last line</p></section>
+<section><p id=pre-a>first line</p><pre id=pre>one
+<i id=pre-i>two</i>
+three</pre><p id=pre-z>last line</p></section>
+<script>
+window.L = []; window.nm = (n) => { if (!n) return 'null'; if (n.nodeType !== 3) return n.id || n.nodeName; let i = 0; for (let s = n; (s = s.previousSibling);) i++; return (n.parentNode.id || n.parentNode.nodeName) + '/' + i; };
+window.S = () => { const s = getSelection(); return nm(s.anchorNode) + ':' + s.anchorOffset + ' ' + nm(s.focusNode) + ':' + s.focusOffset + ' ' + JSON.stringify(String(s)); };
+// a point: "id:0" or "id:$", the start or the end of the first text in it
+const at = (spec) => { const [, id, end] = /^(.*):(.)$/.exec(spec); const w = document.createTreeWalker(document.getElementById(id), 4); let n; while ((n = w.nextNode())) { if (!n.data.trim()) continue; const r = document.createRange(); r.selectNodeContents(n); const q = [...r.getClientRects()].pop(); return [end === '$' ? q.right - 1 : q.x + 1, q.y + q.height / 2]; } };
+</script>

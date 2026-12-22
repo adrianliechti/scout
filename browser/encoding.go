@@ -17,9 +17,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/text/encoding/htmlindex"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 const encUTF8 = "UTF-8"

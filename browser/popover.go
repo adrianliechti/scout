@@ -3,23 +3,23 @@ package browser
 // The popover API (HTML §6.12): the popover attribute, showPopover(),
 // hidePopover(), togglePopover(), popovertarget invokers and the
 // :popover-open state (selector.go reads it via selPopoverOpen).
-//
-// Not modeled: light dismiss, the top layer's rendering, hint popovers'
-// separate stack, and focus restoration.
 
 import (
+	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
 // popoverState is a popover element's visibility state.
 type popoverState struct {
 	showing  bool
+	mode     string // the popover attribute's state it opened in
 	invoker  *html.Node
-	toggling bool // the "popover showing or hiding" flag
+	toggling bool          // the "popover showing or hiding" flag
+	previous *html.Node    // what had the focus, to give it back
+	watcher  *closeWatcher // (close_watcher.go)
 
 	// popover toggle task tracker (coalesces toggle events)
 	pending    bool
@@ -47,41 +47,33 @@ func popoverMode(n *html.Node) string {
 }
 
 func (c *Context) popoverStateOf(n *html.Node) *popoverState {
-	if c.sel.popovers == nil {
-		c.sel.popovers = map[*html.Node]*popoverState{}
-	}
-	st := c.sel.popovers[n]
+	st := c.sel.popovers.get(n)
 	if st == nil {
 		st = &popoverState{}
-		c.sel.popovers[n] = st
+		c.sel.popovers.set(n, st)
 	}
 	return st
 }
 
-// popoverShowing reports whether n's popover visibility state is showing. A
-// popover removed from the document is hidden (the removing steps).
+// popoverShowing reports whether n's popover visibility state is showing.
 func (c *Context) popoverShowing(n *html.Node) bool {
-	st := c.sel.popovers[n]
-	if st == nil || !st.showing {
-		return false
-	}
-	if !c.isConnected(n) {
-		c.popoverSetHidden(n, st)
-		return false
-	}
-	return true
+	st := c.sel.popovers.get(n)
+	return st != nil && st.showing
 }
 
+// popoverSetHidden makes n a hidden popover: out of the top layer and of
+// the lists of the open ones.
 func (c *Context) popoverSetHidden(n *html.Node, st *popoverState) {
 	st.showing = false
-	c.elemStateVersion++
 	st.invoker = nil
-	for i, p := range c.sel.autoPopovers {
-		if p == n {
-			c.sel.autoPopovers = append(c.sel.autoPopovers[:i:i], c.sel.autoPopovers[i+1:]...)
-			break
+	c.sel.watchers.destroy(st.watcher)
+	st.watcher = nil
+	for _, l := range [...]*[]*html.Node{&c.sel.autoPopovers, &c.sel.hintPopovers} {
+		if i := slices.Index(*l, n); i >= 0 {
+			*l = without(*l, i)
 		}
 	}
+	c.dropFromTopLayer(n)
 }
 
 // checkPopoverValidity implements "check popover validity".
@@ -126,9 +118,9 @@ func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, so
 	st.pending, st.pendingOld = true, oldState
 	st.pendingGen++
 	gen := st.pendingGen
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !st.pending || st.pendingGen != gen {
-			return js.Undefined, nil
+			return
 		}
 		st.pending = false
 		ev := c.newEventObject("ToggleEvent", "toggle", false, false)
@@ -138,8 +130,75 @@ func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, so
 			c.setEventField(ev, "source", c.wrap(source))
 		}
 		c.dispatch(c.wrap(n).Object(), ev)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
+}
+
+// popoverAttrChanged hides a showing popover whose popover attribute got
+// another state.
+func (c *Context) popoverAttrChanged(n *html.Node) {
+	if st := c.sel.popovers.get(n); st != nil && st.showing && st.mode != popoverMode(n) {
+		c.hideShownPopover(n, st, true, true, nil)
+	}
+}
+
+// openPopoverOf returns the nearest inclusive ancestor of n that is an open
+// auto or hint popover, or nil.
+func (c *Context) openPopoverOf(n *html.Node) *html.Node {
+	for ; n != nil; n = c.selFlatParent(n) {
+		if st := c.sel.popovers.get(n); st != nil && st.showing && st.mode != "manual" {
+			return n
+		}
+	}
+	return nil
+}
+
+// clickedPopover returns the topmost open popover that a press on n is in,
+// or on the button of (HTML's "topmost clicked popover").
+func (c *Context) clickedPopover(n *html.Node) *html.Node {
+	in := c.openPopoverOf(n)
+	var of *html.Node
+	for x := n; x != nil && of == nil; x = c.selFlatParent(x) {
+		if p := c.popoverTargetElement(x); p != nil && c.popoverShowing(p) && c.sel.popovers.get(p).mode != "manual" {
+			of = p
+		}
+	}
+	position := func(p *html.Node) int {
+		if i := slices.Index(c.sel.hintPopovers, p); i >= 0 {
+			return len(c.sel.autoPopovers) + i
+		}
+		return slices.Index(c.sel.autoPopovers, p)
+	}
+	if of != nil && (in == nil || position(of) > position(in)) {
+		return of
+	}
+	return in
+}
+
+// popoverAncestor returns the topmost popover of list that n is nested in:
+// one that has it, or that has its invoker (HTML's "topmost popover
+// ancestor").
+func (c *Context) popoverAncestor(n *html.Node, list []*html.Node, source *html.Node, auto bool) *html.Node {
+	best := -1
+	check := func(x *html.Node) {
+		for {
+			p := c.openPopoverOf(x)
+			i := slices.Index(list, p)
+			if p == nil || i < 0 {
+				return
+			}
+			if !auto || c.sel.popovers.get(p).mode == "auto" {
+				best = max(best, i)
+				return
+			}
+			x = c.selFlatParent(p)
+		}
+	}
+	check(c.selFlatParent(n))
+	check(source)
+	if best < 0 {
+		return nil
+	}
+	return list[best]
 }
 
 // showPopover implements "show popover".
@@ -161,30 +220,99 @@ func (c *Context) showPopover(n *html.Node, throw bool, invoker *html.Node) {
 	if !c.checkPopoverValidity(n, false, throw) {
 		return
 	}
-	if popoverMode(n) == "auto" {
-		// close the open auto popovers this one isn't nested in
-		for i := len(c.sel.autoPopovers) - 1; i >= 0; i-- {
-			if i >= len(c.sel.autoPopovers) {
-				continue
+	mode, restore := popoverMode(n), false
+	if mode != "manual" {
+		list := &c.sel.autoPopovers
+		in := c.popoverAncestor(n, c.sel.autoPopovers, invoker, true)
+		if mode == "auto" {
+			c.hidePopoverList(&c.sel.hintPopovers, nil, false, !nested)
+			c.hidePopoversUntil(in, false, !nested)
+		} else if hint := c.popoverAncestor(n, c.sel.hintPopovers, invoker, false); hint != nil {
+			c.hidePopoversUntil(hint, false, !nested)
+			list = &c.sel.hintPopovers
+		} else {
+			c.hidePopoverList(&c.sel.hintPopovers, nil, false, !nested)
+			if in != nil {
+				c.hidePopoversUntil(in, false, !nested)
+			} else {
+				list = &c.sel.hintPopovers
 			}
-			p := c.sel.autoPopovers[i]
-			if p == n || c.selFlatContains(p, n) || invoker != nil && c.selFlatContains(p, invoker) {
-				break
+		}
+		if popoverMode(n) != mode {
+			if throw {
+				c.throwDOM("InvalidStateError", "The value of the popover attribute was changed while hiding the popover.")
 			}
-			c.hidePopover(p, true, false)
+			return
 		}
 		if !c.checkPopoverValidity(n, false, throw) {
 			return
 		}
-		c.sel.autoPopovers = append(c.sel.autoPopovers, n)
+		restore = len(c.sel.autoPopovers)+len(c.sel.hintPopovers) == 0
+		*list = append(*list, n)
+		st.watcher = &closeWatcher{close: func() { c.hideShownPopover(n, st, true, true, nil) }}
+		c.openCloseWatcher(st.watcher)
 	}
-	st.showing = true
-	c.elemStateVersion++
-	st.invoker = invoker
+	focused := c.focused
+	st.showing, st.mode, st.invoker, st.previous = true, mode, invoker, nil
+	c.addToTopLayer(n)
+	c.focusPopover(n)
+	if restore && popoverMode(n) != "" {
+		st.previous = focused
+	}
 	c.queuePopoverToggle(n, "closed", "open", invoker)
 }
 
-// hidePopover implements "hide popover" (focus restoration not modeled).
+// focusPopover implements the "popover focusing steps": only what asks for
+// the focus gets it.
+func (c *Context) focusPopover(n *html.Node) {
+	if isTag(n, "dialog") {
+		c.focusTo(c.dialogFocusDelegate(n), true)
+		return
+	}
+	if hasAttr(n, "autofocus") {
+		c.focus(n)
+		return
+	}
+	var auto *html.Node
+	walkDescendants(n, func(x *html.Node) bool {
+		if auto != nil || isTag(x, "dialog") || popoverMode(x) != "" {
+			return false
+		}
+		if x.Type == html.ElementNode && hasAttr(x, "autofocus") && c.isFocusable(x) {
+			auto = x
+		}
+		return auto == nil
+	})
+	if auto != nil {
+		c.focus(auto)
+	}
+}
+
+// hidePopoversUntil implements "hide all popovers until" p, nil: all.
+func (c *Context) hidePopoversUntil(p *html.Node, restore, events bool) {
+	if p != nil && slices.Contains(c.sel.hintPopovers, p) {
+		c.hidePopoverList(&c.sel.hintPopovers, p, restore, events)
+		return
+	}
+	c.hidePopoverList(&c.sel.hintPopovers, nil, restore, events)
+	if p == nil || slices.Contains(c.sel.autoPopovers, p) {
+		c.hidePopoverList(&c.sel.autoPopovers, p, restore, events)
+	}
+}
+
+// hidePopoverList hides the popovers of a list above p, the last first.
+func (c *Context) hidePopoverList(list *[]*html.Node, p *html.Node, restore, events bool) {
+	for i := 0; len(*list) > 0 && (*list)[len(*list)-1] != p; i++ {
+		n := (*list)[len(*list)-1]
+		st := c.popoverStateOf(n)
+		c.hideShownPopover(n, st, restore, events && i < 1000, nil)
+		if st.showing { // (a listener's doing)
+			c.popoverSetHidden(n, st)
+		}
+	}
+}
+
+// hidePopover implements "hide popover".
 func (c *Context) hidePopover(n *html.Node, fireEvents, throw bool) {
 	c.hidePopoverFrom(n, fireEvents, throw, nil)
 }
@@ -192,10 +320,14 @@ func (c *Context) hidePopover(n *html.Node, fireEvents, throw bool) {
 // hidePopoverFrom hides a popover for source, an invoker (its toggle
 // events' source), or nil.
 func (c *Context) hidePopoverFrom(n *html.Node, fireEvents, throw bool, source *html.Node) {
-	if !c.checkPopoverValidity(n, true, throw) {
-		return
+	if c.checkPopoverValidity(n, true, throw) {
+		c.hideShownPopover(n, c.popoverStateOf(n), true, fireEvents, source)
 	}
-	st := c.popoverStateOf(n)
+}
+
+// hideShownPopover hides a showing popover: restore gives the focus back
+// if it is in the popover.
+func (c *Context) hideShownPopover(n *html.Node, st *popoverState, restore, events bool, source *html.Node) {
 	nested := st.toggling
 	st.toggling = true
 	defer func() {
@@ -203,28 +335,33 @@ func (c *Context) hidePopoverFrom(n *html.Node, fireEvents, throw bool, source *
 			st.toggling = false
 		}
 	}()
-	if popoverMode(n) == "auto" {
-		// auto popovers opened after this one close first
-		for i := len(c.sel.autoPopovers) - 1; i >= 0; i-- {
-			if i >= len(c.sel.autoPopovers) {
-				continue
-			}
-			p := c.sel.autoPopovers[i]
-			if p == n {
-				break
-			}
-			c.hidePopover(p, fireEvents, false)
-		}
-	}
-	if fireEvents {
-		c.firePopoverBeforeToggle(n, "open", "closed", false, source)
-		if !c.checkPopoverValidity(n, true, throw) {
+	events = events && !nested
+	if st.mode != "manual" {
+		c.hidePopoversUntil(n, restore, events) // those opened after it
+		if !st.showing {
 			return
 		}
 	}
+	if events {
+		c.firePopoverBeforeToggle(n, "open", "closed", false, source)
+		if !st.showing {
+			return
+		}
+		if st.mode != "manual" {
+			c.hidePopoversUntil(n, restore, false)
+			if !st.showing {
+				return
+			}
+		}
+	}
+	previous := st.previous
+	st.previous = nil
 	c.popoverSetHidden(n, st)
-	if fireEvents {
+	if events {
 		c.queuePopoverToggle(n, "open", "closed", source)
+	}
+	if restore && previous != nil && c.focused != nil && c.selFlatContains(n, c.focused) {
+		c.focusTo(previous, false)
 	}
 }
 
@@ -338,11 +475,11 @@ func (c *Context) attrAssociatedElement(n *html.Node, name string) *html.Node {
 		// It must be in the same tree as n or in a tree n's tree is
 		// (shadow-including) inside of.
 		r := rootOf(el)
-		for t := rootOf(n); t != nil; t = rootOf(c.shadowHosts[t]) {
+		for t := rootOf(n); t != nil; t = rootOf(c.shadowHosts.get(t)) {
 			if t == r {
 				return el
 			}
-			if c.shadowHosts[t] == nil {
+			if c.shadowHosts.get(t) == nil {
 				break
 			}
 		}
@@ -358,6 +495,9 @@ func (c *Context) attrAssociatedElement(n *html.Node, name string) *html.Node {
 // attrElementChanged forgets an explicitly set element when its content
 // attribute is set or removed (mutation.go).
 func (c *Context) attrElementChanged(n *html.Node, name string) {
+	if name == "popover" {
+		c.popoverAttrChanged(n)
+	}
 	if len(c.attrElements) != 0 {
 		delete(c.attrElements, attrElemKey{n, name})
 	}

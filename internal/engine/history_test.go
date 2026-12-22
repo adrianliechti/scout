@@ -89,7 +89,7 @@ func TestTabHistory(t *testing.T) {
 	defer b.Close()
 	v := newTestView()
 	rec := &visits{titles: map[int64]string{}}
-	tab := NewTab(b, recordingView{v, rec}, 800, 600, 1, false, "")
+	tab := NewTab(b, recordingView{v, rec}, browser.Window{}, 800, 600, 1, false, "")
 	defer tab.Close()
 	at := func(u string) {
 		t.Helper()
@@ -171,10 +171,10 @@ func TestTabCapture(t *testing.T) {
 		<a href="javascript:void(0)">script</a>
 		<div id="end" style="height:400px">end</div>
 		<a href="https://example.com/x" style="position:fixed;top:5px;left:300px;width:50px;height:10px;display:block">fixed</a>`
-	tab := NewTab(b, v, 400, 300, 2, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL(page))
 	defer tab.Close()
-	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 0 })
-	tab.ScrollTo(0, 500, 1)
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 1900 })
+	tab.ScrollTo(0, 500, 0, 1)
 	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 500 })
 
 	c, err := tab.Capture(t.Context())

@@ -138,7 +138,7 @@ func wsAcceptKey(key string) string {
 // ("sent", n), ("close", code, reason, wasClean) or ("fail") — the
 // connection failed or dropped without a closing handshake.
 func (c *Context) installWebSocket(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	sockets := map[int]*wsSocket{}
 	seq := 0
 	c.onDispose = append(c.onDispose, func() {
@@ -166,11 +166,10 @@ func (c *Context) installWebSocket(n *js.Object) {
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &wsSocket{cancel: cancel, out: make(chan wsOut, 64), stop: make(chan struct{})}
 		sockets[id] = s
-		p := c.page
 		// deliver runs on the page loop; callbacks stop once the page side
 		// dropped the socket.
 		deliver := func(args ...any) {
-			p.post(func() {
+			c.post(func() {
 				if s.dead || c.disposed {
 					return
 				}
@@ -401,6 +400,9 @@ func (p *Page) wsHandshake(ctx context.Context, u *url.URL, protocols []string, 
 		h[k] = vs
 	}
 	p.identify(&hu, h)
+	for _, k := range []string{"Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"} {
+		h.Del(k) // (as Chrome's handshakes)
+	}
 	h.Set("Upgrade", "websocket")
 	h.Set("Connection", "Upgrade")
 	h.Set("Sec-WebSocket-Key", key)

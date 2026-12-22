@@ -3,9 +3,12 @@ package js
 import (
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"unsafe"
 	"weak"
+
+	"github.com/adrianliechti/scout/internal/side"
 )
 
 // Map, Set (§24.1, §24.2), WeakMap, WeakSet (§24.3, §24.4), WeakRef and
@@ -636,10 +639,9 @@ func (r *Runtime) initSetMethods(sp *Object) {
 // is. Non-registered symbol keys are held strongly by the collection.
 
 type weakColl struct {
+	objs side.Map[Value]
 	syms map[*Symbol]Value
 }
-
-type weakSlots map[*weakColl]Value
 
 func canBeHeldWeakly(r *Runtime, v Value) bool {
 	switch v.k {
@@ -665,11 +667,7 @@ func (r *Runtime) isRegisteredSymbol(s *Symbol) bool {
 
 func (w *weakColl) get(k Value) (Value, bool) {
 	if k.k == KindObject {
-		if k.obj().weak == nil {
-			return Undefined, false
-		}
-		v, ok := k.obj().weak[w]
-		return v, ok
+		return w.objs.Get(k.obj().side)
 	}
 	if k.k == KindSymbol && w.syms != nil {
 		v, ok := w.syms[k.sym()]
@@ -680,11 +678,7 @@ func (w *weakColl) get(k Value) (Value, bool) {
 
 func (w *weakColl) set(k, v Value) {
 	if k.k == KindObject {
-		o := k.obj()
-		if o.weak == nil {
-			o.weak = weakSlots{}
-		}
-		o.weak[w] = v
+		w.objs.Set(&k.obj().side, v)
 		return
 	}
 	if w.syms == nil {
@@ -695,15 +689,7 @@ func (w *weakColl) set(k, v Value) {
 
 func (w *weakColl) remove(k Value) bool {
 	if k.k == KindObject {
-		o := k.obj()
-		if o.weak == nil {
-			return false
-		}
-		if _, ok := o.weak[w]; !ok {
-			return false
-		}
-		delete(o.weak, w)
-		return true
+		return w.objs.Delete(&k.obj().side)
 	}
 	if k.k == KindSymbol && w.syms != nil {
 		if _, ok := w.syms[k.sym()]; ok {
@@ -937,15 +923,15 @@ func (r *Runtime) keepDuringJob(v Value) {
 }
 
 type finCell struct {
-	held   Value
-	token  *weakTarget
-	active bool
+	held  Value
+	token Value // a symbol; an object's cells are in byToken
 }
 
 type finRegistry struct {
 	r       *Runtime
 	cleanup Value
-	cells   []*finCell
+	cells   map[*finCell]bool // the active cells
+	byToken side.Map[[]*finCell]
 }
 
 // pendingFinalizers is filled by Go cleanup functions (which run on a
@@ -955,40 +941,56 @@ type pendingFinalizers struct {
 	cells []pendingFin
 }
 
+// pendingFin is a cell whose target is gone. It doesn't keep the registry:
+// what the callback refers to may include the target, and a registry that is
+// gone itself calls nobody.
 type pendingFin struct {
-	reg  *finRegistry
-	cell *finCell
+	reg  weak.Pointer[finRegistry]
+	cell weak.Pointer[finCell]
 }
 
 func (fr *finRegistry) register(t, held, token Value) {
-	c := &finCell{held: held, active: true}
-	if token.k != KindUndefined {
-		c.token = newWeakTarget(token)
+	c := &finCell{held: held}
+	if fr.cells == nil {
+		fr.cells = map[*finCell]bool{}
 	}
-	fr.cells = append(fr.cells, c)
+	fr.cells[c] = true
+	switch token.k {
+	case KindObject:
+		l, _ := fr.byToken.Get(token.obj().side)
+		if n := len(l); n >= 16 && n&(n-1) == 0 { // (forget those called)
+			l = slices.DeleteFunc(l, func(c *finCell) bool { return !fr.cells[c] })
+		}
+		fr.byToken.Set(&token.obj().side, append(l, c))
+	case KindSymbol:
+		c.token = token
+	}
 	if t.k == KindObject {
 		pf := fr.r.pendingFin
-		runtime.AddCleanup(t.obj(), func(c *finCell) {
+		runtime.AddCleanup(t.obj(), func(c pendingFin) {
 			pf.mu.Lock()
-			pf.cells = append(pf.cells, pendingFin{fr, c})
+			pf.cells = append(pf.cells, c)
 			pf.mu.Unlock()
-		}, c)
+		}, pendingFin{weak.Make(fr), weak.Make(c)})
 	}
 }
 
 func (fr *finRegistry) unregister(token Value) bool {
-	found := false
-	kept := fr.cells[:0]
-	for _, c := range fr.cells {
-		if c.token != nil && sameValue(c.token.get(), token) {
-			c.active = false
-			found = true
-			continue
+	n := len(fr.cells)
+	if token.k == KindObject {
+		l, _ := fr.byToken.Get(token.obj().side)
+		for _, c := range l {
+			delete(fr.cells, c)
 		}
-		kept = append(kept, c)
+		fr.byToken.Delete(&token.obj().side)
+	} else {
+		for c := range fr.cells {
+			if c.token.k == KindSymbol && sameValue(c.token, token) {
+				delete(fr.cells, c)
+			}
+		}
 	}
-	fr.cells = kept
-	return found
+	return len(fr.cells) < n
 }
 
 // runFinalizers enqueues cleanup jobs for collected targets.
@@ -999,18 +1001,11 @@ func (r *Runtime) runFinalizers() {
 	pf.cells = nil
 	pf.mu.Unlock()
 	for _, p := range cells {
-		if !p.cell.active {
+		reg, cell := p.reg.Value(), p.cell.Value()
+		if reg == nil || !reg.cells[cell] {
 			continue
 		}
-		p.cell.active = false
-		reg, cell := p.reg, p.cell
-		kept := reg.cells[:0]
-		for _, c := range reg.cells {
-			if c != cell {
-				kept = append(kept, c)
-			}
-		}
-		reg.cells = kept
+		delete(reg.cells, cell)
 		r.enqueueJobIn(realmOf(reg.cleanup.obj()), func() {
 			r.call(reg.cleanup, Undefined, cell.held)
 		})

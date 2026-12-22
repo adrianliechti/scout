@@ -149,6 +149,7 @@ color-interpolation-filters i k linearrgb auto,srgb,linearrgb
 color-rendering i k auto auto,optimizespeed,optimizequality
 color-scheme i a normal
 column-count - a auto
+column-fill - k balance balance,auto
 column-gap - L normal normal
 column-rule-color - c currentcolor currentcolor
 column-rule-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -243,7 +244,7 @@ justify-self - k auto auto,normal,stretch,start,end,center,flex-start,flex-end,f
 left - l auto auto
 letter-spacing i l normal normal
 lighting-color - c rgb(255,_255,_255)
-line-break i k auto auto,loose,normal,strict,anywhere
+line-break i k auto auto,loose,normal,strict,after-white-space,anywhere
 line-height i h normal normal
 list-style-image i a none
 list-style-position i k outside inside,outside

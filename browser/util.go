@@ -41,13 +41,13 @@ func toError(r any) error {
 }
 
 func (c *Context) resolvedPromise(v js.Value) js.Value {
-	p, resolve, _ := c.realm.NewPromise()
+	p, resolve, _ := c.realm().NewPromise()
 	resolve(v)
 	return p.Value()
 }
 
 func (c *Context) rejectedPromise(v js.Value) js.Value {
-	p, _, reject := c.realm.NewPromise()
+	p, _, reject := c.realm().NewPromise()
 	reject(v)
 	return p.Value()
 }

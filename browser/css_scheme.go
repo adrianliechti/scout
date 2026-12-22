@@ -12,7 +12,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssPrefersDark reports whether the page's preferred color scheme is

@@ -27,7 +27,7 @@ type nativePage struct {
 	ratio, zoom, scale float64
 	hidden             bool
 	cover              float64 // height covered by the omnibar, in window CSS px
-	x, y               float64 // the page's scroll position
+	x, y, shift        float64 // the page's scroll position, and the last frame's Shift
 	seq                uint64
 	// a pinch magnifies the viewport pinch times, showing it from vx, vy
 	// (CSS px of the page's viewport)
@@ -65,7 +65,7 @@ func (n *nativePage) viewport(in input) {
 	case "cover":
 		n.cover = min(8192, max(0, in.Height))
 	case "scroll":
-		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y, in.Seq
+		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y+n.shift-in.Shift, in.Seq
 		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
 		if n.pinch == 1 {
 			n.vx, n.vy = 0, 0
@@ -88,9 +88,12 @@ func (n *nativePage) device(css float64) int {
 
 func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 	n.scale = f.Scale
-	if s.PageScrolled && !s.Smooth && s.UserSeq == n.seq {
+	if s.UserSeq != n.seq {
+		n.y += s.Shift - n.shift // (the page moved under a newer scroll)
+	} else if s.PageScrolled && !s.Smooth {
 		n.x, n.y = s.X, s.Y
 	}
+	n.shift = s.Shift
 	if f.Reset || n.tiles == nil {
 		n.tiles = make(map[browser.TileRef]*nativeTile)
 		n.layers = nil

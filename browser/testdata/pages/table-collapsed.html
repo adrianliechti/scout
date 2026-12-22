@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- widths of collapsed borders -->
+<style>body{margin:0;font:0/0 a;width:1000px} table{border-collapse:collapse;} td{padding:0;width:20px;height:20px} </style>
+<table><tr><td style="border-left:10px solid"><tr><td></table>
+<table><tr><td><tr><td style="border-left:10px solid"></table>
+<table style="border:2px solid"><tr><td><tr><td style="border-left:10px solid"></table>
+<table style="border:2px solid"><tr><td><tr><td style="border-right:10px solid"></table>
+<table style="border:2px solid"><tr><td><td><tr><td><td style="border-bottom:10px solid"></table>
+<table style="border:2px solid"><tr><td><td style="border-top:10px solid"><tr><td><td style="border-bottom:10px solid"></table>
+<table style="border:2px solid"><tr><td style="border-left:4px solid"><td><tbody><tr><td style="border-left:10px solid"><td></table>
+<table style="border:2px solid"><tr><td style="border-left:4px solid"><td><tbody style="border-left:10px solid"><tr><td><td></table>
+<table style="border:2px solid"><tr><td colspan=2><tr><td><td style="border-right:14px solid"></table>
+<table style="border:20px hidden"><tr><td><tr><td style="border-left:10px solid"></table>
+<table style="border:20px hidden"><tr><td><tr><td></table>
+<table style="border:20px hidden"><tr><tr><td></table>
+<table style="border:20px solid"><tr><td><tr><td style="border-left:30px hidden"></table>
+<table style="border:20px solid"><tr><td style="border-left:30px hidden"><tr><td></table>
+<table style="border:20px solid"><tr><td style="border-left:30px hidden"><tr><td style="border-left:30px hidden"></table>
+<script type="text/plain" id=check>[...document.querySelectorAll('table')].map((t,i)=>i+1+' '+[t,...t.querySelectorAll('tr,td')].map(e=>{const r=e.getBoundingClientRect(),o=t.getBoundingClientRect();return e.localName+[r.x-o.x,r.y-o.y,r.width,r.height]}).join(' ')+' '+getComputedStyle(t).borderWidth+' '+[...t.querySelectorAll('td')].map(e=>getComputedStyle(e).borderWidth).join('/')).join('\n')</script>

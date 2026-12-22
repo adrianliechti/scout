@@ -1,8 +1,7 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -46,13 +45,11 @@ func (w *windowNamed) lookup(key string) []*html.Node {
 func (w *windowNamed) Get(key string) js.Value {
 	// Named property visibility: a name defined further up the chain
 	// (EventTarget.prototype, Object.prototype) is not shadowed.
-	if et := w.c.classes["EventTarget"]; et != nil && !jsGet(et.proto, key).IsUndefined() {
+	if et := w.c.classes()["EventTarget"]; et != nil && !jsGet(et.proto, key).IsUndefined() {
 		return js.Undefined
 	}
-	if w.c.namedFrame != nil {
-		if v := w.c.namedFrame(key); !v.IsUndefined() {
-			return v
-		}
+	if f := w.c.namedFrame(key); f != nil {
+		return w.c.windowFor(f)
 	}
 	nodes := w.lookup(key)
 	switch len(nodes) {
@@ -73,7 +70,7 @@ func (w *windowNamed) Keys() []string                    { return nil }
 // installWindowNamed inserts the named properties object between
 // Window.prototype and EventTarget.prototype.
 func (c *Context) installWindowNamed() {
-	win := c.classes["Window"]
-	obj := c.newDynamic(dynKindNamed, &windowNamed{c: c}, c.classes["EventTarget"].proto)
+	win := c.classes()["Window"]
+	obj := c.newDynamic(dynKindNamed, &windowNamed{c: c}, c.classes()["EventTarget"].proto)
 	_ = win.proto.SetPrototype(obj)
 }

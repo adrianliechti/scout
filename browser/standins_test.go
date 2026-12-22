@@ -25,8 +25,8 @@ func TestUnavailableServices(t *testing.T) {
 		{`(() => { const r = new ReportingObserver(() => {}, { types: ['deprecation'], buffered: true }); r.observe(); const t = r.takeRecords(); r.disconnect(); return JSON.stringify(t); })()`, "[]"},
 		{`(() => { try { new ReportingObserver(5); } catch (e) { return e.message; } })()`, "Failed to construct 'ReportingObserver': parameter 1 is not of type 'Function'."},
 		{`JSON.stringify(PerformanceObserver.supportedEntryTypes)`, `["element","event","first-input","interaction-contentful-paint","largest-contentful-paint","layout-shift","long-animation-frame","longtask","mark","measure","navigation","paint","resource","soft-navigation","visibility-state"]`},
-		{`performance.getEntries().map(e => e.entryType + ':' + e.name).join() + ' ' + JSON.stringify(performance.getEntriesByType('visibility-state')[0])`,
-			`navigation:https://a.test/index.html,visibility-state:visible {"name":"visible","entryType":"visibility-state","startTime":0,"duration":0}`},
+		{`performance.getEntries().map(e => e.entryType + ':' + e.name).join() + ' ' + JSON.stringify(performance.getEntriesByType('visibility-state')[0]).replace(/("navigationId":)\d+/, '$1N')`,
+			`navigation:https://a.test/index.html,visibility-state:visible {"name":"visible","entryType":"visibility-state","startTime":0,"duration":0,"navigationId":N}`},
 		{`[typeof LargestContentfulPaint, typeof PerformancePaintTiming, typeof LayoutShift, typeof PerformanceEventTiming, Object.getPrototypeOf(LayoutShift) === PerformanceEntry].join()`, "function,function,function,function,true"},
 		{`JSON.stringify(PushManager.supportedContentEncodings)`, `["aes128gcm","aesgcm"]`},
 	})

@@ -138,19 +138,9 @@ const (
 // Extensions: where the browser plays media.
 func (c *Context) mediaSourceEnabled() bool { return c.page != nil && c.playsMedia() }
 
-func (c *Context) msState() (map[*js.Object]*msObj, map[*js.Object]*sbObj) {
-	hs := c.hstate()
-	if hs.mediaSources == nil {
-		hs.mediaSources = map[*js.Object]*msObj{}
-		hs.sourceBuffers = map[*js.Object]*sbObj{}
-	}
-	return hs.mediaSources, hs.sourceBuffers
-}
-
 func (c *Context) thisMS(this js.Value) *msObj {
 	o, _ := asObj(this)
-	mss, _ := c.msState()
-	ms := mss[o]
+	ms := c.hstate().mediaSources.Get(o)
 	if ms == nil {
 		c.throwType("Illegal invocation")
 	}
@@ -159,8 +149,7 @@ func (c *Context) thisMS(this js.Value) *msObj {
 
 func (c *Context) thisSB(this js.Value) *sbObj {
 	o, _ := asObj(this)
-	_, sbs := c.msState()
-	sb := sbs[o]
+	sb := c.hstate().sourceBuffers.Get(o)
 	if sb == nil {
 		c.throwType("Illegal invocation")
 	}
@@ -169,12 +158,11 @@ func (c *Context) thisSB(this js.Value) *sbObj {
 
 // msTask queues a task, which does nothing once the document is gone.
 func (c *Context) msTask(fn func()) {
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !c.disposed {
 			fn()
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 func newSourceBuffer(m *msObj, obj *js.Object, typ string) *sbObj {
@@ -196,17 +184,14 @@ func (c *Context) msFire(o *js.Object, typ string) {
 }
 
 func (c *Context) installMediaSource() {
-	et := c.classes["EventTarget"]
+	et := c.classes()["EventTarget"]
 	list := c.defineClass("SourceBufferList", et, nil)
 	list.getter("length", func(this js.Value) (js.Value, error) {
 		o, _ := asObj(this)
-		for _, ms := range c.hstate().mediaSources {
-			if ms.list == o {
-				return js.Int(int64(len(ms.buffers))), nil
-			}
-			if ms.activeList == o {
-				return js.Int(int64(len(ms.active))), nil
-			}
+		if ms := c.hstate().mediaLists.Get(o); ms != nil && ms.list == o {
+			return js.Int(int64(len(ms.buffers))), nil
+		} else if ms != nil {
+			return js.Int(int64(len(ms.active))), nil
 		}
 		c.throwType("Illegal invocation")
 		return js.Undefined, nil
@@ -306,10 +291,12 @@ func (c *Context) installMediaSource() {
 	})
 
 	ms := c.defineClass("MediaSource", et, func(call *js.Call, this *js.Object) (*js.Object, error) {
-		mss, _ := c.msState()
 		m := &msObj{c: c, obj: this, readyState: "closed", duration: math.NaN(), live: [2]float64{0, -1}}
 		m.list, m.activeList = list.instance(), list.instance()
-		mss[this] = m
+		hs := c.hstate()
+		hs.mediaSources.Set(this, m)
+		hs.mediaLists.Set(m.list, m)
+		hs.mediaLists.Set(m.activeList, m)
 		return nil, nil
 	})
 	ms.getter("sourceBuffers", func(this js.Value) (js.Value, error) { return c.thisMS(this).list.Value(), nil })
@@ -334,8 +321,7 @@ func (c *Context) installMediaSource() {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "video/") {
 			s.limit = msVideoLimit
 		}
-		_, sbs := c.msState()
-		sbs[s.obj] = s
+		c.hstate().sourceBuffers.Set(s.obj, s)
 		m.buffers = append(m.buffers, s)
 		c.msSyncList(m.list, m.buffers)
 		c.msFire(m.list, "addsourcebuffer")
@@ -344,8 +330,7 @@ func (c *Context) installMediaSource() {
 	ms.method("removeSourceBuffer", func(call *js.Call) (js.Value, error) {
 		m := c.thisMS(call.This())
 		o, _ := asObj(call.Arg(0))
-		_, sbs := c.msState()
-		s := sbs[o]
+		s := c.hstate().sourceBuffers.Get(o)
 		if s == nil {
 			return js.Undefined, js.TypeError("Failed to execute 'removeSourceBuffer' on 'MediaSource': parameter 1 is not of type 'SourceBuffer'.")
 		}
@@ -525,12 +510,12 @@ func (c *Context) msRemoveBuffer(m *msObj, s *sbObj) {
 		c.msFire(s.obj, "updateend")
 	}
 	if i := indexOf(m.active, s); i >= 0 {
-		m.active = append(m.active[:i:i], m.active[i+1:]...)
+		m.active = without(m.active, i)
 		c.msSyncList(m.activeList, m.active)
 		c.msFire(m.activeList, "removesourcebuffer")
 	}
 	if i := indexOf(m.buffers, s); i >= 0 {
-		m.buffers = append(m.buffers[:i:i], m.buffers[i+1:]...)
+		m.buffers = without(m.buffers, i)
 		c.msSyncList(m.list, m.buffers)
 		c.msFire(m.list, "removesourcebuffer")
 	}

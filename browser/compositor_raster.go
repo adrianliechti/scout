@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -49,7 +49,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 	go func() {
 		defer close(q.done)
 		err := cp.page.DoFirst(func(c *Context) {
-			if c != nil {
+			if c != nil && !(o.Live && c.renderBlocked()) {
 				// the window's scroll position and the layout, before the
 				// frames off the loop give way (they paint meanwhile)
 				if o.Before != nil {
@@ -98,7 +98,7 @@ func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 // what it changes.
 func (f *CompositorFrame) metrics() CompositorFrame {
 	return CompositorFrame{Generation: f.Generation, Scale: f.Scale, TileSize: f.TileSize, Width: f.Width, Height: f.Height,
-		ViewportWidth: f.ViewportWidth, ViewportHeight: f.ViewportHeight, ScrollX: f.ScrollX, ScrollY: f.ScrollY,
+		ViewportWidth: f.ViewportWidth, ViewportHeight: f.ViewportHeight, ScrollX: f.ScrollX, ScrollY: f.ScrollY, ScrollShift: f.ScrollShift,
 		UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY, Background: f.Background}
 }
 
@@ -119,14 +119,6 @@ type compSnap struct {
 	// live items, SVG images too large to sign
 	loopOnly map[*compLayer][]image.Rectangle
 	opt      paint.Options
-}
-
-// svgRender is an inline SVG image rendered at a size: its element, what
-// it paints (svgSig) and the size in device pixels.
-type svgRender struct {
-	n    *html.Node
-	sig  uint64
-	w, h int
 }
 
 // snapshot leaves frames off the loop a snapshot of the frame just
@@ -192,7 +184,6 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 	// what the callbacks answer, for the replaced elements of the layers
 	images := map[*html.Node]image.Image{}
 	checked := map[*html.Node]bool{}
-	svgs := map[svgRender]*image.RGBA{}
 	list := tree.DisplayList()
 	sc := opt.Scale
 	reach := cp.reach()
@@ -238,7 +229,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 					loopOnly = append(loopOnly, sg.area)
 					continue
 				}
-				if im, ok := cp.inlineSVG(c, b, opt, sc, svgs); ok {
+				if im, ok := cp.inlineSVG(b, opt, sc); ok {
 					images[n] = im
 				} else {
 					loopOnly = append(loopOnly, sg.area)
@@ -256,7 +247,6 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 		}
 		s.items[l], s.loopOnly[l] = items, loopOnly
 	}
-	cp.svgs = svgs
 
 	urls := maps.Clone(c.lyState().images)
 	s.opt = opt
@@ -273,6 +263,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 	if n := s.opt.Selection.Node; n != nil {
 		s.opt.Selection.Node = node(n)
 	}
+	s.opt.Highlight = opt.Highlight.Map(node)
 	cp.snap = s
 }
 
@@ -294,12 +285,8 @@ func (cp *Compositor) reach() image.Rectangle {
 // renderings at the size its box shows it, made now (or for a frame
 // before, if it paints the same), and scaled from those for other sizes
 // (a transformed image). ok is false for an image too large to sign.
-func (cp *Compositor) inlineSVG(c *Context, b *layout.Box, opt paint.Options, sc float64, svgs map[svgRender]*image.RGBA) (image.Image, bool) {
+func (cp *Compositor) inlineSVG(b *layout.Box, opt paint.Options, sc float64) (image.Image, bool) {
 	n := b.Node
-	h := sigHash{h: 14695981039346656037}
-	if !svgSig(&h, c, n) {
-		return nil, false
-	}
 	var sv *paint.SVG
 	if opt.Image != nil {
 		sv, _ = opt.Image(n).(*paint.SVG)
@@ -307,20 +294,18 @@ func (cp *Compositor) inlineSVG(c *Context, b *layout.Box, opt paint.Options, sc
 	if sv == nil {
 		return nil, true
 	}
+	if sv.Sig == 0 {
+		return nil, false
+	}
 	cb := b.ContentBox()
-	k := svgRender{n: n, sig: h.h,
-		w: int(math.Round((cb.X+cb.W)*sc) - math.Round(cb.X*sc)),
-		h: int(math.Round((cb.Y+cb.H)*sc) - math.Round(cb.Y*sc))}
-	if k.w <= 0 || k.h <= 0 {
+	kw := int(math.Round((cb.X+cb.W)*sc) - math.Round(cb.X*sc))
+	kh := int(math.Round((cb.Y+cb.H)*sc) - math.Round(cb.Y*sc))
+	if kw <= 0 || kh <= 0 {
 		return nil, true
 	}
-	im := cp.svgs[k]
-	if im == nil {
-		im = sv.Render(k.w, k.h)
-	}
-	svgs[k] = im
+	im := cp.cache.SVG(sv, kw, kh)
 	return &paint.SVG{W: sv.W, H: sv.H, Raster: func(w, h int) *image.RGBA {
-		if w == k.w && h == k.h {
+		if w == kw && h == kh {
 			return im
 		}
 		scaled := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))

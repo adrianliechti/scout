@@ -18,14 +18,14 @@
   const invalid = () => { throw new TypeError('Illegal invocation'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const apply = Reflect.apply;
-  const setTimeout_ = G.setTimeout;
+  const setTimeout_ = setTimeout;
   const later = (fn, ms = 0) => apply(setTimeout_, G, [fn, ms]);
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
   const cryptoObj = G.crypto;
   const getRandomValues = cryptoObj && cryptoObj.getRandomValues;
   const random = (n) => apply(getRandomValues, cryptoObj, [new Uint8Array(n)]);
-  const btoa_ = G.btoa;
+  const btoa_ = btoa;
   const perf = G.performance;
   const perfNow = perf && perf.now;
   const now = () => (perf ? Math.round((perf.timeOrigin + apply(perfNow, perf, [])) * 1000) / 1000 : Date.now());
@@ -1461,7 +1461,7 @@
     class RTCRtpScriptTransform {
       constructor(worker, options = undefined, transfer = undefined) {
         needCtor(arguments, 1, 'RTCRtpScriptTransform');
-        if (!(G.Worker && worker instanceof G.Worker)) throw new TypeError(ctorMsg('RTCRtpScriptTransform', "parameter 1 is not of type 'Worker'."));
+        if (!(N.global('Worker') && worker instanceof N.global('Worker'))) throw new TypeError(ctorMsg('RTCRtpScriptTransform', "parameter 1 is not of type 'Worker'."));
         own.add(this);
       }
     }

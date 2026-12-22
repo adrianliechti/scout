@@ -36,6 +36,9 @@ func testCSSInvalidation(t *testing.T, src string, drops []cssDropCase, cases []
 			before := c.css.styles[n]
 			cached = before != nil
 			c.Evaluate(tc.js)
+			if c.css.stale {
+				c.cssValidateCache() // (other sheets drop styles only then)
+			}
 			kept = before != nil && c.css.styles[n] == before && !c.css.dropAll
 		})
 		if !cached {
@@ -248,7 +251,10 @@ func TestCSSInvalidationHasUnkeyed(t *testing.T) {
 		{"dz", `don.removeAttribute('data-on')`, false},
 		// two levels down, through an insertion
 		{"dd", `dz.append(document.createElement('b'))`, true},
-		{"dd", `(() => { const e = document.createElement('div'); e.innerHTML = '<b data-on></b>'; dz.append(e) })()`, false},
+		{"dz", `(() => { const e = document.createElement('div'); e.innerHTML = '<b data-on></b>'; dz.append(e) })()`, false},
+		// (the anchor itself matches no other rule)
+		{"dd", `dz.lastChild.firstChild.removeAttribute('data-on')`, true},
+		{"dd", `dz.lastChild.firstChild.setAttribute('data-on', '')`, true},
 		// a class no :has() argument names: nothing else is dropped
 		{"fp", `s1.className = 'other'`, true},
 		{"p1", `s1.className = 'other2'`, true},

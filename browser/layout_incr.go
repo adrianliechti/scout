@@ -5,8 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -25,10 +24,12 @@ import (
 //     their ancestors, reusing the boxes of the rest and their layouts
 //     (layout.Relayout);
 //   - scrolling moves the boxes in scroll containers (layout.Tree.Reposition);
+//   - another size of the viewport lays out what it gives other
+//     constraints, reusing the boxes (layout.Relayout);
 //   - a web font that loads gives the styles of the text it sets other
 //     fonts (lyStyler.refont), and those elements are laid out again.
 //
-// What the changes can't describe (another viewport, the image sizes a
+// What the changes can't describe (the image sizes a
 // screenshot loads, an attached shadow root, too many changes, a change
 // of state not recorded) lays the document out anew, as does every
 // lyMaxIncremental-th layout.
@@ -38,6 +39,7 @@ type lyChange struct {
 	kind  uint8
 	n     *html.Node   // the node changed: the parent of a child list, an element, a text node
 	added []*html.Node // nodes inserted in a child list
+	slots bool         // slots of a shadow tree were inserted or removed
 	attr  string       // the attribute changed
 }
 
@@ -84,7 +86,8 @@ func (c *Context) lyNoteMutation(rec *mutationRecord) {
 	}
 	switch rec.typ {
 	case "childList":
-		ly.changes = append(ly.changes, lyChange{kind: lyChChildren, n: t, added: rec.added})
+		ly.changes = append(ly.changes, lyChange{kind: lyChChildren, n: t, added: rec.added,
+			slots: c.shadowHosts.get(rootOf(t)) != nil && (hasSlot(rec.added) || hasSlot(rec.removed))})
 	case "attributes":
 		ly.changes = append(ly.changes, lyChange{kind: lyChAttr, n: t, attr: rec.attrName})
 	case "characterData":
@@ -93,6 +96,19 @@ func (c *Context) lyNoteMutation(rec *mutationRecord) {
 		ly.full = true
 	}
 	ly.bound()
+}
+
+// hasSlot reports whether there is a <slot> in the trees of nodes.
+func hasSlot(nodes []*html.Node) bool {
+	found := false
+	for _, n := range nodes {
+		found = found || isSlot(n)
+		walkDescendants(n, func(n *html.Node) bool {
+			found = found || isSlot(n)
+			return !found
+		})
+	}
+	return found
 }
 
 // lyStateChanged notes a change of the state of controls that layout
@@ -142,13 +158,10 @@ func (c *Context) autoDirChanged(nodes []*html.Node) {
 			continue
 		}
 		d := c.selAutoDirection(n)
-		if old, ok := c.autoDirs[n]; ok && old == d {
+		if old, ok := c.autoDirs.lookup(n); ok && old == d {
 			continue
 		}
-		if c.autoDirs == nil {
-			c.autoDirs = map[*html.Node]string{}
-		}
-		c.autoDirs[n] = d
+		c.autoDirs.set(n, d)
 		c.elemStateVersion++
 	}
 }
@@ -183,6 +196,7 @@ func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, ful
 		fonts: c.fontsGen(), vw: vw, vh: vh, tree: tree}
 	c.layoutCache = lc
 	ly.last, ly.lastMut = lc, c.mutationVersion
+	clear(ly.changes) // (keep no node that goes)
 	ly.changes, ly.seen, ly.full = ly.changes[:0], 0, false
 	if full {
 		ly.incremental = 0
@@ -196,7 +210,7 @@ func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, ful
 func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	ly := c.lyState()
 	last := ly.last
-	if !lyIncremental || last == nil || ly.full || last.vw != vw || last.vh != vh || last.epoch != ly.epoch ||
+	if !lyIncremental || last == nil || ly.full || last.epoch != ly.epoch ||
 		c.mutationVersion-ly.lastMut != ly.seen || ly.incremental >= lyMaxIncremental {
 		return nil
 	}
@@ -227,6 +241,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		}
 		for _, p := range [...]string{"before", "after", "marker"} {
 			k := cssStyleKey{n, p}
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		}
+		if ly.backdrops {
+			k := cssStyleKey{n, "backdrop"}
 			if e, ok := ly.pseudo[k]; ok {
 				oldPseudo[k] = e
 				delete(ly.pseudo, k)
@@ -264,8 +285,11 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 					move(k)
 				}
 			}
-			if c.shadowRoots[n] != nil {
+			if c.shadowRoots.get(n) != nil {
 				c.lySlotsChanged(n, self) // other nodes are assigned
+			}
+			if ch.slots {
+				c.lySlotsChanged(c.shadowHosts.get(rootOf(n)), self)
 			}
 		case lyChAttr:
 			move(n)
@@ -277,10 +301,10 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				}
 			}
 			switch {
-			case ch.attr == "slot" && n.Parent != nil && c.shadowRoots[n.Parent] != nil:
+			case ch.attr == "slot" && n.Parent != nil && c.shadowRoots.get(n.Parent) != nil:
 				c.lySlotsChanged(n.Parent, self)
 			case ch.attr == "name" && isSlot(n):
-				if host := c.shadowHosts[rootOf(n)]; host != nil {
+				if host := c.shadowHosts.get(rootOf(n)); host != nil {
 					c.lySlotsChanged(host, self)
 				}
 			}
@@ -288,10 +312,21 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			move(n)
 		}
 	}
+	if root := documentElement(c.doc); root != nil {
+		if _, ok := old[root]; ok {
+			// (whose overflow the viewport takes: bodyOverflows)
+			for k := root.FirstChild; k != nil; k = k.NextSibling {
+				if isTag(k, "body") {
+					move(k)
+				}
+			}
+		}
+	}
 	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo,
 		refonts: last.fonts != c.fontsGen()}
-	st.pinned = true
-	defer func() { st.pinned = false }()
+	defer func() { s.old, s.oldPseudo = nil, nil }() // (the tree keeps the styler)
+	st.pin()
+	defer st.unpin()
 	if s.refonts {
 		// a web font loaded (or the faces changed): the styles of the
 		// elements whose text it sets take their new fonts, and those
@@ -338,6 +373,12 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		if !c.isConnected(k.n) {
 			continue
 		}
+		if k.pseudo == "backdrop" { // (a box of the root's, not of its element's)
+			if s.PseudoStyle(k.n, k.pseudo) != e.ls {
+				self[k.n] = true
+			}
+			continue
+		}
 		classify(k.n, e.ls, s.PseudoStyle(k.n, k.pseudo))
 	}
 	scrolled := last.scrolled != ly.scrolled
@@ -353,13 +394,12 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
-	if len(self) == 0 {
+	if len(self) == 0 && last.vw == vw && last.vh == vh {
 		// (restyled: kept the layout)
 		ly.restyles++
 		if scrolled {
 			tree = tree.Reposition()
 		}
-		st.sheetsParsed()
 		st.clearStale()
 		c.lyLaidOut(tree, st, vw, vh, false)
 		if lyVerify {
@@ -377,7 +417,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	tree = layout.Relayout(tree, root, s, func(n *html.Node) bool { return dirty[n] },
 		layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 	ly.layouts++
-	st.sheetsParsed()
 	st.clearStale()
 	c.lyLaidOut(tree, st, vw, vh, false)
 	if lyVerify {
@@ -389,7 +428,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 // lySlotsChanged notes that the nodes assigned to the slots of host's
 // shadow tree may have changed: the slots are built anew.
 func (c *Context) lySlotsChanged(host *html.Node, self map[*html.Node]bool) {
-	root := c.shadowRoots[host]
+	root := c.shadowRoots.get(host)
 	if root == nil {
 		return
 	}
@@ -406,9 +445,9 @@ func (c *Context) lySlotsChanged(host *html.Node, self map[*html.Node]bool) {
 func (c *Context) lyFlatParent(n *html.Node) *html.Node {
 	p := n.Parent
 	if p == nil {
-		return c.shadowHosts[n]
+		return c.shadowHosts.get(n)
 	}
-	if p.Type == html.ElementNode && c.shadowRoots[p] != nil {
+	if p.Type == html.ElementNode && c.shadowRoots.get(p) != nil {
 		if s := c.assignedSlot(n); s != nil {
 			return s
 		}
@@ -424,9 +463,9 @@ func (c *Context) lyCheck(tree *layout.Tree, st *cssState, vw, vh, sx, sy float6
 		styles: map[*html.Node]lyEntry{}, pseudo: map[cssStyleKey]lyEntry{}}
 	posDep := ly.posDep
 	ly.posDep = map[*html.Node]bool{}
-	st.pinned = true
+	st.pin()
 	full := layout.Layout(documentElement(c.doc), s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
-	st.pinned = false
+	st.unpin()
 	ly.posDep = posDep
 	if d := layout.Diff(tree, full); d != "" {
 		if lyVerifyFailed != nil {

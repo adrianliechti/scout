@@ -13,7 +13,7 @@ import (
 // input is a message of page.js, as the desktop app's socket carries them
 // (see app/desktop/tab.go): Width and Height are the viewport in CSS px,
 // Scale device px per CSS px, Render the scale to render a pinched page
-// at, and a scroll scrolls the page to Mouse.X, Y and shows the Visual
+// at, Window where the window is, and a scroll scrolls the page to Mouse.X, Y and shows the Visual
 // part of the viewport, which a pinch magnifies Pinch times.
 //
 // The open message, the first, also has the proxy to fetch through.
@@ -21,10 +21,12 @@ type input struct {
 	Type, Text           string
 	Width, Height, Scale float64
 	Render, Pinch        float64
+	Window               browser.Window
 	Visual               layout.Rect
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
 	Seq                  uint64
+	Shift                float64
 	Hidden, Scroll, Dark bool
 	Proxy                string
 }
@@ -67,9 +69,12 @@ func (in input) apply(t *engine.Tab) {
 	switch in.Type {
 	case "resize":
 		if in.validSize() {
+			t.SetWindow(in.Window)
 			t.Resize(in.Width, in.Height, in.Scale)
 			t.Magnify(in.render())
 		}
+	case "window":
+		t.SetWindow(in.Window)
 	case "magnify":
 		if in.validSize() {
 			t.Magnify(in.render())
@@ -99,7 +104,7 @@ func (in input) apply(t *engine.Tab) {
 	case "wheel":
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
-		t.ScrollTo(m.X, m.Y, in.Seq)
+		t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
 		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)

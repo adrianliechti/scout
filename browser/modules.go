@@ -40,7 +40,7 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 	if referrer == "" && c.importCredentials || c.credentialed[referrer] {
 		cors = "use-credentials"
 	}
-	f := c.moduleSource(target, cors)
+	f := c.moduleSource(target, cors, base)
 	finish := func() {
 		if f.err != nil {
 			done("", "", js.TypeError("Failed to fetch dynamically imported module: %s", target))
@@ -58,7 +58,7 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 	}
 	go func() {
 		<-f.done
-		c.page.post(func() {
+		c.post(func() {
 			if c.disposed {
 				return
 			}
@@ -72,15 +72,15 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 
 // moduleSource returns the (pending) download of the module at u, shared by
 // every import of it in this realm: a cors request with the credentials of
-// the importing script's (scriptCORS).
-func (c *Context) moduleSource(u *url.URL, cors string) *scriptFetch {
+// the importing script's (scriptCORS), at base.
+func (c *Context) moduleSource(u *url.URL, cors string, base *url.URL) *scriptFetch {
 	if c.moduleSrc == nil {
 		c.moduleSrc = map[string]*scriptFetch{}
 	}
 	key := u.String()
 	f := c.moduleSrc[key]
 	if f == nil {
-		f = c.fetchScript(u, cors)
+		f = c.fetchScript(u, cors, base)
 		c.moduleSrc[key] = f
 	}
 	return f
@@ -105,7 +105,7 @@ func (p *Page) importScheduler(re *js.Realm, cont func()) {
 	}
 	// An import() from a classic script uses its credentials mode.
 	cred := c.currentScript != nil && scriptCORS(c.currentScript) == "use-credentials"
-	p.post(func() {
+	c.post(func() {
 		if c.disposed {
 			// The fetcher rejects it ("inactive browsing context").
 			cont()
@@ -142,7 +142,7 @@ func (p *Page) importMetaHook(module string, meta *js.Object) {
 	if err != nil {
 		u = c.url
 	}
-	_ = meta.Set("resolve", newFn(c.realm, "resolve", func(call *js.Call) (js.Value, error) {
+	_ = meta.Set("resolve", newFn(c.realm(), "resolve", func(call *js.Call) (js.Value, error) {
 		target, err := c.resolveModuleSpecifier(call.String(0), u)
 		if err != nil {
 			return js.Undefined, js.TypeError("%s", err.Error())
@@ -330,7 +330,7 @@ func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func())
 				continue
 			}
 			visited[key] = true
-			f := c.moduleSource(target, cors)
+			f := c.moduleSource(target, cors, base)
 			select {
 			case <-f.done:
 				if f.err == nil {
@@ -342,7 +342,7 @@ func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func())
 			pending++
 			go func() {
 				<-f.done
-				c.page.post(func() {
+				c.post(func() {
 					pending--
 					if c.disposed {
 						return

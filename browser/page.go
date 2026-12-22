@@ -12,8 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/wasm"
 )
@@ -32,7 +31,7 @@ type Page struct {
 	wasmExterns    map[uint64]js.Value // externrefs' values (wasm.go)
 	wasmExternIDs  map[any]uint64      // and the externrefs of values
 	wasmExternSeq  uint64
-	wasmFuncs      map[*js.Object]*wasm.Func // the realms' exported functions
+	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
@@ -43,7 +42,7 @@ type Page struct {
 		Warn(string, ...any)
 	}
 
-	tasks     chan func()
+	tasks     taskQueue   // loop.go
 	first     chan func() // DoFirst's tasks, which go before those in tasks
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -60,9 +59,16 @@ type Page struct {
 	ctx            *Context
 	js             scriptSwitch // SetScriptsEnabled (scripting.go)
 	pendingNav     *navRequest
-	firstNext      time.Time   // until then the page's queued tasks go before DoFirst's (firstShare)
-	userScrolled   time.Time   // when the window last scrolled a viewport (scrollShare)
-	fx             *pageFrames // browsing contexts (frames.go)
+	docs           []*Context              // runNext's
+	laneRan        [numLanes]time.Duration // the loop's time since both lanes have work
+	idlePeriods    int                     // how many idle periods began, and the end of the last (idle.go)
+	idleEnd        time.Time
+	later          []queuedTask // tasks that wait for the page to be parsed (loop.go)
+	laterRan       time.Time    // when the last of them ran
+	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
+	scrollShift    float64      // see Context.ScrollShift
+	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
+	fx             *pageFrames  // browsing contexts (frames.go)
 	inflight       int
 	loaded         bool
 	idleGen        int
@@ -76,20 +82,39 @@ type Page struct {
 	sessionStorage map[string]*storageArea
 	timer          *time.Timer
 	rt             *js.Runtime // JavaScript agent shared by the page's realms (jsruntime.go)
-	// mutationObservers are the agent's mutation observers that observe
-	// nodes (mutation.go): an observer sees the nodes of every document of
-	// the page that it observes.
-	mutationObservers []*mutationObserver
-	jsDepth           int                       // nesting of Context.guard across the page's realms
-	turn              uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
-	wrappers          map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
-	fragments         map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
-	globals           map[*js.Object]*Context   // realms' global objects (jsruntime.go)
-	proxyFrames       map[*js.Object]*frame     // WindowProxy objects of every realm
-	classOwner        map[*js.Class]*Context    // the realm of each host class
+	// observerRegs are the mutation observers of the nodes of every document
+	// (mutation_observer.go), pendingObservers those to be called.
+	observerRegs     nodeMap[[]*observerReg]
+	pendingObservers []*mutationObserver
+	observerSeq      int
+	// hidden is whether the page is hidden (SetVisible, rendering.go),
+	// hiddenGen counts its changes; throttled: its timers are.
+	filesTest      *filesTest // platformfiles.go
+	hidden         atomic.Bool
+	hiddenGen      int
+	throttled      bool
+	effects        []*Context              // with style sheets that declare animations or transitions (checkLayouts)
+	interceptDrags bool                    // drags are reported, not run (dnd.go)
+	liveFrame      bool                    // the frame being painted shows the caret
+	paintingFrames bool                    // child frames show at their size now (frameViewport)
+	frameCost      float64                 // ms of processor time a frame that changes takes, lately (cssUnseen)
+	observing      []*Context              // the contexts with observers of their layout (observe.go)
+	focusing       []*Context              // the contexts whose focus is on an element (observe.go)
+	jsDepth        int                     // nesting of Context.guard across the page's realms
+	turn           uint64                  // tasks and script entries run: animations sample one time per turn (css_anim.go)
+	wrappers       nodeMap[nodeWrapper]    // node wrappers of every realm (jsruntime.go)
+	fragments      nodeMap[bool]           // DocumentNodes that are fragments, for every realm
+	globals        map[*js.Object]*Context // realms' global objects (jsruntime.go)
+	proxyFrames    js.ObjectMap[*frame]    // WindowProxy objects of every realm
+	classOwner     map[*js.Class]*Context  // the realm of each host class
 
 	viewportW, viewportH int
 	prefersDark          bool
+	popups               bool       // form controls have popups (ShowPopups)
+	popup                *popup     // the one it shows
+	popupClosed          *html.Node // the control whose popup the current press closed
+	nextPopup            int
+	keyScrolled          bool           // a key scrolled the viewport (KeyScrolled)
 	deviceScale          float64        // screenshots' device scale factor (0: 1)
 	timeZone             *time.Location // emulated time zone (nil: Options.TimeZone)
 	dialogMu             sync.Mutex
@@ -97,6 +122,11 @@ type Page struct {
 	dialogText           string
 
 	cfgMu        sync.Mutex
+	window       Window  // see SetWindow (written on the event loop)
+	prof         Profile // the profile of profFrom, once profKnown
+	profFrom     profileFrom
+	profKnown    bool
+	hintDoc      hintDocument // see client_hints.go
 	initScripts  []InitScript
 	initSeq      int
 	bindings     []Binding
@@ -159,18 +189,18 @@ func (b *Browser) NewPage() *Page {
 
 // NewPageInContext opens a new tab tagged with a browser context id.
 func (b *Browser) NewPageInContext(browserContextID string) *Page {
-	return b.newPage(browserContextID, true)
+	return b.newPage(browserContextID, true, "")
 }
 
-// newPage opens a page; one not listed is not a tab (Pages): it hosts a
-// service worker (serviceworker.go).
-func (b *Browser) newPage(browserContextID string, listed bool) *Page {
+// newPage opens a page with a document; one not listed is not a tab
+// (Pages): it hosts a service worker (serviceworker.go) or a popup.
+func (b *Browser) newPage(browserContextID string, listed bool, content string) *Page {
 	p := &Page{
 		ID:               strings.ToUpper(newID()[:32]),
 		BrowserContextID: browserContextID,
 		b:                b,
 		log:              b.log,
-		tasks:            make(chan func(), 1024),
+		tasks:            taskQueue{wake: make(chan struct{}, 1)},
 		first:            make(chan func(), 16),
 		closed:           make(chan struct{}),
 		subs:             map[int]func(Event){},
@@ -186,11 +216,10 @@ func (b *Browser) newPage(browserContextID string, listed bool) *Page {
 	}
 	go p.run()
 	blank, _ := url.Parse("about:blank")
-	empty := ""
 	done := make(chan struct{})
 	p.post(func() {
 		defer close(done)
-		p.navigate(&navRequest{url: blank, content: &empty, histIndex: -1, initialBlank: true, browserUI: true})
+		p.navigate(&navRequest{url: blank, content: &content, histIndex: -1, initialBlank: true, browserUI: true})
 	})
 	<-done
 	return p
@@ -203,19 +232,16 @@ func (p *Page) Browser() *Browser { return p.b }
 func (p *Page) Close() {
 	p.closeOnce.Do(func() {
 		done := make(chan struct{})
-		select {
-		case p.tasks <- func() {
+		p.post(func() {
 			if p.ctx != nil {
 				p.ctx.dispose()
 				p.emit(ContextDestroyedEvent{Context: p.ctx})
 			}
 			close(done)
-		}:
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-			}
-		default:
+		})
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
 		}
 		close(p.closed)
 		p.b.mu.Lock()
@@ -241,25 +267,14 @@ func (p *Page) Closed() bool {
 // ---------------------------------------------------------------------------
 // Event loop
 
-func (p *Page) post(fn func()) {
-	select {
-	case p.tasks <- fn:
-	default:
-		go func() {
-			select {
-			case p.tasks <- fn:
-			case <-p.closed:
-			}
-		}()
-	}
-}
-
 // ErrPageClosed is returned when a page is used after Close.
 var ErrPageClosed = errors.New("page closed")
 
 // Do runs fn on the page's event loop with the current document context and
 // waits for it to return.
-func (p *Page) Do(fn func(c *Context)) error { return p.do(p.tasks, fn) }
+func (p *Page) Do(fn func(c *Context)) error {
+	return p.do(func(task func()) { p.post(task) }, fn)
+}
 
 // DoFirst is Do for what a user waits on, such as a window's frames and
 // input. fn runs at a task boundary, between two tasks or two timers,
@@ -269,9 +284,16 @@ func (p *Page) Do(fn func(c *Context)) error { return p.do(p.tasks, fn) }
 // loop (firstShare), so fn can wait for the page's turn to end. DoFirst
 // calls run in order. A DoFirst call runs after a Do call only if it
 // starts after that Do returns.
-func (p *Page) DoFirst(fn func(c *Context)) error { return p.do(p.first, fn) }
+func (p *Page) DoFirst(fn func(c *Context)) error {
+	return p.do(func(task func()) {
+		select {
+		case p.first <- task:
+		case <-p.closed:
+		}
+	}, fn)
+}
 
-func (p *Page) do(queue chan func(), fn func(c *Context)) error {
+func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 	done := make(chan struct{})
 	var panicVal any
 	task := func() {
@@ -283,11 +305,7 @@ func (p *Page) do(queue chan func(), fn func(c *Context)) error {
 		}()
 		fn(p.ctx)
 	}
-	select {
-	case queue <- task:
-	case <-p.closed:
-		return ErrPageClosed
-	}
+	queue(task)
 	select {
 	case <-done:
 	case <-p.closed:
@@ -303,46 +321,6 @@ func (p *Page) do(queue chan func(), fn func(c *Context)) error {
 		return fmt.Errorf("%v", panicVal)
 	}
 	return nil
-}
-
-func (p *Page) run() {
-	p.timer = time.NewTimer(time.Hour)
-	for {
-		p.runFirst()
-		p.runDueTimers()
-		p.handlePendingNav()
-		p.endOfTask()
-		// the page's turn (firstShare): its queued tasks go first
-		if len(p.first) > 0 && time.Now().Before(p.firstNext) {
-			select {
-			case fn := <-p.tasks:
-				p.runTask(fn)
-				continue
-			default:
-			}
-		}
-		wait := time.Hour
-		if d, ok := p.nextTimerDelay(); ok {
-			wait = d
-		}
-		if !p.timer.Stop() {
-			select {
-			case <-p.timer.C:
-			default:
-			}
-		}
-		p.timer.Reset(wait)
-		select {
-		case fn := <-p.first:
-			p.runFirstTask(fn)
-		case fn := <-p.tasks:
-			p.runTask(fn)
-		case <-p.timer.C:
-		case <-p.closed:
-			p.timer.Stop()
-			return
-		}
-	}
 }
 
 // firstShare and firstTurn limit DoFirst tasks when the page has queued
@@ -364,6 +342,7 @@ const (
 // come into view, which a turn of firstShare×d would hold back for a
 // quarter of a second each time. Chrome's scheduler likewise gives
 // rendering priority over the page's timers and loading during a scroll.
+// So it is until a frame shows content of the page: the user waits for it.
 const (
 	scrollShare  = 1
 	scrollTurn   = 16 * time.Millisecond
@@ -390,15 +369,12 @@ func (p *Page) runFirstTask(fn func()) {
 	p.runTask(fn)
 	end := time.Now()
 	share, turn := time.Duration(firstShare), firstTurn
-	if end.Sub(p.userScrolled) < scrollingFor {
+	// a page the user waits for: no frame has shown content yet (timePaint)
+	awaited := p.ctx != nil && len(p.ctx.paintMarks) < 2 && !p.ctx.disposed
+	if awaited || end.Sub(p.userScrolled) < scrollingFor {
 		share, turn = scrollShare, scrollTurn
 	}
 	p.firstNext = end.Add(min(share*end.Sub(start), turn))
-}
-
-func (p *Page) runDueTimers() {
-	// Timers of the page's document and of its frames and popups.
-	p.runAllTimers()
 }
 
 func (p *Page) handlePendingNav() {
@@ -766,7 +742,7 @@ func (p *Page) WaitIdle(ctx context.Context, quiet time.Duration) error {
 			loaded = p.loaded
 			inflight = p.inflight
 			if c != nil {
-				if d, ok := c.nextTimerDelay(); ok {
+				if d, ok := c.nextBusyTimer(); ok {
 					pendingTimer = d
 				}
 			}
@@ -886,6 +862,7 @@ func (p *Page) navigate(req *navRequest) {
 	p.inflight = 0
 
 	p.nextNavTiming = res.timing
+	p.setHintDocument(res.url, res.hints)
 	c := newContext(p, res.url, res.body, res.contentType, loaderID)
 	c.reloadScroll = reloadScroll
 	c.charset = res.encoding // encoding.go
@@ -1003,6 +980,10 @@ func (p *Page) dialogPromptText() string {
 // SetViewport changes the viewport size reported to scripts.
 func (p *Page) SetViewport(w, h int) {
 	_ = p.Do(func(c *Context) {
+		if c != nil && !c.viewportKnown { // (nothing was laid out yet)
+			vw, vh := c.viewport()
+			c.viewportSeen, c.viewportKnown = [2]float64{vw, vh}, true
+		}
 		p.viewportW, p.viewportH = w, h
 		if c != nil {
 			c.layoutCache = nil
@@ -1022,8 +1003,8 @@ func (p *Page) runTask(fn func()) {
 			p.jsDepth = 0
 			if c != nil {
 				c.depth = 0
-				if c.realm != nil {
-					c.realm.Runtime().ClearInterrupt()
+				if c.realmIfMade != nil {
+					c.realm().Runtime().ClearInterrupt()
 				}
 			}
 			p.emit(ExceptionEvent{Context: c, Message: fmt.Sprintf("internal error: %v", r), Stack: stack})
@@ -1041,7 +1022,7 @@ func (p *Page) endOfTask() {
 	if p.rt == nil || p.jsDepth > 0 || !p.rt.HasPendingJobs() {
 		return
 	}
-	if c := p.ctx; c != nil && !c.disposed && c.realm != nil {
+	if c := p.ctx; c != nil && !c.disposed && c.realmIfMade != nil {
 		c.microtaskCheckpoint()
 	}
 }

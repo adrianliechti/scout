@@ -1,0 +1,9 @@
+<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial} .w{height:60px} .m{column-gap:10px} p{margin:0} i{display:inline-block;height:10px}</style>
+<script>
+const st=['columns:2','columns:3','columns:20px','columns:100px','columns:20px 3','columns:100px 3','columns:60px 2','columns:1','columns:2;column-gap:normal','columns:2;padding:5px'];
+for(const a of st)for(const w of ['min-content','max-content','fit-content'])document.write(`<div class=w><div class=m style="${a};width:${w}"><p><i style="width:50px"></i> <i style="width:30px"></i></p></div></div>`);
+for(const a of st)document.write(`<div class=w style="width:130px"><div class=m style="${a};float:left"><p><i style="width:50px"></i> <i style="width:30px"></i></p></div></div>`);
+document.write('<div class=w><div class=m style="columns:2;width:max-content"><h3 style="column-span:all;margin:0"><i style="width:300px"></i></h3><p><i style="width:50px"></i></p></div></div>');
+document.write('<div class=w><div class=m style="columns:2;width:min-content"><h3 style="column-span:all;margin:0"><i style="width:300px"></i></h3><p><i style="width:50px"></i></p></div></div>');
+</script>
+<script type="text/plain" id=check>[...document.querySelectorAll(".m")].map(m=>m.getAttribute("style")+" "+Math.round(m.getBoundingClientRect().width*100)/100+"x"+m.offsetHeight).join("\n")</script>

@@ -87,34 +87,76 @@ var chromeSurface = sync.OnceValue(func() []surfaceObject {
 // decides their attribute on the window.
 func (c *Context) conformSurface(enumerable func(key string, v js.Value, cur bool) bool) {
 	done := make(map[*js.Object]bool, len(chromeSurface())) // an object under two names takes the first's shape
+	w := c.window()
 	for i := range chromeSurface() {
 		so := &chromeSurface()[i]
+		if root := so.root(); root != "" && w.IsLazy(root) {
+			continue // done once it is built (platformfiles.go)
+		}
 		o := c.surfaceTarget(so.path)
 		if o == nil || done[o] {
 			continue
 		}
 		done[o] = true
-		if so.call != "" {
-			o.SetInterfaceCall(so.call == "new")
-		}
-		for i := range so.keys {
-			if k := &so.keys[i]; k.same != "" {
-				c.sameFunction(o, k)
-			}
-		}
-		var fallback func(string, js.Value, bool) bool
-		if so.path == "window" {
-			fallback = enumerable
-		}
-		o.Conform(func(key string) (js.KeyShape, bool) {
-			i, ok := so.rank[key]
-			if !ok {
-				return js.KeyShape{}, false
-			}
-			k := &so.keys[i]
-			return js.KeyShape{Rank: i, Enum: k.enum, Length: k.length}, true
-		}, fallback)
+		c.conformTo(o, so, enumerable)
 	}
+}
+
+// root is the global name so's path starts with, "" for the window and its
+// attributes.
+func (so *surfaceObject) root() string {
+	switch so.path {
+	case "window", "document", "location":
+		return ""
+	}
+	name, _, _ := strings.Cut(so.path, ".")
+	return name
+}
+
+// surfaceIndex finds the objects of chromesurface.txt by path, and
+// surfaceRoots the paths by their root.
+var (
+	surfaceIndex = sync.OnceValue(func() map[string]*surfaceObject {
+		m := make(map[string]*surfaceObject, len(chromeSurface()))
+		for i := range chromeSurface() {
+			so := &chromeSurface()[i]
+			m[so.path] = so
+		}
+		return m
+	})
+	surfaceRoots = sync.OnceValue(func() map[string][]string {
+		m := map[string][]string{}
+		for i := range chromeSurface() {
+			so := &chromeSurface()[i]
+			if r := so.root(); r != "" {
+				m[r] = append(m[r], so.path)
+			}
+		}
+		return m
+	})
+)
+
+func (c *Context) conformTo(o *js.Object, so *surfaceObject, enumerable func(key string, v js.Value, cur bool) bool) {
+	if so.call != "" {
+		o.SetInterfaceCall(so.call == "new")
+	}
+	for i := range so.keys {
+		if k := &so.keys[i]; k.same != "" {
+			c.sameFunction(o, k)
+		}
+	}
+	var fallback func(string, js.Value, bool) bool
+	if so.path == "window" {
+		fallback = enumerable
+	}
+	o.Conform(func(key string) (js.KeyShape, bool) {
+		i, ok := so.rank[key]
+		if !ok {
+			return js.KeyShape{}, false
+		}
+		k := &so.keys[i]
+		return js.KeyShape{Rank: i, Enum: k.enum, Length: k.length}, true
+	}, fallback)
 }
 
 // sameFunction makes o's method k the function Chrome has there too: that
@@ -124,6 +166,9 @@ func (c *Context) sameFunction(o *js.Object, k *surfaceKey) {
 	key, ok := c.surfaceAtom(k.name)
 	if !ok {
 		return
+	}
+	if o.IsLazy(k.name) {
+		return // done once it is built (platformfiles.go)
 	}
 	cur, has := o.OwnDataAtom(key)
 	if has && cur.Object() == nil {
@@ -163,7 +208,7 @@ func (c *Context) surfaceAtom(name string) (js.Atom, bool) {
 	if !isSym {
 		return c.rt.Atom(name), true
 	}
-	sym, ok := c.window.OwnData("Symbol")
+	sym, ok := c.window().OwnData("Symbol")
 	if !ok || sym.Object() == nil {
 		return 0, false
 	}
@@ -183,18 +228,25 @@ func (c *Context) surfaceTarget(path string) *js.Object {
 		if c.worker != nil {
 			return nil
 		}
-		return c.window
+		return c.window()
 	case "document", "location":
 		if c.worker != nil {
 			return nil
 		}
-		v, err := c.window.Get(path)
+		v, err := c.window().Get(path)
 		if err != nil {
 			return nil
 		}
 		return v.Object()
 	}
-	o := c.window
+	return surfaceMember(c.window(), path)
+}
+
+// surfaceMember follows a path of data properties from o.
+func surfaceMember(o *js.Object, path string) *js.Object {
+	if path == "" {
+		return o
+	}
 	for p := range strings.SplitSeq(path, ".") {
 		v, ok := o.OwnData(p)
 		if !ok {

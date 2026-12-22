@@ -276,28 +276,14 @@ func (p *painter) vBar(dst *image.RGBA, b *layout.Box, fr cframe) {
 	}
 }
 
-// vSelect paints a select: a list box's options are lines one after
-// the other in the block direction; a menu list shows its text and the
-// chevron at its inline end, pointing to the block end.
+// vSelect paints a drop-down select: its text and the chevron at its
+// inline end, pointing to the block end.
 func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
 	text := st.ControlText
 	r := fr.r
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
-	if listBox(b.Node) {
-		m := f.Metrics(size)
-		em := m.Ascent + m.Descent
-		row := math.Max(m.LineHeight, 1.2*size) + p.s
-		for i, o := range options(b.Node) {
-			top := float64(i) * row
-			if top > fr.bl {
-				break
-			}
-			p.vtext(clip, fr, o, f, obl, size, st, 2*p.s, p.vmeasure(f, size, st, o), top, em, p.col(st.Color))
-		}
-		return
-	}
 	if !st.MenuList {
 		if text != "" {
 			p.vtext(clip, fr, text, f, obl, size, st, 0, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))

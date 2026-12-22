@@ -1,6 +1,8 @@
 package paint
 
 import (
+	"fmt"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"math"
@@ -156,6 +158,14 @@ func (p *painter) fxScale(it *layout.DisplayItem) (float64, layout.Xform) {
 	return p.s * k, layout.Xform{A: x.A * p.s, B: x.B * p.s, C: x.C * p.s, D: x.D * p.s}
 }
 
+// reachOf returns how far filters move paint, one after the other.
+func reachOf(ops []layout.FilterOp, sc float64, lin layout.Xform) (n int) {
+	for _, op := range ops {
+		n += opReach(op, sc, lin)
+	}
+	return n
+}
+
 // opReach returns how far a filter function moves paint, in device pixels.
 func opReach(op layout.FilterOp, sc float64, lin layout.Xform) int {
 	switch op.Fn {
@@ -268,6 +278,9 @@ func (p *painter) roundClipArea(rb *layout.Box) (frect, radii) {
 	sr := o.snap()
 	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
 	bw := p.borderWidths(rb, true, true)
+	if rb.IsTable() && rb.CollapsedBorders() {
+		bw = [4]float64{} // (they are clipped too)
+	}
 	rad := p.boxRadii(rb.Style, bb.W, bb.H, true, true).shrink(bw[0], bw[1], bw[2], bw[3])
 	return o.inset(bw[0], bw[1], bw[2], bw[3]), rad
 }
@@ -292,10 +305,10 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 	if out.Empty() {
 		return
 	}
-	src := out
-	if hasSpatial(ops) {
-		src = box
-	}
+	sc, lin := p.fxScale(it)
+	// (what is further away than the filter reaches does not show in out:
+	// nor does it that the pixels there are mirrored from elsewhere)
+	src := out.Inset(-reachOf(ops, sc, lin)).Intersect(box)
 	var img *image.RGBA
 	switch {
 	case src.In(p.dst.Bounds()) && (p.depth > 0 || p.opt.Below == nil):
@@ -310,11 +323,40 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 		img = image.NewRGBA(src)
 		copyRect(img, p.dst, src)
 	}
-	sc, lin := p.fxScale(it)
-	applyFilters(img, ops, sc, lin, true)
+	img = p.filtered(img, ops, sc, lin)
 	m := p.maskPath(out, shape)
 	lerpInto(p.dst, out, img, m, opacity)
 }
+
+// backdropKey identifies what a backdrop-filter made of an area by what was
+// painted there.
+type backdropKey struct {
+	of  uint64
+	ops string
+	sc  float64
+	lin layout.Xform
+}
+
+// filtered applies a backdrop-filter to img. A frame that repaints what is
+// above the backdrop (an animation in a panel of frosted glass) finds the
+// same below it as the frame before: that is not blurred again.
+func (p *painter) filtered(img *image.RGBA, ops []layout.FilterOp, sc float64, lin layout.Xform) *image.RGBA {
+	if p.opt.Cache == nil || !hasSpatial(ops) || img.Stride != 4*img.Rect.Dx() {
+		applyFilters(img, ops, sc, lin, true)
+		return img
+	}
+	k := cacheKey{from: backdropKey{maphash.Bytes(backdropSeed, img.Pix), fmt.Sprint(ops), sc, lin}, w: img.Rect.Dx(), h: img.Rect.Dy()}
+	made := p.opt.Cache.get(k, nil, func() *image.RGBA {
+		applyFilters(img, ops, sc, lin, true)
+		return img
+	})
+	if made.Rect == img.Rect {
+		return made
+	}
+	return &image.RGBA{Pix: made.Pix, Stride: made.Stride, Rect: img.Rect}
+}
+
+var backdropSeed = maphash.MakeSeed()
 
 // borderShape returns the outline of an item's border box (with its
 // radii) in device pixels, and its pixel bounds.
@@ -355,7 +397,7 @@ func (p *painter) borderShape(it *layout.DisplayItem) (*path, image.Rectangle) {
 // painted (and Options.Below) in r, for a backdrop.
 func (p *painter) paintBelow(i int, r image.Rectangle) *image.RGBA {
 	img := image.NewRGBA(r)
-	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh,
+	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz,
 		canvasBox: p.canvasBox}
 	sub.opt.NoCanvas = p.opt.NoCanvas && len(p.opt.Below) == 0
 	sub.opt.Below = nil

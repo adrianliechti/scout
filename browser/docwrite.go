@@ -1,8 +1,7 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -23,11 +22,15 @@ type scriptParser struct {
 func (c *Context) documentOpen(d *html.Node) {
 	if d == c.doc {
 		c.checkDynamicMarkup("open")
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open().")
 		}
 	}
 	if d != c.doc || c.disposed {
+		return
+	}
+	if m := c.mainWorld; m != nil {
+		m.documentOpen(d) // (the document's life is its page's)
 		return
 	}
 	// A script run by an active parser: open() does nothing.
@@ -44,6 +47,7 @@ func (c *Context) documentOpen(d *html.Node) {
 	}
 	c.eraseListeners()
 	c.replaceChildren(c.doc, nil)
+	c.edits = editHistory{}
 	c.readyState = "loading"
 	lp := newLiveParser(c, c.doc)
 	// A navigated document allows declarative shadow roots, so its
@@ -58,18 +62,18 @@ func (c *Context) documentOpen(d *html.Node) {
 // eraseListeners removes the event listeners and handlers of the window,
 // the document and its shadow-including descendants (document.open()).
 func (c *Context) eraseListeners() {
-	objs := []*js.Object{c.window}
+	objs := []*js.Object{c.window()}
 	c.walkShadowIncluding(c.doc, func(n *html.Node) {
-		if o := c.wrappers[n]; o != nil {
+		if o := c.wrapper(n); o != nil {
 			objs = append(objs, o)
 		}
 	})
 	for _, o := range objs {
-		for _, l := range c.listeners[o] {
+		for _, l := range c.listeners.Get(o) {
 			l.removed = true
 		}
-		delete(c.listeners, o)
-		delete(c.handlerProps, o)
+		c.listeners.Delete(o)
+		c.handlerProps.Delete(o)
 	}
 }
 
@@ -92,9 +96,13 @@ func (c *Context) maybeFinishScriptParser(s *scriptParser) {
 func (c *Context) documentClose(d *html.Node) {
 	if d == c.doc {
 		c.checkDynamicMarkup("close")
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'close' on 'Document': Only HTML documents support close().")
 		}
+	}
+	if m := c.mainWorld; m != nil && d == c.doc {
+		m.documentClose(d)
+		return
 	}
 	s := c.scriptParser
 	if d != c.doc || s == nil || s.closed {
@@ -121,7 +129,9 @@ func (c *Context) finishScriptParser() {
 	c.runDeferred(s.lp.sp.deferred, func() {
 		if c.firingLoad > 0 || c.muteIframeLoad {
 			// Closed from a load handler: no nested load event.
-			c.dispatchSimple(c.wrap(c.doc), "DOMContentLoaded", true, false)
+			c.markTiming("domContentLoadedEventStart")
+			c.fire(c.doc, "DOMContentLoaded", true, false)
+			c.markTiming("domContentLoadedEventEnd")
 			c.setReadyState("complete")
 			return
 		}

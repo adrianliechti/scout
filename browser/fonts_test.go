@@ -137,8 +137,8 @@ func TestWebFontsPainting(t *testing.T) {
 		t.Fatal(err)
 	}
 	// NoCors: blocked. Caps: its five capitals in mono, its five i in
-	// the fallback.
-	if got, want := fontWidths(t, p), strings.Join([]string{mono, mono, sans, "82.234375", sans}, " "); got != want {
+	// the fallback, the default serif (its i is 0.278 em)
+	if got, want := fontWidths(t, p), strings.Join([]string{mono, mono, "55.578125", "87.796875", sans}, " "); got != want {
 		t.Errorf("after painting: %s, want %s", got, want)
 	}
 	var paths []string
@@ -147,7 +147,7 @@ func TestWebFontsPainting(t *testing.T) {
 		if r.Header.Get("Sec-Fetch-Dest") != "font" || r.Header.Get("Sec-Fetch-Mode") != "cors" {
 			t.Errorf("%s: Sec-Fetch-Dest %q, Sec-Fetch-Mode %q", r.URL, r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Sec-Fetch-Mode"))
 		}
-		if o := r.Header.Get("Origin"); (r.URL.Host == "b.test") != (o == "https://a.test") {
+		if o := r.Header.Get("Origin"); o != "https://a.test" {
 			t.Errorf("%s: Origin %q", r.URL, o)
 		}
 	}
@@ -190,7 +190,7 @@ window.onload = () => { window.atLoad = widths(); };
 	}
 	// (Caps' lower case falls back to the default serif, as in Chrome: no
 	// family follows it)
-	if got, want := eval(t, p, `window.atLoad`), "120.03125 120.03125 44.4375 87.796875 44.4375"; got != want {
+	if got, want := eval(t, p, `window.atLoad`), "120.03125 120.03125 55.578125 87.796875 44.4375"; got != want {
 		t.Errorf("widths at load: %s, want %s", got, want)
 	}
 }
@@ -307,7 +307,7 @@ func TestFontSynthesis(t *testing.T) {
 			{400, "oblique 10deg", "none", false, false},
 			{700, "italic", "weight", false, false},
 		} {
-			f := c.webFont([]string{"W"}, tc.weight, tc.style, "100%", tc.synth)
+			f := c.webFont([]string{"W"}, tc.weight, tc.style, "100%", tc.synth, fontAxes{})
 			if f == nil {
 				t.Fatalf("%+v: no web font", tc)
 			}
@@ -326,7 +326,7 @@ func TestFontSynthesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = p.Do(func(c *Context) {
-		run := c.webFont([]string{"R"}, 700, "normal", "100%", "").NewRun(16)
+		run := c.webFont([]string{"R"}, 700, "normal", "100%", "", fontAxes{}).NewRun(16)
 		if g, _, _ := run.Glyph('x'); !g.Bold {
 			t.Errorf("bold not synthesized: %+v", g)
 		}
@@ -462,10 +462,10 @@ document.fonts.ready.then(() => {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// Arial's 0 is 0.556 em, Liberation Mono's (Courier New's) 0.6
-	if got := eval(t, p, `window.before`); got != "111.23046875" {
-		t.Errorf("10ch before the font loaded: %s, want Arial's 111.23046875", got)
+	if got := eval(t, p, `window.before`); got != "111.21875" {
+		t.Errorf("10ch before the font loaded: %s, want Arial's 111.21875", got)
 	}
-	if got, want := eval(t, p, `window.after`), "120.01953125 120.03125"; got != want {
+	if got, want := eval(t, p, `window.after`), "120.015625 120.03125"; got != want {
 		t.Errorf("10ch in the web font, and text in local(\"Courier New\"): %s, want %s", got, want)
 	}
 	for _, r := range site.fontRequests() {

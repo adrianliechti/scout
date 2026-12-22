@@ -9,9 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -481,6 +480,12 @@ func (t *target) onEvent(ev browser.Event) {
 		t.responseEvent(e)
 	case browser.RequestFinishedEvent:
 		t.requestFinished(e)
+	case browser.DragStartEvent:
+		items := []any{}
+		for _, it := range e.Items {
+			items = append(items, map[string]any{"mimeType": it.Type, "data": it.Data})
+		}
+		t.emit("Input", "Input.dragIntercepted", map[string]any{"data": map[string]any{"items": items, "dragOperationsMask": e.Operations}})
 	case browser.DialogEvent:
 		t.dialogEvent(e)
 	case browser.BindingCalledEvent:

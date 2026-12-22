@@ -36,6 +36,7 @@ func newMediaServer(t *testing.T) *mediaServer {
 		ms.mu.Lock()
 		ms.headers[r.URL.Path] = r.Header.Clone()
 		ms.mu.Unlock()
+		w.Header().Set("Access-Control-Allow-Origin", "*") // (the tests' pages are blank ones)
 		name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/"), "noranges/")
 		switch name {
 		case "clip.webm":
