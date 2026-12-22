@@ -16,6 +16,7 @@ package browser
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -153,9 +154,7 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 	}
 	if st.accounted != c.mutationVersion-1 {
 		// an earlier change drops every style already
-		if c.cssMutationTouchesSheets(rec) {
-			st.sheetEpoch++
-		}
+		c.cssMutationSheets(rec)
 		return false
 	}
 	st.accounted = c.mutationVersion
@@ -163,9 +162,7 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 		// nothing cached: only sheet changes matter, and every dropped
 		// style is matched again (its matched rules may no longer hold)
 		st.matchKept = nil
-		if c.cssMutationTouchesSheets(rec) {
-			st.sheetEpoch++
-		}
+		c.cssMutationSheets(rec)
 		return false
 	}
 	// (past a budget of dropped styles, dropping them all is cheaper)
@@ -174,32 +171,43 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 	if inv.all {
 		st.dropAll = true
 	}
-	if inv.sheets {
-		st.sheetEpoch++
-		st.dropAll = true
-	}
-	return inv.inert && !inv.all && !inv.sheets
+	inv.sheetsChanged()
+	return inv.inert && !inv.all && len(inv.sheets) == 0
 }
 
-// cssMutationTouchesSheets reports whether a mutation may change the style
-// sheets of a tree.
-func (c *Context) cssMutationTouchesSheets(rec *mutationRecord) bool {
+// cssMutationSheets only notes the trees whose style sheets a mutation may
+// change.
+func (c *Context) cssMutationSheets(rec *mutationRecord) {
 	inv := cssInvalidator{c: c, st: c.css, scanOnly: true}
 	inv.record(rec)
-	return inv.sheets
+	inv.sheetsChanged()
+}
+
+func (inv *cssInvalidator) sheetsChanged() {
+	for _, root := range inv.sheets {
+		inv.c.cssTreeChanged(root)
+	}
+}
+
+// sheet notes that the style sheets of a tree may have changed.
+func (inv *cssInvalidator) sheet(root *html.Node) {
+	if !slices.Contains(inv.sheets, root) {
+		inv.sheets = append(inv.sheets, root)
+	}
 }
 
 type cssInvalidator struct {
 	c        *Context
 	st       *cssState
 	feat     cssFeatures
-	all      bool // drop every style
-	sheets   bool // the style sheets of a tree may have changed
-	scanOnly bool // only look for sheet changes
-	inert    bool // the change cannot change what any selector matches
-	ownDecls bool // only the declarations of the element change (no selector's result)
-	visits   int  // elements visited to drop styles
+	all      bool         // drop every style
+	sheets   []*html.Node // the trees whose style sheets may have changed
+	scanOnly bool         // only look for sheet changes
+	inert    bool         // the change cannot change what any selector matches
+	ownDecls bool         // only the declarations of the element change (no selector's result)
+	visits   int          // elements visited to drop styles
 	budget   int
+	slotted  map[*html.Node]bool // the hosts whose children were dropped, and whether they kept their rules (dropSlotted)
 }
 
 func (inv *cssInvalidator) record(rec *mutationRecord) {
@@ -217,20 +225,20 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 	switch rec.typ {
 	case "childList":
 		if cssIsSheetOwner(t) {
-			inv.sheets = true // <style> text
+			inv.sheet(rootOf(t)) // <style> text
 			return
 		}
 		for _, n := range rec.removed {
-			inv.drop(n, true, false)
+			inv.drop(n, rootOf(t), false)
 		}
 		for _, n := range rec.added {
-			inv.drop(n, true, false)
+			inv.drop(n, rootOf(t), false)
 		}
-		if inv.scanOnly || inv.all || inv.sheets {
+		if inv.scanOnly || inv.all {
 			return
 		}
-		if t.Type == html.DocumentNode && c.shadowHosts[t] == nil || c.shadowRoots[t] != nil || isTag(t, "slot") {
-			inv.all = true // the root element, slot assignment
+		if t.Type == html.DocumentNode && c.shadowHosts[t] == nil {
+			inv.all = true // the root element
 			return
 		}
 		if inv.feat&(cssFeatForm|cssFeatFormState) != 0 {
@@ -269,18 +277,26 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 			return
 		}
 		if cssIsSheetOwner(t) {
-			inv.sheets = true // media, type, rel, href...
+			inv.sheet(rootOf(t)) // media, type, rel, href...
 			return
 		}
 		if cssIsMetaScheme(t) {
 			inv.st.metaKnown = false // name, content: the page's color schemes
 		}
+		if isTag(t, "base") {
+			inv.st.resets++ // the URLs in <style> elements
+		}
 		if inv.scanOnly || inv.all {
 			return
 		}
-		if rec.attrName == "slot" || isTag(t, "slot") {
-			inv.all = true
-			return
+		reslot := true
+		switch {
+		case rec.attrName == "slot":
+			inv.dropTree(t) // it may inherit from another slot now
+		case rec.attrName == "name" && isTag(t, "slot"):
+			inv.dropSlotted(rootOf(t), false)
+		default:
+			reslot = false
 		}
 		if rec.attrName == "style" && !inv.styleAttrRead(t, rec) {
 			// only the element's own declarations change
@@ -300,7 +316,7 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 			return
 		}
 		if !inv.attrMatters(t, rec) {
-			inv.inert = true // no selector reads it, in :has() neither
+			inv.inert = !reslot // no selector reads it, in :has() neither
 			return
 		}
 		inv.elementChanged(t)
@@ -310,7 +326,7 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 			return
 		}
 		if cssIsSheetOwner(p) {
-			inv.sheets = true
+			inv.sheet(rootOf(p))
 			return
 		}
 		if inv.scanOnly || inv.all {
@@ -1124,13 +1140,13 @@ func cssWasEmpty(rec *mutationRecord) bool {
 }
 
 // dropTree drops the cached styles of a subtree (with its shadow trees).
-func (inv *cssInvalidator) dropTree(root *html.Node) { inv.drop(root, false, false) }
+func (inv *cssInvalidator) dropTree(root *html.Node) { inv.drop(root, nil, false) }
 
 // dropInherited drops the cached styles of a subtree after a change of the
 // root's own declarations: below the root, the matched rules still hold
 // (only what the elements inherit may change), so cssStyleOf does not
 // match them again.
-func (inv *cssInvalidator) dropInherited(root *html.Node) { inv.drop(root, false, true) }
+func (inv *cssInvalidator) dropInherited(root *html.Node) { inv.drop(root, nil, true) }
 
 // styleAttrRead reports whether a change of the style attribute changes
 // what a selector matches ([style] selectors).
@@ -1143,14 +1159,36 @@ func (inv *cssInvalidator) styleAttrRead(t *html.Node, rec *mutationRecord) bool
 	return inv.attrSelsChange("style", old, rec.oldValue != nil, cur, has)
 }
 
-// drop drops the cached styles of a subtree; for inserted and removed
-// trees (sheets), it also looks for <style> and <link> elements. kept
+// dropSlotted drops the cached styles of the elements that may be in the
+// slots of a tree: the children of its shadow host.
+func (inv *cssInvalidator) dropSlotted(tree *html.Node, kept bool) {
+	host := inv.c.shadowHosts[tree]
+	if was, done := inv.slotted[host]; host == nil || done && (kept || !was) {
+		return
+	}
+	if inv.slotted == nil {
+		inv.slotted = map[*html.Node]bool{}
+	}
+	inv.slotted[host] = kept
+	for ch := host.FirstChild; ch != nil; ch = ch.NextSibling {
+		if kept {
+			inv.dropInherited(ch)
+		} else {
+			inv.dropTree(ch)
+		}
+	}
+}
+
+// drop drops the cached styles of a subtree. For one inserted in or removed
+// from a tree (in), it also looks for <style> and <link> elements. kept
 // keeps the matched rules of the elements below the root (dropInherited).
-func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
+func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
+	sheets := in != nil
 	if !sheets && (inv.all || inv.scanOnly) {
 		return
 	}
 	c, st := inv.c, inv.st
+	depth := 0 // of shadow trees in the subtree
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if !sheets && inv.all {
@@ -1158,14 +1196,23 @@ func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
 		}
 		if n.Type == html.ElementNode {
 			if sheets && cssIsSheetOwner(n) {
-				inv.sheets = true
+				inv.sheet(in)
 			}
 			if sheets && cssIsMetaScheme(n) {
 				st.metaKnown = false // the page's color schemes
 			}
+			if sheets && isTag(n, "base") {
+				st.resets++ // the URLs in <style> elements
+			}
 			if !inv.scanOnly && !inv.all {
-				if isTag(n, "slot") {
-					inv.all = true // slotted elements inherit from it
+				if depth == 0 && isTag(n, "slot") {
+					// slotted elements inherit from it (those of the shadow
+					// trees in the subtree are in it too)
+					if in != nil {
+						inv.dropSlotted(in, false) // (others are assigned)
+					} else {
+						inv.dropSlotted(rootOf(n), kept)
+					}
 				}
 				if kept && n != root {
 					st.dropKept(n)
@@ -1179,7 +1226,14 @@ func (inv *cssInvalidator) drop(root *html.Node, sheets, kept bool) {
 				}
 			}
 			if sr := c.shadowRoots[n]; sr != nil {
+				tree := in
+				if sheets {
+					in = sr
+				}
+				depth++
 				walk(sr)
+				depth--
+				in = tree
 			}
 		}
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {

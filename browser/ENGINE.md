@@ -22,6 +22,21 @@ frames and its workers all run on it.
 - The browser's own timers (`addTimer`, `addTask`) have negative ids: pages
   clear ranges of ids.
 
+## Styles
+
+- The style sheets of each tree (the document, each shadow root) compile to
+  a `cssScope`. It is kept while they stay the same (`cssScopeKey`). A sheet
+  that comes, goes or changes marks its tree only (`cssTreeChanged`):
+  a shadow tree's drops the styles of its host's subtree, the document's
+  drops all. `cssChanged` is for changes that no rule or computed value
+  outlives, such as a declaration edited in place.
+- A dropped style is matched again when it is next read. If the same
+  declarations match and it inherits the same, the element keeps its
+  computed values and its layout style (`keepStyles`, `reuseStyle`), so a
+  sheet costs a layout only where it changes something.
+- Elements in a slot inherit from it: dropping the styles of a slot drops
+  those of its host's children (`dropSlotted`).
+
 ## Runtime and realms
 
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's

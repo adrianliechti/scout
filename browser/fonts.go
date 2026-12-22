@@ -918,7 +918,7 @@ func (c *Context) fontsMoved() {
 		wf.unitsUsed = false
 		if st := c.css; st != nil {
 			st.version++
-			st.otherValues = true
+			st.resets++
 		}
 	}
 }

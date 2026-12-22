@@ -81,7 +81,7 @@ func (c *Context) cssLinkInserted(n *html.Node) {
 	if ls := st.links[n]; ls != nil && !ls.connected {
 		if ls.sheet != nil {
 			ls.sheet.ownerNode = nil
-			c.cssSheetsChanged()
+			c.cssSheetChanged(ls.sheet)
 		}
 		delete(st.links, n)
 	}
@@ -118,7 +118,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		if ls != nil {
 			if ls.sheet != nil {
 				ls.sheet.ownerNode = nil
-				c.cssSheetsChanged()
+				c.cssSheetChanged(ls.sheet)
 			}
 			delete(st.links, n)
 		}
@@ -302,9 +302,9 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			st.inflight--
 		}
 		if current && f.err && ls.sheet != nil {
-			ls.sheet.ownerNode = nil
-			ls.sheet = nil
-			c.cssSheetsChanged()
+			s := ls.sheet
+			s.ownerNode, ls.sheet = nil, nil
+			c.cssSheetChanged(s)
 		}
 		if current && !f.err {
 			s := ls.sheet
@@ -326,7 +326,7 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			s.rules = cssParseSheetText(c, s, f.text)
 			ls.sheet = s
 			c.cssLoadImports(s)
-			c.cssSheetsChanged()
+			c.cssSheetChanged(s)
 		}
 	}
 	if !event || !current {
@@ -608,5 +608,5 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 	imp.child.rules = cssParseSheetText(c, imp.child, f.text)
 	imp.child.loaded = true
 	c.cssLoadImports(imp.child)
-	c.cssSheetsChanged()
+	c.cssSheetChanged(imp.child)
 }

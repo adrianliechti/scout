@@ -48,6 +48,7 @@ const cssMaxNesting = 32
 type cssSheet struct {
 	c           *Context
 	rules       []*cssRule
+	rev         int // changes of the rules and of disabled (cssSheetChanged)
 	ownerNode   *html.Node
 	ownerRule   *cssRule
 	href        string

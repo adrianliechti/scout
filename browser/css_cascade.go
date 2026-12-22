@@ -48,7 +48,8 @@ type cssState struct {
 	scopes   map[*html.Node]*cssScope
 	// compiled scopes by their sheets: roots with the same sheets share
 	// one (cssScopeFor)
-	compiled     map[string]*cssScope
+	compiled     map[string]*cssScope                    // the compiled rules by cssScopeKey
+	scopesMax    int                                     // (cssForgetScopes)
 	styles       map[*html.Node]*cssElemStyle            // element styles
 	blooms       map[*html.Node]*cssBloomEntry           // ancestor filters (css_match.go)
 	pseudoStyles map[*html.Node]map[string]*cssElemStyle // by element, then pseudo-element
@@ -74,7 +75,7 @@ type cssState struct {
 	// style invalidation (css_invalidate.go)
 	accounted  int  // the mutationVersion the cached styles reflect
 	dropAll    bool // a mutation dropped every style
-	sheetEpoch int  // bumped when a tree's <style>/<link> elements may have changed
+	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
 	validMut   int  // mutationVersion at the last validation
 	formState  bool // a compiled selector reads form state (cssFormFingerprint)
 	layoutSize int  // elements in the last layout (layout.go)
@@ -86,10 +87,7 @@ type cssState struct {
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
 	droppedAll bool
-	// otherValues: something changed that computed values may depend on
-	// besides the declarations that match (cssChanged)
-	otherValues bool
-	candBuf     []int
+	candBuf    []int
 
 	ruleSeq    int
 	registered map[string]*cssRegProp
@@ -146,22 +144,62 @@ func (c *Context) cssState() *cssState {
 	return c.css
 }
 
-// cssChanged invalidates the cascade after a change that computed values
-// may depend on, whatever rules match: a declaration changed in place, a
-// property registered...
+// cssChanged invalidates the cascade after a change that any rule or
+// computed value may depend on: a declaration changed in place, a property
+// registered, another color scheme...
 func (c *Context) cssChanged() {
-	c.cssState().otherValues = true
-	c.cssSheetsChanged()
+	c.cssState().resets++
+	c.cssSheetsMoved()
 }
 
-// cssSheetsChanged invalidates the cascade after sheets or rules came,
-// went or apply otherwise: other rules match, but the computed values of
-// what matches the same stay.
-func (c *Context) cssSheetsChanged() {
-	st := c.cssState()
-	st.version++
+// cssSheetsMoved notes that sheets came, went or changed: what depends on
+// any of them follows (fonts, animations, the layout).
+func (c *Context) cssSheetsMoved() {
+	c.cssState().version++
 	c.layoutCache = nil
 	c.cssAnimSchedule()
+}
+
+// cssSheetChanged invalidates the trees s styles after its rules changed,
+// or after it came, went, or was enabled or disabled. Other rules match,
+// but the declarations of the rules that stay are the same: elements for
+// which the same ones match keep their computed values.
+func (c *Context) cssSheetChanged(s *cssSheet) {
+	st := c.cssState()
+	c.cssSheetsMoved()
+	s.rev++
+	for s.ownerRule != nil && s.ownerRule.sheet != nil {
+		s = s.ownerRule.sheet // (@import)
+		s.rev++
+	}
+	var owner *html.Node
+	if s.ownerNode != nil {
+		owner = rootOf(s.ownerNode)
+		c.cssTreeChanged(owner)
+	}
+	for root, sc := range st.scopes {
+		if root != owner && slices.Contains(sc.sheets, s) {
+			c.cssTreeChanged(root)
+		}
+	}
+}
+
+// cssTreeChanged drops the styles that the sheets of a tree (a document's
+// or a shadow root's), which may have changed, decide. A shadow root's
+// style its tree, its host and the host's children (::slotted).
+func (c *Context) cssTreeChanged(root *html.Node) {
+	st := c.cssState()
+	if sc := st.scopes[root]; sc != nil {
+		sc.stale = true
+	}
+	if st.dropAll || st.accounted != c.mutationVersion {
+		return // every style is dropped already
+	}
+	if host := c.shadowHosts[root]; host != nil {
+		c.cssDropTree(host)
+	} else {
+		st.dropAll = true
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -444,12 +482,13 @@ type cssScope struct {
 	containers bool          // container-type or @container rules (css_container.go)
 	refs       *cssRefs      // names its selectors use (css_invalidate.go)
 	hasAnchors []cssHasAnchor
-	// the sheets it was compiled from, and whether each applied, to reuse
-	// it after DOM mutations that leave them alone
-	sheets     []*cssSheet
-	adopted    []*cssSheet
-	active     []bool
-	sheetEpoch int
+	// the sheets it was compiled from and what the rules depended on
+	// besides them (cssState.scopeKey), to reuse it when neither changed;
+	// stale: the tree's sheets may have changed since
+	sheets  []*cssSheet
+	adopted []*cssSheet
+	key     string
+	stale   bool
 }
 
 // pin has the styles stay valid until unpin: nothing changes meanwhile.
@@ -464,7 +503,7 @@ func (c *Context) cssValidateCache() *cssState {
 	c.cssSettle()
 	st := c.cssState()
 	vw, vh := c.viewport()
-	key := cssCacheKey{css: st.version, focused: c.focused, hovered: c.hovered,
+	key := cssCacheKey{css: st.resets, focused: c.focused, hovered: c.hovered,
 		pressed: c.pressed, t: c.target, vw: vw, vh: vh}
 	if st.scopes == nil || st.formState {
 		key.form = c.cssFormFingerprint()
@@ -475,24 +514,19 @@ func (c *Context) cssValidateCache() *cssState {
 	if st.validMut != c.mutationVersion {
 		st.validMut = c.mutationVersion
 		if !c.cssAdoptedUnchanged(st) {
-			st.version++ // the document's adoptedStyleSheets changed in place
-			key.css = st.version
+			// the document's adoptedStyleSheets changed in place
+			c.cssSheetsMoved()
+			c.cssTreeChanged(c.doc)
 		}
 	}
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
 		// scopes only depend on the tree's sheets (cssScopeFor)
 		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
 			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
-		// a sheet more or less leaves the values of most elements
-		sheets := rules && st.scopes != nil && !st.otherValues && key.vw == st.cacheKey.vw && key.vh == st.cacheKey.vh &&
-			key.pageScheme == st.cacheKey.pageScheme
-		doc := st.scopes[c.doc]
 		if rules {
-			// other sheets or another viewport: other rules (a shadow
-			// root attached or adopting sheets restyles its host's
-			// subtree only: cssShadowAttached, cssAdoptedChanged)
+			// another viewport or color scheme: other rules (other sheets
+			// change those of their tree only: cssTreeChanged)
 			st.scopes = map[*html.Node]*cssScope{}
-			st.otherValues = false
 			st.compiled = nil
 			st.formState = c.cssFeaturesInUse(st)&cssFeatFormState != 0
 			switch {
@@ -511,15 +545,13 @@ func (c *Context) cssValidateCache() *cssState {
 			// dropped
 		default:
 			if rules {
-				st.cq.nearest = nil
-			}
-			if rules && !sheets {
 				// other values or another viewport: no computed value is
 				// reusable
 				st.dropForRules()
+				st.cq.nearest = nil
 			} else {
-				// a sheet, a mutation or a state change: only which rules
-				// match changes
+				// other sheets, a mutation or a state change: only which
+				// rules match changes
 				st.keepStyles()
 			}
 			st.styles = map[*html.Node]*cssElemStyle{}
@@ -531,9 +563,14 @@ func (c *Context) cssValidateCache() *cssState {
 		st.cacheKey = key
 		st.accounted = c.mutationVersion
 		st.dropAll = false
-		if sheets && doc != nil && !slices.Equal(doc.properties, c.cssScopeFor(c.doc).properties) {
-			st.dropForRules() // other @property rules: other values
-		}
+	}
+	if sc := st.scopes[c.doc]; sc != nil && sc.stale && !slices.Equal(sc.properties, c.cssTreeScope(st, c.doc).properties) {
+		// other @property rules: other values
+		st.dropForRules()
+		st.styles = map[*html.Node]*cssElemStyle{}
+		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
+		st.share = nil
+		st.droppedAll = true
 	}
 	if a := st.anim; a != nil {
 		if a.scheduled && !a.updating {
@@ -542,17 +579,6 @@ func (c *Context) cssValidateCache() *cssState {
 		c.cssAnimTick(st)
 	}
 	return st
-}
-
-// sheetsParsed notes, after a layout or restyle pass, that the sheets
-// created during it are in the cache: a <style> element's sheet is made
-// when the scope of its tree is first compiled (cssStyleSheetFor), which
-// bumps the version, and the styles of that tree were computed with it.
-// Nothing else changes sheets while styles are pinned. Without this, the
-// next validation would take them for other sheets and drop every style:
-// the first layout of a page would be computed twice.
-func (st *cssState) sheetsParsed() {
-	st.cacheKey.css = st.version
 }
 
 // cssAdoptedUnchanged reports whether the document's adoptedStyleSheets
@@ -672,68 +698,89 @@ func (c *Context) cssSVGUAScope() *cssScope {
 }
 
 func (c *Context) cssScopeFor(root *html.Node) *cssScope {
-	st := c.cssValidateCache()
-	sc := st.scopes[root]
-	if sc != nil && sc.sheetEpoch == st.sheetEpoch {
-		return sc
+	return c.cssTreeScope(c.cssValidateCache(), root)
+}
+
+func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
+	old := st.scopes[root]
+	if old != nil && !old.stale {
+		return old
 	}
 	sheets := c.cssAllSheets(root)
-	if sc != nil && len(sc.sheets) == len(sheets) {
-		same := true
-		for i, s := range sheets {
-			if s != sc.sheets[i] || sc.active[i] != (!s.disabled && c.cssMediaMatches(s.media)) {
-				same = false
-				break
-			}
-		}
-		if same {
-			sc.sheetEpoch = st.sheetEpoch
-			return sc
-		}
-	}
-	old := sc
-	if sc != nil {
-		// other sheets: other rules match
-		st.keepStyles()
-		st.styles = map[*html.Node]*cssElemStyle{}
-		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
-		st.droppedAll = true
-		st.share = nil
+	key := c.cssScopeKey(sheets)
+	if old != nil && old.key == key {
+		old.stale = false
+		return old
 	}
 	// roots with the same sheets (the shadow roots of a component's
 	// instances, which adopt the same sheets) share the compiled rules, as
 	// Blink shares a sheet's rule set: a copy gets its own root's fields
-	key := make([]byte, 0, 20*len(sheets))
-	for _, s := range sheets {
-		key = fmt.Appendf(key, "%p%t,", s, !s.disabled && c.cssMediaMatches(s.media))
-	}
-	if base := st.compiled[string(key)]; base != nil {
+	var sc *cssScope
+	if base := st.compiled[key]; base != nil {
 		cp := *base
 		sc = &cp
-		sc.root = root
+		sc.root, sc.stale = root, false
 	} else {
 		sc = cssCompileScope(c, root, sheets, false)
+		sc.key = key
+		c.cssForgetScopes(st)
 		if st.compiled == nil {
 			st.compiled = map[string]*cssScope{}
 		}
-		st.compiled[string(key)] = sc
+		st.compiled[key] = sc
 	}
 	sc.sheets = sheets
 	sc.adopted = c.cssAdoptedSheets(root)
-	sc.active = make([]bool, len(sheets))
-	for i, s := range sheets {
-		sc.active[i] = !s.disabled && c.cssMediaMatches(s.media)
-	}
-	sc.sheetEpoch = st.sheetEpoch
 	st.scopes[root] = sc
-	if old != nil && root == c.doc && !slices.Equal(old.properties, sc.properties) {
-		st.dropForRules() // other @property rules: other values
+	if old != nil {
+		st.version++
+		if old.containers || sc.containers {
+			st.cq.nearest = nil
+		}
 	}
 	if sc.features&cssFeatFormState != 0 && !st.formState {
 		st.formState = true
 		st.cacheKey.form = c.cssFormFingerprint()
 	}
 	return sc
+}
+
+// cssScopeKey identifies what the rules of sheets are compiled from: the
+// sheets as they are now, which of them apply, and where a <style> element
+// is, which the @scope rules in it are about.
+func (c *Context) cssScopeKey(sheets []*cssSheet) string {
+	key := make([]byte, 0, 40*len(sheets))
+	for _, s := range sheets {
+		var in *html.Node
+		if s.ownerNode != nil {
+			in = s.ownerNode.Parent
+		}
+		key = fmt.Appendf(key, "%p.%d%t%p,", s, s.rev, !s.disabled && c.cssMediaMatches(s.media), in)
+	}
+	return string(key)
+}
+
+// cssForgetScopes forgets the compiled rules of trees that are gone, and
+// of sheets no tree has any more, when there are twice as many as there
+// were left the last time.
+func (c *Context) cssForgetScopes(st *cssState) {
+	if len(st.scopes)+len(st.compiled) < st.scopesMax {
+		return
+	}
+	used := map[string]bool{}
+	for root, sc := range st.scopes {
+		if host := c.shadowHosts[root]; host != nil && !c.isConnected(host) {
+			delete(st.scopes, root)
+			continue
+		}
+		used[sc.key] = true
+	}
+	for key := range st.compiled {
+		if !used[key] {
+			delete(st.compiled, key)
+		}
+	}
+	st.scopesMax = 2*(len(st.scopes)+len(st.compiled)) + 16
 }
 
 type cssCompiler struct {

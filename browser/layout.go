@@ -206,7 +206,6 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 			tree = layout.Layout(root, s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 		}()
 		ly.layouts++
-		st.sheetsParsed()
 		ly.styles, ly.pseudo = s.styles, s.pseudo
 		// the dropped styles this pass did not take back are of removed
 		// or unrendered elements

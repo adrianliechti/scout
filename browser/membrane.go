@@ -418,7 +418,7 @@ func (c *Context) dropOtherDocSheets(n *html.Node) {
 			for i, v := range keep {
 				_ = a.Set(strconv.Itoa(i), v)
 			}
-			c.cssSheetsChanged()
+			c.cssAdoptedChanged(sr)
 		}
 		return true
 	}

@@ -4,6 +4,7 @@ package browser
 // mutation hooks, checkVisibility and natives for cssom.js.
 
 import (
+	"math"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -42,7 +43,7 @@ func (c *Context) cssInstallElementSheets(link, style *class) {
 		s := c.cssStyleSheetFor(c.thisElement(this))
 		if s != nil && s.disabled != v.Truthy() {
 			s.disabled = v.Truthy()
-			c.cssSheetsChanged()
+			c.cssSheetChanged(s)
 		}
 		return nil
 	})
@@ -145,19 +146,10 @@ func itoa(i int) string {
 	return string(b[p:])
 }
 
-// cssAdoptedChanged invalidates after root's adoptedStyleSheets changed. A
-// shadow root's sheets style its tree, its host and the host's children
-// (::slotted): only the host's subtree restyles, as Blink invalidates the
-// tree scope (each instance of a component adopting its sheets would
-// otherwise restyle the page). The document's restyle everything.
+// cssAdoptedChanged invalidates after root's adoptedStyleSheets changed.
 func (c *Context) cssAdoptedChanged(root *html.Node) {
-	host := c.shadowHosts[root]
-	if host == nil {
-		c.cssSheetsChanged()
-		return
-	}
-	delete(c.cssState().scopes, root) // (cssScopeFor compiles it again)
-	c.cssDropHost(host)
+	c.cssSheetsMoved()
+	c.cssTreeChanged(root)
 }
 
 // cssShadowAttached restyles a host's subtree after it got a shadow root:
@@ -171,27 +163,19 @@ func (c *Context) cssShadowAttached(host *html.Node) {
 	c.cssDropHost(host)
 }
 
-// cssDropHost drops the styles of a shadow host's subtree, its shadow
-// trees included.
+// cssDropHost drops the styles and the layout of a shadow host's subtree.
 func (c *Context) cssDropHost(host *html.Node) {
-	st := c.cssState()
 	c.layoutCache = nil
 	c.lyRelayoutAll() // (the host's children in the flat tree change)
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			st.dropStyles(n)
-			delete(st.blooms, n)
-			if sr := c.shadowRoots[n]; sr != nil {
-				walk(sr)
-			}
-		}
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-			walk(ch)
-		}
-	}
-	walk(host)
+	c.cssDropTree(host)
 	c.cssAnimSchedule()
+}
+
+// cssDropTree drops the styles of a shadow host's subtree, its shadow
+// trees included.
+func (c *Context) cssDropTree(host *html.Node) {
+	inv := cssInvalidator{c: c, st: c.cssState(), budget: math.MaxInt}
+	inv.dropTree(host)
 }
 
 // cssAdoptedSheets reads a root's adopted sheets.

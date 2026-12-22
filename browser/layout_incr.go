@@ -38,6 +38,7 @@ type lyChange struct {
 	kind  uint8
 	n     *html.Node   // the node changed: the parent of a child list, an element, a text node
 	added []*html.Node // nodes inserted in a child list
+	slots bool         // slots of a shadow tree were inserted or removed
 	attr  string       // the attribute changed
 }
 
@@ -84,7 +85,8 @@ func (c *Context) lyNoteMutation(rec *mutationRecord) {
 	}
 	switch rec.typ {
 	case "childList":
-		ly.changes = append(ly.changes, lyChange{kind: lyChChildren, n: t, added: rec.added})
+		ly.changes = append(ly.changes, lyChange{kind: lyChChildren, n: t, added: rec.added,
+			slots: c.shadowHosts[rootOf(t)] != nil && (hasSlot(rec.added) || hasSlot(rec.removed))})
 	case "attributes":
 		ly.changes = append(ly.changes, lyChange{kind: lyChAttr, n: t, attr: rec.attrName})
 	case "characterData":
@@ -93,6 +95,19 @@ func (c *Context) lyNoteMutation(rec *mutationRecord) {
 		ly.full = true
 	}
 	ly.bound()
+}
+
+// hasSlot reports whether there is a <slot> in the trees of nodes.
+func hasSlot(nodes []*html.Node) bool {
+	found := false
+	for _, n := range nodes {
+		found = found || isSlot(n)
+		walkDescendants(n, func(n *html.Node) bool {
+			found = found || isSlot(n)
+			return !found
+		})
+	}
+	return found
 }
 
 // lyStateChanged notes a change of the state of controls that layout
@@ -267,6 +282,9 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			if c.shadowRoots[n] != nil {
 				c.lySlotsChanged(n, self) // other nodes are assigned
 			}
+			if ch.slots {
+				c.lySlotsChanged(c.shadowHosts[rootOf(n)], self)
+			}
 		case lyChAttr:
 			move(n)
 			// (an attribute can change how the children render: <details
@@ -359,7 +377,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		if scrolled {
 			tree = tree.Reposition()
 		}
-		st.sheetsParsed()
 		st.clearStale()
 		c.lyLaidOut(tree, st, vw, vh, false)
 		if lyVerify {
@@ -377,7 +394,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	tree = layout.Relayout(tree, root, s, func(n *html.Node) bool { return dirty[n] },
 		layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 	ly.layouts++
-	st.sheetsParsed()
 	st.clearStale()
 	c.lyLaidOut(tree, st, vw, vh, false)
 	if lyVerify {

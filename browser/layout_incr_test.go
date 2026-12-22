@@ -191,3 +191,108 @@ func incrementalRandom(t *testing.T, seed, n int) {
 		}
 	}
 }
+
+const shadowRandomScript = `(() => {
+let s = SEED;
+const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+const pick = (a) => a[Math.floor(rnd() * a.length)];
+const css = ['p { margin: 3px }', '.a { color: green; padding: 2px }', ':host { display: block; border: 1px solid }', ':host(.b) { color: navy; font-size: 18px }',
+  '::slotted(*) { letter-spacing: 1px }', '::slotted(.a) { color: red; display: inline-block }', 'slot { color: purple }', 'slot[name=x] { font-weight: bold; display: block }',
+  '.a + * { text-indent: 4px }', '* > :first-child { padding-left: 5px }', 'div { line-height: 1.5 }', '.b slot { font-style: italic }', 'span { font-size: 1.2em }'];
+const roots = () => { const out = [document.body]; for (let i = 0; i < out.length; i++) for (const e of out[i].querySelectorAll('*')) if (e.shadowRoot) out.push(e.shadowRoot); return out; };
+const els = () => roots().flatMap((r) => [...r.querySelectorAll('*:not(style)')]);
+const make = (depth) => {
+  const e = document.createElement(pick(['div', 'p', 'span', 'section', 'slot', 'slot']));
+  if (rnd() < .5) e.className = pick(['a', 'b', 'a b']);
+  if (rnd() < .3) e.slot = pick(['x', 'y']);
+  if (e.localName == 'slot' && rnd() < .5) e.name = pick(['x', 'y']);
+  if (rnd() < .6) e.append('text ' + Math.floor(rnd() * 100));
+  if (depth < 3) for (let i = Math.floor(rnd() * 3); i > 0; i--) e.append(make(depth + 1));
+  if (depth < 3 && rnd() < .4 && ['div', 'p', 'span', 'section'].includes(e.localName)) {
+    const r = e.attachShadow({ mode: 'open' });
+    if (rnd() < .6) r.append(style());
+    r.append(make(depth + 1), make(depth + 1));
+  }
+  return e;
+};
+const style = () => Object.assign(document.createElement('style'), { textContent: pick(css) + pick(css) });
+for (let i = 0; i < 6; i++) document.body.append(make(0));
+const ops = [
+  () => { pick([...roots(), ...els()]).append(make(1)); return 'append' },
+  () => { const e = pick(els()); e.before(make(1)); return 'before' },
+  () => { const e = pick(els()); if (e.parentNode != document.body) e.remove(); return 'remove ' + e.localName },
+  () => { const a = pick(els()), b = pick(els()); try { b.append(a) } catch { return 'skip' } return 'move ' + a.localName + ' to ' + b.localName },
+  () => { const e = pick(els()); e.slot = pick(['', 'x', 'y']); return 'slot=' },
+  () => { const e = pick(els().filter((e) => e.localName == 'slot')); if (e) e.name = pick(['', 'x', 'y']); return 'name=' },
+  () => { const e = pick(els()); e.className = pick(['', 'a', 'b', 'a b']); return 'class=' },
+  () => { const e = pick(els()); e.style.color = pick(['', 'orange', 'teal']); return 'style=' + e.localName },
+  () => { const e = pick(els().filter((e) => e.localName == 'slot')); if (e) e.style.fontSize = pick(['', '20px', '9px']); return 'style of slot' },
+  () => { const e = pick(els()); if (!e.shadowRoot && ['div', 'p', 'span', 'section'].includes(e.localName)) e.attachShadow({ mode: 'open' }).append(make(2)); return 'attach' },
+  () => { pick(roots()).append(style()); return 'add style' },
+  () => { const e = pick(roots().flatMap((r) => [...r.querySelectorAll('style')])); if (e) { if (rnd() < .5) e.remove(); else e.textContent = pick(css) } return 'change style' },
+];
+const props = ['color', 'font-size', 'font-weight', 'font-style', 'display', 'letter-spacing', 'line-height', 'text-indent', 'margin-top', 'padding-left', 'border-top-width'];
+window.dump = () => els().map((e) => e.localName + '.' + e.className + ' ' + (e.textContent || '').slice(0, 9) + ': ' + props.map((p) => getComputedStyle(e)[p]).join(' ')).join('\n');
+window.step = () => { const d = pick(ops)(); const k = rnd(); if (k < .6) document.body.offsetHeight; else if (k < .8) { const e = pick(els()); if (e) getComputedStyle(e).color } return d };
+})()`
+
+// TestShadowTreesRandom checks that styles and layouts kept up to date
+// across random changes of nested shadow trees, their slots and their style
+// sheets are those computed from scratch.
+func TestShadowTreesRandom(t *testing.T) {
+	seeds, steps := 12, 60
+	for seed := 1; seed <= seeds; seed++ {
+		shadowRandom(t, seed, steps)
+	}
+}
+
+func shadowRandom(t *testing.T, seed, n int) {
+	var failed string
+	lyVerify, lyVerifyFailed = true, func(d string) {
+		if failed == "" {
+			failed = d
+		}
+	}
+	defer func() { lyVerify, lyVerifyFailed = false, nil }()
+	_, p := newTestPage(t)
+	defer p.Close()
+	loadHTML(t, p, `<!DOCTYPE html><style>.a { color: maroon } p > .b { font-size: 15px }</style><body>`)
+	eval(t, p, strings.Replace(shadowRandomScript, "SEED", fmt.Sprint(seed*7919), 1)+`; 0`)
+	var log []string
+	for i := 0; i < n; i++ {
+		log = append(log, eval(t, p, `step()`))
+		if len(log) > 8 {
+			log = log[1:]
+		}
+		got := ""
+		if i%4 == 3 {
+			got = eval(t, p, `dump()`)
+			_ = p.Do(func(c *Context) { c.cssChanged() })
+			if want := eval(t, p, `dump()`); got != want {
+				g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+				for j := range w {
+					if j >= len(g) || g[j] != w[j] {
+						t.Fatalf("seed %d step %d: kept %q, computed anew %q\nlast steps: %s", seed, i, g[min(j, len(g)-1)], w[j], strings.Join(log, "; "))
+					}
+				}
+			}
+		}
+		if failed != "" {
+			t.Fatalf("seed %d step %d: incremental layout differs: %s\nlast steps: %s", seed, i, failed, strings.Join(log, "; "))
+		}
+	}
+}
+
+// TestSlotsMoved checks that a slot that takes over the nodes of another,
+// or gives them back, has the other laid out again.
+func TestSlotsMoved(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!DOCTYPE html><body><div id=h><b id=b>light</b></div>`)
+	eval(t, p, `const r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<div id=one></div><div id=two style="padding-left: 50px"><slot></slot></div>'; const s0 = document.createElement('slot');
+const at = () => [b.getBoundingClientRect().x, r.getElementById('two').offsetHeight > 0].join(); 0`)
+	for _, c := range [][2]string{{`at()`, "58,true"}, {`r.getElementById('one').append(s0); at()`, "8,false"}, {`s0.remove(); at()`, "58,true"}} {
+		if got := eval(t, p, c[0]); got != c[1] {
+			t.Errorf("%s = %s, want %s", c[0], got, c[1])
+		}
+	}
+}

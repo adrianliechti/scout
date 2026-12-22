@@ -506,6 +506,36 @@ window.dump = () => {
 		`s.replaceSync('.a > p { font-size: 11px }')`,
 		`document.adoptedStyleSheets = []`,
 		`first.remove()`,
+		// shadow trees: with slots, nested ones and shared sheets
+		`(() => { window.t = new CSSStyleSheet(); t.replaceSync('p { color: olive } ::slotted(b) { color: crimson }');
+			for (const id of ['h1', 'h2', 'h3']) {
+				const h = document.createElement('div'); h.id = id; h.className = 'a'; h.innerHTML = '<b class=c>slotted <i>x</i></b>';
+				h.attachShadow({ mode: 'open' }).innerHTML = '<p>top <slot></slot></p><div class=in></div>';
+				if (id != 'h3') h.shadowRoot.adoptedStyleSheets = [t];
+				const inner = h.shadowRoot.querySelector('.in');
+				inner.attachShadow({ mode: 'open' }).innerHTML = '<style>p { margin: 1px }</style><p>inner</p>';
+				document.body.append(h);
+			}
+			window.inner = (h) => h.shadowRoot.querySelector('.in').shadowRoot; })()`,
+		`t.insertRule('::slotted(*) { letter-spacing: 2px }')`,
+		`t.cssRules[1].selectorText = 'slot'`,
+		`h1.shadowRoot.append(Object.assign(document.createElement('style'), { id: 'late', textContent: ':host { font-size: 20px; border: 2px solid } p { color: gold !important }' }))`,
+		`inner(h1).querySelector('style').textContent = 'p { margin: 4px; color: cyan }'`,
+		`inner(h2).append(Object.assign(document.createElement('style'), { textContent: ':host { color: magenta }' }))`,
+		`h1.shadowRoot.getElementById('late').media = 'print'`,
+		`h1.shadowRoot.getElementById('late').media = ''`,
+		`h1.shadowRoot.adoptedStyleSheets = []`,
+		`h2.after(h1)`,
+		`(() => { h2.remove(); inner(h2).append(Object.assign(document.createElement('style'), { textContent: 'p { padding: 6px }' })); document.body.prepend(h2); })()`,
+		`h3.shadowRoot.adoptedStyleSheets = [t, s]`,
+		`t.disabled = true`,
+		`h1.shadowRoot.getElementById('late').remove()`,
+		`document.body.prepend(Object.assign(document.createElement('div'), { id: 'moved', innerHTML: '<style>@scope { p { color: teal } i { margin: 5px } }</style><p>scoped <i>y</i></p>' }))`,
+		`h1.append(moved.firstChild)`,
+		`document.head.prepend(Object.assign(document.createElement('base'), { href: 'http://other.test/dir/' }))`,
+		`add('.a { background-image: url(x.png) }')`,
+		`document.querySelector('base').href = 'http://third.test/'`,
+		`document.querySelector('base').remove()`,
 	} {
 		eval(t, p, change+"; 0")
 		got := eval(t, p, "dump()")
