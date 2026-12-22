@@ -35,8 +35,42 @@ func init() {
 		})
 	}
 	handlers["Input.synthesizeScrollGesture"] = func(r *request) (any, error) { return nil, nil }
-	handlers["Input.dispatchDragEvent"] = func(r *request) (any, error) { return nil, nil }
-	handlers["Input.cancelDragging"] = func(r *request) (any, error) { return nil, nil }
+	handlers["Input.setInterceptDrags"] = func(r *request) (any, error) {
+		var p struct{ Enabled bool }
+		if err := r.decode(&p); err != nil {
+			return nil, err
+		}
+		r.s.setEnabled("Input", p.Enabled) // (it gets Input.dragIntercepted)
+		return r.s.onPage(func(c *browser.Context) (any, error) {
+			c.Page().InterceptDrags(p.Enabled)
+			return nil, nil
+		})
+	}
+	handlers["Input.dispatchDragEvent"] = func(r *request) (any, error) {
+		var p struct {
+			Type      string
+			X, Y      float64
+			Modifiers int
+		}
+		if err := r.decode(&p); err != nil {
+			return nil, err
+		}
+		switch p.Type {
+		case "dragEnter", "dragOver", "drop", "dragCancel":
+		default:
+			return nil, invalidParams("Invalid parameters: type")
+		}
+		return r.s.onPage(func(c *browser.Context) (any, error) {
+			c.DragEvent(p.Type, browser.MouseInit{X: p.X, Y: p.Y, Modifiers: p.Modifiers, Buttons: 1})
+			return nil, nil
+		})
+	}
+	handlers["Input.cancelDragging"] = func(r *request) (any, error) {
+		return r.s.onPage(func(c *browser.Context) (any, error) {
+			c.DragEvent("dragCancel", browser.MouseInit{})
+			return nil, nil
+		})
+	}
 	handlers["Input.emulateTouchFromMouseEvent"] = func(r *request) (any, error) { return nil, nil }
 }
 

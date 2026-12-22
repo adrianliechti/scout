@@ -22,7 +22,7 @@ import (
 
 // verticalText paints a text fragment of a vertical line, its shadows
 // and decorations.
-func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
+func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *color.NRGBA) {
 	st := b.Style
 	if st.FontSize <= 0 {
 		return
@@ -44,9 +44,12 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) 
 	x0, y0 := p.fx(b, fr.X), p.fy(b, fr.Y)
 	w, h := fr.W*p.s, fr.H*p.s
 	base := p.fx(b, fr.Baseline)
-	dc := st.DecoColor
+	tc, dc, ec := st.Color, st.DecoColor, st.EmphasisColor
+	if over != nil {
+		tc, dc, ec = *over, *over, *over
+	}
 	if dc.A == 0 {
-		dc = st.Color
+		dc = tc
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
 		p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
@@ -69,7 +72,7 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag) 
 		ext := p.boxRect(b, fr.Rect).Inset(-int(math.Ceil(pad)))
 		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
 	}
-	run(dst, 0, 0, p.col(st.Color), p.col(dc), p.col(st.EmphasisColor))
+	run(dst, 0, 0, p.col(tc), p.col(dc), p.col(ec))
 }
 
 // drawVertical draws the text of a vertical fragment whose baseline is at

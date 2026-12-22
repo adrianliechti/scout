@@ -722,7 +722,7 @@ var cssUAScope struct {
 
 func (c *Context) cssUAScope() *cssScope {
 	cssUAScope.once.Do(func() {
-		cssUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true)
+		cssUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true).shared()
 	})
 	return cssUAScope.scope
 }
@@ -735,7 +735,9 @@ svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
 `
 
-var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock { return cssParseInlineStyle("display: none !important", false) })
+var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {
+	return cssParseInlineStyle("display: none !important", false).shared()
+})
 
 var cssSVGUAScope struct {
 	once  sync.Once
@@ -746,7 +748,7 @@ func (c *Context) cssSVGUAScope() *cssScope {
 	cssSVGUAScope.once.Do(func() {
 		s := &cssSheet{ua: true, loaded: true}
 		s.rules = cssParseSheetText(nil, s, cssSVGUA)
-		cssSVGUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{s}, true)
+		cssSVGUAScope.scope = cssCompileScope(nil, nil, []*cssSheet{s}, true).shared()
 	})
 	return cssSVGUAScope.scope
 }
@@ -2347,6 +2349,24 @@ func (b *cssDeclBlock) lookup(prop string) (cssExpanded, bool) {
 		return cssExpanded{}, false
 	}
 	return b.expandedList[i], true
+}
+
+// shared fills the caches of a block that pages share: they use it at the
+// same time.
+func (b *cssDeclBlock) shared() *cssDeclBlock {
+	b.varNames() // (and longhands)
+	return b
+}
+
+// shared fills the caches of a scope that pages share.
+func (sc *cssScope) shared() *cssScope {
+	for _, e := range sc.entries {
+		if e.block != nil {
+			e.block.shared()
+		}
+	}
+	sc.refIndex()
+	return sc
 }
 
 // longhands returns the declarations of a block with shorthands kept

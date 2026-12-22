@@ -188,6 +188,9 @@ func (c *Context) installSelectionAPI(cl *class) {
 		s0, e0 := c.textSelection(n)
 		d0 := c.selectionDirection(n)
 		c.setTextSelection(n, start, end, dir)
+		if n == c.focused {
+			c.selectionToField(n)
+		}
 		if s1, e1 := c.textSelection(n); s1 != s0 || e1 != e0 || c.selectionDirection(n) != d0 {
 			fireSelect(n)
 		}
@@ -244,6 +247,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 			return js.Undefined, nil
 		}
 		setSelection(n, 0, math.MaxInt32, "none")
+		c.focus(n)
 		return js.Undefined, nil
 	})
 	cl.method("setSelectionRange", func(call *js.Call) (js.Value, error) {

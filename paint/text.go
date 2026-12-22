@@ -390,13 +390,13 @@ func outline(dst *image.RGBA, r image.Rectangle, c color.NRGBA) {
 
 // text paints a text fragment with its shadows and decorations, cut by
 // text-overflow.
-func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
+func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *color.NRGBA) {
 	st := b.Style
 	if st.FontSize <= 0 {
 		return
 	}
 	if fr.Vertical {
-		p.verticalText(dst, b, fr) // (vtext.go)
+		p.verticalText(dst, b, fr, over) // (vtext.go)
 		return
 	}
 	if e := fr.Ellipsis; e != nil {
@@ -417,9 +417,12 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 	size := st.FontSize * p.s
 	x := p.fx(b, fr.X)
 	y := p.fy(b, fr.Baseline)
-	dc := st.DecoColor
+	tc, dc, ec := st.Color, st.DecoColor, st.EmphasisColor
+	if over != nil {
+		tc, dc, ec = *over, *over, *over
+	}
 	if dc.A == 0 {
-		dc = st.Color
+		dc = tc
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
 		if icons {
@@ -453,7 +456,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag) {
 		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
 		p.glyphMasks = false
 	}
-	run(dst, 0, 0, p.col(st.Color), p.col(dc), p.col(st.EmphasisColor))
+	run(dst, 0, 0, p.col(tc), p.col(dc), p.col(ec))
 }
 
 // ellipsis draws the text-overflow marker of a line in its block

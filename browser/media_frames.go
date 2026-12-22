@@ -114,6 +114,13 @@ func (c *Context) framesRevision(depth int) uint64 {
 			continue
 		}
 		mix(uint64(reflect.ValueOf(cc.layoutTree()).Pointer()))
+		if sel := cc.fieldSelection(c.page.liveFrame); sel.Node != nil {
+			mix(uint64(reflect.ValueOf(sel.Node).Pointer()))
+			mix(uint64(sel.Start)<<32 | uint64(sel.End))
+		}
+		if h := cc.highlight(c.page.liveFrame); h != nil {
+			mix(uint64(reflect.ValueOf(h).Pointer()))
+		}
 		x, y := cc.windowScroll()
 		mix(math.Float64bits(x))
 		mix(math.Float64bits(y))
@@ -215,7 +222,9 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 			}
 			return cc.mediaControls(n)
 		},
-		URLImage: ly.paintable,
-		Checked:  cc.isChecked,
+		URLImage:  ly.paintable,
+		Checked:   cc.isChecked,
+		Selection: cc.fieldSelection(c.page.liveFrame),
+		Highlight: cc.highlight(c.page.liveFrame),
 	})
 }

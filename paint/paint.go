@@ -57,6 +57,8 @@ type Options struct {
 	// (default: its checked attribute).
 	Checked   func(n *html.Node) bool
 	Selection TextSelection
+	// Highlight is the document's selection (nil: none).
+	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
 	// area is cut at the bottom.
 	MaxPixels int
@@ -670,6 +672,9 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
+		if c := p.opt.Highlight.CaretIn(b.Node, it.Frag); c != nil && b.Pseudo == "" && b.Node != nil {
+			defer func(dst *image.RGBA, b *layout.Box) { r := b.BorderBox(); p.caret(dst, b, c, r.X, r.Y) }(dst, b)
+		}
 		if whole, clip, ok := b.PieceBox(it.Frag); ok {
 			p.piece = &piecePaint{b.Pieces()[it.Frag], dst}
 			defer func() { p.piece = nil }()
@@ -712,14 +717,18 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		}
 		p.decorations(dst, b, f.Rect, left, right, true)
 	case layout.ItemText:
-		f := &b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
-		p.text(dst, b, f)
+		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
 		if !p.visible(b, b.BorderBox(), dst) {
 			return
+		}
+		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
+			if c, ok := h.Tint[b.Node]; ok {
+				defer func() { fillRect(dst, p.boxRect(b, b.BorderBox()), p.col(c)) }()
+			}
 		}
 		if b.Style.HasRadius() && !nativeControl(b) {
 			// replaced content is clipped to the content box's curve
@@ -754,7 +763,7 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		if e := f.Ellipsis; e != nil {
 			r = r.Union(layout.Rect{X: e.X, Y: f.Y, W: e.Style.FontSize * 2, H: f.H})
 		}
-		return growShadows(r, b.Style.TextShadow)
+		return p.highlightExtent(growShadows(r, b.Style.TextShadow), b.Node, it.Frag, f.X, f.Y)
 	case layout.ItemMarker:
 		r := b.BorderBox()
 		if m := b.Marker; m != nil {
@@ -778,6 +787,10 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 			return layout.Rect{}
 		}
 		r = b.Frags[it.Frag].Rect
+	}
+	if it.Kind == layout.ItemBox && p.opt.Highlight != nil && b.Node != nil {
+		bb := b.BorderBox()
+		r = p.highlightExtent(r, b.Node, it.Frag, bb.X, bb.Y)
 	}
 	r = growShadows(r, b.Style.BoxShadow)
 	if o := b.Style.Outline; o.Style > layout.BorderHidden && o.Width > 0 {
@@ -990,6 +1003,8 @@ type ItemArea struct {
 	// first: what it paints depends on their filters, clip-path shapes and
 	// blend modes, and its Area includes how far their filters move it.
 	Effects []*layout.Box
+	// Reach is how far these filters move it (device pixels).
+	Reach int
 }
 
 // ItemAreas returns where the display items that paint (all but opacity
@@ -1056,6 +1071,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 			for k := len(groups) - 1; k >= 0; k-- {
 				g := groups[k]
 				d = d.Inset(-g.reach)
+				a.Reach += g.reach
 				if g.ok {
 					d = d.Intersect(g.clip)
 				}

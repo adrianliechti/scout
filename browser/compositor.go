@@ -67,6 +67,7 @@ type Compositor struct {
 	scroll               []Scroller
 
 	selection paint.TextSelection
+	highlight *paint.Highlight
 
 	// frames off the event loop (compositor_raster.go)
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
@@ -397,7 +398,7 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 // frame renders the next frame on the event loop, and starts fetching the
 // images it lacks.
 func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, error) {
-	c.page.paintingFrames = true
+	c.page.paintingFrames, c.page.liveFrame = true, o.Live
 	defer func() { c.page.paintingFrames = false }()
 	// A live window would take an intermediate frame at (0, 0) for a
 	// request to scroll back to the top.
@@ -446,8 +447,10 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	f.Generation = cp.gen
 
+	highlight := c.highlight(o.Live)
 	opt := paint.Options{
 		Clip:          layout.Rect{W: w, H: h},
+		Highlight:     highlight,
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
@@ -462,8 +465,11 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	frames := c.framesRevision(0)
 	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
 	relayered := layoutChanged || cp.images != images
+	if !relayered && cp.highlight != highlight && !cp.rehighlight(tree, opt, ts) {
+		relayered = true
+	}
 	cp.images, cp.frames = images, frames
-	cp.selection = selection
+	cp.selection, cp.highlight = selection, highlight
 	// (the images nearest the viewport first: when it scrolled, the order
 	// changes)
 	cp.loader.update(c, layoutChanged || sx != cp.sx || sy != cp.sy)
@@ -848,6 +854,43 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			f.Layers[i] = l.CompositorLayer
 		}
 	}
+}
+
+// rehighlight has what is selected, or the caret, shown as opt has it,
+// where only that changed since the frame before. It reports false when
+// the layers have to be made anew.
+func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) bool {
+	damaged := map[*compLayer][]image.Rectangle{}
+	view := image.Pt(int(math.Round(opt.ScrollX*opt.Scale)), int(math.Round(opt.ScrollY*opt.Scale)))
+	for _, l := range cp.layers {
+		areas := rehighlight(l.sigs, tree, opt, cp.highlight, func(it *itemSig, a image.Rectangle) image.Rectangle {
+			if it.fixed {
+				a = a.Sub(view)
+			}
+			return a
+		})
+		switch {
+		case len(areas) == 0:
+		case l.Kind == DocumentLayer:
+			areas = withBackdrops(areas, tree, opt)
+			for _, d := range areas {
+				l.damage(d, ts)
+			}
+			damaged[l] = areas
+		default:
+			l.stale = true
+			if l.Kind == StickyLayer {
+				return false // (its areas are where the box is, not where it sticks)
+			}
+			for _, a := range areas {
+				if !a.In(l.rect) {
+					return false
+				}
+			}
+		}
+	}
+	staleBackdrops(cp.layers, damaged, opt)
+	return true
 }
 
 // staleBackdrops has the fixed and sticky layers painted again that filter

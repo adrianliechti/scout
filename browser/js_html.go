@@ -1448,6 +1448,9 @@ func (c *Context) focusTo(n *html.Node, force bool) {
 		return
 	}
 	c.focusCaret(n) // an editing host gets the caret (selection.go)
+	if isTextLike(n) {
+		c.selectionToField(n)
+	}
 	c.fireFocusEvent(n, "focus", false, old)
 	c.fireFocusEvent(n, "focusin", true, old)
 }

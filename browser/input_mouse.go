@@ -75,6 +75,7 @@ type mouseState struct {
 	// (slider.go)
 	slider     *html.Node
 	sliderFrom string
+	text       mouseSelection // the page's text selected (mouse_select.go)
 }
 
 // mouseEv describes one trusted mouse or pointer event.
@@ -300,7 +301,25 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 			return
 		}
 	}
+	if kind == "mouseMoved" && c.pressFrame != nil && m.Buttons != 0 {
+		// (a press in a frame keeps the mouse there)
+		if ch, ox, oy := c.frameDoc(c.pressFrame); ch != nil && ch == c.pressDoc {
+			m.X, m.Y = m.X-ox, m.Y-oy
+			ch.mouseInput(kind, m, inputRoute{in.root, in.ox + ox, in.oy + oy})
+			return
+		}
+	}
 	hit := c.hitTest(m.X, m.Y)
+	if root := documentElement(c.doc); hit == nil && c.mouse.buttons != 0 && c.isRendered(root) {
+		// the mouse is out of the viewport with a button down
+		switch kind {
+		case "mouseMoved":
+			c.mouseMove(root, m)
+		case "mouseReleased":
+			c.mouseRelease(root, m, in) // (a move there leaves the document)
+		}
+		return
+	}
 	if hit == nil {
 		switch kind {
 		case "mouseMoved":
@@ -416,6 +435,9 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	if c.mouse.selecting && m.Buttons&1 != 0 {
 		c.dragFieldSelection(m)
 	}
+	if c.mouse.text.active && m.Buttons&1 != 0 && !c.disposed {
+		c.selectMove(m)
+	}
 	if c.mouse.slider != nil && m.Buttons&1 != 0 {
 		c.slideTo(c.mouse.slider, m)
 	}
@@ -454,7 +476,8 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	if ok && !c.disposed && c.isConnected(target) {
 		c.mouseDownDefault(target)
-		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) {
+		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) &&
+			(c.inControl(target) || !c.selectPress(target, m)) && !c.disposed {
 			c.dragPress(target, m, in)
 		}
 	}
@@ -508,6 +531,7 @@ func (c *Context) pressField(n *html.Node, m MouseInit) bool {
 	if m.Button != 0 || n != c.focused || !hasSelectableText(n) {
 		return false
 	}
+	c.selectionToField(n)
 	pos, ok := c.fieldOffset(n, m)
 	if !ok {
 		return false
@@ -556,9 +580,20 @@ func (c *Context) dragFieldSelection(m MouseInit) {
 	}
 }
 
+// inControl reports whether an element is a form control or in one, where
+// no selection of the page's text starts.
+func (c *Context) inControl(n *html.Node) bool {
+	for p := n; p != nil && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
+		if isFormControl(p) || isTag(p, "button", "select", "option", "textarea") {
+			return true
+		}
+	}
+	return false
+}
+
 // mouseDownDefault runs mousedown's default actions: focus moves to the
-// nearest focusable ancestor (or away), and a press on content starts a
-// selection (selectstart).
+// nearest focusable ancestor (or away). (A press on content then starts a
+// selection: selectPress.)
 func (c *Context) mouseDownDefault(target *html.Node) {
 	c.focusSource = true
 	focused := false
@@ -575,18 +610,6 @@ func (c *Context) mouseDownDefault(target *html.Node) {
 		c.blur()
 	}
 	c.focusSource = false
-	if c.disposed || !c.isConnected(target) {
-		return
-	}
-	for p := target; p != nil && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
-		if isFormControl(p) || isTag(p, "button", "select", "option", "textarea") {
-			return
-		}
-	}
-	if c.cssProp(target, "user-select") == "none" {
-		return
-	}
-	c.fire(target, "selectstart", true, true)
 }
 
 // contextMenuOnMouseUp reports whether the context menu opens when the
@@ -634,6 +657,9 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	if c.mouse.slider != nil {
 		c.releaseSlider()
+	}
+	if !c.disposed {
+		c.selectRelease(m)
 	}
 	c.mouse.noCompat = false
 	// implicit release of pointer capture after pointerup

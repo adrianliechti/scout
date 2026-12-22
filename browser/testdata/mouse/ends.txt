@@ -1,0 +1,289 @@
+br a:0 i:0:
+	drag br-a:0 br-i:0: br-a/0:0 br:0 "first line\n\n" 
+br i:0 z:$:
+	drag br-i:0 br-z:$: br-i/0:0 br-z/0:9 "one\ntwo\n\nlast line" 
+br i:0 a:0:
+	drag br-i:0 br-a:0: br:0 br-a/0:0 "first line\n\n" 
+br i:$ z:$:
+	drag br-i:$ br-z:$: br:1 br-z/0:9 "\ntwo\n\nlast line" 
+br a:0 i:$:
+	drag br-a:0 br-i:$: br-a/0:0 br-i/0:3 "first line\n\none" 
+br z:$ i:$:
+	drag br-z:$ br-i:$: br-z/0:9 br:1 "\ntwo\n\nlast line" 
+br z:$ i:0:
+	drag br-z:$ br-i:0: br-z/0:9 br-i/0:0 "one\ntwo\n\nlast line" 
+br press at end:
+	drag br-a:0 br-i:0: br-a/0:0 br:0 "first line\n\n" 
+	drag br-i:0 br-z:$: br-a/0:0 br:0 "first line\n\n" 
+br2 a:0 i:0:
+	drag br2-a:0 br2-i:0: br2-a/0:0 br2:2 "first line\n\none\n" 
+br2 i:0 z:$:
+	drag br2-i:0 br2-z:$: br2-i/0:0 br2-z/0:9 "two\n\nlast line" 
+br2 i:0 a:0:
+	drag br2-i:0 br2-a:0: br2:2 br2-a/0:0 "first line\n\none\n" 
+br2 i:$ z:$:
+	drag br2-i:$ br2-z:$: br2-i/0:3 br2-z/0:9 "\nlast line" 
+br2 a:0 i:$:
+	drag br2-a:0 br2-i:$: br2-a/0:0 br2-i/0:3 "first line\n\none\ntwo" 
+br2 z:$ i:$:
+	drag br2-z:$ br2-i:$: br2-z/0:9 br2-i/0:3 "\nlast line" 
+br2 z:$ i:0:
+	drag br2-z:$ br2-i:0: br2-z/0:9 br2-i/0:0 "two\n\nlast line" 
+br2 press at end:
+	drag br2-a:0 br2-i:0: br2-a/0:0 br2:2 "first line\n\none\n" 
+	drag br2-i:0 br2-z:$: br2-a/0:0 br2:2 "first line\n\none\n" 
+img a:0 i:0:
+	drag img-a:0 img-i:0: img-a/0:0 img:2 "first line\n\none" 
+img i:0 z:$:
+	drag img-i:0 img-z:$: img-i/0:0 img-z/0:9 "two\n\nlast line" 
+img i:0 a:0:
+	drag img-i:0 img-a:0: img:2 img-a/0:0 "first line\n\none" 
+img i:$ z:$:
+	drag img-i:$ img-z:$: img-i/0:3 img-z/0:9 "\nlast line" 
+img a:0 i:$:
+	drag img-a:0 img-i:$: img-a/0:0 img-i/0:3 "first line\n\nonetwo" 
+img z:$ i:$:
+	drag img-z:$ img-i:$: img-z/0:9 img-i/0:3 "\nlast line" 
+img z:$ i:0:
+	drag img-z:$ img-i:0: img-z/0:9 img-i/0:0 "two\n\nlast line" 
+img press at end:
+	drag img-a:0 img-i:0: img-a/0:0 img:2 "first line\n\none" 
+	drag img-i:0 img-z:$: img-i/0:0 img-z/0:9 "two\n\nlast line" 
+ws a:0 i:0:
+	drag ws-a:0 ws-i:0: ws-a/0:0 ws:0 "first line\n\n" 
+ws i:0 z:$:
+	drag ws-i:0 ws-z:$: ws-i/0:1 ws-z/0:9 "one\n\nlast line" 
+ws i:0 a:0:
+	drag ws-i:0 ws-a:0: ws:0 ws-a/0:0 "first line\n\n" 
+ws i:$ z:$:
+	drag ws-i:$ ws-z:$: ws-i/0:4 ws-z/0:9 "\nlast line" 
+ws a:0 i:$:
+	drag ws-a:0 ws-i:$: ws-a/0:0 ws-i/0:4 "first line\n\none" 
+ws z:$ i:$:
+	drag ws-z:$ ws-i:$: ws-z/0:9 ws-i/0:4 "\nlast line" 
+ws z:$ i:0:
+	drag ws-z:$ ws-i:0: ws-z/0:9 ws-i/0:1 "one\n\nlast line" 
+ws press at end:
+	drag ws-a:0 ws-i:0: ws-a/0:0 ws:0 "first line\n\n" 
+	drag ws-i:0 ws-z:$: ws-a/0:0 ws:0 "first line\n\n" 
+com a:0 i:0:
+	drag com-a:0 com-i:0: com-a/0:0 com:0 "first line\n\n" 
+com i:0 z:$:
+	drag com-i:0 com-z:$: com-i/0:0 com-z/0:9 "one\n\nlast line" 
+com i:0 a:0:
+	drag com-i:0 com-a:0: com:0 com-a/0:0 "first line\n\n" 
+com i:$ z:$:
+	drag com-i:$ com-z:$: com-i/0:3 com-z/0:9 "\nlast line" 
+com a:0 i:$:
+	drag com-a:0 com-i:$: com-a/0:0 com-i/0:3 "first line\n\none" 
+com z:$ i:$:
+	drag com-z:$ com-i:$: com-z/0:9 com-i/0:3 "\nlast line" 
+com z:$ i:0:
+	drag com-z:$ com-i:0: com-z/0:9 com-i/0:0 "one\n\nlast line" 
+com press at end:
+	drag com-a:0 com-i:0: com-a/0:0 com:0 "first line\n\n" 
+	drag com-i:0 com-z:$: com-a/0:0 com:0 "first line\n\n" 
+block a:0 i:0:
+	drag block-a:0 block-i:0: block-a/0:0 block-i:0 "first line\n\none\nmid\n" 
+block i:0 z:$:
+	drag block-i:0 block-z:$: block-i/0:0 block-z/0:9 "two\nlast line" 
+block i:0 a:0:
+	drag block-i:0 block-a:0: block-i:0 block-a/0:0 "first line\n\none\nmid\n" 
+block i:$ z:$:
+	drag block-i:$ block-z:$: block-i/0:3 block-z/0:9 "\nlast line" 
+block a:0 i:$:
+	drag block-a:0 block-i:$: block-a/0:0 block-i/0:3 "first line\n\none\nmid\ntwo" 
+block z:$ i:$:
+	drag block-z:$ block-i:$: block-z/0:9 block-i/0:3 "\nlast line" 
+block z:$ i:0:
+	drag block-z:$ block-i:0: block-z/0:9 block-i/0:0 "two\nlast line" 
+block press at end:
+	drag block-a:0 block-i:0: block-a/0:0 block-i:0 "first line\n\none\nmid\n" 
+	drag block-i:0 block-z:$: block-a/0:0 block-i:0 "first line\n\none\nmid\n" 
+abs a:0 i:0:
+	drag abs-a:0 abs-i:0: abs-a/0:0 abs-i:0 "first line\n\nabs" 
+abs i:0 z:$:
+	drag abs-i:0 abs-z:$: abs-i/0:0 abs-z/0:9 "one\n\nlast line" 
+abs i:0 a:0:
+	drag abs-i:0 abs-a:0: abs-i:0 abs-a/0:0 "first line\n\nabs" 
+abs i:$ z:$:
+	drag abs-i:$ abs-z:$: abs-i/0:3 abs-z/0:9 "\nlast line" 
+abs a:0 i:$:
+	drag abs-a:0 abs-i:$: abs-a/0:0 abs-i/0:3 "first line\n\nabsone" 
+abs z:$ i:$:
+	drag abs-z:$ abs-i:$: abs-z/0:9 abs-i/0:3 "\nlast line" 
+abs z:$ i:0:
+	drag abs-z:$ abs-i:0: abs-z/0:9 abs-i/0:0 "one\n\nlast line" 
+abs press at end:
+	drag abs-a:0 abs-i:0: abs-a/0:0 abs-i:0 "first line\n\nabs" 
+	drag abs-i:0 abs-z:$: abs-a/0:0 abs-i:0 "first line\n\nabs" 
+span a:0 i:0:
+	drag span-a:0 span-i:0: span-a/0:0 span:0 "first line\n\n" 
+span i:0 z:$:
+	drag span-i:0 span-z:$: span-i/0:0 span-z/0:9 "one\n\nlast line" 
+span i:0 a:0:
+	drag span-i:0 span-a:0: span:0 span-a/0:0 "first line\n\n" 
+span i:$ z:$:
+	drag span-i:$ span-z:$: span-i/0:3 span-z/0:9 "\nlast line" 
+span a:0 i:$:
+	drag span-a:0 span-i:$: span-a/0:0 span-i/0:3 "first line\n\none" 
+span z:$ i:$:
+	drag span-z:$ span-i:$: span-z/0:9 span-i/0:3 "\nlast line" 
+span z:$ i:0:
+	drag span-z:$ span-i:0: span-z/0:9 span-i/0:0 "one\n\nlast line" 
+span press at end:
+	drag span-a:0 span-i:0: span-a/0:0 span:0 "first line\n\n" 
+	drag span-i:0 span-z:$: span-a/0:0 span:0 "first line\n\n" 
+after a:0 i:0:
+	drag after-a:0 after-i:0: after-a/0:0 after/0:3 "first line\n\none" 
+after i:0 z:$:
+	drag after-i:0 after-z:$: after-i/0:0 after-z/0:9 "two\n\nlast line" 
+after i:0 a:0:
+	drag after-i:0 after-a:0: after/0:3 after-a/0:0 "first line\n\none" 
+after i:$ z:$:
+	drag after-i:$ after-z:$: after-i/0:3 after-z/0:9 "\nlast line" 
+after a:0 i:$:
+	drag after-a:0 after-i:$: after-a/0:0 after-i/0:3 "first line\n\nonetwo" 
+after z:$ i:$:
+	drag after-z:$ after-i:$: after-z/0:9 after-i/0:3 "\nlast line" 
+after z:$ i:0:
+	drag after-z:$ after-i:0: after-z/0:9 after-i/0:0 "two\n\nlast line" 
+after press at end:
+	drag after-a:0 after-i:0: after-a/0:0 after/0:3 "first line\n\none" 
+	drag after-i:0 after-z:$: after-i/0:0 after-z/0:9 "two\n\nlast line" 
+space a:0 i:0:
+	drag space-a:0 space-i:0: space-a/0:0 space/0:4 "first line\n\none " 
+space i:0 z:$:
+	drag space-i:0 space-z:$: space-i/0:1 space-z/0:9 "two\n\nlast line" 
+space i:0 a:0:
+	drag space-i:0 space-a:0: space/0:4 space-a/0:0 "first line\n\none " 
+space i:$ z:$:
+	drag space-i:$ space-z:$: space-i/0:4 space-z/0:9 "\nlast line" 
+space a:0 i:$:
+	drag space-a:0 space-i:$: space-a/0:0 space-i/0:4 "first line\n\none two" 
+space z:$ i:$:
+	drag space-z:$ space-i:$: space-z/0:9 space-i/0:4 "\nlast line" 
+space z:$ i:0:
+	drag space-z:$ space-i:0: space-z/0:9 space-i/0:1 "two\n\nlast line" 
+space press at end:
+	drag space-a:0 space-i:0: space-a/0:0 space/0:4 "first line\n\none " 
+	drag space-i:0 space-z:$: space-i/0:1 space-z/0:9 "two\n\nlast line" 
+space2 a:0 i:0:
+	drag space2-a:0 space2-i:0: space2-a/0:0 space2/0:3 "first line\n\none" 
+space2 i:0 z:$:
+	drag space2-i:0 space2-z:$: space2-i/0:0 space2-z/0:9 " two\n\nlast line" 
+space2 i:0 a:0:
+	drag space2-i:0 space2-a:0: space2/0:3 space2-a/0:0 "first line\n\none" 
+space2 i:$ z:$:
+	drag space2-i:$ space2-z:$: space2-i/0:4 space2-z/0:9 "\nlast line" 
+space2 a:0 i:$:
+	drag space2-a:0 space2-i:$: space2-a/0:0 space2-i/0:4 "first line\n\none two" 
+space2 z:$ i:$:
+	drag space2-z:$ space2-i:$: space2-z/0:9 space2-i/0:4 "\nlast line" 
+space2 z:$ i:0:
+	drag space2-z:$ space2-i:0: space2-z/0:9 space2-i/0:0 " two\n\nlast line" 
+space2 press at end:
+	drag space2-a:0 space2-i:0: space2-a/0:0 space2/0:3 "first line\n\none" 
+	drag space2-i:0 space2-z:$: space2-i/0:0 space2-z/0:9 " two\n\nlast line" 
+nested a:0 i:0:
+	drag nested-a:0 nested-i:0: nested-a/0:0 nested-k:0 "first line\n\n" 
+nested i:0 z:$:
+	drag nested-i:0 nested-z:$: nested-i/0:0 nested-z/0:9 "one\nlast line" 
+nested i:0 a:0:
+	drag nested-i:0 nested-a:0: nested-k:0 nested-a/0:0 "first line\n\n" 
+nested i:$ z:$:
+	drag nested-i:$ nested-z:$: nested-i/0:3 nested-z/0:9 "\nlast line" 
+nested a:0 i:$:
+	drag nested-a:0 nested-i:$: nested-a/0:0 nested-i/0:3 "first line\n\none" 
+nested z:$ i:$:
+	drag nested-z:$ nested-i:$: nested-z/0:9 nested-i/0:3 "\nlast line" 
+nested z:$ i:0:
+	drag nested-z:$ nested-i:0: nested-z/0:9 nested-i/0:0 "one\nlast line" 
+nested press at end:
+	drag nested-a:0 nested-i:0: nested-a/0:0 nested-k:0 "first line\n\n" 
+	drag nested-i:0 nested-z:$: nested-a/0:0 nested-k:0 "first line\n\n" 
+hid a:0 i:0:
+	drag hid-a:0 hid-i:0: hid-a/0:0 hid/0:3 "first line\n\none" 
+hid i:0 z:$:
+	drag hid-i:0 hid-z:$: hid-i/0:0 hid-z/0:9 "two\n\nlast line" 
+hid i:0 a:0:
+	drag hid-i:0 hid-a:0: hid/0:3 hid-a/0:0 "first line\n\none" 
+hid i:$ z:$:
+	drag hid-i:$ hid-z:$: hid-i/0:3 hid-z/0:9 "\nlast line" 
+hid a:0 i:$:
+	drag hid-a:0 hid-i:$: hid-a/0:0 hid-i/0:3 "first line\n\nonetwo" 
+hid z:$ i:$:
+	drag hid-z:$ hid-i:$: hid-z/0:9 hid-i/0:3 "\nlast line" 
+hid z:$ i:0:
+	drag hid-z:$ hid-i:0: hid-z/0:9 hid-i/0:0 "two\n\nlast line" 
+hid press at end:
+	drag hid-a:0 hid-i:0: hid-a/0:0 hid/0:3 "first line\n\none" 
+	drag hid-i:0 hid-z:$: hid-i/0:0 hid-z/0:9 "two\n\nlast line" 
+btn a:0 i:0:
+	drag btn-a:0 btn-i:0: btn-a/0:0 BUTTON/0:1 "first line\n\nonex" 
+btn i:0 z:$:
+	drag btn-i:0 btn-z:$: btn-i/0:0 btn-z/0:9 "two\n\nlast line" 
+btn i:0 a:0:
+	drag btn-i:0 btn-a:0: BUTTON/0:1 btn-a/0:0 "first line\n\nonex" 
+btn i:$ z:$:
+	drag btn-i:$ btn-z:$: btn-i/0:3 btn-z/0:9 "\nlast line" 
+btn a:0 i:$:
+	drag btn-a:0 btn-i:$: btn-a/0:0 btn-i/0:3 "first line\n\nonextwo" 
+btn z:$ i:$:
+	drag btn-z:$ btn-i:$: btn-z/0:9 btn-i/0:3 "\nlast line" 
+btn z:$ i:0:
+	drag btn-z:$ btn-i:0: btn-z/0:9 btn-i/0:0 "two\n\nlast line" 
+btn press at end:
+	drag btn-a:0 btn-i:0: btn-a/0:0 BUTTON/0:1 "first line\n\nonex" 
+	drag btn-i:0 btn-z:$: btn-i/0:0 btn-z/0:9 "two\n\nlast line" 
+td a:0 i:0:
+	drag td-a:0 td-i:0: td-a/0:0 td:0 "first line\n\none\t" 
+td i:0 z:$:
+	drag td-i:0 td-z:$: td-i/0:0 td-z/0:9 "two\nlast line" 
+td i:0 a:0:
+	drag td-i:0 td-a:0: td:0 td-a/0:0 "first line\n\none\t" 
+td i:$ z:$:
+	drag td-i:$ td-z:$: td-i/0:3 td-z/0:9 "\nlast line" 
+td a:0 i:$:
+	drag td-a:0 td-i:$: td-a/0:0 td-i/0:3 "first line\n\none\ttwo" 
+td z:$ i:$:
+	drag td-z:$ td-i:$: td-z/0:9 td-i/0:3 "\nlast line" 
+td z:$ i:0:
+	drag td-z:$ td-i:0: td-z/0:9 td-i/0:0 "two\nlast line" 
+td press at end:
+	drag td-a:0 td-i:0: td-a/0:0 td:0 "first line\n\none\t" 
+	drag td-i:0 td-z:$: td-a/0:0 td:0 "first line\n\none\t" 
+ib a:0 i:0:
+	drag ib-a:0 ib-i:0: ib-a/0:0 SPAN/0:2 "first line\n\noneib" 
+ib i:0 z:$:
+	drag ib-i:0 ib-z:$: ib-i/0:0 ib-z/0:9 "two\n\nlast line" 
+ib i:0 a:0:
+	drag ib-i:0 ib-a:0: SPAN/0:2 ib-a/0:0 "first line\n\noneib" 
+ib i:$ z:$:
+	drag ib-i:$ ib-z:$: ib-i/0:3 ib-z/0:9 "\nlast line" 
+ib a:0 i:$:
+	drag ib-a:0 ib-i:$: ib-a/0:0 ib-i/0:3 "first line\n\noneibtwo" 
+ib z:$ i:$:
+	drag ib-z:$ ib-i:$: ib-z/0:9 ib-i/0:3 "\nlast line" 
+ib z:$ i:0:
+	drag ib-z:$ ib-i:0: ib-z/0:9 ib-i/0:0 "two\n\nlast line" 
+ib press at end:
+	drag ib-a:0 ib-i:0: ib-a/0:0 SPAN/0:2 "first line\n\noneib" 
+	drag ib-i:0 ib-z:$: ib-i/0:0 ib-z/0:9 "two\n\nlast line" 
+pre a:0 i:0:
+	drag pre-a:0 pre-i:0: pre-a/0:0 pre/0:4 "first line\n\none\n" 
+pre i:0 z:$:
+	drag pre-i:0 pre-z:$: pre-i/0:0 pre-z/0:9 "two\nthree\nlast line" 
+pre i:0 a:0:
+	drag pre-i:0 pre-a:0: pre/0:4 pre-a/0:0 "first line\n\none\n" 
+pre i:$ z:$:
+	drag pre-i:$ pre-z:$: pre/2:0 pre-z/0:9 "\nthree\nlast line" 
+pre a:0 i:$:
+	drag pre-a:0 pre-i:$: pre-a/0:0 pre-i/0:3 "first line\n\none\ntwo" 
+pre z:$ i:$:
+	drag pre-z:$ pre-i:$: pre-z/0:9 pre/2:0 "\nthree\nlast line" 
+pre z:$ i:0:
+	drag pre-z:$ pre-i:0: pre-z/0:9 pre-i/0:0 "two\nthree\nlast line" 
+pre press at end:
+	drag pre-a:0 pre-i:0: pre-a/0:0 pre/0:4 "first line\n\none\n" 
+	drag pre-i:0 pre-z:$: pre-a/0:0 pre/0:4 "first line\n\none\n" 

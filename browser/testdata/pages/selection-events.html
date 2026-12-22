@@ -1,0 +1,30 @@
+<!DOCTYPE html><meta charset=utf-8><p id=a>Hello brave</p><div id=w>x<input id=field value=field><div id=ce contenteditable>edit</div><button id=b>b</button></div><p id=c>two</p>
+<script type="text/plain" id=check>(async () => {
+  const nm = (n) => !n ? 'null' : n.nodeType === 3 ? n.parentNode.id + '/' : n.id || n.nodeName, o = [], s = getSelection();
+  let n = 0;
+  document.addEventListener('selectionchange', (e) => { if (e.target === document) n++; });
+  const S = (t) => o.push(t + ' ' + s.type + ' ' + nm(s.anchorNode) + ':' + s.anchorOffset + ' ' + nm(s.focusNode) + ':' + s.focusOffset + ' ' + JSON.stringify(String(s)) + ' ' + document.activeElement.nodeName + ' ' + n);
+  const step = async (t, f) => { n = 0; f(); S(t + ' sync'); await new Promise((r) => setTimeout(r, 30)); S(t); };
+  // a text control with the focus has the selection
+  await step('page', () => s.selectAllChildren(a));
+  await step('focus', () => field.focus());
+  await step('page again', () => s.selectAllChildren(a));
+  await step('blur', () => field.blur());
+  await step('editing host', () => ce.focus());
+  await step('button', () => b.focus());
+  await step('page', () => { s.selectAllChildren(a); b.blur(); });
+  await step('select()', () => field.select());
+  await step('none', () => s.removeAllRanges());
+  await step('setSelectionRange', () => field.setSelectionRange(1, 3));
+  // one event for the changes of a task, none for no change
+  await step('three', () => { s.removeAllRanges(); s.selectAllChildren(a); s.collapse(a, 0); });
+  await step('same', () => s.collapse(a, 0));
+  await step('range', () => { s.selectAllChildren(c); });
+  await step('same start', () => s.getRangeAt(0).setStart(c, 0));
+  await step('end', () => s.getRangeAt(0).setEnd(c, 0));
+  await step('none', () => s.removeAllRanges());
+  await step('none', () => s.removeAllRanges());
+  await step('in text', () => s.collapse(c.firstChild, 1));
+  await step('data', () => { c.firstChild.data = ''; });
+  return o.join('\n');
+})()</script>

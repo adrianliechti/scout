@@ -112,6 +112,7 @@ func (c *Context) runFrame() {
 	if c.worker == nil {
 		c.focusFixup() // html_dialog.go
 		c.stepSmoothScrolls(start)
+		c.stepSelectScroll()
 		c.runScrollSteps()
 	}
 	if len(r.callbacks) > 0 {
@@ -145,7 +146,7 @@ func (c *Context) runFrame() {
 	c.observeLayout()
 	r.ended = time.Now()
 	r.rest = min(r.ended.Sub(start)/2, frameInterval)
-	if r.pending() {
+	if r.pending() || c.mouse.text.beyond {
 		c.queueFrame(time.Time{})
 	}
 }

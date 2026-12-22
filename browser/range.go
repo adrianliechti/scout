@@ -190,6 +190,9 @@ func (c *Context) rangesOnSetData(n *html.Node, old, data string) {
 			b.off = off
 		}
 	})
+	if s := c.ranges.sel; s != nil && s.r != nil && (s.r.start.node == n || s.r.end.node == n) {
+		c.selectionChanged()
+	}
 }
 
 // replaceData implements "replace data": count code units of n's data at

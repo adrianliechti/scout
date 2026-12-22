@@ -175,6 +175,9 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			capNext = true
 		case isSpace && collapse:
 			if *prevSpace {
+				if out.Len() == cur.start {
+					cur.src = i + n // (the text starts after the space)
+				}
 				break
 			}
 			if !inSpaces {

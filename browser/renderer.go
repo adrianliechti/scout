@@ -4,6 +4,7 @@ import (
 	"errors"
 	"hash/maphash"
 	"image"
+	"image/color"
 	"math"
 	"net/url"
 	"runtime"
@@ -50,6 +51,7 @@ type Renderer struct {
 	nonce  uint64
 
 	selection paint.TextSelection
+	highlight *paint.Highlight
 }
 
 // RenderOptions say how to render a frame.
@@ -115,6 +117,7 @@ func (r *Renderer) Render(o RenderOptions) (RenderFrame, error) {
 // images it lacks.
 func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	r.loader.merge(c) // (the images that arrived, before the layout)
+	c.page.liveFrame = o.Live
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -127,11 +130,13 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	if scale <= 0 || math.IsNaN(scale) {
 		scale = 1
 	}
+	highlight := c.highlight(o.Live)
 	sx, sy := c.windowScroll()
 	opt := paint.Options{
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
+		Highlight:     highlight,
 		Image:         c.paintImages(nil, scale, 0),
 		URLImage:      c.lyState().paintable,
 		MediaControls: c.mediaControls,
@@ -149,9 +154,14 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	frames := c.framesRevision(0)
 	layoutChanged := tree != r.tree || frames != r.frames || r.selection != selection
 	changed := layoutChanged || images != r.images
+	shown := r.highlight
 	r.images, r.frames = images, frames
-	r.selection = selection
-	if !full && !changed && sx == r.sx && sy == r.sy {
+	r.selection, r.highlight = selection, highlight
+	if !full && !changed && highlight != shown && !r.sticky {
+		// only what is selected, or the caret, changed
+	} else if highlight != shown {
+		changed = true
+	} else if !full && !changed && sx == r.sx && sy == r.sy {
 		// (sticky boxes move with the scroll position only)
 		f := RenderFrame{Image: r.img, Scale: scale}
 		if o.Live && r.live {
@@ -190,6 +200,9 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	}
 
 	var damage []image.Rectangle
+	if !full && !changed && highlight != shown {
+		damage = rehighlight(items, tree, opt, shown, func(it *itemSig, a image.Rectangle) image.Rectangle { return a })
+	}
 	if !full {
 		switch {
 		case shift.Y < 0:
@@ -315,9 +328,11 @@ func redrawn(c *Context, items []itemSig) []image.Rectangle {
 // itemSig is a display item as painted in a frame: what it paints and
 // where.
 type itemSig struct {
-	sig   uint64          // its content, geometry, style, clip, transform, opacity
+	sig   uint64          // its content, geometry, style, clip, transform, opacity, highlight
+	base  uint64          // sig without the highlight
 	area  image.Rectangle // where it may paint in the frame's image (beyond it too)
 	index int             // its index in the display list
+	reach int             // how far the filters it is in move it (device px)
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
 	// canvas is a canvas element's: what it shows changes without the
@@ -510,12 +525,70 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if dx != 0 || dy != 0 {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
-		out[k] = itemSig{sig: h.h, area: area, index: a.Index, fixed: b != nil && b.Fixed()}
+		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed()}
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas") {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}
 	}
 	return out
+}
+
+// highlightSig adds the selection and the caret an item shows to its
+// signature.
+func highlightSig(base uint64, hl *paint.Highlight, it *layout.DisplayItem) uint64 {
+	b := it.Box
+	if hl == nil || b == nil || b.Node == nil || b.Pseudo != "" {
+		return base
+	}
+	h := sigHash{h: base}
+	switch it.Kind {
+	case layout.ItemReplaced:
+		if col, ok := hl.Tint[b.Node]; ok {
+			h.color(col)
+		}
+	case layout.ItemBox, layout.ItemText:
+		if sp := hl.Span(b.Node, it.Frag); sp != nil {
+			h.rect(sp.Rect)
+			h.color(sp.Background)
+			h.bool(sp.Keep)
+			h.color(sp.Color)
+		}
+		if k := hl.CaretIn(b.Node, it.Frag); k != nil {
+			h.rect(k.Rect)
+			h.color(k.Color)
+		}
+	}
+	return h.h
+}
+
+// rehighlight signs the items of a frame again whose highlight is another
+// than the frame before's, old, with everything else the same. It returns
+// where they paint; at moves an item's area to where its area is in items.
+func rehighlight(items []itemSig, t *layout.Tree, opt paint.Options, old *paint.Highlight, at func(it *itemSig, area image.Rectangle) image.Rectangle) []image.Rectangle {
+	nodes := opt.Highlight.Changed(old)
+	if len(nodes) == 0 {
+		return nil
+	}
+	var damage []image.Rectangle
+	list := t.DisplayList()
+	area := paint.HighlightAreas(t, opt)
+	for k := range items {
+		s := &items[k]
+		it := &list[s.index]
+		if it.Box == nil || !nodes[it.Box.Node] {
+			continue
+		}
+		sig := highlightSig(s.base, opt.Highlight, it)
+		if sig == s.sig {
+			continue
+		}
+		s.sig = sig
+		if a := area(it); !a.Empty() {
+			s.area = s.area.Union(at(s, a.Inset(-s.reach)))
+		}
+		damage = append(damage, s.area)
+	}
+	return damage
 }
 
 // replacedSig adds what a replaced element shows to its signature: the
@@ -786,6 +859,10 @@ func (s *sigHash) rect(r layout.Rect) {
 	s.f64(r.Y)
 	s.f64(r.W)
 	s.f64(r.H)
+}
+
+func (s *sigHash) color(c color.NRGBA) {
+	s.u64(uint64(c.R)<<24 | uint64(c.G)<<16 | uint64(c.B)<<8 | uint64(c.A))
 }
 
 func (s *sigHash) xform(x layout.Xform) {

@@ -12,14 +12,28 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/paint"
 )
 
 type selectionState struct {
 	obj      *js.Object
 	rangeObj *js.Object
 	r        *liveRange
-	dir      int // 0 directionless, 1 forwards, -1 backwards
-	firing   bool
+	dir      int  // 0 directionless, 1 forwards, -1 backwards
+	queued   bool // a selectionchange event
+	told     selectionTold
+
+	// what the frame shown last showed of it (highlight.go)
+	shown    *paint.Highlight
+	shownKey highlightKey
+}
+
+// selectionTold is the selection the last selectionchange event was queued
+// for.
+type selectionTold struct {
+	some bool
+	r    liveRange
+	dir  int
 }
 
 func (c *Context) docSelection() *selectionState {
@@ -54,15 +68,37 @@ func (c *Context) setSelection(r *liveRange, obj *js.Object, dir int) {
 	s.r, s.rangeObj, s.dir = r, obj, dir
 }
 
-// selectionChanged fires selectionchange at the document.
+// selectionChanged queues a selectionchange event at the document if the
+// selection changed, one for the changes until it fires.
 func (c *Context) selectionChanged() {
 	s := c.docSelection()
-	if s.firing || c.realmIfMade == nil {
+	var now selectionTold
+	if s.r != nil {
+		now = selectionTold{some: true, r: *s.r, dir: s.dir}
+	}
+	if s.told == now {
 		return
 	}
-	s.firing = true
-	defer func() { s.firing = false }()
-	c.fire(c.doc, "selectionchange", false, false)
+	s.told = now
+	if s.queued || c.realmIfMade == nil {
+		return
+	}
+	s.queued = true
+	c.queueTask(0, func() {
+		s.queued = false
+		c.fire(c.doc, "selectionchange", false, false)
+	})
+}
+
+// fieldInSelection returns the focused text control if the document's
+// selection is in it: right before it, seen from the document.
+func (c *Context) fieldInSelection(s *selectionState) *html.Node {
+	n := c.focused
+	if s.r == nil || n == nil || n.Parent == nil || !hasSelectableText(n) || !s.r.collapsed() ||
+		s.r.start != (boundary{n.Parent, nodeIndex(n)}) {
+		return nil
+	}
+	return n
 }
 
 // collapseSelection collapses the selection to (n, off).
@@ -111,6 +147,8 @@ func (c *Context) focusCaret(n *html.Node) {
 	} else {
 		c.collapseSelection(n, 0)
 	}
+	c.restartPageCaret()
+	c.selectionChanged()
 }
 
 // selectionContains implements containsNode, measuring a node by its place
@@ -133,17 +171,7 @@ func (c *Context) selectionContains(s *selectionState, n *html.Node, partial boo
 
 // selectionText is the selection's stringification: the text of its range
 // that is rendered and selectable (not in inert or non-rendered elements).
-func (c *Context) selectionText(r *liveRange) string {
-	return rangeText(r, func(t *html.Node) bool {
-		for x := t.Parent; x != nil; x = x.Parent {
-			if x.Type == html.ElementNode && x.Namespace == "" && (nonRenderedTags[x.Data] || hasAttr(x, "inert")) {
-				return false
-			}
-		}
-		p := t.Parent
-		return p == nil || p.Type != html.ElementNode || !c.isConnected(t) || c.isRendered(p)
-	})
-}
+func (c *Context) selectionText(r *liveRange) string { return c.renderedRangeText(r, true) }
 
 // ---------------------------------------------------------------------------
 // modify()
@@ -560,6 +588,11 @@ func (c *Context) installSelection() {
 		case s.r == nil:
 			return js.Str("None"), nil
 		case s.r.collapsed():
+			if n := c.fieldInSelection(s); n != nil {
+				if a, b := c.textSelection(n); a != b {
+					break
+				}
+			}
 			return js.Str("Caret"), nil
 		}
 		return js.Str("Range"), nil
@@ -792,7 +825,10 @@ func (c *Context) installSelection() {
 		if s.r == nil {
 			return js.Str(""), nil
 		}
-		return js.Str(c.selectionText(s.r)), nil
+		if n := c.fieldInSelection(s); n != nil {
+			return js.Str(c.selectedFieldText(n)), nil
+		}
+		return js.Str(c.renderedRangeText(s.r, false)), nil
 	})
 
 	// WebIDL lengths (required argument counts) of the methods.

@@ -125,7 +125,56 @@ func (c *Context) dragMoved(m MouseInit) {
 		*c.dragSlot() = nil
 		return
 	}
+	if c.page.interceptDrags {
+		c.page.emit(d.startEvent())
+		return // (DragEvent drags on)
+	}
 	c.dragIterate(m)
+}
+
+// InterceptDrags has the drags that mouse input starts reported
+// (DragStartEvent) and left to DragEvent, as CDP's Input.setInterceptDrags
+// does. It is for the event loop.
+func (p *Page) InterceptDrags(on bool) { p.interceptDrags = on }
+
+// DragEvent moves a drag that was intercepted to m ("dragEnter",
+// "dragOver"), ends it there ("drop") or cancels it ("dragCancel").
+func (c *Context) DragEvent(kind string, m MouseInit) {
+	if d := *c.dragSlot(); d == nil || !d.started {
+		return
+	}
+	switch kind {
+	case "dragEnter":
+		c.dragTo(m, false)
+	case "dragOver":
+		c.dragIterate(m)
+	case "drop":
+		c.dragIterate(m)
+		c.dragEnd(m, false)
+	case "dragCancel":
+		c.cancelDrag()
+	}
+}
+
+// startEvent reports what the drag carries.
+func (d *dragState) startEvent() DragStartEvent {
+	e := DragStartEvent{Operations: map[string]int{"none": 0, "copy": 1, "link": 2, "copyLink": 3, "move": 16,
+		"copyMove": 17, "linkMove": 18, "all": 19, "uninitialized": -1}[d.allowed]}
+	o, ok := asObj(d.items)
+	n, ok2 := arrayLen(o)
+	if !ok || !ok2 {
+		return e
+	}
+	for i := range n {
+		if it, ok := asObj(jsGet(o, strconv.Itoa(i))); ok {
+			if k, _ := stringOf(jsGet(it, "kind")); k == "string" {
+				typ, _ := stringOf(jsGet(it, "type"))
+				data, _ := stringOf(jsGet(it, "data"))
+				e.Items = append(e.Items, DragItem{typ, data})
+			}
+		}
+	}
+	return e
 }
 
 func (c *Context) startDrag(m MouseInit) bool {
@@ -203,7 +252,7 @@ func (c *Context) selectionDragAt(hit *html.Node, x, y float64) (*html.Node, str
 	if s.r == nil || s.r.collapsed() || !c.isConnected(s.r.start.node) {
 		return nil, "", false
 	}
-	in := false
+	in := c.mouse.text.inside // (the press was: selectPress)
 	for _, r := range c.rangeRects(s.r) {
 		if x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h {
 			in = true
@@ -247,7 +296,10 @@ func (c *Context) dragHit(x, y float64) dragSpot {
 
 // dragIterate runs one iteration of the processing model at the pointer's
 // position.
-func (c *Context) dragIterate(m MouseInit) {
+func (c *Context) dragIterate(m MouseInit) { c.dragTo(m, true) }
+
+// dragTo is dragIterate; without over it only enters what is there.
+func (c *Context) dragTo(m MouseInit, over bool) {
 	d := *c.dragSlot()
 	if canceled, _ := d.fire(d.atSource(m.X, m.Y), "drag", nil, "protected", "none", m); canceled {
 		d.op = "none"
@@ -272,6 +324,9 @@ func (c *Context) dragIterate(m MouseInit) {
 	d.current = hit
 	if hit.n == nil {
 		d.op = "none"
+		return
+	}
+	if !over {
 		return
 	}
 	canceled, eff := d.fire(hit, "dragover", nil, "protected", d.initialDropEffect(), m)

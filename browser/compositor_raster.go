@@ -263,6 +263,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 	if n := s.opt.Selection.Node; n != nil {
 		s.opt.Selection.Node = node(n)
 	}
+	s.opt.Highlight = opt.Highlight.Map(node)
 	cp.snap = s
 }
 

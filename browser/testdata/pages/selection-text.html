@@ -1,0 +1,23 @@
+<!DOCTYPE html><meta charset=utf-8><style>.n{user-select:none}.h{display:none}.v{visibility:hidden}.u{text-transform:uppercase}.pre{white-space:pre}.ib{display:inline-block}.f{display:flex}x-s{display:block}</style>
+<div id=T1>one   two
+ three<p>para</p>after</div>
+<div id=T2><h1>Head</h1><ul><li>item 1<li>item 2</ul><ol><li>num</ol></div>
+<div id=T3><table><tr><td>a<td>b<tr><td>c<td><p>d</p></table>x</div>
+<div id=T4>a<br>b<br><br>c<div><br></div>d</div>
+<div id=T5>keep <span class=n>none</span> <span class=h>hidden</span><span class=v>invisible</span> <span class=u>upper</span> end<div class=n>nn</div><div>q</div></div>
+<div id=T6><pre>  pre
+    formatted
+</pre>z</div>
+<div id=T7>w <span class=ib>ib one</span><span class=ib>ib two</span> <img alt=alt width=5 height=5> <button>btn</button> <input value=val> <textarea>ta</textarea> <select><option>opt<option>opt2</select> e</div>
+<div id=T8><div class=f><span>f1</span><span>f2</span></div><div>g&nbsp;h</div><a href=x>link</a><!-- c --><script>var z</script><style>q{}</style><noscript>ns</noscript> t</div>
+<div id=T9><div><div>deep</div></div><div> </div><div>next</div><section><p>p1</p><p>p2</p></section></div>
+<div id=T10>host <x-s id=xs>light</x-s> tail</div>
+<div id=T11><dl><dt>dt<dd>dd</dl><hr><blockquote>bq</blockquote><details><summary>sum</summary>body</details><details open><summary>sum</summary>body</details><fieldset><legend>leg</legend>fs</fieldset></div>
+<div id=T12 style="display:grid"><div>g1</div><div>g2</div></div>
+<div id=T13>x<span style="float:left">flo</span>y<span style="position:absolute">abs</span>z</div>
+<script type="text/plain" id=check>(() => { xs.attachShadow({mode:'open'}).innerHTML='<b>shadow</b> <slot></slot> post'; const o = []; const s = getSelection();
+for (let i = 1; i <= 13; i++) { const e = document.getElementById('T' + i); s.selectAllChildren(e); o.push(i + ' ' + JSON.stringify(String(s)) + (String(s) !== e.innerText ? '\n   it ' + JSON.stringify(e.innerText) : '')); }
+const t = (id) => { const w = document.createTreeWalker(document.getElementById(id), 4), l = []; let n; while (n = w.nextNode()) l.push(n); return l; };
+const r = (a, ai, ao, b, bi, bo) => { const x = t(a)[ai], y = t(b)[bi]; s.setBaseAndExtent(x, ao, y, bo); o.push(a + ',' + b + ' ' + JSON.stringify(String(s))); };
+r('T1', 0, 2, 'T1', 1, 2); r('T1', 0, 3, 'T1', 0, 12); r('T1', 0, 2, 'T2', 0, 2); r('T2', 0, 2, 'T3', 0, 1); r('T3', 0, 0, 'T3', 1, 1); r('T1', 1, 0, 'T1', 1, 4); r('T1', 1, 0, 'T1', 2, 0); r('T1', 0, 0, 'T9', 1, 0); r('T5', 5, 0, 'T5', 8, 1); r('T4', 0, 0, 'T4', 1, 0); r('T1', 0, 3, 'T1', 0, 6); r('T1', 0, 4, 'T1', 0, 5);
+return o.join('\n'); })()</script>

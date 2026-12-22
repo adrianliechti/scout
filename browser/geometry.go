@@ -318,10 +318,11 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string,
 		}
 		switch how {
 		case "nearest":
-			if pos >= viewStart && pos+size <= viewStart+viewSize {
+			before, after := pos < viewStart, pos+size > viewStart+viewSize
+			switch {
+			case before == after: // (all shown, or beyond both edges)
 				return viewStart
-			}
-			if pos < viewStart || size > viewSize {
+			case before == (size < viewSize):
 				return pos
 			}
 			return pos + size - viewSize
@@ -331,11 +332,31 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string,
 	// the target's box, widened by its scroll-margin, where the smooth
 	// scrolls of the scrollers in it bring it
 	var ahead [2]float64
+	// the scrollers in the target's way already scrolled, whose scrollports
+	// are what the ones around them bring into view
+	type port struct {
+		b     *html.Node
+		pad   [4]float64
+		ahead [2]float64
+	}
+	var ports []port
 	target := func() layout.Rect {
 		r := t.BoundingRect(n)
 		r.X, r.Y = r.X-ahead[0], r.Y-ahead[1]
 		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
-		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+		r = layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+		for _, p := range ports {
+			b := t.Box(p.b).ScrollBox()
+			if b == nil {
+				continue
+			}
+			v := b.PaddingBox()
+			x0, y0 := v.X+p.pad[3]-ahead[0]+p.ahead[0], v.Y+p.pad[0]-ahead[1]+p.ahead[1]
+			x1, y1 := x0+v.W-p.pad[3]-p.pad[1], y0+v.H-p.pad[0]-p.pad[2]
+			rx, ry := min(max(r.X, x0), x1), min(max(r.Y, y0), y1)
+			r = layout.Rect{X: rx, Y: ry, W: max(0, min(r.X+r.W, x1)-rx), H: max(0, min(r.Y+r.H, y1)-ry)}
+		}
+		return r
 	}
 	// alignIn aligns span [pos, pos+size) in a scrollport of viewSize at
 	// scroll position view, padded by padStart and padEnd.
@@ -403,6 +424,7 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string,
 			return
 		}
 		t = c.layoutTree()
+		ports = append(ports, port{an, p, ahead})
 		r = target()
 	}
 	if b.Fixed() {

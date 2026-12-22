@@ -159,12 +159,9 @@ func TestSelection(t *testing.T) {
 		{`(() => { const s = getSelection(), t = a.firstChild; s.setBaseAndExtent(t, 9, t, 4);
 			return [s.anchorOffset, s.focusOffset, s.direction, s.type, s.toString()].join() })()`, "9,4,backward,Range,quick"},
 		{`(() => { const s = getSelection(), t = a.firstChild; s.collapse(t, 4); s.extend(b.firstChild, 2);
-			return [s.direction, s.toString(), s.containsNode(a, true), s.containsNode(a), s.containsNode(b, true)].join() })()`, "forward,quick brown foxju,true,false,true"},
+			return [s.direction, s.toString(), s.containsNode(a, true), s.containsNode(a), s.containsNode(b, true)].join() })()`, "forward,quick brown fox\n\nju,true,false,true"},
 		{`(() => { const s = getSelection(), t = a.firstChild; s.collapse(t, 0); s.modify('move', 'forward', 'word');
 			const w = s.focusOffset; s.modify('extend', 'forward', 'character'); return w + ',' + s.toString() })()`, "3, "},
-		{`(() => { let n = 0; document.onselectionchange = () => n++; const s = getSelection();
-			s.selectAllChildren(b); s.getRangeAt(0).setStart(b, 0); s.removeAllRanges(); s.removeAllRanges();
-			document.onselectionchange = null; return n })()`, "3"},
 		// the selection's range is live
 		{`(() => { const s = getSelection(); s.collapse(a.firstChild, 10); a.firstChild.insertData(0, '>> ');
 			return s.anchorOffset })()`, "13"},

@@ -14,6 +14,7 @@ package browser
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/adrianliechti/scout/html"
 )
@@ -75,7 +76,8 @@ type cssRef struct {
 // (lowercased), a state (cssStateNames), after cssRefHost or cssRefSlotted in the arguments of
 // :host() and ::slotted(), or a dependency on the siblings (cssRefNext...).
 type cssRefIndex struct {
-	n    int // the entries of the scope that are in it
+	mu   sync.Mutex // (pages share the user agent sheet's)
+	n    int        // the entries of the scope that are in it
 	refs map[string][]cssRef
 	has  map[*selectorList][]cssRef // by the arguments of a :has()
 	// the names in rules whose subjects are in another tree than the
@@ -104,6 +106,8 @@ const (
 // for, with those added since (cssExtendScope).
 func (sc *cssScope) refIndex() *cssRefIndex {
 	ix := sc.ix
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
 	if ix.refs == nil {
 		ix.refs, ix.has, ix.wide = map[string][]cssRef{}, map[*selectorList][]cssRef{}, map[string]bool{}
 	}
@@ -223,6 +227,8 @@ func (b *cssRefBuilder) simple(s *simpleSel, comp *compoundSel, to cssReach, in 
 
 // key is the index of the places key by a name their compounds need.
 func (ix *cssRefIndex) key(key string) *cssIndex {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
 	if k := ix.byKey[key]; k != nil {
 		return k
 	}

@@ -71,6 +71,12 @@ type cssTextCollector struct {
 	lineStart    bool            // no content on the current line yet
 	pendingSpace bool            // a collapsed space waits for more text
 	prev, prev2  rune            // the last rendered characters (capitalize)
+
+	// ranged: only the bytes [from, to) of the text are wanted; mute is
+	// whether the character now is, spaceMute the space that waits
+	ranged          bool
+	from, to        int
+	mute, spaceMute bool
 }
 
 func (t *cssTextCollector) flush() {
@@ -98,7 +104,9 @@ func (t *cssTextCollector) literal(s string) {
 }
 
 func (t *cssTextCollector) put(r rune) {
-	t.sb.WriteRune(r)
+	if !t.mute {
+		t.sb.WriteRune(r)
+	}
 	t.prev2, t.prev = t.prev, r
 }
 
@@ -106,7 +114,10 @@ func (t *cssTextCollector) flushSpace() {
 	if t.pendingSpace {
 		t.pendingSpace = false
 		if !t.lineStart {
+			mute := t.mute
+			t.mute = t.spaceMute
 			t.put(' ')
+			t.mute = mute
 		}
 	}
 }
@@ -211,7 +222,9 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 			return // only the summary of a closed details is shown
 		}
 		if v := c.cssProp(parent, "visibility"); v != "visible" && v != "" {
-			return
+			// (it takes its place among the spaces)
+			t.ranged, t.from, t.to = true, 0, 0
+			defer func() { t.ranged = false }()
 		}
 		ws := c.cssWhiteSpaceCollapse(parent)
 		if cssIsFlexOrGrid(c.cssDisplay(parent)) {
@@ -318,13 +331,24 @@ func cssIsCollapsibleSpace(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f'
 }
 
+// space has a collapsible space wait for more text: the first of a run is
+// the one that shows.
+func (t *cssTextCollector) space() {
+	if !t.pendingSpace {
+		t.pendingSpace, t.spaceMute = true, t.mute
+	}
+}
+
 // text appends the text of a text node after white-space processing and
 // text-transform.
 func (t *cssTextCollector) text(s, collapse, transform string) {
 	if s == "" {
 		return
 	}
-	for _, r := range s {
+	for i, r := range s {
+		if t.ranged {
+			t.mute = i < t.from || i >= t.to
+		}
 		switch collapse {
 		case "preserve":
 			if r == '\r' {
@@ -342,7 +366,7 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 				continue
 			}
 			if cssIsCollapsibleSpace(r) {
-				t.pendingSpace = true
+				t.space()
 				continue
 			}
 		case "preserve-spaces":
@@ -355,7 +379,7 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 			continue
 		default:
 			if cssIsCollapsibleSpace(r) {
-				t.pendingSpace = true
+				t.space()
 				continue
 			}
 		}
@@ -363,6 +387,7 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 		t.emit(r, transform)
 		t.lineStart = false
 	}
+	t.mute = false
 }
 
 // emit writes one character with text-transform applied.

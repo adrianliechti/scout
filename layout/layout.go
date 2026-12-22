@@ -1127,6 +1127,15 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		return nil
 	}
 	var out []Rect
+	if len(b.Frags) > 0 {
+		// collapsed spaces before the text are at its start
+		first := b.Frags[0].Start
+		for _, f := range b.Frags[1:] {
+			first = min(first, f.Start)
+		}
+		start = max(start, first)
+		end = max(end, start)
+	}
 	for _, f := range b.Frags {
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue

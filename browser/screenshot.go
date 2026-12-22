@@ -181,7 +181,7 @@ func (p *Page) DeviceScaleFactor() float64 {
 
 // screenshot paints the document on the event loop.
 func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image) (*image.RGBA, error) {
-	c.page.paintingFrames = true
+	c.page.paintingFrames, c.page.liveFrame = true, false
 	defer func() { c.page.paintingFrames = false }()
 	c.mergeImages(fetched)
 	c.sampleImages(time.Now(), 0)
@@ -238,6 +238,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	opt.MediaControls = c.mediaControls
 	opt.Checked = c.isChecked
 	opt.Selection = selection
+	opt.Highlight = c.highlight(false)
 	return paint.Paint(tree, opt), nil
 }
 
@@ -354,6 +355,8 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		URLImage:      ly.paintable,
 		MediaControls: cc.mediaControls,
 		Checked:       cc.isChecked,
+		Selection:     cc.fieldSelection(c.page.liveFrame),
+		Highlight:     cc.highlight(c.page.liveFrame),
 	})
 }
 

@@ -92,6 +92,8 @@ type Page struct {
 	hiddenGen      int
 	throttled      bool
 	effects        []*Context              // with style sheets that declare animations or transitions (checkLayouts)
+	interceptDrags bool                    // drags are reported, not run (dnd.go)
+	liveFrame      bool                    // the frame being painted shows the caret
 	paintingFrames bool                    // child frames show at their size now (frameViewport)
 	frameCost      float64                 // ms of processor time a frame that changes takes, lately (cssUnseen)
 	observing      []*Context              // the contexts with observers of their layout (observe.go)
