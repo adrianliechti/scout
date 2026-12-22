@@ -224,10 +224,11 @@ func (z *Tokenizer) unread(f *feed) {
 
 // Parser is an incremental HTML parser.
 type Parser struct {
-	p    *parser
-	f    *feed
-	done bool
-	err  error
+	p     *parser
+	f     *feed
+	done  bool
+	pause bool // (Pause)
+	err   error
 }
 
 // NewParser returns an incremental parser for a document.
@@ -343,6 +344,7 @@ func (ps *Parser) PumpLimit(max int) (script *Node, paused bool) {
 			script, paused = nil, false
 		}
 	}()
+	ps.pause = false
 	for count := 0; !ps.done; count++ {
 		if max > 0 && count >= max {
 			return nil, true
@@ -369,9 +371,16 @@ func (ps *Parser) PumpLimit(max int) (script *Node, paused bool) {
 			p.scriptEnded = nil
 			return s, false
 		}
+		if ps.pause {
+			return nil, true
+		}
 	}
 	return nil, false
 }
+
+// Pause has PumpLimit stop after the token that it parses now, as after
+// max tokens.
+func (ps *Parser) Pause() { ps.pause = true }
 
 // OpenElements returns the stack of open elements.
 func (ps *Parser) OpenElements() []*Node { return ps.p.oe }

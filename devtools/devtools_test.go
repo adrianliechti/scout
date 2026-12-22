@@ -630,6 +630,9 @@ func TestHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, msg, err := ws.Read(ctx)
+	for err == nil && strings.HasPrefix(string(msg), `[{"method":`) && !strings.Contains(string(msg), `{"id":1,`) {
+		_, msg, err = ws.Read(ctx) // (an event of the page came first)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

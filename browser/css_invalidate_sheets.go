@@ -180,8 +180,13 @@ func cssScopeDiff(a, b *cssScope) (added, removed []int, ok bool) {
 	}
 	kept := make([]bool, len(x)-end-start)
 	rank := map[int]int{} // the ranks in b of the layers of a
+	var la, lb *cssLayer  // the last ones looked at
 	shared := func(i, j int) {
-		ra, rb := x[i].layer.rank, y[j].layer.rank
+		if x[i].layer == la && y[j].layer == lb {
+			return
+		}
+		la, lb = x[i].layer, y[j].layer
+		ra, rb := la.rank, lb.rank
 		if r, seen := rank[ra]; seen && r != rb {
 			ok = false
 		}

@@ -524,11 +524,13 @@ func (c *Context) runDeferredGen(list []*scriptRun, then func(), gen int) {
 	}
 	r := list[0]
 	c.whenScriptReady(r, func() {
-		if c.disposed || c.parseGen != gen {
-			return
-		}
-		c.executeScript(r)
-		c.runDeferredGen(list[1:], then, gen)
+		c.cssWhenUnblocked(func() {
+			if c.disposed || c.parseGen != gen {
+				return
+			}
+			c.executeScript(r)
+			c.runDeferredGen(list[1:], then, gen)
+		})
 	})
 }
 
@@ -779,7 +781,7 @@ func (c *Context) prepareScript(n *html.Node) {
 			c.scriptOrdered(r)
 		}
 	default:
-		if parserInserted && c.sp != nil && len(c.cssScriptBlocking()) > 0 {
+		if parserInserted && c.sp != nil && c.cssBlocksScripts() {
 			// A style sheet blocks scripts: the inline script waits for it
 			// as the pending parsing-blocking script.
 			c.sp.blocking = r

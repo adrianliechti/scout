@@ -97,8 +97,9 @@ type cssState struct {
 
 	ruleSeq    int
 	registered map[string]*cssRegProp
-	delays     int // load-event delays held by style sheet loads
-	inflight   int // style sheet downloads not applied yet (css_link.go)
+	delays     int      // load-event delays held by style sheet loads
+	inflight   int      // style sheet downloads not applied yet (css_link.go)
+	waiting    []func() // for the sheets that block scripts (cssWhenUnblocked)
 	anim       *cssAnimState
 	animRules  bool     // a sheet or style attribute declares animations
 	transRules bool     // a sheet or style attribute declares transitions (css_anim.go)
@@ -350,7 +351,6 @@ func cssStyleTypeOK(n *html.Node) bool {
 // cssOwnerSheets lists the sheets of a tree root in order: <style> and
 // <link> sheets in tree order, then adopted sheets.
 func (c *Context) cssOwnerSheets(root *html.Node) []*cssSheet {
-	c.cssSettle()
 	if root == nil {
 		return nil
 	}
@@ -438,31 +438,88 @@ func (l *cssLayer) assignRanks(next *int) {
 }
 
 type cssEntry struct {
+	*cssSelInfo
+	block *cssDeclBlock
+	order int
+	layer *cssLayer
+	scope *cssScopeCond
+	cq    *cssContainerCond
+	base  *url.URL
+	ua    bool
+}
+
+// cssSelInfo is what follows from a selector alone, in whichever scope its
+// rule is compiled (cssComplexSel.info).
+type cssSelInfo struct {
 	sel      *cssComplexSel
-	compiled *selectorList
+	compiled *selectorList // nil: the selector is invalid
 	spec     cssSpecificity
 	pseudo   string
-	block    *cssDeclBlock
-	order    int
-	layer    *cssLayer
 	state    bool
-	ua       bool
 	host     bool // the selector can match the shadow host (from its own tree)
-	slotted  *cssComplexSel
+	hostCtx  bool // it has a :host-context()
+	// how the selector of a rule in @scope depends on the scoping root
+	usesScope    bool // it has a :scope
+	scopeSubject bool // only the scoping root itself can match
+	slotted      *cssComplexSel
 	// of a ::slotted() rule: what the slotted element matches (nil: nothing);
 	// of a ::part() rule, the names of the part, and what it matches (nil:
 	// anything). The slot, or the host of the part, matches compiled.
 	slotArg  *selectorList
 	part     []string
 	partSel  *selectorList
-	scope    *cssScopeCond
-	cq       *cssContainerCond
-	base     *url.URL
-	starting bool
 	anc      []uint64 // features needed among the ancestors (css_match.go)
-	// how the selector of a rule in @scope depends on the scoping root
-	usesScope    bool // it has a :scope
-	scopeSubject bool // only the scoping root itself can match
+	features cssFeatures
+	keys     []string // of a rule not in @scope (cssComplexSel.keys)
+	has      []cssHasAnchor
+}
+
+// info returns the facts about the selector (cached).
+func (cs *cssComplexSel) info() *cssSelInfo {
+	if cs.facts != nil {
+		return cs.facts
+	}
+	e := &cssSelInfo{sel: cs}
+	cs.facts = e
+	text := cs.matchText()
+	compiled, err := compileSelector(text)
+	if err != nil {
+		return e
+	}
+	e.compiled, e.pseudo = compiled, cs.pseudoElement()
+	e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
+	e.anc = cssAncestorHashes(compiled)
+	e.spec = cs.specificity(0)
+	if len(compiled.sels) == 1 {
+		// the selector engine drops the invalid arguments of :is() and
+		// :where()
+		x := compiled.sels[0].spec
+		e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)).add(cs.omittedSpec())
+	}
+	if strings.Contains(strings.ToLower(text), ":defined") {
+		cssUsesDefined.Store(true)
+	}
+	e.state = cs.stateDependent()
+	for _, comp := range cs.compounds {
+		for _, s := range comp.simples {
+			if s.kind == cssSelPseudo && (s.name == "host" || s.name == "host-context") {
+				e.host = true
+			}
+			if strings.Contains(s.text, ":host-context") {
+				e.hostCtx = true
+			}
+		}
+	}
+	if pe, rest := cs.elsewhere(); pe != nil {
+		e.compileElsewhere(cs, pe, rest)
+	}
+	e.features = cssSelFeatures(compiled)
+	if e.part == nil && e.slotted != nil {
+		e.features |= cssSelFeatures(e.slotArg)
+	}
+	e.keys = cs.keys(false)
+	e.has = cssCollectHas(compiled, &cssHasAnchor{}, nil)
+	return e
 }
 
 type cssScopeCond struct {
@@ -505,6 +562,7 @@ type cssScope struct {
 	key     string
 	stale   bool
 	media   []cssMediaUse // the media queries around the rules (css_viewport.go)
+	order   int           // of the last rule in the cascade
 }
 
 // pin has the styles stay valid until unpin: nothing changes meanwhile.
@@ -516,7 +574,6 @@ func (c *Context) cssValidateCache() *cssState {
 	if c.css != nil && c.css.pinned {
 		return c.css // a layout pass: nothing changes meanwhile
 	}
-	c.cssSettle()
 	st := c.cssState()
 	vw, vh := c.viewport()
 	key := cssCacheKey{css: st.resets, focused: c.focused, hovered: c.hovered,
@@ -715,7 +772,9 @@ func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
 		sc = &cp
 		sc.root, sc.stale = root, false
 	} else {
-		sc = cssCompileScope(c, root, sheets, false)
+		if sc = c.cssExtendScope(st, old, sheets, key); sc == nil {
+			sc = cssCompileScope(c, root, sheets, false)
+		}
 		sc.key = key
 		c.cssForgetScopes(st)
 		if st.compiled == nil {
@@ -797,15 +856,47 @@ type cssCompiler struct {
 func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *cssScope {
 	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs(), ix: &cssRefIndex{}}
 	cc := &cssCompiler{c: c, sc: sc, ua: ua}
+	cc.addSheets(sheets)
+	return sc
+}
+
+// cssExtendScope compiles the rules of sheets by adding to those of old,
+// whose sheets they are but for more at the end: a page whose body has a
+// style sheet for each of its parts gets them one after the other. It
+// returns nil if that is not what changed. old can't be used any more.
+func (c *Context) cssExtendScope(st *cssState, old *cssScope, sheets []*cssSheet, key string) *cssScope {
+	if old == nil || old.key == "" || len(old.sheets) >= len(sheets) || !strings.HasPrefix(key, old.key) || st.compiled[old.key] == nil {
+		return nil
+	}
+	for _, sc := range st.scopes {
+		if sc != old && sc.key == old.key {
+			return nil // (it shares the rules)
+		}
+	}
+	delete(st.compiled, old.key)
+	sc := new(cssScope)
+	*sc = *old
+	sc.stale = false
+	if old.ancFeat != nil {
+		// (the filters made before don't have the features to come)
+		sc.ancFeat = &cssAncFeat{m: old.ancFeat.m}
+	}
+	cc := &cssCompiler{c: c, sc: sc, order: sc.order}
+	cc.addSheets(sheets[len(old.sheets):])
+	return sc
+}
+
+// addSheets adds the rules of sheets after those there are.
+func (cc *cssCompiler) addSheets(sheets []*cssSheet) {
 	for _, s := range sheets {
 		if s.disabled || !cc.mediaMatches(s.media) {
 			continue
 		}
-		cc.addRules(s.rules, s, sc.layers, nil, nil, 0)
+		cc.addRules(s.rules, s, cc.sc.layers, nil, nil, 0)
 	}
 	next := 0
-	sc.layers.assignRanks(&next)
-	return sc
+	cc.sc.layers.assignRanks(&next)
+	cc.sc.order = cc.order
 }
 
 func (cc *cssCompiler) addRules(rules []*cssRule, sheet *cssSheet, layer *cssLayer, parents []*cssComplexSel, scope *cssScopeCond, depth int) {
@@ -981,6 +1072,7 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 			}
 		}
 	}
+	animates := !cc.ua && cssBlockAnimates(b)
 	var base *url.URL
 	if sheet != nil && !sheet.ua {
 		// (once per sheet: the document base URL is looked up in the tree)
@@ -994,56 +1086,29 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 	}
 	for _, cs := range sels {
-		text, compiled, err := cs.compiled()
-		if err != nil {
+		info := cs.info()
+		if info.compiled == nil {
 			continue
 		}
-		e := &cssEntry{sel: cs, compiled: compiled, pseudo: cs.pseudoElement(), block: b, order: cc.order,
-			layer: layer, ua: cc.ua, scope: scope, base: base, cq: cc.cq}
-		if scope != nil {
-			e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
-		}
-		cc.sc.features |= cssSelFeatures(compiled)
-		cc.sc.refs.add(compiled)
-		cc.sc.collectHas(compiled)
-		e.anc = cssAncestorHashes(compiled)
+		e := &cssEntry{cssSelInfo: info, block: b, order: cc.order, layer: layer, ua: cc.ua, scope: scope, base: base, cq: cc.cq}
+		cc.sc.features |= e.features
+		cc.sc.refs.add(e.compiled)
+		cc.sc.hasAnchors = append(cc.sc.hasAnchors, e.has...)
+		cc.sc.hasState = cc.sc.hasState || e.state
+		cc.sc.hostCtx = cc.sc.hostCtx || e.hostCtx
 		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
 			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
 		}
 		for _, h := range e.anc {
 			cc.sc.ancFeat.m[h] = struct{}{}
 		}
-		e.spec = cs.specificity(0)
-		if len(compiled.sels) == 1 {
-			// the selector engine drops the invalid arguments of :is() and
-			// :where()
-			x := compiled.sels[0].spec
-			e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)).add(cs.omittedSpec())
-		}
-		if strings.Contains(strings.ToLower(text), ":defined") {
-			cssUsesDefined.Store(true)
-		}
-		e.state = cs.stateDependent()
-		if e.state {
-			cc.sc.hasState = true
-		}
-		for _, comp := range cs.compounds {
-			for _, s := range comp.simples {
-				if s.kind == cssSelPseudo && (s.name == "host" || s.name == "host-context") {
-					e.host = true
-				}
-				if strings.Contains(s.text, ":host-context") {
-					cc.sc.hostCtx = true
-				}
-			}
-		}
-		if pe, rest := cs.elsewhere(); pe != nil {
-			e.compileElsewhere(cs, pe, rest)
-		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
-		keys := cs.keys(scope != nil)
-		if !cc.ua && cssBlockAnimates(b) {
+		keys := e.keys
+		if scope != nil {
+			keys = cs.keys(true)
+		}
+		if animates {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
 			if e.slotted != nil || e.part != nil || e.host {
 				cc.sc.anim.add("", idx) // the key is not the element's
@@ -1057,7 +1122,6 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 			continue
 		}
 		if e.slotted != nil {
-			cc.sc.features |= cssSelFeatures(e.slotArg)
 			cc.sc.refs.add(e.slotArg)
 			cc.sc.slotted = append(cc.sc.slotted, idx)
 			continue
@@ -2029,7 +2093,7 @@ func (cs *cssComplexSel) omittedSpec() cssSpecificity {
 // compileElsewhere compiles what the elements that the ::slotted() or
 // ::part() pe of cs stands for match: its argument, and the pseudo-classes
 // rest after it.
-func (e *cssEntry) compileElsewhere(cs *cssComplexSel, pe *cssSimpleSel, rest []cssSimpleSel) {
+func (e *cssSelInfo) compileElsewhere(cs *cssComplexSel, pe *cssSimpleSel, rest []cssSimpleSel) {
 	var comp cssCompound
 	if pe.name == "slotted" {
 		e.slotted = cs

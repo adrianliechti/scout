@@ -49,8 +49,12 @@ type liveParser struct {
 	onDone  func()        // called once the input is parsed and nothing is pending
 	writing int           // >0 while document.write() feeds markup
 	waiting bool          // the pending parsing-blocking script is downloading
-	waitGen int           // counts the waits: a stale wake-up is ignored
-	posted  bool          // a task resumes the parser
+	// sheetWait: the parser inserted a style sheet in the body, which it is
+	// to wait for (cssPauseParser)
+	sheetWait bool
+	yields    bool // it goes on from another task after the pending script
+	waitGen   int  // counts the waits: a stale wake-up is ignored
+	posted    bool // a task resumes the parser
 
 	// inputs counts the writes to the input; specInputs is its value when
 	// the speculative parser last ran (specced), over the same input when
@@ -134,7 +138,7 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 		if isTag(r, "template") && c.templateContent.get(r) == nil {
 			c.setTemplateContent(r, c.newTemplateContent(r))
 		}
-		if !lp.fragment && isTag(r, "link") {
+		if !lp.fragment && isTag(r, "link", "style") {
 			c.parserLinks.set(r, true)
 		}
 		if isScriptElement(r) {
@@ -406,6 +410,9 @@ func (lp *liveParser) flushText() {
 			prev = t.ref.PrevSibling
 		}
 		t.parent.InsertBefore(t.n, t.ref)
+		if isTag(t.parent, "style") {
+			c.cssStyleImports(t.parent, t.data)
+		}
 		c.queueMutation(mutationRecord{typ: "childList", target: t.parent, added: []*html.Node{t.n}, prev: prev, next: t.ref})
 		c.afterInsert([]*html.Node{t.n})
 	})
@@ -450,7 +457,18 @@ func (lp *liveParser) run() {
 			lp.withParser(func() { c.runBlocking(b) })
 			lp.scriptDepth--
 			lp.ps.LeaveScript()
+			if lp.yields {
+				lp.yields = false
+				lp.postResume()
+				return
+			}
 			continue
+		}
+		if lp.sheetWait {
+			if lp.scriptDepth > 0 || lp.wait() {
+				return // (a nested write: the outer parser waits)
+			}
+			lp.sheetWait = false
 		}
 		if lp.main && lp.scriptDepth == 0 && c.page.pendingNav != nil {
 			// A navigation replaces the document after this task: parsing
@@ -464,6 +482,9 @@ func (lp *liveParser) run() {
 		}
 		s, paused := lp.ps.PumpLimit(budget)
 		lp.flushText()
+		if paused && lp.sheetWait && !lp.stopped {
+			continue
+		}
 		if paused && !lp.stopped {
 			if lp.main {
 				// the preload scanner reads the rest of a long document
@@ -511,21 +532,21 @@ func (lp *liveParser) postResume() {
 	})
 }
 
-// wait reports whether the pending parsing-blocking script has to wait:
-// for its download, or for style sheets that block scripts. The event loop
+// wait reports whether the pending parsing-blocking script, or the parser
+// after a style sheet in the body, has to wait: for the script's download,
+// or for style sheets that block scripts. The event loop
 // runs meanwhile, and a task resumes the parser once they arrived.
 func (lp *liveParser) wait() bool {
 	c := lp.c
 	var pending []chan struct{}
-	if f := lp.blocking.fetch; f != nil {
+	if b := lp.blocking; b != nil && b.fetch != nil {
 		select {
-		case <-f.done:
+		case <-b.fetch.done:
 		default:
-			pending = append(pending, f.done)
+			pending = append(pending, b.fetch.done)
 		}
 	}
-	pending = append(pending, c.cssScriptBlocking()...)
-	if len(pending) == 0 {
+	if len(pending) == 0 && !c.cssBlocksScripts() {
 		return false
 	}
 	if lp.waiting {
@@ -536,6 +557,9 @@ func (lp *liveParser) wait() bool {
 	}
 	lp.waiting = true
 	lp.waitGen++
+	if len(pending) == 0 {
+		return true // (cssArrived wakes it)
+	}
 	gen := lp.waitGen
 	p := c.page
 	go func() {

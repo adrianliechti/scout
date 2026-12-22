@@ -109,6 +109,10 @@ func (c *Context) framesRevision(depth int) uint64 {
 		if cc == nil || cc.disposed || c.lyBox(f.element) == nil {
 			continue
 		}
+		if cc.renderBlocked() {
+			mix(1)
+			continue
+		}
 		mix(uint64(reflect.ValueOf(cc.layoutTree()).Pointer()))
 		x, y := cc.windowScroll()
 		mix(math.Float64bits(x))

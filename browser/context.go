@@ -274,7 +274,7 @@ type docState struct {
 	currentScript  *html.Node
 	startedScripts nodeMap[bool]
 	parserScripts  nodeMap[bool]
-	parserLinks    nodeMap[bool] // <link> elements the document's parser created (css_link.go)
+	parserLinks    nodeMap[bool] // <link> and <style> elements the document's parser created (css_link.go)
 	// renderBlocked's answer at DOM version renderBlockVer (render_blocking.go)
 	renderBlockVer                 int
 	renderBlockSet, renderBlockVal bool

@@ -63,8 +63,30 @@ func (p *Page) Screenshot(ctx context.Context, o ScreenshotOptions) ([]byte, err
 	return paint.EncodeBytes(img, o.Format, o.Quality)
 }
 
+// sheetsArrived waits for the style sheets that rendering waits for: until
+// they are there, there is nothing to show.
+func (p *Page) sheetsArrived(ctx context.Context) error {
+	for start := time.Now(); time.Since(start) < renderBlockTimeout*time.Millisecond; {
+		wait := false
+		if err := p.Do(func(c *Context) { wait = c != nil && c.cssRenderBlocking() }); err != nil || !wait {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-p.closed:
+			return ErrPageClosed
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
 // ScreenshotImage renders the page into an image.
 func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image.RGBA, error) {
+	if err := p.sheetsArrived(ctx); err != nil {
+		return nil, err
+	}
 	// 1. lay out and list the images to fetch and the fonts loading
 	var reqs []paintedImage
 	var loads []<-chan struct{}
@@ -302,7 +324,7 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		return nil
 	}
 	f := c.frameOf(n)
-	if f == nil || f.ctx == nil || f.ctx.disposed {
+	if f == nil || f.ctx == nil || f.ctx.disposed || f.ctx.renderBlocked() {
 		return nil
 	}
 	b := c.layoutTree().Box(n)

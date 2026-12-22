@@ -16,11 +16,17 @@ const renderBlockTimeout = 10000
 // animation frame callbacks. A document is render-blocked while its parser
 // has not reached <body>, and while the parser has yet to reach the target
 // of a connected <link rel=expect blocking=render> (a target that is not an
-// element, such as "#top", blocks until parsing ends), for at most
-// renderBlockTimeout. Other render-blocking resources (style sheets and
-// scripts) are not tracked.
+// element, such as "#top", blocks until parsing ends), and while style
+// sheets of the head load that the parser inserted, or that say so with
+// blocking=render; for at most renderBlockTimeout.
 func (c *Context) renderBlocked() bool {
-	if c.mainParser == nil || c.disposed || c.now() > renderBlockTimeout {
+	if c.disposed || c.now() > renderBlockTimeout {
+		return false
+	}
+	if c.cssRenderBlocking() {
+		return true
+	}
+	if c.mainParser == nil {
 		return false
 	}
 	if docBody(c.doc) == nil {

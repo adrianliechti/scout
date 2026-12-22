@@ -280,7 +280,8 @@ func (c *Context) cssInserted(n *html.Node) {
 		switch e.Data {
 		case "style":
 			if cssStyleTypeOK(e) {
-				c.cssQueueEvent(e, "load", nil)
+				c.cssStyleImports(e, cssChildText(e))
+				c.cssStyleLoaded(e)
 			}
 		case "link":
 			c.cssLinkInserted(e)

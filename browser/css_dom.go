@@ -1114,6 +1114,37 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	return s
 }
 
+// cssStyleImports starts loading what the text of the <style> element n
+// imports: nothing may ask for its sheet for a while.
+func (c *Context) cssStyleImports(n *html.Node, text string) {
+	if strings.Contains(text, "@import") && c.isConnected(n) {
+		c.cssStyleSheetFor(n)
+	}
+}
+
+// cssStyleLoaded fires load at the <style> element n in a task, or error,
+// once the sheets that it imports have loaded.
+func (c *Context) cssStyleLoaded(n *html.Node) {
+	p := c.page
+	if p == nil {
+		return
+	}
+	p.requestStarted()
+	c.cssDelayLoad()
+	c.post(func() {
+		if c.disposed {
+			p.requestFinished()
+			return
+		}
+		c.cssWhenImported(c.cssState().elemSheets[n], func(ok bool) {
+			defer p.requestFinished()
+			defer c.cssUndelayLoad()
+			c.fire(n, map[bool]string{true: "load", false: "error"}[ok], false, false)
+			c.microtaskCheckpoint()
+		})
+	})
+}
+
 // cssChildText is the concatenation of an element's text node children.
 func cssChildText(n *html.Node) string {
 	var sb strings.Builder

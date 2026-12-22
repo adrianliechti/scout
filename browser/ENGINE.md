@@ -25,7 +25,9 @@ frames and its workers all run on it.
 ## Styles
 
 - The style sheets of each tree (the document, each shadow root) compile to
-  a `cssScope`. It is kept while they stay the same (`cssScopeKey`). A sheet
+  a `cssScope`. It is kept while they stay the same (`cssScopeKey`), and
+  extended when others come after them (`cssExtendScope`); what follows from
+  a selector alone stays with the selector (`cssSelInfo`). A sheet
   that comes, goes or changes marks its tree only (`cssTreeChanged`):
   a shadow tree's drops the styles of its host's subtree, the document's
   drops all. `cssChanged` is for changes that no rule or computed value
@@ -233,6 +235,15 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   density, again when the viewport or the density changes. The whole
   response body is fetched before parsing starts. XML documents are still parsed whole and
   replayed node by node (`loadTree`).
+- **Style sheets that load** (css_link.go) never block the event loop: a
+  script that measures sees the page without them. The scripts after a sheet
+  the parser inserted wait for it (`cssBlocksScripts`: parsing-blocking and
+  deferred ones), the parser waits at one in the body (`cssPauseParser`), and
+  the page is not rendered before those of its head are there
+  (`cssRenderBlocking`); a sheet blocks as long as those it imports. As the
+  last one arrives, `cssArrived` has these go on, each in a task, and then
+  fires the load event. A frame that is not to be rendered yet leaves its
+  place empty.
 - **Classic page scripts** run with `Realm.RunScript`. They are compiled per
   runtime, so page code does not intern names in the process-global atom
   table. The platform's own files (`polyfillFiles`) are compiled once, on

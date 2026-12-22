@@ -75,9 +75,9 @@ type cssRef struct {
 // (lowercased), a state (cssStateNames), after cssRefHost or cssRefSlotted in the arguments of
 // :host() and ::slotted(), or a dependency on the siblings (cssRefNext...).
 type cssRefIndex struct {
-	built bool
-	refs  map[string][]cssRef
-	has   map[*selectorList][]cssRef // by the arguments of a :has()
+	n    int // the entries of the scope that are in it
+	refs map[string][]cssRef
+	has  map[*selectorList][]cssRef // by the arguments of a :has()
 	// the names in rules whose subjects are in another tree than the
 	// element, or that may match anything when they change
 	wide map[string]bool
@@ -101,15 +101,17 @@ const (
 )
 
 // refIndex returns the index of the scope's rules, made when first asked
-// for.
+// for, with those added since (cssExtendScope).
 func (sc *cssScope) refIndex() *cssRefIndex {
 	ix := sc.ix
-	if ix.built {
-		return ix
+	if ix.refs == nil {
+		ix.refs, ix.has, ix.wide = map[string][]cssRef{}, map[*selectorList][]cssRef{}, map[string]bool{}
 	}
-	ix.built = true
-	ix.refs, ix.has, ix.wide = map[string][]cssRef{}, map[*selectorList][]cssRef{}, map[string]bool{}
-	for i, e := range sc.entries {
+	if ix.n < len(sc.entries) {
+		ix.byKey = nil
+	}
+	for ; ix.n < len(sc.entries); ix.n++ {
+		i, e := ix.n, sc.entries[ix.n]
 		b := cssRefBuilder{ix: ix, entry: i, wide: e.slotted != nil || e.part != nil}
 		b.list(e.compiled, cssReach{}, "")
 		for cond := e.scope; cond != nil; cond = cond.parent {

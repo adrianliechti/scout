@@ -45,22 +45,26 @@ const cssMaxNesting = 32
 
 // cssSheet is a CSSStyleSheet.
 type cssSheet struct {
-	c           *Context
-	rules       []*cssRule   // (scripts get those of own())
-	contents    *cssContents // set while other sheets may share the rules (css_contents.go)
-	rev         int          // changes of the rules and of disabled (cssSheetChanged)
-	ownerNode   *html.Node
-	ownerRule   *cssRule
-	href        string
-	hasHref     bool
-	base        *url.URL
-	media       *cssMediaList
-	title       string
-	disabled    bool
-	constructed bool
-	ua          bool
-	quirks      bool // owned by a quirks mode document
-	alternate   bool
+	c         *Context
+	rules     []*cssRule   // (scripts get those of own())
+	contents  *cssContents // set while other sheets may share the rules (css_contents.go)
+	rev       int          // changes of the rules and of disabled (cssSheetChanged)
+	ownerNode *html.Node
+	ownerRule *cssRule
+	href      string
+	hasHref   bool
+	base      *url.URL
+	media     *cssMediaList
+	title     string
+	disabled  bool
+	// what waits for the sheets that an element's sheet imports, and
+	// whether one failed (cssWhenImported)
+	onImported   []func(ok bool)
+	importFailed bool
+	constructed  bool
+	ua           bool
+	quirks       bool // owned by a quirks mode document
+	alternate    bool
 	// adopters are the documents/shadow roots whose adoptedStyleSheets hold it
 	obj      *js.Object
 	rulesObj *js.Object
