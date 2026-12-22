@@ -1285,10 +1285,14 @@ func (st *cssState) moveStale(n *html.Node) bool {
 		st.stalePseudo = map[*html.Node]map[string]*cssElemStyle{}
 	}
 	if es != nil {
+		es.dropped = true
 		st.staleStyles[n] = es
 		delete(st.styles, n)
 	}
 	if ps != nil {
+		for _, es := range ps {
+			es.dropped = true
+		}
 		st.stalePseudo[n] = ps
 		delete(st.pseudoStyles, n)
 	}
@@ -1341,6 +1345,7 @@ func (st *cssState) dropForRules() {
 				befores = make(map[*html.Node]*cssElemStyle, len(st.styles)+len(st.staleStyles))
 			}
 			if befores[n] == nil {
+				es.dropped = true
 				befores[n] = es
 			}
 		}

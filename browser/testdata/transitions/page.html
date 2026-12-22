@@ -1,0 +1,11 @@
+<!DOCTYPE html><style id=s0>
+:root { --bg: rgb(255, 255, 255); --fg: rgb(0, 0, 0); --gap: 4px }
+.dark { --bg: rgb(0, 0, 0); --fg: rgb(255, 255, 255) }
+.big { font-size: 20px } .wide { letter-spacing: 3px } .tight { --gap: 9px }
+.t { transition: all 10s linear } .tc { transition: color 10s } .tp { transition: padding 10s, background-color 10s }
+#a { background-color: var(--bg); color: var(--fg); padding: var(--gap) }
+#b { width: 2em; border: 1px solid currentcolor }
+#c { padding: 1em; background: var(--bg) }
+#d { inline-size: 3em } #f { color: inherit }
+.off * { transition: none !important }
+</style><body><div id=p><div id=q><div id=a class=t>a</div><div id=b class=t>b</div><div id=c class=tp>c</div><div id=d class=t>d<i id=e class=tc>e</i></div><div id=f class=t>f</div></div></div>

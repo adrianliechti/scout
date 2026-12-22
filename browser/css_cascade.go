@@ -1246,6 +1246,7 @@ type cssElemStyle struct {
 	base       []cssMatched  // the matched declarations without the effects (css_anim.go), when it has some
 	vals       *cssVals      // computed values, maybe shared (cssShare)
 	parent     *cssElemStyle // the inherited style (cssParentStyle) when matched
+	dropped    bool          // no longer the element's style: it inherits from parent, whatever the element inherits now
 	inProgress []string      // the properties being computed (cycles), innermost last
 }
 
@@ -1329,6 +1330,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 	}
 	if old != nil && st.reuseStyle(old, es) {
 		old.parent, old.matched, old.base = es.parent, es.matched, es.base // (the rules' order may be another)
+		old.dropped = false
 		st.putStyle(old)
 		return old
 	}
@@ -1377,23 +1379,35 @@ func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
 }
 
 // cssSameMatched reports whether two lists have the same declarations in the
-// same order of the cascade. A sheet more or less gives the rules of the
-// others another number and rank (cssMatched.order and layer); each list is
-// in the rules' order.
+// same order of the cascade.
 func cssSameMatched(a, b []cssMatched) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	layers := true
 	for i := range a {
-		x, y := &a[i], &b[i]
-		if x.block != y.block || x.ua != y.ua || x.ctx != y.ctx || x.inline != y.inline || x.spec != y.spec || x.anim != y.anim ||
-			x.prox != y.prox || x.base != y.base && (x.base == nil || y.base == nil || *x.base != *y.base) {
+		if !a[i].same(&b[i]) {
 			return false
 		}
-		layers = layers && x.layer == y.layer
 	}
-	if layers {
+	return cssSameLayers(a, b)
+}
+
+// same reports whether two lists of declarations have the same one in m and
+// x. A sheet more or less gives the rules of the others another number and
+// rank (order and layer). Each list is in the rules' order.
+func (m *cssMatched) same(x *cssMatched) bool {
+	return m.block == x.block && m.ua == x.ua && m.ctx == x.ctx && m.inline == x.inline && m.spec == x.spec && m.anim == x.anim &&
+		m.prox == x.prox && (m.base == x.base || m.base != nil && x.base != nil && *m.base == *x.base)
+}
+
+// cssSameLayers reports whether the layers of the declarations of two lists
+// of the same length are in the same order.
+func cssSameLayers(a, b []cssMatched) bool {
+	i := 0
+	for i < len(a) && a[i].layer == b[i].layer {
+		i++
+	}
+	if i == len(a) {
 		return true
 	}
 	for i := range a {
@@ -1404,6 +1418,44 @@ func cssSameMatched(a, b []cssMatched) bool {
 		}
 	}
 	return true
+}
+
+// cssMatchedDiff returns the declarations of a that b does not have and
+// those of b that a does not have: all of both when those they share are in
+// another order.
+func cssMatchedDiff(a, b []cssMatched) []*cssMatched {
+	var out []*cssMatched
+	var as, bs []cssMatched // the shared ones
+	j := 0
+	for i := range a {
+		k := j
+		for k < len(b) && !a[i].same(&b[k]) {
+			k++
+		}
+		if k == len(b) {
+			out = append(out, &a[i])
+			continue
+		}
+		for ; j < k; j++ {
+			out = append(out, &b[j])
+		}
+		as, bs = append(as, a[i]), append(bs, b[k])
+		j = k + 1
+	}
+	for ; j < len(b); j++ {
+		out = append(out, &b[j])
+	}
+	if cssSameLayers(as, bs) {
+		return out // (one that moved is in it twice)
+	}
+	out = out[:0]
+	for i := range a {
+		out = append(out, &a[i])
+	}
+	for i := range b {
+		out = append(out, &b[i])
+	}
+	return out
 }
 
 // sameInherited reports whether es inherits the values old inherited:
@@ -1435,17 +1487,12 @@ func (st *cssState) standIn(old, es *cssElemStyle) {
 		return
 	}
 	changed := map[string]bool{}
-	for _, d := range [2][2][]cssMatched{{old.matched, es.matched}, {es.matched, old.matched}} {
-		for _, m := range d[0] {
-			if slices.Contains(d[1], m) {
-				continue // the same block in the same place of the cascade
+	for _, m := range cssMatchedDiff(old.matched, es.matched) {
+		for _, e := range m.block.longhands() {
+			if !cssChildBlind(e.name) {
+				return
 			}
-			for _, e := range m.block.longhands() {
-				if !cssChildBlind(e.name) {
-					return
-				}
-				changed[e.name] = true
-			}
+			changed[e.name] = true
 		}
 	}
 	if st.standIns == nil || len(st.standIns) >= cssMaxStale {

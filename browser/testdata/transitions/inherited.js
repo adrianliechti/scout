@@ -1,0 +1,24 @@
+(async () => { const out = [];
+let m = {}; addEventListener('transitionrun', (e) => (m[e.target.id] ||= []).push(e.propertyName));
+const frames = async (n) => { while (n--) await new Promise(requestAnimationFrame) };
+const root = document.documentElement;
+const step = async (name, fn) => { root.classList.add('off'); await frames(2); root.classList.remove('off'); await frames(2); m = {}; fn(); await frames(3);
+  out.push(name + ' => ' + Object.keys(m).sort().map((k) => k + ':' + m[k].sort().join('+')).join(' ')); };
+const add = (css, first) => { const s = document.createElement('style'); s.textContent = css; document.head[first ? 'prepend' : 'append'](s); return s; };
+getComputedStyle(p).color; document.body.offsetHeight;
+await step('dark', () => document.documentElement.classList.add('dark'));
+await step('light', () => document.documentElement.classList.remove('dark'));
+await step('big', () => p.classList.add('big'));
+await step('small', () => p.classList.remove('big'));
+await step('wide', () => q.classList.add('wide'));
+await step('gap', () => p.classList.add('tight'));
+await step('color', () => p.style.color = 'rgb(1, 2, 3)');
+await step('sheet before', () => add('p { margin: 0 }', true));
+await step('sheet that matches', () => add('#b { opacity: .5 } #q { word-spacing: 2px }'));
+await step('sheet before that matches', () => add('#b { opacity: .7; margin-left: 3px } #p { text-indent: 5px }', true));
+await step('layers', () => add('@layer x { #f { margin-top: 7px } } @layer y { #f { margin-top: 8px } }', true));
+await step('layer order', () => add('@layer y, x;', true));
+await step('font shorthand', () => q.style.font = 'italic 700 18px/2 serif');
+await step('all', () => q.style.all = 'initial');
+await step('direction', () => p.style.direction = 'rtl');
+return out.join('\n'); })()

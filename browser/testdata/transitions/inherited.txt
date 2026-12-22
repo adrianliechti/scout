@@ -1,0 +1,15 @@
+dark => a:background-color+color c:background-color
+light => a:background-color+color c:background-color
+big => a:font-size b:font-size+width c:padding-bottom+padding-left+padding-right+padding-top d:font-size+width f:font-size
+small => a:font-size b:font-size+width c:padding-bottom+padding-left+padding-right+padding-top d:font-size+width f:font-size
+wide => a:letter-spacing b:letter-spacing d:letter-spacing f:letter-spacing
+gap => a:padding-bottom+padding-left+padding-right+padding-top
+color => b:color d:color e:color f:color
+sheet before => 
+sheet that matches => a:word-spacing b:opacity+word-spacing d:word-spacing f:word-spacing
+sheet before that matches => a:text-indent b:margin-left+text-indent d:text-indent f:text-indent
+layers => f:margin-top
+layer order => f:margin-top
+font shorthand => a:font-size+font-weight b:font-size+font-weight+width c:padding-bottom+padding-left+padding-right+padding-top d:font-size+font-weight+width f:font-size+font-weight
+all => a:font-size+font-weight+letter-spacing+text-indent+word-spacing b:color+font-size+font-weight+letter-spacing+text-indent+width+word-spacing c:padding-bottom+padding-left+padding-right+padding-top d:color+font-size+font-weight+letter-spacing+text-indent+width+word-spacing e:color f:color+font-size+font-weight+letter-spacing+text-indent+word-spacing
+direction => 

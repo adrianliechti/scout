@@ -25,9 +25,11 @@ package browser
 import (
 	"hash/fnv"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -54,8 +56,9 @@ type cssAnimState struct {
 	webOf     map[*html.Node][]*cssWebAnim             // web by target, in composite order
 	webSeq    int
 	elems     map[cssStyleKey]*cssAnimElem
-	last      map[*html.Node]*cssElemStyle // before-change styles (transitions)
-	sampled   float64                      // the sample time (timeline ms)
+	last      map[*html.Node]*cssElemStyle  // before-change styles (transitions)
+	inherited map[[2]*cssElemStyle][]string // cssInheritedChanges
+	sampled   float64                       // the sample time (timeline ms)
 }
 
 // cssAnimElem is what the cascade keeps of an element's effects.
@@ -1327,19 +1330,64 @@ type cssTransList struct {
 
 func (l *cssTransList) match(prop string) int {
 	for i := len(l.props) - 1; i >= 0; i-- {
-		p := l.props[i]
-		if p == "all" || p == prop {
+		if p := l.props[i]; p == "all" || p == prop || slices.Contains(cssTransLonghands(p), prop) {
 			return i
-		}
-		if longs := cssLeafLonghands(p); longs != nil {
-			for _, x := range longs {
-				if x == prop {
-					return i
-				}
-			}
 		}
 	}
 	return -1
+}
+
+// cssTransLonghands lists the longhands a name in transition-property is
+// about: those of a shorthand, and physical ones for logical ones.
+func cssTransLonghands(name string) []string {
+	if v, ok := cssTransLonghandsOf.Load(name); ok {
+		return v.([]string)
+	}
+	var out []string
+	var add func(name string, depth int)
+	add = func(name string, depth int) {
+		if n := cssCanonicalProperty(name); n != "" {
+			name = n // (-webkit-transform)
+		}
+		if l := cssLogicalToPhysical[name]; l != "" {
+			name = l
+		}
+		subs := cssLeafLonghands(name)
+		if subs == nil {
+			subs = cssBlockShorthands[name]
+		}
+		if len(subs) == 0 || depth > 3 {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+			return
+		}
+		for _, s := range subs {
+			add(s, depth+1)
+		}
+	}
+	add(name, 0)
+	if cssProps[name] != nil {
+		cssTransLonghandsOf.Store(name, out) // (as many as there are properties)
+	}
+	return out
+}
+
+var cssTransLonghandsOf sync.Map
+
+// cssIsCurrentColor reports whether a color computes to currentcolor. It
+// follows the element's color then, and does not transition itself.
+func (c *Context) cssIsCurrentColor(es *cssElemStyle, prop string) bool {
+	if info := cssProps[prop]; info == nil || info.kind != pkColor || prop == "color" {
+		return false
+	}
+	v, _, inherit := c.cssSpecified(es, prop)
+	if inherit {
+		v = c.cssGet(es, prop)
+	} else if v == "" {
+		v = cssInitial(prop)
+	}
+	return strings.EqualFold(v, "currentcolor")
 }
 
 // cssTransCheck starts, reverses and cancels transitions as the style
@@ -1414,15 +1462,24 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		ease, _ := cssParseEasing(pick(list.easings, i))
 		discrete := pick(list.behaviors, i) == "allow-discrete"
 		to := c.cssGet(after, prop)
+		// a value inherited from an element in transition is the one it ends
+		// at, and starts one of its own when that does
+		up, animates := c.cssAncestorAnimates(n, prop)
+		if animates && up != nil {
+			if _, _, inherits := c.cssSpecified(after, prop); inherits {
+				to = up.to
+				animates = up.start-up.delay != now
+			}
+		}
 		run := a.trans[n][prop]
 		var from string
 		if run != nil {
 			from, _ = c.cssTransValue(run, base, now)
 		} else {
-			if c.cssAncestorAnimates(n, prop) {
+			from = c.cssBeforeValue(before, base, prop)
+			if from == to || animates || c.cssIsCurrentColor(before, prop) && c.cssIsCurrentColor(after, prop) {
 				continue
 			}
-			from = c.cssBeforeValue(before, base, prop)
 		}
 		combined := math.Max(dur, 0) + delay
 		if run == nil {
@@ -1496,7 +1553,7 @@ func (c *Context) cssBeforeValue(before, base *cssElemStyle, prop string) string
 		if _, ok := m.block.lookup(prop); m.anim != cssOriginTransition || !ok {
 			continue
 		}
-		tmp := &cssElemStyle{n: before.n, matched: make([]cssMatched, 0, len(before.matched)), parent: before.parent}
+		tmp := &cssElemStyle{n: before.n, matched: make([]cssMatched, 0, len(before.matched)), parent: before.parent, dropped: before.dropped}
 		for j := range before.matched {
 			if j != i {
 				tmp.matched = append(tmp.matched, before.matched[j])
@@ -1543,6 +1600,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 		return
 	}
 	st := c.cssValidateCache()
+	defer func() { a.inherited = nil }()
 	var walk func(root *html.Node)
 	walk = func(root *html.Node) {
 		for n := root.FirstChild; n != nil; n = n.NextSibling {
@@ -1574,27 +1632,31 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 
 // cssAncestorAnimates reports whether an ancestor's effects set an
 // inherited property: the element's value changes with them, which starts
-// no transition.
-func (c *Context) cssAncestorAnimates(n *html.Node, prop string) bool {
+// no transition. It returns the transition of the nearest one, if that is
+// what sets it.
+func (c *Context) cssAncestorAnimates(n *html.Node, prop string) (*cssTransition, bool) {
 	info := cssProps[prop]
 	if info == nil || !info.inherited {
-		return false
+		return nil, false
 	}
 	a := c.css.anim
-	for e := n.Parent; e != nil; e = e.Parent {
+	for e := c.cssInheritParent(n); e != nil; e = c.cssInheritParent(e) {
 		ae := a.elems[cssStyleKey{n: e}]
 		if ae == nil {
 			continue
 		}
-		for _, b := range [2]*cssDeclBlock{ae.animBlock, ae.transBlock} {
-			if b != nil {
-				if _, ok := b.lookup(prop); ok {
-					return true
-				}
+		if ae.transBlock != nil {
+			if _, ok := ae.transBlock.lookup(prop); ok {
+				return a.trans[e][prop], true
+			}
+		}
+		if ae.animBlock != nil {
+			if _, ok := ae.animBlock.lookup(prop); ok {
+				return nil, true
 			}
 		}
 	}
-	return false
+	return nil, false
 }
 
 // cssTransCandidates lists the properties whose value may differ between
@@ -1616,15 +1678,10 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 		case p == "all":
 			all = true
 		case p == "none":
-		case cssLeafLonghands(p) != nil:
-			for _, l := range cssLeafLonghands(p) {
+		default:
+			for _, l := range cssTransLonghands(p) {
 				add(l)
 			}
-		default:
-			if l, ok := cssLogicalToPhysical[p]; ok && l != "" {
-				p = l
-			}
-			add(p)
 		}
 	}
 	if !all {
@@ -1633,42 +1690,107 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 	addBlock := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
 			if e.shorthand != "" {
-				for _, l := range cssLeafLonghands(e.shorthand) {
+				for _, l := range cssTransLonghands(e.shorthand) {
 					add(l)
 				}
 				continue
 			}
-			if l, ok := cssLogicalToPhysical[e.name]; ok && l != "" {
+			if l := cssLogicalToPhysical[e.name]; l != "" {
 				add(l)
-			}
-			add(e.name)
-		}
-	}
-	bm := before.baseMatched()
-	for _, d := range [2][2][]cssMatched{{bm, base.matched}, {base.matched, bm}} {
-		for _, m := range d[0] {
-			if !cssContainsMatched(d[1], m) {
-				addBlock(m.block)
+			} else {
+				add(e.name)
 			}
 		}
 	}
-	if bp, np := before.parent, base.parent; bp != np {
-		// the inherited values that changed, and the declared ones that
-		// may be relative to them (em, currentcolor)
-		changed := false
-		for _, name := range cssInheritedAnimatable() {
-			if bp == nil || np == nil || c.cssGet(bp, name) != c.cssGet(np, name) {
-				add(name)
-				changed = true
-			}
+	for _, m := range cssMatchedDiff(before.baseMatched(), base.matched) {
+		addBlock(m.block)
+	}
+	// the inherited values that changed, and the declared ones that may be
+	// relative to them (em, currentcolor, var())
+	if ch := c.cssInheritedChanges(before.parent, base.parent); len(ch) > 0 {
+		for _, name := range ch {
+			add(name)
 		}
-		if changed {
-			for _, m := range base.matched {
-				addBlock(m.block)
-			}
+		for i := range base.matched {
+			addBlock(base.matched[i].block)
 		}
 	}
 	return out
+}
+
+// cssInheritedChanges lists the inherited properties, custom ones included,
+// that have other values in np than in the style bp of the same element. The
+// children of an element ask for the same two (cssAnimState.inherited).
+func (c *Context) cssInheritedChanges(bp, np *cssElemStyle) []string {
+	if bp == np {
+		return nil
+	}
+	if bp == nil || np == nil {
+		return cssInheritedAnimatable()
+	}
+	a := c.cssAnims()
+	k := [2]*cssElemStyle{bp, np}
+	if ch, ok := a.inherited[k]; ok {
+		return ch
+	}
+	// only what the declarations that differ set, and what bp and np inherit
+	// themselves, can change, and what is relative to it
+	may := map[string]bool{}
+	set := func(b *cssDeclBlock) {
+		note := func(name string) {
+			if l, ok := cssLogicalToPhysical[name]; ok && l != "" {
+				name = l
+			}
+			if info := cssProps[name]; info != nil && info.inherited || strings.HasPrefix(name, "--") {
+				may[name] = true
+			}
+		}
+		for _, e := range b.longhands() {
+			note(e.name)
+			if e.shorthand != "" {
+				for _, l := range cssTransLonghands(e.shorthand) {
+					note(l)
+				}
+			}
+			if e.name == "all" {
+				for _, l := range cssInheritedAnimatable() {
+					may[l] = true
+				}
+			}
+		}
+	}
+	diff := cssMatchedDiff(bp.matched, np.matched)
+	for _, m := range diff {
+		set(m.block)
+	}
+	for _, name := range c.cssInheritedChanges(bp.parent, np.parent) {
+		may[name] = true
+	}
+	if len(may) > 0 {
+		for i := range np.matched {
+			set(np.matched[i].block)
+		}
+	}
+	var ch []string
+	for name := range may {
+		same := false
+		if strings.HasPrefix(name, "--") {
+			v, ok := c.cssCustom(bp, name)
+			w, ok2 := c.cssCustom(np, name)
+			same = v == w && ok == ok2
+		} else {
+			same = c.cssGet(bp, name) == c.cssGet(np, name)
+		}
+		if !same {
+			ch = append(ch, name)
+		}
+	}
+	sort.Strings(ch)
+	if a.inherited == nil || len(a.inherited) > 1<<12 {
+		a.inherited = map[[2]*cssElemStyle][]string{}
+	}
+	a.inherited[k] = ch
+	return ch
 }
 
 var cssInheritedAnimatableList []string
@@ -1686,15 +1808,6 @@ func cssInheritedAnimatable() []string {
 		cssInheritedAnimatableList = l
 	}
 	return cssInheritedAnimatableList
-}
-
-func cssContainsMatched(list []cssMatched, m cssMatched) bool {
-	for _, x := range list {
-		if x == m {
-			return true
-		}
-	}
-	return false
 }
 
 // cssTransValue is a transition's value at now; ok false once it is done.

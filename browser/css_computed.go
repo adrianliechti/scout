@@ -69,6 +69,9 @@ func (c *Context) cssInheritParent(n *html.Node) *html.Node {
 }
 
 func (c *Context) cssParentStyle(es *cssElemStyle) *cssElemStyle {
+	if es.dropped {
+		return es.parent // (values not computed before are the ones it had)
+	}
 	if es.pseudo != "" {
 		return c.cssStyleOf(es.n, "")
 	}
@@ -851,6 +854,12 @@ func (c *Context) cssRootStyle(es *cssElemStyle) *cssElemStyle {
 	root := documentElement(c.ownerDocument(es.n))
 	if root == nil || root == es.n && es.pseudo == "" {
 		return nil
+	}
+	if es.dropped {
+		for es.parent != nil {
+			es = es.parent
+		}
+		return es
 	}
 	return c.cssStyleOf(root, "")
 }
