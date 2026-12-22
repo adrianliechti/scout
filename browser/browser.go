@@ -51,6 +51,12 @@ type Options struct {
 	// Languages are the preferred languages (navigator.languages and
 	// Accept-Language); default en-US, en. See Profile.
 	Languages []string
+	// Device is what pages may learn of the computer the browser runs on:
+	// its processor cores, memory and system version. By default scout
+	// presents a common one, so that pages don't learn about the server
+	// it runs on. A browser that a person uses at their computer, as any
+	// other, tells what it is. See Device and Page.SetWindow.
+	Device *Device
 	// SkipStylesheets disables fetching <link rel=stylesheet> and @import
 	// sheets: links fire load without a sheet.
 	SkipStylesheets bool
@@ -127,8 +133,9 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
-	blobs    sync.Map  // blob URL store: URL -> blobEntry (blob_urls.go)
-	fonts    fontCache // web fonts loaded, by URL (fonts.go)
+	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
+	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
+	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 }
 
 // New creates a Browser.
@@ -165,7 +172,7 @@ func New(opts Options) *Browser {
 			transport = tr.Clone()
 			transport.MaxConnsPerHost = 6
 			transport.MaxIdleConnsPerHost = transport.MaxConnsPerHost
-			client.Transport = transport
+			client.Transport = codingTransport{transport}
 		}
 		// Cookies travel as raw headers (cookies.go), past net/http's
 		// cookie parsing.

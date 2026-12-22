@@ -177,12 +177,14 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	// document has no parser that marks its links).
 	parser := c.parsing && (c.mainParser == nil || c.parserLinks[n])
 	c.noteFetched(u.String())
-	f := c.cssPreloads[u.String()]
+	cors := scriptCORS(n)
+	key := scriptKey(u, cors)
+	f := c.cssPreloads[key]
 	if f != nil {
-		delete(c.cssPreloads, u.String()) // the preload scanner's download
+		delete(c.cssPreloads, key) // the preload scanner's download
 		f.parser = parser
 	} else {
-		f = c.cssStartFetch(u, parser)
+		f = c.cssStartFetch(u, cors, nil, parser)
 	}
 	f.media = attr(n, "media")
 	ls.fetch = f
@@ -215,17 +217,18 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	}()
 }
 
-// cssPreload starts the preload scanner's download of a style sheet, which
-// the first link that asks for its URL takes.
-func (c *Context) cssPreload(u *url.URL) {
+// cssPreload starts the preload scanner's download of a style sheet with
+// CORS setting cors (scriptCORS), which the first link that asks for it
+// takes.
+func (c *Context) cssPreload(u *url.URL, cors string) {
 	if c.cssSkipStylesheets() || c.page == nil {
 		return
 	}
 	if c.cssPreloads == nil {
 		c.cssPreloads = map[string]*cssFetch{}
 	}
-	if c.cssPreloads[u.String()] == nil {
-		c.cssPreloads[u.String()] = c.cssStartFetch(u, true)
+	if key := scriptKey(u, cors); c.cssPreloads[key] == nil {
+		c.cssPreloads[key] = c.cssStartFetch(u, cors, nil, true)
 	}
 }
 
@@ -237,8 +240,10 @@ func (c *Context) cssLinkURL(n *html.Node) string {
 	return u.String()
 }
 
-// cssStartFetch downloads a style sheet in the background.
-func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
+// cssStartFetch downloads a style sheet in the background, with CORS
+// setting cors (a link's crossorigin attribute, see scriptCORS). importer
+// is the sheet that imports it, if one does: the referrer.
+func (c *Context) cssStartFetch(u *url.URL, cors string, importer *url.URL, parser bool) *cssFetch {
 	f := &cssFetch{url: u, done: make(chan struct{}), parser: parser}
 	p := c.page
 	if p == nil {
@@ -247,8 +252,14 @@ func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
 		return f
 	}
 	p.requestStarted()
-	referrer, docURL := c.url.String(), c.siteURL()
-	loaderID := c.loaderID
+	req := resourceRequest{url: u, typ: "Stylesheet", loaderID: c.loaderID, referrer: c.referrerTo(u),
+		dest: "style", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, client: c}
+	if importer != nil {
+		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
+	}
+	if cors != "" {
+		c.corsRequest(&req, cors)
+	}
 	timeout := p.b.opts.NavigationTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -265,8 +276,7 @@ func (c *Context) cssStartFetch(u *url.URL, parser bool) *cssFetch {
 			case <-ctx.Done():
 			}
 		}()
-		res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Stylesheet", loaderID: loaderID,
-			referrer: referrer, dest: "style", mode: "no-cors", initiator: docURL, headers: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, client: c})
+		res, err := p.doRequest(ctx, req)
 		if err != nil || res.status >= 400 || res.status == 0 {
 			f.err = true
 			return
@@ -563,7 +573,7 @@ func (c *Context) cssLoadImport(s *cssSheet, r *cssRule) {
 		child.media = &cssMediaList{}
 	}
 	r.importSheet = child
-	imp := &cssImportFetch{r: r, child: child, f: c.cssStartFetch(u, c.parsing)}
+	imp := &cssImportFetch{r: r, child: child, f: c.cssStartFetch(u, "", base, c.parsing)}
 	st := c.cssState()
 	st.inflight++
 	st.imports = append(st.imports, imp)

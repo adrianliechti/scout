@@ -184,7 +184,7 @@ func TestNativeFallback(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1)}
-	tab := engine.NewTab(b, v, 200, 120, 1, false, "data:text/html,<title>Test</title><body style='height:1200px;margin:0'>Hello")
+	tab := engine.NewTab(b, v, browser.Window{}, 200, 120, 1, false, "data:text/html,<title>Test</title><body style='height:1200px;margin:0'>Hello")
 	defer tab.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)

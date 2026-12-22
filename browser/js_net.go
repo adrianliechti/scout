@@ -371,12 +371,16 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	promise, resolve, reject := vm.NewPromise()
 	p := c.page
 	p.requestStarted()
-	referrer := c.url.String()
+	req := resourceRequest{url: u, method: method, headers: headers, body: body,
+		typ: typ, loaderID: c.loaderID, referrer: c.referrerTo(u), redirect: redirect, client: c,
+		dest: "empty", mode: "no-cors", initiator: c.siteURL()}
+	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, false, method); o != "" && headers.Get("Origin") == "" {
+		headers.Set("Origin", o)
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), p.b.opts.NavigationTimeout)
 		defer cancel()
-		res, err := p.doRequest(ctx, resourceRequest{url: u, method: method, headers: headers, body: body,
-			typ: typ, loaderID: c.loaderID, referrer: referrer, redirect: redirect, client: c})
+		res, err := p.doRequest(ctx, req)
 		p.post(func() {
 			p.requestFinished()
 			if c.disposed {

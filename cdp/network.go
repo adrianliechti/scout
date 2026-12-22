@@ -199,7 +199,7 @@ func (t *target) requestFinished(e browser.RequestFinishedEvent) {
 		})
 		return
 	}
-	if len(e.Body) <= maxBodySize {
+	if len(e.Body) <= maxBodySize && (e.Body != nil || e.Size == 0) {
 		t.mu.Lock()
 		if _, ok := t.bodies[rid]; !ok {
 			t.bodyOrder = append(t.bodyOrder, rid)

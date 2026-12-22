@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -70,12 +69,16 @@ func (c *Context) installWindow() {
 	// the viewport follows resizes (Page.SetViewport)
 	rw("innerWidth", func() js.Value { w, _ := c.viewport(); return js.Number(w) })
 	rw("innerHeight", func() js.Value { _, h := c.viewport(); return js.Number(h) })
-	prof := c.page.profile() // outer size, position and pixel ratio agree with screen
-	for name, v := range map[string]float64{
-		"outerWidth": float64(prof.OuterWidth), "outerHeight": float64(prof.OuterHeight),
-		"screenX": 0, "screenY": float64(prof.AvailTop), "screenLeft": 0, "screenTop": float64(prof.AvailTop)} {
-		v := v
-		rw(name, func() js.Value { return js.Number(v) })
+	// so do its outer size, position and pixel ratio, which agree with screen
+	for _, v := range []struct {
+		name string
+		get  func(Profile) int
+	}{
+		{"outerWidth", func(p Profile) int { return p.OuterWidth }}, {"outerHeight", func(p Profile) int { return p.OuterHeight }},
+		{"screenX", func(p Profile) int { return p.WindowX }}, {"screenY", func(p Profile) int { return p.WindowY }},
+		{"screenLeft", func(p Profile) int { return p.WindowX }}, {"screenTop", func(p Profile) int { return p.WindowY }},
+	} {
+		rw(v.name, func() js.Value { return js.Int(int64(v.get(c.page.profile()))) })
 	}
 	rw("devicePixelRatio", func() js.Value { return js.Number(c.page.profile().DevicePixelRatio) })
 	status := ""
@@ -578,7 +581,7 @@ func (c *Context) installNavigator() *js.Object {
 		"product": "Gecko", "productSub": "20030107", "vendor": prof.Vendor, "vendorSub": "",
 		"platform": prof.Platform, "language": prof.Languages[0], "cookieEnabled": true, "onLine": true,
 		"webdriver": false, "hardwareConcurrency": prof.HardwareConcurrency, "maxTouchPoints": prof.MaxTouchPoints,
-		"doNotTrack": nil, "pdfViewerEnabled": false, "deviceMemory": prof.DeviceMemory,
+		"doNotTrack": nil, "deviceMemory": prof.DeviceMemory,
 	}
 	if prof.DeviceMemory == 0 { // Safari and Firefox have no navigator.deviceMemory
 		delete(props, "deviceMemory")
@@ -606,43 +609,32 @@ func (c *Context) installNavigator() *js.Object {
 	cl.getter("languages", func(js.Value) (js.Value, error) { return langs.Value(), nil })
 	c.installUAData(cl, prof)
 	cl.method("javaEnabled", func(*js.Call) (js.Value, error) { return js.Bool(false), nil })
-	cl.method("sendBeacon", func(call *js.Call) (js.Value, error) {
-		u, err := c.resolve(call.String(0))
-		if err != nil {
-			return js.Undefined, js.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Invalid URL")
-		}
-		body := []byte{}
-		if d := call.Arg(1); !isNullish(d) {
-			body = []byte(toStr(d))
-		}
-		p := c.page
-		go func() {
-			_, _ = p.doRequest(context.Background(), resourceRequest{url: u, method: http.MethodPost, body: body, typ: "Ping",
-				headers: http.Header{"Content-Type": {"text/plain;charset=UTF-8"}}})
-		}()
-		return js.Bool(true), nil
-	})
 	c.navigator = nav
 	return nav
 }
 
+// installScreen defines screen: the profile's, larger than the window, as
+// on a real desktop. It follows the window (Page.SetWindow) to another one.
 func (c *Context) installScreen() *js.Object {
-	vm := c.realm
 	cl := c.defineClass("Screen", c.classes["EventTarget"], nil)
 	s := cl.instance()
-	// A screen larger than the window, as on a real desktop (see Profile).
-	prof := c.page.profile()
-	sw, sh := float64(prof.ScreenWidth), float64(prof.ScreenHeight)
-	for k, v := range map[string]float64{"width": sw, "height": sh, "availWidth": sw,
-		"availHeight": sh - float64(prof.AvailTop+prof.AvailBottom), "availLeft": 0, "availTop": float64(prof.AvailTop),
-		"colorDepth": float64(prof.ColorDepth), "pixelDepth": float64(prof.ColorDepth)} {
-		v := v
-		cl.getter(k, func(js.Value) (js.Value, error) { return js.Number(v), nil })
+	for _, v := range []struct {
+		name string
+		get  func(Profile) int
+	}{
+		{"width", func(p Profile) int { return p.ScreenWidth }}, {"height", func(p Profile) int { return p.ScreenHeight }},
+		{"availWidth", func(p Profile) int { return p.ScreenWidth - p.AvailLeft - p.AvailRight }},
+		{"availHeight", func(p Profile) int { return p.ScreenHeight - p.AvailTop - p.AvailBottom }},
+		{"availLeft", func(p Profile) int { return p.AvailLeft }}, {"availTop", func(p Profile) int { return p.AvailTop }},
+		{"colorDepth", func(p Profile) int { return p.ColorDepth }}, {"pixelDepth", func(p Profile) int { return p.ColorDepth }},
+	} {
+		cl.getter(v.name, func(js.Value) (js.Value, error) { return js.Int(int64(v.get(c.page.profile()))), nil })
 	}
-	orient, _ := vm.RunBuiltin("", `({type: "landscape-primary", angle: 0, addEventListener(){}, removeEventListener(){}, lock(){ return Promise.resolve() }, unlock(){}})`)
-	cl.getter("orientation", func(js.Value) (js.Value, error) { return orient, nil })
-	cl.getter("isExtended", func(js.Value) (js.Value, error) { return js.Bool(false), nil }) // one screen
+	orientation := c.installScreenOrientation()
+	cl.getter("orientation", func(js.Value) (js.Value, error) { return orientation.Value(), nil })
+	cl.getter("isExtended", func(js.Value) (js.Value, error) { return js.Bool(c.page.profile().extended), nil })
 	c.defineHandlerProps(cl.proto, []string{"change"})
+	c.screen = s
 	return s
 }
 

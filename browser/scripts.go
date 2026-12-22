@@ -127,14 +127,14 @@ func scriptKey(u *url.URL, cors string) string {
 // fetchScript fetches a script with CORS setting cors (scriptCORS),
 // adopting a preload (the preload scanner's or a <link rel=preload/
 // modulepreload> hint's) of the same request if any.
-func (c *Context) fetchScript(u *url.URL, cors string) *scriptFetch {
+func (c *Context) fetchScript(u *url.URL, cors string, importer *url.URL) *scriptFetch {
 	c.noteFetched(u.String())
 	k := scriptKey(u, cors)
 	if f := c.preloads[k]; f != nil {
 		delete(c.preloads, k)
 		return f
 	}
-	return c.startFetch(u, cors)
+	return c.startFetch(u, cors, importer)
 }
 
 // preload starts a speculative fetch of u for a later consumer.
@@ -146,7 +146,7 @@ func (c *Context) preload(u *url.URL, cors string) *scriptFetch {
 	if f := c.preloads[k]; f != nil {
 		return f
 	}
-	f := c.startFetch(u, cors)
+	f := c.startFetch(u, cors, nil)
 	c.preloads[k] = f
 	return f
 }
@@ -210,12 +210,17 @@ func (c *Context) linkConnected(n *html.Node) {
 // startFetch fetches a script with CORS setting cors (scriptCORS): a
 // no-cors request for a classic script, a cors one for a module or a
 // script with a crossorigin attribute.
-func (c *Context) startFetch(u *url.URL, cors string) *scriptFetch {
+//
+// importer is the module that imports it, if one does: the referrer.
+func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL) *scriptFetch {
 	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String()}
 	p := c.page
 	p.requestStarted()
 	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: c.referrerTo(u),
 		dest: "script", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
+	if importer != nil {
+		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
+	}
 	if cors != "" {
 		c.corsRequest(&req, cors)
 	}
@@ -743,7 +748,7 @@ func (c *Context) prepareScript(n *html.Node) {
 			return
 		}
 		r.external = true
-		r.fetch = c.fetchScript(u, scriptCORS(n))
+		r.fetch = c.fetchScript(u, scriptCORS(n), nil)
 		if kind == scriptClassic {
 			r.encoding = c.scriptEncoding(n) // encoding.go
 		}
@@ -986,7 +991,7 @@ func (c *Context) executeScriptElement(n *html.Node, f *scriptFetch) {
 		r.external = true
 		r.fetch = f
 		if r.fetch == nil {
-			r.fetch = c.fetchScript(u, scriptCORS(n))
+			r.fetch = c.fetchScript(u, scriptCORS(n), nil)
 		}
 	} else {
 		r.source = childText(n)
@@ -1219,7 +1224,7 @@ func (sp *srcPositions) preload(c *Context, base *url.URL) {
 		case 0:
 			base = base.ResolveReference(r)
 		case 1:
-			c.cssPreload(base.ResolveReference(r))
+			c.cssPreload(base.ResolveReference(r), "")
 		default:
 			c.preload(base.ResolveReference(r), cors)
 		}

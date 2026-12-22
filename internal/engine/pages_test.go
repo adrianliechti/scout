@@ -25,7 +25,7 @@ func TestStartPageSearch(t *testing.T) {
 	b := browser.New(browser.Options{Transport: requests})
 	defer b.Close()
 	v := newTestView()
-	tab := NewTab(b, v, 360, 300, 1, true, "")
+	tab := NewTab(b, v, browser.Window{}, 360, 300, 1, true, "")
 	defer tab.Close()
 	v.waitFor(t, "start page", func() bool { return v.loc.Title == "Scout" && !v.loc.Loading })
 	check := func(expr, want string) {

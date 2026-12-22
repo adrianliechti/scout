@@ -15,7 +15,9 @@ import (
 // values are derived from the user agent (and the viewport), so that
 // navigator.platform, navigator.userAgentData, the Sec-CH-UA request headers,
 // the screen and the window sizes agree with each other, as they do in a
-// real browser.
+// real browser. What the browser is told of the computer it runs on
+// (Options.Device) and of the window it shows the page in (Page.SetWindow)
+// goes before what is derived.
 type Profile struct {
 	UserAgent string
 	// Chromium is true for Chrome/Edge user agents: only they have
@@ -37,13 +39,16 @@ type Profile struct {
 	HardwareConcurrency, DeviceMemory, MaxTouchPoints int
 
 	// Screen and window geometry in CSS pixels. The window sits at the top
-	// left of the available screen area; OuterHeight includes the browser's
-	// tab strip and toolbar.
+	// left of the available screen area, unless Page.SetWindow placed it;
+	// OuterHeight includes the browser's tab strip and toolbar.
 	ScreenWidth, ScreenHeight int
 	AvailTop, AvailBottom     int // menu bar / taskbar
+	AvailLeft, AvailRight     int // a dock or taskbar at the side
+	WindowX, WindowY          int
 	OuterWidth, OuterHeight   int
 	DevicePixelRatio          float64
 	ColorDepth                int
+	extended                  bool // further screens
 }
 
 // Brand is one entry of a brand list (userAgentData.brands, Sec-CH-UA).
@@ -188,6 +193,7 @@ func DeriveProfile(ua string, languages []string, viewportW, viewportH int) Prof
 			break
 		}
 	}
+	p.WindowY = p.AvailTop
 	return p
 }
 
@@ -272,17 +278,42 @@ func trustworthyDocumentURL(u *url.URL) bool {
 	return potentiallyTrustworthy(u)
 }
 
+// profileFrom is what the page's profile is computed from, next to the
+// browser's options.
+type profileFrom struct {
+	ua     string
+	w, h   int
+	scale  float64
+	window Window
+}
+
+// viewportSize is the page's viewport, in CSS px.
+func (p *Page) viewportSize() (w, h int) {
+	if p.viewportW > 0 {
+		return p.viewportW, p.viewportH
+	}
+	return p.b.opts.ViewportWidth, p.b.opts.ViewportHeight
+}
+
 // profile returns the page's current profile.
 func (p *Page) profile() Profile {
-	ua := p.userAgentString()
-	w, h := p.b.opts.ViewportWidth, p.b.opts.ViewportHeight
-	if p.viewportW > 0 {
-		w, h = p.viewportW, p.viewportH
+	w, h := p.viewportSize()
+	p.cfgMu.Lock()
+	defer p.cfgMu.Unlock()
+	from := profileFrom{p.userAgent, w, h, p.deviceScale, p.window}
+	if from.ua == "" {
+		from.ua = p.b.opts.UserAgent
 	}
-	prof := DeriveProfile(ua, p.b.opts.Languages, w, h)
-	if p.deviceScale > 0 {
-		prof.DevicePixelRatio = p.deviceScale
+	if p.profKnown && p.profFrom == from {
+		return p.prof
 	}
+	prof := DeriveProfile(from.ua, p.b.opts.Languages, w, h)
+	p.b.opts.Device.describe(&prof)
+	p.window.place(&prof)
+	if from.scale > 0 {
+		prof.DevicePixelRatio = from.scale
+	}
+	p.prof, p.profFrom, p.profKnown = prof, from, true
 	return prof
 }
 

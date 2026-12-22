@@ -147,7 +147,7 @@ func TestWebFontsPainting(t *testing.T) {
 		if r.Header.Get("Sec-Fetch-Dest") != "font" || r.Header.Get("Sec-Fetch-Mode") != "cors" {
 			t.Errorf("%s: Sec-Fetch-Dest %q, Sec-Fetch-Mode %q", r.URL, r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Sec-Fetch-Mode"))
 		}
-		if o := r.Header.Get("Origin"); (r.URL.Host == "b.test") != (o == "https://a.test") {
+		if o := r.Header.Get("Origin"); o != "https://a.test" {
 			t.Errorf("%s: Origin %q", r.URL, o)
 		}
 	}

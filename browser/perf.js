@@ -422,8 +422,9 @@
       if (d.secure) r.secureConnectionStart = start;
       r.responseStart = r.finalResponseHeadersStart = Math.min(Math.max(d.responseStart, start), r.responseEnd);
       r.nextHopProtocol = 'http/1.1';
-      r.transferSize = d.headerSize + d.bodySize;
-      r.encodedBodySize = r.decodedBodySize = d.bodySize;
+      r.transferSize = d.headerSize + d.encodedSize;
+      r.encodedBodySize = d.encodedSize;
+      r.decodedBodySize = d.bodySize;
       r.responseStatus = d.status;
       r.contentType = d.contentType;
       r.contentEncoding = d.contentEncoding;

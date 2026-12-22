@@ -22,7 +22,7 @@ func TestTabClipboardShortcuts(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := &clipboardView{testView: newTestView()}
-	tab := NewTab(b, v, 240, 200, 1, false, dataURL(`<!doctype html><title>Editing</title>
+	tab := NewTab(b, v, browser.Window{}, 240, 200, 1, false, dataURL(`<!doctype html><title>Editing</title>
 	<body style="height:1500px"><input value="old"><script>
 	const el=document.querySelector("input"), events=[];
 	el.focus();

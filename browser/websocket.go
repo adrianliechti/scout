@@ -401,6 +401,9 @@ func (p *Page) wsHandshake(ctx context.Context, u *url.URL, protocols []string, 
 		h[k] = vs
 	}
 	p.identify(&hu, h)
+	for _, k := range []string{"Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"} {
+		h.Del(k) // (as Chrome's handshakes)
+	}
 	h.Set("Upgrade", "websocket")
 	h.Set("Connection", "Upgrade")
 	h.Set("Sec-WebSocket-Key", key)

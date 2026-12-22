@@ -649,10 +649,7 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 	}
 	req := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font",
 		mode: "cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
-	if o := c.origin(); o != urlOrigin(u) && (u.Scheme == "http" || u.Scheme == "https") {
-		req.headers.Set("Origin", o)
-		req.noCookie = true
-	}
+	c.corsRequest(&req, "anonymous")
 	c.noteFetched(key)
 	timeout := p.resourceTimeout()
 	delayed := p.b.opts.LoadFonts && c.delayLoad()

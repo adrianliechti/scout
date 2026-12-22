@@ -13,7 +13,7 @@ import (
 // input is a message of page.js, as the desktop app's socket carries them
 // (see app/desktop/tab.go): Width and Height are the viewport in CSS px,
 // Scale device px per CSS px, Render the scale to render a pinched page
-// at, and a scroll scrolls the page to Mouse.X, Y and shows the Visual
+// at, Window where the window is, and a scroll scrolls the page to Mouse.X, Y and shows the Visual
 // part of the viewport, which a pinch magnifies Pinch times.
 //
 // The open message, the first, also has the proxy to fetch through.
@@ -21,6 +21,7 @@ type input struct {
 	Type, Text           string
 	Width, Height, Scale float64
 	Render, Pinch        float64
+	Window               browser.Window
 	Visual               layout.Rect
 	Mouse                browser.MouseInit
 	Key                  browser.KeyInit
@@ -67,9 +68,12 @@ func (in input) apply(t *engine.Tab) {
 	switch in.Type {
 	case "resize":
 		if in.validSize() {
+			t.SetWindow(in.Window)
 			t.Resize(in.Width, in.Height, in.Scale)
 			t.Magnify(in.render())
 		}
+	case "window":
+		t.SetWindow(in.Window)
 	case "magnify":
 		if in.validSize() {
 			t.Magnify(in.render())

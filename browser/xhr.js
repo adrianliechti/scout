@@ -13,7 +13,7 @@
   const tokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const empty = new Uint8Array(0);
   const parseMime = (s) => (N.parseMime ? N.parseMime(s) : null);
-  const setTimeout_ = G.setTimeout, clearTimeout_ = G.clearTimeout;
+  const setTimeout_ = G.setTimeout, clearTimeout_ = G.clearTimeout, now_ = Date.now;
 
   // Once the realm's document is gone (its frame navigated away), requests
   // can't be opened or sent anymore and no event fires.
@@ -122,7 +122,9 @@
     const body = new Uint8Array(res.body || new ArrayBuffer(0));
     let length = 0;
     const cl = res.headers.find((h) => h[0] === 'content-length');
-    if (cl && /^\d+$/.test(cl[1].trim())) length = Number(cl[1].trim());
+    // (the length of an encoded body is not that of what the page gets)
+    const coded = res.headers.some((h) => h[0] === 'content-encoding' && h[1].trim().toLowerCase() !== 'identity');
+    if (cl && !coded && /^\d+$/.test(cl[1].trim())) length = Number(cl[1].trim());
     return { type, status: res.status, statusText: res.statusText, url: res.url, headers, body, length };
   }
   function blobResult(url, method) {
@@ -160,7 +162,26 @@
   function resetResponse(s) {
     s.response = null;
     s.received = empty;
+    s.parts = [];
+    s.loaded = 0;
     s.responseObject = undefined;
+    s.textCache = null;
+  }
+  // The body so far, which comes in parts.
+  function received(s) {
+    if (s.parts.length) {
+      const all = new Uint8Array(s.loaded);
+      all.set(s.received);
+      let at = s.received.length;
+      for (const p of s.parts) { all.set(p, at); at += p.length; }
+      s.received = all;
+      s.parts = [];
+    }
+    return s.received;
+  }
+  function gotBody(s, bytes) {
+    if (s.loaded) s.parts.push(bytes); else s.received = bytes;
+    s.loaded += bytes.length;
     s.textCache = null;
   }
   // https://xhr.spec.whatwg.org/#request-error-steps
@@ -179,7 +200,7 @@
   }
   // https://xhr.spec.whatwg.org/#handle-response-end-of-body
   function endOfBody(x, s) {
-    const transmitted = s.received.length, length = s.response.length;
+    const transmitted = s.loaded, length = s.response.length;
     if (!s.sync && s.progressed !== transmitted) fire(x, 'progress', transmitted, length);
     s.state = 4;
     s.send = false;
@@ -196,6 +217,8 @@
     fire(s.upload, 'load', len, len);
     fire(s.upload, 'loadend', len, len);
   }
+  // The response, once it is there: its head at least. Then its body, whole
+  // or in parts, then its end.
   function processResult(x, s, gen, res) {
     if (res.error) {
       if (res.error === 'timeout') { s.timedOut = true; requestError(x, s, 'timeout', 'TimeoutError'); }
@@ -206,23 +229,31 @@
     }
     uploadDone(s);
     if (s.gen !== gen) return;
-    if (s.timer !== null) { clearTimeout_(s.timer); s.timer = null; }
     const response = toResponse(res, s.withCredentials);
-    if (!response) { requestError(x, s, 'error', 'NetworkError'); return; }
+    if (!response) { terminate(s); requestError(x, s, 'error', 'NetworkError'); return; }
     s.response = response;
     s.state = 2;
     fireRSC(x);
-    if (s.gen !== gen || s.state !== 2) return;
-    if (response.body.length) {
-      s.received = response.body;
-      s.textCache = null;
-      s.state = 3;
-      fireRSC(x);
-      if (s.gen !== gen) return;
-      s.progressed = s.received.length;
-      fire(x, 'progress', s.received.length, response.length);
-      if (s.gen !== gen) return;
-    }
+    if (s.gen !== gen || s.state !== 2 || res.partial) return;
+    processPart(x, s, gen, response.body);
+    if (s.gen === gen) processEnd(x, s);
+  }
+  // https://xhr.spec.whatwg.org/#the-send()-method: processBodyChunk
+  function processPart(x, s, gen, bytes) {
+    if (!bytes.length) return;
+    gotBody(s, bytes);
+    s.state = 3;
+    fireRSC(x);
+    if (s.gen !== gen) return;
+    // at most one progress event in 50ms
+    const now = now_();
+    if (s.progressed >= 0 && now - s.progressTime < 50) return;
+    s.progressed = s.loaded;
+    s.progressTime = now;
+    fire(x, 'progress', s.loaded, s.response.length);
+  }
+  function processEnd(x, s) {
+    if (s.timer !== null) { clearTimeout_(s.timer); s.timer = null; }
     endOfBody(x, s);
   }
 
@@ -241,8 +272,9 @@
     if (!s.response) return '';
     if (s.textCache !== null) return s.textCache;
     let charset = finalCharset(s);
-    if (s.responseType === '' && charset === null && isXMLMime(finalMime(s))) charset = xmlDeclEncoding(s.received);
-    s.textCache = decode(s.received, charset || 'utf-8');
+    const bytes = received(s);
+    if (s.responseType === '' && charset === null && isXMLMime(finalMime(s))) charset = xmlDeclEncoding(bytes);
+    s.textCache = decode(bytes, charset || 'utf-8');
     return s.textCache;
   }
   function documentResponse(s) {
@@ -251,7 +283,7 @@
     const html = mime.essence === 'text/html';
     if (!html && !isXMLMime(mime)) return null;
     if (s.responseType === '' && html) return null;
-    const bytes = s.received;
+    const bytes = received(s);
     const bom = bomOf(bytes);
     let charset = bom ? bom[0] : finalCharset(s);
     let doc;
@@ -283,7 +315,7 @@
       X.set(this, {
         upload: new XMLHttpRequestUpload(KEY), state: 0, send: false, sync: false, method: 'GET', url: '',
         headers: [], body: null, uploadComplete: false, uploadListener: false, timedOut: false,
-        response: null, received: empty, responseObject: undefined, textCache: null, progressed: -1,
+        response: null, received: empty, parts: [], loaded: 0, responseObject: undefined, textCache: null, progressed: -1, progressTime: 0,
         responseType: '', timeout: 0, withCredentials: false, override: null, gen: 0, reqId: null, timer: null,
       });
     }
@@ -357,12 +389,13 @@
       if (s.state !== 4 || !s.response) return null;
       if (s.responseObject !== undefined) return s.responseObject;
       let v = null;
-      if (t === 'arraybuffer') v = s.received.slice().buffer;
-      else if (t === 'blob') v = new Blob([s.received], { type: serializeMime(finalMime(s)) });
+      const bytes = received(s);
+      if (t === 'arraybuffer') v = bytes.slice().buffer;
+      else if (t === 'blob') v = new Blob([bytes], { type: serializeMime(finalMime(s)) });
       else if (t === 'document') v = documentResponse(s);
       else if (t === 'json') {
-        if (!s.received.length) return null;
-        try { v = JSON.parse(decode(s.received, 'utf-8')); } catch (e) { return null; }
+        if (!bytes.length) return null;
+        try { v = JSON.parse(decode(bytes, 'utf-8')); } catch (e) { return null; }
       }
       s.responseObject = v;
       return v;
@@ -466,7 +499,7 @@
         const response = toResponse(res, s.withCredentials);
         if (!response) { requestError(this, s, 'error', 'NetworkError'); return; }
         s.response = response;
-        s.received = response.body;
+        gotBody(s, response.body);
         endOfBody(this, s);
         return;
       }
@@ -485,8 +518,12 @@
       }
       s.reqId = N.request(spec, (res) => {
         s.reqId = null;
-        if (s.gen === gen) processResult(x, s, gen, res);
-      });
+        if (s.gen !== gen) return;
+        if (res) processResult(x, s, gen, res); else processEnd(x, s);
+      }, (head) => {
+        head.partial = true;
+        if (s.gen === gen) processResult(x, s, gen, head);
+      }, (part) => { if (s.gen === gen) processPart(x, s, gen, new Uint8Array(part)); });
       if (s.timeout) {
         s.timer = setTimeout_(() => {
           s.timer = null;

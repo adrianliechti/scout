@@ -15,8 +15,8 @@ import (
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
-	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 //go:embed web
@@ -72,7 +72,8 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := profileDir()
 	options := func(private bool) browser.Options {
-		opts := browser.Options{FilePicker: pickFiles, Download: saveDownload}
+		opts := browser.Options{FilePicker: pickFiles, Download: saveDownload,
+			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice()}
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
 		}

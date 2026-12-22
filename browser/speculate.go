@@ -129,7 +129,7 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 					continue
 				}
 				if u := c.specURL(href, base); u != nil && c.specFirst(u) {
-					c.cssPreload(u)
+					c.cssPreload(u, scriptCORS(n))
 				}
 			}
 		case "img":
@@ -272,23 +272,32 @@ func (c *Context) imgPreload(u *url.URL, n *html.Node) {
 
 // imgRequest is the request for image u of element n: a CORS request when
 // n has a crossorigin attribute.
+//
+// Painting fetches the images that no element's load has fetched, n nil
+// for a style's.
 func (c *Context) imgRequest(u *url.URL, n *html.Node) resourceRequest {
 	r := resourceRequest{url: u, typ: "Image", loaderID: c.loaderID, referrer: c.referrerTo(u),
 		dest: "image", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}}, client: c}
-	if v, ok := getAttr(n, "crossorigin"); ok {
-		c.corsRequest(&r, v)
+	if n != nil {
+		if v, ok := getAttr(n, "crossorigin"); ok {
+			c.corsRequest(&r, v)
+		}
 	}
 	return r
 }
 
 // corsRequest makes r the CORS request of an element's crossorigin
-// attribute value (HTML's "create a potential-CORS request"): one to
-// another origin carries an Origin header, and cookies only for
-// use-credentials.
+// attribute value (HTML's "create a potential-CORS request"): it carries
+// an Origin header (to its own origin too, as Chrome's do), and to another
+// origin cookies only for use-credentials.
 func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
 	r.mode = "cors"
-	if o := c.origin(); o != urlOrigin(r.url) {
-		r.headers.Set("Origin", o)
+	if r.url.Scheme != "http" && r.url.Scheme != "https" {
+		return
+	}
+	o := c.origin()
+	r.headers.Set("Origin", o)
+	if o != urlOrigin(r.url) {
 		r.noCookie = !strings.EqualFold(strings.TrimSpace(crossorigin), "use-credentials")
 	}
 }

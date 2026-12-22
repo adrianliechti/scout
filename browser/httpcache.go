@@ -89,6 +89,7 @@ func (c *httpCache) close() { c.cancel() }
 type cacheRequest struct {
 	partition string
 	mode      string
+	stream    bool // the body is read as it arrives
 }
 
 type cacheCtxKey struct{}
@@ -212,7 +213,13 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 	if err := c.lock(req.Context(), name); err != nil {
 		return nil, err
 	}
-	defer c.unlock(name)
+	unlock := sync.OnceFunc(func() { c.unlock(name) })
+	streaming := false // the body's end unlocks
+	defer func() {
+		if !streaming {
+			unlock()
+		}
+	}()
 
 	var stored *storedResponse
 	if cr.mode != "reload" && !pragmaNoCache(req.Header, reqCC) {
@@ -260,7 +267,60 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 		c.store(name, stored)
 		return stored.response(req), nil
 	}
+	if cr.stream && storable(res) && (res.StatusCode < 300 || res.StatusCode > 399) {
+		// the page gets the body as it comes; it is stored at its end
+		streaming = true
+		timer := time.AfterFunc(cacheLockTimeout, unlock)
+		head := *res
+		head.Header = res.Header.Clone() // (the page's may change)
+		res.Body = &storingBody{ReadCloser: res.Body, limit: c.limit / 8, end: func(body []byte, complete bool) {
+			if complete {
+				c.storeBody(name, key, req, &head, body, sent, received)
+			}
+			timer.Stop()
+			unlock()
+		}}
+		return res, nil
+	}
 	return c.maybeStore(name, key, req, res, sent, received), nil
+}
+
+// cacheLockTimeout is how long a response that is still arriving keeps
+// other requests for it waiting (Chrome's is as long).
+const cacheLockTimeout = 20 * time.Second
+
+// storingBody is a response body that is kept while it is read. end is
+// called once: with all of it, or when it is closed before, or turns out
+// too large.
+type storingBody struct {
+	io.ReadCloser
+	limit int64
+	body  []byte
+	end   func(body []byte, complete bool)
+}
+
+func (s *storingBody) Read(p []byte) (int, error) {
+	n, err := s.ReadCloser.Read(p)
+	if s.end != nil {
+		if s.body = append(s.body, p[:n]...); int64(len(s.body)) > s.limit || err != nil && err != io.EOF {
+			s.finish(false)
+		} else if err == io.EOF {
+			s.finish(true)
+		}
+	}
+	return n, err
+}
+
+func (s *storingBody) Close() error {
+	s.finish(false)
+	return s.ReadCloser.Close()
+}
+
+func (s *storingBody) finish(complete bool) {
+	if s.end != nil {
+		s.end(s.body, complete)
+		s.end, s.body = nil, nil
+	}
 }
 
 // revalidate revalidates a stale entry in the background, unless that is
@@ -407,6 +467,12 @@ func (c *httpCache) maybeStore(name, key string, req *http.Request, res *http.Re
 	}
 	res.Body.Close()
 	res.Body = io.NopCloser(bytes.NewReader(body))
+	c.storeBody(name, key, req, res, body, sent, received)
+	return res
+}
+
+// storeBody stores res, whose body is body.
+func (c *httpCache) storeBody(name, key string, req *http.Request, res *http.Response, body []byte, sent, received time.Time) {
 	h := res.Header.Clone()
 	for _, k := range []string{"Set-Cookie", "Set-Cookie2", "Connection", "Keep-Alive", "Transfer-Encoding", "Trailer", "Upgrade", "Proxy-Connection"} {
 		h.Del(k)
@@ -426,7 +492,6 @@ func (c *httpCache) maybeStore(name, key string, req *http.Request, res *http.Re
 	}
 	c.store(name, &storedResponse{Key: key, Status: res.Status, StatusCode: res.StatusCode, Header: h, Vary: vary,
 		RequestTime: sent, ResponseTime: received, BodySize: len(body), body: body})
-	return res
 }
 
 type readCloser struct {

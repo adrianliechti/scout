@@ -57,11 +57,20 @@ func desktopInputs(t *testing.T, b *browser.Browser) func(func(*browser.Context)
 func desktopMouse(t *testing.T, b *browser.Browser) func(x, y float64) input {
 	t.Helper()
 	run := desktopInputs(t, b)
+	placed := false
 	return func(x, y float64) input {
 		t.Helper()
 		moves := run(func(c *browser.Context) {
 			c.MouseEvent("mouseMoved", browser.MouseInit{X: x + 20, Y: y + 40})
 		})
+		// the first event tells where the page is in the window
+		if !placed && len(moves) > 1 && moves[0].Type == "window" {
+			placed = true
+			if w := moves[0].Window; w.ViewX != 20 || w.Zoom != 1 {
+				t.Errorf("window: %+v", w)
+			}
+			moves = moves[1:]
+		}
 		if len(moves) != 1 || moves[0].Type != "move" || moves[0].Mouse.X != x || moves[0].Mouse.Y != y {
 			t.Fatalf("at (%g, %g), expected one move at those page coordinates, got %+v", x, y, moves)
 		}

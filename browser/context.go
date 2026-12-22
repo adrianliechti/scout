@@ -65,6 +65,8 @@ type Context struct {
 	otherTokenLists  map[attrKey]*js.Object
 	customRegistry   *js.Object
 	navigator        *js.Object
+	screen           *js.Object
+	orientation      *js.Object // screen.orientation (device.go)
 	performance      *js.Object
 	depth            int
 	idleStarts       map[*js.Object]time.Time // IdleDeadline -> idle period start

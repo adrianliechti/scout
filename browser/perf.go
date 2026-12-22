@@ -4,6 +4,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -195,6 +196,11 @@ func (c *Context) installPerfNatives(n *js.Object) {
 			}
 			_ = o.Set("headerSize", js.Int(int64(hdr)))
 			_ = o.Set("bodySize", js.Int(int64(r.size)))
+			encoded := int64(r.size) // as the server says, if it is encoded
+			if n, err := strconv.ParseInt(r.headers.Get("Content-Length"), 10, 64); err == nil && n > 0 && r.headers.Get("Content-Encoding") != "" {
+				encoded = n
+			}
+			_ = o.Set("encodedSize", js.Int(encoded))
 			_ = o.Set("secure", js.Bool(strings.HasPrefix(r.name, "https:")))
 			out = append(out, o)
 		}

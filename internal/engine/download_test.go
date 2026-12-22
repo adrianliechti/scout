@@ -43,7 +43,7 @@ func TestDownloadKeepsTab(t *testing.T) {
 	defer b.Close()
 	v := newTestView()
 	page := dataURL(`<title>Release</title><body style="margin:0"><a style="display:block;height:100px" href="` + site.URL + `/asset">Save</a>`)
-	tab := NewTab(b, v, 400, 300, 1, false, page)
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, page)
 	defer tab.Close()
 	ready := func() bool { return v.loc.Title == "Release" && v.loc.URL == page && !v.loc.Loading }
 	v.waitFor(t, "release page", ready)

@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -69,8 +68,7 @@ func (p *Page) Screenshot(ctx context.Context, o ScreenshotOptions) ([]byte, err
 // ScreenshotImage renders the page into an image.
 func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image.RGBA, error) {
 	// 1. lay out and list the images to fetch and the fonts loading
-	var urls []string
-	var base *url.URL
+	var reqs []resourceRequest
 	var loads []<-chan struct{}
 	var restore func()
 	defer func() {
@@ -86,9 +84,8 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 			// all of the document is on screen (content_visibility.go)
 			restore = c.cvFullPage()
 		}
-		urls = c.paintImageURLs()
+		reqs = c.paintImageRequests()
 		loads = c.fontsPending()
-		base = c.url
 	})
 	if err != nil {
 		return nil, err
@@ -100,7 +97,7 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 		defer close(fonts)
 		p.loadFonts(ctx, loads, o.ImageTimeout)
 	}()
-	fetched := p.fetchImages(ctx, urls, base, o.ImageTimeout)
+	fetched := p.fetchImages(ctx, reqs, o.ImageTimeout)
 	<-fonts
 	// 3. paint
 	var img *image.RGBA
@@ -205,7 +202,7 @@ func (p *Page) loadFonts(ctx context.Context, loads []<-chan struct{}, timeout t
 		loads = nil
 		if p.Do(func(c *Context) {
 			if c != nil {
-				c.paintImageURLs() // (lays out the document and its frames)
+				c.paintImageRequests() // (lays out the document and its frames)
 				loads = c.fontsPending()
 			}
 		}) != nil {
@@ -305,19 +302,25 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 	})
 }
 
-// paintImageURLs lists the images the rendered document and the
-// documents of its frames show that are not loaded yet.
-func (c *Context) paintImageURLs() []string {
+// paintImageRequests lists the requests for the images that the rendered
+// document and the documents of its frames show and that are not loaded
+// yet.
+func (c *Context) paintImageRequests() []resourceRequest {
 	seen := map[string]bool{}
-	var out []string
+	var out []resourceRequest
 	var walk func(c *Context, depth int)
 	walk = func(c *Context, depth int) {
-		for _, u := range c.missingImageURLs() {
-			if !seen[u] {
-				seen[u] = true
-				out = append(out, u)
+		c.missingImages(func(u string, use imageUse) {
+			if seen[u] {
+				return
 			}
-		}
+			seen[u] = true
+			if pu, ok := paintableURL(u); ok {
+				req := c.paintRequest(pu, use.node)
+				req.key = u
+				out = append(out, req)
+			}
+		})
 		if depth+1 >= maxPaintedFrameDepth {
 			return
 		}
@@ -349,6 +352,9 @@ type imageUse struct {
 	dist float64
 	// lazy: only img elements with loading=lazy show it
 	lazy bool
+	// node is an img element that shows it, whose crossorigin attribute
+	// makes the request
+	node *html.Node
 }
 
 // missingImages calls fn with the images the rendered document shows
@@ -365,6 +371,7 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 	uses := map[string]*imageUse{}
 	var dist float64 // (of the box being walked)
 	lazy := false    // (of the box being walked)
+	var node *html.Node
 	add := func(u string, layout, img bool) {
 		if u == "" {
 			return
@@ -382,6 +389,9 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		use.img = use.img || img
 		use.dist = min(use.dist, dist)
 		use.lazy = use.lazy && lazy
+		if use.node == nil {
+			use.node = node
+		}
 	}
 	tree.Root.Walk(func(b *layout.Box) bool {
 		st := b.Style
@@ -415,10 +425,14 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		if b.Node != nil && b.Pseudo == "" && b.IsReplaced() {
 			img := isHTMLTag(b.Node, "img")
 			lazy = img && strings.EqualFold(strings.TrimSpace(attr(b.Node, "loading")), "lazy")
+			if img {
+				node = b.Node
+			}
 			add(c.replacedURL(b.Node), !img, img)
 			if img {
 				add(c.imgPaintFallback(b.Node), false, false)
 			}
+			node = nil
 			if shotDebug {
 				fmt.Fprintf(os.Stderr, "shot: replaced %s %q %v\n", b.Node.Data, c.replacedURL(b.Node), b.BorderBox())
 			}
@@ -627,9 +641,9 @@ func cropToAspect(im image.Image, r float64) image.Image {
 	return sub.SubImage(image.Rect(x, y, x+cw, y+ch))
 }
 
-// fetchImages downloads and decodes images concurrently.
-func (p *Page) fetchImages(ctx context.Context, urls []string, base *url.URL, timeout time.Duration) map[string]image.Image {
-	if len(urls) == 0 {
+// fetchImages downloads and decodes images concurrently, by URL.
+func (p *Page) fetchImages(ctx context.Context, reqs []resourceRequest, timeout time.Duration) map[string]image.Image {
+	if len(reqs) == 0 {
 		return nil
 	}
 	if timeout <= 0 {
@@ -644,24 +658,16 @@ func (p *Page) fetchImages(ctx context.Context, urls []string, base *url.URL, ti
 		case <-ctx.Done():
 		}
 	}()
-	if len(urls) > 300 {
-		urls = urls[:300]
+	if len(reqs) > 300 {
+		reqs = reqs[:300]
 	}
 	var mu sync.Mutex
 	out := map[string]image.Image{}
 	sem := make(chan struct{}, 12)
 	var wg sync.WaitGroup
-	referrer := ""
-	if base != nil {
-		referrer = base.String()
-	}
-	for _, raw := range urls {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "data" && u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "blob" {
-			continue
-		}
+	for _, req := range reqs {
 		wg.Add(1)
-		go func(raw string, u *url.URL) {
+		go func() {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -669,23 +675,30 @@ func (p *Page) fetchImages(ctx context.Context, urls []string, base *url.URL, ti
 				return
 			}
 			defer func() { <-sem }()
-			if im := p.fetchImage(ctx, u, referrer); im != nil {
+			if im := p.fetchImage(ctx, req); im != nil {
 				mu.Lock()
-				out[raw] = im
+				out[req.key] = im
 				mu.Unlock()
 			}
-		}(raw, u)
+		}()
 	}
 	wg.Wait()
 	return out
 }
 
-// fetchImage downloads and decodes an image to paint (nil: it failed).
-func (p *Page) fetchImage(ctx context.Context, u *url.URL, referrer string) image.Image {
+// paintRequest is the request for an image that painting fetches: image u
+// of the img element n (nil: of a style).
+func (c *Context) paintRequest(u *url.URL, n *html.Node) resourceRequest {
+	r := c.imgRequest(u, n)
 	// Prefer widely supported formats. Some AVIF coding tools are unsupported.
-	initiator, _ := url.Parse(referrer) // (the document's: the HTTP cache's partition)
-	res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Image", referrer: referrer, initiator: initiator,
-		headers: http.Header{"Accept": {"image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.5"}}})
+	r.headers.Set("Accept", "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+	return r
+}
+
+// fetchImage downloads and decodes an image to paint (nil: it failed).
+func (p *Page) fetchImage(ctx context.Context, req resourceRequest) image.Image {
+	u := req.url
+	res, err := p.doRequest(ctx, req)
 	if err != nil || res.status == 0 || res.status >= 400 || len(res.body) == 0 {
 		if shotDebug {
 			st := 0

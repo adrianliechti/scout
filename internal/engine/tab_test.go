@@ -134,7 +134,7 @@ func TestTabDevTools(t *testing.T) {
 	page := `<!doctype html><title>Inspect</title><body style="margin:0">
 		<div id="box" style="height:100px" onclick="console.log('clicked')">box</div>
 		<script>console.log('early', 1)</script>`
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 0 })
 
@@ -213,7 +213,7 @@ func TestTabScrolling(t *testing.T) {
 		fmt.Fprintf(&page, "<p style='height:40px;margin:0'>Line %d</p>", i)
 	}
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page.String()))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page.String()))
 	defer tab.Close()
 
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height >= 4000 })
@@ -248,7 +248,7 @@ func TestTabZoom(t *testing.T) {
 	v := newTestView()
 	page := `<!doctype html><title>Zoom</title><script>
 		addEventListener('resize', () => document.title = innerWidth + ' ' + devicePixelRatio)</script>`
-	tab := NewTab(b, v, 400, 300, 2, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL(page))
 	defer tab.Close()
 	v.waitFor(t, "the page", func() bool { return v.loc.Title == "Zoom" })
 	tab.Resize(200, 150, 4)
@@ -268,7 +268,7 @@ func TestTabMagnify(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 2, false, dataURL("<!doctype html><title>Pinch</title><p>Hello"))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL("<!doctype html><title>Pinch</title><p>Hello"))
 	defer tab.Close()
 	v.wait(t, "the page", func(s shown) bool { return s.f.Scale == 2 })
 
@@ -298,7 +298,7 @@ func TestTabScrollDuringReload(t *testing.T) {
 	v := newTestView()
 	page := `<!doctype html><body style="margin:0;height:4000px">
 		<button onclick="this.remove(); document.title = 'Closed'">Close</button>`
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	first := v.wait(t, "the page", func(s shown) bool { return s.f.Height == 4000 })
 	tab.MouseDown(10, 10, 0, 1, 0)
@@ -318,7 +318,7 @@ func TestTabClose(t *testing.T) {
 	b := browser.New(browser.Options{})
 	defer b.Close()
 	v := newTestView()
-	tab := NewTab(b, v, 400, 300, 2, false, "")
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, "")
 	v.wait(t, "the start page", func(s shown) bool { return s.f.Height > 0 })
 	tab.MouseMove(100, 100, 0)
 	tab.ScrollTo(0, 10, 1)
@@ -338,7 +338,7 @@ func TestTabCloseLoading(t *testing.T) {
 	for _, u := range []string{"https://en.wikipedia.org/wiki/Giant_panda", "https://www.blick.ch", "https://go.dev"} {
 		for _, after := range []time.Duration{300 * time.Millisecond, 3 * time.Second} {
 			v := newTestView()
-			tab := NewTab(b, v, 800, 600, 2, false, u)
+			tab := NewTab(b, v, browser.Window{}, 800, 600, 2, false, u)
 			time.Sleep(after)
 			tab.ScrollTo(0, 400, 1)
 			tab.MouseMove(200, 200, 0)
@@ -355,7 +355,7 @@ func TestTabIcon(t *testing.T) {
 	defer b.Close()
 	v := newTestView()
 	page := "<!doctype html><title>Icon</title><link rel=icon href='data:image/x-icon;base64,AAABAAEAAQEAAAEAIAAwAAAAFgAAACgAAAABAAAAAgAAAAEAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//AAAAAA=='>"
-	tab := NewTab(b, v, 400, 300, 1, false, dataURL(page))
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(page))
 	defer tab.Close()
 	v.waitFor(t, "tab icon", func() bool { return v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).R == 255 })
 	tab.Navigate(dataURL("<!doctype html><title>Next</title>"))

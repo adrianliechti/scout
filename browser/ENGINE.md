@@ -246,8 +246,19 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   (js/internal/intl), with Chrome's locale lists and data, and is
   realized per realm on first use; the IDL fixup (idl.js) leaves it alone
   for that reason.
-- Requests carry what Chrome sends: client hints, fetch metadata
-  (fetch_metadata.go) and per-destination Accept headers.
+- Requests carry what Chrome sends: fetch metadata (fetch_metadata.go),
+  per-destination Accept headers, the referrer that the policy allows, and
+  the client hints a site asked for with Accept-CH, delegated to others
+  with Permissions-Policy, a navigation again if a Critical-CH hint was
+  missing (client_hints.go).
+- Responses may come in gzip, deflate, Brotli or Zstandard
+  (content_coding.go, internal/codec). Bodies of `fetch` and
+  `XMLHttpRequest` are read as they arrive (fetch_stream.go); a response
+  that is complete within a moment is handed over whole.
+- `Options.Device` is the computer a person uses the browser on (device.go):
+  its cores, memory and system version. `Page.SetWindow` tells where the
+  window is and what screen it is on. Without them, a page sees the
+  profile's.
 - `performance.now()` is coarsened to 100 µs.
 
 `fingerprint_test.go` and `fetch_metadata_test.go` check these against

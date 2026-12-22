@@ -2,9 +2,6 @@ package browser
 
 import (
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"errors"
 	"io"
@@ -16,14 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/adrianliechti/scout/internal/codec/brotli"
-
 	"github.com/adrianliechti/scout/js"
+	"golang.org/x/net/publicsuffix"
 )
 
 // The network primitive behind fetch(), XMLHttpRequest and EventSource:
 //
-//	N.request(spec[, callback]) -> result (sync) or request id (async)
+//	N.request(spec[, callback[, onHead, onData]]) -> result (sync) or request id (async)
 //	N.requestAbort(id)
 //	N.requestStream(spec, onResponse, onChunk, onEnd) -> request id
 //
@@ -31,6 +27,10 @@ import (
 // credentials, timeout}. A result is {status, statusText, url, urlList,
 // redirected, headers: [[lowercase name, value]...], body: ArrayBuffer,
 // bodyError} or {error: "network" | "timeout" | "abort", message}.
+//
+// With onHead and onData, a response that takes its time is given as it
+// arrives: onHead(result without its body), onData(ArrayBuffer) for each
+// part, and at the end callback(null), or callback(error result).
 
 type netRequests struct {
 	seq      int
@@ -85,30 +85,6 @@ func decodeBody(res *resourceResponse) ([]byte, bool) {
 	}
 	b, err := decodeContent(res.headers.Get("Content-Encoding"), res.body)
 	return b, err != nil
-}
-
-// decodeContent undoes a Content-Encoding: gzip, deflate (zlib or raw) or
-// br; other codings are left as they are.
-func decodeContent(encoding string, body []byte) ([]byte, error) {
-	var r io.Reader
-	var err error
-	switch strings.ToLower(strings.TrimSpace(encoding)) {
-	case "br":
-		return brotli.Decode(body, maxBodySize)
-	case "gzip", "x-gzip":
-		r, err = gzip.NewReader(bytes.NewReader(body))
-	case "deflate":
-		r, err = zlib.NewReader(bytes.NewReader(body))
-		if err != nil {
-			r, err = flate.NewReader(bytes.NewReader(body)), nil
-		}
-	default:
-		return body, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return io.ReadAll(io.LimitReader(r, maxBodySize))
 }
 
 func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
@@ -323,17 +299,16 @@ func fetchSite(initiator, target *url.URL, prev string) string {
 	return site
 }
 
-// registrable approximates the registrable domain (no public suffix list):
-// IP addresses and single-label hosts stand alone, else the last two labels.
+// registrable is the registrable domain of a host, by the public suffix
+// list. IP addresses and hosts that are a suffix themselves stand alone.
 func registrable(host string) string {
 	if net.ParseIP(host) != nil {
 		return host
 	}
-	parts := strings.Split(host, ".")
-	if len(parts) <= 2 {
-		return host
+	if d, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(host)); err == nil {
+		return d
 	}
-	return strings.Join(parts[len(parts)-2:], ".")
+	return host
 }
 
 func (c *Context) installNetRequest(n *js.Object) {
@@ -384,15 +359,84 @@ func (c *Context) installNetRequest(n *js.Object) {
 			cancel()
 			return c.requestResult(res, err), nil
 		}
-		id, ctx := start(timeout)
+		onHead, _ := assertFunction(fc.Arg(2))
+		onData, _ := assertFunction(fc.Arg(3))
+		if onHead == nil || onData == nil {
+			id, ctx := start(timeout)
+			reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
+			p.requestStarted()
+			go func() {
+				res, err := do(ctx)
+				p.post(func() {
+					p.requestFinished()
+					if finish(id) {
+						call(cb, c.requestResult(res, err))
+					}
+				})
+			}()
+			return js.Int(int64(id)), nil
+		}
+		reqs.seq++
+		id := reqs.seq
+		ctx, cancel := context.WithCancelCause(context.Background())
+		reqs.inflight[id] = func() { cancel(nil) }
 		reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
+		live := func() bool { _, ok := reqs.inflight[id]; return ok && !c.disposed }
 		p.requestStarted()
+		counted := true // (on the loop) the page waits for the request
+		uncount := func() {
+			if counted {
+				counted = false
+				p.requestFinished()
+			}
+		}
+		// The deadline is for the response; its body may take longer.
+		deadline := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+		s := &responseStream{arrived: func() { deadline.Stop() }}
+		s.ready = func() {
+			p.post(func() {
+				head, data := s.take()
+				if head != nil {
+					time.AfterFunc(streamSettled, func() { p.post(uncount) })
+					if live() {
+						call(onHead, c.requestResult(head, nil))
+					}
+				}
+				if len(data) > 0 && live() {
+					call(onData, vm.NewArrayBuffer(data).Value())
+				}
+			})
+		}
+		req.stream = s
 		go func() {
 			res, err := do(ctx)
+			deadline.Stop()
+			if err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+				err = context.DeadlineExceeded
+			}
 			p.post(func() {
-				p.requestFinished()
-				if finish(id) {
+				uncount()
+				head, data := s.rest()
+				if head != nil && err == nil { // whole
+					if finish(id) {
+						whole := *head
+						whole.body = data
+						call(cb, c.requestResult(&whole, nil))
+					}
+					return
+				}
+				if head != nil && live() {
+					call(onHead, c.requestResult(head, nil))
+				}
+				if len(data) > 0 && live() {
+					call(onData, vm.NewArrayBuffer(data).Value())
+				}
+				switch {
+				case !finish(id):
+				case err != nil || !s.started:
 					call(cb, c.requestResult(res, err))
+				default:
+					call(cb, js.Null)
 				}
 			})
 		}()
@@ -516,7 +560,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	for k, vs := range extra {
 		headers[k] = vs
 	}
-	p.identify(r.url, headers)
+	p.setRequestHeaders(&r, headers)
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
@@ -548,6 +592,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
 	}
+	restoreCoding(resp.Header)
 	p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: resp.Request.URL.String(), Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), Headers: resp.Header, MimeType: mimeOf(resp.Header.Get("Content-Type")), Type: r.typ, Time: time.Now()})
 	resp.Body = &finishOnClose{ReadCloser: resp.Body, done: func() {
 		p.emit(RequestFinishedEvent{ID: id, Time: time.Now()})

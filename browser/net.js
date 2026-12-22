@@ -36,7 +36,7 @@
     if (s.lastEventId !== '') headers.push(['Last-Event-ID', s.lastEventId]);
     const gen = ++s.gen;
     s.reqId = N.requestStream({
-      method: 'GET', url: s.url, headers, type: 'EventSource',
+      method: 'GET', url: s.url, headers, type: 'EventSource', cache: 'no-store',
       credentials: s.withCredentials ? 'include' : 'same-origin',
     }, (head) => {
       if (s.gen !== gen || s.state === CLOSED) return;

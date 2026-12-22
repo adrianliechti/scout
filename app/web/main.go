@@ -39,7 +39,8 @@ func main() {
 }
 
 // newBrowser is a browser that fetches through proxy, with an HTTP cache
-// in memory, the host's time zone and languages.
+// in memory, the host's time zone and languages, and what it tells of the
+// computer.
 func newBrowser(proxy string) *browser.Browser {
 	opts := browser.Options{
 		Transport: &fetchTransport{proxy: proxy},
@@ -54,7 +55,19 @@ func newBrowser(proxy string) *browser.Browser {
 	for i := range langs.Length() {
 		opts.Languages = append(opts.Languages, langs.Index(i).String())
 	}
+	opts.Device = &browser.Device{Cores: jsInt(js.Global().Get("navigator").Get("hardwareConcurrency"))}
+	if gib := jsInt(js.Global().Get("navigator").Get("deviceMemory")); gib > 0 { // (Chrome's)
+		opts.Device.Memory = int64(gib) << 30
+	}
 	return browser.New(opts)
+}
+
+// jsInt is a number's integer part, 0 for other values.
+func jsInt(v js.Value) int {
+	if v.Type() != js.TypeNumber {
+		return 0
+	}
+	return v.Int()
 }
 
 // view shows the tab in the page: it is the engine's View.
@@ -100,7 +113,7 @@ func (v *view) run() {
 				if in.Type != "open" || !in.validSize() {
 					continue
 				}
-				t = engine.NewTab(newBrowser(in.Proxy), v, in.Width, in.Height, in.Scale, in.Dark, in.Text)
+				t = engine.NewTab(newBrowser(in.Proxy), v, in.Window, in.Width, in.Height, in.Scale, in.Dark, in.Text)
 				t.SetHidden(in.Hidden)
 				continue
 			}

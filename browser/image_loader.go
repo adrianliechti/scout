@@ -36,10 +36,10 @@ type imageLoader struct {
 
 // imageWant is an image the document shows that is not loaded.
 type imageWant struct {
-	ctxs     []*Context // the documents that show it (the page's and its frames')
-	referrer string
-	use      imageUse // how they show it, nearest the viewport
-	started  bool     // a goroutine fetches it
+	ctxs    []*Context // the documents that show it (the page's and its frames')
+	req     resourceRequest
+	use     imageUse // how they show it, nearest the viewport
+	started bool     // a goroutine fetches it
 	// shared is the download of an img element or of the speculative
 	// parser, which painting takes when it can decode it
 	shared *imgPrefetch
@@ -141,7 +141,7 @@ func (l *imageLoader) update(c *Context, changed bool) {
 			}
 			w := shown[u]
 			if w == nil {
-				w = &imageWant{referrer: c.url.String(), use: use}
+				w = &imageWant{use: use}
 				shown[u] = w
 				order = append(order, u)
 			}
@@ -184,10 +184,12 @@ func (l *imageLoader) update(c *Context, changed bool) {
 			}
 			continue
 		}
-		if !paintableScheme(u) {
+		pu, ok := paintableURL(u)
+		if !ok {
 			l.failed[u] = true
 			continue
 		}
+		w.req = w.ctxs[0].paintRequest(pu, w.use.node)
 		for _, c := range w.ctxs {
 			if f := c.imgShared[u]; f != nil {
 				w.shared = f
@@ -222,17 +224,18 @@ func (l *imageLoader) update(c *Context, changed bool) {
 	}
 }
 
-// paintableScheme reports whether painting fetches images of URL u.
-func paintableScheme(u string) bool {
+// paintableURL parses the URL of an image to paint, and reports whether
+// painting fetches it.
+func paintableURL(u string) (*url.URL, bool) {
 	pu, err := url.Parse(u)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	switch pu.Scheme {
 	case "data", "http", "https", "file", "blob":
-		return true
+		return pu, true
 	}
-	return false
+	return nil, false
 }
 
 // work fetches the images queued for generation gen, one after the other,
@@ -263,16 +266,14 @@ func (l *imageLoader) work(gen int) {
 		l.mu.Unlock()
 
 		var im image.Image
-		if pu, err := url.Parse(u); err == nil {
-			fctx, fcancel := context.WithTimeout(ctx, imageTimeout)
-			if w.shared != nil {
-				im = sharedImage(fctx, u, w.shared)
-			}
-			if im == nil {
-				im = l.page.fetchImage(fctx, pu, w.referrer)
-			}
-			fcancel()
+		fctx, fcancel := context.WithTimeout(ctx, imageTimeout)
+		if w.shared != nil {
+			im = sharedImage(fctx, u, w.shared)
 		}
+		if im == nil {
+			im = l.page.fetchImage(fctx, w.req)
+		}
+		fcancel()
 
 		l.mu.Lock()
 		if gen == l.gen {

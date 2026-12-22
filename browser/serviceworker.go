@@ -421,7 +421,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url,
+		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, cache: "no-cache",
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")

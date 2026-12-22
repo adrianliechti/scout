@@ -40,7 +40,7 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 	if referrer == "" && c.importCredentials || c.credentialed[referrer] {
 		cors = "use-credentials"
 	}
-	f := c.moduleSource(target, cors)
+	f := c.moduleSource(target, cors, base)
 	finish := func() {
 		if f.err != nil {
 			done("", "", js.TypeError("Failed to fetch dynamically imported module: %s", target))
@@ -72,15 +72,15 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 
 // moduleSource returns the (pending) download of the module at u, shared by
 // every import of it in this realm: a cors request with the credentials of
-// the importing script's (scriptCORS).
-func (c *Context) moduleSource(u *url.URL, cors string) *scriptFetch {
+// the importing script's (scriptCORS), at base.
+func (c *Context) moduleSource(u *url.URL, cors string, base *url.URL) *scriptFetch {
 	if c.moduleSrc == nil {
 		c.moduleSrc = map[string]*scriptFetch{}
 	}
 	key := u.String()
 	f := c.moduleSrc[key]
 	if f == nil {
-		f = c.fetchScript(u, cors)
+		f = c.fetchScript(u, cors, base)
 		c.moduleSrc[key] = f
 	}
 	return f
@@ -330,7 +330,7 @@ func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func())
 				continue
 			}
 			visited[key] = true
-			f := c.moduleSource(target, cors)
+			f := c.moduleSource(target, cors, base)
 			select {
 			case <-f.done:
 				if f.err == nil {

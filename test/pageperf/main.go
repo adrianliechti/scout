@@ -325,7 +325,7 @@ func measure(o options, url string) (result, error) {
 	v := &view{tick: make(chan struct{}, 1), loaded: make(chan struct{})}
 	start := time.Now()
 	cpu0 := cpuTime()
-	tab := engine.NewTab(b, v, float64(o.w), float64(o.h), o.scale, false, "about:blank")
+	tab := engine.NewTab(b, v, browser.Window{}, float64(o.w), float64(o.h), o.scale, false, "about:blank")
 	defer tab.Close()
 	var mu sync.Mutex
 	pages := b.Pages()

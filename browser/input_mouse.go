@@ -181,21 +181,11 @@ func (c *Context) fireMouse(e mouseEv, m MouseInit) bool {
 	return c.dispatch(c.wrap(e.target).Object(), c.newMouseEvent(e, m))
 }
 
-// screenOrigin is the screen position of the viewport's top left corner:
-// the window's position plus its frame (the tab strip and toolbar above).
-func (c *Context) screenOrigin() (float64, float64) {
-	prof := c.page.profile()
-	o := c.page.b.opts
-	left := math.Max(0, float64(prof.OuterWidth-o.ViewportWidth)/2)
-	top := math.Max(0, float64(prof.OuterHeight-o.ViewportHeight)-left)
-	return left, float64(prof.AvailTop) + top
-}
-
 // setMouseCoords sets the coordinates of a mouse event at the viewport
 // point (x, y) whose target is n; whole floors them to pixels, as a
 // click's are.
 func (c *Context) setMouseCoords(es *eventState, n *html.Node, x, y float64, whole bool) {
-	ox, oy := c.screenOrigin()
+	ox, oy, zoom := c.screenOrigin()
 	sx, sy := c.windowScroll()
 	px, py := c.paddingOrigin(n)
 	lx, ly := c.layerOrigin(n)
@@ -208,7 +198,7 @@ func (c *Context) setMouseCoords(es *eventState, n *html.Node, x, y float64, who
 	f := es.fields
 	f["clientX"], f["x"] = num(x), num(x)
 	f["clientY"], f["y"] = num(y), num(y)
-	f["screenX"], f["screenY"] = num(x+ox), num(y+oy)
+	f["screenX"], f["screenY"] = num(x*zoom+ox), num(y*zoom+oy)
 	f["pageX"], f["pageY"] = num(x+sx), num(y+sy)
 	f["offsetX"], f["offsetY"] = num(x-px), num(y-py)
 	f["layerX"], f["layerY"] = num(x+sx-lx), num(y+sy-ly)

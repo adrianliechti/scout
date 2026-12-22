@@ -97,6 +97,11 @@ type Page struct {
 	dialogText           string
 
 	cfgMu        sync.Mutex
+	window       Window  // see SetWindow (written on the event loop)
+	prof         Profile // the profile of profFrom, once profKnown
+	profFrom     profileFrom
+	profKnown    bool
+	hintDoc      hintDocument // see client_hints.go
 	initScripts  []InitScript
 	initSeq      int
 	bindings     []Binding
@@ -886,6 +891,7 @@ func (p *Page) navigate(req *navRequest) {
 	p.inflight = 0
 
 	p.nextNavTiming = res.timing
+	p.setHintDocument(res.url, res.hints)
 	c := newContext(p, res.url, res.body, res.contentType, loaderID)
 	c.reloadScroll = reloadScroll
 	c.charset = res.encoding // encoding.go

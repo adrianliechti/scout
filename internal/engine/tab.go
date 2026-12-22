@@ -140,6 +140,7 @@ type Tab struct {
 	mu     sync.Mutex
 	move   *mouseMove
 	resize *viewport
+	placed *browser.Window // where the window is now
 	scroll *scrollTo
 	wheel  *wheel // fired without scrolling
 	pwheel *wheel // fired, and the page scrolls
@@ -207,8 +208,9 @@ type scrollTo struct {
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
-// when input is "".
-func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bool, input string) *Tab {
+// when input is "". The page learns of window (the zero Window: of a common
+// one, see browser.Page.SetWindow).
+func NewTab(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input string) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -226,6 +228,7 @@ func NewTab(b *browser.Browser, view View, width, height, scale float64, dark bo
 	t.recorder, _ = view.(Recorder)
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
+	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
@@ -475,6 +478,15 @@ func (t *Tab) SetPrefersDark(dark bool) {
 func (t *Tab) Resize(width, height, scale float64) {
 	t.mu.Lock()
 	t.resize = &viewport{width, height, scale}
+	t.mu.Unlock()
+	t.signal(t.wake)
+}
+
+// SetWindow tells the page where the window that shows it is, and its
+// screen (see browser.Page.SetWindow).
+func (t *Tab) SetWindow(w browser.Window) {
+	t.mu.Lock()
+	t.placed = &w
 	t.mu.Unlock()
 	t.signal(t.wake)
 }
@@ -750,13 +762,16 @@ func (t *Tab) drive() {
 // sent, and the wheel events. (The frames apply the scroll position.)
 func (t *Tab) applyPending() {
 	t.mu.Lock()
-	size, move, wh, pwh := t.resize, t.move, t.wheel, t.pwheel
-	t.resize, t.move, t.wheel, t.pwheel = nil, nil, nil, nil
+	size, window, move, wh, pwh := t.resize, t.placed, t.move, t.wheel, t.pwheel
+	t.resize, t.placed, t.move, t.wheel, t.pwheel = nil, nil, nil, nil, nil
 	if size != nil {
 		t.size = *size
 	}
 	t.mu.Unlock()
 
+	if window != nil {
+		t.page.SetWindow(*window)
+	}
 	if size != nil {
 		// (the scale first: the page's resize listeners read both)
 		t.page.SetDeviceScaleFactor(size.scale)

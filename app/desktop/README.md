@@ -51,6 +51,19 @@ that pages load their scripts, style sheets and images from it on later
 visits and runs. Set `SCOUT_CACHE` to use another directory, or
 `SCOUT_CACHE=off` to go without one.
 
+### What pages see of the computer
+
+As in any browser that a person uses, sites get to see the computer Scout
+runs on. [`device.go`](device.go) reads its system and version, processor
+cores, memory and the languages its user prefers, and gives them to the
+`browser.Browser` (`browser.Options.Device`, `UserAgent` and `Languages`).
+A site finds them in `navigator` and, if it asks for them, in the client
+hints its requests carry. Memory is rounded and the version in the user
+agent is frozen, as in Chrome. [`web/page.js`](web/page.js) reports where
+the window is and the screen it is on, so that `screen`, `outerWidth`,
+`screenX` and `devicePixelRatio` are the window's own, also after it moved
+to another display.
+
 ### Profile and private windows
 
 The profile keeps what you would expect a browser to remember, in
