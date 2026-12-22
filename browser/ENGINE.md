@@ -255,6 +255,10 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   (content_coding.go, internal/codec). Bodies of `fetch` and
   `XMLHttpRequest` are read as they arrive (fetch_stream.go); a response
   that is complete within a moment is handed over whole.
+- Scripts' requests to other origins follow CORS (cors.go): a preflight
+  goes ahead of one that a form or link could not make, redirects are
+  checked, and documents without an address of their own (srcdoc, blank,
+  sandboxed) request with the origin they have.
 - `Options.Device` is the computer a person uses the browser on (device.go):
   its cores, memory and system version. `Page.SetWindow` tells where the
   window is and what screen it is on. Without them, a page sees the

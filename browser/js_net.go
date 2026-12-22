@@ -374,7 +374,12 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	req := resourceRequest{url: u, method: method, headers: headers, body: body,
 		typ: typ, loaderID: c.loaderID, referrer: c.referrerTo(u), redirect: redirect, client: c,
 		dest: "empty", mode: "no-cors", initiator: c.siteURL()}
-	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, false, method); o != "" && headers.Get("Origin") == "" {
+	if ct := headers.Get("Content-Type"); ct != "" && !safelistedHeader("content-type", ct) {
+		// (a beacon: what a form can't send needs the server's consent)
+		req.mode = "cors"
+		req.cors = &corsState{origin: c.origin(), credentials: true, names: []string{"content-type"}}
+	}
+	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, req.mode == "cors" && urlOrigin(u) != c.origin(), method); o != "" {
 		headers.Set("Origin", o)
 	}
 	go func() {

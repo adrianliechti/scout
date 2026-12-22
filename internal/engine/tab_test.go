@@ -232,10 +232,19 @@ func TestTabScrolling(t *testing.T) {
 		t.Errorf("Page Down: %+v, want the page at %v, smoothly", s.s, want)
 	}
 
-	v.mu.Lock()
-	loc := v.loc
-	v.mu.Unlock()
-	if loc.Title != "Tall" || loc.Loading {
+	// (its load may end after its first frames)
+	loc := func() Location {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.loc
+	}
+	for range 200 {
+		if !loc().Loading {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if loc := loc(); loc.Title != "Tall" || loc.Loading {
 		t.Errorf("location %+v", loc)
 	}
 }

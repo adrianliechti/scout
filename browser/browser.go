@@ -124,6 +124,7 @@ type Browser struct {
 	jar           *CookieJar      // the cookie store of the default client (cookies.go)
 	transport     *http.Transport // only the pool owned by this browser
 	cache         *httpCache      // nil without Options.Cache (httpcache.go)
+	preflights    preflightCache  // cors.go
 	profile       *profile        // nil without Options.Storage (profile.go)
 	log           *slog.Logger
 

@@ -48,11 +48,14 @@ func setFetchMetadata(r *resourceRequest, h http.Header) {
 	}
 	apply(h, r.url)
 	prev := r.onRedirect
-	r.onRedirect = func(req *http.Request, via []*http.Request) {
+	r.onRedirect = func(req *http.Request, via []*http.Request) error {
 		if prev != nil {
-			prev(req, via)
+			if err := prev(req, via); err != nil {
+				return err
+			}
 		}
 		apply(req.Header, req.URL)
+		return nil
 	}
 }
 

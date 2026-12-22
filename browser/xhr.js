@@ -91,24 +91,22 @@
 
   // ---------------------------------------------------------------- response helpers
   const safelisted = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']);
-  const originOf = (u) => { try { return new URL(u).origin; } catch (e) { return 'null'; } };
-  const pageOrigin = () => (G.location ? G.location.origin : originOf(N.documentURL()));
+  const originOf = (u) => { try { return u.startsWith('file:') ? 'file://' : new URL(u).origin; } catch (e) { return 'null'; } };
   const local = (u) => u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('about:');
   // Builds the response the XHR keeps from a native result, applying the
   // CORS check and header filtering. Returns null for a network error.
   function toResponse(res, credentials) {
     if (!res || res.error || res.bodyError) return null;
-    const origin = pageOrigin();
+    const origin = N.documentOrigin();
     const list = res.urlList && res.urlList.length ? res.urlList : [res.url];
     let headers = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
     const tainted = list.some((u) => !local(u) && originOf(u) !== origin);
     let type = 'basic';
     if (tainted) {
-      // a cross-origin hop before the last one serializes the origin as "null"
-      const reqOrigin = list.slice(0, -1).some((u) => !local(u) && originOf(u) !== origin) ? 'null' : origin;
+      const reqOrigin = N.redirectOrigin(list.map(originOf), origin);
       const acao = res.headers.filter((h) => h[0] === 'access-control-allow-origin').map((h) => h[1].trim());
-      if (origin === 'null') { /* opaque document origin: no CORS check */ } else if (acao.length !== 1) return null;
-      else if (credentials) {
+      if (acao.length !== 1) return null;
+      if (credentials) {
         if (acao[0] !== reqOrigin) return null;
         const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
         if (!acac || acac[1].trim() !== 'true') return null;
@@ -489,7 +487,7 @@
       const gen = s.gen;
       const spec = {
         method: s.method, url: s.url, headers: s.headers.map((h) => [h[0], h[1]]), body: bytes,
-        type: 'XHR', credentials: s.withCredentials ? 'include' : 'same-origin', timeout: s.sync ? s.timeout : 0,
+        type: 'XHR', preflight: s.uploadListener, credentials: s.withCredentials ? 'include' : 'same-origin', timeout: s.sync ? s.timeout : 0,
       };
       const isBlob = s.url.startsWith('blob:');
       if (s.sync) {

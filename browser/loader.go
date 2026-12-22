@@ -53,8 +53,10 @@ type resourceRequest struct {
 	noCookie bool
 	redirect string // follow (default), manual, error
 	// onRedirect, if set, adjusts each redirected request (netreq.go:
-	// per-hop Referer and Sec-Fetch-Site).
-	onRedirect func(req *http.Request, via []*http.Request)
+	// per-hop Referer and Sec-Fetch-Site), or fails the request.
+	onRedirect func(req *http.Request, via []*http.Request) error
+	// cors is set for a script's request in cors mode (cors.go)
+	cors *corsState
 	// Fetch metadata (fetch_metadata.go): the request's destination
 	// (document, iframe, script, style, image, worker; "" sends none), its
 	// mode, the URL of the document that made it (nil: the user) and
@@ -123,7 +125,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
 		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
 		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
-		onRedirect: func(next *http.Request, via []*http.Request) {
+		onRedirect: func(next *http.Request, via []*http.Request) error {
 			prev := via[len(via)-1]
 			if origin != "" {
 				// A 307/308 can carry the POST across origins. Once a
@@ -147,6 +149,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 			}
 			timing.redirects++
 			timing.redirectEnd = time.Now()
+			return nil
 		},
 	}
 	res, err := p.loadNavigation(fetch)
@@ -233,7 +236,14 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		responded = true
 		p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status, StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")), Type: r.typ, Time: time.Now()})
 	}
-	res, err := p.roundTrip(ctx, r, headers, arrived)
+	var res *resourceResponse
+	var err error
+	if r.cors != nil {
+		err = p.checkCORS(ctx, &r, r.url, r.method, headers, r.cors.origin)
+	}
+	if err == nil {
+		res, err = p.roundTrip(ctx, r, headers, arrived)
+	}
 	if err != nil {
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
@@ -368,7 +378,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 			}
 		}
 		if r.onRedirect != nil {
-			r.onRedirect(req, via)
+			return r.onRedirect(req, via)
 		}
 		return nil
 	}

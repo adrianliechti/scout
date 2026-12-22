@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,17 +153,20 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		c.throwType("Failed to fetch: invalid URL")
 	}
 	headers := http.Header{}
+	var names []string
 	if arr, ok := asObj(jsGet(spec, "headers")); ok {
 		var pairs [][]string
 		_ = exportTo(arr.Value(), &pairs)
 		for _, p := range pairs {
 			if len(p) == 2 {
 				headers.Add(p[0], p[1])
+				names = append(names, strings.ToLower(p[0]))
 			}
 		}
 	}
 	// The browser's own User-Agent and client hints win over authored ones.
 	headers.Del("User-Agent")
+	names = slices.DeleteFunc(names, func(n string) bool { return n == "user-agent" })
 	if headers.Get("Accept") == "" {
 		headers.Set("Accept", "*/*")
 	}
@@ -201,9 +206,33 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		headers.Set("Sec-Fetch-Mode", str("mode", "cors"))
 		headers.Set("Sec-Fetch-Dest", "empty")
 	}
+	var cors *corsState
+	if mode == "cors" {
+		cors = &corsState{origin: c.origin(), credentials: creds == "include", names: names, force: jsGet(spec, "preflight").Truthy()}
+		if str("type", "Fetch") == "EventSource" {
+			cors.names = nil // (its headers are the browser's own)
+		}
+	}
+	request := resourceRequest{
+		url: u, method: str("method", "GET"), headers: headers, body: body,
+		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
+		noCookie: creds == "omit" || creds == "same-origin" && cross,
+		redirect: str("redirect", "follow"), cors: cors,
+		cache: strings.TrimPrefix(str("cache", "default"), "default"),
+	}
 	// Each redirect hop recomputes the Referer (strict-origin-when-cross-
 	// origin against the new URL) and widens Sec-Fetch-Site.
-	onRedirect := func(req *http.Request, via []*http.Request) {
+	page := c.page
+	request.onRedirect = func(req *http.Request, via []*http.Request) error {
+		if cors != nil && len(via) > 0 && req.Response != nil {
+			// a redirect of another origin is a response to check, too
+			prev := via[len(via)-1]
+			if urlOrigin(prev.URL) != cors.origin {
+				if err := cors.allowed(req.Response.Header, prev.Header.Get("Origin")); err != nil {
+					return fmt.Errorf("redirect: %w", err)
+				}
+			}
+		}
 		// a CORS request redirected to another origin sends Origin; a
 		// redirect from another origin to yet another taints it
 		if len(via) > 0 && (req.URL.Scheme == "http" || req.URL.Scheme == "https") {
@@ -235,18 +264,16 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 			req.Header.Del("Sec-Fetch-Mode")
 			req.Header.Del("Sec-Fetch-Dest")
 		}
+		if cors != nil {
+			return page.checkCORS(req.Context(), &request, req.URL, req.Method, req.Header, req.Header.Get("Origin"))
+		}
+		return nil
 	}
 	timeout := c.page.b.opts.NavigationTimeout
 	if t := jsGet(spec, "timeout"); !isNullish(t) && toInt(t) > 0 {
 		timeout = time.Duration(toInt(t)) * time.Millisecond
 	}
-	return resourceRequest{
-		url: u, method: str("method", "GET"), headers: headers, body: body,
-		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
-		noCookie: creds == "omit" || creds == "same-origin" && cross,
-		redirect: str("redirect", "follow"), onRedirect: onRedirect,
-		cache: strings.TrimPrefix(str("cache", "default"), "default"),
-	}, timeout
+	return request, timeout
 }
 
 // strictOriginReferrer applies the strict-origin-when-cross-origin policy:
@@ -342,6 +369,9 @@ func (c *Context) installNetRequest(n *js.Object) {
 			c.reportException(err)
 		}
 	}
+	// documentOrigin is the origin requests are made with: the document's,
+	// which its URL does not tell for srcdoc, blank and sandboxed ones.
+	_ = n.Set("documentOrigin", newFn(vm, "documentOrigin", func(*js.Call) (js.Value, error) { return js.Str(c.origin()), nil }))
 	_ = n.Set("request", newFn(vm, "request", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
 		req, timeout := c.buildRequest(spec)

@@ -375,15 +375,6 @@
     const LIMIT = 64 * 1024; // keepalive body quota per document
     let inflight = 0;
     const fail = (msg) => new TypeError("Failed to execute 'sendBeacon' on 'Navigator': " + msg);
-    const SAFE_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
-    // CORS check of a preflight for a credentialed POST with a Content-Type.
-    const preflightOK = (r, origin) => {
-      if (!r || !(r.status >= 200 && r.status < 300)) return false;
-      const h = (name) => { const e = (r.headers || []).find((p) => p[0] === name); return e ? e[1].trim() : null; };
-      if (h('access-control-allow-origin') !== origin || h('access-control-allow-credentials') !== 'true') return false;
-      const allowed = (h('access-control-allow-headers') || '').split(',').map((x) => x.trim().toLowerCase());
-      return allowed.includes('content-type');
-    };
     const sendBeacon = function sendBeacon(url, data) {
       if (arguments.length < 1) throw fail('1 argument required, but only 0 present.');
       let u;
@@ -402,22 +393,9 @@
       if (typeof N.fetch !== 'function') return true;
       inflight += n;
       const done = () => { inflight -= n; };
-      // A Content-Type that isn't CORS-safelisted makes the beacon a "cors"
-      // request: cross-origin, it is only sent after a successful preflight.
-      const essence = type ? type.split(';')[0].trim().toLowerCase() : '';
-      const safelisted = !type || SAFE_TYPES.includes(essence);
-      const origin = G.location ? G.location.origin : 'null';
       const headers = type ? [['content-type', type]] : [];
-      const post = () => N.fetch('POST', u.href, safelisted ? headers : headers.concat([['origin', origin]]), bytes, 'follow', 'Ping', 'include');
       try {
-        let p;
-        if (!safelisted && u.origin !== origin) {
-          const pre = [['origin', origin], ['access-control-request-method', 'POST'], ['access-control-request-headers', 'content-type']];
-          p = Promise.resolve(N.fetch('OPTIONS', u.href, pre, null, 'manual', 'Ping', 'omit')).then((r) => (preflightOK(r, origin) ? post() : undefined));
-        } else {
-          p = Promise.resolve(post());
-        }
-        p.then(done, done);
+        Promise.resolve(N.fetch('POST', u.href, headers, bytes, 'follow', 'Ping', 'include')).then(done, done);
       } catch (e) { done(); }
       return true;
     };

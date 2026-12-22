@@ -240,9 +240,11 @@ func (p *Page) setClientHints(r *resourceRequest, h http.Header) {
 	set(h, sent)
 	document := r.mode == "navigate" && r.dest == "document"
 	prev, req := r.onRedirect, *r
-	r.onRedirect = func(next *http.Request, via []*http.Request) {
+	r.onRedirect = func(next *http.Request, via []*http.Request) error {
 		if prev != nil {
-			prev(next, via)
+			if err := prev(next, via); err != nil {
+				return err
+			}
 		}
 		if document && next.Response != nil {
 			p.b.acceptHints(via[len(via)-1].URL, next.Response.Header)
@@ -254,5 +256,6 @@ func (p *Page) setClientHints(r *resourceRequest, h http.Header) {
 		}
 		sent = p.requestHints(&req, next.URL)
 		set(next.Header, sent)
+		return nil
 	}
 }

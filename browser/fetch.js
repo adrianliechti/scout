@@ -1006,7 +1006,11 @@
     const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
     return !!acac && acac[1].trim() === 'true';
   }
-  const originOf = (u) => { try { return new URL(u).origin; } catch (e) { return 'null'; } };
+  const originOf = (u) => { try { return u.startsWith('file:') ? 'file://' : new URL(u).origin; } catch (e) { return 'null'; } };
+  // The origin a request has after its redirects: an opaque one, once
+  // another origin sent it on to yet another.
+  const redirectOrigin = (origins, origin) => (origins.some((o, i) => i > 0 && origins[i - 1] !== o && origins[i - 1] !== origin) ? 'null' : origin);
+  N.redirectOrigin = redirectOrigin;
   const localScheme = (u) => /^(data|blob|about):/.test(u);
   function fetch(input, init = undefined) {
     return new Promise((resolve, reject) => {
@@ -1070,7 +1074,7 @@
           unseen();
           return makeResponse({ type: 'opaqueredirect', url, status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
         }
-        const origin = G.location && typeof G.location.origin === 'string' ? G.location.origin : originOf(docBase());
+        const origin = N.documentOrigin();
         const urls = res.urlList && res.urlList.length ? res.urlList : [finalURL];
         const tainted = urls.some((u) => !localScheme(u) && originOf(u) !== origin);
         let type = 'basic';
@@ -1081,9 +1085,8 @@
             unseen();
             return makeResponse({ type: 'opaque', url: '', status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
           }
-          // after a cross-origin redirect the request's origin is opaque
-          const reqOrigin = urls.slice(0, -1).some((u) => !localScheme(u) && originOf(u) !== origin) ? 'null' : origin;
-          if (origin !== 'null' && !corsCheck(res, reqOrigin, r.credentials)) throw failed();
+          const reqOrigin = redirectOrigin(urls.map(originOf), origin);
+          if (!corsCheck(res, reqOrigin, r.credentials)) throw failed();
           type = 'cors';
           const exposeRaw = list.filter((h) => h[0] === 'access-control-expose-headers').map((h) => h[1]).join(',');
           const expose = new Set(exposeRaw.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
