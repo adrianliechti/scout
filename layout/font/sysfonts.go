@@ -2,7 +2,6 @@ package font
 
 import (
 	"encoding/binary"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,13 +64,8 @@ func (s *sysFace) has(r rune) bool {
 
 func (s *sysFace) font() *Font {
 	s.once.Do(func() {
-		data, err := os.ReadFile(s.path)
-		if err != nil {
-			return
-		}
-		name := strings.TrimSuffix(filepath.Base(s.path), filepath.Ext(s.path))
-		if f, err := Parse(data, name); err == nil {
-			s.f = f
+		if s.f = loadInstalled(s.path, -1); s.f != nil {
+			s.f.file = strings.TrimSuffix(filepath.Base(s.path), filepath.Ext(s.path))
 		}
 	})
 	return s.f
@@ -85,50 +79,20 @@ var sysFonts struct {
 	pick  map[rune]*Font
 }
 
-// maxSystemFont bounds the size of an installed font file loaded as a
-// fallback (macOS's CJK collections are near 80 MB; Parse bounds the
-// font taken from a collection).
-const maxSystemFont = 128 << 20
-
 func indexSystemFonts() {
-	dirs := SystemFontDirs
-	if dirs == nil {
-		dirs = defaultFontDirs()
-	}
 	var faces []*sysFace
 	var emoji []string
-	seen := map[string]bool{}
-	for _, dir := range dirs {
-		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			switch strings.ToLower(filepath.Ext(path)) {
-			case ".ttf", ".otf", ".ttc":
-			default:
-				return nil
-			}
-			low := strings.ToLower(filepath.Base(path))
-			if seen[low] || strings.Contains(low, "lastresort") {
-				return nil
-			}
-			if strings.Contains(low, "emoji") || low == "seguiemj.ttf" {
-				// emoji fonts are picked for emoji presentation only
-				seen[low] = true
-				emoji = append(emoji, path)
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil || info.Size() > maxSystemFont {
-				return nil
-			}
-			seen[low] = true
-			if ranges := cmapRanges(path); len(ranges) > 0 {
-				faces = append(faces, &sysFace{path: path, ranges: ranges})
-			}
-			return nil
-		})
-	}
+	fontFiles(func(path string, d os.DirEntry) {
+		low := strings.ToLower(filepath.Base(path))
+		if strings.Contains(low, "emoji") || low == "seguiemj.ttf" {
+			// emoji fonts are picked for emoji presentation only
+			emoji = append(emoji, path)
+			return
+		}
+		if ranges := cmapRanges(path); len(ranges) > 0 {
+			faces = append(faces, &sysFace{path: path, ranges: ranges})
+		}
+	})
 	rank := func(f *sysFace) (int, int) {
 		low := strings.ToLower(filepath.Base(f.path))
 		pref := len(preferredFonts)
@@ -205,52 +169,34 @@ func systemFont(r rune) *Font {
 
 // cmapRanges reads the characters the Unicode cmap of a font file maps
 // (the first font of a collection), reading only the tables it needs.
-func cmapRanges(path string) []Range {
-	f, err := os.Open(path)
+func cmapRanges(path string) []Range { return cmapRangesAt(path, -1) }
+
+// cmapRangesAt is cmapRanges for the font at base of the file (-1: the
+// first).
+func cmapRangesAt(path string, base int64) []Range {
+	file, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
-	read := func(off int64, n int) []byte {
-		b := make([]byte, n)
-		if _, err := f.ReadAt(b, off); err != nil && err != io.EOF {
+	defer file.Close()
+	f := fontFile{file}
+	if base < 0 {
+		all := f.fonts()
+		if len(all) == 0 {
 			return nil
 		}
-		return b
+		base = all[0]
 	}
-	be := binary.BigEndian
-	base := int64(0)
-	hdr := read(0, 12)
-	if len(hdr) < 12 {
-		return nil
-	}
-	if string(hdr[:4]) == "ttcf" {
-		if o := read(12, 4); len(o) == 4 {
-			base = int64(be.Uint32(o))
-		}
-		if hdr = read(base, 12); len(hdr) < 12 {
-			return nil
+	var cmap []byte
+	for _, t := range f.tables(base) {
+		if t.tag == "cmap" && t.n <= 16<<20 {
+			cmap = f.read(t.off, int(t.n))
 		}
 	}
-	numTables := int(be.Uint16(hdr[4:]))
-	dir := read(base+12, numTables*16)
-	if len(dir) < numTables*16 {
-		return nil
-	}
-	var cmapOff, cmapLen int64
-	for i := 0; i < numTables; i++ {
-		rec := dir[i*16:]
-		if string(rec[:4]) == "cmap" {
-			cmapOff, cmapLen = int64(be.Uint32(rec[8:])), int64(be.Uint32(rec[12:]))
-		}
-	}
-	if cmapLen < 4 || cmapLen > 16<<20 {
-		return nil
-	}
-	cmap := read(cmapOff, int(cmapLen))
 	if len(cmap) < 4 {
 		return nil
 	}
+	be := binary.BigEndian
 	// the best Unicode subtable: format 12 (full repertoire), else 4 (BMP)
 	var best []byte
 	bestFormat := 0

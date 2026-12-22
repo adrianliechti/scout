@@ -38,6 +38,7 @@ type options struct {
 	cpu, mem, heap string
 	scrollProfile  bool
 	images, fonts  bool
+	systemFonts    bool
 }
 
 // result is one run of a page.
@@ -92,6 +93,7 @@ func main() {
 	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the rest, the scrolling and the resizing alone")
 	flag.BoolVar(&o.images, "images", true, "load images for their elements, as the desktop app does")
 	flag.BoolVar(&o.fonts, "fonts", true, "load fonts for layout, as the desktop app does")
+	flag.BoolVar(&o.systemFonts, "systemfonts", false, "set text in the installed fonts, as the desktop app does (results then depend on the computer)")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
@@ -347,7 +349,7 @@ func measure(o options, url string) (result, error) {
 		runtime.MemProfileRate = 64 << 10
 	}
 	engine.ManageMemory()
-	b := browser.New(browser.Options{Transport: tr, LoadImages: o.images, LoadFonts: o.fonts})
+	b := browser.New(browser.Options{Transport: tr, LoadImages: o.images, LoadFonts: o.fonts, SystemFonts: o.systemFonts})
 	defer b.Close()
 	v := &view{tick: make(chan struct{}, 1), loaded: make(chan struct{})}
 	start := time.Now()

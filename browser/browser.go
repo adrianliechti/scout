@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout"
+
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -74,6 +76,13 @@ type Options struct {
 	// painted (screenshots, Compositor, Renderer), and layout measures
 	// text in the embedded fallback fonts until then (fonts.go).
 	LoadFonts bool
+	// SystemFonts sets text in the fonts of the computer the browser runs
+	// on that a page's font-family lists name, and the generic families in
+	// the ones Chrome takes there, as a browser that a person uses at their
+	// computer does. By default pages find the embedded fonts only, whose
+	// metrics are Arial's, Times New Roman's and Courier New's: they look
+	// the same everywhere.
+	SystemFonts bool
 	// Video and Audio say what the media elements play: the types and
 	// codecs that canPlayType, MediaSource.isTypeSupported and
 	// navigator.mediaCapabilities take. Media of those types load and
@@ -142,6 +151,9 @@ type Browser struct {
 // New creates a Browser.
 func New(opts Options) *Browser {
 	go preparePolyfill() // while the first page's document is on its way
+	if opts.SystemFonts {
+		go font.Installed("") // (finds them)
+	}
 	if opts.UserAgent == "" {
 		opts.UserAgent = DefaultUserAgent
 	}

@@ -250,7 +250,10 @@ Pages fetch web fonts when something paints them (screenshots, the
 desktop apps), as they fetch images; until then layout measures text in
 the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches
 the fonts its text needs as Chrome does, and its load event waits for
-them.
+them. With `SystemFonts: true` pages also find the fonts installed on the
+computer, and get the generic families Chrome takes there, as in the
+desktop app and with `scout -system-fonts`; otherwise they look the same on
+every computer.
 
 A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
@@ -458,9 +461,9 @@ CPU and memory that loading and scrolling them take, compared to a run before
   glyphs are read from CBDT, sbix and COLR (v0, and v1 at a variable
   font's default instance), not from the SVG table; emoji need an
   installed emoji font (none is embedded), else they take wide characters'
-  widths and show as boxes. `local()` font sources match only Arial, Times
-  New Roman and Courier New (the embedded fonts stand in for them), and
-  characters no font has get approximate widths.
+  widths and show as boxes. Without `SystemFonts`, `local()` font sources
+  match only Arial, Times New Roman and Courier New (the embedded fonts
+  stand in for them). Characters no font has get approximate widths.
 - No audio or video decoding. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what

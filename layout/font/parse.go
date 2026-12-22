@@ -111,7 +111,10 @@ func (f *Font) Instance(coords map[string]float64) *Font {
 	if b, err := instantiate(f.data, use); err == nil {
 		if i, err := parseSFNT(b, f.lazy); err == nil {
 			i.axes = nil
-			i.class, i.file = f.class, f.file
+			i.class, i.file, i.tall = f.class, f.file, f.tall
+			if w, ok := use["wght"]; ok {
+				i.bold = w >= 600
+			}
 			g = i
 		}
 	}

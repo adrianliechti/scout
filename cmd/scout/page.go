@@ -28,7 +28,7 @@ type options struct {
 	selector, waitFor, until, userAgent, timeZone, viewport, logLevel, cpuProfile string
 	traceProbes                                                                   string
 	out                                                                           string
-	links, images, meta, verbose, noJS, full, media, dark                         bool
+	links, images, meta, verbose, noJS, full, media, dark, systemFonts            bool
 	wait, timeout                                                                 time.Duration
 	max, quality                                                                  int
 	scale                                                                         float64
@@ -133,6 +133,7 @@ func newFlags(o *options) *flag.FlagSet {
 	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "navigation and wait timeout")
 	fs.StringVar(&o.userAgent, "user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
 	fs.StringVar(&o.timeZone, "timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
+	fs.BoolVar(&o.systemFonts, "system-fonts", false, "set text in the fonts installed on this computer that pages name (default: the embedded fonts only)")
 	fs.BoolVar(&o.media, "media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	fs.StringVar(&o.viewport, "viewport", "1440x900", "viewport size WxH")
 	fs.BoolVar(&o.dark, "dark", false, "prefer the dark color scheme (prefers-color-scheme: dark): pages that support it render dark")
@@ -187,6 +188,7 @@ func run(ctx context.Context, cmd string, pos []string, o options) (string, erro
 		ViewportWidth:     w,
 		ViewportHeight:    h,
 		PrefersDark:       o.dark,
+		SystemFonts:       o.systemFonts,
 		Logger:            slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})),
 	}.WithMedia(o.media))
 	defer b.Close()

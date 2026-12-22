@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf16"
 )
 
 // The system's emoji fonts. Chrome sets emoji presentation in the emoji
@@ -138,76 +137,21 @@ func EmojiFamily(name string) *Font {
 // a font file (the first font of a collection), reading only those
 // tables.
 func fontNames(path string) (families, tags []string) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, nil
 	}
-	defer f.Close()
-	read := func(off int64, n int) []byte {
-		b := make([]byte, n)
-		if _, err := f.ReadAt(b, off); err != nil {
-			return nil
-		}
-		return b
-	}
-	be := binary.BigEndian
-	base := int64(0)
-	hdr := read(0, 12)
-	if len(hdr) < 12 {
+	defer file.Close()
+	f := fontFile{file}
+	all := f.fonts()
+	if len(all) == 0 {
 		return nil, nil
 	}
-	if string(hdr[:4]) == "ttcf" {
-		if o := read(12, 4); len(o) == 4 {
-			base = int64(be.Uint32(o))
-		}
-		if hdr = read(base, 12); len(hdr) < 12 {
-			return nil, nil
-		}
-	}
-	n := int(be.Uint16(hdr[4:]))
-	dir := read(base+12, 16*n)
-	if len(dir) < 16*n {
-		return nil, nil
-	}
-	var nameOff, nameLen int64
-	for i := 0; i < n; i++ {
-		rec := dir[16*i:]
-		tags = append(tags, string(rec[:4]))
-		if string(rec[:4]) == "name" {
-			nameOff, nameLen = int64(be.Uint32(rec[8:])), int64(be.Uint32(rec[12:]))
-		}
-	}
-	if nameLen < 6 || nameLen > 1<<20 {
-		return nil, tags
-	}
-	t := read(nameOff, int(nameLen))
-	if t == nil {
-		return nil, tags
-	}
-	count, strs := int(be.Uint16(t[2:])), int(be.Uint16(t[4:]))
-	for i := 0; i < count && 6+12*i+12 <= len(t); i++ {
-		r := t[6+12*i:]
-		pid, eid, id := be.Uint16(r), be.Uint16(r[2:]), be.Uint16(r[6:])
-		ln, off := int(be.Uint16(r[8:])), int(be.Uint16(r[10:]))
-		if id != 1 && id != 16 || strs+off+ln > len(t) {
-			continue
-		}
-		raw := t[strs+off : strs+off+ln]
-		var s string
-		switch {
-		case pid == 3 && (eid == 1 || eid == 10) || pid == 0:
-			u := make([]uint16, len(raw)/2)
-			for k := range u {
-				u[k] = be.Uint16(raw[2*k:])
-			}
-			s = string(utf16.Decode(u))
-		case pid == 1 && eid == 0:
-			s = string(raw) // (Mac Roman: family names are ASCII)
-		default:
-			continue
-		}
-		if s = strings.ToLower(strings.TrimSpace(s)); s != "" && !slices.Contains(families, s) {
-			families = append(families, s)
+	for _, t := range f.tables(all[0]) {
+		tags = append(tags, t.tag)
+		if t.tag == "name" && t.n <= 1<<20 {
+			names := nameRecords(f.read(t.off, int(t.n)))
+			families = append(names[1], names[16]...)
 		}
 	}
 	return families, tags

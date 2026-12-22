@@ -1,0 +1,15 @@
+20px Arial fi 10.00 14.00
+20px Arial office 47.44 59.44
+20px Arial a fi b 43.36 55.36
+20px Arial fl fi 25.56 35.56
+20px Arial AV fi 40.75 50.75
+20px "Times New Roman" fi 12.22 16.22
+20px "Times New Roman" office 46.27 58.27
+20px "Times New Roman" a fi b 41.09 53.09
+20px "Times New Roman" fl fi 29.43 39.43
+20px "Times New Roman" AV fi 43.53 53.53
+bold 20px Arial fi 12.22 16.22
+bold 20px Arial office 53.34 65.34
+bold 20px Arial a fi b 46.67 58.67
+bold 20px Arial fl fi 29.99 39.99
+bold 20px Arial AV fi 44.07 54.07

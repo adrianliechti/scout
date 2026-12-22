@@ -105,13 +105,11 @@ func NewComposite(segs []Part, fallback *Font, fallbackOblique bool) *Font {
 	}
 	c.segs = append(c.segs, segment{Part: Part{Font: fallback, Oblique: fallbackOblique}})
 	// the first available font (css-fonts-4 §5.2): the first face whose
-	// ranges hold the space; one not loaded yet stands for the fallback
+	// ranges hold the space that has loaded
 	c.primary = len(c.segs) - 1
 	for i := range c.segs[:len(c.segs)-1] {
-		if s := &c.segs[i]; s.covers(' ') {
-			if s.Font != nil {
-				c.primary = i
-			}
+		if s := &c.segs[i]; s.covers(' ') && s.Font != nil {
+			c.primary = i
 			break
 		}
 	}
@@ -275,7 +273,7 @@ func (c *composite) fill() {
 // installed font that has base; nil when none does.
 func (c *composite) pickEmoji(seq string, base rune) (*Font, *segment) {
 	last := len(c.segs) - 1
-	dyn := -1
+	var dyn []*segment
 	for i := range c.segs[:last] {
 		s := &c.segs[i]
 		if !s.covers(base) {
@@ -283,9 +281,7 @@ func (c *composite) pickEmoji(seq string, base rune) (*Font, *segment) {
 		}
 		switch {
 		case s.Dynamic != nil:
-			if dyn < 0 {
-				dyn = i
-			}
+			dyn = append(dyn, s)
 		case s.Font == nil:
 			s.load()
 		case s.Font.SetsEmoji(seq):
@@ -295,9 +291,9 @@ func (c *composite) pickEmoji(seq string, base rune) (*Font, *segment) {
 	if e := EmojiFont(); e != nil && e.glyph(base).g != 0 {
 		return e, &c.emoji
 	}
-	if dyn >= 0 {
-		if f := c.segs[dyn].Dynamic(base); f != nil && f.glyph(base).g != 0 {
-			return f, &c.segs[dyn]
+	for _, s := range dyn {
+		if f := s.Dynamic(base); f != nil && f.glyph(base).g != 0 {
+			return f, s
 		}
 	}
 	return nil, nil

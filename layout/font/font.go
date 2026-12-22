@@ -96,6 +96,8 @@ type Font struct {
 	// the OS/2 table's typographic ascender and descender (positive),
 	// whatever USE_TYPO_METRICS says; zero without the table
 	typoAscent, typoDescent float64
+	// tall adds 15% of the font's height to its ascent (tallenMac)
+	tall bool
 
 	// advUpem is the units per em of glyph advances: upem, or the ppem of
 	// the bitmap strike a font without outlines takes them from (color.go)
@@ -495,6 +497,9 @@ func (f *Font) Metrics(size float64) Metrics {
 		CapHeight:    f.capHeight * s,
 		AvgCharWidth: f.avgCharWidth * s,
 		MaxCharWidth: f.maxCharWidth * s,
+	}
+	if f.tall {
+		m.Ascent += math.Floor((m.Ascent+m.Descent)*0.15 + 0.5)
 	}
 	m.LineHeight = m.Ascent + m.Descent + m.LineGap
 	return m

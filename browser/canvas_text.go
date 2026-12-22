@@ -399,6 +399,7 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 		}
 		faces = append(faces, fc)
 	}
+	want := sysFontKey{weight: spec.weight, style: spec.style, stretch: 100, axes: axes}
 	for _, fam := range spec.families {
 		if ws := wf.matchFaces(fam, spec.weight, spec.style); ws != nil {
 			for _, w := range ws {
@@ -413,7 +414,13 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 			}
 			continue
 		}
-		if cl, ok := font.Known(fam); ok {
+		if wf.system {
+			if s := c.systemFace(fam, want); s != nil {
+				add(cvFace{f: s.font(), bold: s.bold, oblique: s.oblique})
+			} else if p, ok := font.EmojiPart(fam, false); ok {
+				add(cvFace{f: p.Font, hinted: p.Hinted})
+			}
+		} else if cl, ok := font.Known(fam); ok {
 			f, obl := font.Face(cl, spec.weight, italic)
 			add(cvFace{f: f, oblique: obl})
 		} else if p, ok := font.EmojiPart(fam, false); ok {
@@ -421,8 +428,13 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 			add(cvFace{f: p.Font, hinted: p.Hinted})
 		}
 	}
-	f, obl := font.Lookup(spec.families, spec.weight, italic)
-	add(cvFace{f: f, oblique: obl})
+	if wf.system {
+		s := c.systemFace("", want)
+		add(cvFace{f: s.font(), bold: s.bold, oblique: s.oblique})
+	} else {
+		f, obl := font.Lookup(spec.families, spec.weight, italic)
+		add(cvFace{f: f, oblique: obl})
+	}
 	tf := &cvTextFont{faces: faces, gen: wf.gen, bold: spec.weight >= 600, italic: italic}
 	if c.cvResolved == nil || len(c.cvResolved) > 256 {
 		c.cvResolved = map[string]*cvTextFont{}
@@ -553,6 +565,24 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		var curSize float64
 		var fr font.Run
 		rt := string(run.text)
+		// cluster sets the cluster that starts s, and returns its length
+		cluster := func(fr *font.Run, fc *cvFace, s string) int {
+			cgs, n, kern, adv := fr.Glyphs(s, nil)
+			c0, _ := utf8.DecodeRuneInString(s)
+			for m, g := range cgs {
+				lg := logical{cvGlyph{face: fc, g: g.ID, r: c0, y: g.Y, size: size}, 0, 0}
+				end := adv
+				if m+1 < len(cgs) {
+					end = cgs[m+1].X
+				}
+				if m == 0 {
+					lg.kern = kern + g.X
+				}
+				lg.adv = end - g.X
+				gs = append(gs, lg)
+			}
+			return n
+		}
 		for i := 0; i < len(rt); {
 			r, rn := utf8.DecodeRuneInString(rt[i:])
 			// an emoji sequence: one cluster, in the face that sets it
@@ -593,21 +623,7 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 				cr := fc.f.NewRun(size)
 				cr.LetterSpacing, cr.WordSpacing, cr.Hinted = ts.letter, ts.word, fc.hinted
 				for k := i; k < j; {
-					cgs, n, kern, adv := cr.Glyphs(rt[k:j], nil)
-					c0, _ := utf8.DecodeRuneInString(rt[k:])
-					for m, g := range cgs {
-						lg := logical{cvGlyph{face: fc, g: g.ID, r: c0, y: g.Y, size: size}, 0, 0}
-						end := adv
-						if m+1 < len(cgs) {
-							end = cgs[m+1].X
-						}
-						if m == 0 {
-							lg.kern = kern + g.X
-						}
-						lg.adv = end - g.X
-						gs = append(gs, lg)
-					}
-					k += n
+					k += cluster(&cr, fc, rt[k:j])
 				}
 				cur = nil
 				i = j
@@ -627,6 +643,10 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			space := gr == ' ' || gr == 0xa0
 			if kerning == "none" || kerning == "auto" && space {
 				fr.Break()
+			}
+			if !space && gr == r && gsize == size && fr.Ligating() {
+				i += cluster(&fr, fc, rt[i-rn:]) - rn
+				continue
 			}
 			g, kern, adv := fr.Glyph(gr)
 			if kerning == "auto" && space {

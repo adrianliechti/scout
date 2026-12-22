@@ -173,7 +173,29 @@ func (wf *webFonts) opticalSizes(f *webFace) {
 // sized reports whether the size of the text makes a difference to the
 // fonts of families, or could once they have loaded.
 func (wf *webFonts) sized(families []string) bool {
+	if wf.system && slices.ContainsFunc(families, wf.systemSized) {
+		return true
+	}
 	return len(wf.optical) > 0 && slices.ContainsFunc(families, func(name string) bool { return wf.optical[strings.ToLower(name)] })
+}
+
+// systemSized is sized for a family of the computer's fonts.
+func (wf *webFonts) systemSized(name string) bool {
+	sized, ok := wf.sysOptical[name]
+	if !ok {
+		names, generic := font.GenericFamilies(name)
+		if !generic {
+			names = []string{name}
+		}
+		for _, n := range names {
+			sized = sized || slices.ContainsFunc(font.Installed(n), func(f *font.InstalledFace) bool { return f.Optical })
+		}
+		if wf.sysOptical == nil {
+			wf.sysOptical = map[string]bool{}
+		}
+		wf.sysOptical[name] = sized
+	}
+	return sized
 }
 
 // key makes a out of the axes for a cache of fonts.

@@ -74,7 +74,7 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: saveDownload,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
-			LoadImages: true, LoadFonts: true}
+			LoadImages: true, LoadFonts: true, SystemFonts: true}
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
 		}
