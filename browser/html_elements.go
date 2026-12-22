@@ -17,26 +17,27 @@ import (
 type htmlState struct {
 	outputOverride map[*html.Node]string // <output> default value override
 	hasOverride    map[*html.Node]bool
-	selInit        map[*html.Node]bool // selects whose selectedness was set up
-	optDirty       map[*html.Node]bool // option dirtiness
-	selectedOpts   map[*js.Object]js.Value
-	fieldsetLists  map[*js.Object]js.Value
-	formControls   map[*js.Object]*formControlsDyn
-	datalistOpts   map[*js.Object]js.Value
-	resetting      map[*html.Node]bool
-	cleanValue     map[*html.Node]bool // input value carried over a type change, not dirty
-	selDir         map[*html.Node]string
-	selChange      map[*html.Node]bool // selectionchange event scheduled
-	files          map[*html.Node]fileSelection
-	sameObj        map[*html.Node]map[string]js.Value
-	dialogFocus    map[*html.Node]*html.Node // previously focused element of open dialogs
-	img            map[*html.Node]*imgState  // image requests (html_image.go)
-	media          map[*html.Node]*mediaState
-	mediaSources   map[*js.Object]*msObj // (media_source.go)
-	sourceBuffers  map[*js.Object]*sbObj
-	msURLs         map[string]*msObj // object URLs of media sources
-	timeRanges     map[*js.Object][]float64
-	submitDefer    map[*html.Node]*submitDeferral // forms whose submit button is being clicked
+	// selInit has the selects whose selectedness was set up, with the one
+	// option it left selected, if it did.
+	selInit       map[*html.Node]*html.Node
+	optDirty      map[*html.Node]bool // option dirtiness
+	selectedOpts  map[*js.Object]js.Value
+	fieldsetLists map[*js.Object]js.Value
+	datalistOpts  map[*js.Object]js.Value
+	resetting     map[*html.Node]bool
+	cleanValue    map[*html.Node]bool // input value carried over a type change, not dirty
+	selDir        map[*html.Node]string
+	selChange     map[*html.Node]bool // selectionchange event scheduled
+	files         map[*html.Node]fileSelection
+	sameObj       map[*html.Node]map[string]js.Value
+	dialogFocus   map[*html.Node]*html.Node // previously focused element of open dialogs
+	img           map[*html.Node]*imgState  // image requests (html_image.go)
+	media         map[*html.Node]*mediaState
+	mediaSources  map[*js.Object]*msObj // (media_source.go)
+	sourceBuffers map[*js.Object]*sbObj
+	msURLs        map[string]*msObj // object URLs of media sources
+	timeRanges    map[*js.Object][]float64
+	submitDefer   map[*html.Node]*submitDeferral // forms whose submit button is being clicked
 }
 
 func (c *Context) hstate() *htmlState {
@@ -44,11 +45,10 @@ func (c *Context) hstate() *htmlState {
 		c.hs = &htmlState{
 			outputOverride: map[*html.Node]string{},
 			hasOverride:    map[*html.Node]bool{},
-			selInit:        map[*html.Node]bool{},
+			selInit:        map[*html.Node]*html.Node{},
 			optDirty:       map[*html.Node]bool{},
 			selectedOpts:   map[*js.Object]js.Value{},
 			fieldsetLists:  map[*js.Object]js.Value{},
-			formControls:   map[*js.Object]*formControlsDyn{},
 			datalistOpts:   map[*js.Object]js.Value{},
 			resetting:      map[*html.Node]bool{},
 			cleanValue:     map[*html.Node]bool{},

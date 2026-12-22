@@ -236,23 +236,55 @@ type listObject struct {
 	c       *Context
 	compute func() []*html.Node
 	live    bool
+	named   bool
+	valid   bool
+	// What a live list depends on besides its root: the children of node
+	// of, or the tree's structure (tree), else attributes and form state too.
+	of      *html.Node
+	tree    bool
 	version int
 	cache   []*html.Node
-	named   bool
 }
 
 func (l *listObject) items() []*html.Node {
 	if !l.live {
-		if l.cache == nil {
-			l.cache = l.compute()
+		if !l.valid {
+			l.cache, l.valid = l.compute(), true
 		}
 		return l.cache
 	}
-	if l.cache == nil || l.version != l.c.mutationVersion {
-		l.cache = l.compute()
-		l.version = l.c.mutationVersion
+	v := l.c.mutationVersion
+	if l.of != nil || l.tree {
+		v = l.c.childListVersion
+	}
+	if l.valid && l.version != v && l.of != nil && l.c.childrenSame(l.of, l.version) {
+		l.version = v
+	}
+	if !l.valid || l.version != v {
+		l.cache, l.version, l.valid = l.compute(), v, true
 	}
 	return l.cache
+}
+
+// childrenChanged notes that n's list of children changed.
+func (c *Context) childrenChanged(n *html.Node) {
+	c.childListVersion++
+	c.childLog[c.childListVersion%len(c.childLog)] = uintptr(unsafe.Pointer(n))
+}
+
+// childrenSame reports whether n's children are those it had at a version,
+// as far as the log knows. (It holds addresses, which keep no node alive:
+// one that n has now was not another node's while n lived.)
+func (c *Context) childrenSame(n *html.Node, version int) bool {
+	if c.childListVersion-version >= len(c.childLog) {
+		return false
+	}
+	for v := version + 1; v <= c.childListVersion; v++ {
+		if c.childLog[v%len(c.childLog)] == uintptr(unsafe.Pointer(n)) {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *listObject) Get(key string) js.Value {
@@ -289,11 +321,15 @@ func (l *listObject) Keys() []string {
 }
 
 func (c *Context) newList(class string, live, named bool, compute func() []*html.Node) js.Value {
-	l := &listObject{c: c, compute: compute, live: live, named: named, version: -1}
-	o := c.newDynamic(dynKindList, l, c.classes()[class].proto)
-	c.lists[o] = l
-	return o.Value()
+	return c.listOf(class, &listObject{c: c, compute: compute, live: live, named: named})
 }
+
+func (c *Context) listOf(class string, l *listObject) js.Value {
+	return c.newDynamic(dynKindList, l, c.classes()[class].proto).Value()
+}
+
+// listItemer is the host data of a list of nodes.
+type listItemer interface{ items() []*html.Node }
 
 func (c *Context) staticNodeList(nodes []*html.Node) js.Value {
 	if nodes == nil {
@@ -306,10 +342,16 @@ func (c *Context) liveCollection(compute func() []*html.Node) js.Value {
 	return c.newList("HTMLCollection", true, true, compute)
 }
 
-// nodeList and htmlCollection (used by older call sites) build static lists.
+// treeCollection is a live collection that depends on the structure of the
+// tree only: an attribute that changes leaves it as it is.
+func (c *Context) treeCollection(compute func() []*html.Node) js.Value {
+	return c.listOf("HTMLCollection", &listObject{c: c, compute: compute, live: true, named: true, tree: true})
+}
+
+// listItems returns the nodes of a list object.
 func (c *Context) listItems(v js.Value) []*html.Node {
 	if o, ok := asObj(v); ok {
-		if l := c.lists[o]; l != nil {
+		if l, ok := o.Host().(listItemer); ok {
 			return l.items()
 		}
 	}
@@ -337,7 +379,65 @@ func (c *Context) querySelectorAll(root *html.Node, sel string, first bool) []*h
 		method = "querySelector"
 	}
 	l := c.selectorFor(sel, method)
-	return c.newSelMatcher(root, root).queryAll(l, root, first)
+	m, within, inside := c.newSelMatcher(root, root), root, true
+	if !m.quirks {
+		if within, inside = c.queryWithin(l, root); within == nil {
+			return nil
+		}
+	}
+	if !inside { // the element an id names, itself
+		if m.matchList(l, within) {
+			return []*html.Node{within}
+		}
+		return nil
+	}
+	return m.queryAll(l, within, first)
+}
+
+// queryWithin narrows a query below root whose selector has an #id to the
+// element with that id: it returns the node whose descendants to try, or
+// the node itself if inside is false, or nil if nothing can match.
+func (c *Context) queryWithin(l *selectorList, root *html.Node) (within *html.Node, inside bool) {
+	if len(l.sels) != 1 || l.sels[0].rel != 0 {
+		return root, true
+	}
+	cs := l.sels[0]
+	parent := false // a sibling combinator follows: it may be any child of the parent
+	for i := len(cs.comps) - 1; i >= 0; i-- {
+		if i < len(cs.combs) && (cs.combs[i] == '+' || cs.combs[i] == '~') {
+			parent = true
+		}
+		for _, s := range cs.comps[i].simples {
+			if s.kind != skID {
+				continue
+			}
+			n, only := c.idElement(root, s.name)
+			switch {
+			case !only:
+				return root, true
+			case n == nil:
+				return nil, true
+			case i == len(cs.comps)-1:
+				if n == root || !containsNode(root, n) {
+					return nil, true
+				}
+				return n, false
+			}
+			if parent {
+				if n = n.Parent; n == nil {
+					return root, true
+				}
+			}
+			switch {
+			case containsNode(n, root):
+				return root, true
+			case containsNode(root, n):
+				return n, true
+			}
+			return nil, true
+		}
+	}
+	return root, true
 }
 
 // matches implements Element.matches (n is the scoping root).
@@ -429,6 +529,7 @@ func (c *Context) nodesFromArgs(args []js.Value) *html.Node {
 				n.RemoveChild(ch)
 				frag.AppendChild(ch)
 			}
+			c.childrenChanged(n)
 			continue
 		}
 		c.validateInsert(frag, n, nil) // e.g. a doctype can't go in a fragment
@@ -624,7 +725,7 @@ func (c *Context) installDOMClasses() {
 		if v := c.childLists[o]; !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.newList("NodeList", true, false, func() []*html.Node { return childNodes(n) })
+		v := c.listOf("NodeList", &listObject{c: c, compute: func() []*html.Node { return childNodes(n) }, live: true, of: n})
 		c.childLists[o] = v
 		return v, nil
 	})
@@ -963,12 +1064,12 @@ func (c *Context) installDOMClasses() {
 			if v := c.childrenLists[o]; !v.IsUndefined() {
 				return v, nil
 			}
-			v := c.liveCollection(func() []*html.Node { return elementChildren(n) })
+			v := c.listOf("HTMLCollection", &listObject{c: c, compute: func() []*html.Node { return elementChildren(n) }, live: true, named: true, of: n})
 			c.childrenLists[o] = v
 			return v, nil
 		})
 		cl.getter("childElementCount", func(this js.Value) (js.Value, error) {
-			return js.Int(int64(len(elementChildren(c.thisNode(this))))), nil
+			return js.Int(int64(elementCount(c.thisNode(this)))), nil
 		})
 		cl.getter("firstElementChild", func(this js.Value) (js.Value, error) {
 			for ch := c.thisNode(this).FirstChild; ch != nil; ch = ch.NextSibling {
@@ -1032,7 +1133,7 @@ func (c *Context) installDOMClasses() {
 			continue // Chrome's DocumentFragment has no getElementsBy*
 		}
 		cl.method("getElementsByTagName", func(call *js.Call) (js.Value, error) {
-			return c.liveCollection(getElementsByTagName(c.thisNode(call.This()), call.String(0))), nil
+			return c.treeCollection(getElementsByTagName(c.thisNode(call.This()), call.String(0))), nil
 		})
 		cl.method("getElementsByTagNameNS", func(call *js.Call) (js.Value, error) {
 			nsArg0 := call.Arg(0)
@@ -1043,7 +1144,7 @@ func (c *Context) installDOMClasses() {
 			}
 			local := call.String(1)
 			root := c.thisNode(call.This())
-			return c.liveCollection(func() []*html.Node {
+			return c.treeCollection(func() []*html.Node {
 				return findAll(root, func(n *html.Node) bool {
 					return (anyNS || n.Namespace == ns) && (local == "*" || elementLocalName(n) == local)
 				})
@@ -2135,7 +2236,7 @@ func (c *Context) installDocument(document *class) {
 			return nil
 		})
 	c.cssInstallRootSheets(document) // styleSheets, adoptedStyleSheets (css_hooks.go)
-	collection := func(name string, pred func(n *html.Node) bool) {
+	collection := func(name string, tree bool, pred func(n *html.Node) bool) {
 		document.getter(name, func(this js.Value) (js.Value, error) {
 			d := docOf(this)
 			key := name
@@ -2145,7 +2246,7 @@ func (c *Context) installDocument(document *class) {
 			if v := c.docCollections[d][key]; !v.IsUndefined() {
 				return v, nil
 			}
-			v := c.liveCollection(func() []*html.Node { return findAll(d, pred) })
+			v := c.listOf("HTMLCollection", &listObject{c: c, compute: func() []*html.Node { return findAll(d, pred) }, live: true, named: true, tree: tree})
 			if c.docCollections[d] == nil {
 				c.docCollections[d] = map[string]js.Value{}
 			}
@@ -2153,22 +2254,22 @@ func (c *Context) installDocument(document *class) {
 			return v, nil
 		})
 	}
-	collection("forms", func(n *html.Node) bool { return isTag(n, "form") })
-	collection("images", func(n *html.Node) bool { return isTag(n, "img") })
-	collection("links", func(n *html.Node) bool { return isTag(n, "a", "area") && hasAttr(n, "href") })
-	collection("anchors", func(n *html.Node) bool { return isTag(n, "a") && hasAttr(n, "name") })
-	collection("scripts", func(n *html.Node) bool { return isTag(n, "script") })
-	collection("embeds", func(n *html.Node) bool { return isTag(n, "embed") })
-	collection("plugins", func(n *html.Node) bool { return isTag(n, "embed") })
-	collection("applets", func(n *html.Node) bool { return false })
+	collection("forms", true, func(n *html.Node) bool { return isTag(n, "form") })
+	collection("images", true, func(n *html.Node) bool { return isTag(n, "img") })
+	collection("links", false, func(n *html.Node) bool { return isTag(n, "a", "area") && hasAttr(n, "href") })
+	collection("anchors", false, func(n *html.Node) bool { return isTag(n, "a") && hasAttr(n, "name") })
+	collection("scripts", true, func(n *html.Node) bool { return isTag(n, "script") })
+	collection("embeds", true, func(n *html.Node) bool { return isTag(n, "embed") })
+	collection("plugins", true, func(n *html.Node) bool { return isTag(n, "embed") })
+	collection("applets", true, func(n *html.Node) bool { return false })
 	document.getter("all", func(this js.Value) (js.Value, error) {
 		d := docOf(this)
 		if v := c.docCollections[d]["all"]; !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.newList("HTMLAllCollection", true, true, func() []*html.Node {
+		v := c.listOf("HTMLAllCollection", &listObject{c: c, compute: func() []*html.Node {
 			return findAll(d, func(n *html.Node) bool { return n.Type == html.ElementNode })
-		})
+		}, live: true, named: true, tree: true})
 		if c.docCollections[d] == nil {
 			c.docCollections[d] = map[string]js.Value{}
 		}

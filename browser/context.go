@@ -173,9 +173,11 @@ type docState struct {
 	nextEmptyFragment       bool                    // the fragment navigation in progress is to "#"
 	treeVersion             int                     // bumped on every DOM mutation record
 	childListVersion        int                     // bumped on every childList mutation record (sibling indexes)
+	childLog                [64]uintptr             // the nodes of the last ones (childrenChanged)
 	nthShared               map[nthKey]int64        // sibling indexes of :nth-*() without "of S", valid for nthSharedVer
 	nthSharedVer            int
 	ids                     idIndex                     // getElementById's index (dom.go)
+	otherIDs                idIndex                     // that of another tree than the document
 	suppressObservers       int                         // >0: mutation records aren't delivered (replace)
 	firingLoad              int                         // >0 while the window load event is dispatched
 	slotAssigned            map[*html.Node][]*html.Node // last known assigned nodes per slot (slotchange.go)
@@ -187,7 +189,6 @@ type docState struct {
 	validityNodes           map[*js.Object]*html.Node
 	plainDocs               map[*html.Node]bool
 	ranges                  *rangeState // live ranges and the selection (range.go)
-	lists                   map[*js.Object]*listObject
 	childLists              map[*js.Object]js.Value
 	childrenLists           map[*js.Object]js.Value
 	cdata                   map[*html.Node]bool
@@ -356,7 +357,6 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 			shadowHosts:       map[*html.Node]*html.Node{},
 			customElements:    map[string]*customElementDef{},
 			customState:       map[*html.Node]string{},
-			lists:             map[*js.Object]*listObject{},
 			childLists:        map[*js.Object]js.Value{},
 			childrenLists:     map[*js.Object]js.Value{},
 			cdata:             map[*html.Node]bool{},

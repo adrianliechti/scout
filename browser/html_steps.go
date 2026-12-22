@@ -25,7 +25,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 		// options asks for a reset.
 		if sel := c.selectContaining(t); sel != nil { // before the subtree walks below
 			if c.insertsSelectableOption(rec.added) || hasOption(rec.removed) {
-				if !hasAttr(sel, "multiple") && c.hstate().selInit[sel] {
+				if one, ok := c.hstate().selInit[sel]; ok && !hasAttr(sel, "multiple") {
 					// An inserted selected option deselects the others.
 					var last *html.Node
 					for _, n := range rec.added {
@@ -45,6 +45,8 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 								c.selectedState[o] = false
 							}
 						}
+					} else if last == nil && one != nil && c.optionSelectedRaw(one) && c.selectOf(one) == sel {
+						return // the one selected option remains it
 					}
 				}
 				c.selectednessSetting(sel)
@@ -68,7 +70,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			}
 		case "select":
 			if rec.attrName == "multiple" || rec.attrName == "size" {
-				if c.hstate().selInit[t] {
+				if _, ok := c.hstate().selInit[t]; ok {
 					if rec.attrName == "multiple" && !hasAttr(t, "multiple") {
 						// Dropping multiple keeps the first selected option.
 						first := true

@@ -345,14 +345,15 @@ func (c *Context) syncSelect(sel *html.Node) {
 	if sel == nil {
 		return
 	}
-	if hs := c.hstate(); !hs.selInit[sel] {
+	if _, ok := c.hstate().selInit[sel]; !ok {
 		c.selectednessSetting(sel)
 	}
 }
 
 // selectednessSetting is the select's selectedness setting algorithm.
 func (c *Context) selectednessSetting(sel *html.Node) {
-	c.hstate().selInit[sel] = true
+	hs := c.hstate()
+	hs.selInit[sel] = nil
 	if hasAttr(sel, "multiple") {
 		return
 	}
@@ -367,7 +368,7 @@ func (c *Context) selectednessSetting(sel *html.Node) {
 		if selectDisplaySize(sel) == 1 {
 			for _, o := range opts {
 				if !c.isDisabled(o) {
-					c.selectedState[o] = true
+					c.selectedState[o], hs.selInit[sel] = true, o
 					c.lyStateChanged(o)
 					break
 				}
@@ -375,6 +376,7 @@ func (c *Context) selectednessSetting(sel *html.Node) {
 		}
 		return
 	}
+	hs.selInit[sel] = selected[len(selected)-1]
 	for _, o := range selected[:len(selected)-1] {
 		c.selectedState[o] = false
 		c.lyStateChanged(o)
@@ -1660,7 +1662,7 @@ func (c *Context) installFormElements() {
 	dl := c.classes()["HTMLDataListElement"]
 	dl.getter("options", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		return c.liveCollection(func() []*html.Node { return findAll(n, func(x *html.Node) bool { return isTag(x, "option") }) }), nil
+		return c.treeCollection(func() []*html.Node { return findAll(n, func(x *html.Node) bool { return isTag(x, "option") }) }), nil
 	})
 
 	// <button>
@@ -1764,7 +1766,7 @@ func (c *Context) installFormElements() {
 		if v := hs.fieldsetLists[o]; !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.liveCollection(func() []*html.Node {
+		v := c.treeCollection(func() []*html.Node {
 			return findAll(n, func(x *html.Node) bool {
 				return x != n && (isTag(x, "button", "fieldset", "input", "object", "output", "select", "textarea") || c.isFACE(x))
 			})

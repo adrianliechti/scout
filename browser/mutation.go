@@ -57,8 +57,9 @@ func (c *Context) queueMutation(rec mutationRecord) {
 	c.mutationVersion++
 	c.treeVersion++ // DOM changes only (mutationVersion also counts form state)
 	if rec.typ == "childList" {
-		c.childListVersion++
+		c.childrenChanged(rec.target)
 	}
+	c.indexIDs(&rec) // (dom.go)
 	c.lyNoteMutation(&rec)
 	lc := c.layoutCache
 	c.layoutCache = nil
@@ -622,9 +623,13 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 				n.RemoveChild(ch)
 				added = append(added, ch)
 			}
+			c.childrenChanged(n)
 			continue
 		}
 		c.rangesOnRemove(n)
+		if n.Parent != nil {
+			c.childrenChanged(n.Parent)
+		}
 		detach(n)
 		added = append(added, n)
 	}
