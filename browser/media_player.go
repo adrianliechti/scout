@@ -147,7 +147,7 @@ func (c *Context) mediaFire(m *mediaState, typ string) {
 // mediaPost runs fn on the event loop, from another goroutine, unless a
 // later load began meanwhile.
 func (c *Context) mediaPost(m *mediaState, gen int, fn func()) {
-	c.page.post(func() {
+	c.post(func() {
 		if !c.disposed && m.gen == gen {
 			fn()
 		}
@@ -360,7 +360,7 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 		timeout := p.resourceTimeout()
 		p.requestStarted()
 		go func() {
-			defer p.post(p.requestFinished)
+			defer c.post(p.requestFinished)
 			loaded := false
 			defer func() {
 				if !loaded {

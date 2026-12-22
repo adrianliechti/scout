@@ -54,7 +54,7 @@ func (c *Context) pickFiles(n *html.Node, explicit bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.post(func() {
+		c.post(func() {
 			c.cancelFilePicker = nil
 			if c.disposed || inputType(n) != "file" || c.isDisabled(n) {
 				return

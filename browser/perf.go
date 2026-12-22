@@ -150,7 +150,7 @@ func (c *Context) recordResources() {
 			}
 			mu.Unlock()
 			if r != nil {
-				p.post(func() {
+				c.post(func() {
 					if c.disposed || c.nativeIfMade == nil {
 						return
 					}

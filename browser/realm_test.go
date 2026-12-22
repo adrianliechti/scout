@@ -93,3 +93,56 @@ func TestFrameRealmOnDemand(t *testing.T) {
 		t.Errorf("realms: %s\nwant    %s", got, want)
 	}
 }
+
+// Scripts of ads and consent managers search the frame tree. What tells
+// about the tree needs no realm in the frames.
+func TestFrameSearchMakesNoRealm(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		other := strings.Replace("http://"+r.Host, "127.0.0.1", "localhost", 1)
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprintf(w, `<!DOCTYPE html><iframe name=same src=/tree></iframe><iframe name=other src=%s/tree></iframe>`, other)
+		case "/tree":
+			fmt.Fprint(w, `<!DOCTYPE html><iframe name=__locator></iframe><iframe></iframe>`)
+		}
+	}))
+	defer srv.Close()
+	_, p := newTestPage(t)
+	openSite(t, p, srv.URL)
+	const search = `[0, 1].map((i) => {
+  const w = frames[i];
+  const kid = i ? w.frames['__locator'] : w.frames[0];
+  return [w.length, w.frames.length, w.self === w, w.window === w, w.frames === w, w.parent === window, w.top === window,
+    w.closed, w.opener, kid === w[0], kid.parent === w, kid.top === window, kid.length, kid !== w[1]].join()
+}).join('\n')`
+	const want = "2,2,true,true,true,true,true,false,,true,true,true,0,true"
+	if got := eval(t, p, search); got != want+"\n"+want {
+		t.Errorf("got\n%s\nwant twice\n%s", got, want)
+	}
+	if err := p.Do(func(*Context) {
+		for _, d := range p.frameContexts() {
+			if d.realmIfMade != nil {
+				t.Errorf("%s has a realm", d.url)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// what the frame put in its place shows to its own origin only
+	for i, want := range []string{"7 mine", "2 [object Window]"} {
+		_ = p.Do(func(*Context) {
+			for _, d := range p.frameContexts() {
+				if f := d.bctx(); f.parent == p.pf().top && d.lane.load() == lane(i) {
+					_, _ = d.Evaluate(`length = 7; frames = 'mine'`)
+				}
+			}
+		})
+		if i == 1 {
+			want = "2 true"
+		}
+		if got := eval(t, p, fmt.Sprintf(`((w, i) => w.length + ' ' + (i ? w.frames === w : w.frames))(frames[%d], %d)`, i, i)); got != want {
+			t.Errorf("frame %d: %s, want %s", i, got, want)
+		}
+	}
+}

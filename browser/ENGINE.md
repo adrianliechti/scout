@@ -5,6 +5,23 @@ ran on goja, with esbuild lowering modern syntax and converting ES modules to
 CommonJS. This file describes how the bindings sit on the engine, and how to
 port code that was written for goja. `tools/gojaport` does most of that work.
 
+## Event loop
+
+A page has one event loop (`Page.run`, loop.go). Its documents, their
+frames and its workers all run on it.
+
+- Timers and queued tasks run one at a time, in the order they became due:
+  a timer when it is due, a task when it was queued. `Context.post` queues a
+  task of a document's, `Page.post` one of the page's. `Page.DoFirst` goes
+  ahead of both, for a window's frames and input.
+- Chrome runs other sites' frames in processes and workers on threads of
+  their own. Here both are in a second lane, which gets a quarter of the
+  time while the page has work waiting (`asideShare`) and all of it
+  otherwise.
+- Idle callbacks run when nothing is due (idle.go).
+- The browser's own timers (`addTimer`, `addTask`) have negative ids: pages
+  clear ranges of ids.
+
 ## Runtime and realms
 
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's

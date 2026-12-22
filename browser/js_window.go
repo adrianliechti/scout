@@ -136,7 +136,9 @@ func (c *Context) installWindow() {
 		return js.Int(int64(c.addScriptTimer(fn, d, true, args))), nil
 	}))
 	clear := func(call *js.Call) (js.Value, error) {
-		c.clearTimer(int(toInt(call.Arg(0))))
+		if id := int(toInt(call.Arg(0))); id > 0 { // (others are not scripts')
+			c.clearTimer(id)
+		}
 		return js.Undefined, nil
 	}
 	_ = w.Set("clearTimeout", newFn(vm, "clearTimeout", clear))
@@ -158,41 +160,7 @@ func (c *Context) installWindow() {
 		c.cancelFrame(int(toInt(call.Arg(0))))
 		return js.Undefined, nil
 	}))
-	_ = w.Set("requestIdleCallback", newFn(vm, "requestIdleCallback", func(call *js.Call) (js.Value, error) {
-		cb, ok := assertFunction(call.Arg(0))
-		if !ok {
-			return js.Undefined, js.TypeError("Failed to execute 'requestIdleCallback' on 'Window': parameter 1 is not of type 'IdleRequestCallback'.")
-		}
-		wrapped := newFn(vm, "", func(*js.Call) (js.Value, error) {
-			// A fresh IdleDeadline per callback, with up to 50ms of idle time.
-			deadline := c.classes()["IdleDeadline"].instance()
-			start := time.Now()
-			c.idleStarts[deadline] = start
-			defer delete(c.idleStarts, deadline) // the idle period ends with the callback
-			v, err := cb(w.Value(), deadline.Value())
-			if err != nil {
-				return js.Undefined, err
-			}
-			return v, nil
-		})
-		return js.Int(int64(c.addTimer(wrapped, time.Millisecond, false, nil))), nil
-	}))
-	_ = w.Set("cancelIdleCallback", newFn(vm, "cancelIdleCallback", clear))
-	idle := c.defineClass("IdleDeadline", nil, nil)
-	c.idleStarts = map[*js.Object]time.Time{}
-	idle.method("timeRemaining", func(call *js.Call) (js.Value, error) {
-		o, _ := asObj(call.This())
-		start, ok := c.idleStarts[o]
-		if !ok {
-			return js.Int(0), nil
-		}
-		left := 50 - float64(time.Since(start).Microseconds())/1000
-		if left < 0 {
-			left = 0
-		}
-		return js.Number(left), nil
-	})
-	idle.getter("didTimeout", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
+	c.installIdleCallbacks() // idle.go
 
 	// Base64
 	_ = w.Set("btoa", newFn(vm, "btoa", func(call *js.Call) (js.Value, error) {

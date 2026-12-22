@@ -525,7 +525,7 @@ func (d *wcDecoder) post(fn func()) {
 	d.events = append(d.events, fn)
 	if !d.posted {
 		d.posted = true
-		d.c.page.post(d.drain)
+		d.c.post(d.drain)
 	}
 }
 

@@ -545,8 +545,8 @@ func (c *Context) imgFetch(n *html.Node, gen int, u *url.URL) {
 		ok, w, h := false, 0, 0
 		var data []byte
 		var mime string
-		defer p.post(p.requestFinished)
-		defer p.post(func() {
+		defer c.post(p.requestFinished)
+		defer c.post(func() {
 			if delayed {
 				defer c.undelayLoad()
 			}

@@ -39,7 +39,7 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 		p, resolve, reject := vm.NewPromise()
 		go func() {
 			v, err := job()
-			c.page.post(func() {
+			c.post(func() {
 				if c.disposed {
 					return
 				}
@@ -63,14 +63,14 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 		go func() {
 			err := job(func(reg *swRegistration) {
 				snap := b.swSnapshot(reg) // in order with the change messages
-				c.page.post(func() {
+				c.post(func() {
 					if !c.disposed {
 						resolve(loadValue(vm, snap))
 					}
 				})
 			})
 			if err != nil {
-				c.page.post(func() {
+				c.post(func() {
 					if !c.disposed {
 						reject(c.swErrorValue(err))
 					}
@@ -161,7 +161,7 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 			return v
 		}
 		p, resolve, _ := vm.NewPromise()
-		c.page.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				resolve(loadValue(vm, v))
 			}

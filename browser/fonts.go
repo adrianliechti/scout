@@ -656,8 +656,8 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 	p.requestStarted()
 	go func() {
 		var fo *font.Font
-		defer p.post(p.requestFinished)
-		defer p.post(func() {
+		defer c.post(p.requestFinished)
+		defer c.post(func() {
 			if delayed {
 				defer c.undelayLoad()
 			}
@@ -690,7 +690,7 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 // fontTask runs fn as a task of c's event loop.
 func (c *Context) fontTask(fn func()) {
 	if p := c.page; p != nil {
-		p.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				fn()
 				c.microtaskCheckpoint()
@@ -918,6 +918,7 @@ func (c *Context) fontsMoved() {
 		wf.unitsUsed = false
 		if st := c.css; st != nil {
 			st.version++
+			st.otherValues = true
 		}
 	}
 }
@@ -1151,7 +1152,7 @@ func (c *Context) wantFace(f *webFace) func() {
 		}
 		wf.wantMu.Unlock()
 		if post {
-			p.post(func() {
+			c.post(func() {
 				if !c.disposed {
 					c.fontsStart()
 				}

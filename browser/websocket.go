@@ -166,11 +166,10 @@ func (c *Context) installWebSocket(n *js.Object) {
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &wsSocket{cancel: cancel, out: make(chan wsOut, 64), stop: make(chan struct{})}
 		sockets[id] = s
-		p := c.page
 		// deliver runs on the page loop; callbacks stop once the page side
 		// dropped the socket.
 		deliver := func(args ...any) {
-			p.post(func() {
+			c.post(func() {
 				if s.dead || c.disposed {
 					return
 				}

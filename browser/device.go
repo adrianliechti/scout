@@ -128,7 +128,7 @@ func (c *Context) windowMoved(before, now Profile) {
 		return
 	}
 	turned := before.orientation() != now.orientation()
-	c.page.post(func() {
+	c.post(func() {
 		if c.disposed || c.realmIfMade == nil || c.windowIfMade == nil {
 			return
 		}

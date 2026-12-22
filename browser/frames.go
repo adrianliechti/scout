@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"golang.org/x/net/html"
 
@@ -91,83 +90,31 @@ func (p *Page) attachTopContext(c *Context) {
 }
 
 // frameContexts lists the live documents of the page's child frames and
-// popups (not the top-level document).
-func (p *Page) frameContexts() []*Context {
-	var out []*Context
-	var walk func(c *Context)
-	walk = func(c *Context) {
-		if c == nil || c.disposed || c.fr == nil {
-			return
-		}
-		for _, f := range c.fr.children {
-			if !f.discarded && f.ctx != nil && !f.ctx.disposed {
-				out = append(out, f.ctx)
-				walk(f.ctx)
-			}
-		}
-	}
-	walk(p.ctx)
+// popups (not the top-level document), and its workers.
+func (p *Page) frameContexts() []*Context { return p.appendFrameContexts(nil) }
+
+func (p *Page) appendFrameContexts(out []*Context) []*Context {
+	out = appendChildContexts(out, p.ctx)
 	if p.fx != nil {
 		for _, f := range p.fx.popups {
 			if !f.discarded && f.ctx != nil && !f.ctx.disposed {
-				out = append(out, f.ctx)
-				walk(f.ctx)
+				out = appendChildContexts(append(out, f.ctx), f.ctx)
 			}
 		}
 	}
-	return append(out, p.workerContexts()...) // worker realms (worker.go)
+	return p.appendWorkerContexts(out) // worker realms (worker.go)
 }
 
-// runAllTimers runs the due timers of every document of the page, the
-// documents with the earliest timers first.
-func (p *Page) runAllTimers() {
-	if p.fx != nil {
-		p.fx.realms = p.fx.realms[:0] // no script runs between tasks
+func appendChildContexts(out []*Context, c *Context) []*Context {
+	if c == nil || c.disposed || c.fr == nil {
+		return out
 	}
-	cs := p.frameContexts()
-	if c := p.ctx; c != nil && !c.disposed {
-		cs = append([]*Context{c}, cs...)
-	}
-	cs = append(cs, p.worldContexts(cs)...)
-	if len(cs) > 1 {
-		sort.SliceStable(cs, func(i, j int) bool {
-			a, b := cs[i].timers, cs[j].timers
-			if len(a) == 0 || len(b) == 0 {
-				return len(a) > 0
-			}
-			if a[0].when.Equal(b[0].when) {
-				return a[0].seq < b[0].seq
-			}
-			return a[0].when.Before(b[0].when)
-		})
-	}
-	for _, c := range cs {
-		if !c.disposed {
-			c.runDueTimers()
-		}
-		if p.pendingNav != nil {
-			return
+	for _, f := range c.fr.children {
+		if !f.discarded && f.ctx != nil && !f.ctx.disposed {
+			out = appendChildContexts(append(out, f.ctx), f.ctx)
 		}
 	}
-}
-
-// nextTimerDelay returns the delay until the next timer of any document.
-func (p *Page) nextTimerDelay() (time.Duration, bool) {
-	var best time.Duration
-	found := false
-	check := func(c *Context) {
-		if d, ok := c.nextTimerDelay(); ok && (!found || d < best) {
-			best, found = d, true
-		}
-	}
-	cs := p.frameContexts()
-	if p.ctx != nil {
-		cs = append(cs, p.ctx)
-	}
-	for _, c := range append(cs, p.worldContexts(cs)...) {
-		check(c)
-	}
-	return best, found
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +210,7 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 		nc.swController = f.page.b.swControllerOf(creator) // inherits its creator's worker
 		nc.swControllerSeen = nc.swController
 	}
+	nc.lane.set(f.laneFor(nc.origin()))
 	old := f.ctx
 	f.ctx = nc
 	if old != nil {
@@ -432,9 +380,10 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if !f.popup {
 		req.download = req.downloadPolicy(p.b, src)
 	}
+	l := f.laneFor(urlOrigin(req.url))
 	go func() {
 		res, err := p.fetchDocument(req, loaderID)
-		p.post(func() {
+		p.tasks.push(l, func() {
 			f.fetching--
 			frameLoadOwners.Delete(loaderID)
 			p.requestFinished()
@@ -686,7 +635,7 @@ func (f *frame) stopDelay() {
 	if r.delayCount == 0 && r.loadWaiter != nil {
 		w := r.loadWaiter
 		r.loadWaiter = nil
-		o.page.post(func() {
+		o.post(func() {
 			if !o.disposed {
 				w()
 			}
@@ -958,6 +907,21 @@ var crossOriginWindowProps = map[string]bool{"window": true, "self": true, "loca
 	"closed": true, "focus": true, "blur": true, "frames": true, "length": true, "top": true, "opener": true,
 	"parent": true, "postMessage": true}
 
+// windowMember reports whether every Window has the property key.
+func windowMember(key string) bool {
+	for _, o := range []string{"window", "Window.prototype", "EventTarget.prototype"} {
+		if _, ok := surfaceIndex()[o].rank[key]; ok {
+			return true
+		}
+	}
+	switch key { // Object.prototype
+	case "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf",
+		"__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":
+		return true
+	}
+	return false
+}
+
 // windowProxy forwards to the current Window of a browsing context.
 type windowProxy struct {
 	c *Context
@@ -972,11 +936,37 @@ func (w *windowProxy) target() *Context {
 	return s
 }
 
-func (w *windowProxy) crossOriginNamed(s *Context, key string) js.Value {
-	if s.namedFrame == nil {
-		return js.Undefined
+// frameMember returns a member of the Window that tells about the frame
+// tree. The Window's own accessors for these are in installFrameWindow. This
+// needs no realm of s: ad scripts search the whole frame tree through
+// frames, length and names. It is also what a cross-origin read gives,
+// where a property that the page put in its place doesn't show.
+func (w *windowProxy) frameMember(s *Context, key string) (js.Value, bool) {
+	f := s.bctx()
+	if f == nil {
+		return js.Undefined, false
 	}
-	return s.namedFrame(key)
+	switch key {
+	case "window", "self", "frames":
+		return w.c.windowFor(f), true
+	case "top":
+		return w.c.windowFor(f.top()), true
+	case "parent":
+		if f.parent != nil {
+			f = f.parent
+		}
+		return w.c.windowFor(f), true
+	case "opener":
+		if f.opener == nil || f.opener.discarded {
+			return js.Null, true
+		}
+		return w.c.windowFor(f.opener), true
+	case "closed":
+		return js.Bool(f.discarded), true
+	case "length":
+		return js.Int(int64(len(s.childFrames()))), true
+	}
+	return js.Undefined, false
 }
 
 func (w *windowProxy) Get(key string) js.Value {
@@ -987,13 +977,20 @@ func (w *windowProxy) Get(key string) js.Value {
 	if s == w.c {
 		return jsGet(s.window(), key)
 	}
-	if !sameOrigin(w.c, s) && key == "location" {
+	same := sameOrigin(w.c, s)
+	if !same || s.deferred {
+		if v, ok := w.frameMember(s, key); ok {
+			return v
+		}
+		// (a member of every window goes before a frame's name)
+		if f := s.namedFrame(key); f != nil && !crossOriginWindowProps[key] && (!same || !windowMember(key)) {
+			return w.c.windowFor(f)
+		}
+	}
+	if !same && key == "location" {
 		return w.c.crossOriginLocation(w.f)
 	}
-	if !sameOrigin(w.c, s) && !crossOriginWindowProps[key] {
-		if v := w.crossOriginNamed(s, key); !v.IsUndefined() {
-			return w.c.importValue(s, v)
-		}
+	if !same && !crossOriginWindowProps[key] {
 		if key == "then" {
 			return js.Undefined
 		}
@@ -1038,7 +1035,7 @@ func (w *windowProxy) Has(key string) bool {
 		return false
 	}
 	if !sameOrigin(w.c, s) {
-		if crossOriginWindowProps[key] || !w.crossOriginNamed(s, key).IsUndefined() {
+		if crossOriginWindowProps[key] || s.namedFrame(key) != nil {
 			return true
 		}
 		if key == "then" {
@@ -1153,28 +1150,6 @@ func (c *Context) installFrameWindow() {
 		return js.Undefined, nil
 	}))
 
-	c.namedFrame = func(key string) js.Value {
-		kids := c.childFrames()
-		if len(kids) == 0 {
-			return js.Undefined
-		}
-		if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-			if i >= 0 && i < len(kids) {
-				return c.windowFor(kids[i])
-			}
-			return js.Undefined
-		}
-		if key == "" {
-			return js.Undefined
-		}
-		for _, f := range kids {
-			if f.name == key {
-				return c.windowFor(f)
-			}
-		}
-		return js.Undefined
-	}
-
 	contentWindow := func(this js.Value) (js.Value, error) {
 		if f := c.frameOf(c.nodeArg(this)); f != nil {
 			return c.windowFor(f), nil
@@ -1194,6 +1169,27 @@ func (c *Context) installFrameWindow() {
 			cl.getter("contentDocument", contentDocument)
 		}
 	}
+}
+
+// namedFrame returns the child browsing context that the property name of
+// c's window means, an index or a name, or nil.
+func (c *Context) namedFrame(name string) *frame {
+	kids := c.childFrames()
+	if len(kids) == 0 || name == "" {
+		return nil
+	}
+	if i, err := strconv.Atoi(name); err == nil && strconv.Itoa(i) == name {
+		if i >= 0 && i < len(kids) {
+			return kids[i]
+		}
+		return nil
+	}
+	for _, f := range kids {
+		if f.name == name {
+			return f
+		}
+	}
+	return nil
 }
 
 // postMessage queues a MessageEvent on c's window, from the calling realm.

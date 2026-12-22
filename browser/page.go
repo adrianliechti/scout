@@ -43,7 +43,7 @@ type Page struct {
 		Warn(string, ...any)
 	}
 
-	tasks     chan func()
+	tasks     taskQueue   // loop.go
 	first     chan func() // DoFirst's tasks, which go before those in tasks
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -60,6 +60,10 @@ type Page struct {
 	ctx            *Context
 	js             scriptSwitch // SetScriptsEnabled (scripting.go)
 	pendingNav     *navRequest
+	docs           []*Context              // runNext's
+	laneRan        [numLanes]time.Duration // the loop's time since both lanes have work
+	idlePeriods    int                     // how many idle periods began, and the end of the last (idle.go)
+	idleEnd        time.Time
 	firstNext      time.Time   // until then the page's queued tasks go before DoFirst's (firstShare)
 	userScrolled   time.Time   // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames // browsing contexts (frames.go)
@@ -182,7 +186,7 @@ func (b *Browser) newPage(browserContextID string, listed bool) *Page {
 		BrowserContextID: browserContextID,
 		b:                b,
 		log:              b.log,
-		tasks:            make(chan func(), 1024),
+		tasks:            taskQueue{wake: make(chan struct{}, 1)},
 		first:            make(chan func(), 16),
 		closed:           make(chan struct{}),
 		subs:             map[int]func(Event){},
@@ -215,19 +219,16 @@ func (p *Page) Browser() *Browser { return p.b }
 func (p *Page) Close() {
 	p.closeOnce.Do(func() {
 		done := make(chan struct{})
-		select {
-		case p.tasks <- func() {
+		p.post(func() {
 			if p.ctx != nil {
 				p.ctx.dispose()
 				p.emit(ContextDestroyedEvent{Context: p.ctx})
 			}
 			close(done)
-		}:
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-			}
-		default:
+		})
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
 		}
 		close(p.closed)
 		p.b.mu.Lock()
@@ -253,25 +254,14 @@ func (p *Page) Closed() bool {
 // ---------------------------------------------------------------------------
 // Event loop
 
-func (p *Page) post(fn func()) {
-	select {
-	case p.tasks <- fn:
-	default:
-		go func() {
-			select {
-			case p.tasks <- fn:
-			case <-p.closed:
-			}
-		}()
-	}
-}
-
 // ErrPageClosed is returned when a page is used after Close.
 var ErrPageClosed = errors.New("page closed")
 
 // Do runs fn on the page's event loop with the current document context and
 // waits for it to return.
-func (p *Page) Do(fn func(c *Context)) error { return p.do(p.tasks, fn) }
+func (p *Page) Do(fn func(c *Context)) error {
+	return p.do(func(task func()) { p.post(task) }, fn)
+}
 
 // DoFirst is Do for what a user waits on, such as a window's frames and
 // input. fn runs at a task boundary, between two tasks or two timers,
@@ -281,9 +271,16 @@ func (p *Page) Do(fn func(c *Context)) error { return p.do(p.tasks, fn) }
 // loop (firstShare), so fn can wait for the page's turn to end. DoFirst
 // calls run in order. A DoFirst call runs after a Do call only if it
 // starts after that Do returns.
-func (p *Page) DoFirst(fn func(c *Context)) error { return p.do(p.first, fn) }
+func (p *Page) DoFirst(fn func(c *Context)) error {
+	return p.do(func(task func()) {
+		select {
+		case p.first <- task:
+		case <-p.closed:
+		}
+	}, fn)
+}
 
-func (p *Page) do(queue chan func(), fn func(c *Context)) error {
+func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 	done := make(chan struct{})
 	var panicVal any
 	task := func() {
@@ -295,11 +292,7 @@ func (p *Page) do(queue chan func(), fn func(c *Context)) error {
 		}()
 		fn(p.ctx)
 	}
-	select {
-	case queue <- task:
-	case <-p.closed:
-		return ErrPageClosed
-	}
+	queue(task)
 	select {
 	case <-done:
 	case <-p.closed:
@@ -315,47 +308,6 @@ func (p *Page) do(queue chan func(), fn func(c *Context)) error {
 		return fmt.Errorf("%v", panicVal)
 	}
 	return nil
-}
-
-func (p *Page) run() {
-	p.timer = time.NewTimer(time.Hour)
-	for {
-		p.runFirst()
-		p.runDueTimers()
-		p.handlePendingNav()
-		p.endOfTask()
-		p.checkLayouts() // observe.go
-		// the page's turn (firstShare): its queued tasks go first
-		if len(p.first) > 0 && time.Now().Before(p.firstNext) {
-			select {
-			case fn := <-p.tasks:
-				p.runTask(fn)
-				continue
-			default:
-			}
-		}
-		wait := time.Hour
-		if d, ok := p.nextTimerDelay(); ok {
-			wait = d
-		}
-		if !p.timer.Stop() {
-			select {
-			case <-p.timer.C:
-			default:
-			}
-		}
-		p.timer.Reset(wait)
-		select {
-		case fn := <-p.first:
-			p.runFirstTask(fn)
-		case fn := <-p.tasks:
-			p.runTask(fn)
-		case <-p.timer.C:
-		case <-p.closed:
-			p.timer.Stop()
-			return
-		}
-	}
 }
 
 // firstShare and firstTurn limit DoFirst tasks when the page has queued
@@ -407,11 +359,6 @@ func (p *Page) runFirstTask(fn func()) {
 		share, turn = scrollShare, scrollTurn
 	}
 	p.firstNext = end.Add(min(share*end.Sub(start), turn))
-}
-
-func (p *Page) runDueTimers() {
-	// Timers of the page's document and of its frames and popups.
-	p.runAllTimers()
 }
 
 func (p *Page) handlePendingNav() {

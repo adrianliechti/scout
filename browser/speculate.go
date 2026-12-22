@@ -52,7 +52,6 @@ func (lp *liveParser) speculate() {
 		}
 	}})
 	c := lp.c
-	p := c.page
 	go func() {
 		for tokens := 0; limit == 0 || tokens < limit; {
 			s, paused := sp.PumpLimit(256)
@@ -65,7 +64,7 @@ func (lp *liveParser) speculate() {
 				tokens++
 			}
 		}
-		p.post(func() {
+		c.post(func() {
 			if !c.disposed && c.mainParser == lp {
 				c.speculativeFetches(found)
 			}
@@ -255,7 +254,7 @@ func (c *Context) imgPreload(u *url.URL, n *html.Node) {
 	p.requestStarted()
 	req := c.imgRequest(u, n)
 	go func() {
-		defer p.post(p.requestFinished)
+		defer c.post(p.requestFinished)
 		defer close(f.done)
 		ctx, cancel := context.WithTimeout(context.Background(), p.resourceTimeout())
 		defer cancel()

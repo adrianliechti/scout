@@ -58,7 +58,7 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 	}
 	go func() {
 		<-f.done
-		c.page.post(func() {
+		c.post(func() {
 			if c.disposed {
 				return
 			}
@@ -105,7 +105,7 @@ func (p *Page) importScheduler(re *js.Realm, cont func()) {
 	}
 	// An import() from a classic script uses its credentials mode.
 	cred := c.currentScript != nil && scriptCORS(c.currentScript) == "use-credentials"
-	p.post(func() {
+	c.post(func() {
 		if c.disposed {
 			// The fetcher rejects it ("inactive browsing context").
 			cont()
@@ -342,7 +342,7 @@ func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func())
 			pending++
 			go func() {
 				<-f.done
-				c.page.post(func() {
+				c.post(func() {
 					pending--
 					if c.disposed {
 						return

@@ -627,7 +627,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 		c.viewportSeen = v
 		if !c.viewportQueued && c.page != nil {
 			c.viewportQueued = true
-			c.page.post(func() {
+			c.post(func() {
 				c.viewportQueued = false
 				if c.disposed || c.realmIfMade == nil || c.windowIfMade == nil {
 					return
@@ -639,7 +639,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 	}
 	if c.fr != nil && len(c.fr.children) > 0 && c.page != nil && !c.framesCheckQueued {
 		c.framesCheckQueued = true
-		c.page.post(func() {
+		c.post(func() {
 			c.framesCheckQueued = false
 			if c.disposed {
 				return

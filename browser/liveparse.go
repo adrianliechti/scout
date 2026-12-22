@@ -506,7 +506,7 @@ func (lp *liveParser) postResume() {
 		return
 	}
 	lp.posted = true
-	lp.c.page.post(func() {
+	lp.c.post(func() {
 		lp.posted = false
 		lp.resume()
 	})
@@ -547,7 +547,7 @@ func (lp *liveParser) wait() bool {
 				return
 			}
 		}
-		p.post(func() { lp.wake(gen) })
+		c.post(func() { lp.wake(gen) })
 	}()
 	return true
 }
@@ -568,7 +568,7 @@ func (lp *liveParser) kick() {
 		return
 	}
 	gen := lp.waitGen
-	lp.c.page.post(func() { lp.wake(gen) })
+	lp.c.post(func() { lp.wake(gen) })
 }
 
 // withParser runs fn as the parser: scripts prepared meanwhile report

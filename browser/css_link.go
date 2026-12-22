@@ -81,7 +81,7 @@ func (c *Context) cssLinkInserted(n *html.Node) {
 	if ls := st.links[n]; ls != nil && !ls.connected {
 		if ls.sheet != nil {
 			ls.sheet.ownerNode = nil
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 		delete(st.links, n)
 	}
@@ -118,7 +118,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		if ls != nil {
 			if ls.sheet != nil {
 				ls.sheet.ownerNode = nil
-				c.cssChanged()
+				c.cssSheetsChanged()
 			}
 			delete(st.links, n)
 		}
@@ -190,17 +190,16 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	ls.fetch = f
 	st.inflight++
 	c.cssDelayLoad()
-	p := c.page
 	go func() {
 		<-f.done
-		p.post(func() {
+		c.post(func() {
 			if lp := c.mainParser; lp != nil && lp.waiting && f.parser && !c.disposed {
 				// The parser waiting for the sheet goes on first, and the
 				// load event follows in a task of its own (as in Chrome:
 				// scripts after the link run before its load event).
 				c.cssLinkFetched(n, ls, f, false)
 				lp.kick()
-				p.post(func() {
+				c.post(func() {
 					defer c.cssUndelayLoad()
 					if !c.disposed {
 						c.cssLinkFetched(n, ls, f, true)
@@ -266,7 +265,7 @@ func (c *Context) cssStartFetch(u *url.URL, cors string, importer *url.URL, pars
 	}
 	go func() {
 		defer close(f.done)
-		defer p.post(p.requestFinished)
+		defer c.post(p.requestFinished)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		go func() {
@@ -305,7 +304,7 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 		if current && f.err && ls.sheet != nil {
 			ls.sheet.ownerNode = nil
 			ls.sheet = nil
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 		if current && !f.err {
 			s := ls.sheet
@@ -327,7 +326,7 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			s.rules = cssParseSheetText(c, s, f.text)
 			ls.sheet = s
 			c.cssLoadImports(s)
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 	}
 	if !event || !current {
@@ -464,7 +463,7 @@ func (c *Context) cssUndelayLoad() {
 	if r.delayCount == 0 && r.loadWaiter != nil {
 		w := r.loadWaiter
 		r.loadWaiter = nil
-		c.page.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				w()
 			}
@@ -578,10 +577,9 @@ func (c *Context) cssLoadImport(s *cssSheet, r *cssRule) {
 	st.inflight++
 	st.imports = append(st.imports, imp)
 	c.cssDelayLoad()
-	p := c.page
 	go func() {
 		<-imp.f.done
-		p.post(func() {
+		c.post(func() {
 			defer c.cssUndelayLoad()
 			if !c.disposed {
 				c.cssImportFetched(imp)
@@ -610,5 +608,5 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 	imp.child.rules = cssParseSheetText(c, imp.child, f.text)
 	imp.child.loaded = true
 	c.cssLoadImports(imp.child)
-	c.cssChanged()
+	c.cssSheetsChanged()
 }

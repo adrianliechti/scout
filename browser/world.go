@@ -125,6 +125,7 @@ func (m *Context) newWorld(name string, hidden bool) *Context {
 		otherTokenLists: map[attrKey]*js.Object{},
 		Handles:         newHandleTable(),
 	}
+	w.lane.set(m.lane.load())
 	if m.fr != nil {
 		// The frame, its children and the inherited origin are the
 		// document's; WindowProxy views and window.event are the realm's.

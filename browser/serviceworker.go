@@ -197,7 +197,7 @@ func (b *Browser) swNotify(key string, kind string, args ...any) {
 }
 
 func (c *Context) swPost(kind string, args ...any) {
-	c.page.post(func() {
+	c.post(func() {
 		if c.disposed || c.nativeIfMade == nil {
 			return
 		}
@@ -218,7 +218,7 @@ func (c *Context) swPost(kind string, args ...any) {
 // controllerchange fires (Chrome's SetController message). Until then the
 // page sees the old controller, though its requests already go to v.
 func (c *Context) swControllerChange(v *swVersion) {
-	c.page.post(func() {
+	c.post(func() {
 		if c.disposed {
 			return
 		}

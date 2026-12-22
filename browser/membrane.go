@@ -131,27 +131,6 @@ func (c *Context) importValue(src *Context, v js.Value) js.Value {
 	return v
 }
 
-// windowFrame returns the browsing context whose Window is o (a realm's
-// global object or any realm's WindowProxy), or nil.
-func (p *Page) windowFrame(o *js.Object) *frame {
-	cs := append([]*Context{p.ctx}, p.frameContexts()...)
-	if p.ctx != nil {
-		cs = append(cs, p.worldContexts(cs)...)
-	}
-	for _, d := range cs {
-		if d == nil || d.fr == nil {
-			continue
-		}
-		if o == d.window() && d.fr.frame != nil {
-			return d.fr.frame
-		}
-		if f := d.fr.winFrames[o]; f != nil {
-			return f
-		}
-	}
-	return nil
-}
-
 // foreignTarget returns the realm owning v and the object behind it when
 // that is another realm of the page (for one of c's WindowProxy objects,
 // the frame's current Window), else nil.
@@ -439,7 +418,7 @@ func (c *Context) dropOtherDocSheets(n *html.Node) {
 			for i, v := range keep {
 				_ = a.Set(strconv.Itoa(i), v)
 			}
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 		return true
 	}

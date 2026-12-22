@@ -46,7 +46,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		p, resolve, reject := vm.NewPromise()
 		go func() {
 			h, err := store().compile(bin)
-			c.page.post(func() {
+			c.post(func() {
 				if c.disposed {
 					return
 				}

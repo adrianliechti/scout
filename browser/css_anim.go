@@ -756,7 +756,7 @@ func (c *Context) cssAnimSchedule() {
 		return
 	}
 	a.scheduled = true
-	c.page.post(func() {
+	c.post(func() {
 		if a.scheduled && !c.disposed {
 			c.cssAnimRunUpdate(a)
 		}
@@ -1519,7 +1519,7 @@ func (c *Context) cssTransFlushSchedule() {
 		return
 	}
 	a.flushing = true
-	c.page.post(func() { c.cssTransFlush(a) })
+	c.post(func() { c.cssTransFlush(a) })
 }
 
 // cssTransFlush is a rendering opportunity of a page with transitions:

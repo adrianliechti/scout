@@ -190,14 +190,14 @@ func (c *Context) linkConnected(n *html.Node) {
 	}
 	if c.hintedURLs[u.String()] {
 		// A duplicate hint: no fetch, a synthetic load event.
-		c.page.post(func() { fire("load") })
+		c.post(func() { fire("load") })
 		return
 	}
 	c.hintedURLs[u.String()] = true
 	f := c.preload(u, scriptCORS(n))
 	go func() {
 		<-f.done
-		c.page.post(func() {
+		c.post(func() {
 			if f.err != nil {
 				fire("error")
 			} else {
@@ -231,7 +231,7 @@ func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL) *script
 	origin := c.origin()
 	go func() {
 		defer close(f.done)
-		defer p.post(func() { untrack(); p.requestFinished() })
+		defer c.post(func() { untrack(); p.requestFinished() })
 		res, err := p.doRequest(ctx, req)
 		if err != nil {
 			f.err = err
@@ -547,7 +547,7 @@ func (c *Context) whenScriptReady(r *scriptRun, fn func()) {
 			d := c.delayLoad()
 			go func() {
 				<-r.fetch.done
-				c.page.post(func() {
+				c.post(func() {
 					if !c.disposed {
 						c.whenScriptReady(r, fn)
 					}
@@ -799,7 +799,7 @@ func (c *Context) prepareScript(n *html.Node) {
 // queueScriptError fires error at a script element from a task.
 func (c *Context) queueScriptError(n *html.Node) {
 	d := c.delayLoad()
-	c.page.post(func() {
+	c.post(func() {
 		if !c.disposed {
 			c.fire(n, "error", false, false)
 		}
@@ -822,7 +822,7 @@ func (c *Context) scriptASAP(r *scriptRun) {
 			c.undelayLoad()
 		}
 	}
-	c.page.post(func() { c.whenScriptReady(r, run) })
+	c.post(func() { c.whenScriptReady(r, run) })
 }
 
 // scriptOrdered adds r to the list of scripts that execute in order as
@@ -842,7 +842,7 @@ func (c *Context) scriptOrdered(r *scriptRun) {
 			}
 		}
 	}
-	c.page.post(func() { c.whenScriptReady(r, ready) })
+	c.post(func() { c.whenScriptReady(r, ready) })
 }
 
 // delayLoad delays the document's load event; undelayLoad releases it.
@@ -862,7 +862,7 @@ func (c *Context) undelayLoad() {
 	if r.delayCount == 0 && r.loadWaiter != nil {
 		w := r.loadWaiter
 		r.loadWaiter = nil
-		c.page.post(func() {
+		c.post(func() {
 			if !c.disposed {
 				w()
 			}

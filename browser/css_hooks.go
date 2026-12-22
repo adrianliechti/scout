@@ -42,7 +42,7 @@ func (c *Context) cssInstallElementSheets(link, style *class) {
 		s := c.cssStyleSheetFor(c.thisElement(this))
 		if s != nil && s.disabled != v.Truthy() {
 			s.disabled = v.Truthy()
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 		return nil
 	})
@@ -153,7 +153,7 @@ func itoa(i int) string {
 func (c *Context) cssAdoptedChanged(root *html.Node) {
 	host := c.shadowHosts[root]
 	if host == nil {
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return
 	}
 	delete(c.cssState().scopes, root) // (cssScopeFor compiles it again)
@@ -352,7 +352,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 		return
 	}
 	p.requestStarted()
-	p.post(func() {
+	c.post(func() {
 		defer p.requestFinished()
 		if c.disposed {
 			return

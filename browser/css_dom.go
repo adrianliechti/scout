@@ -354,7 +354,7 @@ func (c *Context) cssInsertRule(sheet *cssSheet, parent *cssRule, text string, i
 	if r.kind == cssRuleImport {
 		c.cssLoadImport(sheet, r)
 	}
-	c.cssChanged()
+	c.cssSheetsChanged()
 	return index
 }
 
@@ -384,7 +384,7 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 	}
 	r.parent = nil
 	r.setSheet(nil)
-	c.cssChanged()
+	c.cssSheetsChanged()
 }
 
 // cssReplaceSheet parses new text into a constructed sheet (@import rules
@@ -401,7 +401,7 @@ func (c *Context) cssReplaceSheet(s *cssSheet, text string) {
 		r.setSheet(nil)
 	}
 	s.rules = out
-	c.cssChanged()
+	c.cssSheetsChanged()
 }
 
 // cssArgIndex converts an optional unsigned long argument.
@@ -439,7 +439,7 @@ func (c *Context) cssInstall() {
 		if ml.onChange != nil {
 			ml.onChange()
 		}
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return nil
 	})
 	mlc.getter("length", func(this js.Value) (js.Value, error) { return js.Int(int64(len(c.cssThisMedia(this).queries))), nil })
@@ -467,7 +467,7 @@ func (c *Context) cssInstall() {
 		if ml.onChange != nil {
 			ml.onChange()
 		}
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return js.Undefined, nil
 	})
 	mlc.method("deleteMedium", func(call *js.Call) (js.Value, error) {
@@ -489,7 +489,7 @@ func (c *Context) cssInstall() {
 		if ml.onChange != nil {
 			ml.onChange()
 		}
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return js.Undefined, nil
 	})
 
@@ -578,7 +578,7 @@ func (c *Context) cssInstall() {
 			txt = toStr(v)
 		}
 		s.media.setText(txt)
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return nil
 	})
 	ss.accessor("disabled", func(this js.Value) (js.Value, error) {
@@ -587,7 +587,7 @@ func (c *Context) cssInstall() {
 		s := c.cssThisSheet(this)
 		if s.disabled != v.Truthy() {
 			s.disabled = v.Truthy()
-			c.cssChanged()
+			c.cssSheetsChanged()
 		}
 		return nil
 	})
@@ -759,7 +759,7 @@ func (c *Context) cssInstall() {
 			s = toStr(v)
 		}
 		r.media.setText(s)
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return nil
 	})
 	c.defineClass("CSSSupportsRule", cond, nil)
@@ -789,7 +789,7 @@ func (c *Context) cssInstall() {
 			r.selText = sl.nestedString()
 		}
 		r.resolved, r.resolvedFor = nil, nil
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return nil
 	})
 	// style is [PutForwards=cssText]: assigning it sets the declarations.
@@ -817,7 +817,7 @@ func (c *Context) cssInstall() {
 			r.media = &cssMediaList{}
 		}
 		r.media.setText(toStr(v))
-		c.cssChanged()
+		c.cssSheetsChanged()
 		return nil
 	})
 	importRule.getter("styleSheet", func(this js.Value) (js.Value, error) {

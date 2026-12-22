@@ -49,10 +49,8 @@ func (w *windowNamed) Get(key string) js.Value {
 	if et := w.c.classes()["EventTarget"]; et != nil && !jsGet(et.proto, key).IsUndefined() {
 		return js.Undefined
 	}
-	if w.c.namedFrame != nil {
-		if v := w.c.namedFrame(key); !v.IsUndefined() {
-			return v
-		}
+	if f := w.c.namedFrame(key); f != nil {
+		return w.c.windowFor(f)
 	}
 	nodes := w.lookup(key)
 	switch len(nodes) {

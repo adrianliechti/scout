@@ -386,7 +386,7 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), p.b.opts.NavigationTimeout)
 		defer cancel()
 		res, err := p.doRequest(ctx, req)
-		p.post(func() {
+		c.post(func() {
 			p.requestFinished()
 			if c.disposed {
 				return

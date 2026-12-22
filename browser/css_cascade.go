@@ -6,6 +6,7 @@ package browser
 // styles, layers, specificity and order.
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"net/url"
@@ -85,7 +86,10 @@ type cssState struct {
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
 	droppedAll bool
-	candBuf    []int
+	// otherValues: something changed that computed values may depend on
+	// besides the declarations that match (cssChanged)
+	otherValues bool
+	candBuf     []int
 
 	ruleSeq    int
 	registered map[string]*cssRegProp
@@ -142,8 +146,18 @@ func (c *Context) cssState() *cssState {
 	return c.css
 }
 
-// cssChanged invalidates the cascade after a CSSOM change.
+// cssChanged invalidates the cascade after a change that computed values
+// may depend on, whatever rules match: a declaration changed in place, a
+// property registered...
 func (c *Context) cssChanged() {
+	c.cssState().otherValues = true
+	c.cssSheetsChanged()
+}
+
+// cssSheetsChanged invalidates the cascade after sheets or rules came,
+// went or apply otherwise: other rules match, but the computed values of
+// what matches the same stay.
+func (c *Context) cssSheetsChanged() {
 	st := c.cssState()
 	st.version++
 	c.layoutCache = nil
@@ -469,11 +483,16 @@ func (c *Context) cssValidateCache() *cssState {
 		// scopes only depend on the tree's sheets (cssScopeFor)
 		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
 			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
+		// a sheet more or less leaves the values of most elements
+		sheets := rules && st.scopes != nil && !st.otherValues && key.vw == st.cacheKey.vw && key.vh == st.cacheKey.vh &&
+			key.pageScheme == st.cacheKey.pageScheme
+		doc := st.scopes[c.doc]
 		if rules {
 			// other sheets or another viewport: other rules (a shadow
 			// root attached or adopting sheets restyles its host's
 			// subtree only: cssShadowAttached, cssAdoptedChanged)
 			st.scopes = map[*html.Node]*cssScope{}
+			st.otherValues = false
 			st.compiled = nil
 			st.formState = c.cssFeaturesInUse(st)&cssFeatFormState != 0
 			switch {
@@ -492,13 +511,15 @@ func (c *Context) cssValidateCache() *cssState {
 			// dropped
 		default:
 			if rules {
-				// other rules or another viewport: no computed value is
+				st.cq.nearest = nil
+			}
+			if rules && !sheets {
+				// other values or another viewport: no computed value is
 				// reusable
 				st.dropForRules()
-				st.cq.nearest = nil
 			} else {
-				// a mutation or a state change: only which rules match
-				// changes
+				// a sheet, a mutation or a state change: only which rules
+				// match changes
 				st.keepStyles()
 			}
 			st.styles = map[*html.Node]*cssElemStyle{}
@@ -510,6 +531,9 @@ func (c *Context) cssValidateCache() *cssState {
 		st.cacheKey = key
 		st.accounted = c.mutationVersion
 		st.dropAll = false
+		if sheets && doc != nil && !slices.Equal(doc.properties, c.cssScopeFor(c.doc).properties) {
+			st.dropForRules() // other @property rules: other values
+		}
 	}
 	if a := st.anim; a != nil {
 		if a.scheduled && !a.updating {
@@ -667,9 +691,10 @@ func (c *Context) cssScopeFor(root *html.Node) *cssScope {
 			return sc
 		}
 	}
+	old := sc
 	if sc != nil {
-		// other sheets: the computed styles change
-		st.dropForRules()
+		// other sheets: other rules match
+		st.keepStyles()
 		st.styles = map[*html.Node]*cssElemStyle{}
 		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
 		st.droppedAll = true
@@ -701,6 +726,9 @@ func (c *Context) cssScopeFor(root *html.Node) *cssScope {
 	}
 	sc.sheetEpoch = st.sheetEpoch
 	st.scopes[root] = sc
+	if old != nil && root == c.doc && !slices.Equal(old.properties, sc.properties) {
+		st.dropForRules() // other @property rules: other values
+	}
 	if sc.features&cssFeatFormState != 0 && !st.formState {
 		st.formState = true
 		st.cacheKey.form = c.cssFormFingerprint()
@@ -1253,7 +1281,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 		c.cssAnimApply(st, es, before)
 	}
 	if old != nil && st.reuseStyle(old, es) {
-		old.parent = es.parent
+		old.parent, old.matched, old.base = es.parent, es.matched, es.base // (the rules' order may be another)
 		st.putStyle(old)
 		return old
 	}
@@ -1301,13 +1329,31 @@ func (st *cssState) reuseStyle(old, es *cssElemStyle) bool {
 	return st.sameInherited(old, es) && cssSameMatched(old.matched, es.matched)
 }
 
+// cssSameMatched reports whether two lists have the same declarations in the
+// same order of the cascade. A sheet more or less gives the rules of the
+// others another number and rank (cssMatched.order and layer); each list is
+// in the rules' order.
 func cssSameMatched(a, b []cssMatched) bool {
 	if len(a) != len(b) {
 		return false
 	}
+	layers := true
 	for i := range a {
-		if a[i] != b[i] {
+		x, y := &a[i], &b[i]
+		if x.block != y.block || x.ua != y.ua || x.ctx != y.ctx || x.inline != y.inline || x.spec != y.spec || x.anim != y.anim ||
+			x.prox != y.prox || x.base != y.base && (x.base == nil || y.base == nil || *x.base != *y.base) {
 			return false
+		}
+		layers = layers && x.layer == y.layer
+	}
+	if layers {
+		return true
+	}
+	for i := range a {
+		for j := range a[:i] {
+			if cmp.Compare(a[i].layer, a[j].layer) != cmp.Compare(b[i].layer, b[j].layer) {
+				return false
+			}
 		}
 	}
 	return true

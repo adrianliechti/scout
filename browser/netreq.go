@@ -326,6 +326,16 @@ func fetchSite(initiator, target *url.URL, prev string) string {
 	return site
 }
 
+// sameSiteOrigins reports whether two serialized origins are of one site.
+func sameSiteOrigins(a, b string) bool {
+	if a == b {
+		return true
+	}
+	u, err := url.Parse(a)
+	v, err2 := url.Parse(b)
+	return err == nil && err2 == nil && u.Scheme == v.Scheme && registrable(u.Hostname()) == registrable(v.Hostname())
+}
+
 // registrable is the registrable domain of a host, by the public suffix
 // list. IP addresses and hosts that are a suffix themselves stand alone.
 func registrable(host string) string {
@@ -397,7 +407,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 			p.requestStarted()
 			go func() {
 				res, err := do(ctx)
-				p.post(func() {
+				c.post(func() {
 					p.requestFinished()
 					if finish(id) {
 						call(cb, c.requestResult(res, err))
@@ -424,10 +434,10 @@ func (c *Context) installNetRequest(n *js.Object) {
 		deadline := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
 		s := &responseStream{arrived: func() { deadline.Stop() }}
 		s.ready = func() {
-			p.post(func() {
+			c.post(func() {
 				head, data := s.take()
 				if head != nil {
-					time.AfterFunc(streamSettled, func() { p.post(uncount) })
+					time.AfterFunc(streamSettled, func() { c.post(uncount) })
 					if live() {
 						call(onHead, c.requestResult(head, nil))
 					}
@@ -444,7 +454,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 			if err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 				err = context.DeadlineExceeded
 			}
-			p.post(func() {
+			c.post(func() {
 				uncount()
 				head, data := s.rest()
 				if head != nil && err == nil { // whole
@@ -520,7 +530,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 		live := func() bool { _, ok := reqs.inflight[id]; return ok && !c.disposed }
 		go func() {
 			end := func(kind string) {
-				p.post(func() {
+				c.post(func() {
 					if finish(id) {
 						v := js.Null
 						if kind != "" {
@@ -537,7 +547,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 			}
 			defer resp.Body.Close()
 			head := make(chan struct{})
-			p.post(func() {
+			c.post(func() {
 				defer close(head)
 				if !live() {
 					return
@@ -558,7 +568,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 				n, err := resp.Body.Read(buf)
 				if n > 0 {
 					chunk := append([]byte(nil), buf[:n]...)
-					p.post(func() {
+					c.post(func() {
 						if live() {
 							call(onChunk, vm.NewArrayBuffer(chunk).Value())
 						}
