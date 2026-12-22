@@ -441,27 +441,33 @@ func (c *Context) isRendered(n *html.Node) bool {
 		return false
 	}
 	st := c.cssValidateCache() // once for the ancestors
-	// up the flat tree
-	for p := n; p != nil; {
+	for p := n; p != nil; {    // up the flat tree
 		if p.Type == html.ElementNode && !c.renderedSelfIn(p, true, st) {
 			return false
 		}
-		par := p.Parent
-		switch {
-		case par == nil:
-			p = c.shadowHosts[p] // a shadow root: its host
-		case par.Type == html.ElementNode && c.shadowRoots[par] != nil:
-			// a shadow host's child: rendered where its slot is, if any
-			if p = c.assignedSlot(p); p == nil {
-				return false
-			}
-		case isSlot(par) && c.shadowHosts[rootOf(par)] != nil && len(c.slottables(par)) > 0:
-			return false // the fallback content of a slot that has assigned nodes
-		default:
-			p = par
+		var ok bool
+		if p, ok = c.renderParent(p); !ok {
+			return false
 		}
 	}
 	return true
+}
+
+// renderParent is the flat tree's parent of a node (nil: none). ok is false
+// when the node is in a place that is not rendered: a shadow host's child
+// that no slot takes, or the fallback content of a slot that has nodes.
+func (c *Context) renderParent(n *html.Node) (p *html.Node, ok bool) {
+	par := n.Parent
+	switch {
+	case par == nil:
+		return c.shadowHosts[n], true // a shadow root: its host
+	case par.Type == html.ElementNode && c.shadowRoots[par] != nil:
+		p = c.assignedSlot(n)
+		return p, p != nil
+	case isSlot(par) && c.shadowHosts[rootOf(par)] != nil && len(c.slottables(par)) > 0:
+		return nil, false
+	}
+	return par, true
 }
 
 // IsVisible reports whether an element is rendered.
@@ -612,11 +618,23 @@ func (c *Context) evaluateMediaQueries() {
 	}
 }
 
+// hasLocalFrames reports whether c has child frames whose viewports are
+// not told by sizeFrames.
+func (c *Context) hasLocalFrames() bool {
+	for _, f := range c.fr.children {
+		if f.ctx != nil && f.remote != f.ctx {
+			return true
+		}
+	}
+	return false
+}
+
 // viewportChanged records the viewport size a layout of c used. When it
 // differs from the last one seen, a task runs what the rendering update
 // runs for it: the resize event at the window, then media query lists'
 // change events (HTML "update the rendering"). Child frames, whose
-// viewports are their containers' size, are checked after every layout.
+// viewports are their containers' size, are checked after every layout
+// (those of another origin in the next frame: sizeFrames).
 func (c *Context) viewportChanged(vw, vh float64) {
 	v := [2]float64{vw, vh}
 	switch {
@@ -636,7 +654,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 			})
 		}
 	}
-	if c.fr != nil && len(c.fr.children) > 0 && c.page != nil && !c.framesCheckQueued {
+	if c.fr != nil && c.page != nil && !c.framesCheckQueued && c.hasLocalFrames() {
 		c.framesCheckQueued = true
 		c.post(func() {
 			c.framesCheckQueued = false
@@ -644,7 +662,7 @@ func (c *Context) viewportChanged(vw, vh float64) {
 				return
 			}
 			for _, f := range c.childFrames() {
-				if cc := f.ctx; cc != nil && !cc.disposed && cc.viewportKnown {
+				if cc := f.ctx; cc != nil && !cc.disposed && cc.viewportKnown && f.remote != cc {
 					w, h := cc.viewport()
 					cc.viewportChanged(w, h)
 				}

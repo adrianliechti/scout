@@ -37,6 +37,14 @@ frames and its workers all run on it.
 - Elements in a slot inherit from it: dropping the styles of a slot drops
   those of its host's children (`dropSlotted`).
 
+- The steps that start animations and transitions (`cssAnimUpdate`,
+  `cssTransFlush`) look at the elements `cssState.changed` noted since they
+  last ran (`cssDirty`), not at the document. Whatever may style an element
+  anew, or have it rendered, must note it: dropping its style does, also when
+  it had none. `TestEffectsRandom` compares with looking at every element. A
+  DOM change queues the steps; a hovered or focused element, form state and
+  the viewport do through `checkLayouts`.
+
 ## Runtime and realms
 
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's
@@ -256,6 +264,9 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   behind and a minimized window: `visibilitychange`, no frames, and after
   10 s script timers at whole seconds only, unless it plays sound.
   `testdata/observers` has pages with what Chrome logs for them.
+- A cross-origin document in a frame is told the size of its viewport in the
+  outer document's frames (`sizeFrames`), so reading its own layout does not
+  lay out the page around it. Painting uses the size of the moment.
 
 ## What pages see
 

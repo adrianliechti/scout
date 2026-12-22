@@ -2,6 +2,7 @@ package browser
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"golang.org/x/net/html"
@@ -19,8 +20,9 @@ import (
 
 // observing is what the observers of a realm saw last.
 type observing struct {
-	on    bool
-	fresh bool // there are new targets: look at the layout even if it is the same
+	on     bool
+	frames bool // there are cross-origin documents to tell their size (sizeFrames)
+	fresh  bool // there are new targets: look at the layout even if it is the same
 	// gen is layoutGen when the observers last looked, seen the layouts
 	// they looked at
 	gen  int
@@ -89,10 +91,19 @@ func (c *Context) outerGen() int {
 }
 
 // checkLayouts queues a frame for the documents whose observers have a
-// changed layout to look at.
+// changed layout to look at, and the effects' steps of those whose styles
+// may start some: a DOM change queues them itself, a hovered element or
+// another viewport does here.
 func (p *Page) checkLayouts() {
-	if len(p.observing) == 0 || p.hidden.Load() {
+	if len(p.observing) == 0 && len(p.effects) == 0 || p.hidden.Load() {
 		return
+	}
+	p.effects = slices.DeleteFunc(p.effects, func(c *Context) bool { return c.disposed })
+	for _, c := range p.effects {
+		if a := c.css.anim; a != nil && c.layoutGen() != a.gen {
+			a.gen = c.layoutGen()
+			c.cssAnimSchedule()
+		}
 	}
 	for _, c := range p.observing {
 		if o := &c.rendering.observing; c.rendering.timer == 0 && !c.disposed && c.layoutGen() != o.gen {
@@ -110,7 +121,9 @@ func (c *Context) observe(on bool) {
 	}
 	if !o.on {
 		o.on = true
-		c.page.observing = append(c.page.observing, c)
+		if !o.frames {
+			c.page.observing = append(c.page.observing, c)
+		}
 	}
 	if !o.fresh {
 		o.fresh = true
@@ -123,22 +136,39 @@ func (c *Context) stopObserving() {
 	if !o.on {
 		return
 	}
-	*o = observing{next: o.next, took: o.took}
-	list := c.page.observing
-	for i, x := range list {
-		if x == c {
-			copy(list[i:], list[i+1:])
-			list[len(list)-1] = nil
-			c.page.observing = list[:len(list)-1]
-			break
-		}
+	*o = observing{frames: o.frames, gen: o.gen, next: o.next, took: o.took}
+	c.observingEnded()
+}
+
+// watchFrames has frames look at the size of cross-origin documents in it.
+func (c *Context) watchFrames() {
+	o := &c.rendering.observing
+	if o.frames {
+		return
+	}
+	o.frames = true
+	if !o.on {
+		o.gen = c.layoutGen()
+		c.page.observing = append(c.page.observing, c)
+	}
+}
+
+func (c *Context) unwatchFrames() {
+	c.rendering.observing.frames = false
+	c.observingEnded()
+}
+
+// observingEnded takes c off the list when nothing looks at its layout.
+func (c *Context) observingEnded() {
+	if o := &c.rendering.observing; !o.on && !o.frames {
+		c.page.observing = slices.DeleteFunc(slices.Clone(c.page.observing), func(x *Context) bool { return x == c })
 	}
 }
 
 // observeLayout is a frame's step for the observers.
 func (c *Context) observeLayout() {
 	o := &c.rendering.observing
-	if !o.on || c.disposed {
+	if !o.on && !o.frames || c.disposed {
 		return
 	}
 	start := time.Now()
@@ -150,7 +180,10 @@ func (c *Context) observeLayout() {
 	}
 	c.layoutTree()
 	o.gen = c.layoutGen()
-	if seen := c.layoutSeen(); o.fresh || seen != o.seen {
+	if o.frames {
+		c.sizeFrames()
+	}
+	if seen := c.layoutSeen(); o.on && (o.fresh || seen != o.seen) {
 		o.fresh, o.seen = false, seen
 		c.resizeSteps()
 		if c.disposed || !o.on {
@@ -164,7 +197,7 @@ func (c *Context) observeLayout() {
 	took := end.Sub(start)
 	o.next = end.Add(min(observeRest*min(took, o.took), observeMaxRest))
 	o.took = took
-	if wait := c.animating(); wait > 0 && o.on && c.rendering.timer == 0 {
+	if wait := c.animating(); wait > 0 && (o.on || o.frames && wait == observeMoving) && c.rendering.timer == 0 {
 		c.queueFrame(end.Add(wait))
 		if t := c.timerMap[c.rendering.timer]; t != nil {
 			t.quiet = true

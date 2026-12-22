@@ -42,6 +42,8 @@ type frame struct {
 	creating  bool       // building the initial about:blank document
 	group     int        // browsing context group of a top-level frame (noopener popups get their own)
 	fetching  int        // navigations whose document is being fetched or about to commit (Frame.Loading)
+	remote    *Context   // the document shown, when its viewport is the size below (frameViewport)
+	size      [2]float64 // of a cross-origin document's viewport, kept by sizeFrames
 	drag      *dragState // the drag of pointer input entering this browsing context (dnd.go)
 }
 
@@ -1509,30 +1511,55 @@ func (c *Context) reflectingWindow(t *js.Object, typ string) (w *js.Object, ok b
 	return c.window(), true
 }
 
-// frameViewport is the viewport of a child frame: its container's size
-// (inline style, then width/height attributes, default 300x150), or 0x0
-// when the container is not rendered.
+// frameViewport is the viewport of a child frame. A document of the
+// container's origin sees the container's size as it is now, which may lay
+// out the document around it. One of another origin cannot tell when that
+// happens: it is told in the outer document's frames (sizeFrames), as in
+// Chrome, where it runs in another process. A page and the ads in it do not
+// lay out the page again and again as they take turns.
 func (c *Context) frameViewport() (float64, float64, bool) {
 	f := c.bctx()
 	if f == nil || f.parent == nil || f.owner == nil || f.element == nil {
 		return 0, 0, false
 	}
-	o, el := f.owner, f.element
-	if o.disposed || !o.isRendered(el) {
+	o := f.owner
+	if o.disposed {
+		return 0, 0, true
+	}
+	live := o.realmIfMade == nil || c.page.paintingFrames // (a frame of the page needs a realm)
+	if f.remote == c && !live {
+		return f.size[0], f.size[1], true
+	}
+	w, h, laid := o.frameSize(f.element)
+	switch {
+	case f.remote == c:
+		f.size = [2]float64{w, h}
+	case laid && !live && !sameOrigin(c, o):
+		f.remote, f.size = c, [2]float64{w, h}
+		o.watchFrames()
+	}
+	return w, h, true
+}
+
+// frameSize is the size of the viewport in a frame element: that of its
+// content box, or 0x0 when it is not rendered. laid is false for the size
+// it declares, during a layout that asks for it.
+func (c *Context) frameSize(el *html.Node) (w, h float64, laid bool) {
+	if !c.isRendered(el) {
 		return 0, 0, true
 	}
 	// the element's laid-out content box, as in Chrome
-	if !o.inFrameViewport {
-		o.inFrameViewport = true
-		b := o.layoutTree().Box(el)
-		o.inFrameViewport = false
+	if !c.inFrameViewport {
+		c.inFrameViewport = true
+		b := c.layoutTree().Box(el)
+		c.inFrameViewport = false
 		if b != nil {
 			cb := b.ContentBox()
 			return math.Floor(cb.W), math.Floor(cb.H), true
 		}
 	}
-	// otherwise its size attributes and inline style
-	w, h := 300.0, 150.0
+	// otherwise its size attributes and inline style: 300x150 without
+	w, h = 300.0, 150.0
 	dim := func(s string, def float64) float64 {
 		s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.ToLower(s)), "px"))
 		v, err := strconv.ParseFloat(s, 64)
@@ -1552,7 +1579,40 @@ func (c *Context) frameViewport() (float64, float64, bool) {
 			h = dim(sp.value, h)
 		}
 	}
-	return math.Floor(w), math.Floor(h), true
+	return math.Floor(w), math.Floor(h), false
+}
+
+// sizeFrames tells the cross-origin documents in frames the size of their
+// viewports.
+func (c *Context) sizeFrames() {
+	if c.fr == nil {
+		return
+	}
+	remotes := false
+	changed := map[*frame][2]float64{}
+	for _, f := range c.fr.children {
+		if f.remote == nil || f.remote != f.ctx || f.discarded || f.ctx.disposed {
+			continue
+		}
+		remotes = true
+		if w, h, laid := c.frameSize(f.element); laid && f.size != [2]float64{w, h} {
+			changed[f] = [2]float64{w, h}
+		}
+	}
+	if !remotes {
+		c.unwatchFrames()
+	}
+	if len(changed) == 0 {
+		return
+	}
+	for _, f := range c.childFrames() { // (in tree order)
+		if size, ok := changed[f]; ok {
+			f.size = size
+			if cc := f.ctx; cc.viewportKnown {
+				cc.viewportChanged(size[0], size[1])
+			}
+		}
+	}
 }
 
 // crossOriginLocation is the view of a cross-origin frame's Location: only

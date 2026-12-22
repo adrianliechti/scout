@@ -63,6 +63,12 @@ func (c *Context) refreshSlots(root *html.Node) {
 		if sameNodes(now, c.slotAssigned[s]) {
 			return
 		}
+		if c.css != nil && (len(now) == 0) != (len(c.slotAssigned[s]) == 0) {
+			// its fallback content is rendered now, or no longer
+			for ch := s.FirstChild; ch != nil; ch = ch.NextSibling {
+				c.cssChangedTree(ch)
+			}
+		}
 		if c.slotAssigned == nil {
 			c.slotAssigned = map[*html.Node][]*html.Node{}
 		}

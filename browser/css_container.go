@@ -292,6 +292,7 @@ func (c *Context) cssDropContainer(st *cssState, n *html.Node) {
 			if st.styles[e] != nil || st.pseudoStyles[e] != nil {
 				st.noteDropped(e)
 			}
+			st.changed(e)
 			delete(st.styles, e)
 			delete(st.pseudoStyles, e)
 			delete(st.staleStyles, e)

@@ -44,6 +44,7 @@ type cssAnimState struct {
 	anims     map[cssStyleKey][]*cssAnimation // CSS animations, of elements and their ::before and ::after
 	scheduled bool                            // cssAnimUpdate is queued
 	flushing  bool                            // cssTransFlush is queued
+	watched   bool                            // in Page.effects
 	turn      uint64                          // the page turn turnTime is the frame time of (cssAnimFrame)
 	turnTime  float64
 	turnSet   bool
@@ -56,7 +57,9 @@ type cssAnimState struct {
 	webOf     map[*html.Node][]*cssWebAnim             // web by target, in composite order
 	webSeq    int
 	elems     map[cssStyleKey]*cssAnimElem
+	gen       int                           // the layoutGen the queued steps are for (checkLayouts)
 	last      map[*html.Node]*cssElemStyle  // before-change styles (transitions)
+	still     map[[2]*cssVals]bool          // pairs of styles between which nothing transitions (cssTransCheck)
 	inherited map[[2]*cssElemStyle][]string // cssInheritedChanges
 	sampled   float64                       // the sample time (timeline ms)
 }
@@ -461,7 +464,14 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 		ae = &cssAnimElem{}
 		a.elems[k] = ae
 	}
+	// without effects, the values to compare are the element's, which it may
+	// share with others
+	c.cssShare(st, es)
 	base, now := c.cssAnimSample(a, k, ae, es)
+	if base.vals == nil {
+		es.values()
+		base.vals = es.vals
+	}
 	if trans || len(a.trans[n]) > 0 {
 		c.cssTransCheck(es, old, base, ae, now)
 	}
@@ -473,15 +483,17 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 	}
 	ae.transBlock = cssAnimBlockFor(ae.transBlock, tv)
 	es.base = es.matched
-	m := make([]cssMatched, len(es.matched), len(es.matched)+2)
-	copy(m, es.matched)
-	if ae.animBlock != nil {
-		m = append(m, cssMatched{block: ae.animBlock, anim: cssOriginAnimation})
+	if ae.animBlock != nil || ae.transBlock != nil {
+		m := make([]cssMatched, len(es.matched), len(es.matched)+2)
+		copy(m, es.matched)
+		if ae.animBlock != nil {
+			m = append(m, cssMatched{block: ae.animBlock, anim: cssOriginAnimation})
+		}
+		if ae.transBlock != nil {
+			m = append(m, cssMatched{block: ae.transBlock, anim: cssOriginTransition})
+		}
+		es.matched, es.vals = m, nil
 	}
-	if ae.transBlock != nil {
-		m = append(m, cssMatched{block: ae.transBlock, anim: cssOriginTransition})
-	}
-	es.matched = m
 	if trans {
 		a.last[n] = es
 	} else {
@@ -749,13 +761,18 @@ func (c *Context) cssAnimSchedule() {
 	if c.page == nil || c.disposed {
 		return
 	}
-	c.cssTransFlushSchedule()
 	st := c.cssState()
-	if !st.animRules && (st.anim == nil || len(st.anim.anims) == 0) {
+	anims := st.animRules || st.anim != nil && len(st.anim.anims) > 0
+	if !anims && !st.transRules {
 		return
 	}
 	a := c.cssAnims()
-	if a.scheduled {
+	if !a.watched {
+		a.watched = true
+		c.page.effects = append(c.page.effects, c)
+	}
+	c.cssTransFlushSchedule()
+	if !anims || a.scheduled {
 		return
 	}
 	a.scheduled = true
@@ -811,62 +828,62 @@ func (c *Context) cssAnimCandidates(n *html.Node, want [len(cssAnimPseudos)]bool
 // cssAnimPseudos are the pseudo-elements CSS animations run on.
 var cssAnimPseudos = [...]string{"", "before", "after"}
 
+// cssAnimTree is a tree cssAnimUpdate looks at.
+type cssAnimTree struct {
+	root *html.Node
+	sc   *cssScope
+	m    *selMatcher // (one for the tree: it caches only per node)
+}
+
 // cssAnimUpdate starts the animations elements gained and cancels the ones
-// they lost.
+// they lost: of the elements styled anew since the last time, or of all.
 func (c *Context) cssAnimUpdate() {
 	a := c.cssAnims()
-	st := c.cssState()
+	st := c.cssValidateCache()
 	found := map[cssStyleKey]bool{}
+	nodes, all := st.animDirty.take()
+	if !all {
+		trees := map[*html.Node]*cssAnimTree{}
+		var parent *html.Node // the last element's, and its tree
+		var t *cssAnimTree
+		for _, n := range nodes {
+			if n.Parent == nil {
+				continue
+			}
+			if n.Parent != parent {
+				parent = n.Parent
+				root, ok := rootOf(n), false
+				if t, ok = trees[root]; !ok {
+					if c.isConnected(root) {
+						t = &cssAnimTree{root: root, sc: c.cssScopeFor(root)}
+					}
+					trees[root] = t
+				}
+			}
+			if t != nil {
+				c.cssAnimVisit(st, n, t, found)
+			}
+		}
+		for k, list := range a.anims {
+			switch {
+			case found[k]:
+			case c.isConnected(k.n):
+				c.cssAnimElement(k, rootOf(k.n))
+			default:
+				c.cssAnimSet(k, nil, list, false)
+			}
+		}
+		return
+	}
 	var visit func(root *html.Node)
 	visit = func(root *html.Node) {
-		sc := c.cssScopeFor(root)
-		var m *selMatcher // (one for the tree: it caches only per node)
+		t := &cssAnimTree{root: root, sc: c.cssScopeFor(root)}
 		for n := root.FirstChild; n != nil; {
 			skip := false // the subtree: nothing in it is rendered
 			if n.Type == html.ElementNode {
-				// a style computed since the last change answers without
-				// matching (most are: a mutation drops few)
-				es := st.styles[n]
-				if es != nil && c.cssGet(es, "display") == "none" {
-					skip = true
-				} else {
+				if skip = !c.cssAnimVisit(st, n, t, found); !skip {
 					if sr := c.shadowRoots[n]; sr != nil {
 						visit(sr)
-					}
-					var cand, match [len(cssAnimPseudos)]bool
-					any := false
-					for i, p := range cssAnimPseudos {
-						kes := es
-						if p != "" {
-							kes = st.pseudoStyles[n][p]
-						}
-						switch {
-						case a.anims[cssStyleKey{n, p}] != nil:
-							cand[i] = true
-						case kes != nil:
-							cand[i] = c.cssGet(kes, "animation-name") != "none"
-						default:
-							match[i], any = true, true
-						}
-					}
-					if any && (len(sc.animIdx) > 0 || c.cssInlineBlock(n) != nil) {
-						if m == nil {
-							m = c.newSelMatcher(n, c.doc)
-							if h := c.shadowHosts[root]; h != nil {
-								m.host, m.hostRoot = h, root
-							}
-						}
-						got := c.cssAnimCandidates(n, match, sc, m)
-						for i := range cand {
-							cand[i] = cand[i] || got[i]
-						}
-					}
-					for i, p := range cssAnimPseudos {
-						if cand[i] {
-							k := cssStyleKey{n, p}
-							found[k] = true
-							c.cssAnimElement(k, root)
-						}
 					}
 				}
 			}
@@ -895,6 +912,77 @@ func (c *Context) cssAnimUpdate() {
 			c.cssAnimSet(k, nil, list, c.isConnected(k.n))
 		}
 	}
+}
+
+// cssAnimShadowRules reports whether the sheets of a shadow tree that may
+// style n from inside (:host for a host, ::slotted for what a slot takes)
+// declare animations.
+func (c *Context) cssAnimShadowRules(st *cssState, n *html.Node) bool {
+	animates := func(sr *html.Node) bool { return len(c.cssTreeScope(st, sr).animIdx) > 0 }
+	if sr := c.shadowRoots[n]; sr != nil && animates(sr) {
+		return true
+	}
+	for n != nil && n.Parent != nil && c.shadowRoots[n.Parent] != nil {
+		if animates(c.shadowRoots[n.Parent]) {
+			return true
+		}
+		n = c.assignedSlot(n)
+	}
+	return false
+}
+
+// cssAnimVisit reconciles the animations of an element and its
+// pseudo-elements, noting in found those that have some. It reports false
+// for an element that is not rendered.
+func (c *Context) cssAnimVisit(st *cssState, n *html.Node, t *cssAnimTree, found map[cssStyleKey]bool) bool {
+	// a style computed since the last change answers without matching (most
+	// are: a mutation drops few)
+	es := st.styles[n]
+	if es != nil && c.cssGet(es, "display") == "none" {
+		return false
+	}
+	a := st.anim
+	var cand, match [len(cssAnimPseudos)]bool
+	any := false
+	for i, p := range cssAnimPseudos {
+		kes := es
+		if p != "" {
+			kes = st.pseudoStyles[n][p]
+		}
+		switch {
+		case a.anims[cssStyleKey{n, p}] != nil:
+			cand[i] = true
+		case kes != nil:
+			cand[i] = c.cssGet(kes, "animation-name") != "none"
+		default:
+			match[i], any = true, true
+		}
+	}
+	if any && (len(t.sc.animIdx) > 0 || c.cssInlineBlock(n) != nil) {
+		if t.m == nil {
+			t.m = c.newSelMatcher(n, c.doc)
+			if h := c.shadowHosts[t.root]; h != nil {
+				t.m.host, t.m.hostRoot = h, t.root
+			}
+		}
+		got := c.cssAnimCandidates(n, match, t.sc, t.m)
+		for i := range cand {
+			cand[i] = cand[i] || got[i]
+		}
+	}
+	if any && c.cssAnimShadowRules(st, n) {
+		for i := range cand {
+			cand[i] = cand[i] || match[i]
+		}
+	}
+	for i, p := range cssAnimPseudos {
+		if cand[i] {
+			k := cssStyleKey{n, p}
+			found[k] = true
+			c.cssAnimElement(k, t.root)
+		}
+	}
+	return true
 }
 
 // cssAnimElement reconciles the animations of an element (or of its
@@ -1414,6 +1502,7 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		}
 		return
 	}
+	moved := false // something starts, or may on another element
 	list := cssTransList{
 		props:     cssAnimList(c.cssGet(after, "transition-property")),
 		durations: cssAnimList(c.cssGet(after, "transition-duration")),
@@ -1449,6 +1538,24 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 			}
 		}
 	}
+	// elements that share both styles' values start the same transitions,
+	// mostly none: they are compared once
+	still := [2]*cssVals{before.vals, base.vals}
+	if len(running) == 0 && len(animated) == 0 && before.vals != nil {
+		if a.still[still] {
+			return
+		}
+		defer func() {
+			if !moved {
+				if a.still == nil || len(a.still) > 1<<12 {
+					a.still = map[[2]*cssVals]bool{}
+				}
+				a.still[still] = true
+			}
+		}()
+	} else {
+		moved = true
+	}
 	for _, prop := range c.cssTransCandidates(es, before, base, &list) {
 		if animated[prop] || !cssAnimatable(prop) {
 			continue
@@ -1461,17 +1568,22 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		delay := cssSeconds(pick(list.delays, i)) * 1000
 		ease, _ := cssParseEasing(pick(list.easings, i))
 		discrete := pick(list.behaviors, i) == "allow-discrete"
+		combined := math.Max(dur, 0) + delay
+		run := a.trans[n][prop]
+		if run == nil && combined <= 0 {
+			continue
+		}
 		to := c.cssGet(after, prop)
 		// a value inherited from an element in transition is the one it ends
 		// at, and starts one of its own when that does
 		up, animates := c.cssAncestorAnimates(n, prop)
+		moved = moved || animates
 		if animates && up != nil {
 			if _, _, inherits := c.cssSpecified(after, prop); inherits {
 				to = up.to
 				animates = up.start-up.delay != now
 			}
 		}
-		run := a.trans[n][prop]
 		var from string
 		if run != nil {
 			from, _ = c.cssTransValue(run, base, now)
@@ -1481,14 +1593,11 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 				continue
 			}
 		}
-		combined := math.Max(dur, 0) + delay
 		if run == nil {
-			if from == to || combined <= 0 {
-				continue
-			}
 			if _, ok := c.cssInterpolate(base, prop, from, to, 0.5); !ok && !discrete {
 				continue
 			}
+			moved = true
 			c.cssTransStart(n, &cssTransition{prop: prop, from: from, to: to, revFrom: from, shorten: 1,
 				start: now + delay, duration: dur, delay: delay, easing: ease})
 			continue
@@ -1600,7 +1709,32 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 		return
 	}
 	st := c.cssValidateCache()
-	defer func() { a.inherited = nil }()
+	defer func() { a.inherited, a.still = nil, nil }()
+	if nodes, all := st.transDirty.take(); !all {
+		rendered := map[*html.Node]bool{c.doc: true}
+		var isRendered func(n *html.Node) bool // connected ones
+		inRendered := func(n *html.Node) bool {
+			p, ok := c.renderParent(n)
+			return ok && p != nil && isRendered(p)
+		}
+		isRendered = func(n *html.Node) bool {
+			r, ok := rendered[n]
+			if !ok {
+				r = inRendered(n) && c.renderedSelfIn(n, true, st)
+				rendered[n] = r
+			}
+			return r
+		}
+		for _, n := range nodes {
+			switch {
+			case !c.isConnected(n):
+				delete(a.last, n)
+			case st.styles[n] == nil && inRendered(n):
+				c.cssStyleOf(n, "")
+			}
+		}
+		return
+	}
 	var walk func(root *html.Node)
 	walk = func(root *html.Node) {
 		for n := root.FirstChild; n != nil; n = n.NextSibling {

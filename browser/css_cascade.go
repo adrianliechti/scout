@@ -94,8 +94,10 @@ type cssState struct {
 	delays     int // load-event delays held by style sheet loads
 	inflight   int // style sheet downloads not applied yet (css_link.go)
 	anim       *cssAnimState
-	animRules  bool // a sheet or style attribute declares animations
-	transRules bool // a sheet or style attribute declares transitions (css_anim.go)
+	animRules  bool     // a sheet or style attribute declares animations
+	transRules bool     // a sheet or style attribute declares transitions (css_anim.go)
+	animDirty  cssDirty // for cssAnimUpdate
+	transDirty cssDirty // for cssTransFlush
 	imports    []*cssImportFetch
 	cq         cssCQ // container queries (css_container.go)
 	// the page's color schemes (css_scheme.go), known until a <meta>
@@ -519,7 +521,9 @@ func (c *Context) cssValidateCache() *cssState {
 			c.cssTreeChanged(c.doc)
 		}
 	}
+	moved := false // an element state, a sheet or the viewport: what no mutation tells
 	if st.scopes == nil || key != st.cacheKey || st.dropAll || st.accounted != c.mutationVersion {
+		moved = key != st.cacheKey
 		// scopes only depend on the tree's sheets (cssScopeFor)
 		rules := st.scopes == nil || key.css != st.cacheKey.css || key.vw != st.cacheKey.vw || key.vh != st.cacheKey.vh ||
 			key.pageScheme != st.cacheKey.pageScheme // (every color may change)
@@ -559,6 +563,7 @@ func (c *Context) cssValidateCache() *cssState {
 			st.share = nil
 			st.blooms = nil
 			st.droppedAll = true
+			st.changedAll()
 		}
 		st.cacheKey = key
 		st.accounted = c.mutationVersion
@@ -571,9 +576,10 @@ func (c *Context) cssValidateCache() *cssState {
 		st.pseudoStyles = map[*html.Node]map[string]*cssElemStyle{}
 		st.share = nil
 		st.droppedAll = true
+		st.changedAll()
 	}
 	if a := st.anim; a != nil {
-		if a.scheduled && !a.updating {
+		if (a.scheduled || moved) && !a.updating {
 			c.cssAnimRunUpdate(a) // animations the changes start
 		}
 		c.cssAnimTick(st)

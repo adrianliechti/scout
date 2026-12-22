@@ -86,18 +86,20 @@ type Page struct {
 	mutationObservers []*mutationObserver
 	// hidden is whether the page is hidden (SetVisible, rendering.go),
 	// hiddenGen counts its changes; throttled: its timers are.
-	filesTest   *filesTest // platformfiles.go
-	hidden      atomic.Bool
-	hiddenGen   int
-	throttled   bool
-	observing   []*Context                // the contexts with observers of their layout (observe.go)
-	jsDepth     int                       // nesting of Context.guard across the page's realms
-	turn        uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
-	wrappers    map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
-	fragments   map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
-	globals     map[*js.Object]*Context   // realms' global objects (jsruntime.go)
-	proxyFrames map[*js.Object]*frame     // WindowProxy objects of every realm
-	classOwner  map[*js.Class]*Context    // the realm of each host class
+	filesTest      *filesTest // platformfiles.go
+	hidden         atomic.Bool
+	hiddenGen      int
+	throttled      bool
+	effects        []*Context                // with style sheets that declare animations or transitions (checkLayouts)
+	paintingFrames bool                      // child frames show at their size now (frameViewport)
+	observing      []*Context                // the contexts with observers of their layout (observe.go)
+	jsDepth        int                       // nesting of Context.guard across the page's realms
+	turn           uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
+	wrappers       map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
+	fragments      map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
+	globals        map[*js.Object]*Context   // realms' global objects (jsruntime.go)
+	proxyFrames    map[*js.Object]*frame     // WindowProxy objects of every realm
+	classOwner     map[*js.Class]*Context    // the realm of each host class
 
 	viewportW, viewportH int
 	prefersDark          bool

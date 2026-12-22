@@ -394,6 +394,8 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 // frame renders the next frame on the event loop, and starts fetching the
 // images it lacks.
 func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, error) {
+	c.page.paintingFrames = true
+	defer func() { c.page.paintingFrames = false }()
 	// A live window would take an intermediate frame at (0, 0) for a
 	// request to scroll back to the top.
 	if o.Live && !o.Full && c.reloadScroll != nil {

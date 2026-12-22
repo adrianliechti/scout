@@ -162,6 +162,7 @@ func (c *Context) cssMutation(rec *mutationRecord) (inert bool) {
 		// nothing cached: only sheet changes matter, and every dropped
 		// style is matched again (its matched rules may no longer hold)
 		st.matchKept = nil
+		st.changedAll()
 		c.cssMutationSheets(rec)
 		return false
 	}
@@ -1251,6 +1252,7 @@ const cssMaxStale = 1 << 17
 // inherit from it) to the dropped styles cssStyleOf may reuse.
 func (st *cssState) dropStyles(n *html.Node) {
 	delete(st.matchKept, n)
+	st.changed(n)
 	st.moveStale(n)
 }
 
@@ -1259,6 +1261,7 @@ func (st *cssState) dropStyles(n *html.Node) {
 // mark covers every dropped style of n: one dropped by an earlier change
 // that changed what matches leaves them all to be matched again.
 func (st *cssState) dropKept(n *html.Node) {
+	st.changed(n)
 	_, had := st.staleStyles[n]
 	had = had || len(st.stalePseudo[n]) > 0
 	if !st.moveStale(n) || had && !st.matchKept[n] {
@@ -1298,6 +1301,73 @@ func (st *cssState) moveStale(n *html.Node) bool {
 	}
 	st.noteDropped(n)
 	return true
+}
+
+// cssDirty is what a step for animations or transitions has to look at: the
+// elements something may have styled anew since it last ran, in the order
+// they changed. known is false when that is every element.
+type cssDirty struct {
+	known bool
+	nodes []*html.Node
+	in    map[*html.Node]bool
+}
+
+func (d *cssDirty) note(n *html.Node, limit int) {
+	switch {
+	case !d.known || d.in[n]:
+	case len(d.nodes) >= limit:
+		*d = cssDirty{} // (looking at every element is cheaper)
+	default:
+		if d.in == nil {
+			d.in = map[*html.Node]bool{}
+		}
+		d.in[n] = true
+		d.nodes = append(d.nodes, n)
+	}
+}
+
+// take returns the elements (all: every one) and starts anew.
+func (d *cssDirty) take() (nodes []*html.Node, all bool) {
+	nodes, all = d.nodes, !d.known
+	*d = cssDirty{known: true}
+	return nodes, all
+}
+
+// changed notes that n may match other rules or inherit other values,
+// whether or not it had a style.
+func (st *cssState) changed(n *html.Node) {
+	if st.animDirty.known || st.transDirty.known {
+		limit := len(st.styles)/2 + 64
+		st.animDirty.note(n, limit)
+		st.transDirty.note(n, limit)
+	}
+}
+
+// cssChangedTree notes every element rendered in a subtree as changed: with
+// its shadow trees and the nodes its slots take.
+func (c *Context) cssChangedTree(n *html.Node) {
+	if n.Type != html.ElementNode {
+		return
+	}
+	c.css.changed(n)
+	if sr := c.shadowRoots[n]; sr != nil {
+		for ch := sr.FirstChild; ch != nil; ch = ch.NextSibling {
+			c.cssChangedTree(ch)
+		}
+	}
+	if isSlot(n) {
+		for _, s := range c.slottables(n) {
+			c.cssChangedTree(s)
+		}
+	}
+	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		c.cssChangedTree(ch)
+	}
+}
+
+// changedAll notes that every element may.
+func (st *cssState) changedAll() {
+	st.animDirty, st.transDirty = cssDirty{}, cssDirty{}
 }
 
 // cssMaxDropped bounds the dropped elements a restyle styles again: past
