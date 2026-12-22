@@ -44,24 +44,23 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 	x0, y0 := p.fx(b, fr.X), p.fy(b, fr.Y)
 	w, h := fr.W*p.s, fr.H*p.s
 	base := p.fx(b, fr.Baseline)
-	tc, dc, ec := st.Color, st.DecoColor, st.EmphasisColor
+	tc, ec := st.Color, st.EmphasisColor
+	var dc *color.NRGBA // (its own)
 	if over != nil {
-		tc, dc, ec = *over, *over, *over
+		o := p.col(*over)
+		tc, ec, dc = *over, *over, &o
 	}
-	if dc.A == 0 {
-		dc = tc
-	}
-	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
+	run := func(dst *image.RGBA, dx, dy float64, c, em color.NRGBA, deco *color.NRGBA) {
 		p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
 		if st.Emphasis != "" {
 			p.verticalEmphasis(dst, b, f, obl, text, base+dx, fr.Baseline, y0+dy, h, fr.WordGap*p.s, em)
 		}
-		if st.Decoration != 0 {
+		if len(st.Decorations) > 0 {
 			dh := h
 			if fr.Trunc {
 				dh = fr.TruncW * p.s
 			}
-			p.decorateVertical(dst, st, f, size, x0+dx, y0+dy, w, dh, deco)
+			p.decorateVertical(dst, b, fr, x0+dx, y0+dy, w, dh, deco)
 		}
 	}
 	if len(st.TextShadow) > 0 {
@@ -70,9 +69,9 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 			pad = size // (the marks beside the text)
 		}
 		ext := p.boxRect(b, fr.Rect).Inset(-int(math.Ceil(pad)))
-		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
+		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, &c) })
 	}
-	run(dst, 0, 0, p.col(tc), p.col(dc), p.col(ec))
+	run(dst, 0, 0, p.col(tc), p.col(ec), dc)
 }
 
 // drawVertical draws the text of a vertical fragment whose baseline is at
@@ -269,28 +268,4 @@ func (p *painter) drawCombined(dst *image.RGBA, s string, f *font.Font, obl bool
 // drawMaskOver draws color c through mask m into r of dst.
 func drawMaskOver(dst *image.RGBA, r image.Rectangle, c color.NRGBA, m *image.Alpha) {
 	draw.DrawMask(dst, r, image.NewUniform(c), image.Point{}, m, image.Point{}, draw.Over)
-}
-
-// decorateVertical draws the text decorations of a vertical fragment
-// (device rectangle x, y, w, h): lines along it, the underline on the
-// line's under side, the left (the right in sideways-lr, and in
-// Japanese and Korean, UnderlineRight), the overline on the other.
-func (p *painter) decorateVertical(dst *image.RGBA, st *layout.Style, f *font.Font, size, x, y, w, h float64, c color.NRGBA) {
-	th := math.Max(1, math.Round(size/16))
-	line := func(left float64) {
-		fillRect(dst, image.Rect(int(math.Round(left)), int(math.Round(y)), int(math.Round(left))+int(th), int(math.Round(y+h))), c)
-	}
-	under, over := x, x+w-th
-	if st.WritingMode == layout.SidewaysLR || st.UnderlineRight {
-		under, over = over, under
-	}
-	if st.Decoration&layout.DecoUnderline != 0 {
-		line(under)
-	}
-	if st.Decoration&layout.DecoOverline != 0 {
-		line(over)
-	}
-	if st.Decoration&layout.DecoLineThrough != 0 {
-		line(x + w/2 - th/2)
-	}
 }

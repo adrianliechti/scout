@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -743,39 +744,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TabSize = ts
 	}
 	st.PointerEvents = get("pointer-events") != "none"
-	// text decorations propagate to in-flow descendants
-	for _, d := range strings.Fields(get("text-decoration-line")) {
-		switch d {
-		case "underline":
-			st.Decoration |= layout.DecoUnderline
-		case "overline":
-			st.Decoration |= layout.DecoOverline
-		case "line-through":
-			st.Decoration |= layout.DecoLineThrough
-		}
-	}
-	if st.Decoration != 0 {
-		st.DecoColor = lyColor(get("text-decoration-color"))
-	}
-	atomic := st.Display != layout.DisplayInline && st.Display != layout.DisplayContents
-	if pseudo == "" && (!atomic || st.Display == layout.DisplayBlock || st.Display == layout.DisplayListItem) &&
-		st.Float == layout.FloatNone && st.Position != layout.PositionAbsolute && st.Position != layout.PositionFixed {
-		if p := c.cssInheritParent(n); p != nil && p.Type == html.ElementNode {
-			if ps := s.Style(p); ps != nil && ps.Decoration != 0 {
-				if st.Decoration == 0 {
-					st.DecoColor = ps.DecoColor
-				}
-				st.Decoration |= ps.Decoration
-			}
-		}
-	} else if pseudo != "" {
-		if ps := s.Style(n); ps != nil && ps.Decoration != 0 {
-			if st.Decoration == 0 {
-				st.DecoColor = ps.DecoColor
-			}
-			st.Decoration |= ps.Decoration
-		}
-	}
+	s.decorations(st, es, get, n, pseudo, fs)
 
 	// backgrounds
 	st.BgColor = lyColor(get("background-color"))
@@ -2933,4 +2902,76 @@ func (c *Context) lyBorderCurrentColor(es *cssElemStyle, prop string) bool {
 		return strings.Contains(strings.ToLower(cssResolveScheme(v, c.cssUsedDark(es))), "currentcolor")
 	}
 	return false
+}
+
+// decorations sets the lines drawn along the text: those of the parent,
+// which floats, positioned boxes, atomic inline boxes and ruby
+// annotations don't take over (css-text-decor-3 §2.1), and its own.
+func (s *lyStyler) decorations(st *layout.Style, es *cssElemStyle, get func(string) string, n *html.Node, pseudo string, fs float64) {
+	c := s.c
+	switch st.Display {
+	case layout.DisplayInlineBlock, layout.DisplayInlineFlex, layout.DisplayInlineGrid, layout.DisplayInlineTable, layout.DisplayRubyText:
+	default:
+		if st.Float != layout.FloatNone || st.Position == layout.PositionAbsolute || st.Position == layout.PositionFixed || pseudo == "marker" {
+			break
+		}
+		p := n
+		if pseudo == "" {
+			p = c.cssInheritParent(n)
+		}
+		if p != nil && p.Type == html.ElementNode {
+			if ps := s.Style(p); ps != nil {
+				st.Decorations = ps.Decorations
+			}
+		}
+	}
+	d := layout.TextDecoration{Thickness: layout.DecoAuto, OffsetAuto: true}
+	for _, l := range strings.Fields(get("text-decoration-line")) {
+		switch l {
+		case "underline":
+			d.Lines |= layout.DecoUnderline
+		case "overline":
+			d.Lines |= layout.DecoOverline
+		case "line-through":
+			d.Lines |= layout.DecoLineThrough
+		}
+	}
+	if d.Lines != 0 {
+		d.Color = lyColor(get("text-decoration-color"))
+		switch get("text-decoration-style") {
+		case "double":
+			d.Style = layout.DecoDouble
+		case "dotted":
+			d.Style = layout.DecoDotted
+		case "dashed":
+			d.Style = layout.DecoDashed
+		case "wavy":
+			d.Style = layout.DecoWavy
+		}
+		px := func(v string) (float64, bool) {
+			return s.length(es, v, fs).Resolve(fs)
+		}
+		switch v := get("text-decoration-thickness"); v {
+		case "", "auto":
+		case "from-font":
+			d.Thickness = layout.DecoFromFont
+		default:
+			if t, ok := px(v); ok {
+				d.Thickness = max(0, t)
+			}
+		}
+		if o, ok := px(get("text-underline-offset")); ok {
+			d.Offset, d.OffsetAuto = o, false
+		}
+		st.Decorations = append(slices.Clip(st.Decorations), d)
+	}
+	if len(st.Decorations) > 0 {
+		st.InkOverlap = get("text-decoration-skip-ink") == "none"
+		switch up := get("text-underline-position"); {
+		case strings.Contains(up, "under"):
+			st.UnderlinePos = layout.UnderlineUnder
+		case strings.Contains(up, "from-font"):
+			st.UnderlinePos = layout.UnderlineFromFont
+		}
+	}
 }

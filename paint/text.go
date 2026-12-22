@@ -169,7 +169,7 @@ func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, 
 // drawText is drawString; pieces: s is a text fragment, whose ligatures
 // end at its soft wrap opportunities, as layout measured it.
 func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA, pieces bool) float64 {
-	if c.A == 0 || size <= 0 {
+	if c.A == 0 && p.ink == nil || size <= 0 {
 		return 0
 	}
 	var run font.Run
@@ -196,6 +196,9 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 		g := gs[0]
 		i += n
 		pen += kern
+		if p.ink != nil {
+			p.ink.whole = font.IsCJK(r)
+		}
 		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
 			for _, g := range gs {
 				if g.ID != 0 {
@@ -207,7 +210,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 			w := adv * p.s
 			gx := x + pen*p.s
 			h := size * 0.7
-			if w > 2 && h > 2 {
+			if w > 2 && h > 2 && p.ink == nil {
 				box := image.Rect(int(gx+w*0.1), int(y-h), int(gx+w*0.9), int(y))
 				outline(dst, box, c)
 			}
@@ -228,6 +231,10 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 // c's alpha (as Skia draws color glyphs with the paint's alpha), or as a
 // mask of c while text shadows paint.
 func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, obl bool, src *image.Uniform, c color.NRGBA, bounds image.Rectangle) {
+	if p.ink != nil {
+		p.ink.add(g, gx, y, size, obl || g.Oblique)
+		return
+	}
 	ix := math.Floor(gx)
 	sub := uint8(math.Floor((gx - ix) * 4))
 	by := int(math.Round(y))
@@ -269,7 +276,7 @@ var mirrored = map[rune]rune{'(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '
 // from the right edge leftwards. A mark (no advance) is centered over its
 // base.
 func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y, width, wordGap float64, c color.NRGBA) {
-	if c.A == 0 || size <= 0 {
+	if c.A == 0 && p.ink == nil || size <= 0 {
 		return
 	}
 	run := st.NewRun(f, size/p.s)
@@ -316,11 +323,14 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 		if cl.void {
 			if cl.g.ID == 0 && !font.IsZeroWidth(cl.r) && cl.r > ' ' && cl.r != 0xa0 {
 				w, h := cl.w*p.s, size*0.7
-				if w > 2 && h > 2 {
+				if w > 2 && h > 2 && p.ink == nil {
 					outline(dst, image.Rect(int(right+w*0.1), int(y-h), int(right+w*0.9), int(y)), c)
 				}
 			}
 			continue
+		}
+		if p.ink != nil {
+			p.ink.whole = font.IsCJK(cl.r)
 		}
 		gx := right
 		if cl.adv == 0 {
@@ -417,33 +427,35 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	size := st.FontSize * p.s
 	x := p.fx(b, fr.X)
 	y := p.fy(b, fr.Baseline)
-	tc, dc, ec := st.Color, st.DecoColor, st.EmphasisColor
+	tc, ec := st.Color, st.EmphasisColor
+	var dc *color.NRGBA // (its own)
 	if over != nil {
-		tc, dc, ec = *over, *over, *over
+		o := p.col(*over)
+		tc, ec, dc = *over, *over, &o
 	}
-	if dc.A == 0 {
-		dc = tc
-	}
-	run := func(dst *image.RGBA, dx, dy float64, c, deco, em color.NRGBA) {
+	run := func(dst *image.RGBA, dx, dy float64, c, em color.NRGBA, deco *color.NRGBA) {
 		if icons {
 			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
 			return
 		}
 		// underlines and overlines paint under the text, line-throughs
 		// over it (css-text-decor-3 §2.5): under a color emoji, Chrome's
-		if d := st.Decoration &^ layout.DecoLineThrough; d != 0 {
-			p.decorate(dst, d, f, size, x+dx, y+dy, w*p.s, deco)
+		glyphs := func() {
+			if fr.RTL {
+				p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
+			} else {
+				p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+			}
 		}
-		if fr.RTL {
-			p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
-		} else {
-			p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+		if len(st.Decorations) > 0 {
+			p.decorate(dst, b, fr, x+dx, dy, w*p.s, false, deco, glyphs)
 		}
+		glyphs()
 		if st.Emphasis != "" && !icons {
 			p.emphasis(dst, b, f, obl, text, x+dx, y+dy, fr.Baseline, w*p.s, fr.WordGap*p.s, fr.RTL, em)
 		}
-		if d := st.Decoration & layout.DecoLineThrough; d != 0 {
-			p.decorate(dst, d, f, size, x+dx, y+dy, w*p.s, deco)
+		if len(st.Decorations) > 0 {
+			p.decorate(dst, b, fr, x+dx, dy, w*p.s, true, deco, nil)
 		}
 	}
 	if len(st.TextShadow) > 0 {
@@ -453,10 +465,10 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 		}
 		ext := p.boxRect(b, layout.Rect{X: fr.X, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(pad)))
 		p.glyphMasks = true
-		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, c) })
+		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, &c) })
 		p.glyphMasks = false
 	}
-	run(dst, 0, 0, p.col(tc), p.col(dc), p.col(ec))
+	run(dst, 0, 0, p.col(tc), p.col(ec), dc)
 }
 
 // ellipsis draws the text-overflow marker of a line in its block
@@ -468,22 +480,4 @@ func (p *painter) ellipsis(dst *image.RGBA, b *layout.Box, fr *layout.Frag, e *l
 	}
 	f, obl := st.Font()
 	p.drawString(dst, e.Text, f, obl, st.FontSize*p.s, st, p.fx(b, e.X), p.fy(b, fr.Baseline), 0, p.col(st.Color))
-}
-
-// decorate draws underline, overline and line-through lines.
-func (p *painter) decorate(dst *image.RGBA, deco uint8, f *font.Font, size, x, y, w float64, c color.NRGBA) {
-	th := math.Max(1, math.Round(size/16))
-	m := f.Metrics(size)
-	line := func(top float64) {
-		fillRect(dst, image.Rect(int(math.Round(x)), int(math.Round(top)), int(math.Round(x+w)), int(math.Round(top))+int(th)), c)
-	}
-	if deco&layout.DecoUnderline != 0 {
-		line(y + math.Max(1, math.Round(size*0.1)))
-	}
-	if deco&layout.DecoOverline != 0 {
-		line(y - m.Ascent)
-	}
-	if deco&layout.DecoLineThrough != 0 {
-		line(y - math.Round(m.XHeight/2) - th/2)
-	}
 }

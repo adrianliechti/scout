@@ -258,7 +258,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			end = len(atoms)
 			lastBrk := -1
 			content := false
-			trail := 0.0 // the collapsible spaces x ends with
+			trail := 0.0                   // the collapsible spaces x ends with
 			whole := l <= cx && r >= cx+cw // no float narrows the line, but those in it
 			for j := start; j < len(atoms); j++ {
 				a := &atoms[j]

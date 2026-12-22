@@ -568,11 +568,49 @@ const (
 	ListInside
 )
 
-// TextDecoration flags.
+// The lines of a TextDecoration.
 const (
 	DecoUnderline = 1 << iota
 	DecoOverline
 	DecoLineThrough
+)
+
+// DecoStyle is text-decoration-style.
+type DecoStyle uint8
+
+const (
+	DecoSolid DecoStyle = iota
+	DecoDouble
+	DecoDotted
+	DecoDashed
+	DecoWavy
+)
+
+// Thicknesses of a TextDecoration that are not lengths.
+const (
+	DecoAuto     = -1
+	DecoFromFont = -2
+)
+
+// TextDecoration are the lines an element draws along its text.
+type TextDecoration struct {
+	Lines     uint8 // DecoUnderline | ...
+	Style     DecoStyle
+	Color     color.NRGBA
+	Thickness float64 // px, DecoAuto or DecoFromFont
+	// Offset is text-underline-offset, which auto (OffsetAuto) leaves to
+	// the font size.
+	Offset     float64
+	OffsetAuto bool
+}
+
+// UnderlinePosition is where text-underline-position puts underlines.
+type UnderlinePosition uint8
+
+const (
+	UnderlineAuto UnderlinePosition = iota
+	UnderlineFromFont
+	UnderlineUnder
 )
 
 // BackgroundLayer is one background-image layer.
@@ -857,17 +895,17 @@ type Style struct {
 	// the text of an <input>).
 	LineHeightMin bool
 	LetterSpacing float64
-	WordSpacing    float64
-	TextTransform  TextTransform
-	WhiteSpace     WhiteSpace
-	WordBreak      WordBreak
-	OverflowWrap   OverflowWrap
-	TextAlign      TextAlign
-	WebkitAlign    WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
-	TextIndent     Length
-	VerticalAlign  VerticalAlign
-	VerticalLen    Length // for VALength (percent of line-height)
-	TextOverflow   uint8  // 0 clip, 1 ellipsis
+	WordSpacing   float64
+	TextTransform TextTransform
+	WhiteSpace    WhiteSpace
+	WordBreak     WordBreak
+	OverflowWrap  OverflowWrap
+	TextAlign     TextAlign
+	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
+	TextIndent    Length
+	VerticalAlign VerticalAlign
+	VerticalLen   Length // for VALength (percent of line-height)
+	TextOverflow  uint8  // 0 clip, 1 ellipsis
 
 	// WritingMode is writing-mode, TextOrientation text-orientation and
 	// TextCombine text-combine-upright: all (writing.go); UnderlineRight
@@ -930,14 +968,17 @@ type Style struct {
 	// TextBoxTrim trims a block container's first line above the over
 	// edge (TrimStart) and its last line below the under edge (TrimEnd),
 	// with the edges of text-box-edge.
-	TextBoxTrim   uint8
-	TextBoxOver   TextEdge
-	TextBoxUnder  TextEdge
-	BoxFlex       float64 // -webkit-box-flex
-	BoxOrdinal    int     // -webkit-box-ordinal-group - 1
-	Color         color.NRGBA
-	Decoration    uint8 // DecoUnderline | ...
-	DecoColor     color.NRGBA
+	TextBoxTrim  uint8
+	TextBoxOver  TextEdge
+	TextBoxUnder TextEdge
+	BoxFlex      float64 // -webkit-box-flex
+	BoxOrdinal   int     // -webkit-box-ordinal-group - 1
+	Color        color.NRGBA
+	// Decorations are the lines drawn along the text, those of the
+	// ancestors that pass theirs on before the element's own.
+	Decorations   []TextDecoration
+	UnderlinePos  UnderlinePosition
+	InkOverlap    bool    // text-decoration-skip-ink: none
 	TabSize       float64 // in spaces
 	RTL           bool
 	PointerEvents bool // false: pointer-events: none

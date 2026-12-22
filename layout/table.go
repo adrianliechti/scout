@@ -39,6 +39,7 @@ type trow struct {
 	pct         float64 // the percentage height of it or its cells, else 0
 	baseline    float64
 	hasBL       bool // a cell is aligned to its baseline
+	endBL       bool // baseline is measured from the row's end, which may move
 	constrained bool // it or a cell has a height
 	spanStart   bool // a cell spanning rows starts in it
 	collapsed   bool // visibility: collapse
@@ -1116,7 +1117,7 @@ func (lc *lctx) tableRows(g *tgrid, cellSpan func(*tcell) span, innerW, vs float
 				r.hasBL, r.baseline = true, ascent
 				r.h = math.Max(r.h, ascent+descent)
 			} else if !math.IsInf(fallback, 1) {
-				r.baseline = -fallback // from its end, which may move
+				r.endBL, r.baseline = true, fallback
 			}
 			r.pct = math.Max(0, math.Min(r.pct, 100-pct))
 			pct += r.pct
@@ -1136,8 +1137,8 @@ func (lc *lctx) tableRows(g *tgrid, cellSpan func(*tcell) span, innerW, vs float
 		}
 	}
 	for i := range g.rows {
-		if r := &g.rows[i]; !r.hasBL && r.baseline < 0 {
-			r.baseline = math.Max(0, r.h+r.baseline)
+		if r := &g.rows[i]; r.endBL {
+			r.baseline = math.Max(0, r.h-r.baseline)
 		}
 	}
 }

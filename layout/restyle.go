@@ -64,8 +64,7 @@ func clearPaint(s *Style) {
 	s.Isolated = false
 	s.ZIndex, s.ZAuto = 0, false
 	s.Color = color.NRGBA{}
-	s.Decoration = 0
-	s.DecoColor = color.NRGBA{}
+	s.Decorations, s.UnderlinePos, s.InkOverlap = nil, UnderlineAuto, false
 	s.EmphasisColor = color.NRGBA{}
 	s.PointerEvents = false
 	s.TextShadow = nil

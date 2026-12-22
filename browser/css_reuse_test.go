@@ -194,7 +194,7 @@ func TestCSSStandIn(t *testing.T) {
 		p.Do(func(c *Context) {
 			c.Evaluate(js + `; document.body.offsetWidth`)
 			if e := c.ly.styles[findByID(c.doc, id)]; e.ls != nil {
-				u = e.ls.Decoration != 0
+				u = len(e.ls.Decorations) > 0
 			}
 		})
 		return u

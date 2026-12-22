@@ -113,6 +113,9 @@ type painter struct {
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
 	// paint as masks of the shadow's color
 	glyphMasks bool
+	// ink, while a decoration line asks which parts of it the glyphs of its
+	// text cross, takes them in place of the picture (decoration.go)
+	ink *inkGaps
 
 	canvasBox *layout.Box // the box whose background paints the canvas
 
