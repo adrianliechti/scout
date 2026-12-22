@@ -393,6 +393,9 @@ type cssEntry struct {
 	base     *url.URL
 	starting bool
 	anc      []uint64 // features needed among the ancestors (css_match.go)
+	// how the selector of a rule in @scope depends on the scoping root
+	usesScope    bool // it has a :scope
+	scopeSubject bool // only the scoping root itself can match
 }
 
 type cssScopeCond struct {
@@ -923,6 +926,9 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		}
 		e := &cssEntry{sel: cs, compiled: compiled, pseudo: cs.pseudoElement(), block: b, order: cc.order,
 			layer: layer, ua: cc.ua, scope: scope, base: base, cq: cc.cq}
+		if scope != nil {
+			e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
+		}
 		cc.sc.features |= cssSelFeatures(compiled)
 		cc.sc.refs.add(compiled)
 		cc.sc.collectHas(compiled)
@@ -1589,8 +1595,24 @@ func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) 
 		}
 	} else {
 		top := m.scope
+		// Finding the scoping roots takes matching every ancestor: rule out
+		// what the selector or the element alone tells first.
+		if !e.usesScope && !m.matchList(e.compiled, n) {
+			return false, 0
+		}
+		if e.scopeSubject && !e.scope.rootIsScope {
+			root := c.cssIsScopeRoot(e.scope, n, m, top)
+			cssSetScope(m, top)
+			if !root {
+				return false, 0
+			}
+		}
 		ok := false
 		for _, r := range c.cssScopeRoots(e.scope, n, m, top) {
+			if !e.usesScope {
+				ok, prox = true, cssScopeProximity(r, n)
+				break
+			}
 			cssSetScope(m, r)
 			if m.matchList(e.compiled, n) {
 				ok, prox = true, cssScopeProximity(r, n)
@@ -1606,6 +1628,50 @@ func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) 
 		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
 	}
 	return true, prox
+}
+
+// selUsesScope reports whether a selector has a :scope anywhere.
+func selUsesScope(l *selectorList) bool {
+	if l == nil {
+		return false
+	}
+	for _, cs := range l.sels {
+		for _, comp := range cs.comps {
+			for i := range comp.simples {
+				if s := &comp.simples[i]; s.kind == skPseudo && s.pc == pcScope || selUsesScope(s.list) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// selSubjectIsScope reports whether all that a selector can match is the
+// :scope element: each of its alternatives has a :scope in its last
+// compound, itself or as all an :is() or :where() there takes.
+func selSubjectIsScope(l *selectorList) bool {
+	if l == nil || len(l.sels) == 0 {
+		return false
+	}
+	for _, cs := range l.sels {
+		if len(cs.comps) == 0 {
+			return false
+		}
+		found := false
+		last := cs.comps[len(cs.comps)-1]
+		for i := range last.simples {
+			s := &last.simples[i]
+			if s.kind == skPseudo && (s.pc == pcScope || (s.pc == pcIs || s.pc == pcWhere) && selSubjectIsScope(s.list)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // cssSetScope sets the element :scope matches.

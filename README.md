@@ -428,6 +428,10 @@ and painting differ ([README](test/pagecompare/README.md)).
 go run ./test/pagecompare -snapshot -font Arial https://www.blick.ch/
 ```
 
+[`test/pageperf`](test/pageperf) replays recorded pages and measures the time,
+CPU and memory that loading and scrolling them take, compared to a run before
+([README](test/pageperf/README.md)).
+
 ## Limitations
 
 - Layout is approximate, so screenshots will not match Chrome's pixel for

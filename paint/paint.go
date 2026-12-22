@@ -86,6 +86,11 @@ type Options struct {
 	// resampled on the larger image's pixel grid, so that its parts
 	// painted apart join.
 	Whole image.Rectangle
+	// Cache, if not nil, keeps the images painters derive from those of
+	// img elements and style sheets, for the images painted after with the
+	// same Cache. Image must then return such an image as another value
+	// when it changes.
+	Cache *Cache
 }
 
 type painter struct {
@@ -100,7 +105,7 @@ type painter struct {
 	// masking is set while decorations paint into the layer of a mask
 	masking bool
 	stack   []frame // the open groups
-	rz      vector.Rasterizer
+	rz      *vector.Rasterizer
 	buf     sfnt.Buffer
 
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
@@ -176,7 +181,8 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 			full = opt.Whole
 		}
 		p := &painter{dst: dst.SubImage(band).(*image.RGBA), full: full, opt: opt, s: opt.Scale,
-			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh}
+			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: rasterizers.Get().(*vector.Rasterizer)}
+		defer rasterizers.Put(p.rz)
 		p.canvasBox = p.canvasSource()
 		p.paint(items)
 	}
@@ -200,6 +206,10 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 	}
 	wg.Wait()
 }
+
+// rasterizers are those of painters done, with their buffers: as large as
+// what they filled.
+var rasterizers = sync.Pool{New: func() any { return new(vector.Rasterizer) }}
 
 // normalize applies the defaults.
 func (o *Options) normalize() {
@@ -328,8 +338,8 @@ type shared struct {
 	images  map[*html.Node]image.Image
 	urls    map[string]image.Image
 	checked map[*html.Node]bool
-	tiles   map[tileKey]*image.RGBA
-	svgs    map[svgKey]*image.RGBA
+	derived derivedCache // (see painter.cache)
+	svg     sync.Mutex   // held to render SVG images with callbacks
 	// the effect groups of lists of items (by their first item and
 	// length)
 	fxs map[fxKey]map[*layout.DisplayItem]*fxInfo
@@ -361,20 +371,6 @@ func (sh *shared) effects(p *painter, items []layout.DisplayItem) map[*layout.Di
 	sh.fxs[k] = m
 	sh.mu.Unlock()
 	return m
-}
-
-// svgKey identifies an SVG image rendered at a size in device pixels.
-type svgKey struct {
-	s    *SVG
-	w, h int
-}
-
-// tileKey identifies a background tile: an image (by URL) or a gradient
-// at a size in device pixels.
-type tileKey struct {
-	url  string
-	grad *layout.Gradient
-	w, h int
 }
 
 // serialize returns opt with callbacks that call opt's one at a time and
@@ -433,24 +429,6 @@ func (sh *shared) serialize(opt Options) Options {
 		}
 	}
 	return opt
-}
-
-// tile returns the background tile k, made by mk the first time.
-func (sh *shared) tile(k tileKey, mk func() *image.RGBA) *image.RGBA {
-	sh.mu.Lock()
-	t, ok := sh.tiles[k]
-	sh.mu.Unlock()
-	if ok {
-		return t
-	}
-	t = mk()
-	sh.mu.Lock()
-	if sh.tiles == nil {
-		sh.tiles = map[tileKey]*image.RGBA{}
-	}
-	sh.tiles[k] = t
-	sh.mu.Unlock()
-	return t
 }
 
 func isOpacity(it *layout.DisplayItem) bool {

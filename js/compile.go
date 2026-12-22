@@ -13,7 +13,7 @@ type sourceInfo struct {
 	mu    sync.Mutex // guards lines (shared compiled code)
 	file  string     // the script's name: its URL, "" for unnamed scripts and eval code
 	src   string
-	lines []int
+	lines parser.LineIndex
 	// builtin marks the embedder's own platform code (CompileBuiltin): its
 	// functions read as native and its frames stay out of stack traces.
 	builtin bool
@@ -330,7 +330,7 @@ type compiler struct {
 	funcStates map[*parser.Func]*funcState
 	classInit  map[*parser.ClassDef][2]*parser.Func
 	defCtors   map[*parser.ClassDef]*parser.Func
-	lines      []int
+	lines      parser.LineIndex
 	evalOuter  *evalScope
 	module     *moduleInfo
 	// annexB: block-level function declarations hoisted to a var binding
@@ -338,6 +338,15 @@ type compiler struct {
 	annexB map[*parser.FuncDecl]bool
 	// gnames collects the dynamic global atoms of shareable code (r == nil)
 	gnames map[Atom]bool
+	// bufs are the buffers of the functions finished, for further ones
+	bufs []codeBufs
+}
+
+// codeBufs is what a function's code is assembled in.
+type codeBufs struct {
+	insts  []instr
+	pos    []int32
+	consts []Value
 }
 
 func newCompiler(r *Runtime, prog *parser.Program, src *sourceInfo) *compiler {
@@ -1146,6 +1155,11 @@ func (c *compiler) finishAnalysis(rs *resolver) {
 
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
+	if b := fs.c.bufs; len(b) > 0 && fs.insts == nil && fs.consts == nil {
+		last := b[len(b)-1]
+		fs.c.bufs = b[:len(b)-1]
+		fs.insts, fs.pos, fs.consts = last.insts, last.pos, last.consts
+	}
 	fc := &funcCode{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}
 	fs.code = fc
 	if fs.f != nil {
@@ -1162,9 +1176,14 @@ func (fs *funcState) newCode() *funcCode {
 }
 
 func (fs *funcState) finish(fc *funcCode) {
-	fc.code = fs.insts
-	fc.pos = fs.pos
-	fc.consts = fs.consts
+	// (the code outlives the compiler: it is kept without the slack the
+	// slices grew by, and they are the next function's)
+	fc.code = slices.Clone(fs.insts)
+	fc.pos = slices.Clone(fs.pos)
+	fc.consts = slices.Clone(fs.consts)
+	clear(fs.consts)
+	fs.c.bufs = append(fs.c.bufs, codeBufs{fs.insts[:0], fs.pos[:0], fs.consts[:0]})
+	fs.insts, fs.pos, fs.consts = nil, nil, nil
 	fc.nlocals = fs.nregs
 	fc.ncells = fs.ncells
 	fc.maxStack = fs.maxDepth + 4
@@ -2221,8 +2240,8 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 }
 
 // parserPosition computes line/column from a byte offset.
-func parserPosition(src string, lines *[]int, off int) (int, int) {
-	return parser.ComputePosition(src, lines, off)
+func parserPosition(src string, lines *parser.LineIndex, off int) (int, int) {
+	return lines.Position(src, off)
 }
 
 // debugName is the function's name, else the name inferred for it.

@@ -75,8 +75,16 @@ type Compositor struct {
 	snap    *compSnap       // what frames off the loop paint
 	last    CompositorFrame // the sizes and colors of the last frame on the loop
 	more    bool            // the last frame off the loop had more to paint (More)
-	svgs    map[svgRender]*image.RGBA
+
+	// the images derived from those the page shows, for the tiles and
+	// frames after; dropped when nothing painted for a while
+	cache *paint.Cache
+	idle  *time.Timer
 }
+
+// derivedKept is how long a compositor that paints nothing keeps the images
+// it derived: a page at rest does without them.
+const derivedKept = 3 * time.Second
 
 // CompositeOptions say how to render a frame.
 type CompositeOptions struct {
@@ -340,7 +348,7 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0)}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0)}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -424,6 +432,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll = nil, nil, nil
+		cp.cache.Clear()
 		f.Reset = true
 		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
 	} else {
@@ -436,11 +445,12 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
-		Image:         c.paintImages(nil, scale, 0),
+		Image:         signedImages(c, c.paintImages(nil, scale, 0)),
 		URLImage:      c.lyState().paintable,
 		MediaControls: c.mediaControls,
 		Checked:       c.isChecked,
 		Selection:     selection,
+		Cache:         cp.cache,
 	}
 	images := c.sampleImages(time.Now(), 0)
 	frames := c.framesRevision(0)
@@ -483,6 +493,13 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cp.redraw(c, tree, opt, ts)
 	}
 	jobs := cp.jobs(o, ts, cp.sx, cp.sy, vw, vh, &f, nil)
+	if len(jobs) > 0 {
+		if cp.idle == nil {
+			cp.idle = time.AfterFunc(derivedKept, cp.cache.Clear)
+		} else {
+			cp.idle.Reset(derivedKept)
+		}
+	}
 	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
 	cp.last = f.metrics()
 	if o.Window != nil {
@@ -1246,6 +1263,25 @@ func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	default:
 		j.t.dirty = slices.DeleteFunc(j.t.dirty, func(r image.Rectangle) bool { return r == j.rect })
 		f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: j.t.size, Image: j.img})
+	}
+}
+
+// signedImages returns images, an Options.Image of c's document, with a Sig
+// on the inline SVG images: their renderings are kept while they paint the
+// same.
+func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.Node) image.Image {
+	return func(n *html.Node) image.Image {
+		im := images(n)
+		if sv, ok := im.(*paint.SVG); ok && n.Namespace == "svg" && sv.Raster == nil {
+			h := sigHash{h: 14695981039346656037}
+			var of []any
+			if svgSigOf(&h, c, n, &of) {
+				h.f64(sv.W)
+				h.f64(sv.H)
+				sv.Sig, sv.SigOf = max(h.h, 1), of
+			}
+		}
+		return im
 	}
 }
 

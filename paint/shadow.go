@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"sync"
 
 	"github.com/adrianliechti/scout/layout"
 )
@@ -20,6 +21,12 @@ import (
 // bottom one first; o is its border box in device pixels.
 func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64, inset bool) {
 	sh := b.Style.BoxShadow
+	if len(sh) == 0 {
+		return
+	}
+	// what the border box covers for certain: outer shadows are clipped
+	// out there (most of a large box's tiles)
+	covered := insideOf(o, rad, 0)
 	for i := len(sh) - 1; i >= 0; i-- {
 		s := sh[i]
 		if s.Inset != inset || s.Color.A == 0 {
@@ -36,7 +43,7 @@ func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii,
 			}
 			area := shape.snap().Inset(-margin)
 			draw := area.Intersect(dst.Bounds())
-			if draw.Empty() {
+			if draw.Empty() || draw.In(covered) {
 				continue
 			}
 			// rasterize a little beyond what is drawn so that the blur
@@ -60,6 +67,9 @@ func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii,
 		}
 		area := draw.Inset(-margin)
 		hole := frect{pb.x0 + spread + dx, pb.y0 + spread + dy, pb.x1 - spread + dx, pb.y1 - spread + dy}
+		if draw.In(insideOf(hole, spreadRadii(prad, -spread), float64(margin))) {
+			continue // (inside the hole, further from its edges than the blur reaches)
+		}
 		m := image.NewAlpha(area)
 		if !hole.empty() {
 			m = p.roundedMask(area, hole, spreadRadii(prad, -spread))
@@ -71,6 +81,20 @@ func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii,
 		mulMask(m, p.roundedMask(area, pb, prad))
 		p.drawMasked(dst, draw, m, c)
 	}
+}
+
+// insideOf returns pixels that are inside a rounded rectangle for certain, at
+// least by px from its edges.
+func insideOf(r frect, rad radii, by float64) image.Rectangle {
+	for _, c := range rad {
+		by = max(by, c[0], c[1])
+	}
+	if r.w() <= 2*by || r.h() <= 2*by {
+		return image.Rectangle{}
+	}
+	return image.Rectangle{
+		Min: image.Pt(int(math.Ceil(r.x0+by)), int(math.Ceil(r.y0+by))),
+		Max: image.Pt(int(math.Floor(r.x1-by)), int(math.Floor(r.y1-by)))}
 }
 
 // spreadRadii returns the radii of a shadow shape grown by spread (shrunk
@@ -166,65 +190,61 @@ func blurAlpha(m *image.Alpha, sigma float64) {
 	wu := wl + 2
 	mIdeal := (12*sigma*sigma - n*float64(wl*wl) - 4*n*float64(wl) - 3*n) / (-4*float64(wl) - 4)
 	mm := int(math.Round(mIdeal))
-	buf := make([]float64, max(w, h))
-	out := make([]float64, max(w, h))
-	src := make([]float64, w*h)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			src[y*w+x] = float64(m.Pix[y*m.Stride+x])
-		}
-	}
-	for pass := 0; pass < 3; pass++ {
-		size := wu
+	var size, off [3]int
+	for pass := range size {
+		size[pass] = wu
 		if pass < mm {
-			size = wl
+			size[pass] = wl
 		}
-		r := (size - 1) / 2
-		if r <= 0 {
+		size[pass] = max(size[pass], 1)
+		off[pass] = (size[pass] - 1) / 2
+	}
+	// rows, then columns, in strips of them
+	const strip = 32
+	fb := floatBufs.Get().(*floatBuf)
+	defer floatBufs.Put(fb)
+	src := fb.take(&fb.src, w*h)
+	buf, tmp := fb.take(&fb.buf, max(w, h*strip)), fb.take(&fb.tmp, max(w, h*strip))
+	for y := range h {
+		in := buf[:w]
+		some := false
+		for x, v := range m.Pix[y*m.Stride:][:w] {
+			in[x] = float32(v)
+			some = some || v != 0
+		}
+		if !some {
+			clear(src[y*w:][:w])
 			continue
 		}
-		// horizontal
-		for y := 0; y < h; y++ {
-			row := src[y*w : (y+1)*w]
-			copy(buf[:w], row)
-			boxBlur1D(buf[:w], out[:w], r)
-			copy(row, out[:w])
-		}
-		// vertical
-		for x := 0; x < w; x++ {
-			for y := 0; y < h; y++ {
-				buf[y] = src[y*w+x]
-			}
-			boxBlur1D(buf[:h], out[:h], r)
-			for y := 0; y < h; y++ {
-				src[y*w+x] = out[y]
-			}
-		}
+		copy(src[y*w:][:w], boxPasses1(in, tmp[:w], size, off))
 	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			m.Pix[y*m.Stride+x] = uint8(math.Max(0, math.Min(255, math.Round(src[y*w+x]))))
+	for x0 := 0; x0 < w; x0 += strip {
+		n := min(strip, w-x0)
+		in := buf[:h*n]
+		for y := range h {
+			copy(in[y*n:][:n], src[y*w+x0:][:n])
+		}
+		out := boxPasses(in, tmp[:h*n], n, size, off)
+		for y := range h {
+			row := m.Pix[y*m.Stride+x0:][:n]
+			for i, v := range out[y*n:][:n] {
+				row[i] = round8(v)
+			}
 		}
 	}
 }
 
-// boxBlur1D averages in over a window of 2r+1 samples (zero outside).
-func boxBlur1D(in, out []float64, r int) {
-	n := len(in)
-	inv := 1 / float64(2*r+1)
-	acc := 0.0
-	for i := 0; i <= r && i < n; i++ {
-		acc += in[i]
+// floatBuf are the buffers of a blur, kept for others.
+type floatBuf struct{ src, buf, tmp []float32 }
+
+var floatBufs = sync.Pool{New: func() any { return new(floatBuf) }}
+
+// take returns n samples of a buffer, not cleared.
+func (*floatBuf) take(b *[]float32, n int) []float32 {
+	if cap(*b) < n {
+		*b = make([]float32, n)
 	}
-	for i := 0; i < n; i++ {
-		out[i] = acc * inv
-		if j := i + r + 1; j < n {
-			acc += in[j]
-		}
-		if j := i - r; j >= 0 {
-			acc -= in[j]
-		}
-	}
+	return (*b)[:n]
 }
 
 // outline paints a box's outline outside its border box, following its

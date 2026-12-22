@@ -51,6 +51,13 @@ type SVG struct {
 	// callbacks: it returns renderings made before, for painters that run
 	// while the page changes the document and its styles.
 	Raster func(w, h int) *image.RGBA
+	// Sig, if not 0, signs all that the image paints, with what the
+	// callbacks answer: a Cache keeps the renderings of SVGs with the same
+	// Sig as those of one. SigOf holds what Sig is made of, if that is
+	// pointers, which must not mean something else while it is kept. An
+	// image whose callbacks are nil needs none.
+	Sig   uint64
+	SigOf any
 
 	once  sync.Once
 	img   *image.RGBA
@@ -63,7 +70,7 @@ type SVG struct {
 // painters that render it, or other images of its page, at once: the
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
-	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Raster: s.Raster}
+	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
 	if f := s.Prop; f != nil {
 		l.Prop = func(n *html.Node, name string) string {
 			mu.Lock()

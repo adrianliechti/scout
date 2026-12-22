@@ -32,10 +32,10 @@ type lexPanic struct{ err *SyntaxError }
 // tells it when a '/' starts a regular expression and when a '}' continues a
 // template literal.
 type Lexer struct {
-	src        string
-	pos        int
-	lineStarts []int
-	file       string
+	src   string
+	pos   int
+	lines LineIndex
+	file  string
 	// html comments (<!-- and -->) are allowed in scripts, not modules
 	allowHTMLComments bool
 	// sourceURL is the value of the last //# sourceURL= comment (at
@@ -71,53 +71,80 @@ func (l *Lexer) Source() string { return l.src }
 // Position converts a byte offset into a 1-based line and column (columns
 // count UTF-16 code units, like browsers do).
 func (l *Lexer) Position(off int) (line, col int) {
-	return computePosition(l.src, &l.lineStarts, off)
+	return l.lines.Position(l.src, off)
 }
 
-// ComputePosition converts a byte offset into a 1-based line and column,
-// caching line starts in *ls.
-func ComputePosition(src string, ls *[]int, off int) (line, col int) {
-	return computePosition(src, ls, off)
+// A LineIndex finds the lines and columns of byte offsets in a source text.
+// It is built when it is first asked. The zero value is ready to use, for
+// one text.
+type LineIndex struct {
+	starts []int // the offset each line starts at
+	// units are the UTF-16 code units before each multiple of unitStep
+	// bytes: a minified script is one long line, whose columns would
+	// otherwise be counted from its start for each function on the stack
+	units []int
 }
 
-func computePosition(src string, ls *[]int, off int) (line, col int) {
-	if *ls == nil {
-		starts := []int{0}
-		for i := 0; i < len(src); i++ {
-			c := src[i]
-			if c == '\n' {
-				starts = append(starts, i+1)
-			} else if c == '\r' {
-				if i+1 < len(src) && src[i+1] == '\n' {
-					i++
-				}
-				starts = append(starts, i+1)
-			} else if c == 0xe2 && i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9) {
-				starts = append(starts, i+3)
-				i += 2
-			}
+const unitStep = 1024
+
+// Position converts a byte offset of src into a 1-based line and column. A
+// column counts UTF-16 code units.
+func (ix *LineIndex) Position(src string, off int) (line, col int) {
+	if ix.starts == nil {
+		ix.build(src)
+	}
+	off = min(off, len(src))
+	li := max(sort.Search(len(ix.starts), func(i int) bool { return ix.starts[i] > off })-1, 0)
+	return li + 1, ix.unitsAt(src, off) - ix.unitsAt(src, ix.starts[li]) + 1
+}
+
+func (ix *LineIndex) build(src string) {
+	ix.starts = []int{0}
+	ix.units = make([]int, 0, len(src)/unitStep+1)
+	units := 0
+	for i := 0; i < len(src); i++ {
+		if i%unitStep == 0 {
+			ix.units = append(ix.units, units)
 		}
-		*ls = starts
-	}
-	starts := *ls
-	if off > len(src) {
-		off = len(src)
-	}
-	li := sort.Search(len(starts), func(i int) bool { return starts[i] > off }) - 1
-	if li < 0 {
-		li = 0
-	}
-	col = 1
-	for i := starts[li]; i < off; {
-		r, n := utf8.DecodeRuneInString(src[i:])
-		if r >= 0x10000 {
-			col += 2
-		} else {
-			col++
+		c := src[i]
+		units += byteUnits(c)
+		switch {
+		case c == '\n', c == '\r' && (i+1 >= len(src) || src[i+1] != '\n'):
+			ix.starts = append(ix.starts, i+1)
+		case c == 0xe2 && i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
+			ix.starts = append(ix.starts, i+3) // U+2028, U+2029
 		}
-		i += n
 	}
-	return li + 1, col
+}
+
+// unitsAt is the number of UTF-16 code units of src before off.
+func (ix *LineIndex) unitsAt(src string, off int) int {
+	k := off / unitStep
+	if k >= len(ix.units) { // (the end of a text that fills its last step)
+		k = len(ix.units) - 1
+	}
+	if k < 0 {
+		return 0
+	}
+	n := ix.units[k]
+	for i := k * unitStep; i < off; i++ {
+		n += byteUnits(src[i])
+	}
+	return n
+}
+
+// byteUnits is how many UTF-16 code units the character has that starts with
+// the byte c: none for a continuation byte, two past U+FFFF.
+func byteUnits(c byte) int {
+	switch {
+	case c < 0x80:
+		return 1
+	case c < 0xc0:
+		return 0
+	case c < 0xf0:
+		return 1
+	}
+	return 2
 }
 
 func (l *Lexer) errorAt(off int, msg string) {

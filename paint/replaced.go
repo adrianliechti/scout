@@ -82,14 +82,16 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 		}()
 	}
 	var img image.Image
+	still := true // (another image is another value: Options.Cache)
 	switch {
 	case b.Style.ContentImage != "" && p.opt.URLImage != nil:
 		img = p.opt.URLImage(b.Style.ContentImage)
 	case n != nil && p.opt.Image != nil:
 		img = p.opt.Image(n)
+		still = n.Namespace == "" && n.Data == "img"
 	}
 	if img != nil && !img.Bounds().Empty() {
-		p.drawFitted(dst, img, cr, b.Style)
+		p.drawFitted(dst, img, cr, b.Style, still)
 		return
 	}
 	if n == nil {
@@ -118,7 +120,7 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 
 // drawFitted draws a replaced element's image in its content box as
 // object-fit and object-position say.
-func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layout.Style) {
+func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layout.Style, still bool) {
 	ib := img.Bounds()
 	iw, ih := float64(ib.Dx()), float64(ib.Dy())
 	if sv, ok := img.(*SVG); ok {
@@ -126,7 +128,7 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 	}
 	iw, ih = iw*p.s, ih*p.s
 	if st.ObjectFit == layout.ObjectFill || iw <= 0 || ih <= 0 || r.empty() {
-		p.drawImage(dst, img, r)
+		p.drawImage(dst, img, r, still)
 		return
 	}
 	w, h := iw, ih
@@ -150,17 +152,18 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 	if clip.Empty() {
 		return
 	}
-	p.drawImage(dst.SubImage(clip).(*image.RGBA), img, frect{x, y, x + w, y + h})
+	p.drawImage(dst.SubImage(clip).(*image.RGBA), img, frect{x, y, x + w, y + h}, still)
 }
 
-// drawImage draws an image scaled to fill a rectangle.
-func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
+// drawImage draws an image scaled to fill a rectangle. A still image never
+// changes: what is derived from it can be kept (Options.Cache).
+func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still bool) {
 	dr := r.snap()
 	if dr.Empty() || !dr.Overlaps(dst.Bounds()) {
 		return
 	}
 	if sv, ok := img.(*SVG); ok {
-		img = p.svgImage(sv, dr.Dx(), dr.Dy())
+		img = p.svgImage(sv, dr.Dx(), dr.Dy(), still)
 	}
 	sb := img.Bounds()
 	var opts *draw.Options
@@ -184,6 +187,10 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
 		draw.ApproxBiLinear.Scale(dst.SubImage(vis).(*image.RGBA), dr, img, sb, draw.Over, opts)
 		return
 	}
+	if im := p.scaledImage(img, dr.Dx(), dr.Dy(), still); im != nil {
+		p.drawImage(dst, im, r, still)
+		return
+	}
 	// downscaling: scale only the visible part
 	sr := image.Rect(
 		sb.Min.X+int(math.Floor(float64(vis.Min.X-dr.Min.X)*fx)),
@@ -203,25 +210,36 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect) {
 	draw.CatmullRom.Scale(dst, tr, img, sr, draw.Over, opts) // smoother
 }
 
+// scaledImage returns an image scaled down to w×h device pixels, or nil
+// for one that is not kept (see scaledLimit).
+func (p *painter) scaledImage(img image.Image, w, h int, still bool) *image.RGBA {
+	k, ok := imageKey(img, w, h)
+	if !ok || w*h > scaledLimit {
+		return nil
+	}
+	return p.cache(still).get(k, nil, func() *image.RGBA {
+		dst := image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.CatmullRom.Scale(dst, dst.Rect, img, img.Bounds(), draw.Src, nil)
+		return dst
+	})
+}
+
+// scaledLimit is the size of the largest image scaled whole: of a larger
+// one only the part painted is.
+const scaledLimit = 4 << 20
+
 // svgImage renders an SVG image at a size in device pixels, once per
-// image painted: its callbacks read the page's styles, so painters render
-// SVG images one at a time.
-func (p *painter) svgImage(sv *SVG, w, h int) *image.RGBA {
-	if p.sh == nil {
+// image painted, or once for all of them if it is still and has a Cache.
+// Callbacks read the page's styles, so painters render the images that
+// have them one at a time.
+func (p *painter) svgImage(sv *SVG, w, h int, still bool) *image.RGBA {
+	return p.cache(still || sv.Sig != 0).get(svgKey(sv, w, h), sv.SigOf, func() *image.RGBA {
+		if sv.Prop != nil {
+			p.sh.svg.Lock()
+			defer p.sh.svg.Unlock()
+		}
 		return sv.Render(w, h)
-	}
-	k := svgKey{sv, w, h}
-	p.sh.mu.Lock()
-	defer p.sh.mu.Unlock()
-	if im, ok := p.sh.svgs[k]; ok {
-		return im
-	}
-	im := sv.Render(w, h)
-	if p.sh.svgs == nil {
-		p.sh.svgs = map[svgKey]*image.RGBA{}
-	}
-	p.sh.svgs[k] = im
-	return im
+	})
 }
 
 // controlFont returns the font and size (device px) of a control's text.
@@ -743,7 +761,7 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 			w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
 			x := p.fx(b, mk.X) - (w+8)*p.s
 			y := p.fy(b, mk.Y) - h*p.s
-			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s})
+			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)
 			return
 		}
 	}

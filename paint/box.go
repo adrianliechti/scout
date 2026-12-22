@@ -447,12 +447,11 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		if itw*ith > 4096*4096 {
 			continue
 		}
+		ix0, iy0 := int(math.Round(x0)), int(math.Round(y0))
+		single := ar.In(image.Rect(ix0, iy0, ix0+itw, iy0+ith))
 		mk := func() *image.RGBA {
 			if img == nil {
-				return gradientImage(l.Gradient, itw, ith, p.s)
-			}
-			if svg, ok := img.(*SVG); ok {
-				return svg.Render(itw, ith) // vector: sharp at any size
+				return gradientImage(l.Gradient, itw, ith, p.s, image.Rect(0, 0, itw, ith))
 			}
 			tile := image.NewRGBA(image.Rect(0, 0, itw, ith))
 			draw.ApproxBiLinear.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
@@ -461,38 +460,30 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			}
 			return tile
 		}
-		var tile *image.RGBA
-		if p.sh != nil {
-			k := tileKey{url: l.URL, w: itw, h: ith}
-			if img == nil {
-				k = tileKey{grad: l.Gradient, w: itw, h: ith}
+		var tile, layer *image.RGBA
+		svg, isSVG := img.(*SVG)
+		switch {
+		case isSVG:
+			tile = p.svgImage(svg, itw, ith, true) // vector: sharp at any size
+		case img != nil:
+			if k, ok := imageKey(img, itw, ith); ok {
+				tile = p.cache(true).get(k, nil, mk)
+			} else {
+				tile = mk()
 			}
-			tile = p.sh.tile(k, mk)
-		} else {
-			tile = mk()
+		case single:
+			// (a gradient over a long page: only what is painted of it)
+			layer = gradientImage(l.Gradient, itw, ith, p.s, ar.Sub(image.Pt(ix0, iy0)))
+			layer.Rect = ar
+		default:
+			tile = p.cache(true).get(gradientKey(l.Gradient, itw, ith), nil, mk)
 		}
-		layer := image.NewRGBA(ar)
-		ix0, iy0 := int(math.Round(x0)), int(math.Round(y0))
-		startX, startY := ix0, iy0
-		if l.RepeatX {
-			startX = ix0 - ((ix0-ar.Min.X)/itw+1)*itw
+		if layer == nil && single && tile.Rect.Dx() == itw && tile.Rect.Dy() == ith {
+			layer = tile.SubImage(ar.Sub(image.Pt(ix0, iy0))).(*image.RGBA)
+			layer.Rect = ar // (the tile where it is painted: it is only read)
 		}
-		if l.RepeatY {
-			startY = iy0 - ((iy0-ar.Min.Y)/ith+1)*ith
-		}
-		for ty := startY; ty < ar.Max.Y; ty += ith {
-			for tx := startX; tx < ar.Max.X; tx += itw {
-				tr := image.Rect(tx, ty, tx+itw, ty+ith).Intersect(ar)
-				if !tr.Empty() {
-					draw.Draw(layer, tr, tile, image.Pt(tr.Min.X-tx, tr.Min.Y-ty), draw.Src)
-				}
-				if !l.RepeatX {
-					break
-				}
-			}
-			if !l.RepeatY {
-				break
-			}
+		if layer == nil {
+			layer = p.tiled(tile, ar, itw, ith, ix0, iy0, l.RepeatX, l.RepeatY)
 		}
 		var mask image.Image
 		if !crad.zero() {
@@ -514,6 +505,34 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			draw.Draw(dst, ar, layer, ar.Min, draw.Over)
 		}
 	}
+}
+
+// tiled repeats a background tile of w×h device pixels over ar; one of the
+// tiles is at (x0, y0).
+func (p *painter) tiled(tile *image.RGBA, ar image.Rectangle, w, h, x0, y0 int, repeatX, repeatY bool) *image.RGBA {
+	layer := image.NewRGBA(ar)
+	startX, startY := x0, y0
+	if repeatX {
+		startX = x0 - ((x0-ar.Min.X)/w+1)*w
+	}
+	if repeatY {
+		startY = y0 - ((y0-ar.Min.Y)/h+1)*h
+	}
+	for ty := startY; ty < ar.Max.Y; ty += h {
+		for tx := startX; tx < ar.Max.X; tx += w {
+			tr := image.Rect(tx, ty, tx+w, ty+h).Intersect(ar)
+			if !tr.Empty() {
+				draw.Draw(layer, tr, tile, image.Pt(tr.Min.X-tx, tr.Min.Y-ty), draw.Src)
+			}
+			if !repeatX {
+				break
+			}
+		}
+		if !repeatY {
+			break
+		}
+	}
+	return layer
 }
 
 func scaleAlpha(m *image.Alpha, a float64) {
@@ -822,11 +841,11 @@ func blinkLight(c color.NRGBA) color.NRGBA {
 	return blinkScale(c, math.Min(1, v+0.33)/v)
 }
 
-// gradientImage renders a gradient into a w×h image; scale is the device
-// scale factor (px lengths are CSS px).
-func gradientImage(g *layout.Gradient, w, h int, scale float64) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if len(g.Stops) == 0 {
+// gradientImage renders the part r of a gradient over w×h pixels; scale is
+// the device scale factor (px lengths are CSS px).
+func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangle) *image.RGBA {
+	img := image.NewRGBA(r)
+	if len(g.Stops) == 0 || r.Empty() {
 		return img
 	}
 	fw, fh := float64(w), float64(h)
@@ -888,31 +907,61 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64) *image.RGBA {
 			repeatLen = last - first
 		}
 	}
+	// index is the color of the point t along the gradient line
+	repeat, first := g.Repeating && len(stops) > 1, stops[0].Pos
+	index := func(t float64) int {
+		if repeat {
+			t = first + math.Mod(t-first, repeatLen)
+			if t < first {
+				t += repeatLen
+			}
+		}
+		t = (t - lo) / (hi - lo)
+		if !(t > 0) { // (or NaN)
+			return 0
+		}
+		if t >= 1 {
+			return n
+		}
+		return int(t*n + 0.5)
+	}
+	put := func(p []uint8, c *color.RGBA) {
+		_ = p[3]
+		p[0], p[1], p[2], p[3] = c.R, c.G, c.B, c.A
+	}
+	rw := 4 * r.Dx()
 	from := g.Angle * math.Pi / 180
-	for y := 0; y < h; y++ {
+	linear := !g.Radial && !g.Conic
+	kx, ky := dx/length, dy/length // the gradient line's progress per pixel
+	for y := r.Min.Y; y < r.Max.Y; y++ {
 		py := float64(y) + 0.5 - cy
-		row := img.Pix[y*img.Stride:]
-		for x := 0; x < w; x++ {
-			px := float64(x) + 0.5 - cx
-			var t float64
-			switch {
-			case g.Radial:
-				t = math.Hypot(px/rx, py/ry)
-			case g.Conic:
-				a := math.Atan2(px, -py) - from
-				t = math.Mod(a/(2*math.Pi)+2, 1)
-			default:
-				t = (px*dx+py*dy)/length + 0.5
+		row := img.Pix[(y-r.Min.Y)*img.Stride:][:rw]
+		switch {
+		case linear && math.Abs(kx)*fw < 1e-9:
+			// down or up the box: each row has one color
+			put(row, &lut[index(py*ky+0.5)])
+			for done := 4; done < rw; done *= 2 {
+				copy(row[done:], row[:done])
 			}
-			if g.Repeating && len(stops) > 1 {
-				t = stops[0].Pos + math.Mod(t-stops[0].Pos, repeatLen)
-				if t < stops[0].Pos {
-					t += repeatLen
-				}
+		case linear && math.Abs(ky)*fh < 1e-9 && y > r.Min.Y:
+			copy(row, img.Pix[:rw]) // across it: all rows are the same
+		case linear:
+			t0 := py*ky + 0.5
+			for x := range r.Dx() {
+				put(row[4*x:4*x+4], &lut[index((float64(r.Min.X+x)+0.5-cx)*kx+t0)])
 			}
-			i := int(math.Round(math.Max(0, math.Min(1, (t-lo)/(hi-lo))) * n))
-			c := lut[i]
-			row[4*x], row[4*x+1], row[4*x+2], row[4*x+3] = c.R, c.G, c.B, c.A
+		case g.Radial:
+			v := py / ry
+			v *= v
+			for x := range r.Dx() {
+				u := (float64(r.Min.X+x) + 0.5 - cx) / rx
+				put(row[4*x:4*x+4], &lut[index(math.Sqrt(u*u+v))])
+			}
+		default:
+			for x := range r.Dx() {
+				a := math.Atan2(float64(r.Min.X+x)+0.5-cx, -py) - from
+				put(row[4*x:4*x+4], &lut[index(math.Mod(a/(2*math.Pi)+2, 1))])
+			}
 		}
 	}
 	return img

@@ -355,7 +355,7 @@ func (p *painter) borderShape(it *layout.DisplayItem) (*path, image.Rectangle) {
 // painted (and Options.Below) in r, for a backdrop.
 func (p *painter) paintBelow(i int, r image.Rectangle) *image.RGBA {
 	img := image.NewRGBA(r)
-	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh,
+	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz,
 		canvasBox: p.canvasBox}
 	sub.opt.NoCanvas = p.opt.NoCanvas && len(p.opt.Below) == 0
 	sub.opt.Below = nil
