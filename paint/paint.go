@@ -706,7 +706,11 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
-		p.decorations(dst, b, f.Rect, f.First, f.Last, true)
+		left, right := f.First, f.Last
+		if b.Style.RTL {
+			left, right = right, left
+		}
+		p.decorations(dst, b, f.Rect, left, right, true)
 	case layout.ItemText:
 		f := &b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {

@@ -1,0 +1,6 @@
+<!DOCTYPE html><style>body{margin:0;width:300px;font:20px/20px Arial;direction:ltr} #h{position:relative;width:100px}</style><div id=h></div>
+<script type="text/plain" id=check>(()=>{const out=[];const h=document.getElementById('h');
+const R=o=>{const m=new Map();for(const r of o.getClientRects()){if(!r.width&&o instanceof Range)continue;const k=r.y;const p=m.get(k);if(p){const x=Math.min(p.x,r.x),e=Math.max(p.x+p.width,r.x+r.width);p.x=x;p.width=e-x}else m.set(k,{x:r.x,y:r.y,width:r.width})}return [...m.values()].map(r=>(r.x-h.getBoundingClientRect().x).toFixed(0)+','+(r.y-h.getBoundingClientRect().y)+' '+r.width.toFixed(0)).join(' | ')};
+for(const ws of ['normal','nowrap','pre','pre-wrap','break-spaces','pre-line'])for(const al of ['left','right','center','justify'])for(const t of ['A  ','A  \nB','AAA BBB   CCC D','A<b>B <\/b> ','A<b> <\/b><i><\/i>','A <b style="padding:0 3px"><\/b>','abc אבג','אבג <b style="padding:0 3px">abc אבג<\/b> x ']) {h.style.whiteSpace=ws;h.style.textAlign=al;h.innerHTML='<span>'+t+'<\/span>';const e=h.firstChild;const r=document.createRange();r.selectNodeContents(e.firstChild);const b=e.querySelector('b');
+out.push(ws+' '+al+' ['+t.replace(/\n/g,'\\n')+'] '+R(e)+' ## '+R(r)+(b?' ## '+R(b):'')+' h'+h.offsetHeight+' sw'+h.scrollWidth)}
+return out.join('\n')})()</script>

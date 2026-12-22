@@ -234,6 +234,9 @@ type Frag struct {
 	Start, End int
 	// WordGap is the extra width of each space of justified text.
 	WordGap float64
+	// Hang is how much of it, at the end of its line, are spaces that hang
+	// (white-space: pre-wrap): nothing scrolls to see them.
+	Hang float64
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool

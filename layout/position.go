@@ -185,6 +185,40 @@ func (lc *lctx) placeAbs(b *Box) {
 	lc.absPass(b, cx, cy, fixed)
 }
 
+// hangless returns the box of an inline-level box without the spaces that
+// hang at its lines' ends, ok false when none do.
+func (b *Box) hangless() (r Rect, ok bool) {
+	for i := range b.Frags {
+		ok = ok || b.Frags[i].Hang > 0
+	}
+	if !ok {
+		return r, false
+	}
+	rtl := b.container != nil && b.container.Style.RTL
+	for i, f := range b.Frags {
+		x := f.Rect
+		h := min(f.Hang, x.W)
+		if f.Vertical {
+			h = min(f.Hang, x.H)
+			x.H -= h
+			if rtl {
+				x.Y += h
+			}
+		} else {
+			x.W -= h
+			if rtl {
+				x.X += h
+			}
+		}
+		if i == 0 {
+			r = x
+		} else {
+			r = r.Union(x)
+		}
+	}
+	return r, true
+}
+
 // overflow computes scroll sizes; it returns the extent (left, top, right,
 // bottom) of b and its descendants as seen by its ancestors: border boxes
 // where their transforms put them, without the margins and padding that
@@ -194,6 +228,12 @@ func (b *Box) overflow() (left, top, right, bottom float64) {
 	r := b.bounds()
 	x0, y0, x1, y1 := r.X, r.Y, r.Right(), r.Bottom()
 	if b.IsInline() {
+		if len(b.Frags) == 0 { // (it is nowhere)
+			x0, y0, x1, y1 = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		}
+		if r, ok := b.hangless(); ok {
+			x0, y0, x1, y1 = r.X, r.Y, r.Right(), r.Bottom()
+		}
 		for _, ch := range b.Children {
 			cl, ct, cx, cy := ch.overflow()
 			x0, y0, x1, y1 = math.Min(x0, cl), math.Min(y0, ct), math.Max(x1, cx), math.Max(y1, cy)
