@@ -126,6 +126,7 @@ type cssInlineCache struct {
 type cssCacheKey struct {
 	css                          int
 	focused, hovered, pressed, t *html.Node
+	shown                        bool // the focus (:focus-visible)
 	form, elems                  uint64
 	designMode                   string
 	vw, vh                       float64
@@ -591,7 +592,7 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	st := c.cssState()
 	vw, vh := c.viewport()
-	key := cssCacheKey{css: st.resets, focused: c.focused, hovered: c.hovered,
+	key := cssCacheKey{css: st.resets, focused: c.focused, shown: c.focus.shown, hovered: c.hovered,
 		pressed: c.pressed, t: c.target, vw: vw, vh: vh}
 	if st.scopes == nil || st.formState {
 		key.form = c.cssFormFingerprint()
@@ -615,7 +616,7 @@ func (c *Context) cssValidateCache() *cssState {
 	if st.stale {
 		st.stale = false
 		if same := key; st.scopes != nil {
-			same.focused, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
+			same.focused, same.shown, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.shown, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
 			if same == st.cacheKey && !st.dropAll && st.accounted == c.mutationVersion {
 				if c.cssSheetsChanged(st); st.formState {
 					key.form = c.cssFormFingerprint()

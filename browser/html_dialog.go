@@ -83,7 +83,7 @@ func (c *Context) showDialog(d *html.Node, modal bool, source *html.Node) {
 	hs.dialogWatchers.set(d, w)
 	c.openCloseWatcher(w)
 	c.hidePopoversUntil(c.popoverAncestor(d, c.sel.autoPopovers, source, false), false, true)
-	c.focusTo(c.dialogFocusDelegate(d), true)
+	c.focusTo(c.dialogFocusDelegate(d), focusHow{force: true})
 }
 
 // closeDialog implements "close the dialog" with an optional result.
@@ -110,7 +110,7 @@ func (c *Context) closeDialog(d *html.Node, result *string, source *html.Node) {
 		within := c.focused != nil && (c.focused == d || isShadowIncludingAncestor(c, d, c.focused))
 		if wasModal || within {
 			if prev != nil {
-				c.focusTo(prev, false)
+				c.focusTo(prev, focusHow{still: true})
 			} else if wasModal && within {
 				c.blur()
 			}
@@ -214,18 +214,4 @@ func (c *Context) installHTMLDialog(dialog *class) {
 		c.setAttribute(c.thisElement(this), "closedby", toStr(v))
 		return nil
 	})
-}
-
-// focusFixup is the focus fixup rule of the rendering update: focus left on
-// an element that stopped being focusable (removed, disabled, no longer
-// rendered, as in a closed dialog) moves to the viewport.
-func (c *Context) focusFixup() {
-	n := c.focused
-	if n == nil || n.Type != html.ElementNode {
-		return
-	}
-	if !c.isConnected(n) || c.isDisabled(n) || c.inertAttr(n) || !isTag(n, "area") && !c.isRendered(n) ||
-		hasAttr(n, "contenteditable") && !c.isFocusable(n) {
-		c.blur()
-	}
 }

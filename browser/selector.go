@@ -2319,7 +2319,7 @@ func (m *selMatcher) matchPseudo(s *simpleSel, n *html.Node) bool {
 	case pcFocus:
 		return c.selFocused(n)
 	case pcFocusVisible:
-		return c.focused != nil && c.focused == n
+		return c.focused != nil && c.focused == n && c.focus.shown
 	case pcFocusWithin:
 		return c.focused != nil && c.selFlatContains(n, c.focused)
 	case pcEnabled, pcDisabled:

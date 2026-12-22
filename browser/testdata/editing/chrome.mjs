@@ -1,11 +1,12 @@
-// Records what Chrome makes of the keys of cases.json, in chrome.txt:
-// node chrome.mjs [name], which prints just the cases whose name starts so.
+// Records what Chrome makes of the keys of a cases.json, in the chrome.txt
+// beside it: node chrome.mjs [name], which prints just the cases whose name
+// starts so. DIR=../focus/ takes those of another directory.
 import { createRequire } from 'module';
 import fs from 'fs';
 const { chromium } = createRequire('/')('playwright');
-const dir = new URL('.', import.meta.url).pathname, only = process.argv[2] || '';
+const here = new URL('.', import.meta.url).pathname, dir = here + (process.env.DIR || ''), only = process.argv[2] || '';
 const cases = JSON.parse(fs.readFileSync(dir + 'cases.json')).filter((c) => c.name.startsWith(only));
-const script = fs.readFileSync(dir + 'page.js', 'utf8'), head = fs.readFileSync(dir + 'page.html', 'utf8');
+const script = fs.readFileSync(here + 'page.js', 'utf8'), head = fs.readFileSync(here + 'page.html', 'utf8');
 const b = await chromium.launch(), out = [];
 const run = async (c) => {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } }), p = await ctx.newPage();
@@ -19,6 +20,7 @@ const run = async (c) => {
   for (const k of c.keys) {
     if (k[0] === '!') await p.evaluate(k.slice(1));
     else if (k[0] === '"') await p.keyboard.type(k.slice(1));
+    else if (k[0] === '@') await p.mouse.click(...await p.evaluate('AT(' + JSON.stringify(k.slice(1)) + ')'));
     else await p.keyboard.press(k);
     // (select events come with the next frame)
     await p.evaluate('new Promise((done) => requestAnimationFrame(() => setTimeout(done)))');

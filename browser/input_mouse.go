@@ -377,11 +377,6 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 			c.hoverDoc = child
 			c.pressFrame, c.pressDoc = hit, child
 			child.mouseInput(kind, cm, cin)
-			// The frame's browsing context got the focus: its container is
-			// this document's focused area.
-			if m.Button == 0 && !c.disposed && c.focused != hit && c.isFocusable(hit) {
-				c.focus(hit)
-			}
 			return
 		}
 		c.mousePress(hit, m, in)
@@ -658,21 +653,19 @@ func (c *Context) inControl(n *html.Node) bool {
 // nearest focusable ancestor (or away). (A press on content then starts a
 // selection: selectPress.)
 func (c *Context) mouseDownDefault(target *html.Node) {
-	c.focusSource = true
-	focused := false
+	how := focusHow{mouse: true}
+	c.focus.keyed = false
+	if !c.focusInto(how) {
+		return
+	}
 	for p := target; p != nil && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
-		if c.isFocusable(p) {
-			if c.focused != p {
-				c.focus(p)
-			}
-			focused = true
-			break
+		if c.isFocusable(p) || c.delegatesFocus(p) && c.focusDelegate(p, true) != nil {
+			c.focusTo(p, how)
+			return
 		}
 	}
-	if !focused && c.focused != nil {
-		c.blur()
-	}
-	c.focusSource = false
+	c.blurFor(how, nil)
+	c.focus.start = focusStart{node: target}
 }
 
 // contextMenuOnMouseUp reports whether the context menu opens when the

@@ -56,6 +56,9 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 		if t.Namespace != "" {
 			return
 		}
+		if t == c.focused && rec.attrName == "hidden" && hasAttr(t, "hidden") {
+			c.blur() // (at once, as Blink does; focusFixup for the rest)
+		}
 		switch t.Data {
 		case "canvas":
 			if c.ly != nil && (rec.attrName == "width" || rec.attrName == "height") {

@@ -250,7 +250,6 @@ type docState struct {
 	pressFrame         *html.Node  // the frame element of pressDoc
 	mouse              mouseState  // input_mouse.go
 	typed              typeAhead   // looks up a select's option (keys.go)
-	focusSource        bool        // focus moves by mouse or keyboard (FocusEvent.sourceCapabilities)
 	clickEvent         *eventState // the click whose activation behavior runs
 	scrubbing          *mediaState // the media element whose timeline is dragged (media_controls.go)
 	cancelFilePicker   func()      // stop an outstanding file selection on navigation
@@ -283,6 +282,7 @@ type docState struct {
 	checkedState   stateMap[bool]
 	selectedState  stateMap[bool]
 	focused        *html.Node
+	focus          focusState // focus.go
 	caretSince     time.Time
 	revealCaret    bool
 	currentScript  *html.Node
@@ -478,6 +478,7 @@ func (c *Context) dispose() {
 	}
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
+	delete(c.page.scrolls, c)
 	// A frame's realm stays usable by the realms holding its objects. The
 	// runtime is shared by the page's realms: only interrupt script that is
 	// running now (a guard at depth 0 clears the interrupt).

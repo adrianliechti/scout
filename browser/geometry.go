@@ -267,7 +267,7 @@ func (c *Context) clampElementScroll(n *html.Node, x, y float64) (float64, float
 // visible, aligned as block and inline say ("start", "center", "end",
 // "nearest"), with a ScrollBehavior.
 func (c *Context) scrollIntoView(n *html.Node, block, inline, behavior string) {
-	c.scrollIntoViewIn(n, block, inline, behavior, false)
+	c.scrollIntoViewIn(n, block, inline, behavior, reachAll)
 }
 
 // scrollEdges returns the scroll-margin (prefix "scroll-margin-") or
@@ -303,21 +303,28 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 	return out
 }
 
-// scrollIntoViewIn is scrollIntoView, scrolling only the nearest scroll
-// container (or the viewport) when nearestOnly is set (container:
-// "nearest"). The target's scroll-margin widens it and each scroller's
+// scrollReach says how far out scrolling something into view goes.
+type scrollReach uint8
+
+const (
+	reachAll        scrollReach = iota
+	reachSameOrigin             // not into documents of another origin around c's
+	reachNearest                // the nearest scroll container (container: "nearest")
+)
+
+// scrollIntoViewIn is scrollIntoView, reaching as far as reach says. The target's scroll-margin widens it and each scroller's
 // scroll-padding narrows its scrollport.
-func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, nearestOnly bool) {
+func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, reach scrollReach) {
 	c.scrollRectIntoView(n, func(t *layout.Tree) layout.Rect {
 		r := t.BoundingRect(n)
 		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
 		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
-	}, block, inline, behavior, nearestOnly)
+	}, block, inline, behavior, reach)
 }
 
 // scrollRectIntoView scrolls the scrollers around n's box until a place in
 // it, which rect returns in a layout, is in view.
-func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layout.Rect, block, inline, behavior string, nearestOnly bool) {
+func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layout.Rect, block, inline, behavior string, reach scrollReach) {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
@@ -325,6 +332,11 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	}
 	align := func(pos, size, viewStart, viewSize float64, how string) float64 {
 		switch how {
+		case "if-hidden":
+			if pos+size <= viewStart || pos >= viewStart+viewSize {
+				return pos + size/2 - viewSize/2
+			}
+			return viewStart
 		case "center":
 			return pos + size/2 - viewSize/2
 		case "end":
@@ -386,6 +398,9 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	// inline are its writing mode's axes, start its start edges (the right
 	// in vertical-rl or right to left, the bottom of upward lines)
 	axes := func(st *layout.Style) (hx, hy string) {
+		if block == "focus" { // (what gets the focus: sideways only if no part shows)
+			return "if-hidden", "if-needed"
+		}
 		hx, hy = inline, block
 		if st == nil {
 			return
@@ -439,7 +454,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 			}
 		}
 		c.scrollTo(an, nx, ny, behavior)
-		if nearestOnly {
+		if reach == reachNearest {
 			return
 		}
 		t = c.layoutTree()
@@ -447,6 +462,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 		r = target()
 	}
 	if b.Fixed() {
+		c.scrollFrameIntoView(r, block, inline, behavior, reach)
 		return
 	}
 	vw, vh := c.viewport()
@@ -458,6 +474,30 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	}
 	hx, hy := axes(rootSt)
 	c.scrollTo(documentElement(c.doc), alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
+	c.scrollFrameIntoView(r, block, inline, behavior, reach)
+}
+
+// scrollFrameIntoView goes on with a place of c's document in the document
+// around it.
+func (c *Context) scrollFrameIntoView(r layout.Rect, block, inline, behavior string, reach scrollReach) {
+	f := c.bctx()
+	if f == nil || f.parent == nil || f.owner == nil || f.element == nil || f.owner.disposed ||
+		reach == reachNearest || reach == reachSameOrigin && !sameOrigin(c, f.owner) {
+		return
+	}
+	sx, sy := c.windowScroll()
+	vw, vh := c.viewport()
+	x0, y0 := min(max(r.X-sx, 0), vw), min(max(r.Y-sy, 0), vh)
+	x1, y1 := min(max(r.X+r.W-sx, 0), vw), min(max(r.Y+r.H-sy, 0), vh)
+	n := f.element
+	f.owner.scrollRectIntoView(n, func(lt *layout.Tree) layout.Rect {
+		b := lt.Box(n)
+		if b == nil {
+			return layout.Rect{}
+		}
+		box, in, bb := lt.BoundingRect(n), b.ContentBox(), b.BorderBox()
+		return layout.Rect{X: box.X + in.X - bb.X + x0, Y: box.Y + in.Y - bb.Y + y0, W: x1 - x0, H: y1 - y0}
+	}, block, inline, behavior, reach)
 }
 
 // ScrollIntoView scrolls n into view if needed (CDP
@@ -606,7 +646,11 @@ func (c *Context) installElementGeometry(elem *class) {
 				// false; null and undefined are an empty dictionary
 				block = "end"
 			}
-			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, behavior, nearest)
+			reach := reachAll
+			if nearest {
+				reach = reachNearest
+			}
+			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, behavior, reach)
 		})
 	})
 	elem.method("scrollIntoViewIfNeeded", func(call *js.Call) (js.Value, error) {

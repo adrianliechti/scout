@@ -310,7 +310,7 @@ func (c *Context) undoStep(redo, quiet bool) bool {
 		return true
 	}
 	if c.focused != s.host && c.isFocusable(s.host) {
-		if c.focus(s.host); c.disposed || !c.isConnected(s.host) {
+		if c.Focus(s.host); c.disposed || !c.isConnected(s.host) {
 			return true
 		}
 	}

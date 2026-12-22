@@ -40,7 +40,7 @@ type layoutInputs struct {
 	mut, epoch, styled, scrolled, fonts, css int
 	elems                                    uint64
 	focused, hovered, pressed, target        *html.Node
-	designMode                               bool
+	designMode, shown                        bool
 	sx, sy                                   float64
 	vw, vh                                   int
 }
@@ -72,7 +72,7 @@ const (
 func (c *Context) layoutGen() int {
 	ly, st := c.lyState(), c.cssState()
 	in := layoutInputs{mut: c.mutationVersion, epoch: ly.epoch, styled: ly.styled, scrolled: ly.scrolled,
-		css: st.version, elems: c.elemStateVersion, focused: c.focused, hovered: c.hovered, pressed: c.pressed, target: c.target,
+		css: st.version, elems: c.elemStateVersion, focused: c.focused, shown: c.focus.shown, hovered: c.hovered, pressed: c.pressed, target: c.target,
 		vw: c.page.viewportW, vh: c.page.viewportH}
 	if c.webfonts != nil {
 		in.fonts = c.webfonts.gen

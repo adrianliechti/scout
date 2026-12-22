@@ -90,6 +90,7 @@ func TestPagesFreed(t *testing.T) {
 		const raf = () => requestAnimationFrame(raf); raf(); requestIdleCallback(() => x);
 		x[1].animate([{opacity: 0}, {opacity: 1}], {duration: 1e5}); x[2].style.color = 'blue'; x[3].attachShadow({mode: 'open'}).innerHTML = '<style>p{}</style>';
 		new BroadcastChannel('a').onmessage = () => x; const m = new MessageChannel(); m.port1.onmessage = () => x; m.port2.postMessage(1);
+		scrollTo(0, 100);
 		history.pushState({x: 1}, '', '#a'); getSelection().selectAllChildren(x[4]); document.querySelector('input').focus();
 		fetch('data:,x').then(() => x); new Promise(() => x); customElements.define('x-a', class extends HTMLElement { connectedCallback() { x } }); document.body.append(document.createElement('x-a'));
 		new Audio('data:audio/wav,x').play().catch(() => x); new FinalizationRegistry(() => x).register(x[5]);

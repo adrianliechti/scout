@@ -251,6 +251,9 @@ func (c *Context) installWindow() {
 			if call.Len() < required {
 				return js.Undefined, js.TypeError("Failed to execute '%s' on 'Window': %d arguments required, but only %d present.", name, required, call.Len())
 			}
+			if name == "focus" {
+				c.focusInto(focusHow{})
+			}
 			return js.Undefined, nil
 		}))
 	}

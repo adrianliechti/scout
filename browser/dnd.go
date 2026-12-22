@@ -473,7 +473,7 @@ func (c *Context) dropText(n *html.Node, s string) {
 	if n == nil || !c.isConnected(n) {
 		return
 	}
-	c.focus(n)
+	c.Focus(n)
 	if c.focused != n && !c.isEditable(n) {
 		return
 	}

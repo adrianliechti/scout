@@ -1565,7 +1565,7 @@ func cssStateOf(pc pcKind) int {
 // false when it cannot tell.
 func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	k := old
-	k.focused, k.hovered, k.pressed, k.t = key.focused, key.hovered, key.pressed, key.t
+	k.focused, k.shown, k.hovered, k.pressed, k.t = key.focused, key.shown, key.hovered, key.pressed, key.t
 	if k != key || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
@@ -1574,7 +1574,7 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
 	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
 		{old.focused, key.focused}, {old.t, key.t}} {
-		if pair[0] == pair[1] {
+		if pair[0] == pair[1] && (g != stateFocus || old.shown == key.shown) {
 			continue
 		}
 		flips := c.cssStateFlips(pair[0], pair[1])

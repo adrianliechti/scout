@@ -233,8 +233,8 @@ for (const id of ['b1', 'fb', 'cb', 'lb']) document.getElementById(id).addEventL
 		{`clicks.join(' ')`, "b1/true/-1//0/0/true b1/true/-1//0/0/true fb/true/-1//0/0/true lb/false/-1//0/0/true cb/false/-1//0/0/false"},
 		{`log.filter(l => /key|click/.test(l)).slice(0, 6).join(' ')`, "keydown@b1 click@b1 keyup@b1 keydown@b1 keyup@b1 click@b1"},
 	})
-	// Tab past the last control leaves the page and comes back to no
-	// element; Shift+Tab past the first comes back to the last
+	// Tab past the last control leaves the page, as Shift+Tab does past the
+	// first, and comes back to the first
 	_ = p.Do(func(c *Context) {
 		c.Focus(c.byID("cb"))
 		_, _ = c.Evaluate(`log.length = 0; evs.length = 0`)
@@ -244,10 +244,10 @@ for (const id of ['b1', 'fb', 'cb', 'lb']) document.getElementById(id).addEventL
 		key(c, KeyInit{Key: "Tab", Code: "Tab", KeyCode: 9, Modifiers: 8})
 	})
 	expectEval(t, p, [][2]string{
-		{`log.join(' ')`, "keydown@cb blur@cb blur@window focus@window focus@window keyup@BODY keydown@BODY focus@b1 keyup@b1 " +
-			"keydown@b1 blur@b1 blur@window focus@window focus@cb keyup@cb"},
+		{`log.join(' ')`, "keydown@cb blur@cb blur@window keyup@BODY keydown@BODY focus@window focus@b1 keyup@b1 " +
+			"keydown@b1 blur@b1 blur@window keyup@BODY"},
 		{`after1`, "BODY"},
-		{`evs.filter(e => e instanceof FocusEvent).map(e => e.sourceCapabilities ? 'c' : 'n').join('')`, "ncnc"},
+		{`evs.filter(e => e instanceof FocusEvent).map(e => e.sourceCapabilities ? 'c' : 'n').join('')`, "ncn"},
 	})
 }
 

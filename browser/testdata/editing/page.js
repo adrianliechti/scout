@@ -2,6 +2,12 @@
 // Chrome (chrome.mjs) and in the tests (TestEditingAsChrome).
 window.L = [];
 var kind = document.documentElement.dataset.kind;
+// where to click for @id or @x,y
+window.AT = (at) => {
+  if (/^\d/.test(at)) return at.split(',').map(Number);
+  const r = document.getElementById(at).getBoundingClientRect();
+  return [r.x + Math.min(5, r.width / 2), r.y + r.height / 2];
+};
 // a text field: its selection as ^anchor and |focus, and its events
 if (kind === 'field') {
   for (const t of ['beforeinput', 'input', 'select', 'change'])
@@ -53,4 +59,19 @@ if (kind === 'events') {
   }, true);
   var sel = (a, ao, b, bo) => getSelection().setBaseAndExtent(a, ao, b || a, b ? bo : ao);
   var S = () => L.splice(0).join('; ') + ' → ' + JSON.stringify(e.value ?? e.innerHTML);
+}
+// where the focus is, through frames and shadow trees (+ :focus-visible),
+// the focus events, with the page's scroll position as they came, and how
+// far the page and its scrollers (data-s) are scrolled
+if (kind === 'focus') {
+  const name = (n) => n === window ? 'window' : n.id || n.nodeName;
+  for (const t of ['focus', 'blur']) addEventListener(t, (e) => L.push(t + '@' + name(e.target) + (scrollY ? ':' + Math.round(scrollY) : '')), true);
+  var S = () => {
+    const at = [], far = [[scrollX, scrollY], ...[...document.querySelectorAll('[data-s]')].map((s) => [s.scrollLeft, s.scrollTop])];
+    for (let e = document.activeElement; e;) {
+      at.push(name(e) + (e.matches(':focus-visible') ? '+' : ''));
+      e = e.shadowRoot ? e.shadowRoot.activeElement : e.contentDocument ? e.contentDocument.activeElement : null;
+    }
+    return at.join('/') + (far.flat().some((x) => x) ? ' at ' + far.map((p) => p.map(Math.round)).join(' ') : '') + '  [' + L.splice(0).join(' ') + ']';
+  };
 }

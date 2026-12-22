@@ -101,9 +101,7 @@ func (c *Context) radioKey(n *html.Node, k KeyInit) bool {
 		if !c.isFocusable(o) || !c.isRendered(o) {
 			continue
 		}
-		c.focusSource = true
-		c.focus(o)
-		c.focusSource = false
+		c.focusTo(o, focusHow{keys: true})
 		if !c.disposed && c.focused == o {
 			c.keyboardClick(o)
 		}
@@ -465,7 +463,7 @@ func (c *Context) listFocusChanged(selects ...*html.Node) {
 }
 
 func (c *Context) listBoxReveal(o *html.Node) {
-	c.scrollIntoViewIn(o, "nearest", "nearest", "instant", true)
+	c.scrollIntoViewIn(o, "nearest", "nearest", "instant", reachNearest)
 }
 
 // listBoxKey moves through a list box's options.
