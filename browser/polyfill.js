@@ -969,25 +969,6 @@
   defineGlobal('AbortController', AbortController);
 
 
-  // ---------------------------------------------------------------- observers
-  class ResizeObserver {
-    #cb; #targets = new Set();
-    constructor(cb) { if (typeof cb !== 'function') throw new TypeError("Failed to construct 'ResizeObserver': The callback provided as parameter 1 is not a function."); this.#cb = cb; }
-    observe(t) {
-      if (this.#targets.has(t)) return;
-      this.#targets.add(t);
-      requestAnimationFrame(() => {
-        if (!this.#targets.has(t)) return;
-        const r = t.getBoundingClientRect();
-        const size = [{ inlineSize: r.width, blockSize: r.height }];
-        this.#cb([{ target: t, contentRect: r, borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size }], this);
-      });
-    }
-    unobserve(t) { this.#targets.delete(t); }
-    disconnect() { this.#targets.clear(); }
-  }
-  defineGlobal('ResizeObserver', ResizeObserver);
-
   // ---------------------------------------------------------------- event handler attributes
   // onX accessors for JS-implemented EventTargets: the handler is wrapped in a
   // listener registered when first set (so it runs in registration order).

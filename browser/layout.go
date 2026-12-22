@@ -82,6 +82,10 @@ type lyState struct {
 	// a script listens for contentvisibilityautostatechange events, and a
 	// frame that updates the states is queued (cvFrame)
 	avListen, avFrame bool
+	// the count of the changes to what the layout depends on, and what it
+	// was at the last (layoutGen)
+	gen    int
+	inputs layoutInputs
 }
 
 func (c *Context) lyState() *lyState {

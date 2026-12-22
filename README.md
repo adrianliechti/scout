@@ -21,7 +21,7 @@ or as a Go library.
   exception handling (both proposals), and suspends for JS Promise
   Integration.
 - **DOM and Web APIs.** HTML parsing, the CSS cascade and selectors, events,
-  forms, shadow DOM and custom elements, mutation and intersection observers,
+  forms, shadow DOM and custom elements, mutation, resize and intersection observers,
   `fetch`, XHR, WebSocket, workers and service workers, WebAssembly,
   IndexedDB, the origin private file system, Web Crypto, XPath, the
   Navigation API, cookies and storage.

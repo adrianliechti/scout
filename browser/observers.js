@@ -1,7 +1,9 @@
 (function (N) {
   'use strict';
-  // Intersection Observer (https://w3c.github.io/IntersectionObserver/).
-  // Geometry comes from getBoundingClientRect, so it is as good as layout.
+  // Intersection Observer (https://w3c.github.io/IntersectionObserver/) and
+  // Resize Observer (https://drafts.csswg.org/resize-observer/). observe.go
+  // measures, and calls observeIntersections, gatherResizes and
+  // deliverResizes in the frames after a change of the layout.
   const G = globalThis;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
@@ -9,13 +11,14 @@
   const tag = (cls, name) =>
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
-  const rAF = G.requestAnimationFrame;
   const setTimeout_ = G.setTimeout;
   const reportError_ = G.reportError;
   const report = (e) => {
     if (typeof reportError_ === 'function') reportError_.call(G, e);
     else setTimeout_(() => { throw e; }, 0);
   };
+  // (of any realm of the page)
+  const isElement = (v) => N.isNode(v) && v.nodeType === 1;
   const now = () => (G.performance ? G.performance.now() : Date.now());
   const ctorName = "Failed to construct 'IntersectionObserver': ";
 
@@ -75,128 +78,69 @@
   const OS = new WeakMap();
   const obs = (o) => OS.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
   const live = []; // observers with targets, in creation order
+  const resizers = []; // the same of ResizeObservers
   const created = new WeakMap();
   let seq = 0;
-  let frameQueued = false, taskQueued = false;
-
-  const zero = () => ({ x: 0, y: 0, width: 0, height: 0 });
-  const plain = (r) => ({ x: r.left, y: r.top, width: Math.max(0, r.right - r.left), height: Math.max(0, r.bottom - r.top) });
-  const box = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
-  const intersect = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
-  const touches = (r) => r.right >= r.left && r.bottom >= r.top;
-  const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
-  const clipping = (el) => {
-    try {
-      const cs = G.getComputedStyle(el);
-      return (cs.overflowX && cs.overflowX !== 'visible') || (cs.overflowY && cs.overflowY !== 'visible') ||
-        (cs.overflow && cs.overflow !== 'visible' && cs.overflow !== '');
-    } catch (e) { return false; }
+  let taskQueued = false;
+  const register = (list, o) => {
+    if (!list.includes(o)) {
+      let i = list.length;
+      while (i > 0 && created.get(list[i - 1]) > created.get(o)) i--;
+      list.splice(i, 0, o);
+    }
+    N.observeLayout(true);
+  };
+  const unregister = (list, o) => {
+    const i = list.indexOf(o);
+    if (i >= 0) list.splice(i, 1);
+    if (!live.length && !resizers.length) N.observeLayout(false);
   };
 
-  function rootBox(s) {
-    let r;
-    if (s.root === null || s.root === document) {
-      const de = document.documentElement;
-      const w = de ? de.clientWidth || G.innerWidth : G.innerWidth;
-      const h = de ? de.clientHeight || G.innerHeight : G.innerHeight;
-      r = { left: 0, top: 0, right: w, bottom: h };
-    } else {
-      r = box(s.root.getBoundingClientRect());
-    }
-    const w = r.right - r.left, h = r.bottom - r.top;
-    const px = ([v, u], base) => (u === '%' ? (v * base) / 100 : v);
-    const [t, rt, b, l] = s.margin;
-    return { left: r.left - px(l, w), top: r.top - px(t, h), right: r.right + px(rt, w), bottom: r.bottom + px(b, h) };
-  }
-
-  // Computes the observation of target: { isIntersecting, ratio, rects }.
-  function compute(s, target) {
-    const explicit = s.root !== null && s.root !== document;
-    if (!target.isConnected || (explicit && !s.root.isConnected) || !N.visible(target) ||
-        (explicit && !(s.root !== target && s.root.contains(target)))) {
-      return { hit: false, ratio: 0, bounding: target.isConnected ? plain(box(target.getBoundingClientRect())) : zero(), inter: zero(), root: target.isConnected ? plain(rootBox(s)) : zero() };
-    }
-    const t = box(target.getBoundingClientRect());
-    let r = t;
-    for (let p = target.parentElement; p && p !== s.root; p = p.parentElement) {
-      if (p === document.documentElement || p === document.body) continue;
-      if (clipping(p)) r = intersect(r, box(p.getBoundingClientRect()));
-    }
-    const rb = rootBox(s);
-    r = intersect(r, rb);
-    const hit = touches(r);
-    const ta = area(t);
-    const ratio = hit ? (ta > 0 ? area(r) / ta : 1) : 0;
-    return { hit, ratio, bounding: plain(t), inter: hit ? plain(r) : zero(), root: plain(rb) };
-  }
-
-  function update() {
-    frameQueued = false;
+  const rectAt = (m, i) => DOMRectReadOnly.fromRect({ x: m[i], y: m[i + 1], width: m[i + 2], height: m[i + 3] });
+  N.observeIntersections = () => {
     let queued = false;
     const time = now();
     for (const o of live.slice()) {
       const s = OS.get(o);
       for (const [target, reg] of s.targets) {
-        if (target.ownerDocument !== document) continue; // not rendered here
-        const c = compute(s, target);
+        // (a target out of view that was out of view needs no measures)
+        const m = N.intersect(s.area, target, reg.index !== 0 || reg.intersecting);
+        if (m === undefined) continue;
+        const ratio = m[0];
         let index = 0;
-        if (c.hit) for (const th of s.thresholds) if (c.ratio >= th) index++;
-        const isIntersecting = c.hit && index > 0;
-        if (index !== reg.index || isIntersecting !== reg.intersecting) {
-          reg.index = index;
-          reg.intersecting = isIntersecting;
-          s.queue.push(newEntry({
-            time, rootBounds: DOMRectReadOnly.fromRect(c.root), boundingClientRect: DOMRectReadOnly.fromRect(c.bounding),
-            intersectionRect: DOMRectReadOnly.fromRect(isIntersecting ? c.inter : zero()), isIntersecting,
-            isVisible: false, intersectionRatio: isIntersecting ? Math.min(1, c.ratio) : 0, target,
-          }));
-          queued = true;
-        }
+        if (ratio >= 0) for (const th of s.thresholds) { if (ratio < th) break; index++; }
+        const isIntersecting = index > 0;
+        if (index === reg.index && isIntersecting === reg.intersecting) continue;
+        reg.index = index;
+        reg.intersecting = isIntersecting;
+        s.queue.push(newEntry({
+          time, rootBounds: m.length > 9 ? rectAt(m, 9) : null, boundingClientRect: rectAt(m, 1),
+          intersectionRect: isIntersecting ? rectAt(m, 5) : new DOMRectReadOnly(), isIntersecting,
+          isVisible: false, intersectionRatio: isIntersecting ? ratio : 0, target,
+        }));
+        queued = true;
       }
     }
     if (queued) queueTask();
-    watchChanges();
-  }
-  // Observations are recomputed at the next frame after anything that may
-  // move a target: new targets, DOM or attribute changes, scrolling, resizing.
-  let mo = null, listening = false;
-  const dirty = () => { if (live.length) scheduleFrame(); };
-  function watchChanges() {
-    if (!live.length) {
-      if (mo) { mo.disconnect(); mo = null; }
-      return;
-    }
-    if (!mo && typeof G.MutationObserver === 'function' && document.documentElement) {
-      mo = new G.MutationObserver(dirty);
-      mo.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
-    }
-    if (!listening) {
-      listening = true;
-      G.addEventListener('scroll', dirty, true);
-      G.addEventListener('resize', dirty);
-      G.addEventListener('load', dirty);
-    }
-  }
-  function scheduleFrame() {
-    if (frameQueued) return;
-    frameQueued = true;
-    rAF.call(G, update);
-  }
+  };
   function queueTask() {
     if (taskQueued) return;
     taskQueued = true;
     setTimeout_(() => {
       taskQueued = false;
-      for (const o of live.slice()) {
+      const list = live.filter((o) => OS.get(o).queue.length);
+      const notify = (o) => {
         const s = OS.get(o);
-        if (!s.queue.length) continue;
+        if (!s.queue.length) return;
         const entries = s.queue;
         s.queue = [];
-        try { s.cb.call(o, entries, o); } catch (e) { report(e); }
-      }
+        s.cb.call(o, entries, o);
+      };
+      // (microtasks run after each callback)
+      for (const o of list.slice(1)) setTimeout_(notify, 0, o);
+      if (list.length) notify(list[0]);
     }, 0);
   }
-  const unregister = (o) => { const i = live.indexOf(o); if (i >= 0) live.splice(i, 1); };
 
   class IntersectionObserver {
     constructor(callback, options) {
@@ -207,7 +151,7 @@
       // dictionary members, in order: delay, root, rootMargin, scrollMargin, threshold, trackVisibility
       let delay = o.delay === undefined ? 0 : Math.trunc(Number(o.delay)) || 0;
       let root = o.root === undefined ? null : o.root;
-      if (root !== null && !(root instanceof Element) && !(root instanceof Document)) throw new TypeError(ctorName + "The provided value is not of type '(Element or Document)'.");
+      if (root !== null && !(N.isNode(root) && (root.nodeType === 1 || root.nodeType === 9))) throw new TypeError(ctorName + "The provided value is not of type '(Element or Document)'.");
       const rootMargin = o.rootMargin === undefined ? '0px' : String(o.rootMargin);
       const scrollMargin = o.scrollMargin === undefined ? '0px' : String(o.scrollMargin);
       let thresholds;
@@ -224,7 +168,7 @@
       if (trackVisibility && delay < 100) delay = 100;
       OS.set(this, {
         cb: callback, root, margin, sMargin, thresholds: Object.freeze(thresholds), delay, trackVisibility,
-        targets: new Map(), queue: [],
+        targets: new Map(), queue: [], area: N.observerRoot(root, margin, sMargin),
       });
       created.set(this, seq++);
     }
@@ -236,28 +180,22 @@
     get trackVisibility() { return obs(this).trackVisibility; }
     observe(target) {
       const s = obs(this);
-      if (!(target instanceof Element)) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+      if (!isElement(target)) throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
       if (s.targets.has(target)) return;
       s.targets.set(target, { index: -1, intersecting: false });
-      if (!live.includes(this)) {
-        // keep creation order
-        let i = live.length;
-        while (i > 0 && created.get(live[i - 1]) > created.get(this)) i--;
-        live.splice(i, 0, this);
-      }
-      scheduleFrame();
+      register(live, this);
     }
     unobserve(target) {
       const s = obs(this);
-      if (!(target instanceof Element)) throw new TypeError("Failed to execute 'unobserve' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
+      if (!isElement(target)) throw new TypeError("Failed to execute 'unobserve' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
       s.targets.delete(target);
-      if (!s.targets.size) unregister(this);
+      if (!s.targets.size) unregister(live, this);
     }
     disconnect() {
       const s = obs(this);
       s.targets.clear();
       s.queue = [];
-      unregister(this);
+      unregister(live, this);
     }
     takeRecords() {
       const s = obs(this);
@@ -269,4 +207,133 @@
   tag(IntersectionObserver, 'IntersectionObserver');
   defineGlobal('IntersectionObserver', IntersectionObserver);
   defineGlobal('IntersectionObserverEntry', IntersectionObserverEntry);
+
+  // ---------------------------------------------------------------- ResizeObserver
+  const BOXES = ['content-box', 'border-box', 'device-pixel-content-box'];
+  const RS = new WeakMap(); // observer -> { cb, targets: element -> { box, inline, block } }
+  const resizer = (o) => RS.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
+  const SIZES = new WeakMap();
+  const sizeRec = (o) => SIZES.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
+  class ResizeObserverSize {
+    constructor() { throw new TypeError("Failed to construct 'ResizeObserverSize': Illegal constructor"); }
+    get inlineSize() { return sizeRec(this)[0]; }
+    get blockSize() { return sizeRec(this)[1]; }
+  }
+  tag(ResizeObserverSize, 'ResizeObserverSize');
+  const RE = new WeakMap(); // entry -> { target, m: what N.resized measured, and the objects made of it }
+  const resizeRec = (o) => RE.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
+  const sizes = (entry, key, i) => {
+    const r = resizeRec(entry);
+    if (!r[key]) {
+      const s = Object.create(ResizeObserverSize.prototype);
+      SIZES.set(s, [r.m[i], r.m[i + 1]]);
+      r[key] = Object.freeze([s]);
+    }
+    return r[key];
+  };
+  class ResizeObserverEntry {
+    constructor() { throw new TypeError("Failed to construct 'ResizeObserverEntry': Illegal constructor"); }
+    get target() { return resizeRec(this).target; }
+    get contentRect() { const r = resizeRec(this); return r.rect || (r.rect = rectAt(r.m, 6)); }
+    get contentBoxSize() { return sizes(this, 'content', 0); }
+    get borderBoxSize() { return sizes(this, 'border', 2); }
+    get devicePixelContentBoxSize() { return sizes(this, 'device', 4); }
+  }
+  tag(ResizeObserverEntry, 'ResizeObserverEntry');
+
+  // An element of an SVG drawing is as large as its bounding box.
+  const measure = (el, reg) => {
+    const m = N.resized(el, reg.box, reg.inline, reg.block);
+    if (m !== null) return m;
+    let b;
+    try { b = el.getBBox(); } catch (e) { /* not rendered */ }
+    const w = b ? b.width : 0, h = b ? b.height : 0;
+    const dpr = G.devicePixelRatio, px = reg.box === 2 ? dpr : 1;
+    return w * px === reg.inline && h * px === reg.block ? undefined : [w, h, w, h, w * dpr, h * dpr, 0, 0, w, h];
+  };
+  let active = []; // the observers with active observations, and those: [observer, [[target, reg, measures]]]
+  N.gatherResizes = (depth) => {
+    active = [];
+    let shallowest = Infinity, skipped = false;
+    for (const o of resizers) {
+      const list = [];
+      for (const [target, reg] of RS.get(o).targets) {
+        const m = measure(target, reg);
+        if (m === undefined) continue;
+        const d = N.treeDepth(target);
+        if (d <= depth) { skipped = true; continue; }
+        if (d < shallowest) shallowest = d;
+        list.push([target, reg, m]);
+      }
+      if (list.length) active.push([o, list]);
+    }
+    return [active.length, shallowest, skipped];
+  };
+  N.deliverResizes = (i) => {
+    const [o, list] = active[i];
+    const s = RS.get(o), entries = [];
+    for (const [target, reg, m] of list) {
+      if (s.targets.get(target) !== reg) continue; // no longer observed
+      reg.inline = m[2 * reg.box];
+      reg.block = m[2 * reg.box + 1];
+      const e = Object.create(ResizeObserverEntry.prototype);
+      RE.set(e, { target, m });
+      entries.push(e);
+    }
+    if (entries.length) s.cb.call(o, entries, o);
+  };
+  N.resizeLoop = () => {
+    active = [];
+    N.dispatchTrusted(G, new ErrorEvent('error', {
+      message: 'ResizeObserver loop completed with undelivered notifications.', filename: G.location.href, cancelable: true,
+    }));
+  };
+
+  const resizeTarget = (op, args) => {
+    const what = `Failed to execute '${op}' on 'ResizeObserver': `;
+    if (args.length < 1) throw new TypeError(`${what}1 argument required, but only 0 present.`);
+    if (!isElement(args[0])) throw new TypeError(`${what}parameter 1 is not of type 'Element'.`);
+    return what;
+  };
+  class ResizeObserver {
+    constructor(callback) {
+      const what = "Failed to construct 'ResizeObserver': ";
+      if (arguments.length < 1) throw new TypeError(`${what}1 argument required, but only 0 present.`);
+      if (typeof callback !== 'function') throw new TypeError(`${what}parameter 1 is not of type 'Function'.`);
+      RS.set(this, { cb: callback, targets: new Map() });
+      created.set(this, seq++);
+    }
+    disconnect() {
+      resizer(this).targets.clear();
+      unregister(resizers, this);
+    }
+    observe(target, options = undefined) {
+      const { targets } = resizer(this);
+      const what = resizeTarget('observe', arguments);
+      let box = 0;
+      if (options !== undefined && options !== null) {
+        if (!isObject(options)) throw new TypeError(`${what}The provided value is not of type 'ResizeObserverOptions'.`);
+        const v = options.box;
+        if (v !== undefined && (box = BOXES.indexOf(String(v))) < 0) {
+          throw new TypeError(`${what}Failed to read the 'box' property from 'ResizeObserverOptions': The provided value '${v}' is not a valid enum value of type ResizeObserverBoxOptions.`);
+        }
+      }
+      const reg = targets.get(target);
+      if (reg && reg.box === box) return;
+      targets.delete(target);
+      // (no size is reported yet, so that any is: 0 x 0 too)
+      targets.set(target, { box, inline: -1, block: -1 });
+      register(resizers, this);
+    }
+    unobserve(target) {
+      const { targets } = resizer(this);
+      resizeTarget('unobserve', arguments);
+      targets.delete(target);
+      if (!targets.size) unregister(resizers, this);
+    }
+  }
+  tag(ResizeObserver, 'ResizeObserver');
+  defineGlobal('ResizeObserver', ResizeObserver);
+  defineGlobal('ResizeObserverEntry', ResizeObserverEntry);
+  defineGlobal('ResizeObserverSize', ResizeObserverSize);
 })

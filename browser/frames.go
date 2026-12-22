@@ -1470,7 +1470,7 @@ func (c *Context) dropFocus() {
 // documentHasFocus implements Document.hasFocus(): a top-level document has
 // focus; a frame's while its container is its parent's focused area.
 func (c *Context) documentHasFocus(d *html.Node) bool {
-	if d != c.doc || c.disposed {
+	if d != c.doc || c.disposed || c.page.hidden.Load() {
 		return false
 	}
 	f := c.bctx()

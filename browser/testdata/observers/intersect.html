@@ -1,0 +1,34 @@
+<!doctype html><title>io</title><style>body{margin:0;font:16px/20px Arial}iframe,svg{display:block}.b{height:50px}#sc{width:200px;height:100px;overflow:auto;border:5px solid;margin-top:10px}#in{height:400px}#cl{overflow:hidden;width:100px;height:20px}#fx{position:fixed;top:580px;left:10px;width:50px;height:50px}#rel{position:relative}#abs{position:absolute;top:30px;left:20px;width:40px;height:40px}#n{display:none}#cp{clip-path:inset(0 0 40px 0);height:50px;width:100px}#ov{overflow:hidden;height:20px;width:20px}</style>
+<body><div class=b id=t1></div><div id=sc><div id=in><div class=b id=s1></div><div class=b id=s2></div><div class=b id=s3></div><div class=b id=s4 style="margin-top:0"></div></div></div>
+<div id=cl><div class=b id=c1></div></div><div id=fx></div><div id=rel><div id=ov><div id=abs></div></div></div><div id=n></div><div id=cp><div id=cpi class=b></div></div><div id=z style="height:0"></div><span id=sp>text</span><svg id=sv width=40 height=30><rect id=re x=5 y=5 width=10 height=10 /></svg>
+<iframe id=f width=300 height=100 srcdoc="<body style='margin:0'><div id=i1 style='height:60px'></div><div id=i2 style='height:60px'></div><div id=i3 style='height:60px'>"></iframe>
+<div id=far style="margin-top:1000px;height:100px"></div><iframe id=f2 width=300 height=100 srcdoc="<body style='margin:0'><div id=i1 style='height:60px'>x"></iframe>
+<script>
+const log=[]; const f=(n)=>new Promise(r=>{let i=0;const s=()=>++i>n?setTimeout(r,20):requestAnimationFrame(s);s()});
+const R=(r)=>r&&['x','y','width','height'].map(k=>+r[k].toFixed(1)).join();
+const d=(e)=>`${e.target.id} ${e.isIntersecting?1:0} ${+e.intersectionRatio.toFixed(3)} b=${R(e.boundingClientRect)} i=${R(e.intersectionRect)} r=${R(e.rootBounds)}`;
+onload=async()=>{try{
+ const $=(i)=>document.getElementById(i);
+ const mk=(name,o,els)=>{const io=new IntersectionObserver((es)=>{for(const e of es)log.push(name+': '+d(e))},o);for(const e of els)io.observe(e);return io};
+ const all=['t1','s1','s2','s3','s4','c1','fx','abs','n','cpi','z','sp','sv','re','far','f','f2'].map($);
+ const a=mk('a',{threshold:[0,0.25,0.5,1]},all); await f(3);
+ log.push('-- scroll inner'); $('sc').scrollTop=60; await f(3);
+ log.push('-- scroll window'); scrollTo(0,300); await f(4);
+ scrollTo(0,0); await f(4); log.length=0; a.disconnect(); $('sc').scrollTop=0; await f(3);
+ log.push('-- root sc'); const b=mk('b',{root:$('sc'),rootMargin:'10px 20%'},[$('s1'),$('s3'),$('s4'),$('t1'),$('fx')]); await f(3);
+ $('sc').scrollTop=100; await f(3); b.disconnect();
+ log.push('-- margin'); const c=mk('c',{rootMargin:'0px 0px -90% 0px'},[$('t1'),$('sc'),$('cl')]); await f(3); c.disconnect();
+ log.push('-- neg'); const c2=mk('c2',{rootMargin:'500px'},[$('far')]); await f(3); c2.disconnect();
+ log.push('-- scrollMargin'); $('sc').scrollTop=0; const c3=mk('c3',{scrollMargin:'40px'},[$('s3'),$('s4')]); await f(3); c3.disconnect();
+ log.push('-- frames'); const fd=$('f').contentDocument, fd2=$('f2').contentDocument; const W=$('f').contentWindow;
+ const e=mk('e',{},[fd.getElementById('i1'),fd.getElementById('i2'),fd.getElementById('i3'),fd2.getElementById('i1')]); await f(3); 
+ const g=new W.IntersectionObserver((es)=>{for(const x of es)log.push('g: '+d(x))},{rootMargin:'10px'}); for(const i of ['i1','i2','i3'])g.observe(fd.getElementById(i));
+ const g2=new ($('f2').contentWindow.IntersectionObserver)((es)=>{for(const x of es)log.push('g2: '+d(x))}); g2.observe(fd2.getElementById('i1'));
+ const g3=new W.IntersectionObserver((es)=>{for(const x of es)log.push('g3: '+d(x))},{root:fd}); for(const i of ['i1','i2','i3'])g3.observe(fd.getElementById(i));
+ await f(3); log.push('-- to frame2'); $('f2').scrollIntoView(); await f(4); scrollTo(0,0); await f(3); g.disconnect();g2.disconnect();g3.disconnect();e.disconnect();
+ log.push('-- style'); const h=mk('h',{},[$('n'),$('t1')]); await f(3); const st=document.createElement('style');st.textContent='#n{display:block!important;height:5px}#t1{display:none}';document.head.append(st); await f(3); h.disconnect();
+ log.push('-- transition'); const kl=[]; const tr=document.createElement('div');tr.id='tr';tr.style.cssText='position:absolute;left:-200px;top:0;width:100px;height:20px;transition:left .1s';document.body.append(tr);const k=new IntersectionObserver((es)=>{for(const e of es)kl.push(e.isIntersecting)});k.observe(tr);await f(3);tr.style.left='0px';await new Promise(r=>setTimeout(r,350));k.disconnect();log.push(kl.join());
+ log.push('-- remove'); const m=mk('m',{},[$('z')]);await f(3);$('z').remove();await f(3);
+ const parts=log.join('\n').split(/^(?=-- )/m);window.res=parts.map(x=>x.trim().split('\n').sort().join('\n')).join('\n');
+}catch(e){log.push('FAILED '+e.stack);window.res=log.join('\n')}};
+</script>

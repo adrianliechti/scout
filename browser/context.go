@@ -82,9 +82,10 @@ type Context struct {
 	nodeCls  *js.Class   // this realm's Node interface, for brand checks
 	evr      *eventRealm // per-realm event binding state (js_events.go)
 
-	timers   timerQueue
-	timerMap map[int]*jsTimer
-	timerSeq int
+	timers    timerQueue
+	timerMap  map[int]*jsTimer
+	rendering rendering // rendering.go
+	timerSeq  int
 	// namedFrame resolves a child browsing context by name or index for
 	// window named access (nil value: none).
 	namedFrame func(name string) js.Value
@@ -476,6 +477,7 @@ func (c *Context) dispose() {
 		c.cancelFilePicker = nil
 	}
 	c.dropObservers() // mutation.go
+	c.stopObserving() // observe.go
 	for _, f := range c.onDispose {
 		f()
 	}
@@ -1322,10 +1324,14 @@ func (c *Context) installBinding(name string) {
 type jsTimer struct {
 	id       int
 	when     time.Time
+	due      time.Time // when a script's timer would run were it not throttled (throttleTimers)
 	interval time.Duration
 	repeat   bool
+	script   bool // set by a script
+	quiet    bool // one that does not keep the page busy (WaitIdle)
 	fn       js.Value
 	args     []js.Value
+	run      func() // instead of fn
 	seq      int
 	index    int
 }
@@ -1378,12 +1384,49 @@ func (c *Context) addTimer(fn js.Value, delay time.Duration, repeat bool, args [
 	return t.id
 }
 
-// rearmTimer schedules again, under the same id, the one-shot timer id
-// whose callback fn is running: it fires delay later.
-func (c *Context) rearmTimer(id int, fn js.Value, delay time.Duration) {
-	t := &jsTimer{id: id, when: time.Now().Add(delay), interval: delay, fn: fn, seq: int(seqCounter.Add(1))}
-	c.timerMap[id] = t
+// addScriptTimer is addTimer for the timers of scripts, which a hidden
+// page runs less often.
+func (c *Context) addScriptTimer(fn js.Value, delay time.Duration, repeat bool, args []js.Value) int {
+	id := c.addTimer(fn, delay, repeat, args)
+	t := c.timerMap[id]
+	t.script, t.due = true, t.when
+	if c.page.throttled {
+		t.when = c.throttled(t.due)
+		heap.Fix(&c.timers, t.index)
+	}
+	return id
+}
+
+// addTask runs run at the time at, on the event loop.
+func (c *Context) addTask(at time.Time, run func()) int {
+	c.timerSeq++
+	t := &jsTimer{id: c.timerSeq, when: at, run: run, seq: int(seqCounter.Add(1))}
+	c.timerMap[t.id] = t
 	heap.Push(&c.timers, t)
+	return t.id
+}
+
+// throttleEpoch is what throttled timers' whole seconds count from: every
+// page's run together, so that the process sleeps in between.
+var throttleEpoch = time.Now()
+
+// throttled is when a script's timer due at due runs.
+func (c *Context) throttled(due time.Time) time.Time {
+	if !c.page.throttled || c.worker != nil || c.page.audible() {
+		return due
+	}
+	return throttleEpoch.Add((due.Sub(throttleEpoch) + timerThrottle - 1) / timerThrottle * timerThrottle)
+}
+
+// retimeTimers applies a change of the page's throttling to the timers
+// that wait.
+func (c *Context) retimeTimers() {
+	for _, t := range c.timers {
+		if t.script {
+			t.when = c.throttled(t.due)
+		}
+	}
+	heap.Init(&c.timers)
 }
 
 // maxLiveIntervals caps a document's live setInterval timers: a runaway
@@ -1415,6 +1458,23 @@ func (c *Context) nextTimerDelay() (time.Duration, bool) {
 	return d, true
 }
 
+// nextBusyTimer is nextTimerDelay for the timers that keep the page busy.
+func (c *Context) nextBusyTimer() (time.Duration, bool) {
+	if c.disposed {
+		return 0, false
+	}
+	var first *jsTimer
+	for _, t := range c.timers {
+		if !t.quiet && (first == nil || t.when.Before(first.when)) {
+			first = t
+		}
+	}
+	if first == nil {
+		return 0, false
+	}
+	return max(time.Until(first.when), 0), true
+}
+
 // PendingTimers returns the number of scheduled timers.
 func (c *Context) PendingTimers() int { return len(c.timers) }
 
@@ -1428,12 +1488,18 @@ func (c *Context) runDueTimers() {
 		heap.Pop(&c.timers)
 		if t.repeat {
 			t.when = time.Now().Add(t.interval)
+			if t.script {
+				t.due = t.when
+				t.when = c.throttled(t.due)
+			}
 			t.seq = int(seqCounter.Add(1))
 			heap.Push(&c.timers, t)
 		} else {
 			delete(c.timerMap, t.id)
 		}
-		if fn, ok := c.callable(t.fn); ok {
+		if t.run != nil {
+			t.run()
+		} else if fn, ok := c.callable(t.fn); ok {
 			_, _ = c.Call(fn, c.window.Value(), t.args...)
 		} else if !isNullish(t.fn) {
 			c.runScriptSource(toStr(t.fn), "")

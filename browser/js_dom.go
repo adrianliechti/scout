@@ -2106,8 +2106,8 @@ func (c *Context) installDocument(document *class) {
 		}
 		return c.wrap(docBody(d)), nil
 	})
-	document.getter("visibilityState", func(this js.Value) (js.Value, error) { return js.Str("visible"), nil })
-	document.getter("hidden", func(this js.Value) (js.Value, error) { return js.Bool(false), nil })
+	document.getter("visibilityState", func(this js.Value) (js.Value, error) { return js.Str(c.visibility(docOf(this))), nil })
+	document.getter("hidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
 	// [LegacyLenientSetter]: assigning them does nothing
 	lenient := func(this js.Value, v js.Value) error { return nil }
 	document.accessor("fullscreenElement", func(this js.Value) (js.Value, error) { return js.Null, nil }, lenient)

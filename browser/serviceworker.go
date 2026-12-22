@@ -95,7 +95,7 @@ func (c *Context) swClientOf() *swClient {
 // info describes the client as a WindowClient.
 func (cl *swClient) info() any {
 	return nobj([]string{"id", "url", "type", "frameType", "focused", "visibilityState"},
-		cl.id, cl.url, "window", cl.frameType, true, "visible")
+		cl.id, cl.url, "window", cl.frameType, !cl.ctx.page.hidden.Load(), cl.ctx.page.visibility())
 }
 
 // swURLChanged tells the registry the URL of c, if a client, after a

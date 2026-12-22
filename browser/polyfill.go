@@ -160,6 +160,7 @@ func (c *Context) runPolyfill() {
 	c.installWasmNatives(c.native)          // wasm_natives.go
 	c.installNavigationNatives(c.native)    // navigation.go
 	c.installCustomStateNatives(c.native)   // internals.go
+	c.installObserverNatives(c.native)      // observe.go
 	for _, f := range polyfillPrograms {
 		fn, err := c.realm.Run(f.prg)
 		if err != nil {

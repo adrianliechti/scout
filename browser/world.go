@@ -252,6 +252,7 @@ func (c *Context) eventIn(w *Context, ev *js.Object, es *eventState) *js.Object 
 // disposeRealm stops a world's script: its timers, its wrappers, its
 // callbacks.
 func (c *Context) disposeRealm() {
+	c.stopObserving() // observe.go
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
 	c.unmapWrappers()

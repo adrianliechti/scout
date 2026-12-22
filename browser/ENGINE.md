@@ -178,6 +178,26 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
 - Error messages keep Chromium's wording: the class layer, `v8Message`,
   and the engine's own messages.
 
+## Frames and observers
+
+- `rendering.go` makes a document's frames: animation frame callbacks, which
+  all get the frame's time, then the observers of its layout. They lie on a
+  60 Hz grid from the time origin, and one is made only when callbacks or
+  observers wait for it. `Context.addTask` runs Go code from the timer queue.
+- `ResizeObserver` and `IntersectionObserver` (`observers.js`) look at the
+  layout in a frame. `Page.checkLayouts` compares, after every task, the
+  counts of what a layout depends on (`layoutGen`: mutations, sheets, element
+  states, scroll positions, fonts, the viewport, and those of the enclosing
+  documents), so a document at rest makes no frames, whatever changed it.
+  `observe.go` measures boxes and intersections on the layout itself;
+  observers of a page whose layout is slow wait in between (`observeRest`).
+  While animations run they look every few frames, from timers that
+  `Page.WaitIdle` does not wait for (`jsTimer.quiet`).
+- `Page.SetVisible(false)` hides a page, as the desktop app does for the tabs
+  behind and a minimized window: `visibilitychange`, no frames, and after
+  10 s script timers at whole seconds only, unless it plays sound.
+  `testdata/observers` has pages with what Chrome logs for them.
+
 ## What pages see
 
 Scripts that fingerprint the browser compare the surface pages see with

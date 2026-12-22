@@ -1,0 +1,262 @@
+package browser
+
+import (
+	"time"
+
+	"golang.org/x/net/html"
+
+	"github.com/adrianliechti/scout/js"
+)
+
+// A document's rendering updates (HTML's "update the rendering"): at a
+// frame, its animation frame callbacks run, then the observers of its
+// layout (observe.go). Frames are 1/60 s apart, on a grid that starts at
+// the document's time origin, and are only made when something waits for
+// one: callbacks, or observers whose layout may have changed. A hidden
+// page (SetVisible) has none.
+
+// frameInterval is the time between two frames.
+const frameInterval = time.Second / 60
+
+// frameRequest is an animation frame callback; fn is nil once cancelled.
+type frameRequest struct {
+	id int
+	fn callable
+}
+
+type rendering struct {
+	callbacks []frameRequest // for the next frame
+	running   []frameRequest // the current frame's
+	lastID    int
+	timer     int       // the timer of the queued frame (0: none)
+	at        time.Time // and its time
+	ended     time.Time // the end of the last frame
+	rest      time.Duration
+	observing observing // observe.go
+}
+
+// requestFrame queues an animation frame callback and returns its handle.
+func (c *Context) requestFrame(fn callable) int {
+	r := &c.rendering
+	r.lastID++
+	r.callbacks = append(r.callbacks, frameRequest{r.lastID, fn})
+	c.queueFrame(time.Time{})
+	return r.lastID
+}
+
+func (c *Context) cancelFrame(id int) {
+	r := &c.rendering
+	for i := range r.callbacks {
+		if r.callbacks[i].id == id {
+			r.callbacks = append(r.callbacks[:i], r.callbacks[i+1:]...)
+			return
+		}
+	}
+	for i := range r.running {
+		if r.running[i].id == id {
+			r.running[i].fn = nil
+			return
+		}
+	}
+}
+
+// queueFrame has a frame made at the next point of the grid, not before
+// after. A frame that took long leaves the page's other tasks time before
+// the next one.
+func (c *Context) queueFrame(after time.Time) {
+	r := &c.rendering
+	if c.disposed || c.realm == nil || c.page.hidden.Load() && c.worker == nil {
+		return // (SetVisible queues it)
+	}
+	t := time.Now()
+	if e := r.ended.Add(r.rest); e.After(t) {
+		t = e
+	}
+	if after.After(t) {
+		t = after
+	}
+	at := c.timeOrigin.Add((t.Sub(c.timeOrigin)/frameInterval + 1) * frameInterval)
+	if r.timer != 0 {
+		if !r.at.After(at) {
+			return
+		}
+		c.clearTimer(r.timer)
+	}
+	r.at = at
+	r.timer = c.addTask(at, c.runFrame)
+}
+
+// runFrame makes a frame.
+func (c *Context) runFrame() {
+	r := &c.rendering
+	r.timer = 0
+	if c.disposed || c.realm == nil || c.page.hidden.Load() && c.worker == nil {
+		return
+	}
+	if c.worker == nil && c.renderBlocked() { // render_blocking.go
+		c.queueFrame(time.Time{})
+		return
+	}
+	start := time.Now()
+	if c.worker == nil {
+		c.focusFixup() // html_dialog.go
+	}
+	if len(r.callbacks) > 0 {
+		// Every callback gets the frame's time.
+		frame := start.Sub(c.timeOrigin) / frameInterval * frameInterval
+		now := js.Number(float64(frame.Microseconds()/100) / 10)
+		r.running, r.callbacks = r.callbacks, r.running[:0]
+		for i := range r.running {
+			fn := r.running[i].fn
+			if fn == nil {
+				continue
+			}
+			if c.disposed || c.page.pendingNav != nil {
+				break
+			}
+			r.running[i].fn = nil
+			_, _ = c.Call(fn, c.window.Value(), now)
+		}
+		if c.page.pendingNav != nil { // the rest wait for a frame, should the navigation not happen
+			var rest []frameRequest
+			for _, q := range r.running {
+				if q.fn != nil {
+					rest = append(rest, q)
+				}
+			}
+			r.callbacks = append(rest, r.callbacks...)
+		}
+		clear(r.running)
+		r.running = r.running[:0]
+	}
+	c.observeLayout()
+	r.ended = time.Now()
+	r.rest = min(r.ended.Sub(start)/2, frameInterval)
+	if len(r.callbacks) > 0 {
+		c.queueFrame(time.Time{})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Page visibility
+
+// timerThrottleDelay is how long a page is hidden before its timers are
+// throttled, and timerThrottle the interval they then run at, both as in
+// Chrome.
+const (
+	timerThrottleDelay = 10 * time.Second
+	timerThrottle      = time.Second
+)
+
+// visibility is the page's visibilityState.
+func (p *Page) visibility() string {
+	if p.hidden.Load() {
+		return "hidden"
+	}
+	return "visible"
+}
+
+// visibility is the visibilityState of the document d: one that is not
+// shown in a frame is hidden.
+func (c *Context) visibility(d *html.Node) string {
+	if d != c.doc {
+		return "hidden"
+	}
+	return c.page.visibility()
+}
+
+// SetVisible tells the page whether the user can see it: whether it is
+// the selected tab of a window that is not minimized. A page starts
+// visible. A hidden one makes no frames (animation frame callbacks, resize
+// and intersection observers wait until it is visible again), and after a
+// while its timers run once a second, unless it is audible.
+func (p *Page) SetVisible(visible bool) {
+	p.post(func() { p.setHidden(!visible) })
+}
+
+func (p *Page) setHidden(hidden bool) {
+	if p.hidden.Load() == hidden {
+		return
+	}
+	p.hidden.Store(hidden)
+	p.hiddenGen++
+	var docs []*Context
+	if p.ctx != nil {
+		docs = append(docs, p.ctx)
+	}
+	for _, c := range p.frameContexts() {
+		if c.worker == nil {
+			docs = append(docs, c)
+		}
+	}
+	for _, c := range docs {
+		if c.disposed || c.realm == nil {
+			continue
+		}
+		if hidden { // (the user left the tab)
+			c.dispatchSimple(c.window.Value(), "blur", false, false)
+		}
+		if fn := c.helper("visibilityChanged"); fn != nil { // perf.js
+			_, _ = c.Call(fn, js.Undefined)
+		}
+		// (it bubbles to the window)
+		c.dispatchSimple(c.wrap(c.doc), "visibilitychange", true, false)
+		if !hidden && !c.disposed {
+			c.dispatchSimple(c.window.Value(), "focus", false, false)
+		}
+	}
+	if hidden {
+		gen := p.hiddenGen
+		time.AfterFunc(timerThrottleDelay, func() {
+			p.post(func() {
+				if p.hiddenGen == gen {
+					p.throttleTimers(true)
+				}
+			})
+		})
+		return
+	}
+	p.throttleTimers(false)
+	for _, c := range append(docs, p.worldContexts(docs)...) {
+		if r := &c.rendering; !c.disposed && (len(r.callbacks) > 0 || r.observing.on) {
+			c.queueFrame(time.Time{})
+		}
+	}
+}
+
+// throttleTimers has the timers scripts set run at whole seconds only, or
+// at their own times again.
+func (p *Page) throttleTimers(on bool) {
+	if p.throttled == on {
+		return
+	}
+	p.throttled = on
+	cs := p.frameContexts()
+	if p.ctx != nil {
+		cs = append(cs, p.ctx)
+	}
+	for _, c := range append(cs, p.worldContexts(cs)...) {
+		if c.worker == nil {
+			c.retimeTimers()
+		}
+	}
+}
+
+// audible reports whether a media element of the page plays sound.
+func (p *Page) audible() bool {
+	cs := p.frameContexts()
+	if p.ctx != nil {
+		cs = append(cs, p.ctx)
+	}
+	for _, c := range cs {
+		if c.hs == nil {
+			continue
+		}
+		for _, m := range c.hs.media {
+			if m.running && !m.muted && m.volume > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

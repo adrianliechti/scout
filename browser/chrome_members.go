@@ -48,8 +48,8 @@ func (c *Context) installChromeMembers() {
 			return c.rejectedPromise(c.domExceptionValue("InvalidStateError", "Failed to execute 'exitPictureInPicture' on 'Document': There is no Picture-in-Picture element in this document.")), nil
 		})
 		// the prefixed Page Visibility and Fullscreen members
-		d.getter("webkitHidden", constant(js.Bool(false)))
-		d.getter("webkitVisibilityState", constant(js.Str("visible")))
+		d.getter("webkitHidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
+		d.getter("webkitVisibilityState", func(this js.Value) (js.Value, error) { return js.Str(c.visibility(docOf(this))), nil })
 		d.getter("webkitFullscreenEnabled", constant(js.Bool(true)))
 		d.getter("webkitFullscreenElement", null)
 		d.getter("webkitCurrentFullScreenElement", null)

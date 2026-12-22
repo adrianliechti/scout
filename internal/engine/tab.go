@@ -261,10 +261,12 @@ func (t *Tab) Repaint() {
 	t.signal(t.repaint)
 }
 
-// SetHidden suspends painting while a view is offscreen. The view keeps
-// its layers, so the next visible frame can still be incremental.
+// SetHidden suspends painting while a view is offscreen, and tells the page
+// (browser.Page.SetVisible). The view keeps its layers, so the next visible
+// frame can still be incremental.
 func (t *Tab) SetHidden(hidden bool) {
 	t.hidden.Store(hidden)
+	t.page.SetVisible(!hidden)
 	t.signal(t.repaint)
 }
 

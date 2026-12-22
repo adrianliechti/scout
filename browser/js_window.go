@@ -126,14 +126,14 @@ func (c *Context) installWindow() {
 	}
 	_ = w.Set("setTimeout", newFn(vm, "setTimeout", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
-		return js.Int(int64(c.addTimer(fn, d, false, args))), nil
+		return js.Int(int64(c.addScriptTimer(fn, d, false, args))), nil
 	}))
 	_ = w.Set("setInterval", newFn(vm, "setInterval", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
 		if c.liveIntervals >= maxLiveIntervals {
 			return js.Undefined, js.DOMException("QuotaExceededError", "Failed to execute 'setInterval' on 'Window': too many active intervals.")
 		}
-		return js.Int(int64(c.addTimer(fn, d, true, args))), nil
+		return js.Int(int64(c.addScriptTimer(fn, d, true, args))), nil
 	}))
 	clear := func(call *js.Call) (js.Value, error) {
 		c.clearTimer(int(toInt(call.Arg(0))))
@@ -152,24 +152,12 @@ func (c *Context) installWindow() {
 		if !ok {
 			return js.Undefined, js.TypeError("Failed to execute 'requestAnimationFrame' on 'Window': The callback provided as parameter 1 is not a function.")
 		}
-		var id int
-		var wrapped js.Value
-		wrapped = newFn(vm, "", func(*js.Call) (js.Value, error) {
-			if c.renderBlocked() { // render_blocking.go
-				c.rearmTimer(id, wrapped, 16*time.Millisecond)
-				return js.Undefined, nil
-			}
-			c.focusFixup() // the rendering update's focus fixup rule (html_dialog.go)
-			v, err := cb(w.Value(), js.Number(c.now()))
-			if err != nil {
-				return js.Undefined, err // reported like any callback's exception
-			}
-			return v, nil
-		})
-		id = c.addTimer(wrapped, 16*time.Millisecond, false, nil)
-		return js.Int(int64(id)), nil
+		return js.Int(int64(c.requestFrame(cb))), nil // rendering.go
 	}))
-	_ = w.Set("cancelAnimationFrame", newFn(vm, "cancelAnimationFrame", clear))
+	_ = w.Set("cancelAnimationFrame", newFn(vm, "cancelAnimationFrame", func(call *js.Call) (js.Value, error) {
+		c.cancelFrame(int(toInt(call.Arg(0))))
+		return js.Undefined, nil
+	}))
 	_ = w.Set("requestIdleCallback", newFn(vm, "requestIdleCallback", func(call *js.Call) (js.Value, error) {
 		cb, ok := assertFunction(call.Arg(0))
 		if !ok {

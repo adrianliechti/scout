@@ -119,10 +119,10 @@
   tag(PerformanceNavigationTiming, 'PerformanceNavigationTiming');
 
   // ---------------------------------------------------------------- other entry types
-  // The interfaces of Chrome's other entry types. Scout has no frames, so
+  // The interfaces of Chrome's other entry types. Scout does not time its paints, so
   // no paint, largest-contentful-paint, layout-shift, long task or
   // animation frame entry is made (no timing is made up); the
-  // visibility-state entry of the page's initial visibility is.
+  // visibility-state entries of the page are.
   const entryClass = (name, names, parent = PerformanceEntry) => {
     const cls = { [name]: class extends parent { constructor(k) { if (k !== KEY) illegal(); super(KEY); } } }[name];
     getters(cls, names, (r, n) => r[n]);
@@ -156,7 +156,14 @@
   } : {};
   // workers time resources too
   entryClasses.PerformanceServerTiming = plainClass('PerformanceServerTiming', ['name', 'duration', 'description']);
-  const visibilityEntry = isWindow ? newEntry(entryClasses.VisibilityStateEntry, { name: 'visible', entryType: 'visibility-state', startTime: 0, duration: 0 }) : null;
+  const visibilityEntry = (startTime) => newEntry(entryClasses.VisibilityStateEntry, { name: G.document.visibilityState, entryType: 'visibility-state', startTime, duration: 0 });
+  const visibilities = isWindow ? [visibilityEntry(0)] : [];
+  // the page was hidden or shown (rendering.go)
+  N.visibilityChanged = () => {
+    const e = visibilityEntry(N.now());
+    visibilities.push(e);
+    queueEntry(e);
+  };
 
   // ---------------------------------------------------------------- navigation entry
   const nav = {
@@ -462,7 +469,7 @@
     if (t === 'navigation') return isWindow ? [navEntry] : [];
     if (t === 'resource') return resources.slice();
     if (t === 'mark' || t === 'measure') return userTiming.filter((e) => rec(e).entryType === t);
-    if (t === 'visibility-state' && visibilityEntry) return [visibilityEntry];
+    if (t === 'visibility-state') return visibilities.slice();
     return [];
   }
 
@@ -541,7 +548,7 @@
     },
     getEntries() {
       syncResources();
-      return byStart([...(isWindow ? [navEntry, visibilityEntry] : []), ...userTiming, ...resources]);
+      return byStart([...(isWindow ? [navEntry, ...visibilities] : []), ...userTiming, ...resources]);
     },
     getEntriesByType(type) {
       return byStart(entriesOfType(String(type)));

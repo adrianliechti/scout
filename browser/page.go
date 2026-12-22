@@ -80,13 +80,19 @@ type Page struct {
 	// nodes (mutation.go): an observer sees the nodes of every document of
 	// the page that it observes.
 	mutationObservers []*mutationObserver
-	jsDepth           int                       // nesting of Context.guard across the page's realms
-	turn              uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
-	wrappers          map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
-	fragments         map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
-	globals           map[*js.Object]*Context   // realms' global objects (jsruntime.go)
-	proxyFrames       map[*js.Object]*frame     // WindowProxy objects of every realm
-	classOwner        map[*js.Class]*Context    // the realm of each host class
+	// hidden is whether the page is hidden (SetVisible, rendering.go),
+	// hiddenGen counts its changes; throttled: its timers are.
+	hidden      atomic.Bool
+	hiddenGen   int
+	throttled   bool
+	observing   []*Context                // the contexts with observers of their layout (observe.go)
+	jsDepth     int                       // nesting of Context.guard across the page's realms
+	turn        uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
+	wrappers    map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
+	fragments   map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
+	globals     map[*js.Object]*Context   // realms' global objects (jsruntime.go)
+	proxyFrames map[*js.Object]*frame     // WindowProxy objects of every realm
+	classOwner  map[*js.Class]*Context    // the realm of each host class
 
 	viewportW, viewportH int
 	prefersDark          bool
@@ -317,6 +323,7 @@ func (p *Page) run() {
 		p.runDueTimers()
 		p.handlePendingNav()
 		p.endOfTask()
+		p.checkLayouts() // observe.go
 		// the page's turn (firstShare): its queued tasks go first
 		if len(p.first) > 0 && time.Now().Before(p.firstNext) {
 			select {
@@ -771,7 +778,7 @@ func (p *Page) WaitIdle(ctx context.Context, quiet time.Duration) error {
 			loaded = p.loaded
 			inflight = p.inflight
 			if c != nil {
-				if d, ok := c.nextTimerDelay(); ok {
+				if d, ok := c.nextBusyTimer(); ok {
 					pendingTimer = d
 				}
 			}
