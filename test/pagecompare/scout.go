@@ -163,6 +163,9 @@ const snapshotJS = `((scripted) => {
   for (const el of document.querySelectorAll('*')) {
     for (const n of attrNames.call(el)) if (/^on/i.test(n)) removeAttr.call(el, n);
   }
+  // (Chrome turns scripts off in the page's own process only: the frames of
+  // other sites, such as consent dialogs, would run theirs there)
+  for (const f of document.querySelectorAll('iframe')) f.setAttribute('sandbox', '');
   const head = document.head || document.documentElement;
   const base = document.createElement('base');
   base.href = document.baseURI;
