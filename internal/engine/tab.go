@@ -956,6 +956,9 @@ func (t *Tab) paint() {
 				t.signal(t.repaint)
 			}
 		}
+		if f.Deferred {
+			changed = time.Now() // (a new page is about to show)
+		}
 		next := t.frameInterval
 		if time.Since(changed) > idleAfter {
 			next = idleInterval

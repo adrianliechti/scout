@@ -49,7 +49,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 	go func() {
 		defer close(q.done)
 		err := cp.page.DoFirst(func(c *Context) {
-			if c != nil {
+			if c != nil && !(o.Live && c.renderBlocked()) {
 				// the window's scroll position and the layout, before the
 				// frames off the loop give way (they paint meanwhile)
 				if o.Before != nil {

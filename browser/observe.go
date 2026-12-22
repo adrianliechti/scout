@@ -218,7 +218,11 @@ func (c *Context) observeLayout() {
 	}
 	end := time.Now()
 	took := end.Sub(start)
-	o.next = end.Add(min(observeRest*min(took, o.took), observeMaxRest))
+	last := min(took, o.took)
+	if c.mainParser != nil {
+		last = max(took, o.took) // (there is more to come at once)
+	}
+	o.next = end.Add(min(observeRest*last, observeMaxRest))
 	o.took = took
 	if wait := c.animating(); wait > 0 && (o.on || o.frames && wait == observeMoving) && c.rendering.timer == 0 {
 		c.queueFrame(end.Add(wait))

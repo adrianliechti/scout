@@ -44,6 +44,9 @@ type MutationInfo struct {
 func (c *Context) queueMutation(rec mutationRecord) {
 	c.mutationVersion++
 	c.treeVersion++ // DOM changes only (mutationVersion also counts form state)
+	if c.baseCacheVer == c.treeVersion-1 && !changesBase(&rec) {
+		c.baseCacheVer = c.treeVersion
+	}
 	if rec.typ == "childList" {
 		c.childrenChanged(rec.target)
 	}

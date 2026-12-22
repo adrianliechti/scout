@@ -63,10 +63,12 @@ type Page struct {
 	laneRan        [numLanes]time.Duration // the loop's time since both lanes have work
 	idlePeriods    int                     // how many idle periods began, and the end of the last (idle.go)
 	idleEnd        time.Time
-	firstNext      time.Time   // until then the page's queued tasks go before DoFirst's (firstShare)
-	scrollShift    float64     // see Context.ScrollShift
-	userScrolled   time.Time   // when the window last scrolled a viewport (scrollShare)
-	fx             *pageFrames // browsing contexts (frames.go)
+	later          []queuedTask // tasks that wait for the page to be parsed (loop.go)
+	laterRan       time.Time    // when the last of them ran
+	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
+	scrollShift    float64      // see Context.ScrollShift
+	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
+	fx             *pageFrames  // browsing contexts (frames.go)
 	inflight       int
 	loaded         bool
 	idleGen        int
@@ -340,6 +342,7 @@ const (
 // come into view, which a turn of firstShare×d would hold back for a
 // quarter of a second each time. Chrome's scheduler likewise gives
 // rendering priority over the page's timers and loading during a scroll.
+// So it is until a frame shows content of the page: the user waits for it.
 const (
 	scrollShare  = 1
 	scrollTurn   = 16 * time.Millisecond
@@ -366,7 +369,9 @@ func (p *Page) runFirstTask(fn func()) {
 	p.runTask(fn)
 	end := time.Now()
 	share, turn := time.Duration(firstShare), firstTurn
-	if end.Sub(p.userScrolled) < scrollingFor {
+	// a page the user waits for: no frame has shown content yet (timePaint)
+	awaited := p.ctx != nil && len(p.ctx.paintMarks) < 2 && !p.ctx.disposed
+	if awaited || end.Sub(p.userScrolled) < scrollingFor {
 		share, turn = scrollShare, scrollTurn
 	}
 	p.firstNext = end.Add(min(share*end.Sub(start), turn))

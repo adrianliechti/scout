@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,10 @@ const (
 // asideShare: while both lanes have work waiting, laneAside gets the loop
 // once laneMain had asideShare times as long as it.
 const asideShare = 3
+
+// laterWait is how long, while the page is parsed, its queued work goes
+// ahead of a task that can wait (Page.later).
+const laterWait = 250 * time.Millisecond
 
 // queuedTask is a task, and when it was queued.
 type queuedTask struct {
@@ -172,6 +177,20 @@ func (p *Page) runNext() (wait time.Duration, ran bool) {
 		}
 	}
 	waits := func(l lane) bool { return due[l] != nil || !heads[l].IsZero() }
+	later := false
+	if len(p.later) > 0 {
+		at := p.later[0].at
+		if p.ctx == nil || p.ctx.mainParser == nil {
+			// in its turn
+			head := heads[laneMain]
+			later = (head.IsZero() || at.Before(head)) && (due[laneMain] == nil || at.Before(due[laneMain].timers[0].when))
+		} else {
+			later = !waits(laneMain) || start.Sub(at) >= laterWait && start.Sub(p.laterRan) >= laterWait
+		}
+	}
+	if later {
+		due[laneMain], heads[laneMain] = nil, p.later[0].at
+	}
 	l := laneMain
 	both := waits(laneMain) && waits(laneAside)
 	switch {
@@ -194,6 +213,11 @@ func (p *Page) runNext() (wait time.Duration, ran bool) {
 	}
 	if c := due[l]; c != nil {
 		c.runTimer()
+	} else if later && l == laneMain {
+		fn := p.later[0].fn
+		p.later = slices.Delete(p.later, 0, 1)
+		p.runTask(fn)
+		p.laterRan = time.Now()
 	} else {
 		p.runTask(p.tasks.take(l))
 	}

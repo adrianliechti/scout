@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
@@ -309,6 +310,22 @@ func (c *Context) baseURL() *url.URL {
 	c.baseCache, c.baseCacheVer, c.baseCacheFallback = &u, c.treeVersion, fs
 	cp := u
 	return &cp
+}
+
+// changesBase reports whether a change of the DOM can change the document's
+// base URL: what it is of holds a <base>.
+func changesBase(rec *mutationRecord) bool {
+	switch rec.typ {
+	case "characterData":
+		return false
+	case "attributes":
+		return isTag(rec.target, "base")
+	}
+	holds := func(n *html.Node) bool {
+		return n.Type == html.ElementNode && (isTag(n, "base") ||
+			n.FirstChild != nil && findFirst(n, func(n *html.Node) bool { return isTag(n, "base") }) != nil)
+	}
+	return slices.ContainsFunc(rec.added, holds) || slices.ContainsFunc(rec.removed, holds)
 }
 
 func (c *Context) computeBaseURL(fallback *url.URL) *url.URL {
@@ -808,7 +825,8 @@ func (c *Context) queueScriptError(n *html.Node) {
 }
 
 // scriptASAP adds r to the set of scripts that execute as soon as
-// possible: from a task, once downloaded.
+// possible: from a task, once downloaded. While the page is parsed, its
+// parser and style sheets go first, that it shows sooner.
 func (c *Context) scriptASAP(r *scriptRun) {
 	r.delaying = c.delayLoad()
 	run := func() {
@@ -820,7 +838,15 @@ func (c *Context) scriptASAP(r *scriptRun) {
 			c.undelayLoad()
 		}
 	}
-	c.post(func() { c.whenScriptReady(r, run) })
+	c.post(func() {
+		c.whenScriptReady(r, func() {
+			if p := c.page; c == p.ctx && c.mainParser != nil {
+				p.later = append(p.later, queuedTask{run, time.Now()})
+				return
+			}
+			run()
+		})
+	})
 }
 
 // scriptOrdered adds r to the list of scripts that execute in order as

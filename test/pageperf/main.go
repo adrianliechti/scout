@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"flag"
 	"fmt"
+	"image"
 	"log"
 	"math"
 	"net/http"
@@ -44,7 +45,7 @@ type options struct {
 // result is one run of a page.
 type result struct {
 	URL string `json:"url"`
-	// ms from the navigation to its first frame, DOMContentLoaded and load
+	// ms from the navigation to its first frame with content, DOMContentLoaded and load
 	Frame float64 `json:"frame"`
 	DCL   float64 `json:"dcl"`
 	Load  float64 `json:"load"`
@@ -294,11 +295,34 @@ type view struct {
 	loaded chan struct{}
 }
 
+// shows reports whether a frame has anything but the page's background.
+func shows(f browser.CompositorFrame) bool {
+	drawn := func(img *image.RGBA) bool {
+		if img == nil {
+			return false
+		}
+		bg := f.Background
+		for i := 0; i+3 < len(img.Pix); i += 4 * 7 {
+			p := img.Pix[i : i+4]
+			if p[3] > 40 && max(p[0], bg.R)-min(p[0], bg.R)+max(p[2], bg.B)-min(p[2], bg.B) > 12 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, t := range f.Tiles {
+		if drawn(t.Image) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(f.Contents, func(c browser.LayerContent) bool { return drawn(c.Image) })
+}
+
 func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 	v.mu.Lock()
 	v.frames++
 	v.h, v.vw, v.more, v.shift = f.Height, f.ViewportWidth, f.More, s.Shift
-	if v.first.IsZero() && len(f.Tiles) > 0 {
+	if v.first.IsZero() && shows(f) {
 		v.first = time.Now()
 	}
 	v.mu.Unlock()
