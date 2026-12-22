@@ -196,9 +196,9 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		s := &lyStyler{c: c, st: st, old: ly.styles, oldPseudo: ly.pseudo,
 			styles: make(map[*html.Node]lyEntry, len(ly.styles)+16), pseudo: map[cssStyleKey]lyEntry{},
 			refonts: ly.last != nil && ly.last.fonts != fonts}
-		st.pinned = true
+		st.pin()
 		func() {
-			defer func() { st.pinned = false }()
+			defer st.unpin()
 			tree = layout.Layout(root, s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
 		}()
 		ly.layouts++

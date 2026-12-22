@@ -15,6 +15,7 @@ import (
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/adrianliechti/scout/devtools"
 )
 
@@ -67,6 +68,7 @@ func main() {
 // view. The first window paints with renderer (nil: in canvas mode); the
 // windows it opens get renderers of their own.
 func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
+	engine.ManageMemory()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := profileDir()
 	options := func(private bool) browser.Options {

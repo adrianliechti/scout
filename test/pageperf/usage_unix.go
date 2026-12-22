@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bytes"
+	"os"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -15,6 +18,16 @@ func cpuTime() time.Duration {
 		return 0
 	}
 	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
+// rss is the memory this process has resident now, in MB (0: unknown).
+func rss() float64 {
+	data, err := os.ReadFile("/proc/self/statm")
+	if f := bytes.Fields(data); err == nil && len(f) > 1 {
+		n, _ := strconv.Atoi(string(f[1]))
+		return float64(n*os.Getpagesize()) / 1e6
+	}
+	return 0
 }
 
 // peakRSS is the most memory this process had resident, in MB.

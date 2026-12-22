@@ -78,6 +78,9 @@ type cssState struct {
 	formState  bool // a compiled selector reads form state (cssFormFingerprint)
 	layoutSize int  // elements in the last layout (layout.go)
 	pinned     bool // validated for a layout pass (layout.go)
+	// while pinned: the elements that match the start of an @scope, of an
+	// element and its ancestors, the nearest first (cssStartRoots)
+	startRoots map[cssScopeRootsKey][]*html.Node
 	// the elements whose styles were dropped since the last layout began
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
@@ -434,6 +437,11 @@ type cssScope struct {
 	active     []bool
 	sheetEpoch int
 }
+
+// pin has the styles stay valid until unpin: nothing changes meanwhile.
+func (st *cssState) pin() { st.pinned, st.startRoots = true, nil }
+
+func (st *cssState) unpin() { st.pinned, st.startRoots = false, nil }
 
 func (c *Context) cssValidateCache() *cssState {
 	if c.css != nil && c.css.pinned {
@@ -1732,14 +1740,14 @@ func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, t
 			roots = append(roots, r)
 		}
 	} else {
-		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-			if c.cssIsScopeRoot(sc, p, m, top) {
-				roots = append(roots, p)
-			}
+		roots = c.cssStartRoots(sc, n, m, top)
+		if len(roots) == 0 || len(sc.end) == 0 && c.css.pinned {
+			cssSetScope(m, saved)
+			return roots // (nothing worth a memo)
 		}
 	}
 	if len(sc.end) > 0 {
-		out := roots[:0]
+		var out []*html.Node
 		for _, r := range roots {
 			cssSetScope(m, r)
 			limited := false
@@ -1762,6 +1770,37 @@ func (c *Context) cssScopeRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, t
 		m.scopeRoots = map[cssScopeRootsKey][]*html.Node{}
 	}
 	m.scopeRoots[key] = roots
+	return roots
+}
+
+// cssStartRoots returns n and its ancestors that match the start of an
+// @scope, the nearest first. A layout pass, which asks for one element
+// after the other, finds those of n's parent once.
+func (c *Context) cssStartRoots(sc *cssScopeCond, n *html.Node, m *selMatcher, top *html.Node) []*html.Node {
+	if !c.css.pinned || m.host != nil || sc.parent != nil {
+		var roots []*html.Node
+		for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
+			if c.cssIsScopeRoot(sc, p, m, top) {
+				roots = append(roots, p)
+			}
+		}
+		return roots
+	}
+	if n == nil || n.Type != html.ElementNode {
+		return nil
+	}
+	key := cssScopeRootsKey{sc, n}
+	roots, ok := c.css.startRoots[key]
+	if !ok {
+		roots = c.cssStartRoots(sc, n.Parent, m, top)
+		if c.cssIsScopeRoot(sc, n, m, top) {
+			roots = append([]*html.Node{n}, roots...)
+		}
+		if c.css.startRoots == nil {
+			c.css.startRoots = map[cssScopeRootsKey][]*html.Node{}
+		}
+		c.css.startRoots[key] = roots
+	}
 	return roots
 }
 

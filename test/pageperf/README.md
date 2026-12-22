@@ -26,7 +26,8 @@ count.
 | `cpu` | CPU ms until the page settled (`-settle` after its load event) |
 | `scr50`, `scrmax` | ms a scroll step waited for its frame: median and worst (5 s: none came) |
 | `scrcpu` | CPU ms of the scrolling (`-scroll` steps) |
-| `alloc`, `live`, `rss` | MB allocated in all, live after a collection, and the most resident |
+| `alloc`, `live` | MB allocated in all, and live after a collection |
+| `rss`, `rest` | MB the process had resident at most, and has once the page rests (Linux) |
 | `gcs` | garbage collections |
 | `miss` | requests the recording has no answer for: they fail |
 

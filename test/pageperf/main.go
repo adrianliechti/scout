@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"runtime/debug"
 	"runtime/pprof"
 	"slices"
 	"strings"
@@ -55,7 +56,9 @@ type result struct {
 	Alloc float64 `json:"alloc"`
 	Live  float64 `json:"live"`
 	RSS   float64 `json:"rss"`
-	GCs   uint32  `json:"gcs"`
+	// MB resident once the page rests, and its memory is trimmed
+	Rest float64 `json:"rest"`
+	GCs  uint32  `json:"gcs"`
 	// requests answered from the recording, and not
 	Hits   int64 `json:"hits"`
 	Misses int64 `json:"misses"`
@@ -118,7 +121,7 @@ func main() {
 			before[r.URL] = r
 		}
 	}
-	fmt.Printf("%-44s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %4s %5s\n", "page", "frame", "dcl", "load", "cpu", "scr50", "scrmax", "scrcpu", "alloc", "live", "rss", "gcs", "miss")
+	fmt.Printf("%-44s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %4s %5s\n", "page", "frame", "dcl", "load", "cpu", "scr50", "scrmax", "scrcpu", "alloc", "live", "rss", "rest", "gcs", "miss")
 	var results []result
 	for _, u := range urls {
 		var runs []result
@@ -204,7 +207,7 @@ func runChild(u string) (result, error) {
 
 // fields are the numbers of a result, to take medians and sums of.
 func (r *result) fields() []*float64 {
-	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.Alloc, &r.Live, &r.RSS}
+	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.Alloc, &r.Live, &r.RSS, &r.Rest}
 }
 
 func medians(runs []result) result {
@@ -236,7 +239,7 @@ func show(r result, before map[string]result) {
 		name = name[:41] + "..."
 	}
 	line := func(name string, r result) {
-		fmt.Printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.1f %7.1f %7.0f %7.0f %7.1f %7.0f %4d %5d\n", name, r.Frame, r.DCL, r.Load, r.CPU, r.ScrollP50, r.ScrollMax, r.ScrollCPU, r.Alloc, r.Live, r.RSS, r.GCs, r.Misses)
+		fmt.Printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.1f %7.1f %7.0f %7.0f %7.1f %7.0f %7.0f %4d %5d\n", name, r.Frame, r.DCL, r.Load, r.CPU, r.ScrollP50, r.ScrollMax, r.ScrollCPU, r.Alloc, r.Live, r.RSS, r.Rest, r.GCs, r.Misses)
 	}
 	line(name, r)
 	if b, ok := before[r.URL]; ok && b.CPU > 0 {
@@ -246,8 +249,8 @@ func show(r result, before map[string]result) {
 			}
 			return fmt.Sprintf("%+.0f%%", 100*(now-was)/was)
 		}
-		fmt.Printf("%-44s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s\n", "", pct(r.Frame, b.Frame), pct(r.DCL, b.DCL), pct(r.Load, b.Load), pct(r.CPU, b.CPU),
-			pct(r.ScrollP50, b.ScrollP50), pct(r.ScrollMax, b.ScrollMax), pct(r.ScrollCPU, b.ScrollCPU), pct(r.Alloc, b.Alloc), pct(r.Live, b.Live), pct(r.RSS, b.RSS))
+		fmt.Printf("%-44s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s\n", "", pct(r.Frame, b.Frame), pct(r.DCL, b.DCL), pct(r.Load, b.Load), pct(r.CPU, b.CPU),
+			pct(r.ScrollP50, b.ScrollP50), pct(r.ScrollMax, b.ScrollMax), pct(r.ScrollCPU, b.ScrollCPU), pct(r.Alloc, b.Alloc), pct(r.Live, b.Live), pct(r.RSS, b.RSS), pct(r.Rest, b.Rest))
 	}
 }
 
@@ -316,6 +319,7 @@ func measure(o options, url string) (result, error) {
 	if o.mem != "" {
 		runtime.MemProfileRate = 64 << 10
 	}
+	engine.ManageMemory()
 	b := browser.New(browser.Options{Transport: tr})
 	defer b.Close()
 	v := &view{tick: make(chan struct{}, 1), loaded: make(chan struct{})}
@@ -438,7 +442,8 @@ steps:
 	r.Alloc, r.GCs = float64(m.TotalAlloc)/1e6, m.NumGC
 	r.RSS = peakRSS()
 	runtime.GC()
-	runtime.GC()
+	debug.FreeOSMemory()
+	r.Rest = rss()
 	runtime.ReadMemStats(&m)
 	r.Live = float64(m.HeapAlloc) / 1e6
 	if o.heap != "" {

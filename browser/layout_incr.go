@@ -290,8 +290,8 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	}
 	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo,
 		refonts: last.fonts != c.fontsGen()}
-	st.pinned = true
-	defer func() { st.pinned = false }()
+	st.pin()
+	defer st.unpin()
 	if s.refonts {
 		// a web font loaded (or the faces changed): the styles of the
 		// elements whose text it sets take their new fonts, and those
@@ -424,9 +424,9 @@ func (c *Context) lyCheck(tree *layout.Tree, st *cssState, vw, vh, sx, sy float6
 		styles: map[*html.Node]lyEntry{}, pseudo: map[cssStyleKey]lyEntry{}}
 	posDep := ly.posDep
 	ly.posDep = map[*html.Node]bool{}
-	st.pinned = true
+	st.pin()
 	full := layout.Layout(documentElement(c.doc), s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
-	st.pinned = false
+	st.unpin()
 	ly.posDep = posDep
 	if d := layout.Diff(tree, full); d != "" {
 		if lyVerifyFailed != nil {
