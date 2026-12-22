@@ -201,16 +201,45 @@ func (c *Context) scrollRangeY(n *html.Node, my float64) (float64, float64) {
 }
 
 // setElementScroll scrolls an element (the viewport for the root).
-func (c *Context) setElementScroll(n *html.Node, x, y float64) { c.scrollElement(n, x, y, false) }
+func (c *Context) setElementScroll(n *html.Node, x, y float64) {
+	c.scrollElement(n, x, y, scrollByScript)
+}
 
-func (c *Context) scrollElement(n *html.Node, x, y float64, user bool) {
-	if c.isRootScroller(n) {
-		c.scrollViewport(x, y, user)
+func (c *Context) scrollElement(n *html.Node, x, y float64, by scrollKind) {
+	if n == nil || c.isRootScroller(n) {
+		c.scrollViewport(x, y, by)
 		return
 	}
-	mx, my, ok := c.maxScroll(n)
+	x, y, ok := c.clampElementScroll(n, x, y)
 	if !ok {
 		return
+	}
+	stopped := by != scrollStep && c.rendering.smoothScrollOf(n) >= 0
+	if stopped {
+		c.endSmoothScroll(n, true)
+	}
+	ly := c.lyState()
+	if o := ly.scroll.get(n); o[0] == x && o[1] == y {
+		if stopped {
+			c.scrollEnded(n)
+		}
+		return
+	}
+	ly.scroll.set(n, [2]float64{x, y})
+	if !slices.Contains(ly.scrollers, n) {
+		ly.scrollers = append(ly.scrollers, n)
+	}
+	clear(ly.anchors) // (its own, and those in it)
+	c.lyScrolled()
+	c.scrolled(n, by)
+}
+
+// clampElementScroll returns the scroll position of an element nearest to
+// (x, y), if it is a scroll container.
+func (c *Context) clampElementScroll(n *html.Node, x, y float64) (float64, float64, bool) {
+	mx, my, ok := c.maxScroll(n)
+	if !ok {
+		return 0, 0, false
 	}
 	clamp := func(v, lo, hi float64) float64 {
 		if math.IsNaN(v) {
@@ -220,25 +249,14 @@ func (c *Context) scrollElement(n *html.Node, x, y float64, user bool) {
 	}
 	lo, hi := c.scrollRangeX(n, mx)
 	top, bottom := c.scrollRangeY(n, my)
-	x, y = clamp(x, lo, hi), clamp(y, top, bottom)
-	ly := c.lyState()
-	if o := ly.scroll.get(n); o[0] == x && o[1] == y {
-		return
-	}
-	ly.scroll.set(n, [2]float64{x, y})
-	if !slices.Contains(ly.scrollers, n) {
-		ly.scrollers = append(ly.scrollers, n)
-	}
-	clear(ly.anchors) // (its own, and those in it)
-	c.lyScrolled()
-	c.scrolled(n, user)
+	return clamp(x, lo, hi), clamp(y, top, bottom), true
 }
 
 // scrollIntoView scrolls the viewport (and scroll containers) so that n is
 // visible, aligned as block and inline say ("start", "center", "end",
-// "nearest").
-func (c *Context) scrollIntoView(n *html.Node, block, inline string) {
-	c.scrollIntoViewIn(n, block, inline, false)
+// "nearest"), with a ScrollBehavior.
+func (c *Context) scrollIntoView(n *html.Node, block, inline, behavior string) {
+	c.scrollIntoViewIn(n, block, inline, behavior, false)
 }
 
 // scrollEdges returns the scroll-margin (prefix "scroll-margin-") or
@@ -278,7 +296,7 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 // container (or the viewport) when nearestOnly is set (container:
 // "nearest"). The target's scroll-margin widens it and each scroller's
 // scroll-padding narrows its scrollport.
-func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOnly bool) {
+func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, nearestOnly bool) {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
@@ -310,9 +328,12 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 		}
 		return pos
 	}
-	// the target's box, widened by its scroll-margin
+	// the target's box, widened by its scroll-margin, where the smooth
+	// scrolls of the scrollers in it bring it
+	var ahead [2]float64
 	target := func() layout.Rect {
 		r := t.BoundingRect(n)
+		r.X, r.Y = r.X-ahead[0], r.Y-ahead[1]
 		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
 		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
 	}
@@ -371,7 +392,13 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 		hx, hy := axes(a.Style)
 		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], hx)
 		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], hy)
-		c.setElementScroll(an, nx, ny)
+		smooth := c.scrollsSmoothly(an, behavior)
+		if smooth {
+			if ex, ey, ok := c.clampElementScroll(an, nx, ny); ok {
+				ahead[0], ahead[1] = ahead[0]+ex-sx, ahead[1]+ey-sy
+			}
+		}
+		c.scrollTo(an, nx, ny, behavior)
 		if nearestOnly {
 			return
 		}
@@ -389,11 +416,11 @@ func (c *Context) scrollIntoViewIn(n *html.Node, block, inline string, nearestOn
 		rootSt = t.Root.Style // (with the body's writing mode)
 	}
 	hx, hy := axes(rootSt)
-	c.scrollViewportTo(alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy))
+	c.scrollTo(documentElement(c.doc), alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
 }
 
 // ScrollIntoView scrolls n into view if needed (CDP
-// DOM.scrollIntoViewIfNeeded, before clicks).
+// DOM.scrollIntoViewIfNeeded, before clicks), at once.
 func (c *Context) ScrollIntoView(n *html.Node) {
 	if n != nil && n.Type == html.TextNode {
 		n = n.Parent
@@ -401,7 +428,7 @@ func (c *Context) ScrollIntoView(n *html.Node) {
 	if n == nil || n.Type != html.ElementNode {
 		return
 	}
-	c.scrollIntoView(n, "if-needed", "if-needed")
+	c.scrollIntoView(n, "if-needed", "if-needed", "instant")
 }
 
 // installElementGeometry defines the CSSOM View members of Element.
@@ -458,7 +485,7 @@ func (c *Context) installElementGeometry(elem *class) {
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		x, _ := c.elementScroll(n)
-		c.setElementScroll(n, x, finite(v))
+		c.scrollTo(n, x, finite(v), "auto")
 		return nil
 	})
 	elem.accessor("scrollLeft", func(this js.Value) (js.Value, error) {
@@ -467,28 +494,28 @@ func (c *Context) installElementGeometry(elem *class) {
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		_, y := c.elementScroll(n)
-		c.setElementScroll(n, finite(v), y)
+		c.scrollTo(n, finite(v), y, "auto")
 		return nil
 	})
-	scrollArgs := func(call *js.Call, name string, rel bool) (float64, float64, bool) {
+	scrollArgs := func(call *js.Call, name string, rel bool) (float64, float64, string, bool) {
 		n := c.thisElement(call.This())
 		x, y := c.elementScroll(n)
 		if call.Len() >= 2 {
 			dx, dy := finite(call.Args()[0]), finite(call.Args()[1])
 			if rel {
-				return x + dx, y + dy, true
+				return x + dx, y + dy, "auto", true
 			}
-			return dx, dy, true
+			return dx, dy, "auto", true
 		}
 		opt := call.Arg(0)
 		if isNullish(opt) {
-			return x, y, true
+			return x, y, "auto", true
 		}
 		o, ok := asObj(opt)
 		if !ok {
 			c.throwType("Failed to execute '" + name + "' on 'Element': The provided value is not of type 'ScrollToOptions'.")
 		}
-		checkScrollBehavior(c, o, name, "Element")
+		behavior := scrollBehavior(c, o, name, "Element")
 		nx, ny := x, y
 		if v := jsGet(o, "left"); !v.IsUndefined() {
 			nx = finite(v)
@@ -502,24 +529,24 @@ func (c *Context) installElementGeometry(elem *class) {
 				ny += y
 			}
 		}
-		return nx, ny, true
+		return nx, ny, behavior, true
 	}
 	for _, name := range []string{"scroll", "scrollTo", "scrollBy"} {
 		name := name
 		elem.method(name, func(call *js.Call) (js.Value, error) {
 			return c.scrollPromise(func() {
-				if x, y, ok := scrollArgs(call, name, name == "scrollBy"); ok {
-					c.setElementScroll(c.thisElement(call.This()), x, y)
+				if x, y, behavior, ok := scrollArgs(call, name, name == "scrollBy"); ok {
+					c.scrollTo(c.thisElement(call.This()), x, y, behavior)
 				}
 			})
 		})
 	}
 	elem.method("scrollIntoView", func(call *js.Call) (js.Value, error) {
 		return c.scrollPromise(func() {
-			block, inline, nearest := "start", "nearest", false
+			block, inline, behavior, nearest := "start", "nearest", "auto", false
 			arg := call.Arg(0)
 			if o, ok := asObj(arg); ok {
-				checkScrollBehavior(c, o, "scrollIntoView", "Element")
+				behavior = scrollBehavior(c, o, "scrollIntoView", "Element")
 				if v := jsGet(o, "block"); !v.IsUndefined() {
 					block = toStr(v)
 				}
@@ -538,15 +565,15 @@ func (c *Context) installElementGeometry(elem *class) {
 				// false; null and undefined are an empty dictionary
 				block = "end"
 			}
-			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, nearest)
+			c.scrollIntoViewIn(c.thisElement(call.This()), block, inline, behavior, nearest)
 		})
 	})
 	elem.method("scrollIntoViewIfNeeded", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		if call.Len() == 0 || call.Arg(0).IsUndefined() || call.Arg(0).Truthy() {
-			c.scrollIntoView(n, "if-needed", "if-needed")
+			c.scrollIntoView(n, "if-needed", "if-needed", "auto")
 		} else {
-			c.scrollIntoView(n, "nearest", "nearest")
+			c.scrollIntoView(n, "nearest", "nearest", "auto")
 		}
 		return js.Undefined, nil
 	})

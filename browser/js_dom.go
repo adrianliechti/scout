@@ -2643,6 +2643,10 @@ func (c *Context) documentWrite(d *html.Node, markup string) {
 	if c.xmlDocs.get(d) {
 		c.throwDOM("InvalidStateError", "Failed to execute 'write' on 'Document': Only HTML documents support write().")
 	}
+	if m := c.mainWorld; m != nil {
+		m.documentWrite(d, markup)
+		return
+	}
 	if c.scriptParser != nil {
 		c.scriptParserWrite(markup) // after document.open() (docwrite.go)
 		return

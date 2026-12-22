@@ -125,6 +125,7 @@ type docState struct {
 	mimeType  string
 	disposed  bool
 
+	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)
 	paintMarks []paintMark // the first frames a window showed (timePaint)
 
 	iterationEvents bool // someone listens for animationiteration (cssAnimListen)

@@ -29,6 +29,10 @@ func (c *Context) documentOpen(d *html.Node) {
 	if d != c.doc || c.disposed {
 		return
 	}
+	if m := c.mainWorld; m != nil {
+		m.documentOpen(d) // (the document's life is its page's)
+		return
+	}
 	// A script run by an active parser: open() does nothing.
 	if (c.mainParser != nil && c.mainParser.scriptDepth > 0) || (c.scriptParser != nil && c.scriptParser.lp.scriptDepth > 0) {
 		return
@@ -94,6 +98,10 @@ func (c *Context) documentClose(d *html.Node) {
 		if c.xmlDocs.get(d) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'close' on 'Document': Only HTML documents support close().")
 		}
+	}
+	if m := c.mainWorld; m != nil && d == c.doc {
+		m.documentClose(d)
+		return
 	}
 	s := c.scriptParser
 	if d != c.doc || s == nil || s.closed {

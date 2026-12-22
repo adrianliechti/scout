@@ -1,0 +1,28 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:0}#a{height:300px;width:300px;overflow:auto;position:absolute;top:3000px}#b{height:3000px;width:200px;position:relative}#c{position:absolute;top:2000px;height:20px}#x{height:100px;width:100px;overflow:auto;scroll-behavior:smooth}#x div{height:1000px}</style><div id=x><div></div></div><div id=a><div id=b><div id=c>in</div></div></div><div id=top style="height:9000px">x</div><div id=z style="position:absolute;top:5000px">z</div>
+<script type="text/plain" id=check>
+(async () => {
+  // where smooth scrolls end, whether they moved at once, their scrollend events and promises
+  const out = [], frame = () => new Promise(requestAnimationFrame), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const rest = async (get) => { let p = get(), n = 0; while (n < 12) { await frame(); if (get() === p) n++; else n = 0; p = get(); } return p; };
+  const Y = () => scrollY, zero = async () => { scrollTo({ top: 0, behavior: 'instant' }); a.scrollTo({ top: 0, behavior: 'instant' }); await wait(120); };
+  const run = async (name, go, get = Y) => { await zero(); const before = get(); let ends = 0; const e = () => { ends++; }; document.addEventListener('scrollend', e, true); await go(); const mid = get(); const end = await rest(get); document.removeEventListener('scrollend', e, true); out.push(name + ': ' + (mid === before ? 'later' : 'moved') + ' end ' + end + ' ends ' + ends); };
+  await run('again each frame', async () => { for (let i = 0; i < 20; i++) { scrollTo({ top: 900, behavior: 'smooth' }); await frame(); } });
+  await run('by twice', async () => { scrollBy({ top: 400, behavior: 'smooth' }); scrollBy({ top: 400, behavior: 'smooth' }); });
+  await run('noop', async () => { scrollTo({ top: 0, behavior: 'smooth' }); });
+  await run('past end', async () => { scrollTo({ top: 1e6, behavior: 'smooth' }); });
+  await run('nested into', async () => { c.scrollIntoView({ behavior: 'smooth' }); });
+  out.push('nested inner ' + a.scrollTop);
+  await run('css smooth element', async () => { x.scrollTop = 500; }, () => x.scrollTop);
+  document.documentElement.style.scrollBehavior = 'smooth';
+  await run('fragment', async () => { location.hash = 'z'; });
+  await run('html top', async () => { document.documentElement.scrollTop = 800; });
+  document.documentElement.style.scrollBehavior = '';
+  document.body.style.scrollBehavior = 'smooth';
+  await run('on body', async () => { scrollTo(0, 800); });
+  document.body.style.scrollBehavior = '';
+  const p = scrollTo({ top: 300, behavior: 'smooth' }); out.push('promise ' + JSON.stringify(await p) + ' at ' + scrollY);
+  const q = scrollTo({ top: 3000, behavior: 'smooth' }); await wait(100); scrollTo({ top: 0, behavior: 'smooth' }); out.push('interrupted ' + JSON.stringify(await q));
+  await zero(); scrollTo({ top: 3000, behavior: 'smooth' }); await wait(250); const was = scrollY; document.getElementById('top').style.marginTop = '1000px'; out.push('on its way ' + (was > 0 && was < 3000) + ' end ' + await rest(Y));
+  return out.join('\n');
+})()
+</script>

@@ -735,7 +735,7 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		top, bottom := c.scrollRangeY(p, my)
 		nx, ny := math.Min(math.Max(x+dx, lo), hi), math.Min(math.Max(y+dy, top), bottom)
 		if nx != x || ny != y {
-			c.scrollElement(p, nx, ny, true)
+			c.scrollElement(p, nx, ny, scrollByUser)
 			return
 		}
 	}
@@ -750,7 +750,7 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 		return
 	}
 	sx, sy := c.windowScroll()
-	c.scrollViewport(sx+dx, sy+dy, true)
+	c.scrollViewport(sx+dx, sy+dy, scrollByUser)
 }
 
 // ViewportUserScrolls reports whether the user may scroll the viewport

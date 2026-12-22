@@ -34,6 +34,7 @@ type rendering struct {
 	// scrollend comes when it rests (scroll.go)
 	scrolls   []scrollEvent
 	scrolling []*html.Node
+	smooth    []*smoothScroll // scroll_smooth.go
 	rest      time.Duration
 	observing observing // observe.go
 }
@@ -109,6 +110,7 @@ func (c *Context) runFrame() {
 	start := time.Now()
 	if c.worker == nil {
 		c.focusFixup() // html_dialog.go
+		c.stepSmoothScrolls(start)
 		c.runScrollSteps()
 	}
 	if len(r.callbacks) > 0 {
@@ -149,7 +151,7 @@ func (c *Context) runFrame() {
 
 // pending reports whether something waits for a frame.
 func (r *rendering) pending() bool {
-	return len(r.callbacks) > 0 || len(r.scrolls) > 0 || len(r.scrolling) > 0
+	return len(r.callbacks) > 0 || len(r.scrolls) > 0 || len(r.scrolling) > 0 || len(r.smooth) > 0
 }
 
 // ---------------------------------------------------------------------------

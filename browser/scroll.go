@@ -72,7 +72,7 @@ func (c *Context) ScrollViewportTo(x, y float64) {
 		c.restoreReloadScroll(false)
 		return
 	}
-	c.scrollViewport(x, y, true)
+	c.scrollViewport(x, y, scrollByUser)
 }
 
 // ScrollShift returns how far scroll anchoring moved the page's viewport
@@ -109,10 +109,32 @@ func (c *Context) restoreReloadScroll(final bool) {
 }
 
 // scrollViewportTo moves the viewport to (x, y).
-func (c *Context) scrollViewportTo(x, y float64) { c.scrollViewport(x, y, false) }
+func (c *Context) scrollViewportTo(x, y float64) { c.scrollViewport(x, y, scrollByScript) }
 
-func (c *Context) scrollViewport(x, y float64, user bool) {
+func (c *Context) scrollViewport(x, y float64, by scrollKind) {
 	c.reloadScroll = nil // a new user or script scroll takes precedence
+	x, y = c.clampViewportScroll(x, y)
+	stopped := by != scrollStep && c.rendering.smoothScrollOf(c.doc) >= 0
+	if stopped {
+		c.endSmoothScroll(c.doc, true)
+	}
+	s := c.scrollState()
+	if x == s.x && y == s.y { // no movement, no event
+		if stopped {
+			c.scrollEnded(c.doc)
+		}
+		return
+	}
+	s.x, s.y = x, y
+	if c.ly != nil {
+		delete(c.ly.anchors, nil)
+	}
+	c.scrolled(c.doc, by)
+}
+
+// clampViewportScroll returns the scroll position of the viewport nearest
+// to (x, y).
+func (c *Context) clampViewportScroll(x, y float64) (float64, float64) {
 	clamp := func(v float64) float64 {
 		if math.IsNaN(v) || v < 0 {
 			return 0
@@ -122,28 +144,17 @@ func (c *Context) scrollViewport(x, y float64, user bool) {
 		}
 		return v
 	}
-	lo := 0.0
 	if root := documentElement(c.doc); root != nil {
 		// not beyond the document's end (its start, leftwards, where its
 		// scroll origin is at the right)
 		mx, my, _ := c.maxScroll(root)
-		lo, mx = c.scrollRangeX(root, mx)
+		lo, mx := c.scrollRangeX(root, mx)
 		if math.IsNaN(x) {
 			x = 0
 		}
-		x, y = math.Min(math.Max(x, lo), mx), math.Min(clamp(y), my)
-	} else {
-		x, y = clamp(x), clamp(y)
+		return math.Min(math.Max(x, lo), mx), math.Min(clamp(y), my)
 	}
-	s := c.scrollState()
-	if x == s.x && y == s.y {
-		return // no movement, no event
-	}
-	s.x, s.y = x, y
-	if c.ly != nil {
-		delete(c.ly.anchors, nil)
-	}
-	c.scrolled(c.doc, user)
+	return clamp(x), clamp(y)
 }
 
 // scrollEvent is a scroll or scrollend event the next frame fires.
@@ -155,25 +166,35 @@ type scrollEvent struct {
 // scrolled notes that an element (or the document: the viewport)
 // scrolled, for the events of the next frame. A script's scroll, or a
 // layout's, ends at once, the user's when a frame passes without another.
-func (c *Context) scrolled(target *html.Node, user bool) {
+func (c *Context) scrolled(target *html.Node, by scrollKind) {
 	c.cvFrame()
 	r := &c.rendering
 	if !c.rendersFrames() {
 		return
 	}
-	add := func(typ string) {
-		if e := (scrollEvent{target, typ}); !slices.Contains(r.scrolls, e) {
-			r.scrolls = append(r.scrolls, e)
-		}
-	}
-	add("scroll")
+	c.queueScrollEvent(target, "scroll")
 	switch {
-	case !user:
-		add("scrollend")
-	case !slices.Contains(r.scrolling, target):
+	case by == scrollByScript:
+		c.scrollEnded(target)
+	case by == scrollByUser && !slices.Contains(r.scrolling, target):
 		r.scrolling = append(r.scrolling, target)
 	}
 	c.queueFrame(time.Time{})
+}
+
+// scrollEnded has the next frame fire a scrollend event.
+func (c *Context) scrollEnded(target *html.Node) {
+	if c.rendering.smoothScrollOf(target) >= 0 || !c.rendersFrames() {
+		return // (a layout moved what is still on its way)
+	}
+	c.queueScrollEvent(target, "scrollend")
+	c.queueFrame(time.Time{})
+}
+
+func (c *Context) queueScrollEvent(target *html.Node, typ string) {
+	if e := (scrollEvent{target, typ}); !slices.Contains(c.rendering.scrolls, e) {
+		c.rendering.scrolls = append(c.rendering.scrolls, e)
+	}
 }
 
 // runScrollSteps fires the scroll events of a frame (the document's bubble
@@ -339,7 +360,10 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 		if to := [2]float64{math.Min(math.Max(o[0], x0), x1), math.Min(math.Max(y, y0), y1)}; to != o {
 			ly.scroll.set(n, to)
 			moved = true
-			c.scrolled(n, false)
+			if y != o[1] {
+				c.smoothScrollMoved(n, to[1])
+			}
+			c.scrolled(n, scrollByScript)
 		}
 	}
 	if moved {
@@ -365,7 +389,10 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 			if moved != 0 && c == c.page.ctx {
 				c.page.scrollShift += ny - y
 			}
-			c.scrolled(c.doc, false)
+			if moved != 0 {
+				c.smoothScrollMoved(c.doc, ny)
+			}
+			c.scrolled(c.doc, scrollByScript)
 		}
 	}
 	return tree
@@ -400,24 +427,24 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 		return f
 	}
 	// target reads scroll(x, y) or scroll({left, top}) relative to (bx, by).
-	target := func(call *js.Call, name string, bx, by float64, rel bool) (float64, float64, bool) {
+	target := func(call *js.Call, name string, bx, by float64, rel bool) (float64, float64, string, bool) {
 		x, y := c.windowScroll()
 		if call.Len() >= 2 {
 			dx, dy := finite(call.Args()[0]), finite(call.Args()[1])
 			if rel {
-				return x + dx, y + dy, true
+				return x + dx, y + dy, "auto", true
 			}
-			return dx, dy, true
+			return dx, dy, "auto", true
 		}
 		opt := call.Arg(0)
 		if isNullish(opt) {
-			return x, y, call.Len() > 0 || rel
+			return x, y, "auto", call.Len() > 0 || rel
 		}
 		o, ok := asObj(opt)
 		if !ok {
 			c.throwType("Failed to execute '" + name + "' on 'Window': The provided value is not of type 'ScrollToOptions'.")
 		}
-		checkScrollBehavior(c, o, name, "Window")
+		behavior := scrollBehavior(c, o, name, "Window")
 		nx, ny := bx, by
 		if rel {
 			nx, ny = x, y
@@ -436,7 +463,7 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 				ny = finite(v)
 			}
 		}
-		return nx, ny, true
+		return nx, ny, behavior, true
 	}
 	scrollTo := func(name string) func(*js.Call) (js.Value, error) {
 		return func(call *js.Call) (js.Value, error) {
@@ -445,8 +472,8 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 					c.throwType("Illegal invocation")
 				}
 				x, y := c.windowScroll()
-				if nx, ny, ok := target(call, name, x, y, false); ok {
-					c.scrollViewportTo(nx, ny)
+				if nx, ny, behavior, ok := target(call, name, x, y, false); ok {
+					c.scrollTo(documentElement(c.doc), nx, ny, behavior)
 				}
 			})
 		}
@@ -459,8 +486,8 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 				c.throwType("Illegal invocation")
 			}
 			x, y := c.windowScroll()
-			if nx, ny, ok := target(call, "scrollBy", x, y, true); ok {
-				c.scrollViewportTo(nx, ny)
+			if nx, ny, behavior, ok := target(call, "scrollBy", x, y, true); ok {
+				c.scrollTo(documentElement(c.doc), nx, ny, behavior)
 			}
 		})
 	}))
@@ -479,10 +506,14 @@ func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string
 
 // scrollPromise runs the steps of a scroll method (scroll, scrollTo,
 // scrollBy, scrollIntoView) and returns its promise, as Chrome does:
-// resolved with {interrupted: false} once the (instant) scroll is done,
-// rejected with what the steps threw (an argument that is no dictionary).
+// resolved with {interrupted: false} once the scroll is done, or true when
+// another took its place, rejected with what the steps threw (an argument
+// that is no dictionary).
 func (c *Context) scrollPromise(steps func()) (v js.Value, err error) {
+	w, outer := &scrollWait{}, c.scrollWait
+	c.scrollWait = w
 	defer func() {
+		c.scrollWait = outer
 		if r := recover(); r != nil {
 			t, ok := r.(*jsport.HostThrow)
 			if !ok {
@@ -492,19 +523,24 @@ func (c *Context) scrollPromise(steps func()) (v js.Value, err error) {
 		}
 	}()
 	steps()
-	o := c.realm().NewObject()
-	_ = o.Set("interrupted", js.False)
-	return c.resolvedPromise(o.Value()), nil
+	if w.left == 0 {
+		return c.resolvedPromise(c.scrollResult(false)), nil
+	}
+	p, resolve, _ := c.realm().NewPromise()
+	w.resolve = func(v js.Value) { resolve(v) }
+	return p.Value(), nil
 }
 
-// checkScrollBehavior throws for a ScrollOptions dictionary o whose
-// behavior is no ScrollBehavior.
-func checkScrollBehavior(c *Context, o *js.Object, method, iface string) {
+// scrollBehavior returns the behavior of a ScrollOptions dictionary o, and
+// throws if it is no ScrollBehavior.
+func scrollBehavior(c *Context, o *js.Object, method, iface string) string {
 	if b := jsGet(o, "behavior"); !b.IsUndefined() {
 		switch v := toStr(b); v {
 		case "auto", "instant", "smooth":
+			return v
 		default:
 			c.throwType("Failed to execute '" + method + "' on '" + iface + "': Failed to read the 'behavior' property from 'ScrollOptions': The provided value '" + v + "' is not a valid enum value of type ScrollBehavior.")
 		}
 	}
+	return "auto"
 }

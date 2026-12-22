@@ -928,9 +928,9 @@ func (c *Context) scrollToFragment() {
 	c.target = el
 	switch {
 	case el != nil:
-		c.scrollIntoView(el, "start", "nearest")
+		c.scrollIntoView(el, "start", "nearest", "auto")
 	case top:
-		c.scrollViewportTo(0, 0)
+		c.scrollTo(documentElement(c.doc), 0, 0, "auto")
 	}
 }
 
