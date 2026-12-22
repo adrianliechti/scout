@@ -1079,7 +1079,7 @@
         const tainted = urls.some((u) => !localScheme(u) && originOf(u) !== origin);
         let type = 'basic';
         let list = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
-        if (tainted) {
+        if (tainted && !(r.mode === 'cors' && N.corsDisabled())) {
           if (r.mode === 'same-origin') throw failed();
           if (r.mode === 'no-cors') {
             unseen();

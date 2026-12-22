@@ -215,7 +215,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	}
 	request := resourceRequest{
 		url: u, method: str("method", "GET"), headers: headers, body: body,
-		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c,
+		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
 		noCookie: creds == "omit" || creds == "same-origin" && cross,
 		redirect: str("redirect", "follow"), cors: cors,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
@@ -224,7 +224,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	// origin against the new URL) and widens Sec-Fetch-Site.
 	page := c.page
 	request.onRedirect = func(req *http.Request, via []*http.Request) error {
-		if cors != nil && len(via) > 0 && req.Response != nil {
+		if cors != nil && !page.b.corsDisabled() && len(via) > 0 && req.Response != nil {
 			// a redirect of another origin is a response to check, too
 			prev := via[len(via)-1]
 			if urlOrigin(prev.URL) != cors.origin {
@@ -382,6 +382,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 	// documentOrigin is the origin requests are made with: the document's,
 	// which its URL does not tell for srcdoc, blank and sandboxed ones.
 	_ = n.Set("documentOrigin", newFn(vm, "documentOrigin", func(*js.Call) (js.Value, error) { return js.Str(c.origin()), nil }))
+	_ = n.Set("corsDisabled", newFn(vm, "corsDisabled", func(*js.Call) (js.Value, error) { return js.Bool(c.page.b.corsDisabled()), nil }))
 	_ = n.Set("request", newFn(vm, "request", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
 		req, timeout := c.buildRequest(spec)
@@ -605,6 +606,10 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 		headers.Set("Referer", r.referrer)
 	}
 	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, Type: r.typ, Time: time.Now()})
+	if p.b.opts.ContentBlocker.blocks(&r, r.url) {
+		p.emit(RequestFinishedEvent{ID: id, Err: errBlocked, Time: time.Now()})
+		return nil, errBlocked
+	}
 	if r.url.Scheme != "http" && r.url.Scheme != "https" {
 		err := errors.New("unsupported URL scheme " + r.url.Scheme)
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
@@ -624,6 +629,21 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	hreq.Header = headers
 	client := *p.b.client
 	client.Timeout = 0 // a stream lives until ctx is cancelled
+	if blocker := p.b.opts.ContentBlocker; blocker != nil {
+		redirect := client.CheckRedirect
+		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if blocker.blocks(&r, next.URL) {
+				return errBlocked
+			}
+			if redirect != nil {
+				return redirect(next, via)
+			}
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		}
+	}
 	if r.noCookie {
 		client.Jar = nil
 	}

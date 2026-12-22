@@ -25,7 +25,7 @@ import (
 // windows visited (private windows' are not recorded), as Chrome keeps
 // it. Each committed top-level navigation to a web page or a file is a
 // visit, whose title is its document's (see engine.Recorder). Visits are
-// kept for historyAge. History keeps the favicons of the sites visited
+// kept for the selected period. History keeps the favicons of the sites visited
 // too, as Safari does, to show them beside the pages.
 //
 // The History file of the profile keeps them, one JSON record a line,
@@ -44,6 +44,7 @@ type history struct {
 	file   *os.File          // appended to (nil: none, or after an error)
 	lines  int               // in the file
 	now    func() time.Time
+	age    time.Duration // zero keeps visits until manually cleared
 }
 
 // visit is a visit to a page.
@@ -77,7 +78,11 @@ const maxFavicon = 16 << 10
 
 // openHistory reads the History file of the profile in dir ("": none).
 func openHistory(dir string) *history {
-	h := &history{now: time.Now, icons: map[string][]byte{}}
+	return openHistoryWithAge(dir, historyAge)
+}
+
+func openHistoryWithAge(dir string, age time.Duration) *history {
+	h := &history{now: time.Now, icons: map[string][]byte{}, age: age}
 	if dir == "" {
 		return h
 	}
@@ -105,8 +110,9 @@ func (h *history) load() {
 		log.Printf("history: %v", err)
 		return // (rather than replace what it could not read)
 	}
+	n := len(h.visits)
 	h.expire()
-	if h.lines > 2*(len(h.visits)+len(h.icons))+1000 || h.lines > 0 && len(h.visits) == 0 {
+	if n != len(h.visits) || h.lines > 2*(len(h.visits)+len(h.icons))+1000 || h.lines > 0 && len(h.visits) == 0 {
 		h.rewrite()
 	}
 	if h.file == nil {
@@ -140,9 +146,23 @@ func (h *history) apply(r historyRecord) {
 	}
 }
 
-// expire drops the visits older than historyAge.
+func (h *history) setAge(age time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.age = age
+	n := len(h.visits)
+	h.expire()
+	if len(h.visits) != n && h.file != nil {
+		h.rewrite()
+	}
+}
+
+// expire drops visits older than the selected period.
 func (h *history) expire() {
-	old := h.now().Add(-historyAge)
+	if h.age == 0 {
+		return
+	}
+	old := h.now().Add(-h.age)
 	i, _ := slices.BinarySearchFunc(h.visits, old, func(v visit, t time.Time) int { return v.Time.Compare(t) })
 	if i > 0 {
 		h.visits = slices.Delete(h.visits, 0, i)
@@ -322,10 +342,10 @@ func dayOf(t time.Time) string { return t.Local().Format(time.DateOnly) }
 func (h *history) suggest(seq uint64, text string) engine.Suggestions {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	old := h.now().Add(-historyAge)
+	old := h.now().Add(-h.age)
 	out := engine.Suggest(seq, text, func(yield func(engine.Suggestion) bool) {
 		for _, v := range slices.Backward(h.visits) {
-			if !v.Time.Before(old) && !yield(engine.Suggestion{URL: v.URL, Title: v.Title}) {
+			if (h.age == 0 || !v.Time.Before(old)) && !yield(engine.Suggestion{URL: v.URL, Title: v.Title}) {
 				break
 			}
 		}

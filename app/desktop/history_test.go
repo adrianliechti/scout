@@ -211,3 +211,27 @@ func TestHistorySuggestions(t *testing.T) {
 		t.Errorf("suggestions after clearing: %+v", got)
 	}
 }
+
+func TestHistoryRetention(t *testing.T) {
+	dir := t.TempDir()
+	h := openHistoryWithAge(dir, 0)
+	h.now = func() time.Time { return time.Now().Add(-400 * 24 * time.Hour) }
+	h.Visit("https://old.example/", "old")
+	h.now = time.Now
+	h.Visit("https://recent.example/", "recent")
+	h.close()
+	h = openHistoryWithAge(dir, 0)
+	if len(h.visits) != 2 {
+		t.Fatalf("manual retention lost a visit: %v", h.visits)
+	}
+	h.setAge(24 * time.Hour)
+	if len(h.visits) != 1 || h.visits[0].Title != "recent" {
+		t.Errorf("new retention did not apply immediately: %v", h.visits)
+	}
+	h.close()
+	h = openHistoryWithAge(dir, 0)
+	defer h.close()
+	if len(h.visits) != 1 || h.visits[0].Title != "recent" {
+		t.Errorf("expired visit reappeared after restart: %v", h.visits)
+	}
+}

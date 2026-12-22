@@ -43,6 +43,7 @@ flags:`)
 	port := fs.Int("port", 0, "listen on this port of the -addr host (chromedriver's flag)")
 	urlBase := fs.String("url-base", "", "path prefix of every endpoint, e.g. /wd/hub")
 	maxSessions := fs.Int("max-sessions", 0, "maximum number of concurrent sessions (0: no limit)")
+	config := fs.String("config", "", configHelp)
 	ua := fs.String("user-agent", "", "default user agent (default: scout.UserAgent, Chrome on macOS)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	viewport := fs.String("viewport", "1920x1080", "default viewport (window) size WxH")
@@ -86,6 +87,7 @@ flags:`)
 	srv := webdriver.NewServer(webdriver.Options{
 		Browser: browser.Options{
 			UserAgent:         *ua,
+			ContentBlocker:    serverBlocker(*config),
 			TimeZone:          *tz,
 			NavigationTimeout: *navTimeout,
 			ScriptTimeout:     *scriptTimeout,

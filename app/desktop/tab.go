@@ -64,6 +64,13 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	if !private && a.history != nil {
 		shown = recordingView{v, a.history}
 	}
+	if open.NewTab && open.Text == "" && a.prefs != nil {
+		g := a.prefs.general()
+		open.Text = g.StartPage(g.NewTabs)
+	}
+	if open.Text != "" && !a.prefs.waitForFilters(ctx) {
+		return
+	}
 	tab := engine.NewTab(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()
 	v.tab = tab // (before any input: the context menu acts on it)
@@ -82,6 +89,12 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch in.Type {
+		case "home":
+			if a.prefs != nil {
+				if home := a.prefs.general().Homepage; home != "" {
+					in.Type, in.Text = "navigate", home
+				}
+			}
 		case "suggest":
 			if !private && a.history != nil {
 				v.send("suggestions", a.history.suggest(in.Seq, in.Text))
@@ -106,6 +119,9 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		}
+		if in.Type == "navigate" && !a.prefs.waitForFilters(ctx) {
+			return
 		}
 		in.apply(tab)
 	}
@@ -137,6 +153,7 @@ type input struct {
 	Seq                  uint64
 	Shift                float64
 	Hidden, Scroll, Dark bool
+	NewTab               bool
 }
 
 // Limits of the viewport: at most maxScale device px per CSS px of the

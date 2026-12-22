@@ -80,3 +80,29 @@ func TestDownloadCanceledDuringTransfer(t *testing.T) {
 		t.Fatalf("unexpected files: %v, %v", entries, err)
 	}
 }
+
+func TestDownloadsFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Downloads")
+	save := func(name, content string) error {
+		d := browser.Download{Name: name, Size: int64(len(content)), Body: io.NopCloser(strings.NewReader(content))}
+		return saveInFolder(t.Context(), d, dir)
+	}
+	for _, name := range []string{"../outside.txt", "sub/file.txt", ".", ""} {
+		if err := save(name, "invalid"); err == nil {
+			t.Errorf("accepted download name %q", name)
+		}
+	}
+	for _, data := range []string{"first", "second"} {
+		if err := save("report.pdf", data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"report.pdf": "first", "report (1).pdf": "second"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != want {
+			t.Fatalf("%s: %q, %v", name, data, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatalf("unexpected files: %v, %v", entries, err)
+	}
+}

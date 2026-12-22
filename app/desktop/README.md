@@ -22,6 +22,108 @@ installs to `/Applications/Scout.app` on macOS or
 folder, use `INSTALL_DIR`, e.g. `task install INSTALL_DIR="$HOME/Applications"`
 on macOS.
 
+## Settings
+
+Open **Scout › Settings…** on macOS (⌘,) or press **Ctrl+,** on Windows.
+You can also enter `scout://settings` in the address bar. On Windows the
+page background's context menu includes **Settings…**. Click **Save**
+to apply changes across regular and private windows. **Cancel** and
+Escape discard the draft.
+
+### General
+
+Enter a web address for the Home button or choose **Set to Current Page**
+from a regular window. A bare hostname uses HTTPS. Leave the field empty
+for Scout's Start Page. New windows and tabs can each open the Start Page,
+your homepage or an empty page. An explicit address always wins.
+
+History expires after 90 days by default. Shortening the period removes
+older visits when you save. Choose **Manually** to keep visits until you
+clear them. For downloads, Scout can ask for a destination each time
+(the default) or save to your Downloads folder.
+
+### Privacy
+
+All [content filters](../../README.md#content-blocking) and automatic
+cookie responses start off. Scout downloads only the selected lists.
+
+| Setting | JSON key | Source |
+|---|---|---|
+| Block ads | `ads` | [EasyList](https://easylist.to/) |
+| Block trackers | `trackers` | [EasyPrivacy](https://easylist.to/) |
+| Hide cookie notices | `cookie_banners` | [EasyList Cookie List](https://easylist.to/) |
+| Hide additional cookie notices | `cookie_rules` | [I still don’t care about cookies](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies) |
+| Hide social widgets | `social` | [Fanboy’s Social List](https://easylist.to/) |
+| Block annoyances | `annoyances` | [Fanboy’s Annoyance List](https://secure.fanboy.co.nz/) with EasyList |
+| Automatically answer cookie prompts | `cookie_consent` | Built into Scout |
+
+The combined Annoyance List includes the cookie and social rules and
+requires EasyList. Scout remembers your individual choices when you turn
+it off. The additional cookie list uses static hiding, layout and network
+rules from the project's GitHub archive. Scout never runs downloaded
+extension scripts.
+
+The lists alone never click a button. **Automatically answer cookie
+prompts** is a separate opt-in. Scout looks for recognized buttons in
+visible cookie prompts. It prefers rejecting optional cookies, then
+choosing necessary cookies only. **It may accept all cookies** if it
+cannot find either choice. This can change a site's consent record.
+
+Scout caches lists in `Scout/filters` under the user's cache directory
+(or `$SCOUT_CACHE/filters`, unless `SCOUT_CACHE=off`). It checks for
+expired lists at startup and hourly while running, using each publisher's
+update interval and a day for the GitHub archive. **Update Now** fetches
+the saved selection immediately. A failed refresh keeps the previous
+rules active. Reload open pages to apply new styles and automatic responses.
+
+Downloads and parsing run in the background. The first navigation waits
+for the initial filters to be ready. Cached rules can take effect before
+an update finishes. Requests check an in-memory index before going to
+the network. The cookie responder checks the initial page in batches and
+then processes changes without polling.
+
+### Developer
+
+Both switches start off. They affect all desktop windows, including
+private ones, and stay enabled across restarts. Use them only with
+trusted content. Turn them off when you finish testing.
+
+- **Disable local file restrictions** (`disable_local_file_restrictions`)
+  lets you open a `file://` page and lets that page read other local
+  files. HTTP and HTTPS pages, including localhost, still cannot read
+  files through `file://`.
+- **Disable cross-origin restrictions** (`disable_cors`) relaxes CORS
+  checks for resource loads such as Fetch and XMLHttpRequest. A page
+  can read responses that the other server normally keeps private.
+  This switch does not grant local file access.
+
+### Settings file
+
+The app stores `settings.json` in the [profile](#profile-and-private-windows).
+You can edit it while Scout is closed. Omitted fields take their defaults.
+With `SCOUT_PROFILE=off`, changes last until Scout quits.
+
+```json
+{
+  "general": {
+    "homepage": "https://example.com/",
+    "new_windows": "homepage",
+    "new_tabs": "start",
+    "history_days": 90,
+    "downloads": "ask"
+  },
+  "privacy": {
+    "cookie_banners": true,
+    "cookie_rules": true,
+    "cookie_consent": false
+  },
+  "developer": {
+    "disable_local_file_restrictions": false,
+    "disable_cors": false
+  }
+}
+```
+
 ## How it works
 
 [`main.go`](main.go) starts [go-shell](https://github.com/adrianliechti/go-shell)
@@ -77,6 +179,7 @@ The profile keeps what you would expect a browser to remember, in
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
 - `History`: the browsing history ([History](#history)).
+- `settings.json` holds the [General, Privacy and Developer settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
 keep nothing on disk. Only one Scout should use a profile at a time.
@@ -108,8 +211,9 @@ to return to the page.
 page or a file as a visit, with the title its document sets while it
 loads or within five seconds after, as Chrome records it. It doesn't
 record the tab's own pages, error pages, frames or private windows.
-Visits are kept for 90 days in the profile's `History` file, one JSON
-record per line, which is compacted when it opens. The file also keeps
+Visits are kept for 90 days by default in the profile's `History` file,
+one JSON record per line. [General](#general) controls how long to keep
+them. The file is compacted when it opens and also keeps
 each site's favicon, once a page has loaded it.
 
 File › Show All History (⌘Y, Ctrl+H), the clock button in the toolbar, or
@@ -198,11 +302,13 @@ navigation or grant the page ongoing access to the filesystem.
 ### Downloads
 
 [`download.go`](download.go) connects `browser.Options.Download` to go-shell's
-native Save dialog. User-initiated attachments, binary files and supported
+native Save dialog or your Downloads folder. User-initiated attachments, binary files and supported
 archives stream to disk without replacing the page. Links with `download`
 also work for same-origin files, blobs and data URLs.
 
 The chosen destination is replaced only after the transfer succeeds.
+Automatic downloads keep existing files and add a number to duplicate
+names, for example `report (1).pdf`.
 Closing a tab leaves downloads running. Quitting Scout cancels them.
 
 ### Clipboard
@@ -271,6 +377,7 @@ Scout rather than zooming the window's interface.
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
 | Show all history | ⌘Y | Ctrl+H |
+| Settings | ⌘, | Ctrl+, |
 | New private window | ⇧⌘N | Ctrl+Shift+N |
 | Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
 | Reload tab | ⌘R | Ctrl+R or F5 |

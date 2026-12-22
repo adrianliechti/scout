@@ -31,6 +31,8 @@ type Options struct {
 	// Use only for trusted local content. These reads access the host
 	// filesystem directly, bypassing HTTPClient.
 	AllowFileURLs bool
+	// Developer optionally supplies the desktop browser’s live developer settings.
+	Developer *DeveloperSettings
 	// FilePicker handles user-activated HTML file and directory inputs.
 	// With nil, no chooser opens. It is independent of AllowFileURLs.
 	FilePicker FilePicker
@@ -48,6 +50,9 @@ type Options struct {
 	// client (tests use it to serve pages in-process).
 	Transport http.RoundTripper
 	Logger    *slog.Logger
+	// ContentBlocker optionally blocks subresources and hides elements
+	// according to filter lists. With nil, no content is filtered.
+	ContentBlocker *ContentBlocker
 	// ViewportWidth/Height are reported to scripts (window.innerWidth...).
 	ViewportWidth, ViewportHeight int
 	// Languages are the preferred languages (navigator.languages and
