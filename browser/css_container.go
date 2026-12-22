@@ -188,7 +188,11 @@ func (c *Context) cssContainerSize(n *html.Node) (w, h float64, ok bool) {
 		s = cssContainerBox(ly.last.tree, n)
 		st.cq.put(n, s)
 	}
-	return s[0], s[1], s != cssNoContainer
+	if s == cssNoContainer {
+		return s[0], s[1], false
+	}
+	z := c.zoomOf(n)
+	return s[0] / z, s[1] / z, true
 }
 
 // cssNoContainer is the size of a query container without a box, or with

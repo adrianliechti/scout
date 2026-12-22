@@ -1,0 +1,324 @@
+select 11  | 12 16
+button 11  | 13 18
+date 11  | 13.5 19
+select 11 height:30px | 19 30
+button 11 height:30px | 19 30
+date 11 height:30px | 21 34
+select 11 height:31px | 19.5 31
+button 11 height:31px | 19.5 31
+date 11 height:31px | 21.5 35
+select 11 height:40px;padding:3px | 24 40
+button 11 height:40px;padding:3px | 24 40
+date 11 height:40px;padding:3px | 29 50
+select 11 padding:4px 10px 9px | 16 29
+button 11 padding:4px 10px 9px | 16 29
+date 11 padding:4px 10px 9px | 17.5 32
+select 11 border:0 | 11 14
+button 11 border:0 | 11 14
+date 11 border:0 | 11.5 15
+select 11 background:red | 12 16
+button 11 background:red | 13 18
+date 11 background:red | 13.5 19
+select 11 appearance:none | 11 14
+button 11 appearance:none | 13 18
+date 11 appearance:none | 13.5 19
+select 11 appearance:none;height:33px;padding:5px | 20.5 33
+button 11 appearance:none;height:33px;padding:5px | 20.5 33
+date 11 appearance:none;height:33px;padding:5px | 27.5 47
+select 12  | 13 18
+button 12  | 14 20
+date 12  | 14 20
+select 12 height:30px | 19 30
+button 12 height:30px | 19 30
+date 12 height:30px | 21 34
+select 12 height:31px | 19.5 31
+button 12 height:31px | 19.5 31
+date 12 height:31px | 21.5 35
+select 12 height:40px;padding:3px | 24 40
+button 12 height:40px;padding:3px | 24 40
+date 12 height:40px;padding:3px | 29 50
+select 12 padding:4px 10px 9px | 17 31
+button 12 padding:4px 10px 9px | 17 31
+date 12 padding:4px 10px 9px | 18 33
+select 12 border:0 | 12 16
+button 12 border:0 | 12 16
+date 12 border:0 | 12 16
+select 12 background:red | 13 18
+button 12 background:red | 14 20
+date 12 background:red | 14 20
+select 12 appearance:none | 12 16
+button 12 appearance:none | 14 20
+date 12 appearance:none | 14 20
+select 12 appearance:none;height:33px;padding:5px | 20.5 33
+button 12 appearance:none;height:33px;padding:5px | 20.5 33
+date 12 appearance:none;height:33px;padding:5px | 27.5 47
+select 13  | 14 19
+button 13  | 15 21
+date 13  | 15 21
+select 13 height:30px | 19.5 30
+button 13 height:30px | 19.5 30
+date 13 height:30px | 21.5 34
+select 13 height:31px | 20 31
+button 13 height:31px | 20 31
+date 13 height:31px | 22 35
+select 13 height:40px;padding:3px | 24.5 40
+button 13 height:40px;padding:3px | 24.5 40
+date 13 height:40px;padding:3px | 29.5 50
+select 13 padding:4px 10px 9px | 18 32
+button 13 padding:4px 10px 9px | 18 32
+date 13 padding:4px 10px 9px | 19 34
+select 13 border:0 | 13 17
+button 13 border:0 | 13 17
+date 13 border:0 | 13 17
+select 13 background:red | 14 19
+button 13 background:red | 15 21
+date 13 background:red | 15 21
+select 13 appearance:none | 13 17
+button 13 appearance:none | 15 21
+date 13 appearance:none | 15 21
+select 13 appearance:none;height:33px;padding:5px | 21 33
+button 13 appearance:none;height:33px;padding:5px | 21 33
+date 13 appearance:none;height:33px;padding:5px | 28 47
+select 13.333  | 14 19
+button 13.333  | 15 21
+date 13.333  | 15.16 21.33
+select 13.333 height:30px | 19.5 30
+button 13.333 height:30px | 19.5 30
+date 13.333 height:30px | 21.48 34
+select 13.333 height:31px | 20 31
+button 13.333 height:31px | 20 31
+date 13.333 height:31px | 21.98 35
+select 13.333 height:40px;padding:3px | 24.5 40
+button 13.333 height:40px;padding:3px | 24.5 40
+date 13.333 height:40px;padding:3px | 29.48 50
+select 13.333 padding:4px 10px 9px | 18 32
+button 13.333 padding:4px 10px 9px | 18 32
+date 13.333 padding:4px 10px 9px | 19.16 34.33
+select 13.333 border:0 | 13 17
+button 13.333 border:0 | 13 17
+date 13.333 border:0 | 13.16 17.33
+select 13.333 background:red | 14 19
+button 13.333 background:red | 15 21
+date 13.333 background:red | 15.16 21.33
+select 13.333 appearance:none | 13 17
+button 13.333 appearance:none | 15 21
+date 13.333 appearance:none | 15.16 21.33
+select 13.333 appearance:none;height:33px;padding:5px | 21 33
+button 13.333 appearance:none;height:33px;padding:5px | 21 33
+date 13.333 appearance:none;height:33px;padding:5px | 27.98 47
+select 14  | 15 20
+button 14  | 16 22
+date 14  | 16 22
+select 14 height:30px | 20 30
+button 14 height:30px | 20 30
+date 14 height:30px | 22 34
+select 14 height:31px | 20.5 31
+button 14 height:31px | 20.5 31
+date 14 height:31px | 22.5 35
+select 14 height:40px;padding:3px | 25 40
+button 14 height:40px;padding:3px | 25 40
+date 14 height:40px;padding:3px | 30 50
+select 14 padding:4px 10px 9px | 19 33
+button 14 padding:4px 10px 9px | 19 33
+date 14 padding:4px 10px 9px | 20 35
+select 14 border:0 | 14 18
+button 14 border:0 | 14 18
+date 14 border:0 | 14 18
+select 14 background:red | 15 20
+button 14 background:red | 16 22
+date 14 background:red | 16 22
+select 14 appearance:none | 14 18
+button 14 appearance:none | 16 22
+date 14 appearance:none | 16 22
+select 14 appearance:none;height:33px;padding:5px | 21.5 33
+button 14 appearance:none;height:33px;padding:5px | 21.5 33
+date 14 appearance:none;height:33px;padding:5px | 28.5 47
+select 15  | 16 21
+button 15  | 17 23
+date 15  | 17 23
+select 15 height:30px | 20.5 30
+button 15 height:30px | 20.5 30
+date 15 height:30px | 22.5 34
+select 15 height:31px | 21 31
+button 15 height:31px | 21 31
+date 15 height:31px | 23 35
+select 15 height:40px;padding:3px | 25.5 40
+button 15 height:40px;padding:3px | 25.5 40
+date 15 height:40px;padding:3px | 30.5 50
+select 15 padding:4px 10px 9px | 20 34
+button 15 padding:4px 10px 9px | 20 34
+date 15 padding:4px 10px 9px | 21 36
+select 15 border:0 | 15 19
+button 15 border:0 | 15 19
+date 15 border:0 | 15 19
+select 15 background:red | 16 21
+button 15 background:red | 17 23
+date 15 background:red | 17 23
+select 15 appearance:none | 15 19
+button 15 appearance:none | 17 23
+date 15 appearance:none | 17 23
+select 15 appearance:none;height:33px;padding:5px | 22 33
+button 15 appearance:none;height:33px;padding:5px | 22 33
+date 15 appearance:none;height:33px;padding:5px | 29 47
+select 16  | 16 21
+button 16  | 17 24
+date 16  | 17 24
+select 16 height:30px | 20.5 30
+button 16 height:30px | 20 30
+date 16 height:30px | 22 34
+select 16 height:31px | 21 31
+button 16 height:31px | 20.5 31
+date 16 height:31px | 22.5 35
+select 16 height:40px;padding:3px | 25.5 40
+button 16 height:40px;padding:3px | 25 40
+date 16 height:40px;padding:3px | 30 50
+select 16 padding:4px 10px 9px | 20 34
+button 16 padding:4px 10px 9px | 20 35
+date 16 padding:4px 10px 9px | 21 37
+select 16 border:0 | 15 19
+button 16 border:0 | 15 20
+date 16 border:0 | 15 20
+select 16 background:red | 16 21
+button 16 background:red | 17 24
+date 16 background:red | 17 24
+select 16 appearance:none | 15 19
+button 16 appearance:none | 17 24
+date 16 appearance:none | 17 24
+select 16 appearance:none;height:33px;padding:5px | 22 33
+button 16 appearance:none;height:33px;padding:5px | 21.5 33
+date 16 appearance:none;height:33px;padding:5px | 28.5 47
+select 17  | 17 23
+button 17  | 18 26
+date 17  | 18 26
+select 17 height:30px | 20.5 30
+button 17 height:30px | 20 30
+date 17 height:30px | 22 34
+select 17 height:31px | 21 31
+button 17 height:31px | 20.5 31
+date 17 height:31px | 22.5 35
+select 17 height:40px;padding:3px | 25.5 40
+button 17 height:40px;padding:3px | 25 40
+date 17 height:40px;padding:3px | 30 50
+select 17 padding:4px 10px 9px | 21 36
+button 17 padding:4px 10px 9px | 21 37
+date 17 padding:4px 10px 9px | 22 39
+select 17 border:0 | 16 21
+button 17 border:0 | 16 22
+date 17 border:0 | 16 22
+select 17 background:red | 17 23
+button 17 background:red | 18 26
+date 17 background:red | 18 26
+select 17 appearance:none | 16 21
+button 17 appearance:none | 18 26
+date 17 appearance:none | 18 26
+select 17 appearance:none;height:33px;padding:5px | 22 33
+button 17 appearance:none;height:33px;padding:5px | 22 33
+date 17 appearance:none;height:33px;padding:5px | 28.5 47
+select 18  | 18 24
+button 18  | 19 27
+date 18  | 19 27
+select 18 height:30px | 21 30
+button 18 height:30px | 20.5 30
+date 18 height:30px | 22.5 34
+select 18 height:31px | 21.5 31
+button 18 height:31px | 21 31
+date 18 height:31px | 23 35
+select 18 height:40px;padding:3px | 26 40
+button 18 height:40px;padding:3px | 25.5 40
+date 18 height:40px;padding:3px | 30.5 50
+select 18 padding:4px 10px 9px | 22 37
+button 18 padding:4px 10px 9px | 22 38
+date 18 padding:4px 10px 9px | 23 40
+select 18 border:0 | 17 22
+button 18 border:0 | 17 23
+date 18 border:0 | 17 23
+select 18 background:red | 18 24
+button 18 background:red | 19 27
+date 18 background:red | 19 27
+select 18 appearance:none | 17 22
+button 18 appearance:none | 19 27
+date 18 appearance:none | 19 27
+select 18 appearance:none;height:33px;padding:5px | 22.5 33
+button 18 appearance:none;height:33px;padding:5px | 23 33
+date 18 appearance:none;height:33px;padding:5px | 29 47
+select 20  | 20 26
+button 20  | 21 29
+date 20  | 21 29
+select 20 height:30px | 22 30
+button 20 height:30px | 21.5 30
+date 20 height:30px | 23.5 34
+select 20 height:31px | 22.5 31
+button 20 height:31px | 22 31
+date 20 height:31px | 24 35
+select 20 height:40px;padding:3px | 27 40
+button 20 height:40px;padding:3px | 26.5 40
+date 20 height:40px;padding:3px | 31.5 50
+select 20 padding:4px 10px 9px | 24 39
+button 20 padding:4px 10px 9px | 24 40
+date 20 padding:4px 10px 9px | 25 42
+select 20 border:0 | 19 24
+button 20 border:0 | 19 25
+date 20 border:0 | 19 25
+select 20 background:red | 20 26
+button 20 background:red | 21 29
+date 20 background:red | 21 29
+select 20 appearance:none | 19 24
+button 20 appearance:none | 21 29
+date 20 appearance:none | 21 29
+select 20 appearance:none;height:33px;padding:5px | 24 33
+button 20 appearance:none;height:33px;padding:5px | 25 33
+date 20 appearance:none;height:33px;padding:5px | 30 47
+select 24  | 24 31
+button 24  | 25 34
+date 24  | 25 34
+select 24 height:30px | 24 30
+button 24 height:30px | 25 30
+date 24 height:30px | 25 34
+select 24 height:31px | 24 31
+button 24 height:31px | 25 31
+date 24 height:31px | 25.5 35
+select 24 height:40px;padding:3px | 28.5 40
+button 24 height:40px;padding:3px | 28 40
+date 24 height:40px;padding:3px | 33 50
+select 24 padding:4px 10px 9px | 28 44
+button 24 padding:4px 10px 9px | 28 45
+date 24 padding:4px 10px 9px | 29 47
+select 24 border:0 | 23 29
+button 24 border:0 | 23 30
+date 24 border:0 | 23 30
+select 24 background:red | 24 31
+button 24 background:red | 25 34
+date 24 background:red | 25 34
+select 24 appearance:none | 23 29
+button 24 appearance:none | 25 34
+date 24 appearance:none | 25 34
+select 24 appearance:none;height:33px;padding:5px | 28 33
+button 24 appearance:none;height:33px;padding:5px | 29 33
+date 24 appearance:none;height:33px;padding:5px | 31.5 47
+select 30  | 29 37
+button 30  | 30 40
+date 30  | 30 40
+select 30 height:30px | 29 30
+button 30 height:30px | 30 30
+date 30 height:30px | 27 34
+select 30 height:31px | 29 31
+button 30 height:31px | 30 31
+date 30 height:31px | 27.5 35
+select 30 height:40px;padding:3px | 32 40
+button 30 height:40px;padding:3px | 32 40
+date 30 height:40px;padding:3px | 35 50
+select 30 padding:4px 10px 9px | 33 50
+button 30 padding:4px 10px 9px | 33 51
+date 30 padding:4px 10px 9px | 34 53
+select 30 border:0 | 28 35
+button 30 border:0 | 28 36
+date 30 border:0 | 28 36
+select 30 background:red | 29 37
+button 30 background:red | 30 40
+date 30 background:red | 30 40
+select 30 appearance:none | 28 35
+button 30 appearance:none | 30 40
+date 30 appearance:none | 30 40
+select 30 appearance:none;height:33px;padding:5px | 33 33
+button 30 appearance:none;height:33px;padding:5px | 34 33
+date 30 appearance:none;height:33px;padding:5px | 33.5 47

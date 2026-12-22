@@ -1,0 +1,100 @@
+checkbox - | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox width:30px | 30 13 0 30 | 30px 13px 0px 0px border-box 4px 21
+checkbox height:30px | 13 30 0 13 | 13px 30px 0px 0px border-box 4px 38
+checkbox width:30px;height:20px | 30 20 0 30 | 30px 20px 0px 0px border-box 4px 28
+checkbox padding:5px | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox border:3px solid red | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox padding:5px;border:3px solid;width:30px | 30 13 0 30 | 30px 13px 0px 0px border-box 4px 21
+checkbox appearance:none | 0 0 0 0 | 0px 0px 0px 0px border-box 4px 20
+checkbox appearance:none;width:30px | 30 0 0 30 | 30px 0px 0px 0px border-box 4px 20
+checkbox appearance:none;height:30px | 0 30 0 0 | 0px 30px 0px 0px border-box 4px 41
+checkbox appearance:none;padding:5px | 10 10 0 10 | 10px 10px 5px 0px border-box 4px 21
+checkbox appearance:none;border:2px solid | 4 4 2 0 | 4px 4px 0px 2px border-box 4px 20
+checkbox min-width:20px | 20 13 0 20 | 20px 13px 0px 0px border-box 4px 21
+checkbox max-width:9px | 9 13 0 9 | 9px 13px 0px 0px border-box 4px 21
+checkbox width:50% | 100 13 0 100 | 100px 13px 0px 0px border-box 4px 21
+checkbox margin:0;font-size:30px | 13 13 0 13 | 13px 13px 0px 0px border-box 0px 20
+checkbox background:red | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox display:block | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 13
+checkbox aspect-ratio:2 | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox width:2em;appearance:none;aspect-ratio:1 | 26.65625 26.65625 0 27 | 26.6562px 26.6562px 0px 0px border-box 4px 38
+checkbox box-sizing:content-box;padding:4px;width:20px | 20 13 0 20 | 20px 13px 0px 0px content-box 4px 21
+checkbox transform:scale(2) | 26 26 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox width:auto;min-height:20px | 13 20 0 13 | 13px 20px 0px 0px border-box 4px 28
+checkbox border-radius:9px | 13 13 0 13 | 13px 13px 0px 0px border-box 4px 21
+checkbox display:block;width:100% | 200 13 0 200 | 200px 13px 0px 0px border-box 4px 13
+radio - | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio width:30px | 30 13 0 30 | 30px 13px 0px 0px border-box 5px 21
+radio height:30px | 13 30 0 13 | 13px 30px 0px 0px border-box 5px 38
+radio width:30px;height:20px | 30 20 0 30 | 30px 20px 0px 0px border-box 5px 28
+radio padding:5px | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio border:3px solid red | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio padding:5px;border:3px solid;width:30px | 30 13 0 30 | 30px 13px 0px 0px border-box 5px 21
+radio appearance:none | 0 0 0 0 | 0px 0px 0px 0px border-box 5px 20
+radio appearance:none;width:30px | 30 0 0 30 | 30px 0px 0px 0px border-box 5px 20
+radio appearance:none;height:30px | 0 30 0 0 | 0px 30px 0px 0px border-box 5px 38
+radio appearance:none;padding:5px | 10 10 0 10 | 10px 10px 5px 0px border-box 5px 20
+radio appearance:none;border:2px solid | 4 4 2 0 | 4px 4px 0px 2px border-box 5px 20
+radio min-width:20px | 20 13 0 20 | 20px 13px 0px 0px border-box 5px 21
+radio max-width:9px | 9 13 0 9 | 9px 13px 0px 0px border-box 5px 21
+radio width:50% | 100 13 0 100 | 100px 13px 0px 0px border-box 5px 21
+radio margin:0;font-size:30px | 13 13 0 13 | 13px 13px 0px 0px border-box 0px 20
+radio background:red | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio display:block | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 13
+radio aspect-ratio:2 | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio width:2em;appearance:none;aspect-ratio:1 | 26.65625 26.65625 0 27 | 26.6562px 26.6562px 0px 0px border-box 5px 35
+radio box-sizing:content-box;padding:4px;width:20px | 20 13 0 20 | 20px 13px 0px 0px content-box 5px 21
+radio transform:scale(2) | 26 26 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio width:auto;min-height:20px | 13 20 0 13 | 13px 20px 0px 0px border-box 5px 28
+radio border-radius:9px | 13 13 0 13 | 13px 13px 0px 0px border-box 5px 21
+radio display:block;width:100% | 200 13 0 200 | 200px 13px 0px 0px border-box 5px 13
+range - | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 23
+range width:30px | 30 16 0 30 | 30px 16px 0px 0px content-box 2px 23
+range height:30px | 129 30 0 129 | 129px 30px 0px 0px content-box 2px 37
+range width:30px;height:20px | 30 20 0 30 | 30px 20px 0px 0px content-box 2px 27
+range padding:5px | 139 26 0 139 | 129px 16px 5px 0px content-box 2px 33
+range border:3px solid red | 135 22 3 129 | 129px 16px 0px 3px content-box 2px 29
+range padding:5px;border:3px solid;width:30px | 46 32 3 40 | 30px 16px 5px 3px content-box 2px 39
+range appearance:none | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 23
+range appearance:none;width:30px | 30 16 0 30 | 30px 16px 0px 0px content-box 2px 23
+range appearance:none;height:30px | 129 30 0 129 | 129px 30px 0px 0px content-box 2px 37
+range appearance:none;padding:5px | 139 26 0 139 | 129px 16px 5px 0px content-box 2px 33
+range appearance:none;border:2px solid | 133 20 2 129 | 129px 16px 0px 2px content-box 2px 27
+range min-width:20px | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 23
+range max-width:9px | 9 16 0 9 | 9px 16px 0px 0px content-box 2px 23
+range width:50% | 100 16 0 100 | 100px 16px 0px 0px content-box 2px 23
+range margin:0;font-size:30px | 129 16 0 129 | 129px 16px 0px 0px content-box 0px 21
+range background:red | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 23
+range display:block | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 16
+range aspect-ratio:2 | 129 64.5 0 129 | 129px 64.5px 0px 0px content-box 2px 72
+range width:2em;appearance:none;aspect-ratio:1 | 26.65625 26.65625 0 27 | 26.6562px 26.6562px 0px 0px content-box 2px 34
+range box-sizing:content-box;padding:4px;width:20px | 28 24 0 28 | 20px 16px 4px 0px content-box 2px 31
+range transform:scale(2) | 258 32 0 129 | 129px 16px 0px 0px content-box 2px 23
+range width:auto;min-height:20px | 129 20 0 129 | 129px 20px 0px 0px content-box 2px 27
+range border-radius:9px | 129 16 0 129 | 129px 16px 0px 0px content-box 2px 23
+range display:block;width:100% | 200 16 0 200 | 200px 16px 0px 0px content-box 2px 16
+color - | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color width:30px | 30 27 1 28 | 30px 27px 2px 1px border-box 0px 27
+color height:30px | 50 30 1 48 | 50px 30px 2px 1px border-box 0px 30
+color width:30px;height:20px | 30 20 1 28 | 30px 20px 2px 1px border-box 0px 21
+color padding:5px | 50 27 1 48 | 50px 27px 5px 1px border-box 0px 27
+color border:3px solid red | 50 27 3 44 | 50px 27px 2px 3px border-box 0px 27
+color padding:5px;border:3px solid;width:30px | 30 27 3 24 | 30px 27px 5px 3px border-box 0px 27
+color appearance:none | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color appearance:none;width:30px | 30 27 1 28 | 30px 27px 2px 1px border-box 0px 27
+color appearance:none;height:30px | 50 30 1 48 | 50px 30px 2px 1px border-box 0px 30
+color appearance:none;padding:5px | 50 27 1 48 | 50px 27px 5px 1px border-box 0px 27
+color appearance:none;border:2px solid | 50 27 2 46 | 50px 27px 2px 2px border-box 0px 27
+color min-width:20px | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color max-width:9px | 9 27 1 7 | 9px 27px 2px 1px border-box 0px 27
+color width:50% | 100 27 1 98 | 100px 27px 2px 1px border-box 0px 27
+color margin:0;font-size:30px | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color background:red | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color display:block | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color aspect-ratio:2 | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color width:2em;appearance:none;aspect-ratio:1 | 26.65625 27 1 25 | 26.6562px 27px 2px 1px border-box 0px 27
+color box-sizing:content-box;padding:4px;width:20px | 30 37 1 28 | 20px 27px 4px 1px content-box 0px 37
+color transform:scale(2) | 100 54 1 48 | 50px 27px 2px 1px border-box 0px 27
+color width:auto;min-height:20px | 12 27 1 10 | 12px 27px 2px 1px border-box 0px 27
+color border-radius:9px | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27
+color display:block;width:100% | 200 27 1 198 | 200px 27px 2px 1px border-box 0px 27

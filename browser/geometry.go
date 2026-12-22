@@ -36,7 +36,8 @@ func hasDoctype(doc *html.Node) bool {
 	return false
 }
 
-// offsetRect returns offsetLeft, offsetTop, offsetWidth and offsetHeight.
+// offsetRect returns offsetLeft, offsetTop, offsetWidth and offsetHeight,
+// in px of the unzoomed element, as are the values of clientRect.
 func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	b := c.lyBox(n)
 	if b == nil {
@@ -77,7 +78,8 @@ func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 		x -= pr.X
 		y -= pr.Y
 	}
-	return x, y, w, h
+	z := c.zoomOf(n)
+	return x / z, y / z, w / z, h / z
 }
 
 // clientRect returns clientLeft, clientTop, clientWidth and clientHeight.
@@ -94,11 +96,33 @@ func (c *Context) clientRect(n *html.Node) (l, t, w, h float64) {
 		vw, vh := c.viewport()
 		return 0, 0, vw, vh
 	}
-	pr := b.PaddingBox()
+	pr, l, t := b.PaddingBox(), b.Border[layout.Left], b.Border[layout.Top]
 	if b.IsTable() {
 		pr = b.BorderBox() // (Chrome)
 	}
-	return b.Border[layout.Left], b.Border[layout.Top], pr.W, pr.H
+	if x, y := c.fieldPadding(n, b); x != 0 || y != 0 {
+		pr.W, pr.H = pr.W-x, pr.H-y
+		if x != 0 {
+			l += b.Padding[layout.Left]
+		} else {
+			t += b.Padding[layout.Top]
+		}
+	}
+	z := c.zoomOf(n)
+	return l / z, t / z, pr.W / z, pr.H / z
+}
+
+// fieldPadding returns the padding along the lines of a text input: Chrome
+// has it around what scrolls, not in it (the other inputs' and a
+// textarea's scrolls).
+func (c *Context) fieldPadding(n *html.Node, b *layout.Box) (x, y float64) {
+	if !isTag(n, "input") || b.Field == nil {
+		return 0, 0
+	}
+	if b.Style.WritingMode.Vertical() {
+		return 0, b.Padding[layout.Top] + b.Padding[layout.Bottom]
+	}
+	return b.Padding[layout.Left] + b.Padding[layout.Right], 0
 }
 
 // scrollSize returns scrollWidth and scrollHeight.
@@ -117,7 +141,8 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 		return 0, 0
 	}
 	c.layoutTree().UpdateScrollSizes()
-	return b.ScrollW, b.ScrollH
+	x, y := c.fieldPadding(n, b)
+	return b.ScrollW - x, b.ScrollH - y
 }
 
 // elementScroll returns scrollLeft and scrollTop: 0 for an element that
@@ -295,6 +320,7 @@ func (c *Context) scrollEdgesOf(es *cssElemStyle, prefix string, baseW, baseH fl
 		switch {
 		case strings.HasSuffix(v, "px"):
 			out[i], _ = strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+			out[i] *= c.cssZoom(es)
 		case strings.HasSuffix(v, "%"):
 			f, _ := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
 			out[i] = f * base / 100
@@ -528,7 +554,7 @@ func (c *Context) installElementGeometry(elem *class) {
 	elem.method("checkVisibility", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.cssCheckVisibility(c.thisElement(call.This()), call.Arg(0))), nil
 	})
-	num := func(v float64) js.Value { return js.Number(math.Round(v)) }
+	num := func(v float64) js.Value { return js.Number(math.Floor(v + 0.5)) }
 	elem.getter("clientTop", func(this js.Value) (js.Value, error) {
 		_, t, _, _ := c.clientRect(c.thisElement(this))
 		return num(t), nil
@@ -545,13 +571,32 @@ func (c *Context) installElementGeometry(elem *class) {
 		_, _, _, h := c.clientRect(c.thisElement(this))
 		return num(h), nil
 	})
+	// the zoom of what scrolls (the viewport has none)
+	zoomOf := func(n *html.Node) float64 {
+		if c.isRootScroller(n) {
+			return 1
+		}
+		return c.zoomOf(n)
+	}
+	scrollPos := func(n *html.Node) (x, y float64) {
+		x, y = c.elementScroll(n)
+		if x == 0 && y == 0 {
+			return
+		}
+		if z := zoomOf(n); z != 1 {
+			x, y = float64(float32(x/z)), float64(float32(y/z)) // (Chrome's precision)
+		}
+		return x, y
+	}
 	elem.getter("scrollWidth", func(this js.Value) (js.Value, error) {
-		w, _ := c.scrollSize(c.thisElement(this))
-		return num(w), nil
+		n := c.thisElement(this)
+		w, _ := c.scrollSize(n)
+		return num(w / zoomOf(n)), nil
 	})
 	elem.getter("scrollHeight", func(this js.Value) (js.Value, error) {
-		_, h := c.scrollSize(c.thisElement(this))
-		return num(h), nil
+		n := c.thisElement(this)
+		_, h := c.scrollSize(n)
+		return num(h / zoomOf(n)), nil
 	})
 	finite := func(v js.Value) float64 {
 		f := toNum(v)
@@ -561,26 +606,26 @@ func (c *Context) installElementGeometry(elem *class) {
 		return f
 	}
 	elem.accessor("scrollTop", func(this js.Value) (js.Value, error) {
-		_, y := c.elementScroll(c.thisElement(this))
+		_, y := scrollPos(c.thisElement(this))
 		return js.Number(y), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		x, _ := c.elementScroll(n)
-		c.scrollTo(n, x, finite(v), "auto")
+		c.scrollTo(n, x, finite(v)*zoomOf(n), "auto")
 		return nil
 	})
 	elem.accessor("scrollLeft", func(this js.Value) (js.Value, error) {
-		x, _ := c.elementScroll(c.thisElement(this))
+		x, _ := scrollPos(c.thisElement(this))
 		return js.Number(x), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
 		_, y := c.elementScroll(n)
-		c.scrollTo(n, finite(v), y, "auto")
+		c.scrollTo(n, finite(v)*zoomOf(n), y, "auto")
 		return nil
 	})
 	scrollArgs := func(call *js.Call, name string, rel bool) (float64, float64, string, bool) {
 		n := c.thisElement(call.This())
-		x, y := c.elementScroll(n)
+		x, y := scrollPos(n)
 		if call.Len() >= 2 {
 			dx, dy := finite(call.Args()[0]), finite(call.Args()[1])
 			if rel {
@@ -617,7 +662,9 @@ func (c *Context) installElementGeometry(elem *class) {
 		elem.method(name, func(call *js.Call) (js.Value, error) {
 			return c.scrollPromise(func() {
 				if x, y, behavior, ok := scrollArgs(call, name, name == "scrollBy"); ok {
-					c.scrollTo(c.thisElement(call.This()), x, y, behavior)
+					n := c.thisElement(call.This())
+					z := zoomOf(n)
+					c.scrollTo(n, x*z, y*z, behavior)
 				}
 			})
 		})
@@ -667,7 +714,7 @@ func (c *Context) installElementGeometry(elem *class) {
 
 // installOffsetGeometry defines HTMLElement's offset* attributes.
 func (c *Context) installOffsetGeometry(he *class) {
-	num := func(v float64) js.Value { return js.Number(math.Round(v)) }
+	num := func(v float64) js.Value { return js.Number(math.Floor(v + 0.5)) }
 	he.getter("offsetTop", func(this js.Value) (js.Value, error) {
 		_, y, _, _ := c.offsetRect(c.thisElement(this))
 		return num(y), nil

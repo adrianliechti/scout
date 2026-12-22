@@ -227,7 +227,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 			}
 		}
 		if focused && sel.Start == sel.End && i == caret {
-			w := math.Max(1, math.Round(p.s))
+			w := math.Max(1, math.Round(p.zs(st)))
 			cr := dev(line.XAt(sel.End), top+half/p.s, w/p.s, em/p.s)
 			// (a caret at the content box's end stays inside it)
 			if d := cr.y1 - r.y1; d > 0 {
@@ -244,33 +244,34 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 // vRange paints a slider along the inline axis: its minimum at the
 // inline start.
 func (p *painter) vRange(dst *image.RGBA, b *layout.Box, fr cframe) {
-	frac := rangeFraction(b.Node, b.Style)
-	th := 4 * p.s
-	thumb := 16 * p.s
+	st := b.Style
+	frac := rangeFraction(b.Node, st)
+	th := 4 * p.zs(st)
+	thumb := 16 * p.zs(st)
 	bc := fr.bl / 2
 	tx := thumb/2 + frac*(fr.il-thumb)
 	cc := controls(b.Style)
 	p.fillRounded(dst, fr.rect(0, bc-th/2, tx, bc+th/2), uniformRadii(th/2), p.col(cc.accent))
 	rest := fr.rect(tx, bc-th/2, fr.il, bc+th/2)
 	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
-	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	p.fillRounded(dst, fr.rect(tx-thumb/2, bc-thumb/2, tx+thumb/2, bc+thumb/2), uniformRadii(thumb/2), p.col(cc.accent))
 }
 
 // vBar paints a meter or progress bar filling from the inline start.
 func (p *painter) vBar(dst *image.RGBA, b *layout.Box, fr cframe) {
-	n := b.Node
+	n, st := b.Node, b.Style
 	frac, determinate := barFraction(n)
 	r := fr.r
-	rad := uniformRadii(math.Min(r.w()/2, 5*p.s))
+	rad := uniformRadii(math.Min(r.w()/2, 5*p.zs(st)))
 	cc := controls(b.Style)
 	fill := cc.accent
 	if n.Data == "meter" {
 		fill = cc.meter
-		rad = uniformRadii(math.Min(r.w()/2, 2*p.s))
+		rad = uniformRadii(math.Min(r.w()/2, 2*p.zs(st)))
 	}
 	p.fillRounded(dst, r, rad, p.col(cc.track))
-	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	if determinate && frac > 0 {
 		p.fillRounded(dst, fr.rect(0, 0, fr.il*frac, fr.bl), rad, p.col(fill))
 	}
@@ -290,15 +291,15 @@ func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 		}
 		return
 	}
-	textR := fr.rect(0, 0, fr.il-12*p.s, fr.bl)
+	textR := fr.rect(0, 0, fr.il-12*p.zs(st), fr.bl)
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		p.vtext(clip, fr, text, f, obl, size, st, 4*p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+		p.vtext(clip, fr, text, f, obl, size, st, 4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 	}
 	// the chevron of selectBox, turned
-	w, k := 3.6*p.s, p.s
-	cx, cy := fr.il-6.5*p.s, fr.bl/2
-	ty := cy - 2.3*p.s
+	w, k := 3.6*p.zs(st), p.zs(st)
+	cx, cy := fr.il-6.5*p.zs(st), fr.bl/2
+	ty := cy - 2.3*p.zs(st)
 	d := k / math.Sqrt2
 	var pa path
 	for i, q := range [][2]float64{{cx - w + d, ty - d}, {cx, ty + w - k*math.Sqrt2}, {cx + w - d, ty - d},
@@ -320,19 +321,19 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 	f, obl, size := p.controlFont(st)
 	btn := "Choose File"
 	tw := p.vmeasure(f, size, st, btn)
-	bw := tw + 12*p.s
+	bw := tw + 12*p.zs(st)
 	bh := math.Min(fr.bl, size*1.4)
 	br := fr.rect(0, (fr.bl-bh)/2, bw, (fr.bl+bh)/2)
 	cc := controls(st)
-	p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
-	p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
-	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.s, tw, 0, fr.bl, p.col(st.Color))
+	p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
+	p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
+	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.zs(st), tw, 0, fr.bl, p.col(st.Color))
 	text := st.ControlText
 	if text == "" {
 		text = "No file chosen"
 	}
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 }
 
 // vDate paints a date or time input: its fields, then the picker's
@@ -346,7 +347,7 @@ func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe) {
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
 	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
 	if st.Date.Button {
-		cx, cy := fr.pt(fr.il-2*p.s-size/2, fr.bl/2)
+		cx, cy := fr.pt(fr.il-2*p.zs(st)-size/2, fr.bl/2)
 		p.dateIcon(dst, cx-size/2, cy-size/2, size, st.Date.Clock, st)
 	}
 }

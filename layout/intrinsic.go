@@ -46,21 +46,49 @@ func fixedM(st *Style) float64 {
 // ignoring its own width (flex items' automatic minimum size).
 func (lc *lctx) contentIntrinsic(b *Box) (float64, float64) {
 	if b.Style.Width.Fixed() && b.kind != kInline && (!b.wmRoot() || b.inner) {
-		return lc.computeIntrinsicW(b, true)
+		return lc.computeIntrinsicW(b, true, b.pctPadding())
 	}
-	return lc.intrinsic(b)
+	return lc.usedIntrinsic(b)
+}
+
+// usedIntrinsic is intrinsic for b's own width, where the containing
+// block's is known: a percentage padding counts then.
+func (lc *lctx) usedIntrinsic(b *Box) (float64, float64) {
+	p := b.pctPadding()
+	if p == 0 {
+		return lc.intrinsic(b)
+	}
+	if b.kind == kTable {
+		mn, mx := lc.intrinsic(b)
+		if !b.Style.Width.Fixed() {
+			mn, mx = mn+p, mx+p
+		}
+		return mn, mx
+	}
+	return lc.computeIntrinsicW(b, false, p)
+}
+
+// pctPadding is the part of b's used horizontal padding fixedBP leaves out.
+func (b *Box) pctPadding() float64 {
+	l, r := b.Style.Padding[Left], b.Style.Padding[Right]
+	if !l.HasPct() && !r.HasPct() || b.kind == kTable && b.Style.BorderCollapse || b.kind == kCell || b.kind == kInline || b.wmRoot() {
+		return 0
+	}
+	return math.Max(0, b.Padding[Left]+b.Padding[Right]-l.Or(0, 0)-r.Or(0, 0))
 }
 
 func (lc *lctx) computeIntrinsic(b *Box) (float64, float64) {
-	return lc.computeIntrinsicW(b, false)
+	return lc.computeIntrinsicW(b, false, 0)
 }
 
-func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
+// computeIntrinsicW computes them: ignoreWidth, for b's width as auto;
+// padding is what b has besides its fixed one.
+func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (float64, float64) {
 	st := b.Style
 	if b.kind == kTable {
 		return lc.tableIntrinsic(b, ignoreWidth)
 	}
-	bp := fixedBP(st)
+	bp := fixedBP(st) + padding
 	if b.kind == kCell {
 		bp = b.bpIntrinsic() // (its borders may be collapsed)
 	}
@@ -87,6 +115,27 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		w := clamp(toBorder(v))
 		if compressible {
 			return clamp(bp), w
+		}
+		if b.kind != kReplaced && (st.MinWidth.contentKeyword() || st.MaxWidth.contentKeyword()) {
+			// (fit-content is its min- or max-content size here)
+			mn, mx := lc.computeIntrinsicW(b, true, padding)
+			at := func(l Length, own float64) float64 {
+				switch l.Kind {
+				case LengthMinContent:
+					return mn
+				case LengthMaxContent:
+					return mx
+				}
+				return own
+			}
+			wmn, wmx := w, w
+			if st.MaxWidth.contentKeyword() {
+				wmn, wmx = math.Min(wmn, at(st.MaxWidth, mn)), math.Min(wmx, at(st.MaxWidth, mx))
+			}
+			if st.MinWidth.contentKeyword() {
+				wmn, wmx = math.Max(wmn, at(st.MinWidth, mn)), math.Max(wmx, at(st.MinWidth, mx))
+			}
+			return clamp(wmn), clamp(wmx)
 		}
 		return w, w
 	}

@@ -1,0 +1,78 @@
+ <input> | 21 | 0.00 185 21 1.00 | inline-block baseline
+ <input type=checkbox> | 21 | 3.00 13 13 2.00 | inline-block baseline
+ <input type=radio> | 21 | 3.00 13 13 2.00 | inline-block baseline
+ <input type=range> | 23 | 2.00 129 16 4.00 | inline-block baseline
+ <input type=color> | 27 | 0.00 50 27 7.00 | inline-block baseline
+ <input type=file> | 21 | 0.00 253 21 1.00 | inline-block baseline
+ <input type=date> | 21.375 | 0.00 125.328125 21.328125 1.16 | inline-block baseline
+ <input type=submit> | 21 | 0.00 57.484375 21 1.00 | inline-block baseline
+ <input type=image width=20 height=20> | 25 | 0.00 20 20 6.00 | inline-block baseline
+ <input type=checkbox style="appearance:none;width:20px;height:20px"> | 31 | 3.00 20 20 12.00 | inline-block baseline
+ <input type=range style="appearance:none"> | 23 | 2.00 129 16 4.00 | inline-block baseline
+ <input type=range style="appearance:none;height:5px;padding:3px;border:2px solid"> | 22 | 2.00 139 15 3.00 | inline-block baseline
+ <progress></progress> | 20 | 2.19 160 16 1.00 | inline-block -3.2px
+ <progress style="appearance:none"></progress> | 20 | 2.19 160 16 1.00 | inline-block -3.2px
+ <meter></meter> | 20 | 2.19 80 16 1.00 | inline-block -3.2px
+ <meter style="appearance:none"></meter> | 20 | 2.19 80 16 1.00 | inline-block -3.2px
+ <select><option>a</select> | 20 | 1.00 30 19 1.00 | inline-block baseline
+ <select multiple><option>a</select> | 72 | 0.00 13.421875 70 53.00 | inline-block text-bottom
+ <select size=3><option>a</select> | 55 | 0.00 13.421875 53 36.00 | inline-block text-bottom
+ <textarea></textarea> | 41 | 0.00 182 36 22.00 | inline-block baseline
+ <button>a</button> | 21 | 0.00 23.421875 21 1.00 | inline-block baseline
+ <button></button> | 20 | 12.00 16 6 1.00 | inline-block baseline
+ <img width=20 height=20> | 25 | 0.00 20 20 6.00 | inline baseline
+ <canvas width=20 height=20></canvas> | 25 | 0.00 20 20 6.00 | inline baseline
+ <iframe width=20 height=20></iframe> | 29 | 0.00 24 24 10.00 | inline baseline
+ <video width=20 height=20></video> | 25 | 0.00 20 20 6.00 | inline baseline
+ <audio controls></audio> | 59 | 0.00 300 54 40.00 | inline baseline
+ <svg width=20 height=20></svg> | 25 | 0.00 20 20 6.00 | inline baseline
+ <object width=20 height=20></object> | 25 | 0.00 20 20 6.00 | inline baseline
+ <input type=search> | 21 | 0.00 185 21 1.00 | inline-block baseline
+ <input type=number> | 21 | 0.00 185 21 1.00 | inline-block baseline
+ <input type=button> | 21 | 0.00 16 21 1.00 | inline-block baseline
+ <input type=button value=""> | 21 | 0.00 16 21 1.00 | inline-block baseline
+ <input type=color style="appearance:none"> | 27 | 0.00 50 27 7.00 | inline-block baseline
+ <input type=radio style="appearance:none;width:20px;height:20px;border:3px solid"> | 28 | 3.00 20 20 9.00 | inline-block baseline
+ <fieldset style="display:inline-block">a</fieldset> | 39.625 | 0.00 36.90625 39.59375 8.59 | inline-block baseline
+ <details style="display:inline-block"><summary>a</summary></details> | 20 | 0.00 25.84375 20 1.00 | inline-block baseline
+ <marquee>a</marquee> | 45 | 20.00 400 20 1.00 | inline-block baseline
+ <select style="appearance:none"><option>a</select> | 20 | 2.00 10 17 1.00 | inline-block baseline
+m <input> | 32 | 4.00 185 21 5.00 | inline-block baseline
+m <input type=checkbox> | 24 | 4.00 13 13 3.00 | inline-block baseline
+m <input type=radio> | 24 | 4.00 13 13 3.00 | inline-block baseline
+m <input type=range> | 27 | 4.00 129 16 6.00 | inline-block baseline
+m <input type=color> | 38 | 4.00 50 27 11.00 | inline-block baseline
+m <input type=file> | 32 | 4.00 253 21 5.00 | inline-block baseline
+m <input type=date> | 32.375 | 4.00 125.328125 21.328125 5.16 | inline-block baseline
+m <input type=submit> | 32 | 4.00 57.484375 21 5.00 | inline-block baseline
+m <input type=image width=20 height=20> | 36 | 4.00 20 20 17.00 | inline-block baseline
+m <input type=checkbox style="appearance:none;width:20px;height:20px"> | 36 | 4.00 20 20 17.00 | inline-block baseline
+m <input type=range style="appearance:none"> | 27 | 4.00 129 16 6.00 | inline-block baseline
+m <input type=range style="appearance:none;height:5px;padding:3px;border:2px solid"> | 26 | 4.00 139 15 5.00 | inline-block baseline
+m <progress></progress> | 28.875 | 4.00 160 16 9.81 | inline-block -3.2px
+m <progress style="appearance:none"></progress> | 28.875 | 4.00 160 16 9.81 | inline-block -3.2px
+m <meter></meter> | 28.875 | 4.00 80 16 9.81 | inline-block -3.2px
+m <meter style="appearance:none"></meter> | 28.875 | 4.00 80 16 9.81 | inline-block -3.2px
+m <select><option>a</select> | 30 | 4.00 30 19 4.00 | inline-block baseline
+m <select multiple><option>a</select> | 83 | 4.00 13.421875 70 64.00 | inline-block text-bottom
+m <select size=3><option>a</select> | 66 | 4.00 13.421875 53 47.00 | inline-block text-bottom
+m <textarea></textarea> | 52 | 4.00 182 36 33.00 | inline-block baseline
+m <button>a</button> | 32 | 4.00 23.421875 21 5.00 | inline-block baseline
+m <button></button> | 25 | 12.00 16 6 1.00 | inline-block baseline
+m <img width=20 height=20> | 36 | 4.00 20 20 17.00 | inline baseline
+m <canvas width=20 height=20></canvas> | 36 | 4.00 20 20 17.00 | inline baseline
+m <iframe width=20 height=20></iframe> | 40 | 4.00 24 24 21.00 | inline baseline
+m <video width=20 height=20></video> | 36 | 4.00 20 20 17.00 | inline baseline
+m <audio controls></audio> | 70 | 4.00 300 54 51.00 | inline baseline
+m <svg width=20 height=20></svg> | 36 | 4.00 20 20 17.00 | inline baseline
+m <object width=20 height=20></object> | 36 | 4.00 20 20 17.00 | inline baseline
+m <input type=search> | 32 | 4.00 185 21 5.00 | inline-block baseline
+m <input type=number> | 32 | 4.00 185 21 5.00 | inline-block baseline
+m <input type=button> | 32 | 4.00 16 21 5.00 | inline-block baseline
+m <input type=button value=""> | 32 | 4.00 16 21 5.00 | inline-block baseline
+m <input type=color style="appearance:none"> | 38 | 4.00 50 27 11.00 | inline-block baseline
+m <input type=radio style="appearance:none;width:20px;height:20px;border:3px solid"> | 36 | 4.00 20 20 17.00 | inline-block baseline
+m <fieldset style="display:inline-block">a</fieldset> | 50.625 | 4.00 36.90625 39.59375 12.59 | inline-block baseline
+m <details style="display:inline-block"><summary>a</summary></details> | 31 | 4.00 25.84375 20 5.00 | inline-block baseline
+m <marquee>a</marquee> | 56 | 24.00 400 20 1.00 | inline-block baseline
+m <select style="appearance:none"><option>a</select> | 28 | 4.00 10 17 3.00 | inline-block baseline

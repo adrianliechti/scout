@@ -1,0 +1,23 @@
+a1 0 17 185 21 | 185 21 | 177 17 4 | 177px 15px 2px 3px 1 1 auto auto none normal 0px 92.5px 10.5px none 0px 13.3333px
+a2 185 2 359 43 | 180 22 | 172 18 4 | 171.5px 15.5px 2px 3px 2 2 auto auto none normal 0px 89.75px 10.75px none 0px 13.3333px
+a3 544 0 359 47 | 180 24 | 172 22 4 | 171.5px 15.5px 1px 3px 2 2 auto auto none normal 0px 89.75px 11.75px none 0px 13.3333px
+a4 903 16 185 23 | 185 23 | 177 21 4 | 177px 15px 1px 3px 1 1 auto auto none normal 0px 92.5px 11.5px none 0px 13.3333px
+b1 0 47 1280 12 | 2560 24 | 2556 20 2 | 2556px 20px 2px 2px 0.5 0.5 auto auto none normal 0px 1280px 12px none 0px 16px
+b2 0 60.5 1280 28 | 985 22 | 983 20 1 | 983.077px 20px 0.769231px 2.30769px 1.3 1.2999999523162842 auto auto none normal 0px 492.308px 10.7692px none 0px 16px
+b3 0 92.391 1280 38 | 853 25 | 848 20 3 | 848px 20px 2.66667px 0.666667px 1.5 1.5 auto auto none normal 0px 426.667px 12.6667px none 0px 16px
+b4 0 134.891 1280 10 | 4267 33 | 4253 20 7 | 4253.33px 20px 6.66667px 0px 0.3 0.30000001192092896 auto auto none normal 0px 2133.33px 16.6667px none 0px 16px
+c1 0 145.781 44 44 |   | 20 20 1 | 20px 20px 1px 3px 1 2 auto auto none normal 0px 11px 11px none 0px 16px
+d1 0 204.781 1280 60 | 640 30 | 640 30 0 | 640px 30px 0px 3px 2 2 0px 0px none normal 0px 320px 15px none 5px 16px
+d2 646 214.781 384 6 | 192 3 | 192 3 0 | 192px 3px 0px 3px 1 2 5px 323px min(30%, 300px) normal 0px 96px 1.5px none 0px 16px
+e1 0 270.781 300 10.5 | 200 7 | 200 7 0 | 200px 7px 0px 2.66667px 1.5 1.5 auto auto none normal 0px 100px 3.5px none 0px 16px
+e2 0 270.781 30 6 | 20 4 | 20 4 0 | 20px 4px 0px 2.66667px 1 1.5 auto auto none normal 0px 10px 2px none 0px 16px
+f1 0 285.781 118.125 20 | 59 10 | 59 10 0 | 59.0625px 10px 0px 3px 2 2 auto auto none 1px 2px 5px 6px 7px 0px 10px
+g1 0 311.781 133.094 21.953 | 100 16 | 100 16 0 | 99.9953px 16.4937px 0px 2.25394px 1.1 1.3310000896453857 auto auto none normal 0px 49.9977px 8.24685px none 0px 11px
+h1 0 337.719 150 60 | 50 20 | 50 20 0 | 50px 20px 0px 3px 3 3 auto auto none normal 0px 25px 10px none 0px 16px
+h2 0 337.719 30 231 | 10 77 | 10 77 0 | 10px 77px 0px 3px 1 3 auto auto none normal 0px 5px 38.5px none 0px 16px
+h 10.666666984558105,80,-32
+h 15.666666984558105
+h 60
+m 30,20,30,30,20
+ro b3,0,0,848,20,853.328,20,1272
+ro d2,0,0,192,3,192,3,384

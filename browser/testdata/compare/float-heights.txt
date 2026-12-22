@@ -1,0 +1,270 @@
+height:100px > float:left;height:50% - | 0 0 127.71875 50 25 100
+height:100px > float:left;height:50% t | 0 0 127.71875 50 25 100
+height:100px > float:left;height:50% < | 0 20 127.71875 50 25 100
+height:100px > float:right;height:100%;width:50% - | 150 0 150 100 50 100
+height:100px > float:right;height:100%;width:50% t | 150 0 150 100 50 100
+height:100px > float:right;height:100%;width:50% < | 150 20 150 100 50 100
+height:100px > float:left;min-height:50% - | 0 0 127.71875 50 0 100
+height:100px > float:left;min-height:50% t | 0 0 127.71875 50 0 100
+height:100px > float:left;min-height:50% < | 0 20 127.71875 50 0 100
+height:100px > float:left;max-height:20% - | 0 0 127.71875 20 0 100
+height:100px > float:left;max-height:20% t | 0 0 127.71875 20 0 100
+height:100px > float:left;max-height:20% < | 0 20 127.71875 20 0 100
+height:100px > float:left;height:calc(100% - 10px) - | 0 0 127.71875 90 45 100
+height:100px > float:left;height:calc(100% - 10px) t | 0 0 127.71875 90 45 100
+height:100px > float:left;height:calc(100% - 10px) < | 0 20 127.71875 90 45 100
+height:100px > display:inline-block;height:50% - | 0 0 127.71875 50 25 100
+height:100px > display:inline-block;height:50% t | 30.234375 0 127.71875 50 25 100
+height:100px > display:inline-block;height:50% < | 0 20 127.71875 50 25 100
+height:100px > display:table;height:50%; - | 0 0 127.71875 50 25 100
+height:100px > display:table;height:50%; t | 0 20 127.71875 50 25 100
+height:100px > display:table;height:50%; < | 0 20 127.71875 50 25 100
+height:100px > float:left;height:50%;display:flex - | 0 0 127.71875 50 25 100
+height:100px > float:left;height:50%;display:flex t | 0 0 127.71875 50 25 100
+height:100px > float:left;height:50%;display:flex < | 0 20 127.71875 50 25 100
+height:100px > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 80 25 100
+height:100px > height:50%;float:left;margin:10%;padding:5% t | 30 30 157.71875 80 25 100
+height:100px > height:50%;float:left;margin:10%;padding:5% < | 30 50 157.71875 80 25 100
+min-height:100px > float:left;height:50% - | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:50% t | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:50% < | 0 20 127.71875 20 0 100
+min-height:100px > float:right;height:100%;width:50% - | 150 0 150 20 0 100
+min-height:100px > float:right;height:100%;width:50% t | 150 0 150 20 0 100
+min-height:100px > float:right;height:100%;width:50% < | 150 20 150 20 0 100
+min-height:100px > float:left;min-height:50% - | 0 0 127.71875 20 0 100
+min-height:100px > float:left;min-height:50% t | 0 0 127.71875 20 0 100
+min-height:100px > float:left;min-height:50% < | 0 20 127.71875 20 0 100
+min-height:100px > float:left;max-height:20% - | 0 0 127.71875 20 0 100
+min-height:100px > float:left;max-height:20% t | 0 0 127.71875 20 0 100
+min-height:100px > float:left;max-height:20% < | 0 20 127.71875 20 0 100
+min-height:100px > float:left;height:calc(100% - 10px) - | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:calc(100% - 10px) t | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:calc(100% - 10px) < | 0 20 127.71875 20 0 100
+min-height:100px > display:inline-block;height:50% - | 0 0 127.71875 20 0 100
+min-height:100px > display:inline-block;height:50% t | 30.234375 0 127.71875 20 0 100
+min-height:100px > display:inline-block;height:50% < | 0 20 127.71875 20 0 100
+min-height:100px > display:table;height:50%; - | 0 0 127.71875 20 0 100
+min-height:100px > display:table;height:50%; t | 0 20 127.71875 20 0 100
+min-height:100px > display:table;height:50%; < | 0 20 127.71875 20 0 100
+min-height:100px > float:left;height:50%;display:flex - | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:50%;display:flex t | 0 0 127.71875 20 0 100
+min-height:100px > float:left;height:50%;display:flex < | 0 20 127.71875 20 0 100
+min-height:100px > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 50 0 100
+min-height:100px > height:50%;float:left;margin:10%;padding:5% t | 30 30 157.71875 50 0 100
+min-height:100px > height:50%;float:left;margin:10%;padding:5% < | 30 50 157.71875 50 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50% - | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50% t | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50% < | 10 30 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:right;height:100%;width:50% - | 150 10 140 80 40 100
+height:100px;padding:10px;box-sizing:border-box > float:right;height:100%;width:50% t | 150 10 140 80 40 100
+height:100px;padding:10px;box-sizing:border-box > float:right;height:100%;width:50% < | 150 30 140 80 40 100
+height:100px;padding:10px;box-sizing:border-box > float:left;min-height:50% - | 10 10 127.71875 40 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;min-height:50% t | 10 10 127.71875 40 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;min-height:50% < | 10 30 127.71875 40 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;max-height:20% - | 10 10 127.71875 16 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;max-height:20% t | 10 10 127.71875 16 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;max-height:20% < | 10 30 127.71875 16 0 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:calc(100% - 10px) - | 10 10 127.71875 70 35 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:calc(100% - 10px) t | 10 10 127.71875 70 35 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:calc(100% - 10px) < | 10 30 127.71875 70 35 100
+height:100px;padding:10px;box-sizing:border-box > display:inline-block;height:50% - | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > display:inline-block;height:50% t | 40.234375 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > display:inline-block;height:50% < | 10 30 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > display:table;height:50%; - | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > display:table;height:50%; t | 10 30 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > display:table;height:50%; < | 10 30 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50%;display:flex - | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50%;display:flex t | 10 10 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > float:left;height:50%;display:flex < | 10 30 127.71875 40 20 100
+height:100px;padding:10px;box-sizing:border-box > height:50%;float:left;margin:10%;padding:5% - | 38 38 155.71875 68 20 100
+height:100px;padding:10px;box-sizing:border-box > height:50%;float:left;margin:10%;padding:5% t | 38 38 155.71875 68 20 100
+height:100px;padding:10px;box-sizing:border-box > height:50%;float:left;margin:10%;padding:5% < | 38 58 155.71875 68 20 100
+height:50% > float:left;height:50% - | 0 0 127.71875 50 25 100
+height:50% > float:left;height:50% t | 0 0 127.71875 50 25 100
+height:50% > float:left;height:50% < | 0 20 127.71875 50 25 100
+height:50% > float:right;height:100%;width:50% - | 150 0 150 100 50 100
+height:50% > float:right;height:100%;width:50% t | 150 0 150 100 50 100
+height:50% > float:right;height:100%;width:50% < | 150 20 150 100 50 100
+height:50% > float:left;min-height:50% - | 0 0 127.71875 50 0 100
+height:50% > float:left;min-height:50% t | 0 0 127.71875 50 0 100
+height:50% > float:left;min-height:50% < | 0 20 127.71875 50 0 100
+height:50% > float:left;max-height:20% - | 0 0 127.71875 20 0 100
+height:50% > float:left;max-height:20% t | 0 0 127.71875 20 0 100
+height:50% > float:left;max-height:20% < | 0 20 127.71875 20 0 100
+height:50% > float:left;height:calc(100% - 10px) - | 0 0 127.71875 90 45 100
+height:50% > float:left;height:calc(100% - 10px) t | 0 0 127.71875 90 45 100
+height:50% > float:left;height:calc(100% - 10px) < | 0 20 127.71875 90 45 100
+height:50% > display:inline-block;height:50% - | 0 0 127.71875 50 25 100
+height:50% > display:inline-block;height:50% t | 30.234375 0 127.71875 50 25 100
+height:50% > display:inline-block;height:50% < | 0 20 127.71875 50 25 100
+height:50% > display:table;height:50%; - | 0 0 127.71875 50 25 100
+height:50% > display:table;height:50%; t | 0 20 127.71875 50 25 100
+height:50% > display:table;height:50%; < | 0 20 127.71875 50 25 100
+height:50% > float:left;height:50%;display:flex - | 0 0 127.71875 50 25 100
+height:50% > float:left;height:50%;display:flex t | 0 0 127.71875 50 25 100
+height:50% > float:left;height:50%;display:flex < | 0 20 127.71875 50 25 100
+height:50% > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 80 25 100
+height:50% > height:50%;float:left;margin:10%;padding:5% t | 30 30 157.71875 80 25 100
+height:50% > height:50%;float:left;margin:10%;padding:5% < | 30 50 157.71875 80 25 100
+height:100px;display:flex > float:left;height:50% - | 0 0 127.71875 50 25 100
+height:100px;display:flex > float:left;height:50% t | 25.796875 0 127.71875 50 25 100
+height:100px;display:flex > float:left;height:50% < | 32.03125 0 127.71875 50 25 100
+height:100px;display:flex > float:right;height:100%;width:50% - | 0 0 150 100 50 100
+height:100px;display:flex > float:right;height:100%;width:50% t | 25.796875 0 150 100 50 100
+height:100px;display:flex > float:right;height:100%;width:50% < | 32.03125 0 150 100 50 100
+height:100px;display:flex > float:left;min-height:50% - | 0 0 127.71875 100 50 100
+height:100px;display:flex > float:left;min-height:50% t | 25.796875 0 127.71875 100 50 100
+height:100px;display:flex > float:left;min-height:50% < | 32.03125 0 127.71875 100 50 100
+height:100px;display:flex > float:left;max-height:20% - | 0 0 127.71875 20 10 100
+height:100px;display:flex > float:left;max-height:20% t | 25.796875 0 127.71875 20 10 100
+height:100px;display:flex > float:left;max-height:20% < | 32.03125 0 127.71875 20 10 100
+height:100px;display:flex > float:left;height:calc(100% - 10px) - | 0 0 127.71875 90 45 100
+height:100px;display:flex > float:left;height:calc(100% - 10px) t | 25.796875 0 127.71875 90 45 100
+height:100px;display:flex > float:left;height:calc(100% - 10px) < | 32.03125 0 127.71875 90 45 100
+height:100px;display:flex > display:inline-block;height:50% - | 0 0 127.71875 50 25 100
+height:100px;display:flex > display:inline-block;height:50% t | 25.796875 0 127.71875 50 25 100
+height:100px;display:flex > display:inline-block;height:50% < | 32.03125 0 127.71875 50 25 100
+height:100px;display:flex > display:table;height:50%; - | 0 0 127.71875 50 25 100
+height:100px;display:flex > display:table;height:50%; t | 25.796875 0 127.71875 50 25 100
+height:100px;display:flex > display:table;height:50%; < | 32.03125 0 127.71875 50 25 100
+height:100px;display:flex > float:left;height:50%;display:flex - | 0 0 127.71875 50 25 100
+height:100px;display:flex > float:left;height:50%;display:flex t | 25.796875 0 127.71875 50 25 100
+height:100px;display:flex > float:left;height:50%;display:flex < | 32.03125 0 127.71875 50 25 100
+height:100px;display:flex > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 80 25 100
+height:100px;display:flex > height:50%;float:left;margin:10%;padding:5% t | 55.796875 30 157.71875 80 25 100
+height:100px;display:flex > height:50%;float:left;margin:10%;padding:5% < | 62.03125 30 157.71875 80 25 100
+height:100px;display:grid > float:left;height:50% - | 0 0 300 50 25 100
+height:100px;display:grid > float:left;height:50% t | 0 50 300 25 12.5 100
+height:100px;display:grid > float:left;height:50% < | 0 50 300 25 12.5 100
+height:100px;display:grid > float:right;height:100%;width:50% - | 0 0 150 100 50 100
+height:100px;display:grid > float:right;height:100%;width:50% t | 0 50 150 50 25 100
+height:100px;display:grid > float:right;height:100%;width:50% < | 0 50 150 50 25 100
+height:100px;display:grid > float:left;min-height:50% - | 0 0 300 100 50 100
+height:100px;display:grid > float:left;min-height:50% t | 0 50 300 50 25 100
+height:100px;display:grid > float:left;min-height:50% < | 0 50 300 50 25 100
+height:100px;display:grid > float:left;max-height:20% - | 0 0 300 20 10 100
+height:100px;display:grid > float:left;max-height:20% t | 0 50 300 10 5 100
+height:100px;display:grid > float:left;max-height:20% < | 0 50 300 10 5 100
+height:100px;display:grid > float:left;height:calc(100% - 10px) - | 0 0 300 90 45 100
+height:100px;display:grid > float:left;height:calc(100% - 10px) t | 0 50 300 40 20 100
+height:100px;display:grid > float:left;height:calc(100% - 10px) < | 0 50 300 40 20 100
+height:100px;display:grid > display:inline-block;height:50% - | 0 0 300 50 25 100
+height:100px;display:grid > display:inline-block;height:50% t | 0 50 300 25 12.5 100
+height:100px;display:grid > display:inline-block;height:50% < | 0 50 300 25 12.5 100
+height:100px;display:grid > display:table;height:50%; - | 0 0 300 50 25 100
+height:100px;display:grid > display:table;height:50%; t | 0 50 300 25 12.5 100
+height:100px;display:grid > display:table;height:50%; < | 0 50 300 25 12.5 100
+height:100px;display:grid > float:left;height:50%;display:flex - | 0 0 300 50 25 100
+height:100px;display:grid > float:left;height:50%;display:flex t | 0 50 300 25 12.5 100
+height:100px;display:grid > float:left;height:50%;display:flex < | 0 50 300 25 12.5 100
+height:100px;display:grid > height:50%;float:left;margin:10%;padding:5% - | 30 30 240 85 27.5 100
+height:100px;display:grid > height:50%;float:left;margin:10%;padding:5% t | 30 50 240 85 27.5 100
+height:100px;display:grid > height:50%;float:left;margin:10%;padding:5% < | 30 50 240 85 27.5 100
+max-height:80px > float:left;height:50% - | 0 0 127.71875 20 0 0
+max-height:80px > float:left;height:50% t | 0 0 127.71875 20 0 20
+max-height:80px > float:left;height:50% < | 0 20 127.71875 20 0 20
+max-height:80px > float:right;height:100%;width:50% - | 150 0 150 20 0 0
+max-height:80px > float:right;height:100%;width:50% t | 150 0 150 20 0 20
+max-height:80px > float:right;height:100%;width:50% < | 150 20 150 20 0 20
+max-height:80px > float:left;min-height:50% - | 0 0 127.71875 20 0 0
+max-height:80px > float:left;min-height:50% t | 0 0 127.71875 20 0 20
+max-height:80px > float:left;min-height:50% < | 0 20 127.71875 20 0 20
+max-height:80px > float:left;max-height:20% - | 0 0 127.71875 20 0 0
+max-height:80px > float:left;max-height:20% t | 0 0 127.71875 20 0 20
+max-height:80px > float:left;max-height:20% < | 0 20 127.71875 20 0 20
+max-height:80px > float:left;height:calc(100% - 10px) - | 0 0 127.71875 20 0 0
+max-height:80px > float:left;height:calc(100% - 10px) t | 0 0 127.71875 20 0 20
+max-height:80px > float:left;height:calc(100% - 10px) < | 0 20 127.71875 20 0 20
+max-height:80px > display:inline-block;height:50% - | 0 0 127.71875 20 0 20
+max-height:80px > display:inline-block;height:50% t | 30.234375 0 127.71875 20 0 20
+max-height:80px > display:inline-block;height:50% < | 0 20 127.71875 20 0 40
+max-height:80px > display:table;height:50%; - | 0 0 127.71875 20 0 20
+max-height:80px > display:table;height:50%; t | 0 20 127.71875 20 0 40
+max-height:80px > display:table;height:50%; < | 0 20 127.71875 20 0 40
+max-height:80px > float:left;height:50%;display:flex - | 0 0 127.71875 20 0 0
+max-height:80px > float:left;height:50%;display:flex t | 0 0 127.71875 20 0 20
+max-height:80px > float:left;height:50%;display:flex < | 0 20 127.71875 20 0 20
+max-height:80px > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 50 0 0
+max-height:80px > height:50%;float:left;margin:10%;padding:5% t | 30 30 157.71875 50 0 20
+max-height:80px > height:50%;float:left;margin:10%;padding:5% < | 30 50 157.71875 50 0 20
+height:100px;overflow:auto > float:left;height:50% - | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > float:left;height:50% t | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > float:left;height:50% < | 0 20 127.71875 50 25 100
+height:100px;overflow:auto > float:right;height:100%;width:50% - | 150 0 150 100 50 100
+height:100px;overflow:auto > float:right;height:100%;width:50% t | 150 0 150 100 50 100
+height:100px;overflow:auto > float:right;height:100%;width:50% < | 150 20 150 100 50 100
+height:100px;overflow:auto > float:left;min-height:50% - | 0 0 127.71875 50 0 100
+height:100px;overflow:auto > float:left;min-height:50% t | 0 0 127.71875 50 0 100
+height:100px;overflow:auto > float:left;min-height:50% < | 0 20 127.71875 50 0 100
+height:100px;overflow:auto > float:left;max-height:20% - | 0 0 127.71875 20 0 100
+height:100px;overflow:auto > float:left;max-height:20% t | 0 0 127.71875 20 0 100
+height:100px;overflow:auto > float:left;max-height:20% < | 0 20 127.71875 20 0 100
+height:100px;overflow:auto > float:left;height:calc(100% - 10px) - | 0 0 127.71875 90 45 100
+height:100px;overflow:auto > float:left;height:calc(100% - 10px) t | 0 0 127.71875 90 45 100
+height:100px;overflow:auto > float:left;height:calc(100% - 10px) < | 0 20 127.71875 90 45 100
+height:100px;overflow:auto > display:inline-block;height:50% - | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > display:inline-block;height:50% t | 30.234375 0 127.71875 50 25 100
+height:100px;overflow:auto > display:inline-block;height:50% < | 0 20 127.71875 50 25 100
+height:100px;overflow:auto > display:table;height:50%; - | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > display:table;height:50%; t | 0 20 127.71875 50 25 100
+height:100px;overflow:auto > display:table;height:50%; < | 0 20 127.71875 50 25 100
+height:100px;overflow:auto > float:left;height:50%;display:flex - | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > float:left;height:50%;display:flex t | 0 0 127.71875 50 25 100
+height:100px;overflow:auto > float:left;height:50%;display:flex < | 0 20 127.71875 50 25 100
+height:100px;overflow:auto > height:50%;float:left;margin:10%;padding:5% - | 30 30 157.71875 80 25 100
+height:100px;overflow:auto > height:50%;float:left;margin:10%;padding:5% t | 30 30 157.71875 80 25 100
+height:100px;overflow:auto > height:50%;float:left;margin:10%;padding:5% < | 30 50 157.71875 80 25 100
+position:absolute;top:0;bottom:0 > float:left;height:50% - | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:left;height:50% t | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:left;height:50% < | 0 20 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:right;height:100%;width:50% - | 63.859375 0 63.859375 200 100 200
+position:absolute;top:0;bottom:0 > float:right;height:100%;width:50% t | 76.765625 0 76.75 200 100 200
+position:absolute;top:0;bottom:0 > float:right;height:100%;width:50% < | 63.859375 20 63.859375 200 100 200
+position:absolute;top:0;bottom:0 > float:left;min-height:50% - | 0 0 127.71875 100 0 200
+position:absolute;top:0;bottom:0 > float:left;min-height:50% t | 0 0 127.71875 100 0 200
+position:absolute;top:0;bottom:0 > float:left;min-height:50% < | 0 20 127.71875 100 0 200
+position:absolute;top:0;bottom:0 > float:left;max-height:20% - | 0 0 127.71875 20 0 200
+position:absolute;top:0;bottom:0 > float:left;max-height:20% t | 0 0 127.71875 20 0 200
+position:absolute;top:0;bottom:0 > float:left;max-height:20% < | 0 20 127.71875 20 0 200
+position:absolute;top:0;bottom:0 > float:left;height:calc(100% - 10px) - | 0 0 127.71875 190 95 200
+position:absolute;top:0;bottom:0 > float:left;height:calc(100% - 10px) t | 0 0 127.71875 190 95 200
+position:absolute;top:0;bottom:0 > float:left;height:calc(100% - 10px) < | 0 20 127.71875 190 95 200
+position:absolute;top:0;bottom:0 > display:inline-block;height:50% - | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > display:inline-block;height:50% t | 30.234375 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > display:inline-block;height:50% < | 0 20 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > display:table;height:50%; - | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > display:table;height:50%; t | 0 20 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > display:table;height:50%; < | 0 20 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:left;height:50%;display:flex - | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:left;height:50%;display:flex t | 0 0 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > float:left;height:50%;display:flex < | 0 20 127.71875 100 50 200
+position:absolute;top:0;bottom:0 > height:50%;float:left;margin:10%;padding:5% - | 12.765625 12.765625 102.1875 112.75 50 200
+position:absolute;top:0;bottom:0 > height:50%;float:left;margin:10%;padding:5% t | 15.34375 35.34375 122.828125 115.34375 50 200
+position:absolute;top:0;bottom:0 > height:50%;float:left;margin:10%;padding:5% < | 12.765625 32.765625 102.1875 112.75 50 200
+height:calc(10px + 4em);display:inline-block > float:left;height:50% - | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:left;height:50% t | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:left;height:50% < | 0 20 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:right;height:100%;width:50% - | 63.859375 0 63.859375 74 37 74
+height:calc(10px + 4em);display:inline-block > float:right;height:100%;width:50% t | 76.765625 0 76.75 74 37 74
+height:calc(10px + 4em);display:inline-block > float:right;height:100%;width:50% < | 63.859375 20 63.859375 74 37 74
+height:calc(10px + 4em);display:inline-block > float:left;min-height:50% - | 0 0 127.71875 37 0 74
+height:calc(10px + 4em);display:inline-block > float:left;min-height:50% t | 0 0 127.71875 37 0 74
+height:calc(10px + 4em);display:inline-block > float:left;min-height:50% < | 0 20 127.71875 37 0 74
+height:calc(10px + 4em);display:inline-block > float:left;max-height:20% - | 0 0 127.71875 14.796875 0 74
+height:calc(10px + 4em);display:inline-block > float:left;max-height:20% t | 0 0 127.71875 14.796875 0 74
+height:calc(10px + 4em);display:inline-block > float:left;max-height:20% < | 0 20 127.71875 14.796875 0 74
+height:calc(10px + 4em);display:inline-block > float:left;height:calc(100% - 10px) - | 0 0 127.71875 64 32 74
+height:calc(10px + 4em);display:inline-block > float:left;height:calc(100% - 10px) t | 0 0 127.71875 64 32 74
+height:calc(10px + 4em);display:inline-block > float:left;height:calc(100% - 10px) < | 0 20 127.71875 64 32 74
+height:calc(10px + 4em);display:inline-block > display:inline-block;height:50% - | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > display:inline-block;height:50% t | 30.234375 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > display:inline-block;height:50% < | 0 20 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > display:table;height:50%; - | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > display:table;height:50%; t | 0 20 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > display:table;height:50%; < | 0 20 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:left;height:50%;display:flex - | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:left;height:50%;display:flex t | 0 0 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > float:left;height:50%;display:flex < | 0 20 127.71875 37 18.5 74
+height:calc(10px + 4em);display:inline-block > height:50%;float:left;margin:10%;padding:5% - | 12.765625 12.765625 102.1875 49.75 18.5 74
+height:calc(10px + 4em);display:inline-block > height:50%;float:left;margin:10%;padding:5% t | 15.34375 35.34375 122.828125 52.34375 18.5 74
+height:calc(10px + 4em);display:inline-block > height:50%;float:left;margin:10%;padding:5% < | 12.765625 32.765625 102.1875 49.75 18.5 74

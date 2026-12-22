@@ -257,6 +257,15 @@ func splitBands(r image.Rectangle, parallel int) []image.Rectangle {
 	return out
 }
 
+// zs is the scale of what the painter gives a size to: the look of
+// controls, which zooms with their style (layout's lengths are zoomed).
+func (p *painter) zs(st *layout.Style) float64 {
+	if st == nil || st.Zoom == 0 {
+		return p.s
+	}
+	return p.s * st.Zoom
+}
+
 // paint paints the display items into the painter's area.
 func (p *painter) paint(items []layout.DisplayItem) {
 	var bg color.Color = CanvasColor(p.tree)

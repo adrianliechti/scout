@@ -162,7 +162,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			xs, ys = append(xs, x), append(ys, y)
 		}
 		return [][2]string{{"background-position-x", strings.Join(xs, ", ")}, {"background-position-y", strings.Join(ys, ", ")}}, true
-	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule",
+	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule", "-webkit-text-stroke",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		return cssExpandBorderLike(name, vals)
 	case "flex":
@@ -399,29 +399,48 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 			return out, true
 		}
 		out := [][2]string{}
-		caps := "normal"
-		var ligs []string
+		set := map[string][]string{}
 		for _, p := range cssSplitSpaces(vals) {
-			if len(p) == 1 && p[0].isToken(tkIdent) {
-				k := strings.ToLower(p[0].tok.value)
-				if cssProps["font-variant-caps"].keywords[k] {
-					caps = k
-					continue
-				}
-				if slices.Contains(cssLigatureGroups, strings.TrimPrefix(k, "no-")) {
-					ligs = append(ligs, k)
-				}
+			if len(p) != 1 {
+				return nil, false
 			}
+			if !p[0].isToken(tkIdent) {
+				if !p[0].fn {
+					return nil, false
+				}
+				l := "font-variant-alternates"
+				set[l] = append(set[l], cssSerializeValues(p))
+				continue
+			}
+			k, l := strings.ToLower(p[0].tok.value), ""
+			switch {
+			case k == "normal" || k == "none":
+				return nil, false // (alone)
+			case cssProps["font-variant-caps"].keywords[k]:
+				l = "font-variant-caps"
+			case cssProps["font-variant-position"].keywords[k]:
+				l = "font-variant-position"
+			case cssProps["font-variant-emoji"].keywords[k]:
+				l = "font-variant-emoji"
+			case slices.Contains(cssLigatureGroups, strings.TrimPrefix(k, "no-")):
+				l = "font-variant-ligatures"
+			case k == "historical-forms":
+				l = "font-variant-alternates"
+			case slices.Contains([]string{"lining-nums", "oldstyle-nums", "proportional-nums", "tabular-nums", "diagonal-fractions",
+				"stacked-fractions", "ordinal", "slashed-zero"}, k):
+				l = "font-variant-numeric"
+			case slices.Contains([]string{"jis78", "jis83", "jis90", "jis04", "simplified", "traditional", "full-width",
+				"proportional-width", "ruby"}, k):
+				l = "font-variant-east-asian"
+			default:
+				return nil, false
+			}
+			set[l] = append(set[l], k)
 		}
 		for _, l := range cssWholeShorthands["font-variant"] {
 			v := "normal"
-			switch l {
-			case "font-variant-caps":
-				v = caps
-			case "font-variant-ligatures":
-				if len(ligs) > 0 {
-					v = strings.Join(ligs, " ")
-				}
+			if set[l] != nil {
+				v = strings.Join(set[l], " ")
 			}
 			out = append(out, [2]string{l, v})
 		}
@@ -462,6 +481,37 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandGridTemplate(vals)
 	case "mask":
 		return cssExpandMask(vals)
+	case "page-break-before", "page-break-after", "page-break-inside":
+		if v := cssTrimWS(vals); len(v) == 1 && v[0].isToken(tkIdent) {
+			k := strings.ToLower(v[0].tok.value)
+			long := strings.TrimPrefix(name, "page-")
+			switch {
+			case k == "auto" || k == "avoid" || long != "break-inside" && (k == "left" || k == "right"):
+				return [][2]string{{long, k}}, true
+			case k == "always" && long != "break-inside":
+				return [][2]string{{long, "page"}}, true
+			}
+		}
+		return nil, false
+	case "font-synthesis":
+		// none, or which of these may be synthesized
+		out := [][2]string{{"font-synthesis-weight", "none"}, {"font-synthesis-style", "none"}, {"font-synthesis-small-caps", "none"}}
+		if len(vals) == 1 && vals[0].isIdent("none") {
+			return out, true
+		}
+		for _, p := range cssSplitSpaces(vals) {
+			at := -1
+			for i, k := range [...]string{"weight", "style", "small-caps"} {
+				if len(p) == 1 && p[0].isIdent(k) && out[i][1] == "none" {
+					at = i
+				}
+			}
+			if at < 0 {
+				return nil, false
+			}
+			out[at][1] = "auto"
+		}
+		return out, true
 	case "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside":
 		// auto, avoid, and always (a column break) for before and after
 		if v := cssTrimWS(vals); len(v) == 1 && v[0].isToken(tkIdent) {
@@ -933,7 +983,7 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 		v := &p[0]
 		if v.isToken(tkIdent) {
 			k := strings.ToLower(v.tok.value)
-			if cssBorderStyles[k] && (k != "hidden" || name != "outline") || k == "auto" && name == "outline" {
+			if name != "-webkit-text-stroke" && cssBorderStyles[k] && (k != "hidden" || name != "outline") || k == "auto" && name == "outline" {
 				if style != "" {
 					return nil, false
 				}
@@ -966,6 +1016,9 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 	}
 	if width == "" {
 		width = "medium"
+		if name == "-webkit-text-stroke" {
+			width = "0px"
+		}
 	}
 	if style == "" {
 		style = "none"
@@ -987,6 +1040,8 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 	switch name {
 	case "outline":
 		return [][2]string{{"outline-width", width}, {"outline-style", style}, {"outline-color", color}}, true
+	case "-webkit-text-stroke":
+		return [][2]string{{"-webkit-text-stroke-width", width}, {"-webkit-text-stroke-color", color}}, true
 	case "column-rule":
 		return [][2]string{{"column-rule-width", width}, {"column-rule-style", style}, {"column-rule-color", color}}, true
 	}
@@ -1110,6 +1165,17 @@ func cssExpandListStyle(vals []cssValue) ([][2]string, bool) {
 	return [][2]string{{"list-style-type", typ}, {"list-style-position", pos}, {"list-style-image", img}}, true
 }
 
+// cssDecorationLines puts the lines of a text decoration in their order.
+func cssDecorationLines(lines []string) string {
+	var out []string
+	for _, k := range [...]string{"none", "spelling-error", "grammar-error", "underline", "overline", "line-through", "blink"} {
+		if slices.Contains(lines, k) {
+			out = append(out, k)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 func cssExpandTextDecoration(vals []cssValue) ([][2]string, bool) {
 	var lines []string
 	style, color, thick := "", "", ""
@@ -1144,7 +1210,7 @@ func cssExpandTextDecoration(vals []cssValue) ([][2]string, bool) {
 	}
 	line := "none"
 	if len(lines) > 0 {
-		line = strings.Join(lines, " ")
+		line = cssDecorationLines(lines)
 	}
 	if style == "" {
 		style = "solid"

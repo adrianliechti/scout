@@ -848,7 +848,7 @@ func (lc *lctx) layoutTable(b *Box, c cons) {
 	if c.w >= 0 {
 		W = c.w
 	} else if w, ok := b.specW(c.cbW); ok {
-		W = b.clampW(w, c.cbW)
+		W = lc.clampContentW(b, w, c.cbW, avail)
 	} else {
 		switch st.Width.Kind {
 		case LengthMinContent:
@@ -858,7 +858,7 @@ func (lc *lctx) layoutTable(b *Box, c cons) {
 		default:
 			W = math.Max(least, math.Min(avail, mx))
 		}
-		W = b.clampW(W, c.cbW)
+		W = lc.clampContentW(b, W, c.cbW, avail)
 	}
 	W = math.Max(W, least)
 	b.W = W
@@ -1055,6 +1055,8 @@ func (lc *lctx) tableHeight(b *Box, c cons) (float64, bool) {
 	h, ok := lc.definiteH(b, c)
 	if v, has := b.Style.MinHeight.Resolve(c.cbH); has && c.h < 0 {
 		h, ok = math.Max(h, b.toBorderH(v)), true
+	} else if b.Style.MinHeight.Kind == LengthStretch && c.h < 0 && c.cbH >= 0 {
+		h, ok = math.Max(h, c.cbH-b.mV()), true
 	}
 	return h, ok
 }

@@ -36,6 +36,8 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	cbH := -1.0
 	if hasDefH {
 		cbH = math.Max(0, defH-b.bpV())
+	} else if b.passesHeight() {
+		cbH = c.cbH
 	}
 	if b.bfcRoot || f == nil {
 		f = &floats{}
@@ -210,8 +212,14 @@ func (lc *lctx) trimTextBox(b *Box, contentH float64) float64 {
 	return snap(math.Max(0, contentH-top-bottom))
 }
 
-// centerButton centers a button's content vertically, as browsers do.
+// centerButton centers a button's content vertically, as browsers do. One
+// without a line stands on its content box's bottom (Blink's
+// LayoutButton).
 func (lc *lctx) centerButton(b *Box, contentH float64) {
+	if !b.hasBaseline {
+		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom], true
+		return
+	}
 	free := b.H - b.bpV() - contentH
 	if free <= 0 {
 		return
@@ -419,7 +427,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 			continue
 		}
 		if ch.isFloat() {
-			lc.placeFloat(ch, cw, f, cx, cy+y+pending.sum(), ox, oy, cx, cy)
+			lc.placeFloat(ch, cw, lc.childCbH(b, ch, cbH), f, cx, cy+y+pending.sum(), ox, oy, cx, cy)
 			continue
 		}
 		ts := lc.topStrut(ch, cw)
@@ -550,8 +558,8 @@ func firstBaseline(b *Box) (float64, bool) {
 // is the position the float would have in BFC coordinates (fy its top);
 // (ox, oy) is the container content origin relative to its border box and
 // (cx, cy) the content origin in BFC coordinates.
-func (lc *lctx) placeFloat(ch *Box, cw float64, f *floats, fx, fy, ox, oy, cx, cy float64) {
-	lc.layout(ch, cons{cbW: cw, cbH: -1, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+func (lc *lctx) placeFloat(ch *Box, cw, cbH float64, f *floats, fx, fy, ox, oy, cx, cy float64) {
+	lc.layout(ch, cons{cbW: cw, cbH: cbH, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
 	mw, mh := ch.W+ch.mH(), ch.H+ch.mV()
 	if ch.Style.Clear != ClearNone {
 		if cl, ok := f.clearY(ch.Style.Clear); ok && fy < cl {

@@ -89,7 +89,7 @@ background-repeat - a repeat
 background-size - a auto
 baseline-shift - a 0px
 baseline-source - k auto auto,first,last
-block-size - l auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
+block-size - l auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
 border-block-end-color - c currentcolor currentcolor
 border-block-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 border-block-end-width - b 3px
@@ -223,14 +223,14 @@ grid-row-start - a auto
 grid-template-areas - a none
 grid-template-columns - a none
 grid-template-rows - a none
-height - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
+height - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
 hyphenate-character i a auto
 hyphenate-limit-chars i a auto
 hyphens i k manual none,manual,auto
 image-orientation i a from-image
 image-rendering i k auto auto,smooth,high-quality,crisp-edges,pixelated,-webkit-optimize-contrast,optimizespeed,optimizequality
 initial-letter - a normal
-inline-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
+inline-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
 inset-block-end - l auto auto
 inset-block-start - l auto auto
 inset-inline-end - l auto auto
@@ -272,14 +272,14 @@ mask-type - k luminance luminance,alpha
 math-depth i a 0
 math-shift i k normal normal,compact
 math-style i k normal normal,compact
-max-block-size - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available
-max-height - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available
-max-inline-size - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available
-max-width - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available
-min-block-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
-min-height - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
-min-inline-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
-min-width - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
+max-block-size - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+max-height - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+max-inline-size - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+max-width - L none none,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+min-block-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+min-height - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+min-inline-size - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
+min-width - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
 mix-blend-mode - k normal normal,multiply,screen,overlay,darken,lighten,color-dodge,color-burn,hard-light,soft-light,difference,exclusion,hue,saturation,color,luminosity,plus-lighter
 object-fit - k fill fill,contain,cover,none,scale-down
 object-position - a 50%_50%
@@ -439,7 +439,7 @@ view-transition-name - a none
 visibility i k visible visible,hidden,collapse
 white-space-collapse i k collapse collapse,preserve,preserve-breaks,break-spaces,preserve-spaces
 widows i P 2
-width - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available
+width - L auto auto,min-content,max-content,fit-content,stretch,-webkit-fill-available,-webkit-min-content,-webkit-max-content,-webkit-fit-content
 will-change - a auto
 word-break i k normal normal,break-all,keep-all,break-word,auto-phrase
 word-spacing i l 0px normal
@@ -545,6 +545,9 @@ overscroll-behavior
 padding
 padding-block
 padding-inline
+page-break-after
+page-break-before
+page-break-inside
 place-content
 place-items
 place-self
@@ -700,10 +703,6 @@ func init() {
 			cssProps[f[0]] = &cssPropInfo{name: f[0], kind: pkAny}
 		}
 	}
-	// unprefixed spellings Chrome lists only through the alias
-	for _, n := range []string{"text-decoration-skip-ink"} {
-		_ = n
-	}
 	sort.Strings(cssComputedList)
 	// Chrome lists the -webkit- ones after the standard ones
 	var std, webkit []string
@@ -812,6 +811,8 @@ var cssWholeShorthands = map[string][]string{
 	"gap":             {"row-gap", "column-gap"},
 	"list-style":      {"list-style-type", "list-style-position", "list-style-image"},
 	"column-rule":     {"column-rule-width", "column-rule-style", "column-rule-color"},
+
+	"-webkit-text-stroke": {"-webkit-text-stroke-width", "-webkit-text-stroke-color"},
 	"columns":         {"column-width", "column-count"},
 	"text-decoration": {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"},
 	"border-radius":   {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"},
@@ -832,6 +833,10 @@ var cssWholeShorthands = map[string][]string{
 		"mask-composite", "mask-mode"},
 	// legacy column breaks: shorthands of break-* in Chrome
 	"-webkit-column-break-before": {"break-before"},
+	"page-break-before":           {"break-before"},
+	"page-break-after":            {"break-after"},
+	"page-break-inside":           {"break-inside"},
+	"font-synthesis":              {"font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"},
 	"-webkit-column-break-after":  {"break-after"},
 	"-webkit-column-break-inside": {"break-inside"},
 	"grid": {"grid-template-rows", "grid-template-columns", "grid-template-areas",

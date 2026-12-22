@@ -266,7 +266,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		} else {
 			_, checked = attr(n, "checked")
 		}
-		p.checkbox(dst, r, typ == "radio", checked, controls(st))
+		p.checkbox(dst, r, typ == "radio", checked, st)
 		return
 	case "range":
 		p.rangeControl(dst, b, r)
@@ -275,9 +275,9 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		v, _ := attr(n, "value")
 		c := parseHex(v)
 		// Chrome's swatch: 4px and 2px in, with a 1px gray border
-		box := r.inset(4*p.s, 2*p.s, 4*p.s, 2*p.s).snap()
+		box := r.inset(4*p.zs(st), 2*p.zs(st), 4*p.zs(st), 2*p.zs(st)).snap()
 		fillRect(dst, box, p.col(color.NRGBA{0x77, 0x77, 0x77, 0xff}))
-		bw := int(math.Max(1, math.Round(p.s)))
+		bw := int(math.Max(1, math.Round(p.zs(st))))
 		fillRect(dst, box.Inset(bw), p.col(c))
 		return
 	case "file":
@@ -285,21 +285,21 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		f, obl, size := p.controlFont(st)
 		y := p.centeredBaseline(f, size, r)
 		btn := "Choose File"
-		bw := measure(f, size, btn) + 12*p.s
+		bw := measure(f, size, btn) + 12*p.zs(st)
 		bh := math.Min(r.h(), size*1.4)
 		br := hflip(st, r, frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2})
 		cc := controls(st)
-		p.fillRounded(dst, br, uniformRadii(2*p.s), p.col(cc.buttonFace))
-		p.strokeRounded(dst, br, uniformRadii(2*p.s), p.col(cc.button), math.Max(1, p.s))
-		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.s, y, 0, p.col(st.Color))
+		p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
+		p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
+		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.zs(st), y, 0, p.col(st.Color))
 		text := st.ControlText
 		if text == "" {
 			text = "No file chosen"
 		}
 		clip := dst.SubImage(r.snap()).(*image.RGBA)
-		x := br.x1 + 4*p.s
+		x := br.x1 + 4*p.zs(st)
 		if st.RTL {
-			x = br.x0 - 4*p.s - measure(f, size, text)
+			x = br.x0 - 4*p.zs(st) - measure(f, size, text)
 		}
 		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.Color))
 		return
@@ -348,15 +348,15 @@ func (p *painter) strokeRounded(dst *image.RGBA, r frect, rad radii, c color.NRG
 }
 
 // checkbox draws a checkbox or radio button in Chrome's look.
-func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, cc *controlColors) {
+func (p *painter) checkbox(dst *image.RGBA, r frect, radio, checked bool, st *layout.Style) {
 	sz := math.Min(r.w(), r.h())
 	if sz <= 0 {
 		return
 	}
 	box := frect{r.x0 + (r.w()-sz)/2, r.y0 + (r.h()-sz)/2, 0, 0}
 	box.x1, box.y1 = box.x0+sz, box.y0+sz
-	lw := math.Max(1, p.s)
-	rad := uniformRadii(2 * p.s)
+	cc, lw := controls(st), math.Max(1, p.zs(st))
+	rad := uniformRadii(2 * p.zs(st))
 	if radio {
 		rad = uniformRadii(sz / 2)
 	}
@@ -404,16 +404,16 @@ func hflip(st *layout.Style, r, f frect) frect {
 func (p *painter) rangeControl(dst *image.RGBA, b *layout.Box, r frect) {
 	frac := rangeFraction(b.Node, b.Style)
 	st := b.Style
-	th := 4 * p.s
+	th := 4 * p.zs(st)
 	cy := (r.y0 + r.y1) / 2
-	thumb := 16 * p.s
+	thumb := 16 * p.zs(st)
 	track := frect{r.x0, cy - th/2, r.x1, cy + th/2}
 	tx := r.x0 + thumb/2 + frac*(r.w()-thumb)
 	cc := controls(st)
 	p.fillRounded(dst, hflip(st, r, frect{track.x0, track.y0, tx, track.y1}), uniformRadii(th/2), p.col(cc.accent))
 	rest := hflip(st, r, frect{tx, track.y0, track.x1, track.y1})
 	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
-	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	tr := hflip(st, r, frect{tx - thumb/2, cy - thumb/2, tx + thumb/2, cy + thumb/2})
 	p.fillRounded(dst, tr, uniformRadii(thumb/2), p.col(cc.accent))
 }
@@ -451,17 +451,17 @@ func rangeFraction(n *html.Node, st *layout.Style) float64 {
 }
 
 func (p *painter) bar(dst *image.RGBA, b *layout.Box, r frect) {
-	n := b.Node
+	n, st := b.Node, b.Style
 	frac, determinate := barFraction(n)
-	rad := uniformRadii(math.Min(r.h()/2, 5*p.s))
+	rad := uniformRadii(math.Min(r.h()/2, 5*p.zs(st)))
 	cc := controls(b.Style)
 	fill := cc.accent
 	if n.Data == "meter" {
 		fill = cc.meter
-		rad = uniformRadii(math.Min(r.h()/2, 2*p.s))
+		rad = uniformRadii(math.Min(r.h()/2, 2*p.zs(st)))
 	}
 	p.fillRounded(dst, r, rad, p.col(cc.track))
-	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.s))
+	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.zs(st)))
 	if !determinate {
 		return // indeterminate
 	}
@@ -513,23 +513,23 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	}
 	// Chrome's menu list (Mac): the text 4px in, a chevron in the 12px
 	// after it (mirrored, right to left)
-	textR := hflip(st, r, frect{r.x0, r.y0, r.x1 - 12*p.s, r.y1})
+	textR := hflip(st, r, frect{r.x0, r.y0, r.x1 - 12*p.zs(st), r.y1})
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		x := r.x0 + 4*p.s
+		x := r.x0 + 4*p.zs(st)
 		if st.RTL {
-			x = r.x1 - 4*p.s - measure(f, size, text)
+			x = r.x1 - 4*p.zs(st) - measure(f, size, text)
 		}
 		p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
 	}
 	// the chevron: 45° arms 3.6px wide, a 2px stroke, its apex 6.5px
 	// before the content box's end and 1.3px below the middle
-	w, k := 3.6*p.s, p.s // half width, half stroke
-	cx, cy := r.x1-6.5*p.s, (r.y0+r.y1)/2
+	w, k := 3.6*p.zs(st), p.zs(st) // half width, half stroke
+	cx, cy := r.x1-6.5*p.zs(st), (r.y0+r.y1)/2
 	if st.RTL {
-		cx = r.x0 + 6.5*p.s
+		cx = r.x0 + 6.5*p.zs(st)
 	}
-	ty := cy - 2.3*p.s
+	ty := cy - 2.3*p.zs(st)
 	d := k / math.Sqrt2
 	var pa path
 	pa.moveTo(cx-w+d, ty-d)
@@ -613,7 +613,7 @@ func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 			}
 		}
 		if focused && sel.Start == sel.End && i == caret {
-			w := math.Max(1, math.Round(p.s))
+			w := math.Max(1, math.Round(p.zs(st)))
 			left := math.Min(at(sel.End), r.x1-w)
 			fillRect(clip, frect{left, top + ascent, left + w, top + ascent + m.Ascent + m.Descent}.snap(), p.col(st.CaretColor))
 		}
@@ -701,7 +701,7 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 			if d := st.ListStyleDensity; d > 0 {
 				w, h = w/d, h/d
 			}
-			x := p.fx(b, mk.X) - (w+8)*p.s
+			x := p.fx(b, mk.X) - (w+8)*p.zs(st)
 			y := p.fy(b, mk.Y) - h*p.s
 			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)
 			return
@@ -714,7 +714,7 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 			fillRect(dst, r.snap(), c)
 		case '◦':
 			var pa path
-			lw := math.Max(1, p.s)
+			lw := math.Max(1, p.zs(st))
 			pa.ellipse(r, false)
 			pa.ellipse(r.inset(lw, lw, lw, lw), true)
 			p.fillPath(dst, &pa, c)
@@ -784,7 +784,7 @@ func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect) {
 			if st.DarkScheme {
 				ring = color.NRGBA{255, 255, 255, 255}
 			}
-			p.strokeRounded(dst, frect{box.x0 - p.s, box.y0 - p.s, box.x1 + p.s, box.y1 + p.s}, uniformRadii(p.s), p.col(ring), 2*math.Max(1, math.Round(p.s/2)))
+			p.strokeRounded(dst, frect{box.x0 - p.zs(st), box.y0 - p.zs(st), box.x1 + p.zs(st), box.y1 + p.zs(st)}, uniformRadii(p.zs(st)), p.col(ring), 2*math.Max(1, math.Round(p.zs(st)/2)))
 		}
 	}
 }

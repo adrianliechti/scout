@@ -1,0 +1,3 @@
+(()=>{const z=document.getElementById('z'),out=[];
+for(const f of [11,12,13,13.333,14,15,16,17,18,20,24,30])for(const s of ['','height:30px','height:31px','height:40px;padding:3px','padding:4px 10px 9px','border:0','background:red','appearance:none','appearance:none;height:33px;padding:5px'])for(const e of ['select','button','date']){z.innerHTML=e=='select'?`<select style="font:${f}px Arial;${s}"><option>ab</select><i></i>`:e=='button'?`<button style="font:${f}px Arial;${s}">ab</button><i></i>`:`<input type=date style="font:${f}px Arial;${s}"><i></i>`;const x=z.firstChild,a=x.getBoundingClientRect(),i=z.querySelector('i').getBoundingClientRect();out.push([e,f,s,'|',+(i.y-a.y).toFixed(2),+a.height.toFixed(2)].join(' '))}
+return out.join('\n')})()

@@ -127,7 +127,7 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 		// click is made from the compatibility mouse event: whole pixels
 		x, y = math.Floor(x), math.Floor(y)
 	}
-	c.setMouseCoords(es, e.target, x, y, clickLike)
+	c.setMouseCoords(es, x, y, clickLike)
 	f := es.fields
 	f["view"] = c.window().Value()
 	f["button"] = js.Int(int64(e.button))
@@ -203,13 +203,10 @@ func (c *Context) fireMouse(e mouseEv, m MouseInit) bool {
 }
 
 // setMouseCoords sets the coordinates of a mouse event at the viewport
-// point (x, y) whose target is n; whole floors them to pixels, as a
-// click's are.
-func (c *Context) setMouseCoords(es *eventState, n *html.Node, x, y float64, whole bool) {
+// point (x, y); whole floors them to pixels, as a click's are.
+func (c *Context) setMouseCoords(es *eventState, x, y float64, whole bool) {
 	ox, oy, zoom := c.screenOrigin()
 	sx, sy := c.windowScroll()
-	px, py := c.paddingOrigin(n)
-	lx, ly := c.layerOrigin(n)
 	num := func(v float64) js.Value {
 		if whole {
 			v = math.Floor(v)
@@ -221,12 +218,110 @@ func (c *Context) setMouseCoords(es *eventState, n *html.Node, x, y float64, who
 	f["clientY"], f["y"] = num(y), num(y)
 	f["screenX"], f["screenY"] = num(x*zoom+ox), num(y*zoom+oy)
 	f["pageX"], f["pageY"] = num(x+sx), num(y+sy)
-	f["offsetX"], f["offsetY"] = num(x-px), num(y-py)
-	f["layerX"], f["layerY"] = num(x+sx-lx), num(y+sy-ly)
 }
 
-// paddingOrigin is the viewport position of n's padding edge, which
-// offsetX and offsetY are relative to.
+// mouseRelation is where a mouse event is in its target, from the layout at
+// the first time a script asks.
+type mouseRelation struct {
+	target        js.Value
+	offset, layer [2]float64
+}
+
+// mouseRelative returns offsetX, offsetY, layerX or layerY of a mouse
+// event: whole pixels, but for the offsets of a pointer event.
+func (c *Context) mouseRelative(es *eventState, name string) float64 {
+	r := es.mouse
+	if r == nil || r.target != es.target {
+		r = &mouseRelation{target: es.target}
+		es.mouse = r
+		num := func(k string) float64 { return toNum(nilToNull(es.fields[k])) }
+		px, py := num("pageX"), num("pageY")
+		r.offset, r.layer = [2]float64{px, py}, [2]float64{px, py}
+		if n := c.nodeArg(es.target); n != nil && n.Type == html.ElementNode {
+			if h := c.layoutHome(n); h != nil {
+				if x, y, ok := h.offsetIn(n, num("clientX"), num("clientY")); ok {
+					lx, ly := h.layerOrigin(n)
+					r.offset, r.layer = [2]float64{x, y}, [2]float64{px - lx, py - ly}
+				}
+			}
+		}
+	}
+	v := &r.offset
+	if strings.HasPrefix(name, "layer") {
+		v = &r.layer
+	}
+	x := v[0]
+	if strings.HasSuffix(name, "Y") {
+		x = v[1]
+	}
+	switch {
+	case v == &r.layer:
+		return math.Floor(x)
+	case es.class == "PointerEvent":
+		return math.Floor(x*64+1e-6) / 64
+	}
+	return math.Round(x)
+}
+
+// offsetIn returns where a viewport point is in the padding box of n, as
+// offsetX and offsetY tell it; ok is false for an element without a box.
+// Of an inline box it is the place in the block that contains it, and of a
+// shape that in its drawing.
+func (c *Context) offsetIn(n *html.Node, x, y float64) (ox, oy float64, ok bool) {
+	b := c.lyBox(n)
+	for b == nil && n.Namespace == "svg" && n.Parent != nil && n.Parent.Type == html.ElementNode {
+		n = n.Parent
+		b = c.lyBox(n)
+	}
+	if b == nil {
+		return 0, 0, false
+	}
+	if !b.Fixed() {
+		sx, sy := c.windowScroll()
+		x, y = x+sx, y+sy
+	}
+	if lx, ly, ok := b.Xform().Inverse(x, y); ok {
+		x, y = lx, ly
+	}
+	r := layerBox(b).BorderBox()
+	return x - r.X - b.Border[layout.Left], y - r.Y - b.Border[layout.Top], true
+}
+
+// layerBox is the box whose corner the positions in b are relative to: for
+// an inline box that of its lines.
+func layerBox(b *layout.Box) *layout.Box {
+	if b.IsInline() && !b.IsReplaced() {
+		if cb := b.Container(); cb != nil {
+			return cb
+		}
+	}
+	return b
+}
+
+// layerOrigin is the page position of the layer n paints in (that of its
+// nearest positioned, transformed, translucent... ancestor), which layerX
+// and layerY are relative to; the document for most elements.
+func (c *Context) layerOrigin(n *html.Node) (float64, float64) {
+	root := documentElement(c.doc)
+	for p := n; p != nil && p != root && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
+		b := c.lyBox(p)
+		if b == nil || b.Style == nil {
+			continue
+		}
+		if st := b.Style; st.Position != layout.PositionStatic || st.Transform != nil || st.Opacity < 1 || st.Isolated {
+			r := layerBox(b).BorderBox()
+			x, y := b.Xform().Point(r.X, r.Y)
+			if b.Fixed() {
+				sx, sy := c.windowScroll()
+				x, y = x+sx, y+sy
+			}
+			return x, y
+		}
+	}
+	return 0, 0
+}
+
+// paddingOrigin is the viewport position of n's padding edge.
 func (c *Context) paddingOrigin(n *html.Node) (float64, float64) {
 	if n == nil || n.Type != html.ElementNode {
 		return 0, 0
@@ -236,26 +331,6 @@ func (c *Context) paddingOrigin(n *html.Node) (float64, float64) {
 		return b.x + lb.Border[layout.Left], b.y + lb.Border[layout.Top]
 	}
 	return b.x, b.y
-}
-
-// layerOrigin is the page position of the layer n paints in (its nearest
-// positioned, transformed, translucent or scrolling ancestor), which
-// layerX and layerY are relative to; the document for most elements.
-func (c *Context) layerOrigin(n *html.Node) (float64, float64) {
-	root := documentElement(c.doc)
-	for p := n; p != nil && p != root && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
-		b := c.lyBox(p)
-		if b == nil || b.Style == nil {
-			continue
-		}
-		st := b.Style
-		if st.Position != layout.PositionStatic || st.Transform != nil || st.Opacity < 1 || b.IsScrollContainer() {
-			r := c.box(p)
-			sx, sy := c.windowScroll()
-			return r.x + sx, r.y + sy
-		}
-	}
-	return 0, 0
 }
 
 // MouseEvent handles a CDP-style mouse event (mouseMoved, mousePressed,
@@ -1134,7 +1209,7 @@ func (c *Context) simulatedClick(n *html.Node, under *eventState, trusted bool) 
 	if under != nil && eventIsA(under.class, "MouseEvent") {
 		u := under.fields
 		x, y := toNum(nilToNull(u["clientX"])), toNum(nilToNull(u["clientY"]))
-		c.setMouseCoords(es, n, x, y, true)
+		c.setMouseCoords(es, x, y, true)
 		f["screenX"], f["screenY"] = u["screenX"], u["screenY"]
 		for _, k := range []string{"detail", "button", "buttons", "altKey", "ctrlKey", "metaKey", "shiftKey"} {
 			if v, ok := u[k]; ok {

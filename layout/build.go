@@ -456,12 +456,32 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	bd.fixup(b)
 }
 
+// summaryFirst returns the children of a <details> as it shows them: its
+// first <summary>, then the rest.
+func summaryFirst(kids []*html.Node) []*html.Node {
+	i := slices.IndexFunc(kids, func(c *html.Node) bool {
+		return c.Type == html.ElementNode && c.Namespace == "" && c.Data == "summary"
+	})
+	if i <= 0 {
+		return kids
+	}
+	out := make([]*html.Node, 0, len(kids))
+	out = append(out, kids[i])
+	out = append(out, kids[:i]...)
+	return append(out, kids[i+1:]...)
+}
+
 func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 	kidsOK := bd.kidsReusable(b)
-	for _, c := range bd.children(n) {
+	closed := n.Namespace == "" && n.Data == "details" && !hasAttr(n, "open") // (its elements have no display)
+	kids := bd.children(n)
+	if n.Namespace == "" && n.Data == "details" {
+		kids = summaryFirst(kids)
+	}
+	for _, c := range kids {
 		switch c.Type {
 		case html.TextNode:
-			if c.Data == "" {
+			if c.Data == "" || closed {
 				continue
 			}
 			t := &Box{Node: c, Style: st, kind: kText, inlineLevel: true, styleOf: n}
@@ -1025,7 +1045,7 @@ func (bd *builder) fixupTable(b *Box) {
 			rows = nil
 			b.add(c)
 		case c.kind == kRow || c.kind == kCell || !isWhitespaceText(c) && c.kind != kText || c.kind == kText && !isWhitespaceText(c):
-			if c.Style.isOutOfFlow() {
+			if c.isOutOfFlow() {
 				b.add(c)
 				continue
 			}

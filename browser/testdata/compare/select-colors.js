@@ -1,0 +1,1 @@
+[..."abcdefghi"].map(i=>{const c=getComputedStyle(document.getElementById(i));return [i,c.backgroundColor,c.color,c.borderTopColor,c.borderTopStyle,c.borderTopWidth,c.borderRadius,c.opacity].join(' ')}).join('\n')

@@ -381,6 +381,11 @@ func (c *Context) resizeSizes(n *html.Node) (s resizeSizes, ok bool) {
 	cb, bb := b.ContentBox(), b.BorderBox()
 	s.content, s.border = [2]float64{cb.W, cb.H}, [2]float64{bb.W, bb.H}
 	s.rect = rect{b.Padding[layout.Left], b.Padding[layout.Top], cb.W, cb.H}
+	if z := h.zoomOf(n); z != 1 {
+		unit := func(v float64) float64 { return math.Floor(v/z*64) / 64 }
+		s.content, s.border = [2]float64{unit(cb.W), unit(cb.H)}, [2]float64{unit(bb.W), unit(bb.H)}
+		s.rect = rect{s.rect.x / z, s.rect.y / z, s.rect.w / z, s.rect.h / z}
+	}
 	dpr := c.page.profile().DevicePixelRatio
 	v := h.toViewport(b, cb)
 	snap := func(at, size float64) float64 { return math.Round((at+size)*dpr) - math.Round(at*dpr) }

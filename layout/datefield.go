@@ -51,19 +51,19 @@ type DateField struct {
 
 // The button of Chrome's date and time inputs: an icon with padding, and
 // for a time a margin before it.
-func dateButton(size float64, clock bool) (icon, pad, margin float64) {
+func dateButton(size, zoom float64, clock bool) (icon, pad, margin float64) {
 	if clock {
-		return 1.05 * size, 3, 8
+		return 1.05 * size, 3 * zoom, 8 * zoom
 	}
-	return size, 2, 0
+	return size, 2 * zoom, 0
 }
 
 // datePad is the padding around a field.
-const datePad = 1
+const datePad = 1.0
 
 // dateSize is the size of a date or time input that shows d.
 func (lc *lctx) dateSize(d *DateText, st *Style) (w, h float64) {
-	m := lc.metrics(st)
+	m, datePad := lc.metrics(st), datePad*st.zoom()
 	for _, p := range d.Parts {
 		pw := lc.measureText(p.Text, st)
 		for _, s := range p.Room {
@@ -73,7 +73,7 @@ func (lc *lctx) dateSize(d *DateText, st *Style) (w, h float64) {
 			w += 2 * datePad * math.Max(d.Ratio, 1)
 		}
 	}
-	icon, pad, margin := dateButton(m.size, d.Clock)
+	icon, pad, margin := dateButton(m.size, st.zoom(), d.Clock)
 	return math.Ceil(w) + icon + 2*pad + margin, math.Max(m.lh+2*datePad, icon+2*pad)
 }
 
@@ -86,7 +86,8 @@ func (b *Box) DateField() *DateField {
 	}
 	lc := &lctx{}
 	d, m, c := st.Date, lc.metrics(st), b.ContentBox()
-	icon, pad, margin := dateButton(m.size, d.Clock)
+	datePad := datePad * st.zoom()
+	icon, pad, margin := dateButton(m.size, st.zoom(), d.Clock)
 	f := &DateField{Icon: icon, Inset: pad, TextW: math.Max(0, c.W-icon-2*pad-margin)}
 	x := 0.0
 	for _, p := range d.Parts {

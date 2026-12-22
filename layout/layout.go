@@ -389,11 +389,14 @@ type cons struct {
 	ignoreH bool
 }
 
+// tiny is the available width where there is none (0: unknown).
+const tiny = 1e-9
+
 // normalize clears what of c b's layout does not read, so that the
 // constraints of equal layouts are equal: a forced width makes the
 // shrink-to-fit inputs moot, a forced or auto height ignoreH, and the
-// containing block's height matters only to percentages in b's own
-// height properties (its children's resolve against b's height).
+// containing block's height matters only to percentages and stretch in b's
+// own height properties (its children's resolve against b's height).
 func (c cons) normalize(b *Box) cons {
 	if c.availW == 0 && !c.shrink {
 		c.availW = c.cbW
@@ -408,11 +411,18 @@ func (c cons) normalize(b *Box) cons {
 	if c.h >= 0 || st.Height.IsAuto() && st.AspectRatio <= 0 {
 		c.ignoreH = false
 	}
-	if !st.Height.HasPct() && !st.MinHeight.HasPct() && !st.MaxHeight.HasPct() && !(b.wmRoot() && b.orthogonal()) {
+	if !st.Height.ofContainer() && !st.MinHeight.ofContainer() && !st.MaxHeight.ofContainer() && !(b.wmRoot() && b.orthogonal()) && !b.passesHeight() {
 		// (an orthogonal flow's inline size fits in it, writing.go)
 		c.cbH = -1
 	}
 	return c
+}
+
+// passesHeight reports whether the height b's children take percentages of
+// is its containing block's: b is an anonymous block around inline content
+// (CSS 2.1 §9.2.1.1).
+func (b *Box) passesHeight() bool {
+	return b.anonymous && b.kind == kBlock && !b.bfcRoot && b.Parent != nil && b.Parent.kind == kBlock
 }
 
 // result is what a layout under c made of a box itself, its subtree
@@ -563,9 +573,16 @@ func (lc *lctx) clampContentW(b *Box, w, cbW, avail float64) float64 {
 	if st.MaxWidth.contentKeyword() {
 		w = math.Min(w, lc.contentW(b, st.MaxWidth, avail))
 	}
+	out := st.isOutOfFlow() // stretch is then what its insets leave
+	if out && st.MaxWidth.Kind == LengthStretch {
+		w = math.Min(w, avail)
+	}
 	w = b.clampW(w, cbW)
 	if st.MinWidth.contentKeyword() {
 		w = math.Max(w, lc.contentW(b, st.MinWidth, avail))
+	}
+	if out && st.MinWidth.Kind == LengthStretch {
+		w = math.Max(w, avail)
 	}
 	return w
 }
@@ -576,9 +593,13 @@ func (b *Box) clampW(w, cbW float64) float64 {
 	st := b.Style
 	if v, ok := st.MaxWidth.Resolve(cbW); ok {
 		w = math.Min(w, b.toBorderW(v))
+	} else if st.MaxWidth.Kind == LengthStretch && cbW >= 0 && !st.isOutOfFlow() {
+		w = math.Min(w, cbW-b.mH())
 	}
 	if v, ok := st.MinWidth.Resolve(cbW); ok {
 		w = math.Max(w, b.toBorderW(v))
+	} else if st.MinWidth.Kind == LengthStretch && cbW >= 0 && !st.isOutOfFlow() {
+		w = math.Max(w, cbW-b.mH())
 	}
 	return math.Max(w, b.bpH())
 }
@@ -588,9 +609,13 @@ func (b *Box) clampH(h, cbH float64) float64 {
 	st := b.Style
 	if v, ok := st.MaxHeight.Resolve(cbH); ok {
 		h = math.Min(h, b.toBorderH(v))
+	} else if st.MaxHeight.Kind == LengthStretch && cbH >= 0 && !st.isOutOfFlow() {
+		h = math.Min(h, cbH-b.mV())
 	}
 	if v, ok := st.MinHeight.Resolve(cbH); ok {
 		h = math.Max(h, b.toBorderH(v))
+	} else if st.MinHeight.Kind == LengthStretch && cbH >= 0 && !st.isOutOfFlow() {
+		h = math.Max(h, cbH-b.mV())
 	}
 	return math.Max(h, b.bpV())
 }
@@ -599,6 +624,9 @@ func (b *Box) clampH(h, cbH float64) float64 {
 func (b *Box) specW(cbW float64) (float64, bool) {
 	v, ok := b.Style.Width.Resolve(cbW)
 	if !ok {
+		if b.Style.Width.Kind == LengthStretch && cbW >= 0 && !b.Style.isOutOfFlow() {
+			return math.Max(b.bpH(), cbW-b.mH()), true
+		}
 		return 0, false
 	}
 	return b.toBorderW(v), true
@@ -609,6 +637,9 @@ func (b *Box) specW(cbW float64) (float64, bool) {
 func (b *Box) specH(cbH float64) (float64, bool) {
 	v, ok := b.Style.Height.Resolve(cbH)
 	if !ok {
+		if b.Style.Height.Kind == LengthStretch && cbH >= 0 && !b.Style.isOutOfFlow() {
+			return math.Max(b.bpV(), cbH-b.mV()), true
+		}
 		return 0, false
 	}
 	return b.toBorderH(v), true
@@ -770,7 +801,7 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 	}
 	w, ok := b.specW(c.cbW)
 	if !ok && (st.Width.Kind == LengthMinContent || st.Width.Kind == LengthMaxContent) {
-		mn, mx := lc.intrinsic(b)
+		mn, mx := lc.usedIntrinsic(b)
 		w, ok = mx, true
 		if st.Width.Kind == LengthMinContent {
 			w = mn
@@ -785,9 +816,12 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 	}
 	avail -= b.mH()
 	justify := blockJustify(b)
+	if !ok && st.Width.Kind == LengthStretch && c.cbW >= 0 {
+		w, ok = math.Max(b.bpH(), avail), true
+	}
 	if !ok {
 		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent || justify != AlignNormal {
-			mn, mx := lc.intrinsic(b)
+			mn, mx := lc.usedIntrinsic(b)
 			w = math.Min(math.Max(mn, avail), mx)
 		} else {
 			w = c.cbW - b.mH()
@@ -1108,6 +1142,10 @@ func stickyShift(r, cb, view Rect, inset [4]float64) (dx, dy float64) {
 func (lc *lctx) cbSize(b *Box) (float64, float64) {
 	for p := b.Parent; p != nil; p = p.Parent {
 		if !p.IsInline() {
+			if p.passesHeight() {
+				_, h := lc.cbSize(p)
+				return p.W - p.bpH(), h
+			}
 			h := -1.0
 			if p.Style.Height.Fixed() && !p.Style.Height.HasPct() || p.hDef {
 				h = p.H - p.bpV()

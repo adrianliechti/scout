@@ -90,7 +90,7 @@ func (p *painter) focusRing(dst *image.RGBA, b *layout.Box, rects []frect, rad r
 	if len(rects) > 1 {
 		if shapes := rectShapes(rects, at); shapes != nil {
 			r := math.Max(corner, rad[0][0]+st.Outline.Offset*p.s)
-			p.fillRing(dst, shapes, 0, 2*p.s, r-p.s, p.col(around))
+			p.fillRing(dst, shapes, 0, 2*p.zs(st), r-p.zs(st), p.col(around))
 			p.fillRing(dst, shapes, -p.s, p.s, r, p.col(st.Outline.Color))
 			return
 		}
@@ -129,7 +129,7 @@ func (p *painter) focusRing(dst *image.RGBA, b *layout.Box, rects []frect, rad r
 			}
 			p.fillPath(dst, &pa, p.col(c))
 		}
-		ring(0, 2*p.s, grow(cr, -p.s), around)
+		ring(0, 2*p.zs(st), grow(cr, -p.zs(st)), around)
 		ring(-p.s, p.s, cr, st.Outline.Color)
 	}
 }

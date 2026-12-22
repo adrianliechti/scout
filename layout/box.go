@@ -483,7 +483,7 @@ func (b *Box) isFloat() bool {
 	return b.Style.Float != FloatNone && b.kind != kText && !b.Style.isOutOfFlow() && b.Parent != nil && !b.inFlexOrGrid()
 }
 
-func (b *Box) isOutOfFlow() bool { return b.Style.isOutOfFlow() }
+func (b *Box) isOutOfFlow() bool { return b.kind != kText && b.Style.isOutOfFlow() }
 
 func (b *Box) inFlexOrGrid() bool {
 	p := b.Parent

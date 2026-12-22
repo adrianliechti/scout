@@ -829,11 +829,16 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cssSerializeValues(vals), true
 	case "zoom":
 		if len(vals) == 1 {
-			if vals[0].isIdent("normal") || vals[0].isIdent("reset") {
-				return strings.ToLower(vals[0].tok.value), true
+			if vals[0].isIdent("normal") {
+				return "normal", true
 			}
 			if vals[0].isToken(tkNumber) && vals[0].tok.num >= 0 || vals[0].isToken(tkPercentage) && vals[0].tok.num >= 0 {
 				return cssSerializeValues(vals), true
+			}
+			if cl, ok := cssParseCalc(&vals[0]); vals[0].fn && ok {
+				if k := cl.kind(); k == "number" || k == "percentage" {
+					return cl.String(), true
+				}
 			}
 		}
 		return "", false
@@ -911,7 +916,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 				return "", false
 			}
 		}
-		return cssLowerIdents(vals), true
+		return cssDecorationLines(strings.Fields(cssLowerIdents(vals))), true
 	case "scroll-snap-align", "place-content", "place-items", "place-self", "overscroll-behavior", "gap":
 		parts := cssSplitSpaces(vals)
 		if len(parts) == 2 && cssSerializeValues(parts[0]) == cssSerializeValues(parts[1]) {
@@ -940,7 +945,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		return cssLowerIdents(vals), true
 	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
-		"flex", "flex-flow", "list-style", "column-rule", "columns", "text-decoration", "border-radius",
+		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
 		"all":
 		if _, ok := cssExpandWhole(name, vals, nil); !ok {
@@ -982,7 +987,7 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 	copy(cp, vals)
 	zeroPx := false
 	switch name {
-	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule",
+	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule", "-webkit-text-stroke",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		zeroPx = true
 	}

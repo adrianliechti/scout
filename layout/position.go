@@ -111,7 +111,18 @@ func (lc *lctx) placeAbs(b *Box) {
 		if okR {
 			avail -= right
 		}
-		c.availW = math.Max(0, avail) + b.mH()
+		if !okL && !okR {
+			// from its static position on, or around it
+			switch at := sx - cr.X + static.fx*static.w; static.fx {
+			case 0:
+				avail -= at
+			case 1:
+				avail += at - cbW
+			default:
+				avail += 2*math.Min(at, cbW-at) - cbW
+			}
+		}
+		c.availW = math.Max(tiny, math.Max(0, avail)+b.mH())
 		if b.Style.WritingMode.Vertical() {
 			// an orthogonal flow's inline size fits in the containing
 			// block's height less the insets
@@ -128,10 +139,25 @@ func (lc *lctx) placeAbs(b *Box) {
 			c.w = b.clampW(math.Max(0, cbW-left-right-b.mH()), cbW)
 		}
 		_, hSpec := b.specH(cbH)
-		if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
+		fillH := cbH - b.mV() // what the insets, or its static position, leave of it
+		if okT {
+			fillH -= top
+		} else if !okB {
+			fillH -= sy - cr.Y
+		}
+		if okB {
+			fillH -= bottom
+		}
+		if st.Height.Kind == LengthStretch {
+			c.h = b.clampH(math.Max(0, fillH), cbH)
+		} else if !hSpec && okT && okB && b.kind != kReplaced && b.kind != kTable && st.Height.IsAuto() {
 			c.h = b.clampH(math.Max(0, cbH-top-bottom-b.mV()), cbH)
 		}
 		lc.layoutOutOfFlow(b, c)
+		if st.MinHeight.Kind == LengthStretch && b.H < fillH || st.MaxHeight.Kind == LengthStretch && b.H > fillH {
+			c.h = b.clampH(math.Max(0, fillH), cbH)
+			lc.layoutOutOfFlow(b, c)
+		}
 		switch {
 		case okL && okR && st.Margin[Left].IsAuto() && st.Margin[Right].IsAuto():
 			free := cbW - left - right - b.W

@@ -245,7 +245,8 @@ input, select, button, textarea, meter, progress, marquee, keygen { display: inl
 ruby { display: ruby; text-indent: 0; }
 rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
-details > summary:first-of-type { display: list-item; }
+details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 slot { display: contents; }
 body { margin: 8px; }
 p, blockquote, figure, dl, ul, ol, menu, dir, pre, xmp, listing, plaintext { margin-block: 1em; }
@@ -253,7 +254,9 @@ blockquote, figure { margin-inline: 40px; }
 dd { margin-inline-start: 40px; }
 ul, ol, menu, dir { padding-inline-start: 40px; }
 ol { list-style-type: decimal; }
-ul ul, ol ul, menu ul, ul menu, ol menu, menu menu { list-style-type: circle; }
+:is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
+:is(dl, ul, ol, menu, dir) :is(dl, ul, ol, menu, dir) { margin-block: 0; }
 h1 { font-size: 2em; margin-block: 0.67em; font-weight: bold; }
 h2 { font-size: 1.5em; margin-block: 0.83em; font-weight: bold; }
 h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold; }
@@ -271,6 +274,11 @@ sub { vertical-align: sub; font-size: smaller; }
 sup { vertical-align: super; font-size: smaller; }
 center { text-align: -webkit-center; }
 u, ins { text-decoration: underline; }
+abbr[title], acronym[title] { text-decoration: underline dotted; }
+nobr { white-space: nowrap; }
+label { cursor: default; }
+video { object-fit: contain; }
+marquee { inline-size: -webkit-fill-available; overflow: hidden !important; white-space: nowrap !important; text-align: initial; }
 s, strike, del { text-decoration: line-through; }
 mark { background-color: Mark; color: MarkText; }
 a:any-link { color: LinkText; text-decoration: underline; cursor: pointer; }
@@ -319,20 +327,26 @@ input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; padding: 0; background-color: transparent; border: none; cursor: default; }
-input[type=file i] { align-items: baseline; white-space: pre; }
+input[type=file i] { align-items: baseline; white-space: pre; text-overflow: ellipsis !important; }
+input[type=image i] { cursor: pointer; }
+input[type=image i] { overflow: clip; overflow-clip-margin: content-box; }
+input[type=password i] { -webkit-text-security: disc !important; }
 input[type=checkbox i], input[type=radio i] { background-color: transparent; cursor: default; padding: 0; border: none; box-sizing: border-box; }
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
 input[type=radio i] { margin: 3px 3px 0px 5px; border-radius: 50%; }
-input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: rgb(157, 150, 142); }
+input[type=range i] { margin: 2px; padding: 0; border: none; cursor: default; color: light-dark(rgb(16, 16, 16), rgb(255, 255, 255)); }
 input[type=color i] { color: ButtonText; background-color: ButtonFace; cursor: default; border: 1px solid; padding: 1px 2px; box-sizing: border-box; inline-size: 50px; block-size: 27px; }
 button, input[type=button i], input[type=submit i], input[type=reset i] { text-align: center; cursor: default; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; color: ButtonText; background-color: ButtonFace; box-sizing: border-box; }
-input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; }
+input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre; user-select: none; }
 textarea { background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; resize: both; cursor: text; overflow-wrap: break-word; font-family: monospace; }
 select { box-sizing: border-box; align-items: center; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); white-space: pre; background-color: Field; cursor: default; }
 select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { background-color: Field; border-radius: 2px; white-space: nowrap; vertical-align: text-bottom; overflow-inline: hidden; overflow-block: scroll; }
-input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+input:disabled, textarea:disabled { cursor: default; color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
+input:is([type=checkbox i], [type=radio i], [type=range i], [type=file i], [type=image i], [type=hidden i]):disabled { background-color: transparent; }
+input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
+input[type=range i]:disabled { color: rgb(197, 197, 197); }
 button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
-select:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
+select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
 `
 
@@ -1372,8 +1386,13 @@ func (es *cssElemStyle) end(prop string) {
 type cssVals struct {
 	m    map[string]string
 	view map[string]bool // those computed from the viewport's size (css_viewport.go)
+	zoom float64         // the element's effective zoom (cssZoom); 0: not computed yet
 	// a child inherits one explicitly, of a property that is not inherited
 	given bool
+	// what the font size comes from and whether the font family is the
+	// generic monospace (cssComputeFontSize)
+	size uint8
+	mono bool
 }
 
 // cssInvalidCustom marks a custom property invalid at computed-value time.
@@ -1386,6 +1405,12 @@ func (es *cssElemStyle) baseMatched() []cssMatched {
 		return es.base
 	}
 	return es.matched
+}
+
+// computedVals returns es's computed values and what goes with them.
+func (es *cssElemStyle) computedVals() *cssVals {
+	es.values()
+	return es.vals
 }
 
 // values returns es's computed values.

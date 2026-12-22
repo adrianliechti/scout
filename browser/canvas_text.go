@@ -258,7 +258,8 @@ func (c *Context) cssComputeFontWeightFrom(p float64, spec string) string {
 
 // canvasFontSize resolves a font-size value against the parent font size.
 func (c *Context) canvasFontSize(spec string, es *cssElemStyle, parent, root float64) (float64, bool) {
-	if px, ok := cssFontSizeKeywords[spec]; ok {
+	if k, ok := cssFontSizeKeywords[spec]; ok {
+		px := cssFontSizes[k]
 		return px, true
 	}
 	switch spec {

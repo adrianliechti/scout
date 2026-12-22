@@ -1,0 +1,1 @@
+98	color width:auto;min-height:20px | 50 27 1 48 | 50px 27px 2px 1px border-box 0px 27

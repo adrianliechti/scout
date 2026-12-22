@@ -102,6 +102,7 @@ const (
 	LengthMaxContent                   // max-content
 	LengthFitContent                   // fit-content
 	LengthContent                      // content (flex-basis)
+	LengthStretch                      // stretch: the containing block's size less the margins; auto where that has none
 )
 
 // Length is a computed length: a px value plus a percentage (calc() of the
@@ -179,7 +180,7 @@ const (
 type Calc struct {
 	// Eval returns the length in px for a basis (>= 0).
 	Eval func(base float64) float64
-	// Text is the computed value it was made from.
+	// Text tells it apart from others: the computed value it was made from.
 	Text string
 }
 
@@ -195,10 +196,14 @@ var (
 	MinContent = Length{Kind: LengthMinContent}
 	MaxContent = Length{Kind: LengthMaxContent}
 	FitContent = Length{Kind: LengthFitContent}
+	Stretch    = Length{Kind: LengthStretch}
 )
 
 // IsAuto reports whether l is auto.
-func (l Length) IsAuto() bool { return l.Kind == LengthAuto }
+func (l Length) IsAuto() bool { return l.Kind == LengthAuto || l.Kind == LengthStretch }
+
+// ofContainer reports whether l depends on the containing block's size.
+func (l Length) ofContainer() bool { return l.Kind == LengthStretch || l.HasPct() }
 
 // Fixed reports whether l is a length (not a keyword).
 func (l Length) Fixed() bool { return l.Kind == LengthFixed }
@@ -836,7 +841,10 @@ type Style struct {
 	// Face is the font when FontFamily names web fonts: a composite of
 	// their faces and an embedded fallback (font.NewComposite); nil for
 	// the embedded font of FontFamily (font.Lookup).
-	Face          *font.Font
+	Face *font.Font
+	// Zoom is the effective zoom, by which all lengths here are
+	// multiplied; 0 is 1.
+	Zoom          float64
 	FontSize      float64
 	FontWeight    int
 	Italic        bool
@@ -845,7 +853,10 @@ type Style struct {
 	// LineHeightZero is line-height: 0 (both fields above are 0 then,
 	// which alone means normal).
 	LineHeightZero bool
-	LetterSpacing  float64
+	// LineHeightMin: no line is lower than the font's normal one (Chrome:
+	// the text of an <input>).
+	LineHeightMin bool
+	LetterSpacing float64
 	WordSpacing    float64
 	TextTransform  TextTransform
 	WhiteSpace     WhiteSpace
@@ -1173,6 +1184,14 @@ type Transform struct {
 	PctX, PctY, PctXY, PctYX float64
 	// Origin is the transform origin (zero: the center).
 	Origin [2]Length
+}
+
+// zoom is the style's effective zoom.
+func (s *Style) zoom() float64 {
+	if s == nil || s.Zoom == 0 {
+		return 1
+	}
+	return s.Zoom
 }
 
 // NewStyle returns the initial style (display inline, as for an unknown

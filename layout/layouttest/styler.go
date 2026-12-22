@@ -300,6 +300,7 @@ func (s *Styler) Style(n *html.Node) *layout.Style {
 		parent = s.Style(n.Parent)
 	}
 	st := s.compute(n, "", parent)
+	st.NativeAppearance = n.Data == "input"
 	s.styles[n] = st
 	return st
 }

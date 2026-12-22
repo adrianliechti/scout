@@ -793,7 +793,8 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 	if cb.W <= 0 || cb.H <= 0 {
 		return nil
 	}
-	return &paint.SVG{Root: n, W: cb.W, H: cb.H,
+	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
+	return &paint.SVG{Root: n, W: cb.W / z, H: cb.H / z,
 		Prop: func(e *html.Node, name string) string {
 			if e.Type != html.ElementNode || !c.isConnected(e) {
 				return ""

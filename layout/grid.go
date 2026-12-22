@@ -1150,7 +1150,8 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			return math.Max(0, aw-it.b.mH()), true
 		}
 		if it.jalign == AlignStretch && it.b.Style.Width.IsAuto() && !it.b.Style.Margin[Left].IsAuto() && !it.b.Style.Margin[Right].IsAuto() {
-			return it.b.clampW(math.Max(0, aw-it.b.mH()), aw), true
+			w := math.Max(0, aw-it.b.mH())
+			return lc.clampContentW(it.b, w, aw, w), true
 		}
 		return -1, false
 	}
@@ -1197,9 +1198,13 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
 		pct := func(t TrackSize) bool { return t.Min.Len.HasPct() || t.Max.Len.HasPct() }
-		if sizeRows != nil && (st.RowGap.HasPct() || slices.ContainsFunc(rowsT, pct)) {
+		flex := func(t TrackSize) bool { return t.Max.Kind == TrackFr }
+		free := b.H - b.bpV() - sumRows
+		if sizeRows != nil && (st.RowGap.HasPct() || slices.ContainsFunc(rowsT, pct) || free > 0.001 ||
+			free < -0.001 && slices.ContainsFunc(rowsT, flex)) {
 			// percentages, which counted as auto for the height, are of the
-			// height it gave (css-grid-2 §7.2.1)
+			// height it gave (css-grid-2 §7.2.1); and tracks share what a
+			// min-height leaves (§12.6-12.8)
 			rowGap = st.RowGap.Or(b.H-b.bpV(), 0)
 			rows = sizeRows(b.H - b.bpV())
 		}

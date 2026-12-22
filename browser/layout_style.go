@@ -35,6 +35,9 @@ type lyStyler struct {
 	// resolve to now (refont)
 	refonts  bool
 	refonted map[*layout.Style]*layout.Style
+	// zoom is the effective zoom of the element whose style is computed:
+	// layout's lengths are so many times the computed ones (css_zoom.go)
+	zoom float64
 }
 
 // refont returns a layout style of the previous layout with the font its
@@ -363,8 +366,10 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	reads := c.viewReads
+	reads, zoom := c.viewReads, s.zoom
+	s.zoom = c.cssZoom(es)
 	defer func() {
+		s.zoom = zoom
 		if c.viewReads != reads {
 			es.ofView("")
 		}
@@ -389,7 +394,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 	}
 	fs := c.cssFontSize(es)
-	st.FontSize = fs
+	st.Zoom, st.FontSize = s.zoom, fs*s.zoom
 	length := func(p string) layout.Length { return s.length(es, get(p), fs) }
 
 	switch get("position") {
@@ -465,7 +470,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		st.BorderSt[i] = bs
 		if bs > layout.BorderHidden {
-			st.Border[i] = s.px(es, get("border-"+side+"-width"), fs)
+			st.Border[i] = s.line(get("border-" + side + "-width"))
 		}
 		st.BorderCol[i] = lyColor(get("border-" + side + "-color"))
 		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, "border-"+side+"-color") {
@@ -596,7 +601,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
-	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"), c.fontAxesOf(es, fs))
+	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, st.FontSize))
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):
@@ -605,7 +610,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		if f, err := strconv.ParseFloat(lh, 64); err == nil {
 			st.LineHeightNum = f
 		} else if l := s.length(es, lh, fs); l.Kind == layout.LengthFixed {
-			st.LineHeight = l.Or(fs, 0)
+			st.LineHeight = l.Or(st.FontSize, 0)
 		}
 		st.LineHeightZero = st.LineHeight <= 0 && st.LineHeightNum <= 0
 	}
@@ -790,7 +795,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.ListStylePosition = layout.ListInside
 	}
 	if li, d := s.imageSet(get("list-style-image")); strings.HasPrefix(li, "url(") {
-		st.ListStyleImage, st.ListStyleDensity = lyURL(li), d
+		st.ListStyleImage, st.ListStyleDensity = lyURL(li), s.density(d)
 	}
 
 	// flex and grid
@@ -919,7 +924,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.ColumnFillAuto = get("column-fill") == "auto"
 	st.ColumnSpanAll = get("column-span") == "all"
 	if rs := lyBorderStyles[get("column-rule-style")]; rs > layout.BorderHidden {
-		st.ColumnRule = layout.Outline{Width: s.px(es, get("column-rule-width"), fs), Style: rs, Color: lyColor(get("column-rule-color"))}
+		st.ColumnRule = layout.Outline{Width: s.line(get("column-rule-width")), Style: rs, Color: lyColor(get("column-rule-color"))}
 	}
 	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
 	st.BreakInside = lyBreaks[get("break-inside")]
@@ -1062,15 +1067,31 @@ func (s *lyStyler) nativeAppearance(es *cssElemStyle, n *html.Node, get func(str
 	if get("appearance") == "none" {
 		return false
 	}
-	for _, p := range authorStyledControlProps {
-		if n.Data == "iframe" && strings.HasPrefix(p, "background") {
-			continue
-		}
-		if _, _, m, ok := s.c.cssDeclFor(es, p); ok && (m == nil || !m.ua) {
-			return false
+	if n.Data == "meter" {
+		return true
+	}
+	if n.Data == "input" {
+		switch inputType(n) {
+		case "checkbox", "radio", "range":
+			return true // (their boxes are the control's own)
 		}
 	}
-	return true
+	return !s.c.cssAuthorStyledControl(es, n.Data == "iframe")
+}
+
+// cssAuthorStyledControl reports whether the author gave a control a
+// background or border, which end its native look; onlyBorder: whether a
+// border.
+func (c *Context) cssAuthorStyledControl(es *cssElemStyle, onlyBorder bool) bool {
+	for _, p := range authorStyledControlProps {
+		if onlyBorder && strings.HasPrefix(p, "background") {
+			continue
+		}
+		if _, _, m, ok := c.cssDeclFor(es, p); ok && (m == nil || !m.ua) {
+			return true
+		}
+	}
+	return false
 }
 
 // chosenColors returns the colors of an option selected in a list box,
@@ -1125,8 +1146,8 @@ func (s *lyStyler) size(es *cssElemStyle, prop string, fs float64) layout.Length
 	switch spec {
 	case "initial", "unset", "revert", "revert-layer":
 		return layout.Auto
-	case "-webkit-fill-available", "stretch", "-moz-available":
-		return layout.Auto
+	case "-webkit-fill-available", "stretch":
+		return layout.Stretch
 	}
 	return s.length(es, spec, fs)
 }
@@ -1172,6 +1193,35 @@ func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style
 
 // replaced fills in the data of replaced elements and controls.
 func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
+	s.replacedData(st, n)
+	if z := st.Zoom; z != 1 {
+		st.NaturalW, st.NaturalH = st.NaturalW*z, st.NaturalH*z
+	}
+}
+
+// density is the density of an image of the element whose style is
+// computed: it zooms with it.
+func (s *lyStyler) density(d float64) float64 {
+	switch {
+	case s.zoom == 1:
+		return d
+	case d <= 0:
+		return 1 / s.zoom
+	}
+	return d / s.zoom
+}
+
+// line returns the used width of a computed border, outline or rule width:
+// whole pixels of the device.
+func (s *lyStyler) line(v string) float64 {
+	w, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+	if err != nil || s.zoom == 1 {
+		return w
+	}
+	return s.c.lineWidth(math.Round(w*s.zoom*1024) / 1024)
+}
+
+func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 	c := s.c
 	st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = false, 0, 0, 0
 	st.ControlText, st.ControlPlaceholder, st.Date = "", false, nil
@@ -1238,6 +1288,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		case "date", "month", "week", "time", "datetime-local":
 			st.Date = c.dateText(n)
 		default:
+			st.LineHeightMin = true
 			v := c.fieldText(n)
 			if v == "" {
 				if ph, ok := getAttr(n, "placeholder"); ok {
@@ -1346,12 +1397,14 @@ func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length 
 		return layout.MaxContent
 	case "fit-content", "-webkit-fit-content":
 		return layout.FitContent
+	case "stretch", "-webkit-fill-available":
+		return layout.Stretch
 	case "0px", "0":
 		return layout.Px(0)
 	}
 	if strings.HasSuffix(v, "px") {
 		if f, err := strconv.ParseFloat(v[:len(v)-2], 64); err == nil {
-			return layout.Px(f)
+			return layout.Px(f * s.zoom)
 		}
 	}
 	if strings.Contains(v, "anchor") {
@@ -1375,7 +1428,7 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 	case v.isToken(tkPercentage):
 		return layout.Pct(v.tok.num), true
 	case v.isToken(tkNumber):
-		return layout.Px(v.tok.num), true
+		return layout.Px(v.tok.num * s.zoom), true
 	case v.fn:
 		name := strings.ToLower(v.tok.value)
 		if name == "fit-content" {
@@ -1404,13 +1457,13 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 				if !ok {
 					return layout.Length{}, false
 				}
-				l.Px += px
+				l.Px += px * s.zoom
 			}
 		}
 		return l, true
 	}
 	px, ok := s.c.cssLengthPx(es, v, fs, -1)
-	return layout.Px(px), ok
+	return layout.Px(px * s.zoom), ok
 }
 
 // calcLength maps a math function of a percentage (min(10%, 20px)...): its
@@ -1434,24 +1487,28 @@ func (s *lyStyler) calcLength(es *cssElemStyle, cl *cssCalc, fs float64) (layout
 				l.Pct += x
 				l.ZeroPct = l.Pct == 0
 			case "px":
-				l.Px += x
+				l.Px += x * s.zoom
 			default:
 				return layout.Length{}, false
 			}
 		}
 		return l, true
 	}
-	return layout.Length{Calc: &layout.Calc{Text: n.String(), Eval: func(base float64) float64 {
+	zoom, text := s.zoom, n.String()
+	if zoom != 1 {
+		text += "|" + cssNumberString(zoom)
+	}
+	return layout.Length{Calc: &layout.Calc{Text: text, Eval: func(base float64) float64 {
 		v, ok := n.eval(func(x float64, u string) (float64, bool) {
 			if u == "%" {
-				return x * base / 100, true
+				return x * base / 100 / zoom, true
 			}
 			return 0, false
 		})
 		if !ok {
 			return 0
 		}
-		return cssClampCalcPx(v)
+		return cssClampCalcPx(v * zoom)
 	}}}, true
 }
 
@@ -1751,6 +1808,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
 		im, l.Density = s.imageSet(im)
+		l.Density = s.density(l.Density)
 		switch {
 		case im == "none" || im == "":
 			continue
@@ -1897,6 +1955,7 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 		for _, pos := range positions {
 			stop := layout.GradientStop{Color: col}
 			stop.Pos, stop.Px, stop.IsPx = lyStopPos(pos, g.Conic)
+			stop.Px *= s.zoom
 			g.Stops = append(g.Stops, stop)
 		}
 	}
@@ -2166,7 +2225,7 @@ func (s *lyStyler) transform(es *cssElemStyle, get func(string) string, fs float
 	}
 	mx, _ := s.c.cssTransformCompose(es, spec, 100, 0)
 	my, _ := s.c.cssTransformCompose(es, spec, 0, 100)
-	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3], m0[1][3]
+	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3]*s.zoom, m0[1][3]*s.zoom
 	t.PctX, t.PctY = mx[0][3]-m0[0][3], my[1][3]-m0[1][3]
 	t.PctXY, t.PctYX = mx[1][3]-m0[1][3], my[0][3]-m0[0][3]
 	if o := lyFields(get("transform-origin")); len(o) >= 2 {
@@ -2239,15 +2298,7 @@ func (s *lyStyler) outline(st *layout.Style, es *cssElemStyle, get func(string) 
 	if !ok || bs <= layout.BorderHidden {
 		return
 	}
-	w := s.px(es, get("outline-width"), fs)
-	switch get("outline-width") {
-	case "thin":
-		w = 1
-	case "medium":
-		w = 3
-	case "thick":
-		w = 5
-	}
+	w := s.line(get("outline-width"))
 	if w <= 0 {
 		return
 	}

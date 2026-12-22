@@ -79,11 +79,11 @@ func (c *Context) installInputImageSize(input *class) {
 				return js.Int(0), nil
 			}
 			if b := c.lyBox(n); b != nil && c.isRendered(n) {
-				r := b.ContentBox()
+				r, z := b.ContentBox(), c.zoomOf(n)
 				if name == "width" {
-					return js.Int(int64(r.W)), nil
+					return js.Int(int64(r.W / z)), nil
 				}
-				return js.Int(int64(r.H)), nil
+				return js.Int(int64(r.H / z)), nil
 			}
 			if v, ok := parseHTMLNonNegInt(attr(n, name)); ok && v <= math.MaxInt32 {
 				return js.Int(v), nil

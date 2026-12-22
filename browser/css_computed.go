@@ -124,6 +124,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		name = cssFlow{c.cssGet(es, "writing-mode"), c.cssGet(es, "direction") == "rtl"}.physical(name)
 	}
 	v := c.cssGet(es, name)
+	if v == "" {
+		v = cssShorthandInitials[name]
+	}
 	if tv, ok := c.cssTryComputed(es, name); ok {
 		v = tv // the position option layout chose (css_anchor.go)
 	}
@@ -134,6 +137,10 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		}
 	}
 	switch name {
+	case "text-align":
+		if v == "-internal-center" {
+			return "center"
+		}
 	case "caret-color":
 		if v == "auto" {
 			return c.cssGet(es, "color")
@@ -162,6 +169,8 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		}
 	case "transform":
 		return c.cssTransformMatrix(es, v)
+	case "transform-origin", "perspective-origin":
+		return c.cssResolvedOrigin(es, name, v)
 	case "width", "height":
 		return c.cssResolvedSize(es, name, v)
 	case "margin-top", "margin-right", "margin-bottom", "margin-left",
@@ -283,7 +292,7 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 	case "outline":
 		return get("outline-width") + " " + get("outline-style") + " " + get("outline-color")
 	case "column-rule":
-		return get("column-rule-width") + " " + get("column-rule-style") + " " + get("column-rule-color")
+		return cssJoin(get("column-rule-width"), cssUnless(get("column-rule-style"), "none"), get("column-rule-color"))
 	case "flex":
 		return get("flex-grow") + " " + get("flex-shrink") + " " + get("flex-basis")
 	case "flex-flow":
@@ -304,7 +313,7 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 	case "list-style":
 		return get("list-style-position") + " " + get("list-style-image") + " " + get("list-style-type")
 	case "text-decoration":
-		return get("text-decoration-line") + " " + get("text-decoration-style") + " " + get("text-decoration-color")
+		return cssComputedDecoration(get)
 	case "background-position":
 		x := strings.Split(get("background-position-x"), ", ")
 		y := strings.Split(get("background-position-y"), ", ")
@@ -318,11 +327,9 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return strings.Join(out, ", ")
 	case "background":
-		return get("background-color") + " " + get("background-image") + " " + get("background-repeat") + " " +
-			get("background-attachment") + " " + c.cssComputedShorthand(es, "background-position") + " / " +
-			get("background-size") + " " + get("background-origin") + " " + get("background-clip")
+		return c.cssComputedBackground(es, get)
 	case "border-radius":
-		return get("border-top-left-radius")
+		return cssComputedRadius(get)
 	case "text-box":
 		return cssTextBoxText(get("text-box-trim"), get("text-box-edge"))
 	case "white-space":
@@ -343,8 +350,53 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return col + " " + wrap
 	case "font":
-		return get("font-style") + " " + get("font-variant-caps") + " " + get("font-weight") + " " +
-			get("font-size") + " / " + get("line-height") + " " + get("font-family")
+		return cssComputedFont(get)
+	case "font-variant":
+		return cssComputedFontVariant(get)
+	case "transition":
+		return cssComputedTransition(get)
+	case "animation":
+		return cssComputedAnimation(get)
+	case "columns":
+		if v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto")); v != "" {
+			return v
+		}
+		return "auto"
+	case "container":
+		if t := get("container-type"); t != "normal" {
+			return get("container-name") + " / " + t
+		}
+		return get("container-name")
+	case "text-wrap":
+		mode, style := get("text-wrap-mode"), get("text-wrap-style")
+		switch {
+		case style == "auto":
+			return mode
+		case mode == "wrap":
+			return style
+		}
+		return mode + " " + style
+	case "position-try":
+		return cssJoin(cssUnless(get("position-try-order"), "normal"), get("position-try-fallbacks"))
+	case "font-synthesis":
+		return c.fontSynthesis(es)
+	case "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside",
+		"page-break-before", "page-break-after", "page-break-inside":
+		_, side, _ := strings.Cut(name, "break-")
+		switch v := get("break-" + side); v {
+		case "page", "column":
+			return "always"
+		default:
+			return v
+		}
+	case "border-block", "border-inline":
+		start := cssJoin(get(name+"-start-width"), get(name+"-start-style"), get(name+"-start-color"))
+		if start == cssJoin(get(name+"-end-width"), get(name+"-end-style"), get(name+"-end-color")) {
+			return start
+		}
+		return ""
+	case "-webkit-text-stroke":
+		return get("-webkit-text-stroke-width") + " " + get("-webkit-text-stroke-color")
 	case "overflow":
 		x, y := get("overflow-x"), get("overflow-y")
 		if x == y {
@@ -417,6 +469,13 @@ func cssFlowAlign(v string) string {
 		}
 	}
 	return strings.Join(f, " ")
+}
+
+// cssShorthandInitials are the values of the shorthands kept as they are
+// written, where they are not.
+var cssShorthandInitials = map[string]string{
+	"border-image": "none", "scroll-timeline": "none", "view-timeline": "none", "marker": "none",
+	"offset": "none 0px auto 0deg", "animation-range": "normal",
 }
 
 // cssInitial returns a property's initial computed value.
@@ -539,6 +598,9 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 		case "inherit":
 			return "", nil, true
 		case "initial":
+			if prop == "font-size" {
+				return "medium", nil, false // (13px in monospace)
+			}
 			return cssInitial(prop), nil, false
 		case "unset":
 			return "", nil, inheritedProp
@@ -900,8 +962,25 @@ func (c *Context) cssRegisteredProperty(name string) *cssRegProp {
 // ---------------------------------------------------------------------------
 // Computation
 
-var cssFontSizeKeywords = map[string]float64{
-	"xx-small": 9, "x-small": 10, "small": 13, "medium": 16, "large": 18, "x-large": 24, "xx-large": 32, "xxx-large": 48,
+var (
+	cssFontSizeKeywords = map[string]uint8{
+		"xx-small": 0, "x-small": 1, "small": 2, "medium": 3, "large": 4, "x-large": 5, "xx-large": 6, "xxx-large": 7,
+	}
+	cssFontSizes = [...]float64{9, 10, 13, 16, 18, 24, 32, 48}
+)
+
+// noTickBoxEdge reports whether prop is a border width or padding of a
+// checkbox or radio button in the platform's look, which has none
+// (Blink's LayoutTheme::AdjustCheckboxStyle).
+func (c *Context) noTickBoxEdge(es *cssElemStyle, prop string) bool {
+	switch prop {
+	case "padding-top", "padding-right", "padding-bottom", "padding-left",
+		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width":
+	default:
+		return false
+	}
+	t := inputType(es.n)
+	return (t == "checkbox" || t == "radio") && c.cssGet(es, "appearance") != "none"
 }
 
 func (c *Context) cssRootStyle(es *cssElemStyle) *cssElemStyle {
@@ -935,6 +1014,21 @@ func (c *Context) cssParentFontSize(es *cssElemStyle) float64 {
 	return 16
 }
 
+// fontSynthesis returns which of weight, style and small-caps may be
+// synthesized, or none (font-synthesis).
+func (c *Context) fontSynthesis(es *cssElemStyle) string {
+	v := ""
+	for _, l := range [...]string{"weight", "style", "small-caps"} {
+		if c.cssGet(es, "font-synthesis-"+l) != "none" {
+			v = cssJoin(v, l)
+		}
+	}
+	if v == "" {
+		return "none"
+	}
+	return v
+}
+
 // cssFontMetric returns the x height (ex), cap height (cap) or the
 // advance of "0" (ch) of es's font at size, the font layout uses.
 func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) float64 {
@@ -945,7 +1039,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis"), c.fontAxesOf(es, size)); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size)); wf != nil {
 		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
 		c.webfonts.unitsUsed = true
@@ -1068,8 +1162,38 @@ func cssClampCalcPx(px float64) float64 {
 }
 
 // cssCompute computes a longhand's value.
+// cssSizeAlias maps the legacy names of the sizing keywords.
+func cssSizeAlias(v string) string {
+	switch strings.ToLower(v) {
+	case "-webkit-fill-available":
+		return "stretch"
+	case "-webkit-min-content", "-webkit-max-content", "-webkit-fit-content":
+		return strings.ToLower(v[len("-webkit-"):])
+	}
+	return v
+}
+
 func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
+	if es.pseudo == "" && isTag(es.n, "input") && c.noTickBoxEdge(es, prop) {
+		return "0px"
+	}
 	switch prop {
+	case "-webkit-border-horizontal-spacing", "-webkit-border-vertical-spacing":
+		f := strings.Fields(c.cssGet(es, "border-spacing"))
+		if len(f) == 0 {
+			return "0px"
+		}
+		if prop == "-webkit-border-horizontal-spacing" {
+			return f[0]
+		}
+		return f[len(f)-1]
+	case "-webkit-text-decorations-in-effect":
+		// the element's own lines and those it is under
+		v := c.cssGet(es, "text-decoration-line")
+		if v != "none" {
+			return v
+		}
+		return c.cssInherited(es, prop)
 	case "-webkit-writing-mode":
 		return c.cssGet(es, "writing-mode") // (writing-mode's value)
 	case "-webkit-text-orientation":
@@ -1087,18 +1211,26 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	}
 	spec, base, inherit := c.cssSpecified(es, prop)
 	if inherit {
+		if prop == "font-size" {
+			return c.cssInheritedFontSize(es)
+		}
 		return c.cssInherited(es, prop)
 	}
 	if spec == "" {
 		spec = cssInitial(prop)
-		base = nil
+		if base = nil; prop == "font-size" {
+			spec = "medium"
+		}
 	}
 	info := cssProps[prop]
 	if info == nil {
 		return spec
 	}
-	if strings.EqualFold(spec, "-webkit-fill-available") {
-		spec = "stretch" // a legacy alias
+	if prop == "zoom" {
+		return cssComputeZoom(spec)
+	}
+	if len(spec) > 8 && spec[0] == '-' {
+		spec = cssSizeAlias(spec)
 	}
 	if info.hasColors {
 		spec = c.cssSchemeIn(es, spec) // light-dark() and system colors in them
@@ -1110,6 +1242,11 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return c.cssComputeFontSize(es, spec)
 	case "font-weight":
 		return c.cssComputeFontWeight(es, spec)
+	case "font-stretch":
+		if v, ok := stretchKeywords[strings.ToLower(spec)]; ok {
+			return cssNum(v) + "%"
+		}
+		return spec
 	case "text-align":
 		if spec == "match-parent" || spec == "-webkit-match-parent" {
 			v := c.cssInherited(es, "text-align")
@@ -1122,9 +1259,10 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return v
 		}
 	case "line-height":
-		if c.cssMenuList(es) {
+		if c.cssMenuList(es) || c.cssNativeInputButton(es) {
 			// Chrome locks a drop-down select's line height
-			// (LayoutTheme::AdjustMenuListStyle)
+			// (LayoutTheme::AdjustMenuListStyle), and that of an input
+			// button in the platform's look
 			return "normal"
 		}
 		return c.cssComputeLineHeight(es, spec)
@@ -1315,14 +1453,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return "5px"
 		}
 		v := c.cssComputeLengths(es, spec, false)
-		// line widths snap to whole device pixels: down, but at least 1px
 		if px, err := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64); err == nil && strings.HasSuffix(v, "px") {
-			switch {
-			case px >= 1:
-				return cssPx(math.Floor(px))
-			case px > 0:
-				return "1px"
-			}
+			z := c.cssZoom(es)
+			return cssPx(c.lineWidth(px*z) / z)
 		}
 		return v
 	case pkLength, pkLengths:
@@ -1751,24 +1884,111 @@ func cssResolveRef(base *url.URL, ref string) string {
 
 func (c *Context) cssComputeFontSize(es *cssElemStyle, spec string) string {
 	parent := c.cssParentFontSize(es)
-	if px, ok := cssFontSizeKeywords[spec]; ok {
-		return cssPx(px)
+	if k, ok := cssFontSizeKeywords[spec]; ok {
+		es.vals.size = k + 1
+		if es.vals.mono = c.cssGet(es, "font-family") == "monospace"; es.vals.mono {
+			return cssPx(c.monoFontSize(k))
+		}
+		return cssPx(cssFontSizes[k])
 	}
 	switch spec {
 	case "larger":
-		return cssPx(parent * 1.2)
+		return c.cssRelativeFontSize(es, parent*1.2)
 	case "smaller":
-		return cssPx(parent / 1.2)
+		return c.cssRelativeFontSize(es, parent/1.2)
 	case "math":
-		return cssPx(parent)
+		return c.cssRelativeFontSize(es, parent)
 	}
 	vals := cssTrimWS(cssParseComponents(spec))
 	if len(vals) == 1 {
-		if px, ok := c.cssLengthPx(es, &vals[0], parent, parent); ok {
+		in := es
+		if v := &vals[0]; v.isToken(tkDimension) && cssOfOwnFont(v.tok.value) {
+			if ps := c.cssParentStyle(es); ps != nil {
+				in = ps // (ex, ch and the like: of the parent's font)
+			}
+		}
+		if px, ok := c.cssLengthPx(in, &vals[0], parent, parent); ok {
+			if v := &vals[0]; v.isToken(tkPercentage) || v.isToken(tkDimension) && cssOfOwnFont(v.tok.value) {
+				return c.cssRelativeFontSize(es, math.Max(0, px))
+			}
+			es.vals.size, es.vals.mono = cssSizeAbsolute, c.cssGet(es, "font-family") == "monospace"
 			return cssPx(math.Max(0, px)) // calc() clamps to the range
 		}
 	}
-	return cssPx(parent)
+	return c.cssRelativeFontSize(es, parent)
+}
+
+// The size of the generic family monospace. Chrome's default size is 13px
+// for it, 16px for others, and sizes that come from the default differ in
+// the same way: size keywords by a table of their own, relative sizes by a
+// factor where the family changes between monospace and another. A font
+// size is of one of these kinds (cssVals.size): 0 relative to the default,
+// cssSizeAbsolute given in lengths of its own, or 1 and up a keyword.
+const cssSizeAbsolute = 255
+
+// cssOfOwnFont reports whether a unit is relative to the element's font.
+func cssOfOwnFont(unit string) bool {
+	switch strings.ToLower(unit) {
+	case "em", "ex", "ch", "cap", "ic", "lh":
+		return true
+	}
+	return false
+}
+
+// cssRelativeFontSize returns a font size that depends on the parent's.
+func (c *Context) cssRelativeFontSize(es *cssElemStyle, px float64) string {
+	es.vals.mono = c.cssGet(es, "font-family") == "monospace"
+	ps := c.cssParentStyle(es)
+	if ps == nil {
+		if es.vals.mono {
+			px *= 13.0 / 16
+		}
+		return cssPx(px)
+	}
+	c.cssGet(ps, "font-size")
+	switch pv := ps.computedVals(); {
+	case pv.size == cssSizeAbsolute:
+		es.vals.size = cssSizeAbsolute
+	case es.vals.mono && !pv.mono:
+		px *= 13.0 / 16
+	case !es.vals.mono && pv.mono:
+		px /= 13.0 / 16
+	}
+	return cssPx(px)
+}
+
+// cssInheritedFontSize returns the font size of an element that has none
+// of its own.
+func (c *Context) cssInheritedFontSize(es *cssElemStyle) string {
+	es.vals.mono = c.cssGet(es, "font-family") == "monospace"
+	size, ps := "16px", c.cssParentStyle(es)
+	pv := cssVals{size: cssFontSizeKeywords["medium"] + 1}
+	if ps != nil {
+		size = c.cssGet(ps, "font-size")
+		pv = *ps.computedVals()
+	}
+	es.vals.size = pv.size
+	switch {
+	case pv.size == cssSizeAbsolute || pv.mono == es.vals.mono:
+		return size
+	case pv.size > 0 && es.vals.mono:
+		return cssPx(c.monoFontSize(pv.size - 1))
+	case pv.size > 0:
+		return cssPx(cssFontSizes[pv.size-1])
+	}
+	px, _ := strconv.ParseFloat(strings.TrimSuffix(size, "px"), 64)
+	if es.vals.mono {
+		return cssPx(px * 13 / 16)
+	}
+	return cssPx(px * 16 / 13)
+}
+
+// monoFontSize returns the monospace size of a keyword.
+func (c *Context) monoFontSize(keyword uint8) float64 {
+	if c.quirksMode() {
+		return [...]float64{9, 9, 10, 13, 16, 20, 26, 40}[keyword]
+	}
+	return [...]float64{9, 10, 12, 13, 16, 20, 26, 39}[keyword]
 }
 
 func (c *Context) cssComputeFontWeight(es *cssElemStyle, spec string) string {
@@ -1861,9 +2081,9 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 	if es.pseudo == "backdrop" && c.inTopLayer(es.n) && c.isRendered(es.n) {
 		if b := c.layoutTree().Backdrop(es.n); b != nil {
 			if r := b.ContentBox(); prop == "width" {
-				return cssPx(r.W)
+				return cssPx(r.W / c.cssZoom(es))
 			} else {
-				return cssPx(r.H)
+				return cssPx(r.H / c.cssZoom(es))
 			}
 		}
 	}
@@ -1889,9 +2109,62 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 		r = b.BorderBox()
 	}
 	if prop == "width" {
-		return cssPx(r.W)
+		return cssPx(r.W / c.cssZoom(es))
 	}
-	return cssPx(math.Max(0, r.H+b.UsedHeight()-b.H))
+	return cssPx(math.Max(0, r.H+b.UsedHeight()-b.H) / c.cssZoom(es))
+}
+
+// cssResolvedOrigin is the resolved value of transform-origin or
+// perspective-origin (getComputedStyle): px from the corner of the box they
+// refer to, once there is one.
+func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) string {
+	f := lyFields(computed)
+	if len(f) > 1 && (f[0] == "top" || f[0] == "bottom" || f[1] == "left" || f[1] == "right") {
+		f[0], f[1] = f[1], f[0]
+	}
+	s := &lyStyler{c: c, zoom: 1}
+	fs := c.cssFontSize(es)
+	at := func(i int) layout.Length {
+		if i >= len(f) {
+			return layout.Pct(50)
+		}
+		return s.position(es, f[i], fs)
+	}
+	x, y, z := at(0), at(1), ""
+	if len(f) > 2 && f[2] != "0px" && f[2] != "0" {
+		z = " " + c.cssComputeLengths(es, f[2], false)
+	}
+	if len(f) == 1 && (f[0] == "top" || f[0] == "bottom") {
+		x, y = layout.Pct(50), s.position(es, f[0], fs)
+	}
+	if es.pseudo == "" && c.isRendered(es.n) {
+		w, h, ok := 0.0, 0.0, false
+		if b := c.lyBox(es.n); b != nil {
+			if ok = true; !b.IsInline() || b.IsReplaced() {
+				r := b.BorderBox()
+				if prop == "transform-origin" && c.cssGet(es, "transform-box") == "content-box" {
+					r = b.ContentBox()
+				}
+				zoom := c.cssZoom(es)
+				w, h = r.W/zoom, r.H/zoom
+			}
+		}
+		if ok {
+			return cssPx(x.Or(w, 0)) + " " + cssPx(y.Or(h, 0)) + z
+		}
+	}
+	text := func(l layout.Length) string {
+		switch {
+		case l.Calc != nil:
+			return l.Calc.Text
+		case l.Px == 0 && l.Pct != 0 || l.ZeroPct:
+			return cssNum(l.Pct) + "%"
+		case l.Pct == 0:
+			return cssPx(l.Px)
+		}
+		return "calc(" + cssNum(l.Pct) + "% + " + cssPx(l.Px) + ")"
+	}
+	return text(x) + " " + text(y) + z
 }
 
 // cssResolvedEdge is the resolved value of a margin or padding that
@@ -1913,7 +2186,7 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 		case "absolute", "fixed":
 		default:
 			// not what is left of the containing block's width
-			return cssPx(b.Style.Margin[layout.Right].Or(b.Parent.ContentBox().W, 0))
+			return cssPx(b.Style.Margin[layout.Right].Or(b.Parent.ContentBox().W, 0) / c.cssZoom(es))
 		}
 	}
 	side := layout.Top
@@ -1926,9 +2199,9 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 		side = layout.Left
 	}
 	if strings.HasPrefix(prop, "margin") {
-		return cssPx(b.Margin[side])
+		return cssPx(b.Margin[side] / c.cssZoom(es))
 	}
-	return cssPx(b.Padding[side])
+	return cssPx(b.Padding[side] / c.cssZoom(es))
 }
 
 // cssResolvedInset is the resolved value of top, right, bottom or left
@@ -1973,10 +2246,10 @@ func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) stri
 			cb = ins[layout.Top] + ins[layout.Bottom] + b.MarginBox().H
 		}
 		if v, ok := in[side].Resolve(cb); ok {
-			return cssPx(v)
+			return cssPx(v / c.cssZoom(es))
 		}
 	}
-	return cssPx(ins[side])
+	return cssPx(ins[side] / c.cssZoom(es))
 }
 
 // cssResolvedTracks is the resolved value of grid-template-columns or
@@ -2002,7 +2275,7 @@ func (c *Context) cssResolvedTracks(es *cssElemStyle, prop, computed string) str
 		return computed
 	}
 	var parts []string
-	i := 0
+	zoom, i := c.cssZoom(es), 0
 	if strings.Contains(computed, "[") {
 		for _, v := range cssTrimWS(cssParseComponents(computed)) {
 			switch {
@@ -2012,13 +2285,13 @@ func (c *Context) cssResolvedTracks(es *cssElemStyle, prop, computed string) str
 			case v.fn && strings.EqualFold(v.tok.value, "repeat"):
 				return computed
 			case i < len(tracks):
-				parts = append(parts, cssPx(tracks[i]))
+				parts = append(parts, cssPx(tracks[i]/zoom))
 				i++
 			}
 		}
 	}
 	for ; i < len(tracks); i++ {
-		parts = append(parts, cssPx(tracks[i]))
+		parts = append(parts, cssPx(tracks[i]/zoom))
 	}
 	return strings.Join(parts, " ")
 }
@@ -2114,8 +2387,6 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 	return spec
 }
 
-// cssMenuList reports whether es is a drop-down <select> (not a list box)
-// with a native appearance.
 // cssTemporalInput reports whether es is the style of a date or time
 // input, whose fields Chrome lays out in the locale's direction
 // (MultipleFieldsTemporalInputTypeView::AdjustStyle).
@@ -2131,6 +2402,22 @@ func cssTemporalInput(es *cssElemStyle) bool {
 	return false
 }
 
+// cssNativeInputButton reports whether es is an <input> button in the
+// platform's look.
+func (c *Context) cssNativeInputButton(es *cssElemStyle) bool {
+	n := es.n
+	if es.pseudo != "" || !isTag(n, "input") {
+		return false
+	}
+	switch inputType(n) {
+	case "button", "submit", "reset":
+		return c.cssGet(es, "appearance") != "none" && !c.cssAuthorStyledControl(es, false)
+	}
+	return false
+}
+
+// cssMenuList reports whether es is a drop-down <select> (not a list box)
+// with a native appearance.
 func (c *Context) cssMenuList(es *cssElemStyle) bool {
 	n := es.n
 	if es.pseudo != "" || n == nil || n.Namespace != "" || n.Data != "select" || hasAttr(n, "multiple") {
@@ -2367,6 +2654,8 @@ func (c *Context) cssTransformMatrix(es *cssElemStyle, spec string) string {
 	var bw, bh float64
 	if es.pseudo == "" && c.isRendered(es.n) {
 		bw, bh = c.boxSize(es.n)
+		z := c.cssZoom(es)
+		bw, bh = bw/z, bh/z
 	}
 	m, ok := c.cssTransformCompose(es, spec, bw, bh)
 	if !ok {

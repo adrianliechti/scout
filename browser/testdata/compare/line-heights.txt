@@ -1,0 +1,230 @@
+<input value=ab">  | 15 21 21 normal 17 17
+<input value=ab"> font:16px Arial | 17 24 24 normal 20 20
+<input value=ab"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input value=ab"> font:16px/0 Arial | 17 24 24 0px 20 20
+<input value=ab"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input value=ab"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input value=ab"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input value=ab"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input value=ab"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input value=ab"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=button value=ab">  | 15 21 21 normal 17 17
+<input type=button value=ab"> font:16px Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/10px Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/0 Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/40px Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/.5 Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/2 Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/1 Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/1.15 Arial | 17 24 24 normal 20 20
+<input type=button value=ab"> font:16px/18px Arial | 17 24 24 normal 20 20
+<input type=submit value=ab;background:red">  | 15 21 21 normal 17 17
+<input type=submit value=ab;background:red"> font:16px Arial | 17 24 24 normal 20 20
+<input type=submit value=ab;background:red"> font:16px/10px Arial | 13 16 20 10px 14 12
+<input type=submit value=ab;background:red"> font:16px/0 Arial | 8 6 20 0px 9 2
+<input type=submit value=ab;background:red"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=submit value=ab;background:red"> font:16px/.5 Arial | 12 14 20 8px 13 10
+<input type=submit value=ab;background:red"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=submit value=ab;background:red"> font:16px/1 Arial | 16 22 22 16px 18 18
+<input type=submit value=ab;background:red"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=submit value=ab;background:red"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=submit value=ab;border:0">  | 13 17 20 normal 17 17
+<input type=submit value=ab;border:0"> font:16px Arial | 15 20 20 normal 20 20
+<input type=submit value=ab;border:0"> font:16px/10px Arial | 11 12 20 10px 14 12
+<input type=submit value=ab;border:0"> font:16px/0 Arial | 6 2 20 0px 9 2
+<input type=submit value=ab;border:0"> font:16px/40px Arial | 26 42 42 40px 42 42
+<input type=submit value=ab;border:0"> font:16px/.5 Arial | 10 10 20 8px 13 10
+<input type=submit value=ab;border:0"> font:16px/2 Arial | 22 34 34 32px 34 34
+<input type=submit value=ab;border:0"> font:16px/1 Arial | 14 18 20 16px 18 18
+<input type=submit value=ab;border:0"> font:16px/1.15 Arial | 15 20.39 20 18.4px 20 20
+<input type=submit value=ab;border:0"> font:16px/18px Arial | 15 20 20 18px 20 20
+<input type=submit value=ab;appearance:none">  | 15 21 21 normal 17 17
+<input type=submit value=ab;appearance:none"> font:16px Arial | 17 24 24 normal 20 20
+<input type=submit value=ab;appearance:none"> font:16px/10px Arial | 13 16 20 10px 14 12
+<input type=submit value=ab;appearance:none"> font:16px/0 Arial | 8 6 20 0px 9 2
+<input type=submit value=ab;appearance:none"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=submit value=ab;appearance:none"> font:16px/.5 Arial | 12 14 20 8px 13 10
+<input type=submit value=ab;appearance:none"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=submit value=ab;appearance:none"> font:16px/1 Arial | 16 22 22 16px 18 18
+<input type=submit value=ab;appearance:none"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=submit value=ab;appearance:none"> font:16px/18px Arial | 17 24 24 18px 20 20
+<button">ab</button>  | 15 21 21 normal 17 17
+<button">ab</button> font:16px Arial | 17 24 24 normal 20 20
+<button">ab</button> font:16px/10px Arial | 13 16 20 10px 14 12
+<button">ab</button> font:16px/0 Arial | 8 6 20 0px 9 2
+<button">ab</button> font:16px/40px Arial | 28 46 46 40px 42 42
+<button">ab</button> font:16px/.5 Arial | 12 14 20 8px 13 10
+<button">ab</button> font:16px/2 Arial | 24 38 38 32px 34 34
+<button">ab</button> font:16px/1 Arial | 16 22 22 16px 18 18
+<button">ab</button> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<button">ab</button> font:16px/18px Arial | 17 24 24 18px 20 20
+<button;background:red">ab</button>  | 15 21 21 normal 17 17
+<button;background:red">ab</button> font:16px Arial | 17 24 24 normal 20 20
+<button;background:red">ab</button> font:16px/10px Arial | 13 16 20 10px 14 12
+<button;background:red">ab</button> font:16px/0 Arial | 8 6 20 0px 9 2
+<button;background:red">ab</button> font:16px/40px Arial | 28 46 46 40px 42 42
+<button;background:red">ab</button> font:16px/.5 Arial | 12 14 20 8px 13 10
+<button;background:red">ab</button> font:16px/2 Arial | 24 38 38 32px 34 34
+<button;background:red">ab</button> font:16px/1 Arial | 16 22 22 16px 18 18
+<button;background:red">ab</button> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<button;background:red">ab</button> font:16px/18px Arial | 17 24 24 18px 20 20
+<select"><option>ab</select>  | 14 19 20 normal 17 17
+<select"><option>ab</select> font:16px Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/10px Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/0 Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/40px Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/.5 Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/2 Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/1 Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/1.15 Arial | 16 21 21 normal 19 19
+<select"><option>ab</select> font:16px/18px Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select>  | 14 19 20 normal 17 17
+<select;background:red"><option>ab</select> font:16px Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/10px Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/0 Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/40px Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/.5 Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/2 Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/1 Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/1.15 Arial | 16 21 21 normal 19 19
+<select;background:red"><option>ab</select> font:16px/18px Arial | 16 21 21 normal 19 19
+<select;appearance:none"><option>ab</select>  | 13 17 20 normal 15 15
+<select;appearance:none"><option>ab</select> font:16px Arial | 15 19 20 normal 17 17
+<select;appearance:none"><option>ab</select> font:16px/10px Arial | 11 12 20 10px 13 10
+<select;appearance:none"><option>ab</select> font:16px/0 Arial | 6 2 20 0px 8 0
+<select;appearance:none"><option>ab</select> font:16px/40px Arial | 26 42 42 40px 40 40
+<select;appearance:none"><option>ab</select> font:16px/.5 Arial | 10 10 20 8px 12 8
+<select;appearance:none"><option>ab</select> font:16px/2 Arial | 22 34 34 32px 32 32
+<select;appearance:none"><option>ab</select> font:16px/1 Arial | 14 18 20 16px 16 16
+<select;appearance:none"><option>ab</select> font:16px/1.15 Arial | 15 20.39 20 18.4px 18 18
+<select;appearance:none"><option>ab</select> font:16px/18px Arial | 15 20 20 18px 18 18
+<select size=2"><option>ab<option>c</select>  | 33 36 38 normal 34 34
+<select size=2"><option>ab<option>c</select> font:16px Arial | 39.38 42.38 44 normal 40 40
+<select size=2"><option>ab<option>c</select> font:16px/10px Arial | 39.38 42.38 44 10px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/0 Arial | 39.38 42.38 44 0px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/40px Arial | 39.38 42.38 44 40px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/.5 Arial | 39.38 42.38 44 8px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/2 Arial | 39.38 42.38 44 32px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/1 Arial | 39.38 42.38 44 16px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/1.15 Arial | 39.38 42.38 44 18.4px 40 40
+<select size=2"><option>ab<option>c</select> font:16px/18px Arial | 39.38 42.38 44 18px 40 40
+<textarea rows=2">ab</textarea>  | 36 36 41 normal 34 34
+<textarea rows=2">ab</textarea> font:16px Arial | 42 42 47 normal 40 40
+<textarea rows=2">ab</textarea> font:16px/10px Arial | 26 26 31 10px 24 24
+<textarea rows=2">ab</textarea> font:16px/0 Arial | 6 6 20 0px 10 4
+<textarea rows=2">ab</textarea> font:16px/40px Arial | 86 86 91 40px 84 84
+<textarea rows=2">ab</textarea> font:16px/.5 Arial | 22 22 27 8px 20 20
+<textarea rows=2">ab</textarea> font:16px/2 Arial | 70 70 75 32px 68 68
+<textarea rows=2">ab</textarea> font:16px/1 Arial | 38 38 43 16px 36 36
+<textarea rows=2">ab</textarea> font:16px/1.15 Arial | 42.78 42.78 48 18.4px 41 41
+<textarea rows=2">ab</textarea> font:16px/18px Arial | 42 42 47 18px 40 40
+<input type=date">  | 15.16 21.33 21 normal 17 17
+<input type=date"> font:16px Arial | 17 24 24 normal 20 20
+<input type=date"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input type=date"> font:16px/0 Arial | 13 24 26 0px 20 20
+<input type=date"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=date"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input type=date"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=date"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input type=date"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=date"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=search">  | 15 21 21 normal 17 17
+<input type=search"> font:16px Arial | 17 24 24 normal 20 20
+<input type=search"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input type=search"> font:16px/0 Arial | 17 24 24 0px 20 20
+<input type=search"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=search"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input type=search"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=search"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input type=search"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=search"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=number">  | 15 21 21 normal 17 17
+<input type=number"> font:16px Arial | 17 24 24 normal 20 20
+<input type=number"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input type=number"> font:16px/0 Arial | 17 24 24 0px 20 20
+<input type=number"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=number"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input type=number"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=number"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input type=number"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=number"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=file">  | 15 21 21 normal 21 21
+<input type=file"> font:16px Arial | 17 24 24 normal 24 24
+<input type=file"> font:16px/10px Arial | 17 24 24 10px 24 24
+<input type=file"> font:16px/0 Arial | 17 24 24 0px 24 24
+<input type=file"> font:16px/40px Arial | 25 40 40 40px 40 40
+<input type=file"> font:16px/.5 Arial | 17 24 24 8px 24 24
+<input type=file"> font:16px/2 Arial | 21 32 32 32px 32 32
+<input type=file"> font:16px/1 Arial | 17 24 24 16px 24 24
+<input type=file"> font:16px/1.15 Arial | 17 24 24 18.4px 24 24
+<input type=file"> font:16px/18px Arial | 17 24 24 18px 24 24
+<input placeholder=ab">  | 15 21 21 normal 17 17
+<input placeholder=ab"> font:16px Arial | 17 24 24 normal 20 20
+<input placeholder=ab"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input placeholder=ab"> font:16px/0 Arial | 17 24 24 0px 20 20
+<input placeholder=ab"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input placeholder=ab"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input placeholder=ab"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input placeholder=ab"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input placeholder=ab"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input placeholder=ab"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=password">  | 15 21 21 normal 17 17
+<input type=password"> font:16px Arial | 17 24 24 normal 20 20
+<input type=password"> font:16px/10px Arial | 17 24 24 10px 20 20
+<input type=password"> font:16px/0 Arial | 17 24 24 0px 20 20
+<input type=password"> font:16px/40px Arial | 28 46 46 40px 42 42
+<input type=password"> font:16px/.5 Arial | 17 24 24 8px 20 20
+<input type=password"> font:16px/2 Arial | 24 38 38 32px 34 34
+<input type=password"> font:16px/1 Arial | 17 24 24 16px 20 20
+<input type=password"> font:16px/1.15 Arial | 17 24.39 24 18.4px 20 20
+<input type=password"> font:16px/18px Arial | 17 24 24 18px 20 20
+<input type=text;appearance:none;border:0">  | 13 17 20 normal 17 17
+<input type=text;appearance:none;border:0"> font:16px Arial | 15 20 20 normal 20 20
+<input type=text;appearance:none;border:0"> font:16px/10px Arial | 15 20 20 10px 20 20
+<input type=text;appearance:none;border:0"> font:16px/0 Arial | 15 20 20 0px 20 20
+<input type=text;appearance:none;border:0"> font:16px/40px Arial | 26 42 42 40px 42 42
+<input type=text;appearance:none;border:0"> font:16px/.5 Arial | 15 20 20 8px 20 20
+<input type=text;appearance:none;border:0"> font:16px/2 Arial | 22 34 34 32px 34 34
+<input type=text;appearance:none;border:0"> font:16px/1 Arial | 15 20 20 16px 20 20
+<input type=text;appearance:none;border:0"> font:16px/1.15 Arial | 15 20.39 20 18.4px 20 20
+<input type=text;appearance:none;border:0"> font:16px/18px Arial | 15 20 20 18px 20 20
+<input type=reset">  | 15 21 21 normal 17 17
+<input type=reset"> font:16px Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/10px Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/0 Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/40px Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/.5 Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/2 Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/1 Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/1.15 Arial | 17 24 24 normal 20 20
+<input type=reset"> font:16px/18px Arial | 17 24 24 normal 20 20
+<input type=image alt=xy">  | 0 0 20 normal 0 0
+<input type=image alt=xy"> font:16px Arial | 0 0 20 normal 0 0
+<input type=image alt=xy"> font:16px/10px Arial | 0 0 20 10px 0 0
+<input type=image alt=xy"> font:16px/0 Arial | 0 0 20 0px 0 0
+<input type=image alt=xy"> font:16px/40px Arial | 0 0 20 40px 0 0
+<input type=image alt=xy"> font:16px/.5 Arial | 0 0 20 8px 0 0
+<input type=image alt=xy"> font:16px/2 Arial | 0 0 20 32px 0 0
+<input type=image alt=xy"> font:16px/1 Arial | 0 0 20 16px 0 0
+<input type=image alt=xy"> font:16px/1.15 Arial | 0 0 20 18.4px 0 0
+<input type=image alt=xy"> font:16px/18px Arial | 0 0 20 18px 0 0
+<input type=text value=ab;height:60px">  | 37.5 66 66 normal 62 62
+<input type=text value=ab;height:60px"> font:16px Arial | 38 66 66 normal 62 62
+<input type=text value=ab;height:60px"> font:16px/10px Arial | 38 66 66 10px 62 62
+<input type=text value=ab;height:60px"> font:16px/0 Arial | 38 66 66 0px 62 62
+<input type=text value=ab;height:60px"> font:16px/40px Arial | 38 66 66 40px 62 62
+<input type=text value=ab;height:60px"> font:16px/.5 Arial | 38 66 66 8px 62 62
+<input type=text value=ab;height:60px"> font:16px/2 Arial | 38 66 66 32px 62 62
+<input type=text value=ab;height:60px"> font:16px/1 Arial | 38 66 66 16px 62 62
+<input type=text value=ab;height:60px"> font:16px/1.15 Arial | 38 66 66 18.4px 62 62
+<input type=text value=ab;height:60px"> font:16px/18px Arial | 38 66 66 18px 62 62
+<input type=button value=ab;height:60px">  | 34.5 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/10px Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/0 Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/40px Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/.5 Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/2 Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/1 Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/1.15 Arial | 35 60 60 normal 56 56
+<input type=button value=ab;height:60px"> font:16px/18px Arial | 35 60 60 normal 56 56

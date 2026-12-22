@@ -531,12 +531,13 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 				// natural size fills it (Chrome)
 				return lc.measure(ib, cons{cbW: cw, cbH: ch, w: -1, h: -1, shrink: true, availW: cw}).w
 			}
-			_, mx := lc.intrinsic(ib)
+			_, mx := lc.usedIntrinsic(ib)
 			return mx
 		}
 		w := -1.0
 		if it.align == AlignStretch && ib.Style.Width.IsAuto() && !it.ac0 && !it.ac1 {
 			w = math.Max(0, cw-it.c0-it.c1)
+			w = lc.clampContentW(ib, w, cw, w)
 		}
 		return lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: -1, shrink: w < 0, availW: math.Max(0, cw)}).h
 	}
@@ -640,6 +641,7 @@ func (lc *lctx) flexContentHeight(it *flexItem, cw, ch float64) float64 {
 	w := -1.0
 	if it.align == AlignStretch && ib.Style.Width.IsAuto() && !it.ac0 && !it.ac1 {
 		w = math.Max(0, cw-it.c0-it.c1)
+		w = lc.clampContentW(ib, w, cw, w)
 	}
 	return lc.measure(ib, cons{cbW: cw, cbH: -1, w: w, h: -1, shrink: w < 0, availW: math.Max(0, cw), ignoreH: true}).h
 }
@@ -763,7 +765,7 @@ func (lc *lctx) flexCross(it *flexItem, row bool, cw, ch float64) {
 		w = math.Max(0, cw-it.c0-it.c1)
 		w = lc.clampContentW(ib, w, cw, w)
 	}
-	it.measured = lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: it.main, shrink: w < 0, availW: math.Max(0, cw-it.c0-it.c1)})
+	it.measured = lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: it.main, shrink: w < 0, availW: math.Max(0, cw)})
 	it.cross = it.measured.w
 }
 
