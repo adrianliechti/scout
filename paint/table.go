@@ -25,7 +25,7 @@ func (p *painter) partBackgrounds(dst *image.RGBA, b *layout.Box, r layout.Rect)
 		}
 		pr := p.frect(part, part.BorderBox()).snap()
 		o := frect{float64(pr.Min.X), float64(pr.Min.Y), float64(pr.Max.X), float64(pr.Max.Y)}
-		p.background(sub, part, o, radii{}, [4]float64{})
+		p.background(sub, part, p.bgArea(part, o, radii{}, [4]float64{}, -1))
 	}
 }
 

@@ -255,6 +255,7 @@ rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-indent: 0 !important; }
 slot { display: contents; }
 body { margin: 8px; }
 p, blockquote, figure, dl, ul, ol, menu, dir, pre, xmp, listing, plaintext { margin-block: 1em; }

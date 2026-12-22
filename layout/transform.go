@@ -130,13 +130,22 @@ func (b *Box) ownXform() Xform {
 }
 
 // transformed reports whether b has a transform of its own: a text run
-// shares its element's style, but not its transform.
+// shares its element's style, but not its transform, and inline boxes have
+// none (css-transforms-1 §2).
 func (b *Box) transformed() bool {
-	if b.kind == kText {
-		return false
-	}
-	return b.Style.Transform != nil
+	return !b.IsInline() && b.Style.Transform != nil
 }
+
+// Transformed reports whether a transform applies to b itself.
+func (b *Box) Transformed() bool { return b.transformed() }
+
+// containsFixed reports whether b is the containing block of its fixed
+// positioned descendants, containsAbs of its absolutely positioned ones.
+func (b *Box) containsFixed() bool {
+	return b.transformed() || b.Style.FixedCB || b.Style.contained()
+}
+
+func (b *Box) containsAbs() bool { return b.Style.isPositioned() || b.containsFixed() }
 
 // Xform returns the accumulated transform of b and its ancestors: the
 // mapping from b's layout coordinates to the document.
@@ -373,11 +382,11 @@ func (b *Box) ContainerBox() *Box {
 	}
 	switch b.Style.Position {
 	case PositionAbsolute:
-		for p.Parent != nil && !p.Style.containsAbs() {
+		for p.Parent != nil && !p.containsAbs() {
 			p = p.Parent
 		}
 	case PositionFixed:
-		for p.Parent != nil && !p.Style.containsFixed() {
+		for p.Parent != nil && !p.containsFixed() {
 			p = p.Parent
 		}
 		if p.Parent == nil {

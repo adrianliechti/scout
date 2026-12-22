@@ -1,0 +1,83 @@
+a summary 8 8 1264 22
+ span 24.94 10 8 17
+b summary 8 30 1264 22
+ span 8 32 8 17
+c summary 8 52 1264 22
+ span 8 54 8 17
+d summary 8 74 1264 22
+ span 8 76 8 17
+e summary 8 96 1264 22
+ span 24 98 8 17
+f li 48 134 1224 28
+ span 48 142 8 17
+f li 48 178 1224 28
+ span 48 186 8 17
+f li 48 222 1224 28
+f g li 48 266 1224 42
+ span 48 287 8 17
+f g li 48 324 1224 42
+ span 48 345 8 17
+f g li 48 382 1224 42
+f g li 48 440 1224 48
+ span 83.58 461 8 17
+f g li 48 488 1224 88
+ span 48 555 8 17
+f g li 48 592 1224 48
+h li 48 656 1224 22
+ span 48 658 8 17
+f li 48 694 1224 28
+ span 48 702 8 17
+ a 21.34 740 37.36 17 | 21.34 740 37.36 17
+ b 63.16 740 50.72 17 | 63.16 740 50.72 17
+ c 121.33 738 12.45 22 | 121.33 740 12.45 17
+ d 8 776 1264 22 | 24.94 778 32.91 17
+ e 8 820 1264 22 | 50.39 809 82.25 44
+ f 48 858 1224 22 | 70 860 28.45 17
+ f1 70 860 28.45 17 | 70 860 28.45 17
+ li 48 880 1224 22
+ g1 70 882 8 17 | 70 882 8 17
+ li 48 902 1224 22
+ h1 70 904 8 17 | 70 904 8 17
+ li 48 924 1224 22
+ i1 64.94 926 8 17 | 64.94 926 8 17
+ li 48 946 1224 22
+ j1 82.95 938 16.5 37 | 82.95 938 16.5 37
+ li 48 968 1224 22
+ k1 65.8 970 8 17 | 65.8 970 8 17
+ li 48 990 1224 22
+ l1 92 982 16.5 37 | 92 982 16.5 37
+f li 48 1042 1224 22
+f li 48 1064 1224 32
+f li 48 1096 1224 32
+ li 88 1096 1184 32
+ span 88 1100 15 33
+f li 48 1128 1224 34
+ span 51 1131 15 33
+f li 48 1162 1224 32
+ span 48 1166 15 33
+f li 48 1194 1224 32
+ span 48 1204 15 22
+m li 48 1256 1224 22
+m li 48 1278 1224 22
+m li 48 1300 1224 22
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline | normal | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | inside
+: normal | inline | normal | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | inside
+: normal | inline | normal | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | inside
+: normal | inline-block | pre | none | tabular-nums | 32px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 60px | isolate | rgb(0, 0, 0) | 0px | outside
+m: normal | inline-block | pre | none | tabular-nums | 16px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline-block | pre | none | tabular-nums | 16px | isolate | rgb(0, 0, 0) | 0px | outside
+: normal | inline | nowrap | none | tabular-nums | 16px | isolate | rgb(0, 0, 0) | 0px | inside
+c: "q" | inline-block | pre | lowercase | tabular-nums | 16px | isolate | rgb(255, 0, 0) | 0px | outside

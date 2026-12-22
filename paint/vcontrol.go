@@ -146,7 +146,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 		return true
 	}
 	f, obl, size := p.controlFont(st)
-	c := st.Color
+	c := st.TextColor()
 	if st.ControlPlaceholder {
 		c = st.PlaceholderColor
 	}
@@ -180,7 +180,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 		x0, y0 := r.x0+(fr.X-sx)*p.s, r.y0+(fr.Y-sy)*p.s
 		return frect{x0, y0, x0 + fr.W*p.s, y0 + fr.H*p.s}
 	}
-	col := st.Color
+	col := st.TextColor()
 	if st.ControlPlaceholder {
 		col = st.PlaceholderColor
 	}
@@ -264,14 +264,14 @@ func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
 	if !st.MenuList {
 		if text != "" {
-			p.vtext(clip, fr, text, f, obl, size, st, 0, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+			p.vtext(clip, fr, text, f, obl, size, st, 0, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
 		}
 		return
 	}
 	textR := fr.rect(0, 0, fr.il-12*p.zs(st), fr.bl)
 	if text != "" && !textR.empty() {
 		clip := dst.SubImage(textR.snap()).(*image.RGBA)
-		p.vtext(clip, fr, text, f, obl, size, st, 4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+		p.vtext(clip, fr, text, f, obl, size, st, 4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
 	}
 	// the chevron of selectBox, turned
 	w, k := 3.6*p.zs(st), p.zs(st)
@@ -304,13 +304,13 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 	cc := controls(st)
 	p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
 	p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
-	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.zs(st), tw, 0, fr.bl, p.col(st.Color))
+	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.zs(st), tw, 0, fr.bl, p.col(st.TextColor()))
 	text := st.ControlText
 	if text == "" {
 		text = "No file chosen"
 	}
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
 }
 
 // vDate paints a date or time input: its fields, then the picker's
@@ -322,7 +322,7 @@ func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe) {
 	fr.ibot = fr.llbot
 	f, obl, size := p.controlFont(st)
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
+	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
 	if st.Date.Button {
 		cx, cy := fr.pt(fr.il-2*p.zs(st)-size/2, fr.bl/2)
 		p.dateIcon(dst, cx-size/2, cy-size/2, size, st.Date.Clock, st)

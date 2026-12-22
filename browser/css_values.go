@@ -823,7 +823,14 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	case "shape-outside", "offset-path":
 		return cssNormalizeShape(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
-		"background-repeat", "background-size", "background-attachment", "background-origin", "background-clip":
+		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip",
+		"background-repeat", "background-size":
+		if !cssValidLayers(name, vals) {
+			return "", false
+		}
+		if name == "background-clip" {
+			return strings.ReplaceAll(cssLowerKeywordsValue(vals), "text border-area", "border-area text"), true
+		}
 		return cssLowerKeywordsValue(vals), true
 	case "zoom":
 		if len(vals) == 1 {

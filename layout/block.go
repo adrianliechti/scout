@@ -60,6 +60,9 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	} else {
 		contentH = lc.layoutBlockChildren(b, cw, cbH, f, fx+ox, fy+oy)
 	}
+	if b.Marker != nil && b.cols == nil && !b.Style.WritingMode.Vertical() {
+		contentH = lc.markerRoom(b, contentH)
+	}
 	if lc.t.annot && !b.bfcRoot {
 		defer lc.annotEnd(b, f, contentH)
 	}
@@ -359,7 +362,7 @@ func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
 // parts its top and bottom margins.
 func (lc *lctx) adjoining(b *Box, cbW float64) bool {
 	st := b.Style
-	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared {
+	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared || b.Marker != nil {
 		return false
 	}
 	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {

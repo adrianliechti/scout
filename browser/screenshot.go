@@ -476,7 +476,7 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		for _, l := range st.MaskLayers {
 			add(l.URL, false, false)
 		}
-		if st.ListStyleImage != "" && b.Marker != nil {
+		if st.ListStyleImage != "" && st.Display == layout.DisplayListItem {
 			add(st.ListStyleImage, true, false)
 		}
 		add(st.ContentImage, true, false)

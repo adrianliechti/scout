@@ -347,7 +347,7 @@ func (p *painter) controlPart(dst *image.RGBA, b *layout.Box, in func(dst *image
 	}
 	r := b.BorderBox()
 	if st.Visibility == layout.Visible {
-		p.decorations(dst, b, r, true, true, true)
+		p.decorations(dst, b, r, -1, true)
 	}
 	if in == nil {
 		return
@@ -357,7 +357,7 @@ func (p *painter) controlPart(dst *image.RGBA, b *layout.Box, in func(dst *image
 		return
 	}
 	// clipped to the padding box
-	bw := p.borderWidths(b, true, true)
+	bw := p.borderWidths(b, allSides)
 	pr := p.frect(b, b.PaddingBox())
-	p.roundClipped(dst, dst.Rect, pr, p.boxRadii(st, r.W, r.H, true, true).shrink(bw[0], bw[1], bw[2], bw[3]), in)
+	p.roundClipped(dst, dst.Rect, pr, p.boxRadii(st, r.W, r.H, allSides).shrink(bw[0], bw[1], bw[2], bw[3]), in)
 }

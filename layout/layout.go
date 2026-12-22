@@ -1036,6 +1036,9 @@ func (lc *lctx) absPassInline(b *Box, cx, cy float64, fixed bool) {
 		dx, dy := lc.relOffset(b)
 		cx, cy = cx+dx, cy+dy
 	}
+	if b.Marker != nil {
+		b.placeInsideMarker()
+	}
 	for _, ch := range b.Children {
 		if ch.IsInline() {
 			lc.absPassInline(ch, cx, cy, fixed)

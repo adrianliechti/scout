@@ -1340,7 +1340,91 @@ func cssExpandAnimation(name string, vals []cssValue) ([][2]string, bool) {
 // background
 
 var cssBgRepeat = map[string]bool{"repeat-x": true, "repeat-y": true, "repeat": true, "space": true, "round": true, "no-repeat": true}
-var cssBgBox = map[string]bool{"border-box": true, "padding-box": true, "content-box": true, "text": true}
+var cssBgBox = map[string]bool{"border-box": true, "padding-box": true, "content-box": true}
+
+// cssValidLayers reports whether vals is a comma-separated list of values of
+// a property with one for each background or mask layer.
+func cssValidLayers(name string, vals []cssValue) bool {
+	var layer func(ks []string, p [][]cssValue) bool
+	switch name {
+	case "background-attachment":
+		layer = func(ks []string, _ [][]cssValue) bool {
+			return len(ks) == 1 && (ks[0] == "scroll" || ks[0] == "fixed" || ks[0] == "local")
+		}
+	case "background-origin":
+		layer = func(ks []string, _ [][]cssValue) bool { return len(ks) == 1 && cssBgBox[ks[0]] }
+	case "background-clip":
+		layer = func(ks []string, _ [][]cssValue) bool {
+			switch len(ks) {
+			case 1:
+				return cssBgBox[ks[0]] || ks[0] == "text" || ks[0] == "border-area"
+			case 2:
+				return ks[0] == "text" && ks[1] == "border-area" || ks[0] == "border-area" && ks[1] == "text"
+			}
+			return false
+		}
+	case "mask-origin", "mask-clip":
+		layer = func(ks []string, _ [][]cssValue) bool {
+			if len(ks) != 1 {
+				return false
+			}
+			switch k := ks[0]; k {
+			case "fill-box", "stroke-box", "view-box":
+				return true
+			case "no-clip", "text": // (text: -webkit-mask-clip)
+				return name == "mask-clip"
+			default:
+				return cssBgBox[k]
+			}
+		}
+	case "background-repeat":
+		layer = func(ks []string, _ [][]cssValue) bool {
+			switch len(ks) {
+			case 1:
+				return cssBgRepeat[ks[0]]
+			case 2:
+				return cssBgRepeat[ks[0]] && cssBgRepeat[ks[1]] && !strings.HasPrefix(ks[0]+" "+ks[1], "repeat-") && !strings.Contains(ks[1], "-x") && !strings.Contains(ks[1], "-y")
+			}
+			return false
+		}
+	case "background-size":
+		layer = func(ks []string, p [][]cssValue) bool {
+			if len(ks) == 1 && (ks[0] == "cover" || ks[0] == "contain") {
+				return true
+			}
+			if len(ks) == 0 || len(ks) > 2 {
+				return false
+			}
+			for i, k := range ks {
+				if k == "auto" {
+					continue
+				}
+				if len(p[i]) != 1 {
+					return false
+				}
+				if _, ok := cssLengthValue(&p[i][0], true, true, false); !ok {
+					return false
+				}
+			}
+			return true
+		}
+	default:
+		return true
+	}
+	for _, l := range cssSplitCommas(vals) {
+		p := cssSplitSpaces(l)
+		ks := make([]string, len(p))
+		for i := range p {
+			if len(p[i]) == 1 && p[i][0].isToken(tkIdent) {
+				ks[i] = strings.ToLower(p[i][0].tok.value)
+			}
+		}
+		if !layer(ks, p) {
+			return false
+		}
+	}
+	return true
+}
 
 // cssSplitAtSlash splits space-separated parts further at "/" delimiters,
 // which may touch their neighbors ("center/cover", "0 0/40px").
@@ -1421,11 +1505,18 @@ func cssExpandBackground(vals []cssValue) ([][2]string, bool) {
 					return nil, false
 				}
 				att = k
-			case k == "text" && origin == "" && clip == "":
-				// text is a <bg-clip> only: origin keeps its initial value
-				clip = k
+			case k == "text" || k == "border-area":
+				// (a <bg-clip> only)
+				switch {
+				case clip == "":
+					clip = k
+				case clip == "text" && k == "border-area" || clip == "border-area" && k == "text":
+					clip = "border-area text"
+				default:
+					return nil, false
+				}
 			case cssBgBox[k]:
-				if origin == "" && clip != "text" {
+				if origin == "" {
 					origin = k
 				} else if clip == "" {
 					clip = k
@@ -1529,6 +1620,8 @@ func cssExpandBackground(vals []cssValue) ([][2]string, bool) {
 			origin = "padding-box"
 			if clip == "" {
 				clip = "border-box"
+			} else if clip != "text" {
+				origin = "border-box"
 			}
 		}
 		if clip == "" {

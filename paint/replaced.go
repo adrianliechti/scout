@@ -256,7 +256,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		cc := controls(st)
 		p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
 		p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
-		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.zs(st), y, 0, p.col(st.Color))
+		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.zs(st), y, 0, p.col(st.TextColor()))
 		text := st.ControlText
 		if text == "" {
 			text = "No file chosen"
@@ -266,7 +266,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		if st.RTL {
 			x = br.x0 - 4*p.zs(st) - measure(f, size, text)
 		}
-		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.Color))
+		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.TextColor()))
 		return
 	case "image":
 		if alt, ok := attr(n, "alt"); ok {
@@ -283,7 +283,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		return
 	}
 	f, obl, size := p.controlFont(st)
-	c := st.Color
+	c := st.TextColor()
 	if st.ControlPlaceholder {
 		c = st.PlaceholderColor
 	}
@@ -336,7 +336,7 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 			if st.RTL {
 				x = r.x1 - measure(f, size, text)
 			}
-			p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
+			p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.TextColor()))
 		}
 		return
 	}
@@ -349,7 +349,7 @@ func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 		if st.RTL {
 			x = r.x1 - 4*p.zs(st) - measure(f, size, text)
 		}
-		p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.Color))
+		p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(st.TextColor()))
 	}
 	// the chevron: 45° arms 3.6px wide, a 2px stroke, its apex 6.5px
 	// before the content box's end and 1.3px below the middle
@@ -392,7 +392,7 @@ func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 	if b.Node.Data == "input" {
 		y += (r.h() - lh) / 2
 	}
-	col := st.Color
+	col := st.TextColor()
 	if st.ControlPlaceholder {
 		col = st.PlaceholderColor
 	}
@@ -474,7 +474,7 @@ func (p *painter) textBlock(dst *image.RGBA, b *layout.Box, r frect, text string
 		return
 	}
 	f, obl, size := p.controlFont(st)
-	c := st.Color
+	c := st.TextColor()
 	m := f.Metrics(size)
 	lh := m.LineHeight
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
@@ -524,28 +524,27 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 		return
 	}
 	c := p.col(st.Color)
-	if st.ListStyleImage != "" && p.opt.URLImage != nil {
-		if img := p.opt.URLImage(st.ListStyleImage); img != nil && !img.Bounds().Empty() {
-			w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
-			if d := st.ListStyleDensity; d > 0 {
-				w, h = w/d, h/d
+	if mk.Image {
+		if p.opt.URLImage != nil {
+			if img := p.opt.URLImage(st.ListStyleImage); img != nil && !img.Bounds().Empty() {
+				p.drawImage(dst, img, p.frect(b, mk.BulletR), true)
 			}
-			x := p.fx(b, mk.X) - (w+8)*p.zs(st)
-			y := p.fy(b, mk.Y) - h*p.s
-			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)
-			return
 		}
+		return
 	}
 	if mk.Bullet != 0 {
 		r := p.frect(b, mk.BulletR)
 		switch mk.Bullet {
+		case '▸', '▾':
+			p.disclosure(dst, r, mk, c)
 		case '▪':
 			fillRect(dst, r.snap(), c)
 		case '◦':
 			var pa path
 			lw := math.Max(1, p.zs(st))
-			pa.ellipse(r, false)
-			pa.ellipse(r.inset(lw, lw, lw, lw), true)
+			h := lw / 2 // (the line is centered on the disc's edge)
+			pa.ellipse(r.inset(-h, -h, -h, -h), false)
+			pa.ellipse(r.inset(h, h, h, h), true)
 			p.fillPath(dst, &pa, c)
 		default:
 			var pa path
@@ -562,6 +561,44 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 		return
 	}
 	p.drawString(dst, mk.Text, mk.Font, mk.Oblique, mk.Size*p.s, nil, p.fx(b, mk.X), p.fy(b, mk.Y), 0, c)
+}
+
+// disclosure draws the triangle of a <summary>'s marker in r: down when
+// open, else to where the line runs.
+func (p *painter) disclosure(dst *image.RGBA, r frect, mk *layout.Marker, c color.NRGBA) {
+	st := mk.Style
+	down, back := mk.Bullet == '▾', false
+	if st.WritingMode.Vertical() {
+		down = !down
+		if down {
+			back = st.RTL != (st.WritingMode == layout.SidewaysLR) // up
+		} else {
+			back = st.WritingMode == layout.VerticalRL || st.WritingMode == layout.SidewaysRL // left
+		}
+	} else if !down {
+		back = st.RTL
+	}
+	const a, b = 0.07, 0.93
+	pts := [3][2]float64{{0, 0}, {0.86, 0.5}, {0, 1}}
+	if down {
+		pts = [3][2]float64{{0, a}, {0.5, b}, {1, a}}
+	}
+	var pa path
+	for i, v := range pts {
+		if back && down {
+			v[1] = 1 - v[1]
+		} else if back {
+			v[0] = 1 - v[0]
+		}
+		x, y := r.x0+v[0]*r.w(), r.y0+v[1]*r.h()
+		if i == 0 {
+			pa.moveTo(x, y)
+		} else {
+			pa.lineTo(x, y)
+		}
+	}
+	pa.close()
+	p.fillPath(dst, &pa, c)
 }
 
 // parseHex parses #rrggbb (the value of a color input).

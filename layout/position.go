@@ -37,7 +37,7 @@ func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 		return Rect{0, 0, lc.vw, lc.vh}, fixed
 	}
 	for p := b.Parent; p != nil; p = p.Parent {
-		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
+		if fixed && p.containsFixed() || !fixed && p.containsAbs() {
 			r := p.PaddingBox()
 			if p.IsInline() {
 				r = p.BorderBox()
@@ -437,46 +437,4 @@ func firstLineBaselineX(b *Box) (float64, bool) {
 		}
 	}
 	return 0, false
-}
-
-// placeMarker positions a list item's outside marker left of its first
-// line; (ox, oy) is the item's border-box origin.
-func (lc *lctx) placeMarker(b *Box, ox, oy float64) {
-	mk := b.Marker
-	m := lc.metrics(b.Style)
-	mk.Font, mk.Oblique, mk.Size = m.f, m.oblique, m.size
-	text := mk.Text + " "
-	if mk.Bullet != 0 {
-		text = "• "
-	}
-	w := lc.measureText(text, b.Style)
-	mk.Vertical = b.Style.WritingMode.Vertical()
-	if mk.Vertical {
-		// before the first line, at its inline start: above it, on its
-		// (central) baseline
-		bx, ok := firstLineBaselineX(b)
-		if !ok {
-			bx = b.W / 2
-		}
-		mk.X = ox + bx
-		mk.Y = oy + b.Border[Top] + b.Padding[Top] - w
-		if mk.Bullet != 0 {
-			d := math.Round(m.size * 0.35)
-			mk.BulletR = Rect{mk.X - d/2, mk.Y + (lc.measureText("•", b.Style)-d)/2, d, d}
-		}
-		return
-	}
-	bl, ok := firstBaseline(b)
-	if !ok {
-		a, _ := m.leading()
-		bl = b.Border[Top] + b.Padding[Top] + a
-	}
-	mk.X = ox + b.Border[Left] + b.Padding[Left] - w
-	mk.Y = oy + bl
-	if mk.Bullet != 0 {
-		// Chrome draws a disc of about a third of an em, centered on the
-		// x-height
-		d := math.Round(m.size * 0.35)
-		mk.BulletR = Rect{mk.X + (lc.measureText("•", b.Style)-d)/2, mk.Y - m.xh/2 - d/2, d, d}
-	}
 }

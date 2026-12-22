@@ -250,7 +250,7 @@ func (s *SVG) Render(w, h int) *image.RGBA {
 	if vb, ok := svgViewBox(svgAttr(s.Root, "viewBox")); ok && vb[2] > 0 && vb[3] > 0 {
 		r.vw, r.vh = vb[2], vb[3]
 	}
-	st := svgState{fill: color.NRGBA{A: 255}, hasFill: true, fillOp: 1, strokeOp: 1, strokeW: 1, opacity: 1}
+	st := svgState{fill: color.NRGBA{A: 255}, hasFill: true, fillOp: 1, strokeOp: 1, strokeW: 1, miter: 4, opacity: 1}
 	if s.Color != nil {
 		st.color = s.Color(s.Root)
 	} else {
@@ -324,14 +324,16 @@ func (m svgMatrix) apply(x, y float64) (float64, float64) {
 func (m svgMatrix) scale() float64 { return math.Sqrt(math.Abs(m[0]*m[3] - m[1]*m[2])) }
 
 type svgState struct {
-	fill, stroke      color.NRGBA
-	hasFill, hasStrk  bool
-	fillOp, strokeOp  float64
-	strokeW           float64
-	opacity           float64
-	color             color.NRGBA
-	evenOdd           bool
-	capRound, joinRnd bool
+	fill, stroke     color.NRGBA
+	hasFill, hasStrk bool
+	fillOp, strokeOp float64
+	strokeW          float64
+	opacity          float64
+	color            color.NRGBA
+	evenOdd          bool
+	cap, join        uint8
+	miter, dashAt    float64
+	dash             []float64
 }
 
 type svgRenderer struct {
@@ -554,7 +556,7 @@ func (r *svgRenderer) element(n *html.Node, m svgMatrix, st svgState, depth int)
 	if st.hasStrk && st.stroke.A > 0 && st.strokeW > 0 {
 		c := st.stroke
 		c.A = uint8(math.Round(float64(c.A) * st.strokeOp * st.opacity))
-		r.fill(p.transform(m).stroke(st.strokeW*m.scale(), st.capRound || st.joinRnd), c, false)
+		r.fill(p.stroked(strokeStyle{width: st.strokeW, join: st.join, cap: st.cap, miter: st.miter, dash: st.dash, offset: st.dashAt, scale: m.scale()}).transform(m), c, false)
 	}
 }
 
@@ -619,10 +621,25 @@ func (r *svgRenderer) style(n *html.Node, st svgState) svgState {
 		st.evenOdd = strings.TrimSpace(v) == "evenodd"
 	}
 	if v := r.prop(n, "stroke-linecap"); v != "" {
-		st.capRound = strings.TrimSpace(v) == "round"
+		st.cap = map[string]uint8{"round": capRound, "square": capSquare}[strings.TrimSpace(v)]
 	}
 	if v := r.prop(n, "stroke-linejoin"); v != "" {
-		st.joinRnd = strings.TrimSpace(v) == "round"
+		st.join = map[string]uint8{"round": joinRound, "bevel": joinBevel}[strings.TrimSpace(v)]
+	}
+	st.miter = num("stroke-miterlimit", st.miter)
+	st.dashAt = num("stroke-dashoffset", st.dashAt)
+	if v := strings.TrimSpace(r.prop(n, "stroke-dasharray")); v == "none" {
+		st.dash = nil
+	} else if v != "" && v != "inherit" {
+		st.dash = nil
+		for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
+			l, ok := svgLen(f)
+			if !ok {
+				st.dash = nil
+				break
+			}
+			st.dash = append(st.dash, l)
+		}
 	}
 	if strings.TrimSpace(r.prop(n, "visibility")) == "hidden" {
 		st.hasFill, st.hasStrk = false, false
@@ -875,70 +892,6 @@ func (p svgPath) transform(m svgMatrix) svgPath {
 			ns.pts[i] = [2]float64{x, y}
 		}
 		out.subs = append(out.subs, ns)
-	}
-	return out
-}
-
-// stroke returns the outline of a path's stroke of width w: a quad per
-// segment and a disc (round joins and caps) or square per vertex, all
-// wound the same way so that they unite.
-func (p svgPath) stroke(w float64, round bool) svgPath {
-	var out svgPath
-	hw := w / 2
-	add := func(pts [][2]float64) {
-		// make every polygon wind the same way
-		area := 0.0
-		for i := range pts {
-			j := (i + 1) % len(pts)
-			area += pts[i][0]*pts[j][1] - pts[j][0]*pts[i][1]
-		}
-		if area < 0 {
-			for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
-				pts[i], pts[j] = pts[j], pts[i]
-			}
-		}
-		out.subs = append(out.subs, svgSub{pts: pts, closed: true})
-	}
-	disc := func(x, y float64) {
-		n := 12
-		if hw > 4 {
-			n = 24
-		}
-		pts := make([][2]float64, n)
-		for i := range pts {
-			a := 2 * math.Pi * float64(i) / float64(n)
-			pts[i] = [2]float64{x + hw*math.Cos(a), y + hw*math.Sin(a)}
-		}
-		add(pts)
-	}
-	for _, s := range p.subs {
-		pts := s.pts
-		if s.closed && len(pts) > 1 {
-			pts = append(pts[:len(pts):len(pts)], pts[0])
-		}
-		for i := 0; i+1 < len(pts); i++ {
-			x0, y0, x1, y1 := pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1]
-			dx, dy := x1-x0, y1-y0
-			l := math.Hypot(dx, dy)
-			if l == 0 {
-				continue
-			}
-			nx, ny := -dy/l*hw, dx/l*hw
-			add([][2]float64{{x0 + nx, y0 + ny}, {x1 + nx, y1 + ny}, {x1 - nx, y1 - ny}, {x0 - nx, y0 - ny}})
-			// joins
-			if i+1 < len(pts)-1 || s.closed {
-				if round || hw < 1.5 {
-					disc(x1, y1)
-				} else {
-					// a miter-ish join: the next segment's start square
-					disc(x1, y1)
-				}
-			}
-		}
-		if round && !s.closed && len(pts) > 0 {
-			disc(pts[0][0], pts[0][1])
-			disc(pts[len(pts)-1][0], pts[len(pts)-1][1])
-		}
 	}
 	return out
 }

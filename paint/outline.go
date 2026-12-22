@@ -30,7 +30,7 @@ func (p *painter) outlineItem(dst *image.RGBA, b *layout.Box) {
 		sr := p.frect(b, r).snap()
 		snapped = append(snapped, frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)})
 	}
-	rad := p.boxRadii(b.Style, rects[0].W, rects[0].H, true, true)
+	rad := p.boxRadii(b.Style, rects[0].W, rects[0].H, allSides)
 	if ol.Auto {
 		p.focusRing(dst, b, snapped, rad)
 		return

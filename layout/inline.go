@@ -163,7 +163,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 			d.atoms = append(d.atoms, atom{kind: it.kind, it: i})
 		}
 	}
-	d.setBidiLevels(b.Style.RTL)
+	lc.setBidiLevels(d, b.Style.RTL)
 	return d
 }
 
@@ -247,6 +247,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		var saved []atom // d.atoms before a try at this line split one of them
 		var left, availW float64
 		var end int
+		var ext lineExtent
 		for {
 			l, r := f.avail(cy+y, cy+y+lineH, cx, cx+cw)
 			left, availW = l-cx, r-l
@@ -365,13 +366,24 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			// opportunity when the line overflows one floats shortened and
 			// the container wraps lines). A float the try placed stays.
 			if !wraps || whole || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], x0, availW) {
-				break
+				ext = lc.lineExtent(d, b, atoms[start:end], stack, firstLine, rootA, rootD)
+				if f == nil || len(f.list) == 0 || ext.h <= lineH {
+					break
+				}
+				// a line taller than it was taken to be may reach a float
+				// that narrows it more
+				if l1, r1 := f.avail(cy+y, cy+y+ext.h, cx, cx+cw); l1 <= l && r1 >= r {
+					break
+				}
+				lineH = ext.h
+			} else {
+				nb, ok := f.nextBottom(cy + y)
+				if !ok {
+					ext = lc.lineExtent(d, b, atoms[start:end], stack, firstLine, rootA, rootD)
+					break
+				}
+				y = nb - cy
 			}
-			nb, ok := f.nextBottom(cy + y)
-			if !ok {
-				break
-			}
-			y = nb - cy
 			pendingFloats = pendingFloats[:0]
 			if saved != nil {
 				d.atoms, atoms, saved = saved, saved, nil
@@ -379,7 +391,8 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		}
 		last := end >= len(atoms)
 		forcedEnd := atoms[end-1].forced
-		h, bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, firstLine, last || forcedEnd, indent, rootA, rootD, ox, oy)
+		h := ext.h
+		bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, firstLine, last || forcedEnd, indent, ext, ox, oy)
 		if h > 0 || lineHasContent(d, atoms[start:end]) {
 			if (d.ruby || d.emphasis) && !rubyPart(b) {
 				// annotations and emphasis marks push the line down (ruby.go)
@@ -559,10 +572,16 @@ func innerFit(run font.Run, lig string, w float64) (int, float64) {
 	return best, bw
 }
 
-// finishLine aligns the atoms of a line and creates their fragments. It
-// returns the line's height and its baseline from the line top.
-func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left, y, availW float64,
-	first, last bool, indent, rootA, rootD, ox, oy float64) (float64, float64) {
+// lineExtent is the vertical extent of a line.
+type lineExtent struct {
+	h, baseline float64 // the height, and the baseline from its top
+	content     bool
+	shift       map[int]float64 // the atomic inlines' from the baseline
+}
+
+// lineExtent returns the extent of a line of atoms, on which the inline
+// boxes of stack are open from the start.
+func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first bool, rootA, rootD float64) lineExtent {
 	st := b.Style
 	// vertical extent relative to the root baseline
 	top, bot := 0.0, 0.0
@@ -574,19 +593,20 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	if content {
 		top, bot = -rootA, rootD
 	}
-	active := append([]int(nil), (*stack)...)
-	for _, a := range atoms {
-		if a.kind == iOpen {
-			active = append(active, a.it)
-		}
+	if first && b.Marker != nil && !st.WritingMode.Vertical() {
+		top = min(top, -lc.markerAscent(b))
 	}
 	if content {
-		for _, oi := range active {
+		for _, oi := range stack {
 			it := &d.items[oi]
 			include(it.a, it.d, it.shift)
 		}
-		// the fallback fonts of text of line-height normal
+		// and the fallback fonts of text of line-height normal
 		for _, a := range atoms {
+			if a.kind == iOpen {
+				it := &d.items[a.it]
+				include(it.a, it.d, it.shift)
+			}
 			if a.kind == iText && a.fa+a.fd > 0 && a.twe > a.ts {
 				shift := 0.0
 				if p := d.items[a.it].parent; p >= 0 {
@@ -608,7 +628,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		}
 		return d.items[p].shift, d.items[p].m
 	}
-	atomicShift := make(map[int]float64)
+	var atomicShift map[int]float64
 	central := st.CentralBaseline()
 	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
 	for _, a := range atoms {
@@ -626,6 +646,9 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 			continue
 		}
 		s := ps + vshift(ab.Style, pm, asc, mh-asc, mh)
+		if atomicShift == nil {
+			atomicShift = map[int]float64{}
+		}
 		atomicShift[a.it] = s
 		include(asc, mh-asc, s)
 	}
@@ -643,7 +666,23 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	if !content && len(tb) == 0 {
 		h = 0
 	}
-	baseline := -top // from the line top
+	return lineExtent{h, -top, content, atomicShift}
+}
+
+// finishLine aligns the atoms of a line and creates their fragments. It
+// returns the line's baseline from its top.
+func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left, y, availW float64,
+	first, last bool, indent float64, ext lineExtent, ox, oy float64) float64 {
+	st := b.Style
+	h, baseline, content, atomicShift := ext.h, ext.baseline, ext.content, ext.shift
+	central := st.CentralBaseline()
+	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
+	active := append([]int(nil), (*stack)...)
+	for _, a := range atoms {
+		if a.kind == iOpen {
+			active = append(active, a.it)
+		}
+	}
 	// horizontal alignment
 	used := 0.0
 	spaces := 0
@@ -945,7 +984,7 @@ trailing:
 		mirrorLine(d, atoms, active, lineIdx, oy+y, h)
 		baseline = h - baseline
 	}
-	return h, baseline
+	return baseline
 }
 
 // lineLevels returns the bidi levels of a line's atoms. The edges of an

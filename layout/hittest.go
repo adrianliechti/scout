@@ -150,14 +150,14 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 		}
 	}
 	ca, cf := abs, fix
-	if b.Style.containsAbs() || b == pb.root {
+	if b.containsAbs() || b == pb.root {
 		ca = &cc // b is its absolutely positioned descendants' containing block
 	} else if ca.xf != cc.xf {
 		x := *ca
 		x.xf = cc.xf
 		ca = &x
 	}
-	if b.Style.containsFixed() && b != pb.root {
+	if b.containsFixed() && b != pb.root {
 		cf = &cc // and its fixed positioned descendants'
 	}
 	for _, ch := range b.Children {
@@ -187,7 +187,7 @@ func createsSC(b *Box) bool {
 	switch {
 	case b.top:
 		return true
-	case st.Opacity < 1 || st.Transform != nil || st.Isolated:
+	case st.Opacity < 1 || b.transformed() || st.Isolated:
 		return true
 	case st.Position == PositionFixed || st.Position == PositionSticky:
 		return true
@@ -432,6 +432,24 @@ func (pb *plBuilder) inlines(p *Box) {
 	}
 }
 
+// FlowText calls f for the fragments of the text in b that clips its
+// background (background-clip: text): that in its flow, except in
+// transformed boxes and positioned floats, as in Chrome.
+func (b *Box) FlowText(f func(t *Box, frag int)) {
+	if b.kind == kText {
+		for i := range b.Frags {
+			f(b, i)
+		}
+		return
+	}
+	for _, ch := range b.Children {
+		if ch.isOutOfFlow() || ch.isFloat() && isLayer(ch) || ch.kind != kText && ch.transformed() {
+			continue
+		}
+		ch.FlowText(f)
+	}
+}
+
 func (pb *plBuilder) inlineBox(b *Box) {
 	switch b.kind {
 	case kText:
@@ -444,6 +462,9 @@ func (pb *plBuilder) inlineBox(b *Box) {
 	}
 	for i := range b.Frags {
 		pb.emit(ItemInline, b, i)
+	}
+	if b.Marker != nil {
+		pb.emit(ItemMarker, b, 0)
 	}
 	if b.outlined() {
 		pb.outlined = append(pb.outlined, b)
