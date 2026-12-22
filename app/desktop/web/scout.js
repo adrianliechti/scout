@@ -1,6 +1,5 @@
 import { Page, zoomLevels } from './page.js';
 import { omnibar } from './omnibar.js';
-import { settingsDialog } from './settings.js';
 
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
@@ -17,8 +16,6 @@ darkMode.addEventListener('change', e => {
   for (const tab of tabs) tab.send('appearance', { Dark: e.matches });
 });
 let active, dragging, serial = 0;
-// The native page surface would otherwise sit above the dialog.
-const settings = settingsDialog(() => active.loc.URL, () => active.send('hidden', { Hidden: active.hidden() }));
 // The page zoom of each site (host) other than 100%, which its tabs share,
 // as browsers keep it.
 const zooms = new Map();
@@ -115,7 +112,7 @@ class Tab {
   // hidden reports whether the tab's page is out of sight: in a tab not
   // shown, or one that shows the History page in its place.
   hidden() {
-    return this !== active || document.hidden || !!this.history || settings.visible;
+    return this !== active || document.hidden || !!this.history;
   }
 
   // (Before the socket, open tells the page what it needs.)
@@ -352,6 +349,7 @@ const bar = omnibar(address, {
   focusPage: () => active.focus(),
   cover: Height => active.send('cover', { Height }),
   open(Text, background) {
+    if (/^scout:\/\/(settings|preferences)\/?$/i.test(Text)) return command('settings');
     if (background) return newTab(Text, { background: true, opener: active });
     active.submitted = Text;
     active.send('navigate', { Text });
@@ -359,10 +357,6 @@ const bar = omnibar(address, {
 });
 
 function command(name) {
-  if (settings.visible) {
-    if (name === 'close') settings.dismiss();
-    return;
-  }
   switch (name) {
     case 'new': return newTab();
     case 'window': return fetch('/window', { method: 'POST' });
@@ -371,7 +365,10 @@ function command(name) {
     case 'address': return bar.focus();
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
-    case 'settings': return settings.open();
+    case 'settings':
+      return fetch('/settings/window?window=' + encodeURIComponent(windowID), {
+        method: 'POST', body: !privateWindow && /^https?:\/\//i.test(active.loc.URL) ? active.loc.URL : '',
+      }).then(async r => { if (!r.ok) alert(await r.text()); });
     case 'zoom-in': return zoom(active, 1);
     case 'zoom-out': return zoom(active, -1);
     case 'actual-size': return zoom(active, 0);
@@ -387,13 +384,6 @@ function command(name) {
 
 function shortcut(e) {
   const key = e.key.toLowerCase();
-  if (settings.visible) {
-    if ((e.metaKey || e.ctrlKey) && key === 'w') {
-      e.preventDefault();
-      settings.dismiss();
-    }
-    return;
-  }
   let name;
   if (e.ctrlKey && key === 'tab') {
     const i = tabs.indexOf(active) + (e.shiftKey ? -1 : 1);

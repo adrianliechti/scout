@@ -25,6 +25,7 @@ const (
 	document
 	elemHide
 	genericHide
+	Popup
 	subresources = document - 1
 )
 
@@ -32,7 +33,7 @@ var resources = map[string]Resource{
 	"other": Other, "script": Script, "image": Image, "stylesheet": Stylesheet,
 	"font": Font, "media": Media, "object": Object, "subdocument": Subdocument,
 	"xmlhttprequest": XHR, "ping": Ping, "websocket": WebSocket, "document": document,
-	"elemhide": elemHide, "generichide": genericHide,
+	"elemhide": elemHide, "generichide": genericHide, "popup": Popup,
 }
 
 type networkRule struct {
@@ -148,10 +149,14 @@ func (f *Rules) addNetwork(line string) {
 			r.literal = pat
 		}
 	}
-	if exception && r.kinds&^subresources != 0 {
+	if exception && r.kinds&(document|elemHide|genericHide) != 0 {
 		f.pages = append(f.pages, r)
 	}
-	if r.kinds&subresources != 0 {
+	if r.kinds&(subresources|Popup) != 0 {
+		if key != "" {
+			k := keyHash(key)
+			f.present[k/64] |= 1 << (k % 64)
+		}
 		f.parts[key] = append(f.parts[key], r)
 	}
 }
@@ -192,6 +197,12 @@ func compilePattern(pat string) *regexp.Regexp {
 
 const keySize = 5
 
+// A small bitset rules out most windows of a URL without hashing a
+// string or touching the full index. A hit still checks the exact key.
+func keyHash(key string) uint16 {
+	return uint16(key[0])<<8 ^ uint16(key[1])<<5 ^ uint16(key[2])<<2 ^ uint16(key[3])*71 ^ uint16(key[4])*283
+}
+
 // key picks a short literal the address must contain, preferring a bucket
 // with few candidates. Only short patterns and regexps need the "" bucket.
 func (f *Rules) key(pat string) string {
@@ -211,22 +222,25 @@ func (f *Rules) key(pat string) string {
 }
 
 type request struct {
-	raw, lower, source string
-	party              uint8
+	raw, lower, source, target string
+	party                      uint8
 }
 
 func newRequest(u *url.URL, source string) request {
 	clean := *u
 	clean.User, clean.Fragment, clean.RawFragment = nil, "", ""
 	raw := clean.String()
-	party := uint8(1)
-	if h := host(u); source != "" && h != source && site(h) != site(source) {
-		party = 3
-	}
-	return request{raw, strings.ToLower(raw), source, party}
+	return request{raw: raw, lower: strings.ToLower(raw), source: source, target: host(u)}
 }
 
-func (r *networkRule) matches(q request) bool {
+func (r *networkRule) matches(q *request) bool {
+	if r.party != 0 && q.party == 0 {
+		// Most URLs don't need a public suffix lookup.
+		q.party = 1
+		if q.source != "" && q.source != q.target && site(q.source) != site(q.target) {
+			q.party = 3
+		}
+	}
 	if r.party != 0 && r.party != q.party || !r.domains.matches(q.source) {
 		return false
 	}
@@ -262,7 +276,7 @@ func (f *Rules) except(u *url.URL, kinds Resource) Resource {
 	check := func(rules []networkRule) {
 		for i := range rules {
 			r := &rules[i]
-			if r.exception && r.kinds&kinds != 0 && r.matches(q) {
+			if r.exception && r.kinds&kinds != 0 && r.matches(&q) {
 				except |= r.kinds
 			}
 		}
@@ -283,7 +297,7 @@ func (f *Rules) Blocks(target, source *url.URL, kind Resource) bool {
 	check := func(rules []networkRule) {
 		for i := range rules {
 			r := &rules[i]
-			if r.kinds&kind == 0 || !r.matches(q) {
+			if r.kinds&kind == 0 || !r.matches(&q) {
 				continue
 			}
 			if r.exception {
@@ -294,8 +308,8 @@ func (f *Rules) Blocks(target, source *url.URL, kind Resource) bool {
 			}
 		}
 	}
-	for h := host(target); h != ""; {
-		block = block || f.blocked[h]
+	for h := q.target; h != ""; {
+		block = block || kind&subresources != 0 && f.blocked[h]
 		check(f.hosts[h])
 		_, h, _ = strings.Cut(h, ".")
 	}
@@ -308,6 +322,10 @@ func (f *Rules) Blocks(target, source *url.URL, kind Resource) bool {
 	}
 	for i := 0; i+keySize <= len(q.lower); i++ {
 		key := q.lower[i : i+keySize]
+		k := keyHash(key)
+		if f.present[k/64]&(1<<(k%64)) == 0 {
+			continue
+		}
 		if rules := f.parts[key]; len(rules) > 0 {
 			if seen != nil {
 				if seen[key] {

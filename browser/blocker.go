@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -14,10 +15,19 @@ import (
 // Its zero value lets everything through. Browsers can share one blocker.
 type ContentBlocker struct {
 	current atomic.Pointer[contentRules]
+	consent atomic.Bool
+}
+
+// ContentStyles adds static page layout fixes alongside hiding rules.
+// Match returns the CSS for a hostname and must be safe for concurrent use.
+type ContentStyles struct {
+	CSS   string
+	Match func(host string) string
 }
 
 type contentRules struct {
 	*adblock.Rules
+	styles    *ContentStyles
 	once      sync.Once
 	selectors [][]*cssComplexSel // parsed once, including for sites with exceptions
 	generic   *cssScope          // shared by documents with no site-specific rules
@@ -28,11 +38,17 @@ type contentRules struct {
 // to turn filtering off. Changes affect subsequent requests and newly
 // styled documents. It is safe to call while pages are using the blocker.
 func (b *ContentBlocker) SetLists(lists ...string) {
-	if len(lists) == 0 {
+	b.SetFilters(lists, nil)
+}
+
+// SetFilters atomically replaces the lists and optional content styles.
+// The caller must not change styles after installing them.
+func (b *ContentBlocker) SetFilters(lists []string, styles *ContentStyles) {
+	if len(lists) == 0 && styles == nil {
 		b.current.Store(nil)
 		return
 	}
-	b.current.Store(&contentRules{Rules: adblock.Parse(lists...)})
+	b.current.Store(&contentRules{Rules: adblock.Parse(lists...), styles: styles})
 }
 
 var errBlocked = errors.New("net::ERR_BLOCKED_BY_CLIENT")
@@ -69,8 +85,10 @@ func (b *ContentBlocker) blocks(r *resourceRequest, target *url.URL) bool {
 		kind = adblock.Media
 	case "XHR", "Fetch", "EventSource":
 		kind = adblock.XHR
-	case "Ping":
+	case "Ping", "Beacon":
 		kind = adblock.Ping
+	case "Popup":
+		kind = adblock.Popup
 	case "WebSocket":
 		kind = adblock.WebSocket
 	}
@@ -84,28 +102,39 @@ func (b *ContentBlocker) styles(st *cssState, u *url.URL) {
 	if f == nil || u == nil || u.Scheme != "http" && u.Scheme != "https" {
 		return
 	}
+	var css string
+	if f.styles != nil && f.styles.Match != nil {
+		css = f.styles.Match(filterHost(u))
+	}
 	e := f.Elements(u)
 	if e == nil {
-		return
+		if f.styles == nil {
+			return
+		}
+		e = &adblock.Elements{}
 	}
 	st.hiding = e
-	if len(e.Generic)+len(e.Specific) == 0 {
+	if len(e.Generic)+len(e.Specific) == 0 && f.styles == nil {
 		return
 	}
-	if len(e.Generic) > 0 {
+	if len(e.Generic) > 0 || !f.HasGenericSelectors() {
 		f.once.Do(func() {
 			for _, text := range e.Generic {
 				f.selectors = append(f.selectors, hidingSelectors(text))
 			}
 			// Compile all the selectors before sharing them with other pages.
-			f.generic = f.hidingScope(&adblock.Elements{Generic: e.Generic})
+			f.generic = f.hidingScope(&adblock.Elements{Generic: e.Generic}, "")
 		})
-		if len(e.Specific)+len(e.Exceptions) == 0 {
+		if len(e.Specific)+len(e.Exceptions) == 0 && css == "" {
 			st.ua = f.generic
 			return
 		}
 	}
-	st.ua = f.hidingScope(e)
+	st.ua = f.hidingScope(e, css)
+}
+
+func filterHost(u *url.URL) string {
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // Only parse a selector. A list cannot supply declarations, imports or scripts.
@@ -116,7 +145,7 @@ func hidingSelectors(text string) []*cssComplexSel {
 	return nil
 }
 
-func (f *contentRules) hidingScope(e *adblock.Elements) *cssScope {
+func (f *contentRules) hidingScope(e *adblock.Elements, css string) *cssScope {
 	defaultUAScope() // fill the shared user agent sheet's selector caches first
 	sc := cssCompileScope(nil, nil, []*cssSheet{cssUserAgentSheet()}, true)
 	cc := cssCompiler{sc: sc, ua: true, order: sc.order}
@@ -130,7 +159,39 @@ func (f *contentRules) hidingScope(e *adblock.Elements) *cssScope {
 			cc.addBlockSels(hidingSelectors(text), cssDisplayNone(), nil, sc.layers, nil, nil)
 		}
 	}
+	if f.styles != nil {
+		cc.contentCSS(f.styles.CSS)
+		cc.contentCSS(css)
+	}
 	return sc.shared()
+}
+
+// Accept only static layout declarations. Never load imports, fonts,
+// external images, or other resources on behalf of a filter.
+func (cc *cssCompiler) contentCSS(css string) {
+	if css == "" {
+		return
+	}
+	sheet := &cssSheet{ua: true, loaded: true}
+	for _, r := range cssParseSheetText(nil, sheet, css) {
+		if r.kind != cssRuleStyle {
+			continue
+		}
+		var block cssDeclBlock
+		for _, d := range r.decls.decls {
+			switch d.name {
+			case "display", "visibility", "overflow", "overflow-x", "overflow-y", "height", "min-height", "max-height", "width", "max-width",
+				"pointer-events", "position", "opacity", "top", "left", "bottom", "right", "margin", "margin-top", "margin-right", "margin-left",
+				"padding", "padding-top", "padding-right", "padding-bottom", "z-index", "touch-action", "border-top", "overscroll-behavior":
+				if !strings.ContainsAny(d.value, "()") {
+					block.decls = append(block.decls, d)
+				}
+			}
+		}
+		if len(block.decls) != 0 {
+			cc.addBlockSels(r.resolvedSelectors(nil), &block, sheet, cc.sc.layers, nil, nil)
+		}
+	}
 }
 
 // Single ids and classes make up tens of thousands of generic rules.

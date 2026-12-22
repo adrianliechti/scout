@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings – Scout</title>
+  <link rel="stylesheet" href="settings.css">
+  <script type="module" src="settings.js"></script>
+</head>
+<body>
+  <header>
+    <h1>General</h1>
+    <div role="tablist" aria-label="Settings">
+      <button type="button" role="tab" id="general" aria-controls="general-panel" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.4 2h3.2l.6 2.3 1.8.8 2.1-1.2 2.1 2.2-1.2 2.1.8 1.7 2.2.6v3l-2.2.6-.8 1.7 1.2 2.1-2.1 2.2-2.1-1.2-1.8.8-.6 2.3h-3.2l-.6-2.3-1.8-.8-2.1 1.2-2.1-2.2L5 15.8l-.8-1.7-2.2-.6v-3l2.2-.6L5 8.2 3.8 6.1l2.1-2.2L8 5.1l1.8-.8z"/><circle cx="12" cy="12" r="3.5"/></svg>
+        General
+      </button>
+      <button type="button" role="tab" id="privacy" aria-controls="privacy-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V4a1.5 1.5 0 0 1 3 0v7-8a1.5 1.5 0 0 1 3 0v8-6.5a1.5 1.5 0 0 1 3 0v9l2.2-3.3a1.6 1.6 0 0 1 2.8 1.5l-3.5 7a6.8 6.8 0 0 1-6.1 3.7h-.8A6.6 6.6 0 0 1 5 15.8V6a1.5 1.5 0 0 1 3 0"/></svg>
+        Privacy
+      </button>
+    </div>
+  </header>
+  <main>
+    <form autocomplete="off">
+      <fieldset disabled>
+        <section id="general-panel" role="tabpanel" aria-labelledby="general">
+          <label for="new_windows">New windows open with:</label>
+          <select id="new_windows">
+            <option value="start">Start Page</option><option value="homepage">Homepage</option><option value="empty">Empty Page</option>
+          </select>
+          <label for="new_tabs">New tabs open with:</label>
+          <select id="new_tabs">
+            <option value="start">Start Page</option><option value="homepage">Homepage</option><option value="empty">Empty Page</option>
+          </select>
+          <label for="homepage">Homepage:</label>
+          <input id="homepage" type="text" aria-describedby="home-help" placeholder="Scout Start Page" maxlength="8192" inputmode="url" autocapitalize="off" spellcheck="false">
+          <div class="under">
+            <button id="use-current" type="button" disabled>Set to Current Page</button>
+            <p id="home-help">The Home button opens this page.</p>
+          </div>
+          <label class="gap" for="history_days">Remove history items:</label>
+          <select class="gap" id="history_days">
+            <option value="1">After one day</option><option value="7">After one week</option>
+            <option value="14">After two weeks</option><option value="30">After one month</option>
+            <option value="90">After three months</option><option value="365">After one year</option>
+            <option value="0">Manually</option>
+          </select>
+          <label class="gap" for="downloads">File download location:</label>
+          <select class="gap" id="downloads">
+            <option value="ask">Ask for each download</option><option value="downloads">Downloads</option>
+          </select>
+        </section>
+        <section id="privacy-panel" role="tabpanel" aria-labelledby="privacy" hidden>
+          <div class="choices">
+            <label><input type="checkbox" id="ads">Block ads</label>
+            <a data-source="easylist.txt" href="https://easylist.to/">EasyList</a>
+            <label><input type="checkbox" id="trackers">Block trackers</label>
+            <a data-source="easyprivacy.txt" href="https://easylist.to/">EasyPrivacy</a>
+            <label><input type="checkbox" id="cookie_banners">Hide cookie notices</label>
+            <a data-source="fanboy-cookiemonster.txt" href="https://easylist.to/">EasyList Cookie List</a>
+            <label><input type="checkbox" id="cookie_rules">Hide additional cookie notices</label>
+            <a data-source="cookie-rules.zip" href="https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies">I still don’t care about cookies</a>
+            <label><input type="checkbox" id="social">Hide social widgets</label>
+            <a data-source="fanboy-social.txt" href="https://easylist.to/">Fanboy’s Social List</a>
+            <label><input type="checkbox" id="annoyances" aria-describedby="included">Block annoyances</label>
+            <a data-source="fanboy-annoyance.txt" href="https://secure.fanboy.co.nz/">Fanboy’s Annoyance List</a>
+          </div>
+          <p id="included">Includes EasyList, cookie notices and social widgets.</p>
+          <div class="consent">
+            <label><input type="checkbox" id="cookie_consent" aria-describedby="consent-info">Automatically answer cookie prompts</label>
+          </div>
+          <p id="consent-info">Scout prefers Reject or Necessary only. It may accept all cookies if neither is available.</p>
+          <div class="updates">
+            <p id="list-status">Filters update automatically. Reload open pages after changes.</p>
+            <button type="button" id="update" disabled>Update Now</button>
+          </div>
+        </section>
+      </fieldset>
+      <footer>
+        <p id="message" role="status" aria-live="polite"></p>
+        <button id="cancel" type="button">Cancel</button>
+        <button id="save" type="submit" disabled>Save</button>
+      </footer>
+    </form>
+  </main>
+</body>
+</html>

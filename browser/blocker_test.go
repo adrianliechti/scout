@@ -183,3 +183,43 @@ func TestContentBlockerShared(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestContentBlockerStreamsAndPopups(t *testing.T) {
+	var unexpected atomic.Int32
+	site := siteFunc(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte("<!doctype html><title>News</title>"))
+		case "/redirect":
+			return siteResponse(r, 302, "text/plain", nil, "Location", "https://ads.test/stream")
+		}
+		unexpected.Add(1)
+		return siteResponse(r, 200, "text/plain", []byte("unexpected"))
+	})
+	var blocker ContentBlocker
+	blocker.SetLists("||ads.test^$media,xmlhttprequest,popup,domain=news.test")
+	b := New(Options{Transport: site, ContentBlocker: &blocker})
+	defer b.Close()
+	p := b.NewPage()
+	if err := p.Navigate(t.Context(), "https://news.test/"); err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(t, p, "window.open('https://ads.test/advert') === null"); got != "true" {
+		t.Errorf("blocked popup returned a window: %s", got)
+	}
+	for _, typ := range []string{"Media", "EventSource"} {
+		for _, target := range []string{"https://ads.test/stream", "https://news.test/redirect"} {
+			r := resourceRequest{url: mustParse(target), initiator: mustParse("https://news.test/"), typ: typ, method: "GET"}
+			resp, err := p.streamRequest(t.Context(), r)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if !errors.Is(err, errBlocked) {
+				t.Errorf("%s %s: got %v, want blocked", typ, target, err)
+			}
+		}
+	}
+	if got := unexpected.Load(); got != 0 {
+		t.Errorf("sent %d blocked requests", got)
+	}
+}

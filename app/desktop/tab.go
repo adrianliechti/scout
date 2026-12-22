@@ -65,9 +65,8 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		shown = recordingView{v, a.history}
 	}
 	if open.NewTab && open.Text == "" && a.prefs != nil {
-		if g := a.prefs.general(); g.NewTabs == "homepage" {
-			open.Text = g.Homepage
-		}
+		g := a.prefs.general()
+		open.Text = g.StartPage(g.NewTabs)
 	}
 	tab := engine.NewTab(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text)
 	defer tab.Close()

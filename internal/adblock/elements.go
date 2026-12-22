@@ -90,6 +90,8 @@ func (e *Elements) HidesLink(tag, href string) bool {
 	return false
 }
 
+func (f *Rules) HasGenericSelectors() bool { return len(f.complex) != 0 }
+
 func (f *Rules) Elements(u *url.URL) *Elements {
 	except := f.except(u, document|elemHide|genericHide)
 	if except&(document|elemHide) != 0 {

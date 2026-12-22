@@ -15,6 +15,7 @@ import (
 type Rules struct {
 	blocked map[string]bool          // unconditional ||host^ rules
 	hosts   map[string][]networkRule // ||host^ with conditions or exceptions
+	present [1024]uint64             // keys that might occur in parts
 	parts   map[string][]networkRule // by a required substring of the URL
 	pages   []networkRule            // @@ exceptions for whole documents
 

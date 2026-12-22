@@ -1,124 +1,131 @@
-#preferences {
-  --control: light-dark(#fff, #ffffff19);
-  --edge: light-dark(#0002, #ffffff12);
-  --blue: light-dark(#0067d8, #0a84ff);
-  color: var(--ink);
-  background: var(--bar);
-  width: 548px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 36px);
-  padding: 0;
-  border: 1px solid var(--edge);
-  border-radius: 15px;
-  box-shadow: 0 18px 64px #0004, 0 2px 10px #0002;
-  overscroll-behavior: contain;
+:root {
+  color-scheme: light dark;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --bg: light-dark(#f6f6f6, #1f1f1f);
+  --header: light-dark(#eeeeee, #252525);
+  --ink: light-dark(#202020, #dedede);
+  --secondary: light-dark(#666, #a6a6a6);
+  --border: light-dark(#00000018, #ffffff12);
+  --field: light-dark(#fff, #2e2e2e);
+  --accent: light-dark(#0066d8, #428cff);
+  --error: light-dark(#b42b23, #ff9287);
 }
-#preferences::backdrop { background: #10141c48; }
-/* The page pixels of a native tab sit above the web view. The surface
-   is hidden while the dialog is open, leaving the window background. */
-body:has(#preferences[open]) .viewport.native { visibility: hidden; }
-.settings-toolbar {
-  position: relative;
-  background: color-mix(in srgb, var(--strip) 65%, var(--bar));
-  border-bottom: 1px solid var(--line);
-  padding: 9px 16px 10px;
-  text-align: center;
-}
-.settings-toolbar h1 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
-.settings-toolbar [role=tablist] { display: flex; justify-content: center; gap: 4px; }
-.settings-toolbar [role=tab] {
-  flex-direction: column;
-  gap: 4px;
-  width: 72px;
-  height: 56px;
-  font-size: 12px;
-  color: var(--dim);
-  border-radius: 9px;
-}
-.settings-toolbar [role=tab] svg { width: 25px; height: 25px; stroke-width: 1.6; }
-.settings-toolbar [role=tab]:hover { background: var(--hover); }
-.settings-toolbar [aria-selected=true] {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  box-shadow: inset 0 0 0 1px var(--edge);
-  color: var(--accent);
-  font-weight: 500;
-}
-#dismiss-settings {
-  position: absolute;
-  left: 10px;
-  top: 7px;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  background: var(--hover);
-  color: var(--dim);
-}
-#dismiss-settings svg { width: 13px; height: 13px; }
-#dismiss-settings:enabled:hover { color: var(--ink); background: var(--line); }
-#settings-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-#settings-form [role=tabpanel] { min-height: 278px; padding: 19px 40px; }
-#settings-form p { font-size: 12px; line-height: 1.4; color: var(--dim); margin: 0; }
-#settings-form :where(button, input[type=text], select) {
-  color: var(--ink);
-  font: inherit;
-  min-width: 0;
-  width: auto;
-  height: 26px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  padding: 0 10px;
-  background-color: var(--control);
-  box-shadow: 0 1px 2px #0001;
-}
-#settings-form :is(select, input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#settings-form button:enabled:hover { background-color: color-mix(in srgb, var(--ink) 7%, var(--control)); }
-#settings-form button:disabled { opacity: .48; }
-#settings-form #general {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  align-content: center;
-  gap: 12px;
-}
-#general label { text-align: end; }
-#general select { padding-inline: 5px; }
-#general #homepage { padding-inline: 7px; background: var(--field); }
-#current-page, #general p { grid-column: 2; justify-self: start; }
-#privacy label { display: flex; gap: 8px; align-items: center; min-height: 29px; }
-#privacy label span { margin-inline-start: auto; color: var(--dim); font-size: 12px; }
-#privacy label:has(:disabled) { color: var(--dim); }
-#privacy input { margin: 0; width: 15px; height: 15px; accent-color: var(--blue); }
-#privacy > p { margin: 7px 0 13px 23px; }
-.list-updates { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
-#list-status { flex: 1; }
-#settings-form footer {
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
   display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+  accent-color: var(--accent);
+}
+header {
+  background: var(--header);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+  --shell-window-drag: drag;
+}
+h1 {
+  font: 650 13px/var(--shell-titlebar-height, 36px) -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+  margin: 0;
+}
+[role=tablist] { display: flex; justify-content: center; gap: 3px; }
+button, select, input { font: inherit; color: inherit; --shell-window-drag: no-drag; }
+button, select, input[type=text] {
+  border-radius: 6px;
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px #0001;
+  background-color: var(--field);
+  min-height: 25px;
+  padding: 3px 11px;
+  line-height: 17px;
+}
+button:disabled { opacity: .45; }
+button:enabled:hover, select:enabled:hover { background-color: color-mix(in srgb, var(--field) 92%, var(--ink)); }
+button:enabled:active { background-color: color-mix(in srgb, var(--field) 83%, var(--ink)); }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 48%, transparent); outline-offset: 1px; }
+button[role=tab] {
+  background: transparent;
+  color: var(--secondary);
+  display: grid;
+  justify-items: center;
   align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--line);
+  gap: 3px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
 }
-#settings-status { flex: 1; overflow-wrap: anywhere; }
-#settings-form #settings-status.error { color: light-dark(#ac2323, #ff9e99); }
-#settings-form footer button { min-width: 76px; }
-#settings-form #save-settings { color: white; background-color: var(--blue); }
-#settings-form #save-settings:enabled:hover { filter: brightness(1.08); }
-@media (max-width: 540px) {
-  #settings-form [role=tabpanel] { padding-inline: 20px; }
+button[role=tab][aria-selected=true] {
+  color: var(--accent);
+  background: light-dark(#dedede, #424242);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 #ffffff12, 0 1px 2px #0001;
 }
-@media (max-height: 460px) {
-  #preferences { max-height: calc(100vh - 12px); }
-  .settings-toolbar h1 { display: none; }
-  .settings-toolbar { padding-block: 5px; }
-  .settings-toolbar [role=tab] { height: 35px; width: 102px; flex-direction: row; gap: 6px; }
-  .settings-toolbar [role=tab] svg { width: 19px; height: 19px; }
-  #settings-form [role=tabpanel] { min-height: 0; padding-block: 12px; }
-  #settings-form footer { padding-block: 8px; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+main { width: 100%; max-width: 610px; margin: 0 auto; padding: 22px 26px 16px; }
+main, form { flex: 1; display: flex; flex-direction: column; }
+#general-panel {
+  display: grid;
+  grid-template-columns: minmax(max-content, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 9px 10px;
+  max-width: 510px;
+  margin: 0 auto;
 }
-@media (max-height: 390px) {
-  #settings-form [role=tabpanel] { padding-block: 8px; }
-  #privacy label { min-height: 23px; }
-  #privacy > p { margin-block: 4px 6px; }
-  .list-updates { padding-top: 6px; }
-  #settings-form footer { padding-block: 6px; }
+#general-panel label { text-align: right; }
+select, input[type=text] { width: 100%; min-width: 0; padding-inline: 10px; }
+select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='14' viewBox='0 0 12 14'%3E%3Cpath d='m3 5 3-3 3 3m0 4-3 3-3-3' fill='none' stroke='%23333' stroke-width='1.55' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
+@media (prefers-color-scheme: dark) {
+  select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='14' viewBox='0 0 12 14'%3E%3Cpath d='m3 5 3-3 3 3m0 4-3 3-3-3' fill='none' stroke='%23ddd' stroke-width='1.55' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E"); }
+}
+input[type=text] { background: light-dark(#fff, #181818); border-color: var(--border); }
+input[aria-invalid=true] { border-color: var(--error); }
+.under { grid-column: 2; }
+.under p { margin-top: 6px; }
+.gap { margin-top: 14px; }
+p { color: var(--secondary); font-size: 12px; line-height: 1.35; margin: 3px 0 0; }
+.choices { display: grid; grid-template-columns: auto auto; align-items: center; gap: 9px 8px; }
+#privacy-panel label { display: flex; align-items: center; gap: 7px; }
+input[type=checkbox] { width: 15px; height: 15px; margin: 0; flex-shrink: 0; }
+label:has(input:disabled) { color: var(--secondary); }
+a { font-size: 12px; color: var(--secondary); text-decoration: none; justify-self: end; }
+a::after { content: ' ↗'; }
+a:hover { color: var(--accent); text-decoration: underline; }
+#included, #consent-info { margin: 5px 0 0 22px; }
+.consent, .updates { border-top: 1px solid var(--border); padding-top: 13px; margin-top: 13px; }
+.updates { display: flex; gap: 28px; align-items: center; }
+.updates p { margin: 0 auto 0 0; }
+.updates button { flex: none; min-width: 105px; }
+footer { display: flex; gap: 9px; align-items: center; margin-top: auto; padding-top: 18px; }
+footer button { min-width: 78px; }
+#save { background: #076be3; color: white; }
+#save:active { background: #095abd; }
+#message { margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.error { color: var(--error); }
+@media (max-width: 560px) {
+  .choices { gap: 8px 12px; }
+  .choices a { text-align: right; }
+}
+@media (max-width: 460px) {
+  main { padding-inline: 14px; }
+  #general-panel { grid-template-columns: 100%; }
+  #general-panel label { text-align: left; }
+  #general-panel .under { grid-column: 1; }
+  select.gap { margin-top: 0; }
 }

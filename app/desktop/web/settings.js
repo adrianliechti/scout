@@ -1,137 +1,150 @@
-// Settings belongs to the window. A draft stays here until Save, including
-// the individual choices covered by the combined Annoyance List.
-export function settingsDialog(currentURL, visibilityChanged) {
-  const byId = id => document.getElementById(id);
-  const dialog = byId('preferences'), form = byId('settings-form');
-  const fields = form.elements, panes = [...dialog.querySelectorAll('[role=tab]')];
-  const save = byId('save-settings'), cancel = byId('cancel-settings'), close = byId('dismiss-settings');
-  const current = byId('current-page'), status = byId('settings-status'), update = byId('update-lists');
-  const included = ['ads', 'cookie_banners', 'social'];
-  let saved, privacy, pending, busy = false;
+const $ = id => document.getElementById(id);
+const form = document.querySelector('form');
+const tabs = [...document.querySelectorAll('[role=tab]')];
+const included = ['ads', 'cookie_banners', 'social'];
+let saved, privacy, currentURL, busy;
 
-  function select(tab) {
-    for (const pane of panes) {
-      const active = pane === tab;
-      pane.setAttribute('aria-selected', active);
-      pane.tabIndex = active ? 0 : -1;
-      byId(pane.getAttribute('aria-controls')).hidden = !active;
-    }
-    dialog.querySelector('h1').textContent = tab.textContent.trim();
+function select(tab) {
+  for (const button of tabs) {
+    const on = button === tab;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    $(button.getAttribute('aria-controls')).hidden = !on;
   }
+  document.querySelector('h1').textContent = tab.textContent.trim();
+}
 
-  for (const tab of panes) {
-    tab.onclick = () => select(tab);
-    tab.onkeydown = e => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-      e.preventDefault();
-      const next = e.key === 'Home' ? panes[0] : e.key === 'End' ? panes.at(-1) : panes.find(p => p !== tab);
-      select(next);
-      next.focus();
-    };
-  }
-
-  function message(text, error = false) {
-    status.textContent = text;
-    status.classList.toggle('error', error);
-  }
-
-  function lock(on) {
-    busy = on;
-    form.querySelector('fieldset').disabled = save.disabled = !saved || busy;
-    cancel.disabled = close.disabled = busy;
-  }
-
-  function filters() {
-    for (const [key, checked] of Object.entries(privacy)) {
-      const implied = privacy.annoyances && included.includes(key);
-      fields[key].disabled = implied;
-      fields[key].checked = implied || checked;
-    }
-    const changed = Object.keys(privacy).some(k => privacy[k] !== saved.privacy[k]);
-    update.disabled = changed || !Object.values(privacy).some(Boolean);
-    byId('list-status').textContent = changed ? 'Save to apply filters, then reload open pages.' : 'Filter lists update automatically.';
-  }
-
-  byId('privacy').onchange = e => {
-    privacy[e.target.name] = e.target.checked;
-    filters();
-  };
-
-  function dismiss() {
-    if (!busy) dialog.close();
-  }
-  cancel.onclick = close.onclick = dismiss;
-  dialog.oncancel = e => { if (busy) e.preventDefault(); };
-  dialog.onclose = () => {
-    if (dialog.open) return;
-    pending?.abort();
-    visibilityChanged();
-  };
-
-  async function open() {
-    if (dialog.open) return;
-    saved = null;
-    form.reset();
-    lock(false);
-    message('Loading settings…');
-    const url = currentURL();
-    current.disabled = !/^https?:\/\//i.test(url);
-    current.onclick = () => {
-      fields.homepage.value = url;
-      fields.homepage.focus();
-      fields.homepage.select();
-    };
-    dialog.showModal();
-    panes.find(p => p.tabIndex === 0).focus();
-    visibilityChanged();
-    const request = pending = new AbortController();
-    try {
-      const res = await fetch('/settings', { signal: request.signal });
-      if (!res.ok) throw Error(await res.text());
-      const data = await res.json();
-      if (pending !== request || !dialog.open) return;
-      saved = data;
-      for (const [key, value] of Object.entries(saved.general)) fields[key].value = value;
-      privacy = { ...saved.privacy };
-      filters();
-      lock(false);
-      message(saved.warning || (saved.temporary ? 'Changes last until you quit Scout.' : ''), !!saved.warning);
-      if (saved.warning) select(panes[1]);
-    } catch (e) {
-      if (!request.signal.aborted) message(e.message, true);
-    }
-  }
-
-  async function submit(refresh) {
-    if (busy || !saved) return;
-    const body = { revision: saved.revision };
-    if (!refresh) {
-      body.general = Object.fromEntries(Object.keys(saved.general).map(key => [key, fields[key].value.trim()]));
-      body.privacy = privacy;
-    }
-    lock(true);
-    message(refresh ? 'Updating filter lists…' : 'Saving settings…');
-    try {
-      const res = await fetch(refresh ? '/settings/update' : '/settings', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        if (res.status === 400) select(panes[0]);
-        throw Error(await res.text());
-      }
-      if (refresh) message('Filter lists updated. Reload open pages.');
-      else dialog.close();
-    } catch (e) {
-      message(e.message, true);
-    } finally {
-      lock(false);
-    }
-  }
-
-  form.onsubmit = e => {
+for (const tab of tabs) {
+  tab.onclick = () => select(tab);
+  tab.onkeydown = e => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    submit(false);
+    const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1) : tabs.find(t => t !== tab);
+    select(next);
+    next.focus();
   };
-  update.onclick = () => submit(true);
-  return { open, dismiss, get visible() { return dialog.open; } };
+}
+
+async function request(path, body) {
+  const options = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  };
+  const res = await fetch('/settings' + path, options);
+  if (!res.ok) throw Object.assign(Error((await res.text()).trim() || 'Unable to reach Scout.'), { status: res.status });
+  return res.status === 204 ? null : res.json();
+}
+
+function message(text, error = false) {
+  $('message').classList.toggle('error', error);
+  $('message').textContent = text;
+}
+
+// Keep the individual choices in the draft, even when the combined
+// Annoyance List supplies the same filters.
+function filters() {
+  for (const [key, checked] of Object.entries(privacy)) {
+    const implied = privacy.annoyances && included.includes(key);
+    $(key).disabled = implied;
+    $(key).checked = checked || implied;
+  }
+  const lists = Object.keys(privacy).filter(k => k !== 'cookie_consent');
+  const changed = lists.some(k => privacy[k] !== saved.privacy[k]);
+  $('update').disabled = changed || !lists.some(k => privacy[k]);
+  for (const link of document.querySelectorAll('[data-source]')) {
+    const when = saved.updated?.[link.dataset.source];
+    link.title = when ? 'Updated ' + new Date(when).toLocaleString() : '';
+  }
+  $('list-status').textContent = changed ? 'Save to apply filters, then reload open pages.'
+    : 'Filters update automatically. Reload open pages after changes.';
+}
+
+$('privacy-panel').onchange = e => {
+  privacy[e.target.id] = e.target.checked;
+  filters();
+};
+
+async function currentPage() {
+  try {
+    currentURL = await request('/current');
+  } catch {
+    currentURL = '';
+  }
+  $('use-current').disabled = !currentURL;
+}
+
+$('use-current').onclick = () => {
+  $('homepage').value = currentURL;
+  $('homepage').focus();
+  $('homepage').select();
+};
+addEventListener('focus', currentPage);
+
+function dismiss() {
+  if (!busy) request('/close', {}).catch(e => message(e.message, true));
+}
+
+function lock(on) {
+  busy = on;
+  form.querySelector('fieldset').disabled = $('save').disabled = !saved || on;
+  $('cancel').disabled = on;
+}
+
+async function submit(refresh) {
+  if (!saved || busy) return;
+  const body = { revision: saved.revision };
+  if (!refresh) {
+    body.privacy = privacy;
+    body.general = Object.fromEntries(Object.keys(saved.general).map(key => [key, $(key).value.trim()]));
+    body.general.history_days = Number(body.general.history_days);
+  }
+  lock(true);
+  message(refresh ? 'Updating filters…' : 'Saving settings…');
+  try {
+    await request(refresh ? '/update' : '', body);
+    if (refresh) {
+      saved = await request('');
+      filters();
+      message('Filters updated. Reload open pages.');
+    } else await request('/close', {});
+  } catch (e) {
+    if (e.status === 400) {
+      select($('general'));
+      $('homepage').focus();
+    } else if (e.status === 502) select($('privacy'));
+    message(e.message, true);
+  } finally {
+    lock(false);
+  }
+}
+
+$('cancel').onclick = dismiss;
+$('update').onclick = () => submit(true);
+form.onsubmit = e => { e.preventDefault(); submit(false); };
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'w')) {
+    e.preventDefault();
+    dismiss();
+  }
+});
+addEventListener('shell:command', e => {
+  if (e.detail === 'close') dismiss();
+  if (['window', 'private-window'].includes(e.detail)) {
+    fetch('/window' + (e.detail === 'private-window' ? '?private' : ''), { method: 'POST' });
+  }
+});
+for (const command of ['close', 'new', 'address', 'reload', 'inspect', 'history', 'export-pdf', 'export-image']) {
+  dispatchEvent(new CustomEvent('shell:command-state', { detail: { command, enabled: command === 'close' } }));
+}
+
+try {
+  await Promise.all([request('/ready', {}), currentPage()]);
+  saved = await request('');
+  for (const [key, value] of Object.entries(saved.general)) $(key).value = value;
+  privacy = { ...saved.privacy };
+  filters();
+  lock(false);
+  message(saved.warning || (saved.temporary ? 'Changes last until you quit Scout.' : ''), !!saved.warning);
+  if (saved.warning) select($('privacy'));
+} catch (e) {
+  message(e.message, true);
 }

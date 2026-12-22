@@ -542,6 +542,9 @@ func (c *Context) openPopup(req *navRequest, name string) *frame {
 // its own browsing context group (its name isn't visible to ours).
 func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *frame {
 	p := c.page
+	if b := p.b.opts.ContentBlocker; b != nil && req != nil && b.blocks(&resourceRequest{typ: "Popup", initiator: c.siteURL()}, req.url) {
+		return nil
+	}
 	pf := p.pf()
 	f := &frame{page: p, popup: true, name: name}
 	if noopener {
@@ -1351,7 +1354,7 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			name = ""
 		}
 		nf = c.openAuxiliary(req, name, noopener)
-		if noopener {
+		if nf == nil || noopener {
 			return js.Null, nil
 		}
 		return c.windowFor(nf), nil

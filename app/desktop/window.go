@@ -21,11 +21,13 @@ type app struct {
 	prefs   *preferences
 	native  bool // windows paint natively: each gets a renderer
 
-	mu        sync.Mutex
-	renderers map[string]*shell.Renderer // by window ID; "" is the first window
-	private   map[string]bool            // the private windows open, by ID
-	incognito *browser.Browser           // the private windows' (nil: none open)
-	next      int
+	mu              sync.Mutex
+	renderers       map[string]*shell.Renderer // by window ID; "" is the first window
+	private         map[string]bool            // the private windows open, by ID
+	incognito       *browser.Browser           // the private windows' (nil: none open)
+	next            int
+	settingsOpen    bool
+	settingsCurrent string // current page when Settings opened, never from a private window
 
 	// open opens a window: shell.OpenWindow, but for tests. newPrivate
 	// makes the browser of private windows.

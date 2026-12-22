@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/adrianliechti/scout/browser"
 )
@@ -22,9 +23,11 @@ type Settings struct {
 }
 
 type General struct {
-	Homepage   string `json:"homepage"`
-	NewWindows string `json:"new_windows"`
-	NewTabs    string `json:"new_tabs"`
+	Homepage    string `json:"homepage"`
+	NewWindows  string `json:"new_windows"`
+	NewTabs     string `json:"new_tabs"`
+	HistoryDays int    `json:"history_days"`
+	Downloads   string `json:"downloads"`
 }
 
 type Privacy struct {
@@ -33,23 +36,49 @@ type Privacy struct {
 	CookieBanners bool `json:"cookie_banners"`
 	Social        bool `json:"social"`
 	Annoyances    bool `json:"annoyances"`
+	CookieRules   bool `json:"cookie_rules"`
+	CookieConsent bool `json:"cookie_consent"`
 }
 
 func Default() Settings {
-	return Settings{General: General{NewWindows: "start", NewTabs: "start"}}
+	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"}}
+}
+
+// StartPage resolves a new window or tab preference. The empty string
+// opens Scout's Start Page, distinct from a completely blank document.
+func (g General) StartPage(choice string) string {
+	switch choice {
+	case "homepage":
+		return g.Homepage
+	case "empty":
+		return "about:blank"
+	}
+	return ""
+}
+
+func (g General) HistoryAge() time.Duration {
+	return time.Duration(g.HistoryDays) * 24 * time.Hour
 }
 
 // Validate also expands a bare host name to an HTTPS URL. The homepage
 // can only be a web page, never a script or a file on the computer.
 func (s *Settings) Validate() error {
 	g := &s.General
+	switch g.HistoryDays {
+	case 0, 1, 7, 14, 30, 90, 365:
+	default:
+		return errors.New("choose a valid history period")
+	}
+	if g.Downloads != "ask" && g.Downloads != "downloads" {
+		return errors.New("choose a valid download location")
+	}
 	g.Homepage = strings.TrimSpace(g.Homepage)
 	if g.Homepage != "" {
 		if !strings.Contains(g.Homepage, "://") {
 			g.Homepage = "https://" + g.Homepage
 		}
 		u, err := url.Parse(g.Homepage)
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
+		if err != nil || len(g.Homepage) > 8192 || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
 			return errors.New("enter a valid HTTP or HTTPS homepage")
 		}
 		if port := u.Port(); port != "" {
@@ -61,13 +90,13 @@ func (s *Settings) Validate() error {
 	}
 	for _, option := range []string{g.NewWindows, g.NewTabs} {
 		switch option {
-		case "start":
+		case "start", "empty":
 		case "homepage":
 			if g.Homepage == "" {
 				return errors.New("enter a homepage or choose Start Page for new windows and tabs")
 			}
 		default:
-			return fmt.Errorf("expected start or homepage, got %q", option)
+			return fmt.Errorf("expected start, empty or homepage, got %q", option)
 		}
 	}
 	return nil

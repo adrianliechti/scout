@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +20,7 @@ func TestSubscriptions(t *testing.T) {
 		want    []string
 	}{
 		{Privacy{}, nil},
+		{Privacy{CookieRules: true}, []string{"cookie-rules.zip"}},
 		{Privacy{CookieBanners: true}, []string{"fanboy-cookiemonster.txt"}},
 		{Privacy{Social: true, Ads: true, Trackers: true}, []string{"easylist.txt", "easyprivacy.txt", "fanboy-social.txt"}},
 		{Privacy{Annoyances: true}, []string{"easylist.txt", "fanboy-annoyance.txt"}},
@@ -31,7 +31,7 @@ func TestSubscriptions(t *testing.T) {
 			if !strings.HasPrefix(u, "https://") {
 				t.Errorf("insecure list URL: %s", u)
 			}
-			names = append(names, path.Base(u))
+			names = append(names, sourceName(u))
 		}
 		if !slices.Equal(names, c.want) {
 			t.Errorf("%+v: got %v, want %v", c.privacy, names, c.want)
@@ -66,15 +66,15 @@ func TestListCache(t *testing.T) {
 	u := server.URL + "/filters.txt"
 	check := func(mode UpdateMode, want time.Duration) {
 		t.Helper()
-		data, next, err := loadList(t.Context(), server.Client(), cache, u, mode)
-		if d := time.Until(next); err != nil || data != testList || d < want-time.Minute || d > want+time.Minute {
-			t.Fatalf("mode %d: got %q, next in %s, %v", mode, data, d, err)
+		src, err := loadList(t.Context(), server.Client(), cache, u, mode)
+		if d := time.Until(src.next); err != nil || src.text != testList || d < want-time.Minute || d > want+time.Minute {
+			t.Fatalf("mode %d: got %q, next in %s, %v", mode, src.text, d, err)
 		}
 	}
 	check(IfExpired, 2*time.Hour)
 	server.Close() // offline for the rest of the test
 	check(IfExpired, 2*time.Hour)
-	if _, _, err := loadList(t.Context(), server.Client(), cache, u, Force); err == nil {
+	if _, err := loadList(t.Context(), server.Client(), cache, u, Force); err == nil {
 		t.Error("manual refresh silently used the cache")
 	}
 	past := time.Now().Add(-5 * time.Hour)
@@ -83,7 +83,7 @@ func TestListCache(t *testing.T) {
 	}
 	check(PreferCache, -3*time.Hour) // startup can use it while the update is pending
 	check(IfExpired, time.Hour)      // retry later
-	if _, _, err := loadList(t.Context(), server.Client(), nil, u, IfExpired); err == nil {
+	if _, err := loadList(t.Context(), server.Client(), nil, u, IfExpired); err == nil {
 		t.Error("missing list while offline must fail")
 	}
 }

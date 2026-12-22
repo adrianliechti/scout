@@ -17,7 +17,14 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/consent"
 )
+
+// ListsOnly excludes the built-in handler, which requires no downloads.
+func (p Privacy) ListsOnly() Privacy {
+	p.CookieConsent = false
+	return p
+}
 
 func (p Privacy) subscriptions() []string {
 	var urls []string
@@ -39,12 +46,17 @@ func (p Privacy) subscriptions() []string {
 			urls = append(urls, "https://easylist.to/easylist/fanboy-social.txt")
 		}
 	}
+	if p.CookieRules {
+		urls = append(urls, consent.URL)
+	}
 	return urls
 }
 
 // Lists is one set of subscriptions, with their next refresh time.
 type Lists struct {
 	Text       []string
+	Styles     *browser.ContentStyles
+	Updated    map[string]time.Time
 	NextUpdate time.Time // zero when no lists are selected
 }
 
@@ -59,7 +71,7 @@ const (
 // Lists loads only the enabled subscriptions. Use a separate client with
 // no page cookies or referrer, and cache the lists apart from page data.
 func (p Privacy) Lists(ctx context.Context, mode UpdateMode) (Lists, error) {
-	if p == (Privacy{}) {
+	if p.ListsOnly() == (Privacy{}) {
 		return Lists{}, nil
 	}
 	var cache browser.CacheFS
@@ -86,23 +98,57 @@ func (p Privacy) Lists(ctx context.Context, mode UpdateMode) (Lists, error) {
 
 func (p Privacy) load(ctx context.Context, client *http.Client, cache browser.CacheFS, mode UpdateMode) (Lists, error) {
 	urls := p.subscriptions()
-	lists := Lists{Text: make([]string, len(urls))}
-	expires := make([]time.Time, len(urls))
+	sources := make([]source, len(urls))
 	errs := make([]error, len(urls))
 	var wg sync.WaitGroup
 	for i, url := range urls {
-		wg.Go(func() { lists.Text[i], expires[i], errs[i] = loadList(ctx, client, cache, url, mode) })
+		wg.Go(func() { sources[i], errs[i] = loadList(ctx, client, cache, url, mode) })
 	}
 	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			return Lists{}, fmt.Errorf("could not load %s: %w", path.Base(urls[i]), err)
+	lists := Lists{Updated: make(map[string]time.Time)}
+	for i, src := range sources {
+		name := sourceName(urls[i])
+		if errs[i] != nil {
+			errs[i] = fmt.Errorf("could not load %s: %w", name, errs[i])
+			continue
 		}
-		if lists.NextUpdate.IsZero() || expires[i].Before(lists.NextUpdate) {
-			lists.NextUpdate = expires[i]
+		lists.Text = append(lists.Text, src.text)
+		lists.Updated[name] = src.updated
+		if src.styles != nil {
+			lists.Styles = src.styles
+		}
+		if lists.NextUpdate.IsZero() || src.next.Before(lists.NextUpdate) {
+			lists.NextUpdate = src.next
 		}
 	}
-	return lists, nil
+	return lists, errors.Join(errs...)
+}
+
+type source struct {
+	text          string
+	styles        *browser.ContentStyles
+	updated, next time.Time
+}
+
+func sourceName(url string) string {
+	if url == consent.URL {
+		return "cookie-rules.zip"
+	}
+	return path.Base(url)
+}
+
+func parseSource(url string, data []byte, at time.Time) (source, error) {
+	if url == consent.URL {
+		r, err := consent.Parse(data)
+		if err != nil {
+			return source{}, err
+		}
+		return source{text: r.Filters, styles: &browser.ContentStyles{CSS: r.CSS, Match: r.Match}, updated: at, next: at.Add(24 * time.Hour)}, nil
+	}
+	if !validList(data) {
+		return source{}, errors.New("invalid filter list")
+	}
+	return source{text: string(data), updated: at, next: at.Add(lifetime(data))}, nil
 }
 
 const maxListBytes = 8 << 20
@@ -145,31 +191,39 @@ func lifetime(data []byte) time.Duration {
 	return 4 * 24 * time.Hour
 }
 
-func loadList(ctx context.Context, client *http.Client, cache browser.CacheFS, url string, mode UpdateMode) (string, time.Time, error) {
-	name := path.Base(url)
-	var old []byte
+func loadList(ctx context.Context, client *http.Client, cache browser.CacheFS, url string, mode UpdateMode) (source, error) {
+	name := sourceName(url)
+	var old source
 	if cache != nil && mode != Force {
 		if stat, err := fs.Stat(cache, name); err == nil && stat.Size() <= maxListBytes {
-			if data, err := fs.ReadFile(cache, name); err == nil && validList(data) {
-				until := stat.ModTime().Add(lifetime(data))
-				if mode == PreferCache || time.Now().Before(until) {
-					return string(data), until, nil
+			if data, err := fs.ReadFile(cache, name); err == nil {
+				if saved, err := parseSource(url, data, stat.ModTime()); err == nil {
+					if mode == PreferCache || time.Now().Before(saved.next) {
+						return saved, nil
+					}
+					old = saved
 				}
-				old = data
 			}
 		}
 	}
 	data, err := download(ctx, client, url)
-	if err != nil {
-		if old != nil && ctx.Err() == nil {
-			return string(old), time.Now().Add(time.Hour), nil // offline: keep the last usable copy
-		}
-		return "", time.Time{}, err
+	var result source
+	if err == nil {
+		result, err = parseSource(url, data, time.Now())
 	}
+	if err != nil {
+		if old.text != "" && ctx.Err() == nil {
+			old.next = time.Now().Add(time.Hour)
+			return old, nil // offline: keep the last usable copy
+		}
+		return source{}, err
+	}
+	// Replace a cached subscription only after the entire new source has
+	// validated, including the extension’s static rule tables.
 	if cache != nil {
 		_ = cache.WriteFile(name, data, 0o600)
 	}
-	return string(data), time.Now().Add(lifetime(data)), nil
+	return result, nil
 }
 
 func download(ctx context.Context, client *http.Client, url string) ([]byte, error) {
@@ -189,8 +243,8 @@ func download(ctx context.Context, client *http.Client, url string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	if !validList(data) {
-		return nil, errors.New("invalid filter list")
+	if len(data) > maxListBytes {
+		return nil, errors.New("filter list too large")
 	}
 	return data, nil
 }

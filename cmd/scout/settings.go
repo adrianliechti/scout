@@ -18,11 +18,12 @@ func loadBlocker(ctx context.Context, path string) (*browser.ContentBlocker, err
 		return nil, err
 	}
 	lists, err := s.Privacy.Lists(ctx, settings.IfExpired)
-	if err != nil || len(lists.Text) == 0 {
+	if err != nil || len(lists.Text) == 0 && !s.Privacy.CookieConsent {
 		return nil, err
 	}
 	b := new(browser.ContentBlocker)
-	b.SetLists(lists.Text...)
+	b.SetFilters(lists.Text, lists.Styles)
+	b.SetCookieConsent(s.Privacy.CookieConsent)
 	return b, nil
 }
 

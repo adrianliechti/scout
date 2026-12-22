@@ -19,23 +19,26 @@ import (
 // All windows, including private ones, share the user's preferences and
 // the compiled filters. A download must not delay Home or opening a tab.
 type preferences struct {
+	history *history
 	path    string
 	readErr error
 	blocker browser.ContentBlocker
 	current atomic.Pointer[settingsState]
 	mu      sync.Mutex // serializes saves and refreshes
 	next    time.Time
+	done    chan struct{}
 }
 
 type settingsState struct {
 	settings.Settings
-	Revision  int    `json:"revision"`
-	Warning   string `json:"warning,omitempty"`
-	Temporary bool   `json:"temporary"`
+	Revision  int                  `json:"revision"`
+	Warning   string               `json:"warning,omitempty"`
+	Temporary bool                 `json:"temporary"`
+	Updated   map[string]time.Time `json:"updated,omitempty"`
 }
 
 func openPreferences(ctx context.Context, dir string) *preferences {
-	p := new(preferences)
+	p := &preferences{done: make(chan struct{})}
 	s := &settingsState{Settings: settings.Default(), Temporary: dir == ""}
 	if dir != "" {
 		p.path = filepath.Join(dir, "settings.json")
@@ -47,10 +50,10 @@ func openPreferences(ctx context.Context, dir string) *preferences {
 		}
 	}
 	p.current.Store(s)
-	if s.Privacy != (settings.Privacy{}) {
+	p.blocker.SetCookieConsent(s.Privacy.CookieConsent)
+	if s.Privacy.ListsOnly() != (settings.Privacy{}) {
 		if err := p.refresh(ctx, settings.PreferCache); err != nil {
 			log.Printf("content filters: %v", err)
-			s.Warning = "Filters inactive. " + err.Error() + ". Save to retry."
 		}
 	}
 	go p.checkUpdates(ctx)
@@ -62,6 +65,7 @@ func (p *preferences) general() settings.General { return p.current.Load().Gener
 // Check only the selected subscriptions, when their published lifetime
 // expires. A failed download leaves the installed filters in use.
 func (p *preferences) checkUpdates(ctx context.Context) {
+	defer close(p.done)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -85,20 +89,26 @@ func (p *preferences) refresh(ctx context.Context, mode settings.UpdateMode) err
 	s := *p.current.Load()
 	lists, err := s.Privacy.Lists(ctx, mode)
 	if err != nil {
+		// At startup one missing source must not disable other usable lists.
+		// Later failures leave the complete installed set in use.
+		if mode == settings.PreferCache {
+			p.install(&s, lists)
+			s.Warning = err.Error() + ". Save to retry."
+			p.current.Store(&s)
+		}
 		p.next = time.Now().Add(time.Hour)
 		return err
 	}
-	p.install(lists)
-	if s.Warning != "" {
-		s.Warning = ""
-		p.current.Store(&s)
-	}
+	p.install(&s, lists)
+	p.current.Store(&s)
 	return nil
 }
 
-func (p *preferences) install(lists settings.Lists) {
-	p.blocker.SetLists(lists.Text...)
+func (p *preferences) install(s *settingsState, lists settings.Lists) {
+	p.blocker.SetFilters(lists.Text, lists.Styles)
 	p.next = lists.NextUpdate
+	s.Updated = lists.Updated
+	s.Warning = ""
 }
 
 func (p *preferences) handle(mux *http.ServeMux) {
@@ -120,6 +130,7 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 		settings.Settings
 		Revision int `json:"revision"`
 	}
+	req.Settings = settings.Default()
 	body := http.MaxBytesReader(w, r.Body, 64<<10)
 	if !jsonRequest(r) || json.UnmarshalRead(body, &req, json.RejectUnknownMembers(true)) != nil {
 		http.Error(w, "Invalid settings.", http.StatusBadRequest)
@@ -146,7 +157,7 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 	}
 	// Get every requested list before replacing the file or the active
 	// rules. Changing only the homepage needs no downloads.
-	change := s.Warning != "" || req.Privacy != s.Privacy
+	change := s.Warning != "" || req.Privacy.ListsOnly() != s.Privacy.ListsOnly()
 	var lists settings.Lists
 	if change {
 		var err error
@@ -162,8 +173,12 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	p.blocker.SetCookieConsent(req.Privacy.CookieConsent)
 	if change {
-		p.install(lists)
+		p.install(&s, lists)
+	}
+	if p.history != nil && req.General.HistoryDays != s.General.HistoryDays {
+		p.history.setAge(req.General.HistoryAge())
 	}
 	s.Settings, s.Warning = req.Settings, ""
 	s.Revision++
