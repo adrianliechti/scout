@@ -235,6 +235,7 @@ func NewTab(b *browser.Browser, view View, window browser.Window, width, height,
 	t.page.SetDeviceScaleFactor(scale)
 	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
+	t.page.ShowPopups(true)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}

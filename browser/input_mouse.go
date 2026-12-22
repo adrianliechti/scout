@@ -252,6 +252,9 @@ func (c *Context) layerOrigin(n *html.Node) (float64, float64) {
 // HTML drag is in progress the input goes to the drag-and-drop processing
 // model instead (dnd.go).
 func (c *Context) MouseEvent(kind string, m MouseInit) {
+	if c.popupMouse(kind, m) {
+		return
+	}
 	if c.dragInput(kind, m) {
 		return
 	}
@@ -479,6 +482,9 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) &&
 			(c.inControl(target) || !c.selectPress(target, m)) && !c.disposed {
 			c.dragPress(target, m, in)
+		}
+		if !c.disposed && c.isConnected(target) {
+			c.popupPress(target, m)
 		}
 	}
 	if m.Button == 2 && !c.contextMenuOnMouseUp() && !c.disposed {

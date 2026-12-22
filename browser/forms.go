@@ -470,6 +470,14 @@ func (c *Context) optionValue(o *html.Node) string {
 	return c.optionText(o)
 }
 
+// optionLabel is what an option shows: its label, or its text.
+func (c *Context) optionLabel(o *html.Node) string {
+	if v := attr(o, "label"); v != "" {
+		return v
+	}
+	return c.optionText(o)
+}
+
 func (c *Context) optionText(o *html.Node) string {
 	var sb strings.Builder
 	walkDescendants(o, func(n *html.Node) bool {
@@ -1456,9 +1464,7 @@ func (c *Context) installFormElements() {
 		return js.Undefined, nil
 	})
 	input.method("showPicker", func(call *js.Call) (js.Value, error) {
-		if n := c.thisElement(call.This()); inputType(n) == "file" {
-			c.pickFiles(n, true)
-		}
+		c.showPicker(c.thisElement(call.This()))
 		return js.Undefined, nil
 	})
 
@@ -1580,7 +1586,10 @@ func (c *Context) installFormElements() {
 		c.removeOptionAt(n, call.Arg(0))
 		return js.Undefined, nil
 	})
-	sel.method("showPicker", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
+	sel.method("showPicker", func(call *js.Call) (js.Value, error) {
+		c.showPicker(c.thisElement(call.This()))
+		return js.Undefined, nil
+	})
 	oc := c.classes()["HTMLOptionsCollection"]
 	ownerOf := func(this js.Value) *html.Node {
 		o, _ := asObj(this)

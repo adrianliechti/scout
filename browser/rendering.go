@@ -199,6 +199,7 @@ func (p *Page) setHidden(hidden bool) {
 	}
 	p.hidden.Store(hidden)
 	p.hiddenGen++
+	p.closePopup()
 	var docs []*Context
 	if p.ctx != nil {
 		docs = append(docs, p.ctx)

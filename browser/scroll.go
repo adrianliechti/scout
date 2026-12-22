@@ -168,6 +168,9 @@ type scrollEvent struct {
 // layout's, ends at once, the user's when a frame passes without another.
 func (c *Context) scrolled(target *html.Node, by scrollKind) {
 	c.cvFrame()
+	if u := c.page.popup; u != nil && u.owner == c && (target == c.doc || c.flatContains(target, u.target)) {
+		c.page.closePopup()
+	}
 	r := &c.rendering
 	if !c.rendersFrames() {
 		return

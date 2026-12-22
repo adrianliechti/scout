@@ -63,7 +63,11 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 	case isTag(act, "input"):
 		switch inputType(act) {
 		case "file":
-			c.pickFiles(act, false)
+			c.pickFiles(act)
+		case "color":
+			if c.page.popupClosed != act {
+				c.openPicker(act)
+			}
 		case "checkbox", "radio":
 			if checkedChanged && c.isConnected(act) {
 				c.fireInputEvent(act, "input", "", "")
@@ -243,7 +247,7 @@ func (c *Context) focusedContext() *Context {
 // It reports whether the window may run its default shortcut or scroll.
 func (c *Context) KeyDown(k KeyInit) bool {
 	// Escape cancels a drag, which has the input until it ends.
-	if k.Key == "Escape" && c.cancelDrag() {
+	if k.Key == "Escape" && c.cancelDrag() || c.popupKey(k, true) {
 		return false
 	}
 	c = c.focusedContext()
@@ -322,6 +326,9 @@ func (c *Context) SelectAll() {
 
 // KeyUp dispatches keyup to the focused element.
 func (c *Context) KeyUp(k KeyInit) {
+	if c.popupKey(k, false) {
+		return
+	}
 	c = c.focusedContext()
 	t := c.keyTarget()
 	if t == nil {
@@ -474,6 +481,9 @@ func (c *Context) editField(t *html.Node, start, end int, text, inputType, data 
 	c.lyStateChanged(t)
 	c.fireInputEvent(t, "input", inputType, data)
 	c.scheduleSelectionChange(t)
+	if hasAttr(t, "list") && c.focused == t {
+		c.suggest(t, inputType != "insertReplacementText")
+	}
 }
 
 func (c *Context) moveCaret(t *html.Node, k KeyInit) {

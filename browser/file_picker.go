@@ -22,17 +22,8 @@ type FilePicker func(ctx context.Context, opts FilePickerOptions) ([]InputFile, 
 
 // pickFiles runs after an uncanceled click (including a label's forwarded
 // click), or for input.showPicker(). Script can open it only on a user gesture.
-func (c *Context) pickFiles(n *html.Node, explicit bool) {
-	if c.isDisabled(n) {
-		if explicit {
-			c.throwDOM("InvalidStateError", "The input is disabled.")
-		}
-		return
-	}
-	if _, active := c.activationState(); !active {
-		if explicit {
-			c.throwDOM("NotAllowedError", "A file picker requires user activation.")
-		}
+func (c *Context) pickFiles(n *html.Node) {
+	if _, active := c.activationState(); !active || c.isDisabled(n) {
 		return
 	}
 	p := c.page

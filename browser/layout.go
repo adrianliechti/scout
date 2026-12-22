@@ -458,8 +458,13 @@ func (c *Context) isInert(n *html.Node) bool {
 	return false
 }
 
-// HitTest returns the element at a viewport point.
-func (c *Context) HitTest(x, y float64) *html.Node { return c.hitTest(x, y) }
+// HitTest returns the element at a viewport point (nil: none, or a popup).
+func (c *Context) HitTest(x, y float64) *html.Node {
+	if c.page.popup.contains(x, y) {
+		return nil
+	}
+	return c.hitTest(x, y)
+}
 
 // isRendered reports whether n and all its ancestors produce boxes.
 func (c *Context) isRendered(n *html.Node) bool {
@@ -668,6 +673,9 @@ func (c *Context) viewportChanged(vw, vh float64) {
 		c.viewportSeen, c.viewportKnown = v, true
 	case c.viewportSeen != v:
 		c.viewportSeen = v
+		if c.page != nil {
+			c.page.closePopup()
+		}
 		if !c.viewportQueued && c.page != nil {
 			c.viewportQueued = true
 			c.post(func() {

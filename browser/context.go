@@ -449,6 +449,9 @@ func (c *Context) dispose() {
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
 	c.disposed = true
+	if u := c.page.popup; u != nil && u.owner == c {
+		c.page.closePopup()
+	}
 	if c.cancelFilePicker != nil {
 		c.cancelFilePicker()
 		c.cancelFilePicker = nil

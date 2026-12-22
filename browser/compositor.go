@@ -65,6 +65,7 @@ type Compositor struct {
 	nextID               int
 	layers               []*compLayer
 	scroll               []Scroller
+	popup                int // the popup's layer (popup.go; 0: none)
 
 	selection paint.TextSelection
 	highlight *paint.Highlight
@@ -522,6 +523,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if o.Live && relayered && len(jobs) > 0 && len(c.paintMarks) < 2 {
 		cp.timePaint(c, tree, opt, start)
 	}
+	cp.popupLayer(c, scale, &f)
 	cp.last = f.metrics()
 	if o.Window != nil {
 		cp.snapshot(c, tree, opt)

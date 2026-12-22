@@ -292,7 +292,7 @@ func (b *Browser) swSnapshot(r *swRegistration) any {
 
 // newHostPage opens a page that is not a tab: it runs a service worker.
 func (b *Browser) newHostPage() *Page {
-	p := b.newPage("", false)
+	p := b.newPage("", false, "")
 	b.sw.mu.Lock()
 	b.sw.hosts = append(b.sw.hosts, p)
 	b.sw.mu.Unlock()

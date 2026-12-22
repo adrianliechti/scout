@@ -108,6 +108,10 @@ type Page struct {
 
 	viewportW, viewportH int
 	prefersDark          bool
+	popups               bool       // form controls have popups (ShowPopups)
+	popup                *popup     // the one it shows
+	popupClosed          *html.Node // the control whose popup the current press closed
+	nextPopup            int
 	deviceScale          float64        // screenshots' device scale factor (0: 1)
 	timeZone             *time.Location // emulated time zone (nil: Options.TimeZone)
 	dialogMu             sync.Mutex
@@ -182,12 +186,12 @@ func (b *Browser) NewPage() *Page {
 
 // NewPageInContext opens a new tab tagged with a browser context id.
 func (b *Browser) NewPageInContext(browserContextID string) *Page {
-	return b.newPage(browserContextID, true)
+	return b.newPage(browserContextID, true, "")
 }
 
-// newPage opens a page; one not listed is not a tab (Pages): it hosts a
-// service worker (serviceworker.go).
-func (b *Browser) newPage(browserContextID string, listed bool) *Page {
+// newPage opens a page with a document; one not listed is not a tab
+// (Pages): it hosts a service worker (serviceworker.go) or a popup.
+func (b *Browser) newPage(browserContextID string, listed bool, content string) *Page {
 	p := &Page{
 		ID:               strings.ToUpper(newID()[:32]),
 		BrowserContextID: browserContextID,
@@ -209,11 +213,10 @@ func (b *Browser) newPage(browserContextID string, listed bool) *Page {
 	}
 	go p.run()
 	blank, _ := url.Parse("about:blank")
-	empty := ""
 	done := make(chan struct{})
 	p.post(func() {
 		defer close(done)
-		p.navigate(&navRequest{url: blank, content: &empty, histIndex: -1, initialBlank: true, browserUI: true})
+		p.navigate(&navRequest{url: blank, content: &content, histIndex: -1, initialBlank: true, browserUI: true})
 	})
 	<-done
 	return p
