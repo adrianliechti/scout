@@ -39,7 +39,16 @@ type focusHow struct {
 	mouse, keys bool
 	force       bool  // to an element that is not focusable
 	still       bool  // without scrolling to it
+	back        bool  // Tab goes backward
 	visible     *bool // focus()'s focusVisible
+}
+
+// focusLook is what :focus and :focus-visible depend on but for the
+// element: whether it shows, and is in a date input but on its button.
+type focusLook struct{ shown, button bool }
+
+func (c *Context) focusLook() focusLook {
+	return focusLook{c.focus.shown, c.dateButtonFocused()}
 }
 
 func (how focusHow) person() bool { return how.mouse || how.keys }
@@ -204,7 +213,9 @@ func (c *Context) focusTo(n *html.Node, how focusHow) {
 	c.showFocus(n, how)
 	c.restartCaret(n)
 	c.focusCaret(n) // an editing host gets the caret (selection.go)
-	if isTextLike(n) {
+	if isDateInput(n) {
+		c.dateFocus(n, how.back)
+	} else if isTextLike(n) {
 		c.selectionToField(n)
 		if how.keys && isTag(n, "input") {
 			c.setTextSelection(n, 0, utf16Len(c.controlValue(n)), "none")
@@ -232,19 +243,13 @@ func (c *Context) showFocus(n *html.Node, how focusHow) {
 	}
 	c.focus.shown = (!c.focus.mouse || c.focus.keyed || c.typedInto(n)) && !isFrameElement(n)
 	if how.visible != nil {
-		c.focus.shown = *how.visible
+		c.focus.shown = *how.visible && !isFrameElement(n)
 	}
 }
 
 // typedInto reports whether keys write in n.
 func (c *Context) typedInto(n *html.Node) bool {
-	if isTag(n, "input") {
-		switch inputType(n) {
-		case "date", "time", "datetime-local", "month", "week":
-			return true
-		}
-	}
-	return isTextLike(n) || c.isEditable(n) && (n.Parent == nil || !c.isEditable(n.Parent))
+	return isDateInput(n) || isTextLike(n) || c.isEditable(n) && (n.Parent == nil || !c.isEditable(n.Parent))
 }
 
 // keyPressed notes a key for :focus-visible.
@@ -279,6 +284,9 @@ func (c *Context) blurFor(how focusHow, next *html.Node) bool {
 	if c.focus.frame { // (its document loses the focus)
 		c.setFocused(nil)
 		return c.focusInto(how)
+	}
+	if isDateInput(old) && (!c.dateGo(old, -1) || c.focused != old) {
+		return false
 	}
 	if c.commitChange(old); c.disposed || c.focused != old {
 		return false

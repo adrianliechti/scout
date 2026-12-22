@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,32 @@ func TestEditingAsChrome(t *testing.T) { playAsChrome(t, "testdata/editing/") }
 // TestFocusAsChrome does so for the focus: where Tab, clicks and scripts
 // move it, whether it shows, and what it scrolls to.
 func TestFocusAsChrome(t *testing.T) { playAsChrome(t, "testdata/focus/") }
+
+// TestDatesAsChrome does so for typing in date and time fields.
+func TestDatesAsChrome(t *testing.T) { playAsChrome(t, "testdata/dates/") }
+
+// dateFields fills in the segments of date and time fields (§id) as
+// chrome.mjs does: [the one with the focus], and * for the picker's button.
+func dateFields(p *Page, s string) string {
+	_ = p.Do(func(c *Context) {
+		for _, n := range findAll(c.doc, isDateInput) {
+			var sb strings.Builder
+			d := c.dateText(n)
+			for i, part := range d.Parts {
+				if i == d.At {
+					sb.WriteString("[" + part.Text + "]")
+				} else {
+					sb.WriteString(part.Text)
+				}
+			}
+			if d.At == len(d.Parts) {
+				sb.WriteString("*")
+			}
+			s = strings.ReplaceAll(s, "§"+attr(n, "id")+" ", sb.String()+" ")
+		}
+	})
+	return strings.ReplaceAll(s, strconv.Itoa(time.Now().Year()), "YYYY")
+}
 
 func playAsChrome(t *testing.T, dir string) {
 	read := func(name string) string {
@@ -81,13 +108,20 @@ func playAsChrome(t *testing.T, dir string) {
 					eval(t, p, "window.R = ''; Promise.resolve("+string(setup)+").then(eval).then(() => R = 'set', (e) => R = String(e)); 0")
 					waitEval(t, p, "R", "set")
 					settle(p)
-					if tc.Kind == "focus" {
+					if tc.Kind == "focus" || tc.Kind == "date" {
 						drawn(t, p)
 					}
 					eval(t, p, "L.length = 0")
 					var sb strings.Builder
-					if tc.Kind == "rich" {
-						sb.WriteString("· " + eval(t, p, "S()") + "\n")
+					state := func() string {
+						if s := eval(t, p, "S()"); tc.Kind == "date" {
+							return dateFields(p, s)
+						} else {
+							return s
+						}
+					}
+					if tc.Kind == "rich" || tc.Kind == "date" {
+						sb.WriteString("· " + state() + "\n")
 					}
 					for _, k := range tc.Keys {
 						switch k[0] {
@@ -113,10 +147,10 @@ func playAsChrome(t *testing.T, dir string) {
 							_ = p.Do(func(c *Context) { c.KeyUp(init) })
 						}
 						settle(p)
-						if tc.Kind == "focus" {
+						if tc.Kind == "focus" || tc.Kind == "date" {
 							drawn(t, p)
 						}
-						sb.WriteString(k + " → " + eval(t, p, "S()") + "\n")
+						sb.WriteString(k + " → " + state() + "\n")
 					}
 					got[i] = strings.TrimSpace(sb.String())
 				}

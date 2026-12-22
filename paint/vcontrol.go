@@ -124,8 +124,8 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 		p.vFile(dst, b, fr)
 		return true
 	}
-	if format, _ := layout.DateFieldFormat(typ); format != "" {
-		p.vDate(dst, b, fr, dateDisplay(typ, st.ControlText, format), typ == "time")
+	if st.Date != nil {
+		p.vDate(dst, b, fr)
 		return true
 	}
 	text := st.ControlText
@@ -338,12 +338,15 @@ func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
 // vDate paints a date or time input: its fields, then the picker's
 // icon, upright, at the inline end. Chrome sets them in the locale's
 // direction, left to right.
-func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe, text string, clock bool) {
+func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe) {
 	st := b.Style
+	text := st.Date.String()
 	fr.ibot = fr.llbot
 	f, obl, size := p.controlFont(st)
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
 	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.Color))
-	cx, cy := fr.pt(fr.il-7.5*p.s, fr.bl/2)
-	p.dateIcon(dst, frect{cx - 5.5*p.s, cy - 6*p.s, cx + 5.5*p.s, cy + 6*p.s}, cy, clock, p.col(st.Color))
+	if st.Date.Button {
+		cx, cy := fr.pt(fr.il-2*p.s-size/2, fr.bl/2)
+		p.dateIcon(dst, cx-size/2, cy-size/2, size, st.Date.Clock, st)
+	}
 }

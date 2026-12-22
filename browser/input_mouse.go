@@ -660,7 +660,9 @@ func (c *Context) mouseDownDefault(target *html.Node) {
 	}
 	for p := target; p != nil && p.Type == html.ElementNode; p = c.cssInheritParent(p) {
 		if c.isFocusable(p) || c.delegatesFocus(p) && c.focusDelegate(p, true) != nil {
-			c.focusTo(p, how)
+			if c.focusTo(p, how); isDateInput(p) && !c.disposed && c.focused == p {
+				c.datePress(p, c.mouse.x, c.mouse.y)
+			}
 			return
 		}
 	}

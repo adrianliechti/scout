@@ -999,7 +999,58 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
 	}
+	if zeroPx {
+		if s, ok := cssLineText(name, cp); ok {
+			return s
+		}
+	}
 	return cssSerializeValues(cp)
+}
+
+// cssLineText serializes the shorthand of a border, an outline or a column
+// rule: its width, style and color in this order, less those that are the
+// initial value (which an outline keeps).
+func cssLineText(name string, vals []cssValue) (string, bool) {
+	var part [3]string
+	for _, f := range cssSplitSpaces(vals) {
+		if len(f) != 1 {
+			return "", false
+		}
+		v := &f[0]
+		at := 0
+		if v.isToken(tkIdent) {
+			switch k := v.tok.value; {
+			case cssBorderStyles[k] || k == "auto":
+				at = 1
+			case k != "thin" && k != "medium" && k != "thick":
+				at = 2
+			}
+		} else if _, ok := cssColorSpecified(v); ok && !v.isToken(tkNumber) {
+			at = 2
+		}
+		if part[at] != "" {
+			return "", false
+		}
+		part[at] = cssSerializeValues(f)
+	}
+	if name != "outline" && name != "border-block-start" && name != "border-block-end" && name != "border-inline-start" && name != "border-inline-end" {
+		kept := part
+		for i, initial := range [3]string{"medium", "none", "currentcolor"} {
+			if part[i] == initial {
+				part[i] = ""
+			}
+		}
+		if part == ([3]string{}) {
+			part = kept
+		}
+	}
+	out := part[:0]
+	for _, p := range part {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " "), true
 }
 
 func cssNormalizeShape(vals []cssValue) (string, bool) {

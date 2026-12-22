@@ -126,7 +126,7 @@ type cssInlineCache struct {
 type cssCacheKey struct {
 	css                          int
 	focused, hovered, pressed, t *html.Node
-	shown                        bool // the focus (:focus-visible)
+	shown                        focusLook
 	form, elems                  uint64
 	designMode                   string
 	vw, vh                       float64
@@ -297,6 +297,10 @@ dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(
 dialog:modal::backdrop { position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.1); }
 [popover]:popover-open::backdrop { position: fixed; inset: 0; pointer-events: none !important; background-color: transparent !important; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
+:focus-visible { outline: auto 1px -webkit-focus-ring-color; }
+a:any-link:focus-visible { outline-offset: 1px; }
+input:is([type="checkbox" i], [type="radio" i]):focus-visible { outline-offset: 2px; }
+html:focus-visible, body:focus-visible, dialog:modal:focus-visible { outline: none; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
 bdi, output { unicode-bidi: isolate; }
@@ -592,7 +596,7 @@ func (c *Context) cssValidateCache() *cssState {
 	}
 	st := c.cssState()
 	vw, vh := c.viewport()
-	key := cssCacheKey{css: st.resets, focused: c.focused, shown: c.focus.shown, hovered: c.hovered,
+	key := cssCacheKey{css: st.resets, focused: c.focused, shown: c.focusLook(), hovered: c.hovered,
 		pressed: c.pressed, t: c.target, vw: vw, vh: vh}
 	if st.scopes == nil || st.formState {
 		key.form = c.cssFormFingerprint()
@@ -746,6 +750,7 @@ func (c *Context) cssUAScope() *cssScope {
 const cssSVGUA = `svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }
 svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
+:focus-visible { outline: auto 5px -webkit-focus-ring-color; }
 `
 
 var cssNoscriptBlock = sync.OnceValue(func() *cssDeclBlock {

@@ -96,8 +96,11 @@ func nextInOrder(n *html.Node) *html.Node {
 // either end the focus leaves the page, and comes in at that end again
 // with the next Tab, there being nothing else that it can go to here.
 func (c *Context) moveFocus(backward bool) {
-	how := focusHow{keys: true}
+	how := focusHow{keys: true, back: backward}
 	doc := c.focusedDoc()
+	if n := doc.focused; n != nil && isDateInput(n) && doc.dateTab(n, backward) {
+		return
+	}
 	var start *html.Node
 	if !doc.topDoc().focus.away {
 		start = doc.startElement(backward)

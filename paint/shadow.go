@@ -357,7 +357,7 @@ func (p *painter) outline(dst *image.RGBA, b *layout.Box, o frect, rad radii) {
 	case layout.BorderDouble:
 		t := math.Max(1, math.Round(w/3))
 		ring(outer, frect{outer.x0 + t, outer.y0 + t, outer.x1 - t, outer.y1 - t}, orad, spreadRadii(rad, off+w-t))
-		ring(frect{inner.x0 + t, inner.y0 + t, inner.x1 - t, inner.y1 - t}, inner, spreadRadii(rad, off+t), irad)
+		ring(frect{inner.x0 - t, inner.y0 - t, inner.x1 + t, inner.y1 + t}, inner, spreadRadii(rad, off+t), irad)
 	case layout.BorderDotted, layout.BorderDashed:
 		dotted := ol.Style == layout.BorderDotted
 		if orad.zero() {

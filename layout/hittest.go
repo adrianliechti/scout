@@ -26,6 +26,7 @@ const (
 	// the collapsed borders above and in row Frag of a table (or below its
 	// last row; Box.TableBorders)
 	ItemTableBorders
+	ItemOutline // a box's outline, over its content (Box.OutlineRects)
 )
 
 // DisplayItem is one thing to paint.
@@ -68,6 +69,8 @@ type plBuilder struct {
 	// blends: a box blends (mix-blend-mode) with the stacking context
 	// being built, which is an isolated group then
 	blends bool
+	// the boxes with an outline in the contexts being built, not painted yet
+	outlined []*Box
 }
 
 // DisplayList returns the document's display items in paint order.
@@ -237,7 +240,20 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		pb.blends = false
 	}
 	pb.emitBox(b)
-	if !b.skip { // (content-visibility skips its contents: not painted, nor hit)
+	outlined := len(pb.outlined)
+	// the outlines of what is painted so far
+	outlines := func() {
+		for _, o := range pb.outlined[outlined:] {
+			pb.emit(ItemOutline, o, 0)
+		}
+		pb.outlined = pb.outlined[:outlined]
+		if b.outlined() {
+			pb.emit(ItemOutline, b, 0)
+		}
+	}
+	if b.skip {
+		outlines()
+	} else { // (content-visibility skips its contents: not painted, nor hit)
 		// A box painted as if it made a stacking context (a positioned box with
 		// z-index auto, a float, an atomic inline) leaves its positioned
 		// descendants and stacking contexts to the enclosing stacking context
@@ -278,6 +294,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		pb.tableBorders(b)
 		pb.floats(b)
 		pb.inlines(b)
+		outlines()
 		for _, l := range zero {
 			pb.stackingContext(l)
 		}
@@ -344,6 +361,9 @@ func (pb *plBuilder) blocks(p *Box) {
 			continue
 		}
 		pb.box(ch)
+		if ch.outlined() {
+			pb.outlined = append(pb.outlined, ch)
+		}
 		if ch.kind == kReplaced {
 			pb.emit(ItemReplaced, ch, 0)
 		}
@@ -425,6 +445,9 @@ func (pb *plBuilder) inlineBox(b *Box) {
 	for i := range b.Frags {
 		pb.emit(ItemInline, b, i)
 	}
+	if b.outlined() {
+		pb.outlined = append(pb.outlined, b)
+	}
 	for _, ch := range b.Children {
 		if isLayer(ch) || ch.isFloat() {
 			continue
@@ -484,7 +507,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []*Box {
 	seen := map[*Box]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		it := &items[i]
-		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced || it.Kind == ItemTableBorders {
+		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced || it.Kind == ItemTableBorders || it.Kind == ItemOutline {
 			continue
 		}
 		b := it.Box

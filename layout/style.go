@@ -749,6 +749,8 @@ func (s *Style) widows() int {
 // Outline is the outline property: drawn outside the border box, grown
 // by Offset, taking no space.
 type Outline struct {
+	Auto          bool // a focus ring (outline-style: auto)
+	Dark          bool // one in the dark color scheme
 	Width, Offset float64
 	Style         BorderStyle
 	Color         color.NRGBA
@@ -1016,6 +1018,7 @@ type Style struct {
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
 	ControlText           string      // the text shown in a form control (its value or placeholder)
+	Date                  *DateText   // of a date or time input
 	FieldSizingContent    bool        // size a textarea to its lines
 	ControlPlaceholder    bool        // ControlText is a placeholder
 	PlaceholderColor      color.NRGBA // of ::placeholder, when ControlPlaceholder

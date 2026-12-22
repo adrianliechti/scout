@@ -346,6 +346,11 @@ func (c *Context) SelectAll() {
 		c.selectField(t, 0, utf16Len(c.fieldText(t)))
 		return
 	}
+	if isDateInput(t) {
+		c.dateEditOf(t).all = true
+		c.lyStateChanged(t)
+		return
+	}
 	if host := c.editingHost(t); host == nil {
 		t = docBody(c.doc)
 	} else if t = host; true {
@@ -423,7 +428,7 @@ func (c *Context) enterKey(t *html.Node, k KeyInit) {
 		return
 	}
 	if isTag(t, "input") {
-		if isTextLike(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
+		if isTextLike(t) && !isDateInput(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
 			// a line break a single line control drops
 			c.beforeInput(t, editEvent{typ: "insertLineBreak"})
 			c.edits.open = nil

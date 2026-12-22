@@ -1174,7 +1174,7 @@ func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style
 func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 	c := s.c
 	st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = false, 0, 0, 0
-	st.ControlText, st.ControlPlaceholder = "", false
+	st.ControlText, st.ControlPlaceholder, st.Date = "", false, nil
 	if st.ContentImage != "" {
 		if ly := c.ly; ly != nil {
 			if im := ly.images[st.ContentImage]; im != nil {
@@ -1235,6 +1235,8 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		case "range":
 			st.ControlText = c.controlValue(n) // (its thumb's position)
 		case "checkbox", "radio", "color", "hidden":
+		case "date", "month", "week", "time", "datetime-local":
+			st.Date = c.dateText(n)
 		default:
 			v := c.fieldText(n)
 			if v == "" {
@@ -2252,13 +2254,10 @@ func (s *lyStyler) outline(st *layout.Style, es *cssElemStyle, get func(string) 
 	c := get("outline-color")
 	col := lyColor(c)
 	switch c {
-	case "", "auto", "invert", "currentcolor", "-webkit-focus-ring-color":
+	case "", "currentcolor":
 		col = st.Color
-		if c == "auto" || c == "-webkit-focus-ring-color" {
-			col = color.NRGBA{0x10, 0x10, 0x10, 0xff}
-		}
 	}
-	st.Outline = layout.Outline{Width: w, Offset: s.px(es, get("outline-offset"), fs), Style: bs, Color: col}
+	st.Outline = layout.Outline{Auto: style == "auto", Dark: style == "auto" && s.c.cssUsedDark(es), Width: w, Offset: s.px(es, get("outline-offset"), fs), Style: bs, Color: col}
 }
 
 // clip maps the clip property (absolutely positioned boxes) and

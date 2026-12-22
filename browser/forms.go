@@ -158,7 +158,9 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 		switch valueMode(t) {
 		case "value":
 			old := c.fieldText(n)
-			v = c.sanitize(n, t, v)
+			if v = c.sanitize(n, t, v); v == "" {
+				c.dateReset(n)
+			}
 			c.values.set(n, v)
 			c.hstate().typed.del(n)
 			c.hstate().cleanValue.del(n)
@@ -1312,6 +1314,7 @@ func (c *Context) resetForm(form *html.Node) {
 	for _, n := range c.listedElements(form) {
 		c.values.del(n)
 		c.hstate().typed.del(n)
+		c.dateReset(n)
 		hs.cleanValue.del(n)
 		hs.files.del(n)
 		c.checkedState.del(n)

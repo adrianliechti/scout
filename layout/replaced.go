@@ -301,10 +301,9 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		}
 		return lc.measureText(label, st), m.lh, true, true, 0
 	}
-	if f, fields := DateFieldFormat(typ); f != "" {
-		// Chrome's date and time fields: the fields (1px padding each
-		// side), then the picker indicator
-		return math.Ceil((lc.measureText(f, st)+2*float64(fields)+2.188*m.size+4.82)*64) / 64, math.Max(m.lh, 1.3*m.size), true, true, 0
+	if st.Date != nil {
+		w, h := lc.dateSize(st.Date, st)
+		return math.Ceil(w*64) / 64, h, true, true, 0
 	}
 	avg, maxc := lc.charWidths(st)
 	size, stepper := 20, 0.0
@@ -358,25 +357,6 @@ func digitsOf(s string) (before, after int, ok bool) {
 	}
 	i, f, _ := strings.Cut(strconv.FormatFloat(v, 'f', -1, 64), ".")
 	return len(i), len(f), true
-}
-
-// DateFieldFormat returns the placeholder Chrome shows in an empty date or
-// time input of type typ (en-US) and its number of fields; "" for other
-// types.
-func DateFieldFormat(typ string) (string, int) {
-	switch typ {
-	case "date":
-		return "mm/dd/yyyy", 3
-	case "datetime-local":
-		return "mm/dd/yyyy, --:-- --", 6
-	case "month":
-		return "--------- ----", 2
-	case "week":
-		return "Week --, ----", 2
-	case "time":
-		return "--:-- --", 3
-	}
-	return "", 0
 }
 
 // controlBaseline reports whether a replaced element aligns by its text

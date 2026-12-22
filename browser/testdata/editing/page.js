@@ -75,3 +75,11 @@ if (kind === 'focus') {
     return at.join('/') + (far.flat().some((x) => x) ? ' at ' + far.map((p) => p.map(Math.round)).join(' ') : '') + '  [' + L.splice(0).join(' ') + ']';
   };
 }
+// date and time fields: where the focus is, each one's segments (§id, which
+// chrome.mjs and the tests fill in) and value, and the events
+if (kind === 'date') {
+  for (const t of ['beforeinput', 'input', 'change', 'focus', 'blur', 'invalid', 'submit', 'select'])
+    addEventListener(t, (e) => { L.push(t + (e.target.id === 'd' ? '' : '@' + e.target.id) + (e.inputType ? '=' + e.inputType : '')); if (t === 'submit') e.preventDefault(); }, true);
+  var S = () => (document.activeElement.id || document.activeElement.nodeName) + ' ' + [...document.querySelectorAll('input')].map((d) =>
+    (/^(date|time|month|week)/.test(d.type) ? '§' + d.id + ' ' : d.id + ' ') + JSON.stringify(d.value) + (d.validity.badInput ? ' bad' : '')).join(' ') + '  [' + L.splice(0).join(' ') + ']';
+}

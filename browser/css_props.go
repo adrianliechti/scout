@@ -292,9 +292,9 @@ offset-rotate - a auto_0deg
 opacity - n 1
 order - I 0
 orphans i P 2
-outline-color - c currentcolor currentcolor,auto
+outline-color - c currentcolor currentcolor
 outline-offset - l 0px
-outline-style - k none none,auto,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
+outline-style - k none none,auto,dotted,dashed,solid,double,groove,ridge,inset,outset
 outline-width - b 3px
 overflow-anchor - k auto auto,none
 overflow-block - k visible visible,hidden,clip,scroll,auto,overlay

@@ -933,7 +933,7 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 		v := &p[0]
 		if v.isToken(tkIdent) {
 			k := strings.ToLower(v.tok.value)
-			if cssBorderStyles[k] || k == "auto" && name == "outline" {
+			if cssBorderStyles[k] && (k != "hidden" || name != "outline") || k == "auto" && name == "outline" {
 				if style != "" {
 					return nil, false
 				}

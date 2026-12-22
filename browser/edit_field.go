@@ -31,6 +31,10 @@ func (c *Context) insertEdit(text string, ev editEvent) bool {
 	if !isTextLike(t) {
 		return c.insertPage(t, text, ev)
 	}
+	if isDateInput(t) {
+		c.dateInsert(t, text)
+		return true
+	}
 	if !c.beforeInput(t, ev) || c.keyTarget() != t || !c.selReadWrite(t) {
 		return true
 	}
