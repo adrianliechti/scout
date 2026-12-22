@@ -276,7 +276,7 @@ func anchorClipped(a, qcb *Box) bool {
 			return false
 		}
 		if cx, cy := p.Style.clipsAxes(); (cx || cy) && !p.IsInline() {
-			pb := p.PaddingBox()
+			pb := p.clipArea()
 			if cx && (r.Right() <= pb.X || r.X >= pb.Right()) || cy && (r.Bottom() <= pb.Y || r.Y >= pb.Bottom()) {
 				return true
 			}

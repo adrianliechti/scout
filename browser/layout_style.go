@@ -482,6 +482,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if st.OverflowY == layout.OverflowVisible && st.OverflowX != layout.OverflowVisible && st.OverflowX != layout.OverflowClip {
 		st.OverflowY = layout.OverflowAuto
 	}
+	switch st.Display {
+	case layout.DisplayTableRow, layout.DisplayTableRowGroup, layout.DisplayTableHeaderGroup, layout.DisplayTableFooterGroup,
+		layout.DisplayTableColumn, layout.DisplayTableColumnGroup:
+		// (overflow does not apply to them)
+		st.OverflowX, st.OverflowY = layout.OverflowVisible, layout.OverflowVisible
+	}
 	if pseudo == "" && (st.OverflowX != layout.OverflowVisible || st.OverflowY != layout.OverflowVisible) && n.Namespace == "" {
 		// the overflow of the root (or the body) is the viewport's: the
 		// element itself doesn't clip
@@ -923,6 +929,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 
 	// tables
 	st.BorderCollapse = get("border-collapse") == "collapse"
+	st.HideEmptyCells = get("empty-cells") == "hide"
 	if bsp := lyFields(get("border-spacing")); len(bsp) > 0 {
 		st.BorderSpacingX = s.px(es, bsp[0], fs)
 		st.BorderSpacingY = st.BorderSpacingX

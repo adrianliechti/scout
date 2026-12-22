@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html data-size=800x100 data-differ=60>
+<!-- overflow on tables and their parts -->
+<style>body{margin:4px;font:0/0 a;} table{float:left;margin:4px 30px 30px 4px;border-spacing:0;background:#ddd} td{width:20px;height:16px;padding:0} i{display:block;width:40px;height:30px;margin-bottom:-30px;background:#f008} td{vertical-align:top} .c table{margin:4px 10px 10px 4px;border-collapse:collapse}</style>
+<table id=a><tr style="overflow:hidden"><td><i></i></table>
+<table id=b><tbody style="overflow:hidden"><tr><td><i></i></table>
+<table id=c style="overflow:hidden;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=d style="overflow:auto;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=e style="overflow:scroll;table-layout:fixed;width:20px"><tr><td><i></i></table>
+<table id=f style="table-layout:fixed;width:20px"><tr><td style="overflow:hidden"><i></i></table>
+<table id=g style="table-layout:fixed;width:20px"><tr><td style="overflow:auto"><i></i></table>
+<table id=h style="table-layout:fixed;width:20px"><tr style="overflow:auto"><td><i></i></table>
+<table id=i style="table-layout:fixed;width:20px;overflow-x:hidden"><tr><td><i></i></table>
+<table id=j style="table-layout:fixed;width:20px;overflow:clip"><tr><td><i></i></table>
+<table id=k style="table-layout:fixed;width:20px;overflow:hidden;border-radius:6px"><tr><td><i></i></table>
+<table id=m><tr style="clip-path:inset(4px)"><td><i></i></table>
+<br clear=all style="clear:both">
+<div class=c>
+<table style="overflow:hidden;border:4px solid"><tr><td></table>
+<table style="overflow:clip;border:4px solid"><tr><td></table>
+<table style="overflow:hidden"><tr><td style="border:4px solid"></table>
+<table style="overflow:hidden"><tr><td style="border:4px solid"><td style="border:4px solid"><tr><td></table>
+<table style="overflow:hidden;border-radius:6px"><tr><td style="border:4px solid"><td style="border:4px solid"><tr><td></table>
+<table style="overflow:hidden;border-radius:6px;border-collapse:separate"><tr><td style="border:4px solid"><td style="border:4px solid"><tr><td></table>
+<table style="overflow:hidden;border-radius:6px;border-collapse:separate;border:4px solid"><tr><td><td><tr><td></table>
+<table style="contain:paint;border:4px solid"><tr><td></table>
+<div style="float:left;overflow:hidden;border-radius:6px;"><table style="margin:0;border:4px solid;"><tr><td></table></div>
+<table style="overflow:hidden;border:4px solid"><caption style="height:10px;background:red"></caption><tr><td></table>
+</div>

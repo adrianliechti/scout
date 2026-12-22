@@ -31,7 +31,8 @@ type flexItem struct {
 type flexLine struct {
 	items      []*flexItem
 	cross, pos float64
-	maxBL      float64
+	maxBL      float64 // the baseline its items share, from its start
+	below      float64 // the last baseline they share, from its end
 }
 
 func (it *flexItem) outerHypo() float64 { return it.hypo + it.m0 + it.m1 }
@@ -154,22 +155,26 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	// line cross sizes (baseline alignment included)
 	for _, ln := range lines {
 		maxBL, maxBelow := 0.0, 0.0
+		maxAbove := 0.0 // of the last baseline
 		for _, it := range ln.items {
 			oc := it.cross + it.c0 + it.c1
 			if row && (it.align == AlignBaseline || it.align == AlignLastBaseline) && !it.ac0 && !it.ac1 {
-				bl := it.c0 + it.cross
-				if v, ok := it.measured.itemBaseline(); ok {
-					bl = it.c0 + v
-				}
+				last := it.align == AlignLastBaseline
+				bl := it.c0 + it.measured.itemBaseline(last)
 				it.bl, it.hasBL = bl, true
-				maxBL = math.Max(maxBL, bl)
-				maxBelow = math.Max(maxBelow, oc-bl)
+				if last {
+					maxAbove = math.Max(maxAbove, bl)
+					ln.below = math.Max(ln.below, oc-bl)
+				} else {
+					maxBL = math.Max(maxBL, bl)
+					maxBelow = math.Max(maxBelow, oc-bl)
+				}
 				continue
 			}
 			ln.cross = math.Max(ln.cross, oc)
 		}
 		ln.maxBL = maxBL
-		ln.cross = math.Max(ln.cross, maxBL+maxBelow)
+		ln.cross = math.Max(ln.cross, math.Max(maxBL+maxBelow, maxAbove+ln.below))
 	}
 	containerCross := crossAvail
 	crossDefinite := (row && hasDefH) || !row
@@ -255,10 +260,13 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 				case AlignCenter:
 					it.cpos = ln.pos + free/2
 				case AlignBaseline, AlignLastBaseline:
-					if it.hasBL {
-						it.cpos = ln.pos + ln.maxBL - it.bl
-					} else {
+					switch {
+					case !it.hasBL:
 						it.cpos = ln.pos
+					case it.align == AlignLastBaseline:
+						it.cpos = ln.pos + ln.cross - ln.below - it.bl
+					default:
+						it.cpos = ln.pos + ln.maxBL - it.bl
 					}
 				default:
 					it.cpos = ln.pos
@@ -336,6 +344,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	// place
 	b.hasBaseline, b.hasFirstBL = false, false
+	aligned := false // the baseline is one its items share
 	for li, ln := range lines {
 		for _, it := range ln.items {
 			if row {
@@ -348,14 +357,9 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 					it.b.x = ox + cw - it.cpos - (it.cross + it.c0 + it.c1) + it.c0
 				}
 			}
-			if li == 0 && !b.hasFirstBL {
-				if v, ok := flexItemBaseline(it.b); ok {
-					b.firstBL = it.b.y + v
-				} else {
-					b.firstBL = it.b.y + it.b.H
-				}
-				b.hasFirstBL = true
-				b.baseline, b.hasBaseline = b.firstBL, true
+			if li == 0 && (!b.hasFirstBL || it.hasBL && it.align == AlignBaseline && !aligned) {
+				b.itemsBaseline(it.b)
+				aligned = it.hasBL && it.align == AlignBaseline
 			}
 		}
 	}
@@ -397,14 +401,14 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 }
 
-func flexItemBaseline(b *Box) (float64, bool) {
-	if b.hasFirstBL {
-		return b.firstBL, true
+// itemsBaseline gives a flex or grid container the baseline of its item ib.
+func (b *Box) itemsBaseline(ib *Box) {
+	v, ok := firstBaseline(ib)
+	if !ok {
+		v = ib.H
 	}
-	if b.hasBaseline {
-		return b.baseline, true
-	}
-	return 0, false
+	b.firstBL, b.hasFirstBL = ib.y+v, true
+	b.baseline, b.hasBaseline = b.firstBL, true
 }
 
 // distribute returns the offset of the first of n things and the extra

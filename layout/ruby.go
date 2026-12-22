@@ -125,9 +125,7 @@ func (lc *lctx) layoutRubyCol(col *Box, c cons) {
 		am := lc.metrics(st)
 		top := ann.Border[Top] + ann.Padding[Top]
 		if dy := top + am.asc - ann.Lines[0].rb; dy != 0 {
-			shiftInline(ann, dy)
-			ann.Lines[0].ry += dy
-			ann.Lines[0].rb += dy
+			shiftContent(ann, dy)
 			ann.baseline += dy
 		}
 		ann.H = am.asc + am.desc + ann.bpV()

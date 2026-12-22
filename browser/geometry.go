@@ -94,6 +94,9 @@ func (c *Context) clientRect(n *html.Node) (l, t, w, h float64) {
 		return 0, 0, vw, vh
 	}
 	pr := b.PaddingBox()
+	if b.IsTable() {
+		pr = b.BorderBox() // (Chrome)
+	}
 	return b.Border[layout.Left], b.Border[layout.Top], pr.W, pr.H
 }
 

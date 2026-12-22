@@ -675,7 +675,23 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			p.legendDecorations(dst, b, bb, inset, gap, !canvas)
 			return
 		}
+		if inset, ok := b.CaptionInset(); ok {
+			p.legendDecorations(dst, b, bb, inset, layout.Rect{}, !canvas)
+			return
+		}
+		p.partBackgrounds(dst, b, bb)
+		if b.HiddenCell() {
+			return
+		}
+		if b.UnderBorders() {
+			// (the table's borders were painted before it)
+			dst = dst.SubImage(p.boxRect(b, b.PaddingBox())).(*image.RGBA)
+		}
 		p.decorations(dst, b, bb, true, true, !canvas)
+	case layout.ItemTableBorders:
+		if p.visible(b, p.extent(it), dst) {
+			p.tableBorders(dst, b, it.Frag)
+		}
 	case layout.ItemInline:
 		f := b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {
@@ -737,6 +753,8 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return r
 	case layout.ItemReplaced:
 		return b.BorderBox()
+	case layout.ItemTableBorders:
+		return b.RowBorders(it.Frag)
 	}
 	r := b.BorderBox()
 	if it.Kind == layout.ItemInline {

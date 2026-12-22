@@ -942,6 +942,7 @@ type Style struct {
 
 	// Tables
 	BorderCollapse bool
+	HideEmptyCells bool // empty-cells: hide
 	BorderSpacingX float64
 	BorderSpacingY float64
 	TableFixed     bool // table-layout: fixed
@@ -1192,6 +1193,7 @@ func Inherit(parent *Style) *Style {
 	s.ListStyleType = parent.ListStyleType
 	s.ListStylePosition = parent.ListStylePosition
 	s.BorderCollapse = parent.BorderCollapse
+	s.HideEmptyCells = parent.HideEmptyCells
 	s.BorderSpacingX = parent.BorderSpacingX
 	s.BorderSpacingY = parent.BorderSpacingY
 	s.CaptionBottom = parent.CaptionBottom

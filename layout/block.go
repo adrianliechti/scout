@@ -45,7 +45,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	}
 	// (fx, fy): b's border-box origin in BFC coordinates
 	var contentH float64
-	b.hasBaseline = false
+	b.hasBaseline, b.hasFirstBL = false, false
 	if b.inlineFC {
 		contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
 	} else if n, colW, gap := b.columns(cw); n > 1 {
@@ -73,6 +73,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	if h, ok := b.containedSize(1); ok {
 		contentH = h // size containment: the content counts for nothing
 	}
+	b.cellH = contentH + b.bpV()
 	if hasDefH {
 		b.H = defH
 		if lc.heightFromRatio(b, c) && b.Style.MinHeight.IsAuto() && !b.Style.clips() {
@@ -81,9 +82,15 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 		}
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
+		if b.kind == kCell {
+			b.H = b.cellH // (min- and max-height don't apply)
+		}
 	}
-	if b.kind == kBlock && b.Node != nil && isTag(b.Node, "button") {
+	switch {
+	case b.kind == kBlock && b.Node != nil && isTag(b.Node, "button"):
 		lc.centerButton(b, contentH)
+	case b.kind == kBlock && b.bfcRoot && b.Style.AlignContent != AlignNormal:
+		alignContent(b, contentH)
 	}
 }
 
@@ -188,7 +195,9 @@ func (lc *lctx) trimTextBox(b *Box, contentH float64) float64 {
 		bottom = ln.ry + ln.H - ln.rb - under
 	}
 	if top != 0 {
-		shiftBlockContent(b, -top)
+		shiftContent(b, -top)
+		b.baseline -= top
+		b.firstBL -= top
 	}
 	return snap(math.Max(0, contentH-top-bottom))
 }
@@ -199,36 +208,42 @@ func (lc *lctx) centerButton(b *Box, contentH float64) {
 	if free <= 0 {
 		return
 	}
-	shiftBlockContent(b, free/2)
+	shiftContent(b, free/2)
+	b.baseline += free / 2
+	b.firstBL += free / 2
 }
 
-// shiftBlockContent moves the content of a block container down by d: its
-// lines, inline fragments and in-flow children.
-func shiftBlockContent(b *Box, d float64) {
-	for i := range b.Lines {
-		b.Lines[i].ry += d
-		b.Lines[i].rb += d
-	}
-	b.baseline += d
-	b.firstBL += d
-	shiftInline(b, d) // inline-level children, atomic ones included
-	for _, ch := range b.Children {
-		if !ch.IsInline() && !ch.inlineLevel {
-			ch.y += d
+// alignContent moves a block container's content as align-content says,
+// down only (css-align-3 §5.3).
+func alignContent(b *Box, contentH float64) {
+	if free := b.H - b.bpV() - contentH; free > 0 {
+		if d, _ := distribute(b.Style.AlignContent, free, 1, true, false); d > 0 {
+			shiftContent(b, d)
+			b.baseline += d
+			b.firstBL += d
 		}
 	}
 }
 
-func shiftInline(b *Box, d float64) {
+// shiftContent moves the content of a block container down by d: its
+// lines, inline fragments and children.
+func shiftContent(b *Box, d float64) {
+	for i := range b.Lines {
+		b.Lines[i].ry += d
+		b.Lines[i].rb += d
+	}
 	for _, ch := range b.Children {
 		if ch.IsInline() {
 			for i := range ch.Frags {
 				ch.Frags[i].ry += d
 				ch.Frags[i].rb += d
 			}
-			shiftInline(ch, d)
-		} else if ch.inlineLevel {
+			if ch.kind == kInline {
+				shiftContent(ch, d)
+			}
+		} else {
 			ch.y += d
+			ch.static.y += d
 		}
 	}
 }
@@ -417,7 +432,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 				ch.cleared = true
 			}
 		}
-		chc := cons{cbW: cw, cbH: cbH, w: -1, h: -1}
+		chc := cons{cbW: cw, cbH: lc.childCbH(b, ch, cbH), w: -1, h: -1}
 		shiftX := 0.0
 		if ch.bfcRoot && len(f.list) > 0 {
 			// A box establishing a BFC doesn't overlap floats: it goes beside
@@ -486,11 +501,12 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		y = off + ch.H
 		pending = lc.bottomStrut(ch)
 		last = ch
-		if !b.hasBaseline || true {
-			if bl, ok := lastBaseline(ch); ok {
-				b.baseline = oy + off + bl
-				b.hasBaseline = true
-			}
+		if bl, ok := firstBaseline(ch); ok && !b.hasFirstBL {
+			b.firstBL, b.hasFirstBL = oy+off+bl, true
+		}
+		if ch.hasBaseline && ch.kind != kTable {
+			// (an inline-block has no baseline from tables in it)
+			b.baseline, b.hasBaseline = oy+off+ch.baseline, true
 		}
 	}
 	_ = last
@@ -513,13 +529,13 @@ func (lc *lctx) bottomStrut(b *Box) strut {
 	return s
 }
 
-// lastBaseline returns the distance from b's border-box top to its last
+// firstBaseline returns the distance from b's border-box top to its first
 // line's baseline.
-func lastBaseline(b *Box) (float64, bool) {
-	if b.hasBaseline {
-		return b.baseline, true
+func firstBaseline(b *Box) (float64, bool) {
+	if b.hasFirstBL {
+		return b.firstBL, true
 	}
-	return 0, false
+	return b.baseline, b.hasBaseline
 }
 
 // placeFloat lays out a float and places it in the float context. (fx, fy)

@@ -87,8 +87,11 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if r.W <= 0 && r.H <= 0 {
 		return
 	}
+	if b.TablePart() {
+		bg = false // (partBackgrounds)
+	}
 	hasBorder := false
-	for i := range 4 {
+	for i := 0; i < 4 && !b.CollapsedBorders(); i++ {
 		if b.Border[i] > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
 			hasBorder = true
 		}
@@ -150,7 +153,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 }
 
 // legendPaint is what the decorations of a fieldset with a rendered
-// legend paint differently: its border not in gap (device pixels), its
+// legend, or of a table with a caption, paint differently: its border not in gap (device pixels), its
 // image layers in the box less the inset (in), its outline around its
 // whole border box r (box, in device pixels).
 type legendPaint struct {
@@ -726,6 +729,17 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		return
 	}
 	// general case: each side's part of the ring, styled
+	dashed := func(i int) bool {
+		return !native && (st.BorderSt[i] == layout.BorderDashed || st.BorderSt[i] == layout.BorderDotted)
+	}
+	if rad.zero() && same && dashed(0) && dashed(1) && dashed(2) && dashed(3) {
+		// (without joins)
+		p.dashedRect(dst, o, bw, [4]bool{st.BorderSt[0] == layout.BorderDotted, st.BorderSt[1] == layout.BorderDotted,
+			st.BorderSt[2] == layout.BorderDotted, st.BorderSt[3] == layout.BorderDotted}, cols[0])
+		return
+	}
+	oneRing := same && dashed(0) && bw[1] == bw[0] && bw[2] == bw[0] && bw[3] == bw[0] &&
+		st.BorderSt[1] == st.BorderSt[0] && st.BorderSt[2] == st.BorderSt[0] && st.BorderSt[3] == st.BorderSt[0]
 	for i := range 4 {
 		if bw[i] <= 0 || cols[i].A == 0 {
 			continue
@@ -738,17 +752,31 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 			return
 		}
 		m := p.maskPath(bounds, &ring)
-		var side path
-		sidePoly(&side, o, in, i)
-		sm := p.maskPath(bounds, &side)
-		mulMask(m, sm)
+		var sm *image.Alpha
+		if !oneRing {
+			var side path
+			sidePoly(&side, o, in, i)
+			sm = p.maskPath(bounds, &side)
+			mulMask(m, sm)
+		}
 		bs := st.BorderSt[i]
 		if native {
 			bs = layout.BorderSolid
 		}
 		switch bs {
 		case layout.BorderDashed, layout.BorderDotted:
-			dashMask(m, o, bw[i], i, bs == layout.BorderDotted)
+			var pa path
+			if rad.zero() {
+				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted)
+			} else {
+				hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
+				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true)
+			}
+			mulMask(m, p.maskPath(bounds, &pa))
+			if oneRing {
+				draw.DrawMask(dst, bounds, image.NewUniform(cols[i]), image.Point{}, m, bounds.Min, draw.Over)
+				return
+			}
 		case layout.BorderGroove, layout.BorderRidge:
 			// the inner half in its own color
 			hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
@@ -773,6 +801,22 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		}
 		draw.DrawMask(dst, bounds, image.NewUniform(cols[i]), image.Point{}, m, bounds.Min, draw.Over)
 	}
+}
+
+// borderStrip returns the rectangle of a side of a border, the corners
+// included.
+func borderStrip(o frect, bw [4]float64, side int) frect {
+	switch side {
+	case layout.Top:
+		o.y1 = o.y0 + bw[side]
+	case layout.Bottom:
+		o.y0 = o.y1 - bw[side]
+	case layout.Left:
+		o.x1 = o.x0 + bw[side]
+	case layout.Right:
+		o.x0 = o.x1 - bw[side]
+	}
+	return o
 }
 
 // sidePoly adds the trapezoid of a border side between the outer and
@@ -801,43 +845,6 @@ func sidePoly(pa *path, o, in frect, side int) {
 		pa.lineTo(in.x0, in.y1)
 	}
 	pa.close()
-}
-
-// dashMask removes the gaps of a dashed or dotted side from a mask.
-func dashMask(m *image.Alpha, o frect, w float64, side int, dotted bool) {
-	b := m.Bounds()
-	dash := 3 * w
-	gap := 3 * w
-	if dotted {
-		dash, gap = w, w
-	}
-	if dash < 1 {
-		dash, gap = 1, 1
-	}
-	period := dash + gap
-	horiz := side == layout.Top || side == layout.Bottom
-	length := o.w()
-	if !horiz {
-		length = o.h()
-	}
-	// stretch the period so that the side starts and ends with a dash
-	if n := math.Round((length + gap) / period); n >= 1 {
-		period = (length + gap) / n
-		dash = period - gap
-	}
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			var t float64
-			if horiz {
-				t = float64(x) + 0.5 - o.x0
-			} else {
-				t = float64(y) + 0.5 - o.y0
-			}
-			if math.Mod(t, period) >= dash {
-				m.Pix[(y-b.Min.Y)*m.Stride+(x-b.Min.X)] = 0
-			}
-		}
-	}
 }
 
 func mulMask(a, b *image.Alpha) {

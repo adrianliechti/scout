@@ -439,6 +439,23 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 				}
 			}
 			switch it.Kind {
+			case layout.ItemBox:
+				for _, part := range b.BehindCell() {
+					if part == nil || part.Style.BgColor.A == 0 && len(part.Style.BgLayers) == 0 {
+						continue
+					}
+					h.ptr(part.Style)
+					rect(&h, part.BorderBox())
+					for _, l := range part.Style.BgLayers {
+						loaded(&h, l.URL)
+					}
+				}
+			case layout.ItemTableBorders:
+				b.TableBorders(it.Frag, func(t layout.TableBorder) {
+					rect(&h, t.Rect)
+					h.u64(uint64(t.Side)<<8 | uint64(t.Style))
+					h.u64(uint64(t.Color.R)<<24 | uint64(t.Color.G)<<16 | uint64(t.Color.B)<<8 | uint64(t.Color.A))
+				})
 			case layout.ItemInline, layout.ItemText:
 				if it.Frag < len(b.Frags) {
 					fr := &b.Frags[it.Frag]

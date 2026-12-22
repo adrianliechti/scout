@@ -343,6 +343,9 @@ type lctx struct {
 	sticky   bool    // the tree has sticky positioned boxes
 	scroller Scroller
 	anchorer Anchorer
+	// the cell being measured whose content has percentages of the height
+	// it is to have (table.go)
+	measuring *Box
 	// anchor positioning (anchor.go): the anchors of the current
 	// position pass, the out-of-flow boxes it placed so far, and the
 	// document's extent (docW < 0: not known yet)
@@ -429,12 +432,16 @@ func (r *result) apply(b *Box) {
 	b.hDef, b.endStrut = r.hDef, r.endStrut
 }
 
-// itemBaseline is the baseline a flex or grid item aligns by.
-func (r *result) itemBaseline() (float64, bool) {
-	if r.hasFirstBL {
-		return r.firstBL, true
+// itemBaseline is the first baseline a flex or grid item aligns by, or
+// its last one: without any, its bottom border edge.
+func (r *result) itemBaseline(last bool) float64 {
+	switch {
+	case r.hasBaseline && (last || !r.hasFirstBL):
+		return r.baseline
+	case r.hasFirstBL:
+		return r.firstBL
 	}
-	return r.baseline, r.hasBaseline
+	return r.h
 }
 
 type staticPos struct {
@@ -482,6 +489,9 @@ func (b *Box) edges(cbW float64) {
 	}
 	if b.kind == kTable && b.Style.BorderCollapse {
 		b.Padding = [4]float64{}
+	}
+	if b.tb != nil && b.tb.collapsed {
+		b.Border = b.tb.border
 	}
 }
 
@@ -640,6 +650,14 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		b.edges(c.cbW)
 		lc.dispatch(b, c, f, fx, fy)
 	}
+	b.cellD = 0
+	if b.Style.clips() {
+		// a box that clips has its baselines inside (Chrome)
+		b.baseline, b.firstBL = math.Max(0, math.Min(b.baseline, b.H)), math.Max(0, math.Min(b.firstBL, b.H))
+	}
+	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
+		b.hasBaseline, b.hasFirstBL = false, false // (css-contain-2 §3.3)
+	}
 	switch {
 	case b.bfcRoot:
 		if b.laidOut {
@@ -679,8 +697,8 @@ func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
 }
 
 // altered records that b's parent changed b's layout after laying it out
-// (a table cell stretched to its row): b is no longer in the layout of its
-// constraints, and is laid out anew under them.
+// (a cell with a writing mode of its own, aligned in its row): b is no
+// longer in the layout of its constraints, and is laid out anew under them.
 func (b *Box) altered() {
 	if b.laidOut {
 		b.keep(b.cur)

@@ -214,7 +214,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		a := &d.atoms[i]
 		if a.kind == iAtomic {
 			ab := d.items[a.it].box
-			lc.layout(ab, cons{cbW: cw, cbH: cbH, w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+			lc.layout(ab, cons{cbW: cw, cbH: lc.childCbH(b, ab, cbH), w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
 			if ab.kind == kRubyCol {
 				lc.rubyOverhang(d, a.it, ab)
 			}
@@ -657,7 +657,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 		gap = free / float64(spaces)
 	}
 	x := left + shift
-	if first {
+	if first && !st.RTL {
 		x += indent
 	}
 	lineIdx := len(b.Lines)
@@ -927,7 +927,11 @@ func mirrorLine(d *ifcData, atoms []atom, active []int, line int, top, h float64
 // free space left over (justification aside).
 func alignShift(st *Style, free float64) float64 {
 	if free < 0 {
-		return 0 // overflowing lines start at the start edge
+		// overflowing lines start at the start edge
+		if st.RTL {
+			return free
+		}
+		return 0
 	}
 	align := st.TextAlign
 	if align == TextAlignStart && st.RTL || align == TextAlignEnd && !st.RTL {
@@ -1026,9 +1030,6 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 // top: an inline-block's last line, unless it clips; none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
-	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
-		return 0, false // layout containment: none (css-contain-2 §3.3, as Chrome)
-	}
 	switch b.kind {
 	case kReplaced:
 		if b.hasBaseline {

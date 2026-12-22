@@ -51,7 +51,10 @@ func legacyItemStyle(st *Style) *Style {
 // is one (it makes the box the containing block of its absolutely
 // positioned descendants).
 func clearPaint(s *Style) {
-	s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
+	s.HideEmptyCells = false
+	if !s.BorderCollapse {
+		s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
+	}
 	s.BorderCol = [4]color.NRGBA{}
 	s.Radius = [4]Corner{}
 	s.Visibility = Visible
@@ -486,7 +489,25 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 		nb.Children = cs
 	}
 	r.path = r.path[:len(r.path)-1]
+	if b.kind == kTable && b.tb != nil && (b.tb.edges != nil || b.tb.columns != nil) {
+		copies := map[*Box]*Box{nil: nil, b: nb}
+		tableParts(b, nb, copies)
+		nb.tb = b.tb.clone(func(o *Box) *Box { return copies[o] })
+	}
 	return nb
+}
+
+// tableParts adds the boxes of the rows, cells and columns of a table b to
+// copies, with those of its copy nb.
+func tableParts(b, nb *Box, copies map[*Box]*Box) {
+	for i, ch := range b.Children {
+		if ch.TablePart() || ch.kind == kCell {
+			copies[ch] = nb.Children[i]
+			if ch.kind != kCell {
+				tableParts(ch, nb.Children[i], copies)
+			}
+		}
+	}
 }
 
 // ancestor returns the copy of an ancestor of the box being copied.

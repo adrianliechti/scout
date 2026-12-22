@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- overflowing and indented lines that run right to left -->
+<style>body{margin:0;width:1000px;padding-left:200px;font:16px/20px Arial} div,p{width:50px;margin:0 0 4px} i{display:inline-block;height:10px;width:80px} </style>
+<div dir=rtl><i></i></div>
+<div dir=rtl><i style="width:20px"></i> <i></i></div>
+<div dir=rtl style="text-align:left"><i></i></div>
+<div dir=rtl style="text-align:center"><i></i></div>
+<div dir=rtl style="text-align:right"><i></i></div>
+<div style="text-align:right"><i></i></div>
+<div style="text-align:center"><i></i></div>
+<div style="text-align:end"><i></i></div>
+<div dir=rtl style="text-align:justify"><i></i></div>
+<div dir=rtl><b>Loooooooooooong</b></div>
+<div dir=rtl style="white-space:nowrap"><b>Loooooooo oooong</b></div>
+<div dir=rtl style="white-space:nowrap;text-align:left"><b>Loooooooo oooong</b></div>
+<div dir=rtl style="text-indent:30px"><i></i></div>
+<div dir=rtl style="text-indent:30px"><i style="width:10px"></i></div>
+<div dir=rtl style="text-indent:-30px"><i style="width:10px"></i></div>
+<div style="text-indent:-30px;text-align:right"><i style="width:10px"></i></div>
+<div dir=rtl><p style="width:80px"></p></div>
+<div dir=rtl><p style="width:30px"></p></div>
+<div dir=rtl style="overflow:auto"><i></i></div>
+<div style="direction:rtl"><table><tr><td style="width:80px"></table></div>
+<div style="direction:rtl;display:flex"><i style="flex:none"></i></div>
+<div style="direction:rtl;display:grid"><i></i></div>
+<script type="text/plain" id=check>[...document.querySelectorAll('i,b,p,table')].map((t,i)=>i+1+' '+t.localName+' '+Math.round(t.getBoundingClientRect().x)).join('\n')</script>

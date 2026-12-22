@@ -359,21 +359,14 @@ func (p *painter) outline(dst *image.RGBA, b *layout.Box, o frect, rad radii) {
 		ring(outer, frect{outer.x0 + t, outer.y0 + t, outer.x1 - t, outer.y1 - t}, orad, spreadRadii(rad, off+w-t))
 		ring(frect{inner.x0 + t, inner.y0 + t, inner.x1 - t, inner.y1 - t}, inner, spreadRadii(rad, off+t), irad)
 	case layout.BorderDotted, layout.BorderDashed:
-		area := outer.snap().Inset(-1).Intersect(dst.Bounds())
-		if area.Empty() {
+		dotted := ol.Style == layout.BorderDotted
+		if orad.zero() {
+			p.dashedRect(dst, outer, [4]float64{w, w, w, w}, [4]bool{dotted, dotted, dotted, dotted}, c)
 			return
 		}
-		m := image.NewAlpha(area)
-		for side := 0; side < 4; side++ {
-			var sp path
-			sidePoly(&sp, outer, inner, side)
-			sm := p.maskPath(area, &sp)
-			dashMask(sm, outer, w, side, ol.Style == layout.BorderDotted)
-			for i, v := range sm.Pix {
-				m.Pix[i] = max(m.Pix[i], v)
-			}
-		}
-		p.drawMasked(dst, area, m, c)
+		var pa path
+		pa.dashedRing(outer.inset(w/2, w/2, w/2, w/2), spreadRadii(rad, off+w/2), w, dotted, false)
+		p.fillPath(dst, &pa, c)
 	case layout.BorderInset, layout.BorderOutset, layout.BorderGroove, layout.BorderRidge:
 		// each side in the dark or light shade of a 3D border (the
 		// outer and inner halves of a groove or ridge in opposite ones)

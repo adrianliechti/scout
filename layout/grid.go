@@ -22,6 +22,49 @@ type gridItem struct {
 	// an item of a subgrid sizing the parent's tracks: the subgrid's edges
 	// as an extra margin (sizingItems)
 	edge float64
+	// what the item needs before or after it for its baseline to be where
+	// that of the others in its row is
+	shim float64
+}
+
+// aligned reports whether the item shares a baseline with others in a row.
+func (it *gridItem) aligned() bool {
+	return (it.aalign == AlignBaseline || it.aalign == AlignLastBaseline) &&
+		!it.b.Style.Margin[Top].IsAuto() && !it.b.Style.Margin[Bottom].IsAuto()
+}
+
+// baselineGroup is a row whose items share a baseline: their first, or
+// their last.
+type baselineGroup struct {
+	row  int
+	last bool
+}
+
+func (it *gridItem) group() baselineGroup {
+	if it.aalign == AlignLastBaseline {
+		return baselineGroup{it.r1 - 1, true}
+	}
+	return baselineGroup{it.r0, false}
+}
+
+// baselineShims finds the shims of the items aligned by their baselines in
+// a row: by the first in their first row, by the last in their last.
+func baselineShims(items []*gridItem) {
+	var most map[baselineGroup]float64
+	for _, it := range items {
+		if it.aligned() {
+			if most == nil {
+				most = map[baselineGroup]float64{}
+			}
+			k := it.group()
+			most[k] = math.Max(most[k], it.shim)
+		}
+	}
+	for _, it := range items {
+		if it.aligned() {
+			it.shim = most[it.group()] - it.shim
+		}
+	}
 }
 
 type track struct {
@@ -1117,7 +1160,15 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		r := lc.measure(it.b, cons{cbW: aw, cbH: -1, w: w, h: -1, shrink: w < 0, availW: aw})
 		m := r.margin[Top] + r.margin[Bottom]
 		it.rows = gridContribs(it.b.Style, false, r.h+m, r.h+m, r.padding[Top]+r.padding[Bottom]+it.b.Border[Top]+it.b.Border[Bottom], m)
+		if it.aligned() {
+			// (first, the space before the baseline, or after it)
+			it.shim = r.margin[Top] + r.itemBaseline(false)
+			if it.aalign == AlignLastBaseline {
+				it.shim = r.h + r.margin[Bottom] - r.itemBaseline(true)
+			}
+		}
 	}
+	baselineShims(items)
 	var rows []float64
 	var sizeRows func(avail float64) []float64
 	if sg != nil && sg.sizes[1] != nil {
@@ -1129,7 +1180,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		}
 		stretchRows := st.AlignContent == AlignNormal || st.AlignContent == AlignStretch
 		sizeRows = func(avail float64) []float64 {
-			return sizeTracks(rowsT, sizing, false, avail, rowGap, stretchRows, func(it *gridItem) contribs { return it.rows.plus(it.edge) })
+			return sizeTracks(rowsT, sizing, false, avail, rowGap, stretchRows, func(it *gridItem) contribs { return it.rows.plus(it.edge + it.shim) })
 		}
 		rows = sizeRows(ch)
 	}
@@ -1156,6 +1207,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	b.gridCols, b.gridRows = cols, rows
 	rowPos := trackPositions(rows, rowGap, b.H-b.bpV(), st.AlignContent)
 	b.hasBaseline, b.hasFirstBL = false, false
+	aligned := false // the baseline is one its items share
 	for _, it := range items {
 		r1 := minInt(it.r1, len(rows))
 		ax, ay := colPos[it.c0], rowPos[it.r0]
@@ -1224,16 +1276,15 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			y += fy
 		case it.aalign == AlignCenter:
 			y += fy / 2
+		case it.aalign == AlignBaseline:
+			y += it.shim
+		case it.aalign == AlignLastBaseline:
+			y += fy - it.shim
 		}
 		ib.x, ib.y = ox+x, oy+y
-		if !b.hasFirstBL && it.r0 == 0 {
-			if v, ok := flexItemBaseline(ib); ok {
-				b.firstBL = ib.y + v
-			} else {
-				b.firstBL = ib.y + ib.H
-			}
-			b.hasFirstBL = true
-			b.baseline, b.hasBaseline = b.firstBL, true
+		if first := it.aligned() && it.aalign == AlignBaseline; it.r0 == 0 && (!b.hasFirstBL || first && !aligned) {
+			b.itemsBaseline(ib)
+			aligned = first
 		}
 	}
 	// abs-pos children: aligned as in a grid area, the content box, but

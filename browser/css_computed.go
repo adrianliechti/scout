@@ -1160,7 +1160,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if inh {
 			o = c.cssInherited(es, other)
 		}
-		if o = strings.ToLower(o); o != "" && o != "visible" && o != "clip" && cssProps[other].keywords[o] {
+		if o = strings.ToLower(o); !cssProps[other].keywords[o] {
+			o = "visible"
+		}
+		clips := func(v string) bool { return v == "hidden" || v == "clip" }
+		if v := strings.ToLower(spec); (v != "visible" || o != "visible") && !(clips(v) && clips(o)) {
+			// tables may clip, but do not scroll (Chrome)
+			if d := c.cssGet(es, "display"); d == "table" || d == "inline-table" {
+				return "visible"
+			}
+		}
+		if o != "visible" && o != "clip" {
 			switch strings.ToLower(spec) {
 			case "visible":
 				return "auto"

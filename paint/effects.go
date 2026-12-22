@@ -278,6 +278,9 @@ func (p *painter) roundClipArea(rb *layout.Box) (frect, radii) {
 	sr := o.snap()
 	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
 	bw := p.borderWidths(rb, true, true)
+	if rb.IsTable() && rb.CollapsedBorders() {
+		bw = [4]float64{} // (they are clipped too)
+	}
 	rad := p.boxRadii(rb.Style, bb.W, bb.H, true, true).shrink(bw[0], bw[1], bw[2], bw[3])
 	return o.inset(bw[0], bw[1], bw[2], bw[3]), rad
 }

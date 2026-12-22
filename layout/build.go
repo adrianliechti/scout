@@ -255,7 +255,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
-		b.kind == kBlock && st.multicol() || // a multi-column container
+		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
 		wmRoot || b.fs == fsBox
 	if b.kind == kInline {
 		b.bfcRoot = false
@@ -510,7 +510,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid
 	}
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.

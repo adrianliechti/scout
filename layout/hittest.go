@@ -23,6 +23,9 @@ const (
 	ItemMarker                   // a list marker
 	ItemPushOpacity
 	ItemPopOpacity
+	// the collapsed borders above and in row Frag of a table (or below its
+	// last row; Box.TableBorders)
+	ItemTableBorders
 )
 
 // DisplayItem is one thing to paint.
@@ -124,7 +127,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 	}
 	cc := c
 	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() && b.kind != kReplaced {
-		r := b.PaddingBox()
+		r := b.clipArea()
 		if !cx {
 			r.X, r.W = -1e9, 2e9
 		}
@@ -264,6 +267,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 			pb.stackingContext(l)
 		}
 		pb.blocks(b)
+		pb.tableBorders(b)
 		pb.floats(b)
 		pb.inlines(b)
 		for _, l := range zero {
@@ -332,6 +336,29 @@ func (pb *plBuilder) blocks(p *Box) {
 			pb.emit(ItemMarker, ch, 0)
 		}
 		pb.blocks(ch)
+		pb.tableBorders(ch)
+	}
+}
+
+// tableBorders emits the collapsed borders of a table, over its cells'
+// backgrounds.
+func (pb *plBuilder) tableBorders(b *Box) {
+	if b.kind != kTable || b.tb == nil || b.tb.edges == nil {
+		return
+	}
+	// (the table's own overflow clips them)
+	clip := b.clip
+	for _, ch := range b.Children {
+		if ch.kind == kRowGroup && !isLayer(ch) {
+			clip = ch.clip
+			break
+		}
+	}
+	c := &pb.clips[clip]
+	for r := 0; r <= b.tb.edges.rows; r++ {
+		if b.rowBorders(r) {
+			pb.items = append(pb.items, DisplayItem{Kind: ItemTableBorders, Box: b, Frag: r, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+		}
 	}
 }
 
@@ -405,6 +432,8 @@ func (it *DisplayItem) Rect() Rect {
 		return Rect{}
 	case ItemMarker:
 		return Rect{}
+	case ItemTableBorders:
+		return it.Box.RowBorders(it.Frag)
 	}
 	return it.Box.BorderBox()
 }
@@ -436,7 +465,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []*Box {
 	seen := map[*Box]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		it := &items[i]
-		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced {
+		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced || it.Kind == ItemTableBorders {
 			continue
 		}
 		b := it.Box

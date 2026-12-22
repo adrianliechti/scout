@@ -227,6 +227,9 @@ func (lc *lctx) overflow(b *Box) (float64, float64, float64) {
 		}
 		sx, ex, ey = math.Min(sx, cl), math.Max(ex, cx), math.Max(ey, cy)
 	}
+	if b.kind == kTable && b.CollapsedBorders() && !b.Style.isScrollContainer() {
+		ex, ey = math.Max(ex, x1), math.Max(ey, y1) // (Chrome)
+	}
 	if b.Style.isScrollContainer() {
 		sx += b.scrollX
 		ex += b.scrollX
@@ -322,32 +325,6 @@ func (b *Box) ScrollsUp() bool {
 		return false
 	}
 	return (st.WritingMode == SidewaysLR) != st.RTL
-}
-
-// firstBaseline returns the baseline of b's first line relative to its
-// border box, descending into block children.
-func firstBaseline(b *Box) (float64, bool) {
-	if b.inlineFC {
-		if len(b.Lines) > 0 {
-			return b.Lines[0].rb, true
-		}
-		return 0, false
-	}
-	if b.kind != kBlock && b.kind != kCell {
-		if b.hasFirstBL {
-			return b.firstBL, true
-		}
-		return 0, false
-	}
-	for _, ch := range b.Children {
-		if !ch.inFlow() || ch.IsInline() {
-			continue
-		}
-		if v, ok := firstBaseline(ch); ok {
-			return ch.y + v, true
-		}
-	}
-	return 0, false
 }
 
 // firstLineBaselineX returns the physical x of the baseline of b's first

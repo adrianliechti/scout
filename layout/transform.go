@@ -399,7 +399,7 @@ func (b *Box) OverflowClip(grow func(w, h float64) [4]float64) (r Rect, ok bool)
 	if !cx && !cy {
 		return Rect{}, false
 	}
-	r = b.PaddingBox()
+	r = b.clipArea()
 	if grow != nil && b.IsScrollContainer() {
 		g := grow(r.W, r.H)
 		r = Rect{r.X - g[Left], r.Y - g[Top], r.W + g[Left] + g[Right], r.H + g[Top] + g[Bottom]}

@@ -100,6 +100,7 @@ type Box struct {
 	// fieldset box's computed style, which its style was made from
 	fs    uint8
 	clip  int32 // its index in plBuilder.clips
+	col   int32 // a cell's column in its table (table.go)
 	fsSrc *Style
 
 	// Used box model values.
@@ -126,6 +127,11 @@ type Box struct {
 	hasInsets bool
 	// used track sizes of a grid container
 	gridCols, gridRows []float64
+	// what a table's layout keeps of a table, or of a cell (table.go)
+	tb *tableBox
+	// a cell's: the height its content needs, as a border box, and how far
+	// its layout moved the content down since (alignCell)
+	cellH, cellD float64
 	// what a subgrid takes from its parent grid (gridSetup)
 	sub *subgrid
 	// ellipsisLine is 1 + the index of the line that ends with an
@@ -417,6 +423,19 @@ func (b *Box) Baseline() (float64, bool) { return b.ay + b.baseline, b.hasBaseli
 // IsScrollContainer reports whether b clips and scrolls its overflow.
 func (b *Box) IsScrollContainer() bool {
 	return b.Field != nil || b.Style != nil && b.Style.isScrollContainer() && !b.IsInline()
+}
+
+// IsTable reports whether b is a table's box.
+func (b *Box) IsTable() bool { return b.kind == kTable }
+
+// clipArea returns the area b's overflow is clipped to: its padding box,
+// or the border box of a table whose collapsed borders are inside it
+// (Chrome).
+func (b *Box) clipArea() Rect {
+	if b.IsTable() && b.CollapsedBorders() {
+		return b.BorderBox()
+	}
+	return b.PaddingBox()
 }
 
 // ClientSize returns the padding box size without scrollbars.

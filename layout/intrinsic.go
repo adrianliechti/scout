@@ -57,7 +57,13 @@ func (lc *lctx) computeIntrinsic(b *Box) (float64, float64) {
 
 func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 	st := b.Style
+	if b.kind == kTable {
+		return lc.tableIntrinsic(b, ignoreWidth)
+	}
 	bp := fixedBP(st)
+	if b.kind == kCell {
+		bp = b.bpIntrinsic() // (its borders may be collapsed)
+	}
 	toBorder := func(v float64) float64 {
 		if st.BoxSizing == BorderBox {
 			return math.Max(v, bp)
@@ -118,8 +124,6 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool) (float64, float64) {
 		mn, mx = lc.flexIntrinsic(b)
 	case kGrid:
 		mn, mx = lc.gridIntrinsic(b)
-	case kTable:
-		mn, mx = lc.tableIntrinsic(b)
 	case kInline, kText:
 		mn, mx = 0, 0
 	default:
