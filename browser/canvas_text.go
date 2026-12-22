@@ -380,7 +380,13 @@ type cvTextFont struct {
 // yet starts loading; text falls back past it meanwhile.
 func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 	wf := c.webFaces()
-	if tf := c.cvResolved[spec.key]; tf != nil && tf.gen == wf.gen {
+	key := spec.key
+	var axes fontAxes
+	if wf.sized(spec.families) {
+		axes.size = spec.size
+		key += "/" + axes.key()
+	}
+	if tf := c.cvResolved[key]; tf != nil && tf.gen == wf.gen {
 		return tf
 	}
 	italic := spec.style != styleNormal
@@ -398,7 +404,7 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 			for _, w := range ws {
 				switch w.status {
 				case faceLoaded:
-					add(cvFace{f: c.fontInstance(w, float64(spec.weight), 100), ranges: w.ranges,
+					add(cvFace{f: c.fontInstance(w, float64(spec.weight), 100, axes), ranges: w.ranges,
 						oblique: italic && w.style == styleNormal && !w.font.Italic(),
 						bold:    spec.weight >= 600 && !fontReaches(w, 600) && !w.font.Bold()})
 				case faceUnloaded:
@@ -421,7 +427,7 @@ func (c *Context) canvasFaces(spec *cvFontSpec) *cvTextFont {
 	if c.cvResolved == nil || len(c.cvResolved) > 256 {
 		c.cvResolved = map[string]*cvTextFont{}
 	}
-	c.cvResolved[spec.key] = tf
+	c.cvResolved[key] = tf
 	return tf
 }
 

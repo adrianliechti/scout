@@ -662,7 +662,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 			return "", false
 		}
 		if len(part) == 1 && part[0].isToken(tkString) {
-			fams = append(fams, cssQuoteString(part[0].tok.value))
+			fams = append(fams, cssFontFamilyName(part[0].tok.value))
 			continue
 		}
 		var names []string
@@ -682,7 +682,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 				return "", false
 			}
 		}
-		fams = append(fams, strings.Join(names, " "))
+		fams = append(fams, cssFontFamilyName(strings.Join(names, " ")))
 	}
 	return strings.Join(fams, ", "), true
 }
@@ -1066,6 +1066,9 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return parts[0], true, true
 	case "content":
 		return cssSerializeValues(vals), true, true
+	case "font-variation-settings", "font-feature-settings":
+		s, ok := cssNormalizeFontSettings(vals, name == "font-feature-settings")
+		return s, ok, true
 	case "text-emphasis", "text-emphasis-style", "text-emphasis-position":
 		s, ok := cssNormalizeEmphasis(name, vals)
 		return s, ok, true

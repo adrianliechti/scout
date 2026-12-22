@@ -29,6 +29,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -131,6 +132,9 @@ type webFonts struct {
 	// keeps its font, and its layout (lyStyler.refont).
 	comps map[fontCompKey]*compEntry
 	keyOf map[*font.Font]fontCompKey
+	// the families with a font that has an axis for the optical size
+	// (opticalSizes)
+	optical map[string]bool
 	// the faces layout or painting asked for, from their goroutines
 	// (wantFace)
 	wantMu sync.Mutex
@@ -581,6 +585,7 @@ func (c *Context) faceSettled(f *webFace, fo *font.Font) {
 	f.status = faceFailed
 	if fo != nil {
 		f.status = faceLoaded
+		wf.opticalSizes(f)
 		if f.onLoad != nil {
 			f.onLoad(fo)
 		}
@@ -820,6 +825,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 		f.ranges, _ = parseUnicodeRange(call.String(4))
 		if fo := fontOfHandle(call.Arg(5)); fo != nil {
 			f.font, f.status = fo, faceLoaded
+			wf.opticalSizes(f)
 		} else if f.status != faceLoading {
 			f.srcs, f.status = parseFontSrc(call.String(6), c.baseURL()), faceUnloaded
 			loaded := callback(call.Arg(7))
@@ -944,6 +950,9 @@ func (c *Context) refontFace(ls *layout.Style) *font.Font {
 	if ls.Face != nil {
 		if k, ok := wf.keyOf[ls.Face]; ok {
 			if e := wf.comps[k]; e != nil {
+				if k.optical {
+					k.axes.size = ls.FontSize
+				}
 				return c.resolveFont(k, e.families)
 			}
 		}
@@ -952,7 +961,7 @@ func (c *Context) refontFace(ls *layout.Style) *font.Font {
 	if ls.Italic {
 		style = "italic"
 	}
-	return c.webFont(ls.FontFamily, ls.FontWeight, style, "100%", "")
+	return c.webFont(ls.FontFamily, ls.FontWeight, style, "100%", "", fontAxes{size: ls.FontSize})
 }
 
 // compEntry is a composite font and what it was made of.
@@ -979,17 +988,20 @@ type fontCompKey struct {
 	style    string
 	stretch  float64
 	synth    string
+	optical  bool // with optical sizing: axes has the size if it matters
+	axes     fontAxes
 }
 
 // webFont returns the composite font of a font-family list that names a
 // web font family, nil when none applies. style and stretch are computed
 // font-style and font-stretch values, synthesis font-synthesis.
-func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string) *font.Font {
+func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes) *font.Font {
 	wf := c.webfonts
 	if wf == nil || len(wf.css) == 0 && len(wf.added) == 0 || len(families) == 0 {
 		return nil
 	}
-	k := fontCompKey{strings.Join(families, "\x00"), weight, style, 0, synthesis}
+	k := fontCompKey{families: strings.Join(families, "\x00"), weight: weight, style: style, synth: synthesis,
+		optical: axes.size > 0, axes: axes}
 	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
 	if k.stretch == 0 {
 		k.stretch = 100
@@ -1001,6 +1013,9 @@ func (c *Context) webFont(families []string, weight int, style, stretch, synthes
 // one made before while its faces hold.
 func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	wf := c.webfonts
+	if k.axes.size != 0 && !wf.sized(families) {
+		k.axes.size = 0
+	}
 	old := wf.comps[k]
 	if old != nil && old.gen == wf.gen {
 		return old.font
@@ -1043,7 +1058,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 			}
 			p := font.Part{Ranges: fontRanges(f.ranges)}
 			if f.status == faceLoaded {
-				p.Font = c.fontInstance(f, float64(weight), k.stretch)
+				p.Font = c.fontInstance(f, float64(weight), k.stretch, k.axes)
 			} else {
 				p.Load = c.wantFace(f)
 			}
@@ -1111,8 +1126,10 @@ func fontReaches(f *webFace, w int) bool {
 
 // fontInstance returns the font of a loaded face for a weight and width:
 // a variable font instanced at them, clamped to the face's ranges (its
-// font's axes when the rule left the weight to the font).
-func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
+// font's axes when the rule left the weight to the font), the optical size
+// at the text's size, and the axes that font-variation-settings sets at
+// these values.
+func (c *Context) fontInstance(f *webFace, weight, stretch float64, set fontAxes) *font.Font {
 	axes := f.font.Axes()
 	if len(axes) == 0 {
 		return f.font
@@ -1128,8 +1145,13 @@ func (c *Context) fontInstance(f *webFace, weight, stretch float64) *font.Font {
 			coords["wght"] = min(max(weight, lo), hi)
 		case "wdth":
 			coords["wdth"] = min(max(stretch, f.stretch[0]), f.stretch[1])
+		case "opsz":
+			if set.size > 0 {
+				coords["opsz"] = set.size
+			}
 		}
 	}
+	maps.Copy(coords, fontVariations(set.values))
 	return f.font.Instance(coords)
 }
 

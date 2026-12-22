@@ -492,9 +492,9 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		it.c0, it.c1 = ib.Margin[Left], ib.Margin[Right]
 		it.ac0, it.ac1 = st.Margin[Left].IsAuto(), st.Margin[Right].IsAuto()
 	}
-	mainBase := availMain
-	if math.IsInf(mainBase, 1) {
-		mainBase = -1
+	mainBase := cw
+	if !row {
+		mainBase = ch // (not the container's maximum: css-flexbox-1 §9.2)
 	}
 	toBorder := ib.toBorderW
 	if !row {
@@ -508,7 +508,7 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 			base, ok = toBorder(v), true
 		}
 	}
-	if !ok && (basis.Kind == LengthAuto || basis.Kind == LengthFixed) {
+	if basis.Kind == LengthAuto {
 		if row {
 			base, ok = ib.specW(cw)
 		} else {
@@ -516,6 +516,11 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		}
 	}
 	contentMain := func() float64 {
+		if !row && basis.Kind == LengthFixed {
+			// a percentage of an unknown height: the content's, whatever the
+			// item's own height
+			return lc.flexContentHeight(it, cw, ch)
+		}
 		if row {
 			if ib.kind == kReplaced {
 				// sized into the available space: one with a ratio and no
@@ -774,11 +779,23 @@ func (lc *lctx) flexIntrinsic(b *Box) (float64, float64) {
 		m := fixedM(ch.Style)
 		if row {
 			if v, ok := ch.Style.FlexBasis.Resolve(-1); ok && ch.Style.FlexBasis.Kind == LengthFixed && ch.Style.FlexGrow == 0 {
-				bv := v + fixedBP(ch.Style)
-				if ch.Style.BoxSizing == BorderBox {
-					bv = v
+				border := func(v float64) float64 {
+					if ch.Style.BoxSizing == BorderBox {
+						return math.Max(v, fixedBP(ch.Style))
+					}
+					return v + fixedBP(ch.Style)
 				}
-				cmx = math.Max(cmn, bv)
+				cmx = border(v)
+				if v, ok := ch.Style.MaxWidth.Resolve(-1); ok {
+					cmx = math.Min(cmx, border(v))
+				}
+				if minW := ch.Style.MinWidth; minW.Fixed() || minW.IsAuto() && ch.Style.isScrollContainer() {
+					// (no automatic minimum: a percentage counts as 0)
+					cmx = math.Max(cmx, border(minW.Or(-1, 0)))
+					cmn = math.Min(cmn, cmx)
+				} else {
+					cmx = math.Max(cmn, cmx)
+				}
 			}
 			if n > 0 {
 				mx += gap

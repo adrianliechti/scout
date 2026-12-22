@@ -937,7 +937,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis")); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.cssGet(es, "font-synthesis"), c.fontAxesOf(es, size)); wf != nil {
 		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
 		c.webfonts.unitsUsed = true
@@ -1136,6 +1136,8 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	case "align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
 		// Chrome computes the flex-* positions to their flow-* names.
 		return cssFlowAlign(spec)
+	case "font-variation-settings":
+		return cssComputeFontVariations(spec)
 	case "text-emphasis-style":
 		return cssComputeEmphasisStyle(spec)
 	case "text-emphasis-position":

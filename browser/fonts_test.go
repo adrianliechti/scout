@@ -307,7 +307,7 @@ func TestFontSynthesis(t *testing.T) {
 			{400, "oblique 10deg", "none", false, false},
 			{700, "italic", "weight", false, false},
 		} {
-			f := c.webFont([]string{"W"}, tc.weight, tc.style, "100%", tc.synth)
+			f := c.webFont([]string{"W"}, tc.weight, tc.style, "100%", tc.synth, fontAxes{})
 			if f == nil {
 				t.Fatalf("%+v: no web font", tc)
 			}
@@ -326,7 +326,7 @@ func TestFontSynthesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = p.Do(func(c *Context) {
-		run := c.webFont([]string{"R"}, 700, "normal", "100%", "").NewRun(16)
+		run := c.webFont([]string{"R"}, 700, "normal", "100%", "", fontAxes{}).NewRun(16)
 		if g, _, _ := run.Glyph('x'); !g.Bold {
 			t.Errorf("bold not synthesized: %+v", g)
 		}

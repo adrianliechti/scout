@@ -577,7 +577,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
-	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"))
+	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), get("font-synthesis"), c.fontAxesOf(es, fs))
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):
@@ -1331,6 +1331,7 @@ func (s *lyStyler) lengthVal(es *cssElemStyle, v *cssValue, fs float64) (layout.
 			switch u {
 			case "%":
 				l.Pct += x
+				l.ZeroPct = l.Pct == 0
 			case "":
 				if x != 0 {
 					return layout.Length{}, false
@@ -1369,6 +1370,7 @@ func (s *lyStyler) calcLength(es *cssElemStyle, cl *cssCalc, fs float64) (layout
 			switch u {
 			case "%":
 				l.Pct += x
+				l.ZeroPct = l.Pct == 0
 			case "px":
 				l.Px += x
 			default:

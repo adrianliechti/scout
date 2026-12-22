@@ -1119,6 +1119,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		it.rows = gridContribs(it.b.Style, false, r.h+m, r.h+m, r.padding[Top]+r.padding[Bottom]+it.b.Border[Top]+it.b.Border[Bottom], m)
 	}
 	var rows []float64
+	var sizeRows func(avail float64) []float64
 	if sg != nil && sg.sizes[1] != nil {
 		rows = b.subTracks(1, rowGap)
 	} else {
@@ -1127,9 +1128,11 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			sg.rows = sizing // for the parent's rows
 		}
 		stretchRows := st.AlignContent == AlignNormal || st.AlignContent == AlignStretch
-		rows = sizeTracks(rowsT, sizing, false, ch, rowGap, stretchRows, func(it *gridItem) contribs { return it.rows.plus(it.edge) })
+		sizeRows = func(avail float64) []float64 {
+			return sizeTracks(rowsT, sizing, false, avail, rowGap, stretchRows, func(it *gridItem) contribs { return it.rows.plus(it.edge) })
+		}
+		rows = sizeRows(ch)
 	}
-	b.gridCols, b.gridRows = cols, rows
 	sumRows := rowGap * float64(maxInt(len(rows)-1, 0))
 	for _, r := range rows {
 		sumRows += r
@@ -1142,7 +1145,15 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		b.H = defH
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
+		pct := func(t TrackSize) bool { return t.Min.Len.HasPct() || t.Max.Len.HasPct() }
+		if sizeRows != nil && (st.RowGap.HasPct() || slices.ContainsFunc(rowsT, pct)) {
+			// percentages, which counted as auto for the height, are of the
+			// height it gave (css-grid-2 §7.2.1)
+			rowGap = st.RowGap.Or(b.H-b.bpV(), 0)
+			rows = sizeRows(b.H - b.bpV())
+		}
 	}
+	b.gridCols, b.gridRows = cols, rows
 	rowPos := trackPositions(rows, rowGap, b.H-b.bpV(), st.AlignContent)
 	b.hasBaseline, b.hasFirstBL = false, false
 	for _, it := range items {
