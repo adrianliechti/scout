@@ -237,6 +237,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	opt.URLImage = ly.paintable
 	opt.MediaControls = c.mediaControls
 	opt.Checked = c.isChecked
+	opt.Progress = c.lyState().busy.phase
 	opt.Selection = selection
 	opt.Highlight = c.highlight(false)
 	return paint.Paint(tree, opt), nil
@@ -355,6 +356,7 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		URLImage:      ly.paintable,
 		MediaControls: cc.mediaControls,
 		Checked:       cc.isChecked,
+		Progress:      cc.lyState().busy.phase,
 		Selection:     cc.fieldSelection(c.page.liveFrame),
 		Highlight:     cc.highlight(c.page.liveFrame),
 	})

@@ -57,6 +57,9 @@ type Options struct {
 	// (default: its checked attribute).
 	Checked   func(n *html.Node) bool
 	Selection TextSelection
+	// Progress is where in its cycle (0 to 1) the bar of a progress
+	// element without a value is, which moves to and fro.
+	Progress float64
 	// Highlight is the document's selection (nil: none).
 	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
@@ -735,7 +738,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		}
 		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
-		if !p.visible(b, b.BorderBox(), dst) {
+		if !p.visible(b, b.ControlExtent(), dst) {
 			return
 		}
 		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
@@ -743,7 +746,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 				defer func() { fillRect(dst, p.boxRect(b, b.BorderBox()), p.col(c)) }()
 			}
 		}
-		if b.Style.HasRadius() && !nativeControl(b) {
+		if b.Style.HasRadius() && !nativeControl(b) && !(selfPainted(b.Node) && b.Style.OverflowX == layout.OverflowVisible) {
 			// replaced content is clipped to the content box's curve
 			bb := b.BorderBox()
 			o := p.frect(b, bb)
@@ -787,7 +790,7 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		}
 		return r
 	case layout.ItemReplaced:
-		return b.BorderBox()
+		return b.ControlExtent()
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
 	case layout.ItemOutline:

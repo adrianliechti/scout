@@ -75,7 +75,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
-		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
+		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
 			e.ls = s.refreshReplaced(e.ls, n)
 		}
 		s.styles[n] = e
@@ -146,6 +146,12 @@ func lyHasState(n *html.Node) bool {
 		return true
 	}
 	return false
+}
+
+// lyIsControl reports whether n has a native look, which depends on its
+// state (controlLook).
+func lyIsControl(n *html.Node) bool {
+	return isTag(n, "input", "button", "select", "textarea", "progress", "meter")
 }
 
 func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
@@ -958,12 +964,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 					st.BgColor, st.Color = bg, fg
 				}
 			}
-			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
-			st.MenuList = s.c.cssMenuList(es)
 			if isTag(n, "input", "button", "select", "textarea", "progress", "meter", "iframe", "frame") {
 				st.DarkScheme = c.cssUsedDark(es) // (their look; a frame's canvas)
 			}
+			s.replaced(st, n)
+			st.MenuList = s.c.cssMenuList(es)
 		}
 		if n.Parent != nil && n.Parent.Type == html.DocumentNode {
 			st.DarkScheme = c.cssUsedDark(es) // (the canvas's color)
@@ -1148,6 +1154,8 @@ func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style
 // replaced fills in the data of replaced elements and controls.
 func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 	s.replacedData(st, n)
+	st.Control = s.c.controlLook(n)
+	st.Control.Parts = s.controlParts(st, n)
 	if z := st.Zoom; z != 1 {
 		st.NaturalW, st.NaturalH = st.NaturalW*z, st.NaturalH*z
 	}

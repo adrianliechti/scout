@@ -151,6 +151,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	stale := r.loader.takeMerged()
 	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale
 	images := c.sampleImages(time.Now(), 0)
+	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
 	layoutChanged := tree != r.tree || frames != r.frames || r.selection != selection
 	changed := layoutChanged || images != r.images
@@ -638,6 +639,16 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 			}
 		}
 		h.bool(c.isChecked(n))
+		if isTag(n, "progress", "meter", "input", "img") {
+			// (value, min, max, low, high, optimum, type, alt)
+			for _, a := range n.Attr {
+				h.str(a.Key)
+				h.str(a.Val)
+			}
+			if b := &c.lyState().busy; n.Data == "progress" && len(b.nodes) > 0 {
+				h.f64(b.phase)
+			}
+		}
 	}
 }
 

@@ -259,6 +259,17 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	for _, n := range dropped {
 		move(n)
 	}
+	// controls look otherwise under the mouse
+	for _, pair := range [...][2]*html.Node{{last.key.hovered, st.cacheKey.hovered}, {last.key.pressed, st.cacheKey.pressed}} {
+		for _, n := range pair {
+			if pair[0] == pair[1] {
+				break
+			}
+			if n = c.lookedControl(n); n != nil {
+				move(n)
+			}
+		}
+	}
 	// self: the nodes whose boxes are built anew
 	self := map[*html.Node]bool{}
 	// a control or image is styled again when what it shows may change

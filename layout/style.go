@@ -1090,6 +1090,8 @@ type Style struct {
 	// (appearance: auto, and no author background, border or radius),
 	// or an iframe with the UA's border.
 	NativeAppearance bool
+	// Control is what a form control's native look depends on besides.
+	Control ControlLook
 	// MenuList: a drop-down <select> with a (native or author-styled)
 	// menu list appearance, not appearance: none
 	MenuList bool

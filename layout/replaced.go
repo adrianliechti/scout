@@ -318,7 +318,7 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		}
 		return 13 * z, 13 * z, true, true, 0
 	case "range":
-		return 129 * z, 16 * z, true, true, 0
+		return 129 * z, sliderHeight(st), true, true, 0
 	case "color":
 		return 44 * z, 23 * z, true, true, 0
 	case "image":

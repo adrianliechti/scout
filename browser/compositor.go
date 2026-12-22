@@ -48,24 +48,24 @@ type Compositor struct {
 	workers int
 
 	// the frame before (on the page's event loop)
-	ctx                  *Context
-	gen                  uint64
-	images, canvasImages uint64
-	frames               uint64 // the frames' documents (framesRevision)
-	tree                 *layout.Tree
-	scale                float64
-	tile                 int
-	pw, ph               int // the document's size in device pixels
-	sx, sy               float64
-	dir                  float64   // where the viewport scrolled last: 1 down, -1 up
-	vel                  float64   // how fast it scrolls down (CSS px a second; up: < 0)
-	ty                   float64   // where a frame found it last, on the loop or off it (track)
-	at, moved            time.Time // when the frame before rendered, when one found the viewport scrolled
-	nonce                uint64
-	nextID               int
-	layers               []*compLayer
-	scroll               []Scroller
-	popup                int // the popup's layer (popup.go; 0: none)
+	ctx               *Context
+	gen               uint64
+	images, canvasSig uint64
+	frames            uint64 // the frames' documents (framesRevision)
+	tree              *layout.Tree
+	scale             float64
+	tile              int
+	pw, ph            int // the document's size in device pixels
+	sx, sy            float64
+	dir               float64   // where the viewport scrolled last: 1 down, -1 up
+	vel               float64   // how fast it scrolls down (CSS px a second; up: < 0)
+	ty                float64   // where a frame found it last, on the loop or off it (track)
+	at, moved         time.Time // when the frame before rendered, when one found the viewport scrolled
+	nonce             uint64
+	nextID            int
+	layers            []*compLayer
+	scroll            []Scroller
+	popup             int // the popup's layer (popup.go; 0: none)
 
 	selection paint.TextSelection
 	highlight *paint.Highlight
@@ -463,6 +463,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		Cache:         cp.cache,
 	}
 	images := c.sampleImages(time.Now(), 0)
+	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
 	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
 	relayered := layoutChanged || cp.images != images
@@ -477,9 +478,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if relayered {
 		cp.commits++
 		cp.relayer(c, tree, opt, ts, pw, ph, &f)
-		// The root background can cover tiles outside its box.
-		if sig := canvasImages(c.lyState(), tree); sig != cp.canvasImages {
-			cp.canvasImages = sig
+		// (the canvas's background covers all tiles)
+		if sig := canvasImages(c.lyState(), tree) ^ canvasFill(c.lyState(), tree, f.Background); sig != cp.canvasSig {
+			cp.canvasSig = sig
 			cp.layers[0].damage(image.Rect(0, 0, pw, ph), ts)
 		}
 		if sc := c.scrollers(tree); f.Reset || !slices.Equal(sc, cp.scroll) {
@@ -592,6 +593,36 @@ func (cp *Compositor) track(y float64, now time.Time) {
 
 // devicePixels rounds a length in device pixels up, as paint.Size does.
 func devicePixels(v float64) int { return max(1, int(math.Ceil(v-0.001))) }
+
+// canvasFill signs what fills the canvas: its color, and the box and style
+// of background images. (canvasSig changes with the page's height too.)
+func canvasFill(ly *lyState, t *layout.Tree, bg color.NRGBA) uint64 {
+	h := sigHash{h: 14695981039346656037}
+	h.color(bg)
+	b := t.Root
+	for b != nil {
+		if len(b.Style.BgLayers) > 0 {
+			h.ptr(b.Style)
+			h.rect(b.BorderBox())
+			for _, l := range b.Style.BgLayers {
+				ly.signImage(&h, l.URL)
+			}
+			break
+		}
+		if b != t.Root || b.Style.BgColor.A > 0 {
+			break
+		}
+		var body *layout.Box
+		for _, ch := range b.Children {
+			if ch.Node != nil && ch.Node.Data == "body" {
+				body = ch
+				break
+			}
+		}
+		b = body
+	}
+	return h.h
+}
 
 // canvasBackground is the color of the canvas: the root's background color, or
 // the body's, propagated to it (paint.CanvasColor when it has none).

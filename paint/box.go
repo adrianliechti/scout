@@ -128,8 +128,13 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, false)
 	}
-	if bg && native && b.Node.Data == "select" && b.IsReplaced() {
-		p.fillRounded(dst, o, rad, p.col(controls(st).fill)) // menu lists are white (dark: gray) whatever their background-color
+	var own color.NRGBA
+	filled := false
+	if native && bg {
+		own, filled = nativeFill(b)
+	}
+	if filled {
+		p.fillRounded(dst, o, rad, p.col(own))
 	} else if bg && hasBackground(st) {
 		p.background(dst, b, o, rad, bw)
 	}
@@ -217,24 +222,48 @@ func nativeControl(b *layout.Box) bool {
 // gray, which in the dark color scheme is lighter for text fields and
 // menu lists and the button face's for buttons.
 func nativeBorder(b *layout.Box) color.NRGBA {
-	cc := controls(b.Style)
-	switch n := b.Node; {
-	case n.Data == "button":
-		return cc.button
-	case n.Data == "input":
+	if nativeButton(b.Node) {
+		return controls(b.Style).button
+	}
+	return controls(b.Style).border
+}
+
+// nativeButton reports whether a native control looks like a button.
+func nativeButton(n *html.Node) bool {
+	switch n.Data {
+	case "button":
+		return true
+	case "input":
 		t, _ := attr(n, "type")
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "button", "submit", "reset", "color", "file", "image":
-			return cc.button
+			return true
 		}
 	}
-	return cc.border
+	return false
+}
+
+// nativeFill returns the color the native look of a control fills its box
+// with, and false when that is its background.
+func nativeFill(b *layout.Box) (color.NRGBA, bool) {
+	cc := controls(b.Style)
+	switch {
+	case b.Node.Data == "select":
+		// (whatever the background-color of a menu list)
+		return cc.fill, b.IsReplaced()
+	case nativeButton(b.Node):
+		return cc.buttonFace, true
+	}
+	return cc.fill, b.Style.Control.State&layout.ControlDisabled != 0
 }
 
 // selfPainted reports whether a native control draws its whole look in
 // its content box (checkboxes, sliders, progress bars), so that its CSS
 // background and border are not painted.
 func selfPainted(n *html.Node) bool {
+	if n == nil || n.Namespace != "" {
+		return false
+	}
 	switch n.Data {
 	case "progress", "meter":
 		return true
@@ -637,11 +666,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		cols[i] = p.col(st.BorderCol[i])
 		inner[i] = cols[i]
 		if native {
-			// the native gray, as opaque as the UA's border color (less
-			// for disabled controls)
-			g := nativeBorder(b)
-			g.A = st.BorderCol[i].A
-			cols[i] = p.col(g)
+			cols[i] = p.col(nativeBorder(b))
 			continue
 		}
 		base := st.BorderCol[i]
@@ -712,7 +737,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 				continue
 			}
 			var pa path
-			sidePoly(&pa, o, in, i)
+			sidePoly(&pa, o, in, inRad, i)
 			p.fillPath(dst, &pa, cols[i])
 		}
 		return
@@ -744,7 +769,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		var sm *image.Alpha
 		if !oneRing {
 			var side path
-			sidePoly(&side, o, in, i)
+			sidePoly(&side, o, in, inRad, i)
 			sm = p.maskPath(bounds, &side)
 			mulMask(m, sm)
 		}
@@ -809,31 +834,51 @@ func borderStrip(o frect, bw [4]float64, side int) frect {
 }
 
 // sidePoly adds the trapezoid of a border side between the outer and
-// inner rectangles.
-func sidePoly(pa *path, o, in frect, side int) {
+// inner rectangles. At a rounded inner corner its ends go on along the
+// joins, to the line that cuts the corner off (Blink's
+// ClipBorderSidePolygon).
+func sidePoly(pa *path, o, in frect, rad radii, side int) {
+	tl, tr := miterEnd(o.x0, o.y0, in.x0, in.y0, rad[0], 1, 1), miterEnd(o.x1, o.y0, in.x1, in.y0, rad[1], -1, 1)
+	br, bl := miterEnd(o.x1, o.y1, in.x1, in.y1, rad[2], -1, -1), miterEnd(o.x0, o.y1, in.x0, in.y1, rad[3], 1, -1)
 	switch side {
 	case layout.Top:
 		pa.moveTo(o.x0, o.y0)
 		pa.lineTo(o.x1, o.y0)
-		pa.lineTo(in.x1, in.y0)
-		pa.lineTo(in.x0, in.y0)
+		pa.lineTo(tr[0], tr[1])
+		pa.lineTo(tl[0], tl[1])
 	case layout.Right:
 		pa.moveTo(o.x1, o.y0)
 		pa.lineTo(o.x1, o.y1)
-		pa.lineTo(in.x1, in.y1)
-		pa.lineTo(in.x1, in.y0)
+		pa.lineTo(br[0], br[1])
+		pa.lineTo(tr[0], tr[1])
 	case layout.Bottom:
 		pa.moveTo(o.x1, o.y1)
 		pa.lineTo(o.x0, o.y1)
-		pa.lineTo(in.x0, in.y1)
-		pa.lineTo(in.x1, in.y1)
+		pa.lineTo(bl[0], bl[1])
+		pa.lineTo(br[0], br[1])
 	case layout.Left:
 		pa.moveTo(o.x0, o.y1)
 		pa.lineTo(o.x0, o.y0)
-		pa.lineTo(in.x0, in.y0)
-		pa.lineTo(in.x0, in.y1)
+		pa.lineTo(tl[0], tl[1])
+		pa.lineTo(bl[0], bl[1])
 	}
 	pa.close()
+}
+
+// miterEnd returns where the join of two sides, from the outer corner
+// (ox, oy) through the inner one (ix, iy), ends: at the line between the
+// ends of the inner corner's curve, which goes sx and sy ways from it.
+func miterEnd(ox, oy, ix, iy float64, r [2]float64, sx, sy float64) [2]float64 {
+	if r[0] <= 0 || r[1] <= 0 {
+		return [2]float64{ix, iy}
+	}
+	// (ix, iy) + t (dx, dy) on x/rx + y/ry = 1
+	dx, dy := (ix-ox)*sx, (iy-oy)*sy
+	k := dx/r[0] + dy/r[1]
+	if k <= 0 {
+		return [2]float64{ix, iy}
+	}
+	return [2]float64{ix + sx*dx/k, iy + sy*dy/k}
 }
 
 func mulMask(a, b *image.Alpha) {

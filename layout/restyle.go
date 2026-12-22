@@ -82,6 +82,21 @@ func clearPaint(s *Style) {
 	s.PlaceholderColor = color.NRGBA{}
 	s.CaretColor = color.NRGBA{}
 	s.NativeAppearance = false
+	if p := s.Control.Parts; p != nil {
+		// (a slider's height is its parts')
+		cp := *p
+		for _, st := range []**Style{&cp.Track, &cp.Value} {
+			if *st != nil {
+				s := **st
+				clearPaint(&s)
+				*st = &s
+			}
+		}
+		p = &cp
+		s.Control = ControlLook{Parts: p}
+	} else {
+		s.Control = ControlLook{}
+	}
 	s.DarkScheme = false
 	if s.Transform != nil {
 		s.Transform = &Transform{}

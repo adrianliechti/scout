@@ -30,6 +30,13 @@ type cframe struct {
 	ibot   bool    // the inline start is at the bottom
 	bright bool    // the block start is at the right
 	llbot  bool    // the line-left end of lines is at the bottom (sideways-lr)
+	horiz  bool    // the inline axis is horizontal, from the right with iright
+	iright bool
+}
+
+// newHframe is the frame of a control in the horizontal writing mode.
+func newHframe(st *layout.Style, r frect) cframe {
+	return cframe{r: r, il: r.w(), bl: r.h(), horiz: true, iright: st.RTL}
 }
 
 func newCframe(st *layout.Style, r frect) cframe {
@@ -39,6 +46,12 @@ func newCframe(st *layout.Style, r frect) cframe {
 }
 
 func (f cframe) pt(x, y float64) (float64, float64) {
+	if f.horiz {
+		if f.iright {
+			return f.r.x1 - x, f.r.y0 + y
+		}
+		return f.r.x0 + x, f.r.y0 + y
+	}
 	px, py := f.r.x0+y, f.r.y0+x
 	if f.bright {
 		px = f.r.x1 - y
@@ -103,7 +116,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 		p.vSelect(dst, b, fr)
 		return true
 	case "progress", "meter":
-		p.vBar(dst, b, fr)
+		p.gauge(dst, b, fr)
 		return true
 	case "input":
 	default:
@@ -118,7 +131,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 	case "checkbox", "radio", "color", "image":
 		return false
 	case "range":
-		p.vRange(dst, b, fr)
+		p.slider(dst, b, fr)
 		return true
 	case "file":
 		p.vFile(dst, b, fr)
@@ -238,42 +251,6 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 			}
 			fillRect(clip, cr.snap(), p.col(st.CaretColor))
 		}
-	}
-}
-
-// vRange paints a slider along the inline axis: its minimum at the
-// inline start.
-func (p *painter) vRange(dst *image.RGBA, b *layout.Box, fr cframe) {
-	st := b.Style
-	frac := rangeFraction(b.Node, st)
-	th := 4 * p.zs(st)
-	thumb := 16 * p.zs(st)
-	bc := fr.bl / 2
-	tx := thumb/2 + frac*(fr.il-thumb)
-	cc := controls(b.Style)
-	p.fillRounded(dst, fr.rect(0, bc-th/2, tx, bc+th/2), uniformRadii(th/2), p.col(cc.accent))
-	rest := fr.rect(tx, bc-th/2, fr.il, bc+th/2)
-	p.fillRounded(dst, rest, uniformRadii(th/2), p.col(cc.track))
-	p.strokeRounded(dst, rest, uniformRadii(th/2), p.col(cc.trackBorder), math.Max(1, p.zs(st)))
-	p.fillRounded(dst, fr.rect(tx-thumb/2, bc-thumb/2, tx+thumb/2, bc+thumb/2), uniformRadii(thumb/2), p.col(cc.accent))
-}
-
-// vBar paints a meter or progress bar filling from the inline start.
-func (p *painter) vBar(dst *image.RGBA, b *layout.Box, fr cframe) {
-	n, st := b.Node, b.Style
-	frac, determinate := barFraction(n)
-	r := fr.r
-	rad := uniformRadii(math.Min(r.w()/2, 5*p.zs(st)))
-	cc := controls(b.Style)
-	fill := cc.accent
-	if n.Data == "meter" {
-		fill = cc.meter
-		rad = uniformRadii(math.Min(r.w()/2, 2*p.zs(st)))
-	}
-	p.fillRounded(dst, r, rad, p.col(cc.track))
-	p.strokeRounded(dst, r, rad, p.col(cc.trackBorder), math.Max(1, p.zs(st)))
-	if determinate && frac > 0 {
-		p.fillRounded(dst, fr.rect(0, 0, fr.il*frac, fr.bl), rad, p.col(fill))
 	}
 }
 

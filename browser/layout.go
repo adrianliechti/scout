@@ -34,7 +34,8 @@ type layoutState struct {
 
 // lyState is a document's layout inputs and caches beyond the DOM and CSS.
 type lyState struct {
-	epoch int // bumped when an input changes (scroll offsets, image sizes)
+	busy  busyBars // the progress bars that move
+	epoch int      // bumped when an input changes (scroll offsets, image sizes)
 	// styled is bumped when styles may have changed while the cascade's
 	// inputs did not: effects at another frame, a style-only mutation
 	// (lyAttrOnly). The layout is updated then (lyUpdate).

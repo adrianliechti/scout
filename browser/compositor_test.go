@@ -144,6 +144,43 @@ func (w *testWindow) check(p *Page, what string) {
 	}
 }
 
+// The canvas fills the tiles: they repaint when its color or background
+// changes, though no box does.
+func TestCompositorPageBackground(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><body><p style="color:blue">text`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	for _, src := range []string{
+		``,
+		`document.documentElement.style.colorScheme = 'dark'`,
+		`document.documentElement.style.colorScheme = ''`,
+		`document.body.style.background = 'gold'`,
+		`document.documentElement.style.background = 'teal'`,
+		`document.documentElement.style.background = ''`,
+		`document.body.style.background = 'linear-gradient(red, blue)'`,
+		`document.body.style.height = '90px'`,
+		`document.body.style.cssText = ''`,
+	} {
+		eval(t, p, src+"; 0")
+		f, err := cp.Frame(CompositeOptions{Live: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, "canvas: "+src)
+	}
+	// what changes in a box repaints only that
+	eval(t, p, `document.querySelector('p').style.color = 'red'; 0`)
+	f, err := cp.Frame(CompositeOptions{Live: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := w.apply(f); n == 0 || n > 4 {
+		t.Errorf("%d tiles repainted for a paragraph", n)
+	}
+}
+
 func scrollPage(t *testing.T, p *Page, x, y float64) {
 	t.Helper()
 	if err := p.Do(func(c *Context) { c.ScrollViewportTo(x, y) }); err != nil {
