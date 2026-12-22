@@ -79,6 +79,9 @@ func (c *Context) installNavTimingNatives(n *js.Object) {
 		for _, m := range d.timingMarks {
 			c.passTimingMark(m)
 		}
+		for _, p := range d.paintMarks {
+			c.passPaint(p)
+		}
 		return js.Undefined, nil
 	}))
 }
@@ -101,6 +104,32 @@ func (c *Context) markTiming(name string) {
 	c.timingMarks = append(c.timingMarks, m)
 	for _, w := range c.allWorlds() {
 		w.passTimingMark(m)
+	}
+}
+
+// paintMark is the first frame that showed something (Paint Timing).
+type paintMark struct {
+	name         string
+	paint, shown float64 // when the frame started, and when it was done
+}
+
+// markPaint records a paint of the document for perf.js of its worlds
+// (N.painted).
+func (c *Context) markPaint(p paintMark) {
+	c.paintMarks = append(c.paintMarks, p)
+	for _, w := range c.allWorlds() {
+		w.passPaint(p)
+	}
+}
+
+func (c *Context) passPaint(p paintMark) {
+	if c.disposed || c.nativeIfMade == nil {
+		return
+	}
+	if fn, ok := assertFunction(jsGet(c.nativeIfMade, "painted")); ok {
+		if _, err := fn(js.Undefined, js.Str(p.name), js.Number(p.paint), js.Number(p.shown)); err != nil {
+			c.reportException(err)
+		}
 	}
 }
 

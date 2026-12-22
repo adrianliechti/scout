@@ -16,7 +16,7 @@
   const KEY = N.hiddenSymbol('internal');
   // Methods the animation classes call on each other, out of pages' sight.
   const HID = {};
-  for (const k of ['origin', 'setTiming', 'activeDuration', 'endTime', 'frames', 'timingChanged', 'sync']) HID[k] = N.hiddenSymbol(k);
+  for (const k of ['origin', 'setTiming', 'activeDuration', 'endTime', 'frames', 'timingChanged', 'framesChanged', 'sync', 'pull', 'back', 'backed', 'adopt', 'name']) HID[k] = N.hiddenSymbol(k);
   const fire = (target, ev) => N.dispatchTrusted(target, ev);
   // Event handler IDL attributes (onfoo): the handler takes its place among
   // the listeners when first set, as the HTML spec requires.
@@ -91,7 +91,7 @@
   };
   getter(Document.prototype, 'timeline', function () { return timelineFor(this); });
 
-  const timingDefaults = { delay: 0, endDelay: 0, fill: 'auto', iterationStart: 0, iterations: 1, duration: 'auto', direction: 'normal', easing: 'linear' };
+  const timingDefaults = { delay: 0, direction: 'normal', duration: 'auto', easing: 'linear', endDelay: 0, fill: 'auto', iterationStart: 0, iterations: 1 };
   const fillModes = ['none', 'forwards', 'backwards', 'both', 'auto'];
   const directions = ['normal', 'reverse', 'alternate', 'alternate-reverse'];
   const validEasing = (e) => typeof N.easingAt !== 'function' || !Number.isNaN(N.easingAt(e, 0, false));
@@ -147,8 +147,10 @@
     #timing = Object.assign({}, timingDefaults);
     constructor() { if (new.target === AnimationEffect) illegal(); }
     [HID.setTiming](t) { this.#timing = t; }
-    getTiming() { return Object.assign({}, this.#timing); }
-    updateTiming(t = {}) { this.#timing = normalizeTiming(this.#timing, t); const a = effectAnimation.get(this); if (a) a[HID.timingChanged](); }
+    getTiming() { this[HID.pull](); return Object.assign({}, this.#timing); }
+    updateTiming(t = {}) { this[HID.pull](); this.#timing = normalizeTiming(this.#timing, t); const a = effectAnimation.get(this); if (a) a[HID.timingChanged](); }
+    // [HID.pull] takes what the style changed of a CSS animation's effect.
+    [HID.pull]() { const a = effectAnimation.get(this); if (a) a[HID.pull](); }
     [HID.activeDuration]() {
       const t = this.#timing; const d = t.duration === 'auto' ? 0 : t.duration;
       if (d === 0 || t.iterations === 0) return 0;
@@ -156,12 +158,12 @@
     }
     [HID.endTime]() { const t = this.#timing; return Math.max(t.delay + this[HID.activeDuration]() + t.endDelay, 0); }
     getComputedTiming() {
-      const t = this.#timing;
       const a = effectAnimation.get(this);
       const local = a ? a.currentTime : null;
+      const t = this.#timing;
       const duration = t.duration === 'auto' ? 0 : t.duration;
       const active = this[HID.activeDuration]();
-      const out = Object.assign({}, t, { duration, fill: t.fill === 'auto' ? 'none' : t.fill, endTime: this[HID.endTime](), activeDuration: active, localTime: local, progress: null, currentIteration: null });
+      const out = Object.assign({}, t, { duration, fill: t.fill === 'auto' ? 'none' : t.fill, activeDuration: active, currentIteration: null, endTime: this[HID.endTime](), localTime: local, progress: null });
       if (local !== null) {
         const before = Math.max(Math.min(t.delay, out.endTime), 0);
         const after = Math.max(Math.min(t.delay + active, out.endTime), 0);
@@ -227,9 +229,13 @@
     [HID.frames]() { return this.#keyframes; }
     get composite() { return this.#composite; }
     set composite(v) { this.#composite = String(v); }
-    getKeyframes() { return this.#keyframes.map((k) => Object.assign({}, k)); }
+    getKeyframes() { this[HID.pull](); return this.#keyframes.map((k) => Object.assign({}, k)); }
+    // [HID.adopt] sets the keyframes of a CSS animation or transition.
+    [HID.adopt](frames, pseudo) { this.#keyframes = frames; if (pseudo !== undefined) this.#pseudo = pseudo; }
+    #framesChanged() { const a = effectAnimation.get(this); if (a) { a[HID.framesChanged](); a[HID.sync](); } }
     setKeyframes(kf) {
-      if (kf === null || kf === undefined) { this.#keyframes = []; this.#changed(); return; }
+      this[HID.pull]();
+      if (kf === null || kf === undefined) { this.#keyframes = []; this.#framesChanged(); return; }
       if (!isObj(kf)) throw new TypeError('keyframes must be an object or null');
       let frames;
       if (typeof kf[Symbol.iterator] === 'function') frames = Array.from(kf, (k) => Object.assign({}, k));
@@ -258,7 +264,7 @@
         if (f.composite === undefined) f.composite = 'auto';
       });
       this.#keyframes = frames;
-      this.#changed();
+      this.#framesChanged();
     }
   }
   tag(KeyframeEffect, 'KeyframeEffect');
@@ -291,6 +297,10 @@
     #pendingPlay = false; #pendingPause = false; #pendingTimer = 0;
     #ready; #finished; #previousTime = null; #finishMicrotask = false; #finishTimer = 0;
     #replaceState = 'active';
+    // The style engine runs the animation of a CSSAnimation or CSSTransition
+    // (backed): pull takes its times where it changed them (the gen of what
+    // was taken last), and sync tells it what a script did.
+    #backed = false; #gen = 0; #quiet = false; #controls = false; #retimed = false; #reframed = false; #own = false;
     constructor(effect = null, timeline = undefined) {
       super();
       this.#ready = newDeferred(); this.#ready.resolve(this); this.#ready.settled = true;
@@ -304,6 +314,8 @@
     get effect() { return this.#effect; }
     set effect(e) {
       if (e === this.#effect) return;
+      this.#touch();
+      this.#unback();
       if (this.#effect) effectAnimation.delete(this.#effect);
       this.#effect = e;
       if (e) { const old = effectAnimation.get(e); if (old && old !== this) old.effect = null; effectAnimation.set(e, this); }
@@ -313,6 +325,8 @@
     set timeline(t) {
       if (t !== null && !(t instanceof AnimationTimeline)) throw new TypeError("Failed to set the 'timeline' property on 'Animation': The provided value is not of type 'AnimationTimeline'.");
       if (t === this.#timeline) return;
+      this.#touch();
+      this.#unback();
       const prev = this.currentTime;
       this.#timeline = t;
       if (this.#startTime !== null) this.#holdTime = null;
@@ -320,19 +334,21 @@
       this.#updateFinished(false, false);
     }
     get replaceState() { return this.#replaceState; }
-    get pending() { return this.#pendingPlay || this.#pendingPause; }
-    get ready() { return this.#ready.promise; }
-    get finished() { return this.#finished.promise; }
-    get playbackRate() { return this.#rate; }
+    get pending() { this.#pull(); return this.#pendingPlay || this.#pendingPause; }
+    get ready() { this.#pull(); return this.#ready.promise; }
+    get finished() { this.#pull(); return this.#finished.promise; }
+    get playbackRate() { this.#pull(); return this.#rate; }
     set playbackRate(r) {
+      this.#touch();
       r = Number(r); this.#pendingRate = null;
       const prev = this.currentTime;
       this.#rate = r;
       if (prev !== null) this.currentTime = prev;
       else this[HID.sync]();
     }
-    get startTime() { return this.#startTime; }
+    get startTime() { this.#pull(); return this.#startTime; }
     set startTime(v) {
+      this.#touch();
       const t = v === null || v === undefined ? null : Number(v);
       const tt = this.#timelineTime();
       if (tt === null && t !== null) this.#holdTime = null;
@@ -347,6 +363,7 @@
       this.#updateFinished(true, false);
     }
     get currentTime() {
+      this.#pull();
       if (this.#holdTime !== null) return this.#holdTime;
       return this.#unheldTime();
     }
@@ -355,6 +372,7 @@
         if (this.currentTime !== null) throw new TypeError("Failed to set the 'currentTime' property on 'Animation': currentTime may not be changed from resolved to unresolved");
         return;
       }
+      this.#touch();
       this.#silentSeek(Number(v));
       if (this.#pendingPause) {
         this.#holdTime = Number(v); this.#applyPendingRate(); this.#startTime = null;
@@ -368,6 +386,58 @@
       if (this.#pendingPause || (this.#startTime === null && !this.#pendingPlay)) return 'paused';
       if (ct !== null && ((this.#effRate() > 0 && ct >= this.#end()) || (this.#effRate() < 0 && ct <= 0))) return 'finished';
       return 'running';
+    }
+    [HID.back](gen) { this.#backed = true; this.#gen = gen; this.#pull(); }
+    [HID.backed]() { return this.#backed; }
+    [HID.pull]() { this.#pull(); }
+    [HID.framesChanged]() { this.#touch(); this.#reframed = true; }
+    #pull() {
+      if (!this.#backed || this.#quiet) return;
+      const s = N.cssAnimState(this, this.#gen, this.#own);
+      if (s === undefined) return;
+      const [gen, start, hold, rate, pending, gone, timing, frames] = s;
+      this.#gen = gen;
+      this.#quiet = true;
+      if (timing) { this.#effect[HID.setTiming](timing); this.#effect[HID.adopt](frames); }
+      if (gone) this.#backed = false;
+      if (gone === 1) {
+        // (its style has it no more)
+        this.cancel();
+        this.#quiet = false;
+        return;
+      }
+      clearTimeout(this.#pendingTimer);
+      if (gone) {
+        if (this.#startTime === null) this.#startTime = this.#timelineTime() - this.#end() / this.#rate;
+        this.#holdTime = this.#end();
+        this.#pendingPlay = this.#pendingPause = false;
+      } else {
+        this.#rate = rate; this.#pendingRate = null;
+        this.#startTime = start === null ? null : start - timelineOrigin.get(this.#timeline);
+        this.#holdTime = hold;
+        this.#pendingPlay = pending === 1; this.#pendingPause = pending === 2;
+        const ct = this.#unheldTime();
+        if (hold === null && ct !== null && rate > 0 && ct >= this.#end()) this.#holdTime = this.#end();
+      }
+      if (pending) {
+        this.#newReady();
+        this.#pendingTimer = task(() => this.#pull());
+      } else this.#resolveReady();
+      this.#updateFinished(false, false);
+      this.#quiet = false;
+    }
+    // #touch is called where a script changes the animation: the engine
+    // starts one that is pending by itself no more.
+    #touch() {
+      if (!this.#backed) return;
+      this.#pull();
+      this.#own = true;
+      if (this.pending) this.#schedulePending();
+    }
+    #unback() {
+      if (!this.#backed) return;
+      N.cssAnimSync(this, null, null, 1, true, null, null);
+      this.#backed = false;
     }
     #effRate() { return this.#pendingRate !== null ? this.#pendingRate : this.#rate; }
     #end() { return this.#effect ? this.#effect[HID.endTime]() : 0; }
@@ -425,7 +495,13 @@
       const end = this.#end();
       let wait;
       if (this.#rate > 0) { if (end === Infinity) return; wait = (end - ct) / this.#rate; } else wait = ct / -this.#rate;
-      this.#finishTimer = task(() => this.#updateFinished(false, false), Math.max(0, wait) + 1);
+      this.#finishTimer = task(() => {
+        this.#pull();
+        const q = this.#quiet;
+        this.#quiet = true; // (nothing a script did)
+        this.#updateFinished(false, false);
+        this.#quiet = q;
+      }, Math.max(0, wait) + 1);
     }
     #updateFinished(didSeek, sync) {
       const unconstrained = didSeek ? this.currentTime : this.#unheldTime();
@@ -459,7 +535,7 @@
       }
       this.#scheduleFinishCheck();
     }
-    play() { this.#play(true); }
+    play() { this.#touch(); this.#controls = true; this.#play(true); }
     #play(autoRewind) {
       const abortedPause = this.#pendingPause;
       let hasPendingReady = false;
@@ -479,11 +555,12 @@
       if (this.#holdTime === null && seek === null && !abortedPause && this.#pendingRate === null) return;
       if (!hasPendingReady) this.#newReady();
       this.#pendingPlay = true;
-      allAnimations.add(this);
+      if (!this.#backed) allAnimations.add(this);
       this.#schedulePending();
       this.#updateFinished(false, false);
     }
     pause() {
+      this.#touch(); this.#controls = true;
       if (this.#pendingPause) return;
       if (this.playState === 'paused') return;
       let seek = null;
@@ -497,11 +574,12 @@
       if (seek !== null) this.#holdTime = seek;
       if (this.#pendingPlay) this.#pendingPlay = false; else this.#newReady();
       this.#pendingPause = true;
-      allAnimations.add(this);
+      if (!this.#backed) allAnimations.add(this);
       this.#schedulePending();
       this.#updateFinished(false, false);
     }
     finish() {
+      this.#touch();
       const rate = this.#effRate(); const end = this.#end();
       if (rate === 0 || (rate > 0 && end === Infinity)) throw domErr("Failed to execute 'finish' on 'Animation': Cannot finish Animation with a playbackRate of 0 or an infinite target effect end.", 'InvalidStateError');
       this.#applyPendingRate();
@@ -518,6 +596,7 @@
       this.#updateFinished(true, true);
     }
     cancel() {
+      this.#touch();
       if (this.playState !== 'idle') {
         if (this.#pendingPlay || this.#pendingPause) {
           this.#pendingPlay = this.#pendingPause = false; clearTimeout(this.#pendingTimer);
@@ -539,6 +618,7 @@
       this[HID.sync]();
     }
     reverse() {
+      this.#touch(); this.#controls = true;
       const tt = this.#timelineTime();
       if (tt === null && this.#timeline !== null) throw domErr("Failed to execute 'reverse' on 'Animation': Cannot reverse an animation with no active timeline.", 'InvalidStateError');
       const original = this.#effRate();
@@ -549,6 +629,7 @@
     }
     updatePlaybackRate(rate) {
       rate = Number(rate);
+      this.#touch();
       const state = this.playState;
       this.#pendingRate = rate;
       if (this.pending) return;
@@ -567,17 +648,26 @@
       if (!target) return;
       if (!target.isConnected) throw domErr("Failed to execute 'commitStyles' on 'Animation': Target element is not rendered.", 'InvalidStateError');
       if (typeof N.animValues !== 'function') return;
-      this[HID.sync](true);
+      if (!this.#backed) this[HID.sync](true);
       const values = N.animValues(this);
       this[HID.sync]();
       for (const [name, value] of values) target.style.setProperty(name, value);
     }
-    [HID.timingChanged]() { this.#updateFinished(false, false); }
+    [HID.timingChanged]() { this.#touch(); this.#retimed = true; this.#updateFinished(false, false); }
     // [HID.sync] hands the effect's current keyframes, timing and play state
     // to the style engine, which samples it whenever styles are read.
     [HID.sync](keep) {
       if (typeof N.animSync !== 'function') return;
       const e = this.#effect;
+      if (this.#backed) {
+        if (this.#quiet) return;
+        const idle = this.playState === 'idle';
+        const t = this.#retimed ? Object.assign(e.getTiming(), e.getTiming().duration === 'auto' ? { duration: 0 } : {}) : null;
+        const start = this.#startTime === null || idle ? null : this.#startTime + timelineOrigin.get(this.#timeline);
+        const gen = N.cssAnimSync(this, start, idle ? null : this.#holdTime, this.#rate, this.#controls, t, this.#reframed ? framesForEngine(e[HID.frames]()) : null);
+        if (gen < 0) this.#backed = false; else this.#gen = gen;
+        return;
+      }
       const target = e instanceof KeyframeEffect ? e.target : null;
       const state = target ? this.playState : 'idle';
       if (!target || state === 'idle' || (!keep && state === 'finished' && e.getComputedTiming().progress === null)) {
@@ -599,6 +689,48 @@
   tag(Animation, 'Animation');
   handlers(Animation, ['finish', 'cancel', 'remove']);
 
+  // The animations and transitions of style sheets. Only the engine makes
+  // their objects, once a script asks for them.
+  class CSSAnimation extends Animation {
+    #name;
+    constructor() {
+      if (arguments[0] !== KEY) throw new TypeError("Failed to construct 'CSSAnimation': Illegal constructor");
+      super(arguments[1], arguments[2]);
+      this.#name = arguments[3];
+    }
+    get animationName() { return this.#name; }
+  }
+  tag(CSSAnimation, 'CSSAnimation');
+  class CSSTransition extends Animation {
+    #name;
+    constructor() {
+      if (arguments[0] !== KEY) throw new TypeError("Failed to construct 'CSSTransition': Illegal constructor");
+      super(arguments[1], arguments[2]);
+      this.#name = arguments[3];
+    }
+    get transitionProperty() { return this.#name; }
+  }
+  tag(CSSTransition, 'CSSTransition');
+  let hooked = false;
+  const styleAnimations = (node, deep) => {
+    if (typeof N.cssAnimList !== 'function') return [];
+    const fresh = [];
+    const out = N.cssAnimList(node, deep).map((r, i) => {
+      if (!Array.isArray(r)) return r;
+      const [transition, name, target, pseudo, timing, frames] = r;
+      const effect = new KeyframeEffect(target, null);
+      effect[HID.setTiming](timing);
+      effect[HID.adopt](frames, pseudo);
+      const a = new (transition ? CSSTransition : CSSAnimation)(KEY, effect, timelineFor(target.ownerDocument), name);
+      N.cssAnimBind(i, a);
+      fresh.push(a);
+      return a;
+    });
+    if (fresh.length && !hooked) { hooked = true; N.cssAnimHook((a) => a[HID.pull]()); }
+    for (const a of fresh) a[HID.back](0);
+    return out;
+  };
+
   define(Element.prototype, 'animate', function animate(keyframes, options) {
     const effect = new KeyframeEffect(this, keyframes, options);
     const anim = new Animation(effect, timelineFor(this.ownerDocument || document));
@@ -618,20 +750,20 @@
   define(Element.prototype, 'getAnimations', function getAnimations(opts) {
     // a pseudo-element's animations are in the element's subtree (Chrome)
     const el = this; const subtree = !!(opts && opts.subtree);
-    return animationsFor((t, pseudo) => (t === el && !pseudo) || (subtree && el.contains(t)));
+    return [...styleAnimations(el, subtree).filter(relevant), ...animationsFor((t, pseudo) => (t === el && !pseudo) || (subtree && el.contains(t)))];
   });
   define(Document.prototype, 'getAnimations', function getAnimations() {
     const doc = this;
-    return animationsFor((t) => t.ownerDocument === doc && t.isConnected);
+    return [...styleAnimations(doc, true).filter(relevant), ...animationsFor((t) => t.getRootNode() === doc)];
   });
   if (typeof ShadowRoot !== 'undefined') {
     define(ShadowRoot.prototype, 'getAnimations', function getAnimations() {
       const root = this;
-      return animationsFor((t) => t.getRootNode() === root);
+      return [...styleAnimations(root, true).filter(relevant), ...animationsFor((t) => t.getRootNode() === root)];
     });
   }
   for (const [n, c] of [['AnimationTimeline', AnimationTimeline], ['DocumentTimeline', DocumentTimeline], ['AnimationEffect', AnimationEffect],
-    ['KeyframeEffect', KeyframeEffect], ['Animation', Animation], ['AnimationPlaybackEvent', AnimationPlaybackEvent]]) defineGlobal(n, c);
+    ['KeyframeEffect', KeyframeEffect], ['Animation', Animation], ['CSSAnimation', CSSAnimation], ['CSSTransition', CSSTransition], ['AnimationPlaybackEvent', AnimationPlaybackEvent]]) defineGlobal(n, c);
 
   // ---------------------------------------------------------------- Prioritized Task Scheduling
   const PRIORITIES = ['user-blocking', 'user-visible', 'background'];

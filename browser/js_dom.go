@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unsafe"
+	"weak"
 
 	"golang.org/x/net/html/atom"
 
@@ -346,6 +347,33 @@ func (c *Context) liveCollection(compute func() []*html.Node) js.Value {
 // tree only: an attribute that changes leaves it as it is.
 func (c *Context) treeCollection(compute func() []*html.Node) js.Value {
 	return c.listOf("HTMLCollection", &listObject{c: c, compute: compute, live: true, named: true, tree: true})
+}
+
+// keptCollection returns the live collection a node's method gave before for
+// the same argument, while a script holds it, as Chrome does.
+func (c *Context) keptCollection(this js.Value, kind, arg string, create func() js.Value) js.Value {
+	o := this.Object()
+	if o == nil || len(arg) > 256 {
+		return create()
+	}
+	kept := c.keptLists.Get(o)
+	key := kind + "\x00" + arg
+	if l := kept[key].Value(); l != nil {
+		return l.Value()
+	}
+	v := create()
+	if kept == nil {
+		kept = map[string]weak.Pointer[js.Object]{}
+		c.keptLists.Set(o, kept)
+	} else if len(kept) >= 32 {
+		for k, p := range kept {
+			if p.Value() == nil {
+				delete(kept, k)
+			}
+		}
+	}
+	kept[key] = weak.Make(v.Object())
+	return v
 }
 
 // listItems returns the nodes of a list object.
@@ -1133,7 +1161,10 @@ func (c *Context) installDOMClasses() {
 			continue // Chrome's DocumentFragment has no getElementsBy*
 		}
 		cl.method("getElementsByTagName", func(call *js.Call) (js.Value, error) {
-			return c.treeCollection(getElementsByTagName(c.thisNode(call.This()), call.String(0))), nil
+			name := call.String(0)
+			return c.keptCollection(call.This(), "tag", name, func() js.Value {
+				return c.treeCollection(getElementsByTagName(c.thisNode(call.This()), name))
+			}), nil
 		})
 		cl.method("getElementsByTagNameNS", func(call *js.Call) (js.Value, error) {
 			nsArg0 := call.Arg(0)
@@ -1144,14 +1175,23 @@ func (c *Context) installDOMClasses() {
 			}
 			local := call.String(1)
 			root := c.thisNode(call.This())
-			return c.treeCollection(func() []*html.Node {
-				return findAll(root, func(n *html.Node) bool {
-					return (anyNS || n.Namespace == ns) && (local == "*" || elementLocalName(n) == local)
+			key := ns + " " + local
+			if anyNS {
+				key = "* " + local
+			}
+			return c.keptCollection(call.This(), "ns", key, func() js.Value {
+				return c.treeCollection(func() []*html.Node {
+					return findAll(root, func(n *html.Node) bool {
+						return (anyNS || n.Namespace == ns) && (local == "*" || elementLocalName(n) == local)
+					})
 				})
 			}), nil
 		})
 		cl.method("getElementsByClassName", func(call *js.Call) (js.Value, error) {
-			return c.liveCollection(getElementsByClassName(c.thisNode(call.This()), call.String(0))), nil
+			names := call.String(0)
+			return c.keptCollection(call.This(), "class", names, func() js.Value {
+				return c.liveCollection(getElementsByClassName(c.thisNode(call.This()), names))
+			}), nil
 		})
 	}
 	for _, cl := range []*class{document, frag} {
@@ -2479,8 +2519,10 @@ func (c *Context) installDocument(document *class) {
 	document.method("getElementsByName", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
 		d := docOf(call.This())
-		return c.newList("NodeList", true, false, func() []*html.Node {
-			return findAll(d, func(n *html.Node) bool { return n.Namespace == "" && attr(n, "name") == name })
+		return c.keptCollection(call.This(), "name", name, func() js.Value {
+			return c.newList("NodeList", true, false, func() []*html.Node {
+				return findAll(d, func(n *html.Node) bool { return n.Namespace == "" && attr(n, "name") == name })
+			})
 		}), nil
 	})
 	document.method("elementFromPoint", func(call *js.Call) (js.Value, error) {

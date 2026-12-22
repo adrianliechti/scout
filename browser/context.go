@@ -125,6 +125,10 @@ type docState struct {
 	mimeType  string
 	disposed  bool
 
+	paintMarks []paintMark // the first frames a window showed (timePaint)
+
+	iterationEvents bool // someone listens for animationiteration (cssAnimListen)
+
 	// viewReads counts the reads of the viewport's size, and of what was
 	// computed from it, by the values of styles (css_viewport.go)
 	viewReads uint64
@@ -196,6 +200,7 @@ type docState struct {
 	ranges                  *rangeState // live ranges and the selection (range.go)
 	childLists              js.ObjectMap[js.Value]
 	childrenLists           js.ObjectMap[js.Value]
+	keptLists               js.ObjectMap[map[string]weak.Pointer[js.Object]] // keptCollection
 	cdata                   nodeMap[bool]
 	piTarget                nodeMap[string]
 	nodeDocs                nodeMap[*html.Node]

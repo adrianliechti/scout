@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -512,11 +513,53 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
 		c.page.frameCost = (c.page.frameCost + float64(cost)/float64(time.Millisecond)) / 2
 	}
+	if o.Live && relayered && len(jobs) > 0 && len(c.paintMarks) < 2 {
+		cp.timePaint(c, tree, opt, start)
+	}
 	cp.last = f.metrics()
 	if o.Window != nil {
 		cp.snapshot(c, tree, opt)
 	}
 	return f, nil
+}
+
+// timePaint reports the first frame that shows something of the page, and
+// the first that shows content of it (Paint Timing's first-paint and
+// first-contentful-paint).
+func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options, start time.Time) {
+	something, content := false, false
+	for _, it := range tree.DisplayList() {
+		b := it.Box
+		if b == nil || b.Style == nil {
+			continue
+		}
+		switch it.Kind {
+		case layout.ItemText:
+			content = strings.TrimSpace(b.Frags[it.Frag].Text) != ""
+		case layout.ItemReplaced:
+			content = b.Node != nil && opt.Image != nil && opt.Image(b.Node) != nil
+			something = true
+		case layout.ItemBox, layout.ItemInline:
+			something = something || b.Style.BgColor.A > 0 || len(b.Style.BgLayers) > 0 || b.Border != [4]float64{}
+		}
+		if content {
+			break
+		}
+	}
+	if !something && !content {
+		return
+	}
+	began := float64(start.Sub(c.timeOrigin).Microseconds()/100) / 10
+	if len(c.paintMarks) == 0 {
+		c.markPaint(paintMark{"first-paint", began, c.now()})
+	}
+	if content {
+		shown := c.now()
+		if len(c.paintMarks) == 1 && c.paintMarks[0].paint == began {
+			shown = c.paintMarks[0].shown
+		}
+		c.markPaint(paintMark{"first-contentful-paint", began, shown})
+	}
 }
 
 // track follows the viewport's scrolling, to paint ahead of it: y is

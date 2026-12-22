@@ -51,6 +51,7 @@ type eventState struct {
 	dispatching      bool
 	initialized      bool
 	passiveListener  bool
+	legacy           bool // typ is the legacy type for now (prefixedEvents)
 	path             []evPathEntry
 	fields           map[string]js.Value
 	class            string
@@ -853,6 +854,7 @@ func (c *Context) targetOf(this js.Value) *js.Object {
 func (c *Context) addEventListener(target *js.Object, typv, fn, options js.Value) {
 	typ := toStr(typv)
 	c.cvListen(typ)
+	c.cssAnimListen(typ)
 	l := &listener{typ: typ, fn: fn}
 	var signal *js.Object
 	passiveSet := false
@@ -1340,12 +1342,14 @@ func (c *Context) invokeOwnListeners(t *js.Object, ev *js.Object, es *eventState
 		c.ensureHandlerSlot(t, es.typ)
 	}
 	ls := append([]*listener(nil), c.listeners.Get(t)...)
+	found := false
 	for _, l := range ls {
-		if l.removed || l.typ != es.typ || l.capture != capture {
+		if l.removed || l.capture != capture || l.typ != es.typ && !(l.handler && es.legacy && strings.EqualFold(l.typ, es.typ)) {
 			continue
 		}
+		found = true
 		if l.handler {
-			c.callEventHandler(t, ev, es)
+			c.callEventHandler(t, ev, es, l.typ)
 		} else {
 			if l.once {
 				c.removeListener(t, l)
@@ -1358,6 +1362,21 @@ func (c *Context) invokeOwnListeners(t *js.Object, ev *js.Object, es *eventState
 			return
 		}
 	}
+	// listeners for an event's old name get it where none wait for its own
+	if old := prefixedEvents[es.typ]; old != "" && !found && es.trusted {
+		typ := es.typ
+		es.typ, es.legacy = old, true
+		c.invokeOwnListeners(t, ev, es, capture)
+		es.typ, es.legacy = typ, false
+	}
+}
+
+// prefixedEvents are the legacy types of events (DOM §2.9, inner invoke).
+var prefixedEvents = map[string]string{
+	"animationend":       "webkitAnimationEnd",
+	"animationiteration": "webkitAnimationIteration",
+	"animationstart":     "webkitAnimationStart",
+	"transitionend":      "webkitTransitionEnd",
 }
 
 func (c *Context) callListener(t *js.Object, ev *js.Object, fnv js.Value) {
@@ -1382,8 +1401,8 @@ func (c *Context) callListener(t *js.Object, ev *js.Object, fnv js.Value) {
 
 // callEventHandler runs t's event handler for the event (HTML "the event
 // handler processing algorithm").
-func (c *Context) callEventHandler(t *js.Object, ev *js.Object, es *eventState) {
-	h := c.eventHandler(t, es.typ)
+func (c *Context) callEventHandler(t *js.Object, ev *js.Object, es *eventState, typ string) {
+	h := c.eventHandler(t, typ)
 	if h.IsUndefined() {
 		return
 	}
@@ -1675,6 +1694,7 @@ func (c *Context) activateHandler(t *js.Object, typ string, front bool) {
 	if c.handlerSlot(t, typ) != nil {
 		return
 	}
+	c.cssAnimListen(typ)
 	l := &listener{typ: typ, handler: true}
 	if front {
 		c.listeners.Set(t, append([]*listener{l}, c.listeners.Get(t)...))

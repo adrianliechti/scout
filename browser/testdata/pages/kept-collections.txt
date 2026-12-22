@@ -1,0 +1,27 @@
+document tag true
+document tag * true
+document ns true
+document class true
+document name true
+element tag true
+element ns true
+element class true
+children true
+childNodes true
+querySelectorAll false
+other element false
+other name false
+tag and class false
+live 2 3 true
+[object XMLSerializer]
+[object DOMParser]
+[object TreeWalker]
+[object NodeIterator]
+navigation name,entryType,startTime,duration,navigationId,initiatorType,deliveryType,nextHopProtocol,renderBlockingStatus,contentType,contentEncoding,workerStart,workerRouterEvaluationStart,workerCacheLookupStart,workerMatchedRouterSource,workerFinalRouterSource,workerMatchedSourceType,workerFinalSourceType,redirectStart,redirectEnd,fetchStart,domainLookupStart,domainLookupEnd,connectStart,secureConnectionStart,connectEnd,requestStart,responseStart,firstInterimResponseStart,finalResponseHeadersStart,responseEnd,transferSize,encodedBodySize,decodedBodySize,responseStatus,serverTiming,unloadEventStart,unloadEventEnd,domInteractive,domContentLoadedEventStart,domContentLoadedEventEnd,domComplete,loadEventStart,loadEventEnd,type,redirectCount,activationStart,criticalCHRestart,notRestoredReasons,confidence
+visibility-state name,entryType,startTime,duration,navigationId
+mark name,entryType,startTime,duration,navigationId
+measure name,entryType,startTime,duration,navigationId
+one navigation 1 number
+PerformanceEntry name,entryType,startTime,duration,navigationId,toJSON,constructor
+PerformanceResourceTiming initiatorType,nextHopProtocol,deliveryType,workerStart,redirectStart,redirectEnd,fetchStart,domainLookupStart,domainLookupEnd,connectStart,connectEnd,secureConnectionStart,requestStart,responseStart,responseEnd,transferSize,encodedBodySize,decodedBodySize,serverTiming,renderBlockingStatus,responseStatus,contentType,contentEncoding,finalResponseHeadersStart,firstInterimResponseStart,toJSON,workerRouterEvaluationStart,workerCacheLookupStart,workerMatchedSourceType,workerFinalSourceType,workerMatchedRouterSource,workerFinalRouterSource,constructor
+PerformanceNavigationTiming unloadEventStart,unloadEventEnd,domInteractive,domContentLoadedEventStart,domContentLoadedEventEnd,domComplete,loadEventStart,loadEventEnd,type,redirectCount,confidence,criticalCHRestart,activationStart,toJSON,constructor,notRestoredReasons

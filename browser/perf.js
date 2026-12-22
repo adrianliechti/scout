@@ -35,23 +35,27 @@
       Object.defineProperty(cls.prototype, n, { get() { return fn(rec(this), n); }, enumerable: true, configurable: true });
     }
   };
+  const baseNames = ['name', 'entryType', 'startTime', 'duration', 'navigationId'];
+  // the document's navigation, a number that means nothing else
+  const navigationId = 100 + Math.floor(Math.random() * 9900);
   class PerformanceEntry {
     constructor(k) { if (k !== KEY) illegal(); }
     get name() { return rec(this).name; }
     get entryType() { return rec(this).entryType; }
     get startTime() { return rec(this).startTime; }
     get duration() { const r = rec(this); return typeof r.duration === 'function' ? r.duration() : r.duration; }
+    get navigationId() { rec(this); return navigationId; }
     toJSON() {
       const chain = [];
       for (let p = Object.getPrototypeOf(this); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) chain.unshift(p);
       const out = {};
-      for (const n of ['name', 'entryType', 'startTime', 'duration']) out[n] = this[n];
+      for (const n of baseNames) out[n] = this[n];
       for (const p of chain) for (const n of jsonNames.get(p) || []) if (!(n in out)) out[n] = this[n];
       return out;
     }
   }
   const jsonNames = new Map();
-  for (const n of ['name', 'entryType', 'startTime', 'duration']) {
+  for (const n of baseNames) {
     Object.defineProperty(PerformanceEntry.prototype, n, { enumerable: true });
   }
   tag(PerformanceEntry, 'PerformanceEntry');
@@ -83,7 +87,6 @@
     get detail() { return rec(this).detail; }
   }
   Object.defineProperty(PerformanceMark.prototype, 'detail', { enumerable: true });
-  jsonNames.set(PerformanceMark.prototype, ['detail']);
   tag(PerformanceMark, 'PerformanceMark');
 
   class PerformanceMeasure extends PerformanceEntry {
@@ -91,52 +94,60 @@
     get detail() { return rec(this).detail; }
   }
   Object.defineProperty(PerformanceMeasure.prototype, 'detail', { enumerable: true });
-  jsonNames.set(PerformanceMeasure.prototype, ['detail']);
   tag(PerformanceMeasure, 'PerformanceMeasure');
   const newEntry = (cls, r) => { const e = new cls(KEY); S.set(e, r); return e; };
 
-  const resourceNames = ['initiatorType', 'deliveryType', 'nextHopProtocol', 'workerStart', 'redirectStart', 'redirectEnd',
-    'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart',
-    'requestStart', 'firstInterimResponseStart', 'finalResponseHeadersStart', 'responseStart', 'responseEnd',
-    'transferSize', 'encodedBodySize', 'decodedBodySize', 'responseStatus', 'renderBlockingStatus', 'contentType',
-    'contentEncoding'];
+  // (in the order of toJSON)
+  const resourceNames = ['initiatorType', 'deliveryType', 'nextHopProtocol', 'renderBlockingStatus', 'contentType',
+    'contentEncoding', 'workerStart', 'workerRouterEvaluationStart', 'workerCacheLookupStart', 'workerMatchedRouterSource',
+    'workerFinalRouterSource', 'workerMatchedSourceType', 'workerFinalSourceType', 'redirectStart', 'redirectEnd', 'fetchStart',
+    'domainLookupStart', 'domainLookupEnd', 'connectStart', 'secureConnectionStart', 'connectEnd', 'requestStart',
+    'responseStart', 'firstInterimResponseStart', 'finalResponseHeadersStart', 'responseEnd', 'transferSize',
+    'encodedBodySize', 'decodedBodySize', 'responseStatus', 'serverTiming'];
+  // no service worker answers a page of scout's
+  const noWorker = { workerMatchedRouterSource: '', workerFinalRouterSource: '', workerMatchedSourceType: '', workerFinalSourceType: '' };
+  const ownToJSON = (cls) => Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { rec(this); return PerformanceEntry.prototype.toJSON.call(this); } }.toJSON, writable: true, enumerable: true, configurable: true });
   class PerformanceResourceTiming extends PerformanceEntry {
     constructor(k) { if (k !== KEY) illegal(); super(KEY); }
     get serverTiming() { rec(this); return []; }
   }
-  getters(PerformanceResourceTiming, resourceNames, (r, n) => (typeof r[n] === 'function' ? r[n]() : r[n] ?? 0));
+  getters(PerformanceResourceTiming, resourceNames.filter((n) => n !== 'serverTiming'),
+    (r, n) => (typeof r[n] === 'function' ? r[n]() : r[n] ?? noWorker[n] ?? 0));
+  Object.defineProperty(PerformanceResourceTiming.prototype, 'serverTiming', { enumerable: true });
+  ownToJSON(PerformanceResourceTiming);
   jsonNames.set(PerformanceResourceTiming.prototype, resourceNames);
   tag(PerformanceResourceTiming, 'PerformanceResourceTiming');
 
   const navNames = ['unloadEventStart', 'unloadEventEnd', 'domInteractive', 'domContentLoadedEventStart',
     'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'type', 'redirectCount',
-    'activationStart', 'criticalCHRestart'];
+    'activationStart', 'criticalCHRestart', 'notRestoredReasons', 'confidence'];
   class PerformanceNavigationTiming extends PerformanceResourceTiming {
     constructor(k) { if (k !== KEY) illegal(); super(KEY); }
   }
-  getters(PerformanceNavigationTiming, navNames, (r, n) => r[n] ?? 0);
+  getters(PerformanceNavigationTiming, navNames, (r, n) => (n === 'notRestoredReasons' ? null : n === 'confidence' ? confidence() : r[n] ?? 0));
+  ownToJSON(PerformanceNavigationTiming);
   jsonNames.set(PerformanceNavigationTiming.prototype, navNames);
   tag(PerformanceNavigationTiming, 'PerformanceNavigationTiming');
 
   // ---------------------------------------------------------------- other entry types
-  // The interfaces of Chrome's other entry types. Scout does not time its paints, so
-  // no paint, largest-contentful-paint, layout-shift, long task or
-  // animation frame entry is made (no timing is made up); the
-  // visibility-state entries of the page are.
+  // The interfaces of Chrome's other entry types. A page that a window
+  // shows has the paint entries of its first frames (N.painted), any page
+  // its visibility-state entries. No largest-contentful-paint, layout-shift,
+  // long task or animation frame entry is made (no timing is made up).
   const entryClass = (name, names, parent = PerformanceEntry) => {
     const cls = { [name]: class extends parent { constructor(k) { if (k !== KEY) illegal(); super(KEY); } } }[name];
     getters(cls, names, (r, n) => r[n]);
     if (names.length) {
       jsonNames.set(cls.prototype, names);
-      Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { rec(this); return PerformanceEntry.prototype.toJSON.call(this); } }.toJSON, writable: true, enumerable: true, configurable: true });
+      ownToJSON(cls);
     }
     tag(cls, name);
     return cls;
   };
   const plainClass = (name, names) => {
-    const cls = { [name]: class { constructor() { illegal(); } } }[name];
-    for (const n of names) Object.defineProperty(cls.prototype, n, { get: { get [n]() { throw new TypeError('Illegal invocation'); } }.__lookupGetter__(n), enumerable: true, configurable: true });
-    Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { throw new TypeError('Illegal invocation'); } }.toJSON, writable: true, enumerable: true, configurable: true });
+    const cls = { [name]: class { constructor(k) { if (k !== KEY) illegal(); } } }[name];
+    for (const n of names) Object.defineProperty(cls.prototype, n, { get: { get [n]() { return rec(this)[n]; } }.__lookupGetter__(n), enumerable: true, configurable: true });
+    Object.defineProperty(cls.prototype, 'toJSON', { value: { toJSON() { const o = {}; for (const n of names) o[n] = this[n]; return o; } }.toJSON, writable: true, enumerable: true, configurable: true });
     tag(cls, name);
     return cls;
   };
@@ -156,6 +167,21 @@
   } : {};
   // workers time resources too
   entryClasses.PerformanceServerTiming = plainClass('PerformanceServerTiming', ['name', 'duration', 'description']);
+  // how far to trust the navigation's times: scout never randomizes them
+  let trust = null;
+  function confidence() {
+    if (!trust) trust = newEntry(entryClasses.PerformanceTimingConfidence, { randomizedTriggerRate: 0, value: 'high' });
+    return trust;
+  }
+  // a frame of the page was shown (compositor.go)
+  const paints = [];
+  if (isWindow) {
+    N.painted = (name, paintTime, presentationTime) => {
+      const e = newEntry(entryClasses.PerformancePaintTiming, { name, entryType: 'paint', startTime: presentationTime, duration: 0, paintTime, presentationTime });
+      paints.push(e);
+      queueEntry(e);
+    };
+  }
   const visibilityEntry = (startTime) => newEntry(entryClasses.VisibilityStateEntry, { name: G.document.visibilityState, entryType: 'visibility-state', startTime, duration: 0 });
   const visibilities = isWindow ? [visibilityEntry(0)] : [];
   // the page was hidden or shown (rendering.go)
@@ -447,6 +473,7 @@
     if (t === 'resource') return resources.slice();
     if (t === 'mark' || t === 'measure') return userTiming.filter((e) => rec(e).entryType === t);
     if (t === 'visibility-state') return visibilities.slice();
+    if (t === 'paint') return paints.slice();
     return [];
   }
 
@@ -525,7 +552,7 @@
     },
     getEntries() {
       syncResources();
-      return byStart([...(isWindow ? [navEntry, ...visibilities] : []), ...userTiming, ...resources]);
+      return byStart([...(isWindow ? [navEntry, ...visibilities, ...paints] : []), ...userTiming, ...resources]);
     },
     getEntriesByType(type) {
       return byStart(entriesOfType(String(type)));
