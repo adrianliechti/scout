@@ -153,6 +153,15 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		return e.ls
 	}
 	es := s.c.cssStyleOf(n, pseudo)
+	if pseudo == "backdrop" {
+		s.c.ly.backdrops = true
+		ls := s.compute(es, n, pseudo)
+		if e, ok := s.oldPseudo[k]; ok && ls != nil && e.ls != nil && ls.Equal(e.ls) {
+			ls = e.ls
+		}
+		s.pseudo[k] = lyEntry{es, ls}
+		return ls
+	}
 	if e, ok := s.oldPseudo[k]; ok && e.es == es {
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && e.ls.ContentImage != "" {

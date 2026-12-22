@@ -18,29 +18,30 @@ type htmlState struct {
 	hasOverride    nodeMap[bool]
 	// selInit has the selects whose selectedness was set up, with the one
 	// option it left selected, if it did.
-	selInit       nodeMap[*html.Node]
-	optDirty      nodeMap[bool] // option dirtiness
-	selectedOpts  js.ObjectMap[js.Value]
-	fieldsetLists js.ObjectMap[js.Value]
-	datalistOpts  js.ObjectMap[js.Value]
-	resetting     nodeMap[bool]
-	cleanValue    nodeMap[bool] // input value carried over a type change, not dirty
-	selDir        nodeMap[string]
-	selChange     nodeMap[bool] // selectionchange event scheduled
-	files         nodeMap[fileSelection]
-	sameObj       nodeMap[map[string]js.Value]
-	dialogFocus   nodeMap[*html.Node] // previously focused element of open dialogs
-	img           nodeMap[*imgState]  // image requests (html_image.go)
-	imgs          nodeList            // the elements that have one
-	media         nodeMap[*mediaState]
-	medias        nodeList
-	busyMedia     map[*mediaState]bool // those with a resource: they live until it is closed
-	mediaSources  js.ObjectMap[*msObj] // (media_source.go)
-	mediaLists    js.ObjectMap[*msObj] // by its buffers lists
-	sourceBuffers js.ObjectMap[*sbObj]
-	msURLs        map[string]*msObj // object URLs of media sources
-	timeRanges    js.ObjectMap[[]float64]
-	submitDefer   nodeMap[*submitDeferral] // forms whose submit button is being clicked
+	selInit        nodeMap[*html.Node]
+	optDirty       nodeMap[bool] // option dirtiness
+	selectedOpts   js.ObjectMap[js.Value]
+	fieldsetLists  js.ObjectMap[js.Value]
+	datalistOpts   js.ObjectMap[js.Value]
+	resetting      nodeMap[bool]
+	cleanValue     nodeMap[bool] // input value carried over a type change, not dirty
+	selDir         nodeMap[string]
+	selChange      nodeMap[bool] // selectionchange event scheduled
+	files          nodeMap[fileSelection]
+	sameObj        nodeMap[map[string]js.Value]
+	dialogFocus    nodeMap[*html.Node] // previously focused element of open dialogs
+	dialogWatchers nodeMap[*closeWatcher]
+	img            nodeMap[*imgState] // image requests (html_image.go)
+	imgs           nodeList           // the elements that have one
+	media          nodeMap[*mediaState]
+	medias         nodeList
+	busyMedia      map[*mediaState]bool // those with a resource: they live until it is closed
+	mediaSources   js.ObjectMap[*msObj] // (media_source.go)
+	mediaLists     js.ObjectMap[*msObj] // by its buffers lists
+	sourceBuffers  js.ObjectMap[*sbObj]
+	msURLs         map[string]*msObj // object URLs of media sources
+	timeRanges     js.ObjectMap[[]float64]
+	submitDefer    nodeMap[*submitDeferral] // forms whose submit button is being clicked
 }
 
 func (c *Context) hstate() *htmlState {

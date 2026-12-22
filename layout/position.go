@@ -33,6 +33,9 @@ func containerOf(b *Box) *Box {
 // filter or the like makes it that ancestor's.
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 	fixed := b.Style.Position == PositionFixed
+	if b.top {
+		return Rect{0, 0, lc.vw, lc.vh}, fixed
+	}
 	for p := b.Parent; p != nil; p = p.Parent {
 		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
 			r := p.PaddingBox()
@@ -84,7 +87,9 @@ func (lc *lctx) placeAbs(b *Box) {
 		cr, back = cbBox.stitched(cr)
 		cbH = cr.H
 	}
-	if !static.set {
+	if b.top {
+		static, sx, sy = staticPos{}, 0, 0
+	} else if !static.set {
 		sx, sy = cx+cont.Border[Left]+cont.Padding[Left], cy+cont.Border[Top]+cont.Padding[Top]
 	}
 	var x, y float64

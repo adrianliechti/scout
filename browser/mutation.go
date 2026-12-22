@@ -442,6 +442,9 @@ func (c *Context) removeNode(node *html.Node) {
 		c.disconnectedCallbacks(node)
 		c.framesDisconnected(node)
 		c.cssRemoved(node) // stylesheet links (css_link.go)
+		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
+			c.topLayerRemoved()
+		}
 	}
 }
 
@@ -466,6 +469,9 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 			c.framesDisconnected(n)
 		}
 		c.cssRemoved(parent) // stylesheet links (css_link.go)
+		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
+			c.topLayerRemoved()
+		}
 	}
 	if c.focused != nil && c.focused != parent && containsNode(parent, c.focused) {
 		c.focused = nil

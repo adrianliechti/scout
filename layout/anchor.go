@@ -80,6 +80,9 @@ func (s *Style) anchored() bool {
 // an absolutely or fixed positioned box, nil for the initial containing
 // block (or the viewport).
 func cbBoxOf(b *Box) *Box {
+	if b.top {
+		return nil
+	}
 	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
 		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {

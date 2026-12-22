@@ -2195,6 +2195,32 @@
   }
   void finishedOf;
 
+  // ---------------------------------------------------------------- CloseWatcher
+  if (typeof document === 'object') {
+    class CloseWatcher extends EventTarget {
+      #act;
+      constructor(options = {}) {
+        super();
+        let signal;
+        if (options !== undefined && options !== null) {
+          if (!isObj(options)) throw new TypeError("Failed to construct 'CloseWatcher': The provided value is not of type 'CloseWatcherOptions'.");
+          signal = options.signal;
+          if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
+        }
+        if (signal && signal.aborted) { this.#act = () => {}; return; }
+        this.#act = N.closeWatcher((cancelable) => fire(this, new Event('cancel', { cancelable })), () => { fire(this, new Event('close')); });
+        if (signal) EventTarget.prototype.addEventListener.call(signal, 'abort', () => this.#act('destroy'), { once: true });
+      }
+      requestClose() { this.#act('request'); }
+      close() { this.#act('close'); }
+      destroy() { this.#act('destroy'); }
+    }
+    handlers(CloseWatcher, ['cancel', 'close']);
+    for (const k of ['requestClose', 'close', 'destroy']) Object.defineProperty(CloseWatcher.prototype, k, { enumerable: true });
+    tag(CloseWatcher, 'CloseWatcher');
+    defineGlobal('CloseWatcher', CloseWatcher);
+  }
+
   if (G.console && typeof G.console === 'object') {
     Object.defineProperty(G.console, Symbol.toStringTag, { value: 'console', configurable: true });
   }

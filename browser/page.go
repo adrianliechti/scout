@@ -95,6 +95,7 @@ type Page struct {
 	paintingFrames bool                    // child frames show at their size now (frameViewport)
 	frameCost      float64                 // ms of processor time a frame that changes takes, lately (cssUnseen)
 	observing      []*Context              // the contexts with observers of their layout (observe.go)
+	focusing       []*Context              // the contexts whose focus is on an element (observe.go)
 	jsDepth        int                     // nesting of Context.guard across the page's realms
 	turn           uint64                  // tasks and script entries run: animations sample one time per turn (css_anim.go)
 	wrappers       nodeMap[nodeWrapper]    // node wrappers of every realm (jsruntime.go)

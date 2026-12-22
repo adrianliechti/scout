@@ -246,6 +246,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
+		if ly.backdrops {
+			k := cssStyleKey{n, "backdrop"}
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		}
 	}
 	for _, n := range dropped {
 		move(n)
@@ -364,6 +371,12 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	}
 	for k, e := range oldPseudo {
 		if !c.isConnected(k.n) {
+			continue
+		}
+		if k.pseudo == "backdrop" { // (a box of the root's, not of its element's)
+			if s.PseudoStyle(k.n, k.pseudo) != e.ls {
+				self[k.n] = true
+			}
 			continue
 		}
 		classify(k.n, e.ls, s.PseudoStyle(k.n, k.pseudo))

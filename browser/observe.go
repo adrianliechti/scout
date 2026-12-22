@@ -98,8 +98,16 @@ func (c *Context) outerGen() int {
 // may start some: a DOM change queues them itself, a hovered element or
 // another viewport does here.
 func (p *Page) checkLayouts() {
-	if len(p.observing) == 0 && len(p.effects) == 0 || p.hidden.Load() {
+	if len(p.observing) == 0 && len(p.effects) == 0 && len(p.focusing) == 0 || p.hidden.Load() {
 		return
+	}
+	p.focusing = slices.DeleteFunc(p.focusing, func(c *Context) bool { return c.disposed || c.focused == nil })
+	for _, c := range p.focusing {
+		// (whether the focused element can still have the focus)
+		if gen := c.layoutGen(); gen != c.rendering.focusGen {
+			c.rendering.focusGen = gen
+			c.queueFrame(time.Time{})
+		}
 	}
 	p.effects = slices.DeleteFunc(p.effects, func(c *Context) bool { return c.disposed })
 	for _, c := range p.effects {

@@ -25,6 +25,9 @@ func (c *Context) installWebAPIHelpers(n *js.Object) {
 	_ = n.Set("windowThis", newFn(vm, "windowThis", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.windowThis(call.Arg(0))), nil
 	}))
+	// closeWatcher(cancel, close) opens a close watcher and returns the
+	// function that destroys, closes or requests to close it.
+	_ = n.Set("closeWatcher", newFn(vm, "closeWatcher", c.closeWatcherHost)) // close_watcher.go
 	// dispatchTrusted(target, event) dispatches event as a user-agent
 	// (isTrusted) event and returns dispatchEvent's result.
 	_ = n.Set("dispatchTrusted", newFn(vm, "dispatchTrusted", func(call *js.Call) (js.Value, error) {

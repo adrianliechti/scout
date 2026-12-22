@@ -1115,6 +1115,10 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		}
 		return c.cssColorIn(es, spec, c.cssInherited(es, "color"))
 	case "position":
+		if (spec == "static" || spec == "relative" || spec == "sticky") &&
+			(es.pseudo == "backdrop" || es.pseudo == "" && c.inTopLayer(es.n)) {
+			return "absolute" // (css-position-4 §3.2)
+		}
 		return spec
 	case "writing-mode":
 		// the SVG 1.1 values (css-writing-modes-4 §2.1)
@@ -1835,6 +1839,15 @@ func (c *Context) cssComputeSize(es *cssElemStyle, prop, spec string) string {
 // (getComputedStyle): the used size of a rendered box, and as in Chrome
 // the computed value for inline boxes.
 func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) string {
+	if es.pseudo == "backdrop" && c.inTopLayer(es.n) && c.isRendered(es.n) {
+		if b := c.layoutTree().Backdrop(es.n); b != nil {
+			if r := b.ContentBox(); prop == "width" {
+				return cssPx(r.W)
+			} else {
+				return cssPx(r.H)
+			}
+		}
+	}
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
 	}
@@ -1901,7 +1914,9 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 
 // cssResolvedInset is the resolved value of top, right, bottom or left
 // (getComputedStyle): the used value for a relatively, absolutely or fixed
-// positioned box, as in Chrome (sticky ones keep the computed value).
+// positioned box, as in Chrome (sticky ones keep the computed value). When
+// neither it nor its opposite is auto that is the length given, if the box
+// is of another size.
 func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) string {
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
@@ -1923,6 +1938,25 @@ func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) stri
 		return computed
 	}
 	side := map[string]int{"top": layout.Top, "right": layout.Right, "bottom": layout.Bottom, "left": layout.Left}[prop]
+	opposite := side ^ 2 // (top, right, bottom, left)
+	if in := b.Style.Inset; computed != "auto" && !in[side].IsAuto() && !in[opposite].IsAuto() && in[side].Anchor == nil {
+		var cb float64
+		if b.Style.Position == layout.PositionRelative {
+			if p := b.ContainerBox(); p != nil {
+				r := p.ContentBox()
+				if cb = r.H; side == layout.Left || side == layout.Right {
+					cb = r.W
+				}
+			}
+		} else if side == layout.Left || side == layout.Right {
+			cb = ins[layout.Left] + ins[layout.Right] + b.MarginBox().W
+		} else {
+			cb = ins[layout.Top] + ins[layout.Bottom] + b.MarginBox().H
+		}
+		if v, ok := in[side].Resolve(cb); ok {
+			return cssPx(v)
+		}
+	}
 	return cssPx(ins[side])
 }
 
@@ -1984,6 +2018,9 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 		}
 	}
 	if es.pseudo != "" {
+		if es.pseudo == "backdrop" {
+			return cssBlockify(spec)
+		}
 		if es.pseudo != "before" && es.pseudo != "after" {
 			return spec
 		}

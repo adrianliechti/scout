@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,6 +38,8 @@ type builder struct {
 	vertical bool
 	// annot: a box built has ruby or emphasis marks
 	annot bool
+	// the elements of the top layer (toplayer.go)
+	top []*html.Node
 }
 
 // markerSrc is what a list item's marker is made from.
@@ -80,7 +83,9 @@ func (bd *builder) build(root *html.Node) *Box {
 	b.inlineLevel = false
 	b.bfcRoot = true
 	bd.setSkip(b, root)
+	bd.collectTopLayer(root)
 	bd.fill(b, root, st)
+	bd.addTopLayer(b)
 	return b
 }
 
@@ -455,6 +460,9 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 			bd.register(c, t)
 			b.add(t)
 		case html.ElementNode:
+			if len(bd.top) > 0 && slices.Contains(bd.top, c) {
+				continue // (addTopLayer)
+			}
 			cs := bd.s.Style(c)
 			if cs == nil || cs.Display == DisplayNone {
 				continue

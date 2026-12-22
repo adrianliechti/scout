@@ -443,7 +443,10 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	c.pressed, c.mouse.pressLost = target, false
 	c.mouse.selecting, c.mouse.collapse = false, false
 	*in.root.dragSlot() = nil
+	up := ancestorsOf(target)
 	ok := c.fireMouse(mouseEv{typ: "pointerdown", target: target, button: m.Button}, m)
+	c.lightDismiss(target, m, true) // (top_layer.go)
+	target = c.stillThere(up)
 	if !ok {
 		c.mouse.noCompat = true
 	} else {
@@ -620,7 +623,12 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 		return
 	}
 	*in.root.dragSlot() = nil
+	up := ancestorsOf(target)
 	c.fireMouse(mouseEv{typ: "pointerup", target: target, button: m.Button}, m)
+	if c.lightDismiss(target, m, false) == target && target != nil {
+		c.mouse.pressLost = true // (a dialog closed by a click on its backdrop: no click)
+	}
+	target = c.stillThere(up)
 	if !c.mouse.noCompat {
 		c.fireMouse(mouseEv{typ: "mouseup", target: target, button: m.Button, detail: m.ClickCount}, m)
 	}
@@ -650,6 +658,27 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	} else if captured && !c.disposed && c.isConnected(hit) {
 		c.setHover(hit, m, m.Button, m.Button) // hover returns to the element under the mouse
 	}
+}
+
+// ancestorsOf returns n and its ancestors, for stillThere.
+func ancestorsOf(n *html.Node) []*html.Node {
+	var out []*html.Node
+	for ; n != nil; n = n.Parent {
+		out = append(out, n)
+	}
+	return out
+}
+
+// stillThere returns the target of a mouse event after its pointer event:
+// the first of up, the target and its ancestors before, that is still in
+// the document.
+func (c *Context) stillThere(up []*html.Node) *html.Node {
+	for _, n := range up {
+		if c.disposed || c.isConnected(n) {
+			return n
+		}
+	}
+	return nil
 }
 
 // clickAfterRelease fires click (auxclick for other buttons, and dblclick

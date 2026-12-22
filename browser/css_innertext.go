@@ -469,7 +469,7 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 		return nil
 	}
 	pos := c.cssProp(n, "position")
-	if pos == "fixed" {
+	if pos == "fixed" || c.inTopLayer(n) {
 		return nil
 	}
 	// the trees n is in (shadow-including ancestors' roots)

@@ -33,6 +33,12 @@ type PseudoStyler interface {
 	PseudoStyle(n *html.Node, pseudo string) *Style
 }
 
+// TopLayer supplies the elements of the top layer that are rendered, the
+// lowest first (toplayer.go).
+type TopLayer interface {
+	TopLayer() []*html.Node
+}
+
 // Scroller supplies the scroll offsets of scroll containers. Layout applies
 // them to the positions of their contents.
 type Scroller interface {

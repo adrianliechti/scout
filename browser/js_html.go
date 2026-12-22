@@ -1400,6 +1400,9 @@ func (c *Context) isFocusable(n *html.Node) bool {
 // inertAttr reports whether n is inert through the inert attribute on
 // itself or a flat-tree inclusive ancestor (slots, shadow hosts).
 func (c *Context) inertAttr(n *html.Node) bool {
+	if m := c.topModal(); m != nil && !c.flatContains(m, n) {
+		return true
+	}
 	for x, i := n, 0; x != nil && i < 4096; i++ {
 		if x.Type == html.ElementNode && x.Namespace == "" && hasAttr(x, "inert") {
 			return true
@@ -1433,6 +1436,9 @@ func (c *Context) focusTo(n *html.Node, force bool) {
 	}
 	old := c.focused
 	c.focused = n
+	if !slices.Contains(c.page.focusing, c) {
+		c.page.focusing = append(c.page.focusing, c)
+	}
 	c.restartCaret(n)
 	if old != nil {
 		c.fireFocusEvent(old, "blur", false, n)

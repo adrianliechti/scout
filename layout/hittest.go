@@ -108,6 +108,9 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 	case PositionFixed:
 		c = *fix // the viewport's, or a transformed (filtered...) ancestor's
 	}
+	if b.top {
+		c = clipInfo{xf: Identity}
+	}
 	if b.transformed() {
 		c.xf = b.ownXform().Then(c.xf)
 		c.round = nil // a rounded clip applies under its own transform only
@@ -179,6 +182,8 @@ func isLayer(b *Box) bool {
 func createsSC(b *Box) bool {
 	st := b.Style
 	switch {
+	case b.top:
+		return true
 	case st.Opacity < 1 || st.Transform != nil || st.Isolated:
 		return true
 	case st.Position == PositionFixed || st.Position == PositionSticky:
@@ -192,6 +197,9 @@ func createsSC(b *Box) bool {
 }
 
 func zOf(b *Box) int {
+	if b.top {
+		return math.MaxInt // above the document, in tree order
+	}
 	if b.Style.ZAuto {
 		return 0
 	}

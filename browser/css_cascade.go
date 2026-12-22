@@ -280,6 +280,9 @@ select[multiple] option, select[multiple] optgroup, select[size]:not([size="0"],
 select[size]:not([size="0"], [size="1"]) optgroup { line-height: initial !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
+dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog:modal::backdrop { position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.1); }
+[popover]:popover-open::backdrop { position: fixed; inset: 0; pointer-events: none !important; background-color: transparent !important; }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }

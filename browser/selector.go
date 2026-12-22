@@ -2882,6 +2882,12 @@ type selectorState struct {
 	flags        nodeMap[elemFlag]
 	popovers     nodeMap[*popoverState] // popover.go
 	autoPopovers []*html.Node           // showing auto popovers, oldest first
+	hintPopovers []*html.Node           // and hint popovers
+	topLayer     []*html.Node           // top_layer.go
+	openDialogs  []*html.Node           // the first opened first
+	watchers     closeWatchers          // close_watcher.go
+	// what the pointer went down in (lightDismiss)
+	pressedPopover, pressedDialog *html.Node
 }
 
 func (c *Context) setElemFlag(n *html.Node, f elemFlag, on bool) {

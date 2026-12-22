@@ -13,6 +13,7 @@ const transientActivationDuration = 5 * time.Second
 func (c *Context) notifyActivation() {
 	now := time.Now()
 	c.activation = now
+	c.sel.watchers.activated()
 	if c.fr != nil && c.fr.frame != nil {
 		for f := c.fr.frame.parent; f != nil; f = f.parent {
 			if f.ctx != nil {
@@ -21,6 +22,9 @@ func (c *Context) notifyActivation() {
 		}
 	}
 }
+
+// UserGesture gives the document a user activation (CDP's userGesture).
+func (c *Context) UserGesture() { c.notifyActivation() }
 
 // activationState reports sticky activation (hasBeenActive) and
 // transient activation (isActive).

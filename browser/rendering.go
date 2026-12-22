@@ -37,6 +37,7 @@ type rendering struct {
 	smooth    []*smoothScroll // scroll_smooth.go
 	rest      time.Duration
 	observing observing // observe.go
+	focusGen  int       // the layoutGen the focus was looked at for (focusFixup)
 }
 
 // requestFrame queues an animation frame callback and returns its handle.

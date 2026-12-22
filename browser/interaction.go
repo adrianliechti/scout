@@ -282,6 +282,10 @@ func (c *Context) KeyDown(k KeyInit) bool {
 		c.deleteText(t, false)
 	case "Enter":
 		c.enterKey(t)
+	case "Escape":
+		if c.closeRequest() { // (close_watcher.go)
+			return false
+		}
 	case "Tab":
 		c.moveFocus(k.Modifiers&8 != 0)
 	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":

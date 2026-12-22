@@ -428,7 +428,7 @@ func TestInvokerCommands(t *testing.T) {
     b2.command, b4.command, (b4.command = 'bogus', b4.command), b1.commandForElement === pop,
     b1.type, b6.type, document.createElement('button').type,
     new CommandEvent('command', { command: '--x' }).source].join('|');
-})()`, "pop:toggle-popover:b1:truetruefalse dlg:show-modal:b2:truetruefalse dlg:close:b3:truetruefalse div:--go:b4:truetruefalse|true|true|false|done|true|show-modal|--go||true|button|button|submit|"}})
+})()`, "pop:toggle-popover:b1:truetruefalse dlg:show-modal:b2:truetruefalse dlg:close:b3:truetruefalse div:--go:b4:truetruefalse|true|true|false|done|false|show-modal|--go||true|button|button|submit|"}})
 }
 
 // TestDocumentReferrer checks document.referrer and the Referer header of

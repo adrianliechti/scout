@@ -83,6 +83,8 @@ type lyState struct {
 	avFocus  *html.Node
 	avStyles bool // a layout style had content-visibility: auto or contain-intrinsic-size: auto
 	hiddenCV bool // a layout style had content-visibility: hidden
+	// a ::backdrop was styled (top_layer.go)
+	backdrops bool
 	// a script listens for contentvisibilityautostatechange events, and a
 	// frame that updates the states is queued (cvFrame)
 	avListen, avFrame bool
@@ -445,6 +447,9 @@ func (c *Context) hitElement(b *layout.Box) *html.Node {
 // isInert reports whether n is inert: inside an inert subtree, or outside
 // the topmost modal dialog.
 func (c *Context) isInert(n *html.Node) bool {
+	if m := c.topModal(); m != nil && !c.flatContains(m, n) {
+		return true
+	}
 	for p := n; p != nil; p = c.cssInheritParent(p) {
 		if p.Type == html.ElementNode && p.Namespace == "" && hasAttr(p, "inert") {
 			return true

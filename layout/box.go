@@ -151,6 +151,8 @@ type Box struct {
 	hDef        bool // its height was definite when it was laid out
 	cleared     bool // it has clearance (set by its parent's layout)
 	fixed       bool // position: fixed, or inside one
+	// top: the box is in the top layer (toplayer.go), a child of the root
+	top bool
 	// anchor positioning (anchor.go): position-visibility hides the box;
 	// the position option its layout used (0: its own style), and the
 	// last one that fit

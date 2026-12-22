@@ -119,7 +119,7 @@ func (c *Context) runCommand(button *html.Node) bool {
 		}
 	case "show-modal":
 		if !hasAttr(target, "open") && !c.selPopoverOpen(target) {
-			c.showDialog(target, true)
+			c.showDialog(target, true, button)
 		}
 	case "close", "request-close":
 		if !hasAttr(target, "open") {
@@ -129,10 +129,11 @@ func (c *Context) runCommand(button *html.Node) bool {
 		if v, ok := getAttr(button, "value"); ok {
 			result = &v
 		}
-		if command == "request-close" && !c.fire(target, "cancel", false, true) {
-			break
+		if command == "request-close" {
+			c.requestCloseDialog(target, result)
+		} else {
+			c.closeDialog(target, result, button)
 		}
-		c.closeDialog(target, result)
 	}
 	return true
 }

@@ -224,6 +224,8 @@ type docState struct {
 	mediaProps         js.ObjectMap[map[string]js.Value]
 	nonAsync           nodeMap[bool]
 	dialogReturn       nodeMap[string]
+	dialogAsked        *html.Node // the dialog requestClose() asks to close,
+	dialogResult       *string    // and its return value
 	tokenListState     js.ObjectMap[*tokenList]
 	selection          nodeMap[[2]int]
 	indeterminate      stateMap[bool]

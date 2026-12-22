@@ -870,7 +870,7 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 						result = &v
 					}
 				}
-				c.closeDialog(p, result)
+				c.closeDialog(p, result, nil)
 				break
 			}
 		}
