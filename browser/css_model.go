@@ -369,6 +369,10 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		if !raw.hasBody || len(prelude) != 1 || !prelude[0].isToken(tkIdent) || inStyle {
 			return nil
 		}
+		switch strings.ToLower(prelude[0].tok.value) {
+		case "none", "decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed":
+			return nil // (not overridable, css-counter-styles-3 §2)
+		}
 		r.kind = cssRuleCounterStyle
 		r.name = prelude[0].tok.value
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
@@ -379,6 +383,10 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		r.kind = cssRuleProperty
 		r.name = prelude[0].tok.value
 		r.decls = bc.descriptorBlock(raw.srcBody, r)
+		syntax, inherits := strings.Trim(r.decls.get("syntax"), `"`), r.decls.get("inherits")
+		if syntax == "" || inherits != "true" && inherits != "false" || syntax != "*" && r.decls.find("initial-value") < 0 {
+			return nil
+		}
 	case "font-feature-values", "font-palette-values", "view-transition", "position-try":
 		// @view-transition is one of the nested group rules
 		if !raw.hasBody || inStyle && raw.name != "view-transition" {
@@ -817,16 +825,11 @@ func (bc *cssBuildCtx) descriptorBlock(vals []cssValue, owner *cssRule) *cssDecl
 	b := &cssDeclBlock{rule: owner, descriptors: true}
 	blk := cssParseBlock(vals, false)
 	for _, d := range blk.decls {
-		v := strings.TrimSpace(cssSerializeValues(d.value))
-		if owner != nil && owner.kind == cssRuleFontFace && strings.EqualFold(d.name, "unicode-range") {
-			// <urange> is read from the tokens' text (CSS Syntax 3 §7.1),
-			// which serializing the tokens would lose
-			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(d.value)))
-			if !ok {
-				continue
-			}
-			v = serializeUnicodeRange(rs)
+		if b.isFace() {
+			cssBlockSet(b, d.name, d.value, d.important, true)
+			continue
 		}
+		v := strings.TrimSpace(cssSerializeValues(d.value))
 		if v == "" {
 			continue
 		}
@@ -1092,6 +1095,16 @@ func cssBlockAppendRaw(b *cssDeclBlock, d cssRawDecl, base *url.URL) {
 // a whole block is parsed (an earlier !important declaration then wins over a
 // later normal one). It reports whether the value was valid.
 func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, parsing bool) bool {
+	if b.isFace() {
+		if name = cssFaceProperty(name); name == "" || important {
+			return false
+		}
+		v, ok := cssFaceValue(name, vals)
+		if ok {
+			cssBlockPut(b, cssDecl{name: name, value: v}, parsing)
+		}
+		return ok
+	}
 	if strings.HasPrefix(name, "--") {
 		v := cssCustomValueText(vals)
 		cssBlockPut(b, cssDecl{name: name, value: v, important: important}, parsing)
@@ -1099,13 +1112,6 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	}
 	if b.descriptors {
 		v := strings.TrimSpace(cssSerializeValues(cssTrimWS(vals)))
-		if b.rule != nil && b.rule.kind == cssRuleFontFace && strings.EqualFold(name, "unicode-range") {
-			rs, ok := parseUnicodeRange(cssRawText(cssTrimWS(vals)))
-			if !ok {
-				return false
-			}
-			v = serializeUnicodeRange(rs)
-		}
 		if v == "" {
 			return false
 		}
@@ -1244,6 +1250,12 @@ func cssCustomValueText(vals []cssValue) string {
 
 // get returns a property's value as the CSSOM serializes it.
 func (b *cssDeclBlock) get(name string) string {
+	if b.isFace() {
+		if i := b.find(name); i >= 0 {
+			return b.decls[i].value
+		}
+		return ""
+	}
 	if strings.HasPrefix(name, "--") {
 		if i := b.find(name); i >= 0 {
 			return b.decls[i].value
@@ -1328,7 +1340,9 @@ func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool
 
 func (b *cssDeclBlock) remove(name string) string {
 	old := b.get(name)
-	if longs := cssBlockExpansion(name); longs != nil {
+	if b.isFace() {
+		// (font-variant is one descriptor)
+	} else if longs := cssBlockExpansion(name); longs != nil {
 		for _, l := range longs {
 			if i := b.find(l); i >= 0 {
 				b.decls = append(b.decls[:i], b.decls[i+1:]...)
@@ -1406,6 +1420,13 @@ func (b *cssDeclBlock) setCSSText(s string) {
 // longhands, a shorthand kept whole (border-radius, flex, background...)
 // standing for its longhands as in Chrome.
 func (b *cssDeclBlock) names() []string {
+	if b.isFace() {
+		out := make([]string, len(b.decls))
+		for i, d := range b.decls {
+			out[i] = d.name
+		}
+		return out
+	}
 	ls := b.longhands()
 	out := make([]string, len(ls))
 	for i, d := range ls {

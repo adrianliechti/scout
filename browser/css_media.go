@@ -877,12 +877,10 @@ func cssSupportsInParens(v *cssValue) (bool, bool) {
 			return len(arg) == 1 && arg[0].isToken(tkAtKeyword) && cssKnownAtRules[strings.ToLower(arg[0].tok.value)], true
 		case "font-tech", "font-format":
 			arg := strings.ToLower(strings.TrimSpace(cssSerializeValues(v.children)))
-			switch arg {
-			case "woff", "woff2", "truetype", "opentype", "collection", "color-colrv0", "color-colrv1",
-				"color-svg", "color-sbix", "color-cbdt", "variations", "palettes", "features-opentype", "incremental":
-				return true, true
+			if strings.EqualFold(v.tok.value, "font-tech") {
+				return fontTechs[arg], true
 			}
-			return false, true
+			return fontFormats[arg], true
 		}
 		return false, true // general-enclosed: false
 	}

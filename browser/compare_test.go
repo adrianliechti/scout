@@ -23,7 +23,14 @@ func TestAsChrome(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatal(files, err)
 	}
-	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	site := http.NewServeMux()
+	site.Handle("/", http.FileServer(http.Dir(dir)))
+	for _, font := range []string{"/good.woff2", "/lazy.woff2"} { // font-faces.html's
+		site.HandleFunc(font, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFile(w, r, "../layout/font/testdata/woff/notoserif-latin.woff2")
+		})
+	}
+	srv := httptest.NewServer(site)
 	t.Cleanup(srv.Close)
 	read := func(t *testing.T, file string) string {
 		b, err := os.ReadFile(dir + file)
@@ -36,7 +43,9 @@ func TestAsChrome(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(file), ".html")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, p := newTestPage(t)
+			b := New(Options{LoadFonts: name == "font-faces"})
+			t.Cleanup(b.Close)
+			p := b.NewPage()
 			p.SetViewport(1280, 720)
 			p.SetDeviceScaleFactor(1)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

@@ -828,9 +828,9 @@ func cssExpandFont(vals []cssValue) ([][2]string, bool) {
 		switch strings.ToLower(vals[0].tok.value) {
 		case "caption", "icon", "menu", "message-box", "small-caption", "status-bar", "-webkit-small-control",
 			"-webkit-control", "-webkit-mini-control":
-			return [][2]string{{"font-style", "normal"}, {"font-weight", "400"}, {"font-size", "13.3333px"},
+			return slices.Concat([][2]string{{"font-style", "normal"}, {"font-weight", "400"}, {"font-size", "13.3333px"},
 				{"line-height", "normal"}, {"font-family", "system-ui"}, {"font-variant-caps", "normal"},
-				{"font-stretch", "100%"}}, true
+				{"font-stretch", "100%"}}, cssFontResets), true
 		}
 	}
 	style, variant, weight, stretch := "", "", "", ""
@@ -941,15 +941,17 @@ func cssExpandFont(vals []cssValue) ([][2]string, bool) {
 	if stretch == "" {
 		stretch = "normal"
 	}
-	return [][2]string{
-		{"font-style", style}, {"font-variant-caps", variant}, {"font-variant-ligatures", "normal"},
-		{"font-variant-numeric", "normal"}, {"font-variant-east-asian", "normal"}, {"font-variant-alternates", "normal"},
-		{"font-variant-position", "normal"}, {"font-variant-emoji", "normal"},
-		{"font-weight", weight}, {"font-stretch", stretch}, {"font-size", size}, {"line-height", lh},
-		{"font-family", fam}, {"font-kerning", "auto"}, {"font-optical-sizing", "auto"},
-		{"font-feature-settings", "normal"}, {"font-variation-settings", "normal"}, {"font-size-adjust", "none"},
-		{"font-language-override", "normal"},
-	}, true
+	return slices.Concat([][2]string{{"font-style", style}, {"font-variant-caps", variant}, {"font-weight", weight},
+		{"font-stretch", stretch}, {"font-size", size}, {"line-height", lh}, {"font-family", fam}}, cssFontResets), true
+}
+
+// cssFontResets are the properties the font shorthand resets without
+// taking a value for them.
+var cssFontResets = [][2]string{
+	{"font-variant-ligatures", "normal"}, {"font-variant-numeric", "normal"}, {"font-variant-east-asian", "normal"},
+	{"font-variant-alternates", "normal"}, {"font-variant-position", "normal"}, {"font-variant-emoji", "normal"},
+	{"font-kerning", "auto"}, {"font-optical-sizing", "auto"}, {"font-feature-settings", "normal"},
+	{"font-variation-settings", "normal"}, {"font-size-adjust", "none"}, {"font-language-override", "normal"},
 }
 
 func cssFontStretchKeyword(k string) string {

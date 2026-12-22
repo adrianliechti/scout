@@ -15,8 +15,13 @@ const { chromium } = createRequire(process.env.NODE_PATH || '/')('playwright');
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const names = process.argv.length > 2 ? process.argv.slice(2)
   : fs.readdirSync(dir).filter((f) => f.endsWith('.html')).map((f) => f.slice(0, -5));
+// the web fonts of font-faces.html
+const fonts = ['/good.woff2', '/lazy.woff2'];
+const font = fs.readFileSync(path.join(dir, '../../../layout/font/testdata/woff/notoserif-latin.woff2'));
 const server = http.createServer((q, r) => {
-  const file = path.join(dir, path.basename(q.url.split('?')[0]));
+  const url = q.url.split('?')[0];
+  if (fonts.includes(url)) return r.writeHead(200, { 'content-type': 'font/woff2' }).end(font);
+  const file = path.join(dir, path.basename(url));
   if (!fs.existsSync(file) || !file.endsWith('.html')) return r.writeHead(404).end();
   r.writeHead(200, { 'content-type': 'text/html' }).end(fs.readFileSync(file));
 });

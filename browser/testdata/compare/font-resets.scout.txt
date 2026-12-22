@@ -1,0 +1,3 @@
+3	c auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 13.3333px system-ui
+9	INPUT auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 13.3333px system-ui
+10	SELECT auto | normal | normal | auto | normal | normal | none | normal | dark | normal | none | normal | 13.3333px system-ui
