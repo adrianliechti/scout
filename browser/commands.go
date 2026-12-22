@@ -9,8 +9,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -53,7 +52,7 @@ func (c *Context) installButtonCommands(btn *class) {
 // isShadowHostOf reports whether host hosts a shadow tree n is in
 // (directly or through nested shadow trees).
 func (c *Context) isShadowHostOf(host, n *html.Node) bool {
-	for h := c.shadowHosts[rootOf(n)]; h != nil; h = c.shadowHosts[rootOf(h)] {
+	for h := c.shadowHosts.get(rootOf(n)); h != nil; h = c.shadowHosts.get(rootOf(h)) {
 		if h == host {
 			return true
 		}
@@ -96,7 +95,7 @@ func (c *Context) runCommand(button *html.Node) bool {
 	ev := c.newEventObject("CommandEvent", "command", false, true)
 	// composed, unless the target is a shadow host of the button (the
 	// event then stays in the target's tree, as in Chrome)
-	c.events[ev].composed = !c.isShadowHostOf(target, button)
+	c.events.Get(ev).composed = !c.isShadowHostOf(target, button)
 	c.setEventField(ev, "command", command)
 	c.setEventField(ev, "source", c.wrap(button))
 	if !c.dispatch(c.wrap(target).Object(), ev) || !c.isConnected(target) || custom {

@@ -3,8 +3,7 @@ package browser
 import (
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -14,8 +13,8 @@ import (
 // dictionaries.
 
 type touchRealm struct {
-	touches map[*js.Object]map[string]js.Value
-	lists   map[*js.Object][]js.Value
+	touches js.ObjectMap[map[string]js.Value]
+	lists   js.ObjectMap[[]js.Value]
 	// eventLists holds a TouchEvent's touches/targetTouches/changedTouches.
 	eventLists map[*eventState]map[string]*js.Object
 	iterate    callable // JS: iterable -> array, or null
@@ -29,8 +28,8 @@ var touchFields = []eventField{fld("clientX", 'd', 0),
 
 func (c *Context) touchState() *touchRealm {
 	if c.evr.touch == nil {
-		c.evr.touch = &touchRealm{touches: map[*js.Object]map[string]js.Value{},
-			lists: map[*js.Object][]js.Value{}, eventLists: map[*eventState]map[string]*js.Object{}}
+		c.evr.touch = &touchRealm{
+			eventLists: map[*eventState]map[string]*js.Object{}}
 	}
 	return c.evr.touch
 }
@@ -140,13 +139,13 @@ func (c *Context) installEventExtras() {
 				vals["target"] = t
 			}
 		}
-		c.touchState().touches[this] = vals
+		c.touchState().touches.Set(this, vals)
 		return nil, nil
 	})
 	c.requireNew(touch)
 	tv := func(this js.Value) map[string]js.Value {
 		if o, ok := asObj(this); ok {
-			if m := c.touchState().touches[o]; m != nil {
+			if m := c.touchState().touches.Get(o); m != nil {
 				return m
 			}
 		}
@@ -166,7 +165,7 @@ func (c *Context) installEventExtras() {
 	tl := c.defineClass("TouchList", nil, nil)
 	items := func(this js.Value) []js.Value {
 		if o, ok := asObj(this); ok {
-			if l, ok := c.touchState().lists[o]; ok {
+			if l, ok := c.touchState().lists.Lookup(o); ok {
 				return l
 			}
 		}
@@ -229,7 +228,7 @@ func (c *Context) rangeVisibleFrom(v js.Value, cur *html.Node) bool {
 		return true
 	}
 	root := rootOf(n)
-	if c.shadowHosts[root] == nil {
+	if c.shadowHosts.get(root) == nil {
 		return true
 	}
 	return cur != nil && c.shadowIncludingInclusiveAncestor(root, cur)
@@ -251,7 +250,7 @@ func (c *Context) touchList(es *eventState, name string, items []js.Value) js.Va
 	for i, t := range items {
 		_ = defineData(l, itoaPos(i), t, false, false, true)
 	}
-	ts.lists[l] = items
+	ts.lists.Set(l, items)
 	m[name] = l
 	return l.Value()
 }

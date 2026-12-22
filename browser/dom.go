@@ -3,11 +3,12 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
-// The DOM is stored as golang.org/x/net/html nodes. These helpers implement
+// The DOM is stored as the nodes of package html. These helpers implement
 // tree operations that the parser package does not provide.
 
 const (
@@ -65,7 +66,7 @@ func setAttrRaw(n *html.Node, name, val string) {
 func removeAttrRaw(n *html.Node, name string) bool {
 	for i, a := range n.Attr {
 		if a.Key == name && a.Namespace == "" {
-			n.Attr = append(n.Attr[:i:i], n.Attr[i+1:]...)
+			n.Attr = without(n.Attr, i)
 			return true
 		}
 	}

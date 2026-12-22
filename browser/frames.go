@@ -11,8 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 )
@@ -45,6 +44,10 @@ type frame struct {
 	remote    *Context   // the document shown, when its viewport is the size below (frameViewport)
 	size      [2]float64 // of a cross-origin document's viewport, kept by sizeFrames
 	drag      *dragState // the drag of pointer input entering this browsing context (dnd.go)
+
+	// proxies has the WindowProxy objects of the frame, by the realm that
+	// uses it (its winFrames has the frame, until that is discarded).
+	proxies map[*frameRealm]*js.Object
 }
 
 // pageFrames is the page-wide frame state (owned by the event loop).
@@ -55,7 +58,7 @@ type pageFrames struct {
 	groups int        // last browsing context group id
 	// homes maps a node another realm's tree took in to the realm that
 	// holds its wrapper and state (membrane.go nodeHome).
-	homes map[*html.Node]*Context
+	homes nodeMap[*Context]
 }
 
 func (p *Page) pf() *pageFrames {
@@ -275,13 +278,13 @@ func (c *Context) adoptWindowListeners(old *Context) {
 	if !sameOrigin(c, old) && old.origin() != "null" {
 		return
 	}
-	for _, l := range old.listeners[old.windowIfMade] {
+	for _, l := range old.listeners.Get(old.windowIfMade) {
 		if l.removed {
 			continue
 		}
 		nl := *l
 		nl.fn = c.importValue(old, l.fn)
-		c.listeners[c.window()] = append(c.listeners[c.window()], &nl)
+		c.listeners.Set(c.window(), append(c.listeners.Get(c.window()), &nl))
 	}
 }
 
@@ -797,7 +800,7 @@ func (f *frame) discard() {
 		pf := f.page.pf()
 		for i, x := range pf.popups {
 			if x == f {
-				pf.popups = append(pf.popups[:i:i], pf.popups[i+1:]...)
+				pf.popups = without(pf.popups, i)
 				break
 			}
 		}
@@ -805,6 +808,9 @@ func (f *frame) discard() {
 	f.stopDelay()
 	if f.ctx != nil {
 		f.ctx.dispose()
+	}
+	for r := range f.proxies {
+		delete(r.winFrames, f)
 	}
 	delete(f.page.frameHist, f) // its session history goes with it
 	f.page.emit(FrameEvent{Kind: FrameDestroyed, Frame: Frame{f}})
@@ -833,16 +839,18 @@ func (c *Context) windowFor(f *frame) js.Value {
 		return c.window().Value()
 	}
 	r := c.fx()
-	if p := r.winProxies[f]; p != nil {
+	if p := f.proxies[r]; p != nil {
 		return p.Value()
 	}
 	p := c.newWindowProxy(&windowProxy{c: c, f: f})
-	r.winProxies[f] = p
-	r.winFrames[p] = f
-	if c.page.proxyFrames == nil {
-		c.page.proxyFrames = map[*js.Object]*frame{}
+	if f.proxies == nil {
+		f.proxies = map[*frameRealm]*js.Object{}
 	}
-	c.page.proxyFrames[p] = f
+	f.proxies[r] = p
+	if !f.discarded {
+		r.winFrames[f] = true
+	}
+	c.page.proxyFrames.Set(p, f)
 	return p.Value()
 }
 
@@ -1374,7 +1382,7 @@ func (c *Context) dispatchForeignEvent(target, ev *js.Object) (js.Value, bool) {
 	if t == nil {
 		return js.Undefined, false
 	}
-	aes := src.events[t]
+	aes := src.events.Get(t)
 	if aes == nil {
 		return js.Undefined, false
 	}
@@ -1386,7 +1394,7 @@ func (c *Context) dispatchForeignEvent(target, ev *js.Object) (js.Value, bool) {
 	for k, v := range aes.fields {
 		es.fields[k] = c.importValue(src, v)
 	}
-	c.events[ev] = es
+	c.events.Set(ev, es)
 	aes.trusted = false
 	aes.dispatching = true
 	aes.target = src.importValue(c, target.Value())
@@ -1395,7 +1403,7 @@ func (c *Context) dispatchForeignEvent(target, ev *js.Object) (js.Value, bool) {
 			aes.dispatching = false
 			aes.currentTarget = js.Undefined
 			aes.phase = 0
-			delete(c.events, ev)
+			c.events.Delete(ev)
 		}()
 		c.dispatch(target, ev)
 	}()
@@ -1487,8 +1495,8 @@ func (c *Context) documentHasFocus(d *html.Node) bool {
 
 func frameDocRoot(c *Context, n *html.Node) *html.Node {
 	r := rootOf(n)
-	for c.shadowHosts[r] != nil {
-		r = rootOf(c.shadowHosts[r])
+	for c.shadowHosts.get(r) != nil {
+		r = rootOf(c.shadowHosts.get(r))
 	}
 	return r
 }

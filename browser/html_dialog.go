@@ -4,8 +4,7 @@ package browser
 // dialog focusing steps.
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -62,7 +61,7 @@ func (c *Context) showDialog(d *html.Node, modal bool) {
 		c.setElemFlag(d, elemFlagModal, true) // :modal (selector.go)
 	}
 	hs := c.hstate()
-	hs.dialogFocus[d] = c.focused
+	hs.dialogFocus.set(d, c.focused)
 	c.focusTo(c.dialogFocusDelegate(d), true)
 }
 
@@ -75,11 +74,11 @@ func (c *Context) closeDialog(d *html.Node, result *string) {
 	c.removeAttribute(d, "open")
 	c.setElemFlag(d, elemFlagModal, false)
 	if result != nil {
-		c.dialogReturn[d] = *result
+		c.dialogReturn.set(d, *result)
 	}
 	hs := c.hstate()
-	if prev, ok := hs.dialogFocus[d]; ok {
-		delete(hs.dialogFocus, d)
+	if prev, ok := hs.dialogFocus.lookup(d); ok {
+		hs.dialogFocus.del(d)
 		within := c.focused != nil && (c.focused == d || isShadowIncludingAncestor(c, d, c.focused))
 		if prev != nil && (wasModal || within) {
 			c.focusTo(prev, false)
@@ -98,7 +97,7 @@ func isShadowIncludingAncestor(c *Context, a, n *html.Node) bool {
 			return true
 		}
 		if p.Parent == nil {
-			p = c.shadowHosts[p]
+			p = c.shadowHosts.get(p)
 		} else {
 			p = p.Parent
 		}
@@ -108,9 +107,9 @@ func isShadowIncludingAncestor(c *Context, a, n *html.Node) bool {
 
 func (c *Context) installHTMLDialog(dialog *class) {
 	dialog.accessor("returnValue", func(this js.Value) (js.Value, error) {
-		return js.Str(c.dialogReturn[c.thisElement(this)]), nil
+		return js.Str(c.dialogReturn.get(c.thisElement(this))), nil
 	}, func(this js.Value, v js.Value) error {
-		c.dialogReturn[c.thisElement(this)] = toStr(v)
+		c.dialogReturn.set(c.thisElement(this), toStr(v))
 		return nil
 	})
 	dialog.method("show", func(call *js.Call) (js.Value, error) {

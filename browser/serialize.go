@@ -3,9 +3,9 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
@@ -18,7 +18,7 @@ var rawTextParents = map[string]bool{
 
 func (c *Context) serializeChildren(sb *strings.Builder, n *html.Node) {
 	if isTag(n, "template") {
-		if frag := c.templateContent[n]; frag != nil {
+		if frag := c.templateContent.get(n); frag != nil {
 			n = frag
 		}
 	}
@@ -96,7 +96,7 @@ func (c *Context) serialize(sb *strings.Builder, n, parent *html.Node) {
 			c.serialize(sb, ch, n)
 		}
 	case html.RawNode:
-		if t, ok := c.piTarget[n]; ok {
+		if t, ok := c.piTarget.lookup(n); ok {
 			sb.WriteString("<?" + t + " " + n.Data + "?>")
 		} else {
 			sb.WriteString(n.Data)
@@ -190,7 +190,7 @@ func (c *Context) extractTemplates(root *html.Node) {
 	// Innermost first so nested templates end up in their own content.
 	for i := len(templates) - 1; i >= 0; i-- {
 		t := templates[i]
-		if c.templateContent[t] != nil {
+		if c.templateContent.get(t) != nil {
 			continue
 		}
 		frag := c.newTemplateContent(t)
@@ -200,7 +200,7 @@ func (c *Context) extractTemplates(root *html.Node) {
 			frag.AppendChild(ch)
 			ch = next
 		}
-		c.templateContent[t] = frag
+		c.setTemplateContent(t, frag)
 	}
 }
 
@@ -209,14 +209,14 @@ func (c *Context) extractTemplates(root *html.Node) {
 // c.piTarget.
 func (c *Context) adoptParsedPI(n *html.Node) {
 	if n.Type == html.RawNode && n.Namespace != "" {
-		c.piTarget[n] = n.Namespace
+		c.piTarget.set(n, n.Namespace)
 		n.Namespace = ""
 	}
 }
 
 func (c *Context) newFragment() *html.Node {
 	f := &html.Node{Type: html.DocumentNode}
-	c.fragments[f] = true
+	c.fragments.set(f, true)
 	return f
 }
 
@@ -233,7 +233,7 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 		}
 	}
 	if isTag(origCtx, "template") {
-		if f := c.templateContent[origCtx]; f != nil {
+		if f := c.templateContent.get(origCtx); f != nil {
 			origCtx = f
 		}
 	}
@@ -260,9 +260,9 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 		// Declarative shadow roots (setHTMLUnsafe); top-level templates
 		// attach to the context element.
 		holder := c.newFragment()
-		c.nodeDocs[holder] = c.ownerDocument(origCtx)
-		defer delete(c.nodeDocs, holder)
-		defer delete(c.fragments, holder)
+		c.nodeDocs.set(holder, c.ownerDocument(origCtx))
+		defer c.nodeDocs.del(holder)
+		defer c.fragments.del(holder)
 		for _, n := range nodes {
 			holder.AppendChild(n)
 		}
@@ -288,7 +288,7 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 		// The parser takes an element's "is" value from its attribute.
 		if is, ok := getAttr(n, "is"); ok && n.Namespace == "" {
 			c.ceInit()
-			c.ce.isValues[n] = is
+			c.ce.isValues.set(n, is)
 		}
 	}
 	if !c.inertNode(origCtx) {
@@ -299,13 +299,13 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 
 func (c *Context) markScriptsStarted(n *html.Node) {
 	if isScriptElement(n) {
-		c.startedScripts[n] = true
-		c.nonAsync[n] = true
+		c.startedScripts.set(n, true)
+		c.nonAsync.set(n, true)
 	}
 	walkDescendants(n, func(d *html.Node) bool {
 		if isScriptElement(d) {
-			c.startedScripts[d] = true
-			c.nonAsync[d] = true
+			c.startedScripts.set(d, true)
+			c.nonAsync.set(d, true)
 		}
 		return true
 	})

@@ -9,8 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -1452,7 +1451,7 @@ func (c *Context) cssQuirksMode(n *html.Node) bool {
 		return false
 	}
 	d := c.ownerDocument(n)
-	if d == nil || c.xmlDocs[d] {
+	if d == nil || c.xmlDocs.get(d) {
 		return false
 	}
 	for ch := d.FirstChild; ch != nil; ch = ch.NextSibling {

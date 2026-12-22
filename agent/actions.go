@@ -10,10 +10,9 @@ import (
 	"time"
 	"unicode"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/browser/ax"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/markdown"
 )

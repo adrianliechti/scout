@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // TestStateEffects checks that animations and transitions start when an
@@ -124,7 +124,7 @@ func effectsRandom(t *testing.T, seed, n int) {
 						t.Errorf("seed %d step %d: no style for <%s class=%q>\nlast steps: %s", seed, i, e.Data, attr(e, "class"), strings.Join(log, "; "))
 						return
 					}
-					if sr := c.shadowRoots[e]; sr != nil {
+					if sr := c.shadowRoots.get(e); sr != nil {
 						walk(sr)
 					}
 					walk(e)

@@ -10,8 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -675,10 +674,10 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	c.reflectNullableString(script, "crossOrigin", "crossorigin")
 	script.accessor("async", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		return js.Bool(hasAttr(n, "async") || !c.nonAsync[n]), nil
+		return js.Bool(hasAttr(n, "async") || !c.nonAsync.get(n)), nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
-		c.nonAsync[n] = !v.Truthy()
+		c.nonAsync.set(n, !v.Truthy())
 		if v.Truthy() {
 			c.setAttribute(n, "async", "")
 		} else {
@@ -768,10 +767,10 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	tmpl := sub("HTMLTemplateElement")
 	tmpl.getter("content", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		f := c.templateContent[n]
+		f := c.templateContent.get(n)
 		if f == nil {
 			f = c.newTemplateContent(n)
-			c.templateContent[n] = f
+			c.setTemplateContent(n, f)
 		}
 		return c.wrap(f), nil
 	})
@@ -949,20 +948,25 @@ func (t *tokenList) Keys() []string {
 func (c *Context) tokenList(n *html.Node, attrName string) js.Value {
 	key := n
 	if attrName != "class" {
-		// One list per (element, attribute): use a derived map key.
-		if c.otherTokenLists[attrKey{n, attrName}] != nil {
-			return c.otherTokenLists[attrKey{n, attrName}].Value()
+		// one list per (element, attribute)
+		if o := c.otherTokenLists.get(n)[attrName]; o != nil {
+			return o.Value()
 		}
-	} else if o := c.tokenLists[key]; o != nil {
+	} else if o := c.tokenLists.get(key); o != nil {
 		return o.Value()
 	}
 	tl := &tokenList{c: c, n: n, attr: attrName}
 	o := c.newDynamic(dynKindList, tl, c.classes()["DOMTokenList"].proto)
-	c.tokenListState[o] = tl
+	c.tokenListState.Set(o, tl)
 	if attrName == "class" {
-		c.tokenLists[key] = o
+		c.tokenLists.set(key, o)
 	} else {
-		c.otherTokenLists[attrKey{n, attrName}] = o
+		m := c.otherTokenLists.get(n)
+		if m == nil {
+			m = map[string]*js.Object{}
+			c.otherTokenLists.set(n, m)
+		}
+		m[attrName] = o
 	}
 	return o.Value()
 }
@@ -971,7 +975,7 @@ func (c *Context) installTokenList() {
 	cl := c.defineClass("DOMTokenList", nil, nil)
 	get := func(this js.Value) *tokenList {
 		o, _ := asObj(this)
-		if t := c.tokenListState[o]; t != nil {
+		if t := c.tokenListState.Get(o); t != nil {
 			return t
 		}
 		c.throwType("Illegal invocation")
@@ -1234,11 +1238,11 @@ func (d *datasetMap) Keys() []string {
 }
 
 func (c *Context) dataset(n *html.Node) js.Value {
-	if o := c.datasets[n]; o != nil {
+	if o := c.datasets.get(n); o != nil {
 		return o.Value()
 	}
 	o := c.newDynamic(dynKindMap, &datasetMap{c: c, n: n}, c.classes()["DOMStringMap"].proto)
-	c.datasets[n] = o
+	c.datasets.set(n, o)
 	return o.Value()
 }
 
@@ -1454,7 +1458,7 @@ func (c *Context) blur() {
 
 func (c *Context) fireFocusEvent(n *html.Node, typ string, bubbles bool, related *html.Node) {
 	ev := c.newEventObject("FocusEvent", typ, bubbles, false)
-	c.events[ev].composed = true
+	c.events.Get(ev).composed = true
 	c.setEventField(ev, "view", c.window())
 	if related != nil {
 		c.setEventField(ev, "relatedTarget", c.wrap(related))

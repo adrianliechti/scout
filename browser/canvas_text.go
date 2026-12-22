@@ -17,9 +17,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/bidi"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout/font"
 )

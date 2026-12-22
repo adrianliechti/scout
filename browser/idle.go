@@ -53,7 +53,7 @@ func (c *Context) requestIdle(fn callable, timeout time.Duration) int {
 func (c *Context) cancelIdle(id int) bool {
 	for i, cb := range c.idle.waiting {
 		if cb.id == id {
-			c.idle.waiting = append(c.idle.waiting[:i:i], c.idle.waiting[i+1:]...)
+			c.idle.waiting = without(c.idle.waiting, i)
 			if cb.timer != 0 {
 				c.clearTimer(cb.timer)
 			}

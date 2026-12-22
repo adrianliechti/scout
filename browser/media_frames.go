@@ -14,8 +14,7 @@ import (
 	"math"
 	"reflect"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -44,7 +43,7 @@ func (c *Context) frameVideos(b *layout.Box) []frameVideo {
 	}
 	cc := f.ctx
 	any := false
-	for _, m := range cc.hstate().media {
+	for _, m := range cc.hstate().allMedia() {
 		any = any || m.feed != nil && m.feed.video
 	}
 	if !any {

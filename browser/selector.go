@@ -27,8 +27,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -1643,10 +1642,10 @@ type selMatcher struct {
 func (c *Context) newSelMatcher(ref, scope *html.Node) *selMatcher {
 	m := &selMatcher{c: c, htmlDoc: true}
 	doc := c.ownerDocument(ref)
-	if doc != nil && c.xmlDocs[doc] {
+	if doc != nil && c.xmlDocs.get(doc) {
 		m.htmlDoc = false
 	}
-	if m.htmlDoc && doc != nil && !c.fragments[doc] {
+	if m.htmlDoc && doc != nil && !c.fragments.get(doc) {
 		m.quirks = true
 		for ch := doc.FirstChild; ch != nil; ch = ch.NextSibling {
 			if ch.Type == html.DoctypeNode {
@@ -1659,7 +1658,7 @@ func (c *Context) newSelMatcher(ref, scope *html.Node) *selMatcher {
 	case scope == nil:
 	case scope.Type == html.ElementNode:
 		m.scope = scope
-	case scope.Type == html.DocumentNode && !c.fragments[scope]:
+	case scope.Type == html.DocumentNode && !c.fragments.get(scope):
 		m.scope = documentElement(scope)
 	}
 	return m
@@ -1722,7 +1721,7 @@ func (c *Context) selFlatParent(n *html.Node) *html.Node {
 		return p
 	}
 	if p.Type == html.DocumentNode {
-		return c.shadowHosts[p]
+		return c.shadowHosts.get(p)
 	}
 	return nil
 }
@@ -1875,14 +1874,11 @@ func (m *selMatcher) hasClass(n *html.Node, v, name, lname string) bool {
 	}
 	cs := m.lastSet
 	if m.lastNode != n || cs == nil || cs.val != v || cs.folded != m.quirks {
-		cs = c.classSets[n]
+		cs = c.classSets.get(n)
 		// (an unchanged attribute is the same string: compared by pointer)
 		if cs == nil || cs.val != v || cs.folded != m.quirks {
-			if c.classSets == nil || len(c.classSets) >= 1<<16 {
-				c.classSets = map[*html.Node]*selClassSet{}
-			}
 			cs = newSelClassSet(v, m.quirks)
-			c.classSets[n] = cs
+			c.classSets.set(n, cs)
 		}
 		m.lastNode, m.lastSet = n, cs
 	}
@@ -2269,7 +2265,7 @@ func (m *selMatcher) matchPseudo(s *simpleSel, n *html.Node) bool {
 		return false
 	case pcRoot:
 		p := n.Parent
-		return p != nil && p.Type == html.DocumentNode && !c.fragments[p]
+		return p != nil && p.Type == html.DocumentNode && !c.fragments.get(p)
 	case pcEmpty:
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 			if ch.Type == html.ElementNode || ch.Type == html.TextNode && ch.Data != "" {
@@ -2348,7 +2344,7 @@ func (m *selMatcher) matchPseudo(s *simpleSel, n *html.Node) bool {
 		applies, valid := c.selValidity(n)
 		return applies && valid == (s.pc == pcValid)
 	case pcUserValid, pcUserInvalid:
-		if isTag(n, "form", "fieldset") || !c.userValidity[n] {
+		if isTag(n, "form", "fieldset") || !c.userValidity.get(n) {
 			return false
 		}
 		applies, valid := c.selValidity(n)
@@ -2440,11 +2436,11 @@ func (c *Context) selFocused(n *html.Node) bool {
 	if f == n {
 		return true
 	}
-	if c.shadowRoots[n] == nil {
+	if c.shadowRoots.get(n) == nil {
 		return false
 	}
 	for x := f; x != nil; {
-		h := c.shadowHosts[rootOf(x)]
+		h := c.shadowHosts.get(rootOf(x))
 		if h == nil {
 			return false
 		}
@@ -2575,7 +2571,7 @@ func (c *Context) selIndeterminate(n *html.Node) bool {
 	if isTag(n, "input") {
 		switch inputType(n) {
 		case "checkbox":
-			return c.indeterminate[n]
+			return c.indeterminate.get(n)
 		case "radio":
 			for _, r := range c.radioGroup(n) {
 				if c.isChecked(r) {
@@ -2883,9 +2879,9 @@ const (
 
 // selectorState is the Context's selector-related state (Context.sel).
 type selectorState struct {
-	flags        map[*html.Node]elemFlag
-	popovers     map[*html.Node]*popoverState // popover.go
-	autoPopovers []*html.Node                 // showing auto popovers, oldest first
+	flags        nodeMap[elemFlag]
+	popovers     nodeMap[*popoverState] // popover.go
+	autoPopovers []*html.Node           // showing auto popovers, oldest first
 }
 
 func (c *Context) setElemFlag(n *html.Node, f elemFlag, on bool) {
@@ -2893,21 +2889,18 @@ func (c *Context) setElemFlag(n *html.Node, f elemFlag, on bool) {
 		c.elemStateVersion++
 	}
 	if on {
-		if c.sel.flags == nil {
-			c.sel.flags = map[*html.Node]elemFlag{}
-		}
-		c.sel.flags[n] |= f
-	} else if c.sel.flags != nil {
-		if v := c.sel.flags[n] &^ f; v == 0 {
-			delete(c.sel.flags, n)
+		c.sel.flags.set(n, c.sel.flags.get(n)|f)
+	} else if c.sel.flags.some() {
+		if v := c.sel.flags.get(n) &^ f; v == 0 {
+			c.sel.flags.del(n)
 		} else {
-			c.sel.flags[n] = v
+			c.sel.flags.set(n, v)
 		}
 	}
 }
 
 func (c *Context) hasElemFlag(n *html.Node, f elemFlag) bool {
-	return c.sel.flags != nil && c.sel.flags[n]&f != 0
+	return c.sel.flags.some() && c.sel.flags.get(n)&f != 0
 }
 
 // selIsModal reports whether n is a dialog in the modal state.
@@ -2998,7 +2991,7 @@ func (c *Context) matchStyleSelector(n *html.Node, sel string, host *html.Node, 
 func (c *Context) newStyleMatcher(ref, host *html.Node) *selMatcher {
 	m := c.newSelMatcher(ref, c.ownerDocument(ref))
 	if host != nil {
-		m.host, m.hostRoot = host, c.shadowRoots[host]
+		m.host, m.hostRoot = host, c.shadowRoots.get(host)
 	}
 	return m
 }

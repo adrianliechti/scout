@@ -19,7 +19,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssFeatures are the selector features that make a style depend on
@@ -238,7 +238,7 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		if inv.scanOnly || inv.all {
 			return
 		}
-		if t.Type == html.DocumentNode && c.shadowHosts[t] == nil {
+		if t.Type == html.DocumentNode && c.shadowHosts.get(t) == nil {
 			inv.all = true // the root element
 			return
 		}
@@ -1163,7 +1163,7 @@ func (inv *cssInvalidator) styleAttrRead(t *html.Node, rec *mutationRecord) bool
 // dropSlotted drops the cached styles of the elements that may be in the
 // slots of a tree: the children of its shadow host.
 func (inv *cssInvalidator) dropSlotted(tree *html.Node, kept bool) {
-	host := inv.c.shadowHosts[tree]
+	host := inv.c.shadowHosts.get(tree)
 	if was, done := inv.slotted[host]; host == nil || done && (kept || !was) {
 		return
 	}
@@ -1226,7 +1226,7 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 					inv.all = true
 				}
 			}
-			if sr := c.shadowRoots[n]; sr != nil {
+			if sr := c.shadowRoots.get(n); sr != nil {
 				tree := in
 				if sheets {
 					in = sr
@@ -1350,7 +1350,7 @@ func (c *Context) cssChangedTree(n *html.Node) {
 		return
 	}
 	c.css.changed(n)
-	if sr := c.shadowRoots[n]; sr != nil {
+	if sr := c.shadowRoots.get(n); sr != nil {
 		for ch := sr.FirstChild; ch != nil; ch = ch.NextSibling {
 			c.cssChangedTree(ch)
 		}

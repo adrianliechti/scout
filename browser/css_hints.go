@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Presentational hints (HTML §15, "Rendering"): attributes such as
@@ -30,10 +30,7 @@ func (c *Context) cssHintBlock(n *html.Node) *cssDeclBlock {
 		return nil
 	}
 	st := c.cssState()
-	if st.hints == nil {
-		st.hints = map[*html.Node]*cssInlineCache{}
-	}
-	if hc := st.hints[n]; hc != nil && hc.text == text {
+	if hc := st.hints.get(n); hc != nil && hc.text == text {
 		return hc.block
 	}
 	// one block per text, so that elements with the same hints can share
@@ -46,7 +43,7 @@ func (c *Context) cssHintBlock(n *html.Node) *cssDeclBlock {
 		b = cssParseInlineStyle(text, false)
 		st.hintBlocks[text] = b
 	}
-	st.hints[n] = &cssInlineCache{text: text, block: b}
+	st.hints.set(n, &cssInlineCache{text: text, block: b})
 	return b
 }
 

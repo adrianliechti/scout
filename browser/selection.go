@@ -10,8 +10,7 @@ import (
 	"unicode/utf16"
 	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -772,7 +771,7 @@ func (c *Context) installSelection() {
 		rescope := func(b boundary, end bool) boundary {
 			for {
 				root := rootOf(b.node)
-				host := c.shadowHosts[root]
+				host := c.shadowHosts.get(root)
 				if host == nil || allowed[root] || host.Parent == nil {
 					return b
 				}

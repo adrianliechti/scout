@@ -1,6 +1,6 @@
 package browser
 
-import "golang.org/x/net/html"
+import "github.com/adrianliechti/scout/html"
 
 // An img element whose source changes keeps showing its image until the
 // new one has loaded, as Chrome's ImageLoader does ("this prevents

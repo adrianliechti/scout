@@ -5,8 +5,9 @@
 package htmlparse
 
 import (
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 // The parser builds golang.org/x/net/html trees.

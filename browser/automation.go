@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -20,15 +19,15 @@ func (c *Context) NodeName(n *html.Node) string { return nodeName(n) }
 // ShadowRoot returns the shadow root attached to host and its mode
 // ("open" or "closed"), or nil.
 func (c *Context) ShadowRoot(host *html.Node) (*html.Node, string) {
-	r := c.shadowRoots[host]
+	r := c.shadowRoots.get(host)
 	if r == nil {
 		return nil, ""
 	}
-	return r, c.shadowModes[r]
+	return r, c.shadowModes.get(r)
 }
 
 // TemplateContent returns the content fragment of a template element.
-func (c *Context) TemplateContent(n *html.Node) *html.Node { return c.templateContent[n] }
+func (c *Context) TemplateContent(n *html.Node) *html.Node { return c.templateContent.get(n) }
 
 // IsConnected reports whether n is in the document (through shadow hosts).
 func (c *Context) IsConnected(n *html.Node) bool { return c.isConnected(n) }
@@ -66,7 +65,7 @@ func (c *Context) InnerText(n *html.Node) string { return c.innerText(n) }
 func (c *Context) LayoutTree() *layout.Tree { return c.layoutTree() }
 
 // ShadowHost returns the host of a shadow root (nil if root is not one).
-func (c *Context) ShadowHost(root *html.Node) *html.Node { return c.shadowHosts[root] }
+func (c *Context) ShadowHost(root *html.Node) *html.Node { return c.shadowHosts.get(root) }
 
 // Origin returns the serialized origin of the document ("null" if opaque).
 func (c *Context) Origin() string { return c.origin() }
@@ -99,12 +98,12 @@ func (c *Context) NodeInfo(n *html.Node) NodeInfo {
 		for _, a := range n.Attr {
 			in.Attrs = append(in.Attrs, [2]string{qualifiedAttrName(a), a.Val})
 		}
-		in.ShadowRoot = c.shadowRoots[n]
+		in.ShadowRoot = c.shadowRoots.get(n)
 	case html.TextNode, html.CommentNode, html.RawNode:
 		in.Value, in.HasValue = n.Data, true
 	}
-	if h := c.shadowHosts[n]; h != nil {
-		in.Host, in.Mode = h, c.shadowModes[n]
+	if h := c.shadowHosts.get(n); h != nil {
+		in.Host, in.Mode = h, c.shadowModes.get(n)
 	}
 	return in
 }

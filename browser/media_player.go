@@ -18,8 +18,7 @@ import (
 	"net/url"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/codec/mp3"
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/internal/codec/webm"
@@ -105,24 +104,35 @@ type mediaState struct {
 
 func (c *Context) media(n *html.Node) *mediaState {
 	hs := c.hstate()
-	if hs.media == nil {
-		hs.media = map[*html.Node]*mediaState{}
-		c.onDispose = append(c.onDispose, c.mediaDispose)
-	}
-	m := hs.media[n]
+	m := hs.media.get(n)
 	if m == nil {
 		m = &mediaState{n: n, paused: true, volume: 1, rate: 1, defRate: 1, muted: hasAttr(n, "muted"), preservePitch: true,
 			duration: math.NaN(), showPoster: true, autoplaying: true, limit: math.Inf(1)}
-		hs.media[n] = m
+		if hs.media.set(n, m); hs.busyMedia == nil {
+			hs.busyMedia = map[*mediaState]bool{}
+			c.onDispose = append(c.onDispose, c.mediaDispose)
+		}
+		hs.medias.add(n)
 	}
 	return m
 }
 
 // mediaDispose stops the media of a document that goes away.
 func (c *Context) mediaDispose() {
-	for _, m := range c.hstate().media {
+	for _, m := range c.hstate().allMedia() {
 		c.mediaAbort(m)
 	}
+}
+
+// allMedia returns the state of the document's media elements.
+func (hs *htmlState) allMedia() []*mediaState {
+	var out []*mediaState
+	for _, n := range hs.medias.all() {
+		if m := hs.media.get(n); m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -201,6 +211,7 @@ func (c *Context) mediaReject(ps []playPromise, name, msg string) {
 // and its clock.
 func (c *Context) mediaAbort(m *mediaState) {
 	m.gen++
+	delete(c.hstate().busyMedia, m)
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
@@ -273,6 +284,7 @@ type mediaCandidate struct {
 func (c *Context) mediaSelect(m *mediaState) {
 	m.networkState = networkNoSource
 	m.showPoster = true
+	c.hstate().busyMedia[m] = true
 	c.mediaDelay(m)
 	c.mediaTask(m, func() { // (await a stable state)
 		n := m.n
@@ -954,7 +966,7 @@ func (c *Context) mediaMutation(rec *mutationRecord) {
 				continue
 			}
 			if isHTMLTag(n, "source") && isMediaElement(t) && !hasAttr(t, "src") {
-				if m := c.hstate().media[t]; m == nil || m.networkState == networkEmpty || m.waiting {
+				if m := c.hstate().media.get(t); m == nil || m.networkState == networkEmpty || m.waiting {
 					c.mediaSelect(c.media(t))
 				}
 				continue
@@ -964,7 +976,7 @@ func (c *Context) mediaMutation(rec *mutationRecord) {
 			}
 			walkElements(n, func(e *html.Node) {
 				if isMediaElement(e) {
-					if m := c.hstate().media[e]; m == nil || m.networkState == networkEmpty {
+					if m := c.hstate().media.get(e); m == nil || m.networkState == networkEmpty {
 						if hasAttr(e, "src") || len(elementChildrenTag(e, "source")) > 0 {
 							c.mediaSelect(c.media(e))
 						}
@@ -972,10 +984,10 @@ func (c *Context) mediaMutation(rec *mutationRecord) {
 				}
 			})
 		}
-		if len(rec.removed) > 0 && len(c.hstate().media) > 0 {
+		if len(rec.removed) > 0 && c.hstate().media.some() {
 			for _, n := range rec.removed {
 				walkElements(n, func(e *html.Node) {
-					if m := c.hstate().media[e]; m != nil && !m.paused {
+					if m := c.hstate().media.get(e); m != nil && !m.paused {
 						c.mediaTask(m, func() {
 							if !c.isConnected(e) {
 								c.mediaInternalPause(m)

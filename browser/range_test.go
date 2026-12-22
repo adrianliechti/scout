@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
 func rangeTestPage(t *testing.T, body string) *Page {
@@ -31,7 +32,7 @@ func checkEvals(t *testing.T, p *Page, cases [][2]string) {
 }
 
 func TestComparePoints(t *testing.T) {
-	doc, err := html.Parse(strings.NewReader(`<div><p>a</p><p>b<i>c</i></p></div>`))
+	doc, err := htmlparse.Parse(strings.NewReader(`<div><p>a</p><p>b<i>c</i></p></div>`))
 	if err != nil {
 		t.Fatal(err)
 	}

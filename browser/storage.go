@@ -396,7 +396,7 @@ func (s *originStorage) cacheDelete(name string) bool {
 	defer s.mu.Unlock()
 	for i, c := range s.caches {
 		if c.name == name {
-			s.caches = append(s.caches[:i:i], s.caches[i+1:]...)
+			s.caches = without(s.caches, i)
 			s.edits[partCaches]++
 			return true
 		}
@@ -566,7 +566,7 @@ func (n *opfsNode) detach() {
 	p := n.parent
 	for i, k := range p.kids {
 		if k == n {
-			p.kids = append(p.kids[:i:i], p.kids[i+1:]...)
+			p.kids = without(p.kids, i)
 			break
 		}
 	}

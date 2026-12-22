@@ -3,8 +3,7 @@ package layout
 import (
 	"math"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout/font"
 )
 

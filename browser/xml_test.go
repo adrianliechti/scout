@@ -4,23 +4,17 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
-func xmlTestParse(src string) (*html.Node, map[*html.Node]bool, map[*html.Node]string, *xmlSyntaxError) {
-	cdata := map[*html.Node]bool{}
-	pis := map[*html.Node]string{}
+func xmlTestParse(src string) (*html.Node, *nodeMap[bool], *nodeMap[string], *xmlSyntaxError) {
+	cdata, pis := &nodeMap[bool]{}, &nodeMap[string]{}
 	doc, err := parseXMLTree(src, cdata, pis)
 	return doc, cdata, pis, err
 }
 
 func xmlTestContext() *Context {
-	return &Context{docState: &docState{
-		cdata:           map[*html.Node]bool{},
-		piTarget:        map[*html.Node]string{},
-		fragments:       map[*html.Node]bool{},
-		templateContent: map[*html.Node]*html.Node{},
-	}}
+	return &Context{docState: &docState{fragments: &nodeMap[bool]{}}}
 }
 
 func TestXMLWellFormedness(t *testing.T) {
@@ -109,8 +103,8 @@ func TestXMLParserNodes(t *testing.T) {
 		t.Fatalf("doctype = %#v", dt)
 	}
 	pi := dt.NextSibling
-	if pi.Type != html.RawNode || pis[pi] != "pi" || pi.Data != "data " {
-		t.Errorf("pi = %q %q", pis[pi], pi.Data)
+	if pi.Type != html.RawNode || pis.get(pi) != "pi" || pi.Data != "data " {
+		t.Errorf("pi = %q %q", pis.get(pi), pi.Data)
 	}
 	r := pi.NextSibling
 	if v := r.Attr[0].Val; v != "v w \nt" {
@@ -119,7 +113,7 @@ func TestXMLParserNodes(t *testing.T) {
 	var got []string
 	for n := r.FirstChild; n != nil; n = n.NextSibling {
 		switch {
-		case cdata[n]:
+		case cdata.get(n):
 			got = append(got, "cdata:"+n.Data)
 		case n.Type == html.TextNode:
 			got = append(got, "text:"+n.Data)
@@ -173,7 +167,7 @@ func TestXMLSerializer(t *testing.T) {
 		`<a xml:lang="en" b="&quot;&lt;&amp;&gt;&#10;&#9;">&lt;&gt;</a>`,
 	}
 	for _, src := range roundTrip {
-		doc, err := parseXMLTree(src, c.cdata, c.piTarget)
+		doc, err := parseXMLTree(src, &c.cdata, &c.piTarget)
 		if err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}

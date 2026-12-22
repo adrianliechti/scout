@@ -1,9 +1,9 @@
-// Package browser implements a headless, layout-free web browser in pure Go.
+// Package browser implements a web browser in pure Go.
 //
-// Documents are parsed with golang.org/x/net/html, scripts run in goja and the
-// DOM is exposed to JavaScript through hand-written bindings. There is no
-// rendering: geometry is synthesized so that automation clients can still
-// "click" on elements.
+// Documents are trees of package html, scripts run in package js, and the
+// DOM is exposed to them through hand-written bindings; package layout lays
+// documents out and package paint draws them. ENGINE.md describes how the
+// parts work together.
 package browser
 
 import (

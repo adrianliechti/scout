@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssSkipsContents reports whether n's content-visibility: hidden skips
@@ -172,12 +172,12 @@ func (c *Context) cssFlatRendered(n, parent *html.Node) bool {
 	if parent.Type != html.ElementNode {
 		return true
 	}
-	if c.shadowRoots[parent] != nil {
+	if c.shadowRoots.get(parent) != nil {
 		slot := c.cssAssignedSlot(n)
 		return slot != nil && c.isRendered(slot)
 	}
 	if parent.Namespace == "" && parent.Data == "slot" {
-		if host := c.shadowHosts[rootOf(parent)]; host != nil {
+		if host := c.shadowHosts.get(rootOf(parent)); host != nil {
 			for ch := host.FirstChild; ch != nil; ch = ch.NextSibling {
 				if (ch.Type == html.ElementNode || ch.Type == html.TextNode) && c.cssAssignedSlot(ch) == parent {
 					return false
@@ -476,7 +476,7 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 	trees := map[*html.Node]bool{}
 	for r := rootOf(n); r != nil && !trees[r]; {
 		trees[r] = true
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}

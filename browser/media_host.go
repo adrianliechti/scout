@@ -7,8 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -477,7 +476,7 @@ func (f *mediaFeed) run() {
 // video.
 func (c *Context) videoPlacement(b *layout.Box) (VideoPlacement, bool) {
 	n := b.Node
-	m := c.hstate().media[n]
+	m := c.hstate().media.get(n)
 	if m == nil || m.feed == nil || !m.feed.video {
 		return VideoPlacement{}, false
 	}
@@ -505,7 +504,7 @@ func (c *Context) videoPlacement(b *layout.Box) (VideoPlacement, bool) {
 // its frames rather than its poster: it has data, and has played or seeked
 // or has no poster.
 func (c *Context) videoShowsFrames(n *html.Node) bool {
-	m := c.hstate().media[n]
+	m := c.hstate().media.get(n)
 	if m == nil || m.feed == nil || !m.feed.video || m.readyState < haveCurrentData {
 		return false
 	}

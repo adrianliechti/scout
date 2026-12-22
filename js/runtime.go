@@ -204,7 +204,6 @@ type Runtime struct {
 	// traces continue from it with async frames, as V8's do
 	curReaction  *promiseReaction
 	callDepthGo  int
-	finRegs      []*Object
 	jsonDepth    int
 	joinStack    []*Object
 	keptAlive    []*Object
@@ -213,11 +212,13 @@ type Runtime struct {
 	callPool     [][]Call
 	nativeFrames [][]frame
 	freeFrames   []*frame
-	scriptCache  map[*Script]*scriptInstance
-	reMachine    *regexp.Machine // reused by every regexp match
-	lengthSets   int             // [[Set]]s of an array's length running (setArrayLengthProp)
-	deadlineMu   sync.Mutex
-	deadline     *time.Timer
+	// recompiled has the builtin scripts the runtime compiled for itself
+	// (scriptInst)
+	recompiled map[*Script]*funcCode
+	reMachine  *regexp.Machine // reused by every regexp match
+	lengthSets int             // [[Set]]s of an array's length running (setArrayLengthProp)
+	deadlineMu sync.Mutex
+	deadline   *time.Timer
 }
 
 // realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
@@ -242,6 +243,7 @@ type realm struct {
 	moduleFetches map[modKey]*modFetch
 	classes       map[*Class]*classRealm
 	templates     map[*templateSite]*Object
+	scripts       map[*Script]*scriptInstance // the compiled scripts that ran in it
 	lazyDone      [numLazyGroups]bool
 	protoShape1   *Shape
 	realizing     int
@@ -1660,7 +1662,33 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 	}
 	r.jobs = nil
 	r.keptAlive = nil
+	if len(r.frames) == 0 {
+		r.wipeStacks()
+	}
 	return nil
+}
+
+// wipeStacks clears what the stacks, empty now, still refer to: what the
+// last calls worked with may be all that keeps a document that is gone.
+func (r *Runtime) wipeStacks() {
+	const blocks = 4 // (most tasks use one)
+	if len(r.nativeFrames) > blocks {
+		r.nativeFrames = r.nativeFrames[:blocks:blocks]
+	}
+	for _, b := range r.nativeFrames {
+		clear(b)
+	}
+	if len(r.callPool) > 2*blocks {
+		r.callPool = r.callPool[: 2*blocks : 2*blocks]
+	}
+	for _, b := range r.callPool {
+		clear(b)
+	}
+	if f := r.frames[:cap(r.frames)]; len(f) > 64*blocks {
+		r.frames = nil
+	} else {
+		clear(f)
+	}
 }
 
 // HasPendingJobs reports whether microtasks are queued (including

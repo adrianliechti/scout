@@ -32,8 +32,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -707,7 +706,7 @@ func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 		walk = func(e *html.Node) {
 			if e.Type == html.ElementNode {
 				st.dropKept(e)
-				if sr := c.shadowRoots[e]; sr != nil {
+				if sr := c.shadowRoots.get(e); sr != nil {
 					walk(sr)
 				}
 			}
@@ -882,7 +881,7 @@ func (c *Context) cssAnimUpdate() {
 			skip := false // the subtree: nothing in it is rendered
 			if n.Type == html.ElementNode {
 				if skip = !c.cssAnimVisit(st, n, t, found); !skip {
-					if sr := c.shadowRoots[n]; sr != nil {
+					if sr := c.shadowRoots.get(n); sr != nil {
 						visit(sr)
 					}
 				}
@@ -919,11 +918,11 @@ func (c *Context) cssAnimUpdate() {
 // declare animations.
 func (c *Context) cssAnimShadowRules(st *cssState, n *html.Node) bool {
 	animates := func(sr *html.Node) bool { return len(c.cssTreeScope(st, sr).animIdx) > 0 }
-	if sr := c.shadowRoots[n]; sr != nil && animates(sr) {
+	if sr := c.shadowRoots.get(n); sr != nil && animates(sr) {
 		return true
 	}
-	for n != nil && n.Parent != nil && c.shadowRoots[n.Parent] != nil {
-		if animates(c.shadowRoots[n.Parent]) {
+	for n != nil && n.Parent != nil && c.shadowRoots.get(n.Parent) != nil {
+		if animates(c.shadowRoots.get(n.Parent)) {
 			return true
 		}
 		n = c.assignedSlot(n)
@@ -961,7 +960,7 @@ func (c *Context) cssAnimVisit(st *cssState, n *html.Node, t *cssAnimTree, found
 	if any && (len(t.sc.animIdx) > 0 || c.cssInlineBlock(n) != nil) {
 		if t.m == nil {
 			t.m = c.newSelMatcher(n, c.doc)
-			if h := c.shadowHosts[t.root]; h != nil {
+			if h := c.shadowHosts.get(t.root); h != nil {
 				t.m.host, t.m.hostRoot = h, t.root
 			}
 		}
@@ -1208,7 +1207,7 @@ func (c *Context) cssKeyframesRule(root *html.Node, name string) *cssRule {
 				return ks[i]
 			}
 		}
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}
@@ -1340,7 +1339,7 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 		for _, k := range c.cssScopeFor(r).keyframes {
 			out[cssAnimName(k.name)] = true
 		}
-		h := c.shadowHosts[r]
+		h := c.shadowHosts.get(r)
 		if h == nil {
 			break
 		}
@@ -1748,7 +1747,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 			if c.cssGet(es, "display") == "none" {
 				continue
 			}
-			if sr := c.shadowRoots[n]; sr != nil {
+			if sr := c.shadowRoots.get(n); sr != nil {
 				walk(sr)
 			}
 			if !isTag(n, "template") {
@@ -2118,7 +2117,7 @@ func (a *cssAnimState) cssWebIndex(w *cssWebAnim, old *html.Node) {
 		ws := a.webOf[old]
 		for i, x := range ws {
 			if x == w {
-				ws = append(ws[:i:i], ws[i+1:]...)
+				ws = without(ws, i)
 				break
 			}
 		}

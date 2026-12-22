@@ -16,8 +16,7 @@ import (
 	"strings"
 	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -216,8 +215,8 @@ func (c *Context) splitText(n *html.Node, off int) *html.Node {
 		c.throwDOM("IndexSizeError", fmt.Sprintf("The offset %d is larger than the Text node's length.", off))
 	}
 	nt := c.createdIn(c.ownerDocument(n), newText(fromUTF16(u[off:])))
-	if c.cdata[n] {
-		c.cdata[nt] = true
+	if c.cdata.get(n) {
+		c.cdata.set(nt, true)
 	}
 	if parent := n.Parent; parent != nil {
 		c.insertBefore(parent, nt, n.NextSibling)
@@ -761,7 +760,7 @@ func (c *Context) contextualFragment(r *liveRange, markup string) *html.Node {
 	// Unlike innerHTML's, the fragment's scripts run once inserted.
 	walkDescendants(frag, func(d *html.Node) bool {
 		if isScriptElement(d) {
-			delete(c.startedScripts, d)
+			c.startedScripts.del(d)
 		}
 		return true
 	})
@@ -902,7 +901,7 @@ func (c *Context) rangeNodeArg(call *js.Call, i int, method, iface string) *html
 	n := c.nodeArg(v)
 	if n == nil {
 		if o, ok := asObj(v); ok {
-			if _, isAttr := c.attrNamesOf[o]; isAttr {
+			if _, isAttr := c.attrNamesOf.Lookup(o); isAttr {
 				c.throwDOM("InvalidNodeTypeError", "The node provided is of type 'Attr'.")
 			}
 		}
@@ -964,7 +963,7 @@ func (c *Context) installRanges() {
 				return n, n.Type == html.DoctypeNode
 			}
 			if o, ok := asObj(v); ok {
-				if _, isAttr := c.attrNamesOf[o]; isAttr {
+				if _, isAttr := c.attrNamesOf.Lookup(o); isAttr {
 					return nil, true
 				}
 			}

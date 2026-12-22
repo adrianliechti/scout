@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 

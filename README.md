@@ -355,6 +355,7 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 |---|---|
 | [`browser`](browser) | pages, DOM, CSS, JavaScript bindings, networking, event loop ([ENGINE.md](browser/ENGINE.md)) |
 | [`browser/ax`](browser/ax) | the accessibility tree of a page, for `agent`, `cdp` and `webdriver` |
+| [`html`](html) | the document tree: `golang.org/x/net/html`'s nodes, with a place for what the browser keeps with them |
 | [`js`](js) | the JavaScript engine ([README](js/README.md)) |
 | [`wasm`](wasm) | the WebAssembly runtime: decoder, validator, compilers to bytecode and to machine code, interpreter |
 | [`layout`](layout) | approximate CSS layout: box tree, line boxes, hit testing |

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssMaxSheetSize bounds a fetched style sheet.
@@ -175,7 +175,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	}
 	// Only a sheet the parser inserted blocks scripts (the replay of an XML
 	// document has no parser that marks its links).
-	parser := c.parsing && (c.mainParser == nil || c.parserLinks[n])
+	parser := c.parsing && (c.mainParser == nil || c.parserLinks.get(n))
 	c.noteFetched(u.String())
 	cors := scriptCORS(n)
 	key := scriptKey(u, cors)

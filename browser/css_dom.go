@@ -8,8 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -43,7 +42,7 @@ func (c *Context) cssSheetObject(s *cssSheet) js.Value {
 	}
 	o := c.classes()["CSSStyleSheet"].instance()
 	s.obj = o
-	c.cssState().sheetObjs[o] = s
+	c.cssState().sheetObjs.Set(o, s)
 	return o.Value()
 }
 
@@ -52,7 +51,7 @@ func (c *Context) cssSheetOf(v js.Value) *cssSheet {
 	if o == nil {
 		return nil
 	}
-	return c.cssState().sheetObjs[o]
+	return c.cssState().sheetObjs.Get(o)
 }
 
 func (c *Context) cssThisSheet(v js.Value) *cssSheet {
@@ -82,14 +81,14 @@ func (c *Context) cssRuleObject(r *cssRule) js.Value {
 		o = cl.instance()
 	}
 	r.obj = o
-	c.cssState().ruleObjs[o] = r
+	c.cssState().ruleObjs.Set(o, r)
 	return o.Value()
 }
 
 func (c *Context) cssThisRule(v js.Value) *cssRule {
 	o, _ := asObj(v)
 	if o != nil {
-		if r := c.cssState().ruleObjs[o]; r != nil {
+		if r := c.cssState().ruleObjs.Get(o); r != nil {
 			return r
 		}
 	}
@@ -136,7 +135,7 @@ func (c *Context) cssRuleListObject(holder **js.Object, rules func() []*cssRule)
 	}
 	l := &cssRuleList{c: c, rules: rules}
 	o := c.newDynamic(dynKindList, l, c.classes()["CSSRuleList"].proto)
-	c.cssState().ruleLists[o] = l
+	c.cssState().ruleLists.Set(o, l)
 	*holder = o
 	return o
 }
@@ -215,13 +214,13 @@ func (l *cssStyleSheetList) Keys() []string {
 // cssStyleSheets returns the StyleSheetList of a document or shadow root.
 func (c *Context) cssStyleSheets(root *html.Node) js.Value {
 	st := c.cssState()
-	if o := st.listObjs[root]; o != nil {
+	if o := st.listObjs.get(root); o != nil {
 		return o.Value()
 	}
 	l := &cssStyleSheetList{c: c, root: root}
 	o := c.newDynamic(dynKindList, l, c.classes()["StyleSheetList"].proto)
-	st.listObjs[root] = o
-	st.sheetLists[o] = l
+	st.listObjs.set(root, o)
+	st.sheetLists.Set(o, l)
 	return o.Value()
 }
 
@@ -264,14 +263,14 @@ func (c *Context) cssMediaObject(ml *cssMediaList) js.Value {
 	}
 	o := c.newDynamic(dynKindList, &cssMediaListObj{c: c, ml: ml}, c.classes()["MediaList"].proto)
 	ml.obj = o
-	c.cssState().mediaObjs[o] = ml
+	c.cssState().mediaObjs.Set(o, ml)
 	return o.Value()
 }
 
 func (c *Context) cssThisMedia(v js.Value) *cssMediaList {
 	o, _ := asObj(v)
 	if o != nil {
-		if ml := c.cssState().mediaObjs[o]; ml != nil {
+		if ml := c.cssState().mediaObjs.Get(o); ml != nil {
 			return ml
 		}
 	}
@@ -376,7 +375,7 @@ func (c *Context) cssDeleteRule(sheet *cssSheet, parent *cssRule, index int) {
 			}
 		}
 	}
-	list = append(list[:index:index], list[index+1:]...)
+	list = without(list, index)
 	if parent != nil {
 		parent.children = list
 	} else {
@@ -497,7 +496,7 @@ func (c *Context) cssInstall() {
 	ssl := c.defineClass("StyleSheetList", nil, nil)
 	sslThis := func(v js.Value) *cssStyleSheetList {
 		o, _ := asObj(v)
-		if l := st.sheetLists[o]; l != nil {
+		if l := st.sheetLists.Get(o); l != nil {
 			return l
 		}
 		c.throwType("Illegal invocation")
@@ -515,7 +514,7 @@ func (c *Context) cssInstall() {
 	rl := c.defineClass("CSSRuleList", nil, nil)
 	rlThis := func(v js.Value) *cssRuleList {
 		o, _ := asObj(v)
-		if l := st.ruleLists[o]; l != nil {
+		if l := st.ruleLists.Get(o); l != nil {
 			return l
 		}
 		c.throwType("Illegal invocation")
@@ -604,7 +603,7 @@ func (c *Context) cssInstall() {
 				s.base = c.baseURL().ResolveReference(u)
 			}
 			if m := jsGet(opts, "media"); !m.IsUndefined() {
-				if ml := st.mediaObjs[toObject(m)]; ml != nil {
+				if ml := st.mediaObjs.Get(toObject(m)); ml != nil {
 					s.media.setText(ml.text())
 				} else {
 					s.media.setText(toStr(m))
@@ -621,7 +620,7 @@ func (c *Context) cssInstall() {
 			}
 		}
 		s.obj = o
-		st.sheetObjs[o] = s
+		st.sheetObjs.Set(o, s)
 		return o, nil
 	})
 	css.getter("ownerRule", func(this js.Value) (js.Value, error) {
@@ -902,7 +901,7 @@ func (c *Context) cssInstall() {
 		r := c.cssThisRule(call.This())
 		if i := findKey(r, call.String(0)); i >= 0 {
 			r.children[i].parent = nil
-			r.children = append(r.children[:i:i], r.children[i+1:]...)
+			r.children = without(r.children, i)
 			c.cssChanged()
 		}
 		return js.Undefined, nil

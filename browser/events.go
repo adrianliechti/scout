@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
-	"golang.org/x/net/html"
 )
 
 // Event is emitted by a Page to its subscribers (see Page.Subscribe).

@@ -18,8 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/codec/ico"
 	"github.com/adrianliechti/scout/js"
 )
@@ -44,13 +43,11 @@ type imgDecode struct {
 
 func (c *Context) imgState(n *html.Node) *imgState {
 	hs := c.hstate()
-	if hs.img == nil {
-		hs.img = map[*html.Node]*imgState{}
-	}
-	st := hs.img[n]
+	st := hs.img.get(n)
 	if st == nil {
 		st = &imgState{}
-		hs.img[n] = st
+		hs.img.set(n, st)
+		hs.imgs.add(n)
 	}
 	return st
 }
@@ -551,7 +548,7 @@ func (c *Context) imgFetch(n *html.Node, gen int, u *url.URL) {
 				defer c.undelayLoad()
 			}
 			if !c.disposed {
-				if st := c.hstate().img[n]; ok && st != nil && st.gen == gen {
+				if st := c.hstate().img.get(n); ok && st != nil && st.gen == gen {
 					st.encoded, st.mime = data, mime
 				}
 				c.imgSettle(n, gen, ok, w, h)
@@ -621,7 +618,7 @@ func (c *Context) imgQueue(n *html.Node, gen int, ok bool) {
 		}
 		if !c.disposed {
 			w, h := 0, 0
-			if st := c.hstate().img[n]; ok && st != nil && st.gen == gen && st.encoded != nil {
+			if st := c.hstate().img.get(n); ok && st != nil && st.gen == gen && st.encoded != nil {
 				w, h, ok = imageSize(st.encoded, st.mime)
 			}
 			c.imgSettle(n, gen, ok, w, h)
@@ -631,7 +628,7 @@ func (c *Context) imgQueue(n *html.Node, gen int, ok bool) {
 
 // imgSettle completes request gen of n, unless a newer one replaced it.
 func (c *Context) imgSettle(n *html.Node, gen int, ok bool, w, h int) {
-	st := c.hstate().img[n]
+	st := c.hstate().img.get(n)
 	if st == nil || st.gen != gen {
 		return
 	}
@@ -880,7 +877,7 @@ func (c *Context) imgMutation(rec *mutationRecord) {
 				}
 			}
 			for _, m := range rec.removed {
-				if isHTMLTag(m, "img") && c.hstate().img[m] != nil {
+				if isHTMLTag(m, "img") && c.hstate().img.get(m) != nil {
 					c.updateImage(m, false)
 				}
 			}
@@ -935,14 +932,14 @@ func (c *Context) imgInserted(parent *html.Node, added []*html.Node) {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if n.Namespace == "" && n.Data == "img" {
-			if hs.img[n] != nil {
+			if hs.img.get(n) != nil {
 				c.updateImage(n, false)
 			} else if hasAttr(n, "src") || imgUsesSrcset(n) {
 				// a <picture>'s img may take its source from the <source>s
 				c.updateImage(n, true)
 			}
 		} else if isImageInput(n) {
-			if hs.img[n] != nil {
+			if hs.img.get(n) != nil {
 				c.updateImage(n, false)
 			} else if hasAttr(n, "src") {
 				c.updateImage(n, true)
@@ -962,7 +959,7 @@ func (c *Context) installHTMLImage(img *class) {
 	vm := c.realm()
 	state := func(this js.Value) (*html.Node, *imgState) {
 		n := c.thisElement(this)
-		return n, c.hstate().img[n]
+		return n, c.hstate().img.get(n)
 	}
 	img.getter("currentSrc", func(this js.Value) (js.Value, error) {
 		if _, st := state(this); st != nil {

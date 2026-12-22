@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -58,7 +57,7 @@ func (c *Context) needRealm() {
 	c.deferred = false
 	c.install()
 	if c.disposed {
-		c.unmapWrappers() // as dispose does
+		c.unmapWindow() // as dispose does
 		c.realmIfMade.SetCallbacksEnabled(false)
 		return
 	}

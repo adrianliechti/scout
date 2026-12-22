@@ -5,7 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
 const xpathTestDoc = `<!DOCTYPE html><html><head><title>T</title></head><body>
@@ -33,7 +34,7 @@ func xpathTestEval(t *testing.T, doc *html.Node, ctx *html.Node, src string) xva
 }
 
 func TestXPathEvaluator(t *testing.T) {
-	doc, err := html.Parse(strings.NewReader(xpathTestDoc))
+	doc, err := htmlparse.Parse(strings.NewReader(xpathTestDoc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestXPathErrors(t *testing.T) {
 	if e.root.(*xPath).steps[0].test.ns != "urn:x" {
 		t.Errorf("prefix not resolved")
 	}
-	doc, _ := html.Parse(strings.NewReader("<p>x</p>"))
+	doc, _ := htmlparse.Parse(strings.NewReader("<p>x</p>"))
 	for _, src := range []string{"count(1)", "1 | //p", "(1)/a", "sum('x')"} {
 		e, err := compileXPath(src, nil)
 		if err != nil {

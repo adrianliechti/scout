@@ -166,7 +166,7 @@ func (r *swRegistration) newest() *swVersion {
 func (b *Browser) swRemove(r *swRegistration) {
 	for i, x := range b.sw.regs {
 		if x == r {
-			b.sw.regs = append(b.sw.regs[:i:i], b.sw.regs[i+1:]...)
+			b.sw.regs = without(b.sw.regs, i)
 			return
 		}
 	}

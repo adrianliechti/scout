@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -121,7 +120,7 @@ func (c *Context) elementScroll(n *html.Node) (float64, float64) {
 		return c.windowScroll()
 	}
 	if ly := c.ly; ly != nil {
-		if o, ok := ly.scroll[n]; ok {
+		if o, ok := ly.scroll.lookup(n); ok {
 			return o[0], o[1]
 		}
 	}
@@ -193,10 +192,10 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 	top, bottom := c.scrollRangeY(n, my)
 	x, y = clamp(x, lo, hi), clamp(y, top, bottom)
 	ly := c.lyState()
-	if o := ly.scroll[n]; o[0] == x && o[1] == y {
+	if o := ly.scroll.get(n); o[0] == x && o[1] == y {
 		return
 	}
-	ly.scroll[n] = [2]float64{x, y}
+	ly.scroll.set(n, [2]float64{x, y})
 	c.lyScrolled()
 	c.queueTask(0, func() {
 		if c.isConnected(n) {
@@ -541,7 +540,7 @@ func (c *Context) installOffsetGeometry(he *class) {
 // first, retargeted against scope (a document or shadow root); first
 // stops at the first one.
 func (c *Context) elementsFromPoint(scope *html.Node, x, y float64, first bool) []*html.Node {
-	if scope == nil || scope != c.doc && c.shadowHosts[scope] == nil {
+	if scope == nil || scope != c.doc && c.shadowHosts.get(scope) == nil {
 		return nil
 	}
 	hits := c.hitTestAll(x, y, false)
@@ -566,7 +565,7 @@ func (c *Context) elementsFromPoint(scope *html.Node, x, y float64, first bool) 
 func (c *Context) retargetNode(n, scope *html.Node) *html.Node {
 	for n != nil {
 		r := rootOf(n)
-		host := c.shadowHosts[r]
+		host := c.shadowHosts.get(r)
 		if host == nil {
 			return n // in a document tree
 		}
@@ -575,7 +574,7 @@ func (c *Context) retargetNode(n, scope *html.Node) *html.Node {
 			if s == r {
 				return n
 			}
-			h := c.shadowHosts[s]
+			h := c.shadowHosts.get(s)
 			if h == nil {
 				break
 			}

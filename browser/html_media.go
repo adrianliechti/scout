@@ -4,8 +4,7 @@ package browser
 // playback (media_player.go).
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -222,16 +221,13 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 func (c *Context) newTimeRanges(r []float64) js.Value {
 	o := c.classes()["TimeRanges"].instance()
 	hs := c.hstate()
-	if hs.timeRanges == nil {
-		hs.timeRanges = map[*js.Object][]float64{}
-	}
-	hs.timeRanges[o] = r
+	hs.timeRanges.Set(o, r)
 	return o.Value()
 }
 
 func (c *Context) timeRanges(this js.Value) []float64 {
 	o, _ := asObj(this)
-	r, ok := c.hstate().timeRanges[o]
+	r, ok := c.hstate().timeRanges.Lookup(o)
 	if !ok {
 		c.throwType("Illegal invocation")
 	}

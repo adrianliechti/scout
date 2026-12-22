@@ -4,8 +4,7 @@ package browser
 // HTMLTableRowElement and HTMLTableCellElement.
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -45,10 +44,10 @@ func indexOfNode(list []*html.Node, n *html.Node) int {
 // ([SameObject] attributes).
 func (c *Context) sameObject(n *html.Node, key string, create func() js.Value) js.Value {
 	hs := c.hstate()
-	m := hs.sameObj[n]
+	m := hs.sameObj.get(n)
 	if m == nil {
 		m = map[string]js.Value{}
-		hs.sameObj[n] = m
+		hs.sameObj.set(n, m)
 	}
 	if v, ok := m[key]; ok {
 		return v

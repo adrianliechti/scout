@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -70,7 +69,7 @@ type eventRealm struct {
 	touch      *touchRealm // events_ui.go
 	// outstanding holds the rejected promises reported unhandled (HTML
 	// "outstanding rejected promises weak set").
-	outstanding map[*js.Object]bool
+	outstanding js.ObjectMap[bool]
 	requireNew  callable
 	stackHelper callable
 	// pointerCapture is the mouse pointer's pending capture target override.
@@ -203,7 +202,7 @@ func (c *Context) createEvent(iface string) js.Value {
 		c.throwDOM("NotSupportedError", "The provided event type ('"+iface+"') is invalid.")
 	}
 	ev := c.newEventObject(class, "", false, false)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.initialized = false
 	es.trusted = false
 	return ev.Value()
@@ -211,7 +210,7 @@ func (c *Context) createEvent(iface string) js.Value {
 
 func (c *Context) eventState(this js.Value) *eventState {
 	if o, ok := asObj(this); ok {
-		if es := c.events[o]; es != nil {
+		if es := c.events.Get(o); es != nil {
 			return es
 		}
 	}
@@ -240,15 +239,15 @@ func (c *Context) installEventClasses() {
 	})
 	et.method("dispatchEvent", func(call *js.Call) (js.Value, error) {
 		ev, ok := asObj(call.Arg(0))
-		if ok && c.events[ev] == nil {
+		if ok && c.events.Get(ev) == nil {
 			if v, handled := c.dispatchForeignEvent(c.targetOf(call.This()), ev); handled { // frames.go
 				return v, nil
 			}
 		}
-		if !ok || c.events[ev] == nil {
+		if !ok || c.events.Get(ev) == nil {
 			return js.Undefined, js.TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.")
 		}
-		es := c.events[ev]
+		es := c.events.Get(ev)
 		if es.dispatching || !es.initialized {
 			return js.Undefined, js.DOMException("InvalidStateError", "The event is already being dispatched or not initialized.")
 		}
@@ -783,7 +782,7 @@ func (c *Context) constructEvent(call *js.Call, this *js.Object, class string) {
 		}
 	}
 	c.constructEventExtras(class, es, init, get) // events_ui.go
-	c.events[this] = es
+	c.events.Set(this, es)
 	c.defineIsTrusted(this)
 }
 
@@ -822,21 +821,21 @@ func (c *Context) newEventObject(class, typ string, bubbles, cancelable bool) *j
 		class = "Event"
 	}
 	ev := cl.instance()
-	c.events[ev] = &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable, initialized: true, trusted: true,
-		timeStamp: c.now(), fields: c.eventDefaults(class), class: class}
+	c.events.Set(ev, &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable, initialized: true, trusted: true,
+		timeStamp: c.now(), fields: c.eventDefaults(class), class: class})
 	c.defineIsTrusted(ev)
 	return ev
 }
 
 func (c *Context) setEventField(ev *js.Object, name string, v any) {
-	if es := c.events[ev]; es != nil {
+	if es := c.events.Get(ev); es != nil {
 		es.fields[name] = toValue(c.realm(), v)
 	}
 }
 
 // EventState exposes whether an event was canceled (for automation).
 func (c *Context) eventCanceled(ev *js.Object) bool {
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	return es != nil && es.defaultPrevented
 }
 
@@ -890,12 +889,12 @@ func (c *Context) addEventListener(target *js.Object, typv, fn, options js.Value
 			return
 		}
 	}
-	for _, ex := range c.listeners[target] {
+	for _, ex := range c.listeners.Get(target) {
 		if !ex.removed && !ex.handler && ex.typ == typ && ex.capture == l.capture && ex.fn.SameValue(fn) {
 			return
 		}
 	}
-	c.listeners[target] = append(c.listeners[target], l)
+	c.listeners.Set(target, append(c.listeners.Get(target), l))
 	if signal != nil {
 		remove := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 			c.removeListener(target, l)
@@ -917,7 +916,7 @@ func (c *Context) removeEventListener(target *js.Object, typ string, fn, options
 	if isNullish(fn) {
 		return
 	}
-	for _, l := range c.listeners[target] {
+	for _, l := range c.listeners.Get(target) {
 		if !l.removed && !l.handler && l.typ == typ && l.capture == capture && l.fn.SameValue(fn) {
 			c.removeListener(target, l)
 			return
@@ -927,10 +926,10 @@ func (c *Context) removeEventListener(target *js.Object, typ string, fn, options
 
 func (c *Context) removeListener(target *js.Object, l *listener) {
 	l.removed = true
-	ls := c.listeners[target]
+	ls := c.listeners.Get(target)
 	for i, x := range ls {
 		if x == l {
-			c.listeners[target] = append(ls[:i:i], ls[i+1:]...)
+			c.listeners.Set(target, without(ls, i))
 			return
 		}
 	}
@@ -955,7 +954,7 @@ func (c *Context) passiveByDefault(target *js.Object, typ string) bool {
 
 // HasListeners reports whether a target has listeners for typ.
 func (c *Context) hasListeners(target *js.Object, typ string) bool {
-	for _, l := range c.listeners[target] {
+	for _, l := range c.listeners.Get(target) {
 		if l.typ == typ {
 			return true
 		}
@@ -973,7 +972,7 @@ func (c *Context) eventParentOf(t *js.Object, es *eventState, first *html.Node) 
 	}
 	n := c.nodeOfObj(t)
 	if n == nil {
-		return c.eventParents[t] // script-implemented targets (idb.go)
+		return c.eventParents.Get(t) // script-implemented targets (idb.go)
 	}
 	if slot := c.assignedSlot(n); slot != nil {
 		return c.wrap(slot).Object()
@@ -981,7 +980,7 @@ func (c *Context) eventParentOf(t *js.Object, es *eventState, first *html.Node) 
 	if n.Parent != nil {
 		return c.wrap(n.Parent).Object()
 	}
-	if host := c.shadowHosts[n]; host != nil {
+	if host := c.shadowHosts.get(n); host != nil {
 		if !es.composed && first != nil && rootOf(first) == n {
 			return nil
 		}
@@ -1003,7 +1002,7 @@ func (c *Context) shadowIncludingInclusiveAncestor(a, b *html.Node) bool {
 		if x.Parent != nil {
 			x = x.Parent
 		} else {
-			x = c.shadowHosts[x]
+			x = c.shadowHosts.get(x)
 		}
 	}
 	return false
@@ -1021,7 +1020,7 @@ func (c *Context) retarget(a js.Value, b *js.Object) js.Value {
 			return a
 		}
 		root := rootOf(an)
-		host := c.shadowHosts[root]
+		host := c.shadowHosts.get(root)
 		if host == nil {
 			return a
 		}
@@ -1038,8 +1037,8 @@ func (c *Context) appendEventPath(es *eventState, item, shadowTarget *js.Object,
 	e := evPathEntry{item: item, shadowTarget: shadowTarget, relatedTarget: related, slotInClosed: slotInClosed}
 	if n := c.nodeOfObj(item); n != nil {
 		root := rootOf(n)
-		e.inShadow = c.shadowHosts[root] != nil
-		e.rootOfClosed = n == root && c.shadowHosts[n] != nil && c.shadowModes[n] == "closed"
+		e.inShadow = c.shadowHosts.get(root) != nil
+		e.rootOfClosed = n == root && c.shadowHosts.get(n) != nil && c.shadowModes.get(n) == "closed"
 	}
 	es.path = append(es.path, e)
 }
@@ -1057,7 +1056,7 @@ func (c *Context) dispatchWithTargetOverride(ev *js.Object) bool {
 }
 
 func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *js.Object) bool {
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	if es == nil || c.disposed {
 		return true
 	}
@@ -1095,7 +1094,7 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 			pn := c.nodeOfObj(parent)
 			if slottable != nil {
 				slottable = nil
-				if pn != nil && c.shadowModes[rootOf(pn)] == "closed" && c.shadowHosts[rootOf(pn)] != nil {
+				if pn != nil && c.shadowModes.get(rootOf(pn)) == "closed" && c.shadowHosts.get(rootOf(pn)) != nil {
 					slotInClosed = true
 				}
 			}
@@ -1136,7 +1135,7 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 						return false
 					}
 					n := c.nodeOfObj(o)
-					return n != nil && c.shadowHosts[rootOf(n)] != nil
+					return n != nil && c.shadowHosts.get(rootOf(n)) != nil
 				}
 				clearTargets = inShadow(st.Value()) || inShadow(es.path[i].relatedTarget)
 				break
@@ -1185,7 +1184,7 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 				return
 			}
 			if deferForm != nil && !es.defaultPrevented {
-				if d := c.hstate().submitDefer[deferForm]; d != nil {
+				if d := c.hstate().submitDefer.get(deferForm); d != nil {
 					d.activating = true
 				}
 			}
@@ -1323,7 +1322,7 @@ func (c *Context) invokeOwnListeners(t *js.Object, ev *js.Object, es *eventState
 	if !capture && c.worldName == "" { // content attribute handlers are the main world's
 		c.ensureHandlerSlot(t, es.typ)
 	}
-	ls := append([]*listener(nil), c.listeners[t]...)
+	ls := append([]*listener(nil), c.listeners.Get(t)...)
 	for _, l := range ls {
 		if l.removed || l.typ != es.typ || l.capture != capture {
 			continue
@@ -1623,7 +1622,7 @@ func (c *Context) handlerReceiver(this js.Value, obj *js.Object) (*js.Object, bo
 		}
 		return nil, false
 	}
-	if f := c.page.proxyFrames[t]; f != nil && f.ctx != nil && f.ctx.hasRealm() {
+	if f := c.page.proxyFrames.Get(t); f != nil && f.ctx != nil && f.ctx.hasRealm() {
 		t = f.ctx.window()
 	}
 	if t.Class() == nil && c.page.globals[t] == nil {
@@ -1645,7 +1644,7 @@ func inheritsFrom(o, p *js.Object) bool {
 
 // handlerSlot returns t's event handler listener entry for typ, if any.
 func (c *Context) handlerSlot(t *js.Object, typ string) *listener {
-	for _, l := range c.listeners[t] {
+	for _, l := range c.listeners.Get(t) {
 		if l.handler && !l.removed && l.typ == typ {
 			return l
 		}
@@ -1661,9 +1660,9 @@ func (c *Context) activateHandler(t *js.Object, typ string, front bool) {
 	}
 	l := &listener{typ: typ, handler: true}
 	if front {
-		c.listeners[t] = append([]*listener{l}, c.listeners[t]...)
+		c.listeners.Set(t, append([]*listener{l}, c.listeners.Get(t)...))
 	} else {
-		c.listeners[t] = append(c.listeners[t], l)
+		c.listeners.Set(t, append(c.listeners.Get(t), l))
 	}
 }
 
@@ -1679,7 +1678,7 @@ func (c *Context) ensureHandlerSlot(t *js.Object, typ string) {
 	if c.handlerSlot(t, typ) != nil {
 		return
 	}
-	if m := c.handlerProps[t]; m != nil {
+	if m := c.handlerProps.Get(t); m != nil {
 		if _, ok := m[typ]; ok {
 			return
 		}
@@ -1691,13 +1690,10 @@ func (c *Context) ensureHandlerSlot(t *js.Object, typ string) {
 
 func (c *Context) setEventHandler(t *js.Object, typ string, v js.Value) {
 	c.cvListen(typ)
-	if c.handlerProps == nil {
-		c.handlerProps = map[*js.Object]map[string]js.Value{}
-	}
-	m := c.handlerProps[t]
+	m := c.handlerProps.Get(t)
 	if m == nil {
 		m = map[string]js.Value{}
-		c.handlerProps[t] = m
+		c.handlerProps.Set(t, m)
 	}
 	if _, ok := assertFunction(v); !ok {
 		v = js.Undefined // non-callable values (objects too) are dropped
@@ -1713,7 +1709,7 @@ func (c *Context) setEventHandler(t *js.Object, typ string, v js.Value) {
 	}
 	// Setting the property hides the content attribute's handler.
 	if n := c.nodeOfObj(t); n != nil {
-		if hc := c.handlerCache[n]; hc != nil {
+		if hc := c.handlerCache.get(n); hc != nil {
 			delete(hc, typ)
 		}
 	}
@@ -1739,13 +1735,13 @@ func (c *Context) eventAttrChanged(n *html.Node, name string) {
 			delete(c.evr.windowAttr, typ)
 		}
 	} else {
-		w, ok := c.wrappers[n]
-		if !ok {
+		w := c.wrapper(n)
+		if w == nil {
 			return // no listeners yet: ensureHandlerSlot places it first
 		}
 		t = w
 	}
-	if m := c.handlerProps[t]; m != nil {
+	if m := c.handlerProps.Get(t); m != nil {
 		delete(m, typ)
 	}
 	if present {
@@ -1757,7 +1753,7 @@ func (c *Context) eventAttrChanged(n *html.Node, name string) {
 
 // eventHandler returns the effective handler function for target and type.
 func (c *Context) eventHandler(t *js.Object, typ string) js.Value {
-	if m := c.handlerProps[t]; m != nil {
+	if m := c.handlerProps.Get(t); m != nil {
 		if v, ok := m[typ]; ok {
 			return v
 		}
@@ -1785,10 +1781,10 @@ func (c *Context) eventHandler(t *js.Object, typ string) js.Value {
 	if !ok {
 		return js.Undefined
 	}
-	hc := c.handlerCache[n]
+	hc := c.handlerCache.get(n)
 	if hc == nil {
 		hc = map[string]js.Value{}
-		c.handlerCache[n] = hc
+		c.handlerCache.set(n, hc)
 	}
 	key := typ + "\x00" + code
 	if v, ok := hc[key]; ok {
@@ -1801,7 +1797,7 @@ func (c *Context) eventHandler(t *js.Object, typ string) js.Value {
 	// Chrome names handlers of the markup after the document and places
 	// their code where the start tag ends; others are unnamed.
 	name, line, col := "", 0, 0
-	if p, ok := c.handlerPos[n]; ok {
+	if p, ok := c.handlerPos.lookup(n); ok {
 		name, line, col = c.url.String(), p[0], p[1]
 	}
 	fn, err := c.realm().CompileHandler(name, "on"+typ, params, code, line, col)
@@ -1846,19 +1842,16 @@ func (c *Context) fireHistoryEvents(state js.Value, oldURL, newURL string, fragm
 
 // markRejectionOutstanding records a promise reported by unhandledrejection.
 func (c *Context) markRejectionOutstanding(p *js.Object) {
-	if c.evr.outstanding == nil {
-		c.evr.outstanding = map[*js.Object]bool{}
-	}
-	c.evr.outstanding[p] = true
+	c.evr.outstanding.Set(p, true)
 }
 
 // rejectionHandled queues rejectionhandled for a promise that got a handler
 // after it was reported unhandled.
 func (c *Context) rejectionHandled(p *js.Object) {
-	if c.evr == nil || !c.evr.outstanding[p] {
+	if c.evr == nil || !c.evr.outstanding.Get(p) {
 		return
 	}
-	delete(c.evr.outstanding, p)
+	c.evr.outstanding.Delete(p)
 	reason := promiseResult(p)
 	c.queueTask(0, func() {
 		ev := c.newEventObject("PromiseRejectionEvent", "rejectionhandled", false, false)

@@ -89,7 +89,7 @@ func (ws *workerState) unregister() {
 	defer workerReg.Unlock()
 	for i, x := range workerReg.list {
 		if x == ws {
-			workerReg.list = append(workerReg.list[:i:i], workerReg.list[i+1:]...)
+			workerReg.list = without(workerReg.list, i)
 			return
 		}
 	}

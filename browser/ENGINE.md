@@ -85,13 +85,11 @@ frames and its workers all run on it.
 - **WindowProxy** (frames.go, `windowFor` / `newWindowProxy`) is a JavaScript
   `Proxy`. Its traps call `windowProxy`'s Go methods, which forward to the
   frame's current Window and enforce cross-origin rules.
-- **Node wrappers.** A node has one wrapper per page.
-  `Context.wrappers` is the page-wide map (`Page.nodeWrappers`). A wrapper
-  holds its `*html.Node` in the host slot. `nodeOfObj` is therefore a brand
-  check that works for wrappers from any realm. `setWrapper` records the
-  nodes a realm wrapped. `dispose` moves them to a map of the disposed
-  realm's own (`unmapWrappers`): code still holding the realm's objects keeps
-  their identity, and the page does not keep a gone document alive.
+- **Node wrappers.** A node has one wrapper per page, kept with the node
+  (`Context.wrappers`, shared by the page's realms; `setWrapper`, `wrapper`).
+  A wrapper holds its `*html.Node` in the host slot. `nodeOfObj` is therefore
+  a brand check that works for wrappers from any realm. Once a realm is
+  gone, others make wrappers of their own for its nodes.
 - **Gone realms.** `dispose` calls `Realm.SetCallbacksEnabled(false)`: the
   realm's own functions are no longer called back by promise jobs, while its
   builtins and awaits, still used by other realms, run on (as in Chrome).
@@ -105,6 +103,32 @@ frames and its workers all run on it.
   a script end tag the parser reaches, or the end of the task
   (`Page.endOfTask`). Job exceptions go to the error reporter, which calls
   `reportException`.
+
+## What is kept, and for how long (sidemaps.go)
+
+Pages make and drop nodes, lists, events and frames all the time, and a tab
+shows many documents. Nothing may outlive what it is about:
+
+- **No Go map with nodes or script objects as keys** outside a layout or a
+  style pass: it would keep every node a page ever made, with its tree and
+  its script object, also when a value is all that refers to the key. Use a
+  `nodeMap[V]` or a `js.ObjectMap[V]`. Their entries lie in a list at the
+  node or object (`internal/side`), so an entry goes with its key even when
+  the value refers to it. That is why the tree has its own node type,
+  `scout/html`: `x/net/html`'s with a place for that list.
+- `weakList` and `nodeList` list objects without keeping them, for the few
+  places that visit all (images waiting for a download, media elements).
+  What must go on without a reference, such as a playing audio element,
+  is held by what runs it (`htmlState.busyMedia`, timers).
+- State a cache depends on counts its changes (`stateMap`).
+- A realm's compiled scripts and their inline caches belong to the realm.
+  The runtime, which lives as long as the tab, wipes its empty stacks after
+  each task.
+- `append(s[:i:i], s[i+1:]...)` keeps the array when it drops the only
+  element; `without` does not.
+
+`TestDiscarded` and `TestPagesFreed` check this: give new features a line
+there.
 
 ## Classes (context.go)
 
@@ -260,6 +284,9 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   observers of a page whose layout is slow wait in between (`observeRest`).
   While animations run they look every few frames, from timers that
   `Page.WaitIdle` does not wait for (`jsTimer.quiet`).
+- Mutation observers (`mutation_observer.go`) are registered at the nodes they
+  observe, as in the DOM standard: a change looks at the nodes above it only,
+  and an observer goes with its nodes.
 - `Page.SetVisible(false)` hides a page, as the desktop app does for the tabs
   behind and a minimized window: `visibilitychange`, no frames, and after
   10 s script timers at whole seconds only, unless it plays sound.

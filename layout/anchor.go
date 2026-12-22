@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Anchor positioning (css-anchor-position-1, as Chrome ships it): an

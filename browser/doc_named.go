@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -95,7 +94,7 @@ func (d *docNamed) Keys() []string                    { return nil }
 
 // docWrapped inserts the named properties object of an HTML document.
 func (c *Context) docWrapped(o *js.Object, doc *html.Node) {
-	if c.xmlDocs[doc] || c.fragments[doc] {
+	if c.xmlDocs.get(doc) || c.fragments.get(doc) {
 		return
 	}
 	d := c.newDynamic(dynKindNamed, &docNamed{c: c, doc: doc}, protoOf(o))

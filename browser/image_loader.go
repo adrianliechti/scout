@@ -368,8 +368,9 @@ func (l *imageLoader) merge(c *Context) {
 func (c *Context) imageSized(u string, use imageUse) {
 	if use.img {
 		found := false
-		for n, st := range c.hstate().img {
-			if st.url == u {
+		hs := c.hstate()
+		for _, n := range hs.imgs.all() {
+			if st := hs.img.get(n); st != nil && st.url == u {
 				c.lyImageChanged(n)
 				found = true
 			}

@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -198,7 +198,7 @@ func (c *Context) installNetwork() {
 	_ = n.Set("createDocument", newFn(vm, "createDocument", func(call *js.Call) (js.Value, error) {
 		d := &html.Node{Type: html.DocumentNode}
 		if call.Bool(0) {
-			c.xmlDocs[d] = true
+			c.xmlDocs.set(d, true)
 			if t := call.Arg(1); !isNullish(t) {
 				c.setDocContentType(d, toStr(t))
 			}

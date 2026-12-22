@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -446,7 +445,7 @@ func (d *dragState) fire(sp dragSpot, typ string, related *html.Node, mode, drop
 	}
 	m.X, m.Y = sp.x, sp.y
 	ev := c.newMouseEvent(mouseEv{typ: typ, target: sp.n, related: related, button: m.Button}, m)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.fields["dataTransfer"] = dt
 	notCanceled := c.dispatch(c.wrap(sp.n).Object(), ev)
 	eff := dropEffect

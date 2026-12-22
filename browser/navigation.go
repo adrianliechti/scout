@@ -10,8 +10,7 @@ import (
 	"strings"
 	"weak"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -1279,7 +1278,7 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 	// ongoing navigation" while it is dispatched).
 	_ = n.Set("navCancelEvent", newFn(vm, "navCancelEvent", func(call *js.Call) (js.Value, error) {
 		if o, ok := asObj(call.Arg(0)); ok {
-			if es := c.events[o]; es != nil {
+			if es := c.events.Get(o); es != nil {
 				es.defaultPrevented = true
 			}
 		}

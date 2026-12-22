@@ -4,8 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -29,7 +28,7 @@ func (c *Context) installChromeMembers() {
 		d.getter("xmlEncoding", null)
 		d.accessor("xmlStandalone", constant(js.Bool(false)), ignore)
 		d.accessor("xmlVersion", func(this js.Value) (js.Value, error) {
-			if c.xmlDocs[docOf(this)] {
+			if c.xmlDocs.get(docOf(this)) {
 				return js.Str("1.0"), nil
 			}
 			return js.Null, nil

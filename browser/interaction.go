@@ -6,8 +6,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -18,7 +17,7 @@ func (c *Context) clickFromScript(n *html.Node) {
 	if isFormControl(n) && !isTag(n, "fieldset") && c.isDisabled(n) {
 		return
 	}
-	if c.clicking[n] {
+	if c.clicking.get(n) {
 		return
 	}
 	// dispatch runs the activation behavior (legacy-pre-activation,
@@ -164,14 +163,14 @@ func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool
 
 func (c *Context) inputWithData(n *html.Node, typ, inputType, data string, entries js.Value) bool {
 	ev := c.newEventObject("InputEvent", typ, true, typ == "beforeinput")
-	c.events[ev].composed = true
+	c.events.Get(ev).composed = true
 	c.setEventField(ev, "inputType", inputType)
 	if !entries.IsUndefined() && !isTextLike(n) {
 		mk, ok := assertFunction(jsGet(c.native(), "clipboardData"))
 		detach, canDetach := assertFunction(jsGet(c.native(), "detachDataTransfer"))
 		if ok && canDetach {
 			if dt, err := mk(js.Undefined, js.Str("readonly"), entries); err == nil {
-				c.events[ev].fields["dataTransfer"] = dt
+				c.events.Get(ev).fields["dataTransfer"] = dt
 				defer detach(js.Undefined, dt)
 			}
 		}
@@ -196,7 +195,7 @@ type KeyInit struct {
 
 func (c *Context) keyboardEvent(typ string, k KeyInit) *js.Object {
 	ev := c.newEventObject("KeyboardEvent", typ, true, true)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.composed = true
 	set := func(name string, v any) { es.fields[name] = toValue(c.realm(), v) }
 	set("key", k.Key)
@@ -462,12 +461,12 @@ func (c *Context) editField(t *html.Node, start, end int, text, inputType, data 
 	val := c.controlValue(t)
 	i := byteOffset16(val, start)
 	j := i + byteOffset16(val[i:], end-start)
-	c.values[t] = val[:i] + text + val[j:]
+	c.values.set(t, val[:i]+text+val[j:])
 	pos := start + utf16Len(text)
-	c.selection[t] = [2]int{pos, pos}
-	delete(c.hstate().selDir, t)
-	c.dirty[t] = true
-	c.userValidity[t] = true
+	c.selection.set(t, [2]int{pos, pos})
+	c.hstate().selDir.del(t)
+	c.dirty.set(t, true)
+	c.userValidity.set(t, true)
 	c.lyStateChanged(t)
 	c.fireInputEvent(t, "input", inputType, data)
 	c.scheduleSelectionChange(t)
@@ -601,8 +600,8 @@ func (c *Context) enterKey(t *html.Node) {
 
 // commitChange fires change if the value was edited since focus.
 func (c *Context) commitChange(n *html.Node) {
-	if c.dirty[n] {
-		delete(c.dirty, n)
+	if c.dirty.get(n) {
+		c.dirty.del(n)
 		c.fire(n, "change", true, false)
 	}
 }

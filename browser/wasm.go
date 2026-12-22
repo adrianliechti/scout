@@ -187,7 +187,7 @@ func (c *Context) toWasm(t wasm.ValType, v js.Value) (uint64, error) {
 		if v.IsNull() {
 			return 0, nil
 		}
-		if f := c.page.wasmFuncs[v.Object()]; f != nil {
+		if f := c.page.wasmFuncs.Get(v.Object()); f != nil {
 			return f.Ref(), nil
 		}
 	}
@@ -383,10 +383,7 @@ func (c *Context) wasmFunction(f *wasm.Func, index int) js.Value {
 		c.wasm.funcs = map[*wasm.Func]*js.Object{}
 	}
 	c.wasm.funcs[f] = o
-	if c.page.wasmFuncs == nil {
-		c.page.wasmFuncs = map[*js.Object]*wasm.Func{}
-	}
-	c.page.wasmFuncs[o] = f
+	c.page.wasmFuncs.Set(o, f)
 	return v
 }
 
@@ -587,7 +584,7 @@ func (c *Context) wasmInstantiate(m *wasm.Module, args []js.Value) ([]js.Value, 
 	for i, im := range m.Imports {
 		arg := args[i]
 		if im.Kind == wasm.KindFunc {
-			if f := c.page.wasmFuncs[arg.Object()]; f != nil {
+			if f := c.page.wasmFuncs.Get(arg.Object()); f != nil {
 				imports[i] = f
 			} else if _, ok := assertFunction(arg); ok {
 				imports[i] = wasm.NewHostFunc(im.Func, c.wasmHostFunc(arg, &im.Func, false))
@@ -703,7 +700,7 @@ func (c *Context) wasmDispose() {
 		in.Close()
 	}
 	for _, o := range c.wasm.funcs {
-		delete(c.page.wasmFuncs, o)
+		c.page.wasmFuncs.Delete(o)
 	}
 	c.wasm.instances, c.wasm.funcs = nil, nil
 	c.page.b.wasmStore().drop(c.wasm.handles)
@@ -776,7 +773,7 @@ func (run *jspiRun) step(res []uint64, err error) {
 // a promise of its results.
 func (c *Context) wasmCallPromising(fn js.Value, arg func(int) js.Value) js.Value {
 	p, resolve, reject := c.realm().NewPromise()
-	f := c.page.wasmFuncs[fn.Object()]
+	f := c.page.wasmFuncs.Get(fn.Object())
 	if f == nil || f.Instance() == nil {
 		reject(c.wasmErrorValue(&wasmError{"TypeError", "WebAssembly.promising(): Argument 0 must be a WebAssembly exported function"}))
 		return p.Value()

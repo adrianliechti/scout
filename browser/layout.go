@@ -5,8 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -43,16 +42,16 @@ type lyState struct {
 	// layouts and restyles count the layouts computed, anew or
 	// incrementally, and the updates that kept the layout (tests)
 	layouts, restyles int
-	scroll            map[*html.Node][2]float64 // element scroll offsets
-	images            map[string]image.Image    // decoded images (screenshots)
+	scroll            nodeMap[[2]float64]    // element scroll offsets
+	images            map[string]image.Image // decoded images (screenshots)
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome
 	// keeps painting the old image (image_kept.go)
 	kept                           map[*html.Node]string
 	animations                     map[string]*imagePlayback
 	imageRevision, subtreeRevision uint64
-	cvSurfaces                     map[*html.Node]*cvSurface // canvas elements' 2D surfaces (canvas2d.go)
-	cvDecoded                      map[*byte]*cvImage        // images decoded for drawImage, by their data
+	cvSurfaces                     nodeMap[*cvSurface] // canvas elements' 2D surfaces (canvas2d.go)
+	cvDecoded                      map[*byte]*cvImage  // images decoded for drawImage, by their data
 	styles                         map[*html.Node]lyEntry
 	pseudo                         map[cssStyleKey]lyEntry
 
@@ -90,7 +89,7 @@ type lyState struct {
 
 func (c *Context) lyState() *lyState {
 	if c.ly == nil {
-		c.ly = &lyState{scroll: map[*html.Node][2]float64{}}
+		c.ly = &lyState{}
 	}
 	return c.ly
 }
@@ -207,6 +206,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		}()
 		ly.layouts++
 		ly.styles, ly.pseudo = s.styles, s.pseudo
+		s.old, s.oldPseudo = nil, nil // (the tree keeps the styler)
 		// the dropped styles this pass did not take back are of removed
 		// or unrendered elements
 		st.clearStale()
@@ -460,11 +460,11 @@ func (c *Context) renderParent(n *html.Node) (p *html.Node, ok bool) {
 	par := n.Parent
 	switch {
 	case par == nil:
-		return c.shadowHosts[n], true // a shadow root: its host
-	case par.Type == html.ElementNode && c.shadowRoots[par] != nil:
+		return c.shadowHosts.get(n), true // a shadow root: its host
+	case par.Type == html.ElementNode && c.shadowRoots.get(par) != nil:
 		p = c.assignedSlot(n)
 		return p, p != nil
-	case isSlot(par) && c.shadowHosts[rootOf(par)] != nil && len(c.slottables(par)) > 0:
+	case isSlot(par) && c.shadowHosts.get(rootOf(par)) != nil && len(c.slottables(par)) > 0:
 		return nil, false
 	}
 	return par, true

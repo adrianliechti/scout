@@ -18,8 +18,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -31,17 +30,17 @@ type cssState struct {
 	elemSheets map[*html.Node]*cssSheet
 	links      map[*html.Node]*cssLinkState
 	// document or shadow root -> adopted sheets
-	adopted    map[*html.Node][]*cssSheet
-	adoptedArr map[*html.Node]*js.Object
+	adopted    nodeMap[[]*cssSheet]
+	adoptedArr nodeMap[*js.Object]
 
-	sheetObjs  map[*js.Object]*cssSheet
-	ruleObjs   map[*js.Object]*cssRule
-	listObjs   map[*html.Node]*js.Object // StyleSheetList per root
-	mediaObjs  map[*js.Object]*cssMediaList
-	ruleLists  map[*js.Object]*cssRuleList
-	sheetLists map[*js.Object]*cssStyleSheetList
-	declObjs   map[*js.Object]*cssStyleDecl
-	inlineObjs map[*html.Node]*js.Object
+	sheetObjs  js.ObjectMap[*cssSheet]
+	ruleObjs   js.ObjectMap[*cssRule]
+	listObjs   nodeMap[*js.Object] // StyleSheetList per root
+	mediaObjs  js.ObjectMap[*cssMediaList]
+	ruleLists  js.ObjectMap[*cssRuleList]
+	sheetLists js.ObjectMap[*cssStyleSheetList]
+	declObjs   js.ObjectMap[*cssStyleDecl]
+	inlineObjs nodeMap[*js.Object]
 
 	// cascade cache
 	cacheKey cssCacheKey
@@ -68,9 +67,9 @@ type cssState struct {
 	// (the before-change style, CSS Transitions 1 §3)
 	befores     map[*html.Node]*cssElemStyle
 	share       map[cssShareKey]*cssVals // shared computed values (cssShare)
-	inline      map[*html.Node]*cssInlineCache
-	hints       map[*html.Node]*cssInlineCache // presentational hints (css_hints.go)
-	hintBlocks  map[string]*cssDeclBlock       // hint blocks by text
+	inline      nodeMap[*cssInlineCache]
+	hints       nodeMap[*cssInlineCache] // presentational hints (css_hints.go)
+	hintBlocks  map[string]*cssDeclBlock // hint blocks by text
 	quirkBlocks map[string]*cssDeclBlock
 	// style invalidation (css_invalidate.go)
 	accounted  int  // the mutationVersion the cached styles reflect
@@ -130,17 +129,6 @@ func (c *Context) cssState() *cssState {
 		c.css = &cssState{
 			elemSheets: map[*html.Node]*cssSheet{},
 			links:      map[*html.Node]*cssLinkState{},
-			adopted:    map[*html.Node][]*cssSheet{},
-			adoptedArr: map[*html.Node]*js.Object{},
-			sheetObjs:  map[*js.Object]*cssSheet{},
-			ruleObjs:   map[*js.Object]*cssRule{},
-			listObjs:   map[*html.Node]*js.Object{},
-			mediaObjs:  map[*js.Object]*cssMediaList{},
-			ruleLists:  map[*js.Object]*cssRuleList{},
-			sheetLists: map[*js.Object]*cssStyleSheetList{},
-			declObjs:   map[*js.Object]*cssStyleDecl{},
-			inlineObjs: map[*html.Node]*js.Object{},
-			inline:     map[*html.Node]*cssInlineCache{},
 		}
 	}
 	return c.css
@@ -197,7 +185,7 @@ func (c *Context) cssTreeChanged(root *html.Node) {
 	if st.dropAll || st.accounted != c.mutationVersion {
 		return // every style is dropped already
 	}
-	if host := c.shadowHosts[root]; host != nil {
+	if host := c.shadowHosts.get(root); host != nil {
 		c.cssDropTree(host)
 	} else {
 		st.dropAll = true
@@ -351,7 +339,7 @@ func (c *Context) cssOwnerSheets(root *html.Node) []*cssSheet {
 		return nil
 	}
 	var out []*cssSheet
-	if c.inAnyDocument(root) || c.shadowHosts[root] != nil {
+	if c.inAnyDocument(root) || c.shadowHosts.get(root) != nil {
 		walkDescendants(root, func(n *html.Node) bool {
 			if n.Type != html.ElementNode {
 				return true
@@ -593,11 +581,11 @@ func (c *Context) cssValidateCache() *cssState {
 func (c *Context) cssAdoptedUnchanged(st *cssState) bool {
 	same := true
 	for root, sc := range st.scopes {
-		if st.adoptedArr[root] == nil && len(sc.adopted) == 0 {
+		if st.adoptedArr.get(root) == nil && len(sc.adopted) == 0 {
 			continue
 		}
 		if !slices.Equal(c.cssAdoptedSheets(root), sc.adopted) {
-			if c.shadowHosts[root] == nil {
+			if c.shadowHosts.get(root) == nil {
 				same = false
 			} else {
 				c.cssAdoptedChanged(root)
@@ -620,42 +608,7 @@ func (c *Context) cssElemStateFingerprint() uint64 {
 
 // cssFormFingerprint summarizes form state selectors may depend on.
 func (c *Context) cssFormFingerprint() uint64 {
-	h := uint64(len(c.checkedState)*31 + len(c.selectedState)*17 + len(c.values)*7 + len(c.indeterminate)*3 + len(c.userValidity))
-	flags := func(m map[*html.Node]bool, salt uint64) {
-		for n, v := range m {
-			if v {
-				h += cssNodeHash(n) * salt
-			}
-		}
-	}
-	flags(c.checkedState, 3)
-	flags(c.selectedState, 5)
-	flags(c.indeterminate, 7)
-	flags(c.userValidity, 11)
-	if c.valueHashes == nil || len(c.valueHashes) > 2*len(c.values)+64 {
-		c.valueHashes = map[*html.Node]cssValueHash{} // (forget removed controls')
-	}
-	for n, v := range c.values {
-		// a string with the data and length of the one hashed is that
-		// string (the entry keeps it alive): long values are hashed once
-		e, ok := c.valueHashes[n]
-		if !ok || len(e.v) != len(v) || unsafe.StringData(e.v) != unsafe.StringData(v) {
-			x := cssNodeHash(n)
-			for i := 0; i < len(v); i++ {
-				x = (x ^ uint64(v[i])) * 0x100000001b3
-			}
-			e = cssValueHash{v, x}
-			c.valueHashes[n] = e
-		}
-		h += e.h
-	}
-	return h
-}
-
-// cssValueHash is a control value and its hash in cssFormFingerprint.
-type cssValueHash struct {
-	v string
-	h uint64
+	return c.checkedState.changes + c.selectedState.changes + c.indeterminate.changes + c.userValidity.changes + c.values.changes
 }
 
 // cssNodeHash mixes a node's address (state fingerprints).
@@ -775,7 +728,7 @@ func (c *Context) cssForgetScopes(st *cssState) {
 	}
 	used := map[string]bool{}
 	for root, sc := range st.scopes {
-		if host := c.shadowHosts[root]; host != nil && !c.isConnected(host) {
+		if host := c.shadowHosts.get(root); host != nil && !c.isConnected(host) {
 			delete(st.scopes, root)
 			continue
 		}
@@ -1685,8 +1638,8 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 	root := rootOf(n)
 	sc := c.cssScopeFor(root)
 	m := c.newSelMatcher(n, c.doc)
-	if c.shadowHosts[root] != nil {
-		m.host, m.hostRoot = c.shadowHosts[root], root
+	if c.shadowHosts.get(root) != nil {
+		m.host, m.hostRoot = c.shadowHosts.get(root), root
 	}
 	var bloom *cssBloom
 	st := c.css
@@ -1710,7 +1663,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 		}
 	}
 	// a shadow host: its shadow tree's :host rules
-	if sr := c.shadowRoots[n]; sr != nil {
+	if sr := c.shadowRoots.get(n); sr != nil {
 		inner := c.cssScopeFor(sr)
 		hm := c.newSelMatcher(n, c.doc)
 		hm.host, hm.hostRoot = n, sr
@@ -1726,7 +1679,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 	}
 	// a slotted element: ::slotted() rules of the host's shadow tree
 	if p := n.Parent; p != nil && pseudo == "" {
-		if sr := c.shadowRoots[p]; sr != nil {
+		if sr := c.shadowRoots.get(p); sr != nil {
 			if slot := c.cssAssignedSlot(n); slot != nil {
 				inner := c.cssScopeFor(sr)
 				hm := c.newSelMatcher(slot, c.doc)
@@ -2010,7 +1963,7 @@ func (c *Context) cssAssignedSlot(n *html.Node) *html.Node {
 	if p == nil {
 		return nil
 	}
-	sr := c.shadowRoots[p]
+	sr := c.shadowRoots.get(p)
 	if sr == nil {
 		return nil
 	}
@@ -2024,11 +1977,11 @@ func (c *Context) cssInlineBlock(n *html.Node) *cssDeclBlock {
 		return nil
 	}
 	st := c.cssState()
-	if ic := st.inline[n]; ic != nil && ic.text == s {
+	if ic := st.inline.get(n); ic != nil && ic.text == s {
 		return ic.block
 	}
 	b := cssParseInlineStyle(s, c.cssQuirksMode(n))
-	st.inline[n] = &cssInlineCache{text: s, block: b}
+	st.inline.set(n, &cssInlineCache{text: s, block: b})
 	return b
 }
 

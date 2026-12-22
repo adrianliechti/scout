@@ -1,8 +1,7 @@
 package browser
 
 import (
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -23,7 +22,7 @@ type scriptParser struct {
 func (c *Context) documentOpen(d *html.Node) {
 	if d == c.doc {
 		c.checkDynamicMarkup("open")
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open().")
 		}
 	}
@@ -60,16 +59,16 @@ func (c *Context) documentOpen(d *html.Node) {
 func (c *Context) eraseListeners() {
 	objs := []*js.Object{c.window()}
 	c.walkShadowIncluding(c.doc, func(n *html.Node) {
-		if o := c.wrappers[n]; o != nil {
+		if o := c.wrapper(n); o != nil {
 			objs = append(objs, o)
 		}
 	})
 	for _, o := range objs {
-		for _, l := range c.listeners[o] {
+		for _, l := range c.listeners.Get(o) {
 			l.removed = true
 		}
-		delete(c.listeners, o)
-		delete(c.handlerProps, o)
+		c.listeners.Delete(o)
+		c.handlerProps.Delete(o)
 	}
 }
 
@@ -92,7 +91,7 @@ func (c *Context) maybeFinishScriptParser(s *scriptParser) {
 func (c *Context) documentClose(d *html.Node) {
 	if d == c.doc {
 		c.checkDynamicMarkup("close")
-		if c.xmlDocs[d] {
+		if c.xmlDocs.get(d) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'close' on 'Document': Only HTML documents support close().")
 		}
 	}

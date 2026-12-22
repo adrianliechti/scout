@@ -3,7 +3,7 @@ package layout
 import (
 	"math"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Fieldsets (HTML §15.3.13 "The fieldset and legend elements", as Chrome

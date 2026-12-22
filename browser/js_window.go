@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -338,7 +337,7 @@ func (c *Context) windowThis(this js.Value) bool {
 		return true
 	}
 	if c.page != nil {
-		if f := c.page.proxyFrames[o]; f != nil && f.ctx == c {
+		if f := c.page.proxyFrames.Get(o); f != nil && f.ctx == c {
 			return true
 		}
 	}
@@ -633,7 +632,7 @@ func (s *storageMap) Keys() []string { return s.area.list() }
 func (c *Context) storageObject(area *storageArea, kind string) *js.Object {
 	sm := &storageMap{c: c, area: area, kind: kind}
 	o := c.newDynamic(dynKindStorage, sm, c.classes()["Storage"].proto)
-	c.storages[o] = sm
+	c.storages.Set(o, sm)
 	return o
 }
 
@@ -691,7 +690,7 @@ func (c *Context) installStorage() {
 	cl := c.defineClass("Storage", nil, nil)
 	get := func(this js.Value) *storageMap {
 		o, _ := asObj(this)
-		if s := c.storages[o]; s != nil {
+		if s := c.storages.Get(o); s != nil {
 			return s
 		}
 		c.throwType("Illegal invocation")

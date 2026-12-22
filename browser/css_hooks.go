@@ -7,8 +7,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -65,11 +64,11 @@ func (c *Context) cssInstallRootSheets(cl *class) {
 
 func (c *Context) cssAdoptedArray(root *html.Node) *js.Object {
 	st := c.cssState()
-	if a := st.adoptedArr[root]; a != nil {
+	if a := st.adoptedArr.get(root); a != nil {
 		return a
 	}
 	a := c.realm().NewArray()
-	st.adoptedArr[root] = a
+	st.adoptedArr.set(root, a)
 	return a
 }
 
@@ -110,7 +109,7 @@ func (c *Context) cssSetAdopted(root *html.Node, v js.Value) {
 	_ = target.Set("length", js.Int(0))
 	defer c.cssAdoptedChanged(root)
 	doc := c.ownerDocument(root)
-	if root.Type == html.DocumentNode && c.shadowHosts[root] == nil {
+	if root.Type == html.DocumentNode && c.shadowHosts.get(root) == nil {
 		doc = root
 	}
 	for i, s := range sheets {
@@ -181,7 +180,7 @@ func (c *Context) cssDropTree(host *html.Node) {
 // cssAdoptedSheets reads a root's adopted sheets.
 func (c *Context) cssAdoptedSheets(root *html.Node) []*cssSheet {
 	st := c.cssState()
-	a := st.adoptedArr[root]
+	a := st.adoptedArr.get(root)
 	if a == nil {
 		return nil
 	}
@@ -290,14 +289,14 @@ func (c *Context) cssInserted(n *html.Node) {
 			}
 			visit(d)
 			walk(d)
-			if sr := c.shadowRoots[d]; sr != nil {
+			if sr := c.shadowRoots.get(d); sr != nil {
 				walk(sr)
 			}
 		}
 	}
 	visit(n)
 	walk(n)
-	if sr := c.shadowRoots[n]; sr != nil {
+	if sr := c.shadowRoots.get(n); sr != nil {
 		walk(sr)
 	}
 }

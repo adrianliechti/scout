@@ -3,8 +3,7 @@ package browser
 import (
 	"context"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -99,6 +98,6 @@ func (c *Context) setFileList(n *html.Node, list js.Value) {
 			s.count++
 		}
 	}
-	c.hstate().files[n] = s
+	c.hstate().files.set(n, s)
 	c.lyStateChanged(n)
 }

@@ -3,7 +3,7 @@ package markdown
 import (
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Tables either hold data, rendered as Markdown tables, or lay out the page

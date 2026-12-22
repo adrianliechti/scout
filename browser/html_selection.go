@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -49,13 +48,13 @@ func hasSelectableText(n *html.Node) bool {
 // textSelection returns n's selection clamped to its value.
 func (c *Context) textSelection(n *html.Node) (int, int) {
 	l := utf16Len(c.controlValue(n))
-	s := c.selection[n]
+	s := c.selection.get(n)
 	end := min(s[1], l)
 	return min(s[0], end), end
 }
 
 func (c *Context) selectionDirection(n *html.Node) string {
-	if d, ok := c.hstate().selDir[n]; ok {
+	if d, ok := c.hstate().selDir.lookup(n); ok {
 		return d
 	}
 	return "none"
@@ -70,9 +69,9 @@ func (c *Context) setTextSelection(n *html.Node, start, end int, dir string) {
 		dir = "none"
 	}
 	os, oe := c.textSelection(n)
-	_, had := c.selection[n]
-	c.selection[n] = [2]int{start, end}
-	c.hstate().selDir[n] = dir
+	_, had := c.selection.lookup(n)
+	c.selection.set(n, [2]int{start, end})
+	c.hstate().selDir.set(n, dir)
 	if !had || os != start || oe != end {
 		c.scheduleSelectionChange(n)
 	}
@@ -82,8 +81,8 @@ func (c *Context) setTextSelection(n *html.Node, start, end int, dir string) {
 // unselecting any selected text and resetting the selection direction.
 func (c *Context) caretToEnd(n *html.Node) {
 	l := utf16Len(c.controlValue(n))
-	c.selection[n] = [2]int{l, l}
-	delete(c.hstate().selDir, n)
+	c.selection.set(n, [2]int{l, l})
+	c.hstate().selDir.del(n)
 	c.restartCaret(n)
 }
 
@@ -101,7 +100,7 @@ func (c *Context) fieldSelection(live bool) paint.TextSelection {
 	if n == nil || !hasSelectableText(n) || !c.isConnected(n) || c.isDisabled(n) {
 		return paint.TextSelection{}
 	}
-	start, end := c.selection[n][0], c.selection[n][1]
+	start, end := c.selection.get(n)[0], c.selection.get(n)[1]
 	if c.revealCaret {
 		c.revealCaret = false
 		_, pos := c.selectionEnds(n)
@@ -148,12 +147,12 @@ func (c *Context) selectFrom(n *html.Node, anchor, pos int) {
 func (c *Context) scheduleSelectionChange(n *html.Node) {
 	c.restartCaret(n)
 	hs := c.hstate()
-	if hs.selChange[n] {
+	if hs.selChange.get(n) {
 		return
 	}
-	hs.selChange[n] = true
+	hs.selChange.set(n, true)
 	c.queueTask(0, func() {
-		delete(hs.selChange, n)
+		hs.selChange.del(n)
 		c.fire(n, "selectionchange", true, false)
 	})
 }
@@ -328,10 +327,10 @@ func (c *Context) installSelectionAPI(cl *class) {
 // sanitized) without moving the text entry cursor.
 func (c *Context) setRawValue(n *html.Node, v string) {
 	if isTag(n, "textarea") {
-		c.values[n] = normalizeNewlines(v)
+		c.values.set(n, normalizeNewlines(v))
 	} else {
-		c.values[n] = c.sanitize(n, inputType(n), v)
-		delete(c.hstate().cleanValue, n)
+		c.values.set(n, c.sanitize(n, inputType(n), v))
+		c.hstate().cleanValue.del(n)
 	}
 	c.lyStateChanged(n)
 }

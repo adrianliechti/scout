@@ -1,10 +1,10 @@
 package browser
 
 import (
+	"slices"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -33,13 +33,10 @@ var validShadowHosts = map[string]bool{"article": true, "aside": true, "blockquo
 	"nav": true, "p": true, "section": true, "span": true}
 
 func (c *Context) shadowOf(root *html.Node) *shadowInfo {
-	if c.shadowInfos == nil {
-		c.shadowInfos = map[*html.Node]*shadowInfo{}
-	}
-	si := c.shadowInfos[root]
+	si := c.shadowInfos.get(root)
 	if si == nil {
 		si = &shadowInfo{}
-		c.shadowInfos[root] = si
+		c.shadowInfos.set(root, si)
 	}
 	return si
 }
@@ -50,18 +47,18 @@ func (c *Context) attachShadowRoot(host *html.Node, init shadowInit) (*html.Node
 	if host.Type != html.ElementNode || host.Namespace != "" {
 		return nil, "This element does not support attachShadow"
 	}
-	_, hasIs := c.ce.isValues[host]
+	_, hasIs := c.ce.isValues.lookup(host)
 	if !validShadowHosts[host.Data] && !validCustomElementName(host.Data) {
 		return nil, "This element does not support attachShadow"
 	}
 	if validCustomElementName(host.Data) || hasIs {
-		if def := c.lookupCustomDef(c.ownerDocument(host), host.Namespace, host.Data, c.ce.isValues[host]); def != nil && def.disableShadow {
+		if def := c.lookupCustomDef(c.ownerDocument(host), host.Namespace, host.Data, c.ce.isValues.get(host)); def != nil && def.disableShadow {
 			return nil, "attachShadow() is disabled by disabledFeatures static field."
 		}
 	}
-	if cur := c.shadowRoots[host]; cur != nil {
+	if cur := c.shadowRoots.get(host); cur != nil {
 		si := c.shadowOf(cur)
-		if !si.declarative || c.shadowModes[cur] != init.mode {
+		if !si.declarative || c.shadowModes.get(cur) != init.mode {
 			return nil, "Shadow root cannot be created on a host which already hosts a shadow tree."
 		}
 		c.replaceChildren(cur, nil)
@@ -69,9 +66,9 @@ func (c *Context) attachShadowRoot(host *html.Node, init shadowInit) (*html.Node
 		return cur, ""
 	}
 	root := c.newFragment()
-	c.shadowRoots[host] = root
-	c.shadowHosts[root] = host
-	c.shadowModes[root] = init.mode
+	c.shadowRoots.set(host, root)
+	c.shadowHosts.set(root, host)
+	c.shadowModes.set(root, init.mode)
 	c.cssShadowAttached(host)
 	si := c.shadowOf(root)
 	si.delegatesFocus = init.delegatesFocus
@@ -79,7 +76,7 @@ func (c *Context) attachShadowRoot(host *html.Node, init shadowInit) (*html.Node
 	si.serializable = init.serializable
 	si.manualSlots = init.manualSlots
 	si.declarative = init.declarative
-	if s := c.customState[host]; s == "precustomized" || s == "custom" || init.declarative {
+	if s := c.customState.get(host); s == "precustomized" || s == "custom" || init.declarative {
 		si.availableToInternals = true
 	}
 	return root, ""
@@ -95,7 +92,7 @@ func (c *Context) attachDeclarativeShadows(n, host *html.Node) {
 	}
 	for ch := n.FirstChild; ch != nil; {
 		next := ch.NextSibling
-		if isTag(ch, "template") && host != nil && c.shadowRoots[host] == nil {
+		if isTag(ch, "template") && host != nil && c.shadowRoots.get(host) == nil {
 			mode := strings.ToLower(attr(ch, "shadowrootmode"))
 			if mode == "open" || mode == "closed" {
 				root, msg := c.attachShadowRoot(host, shadowInit{mode: mode,
@@ -105,7 +102,7 @@ func (c *Context) attachDeclarativeShadows(n, host *html.Node) {
 					declarative:    true})
 				if msg == "" {
 					src := ch
-					if content := c.templateContent[ch]; content != nil {
+					if content := c.templateContent.get(ch); content != nil {
 						src = content
 					}
 					for x := src.FirstChild; x != nil; {
@@ -122,7 +119,7 @@ func (c *Context) attachDeclarativeShadows(n, host *html.Node) {
 			}
 		}
 		if isTag(ch, "template") {
-			if content := c.templateContent[ch]; content != nil {
+			if content := c.templateContent.get(ch); content != nil {
 				c.attachDeclarativeShadows(content, nil)
 			}
 		}
@@ -175,7 +172,7 @@ func (c *Context) installShadowDOM(elem, shadow *class) {
 	})
 	elem.getter("shadowRoot", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
-		if r := c.shadowRoots[n]; r != nil && c.shadowModes[r] == "open" {
+		if r := c.shadowRoots.get(n); r != nil && c.shadowModes.get(r) == "open" {
 			return c.wrap(r), nil
 		}
 		return js.Null, nil
@@ -187,7 +184,7 @@ func (c *Context) installShadowDOM(elem, shadow *class) {
 			return js.Null, nil
 		}
 		// Only slots in open shadow roots are revealed.
-		if r := rootOf(s); c.shadowModes[r] != "open" {
+		if r := rootOf(s); c.shadowModes.get(r) != "open" {
 			return js.Null, nil
 		}
 		return c.wrap(s), nil
@@ -198,8 +195,8 @@ func (c *Context) installShadowDOM(elem, shadow *class) {
 	}
 
 	c.defineHandlerProps(shadow.proto, []string{"slotchange"})
-	shadow.getter("host", func(this js.Value) (js.Value, error) { return c.wrap(c.shadowHosts[c.thisNode(this)]), nil })
-	shadow.getter("mode", func(this js.Value) (js.Value, error) { return js.Str(c.shadowModes[c.thisNode(this)]), nil })
+	shadow.getter("host", func(this js.Value) (js.Value, error) { return c.wrap(c.shadowHosts.get(c.thisNode(this))), nil })
+	shadow.getter("mode", func(this js.Value) (js.Value, error) { return js.Str(c.shadowModes.get(c.thisNode(this))), nil })
 	shadow.getter("delegatesFocus", func(this js.Value) (js.Value, error) {
 		return js.Bool(c.shadowOf(c.thisNode(this)).delegatesFocus), nil
 	})
@@ -238,7 +235,7 @@ func (c *Context) getHTML(n *html.Node, opts js.Value) string {
 	}
 	prev := c.serialShadows
 	c.serialShadows = func(host *html.Node) *html.Node {
-		r := c.shadowRoots[host]
+		r := c.shadowRoots.get(host)
 		if r == nil {
 			return nil
 		}
@@ -282,7 +279,7 @@ func (c *Context) serializeShadow(sb *strings.Builder, host *html.Node) {
 	}
 	si := c.shadowOf(r)
 	sb.WriteString(`<template shadowrootmode="`)
-	sb.WriteString(c.shadowModes[r])
+	sb.WriteString(c.shadowModes.get(r))
 	sb.WriteByte('"')
 	if si.delegatesFocus {
 		sb.WriteString(` shadowrootdelegatesfocus=""`)
@@ -300,12 +297,12 @@ func (c *Context) serializeShadow(sb *strings.Builder, host *html.Node) {
 
 // cloneShadow clones a clonable shadow root of host onto the copy.
 func (c *Context) cloneShadow(host, copy *html.Node) {
-	r := c.shadowRoots[host]
+	r := c.shadowRoots.get(host)
 	if r == nil || !c.shadowOf(r).clonable {
 		return
 	}
 	si := c.shadowOf(r)
-	nr, msg := c.attachShadowRoot(copy, shadowInit{mode: c.shadowModes[r], delegatesFocus: si.delegatesFocus,
+	nr, msg := c.attachShadowRoot(copy, shadowInit{mode: c.shadowModes.get(r), delegatesFocus: si.delegatesFocus,
 		clonable: true, serializable: si.serializable, manualSlots: si.manualSlots, declarative: si.declarative})
 	if msg != "" {
 		return
@@ -335,7 +332,7 @@ func (c *Context) assignedSlot(n *html.Node) *html.Node {
 	if n == nil || (n.Type != html.ElementNode && n.Type != html.TextNode) || n.Parent == nil {
 		return nil
 	}
-	root := c.shadowRoots[n.Parent]
+	root := c.shadowRoots.get(n.Parent)
 	if root == nil {
 		return nil
 	}
@@ -343,7 +340,7 @@ func (c *Context) assignedSlot(n *html.Node) *html.Node {
 		var found *html.Node
 		walkDescendants(root, func(s *html.Node) bool {
 			if found == nil && isSlot(s) {
-				for _, m := range c.manualAssigned[s] {
+				for _, m := range c.manualAssigned.get(s) {
 					if m == n {
 						found = s
 					}
@@ -360,13 +357,13 @@ func (c *Context) assignedSlot(n *html.Node) *html.Node {
 // slottables implements "find slottables" for slot s.
 func (c *Context) slottables(s *html.Node) []*html.Node {
 	root := rootOf(s)
-	host := c.shadowHosts[root]
+	host := c.shadowHosts.get(root)
 	if host == nil {
 		return nil
 	}
 	var out []*html.Node
 	if c.shadowOf(root).manualSlots {
-		for _, m := range c.manualAssigned[s] {
+		for _, m := range c.manualAssigned.get(s) {
 			if m.Parent == host && c.assignedSlot(m) == s {
 				out = append(out, m)
 			}
@@ -393,7 +390,7 @@ func (c *Context) flattenedSlottables(s *html.Node) []*html.Node {
 		}
 	}
 	for _, n := range list {
-		if isSlot(n) && c.shadowHosts[rootOf(n)] != nil {
+		if isSlot(n) && c.shadowHosts.get(rootOf(n)) != nil {
 			out = append(out, c.flattenedSlottables(n)...)
 		} else {
 			out = append(out, n)
@@ -431,9 +428,6 @@ func (c *Context) installSlots(slot *class) {
 	slot.method("assignedElements", func(call *js.Call) (js.Value, error) { return assigned(call, true), nil })
 	slot.method("assign", func(call *js.Call) (js.Value, error) {
 		s := c.thisElement(call.This())
-		if c.manualAssigned == nil {
-			c.manualAssigned = map[*html.Node][]*html.Node{}
-		}
 		var nodes []*html.Node
 		seen := map[*html.Node]bool{}
 		for _, a := range call.Args() {
@@ -446,22 +440,15 @@ func (c *Context) installSlots(slot *class) {
 			}
 			seen[n] = true
 			// A node is manually assigned to at most one slot.
-			for other, list := range c.manualAssigned {
-				if other == s {
-					continue
-				}
-				for i, m := range list {
-					if m == n {
-						c.manualAssigned[other] = append(list[:i:i], list[i+1:]...)
-						break
-					}
-				}
+			if other := c.manualSlot.get(n); other != nil && other != s {
+				c.manualAssigned.set(other, slices.DeleteFunc(slices.Clone(c.manualAssigned.get(other)), func(m *html.Node) bool { return m == n }))
 			}
+			c.manualSlot.set(n, s)
 			nodes = append(nodes, n)
 		}
-		c.manualAssigned[s] = nodes
+		c.manualAssigned.set(s, nodes)
 		c.mutationVersion++
-		if root := rootOf(s); c.shadowHosts[root] != nil {
+		if root := rootOf(s); c.shadowHosts.get(root) != nil {
 			c.refreshSlots(root)
 		}
 		return js.Undefined, nil

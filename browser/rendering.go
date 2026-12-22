@@ -3,8 +3,7 @@ package browser
 import (
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -252,7 +251,7 @@ func (p *Page) audible() bool {
 		if c.hs == nil {
 			continue
 		}
-		for _, m := range c.hs.media {
+		for _, m := range c.hs.allMedia() {
 			if m.running && !m.muted && m.volume > 0 {
 				return true
 			}

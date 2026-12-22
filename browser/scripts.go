@@ -12,8 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
@@ -154,7 +153,7 @@ func (c *Context) preload(u *url.URL, cors string) *scriptFetch {
 // linkConnected handles <link rel=preload as=script> and
 // <link rel=modulepreload> hints: fetch once, fire load/error at the link.
 func (c *Context) linkConnected(n *html.Node) {
-	if c.linkHints[n] || n.Namespace != "" {
+	if c.linkHints.get(n) || n.Namespace != "" {
 		return
 	}
 	rels := strings.Fields(strings.ToLower(attr(n, "rel")))
@@ -172,10 +171,7 @@ func (c *Context) linkConnected(n *html.Node) {
 	if err != nil {
 		return
 	}
-	if c.linkHints == nil {
-		c.linkHints = map[*html.Node]bool{}
-	}
-	c.linkHints[n] = true
+	c.linkHints.set(n, true)
 	if c.hintedURLs == nil {
 		c.hintedURLs = map[string]bool{}
 	}
@@ -670,8 +666,8 @@ func (c *Context) parserInsert(st parseStep) *scriptRun {
 		return nil
 	}
 	// A script created by the parser: parser-inserted, not force-async.
-	c.parserScripts[n] = true
-	c.nonAsync[n] = true
+	c.parserScripts.set(n, true)
+	c.nonAsync.set(n, true)
 	prev := parent.LastChild
 	parent.AppendChild(n)
 	c.queueMutation(mutationRecord{typ: "childList", target: parent, added: []*html.Node{n}, prev: prev})
@@ -705,16 +701,16 @@ func childText(n *html.Node) string {
 
 // prepareScript implements "prepare the script element".
 func (c *Context) prepareScript(n *html.Node) {
-	if c.startedScripts[n] || c.disposed {
+	if c.startedScripts.get(n) || c.disposed {
 		return
 	}
 	if c.page.scriptsOff() {
 		return // "if scripting is disabled for el, then return" (scripting.go)
 	}
-	parserInserted := c.parserScripts[n]
-	delete(c.parserScripts, n)
+	parserInserted := c.parserScripts.get(n)
+	c.parserScripts.del(n)
 	if parserInserted && !hasAttr(n, "async") {
-		delete(c.nonAsync, n) // force async
+		c.nonAsync.del(n) // force async
 	}
 	src, hasSrc := getAttr(n, "src")
 	source := childText(n)
@@ -730,10 +726,10 @@ func (c *Context) prepareScript(n *html.Node) {
 		return
 	}
 	if parserInserted {
-		c.parserScripts[n] = true
-		c.nonAsync[n] = true
+		c.parserScripts.set(n, true)
+		c.nonAsync.set(n, true)
 	}
-	c.startedScripts[n] = true
+	c.startedScripts.set(n, true)
 	if kind == scriptClassic && hasAttr(n, "nomodule") {
 		return
 	}
@@ -777,7 +773,7 @@ func (c *Context) prepareScript(n *html.Node) {
 			c.executeScript(r)
 		}
 	case r.external || kind == scriptModule:
-		if async || !c.nonAsync[n] {
+		if async || !c.nonAsync.get(n) {
 			c.scriptASAP(r)
 		} else {
 			c.scriptOrdered(r)
@@ -930,7 +926,7 @@ func (c *Context) executeScript(r *scriptRun) {
 		code, name, srcURL = c.externalScriptText(r), r.fetch.url.String(), r.fetch.url // encoding.go
 	} else {
 		code, srcURL = r.source, c.url
-		if p, ok := c.scriptPos[n]; ok {
+		if p, ok := c.scriptPos.lookup(n); ok {
 			// A script of the document's source is named after it and
 			// placed where it stands; one the page inserted or wrote is
 			// unnamed (<anonymous> in stack traces), as in Chrome. A
@@ -945,7 +941,7 @@ func (c *Context) executeScript(r *scriptRun) {
 	}
 	if r.kind == scriptClassic {
 		c.currentScript = n
-		if c.shadowHosts[c.shadowIncludingRootOnly(n)] != nil {
+		if c.shadowHosts.get(c.shadowIncludingRootOnly(n)) != nil {
 			c.currentScript = nil
 		}
 		c.runScriptAt(code, name, line, col)
@@ -983,10 +979,10 @@ func (c *Context) shadowIncludingRootOnly(n *html.Node) *html.Node {
 // executeScriptElement runs a script element right away (frames and
 // legacy callers); f is its pending download, if any.
 func (c *Context) executeScriptElement(n *html.Node, f *scriptFetch) {
-	if c.startedScripts[n] || c.disposed {
+	if c.startedScripts.get(n) || c.disposed {
 		return
 	}
-	c.startedScripts[n] = true
+	c.startedScripts.set(n, true)
 	kind := scriptKindOf(n)
 	if kind == scriptNone {
 		return
@@ -1014,7 +1010,7 @@ func (c *Context) executeScriptElement(n *html.Node, f *scriptFetch) {
 
 // scriptConnected runs when a script element becomes connected.
 func (c *Context) scriptConnected(n *html.Node) {
-	if c.parserScripts[n] {
+	if c.parserScripts.get(n) {
 		return
 	}
 	c.prepareScript(n)
@@ -1022,7 +1018,7 @@ func (c *Context) scriptConnected(n *html.Node) {
 
 // scriptChildrenChanged runs when nodes were inserted into script n.
 func (c *Context) scriptChildrenChanged(n *html.Node) {
-	if c.parserScripts[n] || !c.isConnected(n) {
+	if c.parserScripts.get(n) || !c.isConnected(n) {
 		return
 	}
 	c.prepareScript(n)
@@ -1032,12 +1028,12 @@ func (c *Context) scriptChildrenChanged(n *html.Node) {
 func (c *Context) scriptAttrChanged(n *html.Node, name string, had bool) {
 	switch name {
 	case "async":
-		c.nonAsync[n] = true // setting async clears force async
+		c.nonAsync.set(n, true) // setting async clears force async
 	case "src":
 		// Chrome prepares a connected, not yet started script whenever it
 		// gets a non-empty src (the spec only on a first src).
 		_ = had
-		if strings.TrimSpace(attr(n, "src")) != "" && !c.parserScripts[n] && c.isConnected(n) {
+		if strings.TrimSpace(attr(n, "src")) != "" && !c.parserScripts.get(n) && c.isConnected(n) {
 			c.prepareScript(n)
 		}
 	}
@@ -1285,20 +1281,19 @@ func (sp *srcPositions) handler(n *html.Node) ([2]int, bool) {
 // scriptPositions maps the inline scripts and handler elements of a
 // document that was parsed as a whole (an XML document) to their source
 // positions.
-func scriptPositions(body []byte, doc *html.Node) (scripts, handlers map[*html.Node][2]int) {
+func (c *Context) scriptPositions(body []byte, doc *html.Node) {
 	sp := scanSource(body)
-	scripts, handlers = map[*html.Node][2]int{}, map[*html.Node][2]int{}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 			if ch.Type == html.ElementNode {
 				if p, ok := sp.handler(ch); ok {
-					handlers[ch] = p
+					c.handlerPos.set(ch, p)
 				}
 			}
 			if isTag(ch, "script") {
 				if p, ok := sp.script(childText(ch)); ok {
-					scripts[ch] = p
+					c.scriptPos.set(ch, p)
 				}
 				continue
 			}
@@ -1306,13 +1301,12 @@ func scriptPositions(body []byte, doc *html.Node) (scripts, handlers map[*html.N
 		}
 	}
 	walk(doc)
-	return scripts, handlers
 }
 
 // positioned pads an inline script's source so that positions in it are
 // document positions.
 func (c *Context) positioned(n *html.Node, code string) string {
-	p, ok := c.scriptPos[n]
+	p, ok := c.scriptPos.lookup(n)
 	if !ok || p[0] < 1 || p[1] < 1 {
 		return code
 	}

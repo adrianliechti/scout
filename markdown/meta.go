@@ -7,9 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 

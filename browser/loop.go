@@ -114,6 +114,7 @@ func (p *Page) run() {
 			return
 		}
 		if p.fx != nil {
+			clear(p.fx.realms)
 			p.fx.realms = p.fx.realms[:0] // no script runs between tasks
 		}
 		p.runFirst()

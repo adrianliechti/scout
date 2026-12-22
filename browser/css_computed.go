@@ -10,8 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -55,14 +54,14 @@ func (c *Context) cssInheritParent(n *html.Node) *html.Node {
 		return nil
 	}
 	if p.Type == html.ElementNode {
-		if c.shadowRoots[p] != nil {
+		if c.shadowRoots.get(p) != nil {
 			if slot := c.cssAssignedSlot(n); slot != nil {
 				return slot
 			}
 		}
 		return p
 	}
-	if h := c.shadowHosts[p]; h != nil {
+	if h := c.shadowHosts.get(p); h != nil {
 		return h
 	}
 	return nil

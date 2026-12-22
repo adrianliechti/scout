@@ -21,7 +21,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Options are the layout's inputs besides the tree and styles.

@@ -4,8 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
 	hatom "golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
 )
 
 // Box tree construction (CSS 2.1 §9.2, css-display-3): boxes for elements,

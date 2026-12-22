@@ -125,7 +125,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 
 	// Functions
 	set("wasmIsFunction", func(call *js.Call) (js.Value, error) {
-		return js.Bool(c.page.wasmFuncs[call.Arg(0).Object()] != nil), nil
+		return js.Bool(c.page.wasmFuncs.Get(call.Arg(0).Object()) != nil), nil
 	})
 	// wasmCallPromising(fn, args) -> a promise of the results
 	set("wasmCallPromising", func(call *js.Call) (js.Value, error) {

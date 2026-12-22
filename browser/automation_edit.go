@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -158,7 +157,7 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 	vm := c.realm()
 	var list []js.Value
 	if add {
-		if old, ok := c.hstate().files[n]; ok {
+		if old, ok := c.hstate().files.lookup(n); ok {
 			if o, ok := asObj(old.list); ok {
 				for i := 0; ; i++ {
 					f, ok := o.OwnData(itoa(i))
@@ -251,8 +250,8 @@ func (c *Context) CommitValue(n *html.Node, v string) error {
 	}
 	return c.edit(func() {
 		c.setControlValue(n, v)
-		c.dirty[n] = true
-		c.userValidity[n] = true
+		c.dirty.set(n, true)
+		c.userValidity.set(n, true)
 		c.fireInputChange(n)
 	})
 }
@@ -273,7 +272,7 @@ func (c *Context) PickOption(o *html.Node) error {
 		before := c.selectedSet(sel)
 		c.setOptionSelected(o, true)
 		if c.selectedSet(sel) != before {
-			c.userValidity[sel] = true
+			c.userValidity.set(sel, true)
 			c.fireInputChange(sel)
 		}
 	})
@@ -297,7 +296,7 @@ func (c *Context) selectedSet(sel *html.Node) string {
 func (c *Context) fireInputChange(n *html.Node) {
 	target := c.wrap(n).Object()
 	in := c.newEventObject("Event", "input", true, false)
-	c.events[in].composed = true
+	c.events.Get(in).composed = true
 	c.dispatch(target, in)
 	if !c.disposed {
 		c.dispatch(target, c.newEventObject("Event", "change", true, false))

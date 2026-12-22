@@ -113,7 +113,7 @@ type webFonts struct {
 	css     []*webFace
 	byRule  map[*cssRule]*webFace
 	added   []*webFace
-	byObj   map[*js.Object]*webFace
+	byObj   js.ObjectMap[*webFace]
 	loads   map[string]*fontLoad // downloads by URL, shared by faces
 	pending int                  // faces loading
 	idle    []func()             // waiting for no face to be loading
@@ -147,7 +147,7 @@ type fontLoad struct {
 
 func (c *Context) webFontState() *webFonts {
 	if c.webfonts == nil {
-		c.webfonts = &webFonts{byRule: map[*cssRule]*webFace{}, byObj: map[*js.Object]*webFace{}, loads: map[string]*fontLoad{}}
+		c.webfonts = &webFonts{byRule: map[*cssRule]*webFace{}, loads: map[string]*fontLoad{}}
 	}
 	return c.webfonts
 }
@@ -808,10 +808,10 @@ func (c *Context) installFontNatives(n *js.Object) {
 			return js.Undefined
 		}
 		wf := c.webFontState()
-		f := wf.byObj[obj]
+		f := wf.byObj.Get(obj)
 		if f == nil {
 			f = &webFace{stretch: [2]float64{100, 100}}
-			wf.byObj[obj] = f
+			wf.byObj.Set(obj, f)
 			wf.added = append(wf.added, f)
 		}
 		f.family = strings.ToLower(strings.Trim(strings.TrimSpace(call.String(1)), `"'`))
@@ -832,12 +832,13 @@ func (c *Context) installFontNatives(n *js.Object) {
 	def("fontRemove", func(call *js.Call) js.Value {
 		wf := c.webFontState()
 		if obj, ok := asObj(call.Arg(0)); ok {
-			if f := wf.byObj[obj]; f != nil {
-				delete(wf.byObj, obj)
+			if f := wf.byObj.Get(obj); f != nil {
+				wf.byObj.Delete(obj)
 				wf.added = slices.DeleteFunc(wf.added, func(x *webFace) bool { return x == f })
 			}
 		} else {
-			wf.byObj, wf.added = map[*js.Object]*webFace{}, nil
+			wf.byObj.Clear()
+			wf.added = nil
 		}
 		c.fontsMoved()
 		return js.Undefined

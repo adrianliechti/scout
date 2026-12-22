@@ -4,8 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -280,7 +279,7 @@ func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 // slotted into it: the styles of its outermost host's tree go.
 func (c *Context) cssDropContainer(st *cssState, n *html.Node) {
 	for {
-		h := c.shadowHosts[rootOf(n)]
+		h := c.shadowHosts.get(rootOf(n))
 		if h == nil {
 			break
 		}
@@ -298,7 +297,7 @@ func (c *Context) cssDropContainer(st *cssState, n *html.Node) {
 			delete(st.staleStyles, e)
 			delete(st.stalePseudo, e)
 			delete(st.matchKept, e)
-			if sr := c.shadowRoots[e]; sr != nil {
+			if sr := c.shadowRoots.get(e); sr != nil {
 				walk(sr)
 			}
 		}

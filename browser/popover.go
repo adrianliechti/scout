@@ -10,8 +10,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -47,13 +46,10 @@ func popoverMode(n *html.Node) string {
 }
 
 func (c *Context) popoverStateOf(n *html.Node) *popoverState {
-	if c.sel.popovers == nil {
-		c.sel.popovers = map[*html.Node]*popoverState{}
-	}
-	st := c.sel.popovers[n]
+	st := c.sel.popovers.get(n)
 	if st == nil {
 		st = &popoverState{}
-		c.sel.popovers[n] = st
+		c.sel.popovers.set(n, st)
 	}
 	return st
 }
@@ -61,7 +57,7 @@ func (c *Context) popoverStateOf(n *html.Node) *popoverState {
 // popoverShowing reports whether n's popover visibility state is showing. A
 // popover removed from the document is hidden (the removing steps).
 func (c *Context) popoverShowing(n *html.Node) bool {
-	st := c.sel.popovers[n]
+	st := c.sel.popovers.get(n)
 	if st == nil || !st.showing {
 		return false
 	}
@@ -78,7 +74,7 @@ func (c *Context) popoverSetHidden(n *html.Node, st *popoverState) {
 	st.invoker = nil
 	for i, p := range c.sel.autoPopovers {
 		if p == n {
-			c.sel.autoPopovers = append(c.sel.autoPopovers[:i:i], c.sel.autoPopovers[i+1:]...)
+			c.sel.autoPopovers = without(c.sel.autoPopovers, i)
 			break
 		}
 	}
@@ -337,11 +333,11 @@ func (c *Context) attrAssociatedElement(n *html.Node, name string) *html.Node {
 		// It must be in the same tree as n or in a tree n's tree is
 		// (shadow-including) inside of.
 		r := rootOf(el)
-		for t := rootOf(n); t != nil; t = rootOf(c.shadowHosts[t]) {
+		for t := rootOf(n); t != nil; t = rootOf(c.shadowHosts.get(t)) {
 			if t == r {
 				return el
 			}
-			if c.shadowHosts[t] == nil {
+			if c.shadowHosts.get(t) == nil {
 				break
 			}
 		}

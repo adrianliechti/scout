@@ -4,8 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -109,7 +108,7 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 		cancelable = c.wheelBlocking()
 	}
 	ev := c.newEventObject(class, typ, !enterLeave, cancelable)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.composed = !enterLeave
 	es.trusted = true
 	x, y := m.X, m.Y
@@ -665,12 +664,12 @@ func (c *Context) clickAfterRelease(pressed, target *html.Node, m MouseInit) {
 		c.fireMouse(mouseEv{typ: "auxclick", target: t, button: m.Button, detail: m.ClickCount}, m)
 		return
 	}
-	if c.clicking[t] {
+	if c.clicking.get(t) {
 		return
 	}
-	c.clicking[t] = true
+	c.clicking.set(t, true)
 	c.fireMouse(mouseEv{typ: "click", target: t, button: 0, detail: m.ClickCount}, m)
-	delete(c.clicking, t)
+	c.clicking.del(t)
 	if m.ClickCount == 2 && !c.disposed {
 		c.fireMouse(mouseEv{typ: "dblclick", target: t, button: 0, detail: 2}, m)
 	}
@@ -840,7 +839,7 @@ func (c *Context) targetsOf(n *html.Node) []struct {
 		o *js.Object
 	}
 	for _, w := range c.allWorlds() {
-		if o := w.wrappers[n]; o != nil {
+		if o := w.wrapper(n); o != nil {
 			out = append(out, struct {
 				w *Context
 				o *js.Object
@@ -856,7 +855,7 @@ func (c *Context) nodeListens(n *html.Node, typ string) bool {
 		return true
 	}
 	for _, t := range c.targetsOf(n) {
-		for _, l := range t.w.listeners[t.o] {
+		for _, l := range t.w.listeners.Get(t.o) {
 			if !l.removed && l.typ == typ {
 				return true
 			}
@@ -870,7 +869,7 @@ func (c *Context) nodeListens(n *html.Node, typ string) bool {
 func (c *Context) anyCapturing(chain []*html.Node, typ string) bool {
 	for _, n := range chain {
 		for _, t := range c.targetsOf(n) {
-			for _, l := range t.w.listeners[t.o] {
+			for _, l := range t.w.listeners.Get(t.o) {
 				if !l.removed && l.capture && l.typ == typ {
 					return true
 				}
@@ -884,31 +883,33 @@ func (c *Context) anyCapturing(chain []*html.Node, typ string) bool {
 // listens for one of types; blocking limits it to listeners that may
 // cancel (not passive).
 func (c *Context) anyListener(blocking bool, types ...string) bool {
-	top := func(w *Context, o *js.Object) bool {
-		if o == w.window() {
-			return true
-		}
-		n := w.nodeOfObj(o)
-		return n != nil && (n == c.doc || n == documentElement(c.doc) || n == docBody(c.doc))
-	}
-	for _, w := range c.allWorlds() {
-		for o, ls := range w.listeners {
-			for _, l := range ls {
-				if l.removed || !containsStr(types, l.typ) {
-					continue
-				}
-				if !blocking {
-					return true
-				}
-				// handlers of the window, document and body are passive
-				if !l.passive && !(l.handler && top(w, o)) {
-					return true
-				}
+	listens := func(w *Context, o *js.Object, top bool) bool {
+		for _, l := range w.listeners.Get(o) {
+			// (handlers of the window, document and body are passive)
+			if !l.removed && containsStr(types, l.typ) && (!blocking || !l.passive && !(l.handler && top)) {
+				return true
 			}
+		}
+		return false
+	}
+	worlds := c.allWorlds()
+	for _, w := range worlds {
+		if w.windowIfMade != nil && listens(w, w.window(), true) { // (without a realm nothing listens)
+			return true
 		}
 	}
 	found := false
-	walkDescendants(c.doc, func(n *html.Node) bool {
+	root, body := documentElement(c.doc), docBody(c.doc)
+	c.walkShadowIncluding(c.doc, func(n *html.Node) {
+		if found {
+			return
+		}
+		for _, w := range worlds {
+			if o := w.wrapper(n); o != nil && listens(w, o, n == c.doc || n == root || n == body) {
+				found = true
+				return
+			}
+		}
 		if n.Type == html.ElementNode && (!blocking || !isTag(n, "body")) {
 			for _, t := range types {
 				if hasAttr(n, "on"+t) {
@@ -916,7 +917,6 @@ func (c *Context) anyListener(blocking bool, types ...string) bool {
 				}
 			}
 		}
-		return !found
 	})
 	return found
 }
@@ -981,13 +981,13 @@ func (c *Context) Click(n *html.Node) {
 // the label's click). Its pointer is unknown (pointerId -1) and it has no
 // position, unless the click it forwards had them.
 func (c *Context) simulatedClick(n *html.Node, under *eventState, trusted bool) {
-	if c.clicking[n] {
+	if c.clicking.get(n) {
 		return
 	}
-	c.clicking[n] = true
-	defer delete(c.clicking, n)
+	c.clicking.set(n, true)
+	defer c.clicking.del(n)
 	ev := c.newEventObject("PointerEvent", "click", true, true)
-	es := c.events[ev]
+	es := c.events.Get(ev)
 	es.composed = true
 	es.trusted = trusted
 	f := es.fields
@@ -1027,7 +1027,7 @@ func (c *Context) coalescedEvents(es *eventState) js.Value {
 		return c.array(nil).Value()
 	}
 	ev := c.newEventObject("PointerEvent", es.typ, false, false)
-	ces := c.events[ev]
+	ces := c.events.Get(ev)
 	ces.composed = true
 	for k, v := range es.fields {
 		ces.fields[k] = v

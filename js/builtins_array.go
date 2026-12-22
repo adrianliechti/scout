@@ -1106,6 +1106,7 @@ func (r *Runtime) enterJoin(o *Object) bool {
 }
 
 func (r *Runtime) leaveJoin(o *Object) {
+	r.joinStack[len(r.joinStack)-1] = nil
 	r.joinStack = r.joinStack[:len(r.joinStack)-1]
 }
 

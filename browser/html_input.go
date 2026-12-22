@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -555,7 +554,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 			v.valueMissing = !checked // (disabled: not validated, still missing)
 		}
 	case "file":
-		v.valueMissing = required && c.hstate().files[n].count == 0
+		v.valueMissing = required && c.hstate().files.get(n).count == 0
 	case "hidden", "range", "color", "submit", "image", "reset", "button":
 	default:
 		v.valueMissing = required && mutable && val == ""
@@ -595,7 +594,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 			}
 		}
 	}
-	if c.userValidity[n] {
+	if c.userValidity.get(n) {
 		if ml, ok := parseHTMLNonNegInt(attr(n, "maxlength")); ok && int64(utf16Len(val)) > ml {
 			v.tooLong = true
 		}

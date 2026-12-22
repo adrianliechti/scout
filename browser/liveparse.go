@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
@@ -112,7 +111,7 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 	}
 	c.createdIn(lp.doc, r)
 	if r.Type == html.RawNode {
-		c.piTarget[r] = r.Namespace
+		c.piTarget.set(r, r.Namespace)
 		r.Namespace = ""
 	}
 	if r.Type == html.ElementNode {
@@ -122,32 +121,32 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 			// no registry.
 			if is, ok := getAttr(r, "is"); ok && r.Namespace == "" {
 				c.ceInit()
-				c.ce.isValues[r] = is
+				c.ce.isValues.set(r, is)
 			}
 			if !inert {
 				c.elementsCreatedAsync([]*html.Node{r})
 			} else if validCustomElementName(r.Data) && r.Namespace == "" {
-				c.customState[r] = "undefined"
+				c.customState.set(r, "undefined")
 			}
 		} else {
 			r = c.parserCreateElement(r)
 		}
-		if isTag(r, "template") && c.templateContent[r] == nil {
-			c.templateContent[r] = c.newTemplateContent(r)
+		if isTag(r, "template") && c.templateContent.get(r) == nil {
+			c.setTemplateContent(r, c.newTemplateContent(r))
 		}
 		if !lp.fragment && isTag(r, "link") {
-			c.parserLinks[r] = true
+			c.parserLinks.set(r, true)
 		}
 		if isScriptElement(r) {
-			c.parserScripts[r] = true
-			c.nonAsync[r] = true
+			c.parserScripts.set(r, true)
+			c.nonAsync.set(r, true)
 			if !lp.scripts {
-				c.startedScripts[r] = true
+				c.startedScripts.set(r, true)
 			}
 		}
 		if lp.pos != nil && lp.writing == 0 {
 			if p, ok := lp.pos.handler(r); ok {
-				c.handlerPos[r] = p
+				c.handlerPos.set(r, p)
 			}
 		}
 	}
@@ -165,7 +164,7 @@ func (lp *liveParser) container(n *html.Node) *html.Node {
 	}
 	r := lp.node(n, nil)
 	if isTag(r, "template") {
-		if f := lp.c.templateContent[r]; f != nil {
+		if f := lp.c.templateContent.get(r); f != nil {
 			return f
 		}
 	}
@@ -315,7 +314,7 @@ func (lp *liveParser) attachDSD(parent, n, r *html.Node) bool {
 		return false // the host would be the fragment's root
 	}
 	host := lp.container(parent)
-	if host.Type != html.ElementNode || lp.c.shadowRoots[host] != nil {
+	if host.Type != html.ElementNode || lp.c.shadowRoots.get(host) != nil {
 		return false
 	}
 	root, msg := lp.c.attachShadowRoot(host, shadowInit{mode: mode,
@@ -596,7 +595,7 @@ func (lp *liveParser) runScript(s *html.Node) {
 	}
 	if lp.pos != nil && lp.writing == 0 && isTag(r, "script") {
 		if p, ok := lp.pos.script(childText(r)); ok {
-			c.scriptPos[r] = p
+			c.scriptPos.set(r, p)
 		}
 	}
 	lp.ps.EnterScript()

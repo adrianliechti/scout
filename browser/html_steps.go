@@ -3,7 +3,7 @@ package browser
 // HTML element insertion, removal and attribute change steps. The mutation
 // primitives (mutation.go) report every change through htmlMutation.
 
-import "golang.org/x/net/html"
+import "github.com/adrianliechti/scout/html"
 
 // htmlMutation runs the HTML-specific steps of a DOM change. It must stay
 // cheap: it is called for every mutation record.
@@ -25,7 +25,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 		// options asks for a reset.
 		if sel := c.selectContaining(t); sel != nil { // before the subtree walks below
 			if c.insertsSelectableOption(rec.added) || hasOption(rec.removed) {
-				if one, ok := c.hstate().selInit[sel]; ok && !hasAttr(sel, "multiple") {
+				if one, ok := c.hstate().selInit.lookup(sel); ok && !hasAttr(sel, "multiple") {
 					// An inserted selected option deselects the others.
 					var last *html.Node
 					for _, n := range rec.added {
@@ -42,7 +42,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 					if last != nil && c.selectOf(last) == sel {
 						for _, o := range c.selectOptions(sel) {
 							if o != last && c.optionSelectedRaw(o) {
-								c.selectedState[o] = false
+								c.selectedState.set(o, false)
 							}
 						}
 					} else if last == nil && one != nil && c.optionSelectedRaw(one) && c.selectOf(one) == sel {
@@ -60,7 +60,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 		case "canvas":
 			if c.ly != nil && (rec.attrName == "width" || rec.attrName == "height") {
 				// Setting either attribute resets the bitmap.
-				if s := c.ly.cvSurfaces[t]; s != nil {
+				if s := c.ly.cvSurfaces.get(t); s != nil {
 					s.resize(canvasDim(t, "width", 300), canvasDim(t, "height", 150))
 				}
 			}
@@ -70,14 +70,14 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			}
 		case "select":
 			if rec.attrName == "multiple" || rec.attrName == "size" {
-				if _, ok := c.hstate().selInit[t]; ok {
+				if _, ok := c.hstate().selInit.lookup(t); ok {
 					if rec.attrName == "multiple" && !hasAttr(t, "multiple") {
 						// Dropping multiple keeps the first selected option.
 						first := true
 						for _, o := range c.selectOptions(t) {
 							if c.optionSelectedRaw(o) {
 								if !first {
-									c.selectedState[o] = false
+									c.selectedState.set(o, false)
 								}
 								first = false
 							}
@@ -91,18 +91,18 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			case "type":
 				c.inputTypeChanged(t, rec.oldValue)
 			case "value":
-				if hs := c.hstate(); hs.cleanValue[t] {
-					delete(hs.cleanValue, t)
-					delete(c.values, t)
+				if hs := c.hstate(); hs.cleanValue.get(t) {
+					hs.cleanValue.del(t)
+					c.values.del(t)
 				}
 			case "min", "max", "step":
 				// The value sanitization algorithm runs again.
-				if v, ok := c.values[t]; ok && inputType(t) == "range" {
-					c.values[t] = c.sanitize(t, "range", v)
+				if v, ok := c.values.lookup(t); ok && inputType(t) == "range" {
+					c.values.set(t, c.sanitize(t, "range", v))
 				}
 			case "multiple":
-				if v, ok := c.values[t]; ok && inputType(t) == "email" {
-					c.values[t] = c.sanitize(t, "email", v)
+				if v, ok := c.values.lookup(t); ok && inputType(t) == "email" {
+					c.values.set(t, c.sanitize(t, "email", v))
 				}
 			}
 		}
@@ -192,40 +192,40 @@ func (c *Context) inputTypeChanged(n *html.Node, oldAttr *string) {
 	setAttrRaw(tmp, "type", oldType)
 	selectable := selectionAPIApplies(tmp)
 	if oldMode == "filename" {
-		delete(hs.files, n)
+		hs.files.del(n)
 	}
 	switch {
 	case oldMode == "value" && (newMode == "default" || newMode == "default/on"):
-		v, ok := c.values[n]
+		v, ok := c.values.lookup(n)
 		if !ok {
 			v = c.sanitize(n, oldType, attr(n, "value"))
 		}
-		delete(c.values, n)
-		delete(hs.cleanValue, n)
+		c.values.del(n)
+		hs.cleanValue.del(n)
 		if v != "" {
 			c.setAttribute(n, "value", v)
 		}
 	case oldMode != "value" && newMode == "value":
-		delete(c.values, n)
-		delete(hs.cleanValue, n)
+		c.values.del(n)
+		hs.cleanValue.del(n)
 	case oldMode != "filename" && newMode == "filename":
-		delete(c.values, n)
-		delete(hs.cleanValue, n)
+		c.values.del(n)
+		hs.cleanValue.del(n)
 	case oldMode == "value" && newMode == "value":
 		// The value carries over and is sanitized for the new type.
-		v, ok := c.values[n]
+		v, ok := c.values.lookup(n)
 		if !ok {
 			v = c.sanitize(n, oldType, attr(n, "value"))
 		}
-		c.values[n] = c.sanitize(n, newType, v)
+		c.values.set(n, c.sanitize(n, newType, v))
 		if !ok {
-			hs.cleanValue[n] = true
+			hs.cleanValue.set(n, true)
 		}
 	}
 	if !selectable || !selectionAPIApplies(n) || c.controlValue(n) != before {
 		// (between two text types whose value stays, the selection does)
-		delete(c.selection, n)
-		delete(hs.selDir, n)
+		c.selection.del(n)
+		hs.selDir.del(n)
 	}
 	c.lyStateChanged(n)
 }

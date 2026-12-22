@@ -56,7 +56,7 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 		if !ok {
 			return js.Bool(false), nil
 		}
-		ms := c.hstate().mediaSources[o]
+		ms := c.hstate().mediaSources.Get(o)
 		if ms == nil {
 			return js.Bool(false), nil
 		}

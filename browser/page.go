@@ -12,8 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/wasm"
 )
@@ -32,7 +31,7 @@ type Page struct {
 	wasmExterns    map[uint64]js.Value // externrefs' values (wasm.go)
 	wasmExternIDs  map[any]uint64      // and the externrefs of values
 	wasmExternSeq  uint64
-	wasmFuncs      map[*js.Object]*wasm.Func // the realms' exported functions
+	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
@@ -80,26 +79,27 @@ type Page struct {
 	sessionStorage map[string]*storageArea
 	timer          *time.Timer
 	rt             *js.Runtime // JavaScript agent shared by the page's realms (jsruntime.go)
-	// mutationObservers are the agent's mutation observers that observe
-	// nodes (mutation.go): an observer sees the nodes of every document of
-	// the page that it observes.
-	mutationObservers []*mutationObserver
+	// observerRegs are the mutation observers of the nodes of every document
+	// (mutation_observer.go), pendingObservers those to be called.
+	observerRegs     nodeMap[[]*observerReg]
+	pendingObservers []*mutationObserver
+	observerSeq      int
 	// hidden is whether the page is hidden (SetVisible, rendering.go),
 	// hiddenGen counts its changes; throttled: its timers are.
 	filesTest      *filesTest // platformfiles.go
 	hidden         atomic.Bool
 	hiddenGen      int
 	throttled      bool
-	effects        []*Context                // with style sheets that declare animations or transitions (checkLayouts)
-	paintingFrames bool                      // child frames show at their size now (frameViewport)
-	observing      []*Context                // the contexts with observers of their layout (observe.go)
-	jsDepth        int                       // nesting of Context.guard across the page's realms
-	turn           uint64                    // tasks and script entries run: animations sample one time per turn (css_anim.go)
-	wrappers       map[*html.Node]*js.Object // node wrappers of every realm (jsruntime.go)
-	fragments      map[*html.Node]bool       // DocumentNodes that are fragments, for every realm
-	globals        map[*js.Object]*Context   // realms' global objects (jsruntime.go)
-	proxyFrames    map[*js.Object]*frame     // WindowProxy objects of every realm
-	classOwner     map[*js.Class]*Context    // the realm of each host class
+	effects        []*Context              // with style sheets that declare animations or transitions (checkLayouts)
+	paintingFrames bool                    // child frames show at their size now (frameViewport)
+	observing      []*Context              // the contexts with observers of their layout (observe.go)
+	jsDepth        int                     // nesting of Context.guard across the page's realms
+	turn           uint64                  // tasks and script entries run: animations sample one time per turn (css_anim.go)
+	wrappers       nodeMap[nodeWrapper]    // node wrappers of every realm (jsruntime.go)
+	fragments      nodeMap[bool]           // DocumentNodes that are fragments, for every realm
+	globals        map[*js.Object]*Context // realms' global objects (jsruntime.go)
+	proxyFrames    js.ObjectMap[*frame]    // WindowProxy objects of every realm
+	classOwner     map[*js.Class]*Context  // the realm of each host class
 
 	viewportW, viewportH int
 	prefersDark          bool

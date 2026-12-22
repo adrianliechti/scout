@@ -428,7 +428,7 @@ func (c *Context) installVideoFrame(n *js.Object) {
 				if owner == nil {
 					owner = c
 				}
-				if sf := owner.lyState().cvSurfaces[n]; sf != nil {
+				if sf := owner.lyState().cvSurfaces.get(n); sf != nil {
 					opaque = sf.opaque
 				}
 			} else {

@@ -3,7 +3,7 @@ package layout
 import (
 	"math"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Size containment and content-visibility (css-contain-2). A box with size

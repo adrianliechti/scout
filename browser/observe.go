@@ -5,8 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -301,8 +300,8 @@ func (c *Context) layoutHome(n *html.Node) *Context {
 		return c
 	}
 	r := rootOf(n)
-	for c.shadowHosts[r] != nil {
-		r = rootOf(c.shadowHosts[r])
+	for c.shadowHosts.get(r) != nil {
+		r = rootOf(c.shadowHosts.get(r))
 	}
 	if h := c.docContext(r); h != nil && h.isConnected(n) {
 		return h

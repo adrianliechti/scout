@@ -161,7 +161,7 @@ func (r *Runtime) inRealm(re *realm, fn func()) {
 // Run runs a compiled script in the realm.
 func (re *Realm) Run(s *Script) (v Value, err error) {
 	r := re.rt
-	si, err := r.scriptInst(s)
+	si, err := re.in().scriptInst(s)
 	if err != nil {
 		return Undefined, err
 	}
@@ -665,40 +665,50 @@ func (s *Script) Globals() []string {
 // Name returns the script name.
 func (s *Script) Name() string { return s.name }
 
-// scriptInstance is a runtime's instance of a compiled script.
+// scriptInstance is a realm's instance of a compiled script.
 type scriptInstance struct {
 	fc *funcCode
 	ci *codeInst
 }
 
-// scriptInst returns the runtime's instance of s. A runtime that created a
-// local atom for a name before Compile made the name global cannot run the
-// shared bytecode (its objects are keyed by the local atom): it gets its
-// own compilation of the source.
-func (r *Runtime) scriptInst(s *Script) (*scriptInstance, error) {
-	if si := r.scriptCache[s]; si != nil {
+// scriptInst returns the realm's instance of s: what it caches refers to
+// objects of the realm. A runtime that created a local atom for a
+// name before Compile made the name global cannot run the shared bytecode
+// (its objects are keyed by the local atom): it gets its own compilation of
+// the source.
+func (re *realm) scriptInst(s *Script) (*scriptInstance, error) {
+	if si := re.scripts[s]; si != nil {
 		return si, nil
 	}
-	if r.scriptCache == nil {
-		r.scriptCache = map[*Script]*scriptInstance{}
-	}
-	si := &scriptInstance{fc: s.fc}
-	for _, a := range s.names {
-		if la, ok := r.atoms.m[gatoms.entry(a).key()]; ok && la != a {
-			compile := r.compileBuiltin
-			if !s.fc.source.builtin {
-				compile = func(name, src string) (*funcCode, error) { return r.compileScript(name, src, false) }
+	r := re.rt
+	fc := r.recompiled[s]
+	if fc == nil {
+		fc = s.fc
+		for _, a := range s.names {
+			if la, ok := r.atoms.m[gatoms.entry(a).key()]; ok && la != a {
+				compile := r.compileBuiltin
+				if !s.fc.source.builtin {
+					compile = func(name, src string) (*funcCode, error) { return r.compileScript(name, src, false) }
+				}
+				var err error
+				if fc, err = compile(s.name, s.fc.source.src); err != nil {
+					return nil, err
+				}
+				if s.fc.source.builtin {
+					if r.recompiled == nil {
+						r.recompiled = map[*Script]*funcCode{}
+					}
+					r.recompiled[s] = fc
+				}
+				break
 			}
-			fc, err := compile(s.name, s.fc.source.src)
-			if err != nil {
-				return nil, err
-			}
-			si.fc = fc
-			break
 		}
 	}
-	si.ci = newCodeInst(si.fc)
-	r.scriptCache[s] = si
+	si := &scriptInstance{fc: fc, ci: newCodeInst(fc)}
+	if re.scripts == nil {
+		re.scripts = map[*Script]*scriptInstance{}
+	}
+	re.scripts[s] = si
 	return si, nil
 }
 

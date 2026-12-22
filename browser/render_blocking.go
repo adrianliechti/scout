@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // renderBlockTimeout bounds, in milliseconds after the time origin, how
@@ -50,7 +50,7 @@ func (c *Context) expectBlocks(root *html.Node) bool {
 			blocked = true
 			return false
 		}
-		if sr := c.shadowRoots[n]; sr != nil {
+		if sr := c.shadowRoots.get(n); sr != nil {
 			walkDescendants(sr, visit)
 		}
 		return true

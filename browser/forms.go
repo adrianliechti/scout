@@ -8,8 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -98,12 +97,12 @@ func (c *Context) controlValue(n *html.Node) string {
 		t := inputType(n)
 		switch valueMode(t) {
 		case "value":
-			if v, ok := c.values[n]; ok {
+			if v, ok := c.values.lookup(n); ok {
 				return v
 			}
 			return c.sanitize(n, t, attr(n, "value"))
 		case "filename":
-			if s := c.hstate().files[n]; s.count != 0 {
+			if s := c.hstate().files.get(n); s.count != 0 {
 				return `C:\fakepath\` + s.first
 			}
 		case "default":
@@ -116,7 +115,7 @@ func (c *Context) controlValue(n *html.Node) string {
 		}
 		return ""
 	case isTag(n, "textarea"):
-		if v, ok := c.values[n]; ok {
+		if v, ok := c.values.lookup(n); ok {
 			return v
 		}
 		return normalizeNewlines(childTextContent(n))
@@ -147,8 +146,8 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 		case "value":
 			old := c.controlValue(n)
 			v = c.sanitize(n, t, v)
-			c.values[n] = v
-			delete(c.hstate().cleanValue, n)
+			c.values.set(n, v)
+			c.hstate().cleanValue.del(n)
 			if v != old {
 				c.caretToEnd(n)
 			}
@@ -159,13 +158,13 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 			if v != "" {
 				c.throwDOM("InvalidStateError", "This input element accepts a filename, which may only be programmatically set to the empty string.")
 			}
-			delete(c.hstate().files, n)
+			c.hstate().files.del(n)
 			c.lyStateChanged(n)
 		}
 	case isTag(n, "textarea"):
 		old := c.controlValue(n)
-		c.values[n] = normalizeNewlines(v)
-		if c.values[n] != old {
+		c.values.set(n, normalizeNewlines(v))
+		if c.values.get(n) != old {
 			c.caretToEnd(n)
 		}
 		c.lyStateChanged(n)
@@ -177,9 +176,9 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 			sel := !found && c.optionValue(o) == v
 			if sel {
 				found = true
-				hs.optDirty[o] = true
+				hs.optDirty.set(o, true)
 			}
-			c.selectedState[o] = sel
+			c.selectedState.set(o, sel)
 		}
 		c.lyStateChanged(n)
 	}
@@ -192,7 +191,7 @@ func (c *Context) SetValue(n *html.Node, v string) { c.setControlValue(n, v) }
 func (c *Context) Value(n *html.Node) string { return c.controlValue(n) }
 
 func (c *Context) isChecked(n *html.Node) bool {
-	if v, ok := c.checkedState[n]; ok {
+	if v, ok := c.checkedState.lookup(n); ok {
 		return v
 	}
 	return hasAttr(n, "checked")
@@ -202,12 +201,12 @@ func (c *Context) isChecked(n *html.Node) bool {
 func (c *Context) Checked(n *html.Node) bool { return c.isChecked(n) }
 
 func (c *Context) setChecked(n *html.Node, v bool) {
-	c.checkedState[n] = v
+	c.checkedState.set(n, v)
 	c.lyStateChanged(n)
 	if v && inputType(n) == "radio" {
 		for _, o := range c.radioGroup(n) {
 			if o != n {
-				c.checkedState[o] = false
+				c.checkedState.set(o, false)
 			}
 		}
 	}
@@ -231,7 +230,7 @@ func (c *Context) formOwner(n *html.Node) *html.Node {
 		}
 		return nil
 	}
-	if f := c.parserForm[n]; f != nil && rootOf(f) == rootOf(n) {
+	if f := c.parserForm.get(n); f != nil && rootOf(f) == rootOf(n) {
 		return f
 	}
 	for p := n.Parent; p != nil; p = p.Parent {
@@ -248,10 +247,8 @@ func (c *Context) parserAssociate(n, form *html.Node) {
 	if n == nil || form == nil {
 		return
 	}
-	if c.parserForm == nil {
-		c.parserForm = map[*html.Node]*html.Node{}
-	}
-	c.parserForm[n] = form
+	c.parserForm.set(n, form)
+	c.parserControls.set(form, append(c.parserControls.get(form), n))
 	c.parserFormStyles()
 }
 
@@ -271,12 +268,20 @@ func (c *Context) parserFormStyles() {
 // whose form leaves without it, loses the association for good; a subtree
 // with both keeps it (as Chrome resets form owners).
 func (c *Context) parserFormRemoved(removed *html.Node) {
-	for n, f := range c.parserForm {
-		if containsNode(removed, n) != containsNode(removed, f) {
-			delete(c.parserForm, n)
+	lose := func(n, f *html.Node) {
+		if f != nil && containsNode(removed, n) != containsNode(removed, f) {
+			c.parserForm.del(n)
 			c.parserFormStyles()
 		}
 	}
+	walkElements(removed, func(n *html.Node) {
+		lose(n, c.parserForm.get(n))
+		for _, x := range c.parserControls.get(n) {
+			if c.parserForm.get(x) == n {
+				lose(x, n)
+			}
+		}
+	})
 }
 
 // selectOptions returns sel's list of options: its option descendants in
@@ -313,7 +318,7 @@ func (c *Context) selectOptions(sel *html.Node) []*html.Node {
 
 // optionSelectedRaw is an option's selectedness.
 func (c *Context) optionSelectedRaw(o *html.Node) bool {
-	if v, ok := c.selectedState[o]; ok {
+	if v, ok := c.selectedState.lookup(o); ok {
 		return v
 	}
 	return hasAttr(o, "selected")
@@ -345,7 +350,7 @@ func (c *Context) syncSelect(sel *html.Node) {
 	if sel == nil {
 		return
 	}
-	if _, ok := c.hstate().selInit[sel]; !ok {
+	if _, ok := c.hstate().selInit.lookup(sel); !ok {
 		c.selectednessSetting(sel)
 	}
 }
@@ -353,7 +358,7 @@ func (c *Context) syncSelect(sel *html.Node) {
 // selectednessSetting is the select's selectedness setting algorithm.
 func (c *Context) selectednessSetting(sel *html.Node) {
 	hs := c.hstate()
-	hs.selInit[sel] = nil
+	hs.selInit.set(sel, nil)
 	if hasAttr(sel, "multiple") {
 		return
 	}
@@ -368,7 +373,8 @@ func (c *Context) selectednessSetting(sel *html.Node) {
 		if selectDisplaySize(sel) == 1 {
 			for _, o := range opts {
 				if !c.isDisabled(o) {
-					c.selectedState[o], hs.selInit[sel] = true, o
+					c.selectedState.set(o, true)
+					hs.selInit.set(sel, o)
 					c.lyStateChanged(o)
 					break
 				}
@@ -376,9 +382,9 @@ func (c *Context) selectednessSetting(sel *html.Node) {
 		}
 		return
 	}
-	hs.selInit[sel] = selected[len(selected)-1]
+	hs.selInit.set(sel, selected[len(selected)-1])
 	for _, o := range selected[:len(selected)-1] {
-		c.selectedState[o] = false
+		c.selectedState.set(o, false)
 		c.lyStateChanged(o)
 	}
 }
@@ -389,18 +395,18 @@ func (c *Context) optionSelectedAttrChanged(o *html.Node) {
 	hs := c.hstate()
 	sel := c.selectOf(o)
 	c.syncSelect(sel)
-	if hs.optDirty[o] {
+	if hs.optDirty.get(o) {
 		return
 	}
 	on := hasAttr(o, "selected")
-	c.selectedState[o] = on
+	c.selectedState.set(o, on)
 	if sel == nil {
 		return
 	}
 	if on && !hasAttr(sel, "multiple") {
 		for _, x := range c.selectOptions(sel) {
 			if x != o {
-				c.selectedState[x] = false
+				c.selectedState.set(x, false)
 			}
 		}
 	}
@@ -421,9 +427,9 @@ func (c *Context) setSelectedIndex(sel *html.Node, i int) {
 	c.syncSelect(sel)
 	hs := c.hstate()
 	for j, o := range c.selectOptions(sel) {
-		c.selectedState[o] = j == i
+		c.selectedState.set(o, j == i)
 		if j == i {
-			hs.optDirty[o] = true
+			hs.optDirty.set(o, true)
 		}
 	}
 	c.lyStateChanged(sel)
@@ -439,8 +445,8 @@ func (c *Context) setOptionSelected(o *html.Node, v bool) {
 	sel := c.selectOf(o)
 	c.syncSelect(sel)
 	old := c.optionSelectedRaw(o)
-	c.selectedState[o] = v
-	c.hstate().optDirty[o] = true
+	c.selectedState.set(o, v)
+	c.hstate().optDirty.set(o, true)
 	c.lyStateChanged(o)
 	if sel == nil {
 		return
@@ -448,7 +454,7 @@ func (c *Context) setOptionSelected(o *html.Node, v bool) {
 	if v && !hasAttr(sel, "multiple") {
 		for _, x := range c.selectOptions(sel) {
 			if x != o {
-				c.selectedState[x] = false
+				c.selectedState.set(x, false)
 			}
 		}
 	}
@@ -538,7 +544,7 @@ func (c *Context) willValidate(n *html.Node) bool {
 func (c *Context) validityOf(n *html.Node) validity {
 	var v validity
 	if c.isFACE(n) {
-		if st := c.ce.internals[n]; st != nil && c.willValidate(n) {
+		if st := c.ce.internals.get(n); st != nil && c.willValidate(n) {
 			return st.flags
 		}
 		return v
@@ -546,7 +552,7 @@ func (c *Context) validityOf(n *html.Node) validity {
 	if !isTag(n, "input", "select", "textarea", "button", "output", "fieldset", "object") {
 		return v
 	}
-	if msg := c.customValidity[n]; msg != "" {
+	if msg := c.customValidity.get(n); msg != "" {
 		v.customError = true
 	}
 	switch {
@@ -555,7 +561,7 @@ func (c *Context) validityOf(n *html.Node) validity {
 	case isTag(n, "textarea"):
 		val := c.controlValue(n)
 		v.valueMissing = hasAttr(n, "required") && val == "" && !c.isDisabled(n) && !hasAttr(n, "readonly")
-		if c.userValidity[n] {
+		if c.userValidity.get(n) {
 			if ml, ok := parseHTMLNonNegInt(attr(n, "maxlength")); ok && int64(utf16Len(val)) > ml {
 				v.tooLong = true
 			}
@@ -603,7 +609,7 @@ func (c *Context) jsRegexMatch(pattern, s string) bool {
 
 func (c *Context) validationMessage(n *html.Node) string {
 	if c.isFACE(n) {
-		if st := c.ce.internals[n]; st != nil && c.willValidate(n) {
+		if st := c.ce.internals.get(n); st != nil && c.willValidate(n) {
 			return st.message
 		}
 		return ""
@@ -614,7 +620,7 @@ func (c *Context) validationMessage(n *html.Node) string {
 	v := c.validityOf(n)
 	switch {
 	case v.customError:
-		return c.customValidity[n]
+		return c.customValidity.get(n)
 	case v.valueMissing:
 		if isCheckable(n) && inputType(n) == "checkbox" {
 			return "Please check this box if you want to proceed."
@@ -655,16 +661,12 @@ func (c *Context) checkValidity(n *html.Node) bool {
 
 // validityObject returns n's ValidityState, a live view of its validity.
 func (c *Context) validityObject(n *html.Node) js.Value {
-	if c.validityObjs == nil {
-		c.validityObjs = map[*html.Node]*js.Object{}
-		c.validityNodes = map[*js.Object]*html.Node{}
-	}
-	if o := c.validityObjs[n]; o != nil {
+	if o := c.validityObjs.get(n); o != nil {
 		return o.Value()
 	}
 	o := c.classes()["ValidityState"].instance()
-	c.validityObjs[n] = o
-	c.validityNodes[o] = n
+	c.validityObjs.set(n, o)
+	c.validityNodes.Set(o, n)
 	return o.Value()
 }
 
@@ -673,7 +675,7 @@ func (c *Context) installValidityState() {
 	flag := func(name string, get func(v validity) bool) {
 		vs.getter(name, func(this js.Value) (js.Value, error) {
 			o, _ := asObj(this)
-			n := c.validityNodes[o]
+			n := c.validityNodes.Get(o)
 			if n == nil {
 				return js.Undefined, js.TypeError("Illegal invocation")
 			}
@@ -785,7 +787,7 @@ func (c *Context) formEntryList(form, submitter *html.Node, charset string) []fo
 
 // selectedFiles returns the File objects a file input has selected.
 func (c *Context) selectedFiles(n *html.Node) []*js.Object {
-	l, ok := asObj(c.hstate().files[n].list)
+	l, ok := asObj(c.hstate().files.get(n).list)
 	if !ok {
 		return nil
 	}
@@ -811,7 +813,7 @@ func (c *Context) FormData(form *html.Node) [][2]string {
 
 // requestSubmit validates the form, fires submit and submits.
 func (c *Context) requestSubmit(form, submitter *html.Node) {
-	if c.submitting[form] {
+	if c.submitting.get(form) {
 		return
 	}
 	noValidate := hasAttr(form, "novalidate") || (submitter != nil && hasAttr(submitter, "formnovalidate"))
@@ -830,9 +832,9 @@ func (c *Context) requestSubmit(form, submitter *html.Node) {
 	if submitter != nil {
 		c.setEventField(ev, "submitter", c.wrap(submitter))
 	}
-	c.submitting[form] = true
+	c.submitting.set(form, true)
 	ok := c.dispatch(c.wrap(form).Object(), ev)
-	delete(c.submitting, form)
+	c.submitting.del(form)
 	if !ok {
 		return
 	}
@@ -1063,7 +1065,7 @@ type submitDeferral struct {
 // of those does (js_events.go). A later navigation of the target frame
 // replaces an earlier one, so submissions to several frames all navigate.
 func (c *Context) formNavigate(form *html.Node, navigate func()) {
-	if d := c.hstate().submitDefer[form]; d != nil {
+	if d := c.hstate().submitDefer.get(form); d != nil {
 		if !d.activating {
 			d.last = navigate
 			return
@@ -1126,22 +1128,19 @@ func enclosingLink(n *html.Node) *html.Node {
 // click of one of its submit buttons; it returns the deferral it replaces.
 func (c *Context) beginSubmitDeferral(form *html.Node) *submitDeferral {
 	hs := c.hstate()
-	if hs.submitDefer == nil {
-		hs.submitDefer = map[*html.Node]*submitDeferral{}
-	}
-	prev := hs.submitDefer[form]
-	hs.submitDefer[form] = &submitDeferral{}
+	prev := hs.submitDefer.get(form)
+	hs.submitDefer.set(form, &submitDeferral{})
 	return prev
 }
 
 // endSubmitDeferral ends the click's deferral and returns it.
 func (c *Context) endSubmitDeferral(form *html.Node, prev *submitDeferral) *submitDeferral {
 	hs := c.hstate()
-	d := hs.submitDefer[form]
+	d := hs.submitDefer.get(form)
 	if prev != nil {
-		hs.submitDefer[form] = prev
+		hs.submitDefer.set(form, prev)
 	} else {
-		delete(hs.submitDefer, form)
+		hs.submitDefer.del(form)
 	}
 	return d
 }
@@ -1279,26 +1278,26 @@ func formMultipart(entries []formEntry, charset string) ([]byte, string) {
 
 func (c *Context) resetForm(form *html.Node) {
 	hs := c.hstate()
-	if hs.resetting[form] {
+	if hs.resetting.get(form) {
 		return
 	}
-	hs.resetting[form] = true
+	hs.resetting.set(form, true)
 	ok := c.fire(form, "reset", true, true)
-	delete(hs.resetting, form)
+	hs.resetting.del(form)
 	if !ok {
 		return
 	}
 	for _, n := range c.listedElements(form) {
-		delete(c.values, n)
-		delete(hs.cleanValue, n)
-		delete(hs.files, n)
-		delete(c.checkedState, n)
-		delete(c.customValidity, n)
-		delete(c.userValidity, n)
+		c.values.del(n)
+		hs.cleanValue.del(n)
+		hs.files.del(n)
+		c.checkedState.del(n)
+		c.customValidity.del(n)
+		c.userValidity.del(n)
 		if isTag(n, "select") {
 			for _, o := range c.selectOptions(n) {
-				delete(c.selectedState, o)
-				delete(c.hstate().optDirty, o)
+				c.selectedState.del(o)
+				c.hstate().optDirty.del(o)
 			}
 			c.selectednessSetting(n)
 		}
@@ -1335,7 +1334,7 @@ func (c *Context) installFormElements() {
 			return js.Bool(c.checkValidity(c.thisElement(call.This()))), nil
 		})
 		cl.method("setCustomValidity", func(call *js.Call) (js.Value, error) {
-			c.customValidity[c.thisElement(call.This())] = call.String(0)
+			c.customValidity.set(c.thisElement(call.This()), call.String(0))
 			return js.Undefined, nil
 		})
 		if name != "HTMLFieldSetElement" && name != "HTMLObjectElement" && name != "HTMLOutputElement" {
@@ -1383,12 +1382,12 @@ func (c *Context) installFormElements() {
 			return nil
 		})
 	c.reflectBool(input, "defaultChecked", "checked")
-	input.accessor("indeterminate", func(this js.Value) (js.Value, error) { return js.Bool(c.indeterminate[c.thisElement(this)]), nil },
+	input.accessor("indeterminate", func(this js.Value) (js.Value, error) { return js.Bool(c.indeterminate.get(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			if n := c.thisElement(this); v.Truthy() {
-				c.indeterminate[n] = true
+				c.indeterminate.set(n, true)
 			} else {
-				delete(c.indeterminate, n)
+				c.indeterminate.del(n)
 			}
 			c.lyStateChanged(c.thisElement(this))
 			return nil
@@ -1419,7 +1418,7 @@ func (c *Context) installFormElements() {
 			return js.Null, nil
 		}
 		hs := c.hstate()
-		if l, ok := hs.files[n]; ok {
+		if l, ok := hs.files.lookup(n); ok {
 			return l.list, nil
 		}
 		var l js.Value = js.Null
@@ -1428,7 +1427,7 @@ func (c *Context) installFormElements() {
 				l = v
 			}
 		}
-		hs.files[n] = fileSelection{list: l}
+		hs.files.set(n, fileSelection{list: l})
 		return l, nil
 	}, func(this js.Value, v js.Value) error {
 		n := c.thisElement(this)
@@ -1512,12 +1511,12 @@ func (c *Context) installFormElements() {
 	optionsOf := func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		o := this.Object()
-		if v := c.selectOptionLists[o]; !v.IsUndefined() {
+		if v := c.selectOptionLists.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
 		v := c.newOptionsCollection(n)
-		c.selectOptionLists[o] = v
-		c.optionListOwner[v.Object()] = n
+		c.selectOptionLists.Set(o, v)
+		c.optionListOwner.Set(v.Object(), n)
 		return v, nil
 	}
 	sel.getter("options", optionsOf)
@@ -1525,7 +1524,7 @@ func (c *Context) installFormElements() {
 		n := c.thisElement(this)
 		o := this.Object()
 		hs := c.hstate()
-		if v := hs.selectedOpts[o]; !v.IsUndefined() {
+		if v := hs.selectedOpts.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
 		v := c.liveCollection(func() []*html.Node {
@@ -1537,7 +1536,7 @@ func (c *Context) installFormElements() {
 			}
 			return out
 		})
-		hs.selectedOpts[o] = v
+		hs.selectedOpts.Set(o, v)
 		return v, nil
 	})
 	sel.accessor("length", func(this js.Value) (js.Value, error) {
@@ -1585,7 +1584,7 @@ func (c *Context) installFormElements() {
 	oc := c.classes()["HTMLOptionsCollection"]
 	ownerOf := func(this js.Value) *html.Node {
 		o, _ := asObj(this)
-		if n := c.optionListOwner[o]; n != nil {
+		if n := c.optionListOwner.Get(o); n != nil {
 			return n
 		}
 		c.throwType("Illegal invocation")
@@ -1702,11 +1701,11 @@ func (c *Context) installFormElements() {
 	form.getter("elements", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		o := this.Object()
-		if v := c.formElementLists[o]; !v.IsUndefined() {
+		if v := c.formElementLists.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
 		v := c.newFormControls(n, func() []*html.Node { return c.listedElements(n) })
-		c.formElementLists[o] = v
+		c.formElementLists.Set(o, v)
 		return v, nil
 	})
 	form.getter("length", func(this js.Value) (js.Value, error) {
@@ -1763,7 +1762,7 @@ func (c *Context) installFormElements() {
 		n := c.thisElement(this)
 		o := this.Object()
 		hs := c.hstate()
-		if v := hs.fieldsetLists[o]; !v.IsUndefined() {
+		if v := hs.fieldsetLists.Get(o); !v.IsUndefined() {
 			return v, nil
 		}
 		v := c.treeCollection(func() []*html.Node {
@@ -1771,7 +1770,7 @@ func (c *Context) installFormElements() {
 				return x != n && (isTag(x, "button", "fieldset", "input", "object", "output", "select", "textarea") || c.isFACE(x))
 			})
 		})
-		hs.fieldsetLists[o] = v
+		hs.fieldsetLists.Set(o, v)
 		return v, nil
 	})
 	c.classes()["HTMLLegendElement"].getter("form", func(this js.Value) (js.Value, error) {
@@ -1822,7 +1821,7 @@ func (c *Context) labelControl(l *html.Node) *html.Node {
 		// for resolves in a document or shadow tree only (as Chrome does),
 		// against the first element with that id.
 		root := rootOf(l)
-		if root.Type != html.DocumentNode && c.shadowHosts[root] == nil {
+		if root.Type != html.DocumentNode && c.shadowHosts.get(root) == nil {
 			return nil
 		}
 		n := findFirst(root, func(x *html.Node) bool { return x.Type == html.ElementNode && attr(x, "id") == id })
@@ -1846,7 +1845,7 @@ func (c *Context) labelsFor(n *html.Node) []*html.Node {
 		return nil
 	}
 	root := rootOf(n)
-	if root.Type != html.DocumentNode && c.shadowHosts[root] == nil {
+	if root.Type != html.DocumentNode && c.shadowHosts.get(root) == nil {
 		return nil
 	}
 	return findAll(root, func(l *html.Node) bool { return isTag(l, "label") && c.labelControl(l) == n })

@@ -16,12 +16,9 @@ func (c *Context) installEventParents() {
 			return js.Undefined, nil
 		}
 		if p, ok := asObj(call.Arg(1)); ok && p != child {
-			if c.eventParents == nil {
-				c.eventParents = map[*js.Object]*js.Object{}
-			}
-			c.eventParents[child] = p
+			c.eventParents.Set(child, p)
 		} else {
-			delete(c.eventParents, child)
+			c.eventParents.Delete(child)
 		}
 		return js.Undefined, nil
 	}))
@@ -29,7 +26,7 @@ func (c *Context) installEventParents() {
 	// with addEventListener (XHR's upload listener flag)
 	_ = c.native().Set("hasEventListeners", newFn(c.realm(), "hasEventListeners", func(call *js.Call) (js.Value, error) {
 		if t, ok := asObj(call.Arg(0)); ok {
-			for _, l := range c.listeners[t] {
+			for _, l := range c.listeners.Get(t) {
 				if !l.removed {
 					return js.Bool(true), nil
 				}
@@ -50,7 +47,7 @@ func (c *Context) installEventParents() {
 // scriptEventPath extends path (holding a non-node target) with the target's
 // event parents.
 func (c *Context) scriptEventPath(path []*js.Object) []*js.Object {
-	for p := c.eventParents[path[0]]; p != nil && len(path) < 32; p = c.eventParents[p] {
+	for p := c.eventParents.Get(path[0]); p != nil && len(path) < 32; p = c.eventParents.Get(p) {
 		path = append(path, p)
 	}
 	return path

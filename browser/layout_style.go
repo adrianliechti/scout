@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -235,11 +234,11 @@ func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
 			buf = append(buf, ch)
 		}
 	}
-	if root := c.shadowRoots[n]; root != nil {
+	if root := c.shadowRoots.get(n); root != nil {
 		add(root)
 		return buf
 	}
-	if isSlot(n) && c.shadowHosts[rootOf(n)] != nil {
+	if isSlot(n) && c.shadowHosts.get(rootOf(n)) != nil {
 		if assigned := c.slottables(n); len(assigned) > 0 {
 			return append(buf, assigned...)
 		}
@@ -253,7 +252,7 @@ func (s *lyStyler) Children(n *html.Node, buf []*html.Node) []*html.Node {
 
 func (s *lyStyler) ScrollOffset(n *html.Node) (float64, float64) {
 	if ly := s.c.ly; ly != nil {
-		if o, ok := ly.scroll[n]; ok {
+		if o, ok := ly.scroll.lookup(n); ok {
 			return o[0], o[1]
 		}
 	}
@@ -1105,12 +1104,12 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 	case "video":
 		// the video's size, once its metadata loaded (else the poster's,
 		// or the default object size)
-		if m := c.hstate().media[n]; m != nil && m.videoW > 0 && m.videoH > 0 {
+		if m := c.hstate().media.get(n); m != nil && m.videoW > 0 && m.videoH > 0 {
 			w, h := float64(m.videoW), float64(m.videoH)
 			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 		}
 	case "img":
-		is := c.hstate().img[n]
+		is := c.hstate().img.get(n)
 		if is != nil && !is.broken && is.natW > 0 && is.natH > 0 {
 			w, h, ratio, isSVG := svgNaturalSize(is.encoded)
 			if !isSVG {
@@ -1146,7 +1145,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 				st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 			}
 		case "file":
-			s := c.hstate().files[n]
+			s := c.hstate().files.get(n)
 			st.ControlText = s.first
 			if s.count > 1 {
 				st.ControlText = itoa(s.count) + " files"

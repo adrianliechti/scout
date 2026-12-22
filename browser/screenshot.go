@@ -14,8 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -523,7 +522,7 @@ func (c *Context) replacedURL(n *html.Node) string {
 	}
 	switch n.Data {
 	case "img":
-		if is := c.hstate().img[n]; is != nil && is.url != "" {
+		if is := c.hstate().img.get(n); is != nil && is.url != "" {
 			return is.url
 		}
 		if src := attr(n, "src"); src != "" {
@@ -563,7 +562,7 @@ func (c *Context) replacedURL(n *html.Node) string {
 // paintImage returns the content of a replaced element.
 func (c *Context) paintImage(n *html.Node) image.Image {
 	if isHTMLTag(n, "canvas") {
-		if s := c.lyState().cvSurfaces[n]; s != nil {
+		if s := c.lyState().cvSurfaces.get(n); s != nil {
 			if bitmap := s.display(); bitmap != nil {
 				return bitmap
 			}
@@ -584,7 +583,7 @@ func (c *Context) paintImage(n *html.Node) image.Image {
 		// an AVIF image: the picture's other image, cut to its shape
 		if u := c.imgPaintFallback(n); u != "" {
 			if im := c.lyState().images[u]; im != nil {
-				if is := c.hstate().img[n]; is != nil && is.natW > 0 && is.natH > 0 {
+				if is := c.hstate().img.get(n); is != nil && is.natW > 0 && is.natH > 0 {
 					return cropToAspect(im, float64(is.natW)/float64(is.natH))
 				}
 				return im

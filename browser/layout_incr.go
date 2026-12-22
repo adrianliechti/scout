@@ -5,8 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -86,7 +85,7 @@ func (c *Context) lyNoteMutation(rec *mutationRecord) {
 	switch rec.typ {
 	case "childList":
 		ly.changes = append(ly.changes, lyChange{kind: lyChChildren, n: t, added: rec.added,
-			slots: c.shadowHosts[rootOf(t)] != nil && (hasSlot(rec.added) || hasSlot(rec.removed))})
+			slots: c.shadowHosts.get(rootOf(t)) != nil && (hasSlot(rec.added) || hasSlot(rec.removed))})
 	case "attributes":
 		ly.changes = append(ly.changes, lyChange{kind: lyChAttr, n: t, attr: rec.attrName})
 	case "characterData":
@@ -157,13 +156,10 @@ func (c *Context) autoDirChanged(nodes []*html.Node) {
 			continue
 		}
 		d := c.selAutoDirection(n)
-		if old, ok := c.autoDirs[n]; ok && old == d {
+		if old, ok := c.autoDirs.lookup(n); ok && old == d {
 			continue
 		}
-		if c.autoDirs == nil {
-			c.autoDirs = map[*html.Node]string{}
-		}
-		c.autoDirs[n] = d
+		c.autoDirs.set(n, d)
 		c.elemStateVersion++
 	}
 }
@@ -198,6 +194,7 @@ func (c *Context) lyLaidOut(tree *layout.Tree, st *cssState, vw, vh float64, ful
 		fonts: c.fontsGen(), vw: vw, vh: vh, tree: tree}
 	c.layoutCache = lc
 	ly.last, ly.lastMut = lc, c.mutationVersion
+	clear(ly.changes) // (keep no node that goes)
 	ly.changes, ly.seen, ly.full = ly.changes[:0], 0, false
 	if full {
 		ly.incremental = 0
@@ -279,11 +276,11 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 					move(k)
 				}
 			}
-			if c.shadowRoots[n] != nil {
+			if c.shadowRoots.get(n) != nil {
 				c.lySlotsChanged(n, self) // other nodes are assigned
 			}
 			if ch.slots {
-				c.lySlotsChanged(c.shadowHosts[rootOf(n)], self)
+				c.lySlotsChanged(c.shadowHosts.get(rootOf(n)), self)
 			}
 		case lyChAttr:
 			move(n)
@@ -295,10 +292,10 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				}
 			}
 			switch {
-			case ch.attr == "slot" && n.Parent != nil && c.shadowRoots[n.Parent] != nil:
+			case ch.attr == "slot" && n.Parent != nil && c.shadowRoots.get(n.Parent) != nil:
 				c.lySlotsChanged(n.Parent, self)
 			case ch.attr == "name" && isSlot(n):
-				if host := c.shadowHosts[rootOf(n)]; host != nil {
+				if host := c.shadowHosts.get(rootOf(n)); host != nil {
 					c.lySlotsChanged(host, self)
 				}
 			}
@@ -308,6 +305,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	}
 	s := &lyStyler{c: c, st: st, old: old, oldPseudo: oldPseudo, styles: ly.styles, pseudo: ly.pseudo,
 		refonts: last.fonts != c.fontsGen()}
+	defer func() { s.old, s.oldPseudo = nil, nil }() // (the tree keeps the styler)
 	st.pin()
 	defer st.unpin()
 	if s.refonts {
@@ -405,7 +403,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 // lySlotsChanged notes that the nodes assigned to the slots of host's
 // shadow tree may have changed: the slots are built anew.
 func (c *Context) lySlotsChanged(host *html.Node, self map[*html.Node]bool) {
-	root := c.shadowRoots[host]
+	root := c.shadowRoots.get(host)
 	if root == nil {
 		return
 	}
@@ -422,9 +420,9 @@ func (c *Context) lySlotsChanged(host *html.Node, self map[*html.Node]bool) {
 func (c *Context) lyFlatParent(n *html.Node) *html.Node {
 	p := n.Parent
 	if p == nil {
-		return c.shadowHosts[n]
+		return c.shadowHosts.get(n)
 	}
-	if p.Type == html.ElementNode && c.shadowRoots[p] != nil {
+	if p.Type == html.ElementNode && c.shadowRoots.get(p) != nil {
 		if s := c.assignedSlot(n); s != nil {
 			return s
 		}

@@ -11,8 +11,10 @@ import (
 	"sync"
 
 	"golang.org/x/image/vector"
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/htmlparse"
 )
 
 // A small SVG renderer for icons and logos: shapes and paths (all path
@@ -140,7 +142,7 @@ func (s *SVG) Lookup(id string) *html.Node {
 
 // ParseSVG parses an SVG document.
 func ParseSVG(data []byte) *SVG {
-	doc, err := html.Parse(bytes.NewReader(data))
+	doc, err := htmlparse.Parse(bytes.NewReader(data))
 	if err != nil {
 		return nil
 	}

@@ -13,7 +13,7 @@ package browser
 // and with them the filters of deep elements would have every bit set.
 
 import (
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // cssBloom is a 1024-bit Bloom filter with two bits per feature.

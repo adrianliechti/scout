@@ -3,6 +3,8 @@ package js
 import (
 	"math"
 	"sort"
+
+	"github.com/adrianliechti/scout/internal/side"
 )
 
 // classID identifies the internal class of an object.
@@ -85,8 +87,9 @@ type Object struct {
 	// hclass is the host class of host objects (internal holds the host
 	// slot then).
 	hclass *Class
-	// weak holds WeakMap/WeakSet entries keyed by this object.
-	weak weakSlots
+	// side has the values kept with this object: those of WeakMaps and
+	// WeakSets, and of the host (ObjectMap).
+	side *side.Entry
 }
 
 // exoticObject is implemented by objects with non-ordinary internal methods

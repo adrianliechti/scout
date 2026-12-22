@@ -4,10 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/browser/ax"
+	"github.com/adrianliechti/scout/html"
 )
 
 func init() {

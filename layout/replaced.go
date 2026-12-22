@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
+	"github.com/adrianliechti/scout/html"
 )
 
 // Replaced elements (CSS 2.1 §10.3.2, §10.6.2) and form controls, sized

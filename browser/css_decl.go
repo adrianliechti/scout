@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -67,7 +66,7 @@ func (d *cssStyleDecl) changed() {
 		// declarations change).
 		text := d.blk.cssText()
 		d.inlineText = text
-		d.c.cssState().inline[d.n] = &cssInlineCache{text: text, block: d.blk.clone()}
+		d.c.cssState().inline.set(d.n, &cssInlineCache{text: text, block: d.blk.clone()})
 		d.c.setAttribute(d.n, "style", text)
 		d.inlineText = attr(d.n, "style")
 	case sdRule:
@@ -291,18 +290,18 @@ func (d *cssStyleDecl) Keys() []string {
 
 func (c *Context) cssDeclObject(d *cssStyleDecl) *js.Object {
 	o := c.newDynamic(dynKindDecl, d, c.classes()["CSSStyleDeclaration"].proto)
-	c.cssState().declObjs[o] = d
+	c.cssState().declObjs.Set(o, d)
 	return o
 }
 
 // cssInlineStyle returns element.style.
 func (c *Context) cssInlineStyle(n *html.Node) js.Value {
 	st := c.cssState()
-	if o := st.inlineObjs[n]; o != nil {
+	if o := st.inlineObjs.get(n); o != nil {
 		return o.Value()
 	}
 	o := c.cssDeclObject(&cssStyleDecl{c: c, kind: sdInline, n: n})
-	st.inlineObjs[n] = o
+	st.inlineObjs.set(n, o)
 	return o.Value()
 }
 
@@ -329,7 +328,7 @@ func (c *Context) cssInstallStyleDecl() {
 	cl := c.defineClass("CSSStyleDeclaration", nil, nil)
 	get := func(this js.Value) *cssStyleDecl {
 		o, _ := asObj(this)
-		if d := st.declObjs[o]; d != nil {
+		if d := st.declObjs.Get(o); d != nil {
 			return d
 		}
 		c.throwType("Illegal invocation")

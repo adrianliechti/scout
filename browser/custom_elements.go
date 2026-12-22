@@ -3,8 +3,7 @@ package browser
 import (
 	"strings"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -41,20 +40,20 @@ type ceReaction struct {
 
 // ceState is the per-realm custom element bookkeeping.
 type ceState struct {
-	defs         map[*html.Node]*customElementDef
-	isValues     map[*html.Node]string
-	reactions    map[*html.Node][]ceReaction
+	defs         nodeMap[*customElementDef]
+	isValues     nodeMap[string]
+	reactions    nodeMap[[]ceReaction]
 	stack        [][]*html.Node
 	backup       []*html.Node
 	backupQueued bool
 	defining     bool
-	unknown      map[*html.Node]bool // failed creations, exposed as HTMLUnknownElement
+	unknown      nodeMap[bool] // failed creations, exposed as HTMLUnknownElement
 	whenDefined  map[string]js.Value
 	resolvers    map[string]func(js.Value)
-	internals    map[*html.Node]*internalsState
-	internalsObj map[*js.Object]*internalsState
-	face         map[*html.Node]*faceRecord
-	faceList     []*html.Node
+	internals    nodeMap[*internalsState]
+	internalsObj js.ObjectMap[*internalsState]
+	face         nodeMap[*faceRecord]
+	faceList     nodeList
 	faceHold     int
 	toStrings    callable
 }
@@ -81,17 +80,11 @@ func validCustomElementName(name string) bool {
 }
 
 func (c *Context) ceInit() {
-	if c.ce.defs != nil {
+	if c.ce.whenDefined != nil {
 		return
 	}
-	c.ce.defs = map[*html.Node]*customElementDef{}
-	c.ce.isValues = map[*html.Node]string{}
-	c.ce.reactions = map[*html.Node][]ceReaction{}
-	c.ce.unknown = map[*html.Node]bool{}
 	c.ce.whenDefined = map[string]js.Value{}
 	c.ce.resolvers = map[string]func(js.Value){}
-	c.ce.internals = map[*html.Node]*internalsState{}
-	c.ce.internalsObj = map[*js.Object]*internalsState{}
 }
 
 // lookupCustomDef implements "look up a custom element definition" for an
@@ -112,11 +105,11 @@ func (c *Context) lookupCustomDef(doc *html.Node, ns, localName, is string) *cus
 }
 
 // isCustom reports whether n's custom element state is "custom".
-func (c *Context) isCustom(n *html.Node) bool { return c.customState[n] == "custom" }
+func (c *Context) isCustom(n *html.Node) bool { return c.customState.get(n) == "custom" }
 
 // isDefinedElement implements :defined (state "uncustomized" or "custom").
 func (c *Context) isDefinedElement(n *html.Node) bool {
-	s := c.customState[n]
+	s := c.customState.get(n)
 	return s == "" || s == "custom"
 }
 
@@ -124,7 +117,7 @@ func (c *Context) isDefinedElement(n *html.Node) bool {
 // an element state :defined reads.
 func (c *Context) setCustomState(n *html.Node, s string) {
 	was := c.isDefinedElement(n)
-	c.customState[n] = s
+	c.customState.set(n, s)
 	if c.isDefinedElement(n) != was && cssUsesDefined.Load() {
 		c.elemStateVersion++
 	}
@@ -134,12 +127,8 @@ func (c *Context) setCustomState(n *html.Node, s string) {
 // context (template contents, DOMParser and createHTMLDocument documents).
 func (c *Context) inertNode(n *html.Node) bool {
 	r := c.shadowIncludingRoot(n)
-	if c.isFragment(r) {
-		for _, f := range c.templateContent {
-			if f == r {
-				return true
-			}
-		}
+	if c.isFragment(r) && c.templateHost.get(r) != nil {
+		return true
 	}
 	return c.ownerDocument(n) != c.doc
 }
@@ -185,11 +174,11 @@ func (c *Context) ceEnqueueElement(n *html.Node) {
 
 func (c *Context) ceInvoke(queue []*html.Node) {
 	for _, n := range queue {
-		for len(c.ce.reactions[n]) > 0 {
-			r := c.ce.reactions[n][0]
-			c.ce.reactions[n] = c.ce.reactions[n][1:]
-			if len(c.ce.reactions[n]) == 0 {
-				delete(c.ce.reactions, n)
+		for len(c.ce.reactions.get(n)) > 0 {
+			r := c.ce.reactions.get(n)[0]
+			c.ce.reactions.set(n, c.ce.reactions.get(n)[1:])
+			if len(c.ce.reactions.get(n)) == 0 {
+				c.ce.reactions.del(n)
 			}
 			if r.upgrade != nil {
 				if err := c.upgradeElement(n, r.upgrade); err != nil {
@@ -204,13 +193,13 @@ func (c *Context) ceInvoke(queue []*html.Node) {
 
 func (c *Context) ceEnqueueUpgrade(n *html.Node, def *customElementDef) {
 	c.ceInit()
-	c.ce.reactions[n] = append(c.ce.reactions[n], ceReaction{upgrade: def})
+	c.ce.reactions.set(n, append(c.ce.reactions.get(n), ceReaction{upgrade: def}))
 	c.ceEnqueueElement(n)
 }
 
 // ceEnqueueCallback enqueues a lifecycle callback reaction for n.
 func (c *Context) ceEnqueueCallback(n *html.Node, name string, args ...js.Value) {
-	def := c.ce.defs[n]
+	def := c.ce.defs.get(n)
 	if def == nil {
 		return
 	}
@@ -221,7 +210,7 @@ func (c *Context) ceEnqueueCallback(n *html.Node, name string, args ...js.Value)
 	if name == "attributeChangedCallback" && !def.observed[toStr(args[0])] {
 		return
 	}
-	c.ce.reactions[n] = append(c.ce.reactions[n], ceReaction{cb: cb, args: args})
+	c.ce.reactions.set(n, append(c.ce.reactions.get(n), ceReaction{cb: cb, args: args}))
 	c.ceEnqueueElement(n)
 }
 
@@ -230,21 +219,21 @@ func (c *Context) tryUpgrade(n *html.Node) {
 	if n.Type != html.ElementNode || n.Namespace != "" {
 		return
 	}
-	if s := c.customState[n]; s != "undefined" && !(s == "" && strings.Contains(n.Data, "-")) {
+	if s := c.customState.get(n); s != "undefined" && !(s == "" && strings.Contains(n.Data, "-")) {
 		return
 	}
-	if def := c.lookupCustomDef(c.ownerDocument(n), n.Namespace, n.Data, c.ce.isValues[n]); def != nil {
+	if def := c.lookupCustomDef(c.ownerDocument(n), n.Namespace, n.Data, c.ce.isValues.get(n)); def != nil {
 		c.ceEnqueueUpgrade(n, def)
 	}
 }
 
 // upgradeElement implements "upgrade an element".
 func (c *Context) upgradeElement(n *html.Node, def *customElementDef) error {
-	if s := c.customState[n]; s != "" && s != "undefined" {
+	if s := c.customState.get(n); s != "" && s != "undefined" {
 		return nil
 	}
 	c.ceInit()
-	c.ce.defs[n] = def
+	c.ce.defs.set(n, def)
 	c.setCustomState(n, "failed")
 	if def.callbacks["attributeChangedCallback"] != nil {
 		for _, a := range append([]html.Attribute(nil), n.Attr...) {
@@ -262,7 +251,7 @@ func (c *Context) upgradeElement(n *html.Node, def *customElementDef) error {
 	def.constructionStack = append(def.constructionStack, n)
 	var res js.Value
 	var err error
-	if def.disableShadow && c.shadowRoots[n] != nil {
+	if def.disableShadow && c.shadowRoots.get(n) != nil {
 		err = c.jsError(c.domExceptionValue("NotSupportedError", "Failed to upgrade the element: the definition disables shadow roots but the element has one."))
 	} else {
 		c.setCustomState(n, "precustomized")
@@ -274,8 +263,8 @@ func (c *Context) upgradeElement(n *html.Node, def *customElementDef) error {
 	}
 	if err != nil {
 		c.setCustomState(n, "failed")
-		delete(c.ce.defs, n)
-		delete(c.ce.reactions, n)
+		c.ce.defs.del(n)
+		c.ce.reactions.del(n)
 		return err
 	}
 	c.setCustomState(n, "custom")
@@ -309,14 +298,14 @@ func (c *Context) createElementFor(doc *html.Node, n *html.Node, is string, sync
 		}
 		if is != "" {
 			c.ceInit()
-			c.ce.isValues[n] = is
+			c.ce.isValues.set(n, is)
 		}
 		return n
 	}
 	c.ceInit()
 	if !def.autonomous() {
 		// Customized built-in.
-		c.ce.isValues[n] = is
+		c.ce.isValues.set(n, is)
 		c.setCustomState(n, "undefined")
 		if sync {
 			if err := c.upgradeElement(n, def); err != nil {
@@ -360,7 +349,7 @@ func (c *Context) createElementFor(doc *html.Node, n *html.Node, is string, sync
 	if err != nil {
 		c.reportException(err)
 		c.setCustomState(n, "failed")
-		c.ce.unknown[n] = true
+		c.ce.unknown.set(n, true)
 		return n
 	}
 	return result
@@ -381,7 +370,7 @@ func (c *Context) parserCreateElement(n *html.Node) *html.Node {
 			c.setCustomState(n, "undefined")
 			if is != "" {
 				c.ceInit()
-				c.ce.isValues[n] = is
+				c.ce.isValues.set(n, is)
 			}
 		}
 		return n
@@ -397,7 +386,7 @@ func (c *Context) parserCreateElement(n *html.Node) *html.Node {
 		if def.autonomous() {
 			result = c.createElementFor(c.doc, n, "", true)
 		} else {
-			c.ce.isValues[n] = is
+			c.ce.isValues.set(n, is)
 			c.setCustomState(n, "undefined")
 			if err := c.upgradeElement(n, def); err != nil {
 				c.reportException(err)
@@ -431,7 +420,7 @@ func (c *Context) elementsCreatedAsync(nodes []*html.Node) {
 			}
 			continue
 		}
-		c.createElementFor(c.ownerDocument(n), n, c.ce.isValues[n], false)
+		c.createElementFor(c.ownerDocument(n), n, c.ce.isValues.get(n), false)
 	}
 }
 
@@ -476,9 +465,9 @@ func (c *Context) htmlConstruct(iface string, call *js.Call, this *js.Object) (*
 		c.setWrapper(n, this)
 		this.SetHost(n)
 		c.setCustomState(n, "custom")
-		c.ce.defs[n] = def
+		c.ce.defs.set(n, def)
 		if !def.autonomous() {
-			c.ce.isValues[n] = def.name
+			c.ce.isValues.set(n, def.name)
 		}
 		if def.formAssociated {
 			c.faceRegister(n)
@@ -491,7 +480,7 @@ func (c *Context) htmlConstruct(iface string, call *js.Call, this *js.Object) (*
 		throwErr(js.TypeError("Failed to construct 'HTMLElement': This instance is already constructed"))
 	}
 	def.constructionStack[top] = nil
-	if existing := c.wrappers[n]; existing != nil {
+	if existing := c.wrapper(n); existing != nil {
 		if proto, ok := asObj(jsGet(nt, "prototype")); ok {
 			_ = existing.SetPrototype(proto)
 		}
@@ -593,8 +582,8 @@ func (c *Context) installCustomElements() {
 		c.customElements[name] = def
 		// Upgrade candidates in shadow-including tree order.
 		c.walkShadowIncluding(c.doc, func(n *html.Node) {
-			if n.Type == html.ElementNode && n.Namespace == "" && n.Data == localName && c.customState[n] != "custom" && c.customState[n] != "failed" {
-				if def.autonomous() || c.ce.isValues[n] == name {
+			if n.Type == html.ElementNode && n.Namespace == "" && n.Data == localName && c.customState.get(n) != "custom" && c.customState.get(n) != "failed" {
+				if def.autonomous() || c.ce.isValues.get(n) == name {
 					c.ceEnqueueUpgrade(n, def)
 				}
 			}
@@ -648,13 +637,13 @@ func (c *Context) installCustomElements() {
 			if n.Type != html.ElementNode || n.Namespace != "" {
 				return
 			}
-			if s := c.customState[n]; s == "custom" || s == "failed" {
+			if s := c.customState.get(n); s == "custom" || s == "failed" {
 				return
 			}
 			if c.inertNode(n) {
 				return
 			}
-			if def := c.lookupCustomDef(c.ownerDocument(n), "", n.Data, c.ce.isValues[n]); def != nil {
+			if def := c.lookupCustomDef(c.ownerDocument(n), "", n.Data, c.ce.isValues.get(n)); def != nil {
 				c.ceEnqueueUpgrade(n, def)
 			}
 		})
@@ -689,7 +678,7 @@ func (c *Context) toStringSeq(v js.Value) []string {
 func (c *Context) walkShadowIncluding(n *html.Node, fn func(*html.Node)) {
 	fn(n)
 	if n.Type == html.ElementNode {
-		if sr := c.shadowRoots[n]; sr != nil {
+		if sr := c.shadowRoots.get(n); sr != nil {
 			c.walkShadowIncluding(sr, fn)
 		}
 	}
@@ -713,7 +702,7 @@ func (c *Context) domExceptionValue(name, msg string) js.Value {
 
 // connectedCallbacks runs when n was inserted into a connected parent.
 func (c *Context) connectedCallbacks(n *html.Node) {
-	if len(c.customElements) == 0 && len(c.ce.defs) == 0 {
+	if len(c.customElements) == 0 && !c.ce.defs.some() {
 		return
 	}
 	c.walkShadowIncluding(n, func(e *html.Node) {
@@ -730,7 +719,7 @@ func (c *Context) connectedCallbacks(n *html.Node) {
 
 // disconnectedCallbacks runs when n was removed from a connected parent.
 func (c *Context) disconnectedCallbacks(n *html.Node) {
-	if len(c.ce.defs) == 0 {
+	if !c.ce.defs.some() {
 		return
 	}
 	c.walkShadowIncluding(n, func(e *html.Node) {
@@ -742,7 +731,7 @@ func (c *Context) disconnectedCallbacks(n *html.Node) {
 
 // adoptedCallbacks runs when n moved from oldDoc to newDoc.
 func (c *Context) adoptedCallbacks(n, oldDoc, newDoc *html.Node) {
-	if len(c.ce.defs) == 0 || oldDoc == newDoc {
+	if !c.ce.defs.some() || oldDoc == newDoc {
 		return
 	}
 	c.walkShadowIncluding(n, func(e *html.Node) {

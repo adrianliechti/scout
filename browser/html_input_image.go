@@ -4,8 +4,7 @@ import (
 	"math"
 	"strconv"
 
-	"golang.org/x/net/html"
-
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -22,9 +21,9 @@ func isImageInput(n *html.Node) bool { return isTag(n, "input") && inputType(n) 
 func (c *Context) updateInputImage(n *html.Node) {
 	hs := c.hstate()
 	if !isImageInput(n) {
-		if st := hs.img[n]; st != nil {
+		if st := hs.img.get(n); st != nil {
 			c.imgSupersede(st)
-			delete(hs.img, n)
+			hs.img.del(n)
 		}
 		return
 	}
@@ -37,7 +36,7 @@ func (c *Context) updateInputImage(n *html.Node) {
 // sizing algorithm with a default object size of 300x150 for an SVG
 // without both natural dimensions; ok is false while there is no image.
 func (c *Context) inputImageSize(n *html.Node) (w, h float64, ok bool) {
-	st := c.hstate().img[n]
+	st := c.hstate().img.get(n)
 	if st == nil || st.pending || st.broken {
 		return 0, 0, false
 	}

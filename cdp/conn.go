@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 
 	"github.com/coder/websocket"
-	"golang.org/x/net/html"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 
