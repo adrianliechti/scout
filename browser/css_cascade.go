@@ -2478,6 +2478,14 @@ func (b *cssDeclBlock) longhands() []cssExpanded {
 func (b *cssDeclBlock) expand() {
 	b.expanded = map[string]int{}
 	b.expandedList = b.expandedList[:0]
+	b.svg = nil
+	defer func() {
+		for i := range b.expandedList {
+			if name := b.expandedList[i].name; svgPropNames[name] {
+				b.svg = append(b.svg, name)
+			}
+		}
+	}()
 	put := func(e cssExpanded) {
 		if i, ok := b.expanded[e.name]; ok {
 			l := b.expandedList

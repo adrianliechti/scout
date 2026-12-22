@@ -34,29 +34,46 @@ const (
 	capSquare
 )
 
-// stroked returns the outline of a path's stroke, to fill by the nonzero
+// stroked returns the outline of the stroke of lines, to fill by the nonzero
 // rule: all its parts wind the same way.
-func (p svgPath) stroked(s strokeStyle) svgPath {
-	var out svgPath
-	if s.width <= 0 {
-		return out
-	}
+func (p lines) stroked(s strokeStyle) lines {
 	if s.scale <= 0 {
 		s.scale = 1
 	}
+	p = p.dashed(&s)
+	var out lines
+	if s.width <= 0 {
+		return out
+	}
 	for _, sub := range p.subs {
 		pts := distinct(sub.pts)
-		closed := sub.closed
-		if closed && len(pts) > 1 && samePoint(pts[0], pts[len(pts)-1]) {
+		if sub.closed && len(pts) > 1 && samePoint(pts[0], pts[len(pts)-1]) {
 			pts = pts[:len(pts)-1]
 		}
-		if dashes := s.dashes(); dashes != nil && len(pts) > 1 {
-			for _, d := range s.dashed(pts, closed, dashes) {
-				s.outline(&out, d.pts, d.closed)
-			}
+		if len(sub.pts) > 1 {
+			s.outline(&out, pts, sub.closed)
+		}
+	}
+	return out
+}
+
+// dashed returns the dashes of the lines, or them if they are solid.
+func (p lines) dashed(s *strokeStyle) lines {
+	dashes := s.dashes()
+	if dashes == nil {
+		return p
+	}
+	var out lines
+	for _, sub := range p.subs {
+		pts := distinct(sub.pts)
+		if len(pts) < 2 {
+			out.subs = append(out.subs, sub)
 			continue
 		}
-		s.outline(&out, pts, closed)
+		if sub.closed && samePoint(pts[0], pts[len(pts)-1]) {
+			pts = pts[:len(pts)-1]
+		}
+		out.subs = append(out.subs, s.dashed(pts, sub.closed, dashes)...)
 	}
 	return out
 }
@@ -79,7 +96,7 @@ func (s *strokeStyle) arc(pts [][2]float64, c, from [2]float64, angle float64) [
 	r := s.width / 2 * s.scale
 	step := math.Pi / 4
 	if r > 0.2 {
-		step = 2 * math.Acos(1-0.08/r)
+		step = 2 * math.Acos(1-svgTolerance/r)
 	}
 	n := int(math.Ceil(math.Abs(angle) / step))
 	for i := 1; i < n; i++ {
@@ -90,7 +107,7 @@ func (s *strokeStyle) arc(pts [][2]float64, c, from [2]float64, angle float64) [
 }
 
 // outline adds the outline of the stroke of a polyline.
-func (s *strokeStyle) outline(out *svgPath, pts [][2]float64, closed bool) {
+func (s *strokeStyle) outline(out *lines, pts [][2]float64, closed bool) {
 	hw := s.width / 2
 	if len(pts) == 1 {
 		p := pts[0]
@@ -98,9 +115,9 @@ func (s *strokeStyle) outline(out *svgPath, pts [][2]float64, closed bool) {
 		case capRound:
 			n := [2]float64{hw, 0}
 			c := append(s.arc([][2]float64{{p[0] + hw, p[1]}}, p, n, 2*math.Pi), [2]float64{p[0] + hw, p[1]})
-			out.subs = append(out.subs, svgSub{pts: c, closed: true})
+			out.subs = append(out.subs, line{pts: c, closed: true})
 		case capSquare:
-			out.subs = append(out.subs, svgSub{pts: [][2]float64{{p[0] - hw, p[1] - hw}, {p[0] + hw, p[1] - hw}, {p[0] + hw, p[1] + hw}, {p[0] - hw, p[1] + hw}}, closed: true})
+			out.subs = append(out.subs, line{pts: [][2]float64{{p[0] - hw, p[1] - hw}, {p[0] + hw, p[1] - hw}, {p[0] + hw, p[1] + hw}, {p[0] - hw, p[1] + hw}}, closed: true})
 		}
 		return
 	}
@@ -166,7 +183,7 @@ func (s *strokeStyle) outline(out *svgPath, pts [][2]float64, closed bool) {
 	left, right := side(nil, 1), side(nil, -1)
 	if closed {
 		reverse(right)
-		out.subs = append(out.subs, svgSub{pts: left, closed: true}, svgSub{pts: right, closed: true})
+		out.subs = append(out.subs, line{pts: left, closed: true}, line{pts: right, closed: true})
 		return
 	}
 	// end adds a cap from a side of the line to the other: at p, whose
@@ -181,11 +198,11 @@ func (s *strokeStyle) outline(out *svgPath, pts [][2]float64, closed bool) {
 		}
 		return line
 	}
-	line := end(left, pts[n-1], norm[segs-1])
+	around := end(left, pts[n-1], norm[segs-1])
 	reverse(right)
-	line = append(line, right...)
-	line = end(line, pts[0], [2]float64{-norm[0][0], -norm[0][1]})
-	out.subs = append(out.subs, svgSub{pts: line, closed: true})
+	around = append(around, right...)
+	around = end(around, pts[0], [2]float64{-norm[0][0], -norm[0][1]})
+	out.subs = append(out.subs, line{pts: around, closed: true})
 }
 
 // dashes returns the dash lengths, an even number of them, or nil for a
@@ -208,7 +225,7 @@ func (s *strokeStyle) dashes() []float64 {
 }
 
 // dashed cuts a polyline into its dashes.
-func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []svgSub {
+func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []line {
 	sum := 0.0
 	for _, d := range dashes {
 		sum += d
@@ -221,7 +238,7 @@ func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []
 		length += math.Hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1])
 	}
 	if length/sum*float64(len(dashes)) > 1e5 {
-		return []svgSub{{pts: pts, closed: false}}
+		return []line{{pts: pts, closed: false}}
 	}
 	at := math.Mod(s.offset, sum)
 	if at < 0 {
@@ -234,7 +251,7 @@ func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []
 	}
 	left := dashes[i] - at // of the current dash or gap
 	started := i%2 == 0
-	var out []svgSub
+	var out []line
 	var cur [][2]float64
 	if started {
 		cur = append(cur, pts[0])
@@ -248,7 +265,7 @@ func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []
 			p := [2]float64{a[0] + (b[0]-a[0])*done/l, a[1] + (b[1]-a[1])*done/l}
 			if i%2 == 0 {
 				cur = append(cur, p)
-				out = append(out, svgSub{pts: s.dash1(cur, a, b)})
+				out = append(out, line{pts: s.dash1(cur, a, b)})
 				cur = nil
 			} else {
 				cur = [][2]float64{p}
@@ -266,7 +283,7 @@ func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []
 			// (the last dash goes on in the first)
 			out[0].pts = distinct(append(cur, out[0].pts...))
 		} else {
-			out = append(out, svgSub{pts: distinct(cur)})
+			out = append(out, line{pts: distinct(cur)})
 		}
 	}
 	return out
@@ -276,53 +293,75 @@ func (s *strokeStyle) dashed(pts [][2]float64, closed bool, dashes []float64) []
 // that of the line from a to b, for a square cap.
 func (s *strokeStyle) dash1(pts [][2]float64, a, b [2]float64) [][2]float64 {
 	d := distinct(pts)
-	if len(d) == 1 && s.cap == capSquare {
-		l := math.Hypot(b[0]-a[0], b[1]-a[1])
-		d = append(d, [2]float64{d[0][0] + (b[0]-a[0])/l*1e-4, d[0][1] + (b[1]-a[1])/l*1e-4})
+	if len(d) == 1 {
+		k := 0.0
+		if s.cap == capSquare {
+			k = 1e-4 / math.Hypot(b[0]-a[0], b[1]-a[1])
+		}
+		d = append(d, [2]float64{d[0][0] + (b[0]-a[0])*k, d[0][1] + (b[1]-a[1])*k})
 	}
 	return d
 }
 
-// glyphStroke rasterizes the stroke of a glyph's outline, w wide.
-func glyphStroke(segs sfnt.Segments, w float64, tr func(x, y float64) (float64, float64)) glyphImg {
-	var pa svgPath
-	at := func(i int, s *sfnt.Segment) (float64, float64) {
-		return tr(float64(s.Args[i].X)/64, float64(s.Args[i].Y)/64)
-	}
+// glyphPath returns the outline of a glyph, its points mapped by tr.
+func glyphPath(segs sfnt.Segments, tr func(x, y float64) (float64, float64)) path {
+	var p pen
 	for i := range segs {
 		s := &segs[i]
-		x0, y0 := at(0, s)
+		var q [3][2]float64
+		for k := range q {
+			q[k][0], q[k][1] = tr(float64(s.Args[k].X)/64, float64(s.Args[k].Y)/64)
+		}
 		switch s.Op {
 		case sfnt.SegmentOpMoveTo:
-			pa.close()
-			pa.moveTo(x0, y0)
+			p.end()
+			p.move(q[0][0], q[0][1])
 		case sfnt.SegmentOpLineTo:
-			pa.lineTo(x0, y0)
+			p.line(q[0][0], q[0][1])
 		case sfnt.SegmentOpQuadTo:
-			x1, y1 := at(1, s)
-			pa.quadTo(x0, y0, x1, y1)
+			p.quad(q[0][0], q[0][1], q[1][0], q[1][1])
 		case sfnt.SegmentOpCubeTo:
-			x1, y1 := at(1, s)
-			x2, y2 := at(2, s)
-			pa.cubicTo(x0, y0, x1, y1, x2, y2)
+			p.cubic(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1])
 		}
 	}
-	pa.close()
-	pa = pa.stroked(strokeStyle{width: w, miter: 4})
-	var bounds image.Rectangle
-	for _, s := range pa.subs {
-		for _, p := range s.pts {
-			bounds = bounds.Union(image.Rect(int(math.Floor(p[0])), int(math.Floor(p[1])), int(math.Ceil(p[0]))+1, int(math.Ceil(p[1]))+1))
-		}
-	}
+	p.end()
+	return p.path
+}
+
+// glyphStroke rasterizes the stroke of a glyph's outline, w wide.
+func glyphStroke(segs sfnt.Segments, w float64, tr func(x, y float64) (float64, float64)) glyphImg {
+	pa := glyphPath(segs, tr)
+	line := strokeStyle{width: w, miter: 4}
+	ls := pa.lines(svgIdentity, .05, line.turn()).stroked(line)
+	b, _ := ls.extent()
+	bounds := b.out()
 	if bounds.Empty() || bounds.Dx() > 4096 || bounds.Dy() > 4096 {
 		return glyphImg{}
 	}
 	m := image.NewAlpha(bounds)
-	var r svgRenderer
-	r.raster(pa, bounds, m)
+	var z coverage
+	z.reset(bounds)
+	z.add(ls)
+	z.rows(false, func(x, y int, cov []uint8) { copy(m.Pix[m.PixOffset(x, y):], cov) })
 	m.Rect = m.Rect.Sub(bounds.Min)
 	return glyphImg{mask: m, off: bounds.Min}
+}
+
+// turn returns the angle by which a line of a curve may turn from the one
+// before for the stroke's edge to look round.
+func (s *strokeStyle) turn() float64 {
+	r := s.width / 2 * max(s.scale, 1e-9)
+	if s.scale == 0 {
+		r = s.width / 2
+	}
+	t := math.Pi / 4
+	if r > .4 {
+		t = 2 * math.Acos(1-.06/r)
+	}
+	if len(s.dash) > 0 {
+		t = min(t, .06) // (the ends of dashes are across the lines)
+	}
+	return t
 }
 
 // inked draws glyphs in color c and, with -webkit-text-stroke, their

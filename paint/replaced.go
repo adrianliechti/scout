@@ -193,7 +193,7 @@ const scaledLimit = 4 << 20
 // have them one at a time.
 func (p *painter) svgImage(sv *SVG, w, h int, still bool) *image.RGBA {
 	return p.cache(still || sv.Sig != 0).get(svgKey(sv, w, h), sv.SigOf, func() *image.RGBA {
-		if sv.Prop != nil {
+		if sv.Props != nil {
 			p.sh.svg.Lock()
 			defer p.sh.svg.Unlock()
 		}

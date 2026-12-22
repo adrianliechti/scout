@@ -6,10 +6,8 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"net/url"
 	"runtime"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
@@ -650,104 +648,6 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 			}
 		}
 	}
-}
-
-// svgSig adds what an inline SVG document paints to a signature: its
-// nodes, their attributes, text and styles, and whether the documents its
-// <use>s show are loaded. It reports false for a document too large to
-// sign.
-func svgSig(h *sigHash, c *Context, n *html.Node) bool { return svgSigOf(h, c, n, nil) }
-
-// svgSigOf is svgSig; it adds the pointers signed to of, if not nil, whose
-// holder keeps them from meaning another node or style.
-func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
-	const maxNodes = 2000
-	count := 0
-	var walk func(e *html.Node) bool
-	walk = func(e *html.Node) bool {
-		if count++; count > maxNodes {
-			return false
-		}
-		h.ptr(e)
-		if of != nil {
-			*of = append(*of, e)
-		}
-		switch e.Type {
-		case html.ElementNode:
-			h.str(e.Data)
-			for _, a := range e.Attr {
-				h.str(a.Namespace)
-				h.str(a.Key)
-				h.str(a.Val)
-			}
-			es := c.cssStyleOf(e, "")
-			h.ptr(es)
-			if of != nil {
-				*of = append(*of, es)
-			}
-		case html.TextNode:
-			h.str(e.Data)
-		}
-		for ch := e.FirstChild; ch != nil; ch = ch.NextSibling {
-			if !walk(ch) {
-				return false
-			}
-		}
-		h.u64(0)
-		return true
-	}
-	if !walk(n) {
-		return false
-	}
-	// what its <use>s show: symbols of other <svg>s of the document (an
-	// icon sprite), or of other documents
-	ly := c.lyState()
-	ok := true
-	var seen map[*html.Node]bool
-	var uses func(e *html.Node)
-	uses = func(e *html.Node) {
-		walkSVGUses(e, func(href string) {
-			if doc, _ := c.svgExternalRef(href); doc != "" {
-				h.str(doc)
-				h.bool(ly.images[doc] != nil)
-				return
-			}
-			t := c.svgUseTarget(n, href)
-			h.bool(t != nil)
-			if t == nil || seen[t] || containsNode(n, t) || !ok {
-				return
-			}
-			if seen == nil {
-				seen = map[*html.Node]bool{}
-			}
-			seen[t] = true
-			if ok = walk(t); ok {
-				uses(t)
-			}
-		})
-	}
-	uses(n)
-	return ok
-}
-
-// svgUseTarget returns the element of n's document that the href of a
-// <use> references ("#icon"), nil if there is none.
-func (c *Context) svgUseTarget(n *html.Node, href string) *html.Node {
-	id, ok := strings.CutPrefix(strings.TrimSpace(href), "#")
-	if !ok {
-		return nil
-	}
-	if f, err := url.PathUnescape(id); err == nil {
-		id = f
-	}
-	root := n
-	for root.Parent != nil {
-		root = root.Parent
-	}
-	if id == "" || root == n {
-		return nil
-	}
-	return c.elementByID(root, id)
 }
 
 // canvasSig is the signature of the canvas background: the root's or the

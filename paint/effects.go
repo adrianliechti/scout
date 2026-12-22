@@ -492,21 +492,25 @@ func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *ima
 		x, y = xf.Point(x, y)
 		return p.fx(b, x), p.fy(b, y)
 	}
-	var subs []path
+	pa := shapePath(&g)
+	all := pa.mapped(dev).flattened(0.02)
+	if g.EvenOdd {
+		return evenOddMask(bounds, &all)
+	}
+	return p.maskPath(bounds, &all) // (nonzero)
+}
+
+// shapePath returns the path of a basic shape.
+func shapePath(g *layout.Shape) (pa path) {
 	switch g.Kind {
 	case layout.ShapeCircle, layout.ShapeEllipse:
-		var pa path
 		if g.RX > 0 && g.RY > 0 {
 			pa.ellipse(frect{g.CX - g.RX, g.CY - g.RY, g.CX + g.RX, g.CY + g.RY}, false)
 		}
-		subs = append(subs, pa)
 	case layout.ShapeInset:
-		var pa path
 		r := g.Rect
 		pa.roundRect(frect{r.X, r.Y, r.Right(), r.Bottom()}, radii(g.Radii), false)
-		subs = append(subs, pa)
 	case layout.ShapePolygon:
-		var pa path
 		for i, pt := range g.Points {
 			if i == 0 {
 				pa.moveTo(pt[0], pt[1])
@@ -515,38 +519,11 @@ func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *ima
 			}
 		}
 		pa.close()
-		subs = append(subs, pa)
 	case layout.ShapePath:
 		sp := parsePathData(g.Path)
-		for _, s := range sp.subs {
-			if len(s.pts) < 2 {
-				continue
-			}
-			var pa path
-			for i, pt := range s.pts {
-				if i == 0 {
-					pa.moveTo(g.Ref.X+pt[0], g.Ref.Y+pt[1])
-				} else {
-					pa.lineTo(g.Ref.X+pt[0], g.Ref.Y+pt[1])
-				}
-			}
-			pa.close()
-			subs = append(subs, pa)
-		}
+		return sp.mapped(func(x, y float64) (float64, float64) { return g.Ref.X + x, g.Ref.Y + y })
 	}
-	var all path
-	for i := range subs {
-		pa := subs[i].mapped(dev).flattened(0.02)
-		all.ops = append(all.ops, pa.ops...)
-		if pa.started {
-			all.ext(pa.minX, pa.minY)
-			all.ext(pa.maxX, pa.maxY)
-		}
-	}
-	if g.EvenOdd {
-		return evenOddMask(bounds, &all)
-	}
-	return p.maskPath(bounds, &all) // (nonzero)
+	return pa
 }
 
 // evenOddMask rasterizes a path of lines into a mask with the even-odd
@@ -1101,12 +1078,16 @@ func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
 // blurPlane blurs w×h samples of ch channels (rows stride bytes apart)
 // in place: the rows, then the columns, in strips of columns.
 func blurPlane(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
+	blurRows(pix, stride, w, h, ch, sigma, mirror)
+	blurColumns(pix, stride, w, h, ch, sigma, mirror)
+}
+
+func blurRows(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
 	n, size, off := blurBoxes(sigma)
 	if n == 0 || w == 0 || h == 0 {
 		return
 	}
 	pad := blurReach(sigma)
-	// rows
 	buf := make([]float32, (w+2*pad)*ch)
 	tmp := make([]float32, len(buf))
 	for y := 0; y < h; y++ {
@@ -1131,11 +1112,18 @@ func blurPlane(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
 			row[i] = round8(v)
 		}
 	}
-	// columns, in strips
+}
+
+func blurColumns(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
+	n, size, off := blurBoxes(sigma)
+	if n == 0 || w == 0 || h == 0 {
+		return
+	}
+	pad := blurReach(sigma)
 	strip := 128 / ch
 	sc := strip * ch
-	buf = make([]float32, (h+2*pad)*sc)
-	tmp = make([]float32, len(buf))
+	buf := make([]float32, (h+2*pad)*sc)
+	tmp := make([]float32, len(buf))
 	for x0 := 0; x0 < w; x0 += strip {
 		sw := min(strip, w-x0) * ch
 		clear(buf)

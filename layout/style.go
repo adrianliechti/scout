@@ -663,6 +663,16 @@ const (
 	BlendPlusLighter
 )
 
+// ParseBlendMode returns the blend mode of a mix-blend-mode keyword.
+func ParseBlendMode(v string) BlendMode { return blendModes[v] }
+
+var blendModes = map[string]BlendMode{
+	"multiply": BlendMultiply, "screen": BlendScreen, "overlay": BlendOverlay, "darken": BlendDarken,
+	"lighten": BlendLighten, "color-dodge": BlendColorDodge, "color-burn": BlendColorBurn, "hard-light": BlendHardLight,
+	"soft-light": BlendSoftLight, "difference": BlendDifference, "exclusion": BlendExclusion, "hue": BlendHue,
+	"saturation": BlendSaturation, "color": BlendColor, "luminosity": BlendLuminosity, "plus-lighter": BlendPlusLighter,
+}
+
 // ShapeKind is the kind of a clip-path basic shape.
 type ShapeKind uint8
 

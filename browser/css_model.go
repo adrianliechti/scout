@@ -142,6 +142,7 @@ type cssDeclBlock struct {
 	// cascade cache of expanded longhands
 	expanded     map[string]int
 	expandedList []cssExpanded
+	svg          []string // those of them that paint SVG (svgProps)
 	expandedVer  int
 	version      int
 	// quirks: parsed for a quirks mode document (the unitless length quirk)

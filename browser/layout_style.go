@@ -795,7 +795,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.Filter = s.filter(es, get("filter"), fs, st.Color)
 	st.BackdropFilter = s.filter(es, get("backdrop-filter"), fs, st.Color)
-	st.Blend = lyBlendModes[get("mix-blend-mode")]
+	st.Blend = layout.ParseBlendMode(get("mix-blend-mode"))
 
 	// lists
 	st.ListStyleType = get("list-style-type")
@@ -1911,7 +1911,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		l.RepeatX, l.RepeatY = rx, ry
 		l.Clip = lyArea(at(clips, i))
 		if !mask {
-			l.Blend = lyBlendModes[at(blends, i)]
+			l.Blend = layout.ParseBlendMode(at(blends, i))
 		}
 		l.Origin = layout.AreaPadding // mask-origin is border-box
 		if o := at(origins, i); o != "" || mask {
@@ -2295,8 +2295,11 @@ func (s *lyStyler) transform(es *cssElemStyle, get func(string) string, fs float
 	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3]*s.zoom, m0[1][3]*s.zoom
 	t.PctX, t.PctY = mx[0][3]-m0[0][3], my[1][3]-m0[1][3]
 	t.PctXY, t.PctYX = mx[1][3]-m0[1][3], my[0][3]-m0[0][3]
-	if o := lyFields(get("transform-origin")); len(o) >= 2 {
-		x, y := o[0], o[1]
+	if o := lyFields(get("transform-origin")); len(o) > 0 {
+		x, y := o[0], "center"
+		if len(o) > 1 {
+			y = o[1]
+		}
 		if x == "top" || x == "bottom" || y == "left" || y == "right" {
 			x, y = y, x
 		}
@@ -2868,7 +2871,6 @@ func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGB
 	return out
 }
 
-// lyBlendModes are the mix-blend-mode keywords.
 // lyEmphasisMarks are the marks of text-emphasis-style's shapes, filled
 // and open (Chrome's ComputedStyle::TextEmphasisMarkString).
 var lyEmphasisMarks = map[string][2]string{
@@ -2915,15 +2917,6 @@ func boolIndex(b bool) int {
 // SVG 1.1 values compute to these).
 var lyWritingModes = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
 	"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR, "tb": layout.VerticalRL, "tb-rl": layout.VerticalRL}
-
-var lyBlendModes = map[string]layout.BlendMode{
-	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
-	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
-	"color-burn": layout.BlendColorBurn, "hard-light": layout.BlendHardLight, "soft-light": layout.BlendSoftLight,
-	"difference": layout.BlendDifference, "exclusion": layout.BlendExclusion, "hue": layout.BlendHue,
-	"saturation": layout.BlendSaturation, "color": layout.BlendColor, "luminosity": layout.BlendLuminosity,
-	"plus-lighter": layout.BlendPlusLighter,
-}
 
 // cssGridAreas parses a grid-template-areas value into its rows of cell
 // names, "." for null cells (CSS Grid §7.3): within each string, runs of

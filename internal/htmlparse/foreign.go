@@ -131,6 +131,7 @@ var svgTagNameAdjustments = map[string]string{
 	"fediffuselighting":   "feDiffuseLighting",
 	"fedisplacementmap":   "feDisplacementMap",
 	"fedistantlight":      "feDistantLight",
+	"fedropshadow":        "feDropShadow",
 	"feflood":             "feFlood",
 	"fefunca":             "feFuncA",
 	"fefuncb":             "feFuncB",
