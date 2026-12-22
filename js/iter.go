@@ -63,8 +63,8 @@ func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord 
 	if v.k == KindObject && r.isPlainArrayIteration(v.obj()) {
 		return &iterRecord{arr: v.obj()}
 	}
-	m := r.getMethod(v, symIterator)
-	if m.k == KindUndefined {
+	m := r.getV(v, symIterator)
+	if !m.isCallable() {
 		panic(r.notIterable(v, desc))
 	}
 	it := r.call(m, v)
@@ -119,7 +119,7 @@ func (r *Runtime) valueDescIter(v Value) string {
 func (r *Runtime) getIteratorFromMethod(v Value, m Value) *iterRecord {
 	it := r.call(m, v)
 	if it.k != KindObject {
-		panic(r.newTypeError("iterator must be an object"))
+		panic(r.newTypeError("Result of the Symbol.iterator method is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
 }

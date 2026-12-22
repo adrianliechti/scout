@@ -166,6 +166,10 @@ type Runtime struct {
 	fnShape2   *Shape
 	checkFn    func() // r.checkInterrupt, allocated once
 	fnShape3   *Shape
+	// argumentsShape is that of a mapped arguments object
+	argumentsShape *Shape
+	// tagStrings are the results of Object.prototype.toString by tag
+	tagStrings map[*String]*String
 
 	strUndefined, strNull, strTrue, strFalse               *String
 	strObject, strBoolean, strNumber, strString, strSymbol *String
@@ -228,8 +232,10 @@ type realm struct {
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
 	globalLex map[Atom]*globalLexBinding
-	globalVar map[Atom]bool
-	modules   map[string]*moduleRecord
+	// globalSites is where recent globals were found (lookupGlobal)
+	globalSites [256]globalSite
+	globalVar   map[Atom]bool
+	modules     map[string]*moduleRecord
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose

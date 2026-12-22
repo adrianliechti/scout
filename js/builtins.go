@@ -501,47 +501,72 @@ func (r *Runtime) groupBy(items, cb Value, propertyKeys bool) ([]Value, [][]Valu
 	return keys, groups
 }
 
+// The results of Object.prototype.toString for the builtin tags.
+var (
+	tagArguments = sharedString("[object Arguments]")
+	tagArray     = sharedString("[object Array]")
+	tagBoolean   = sharedString("[object Boolean]")
+	tagDate      = sharedString("[object Date]")
+	tagError     = sharedString("[object Error]")
+	tagFunction  = sharedString("[object Function]")
+	tagNull      = sharedString("[object Null]")
+	tagNumber    = sharedString("[object Number]")
+	tagObject    = sharedString("[object Object]")
+	tagRegExp    = sharedString("[object RegExp]")
+	tagString    = sharedString("[object String]")
+	tagUndefined = sharedString("[object Undefined]")
+)
+
 // objectToString implements Object.prototype.toString (§20.1.3.6).
 func (r *Runtime) objectToString(this Value) *String {
 	switch this.k {
 	case KindUndefined:
-		return asciiString("[object Undefined]")
+		return tagUndefined
 	case KindNull:
-		return asciiString("[object Null]")
+		return tagNull
 	}
 	o := r.toObject(this)
-	builtinTag := "Object"
+	builtinTag := tagObject
 	if r.isArray(objVal(o)) {
-		builtinTag = "Array"
+		builtinTag = tagArray
 	} else {
 		switch o.class {
 		case classArguments:
-			builtinTag = "Arguments"
+			builtinTag = tagArguments
 		case classFunction, classBoundFunction:
-			builtinTag = "Function"
+			builtinTag = tagFunction
 		case classError:
-			builtinTag = "Error"
+			builtinTag = tagError
 		case classBoolean:
-			builtinTag = "Boolean"
+			builtinTag = tagBoolean
 		case classNumber:
-			builtinTag = "Number"
+			builtinTag = tagNumber
 		case classString:
-			builtinTag = "String"
+			builtinTag = tagString
 		case classDate:
-			builtinTag = "Date"
+			builtinTag = tagDate
 		case classRegExp:
-			builtinTag = "RegExp"
+			builtinTag = tagRegExp
 		case classProxy:
 			if o.flags&objCallable != 0 {
-				builtinTag = "Function"
+				builtinTag = tagFunction
 			}
 		}
 	}
 	tag := r.get(o, symToStringTag, objVal(o))
 	if tag.k == KindString {
-		return concatStrings(concatStrings(asciiString("[object "), tag.str()), asciiString("]"))
+		// (a class has the one string for all its instances)
+		t := tag.str()
+		s := r.tagStrings[t]
+		if s == nil {
+			if s = concatStrings(concatStrings(asciiString("[object "), t), asciiString("]")); r.tagStrings == nil || len(r.tagStrings) >= 256 {
+				r.tagStrings = map[*String]*String{}
+			}
+			r.tagStrings[t] = s
+		}
+		return s
 	}
-	return asciiString("[object " + builtinTag + "]")
+	return builtinTag
 }
 
 // toPropertyDescriptor implements §6.2.6.5.

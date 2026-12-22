@@ -9,9 +9,10 @@ import (
 // TestLikeV8 runs the scripts of testdata and compares what they return
 // with what V8 does: forin.js enumerates random objects with prototypes,
 // some changed on the way; arraymove.js shifts, unshifts and splices random
-// arrays, with holes, frozen, subclassed...
+// arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
+// objects, globals and Object.prototype.toString.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove"} {
+	for _, name := range []string{"forin", "arraymove", "arguments"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
