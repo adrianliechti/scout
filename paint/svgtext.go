@@ -202,10 +202,9 @@ type svgSpan struct {
 
 // svgTrack is the path of a <textPath>.
 type svgTrack struct {
-	ls     lines
+	m      *pathMeasure
 	length float64
 	start  float64
-	closed bool
 }
 
 // svgChar is a character of a text as it is placed: a cluster of more is
@@ -217,6 +216,7 @@ type svgChar struct {
 	// x and y are where its baseline starts, adv is how far it goes on,
 	// angle its rotation (radians)
 	x, y, adv, angle float64
+	natural          float64 // adv before textLength
 	glyphs           []font.Glyph
 	size             float64
 	stretch          float64 // lengthAdjust: spacingAndGlyphs
@@ -236,13 +236,20 @@ type svgTextLayout struct {
 func (b *svgBuild) text(out *svgNode, n *html.Node, st svgState) bool {
 	t := b.layText(n, st)
 	if t == nil {
-		return false
+		return b.measure
 	}
 	box, ok := t.box(0, len(t.chars))
 	if !ok {
-		return false
+		return b.measure
 	}
 	out.box, out.hasBox = box, 1
+	if b.measure {
+		return true
+	}
+	if b.hits && !b.clipping {
+		out.text = t
+		return true
+	}
 	var line func(i int) string // the text-decoration lines of a span and those it is in
 	line = func(i int) string {
 		if i < 0 {
@@ -469,24 +476,33 @@ func (t *svgTextLayout) box(i, j int) (r frect, ok bool) {
 	last := -1
 	var m font.Metrics
 	for _, c := range t.chars[i:j] {
-		if c.hidden || c.joined {
+		if c.joined {
 			continue
 		}
 		if c.span != last {
 			last = c.span
-			f := &t.spans[last].st.font
-			if face, _ := f.style().Font(); face != nil {
-				m = face.Metrics(f.size)
-			}
+			m = t.spans[last].metrics()
 		}
 		sin, cos := math.Sincos(c.angle)
 		q := svgMatrix{cos, sin, -sin, cos, c.x, c.y}.box(frect{0, -m.Ascent, c.adv, m.Descent})
+		if c.hidden { // (Blink leaves them where a path would start)
+			q = frect{-c.adv / 2, -m.Ascent, c.adv / 2, m.Descent}
+		}
 		if ok {
 			q = r.union(q)
 		}
 		r, ok = q, true
 	}
 	return r, ok
+}
+
+// metrics are those of its font.
+func (sp *svgSpan) metrics() (m font.Metrics) {
+	f := &sp.st.font
+	if face, _ := f.style().Font(); face != nil {
+		m = face.Metrics(f.size)
+	}
+	return m
 }
 
 // layText places the characters of a <text> (SVG 2 §11.5); nil: it has
@@ -616,6 +632,9 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 		p := places[i]
 		return p != nil && (*p != place{} || set[i]&^hasAngle != 0)
 	})
+	for i := range t.chars {
+		t.chars[i].natural = t.chars[i].adv
+	}
 	for i := range t.spans {
 		b.textLength(t, &t.spans[i])
 	}
@@ -950,8 +969,8 @@ func (b *svgBuild) track(n *html.Node, st *svgState) *svgTrack {
 			pa = &q
 		}
 	}
-	ls := pa.lines(svgIdentity, b.diagonal()/1e5, 0)
-	t := &svgTrack{ls: ls, length: ls.length()}
+	t := &svgTrack{m: pa.measure()}
+	t.length = t.m.length()
 	if t.length == 0 {
 		return nil
 	}
@@ -973,24 +992,8 @@ func (t *svgTrack) place(c *svgChar) {
 		c.hidden = true
 		return
 	}
-	for _, s := range t.ls.subs {
-		for i := 1; i < len(s.pts); i++ {
-			a, b := s.pts[i-1], s.pts[i]
-			dx, dy := b[0]-a[0], b[1]-a[1]
-			l := math.Hypot(dx, dy)
-			if at > l {
-				at -= l
-				continue
-			}
-			if l == 0 {
-				continue
-			}
-			c.angle += math.Atan2(dy, dx)
-			ux, uy := dx/l, dy/l
-			off := at - c.adv/2
-			c.x, c.y = a[0]+ux*off-uy*c.y, a[1]+uy*off+ux*c.y
-			return
-		}
-	}
-	c.hidden = true
+	x, y, angle := t.m.at(at)
+	sin, cos := math.Sincos(angle)
+	c.angle += angle
+	c.x, c.y = x-cos*c.adv/2-sin*c.y, y-sin*c.adv/2+cos*c.y
 }

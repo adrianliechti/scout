@@ -206,7 +206,7 @@ func (c *Context) selectPress(target *html.Node, m MouseInit) bool {
 		ms.inside = true
 		return false
 	}
-	if m.Button == 0 && c.dragSource(target) != nil {
+	if m.Button == 0 && (c.dragSource(target) != nil || inSVGLink(target)) {
 		return false // (a link, an image: a press drags it)
 	}
 	if m.ClickCount == 2 && !shift && sel.r != nil && !sel.r.collapsed() {

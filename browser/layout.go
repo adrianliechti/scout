@@ -293,21 +293,8 @@ func (c *Context) box(n *html.Node) rect {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
-		// an SVG element: its svg root's box
-		if n.Namespace == "svg" {
-			for p := n.Parent; p != nil; p = p.Parent {
-				if p.Type == html.ElementNode && p.Namespace == "svg" && p.Data == "svg" {
-					if pb := t.Box(p); pb != nil {
-						r := c.toViewport(pb, pb.BorderBox())
-						if n.Data == "use" && !c.svgUseResolves(n) {
-							r.w, r.h = 0, 0 // it shows nothing
-						}
-						return r
-					}
-				}
-			}
-		}
-		return rect{}
+		r, _ := c.svgBox(n) // an SVG element, if any
+		return r
 	}
 	r := c.toViewport(b, t.BoundingRect(n))
 	if n.Data == "br" && n.Namespace == "" {
@@ -336,7 +323,7 @@ func (c *Context) clientRects(n *html.Node) []rect {
 		}
 	}
 	if len(out) == 0 && n.Namespace == "svg" {
-		if r := c.box(n); r.w > 0 || r.h > 0 {
+		if r, ok := c.svgBox(n); ok {
 			out = append(out, r)
 		}
 	}
@@ -355,6 +342,10 @@ func (c *Context) Box(n *html.Node) (x, y, w, h float64) {
 func (c *Context) BoxModel(n *html.Node) (content, padding, border, margin [4]float64, ok bool) {
 	b := c.lyBox(n)
 	if b == nil {
+		if r, ok := c.svgBox(n); ok {
+			v := [4]float64{r.x, r.y, r.w, r.h}
+			return v, v, v, v, true
+		}
 		return
 	}
 	xf := b.Xform()
@@ -412,6 +403,17 @@ func (c *Context) hitTestAll(x, y float64, first bool) []*html.Node {
 		n := c.hitElement(b)
 		if n == nil || seen[n] {
 			continue
+		}
+		if n.Namespace == "svg" && n.Data == "svg" {
+			for _, e := range c.svgHits(n, x, y, first) {
+				if !seen[e] && !c.isInert(e) {
+					seen[e] = true
+					out = append(out, e)
+				}
+			}
+			if first && len(out) > 0 {
+				return out
+			}
 		}
 		seen[n] = true
 		out = append(out, n)

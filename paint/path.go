@@ -12,6 +12,7 @@ type path struct {
 	ops                    []pathOp
 	minX, minY, maxX, maxY float64
 	started                bool
+	round                  bool // its curves are quarters of ellipses
 }
 
 type pathOp struct {

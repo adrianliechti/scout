@@ -1,0 +1,298 @@
+curve len 103.9 10,100 17.2,92.55 36.9,89.9 55,100 80.2,111.55 100,100 100,100 10,100
+curve in dc 0
+q len 110.95 10,10 15.8,19.45 30.1,36.35 50,45 75.4,30.85 90,10 90,10 10,10
+q in fb0xo2ia2nr18hbrb40 25rtzcsv37x52wpbsw
+q2 len 265.95 10,10 36.6,10.45 89.75,10 142.1,18.3 209.05,44.05 210,50 210,50 10,10
+q2 in g7aqv60h65ek3t9yio ca3nblgo1be7ueqqp23nk
+cu len 909.1 10,10 46.7,92.8 209.4,81.45 307.2,223.1 176,206.05 40,50 40,50 10,10
+cu in 4v15v91emapv0qg4c m672od50qo
+small len 3.1 0,0 0.3,0.05 0.9,0.25 1.35,0.6 1.85,1.3 2,2 2,2 0,0
+small in 24q5bylddqo566k7npiubn5s 24q5bylddqo566k7npiubn5s
+arc len 166.6 10,80 3.2,65 22.35,41.6 55.25,42.85 92.65,66.45 90,100 90,100 10,80
+arc in 7q8v54tc7mkg3 3w5e11264sgsg
+arc2 len 25.7 10,80 10.65,77.55 14.85,75 19.2,77.3 15.9,80 10,80 10,80 10,80
+arc2 in hra0hs 0
+multi len 104.15 0,0 10,0.4 2.05,2.05 37.95,20 50,36.05 50,60 50,60 0,0
+multi in 3737zxw6brbweun4tqymiz28 373w9whf4lbgc4q87xe8zdog
+moveonly len 0 10,10 10,10 10,10 10,10 10,10 10,10 10,10 10,10
+moveonly in 0 0
+none len 0 InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+none in 0 0
+lineto len 0 10,10 10,10 10,10 10,10 10,10 10,10 10,10 10,10
+lineto in 0 0
+bad len 14.15 10,10 11,11 13,13 15,15 17.7,17.7 20,20 20,20 10,10
+bad in 0 0
+pl100 len 50 0,0 5,0 15,0 25,0 38.5,0 50,0 50,0 0,0
+pl100 in 24q5bylddqo566k7npiubn5s 471z8x8bpxds6jo1ksvgy680
+c len 62.45 30,50 28.1,55.85 16.95,59.5 10,50 21.2,40.05 30,50 30,50 30,50
+c in 2x59v5xqg8dts 0
+c100 len 627.3 300,200 280.9,258.75 169.2,295.15 100,200 212.4,100.75 300,200 300,200 300,200
+c100 in 0 0
+ccss len 74.9 42,20 39.7,27.05 26.35,31.4 18,20 31.45,8.1 42,20 42,20 42,20
+ccss in 62v3d3ajb5igq2tjt4lq8 17qwm4y8hk7e3vw8w
+c0 len 0 InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+c0 in 0 0
+e len 66.3 65,50 59.95,53.75 46.6,54.85 35,50 51.35,45 65,50 65,50 65,50
+e in unofz3ulaq68 0
+r len 100 10,10 20,10 40,10 40,30 13,30 10,10 10,10 10,10
+r in dg5osbyk3op51u8sphc l8prox8ec090x52gzk6bk
+rr len 90.6 15,10 24.05,10 40,14.55 35,30 11,28 15,10 15,10 15,10
+rr in dg5osbyk3op51u8sphc i7gy208e1klef3z83iby8
+rr2 len 893.2 60,10 149.3,10 305,55.1 260,210 26.35,189.2 60,10 60,10 60,10
+rr2 in 3tbfry2eub5ynm6h3i7 plr9ruvbeqcfc7pqbif4
+r0 len 40 3,4 3,8 3,16 3,24 3,13.2 3,4 3,4 3,4
+r0 in 0 0
+r00 len 0 InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+r00 in 0 0
+l len 28.3 70,40 72,42 76,46 80,50 85.4,55.4 90,60 90,60 70,40
+l in 0 0
+pl len 44.7 100,40 102,44 106,52 110,60 115.4,49.2 120,40 120,40 100,40
+pl in 0 0
+pg len 64.7 100,40 102.9,45.8 108.7,57.35 114.45,51.05 114.9,40 100,40 100,40 100,40
+pg in 0 0
+pg0 len 0 InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty. InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+pg0 in 0 0
+stroke len 100 50,50 60,50 80,50 100,50 100,77 100,100 100,100 50,50
+stroke in 2lk5pjdp8g h8thzhwyha80
+eo len 640 0,0 64,0 100,92 0,80 80,52.8 20,20 20,20 0,0
+eo in 49ganx6lz54b2g10bjhdl2bj 49ey4uqny8cvlorpk5vo2ghs
+dash len 100 0,0 10,0 30,0 50,0 77,0 100,0 100,0 0,0
+dash in 24q5bylddqo566k7npiubn5s 3yadr7ilyva910uiud201z40
+gA box 70 70 5 5
+gB box 70 70 5 5
+gC box 10 10 65 65
+gD box 70 70 5 5
+gE box 1 2 74 73
+gF box 5 5 70 70
+gG box 70 70 5 5
+gH box 5 5 70 70
+gI box 15 10 80 35
+gJ box 0 0 5 5
+gJr len 20 0,0 2,0 5,1 5,5 0,4.6 0,0 0,0 0,0
+gJr in 24q5bylddqo566k7npiubn5s 24q5bylddqo566k7npiubn5s
+gJr box 0 0 5 5
+gK box 0 0 75 75
+gL box 70 70 5 5
+inr len 8 1,1 1.8,1 3,1.4 3,3 1,2.85 1,1 1,1 1,1
+inr in 0 0
+ctmr len 40 0,0 4,0 10,2 10,10 0,9.2 0,0 0,0 0,0
+ctmr in 3758tto58jxxhui1onm7z7k0 3758tto58jxxhui1onm7z7k0
+ctmcss len 40 0,0 4,0 10,2 10,10 0,9.2 0,0 0,0 0,0
+ctmcss in 3758tto58jxxhui1onm7z7k0 3758tto58jxxhui1onm7z7k0
+syr len 12 0,0 1.2,0 3,0.6 3,3 0,2.75 0,0 0,0 0,0
+syr in 24q5bylddqo566k7npiubn5s 24q5bylddqo566k7npiubn5s
+dn len 12 0,0 1.2,0 3,0.6 3,3 0,2.75 0,0 0,0 0,0
+dn in 24q5bylddqo566k7npiubn5s 24q5bylddqo566k7npiubn5s
+dnp len 10 0,0 1,0 3,0 5,0 7.7,0 10,0 10,0 0,0
+dnp in 24q5bylddqo566k7npiubn5s 3737zxw22m07r9ubhka9hgqo
+xr len 60 5,5 11,5 15,13 15,25 5,18.8 5,5 5,5 5,5
+xr in oadyez6q9txs8ehsjludc 0
+zr len 60 5,5 11,5 15,13 15,25 5,18.8 5,5 5,5 5,5
+zr in oadyez6q9txs8ehsjludc 0
+br len 60 5,5 11,5 15,13 15,25 5,18.8 5,5 5,5 5,5
+br in oadyez6q9txs8ehsjludc 0
+S ctm 1 0 0 1 0 0 | 1 0 0 1 0 0
+in ctm 4.9 0.85 -0.85 4.9 39.1 37.35 | 4.9 0.85 -0.85 4.9 39.1 37.35
+ing ctm 4.9 0.85 -0.85 4.9 42.3 48.05 | 4.9 0.85 -0.85 4.9 42.3 48.05
+inr ctm 9.85 1.75 -1.75 9.85 42.3 48.05 | 9.85 1.75 -1.75 9.85 42.3 48.05
+ctmr ctm 0.85 0.5 -0.5 0.85 10 20 | 0.85 0.5 -0.5 0.85 10 20
+ctmcss ctm 1 0 0 1 15 26 | 1 0 0 1 15 26
+sy ctm 1 0 0 1 0 0 | 1 0 0 1 0 0
+syr ctm 1 0 0 1 0 0 | 1 0 0 1 0 0
+dn ctm 3 0 0 3 0 0 | 3 0 0 3 0 0
+q ctm 1 0 0 1 0 0 | 1 0 0 1 0 0
+gA ctm 1 0 0 1 0 0 | 1 0 0 1 0 0
+xr ctm 0.5 0 0 0.5 0 0 | 1 0 0 1 -25 380
+X ctm 0.5 0 0 0.5 0 0 | 1 0 0 1 -25 380
+zr ctm 0.5 0 0 0.5 0 0 | 1 0 0 1 0 440
+Z ctm 0.5 0 0 0.5 0 0 | 1 0 0 1 0 440
+br ctm 1 0 0 1 0 0 | 1 0 0 1 8 528
+B ctm 1 0 0 1 0 0 | 1 0 0 1 8 528
+t text 14 133.9 15.6 119.45 | 10 102 133.9 28
+  0 10,120 24.45,120 10 102 14.45 22 0
+  1 24.45,120 35.6,120 24.45 102 11.15 22 0
+  2 35.55,120 40,120 35.55 102 4.45 22 0
+  3 40,120 44.45,120 40 102 4.45 22 0
+  4 44.45,120 55.6,120 44.45 102 11.15 22 0
+  5 55.55,120 61.15,120 55.55 102 5.6 22 0
+  6 61.15,125 73.35,125 61.15 107 12.2 22 0
+  7 73.35,125 85.6,125 73.35 107 12.25 22 0
+  8 85.55,125 110.55,125 85.55 107 24.95 22 0
+  9 85.55,125 110.55,125 85.55 107 24.95 22 0
+  10 110.5,125 116.1,125 110.5 107 5.6 22 0
+  11 116.1,125 128.3,125 116.1 107 12.25 22 0
+  12 128.3,125 133.9,125 128.3 107 5.55 22 0
+  13 133.85,125 143.9,125 133.85 107 10 22 0
+  14 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (14) is greater than or equal to the maximum bound (14). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (14) is greater than or equal to the maximum bound (14). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (14) is greater than or equal to the maximum bound (14). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (14) is greater than or equal to the maximum bound (14).
+  at 0,5,7,-1,-1,-1,-1
+ts text 6 67.15 37.2 54.95 | 61.15 106 67.15 24
+  0 61.15,125 73.35,125 61.15 107 12.2 22 0
+  1 73.35,125 85.6,125 73.35 107 12.25 22 0
+  2 85.55,125 110.55,125 85.55 107 24.95 22 0
+  3 85.55,125 110.55,125 85.55 107 24.95 22 0
+  4 110.5,125 116.1,125 110.5 107 5.6 22 0
+  5 116.1,125 128.3,125 116.1 107 12.25 22 0
+  6 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6).
+  at -1,-1,1,-1,-1,-1,-1
+t0 text 0 0 IndexSizeError: Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (1) is greater than the maximum bound (0). IndexSizeError: Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (1) is greater than the maximum bound (0). | 0 0 0 0
+  0 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0).
+  at -1,-1,-1,-1,-1,-1,-1
+trot text 3 31.15 16.7 16.7 | 9.3 132.25 40.45 25.3
+  0 10,150 24.25,152.5 9.3 132.25 18.05 24.2 10
+  1 24.45,150 34.9,153.8 23.1 133.1 18 24.5 20
+  2 35.6,150 40.4,152.8 33.6 134.4 15.8 21.85 30
+  3 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (3) is greater than or equal to the maximum bound (3). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (3) is greater than or equal to the maximum bound (3). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (3) is greater than or equal to the maximum bound (3). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (3) is greater than or equal to the maximum bound (3).
+  at -1,-1,-1,0,-1,-1,-1
+ta text 7 36.7 11.15 30.05 | 31.1 131 68.9 16
+  0 82.2,140 88.9,140 82.2 131 6.65 11 0
+  1 88.85,140 94.45,140 88.85 131 5.6 11 0
+  2 94.4,140 100,140 94.4 131 5.6 11 0
+  3 31.1,145 36.65,145 31.1 136 5.55 11 0
+  4 36.65,145 42.2,145 36.65 136 5.6 11 0
+  5 42.2,145 47.2,145 42.2 136 5 11 0
+  6 47.2,145 50,145 47.2 136 2.8 11 0
+  7 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7).
+  at -1,-1,-1,-1,-1,-1,-1
+tsy text 4 18.9 10.6 13.35 | 31.1 136 19.1 11
+  0 31.1,145 36.65,145 31.1 136 5.55 11 0
+  1 36.65,145 42.2,145 36.65 136 5.6 11 0
+  2 42.2,145 47.2,145 42.2 136 5 11 0
+  3 47.2,145 50,145 47.2 136 2.8 11 0
+  4 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (4) is greater than or equal to the maximum bound (4). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (4) is greater than or equal to the maximum bound (4). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (4) is greater than or equal to the maximum bound (4). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (4) is greater than or equal to the maximum bound (4).
+  at -1,-1,-1,-1,-1,-1,-1
+tp text 40 134.1 6.25 129.65 | -2.25 -7 103.3 120.6
+  0 10.1,99.8 12.95,96.4 4.7 91.9 9.75 9.2 -50.25
+  1 13,96.4 14.25,95.1 7.95 90.25 7.7 7.55 -45.75
+  2 14.05,95.2 17.4,92.3 9.5 87 9.25 9.75 -40.6
+  3 17.55,92.2 21.4,89.95 14 83.9 8.35 10 -30.15
+  4 21.35,89.95 25.6,88.65 19.25 81.95 6.95 9.9 -17.5
+  5 25.6,88.75 27.8,88.45 24.7 81.5 3.35 9.2 -7.15
+  6 27.8,88.45 30.05,88.45 27.75 81.45 2.3 9 -0.3
+  7 30.05,88.35 34.45,89.05 29.75 81.45 5.8 9.6 8.85
+  8 34.45,89.05 38.65,90.45 33.8 82.4 7.05 9.95 18.3
+  9 38.65,90.5 40.7,91.4 37.85 84.1 5.65 9.15 23.5
+  10 40.7,91.4 44.25,93.2 39.8 85.15 7.65 9.85 27.1
+  11 44.25,93.2 48.1,95.45 43.2 87.15 8.4 10 30.5
+  12 48.05,95.45 50.3,96.9 47 89.55 7.05 9.05 32.35
+  13 50.35,96.9 53.7,99.1 49.25 91.05 8.3 9.7 33.35
+  14 53.75,99.15 57.45,101.65 52.65 93.35 8.7 9.95 33.7
+  15 57.5,101.65 59.35,102.9 56.4 95.8 6.8 8.75 33.25
+  16 59.35,102.9 64.3,105.95 58.3 96.95 9.65 10.7 31.85
+  17 64.2,105.9 68.1,108.05 63.25 99.75 8.2 10.05 28.55
+  18 68.2,108.05 69.8,108.8 67.3 101.7 5.45 8.9 25.35
+  19 69.75,108.85 73.45,110.3 69 102.3 7 9.85 21.55
+  20 73.5,110.35 77.8,111.4 73 103.55 6.45 9.8 13.8
+  21 77.8,111.35 80.05,111.55 77.6 104.35 3.15 9.2 5.8
+  22 80.05,111.55 81.8,111.55 80.05 104.55 1.8 9 0.15
+  23 81.8,111.65 85.75,111.05 80.75 104.1 5.3 9.5 -8.65
+  24 85.75,110.95 87.85,110.25 83.55 103.6 4.95 9.25 -18.35
+  25 87.9,110.25 89.95,109.3 84.95 102.95 5.85 9.1 -25.15
+  26 89.85,109.4 93.55,106.95 86 101.1 8.7 9.95 -33.6
+  27 93.6,106.9 96.85,103.85 88.85 98.75 9.4 9.6 -43
+  28 96.75,103.9 98.25,102.25 91.55 97.55 8.2 7.65 -48.15
+  29 98.3,102.2 99.4,100.8 92.85 96.4 8.1 7.05 -50.95
+  30 0,0 0,0 0 0 0 0 0
+  31 0,0 0,0 0 0 0 0 0
+  32 0,0 0,0 0 0 0 0 0
+  33 0,0 0,0 0 0 0 0 0
+  34 0,0 0,0 0 0 0 0 0
+  35 0,0 0,0 0 0 0 0 0
+  36 0,0 0,0 0 0 0 0 0
+  37 0,0 0,0 0 0 0 0 0
+  38 0,0 0,0 0 0 0 0 0
+  39 0,0 0,0 0 0 0 0 0
+  40 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40).
+  at -1,-1,-1,-1,-1,-1,-1
+tpp text 40 134.1 6.25 129.65 | -2.25 -7 103.3 120.6
+  0 10.1,99.8 12.95,96.4 4.7 91.9 9.75 9.2 -50.25
+  1 13,96.4 14.25,95.1 7.95 90.25 7.7 7.55 -45.75
+  2 14.05,95.2 17.4,92.3 9.5 87 9.25 9.75 -40.6
+  3 17.55,92.2 21.4,89.95 14 83.9 8.35 10 -30.15
+  4 21.35,89.95 25.6,88.65 19.25 81.95 6.95 9.9 -17.5
+  5 25.6,88.75 27.8,88.45 24.7 81.5 3.35 9.2 -7.15
+  6 27.8,88.45 30.05,88.45 27.75 81.45 2.3 9 -0.3
+  7 30.05,88.35 34.45,89.05 29.75 81.45 5.8 9.6 8.85
+  8 34.45,89.05 38.65,90.45 33.8 82.4 7.05 9.95 18.3
+  9 38.65,90.5 40.7,91.4 37.85 84.1 5.65 9.15 23.5
+  10 40.7,91.4 44.25,93.2 39.8 85.15 7.65 9.85 27.1
+  11 44.25,93.2 48.1,95.45 43.2 87.15 8.4 10 30.5
+  12 48.05,95.45 50.3,96.9 47 89.55 7.05 9.05 32.35
+  13 50.35,96.9 53.7,99.1 49.25 91.05 8.3 9.7 33.35
+  14 53.75,99.15 57.45,101.65 52.65 93.35 8.7 9.95 33.7
+  15 57.5,101.65 59.35,102.9 56.4 95.8 6.8 8.75 33.25
+  16 59.35,102.9 64.3,105.95 58.3 96.95 9.65 10.7 31.85
+  17 64.2,105.9 68.1,108.05 63.25 99.75 8.2 10.05 28.55
+  18 68.2,108.05 69.8,108.8 67.3 101.7 5.45 8.9 25.35
+  19 69.75,108.85 73.45,110.3 69 102.3 7 9.85 21.55
+  20 73.5,110.35 77.8,111.4 73 103.55 6.45 9.8 13.8
+  21 77.8,111.35 80.05,111.55 77.6 104.35 3.15 9.2 5.8
+  22 80.05,111.55 81.8,111.55 80.05 104.55 1.8 9 0.15
+  23 81.8,111.65 85.75,111.05 80.75 104.1 5.3 9.5 -8.65
+  24 85.75,110.95 87.85,110.25 83.55 103.6 4.95 9.25 -18.35
+  25 87.9,110.25 89.95,109.3 84.95 102.95 5.85 9.1 -25.15
+  26 89.85,109.4 93.55,106.95 86 101.1 8.7 9.95 -33.6
+  27 93.6,106.9 96.85,103.85 88.85 98.75 9.4 9.6 -43
+  28 96.75,103.9 98.25,102.25 91.55 97.55 8.2 7.65 -48.15
+  29 98.3,102.2 99.4,100.8 92.85 96.4 8.1 7.05 -50.95
+  30 0,0 0,0 0 0 0 0 0
+  31 0,0 0,0 0 0 0 0 0
+  32 0,0 0,0 0 0 0 0 0
+  33 0,0 0,0 0 0 0 0 0
+  34 0,0 0,0 0 0 0 0 0
+  35 0,0 0,0 0 0 0 0 0
+  36 0,0 0,0 0 0 0 0 0
+  37 0,0 0,0 0 0 0 0 0
+  38 0,0 0,0 0 0 0 0 0
+  39 0,0 0,0 0 0 0 0 0
+  40 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (40) is greater than or equal to the maximum bound (40).
+  at -1,-1,-1,-1,-1,-1,-1
+tl text 7 50.7 9.8 40.05 | 0 186 200 17
+  0 0,200 10.65,200 0 186 10.65 17 0
+  1 35.55,200 40,200 35.55 186 4.45 17 0
+  2 64.9,200 70.2,200 64.9 186 5.35 17 0
+  3 95.1,200 104,200 95.1 186 8.9 17 0
+  4 128.9,200 133.35,200 128.9 186 4.45 17 0
+  5 158.2,200 166.2,200 158.2 186 8 17 0
+  6 191.1,200 200,200 191.1 186 8.9 17 0
+  7 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (7) is greater than or equal to the maximum bound (7).
+  at -1,-1,-1,-1,-1,-1,-1
+ar text 6 48.5 12.65 36.85 | 251.5 206 48.5 17
+  0 300,220 288.3,220 288.3 206 11.7 17 0
+  1 288.35,220 279.85,220 279.85 206 8.5 17 0
+  2 279.85,220 275.7,220 275.7 206 4.15 17 0
+  3 275.7,220 264.85,220 264.85 206 10.85 17 0
+  4 264.85,220 260.4,220 260.4 206 4.45 17 0
+  5 251.5,220 260.4,220 251.5 206 8.9 17 0
+  6 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (6) is greater than or equal to the maximum bound (6).
+  at -1,-1,-1,-1,-1,-1,-1
+mm text 5 43.6 16.9 34.7 | 10 -9 45.9 18
+  0 10,5 18.9,5 10 -9 8.9 17 0
+  1 20,6 28.9,6 20 -8 8.9 17 0
+  2 30,6 38,6 30 -8 8 17 0
+  3 38,6 46.9,6 38 -8 8.9 17 0
+  4 46.9,6 55.8,6 46.9 -8 8.9 17 0
+  5 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5).
+  at -1,-1,-1,-1,-1,-1,-1
+tdn text 0 0 IndexSizeError: Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (1) is greater than the maximum bound (0). IndexSizeError: Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (1) is greater than the maximum bound (0). | 0 0 0 0
+  0 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (0) is greater than or equal to the maximum bound (0).
+  at -1,-1,-1,-1,-1,-1,-1
+tw text 5 31.15 8.9 22.25 | 0 286 31.15 17
+  0 0,300 8.9,300 0 286 8.9 17 0
+  1 8.9,300 13.35,300 8.9 286 4.45 17 0
+  2 13.35,300 17.8,300 13.35 286 4.45 17 0
+  3 17.8,300 26.7,300 17.8 286 8.9 17 0
+  4 26.7,300 31.15,300 26.7 286 4.45 17 0
+  5 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (5) is greater than or equal to the maximum bound (5).
+  at -1,-1,-1,-1,-1,-1,-1
+lig text 9 50.8 10.4 42.8 | 0 306 51.35 17
+  0 0,320 8,320 0 306 8 17 0
+  1 8,320 13.05,320 8 306 5.05 17 0
+  2 13.05,320 18.4,320 13.05 306 5.35 17 0
+  3 18.35,320 22.8,320 18.35 306 4.45 17 0
+  4 22.8,320 29.9,320 22.8 306 7.1 17 0
+  5 29.9,320 37,320 29.9 306 7.1 17 0
+  6 37,320 41,320 37 306 4 17 0
+  7 41,320 46.35,320 41 306 5.35 17 0
+  8 46.35,320 50.8,320 46.35 306 4.45 17 0
+  9 IndexSizeError: Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The charnum provided (9) is greater than or equal to the maximum bound (9). IndexSizeError: Failed to execute 'getEndPositionOfChar' on 'SVGTextContentElement': The charnum provided (9) is greater than or equal to the maximum bound (9). IndexSizeError: Failed to execute 'getExtentOfChar' on 'SVGTextContentElement': The charnum provided (9) is greater than or equal to the maximum bound (9). IndexSizeError: Failed to execute 'getRotationOfChar' on 'SVGTextContentElement': The charnum provided (9) is greater than or equal to the maximum bound (9).
+  at -1,-1,-1,-1,-1,-1,-1

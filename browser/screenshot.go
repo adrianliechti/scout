@@ -535,24 +535,6 @@ func svgHrefOf(n *html.Node) string {
 	return strings.TrimSpace(href)
 }
 
-// svgUseResolves reports whether a <use> references an element: one of
-// its document, or one of a same-origin document (loaded or not).
-func (c *Context) svgUseResolves(n *html.Node) bool {
-	href := svgHrefOf(n)
-	if id, ok := strings.CutPrefix(href, "#"); ok {
-		if f, err := url.PathUnescape(id); err == nil {
-			id = f
-		}
-		root := n
-		for root.Parent != nil {
-			root = root.Parent
-		}
-		return id != "" && findFirst(root, func(e *html.Node) bool { return attr(e, "id") == id }) != nil
-	}
-	doc, _ := c.svgExternalRef(href)
-	return doc != ""
-}
-
 // svgExternalRef splits the href of a <use> that points into another
 // document into that document's URL and the fragment ("" when the href is
 // local or no URL). Only same-origin documents are used (SVG 2 §5.6.3, as

@@ -36,6 +36,11 @@ type svgNode struct {
 	box    frect
 	hasBox int8 // 0: not known, 1: has one, -1: has none
 
+	// hit is where the pointer hits it, text the characters of a <text>,
+	// in a scene for hit tests
+	hit  uint8
+	text *svgTextLayout
+
 	// base is where the baseline of a line of glyphs starts: it goes on a
 	// whole pixel if it is level or upright
 	base *[2]float64
@@ -155,6 +160,7 @@ type svgState struct {
 	hidden, crisp      bool
 	pixel              bool
 	order              uint8
+	pointer            string    // pointer-events
 	marks              [3]string // marker-start, -mid and -end
 	marksBy            *svgBuild
 	linear             bool // color-interpolation: linearRGB
@@ -182,8 +188,11 @@ type svgBuild struct {
 	used int
 	// clipping: the content of a <clipPath>, of which only the shape counts
 	clipping bool
-	refs     map[*html.Node]bool // the referenced elements being built (cycles)
-	n        *int                // how many nodes were made
+	// measure: for boxes only, which what doesn't paint has too
+	measure bool
+	hits    bool                // for hit tests
+	refs    map[*html.Node]bool // the referenced elements being built (cycles)
+	n       *int                // how many nodes were made
 }
 
 // svgMaxNodes bounds a scene: <use>s of <use>s grow exponentially.
@@ -226,7 +235,7 @@ var svgPresentation = func() map[string]bool {
 		color-interpolation-filters direction display dominant-baseline fill fill-opacity fill-rule filter flood-color
 		flood-opacity font-family font-size font-style font-weight image-rendering isolation letter-spacing lighting-color marker
 		marker-end marker-mid marker-start mask mask-type mix-blend-mode opacity overflow paint-order shape-rendering stop-color
-		stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
+		pointer-events stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
 		stroke-opacity stroke-width text-anchor text-decoration vector-effect visibility white-space word-spacing`) {
 		m[p] = true
 	}
@@ -297,6 +306,7 @@ func (s *SVG) scene(w, h float64) *svgNode {
 	if s.Color != nil {
 		st.color = s.Color(s.Root)
 	}
+	b.hits = s.hits
 	d := b.decls(s.Root)
 	// The root's own paint properties (fill on the <svg>, inherited by its
 	// content); its effects are the compositor's (CSS opacity of the box).
@@ -397,6 +407,10 @@ func (b *svgBuild) element(n *html.Node, st svgState, depth int) *svgNode {
 	}
 	switch n.Data {
 	case "g", "a", "switch", "svg", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "text":
+	case "foreignObject":
+		if !b.measure {
+			return nil
+		}
 	default:
 		return nil // (unknown elements and their content don't render)
 	}
@@ -425,40 +439,50 @@ func (b *svgBuild) element(n *html.Node, st svgState, depth int) *svgNode {
 			}
 		}
 	case "svg":
-		x, _ := b.length(n, &st, d.value(n, "x"), b.vw)
-		y, _ := b.length(n, &st, d.value(n, "y"), b.vh)
-		w, wok := b.length(n, &st, d.value(n, "width"), b.vw)
-		h, hok := b.length(n, &st, d.value(n, "height"), b.vh)
-		if !wok {
-			w = b.vw // auto: 100%
-		}
-		if !hok {
-			h = b.vh
-		}
+		x, y, w, h := b.place(n, d, &st)
 		if !b.viewport(out, n, d, x, y, w, h, st, depth) {
 			return nil
 		}
 	case "use":
 		if !b.use(out, n, d, st, depth) {
-			return nil
+			if !b.measure {
+				return nil
+			}
+			out.hasBox = -1
 		}
 	case "image":
-		if !b.image(out, n, d, st) {
+		if b.measure || b.hits {
+			b.rect(out, n, d, &st)
+			out.hit = st.hit(false)
+		} else if !b.image(out, n, d, st) {
 			return nil
 		}
+	case "foreignObject":
+		b.rect(out, n, d, &st)
 	case "text":
 		if !b.text(out, n, st) {
 			return nil
 		}
 	default:
 		pa := b.shape(n, d, &st)
+		if b.measure {
+			if out.path = pa; pa == nil {
+				b.empty(out, n, d, &st)
+			}
+			break
+		}
 		if pa == nil {
 			return nil
 		}
 		out.path = pa
 		b.look(out, n, d, &st)
 	}
-	b.effects(out, n, d, &st)
+	if !b.measure {
+		b.effects(out, n, d, &st)
+	}
+	if b.hits && !b.clipping && st.pointer == "bounding-box" {
+		out.hit = hitBox
+	}
 	out.m = b.transform(out, n, d)
 	return out
 }
@@ -488,10 +512,63 @@ func svgPasses(n *html.Node) bool {
 	return true
 }
 
+// place returns where an <svg> in another puts its viewport.
+func (b *svgBuild) place(n *html.Node, d *svgDecls, st *svgState) (x, y, w, h float64) {
+	x, _ = b.length(n, st, d.value(n, "x"), b.vw)
+	y, _ = b.length(n, st, d.value(n, "y"), b.vh)
+	w, wok := b.length(n, st, d.value(n, "width"), b.vw)
+	h, hok := b.length(n, st, d.value(n, "height"), b.vh)
+	if !wok {
+		w = b.vw // auto: 100%
+	}
+	if !hok {
+		h = b.vh
+	}
+	return x, y, w, h
+}
+
+// rect gives out the box its x, y, width and height give an element, for
+// measures.
+func (b *svgBuild) rect(out *svgNode, n *html.Node, d *svgDecls, st *svgState) {
+	x, _ := b.length(n, st, d.value(n, "x"), b.vw)
+	y, _ := b.length(n, st, d.value(n, "y"), b.vh)
+	w, _ := b.length(n, st, d.value(n, "width"), b.vw)
+	h, _ := b.length(n, st, d.value(n, "height"), b.vh)
+	w, h = max(w, 0), max(h, 0)
+	out.box, out.hasBox = frect{x, y, x + w, y + h}, 1
+	if w == 0 || h == 0 {
+		out.hasBox = -1
+	}
+}
+
+// empty gives out the box of a shape without a path: it has a place, but
+// doesn't count for what it is in.
+func (b *svgBuild) empty(out *svgNode, n *html.Node, d *svgDecls, st *svgState) {
+	switch n.Data {
+	case "rect":
+		b.rect(out, n, d, st)
+		if r := out.box; r.w() > 0 || r.h() > 0 { // (one it has a length by)
+			var p pen
+			p.svgRect(r.x0, r.y0, r.w(), r.h(), 0, 0)
+			out.path = &p.path
+		}
+	case "circle", "ellipse":
+		x, _ := b.length(n, st, d.value(n, "cx"), b.vw)
+		y, _ := b.length(n, st, d.value(n, "cy"), b.vh)
+		var rx, ry float64
+		if n.Data == "ellipse" {
+			rx, _ = b.length(n, st, d.value(n, "rx"), b.vw)
+			ry, _ = b.length(n, st, d.value(n, "ry"), b.vh)
+			rx, ry = max(rx, 0), max(ry, 0)
+		}
+		out.box, out.hasBox = frect{x - rx, y - ry, x + rx, y + ry}, -1
+	}
+}
+
 // viewport gives out the content of an <svg> or <symbol> as a viewport of
 // w×h user units at (x, y).
 func (b *svgBuild) viewport(out *svgNode, n *html.Node, d *svgDecls, x, y, w, h float64, st svgState, depth int) bool {
-	if !(w > 0) || !(h > 0) {
+	if (!(w > 0) || !(h > 0)) && !b.measure {
 		return false
 	}
 	in := b.child()
@@ -509,6 +586,11 @@ func (b *svgBuild) viewport(out *svgNode, n *html.Node, d *svgDecls, x, y, w, h 
 // use gives out the content of the element a <use> references.
 func (b *svgBuild) use(out *svgNode, n *html.Node, d *svgDecls, st svgState, depth int) bool {
 	ref, rb := b.lookup(svgHref(n))
+	x, _ := b.length(n, &st, d.value(n, "x"), b.vw)
+	y, _ := b.length(n, &st, d.value(n, "y"), b.vh)
+	if b.measure { // (an empty one is where it puts its content)
+		out.box = frect{x, y, x, y}
+	}
 	if ref == nil || b.refs[ref] || containsElement(ref, n) {
 		return false
 	}
@@ -516,9 +598,8 @@ func (b *svgBuild) use(out *svgNode, n *html.Node, d *svgDecls, st svgState, dep
 	defer delete(b.refs, ref)
 	in := rb.child()
 	in.used++
-	in.vw, in.vh, in.clipping, in.refs, in.n = b.vw, b.vh, b.clipping, b.refs, b.n
-	x, _ := b.length(n, &st, d.value(n, "x"), b.vw)
-	y, _ := b.length(n, &st, d.value(n, "y"), b.vh)
+	in.hits = b.hits
+	in.vw, in.vh, in.clipping, in.measure, in.refs, in.n = b.vw, b.vh, b.clipping, b.measure, b.refs, b.n
 	k := b.node(n)
 	k.m = svgMatrix{1, 0, 0, 1, x, y}
 	if ref.Data != "symbol" && ref.Data != "svg" {
@@ -613,6 +694,9 @@ func (b *svgBuild) byID(id string) *html.Node {
 	return nil
 }
 
+// laid tells whether the resource n is laid out: it works then only.
+func (b *svgBuild) laid(n *html.Node) bool { return b.s.Laid == nil || b.s.Laid(n) }
+
 // url returns the element a url(#id) value references, of one of the tags,
 // and what follows it.
 func (b *svgBuild) url(v string) (id, rest string, ok bool) {
@@ -652,7 +736,7 @@ func (b *svgBuild) resource(v string, tags ...string) *html.Node {
 		return nil
 	}
 	n := b.byID(id)
-	if n == nil {
+	if n == nil || tags[0] != "filter" && !b.laid(n) {
 		return nil
 	}
 	for _, t := range tags {
@@ -775,6 +859,11 @@ func (b *svgBuild) diagonal() float64 { return math.Hypot(b.vw, b.vh) / math.Sqr
 // look resolves how the shape of out is painted.
 func (b *svgBuild) look(out *svgNode, n *html.Node, d *svgDecls, st *svgState) {
 	l := &out.look
+	if b.hits && !b.clipping {
+		out.hit = st.hit(n.Data != "line")
+		l.evenOdd, l.line, l.fixed = st.evenOdd, st.line, d.get("vector-effect") == "non-scaling-stroke"
+		return
+	}
 	if b.clipping {
 		if !st.hidden {
 			l.fill.c = color.NRGBA{A: 255}
@@ -837,7 +926,7 @@ func (b *svgBuild) ink(k svgInk, st *svgState, opacity float64) svgPaint {
 			return q
 		}
 	case inkRef:
-		if n := k.by.byID(k.ref); n != nil {
+		if n := k.by.byID(k.ref); n != nil && k.by.laid(n) {
 			switch n.Data {
 			case "linearGradient", "radialGradient":
 				g, solid, ok := k.by.gradient(n)
@@ -1042,6 +1131,14 @@ func (b *svgBuild) effects(out *svgNode, n *html.Node, d *svgDecls, st *svgState
 		if v := d.get("clip-path"); v != "" && v != "none" {
 			if fx.clip = b.clipPath(n, v); fx.clip != nil {
 				out.fx = &fx
+			}
+		}
+		return
+	}
+	if b.hits {
+		if v := d.get("clip-path"); v != "" && v != "none" {
+			if c := b.clipPath(n, v); c != nil {
+				out.fx = &svgFX{clip: c}
 			}
 		}
 		return
@@ -1550,6 +1647,8 @@ func (b *svgBuild) style(n *html.Node, d *svgDecls, st *svgState) {
 			st.clipOdd = v == "evenodd"
 		case "visibility":
 			st.hidden = v == "hidden" || v == "collapse"
+		case "pointer-events":
+			st.pointer = v
 		case "shape-rendering":
 			st.crisp = v == "crispedges" || v == "crispEdges" || v == "optimizeSpeed" || v == "optimizespeed"
 		case "image-rendering":
@@ -1627,7 +1726,9 @@ func (b *svgBuild) inkOf(v string, current color.NRGBA, k *svgInk) {
 		*k = ref
 		return
 	}
-	if c, ok := b.color(v, current); ok {
+	if b.measure || b.hits { // (any color will do)
+		*k = svgInk{kind: inkColor, c: color.NRGBA{A: 255}}
+	} else if c, ok := b.color(v, current); ok {
 		*k = svgInk{kind: inkColor, c: c}
 	}
 }

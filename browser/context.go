@@ -305,7 +305,8 @@ type docState struct {
 	shadowHosts                    nodeMap[*html.Node]
 	mutationVersion                int
 	layoutCache                    *layoutState
-	viewportSeen                   [2]float64 // the viewport size the rendering update last saw (viewportChanged)
+	svgDrawings                    map[*html.Node]*svgDrawing // by their <svg>
+	viewportSeen                   [2]float64                 // the viewport size the rendering update last saw (viewportChanged)
 	viewportKnown                  bool
 	viewportQueued                 bool
 	framesCheckQueued              bool                      // a check of the child frames' viewports is queued

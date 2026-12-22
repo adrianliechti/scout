@@ -1,6 +1,5 @@
-2	s2 0 104 100 40 |      | 0 0 0 0 0 | 10px 10px 16px 20px 1 2 0px none none auto
-3	s3 0 104 100 40 |      | 0 0 0 0 0 | auto auto 10px 20px 1 2 0px none none auto
-4	s4 0 104 100 40 |      | 0 0 0 0 0 | 20px 10px 16px 20px 1 2 0px none none auto
+3	s3 40 106 22.25 22 |      | 0 0 0 0 0 | auto auto 10px 20px 1 2 0px none none auto
+4	s4 60 104 40 20 |      | 0 0 0 0 0 | 20px 10px 16px 20px 1 2 0px none none auto
 5	s5 0 0 0 0 | 0 0 0 0 body | 0 0 0 0 0 | auto auto 16px 20px 1 2 0px none none auto
 9	i1 0 282 287 43 | 144 22 0 141 body | 136 18 4 136 18 | 135.5px 15.5px 13.3333px normal 1 2 0px none none auto
 10	i2 295 286 26 26 | 13 13 148 143 body | 13 13 0 13 13 | 13px 13px 13.3333px normal 1 2 3px none none auto

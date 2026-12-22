@@ -2,8 +2,8 @@
   'use strict';
   // SVG DOM: typed attribute reflection (SVGAnimated*), SVGLength/SVGAngle/
   // SVGNumber/SVGRect/SVGPreserveAspectRatio, the SVG list interfaces, and
-  // geometry (getBBox, getCTM, path length) computed from attributes. The
-  // element classes come from svg.go. Implemented from SVG 2 and Geometry
+  // geometry (getBBox, getCTM, path length) from the drawing (svg_geom.go).
+  // The element classes come from svg.go. Implemented from SVG 2 and Geometry
   // Interfaces Level 1.
   const G = globalThis;
   if (typeof SVGElement !== 'function' || typeof DOMMatrix !== 'function' || typeof DOMPoint !== 'function') return;
@@ -154,25 +154,6 @@
       if (v != null) size = v;
     }
     return size;
-  };
-  // inheritedProp reads an inheritable presentation property.
-  const inheritedProp = (el, prop, def) => {
-    for (let p = el; p && p.nodeType === 1; p = p.parentNode) {
-      const s = styleValue(p, prop);
-      if (s) return s.trim();
-      if (isSVG(p)) {
-        const a = attr(p, prop);
-        if (a != null && a.trim() !== '' && a.trim() !== 'inherit') return a.trim();
-      }
-    }
-    return def;
-  };
-  const isHidden = (el) => {
-    for (let p = el; p && p.nodeType === 1; p = p.parentNode) {
-      if (styleValue(p, 'display').trim() === 'none') return true;
-      if (isSVG(p) && (attr(p, 'display') || '').trim() === 'none') return true;
-    }
-    return false;
   };
   const viewportOf = (el) => {
     for (let p = el.parentNode; p && p.nodeType === 1; p = p.parentNode) {
@@ -1063,474 +1044,40 @@
     m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
     m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
   ];
-  const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
-  const transformOf = (el) => {
-    const t = parseTransforms(attr(el, 'transform'));
-    let m = ID;
-    if (t) for (const [, v] of t) m = mul(m, v);
-    return m;
-  };
-  // Boxes are [minX, minY, maxX, maxY] or null for no geometry.
-  const addPoint = (b, x, y) => {
-    if (!b) return [x, y, x, y];
-    if (x < b[0]) b[0] = x;
-    if (y < b[1]) b[1] = y;
-    if (x > b[2]) b[2] = x;
-    if (y > b[3]) b[3] = y;
-    return b;
-  };
-  const union = (a, b) => (!b ? a : !a ? b.slice() : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
-  const transformBox = (b, m) => {
-    if (!b) return null;
-    let r = null;
-    for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) {
-      const p = apply(m, x, y);
-      r = addPoint(r, p[0], p[1]);
-    }
-    return r;
-  };
-  const num = (el, name, dir, def) => lengthValue(el, name, dir, def || '0');
-
-  // Path data: absolute segments { t: 'L'|'C'|'Q'|'A'|'M', ... }.
-  const parsePath = (d) => {
-    const segs = [];
-    if (d == null) return segs;
-    const s = String(d), n = s.length;
-    let i = 0;
-    const skip = () => { while (i < n && isWs(s[i])) i++; };
-    const sep = () => { skip(); if (s[i] === ',') { i++; skip(); } };
-    const number = () => {
-      sep();
-      NUM.lastIndex = i;
-      const m = NUM.exec(s);
-      if (!m) return null;
-      i = NUM.lastIndex;
-      return Number(m[0]);
-    };
-    const flag = () => {
-      sep();
-      const c = s[i];
-      if (c === '0' || c === '1') { i++; return c === '1'; }
-      return null;
-    };
-    let x = 0, y = 0, sx = 0, sy = 0, cmd = '', prevCtrl = null, prevCmd = '';
-    skip();
-    while (i < n) {
-      const c = s[i];
-      if (/[MmZzLlHhVvCcSsQqTtAa]/.test(c)) {
-        cmd = c; i++;
-      } else if (cmd === '' || cmd === 'Z' || cmd === 'z') {
-        break;
-      } else if (cmd === 'M') cmd = 'L';
-      else if (cmd === 'm') cmd = 'l';
-      if (segs.length === 0 && cmd !== 'M' && cmd !== 'm') break;
-      const rel = cmd === cmd.toLowerCase();
-      const ox = rel ? x : 0, oy = rel ? y : 0;
-      const up = cmd.toUpperCase();
-      let ctrl = null;
-      if (up === 'Z') {
-        segs.push({ t: 'L', x0: x, y0: y, x: sx, y: sy, close: true });
-        x = sx; y = sy;
-      } else if (up === 'M' || up === 'L' || up === 'T') {
-        const a = number(), b = a === null ? null : number();
-        if (b === null) break;
-        const nx = a + ox, ny = b + oy;
-        if (up === 'M') { segs.push({ t: 'M', x: nx, y: ny }); sx = nx; sy = ny; }
-        else if (up === 'L') segs.push({ t: 'L', x0: x, y0: y, x: nx, y: ny });
-        else {
-          const cx = prevCtrl && (prevCmd === 'Q' || prevCmd === 'T') ? 2 * x - prevCtrl[0] : x;
-          const cy = prevCtrl && (prevCmd === 'Q' || prevCmd === 'T') ? 2 * y - prevCtrl[1] : y;
-          segs.push({ t: 'Q', x0: x, y0: y, x1: cx, y1: cy, x: nx, y: ny });
-          ctrl = [cx, cy];
-        }
-        x = nx; y = ny;
-      } else if (up === 'H' || up === 'V') {
-        const a = number();
-        if (a === null) break;
-        const nx = up === 'H' ? a + ox : x, ny = up === 'V' ? a + oy : y;
-        segs.push({ t: 'L', x0: x, y0: y, x: nx, y: ny });
-        x = nx; y = ny;
-      } else if (up === 'C' || up === 'S' || up === 'Q') {
-        const want = up === 'C' ? 6 : 4;
-        const v = [];
-        for (let k = 0; k < want; k++) {
-          const a = number();
-          if (a === null) break;
-          v.push(a + (k % 2 === 0 ? ox : oy));
-        }
-        if (v.length < want) break;
-        if (up === 'C') {
-          segs.push({ t: 'C', x0: x, y0: y, x1: v[0], y1: v[1], x2: v[2], y2: v[3], x: v[4], y: v[5] });
-          ctrl = [v[2], v[3]];
-        } else if (up === 'S') {
-          const cx = prevCtrl && (prevCmd === 'C' || prevCmd === 'S') ? 2 * x - prevCtrl[0] : x;
-          const cy = prevCtrl && (prevCmd === 'C' || prevCmd === 'S') ? 2 * y - prevCtrl[1] : y;
-          segs.push({ t: 'C', x0: x, y0: y, x1: cx, y1: cy, x2: v[0], y2: v[1], x: v[2], y: v[3] });
-          ctrl = [v[0], v[1]];
-        } else {
-          segs.push({ t: 'Q', x0: x, y0: y, x1: v[0], y1: v[1], x: v[2], y: v[3] });
-          ctrl = [v[0], v[1]];
-        }
-        x = v[want - 2]; y = v[want - 1];
-      } else if (up === 'A') {
-        const rx = number(), ry = rx === null ? null : number(), phi = ry === null ? null : number();
-        const fa = phi === null ? null : flag(), fs = fa === null ? null : flag();
-        const ex = fs === null ? null : number(), ey = ex === null ? null : number();
-        if (ey === null) break;
-        const nx = ex + ox, ny = ey + oy;
-        if (rx === 0 || ry === 0) segs.push({ t: 'L', x0: x, y0: y, x: nx, y: ny });
-        else if (nx !== x || ny !== y) segs.push(arcSegment(x, y, rx, ry, phi, fa, fs, nx, ny));
-        x = nx; y = ny;
-      }
-      prevCtrl = ctrl;
-      prevCmd = up;
-      sep();
-    }
-    return segs;
-  };
-  // arcSegment converts an endpoint-parameterized arc to center form.
-  const arcSegment = (x1, y1, rx, ry, phiDeg, fa, fs, x2, y2) => {
-    rx = Math.abs(rx); ry = Math.abs(ry);
-    const phi = rad(phiDeg), cos = Math.cos(phi), sin = Math.sin(phi);
-    const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
-    const xp = cos * dx + sin * dy, yp = -sin * dx + cos * dy;
-    const lambda = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry);
-    if (lambda > 1) { const k = Math.sqrt(lambda); rx *= k; ry *= k; }
-    const numr = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp;
-    const den = rx * rx * yp * yp + ry * ry * xp * xp;
-    let coef = den === 0 ? 0 : Math.sqrt(Math.max(0, numr / den));
-    if (fa === fs) coef = -coef;
-    const cxp = (coef * rx * yp) / ry, cyp = (-coef * ry * xp) / rx;
-    const cx = cos * cxp - sin * cyp + (x1 + x2) / 2, cy = sin * cxp + cos * cyp + (y1 + y2) / 2;
-    const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-    const ux = (xp - cxp) / rx, uy = (yp - cyp) / ry;
-    const th1 = angle(1, 0, ux, uy);
-    let dth = angle(ux, uy, (-xp - cxp) / rx, (-yp - cyp) / ry);
-    if (!fs && dth > 0) dth -= 2 * Math.PI;
-    else if (fs && dth < 0) dth += 2 * Math.PI;
-    return { t: 'A', x0: x1, y0: y1, x: x2, y: y2, cx, cy, rx, ry, cos, sin, th1, dth };
-  };
-  const arcPoint = (s, th) => {
-    const ct = Math.cos(th), st = Math.sin(th);
-    return [s.cx + s.rx * ct * s.cos - s.ry * st * s.sin, s.cy + s.rx * ct * s.sin + s.ry * st * s.cos];
-  };
-  const segPoint = (s, t) => {
-    const u = 1 - t;
-    switch (s.t) {
-      case 'L': return [s.x0 + (s.x - s.x0) * t, s.y0 + (s.y - s.y0) * t];
-      case 'Q': return [u * u * s.x0 + 2 * u * t * s.x1 + t * t * s.x, u * u * s.y0 + 2 * u * t * s.y1 + t * t * s.y];
-      case 'C': return [
-        u * u * u * s.x0 + 3 * u * u * t * s.x1 + 3 * u * t * t * s.x2 + t * t * t * s.x,
-        u * u * u * s.y0 + 3 * u * u * t * s.y1 + 3 * u * t * t * s.y2 + t * t * t * s.y,
-      ];
-      case 'A': return arcPoint(s, s.th1 + s.dth * t);
-    }
-    return [s.x, s.y];
-  };
-  const quadRoots = (a, b, c) => {
-    if (Math.abs(a) < 1e-12) return Math.abs(b) < 1e-12 ? [] : [-c / b];
-    const disc = b * b - 4 * a * c;
-    if (disc < 0) return [];
-    const r = Math.sqrt(disc);
-    return [(-b + r) / (2 * a), (-b - r) / (2 * a)];
-  };
-  const segBox = (b, s) => {
-    if (s.t === 'M') return addPoint(b, s.x, s.y);
-    b = addPoint(b, s.x0, s.y0);
-    b = addPoint(b, s.x, s.y);
-    const ts = [];
-    if (s.t === 'Q') {
-      for (const [p0, p1, p2] of [[s.x0, s.x1, s.x], [s.y0, s.y1, s.y]]) {
-        const d = p0 - 2 * p1 + p2;
-        if (d !== 0) ts.push((p0 - p1) / d);
-      }
-    } else if (s.t === 'C') {
-      for (const [p0, p1, p2, p3] of [[s.x0, s.x1, s.x2, s.x], [s.y0, s.y1, s.y2, s.y]]) {
-        ts.push(...quadRoots(p3 - 3 * p2 + 3 * p1 - p0, 2 * (p2 - 2 * p1 + p0), p1 - p0));
-      }
-    } else if (s.t === 'A') {
-      const cands = [Math.atan2(-s.ry * s.sin, s.rx * s.cos), Math.atan2(s.ry * s.cos, s.rx * s.sin)];
-      for (const c of cands) {
-        for (const th of [c, c + Math.PI]) {
-          let d = th - s.th1;
-          const sweep = Math.abs(s.dth);
-          d = s.dth >= 0 ? d : -d;
-          d = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-          if (d <= sweep) ts.push(d / sweep);
-        }
-      }
-    }
-    for (const t of ts) {
-      if (t > 0 && t < 1) { const p = segPoint(s, t); b = addPoint(b, p[0], p[1]); }
-    }
-    return b;
-  };
-  // Flattened polylines for length measurement.
-  const STEPS = 512;
-  const flatten = (segs) => {
-    const pieces = []; // [x0, y0, x1, y1, len]
-    for (const s of segs) {
-      if (s.t === 'M') continue;
-      const n = s.t === 'L' ? 1 : STEPS;
-      let prev = [s.x0, s.y0];
-      for (let k = 1; k <= n; k++) {
-        const p = k === n ? [s.x, s.y] : segPoint(s, k / n);
-        pieces.push([prev[0], prev[1], p[0], p[1], Math.hypot(p[0] - prev[0], p[1] - prev[1])]);
-        prev = p;
-      }
-    }
-    return pieces;
-  };
-  const shapeSegments = (el) => {
-    const L = (x0, y0, x, y) => ({ t: 'L', x0, y0, x, y });
-    switch (el.localName) {
-      case 'path': return parsePath(attr(el, 'd'));
-      case 'line': {
-        const x1 = num(el, 'x1', 'x'), y1 = num(el, 'y1', 'y'), x2 = num(el, 'x2', 'x'), y2 = num(el, 'y2', 'y');
-        return [{ t: 'M', x: x1, y: y1 }, L(x1, y1, x2, y2)];
-      }
-      case 'polyline': case 'polygon': {
-        const pts = KINDS.point.parse(attr(el, 'points')).map((p) => { const st = PT.get(p); return [st.x, st.y]; });
-        if (!pts.length) return [];
-        const segs = [{ t: 'M', x: pts[0][0], y: pts[0][1] }];
-        for (let i = 1; i < pts.length; i++) segs.push(L(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
-        if (el.localName === 'polygon' && pts.length > 1) segs.push(L(pts[pts.length - 1][0], pts[pts.length - 1][1], pts[0][0], pts[0][1]));
-        return segs;
-      }
-      case 'rect': {
-        const x = num(el, 'x', 'x'), y = num(el, 'y', 'y'), w = num(el, 'width', 'x'), h = num(el, 'height', 'y');
-        if (!(w > 0 && h > 0)) return [];
-        let rx = parseLength(attr(el, 'rx')) ? num(el, 'rx', 'x') : null;
-        let ry = parseLength(attr(el, 'ry')) ? num(el, 'ry', 'y') : null;
-        if (rx === null) rx = ry === null ? 0 : ry;
-        if (ry === null) ry = rx;
-        rx = Math.max(0, Math.min(rx, w / 2)); ry = Math.max(0, Math.min(ry, h / 2));
-        if (!rx || !ry) {
-          return [{ t: 'M', x, y }, L(x, y, x + w, y), L(x + w, y, x + w, y + h), L(x + w, y + h, x, y + h), L(x, y + h, x, y)];
-        }
-        const A = (x0, y0, x1, y1) => arcSegment(x0, y0, rx, ry, 0, false, true, x1, y1);
-        return [{ t: 'M', x: x + rx, y }, L(x + rx, y, x + w - rx, y), A(x + w - rx, y, x + w, y + ry),
-          L(x + w, y + ry, x + w, y + h - ry), A(x + w, y + h - ry, x + w - rx, y + h),
-          L(x + w - rx, y + h, x + rx, y + h), A(x + rx, y + h, x, y + h - ry), L(x, y + h - ry, x, y + ry), A(x, y + ry, x + rx, y)];
-      }
-      case 'circle': case 'ellipse': {
-        const cx = num(el, 'cx', 'x'), cy = num(el, 'cy', 'y');
-        let rx, ry;
-        if (el.localName === 'circle') rx = ry = num(el, 'r', '');
-        else {
-          rx = parseLength(attr(el, 'rx')) ? num(el, 'rx', 'x') : null;
-          ry = parseLength(attr(el, 'ry')) ? num(el, 'ry', 'y') : null;
-          if (rx === null) rx = ry === null ? 0 : ry;
-          if (ry === null) ry = rx;
-        }
-        if (!(rx > 0 && ry > 0)) return [];
-        const A = (x0, y0, x1, y1) => arcSegment(x0, y0, rx, ry, 0, false, true, x1, y1);
-        return [{ t: 'M', x: cx + rx, y: cy }, A(cx + rx, cy, cx, cy + ry), A(cx, cy + ry, cx - rx, cy),
-          A(cx - rx, cy, cx, cy - ry), A(cx, cy - ry, cx + rx, cy)];
-      }
-    }
-    return [];
-  };
-  const NON_RENDERED = new Set(['defs', 'title', 'desc', 'metadata', 'linearGradient', 'radialGradient', 'pattern',
-    'clipPath', 'mask', 'marker', 'symbol', 'style', 'script', 'filter', 'stop', 'view', 'switch']);
-  // ownBox computes an element's bounding box in its user space, without
-  // its own transform. depth bounds <use> recursion.
-  const ownBox = (el, depth) => {
-    if (!isSVG(el)) return null;
-    switch (el.localName) {
-      case 'rect': case 'image': case 'foreignObject': {
-        const x = num(el, 'x', 'x'), y = num(el, 'y', 'y');
-        const w = Math.max(0, num(el, 'width', 'x')), h = Math.max(0, num(el, 'height', 'y'));
-        if (el.localName === 'image' && !(w > 0 && h > 0)) return null;
-        return [x, y, x + w, y + h];
-      }
-      case 'circle': case 'ellipse': {
-        const segs = shapeSegments(el);
-        if (!segs.length) {
-          const cx = num(el, 'cx', 'x'), cy = num(el, 'cy', 'y');
-          return [cx, cy, cx, cy];
-        }
-        const cx = num(el, 'cx', 'x'), cy = num(el, 'cy', 'y');
-        const s = segs[1];
-        return [cx - s.rx, cy - s.ry, cx + s.rx, cy + s.ry];
-      }
-      case 'line': case 'polyline': case 'polygon': case 'path': {
-        let b = null;
-        for (const s of shapeSegments(el)) b = segBox(b, s);
-        return b;
-      }
-      case 'text': case 'tspan': case 'textPath':
-        return textBox(el);
-      case 'switch':
-        return null;
-      case 'use': {
-        if (depth > 16) return null;
-        const id = (animatedHref(el).baseVal || '').replace(/^#/, '');
-        const ref = id && el.ownerDocument ? el.ownerDocument.getElementById(id) : null;
-        if (!ref || ref === el || ref.contains(el)) return null;
-        const b = transformBox(ownBox(ref, depth + 1), transformOf(ref));
-        return transformBox(b, [1, 0, 0, 1, num(el, 'x', 'x'), num(el, 'y', 'y')]);
-      }
-    }
-    return childrenBox(el, depth);
-  };
-  const childrenBox = (el, depth) => {
-    let b = null;
-    for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
-      if (!isSVG(c) || NON_RENDERED.has(c.localName) && c.localName !== 'switch' || isHiddenSelf(c)) continue;
-      let m = transformOf(c);
-      if (c.localName === 'svg') m = mul(m, mul([1, 0, 0, 1, num(c, 'x', 'x'), num(c, 'y', 'y')], viewBoxTransform(c)));
-      b = union(b, transformBox(ownBox(c, depth), m));
-    }
-    return b;
-  };
-  const isHiddenSelf = (el) => styleValue(el, 'display').trim() === 'none' || (attr(el, 'display') || '').trim() === 'none';
-  const viewBoxTransform = (svg) => {
-    const vb = parseViewBox(attr(svg, 'viewBox'));
-    if (!vb || !(vb[2] > 0 && vb[3] > 0)) return ID;
-    const w = lengthValue(svg, 'width', 'x', '100%'), h = lengthValue(svg, 'height', 'y', '100%');
-    let sx = w / vb[2], sy = h / vb[3];
-    const par = parsePAR(attr(svg, 'preserveAspectRatio'));
-    let tx = -vb[0] * sx, ty = -vb[1] * sy;
-    if (par.align !== 1) {
-      const s = par.meetOrSlice === 2 ? Math.max(sx, sy) : Math.min(sx, sy);
-      sx = sy = s;
-      tx = -vb[0] * s; ty = -vb[1] * s;
-      const name = ALIGNS[par.align];
-      const fx = name.includes('xMid') ? 0.5 : name.includes('xMax') ? 1 : 0;
-      const fy = name.includes('YMid') ? 0.5 : name.includes('YMax') ? 1 : 0;
-      tx += (w - vb[2] * s) * fx; ty += (h - vb[3] * s) * fy;
-    }
-    return [sx, 0, 0, sy, tx, ty];
-  };
-  const toSVGRect = (b) => (b ? newRect(b[0], b[1], b[2] - b[0], b[3] - b[1]) : newRect(0, 0, 0, 0));
 
   // ---------------------------------------------------------------- text
-  // Fallback metrics: 0.6em advances, 1em for wide (CJK, emoji) glyphs; a
-  // line box from 0.8em above the baseline to 0.2em below.
-  const wide = (cp) => cp >= 0x2e80 || (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2600 && cp <= 0x27bf);
-  // textLayout lays out the glyphs of the <text> element containing el.
-  const textRoot = (el) => {
-    for (let p = el; p && isSVG(p); p = p.parentNode) if (p.localName === 'text') return p;
-    return el;
-  };
-  const lengthsOf = (el, name, dir) => {
-    const s = attr(el, name);
-    if (s == null) return [];
-    const out = [];
-    for (const part of String(s).trim().split(/[\s,]+/)) {
-      const l = parseLength(part);
-      if (!l) return [];
-      out.push(toUser(l.unit, l.v, el, dir));
+  // charsOf returns the characters of a text (or clusters of them) as it is
+  // laid out; m throws for an index beyond them.
+  const charsOf = (el) => {
+    const v = N.svgChars(el) || [], out = [];
+    for (let i = 0; i < v.length; i += 8) {
+      out.push({ units: v[i], hidden: v[i + 7] === 1, back: v[i + 7] === 2, x: v[i + 1], y: v[i + 2], adv: v[i + 3], angle: v[i + 4], up: v[i + 5], down: v[i + 6] });
     }
     return out;
   };
-  const textLayout = (root) => {
-    const glyphs = [];
-    let pendingSpace = false, started = false;
-    const walk = (el) => {
-      if (isHiddenSelf(el)) return;
-      const fs = fontSizeOf(el);
-      const pos = { el, x: lengthsOf(el, 'x', 'x'), y: lengthsOf(el, 'y', 'y'), dx: lengthsOf(el, 'dx', 'x'), dy: lengthsOf(el, 'dy', 'y'), n: 0 };
-      for (let c = el.firstChild; c; c = c.nextSibling) {
-        if (c.nodeType === 3 || c.nodeType === 4) {
-          for (const ch of String(c.data)) {
-            if (isWs(ch)) { pendingSpace = started; continue; }
-            if (pendingSpace) { glyphs.push({ ch: ' ', el, fs, pos: null, owners: owners(el) }); pendingSpace = false; }
-            glyphs.push({ ch, el, fs, pos, owners: owners(el) });
-            started = true;
-          }
-        } else if (isSVGTag(c, 'tspan', 'textPath', 'a')) walk(c);
-      }
-    };
-    const owners = (el) => {
-      const s = new Set();
-      for (let p = el; p && p !== root.parentNode; p = p.parentNode) s.add(p);
-      return s;
-    };
-    walk(root);
-    let x = 0, y = 0;
-    const chunks = [];
-    let chunk = null;
-    for (const g of glyphs) {
-      const cp = g.ch.codePointAt(0);
-      g.adv = (wide(cp) ? 1 : 0.6) * g.fs;
-      g.units = g.ch.length;
-      let abs = false;
-      if (g.pos) {
-        const p = g.pos, k = p.n++;
-        if (k < p.x.length) { x = p.x[k]; abs = true; }
-        if (k < p.y.length) y = p.y[k];
-        if (k < p.dx.length) x += p.dx[k];
-        if (k < p.dy.length) y += p.dy[k];
-      }
-      if (abs || !chunk) { chunk = { glyphs: [], start: x }; chunks.push(chunk); }
-      g.x = x; g.y = y;
-      x += g.adv;
-      chunk.glyphs.push(g);
-    }
-    const anchor = inheritedProp(root, 'text-anchor', 'start');
-    for (const c of chunks) {
-      if (!c.glyphs.length) continue;
-      const last = c.glyphs[c.glyphs.length - 1];
-      const width = last.x + last.adv - c.glyphs[0].x;
-      const shift = anchor === 'middle' ? -width / 2 : anchor === 'end' ? -width : 0;
-      for (const g of c.glyphs) g.x += shift;
-    }
-    return glyphs;
-  };
-  const ownedGlyphs = (el) => {
-    if (!el.isConnected || isHidden(el)) return [];
-    return textLayout(textRoot(el)).filter((g) => g.owners.has(el));
-  };
-  const textBox = (el) => {
-    let b = null;
-    for (const g of ownedGlyphs(el)) {
-      b = addPoint(b, g.x, g.y - 0.8 * g.fs);
-      b = addPoint(b, g.x + g.adv, g.y + 0.2 * g.fs);
-    }
-    return b;
-  };
-  const charCount = (el) => ownedGlyphs(el).reduce((n, g) => n + g.units, 0);
-  // glyphsInRange returns the glyphs overlapping UTF-16 range [from, to).
-  const glyphsInRange = (glyphs, from, to) => {
+  const unitsOf = (chars) => chars.reduce((n, c) => n + c.units, 0);
+  // charsIn returns the characters that overlap the UTF-16 range [from, to).
+  const charsIn = (chars, from, to) => {
     const out = [];
     let i = 0;
-    for (const g of glyphs) {
-      if (i < to && i + g.units > from) out.push(g);
-      i += g.units;
+    for (const c of chars) {
+      if (i < to && i + c.units > from) out.push(c);
+      i += c.units;
     }
     return out;
   };
-  const glyphAt = (el, i, m) => {
-    const glyphs = ownedGlyphs(el);
-    const n = glyphs.reduce((k, g) => k + g.units, 0);
+  const charAt = (el, i, m) => {
+    const chars = charsOf(el), n = unitsOf(chars);
     i = Number(i) >>> 0;
     if (i >= n) throw indexError(i, n, `Failed to execute '${m}' on 'SVGTextContentElement': `, 'charnum');
-    return glyphsInRange(glyphs, i, i + 1)[0];
+    return charsIn(chars, i, i + 1)[0];
   };
-
-  // ---------------------------------------------------------------- CTM
-  const ctm = (el, screen) => {
-    if (!el.isConnected) return newMatrix(ID);
-    let m = el.localName === 'svg' ? ID : transformOf(el);
-    let outer = el.localName === 'svg' ? el : null;
-    for (let p = el.parentNode; p && isSVG(p); p = p.parentNode) {
-      if (p.localName === 'svg') {
-        m = mul(viewBoxTransform(p), m);
-        outer = p;
-        if (!screen) break;
-        if (viewportOf(p)) m = mul([1, 0, 0, 1, num(p, 'x', 'x'), num(p, 'y', 'y')], m);
-        m = mul(transformOf(p), m);
-        continue;
-      }
-      m = mul(transformOf(p), m);
-    }
-    if (screen && outer && typeof outer.getBoundingClientRect === 'function') {
-      const r = outer.getBoundingClientRect();
-      m = mul([1, 0, 0, 1, r.left, r.top], m);
-    }
-    return newMatrix(m);
+  // charPoint maps a point of a character's cell, x along and y down its
+  // baseline, to the text's space.
+  const charPoint = (c, x, y) => {
+    if (c.hidden) return [0, 0];
+    const a = rad(c.angle), cos = Math.cos(a), sin = Math.sin(a);
+    return [c.x + cos * x - sin * y, c.y + sin * x + cos * y];
   };
 
   // ---------------------------------------------------------------- interfaces
@@ -1581,64 +1128,27 @@
   const GE = SVGGraphicsElement.prototype;
   transformProp('SVGGraphicsElement', 'transform');
   testsProps('SVGGraphicsElement');
-  method(GE, 'getBBox', function () { return toSVGRect(ownBox(this, 0)); });
-  method(GE, 'getCTM', function () { return ctm(this, false); });
-  method(GE, 'getScreenCTM', function () { return ctm(this, true); });
+  method(GE, 'getBBox', function () { const b = N.svgBox(this); return b ? newRect(...b) : newRect(0, 0, 0, 0); });
+  method(GE, 'getCTM', function () { return newMatrix(N.svgMatrix(this, false) || ID); });
+  method(GE, 'getScreenCTM', function () { return newMatrix(N.svgMatrix(this, true) || ID); });
 
   // SVGGeometryElement
   const GEO = P('SVGGeometryElement');
   accessor(GEO, 'pathLength', function () { return animatedNumber(this, 'pathLength', 0, false); });
   method(GEO, 'getTotalLength', function () {
-    return flatten(shapeSegments(this)).reduce((n, p) => n + p[4], 0);
+    const l = N.svgLength(this);
+    if (l === null) throw new DOMException("Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.", 'InvalidStateError');
+    return l || 0;
   });
-  method(GEO, 'getPointAtLength', function (d) {
-    d = Number(d);
-    const segs = shapeSegments(this);
-    const pieces = flatten(segs);
-    if (!pieces.length) {
-      const m = segs.find((s) => s.t === 'M');
-      return newPoint(m ? m.x : 0, m ? m.y : 0);
-    }
-    if (!(d > 0)) return newPoint(pieces[0][0], pieces[0][1]);
-    for (const p of pieces) {
-      if (d <= p[4]) {
-        const t = p[4] ? d / p[4] : 0;
-        return newPoint(p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t);
-      }
-      d -= p[4];
-    }
-    const last = pieces[pieces.length - 1];
-    return newPoint(last[2], last[3]);
+  method(GEO, 'getPointAtLength', function (distance) {
+    const pre = "Failed to execute 'getPointAtLength' on 'SVGGeometryElement': ";
+    if (!arguments.length) throw new TypeError(pre + '1 argument required, but only 0 present.');
+    const d = Number(distance);
+    if (!Number.isFinite(d)) throw new TypeError(pre + 'The provided float value is non-finite.');
+    const p = N.svgPointAt(this, d);
+    if (!p) throw new DOMException(pre + (N.svgLength(this) === null ? 'The element is in an inactive document.' : "The element's path is empty."), 'InvalidStateError');
+    return newPoint(p[0], p[1]);
   });
-  // isPointInFill and isPointInStroke test a point of the element's user
-  // space against its flattened shape: the fill by its fill-rule (a point
-  // on an edge is in it), the stroke as the band stroke-width wide along the
-  // edges (without caps, joins or dashes).
-  const subpaths = (el) => {
-    const out = [];
-    let cur = null;
-    for (const sg of shapeSegments(el)) {
-      if (sg.t === 'M' || !cur) {
-        cur = { pts: [sg.t === 'M' ? [sg.x, sg.y] : [sg.x0, sg.y0]], closed: false };
-        out.push(cur);
-        if (sg.t === 'M') continue;
-      }
-      const n = sg.t === 'L' ? 1 : STEPS;
-      for (let k = 1; k <= n; k++) cur.pts.push(k === n ? [sg.x, sg.y] : segPoint(sg, k / n));
-      if (sg.close) cur.closed = true;
-    }
-    return out;
-  };
-  const segDist = (px, py, [ax, ay], [bx, by]) => {
-    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-    const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-  };
-  const gcs = getComputedStyle, gpv = CSSStyleDeclaration.prototype.getPropertyValue;
-  const styleOf = (el, prop) => {
-    const v = el.isConnected && gcs ? String(gpv.call(gcs.call(G, el), prop)).trim() : '';
-    return v || attr(el, prop) || '';
-  };
   const pointInit = (p, m) => {
     if (p === undefined || p === null) return [0, 0];
     if (typeof p !== 'object' && typeof p !== 'function') {
@@ -1648,31 +1158,8 @@
     for (const k of ['w', 'x', 'y', 'z']) { const v = p[k]; r[k] = v === undefined ? 0 : Number(v); }
     return [r.x, r.y];
   };
-  method(GEO, 'isPointInFill', function (point) {
-    const [px, py] = pointInit(point, 'isPointInFill');
-    const evenOdd = styleOf(this, 'fill-rule') === 'evenodd';
-    let wind = 0;
-    for (const { pts } of subpaths(this)) {
-      for (let i = 0; i < pts.length; i++) {
-        const a = pts[i], b = pts[(i + 1) % pts.length];
-        if (segDist(px, py, a, b) < 1e-9) return true;
-        if (a[1] <= py) {
-          if (b[1] > py && (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]) > 0) wind++;
-        } else if (b[1] <= py && (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]) < 0) wind--;
-      }
-    }
-    return evenOdd ? (wind & 1) === 1 : wind !== 0;
-  });
-  method(GEO, 'isPointInStroke', function (point) {
-    const [px, py] = pointInit(point, 'isPointInStroke');
-    let w = parseFloat(styleOf(this, 'stroke-width'));
-    if (!Number.isFinite(w)) w = 1;
-    for (const { pts, closed } of subpaths(this)) {
-      const n = closed ? pts.length : pts.length - 1;
-      for (let i = 0; i < n; i++) if (segDist(px, py, pts[i], pts[(i + 1) % pts.length]) <= w / 2) return true;
-    }
-    return false;
-  });
+  method(GEO, 'isPointInFill', function (point) { return N.svgHas(this, ...pointInit(point, 'isPointInFill'), false); });
+  method(GEO, 'isPointInStroke', function (point) { return N.svgHas(this, ...pointInit(point, 'isPointInStroke'), true); });
 
   lengths('SVGRectElement', [['x', 'x', '0'], ['y', 'y', '0'], ['width', 'x', '0'], ['height', 'y', '0'], ['rx', 'x', '0'], ['ry', 'y', '0']]);
   lengths('SVGCircleElement', [['cx', 'x', '0'], ['cy', 'y', '0'], ['r', '', '0']]);
@@ -1719,28 +1206,35 @@
     lengths('SVGTextContentElement', [['textLength', 'x', '0']]);
     enums('SVGTextContentElement', [['lengthAdjust', { spacing: 1, spacingAndGlyphs: 2 }, 1]]);
     constants(SVGTextContentElement, { LENGTHADJUST_UNKNOWN: 0, LENGTHADJUST_SPACING: 1, LENGTHADJUST_SPACINGANDGLYPHS: 2 });
-    method(TC, 'getNumberOfChars', function () { return charCount(this); });
-    method(TC, 'getComputedTextLength', function () { return ownedGlyphs(this).reduce((n, g) => n + g.adv, 0); });
+    const advance = (chars) => chars.reduce((n, c) => n + c.adv, 0);
+    method(TC, 'getNumberOfChars', function () { return unitsOf(charsOf(this)); });
+    method(TC, 'getComputedTextLength', function () { return f32(advance(charsOf(this))); });
     method(TC, 'getSubStringLength', function (from, count) {
-      const glyphs = ownedGlyphs(this);
-      const n = glyphs.reduce((k, g) => k + g.units, 0);
+      const chars = charsOf(this), n = unitsOf(chars);
       from = Number(from) >>> 0;
       count = Number(count) >>> 0;
       if (from >= n) throw indexError(from, n, 'Failed to execute \'getSubStringLength\' on \'SVGTextContentElement\': ', 'charnum');
-      return glyphsInRange(glyphs, from, Math.min(n, from + count)).reduce((k, g) => k + g.adv, 0);
+      return f32(advance(charsIn(chars, from, Math.min(n, from + count))));
     });
-    method(TC, 'getStartPositionOfChar', function (i) { const g = glyphAt(this, i, 'getStartPositionOfChar'); return newPoint(g.x, g.y); });
-    method(TC, 'getEndPositionOfChar', function (i) { const g = glyphAt(this, i, 'getEndPositionOfChar'); return newPoint(g.x + g.adv, g.y); });
-    method(TC, 'getExtentOfChar', function (i) { const g = glyphAt(this, i, 'getExtentOfChar'); return newRect(g.x, g.y - 0.8 * g.fs, g.adv, g.fs); });
-    method(TC, 'getRotationOfChar', function (i) { glyphAt(this, i, 'getRotationOfChar'); return 0; });
+    method(TC, 'getStartPositionOfChar', function (i) { const c = charAt(this, i, 'getStartPositionOfChar'); return newPoint(...charPoint(c, c.back ? c.adv : 0, 0)); });
+    method(TC, 'getEndPositionOfChar', function (i) { const c = charAt(this, i, 'getEndPositionOfChar'); return newPoint(...charPoint(c, c.back ? 0 : c.adv, 0)); });
+    method(TC, 'getExtentOfChar', function (i) {
+      const c = charAt(this, i, 'getExtentOfChar');
+      const p = [charPoint(c, 0, -c.up), charPoint(c, c.adv, -c.up), charPoint(c, 0, c.down), charPoint(c, c.adv, c.down)];
+      const x = Math.min(...p.map((q) => q[0])), y = Math.min(...p.map((q) => q[1]));
+      return newRect(x, y, Math.max(...p.map((q) => q[0])) - x, Math.max(...p.map((q) => q[1])) - y);
+    });
+    method(TC, 'getRotationOfChar', function (i) { return charAt(this, i, 'getRotationOfChar').angle; });
     method(TC, 'getCharNumAtPosition', function (p) {
       const x = Number(p && p.x), y = Number(p && p.y);
-      let i = 0;
-      for (const g of ownedGlyphs(this)) {
-        if (x >= g.x && x < g.x + g.adv && y >= g.y - 0.8 * g.fs && y < g.y + 0.2 * g.fs) return i;
-        i += g.units;
+      let i = 0, at = -1;
+      for (const c of charsOf(this)) {
+        const a = rad(c.angle), cos = Math.cos(a), sin = Math.sin(a);
+        const u = cos * (x - c.x) + sin * (y - c.y), v = cos * (y - c.y) - sin * (x - c.x);
+        if (!c.hidden && u >= 0 && u < c.adv && v >= -c.up && v < c.down) at = i;
+        i += c.units;
       }
-      return -1;
+      return at;
     });
     method(TC, 'selectSubString', function (i) { glyphAt(this, i, 'selectSubString'); });
   }

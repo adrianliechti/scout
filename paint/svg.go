@@ -52,10 +52,15 @@ type SVG struct {
 	// whose style rules then apply to it; nil, or a nil element, draws
 	// nothing.
 	External func(href string) (*html.Node, *SVG)
-	// ByID resolves a local <use> reference ("#icon") that is not under
-	// Root: an inline <svg> may use a symbol of another <svg> of its HTML
-	// document (an icon sprite). nil: only Root's own elements.
+	// ByID resolves a local reference ("#icon") in the document Root is in:
+	// an inline <svg> may use a symbol of another <svg> of its HTML
+	// document (an icon sprite), and the first of two with an id counts.
+	// nil: only Root's own elements.
 	ByID func(id string) *html.Node
+	// Laid tells whether an element ByID returned is laid out: a gradient,
+	// pattern, clip path, mask or marker in what isn't displayed doesn't
+	// work. nil: all are.
+	Laid func(n *html.Node) bool
 	// Raster, if not nil, renders the image in place of Root and the
 	// callbacks: it returns renderings made before, for painters that run
 	// while the page changes the document and its styles.
@@ -78,6 +83,10 @@ type SVG struct {
 	built          *svgNode // the scene, at a viewport of builtW×builtH
 	builtW, builtH float64
 	back           color.NRGBA // the background of a document's root
+
+	parts          map[*html.Node]*SVGPart // at a viewport of partsW×partsH
+	partsW, partsH float64
+	hits           bool // built is for hit tests
 }
 
 // Locked returns an SVG of the same document whose callbacks hold mu, for
@@ -127,6 +136,13 @@ func (s *SVG) Locked(mu sync.Locker) *SVG {
 			return f(href)
 		}
 	}
+	if f := s.Laid; f != nil {
+		l.Laid = func(n *html.Node) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return f(n)
+		}
+	}
 	if f := s.ByID; f != nil {
 		l.ByID = func(id string) *html.Node {
 			mu.Lock()
@@ -147,6 +163,9 @@ func (s *SVG) prepare() {
 			return
 		}
 		s.ids = map[string]*html.Node{}
+		if s.ByID != nil {
+			return // (which knows those of Root too)
+		}
 		var walk func(n *html.Node)
 		walk = func(n *html.Node) {
 			if n.Type == html.ElementNode {
