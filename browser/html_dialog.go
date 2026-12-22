@@ -224,7 +224,8 @@ func (c *Context) focusFixup() {
 	if n == nil || n.Type != html.ElementNode {
 		return
 	}
-	if !c.isConnected(n) || c.isDisabled(n) || c.inertAttr(n) || !isTag(n, "area") && !c.isRendered(n) {
+	if !c.isConnected(n) || c.isDisabled(n) || c.inertAttr(n) || !isTag(n, "area") && !c.isRendered(n) ||
+		hasAttr(n, "contenteditable") && !c.isFocusable(n) {
 		c.blur()
 	}
 }

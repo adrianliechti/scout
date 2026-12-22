@@ -158,3 +158,88 @@ func (b *Box) LineOf(f *Frag) Rect {
 	r.Y += f.Y
 	return r
 }
+
+// Place is where something inline is: the line it is on, and from where to
+// where along it, its start first (the right of right-to-left text). It
+// has document coordinates, y ones on a vertical line.
+type Place struct {
+	Block      *Box
+	Line       int
+	Start, End float64
+}
+
+// PlaceOf returns the place of bytes [start, end) of a text node, or of
+// an inline-level element.
+func (t *Tree) PlaceOf(n *html.Node, start, end int) (Place, bool) {
+	b := t.Box(n)
+	if b == nil {
+		return Place{}, false
+	}
+	if len(b.Frags) == 0 || b.kind != kText && b.kind != kBreak {
+		// an atomic inline: the line its middle is on
+		r := b.BorderBox()
+		for p := b.Parent; p != nil; p = p.Parent {
+			for i, l := range p.Lines {
+				vert := p.Style.WritingMode.Vertical()
+				if mid := r.Y + r.H/2; !vert && mid >= l.Y && mid <= l.Y+l.H {
+					pl := Place{p, i, r.X, r.X + r.W}
+					if p.Style.RTL {
+						pl.Start, pl.End = pl.End, pl.Start
+					}
+					return pl, true
+				}
+				if mid := r.X + r.W/2; vert && mid >= l.X && mid <= l.X+l.W {
+					return Place{p, i, r.Y, r.Y + r.H}, true
+				}
+			}
+			if !p.IsInline() {
+				break
+			}
+		}
+		return Place{}, false
+	}
+	i := len(b.Frags) - 1
+	for j := range b.Frags {
+		if g := &b.Frags[j]; start >= g.Start && (start < g.End || b.kind == kBreak) {
+			i = j
+			break
+		}
+	}
+	f := &b.Frags[i]
+	from, length := f.X, f.W
+	if f.Vertical {
+		from, length = f.Y, f.H
+	}
+	at := func(off int) float64 {
+		if b.kind == kBreak || off <= f.Start {
+			return 0
+		}
+		return min(t.textWidth(b, n.Data[f.Start:f.End], min(off, f.End)-f.Start), length)
+	}
+	p := Place{b.container, f.Line, at(start), at(end)}
+	if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
+		p.Start, p.End = length-p.Start, length-p.End
+	}
+	p.Start, p.End = p.Start+from, p.End+from
+	return p, p.Block != nil
+}
+
+// HasText reports whether the layout shows some of a text node's text.
+func (t *Tree) HasText(n *html.Node) bool {
+	b := t.Box(n)
+	return b != nil && b.kind == kText && len(b.Frags) > 0
+}
+
+// Shows reports whether byte off of a text node is on a line.
+func (t *Tree) Shows(n *html.Node, off int) bool {
+	b := t.Box(n)
+	if b == nil {
+		return false
+	}
+	for i := range b.Frags {
+		if f := &b.Frags[i]; off >= f.Start && off < f.End {
+			return true
+		}
+	}
+	return false
+}

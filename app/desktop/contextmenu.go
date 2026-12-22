@@ -132,6 +132,10 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 		writeText(m.Image)
 	case "search":
 		v.send("open", openTab{URL: engine.SearchURL(m.Selection)})
+	case "undo":
+		v.tab.Undo()
+	case "redo":
+		v.tab.Redo()
 	case "cut":
 		v.tab.Cut()
 	case "copy":
@@ -193,6 +197,10 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 	switch {
 	case m.Editable:
 		none := m.Selection == ""
+		add(
+			shell.MenuItem{Title: label("Undo", "Undo"), Command: "undo", Disabled: !m.CanUndo},
+			shell.MenuItem{Title: label("Redo", "Redo"), Command: "redo", Disabled: !m.CanRedo},
+		)
 		add(
 			shell.MenuItem{Title: label("Cut", "Cut"), Command: "cut", Disabled: none},
 			shell.MenuItem{Title: label("Copy", "Copy"), Command: "copy", Disabled: none},

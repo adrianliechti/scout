@@ -680,7 +680,7 @@ func (c *Context) takeSuggestion(n *html.Node, v string) {
 	if c.isDisabled(n) || hasAttr(n, "readonly") {
 		return
 	}
-	c.editField(n, start, utf16Len(old), v, "insertReplacementText", "")
+	c.editField(n, start, utf16Len(old), v, editAlone, editEvent{typ: "insertReplacementText"})
 	c.commitChange(n)
 }
 

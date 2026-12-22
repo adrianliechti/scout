@@ -103,6 +103,8 @@ type ContextMenu struct {
 	// Editable: a text field or editable content, whose text can be cut and
 	// pasted
 	Editable bool
+	// edits to undo and redo
+	CanUndo, CanRedo bool
 	// the history, for Back and Forward
 	CanGoBack, CanGoForward bool
 }
@@ -589,6 +591,7 @@ func contextMenuAt(ev *browser.ContextMenuEvent) ContextMenu {
 	if v, err := c.CallFunction(contextMenuJS, c.Wrap(ev.Target)); err == nil {
 		_ = json.Unmarshal([]byte(v.String()), &menu)
 	}
+	menu.CanUndo, menu.CanRedo = c.CanUndo(), c.CanRedo()
 	return menu
 }
 
@@ -695,6 +698,11 @@ func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardI
 		}
 	})
 }
+
+// Undo takes back the last edit of a field or editable content, and Redo
+// does it again.
+func (t *Tab) Undo() { t.post(func() { t.do((*browser.Context).Undo) }) }
+func (t *Tab) Redo() { t.post(func() { t.do((*browser.Context).Redo) }) }
 
 // SelectAll selects the text of the focused field, or of the page.
 func (t *Tab) SelectAll() {

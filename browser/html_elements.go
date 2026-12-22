@@ -29,6 +29,8 @@ type htmlState struct {
 	listBox        nodeMap[*listBox] // what the user selects in lists (keys.go)
 	selDir         nodeMap[string]
 	selChange      nodeMap[bool] // selectionchange event scheduled
+	selEvent       nodeMap[bool] // select event scheduled
+	gen            nodeMap[int]  // how often scripts set the text of fields the user edits (edit_history.go)
 	files          nodeMap[fileSelection]
 	sameObj        nodeMap[map[string]js.Value]
 	dialogFocus    nodeMap[*html.Node] // previously focused element of open dialogs

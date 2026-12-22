@@ -2565,10 +2565,7 @@ func (c *Context) installDocument(document *class) {
 		c.documentClose(docOf(call.This()))
 		return js.Undefined, nil
 	})
-	document.method("execCommand", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandSupported", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandEnabled", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-	document.method("queryCommandState", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
+	c.installExecCommand(document, docOf)
 	document.method("exitFullscreen", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
 	document.method("exitPointerLock", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 	document.method("getAnimations", func(call *js.Call) (js.Value, error) { return vm.NewArray().Value(), nil })

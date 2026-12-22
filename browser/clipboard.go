@@ -2,6 +2,8 @@ package browser
 
 import (
 	"bytes"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/adrianliechti/scout/html"
@@ -132,6 +134,19 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 		b.SetClipboard(call.String(0))
 		return js.Undefined, nil
 	}))
+	_ = n.Set("copySelection", newFn(vm, "copySelection", func(call *js.Call) (js.Value, error) {
+		t := c.keyTarget()
+		if t == nil {
+			return js.Undefined, nil
+		}
+		if item := c.selectedItem(t); item != nil {
+			b.setClipboardItem(item)
+		}
+		if t = c.execTarget(); call.Arg(0).Truthy() && t != nil {
+			c.deleteCut(t, true)
+		}
+		return js.Undefined, nil
+	}))
 	_ = n.Set("clipboardReadItem", newFn(vm, "clipboardReadItem", func(*js.Call) (js.Value, error) {
 		s := b.shared()
 		s.mu.Lock()
@@ -203,17 +218,7 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	if t == nil || isTag(t, "input") && inputType(t) == "password" {
 		return nil
 	}
-	target := t
-	if r := c.docSelection().r; !isTextLike(t) && r != nil && !r.collapsed() {
-		target = r.start.node
-		if target.Type != html.ElementNode {
-			target = target.Parent
-		}
-		if target == nil || !c.isConnected(target) {
-			return nil
-		}
-	}
-	result := c.fireClipboard(target, cmd, js.Undefined)
+	result := c.fireClipboard(c.clipboardTarget(t), cmd, js.Undefined)
 	if item := clipboardItem(result); item != nil {
 		if len(item) == 0 {
 			return nil
@@ -224,36 +229,181 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	if !result.Truthy() || c.keyTarget() != t {
 		return nil
 	}
-	var text string
-	if isTextLike(t) {
-		text = c.selectedFieldText(t)
-	} else if r := c.docSelection().r; r != nil && !r.collapsed() {
-		text = c.selectionText(r)
-	}
-	if text == "" || cmd == "cut" && !c.selReadWrite(t) {
+	if cmd == "cut" && !c.selReadWrite(t) {
 		return nil
 	}
-	item := ClipboardItem{"text/plain": []byte(text)}
+	item := c.selectedItem(t)
+	if item == nil {
+		return nil
+	}
 	c.page.b.setClipboardItem(item)
-	if cmd == "cut" && c.fireInputEvent(t, "beforeinput", "deleteByCut", "") &&
-		!c.disposed && c.keyTarget() == t && c.selReadWrite(t) {
-		if isTextLike(t) {
-			start, end := c.textSelection(t)
-			if start != end {
-				c.editField(t, start, end, "", "deleteByCut", "")
-			}
-		} else if r := c.editableRange(t); r != nil && !r.collapsed() {
-			c.deleteRange(r)
-			c.fireInputEvent(t, "input", "deleteByCut", "")
-			c.selectionChanged()
-		}
+	if cmd == "cut" {
+		c.deleteCut(t, false)
 	}
 	return item
 }
 
+// clipboardTarget returns the element clipboard events go to when t has
+// the focus: the one the selection starts in.
+func (c *Context) clipboardTarget(t *html.Node) *html.Node {
+	r := c.docSelection().r
+	if isTextLike(t) || r == nil || r.collapsed() && c.editingHost(r.start.node) == nil {
+		return t
+	}
+	n := r.start.node
+	if n.Type != html.ElementNode {
+		n = n.Parent
+	}
+	if n == nil || n.Type != html.ElementNode || !c.isConnected(n) {
+		return t
+	}
+	return n
+}
+
+// selectedItem returns what a copy takes when t has the focus, nil for
+// nothing.
+func (c *Context) selectedItem(t *html.Node) ClipboardItem {
+	item := ClipboardItem{}
+	if isTextLike(t) {
+		item["text/plain"] = []byte(c.selectedFieldText(t))
+	} else if r := c.docSelection().r; r != nil && !r.collapsed() {
+		item["text/plain"] = []byte(c.selectionText(r))
+		if host := c.editingHost(r.start.node); host == nil || !c.plainText(host) {
+			if m := c.selectionMarkup(r); m != "" {
+				item["text/html"] = []byte(m)
+			}
+		}
+	}
+	if len(item["text/plain"]) == 0 {
+		return nil
+	}
+	return item
+}
+
+// selectionMarkup returns the markup of what is selected and shows.
+func (c *Context) selectionMarkup(r *liveRange) string {
+	var part func(n *html.Node) *html.Node
+	part = func(n *html.Node) *html.Node {
+		switch n.Type {
+		case html.TextNode:
+			from, to := 0, utf16Len(n.Data)
+			if n == r.start.node {
+				from = r.start.off
+			}
+			if n == r.end.node {
+				to = r.end.off
+			}
+			if from < to {
+				return newText(n.Data[byteOffset16(n.Data, from):byteOffset16(n.Data, to)])
+			}
+			return nil
+		case html.ElementNode:
+		default:
+			return nil
+		}
+		if n.Namespace == "" && (nonRenderedTags[n.Data] || isTag(n, "template")) || !c.isRendered(n) {
+			return nil
+		}
+		out := c.copiedElement(n)
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			if i := nodeIndex(ch); comparePoints(n, i, r.end.node, r.end.off) >= 0 || comparePoints(n, i+1, r.start.node, r.start.off) <= 0 {
+				continue
+			}
+			if p := part(ch); p != nil {
+				out.AppendChild(p)
+			}
+		}
+		if out.FirstChild == nil && n.FirstChild != nil {
+			return nil
+		}
+		return out
+	}
+	root := commonAncestor(r.start.node, r.end.node)
+	top := part(root)
+	if top == nil {
+		return ""
+	}
+	if root.Type != html.ElementNode {
+		out := &html.Node{Type: html.ElementNode, Data: "div"}
+		out.AppendChild(top)
+		if top, root = out, root.Parent; root == nil {
+			return ""
+		}
+		top.Data, top.Attr = root.Data, c.copiedElement(root).Attr
+	}
+	// what formats all of it goes along, and the list or heading it is in
+	n := root
+	for p := root; p != nil && p.Type == html.ElementNode && !isTag(p, "body", "html"); p = p.Parent {
+		block := c.caretBlock(p)
+		if p != root {
+			out := c.copiedElement(p)
+			out.AppendChild(top)
+			top = out
+		}
+		if n = p; block && !isTag(p, "tbody", "thead", "tfoot", "tr") {
+			break
+		}
+	}
+	var sb strings.Builder
+	if isTag(n, "ol", "ul", "table", "pre", "h1", "h2", "h3", "h4", "h5", "h6") || !c.caretBlock(n) {
+		c.serialize(&sb, top, nil)
+	} else {
+		c.serializeChildren(&sb, top)
+	}
+	return sb.String()
+}
+
+// copiedElement returns an element as it is copied: with absolute URLs,
+// without scripts, and bold or italic if a style sheet makes it so.
+func (c *Context) copiedElement(n *html.Node) *html.Node {
+	out := &html.Node{Type: html.ElementNode, Data: n.Data, DataAtom: n.DataAtom, Namespace: n.Namespace}
+	for _, a := range n.Attr {
+		if k := strings.ToLower(a.Key); strings.HasPrefix(k, "on") {
+			continue
+		} else if k == "href" || k == "src" {
+			a.Val = c.resolveAttrURL(n, a.Key)
+		}
+		out.Attr = append(out.Attr, a)
+	}
+	if n.Namespace != "" || n.Parent == nil || n.Parent.Type != html.ElementNode ||
+		isTag(n, "b", "strong", "i", "em", "h1", "h2", "h3", "h4", "h5", "h6", "th", "cite", "dfn", "var", "address") {
+		return out
+	}
+	style, had := attr(n, "style"), len(out.Attr)
+	for _, prop := range []string{"font-weight", "font-style"} {
+		if v := c.cssProp(n, prop); styleValue(n, prop) == "" && v != c.cssProp(n.Parent, prop) {
+			if style = strings.TrimSpace(style); style != "" && !strings.HasSuffix(style, ";") {
+				style += ";"
+			}
+			style = strings.TrimSpace(style + " " + prop + ": " + v + ";")
+		}
+	}
+	if style != attr(n, "style") {
+		out.Attr = slices.DeleteFunc(out.Attr[:had:had], func(a html.Attribute) bool { return a.Key == "style" })
+		out.Attr = append(out.Attr, html.Attribute{Key: "style", Val: style})
+	}
+	return out
+}
+
+// deleteCut deletes what was cut from a field or editing host; quiet is
+// for document.execCommand.
+func (c *Context) deleteCut(t *html.Node, quiet bool) {
+	if !isTextLike(t) {
+		c.deletePage(t, byChar, true, editEvent{typ: "deleteByCut", quiet: quiet, at: c.clipboardTarget(t)})
+		return
+	}
+	ev := editEvent{typ: "deleteByCut", quiet: quiet}
+	if !c.beforeInput(t, ev) || c.keyTarget() != t || !c.selReadWrite(t) {
+		return
+	}
+	if start, end := c.textSelection(t); start != end {
+		c.editField(t, start, end, "", editAlone, ev)
+	}
+}
+
 // Paste offers the formats supplied by the window to the focused document.
 // The data stays local to this action. Other tabs cannot read it through
-// navigator.clipboard. The default edit inserts plain text only.
+// navigator.clipboard.
 func (c *Context) Paste(item ClipboardItem) {
 	c = c.focusedContext()
 	t := c.keyTarget()
@@ -261,10 +411,8 @@ func (c *Context) Paste(item ClipboardItem) {
 		return
 	}
 	entries := c.clipboardEntries(item)
-	if !c.fireClipboard(t, "paste", entries).Truthy() || c.keyTarget() != t {
+	if !c.fireClipboard(c.clipboardTarget(t), "paste", entries).Truthy() || c.keyTarget() != t {
 		return
 	}
-	if text := normalizeNewlines(string(item["text/plain"])); text != "" {
-		c.insertWithData(text, "insertFromPaste", text, entries)
-	}
+	c.pasteEdit(t, normalizeNewlines(string(item["text/plain"])), item, entries)
 }

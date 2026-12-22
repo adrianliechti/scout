@@ -223,17 +223,6 @@ func (c *Context) installSelectionAPI(cl *class) {
 			c.throwDOM("InvalidStateError", "The input element's type ('"+inputType(n)+"') does not support selection.")
 		}
 	}
-	pending := map[*html.Node]bool{} // a select event is queued
-	fireSelect := func(n *html.Node) {
-		if pending[n] {
-			return // (changes in one task fire one event)
-		}
-		pending[n] = true
-		c.queueTask(0, func() {
-			delete(pending, n)
-			c.fire(n, "select", true, false)
-		})
-	}
 	// setSelection is the API's "set the selection range": a change queues
 	// a select event (typing moves the selection without one).
 	setSelection := func(n *html.Node, start, end int, dir string) {
@@ -244,7 +233,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 			c.selectionToField(n)
 		}
 		if s1, e1 := c.textSelection(n); s1 != s0 || e1 != e0 || c.selectionDirection(n) != d0 {
-			fireSelect(n)
+			c.fireSelect(n)
 		}
 	}
 	cl.accessor("selectionStart", func(this js.Value) (js.Value, error) {
@@ -382,6 +371,7 @@ func (c *Context) installSelectionAPI(cl *class) {
 // setRawValue sets the value of an input or textarea as an edit (dirty,
 // sanitized) without moving the text entry cursor.
 func (c *Context) setRawValue(n *html.Node, v string) {
+	c.scriptSetField(n)
 	c.hstate().typed.del(n)
 	if isTag(n, "textarea") {
 		c.values.set(n, normalizeNewlines(v))

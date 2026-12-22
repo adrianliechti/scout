@@ -225,6 +225,9 @@ dialog:not([open]) { display: none; }
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }
 dialog:popover-open { display: block; }
 li { display: list-item; text-align: match-parent; }
+[contenteditable=""], [contenteditable=true i], [contenteditable=plaintext-only i] { -webkit-user-modify: read-write; overflow-wrap: break-word; line-break: after-white-space; }
+[contenteditable=plaintext-only i] { -webkit-user-modify: read-write-plaintext-only; white-space-collapse: preserve !important; }
+[contenteditable=false i] { -webkit-user-modify: read-only; }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 caption { display: table-caption; text-align: -webkit-center; }

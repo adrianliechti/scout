@@ -4,11 +4,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
-	"github.com/adrianliechti/scout/layout"
 )
 
 // clickFromScript implements HTMLElement.click().
@@ -168,6 +166,7 @@ func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool
 func (c *Context) inputWithData(n *html.Node, typ, inputType, data string, entries js.Value) bool {
 	ev := c.newEventObject("InputEvent", typ, true, typ == "beforeinput")
 	c.events.Get(ev).composed = true
+	c.events.Get(ev).targetRanges = c.staticRanges(c.targetRanges)
 	c.setEventField(ev, "inputType", inputType)
 	if !entries.IsUndefined() && !isTextLike(n) {
 		mk, ok := assertFunction(jsGet(c.native(), "clipboardData"))
@@ -276,7 +275,7 @@ func (c *Context) KeyDown(k KeyInit) bool {
 		case c.controlChar(t, k):
 			return false
 		case k.Text == "\r" || k.Text == "\n":
-			c.enterKey(t)
+			c.enterKey(t, k)
 		case k.Text == " " && !c.selReadWrite(t):
 			if c.spaceTarget == nil && k.Modifiers&modAlt == 0 {
 				c.scrollKey(k)
@@ -288,11 +287,11 @@ func (c *Context) KeyDown(k KeyInit) bool {
 	}
 	switch k.Key {
 	case "Backspace":
-		c.deleteText(t, true)
+		c.deleteKey(t, k)
 	case "Delete":
-		c.deleteText(t, false)
+		c.deleteKey(t, k)
 	case "Enter":
-		c.enterKey(t)
+		c.enterKey(t, k)
 	case "Escape":
 		if c.closeRequest() { // (close_watcher.go)
 			return false
@@ -303,12 +302,36 @@ func (c *Context) KeyDown(k KeyInit) bool {
 		if !c.moveCaret(t, k) {
 			c.scrollKey(k)
 		}
-	case "a", "A":
-		if k.Modifiers == 2 || k.Modifiers == 4 {
-			c.SelectAll()
-		}
+	default:
+		c.editShortcut(t, k)
 	}
 	return true
+}
+
+// editShortcut runs the editing command of a letter with Ctrl or, on a
+// Mac, Command (both, here, on either).
+func (c *Context) editShortcut(t *html.Node, k KeyInit) {
+	m := k.Modifiers &^ modShift
+	if m != modCtrl && m != modMeta {
+		return
+	}
+	shift := k.Modifiers&modShift != 0
+	switch strings.ToLower(k.Key) {
+	case "a":
+		if !shift {
+			c.SelectAll()
+		}
+	case "z":
+		c.undoStep(shift, false)
+	case "y":
+		if !shift {
+			c.undoStep(true, false)
+		}
+	case "b", "i", "u":
+		if !shift && !isTextLike(t) && c.isEditable(t) {
+			c.formatKey(t, map[string]string{"b": "bold", "i": "italic", "u": "underline"}[strings.ToLower(k.Key)])
+		}
+	}
 }
 
 // SelectAll selects the focused field, editing host or document body.
@@ -319,11 +342,19 @@ func (c *Context) SelectAll() {
 		return
 	}
 	if hasSelectableText(t) {
-		c.selectFrom(t, 0, utf16Len(c.fieldText(t)))
+		c.selectField(t, 0, utf16Len(c.fieldText(t)))
 		return
 	}
-	if !c.isEditable(t) {
+	if host := c.editingHost(t); host == nil {
 		t = docBody(c.doc)
+	} else if t = host; true {
+		r := new(liveRange)
+		c.selectNodeContents(r, host)
+		if p, ok := c.caretPointAt(host, r.start); ok && len(p.r.units) > 0 {
+			c.selectBetween(p.edge(false).pos(), p.edge(true).pos())
+			c.selectionChanged()
+			return
+		}
 	}
 	if t != nil {
 		r := new(liveRange)
@@ -374,306 +405,16 @@ func isMainSummary(n *html.Node) bool {
 	return isTag(n, "summary") && isTag(n.Parent, "details") && firstChildTag(n.Parent, "summary") == n
 }
 
-// InsertText inserts text at the caret of the focused editable element,
-// firing beforeinput and input.
-func (c *Context) InsertText(text string) { c.focusedContext().insertTextAs(text, "insertText", text) }
-
-// insertTextAs inserts text as the edit inputType (data is the events').
-func (c *Context) insertTextAs(text, inputType, data string) {
-	c.insertWithData(text, inputType, data, js.Undefined)
-}
-
-func (c *Context) insertWithData(text, inputType, data string, entries js.Value) {
-	t := c.keyTarget()
-	if t == nil {
-		return
-	}
-	if !c.selReadWrite(t) || !c.inputWithData(t, "beforeinput", inputType, data, entries) ||
-		c.disposed || c.keyTarget() != t || !c.selReadWrite(t) {
-		return
-	}
-	if isTextLike(t) {
-		start, end := c.textSelection(t)
-		ins := normalizeNewlines(text)
-		if isTag(t, "input") {
-			ins = strings.ReplaceAll(ins, "\n", "")
-			if strings.EqualFold(attr(t, "type"), "number") {
-				v := c.fieldText(t)
-				i := byteOffset16(v, start)
-				if ins = numberText(v[:i], ins, v[i+byteOffset16(v[i:], end-start):]); ins == "" {
-					return
-				}
-				data = ins
-			}
-		}
-		if ml, ok := parseHTMLInt(attr(t, "maxlength")); ok && ml >= 0 {
-			room := int(ml) - (utf16Len(c.fieldText(t)) - (end - start))
-			if room <= 0 {
-				return
-			}
-			for i, r := range ins {
-				room -= utf16.RuneLen(r)
-				if room < 0 {
-					ins = ins[:i]
-					break
-				}
-			}
-		}
-		c.editField(t, start, end, ins, inputType, data)
-		return
-	}
-	// In an editing host, replace the selection and leave the caret just
-	// after the inserted text so the next keystroke continues there.
-	r := c.editableRange(t)
-	if r == nil {
-		return
-	}
-	c.deleteRange(r)
-	n, off := r.start.node, r.start.off
-	if n.Type == html.TextNode {
-		c.replaceData(n, off, 0, text)
-		c.collapseSelection(n, off+utf16Len(text))
-	} else {
-		child := newText(text)
-		c.insertBefore(n, child, childAt(n, off))
-		c.collapseSelection(child, utf16Len(text))
-	}
-	c.inputWithData(t, "input", inputType, data, entries)
-	c.selectionChanged()
-	c.showCaret(t)
-}
-
-// A page can move the selection outside the editor in an event handler.
-func (c *Context) editableRange(host *html.Node) *liveRange {
-	r := c.docSelection().r
-	if r == nil {
-		return nil
-	}
-	for _, n := range []*html.Node{r.start.node, r.end.node} {
-		if n.Type == html.TextNode {
-			n = n.Parent
-		}
-		if n == nil || !containsNode(host, n) || !c.isEditable(n) {
-			return nil
-		}
-	}
-	return r
-}
-
-func (c *Context) deleteText(t *html.Node, backward bool) {
-	if !isTextLike(t) || hasAttr(t, "readonly") || c.isDisabled(t) {
-		return
-	}
-	start, end := c.textSelection(t)
-	if start == end {
-		if b := c.lyBox(t); b != nil && b.Field != nil && !b.Style.ControlPlaceholder {
-			other := b.Field.Step(start, !backward)
-			start, end = min(start, other), max(end, other)
-		} else {
-			val := toUTF16(c.fieldText(t))
-			if backward && start > 0 {
-				_, size := unitBefore(val, start)
-				start -= size
-			} else if !backward && end < len(val) {
-				_, size := unitAt(val, end)
-				end += size
-			}
-		}
-		if start == end {
+func (c *Context) enterKey(t *html.Node, k KeyInit) {
+	if isTag(t, "textarea") || c.isEditable(t) && !isTag(t, "input") {
+		if k.Modifiers&^modShift != 0 {
 			return
 		}
-	}
-	it := "deleteContentBackward"
-	if !backward {
-		it = "deleteContentForward"
-	}
-	if !c.fireInputEvent(t, "beforeinput", it, "") {
-		return
-	}
-	c.editField(t, start, end, "", it, "")
-}
-
-// setTyped sets the text of a field as its user does.
-func (c *Context) setTyped(n *html.Node, text string) {
-	if _, ok := c.edited.lookup(n); !ok {
-		c.edited.set(n, c.controlValue(n))
-	}
-	v := text
-	if isTag(n, "input") {
-		switch t := inputType(n); t {
-		case "number":
-			v = c.sanitize(n, t, strings.TrimSuffix(text, "."))
-		case "email", "url":
-			v = c.sanitize(n, t, text)
+		typ := "insertParagraph"
+		if k.Modifiers&modShift != 0 || isTag(t, "textarea") || c.plainText(t) {
+			typ = "insertLineBreak"
 		}
-	}
-	c.values.set(n, v)
-	if v != text {
-		c.hstate().typed.set(n, text)
-	} else {
-		c.hstate().typed.del(n)
-	}
-}
-
-// editField replaces a UTF-16 range without re-encoding the whole value.
-func (c *Context) editField(t *html.Node, start, end int, text, inputType, data string) {
-	val := c.fieldText(t)
-	i := byteOffset16(val, start)
-	j := i + byteOffset16(val[i:], end-start)
-	c.setTyped(t, val[:i]+text+val[j:])
-	pos := start + utf16Len(text)
-	c.selection.set(t, [2]int{pos, pos})
-	c.hstate().selDir.del(t)
-	c.userValidity.set(t, true)
-	c.lyStateChanged(t)
-	c.fireInputEvent(t, "input", inputType, data)
-	c.scheduleSelectionChange(t)
-	c.showCaret(t)
-	if hasAttr(t, "list") && c.focused == t {
-		c.suggest(t, inputType != "insertReplacementText")
-	}
-}
-
-// moveCaret moves the caret of a text field for a key, and reports
-// whether the key is the field's.
-func (c *Context) moveCaret(t *html.Node, k KeyInit) bool {
-	if !hasSelectableText(t) || k.Modifiers&modShift == 0 && (c.isDisabled(t) || hasAttr(t, "readonly")) {
-		return false
-	}
-	b := c.lyBox(t)
-	if b == nil || b.Field == nil {
-		return false
-	}
-	if b.Style.ControlPlaceholder {
-		return true
-	}
-	field := b.Field
-	anchor, pos := c.selectionEnds(t)
-	extend := k.Modifiers&8 != 0
-	from := pos
-	row := field.LineAt(pos)
-	line := field.Lines[row]
-	key := k.Key
-	if key == "PageUp" || key == "PageDown" {
-		if len(field.Lines) == 1 && !isTag(t, "textarea") || k.Modifiers&(modAlt|modCtrl|modMeta) != 0 {
-			return false
-		}
-	}
-	if wm := b.Style.WritingMode; wm.Vertical() {
-		// the arrows along vertical lines move along them, the others
-		// to the next or previous line
-		fwd, back, next, prev := "ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"
-		if wm == layout.SidewaysLR {
-			fwd, back = back, fwd
-		}
-		if wm.FlowRL() {
-			next, prev = prev, next
-		}
-		switch key {
-		case fwd:
-			key = "ArrowRight"
-		case back:
-			key = "ArrowLeft"
-		case next:
-			key = "ArrowDown"
-		case prev:
-			key = "ArrowUp"
-		}
-	}
-	// ArrowLeft and ArrowRight are now line-left and line-right: they
-	// move the caret backward and forward, the other way in a right-to-
-	// left field (Chrome moves it logically, by the block's direction)
-	back := "ArrowLeft"
-	if b.Style.RTL {
-		back = "ArrowRight"
-	}
-	if k.Modifiers&4 != 0 {
-		switch key {
-		case back:
-			key = "Home"
-		case "ArrowLeft", "ArrowRight":
-			key = "End"
-		}
-	}
-	switch key {
-	case "ArrowLeft", "ArrowRight":
-		// a selection collapses to its line-left or line-right end: its
-		// start or end as its text runs, or as the block's direction
-		// when its ends run different ways
-		left := !b.Style.RTL
-		if a, z := field.RTLText(min(anchor, pos), false), field.RTLText(max(anchor, pos), true); a == z {
-			left = !a
-		}
-		if extend || anchor == pos {
-			pos = field.Step(pos, key != back)
-		} else if (key == "ArrowLeft") == left {
-			pos = min(anchor, pos)
-		} else {
-			pos = max(anchor, pos)
-		}
-	case "ArrowUp", "ArrowDown":
-		if key == "ArrowUp" {
-			row--
-		} else {
-			row++
-		}
-		if row < 0 || k.Modifiers&4 != 0 && key == "ArrowUp" {
-			pos = 0
-		} else if row >= len(field.Lines) || k.Modifiers&4 != 0 {
-			pos = field.Lines[len(field.Lines)-1].End
-		} else {
-			pos = field.Lines[row].OffsetNear(line.XAt(pos))
-		}
-	case "PageUp", "PageDown":
-		// as many lines as show but for one, or an eighth
-		size := b.PaddingBox().H
-		if b.Style.WritingMode.Vertical() {
-			size = b.PaddingBox().W
-		}
-		by := size * .875
-		if c.onMac() {
-			by = max(by, size-40)
-		}
-		x := line.XAt(pos)
-		n := max(1, int(by/field.LineHeight))
-		if key == "PageUp" {
-			n = -n
-		}
-		to := min(max(row+n, 0), len(field.Lines)-1)
-		switch {
-		case to != row:
-			pos = field.Lines[to].OffsetNear(x)
-		case key == "PageUp":
-			pos = 0
-		default:
-			pos = field.Lines[row].End
-		}
-		if pos == from && (extend || anchor == from) {
-			return false // the page scrolls
-		}
-	case "Home":
-		pos = line.Start
-	case "End":
-		pos = line.End
-	}
-	moved := pos != from || !extend && anchor != from
-	if !extend {
-		anchor = pos
-	}
-	c.selectFrom(t, anchor, pos)
-	if moved {
-		c.showCaret(t)
-	}
-	return true
-}
-
-func (c *Context) enterKey(t *html.Node) {
-	if isTag(t, "textarea") {
-		c.insertTextAs("\n", "insertLineBreak", "")
-		return
-	}
-	if c.isEditable(t) && !isTag(t, "input") {
-		c.insertTextAs("\n", "insertParagraph", "")
+		c.insertEdit("\n", editEvent{typ: typ, textInput: true, text: "\n"})
 		return
 	}
 	if isTag(t, "a") && hasAttr(t, "href") || c.clickedByKeys(t) && !isCheckable(t) {
@@ -683,7 +424,8 @@ func (c *Context) enterKey(t *html.Node) {
 	if isTag(t, "input") {
 		if isTextLike(t) && !hasAttr(t, "readonly") && !c.isDisabled(t) {
 			// a line break a single line control drops
-			c.fireInputEvent(t, "beforeinput", "insertLineBreak", "")
+			c.beforeInput(t, editEvent{typ: "insertLineBreak"})
+			c.edits.open = nil
 		}
 		if inputType(t) == "search" {
 			c.post(func() {

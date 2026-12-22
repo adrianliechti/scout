@@ -1110,6 +1110,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		return c.cssComputeFontSize(es, spec)
 	case "font-weight":
 		return c.cssComputeFontWeight(es, spec)
+	case "text-align":
+		if spec == "match-parent" || spec == "-webkit-match-parent" {
+			v := c.cssInherited(es, "text-align")
+			if spec[0] == '-' && (v == "start" || v == "end") {
+				if (c.cssInherited(es, "direction") == "rtl") == (v == "start") {
+					return "right"
+				}
+				return "left"
+			}
+			return v
+		}
 	case "line-height":
 		if c.cssMenuList(es) {
 			// Chrome locks a drop-down select's line height

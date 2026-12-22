@@ -47,6 +47,7 @@ func (c *Context) documentOpen(d *html.Node) {
 	}
 	c.eraseListeners()
 	c.replaceChildren(c.doc, nil)
+	c.edits = editHistory{}
 	c.readyState = "loading"
 	lp := newLiveParser(c, c.doc)
 	// A navigated document allows declarative shadow roots, so its

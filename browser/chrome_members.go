@@ -56,8 +56,6 @@ func (c *Context) installChromeMembers() {
 		for _, name := range []string{"webkitExitFullscreen", "webkitCancelFullScreen", "captureEvents", "releaseEvents", "clear"} {
 			d.method(name, func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 		}
-		d.method("queryCommandIndeterm", func(call *js.Call) (js.Value, error) { return js.Bool(false), nil })
-		d.method("queryCommandValue", func(call *js.Call) (js.Value, error) { return js.Str(""), nil })
 		// Storage Access: a top-level document has it
 		d.method("hasStorageAccess", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Bool(true)), nil })
 		d.method("requestStorageAccess", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })

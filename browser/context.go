@@ -55,6 +55,7 @@ type Context struct {
 	windowIfMade    *js.Object
 	nativeIfMade    *js.Object
 	classesIfMade   map[string]*class
+	rangeObjs       rangeObjects             // range.go
 	deferred        bool                     // the realm is still to be made
 	eventAttrs      bool                     // the document has content attributes that handle events
 	lazyGroups      map[string]*js.LazyGroup // platformfiles.go
@@ -239,6 +240,10 @@ type docState struct {
 	formElementLists   js.ObjectMap[js.Value]
 	clicking           nodeMap[bool]
 	edited             nodeMap[string] // fields the user edits, with their values before (commitChange)
+	edits              editHistory     // edit_history.go
+	executing          bool            // in document.execCommand
+	targetRanges       []liveRange     // of the beforeinput event being fired
+	caretX             caretX          // caret_move.go
 	hovered, pressed   *html.Node
 	drag               *dragState  // the drag of a document without a browsing context (dnd.go dragSlot)
 	hoverDoc, pressDoc *Context    // the child frame documents the pointer is over and was pressed in

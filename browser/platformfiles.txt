@@ -74,7 +74,7 @@ lazy webrtc.js
 reads Array ArrayBuffer BigInt DOMException Date Event EventTarget Map Math Number Object Promise RangeError Reflect Set String Symbol TextEncoder TypeError Uint8Array WeakMap WeakSet btoa setTimeout
 window RTCSessionDescription:wc RTCIceCandidate:wc RTCPeerConnectionIceEvent:wc RTCDataChannelEvent:wc RTCDTMFToneChangeEvent:wc RTCErrorEvent:wc RTCPeerConnectionIceErrorEvent:wc RTCTrackEvent:wc RTCError:wc RTCCertificate:wc RTCStatsReport:wc RTCIceTransport:wc RTCDtlsTransport:wc RTCSctpTransport:wc RTCDTMFSender:wc RTCRtpSender:wc RTCRtpReceiver:wc RTCRtpTransceiver:wc RTCDataChannel:wc RTCPeerConnection:wc webkitRTCPeerConnection:wc RTCEncodedAudioFrame:wc RTCEncodedVideoFrame:wc RTCRtpScriptTransform:wc
 lazy clipboard.js
-reads Array Blob ClipboardEvent DOMException Date Document Element EventTarget File HTMLInputElement HTMLTextAreaElement InputEvent Map Navigator Number Object Promise Set String Symbol TextDecoder TextEncoder TypeError WeakMap setTimeout
+reads Array Blob ClipboardEvent DOMException Date Document Element EventTarget File HTMLInputElement HTMLTextAreaElement Map Navigator Number Object Promise Set String Symbol TextDecoder TextEncoder TypeError WeakMap setTimeout
 window FileList:wc DataTransfer:wc DataTransferItemList:wc DataTransferItem:wc ClipboardItem:wc Clipboard:wc
 N makeFileList:wec clipboardData:wec detachDataTransfer:wec dragTransfer:wec dragTransferDone:wec fireClipboard:wec
 Document.prototype execCommand:wec queryCommandSupported:wec queryCommandEnabled:wec

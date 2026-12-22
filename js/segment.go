@@ -18,3 +18,13 @@ func Words(s string) []Word {
 	}
 	return out
 }
+
+// Sentences splits s at its sentence boundaries, as Intl.Segmenter does.
+func Sentences(s string) []Word {
+	segs := intl.Sentences(s)
+	out := make([]Word, len(segs))
+	for i, g := range segs {
+		out[i] = Word(g)
+	}
+	return out
+}

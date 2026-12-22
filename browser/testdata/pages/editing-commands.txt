@@ -1,0 +1,276 @@
+plain DIV
+  bold: true true false false false
+  italic: true true false false false
+  underline: true true false false false
+  strikeThrough: true true false false false
+  subscript: true true false false false
+  superscript: true true false false false
+  insertUnorderedList: true true false false false
+  insertOrderedList: true true false false false
+  justifyLeft: true true true false left
+  justifyCenter: true true false false left
+  justifyRight: true true false false left
+  justifyFull: true true false false left
+  justifyNone: true true false false left
+  foreColor: true true false false rgb(0, 0, 0)
+  backColor: true true false false rgba(0, 0, 0, 0)
+  hiliteColor: true true false false 
+  fontName: true true false false "Courier New"
+  fontSize: true true false false 3
+  fontSizeDelta: true true false false 
+  formatBlock: true true false false p
+  heading: false false false false 
+  createLink: true true false false 
+  unlink: true true false false 
+  undo: true false false false 
+  redo: true false false false 
+  copy: true true false false 
+  cut: true true false false 
+  paste: false false false false 
+  insertHTML: true true false false 
+  insertText: true true false false 
+  insertParagraph: true true false false 
+  insertLineBreak: true true false false 
+  insertTab: false false false false 
+  insertImage: true true false false 
+  insertHorizontalRule: true true false false 
+  delete: true true false false 
+  forwardDelete: true true false false 
+  selectAll: true true false false 
+  unselect: true true false false 
+  styleWithCSS: true true false false 
+  useCSS: true true false false 
+  defaultParagraphSeparator: true true false false div
+  removeFormat: true true false false 
+  indent: true true false false 
+  outdent: true true false false 
+  enableObjectResizing: false false false false 
+  contentReadOnly: false false false false 
+  bogus: false false false false 
+  AlignLeft: false false false false 
+  print: true true false false 
+  transpose: true false false false 
+  findString: true true false false 
+  moveRight: false false false false 
+  yank: false false false false 
+styled DIV
+  bold: true true true false true
+  italic: true true true false true
+  underline: true true false false false
+  strikeThrough: true true false false false
+  subscript: true true false false false
+  superscript: true true false false false
+  insertUnorderedList: true true true false true
+  insertOrderedList: true true false false false
+  justifyLeft: true true true false left
+  justifyCenter: true true false false left
+  justifyRight: true true false false left
+  justifyFull: true true false false left
+  justifyNone: true true false false left
+  foreColor: true true false false rgb(0, 0, 0)
+  backColor: true true false false rgba(0, 0, 0, 0)
+  hiliteColor: true true false false 
+  fontName: true true false false "Courier New"
+  fontSize: true true false false 3
+  fontSizeDelta: true true false false 
+  formatBlock: true true false false 
+  heading: false false false false 
+  createLink: true true false false 
+  unlink: true true false false 
+  undo: true false false false 
+  redo: true false false false 
+  copy: true true false false 
+  cut: true true false false 
+  paste: false false false false 
+  insertHTML: true true false false 
+  insertText: true true false false 
+  insertParagraph: true true false false 
+  insertLineBreak: true true false false 
+  insertTab: false false false false 
+  insertImage: true true false false 
+  insertHorizontalRule: true true false false 
+  delete: true true false false 
+  forwardDelete: true true false false 
+  selectAll: true true false false 
+  unselect: true true false false 
+  styleWithCSS: true true false false 
+  useCSS: true true false false 
+  defaultParagraphSeparator: true true false false div
+  removeFormat: true true false false 
+  indent: true true false false 
+  outdent: true true false false 
+  enableObjectResizing: false false false false 
+  contentReadOnly: false false false false 
+  bogus: false false false false 
+  AlignLeft: false false false false 
+  print: true true false false 
+  transpose: true false false false 
+  findString: true true false false 
+  moveRight: false false false false 
+  yank: false false false false 
+mixed DIV
+  bold: true true true false true
+  italic: true true false false false
+  underline: true true false true false
+  strikeThrough: true true false false false
+  subscript: true true false false false
+  superscript: true true false false false
+  insertUnorderedList: true true false false false
+  insertOrderedList: true true false false false
+  justifyLeft: true true false false center
+  justifyCenter: true true true false center
+  justifyRight: true true false false center
+  justifyFull: true true false false center
+  justifyNone: true true false false center
+  foreColor: true true false false rgb(255, 0, 0)
+  backColor: true true false false rgba(0, 0, 0, 0)
+  hiliteColor: true true false false 
+  fontName: true true false false "Courier New"
+  fontSize: true true false false 6
+  fontSizeDelta: true true false false 
+  formatBlock: true true false false h1
+  heading: false false false false 
+  createLink: true true false false 
+  unlink: true true false false 
+  undo: true false false false 
+  redo: true false false false 
+  copy: true true false false 
+  cut: true true false false 
+  paste: false false false false 
+  insertHTML: true true false false 
+  insertText: true true false false 
+  insertParagraph: true true false false 
+  insertLineBreak: true true false false 
+  insertTab: false false false false 
+  insertImage: true true false false 
+  insertHorizontalRule: true true false false 
+  delete: true true false false 
+  forwardDelete: true true false false 
+  selectAll: true true false false 
+  unselect: true true false false 
+  styleWithCSS: true true false false 
+  useCSS: true true false false 
+  defaultParagraphSeparator: true true false false div
+  removeFormat: true true false false 
+  indent: true true false false 
+  outdent: true true false false 
+  enableObjectResizing: false false false false 
+  contentReadOnly: false false false false 
+  bogus: false false false false 
+  AlignLeft: false false false false 
+  print: true true false false 
+  transpose: true false false false 
+  findString: true true false false 
+  moveRight: false false false false 
+  yank: false false false false 
+not editable BODY
+  bold: true false false false false
+  italic: true false false false false
+  underline: true false false false false
+  strikeThrough: true false false false false
+  subscript: true false false false false
+  superscript: true false false false false
+  insertUnorderedList: true false false false false
+  insertOrderedList: true false false false false
+  justifyLeft: true false true false left
+  justifyCenter: true false false false left
+  justifyRight: true false false false left
+  justifyFull: true false false false left
+  justifyNone: true false false false left
+  foreColor: true false false false rgb(0, 0, 0)
+  backColor: true false false false rgba(0, 0, 0, 0)
+  hiliteColor: true false false false 
+  fontName: true false false false "Courier New"
+  fontSize: true false false false 3
+  fontSizeDelta: true false false false 
+  formatBlock: true false false false 
+  heading: false false false false 
+  createLink: true false false false 
+  unlink: true false false false 
+  undo: true false false false 
+  redo: true false false false 
+  copy: true false false false 
+  cut: true false false false 
+  paste: false false false false 
+  insertHTML: true false false false 
+  insertText: true false false false 
+  insertParagraph: true false false false 
+  insertLineBreak: true false false false 
+  insertTab: false false false false 
+  insertImage: true false false false 
+  insertHorizontalRule: true false false false 
+  delete: true false false false 
+  forwardDelete: true false false false 
+  selectAll: true true false false 
+  unselect: true false false false 
+  styleWithCSS: true true false false 
+  useCSS: true true false false 
+  defaultParagraphSeparator: true true false false div
+  removeFormat: true false false false 
+  indent: true false false false 
+  outdent: true false false false 
+  enableObjectResizing: false false false false 
+  contentReadOnly: false false false false 
+  bogus: false false false false 
+  AlignLeft: false false false false 
+  print: true true false false 
+  transpose: true false false false 
+  findString: true true false false 
+  moveRight: false false false false 
+  yank: false false false false 
+field INPUT
+  bold: true false false false false
+  italic: true false false false false
+  underline: true false false false false
+  strikeThrough: true false false false false
+  subscript: true false false false false
+  superscript: true false false false false
+  insertUnorderedList: true false false false false
+  insertOrderedList: true false false false false
+  justifyLeft: true false true false left
+  justifyCenter: true false false false left
+  justifyRight: true false false false left
+  justifyFull: true false false false left
+  justifyNone: true false false false left
+  foreColor: true false false false rgb(0, 0, 0)
+  backColor: true false false false rgb(255, 255, 255)
+  hiliteColor: true false false false 
+  fontName: true false false false Arial
+  fontSize: true false false false 2
+  fontSizeDelta: true false false false 
+  formatBlock: true false false false 
+  heading: false false false false 
+  createLink: true false false false 
+  unlink: true false false false 
+  undo: true false false false 
+  redo: true false false false 
+  copy: true true false false 
+  cut: true true false false 
+  paste: false false false false 
+  insertHTML: true true false false 
+  insertText: true true false false 
+  insertParagraph: true true false false 
+  insertLineBreak: true true false false 
+  insertTab: false false false false 
+  insertImage: true false false false 
+  insertHorizontalRule: true false false false 
+  delete: true true false false 
+  forwardDelete: true true false false 
+  selectAll: true true false false 
+  unselect: true true false false 
+  styleWithCSS: true true false false 
+  useCSS: true true false false 
+  defaultParagraphSeparator: true true false false div
+  removeFormat: true false false false 
+  indent: true false false false 
+  outdent: true false false false 
+  enableObjectResizing: false false false false 
+  contentReadOnly: false false false false 
+  bogus: false false false false 
+  AlignLeft: false false false false 
+  print: true true false false 
+  transpose: true false false false 
+  findString: true true false false 
+  moveRight: false false false false 
+  yank: false false false false 
+true true

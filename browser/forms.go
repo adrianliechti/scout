@@ -149,6 +149,9 @@ func (c *Context) fieldText(n *html.Node) string {
 
 // setControlValue sets the value of a form control as a script would.
 func (c *Context) setControlValue(n *html.Node, v string) {
+	if (len(c.edits.undo) > 0 || len(c.edits.redo) > 0) && isTextLike(n) && c.controlValue(n) != v {
+		c.scriptSetField(n)
+	}
 	switch {
 	case isTag(n, "input"):
 		t := inputType(n)

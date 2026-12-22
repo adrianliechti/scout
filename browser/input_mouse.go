@@ -71,6 +71,7 @@ type mouseState struct {
 	selecting            bool       // a primary press is selecting text in a control
 	collapse             bool       // collapse an existing selection on release unless dragged
 	anchor               int        // UTF-16 offset at the start of the drag
+	field                fieldSelection
 	// the range input the primary button moves, and its value before
 	// (slider.go)
 	slider     *html.Node
@@ -556,39 +557,81 @@ func (c *Context) pressField(n *html.Node, m MouseInit) bool {
 	if !ok {
 		return false
 	}
-	anchor := pos
-	switch {
+	fs := &c.mouse.field
+	was := *fs
+	*fs = fieldSelection{from: pos, to: pos}
+	fs.before[0], fs.before[1] = c.textSelection(n)
+	switch start, end := fs.before[0], fs.before[1]; {
 	case m.ClickCount >= 3:
-		anchor, pos = 0, utf16Len(c.fieldText(n))
+		fs.unit = selectParagraphs
 	case m.ClickCount == 2:
-		value := toUTF16(c.fieldText(n))
-		for anchor > 0 {
-			r, size := unitBefore(value, anchor)
-			if !isWordRune(r) {
-				break
-			}
-			anchor -= size
-		}
-		for pos < len(value) {
-			r, size := unitAt(value, pos)
-			if !isWordRune(r) {
-				break
-			}
-			pos += size
-		}
+		fs.unit = selectWords
 	case m.Modifiers&8 != 0:
-		anchor, _ = c.selectionEnds(n)
-	default:
-		// A press inside the selection can drag its text (dnd.go).
-		if start, end := c.textSelection(n); start <= pos && pos < end && inputType(n) != "password" {
-			c.mouse.anchor, c.mouse.collapse = pos, true
-			return false
+		// what the mouse selected last goes on in its units
+		if was.in == n && was.made == fs.before {
+			fs.unit, fs.from, fs.to = was.unit, was.from, was.to
+		} else {
+			fs.from, _ = c.selectionEnds(n)
+			fs.to = fs.from
 		}
+	case start <= pos && pos < end && inputType(n) != "password":
+		// A press inside the selection can drag its text (dnd.go).
+		c.mouse.anchor, c.mouse.collapse = pos, true
+		return false
 	}
-	c.mouse.anchor, c.mouse.selecting = anchor, m.ClickCount < 2
-	c.selectFrom(n, anchor, pos)
+	if fs.in = n; m.ClickCount >= 2 {
+		fs.from, fs.to = c.fieldUnit(n, pos, fs.unit)
+	}
+	c.mouse.selecting = true
+	c.selectFieldTo(n, pos)
 	c.restartCaret(n)
 	return true
+}
+
+// fieldSelection is the selection of a text control the mouse made last.
+type fieldSelection struct {
+	in           *html.Node
+	unit         selectUnit
+	from, to     int    // what the press selected, that it extends from
+	made, before [2]int // what is selected, and was before the press
+}
+
+// fieldUnit returns the word or paragraph of a field at pos.
+func (c *Context) fieldUnit(n *html.Node, pos int, unit selectUnit) (int, int) {
+	text := c.fieldText(n)
+	at := byteOffset16(text, pos)
+	switch {
+	case unit == selectChars:
+		return pos, pos
+	case isTag(n, "input") && (unit == selectParagraphs || inputType(n) == "password"):
+		return 0, utf16Len(text)
+	case unit == selectParagraphs:
+		from, to := strings.LastIndexByte(text[:at], '\n')+1, len(text)
+		if i := strings.IndexByte(text[at:], '\n'); i >= 0 {
+			to = at + i + 1
+		}
+		return utf16Len(text[:from]), utf16Len(text[:to])
+	}
+	words := js.Words(text)
+	for i, w := range words {
+		if at < w.End || i == len(words)-1 {
+			return utf16Len(text[:w.Start]), utf16Len(text[:w.End])
+		}
+	}
+	return pos, pos
+}
+
+// selectFieldTo extends the selection the mouse makes in a field to pos.
+func (c *Context) selectFieldTo(n *html.Node, pos int) {
+	fs := &c.mouse.field
+	from, to := c.fieldUnit(n, pos, fs.unit)
+	if anchor := fs.from; pos < anchor {
+		c.selectFrom(n, fs.to, from)
+	} else {
+		c.selectFrom(n, anchor, max(fs.to, to))
+	}
+	c.edits.open = nil
+	fs.made[0], fs.made[1] = c.textSelection(n)
 }
 
 func (c *Context) dragFieldSelection(m MouseInit) {
@@ -596,7 +639,7 @@ func (c *Context) dragFieldSelection(m MouseInit) {
 		return
 	}
 	if pos, ok := c.fieldOffset(c.pressed, m); ok {
-		c.selectFrom(c.pressed, c.mouse.anchor, pos)
+		c.selectFieldTo(c.pressed, pos)
 	}
 }
 
@@ -643,7 +686,7 @@ func (c *Context) contextMenuOnMouseUp() bool {
 func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	if m.Button == 0 && c.mouse.collapse && c.pressed != nil && c.pressed == c.focused {
 		c.selectFrom(c.pressed, c.mouse.anchor, c.mouse.anchor)
-		c.mouse.collapse = false
+		c.mouse.collapse, c.edits.open = false, nil
 	}
 	if m.Button == 0 && c.mouse.selecting {
 		// The window can coalesce the last move into the release.
@@ -651,6 +694,9 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 			c.dragFieldSelection(m)
 		}
 		c.mouse.selecting = false
+		if fs := &c.mouse.field; !c.disposed && fs.made[0] != fs.made[1] && fs.made != fs.before && c.isConnected(fs.in) {
+			c.fireSelect(fs.in)
+		}
 	}
 	c.processPendingCapture(m, -1)
 	target := c.pointerTarget(hit)
