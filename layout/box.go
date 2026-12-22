@@ -99,6 +99,7 @@ type Box struct {
 	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
 	// fieldset box's computed style, which its style was made from
 	fs    uint8
+	clip  int32 // its index in plBuilder.clips
 	fsSrc *Style
 
 	// Used box model values.

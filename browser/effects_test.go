@@ -223,3 +223,60 @@ func TestRootFixedContainingBlock(t *testing.T) {
 		}
 	}
 }
+
+// TestCompositorBackdropChanges changes what fixed, sticky and other boxes
+// filter or blend with: the window shows what it would of a compositor
+// that starts there.
+func TestCompositorBackdropChanges(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 300)
+	loadHTML(t, p, effectsPage())
+	scrollPage(t, p, 0, 130)
+	eval(t, p, `window.at = (y) => [...document.querySelectorAll('p, .card')].find(e => { const r = e.getBoundingClientRect(); return r.top <= y && r.bottom > y - 20 })`)
+	o := CompositeOptions{Scale: 1, TileSize: 128}
+	settle := func(cp *Compositor, w *testWindow) {
+		for {
+			f, err := cp.Frame(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.apply(f)
+			if !f.More {
+				return
+			}
+		}
+	}
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	settle(cp, w)
+	y := 130.0
+	for step, js := range []string{
+		`dot.style.background = '#f00'`, // below the glass
+		`dot.style.left = '30px'`,       // partly out of it
+		`document.querySelector('.glass').style.top = '180px'`,
+		`document.querySelectorAll('p')[2].textContent = 'Another'`, // below the header
+		`document.querySelectorAll('p')[3].style.background = '#0f0'`,
+		`dot.style.cssText = 'left: 330px; top: 215px'`, // below the logo that blends
+		`scrollTo(0, 800)`,
+		`at(60).style.background = '#0f0'`, // below the stuck bar
+		`at(20).style.background = '#00f'`,
+		`document.querySelectorAll('.bar').forEach(e => e.style.top = '30px')`, // partly below the header
+		`document.querySelectorAll('.bar').forEach(e => e.style.background = '#fc0')`,
+		`document.querySelector('.logo').style.top = '20px'`, // over the header, which changes next
+		`document.querySelector('header').style.background = 'rgba(255, 0, 0, .3)'`,
+		`at(200).style.background = '#0f0'`,
+	} {
+		eval(t, p, js)
+		before := w.compose(0, y)
+		settle(cp, w)
+		y = w.f.ScrollY
+		fresh := newTestWindow(t)
+		settle(p.NewCompositor(nil), fresh)
+		got, want := w.compose(0, y), fresh.compose(0, y)
+		if n, worst := diffRGBA(want, got, 2); n > 0 {
+			t.Errorf("step %d (%s): %d channels differ from a new window's (worst %d)", step, js, n, worst)
+		}
+		if n, _ := diffRGBA(before, got, 2); n == 0 {
+			t.Errorf("step %d (%s) changes nothing in view", step, js)
+		}
+	}
+}

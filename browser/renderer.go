@@ -262,20 +262,26 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	return f, nil
 }
 
-// withBackdrops adds to damage the areas of the backdrop-filters that
-// filter what is painted in it (paint.BackdropAreas).
+// withBackdrops adds to damage what the backdrop-filters above it make of it
+// (paint.BackdropAreas), and those above them.
 func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) []image.Rectangle {
 	if len(damage) == 0 {
 		return damage
 	}
-	n := len(damage)
 	for _, a := range paint.BackdropAreas(t, opt) {
-		for _, d := range damage[:n] {
-			if d.Overlaps(a) {
-				damage = append(damage, a)
-				break
+		var rs []image.Rectangle
+		for _, d := range damage {
+			if r := a.Changed(d); !r.Empty() {
+				rs = append(rs, r)
 			}
 		}
+		if len(rs) > 4 {
+			for _, r := range rs[1:] {
+				rs[0] = rs[0].Union(r)
+			}
+			rs = rs[:1]
+		}
+		damage = append(damage, rs...)
 	}
 	return damage
 }
@@ -659,6 +665,20 @@ func canvasSig(t *layout.Tree) uint64 {
 // frame before, in the same order, and of the items of the frame before
 // that are not in it, moved by shift.
 func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
+	// most frames change a few items: what is the same before and after
+	// them needs no index
+	same := func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn }
+	at := 0
+	for at < len(old) && at < len(cur) && same(old[at], cur[at]) {
+		at++
+	}
+	old, cur = old[at:], cur[at:]
+	for len(old) > 0 && len(cur) > 0 && same(old[len(old)-1], cur[len(cur)-1]) {
+		old, cur = old[:len(old)-1], cur[:len(cur)-1]
+	}
+	if len(old) == 0 && len(cur) == 0 {
+		return nil
+	}
 	index := func(items []itemSig) map[uint64][]int32 {
 		m := make(map[uint64][]int32, len(items))
 		for i, it := range items {

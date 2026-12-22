@@ -211,7 +211,8 @@ func (c *Context) layoutSeen() layoutSeen {
 }
 
 // animating returns how soon to look again at a layout that animations or
-// transitions change, 0 when none runs or is about to.
+// transitions change, 0 when none runs or is about to: none that lays an
+// element out or moves it, in view (cssUnseen).
 func (c *Context) animating() (wait time.Duration) {
 	if c.css == nil || c.css.anim == nil || len(c.css.anim.elems) == 0 {
 		return 0
@@ -223,12 +224,18 @@ func (c *Context) animating() (wait time.Duration) {
 		if t == 0 && (ph != cssPhaseBefore || e.held) || wait == observeMoving {
 			return
 		}
+		if r := e.reaches(); !r.lays && !r.moves {
+			return
+		}
 		wait = observeAnimated
 		if !math.IsInf(e.tm.iterations, 1) {
 			wait = observeMoving
 		}
 	}
-	for k := range a.elems {
+	for k, ae := range a.elems {
+		if ae.behind {
+			continue
+		}
 		if k.pseudo == "" && len(a.trans[k.n]) > 0 {
 			return observeMoving
 		}

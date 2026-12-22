@@ -400,6 +400,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if o.Live && !o.Full && c.reloadScroll != nil {
 		return CompositorFrame{Deferred: true}, nil
 	}
+	start := time.Now()
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -501,7 +502,13 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 			cp.idle.Reset(derivedKept)
 		}
 	}
+	paints := time.Now()
 	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
+	if relayered {
+		// what animations cost, for how often they run (cssUnseen)
+		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
+		c.page.frameCost = (c.page.frameCost + float64(cost)/float64(time.Millisecond)) / 2
+	}
 	cp.last = f.metrics()
 	if o.Window != nil {
 		cp.snapshot(c, tree, opt)
@@ -615,8 +622,17 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	var layers, docs, fixed []*compLayer
 	videos := 0
 	sticky := map[*layout.Box]*compLayer{}
+	old := make(map[layerKey]*compLayer, len(cp.layers))
+	for _, l := range cp.layers {
+		old[l.key] = l
+	}
 	add := func(key layerKey, kind LayerKind) *compLayer {
 		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
+		if p := old[key]; p != nil {
+			// (most frames have about the items of the one before)
+			l.items = make([]layout.DisplayItem, 0, len(p.items)+len(p.items)/16+4)
+			l.sigs = make([]itemSig, 0, len(p.sigs)+len(p.sigs)/16+4)
+		}
 		layers = append(layers, l)
 		switch kind {
 		case DocumentLayer:
@@ -744,12 +760,8 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 
 	// match the layers with those of the frame before, and find what
 	// changed in them
-	old := make(map[layerKey]*compLayer, len(cp.layers))
-	for _, l := range cp.layers {
-		old[l.key] = l
-	}
 	same := len(layers) == len(cp.layers)
-	docChanged := false
+	damaged := map[*compLayer][]image.Rectangle{}
 	for i, l := range layers {
 		if l.Kind == FixedLayer || l.Kind == StickyLayer {
 			l.rect = l.bounds(pw, ph, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
@@ -772,28 +784,54 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
 			diffs := diffItems(p.sigs, l.sigs, image.Point{})
-			docChanged = docChanged || len(diffs) > 0
-			for _, d := range withBackdrops(diffs, tree, opt) {
+			diffs = withBackdrops(diffs, tree, opt)
+			for _, d := range diffs {
 				l.damage(d, ts)
 			}
+			damaged[l] = diffs
 			continue
 		}
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
-	if docChanged {
-		// what the fixed and sticky layers filter or blend with changed
-		for _, l := range layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
-			}
-		}
-	}
+	staleBackdrops(layers, damaged, opt)
 	cp.layers = layers
 	if !same {
 		f.LayersChanged = true
 		f.Layers = make([]CompositorLayer, len(layers))
 		for i, l := range layers {
 			f.Layers[i] = l.CompositorLayer
+		}
+	}
+}
+
+// staleBackdrops has the fixed and sticky layers painted again that filter
+// or blend with what changed below them: in the damaged areas of the
+// document layers, and in the layers that are painted again.
+func staleBackdrops(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, opt paint.Options) {
+	s := opt.Scale
+	var changed []image.Rectangle // in the viewport, device px
+	for _, l := range layers {
+		if l.Kind == DocumentLayer {
+			view := image.Pt(int(math.Floor(opt.ScrollX*s)), int(math.Floor(opt.ScrollY*s)))
+			for _, d := range damaged[l] {
+				changed = append(changed, d.Sub(view))
+			}
+			continue
+		}
+		r := l.rect
+		if l.Kind == StickyLayer {
+			dx, dy := l.Sticky.Offset(opt.ScrollX, opt.ScrollY)
+			r = r.Add(image.Pt(int(math.Floor((dx-opt.ScrollX)*s)), int(math.Floor((dy-opt.ScrollY)*s))))
+		}
+		if r.Empty() {
+			continue
+		}
+		r = r.Inset(-2) // (rounded)
+		if l.backdrop && !l.stale {
+			l.stale = overlapsAny(changed, r)
+		}
+		if l.stale {
+			changed = append(changed, r)
 		}
 	}
 }
@@ -1291,7 +1329,8 @@ func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.No
 // does for the items that changed. (A window that has the tiles a canvas
 // is in out of view gets them again when it scrolls to them.)
 func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, ts int) {
-	docChanged := false
+	damaged := map[*compLayer][]image.Rectangle{}
+	some := false
 	for _, l := range cp.layers {
 		var areas []image.Rectangle
 		for _, k := range l.live {
@@ -1302,20 +1341,17 @@ func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, t
 		switch {
 		case len(areas) == 0:
 		case l.Kind != DocumentLayer:
-			l.stale = true
+			l.stale, some = true, true
 		default:
-			docChanged = true
-			for _, d := range withBackdrops(areas, tree, opt) {
+			areas, some = withBackdrops(areas, tree, opt), true
+			for _, d := range areas {
 				l.damage(d, ts)
 			}
+			damaged[l] = areas
 		}
 	}
-	if docChanged {
-		for _, l := range cp.layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
-			}
-		}
+	if some {
+		staleBackdrops(cp.layers, damaged, opt)
 	}
 }
 

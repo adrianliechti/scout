@@ -266,9 +266,15 @@ func (c *Context) cssInserted(n *html.Node) {
 			c.cssState().transRules = true
 		}
 	}
-	c.cssAnimSchedule()
+	st := c.cssState()
 	visit := func(e *html.Node) {
-		if e.Type != html.ElementNode || e.Namespace != "" {
+		if e.Type != html.ElementNode {
+			return
+		}
+		if !st.animRules || !st.transRules {
+			c.cssStyleAttrRules(e)
+		}
+		if e.Namespace != "" {
 			return
 		}
 		switch e.Data {
@@ -299,18 +305,29 @@ func (c *Context) cssInserted(n *html.Node) {
 	if sr := c.shadowRoots.get(n); sr != nil {
 		walk(sr)
 	}
+	c.cssAnimSchedule()
+}
+
+// cssStyleAttrRules notes that n's style attribute declares animations or
+// transitions.
+func (c *Context) cssStyleAttrRules(n *html.Node) {
+	s, ok := getAttr(n, "style")
+	if !ok || len(s) < len("animation:a") {
+		return
+	}
+	s = strings.ToLower(s)
+	if strings.Contains(s, "animation") {
+		c.cssState().animRules = true
+	}
+	if strings.Contains(s, "transition") {
+		c.cssState().transRules = true
+	}
 }
 
 // cssAttrChanged runs after an attribute of n changed.
 func (c *Context) cssAttrChanged(n *html.Node, name string) {
 	if name == "style" {
-		s := strings.ToLower(attr(n, "style"))
-		if strings.Contains(s, "animation") {
-			c.cssState().animRules = true
-		}
-		if strings.Contains(s, "transition") {
-			c.cssState().transRules = true
-		}
+		c.cssStyleAttrRules(n)
 	}
 	c.cssAnimSchedule()
 	if n.Type != html.ElementNode || n.Namespace != "" {

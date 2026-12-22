@@ -26,6 +26,7 @@ count.
 | `cpu` | CPU ms until the page settled (`-settle` after its load event) |
 | `scr50`, `scrmax` | ms a scroll step waited for its frame: median and worst (5 s: none came) |
 | `scrcpu` | CPU ms of the scrolling (`-scroll` steps) |
+| `at rest` | with `-idle`, a line of its own: the CPU the settled page takes, in percent of a core |
 | `resize` | with `-resize`, a line of its own: ms till the frame of each size, and the CPU ms of all |
 | `alloc`, `live` | MB allocated in all, and live after a collection |
 | `rss`, `rest` | MB the process had resident at most, and has once the page rests (Linux) |

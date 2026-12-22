@@ -46,11 +46,8 @@ func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii,
 			if draw.Empty() || draw.In(covered) {
 				continue
 			}
-			// rasterize a little beyond what is drawn so that the blur
-			// sees the shape's edges
-			area = area.Intersect(dst.Bounds().Inset(-margin))
-			m := p.roundedMask(area, shape, spreadRadii(rad, spread))
-			blurAlpha(m, sigma)
+			area = draw
+			m := p.shadowMask(area, shape, spreadRadii(rad, spread), sigma)
 			// clipped out by the border box
 			subMask(m, p.roundedMask(area, o, rad))
 			p.drawMasked(dst, draw, m, c)
@@ -81,6 +78,90 @@ func (p *painter) boxShadows(dst *image.RGBA, b *layout.Box, o frect, rad radii,
 		mulMask(m, p.roundedMask(area, pb, prad))
 		p.drawMasked(dst, draw, m, c)
 	}
+}
+
+// shadowKey identifies the blurred mask of a rounded rectangle whose middle
+// is cut out (shadowMask).
+type shadowKey struct {
+	r     frect
+	rad   radii
+	sigma float64
+}
+
+// shadowMask returns the blurred mask of a rounded rectangle in area. Along
+// its straight edges the mask is the same everywhere: a rectangle with a
+// short middle is blurred, once for all the tiles and frames that show the
+// shadow, and its middle repeated.
+func (p *painter) shadowMask(area image.Rectangle, r frect, rad radii, sigma float64) *image.Alpha {
+	margin := int(math.Ceil(3*sigma)) + 1
+	reach := margin + 3 // (what the blur's passes reach at most)
+	x0, y0 := int(math.Floor(r.x0)), int(math.Floor(r.y0))
+	x1, y1 := int(math.Ceil(r.x1)), int(math.Ceil(r.y1))
+	// the ends of the rows and columns in which corners and edges show
+	l := x0 + int(math.Ceil(max(rad[0][0], rad[3][0]))) + reach
+	t := y0 + int(math.Ceil(max(rad[0][1], rad[1][1]))) + reach
+	cutX := max(0, x1-int(math.Ceil(max(rad[1][0], rad[2][0])))-reach-l-1)
+	cutY := max(0, y1-int(math.Ceil(max(rad[2][1], rad[3][1])))-reach-t-1)
+
+	small := frect{r.x0 - float64(x0), r.y0 - float64(y0), r.x1 - float64(x0+cutX), r.y1 - float64(y0+cutY)}
+	blur := func() *image.Alpha {
+		b := image.Rect(0, 0, x1-x0-cutX, y1-y0-cutY).Inset(-reach)
+		m := p.roundedMask(b, small, rad)
+		blurAlpha(m, sigma)
+		return m
+	}
+	var src *image.Alpha
+	if w, h := x1-x0-cutX+2*reach, y1-y0-cutY+2*reach; w*h > 4*(area.Dx()+2*reach)*(area.Dy()+2*reach) {
+		// a large corner in a small area: just that
+		b := area.Inset(-reach)
+		src = p.roundedMask(b, r, rad)
+		blurAlpha(src, sigma)
+		m := image.NewAlpha(area)
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			copy(m.Pix[m.PixOffset(area.Min.X, y):][:area.Dx()], src.Pix[src.PixOffset(area.Min.X, y):])
+		}
+		return m
+	}
+	src = p.cache(true).mask(cacheKey{from: shadowKey{small, rad, sigma}}, blur)
+	m := image.NewAlpha(area)
+	sb := src.Bounds()
+	at := func(v, o, end, cut int) int { // the coordinate in src of one in r's
+		if v >= end {
+			v = max(end, v-cut)
+		}
+		return v - o
+	}
+	var last []byte
+	lastY := math.MinInt
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		row := m.Pix[m.PixOffset(area.Min.X, y):][:area.Dx()]
+		sy := at(y, y0, t, cutY)
+		if sy < sb.Min.Y || sy >= sb.Max.Y {
+			continue
+		}
+		if sy == lastY {
+			copy(row, last)
+			continue
+		}
+		in := src.Pix[src.PixOffset(sb.Min.X, sy):][:sb.Dx()]
+		// before the middle, the middle, and after it
+		copyTo := func(from, to, shift int) {
+			from, to = max(from, area.Min.X, sb.Min.X+shift), min(to, area.Max.X, sb.Max.X+shift)
+			if from < to {
+				copy(row[from-area.Min.X:to-area.Min.X], in[from-shift-sb.Min.X:])
+			}
+		}
+		copyTo(math.MinInt, l, x0)
+		if from, to := max(l, area.Min.X), min(l+cutX, area.Max.X); from < to {
+			v := in[l-x0-sb.Min.X]
+			for i := range row[from-area.Min.X : to-area.Min.X] {
+				row[from-area.Min.X+i] = v
+			}
+		}
+		copyTo(l+cutX, math.MaxInt, x0+cutX)
+		last, lastY = row, sy
+	}
+	return m
 }
 
 // insideOf returns pixels that are inside a rounded rectangle for certain, at

@@ -374,10 +374,14 @@ func (c *Context) ScrollIntoView(n *html.Node) {
 func (c *Context) installElementGeometry(elem *class) {
 	vm := c.realm()
 	elem.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
-		return c.domRect(c.box(c.thisElement(call.This()))), nil
+		n := c.thisElement(call.This())
+		c.cssAnimCatchUp(n, true)
+		return c.domRect(c.box(n)), nil
 	})
 	elem.method("getClientRects", func(call *js.Call) (js.Value, error) {
-		return c.rectList(c.clientRects(c.thisElement(call.This()))), nil
+		n := c.thisElement(call.This())
+		c.cssAnimCatchUp(n, true)
+		return c.rectList(c.clientRects(n)), nil
 	})
 	elem.method("checkVisibility", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.cssCheckVisibility(c.thisElement(call.This()), call.Arg(0))), nil

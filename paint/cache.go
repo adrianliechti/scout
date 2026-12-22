@@ -35,7 +35,8 @@ type cacheEntry struct {
 	keep any // what sig was made of: its pointers must not be reused
 	once sync.Once
 	img  *image.RGBA
-	size int // set once the image is made (Cache.mu)
+	alph *image.Alpha // (of a mask, in place of img)
+	size int          // set once the image is made (Cache.mu)
 }
 
 // cacheLimit is the default size of a Cache. Images of a screen at two
@@ -68,6 +69,31 @@ func (c *Cache) Len() int {
 // get returns the image of k, made by mk the first time: painters that ask
 // meanwhile wait for it. The image must not be changed.
 func (c *Cache) get(k cacheKey, keep any, mk func() *image.RGBA) *image.RGBA {
+	e := c.entry(k, keep, func(e *cacheEntry) int {
+		e.img = mk()
+		return len(e.img.Pix)
+	})
+	if e.img == nil { // (mk panicked in another painter)
+		return mk()
+	}
+	return e.img
+}
+
+// mask is get for a mask.
+func (c *Cache) mask(k cacheKey, mk func() *image.Alpha) *image.Alpha {
+	e := c.entry(k, nil, func(e *cacheEntry) int {
+		e.alph = mk()
+		return len(e.alph.Pix)
+	})
+	if e.alph == nil {
+		return mk()
+	}
+	return e.alph
+}
+
+// entry returns the entry of k, which mk fills the first time, returning
+// its size.
+func (c *Cache) entry(k cacheKey, keep any, mk func(*cacheEntry) int) *cacheEntry {
 	c.mu.Lock()
 	el := c.entries[k]
 	if el == nil {
@@ -82,13 +108,13 @@ func (c *Cache) get(k cacheKey, keep any, mk func() *image.RGBA) *image.RGBA {
 	c.mu.Unlock()
 	e := el.Value.(*cacheEntry)
 	e.once.Do(func() {
-		e.img = mk()
+		size := mk(e)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.entries[k] != el {
 			return // (dropped meanwhile)
 		}
-		e.size = len(e.img.Pix)
+		e.size = size
 		c.size += e.size
 		for c.size > c.limit && c.used.Len() > 1 {
 			last := c.used.Back()
@@ -98,10 +124,7 @@ func (c *Cache) get(k cacheKey, keep any, mk func() *image.RGBA) *image.RGBA {
 			c.size -= old.size
 		}
 	})
-	if e.img == nil { // (mk panicked in another painter)
-		return mk()
-	}
-	return e.img
+	return e
 }
 
 // SVG returns an SVG image rendered at w×h device pixels, which must not be

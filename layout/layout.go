@@ -52,6 +52,9 @@ type Tree struct {
 	boxes map[*html.Node]*Box
 	all   map[*html.Node][]*Box
 	paint *paintList
+	// painted is how many items a display list of the tree, or of the one
+	// before it, had
+	painted int
 	lc    *lctx
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
@@ -124,6 +127,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		// the new tree takes over the map of the boxes: build overwrites
 		// the entries of the boxes it makes, cleanup drops the others'
 		t.boxes, prev.boxes, prev.all, prev.paint = prev.boxes, nil, nil, nil
+		t.painted = prev.painted
 		bd.prev, bd.dirty = prev, dirty
 		bd.reused, bd.pending, bd.replaced = map[*Box]bool{}, map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
 	} else {

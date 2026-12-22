@@ -135,6 +135,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	c.sampleImages(time.Now(), 0)
 	selection := c.fieldSelection(false)
 	ly := c.lyState()
+	c.cssAnimCatchUpAll()
 	tree := c.layoutTree()
 	if tree == nil {
 		return nil, errors.New("screenshot: no document")

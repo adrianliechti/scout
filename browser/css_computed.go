@@ -86,6 +86,7 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	if !c.cssHasComputedStyle(n) {
 		return ""
 	}
+	c.cssAnimCatchUp(n, false)
 	if st := c.cssState(); !st.pinned {
 		// container queries read the sizes of a current layout
 		if len(st.cq.used) == 0 {

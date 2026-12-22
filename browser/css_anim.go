@@ -61,6 +61,8 @@ type cssAnimState struct {
 	still     map[[2]*cssVals]bool          // pairs of styles between which nothing transitions (cssTransCheck)
 	inherited map[[2]*cssElemStyle][]string // cssInheritedChanges
 	sampled   float64                       // the sample time (timeline ms)
+	behind    int                           // how many elems the last tick left behind (cssUnseen)
+	endless   float64                       // the last sample of an endless animation in view
 }
 
 // cssAnimElem is what the cascade keeps of an element's effects.
@@ -69,6 +71,11 @@ type cssAnimElem struct {
 	animBlock  *cssDeclBlock
 	transBlock *cssDeclBlock
 	sig        uint64 // the effects' state at the last sample (cssAnimTick)
+	// what cssUnseen found last, and for what; behind when the style is of
+	// an older sample
+	unseen, behind bool
+	seenKey        cssUnseenKey
+	seenAt         time.Time
 }
 
 func (c *Context) cssAnims() *cssAnimState {
@@ -246,11 +253,12 @@ func (t *cssTiming) progress(local float64, backwards bool) (float64, int, bool)
 // cssEffect is a keyframe effect and the time it plays at.
 type cssEffect struct {
 	tm      cssTiming
-	frames  []*cssFrame // by offset
-	props   []string    // the animated longhands
-	defEase *cssEasing  // the easing of keyframes without one
-	start   float64     // timeline ms: local time = (now - start) * rate
-	hold    float64     // the local time while held
+	frames  []*cssFrame     // by offset
+	props   []string        // the animated longhands
+	reach   *cssEffectReach // what they change (cssEffect.reaches), once asked
+	defEase *cssEasing      // the easing of keyframes without one
+	start   float64         // timeline ms: local time = (now - start) * rate
+	hold    float64         // the local time while held
 	held    bool
 	rate    float64
 	idle    bool // no current time: no value
@@ -540,6 +548,13 @@ func (c *Context) cssAnimSample(a *cssAnimState, k cssStyleKey, ae *cssAnimElem,
 		base = &cssElemStyle{n: k.n, pseudo: k.pseudo, matched: es.matched, parent: es.parent}
 		ae.base = base
 	}
+	ae.animBlock = cssAnimBlockFor(ae.animBlock, c.cssAnimValues(a, k, base, now))
+	return base, now
+}
+
+// cssAnimValues are the values k's animations give its properties at now,
+// over base.
+func (c *Context) cssAnimValues(a *cssAnimState, k cssStyleKey, base *cssElemStyle, now float64) map[string]string {
 	vals := map[string]string{}
 	for _, an := range a.anims[k] {
 		c.cssEffectValues(&an.eff, base, now, vals)
@@ -547,8 +562,7 @@ func (c *Context) cssAnimSample(a *cssAnimState, k cssStyleKey, ae *cssAnimElem,
 	for _, w := range c.cssWebAnimsOf(k.n, k.pseudo) {
 		c.cssEffectValues(&w.eff, base, now, vals)
 	}
-	ae.animBlock = cssAnimBlockFor(ae.animBlock, vals)
-	return base, now
+	return vals
 }
 
 // cssAnimBlockFor returns a block of the values, prev when it has them.
@@ -616,7 +630,8 @@ func (c *Context) cssAnimTick(st *cssState) {
 	if now == a.sampled {
 		return
 	}
-	a.sampled = now
+	a.sampled, a.behind = now, 0
+	unseen := c.newUnseen(a, now)
 	for k, ae := range a.elems {
 		if !c.isConnected(k.n) {
 			delete(a.elems, k)
@@ -627,10 +642,27 @@ func (c *Context) cssAnimTick(st *cssState) {
 		}
 		sig := c.cssAnimSig(k, now)
 		if sig != ae.sig {
+			if ae.behind = unseen.skips(k, ae); ae.behind {
+				a.behind++
+				continue
+			}
 			ae.sig = sig
+			if c.cssAnimSame(k, ae, now) {
+				continue
+			}
 			c.cssAnimDrop(st, k)
 		}
 	}
+}
+
+// cssAnimSame reports whether k's animations give the values at now that its
+// style was computed with: a blinking caret's most of the time.
+func (c *Context) cssAnimSame(k cssStyleKey, ae *cssAnimElem, now float64) bool {
+	a := c.css.anim
+	if ae.base == nil || ae.animBlock == nil || len(a.trans[k.n]) > 0 {
+		return false
+	}
+	return cssAnimBlockFor(ae.animBlock, c.cssAnimValues(a, k, ae.base, now)) == ae.animBlock
 }
 
 // cssAnimSig hashes the state of an element's (or pseudo-element's)
@@ -733,6 +765,7 @@ func (c *Context) cssAnimChanged(k cssStyleKey) {
 	if a.elems[k] == nil {
 		a.elems[k] = &cssAnimElem{}
 	}
+	a.elems[k].seenAt = time.Time{}
 	c.cssAnimDrop(st, k)
 }
 
@@ -1203,7 +1236,7 @@ func (c *Context) cssAnimFrames(an *cssAnimation, rule *cssRule, version int) bo
 	if same && len(props) == len(an.eff.props) {
 		return false
 	}
-	an.eff.frames, an.eff.props = frames, props
+	an.eff.frames, an.eff.props, an.eff.reach = frames, props, nil
 	an.eff.cBase, an.eff.cParent = nil, nil
 	return true
 }
@@ -2270,7 +2303,7 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 func (c *Context) cssWebFrames(e *cssEffect, v js.Value) {
 	arr, ok := asObj(v)
 	if !ok {
-		e.frames, e.props = nil, nil
+		e.frames, e.props, e.reach = nil, nil, nil
 		return
 	}
 	n := int(toInt(jsGet(arr, "length")))
@@ -2300,7 +2333,7 @@ func (c *Context) cssWebFrames(e *cssEffect, v js.Value) {
 	for _, f := range frames {
 		props = cssFrameProps(f.block, seen, props)
 	}
-	e.frames, e.props = frames, props
+	e.frames, e.props, e.reach = frames, props, nil
 	e.cBase, e.cParent = nil, nil
 }
 

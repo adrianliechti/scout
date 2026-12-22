@@ -1033,17 +1033,32 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 	return out
 }
 
+// BackdropArea is where a backdrop-filter filters what is painted below it.
+type BackdropArea struct {
+	image.Rectangle
+	Reach int // how far it carries a pixel, in device pixels
+}
+
+// Changed returns the part of the area that changes when what is painted
+// below it does in d.
+func (a BackdropArea) Changed(d image.Rectangle) image.Rectangle {
+	if d = d.Intersect(a.Rectangle); d.Empty() {
+		return image.Rectangle{}
+	}
+	return d.Inset(-a.Reach).Intersect(a.Rectangle)
+}
+
 // BackdropAreas returns the areas (device pixels) where a backdrop-filter
-// filters what is painted below it: what is painted there depends on all
-// that is painted below it within the area.
-func BackdropAreas(t *layout.Tree, opt Options) []image.Rectangle {
+// filters what is painted below it, in paint order: what is painted there
+// depends on what is painted below it within Reach.
+func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
 	if t == nil {
 		return nil
 	}
 	opt.normalize()
 	clip := opt.area(t)
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
-	var out []image.Rectangle
+	var out []BackdropArea
 	for i := range t.DisplayList() {
 		it := &t.DisplayList()[i]
 		if it.Kind != layout.ItemPushOpacity || !it.Effects || !hasSpatial(it.Box.Style.BackdropFilter) {
@@ -1054,7 +1069,8 @@ func BackdropAreas(t *layout.Tree, opt Options) []image.Rectangle {
 			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
 		}
 		if !r.Empty() {
-			out = append(out, r)
+			sc, lin := p.fxScale(it)
+			out = append(out, BackdropArea{r, reachOf(it.Box.Style.BackdropFilter, sc, lin)})
 		}
 	}
 	return out

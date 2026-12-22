@@ -1174,10 +1174,14 @@ func (c *Context) installRanges() {
 		return c.wrap(c.contextualFragment(r, htmlString(call.Arg(0)))), nil
 	})
 	rng.method("getClientRects", func(call *js.Call) (js.Value, error) {
-		return c.rectList(c.rangeRects(c.thisRange(call.This()))), nil
+		r := c.thisRange(call.This())
+		c.cssAnimCatchUp(r.start.node, true)
+		return c.rectList(c.rangeRects(r)), nil
 	})
 	rng.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
-		return c.domRect(unionRects(c.rangeRects(c.thisRange(call.This())))), nil
+		r := c.thisRange(call.This())
+		c.cssAnimCatchUp(r.start.node, true)
+		return c.domRect(unionRects(c.rangeRects(r))), nil
 	})
 
 	if doc := c.classes()["Document"]; doc != nil {

@@ -31,7 +31,7 @@ type options struct {
 	record         bool
 	w, h           int
 	scale          float64
-	settle         time.Duration
+	settle, idle   time.Duration
 	timeout        time.Duration
 	scroll, resize int
 	seed           int
@@ -56,6 +56,8 @@ type result struct {
 	ResizeCPU float64 `json:"resizeCpu"`
 	ResizeP50 float64 `json:"resizeP50"`
 	ResizeMax float64 `json:"resizeMax"`
+	// the CPU the page takes at rest, in percent of a core
+	Idle float64 `json:"idle"`
 	// MB: allocated in all, live after a collection, the most resident
 	Alloc float64 `json:"alloc"`
 	Live  float64 `json:"live"`
@@ -78,6 +80,7 @@ func main() {
 	flag.IntVar(&o.h, "h", 900, "viewport height")
 	flag.Float64Var(&o.scale, "scale", 1, "device pixels per CSS pixel")
 	flag.DurationVar(&o.settle, "settle", 2*time.Second, "how long the page runs on after its load event")
+	flag.DurationVar(&o.idle, "idle", 0, "how long to measure what the page takes at rest, once it settled (0: not)")
 	flag.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long to wait for the load event")
 	flag.IntVar(&o.scroll, "scroll", 20, "steps to scroll the page by, of 0.8 viewports (0: none)")
 	flag.IntVar(&o.resize, "resize", 0, "steps to resize the viewport by, as someone who drags the window's edge does (0: none)")
@@ -85,7 +88,7 @@ func main() {
 	flag.StringVar(&o.cpu, "cpuprofile", "", "write a CPU profile of the page (one URL)")
 	flag.StringVar(&o.mem, "memprofile", "", "write a profile of the page's allocations (one URL)")
 	flag.StringVar(&o.heap, "heapprofile", "", "write a profile of the page's live heap (one URL)")
-	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the scrolling and resizing alone")
+	flag.BoolVar(&o.scrollProfile, "scrollprofile", false, "-cpuprofile is of the rest, the scrolling and the resizing alone")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
@@ -212,7 +215,7 @@ func runChild(u string) (result, error) {
 
 // fields are the numbers of a result, to take medians and sums of.
 func (r *result) fields() []*float64 {
-	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.ResizeCPU, &r.ResizeP50, &r.ResizeMax, &r.Alloc, &r.Live, &r.RSS, &r.Rest}
+	return []*float64{&r.Frame, &r.DCL, &r.Load, &r.CPU, &r.ScrollCPU, &r.ScrollP50, &r.ScrollMax, &r.ResizeCPU, &r.ResizeP50, &r.ResizeMax, &r.Idle, &r.Alloc, &r.Live, &r.RSS, &r.Rest}
 }
 
 func medians(runs []result) result {
@@ -247,6 +250,13 @@ func show(r result, before map[string]result) {
 		fmt.Printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.1f %7.1f %7.0f %7.0f %7.1f %7.0f %7.0f %4d %5d\n", name, r.Frame, r.DCL, r.Load, r.CPU, r.ScrollP50, r.ScrollMax, r.ScrollCPU, r.Alloc, r.Live, r.RSS, r.Rest, r.GCs, r.Misses)
 	}
 	line(name, r)
+	if r.Idle > 0 {
+		fmt.Printf("%-44s at rest: %.1f%% of a core", "", r.Idle)
+		if b := before[r.URL]; b.Idle > 0 {
+			fmt.Printf(" (was %.1f)", b.Idle)
+		}
+		fmt.Println()
+	}
 	if r.ResizeP50 > 0 {
 		fmt.Printf("%-44s resize: p50 %.1f ms, max %.1f ms, cpu %.0f ms", "", r.ResizeP50, r.ResizeMax, r.ResizeCPU)
 		if b := before[r.URL]; b.ResizeP50 > 0 {
@@ -396,6 +406,11 @@ func measure(o options, url string) (result, error) {
 		if err := profile(); err != nil {
 			return r, err
 		}
+	}
+	if o.idle > 0 {
+		cpu, at := cpuTime(), time.Now()
+		time.Sleep(o.idle)
+		r.Idle = 100 * float64(cpuTime()-cpu) / float64(time.Since(at))
 	}
 	cpu1 := cpuTime()
 	var waits []float64
