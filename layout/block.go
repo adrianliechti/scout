@@ -250,53 +250,56 @@ func (b *Box) bottomCollapses() bool {
 // topStrut returns the margins collapsing at b's top edge: its own and
 // those of its first children, when adjoining.
 func (lc *lctx) topStrut(b *Box, cbW float64) strut {
-	var s strut
+	s, _ := lc.topEdge(b, cbW)
+	return s
+}
+
+// topEdge returns topStrut and collapsesThrough of b: finding the first
+// takes the second of children, so for nested boxes finding them one by one
+// would visit those inside again and again.
+func (lc *lctx) topEdge(b *Box, cbW float64) (s strut, through bool) {
 	s.add(b.Style.Margin[Top].Or(cbW, 0))
 	if b.Style.Margin[Top].IsAuto() {
 		s = strut{}
 	}
 	if b.kind == kReplaced || b.kind == kTable || b.kind == kFlex || b.kind == kGrid {
-		return s
+		return s, false
 	}
 	if b.bfcRoot || b.inlineFC || b.Style.Border[Top] != 0 || b.Style.Padding[Top].Or(cbW, 0) != 0 {
-		return s
+		return s, lc.collapsesThrough(b, cbW)
 	}
 	cw := cbW
 	if w, ok := b.Style.Width.Resolve(cbW); ok {
 		cw = w
 	}
+	inline := false
 	for _, ch := range b.Children {
-		if !ch.inFlow() || ch.IsInline() {
+		if !ch.inFlow() {
+			continue
+		}
+		if ch.IsInline() {
+			inline = true
 			continue
 		}
 		if ch.Style.Clear != ClearNone {
-			break
+			return s, lc.collapsesThrough(b, cbW)
 		}
-		s.addStrut(lc.topStrut(ch, cw))
-		if !lc.collapsesThrough(ch, cw) {
-			break
+		cs, ok := lc.topEdge(ch, cw)
+		s.addStrut(cs)
+		if !ok {
+			return s, false
 		}
 		s.add(ch.Style.Margin[Bottom].Or(cw, 0))
 	}
-	return s
+	return s, !inline && lc.adjoining(b, cbW)
 }
 
 // collapsesThrough reports whether b's top and bottom margins are
 // adjoining: an empty block with no height and no clearance (Chrome: a
 // box with clearance ends where the floats it clears do).
 func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
-	st := b.Style
-	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared {
+	if !lc.adjoining(b, cbW) {
 		return false
-	}
-	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {
-		return false
-	}
-	if h, ok := st.Height.Resolve(-1); ok && h != 0 || st.Height.HasPct() {
-		return false
-	}
-	if h, ok := st.MinHeight.Resolve(-1); ok && h > 0 || st.AspectRatio > 0 && st.Height.IsAuto() {
-		return false // (an aspect-ratio derives a height from the width)
 	}
 	if b.inlineFC {
 		return !hasLineContent(b)
@@ -317,6 +320,25 @@ func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
 		if ch.Style.Clear&sides != 0 || !lc.collapsesThrough(ch, cbW) {
 			return false
 		}
+	}
+	return true
+}
+
+// adjoining reports whether nothing of b itself, whatever its content,
+// parts its top and bottom margins.
+func (lc *lctx) adjoining(b *Box, cbW float64) bool {
+	st := b.Style
+	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared {
+		return false
+	}
+	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {
+		return false
+	}
+	if h, ok := st.Height.Resolve(-1); ok && h != 0 || st.Height.HasPct() {
+		return false
+	}
+	if h, ok := st.MinHeight.Resolve(-1); ok && h > 0 || st.AspectRatio > 0 && st.Height.IsAuto() {
+		return false // (an aspect-ratio derives a height from the width)
 	}
 	return true
 }
