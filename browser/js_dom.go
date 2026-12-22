@@ -1164,6 +1164,23 @@ func (c *Context) installDOMClasses() {
 		})
 	}
 
+	// (what scripts with these names in scope would miss: in with
+	// statements and event handler attributes)
+	for cl, names := range map[*class]string{
+		elem:     "after append before prepend remove replaceChildren replaceWith slot",
+		document: "append fullscreen prepend replaceChildren",
+		frag:     "append prepend replaceChildren",
+		cdata:    "after before remove replaceWith",
+		doctype:  "after before remove replaceWith",
+	} {
+		o := c.realm().NewObject()
+		_ = o.SetPrototype(nil)
+		for _, k := range strings.Fields(names) {
+			_ = o.Set(k, js.Bool(true))
+		}
+		_ = defineDataAtom(cl.proto, js.SymbolUnscopables, o.Value(), false, true, false)
+	}
+
 	c.installElement(elem)
 	c.installDocument(document)
 	c.installShadowRoot(shadow)

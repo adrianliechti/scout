@@ -865,7 +865,9 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	}
 	// named function expression binding
 	if f.Name != nil && !f.IsDecl && f.Kind != parser.FuncArrow {
-		if _, ok := sc.vars[f.Name.Name]; !ok {
+		if f.Name.Name == rs.c.src.handler && !rs.c.handler {
+			rs.c.handler = true
+		} else if _, ok := sc.vars[f.Name.Name]; !ok {
 			v := sc.declare(f.Name.Name, vkFuncName)
 			v.isConst = true
 		}

@@ -108,7 +108,7 @@ func TestDownloadReleaseAsset(t *testing.T) {
 func TestDownloadLinks(t *testing.T) {
 	for _, tc := range []struct{ label, markup, name, body string }{
 		{"data", `<a id="a" href="data:text/plain,one%20two" download="../test.txt">save</a>`, "test.txt", "one two"},
-		{"revoked blob", `<button id="a" onclick="const a=document.createElement('a'); a.download='blob.txt'; a.href=URL.createObjectURL(new Blob(['hello'])); a.click(); URL.revokeObjectURL(a.href)">save</button>`, "blob.txt", "hello"},
+		{"revoked blob", `<button id="a" onclick="const a=document.createElement('a'); a.download='blob.txt'; a.href=window.URL.createObjectURL(new Blob(['hello'])); a.click(); window.URL.revokeObjectURL(a.href)">save</button>`, "blob.txt", "hello"},
 		{"same origin", `<a id="a" href="/file" download="file.txt" target="_blank">save</a>`, "file.txt", "contents"},
 		{"same document", `<a id="a" href="#section" download="here.txt">save</a>`, "here.txt", "contents"},
 		{"server name", `<a id="a" href="/attachment" download="client.txt">save</a>`, "server.txt", "contents"},

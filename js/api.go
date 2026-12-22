@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -120,10 +121,19 @@ func (re *Realm) RunScriptAt(name, src string, line, col int) (v Value, err erro
 
 // CompileHandler creates the function of an event handler content
 // attribute, "function fnName(params) {\nbody\n}", whose body starts at
-// line and col (1-based) of the resource named name (line 0: unknown).
-func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int) (v Value, err error) {
+// line and col (1-based) of the resource named name (line 0: unknown). The
+// properties of the scope objects, the innermost last, are in its scope.
+func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int, scope ...*Object) (v Value, err error) {
 	r := re.rt
-	si := &sourceInfo{file: name, src: "(function " + fnName + "(" + params + ") {\n" + body + "\n})"}
+	pre, post := "(", ")"
+	if len(scope) > 0 {
+		pre, post = "(function(){", "})"
+		for i := range scope {
+			pre += "with(arguments[" + strconv.Itoa(i) + "])"
+		}
+		pre += "return "
+	}
+	si := &sourceInfo{file: name, src: pre + "function " + fnName + "(" + params + ") {\n" + body + "\n}" + post, handler: fnName}
 	if line > 0 {
 		si.lineOff, si.colOff, si.colLine = line-2, max(col-1, 0), 2
 	}
@@ -132,7 +142,15 @@ func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int
 	if err != nil {
 		return Undefined, err
 	}
-	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
+	args := make([]Value, len(scope))
+	for i, o := range scope {
+		args[i] = o.Value()
+	}
+	err = r.enter(re.in(), func() {
+		if v = r.runProgramCode(fc, r.globalThis()); len(scope) > 0 {
+			v = r.call(v, Undefined, args...)
+		}
+	})
 	return v, err
 }
 

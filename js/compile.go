@@ -30,6 +30,9 @@ type sourceInfo struct {
 	// referrer the calling script's name, for import().
 	eval     bool
 	dynFn    bool
+	// handler is the name of the function of an event handler attribute
+	// (CompileHandler), which has no binding of its name
+	handler  string
 	origin   string
 	referrer string
 }
@@ -333,6 +336,7 @@ type compiler struct {
 	lines      parser.LineIndex
 	evalOuter  *evalScope
 	module     *moduleInfo
+	handler    bool // the function of sourceInfo.handler was seen
 	// annexB: block-level function declarations hoisted to a var binding
 	// (Annex B.3.2)
 	annexB map[*parser.FuncDecl]bool

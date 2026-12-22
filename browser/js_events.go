@@ -1818,7 +1818,17 @@ func (c *Context) eventHandler(t *js.Object, typ string) js.Value {
 	if p, ok := c.handlerPos.lookup(n); ok {
 		name, line, col = c.url.String(), p[0], p[1]
 	}
-	fn, err := c.realm().CompileHandler(name, "on"+typ, params, code, line, col)
+	// The properties of the element, its form and its document are in the
+	// handler's scope, but not in that of the window's (<body onload>).
+	var scope []*js.Object
+	if t != c.window() {
+		scope = append(scope, c.wrap(c.ownerDocument(n)).Object())
+		if f := c.formOwner(n); f != nil && (isFormControl(n) || isTag(n, "output", "object", "img") || c.isFACE(n)) {
+			scope = append(scope, c.wrap(f).Object())
+		}
+		scope = append(scope, t)
+	}
+	fn, err := c.realm().CompileHandler(name, "on"+typ, params, code, line, col, scope...)
 	if err != nil {
 		c.reportException(err)
 		hc[key] = js.Undefined
