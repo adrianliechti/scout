@@ -224,6 +224,7 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 		},
 		URLImage:  ly.paintable,
 		Checked:   cc.isChecked,
+		Progress:  cc.lyState().busy.phase,
 		Selection: cc.fieldSelection(c.page.liveFrame),
 		Highlight: cc.highlight(c.page.liveFrame),
 	})

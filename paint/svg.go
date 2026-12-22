@@ -10,18 +10,16 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/image/vector"
 	"golang.org/x/net/html/atom"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
+	"github.com/adrianliechti/scout/layout"
 )
 
-// A small SVG renderer for icons and logos: shapes and paths (all path
-// commands, arcs included), groups, transforms, viewBox, <use> and
-// <symbol>, fill and stroke with opacity, and simple <style> rules.
-// Gradients paint with their first stop color; text, filters, masks and
-// clipping are not rendered.
+// An SVG document paints in two steps: its elements, styles and references
+// make a scene (svgscene.go), whose nodes have all they need to paint at
+// any size (svgpaint.go).
 
 // SVG is an SVG document or inline <svg> element to render.
 type SVG struct {
@@ -29,10 +27,19 @@ type SVG struct {
 	// W and H are the intrinsic size in CSS px (0: from the root's
 	// width/height or viewBox, default 300×150).
 	W, H float64
-	// Prop returns the cascaded value of a presentation property of an
-	// element ("" if none applies); nil reads the style attribute,
-	// <style> rules and presentation attributes.
-	Prop func(n *html.Node, name string) string
+	// Props calls f with the SVG properties that apply to an element and
+	// their cascaded values, each once, without those it inherits; nil
+	// reads presentation attributes, <style> rules and style attributes.
+	Props func(n *html.Node, f func(name, value string))
+	// Look returns the style layout gives an element, for its font,
+	// transform, clip-path shape, and filter functions; nil: none.
+	Look func(n *html.Node) *layout.Style
+	// Length resolves a CSS length of an element the renderer can't (in
+	// rem, vw or calc()), a percentage being of full; nil: none.
+	Length func(n *html.Node, v string, full float64) (float64, bool)
+	// Image returns the image an <image> shows, nil for none yet; nil
+	// decodes data URLs.
+	Image func(n *html.Node, href string) image.Image
 	// Color returns the color property of an element (currentColor);
 	// nil: black.
 	Color func(n *html.Node) color.NRGBA
@@ -66,6 +73,11 @@ type SVG struct {
 	prep  sync.Once
 	rules []svgRule
 	ids   map[string]*html.Node
+
+	mu             sync.Mutex
+	built          *svgNode // the scene, at a viewport of builtW×builtH
+	builtW, builtH float64
+	back           color.NRGBA // the background of a document's root
 }
 
 // Locked returns an SVG of the same document whose callbacks hold mu, for
@@ -73,11 +85,32 @@ type SVG struct {
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
 	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
-	if f := s.Prop; f != nil {
-		l.Prop = func(n *html.Node, name string) string {
+	if f := s.Props; f != nil {
+		l.Props = func(n *html.Node, g func(name, value string)) {
 			mu.Lock()
 			defer mu.Unlock()
-			return f(n, name)
+			f(n, g)
+		}
+	}
+	if f := s.Look; f != nil {
+		l.Look = func(n *html.Node) *layout.Style {
+			mu.Lock()
+			defer mu.Unlock()
+			return f(n)
+		}
+	}
+	if f := s.Length; f != nil {
+		l.Length = func(n *html.Node, v string, full float64) (float64, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			return f(n, v, full)
+		}
+	}
+	if f := s.Image; f != nil {
+		l.Image = func(n *html.Node, href string) image.Image {
+			mu.Lock()
+			defer mu.Unlock()
+			return f(n, href)
 		}
 	}
 	if f := s.Color; f != nil {
@@ -107,7 +140,7 @@ func (s *SVG) Locked(mu sync.Locker) *SVG {
 // prepare collects the style rules and element ids of the document.
 func (s *SVG) prepare() {
 	s.prep.Do(func() {
-		if s.Prop == nil && s.rules == nil {
+		if s.Props == nil && s.rules == nil {
 			s.rules = parseSVGStyles(s.Root)
 		}
 		if s.ids != nil {
@@ -230,78 +263,35 @@ func (s *SVG) At(x, y int) color.Color {
 	return s.img.At(x, y)
 }
 
-// Render renders the SVG into a w×h image.
+// Render renders the SVG into a w×h image, as if it were laid out at its
+// intrinsic size and scaled.
 func (s *SVG) Render(w, h int) *image.RGBA {
-	if w <= 0 || h <= 0 || w*h > 8192*8192 {
+	iw, ih := s.IntrinsicSize()
+	return s.RenderAt(w, h, iw, ih)
+}
+
+// RenderAt renders the SVG laid out at cssW×cssH CSS px into a w×h image.
+func (s *SVG) RenderAt(w, h int, cssW, cssH float64) *image.RGBA {
+	if w <= 0 || h <= 0 || w*h > maxRaster {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
 	if s.Raster != nil {
 		return s.Raster(w, h)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if s.Root == nil {
+	if s.Root == nil || !(cssW > 0) || !(cssH > 0) {
 		return img
 	}
-	s.prepare()
-	r := &svgRenderer{s: s, dst: img}
-	// the root's viewport
-	m := s.viewportTransform(s.Root, float64(w), float64(h))
-	r.vw, r.vh = s.IntrinsicSize()
-	if vb, ok := svgViewBox(svgAttr(s.Root, "viewBox")); ok && vb[2] > 0 && vb[3] > 0 {
-		r.vw, r.vh = vb[2], vb[3]
+	n := s.scene(cssW, cssH)
+	s.mu.Lock() // (the scene notes boxes as it paints)
+	defer s.mu.Unlock()
+	if s.back.A > 0 {
+		draw.Draw(img, img.Rect, image.NewUniform(s.back), image.Point{}, draw.Src)
 	}
-	st := svgState{fill: color.NRGBA{A: 255}, hasFill: true, fillOp: 1, strokeOp: 1, strokeW: 1, opacity: 1}
-	if s.Color != nil {
-		st.color = s.Color(s.Root)
-	} else {
-		st.color = color.NRGBA{A: 255}
-	}
-	// The root's own paint properties (fill on the <svg>, inherited by its
-	// content); its opacity is the compositor's (CSS opacity of the box).
-	st = r.style(s.Root, st)
-	st.opacity = 1
-	r.children(s.Root, m, st, 0)
+	kx, ky := float64(w)/cssW, float64(h)/cssH
+	p := svgPainter{px: math.Sqrt(kx * ky)}
+	p.node(img, n, svgMatrix{kx, 0, 0, ky, 0, 0})
 	return img
-}
-
-// viewportTransform maps the viewBox of an svg or symbol onto w×h.
-func (s *SVG) viewportTransform(n *html.Node, w, h float64) svgMatrix {
-	vb, ok := svgViewBox(svgAttr(n, "viewBox"))
-	if !ok || vb[2] <= 0 || vb[3] <= 0 {
-		iw, ih := s.IntrinsicSize()
-		if n != s.Root {
-			return svgIdentity
-		}
-		return svgMatrix{w / iw, 0, 0, h / ih, 0, 0}
-	}
-	sx, sy := w/vb[2], h/vb[3]
-	par := strings.Fields(svgAttr(n, "preserveAspectRatio"))
-	align, slice := "xMidYMid", false
-	if len(par) > 0 {
-		align = par[0]
-	}
-	if len(par) > 1 && par[1] == "slice" {
-		slice = true
-	}
-	if align != "none" {
-		f := math.Min(sx, sy)
-		if slice {
-			f = math.Max(sx, sy)
-		}
-		sx, sy = f, f
-	}
-	tx, ty := -vb[0]*sx, -vb[1]*sy
-	if strings.Contains(align, "xMid") {
-		tx += (w - vb[2]*sx) / 2
-	} else if strings.Contains(align, "xMax") {
-		tx += w - vb[2]*sx
-	}
-	if strings.Contains(align, "YMid") {
-		ty += (h - vb[3]*sy) / 2
-	} else if strings.Contains(align, "YMax") {
-		ty += h - vb[3]*sy
-	}
-	return svgMatrix{sx, 0, 0, sy, tx, ty}
 }
 
 // svgMatrix is an affine transform [a c e; b d f].
@@ -322,847 +312,6 @@ func (m svgMatrix) apply(x, y float64) (float64, float64) {
 }
 
 func (m svgMatrix) scale() float64 { return math.Sqrt(math.Abs(m[0]*m[3] - m[1]*m[2])) }
-
-type svgState struct {
-	fill, stroke      color.NRGBA
-	hasFill, hasStrk  bool
-	fillOp, strokeOp  float64
-	strokeW           float64
-	opacity           float64
-	color             color.NRGBA
-	evenOdd           bool
-	capRound, joinRnd bool
-}
-
-type svgRenderer struct {
-	s   *SVG
-	dst *image.RGBA
-	z   vector.Rasterizer
-	// vw and vh are the size of the nearest viewport in user units, for
-	// percentages and for the default size of a used <symbol>.
-	vw, vh float64
-	// used counts the <use>s being drawn: their content is a copy that
-	// inherits from the <use>, not from where it is in the document.
-	used int
-}
-
-// lookup resolves the href of a <use>: an element of this document, or
-// through External one of another, with a renderer that reads that
-// document's style rules.
-func (r *svgRenderer) lookup(href string) (*html.Node, *svgRenderer) {
-	if id, ok := strings.CutPrefix(href, "#"); ok {
-		if n := r.s.ids[id]; n != nil {
-			return n, r
-		}
-		if r.s.ByID != nil {
-			if n := r.s.ByID(id); n != nil {
-				return n, r
-			}
-		}
-		return nil, nil
-	}
-	if href == "" || r.s.External == nil {
-		return nil, nil
-	}
-	n, doc := r.s.External(href)
-	if n == nil || doc == nil {
-		return nil, nil
-	}
-	doc.prepare()
-	return n, &svgRenderer{s: doc, dst: r.dst, vw: r.vw, vh: r.vh}
-}
-
-func (r *svgRenderer) children(n *html.Node, m svgMatrix, st svgState, depth int) {
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode {
-			r.element(c, m, st, depth)
-		}
-	}
-}
-
-func (r *svgRenderer) prop(n *html.Node, name string) string {
-	if r.s.Prop != nil {
-		if v := r.s.Prop(n, name); v != "" {
-			return v
-		}
-		return svgAttr(n, name)
-	}
-	// the style attribute, then style sheet rules, then the attribute
-	if v := styleDecl(svgAttr(n, "style"), name); v != "" {
-		return v
-	}
-	for i := len(r.s.rules) - 1; i >= 0; i-- {
-		if rl := r.s.rules[i]; rl.matches(n) {
-			if v := styleDecl(rl.decls, name); v != "" {
-				return v
-			}
-		}
-	}
-	return svgAttr(n, name)
-}
-
-func (r *svgRenderer) element(n *html.Node, m svgMatrix, st svgState, depth int) {
-	if depth > 32 {
-		return
-	}
-	switch n.Data {
-	case "defs", "symbol", "clipPath", "clippath", "mask", "linearGradient", "lineargradient", "radialGradient",
-		"radialgradient", "pattern", "filter", "style", "script", "title", "desc", "metadata", "marker", "text",
-		"foreignObject", "foreignobject":
-		return
-	}
-	if strings.TrimSpace(r.prop(n, "display")) == "none" {
-		return
-	}
-	st = r.style(n, st)
-	if t := svgAttr(n, "transform"); t != "" {
-		m = m.mul(parseTransform(t))
-	}
-	switch n.Data {
-	case "g", "a", "switch":
-		r.children(n, m, st, depth+1)
-		return
-	case "svg":
-		x, _ := r.length(svgAttr(n, "x"), r.vw)
-		y, _ := r.length(svgAttr(n, "y"), r.vh)
-		w, wok := r.length(svgAttr(n, "width"), r.vw)
-		h, hok := r.length(svgAttr(n, "height"), r.vh)
-		if !wok {
-			w = r.vw // auto: 100%
-		}
-		if !hok {
-			h = r.vh
-		}
-		r.viewport(n, m.mul(svgMatrix{1, 0, 0, 1, x, y}), w, h, st, depth)
-		return
-	case "use":
-		href := svgAttr(n, "href")
-		if href == "" {
-			href = attrNS(n, "xlink", "href")
-		}
-		ref, rr := r.lookup(href)
-		if ref == nil || ref == n {
-			return
-		}
-		x, _ := r.length(svgAttr(n, "x"), r.vw)
-		y, _ := r.length(svgAttr(n, "y"), r.vh)
-		um := m.mul(svgMatrix{1, 0, 0, 1, x, y})
-		if ref.Data == "symbol" || ref.Data == "svg" {
-			// The <use>'s width and height size the referenced viewport;
-			// auto is the symbol's or svg's own, which is 100% unless an
-			// <svg> sets its size.
-			w, wok := r.length(svgAttr(n, "width"), r.vw)
-			h, hok := r.length(svgAttr(n, "height"), r.vh)
-			if !wok {
-				if w, wok = rr.length(svgAttr(ref, "width"), r.vw); !wok {
-					w = r.vw
-				}
-			}
-			if !hok {
-				if h, hok = rr.length(svgAttr(ref, "height"), r.vh); !hok {
-					h = r.vh
-				}
-			}
-			if ref.Data == "svg" {
-				rx, _ := rr.length(svgAttr(ref, "x"), r.vw)
-				ry, _ := rr.length(svgAttr(ref, "y"), r.vh)
-				um = um.mul(svgMatrix{1, 0, 0, 1, rx, ry})
-			}
-			rr.vw, rr.vh = r.vw, r.vh
-			rr.used++
-			rr.viewport(ref, um, w, h, rr.style(ref, st), depth)
-			rr.used--
-			return
-		}
-		rr.used++
-		rr.element(ref, um, st, depth+1)
-		rr.used--
-		return
-	}
-	var p svgPath
-	switch n.Data {
-	case "path":
-		p = parsePathData(svgAttr(n, "d"))
-	case "rect":
-		x, _ := svgLen(svgAttr(n, "x"))
-		y, _ := svgLen(svgAttr(n, "y"))
-		w, _ := svgLen(svgAttr(n, "width"))
-		h, _ := svgLen(svgAttr(n, "height"))
-		if w <= 0 || h <= 0 {
-			return
-		}
-		rx, rxok := svgLen(svgAttr(n, "rx"))
-		ry, ryok := svgLen(svgAttr(n, "ry"))
-		if rxok && !ryok {
-			ry = rx
-		} else if ryok && !rxok {
-			rx = ry
-		}
-		rx, ry = math.Min(rx, w/2), math.Min(ry, h/2)
-		p.roundRect(x, y, w, h, rx, ry)
-	case "circle":
-		cx, _ := svgLen(svgAttr(n, "cx"))
-		cy, _ := svgLen(svgAttr(n, "cy"))
-		rr, _ := svgLen(svgAttr(n, "r"))
-		if rr <= 0 {
-			return
-		}
-		p.ellipse(cx, cy, rr, rr)
-	case "ellipse":
-		cx, _ := svgLen(svgAttr(n, "cx"))
-		cy, _ := svgLen(svgAttr(n, "cy"))
-		rx, _ := svgLen(svgAttr(n, "rx"))
-		ry, _ := svgLen(svgAttr(n, "ry"))
-		if rx <= 0 || ry <= 0 {
-			return
-		}
-		p.ellipse(cx, cy, rx, ry)
-	case "line":
-		x1, _ := svgLen(svgAttr(n, "x1"))
-		y1, _ := svgLen(svgAttr(n, "y1"))
-		x2, _ := svgLen(svgAttr(n, "x2"))
-		y2, _ := svgLen(svgAttr(n, "y2"))
-		p.moveTo(x1, y1)
-		p.lineTo(x2, y2)
-		st.hasFill = false
-	case "polyline", "polygon":
-		nums := svgNumbers(svgAttr(n, "points"))
-		for i := 0; i+1 < len(nums); i += 2 {
-			if i == 0 {
-				p.moveTo(nums[i], nums[i+1])
-			} else {
-				p.lineTo(nums[i], nums[i+1])
-			}
-		}
-		if n.Data == "polygon" {
-			p.close()
-		}
-	case "image":
-		return
-	default:
-		r.children(n, m, st, depth+1)
-		return
-	}
-	if len(p.subs) == 0 {
-		return
-	}
-	if st.hasFill && st.fill.A > 0 {
-		c := st.fill
-		c.A = uint8(math.Round(float64(c.A) * st.fillOp * st.opacity))
-		r.fill(p.transform(m), c, st.evenOdd)
-	}
-	if st.hasStrk && st.stroke.A > 0 && st.strokeW > 0 {
-		c := st.stroke
-		c.A = uint8(math.Round(float64(c.A) * st.strokeOp * st.opacity))
-		r.fill(p.transform(m).stroke(st.strokeW*m.scale(), st.capRound || st.joinRnd), c, false)
-	}
-}
-
-// style applies an element's presentation properties to the inherited
-// state.
-func (r *svgRenderer) style(n *html.Node, st svgState) svgState {
-	if r.s.Color != nil && r.used == 0 {
-		st.color = r.s.Color(n)
-	} else if v := r.prop(n, "color"); v != "" {
-		if c, ok := r.parseColor(v, st.color); ok {
-			st.color = c
-		}
-	}
-	paintProp := func(name string, cur color.NRGBA, has bool) (color.NRGBA, bool) {
-		v := strings.TrimSpace(r.prop(n, name))
-		switch {
-		case v == "" || v == "inherit":
-			return cur, has
-		case v == "none" || v == "transparent":
-			return color.NRGBA{}, false
-		case strings.HasPrefix(v, "url("):
-			if c, ok := r.gradientColor(v); ok {
-				return c, true
-			}
-			// a fallback color after the url
-			if i := strings.IndexByte(v, ')'); i > 0 {
-				if c, ok := r.parseColor(strings.TrimSpace(v[i+1:]), st.color); ok {
-					return c, true
-				}
-			}
-			return cur, has
-		}
-		if c, ok := r.parseColor(v, st.color); ok {
-			return c, true
-		}
-		return cur, has
-	}
-	st.fill, st.hasFill = paintProp("fill", st.fill, st.hasFill)
-	st.stroke, st.hasStrk = paintProp("stroke", st.stroke, st.hasStrk)
-	num := func(name string, cur float64) float64 {
-		v := strings.TrimSpace(r.prop(n, name))
-		if v == "" || v == "inherit" {
-			return cur
-		}
-		if strings.HasSuffix(v, "%") {
-			if f, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil {
-				return f / 100
-			}
-		}
-		if f, ok := svgLen(v); ok {
-			return f
-		}
-		return cur
-	}
-	st.fillOp = math.Max(0, math.Min(1, num("fill-opacity", st.fillOp)))
-	st.strokeOp = math.Max(0, math.Min(1, num("stroke-opacity", st.strokeOp)))
-	st.strokeW = math.Max(0, num("stroke-width", st.strokeW))
-	if op := num("opacity", 1); op < 1 {
-		st.opacity *= math.Max(0, op)
-	}
-	if v := r.prop(n, "fill-rule"); v != "" {
-		st.evenOdd = strings.TrimSpace(v) == "evenodd"
-	}
-	if v := r.prop(n, "stroke-linecap"); v != "" {
-		st.capRound = strings.TrimSpace(v) == "round"
-	}
-	if v := r.prop(n, "stroke-linejoin"); v != "" {
-		st.joinRnd = strings.TrimSpace(v) == "round"
-	}
-	if strings.TrimSpace(r.prop(n, "visibility")) == "hidden" {
-		st.hasFill, st.hasStrk = false, false
-	}
-	return st
-}
-
-// gradientColor returns the first stop color of a referenced gradient.
-func (r *svgRenderer) gradientColor(v string) (color.NRGBA, bool) {
-	i, j := strings.IndexByte(v, '#'), strings.IndexByte(v, ')')
-	if i < 0 || j < i {
-		return color.NRGBA{}, false
-	}
-	id := strings.Trim(v[i+1:j], `"' `)
-	g := r.s.ids[id]
-	for depth := 0; g != nil && depth < 4; depth++ {
-		for c := g.FirstChild; c != nil; c = c.NextSibling {
-			if c.Type == html.ElementNode && c.Data == "stop" {
-				sc := r.prop(c, "stop-color")
-				if sc == "" {
-					sc = "black"
-				}
-				col, ok := r.parseColor(sc, color.NRGBA{A: 255})
-				if !ok {
-					return color.NRGBA{}, false
-				}
-				if op, ok := svgLen(r.prop(c, "stop-opacity")); ok {
-					col.A = uint8(math.Round(float64(col.A) * math.Max(0, math.Min(1, op))))
-				}
-				return col, true
-			}
-		}
-		href := svgAttr(g, "href")
-		if href == "" {
-			href = attrNS(g, "xlink", "href")
-		}
-		if !strings.HasPrefix(href, "#") {
-			break
-		}
-		g = r.s.ids[href[1:]]
-	}
-	return color.NRGBA{}, false
-}
-
-// fill rasterizes a path (pixel coordinates) in a color.
-func (r *svgRenderer) fill(p svgPath, c color.NRGBA, evenOdd bool) {
-	if c.A == 0 || len(p.subs) == 0 {
-		return
-	}
-	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
-	for _, sp := range p.subs {
-		for _, pt := range sp.pts {
-			minX, minY = math.Min(minX, pt[0]), math.Min(minY, pt[1])
-			maxX, maxY = math.Max(maxX, pt[0]), math.Max(maxY, pt[1])
-		}
-	}
-	b := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY))).Intersect(r.dst.Bounds())
-	if b.Empty() {
-		return
-	}
-	if evenOdd && len(p.subs) > 1 {
-		// even-odd: rasterize each subpath alone and xor the coverage
-		acc := image.NewAlpha(b)
-		for _, sp := range p.subs {
-			m := image.NewAlpha(b)
-			r.raster(svgPath{subs: []svgSub{sp}}, b, m)
-			for i := range acc.Pix {
-				a, x := int(acc.Pix[i]), int(m.Pix[i])
-				acc.Pix[i] = uint8(a + x - 2*a*x/255)
-			}
-		}
-		draw.DrawMask(r.dst, b, image.NewUniform(c), image.Point{}, acc, b.Min, draw.Over)
-		return
-	}
-	m := image.NewAlpha(b)
-	r.raster(p, b, m)
-	draw.DrawMask(r.dst, b, image.NewUniform(c), image.Point{}, m, b.Min, draw.Over)
-}
-
-func (r *svgRenderer) raster(p svgPath, b image.Rectangle, m *image.Alpha) {
-	z := &r.z
-	z.Reset(b.Dx(), b.Dy())
-	ox, oy := float64(b.Min.X), float64(b.Min.Y)
-	for _, sp := range p.subs {
-		if len(sp.pts) < 2 {
-			continue
-		}
-		z.MoveTo(float32(sp.pts[0][0]-ox), float32(sp.pts[0][1]-oy))
-		for _, pt := range sp.pts[1:] {
-			z.LineTo(float32(pt[0]-ox), float32(pt[1]-oy))
-		}
-		z.ClosePath()
-	}
-	z.DrawOp = draw.Src
-	z.Draw(m, b, image.Opaque, image.Point{})
-}
-
-// svgPath is a path flattened into polylines (user or pixel units).
-type svgPath struct{ subs []svgSub }
-
-type svgSub struct {
-	pts    [][2]float64
-	closed bool
-}
-
-func (p *svgPath) cur() *svgSub {
-	if len(p.subs) == 0 {
-		p.subs = append(p.subs, svgSub{pts: [][2]float64{{0, 0}}})
-	}
-	return &p.subs[len(p.subs)-1]
-}
-
-func (p *svgPath) moveTo(x, y float64) {
-	p.subs = append(p.subs, svgSub{pts: [][2]float64{{x, y}}})
-}
-
-func (p *svgPath) lineTo(x, y float64) {
-	s := p.cur()
-	s.pts = append(s.pts, [2]float64{x, y})
-}
-
-func (p *svgPath) close() {
-	s := p.cur()
-	s.closed = true
-	start := s.pts[0]
-	// a new subpath continues from the start point
-	p.subs = append(p.subs, svgSub{pts: [][2]float64{start}})
-}
-
-func (p *svgPath) pen() (float64, float64) {
-	s := p.cur()
-	pt := s.pts[len(s.pts)-1]
-	return pt[0], pt[1]
-}
-
-const svgSteps = 12
-
-func (p *svgPath) cubicTo(x1, y1, x2, y2, x, y float64) {
-	x0, y0 := p.pen()
-	for i := 1; i <= svgSteps; i++ {
-		t := float64(i) / svgSteps
-		u := 1 - t
-		p.lineTo(u*u*u*x0+3*u*u*t*x1+3*u*t*t*x2+t*t*t*x, u*u*u*y0+3*u*u*t*y1+3*u*t*t*y2+t*t*t*y)
-	}
-}
-
-func (p *svgPath) quadTo(x1, y1, x, y float64) {
-	x0, y0 := p.pen()
-	for i := 1; i <= svgSteps; i++ {
-		t := float64(i) / svgSteps
-		u := 1 - t
-		p.lineTo(u*u*x0+2*u*t*x1+t*t*x, u*u*y0+2*u*t*y1+t*t*y)
-	}
-}
-
-// arcTo adds an elliptical arc (SVG endpoint parameterization).
-func (p *svgPath) arcTo(rx, ry, rot float64, large, sweep bool, x, y float64) {
-	x0, y0 := p.pen()
-	if rx == 0 || ry == 0 || x0 == x && y0 == y {
-		p.lineTo(x, y)
-		return
-	}
-	rx, ry = math.Abs(rx), math.Abs(ry)
-	phi := rot * math.Pi / 180
-	cos, sin := math.Cos(phi), math.Sin(phi)
-	dx, dy := (x0-x)/2, (y0-y)/2
-	x1 := cos*dx + sin*dy
-	y1 := -sin*dx + cos*dy
-	lambda := x1*x1/(rx*rx) + y1*y1/(ry*ry)
-	if lambda > 1 {
-		s := math.Sqrt(lambda)
-		rx, ry = rx*s, ry*s
-	}
-	num := rx*rx*ry*ry - rx*rx*y1*y1 - ry*ry*x1*x1
-	den := rx*rx*y1*y1 + ry*ry*x1*x1
-	coef := 0.0
-	if den != 0 && num > 0 {
-		coef = math.Sqrt(num / den)
-	}
-	if large == sweep {
-		coef = -coef
-	}
-	cxp, cyp := coef*rx*y1/ry, -coef*ry*x1/rx
-	cx := cos*cxp - sin*cyp + (x0+x)/2
-	cy := sin*cxp + cos*cyp + (y0+y)/2
-	ang := func(ux, uy, vx, vy float64) float64 {
-		a := math.Atan2(ux*vy-uy*vx, ux*vx+uy*vy)
-		return a
-	}
-	t1 := ang(1, 0, (x1-cxp)/rx, (y1-cyp)/ry)
-	dt := ang((x1-cxp)/rx, (y1-cyp)/ry, (-x1-cxp)/rx, (-y1-cyp)/ry)
-	if !sweep && dt > 0 {
-		dt -= 2 * math.Pi
-	} else if sweep && dt < 0 {
-		dt += 2 * math.Pi
-	}
-	steps := int(math.Ceil(math.Abs(dt) / (math.Pi / 16)))
-	steps = max(steps, 2)
-	for i := 1; i <= steps; i++ {
-		t := t1 + dt*float64(i)/float64(steps)
-		ex, ey := rx*math.Cos(t), ry*math.Sin(t)
-		p.lineTo(cos*ex-sin*ey+cx, sin*ex+cos*ey+cy)
-	}
-}
-
-func (p *svgPath) ellipse(cx, cy, rx, ry float64) {
-	const n = 48
-	for i := 0; i <= n; i++ {
-		a := 2 * math.Pi * float64(i) / n
-		x, y := cx+rx*math.Cos(a), cy+ry*math.Sin(a)
-		if i == 0 {
-			p.moveTo(x, y)
-		} else {
-			p.lineTo(x, y)
-		}
-	}
-	p.close()
-}
-
-func (p *svgPath) roundRect(x, y, w, h, rx, ry float64) {
-	if rx <= 0 || ry <= 0 {
-		p.moveTo(x, y)
-		p.lineTo(x+w, y)
-		p.lineTo(x+w, y+h)
-		p.lineTo(x, y+h)
-		p.close()
-		return
-	}
-	p.moveTo(x+rx, y)
-	p.lineTo(x+w-rx, y)
-	p.arcTo(rx, ry, 0, false, true, x+w, y+ry)
-	p.lineTo(x+w, y+h-ry)
-	p.arcTo(rx, ry, 0, false, true, x+w-rx, y+h)
-	p.lineTo(x+rx, y+h)
-	p.arcTo(rx, ry, 0, false, true, x, y+h-ry)
-	p.lineTo(x, y+ry)
-	p.arcTo(rx, ry, 0, false, true, x+rx, y)
-	p.close()
-}
-
-func (p svgPath) transform(m svgMatrix) svgPath {
-	out := svgPath{subs: make([]svgSub, 0, len(p.subs))}
-	for _, s := range p.subs {
-		if len(s.pts) < 2 {
-			continue
-		}
-		ns := svgSub{pts: make([][2]float64, len(s.pts)), closed: s.closed}
-		for i, pt := range s.pts {
-			x, y := m.apply(pt[0], pt[1])
-			ns.pts[i] = [2]float64{x, y}
-		}
-		out.subs = append(out.subs, ns)
-	}
-	return out
-}
-
-// stroke returns the outline of a path's stroke of width w: a quad per
-// segment and a disc (round joins and caps) or square per vertex, all
-// wound the same way so that they unite.
-func (p svgPath) stroke(w float64, round bool) svgPath {
-	var out svgPath
-	hw := w / 2
-	add := func(pts [][2]float64) {
-		// make every polygon wind the same way
-		area := 0.0
-		for i := range pts {
-			j := (i + 1) % len(pts)
-			area += pts[i][0]*pts[j][1] - pts[j][0]*pts[i][1]
-		}
-		if area < 0 {
-			for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
-				pts[i], pts[j] = pts[j], pts[i]
-			}
-		}
-		out.subs = append(out.subs, svgSub{pts: pts, closed: true})
-	}
-	disc := func(x, y float64) {
-		n := 12
-		if hw > 4 {
-			n = 24
-		}
-		pts := make([][2]float64, n)
-		for i := range pts {
-			a := 2 * math.Pi * float64(i) / float64(n)
-			pts[i] = [2]float64{x + hw*math.Cos(a), y + hw*math.Sin(a)}
-		}
-		add(pts)
-	}
-	for _, s := range p.subs {
-		pts := s.pts
-		if s.closed && len(pts) > 1 {
-			pts = append(pts[:len(pts):len(pts)], pts[0])
-		}
-		for i := 0; i+1 < len(pts); i++ {
-			x0, y0, x1, y1 := pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1]
-			dx, dy := x1-x0, y1-y0
-			l := math.Hypot(dx, dy)
-			if l == 0 {
-				continue
-			}
-			nx, ny := -dy/l*hw, dx/l*hw
-			add([][2]float64{{x0 + nx, y0 + ny}, {x1 + nx, y1 + ny}, {x1 - nx, y1 - ny}, {x0 - nx, y0 - ny}})
-			// joins
-			if i+1 < len(pts)-1 || s.closed {
-				if round || hw < 1.5 {
-					disc(x1, y1)
-				} else {
-					// a miter-ish join: the next segment's start square
-					disc(x1, y1)
-				}
-			}
-		}
-		if round && !s.closed && len(pts) > 0 {
-			disc(pts[0][0], pts[0][1])
-			disc(pts[len(pts)-1][0], pts[len(pts)-1][1])
-		}
-	}
-	return out
-}
-
-// parsePathData parses SVG path data.
-func parsePathData(d string) svgPath {
-	var p svgPath
-	toks := pathTokens(d)
-	var cmd byte
-	var cx, cy, sx, sy float64 // current point, subpath start
-	var lcx, lcy float64       // last control point
-	var lastCmd byte
-	i := 0
-	num := func() (float64, bool) {
-		if i >= len(toks) || toks[i].cmd != 0 {
-			return 0, false
-		}
-		i++
-		return toks[i-1].num, true
-	}
-	flag := func() (bool, bool) {
-		v, ok := num()
-		return v != 0, ok
-	}
-	for i < len(toks) {
-		if toks[i].cmd != 0 {
-			cmd = toks[i].cmd
-			i++
-			if cmd == 'Z' || cmd == 'z' {
-				p.close()
-				cx, cy = sx, sy
-				lastCmd = cmd
-				continue
-			}
-		} else if cmd == 0 {
-			i++
-			continue
-		}
-		rel := cmd >= 'a'
-		ox, oy := 0.0, 0.0
-		if rel {
-			ox, oy = cx, cy
-		}
-		switch cmd | 0x20 {
-		case 'm':
-			x, ok1 := num()
-			y, ok2 := num()
-			if !ok1 || !ok2 {
-				return p
-			}
-			cx, cy = ox+x, oy+y
-			sx, sy = cx, cy
-			p.moveTo(cx, cy)
-			// further pairs are line-tos
-			if rel {
-				cmd = 'l'
-			} else {
-				cmd = 'L'
-			}
-		case 'l':
-			x, ok1 := num()
-			y, ok2 := num()
-			if !ok1 || !ok2 {
-				return p
-			}
-			cx, cy = ox+x, oy+y
-			p.lineTo(cx, cy)
-		case 'h':
-			x, ok := num()
-			if !ok {
-				return p
-			}
-			cx = ox + x
-			p.lineTo(cx, cy)
-		case 'v':
-			y, ok := num()
-			if !ok {
-				return p
-			}
-			cy = oy + y
-			p.lineTo(cx, cy)
-		case 'c':
-			var v [6]float64
-			for k := range v {
-				f, ok := num()
-				if !ok {
-					return p
-				}
-				v[k] = f
-			}
-			p.cubicTo(ox+v[0], oy+v[1], ox+v[2], oy+v[3], ox+v[4], oy+v[5])
-			lcx, lcy = ox+v[2], oy+v[3]
-			cx, cy = ox+v[4], oy+v[5]
-		case 's':
-			var v [4]float64
-			for k := range v {
-				f, ok := num()
-				if !ok {
-					return p
-				}
-				v[k] = f
-			}
-			x1, y1 := cx, cy
-			if lastCmd|0x20 == 'c' || lastCmd|0x20 == 's' {
-				x1, y1 = 2*cx-lcx, 2*cy-lcy
-			}
-			p.cubicTo(x1, y1, ox+v[0], oy+v[1], ox+v[2], oy+v[3])
-			lcx, lcy = ox+v[0], oy+v[1]
-			cx, cy = ox+v[2], oy+v[3]
-		case 'q':
-			var v [4]float64
-			for k := range v {
-				f, ok := num()
-				if !ok {
-					return p
-				}
-				v[k] = f
-			}
-			p.quadTo(ox+v[0], oy+v[1], ox+v[2], oy+v[3])
-			lcx, lcy = ox+v[0], oy+v[1]
-			cx, cy = ox+v[2], oy+v[3]
-		case 't':
-			x, ok1 := num()
-			y, ok2 := num()
-			if !ok1 || !ok2 {
-				return p
-			}
-			x1, y1 := cx, cy
-			if lastCmd|0x20 == 'q' || lastCmd|0x20 == 't' {
-				x1, y1 = 2*cx-lcx, 2*cy-lcy
-			}
-			p.quadTo(x1, y1, ox+x, oy+y)
-			lcx, lcy = x1, y1
-			cx, cy = ox+x, oy+y
-		case 'a':
-			rx, ok1 := num()
-			ry, ok2 := num()
-			rot, ok3 := num()
-			large, ok4 := flag()
-			sweep, ok5 := flag()
-			x, ok6 := num()
-			y, ok7 := num()
-			if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7) {
-				return p
-			}
-			p.arcTo(rx, ry, rot, large, sweep, ox+x, oy+y)
-			cx, cy = ox+x, oy+y
-		default:
-			return p
-		}
-		lastCmd = cmd
-	}
-	return p
-}
-
-type pathTok struct {
-	cmd byte
-	num float64
-}
-
-// pathTokens splits path data into commands and numbers ("1.5.5" is two
-// numbers; the flags of an arc are one character each, so they may be
-// written without separators: "a1 1 0 001.03 1.71").
-func pathTokens(d string) []pathTok {
-	var out []pathTok
-	i := 0
-	arc, arg := false, 0 // in an arc command, at its arg-th number
-	for i < len(d) {
-		ch := d[i]
-		switch {
-		case ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r':
-			i++
-		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", ch) >= 0:
-			out = append(out, pathTok{cmd: ch})
-			arc, arg = ch == 'a' || ch == 'A', 0
-			i++
-		case arc && (arg%7 == 3 || arg%7 == 4) && (ch == '0' || ch == '1'):
-			out = append(out, pathTok{num: float64(ch - '0')})
-			arg++
-			i++
-		default:
-			j := i
-			if j < len(d) && (d[j] == '+' || d[j] == '-') {
-				j++
-			}
-			dot, digits := false, false
-			for j < len(d) {
-				c := d[j]
-				if c >= '0' && c <= '9' {
-					digits = true
-					j++
-				} else if c == '.' && !dot {
-					dot = true
-					j++
-				} else {
-					break
-				}
-			}
-			if j < len(d) && (d[j] == 'e' || d[j] == 'E') && digits {
-				k := j + 1
-				if k < len(d) && (d[k] == '+' || d[k] == '-') {
-					k++
-				}
-				if k < len(d) && d[k] >= '0' && d[k] <= '9' {
-					j = k
-					for j < len(d) && d[j] >= '0' && d[j] <= '9' {
-						j++
-					}
-				}
-			}
-			if !digits {
-				i++
-				continue
-			}
-			f, err := strconv.ParseFloat(d[i:j], 64)
-			if err == nil {
-				out = append(out, pathTok{num: f})
-				arg++
-			}
-			i = j
-		}
-	}
-	return out
-}
 
 // parseTransform parses an SVG transform list.
 func parseTransform(t string) svgMatrix {
@@ -1206,16 +355,6 @@ func parseTransform(t string) svgMatrix {
 	return m
 }
 
-func svgNumbers(s string) []float64 {
-	var out []float64
-	for _, t := range pathTokens(s) {
-		if t.cmd == 0 {
-			out = append(out, t.num)
-		}
-	}
-	return out
-}
-
 func svgAttr(n *html.Node, key string) string {
 	for _, a := range n.Attr {
 		if a.Namespace == "" && strings.EqualFold(a.Key, key) {
@@ -1235,35 +374,6 @@ func attrNS(n *html.Node, ns, key string) string {
 		}
 	}
 	return ""
-}
-
-// viewport renders the children of an <svg> or <symbol> as a new viewport
-// of w×h user units at m, mapping its viewBox (with preserveAspectRatio)
-// onto it.
-func (r *svgRenderer) viewport(n *html.Node, m svgMatrix, w, h float64, st svgState, depth int) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	inner := m.mul(r.s.viewportTransform(n, w, h))
-	vw, vh := r.vw, r.vh
-	r.vw, r.vh = w, h
-	if vb, ok := svgViewBox(svgAttr(n, "viewBox")); ok && vb[2] > 0 && vb[3] > 0 {
-		r.vw, r.vh = vb[2], vb[3]
-	}
-	r.children(n, inner, st, depth+1)
-	r.vw, r.vh = vw, vh
-}
-
-// length parses a length in user units, a percentage of ref.
-func (r *svgRenderer) length(s string, ref float64) (float64, bool) {
-	if p, ok := strings.CutSuffix(strings.TrimSpace(s), "%"); ok {
-		f, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0, false
-		}
-		return f * ref / 100, true
-	}
-	return svgLen(s)
 }
 
 // svgLen parses a length in user units (px; em as 16px; % unsupported).
@@ -1295,16 +405,6 @@ func svgViewBox(s string) ([4]float64, bool) {
 		return [4]float64{}, false
 	}
 	return [4]float64{n[0], n[1], n[2], n[3]}, true
-}
-
-// parseColor parses a color with the SVG's ParseColor, else parseSVGColor.
-func (r *svgRenderer) parseColor(v string, current color.NRGBA) (color.NRGBA, bool) {
-	if r.s.ParseColor != nil {
-		if c, ok := r.s.ParseColor(v, current); ok {
-			return c, true
-		}
-	}
-	return parseSVGColor(v, current)
 }
 
 // parseSVGColor parses a color: #rgb, #rrggbb(aa), rgb()/rgba(), named,

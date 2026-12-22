@@ -308,7 +308,7 @@ func (c *Context) layerOrigin(n *html.Node) (float64, float64) {
 		if b == nil || b.Style == nil {
 			continue
 		}
-		if st := b.Style; st.Position != layout.PositionStatic || st.Transform != nil || st.Opacity < 1 || st.Isolated {
+		if st := b.Style; st.Position != layout.PositionStatic || b.Transformed() || st.Opacity < 1 || st.Isolated {
 			r := layerBox(b).BorderBox()
 			x, y := b.Xform().Point(r.X, r.Y)
 			if b.Fixed() {

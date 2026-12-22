@@ -18,9 +18,9 @@ import (
 // instead of laying the document out again.
 
 // How a box's style was made from its source's style (Box.styleMod).
-// Besides these, anonymous boxes and inside markers inherit from their
-// parent box's style (Inherit), and generated text takes its parent
-// box's.
+// Besides these, anonymous boxes inherit from their parent box's style
+// (Inherit), generated text takes its parent box's, and markers have a style
+// made from their item's and its ::marker's (marker.go).
 const (
 	modContents  uint8 = 1 << iota // a display: contents root, laid out as a block
 	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
@@ -67,8 +67,9 @@ func clearPaint(s *Style) {
 	s.Decorations, s.UnderlinePos, s.InkOverlap = nil, UnderlineAuto, false
 	s.EmphasisColor = color.NRGBA{}
 	s.PointerEvents = false
+	s.TextFill, s.TextStroke = nil, nil
 	s.TextShadow = nil
-	s.BgColor = color.NRGBA{}
+	s.BgColor, s.BgClip = color.NRGBA{}, 0
 	s.BgLayers = nil
 	s.MaskLayers = nil
 	s.Filter, s.BackdropFilter = nil, nil
@@ -76,12 +77,27 @@ func clearPaint(s *Style) {
 	s.ClipShape = nil
 	s.BoxShadow = nil
 	s.Outline = Outline{}
-	s.ListStyleImage, s.ListStyleDensity = "", 0
+	s.ListStyleImage = ""
 	s.ObjectFit = ObjectFill
 	s.ObjectPosition = [2]Length{}
 	s.PlaceholderColor = color.NRGBA{}
 	s.CaretColor = color.NRGBA{}
 	s.NativeAppearance = false
+	if p := s.Control.Parts; p != nil {
+		// (a slider's height is its parts')
+		cp := *p
+		for _, st := range []**Style{&cp.Track, &cp.Value} {
+			if *st != nil {
+				s := **st
+				clearPaint(&s)
+				*st = &s
+			}
+		}
+		p = &cp
+		s.Control = ControlLook{Parts: p}
+	} else {
+		s.Control = ControlLook{}
+	}
 	s.DarkScheme = false
 	if s.Transform != nil {
 		s.Transform = &Transform{}
@@ -261,6 +277,7 @@ type restyler struct {
 	texts    []textData
 	children []*Box
 	markers  []Marker
+	marks    []*Style            // the markers' new styles
 	path     [][2]*Box           // the old and new ancestors of the box being copied
 	firsts   map[*Box]*Box       // copies of the first boxes of split inlines
 	index    map[*html.Node]*Box // the copy's boxes by node
@@ -279,6 +296,15 @@ func (r *restyler) elemStyle(n *html.Node) *Style {
 		r.elems[n] = st
 	}
 	return st
+}
+
+// markerSource returns the new style of an item's ::marker, nil when no
+// rule sets any.
+func (r *restyler) markerSource(n *html.Node) *Style {
+	if r.ps == nil {
+		return nil
+	}
+	return r.ps.PseudoStyle(n, "marker")
 }
 
 // check notes that a box's style old becomes st, reporting whether that
@@ -322,8 +348,10 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 			return false
 		}
 		base = derived(old, fieldsetContentStyle(pbase))
-	case b.anonymous || b.Pseudo == "marker" && b.kind == kInline:
-		// an anonymous box or an inside marker: Inherit(parent's style)
+	case b.Pseudo == "marker" && b.kind == kInline:
+		base = derived(old, insideMarkerStyle(pbase, r.markerSource(b.Node)))
+	case b.anonymous:
+		// an anonymous box: Inherit(parent's style)
 		base = old
 		if pnew != pold {
 			st := anonymousStyle(pnew, b.kind)
@@ -382,8 +410,18 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	if !r.check(old, st) {
 		return false
 	}
-	if b.Marker != nil && !r.check(b.Marker.Style, base) {
+	if b.mkText != "" && !sameMarker(b.mkStyle, r.markerSource(b.Node)) {
 		return false
+	}
+	if b.Marker != nil {
+		st := base // an inside marker's bullet
+		if b.kind != kInline {
+			st = derived(b.Marker.Style, markerStyle(base, r.markerSource(b.Node)))
+		}
+		if !r.check(b.Marker.Style, st) {
+			return false
+		}
+		r.marks = append(r.marks, st)
 	}
 	r.styles = append(r.styles, st)
 	r.bases = append(r.bases, base)
@@ -468,10 +506,13 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 			}
 		}
 	}
+	if b.mkText != "" {
+		nb.mkStyle = r.markerSource(b.Node)
+	}
 	if b.Marker != nil {
 		r.markers = append(r.markers, *b.Marker)
 		nb.Marker = &r.markers[len(r.markers)-1]
-		nb.Marker.Style = r.bases[i]
+		nb.Marker.Style = r.marks[len(r.markers)-1]
 	}
 	if b.kind == kInline && b.noEnd && b.cont == nil {
 		r.firsts[b] = nb // the first box of a split inline
@@ -586,6 +627,11 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 	var ups []update
 	var marks []*Marker
 	var markSt []*Style
+	type source struct {
+		b  *Box
+		ms *Style
+	}
+	var sources []source // of the items' markers
 	ok := true
 	set := func(b *Box, st *Style) {
 		if !ok || st == b.Style {
@@ -622,7 +668,18 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				st := derived(ch.Style, fieldsetContentStyle(est))
 				set(ch, st)
 				region(ch, st, base)
-			case ch.anonymous || ch.Pseudo == "marker" && ch.kind == kInline:
+			case ch.Pseudo == "marker" && ch.kind == kInline:
+				var ms *Style
+				if ps != nil {
+					ms = ps.PseudoStyle(n, "marker")
+				}
+				st := derived(ch.Style, insideMarkerStyle(base, ms))
+				set(ch, st)
+				if ch.Marker != nil {
+					marks, markSt = append(marks, ch.Marker), append(markSt, st)
+				}
+				region(ch, st, st)
+			case ch.anonymous:
 				// Inherit(parent's style), as built
 				st := ch.Style
 				if pnew != b.Style {
@@ -631,11 +688,7 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 					st = derived(ch.Style, in)
 				}
 				set(ch, st)
-				chBase := base
-				if ch.Pseudo == "marker" {
-					chBase = st
-				}
-				region(ch, st, chBase)
+				region(ch, st, base)
 			case ch.Pseudo != "" && ch.Node == n:
 				if ps == nil {
 					ok = false
@@ -674,11 +727,22 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				continue
 			}
 			set(b, est)
-			if b.Marker != nil && b.Marker.Style != est {
-				if !same.Same(b.Marker.Style, est) {
+			if b.mkText != "" {
+				var ms *Style
+				if ps != nil {
+					ms = ps.PseudoStyle(n, "marker")
+				}
+				if !sameMarker(b.mkStyle, ms) {
 					return nil
 				}
-				marks, markSt = append(marks, b.Marker), append(markSt, est)
+				if m := b.Marker; m != nil {
+					st := derived(m.Style, markerStyle(est, ms))
+					if st != m.Style && !same.Same(m.Style, st) {
+						return nil
+					}
+					marks, markSt = append(marks, m), append(markSt, st)
+				}
+				sources = append(sources, source{b, ms})
 			}
 			region(b, est, est)
 		}
@@ -693,6 +757,9 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 	}
 	for i, m := range marks {
 		m.Style = markSt[i]
+	}
+	for _, s := range sources {
+		s.b.mkStyle = s.ms
 	}
 	nt := t.shallow()
 	nt.unsized = nt.unsized || unsized

@@ -1,0 +1,1 @@
+[...document.querySelectorAll('section')].map((s) => [...s.querySelectorAll('span,.g')].map((e) => { const b = e.getBoundingClientRect(); return e.localName[0] + b.x + ',' + (b.y - s.getBoundingClientRect().y) }).join(' ')).join('\n')

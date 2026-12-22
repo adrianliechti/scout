@@ -39,6 +39,7 @@ func (c *Context) sampleImages(now time.Time, depth int) uint64 {
 			ly.imageRevision++
 		}
 	}
+	c.moveBars(now)
 	revision := ly.imageRevision
 	if depth+1 < maxPaintedFrameDepth {
 		for _, f := range c.childFrames() {

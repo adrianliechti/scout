@@ -130,13 +130,22 @@ func (b *Box) ownXform() Xform {
 }
 
 // transformed reports whether b has a transform of its own: a text run
-// shares its element's style, but not its transform.
+// shares its element's style, but not its transform, and inline boxes have
+// none (css-transforms-1 §2).
 func (b *Box) transformed() bool {
-	if b.kind == kText {
-		return false
-	}
-	return b.Style.Transform != nil
+	return !b.IsInline() && b.Style.Transform != nil
 }
+
+// Transformed reports whether a transform applies to b itself.
+func (b *Box) Transformed() bool { return b.transformed() }
+
+// containsFixed reports whether b is the containing block of its fixed
+// positioned descendants, containsAbs of its absolutely positioned ones.
+func (b *Box) containsFixed() bool {
+	return b.transformed() || b.Style.FixedCB || b.Style.contained()
+}
+
+func (b *Box) containsAbs() bool { return b.Style.isPositioned() || b.containsFixed() }
 
 // Xform returns the accumulated transform of b and its ancestors: the
 // mapping from b's layout coordinates to the document.
@@ -258,6 +267,48 @@ func (b *Box) ClipPath() (Shape, bool) {
 	case AreaMargin:
 		ref = b.MarginBox()
 	}
+	rw, rh := ref.W, ref.H
+	if cs.BoxCorners {
+		// the border radii, of the border box, to the reference box
+		bb := b.BorderBox()
+		rw, rh = bb.W, bb.H
+	}
+	g := cs.in(ref, rw, rh)
+	if cs.BoxCorners && cs.Box != AreaBorder {
+		// the inner (outer) edges' curves (CSS Backgrounds 3 §5.2)
+		var d [4]float64 // top, right, bottom, left
+		for i := range d {
+			switch cs.Box {
+			case AreaPadding:
+				d[i] = b.Border[i]
+			case AreaContent:
+				d[i] = b.Border[i] + b.Padding[i]
+			case AreaMargin:
+				d[i] = -b.Margin[i]
+			}
+		}
+		adj := func(v, by float64) float64 {
+			if v <= 0 {
+				return 0
+			}
+			return math.Max(0, v-by)
+		}
+		g.Radii = [4][2]float64{
+			{adj(g.Radii[0][0], d[Left]), adj(g.Radii[0][1], d[Top])},
+			{adj(g.Radii[1][0], d[Right]), adj(g.Radii[1][1], d[Top])},
+			{adj(g.Radii[2][0], d[Right]), adj(g.Radii[2][1], d[Bottom])},
+			{adj(g.Radii[3][0], d[Left]), adj(g.Radii[3][1], d[Bottom])},
+		}
+	}
+	return g, true
+}
+
+// In resolves a basic shape in its reference box.
+func (cs *ClipShape) In(ref Rect) Shape { return cs.in(ref, ref.W, ref.H) }
+
+// in resolves a basic shape in its reference box; percentages of its radii
+// are of a box of rw by rh.
+func (cs *ClipShape) in(ref Rect, rw, rh float64) Shape {
 	g := Shape{Kind: cs.Kind, Ref: ref, Path: cs.Path, EvenOdd: cs.EvenOdd}
 	w, h := ref.W, ref.H
 	res := func(l Length, base float64) float64 { return l.Or(base, 0) }
@@ -299,11 +350,8 @@ func (b *Box) ClipPath() (Shape, bool) {
 			t, bt = t*h/(t+bt), bt*h/(t+bt)
 		}
 		g.Rect = Rect{ref.X + l, ref.Y + t, math.Max(0, w-l-r), math.Max(0, h-t-bt)}
-		rw, rh := g.Rect.W, g.Rect.H
-		if cs.BoxCorners {
-			// the border radii, of the border box, to the reference box
-			bb := b.BorderBox()
-			rw, rh = bb.W, bb.H
+		if !cs.BoxCorners {
+			rw, rh = g.Rect.W, g.Rect.H
 		}
 		f := 1.0
 		for i, c := range cs.Radius {
@@ -328,39 +376,13 @@ func (b *Box) ClipPath() (Shape, bool) {
 			g.Radii[i][0] *= f
 			g.Radii[i][1] *= f
 		}
-		if cs.BoxCorners && cs.Box != AreaBorder {
-			// the inner (outer) edges' curves (CSS Backgrounds 3 §5.2)
-			var d [4]float64 // top, right, bottom, left
-			for i := range d {
-				switch cs.Box {
-				case AreaPadding:
-					d[i] = b.Border[i]
-				case AreaContent:
-					d[i] = b.Border[i] + b.Padding[i]
-				case AreaMargin:
-					d[i] = -b.Margin[i]
-				}
-			}
-			adj := func(v, by float64) float64 {
-				if v <= 0 {
-					return 0
-				}
-				return math.Max(0, v-by)
-			}
-			g.Radii = [4][2]float64{
-				{adj(g.Radii[0][0], d[Left]), adj(g.Radii[0][1], d[Top])},
-				{adj(g.Radii[1][0], d[Right]), adj(g.Radii[1][1], d[Top])},
-				{adj(g.Radii[2][0], d[Right]), adj(g.Radii[2][1], d[Bottom])},
-				{adj(g.Radii[3][0], d[Left]), adj(g.Radii[3][1], d[Bottom])},
-			}
-		}
 	case ShapePolygon:
 		g.Points = make([][2]float64, len(cs.Points))
 		for i, p := range cs.Points {
 			g.Points[i] = [2]float64{ref.X + res(p[0], w), ref.Y + res(p[1], h)}
 		}
 	}
-	return g, true
+	return g
 }
 
 // ContainerBox is the next box up b's containing block chain: b's parent,
@@ -373,11 +395,11 @@ func (b *Box) ContainerBox() *Box {
 	}
 	switch b.Style.Position {
 	case PositionAbsolute:
-		for p.Parent != nil && !p.Style.containsAbs() {
+		for p.Parent != nil && !p.containsAbs() {
 			p = p.Parent
 		}
 	case PositionFixed:
-		for p.Parent != nil && !p.Style.containsFixed() {
+		for p.Parent != nil && !p.containsFixed() {
 			p = p.Parent
 		}
 		if p.Parent == nil {

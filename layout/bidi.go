@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"slices"
+
 	"golang.org/x/text/unicode/bidi"
 )
 
@@ -9,7 +11,7 @@ import (
 // base direction (direction) and their bidi classes; each line's atoms are
 // then shown in visual order (rule L2), right-to-left runs reversed, and
 // their text drawn right to left (Frag.RTL). The implicit rules are
-// resolved (W1-W7, N1-N2, I1-I2); explicit embeddings, overrides and
+// resolved (W1-W7, N0-N2, I1-I2); explicit embeddings, overrides and
 // isolates count as neutrals.
 
 // bidiClass returns the bidi class of r for the implicit rules.
@@ -130,6 +132,30 @@ func bidiLevels(rs []rune, base uint8) []uint8 {
 		}
 		return 0, false
 	}
+	// N0: a pair of brackets takes the embedding direction when text of it
+	// is inside, else that of the text inside when the text before it is of
+	// that direction too
+	for _, p := range bracketPairs(rs, cls) {
+		var in, against bool
+		for _, c := range cls[p[0]+1 : p[1]] {
+			if d, ok := strong(c); ok {
+				in, against = in || d == sos, against || d != sos
+			}
+		}
+		dir := sos
+		if !in {
+			if !against {
+				continue
+			}
+			for i := p[0] - 1; i >= 0; i-- {
+				if d, ok := strong(cls[i]); ok {
+					dir = d
+					break
+				}
+			}
+		}
+		cls[p[0]], cls[p[1]] = dir, dir
+	}
 	for i := 0; i < n; {
 		if _, ok := strong(cls[i]); ok {
 			i++
@@ -177,6 +203,39 @@ func bidiLevels(rs []rune, base uint8) []uint8 {
 	return lv
 }
 
+// bracketPairs returns the pairs of brackets that match (BD16), in the order
+// of the opening ones.
+func bracketPairs(rs []rune, cls []bidi.Class) (pairs [][2]int) {
+	var open []int // of pairs, that are not closed yet
+	closing := func(r rune) rune {
+		if r == '[' || r == '{' {
+			return r + 2
+		}
+		return r + 1
+	}
+	for i, r := range rs {
+		if cls[i] != bidi.ON {
+			continue
+		}
+		p, _ := bidi.LookupRune(r)
+		if !p.IsBracket() {
+			continue
+		}
+		if p.IsOpeningBracket() {
+			open = append(open, len(pairs))
+			pairs = append(pairs, [2]int{i, -1})
+			continue
+		}
+		for k := len(open) - 1; k >= 0; k-- {
+			if x := open[k]; closing(rs[pairs[x][0]]) == r {
+				pairs[x][1], open = i, open[:k]
+				break
+			}
+		}
+	}
+	return slices.DeleteFunc(pairs, func(p [2]int) bool { return p[1] < 0 })
+}
+
 // visualOrder returns the order in which items at levels are shown (rule
 // L2): from the highest level down to the lowest odd one, every run of
 // items at that level or higher is reversed.
@@ -218,7 +277,7 @@ func visualOrder(levels []uint8) []int {
 
 // setBidiLevels gives d's atoms their embedding levels when the paragraph
 // is right to left or has right-to-left text (else they stay 0).
-func (d *ifcData) setBidiLevels(rtl bool) {
+func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 	var base uint8
 	if rtl {
 		base = 1
@@ -280,30 +339,70 @@ func (d *ifcData) setBidiLevels(rtl bool) {
 			a.level = base
 		}
 	}
-	// a word's trailing spaces take their own level: after a number in
-	// right-to-left text they sit right to left, apart from the number
+	// a word whose characters are at several levels is an atom per level, as
+	// is one with its trailing spaces: after a number in right-to-left text
+	// they sit right to left, apart from the number
 	var split []atom
 	for i, a := range d.atoms {
-		if a.kind == iText && a.twe > a.ts && a.te > a.twe {
-			if idx := byteRune[a.it]; a.twe < len(idx) {
-				if k := starts[a.it] + int(idx[a.twe]); k < len(lv) && lv[k] != a.level {
-					if split == nil {
-						split = append(make([]atom, 0, len(d.atoms)+8), d.atoms[:i]...)
-					}
-					word, space := a, a
-					word.te, word.se, word.sw, word.spaces, word.brk, word.forced = a.twe, a.swe, 0, 0, false, false
-					space.ts, space.ss, space.w, space.level = a.twe, a.swe, 0, lv[k]
-					space.brkBefore = false
-					split = append(split, word, space)
-					continue
-				}
+		var ls []uint8 // the levels of the word's and spaces' characters
+		if a.kind == iText && a.twe > a.ts {
+			if idx := byteRune[a.it]; a.te < len(idx) {
+				k := starts[a.it]
+				ls = lv[k+int(idx[a.ts]) : k+int(idx[a.te])]
 			}
 		}
-		if split != nil {
-			split = append(split, a)
+		if !slices.ContainsFunc(ls, func(l uint8) bool { return l != ls[0] }) {
+			if split != nil {
+				split = append(split, a)
+			}
+			continue
 		}
+		if split == nil {
+			split = append(make([]atom, 0, len(d.atoms)+8), d.atoms[:i]...)
+		}
+		it := &d.items[a.it]
+		word := a
+		word.te, word.se, word.sw, word.spaces, word.brk, word.forced = a.twe, a.swe, 0, 0, false, false
+		k, x := 0, 0.0
+		for at := range it.text[a.ts:a.twe] {
+			if ls[k] != word.level {
+				w := lc.widthTo(it, a.ts, a.twe, at)
+				piece := word
+				piece.twe, piece.te = a.ts+at, a.ts+at
+				piece.swe, piece.se = a.ss+at, a.ss+at
+				piece.w = snapWidth(w - x)
+				split = append(split, piece)
+				word.ts, word.ss, word.level, word.brkBefore = piece.te, piece.se, ls[k], false
+				word.w = max(0, word.w-piece.w)
+				x = w
+			}
+			k++
+		}
+		if a.te > a.twe && ls[k] != word.level {
+			space := a
+			space.ts, space.ss, space.w, space.level, space.brkBefore = a.twe, a.swe, 0, ls[k], false
+			split = append(split, word, space)
+			continue
+		}
+		word.te, word.se, word.sw, word.spaces, word.brk, word.forced = a.te, a.se, a.sw, a.spaces, a.brk, a.forced
+		split = append(split, word)
 	}
 	if split != nil {
 		d.atoms = split
 	}
+}
+
+// widthTo returns the x of the byte at in the word it.text[from:to].
+func (lc *lctx) widthTo(it *item, from, to, at int) float64 {
+	st, text := it.box.Style, it.text[from:to]
+	if !uprightText(st) {
+		return lc.measureTo(text, st, at)
+	}
+	run := st.NewRun(it.m.f, it.m.size)
+	x := 0.0
+	for p := 0; p < at; {
+		n, w := verticalCluster(&run, st, text[p:])
+		p, x = p+n, x+w
+	}
+	return x
 }

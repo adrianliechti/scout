@@ -1,0 +1,140 @@
+background-clip: text -> background-clip: text; | text | padding-box true
+background-clip: border-area -> background-clip: border-area; | border-area | padding-box true
+background-clip: border-area text -> background-clip: border-area text; | border-area text | padding-box true
+background-clip: text border-area -> background-clip: border-area text; | border-area text | padding-box true
+background-clip: text,border-box -> background-clip: text, border-box; | text, border-box | padding-box true
+background-clip: text padding-box ->  | border-box | padding-box false
+background-clip: content-box -> background-clip: content-box; | content-box | padding-box true
+background-clip: red text ->  | border-box | padding-box false
+background-clip: red border-area ->  | border-box | padding-box false
+background-clip: red padding-box text ->  | border-box | padding-box false
+background-clip: red text padding-box ->  | border-box | padding-box false
+background-clip: red border-area padding-box ->  | border-box | padding-box false
+background-clip: red padding-box content-box ->  | border-box | padding-box false
+background-clip: no-clip ->  | border-box | padding-box false
+background-clip: stroke-box ->  | border-box | padding-box false
+background-clip: content ->  | border-box | padding-box false
+background-clip: border ->  | border-box | padding-box false
+background-clip: none text ->  | border-box | padding-box false
+background-clip: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+background-clip: text red url(x) padding-box ->  | border-box | padding-box false
+-webkit-background-clip: text -> background-clip: text; | text | padding-box true
+-webkit-background-clip: border-area ->  | border-box | padding-box false
+-webkit-background-clip: border-area text ->  | border-box | padding-box false
+-webkit-background-clip: text border-area ->  | border-box | padding-box false
+-webkit-background-clip: text,border-box -> background-clip: text, border-box; | text, border-box | padding-box true
+-webkit-background-clip: text padding-box ->  | border-box | padding-box false
+-webkit-background-clip: content-box -> background-clip: content-box; | content-box | padding-box true
+-webkit-background-clip: red text ->  | border-box | padding-box false
+-webkit-background-clip: red border-area ->  | border-box | padding-box false
+-webkit-background-clip: red padding-box text ->  | border-box | padding-box false
+-webkit-background-clip: red text padding-box ->  | border-box | padding-box false
+-webkit-background-clip: red border-area padding-box ->  | border-box | padding-box false
+-webkit-background-clip: red padding-box content-box ->  | border-box | padding-box false
+-webkit-background-clip: no-clip ->  | border-box | padding-box false
+-webkit-background-clip: stroke-box ->  | border-box | padding-box false
+-webkit-background-clip: content ->  | border-box | padding-box false
+-webkit-background-clip: border ->  | border-box | padding-box false
+-webkit-background-clip: none text ->  | border-box | padding-box false
+-webkit-background-clip: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+-webkit-background-clip: text red url(x) padding-box ->  | border-box | padding-box false
+background-origin: text ->  | border-box | padding-box false
+background-origin: border-area ->  | border-box | padding-box false
+background-origin: border-area text ->  | border-box | padding-box false
+background-origin: text border-area ->  | border-box | padding-box false
+background-origin: text,border-box ->  | border-box | padding-box false
+background-origin: text padding-box ->  | border-box | padding-box false
+background-origin: content-box -> background-origin: content-box; | border-box | content-box true
+background-origin: red text ->  | border-box | padding-box false
+background-origin: red border-area ->  | border-box | padding-box false
+background-origin: red padding-box text ->  | border-box | padding-box false
+background-origin: red text padding-box ->  | border-box | padding-box false
+background-origin: red border-area padding-box ->  | border-box | padding-box false
+background-origin: red padding-box content-box ->  | border-box | padding-box false
+background-origin: no-clip ->  | border-box | padding-box false
+background-origin: stroke-box ->  | border-box | padding-box false
+background-origin: content ->  | border-box | padding-box false
+background-origin: border ->  | border-box | padding-box false
+background-origin: none text ->  | border-box | padding-box false
+background-origin: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+background-origin: text red url(x) padding-box ->  | border-box | padding-box false
+mask-clip: text ->  | border-box | padding-box false
+mask-clip: border-area ->  | border-box | padding-box false
+mask-clip: border-area text ->  | border-box | padding-box false
+mask-clip: text border-area ->  | border-box | padding-box false
+mask-clip: text,border-box ->  | border-box | padding-box false
+mask-clip: text padding-box ->  | border-box | padding-box false
+mask-clip: content-box -> mask-clip: content-box; | border-box | padding-box true
+mask-clip: red text ->  | border-box | padding-box false
+mask-clip: red border-area ->  | border-box | padding-box false
+mask-clip: red padding-box text ->  | border-box | padding-box false
+mask-clip: red text padding-box ->  | border-box | padding-box false
+mask-clip: red border-area padding-box ->  | border-box | padding-box false
+mask-clip: red padding-box content-box ->  | border-box | padding-box false
+mask-clip: no-clip -> mask-clip: no-clip; | border-box | padding-box true
+mask-clip: stroke-box -> mask-clip: stroke-box; | border-box | padding-box true
+mask-clip: content ->  | border-box | padding-box false
+mask-clip: border ->  | border-box | padding-box false
+mask-clip: none text ->  | border-box | padding-box false
+mask-clip: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+mask-clip: text red url(x) padding-box ->  | border-box | padding-box false
+mask-origin: text ->  | border-box | padding-box false
+mask-origin: border-area ->  | border-box | padding-box false
+mask-origin: border-area text ->  | border-box | padding-box false
+mask-origin: text border-area ->  | border-box | padding-box false
+mask-origin: text,border-box ->  | border-box | padding-box false
+mask-origin: text padding-box ->  | border-box | padding-box false
+mask-origin: content-box -> mask-origin: content-box; | border-box | padding-box true
+mask-origin: red text ->  | border-box | padding-box false
+mask-origin: red border-area ->  | border-box | padding-box false
+mask-origin: red padding-box text ->  | border-box | padding-box false
+mask-origin: red text padding-box ->  | border-box | padding-box false
+mask-origin: red border-area padding-box ->  | border-box | padding-box false
+mask-origin: red padding-box content-box ->  | border-box | padding-box false
+mask-origin: no-clip ->  | border-box | padding-box false
+mask-origin: stroke-box -> mask-origin: stroke-box; | border-box | padding-box true
+mask-origin: content ->  | border-box | padding-box false
+mask-origin: border ->  | border-box | padding-box false
+mask-origin: none text ->  | border-box | padding-box false
+mask-origin: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+mask-origin: text red url(x) padding-box ->  | border-box | padding-box false
+-webkit-mask-clip: text -> mask-clip: text; | border-box | padding-box true
+-webkit-mask-clip: border-area ->  | border-box | padding-box false
+-webkit-mask-clip: border-area text ->  | border-box | padding-box false
+-webkit-mask-clip: text border-area ->  | border-box | padding-box false
+-webkit-mask-clip: text,border-box -> mask-clip: text, border-box; | border-box | padding-box true
+-webkit-mask-clip: text padding-box ->  | border-box | padding-box false
+-webkit-mask-clip: content-box -> mask-clip: content-box; | border-box | padding-box true
+-webkit-mask-clip: red text ->  | border-box | padding-box false
+-webkit-mask-clip: red border-area ->  | border-box | padding-box false
+-webkit-mask-clip: red padding-box text ->  | border-box | padding-box false
+-webkit-mask-clip: red text padding-box ->  | border-box | padding-box false
+-webkit-mask-clip: red border-area padding-box ->  | border-box | padding-box false
+-webkit-mask-clip: red padding-box content-box ->  | border-box | padding-box false
+-webkit-mask-clip: no-clip ->  | border-box | padding-box false
+-webkit-mask-clip: stroke-box ->  | border-box | padding-box false
+-webkit-mask-clip: content -> mask-clip: content; | border-box | padding-box true
+-webkit-mask-clip: border -> mask-clip: border; | border-box | padding-box true
+-webkit-mask-clip: none text ->  | border-box | padding-box false
+-webkit-mask-clip: url(x) 0 0 / 1px text ->  | border-box | padding-box false
+-webkit-mask-clip: text red url(x) padding-box ->  | border-box | padding-box false
+background: text -> background: padding-box text; | text | padding-box true
+background: border-area -> background: border-area; | border-area | border-box true
+background: border-area text -> background: border-area text; | border-area text | border-box true
+background: text border-area -> background: border-area text; | border-area text | border-box true
+background: text,border-box -> background: padding-box text, border-box; | text, border-box | padding-box, border-box true
+background: text padding-box -> background: padding-box text; | text | padding-box true
+background: content-box -> background: content-box; | content-box | content-box true
+background: red text -> background: padding-box text red; | text | padding-box true
+background: red border-area -> background: border-area red; | border-area | border-box true
+background: red padding-box text -> background: padding-box text red; | text | padding-box true
+background: red text padding-box -> background: padding-box text red; | text | padding-box true
+background: red border-area padding-box -> background: padding-box border-area red; | border-area | padding-box true
+background: red padding-box content-box -> background: padding-box content-box red; | content-box | padding-box true
+background: no-clip ->  | border-box | padding-box false
+background: stroke-box ->  | border-box | padding-box false
+background: content ->  | border-box | padding-box false
+background: border ->  | border-box | padding-box false
+background: none text -> background: padding-box text; | text | padding-box true
+background: url(x) 0 0 / 1px text -> background: url("x") 0px 0px / 1px auto padding-box text; | text | padding-box true
+background: text red url(x) padding-box -> background: url("x") padding-box text red; | text | padding-box true

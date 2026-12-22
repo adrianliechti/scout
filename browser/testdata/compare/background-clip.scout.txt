@@ -1,0 +1,22 @@
+22	-webkit-background-clip: border-area -> background-clip: border-area; | border-area | padding-box true
+23	-webkit-background-clip: border-area text -> background-clip: border-area text; | border-area text | padding-box true
+24	-webkit-background-clip: text border-area -> background-clip: border-area text; | border-area text | padding-box true
+61	mask-clip: text -> mask-clip: text; | border-box | padding-box true
+65	mask-clip: text,border-box -> mask-clip: text, border-box; | border-box | padding-box true
+114	-webkit-mask-clip: no-clip -> mask-clip: no-clip; | border-box | padding-box true
+115	-webkit-mask-clip: stroke-box -> mask-clip: stroke-box; | border-box | padding-box true
+116	-webkit-mask-clip: content ->  | border-box | padding-box false
+117	-webkit-mask-clip: border ->  | border-box | padding-box false
+121	background: text -> background: text; | text | padding-box true
+124	background: text border-area -> background: text border-area; | border-area text | border-box true
+125	background: text,border-box -> background: text, border-box; | text, border-box | padding-box, border-box true
+126	background: text padding-box -> background: text padding-box; | text | padding-box true
+128	background: red text -> background: red text; | text | padding-box true
+129	background: red border-area -> background: red border-area; | border-area | border-box true
+130	background: red padding-box text -> background: red padding-box text; | text | padding-box true
+131	background: red text padding-box -> background: red text padding-box; | text | padding-box true
+132	background: red border-area padding-box -> background: red border-area padding-box; | border-area | padding-box true
+133	background: red padding-box content-box -> background: red padding-box content-box; | content-box | padding-box true
+138	background: none text -> background: none text; | text | padding-box true
+139	background: url(x) 0 0 / 1px text -> background: url(x) 0 0 / 1px text; | text | padding-box true
+140	background: text red url(x) padding-box -> background: text red url(x) padding-box; | text | padding-box true

@@ -107,6 +107,19 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		v, _ := c.cssCustom(es, name)
 		return v
 	}
+	if pseudo == "marker" {
+		outside := c.cssGet(c.cssStyleOf(n, ""), "list-style-position") != "inside"
+		switch {
+		case name == "display" && outside:
+			return "inline-block"
+		case name == "display":
+			return "inline"
+		case name == "white-space-collapse" && outside:
+			return "preserve"
+		case name == "text-wrap-mode" && outside:
+			return "nowrap"
+		}
+	}
 	if (name == "color" || name == "background-color") && pseudo == "" && isTag(n, "option") {
 		if bg, fg, ok := c.chosenColors(es, n); ok {
 			if name == "color" {

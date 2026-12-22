@@ -85,7 +85,7 @@ func cbBoxOf(b *Box) *Box {
 	}
 	fixed := b.Style.Position == PositionFixed
 	for p := b.Parent; p != nil; p = p.Parent {
-		if fixed && p.Style.containsFixed() || !fixed && p.Style.containsAbs() {
+		if fixed && p.containsFixed() || !fixed && p.containsAbs() {
 			return p
 		}
 	}

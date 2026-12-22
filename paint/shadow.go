@@ -387,14 +387,14 @@ func (p *painter) outline(dst *image.RGBA, b *layout.Box, o frect, rad radii) {
 			}
 			if out == in {
 				var sp path
-				sidePoly(&sp, outer, inner, side)
+				sidePoly(&sp, outer, inner, radii{}, side)
 				p.fillPath(dst, &sp, out)
 				continue
 			}
 			var so, si path
-			sidePoly(&so, outer, mid, side)
+			sidePoly(&so, outer, mid, radii{}, side)
 			p.fillPath(dst, &so, out)
-			sidePoly(&si, mid, inner, side)
+			sidePoly(&si, mid, inner, radii{}, side)
 			p.fillPath(dst, &si, in)
 		}
 	default:

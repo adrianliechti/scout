@@ -26,6 +26,9 @@ type glyphKey struct {
 	sub  uint8 // quarter pixel x offset
 	obl  bool
 	bold bool
+	// stroke is the width of the outline drawn, 26.6, 0 for the filled
+	// glyph
+	stroke int32
 }
 
 type glyphImg struct {
@@ -47,14 +50,14 @@ const obliqueSlant = 0.2
 // subpixel offset sub/4, slanted (obl) or emboldened (bold) when the
 // face lacks the style.
 func (p *painter) glyph(f *font.Font, g uint16, size float64, sub uint8, obl, bold bool) glyphImg {
-	k := glyphKey{f, g, int32(math.Round(size * 64)), sub, obl, bold}
+	k := glyphKey{f, g, int32(math.Round(size * 64)), sub, obl, bold, int32(math.Round(p.strokeW * 64))}
 	glyphCache.Lock()
 	gi, ok := glyphCache.m[k]
 	glyphCache.Unlock()
 	if ok {
 		return gi
 	}
-	gi = rasterGlyph(&p.buf, f.SFNT(), g, size, float64(sub)/4, obl, bold)
+	gi = rasterGlyph(&p.buf, f.SFNT(), g, size, float64(sub)/4, obl, bold, p.strokeW)
 	glyphCache.Lock()
 	if glyphCache.m == nil || len(glyphCache.m) >= maxCachedGlyphs {
 		glyphCache.m = map[glyphKey]glyphImg{}
@@ -72,7 +75,7 @@ func fakeBold(size float64) float64 {
 	return size * (1.0/24 + t*(1.0/32-1.0/24))
 }
 
-func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, obl, bold bool) (gi glyphImg) {
+func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, obl, bold bool, stroke float64) (gi glyphImg) {
 	if sf == nil || size <= 0 || size > 2000 {
 		return glyphImg{}
 	}
@@ -85,6 +88,17 @@ func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, ob
 	segs, err := sf.LoadGlyph(buf, sfnt.GlyphIndex(g), fixed.Int26_6(math.Round(size*64)), nil)
 	if err != nil || len(segs) == 0 {
 		return glyphImg{}
+	}
+	if stroke > 0 {
+		if bold {
+			stroke += fakeBold(size)
+		}
+		return glyphStroke(segs, stroke, func(x, y float64) (float64, float64) {
+			if obl {
+				x -= y * obliqueSlant
+			}
+			return x + dx, y
+		})
 	}
 	// a synthesized bold glyph is its outline drawn at offsets that
 	// spread it by the stroke's width, half on each side
@@ -238,7 +252,7 @@ func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, 
 	ix := math.Floor(gx)
 	sub := uint8(math.Floor((gx - ix) * 4))
 	by := int(math.Round(y))
-	if g.Font.IsColor() {
+	if g.Font.IsColor() && p.strokeW == 0 {
 		// (Skia places a glyph at the nearest quarter pixel)
 		cx := math.Floor(gx*4+0.5) / 4
 		cix := math.Floor(cx)
@@ -427,7 +441,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	size := st.FontSize * p.s
 	x := p.fx(b, fr.X)
 	y := p.fy(b, fr.Baseline)
-	tc, ec := st.Color, st.EmphasisColor
+	tc, ec := st.TextColor(), st.EmphasisColor
 	var dc *color.NRGBA // (its own)
 	if over != nil {
 		o := p.col(*over)
@@ -435,18 +449,19 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, em color.NRGBA, deco *color.NRGBA) {
 		if icons {
-			p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c)
+			p.inked(st, c, deco, func(c color.NRGBA) { p.drawIcons(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c) })
 			return
 		}
 		// underlines and overlines paint under the text, line-throughs
 		// over it (css-text-decor-3 §2.5): under a color emoji, Chrome's
-		glyphs := func() {
+		draw := func(c color.NRGBA) {
 			if fr.RTL {
 				p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
 			} else {
 				p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 			}
 		}
+		glyphs := func() { p.inked(st, c, deco, draw) }
 		if len(st.Decorations) > 0 {
 			p.decorate(dst, b, fr, x+dx, dy, w*p.s, false, deco, glyphs)
 		}
@@ -458,8 +473,11 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 			p.decorate(dst, b, fr, x+dx, dy, w*p.s, true, deco, nil)
 		}
 	}
-	if len(st.TextShadow) > 0 {
+	if len(st.TextShadow) > 0 && !p.clipping {
 		pad := size / 2
+		if k := st.TextStroke; k != nil {
+			pad += k.Width * p.s
+		}
 		if st.Emphasis != "" {
 			pad = size // (the marks beside the text)
 		}
@@ -479,5 +497,5 @@ func (p *painter) ellipsis(dst *image.RGBA, b *layout.Box, fr *layout.Frag, e *l
 		return
 	}
 	f, obl := st.Font()
-	p.drawString(dst, e.Text, f, obl, st.FontSize*p.s, st, p.fx(b, e.X), p.fy(b, fr.Baseline), 0, p.col(st.Color))
+	p.drawString(dst, e.Text, f, obl, st.FontSize*p.s, st, p.fx(b, e.X), p.fy(b, fr.Baseline), 0, p.col(st.TextColor()))
 }

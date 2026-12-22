@@ -1,0 +1,23 @@
+<!DOCTYPE html><html data-size=640x540 data-differ=8800><meta charset=utf-8><style>body{margin:0;background:#fff;font-family:Arial}svg{display:block}.ls{letter-spacing:3px}.b{font:italic bold 20px Georgia}</style>
+<svg width=640 height=560 viewBox="0 0 640 560" font-size=18>
+<defs><path id=w d="M20 60C60 0 100 100 160 40S240 60 260 30"/><path id=cc d="M-40 0A40 40 0 1 1 40 0A40 40 0 1 1 -40 0"/></defs>
+<g stroke=#ddd><path d="M100 0V170M0 20H640M0 50H640M0 80H640M0 110H640M0 140H640"/></g>
+<text x=100 y=20>Start text</text><text x=100 y=50 text-anchor=middle>Middle text</text><text x=100 y=80 text-anchor=end>End text</text>
+<text x=100 y=110>two <tspan fill=red font-weight=bold>bold red</tspan> words <tspan dy=5 font-size=12>sub</tspan></text>
+<text x="100 120 140 160" y=140>Spread</text><text x=190 y="20 25 30 35 40">Waves</text>
+<text x=260 y=20 rotate="0 10 20 30 40">Rotated</text><text x=260 y=50 class=ls>Spacing</text><text x=260 y=80 word-spacing=10>word spa cing</text><text x=260 y=110 textLength=150>textLength</text><text x=260 y=140 textLength=60 lengthAdjust=spacingAndGlyphs>squeezed it</text>
+<text x=420 y=20 text-decoration=underline>Under</text><text x=480 y=20 text-decoration=line-through>Strike</text><text x=540 y=20 text-decoration=overline>Over</text>
+<text x=420 y=50 class=b>Georgia it</text><text x=530 y=50 font-family=monospace>mono</text>
+<text x=420 y=80 fill=none stroke=#06c stroke-width=.7 font-size=30>Outline</text><text x=530 y=80 font-size=30 stroke=red stroke-width=2 paint-order=stroke>Order</text>
+<text x=420 y=110 dominant-baseline=middle>Mid</text><text x=460 y=110 dominant-baseline=central>Cent</text><text x=510 y=110 dominant-baseline=hanging>Hang</text><text x=565 y=110 dominant-baseline=text-before-edge>Bef</text><text x=600 y=110 dominant-baseline=ideographic>Ideo</text>
+<text x=420 y=140>H<tspan baseline-shift=sub font-size=12>2</tspan>O m<tspan baseline-shift=super font-size=12>2</tspan></text><text x=520 y=140 direction=rtl>שלום ab</text><text x=540 y=140>abc עברית d</text>
+<g transform="translate(0 150)"><use href="#w" fill=none stroke=#ccc /><text><textPath href="#w">Text along a path that waves around</textPath></text><text transform="translate(330 60)" font-size=14><textPath href="#cc">Around a circle and round again it goes</textPath></text><text font-size=16><textPath href="#w" startOffset="50%" text-anchor=middle dy=20 fill=red>half</textPath></text></g>
+<g transform="translate(400 170)"><text transform="rotate(20)" font-size=24>Rotated group</text><text transform="scale(3)" x=10 y=30 font-size=8>Scaled small</text></g>
+<text x=20 y=290>
+   white   space   collapses
+   <tspan x=20 dy=20>second line</tspan>
+   <tspan x=20 dy=1.2em>third line</tspan></text>
+<text x=250 y=290 xml:space=preserve>a   b    c</text><text x=250 y=320 style="white-space:pre">x   y    z</text><text x=250 y=350 font-size=2em>2em text</text><text x=250 y=380 font-size=0>none</text><text x=420 y=290 font-size=40>😀 emoji</text><text x=420 y=330 fill-opacity=.4 font-size=30>Faded</text><text x=520 y=330 opacity=.4 font-size=30 stroke=red>Faded</text><text x=420 y=370>日本語 テスト</text><text x=560 y=370 style="fill:green;font-weight:700">css</text>
+<text x=20 y=420 font-size=11>Small labels like axis ticks 0 10 20 30</text><text x=20 y=440 font-size=9>Smaller labels like axis ticks 0 10 20 30</text><text x=20.5 y=460.5 font-size=12 font-weight=600>Half pixel label</text><g transform="translate(250 420) scale(.5)"><text font-size=24>Half scale text</text></g><g transform="translate(250 440) scale(2)"><text font-size=6>Double scale text</text></g><text x=420 y=430 visibility=hidden>hidden<tspan visibility=visible>visible</tspan></text><text x=20 y=490><a href="#">link text</a> <tspan font-style=italic>italic</tspan></text><text x=640 y=490 text-anchor=end>flush <tspan font-weight=bold>right</tspan></text><text x=250 y=490 kerning=0>AVAWA To</text>
+<text x="50%" y="95%" text-anchor=middle font-size=20 fill=#036>percent</text>
+</svg>

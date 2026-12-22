@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/adrianliechti/scout/html"
-	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Rect is a rectangle in CSS px.
@@ -199,21 +198,6 @@ type Box struct {
 	mkText   string
 	// text runs of white space the box's fixup left out (cleanup)
 	discarded []*Box
-}
-
-// Marker is a list item's outside marker.
-type Marker struct {
-	Text    string
-	X, Y    float64 // document position of the text's baseline start
-	Font    *font.Font
-	Oblique bool
-	Size    float64
-	Bullet  rune // a drawn bullet (disc, circle, square), 0 for text
-	BulletR Rect
-	Style   *Style
-	// Vertical: the item's lines are vertical; X is the first line's
-	// baseline and Y where the marker's text starts above it
-	Vertical bool
 }
 
 // Line is a line box.

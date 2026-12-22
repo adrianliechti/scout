@@ -507,6 +507,8 @@ func (w *cssRuleWalk) check(n *html.Node, idx []int) {
 		pseudo = true
 		switch e.pseudo {
 		case "before", "after", "marker", "placeholder", "backdrop", "file-selector-button":
+		case "-webkit-slider-runnable-track", "-webkit-slider-thumb", "-webkit-progress-bar", "-webkit-progress-value",
+			"-webkit-meter-bar", "-webkit-meter-optimum-value", "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value":
 		default:
 			below = true // the text below may read it (::selection, ::first-line)
 		}

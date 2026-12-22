@@ -36,10 +36,30 @@ func (r radii) shrink(t, rt, b, l float64) radii {
 	}
 }
 
+// sides are the edges a fragment of an inline box has (in the order of
+// layout.Top and so on): the first has its start edge, the last its end.
+type sides [4]bool
+
+var allSides = sides{true, true, true, true}
+
+// fragSides returns the edges of a fragment of an inline box.
+func fragSides(st *layout.Style, f *layout.Frag) sides {
+	has := allSides
+	start, end := layout.Left, layout.Right
+	if st.WritingMode.Vertical() {
+		start, end = layout.Top, layout.Bottom
+	}
+	if st.RTL {
+		start, end = end, start
+	}
+	has[start], has[end] = f.First, f.Last
+	return has
+}
+
 // boxRadii resolves a style's border radii for a border box of w×h CSS
 // px, scaled down where they overlap (CSS Backgrounds §5.5), in device
 // pixels; inline fragments lose the corners of a missing edge.
-func (p *painter) boxRadii(st *layout.Style, w, h float64, first, last bool) radii {
+func (p *painter) boxRadii(st *layout.Style, w, h float64, has sides) radii {
 	var r radii
 	any := false
 	for i, c := range st.Radius {
@@ -56,11 +76,10 @@ func (p *painter) boxRadii(st *layout.Style, w, h float64, first, last bool) rad
 	if !any {
 		return r
 	}
-	if !first {
-		r[0], r[3] = [2]float64{}, [2]float64{}
-	}
-	if !last {
-		r[1], r[2] = [2]float64{}, [2]float64{}
+	for i, s := range [...]int{layout.Left, layout.Right, layout.Right, layout.Left} {
+		if !has[s] || i < 2 && !has[layout.Top] || i > 1 && !has[layout.Bottom] {
+			r[i] = [2]float64{}
+		}
 	}
 	f := 1.0
 	ratio := func(l, s float64) {
@@ -82,7 +101,9 @@ func (p *painter) boxRadii(st *layout.Style, w, h float64, first, last bool) rad
 // decorations paints a box's (or inline fragment's) background and
 // borders; bg false paints only the borders (the background went to the
 // canvas).
-func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, first, last, bg bool) {
+//
+// f is the index of the fragment of an inline box, or -1.
+func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f int, bg bool) {
 	st := b.Style
 	if r.W <= 0 && r.H <= 0 {
 		return
@@ -109,11 +130,15 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	sr := o.snap()
 	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
 	if len(st.MaskLayers) > 0 && !p.masking {
-		p.maskedDecorations(dst, b, r, sr, first, last, bg)
+		p.maskedDecorations(dst, b, r, sr, f, bg)
 		return
 	}
-	rad := p.boxRadii(st, r.W, r.H, first, last)
-	bw := p.borderWidths(b, first, last)
+	has := allSides
+	if f >= 0 {
+		has = fragSides(st, &b.Frags[f])
+	}
+	rad := p.boxRadii(st, r.W, r.H, has)
+	bw := p.borderWidths(b, has)
 	if native {
 		for i := range bw {
 			if bw[i] > 0 {
@@ -128,19 +153,24 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, fir
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, false)
 	}
-	if bg && native && b.Node.Data == "select" && b.IsReplaced() {
-		p.fillRounded(dst, o, rad, p.col(controls(st).fill)) // menu lists are white (dark: gray) whatever their background-color
+	var own color.NRGBA
+	filled := false
+	if native && bg {
+		own, filled = nativeFill(b)
+	}
+	if filled {
+		p.fillRounded(dst, o, rad, p.col(own))
 	} else if bg && hasBackground(st) {
-		p.background(dst, b, o, rad, bw)
+		p.background(dst, b, p.bgArea(b, o, rad, bw, f))
 	}
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, true)
 	}
 	if hasBorder {
 		if lg := p.legend; lg != nil {
-			outside(dst, lg.gap, func(dst *image.RGBA) { p.borders(dst, b, o, rad, bw, first, last, native) })
+			outside(dst, lg.gap, func(dst *image.RGBA) { p.borders(dst, b, o, rad, bw, native) })
 		} else {
-			p.borders(dst, b, o, rad, bw, first, last, native)
+			p.borders(dst, b, o, rad, bw, native)
 		}
 	}
 }
@@ -161,7 +191,7 @@ func (p *painter) legendDecorations(dst *image.RGBA, b *layout.Box, r layout.Rec
 		W: math.Max(0, r.W-inset[layout.Left]-inset[layout.Right]), H: math.Max(0, r.H-inset[layout.Top]-inset[layout.Bottom])}
 	p.legend = &legendPaint{gap: p.boxRect(b, gap), in: cr}
 	defer func() { p.legend = nil }()
-	p.decorations(dst, b, cr, true, true, bg)
+	p.decorations(dst, b, cr, -1, bg)
 }
 
 // outside calls paint with the parts of dst outside the rectangle gap.
@@ -186,14 +216,11 @@ func outside(dst *image.RGBA, gap image.Rectangle, paint func(dst *image.RGBA)) 
 
 // borderWidths returns the used border widths in device pixels, snapped
 // like Chrome (at least one device pixel when non-zero).
-func (p *painter) borderWidths(b *layout.Box, first, last bool) [4]float64 {
+func (p *painter) borderWidths(b *layout.Box, has sides) [4]float64 {
 	var w [4]float64
 	for i := range 4 {
 		v := b.Border[i]
-		if v <= 0 || b.Style.BorderSt[i] <= layout.BorderHidden {
-			continue
-		}
-		if i == layout.Left && !first || i == layout.Right && !last {
+		if v <= 0 || !has[i] || b.Style.BorderSt[i] <= layout.BorderHidden {
 			continue
 		}
 		d := math.Floor(v * p.s)
@@ -217,24 +244,48 @@ func nativeControl(b *layout.Box) bool {
 // gray, which in the dark color scheme is lighter for text fields and
 // menu lists and the button face's for buttons.
 func nativeBorder(b *layout.Box) color.NRGBA {
-	cc := controls(b.Style)
-	switch n := b.Node; {
-	case n.Data == "button":
-		return cc.button
-	case n.Data == "input":
+	if nativeButton(b.Node) {
+		return controls(b.Style).button
+	}
+	return controls(b.Style).border
+}
+
+// nativeButton reports whether a native control looks like a button.
+func nativeButton(n *html.Node) bool {
+	switch n.Data {
+	case "button":
+		return true
+	case "input":
 		t, _ := attr(n, "type")
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "button", "submit", "reset", "color", "file", "image":
-			return cc.button
+			return true
 		}
 	}
-	return cc.border
+	return false
+}
+
+// nativeFill returns the color the native look of a control fills its box
+// with, and false when that is its background.
+func nativeFill(b *layout.Box) (color.NRGBA, bool) {
+	cc := controls(b.Style)
+	switch {
+	case b.Node.Data == "select":
+		// (whatever the background-color of a menu list)
+		return cc.fill, b.IsReplaced()
+	case nativeButton(b.Node):
+		return cc.buttonFace, true
+	}
+	return cc.fill, b.Style.Control.State&layout.ControlDisabled != 0
 }
 
 // selfPainted reports whether a native control draws its whole look in
 // its content box (checkboxes, sliders, progress bars), so that its CSS
 // background and border are not painted.
 func selfPainted(n *html.Node) bool {
+	if n == nil || n.Namespace != "" {
+		return false
+	}
 	switch n.Data {
 	case "progress", "meter":
 		return true
@@ -249,80 +300,208 @@ func selfPainted(n *html.Node) bool {
 }
 
 // background paints background-color and background-image layers.
-func (p *painter) background(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64) {
+func (p *painter) background(dst *image.RGBA, b *layout.Box, bg *bgArea) {
 	st := b.Style
 	for _, l := range st.BgLayers {
 		if l.Blend != layout.BlendNormal {
-			p.blendedBackground(dst, b, o, rad, bw)
+			p.blendedBackground(dst, b, bg)
 			return
 		}
 	}
-	clipArea := layout.AreaBorder
-	if n := len(st.BgLayers); n > 0 {
-		clipArea = st.BgLayers[n-1].Clip
+	p.backgroundColor(dst, b, bg)
+	p.imageLayers(dst, b, st.BgLayers, bg, nil)
+}
+
+func (p *painter) backgroundColor(dst *image.RGBA, b *layout.Box, bg *bgArea) {
+	c, clip := b.Style.BgColor, b.Style.BgClip
+	if c.A == 0 {
+		return
 	}
-	if c := st.BgColor; c.A > 0 {
-		area, ar := p.area(b, o, rad, bw, clipArea)
-		p.fillRounded(dst, area, ar, p.col(c))
+	if clip >= layout.AreaText {
+		p.clippedTo(dst, b, clip, bg, layout.BlendNormal, func(dst *image.RGBA) { p.fillRounded(dst, bg.o, bg.rad, p.col(c)) })
+		return
 	}
-	if len(st.BgLayers) > 0 {
-		p.backgroundLayers(dst, b, layout.Rect{}, image.Rectangle{}, true)
-	}
+	area, ar := bg.clip(clip)
+	p.fillRounded(dst, area, ar, p.col(c))
 }
 
 // blendedBackground paints a background whose image layers blend
 // (background-blend-mode) with those and the color below them: into a
 // layer of their own, an isolated group (Compositing and Blending 1
 // §6.2), drawn at the group opacity.
-func (p *painter) blendedBackground(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64) {
-	r := o.snap().Inset(-1).Intersect(dst.Bounds())
+func (p *painter) blendedBackground(dst *image.RGBA, b *layout.Box, bg *bgArea) {
+	r := bg.o.snap().Inset(-1).Intersect(dst.Bounds())
 	if r.Empty() {
 		return
 	}
 	layer := image.NewRGBA(r)
 	a := p.alpha
 	p.alpha = 1
-	st := b.Style
-	clipArea := st.BgLayers[len(st.BgLayers)-1].Clip
-	if c := st.BgColor; c.A > 0 {
-		area, ar := p.area(b, o, rad, bw, clipArea)
-		p.fillRounded(layer, area, ar, c)
-	}
-	p.imageLayers(layer, b, st.BgLayers, image.Rectangle{}, true)
+	p.backgroundColor(layer, b, bg)
+	p.imageLayers(layer, b, b.Style.BgLayers, bg, nil)
 	p.alpha = a
 	composite(dst, r, layer, a, nil, layout.BlendNormal)
 }
 
-// area returns a box area (border, padding or content box) in device
-// pixels with its radii.
-func (p *painter) area(b *layout.Box, o frect, rad radii, bw [4]float64, which uint8) (frect, radii) {
+// bgArea is where the background of a box or of a fragment of an inline
+// box paints, in device pixels: the border box o with its radii, border and
+// padding, and the border box its images are positioned in (at, with its
+// border and padding), which is that of all fragments in a row for an inline
+// box (box-decoration-break: slice).
+type bgArea struct {
+	o       frect
+	rad     radii
+	bw, pad [4]float64
+	at      frect
+	atBw    [4]float64
+	atPad   [4]float64
+	masks   [2]*image.Alpha // of AreaText and AreaBorderLines
+}
+
+// bgArea returns where the background of box b paints: of its fragment f,
+// unless that is negative, whose border box is o.
+func (p *painter) bgArea(b *layout.Box, o frect, rad radii, bw [4]float64, f int) *bgArea {
+	a := &bgArea{o: o, rad: rad, bw: bw, at: o, atBw: bw}
+	for i := range 4 {
+		a.pad[i] = b.Padding[i] * p.s
+	}
+	a.atPad = a.pad
+	if f < 0 || len(b.Frags) == 1 {
+		return a
+	}
+	has := fragSides(b.Style, &b.Frags[f])
+	for i := range 4 {
+		if !has[i] {
+			a.pad[i] = 0
+		}
+	}
+	a.atBw = p.borderWidths(b, allSides)
+	before, all := 0.0, 0.0
+	vertical := b.Style.WritingMode.Vertical()
+	for i := range b.Frags {
+		l := b.Frags[i].W
+		if vertical {
+			l = b.Frags[i].H
+		}
+		all += l * p.s
+		if i < f != b.Style.RTL && i != f {
+			before += l * p.s
+		}
+	}
+	if vertical {
+		a.at.y0 -= before
+		a.at.y1 = a.at.y0 + all
+	} else {
+		a.at.x0 -= before
+		a.at.x1 = a.at.x0 + all
+	}
+	return a
+}
+
+// position returns the area images are positioned in.
+func (a *bgArea) position(which uint8) frect {
+	return boxArea(a.at, a.atBw, a.atPad, which)
+}
+
+// clip returns the border, padding or content box with its radii.
+func (a *bgArea) clip(which uint8) (frect, radii) {
+	in := boxArea(a.o, a.bw, a.pad, which)
+	return in, a.rad.shrink(in.y0-a.o.y0, a.o.x1-in.x1, a.o.y1-in.y1, in.x0-a.o.x0)
+}
+
+func boxArea(o frect, bw, pad [4]float64, which uint8) frect {
 	switch which {
 	case layout.AreaPadding:
-		return o.inset(bw[0], bw[1], bw[2], bw[3]), rad.shrink(bw[0], bw[1], bw[2], bw[3])
+		return o.inset(bw[0], bw[1], bw[2], bw[3])
 	case layout.AreaContent:
-		t, r, bt, l := bw[0]+b.Padding[0]*p.s, bw[1]+b.Padding[1]*p.s, bw[2]+b.Padding[2]*p.s, bw[3]+b.Padding[3]*p.s
-		return o.inset(t, r, bt, l), rad.shrink(t, r, bt, l)
+		return o.inset(bw[0]+pad[0], bw[1]+pad[1], bw[2]+pad[2], bw[3]+pad[3])
 	}
-	return o, rad
+	return o
+}
+
+// clippedTo paints a background that shows in the glyphs of the box's text,
+// or where its borders are (background-clip: text, border-area).
+func (p *painter) clippedTo(dst *image.RGBA, b *layout.Box, clip uint8, bg *bgArea, blend layout.BlendMode, paint func(dst *image.RGBA)) {
+	r := bg.o.snap().Intersect(dst.Bounds())
+	if r.Empty() {
+		return
+	}
+	var m *image.Alpha
+	for i, k := range [...]uint8{layout.AreaText, layout.AreaBorderLines} {
+		if clip != k && clip != layout.AreaTextAndLines {
+			continue
+		}
+		if bg.masks[i] == nil || bg.masks[i].Rect != r {
+			bg.masks[i] = p.clipMask(b, k, bg, r)
+		}
+		if m == nil {
+			m = bg.masks[i]
+			continue
+		}
+		both := image.NewAlpha(r)
+		for j, v := range bg.masks[i].Pix {
+			both.Pix[j] = max(v, m.Pix[j])
+		}
+		m = both
+	}
+	layer := image.NewRGBA(r)
+	a := p.alpha
+	p.alpha = 1
+	paint(layer)
+	p.alpha = a
+	composite(dst, r, layer, a, m, blend)
+}
+
+// clipMask draws the glyphs of a box's text, or its borders, in black.
+func (p *painter) clipMask(b *layout.Box, clip uint8, bg *bgArea, r image.Rectangle) *image.Alpha {
+	im := image.NewRGBA(r)
+	black := color.NRGBA{A: 255}
+	a, clipping := p.alpha, p.clipping
+	p.alpha, p.clipping = 1, true
+	if clip == layout.AreaText {
+		b.FlowText(func(t *layout.Box, i int) {
+			it := layout.DisplayItem{Kind: layout.ItemText, Box: t, Frag: i}
+			if t.Style.Visibility == layout.Visible && p.visible(t, p.extent(&it), im) {
+				p.text(im, t, &t.Frags[i], &black)
+			}
+		})
+	} else {
+		st := *b.Style
+		st.BorderCol = [4]color.NRGBA{black, black, black, black}
+		cp := *b
+		cp.Style = &st
+		p.borders(im, &cp, bg.o, bg.rad, bg.bw, false)
+	}
+	p.alpha, p.clipping = a, clipping
+	m := image.NewAlpha(r)
+	for i := range m.Pix {
+		m.Pix[i] = im.Pix[4*i+3]
+	}
+	return m
 }
 
 // maskedDecorations paints a box's decorations through its mask-image
 // layers: into a layer of its border box (the mask clips what is outside),
 // whose alpha the masks' alpha scales. The mask applies to the box's own
 // background, borders and shadows; scout does not mask its content.
-func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rect, sr image.Rectangle, first, last, bg bool) {
+func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rect, sr image.Rectangle, f int, bg bool) {
 	ar := sr.Intersect(dst.Bounds())
 	if ar.Empty() {
 		return
 	}
 	layer := image.NewRGBA(ar)
 	p.masking = true
-	p.decorations(layer, b, r, first, last, bg)
+	p.decorations(layer, b, r, f, bg)
 	p.masking = false
 	m := image.NewRGBA(ar)
 	a := p.alpha
 	p.alpha = 1
-	p.imageLayers(m, b, b.Style.MaskLayers, image.Rectangle{}, true)
+	has := allSides
+	if f >= 0 {
+		has = fragSides(b.Style, &b.Frags[f])
+	}
+	o := frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
+	p.imageLayers(m, b, b.Style.MaskLayers, p.bgArea(b, o, p.boxRadii(b.Style, r.W, r.H, has), p.borderWidths(b, has), f), nil)
 	p.alpha = a
 	for i := 0; i+3 < len(layer.Pix); i += 4 {
 		k := uint32(m.Pix[i+3])
@@ -336,27 +515,19 @@ func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rec
 	draw.Draw(dst, ar, layer, ar.Min, draw.Over)
 }
 
-// backgroundLayers paints the background images of a box, bottom layer
-// first. For the canvas (own false) they cover the canvas area.
-func (p *painter) backgroundLayers(dst *image.RGBA, b *layout.Box, _ layout.Rect, canvasArea image.Rectangle, own bool) {
-	p.imageLayers(dst, b, b.Style.BgLayers, canvasArea, own)
-}
-
 // imageLayers paints image layers (background or mask) of a box, bottom
-// layer first.
-func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.BackgroundLayer, canvasArea image.Rectangle, own bool) {
-	st := b.Style
-	bb := b.BorderBox()
-	if p.legend != nil && own {
-		bb = p.legend.in // (a fieldset's, inset by its legend)
-	}
-	o := p.frect(b, bb)
-	sr := o.snap()
-	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-	rad := p.boxRadii(st, bb.W, bb.H, true, true)
-	bw := p.borderWidths(b, true, true)
+// layer first; over canvas, if not nil, rather than in the box.
+func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.BackgroundLayer, bg *bgArea, canvas *image.Rectangle) {
 	for i := len(layers) - 1; i >= 0; i-- {
 		l := &layers[i]
+		if l.Clip >= layout.AreaText && canvas == nil {
+			own := *l
+			own.Clip, own.Blend = layout.AreaBorder, layout.BlendNormal
+			p.clippedTo(dst, b, l.Clip, bg, l.Blend, func(dst *image.RGBA) {
+				p.imageLayers(dst, b, []layout.BackgroundLayer{own}, bg, nil)
+			})
+			continue
+		}
 		var img image.Image
 		if l.Gradient == nil {
 			if l.URL == "" || p.opt.URLImage == nil {
@@ -367,10 +538,10 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 				continue
 			}
 		}
-		pos, _ := p.area(b, o, rad, bw, l.Origin)
-		clip, crad := p.area(b, o, rad, bw, l.Clip)
-		if !own {
-			clip = frect{float64(canvasArea.Min.X), float64(canvasArea.Min.Y), float64(canvasArea.Max.X), float64(canvasArea.Max.Y)}
+		pos := bg.position(l.Origin)
+		clip, crad := bg.clip(l.Clip)
+		if canvas != nil {
+			clip = frect{float64(canvas.Min.X), float64(canvas.Min.Y), float64(canvas.Max.X), float64(canvas.Max.Y)}
 			crad = radii{}
 		}
 		if pos.empty() || clip.empty() {
@@ -628,7 +799,7 @@ func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image
 }
 
 // borders paints the border of a box.
-func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64, first, last, native bool) {
+func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64, native bool) {
 	st := b.Style
 	// cols: each side's color; inner: the inner half's of a groove or
 	// ridge
@@ -637,11 +808,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		cols[i] = p.col(st.BorderCol[i])
 		inner[i] = cols[i]
 		if native {
-			// the native gray, as opaque as the UA's border color (less
-			// for disabled controls)
-			g := nativeBorder(b)
-			g.A = st.BorderCol[i].A
-			cols[i] = p.col(g)
+			cols[i] = p.col(nativeBorder(b))
 			continue
 		}
 		base := st.BorderCol[i]
@@ -712,7 +879,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 				continue
 			}
 			var pa path
-			sidePoly(&pa, o, in, i)
+			sidePoly(&pa, o, in, inRad, i)
 			p.fillPath(dst, &pa, cols[i])
 		}
 		return
@@ -744,7 +911,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		var sm *image.Alpha
 		if !oneRing {
 			var side path
-			sidePoly(&side, o, in, i)
+			sidePoly(&side, o, in, inRad, i)
 			sm = p.maskPath(bounds, &side)
 			mulMask(m, sm)
 		}
@@ -809,31 +976,51 @@ func borderStrip(o frect, bw [4]float64, side int) frect {
 }
 
 // sidePoly adds the trapezoid of a border side between the outer and
-// inner rectangles.
-func sidePoly(pa *path, o, in frect, side int) {
+// inner rectangles. At a rounded inner corner its ends go on along the
+// joins, to the line that cuts the corner off (Blink's
+// ClipBorderSidePolygon).
+func sidePoly(pa *path, o, in frect, rad radii, side int) {
+	tl, tr := miterEnd(o.x0, o.y0, in.x0, in.y0, rad[0], 1, 1), miterEnd(o.x1, o.y0, in.x1, in.y0, rad[1], -1, 1)
+	br, bl := miterEnd(o.x1, o.y1, in.x1, in.y1, rad[2], -1, -1), miterEnd(o.x0, o.y1, in.x0, in.y1, rad[3], 1, -1)
 	switch side {
 	case layout.Top:
 		pa.moveTo(o.x0, o.y0)
 		pa.lineTo(o.x1, o.y0)
-		pa.lineTo(in.x1, in.y0)
-		pa.lineTo(in.x0, in.y0)
+		pa.lineTo(tr[0], tr[1])
+		pa.lineTo(tl[0], tl[1])
 	case layout.Right:
 		pa.moveTo(o.x1, o.y0)
 		pa.lineTo(o.x1, o.y1)
-		pa.lineTo(in.x1, in.y1)
-		pa.lineTo(in.x1, in.y0)
+		pa.lineTo(br[0], br[1])
+		pa.lineTo(tr[0], tr[1])
 	case layout.Bottom:
 		pa.moveTo(o.x1, o.y1)
 		pa.lineTo(o.x0, o.y1)
-		pa.lineTo(in.x0, in.y1)
-		pa.lineTo(in.x1, in.y1)
+		pa.lineTo(bl[0], bl[1])
+		pa.lineTo(br[0], br[1])
 	case layout.Left:
 		pa.moveTo(o.x0, o.y1)
 		pa.lineTo(o.x0, o.y0)
-		pa.lineTo(in.x0, in.y0)
-		pa.lineTo(in.x0, in.y1)
+		pa.lineTo(tl[0], tl[1])
+		pa.lineTo(bl[0], bl[1])
 	}
 	pa.close()
+}
+
+// miterEnd returns where the join of two sides, from the outer corner
+// (ox, oy) through the inner one (ix, iy), ends: at the line between the
+// ends of the inner corner's curve, which goes sx and sy ways from it.
+func miterEnd(ox, oy, ix, iy float64, r [2]float64, sx, sy float64) [2]float64 {
+	if r[0] <= 0 || r[1] <= 0 {
+		return [2]float64{ix, iy}
+	}
+	// (ix, iy) + t (dx, dy) on x/rx + y/ry = 1
+	dx, dy := (ix-ox)*sx, (iy-oy)*sy
+	k := dx/r[0] + dy/r[1]
+	if k <= 0 {
+		return [2]float64{ix, iy}
+	}
+	return [2]float64{ix + sx*dx/k, iy + sy*dy/k}
 }
 
 func mulMask(a, b *image.Alpha) {

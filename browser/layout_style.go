@@ -75,8 +75,14 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
-		if e.ls != nil && (lyHasState(n) || e.ls.ContentImage != "") {
+		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
 			e.ls = s.refreshReplaced(e.ls, n)
+		}
+		if e.ls != nil && e.ls.ListStyleImage != "" {
+			cp := *e.ls
+			if s.listImage(&cp, s.c.cssGet(es, "list-style-image")); cp.ListStyleSize != e.ls.ListStyleSize {
+				e.ls = &cp
+			}
 		}
 		s.styles[n] = e
 		return e.ls
@@ -148,6 +154,12 @@ func lyHasState(n *html.Node) bool {
 	return false
 }
 
+// lyIsControl reports whether n has a native look, which depends on its
+// state (controlLook).
+func lyIsControl(n *html.Node) bool {
+	return isTag(n, "input", "button", "select", "textarea", "progress", "meter")
+}
+
 func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	if n.Type != html.ElementNode {
 		return nil
@@ -170,6 +182,11 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && e.ls.ContentImage != "" {
 			e.ls = s.refreshReplaced(e.ls, n)
+		} else if e.ls != nil && pseudo == "marker" {
+			cp := *e.ls
+			if s.markerContent(&cp, n, es); cp.Content != e.ls.Content || cp.Display != e.ls.Display {
+				e.ls = &cp
+			}
 		} else if e.ls != nil {
 			// the text can depend on attributes and on the list position
 			if txt, _ := s.content(n, pseudo, s.c.cssGet(es, "content")); txt != e.ls.Content {
@@ -182,7 +199,13 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		return e.ls
 	}
 	var ls *layout.Style
-	if len(es.matched) > 0 || pseudo == "marker" {
+	if pseudo == "marker" {
+		if slices.ContainsFunc(es.matched, func(m cssMatched) bool { return !m.ua }) {
+			if ls = s.compute(es, n, pseudo); ls != nil {
+				s.markerContent(ls, n, es)
+			}
+		}
+	} else if len(es.matched) > 0 {
 		content := s.c.cssGet(es, "content")
 		if txt, ok := s.content(n, pseudo, content); ok {
 			ls = s.compute(es, n, pseudo)
@@ -203,6 +226,17 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	}
 	s.pseudo[k] = lyEntry{es, ls}
 	return ls
+}
+
+// markerContent sets what the ::marker of n with the style ls shows: a text,
+// "" for the marker of its list-style, or nothing (display none).
+func (s *lyStyler) markerContent(ls *layout.Style, n *html.Node, es *cssElemStyle) {
+	v := s.c.cssGet(es, "content")
+	ls.Content, _ = s.content(n, "marker", v)
+	ls.Display = layout.DisplayInline
+	if ls.Content == "" && v != "" && v != "normal" {
+		ls.Display = layout.DisplayNone
+	}
 }
 
 // content evaluates a computed content value of a pseudo-element: strings,
@@ -722,6 +756,20 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if ems := get("text-emphasis-style"); ems != "none" && ems != "" {
 		lyEmphasis(st, cssResolveEmphasisStyle(ems, get("writing-mode")), get("text-emphasis-position"), get("text-emphasis-color"))
 	}
+	if v := get("-webkit-text-fill-color"); v != "" && v != "currentcolor" {
+		if col := lyColor(v); col != st.Color {
+			st.TextFill = &col
+		}
+	}
+	if w := s.px(es, get("-webkit-text-stroke-width"), fs); w > 0 {
+		k := layout.TextStroke{Width: w, Color: st.Color, First: strings.HasPrefix(get("paint-order"), "stroke")}
+		if v := get("-webkit-text-stroke-color"); v != "currentcolor" {
+			k.Color = lyColor(v)
+		}
+		if k.Color.A > 0 {
+			st.TextStroke = &k
+		}
+	}
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
@@ -733,24 +781,28 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 
 	// backgrounds
 	st.BgColor = lyColor(get("background-color"))
-	if img := get("background-image"); img != "" && img != "none" {
+	img := get("background-image")
+	if img != "" && img != "none" {
 		st.BgLayers = s.backgrounds(es, img, fs)
+	}
+	if v := get("background-clip"); v != "border-box" && st.BgColor.A > 0 {
+		// (the bottom layer's)
+		clips := lySplitComma(v)
+		st.BgClip = lyArea(clips[(max(1, len(lySplitComma(img)))-1)%len(clips)])
 	}
 	if img := get("mask-image"); img != "" && img != "none" {
 		st.MaskLayers = s.imageLayers(es, img, fs, true)
 	}
 	st.Filter = s.filter(es, get("filter"), fs, st.Color)
 	st.BackdropFilter = s.filter(es, get("backdrop-filter"), fs, st.Color)
-	st.Blend = lyBlendModes[get("mix-blend-mode")]
+	st.Blend = layout.ParseBlendMode(get("mix-blend-mode"))
 
 	// lists
 	st.ListStyleType = get("list-style-type")
 	if get("list-style-position") == "inside" {
 		st.ListStylePosition = layout.ListInside
 	}
-	if li, d := s.imageSet(get("list-style-image")); strings.HasPrefix(li, "url(") {
-		st.ListStyleImage, st.ListStyleDensity = lyURL(li), s.density(d)
-	}
+	s.listImage(st, get("list-style-image"))
 
 	// flex and grid
 	switch get("flex-direction") {
@@ -958,12 +1010,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 					st.BgColor, st.Color = bg, fg
 				}
 			}
-			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
-			st.MenuList = s.c.cssMenuList(es)
 			if isTag(n, "input", "button", "select", "textarea", "progress", "meter", "iframe", "frame") {
 				st.DarkScheme = c.cssUsedDark(es) // (their look; a frame's canvas)
 			}
+			s.replaced(st, n)
+			st.MenuList = s.c.cssMenuList(es)
 		}
 		if n.Parent != nil && n.Parent.Type == html.DocumentNode {
 			st.DarkScheme = c.cssUsedDark(es) // (the canvas's color)
@@ -1122,6 +1174,52 @@ func lyNatural(st *layout.Style, im image.Image) {
 	}
 }
 
+// listImage sets st's list-style-image, and its size once it is loaded.
+func (s *lyStyler) listImage(st *layout.Style, v string) {
+	if v == "none" {
+		return
+	}
+	v, d := s.imageSet(v)
+	if !strings.HasPrefix(v, "url(") {
+		return
+	}
+	st.ListStyleImage, st.ListStyleSize = lyURL(v), [2]float64{}
+	if ly := s.c.ly; ly != nil {
+		if im := ly.images[st.ListStyleImage]; im != nil {
+			var n layout.Style
+			lyNatural(&n, im)
+			lyDensity(&n, d)
+			w, h := n.NaturalW, n.NaturalH
+			if w == 0 && h == 0 {
+				// an image without a size takes the size of a bullet
+				f, _ := st.Font()
+				w = f.Metrics(st.FontSize).Ascent / 2
+				h = w
+				if r := n.NaturalRatio; r > 1 {
+					h = w / r
+				} else if r > 0 {
+					w = h * r
+				}
+			}
+			switch {
+			case w == 0 && n.NaturalRatio > 0:
+				w = h * n.NaturalRatio
+			case h == 0 && n.NaturalRatio > 0:
+				h = w / n.NaturalRatio
+			case w == 0:
+				w = h
+			case h == 0:
+				h = w
+			}
+			z := st.Zoom
+			if z == 0 || n.NaturalW == 0 && n.NaturalH == 0 {
+				z = 1 // (the font size is zoomed)
+			}
+			st.ListStyleSize = [2]float64{w * z, h * z}
+		}
+	}
+}
+
 // lyDensity divides st's natural size by its image's density.
 func lyDensity(st *layout.Style, d float64) {
 	if d > 0 {
@@ -1131,7 +1229,11 @@ func lyDensity(st *layout.Style, d float64) {
 
 // placeholderColor returns the color of control n's ::placeholder.
 func (s *lyStyler) placeholderColor(n *html.Node) color.NRGBA {
-	return lyColor(s.c.cssGet(s.c.cssStyleOf(n, "placeholder"), "color"))
+	es := s.c.cssStyleOf(n, "placeholder")
+	if v := s.c.cssGet(es, "-webkit-text-fill-color"); v != "" && v != "currentcolor" {
+		return lyColor(v)
+	}
+	return lyColor(s.c.cssGet(es, "color"))
 }
 
 // A control's value or an image's size can change without the style
@@ -1148,6 +1250,8 @@ func (s *lyStyler) refreshReplaced(st *layout.Style, n *html.Node) *layout.Style
 // replaced fills in the data of replaced elements and controls.
 func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 	s.replacedData(st, n)
+	st.Control = s.c.controlLook(n)
+	st.Control.Parts = s.controlParts(st, n)
 	if z := st.Zoom; z != 1 {
 		st.NaturalW, st.NaturalH = st.NaturalW*z, st.NaturalH*z
 	}
@@ -1750,15 +1854,6 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		}
 		return l[i%len(l)]
 	}
-	area := func(v string) uint8 {
-		switch v {
-		case "padding-box":
-			return layout.AreaPadding
-		case "content-box":
-			return layout.AreaContent
-		}
-		return layout.AreaBorder
-	}
 	var out []layout.BackgroundLayer
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
@@ -1814,17 +1909,34 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 			rx, ry = rep[0] != "no-repeat", rep[1] != "no-repeat"
 		}
 		l.RepeatX, l.RepeatY = rx, ry
-		l.Clip = area(at(clips, i))
+		l.Clip = lyArea(at(clips, i))
 		if !mask {
-			l.Blend = lyBlendModes[at(blends, i)]
+			l.Blend = layout.ParseBlendMode(at(blends, i))
 		}
 		l.Origin = layout.AreaPadding // mask-origin is border-box
 		if o := at(origins, i); o != "" || mask {
-			l.Origin = area(o)
+			l.Origin = lyArea(o)
 		}
 		out = append(out, l)
 	}
 	return out
+}
+
+// lyArea maps a value of background-clip or background-origin.
+func lyArea(v string) uint8 {
+	switch v {
+	case "padding-box":
+		return layout.AreaPadding
+	case "content-box":
+		return layout.AreaContent
+	case "text":
+		return layout.AreaText
+	case "border-area":
+		return layout.AreaBorderLines
+	case "border-area text":
+		return layout.AreaTextAndLines
+	}
+	return layout.AreaBorder
 }
 
 // position parses a background-position-x/y value.
@@ -2183,8 +2295,11 @@ func (s *lyStyler) transform(es *cssElemStyle, get func(string) string, fs float
 	t.A, t.B, t.C, t.D, t.E, t.F = m0[0][0], m0[1][0], m0[0][1], m0[1][1], m0[0][3]*s.zoom, m0[1][3]*s.zoom
 	t.PctX, t.PctY = mx[0][3]-m0[0][3], my[1][3]-m0[1][3]
 	t.PctXY, t.PctYX = mx[1][3]-m0[1][3], my[0][3]-m0[0][3]
-	if o := lyFields(get("transform-origin")); len(o) >= 2 {
-		x, y := o[0], o[1]
+	if o := lyFields(get("transform-origin")); len(o) > 0 {
+		x, y := o[0], "center"
+		if len(o) > 1 {
+			y = o[1]
+		}
 		if x == "top" || x == "bottom" || y == "left" || y == "right" {
 			x, y = y, x
 		}
@@ -2756,7 +2871,6 @@ func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGB
 	return out
 }
 
-// lyBlendModes are the mix-blend-mode keywords.
 // lyEmphasisMarks are the marks of text-emphasis-style's shapes, filled
 // and open (Chrome's ComputedStyle::TextEmphasisMarkString).
 var lyEmphasisMarks = map[string][2]string{
@@ -2803,15 +2917,6 @@ func boolIndex(b bool) int {
 // SVG 1.1 values compute to these).
 var lyWritingModes = map[string]layout.WritingMode{"vertical-rl": layout.VerticalRL, "vertical-lr": layout.VerticalLR,
 	"sideways-rl": layout.SidewaysRL, "sideways-lr": layout.SidewaysLR, "tb": layout.VerticalRL, "tb-rl": layout.VerticalRL}
-
-var lyBlendModes = map[string]layout.BlendMode{
-	"multiply": layout.BlendMultiply, "screen": layout.BlendScreen, "overlay": layout.BlendOverlay,
-	"darken": layout.BlendDarken, "lighten": layout.BlendLighten, "color-dodge": layout.BlendColorDodge,
-	"color-burn": layout.BlendColorBurn, "hard-light": layout.BlendHardLight, "soft-light": layout.BlendSoftLight,
-	"difference": layout.BlendDifference, "exclusion": layout.BlendExclusion, "hue": layout.BlendHue,
-	"saturation": layout.BlendSaturation, "color": layout.BlendColor, "luminosity": layout.BlendLuminosity,
-	"plus-lighter": layout.BlendPlusLighter,
-}
 
 // cssGridAreas parses a grid-template-areas value into its rows of cell
 // names, "." for null cells (CSS Grid §7.3): within each string, runs of
@@ -2924,6 +3029,12 @@ func (s *lyStyler) decorations(st *layout.Style, es *cssElemStyle, get func(stri
 	}
 	if d.Lines != 0 {
 		d.Color = lyColor(get("text-decoration-color"))
+		if (st.TextFill != nil || st.TextStroke != nil) && c.cssIsCurrentColor(es, "text-decoration-color") {
+			d.Color = st.TextColor()
+			if k := st.TextStroke; k != nil && k.Color.A > 0 {
+				d.Color = k.Color
+			}
+		}
 		switch get("text-decoration-style") {
 		case "double":
 			d.Style = layout.DecoDouble

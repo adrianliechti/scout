@@ -663,6 +663,16 @@ const (
 	BlendPlusLighter
 )
 
+// ParseBlendMode returns the blend mode of a mix-blend-mode keyword.
+func ParseBlendMode(v string) BlendMode { return blendModes[v] }
+
+var blendModes = map[string]BlendMode{
+	"multiply": BlendMultiply, "screen": BlendScreen, "overlay": BlendOverlay, "darken": BlendDarken,
+	"lighten": BlendLighten, "color-dodge": BlendColorDodge, "color-burn": BlendColorBurn, "hard-light": BlendHardLight,
+	"soft-light": BlendSoftLight, "difference": BlendDifference, "exclusion": BlendExclusion, "hue": BlendHue,
+	"saturation": BlendSaturation, "color": BlendColor, "luminosity": BlendLuminosity, "plus-lighter": BlendPlusLighter,
+}
+
 // ShapeKind is the kind of a clip-path basic shape.
 type ShapeKind uint8
 
@@ -715,7 +725,17 @@ const (
 	AreaPadding
 	AreaContent
 	AreaMargin
+	AreaText        // background-clip: text, the glyphs of the box's text
+	AreaBorderLines // background-clip: border-area, where the borders paint
+	AreaTextAndLines
 )
+
+// TextStroke is a text's -webkit-text-stroke.
+type TextStroke struct {
+	Width float64
+	Color color.NRGBA
+	First bool // paint-order: below the fill
+}
 
 // Gradient is a linear (Angle in degrees, CSS convention: 180 = to
 // bottom), radial or conic (Angle: the from angle) gradient.
@@ -983,11 +1003,16 @@ type Style struct {
 	RTL           bool
 	PointerEvents bool // false: pointer-events: none
 
+	// TextFill is the color of the glyphs when it isn't Color
+	// (-webkit-text-fill-color); TextStroke draws their outlines.
+	TextFill   *color.NRGBA
+	TextStroke *TextStroke
 	// TextShadow are the text-shadow layers, the first on top.
 	TextShadow []Shadow
 
 	// Background
 	BgColor  color.NRGBA
+	BgClip   uint8 // the color's (an Area constant)
 	BgLayers []BackgroundLayer
 	// MaskLayers are the mask-image layers (alpha masks, the first on
 	// top), positioned and sized like background layers.
@@ -1010,7 +1035,7 @@ type Style struct {
 	ListStyleType     string // disc, circle, square, decimal, none, ...
 	ListStylePosition ListStylePosition
 	ListStyleImage    string
-	ListStyleDensity  float64 // (as BackgroundLayer.Density)
+	ListStyleSize     [2]float64 // of the image, once it is loaded
 
 	// Flexbox
 	FlexDirection  FlexDirection
@@ -1090,6 +1115,8 @@ type Style struct {
 	// (appearance: auto, and no author background, border or radius),
 	// or an iframe with the UA's border.
 	NativeAppearance bool
+	// Control is what a form control's native look depends on besides.
+	Control ControlLook
 	// MenuList: a drop-down <select> with a (native or author-styled)
 	// menu list appearance, not appearance: none
 	MenuList bool
@@ -1235,6 +1262,14 @@ func (s *Style) zoom() float64 {
 	return s.Zoom
 }
 
+// TextColor is the color of the style's text: TextFill or Color.
+func (s *Style) TextColor() color.NRGBA {
+	if s.TextFill != nil {
+		return *s.TextFill
+	}
+	return s.Color
+}
+
 // NewStyle returns the initial style (display inline, as for an unknown
 // element).
 func NewStyle() *Style {
@@ -1314,7 +1349,7 @@ func Inherit(parent *Style) *Style {
 	s.BorderSpacingY = parent.BorderSpacingY
 	s.CaptionBottom = parent.CaptionBottom
 	s.IconFont = parent.IconFont
-	s.TextShadow = parent.TextShadow
+	s.TextFill, s.TextStroke, s.TextShadow = parent.TextFill, parent.TextStroke, parent.TextShadow
 	s.RubyUnder, s.RubyAlign, s.RubyNoOverhang = parent.RubyUnder, parent.RubyAlign, parent.RubyNoOverhang
 	s.Emphasis, s.EmphasisUnder, s.EmphasisColor = parent.Emphasis, parent.EmphasisUnder, parent.EmphasisColor
 	return s
@@ -1355,10 +1390,6 @@ func (s *Style) clipsAxes() (x, y bool) {
 	p := s.Contain&ContainPaint != 0
 	return p || s.OverflowX != OverflowVisible, p || s.OverflowY != OverflowVisible
 }
-
-// containsAbs reports whether the box is the containing block of its
-// absolutely positioned descendants.
-func (s *Style) containsAbs() bool { return s.isPositioned() || s.containsFixed() }
 
 // containsFixed reports whether the box is the containing block of its
 // fixed positioned descendants (instead of the viewport), as in Chrome: a

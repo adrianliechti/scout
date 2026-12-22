@@ -237,6 +237,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	opt.URLImage = ly.paintable
 	opt.MediaControls = c.mediaControls
 	opt.Checked = c.isChecked
+	opt.Progress = c.lyState().busy.phase
 	opt.Selection = selection
 	opt.Highlight = c.highlight(false)
 	return paint.Paint(tree, opt), nil
@@ -355,6 +356,7 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		URLImage:      ly.paintable,
 		MediaControls: cc.mediaControls,
 		Checked:       cc.isChecked,
+		Progress:      cc.lyState().busy.phase,
 		Selection:     cc.fieldSelection(c.page.liveFrame),
 		Highlight:     cc.highlight(c.page.liveFrame),
 	})
@@ -474,14 +476,16 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		for _, l := range st.MaskLayers {
 			add(l.URL, false, false)
 		}
-		if st.ListStyleImage != "" && b.Marker != nil {
+		if st.ListStyleImage != "" && st.Display == layout.DisplayListItem {
 			add(st.ListStyleImage, true, false)
 		}
 		add(st.ContentImage, true, false)
 		if b.Node != nil && b.Pseudo == "" && b.Node.Namespace == "svg" && b.Node.Data == "svg" {
 			// documents its <use>s show (icon sprites)
-			walkSVGUses(b.Node, func(href string) {
-				if doc, _ := c.svgExternalRef(href); doc != "" {
+			walkSVGUses(b.Node, func(e *html.Node, href string) {
+				if e.Data != "use" {
+					add(c.svgImageURL(href), true, false)
+				} else if doc, _ := c.svgExternalRef(href); doc != "" {
 					add(doc, true, false)
 				}
 			})
@@ -507,37 +511,34 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 	}
 }
 
-// walkSVGUses calls fn with the href of every <use> under an inline svg.
-func walkSVGUses(n *html.Node, fn func(href string)) {
+// walkSVGUses calls fn with every <use>, <image> and <feImage> under an
+// inline svg, and its href.
+func walkSVGUses(n *html.Node, fn func(e *html.Node, href string)) {
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 		if ch.Type != html.ElementNode {
 			continue
 		}
-		if ch.Namespace == "svg" && ch.Data == "use" {
-			href, ok := getAttr(ch, "href")
-			for _, at := range ch.Attr {
-				if !ok && at.Key == "href" && at.Namespace == "xlink" {
-					href, ok = at.Val, true
-				}
-			}
-			fn(href)
+		if ch.Namespace == "svg" && (ch.Data == "use" || ch.Data == "image" || ch.Data == "feImage") {
+			fn(ch, svgHrefOf(ch))
 		}
 		walkSVGUses(ch, fn)
 	}
 }
 
+func svgHrefOf(n *html.Node) string {
+	href, ok := getAttr(n, "href")
+	for _, at := range n.Attr {
+		if !ok && at.Key == "href" && at.Namespace == "xlink" {
+			href, ok = at.Val, true
+		}
+	}
+	return strings.TrimSpace(href)
+}
+
 // svgUseResolves reports whether a <use> references an element: one of
 // its document, or one of a same-origin document (loaded or not).
 func (c *Context) svgUseResolves(n *html.Node) bool {
-	href := attr(n, "href")
-	if !hasAttr(n, "href") {
-		for _, a := range n.Attr {
-			if a.Namespace == "xlink" && a.Key == "href" {
-				href = a.Val
-			}
-		}
-	}
-	href = strings.TrimSpace(href)
+	href := svgHrefOf(n)
 	if id, ok := strings.CutPrefix(href, "#"); ok {
 		if f, err := url.PathUnescape(id); err == nil {
 			id = f
@@ -780,89 +781,6 @@ func looksLikeSVG(b []byte) bool {
 	}
 	head = bytes.TrimSpace(head)
 	return bytes.HasPrefix(head, []byte("<svg")) || bytes.HasPrefix(head, []byte("<?xml")) && bytes.Contains(head, []byte("<svg"))
-}
-
-// inlineSVG returns an inline <svg> element as a renderable image, with
-// its elements' presentation properties from the cascade.
-func (c *Context) inlineSVG(n *html.Node) image.Image {
-	b := c.lyBox(n)
-	if b == nil {
-		return nil
-	}
-	cb := b.ContentBox()
-	if cb.W <= 0 || cb.H <= 0 {
-		return nil
-	}
-	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
-	return &paint.SVG{Root: n, W: cb.W / z, H: cb.H / z,
-		Prop: func(e *html.Node, name string) string {
-			if e.Type != html.ElementNode || !c.isConnected(e) {
-				return ""
-			}
-			if e == n {
-				// the root's computed values: it inherits paint from its
-				// HTML ancestors (fill set on a wrapping icon element)
-				return c.cssGet(c.cssStyleOf(e, ""), name)
-			}
-			es := c.cssStyleOf(e, "")
-			spec, _, inherit := c.cssSpecified(es, name)
-			if inherit {
-				return ""
-			}
-			switch name {
-			case "fill", "stroke", "stop-color", "flood-color", "lighting-color":
-				// light-dark() and system colors in the element's color
-				// scheme
-				spec = c.cssSchemeIn(es, spec)
-			}
-			return spec
-		},
-		Color: func(e *html.Node) color.NRGBA {
-			if e.Type != html.ElementNode || !c.isConnected(e) {
-				return color.NRGBA{A: 255}
-			}
-			return lyColor(c.cssGet(c.cssStyleOf(e, ""), "color"))
-		},
-		ParseColor: cssParseColorNRGBA,
-		External: func(href string) (*html.Node, *paint.SVG) {
-			doc, frag := c.svgExternalRef(href)
-			if doc == "" {
-				return nil, nil
-			}
-			s, _ := c.lyState().images[doc].(*paint.SVG)
-			if s == nil {
-				return nil, nil
-			}
-			return s.Lookup(frag), s
-		},
-		// a <use> of a symbol in another <svg> of the page (an icon
-		// sprite): ids resolve in the <svg>'s tree, as svgUseResolves does
-		ByID: func(id string) *html.Node {
-			if f, err := url.PathUnescape(id); err == nil {
-				id = f
-			}
-			root := n
-			for root.Parent != nil {
-				root = root.Parent
-			}
-			if id == "" || root == n {
-				return nil
-			}
-			return c.elementByID(root, id)
-		},
-	}
-}
-
-// renderSVGDocument parses an SVG image.
-func renderSVGDocument(b []byte) image.Image {
-	if len(b) > 8<<20 {
-		return nil
-	}
-	if s := paint.ParseSVG(b); s != nil {
-		s.ParseColor = cssParseColorNRGBA
-		return s
-	}
-	return nil
 }
 
 // Viewport returns the page's viewport size in CSS px.

@@ -81,3 +81,30 @@ func TestSVGUseSprite(t *testing.T) {
 		t.Errorf("without ByID: %v", c)
 	}
 }
+
+// An SVG file's own CSS: the root's background fills the image, a
+// transform-origin refers to the transform-box, and filter functions apply.
+func TestSVGDocumentStyles(t *testing.T) {
+	s := ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20" style="background: #ffcc00">
+		<style>.r { transform: rotate(90deg); transform-box: fill-box; transform-origin: center }
+		.s { filter: drop-shadow(10px 0 0 #0000ff) }</style>
+		<rect class="r" x="2" y="8" width="16" height="4" fill="#ff0000"/>
+		<rect class="s" x="30" y="5" width="5" height="10" fill="#00ff00"/>
+	</svg>`))
+	img := s.Render(60, 20)
+	for _, c := range []struct {
+		x, y int
+		want color.RGBA
+	}{
+		{0, 0, color.RGBA{0xff, 0xcc, 0, 0xff}},
+		{4, 10, color.RGBA{0xff, 0xcc, 0, 0xff}},
+		{10, 4, color.RGBA{0xff, 0, 0, 0xff}},
+		{10, 16, color.RGBA{0xff, 0, 0, 0xff}},
+		{32, 10, color.RGBA{0, 0xff, 0, 0xff}},
+		{42, 10, color.RGBA{0, 0, 0xff, 0xff}},
+	} {
+		if got := img.RGBAAt(c.x, c.y); got != c.want {
+			t.Errorf("%d,%d: %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+}

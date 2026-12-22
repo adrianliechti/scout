@@ -261,6 +261,7 @@ rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-indent: 0 !important; }
 slot { display: contents; }
 body { margin: 8px; }
 p, blockquote, figure, dl, ul, ol, menu, dir, pre, xmp, listing, plaintext { margin-block: 1em; }
@@ -363,6 +364,15 @@ button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, i
 select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
 meter { inline-size: 5em; }
+input[type=range i]::-webkit-slider-runnable-track { display: block; box-sizing: border-box; min-inline-size: 0; }
+input[type=range i]::-webkit-slider-thumb { display: block; box-sizing: border-box; appearance: auto; }
+progress::-webkit-progress-bar { display: block; box-sizing: border-box; block-size: 100%; inline-size: 100%; background-color: gray; }
+progress::-webkit-progress-value { display: block; box-sizing: border-box; block-size: 100%; background-color: green; }
+meter::-webkit-meter-bar { display: block; box-sizing: border-box; block-size: 100%; inline-size: 100%; overflow: hidden; background: linear-gradient(to bottom, #ddd, #eee 20%, #ccc 45%, #ccc 55%, #ddd); }
+meter::-webkit-meter-optimum-value, meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value { display: block; box-sizing: border-box; block-size: 100%; }
+meter::-webkit-meter-optimum-value { background: linear-gradient(to bottom, #ad7, #cea 20%, #7a3 45%, #7a3 55%, #ad7); }
+meter::-webkit-meter-suboptimum-value { background: linear-gradient(to bottom, #fe7, #ffc 20%, #db3 45%, #db3 55%, #fe7); }
+meter::-webkit-meter-even-less-good-value { background: linear-gradient(to bottom, #f77, #fcc 20%, #d44 45%, #d44 55%, #f77); }
 `
 
 var (
@@ -2468,6 +2478,14 @@ func (b *cssDeclBlock) longhands() []cssExpanded {
 func (b *cssDeclBlock) expand() {
 	b.expanded = map[string]int{}
 	b.expandedList = b.expandedList[:0]
+	b.svg = nil
+	defer func() {
+		for i := range b.expandedList {
+			if name := b.expandedList[i].name; svgPropNames[name] {
+				b.svg = append(b.svg, name)
+			}
+		}
+	}()
 	put := func(e cssExpanded) {
 		if i, ok := b.expanded[e.name]; ok {
 			l := b.expandedList

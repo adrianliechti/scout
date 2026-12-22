@@ -479,6 +479,10 @@ type staticPos struct {
 	// position rectangle (x, y, w, h), at the fractions fx, fy of the free
 	// space
 	w, h, fx, fy float64
+	// lines are those its placement names in its parent grid, and area tells
+	// that the rectangle is the area between them, its containing block
+	lines absLines
+	area  bool
 }
 
 // alignFrac returns the fraction of the free space before a box aligned
@@ -1035,6 +1039,9 @@ func (lc *lctx) absPassInline(b *Box, cx, cy float64, fixed bool) {
 		// a relatively positioned inline moves its atomic inlines and floats
 		dx, dy := lc.relOffset(b)
 		cx, cy = cx+dx, cy+dy
+	}
+	if b.Marker != nil {
+		b.placeInsideMarker()
 	}
 	for _, ch := range b.Children {
 		if ch.IsInline() {

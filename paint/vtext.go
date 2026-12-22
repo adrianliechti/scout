@@ -30,7 +30,7 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 	if e := fr.Ellipsis; e != nil && e.Style != nil && e.Style.Visibility == layout.Visible {
 		// text-overflow's marker, after the last character that fits
 		ef, eobl := e.Style.Font()
-		defer p.drawVertical(dst, e.Text, ef, eobl, e.Style.FontSize*p.s, e.Style, p.fx(b, fr.Baseline), p.fy(b, e.X), 0, 0, p.col(e.Style.Color))
+		defer p.drawVertical(dst, e.Text, ef, eobl, e.Style.FontSize*p.s, e.Style, p.fx(b, fr.Baseline), p.fy(b, e.X), 0, 0, p.col(e.Style.TextColor()))
 	}
 	text := fr.Text
 	if fr.Trunc {
@@ -44,14 +44,14 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 	x0, y0 := p.fx(b, fr.X), p.fy(b, fr.Y)
 	w, h := fr.W*p.s, fr.H*p.s
 	base := p.fx(b, fr.Baseline)
-	tc, ec := st.Color, st.EmphasisColor
+	tc, ec := st.TextColor(), st.EmphasisColor
 	var dc *color.NRGBA // (its own)
 	if over != nil {
 		o := p.col(*over)
 		tc, ec, dc = *over, *over, &o
 	}
 	run := func(dst *image.RGBA, dx, dy float64, c, em color.NRGBA, deco *color.NRGBA) {
-		p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c)
+		p.inked(st, c, deco, func(c color.NRGBA) { p.drawVertical(dst, text, f, obl, size, st, base+dx, y0+dy, h, fr.WordGap*p.s, c) })
 		if st.Emphasis != "" {
 			p.verticalEmphasis(dst, b, f, obl, text, base+dx, fr.Baseline, y0+dy, h, fr.WordGap*p.s, em)
 		}
@@ -63,8 +63,11 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 			p.decorateVertical(dst, b, fr, x0+dx, y0+dy, w, dh, deco)
 		}
 	}
-	if len(st.TextShadow) > 0 {
+	if len(st.TextShadow) > 0 && !p.clipping {
 		pad := size / 2
+		if k := st.TextStroke; k != nil {
+			pad += k.Width * p.s
+		}
 		if st.Emphasis != "" {
 			pad = size // (the marks beside the text)
 		}

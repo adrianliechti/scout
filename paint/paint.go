@@ -57,6 +57,9 @@ type Options struct {
 	// (default: its checked attribute).
 	Checked   func(n *html.Node) bool
 	Selection TextSelection
+	// Progress is where in its cycle (0 to 1) the bar of a progress
+	// element without a value is, which moves to and fro.
+	Progress float64
 	// Highlight is the document's selection (nil: none).
 	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
@@ -106,9 +109,13 @@ type painter struct {
 	alpha  float64 // the opacity of the current group
 	// masking is set while decorations paint into the layer of a mask
 	masking bool
-	stack   []frame // the open groups
-	rz      *vector.Rasterizer
-	buf     sfnt.Buffer
+	// clipping: text paints into the mask of a background, without its
+	// shadows
+	clipping bool
+	strokeW  float64 // not 0: glyphs' outlines are drawn, so wide
+	stack    []frame // the open groups
+	rz       *vector.Rasterizer
+	buf      sfnt.Buffer
 
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
 	// paint as masks of the shadow's color
@@ -483,7 +490,9 @@ func (p *painter) canvas() {
 		fillRect(p.dst, full, c)
 	}
 	if len(src.Style.BgLayers) > 0 {
-		p.backgroundLayers(p.dst, src, src.BorderBox(), full, false)
+		sr := p.boxRect(src, src.BorderBox())
+		o := frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
+		p.imageLayers(p.dst, src, src.Style.BgLayers, p.bgArea(src, o, radii{}, p.borderWidths(src, allSides), -1), &full)
 	}
 }
 
@@ -587,8 +596,8 @@ func (p *painter) paintClipped(dst *image.RGBA, it *layout.DisplayItem) {
 		o := p.frect(rb, bb)
 		sr := o.snap()
 		o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-		bw := p.borderWidths(rb, true, true)
-		rad := p.boxRadii(rb.Style, bb.W, bb.H, true, true).shrink(bw[0], bw[1], bw[2], bw[3])
+		bw := p.borderWidths(rb, allSides)
+		rad := p.boxRadii(rb.Style, bb.W, bb.H, allSides).shrink(bw[0], bw[1], bw[2], bw[3])
 		area := o.inset(bw[0], bw[1], bw[2], bw[3])
 		p.roundClipped(dst, p.boxRect(b, p.extent(it)), area, rad, func(dst *image.RGBA) { p.paintItem(dst, it) })
 		return
@@ -710,7 +719,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			// (the table's borders were painted before it)
 			dst = dst.SubImage(p.boxRect(b, b.PaddingBox())).(*image.RGBA)
 		}
-		p.decorations(dst, b, bb, true, true, !canvas)
+		p.decorations(dst, b, bb, -1, !canvas)
 	case layout.ItemTableBorders:
 		if p.visible(b, p.extent(it), dst) {
 			p.tableBorders(dst, b, it.Frag)
@@ -724,18 +733,14 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
-		left, right := f.First, f.Last
-		if b.Style.RTL {
-			left, right = right, left
-		}
-		p.decorations(dst, b, f.Rect, left, right, true)
+		p.decorations(dst, b, f.Rect, it.Frag, true)
 	case layout.ItemText:
 		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
 		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
-		if !p.visible(b, b.BorderBox(), dst) {
+		if !p.visible(b, b.ControlExtent(), dst) {
 			return
 		}
 		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
@@ -743,15 +748,15 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 				defer func() { fillRect(dst, p.boxRect(b, b.BorderBox()), p.col(c)) }()
 			}
 		}
-		if b.Style.HasRadius() && !nativeControl(b) {
+		if b.Style.HasRadius() && !nativeControl(b) && !(selfPainted(b.Node) && b.Style.OverflowX == layout.OverflowVisible) {
 			// replaced content is clipped to the content box's curve
 			bb := b.BorderBox()
 			o := p.frect(b, bb)
 			sr := o.snap()
 			o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-			bw := p.borderWidths(b, true, true)
+			bw := p.borderWidths(b, allSides)
 			t, r, bt, l := bw[0]+b.Padding[0]*p.s, bw[1]+b.Padding[1]*p.s, bw[2]+b.Padding[2]*p.s, bw[3]+b.Padding[3]*p.s
-			rad := p.boxRadii(b.Style, bb.W, bb.H, true, true).shrink(t, r, bt, l)
+			rad := p.boxRadii(b.Style, bb.W, bb.H, allSides).shrink(t, r, bt, l)
 			area := o.inset(t, r, bt, l)
 			p.roundClipped(dst, p.boxRect(b, bb), area, rad, func(dst *image.RGBA) { p.replaced(dst, b) })
 			return
@@ -787,7 +792,7 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		}
 		return r
 	case layout.ItemReplaced:
-		return b.BorderBox()
+		return b.ControlExtent()
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
 	case layout.ItemOutline:
