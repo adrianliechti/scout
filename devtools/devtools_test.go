@@ -229,11 +229,11 @@ func TestConsole(t *testing.T) {
 	r := waitFor(t, tf, "the page's messages", func(r enableResult) bool {
 		n := 0
 		for _, m := range r.Console {
-			if m.Text == "data true" || m.Source == "exception" {
+			if m.Text == "data true" || m.Source == "exception" || m.Source == "network" {
 				n++
 			}
 		}
-		return n == 2
+		return n == 3
 	})
 	if r.Title != "Test page" {
 		t.Errorf("title %q", r.Title)
@@ -350,11 +350,18 @@ func TestNetwork(t *testing.T) {
 	r := waitFor(t, tf, "the requests", func(r enableResult) bool {
 		n := 0
 		for _, q := range r.Network {
-			if q.Finished {
-				n++
+			switch strings.TrimPrefix(q.URL, srv.URL) {
+			case "", "/", "/data.json":
+				if q.Finished {
+					n++
+				}
+			case "/missing": // nothing reads its body
+				if q.Status != 0 {
+					n++
+				}
 			}
 		}
-		return n >= 3
+		return n == 3
 	})
 	byPath := map[string]netRequest{}
 	for _, q := range r.Network {

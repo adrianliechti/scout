@@ -7,7 +7,7 @@
   // browser's lifetime. Runs after worker.js, which shapes worker globals:
   // dedicated workers also get FileSystemSyncAccessHandle.
   const G = globalThis;
-  if (typeof N.opfsAvailable !== 'function' || typeof G.StorageManager !== 'function' || typeof G.WritableStream !== 'function') return;
+  if (typeof N.opfsAvailable !== 'function' || typeof WritableStream !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);
@@ -15,9 +15,9 @@
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const illegal = () => { throw new TypeError('Illegal constructor'); };
   const KEY = Symbol('fs');
-  const DOMException_ = G.DOMException, File_ = G.File, Blob_ = G.Blob, Promise_ = Promise;
-  const encoder = new G.TextEncoder();
-  const dedicated = typeof G.DedicatedWorkerGlobalScope === 'function' && G instanceof G.DedicatedWorkerGlobalScope;
+  const DOMException_ = DOMException, File_ = File, Blob_ = Blob, Promise_ = Promise;
+  const encoder = new TextEncoder();
+  const dedicated = typeof DedicatedWorkerGlobalScope === 'function' && G instanceof DedicatedWorkerGlobalScope;
 
   // WebIDL members: attributes enumerable accessors, operations enumerable
   // data properties, in order.
@@ -182,7 +182,7 @@
   };
 
   const W = new WeakMap(); // writable stream -> { id, mode }
-  class FileSystemWritableFileStream extends G.WritableStream {
+  class FileSystemWritableFileStream extends WritableStream {
     constructor(k, sink, state) {
       if (k !== KEY) illegal();
       super(sink);
@@ -396,22 +396,6 @@
     };
   }
 
-  // ---------------------------------------------------------------- StorageManager
-  // getDirectory: the root (a new handle each time); an opaque origin is
-  // denied, as before. estimate counts the files.
-  const SM = G.StorageManager.prototype;
-  const baseGetDirectory = SM.getDirectory, baseEstimate = SM.estimate;
-  members(SM, {
-    estimate() {
-      return baseEstimate.call(this).then((e) => {
-        const fs = N.opfsUsage();
-        if (fs > 0) { e.usage += fs; e.usageDetails = Object.assign({}, e.usageDetails, { fileSystem: fs }); }
-        return e;
-      });
-    },
-    getDirectory() {
-      if (!N.opfsAvailable()) return baseGetDirectory.call(this);
-      return later(() => handle([], true));
-    },
-  });
+  // navigator.storage.getDirectory() (navapis.js): a new handle each time
+  N.opfsRoot = () => later(() => handle([], true));
 })

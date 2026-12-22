@@ -141,6 +141,7 @@ type Browser struct {
 
 // New creates a Browser.
 func New(opts Options) *Browser {
+	go preparePolyfill() // while the first page's document is on its way
 	if opts.UserAgent == "" {
 		opts.UserAgent = DefaultUserAgent
 	}

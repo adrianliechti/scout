@@ -93,6 +93,8 @@ var nativeNames = []string{"bcDeliver", "bcPost", "blobBytes", "blobLookup", "bl
 
 // pagePrelude defines the remaining globals the polyfills read at startup.
 var pagePrelude = `var innerWidth = 1024, innerHeight = 768;
+for (const name of ['setTimeout', 'clearTimeout', 'getComputedStyle', 'atob', 'btoa', 'requestAnimationFrame',
+  'cancelAnimationFrame', 'matchMedia']) globalThis[name] = function () {};
 globalThis.Prop = function Prop() {};
 globalThis.Props = function Props() {};
 globalThis.SVGAElement = function SVGAElement() {};
@@ -161,6 +163,7 @@ func scoutPageStartup(scripts []*js.Script) error {
 		n.DefineFunc(name, 0, func(c *js.Call) (js.Value, error) { return js.Undefined, nil }, js.Writable|js.Configurable|js.Enumerable)
 	}
 	n.Set("isWorker", js.False)
+	n.Set("userAgent", js.Str("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"))
 	n.DefineFunc("callbackInterface", 1, func(c *js.Call) (js.Value, error) {
 		return js.ObjectValue(re.NewFunction(c.Arg(0).String(), 0, func(*js.Call) (js.Value, error) { return js.Undefined, nil })), nil
 	}, js.Writable|js.Configurable|js.Enumerable)

@@ -13,7 +13,7 @@
   const tokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const empty = new Uint8Array(0);
   const parseMime = (s) => (N.parseMime ? N.parseMime(s) : null);
-  const setTimeout_ = G.setTimeout, clearTimeout_ = G.clearTimeout, now_ = Date.now;
+  const setTimeout_ = setTimeout, clearTimeout_ = clearTimeout, now_ = Date.now;
 
   // Once the realm's document is gone (its frame navigated away), requests
   // can't be opened or sent anymore and no event fires.
@@ -462,7 +462,7 @@
         let type = null;
         const ct = s.headers.find((h) => h[0].toLowerCase() === 'content-type');
         if (N.isNode(body) && body.nodeType === 9) {
-          bytes = new TextEncoder().encode(new XMLSerializer().serializeToString(body));
+          bytes = new TextEncoder().encode(new (N.global('XMLSerializer'))().serializeToString(body));
           type = body instanceof HTMLDocument ? 'text/html;charset=UTF-8' : 'application/xml;charset=UTF-8';
         } else {
           const ex = N.extractBody(body);

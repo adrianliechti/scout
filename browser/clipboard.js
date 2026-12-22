@@ -12,7 +12,7 @@
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const illegalInvocation = () => { throw new TypeError('Illegal invocation'); };
   const KEY = Symbol('internal');
-  const setTimeout_ = G.setTimeout;
+  const setTimeout_ = setTimeout;
   const cloneSym = N.cloneSym;
 
   // ---------------------------------------------------------------- FileList
@@ -388,9 +388,9 @@
   }
   tag(Clipboard, 'Clipboard');
   defineGlobal('Clipboard', Clipboard);
-  if (typeof G.Navigator === 'function') {
+  if (typeof Navigator === 'function') {
     let clipboard = null;
-    Object.defineProperty(G.Navigator.prototype, 'clipboard', {
+    Object.defineProperty(Navigator.prototype, 'clipboard', {
       get() {
         if (typeof N.implementsInterface === 'function' && !N.implementsInterface(this, 'Navigator')) throw new TypeError('Illegal invocation');
         return clipboard || (clipboard = new Clipboard(KEY));
@@ -400,8 +400,8 @@
   }
 
   // ---------------------------------------------------------------- execCommand copy / cut / paste
-  if (typeof G.Document !== 'function' || !G.document) return;
-  const D = G.Document.prototype;
+  if (typeof Document !== 'function' || !G.document) return;
+  const D = Document.prototype;
   const origExec = D.execCommand, origSupported = D.queryCommandSupported, origEnabled = D.queryCommandEnabled;
   const selectable = new Set(['text', 'search', 'url', 'tel', 'password']);
   const textControl = (el) => {

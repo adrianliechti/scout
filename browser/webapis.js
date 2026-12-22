@@ -818,7 +818,7 @@
   tag(Lock, 'Lock');
   const lockQueues = new Map(); // name -> pending requests
   const heldLocks = []; // { name, mode, req }
-  const lockClientId = crypto.randomUUID();
+  let lockClientId;
   function grantable(req) {
     const queue = lockQueues.get(req.name) || [];
     const held = heldLocks.filter((h) => h.name === req.name);
@@ -935,7 +935,7 @@
         return Promise.reject(new TypeError('Illegal invocation'));
       }
       if (realmGone()) return Promise.reject(notActive('query', 'LockManager'));
-      const info = (x) => ({ name: x.name, mode: x.mode, clientId: lockClientId });
+      const info = (x) => ({ name: x.name, mode: x.mode, clientId: lockClientId ||= crypto.randomUUID() });
       const pending = [];
       for (const q of lockQueues.values()) for (const r of q) pending.push(info(r));
       return Promise.resolve({ held: heldLocks.map(info), pending });
@@ -2062,4 +2062,19 @@
     for (const [n, c] of [['PaymentRequest', PaymentRequest], ['PaymentResponse', PaymentResponse], ['PaymentRequestUpdateEvent', PaymentRequestUpdateEvent], ['PaymentMethodChangeEvent', PaymentMethodChangeEvent]]) defineGlobal(n, c);
   }
   void finishedOf;
+
+  if (G.console && typeof G.console === 'object') {
+    Object.defineProperty(G.console, Symbol.toStringTag, { value: 'console', configurable: true });
+  }
+
+  // ---------------------------------------------------------------- Service Worker interfaces
+  // A secure document that is no service worker client (serviceworker.js:
+  // one not in a tab) still has the interfaces, as Chrome exposes them in
+  // every secure context.
+  for (const name of ['ServiceWorker', 'ServiceWorkerContainer', 'ServiceWorkerRegistration']) {
+    if (name in G || !G.isSecureContext) continue;
+    const cls = { [name]: class extends EventTarget { constructor() { throw new TypeError('Illegal constructor'); super(); } } }[name];
+    Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
+    Object.defineProperty(G, name, { value: cls, writable: true, configurable: true, enumerable: false });
+  }
 })

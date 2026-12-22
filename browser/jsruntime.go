@@ -19,6 +19,7 @@ func (p *Page) jsRuntime() *js.Runtime {
 	if p.rt != nil {
 		return p.rt
 	}
+	preparePolyfill()
 	rt := js.New()
 	// V8's limit is its stack's size, so its depth depends on the frames:
 	// in Chrome 158 a function calling itself gets 16,195 calls deep, one

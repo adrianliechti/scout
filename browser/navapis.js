@@ -13,11 +13,7 @@
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const native = (fn) => (N.nativeFn ? N.nativeFn(fn) : fn);
   const KEY = Symbol('key');
-  const setTimeout_ = G.setTimeout;
-
-  if (G.console && typeof G.console === 'object') {
-    Object.defineProperty(G.console, Symbol.toStringTag, { value: 'console', configurable: true });
-  }
+  const setTimeout_ = setTimeout;
 
   // ---------------------------------------------------------------- Notification
   {
@@ -66,8 +62,8 @@
     defineGlobal('Notification', Notification);
   }
 
-  if (typeof G.Navigator !== 'function' || !G.navigator) return;
-  const NP = G.Navigator.prototype;
+  if (typeof Navigator !== 'function' || !G.navigator) return;
+  const NP = Navigator.prototype;
   const isNavigator = (o) => (typeof N.implementsInterface === 'function' ? N.implementsInterface(o, 'Navigator') : o === G.navigator);
   const accessor = (name, get) => Object.defineProperty(NP, name, {
     get: native(function () {
@@ -76,7 +72,7 @@
     }),
     set: undefined, enumerable: true, configurable: true,
   });
-  const ua = String(G.navigator.userAgent || '');
+  const ua = N.userAgent;
   const chrome = /Chrome\/(\d+)/.exec(ua);
 
   // ---------------------------------------------------------------- basic attributes
@@ -247,7 +243,7 @@
 
     class StyleMedia { constructor() { illegal(); } }
     attrs(StyleMedia.prototype, { type() { return 'screen'; } });
-    ops(StyleMedia.prototype, { matchMedium(q = '') { return G.matchMedia(String(q)).matches; } });
+    ops(StyleMedia.prototype, { matchMedium(q = '') { return N.global('matchMedia')(String(q)).matches; } });
     iface(StyleMedia, 'StyleMedia', false);
     const styleMedia = Object.create(StyleMedia.prototype);
     Object.defineProperty(G, 'styleMedia', { get: () => styleMedia, configurable: true, enumerable: true });
@@ -255,8 +251,8 @@
     Object.defineProperty(G, 'originAgentCluster', { get: () => false, configurable: true, enumerable: true });
     Object.defineProperty(G, 'credentialless', { get: () => false, configurable: true, enumerable: true });
     ops(G, {
-      webkitRequestAnimationFrame: function webkitRequestAnimationFrame(cb) { return G.requestAnimationFrame(cb); },
-      webkitCancelAnimationFrame: function webkitCancelAnimationFrame(id) { return G.cancelAnimationFrame(id); },
+      webkitRequestAnimationFrame: function webkitRequestAnimationFrame(cb) { return requestAnimationFrame(cb); },
+      webkitCancelAnimationFrame: function webkitCancelAnimationFrame(id) { return cancelAnimationFrame(id); },
       // find(string, caseSensitive, backwards, wrapAround, wholeWord, searchInFrames, showDialog)
       find: function find(str = '', caseSensitive = false) {
         str = String(str);
@@ -267,7 +263,7 @@
         // find-in-page also finds the contents content-visibility: auto
         // skips (innerText leaves them out)
         for (const el of body.querySelectorAll('*')) {
-          if (G.getComputedStyle(el).contentVisibility === 'auto' && has(el.textContent || '')) return true;
+          if (N.global('getComputedStyle')(el).contentVisibility === 'auto' && has(el.textContent || '')) return true;
         }
         return false;
       },
@@ -468,10 +464,18 @@
   {
     class StorageManager {
       constructor(k) { if (k !== KEY) illegal(); }
-      estimate() { return Promise.resolve({ quota: 1024 * 1024 * 1024, usage: 0, usageDetails: {} }); }
+      estimate() {
+        // The origin private file system's files count (opfs.js).
+        const usage = N.opfsAvailable && N.opfsAvailable() ? N.opfsUsage() : 0;
+        return Promise.resolve({ quota: 1024 * 1024 * 1024, usage, usageDetails: usage > 0 ? { fileSystem: usage } : {} });
+      }
       persist() { return Promise.resolve(false); }
       persisted() { return Promise.resolve(false); }
-      getDirectory() { return Promise.reject(new DOMException('The operation is not supported.', 'SecurityError')); }
+      // An opaque origin has no origin private file system.
+      getDirectory() {
+        if (N.opfsAvailable && N.opfsAvailable()) return N.opfsRoot();
+        return Promise.reject(new DOMException('The operation is not supported.', 'SecurityError'));
+      }
     }
     tag(StorageManager, 'StorageManager');
     defineGlobal('StorageManager', StorageManager);
@@ -765,7 +769,7 @@
     };
     const navPromise = (name, n, fn) => navMethod(name, n, async(fn), true);
     const one = (cls, ...args) => { let o; return () => o || (o = new cls(KEY, ...args)); };
-    const rect = () => new DOMRect(0, 0, 0, 0);
+    const rect = () => new (N.global('DOMRect'))(0, 0, 0, 0);
 
     accessor('cpuPerformance', function () { return 2; });
     const scheduling = one(iface('Scheduling', null, { isInputPending() { return false; } }));
@@ -1095,16 +1099,5 @@
     attributes(ReportBody.prototype, { toJSON() { illegalInvocation(); } });
     tag(ReportBody, 'ReportBody');
     defineGlobal('ReportBody', ReportBody);
-  }
-
-  // ---------------------------------------------------------------- Service Worker interfaces
-  // A secure document that is no service worker client (serviceworker.js:
-  // one not in a tab) still has the interfaces, as Chrome exposes them in
-  // every secure context.
-  for (const name of ['ServiceWorker', 'ServiceWorkerContainer', 'ServiceWorkerRegistration']) {
-    if (name in G || !G.isSecureContext) continue;
-    const cls = { [name]: class extends EventTarget { constructor() { illegal(); super(); } } }[name];
-    tag(cls, name);
-    defineGlobal(name, cls);
   }
 })

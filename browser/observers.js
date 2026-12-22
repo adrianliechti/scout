@@ -52,7 +52,7 @@
   // ---------------------------------------------------------------- entries
   const ES = new WeakMap();
   const entryRec = (o) => ES.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
-  const rectOf = (r) => (r == null ? null : DOMRectReadOnly.fromRect(r));
+  const rectOf = (r) => (r == null ? null : N.global('DOMRectReadOnly').fromRect(r));
   class IntersectionObserverEntry {
     constructor(init) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'IntersectionObserverEntry': 1 argument required, but only 0 present.");
@@ -96,7 +96,7 @@
     if (!live.length && !resizers.length) N.observeLayout(false);
   };
 
-  const rectAt = (m, i) => DOMRectReadOnly.fromRect({ x: m[i], y: m[i + 1], width: m[i + 2], height: m[i + 3] });
+  const rectAt = (m, i) => N.global('DOMRectReadOnly').fromRect({ x: m[i], y: m[i + 1], width: m[i + 2], height: m[i + 3] });
   N.observeIntersections = () => {
     let queued = false;
     const time = now();
@@ -115,7 +115,7 @@
         reg.intersecting = isIntersecting;
         s.queue.push(newEntry({
           time, rootBounds: m.length > 9 ? rectAt(m, 9) : null, boundingClientRect: rectAt(m, 1),
-          intersectionRect: isIntersecting ? rectAt(m, 5) : new DOMRectReadOnly(), isIntersecting,
+          intersectionRect: isIntersecting ? rectAt(m, 5) : new (N.global('DOMRectReadOnly'))(), isIntersecting,
           isVisible: false, intersectionRatio: isIntersecting ? ratio : 0, target,
         }));
         queued = true;

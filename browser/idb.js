@@ -15,9 +15,9 @@
   const tag = (cls, name) =>
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const setTimer = G.setTimeout;
+  const setTimer = setTimeout;
   const task = (fn) => { setTimer.call(G, fn, 0); };
-  const ETP = G.EventTarget.prototype;
+  const ETP = EventTarget.prototype;
   const addListener = ETP.addEventListener;
   const removeListener = ETP.removeEventListener;
   const dispatchEvent = ETP.dispatchEvent;
@@ -86,7 +86,7 @@
   // engine reports listener exceptions to the window as error events).
   function fire(target, ev) {
     let threw = false;
-    const onError = (e) => { if (e instanceof G.ErrorEvent) threw = true; };
+    const onError = (e) => { if (e instanceof ErrorEvent) threw = true; };
     addListener.call(G, 'error', onError, true);
     let notCanceled;
     try { notCanceled = dispatchEvent.call(target, ev); } finally { removeListener.call(G, 'error', onError, true); }
@@ -221,8 +221,8 @@
     if (kp === '') return value;
     for (const id of kp.split('.')) {
       if (typeof value === 'string' && id === 'length') value = value.length;
-      else if (typeof G.Blob === 'function' && value instanceof G.Blob && (id === 'size' || id === 'type')) value = value[id];
-      else if (typeof G.File === 'function' && value instanceof G.File && (id === 'name' || id === 'lastModified')) value = value[id];
+      else if (typeof Blob === 'function' && value instanceof Blob && (id === 'size' || id === 'type')) value = value[id];
+      else if (typeof File === 'function' && value instanceof File && (id === 'name' || id === 'lastModified')) value = value[id];
       else if (value === null || typeof value !== 'object') return FAIL;
       else if (!hasOwn(value, id)) return FAIL;
       else value = value[id];
@@ -609,7 +609,7 @@
   }
   const recordValue = (store, pk) => {
     const i = recordIdx(store, pk);
-    return i < 0 ? undefined : G.structuredClone(store.records[i].value);
+    return i < 0 ? undefined : structuredClone(store.records[i].value);
   };
 
   // ------------------------------------------------------------ transactions
@@ -1117,7 +1117,7 @@
   function cloneDuring(tx, value) {
     const prev = tx.state;
     tx.state = 'inactive';
-    try { return G.structuredClone(value); } finally { if (tx.state === 'inactive') tx.state = prev; }
+    try { return structuredClone(value); } finally { if (tx.state === 'inactive') tx.state = prev; }
   }
   class IDBObjectStore {
     constructor(token) { construct(token); }
@@ -1161,7 +1161,7 @@
       const range = toRange(query, true);
       return request(this, h.tx, () => {
         const r = storeRecords(h.store, range, 'next', 1)[0];
-        return r ? G.structuredClone(r.value) : undefined;
+        return r ? structuredClone(r.value) : undefined;
       });
     }
     getKey(query) {
@@ -1236,8 +1236,8 @@
     const range = toRange(args.query, false);
     return request(obj, h.tx, () => storeRecords(h.store, range, args.dir, args.count).map((r) =>
       what === 'key' ? keyValue(r.key)
-        : what === 'value' ? G.structuredClone(r.value)
-          : newRecord(keyValue(r.key), keyValue(r.key), G.structuredClone(r.value))));
+        : what === 'value' ? structuredClone(r.value)
+          : newRecord(keyValue(r.key), keyValue(r.key), structuredClone(r.value))));
   }
 
   // ------------------------------------------------------------ IDBRecord
@@ -1369,7 +1369,7 @@
     c.key = found.key;
     c.pk = c.index ? found.pk : found.key;
     c.keyCache = c.pkCache = undefined;
-    if (!c.keyOnly) c.value = c.index ? recordValue(c.store, found.pk) : G.structuredClone(found.value);
+    if (!c.keyOnly) c.value = c.index ? recordValue(c.store, found.pk) : structuredClone(found.value);
     c.gotValue = true;
     return c.obj;
   }

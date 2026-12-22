@@ -986,12 +986,12 @@
         }, 0);
         reader.read().then(({ value, done }) => {
           ready = true;
-          G.clearTimeout(timer);
+          clearTimeout(timer);
           if (done) { resolve(concat(chunks)); return; }
           if (!(value instanceof Uint8Array)) { reject(new TypeError('Failed to fetch: a body chunk is not a Uint8Array.')); return; }
           chunks.push(value);
           step();
-        }, (e) => { ready = true; G.clearTimeout(timer); reject(e); });
+        }, (e) => { ready = true; clearTimeout(timer); reject(e); });
       };
       step();
     });

@@ -82,6 +82,7 @@ type Page struct {
 	mutationObservers []*mutationObserver
 	// hidden is whether the page is hidden (SetVisible, rendering.go),
 	// hiddenGen counts its changes; throttled: its timers are.
+	filesTest   *filesTest // platformfiles.go
 	hidden      atomic.Bool
 	hiddenGen   int
 	throttled   bool

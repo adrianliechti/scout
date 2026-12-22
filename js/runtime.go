@@ -196,6 +196,7 @@ type Runtime struct {
 	importScheduler  func(re *Realm, cont func())
 	errorReporter    func(err error)
 	noAutoJobs       bool
+	filling          *LazyGroup // being built (lazy_group.go)
 
 	// misc state
 	inPrepareStack bool
@@ -244,6 +245,7 @@ type realm struct {
 	lazyDone      [numLazyGroups]bool
 	protoShape1   *Shape
 	realizing     int
+	builtins      map[Atom]Value // what lazy groups defined on the global object (Realm.Builtin)
 	hostData      any
 
 	// intrinsics
@@ -730,7 +732,7 @@ func (r *Runtime) methodName(cs *callSiteInfo) string {
 			if v.k != kindAccessor {
 				return false
 			}
-			a := v.accessor()
+			a := v.rawAccessor()
 			return a != nil && (a.get == fn || a.set == fn)
 		}
 		return v.k == KindObject && v.obj() == fn
@@ -1116,7 +1118,7 @@ func (r *Runtime) popFrame() {
 
 // checkInterrupt aborts execution when Interrupt has been called.
 func (r *Runtime) checkInterrupt() {
-	if r.interrupted.Load() {
+	if r.interrupted.Load() && r.filling == nil {
 		r.interrupted.Store(false)
 		v := r.interruptV.Load()
 		var iv any

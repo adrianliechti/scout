@@ -5,7 +5,7 @@
   // service workers share them for the browser's lifetime; an opaque
   // origin's live in the realm.
   const G = globalThis;
-  if (typeof G.Request !== 'function' || typeof G.Response !== 'function' || !N.responseParts) return;
+  if (typeof Request !== 'function' || typeof Response !== 'function' || !N.responseParts) return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);
@@ -13,7 +13,7 @@
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const illegal = () => { throw new TypeError('Illegal constructor'); };
   const KEY = Symbol('key');
-  const fetch_ = G.fetch;
+  const fetch_ = fetch;
   const promising = (fn) => function (...args) {
     try { return Promise.resolve(fn.apply(this, args)); } catch (e) { return Promise.reject(e); }
   };

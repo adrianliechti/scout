@@ -14,7 +14,7 @@
   // invocation". The WebGPU errors and events, which pages can construct,
   // and GPUCanvasContext, which getContext('webgpu') makes, follow.
   const G = globalThis;
-  if (typeof G.EventTarget !== 'function') return;
+  if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const tag = (cls, name) =>
@@ -117,7 +117,7 @@ WebGLVertexArrayObject|WebGLObject||`;
     define(G, name, cls);
     made[name] = cls;
   }
-  if (!secure || typeof G.DOMException !== 'function') return;
+  if (!secure || typeof DOMException !== 'function') return;
 
   // ---------------------------------------------------------------- WebGPU errors
   const ERRORS = new WeakMap();

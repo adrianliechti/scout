@@ -54,11 +54,13 @@ type Context struct {
 	windowIfMade    *js.Object
 	nativeIfMade    *js.Object
 	classesIfMade   map[string]*class
-	deferred        bool             // the realm is still to be made
-	eventAttrs      bool             // the document has content attributes that handle events
-	resources       *resourceTimings // perf.go
-	timingMarks     []timingMark     // perf_nav.go
-	isolated        bool             // cross-origin isolated: SharedArrayBuffer (window_surface.go)
+	deferred        bool                     // the realm is still to be made
+	eventAttrs      bool                     // the document has content attributes that handle events
+	lazyGroups      map[string]*js.LazyGroup // platformfiles.go
+	kept            map[string]js.Value      // the globals lazy files read (platformfiles.go)
+	resources       *resourceTimings         // perf.go
+	timingMarks     []timingMark             // perf_nav.go
+	isolated        bool                     // cross-origin isolated: SharedArrayBuffer (window_surface.go)
 	thrower         callable
 	docBuiltins     map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
 	importsInFlight map[string]js.Value // module URL -> pending import() promise
@@ -544,6 +546,7 @@ func (c *Context) installRealm() {
 	c.runPolyfill()
 	c.realm().NameBuiltins() // anonymous natives read as V8's: "get x", "x"
 	c.arrangeGlobal()        // window_surface.go
+	c.keepGlobals()          // platformfiles.go
 }
 
 // installConfigured installs the bindings and runs the new-document

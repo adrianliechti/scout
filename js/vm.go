@@ -1215,6 +1215,9 @@ func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
 
 // putFieldCached performs o.key = v and fills the inline cache.
 func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *propCache) {
+	if r.filling != nil && r.filling.fill(o, key, v) {
+		return
+	}
 	if o.exotic == nil && !o.shape.dict && !key.isIndex() && !(o.class == classArray && key == atomLength) {
 		s := o.shape
 		if i := s.find(key); i >= 0 {
@@ -1598,7 +1601,7 @@ func (r *Runtime) installPrivateMethods(obj, symv Value) {
 	if sym.privMethod != nil {
 		r.addProp(o, sym.atom, objVal(sym.privMethod), 0)
 	} else {
-		r.addProp(o, sym.atom, accessorVal(&accessor{sym.privGet, sym.privSet}), propAccessor)
+		r.addProp(o, sym.atom, accessorVal(&accessor{get: sym.privGet, set: sym.privSet}), propAccessor)
 	}
 }
 
@@ -1638,7 +1641,22 @@ func (r *Runtime) defineMethod(obj *Object, key Atom, fn *Object, flags int) {
 	if c, ok := fn.internal.(*closure); ok {
 		c.home = obj
 	}
-	enum := flags&mdEnumerable != 0
+	enum := flags&mdEnumerable != 0 || flags&mdIDL != 0 && !r.atoms.isSymbol(key)
+	if obj.exotic == nil && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
+		f := propConfigurable
+		if enum {
+			f |= propEnumerable
+		}
+		switch flags & mdKindMask {
+		case mdMethod:
+			r.addProp(obj, key, objVal(fn), f|propWritable)
+		case mdGetter:
+			r.addProp(obj, key, accessorVal(&accessor{get: fn}), f|propAccessor)
+		case mdSetter:
+			r.addProp(obj, key, accessorVal(&accessor{set: fn}), f|propAccessor)
+		}
+		return
+	}
 	switch flags & mdKindMask {
 	case mdMethod:
 		d := PropertyDescriptor{Value: objVal(fn), Writable: true, Enumerable: enum, Configurable: true,
@@ -2019,7 +2037,7 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 		r.addProp(o, atomCallee, objVal(fr.fnObj), propHidden)
 	} else {
 		r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
-		acc := accessorVal(&accessor{r.throwTypeErrorFn, r.throwTypeErrorFn})
+		acc := accessorVal(&accessor{get: r.throwTypeErrorFn, set: r.throwTypeErrorFn})
 		r.addProp(o, atomCallee, acc, propAccessor)
 	}
 	return o

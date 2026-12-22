@@ -121,7 +121,7 @@ func (o *Object) DeleteAtom(key Atom) error {
 // DefineValue defines an own data property (DefinePropertyOrThrow).
 func (o *Object) DefineValue(key Atom, v Value, flags PropFlags) error {
 	r := o.shape.rt
-	if o.exotic == nil && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
+	if r.filling == nil && o.exotic == nil && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
 		r.addProp(o, key, v, flags&propDefault)
 		r.protoChanged(o)
 		return nil

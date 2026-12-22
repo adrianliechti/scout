@@ -9,7 +9,7 @@
   // usable GPU), WebGPU has no adapter (gpu.js has the interfaces), and
   // bitmaprenderer shows ImageBitmaps.
   const G = globalThis;
-  if (typeof G.EventTarget !== 'function') return;
+  if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);
@@ -19,6 +19,11 @@
   const illegal = () => { throw new TypeError('Illegal constructor'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const domErr = (msg, name) => new DOMException(msg, name);
+  // An element of any document's realm.
+  const isElement = (v, iface) => typeof N.implementsInterface === 'function' && N.implementsInterface(v, iface);
+  // The image of a VideoFrame: null of a closed one, undefined for anything
+  // else. There is none before media.js has run.
+  const frameImage = (v) => (N.hasRun('media.js') ? N.videoFrameImage(v) : undefined);
   const indexSize = () => domErr('Index or size is negative or greater than the allowed amount', 'IndexSizeError');
   // imageDataSettings reads an ImageDataSettings dictionary for a context's
   // createImageData() or getImageData(): the color space defaults to the
@@ -36,8 +41,8 @@
   };
   const finiteAll = (...xs) => xs.every((x) => Number.isFinite(x));
   const parseColor = (s) => (typeof N.canvasColor === 'function' ? N.canvasColor(String(s)) : null);
-  const setTimeoutRef = G.setTimeout;
-  const Float64ArrayRef = G.Float64Array;
+  const setTimeoutRef = setTimeout;
+  const Float64ArrayRef = Float64Array;
 
   // [EnforceRange] unsigned long long
   const enforceULL = (v, what) => {
@@ -77,8 +82,8 @@
       const rec = PATTERNS.get(this);
       if (!rec) throw new TypeError('Illegal invocation');
       if (transform === undefined || transform === null) { rec.matrix = [1, 0, 0, 1, 0, 0]; return; }
-      if (G.DOMMatrix && typeof G.DOMMatrix.fromMatrix === 'function') {
-        const m = G.DOMMatrix.fromMatrix(transform);
+      if (DOMMatrix && typeof DOMMatrix.fromMatrix === 'function') {
+        const m = DOMMatrix.fromMatrix(transform);
         const v = [m.a, m.b, m.c, m.d, m.e, m.f];
         if (finiteAll(...v)) rec.matrix = v;
       }
@@ -436,7 +441,7 @@
       let m = null;
       if (transform !== undefined && transform !== null) {
         if (!isObject(transform)) throw new TypeError("Failed to execute 'addPath' on 'Path2D': parameter 2 is not of type 'DOMMatrix2DInit'.");
-        const dm = G.DOMMatrix.fromMatrix(transform);
+        const dm = DOMMatrix.fromMatrix(transform);
         m = [dm.a, dm.b, dm.c, dm.d, dm.e, dm.f];
         if (!finiteAll(...m)) return;
       }
@@ -476,30 +481,27 @@
   const CTX = new WeakMap();
   const ctxOf = (o) => { const c = CTX.get(o); if (!c) throw new TypeError('Illegal invocation'); return c; };
   const isImageSource = (v) => isObject(v) && (
-    (G.HTMLImageElement && v instanceof G.HTMLImageElement) || (G.HTMLCanvasElement && v instanceof G.HTMLCanvasElement) ||
-    (G.HTMLVideoElement && v instanceof G.HTMLVideoElement) || (G.SVGImageElement && v instanceof G.SVGImageElement) ||
-    (G.ImageBitmap && v instanceof G.ImageBitmap) || OFFSCREEN.has(v) || (G.VideoFrame && v instanceof G.VideoFrame));
+    isElement(v, 'HTMLImageElement') || isElement(v, 'HTMLCanvasElement') ||
+    isElement(v, 'HTMLVideoElement') || isElement(v, 'SVGImageElement') ||
+    BITMAPS.has(v) || OFFSCREEN.has(v) || frameImage(v) !== undefined);
   // ImageBitmap state: { handle (canvas2d.go cvImage), width, height, closed }.
   const BITMAPS = new WeakMap();
   // The handle canvas2d.go reads an image source's pixels from.
   const sourceOf = (v) => {
     if (OFFSCREEN.has(v)) return OFFSCREEN.get(v).surface;
     if (BITMAPS.has(v)) return BITMAPS.get(v).handle;
-    if (typeof N.videoFrameImage === 'function') {
-      const im = N.videoFrameImage(v); // media.js
-      if (im !== undefined) return im;
-    }
-    return v;
+    const im = frameImage(v);
+    return im === undefined ? v : im;
   };
-  const closedFrame = (v) => typeof N.videoFrameImage === 'function' && G.VideoFrame && v instanceof G.VideoFrame && N.videoFrameImage(v) === null;
+  const closedFrame = (v) => frameImage(v) === null;
   // For VideoFrame (media.js): the handle of an image source's pixels;
   // 'type' for what isn't one, 'unusable' for one without pixels to give.
   N.imageSourceFor = (v) => {
     if (!isImageSource(v)) return 'type';
     if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || (OFFSCREEN.has(v) && OFFSCREEN.get(v).detached)) return 'unusable';
-    if (((G.HTMLCanvasElement && v instanceof G.HTMLCanvasElement) || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return 'unusable';
-    if (G.HTMLVideoElement && v instanceof G.HTMLVideoElement) return 'unusable';
-    if (G.HTMLImageElement && v instanceof G.HTMLImageElement && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return 'unusable';
+    if ((isElement(v, 'HTMLCanvasElement') || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return 'unusable';
+    if (isElement(v, 'HTMLVideoElement')) return 'unusable';
+    if (isElement(v, 'HTMLImageElement') && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return 'unusable';
     return sourceOf(v);
   };
   // A closed ImageBitmap can't be drawn or patterned.
@@ -510,7 +512,7 @@
   // imageUsable: false while an img element isn't fully decodable; throws
   // InvalidStateError when its image is broken.
   const imageUsable = (img, method, iface) => {
-    if (!(G.HTMLImageElement && img instanceof G.HTMLImageElement)) return true;
+    if (!isElement(img, 'HTMLImageElement')) return true;
     if (!img.complete) return false;
     if (img.naturalWidth === 0 || img.naturalHeight === 0) {
       if (img.currentSrc) throw domErr(`Failed to execute '${method}' on '${iface}': The HTMLImageElement provided is in the 'broken' state.`, 'InvalidStateError');
@@ -540,8 +542,8 @@
     const c = parseColor(v);
     if (c === null || !/^\s*currentcolor\s*$/i.test(String(v))) return c;
     const el = ctx.canvas;
-    if (!(G.HTMLCanvasElement && el instanceof G.HTMLCanvasElement) || !el.isConnected || typeof G.getComputedStyle !== 'function') return c;
-    const r = parseColor(G.getComputedStyle(el).color);
+    if (!isElement(el, 'HTMLCanvasElement') || !el.isConnected || typeof N.global('getComputedStyle') !== 'function') return c;
+    const r = parseColor(N.global('getComputedStyle')(el).color);
     return r === null ? c : r;
   };
 
@@ -652,14 +654,14 @@
       },
       getTransform() {
         const m = ctxOf(this).state.matrix;
-        return new G.DOMMatrix(m);
+        return new DOMMatrix(m);
       },
       setTransform(...args) {
         const st = ctxOf(this).state;
         if (args.length === 0 || (args.length === 1 && (args[0] === undefined || args[0] === null))) { st.matrix = [1, 0, 0, 1, 0, 0]; return; }
         if (args.length === 1) {
           if (!isObject(args[0])) throw new TypeError(`Failed to execute 'setTransform' on '${iface}': The provided value is not of type 'DOMMatrix2DInit'.`);
-          const m = G.DOMMatrix.fromMatrix(args[0]);
+          const m = DOMMatrix.fromMatrix(args[0]);
           const v = [m.a, m.b, m.c, m.d, m.e, m.f];
           if (finiteAll(...v)) st.matrix = v;
           return;
@@ -707,7 +709,7 @@
         let rep = repetition === null ? '' : String(repetition);
         if (rep === '') rep = 'repeat';
         if (!['repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(rep)) throw domErr(`Failed to execute 'createPattern' on '${iface}': The provided type ('${rep}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`, 'SyntaxError');
-        if (((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || OFFSCREEN.has(image)) && (image.width === 0 || image.height === 0)) {
+        if ((isElement(image, 'HTMLCanvasElement') || OFFSCREEN.has(image)) && (image.width === 0 || image.height === 0)) {
           throw domErr(`Failed to execute 'createPattern' on '${iface}': The image argument is a canvas element with a width or height of 0.`, 'InvalidStateError');
         }
         checkBitmap(image, 'createPattern', iface);
@@ -806,7 +808,7 @@
         const n = arguments.length;
         if (n !== 3 && n !== 5 && n !== 9) throw new TypeError(`Failed to execute 'drawImage' on '${iface}': Valid arities are: [3, 5, 9], but ${n} arguments provided.`);
         if (!isImageSource(image)) throw new TypeError(`Failed to execute 'drawImage' on '${iface}': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
-        if (((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || OFFSCREEN.has(image)) && (image.width === 0 || image.height === 0)) {
+        if ((isElement(image, 'HTMLCanvasElement') || OFFSCREEN.has(image)) && (image.width === 0 || image.height === 0)) {
           throw domErr(`Failed to execute 'drawImage' on '${iface}': The image argument is a canvas element with a width or height of 0.`, 'InvalidStateError');
         }
         const args = rest.map(Number);
@@ -824,13 +826,13 @@
         const c = ctxOf(this);
         need(arguments, 1, 'createImageData', iface);
         if (arguments.length === 1) {
-          if (!(a instanceof G.ImageData)) throw new TypeError(`Failed to execute 'createImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
-          return new G.ImageData(a.width, a.height, { colorSpace: a.colorSpace, pixelFormat: a.pixelFormat });
+          if (!(a instanceof ImageData)) throw new TypeError(`Failed to execute 'createImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
+          return new ImageData(a.width, a.height, { colorSpace: a.colorSpace, pixelFormat: a.pixelFormat });
         }
         const sw = Math.trunc(Number(a)), sh = Math.trunc(Number(b));
         if (!Number.isFinite(sw) || !Number.isFinite(sh)) throw new TypeError(`Failed to execute 'createImageData' on '${iface}': The provided value is non-finite.`);
         if (sw === 0 || sh === 0) throw indexSize();
-        return new G.ImageData(Math.abs(sw), Math.abs(sh), imageDataSettings(settings, c));
+        return new ImageData(Math.abs(sw), Math.abs(sh), imageDataSettings(settings, c));
       },
       getImageData(sx, sy, sw, sh, settings = undefined) {
         need(arguments, 4, 'getImageData', iface);
@@ -844,22 +846,22 @@
         const float = o.pixelFormat === 'rgba-float16';
         const buf = N.cvGetImageData(c.surface, x, y, w, h, o.colorSpace, float);
         if (!buf) throw new RangeError(`Failed to execute 'getImageData' on '${iface}': Out of memory at ImageData creation.`);
-        const data = float ? new G.Float16Array(buf) : new G.Uint8ClampedArray(buf);
-        return new G.ImageData(data, w, h, o);
+        const data = float ? new Float16Array(buf) : new Uint8ClampedArray(buf);
+        return new ImageData(data, w, h, o);
       },
       putImageData(imagedata, dx, dy, dirtyX = undefined, dirtyY = undefined, dirtyWidth = undefined, dirtyHeight = undefined) {
         const n = arguments.length;
         need(arguments, 3, 'putImageData', iface);
         const c = ctxOf(this);
         if (n > 3 && n < 7) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': No function was found that matched the signature provided.`);
-        if (!(imagedata instanceof G.ImageData)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
+        if (!(imagedata instanceof ImageData)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
         const v = [dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight].slice(0, n - 1).map(Number);
         if (!finiteAll(...v)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': The provided double value is non-finite.`);
         let data = imagedata.data;
         if (data.buffer.detached || (data.length === 0 && imagedata.width)) throw domErr(`Failed to execute 'putImageData' on '${iface}': The source data has been detached.`, 'InvalidStateError');
         const iw = imagedata.width, ih = imagedata.height;
         const [x0, y0, w, h] = n >= 7 ? v.slice(2).map(Math.trunc) : [0, 0, iw, ih];
-        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(v[0]), Math.trunc(v[1]), x0, y0, w, h, imagedata.colorSpace, !(data instanceof G.Uint8ClampedArray));
+        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(v[0]), Math.trunc(v[1]), x0, y0, w, h, imagedata.colorSpace, !(data instanceof Uint8ClampedArray));
       },
     });
     return { props, methods };
@@ -1039,7 +1041,7 @@
         const type = MIME(isObject(options) && options.type !== undefined ? options.type : 'image/png');
         const bytes = N.cvEncode(s.surface, type, isObject(options) ? options.quality : undefined, false);
         if (!bytes) throw domErr("Failed to execute 'convertToBlob' on 'OffscreenCanvas': Encoding failed.", 'EncodingError');
-        return Promise.resolve(new G.Blob([bytes], { type }));
+        return Promise.resolve(new Blob([bytes], { type }));
       } catch (e) {
         return Promise.reject(e);
       }
@@ -1117,8 +1119,8 @@
     }
     return r;
   };
-  const isBlob = (v) => G.Blob && v instanceof G.Blob;
-  const isImageDataObj = (v) => G.ImageData && v instanceof G.ImageData;
+  const isBlob = (v) => Blob && v instanceof Blob;
+  const isImageDataObj = (v) => ImageData && v instanceof ImageData;
   // makeBitmap crops and scales a source (a handle or element canvas2d.go
   // reads) of size w×h; null when that fails.
   const makeBitmap = (src, w, h, crop, o) => {
@@ -1136,7 +1138,7 @@
     setTimeoutRef(() => { try { resolve(fn()); } catch (e) { reject(e); } }, 0);
   });
   function createImageBitmap(image, ...rest) {
-    const where = `Failed to execute 'createImageBitmap' on '${typeof G.WorkerGlobalScope === 'function' && G instanceof G.WorkerGlobalScope ? 'WorkerGlobalScope' : 'Window'}'`;
+    const where = `Failed to execute 'createImageBitmap' on '${typeof WorkerGlobalScope === 'function' && G instanceof WorkerGlobalScope ? 'WorkerGlobalScope' : 'Window'}'`;
     try {
       const n = arguments.length;
       if (n < 1) throw new TypeError(`${where}: 1 argument required, but only 0 present.`);
@@ -1167,14 +1169,14 @@
       } else {
         if (BITMAPS.has(image) && BITMAPS.get(image).closed) throw bad('The image source is detached.');
         if (OFFSCREEN.has(image) && OFFSCREEN.get(image).detached) throw bad('The image source is detached.');
-        if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || OFFSCREEN.has(image)) {
+        if (isElement(image, 'HTMLCanvasElement') || OFFSCREEN.has(image)) {
           if (image.width === 0 || image.height === 0) throw bad(`The image argument is a canvas element with a width or height of 0.`);
         }
-        if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
+        if (isElement(image, 'HTMLVideoElement')) {
           throw bad('The provided element has not retrieved data.');
         }
         if (closedFrame(image)) throw bad('The image source is detached.');
-        if (G.HTMLImageElement && image instanceof G.HTMLImageElement && (!image.complete || !image.naturalWidth || !image.naturalHeight)) {
+        if (isElement(image, 'HTMLImageElement') && (!image.complete || !image.naturalWidth || !image.naturalHeight)) {
           throw bad('No image can be retrieved from the provided element.');
         }
         src = sourceOf(image);
@@ -1198,10 +1200,10 @@
   defineGlobal('createImageBitmap', createImageBitmap);
 
   // ---------------------------------------------------------------- HTMLCanvasElement
-  const CP = typeof G.HTMLCanvasElement === 'function' ? G.HTMLCanvasElement.prototype : null;
+  const CP = typeof HTMLCanvasElement === 'function' ? HTMLCanvasElement.prototype : null;
   if (CP) {
     const ELSTATE = new WeakMap();
-    const isCanvas = (o) => o instanceof G.HTMLCanvasElement;
+    const isCanvas = (o) => isElement(o, 'HTMLCanvasElement');
     const elState = (el) => {
       let s = ELSTATE.get(el);
       if (!s) ELSTATE.set(el, (s = { context: null, kind: null, offscreen: false, surface: null }));
@@ -1253,7 +1255,7 @@
       if (s.offscreen) throw domErr("Failed to execute 'toBlob' on 'HTMLCanvasElement': Cannot read from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
       const mime = MIME(type === undefined ? 'image/png' : type);
       const bytes = this.width === 0 || this.height === 0 ? null : N.cvEncode(s.surface || this, mime, quality, false);
-      const blob = bytes ? new G.Blob([bytes], { type: mime }) : null;
+      const blob = bytes ? new Blob([bytes], { type: mime }) : null;
       setTimeoutRef(() => { callback(blob); }, 0);
     });
     method('transferControlToOffscreen', function () {

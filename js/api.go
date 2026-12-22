@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -140,11 +141,10 @@ func (re *Realm) CompileHandler(name, fnName, params, body string, line, col int
 func (re *Realm) RunBuiltin(name, src string) (v Value, err error) {
 	r := re.rt
 	var fc *funcCode
-	r.inRealm(re.in(), func() { fc, err = r.compileScript(name, src, false) })
+	r.inRealm(re.in(), func() { fc, err = r.compileBuiltin(name, src) })
 	if err != nil {
 		return Undefined, err
 	}
-	fc.source.builtin = true
 	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
 	return v, err
 }
@@ -558,6 +558,32 @@ func Compile(name, src string) (s *Script, err error) {
 	return compileShared(name, src, false)
 }
 
+// ShareNames makes the identifiers of src the same for all runtimes made
+// from now on, as compiling it does. An embedder that compiles a script on
+// first use calls it early: a runtime that met the names before the script
+// was compiled would have to compile it again for itself.
+func ShareNames(src string) {
+	ident := func(c byte) bool {
+		return c|0x20 >= 'a' && c|0x20 <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '$'
+	}
+	seen := map[string]bool{}
+	for i := 0; i < len(src); {
+		if !ident(src[i]) {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(src) && ident(src[j]) {
+			j++
+		}
+		if name := src[i:j]; name[0] > '9' && !seen[name] {
+			seen[name] = true
+			gatoms.intern(name)
+		}
+		i = j
+	}
+}
+
 // CompileBuiltin compiles a classic script that implements part of the
 // platform, such as a Web API written in JavaScript. Its functions behave
 // like the engine's own: Function.prototype.toString gives
@@ -588,6 +614,54 @@ func compileShared(name, src string, builtin bool) (s *Script, err error) {
 	return s, nil
 }
 
+// Snapshot returns a copy of o, a builtin function or namespace, that keeps
+// the properties o has now whatever scripts do to o later.
+func (o *Object) Snapshot() *Object {
+	c := new(Object)
+	*c = *o
+	c.slots = slices.Clone(o.slots)
+	if c.shape.dict {
+		c.shape = c.shape.cloneDict()
+	}
+	return c
+}
+
+// IsLazy reports whether o's own property name was not built yet.
+func (o *Object) IsLazy(name string) bool {
+	i := o.shape.find(o.shape.rt.atoms.internGo(name))
+	if i < 0 {
+		return false
+	}
+	switch v := o.slots[i]; v.k {
+	case kindLazy:
+		return true
+	case kindAccessor:
+		return v.rawAccessor().lazy != nil
+	}
+	return false
+}
+
+// Globals returns the names of the global variables the script reads.
+func (s *Script) Globals() []string {
+	seen := map[Atom]bool{}
+	var names []string
+	var walk func(fc *funcCode)
+	walk = func(fc *funcCode) {
+		for _, in := range fc.code {
+			if a := Atom(in.a); (in.op == OpGetGlobal || in.op == OpGetGlobalTypeof) && !seen[a] {
+				seen[a] = true
+				names = append(names, gatoms.entry(a).str.String())
+			}
+		}
+		for _, f := range fc.funcs {
+			walk(f)
+		}
+	}
+	walk(s.fc)
+	slices.Sort(names)
+	return names
+}
+
 // Name returns the script name.
 func (s *Script) Name() string { return s.name }
 
@@ -611,11 +685,14 @@ func (r *Runtime) scriptInst(s *Script) (*scriptInstance, error) {
 	si := &scriptInstance{fc: s.fc}
 	for _, a := range s.names {
 		if la, ok := r.atoms.m[gatoms.entry(a).key()]; ok && la != a {
-			fc, err := r.compileScript(s.name, s.fc.source.src, false)
+			compile := r.compileBuiltin
+			if !s.fc.source.builtin {
+				compile = func(name, src string) (*funcCode, error) { return r.compileScript(name, src, false) }
+			}
+			fc, err := compile(s.name, s.fc.source.src)
 			if err != nil {
 				return nil, err
 			}
-			fc.source.builtin = s.fc.source.builtin
 			si.fc = fc
 			break
 		}

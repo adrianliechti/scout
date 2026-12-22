@@ -25,7 +25,8 @@ type observing struct {
 	// they looked at
 	gen  int
 	seen layoutSeen
-	next time.Time // when they may look again: they leave a slow page time in between
+	next time.Time     // when they may look again: they leave a slow page time in between
+	took time.Duration // by the last look
 }
 
 // layoutInputs is what a document's layout and its place in the viewport
@@ -49,8 +50,9 @@ type layoutSeen struct {
 
 const (
 	// observeRest is the share of the time that observers' layouts may
-	// take: the next look comes after this many times what the last took,
-	// up to observeMaxRest.
+	// take: the next look comes after this many times what the last two
+	// took each, up to observeMaxRest. A single slow one, as a page's first
+	// layout is, delays nothing.
 	observeRest    = 3
 	observeMaxRest = 200 * time.Millisecond
 	// observeAnimated is how often observers look at a layout that running
@@ -121,7 +123,7 @@ func (c *Context) stopObserving() {
 	if !o.on {
 		return
 	}
-	*o = observing{next: o.next}
+	*o = observing{next: o.next, took: o.took}
 	list := c.page.observing
 	for i, x := range list {
 		if x == c {
@@ -159,7 +161,9 @@ func (c *Context) observeLayout() {
 		}
 	}
 	end := time.Now()
-	o.next = end.Add(min(observeRest*end.Sub(start), observeMaxRest))
+	took := end.Sub(start)
+	o.next = end.Add(min(observeRest*min(took, o.took), observeMaxRest))
+	o.took = took
 	if wait := c.animating(); wait > 0 && o.on && c.rendering.timer == 0 {
 		c.queueFrame(end.Add(wait))
 		if t := c.timerMap[c.rendering.timer]; t != nil {

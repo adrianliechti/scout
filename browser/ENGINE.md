@@ -167,11 +167,29 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   replayed node by node (`loadTree`).
 - **Classic page scripts** run with `Realm.RunScript`. They are compiled per
   runtime, so page code does not intern names in the process-global atom
-  table. The browser's own polyfills are compiled once with
-  `js.CompileBuiltin` (`polyfillPrograms`) and run in every realm; internal
-  snippets run with `Realm.RunBuiltin`. Either way their functions print as
-  native code and their frames stay out of `Error.stack`, as Chrome's
-  platform code does.
+  table. The platform's own files (`polyfillFiles`) are compiled once, on
+  first use, with `js.CompileBuiltin`; internal snippets run with
+  `Realm.RunBuiltin`. Either way their functions print as native code and
+  their frames stay out of `Error.stack`, as Chrome's platform code does,
+  and the members of their classes are enumerable, as WebIDL has them.
+- **Platform files run when a page needs them** (platformfiles.go). A
+  window's realm runs the lazy ones (IndexedDB, WebGL, WebRTC, media, SVG's
+  interfaces...) when something first uses a property they define. Until
+  then the property is a placeholder of a `js.LazyGroup`, in its place and
+  with its attributes, so a page can't tell. Workers run every file.
+  - `platformfiles.txt` says what each file reads and defines. After a
+    change run `UPDATE_PLATFORMFILES=1 go test ./browser -run
+    'TestPlatformFiles$'`; the test fails when the table is stale.
+    `TestLazyRealm` compares whole realms with and without lazy files.
+  - A file gets the globals it uses by name, as they were before the page's
+    scripts: a page that replaces `Promise` or `Object.keys` changes nothing
+    in the platform. So write `Blob`, not `G.Blob`; `G` is for accessors
+    (`G.document`) and definitions. `N.global(name)` gives what a later or a
+    lazy file defines, `N.hasRun(file)` says whether that file ran, so that
+    a brand check need not run it.
+  - A lazy file may only change the window, `N`, `N.realmDecoders` and the
+    objects the table names. Anything else belongs in a file that always
+    runs.
 - **ES modules** are native.
   - `runModule` calls `Realm.LoadModule`.
   - The runtime's `ModuleFetcher` is `Page.fetchModule`. It resolves the
@@ -273,8 +291,7 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   language (`navigator.language`) as the default locale
   (`Runtime.SetLocale` in jsruntime.go). `Intl` is the engine's
   (js/internal/intl), with Chrome's locale lists and data, and is
-  realized per realm on first use; the IDL fixup (idl.js) leaves it alone
-  for that reason.
+  realized per realm on first use.
 - Requests carry what Chrome sends: fetch metadata (fetch_metadata.go),
   per-destination Accept headers, the referrer that the policy allows, and
   the client hints a site asked for with Accept-CH, delegated to others

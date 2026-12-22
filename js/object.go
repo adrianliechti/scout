@@ -290,6 +290,9 @@ func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
 // setOwn defines or overwrites an own data property with the given flags
 // (used to build builtin objects; bypasses extensibility checks).
 func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
+	if r.filling != nil && r.filling.fill(o, key, v) {
+		return
+	}
 	if key.isIndex() && o.flags&objFastArray != 0 {
 		if flags == propDefault {
 			i := key.index()
@@ -317,7 +320,7 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 }
 
 func (r *Runtime) setOwnAccessor(o *Object, key Atom, get, set *Object, flags propFlags) {
-	r.setOwn(o, key, accessorVal(&accessor{get, set}), flags|propAccessor)
+	r.setOwn(o, key, accessorVal(&accessor{get: get, set: set}), flags|propAccessor)
 }
 
 func (r *Runtime) makeDict(o *Object) {
@@ -460,6 +463,12 @@ func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescripto
 		}
 		return dataDesc(Number(float64(arrayLen(o))), f), true
 	}
+	if b, ok := r.base(o, key); ok {
+		if b.v.k == kindEmpty {
+			return PropertyDescriptor{}, false
+		}
+		return slotDesc(b.v, b.flags), true
+	}
 	if i := o.shape.find(key); i >= 0 {
 		if o.slots[i].k == kindLazy {
 			if _, i = r.resolveSlot(o, key, i); i < 0 {
@@ -475,6 +484,9 @@ func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescripto
 // [[DefineOwnProperty]] (§10.1.6)
 
 func (r *Runtime) defineOwnProperty(o *Object, key Atom, d *PropertyDescriptor) bool {
+	if r.filling != nil && r.filling.define(o, key, d) {
+		return true
+	}
 	if o.exotic != nil {
 		return o.exotic.defineOwnProperty(r, o, key, d)
 	}
@@ -498,7 +510,7 @@ func (r *Runtime) definePropertyOrThrow(o *Object, key Atom, d *PropertyDescript
 
 // createDataProperty implements §7.3.5 CreateDataProperty.
 func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
-	if o.exotic == nil && o.flags&objExtensible != 0 {
+	if r.filling == nil && o.exotic == nil && o.flags&objExtensible != 0 {
 		// fast path: absent property on an ordinary extensible object
 		if o.flags&objFastArray != 0 && key.isIndex() {
 			i := key.index()
@@ -683,7 +695,7 @@ func (r *Runtime) validateAndApplyPropertyDescriptor(o *Object, key Atom, extens
 		if d.HasSet {
 			s = d.Setter.Object()
 		}
-		r.putOwnSlot(o, key, accessorVal(&accessor{g, s}), flags|propAccessor)
+		r.putOwnSlot(o, key, accessorVal(&accessor{get: g, set: s}), flags|propAccessor)
 		return true
 	}
 	writable := current.Writable
@@ -927,6 +939,9 @@ func (r *Runtime) hasOwnFast(o *Object, key Atom) bool {
 	if o.class == classArray && key == atomLength {
 		return true
 	}
+	if b, ok := r.base(o, key); ok {
+		return b.v.k != kindEmpty
+	}
 	return o.shape.find(key) >= 0
 }
 
@@ -1048,6 +1063,9 @@ func (r *Runtime) getV(v Value, key Atom) Value {
 // set implements O.[[Set]](P, V, Receiver) with fast paths for ordinary
 // objects.
 func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
+	if r.filling != nil && r.filling.fill(o, key, v) {
+		return true
+	}
 	if receiver.k == KindObject && receiver.obj() == o && o.exotic == nil {
 		// own data property fast path
 		if key.isIndex() && o.flags&objFastArray != 0 {
