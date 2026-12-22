@@ -260,6 +260,10 @@ type docState struct {
 	// eventParents links script-implemented event targets to their parent
 	// in the event path (idb.go).
 	eventParents js.ObjectMap[*js.Object]
+	// mediaLists are the MediaQueryLists; listening holds those with change
+	// listeners, which live on when the page keeps no reference to them.
+	mediaLists js.ObjectMap[bool]
+	listening  map[*js.Object]bool
 
 	values         stateMap[string]
 	checkedState   stateMap[bool]

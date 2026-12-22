@@ -388,6 +388,9 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		var nw, nh float64 // natural size in device px
 		if img != nil {
 			nw, nh = float64(img.Bounds().Dx())*p.s, float64(img.Bounds().Dy())*p.s
+			if l.Density > 0 {
+				nw, nh = nw/l.Density, nh/l.Density
+			}
 		} else {
 			nw, nh = pos.w(), pos.h()
 		}

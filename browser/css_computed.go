@@ -1226,7 +1226,9 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		if s := c.cssGet(es, "border-"+side+"-style"); s == "none" || s == "hidden" {
 			return "0px"
 		}
-	case "visibility", "pointer-events", "cursor", "text-transform", "white-space-collapse", "text-wrap-mode":
+	case "cursor":
+		return c.cssComputeImages(spec, base)
+	case "visibility", "pointer-events", "text-transform", "white-space-collapse", "text-wrap-mode":
 		return spec
 	case "content":
 		if spec == "normal" && (es.pseudo == "before" || es.pseudo == "after") {
@@ -1466,7 +1468,7 @@ func (c *Context) cssComputeCalcPct(es *cssElemStyle, v *cssValue, fs float64) (
 }
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
-	if strings.Contains(spec, "url(") {
+	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(spec, base)
 	}
 	hasLen := false
@@ -1567,7 +1569,7 @@ func cssComputeGradient(v *cssValue) {
 	var children []cssValue
 	for i, o := range out {
 		if i > 0 {
-			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssValue{tok: cssTk{typ: tkWhitespace}})
+			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
 		}
 		children = append(children, o...)
 	}
@@ -1664,23 +1666,6 @@ func cssGradientPrelude(name string, words []string) []string {
 	return out
 }
 
-// cssImageSetArgs computes image-set() options: a string is a url(), and
-// a resolution is in dppx.
-func cssImageSetArgs(args []cssValue) {
-	for i := range args {
-		a := &args[i]
-		switch {
-		case a.isToken(tkString):
-			*a = cssValue{tok: cssTk{typ: tkURL, value: a.tok.value}}
-		case a.isToken(tkDimension):
-			f := map[string]float64{"x": 1, "dppx": 1, "dpi": 1.0 / 96, "dpcm": 2.54 / 96}[strings.ToLower(a.tok.value)]
-			if f != 0 {
-				a.tok = cssTk{typ: tkDelim, value: cssNum(a.tok.num*f) + "dppx"}
-			}
-		}
-	}
-}
-
 // cssResolveURLs makes url()s absolute and quoted.
 func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 	if base == nil {
@@ -1706,9 +1691,8 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 				cssComputeGradient(v)
 				continue
 			}
-			if v.fn && (strings.EqualFold(v.tok.value, "image-set") || strings.EqualFold(v.tok.value, "-webkit-image-set")) {
-				v.tok.value = strings.ToLower(v.tok.value)
-				cssImageSetArgs(v.children)
+			if cssIsImageSet(v) {
+				cssComputeImageSet(v)
 			}
 			if v.fn || v.block != 0 {
 				fix(v.children)
@@ -2195,7 +2179,7 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 		if v.fn {
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
-		if v.isToken(tkURL) || v.fn && v.tok.value == "url" {
+		if v.isToken(tkURL) || v.fn && (v.tok.value == "url" || cssIsImageSet(&v)) {
 			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), base))
 			continue
 		}

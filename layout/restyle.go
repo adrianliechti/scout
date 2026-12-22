@@ -72,7 +72,7 @@ func clearPaint(s *Style) {
 	s.ClipShape = nil
 	s.BoxShadow = nil
 	s.Outline = Outline{}
-	s.ListStyleImage = ""
+	s.ListStyleImage, s.ListStyleDensity = "", 0
 	s.ObjectFit = ObjectFill
 	s.ObjectPosition = [2]Length{}
 	s.PlaceholderColor = color.NRGBA{}

@@ -175,7 +175,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 			ls = s.compute(es, n, pseudo)
 			if ls != nil {
 				if pseudo == "before" || pseudo == "after" {
-					ls.ContentImage = lyContentImage(content)
+					ls.ContentImage, ls.ContentDensity = s.contentImage(content)
 				}
 				if ls.ContentImage != "" {
 					s.replaced(ls, n)
@@ -770,8 +770,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if get("list-style-position") == "inside" {
 		st.ListStylePosition = layout.ListInside
 	}
-	if li := get("list-style-image"); strings.HasPrefix(li, "url(") {
-		st.ListStyleImage = lyURL(li)
+	if li, d := s.imageSet(get("list-style-image")); strings.HasPrefix(li, "url(") {
+		st.ListStyleImage, st.ListStyleDensity = lyURL(li), d
 	}
 
 	// flex and grid
@@ -962,7 +962,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 				st.FieldSizingContent = get("field-sizing") == "content"
 			}
 			if !isTag(n, "button", "input", "select", "textarea") { // as in Chrome
-				st.ContentImage = lyContentImage(get("content"))
+				st.ContentImage, st.ContentDensity = s.contentImage(get("content"))
 			}
 			s.replaced(st, n)
 			st.NativeAppearance = s.nativeAppearance(es, n, get)
@@ -1119,6 +1119,7 @@ func (s *lyStyler) replaced(st *layout.Style, n *html.Node) {
 		if ly := c.ly; ly != nil {
 			if im := ly.images[st.ContentImage]; im != nil {
 				lyNatural(st, im)
+				lyDensity(st, st.ContentDensity)
 			}
 		}
 		return
@@ -1618,23 +1619,27 @@ func lyURL(v string) string {
 	return ""
 }
 
-// lyContentImage returns the URL of the image the content value v of an
+// contentImage returns the URL and density of the image the content value v of an
 // element replaces its content with: a url(), alone or with "/ alt text";
 // "" for other values.
-func lyContentImage(v string) string {
-	if !strings.HasPrefix(v, "url(") {
-		return ""
+func (s *lyStyler) contentImage(v string) (u string, density float64) {
+	if !strings.HasPrefix(v, "url(") && !strings.HasPrefix(v, "image-set(") {
+		return "", 0
 	}
 	vals := cssTrimWS(cssParseComponents(v))
 	for _, x := range vals[1:] {
 		if !x.isWS() {
 			if !x.isDelim("/") {
-				return ""
+				return "", 0
 			}
 			break
 		}
 	}
-	return lyURL(v)
+	v, density = s.imageSet(cssSerializeValues(vals[:1]))
+	if !strings.HasPrefix(v, "url(") {
+		return "", 0
+	}
+	return lyURL(v), density
 }
 
 // backgrounds maps the background-* lists to layers (top layer first).
@@ -1681,6 +1686,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	var out []layout.BackgroundLayer
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
+		im, l.Density = s.imageSet(im)
 		switch {
 		case im == "none" || im == "":
 			continue

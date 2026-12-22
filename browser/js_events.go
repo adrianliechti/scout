@@ -895,6 +895,7 @@ func (c *Context) addEventListener(target *js.Object, typv, fn, options js.Value
 		}
 	}
 	c.listeners.Set(target, append(c.listeners.Get(target), l))
+	c.keepListening(target)
 	if signal != nil {
 		remove := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 			c.removeListener(target, l)
@@ -930,9 +931,25 @@ func (c *Context) removeListener(target *js.Object, l *listener) {
 	for i, x := range ls {
 		if x == l {
 			c.listeners.Set(target, without(ls, i))
+			c.keepListening(target)
 			return
 		}
 	}
+}
+
+// keepListening keeps a MediaQueryList alive as long as it has listeners.
+func (c *Context) keepListening(target *js.Object) {
+	if !c.mediaLists.Get(target) {
+		return
+	}
+	if !c.hasListeners(target, "change") {
+		delete(c.listening, target)
+		return
+	}
+	if c.listening == nil {
+		c.listening = map[*js.Object]bool{}
+	}
+	c.listening[target] = true
 }
 
 // passiveByDefault reports whether a listener for typ on target is passive
@@ -1664,6 +1681,7 @@ func (c *Context) activateHandler(t *js.Object, typ string, front bool) {
 	} else {
 		c.listeners.Set(t, append(c.listeners.Get(t), l))
 	}
+	c.keepListening(t)
 }
 
 func (c *Context) deactivateHandler(t *js.Object, typ string) {

@@ -80,6 +80,7 @@
       const st = { query: String(query), matches: false };
       mqlState.set(this, st);
       st.matches = P.mediaMatches(st.query);
+      P.mediaList(this);
       mqlRefs.push(new WeakRef(this));
     }
     get media() { return P.mediaText(mql(this).query); }

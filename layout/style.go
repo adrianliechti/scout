@@ -553,6 +553,7 @@ const (
 // BackgroundLayer is one background-image layer.
 type BackgroundLayer struct {
 	URL      string    // resolved url(), "" for a gradient
+	Density  float64   // pixels of the image to a CSS px (image-set()); 0 is 1
 	Gradient *Gradient // linear-gradient/radial-gradient approximation
 	// Size: SizeAuto/SizeCover/SizeContain or explicit W/H (Auto allowed).
 	SizeKind     uint8
@@ -900,6 +901,7 @@ type Style struct {
 	ListStyleType     string // disc, circle, square, decimal, none, ...
 	ListStylePosition ListStylePosition
 	ListStyleImage    string
+	ListStyleDensity  float64 // (as BackgroundLayer.Density)
 
 	// Flexbox
 	FlexDirection  FlexDirection
@@ -954,6 +956,7 @@ type Style struct {
 	// ContentImage is a content: url() image. It replaces an element's
 	// content or supplies the image inside a ::before or ::after box.
 	ContentImage          string
+	ContentDensity        float64 // (as BackgroundLayer.Density)
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
 	ControlText           string      // the text shown in a form control (its value or placeholder)

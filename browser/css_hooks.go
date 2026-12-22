@@ -398,6 +398,10 @@ func (c *Context) cssNatives() *js.Object {
 		}
 		return js.Bool(c.cssMediaMatches(cssParseMediaListText(call.String(0)))), nil
 	}))
+	_ = p.Set("mediaList", newFn(vm, "mediaList", func(call *js.Call) (js.Value, error) {
+		c.mediaLists.Set(call.Arg(0).Object(), true)
+		return js.Undefined, nil
+	}))
 	_ = p.Set("mediaText", newFn(vm, "mediaText", func(call *js.Call) (js.Value, error) {
 		return js.Str(cssParseMediaListText(call.String(0)).text()), nil
 	}))

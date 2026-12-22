@@ -1322,6 +1322,11 @@ func cssExpandBackground(vals []cssValue) ([][2]string, bool) {
 				if img != "" {
 					return nil, false
 				}
+				if cssIsImageSet(v) {
+					if _, ok := cssImageSetOptions(v); !ok {
+						return nil, false
+					}
+				}
 				if k == "none" {
 					img = "none"
 				} else {

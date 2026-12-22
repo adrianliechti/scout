@@ -409,6 +409,11 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		if vals[i].isToken(tkBadString) || vals[i].isToken(tkBadURL) || vals[i].isToken(tkRBrace) || vals[i].isToken(tkRParen) || vals[i].isToken(tkRBracket) {
 			return "", false
 		}
+		if cssIsImageSet(&vals[i]) {
+			if _, ok := cssImageSetOptions(&vals[i]); !ok {
+				return "", false
+			}
+		}
 	}
 	if s, ok, handled := cssNormalizeSpecial(name, vals); handled {
 		return s, ok

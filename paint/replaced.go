@@ -757,6 +757,9 @@ func (p *painter) marker(dst *image.RGBA, b *layout.Box) {
 	if st.ListStyleImage != "" && p.opt.URLImage != nil {
 		if img := p.opt.URLImage(st.ListStyleImage); img != nil && !img.Bounds().Empty() {
 			w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+			if d := st.ListStyleDensity; d > 0 {
+				w, h = w/d, h/d
+			}
 			x := p.fx(b, mk.X) - (w+8)*p.s
 			y := p.fy(b, mk.Y) - h*p.s
 			p.drawImage(dst, img, frect{x, y, x + w*p.s, y + h*p.s}, true)

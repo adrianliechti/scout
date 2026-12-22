@@ -130,6 +130,13 @@ func (p *Page) SetDeviceScaleFactor(f float64) {
 // densityChanged runs what follows from another device pixel ratio: the
 // change events of media queries, and the choice among images' sources.
 func (c *Context) densityChanged() {
+	if st := c.css; st != nil {
+		c.cssViewportChanged(st, st.cacheKey.vw, st.cacheKey.vh)
+		c.cssSheetsMoved()
+	}
+	if c.ly != nil && c.ly.imageSets {
+		c.lyRelayoutAll()
+	}
 	c.post(func() {
 		if !c.disposed {
 			c.evaluateMediaQueries()

@@ -44,6 +44,7 @@ type lyState struct {
 	layouts, restyles int
 	scroll            nodeMap[[2]float64]    // element scroll offsets
 	images            map[string]image.Image // decoded images (screenshots)
+	imageSets         bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome
 	// keeps painting the old image (image_kept.go)

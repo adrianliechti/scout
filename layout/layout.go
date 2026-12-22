@@ -55,7 +55,7 @@ type Tree struct {
 	// painted is how many items a display list of the tree, or of the one
 	// before it, had
 	painted int
-	lc    *lctx
+	lc      *lctx
 	// vertical: the tree has boxes in vertical writing modes, laid out in
 	// logical coordinates (writing.go)
 	vertical bool

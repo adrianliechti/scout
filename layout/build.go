@@ -531,7 +531,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 func anonymousStyle(parent *Style, k kind) *Style {
 	st := Inherit(parent)
 	if k == kReplaced {
-		st.ContentImage, st.HasNatural = parent.ContentImage, parent.HasNatural
+		st.ContentImage, st.ContentDensity, st.HasNatural = parent.ContentImage, parent.ContentDensity, parent.HasNatural
 		st.NaturalW, st.NaturalH, st.NaturalRatio = parent.NaturalW, parent.NaturalH, parent.NaturalRatio
 	}
 	return st
