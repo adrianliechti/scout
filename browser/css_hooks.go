@@ -67,14 +67,14 @@ func (c *Context) cssAdoptedArray(root *html.Node) *js.Object {
 	if a := st.adoptedArr[root]; a != nil {
 		return a
 	}
-	a := c.realm.NewArray()
+	a := c.realm().NewArray()
 	st.adoptedArr[root] = a
 	return a
 }
 
 // cssSetAdopted implements the adoptedStyleSheets setter.
 func (c *Context) cssSetAdopted(root *html.Node, v js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	if isNullish(v) {
 		c.throwType("Failed to set the 'adoptedStyleSheets' property: The provided value cannot be converted to a sequence.")
 	}
@@ -360,7 +360,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 		if check != nil && !check() {
 			return
 		}
-		c.dispatchSimple(c.wrap(n), typ, false, false)
+		c.fire(n, typ, false, false)
 		c.microtaskCheckpoint()
 	})
 }
@@ -369,7 +369,7 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 // Natives for cssom.js
 
 func (c *Context) cssNatives() *js.Object {
-	vm := c.realm
+	vm := c.realm()
 	p := vm.NewObject()
 	_ = p.Set("supports", newFn(vm, "supports", func(call *js.Call) (js.Value, error) {
 		if call.Len() >= 2 {

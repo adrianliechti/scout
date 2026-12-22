@@ -79,7 +79,7 @@ func (c *Context) installHTMLTables(sub func(string) *class) {
 			return nil
 		}
 		n := c.nodeArg(v)
-		if n == nil || n.Type != html.ElementNode || c.classFor(n) != c.classes[iface] {
+		if n == nil || n.Type != html.ElementNode || c.classFor(n) != c.classes()[iface] {
 			c.throwType("The provided value is not of type '" + iface + "'.")
 		}
 		return n

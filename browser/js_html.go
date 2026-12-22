@@ -174,7 +174,7 @@ func parseHTMLInt(s string) (int64, bool) {
 func (c *Context) installHTMLClasses() {
 	c.installTokenList()
 	c.installStyleDecl()
-	elem := c.classes["Element"]
+	elem := c.classes()["Element"]
 	he := c.defineClass("HTMLElement", elem, func(call *js.Call, this *js.Object) (*js.Object, error) {
 		return c.constructCustomElement(call, this)
 	})
@@ -459,12 +459,12 @@ func (c *Context) installHTMLClasses() {
 	gfx.method("getScreenCTM", func(call *js.Call) (js.Value, error) { return js.Null, nil })
 	c.defineClass("SVGSVGElement", gfx, nil)
 	c.installSVGClasses(svg, gfx) // svg.go
-	c.defineHandlerProps(c.classes["Document"].proto, slices.Concat(globalEventHandlers, documentEventHandlers, elementEventHandlers))
-	c.defineHandlerProps(c.classes["Element"].proto, elementEventHandlers)
+	c.defineHandlerProps(c.classes()["Document"].proto, slices.Concat(globalEventHandlers, documentEventHandlers, elementEventHandlers))
+	c.defineHandlerProps(c.classes()["Element"].proto, elementEventHandlers)
 
 	// Specific HTML elements
 	sub := func(name string) *class {
-		if cl := c.classes[name]; cl != nil {
+		if cl := c.classes()[name]; cl != nil {
 			return cl
 		}
 		return c.defineClass(name, he, nil)
@@ -647,7 +647,6 @@ func setURLPart(u *url.URL, part, v string) {
 }
 
 func (c *Context) installMiscElements(sub func(string) *class) {
-	vm := c.realm
 	img := sub("HTMLImageElement")
 	c.reflectURL(img, "src", "src")
 	c.reflectString(img, "srcset", "srcset")
@@ -761,7 +760,7 @@ func (c *Context) installMiscElements(sub func(string) *class) {
 	canvas.method("toDataURL", func(call *js.Call) (js.Value, error) { return js.Str("data:,"), nil })
 	canvas.method("toBlob", func(call *js.Call) (js.Value, error) {
 		if fn, ok := assertFunction(call.Arg(0)); ok {
-			c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) { _, _ = fn(js.Undefined, js.Null); return js.Undefined, nil }), 0, false, nil)
+			c.queueTask(0, func() { _, _ = fn(js.Undefined, js.Null) })
 		}
 		return js.Undefined, nil
 	})
@@ -958,7 +957,7 @@ func (c *Context) tokenList(n *html.Node, attrName string) js.Value {
 		return o.Value()
 	}
 	tl := &tokenList{c: c, n: n, attr: attrName}
-	o := c.newDynamic(dynKindList, tl, c.classes["DOMTokenList"].proto)
+	o := c.newDynamic(dynKindList, tl, c.classes()["DOMTokenList"].proto)
 	c.tokenListState[o] = tl
 	if attrName == "class" {
 		c.tokenLists[key] = o
@@ -1238,7 +1237,7 @@ func (c *Context) dataset(n *html.Node) js.Value {
 	if o := c.datasets[n]; o != nil {
 		return o.Value()
 	}
-	o := c.newDynamic(dynKindMap, &datasetMap{c: c, n: n}, c.classes["DOMStringMap"].proto)
+	o := c.newDynamic(dynKindMap, &datasetMap{c: c, n: n}, c.classes()["DOMStringMap"].proto)
 	c.datasets[n] = o
 	return o.Value()
 }
@@ -1456,7 +1455,7 @@ func (c *Context) blur() {
 func (c *Context) fireFocusEvent(n *html.Node, typ string, bubbles bool, related *html.Node) {
 	ev := c.newEventObject("FocusEvent", typ, bubbles, false)
 	c.events[ev].composed = true
-	c.setEventField(ev, "view", c.window)
+	c.setEventField(ev, "view", c.window())
 	if related != nil {
 		c.setEventField(ev, "relatedTarget", c.wrap(related))
 	}

@@ -108,6 +108,7 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 	r := &html.Node{Type: n.Type, Data: n.Data, DataAtom: n.DataAtom, Namespace: n.Namespace}
 	if len(n.Attr) > 0 {
 		r.Attr = append([]html.Attribute(nil), n.Attr...)
+		c.noteEventAttrs(r.Attr)
 	}
 	c.createdIn(lp.doc, r)
 	if r.Type == html.RawNode {

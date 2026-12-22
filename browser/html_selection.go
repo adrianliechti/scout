@@ -152,11 +152,10 @@ func (c *Context) scheduleSelectionChange(n *html.Node) {
 		return
 	}
 	hs.selChange[n] = true
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		delete(hs.selChange, n)
-		c.dispatchSimple(c.wrap(n), "selectionchange", true, false)
-		return js.Undefined, nil
-	}), 0, false, nil)
+		c.fire(n, "selectionchange", true, false)
+	})
 }
 
 // selectionOffset converts a selection IDL value (unsigned long?).
@@ -168,7 +167,6 @@ func selectionOffset(v js.Value) int {
 }
 
 func (c *Context) installSelectionAPI(cl *class) {
-	vm := c.realm
 	check := func(n *html.Node) {
 		if !selectionAPIApplies(n) {
 			c.throwDOM("InvalidStateError", "The input element's type ('"+inputType(n)+"') does not support selection.")
@@ -180,11 +178,10 @@ func (c *Context) installSelectionAPI(cl *class) {
 			return // (changes in one task fire one event)
 		}
 		pending[n] = true
-		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
+		c.queueTask(0, func() {
 			delete(pending, n)
-			c.dispatchSimple(c.wrap(n), "select", true, false)
-			return js.Undefined, nil
-		}), 0, false, nil)
+			c.fire(n, "select", true, false)
+		})
 	}
 	// setSelection is the API's "set the selection range": a change queues
 	// a select event (typing moves the selection without one).

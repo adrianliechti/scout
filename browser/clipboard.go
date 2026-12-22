@@ -91,10 +91,10 @@ func (b *Browser) setClipboardItem(item ClipboardItem) {
 func (c *Context) clipboardEntries(item ClipboardItem) js.Value {
 	var entries []js.Value
 	for _, typ := range sortedKeys(item) {
-		b := c.realm.NewUint8Array(bytes.Clone(item[typ]))
-		entries = append(entries, c.realm.NewArray(js.Str(typ), b.Value()).Value())
+		b := c.realm().NewUint8Array(bytes.Clone(item[typ]))
+		entries = append(entries, c.realm().NewArray(js.Str(typ), b.Value()).Value())
 	}
-	return c.realm.NewArray(entries...).Value()
+	return c.realm().NewArray(entries...).Value()
 }
 
 func clipboardItem(v js.Value) ClipboardItem {
@@ -123,7 +123,7 @@ func clipboardItem(v js.Value) ClipboardItem {
 }
 
 func (c *Context) installClipboardNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	b := c.page.b
 	_ = n.Set("permissionState", newFn(vm, "permissionState", func(call *js.Call) (js.Value, error) {
 		return js.Str(b.PermissionState(call.String(0))), nil
@@ -153,7 +153,7 @@ func (c *Context) Copy() ClipboardItem { return c.focusedContext().copyOrCut("co
 func (c *Context) Cut() ClipboardItem  { return c.focusedContext().copyOrCut("cut") }
 
 func (c *Context) fireClipboard(t *html.Node, cmd string, entries js.Value) js.Value {
-	fire, ok := assertFunction(jsGet(c.native, "fireClipboard"))
+	fire, ok := assertFunction(jsGet(c.native(), "fireClipboard"))
 	if !ok {
 		return js.Undefined
 	}

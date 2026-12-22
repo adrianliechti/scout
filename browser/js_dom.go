@@ -50,7 +50,7 @@ func (c *Context) wrap(n *html.Node) js.Value {
 // realm's document, null for others.
 func (c *Context) defineDocumentLocation(o *js.Object) {
 	if c.docLocation[0].IsUndefined() {
-		vm := c.realm
+		vm := c.realm()
 		c.docLocation[0] = newFn(vm, "get location", func(call *js.Call) (js.Value, error) {
 			if c.nodeArg(call.This()) == c.doc && c.location != nil {
 				return c.location.Value(), nil
@@ -114,61 +114,61 @@ func (c *Context) classFor(n *html.Node) *class {
 	case html.DocumentNode:
 		if c.fragments[n] {
 			if c.shadowHosts[n] != nil {
-				return c.classes["ShadowRoot"]
+				return c.classes()["ShadowRoot"]
 			}
-			return c.classes["DocumentFragment"]
+			return c.classes()["DocumentFragment"]
 		}
 		if c.plainDocs[n] {
-			return c.classes["Document"]
+			return c.classes()["Document"]
 		}
 		if c.xmlDocs[n] {
-			return c.classes["XMLDocument"]
+			return c.classes()["XMLDocument"]
 		}
 		if n == c.doc || !c.plainDocs[n] {
-			return c.classes["HTMLDocument"]
+			return c.classes()["HTMLDocument"]
 		}
-		return c.classes["Document"]
+		return c.classes()["Document"]
 	case html.TextNode:
 		if c.cdata[n] {
-			return c.classes["CDATASection"]
+			return c.classes()["CDATASection"]
 		}
-		return c.classes["Text"]
+		return c.classes()["Text"]
 	case html.CommentNode:
-		return c.classes["Comment"]
+		return c.classes()["Comment"]
 	case html.DoctypeNode:
-		return c.classes["DocumentType"]
+		return c.classes()["DocumentType"]
 	case html.RawNode:
-		return c.classes["ProcessingInstruction"]
+		return c.classes()["ProcessingInstruction"]
 	case html.ElementNode:
 		switch n.Namespace {
 		case "":
 			if c.ce.unknown[n] {
-				return c.classes["HTMLUnknownElement"]
+				return c.classes()["HTMLUnknownElement"]
 			}
 			if name, ok := htmlTagClass[n.Data]; ok {
-				return c.classes[name]
+				return c.classes()[name]
 			}
 			if strings.Contains(n.Data, "-") || knownHTMLElements[n.Data] {
-				return c.classes["HTMLElement"]
+				return c.classes()["HTMLElement"]
 			}
-			return c.classes["HTMLUnknownElement"]
+			return c.classes()["HTMLUnknownElement"]
 		case "math":
-			if cl := c.classes["MathMLElement"]; cl != nil {
+			if cl := c.classes()["MathMLElement"]; cl != nil {
 				return cl
 			}
 		case "svg":
 			local := elementLocalName(n) // XML may give SVG elements a prefix
 			if local == "svg" {
-				return c.classes["SVGSVGElement"]
+				return c.classes()["SVGSVGElement"]
 			}
-			if cl := c.classes[svgTagClass[local]]; cl != nil {
+			if cl := c.classes()[svgTagClass[local]]; cl != nil {
 				return cl
 			}
-			return c.classes["SVGElement"]
+			return c.classes()["SVGElement"]
 		}
-		return c.classes["Element"]
+		return c.classes()["Element"]
 	}
-	return c.classes["Node"]
+	return c.classes()["Node"]
 }
 
 func nodeName(n *html.Node) string {
@@ -290,7 +290,7 @@ func (l *listObject) Keys() []string {
 
 func (c *Context) newList(class string, live, named bool, compute func() []*html.Node) js.Value {
 	l := &listObject{c: c, compute: compute, live: live, named: named, version: -1}
-	o := c.newDynamic(dynKindList, l, c.classes[class].proto)
+	o := c.newDynamic(dynKindList, l, c.classes()[class].proto)
 	c.lists[o] = l
 	return o.Value()
 }
@@ -518,7 +518,7 @@ type attrKey struct {
 }
 
 func (c *Context) installDOMClasses() {
-	et := c.classes["EventTarget"]
+	et := c.classes()["EventTarget"]
 
 	// Collections
 	nl := c.defineClass("NodeList", nil, nil)
@@ -1236,7 +1236,7 @@ func (c *Context) attrName(n *html.Node, name string) string {
 func (c *Context) isHTMLDoc(n *html.Node) bool { return !c.xmlDocs[c.ownerDocument(n)] }
 
 func (c *Context) installElement(elem *class) {
-	vm := c.realm
+	vm := c.realm()
 	elem.getter("namespaceURI", func(this js.Value) (js.Value, error) {
 		if ns := elementNamespace(c.thisElement(this)); ns != "" {
 			return js.Str(ns), nil
@@ -1733,7 +1733,7 @@ func (c *Context) installAttr(node *class) {
 		if _, ok := c.attrNamesOf[o]; !ok {
 			return js.Undefined, js.TypeError("Illegal invocation")
 		}
-		cl := c.classes["Attr"].instance()
+		cl := c.classes()["Attr"].instance()
 		c.attrNamesOf[cl] = c.attrNamesOf[o]
 		c.attrValues[cl] = toStr(must(valGet(o.Value())))
 		d := c.attrDocs[o]
@@ -1877,7 +1877,7 @@ func (c *Context) namedNodeMap(n *html.Node) js.Value {
 	if v := c.nnms[n]; v != nil {
 		return v.Value()
 	}
-	o := c.newDynamic(dynKindList, &namedNodeMap{c: c, n: n}, c.classes["NamedNodeMap"].proto)
+	o := c.newDynamic(dynKindList, &namedNodeMap{c: c, n: n}, c.classes()["NamedNodeMap"].proto)
 	c.nnms[n] = o
 	c.nnmOwners[o] = n
 	return o.Value()
@@ -1937,7 +1937,7 @@ func (c *Context) attrNode(n *html.Node, name string) js.Value {
 	if o := c.attrNodes[key]; o != nil {
 		return o.Value()
 	}
-	o := c.classes["Attr"].instance()
+	o := c.classes()["Attr"].instance()
 	c.attrNodes[key] = o
 	c.attrOwners[o] = n
 	c.attrNamesOf[o] = name
@@ -1948,7 +1948,7 @@ func (c *Context) attrNode(n *html.Node, name string) js.Value {
 // Document
 
 func (c *Context) installDocument(document *class) {
-	vm := c.realm
+	vm := c.realm()
 	docOf := func(this js.Value) *html.Node {
 		n := c.thisNode(this)
 		if !c.isDocument(n) {
@@ -2087,7 +2087,7 @@ func (c *Context) installDocument(document *class) {
 	})
 	document.getter("defaultView", func(this js.Value) (js.Value, error) {
 		if docOf(this) == c.doc && !c.disposed { // a discarded document has none
-			return c.window.Value(), nil
+			return c.window().Value(), nil
 		}
 		return js.Null, nil
 	})
@@ -2183,7 +2183,7 @@ func (c *Context) installDocument(document *class) {
 		}
 		impl := c.domImpls[d]
 		if impl == nil {
-			impl = c.classes["DOMImplementation"].instance()
+			impl = c.classes()["DOMImplementation"].instance()
 			c.domImpls[d], c.implDocs[impl] = impl, d
 		}
 		return impl.Value(), nil
@@ -2284,7 +2284,7 @@ func (c *Context) installDocument(document *class) {
 	document.method("createAttribute", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
 		c.validateAttrName(name)
-		o := c.classes["Attr"].instance()
+		o := c.classes()["Attr"].instance()
 		d := docOf(call.This())
 		if c.isHTMLDoc(d) {
 			name = strings.ToLower(name)
@@ -2513,10 +2513,10 @@ func (c *Context) unmarkScripts(n *html.Node) {
 // [PutForwards=value] setters (el.classList = "a b" sets the attribute),
 // and SVGAElement its relList.
 func (c *Context) installPutForwards() {
-	if a := c.classes["SVGAElement"]; a != nil {
+	if a := c.classes()["SVGAElement"]; a != nil {
 		a.getter("relList", func(this js.Value) (js.Value, error) { return c.tokenList(c.thisElement(this), "rel"), nil })
 	}
-	_, err := c.realm.RunBuiltin("", `(() => {
+	_, err := c.realm().RunBuiltin("", `(() => {
   const list = [['Element', 'classList'], ['Element', 'part'], ['HTMLLinkElement', 'relList'],
     ['HTMLLinkElement', 'sizes'], ['HTMLLinkElement', 'blocking'], ['HTMLScriptElement', 'blocking'],
     ['HTMLStyleElement', 'blocking'], ['HTMLAnchorElement', 'relList'], ['HTMLAreaElement', 'relList'],

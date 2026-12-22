@@ -142,7 +142,7 @@ func (p *Page) importMetaHook(module string, meta *js.Object) {
 	if err != nil {
 		u = c.url
 	}
-	_ = meta.Set("resolve", newFn(c.realm, "resolve", func(call *js.Call) (js.Value, error) {
+	_ = meta.Set("resolve", newFn(c.realm(), "resolve", func(call *js.Call) (js.Value, error) {
 		target, err := c.resolveModuleSpecifier(call.String(0), u)
 		if err != nil {
 			return js.Undefined, js.TypeError("%s", err.Error())

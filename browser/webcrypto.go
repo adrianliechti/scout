@@ -560,7 +560,7 @@ func wcEcPoint(cv elliptic.Curve, data []byte) (*ecdsa.PublicKey, bool) {
 // Natives
 
 func (c *Context) installWebCrypto(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	set := func(name string, fn func(*js.Call) (js.Value, error)) { _ = n.Set(name, newFn(vm, "", fn)) }
 	ab := func(b []byte) js.Value {
 		if b == nil {

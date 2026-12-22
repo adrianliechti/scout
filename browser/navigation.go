@@ -384,7 +384,7 @@ func (c *Context) adoptValue(src *Context, v js.Value) js.Value {
 		switch o.ClassName() {
 		case "Array":
 			n := int(toInt(jsGet(o, "length")))
-			arr := c.realm.NewArray()
+			arr := c.realm().NewArray()
 			seen[o] = arr.Value()
 			for i := 0; i < n; i++ {
 				_ = arr.Set(strconv.Itoa(i), walk(jsGet(o, strconv.Itoa(i))))
@@ -392,11 +392,11 @@ func (c *Context) adoptValue(src *Context, v js.Value) js.Value {
 			return arr.Value()
 		case "Date":
 			t, _ := o.DateValue()
-			r := c.realm.NewDate(t).Value()
+			r := c.realm().NewDate(t).Value()
 			seen[o] = r
 			return r
 		}
-		out := c.realm.NewObject()
+		out := c.realm().NewObject()
 		seen[o] = out.Value()
 		for _, k := range keysOf(o) {
 			_ = out.Set(k, walk(jsGet(o, k)))
@@ -465,18 +465,18 @@ func (c *Context) unkeep(k *keptValue) js.Value {
 		}
 		switch k.kind {
 		case 'a':
-			arr := c.realm.NewArray()
+			arr := c.realm().NewArray()
 			seen[k] = arr.Value()
 			for i, x := range k.vals {
 				_ = arr.Set(strconv.Itoa(i), walk(x))
 			}
 			return arr.Value()
 		case 'd':
-			v := c.realm.NewDate(k.date).Value()
+			v := c.realm().NewDate(k.date).Value()
 			seen[k] = v
 			return v
 		}
-		o := c.realm.NewObject()
+		o := c.realm().NewObject()
 		seen[k] = o.Value()
 		for i, key := range k.keys {
 			_ = o.Set(key, walk(k.vals[i]))
@@ -536,7 +536,7 @@ func isFetchScheme(s string) bool {
 // document and documents with an opaque origin have no Navigation API
 // entries and fire no navigate events.
 func (c *Context) navDisabled() bool {
-	return c.disposed || c.realm == nil || c.worker != nil || (c.fr != nil && c.fr.initialBlank) || c.origin() == "null"
+	return c.disposed || c.realmIfMade == nil || c.worker != nil || (c.fr != nil && c.fr.initialBlank) || c.origin() == "null"
 }
 
 // navEntries returns the entries the Navigation API exposes: the contiguous
@@ -602,14 +602,14 @@ type navFire struct {
 // whether the navigation goes on as usual (false: canceled, or intercepted
 // and committed by commit).
 func (c *Context) fireNavigate(f navFire) bool {
-	if c.navDisabled() || c.native == nil {
+	if c.navDisabled() || c.nativeIfMade == nil {
 		return true
 	}
-	fn, ok := assertFunction(jsGet(c.native, "navFire"))
+	fn, ok := assertFunction(jsGet(c.native(), "navFire"))
 	if !ok {
 		return true
 	}
-	vm := c.realm
+	vm := c.realm()
 	o := vm.NewObject()
 	_ = o.Set("type", js.Str(f.typ))
 	_ = o.Set("url", js.Str(hrefOf(f.url, f.emptyFrag)))
@@ -660,10 +660,10 @@ func (c *Context) fireNavigate(f navFire) bool {
 // same-document navigation": navigation.js resolves the committed promise
 // and fires currententrychange (and dispose at the dropped entries).
 func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*historyEntry) {
-	if c.navDisabled() || c.native == nil {
+	if c.navDisabled() || c.nativeIfMade == nil {
 		return
 	}
-	fn, ok := assertFunction(jsGet(c.native, "navEntriesChanged"))
+	fn, ok := assertFunction(jsGet(c.native(), "navEntriesChanged"))
 	if !ok {
 		return
 	}
@@ -675,7 +675,7 @@ func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*
 	if from != nil {
 		fromInfo = c.navEntryInfo(from)
 	}
-	if _, err := fn(js.Undefined, js.Str(typ), fromInfo, toValue(c.realm, ids).Object().Value()); err != nil {
+	if _, err := fn(js.Undefined, js.Str(typ), fromInfo, toValue(c.realm(), ids).Object().Value()); err != nil {
 		c.reportException(err)
 	}
 }
@@ -683,10 +683,10 @@ func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*
 // navAbortOngoing aborts the ongoing navigate event, if any ("inform the
 // navigation API about aborting navigation").
 func (c *Context) navAbortOngoing() {
-	if c.navDisabled() || c.native == nil {
+	if c.navDisabled() || c.nativeIfMade == nil {
 		return
 	}
-	if fn, ok := assertFunction(jsGet(c.native, "navAbortOngoing")); ok {
+	if fn, ok := assertFunction(jsGet(c.native(), "navAbortOngoing")); ok {
 		if _, err := fn(js.Undefined); err != nil {
 			c.reportException(err)
 		}
@@ -694,7 +694,7 @@ func (c *Context) navAbortOngoing() {
 }
 
 func (c *Context) navEntryInfo(e *historyEntry) js.Value {
-	o := c.realm.NewObject()
+	o := c.realm().NewObject()
 	_ = o.Set("id", js.Str(e.id))
 	_ = o.Set("key", js.Str(e.key))
 	_ = o.Set("url", js.Str(e.href()))
@@ -793,20 +793,19 @@ func (c *Context) queueJavascriptURL(req *navRequest) {
 	}
 	raw := strings.TrimPrefix(req.url.String(), req.url.Scheme+":")
 	code := percentDecode(raw)
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !c.fullyActive() {
-			return js.Undefined, nil
+			return
 		}
 		v, err := c.runScriptSource(code, "javascript:")
 		if err != nil || v.IsUndefined() {
-			return js.Undefined, nil
+			return
 		}
 		if s, ok := stringOf(v); ok && c.isTopTraversable() && c.page.ctx == c {
 			u := *c.url
 			c.page.pendingNav = &navRequest{url: &u, content: &s, replace: true, histIndex: -1}
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // percentDecode decodes %XX sequences, leaving invalid ones as they are.
@@ -1150,8 +1149,8 @@ func (c *Context) stopLoading() {
 			}
 		}
 	}
-	if c.native != nil {
-		if fn, ok := assertFunction(jsGet(c.native, "stopRequests")); ok { // netreq.go
+	if c.nativeIfMade != nil {
+		if fn, ok := assertFunction(jsGet(c.native(), "stopRequests")); ok { // netreq.go
 			if _, err := fn(js.Undefined); err != nil {
 				throwErr(err)
 			}
@@ -1166,7 +1165,7 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 	if c.worker != nil {
 		return
 	}
-	vm := c.realm
+	vm := c.realm()
 	find := func(id string) *historyEntry {
 		if c.disposed {
 			return nil

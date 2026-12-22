@@ -198,16 +198,16 @@ func (b *Browser) swNotify(key string, kind string, args ...any) {
 
 func (c *Context) swPost(kind string, args ...any) {
 	c.page.post(func() {
-		if c.disposed || c.native == nil {
+		if c.disposed || c.nativeIfMade == nil {
 			return
 		}
-		fn, ok := assertFunction(jsGet(c.native, "swEvent"))
+		fn, ok := assertFunction(jsGet(c.native(), "swEvent"))
 		if !ok {
 			return
 		}
 		vals := []js.Value{js.Str(kind)}
 		for _, a := range args {
-			vals = append(vals, loadValue(c.realm, a))
+			vals = append(vals, loadValue(c.realm(), a))
 		}
 		_, _ = c.Call(fn, js.Undefined, vals...)
 	})
@@ -219,11 +219,14 @@ func (c *Context) swPost(kind string, args ...any) {
 // page sees the old controller, though its requests already go to v.
 func (c *Context) swControllerChange(v *swVersion) {
 	c.page.post(func() {
-		if c.disposed || c.native == nil {
+		if c.disposed {
 			return
 		}
 		c.swControllerSeen = v
-		if fn, ok := assertFunction(jsGet(c.native, "swEvent")); ok {
+		if c.nativeIfMade == nil {
+			return
+		}
+		if fn, ok := assertFunction(jsGet(c.native(), "swEvent")); ok {
 			_, _ = c.Call(fn, js.Undefined, js.Str("controllerchange"), js.Number(float64(v.id)))
 		}
 	})
@@ -250,8 +253,8 @@ func (b *Browser) swSetState(v *swVersion, state string) {
 		seen[x] = true
 		x.host.post(func() {
 			if c := x.ctx; c != nil && !c.disposed {
-				if fn, ok := assertFunction(jsGet(c.native, "swDispatch")); ok {
-					_, _ = c.Call(fn, js.Undefined, js.Str("statechange"), js.Number(0), loadValue(c.realm, nobj([]string{"id", "state"}, float64(v.id), state)))
+				if fn, ok := assertFunction(jsGet(c.native(), "swDispatch")); ok {
+					_, _ = c.Call(fn, js.Undefined, js.Str("statechange"), js.Number(0), loadValue(c.realm(), nobj([]string{"id", "state"}, float64(v.id), state)))
 				}
 			}
 		})
@@ -365,12 +368,12 @@ func (b *Browser) swDispatch(v *swVersion, kind string, payload any, timeout tim
 			ch <- swEvent{}
 			return
 		}
-		fn, ok := assertFunction(jsGet(c.native, "swDispatch"))
+		fn, ok := assertFunction(jsGet(c.native(), "swDispatch"))
 		if !ok {
 			ch <- swEvent{}
 			return
 		}
-		if _, err := c.Call(fn, js.Undefined, js.Str(kind), js.Number(float64(id)), loadValue(c.realm, payload)); err != nil {
+		if _, err := c.Call(fn, js.Undefined, js.Str(kind), js.Number(float64(id)), loadValue(c.realm(), payload)); err != nil {
 			ch <- swEvent{}
 		}
 	})

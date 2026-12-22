@@ -173,7 +173,7 @@ func TestTabCapture(t *testing.T) {
 		<a href="https://example.com/x" style="position:fixed;top:5px;left:300px;width:50px;height:10px;display:block">fixed</a>`
 	tab := NewTab(b, v, browser.Window{}, 400, 300, 2, false, dataURL(page))
 	defer tab.Close()
-	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 0 })
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 1900 })
 	tab.ScrollTo(0, 500, 1)
 	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 500 })
 

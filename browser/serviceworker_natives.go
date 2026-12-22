@@ -12,7 +12,7 @@ import (
 // objects (their state lives in the browser's registry); in a service
 // worker's realm, its global scope's members.
 func (c *Context) installServiceWorkerNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	b := c.page.b
 	set := func(name string, f js.Func) { _ = n.Set(name, newFn(vm, name, f)) }
 	b.sw.mu.Lock()
@@ -278,8 +278,8 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 			if v.ctx == nil || v.ctx.disposed {
 				return
 			}
-			if fn, ok := assertFunction(jsGet(v.ctx.native, "swDispatch")); ok {
-				_, _ = v.ctx.Call(fn, js.Undefined, js.Str("message"), js.Number(0), loadValue(v.ctx.realm, nobj([]string{"data", "origin", "client"}, data, origin, info)))
+			if fn, ok := assertFunction(jsGet(v.ctx.native(), "swDispatch")); ok {
+				_, _ = v.ctx.Call(fn, js.Undefined, js.Str("message"), js.Number(0), loadValue(v.ctx.realm(), nobj([]string{"data", "origin", "client"}, data, origin, info)))
 			}
 		})
 		return js.Undefined, nil
@@ -289,7 +289,7 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 // installServiceWorkerScopeNatives adds the helpers of a service worker's
 // realm (ServiceWorkerGlobalScope).
 func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string, js.Func), promise func(func() (any, error)) js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	b := c.page.b
 	v := c.worker.service
 	set("swSelf", func(*js.Call) (js.Value, error) {
@@ -419,10 +419,10 @@ func (c *Context) swRegisterURLs(scriptArg string, scopeArg js.Value) (*url.URL,
 func (c *Context) swErrorValue(err error) js.Value {
 	e, ok := err.(*swError)
 	if !ok {
-		return c.realm.NewError(js.KindTypeError, err.Error()).Value()
+		return c.realm().NewError(js.KindTypeError, err.Error()).Value()
 	}
 	if e.name == "TypeError" {
-		return c.realm.NewError(js.KindTypeError, e.msg).Value()
+		return c.realm().NewError(js.KindTypeError, e.msg).Value()
 	}
 	return c.domExceptionValue(e.name, e.msg)
 }

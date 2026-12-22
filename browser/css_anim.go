@@ -1215,7 +1215,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 }
 
 func (c *Context) cssAnimTimer(an *cssAnimation, ms float64, fn func()) {
-	f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		an.timer = 0
 		fn()
 		return js.Undefined, nil
@@ -1535,7 +1535,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 	if c.readyState == "loading" {
 		// the first styles once the document is parsed
 		a.flushing = true
-		f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+		f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 			c.cssTransFlush(a)
 			return js.Undefined, nil
 		})
@@ -1768,7 +1768,7 @@ func (c *Context) cssTransSchedule(n *html.Node, t *cssTransition) {
 			c.cssTransEvent(n, "transitionend", t.prop, t.duration/1000)
 		}
 	}
-	f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		t.timer = 0
 		fire()
 		if a := c.css.anim; a.trans[n][t.prop] == t {
@@ -1796,7 +1796,7 @@ func (c *Context) cssTransCancel(n *html.Node, prop string) {
 	}
 	if t.run {
 		elapsed := math.Max(0, c.now()-t.start) / 1000
-		f := newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+		f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 			c.cssTransEvent(n, "transitioncancel", prop, elapsed)
 			return js.Undefined, nil
 		})
@@ -1899,7 +1899,7 @@ func (a *cssAnimState) cssWebIndex(w *cssWebAnim, old *html.Node) {
 func (c *Context) installAnimNatives(nat *js.Object) {
 	// animSync(anim, target, pseudo, frames, timing, startTime, holdTime,
 	// rate): the animation's effect now; a null target removes it.
-	_ = nat.Set("animSync", newFn(c.realm, "animSync", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animSync", newFn(c.realm(), "animSync", func(call *js.Call) (js.Value, error) {
 		obj, ok := asObj(call.Arg(0))
 		if !ok {
 			return js.Undefined, nil
@@ -1954,7 +1954,7 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 	}))
 	// animValues(anim): the property values of an animation's effect now
 	// (commitStyles), as [name, value] pairs.
-	_ = nat.Set("animValues", newFn(c.realm, "animValues", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animValues", newFn(c.realm(), "animValues", func(call *js.Call) (js.Value, error) {
 		obj, ok := asObj(call.Arg(0))
 		a := c.cssAnims()
 		var pairs []js.Value
@@ -1982,18 +1982,18 @@ func (c *Context) installAnimNatives(nat *js.Object) {
 			}
 			sort.Strings(names)
 			for _, k := range names {
-				pairs = append(pairs, c.realm.NewArray(js.Str(k), js.Str(vals[k])).Value())
+				pairs = append(pairs, c.realm().NewArray(js.Str(k), js.Str(vals[k])).Value())
 			}
 		}
-		return c.realm.NewArray(pairs...).Value(), nil
+		return c.realm().NewArray(pairs...).Value(), nil
 	}))
 	// animNow(): the document timeline's time, the current frame's.
-	_ = nat.Set("animNow", newFn(c.realm, "animNow", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("animNow", newFn(c.realm(), "animNow", func(call *js.Call) (js.Value, error) {
 		return js.Number(c.cssAnimFrame()), nil
 	}))
 	// easingAt(easing, p, before): an easing function's output; NaN for
 	// an invalid easing.
-	_ = nat.Set("easingAt", newFn(c.realm, "easingAt", func(call *js.Call) (js.Value, error) {
+	_ = nat.Set("easingAt", newFn(c.realm(), "easingAt", func(call *js.Call) (js.Value, error) {
 		e, ok := cssParseEasing(call.String(0))
 		if !ok {
 			return js.Number(math.NaN()), nil

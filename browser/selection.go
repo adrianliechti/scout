@@ -58,12 +58,12 @@ func (c *Context) setSelection(r *liveRange, obj *js.Object, dir int) {
 // selectionChanged fires selectionchange at the document.
 func (c *Context) selectionChanged() {
 	s := c.docSelection()
-	if s.firing || c.realm == nil {
+	if s.firing || c.realmIfMade == nil {
 		return
 	}
 	s.firing = true
 	defer func() { s.firing = false }()
-	c.dispatchSimple(c.wrap(c.doc), "selectionchange", false, false)
+	c.fire(c.doc, "selectionchange", false, false)
 }
 
 // collapseSelection collapses the selection to (n, off).
@@ -496,7 +496,7 @@ func (c *Context) modifySelection(alter, direction, gran string) {
 // Bindings
 
 func (c *Context) installSelection() {
-	vm := c.realm
+	vm := c.realm()
 	rs := c.rangeReg()
 	sel := c.defineClass("Selection", nil, nil)
 	rs.selCls = sel
@@ -804,8 +804,8 @@ func (c *Context) installSelection() {
 	c.selSetLength(rs.rangeCls.proto, "createContextualFragment", 1)
 
 	getSelection := func(call *js.Call) (js.Value, error) { return object(), nil }
-	_ = c.window.Set("getSelection", newFn(vm, "getSelection", getSelection))
-	if doc := c.classes["Document"]; doc != nil {
+	_ = c.window().Set("getSelection", newFn(vm, "getSelection", getSelection))
+	if doc := c.classes()["Document"]; doc != nil {
 		doc.method("getSelection", func(call *js.Call) (js.Value, error) {
 			if c.thisNode(call.This()) != c.doc {
 				return js.Null, nil

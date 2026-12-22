@@ -130,7 +130,7 @@ func (c *Context) runCommand(button *html.Node) bool {
 		if v, ok := getAttr(button, "value"); ok {
 			result = &v
 		}
-		if command == "request-close" && !c.dispatchSimple(c.wrap(target), "cancel", false, true) {
+		if command == "request-close" && !c.fire(target, "cancel", false, true) {
 			break
 		}
 		c.closeDialog(target, result)

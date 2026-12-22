@@ -58,7 +58,7 @@ func (c *Context) documentOpen(d *html.Node) {
 // eraseListeners removes the event listeners and handlers of the window,
 // the document and its shadow-including descendants (document.open()).
 func (c *Context) eraseListeners() {
-	objs := []*js.Object{c.window}
+	objs := []*js.Object{c.window()}
 	c.walkShadowIncluding(c.doc, func(n *html.Node) {
 		if o := c.wrappers[n]; o != nil {
 			objs = append(objs, o)
@@ -121,7 +121,9 @@ func (c *Context) finishScriptParser() {
 	c.runDeferred(s.lp.sp.deferred, func() {
 		if c.firingLoad > 0 || c.muteIframeLoad {
 			// Closed from a load handler: no nested load event.
-			c.dispatchSimple(c.wrap(c.doc), "DOMContentLoaded", true, false)
+			c.markTiming("domContentLoadedEventStart")
+			c.fire(c.doc, "DOMContentLoaded", true, false)
+			c.markTiming("domContentLoadedEventEnd")
 			c.setReadyState("complete")
 			return
 		}

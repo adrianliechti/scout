@@ -139,7 +139,7 @@ type pqBoth struct {
 var pqSerialized = []byte("\xffPQ:")
 
 func (c *Context) installWebCryptoPQ(set func(string, func(*js.Call) (js.Value, error)), ab func([]byte) js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	opErr := func(msg string) { c.throwDOM("OperationError", msg) }
 	dataErr := func(msg string) { c.throwDOM("DataError", msg) }
 	arg := func(call *js.Call, i int) []byte { return wcBytes(call.Arg(i)) }

@@ -85,10 +85,9 @@ func (c *Context) closeDialog(d *html.Node, result *string) {
 			c.focusTo(prev, false)
 		}
 	}
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
-		c.dispatchSimple(c.wrap(d), "close", false, false)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	c.queueTask(0, func() {
+		c.fire(d, "close", false, false)
+	})
 }
 
 // isShadowIncludingAncestor reports whether a is a shadow-including
@@ -138,7 +137,7 @@ func (c *Context) installHTMLDialog(dialog *class) {
 		if !hasAttr(n, "open") {
 			return js.Undefined, nil
 		}
-		if !c.dispatchSimple(c.wrap(n), "cancel", false, true) {
+		if !c.fire(n, "cancel", false, true) {
 			return js.Undefined, nil
 		}
 		return closeWith(call)

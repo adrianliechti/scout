@@ -1350,7 +1350,7 @@ func isIdentCodePoint(r rune, first bool) bool {
 
 // installURLNatives adds the URL helpers to the native object N.
 func (c *Context) installURLNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	_ = n.Set("parseURL", newFn(vm, "parseURL", func(call *js.Call) (js.Value, error) {
 		var base *wURL
 		if b := call.Arg(1); !b.IsUndefined() {

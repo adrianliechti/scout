@@ -188,7 +188,7 @@ func (c *Context) installElementInternals(he *class) {
 	ei.getter("states", func(this js.Value) (js.Value, error) {
 		st := c.internalsOf(this)
 		if st.states == nil {
-			if mk, ok := assertFunction(jsGet(c.native, "newCustomStateSet")); ok {
+			if mk, ok := assertFunction(jsGet(c.native(), "newCustomStateSet")); ok {
 				v, err := mk(js.Undefined)
 				if err != nil {
 					return js.Undefined, err
@@ -222,7 +222,7 @@ func (c *Context) installElementInternals(he *class) {
 // installCustomStateNatives adds N.customStatesChanged, which a
 // CustomStateSet calls when its states change: :state() reads them.
 func (c *Context) installCustomStateNatives(n *js.Object) {
-	_ = n.Set("customStatesChanged", newFn(c.realm, "customStatesChanged", func(*js.Call) (js.Value, error) {
+	_ = n.Set("customStatesChanged", newFn(c.realm(), "customStatesChanged", func(*js.Call) (js.Value, error) {
 		c.elemStateVersion++ // cssElemStateFingerprint
 		return js.Undefined, nil
 	}))
@@ -233,7 +233,7 @@ func (c *Context) hasCustomState(n *html.Node, name string) bool {
 	if st == nil || st.states == nil {
 		return false
 	}
-	has, ok := assertFunction(jsGet(c.native, "customStateHas"))
+	has, ok := assertFunction(jsGet(c.native(), "customStateHas"))
 	if !ok {
 		return false
 	}
@@ -249,12 +249,12 @@ func (c *Context) parentOrHost(n *html.Node) *html.Node {
 }
 
 func (c *Context) isFormDataLike(o *js.Object) bool {
-	fd := jsGet(c.realm.Global(), "FormData")
+	fd := jsGet(c.realm().Global(), "FormData")
 	return !fd.IsUndefined() && c.instanceOf(o, fd)
 }
 
 func (c *Context) isBlobLike(o *js.Object) bool {
-	b := jsGet(c.realm.Global(), "Blob")
+	b := jsGet(c.realm().Global(), "Blob")
 	return !b.IsUndefined() && c.instanceOf(o, b)
 }
 
@@ -277,7 +277,7 @@ func (c *Context) instanceOf(o *js.Object, ctor js.Value) bool {
 
 // copyFormData snapshots a FormData's entries as an array of [name, value].
 func (c *Context) copyFormData(o *js.Object) js.Value {
-	entries, ok := assertFunction(jsGet(jsGet(c.realm.Global(), "Array").Object(), "from"))
+	entries, ok := assertFunction(jsGet(jsGet(c.realm().Global(), "Array").Object(), "from"))
 	if !ok {
 		return js.Undefined
 	}

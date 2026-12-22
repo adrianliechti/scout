@@ -65,7 +65,7 @@ func (c *Context) cancelFrame(id int) {
 // the next one.
 func (c *Context) queueFrame(after time.Time) {
 	r := &c.rendering
-	if c.disposed || c.realm == nil || c.page.hidden.Load() && c.worker == nil {
+	if c.disposed || c.realmIfMade == nil || c.page.hidden.Load() && c.worker == nil {
 		return // (SetVisible queues it)
 	}
 	t := time.Now()
@@ -90,7 +90,7 @@ func (c *Context) queueFrame(after time.Time) {
 func (c *Context) runFrame() {
 	r := &c.rendering
 	r.timer = 0
-	if c.disposed || c.realm == nil || c.page.hidden.Load() && c.worker == nil {
+	if c.disposed || c.realmIfMade == nil || c.page.hidden.Load() && c.worker == nil {
 		return
 	}
 	if c.worker == nil && c.renderBlocked() { // render_blocking.go
@@ -115,7 +115,7 @@ func (c *Context) runFrame() {
 				break
 			}
 			r.running[i].fn = nil
-			_, _ = c.Call(fn, c.window.Value(), now)
+			_, _ = c.Call(fn, c.window().Value(), now)
 		}
 		if c.page.pendingNav != nil { // the rest wait for a frame, should the navigation not happen
 			var rest []frameRequest
@@ -190,19 +190,19 @@ func (p *Page) setHidden(hidden bool) {
 		}
 	}
 	for _, c := range docs {
-		if c.disposed || c.realm == nil {
+		if c.disposed || c.realmIfMade == nil {
 			continue
 		}
 		if hidden { // (the user left the tab)
-			c.dispatchSimple(c.window.Value(), "blur", false, false)
+			c.fireWindow("blur", false, false)
 		}
 		if fn := c.helper("visibilityChanged"); fn != nil { // perf.js
 			_, _ = c.Call(fn, js.Undefined)
 		}
 		// (it bubbles to the window)
-		c.dispatchSimple(c.wrap(c.doc), "visibilitychange", true, false)
+		c.fire(c.doc, "visibilitychange", true, false)
 		if !hidden && !c.disposed {
-			c.dispatchSimple(c.window.Value(), "focus", false, false)
+			c.fireWindow("focus", false, false)
 		}
 	}
 	if hidden {

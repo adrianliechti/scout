@@ -615,7 +615,7 @@ func (c *Context) imgSettleDecodes(st *imgState, ok bool) {
 // (ok) or error. The document's load event waits for it.
 func (c *Context) imgQueue(n *html.Node, gen int, ok bool) {
 	delayed := c.delayLoad()
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if delayed {
 			defer c.undelayLoad()
 		}
@@ -626,8 +626,7 @@ func (c *Context) imgQueue(n *html.Node, gen int, ok bool) {
 			}
 			c.imgSettle(n, gen, ok, w, h)
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // imgSettle completes request gen of n, unless a newer one replaced it.
@@ -648,7 +647,7 @@ func (c *Context) imgSettle(n *html.Node, gen int, ok bool, w, h int) {
 	if ok {
 		typ = "load"
 	}
-	c.dispatchSimple(c.wrap(n), typ, false, false)
+	c.fire(n, typ, false, false)
 }
 
 var (
@@ -960,7 +959,7 @@ func (c *Context) imgInserted(parent *html.Node, added []*html.Node) {
 // installHTMLImage defines the request-dependent members of
 // HTMLImageElement.
 func (c *Context) installHTMLImage(img *class) {
-	vm := c.realm
+	vm := c.realm()
 	state := func(this js.Value) (*html.Node, *imgState) {
 		n := c.thisElement(this)
 		return n, c.hstate().img[n]

@@ -150,12 +150,12 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 	if n == nil || n.Type != html.ElementNode || !isTag(n, "input") || !strings.EqualFold(attr(n, "type"), "file") {
 		return errors.New("Node is not a file input element")
 	}
-	mkFile, ok1 := assertFunction(jsGet(c.native, "makeFile"))
-	mkList, ok2 := assertFunction(jsGet(c.native, "makeFileList"))
+	mkFile, ok1 := assertFunction(jsGet(c.native(), "makeFile"))
+	mkList, ok2 := assertFunction(jsGet(c.native(), "makeFileList"))
 	if !ok1 || !ok2 {
 		return errors.New("file inputs are not supported")
 	}
-	vm := c.realm
+	vm := c.realm()
 	var list []js.Value
 	if add {
 		if old, ok := c.hstate().files[n]; ok {

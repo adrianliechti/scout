@@ -587,7 +587,7 @@ func anyRequired(nodes []*html.Node) bool {
 var emailRe = mustRe(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$`)
 
 func (c *Context) jsRegexMatch(pattern, s string) bool {
-	re, err := jsConstruct(jsGet(c.realm.Global(), "RegExp"), js.Str(pattern), js.Str("v"))
+	re, err := jsConstruct(jsGet(c.realm().Global(), "RegExp"), js.Str(pattern), js.Str("v"))
 	if err != nil {
 		return true
 	}
@@ -647,7 +647,7 @@ func (c *Context) checkValidity(n *html.Node) bool {
 	if !c.willValidate(n) || c.validityOf(n).valid() {
 		return true
 	}
-	c.dispatchSimple(c.wrap(n), "invalid", false, true)
+	c.fire(n, "invalid", false, true)
 	return false
 }
 
@@ -660,7 +660,7 @@ func (c *Context) validityObject(n *html.Node) js.Value {
 	if o := c.validityObjs[n]; o != nil {
 		return o.Value()
 	}
-	o := c.classes["ValidityState"].instance()
+	o := c.classes()["ValidityState"].instance()
 	c.validityObjs[n] = o
 	c.validityNodes[o] = n
 	return o.Value()
@@ -1169,7 +1169,7 @@ func (c *Context) formEncoding(form *html.Node) string {
 // formdata event (fetch.js): files carry their names, types and bytes.
 // ok is false when the form is already constructing one.
 func (c *Context) submissionEntries(form, submitter *html.Node, charset string) ([]formEntry, bool) {
-	fn, ok := assertFunction(jsGet(c.native, "formSubmissionEntries"))
+	fn, ok := assertFunction(jsGet(c.native(), "formSubmissionEntries"))
 	if !ok {
 		return c.formEntryList(form, submitter, charset), true
 	}
@@ -1281,7 +1281,7 @@ func (c *Context) resetForm(form *html.Node) {
 		return
 	}
 	hs.resetting[form] = true
-	ok := c.dispatchSimple(c.wrap(form), "reset", true, true)
+	ok := c.fire(form, "reset", true, true)
 	delete(hs.resetting, form)
 	if !ok {
 		return
@@ -1314,12 +1314,12 @@ func (c *Context) resetForm(form *html.Node) {
 // Bindings
 
 func (c *Context) installFormElements() {
-	vm := c.realm
+	vm := c.realm()
 	c.installValidityState()
 	controls := []string{"HTMLInputElement", "HTMLTextAreaElement", "HTMLSelectElement", "HTMLButtonElement",
 		"HTMLFieldSetElement", "HTMLOutputElement", "HTMLObjectElement"}
 	for _, name := range controls {
-		cl := c.classes[name]
+		cl := c.classes()[name]
 		cl.getter("form", func(this js.Value) (js.Value, error) { return c.wrap(c.formOwner(c.thisElement(this))), nil })
 		cl.getter("validity", func(this js.Value) (js.Value, error) { return c.validityObject(c.thisElement(this)), nil })
 		cl.getter("willValidate", func(this js.Value) (js.Value, error) { return js.Bool(c.willValidate(c.thisElement(this))), nil })
@@ -1348,7 +1348,7 @@ func (c *Context) installFormElements() {
 		}
 	}
 	for _, name := range []string{"HTMLInputElement", "HTMLButtonElement"} {
-		cl := c.classes[name]
+		cl := c.classes()[name]
 		c.reflectURL(cl, "formAction", "formaction")
 		c.reflectString(cl, "formEnctype", "formenctype")
 		c.reflectString(cl, "formMethod", "formmethod")
@@ -1357,7 +1357,7 @@ func (c *Context) installFormElements() {
 	}
 
 	// <input>
-	input := c.classes["HTMLInputElement"]
+	input := c.classes()["HTMLInputElement"]
 	input.accessor("type", func(this js.Value) (js.Value, error) { return js.Str(inputType(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setAttribute(c.thisElement(this), "type", toStr(v))
@@ -1421,7 +1421,7 @@ func (c *Context) installFormElements() {
 			return l.list, nil
 		}
 		var l js.Value = js.Null
-		if mk, ok := assertFunction(jsGet(c.native, "makeFileList")); ok {
+		if mk, ok := assertFunction(jsGet(c.native(), "makeFileList")); ok {
 			if v, err := mk(js.Undefined, vm.NewArray().Value()); err == nil {
 				l = v
 			}
@@ -1462,7 +1462,7 @@ func (c *Context) installFormElements() {
 	})
 
 	// <textarea>
-	ta := c.classes["HTMLTextAreaElement"]
+	ta := c.classes()["HTMLTextAreaElement"]
 	ta.accessor("value", func(this js.Value) (js.Value, error) { return js.Str(c.controlValue(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setControlValue(c.thisElement(this), htmlString(v))
@@ -1490,7 +1490,7 @@ func (c *Context) installFormElements() {
 	c.installSelectionAPI(ta)
 
 	// <select>
-	sel := c.classes["HTMLSelectElement"]
+	sel := c.classes()["HTMLSelectElement"]
 	sel.accessor("value", func(this js.Value) (js.Value, error) { return js.Str(c.controlValue(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setControlValue(c.thisElement(this), htmlString(v))
@@ -1580,7 +1580,7 @@ func (c *Context) installFormElements() {
 		return js.Undefined, nil
 	})
 	sel.method("showPicker", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
-	oc := c.classes["HTMLOptionsCollection"]
+	oc := c.classes()["HTMLOptionsCollection"]
 	ownerOf := func(this js.Value) *html.Node {
 		o, _ := asObj(this)
 		if n := c.optionListOwner[o]; n != nil {
@@ -1609,7 +1609,7 @@ func (c *Context) installFormElements() {
 		})
 
 	// <option>
-	opt := c.classes["HTMLOptionElement"]
+	opt := c.classes()["HTMLOptionElement"]
 	opt.accessor("value", func(this js.Value) (js.Value, error) { return js.Str(c.optionValue(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setAttribute(c.thisElement(this), "value", toStr(v))
@@ -1654,27 +1654,27 @@ func (c *Context) installFormElements() {
 		}
 		return js.Null, nil
 	})
-	og := c.classes["HTMLOptGroupElement"]
+	og := c.classes()["HTMLOptGroupElement"]
 	c.reflectBool(og, "disabled", "disabled")
 	c.reflectString(og, "label", "label")
-	dl := c.classes["HTMLDataListElement"]
+	dl := c.classes()["HTMLDataListElement"]
 	dl.getter("options", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		return c.liveCollection(func() []*html.Node { return findAll(n, func(x *html.Node) bool { return isTag(x, "option") }) }), nil
 	})
 
 	// <button>
-	btn := c.classes["HTMLButtonElement"]
+	btn := c.classes()["HTMLButtonElement"]
 	c.installButtonCommands(btn) // type, command, commandForElement (commands.go)
 	c.reflectString(btn, "value", "value")
 	// PopoverInvokerElement
-	for _, cl := range []*class{btn, c.classes["HTMLInputElement"]} {
+	for _, cl := range []*class{btn, c.classes()["HTMLInputElement"]} {
 		c.reflectElement(cl, "popoverTargetElement", "popovertarget") // popover.go
 		c.reflectEnum(cl, "popoverTargetAction", "popovertargetaction", []string{"toggle", "show", "hide"}, "toggle", "toggle")
 	}
 
 	// <form>
-	form := c.classes["HTMLFormElement"]
+	form := c.classes()["HTMLFormElement"]
 	form.accessor("action", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		if v, ok := getAttr(n, "action"); ok && v != "" {
@@ -1746,7 +1746,7 @@ func (c *Context) installFormElements() {
 	}
 
 	// <label>
-	label := c.classes["HTMLLabelElement"]
+	label := c.classes()["HTMLLabelElement"]
 	c.reflectString(label, "htmlFor", "for")
 	label.getter("control", func(this js.Value) (js.Value, error) { return c.wrap(c.labelControl(c.thisElement(this))), nil })
 	label.getter("form", func(this js.Value) (js.Value, error) {
@@ -1755,7 +1755,7 @@ func (c *Context) installFormElements() {
 		}
 		return js.Null, nil
 	})
-	fs := c.classes["HTMLFieldSetElement"]
+	fs := c.classes()["HTMLFieldSetElement"]
 	fs.getter("type", func(this js.Value) (js.Value, error) { return js.Str("fieldset"), nil })
 	fs.getter("elements", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
@@ -1772,14 +1772,14 @@ func (c *Context) installFormElements() {
 		hs.fieldsetLists[o] = v
 		return v, nil
 	})
-	c.classes["HTMLLegendElement"].getter("form", func(this js.Value) (js.Value, error) {
+	c.classes()["HTMLLegendElement"].getter("form", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		if p := n.Parent; p != nil && isTag(p, "fieldset") {
 			return c.wrap(c.formOwner(p)), nil
 		}
 		return js.Null, nil
 	})
-	out := c.classes["HTMLOutputElement"]
+	out := c.classes()["HTMLOutputElement"]
 	out.accessor("value", func(this js.Value) (js.Value, error) { return js.Str(textContent(c.thisElement(this))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setTextContent(c.thisElement(this), toStr(v))

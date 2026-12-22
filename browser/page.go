@@ -1035,8 +1035,8 @@ func (p *Page) runTask(fn func()) {
 			p.jsDepth = 0
 			if c != nil {
 				c.depth = 0
-				if c.realm != nil {
-					c.realm.Runtime().ClearInterrupt()
+				if c.realmIfMade != nil {
+					c.realm().Runtime().ClearInterrupt()
 				}
 			}
 			p.emit(ExceptionEvent{Context: c, Message: fmt.Sprintf("internal error: %v", r), Stack: stack})
@@ -1054,7 +1054,7 @@ func (p *Page) endOfTask() {
 	if p.rt == nil || p.jsDepth > 0 || !p.rt.HasPendingJobs() {
 		return
 	}
-	if c := p.ctx; c != nil && !c.disposed && c.realm != nil {
+	if c := p.ctx; c != nil && !c.disposed && c.realmIfMade != nil {
 		c.microtaskCheckpoint()
 	}
 }

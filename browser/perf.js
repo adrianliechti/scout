@@ -212,33 +212,10 @@
   // "happened" markers for the legacy PerformanceTiming view (0 = not yet).
   const happened = new Set(['fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd',
     'requestStart', 'responseStart', 'responseEnd', 'domLoading']);
-  const mark = (name) => { nav[name] = nowMs(); happened.add(name); };
-  if (isWindow && G.document && typeof G.addEventListener === 'function') {
-    const doc = G.document;
-    doc.addEventListener('readystatechange', () => {
-      if (doc.readyState === 'interactive' && !nav.domInteractive) mark('domInteractive');
-      if (doc.readyState === 'complete' && !nav.domComplete) {
-        if (!happened.has('domContentLoadedEventEnd') && happened.has('domContentLoadedEventStart')) mark('domContentLoadedEventEnd');
-        mark('domComplete');
-      }
-    });
-    G.addEventListener('DOMContentLoaded', (e) => {
-      if (e.target !== doc || happened.has('domContentLoadedEventStart')) return;
-      if (!happened.has('domInteractive')) mark('domInteractive');
-      mark('domContentLoadedEventStart');
-    }, true);
-    G.addEventListener('DOMContentLoaded', (e) => {
-      if (e.target === doc && !happened.has('domContentLoadedEventEnd')) mark('domContentLoadedEventEnd');
-    });
-    G.addEventListener('load', (e) => {
-      if (e.target !== doc && e.target !== G) return;
-      if (happened.has('loadEventStart')) return;
-      if (!happened.has('domComplete')) mark('domComplete');
-      mark('loadEventStart');
-      setTimeout_(() => { if (!happened.has('loadEventEnd')) mark('loadEventEnd'); }, 0);
-    });
-    // Called by Go right after the load event's dispatch (perf_nav.go).
-    N.loadEventEnded = () => { if (happened.has('loadEventStart') && !happened.has('loadEventEnd')) mark('loadEventEnd'); };
+  // The document's milestones, as Go passes them (perf_nav.go).
+  if (isWindow) {
+    N.timingMark = (name, at) => { nav[name] = at; happened.add(name); };
+    N.timingMarks();
   }
 
   // ---------------------------------------------------------------- legacy timing

@@ -76,7 +76,7 @@ func (c *Context) resetOutput(n *html.Node) {
 // legacyFactory defines a legacy factory function (new Image(), new
 // Option(), new Audio()) creating elements with the given prototype.
 func (c *Context) legacyFactory(name string, proto *js.Object, build func(call *js.Call) *html.Node) {
-	vm := c.realm
+	vm := c.realm()
 	create := newFn(vm, "", func(call *js.Call) (js.Value, error) {
 		return c.wrap(build(call)), nil
 	})
@@ -97,7 +97,7 @@ func (c *Context) legacyFactory(name string, proto *js.Object, build func(call *
 	}
 	ctor := v.Object()
 	_ = defineData(ctor, "prototype", proto.Value(), false, false, false)
-	_ = defineData(c.window, name, ctor.Value(), true, true, false)
+	_ = defineData(c.window(), name, ctor.Value(), true, true, false)
 }
 
 // installHTMLElementsExtra completes the HTML element interfaces. It runs

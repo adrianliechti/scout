@@ -182,7 +182,7 @@ func (c *Context) linkConnected(n *html.Node) {
 	d := c.delayLoad()
 	fire := func(typ string) {
 		if !c.disposed {
-			c.dispatchSimple(c.wrap(n), typ, false, false)
+			c.fire(n, typ, false, false)
 		}
 		if d {
 			c.undelayLoad()
@@ -604,7 +604,9 @@ func (c *Context) afterParsing() {
 	} else if c.url != nil && (c.url.EscapedFragment() != "" || c.emptyFragment) {
 		c.scrollToFragment()
 	}
-	c.dispatchSimple(c.wrap(c.doc), "DOMContentLoaded", true, false)
+	c.markTiming("domContentLoadedEventStart")
+	c.fire(c.doc, "DOMContentLoaded", true, false)
+	c.markTiming("domContentLoadedEventEnd")
 	c.page.emit(LifecycleEvent{Name: "DOMContentLoaded", LoaderID: c.loaderID})
 	c.emitFrame(FrameDOMContentLoaded)
 	if c.disposed {
@@ -617,11 +619,16 @@ func (c *Context) afterParsing() {
 		c.firingLoad++
 		defer func() { c.firingLoad-- }()
 		c.setReadyState("complete")
-		c.dispatchWithTargetOverride(c.newEventObject("Event", "load", false, false)) // target: the document
-		c.navTimingMark("loadEventEnded")                                             // perf_nav.go
-		ev := c.newEventObject("PageTransitionEvent", "pageshow", false, false)
-		c.setEventField(ev, "persisted", false)
-		c.dispatch(c.window, ev)
+		c.markTiming("loadEventStart")
+		if !c.unheard() {
+			c.dispatchWithTargetOverride(c.newEventObject("Event", "load", false, false)) // target: the document
+		}
+		c.markTiming("loadEventEnd")
+		if !c.unheard() {
+			ev := c.newEventObject("PageTransitionEvent", "pageshow", false, false)
+			c.setEventField(ev, "persisted", false)
+			c.dispatch(c.window(), ev)
+		}
 		c.emitFrame(FrameLoaded)
 		c.page.onDocumentLoaded(c)
 		c.startRefresh()
@@ -794,7 +801,7 @@ func (c *Context) queueScriptError(n *html.Node) {
 	d := c.delayLoad()
 	c.page.post(func() {
 		if !c.disposed {
-			c.dispatchSimple(c.wrap(n), "error", false, false)
+			c.fire(n, "error", false, false)
 		}
 		if d {
 			c.undelayLoad()
@@ -892,7 +899,13 @@ func (c *Context) microtaskCheckpoint() {
 
 func (c *Context) setReadyState(s string) {
 	c.readyState = s
-	c.dispatchSimple(c.wrap(c.doc), "readystatechange", false, false)
+	switch s {
+	case "interactive":
+		c.markTiming("domInteractive")
+	case "complete":
+		c.markTiming("domComplete")
+	}
+	c.fire(c.doc, "readystatechange", false, false)
 }
 
 // executeScript implements "execute the script element".
@@ -911,7 +924,7 @@ func (c *Context) executeScript(r *scriptRun) {
 		<-r.fetch.done
 		if r.fetch.err != nil {
 			c.page.log.Debug("script failed", "url", r.fetch.url.String(), "err", r.fetch.err)
-			c.dispatchSimple(c.wrap(n), "error", false, false)
+			c.fire(n, "error", false, false)
 			return
 		}
 		code, name, srcURL = c.externalScriptText(r), r.fetch.url.String(), r.fetch.url // encoding.go
@@ -951,7 +964,7 @@ func (c *Context) executeScript(r *scriptRun) {
 	}
 	c.currentScript = prev
 	if r.external && !c.disposed {
-		c.dispatchSimple(c.wrap(n), "load", false, false)
+		c.fire(n, "load", false, false)
 	}
 }
 
@@ -985,7 +998,7 @@ func (c *Context) executeScriptElement(n *html.Node, f *scriptFetch) {
 		}
 		u, err := c.resolve(src)
 		if err != nil {
-			c.dispatchSimple(c.wrap(n), "error", false, false)
+			c.fire(n, "error", false, false)
 			return
 		}
 		r.external = true
@@ -1047,7 +1060,7 @@ func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool) 
 		c.setCredentialed(key)
 	}
 	_, _ = c.guard(func() (js.Value, error) {
-		c.realm.LoadModule(key, code, func(ns *js.Object, err error) {
+		c.realm().LoadModule(key, code, func(ns *js.Object, err error) {
 			if err != nil && !c.disposed {
 				c.reportException(err)
 			}
@@ -1062,7 +1075,7 @@ func (c *Context) importMap(spec string) string {
 	if n == nil {
 		return ""
 	}
-	v, err := c.realm.RunScript("", "("+textContent(n)+")")
+	v, err := c.realm().RunScript("", "("+textContent(n)+")")
 	if err != nil {
 		return ""
 	}

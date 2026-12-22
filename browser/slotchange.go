@@ -116,6 +116,6 @@ func (c *Context) fireSlotChanges(slots []*html.Node) {
 		if c.disposed {
 			return
 		}
-		c.dispatchSimple(c.wrap(s), "slotchange", true, false)
+		c.fire(s, "slotchange", true, false)
 	}
 }

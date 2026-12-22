@@ -152,17 +152,17 @@ const idlFixupSource = `(function () {
 // Blob, observers, ...). Each file receives the native helper object.
 func (c *Context) runPolyfill() {
 	c.installEventParents()
-	c.installWebAPIHelpers(c.native)
-	c.installClipboardNatives(c.native)
-	c.installWorkerNatives(c.native)
-	c.installStorageNatives(c.native)       // storage_natives.go
-	c.installServiceWorkerNatives(c.native) // serviceworker_natives.go
-	c.installWasmNatives(c.native)          // wasm_natives.go
-	c.installNavigationNatives(c.native)    // navigation.go
-	c.installCustomStateNatives(c.native)   // internals.go
-	c.installObserverNatives(c.native)      // observe.go
+	c.installWebAPIHelpers(c.native())
+	c.installClipboardNatives(c.native())
+	c.installWorkerNatives(c.native())
+	c.installStorageNatives(c.native())       // storage_natives.go
+	c.installServiceWorkerNatives(c.native()) // serviceworker_natives.go
+	c.installWasmNatives(c.native())          // wasm_natives.go
+	c.installNavigationNatives(c.native())    // navigation.go
+	c.installCustomStateNatives(c.native())   // internals.go
+	c.installObserverNatives(c.native())      // observe.go
 	for _, f := range polyfillPrograms {
-		fn, err := c.realm.Run(f.prg)
+		fn, err := c.realm().Run(f.prg)
 		if err != nil {
 			panic(fmt.Sprintf("%s: %v", f.name, err))
 		}
@@ -170,7 +170,7 @@ func (c *Context) runPolyfill() {
 		if !ok {
 			panic(f.name + ": not a function")
 		}
-		if _, err := call(js.Undefined, c.native.Value()); err != nil {
+		if _, err := call(js.Undefined, c.native().Value()); err != nil {
 			panic(fmt.Sprintf("%s: %v", f.name, err))
 		}
 	}

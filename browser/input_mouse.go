@@ -119,7 +119,7 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 	}
 	c.setMouseCoords(es, e.target, x, y, clickLike)
 	f := es.fields
-	f["view"] = c.window.Value()
+	f["view"] = c.window().Value()
 	f["button"] = js.Int(int64(e.button))
 	f["buttons"] = js.Int(int64(m.Buttons))
 	f["detail"] = js.Int(int64(e.detail))
@@ -177,6 +177,13 @@ func (c *Context) fireMouse(e mouseEv, m MouseInit) bool {
 	}
 	if e.typ == "pointerdown" {
 		c.interactions++ // performance.interactionCount: a tap or click
+	}
+	switch e.typ {
+	case "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave",
+		"pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave", "pointerrawupdate":
+		if c.unheard() {
+			return true
+		}
 	}
 	return c.dispatch(c.wrap(e.target).Object(), c.newMouseEvent(e, m))
 }
@@ -265,7 +272,7 @@ func (c *Context) frameDoc(n *html.Node) (*Context, float64, float64) {
 		return nil, 0, 0
 	}
 	f := c.frameOf(n)
-	if f == nil || f.ctx == nil || f.ctx.disposed || f.ctx.realm == nil || f.ctx.doc == nil {
+	if f == nil || f.ctx == nil || f.ctx.disposed || !f.ctx.hasRealm() || f.ctx.doc == nil {
 		return nil, 0, 0
 	}
 	ox, oy := c.paddingOrigin(n)
@@ -357,7 +364,7 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 // pointerLeft fires the boundary events of the pointer leaving c's
 // document, whether for its parent frame or for the browser controls.
 func (c *Context) pointerLeft(m MouseInit) {
-	if c.disposed || c.realm == nil {
+	if c.disposed || !c.hasRealm() {
 		return
 	}
 	if c.hoverDoc != nil {
@@ -574,7 +581,7 @@ func (c *Context) mouseDownDefault(target *html.Node) {
 	if c.cssProp(target, "user-select") == "none" {
 		return
 	}
-	c.dispatchSimple(c.wrap(target), "selectstart", true, true)
+	c.fire(target, "selectstart", true, true)
 }
 
 // contextMenuOnMouseUp reports whether the context menu opens when the
@@ -878,7 +885,7 @@ func (c *Context) anyCapturing(chain []*html.Node, typ string) bool {
 // cancel (not passive).
 func (c *Context) anyListener(blocking bool, types ...string) bool {
 	top := func(w *Context, o *js.Object) bool {
-		if o == w.window {
+		if o == w.window() {
 			return true
 		}
 		n := w.nodeOfObj(o)
@@ -984,7 +991,7 @@ func (c *Context) simulatedClick(n *html.Node, under *eventState, trusted bool) 
 	es.composed = true
 	es.trusted = trusted
 	f := es.fields
-	f["view"] = c.window.Value()
+	f["view"] = c.window().Value()
 	f["pointerId"] = js.Int(-1)
 	if under != nil && eventIsA(under.class, "MouseEvent") {
 		u := under.fields
@@ -1073,7 +1080,7 @@ func (c *Context) sharedCapabilities(firesTouch bool) *js.Object {
 	if o := c.evr.idcShared[i]; o != nil {
 		return o
 	}
-	o := c.classes["InputDeviceCapabilities"].instance()
+	o := c.classes()["InputDeviceCapabilities"].instance()
 	c.evr.idc[o] = firesTouch
 	c.evr.idcShared[i] = o
 	return o

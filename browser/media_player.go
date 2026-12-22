@@ -132,17 +132,16 @@ func (c *Context) mediaDispose() {
 // unless a later load began meanwhile.
 func (c *Context) mediaTask(m *mediaState, fn func()) {
 	gen := m.gen
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !c.disposed && m.gen == gen {
 			fn()
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // mediaFire queues a task that fires a simple event at the element.
 func (c *Context) mediaFire(m *mediaState, typ string) {
-	c.mediaTask(m, func() { c.dispatchSimple(c.wrap(m.n), typ, false, false) })
+	c.mediaTask(m, func() { c.fire(m.n, typ, false, false) })
 }
 
 // mediaPost runs fn on the event loop, from another goroutine, unless a
@@ -279,7 +278,7 @@ func (c *Context) mediaSelect(m *mediaState) {
 		n := m.n
 		if v, ok := getAttr(n, "src"); ok {
 			m.networkState = networkLoading
-			c.dispatchSimple(c.wrap(n), "loadstart", false, false)
+			c.fire(n, "loadstart", false, false)
 			u, err := url.Parse(c.reflectedURL(n, "src"))
 			if v == "" || err != nil {
 				c.mediaFailed(m, false)
@@ -298,7 +297,7 @@ func (c *Context) mediaSelect(m *mediaState) {
 		}
 		if !m.waiting {
 			m.networkState = networkLoading
-			c.dispatchSimple(c.wrap(n), "loadstart", false, false)
+			c.fire(n, "loadstart", false, false)
 		}
 		m.waiting = false
 		c.mediaFetch(m, cands, true)
@@ -333,7 +332,7 @@ func (c *Context) mediaCandidates(m *mediaState) []mediaCandidate {
 }
 
 func (c *Context) mediaSourceError(m *mediaState, s *html.Node) {
-	c.mediaTask(m, func() { c.dispatchSimple(c.wrap(s), "error", false, false) })
+	c.mediaTask(m, func() { c.fire(s, "error", false, false) })
 }
 
 // mediaOutcome is what fetching a candidate found.
@@ -399,7 +398,7 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 				}
 				if children {
 					s := cands[i].src
-					c.mediaPost(m, gen, func() { c.dispatchSimple(c.wrap(s), "error", false, false) })
+					c.mediaPost(m, gen, func() { c.fire(s, "error", false, false) })
 				}
 			}
 			c.mediaPost(m, gen, func() { c.mediaFailed(m, children) })
@@ -633,7 +632,7 @@ func (c *Context) mediaHidePoster(m *mediaState) {
 func (c *Context) mediaNotifyPlaying(m *mediaState) {
 	ps := m.takePromises()
 	c.mediaTask(m, func() {
-		c.dispatchSimple(c.wrap(m.n), "playing", false, false)
+		c.fire(m.n, "playing", false, false)
 		for _, p := range ps {
 			p.resolve(js.Undefined)
 		}
@@ -691,7 +690,7 @@ func (c *Context) mediaPlay(n *html.Node) js.Value {
 	if m.errCode == 4 {
 		return c.rejectedPromise(c.domExceptionValue("NotSupportedError", "The element has no supported sources."))
 	}
-	p, resolve, reject := c.realm.NewPromise()
+	p, resolve, reject := c.realm().NewPromise()
 	m.promises = append(m.promises, playPromise{resolve, reject})
 	c.mediaInternalPlay(m)
 	return p.Value()
@@ -740,8 +739,8 @@ func (c *Context) mediaInternalPause(m *mediaState) {
 		m.paused = true
 		ps := m.takePromises()
 		c.mediaTask(m, func() {
-			c.dispatchSimple(c.wrap(m.n), "timeupdate", false, false)
-			c.dispatchSimple(c.wrap(m.n), "pause", false, false)
+			c.fire(m.n, "timeupdate", false, false)
+			c.fire(m.n, "pause", false, false)
 			c.mediaReject(ps, "AbortError", "The play() request was interrupted by a call to pause(). https://goo.gl/LdLk22")
 		})
 	}
@@ -790,8 +789,8 @@ func (c *Context) mediaSeeked(m *mediaState, sg int) {
 	}
 	m.seeking = false
 	c.mediaClock(m)
-	c.dispatchSimple(c.wrap(m.n), "timeupdate", false, false)
-	c.dispatchSimple(c.wrap(m.n), "seeked", false, false)
+	c.fire(m.n, "timeupdate", false, false)
+	c.fire(m.n, "seeked", false, false)
 }
 
 // mediaSetRate sets playbackRate.
@@ -860,7 +859,7 @@ func (c *Context) mediaTick(m *mediaState) {
 	}
 	if time.Since(m.lastTick) >= 15*time.Millisecond {
 		m.lastTick = time.Now()
-		c.dispatchSimple(c.wrap(m.n), "timeupdate", false, false)
+		c.fire(m.n, "timeupdate", false, false)
 	}
 	if m.gen == gen && m.running && m.tick == nil {
 		c.mediaScheduleTick(m)
@@ -882,12 +881,12 @@ func (c *Context) mediaReachedEnd(m *mediaState) {
 	}
 	ps := m.takePromises()
 	c.mediaTask(m, func() {
-		c.dispatchSimple(c.wrap(m.n), "timeupdate", false, false)
+		c.fire(m.n, "timeupdate", false, false)
 		if paused {
-			c.dispatchSimple(c.wrap(m.n), "pause", false, false)
+			c.fire(m.n, "pause", false, false)
 			c.mediaReject(ps, "AbortError", "The play() request was interrupted by a call to pause(). https://goo.gl/LdLk22")
 		}
-		c.dispatchSimple(c.wrap(m.n), "ended", false, false)
+		c.fire(m.n, "ended", false, false)
 	})
 }
 
@@ -897,7 +896,7 @@ func (c *Context) mediaErrorObject(m *mediaState) js.Value {
 		return js.Null
 	}
 	if !m.errMade {
-		fn, ok := assertFunction(jsGet(c.native, "newMediaError"))
+		fn, ok := assertFunction(jsGet(c.native(), "newMediaError"))
 		if !ok {
 			return js.Null
 		}

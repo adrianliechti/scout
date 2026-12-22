@@ -270,7 +270,7 @@ func (c *Context) upgradeElement(n *html.Node, def *customElementDef) error {
 	}
 	def.constructionStack = def.constructionStack[:len(def.constructionStack)-1]
 	if err == nil && !res.SameValue(c.wrap(n)) {
-		err = c.jsError(newTypeError(c.realm, "Failed to construct 'CustomElement': The result must implement HTMLElement interface").Value())
+		err = c.jsError(newTypeError(c.realm(), "Failed to construct 'CustomElement': The result must implement HTMLElement interface").Value())
 	}
 	if err != nil {
 		c.setCustomState(n, "failed")
@@ -288,7 +288,7 @@ func (c *Context) upgradeElement(n *html.Node, def *customElementDef) error {
 // jsError turns a value into the error a JavaScript throw of it gives.
 func (c *Context) jsError(v js.Value) error {
 	if c.thrower == nil {
-		fn, _ := c.realm.RunBuiltin("", "(function (e) { throw e; })")
+		fn, _ := c.realm().RunBuiltin("", "(function (e) { throw e; })")
 		c.thrower, _ = assertFunction(fn)
 	}
 	_, err := c.thrower(js.Undefined, v)
@@ -337,7 +337,7 @@ func (c *Context) createElementFor(doc *html.Node, n *html.Node, is string, sync
 	if err == nil {
 		result = c.nodeArg(res)
 		if result == nil || result.Type != html.ElementNode || result.Namespace != "" || c.classFor(result) == nil {
-			err = c.jsError(newTypeError(c.realm, "Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface").Value())
+			err = c.jsError(newTypeError(c.realm(), "Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface").Value())
 		} else {
 			msg := ""
 			switch {
@@ -511,7 +511,7 @@ func (c *Context) constructCustomElement(call *js.Call, this *js.Object) (*js.Ob
 // Registry
 
 func (c *Context) installCustomElements() {
-	vm := c.realm
+	vm := c.realm()
 	c.ceInit()
 	reg := c.defineClass("CustomElementRegistry", nil, nil)
 	reg.method("define", func(call *js.Call) (js.Value, error) {
@@ -669,7 +669,7 @@ func (c *Context) toStringSeq(v js.Value) []string {
 		return nil
 	}
 	if c.ce.toStrings == nil {
-		fn, err := c.realm.RunBuiltin("", "(function (v) { if (Object(v) !== v) throw new TypeError('The provided value cannot be converted to a sequence.'); return Array.from(v, String); })")
+		fn, err := c.realm().RunBuiltin("", "(function (v) { if (Object(v) !== v) throw new TypeError('The provided value cannot be converted to a sequence.'); return Array.from(v, String); })")
 		if err != nil {
 			return nil
 		}
@@ -705,7 +705,7 @@ func (c *Context) domExceptionValue(name, msg string) js.Value {
 			return v
 		}
 	}
-	return c.realm.NewError(js.KindError, msg).Value()
+	return c.realm().NewError(js.KindError, msg).Value()
 }
 
 // ---------------------------------------------------------------------------

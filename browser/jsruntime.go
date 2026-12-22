@@ -122,15 +122,15 @@ func (c *Context) unmapWrappers() {
 	}
 	c.wrappers = own
 	c.wrapped = nil
-	if c.window != nil {
-		delete(c.page.globals, c.window)
+	if c.windowIfMade != nil {
+		delete(c.page.globals, c.window())
 	}
 	if c.fr != nil {
 		for o := range c.fr.winFrames {
 			delete(c.page.proxyFrames, o)
 		}
 	}
-	for _, cl := range c.classes {
+	for _, cl := range c.classesIfMade {
 		delete(c.page.classOwner, cl.js)
 	}
 }
@@ -181,8 +181,8 @@ func (c *Context) unwrapProxyThis(call *js.Call) {
 	if o == nil {
 		return
 	}
-	if f := c.page.proxyFrames[o]; f != nil && f.ctx != nil && f.ctx.window != nil {
-		call.SetThis(f.ctx.window.Value())
+	if f := c.page.proxyFrames[o]; f != nil && f.ctx != nil && f.ctx.hasRealm() {
+		call.SetThis(f.ctx.window().Value())
 	}
 }
 
@@ -202,7 +202,7 @@ func (c *Context) foreignOwner(call *js.Call) *Context {
 	} else {
 		d = p.globals[o]
 	}
-	if d == nil || d == c || d.disposed || d.realm == nil {
+	if d == nil || d == c || d.disposed || d.realmIfMade == nil {
 		return nil
 	}
 	return d

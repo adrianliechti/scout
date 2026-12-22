@@ -15,7 +15,7 @@ import (
 // helper object N: firing trusted events from JS-implemented interfaces and
 // the permissions policy of the frames containing this document.
 func (c *Context) installWebAPIHelpers(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	c.installAnimNatives(n) // css_anim.go
 	// webMCP() reports whether document.modelContext is on (Options.WebMCP).
 	webMCP := c.page != nil && c.page.b != nil && c.page.b.opts.WebMCP

@@ -193,7 +193,7 @@ func (c *Context) installShadowDOM(elem, shadow *class) {
 		return c.wrap(s), nil
 	}
 	elem.getter("assignedSlot", assignedSlot)
-	if text := c.classes["Text"]; text != nil {
+	if text := c.classes()["Text"]; text != nil {
 		text.getter("assignedSlot", assignedSlot) // Slottable
 	}
 
@@ -403,7 +403,7 @@ func (c *Context) flattenedSlottables(s *html.Node) []*html.Node {
 }
 
 func (c *Context) installSlots(slot *class) {
-	vm := c.realm
+	vm := c.realm()
 	assigned := func(call *js.Call, elementsOnly bool) js.Value {
 		s := c.thisElement(call.This())
 		flatten := false

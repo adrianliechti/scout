@@ -100,7 +100,7 @@ func (c *Context) IsolatedWorld(name string) *Context {
 // newWorld makes an isolated world of the main world m's document; a
 // hidden one is its private world.
 func (m *Context) newWorld(name string, hidden bool) *Context {
-	if m.disposed || m.realm == nil || m.worker != nil {
+	if m.disposed || !m.hasRealm() || m.worker != nil {
 		return nil
 	}
 	w := &Context{
@@ -112,7 +112,7 @@ func (m *Context) newWorld(name string, hidden bool) *Context {
 		mainWorld:       m,
 		isolated:        m.isolated,
 		wrappers:        map[*html.Node]*js.Object{},
-		classes:         map[string]*class{},
+		classesIfMade:   map[string]*class{},
 		timerMap:        map[int]*jsTimer{},
 		modules:         map[string]*js.Object{},
 		modulePromises:  map[string]js.Value{},
@@ -201,8 +201,8 @@ func (c *Context) own(v js.Value) js.Value {
 		if w == c {
 			continue
 		}
-		if o == w.window {
-			return c.window.Value()
+		if o == w.window() {
+			return c.window().Value()
 		}
 		if n := w.nodeOfObj(o); n != nil && w.wrappers[n] == o {
 			return c.wrap(n)
@@ -218,8 +218,8 @@ func (c *Context) sameTarget(w *Context, t *js.Object) *js.Object {
 	if w == c {
 		return t
 	}
-	if t == c.window {
-		return w.window
+	if t == c.window() {
+		return w.window()
 	}
 	if n := c.nodeOfObj(t); n != nil && c.wrappers[n] == t {
 		return w.wrappers[n]
@@ -238,9 +238,9 @@ func (c *Context) eventIn(w *Context, ev *js.Object, es *eventState) *js.Object 
 	if o := es.worldObjs[w]; o != nil {
 		return o
 	}
-	cl := w.classes[es.class]
+	cl := w.classes()[es.class]
 	if cl == nil {
-		cl = w.classes["Event"]
+		cl = w.classes()["Event"]
 	}
 	o := cl.instance()
 	w.events[o] = es
@@ -256,8 +256,8 @@ func (c *Context) disposeRealm() {
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
 	c.unmapWrappers()
-	if c.realm != nil {
-		c.realm.SetCallbacksEnabled(false)
+	if c.realmIfMade != nil {
+		c.realm().SetCallbacksEnabled(false)
 	}
 	for _, f := range c.onDispose {
 		f()

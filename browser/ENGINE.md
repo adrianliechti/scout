@@ -10,10 +10,19 @@ port code that was written for goja. `tools/gojaport` does most of that work.
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's
   top-level document, its frames, its popups and its workers all share it,
   because they all run on the page's event loop. **Each Context has its own
-  Realm** (`Context.realm`). `Realm.SetData(c)` links a realm back to its
+  Realm** (`Context.realm()`). `Realm.SetData(c)` links a realm back to its
   Context. Runtime-wide hooks find the Context through `ctxOf(realm)` and
   `Page.currentContext()`. Those hooks are the rejection tracker, the error
   reporter, the module fetcher and import.meta.
+- **A child frame's realm is made when something needs it** (`realm.go`):
+  its document's first script, a script that reaches in, a listener or an
+  event handler attribute, an automation client. Read it through `realm()`,
+  `window()`, `native()` and `classes()`, which make it. Code that only acts
+  when there is one checks `realmIfMade`; `hasRealm` also counts one still
+  to be made. Fire events that may have no listener with `fire` and
+  `fireWindow`, or check `unheard` before creating one, and queue Go work
+  with `queueTask`, which needs no function object. What a document records
+  for its later realm lies in Go: `timingMarks`, `resources`.
 - **Objects cross realms directly.** The goja-era membrane, which used
   proxies, is gone. What membrane.go keeps:
   - `incumbent`: the realm of the innermost script on the stack

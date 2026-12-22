@@ -144,10 +144,10 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 	media.method("setMediaKeys", func(call *js.Call) (js.Value, error) {
 		c.thisElement(call.This())
 		if call.Len() < 1 {
-			return c.rejectedPromise(c.realm.NewError(js.KindTypeError, "Failed to execute 'setMediaKeys' on 'HTMLMediaElement': 1 argument required, but only 0 present.").Value()), nil
+			return c.rejectedPromise(c.realm().NewError(js.KindTypeError, "Failed to execute 'setMediaKeys' on 'HTMLMediaElement': 1 argument required, but only 0 present.").Value()), nil
 		}
 		if !call.Arg(0).IsNull() {
-			return c.rejectedPromise(c.realm.NewError(js.KindTypeError, "Failed to execute 'setMediaKeys' on 'HTMLMediaElement': parameter 1 is not of type 'MediaKeys'.").Value()), nil
+			return c.rejectedPromise(c.realm().NewError(js.KindTypeError, "Failed to execute 'setMediaKeys' on 'HTMLMediaElement': parameter 1 is not of type 'MediaKeys'.").Value()), nil
 		}
 		return c.resolvedPromise(js.Undefined), nil
 	})
@@ -157,7 +157,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 	media.method("setSinkId", func(call *js.Call) (js.Value, error) {
 		m := c.media(c.thisElement(call.This()))
 		if call.Len() < 1 {
-			return c.rejectedPromise(c.realm.NewError(js.KindTypeError, "Failed to execute 'setSinkId' on 'HTMLMediaElement': 1 argument required, but only 0 present.").Value()), nil
+			return c.rejectedPromise(c.realm().NewError(js.KindTypeError, "Failed to execute 'setSinkId' on 'HTMLMediaElement': 1 argument required, but only 0 present.").Value()), nil
 		}
 		id := call.String(0)
 		if id != "" && id != "default" {
@@ -220,7 +220,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 
 // newTimeRanges creates a TimeRanges object; r holds start/end pairs.
 func (c *Context) newTimeRanges(r []float64) js.Value {
-	o := c.classes["TimeRanges"].instance()
+	o := c.classes()["TimeRanges"].instance()
 	hs := c.hstate()
 	if hs.timeRanges == nil {
 		hs.timeRanges = map[*js.Object][]float64{}
@@ -240,8 +240,7 @@ func (c *Context) timeRanges(this js.Value) []float64 {
 
 // queueMediaEvent fires a simple event at a media element from a task.
 func (c *Context) queueMediaEvent(n *html.Node, typ string) {
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
-		c.dispatchSimple(c.wrap(n), typ, false, false)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	c.queueTask(0, func() {
+		c.fire(n, typ, false, false)
+	})
 }

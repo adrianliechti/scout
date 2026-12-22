@@ -82,7 +82,7 @@ func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, error) {
 // installRTCNatives adds rtcCertificate(rsaBits, expiresMs) for rtc.js:
 // [der (Uint8Array), fingerprint], or null when no key could be made.
 func (c *Context) installRTCNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	_ = n.Set("rtcCertificate", newFn(vm, "rtcCertificate", func(call *js.Call) (js.Value, error) {
 		bits := int(toInt(call.Arg(0)))
 		if bits < 0 || bits > 8192 {

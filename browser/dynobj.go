@@ -178,7 +178,7 @@ func (noDyn) Keys() []string            { return nil }
 
 // newDynamic creates the dynamic object d of kind k with prototype proto.
 func (c *Context) newDynamic(k dynKind, d dynamicObject, proto *js.Object) *js.Object {
-	o := c.realm.NewInstance(dynClass(k), d)
+	o := c.realm().NewInstance(dynClass(k), d)
 	_ = o.SetPrototype(proto)
 	return o
 }

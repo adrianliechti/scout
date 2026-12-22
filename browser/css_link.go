@@ -338,7 +338,7 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 	if f.err {
 		typ = "error"
 	}
-	c.dispatchSimple(c.wrap(n), typ, false, false)
+	c.fire(n, typ, false, false)
 }
 
 // cssSettle applies the style sheets still loading, waiting for their

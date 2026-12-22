@@ -138,7 +138,7 @@ func wsAcceptKey(key string) string {
 // ("sent", n), ("close", code, reason, wasClean) or ("fail") — the
 // connection failed or dropped without a closing handshake.
 func (c *Context) installWebSocket(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	sockets := map[int]*wsSocket{}
 	seq := 0
 	c.onDispose = append(c.onDispose, func() {

@@ -126,9 +126,9 @@ func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, so
 	st.pending, st.pendingOld = true, oldState
 	st.pendingGen++
 	gen := st.pendingGen
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !st.pending || st.pendingGen != gen {
-			return js.Undefined, nil
+			return
 		}
 		st.pending = false
 		ev := c.newEventObject("ToggleEvent", "toggle", false, false)
@@ -138,8 +138,7 @@ func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, so
 			c.setEventField(ev, "source", c.wrap(source))
 		}
 		c.dispatch(c.wrap(n).Object(), ev)
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // showPopover implements "show popover".

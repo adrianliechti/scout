@@ -17,7 +17,7 @@ import (
 // enforcement, Private State Tokens, Element Timing) and ARIA element
 // references.
 func (c *Context) installChromeMembers() {
-	cls := func(name string) *class { return c.classes[name] }
+	cls := func(name string) *class { return c.classes()[name] }
 	null := func(this js.Value) (js.Value, error) { return js.Null, nil }
 	ignore := func(this js.Value, v js.Value) error { return nil }
 	constant := func(v js.Value) getterFunc {
@@ -157,11 +157,11 @@ func (c *Context) installChromeMembers() {
 			return nil
 		})
 		sr.method("getSelection", func(call *js.Call) (js.Value, error) {
-			fn, _ := assertFunction(jsGet(c.window, "getSelection"))
+			fn, _ := assertFunction(jsGet(c.window(), "getSelection"))
 			if fn == nil {
 				return js.Null, nil
 			}
-			return c.Call(fn, c.window.Value())
+			return c.Call(fn, c.window().Value())
 		})
 	}
 

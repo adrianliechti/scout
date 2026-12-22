@@ -290,7 +290,7 @@ func (d *cssStyleDecl) Keys() []string {
 }
 
 func (c *Context) cssDeclObject(d *cssStyleDecl) *js.Object {
-	o := c.newDynamic(dynKindDecl, d, c.classes["CSSStyleDeclaration"].proto)
+	o := c.newDynamic(dynKindDecl, d, c.classes()["CSSStyleDeclaration"].proto)
 	c.cssState().declObjs[o] = d
 	return o
 }

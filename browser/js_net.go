@@ -72,9 +72,9 @@ func isHex(b byte) bool {
 // Native helpers for polyfill.js
 
 func (c *Context) installNetwork() {
-	vm := c.realm
+	vm := c.realm()
 	n := vm.NewObject()
-	c.native = n
+	c.nativeIfMade = n
 
 	c.installURLNatives(n)
 	c.installPerfNatives(n)
@@ -151,9 +151,9 @@ func (c *Context) installNetwork() {
 	}))
 	_ = n.Set("formData", newFn(vm, "formData", func(call *js.Call) (js.Value, error) {
 		form := c.nodeArg(call.Arg(0))
-		if src, t := c.foreignTarget(call.Arg(0)); t != nil && src.native != nil {
+		if src, t := c.foreignTarget(call.Arg(0)); t != nil && src.nativeIfMade != nil {
 			// Another realm's form: its entry list is built there (membrane.go).
-			if v, err := c.foreignCall(src, jsGet(src.native, "formData"), call.Args()); err == nil {
+			if v, err := c.foreignCall(src, jsGet(src.native(), "formData"), call.Args()); err == nil {
 				return v, nil
 			}
 		}
@@ -248,7 +248,7 @@ func (c *Context) installNetwork() {
 	// hiddenSymbol keys the polyfills' internal hooks (structured clone,
 	// transfer) on platform prototypes without pages seeing them.
 	_ = n.Set("hiddenSymbol", newFn(vm, "hiddenSymbol", func(call *js.Call) (js.Value, error) {
-		return c.realm.NewHiddenSymbol(call.Arg(0).String()), nil
+		return c.realm().NewHiddenSymbol(call.Arg(0).String()), nil
 	}))
 	// proxyKind is undefined for an object that is not a Proxy, else "array"
 	// or "object" by its innermost target, found without running traps.
@@ -337,7 +337,7 @@ func bytesOf(v js.Value) []byte {
 
 // nativeFetch(method, url, headers [[k,v]], body ArrayBuffer|string|null, redirect) -> Promise
 func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
-	vm := c.realm
+	vm := c.realm()
 	method := strings.ToUpper(call.String(0))
 	u, err := c.resolve(call.String(1))
 	if err != nil {

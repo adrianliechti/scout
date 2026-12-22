@@ -126,14 +126,11 @@ func (c *Context) scrollViewportTo(x, y float64) {
 
 func (c *Context) queueScrollFrame() {
 	s := c.scrollState()
-	if s.frameQueued || c.disposed || c.realm == nil {
+	if s.frameQueued || c.disposed || !c.hasRealm() {
 		return
 	}
 	s.frameQueued = true
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
-		c.runScrollSteps()
-		return js.Undefined, nil
-	}), 16*time.Millisecond, false, nil)
+	c.queueTask(16*time.Millisecond, c.runScrollSteps)
 }
 
 // runScrollSteps fires the frame's scroll event at the document (it
@@ -148,11 +145,11 @@ func (c *Context) runScrollSteps() {
 	c.cvFrame()
 	if s.pendingScroll {
 		s.pendingScroll = false
-		c.dispatchSimple(c.wrap(c.doc), "scroll", true, false)
+		c.fire(c.doc, "scroll", true, false)
 	}
 	if s.pendingEnd && !s.pendingScroll {
 		s.pendingEnd = false
-		c.dispatchSimple(c.wrap(c.doc), "scrollend", true, false)
+		c.fire(c.doc, "scrollend", true, false)
 	}
 	if s.pendingScroll || s.pendingEnd {
 		c.queueScrollFrame()
@@ -162,7 +159,7 @@ func (c *Context) runScrollSteps() {
 // installWindowScroll defines scroll, scrollTo, scrollBy and the scroll
 // position attributes on the window.
 func (c *Context) installWindowScroll(w *js.Object, replaceable func(name string, get func() js.Value)) {
-	vm := c.realm
+	vm := c.realm()
 	finite := func(v js.Value) float64 {
 		f := toNum(v)
 		if math.IsNaN(f) || math.IsInf(f, 0) {
@@ -259,11 +256,11 @@ func (c *Context) scrollPromise(steps func()) (v js.Value, err error) {
 			if !ok {
 				panic(r)
 			}
-			v, err = c.rejectedPromise(jsErrorValue(c.realm, t.Unwrap())), nil
+			v, err = c.rejectedPromise(jsErrorValue(c.realm(), t.Unwrap())), nil
 		}
 	}()
 	steps()
-	o := c.realm.NewObject()
+	o := c.realm().NewObject()
 	_ = o.Set("interrupted", js.False)
 	return c.resolvedPromise(o.Value()), nil
 }

@@ -510,7 +510,7 @@ func (c *Context) readsDocument(o *Context) bool {
 
 // installObserverNatives defines the observers' native helpers.
 func (c *Context) installObserverNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	// observeLayout(on): there are targets, new ones among them, or none
 	// are left.
 	_ = n.Set("observeLayout", newFn(vm, "observeLayout", func(call *js.Call) (js.Value, error) {

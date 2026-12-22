@@ -47,30 +47,40 @@ type Context struct {
 	swControllerSeen *swVersion  // navigator.serviceWorker.controller: swController as the loop has heard of it
 	swID             string      // its client id
 	rt               *js.Runtime // shared by every realm of the page (Page.jsRuntime)
-	realm            *js.Realm
-	isolated         bool // cross-origin isolated: SharedArrayBuffer (window_surface.go)
-	thrower          callable
-	docBuiltins      map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
-	importsInFlight  map[string]js.Value // module URL -> pending import() promise
-	validityObjs     map[*html.Node]*js.Object
-	attrNodes        map[attrKey]*js.Object
-	tokenLists       map[*html.Node]*js.Object
-	styleObjs        map[*html.Node]*js.Object
-	datasets         map[*html.Node]*js.Object
-	nnms             map[*html.Node]*js.Object
-	docCollections   map[*html.Node]map[string]js.Value
-	domImpls         map[*html.Node]*js.Object // each document's DOMImplementation
-	implDocs         map[*js.Object]*html.Node // and its document
-	fonts            js.Value
-	otherTokenLists  map[attrKey]*js.Object
-	customRegistry   *js.Object
-	navigator        *js.Object
-	screen           *js.Object
-	orientation      *js.Object // screen.orientation (device.go)
-	performance      *js.Object
-	depth            int
-	idleStarts       map[*js.Object]time.Time // IdleDeadline -> idle period start
-	interrupt        *time.Timer
+	// The realm, its window, native helpers (N of the polyfills) and
+	// classes, or nil: a child frame's is made when first needed (realm.go).
+	// Read them through realm(), window(), native() and classes().
+	realmIfMade     *js.Realm
+	windowIfMade    *js.Object
+	nativeIfMade    *js.Object
+	classesIfMade   map[string]*class
+	deferred        bool             // the realm is still to be made
+	eventAttrs      bool             // the document has content attributes that handle events
+	resources       *resourceTimings // perf.go
+	timingMarks     []timingMark     // perf_nav.go
+	isolated        bool             // cross-origin isolated: SharedArrayBuffer (window_surface.go)
+	thrower         callable
+	docBuiltins     map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
+	importsInFlight map[string]js.Value // module URL -> pending import() promise
+	validityObjs    map[*html.Node]*js.Object
+	attrNodes       map[attrKey]*js.Object
+	tokenLists      map[*html.Node]*js.Object
+	styleObjs       map[*html.Node]*js.Object
+	datasets        map[*html.Node]*js.Object
+	nnms            map[*html.Node]*js.Object
+	docCollections  map[*html.Node]map[string]js.Value
+	domImpls        map[*html.Node]*js.Object // each document's DOMImplementation
+	implDocs        map[*js.Object]*html.Node // and its document
+	fonts           js.Value
+	otherTokenLists map[attrKey]*js.Object
+	customRegistry  *js.Object
+	navigator       *js.Object
+	screen          *js.Object
+	orientation     *js.Object // screen.orientation (device.go)
+	performance     *js.Object
+	depth           int
+	idleStarts      map[*js.Object]time.Time // IdleDeadline -> idle period start
+	interrupt       *time.Timer
 
 	// wrappers maps nodes to their wrapper objects; a wrapper carries its
 	// node in the host slot (nodeOfObj). The map is shared by the realms of
@@ -78,7 +88,6 @@ type Context struct {
 	// lists the nodes wrapped by this realm, unmapped on dispose.
 	wrappers map[*html.Node]*js.Object
 	wrapped  []*html.Node
-	classes  map[string]*class
 	nodeCls  *js.Class   // this realm's Node interface, for brand checks
 	evr      *eventRealm // per-realm event binding state (js_events.go)
 
@@ -92,10 +101,8 @@ type Context struct {
 	// fr is the frame/membrane state of the realm (frames.go, membrane.go).
 	fr *frameRealm
 
-	window         *js.Object
 	location       *js.Object
 	history        *js.Object
-	native         *js.Object
 	helpers        jsHelpers
 	modules        map[string]*js.Object
 	liveIntervals  int // setInterval timers not cleared (maxLiveIntervals)
@@ -314,7 +321,7 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 		ID:              contextSeq.Add(1),
 		page:            p,
 		wrappers:        p.nodeWrappers(),
-		classes:         map[string]*class{},
+		classesIfMade:   map[string]*class{},
 		timerMap:        map[int]*jsTimer{},
 		modules:         map[string]*js.Object{},
 		modulePromises:  map[string]js.Value{},
@@ -429,7 +436,7 @@ func (c *Context) parseWhole() {
 func (c *Context) Page() *Page { return c.page }
 
 // VM returns the JavaScript runtime. Only use it on the event loop.
-func (c *Context) VM() *js.Realm { return c.realm }
+func (c *Context) VM() *js.Realm { return c.realm() }
 
 // Document returns the root document node.
 func (c *Context) Document() *html.Node { return c.doc }
@@ -465,9 +472,9 @@ func (c *Context) dispose() {
 	if c.disposed {
 		return
 	}
-	if c.realm != nil && c.readyState == "complete" {
-		c.dispatchSimple(c.window.Value(), "pagehide", false, false)
-		c.dispatchSimple(c.window.Value(), "unload", false, false)
+	if c.hasRealm() && c.readyState == "complete" {
+		c.fireWindow("pagehide", false, false)
+		c.fireWindow("unload", false, false)
 	}
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
@@ -484,18 +491,18 @@ func (c *Context) dispose() {
 	c.onDispose = nil
 	c.page.releaseDocument(c)
 	c.unmapWrappers()
-	if c.realm != nil {
+	if c.realmIfMade != nil {
 		// The realm's functions are no longer called back by promise jobs
 		// (HTML: its document is not fully active); its builtins and
 		// awaits, which other realms may still use, run on.
-		c.realm.SetCallbacksEnabled(false)
+		c.realm().SetCallbacksEnabled(false)
 	}
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
 	// A frame's realm stays usable by the realms holding its objects. The
 	// runtime is shared by the page's realms: only interrupt script that is
 	// running now (a guard at depth 0 clears the interrupt).
-	if c.realm != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
+	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
 		c.rt.Interrupt(interruptDisposed)
 	}
 }
@@ -516,14 +523,14 @@ func (c *Context) install() {
 // installRealm creates c's realm with the window's interfaces.
 func (c *Context) installRealm() {
 	c.rt = c.page.jsRuntime()
-	c.realm = c.rt.NewRealm()
-	c.realm.SetData(c)
+	c.realmIfMade = c.rt.NewRealm()
+	c.realm().SetData(c)
 	if c.page.globals == nil {
 		c.page.globals = map[*js.Object]*Context{}
 	}
-	c.page.globals[c.realm.Global()] = c
+	c.page.globals[c.realm().Global()] = c
 
-	c.window = c.realm.Global()
+	c.windowIfMade = c.realm().Global()
 
 	c.installEventClasses()
 	c.installDOMClasses()
@@ -535,8 +542,8 @@ func (c *Context) installRealm() {
 	c.installPutForwards()
 	c.tagClasses()
 	c.runPolyfill()
-	c.realm.NameBuiltins() // anonymous natives read as V8's: "get x", "x"
-	c.arrangeGlobal()      // window_surface.go
+	c.realm().NameBuiltins() // anonymous natives read as V8's: "get x", "x"
+	c.arrangeGlobal()        // window_surface.go
 }
 
 // installConfigured installs the bindings and runs the new-document
@@ -637,9 +644,9 @@ func (c *Context) defineExoticClass(name string, parent *class, construct ctorFu
 		}
 	}
 	cls := js.NewClass(spec)
-	c.realm.Install(cls)
-	cl := &class{name: name, js: cls, ctor: c.realm.Constructor(cls), proto: c.realm.Prototype(cls), parent: parent, c: c}
-	c.classes[name] = cl
+	c.realm().Install(cls)
+	cl := &class{name: name, js: cls, ctor: c.realm().Constructor(cls), proto: c.realm().Prototype(cls), parent: parent, c: c}
+	c.classes()[name] = cl
 	if c.page.classOwner == nil {
 		c.page.classOwner = map[*js.Class]*Context{}
 	}
@@ -697,7 +704,7 @@ func (c *Context) boundary(v *js.Value, err *error, call *js.Call, name string, 
 // realm owning the receiver (foreignOwner): its state lives there.
 func (c *Context) forwardMember(d *Context, cl *class, call *js.Call, name string, kind memberKind) (js.Value, error) {
 	var fn js.Func
-	if dcl := d.classes[cl.name]; dcl != nil && dcl.members[name] != nil {
+	if dcl := d.classes()[cl.name]; dcl != nil && dcl.members[name] != nil {
 		m := dcl.members[name]
 		switch kind {
 		case memberGet:
@@ -796,7 +803,7 @@ func (c *Context) implements(call *js.Call, cl *class) bool {
 			return false
 		}
 	}
-	w := c.classes["Window"]
+	w := c.classes()["Window"]
 	if w == nil || !w.js.Is(cl.js) {
 		return false
 	}
@@ -804,8 +811,8 @@ func (c *Context) implements(call *js.Call, cl *class) bool {
 		if !this.IsUndefined() && !this.IsNull() {
 			return false
 		}
-		if c.window != nil {
-			call.SetThis(c.window.Value())
+		if c.windowIfMade != nil {
+			call.SetThis(c.window().Value())
 		}
 	}
 	return true
@@ -825,7 +832,7 @@ var promiseMembers = map[string]bool{
 // does not implement its interface.
 func (c *Context) illegalInvocation(name string) (js.Value, error) {
 	if promiseMembers[name] {
-		return c.rejectedPromise(c.realm.NewError(js.KindTypeError, "Illegal invocation").Value()), nil
+		return c.rejectedPromise(c.realm().NewError(js.KindTypeError, "Illegal invocation").Value()), nil
 	}
 	return js.Undefined, js.TypeError("Illegal invocation")
 }
@@ -862,11 +869,11 @@ func (c *Context) callContext() string {
 // tagClasses gives the prototypes of the Go-defined interfaces their
 // Symbol.toStringTag (so Object.prototype.toString reports the interface).
 func (c *Context) tagClasses() {
-	names := make([]string, 0, len(c.classes))
-	for name := range c.classes {
+	names := make([]string, 0, len(c.classes()))
+	for name := range c.classes() {
 		names = append(names, strconv.Quote(name))
 	}
-	_, _ = c.realm.RunBuiltin("", `(function (names) {
+	_, _ = c.realm().RunBuiltin("", `(function (names) {
   // The engine's own tag on the global object hides Window.prototype's.
   if (Object.prototype.hasOwnProperty.call(globalThis, Symbol.toStringTag)) delete globalThis[Symbol.toStringTag];
   for (const n of names) {
@@ -908,20 +915,20 @@ var idlMethodLength = map[string]int{
 }
 
 func (cl *class) static(name string, v any) *class {
-	_ = defineData(cl.ctor, name, toValue(cl.c.realm, v), false, false, true)
+	_ = defineData(cl.ctor, name, toValue(cl.c.realm(), v), false, false, true)
 	return cl
 }
 
 // staticMethod defines a static operation of the interface (writable,
 // configurable and enumerable, as WebIDL's operations are).
 func (cl *class) staticMethod(name string, length int, fn js.Func) *class {
-	_ = defineData(cl.ctor, name, newFnN(cl.c.realm, name, length, fn), true, true, true)
+	_ = defineData(cl.ctor, name, newFnN(cl.c.realm(), name, length, fn), true, true, true)
 	return cl
 }
 
 func (cl *class) constant(name string, v any) *class {
 	cl.static(name, v)
-	_ = defineData(cl.proto, name, toValue(cl.c.realm, v), false, false, true)
+	_ = defineData(cl.proto, name, toValue(cl.c.realm(), v), false, false, true)
 	return cl
 }
 
@@ -1001,7 +1008,7 @@ func defineAccessor(vm *js.Realm, obj *js.Object, name string, get getterFunc, s
 
 // instance creates an instance of the class (an empty host slot).
 func (cl *class) instance() *js.Object {
-	return cl.c.realm.NewInstance(cl.js, nil)
+	return cl.c.realm().NewInstance(cl.js, nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,7 +1035,7 @@ func (c *Context) strOrNull(s string, ok bool) js.Value {
 }
 
 func (c *Context) array(items []js.Value) *js.Object {
-	return c.realm.NewArray(items...)
+	return c.realm().NewArray(items...)
 }
 
 // nodeList returns a static NodeList of node wrappers.
@@ -1097,7 +1104,7 @@ func (c *Context) Call(fn callable, this js.Value, args ...js.Value) (js.Value, 
 }
 
 func (c *Context) runScriptSource(src, name string) (js.Value, error) {
-	v, err := c.guard(func() (js.Value, error) { return c.realm.RunScript(name, src) })
+	v, err := c.guard(func() (js.Value, error) { return c.realm().RunScript(name, src) })
 	if err != nil {
 		c.reportException(err)
 	}
@@ -1107,7 +1114,7 @@ func (c *Context) runScriptSource(src, name string) (js.Value, error) {
 // runScriptAt runs a script that starts at line and col (1-based) of the
 // resource name names (0 when unknown), reporting exceptions to the page.
 func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error) {
-	v, err := c.guard(func() (js.Value, error) { return c.realm.RunScriptAt(name, src, line, col) })
+	v, err := c.guard(func() (js.Value, error) { return c.realm().RunScriptAt(name, src, line, col) })
 	if err != nil {
 		c.reportException(err)
 	}
@@ -1117,7 +1124,7 @@ func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error)
 // Evaluate runs source in the global scope without reporting exceptions to
 // the page. It is meant for automation clients.
 func (c *Context) Evaluate(src string) (js.Value, error) {
-	return c.guard(func() (js.Value, error) { return c.realm.RunScript("", src) })
+	return c.guard(func() (js.Value, error) { return c.realm().RunScript("", src) })
 }
 
 // CallFunction compiles functionDeclaration and calls it with this and args,
@@ -1224,7 +1231,7 @@ func (c *Context) reportException(err error) {
 		// An error a host hook returned (a module fetch's TypeError...).
 		var t js.Throwable
 		errors.As(err, &t)
-		val := t.JSValue(c.realm)
+		val := t.JSValue(c.realm())
 		c.page.emit(ExceptionEvent{Context: c, Message: err.Error(), URL: c.url.String(), Value: val})
 		c.dispatchErrorEventAt(err.Error(), val, "", 0, 0)
 	default:
@@ -1233,7 +1240,7 @@ func (c *Context) reportException(err error) {
 		text := err.Error()
 		file, line, col := errorPosition(text)
 		errVal := js.Str(text)
-		if ctor, ok := asObj(jsGet(c.realm.Global(), "SyntaxError")); ok {
+		if ctor, ok := asObj(jsGet(c.realm().Global(), "SyntaxError")); ok {
 			m := strings.TrimPrefix(text, "SyntaxError: ")
 			if i := strings.LastIndex(m, " at "); i > 0 && line > 0 {
 				m = m[:i]
@@ -1297,7 +1304,7 @@ func (c *Context) trackRejection(p *js.Object, op js.RejectionOp) {
 		ev := c.newEventObject("PromiseRejectionEvent", "unhandledrejection", false, true)
 		c.setEventField(ev, "reason", reason)
 		c.setEventField(ev, "promise", p)
-		c.dispatch(c.window, ev)
+		c.dispatch(c.window(), ev)
 		if c.pendingRejections[p] { // still unhandled after the listeners
 			c.markRejectionOutstanding(p) // js_events.go
 		}
@@ -1315,7 +1322,7 @@ func (c *Context) installBinding(name string) {
 		page.emit(BindingCalledEvent{Context: c, Name: name, Payload: payload})
 		return js.Undefined, nil
 	}
-	_ = c.window.Set(name, newFn(c.realm, "", fn))
+	_ = c.window().Set(name, newFn(c.realm(), "", fn))
 }
 
 // ---------------------------------------------------------------------------
@@ -1404,6 +1411,29 @@ func (c *Context) addTask(at time.Time, run func()) int {
 	c.timerMap[t.id] = t
 	heap.Push(&c.timers, t)
 	return t.id
+}
+
+// queueTask runs fn as a task of its own after delay, in the order of the
+// timers: what it throws is reported, and the microtasks it queued follow.
+func (c *Context) queueTask(delay time.Duration, fn func()) int {
+	return c.addTask(time.Now().Add(delay), func() {
+		if c.disposed {
+			return
+		}
+		c.page.turn++
+		if err := c.runGo(fn); err != nil {
+			c.reportException(err)
+		}
+		c.microtaskCheckpoint()
+	})
+}
+
+// runGo runs fn, returning what a helper in it throws.
+func (c *Context) runGo(fn func()) (err error) {
+	defer c.pushRealm(c)()
+	defer catchThrow(&err)
+	fn()
+	return nil
 }
 
 // throttleEpoch is what throttled timers' whole seconds count from: every
@@ -1500,7 +1530,7 @@ func (c *Context) runDueTimers() {
 		if t.run != nil {
 			t.run()
 		} else if fn, ok := c.callable(t.fn); ok {
-			_, _ = c.Call(fn, c.window.Value(), t.args...)
+			_, _ = c.Call(fn, c.window().Value(), t.args...)
 		} else if !isNullish(t.fn) {
 			c.runScriptSource(toStr(t.fn), "")
 		}
@@ -1520,9 +1550,9 @@ func (c *Context) runDueTimers() {
 // end tag the parser reaches, or at the end of the task (Page.runTask), not
 // right away when no script runs (the parser inserting nodes).
 func (c *Context) queueMicrotask(fn func()) {
-	if c.helpers.queueMicrotask == nil || c.realm == nil {
+	if c.helpers.queueMicrotask == nil || c.realmIfMade == nil {
 		fn()
 		return
 	}
-	c.realm.EnqueueJob(func() error { fn(); return nil })
+	c.realm().EnqueueJob(func() error { fn(); return nil })
 }

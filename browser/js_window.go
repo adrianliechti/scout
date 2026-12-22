@@ -18,9 +18,9 @@ import (
 )
 
 func (c *Context) installWindow() {
-	vm := c.realm
-	w := c.window
-	et := c.classes["EventTarget"]
+	vm := c.realm()
+	w := c.window()
+	et := c.classes()["EventTarget"]
 	win := c.defineClass("Window", et, nil)
 	_ = w.SetPrototype(win.proto)
 	c.installWindowNamed()
@@ -165,7 +165,7 @@ func (c *Context) installWindow() {
 		}
 		wrapped := newFn(vm, "", func(*js.Call) (js.Value, error) {
 			// A fresh IdleDeadline per callback, with up to 50ms of idle time.
-			deadline := c.classes["IdleDeadline"].instance()
+			deadline := c.classes()["IdleDeadline"].instance()
 			start := time.Now()
 			c.idleStarts[deadline] = start
 			defer delete(c.idleStarts, deadline) // the idle period ends with the callback
@@ -296,7 +296,7 @@ func (c *Context) installWindow() {
 		data := call.Arg(0)
 		var ports js.Value = vm.NewArray().Value()
 		// polyfill.js: structured serialization with the transfer list.
-		if prep, ok := assertFunction(jsGet(c.native, "prepareWindowMessage")); ok {
+		if prep, ok := assertFunction(jsGet(c.native(), "prepareWindowMessage")); ok {
 			r, err := prep(js.Undefined, call.Args()...)
 			if err != nil {
 				return js.Undefined, err
@@ -305,15 +305,14 @@ func (c *Context) installWindow() {
 			data, ports = jsGet(o, "data"), jsGet(o, "ports")
 		}
 		origin := c.origin()
-		c.addTimer(newFn(vm, "", func(*js.Call) (js.Value, error) {
+		c.queueTask(0, func() {
 			ev := c.newEventObject("MessageEvent", "message", false, false)
 			c.setEventField(ev, "data", data)
 			c.setEventField(ev, "origin", origin)
 			c.setEventField(ev, "source", w)
 			c.setEventField(ev, "ports", ports)
 			c.dispatch(w, ev)
-			return js.Undefined, nil
-		}), 0, false, nil)
+		})
 		return js.Undefined, nil
 	}))
 	_ = w.Set("getComputedStyle", newFn(vm, "getComputedStyle", func(call *js.Call) (js.Value, error) {
@@ -341,7 +340,7 @@ func (c *Context) installWindow() {
 // attribute name: get answers until a script assigns it, and assigning
 // replaces the accessor with a data property (WebIDL).
 func (c *Context) defineReplaceable(w *js.Object, name string, get func() js.Value) {
-	vm := c.realm
+	vm := c.realm()
 	_ = defineAccessorProp(w, name, newFn(vm, "", func(call *js.Call) (js.Value, error) {
 		if !c.windowThis(call.This()) {
 			return js.Undefined, js.TypeError("Illegal invocation")
@@ -367,7 +366,7 @@ func (c *Context) windowThis(this js.Value) bool {
 	if !ok {
 		return false
 	}
-	if o == c.window {
+	if o == c.window() {
 		return true
 	}
 	if c.page != nil {
@@ -382,7 +381,7 @@ func (c *Context) windowThis(this js.Value) bool {
 // Location
 
 func (c *Context) installLocation() {
-	vm := c.realm
+	vm := c.realm()
 	cl := c.defineClass("Location", nil, nil)
 	loc := cl.instance()
 	c.location = loc
@@ -499,7 +498,7 @@ func (c *Context) installLocation() {
 	var anc js.Value
 	_ = defineAccessorProp(loc, "ancestorOrigins", newFn(vm, "", func(*js.Call) (js.Value, error) {
 		if anc.IsUndefined() {
-			mk, _ := assertFunction(jsGet(c.native, "stringList"))
+			mk, _ := assertFunction(jsGet(c.native(), "stringList"))
 			if mk == nil {
 				return js.Undefined, nil
 			}
@@ -558,7 +557,7 @@ func (c *Context) installHistory() {
 // Navigator and screen
 
 func (c *Context) installNavigator() *js.Object {
-	vm := c.realm
+	vm := c.realm()
 	cl := c.defineClass("Navigator", nil, nil)
 	nav := cl.instance()
 	prof := c.page.profile() // one coherent identity, derived from the user agent
@@ -604,7 +603,7 @@ func (c *Context) installNavigator() *js.Object {
 // installScreen defines screen: the profile's, larger than the window, as
 // on a real desktop. It follows the window (Page.SetWindow) to another one.
 func (c *Context) installScreen() *js.Object {
-	cl := c.defineClass("Screen", c.classes["EventTarget"], nil)
+	cl := c.defineClass("Screen", c.classes()["EventTarget"], nil)
 	s := cl.instance()
 	for _, v := range []struct {
 		name string
@@ -665,7 +664,7 @@ func (s *storageMap) Keys() []string { return s.area.list() }
 
 func (c *Context) storageObject(area *storageArea, kind string) *js.Object {
 	sm := &storageMap{c: c, area: area, kind: kind}
-	o := c.newDynamic(dynKindStorage, sm, c.classes["Storage"].proto)
+	o := c.newDynamic(dynKindStorage, sm, c.classes()["Storage"].proto)
 	c.storages[o] = sm
 	return o
 }
@@ -703,7 +702,7 @@ func (c *Context) storageEvent(s *storageMap, key, old string, had bool, nv *str
 		url := c.url.String()
 		p.post(func() {
 			oc := p.ctx
-			if oc == nil || oc.disposed || oc.realm == nil || oc.origin() != origin {
+			if oc == nil || oc.disposed || oc.realmIfMade == nil || oc.origin() != origin {
 				return
 			}
 			ev := oc.newEventObject("StorageEvent", "storage", false, false)
@@ -715,7 +714,7 @@ func (c *Context) storageEvent(s *storageMap, key, old string, had bool, nv *str
 				oc.setEventField(ev, "newValue", *nv)
 			}
 			oc.setEventField(ev, "url", url)
-			oc.dispatch(oc.window, ev)
+			oc.dispatch(oc.window(), ev)
 		})
 	}
 }
@@ -761,7 +760,7 @@ func (c *Context) installStorage() {
 // Console
 
 func (c *Context) installConsole() {
-	vm := c.realm
+	vm := c.realm()
 	console := vm.NewObject()
 	counts := map[string]int{}
 	timers := map[string]time.Time{}
@@ -848,7 +847,7 @@ func (c *Context) installConsole() {
 	_ = console.Set("timeStamp", newFn(vm, "timeStamp", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
 	_ = console.Set("profile", newFn(vm, "profile", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
 	_ = console.Set("profileEnd", newFn(vm, "profileEnd", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
-	_ = defineData(c.window, "console", console.Value(), true, true, false)
+	_ = defineData(c.window(), "console", console.Value(), true, true, false)
 }
 
 // formatConsole renders console arguments roughly like browsers do.
@@ -1020,8 +1019,8 @@ func (c *Context) FormatValue(v js.Value, depth int) string {
 // Performance, matchMedia
 
 func (c *Context) installPerformance() {
-	vm := c.realm
-	et := c.classes["EventTarget"]
+	vm := c.realm()
+	et := c.classes()["EventTarget"]
 	cl := c.defineClass("Performance", et, nil)
 	perf := cl.instance()
 	origin := float64(c.timeOrigin.UnixMicro()/100) / 10 // coarsened like now()
@@ -1033,12 +1032,12 @@ func (c *Context) installPerformance() {
 		_ = o.Set("timeOrigin", js.Number(origin))
 		return o.Value(), nil
 	})
-	c.defineReplaceable(c.window, "performance", func() js.Value { return perf.Value() })
+	c.defineReplaceable(c.window(), "performance", func() js.Value { return perf.Value() })
 	c.performance = perf
 }
 
 func (c *Context) mediaQueryList(q string) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	matches := c.evalMediaQuery(q)
 	o := vm.NewObject()
 	_ = o.Set("media", js.Str(q))

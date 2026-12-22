@@ -759,7 +759,7 @@ func (c *Context) facesFor(fams []string, weight, style int, text string) []*web
 }
 
 func (c *Context) installFontNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}

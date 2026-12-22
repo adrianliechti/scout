@@ -198,12 +198,11 @@ func (c *Context) setElementScroll(n *html.Node, x, y float64) {
 	}
 	ly.scroll[n] = [2]float64{x, y}
 	c.lyScrolled()
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if c.isConnected(n) {
-			c.dispatchSimple(c.wrap(n), "scroll", false, false)
+			c.fire(n, "scroll", false, false)
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 // scrollIntoView scrolls the viewport (and scroll containers) so that n is
@@ -374,7 +373,7 @@ func (c *Context) ScrollIntoView(n *html.Node) {
 
 // installElementGeometry defines the CSSOM View members of Element.
 func (c *Context) installElementGeometry(elem *class) {
-	vm := c.realm
+	vm := c.realm()
 	elem.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
 		return c.domRect(c.box(c.thisElement(call.This()))), nil
 	})

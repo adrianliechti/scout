@@ -68,7 +68,7 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 		case "checkbox", "radio":
 			if checkedChanged && c.isConnected(act) {
 				c.fireInputEvent(act, "input", "", "")
-				c.dispatchSimple(c.wrap(act), "change", true, false)
+				c.fire(act, "change", true, false)
 			}
 		case "submit", "image":
 			if f := c.formOwner(act); f != nil {
@@ -117,10 +117,9 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 			c.setAttribute(d, "open", "")
 		}
 		dn := d
-		c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
-			c.dispatchSimple(c.wrap(dn), "toggle", false, false)
-			return js.Undefined, nil
-		}), 0, false, nil)
+		c.queueTask(0, func() {
+			c.fire(dn, "toggle", false, false)
+		})
 	}
 }
 
@@ -168,8 +167,8 @@ func (c *Context) inputWithData(n *html.Node, typ, inputType, data string, entri
 	c.events[ev].composed = true
 	c.setEventField(ev, "inputType", inputType)
 	if !entries.IsUndefined() && !isTextLike(n) {
-		mk, ok := assertFunction(jsGet(c.native, "clipboardData"))
-		detach, canDetach := assertFunction(jsGet(c.native, "detachDataTransfer"))
+		mk, ok := assertFunction(jsGet(c.native(), "clipboardData"))
+		detach, canDetach := assertFunction(jsGet(c.native(), "detachDataTransfer"))
 		if ok && canDetach {
 			if dt, err := mk(js.Undefined, js.Str("readonly"), entries); err == nil {
 				c.events[ev].fields["dataTransfer"] = dt
@@ -199,14 +198,14 @@ func (c *Context) keyboardEvent(typ string, k KeyInit) *js.Object {
 	ev := c.newEventObject("KeyboardEvent", typ, true, true)
 	es := c.events[ev]
 	es.composed = true
-	set := func(name string, v any) { es.fields[name] = toValue(c.realm, v) }
+	set := func(name string, v any) { es.fields[name] = toValue(c.realm(), v) }
 	set("key", k.Key)
 	set("code", k.Code)
 	set("keyCode", k.KeyCode)
 	set("which", k.KeyCode)
 	set("location", k.Location)
 	set("repeat", k.Repeat)
-	set("view", c.window)
+	set("view", c.window())
 	if typ == "keypress" && len([]rune(k.Text)) > 0 {
 		set("charCode", int([]rune(k.Text)[0]))
 		set("keyCode", int([]rune(k.Text)[0]))
@@ -604,7 +603,7 @@ func (c *Context) enterKey(t *html.Node) {
 func (c *Context) commitChange(n *html.Node) {
 	if c.dirty[n] {
 		delete(c.dirty, n)
-		c.dispatchSimple(c.wrap(n), "change", true, false)
+		c.fire(n, "change", true, false)
 	}
 }
 
@@ -647,7 +646,7 @@ func (c *Context) moveFocus(backward bool) {
 		if c.disposed {
 			return
 		}
-		w := c.window.Value()
+		w := c.window().Value()
 		c.dispatchSimple(w, "blur", false, false)
 		c.dispatchSimple(w, "focus", false, false)
 		if !backward {

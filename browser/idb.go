@@ -10,7 +10,7 @@ import "github.com/adrianliechti/scout/js"
 // installEventParents adds N.setEventParent(target, parent); a non-object
 // parent removes the link.
 func (c *Context) installEventParents() {
-	_ = c.native.Set("setEventParent", newFn(c.realm, "setEventParent", func(call *js.Call) (js.Value, error) {
+	_ = c.native().Set("setEventParent", newFn(c.realm(), "setEventParent", func(call *js.Call) (js.Value, error) {
 		child, ok := asObj(call.Arg(0))
 		if !ok {
 			return js.Undefined, nil
@@ -27,7 +27,7 @@ func (c *Context) installEventParents() {
 	}))
 	// N.hasEventListeners(target): whether target has a listener added
 	// with addEventListener (XHR's upload listener flag)
-	_ = c.native.Set("hasEventListeners", newFn(c.realm, "hasEventListeners", func(call *js.Call) (js.Value, error) {
+	_ = c.native().Set("hasEventListeners", newFn(c.realm(), "hasEventListeners", func(call *js.Call) (js.Value, error) {
 		if t, ok := asObj(call.Arg(0)); ok {
 			for _, l := range c.listeners[t] {
 				if !l.removed {
@@ -39,7 +39,7 @@ func (c *Context) installEventParents() {
 	}))
 	// N.setMessageData(event, data): a message's data as sent, undefined
 	// included (MessageEventInit's data defaults to null)
-	_ = c.native.Set("setMessageData", newFn(c.realm, "setMessageData", func(call *js.Call) (js.Value, error) {
+	_ = c.native().Set("setMessageData", newFn(c.realm(), "setMessageData", func(call *js.Call) (js.Value, error) {
 		if ev, ok := asObj(call.Arg(0)); ok {
 			c.setEventField(ev, "data", call.Arg(1))
 		}

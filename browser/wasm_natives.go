@@ -8,7 +8,7 @@ import (
 // installWasmNatives adds the helpers wasm.js builds the WebAssembly
 // namespace on (wasm.go has the runtime side).
 func (c *Context) installWasmNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	b := c.page.b
 	set := func(name string, f js.Func) { _ = n.Set(name, newFn(vm, name, f)) }
 	store := func() *wasmStore { return b.wasmStore() }

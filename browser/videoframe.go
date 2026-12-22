@@ -361,7 +361,7 @@ func vfHost(v js.Value) *vfFrame {
 }
 
 func (c *Context) installVideoFrame(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}

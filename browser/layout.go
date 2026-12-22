@@ -560,14 +560,14 @@ func (c *Context) hiddenBy(n *html.Node, connected bool, st *cssState) bool {
 }
 
 func (c *Context) domRect(b rect) js.Value {
-	ctor, ok := asObj(jsGet(c.window, "DOMRect"))
+	ctor, ok := asObj(jsGet(c.window(), "DOMRect"))
 	if ok {
 		v, err := jsConstruct(ctor.Value(), js.Number(b.x), js.Number(b.y), js.Number(b.w), js.Number(b.h))
 		if err == nil {
 			return v.Value()
 		}
 	}
-	o := c.realm.NewObject()
+	o := c.realm().NewObject()
 	for k, v := range map[string]float64{"x": b.x, "y": b.y, "width": b.w, "height": b.h, "top": b.y, "left": b.x, "right": b.x + b.w, "bottom": b.y + b.h} {
 		_ = o.Set(k, js.Number(v))
 	}
@@ -605,10 +605,10 @@ func (p *Page) SetPrefersDark(dark bool) {
 }
 
 func (c *Context) evaluateMediaQueries() {
-	if c.native == nil || c.disposed {
+	if c.nativeIfMade == nil || c.disposed {
 		return
 	}
-	if f, ok := assertFunction(jsGet(c.native, "mqlEvaluate")); ok {
+	if f, ok := assertFunction(jsGet(c.native(), "mqlEvaluate")); ok {
 		_, _ = c.guard(func() (js.Value, error) { return f(js.Undefined) })
 	}
 }
@@ -629,10 +629,10 @@ func (c *Context) viewportChanged(vw, vh float64) {
 			c.viewportQueued = true
 			c.page.post(func() {
 				c.viewportQueued = false
-				if c.disposed || c.realm == nil || c.window == nil {
+				if c.disposed || c.realmIfMade == nil || c.windowIfMade == nil {
 					return
 				}
-				c.dispatchSimple(c.window.Value(), "resize", false, false)
+				c.fireWindow("resize", false, false)
 				c.evaluateMediaQueries()
 			})
 		}

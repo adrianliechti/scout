@@ -60,7 +60,7 @@ func (c *Context) pickFiles(n *html.Node, explicit bool) {
 				return
 			}
 			if err != nil || len(files) == 0 {
-				c.dispatchSimple(c.wrap(n), "cancel", true, false)
+				c.fire(n, "cancel", true, false)
 				return
 			}
 			if !opts.Multiple && !opts.Directory {
@@ -90,7 +90,7 @@ func (c *Context) setFileList(n *html.Node, list js.Value) {
 				break
 			}
 			if s.count == 0 {
-				if name, ok := assertFunction(jsGet(c.native, "fileName")); ok {
+				if name, ok := assertFunction(jsGet(c.native(), "fileName")); ok {
 					if v, err := name(js.Undefined, f); err == nil {
 						s.first = v.String()
 					}

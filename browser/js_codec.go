@@ -30,7 +30,7 @@ import (
 const codecChunkSize = 64 * 1024
 
 func (c *Context) installCodec(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	chunks := func(b []byte) js.Value {
 		var out []any
 		for len(b) > 0 {

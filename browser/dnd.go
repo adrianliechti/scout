@@ -132,7 +132,7 @@ func (c *Context) dragMoved(m MouseInit) {
 func (c *Context) startDrag(m MouseInit) bool {
 	d := *c.dragSlot()
 	sc := d.src
-	if sc.disposed || sc.realm == nil {
+	if sc.disposed || !sc.hasRealm() {
 		return false
 	}
 	px, py := d.startX-d.ox, d.startY-d.oy
@@ -163,7 +163,7 @@ func (c *Context) startDrag(m MouseInit) bool {
 	if items == nil {
 		items = []map[string]any{}
 	}
-	d.items = toValue(sc.realm, items)
+	d.items = toValue(sc.realm(), items)
 	d.allowed = "uninitialized"
 	d.op = "none"
 	if canceled, _ := d.fire(d.atSource(d.startX, d.startY), "dragstart", nil, "readwrite", "none", m); canceled || *c.dragSlot() != d {
@@ -432,11 +432,11 @@ func (c *Context) dropText(n *html.Node, s string) {
 // dragstart also takes the store's items and effectAllowed back.
 func (d *dragState) fire(sp dragSpot, typ string, related *html.Node, mode, dropEffect string, m MouseInit) (bool, string) {
 	c := sp.ctx
-	if c == nil || c.disposed || c.realm == nil || sp.n == nil {
+	if c == nil || c.disposed || !c.hasRealm() || sp.n == nil {
 		return false, dropEffect
 	}
-	mk, ok1 := assertFunction(jsGet(c.native, "dragTransfer"))
-	done, ok2 := assertFunction(jsGet(c.native, "dragTransferDone"))
+	mk, ok1 := assertFunction(jsGet(c.native(), "dragTransfer"))
+	done, ok2 := assertFunction(jsGet(c.native(), "dragTransferDone"))
 	if !ok1 || !ok2 {
 		return false, dropEffect
 	}

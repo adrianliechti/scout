@@ -312,7 +312,7 @@ func optStr(v js.Value) string {
 }
 
 func (c *Context) installWebCodecs(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}
@@ -621,7 +621,7 @@ func (d *wcDecoder) emit(h heldPicture) {
 		delete(d.durations, p.Timestamp)
 	}
 	c := d.c
-	cs := c.realm.NewObject()
+	cs := c.realm().NewObject()
 	pick := func(v, def string, valid []string) js.Value {
 		for _, s := range []string{v, def} {
 			for _, ok := range valid {
@@ -711,7 +711,7 @@ func (d *wcDecoder) audio(a DecodedAudio) {
 		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 	}
 	delete(d.durations, a.Timestamp)
-	d.say("audio", d.c.realm.NewArrayBuffer(buf).Value(), js.Number(a.SampleRate), js.Int(int64(frames)), js.Int(int64(a.Channels)), js.Int(a.Timestamp))
+	d.say("audio", d.c.realm().NewArrayBuffer(buf).Value(), js.Number(a.SampleRate), js.Int(int64(frames)), js.Int(int64(a.Channels)), js.Int(a.Timestamp))
 }
 
 // wcOutput is a decoder's DecoderOutput.

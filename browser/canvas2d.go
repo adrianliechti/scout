@@ -99,7 +99,7 @@ func (im *cvImage) in(cs *colorSpace, float bool) cvPix {
 	return p
 }
 
-func (c *Context) cvHandle(v any) js.Value { return c.realm.NewInstance(cvHandleClass, v).Value() }
+func (c *Context) cvHandle(v any) js.Value { return c.realm().NewInstance(cvHandleClass, v).Value() }
 
 func cvHost(v js.Value) any {
 	if o, ok := asObj(v); ok && o.Class() == cvHandleClass {
@@ -1233,7 +1233,7 @@ func (c *Context) cvSurfaceArg(v js.Value) *cvSurface {
 }
 
 func (c *Context) installCanvas2D(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}

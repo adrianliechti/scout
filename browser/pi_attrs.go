@@ -91,7 +91,7 @@ func (c *Context) installPIAttributes(pi *class) {
 		for _, a := range parsePIAttrs(node(call).Data) {
 			names = append(names, js.Str(a.name))
 		}
-		return c.realm.NewArray(names...).Value(), nil
+		return c.realm().NewArray(names...).Value(), nil
 	})
 	pi.method("setAttribute", func(call *js.Call) (js.Value, error) {
 		n := node(call)

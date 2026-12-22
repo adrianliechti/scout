@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/adrianliechti/scout/js"
 	"golang.org/x/net/html"
 )
 
@@ -64,13 +63,12 @@ func (c *Context) startRefresh() {
 	if r == nil || r.timer != 0 || !c.fullyActive() {
 		return
 	}
-	r.timer = c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	r.timer = c.queueTask(r.delay, func() {
 		if c.fullyActive() {
 			c.requestNavigation(&navRequest{url: r.url, replace: true, histIndex: -1,
 				initiator: c, referrer: c.navigationReferrer(nil)})
 		}
-		return js.Undefined, nil
-	}), r.delay, false, nil)
+	})
 }
 
 // parseRefresh implements HTML's shared declarative refresh syntax. A

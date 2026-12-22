@@ -169,12 +169,11 @@ func (c *Context) thisSB(this js.Value) *sbObj {
 
 // msTask queues a task, which does nothing once the document is gone.
 func (c *Context) msTask(fn func()) {
-	c.addTimer(newFn(c.realm, "", func(*js.Call) (js.Value, error) {
+	c.queueTask(0, func() {
 		if !c.disposed {
 			fn()
 		}
-		return js.Undefined, nil
-	}), 0, false, nil)
+	})
 }
 
 func newSourceBuffer(m *msObj, obj *js.Object, typ string) *sbObj {
@@ -196,7 +195,7 @@ func (c *Context) msFire(o *js.Object, typ string) {
 }
 
 func (c *Context) installMediaSource() {
-	et := c.classes["EventTarget"]
+	et := c.classes()["EventTarget"]
 	list := c.defineClass("SourceBufferList", et, nil)
 	list.getter("length", func(this js.Value) (js.Value, error) {
 		o, _ := asObj(this)

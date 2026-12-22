@@ -41,7 +41,7 @@ func (c *Context) cssSheetObject(s *cssSheet) js.Value {
 	if s.obj != nil {
 		return s.obj.Value()
 	}
-	o := c.classes["CSSStyleSheet"].instance()
+	o := c.classes()["CSSStyleSheet"].instance()
 	s.obj = o
 	c.cssState().sheetObjs[o] = s
 	return o.Value()
@@ -71,9 +71,9 @@ func (c *Context) cssRuleObject(r *cssRule) js.Value {
 		return r.obj.Value()
 	}
 	name := cssRuleClassNames[r.kind]
-	cl := c.classes[name]
+	cl := c.classes()[name]
 	if cl == nil {
-		cl = c.classes["CSSRule"]
+		cl = c.classes()["CSSRule"]
 	}
 	var o *js.Object
 	if r.kind == cssRuleKeyframes {
@@ -135,7 +135,7 @@ func (c *Context) cssRuleListObject(holder **js.Object, rules func() []*cssRule)
 		return *holder
 	}
 	l := &cssRuleList{c: c, rules: rules}
-	o := c.newDynamic(dynKindList, l, c.classes["CSSRuleList"].proto)
+	o := c.newDynamic(dynKindList, l, c.classes()["CSSRuleList"].proto)
 	c.cssState().ruleLists[o] = l
 	*holder = o
 	return o
@@ -219,7 +219,7 @@ func (c *Context) cssStyleSheets(root *html.Node) js.Value {
 		return o.Value()
 	}
 	l := &cssStyleSheetList{c: c, root: root}
-	o := c.newDynamic(dynKindList, l, c.classes["StyleSheetList"].proto)
+	o := c.newDynamic(dynKindList, l, c.classes()["StyleSheetList"].proto)
 	st.listObjs[root] = o
 	st.sheetLists[o] = l
 	return o.Value()
@@ -262,7 +262,7 @@ func (c *Context) cssMediaObject(ml *cssMediaList) js.Value {
 	if ml.obj != nil {
 		return ml.obj.Value()
 	}
-	o := c.newDynamic(dynKindList, &cssMediaListObj{c: c, ml: ml}, c.classes["MediaList"].proto)
+	o := c.newDynamic(dynKindList, &cssMediaListObj{c: c, ml: ml}, c.classes()["MediaList"].proto)
 	ml.obj = o
 	c.cssState().mediaObjs[o] = ml
 	return o.Value()
@@ -421,7 +421,7 @@ func cssArgIndex(v js.Value, def int) int {
 // Installation
 
 func (c *Context) cssInstall() {
-	vm := c.realm
+	vm := c.realm()
 	st := c.cssState()
 	_ = st
 
@@ -1036,7 +1036,7 @@ func (c *Context) cssInstall() {
 	})
 
 	c.cssInstallStyleDecl()
-	_ = defineData(c.window, "__scoutCSS", c.cssNatives().Value(), true, true, false)
+	_ = defineData(c.window(), "__scoutCSS", c.cssNatives().Value(), true, true, false)
 }
 
 func toObject(v js.Value) *js.Object {
@@ -1063,7 +1063,7 @@ func cssSplitContainerPrelude(cond string) (string, string) {
 }
 
 func (c *Context) cssFreeze(o *js.Object) {
-	if freeze, ok := assertFunction(jsGet(jsGet(c.realm.Global(), "Object").Object(), "freeze")); ok {
+	if freeze, ok := assertFunction(jsGet(jsGet(c.realm().Global(), "Object").Object(), "freeze")); ok {
 		_, _ = freeze(js.Undefined, o.Value())
 	}
 }

@@ -142,7 +142,7 @@ func (p *Page) windowFrame(o *js.Object) *frame {
 		if d == nil || d.fr == nil {
 			continue
 		}
-		if o == d.window && d.fr.frame != nil {
+		if o == d.window() && d.fr.frame != nil {
 			return d.fr.frame
 		}
 		if f := d.fr.winFrames[o]; f != nil {
@@ -161,13 +161,13 @@ func (c *Context) foreignTarget(v js.Value) (*Context, *js.Object) {
 		return nil, nil
 	}
 	if f := c.page.proxyFrames[o]; f != nil {
-		if f.ctx != nil && f.ctx != c && f.ctx.window != nil {
-			return f.ctx, f.ctx.window
+		if f.ctx != nil && f.ctx != c && f.ctx.hasRealm() {
+			return f.ctx, f.ctx.window()
 		}
 		return nil, nil
 	}
 	d := c.page.ownerOf(o)
-	if d == nil || d == c || d.realm == nil {
+	if d == nil || d == c || !d.hasRealm() {
 		return nil, nil
 	}
 	return d, o
@@ -215,11 +215,11 @@ func (c *Context) foreignReceiver(this js.Value) *js.Object {
 		return nil
 	}
 	d := c.page.ownerOf(o)
-	if d == nil || d == c || d.disposed || d.window == nil {
+	if d == nil || d == c || d.disposed || !d.hasRealm() {
 		return nil
 	}
 	if c.page.proxyFrames[o] != nil {
-		return d.window
+		return d.window()
 	}
 	return o
 }
@@ -283,18 +283,18 @@ func (c *Context) foreignNode(v js.Value) (*Context, *html.Node) {
 // ok is false when the argument is not another realm's node.
 func (c *Context) forwardGlobalCall(call *js.Call, name string) (js.Value, bool) {
 	src, n := c.foreignNode(call.Arg(0))
-	if n == nil || src.window == nil {
+	if n == nil || !src.hasRealm() {
 		return js.Undefined, false
 	}
 	args := src.importArgs(c, call.Args())
 	var res js.Value
 	c.callIn(src, func() {
 		defer c.pushRealm(c)()
-		fn, ok := assertFunction(jsGet(src.window, name))
+		fn, ok := assertFunction(jsGet(src.window(), name))
 		if !ok {
 			throwErr(js.TypeError("Illegal invocation"))
 		}
-		v, err := fn(src.window.Value(), args...)
+		v, err := fn(src.window().Value(), args...)
 		if err != nil {
 			throwErr(err)
 		}
@@ -372,7 +372,7 @@ func (c *Context) nodeHome(n *html.Node) *Context {
 	a := n
 	for ; ; a = a.Parent {
 		if h := pf.homes[a]; h != nil {
-			if h == c || h.disposed || h.realm == nil {
+			if h == c || h.disposed || !h.hasRealm() {
 				return nil
 			}
 			return h
@@ -393,7 +393,7 @@ func (c *Context) nodeHome(n *html.Node) *Context {
 func (c *Context) moveFromOtherRealm(n *html.Node) func() {
 	pf := c.page.pf()
 	src := pf.homes[n]
-	if src == nil || src == c || src.disposed || src.realm == nil {
+	if src == nil || src == c || src.disposed || !src.hasRealm() {
 		return func() {}
 	}
 	if n.Parent != nil {
@@ -510,7 +510,7 @@ func (c *Context) adoptForeignNode(src *Context, n, d *html.Node) {
 //   - N.foreignBytes(v): a copy (ArrayBuffer) of the bytes of another realm's
 //     Blob or buffer source, or null.
 func (c *Context) installRealmHelpers(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	c.installFunctionSource()
 	_ = n.Set("realmGone", newFn(vm, "realmGone", func(*js.Call) (js.Value, error) { return js.Bool(c.disposed), nil }))
 	// N.listLength(o): the length of an indexed list object (dynobj.go), or -1.
@@ -558,14 +558,14 @@ func (c *Context) installRealmHelpers(n *js.Object) {
 	}))
 	_ = n.Set("foreignNative", newFn(vm, "foreignNative", func(call *js.Call) (js.Value, error) {
 		src, t := c.foreignTarget(call.Arg(0))
-		if t == nil || src.native == nil {
+		if t == nil || !src.hasRealm() {
 			return js.Undefined, nil
 		}
 		args := append([]js.Value{t.Value()}, src.importArgs(c, call.Args()[min(2, call.Len()):])...)
 		name := call.String(1)
 		var res js.Value
 		c.callIn(src, func() {
-			fn, ok := assertFunction(jsGet(src.native, name))
+			fn, ok := assertFunction(jsGet(src.native(), name))
 			if !ok {
 				return
 			}
@@ -600,7 +600,7 @@ func (c *Context) foreignBrand(v js.Value) string {
 	c.callIn(src, func() {
 		r := src.fx()
 		if r.objToString == nil {
-			if op, ok := asObj(jsGet(src.realm.Global(), "Object")); ok {
+			if op, ok := asObj(jsGet(src.realm().Global(), "Object")); ok {
 				if p, ok := asObj(jsGet(op, "prototype")); ok {
 					r.objToString, _ = assertFunction(jsGet(p, "toString"))
 				}
@@ -630,8 +630,8 @@ func (c *Context) foreignBytes(v js.Value) ([]byte, bool) {
 	var out []byte
 	ok := false
 	c.callIn(src, func() {
-		if src.native != nil && !isBuf && !isView {
-			if f, isFn := assertFunction(jsGet(src.native, "blobBytes")); isFn {
+		if src.nativeIfMade != nil && !isBuf && !isView {
+			if f, isFn := assertFunction(jsGet(src.native(), "blobBytes")); isFn {
 				if b, err := f(js.Undefined, t.Value()); err == nil && !isNullish(b) {
 					out, ok = append([]byte(nil), bytesOf(b)...), true
 					return

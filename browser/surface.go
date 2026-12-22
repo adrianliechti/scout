@@ -163,7 +163,7 @@ func (c *Context) surfaceAtom(name string) (js.Atom, bool) {
 	if !isSym {
 		return c.rt.Atom(name), true
 	}
-	sym, ok := c.window.OwnData("Symbol")
+	sym, ok := c.window().OwnData("Symbol")
 	if !ok || sym.Object() == nil {
 		return 0, false
 	}
@@ -183,18 +183,18 @@ func (c *Context) surfaceTarget(path string) *js.Object {
 		if c.worker != nil {
 			return nil
 		}
-		return c.window
+		return c.window()
 	case "document", "location":
 		if c.worker != nil {
 			return nil
 		}
-		v, err := c.window.Get(path)
+		v, err := c.window().Get(path)
 		if err != nil {
 			return nil
 		}
 		return v.Object()
 	}
-	o := c.window
+	o := c.window()
 	for p := range strings.SplitSeq(path, ".") {
 		v, ok := o.OwnData(p)
 		if !ok {

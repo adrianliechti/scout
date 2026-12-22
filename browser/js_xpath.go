@@ -28,7 +28,7 @@ var xpathProgram = func() *js.Script {
 
 // installXPath defines the XPath interfaces (called from installDOMClasses).
 func (c *Context) installXPath() {
-	vm := c.realm
+	vm := c.realm()
 	x := vm.NewObject()
 	// evaluate(expression, contextNode, resolver, type, method, iface)
 	_ = x.Set("evaluate", newFn(vm, "evaluate", func(call *js.Call) (js.Value, error) {
@@ -171,7 +171,7 @@ func xpathToUint16(v js.Value) int {
 // xpathRun evaluates expr and returns the record behind an XPathResult:
 // {type, value, length, item(i), version}.
 func (c *Context) xpathRun(expr *xpathExpr, ctx xpathCtx, typeArg js.Value, method, iface string) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	typ := xpathToUint16(typeArg)
 	if typ > 9 {
 		c.throwDOM("NotSupportedError", fmt.Sprintf("Failed to execute '%s' on '%s': The value provided (%d) is not a known XPathResult type.", method, iface, typ))

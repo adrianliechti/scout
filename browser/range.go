@@ -861,7 +861,7 @@ func (c *Context) rectList(rs []rect) js.Value {
 		items[i] = c.domRect(b)
 	}
 	arr := c.array(items)
-	if mk, ok := assertFunction(jsGet(c.native, "makeRectList")); ok {
+	if mk, ok := assertFunction(jsGet(c.native(), "makeRectList")); ok {
 		if v, err := mk(js.Undefined, arr.Value()); err == nil {
 			return v
 		}
@@ -1181,7 +1181,7 @@ func (c *Context) installRanges() {
 		return c.domRect(unionRects(c.rangeRects(c.thisRange(call.This())))), nil
 	})
 
-	if doc := c.classes["Document"]; doc != nil {
+	if doc := c.classes()["Document"]; doc != nil {
 		doc.method("createRange", func(call *js.Call) (js.Value, error) {
 			d := c.thisNode(call.This())
 			return c.newRangeObject(&liveRange{start: boundary{d, 0}, end: boundary{d, 0}}).Value(), nil

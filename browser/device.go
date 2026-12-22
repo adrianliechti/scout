@@ -129,7 +129,7 @@ func (c *Context) windowMoved(before, now Profile) {
 	}
 	turned := before.orientation() != now.orientation()
 	c.page.post(func() {
-		if c.disposed || c.realm == nil || c.window == nil {
+		if c.disposed || c.realmIfMade == nil || c.windowIfMade == nil {
 			return
 		}
 		if c.screen != nil {
@@ -165,8 +165,8 @@ func (p Profile) orientation() string {
 // installScreenOrientation defines ScreenOrientation (Screen Orientation
 // API), whose lock phones have and desktops refuse, as Chrome's.
 func (c *Context) installScreenOrientation() *js.Object {
-	vm := c.realm
-	cl := c.defineClass("ScreenOrientation", c.classes["EventTarget"], nil)
+	vm := c.realm()
+	cl := c.defineClass("ScreenOrientation", c.classes()["EventTarget"], nil)
 	o := cl.instance()
 	cl.getter("angle", func(js.Value) (js.Value, error) {
 		if p := c.page.profile(); !p.Mobile && p.orientation() != "landscape-primary" {

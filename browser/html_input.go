@@ -630,7 +630,7 @@ func (c *Context) inputValidity(n *html.Node, v *validity) {
 // patternValid reports whether a pattern compiles with the v flag (an
 // invalid one is ignored: no pattern mismatch).
 func (c *Context) patternValid(p string) bool {
-	re := jsGet(c.realm.Global(), "RegExp")
+	re := jsGet(c.realm().Global(), "RegExp")
 	if _, err := jsConstruct(re, js.Str(p), js.Str("v")); err != nil {
 		return false // (alone: a)(b escapes the group it is wrapped in)
 	}
@@ -652,7 +652,7 @@ func (c *Context) patternMatches(p, s string) bool {
 }
 
 func (c *Context) installInputValueAs(input *class) {
-	vm := c.realm
+	vm := c.realm()
 	input.accessor("valueAsNumber", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		t := inputType(n)

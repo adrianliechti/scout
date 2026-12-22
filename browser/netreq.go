@@ -90,7 +90,7 @@ func decodeBody(res *resourceResponse) ([]byte, bool) {
 }
 
 func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
-	vm := c.realm
+	vm := c.realm()
 	o := vm.NewObject()
 	if err != nil {
 		kind := "network"
@@ -133,10 +133,10 @@ func (c *Context) headerPairs(h http.Header) js.Value {
 	var pairs []any
 	for _, k := range keys {
 		for _, v := range h[k] {
-			pairs = append(pairs, c.realm.NewArray(js.Str(strings.ToLower(k)), js.Str(v)))
+			pairs = append(pairs, c.realm().NewArray(js.Str(strings.ToLower(k)), js.Str(v)))
 		}
 	}
-	return toValue(c.realm, pairs).Object().Value()
+	return toValue(c.realm(), pairs).Object().Value()
 }
 
 // buildRequest turns a JS request spec into a resourceRequest.
@@ -339,7 +339,7 @@ func registrable(host string) string {
 }
 
 func (c *Context) installNetRequest(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	reqs := &netRequests{inflight: map[int]context.CancelFunc{}, onStop: map[int]func(){}}
 	c.onDispose = append(c.onDispose, func() {
 		for id, cancel := range reqs.inflight {

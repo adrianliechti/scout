@@ -29,29 +29,29 @@ func (c *Context) localBlob(id string) (blobEntry, bool) {
 }
 
 func (c *Context) installBlobURLNatives(n *js.Object) {
-	_ = n.Set("blobURLRegister", newFn(c.realm, "blobURLRegister", func(call *js.Call) (js.Value, error) {
+	_ = n.Set("blobURLRegister", newFn(c.realm(), "blobURLRegister", func(call *js.Call) (js.Value, error) {
 		data := append([]byte(nil), bytesOf(call.Arg(1))...)
 		c.page.b.blobs.Store(call.String(0), blobEntry{data: data, typ: call.String(2), originKey: c.originKey()})
 		return js.Undefined, nil
 	}))
-	_ = n.Set("blobURLLookup", newFn(c.realm, "blobURLLookup", func(call *js.Call) (js.Value, error) {
+	_ = n.Set("blobURLLookup", newFn(c.realm(), "blobURLLookup", func(call *js.Call) (js.Value, error) {
 		e, ok := c.localBlob(call.String(0))
 		if !ok {
 			return js.Null, nil
 		}
-		o := c.realm.NewObject()
-		_ = o.Set("bytes", toValue(c.realm, c.realm.NewArrayBuffer(append([]byte(nil), e.data...))))
+		o := c.realm().NewObject()
+		_ = o.Set("bytes", toValue(c.realm(), c.realm().NewArrayBuffer(append([]byte(nil), e.data...))))
 		_ = o.Set("type", js.Str(e.typ))
 		return o.Value(), nil
 	}))
-	_ = n.Set("blobURLRevoke", newFn(c.realm, "blobURLRevoke", func(call *js.Call) (js.Value, error) {
+	_ = n.Set("blobURLRevoke", newFn(c.realm(), "blobURLRevoke", func(call *js.Call) (js.Value, error) {
 		c.page.b.blobs.Delete(call.String(0))
 		delete(c.hstate().msURLs, call.String(0))
 		return js.Undefined, nil
 	}))
 	// mediaSourceURL registers the object URL of a MediaSource (for a
 	// media element's src), and reports whether obj is one.
-	_ = n.Set("mediaSourceURL", newFn(c.realm, "mediaSourceURL", func(call *js.Call) (js.Value, error) {
+	_ = n.Set("mediaSourceURL", newFn(c.realm(), "mediaSourceURL", func(call *js.Call) (js.Value, error) {
 		o, ok := asObj(call.Arg(1))
 		if !ok {
 			return js.Bool(false), nil

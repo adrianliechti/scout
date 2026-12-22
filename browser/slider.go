@@ -92,7 +92,7 @@ func (c *Context) releaseSlider() {
 	n, from := c.mouse.slider, c.mouse.sliderFrom
 	c.mouse.slider = nil
 	if n != nil && !c.disposed && c.isConnected(n) && c.controlValue(n) != from {
-		c.dispatchSimple(c.wrap(n), "change", true, false)
+		c.fire(n, "change", true, false)
 	}
 }
 
@@ -166,7 +166,7 @@ func (c *Context) sliderKey(n *html.Node, k KeyInit) bool {
 		c.setSliderValue(n, s)
 		c.sliderInput(n)
 		if !c.disposed && c.isConnected(n) {
-			c.dispatchSimple(c.wrap(n), "change", true, false)
+			c.fire(n, "change", true, false)
 		}
 	}
 	return true

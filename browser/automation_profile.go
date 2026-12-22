@@ -351,7 +351,7 @@ func (c *Context) installUAData(nav *class, prof Profile) {
 	if !prof.Chromium || !c.isSecureContext() {
 		return
 	}
-	vm := c.realm
+	vm := c.realm()
 	cl := c.defineClass("NavigatorUAData", nil, nil)
 	brands := func(bs []Brand) js.Value {
 		arr := make([]any, len(bs))

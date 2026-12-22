@@ -172,7 +172,7 @@ func (c *Context) deliverMutations() {
 		if len(mo.records) == 0 {
 			continue
 		}
-		if mo.ctx.realm == nil || mo.ctx.disposed || (mo.ctx != c && mo.ctx.mainWorld != nil && !mo.ctx.inDocument()) {
+		if mo.ctx.realmIfMade == nil || mo.ctx.disposed || (mo.ctx != c && mo.ctx.mainWorld != nil && !mo.ctx.inDocument()) {
 			mo.records = nil
 			continue
 		}
@@ -187,12 +187,12 @@ func (c *Context) deliverMutations() {
 // accessors on MutationRecord.prototype reading the record.
 func (c *Context) recordsToJS(recs []mutationRecord) js.Value {
 	items := make([]js.Value, len(recs))
-	cl := c.classes["MutationRecord"]
+	cl := c.classes()["MutationRecord"]
 	for i := range recs {
 		r := recs[i]
 		r.addedList = c.nodeList(r.added)
 		r.removedList = c.nodeList(r.removed)
-		items[i] = c.realm.NewInstance(cl.js, &r).Value()
+		items[i] = c.realm().NewInstance(cl.js, &r).Value()
 	}
 	return c.array(items).Value()
 }
@@ -319,7 +319,7 @@ func (c *Context) installMutationObserver() {
 		mo.records = nil
 		return v, nil
 	})
-	_ = c.window.Set("WebKitMutationObserver", cl.ctor.Value())
+	_ = c.window().Set("WebKitMutationObserver", cl.ctor.Value())
 }
 
 // ---------------------------------------------------------------------------

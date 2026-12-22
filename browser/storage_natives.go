@@ -9,7 +9,7 @@ import (
 // answer undefined: IndexedDB then keeps its data in the realm, and the
 // file system is not available.
 func (c *Context) installStorageNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	set := func(name string, f js.Func) { _ = n.Set(name, newFn(vm, name, f)) }
 	backend := func() *originStorage { return c.storage() }
 	str := func(e string) js.Value { return js.Str(e) }

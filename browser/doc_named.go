@@ -106,7 +106,7 @@ func (c *Context) docWrapped(o *js.Object, doc *html.Node) {
 func (c *Context) docBuiltinName(key string) bool {
 	if c.docBuiltins == nil {
 		c.docBuiltins = map[string]bool{}
-		v, err := c.realm.RunScript("", `(function (p) { const s = []; for (; p; p = Object.getPrototypeOf(p)) s.push(...Object.getOwnPropertyNames(p)); return s.join("\n"); })(HTMLDocument.prototype)`)
+		v, err := c.realm().RunScript("", `(function (p) { const s = []; for (; p; p = Object.getPrototypeOf(p)) s.push(...Object.getOwnPropertyNames(p)); return s.join("\n"); })(HTMLDocument.prototype)`)
 		if err == nil {
 			for _, k := range strings.Split(toStr(v), "\n") {
 				c.docBuiltins[k] = true

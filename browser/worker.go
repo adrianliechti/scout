@@ -175,7 +175,7 @@ func importNeutral(vm *js.Realm, x any) js.Value {
 // installWorkerNatives adds the helpers worker.js uses, in every realm (any
 // realm can create workers); N.isWorker marks a worker realm.
 func (c *Context) installWorkerNatives(n *js.Object) {
-	vm := c.realm
+	vm := c.realm()
 	_ = n.Set("isWorker", js.Bool(c.worker != nil))
 
 	// N.workerNew(obj, url, type, name, blob) -> id. blob is undefined
@@ -322,8 +322,8 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		data := exportNeutral(call.Arg(0))
 		ws.toOwner(func() {
 			o := ws.owner
-			if fn, ok := assertFunction(jsGet(o.native, "workerMessage")); ok {
-				_, _ = o.Call(fn, js.Undefined, ws.obj.Value(), importNeutral(o.realm, data))
+			if fn, ok := assertFunction(jsGet(o.native(), "workerMessage")); ok {
+				_, _ = o.Call(fn, js.Undefined, ws.obj.Value(), importNeutral(o.realm(), data))
 			}
 		})
 		return js.Undefined, nil
@@ -359,7 +359,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	// owner (or its owners).
 	_ = n.Set("ownerBlob", newFn(vm, "ownerBlob", func(call *js.Call) (js.Value, error) {
 		for o := ws.owner; o != nil && !o.disposed; {
-			if fn, ok := assertFunction(jsGet(o.native, "blobLookup")); ok {
+			if fn, ok := assertFunction(jsGet(o.native(), "blobLookup")); ok {
 				if v, err := fn(js.Undefined, call.Arg(0)); err == nil && !v.IsNull() && !v.IsUndefined() {
 					return importNeutral(vm, exportNeutral(v)), nil
 				}
@@ -523,8 +523,8 @@ func (ws *workerState) deliverOne() {
 	if ws.shared {
 		deliver = "globalConnect"
 	}
-	if fn, ok := assertFunction(jsGet(c.native, deliver)); ok {
-		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm, data))
+	if fn, ok := assertFunction(jsGet(c.native(), deliver)); ok {
+		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm(), data))
 	}
 }
 
@@ -572,6 +572,6 @@ func (b *portBridge) deliverOne(i int) {
 		return
 	}
 	if fn, ok := assertFunction(e.fn); ok {
-		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm, data))
+		_, _ = c.Call(fn, js.Undefined, importNeutral(c.realm(), data))
 	}
 }
