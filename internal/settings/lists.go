@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
-	"github.com/adrianliechti/scout/internal/consent"
 )
 
 // ListsOnly excludes the built-in handler, which requires no downloads.
@@ -46,16 +45,12 @@ func (p Privacy) subscriptions() []string {
 			urls = append(urls, "https://easylist.to/easylist/fanboy-social.txt")
 		}
 	}
-	if p.CookieRules {
-		urls = append(urls, consent.URL)
-	}
 	return urls
 }
 
 // Lists is one set of subscriptions, with their next refresh time.
 type Lists struct {
 	Text       []string
-	Styles     *browser.ContentStyles
 	Updated    map[string]time.Time
 	NextUpdate time.Time // zero when no lists are selected
 }
@@ -107,16 +102,13 @@ func (p Privacy) load(ctx context.Context, client *http.Client, cache browser.Ca
 	wg.Wait()
 	lists := Lists{Updated: make(map[string]time.Time)}
 	for i, src := range sources {
-		name := sourceName(urls[i])
+		name := path.Base(urls[i])
 		if errs[i] != nil {
 			errs[i] = fmt.Errorf("could not load %s: %w", name, errs[i])
 			continue
 		}
 		lists.Text = append(lists.Text, src.text)
 		lists.Updated[name] = src.updated
-		if src.styles != nil {
-			lists.Styles = src.styles
-		}
 		if lists.NextUpdate.IsZero() || src.next.Before(lists.NextUpdate) {
 			lists.NextUpdate = src.next
 		}
@@ -126,25 +118,10 @@ func (p Privacy) load(ctx context.Context, client *http.Client, cache browser.Ca
 
 type source struct {
 	text          string
-	styles        *browser.ContentStyles
 	updated, next time.Time
 }
 
-func sourceName(url string) string {
-	if url == consent.URL {
-		return "cookie-rules.zip"
-	}
-	return path.Base(url)
-}
-
-func parseSource(url string, data []byte, at time.Time) (source, error) {
-	if url == consent.URL {
-		r, err := consent.Parse(data)
-		if err != nil {
-			return source{}, err
-		}
-		return source{text: r.Filters, styles: &browser.ContentStyles{CSS: r.CSS, Match: r.Match}, updated: at, next: at.Add(24 * time.Hour)}, nil
-	}
+func parseList(data []byte, at time.Time) (source, error) {
 	if !validList(data) {
 		return source{}, errors.New("invalid filter list")
 	}
@@ -192,12 +169,12 @@ func lifetime(data []byte) time.Duration {
 }
 
 func loadList(ctx context.Context, client *http.Client, cache browser.CacheFS, url string, mode UpdateMode) (source, error) {
-	name := sourceName(url)
+	name := path.Base(url)
 	var old source
 	if cache != nil && mode != Force {
 		if stat, err := fs.Stat(cache, name); err == nil && stat.Size() <= maxListBytes {
 			if data, err := fs.ReadFile(cache, name); err == nil {
-				if saved, err := parseSource(url, data, stat.ModTime()); err == nil {
+				if saved, err := parseList(data, stat.ModTime()); err == nil {
 					if mode == PreferCache || time.Now().Before(saved.next) {
 						return saved, nil
 					}
@@ -209,7 +186,7 @@ func loadList(ctx context.Context, client *http.Client, cache browser.CacheFS, u
 	data, err := download(ctx, client, url)
 	var result source
 	if err == nil {
-		result, err = parseSource(url, data, time.Now())
+		result, err = parseList(data, time.Now())
 	}
 	if err != nil {
 		if old.text != "" && ctx.Err() == nil {
@@ -218,8 +195,7 @@ func loadList(ctx context.Context, client *http.Client, cache browser.CacheFS, u
 		}
 		return source{}, err
 	}
-	// Replace a cached subscription only after the entire new source has
-	// validated, including the extension’s static rule tables.
+	// Only replace a cached list after validating the download.
 	if cache != nil {
 		_ = cache.WriteFile(name, data, 0o600)
 	}

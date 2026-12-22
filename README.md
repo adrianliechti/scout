@@ -154,12 +154,11 @@ scout text -config settings.json https://example.com
 scout cdp -config settings.json
 ```
 
-Other list switches are `ads`, `social`, `annoyances` and `cookie_rules`.
+Other list switches are `ads`, `social` and `annoyances`.
 Each command loads the selected [EasyList](https://easylist.to/) and
-[Fanboy](https://secure.fanboy.co.nz/) lists and optional static rules from
-[I still don’t care about cookies](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies)
-at startup. It refreshes expired copies and keeps cached lists available
-offline. The CLI uses only the privacy settings from the specified file.
+[Fanboy](https://secure.fanboy.co.nz/) lists at startup. It refreshes
+expired copies and keeps cached lists available offline. The CLI uses
+only the privacy settings from the specified file.
 The desktop's Developer switches have no effect on CLI commands or servers.
 
 Scout blocks matching subresource requests and hides matching elements
@@ -443,14 +442,12 @@ go test ./internal/adblock -bench=BenchmarkLists -benchmem -args \
   "$filters/easylist.txt" "$filters/easyprivacy.txt" "$filters/fanboy-annoyance.txt"
 ```
 
-To include static cookie rules, enable **Hide additional cookie notices**.
-With ads and cookie notices also enabled, measure archive parsing, filter
-installation, request and style lookups, article loads and prompt scans with
+Use the same lists to measure filter installation, request and style
+lookups, article loads and cookie prompt scans.
 
 ```sh
-SCOUT_CONSENT_ZIP="$filters/cookie-rules.zip" go test ./internal/consent -bench=BenchmarkParse -benchmem
 go test ./browser -run '^$' -bench 'Benchmark(ContentBlocker|CookiePrompt)$' -benchmem -args \
-  "$filters/easylist.txt" "$filters/fanboy-cookiemonster.txt" "$filters/cookie-rules.zip"
+  "$filters/easylist.txt" "$filters/easyprivacy.txt" "$filters/fanboy-annoyance.txt"
 ```
 
 Two conformance runners need external checkouts:

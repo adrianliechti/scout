@@ -137,7 +137,7 @@ func (p *preferences) refresh(ctx context.Context, mode settings.UpdateMode) err
 }
 
 func (p *preferences) install(s *settingsState, lists settings.Lists) {
-	p.blocker.SetFilters(lists.Text, lists.Styles)
+	p.blocker.SetLists(lists.Text...)
 	p.next = lists.NextUpdate
 	s.Updated = lists.Updated
 	s.Warning = ""

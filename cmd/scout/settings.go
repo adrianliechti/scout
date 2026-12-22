@@ -22,7 +22,7 @@ func loadBlocker(ctx context.Context, path string) (*browser.ContentBlocker, err
 		return nil, err
 	}
 	b := new(browser.ContentBlocker)
-	b.SetFilters(lists.Text, lists.Styles)
+	b.SetLists(lists.Text...)
 	b.SetCookieConsent(s.Privacy.CookieConsent)
 	return b, nil
 }

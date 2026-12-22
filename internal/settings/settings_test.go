@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,14 @@ func TestSettingsJSON(t *testing.T) {
 	if got, err := Read(path); err != nil || got != want {
 		t.Fatalf("partial configuration: %+v, %v", got, err)
 	}
+	write(`{"privacy":{"cookie_rules":false,"cookie_banners":true}}`)
+	if got, err := Read(path); err != nil || got != want {
+		t.Fatalf("legacy configuration: %+v, %v", got, err)
+	}
+	write(`{"privacy":{"cookie_rules":true}}`)
+	if got, err := Read(path); err != nil || got != Default() {
+		t.Fatalf("retired list changed other defaults: %+v, %v", got, err)
+	}
 	write(`{"general":{"homepage":"  example.org/news feed ", "new_tabs":"homepage"}}`)
 	want = Default()
 	want.General.Homepage = "https://example.org/news%20feed"
@@ -31,6 +40,9 @@ func TestSettingsJSON(t *testing.T) {
 	want.Privacy = Privacy{Ads: true, Trackers: true}
 	if err := want.Write(path); err != nil {
 		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte("cookie_rules")) {
+		t.Fatalf("retired setting in saved profile: %s, %v", data, err)
 	}
 	if got, err := Read(path); err != nil || got != want {
 		t.Fatalf("round trip: %+v, %v", got, err)
@@ -46,6 +58,8 @@ func TestSettingsJSON(t *testing.T) {
 		`{"general":{"new_windows":"homepage"}}`,
 		`{"general":{"new_tabs":"blank"}}`,
 		`{"privacy":{"unknown":true}}`,
+		`{"privacy":{"cookie_rules":true,"unknown":true}}`,
+		`{"privacy":{"cookie_rules":"yes"}}`,
 		`{"privacy":{"ads":"yes"}}`,
 		`{"privacy":{"ads":false,"ads":true}}`,
 		`{oops`,

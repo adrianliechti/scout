@@ -42,8 +42,10 @@ type Privacy struct {
 	CookieBanners bool `json:"cookie_banners"`
 	Social        bool `json:"social"`
 	Annoyances    bool `json:"annoyances"`
-	CookieRules   bool `json:"cookie_rules"`
 	CookieConsent bool `json:"cookie_consent"`
+
+	// Older profiles include this key even when the list was off.
+	LegacyCookieRules bool `json:"cookie_rules,omitzero"`
 }
 
 func Default() Settings {
@@ -69,6 +71,7 @@ func (g General) HistoryAge() time.Duration {
 // Validate also expands a bare host name to an HTTPS URL. The homepage
 // can only be a web page, never a script or a file on the computer.
 func (s *Settings) Validate() error {
+	s.Privacy.LegacyCookieRules = false
 	g := &s.General
 	switch g.HistoryDays {
 	case 0, 1, 7, 14, 30, 90, 365:

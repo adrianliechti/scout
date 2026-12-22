@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,8 +21,9 @@ func TestSubscriptions(t *testing.T) {
 		want    []string
 	}{
 		{Privacy{}, nil},
-		{Privacy{CookieRules: true}, []string{"cookie-rules.zip"}},
+		{Privacy{CookieConsent: true}, nil},
 		{Privacy{CookieBanners: true}, []string{"fanboy-cookiemonster.txt"}},
+		{Privacy{CookieBanners: true, CookieConsent: true}, []string{"fanboy-cookiemonster.txt"}},
 		{Privacy{Social: true, Ads: true, Trackers: true}, []string{"easylist.txt", "easyprivacy.txt", "fanboy-social.txt"}},
 		{Privacy{Annoyances: true}, []string{"easylist.txt", "fanboy-annoyance.txt"}},
 		{Privacy{Annoyances: true, Social: true, CookieBanners: true, Ads: true, Trackers: true}, []string{"easylist.txt", "easyprivacy.txt", "fanboy-annoyance.txt"}},
@@ -31,7 +33,7 @@ func TestSubscriptions(t *testing.T) {
 			if !strings.HasPrefix(u, "https://") {
 				t.Errorf("insecure list URL: %s", u)
 			}
-			names = append(names, sourceName(u))
+			names = append(names, path.Base(u))
 		}
 		if !slices.Equal(names, c.want) {
 			t.Errorf("%+v: got %v, want %v", c.privacy, names, c.want)

@@ -8,29 +8,18 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/scout/html"
-	"github.com/adrianliechti/scout/internal/consent"
 )
 
-// Optional paths after -args are local ABP subscriptions and the GitHub
-// source archive. No downloads or requests to real websites in benchmarks.
+// Optional paths after -args are local ABP subscriptions. No downloads
+// or requests to real websites in benchmarks.
 func BenchmarkContentBlocker(b *testing.B) {
 	var text []string
-	var styles *ContentStyles
 	for _, path := range flag.Args() {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			b.Fatal(err)
 		}
-		if strings.HasSuffix(path, ".zip") {
-			r, err := consent.Parse(data)
-			if err != nil {
-				b.Fatal(err)
-			}
-			text = append(text, r.Filters)
-			styles = &ContentStyles{CSS: r.CSS, Match: r.Match}
-		} else {
-			text = append(text, string(data))
-		}
+		text = append(text, string(data))
 	}
 	disabled, enabled := new(ContentBlocker), new(ContentBlocker)
 	if len(text) == 0 {
@@ -38,10 +27,10 @@ func BenchmarkContentBlocker(b *testing.B) {
 	}
 	b.Run("BuildIndex", func(b *testing.B) {
 		for b.Loop() {
-			enabled.SetFilters(text, styles)
+			enabled.SetLists(text...)
 		}
 	})
-	enabled.SetFilters(text, styles)
+	enabled.SetLists(text...)
 	doc := mustParse("https://news.test/story")
 	other := mustParse("https://www.youtube.com/watch?v=123")
 	script := mustParse("https://cdn.example.org/static/app/js/engine-7.29.3.bundle.js")

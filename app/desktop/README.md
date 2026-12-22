@@ -51,17 +51,14 @@ cookie responses start off. Scout downloads only the selected lists.
 |---|---|---|
 | Block ads | `ads` | [EasyList](https://easylist.to/) |
 | Block trackers | `trackers` | [EasyPrivacy](https://easylist.to/) |
-| Hide cookie notices | `cookie_banners` | [EasyList Cookie List](https://easylist.to/) |
-| Hide additional cookie notices | `cookie_rules` | [I still don’t care about cookies](https://github.com/OhMyGuus/I-Still-Dont-Care-About-Cookies) |
-| Hide social widgets | `social` | [Fanboy’s Social List](https://easylist.to/) |
 | Block annoyances | `annoyances` | [Fanboy’s Annoyance List](https://secure.fanboy.co.nz/) with EasyList |
+| Hide social widgets | `social` | [Fanboy’s Social List](https://easylist.to/) |
+| Hide cookie notices | `cookie_banners` | [EasyList Cookie List](https://easylist.to/) |
 | Automatically answer cookie prompts | `cookie_consent` | Built into Scout |
 
-The combined Annoyance List includes the cookie and social rules and
-requires EasyList. Scout remembers your individual choices when you turn
-it off. The additional cookie list uses static hiding, layout and network
-rules from the project's GitHub archive. Scout never runs downloaded
-extension scripts.
+The combined Annoyance List includes the EasyList Cookie List and
+Fanboy’s Social List and requires EasyList. Scout remembers your
+individual choices when you turn it off.
 
 The lists alone never click a button. **Automatically answer cookie
 prompts** is a separate opt-in. Scout looks for recognized buttons in
@@ -72,9 +69,9 @@ cannot find either choice. This can change a site's consent record.
 Scout caches lists in `Scout/filters` under the user's cache directory
 (or `$SCOUT_CACHE/filters`, unless `SCOUT_CACHE=off`). It checks for
 expired lists at startup and hourly while running, using each publisher's
-update interval and a day for the GitHub archive. **Update Now** fetches
-the saved selection immediately. A failed refresh keeps the previous
-rules active. Reload open pages to apply new styles and automatic responses.
+update interval. **Update Now** fetches the saved selection immediately.
+A failed refresh keeps the previous rules active. Reload open pages to
+apply new styles and automatic responses.
 
 Downloads and parsing run in the background. The first navigation waits
 for the initial filters to be ready. Cached rules can take effect before
@@ -114,7 +111,6 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   },
   "privacy": {
     "cookie_banners": true,
-    "cookie_rules": true,
     "cookie_consent": false
   },
   "developer": {
