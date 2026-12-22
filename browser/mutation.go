@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"slices"
+
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
@@ -46,6 +48,9 @@ func (c *Context) queueMutation(rec mutationRecord) {
 		c.childrenChanged(rec.target)
 	}
 	c.indexIDs(&rec) // (dom.go)
+	if len(rec.removed) > 0 {
+		c.statesRemoved(&rec)
+	}
 	c.lyNoteMutation(&rec)
 	lc := c.layoutCache
 	c.layoutCache = nil
@@ -75,6 +80,51 @@ func (c *Context) queueMutation(rec mutationRecord) {
 		return // the caller queues one combined record (replaceChild)
 	}
 	c.notifyObservers(rec)
+}
+
+// statesRemoved moves the mouse's hover and press from a removed element to
+// the one it was in, until the mouse moves or releases, as Chrome does
+// (no click follows then), and forgets a removed :target. The states the
+// styles were computed with are then those of what is left of the chain
+// (cssStatesChanged).
+func (c *Context) statesRemoved(rec *mutationRecord) {
+	gone := func(n *html.Node) bool {
+		for n != nil {
+			if slices.Contains(rec.removed, n) {
+				return true
+			}
+			if n.Parent != nil {
+				n = n.Parent
+			} else {
+				n = c.shadowHosts.get(n)
+			}
+		}
+		return false
+	}
+	up := rec.target
+	if host := c.shadowHosts.get(up); host != nil {
+		up = host
+	}
+	if up.Type != html.ElementNode {
+		up = nil
+	}
+	if gone(c.hovered) {
+		c.hovered, c.mouse.hoverLost = up, true
+	}
+	if gone(c.pressed) {
+		c.pressed, c.mouse.pressLost = up, true
+	}
+	if gone(c.target) {
+		c.target = nil
+	}
+	if c.css != nil {
+		k := &c.css.cacheKey
+		for _, n := range [...]**html.Node{&k.hovered, &k.pressed, &k.focused, &k.t} {
+			if gone(*n) {
+				*n = up
+			}
+		}
+	}
 }
 
 // recordsToJS makes MutationRecord objects of recs; their attributes are

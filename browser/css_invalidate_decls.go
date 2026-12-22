@@ -221,10 +221,24 @@ func (inv *cssInvalidator) styleAttr(t *html.Node) bool {
 		return false
 	}
 	was := cssInlineOf(old.baseMatched())
-	diff, ok := cssBlockDiff(was, c.cssInlineBlock(t))
+	inline := c.cssInlineBlock(t)
+	diff, ok := cssBlockDiff(was, inline)
 	if !ok {
 		return false
 	}
+	var blocks []*cssDeclBlock
+	if inline != nil {
+		blocks = []*cssDeclBlock{inline}
+	}
+	return inv.declsChanged(t, old, diff, blocks)
+}
+
+// declsChanged drops the styles that a change of the declarations of t may
+// change: those of the properties diff, by blocks that apply now or did when
+// its style old was computed. It reports false, having dropped none, when
+// they may be any of those below it.
+func (inv *cssInvalidator) declsChanged(t *html.Node, old *cssElemStyle, diff []string, blocks []*cssDeclBlock) bool {
+	st := inv.st
 	var d cssDeclChange
 	var props []string
 	for _, name := range diff {
@@ -235,9 +249,9 @@ func (inv *cssInvalidator) styleAttr(t *html.Node) bool {
 		}
 	}
 	if len(d.names) > 0 {
-		matched := old.baseMatched()
-		if b := c.cssInlineBlock(t); b != nil {
-			matched = append(matched[:len(matched):len(matched)], cssMatched{block: b})
+		matched := slices.Clip(old.baseMatched())
+		for _, b := range blocks {
+			matched = append(matched, cssMatched{block: b})
 		}
 		more, own := cssVarProps(matched, d.names)
 		props, d.names = append(props, more...), cssUnion(d.names, own)
@@ -251,7 +265,7 @@ func (inv *cssInvalidator) styleAttr(t *html.Node) bool {
 	w := cssDeclWalk{inv: inv}
 	cached := st.styles[t]
 	st.styles[t] = old // (what the elements below inherited: cssDeclWalk.look)
-	ok = w.children(t, d, &cssEnv{})
+	ok := w.children(t, d, &cssEnv{})
 	if cached == nil {
 		delete(st.styles, t)
 	}

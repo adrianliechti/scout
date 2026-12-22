@@ -914,10 +914,18 @@ func (c *Context) cssAnimUpdate() {
 }
 
 // cssAnimShadowRules reports whether the sheets of a shadow tree that may
-// style n from inside (:host for a host, ::slotted for what a slot takes)
-// declare animations.
+// style n from inside (:host for a host, ::slotted for what a slot takes),
+// or those of a tree around that may style it as a part, declare
+// animations.
 func (c *Context) cssAnimShadowRules(st *cssState, n *html.Node) bool {
 	animates := func(sr *html.Node) bool { return len(c.cssTreeScope(st, sr).animIdx) > 0 }
+	if hasAttr(n, "part") {
+		for host := c.shadowHosts.get(rootOf(n)); host != nil; host = c.shadowHosts.get(rootOf(host)) {
+			if animates(rootOf(host)) {
+				return true
+			}
+		}
+	}
 	if sr := c.shadowRoots.get(n); sr != nil && animates(sr) {
 		return true
 	}

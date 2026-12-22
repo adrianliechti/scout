@@ -63,11 +63,14 @@ type mouseState struct {
 	buttons int     // the buttons held down
 	// noCompat is the PREVENT MOUSE EVENT flag: pointerdown was canceled,
 	// so no mousedown, mousemove or mouseup until the buttons are up.
-	noCompat  bool
-	capture   *html.Node // the element with pointer capture
-	selecting bool       // a primary press is selecting text in a control
-	collapse  bool       // collapse an existing selection on release unless dragged
-	anchor    int        // UTF-16 offset at the start of the drag
+	noCompat bool
+	// Context.hovered and pressed are where the element under the mouse, and
+	// the pressed one, were removed from (statesRemoved)
+	hoverLost, pressLost bool
+	capture              *html.Node // the element with pointer capture
+	selecting            bool       // a primary press is selecting text in a control
+	collapse             bool       // collapse an existing selection on release unless dragged
+	anchor               int        // UTF-16 offset at the start of the drag
 	// the range input the primary button moves, and its value before
 	// (slider.go)
 	slider     *html.Node
@@ -437,7 +440,7 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 		}
 		return
 	}
-	c.pressed = target
+	c.pressed, c.mouse.pressLost = target, false
 	c.mouse.selecting, c.mouse.collapse = false, false
 	*in.root.dragSlot() = nil
 	ok := c.fireMouse(mouseEv{typ: "pointerdown", target: target, button: m.Button}, m)
@@ -632,7 +635,10 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	c.processPendingCapture(m, m.Button)
 	pressed := c.pressed
-	c.pressed = nil
+	if c.mouse.pressLost {
+		pressed = nil
+	}
+	c.pressed, c.mouse.pressLost = nil, false
 	if m.Button == 2 && c.contextMenuOnMouseUp() {
 		c.contextMenu(target, m)
 	}
@@ -771,26 +777,27 @@ func userScrolls(o layout.Overflow) bool {
 // setHover moves the mouse's hover to nw, firing the pointer boundary
 // events, then the mouse ones. pbtn and mbtn are their button values.
 func (c *Context) setHover(nw *html.Node, m MouseInit, pbtn, mbtn int) {
-	old := c.hovered
-	if old == nw {
+	old, lost := c.hovered, c.mouse.hoverLost
+	if old == nw && !lost {
 		return
 	}
 	if old != nil && !c.isConnected(old) {
 		old = nil
 	}
-	c.hovered = nw
-	c.boundaryEvents(old, nw, m, "pointer", pbtn)
+	c.hovered, c.mouse.hoverLost = nw, false
+	c.boundaryEvents(old, nw, lost, m, "pointer", pbtn)
 	if !c.disposed {
-		c.boundaryEvents(old, nw, m, "mouse", mbtn)
+		c.boundaryEvents(old, nw, lost, m, "mouse", mbtn)
 	}
 }
 
 // boundaryEvents fires out at old, leave at the ancestors it left (child
 // first), over at nw and enter at the ancestors it entered (parent
 // first). Like Chrome, enter and leave go only to nodes listening for
-// them, unless an ancestor has a capturing listener.
-func (c *Context) boundaryEvents(old, nw *html.Node, m MouseInit, prefix string, btn int) {
-	if old != nil {
+// them, unless an ancestor has a capturing listener. When the element the
+// mouse was over is gone (lost), old being the one it was in, no out fires.
+func (c *Context) boundaryEvents(old, nw *html.Node, lost bool, m MouseInit, prefix string, btn int) {
+	if old != nil && !lost {
 		c.fireMouse(mouseEv{typ: prefix + "out", target: old, related: nw, button: btn}, m)
 	}
 	oldChain, newChain := c.boundaryChain(old), c.boundaryChain(nw)

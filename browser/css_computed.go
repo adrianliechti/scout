@@ -1805,8 +1805,8 @@ func (c *Context) cssComputeSize(es *cssElemStyle, prop, spec string) string {
 }
 
 // cssResolvedSize is the resolved value of width or height
-// (getComputedStyle): the used size of a rendered box, except for inline
-// boxes.
+// (getComputedStyle): the used size of a rendered box, and as in Chrome
+// the computed value for inline boxes.
 func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) string {
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
@@ -1819,8 +1819,11 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 	if b == nil && es.n.Namespace == "svg" {
 		return computed // an SVG shape's width and height are its own
 	}
-	if b == nil || b.IsInline() && !b.IsReplaced() {
+	if b == nil {
 		return "auto"
+	}
+	if b.IsInline() && !b.IsReplaced() {
+		return computed
 	}
 	r := b.ContentBox()
 	if c.cssGet(es, "box-sizing") == "border-box" {
@@ -1834,7 +1837,7 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 
 // cssResolvedEdge is the resolved value of a margin or padding that
 // depends on a percentage (getComputedStyle): the used value of a rendered
-// box, as in Chrome.
+// box that is not inline, as in Chrome.
 func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) string {
 	if es.pseudo != "" || !c.isRendered(es.n) {
 		return computed
@@ -1843,8 +1846,16 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 		return computed
 	}
 	b := c.lyBox(es.n)
-	if b == nil {
+	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return computed
+	}
+	if prop == "margin-right" && strings.Contains(computed, "%") && b.Parent != nil {
+		switch c.cssGet(es, "position") {
+		case "absolute", "fixed":
+		default:
+			// not what is left of the containing block's width
+			return cssPx(b.Style.Margin[layout.Right].Or(b.Parent.ContentBox().W, 0))
+		}
 	}
 	side := layout.Top
 	switch {

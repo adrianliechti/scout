@@ -175,7 +175,7 @@ func (c *Context) startDrag(m MouseInit) bool {
 	sm.X, sm.Y = m.X-d.ox, m.Y-d.oy
 	if t := sc.hovered; t != nil && sc.isConnected(t) {
 		sc.fireMouse(mouseEv{typ: "pointercancel", target: t, button: -1}, sm)
-		sc.boundaryEvents(t, nil, sm, "pointer", -1)
+		sc.boundaryEvents(t, nil, false, sm, "pointer", -1)
 	}
 	sc.hovered, sc.pressed = nil, nil
 	sc.mouse.buttons, sc.mouse.noCompat, sc.mouse.capture = 0, false, nil

@@ -297,7 +297,7 @@ body { margin: 0 }
 
 // TestCSSStateInvalidation checks that a change of the hovered element
 // drops only the styles selectors with :hover may change from the
-// elements whose state flips, and all of them where it cannot tell.
+// elements whose state flips.
 func TestCSSStateInvalidation(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -333,12 +333,12 @@ func TestCSSStateInvalidation(t *testing.T) {
 	if got := eval(t, p, `getComputedStyle(title).color`); got != "rgb(0, 0, 0)" {
 		t.Errorf("title color without hover = %s", got)
 	}
-	// a :has(:hover) may change any element's style
+	// through :has(:hover): the paragraphs of the links
 	eval(t, p, `document.head.insertAdjacentHTML('beforeend', '<style>p:has(:hover) { color: gray }</style>')`)
 	p.Do(func(c *Context) {
 		dropped(c, "a1")
-		if _, all := dropped(c, "a2"); !all {
-			t.Error(":has(:hover): not every style dropped")
+		if n, all := dropped(c, "a2"); all || n > 8 {
+			t.Errorf("a1 to a2 in :has(:hover): %d dropped (all %v)", n, all)
 		}
 	})
 	if got := eval(t, p, `getComputedStyle(a1.parentNode).color + ' ' + getComputedStyle(a2.parentNode).color`); got != "rgb(0, 0, 0) rgb(128, 128, 128)" {

@@ -71,8 +71,6 @@ func TestCSSInlineStyleDrops(t *testing.T) {
 // elements declare from others, explicit inheritance, generated content,
 // shadow trees and slots, elements that share their computed values.
 func TestCSSInlineStyleRandom(t *testing.T) {
-	defer func(v bool) { lyVerify = v }(lyVerify)
-	lyVerify = true
 	rules := []string{
 		`.a { width: var(--w, 40px); --q: calc(var(--w, 1px) + 1px) }`,
 		`.b { color: var(--c, red); border: 1px solid }`,
@@ -96,6 +94,17 @@ func TestCSSInlineStyleRandom(t *testing.T) {
 	tags := []string{"div", "section", "span", "x-s", "p"}
 	props := []string{"--w", "--q", "--c", "--c2", "--t", "--fs", "--d", "--p", "--none", "width", "color", "margin-left", "margin-top", "border-top-width", "border-left-color",
 		"padding-left", "padding-top", "font-size", "height", "display", "overflow-x", "background-color", "min-width", "left", "max-width", "opacity"}
+	testCSSKept(t, rules, `:host { --c: var(--c2) } ::slotted(*) { padding-top: var(--w) }`, names, tags, props, decls,
+		func(r *rand.Rand, el string) string { return "" })
+}
+
+// testCSSKept changes random pages styled by the rules at random and
+// compares their styles and layouts with those computed from scratch.
+// change returns more kinds of changes to the element el (or nothing; "hover"
+// and an element moves the mouse there).
+func testCSSKept(t *testing.T, rules []string, shadowRules string, names, tags, props, decls []string, change func(r *rand.Rand, el string) string) {
+	defer func(v bool) { lyVerify = v }(lyVerify)
+	lyVerify = true
 	dump := `(() => { const ps = ["` + strings.Join(props, `", "`) + `"], out = [];
 const walk = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; for (const q of [undefined, '::before']) { const s = getComputedStyle(e, q); out.push(out.length + e.localName + '.' + e.className + (q || '') + ': ' + ps.map(p => p + '=' + s.getPropertyValue(p)).join(';') + (q ? '' : ';box=' + [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight])) } if (e.shadowRoot) walk(e.shadowRoot) } };
 walk(document.documentElement); return out.join('\n') })()`
@@ -137,7 +146,7 @@ walk(document.documentElement); return out.join('\n') })()`
 					t.Fatal(err)
 				}
 				setup := fmt.Sprintf(`globalThis.all = () => { const l = [document.documentElement, document.body], w = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; l.push(e); if (e.shadowRoot) w(e.shadowRoot) } }; w(document.body); return l };
-for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' }).innerHTML = %q; 0`, `<style>`+style+` :host { --c: var(--c2) } ::slotted(*) { padding-top: var(--w) }</style><div class=a><slot class=b></slot></div>`+strings.ReplaceAll(shadow.String(), "x-s", "p"))
+for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' }).innerHTML = %q; 0`, `<style>`+style+` `+shadowRules+`</style><div class=a><slot class=b></slot></div>`+strings.ReplaceAll(shadow.String(), "x-s", "p"))
 				steps := []string{setup}
 				run := func(c *Context, js string) string {
 					v, err := c.Evaluate(js)
@@ -150,8 +159,14 @@ for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' 
 				for step := range 40 {
 					var js string
 					el := fmt.Sprintf(`all()[%d %% all().length]`, []int{r.IntN(3), r.IntN(1000)}[r.IntN(2)])
+					if r.IntN(4) == 0 {
+						// a host, or an element in its slots
+						el = fmt.Sprintf(`((l) => l[%d %% l.length] || document.body)(document.querySelectorAll('%s'))`, r.IntN(1000), pick([]string{"x-s", "x-s > *", "x-s, x-s > *"}))
+					}
 					i := r.IntN(len(decls)/2) * 2
+					js = change(r, el)
 					switch k := r.IntN(16); {
+					case js != "":
 					case k < 9:
 						js = fmt.Sprintf(`%s.style.setProperty(%q, %q)`, el, decls[i], decls[i+1])
 					case k < 11:
@@ -171,7 +186,15 @@ for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' 
 					var inc, full string
 					check := r.IntN(3) == 0 || step == 39
 					p.Do(func(c *Context) {
-						run(c, js)
+						if el, ok := strings.CutPrefix(js, "hover "); ok {
+							v, err := c.Evaluate(el)
+							if err != nil {
+								t.Fatal(err)
+							}
+							c.hovered = c.nodeArg(v)
+						} else {
+							run(c, js)
+						}
 						if !check {
 							return
 						}
@@ -201,4 +224,62 @@ for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' 
 			}
 		})
 	}
+}
+
+// So do those kept up to date across changes of classes, ids, attributes
+// and places, with rules that read them in every position of a selector.
+func TestCSSRulesRandom(t *testing.T) {
+	rules := []string{
+		`.a { width: 41px } .a.b { height: 13px } .a .b { margin-left: 2px } .a > .c { margin-top: 3px }`,
+		`.b + .c { padding-left: 4px } .b ~ .d { padding-top: 5px } .a + .b .c { color: rgb(1, 2, 3) }`,
+		`.d ~ .e > .f { border: 2px solid } .c + .d + .e { min-width: 60px }`,
+		`:not(.a) > .g { left: 6px } .g:not(.b) { position: relative } .g:not(.a .h) { background: red }`,
+		`:is(.a, .b .c) .h { font-size: 15px } :where(.e) .h { font-size: 17px } :is(.f + .g) { height: 21px }`,
+		`#q { width: 70px } #q .a { color: blue } .b#r ~ div { opacity: 0.5 } [data-x] { max-width: 55px }`,
+		`[data-x="1"] .c { overflow: hidden } [data-x~="2"] + * { display: flex } p[hidden] { display: block }`,
+		`div:first-child { padding-left: 7px } p:last-child { padding-top: 8px } span:only-child { display: block }`,
+		`:nth-child(2n+1) > .x { margin-left: 9px } .y:nth-last-child(2) { color: green } section:first-of-type { width: 88px }`,
+		`p:last-of-type .c { font-size: 11px } :nth-child(2 of .e) { height: 31px } div:only-of-type { left: 3px } :nth-last-child(1 of .f) { max-width: 47px } :nth-last-child(2 of .c) > .d { left: 2px }`,
+		`:has(> .j) { border-top: 3px solid } .x:has(.y) .a { color: orange } .y:has(+ .x) { margin-top: 6px } div:has(.i:empty) + p { width: 33px }`,
+		`:empty { min-width: 12px } .i:empty + * { padding-top: 2px } .a::before { content: "a" } .b .d::before { content: "bd"; color: teal } .e:not(.f)::before { content: attr(class) }`,
+		`.x .y { --w: 5px } .h { margin-left: var(--w, 1px) } .j { color: inherit; display: inline-block } .i { display: none } .i.a { display: block }`,
+		`.c { .d & { width: 44px } &.e { height: 9px } > .f { opacity: 0.7 } }`,
+		`.a:hover { outline: 1px solid } .b:hover > .c { height: 17px } .d:hover ~ .e { left: 4px } .f:has(.g:hover) .h { top: 3px } .x:focus-within { top: 1px } .y:focus { top: 2px } .i:not(:hover) + .j { top: 5px }`,
+		`@scope (.f) to (.g) { .a { background: yellow } :scope { padding-left: 1px } .b { width: 20px } } @layer { .b { width: 99px !important } }`,
+	}
+	hosts := `:host(.a) .b { margin-top: 4px } :host(.b) { left: 8px } :host(:hover) .c { top: 6px } :host([data-x]) > .d { top: 7px } :host(.c.d) .e::before { content: "h" }
+::slotted(.a) { height: 23px } ::slotted(:not(.b)) { opacity: 0.4 } ::slotted([data-x="1"]) { left: 9px } ::slotted(:first-child) { padding-left: 3px } .b::slotted(.c:hover) { top: 9px } ::slotted(:empty) { width: 66px }`
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "x", "y", "j"}
+	tags := []string{"div", "section", "span", "x-s", "p"}
+	props := []string{"top", "outline-style", "width", "height", "min-width", "max-width", "left", "position", "margin-left", "margin-top", "padding-left", "padding-top", "color",
+		"background-color", "opacity", "overflow-x", "display", "font-size", "border-top-width", "content", "--w"}
+	decls := []string{"color", "purple", "--w", "3px", "width", "50px", "display", "inline-block", "margin-top", "1px"}
+	testCSSKept(t, rules, hosts, names, tags, props, decls, func(r *rand.Rand, el string) string {
+		pick := func(vs ...string) string { return vs[r.IntN(len(vs))] }
+		switch k := r.IntN(28); {
+		case k >= 26:
+			return "hover " + el
+		case k >= 24:
+			return fmt.Sprintf(`{ const e = %s; e.tabIndex = 0; e.focus() }`, el)
+		case k < 9:
+			return fmt.Sprintf(`%s.classList.toggle('%s')`, el, pick(names...))
+		case k < 11:
+			return fmt.Sprintf(`%s.id = '%s'`, el, pick("q", "r", "s", ""))
+		case k < 13:
+			return fmt.Sprintf(`%s.setAttribute('%s', '%s')`, el, pick("data-x", "data-x", "data-y", "hidden"), pick("1", "2", "1 2", ""))
+		case k < 14:
+			return fmt.Sprintf(`%s.removeAttribute('%s')`, el, pick("data-x", "hidden", "class", "id"))
+		case k < 15:
+			return fmt.Sprintf(`{ const e = %s; if (e.parentNode.parentNode && !e.matches('body, slot')) e.remove() }`, el)
+		case k < 16:
+			return fmt.Sprintf(`{ const e = %s; if (e.localName != 'html') e.textContent = '%s' }`, el, pick("", "x"))
+		case k < 17:
+			return fmt.Sprintf(`{ const e = %s, p = document.createElement('%s'); p.className = '%s %s'; if (e.parentNode.parentNode && e.localName != 'body') e.%s(p) }`, el, pick("p", "div", "span"), pick(names...), pick(names...), pick("before", "after", "replaceWith"))
+		case k < 18:
+			return fmt.Sprintf(`%s.append(' ')`, el)
+		case k < 20:
+			return `document.body.offsetWidth`
+		}
+		return ""
+	})
 }

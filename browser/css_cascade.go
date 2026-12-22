@@ -74,6 +74,7 @@ type cssState struct {
 	// style invalidation (css_invalidate.go)
 	accounted  int  // the mutationVersion the cached styles reflect
 	dropAll    bool // a mutation dropped every style
+	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
 	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
 	validMut   int  // mutationVersion at the last validation
 	formState  bool // a compiled selector reads form state (cssFormFingerprint)
@@ -433,6 +434,12 @@ type cssEntry struct {
 	ua       bool
 	host     bool // the selector can match the shadow host (from its own tree)
 	slotted  *cssComplexSel
+	// of a ::slotted() rule: what the slotted element matches (nil: nothing);
+	// of a ::part() rule, the names of the part, and what it matches (nil:
+	// anything). The slot, or the host of the part, matches compiled.
+	slotArg  *selectorList
+	part     []string
+	partSel  *selectorList
 	scope    *cssScopeCond
 	cq       *cssContainerCond
 	base     *url.URL
@@ -457,6 +464,8 @@ type cssScope struct {
 	pseudoIdx  map[string]*cssIndex // of the entries of each pseudo-element
 	hostIdx    []int                // entries that may match the host
 	slotted    []int
+	parts      []int // entries with ::part()
+	partStates bool  // one has a state after it (::part(p):hover)
 	layers     *cssLayer
 	hasState   bool
 	hasForm    bool
@@ -467,10 +476,11 @@ type cssScope struct {
 	animIdx    []int      // entries whose block declares animations (css_anim.go)
 	anim       cssIndex   // of those
 	features   cssFeatures
-	ancFeat    *cssAncFeat   // the features entries need among ancestors (css_match.go)
-	states     []cssStateDep // compounds with element states (css_invalidate.go)
-	containers bool          // container-type or @container rules (css_container.go)
-	refs       *cssRefs      // names its selectors use (css_invalidate.go)
+	ancFeat    *cssAncFeat  // the features entries need among ancestors (css_match.go)
+	containers bool         // container-type or @container rules (css_container.go)
+	refs       *cssRefs     // names its selectors use (css_invalidate.go)
+	ix         *cssRefIndex // where they use them (css_invalidate_rules.go)
+	hostCtx    bool         // a selector has :host-context()
 	hasAnchors []cssHasAnchor
 	// the sheets it was compiled from and what the rules depended on
 	// besides them (cssState.scopeKey), to reuse it when neither changed;
@@ -502,7 +512,7 @@ func (c *Context) cssValidateCache() *cssState {
 	key.designMode = c.designMode
 	key.pageScheme = c.cssPageScheme()
 	if st.validMut != c.mutationVersion {
-		st.validMut = c.mutationVersion
+		st.validMut, st.looked = c.mutationVersion, 0
 		if !c.cssAdoptedUnchanged(st) {
 			// the document's adoptedStyleSheets changed in place
 			c.cssSheetsMoved()
@@ -755,7 +765,7 @@ type cssCompiler struct {
 }
 
 func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *cssScope {
-	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs()}
+	sc := &cssScope{root: root, layers: newCSSLayer("", nil), refs: newCSSRefs(), ix: &cssRefIndex{}}
 	cc := &cssCompiler{c: c, sc: sc, ua: ua}
 	for _, s := range sheets {
 		if s.disabled || !c.cssMediaMatches(s.media) {
@@ -864,7 +874,6 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			cc.sc.features |= cssSelFeatures(l)
 			cc.sc.refs.add(l)
 			cc.sc.collectHas(l)
-			cc.sc.states = cssCollectStates(l, stateAny, nil, cc.sc.states)
 		}
 		cc.addRules(r.children, sheet, layer, cssScopeParents, cond, depth+1)
 	case cssRuleImport:
@@ -974,7 +983,6 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		cc.sc.features |= cssSelFeatures(compiled)
 		cc.sc.refs.add(compiled)
 		cc.sc.collectHas(compiled)
-		cc.sc.states = cssCollectStates(compiled, stateSelf, nil, cc.sc.states)
 		e.anc = cssAncestorHashes(compiled)
 		if len(e.anc) > 0 && cc.sc.ancFeat == nil {
 			cc.sc.ancFeat = &cssAncFeat{m: map[uint64]struct{}{}}
@@ -985,13 +993,9 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 		e.spec = cs.specificity(0)
 		if len(compiled.sels) == 1 {
 			// the selector engine drops the invalid arguments of :is() and
-			// :where(); matchText leaves out pseudo-elements, (0,0,1) each
+			// :where()
 			x := compiled.sels[0].spec
-			pe := 0
-			if e.pseudo != "" {
-				pe = 1 + strings.Count(e.pseudo, "::")
-			}
-			e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)+pe)
+			e.spec = cssSpec(int(x>>16), int(x>>8&255), int(x&255)).add(cs.omittedSpec())
 		}
 		if strings.Contains(strings.ToLower(text), ":defined") {
 			cssUsesDefined.Store(true)
@@ -1005,30 +1009,33 @@ func (cc *cssCompiler) addBlockSels(sels []*cssComplexSel, b *cssDeclBlock, shee
 				if s.kind == cssSelPseudo && (s.name == "host" || s.name == "host-context") {
 					e.host = true
 				}
-				if s.kind == cssSelPseudoElt && s.name == "slotted" {
-					e.slotted = cs
-				}
-				if e.state && s.kind == cssSelPseudoElt && len(s.sub) > 0 {
-					// a state in the argument of ::slotted() or ::part(),
-					// which the compiled selector leaves out
-					for g := range stateCount {
-						cc.sc.states = append(cc.sc.states, cssStateDep{group: uint8(g), reach: stateAny})
-					}
+				if strings.Contains(s.text, ":host-context") {
+					cc.sc.hostCtx = true
 				}
 			}
+		}
+		if pe, rest := cs.elsewhere(); pe != nil {
+			e.compileElsewhere(cs, pe, rest)
 		}
 		idx := len(cc.sc.entries)
 		cc.sc.entries = append(cc.sc.entries, e)
 		keys := cs.keys(scope != nil)
 		if !cc.ua && cssBlockAnimates(b) {
 			cc.sc.animIdx = append(cc.sc.animIdx, idx)
-			if e.slotted != nil || e.host {
+			if e.slotted != nil || e.part != nil || e.host {
 				cc.sc.anim.add("", idx) // the key is not the element's
 			} else {
 				cc.sc.anim.addAll(keys, idx)
 			}
 		}
+		if e.part != nil {
+			cc.sc.parts = append(cc.sc.parts, idx)
+			cc.sc.partStates = cc.sc.partStates || e.partSel != nil
+			continue
+		}
 		if e.slotted != nil {
+			cc.sc.features |= cssSelFeatures(e.slotArg)
+			cc.sc.refs.add(e.slotArg)
 			cc.sc.slotted = append(cc.sc.slotted, idx)
 			continue
 		}
@@ -1714,7 +1721,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 		}
 	}
 	// a slotted element: ::slotted() rules of the host's shadow tree
-	if p := n.Parent; p != nil && pseudo == "" {
+	if p := n.Parent; p != nil {
 		if sr := c.shadowRoots.get(p); sr != nil {
 			if slot := c.cssAssignedSlot(n); slot != nil {
 				inner := c.cssScopeFor(sr)
@@ -1722,11 +1729,16 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 				hm.host, hm.hostRoot = p, sr
 				for _, i := range inner.slotted {
 					e := inner.entries[i]
-					if c.cssSlottedMatches(hm, e, n, slot) {
+					if e.pseudo == pseudo && c.cssSlottedMatches(hm, e, n, slot) {
 						out = append(out, cssMatched{block: e.block, ctx: 1, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base})
 					}
 				}
 			}
+		}
+	}
+	if m.host != nil {
+		if v, ok := getAttr(n, "part"); ok {
+			out = c.cssMatchParts(out, n, m.host, strings.Fields(v), pseudo)
 		}
 	}
 	// the style attribute
@@ -1745,6 +1757,16 @@ func (c *Context) cssEntryMatches(m *selMatcher, e *cssEntry, n *html.Node) bool
 // proximity of the match (cssMatched.prox). A rule in @scope matches with
 // :scope set to one of n's scoping roots, the nearest first.
 func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
+	ok, prox := c.cssEntrySelMatches(m, e, n)
+	if ok && e.cq != nil {
+		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
+	}
+	return ok, prox
+}
+
+// cssEntrySelMatches is cssEntryMatchesProx without the conditions of the
+// @container rules around the entry.
+func (c *Context) cssEntrySelMatches(m *selMatcher, e *cssEntry, n *html.Node) (bool, uint16) {
 	var prox uint16
 	if e.scope == nil {
 		if !m.matchList(e.compiled, n) {
@@ -1780,9 +1802,6 @@ func (c *Context) cssEntryMatchesProx(m *selMatcher, e *cssEntry, n *html.Node) 
 		if !ok {
 			return false, 0
 		}
-	}
-	if e.cq != nil {
-		return c.cssContainerCondMatches(e.cq, n, e.pseudo != ""), prox
 	}
 	return true, prox
 }
@@ -1962,35 +1981,124 @@ func (c *Context) cssIsScopeRoot(sc *cssScopeCond, p *html.Node, m *selMatcher, 
 	return false
 }
 
-func (c *Context) cssSlottedMatches(m *selMatcher, e *cssEntry, n, slot *html.Node) bool {
-	cs := e.slotted
-	last := cs.compounds[len(cs.compounds)-1]
-	var arg *cssComplexSel
-	for _, s := range last.simples {
-		if s.kind == cssSelPseudoElt && s.name == "slotted" && len(s.sub) == 1 {
-			arg = s.sub[0]
+// omittedSpec is the specificity of the simple selectors matchText leaves
+// out: pseudo-elements, and what follows a ::slotted() or ::part().
+func (cs *cssComplexSel) omittedSpec() cssSpecificity {
+	var sp cssSpecificity
+	for _, comp := range cs.compounds {
+		other := false
+		for i := range comp.simples {
+			s := &comp.simples[i]
+			if s.kind == cssSelPseudoElt || other {
+				sp = sp.add(s.specificity(0))
+				other = other || s.name == "slotted" || s.name == "part"
+			}
 		}
 	}
-	if arg == nil {
-		return false
+	return sp
+}
+
+// compileElsewhere compiles what the elements that the ::slotted() or
+// ::part() pe of cs stands for match: its argument, and the pseudo-classes
+// rest after it.
+func (e *cssEntry) compileElsewhere(cs *cssComplexSel, pe *cssSimpleSel, rest []cssSimpleSel) {
+	var comp cssCompound
+	if pe.name == "slotted" {
+		e.slotted = cs
+		if len(pe.sub) != 1 {
+			return
+		}
+		comp = pe.sub[0].compounds[0]
 	}
-	// the part before ::slotted matches the slot
-	head := &cssComplexSel{compounds: append([]cssCompound(nil), cs.compounds...), combs: cs.combs}
-	lastComp := cssCompound{}
-	for _, s := range last.simples {
+	comp.simples = slices.Clip(comp.simples)
+	for _, s := range rest {
 		if s.kind != cssSelPseudoElt {
-			lastComp.simples = append(lastComp.simples, s)
+			comp.simples = append(comp.simples, s)
 		}
 	}
-	head.compounds[len(head.compounds)-1] = lastComp
-	if l, err := compileSelector(head.matchText()); err != nil || !m.matchList(l, slot) {
-		return false
+	var l *selectorList
+	if len(comp.simples) > 0 {
+		l, _ = compileSelector((&cssComplexSel{compounds: []cssCompound{comp}, combs: []string{""}}).matchText())
 	}
-	l, err := compileSelector(arg.matchText())
-	if err != nil {
-		return false
+	if pe.name == "slotted" {
+		e.slotArg = l
+	} else {
+		e.part, e.partSel = cssIdents(pe.args), l
 	}
-	return c.newSelMatcher(n, c.doc).matchList(l, n)
+}
+
+// cssSlottedMatches matches a ::slotted() rule against an element in slot;
+// m matches for the slot's tree.
+func (c *Context) cssSlottedMatches(m *selMatcher, e *cssEntry, n, slot *html.Node) bool {
+	return e.slotArg != nil && m.matchList(e.compiled, slot) && c.newSelMatcher(n, c.doc).matchList(e.slotArg, n)
+}
+
+// cssMatchParts adds the ::part() declarations that match n, an element of
+// the shadow tree of host with the part names: those of the rules of the
+// host's tree, of the trees around it as far as each host exports the part
+// (exportparts), and :host::part() in these shadow trees.
+func (c *Context) cssMatchParts(out []cssMatched, n, host *html.Node, names []string, pseudo string) []cssMatched {
+	for ctx := 0; host != nil && len(names) > 0; ctx-- {
+		tree := rootOf(host)
+		outer := c.shadowHosts.get(tree)
+		for _, in := range [...]struct {
+			root, host *html.Node // the scope's tree and its host
+			ctx        int
+		}{{c.shadowRoots.get(host), host, ctx}, {tree, outer, ctx - 1}} {
+			sc := c.cssScopeFor(in.root)
+			var m *selMatcher
+			for _, i := range sc.parts {
+				e := sc.entries[i]
+				if e.pseudo != pseudo || ctx-in.ctx == 0 && !e.host || !cssAllIn(e.part, names) {
+					continue
+				}
+				if m == nil {
+					m = c.newSelMatcher(host, c.doc)
+					if in.host != nil {
+						m.host, m.hostRoot = in.host, in.root
+					}
+				}
+				if e.partSel != nil && !c.newSelMatcher(n, c.doc).matchList(e.partSel, n) {
+					continue
+				}
+				if ok, prox := c.cssEntryMatchesProx(m, e, host); ok {
+					out = append(out, cssMatched{block: e.block, ctx: in.ctx, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
+				}
+			}
+		}
+		names = cssExportedParts(attr(host, "exportparts"), names)
+		host = outer
+	}
+	return out
+}
+
+func cssAllIn(list, names []string) bool {
+	for _, v := range list {
+		if !slices.Contains(names, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// cssExportedParts returns the names an exportparts attribute gives the
+// parts names outside: "inner: outer", or the name itself.
+func cssExportedParts(v string, names []string) []string {
+	var out []string
+	if v == "" {
+		return out
+	}
+	for _, item := range strings.Split(v, ",") {
+		inner, outer, ok := strings.Cut(item, ":")
+		inner = strings.TrimSpace(inner)
+		if !ok {
+			outer = inner
+		}
+		if outer = strings.TrimSpace(outer); outer != "" && slices.Contains(names, inner) {
+			out = append(out, outer)
+		}
+	}
+	return out
 }
 
 // cssAssignedSlot finds the slot a host's child is assigned to.

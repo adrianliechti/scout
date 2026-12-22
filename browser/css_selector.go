@@ -601,15 +601,38 @@ func (s *cssSimpleSel) specificity(nesting cssSpecificity) cssSpecificity {
 }
 
 // pseudoElement returns the pseudo-element a complex selector targets ("" for
-// the element itself).
+// the element itself, which ::slotted() and ::part() name another way).
 func (cs *cssComplexSel) pseudoElement() string {
 	last := cs.compounds[len(cs.compounds)-1]
 	for _, s := range last.simples {
-		if s.kind == cssSelPseudoElt {
+		if s.kind == cssSelPseudoElt && s.name != "slotted" && s.name != "part" {
 			return s.name
 		}
 	}
 	return ""
+}
+
+// elsewhere returns the ::slotted() or ::part() of the subject compound, and
+// the pseudo-classes after it, which the elements it stands for match.
+func (cs *cssComplexSel) elsewhere() (s *cssSimpleSel, rest []cssSimpleSel) {
+	last := cs.compounds[len(cs.compounds)-1]
+	for i := range last.simples {
+		if s := &last.simples[i]; s.kind == cssSelPseudoElt && (s.name == "slotted" || s.name == "part") {
+			return s, last.simples[i+1:]
+		}
+	}
+	return nil, nil
+}
+
+// cssIdents returns the identifiers among component values.
+func cssIdents(vals []cssValue) []string {
+	var out []string
+	for i := range vals {
+		if vals[i].isToken(tkIdent) {
+			out = append(out, vals[i].tok.value)
+		}
+	}
+	return out
 }
 
 func (cs *cssComplexSel) hasNesting() bool {
@@ -807,6 +830,9 @@ func (cs *cssComplexSel) matchText() string {
 		n := 0
 		for _, s := range comp.simples {
 			if s.kind == cssSelPseudoElt {
+				if s.name == "slotted" || s.name == "part" {
+					break // (what follows is about another element: elsewhere)
+				}
 				continue
 			}
 			sb.WriteString(s.text)
