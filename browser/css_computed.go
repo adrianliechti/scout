@@ -1154,6 +1154,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return cssNum(v) + "%"
 		}
 		return spec
+	case "text-align-last":
+		if spec == "match-parent" {
+			v := c.cssInherited(es, "text-align-last")
+			if v == "start" || v == "end" {
+				if (c.cssInherited(es, "direction") == "rtl") == (v == "start") {
+					return "right"
+				}
+				return "left"
+			}
+			return v
+		}
 	case "text-align":
 		if spec == "match-parent" || spec == "-webkit-match-parent" {
 			v := c.cssInherited(es, "text-align")

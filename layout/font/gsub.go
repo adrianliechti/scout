@@ -33,6 +33,7 @@ const (
 	Clig                      // contextual ligatures (their ligature lookups)
 	Rlig                      // required ligatures
 	Ccmp                      // glyph composition (the ligatures of clusters)
+	Kern                      // kerning (Run.NoKern)
 
 	// DefaultFeatures are the ligature features browsers apply by default
 	// (Ccmp, which they apply too, joins the characters of a cluster).

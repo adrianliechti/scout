@@ -153,10 +153,10 @@ func TestParseLigatures(t *testing.T) {
 		{"normal", `"liga" 0`, font.Liga, 0},
 		{"normal", `'liga' off, "rlig" 0`, font.Liga | font.Rlig, 0},
 		{"none", `"liga"`, font.Clig, font.Liga},
-		{"normal", `"liga" 0, "liga" 2, "kern" 0`, 0, font.Liga},
+		{"normal", `"liga" 0, "liga" 2, "kern" 0`, font.Kern, font.Liga},
 		{"normal", `"clig" on`, 0, font.Clig},
 	} {
-		off, on := layout.ParseLigatures(tc.variant, tc.settings)
+		off, on := layout.ParseLigatures(tc.variant, "auto", tc.settings)
 		if off != tc.off || on != tc.on {
 			t.Errorf("%q, %q: off %b on %b, want %b %b", tc.variant, tc.settings, off, on, tc.off, tc.on)
 		}

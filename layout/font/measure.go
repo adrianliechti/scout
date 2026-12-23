@@ -34,6 +34,8 @@ type Run struct {
 	// Lang is the text's language (BCP 47), whose glyph forms complex
 	// scripts take (lang.go).
 	Lang string
+	// NoKern sets the run without kerning.
+	NoKern bool
 	// Hinted rounds the advances of a run in one face to whole pixels
 	// (Part.Hinted).
 	Hinted bool
@@ -52,9 +54,17 @@ type Run struct {
 	cplx bool
 }
 
+// FreeTypeSizes has runs cut font sizes to 1/64 px, as FreeType does and so
+// Chrome on Linux (not on a Mac): set before any text is measured, to
+// compare layouts with one.
+var FreeTypeSizes bool
+
 // NewRun starts measuring text in f at size px.
 func (f *Font) NewRun(size float64) Run {
 	f.load()
+	if FreeTypeSizes {
+		size = math.Floor(size*64) / 64
+	}
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures, cplx: true}
 	if f.comp == nil {
 		r.scale = size / f.advUpem
@@ -133,7 +143,7 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 	if seg != nil {
 		g.Bold, g.Oblique = seg.Bold, seg.Oblique
 	}
-	if r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0 {
+	if r.kerns(f) {
 		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
 	}
 	r.prev, r.prevFace = gi.g, f
@@ -183,13 +193,29 @@ func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 // kerns reports whether the glyph of face f kerns against the previous
 // one: a glyph of the same face.
 func (r *Run) kerns(f *Font) bool {
-	return r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0
+	return r.prev != 0 && !r.NoKern && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0
+}
+
+// Kerns reports whether the run may kern glyphs.
+func (r *Run) Kerns() bool {
+	if r.NoKern {
+		return false
+	}
+	if r.f.comp == nil {
+		return len(r.f.kern.subs) > 0
+	}
+	for i := range r.f.comp.segs {
+		if f := r.f.comp.segs[i].Font; f != nil && len(f.kern.subs) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // KernOf returns the kerning of c against the previous rune, which its
 // advance includes: 0 in a run it would start.
 func (r *Run) KernOf(c rune) float64 {
-	if r.prev == 0 {
+	if r.prev == 0 || r.NoKern {
 		return 0
 	}
 	f, scale := r.f, r.scale
@@ -217,8 +243,8 @@ func (r *Run) Next(c rune) float64 {
 	}
 	r.joined(c)
 	gi := r.f.glyph(c)
-	if gi.g == 0 {
-		if c != softHyphen {
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
 			r.prev = 0
 		}
 		w := Fallback(c) * r.size
@@ -228,7 +254,7 @@ func (r *Run) Next(c rune) float64 {
 		return w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && len(r.f.kern.subs) > 0 {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -283,8 +309,8 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 	}
 	r.joined(c)
 	// (Next, inlined by hand: most text takes this path)
-	if gi.g == 0 {
-		if c != softHyphen {
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
 			r.prev = 0
 		}
 		if w = Fallback(c) * r.size; w == 0 {
@@ -293,7 +319,7 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		return n, w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && len(r.f.kern.subs) > 0 {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -544,9 +570,16 @@ func Fallback(c rune) float64 {
 	return 0.55
 }
 
-// softHyphen has no glyph and no width where no line breaks at it; the
-// characters around it kern with each other, as HarfBuzz has it.
-const softHyphen = 0xad
+// ignored reports whether nothing shows c, whatever glyph a font has for
+// it (Unicode's Default_Ignorable_Code_Point, those that occur in text).
+func ignored(c rune) bool {
+	return c >= 0xad && (c == 0xad || c == 0x34f || c >= 0x200b && c <= 0x200f || c >= 0x202a && c <= 0x202e ||
+		c >= 0x2060 && c <= 0x206f || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff)
+}
+
+// kernsAcross reports whether the characters around c, one ignored, kern
+// with each other: HarfBuzz passes over all but the zero-width non-joiner.
+func kernsAcross(c rune) bool { return c != 0x200c && ignored(c) }
 
 // IsZeroWidth reports whether c renders with no advance: format and
 // combining characters, variation selectors.
@@ -617,8 +650,8 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 		}
 	}
 	g.Font = f
-	if gi.g == 0 {
-		if c != softHyphen {
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
 			r.prev = 0
 		}
 		w := Fallback(c) * r.size

@@ -659,8 +659,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v := get("letter-spacing"); v != "normal" {
 		st.LetterSpacing = s.px(es, v, fs)
 	}
-	if v, f := get("font-variant-ligatures"), get("font-feature-settings"); v != "normal" || f != "normal" {
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, f)
+	if v, k, f := get("font-variant-ligatures"), get("font-kerning"), get("font-feature-settings"); v != "normal" || k == "none" || f != "normal" {
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, k, f)
 	}
 	if v := get("font-variant-emoji"); v != "normal" {
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
@@ -733,17 +733,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	case "-webkit-right":
 		st.WebkitAlign = layout.WebkitRight
 	}
-	switch ta {
-	case "left", "-webkit-left":
-		st.TextAlign = layout.TextAlignLeft
-	case "right", "-webkit-right":
-		st.TextAlign = layout.TextAlignRight
-	case "center", "-webkit-center", "-internal-center":
-		st.TextAlign = layout.TextAlignCenter
-	case "justify":
-		st.TextAlign = layout.TextAlignJustify
-	case "end":
-		st.TextAlign = layout.TextAlignEnd
+	st.TextAlign = textAlign(ta)
+	if v := get("text-align-last"); v != "auto" && v != "" {
+		st.TextAlignLast = textAlign(v) + 1
 	}
 	ti := get("text-indent")
 	ti, st.IndentEachLine = strings.CutSuffix(ti, " each-line")
@@ -3143,4 +3135,21 @@ func (s *lyStyler) decorations(st *layout.Style, es *cssElemStyle, get func(stri
 			st.UnderlinePos = layout.UnderlineFromFont
 		}
 	}
+}
+
+// textAlign returns the layout value of a computed text-align.
+func textAlign(v string) layout.TextAlign {
+	switch v {
+	case "left", "-webkit-left":
+		return layout.TextAlignLeft
+	case "right", "-webkit-right":
+		return layout.TextAlignRight
+	case "center", "-webkit-center", "-internal-center":
+		return layout.TextAlignCenter
+	case "justify":
+		return layout.TextAlignJustify
+	case "end":
+		return layout.TextAlignEnd
+	}
+	return layout.TextAlignStart
 }

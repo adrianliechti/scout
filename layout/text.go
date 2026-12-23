@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,6 +30,7 @@ type textData struct {
 	segs          []seg
 	breaks        bool // a line may break before the text
 	m             *fmetrics
+	end           float64 // the unrounded end of the last segment, less its rounded one
 }
 
 // textBefore is what the text of an inline formatting context up to a
@@ -85,7 +87,7 @@ func (lc *lctx) prepared(b *Box, before *textBefore) *textData {
 	td.after = *before
 	td.m = lc.metrics(b.Style)
 	if len(td.segs) > 0 {
-		measureSegs(td.out, td.segs, td.m, b.Style)
+		td.end = measureSegs(td.out, td.segs, td.m, b.Style)
 	}
 	return td
 }
@@ -164,6 +166,7 @@ type seg struct {
 	brk                     bool    // a soft wrap opportunity after the segment
 	forced                  bool    // a forced break (preserved newline) after it
 	kern                    float32 // the part of w that kerns the word with the text before it
+	tail                    float32 // and with the space after it
 }
 
 // processText collapses and transforms the white space of src for style st
@@ -356,8 +359,9 @@ func IconWidth(f *font.Font, word string, size float64) float64 {
 	return size
 }
 
-// measureSegs sets the widths of the segments of text.
-func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
+// measureSegs sets the widths of the segments of text. It returns the end
+// of the last before it is rounded, less the rounded one.
+func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) {
 	if IconLigatures(st, text) {
 		// an icon font's ligature: a glyph per word (1em while the font
 		// is not loaded)
@@ -376,7 +380,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 			}
 			s.sw = snap(s.sw)
 		}
-		return
+		return 0
 	}
 	if combined(st) {
 		// text-combine-upright: all: the text is set horizontally in
@@ -386,7 +390,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 			segs[i].brk = segs[i].brk && i == len(segs)-1
 		}
 		segs[0].w = m.size
-		return
+		return 0
 	}
 	// a ligature joins characters only within a segment's word: never
 	// across a soft wrap opportunity (Style.ShapeEnd)
@@ -431,8 +435,19 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 			c, _ := utf8.DecodeRuneInString(text[s.start:])
 			s.kern = float32(run.KernOf(c))
 		}
-		x1 := snapWidth(advance(s.wordEnd))
+		x1 := advance(s.wordEnd)
+		s.tail = 0
+		if s.end > s.wordEnd && !vert {
+			// the space's kerning is the word's: of two glyphs that kern,
+			// the first one's advance changes
+			c, _ := utf8.DecodeRuneInString(text[s.wordEnd:])
+			k := run.KernOf(c)
+			s.tail = float32(k)
+			x1 += k
+		}
+		x1 = snapWidth(x1)
 		x2 := snapWidth(advance(s.end))
+		end = x - x2
 		s.w = x1 - x0
 		s.sw = x2 - x1
 		s.fa, s.fd = 0, 0
@@ -443,6 +458,42 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 			}
 		}
 	}
+	return end
+}
+
+// kernAcross returns by how much the text of item a ends earlier (< 0) or
+// later because its last glyph kerns with the first of the text of item b
+// right after it. As in Chrome, texts of different elements are set as one
+// when their fonts and spacing are the same.
+func kernAcross(a, b *item) float64 {
+	st, bs := a.box.Style, b.box.Style
+	if st != bs && !st.sameFont(bs) || uprightText(st) || combined(st) || st.IconFont {
+		return 0
+	}
+	text := a.text
+	c, n := utf8.DecodeLastRuneInString(text)
+	for font.IsZeroWidth(c) && n < len(text) {
+		text = text[:len(text)-n]
+		c, n = utf8.DecodeLastRuneInString(text)
+	}
+	next, _ := utf8.DecodeRuneInString(b.text)
+	if c == '\t' || c == '\n' || strongRTL(c) || strongRTL(next) {
+		return 0
+	}
+	run := st.NewRun(a.m.f, a.m.size)
+	if !run.Kerns() {
+		return 0
+	}
+	run.Cluster(a.text[len(text)-n:])
+	return run.KernOf(next)
+}
+
+// sameFont reports whether text of the two styles is set the same.
+func (s *Style) sameFont(o *Style) bool {
+	return s.FontSize == o.FontSize && s.Face == o.Face && s.FontWeight == o.FontWeight && s.Italic == o.Italic &&
+		s.LetterSpacing == o.LetterSpacing && s.WordSpacing == o.WordSpacing && s.Lang == o.Lang && s.RTL == o.RTL &&
+		s.LigaturesOff == o.LigaturesOff && s.LigaturesOn == o.LigaturesOn && s.EmojiVariant == o.EmojiVariant &&
+		slices.Equal(s.FontFamily, o.FontFamily)
 }
 
 // usedFontHeight returns the ascent and descent a fallback font text uses
@@ -496,6 +547,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 	}
 	run := st.NewRun(m.f, m.size)
 	vert := uprightText(st)
+	inside := false
 	lim := len(s) // where the piece ligatures may join in ends
 	if run.Ligating() {
 		lim = 0
@@ -518,25 +570,30 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 			n, cw = run.Cluster(s[pos:lim])
 		}
 		if pos+n > at { // inside a ligature
+			inside = true
 			cw *= float64(utf8.RuneCountInString(s[pos:at])) / float64(utf8.RuneCountInString(s[pos:pos+n]))
 		}
 		w += cw
 		pos += n
+		if pos == at && at < len(s) && !vert {
+			c, _ := utf8.DecodeRuneInString(s[at:])
+			w += run.KernOf(c)
+		}
 	}
-	if at == len(s) {
-		return snapWidth(w)
+	if inside {
+		return snap(w)
 	}
-	return snap(w)
+	return snapWidth(w)
 }
 
-// ligating reports whether text in style st may have ligatures.
-func (lc *lctx) ligating(st *Style) bool {
+// shapes reports whether text in style st may have ligatures or kerning.
+func (lc *lctx) shapes(st *Style) bool {
 	if st.IconFont {
 		return false
 	}
 	m := lc.metrics(st)
 	run := st.NewRun(m.f, m.size)
-	return run.Ligating()
+	return run.Ligating() || run.Kerns()
 }
 
 // breakMode returns how the style has text broken into lines.

@@ -357,16 +357,6 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	}
 	var paraLv []uint8 // the levels of the paragraph's characters
 	paraAt := -1       // the character of the paragraph the line starts at
-	align := st.TextAlign
-	if st.RTL {
-		// a right-to-left field starts at its line-right end
-		switch align {
-		case TextAlignStart, TextAlignJustify:
-			align = TextAlignEnd
-		case TextAlignEnd:
-			align = TextAlignStart
-		}
-	}
 	// Share backing storage across lines, keeping the initial allocation
 	// small for long values with many multi-byte characters.
 	stops := make([]fieldStop, 0, min(len(text), 1024)+1)
@@ -436,6 +426,16 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			paraAt += utf8.RuneCountInString(text[:end])
 		}
 		field.Width = math.Max(field.Width, lw)
+		align := st.align(end == len(text) || text[end] == '\n')
+		if st.RTL {
+			// a right-to-left field starts at its line-right end
+			switch align {
+			case TextAlignStart, TextAlignJustify:
+				align = TextAlignEnd
+			case TextAlignEnd:
+				align = TextAlignStart
+			}
+		}
 		if dx := width - lw; dx < 0 && st.RTL || dx > 0 && (align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd) {
 			// (a line too long for the field is aligned at its start,
 			// overflowing at its end: the line-left one when right to

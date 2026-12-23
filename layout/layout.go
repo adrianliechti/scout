@@ -1305,9 +1305,13 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		start = max(start, first)
 		end = max(end, start)
 	}
-	for _, f := range b.Frags {
+	for i, f := range b.Frags {
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue
+		}
+		if f.W == 0 && end > start && f.End > f.Start && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
+			(i == 0 || b.Frags[i-1].Line != f.Line) {
+			continue // the spaces a line ends with, which are removed
 		}
 		// along the inline axis, from the fragment's start
 		x, length := f.X, f.W
@@ -1444,7 +1448,7 @@ func (t *Tree) textWidth(b *Box, src string, at int) float64 {
 	if len(segs) == 0 {
 		return 0
 	}
-	if at < len(src) && t.lc.ligating(b.Style) {
+	if at < len(src) && t.lc.shapes(b.Style) {
 		if all, _, _ := processText(src, b.Style, &textBefore{}); strings.HasPrefix(all, text) {
 			return t.lc.measureTo(all, b.Style, len(text))
 		}

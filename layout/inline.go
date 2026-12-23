@@ -56,6 +56,7 @@ type atom struct {
 	brkBefore   bool
 	any         bool    // a line may break after it where it would overflow (splits)
 	kern        float32 // text: the part of w that kerns it with the text before (seg)
+	tail        float32 // text: the part of w that kerns it with the space (seg) or element (kernAcross) after
 	level       uint8   // bidi embedding level (bidi.go)
 }
 
@@ -160,6 +161,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 	// spaces the first ends with have to be its own to wrap.
 	last, wraps := -1, false // the atom of the text or object before
 	split := false           // the same for a break of a word that overflows
+	set := -1                // the text item before that the next one is set with
 	between := func(it *item) {
 		if last < 0 {
 			return
@@ -180,10 +182,22 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 		switch it.kind {
 		case iText:
 			between(it)
+			if set >= 0 {
+				if k := kernAcross(&d.items[set], it); k != 0 {
+					a, end := &d.atoms[last], d.items[set].box.text.end
+					k = snapWidth(end+k) - snapWidth(end)
+					if a.sw > 0 {
+						a.sw = max(0, a.sw+k)
+					} else {
+						a.w, a.tail = max(0, a.w+k), float32(k)
+					}
+				}
+			}
+			set = i
 			for _, s := range it.segs {
 				d.atoms = append(d.atoms, atom{kind: iText, it: i, ts: s.start, twe: s.wordEnd, te: s.end,
 					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, fa: s.fa, fd: s.fd, spaces: s.spaces,
-					brk: s.brk, forced: s.forced, kern: s.kern})
+					brk: s.brk, forced: s.forced, kern: s.kern, tail: s.tail})
 			}
 			last, wraps, split = len(d.atoms)-1, it.box.Style.WhiteSpace.wraps(), it.box.Style.splits()
 			if strings.Contains(it.text, softHyphen) {
@@ -192,9 +206,12 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				}
 			}
 			if d.atoms[last].forced {
-				last = -1
+				last, set = -1, -1
 			}
 		case iOpen, iClose:
+			if it.edge != 0 || it.box.Style.VerticalAlign != VABaseline || isolates(it.box) {
+				set = -1
+			}
 			if it.kind == iClose && it.box.Parent != nil {
 				if ps := it.box.Parent.Style; ps.WhiteSpace.wraps() && !wraps {
 					wraps, split = true, ps.splits()
@@ -207,19 +224,38 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				ws = it.box.Parent.Style.WhiteSpace
 			}
 			between(it)
-			last = len(d.atoms)
+			last, set = len(d.atoms), -1
 			wraps, split = ws.wraps(), false
 			brk := wraps && it.box.kind != kRubyCol
 			d.atoms = append(d.atoms, atom{kind: iAtomic, it: i, brk: brk, brkBefore: brk})
 		case iBreak:
 			d.atoms = append(d.atoms, atom{kind: iBreak, it: i, forced: true})
-			last = -1
+			last, set = -1, -1
 		default:
+			set = -1
 			d.atoms = append(d.atoms, atom{kind: it.kind, it: i})
 		}
 	}
 	lc.setBidiLevels(d, b.Style.RTL)
 	return d
+}
+
+// isolates reports whether the text of inline box b is set apart from
+// that around it: unicode-bidi isolates that of <bdi> and dir.
+func isolates(b *Box) bool {
+	n := b.Node
+	if n == nil {
+		return false
+	}
+	if n.Data == "bdi" {
+		return true
+	}
+	for i := range n.Attr {
+		if n.Attr[i].Key == "dir" {
+			return true
+		}
+	}
+	return false
 }
 
 // vshift returns the baseline offset (down positive) of a box from its
@@ -781,6 +817,42 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 	return lineExtent{h, -top, content, atomicShift}
 }
 
+// endLine takes the kerning with what follows off the last text of a line:
+// with text on the next line always, with spaces after it where they are
+// gone before the text is set (at the end of a block, before a forced
+// break) or hang and the end of the line counts for its place.
+func (lc *lctx) endLine(d *ifcData, st *Style, atoms []atom, last bool) {
+	spaces := false // after a
+	for i := len(atoms) - 1; i >= 0; i-- {
+		a := &atoms[i]
+		switch a.kind {
+		case iText:
+			ws := d.items[a.it].box.Style.WhiteSpace
+			gone := last && ws.collapsesSpaces()
+			switch {
+			case a.twe == a.ts:
+				spaces = spaces || a.sw > 0
+				continue
+			case a.tail == 0:
+				return
+			case spaces:
+				if !gone {
+					return
+				}
+			case a.sw > 0:
+				if !gone && (last || !st.alignsEnds() || ws == WhiteSpaceBreakSpaces || ws == WhiteSpacePre) {
+					return
+				}
+			}
+			a.w, a.tail = snap(a.w-float64(a.tail)), 0
+			return
+		case iOpen, iClose, iFloat, iAbs, iBreak:
+		default:
+			return
+		}
+	}
+}
+
 // finishLine aligns the atoms of a line and creates their fragments. It
 // returns the line's baseline from its top.
 func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left, y, availW float64,
@@ -789,6 +861,7 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	h, baseline, content, atomicShift := ext.h, ext.baseline, ext.content, ext.shift
 	central := st.CentralBaseline()
 	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
+	lc.endLine(d, st, atoms, last)
 	active := append([]int(nil), (*stack)...)
 	for _, a := range atoms {
 		if a.kind == iOpen {
@@ -849,9 +922,10 @@ trailing:
 	}
 	used -= hang
 	free := availW - used
-	shift := alignShift(st, free)
+	align := st.align(last)
+	shift := alignShift(st, align, free)
 	gap := 0.0
-	if st.TextAlign == TextAlignJustify && !last && spaces > 0 && free > 0 {
+	if align == TextAlignJustify && spaces > 0 && free > 0 {
 		gap, shift = free/float64(spaces), 0
 	}
 	x := left + shift
@@ -1263,9 +1337,9 @@ func mirrorLine(d *ifcData, atoms []atom, active []int, line int, top, h float64
 	}
 }
 
-// alignShift returns the offset text-align gives a line's content with
-// free space left over (justification aside).
-func alignShift(st *Style, free float64) float64 {
+// alignShift returns the offset align gives a line's content with free
+// space left over (justification aside).
+func alignShift(st *Style, align TextAlign, free float64) float64 {
 	if free < 0 {
 		// overflowing lines start at the start edge
 		if st.RTL {
@@ -1273,7 +1347,6 @@ func alignShift(st *Style, free float64) float64 {
 		}
 		return 0
 	}
-	align := st.TextAlign
 	if (align == TextAlignStart || align == TextAlignJustify) && st.RTL || align == TextAlignEnd && !st.RTL {
 		align = TextAlignRight
 	}

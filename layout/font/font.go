@@ -417,8 +417,8 @@ func (f *Font) glyphAdvance(buf *sfnt.Buffer, g sfnt.GlyphIndex) (uint16, bool) 
 }
 
 func (f *Font) lookupGlyph(buf *sfnt.Buffer, r rune) glyphInfo {
-	if r == softHyphen {
-		return glyphInfo{} // (a font's hyphen: nothing shows it in a line)
+	if r >= 0xad && (r == 0xad || r == 0x200b || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x2064 || r == 0xfeff) {
+		return glyphInfo{} // (whatever the font has, nothing shows them in a line)
 	}
 	g, err := f.sf.GlyphIndex(buf, r)
 	if err != nil || g == 0 {

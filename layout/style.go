@@ -382,6 +382,25 @@ const (
 	EdgeAlphabetic
 )
 
+// align returns how the style aligns a line: last is the last one of a
+// block, or one a forced break ends (css-text-3 §7.2).
+func (s *Style) align(last bool) TextAlign {
+	switch {
+	case !last:
+	case s.TextAlignLast != 0:
+		return s.TextAlignLast - 1
+	case s.TextAlign == TextAlignJustify:
+		return TextAlignStart
+	}
+	return s.TextAlign
+}
+
+// alignsEnds reports whether the place of lines depends on where they end:
+// Chrome then measures the end of their text without the spaces after it.
+func (s *Style) alignsEnds() bool {
+	return s.TextAlign >= TextAlignRight || s.TextAlignLast > TextAlignRight
+}
+
 // TextAlign is the text-align property.
 type TextAlign uint8
 
@@ -946,6 +965,8 @@ type Style struct {
 	LineBreak     LineBreak
 	OverflowWrap  OverflowWrap
 	TextAlign     TextAlign
+	// TextAlignLast is text-align-last, plus one: 0 for auto.
+	TextAlignLast TextAlign
 	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
 	TextIndent    Length
 	// text-indent's keywords: hanging indents the lines it would not
@@ -983,7 +1004,8 @@ type Style struct {
 	EmphasisUnder bool
 	EmphasisColor color.NRGBA
 	// LigaturesOff are the ligature features font-variant-ligatures and
-	// font-feature-settings turn off, LigaturesOn those
+	// font-feature-settings turn off (and font.Kern without kerning),
+	// LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
 	// on): ParseLigatures.
 	LigaturesOff, LigaturesOn font.Features
@@ -1371,7 +1393,7 @@ func Inherit(parent *Style) *Style {
 	s.WordBreak = parent.WordBreak
 	s.LineBreak = parent.LineBreak
 	s.OverflowWrap = parent.OverflowWrap
-	s.TextAlign = parent.TextAlign
+	s.TextAlign, s.TextAlignLast = parent.TextAlign, parent.TextAlignLast
 	s.WebkitAlign = parent.WebkitAlign
 	s.TextIndent = parent.TextIndent
 	s.IndentHanging, s.IndentEachLine = parent.IndentHanging, parent.IndentEachLine
@@ -1460,6 +1482,7 @@ func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run.Emoji = s.EmojiVariant
 	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
+	run.NoKern = s.LigaturesOff&font.Kern != 0
 	if s.LetterSpacing != 0 {
 		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
 	}
@@ -1479,13 +1502,17 @@ func ParseEmojiVariant(v string) font.EmojiVariant {
 	return font.EmojiNormal
 }
 
-// ParseLigatures returns the ligature features the computed values of
-// font-variant-ligatures and font-feature-settings turn off and on.
+// ParseLigatures returns the ligature features, and kerning, that the
+// computed values of font-variant-ligatures, font-kerning and
+// font-feature-settings turn off and on.
 // font-variant-ligatures: none and no-common-ligatures turn 'liga' and
 // 'clig' off; font-feature-settings sets features by tag ("liga" 0 or
 // off, "clig", "rlig" on), the last setting of a tag winning, over
-// font-variant-ligatures.
-func ParseLigatures(variant, settings string) (off, on font.Features) {
+// font-variant-ligatures and font-kerning.
+func ParseLigatures(variant, kerning, settings string) (off, on font.Features) {
+	if kerning == "none" {
+		off |= font.Kern
+	}
 	for _, v := range strings.Fields(strings.ToLower(variant)) {
 		if v == "none" || v == "no-common-ligatures" {
 			off |= font.Liga | font.Clig
@@ -1507,6 +1534,8 @@ func ParseLigatures(variant, settings string) (off, on font.Features) {
 			ft = font.Clig
 		case "rlig":
 			ft = font.Rlig
+		case "kern":
+			ft = font.Kern
 		default:
 			continue
 		}

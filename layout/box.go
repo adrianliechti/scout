@@ -150,7 +150,6 @@ type Box struct {
 	baseline    float64 // distance from the border-box top to the box's baseline
 	hasBaseline bool
 	hDef        bool // its height was definite when it was laid out
-	cleared     bool // it has clearance (set by its parent's layout)
 	fixed       bool // position: fixed, or inside one
 	// top: the box is in the top layer (toplayer.go), a child of the root
 	top bool
