@@ -1,0 +1,1 @@
+(()=>{const o=[];for(const[x0,y0]of[[20,20],[160,20],[300,20],[440,20],[580,20],[20,140],[160,140],[300,140]])for(let y=y0-14;y<y0+76;y+=3){let l='';for(let x=x0-14;x<x0+118;x+=3){const e=document.elementFromPoint(x,y);l+=!e?'-':e.id?e.id.length>1?e.id[0].toUpperCase():e.id:'.'}o.push(x0+' '+l)}return o.join('\n')})()

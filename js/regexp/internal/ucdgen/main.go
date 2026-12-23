@@ -3,10 +3,10 @@
 // Command ucdgen generates js/regexp/ucd_tables.go, the Unicode property
 // data that ECMAScript regular expressions need beyond Go's unicode
 // package (which must be the same Unicode version), and
-// js/internal/uni/tables.go (normalization and special casing):
+// internal/uni/tables.go (normalization and special casing):
 //
 //	go run js/regexp/internal/ucdgen/main.go -ucd DIR \
-//		-out js/regexp/ucd_tables.go -uni-out js/internal/uni/tables.go
+//		-out js/regexp/ucd_tables.go -uni-out internal/uni/tables.go
 //
 // DIR holds these files of the Unicode Character Database (UCD) of that
 // version: PropertyAliases.txt, PropertyValueAliases.txt, PropList.txt,

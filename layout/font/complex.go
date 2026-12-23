@@ -20,6 +20,8 @@ import (
 func complexScript(c rune) *otScript {
 	if c < 0x0900 || c > 0x0eff {
 		switch {
+		case c < 0x0900:
+			return joiningScript(c)
 		case c < 0x1000:
 			return nil
 		case c <= 0x109f, c >= 0xa9e0 && c <= 0xa9ff, c >= 0xaa60 && c <= 0xaa7f:
@@ -30,6 +32,8 @@ func complexScript(c rune) *otScript {
 			return scriptDevanagari // Devanagari Extended
 		case c == 0xa9cf:
 			return nil // the Javanese pangrangkep: Common
+		case c >= 0xfb50 && c <= 0xfdff, c >= 0xfe70 && c <= 0xfefc:
+			return scriptArabic // presentation forms
 		}
 		return useScriptOf(c)
 	}
@@ -124,22 +128,29 @@ func keepsContext(c rune) bool {
 	if c < 0x80 {
 		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')
 	}
-	return c == 0xa0 || c >= 0x2000 && c <= 0x206f
+	return c >= 0xa0 && c < 0xc0 && c != 0xaa && c != 0xba || c >= 0x2000 && c <= 0x206f
 }
 
 // mayComplex reports whether s may start a cluster complexText sets: a
-// span is being set, or s starts with a character of three or more
-// bytes, an ASCII digit or punctuation (the test is inlined in the
+// span is being set, or s starts with a character from U+0600 on (bytes
+// from d8 on), an ASCII digit or punctuation (the test is inlined in the
 // runs' paths, which most text takes).
 func (r *Run) mayComplex(s string) bool {
 	b := s[0]
-	return r.cx != nil || b >= 0xe0 || b > ' ' && b < 'A' || b > 'Z' && b < 'a' || b > 'z' && b < 0x80
+	return r.cx != nil || b >= 0xd8 || b > ' ' && b < 'A' || b > 'Z' && b < 'a' || b > 'z' && b < 0x80
 }
 
 // complexCluster is Cluster for a run that may set complex-script text
 // (and a font that is no composite): the cluster complexText sets, else
 // the character.
 func (r *Run) complexCluster(s string) (n int, w float64) {
+	if r.LetterSpacing != 0 && r.unspaced(s) {
+		ls := r.LetterSpacing
+		r.LetterSpacing = 0
+		n, w = r.complexCluster(s)
+		r.LetterSpacing = ls
+		return n, w
+	}
 	if r.mayComplex(s) {
 		if cl, _, _, adv, ok := r.complexText(s); ok {
 			if cl == nil {
@@ -153,10 +164,18 @@ func (r *Run) complexCluster(s string) (n int, w float64) {
 	return n, kern + adv
 }
 
+// leavesScript reports whether c is of another script than the spaces and
+// punctuation before it, which are in that of a span: Chrome shapes them
+// apart, without kerning between them.
+func (r *Run) leavesScript(c rune) bool { return r.cx != nil && !keepsContext(c) }
+
 // noteContext notes c, set outside a span: the context of the next span,
 // and the end of the script of the span before when c is of another.
 func (r *Run) noteContext(c rune) {
 	r.last = c
+	if t := joiningTypeOf(c); t != joinT {
+		r.joinLast = t
+	}
 	if r.cx != nil && !keepsContext(c) {
 		r.cx = nil
 	}
@@ -176,7 +195,7 @@ func (r *Run) complexText(s string) (cl *complexCluster, sp *complexSpan, space 
 	c, n := rune(s[0]), 1
 	switch {
 	case c >= utf8.RuneSelf:
-		if c, n = utf8.DecodeRuneInString(s); c < 0x0900 {
+		if c, n = utf8.DecodeRuneInString(s); c < 0x0600 {
 			return nil, nil, space, 0, false
 		}
 	case c == ' ':
@@ -261,7 +280,7 @@ func (r *Run) complexSpace() (Glyph, float64, bool) {
 		gl.Bold, gl.Oblique = seg.Bold, seg.Oblique
 	}
 	adv := float64(a)*r.size/f.advUpem + r.LetterSpacing + r.WordSpacing
-	r.prev, r.prevFace, r.last = 0, nil, ' '
+	r.prev, r.prevFace, r.last, r.joinLast = 0, nil, ' ', joinU
 	return gl, adv, true
 }
 
@@ -308,7 +327,7 @@ func (r *Run) complex(s string, c rune, n int) (cl *complexCluster, sp *complexS
 			f, seg = r.cx.face, r.cx.seg
 		}
 	}
-	if f == nil || f.glyph(c).g == 0 || context && f != r.cx.face {
+	if f == nil || f.glyph(c).g == 0 || context && f != r.cx.face || sc.joins && !f.joinsForms(sc) {
 		return nil, nil, false
 	}
 	// the span
@@ -332,23 +351,25 @@ func (r *Run) complex(s string, c rune, n int) (cl *complexCluster, sp *complexS
 		}
 		end += dn
 	}
-	sp = r.shapeSpan(s[:end], f, seg, sc)
+	jc := joinCtx{pre: r.joinLast}
+	if sc.joins {
+		var ok bool
+		if jc.post, ok = joinContext(s[end:]); !ok {
+			jc.post = r.joinPost
+		}
+	}
+	sp = r.shapeSpan(s[:end], f, seg, sc, jc)
 	sp.stop = stop
 	r.cx, r.cxAt = sp, 1
 	return &sp.clusters[0], sp, true
 }
 
 // shapeSpan shapes a span of script sc in face f.
-func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *complexSpan {
-	var disabled Features
-	if r.Ligatures&Liga == 0 {
-		disabled |= Liga
-	}
-	if r.Ligatures&Clig == 0 {
-		disabled |= Clig
-	}
+func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript, jc joinCtx) *complexSpan {
+	disabled := r.disabled()
 	lang := otLanguage(r.Lang)
-	gs := f.shapeCached(text, r.last, sc, lang, disabled)
+	gs := f.shapeCached(text, r.last, jc, sc, lang, disabled)
+	rtl := sc.rtl && !numericSpan(text)
 	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, lang: lang, disabled: disabled,
 		glyphs: make([]Glyph, len(gs))}
 	scale := r.size / f.advUpem
@@ -356,6 +377,7 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 	if seg != nil {
 		bold, oblique = seg.Bold, seg.Oblique
 	}
+	spacing := r.LetterSpacing
 	for i := 0; i < len(gs); {
 		// a cluster: the glyphs of one cluster value (they are in order;
 		// one that goes back joins the cluster before)
@@ -366,6 +388,9 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 		x := 0.0
 		for k := i; k < j; k++ {
 			g := &gs[k]
+			if rtl { // (from the left: the last glyph first)
+				g = &gs[i+j-1-k]
+			}
 			sp.glyphs[k] = Glyph{Font: f, ID: g.gid, Bold: bold, Oblique: oblique,
 				X: x + float64(g.xOff)*scale, Y: -float64(g.yOff) * scale}
 			x += float64(g.xAdv) * scale
@@ -375,7 +400,7 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 			// (clusters merged by shaping may start before this one)
 			off = max(off, sp.clusters[len(sp.clusters)-1].off+1)
 		}
-		sp.clusters = append(sp.clusters, complexCluster{off: off, adv: x + r.LetterSpacing, g0: i, g1: j})
+		sp.clusters = append(sp.clusters, complexCluster{off: off, adv: x + spacing, g0: i, g1: j})
 		i = j
 	}
 	for i := range sp.clusters {
@@ -395,6 +420,16 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript) *compl
 	r.prev, r.prevFace, r.joinPrev = 0, nil, false
 	if c, _ := utf8.DecodeLastRuneInString(text); c != utf8.RuneError {
 		r.last = c
+	}
+	if r.joinLast = joinU; sc.joins {
+		for i := len(text); i > 0; {
+			c, n := utf8.DecodeLastRuneInString(text[:i])
+			if t := joiningTypeOf(c); t != joinT {
+				r.joinLast = t
+				break
+			}
+			i -= n
+		}
 	}
 	return sp
 }

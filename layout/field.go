@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/internal/grapheme"
+	"github.com/adrianliechti/scout/internal/linebreak"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -211,7 +213,7 @@ func (l FieldLine) Runs() []FieldRun {
 // have the levels lv (from the line's first one), base its level: its
 // clusters in visual order, and the caret positions of its insertion
 // points. The stops' x are their logical advances from the line's start.
-func (l *FieldLine) reorder(lv []uint8, base uint8, password bool) {
+func (l *FieldLine) reorder(lv []uint8, base uint8, masked bool) {
 	n := len(l.stops) - 1
 	cl := make([]fieldCluster, n)
 	levels := make([]uint8, n)
@@ -219,7 +221,7 @@ func (l *FieldLine) reorder(lv []uint8, base uint8, password bool) {
 	for k := range n {
 		be := bs + grapheme.Next(l.Text[bs:])
 		c := fieldCluster{w: l.stops[k+1].x - l.stops[k].x, level: base, bs: bs, be: be}
-		if !password && ri < len(lv) {
+		if !masked && ri < len(lv) {
 			c.level = lv[ri]
 		}
 		ri += utf8.RuneCountInString(l.Text[bs:be])
@@ -288,11 +290,13 @@ type charRun struct {
 	upright *Style
 	end     int     // where the current cluster ends
 	share   float64 // the advance of each of its characters
+	st      *Style  // where the tabs of the line go to, which is x wide so far
+	x       float64
 }
 
 func (c *charRun) reset() {
 	c.run.Break()
-	c.end = 0
+	c.end, c.x = 0, 0
 }
 
 // next returns the character at byte pos of text, its length and its
@@ -302,13 +306,18 @@ func (c *charRun) next(text string, pos int) (rune, int, float64) {
 	if pos >= c.end {
 		var cn int
 		var w float64
-		if c.upright != nil {
+		if r == '\t' {
+			f, _ := c.st.Font()
+			cn, w = n, c.st.TabWidth(f, c.x, 1)
+			c.run.Break()
+		} else if c.upright != nil {
 			cn, w = verticalCluster(&c.run, c.upright, text[pos:])
 		} else {
 			cn, w = c.run.Cluster(text[pos:])
 		}
 		c.end = pos + cn
 		c.share = w
+		c.x += w
 		if cn > n {
 			c.share = w / float64(utf8.RuneCountInString(text[pos:c.end]))
 		}
@@ -319,15 +328,16 @@ func (c *charRun) next(text string, pos int) (rune, int, float64) {
 func (lc *lctx) textField(b *Box, width float64) *TextField {
 	st, n := b.Style, b.Node
 	multi := isTag(n, "textarea")
-	password := false
+	mask := st.TextSecurity
+	if st.ControlPlaceholder {
+		mask = 0
+	}
 	if !multi {
 		if !isTag(n, "input") {
 			return nil
 		}
-		switch strings.ToLower(strings.TrimSpace(attr(n, "type"))) {
-		case "", "text", "search", "email", "tel", "url", "number":
-		case "password":
-			password = !st.ControlPlaceholder
+		switch InputType(n) {
+		case "text", "search", "email", "tel", "url", "number", "password":
 		default:
 			return nil
 		}
@@ -335,11 +345,14 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	m := lc.metrics(st)
 	field := &TextField{LineHeight: m.lh}
 	wrap := multi && st.WhiteSpace.wraps() && !strings.EqualFold(attr(n, "wrap"), "off")
-	cr := charRun{run: st.NewRun(m.f, m.size)}
+	cr := charRun{run: st.NewRun(m.f, m.size), st: st}
 	if uprightText(st) {
 		cr.upright = st
 	}
 	text := st.ControlText
+	if st.TextTransform != uni.NoCase && mask == 0 {
+		text = fieldCase(text, st)
+	}
 	start := 0
 	// a right-to-left field, or one with right-to-left text, lays its
 	// lines out by the bidi algorithm
@@ -355,19 +368,10 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	}
 	var paraLv []uint8 // the levels of the paragraph's characters
 	paraAt := -1       // the character of the paragraph the line starts at
-	align := st.TextAlign
-	if st.RTL {
-		// a right-to-left field starts at its line-right end
-		switch align {
-		case TextAlignStart, TextAlignJustify:
-			align = TextAlignEnd
-		case TextAlignEnd:
-			align = TextAlignStart
-		}
-	}
 	// Share backing storage across lines, keeping the initial allocation
 	// small for long values with many multi-byte characters.
 	stops := make([]fieldStop, 0, min(len(text), 1024)+1)
+	mode := st.breakMode()
 	for {
 		cr.reset()
 		stops = append(stops, fieldStop{offset: start})
@@ -379,22 +383,30 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			paraLv, paraAt = bidiLevels([]rune(para), base), 0
 		}
 		end, split, splitAt := 0, 0, 0
-		prev, prev2 := rune(-1), rune(-1)
+		prev := rune(-1)
+		var lb linebreak.Breaker
 		for end < len(text) && text[end] != '\n' {
 			cluster := text[end : end+grapheme.Next(text[end:])]
 			first, _ := utf8.DecodeRuneInString(cluster)
 			inLigature := end < cr.end // (no wrap inside one)
-			if wrap && !inLigature && (prev == ' ' || prev == '\t' || prev == 0x200b || breakBetween(prev2, prev, first, st.WordBreak)) {
-				split, splitAt = end, len(stops)
+			if wrap {
+				for p := 0; p < len(cluster); {
+					r, n := utf8.DecodeRuneInString(cluster[p:])
+					brk := lb.Next(r, text[end+p+n:], mode)
+					if p == 0 && !inLigature && end > 0 && (brk || prev == ' ' || prev == '\t') {
+						split, splitAt = end, len(stops)
+					}
+					p += n
+				}
 			}
-			prev2, prev = prev, first
+			prev = first
 			last := stops[len(stops)-1]
 			x, offset := last.x, last.offset
-			if password {
+			if mask != 0 {
 				for _, r := range cluster {
 					offset += utf16.RuneLen(r)
 				}
-				x += cr.run.Next('•')
+				x += cr.run.Next(mask)
 			} else {
 				for p := end; p < end+len(cluster); {
 					r, n, w := cr.next(text, p)
@@ -416,15 +428,25 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		}
 		last := stops[len(stops)-1]
 		line := FieldLine{Text: text[:end], Start: start, End: last.offset, stops: stops}
-		if password {
-			line.Text = strings.Repeat("•", len(stops)-1)
+		if mask != 0 {
+			line.Text = strings.Repeat(string(mask), len(stops)-1)
 		}
 		lw := last.x
 		if bidiText {
-			line.reorder(paraLv[min(paraAt, len(paraLv)):], base, password)
+			line.reorder(paraLv[min(paraAt, len(paraLv)):], base, mask != 0)
 			paraAt += utf8.RuneCountInString(text[:end])
 		}
 		field.Width = math.Max(field.Width, lw)
+		align := st.align(end == len(text) || text[end] == '\n')
+		if st.RTL {
+			// a right-to-left field starts at its line-right end
+			switch align {
+			case TextAlignStart, TextAlignJustify:
+				align = TextAlignEnd
+			case TextAlignEnd:
+				align = TextAlignStart
+			}
+		}
 		if dx := width - lw; dx < 0 && st.RTL || dx > 0 && (align == TextAlignCenter || align == TextAlignRight || align == TextAlignEnd) {
 			// (a line too long for the field is aligned at its start,
 			// overflowing at its end: the line-left one when right to
@@ -455,9 +477,48 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	return field
 }
 
+// ShownText returns the text of a form control that isn't edited as it
+// shows, with its text-transform.
+func (s *Style) ShownText() string { return s.inCase(s.ControlText) }
+
+// inCase returns text with the text-transform of s.
+func (s *Style) inCase(text string) string {
+	if s.TextTransform == uni.NoCase {
+		return text
+	}
+	tr := uni.Transform{Case: s.TextTransform, Lang: s.Lang}
+	out := make([]rune, 0, len(text))
+	for i := 0; i < len(text); {
+		var n int
+		out, n = tr.Next(text, i, out)
+		i += n
+	}
+	return string(out)
+}
+
+// fieldCase returns the text of a text field with its text-transform. The
+// offsets in it stay those of its value: a character that shows as several
+// is left as it is.
+func fieldCase(s string, st *Style) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	tr := uni.Transform{Case: st.TextTransform, Lang: st.Lang}
+	var buf [8]rune
+	for i := 0; i < len(s); {
+		shown, n := tr.Next(s, i, buf[:0])
+		if r, _ := utf8.DecodeRuneInString(s[i:]); len(shown) == 1 && utf16.RuneLen(shown[0]) == utf16.RuneLen(r) {
+			out.WriteRune(shown[0])
+		} else {
+			out.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return out.String()
+}
+
 // FieldRect maps a rectangle of b's text field, x along its lines from
-// their line-left edge and y across them from the content box's
-// block-start edge, to coordinates relative to b's content box, before
+// their line-left edge and y across them from the field box's
+// block-start edge, to coordinates relative to that (FieldBox), before
 // scrolling. In vertical writing modes the lines run down (up in
 // sideways-lr) and follow one another leftwards (vertical-rl,
 // sideways-rl) or rightwards.
@@ -466,19 +527,19 @@ func (b *Box) FieldRect(x, y, w, h float64) Rect {
 	if !wm.Vertical() {
 		return Rect{X: x, Y: y, W: w, H: h}
 	}
-	cb := b.ContentBox()
+	cb := b.FieldBox()
 	px, py, pw, ph := physRect(wm, x, y, w, h, cb.W, cb.H)
 	return Rect{X: px, Y: py, W: pw, H: ph}
 }
 
-// FieldPoint maps a point relative to b's content box, before scrolling,
+// FieldPoint maps a point relative to b's field box, before scrolling,
 // to its text field's coordinates: FieldRect's inverse.
 func (b *Box) FieldPoint(x, y float64) (float64, float64) {
 	wm := b.Style.WritingMode
 	if !wm.Vertical() {
 		return x, y
 	}
-	cb := b.ContentBox()
+	cb := b.FieldBox()
 	switch wm {
 	case VerticalRL, SidewaysRL:
 		return y, cb.W - x

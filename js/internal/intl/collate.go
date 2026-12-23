@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/adrianliechti/scout/js/internal/uni"
+	"github.com/adrianliechti/scout/internal/uni"
 )
 
 // A compact collation in the spirit of the CLDR root collation (UCA):

@@ -1035,7 +1035,7 @@ func (c *Context) fontsGen() int {
 
 // refontFace returns the font a layout style's font-family list
 // resolves to now (webFont).
-func (c *Context) refontFace(ls *layout.Style) *font.Font {
+func (c *Context) refontFace(ls *layout.Style, es *cssElemStyle) *font.Font {
 	wf := c.webfonts
 	if wf == nil {
 		return nil
@@ -1050,11 +1050,18 @@ func (c *Context) refontFace(ls *layout.Style) *font.Font {
 			}
 		}
 	}
-	style := "normal"
-	if ls.Italic {
-		style = "italic"
+	return c.styleFont(ls, es)
+}
+
+// styleFont returns the font of a layout style whose families, weight and
+// size are set, that of the computed style es (webFont).
+func (c *Context) styleFont(ls *layout.Style, es *cssElemStyle) *font.Font {
+	if c.webfonts == nil && !c.systemFonts() {
+		return nil
 	}
-	return c.webFont(ls.FontFamily, ls.FontWeight, style, "100%", "", fontAxes{size: ls.FontSize})
+	get := func(p string) string { return c.cssGet(es, p) }
+	return c.webFont(ls.FontFamily, ls.FontWeight, get("font-style"), get("font-stretch"), c.fontSynthesis(es),
+		c.fontAxesOf(es, ls.FontSize), fontFeaturesOf(get))
 }
 
 // compEntry is a composite font and what it was made of.
@@ -1084,12 +1091,13 @@ type fontCompKey struct {
 	synth    string
 	optical  bool // with optical sizing: axes has the size if it matters
 	axes     fontAxes
+	features fontFeatures
 }
 
 // webFont returns the composite font of a font-family list that names a
 // web font family, nil when none applies. style and stretch are computed
 // font-style and font-stretch values, synthesis font-synthesis.
-func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes) *font.Font {
+func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes, features fontFeatures) *font.Font {
 	wf := c.webfonts
 	if c.systemFonts() {
 		wf = c.webFontState()
@@ -1097,7 +1105,7 @@ func (c *Context) webFont(families []string, weight int, style, stretch, synthes
 		return nil
 	}
 	k := fontCompKey{families: strings.Join(families, "\x00"), weight: weight, style: style, synth: synthesis,
-		optical: axes.size > 0, axes: axes}
+		optical: axes.size > 0, axes: axes, features: features}
 	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
 	if k.stretch == 0 {
 		k.stretch = 100
@@ -1124,6 +1132,22 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	}
 	var parts []font.Part
 	var sig []partSig
+	ownCaps := false // (the first font's)
+	own := func(p *font.Part) {
+		if k.features == (fontFeatures{}) {
+			return
+		}
+		if dyn := p.Dynamic; dyn != nil {
+			p.Dynamic = func(r rune) *font.Font {
+				f, _ := k.features.featured(dyn(r))
+				return f
+			}
+		}
+		f, caps := k.features.featured(p.Font)
+		if p.Font = f; len(parts) == 0 {
+			ownCaps = caps
+		}
+	}
 	var rest []string // the families without web fonts, for the fallback
 	seen := map[string]bool{}
 	known, loading := false, false
@@ -1147,6 +1171,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 					} else {
 						p.Dynamic = f.fontOf
 					}
+					own(&p)
 					parts = append(parts, p)
 					sig = append(sig, partSig{sys: f, font: p.Font, bold: p.Bold, oblique: p.Oblique})
 				} else if p, ok := font.EmojiPart(name, false); ok {
@@ -1178,6 +1203,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 				p.Load = c.wantFace(f)
 				loading = true
 			}
+			own(&p)
 			p.Bold = synthBold && weight >= 600 && !fontReaches(f, 600)
 			p.Oblique = synthStyle && wantStyle != styleNormal && f.style == styleNormal && (f.font == nil || !f.font.Italic())
 			parts = append(parts, p)
@@ -1187,7 +1213,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	var comp *font.Font
 	if system {
 		std := c.systemFace("", want) // (the standard font, for what the others lack)
-		fb := std.font()
+		fb, _ := k.features.featured(std.font())
 		sig = append(sig, partSig{sys: std, font: fb, oblique: std.oblique})
 		if old != nil && old.font != nil && slices.Equal(old.sig, sig) {
 			old.gen = wf.gen
@@ -1218,6 +1244,9 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	}
 	wf.comps[k] = &compEntry{font: comp, gen: wf.gen, sig: sig, families: families}
 	if comp != nil {
+		if ownCaps {
+			comp.SetOwnCaps()
+		}
 		wf.keyOf[comp] = k
 	}
 	return comp

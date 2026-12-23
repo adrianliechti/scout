@@ -262,7 +262,7 @@ func TestDatePopups(t *testing.T) {
 		t.Fatalf("a click opened %q", kind)
 	}
 	eval(t, w.p, takeLog)
-	w.click(float64(box.Max.X-12), float64(box.Min.Y+11))
+	w.click(float64(box.Max.X-16), float64(box.Min.Y+15)) // (inside the area's rounded corner)
 	w.want("color", "(c.value !== '#3366cc') + '|' +"+takeLog, "true|input@c")
 	w.click(400, 390)
 	w.want("closed", takeLog, "change@c mousedown@HTML mouseup@HTML click@HTML")

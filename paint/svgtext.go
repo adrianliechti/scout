@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/image/font/sfnt"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/bidi"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -202,10 +204,9 @@ type svgSpan struct {
 
 // svgTrack is the path of a <textPath>.
 type svgTrack struct {
-	ls     lines
+	m      *pathMeasure
 	length float64
 	start  float64
-	closed bool
 }
 
 // svgChar is a character of a text as it is placed: a cluster of more is
@@ -217,6 +218,7 @@ type svgChar struct {
 	// x and y are where its baseline starts, adv is how far it goes on,
 	// angle its rotation (radians)
 	x, y, adv, angle float64
+	natural          float64 // adv before textLength
 	glyphs           []font.Glyph
 	size             float64
 	stretch          float64 // lengthAdjust: spacingAndGlyphs
@@ -236,13 +238,20 @@ type svgTextLayout struct {
 func (b *svgBuild) text(out *svgNode, n *html.Node, st svgState) bool {
 	t := b.layText(n, st)
 	if t == nil {
-		return false
+		return b.measure
 	}
 	box, ok := t.box(0, len(t.chars))
 	if !ok {
-		return false
+		return b.measure
 	}
 	out.box, out.hasBox = box, 1
+	if b.measure {
+		return true
+	}
+	if b.hits && !b.clipping {
+		out.text = t
+		return true
+	}
 	var line func(i int) string // the text-decoration lines of a span and those it is in
 	line = func(i int) string {
 		if i < 0 {
@@ -308,8 +317,9 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 				m = m.mul(svgMatrix{c.stretch, 0, 0, 1, 0, 0})
 			}
 			m = m.mul(svgMatrix{1, 0, 0, 1, g.X, g.Y})
+			size := g.At(c.size)
 			if g.Font.IsColor() {
-				if k := colorNode(g, c.size, m, sp); k != nil {
+				if k := colorNode(g, size, m, sp); k != nil {
 					*b.n++
 					out.kids = append(out.kids, k)
 					continue
@@ -319,7 +329,7 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 			if !ok {
 				continue
 			}
-			k := c.size / g.Font.UnitsPerEm()
+			k := size / g.Font.UnitsPerEm()
 			slant := 0.0
 			if g.Oblique {
 				slant = -obliqueSlant * k
@@ -329,7 +339,7 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 			pa.ops = append(pa.ops, q.ops...)
 			if g.Bold {
 				bold.ops = append(bold.ops, q.ops...)
-				thick = fakeBold(c.size)
+				thick = fakeBold(size)
 			}
 		}
 	}
@@ -469,24 +479,33 @@ func (t *svgTextLayout) box(i, j int) (r frect, ok bool) {
 	last := -1
 	var m font.Metrics
 	for _, c := range t.chars[i:j] {
-		if c.hidden || c.joined {
+		if c.joined {
 			continue
 		}
 		if c.span != last {
 			last = c.span
-			f := &t.spans[last].st.font
-			if face, _ := f.style().Font(); face != nil {
-				m = face.Metrics(f.size)
-			}
+			m = t.spans[last].metrics()
 		}
 		sin, cos := math.Sincos(c.angle)
 		q := svgMatrix{cos, sin, -sin, cos, c.x, c.y}.box(frect{0, -m.Ascent, c.adv, m.Descent})
+		if c.hidden { // (Blink leaves them where a path would start)
+			q = frect{-c.adv / 2, -m.Ascent, c.adv / 2, m.Descent}
+		}
 		if ok {
 			q = r.union(q)
 		}
 		r, ok = q, true
 	}
 	return r, ok
+}
+
+// metrics are those of its font.
+func (sp *svgSpan) metrics() (m font.Metrics) {
+	f := &sp.st.font
+	if face, _ := f.style().Font(); face != nil {
+		m = face.Metrics(f.size)
+	}
+	return m
 }
 
 // layText places the characters of a <text> (SVG 2 §11.5); nil: it has
@@ -514,7 +533,12 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			switch c.Type {
 			case html.TextNode:
-				for _, r := range c.Data {
+				look := st.font.style()
+				tr := uni.Transform{Case: look.TextTransform, Lang: look.Lang}
+				if k := len(t.chars); k > 0 {
+					tr.Prev = t.chars[k-1].r
+				}
+				for i, r := range c.Data {
 					if r == '\n' || r == '\r' || r == '\t' {
 						r = ' '
 					}
@@ -530,7 +554,15 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 					if r > 0xffff {
 						u = 2
 					}
-					t.chars = append(t.chars, svgChar{r: r, span: me, units: u, stretch: 1})
+					if tr.Case == uni.NoCase || r == ' ' {
+						tr.Prev2, tr.Prev = tr.Prev, r
+						t.chars = append(t.chars, svgChar{r: r, span: me, units: u, stretch: 1})
+						continue
+					}
+					shown, _ := tr.Next(c.Data, i, nil)
+					for _, r := range shown {
+						t.chars = append(t.chars, svgChar{r: r, span: me, units: utf16.RuneLen(r), stretch: 1})
+					}
 				}
 			case html.ElementNode:
 				if c.Data != "tspan" && c.Data != "textPath" && c.Data != "a" || !svgPasses(c) {
@@ -616,6 +648,9 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 		p := places[i]
 		return p != nil && (*p != place{} || set[i]&^hasAngle != 0)
 	})
+	for i := range t.chars {
+		t.chars[i].natural = t.chars[i].adv
+	}
 	for i := range t.spans {
 		b.textLength(t, &t.spans[i])
 	}
@@ -721,16 +756,16 @@ func (b *svgBuild) shapeText(t *svgTextLayout, st svgState, fixed func(i int) bo
 		run := fs.NewRun(face, sp.st.font.size)
 		var sb strings.Builder
 		for _, c := range t.chars[i:j] {
-			r := c.r
-			if m, ok := mirrored[r]; ok && sp.st.rtl {
-				r = m
-			}
-			sb.WriteRune(r)
+			sb.WriteRune(c.r)
 		}
 		s := sb.String()
 		at := i
 		for o := 0; o < len(s); {
-			gs, n, kern, adv := run.Glyphs(s[o:], nil)
+			glyphs := run.Glyphs
+			if sp.st.rtl {
+				glyphs = run.GlyphsRTL
+			}
+			gs, n, kern, adv := glyphs(s[o:], nil)
 			if n <= 0 {
 				break
 			}
@@ -950,8 +985,8 @@ func (b *svgBuild) track(n *html.Node, st *svgState) *svgTrack {
 			pa = &q
 		}
 	}
-	ls := pa.lines(svgIdentity, b.diagonal()/1e5, 0)
-	t := &svgTrack{ls: ls, length: ls.length()}
+	t := &svgTrack{m: pa.measure()}
+	t.length = t.m.length()
 	if t.length == 0 {
 		return nil
 	}
@@ -973,24 +1008,8 @@ func (t *svgTrack) place(c *svgChar) {
 		c.hidden = true
 		return
 	}
-	for _, s := range t.ls.subs {
-		for i := 1; i < len(s.pts); i++ {
-			a, b := s.pts[i-1], s.pts[i]
-			dx, dy := b[0]-a[0], b[1]-a[1]
-			l := math.Hypot(dx, dy)
-			if at > l {
-				at -= l
-				continue
-			}
-			if l == 0 {
-				continue
-			}
-			c.angle += math.Atan2(dy, dx)
-			ux, uy := dx/l, dy/l
-			off := at - c.adv/2
-			c.x, c.y = a[0]+ux*off-uy*c.y, a[1]+uy*off+ux*c.y
-			return
-		}
-	}
-	c.hidden = true
+	x, y, angle := t.m.at(at)
+	sin, cos := math.Sincos(angle)
+	c.angle += angle
+	c.x, c.y = x-cos*c.adv/2-sin*c.y, y-sin*c.adv/2+cos*c.y
 }

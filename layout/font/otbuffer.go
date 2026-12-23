@@ -169,6 +169,10 @@ type otBuffer struct {
 	hasBroken, hasIgnorables, hasCGJ, hasAttachment, hasContinuations bool
 	// context: the character before the text shaped (0: none)
 	pre rune
+	// joining scripts: the joining types of what is before and after the
+	// text; rtl: it is set right to left
+	preJoin, postJoin uint8
+	rtl               bool
 }
 
 func (b *otBuffer) reset() {
@@ -177,6 +181,7 @@ func (b *otBuffer) reset() {
 	b.serial = 0
 	b.hasBroken, b.hasIgnorables, b.hasCGJ, b.hasAttachment, b.hasContinuations = false, false, false, false, false
 	b.pre = 0
+	b.preJoin, b.postJoin, b.rtl = joinU, joinU, false
 }
 
 func (b *otBuffer) cur() *otGlyph { return &b.info[b.idx] }

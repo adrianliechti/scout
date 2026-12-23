@@ -99,6 +99,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 		return v + bp
 	}
 	clamp := func(w float64) float64 {
+		if st.AspectRatio > 0 && !ignoreWidth {
+			mn, mx := b.ratioLimits(bp, fixedBPV(st))
+			w = math.Max(mn, math.Min(w, mx))
+		}
 		if v, ok := st.MaxWidth.Resolve(-1); ok {
 			w = math.Min(w, toBorder(v))
 		}
@@ -141,11 +145,9 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 	}
 	if h, ok := st.Height.Resolve(-1); ok && st.AspectRatio > 0 && !ignoreWidth && b.kind != kInline && b.kind != kText && b.kind != kReplaced {
 		// a definite height and a ratio give the width
-		var w float64
-		if st.BoxSizing == BorderBox {
-			w = h * st.AspectRatio
-		} else {
-			w = h*st.AspectRatio + bp
+		w := st.ratioWidth(h, bp)
+		if !st.MaxWidth.contentKeyword() { // (which is w)
+			w = math.Max(w, lc.ratioMinW(b, padding))
 		}
 		w = clamp(w)
 		return w, w
@@ -215,6 +217,15 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 	if b.kind == kInline {
 		return mn, mx
 	}
+	if b.kind == kBlock && b.Pseudo == "" && !b.anonymous && fileInput(b.Node) && !st.FieldSizingContent {
+		// (as wide as 34 digits, whatever its content)
+		m := lc.metrics(st)
+		mx = math.Ceil(34 * (m.f.Advance('0', m.size) + st.LetterSpacing))
+		mn = mx
+		if st.Width.HasPct() || st.MaxWidth.HasPct() {
+			mn = 0
+		}
+	}
 	if st.Width.Kind == LengthMinContent {
 		mx = mn
 	}
@@ -225,20 +236,61 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 // content: the widest unbreakable run and the widest line.
 func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 	d := lc.prepareInline(b, -1, false)
-	indent := b.Style.TextIndent.Or(0, 0)
+	// the first line's indent, that of lines after a break and of others
+	// (a negative one makes their part narrower)
+	first, after, next := b.Style.TextIndent.Or(0, 0), 0.0, 0.0
+	if b.Style.IndentEachLine {
+		after = first
+	}
+	if b.Style.IndentHanging {
+		first, after, next = 0, first-after, first
+	}
 	mn, mx := 0.0, 0.0
+	line, lineSW := first, 0.0
+	// lines of no width: each holds one unbreakable run, and as many more
+	// of the same text as a negative indent leaves room for (Chrome's lines
+	// also break between items there, and indent no other line of a text)
 	run, runSW := 0.0, 0.0 // the current unbreakable run, its trailing spaces
-	line, lineSW := indent, 0.0
+	pos, posSW := first, 0.0
+	filled, some := false, false // the line has a run, the run an item
+	runIt, posIt := -1, -1       // the text the run starts with, the line ends with
+	textIt := -1
 	endRun := func() {
-		mn = math.Max(mn, run)
-		run, runSW = 0, 0
+		if !some && run == 0 {
+			return
+		}
+		if same := runIt >= 0 && runIt == posIt; filled && !(same && pos+posSW+run <= 0) {
+			mn = math.Max(mn, pos)
+			pos, posSW = next, 0
+			if same {
+				pos = 0
+			}
+		}
+		pos += posSW + run
+		if posSW, posIt, filled = runSW, textIt, true; runIt != textIt {
+			posIt = -1
+		}
+		run, runSW, runIt, some = 0, 0, -1, false
 	}
 	endLine := func() {
 		mx = math.Max(mx, line)
-		line, lineSW = 0, 0
+		line, lineSW = after, 0
+		if endRun(); filled {
+			mn = math.Max(mn, pos)
+		}
+		pos, posSW, filled = after, 0, false
 	}
 	floatsW := 0.0
-	for _, a := range d.atoms {
+	broken := false // the run ends after the end edges of the boxes that close
+	for i, a := range d.atoms {
+		hyphen := 0.0
+		if a.brk {
+			hyphen = a.hyphen
+		}
+		if a.brk = a.brk || a.any && splitsMin(d, i) || broken; a.brk {
+			broken = i+1 < len(d.atoms) && d.atoms[i+1].kind == iClose
+			a.brk = !broken
+		}
 		switch a.kind {
 		case iFloat:
 			fb := d.items[a.it].box
@@ -253,9 +305,7 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 			ab := d.items[a.it].box
 			amn, amx := lc.intrinsic(ab)
 			m := fixedM(ab.Style)
-			if a.brkBefore {
-				endRun()
-			}
+			textIt, some = -1, true
 			run += runSW + amn + m
 			runSW = 0
 			line += lineSW + amx + m
@@ -269,7 +319,7 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 			// line when nothing follows (" | " in an ::after hangs)
 			run += a.w
 			line += a.w
-			if a.brk || a.forced {
+			if a.brk {
 				endRun()
 			}
 			if a.forced {
@@ -277,8 +327,69 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 			}
 			continue
 		}
-		run += runSW + a.w
-		runSW = a.sw
+		if !some && run == 0 {
+			runIt = a.it
+		}
+		textIt = a.it
+		if a.tabs {
+			a.place(d, line+lineSW)
+		}
+		if a.twe > a.ts && d.items[a.it].box.Style.splitsMin() {
+			// a break after every character
+			lc.eachCluster(&d.items[a.it], &a, func(w float64, last bool) {
+				some = true
+				run += runSW + w
+				if runSW = 0; !last {
+					endRun()
+					runIt = a.it
+				}
+			})
+		} else {
+			w := a.w
+			if !some && run == 0 {
+				w = a.unkerned()
+			}
+			some = true
+			if a.twe > a.ts {
+				run += runSW
+				runSW = 0
+			} // (else spaces after those of the text before)
+			if d.hyphens {
+				// a break wherever the word is hyphenated
+				widest := 0.0
+				lc.hyphenParts(d, &a, func(part, hyphen float64) {
+					run += part + hyphen
+					endRun()
+					runIt, some = a.it, true
+					widest = max(widest, part+hyphen)
+					w -= part
+				})
+				if a.te == len(d.items[a.it].text) && !a.brk {
+					// (Chrome sets what follows an item's last word after
+					// the widest part of the word, not its last)
+					w = max(w, widest)
+				}
+			}
+			run += w + hyphen
+		}
+		sw := a.sw
+		if a.tabs {
+			// (on a line that starts with the run)
+			b := a
+			b.place(d, run+runSW)
+			sw = b.sw
+		}
+		if tb := d.items[a.it].box; a.spaces > 0 && a.twe > a.ts && tb != nil &&
+			tb.Style.WhiteSpace == WhiteSpaceBreakSpaces && tb.Style.splitsMin() {
+			endRun() // (a line may break before them too)
+			runIt, some = a.it, true
+			if a.tabs {
+				b := a
+				b.place(d, 0)
+				sw = b.sw
+			}
+		}
+		runSW += sw
 		line += lineSW + a.w
 		lineSW = a.sw
 		if tb := d.items[a.it].box; tb != nil && !tb.Style.WhiteSpace.collapsesSpaces() {
@@ -291,20 +402,54 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 				run, runSW = run+runSW, 0
 			case tb.Style.WhiteSpace == WhiteSpaceBreakSpaces && a.spaces > 0:
 				// a break after every space: a word keeps one
-				one := a.sw / float64(a.spaces)
-				run, runSW = run+one, a.sw-one
+				one := sw / float64(a.spaces)
+				run, runSW = run+one, sw-one
 			}
 		}
-		if a.brk || a.forced {
+		if a.brk {
 			endRun()
 		}
 		if a.forced {
 			endLine()
 		}
 	}
-	endRun()
+	if i := hyphenated(d.atoms); i >= 0 && !d.atoms[i].brk {
+		// (Chrome has room for it, though the last line doesn't break there)
+		run, line = run+d.atoms[i].hyphen, line+d.atoms[i].hyphen
+	}
 	endLine()
-	return snapUp(mn), snapUp(mx + floatsW)
+	return snapUp(mn), snapUp(math.Max(mn, mx+floatsW))
 }
 
 func snapUp(x float64) float64 { return math.Ceil(x*64-1e-6) / 64 }
+
+// eachCluster calls f with the width of every cluster of a text atom's
+// word, set alone.
+func (lc *lctx) eachCluster(it *item, a *atom, f func(w float64, last bool)) {
+	st := it.box.Style
+	text := it.text[a.ts:a.twe]
+	run := st.NewRun(it.m.f, it.m.size)
+	run.SetContext(it.context(a.ts, a.twe), text)
+	vert := uprightText(st)
+	for first := true; len(text) > 0; first = false {
+		run.Break()
+		n, w := graphemeIn(&run, st, vert, text)
+		text = text[n:]
+		if last := len(text) == 0; first || last {
+			f(snapWidth(w), last)
+		} else {
+			f(math.Floor(w*64+1e-4)/64, last) // (Chrome rounds those inside down)
+		}
+	}
+}
+
+// splitsMin reports whether the break after atom i, one of a word that
+// overflows, counts for the min-content width: it is that of the text it
+// ends or, after one that doesn't wrap, of the box around it.
+func splitsMin(d *ifcData, i int) bool {
+	st := d.items[d.atoms[i].it].box.Style
+	for p := d.items[d.atoms[i].it].box.Parent; !st.WhiteSpace.wraps() && p != nil; p = p.Parent {
+		st = p.Style
+	}
+	return st.splitsMin()
+}

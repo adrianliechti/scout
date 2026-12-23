@@ -1352,15 +1352,16 @@ func isIdentCodePoint(r rune, first bool) bool {
 func (c *Context) installURLNatives(n *js.Object) {
 	vm := c.realm()
 	_ = n.Set("parseURL", newFn(vm, "parseURL", func(call *js.Call) (js.Value, error) {
+		ref := call.String(0)
 		var base *wURL
 		if b := call.Arg(1); !b.IsUndefined() {
-			bu, err := whatwgParse(toStr(b), nil)
+			bu, err := whatwgParse(call.String(1), nil)
 			if err != nil {
 				return js.Null, nil
 			}
 			base = bu
 		}
-		u, err := whatwgParse(call.String(0), base)
+		u, err := whatwgParse(ref, base)
 		if err != nil {
 			return js.Null, nil
 		}

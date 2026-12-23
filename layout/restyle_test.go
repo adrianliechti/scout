@@ -160,8 +160,13 @@ func TestRestylePaintOnly(t *testing.T) {
 			t.Errorf("box %d (%s): marker style differs", i, describe(b))
 		}
 		for j, f := range b.Frags {
-			if f.Ellipsis != nil && !f.Ellipsis.Style.Equal(want[i].Frags[j].Ellipsis.Style) {
-				t.Errorf("box %d (%s): ellipsis style differs", i, describe(b))
+			if c := want[i].Frags[j].Cut; (f.Cut == nil) != (c == nil) || c != nil && *f.Cut != *c {
+				t.Errorf("box %d (%s): fragment %d is cut otherwise", i, describe(b), j)
+			}
+		}
+		for j, l := range b.Lines {
+			if m := want[i].Lines[j].Mark; (l.Mark == nil) != (m == nil) || m != nil && *l.Mark != *m {
+				t.Errorf("box %d (%s): line %d has another ellipsis", i, describe(b), j)
 			}
 		}
 		if p := b.Parent; p != nil && !containsBox(p.Children, b) {

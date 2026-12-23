@@ -102,6 +102,8 @@ var cssBorderStyles = map[string]bool{"none": true, "hidden": true, "dotted": tr
 // cssLeafLonghands lists the longhands a whole shorthand sets.
 func cssLeafLonghands(name string) []string {
 	switch name {
+	case "border-image", "-webkit-border-image":
+		return cssBorderImageLonghands
 	case "border":
 		return []string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
 			"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
@@ -481,6 +483,8 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandGridTemplate(vals)
 	case "mask":
 		return cssExpandMask(vals)
+	case "border-image", "-webkit-border-image":
+		return cssExpandBorderImage(name, vals)
 	case "page-break-before", "page-break-after", "page-break-inside":
 		if v := cssTrimWS(vals); len(v) == 1 && v[0].isToken(tkIdent) {
 			k := strings.ToLower(v[0].tok.value)
@@ -1342,6 +1346,51 @@ func cssExpandAnimation(name string, vals []cssValue) ([][2]string, bool) {
 var cssBgRepeat = map[string]bool{"repeat-x": true, "repeat-y": true, "repeat": true, "space": true, "round": true, "no-repeat": true}
 var cssBgBox = map[string]bool{"border-box": true, "padding-box": true, "content-box": true}
 
+// cssOldBox are the names of boxes in -webkit-mask-clip, -webkit-mask-origin
+// and -webkit-mask.
+var cssOldBox = map[string]string{"border": "border-box", "padding": "padding-box", "content": "content-box"}
+
+// cssMaskKeywords reports whether the keywords of a declaration of a mask
+// property are its own: mask-composite, mask-clip and mask-origin don't take
+// those of their -webkit- names, nor these theirs. name is that declared.
+func cssMaskKeywords(name string, vals []cssValue) bool {
+	var ok func(k string) bool
+	switch name {
+	case "mask-composite":
+		ok = func(k string) bool { return k == "add" || k == "subtract" || k == "intersect" || k == "exclude" }
+	case "-webkit-mask-composite":
+		ok = func(k string) bool {
+			switch k {
+			case "clear", "copy", "source-over", "source-in", "source-out", "source-atop", "destination-over", "destination-in",
+				"destination-out", "destination-atop", "xor", "plus-lighter":
+				return true
+			}
+			return false
+		}
+	case "mask-clip", "mask-origin":
+		ok = func(k string) bool { return k != "text" && cssOldBox[k] == "" }
+	case "-webkit-mask-clip", "-webkit-mask-origin":
+		ok = func(k string) bool { return k != "no-clip" && k != "fill-box" && k != "stroke-box" && k != "view-box" }
+	case "mask":
+		// (its other keywords are read by cssExpandMask)
+		for i := range vals {
+			if v := &vals[i]; v.isToken(tkIdent) && (v.isIdent("text") || cssOldBox[strings.ToLower(v.tok.value)] != "") {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+	for _, l := range cssSplitCommas(vals) {
+		p := cssTrimWS(l)
+		if len(p) != 1 || !p[0].isToken(tkIdent) || !ok(strings.ToLower(p[0].tok.value)) {
+			return false
+		}
+	}
+	return true
+}
+
 // cssValidLayers reports whether vals is a comma-separated list of values of
 // a property with one for each background or mask layer.
 func cssValidLayers(name string, vals []cssValue) bool {
@@ -1374,8 +1423,12 @@ func cssValidLayers(name string, vals []cssValue) bool {
 			case "no-clip", "text": // (text: -webkit-mask-clip)
 				return name == "mask-clip"
 			default:
-				return cssBgBox[k]
+				return cssBgBox[k] || cssOldBox[k] != "" // (cssMaskKeywords)
 			}
+		}
+	case "mask-mode":
+		layer = func(ks []string, _ [][]cssValue) bool {
+			return len(ks) == 1 && (ks[0] == "match-source" || ks[0] == "alpha" || ks[0] == "luminance")
 		}
 	case "background-repeat":
 		layer = func(ks []string, _ [][]cssValue) bool {
@@ -1675,7 +1728,7 @@ func cssExpandMask(vals []cssValue) ([][2]string, bool) {
 				}
 				mode = k
 			case k == "border-box" || k == "padding-box" || k == "content-box" || k == "fill-box" ||
-				k == "stroke-box" || k == "view-box" || k == "no-clip":
+				k == "stroke-box" || k == "view-box" || k == "no-clip" || k == "text" || cssOldBox[k] != "":
 				if len(boxes) == 2 {
 					return nil, false
 				}
@@ -1703,14 +1756,18 @@ func cssExpandMask(vals []cssValue) ([][2]string, bool) {
 			pos = m["background-position-x"] + " " + m["background-position-y"]
 		}
 		origin, clip := "border-box", "border-box"
-		// one box sets both (no-clip only the clip), a second the clip
+		// one box sets both (no-clip and text only the clip), a second the
+		// clip
+		only := func(b string) bool { return b == "no-clip" || b == "text" }
 		switch {
-		case len(boxes) == 1 && boxes[0] == "no-clip":
-			clip = "no-clip"
+		case len(boxes) == 1 && only(boxes[0]):
+			clip = boxes[0]
 		case len(boxes) == 1:
 			origin, clip = boxes[0], boxes[0]
-		case len(boxes) == 2 && boxes[0] != "no-clip":
+		case len(boxes) == 2 && !only(boxes[0]):
 			origin, clip = boxes[0], boxes[1]
+		case len(boxes) == 2 && !only(boxes[1]):
+			origin, clip = boxes[1], boxes[0]
 		case len(boxes) == 2:
 			return nil, false
 		}

@@ -342,9 +342,23 @@ input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; padding: 0; background-color: transparent; border: none; cursor: default; }
-input[type=file i] { align-items: baseline; white-space: pre; text-overflow: ellipsis !important; }
+input[type=file i] { align-items: baseline; white-space: pre; text-align: start !important; text-overflow: ellipsis !important; }
+input[type=file i]::file-selector-button { display: inline-block; font: -webkit-small-control; font-size: inherit; color: ButtonText; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: center; white-space: nowrap; appearance: auto; user-select: none; cursor: default; margin-inline-end: 4px; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; box-sizing: border-box; overflow: clip; }
 input[type=image i] { cursor: pointer; }
 input[type=image i] { overflow: clip; overflow-clip-margin: content-box; }
+input::-webkit-inner-spin-button { appearance: auto; display: inline-block; cursor: default; flex: none; align-self: stretch; opacity: 0; pointer-events: none; }
+input:not(:disabled, [readonly]):is(:focus, :hover)::-webkit-inner-spin-button { opacity: 1; pointer-events: auto; }
+input[type=search i]::-webkit-search-cancel-button { appearance: auto; display: block; cursor: default; flex: none; margin-inline: 1px 3px; opacity: 0; pointer-events: none; user-select: none; }
+input[type=search i]:not(:disabled, [readonly]):is(:focus, :hover)::-webkit-search-cancel-button { opacity: 1; pointer-events: auto; }
+input::-webkit-calendar-picker-indicator { display: list-item; list-style: inside disclosure-open; counter-increment: list-item 0; inline-size: 0.66em; block-size: 1em; padding-block: 0.17em; padding-inline: 0.34em; box-sizing: content-box; opacity: 0; cursor: default; pointer-events: none; flex: none; color: FieldText; }
+input:not(:disabled, [readonly]):is(:focus, :hover)::-webkit-calendar-picker-indicator { opacity: 1; pointer-events: auto; }
+input:is([type=date i], [type=datetime-local i], [type=month i], [type=week i], [type=time i])::-webkit-calendar-picker-indicator { display: inline-block; opacity: 1; pointer-events: auto; block-size: 1em; inline-size: 1em; padding: 2px; }
+input[type=time i]::-webkit-calendar-picker-indicator { block-size: 1.05em; inline-size: 1.05em; padding: 3px; margin-inline-start: 8px; }
+input:is([type=date i], [type=datetime-local i], [type=month i], [type=week i], [type=time i]):is(:disabled, [readonly])::-webkit-calendar-picker-indicator { visibility: hidden; }
+input::-webkit-datetime-edit-fields-wrapper { padding: 1px 0; }
+input::-webkit-datetime-edit-year-field, input::-webkit-datetime-edit-month-field, input::-webkit-datetime-edit-week-field, input::-webkit-datetime-edit-day-field, input::-webkit-datetime-edit-hour-field, input::-webkit-datetime-edit-minute-field, input::-webkit-datetime-edit-second-field, input::-webkit-datetime-edit-millisecond-field, input::-webkit-datetime-edit-ampm-field { padding: 1px; }
+input::-webkit-color-swatch-wrapper { display: flex; padding: 4px 2px; box-sizing: border-box; inline-size: 100%; block-size: 100%; }
+input::-webkit-color-swatch { background-color: #000000; border: 1px solid #777777; flex: 1; min-inline-size: 0; }
 input[type=password i] { -webkit-text-security: disc !important; }
 input[type=checkbox i], input[type=radio i] { background-color: transparent; cursor: default; padding: 0; border: none; box-sizing: border-box; }
 input[type=checkbox i] { margin: 3px 3px 3px 4px; }
@@ -360,7 +374,7 @@ input:disabled, textarea:disabled { cursor: default; color: light-dark(rgb(84, 8
 input:is([type=checkbox i], [type=radio i], [type=range i], [type=file i], [type=image i], [type=hidden i]):disabled { background-color: transparent; }
 input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
 input[type=range i]:disabled { color: rgb(197, 197, 197); }
-button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
+button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled, input[type=file i]:disabled::file-selector-button { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
 meter { inline-size: 5em; }
@@ -545,7 +559,9 @@ func (cs *cssComplexSel) info() *cssSelInfo {
 	if err != nil {
 		return e
 	}
-	e.compiled, e.pseudo = compiled, cs.pseudoElement()
+	if e.compiled, e.pseudo = compiled, cs.pseudoElement(); e.pseudo == "-webkit-file-upload-button" {
+		e.pseudo = fileButton // (its older name)
+	}
 	e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
 	e.anc = cssAncestorHashes(compiled)
 	e.spec = cs.specificity(0)
@@ -796,6 +812,7 @@ func defaultUAScope() *cssScope {
 // svg.css, the parts scout's layout uses). An inline <svg> clips: as a
 // flex or grid item its automatic minimum size is 0.
 const cssSVGUA = `svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }
+text, foreignObject { display: block; }
 svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
 :focus-visible { outline: auto 5px -webkit-focus-ring-color; }

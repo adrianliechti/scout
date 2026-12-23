@@ -1,0 +1,2 @@
+87	text-wrap:balance;xt-wrap:balance; ; 71 ; 420 ; the quick brown fox|jumps over the lazy/dog and-|then goes home ; 3 ; 420
+190	text-wrap:pretty;text-indent:60px hanginent:60px hanging ; 99 ; 420 ; the quick brown fox jumps| over the lazy dog and| then goes back home| again to sleep until| rain comes ; 5 ; 420

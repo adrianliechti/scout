@@ -235,6 +235,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	}
 	opt.Image = c.paintImages(fetched, opt.Scale, 0)
 	opt.URLImage = ly.paintable
+	opt.Refs = c.svgRefs
 	opt.MediaControls = c.mediaControls
 	opt.Checked = c.isChecked
 	opt.Progress = c.lyState().busy.phase
@@ -354,6 +355,7 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		Background:    frameCanvas(b, tree),
 		Image:         cc.paintImages(fetched, scale, depth+1),
 		URLImage:      ly.paintable,
+		Refs:          cc.svgRefs,
 		MediaControls: cc.mediaControls,
 		Checked:       cc.isChecked,
 		Progress:      cc.lyState().busy.phase,
@@ -476,10 +478,15 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		for _, l := range st.MaskLayers {
 			add(l.URL, false, false)
 		}
+		if st.BorderImage != nil {
+			add(st.BorderImage.Image.URL, false, false)
+		}
 		if st.ListStyleImage != "" && st.Display == layout.DisplayListItem {
 			add(st.ListStyleImage, true, false)
 		}
-		add(st.ContentImage, true, false)
+		if st.ContentImage != layout.BrokenImage {
+			add(st.ContentImage, true, false)
+		}
 		if b.Node != nil && b.Pseudo == "" && b.Node.Namespace == "svg" && b.Node.Data == "svg" {
 			// documents its <use>s show (icon sprites)
 			walkSVGUses(b.Node, func(e *html.Node, href string) {
@@ -533,24 +540,6 @@ func svgHrefOf(n *html.Node) string {
 		}
 	}
 	return strings.TrimSpace(href)
-}
-
-// svgUseResolves reports whether a <use> references an element: one of
-// its document, or one of a same-origin document (loaded or not).
-func (c *Context) svgUseResolves(n *html.Node) bool {
-	href := svgHrefOf(n)
-	if id, ok := strings.CutPrefix(href, "#"); ok {
-		if f, err := url.PathUnescape(id); err == nil {
-			id = f
-		}
-		root := n
-		for root.Parent != nil {
-			root = root.Parent
-		}
-		return id != "" && findFirst(root, func(e *html.Node) bool { return attr(e, "id") == id }) != nil
-	}
-	doc, _ := c.svgExternalRef(href)
-	return doc != ""
 }
 
 // svgExternalRef splits the href of a <use> that points into another

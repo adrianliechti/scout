@@ -223,6 +223,7 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 			return cc.mediaControls(n)
 		},
 		URLImage:  ly.paintable,
+		Refs:      cc.svgRefs,
 		Checked:   cc.isChecked,
 		Progress:  cc.lyState().busy.phase,
 		Selection: cc.fieldSelection(c.page.liveFrame),

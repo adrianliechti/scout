@@ -128,7 +128,7 @@ func (c *Context) newUnseen(a *cssAnimState, now float64) cssUnseen {
 // skips reports whether the tick may leave k's style behind.
 func (u *cssUnseen) skips(k cssStyleKey, ae *cssAnimElem) bool {
 	c, a := u.c, u.a
-	if len(a.trans[k.n]) > 0 {
+	if len(a.trans[k]) > 0 {
 		return false
 	}
 	moves, running := false, false

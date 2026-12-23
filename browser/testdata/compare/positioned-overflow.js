@@ -1,0 +1,1 @@
+(() => [...document.querySelectorAll('[id]')].map(e => e.id + ' ' + [e.scrollWidth, e.scrollHeight].join(' ')).concat(document.documentElement.scrollWidth + ' ' + document.documentElement.scrollHeight).join('\n'))()

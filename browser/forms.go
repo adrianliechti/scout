@@ -27,6 +27,8 @@ func inputType(n *html.Node) string {
 	return "text"
 }
 
+func isFileInput(n *html.Node) bool { return isTag(n, "input") && inputType(n) == "file" }
+
 func valueMode(t string) string {
 	switch t {
 	case "hidden", "submit", "image", "reset", "button":

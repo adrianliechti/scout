@@ -61,6 +61,22 @@ type composite struct {
 	// when an unloaded segment before it holds the rune
 	tabOnce sync.Once
 	tab     []uint8
+	// whether a face may have words the engine shapes (context.go)
+	ctxOnce sync.Once
+	ctx     bool
+	ownCaps bool // SetOwnCaps
+}
+
+func (c *composite) contextual() bool {
+	c.ctxOnce.Do(func() {
+		for i := range c.segs {
+			if f := c.segs[i].Font; f != nil && !f.embedded && f.contextual() {
+				c.ctx = true
+				return
+			}
+		}
+	})
+	return c.ctx
 }
 
 const pending = 0x80
@@ -211,7 +227,7 @@ func (c *composite) find(r rune, dyn bool) (int, *Font, bool) {
 			pend = true
 			continue
 		}
-		if s.Font.glyph(r).g != 0 {
+		if s.Font.glyph(r).g != 0 || ignored(r) { // (it needs no glyph, so no other face)
 			return i, s.Font, pend
 		}
 	}

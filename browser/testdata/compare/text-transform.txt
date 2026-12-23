@@ -1,0 +1,280 @@
+uppercase  straße STRASSE 93.4 | 13 26 40 53 80
+uppercase  ß SS 26.7 | 
+uppercase  ŉ ʼN 18.9 | 
+uppercase  ﬁx FIX 31.1 | 18
+uppercase  ΐa Ϊ́A 18.9 | 6
+uppercase  ίδιος ΊΔΙΟΣ 54.5 | 8 21 27 42
+uppercase  ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+uppercase  ΑΣ. ΑΣ. 31.3 | 13 26
+uppercase  İIiı İIII 22.2 | 6 11 17
+uppercase  ijs IJS IJS IJS 63.4 | 6 16 29 34 40 50
+uppercase  ijsland en IJmuiden IJSLAND EN IJMUIDEN 215.6 | 6 16 29 40 53 68 82 88 101 116 121 127 137 153 168 173 188 201
+uppercase  don't won’t DON'T WON’T 131.2 | 14 30 44 48 60 66 85 100 115 119
+uppercase  “hello” world “HELLO” WORLD 158.9 | 7 21 34 46 57 72 79 84 103 119 133 144
+uppercase  a.b c-d e_f A.B C-D E_F 115.6 | 13 19 32 38 52 59 73 79 92 103
+uppercase  1st 2nd 1ST 2ND 81.9 | 11 24 36 42 53 67
+uppercase  ǆ ǅ Ǆ Ǆ Ǆ Ǆ 91.1 | 27 32 59 64
+uppercase  éa éa ÉA ÉA 57.8 | 13 26 31 44 44
+uppercase  i̇́ İ́ 5.6 | 6 6
+uppercase  ὀδός άνθρωπος ὈΔΌΣ ΆΝΘΡΩΠΟΣ 176.2 | 17 30 45 58 62 76 90 106 119 134 148 164
+uppercase  ẞ ẞ 14.1 | 
+uppercase  x­yz X­YZ 38.9 | 13 13 27
+uppercase  foo bar FOO BAR 90.0 | 12 28 43 49 62 76
+uppercase  mc·donald MC·DONALD 121.1 | 17 31 38 52 68 82 96 107
+uppercase  œuvre ŒUVRE 75.6 | 20 34 48 62
+uppercase  привет мир ПРИВЕТ МИР 130.9 | 14 28 42 55 69 81 87 103 118
+uppercase tr straße STRASSE 93.4 | 13 26 40 53 80
+uppercase tr ß SS 26.7 | 
+uppercase tr ŉ ʼN 18.9 | 
+uppercase tr ﬁx FIX 31.1 | 18
+uppercase tr ΐa Ϊ́A 18.9 | 6
+uppercase tr ίδιος ΊΔΙΟΣ 54.5 | 8 21 27 42
+uppercase tr ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+uppercase tr ΑΣ. ΑΣ. 31.3 | 13 26
+uppercase tr İIiı İIİI 22.2 | 6 11 17
+uppercase tr ijs IJS İJS IJS 63.4 | 6 16 29 34 40 50
+uppercase tr ijsland en IJmuiden İJSLAND EN IJMUİDEN 215.6 | 6 16 29 40 53 68 82 88 101 116 121 127 137 153 168 173 188 201
+uppercase tr don't won’t DON'T WON’T 131.2 | 14 30 44 48 60 66 85 100 115 119
+uppercase tr “hello” world “HELLO” WORLD 158.9 | 7 21 34 46 57 72 79 84 103 119 133 144
+uppercase tr a.b c-d e_f A.B C-D E_F 115.6 | 13 19 32 38 52 59 73 79 92 103
+uppercase tr 1st 2nd 1ST 2ND 81.9 | 11 24 36 42 53 67
+uppercase tr ǆ ǅ Ǆ Ǆ Ǆ Ǆ 91.1 | 27 32 59 64
+uppercase tr éa éa ÉA ÉA 57.8 | 13 26 31 44 44
+uppercase tr i̇́ İ̇́ 5.6 | 6 6
+uppercase tr ὀδός άνθρωπος ὈΔΌΣ ΆΝΘΡΩΠΟΣ 176.2 | 17 30 45 58 62 76 90 106 119 134 148 164
+uppercase tr ẞ ẞ 14.1 | 
+uppercase tr x­yz X­YZ 38.9 | 13 13 27
+uppercase tr foo bar FOO BAR 90.0 | 12 28 43 49 62 76
+uppercase tr mc·donald MC·DONALD 121.1 | 17 31 38 52 68 82 96 107
+uppercase tr œuvre ŒUVRE 75.6 | 20 34 48 62
+uppercase tr привет мир ПРИВЕТ МИР 130.9 | 14 28 42 55 69 81 87 103 118
+uppercase el straße STRASSE 93.4 | 13 26 40 53 80
+uppercase el ß SS 26.7 | 
+uppercase el ŉ ʼN 18.9 | 
+uppercase el ﬁx FIX 31.1 | 18
+uppercase el ΐa ΪA 18.9 | 6
+uppercase el ίδιος ΙΔΙΟΣ 52.4 | 6 19 24 40
+uppercase el ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+uppercase el ΑΣ. ΑΣ. 31.3 | 13 26
+uppercase el İIiı İIII 22.2 | 6 11 17
+uppercase el ijs IJS IJS IJS 63.4 | 6 16 29 34 40 50
+uppercase el ijsland en IJmuiden IJSLAND EN IJMUIDEN 215.6 | 6 16 29 40 53 68 82 88 101 116 121 127 137 153 168 173 188 201
+uppercase el don't won’t DON'T WON’T 131.2 | 14 30 44 48 60 66 85 100 115 119
+uppercase el “hello” world “HELLO” WORLD 158.9 | 7 21 34 46 57 72 79 84 103 119 133 144
+uppercase el a.b c-d e_f A.B C-D E_F 115.6 | 13 19 32 38 52 59 73 79 92 103
+uppercase el 1st 2nd 1ST 2ND 81.9 | 11 24 36 42 53 67
+uppercase el ǆ ǅ Ǆ Ǆ Ǆ Ǆ 91.1 | 27 32 59 64
+uppercase el éa éa ÉA ÉA 57.8 | 13 26 31 44 44
+uppercase el i̇́ İ́ 5.6 | 6 6
+uppercase el ὀδός άνθρωπος ΟΔΟΣ ΑΝΘΡΩΠΟΣ 174.5 | 15 28 44 56 60 74 88 104 117 132 147 162
+uppercase el ẞ ẞ 14.1 | 
+uppercase el x­yz X­YZ 38.9 | 13 13 27
+uppercase el foo bar FOO BAR 90.0 | 12 28 43 49 62 76
+uppercase el mc·donald MC·DONALD 121.1 | 17 31 38 52 68 82 96 107
+uppercase el œuvre ŒUVRE 75.6 | 20 34 48 62
+uppercase el привет мир ПРИВЕТ МИР 130.9 | 14 28 42 55 69 81 87 103 118
+uppercase nl straße STRASSE 93.4 | 13 26 40 53 80
+uppercase nl ß SS 26.7 | 
+uppercase nl ŉ ʼN 18.9 | 
+uppercase nl ﬁx FIX 31.1 | 18
+uppercase nl ΐa Ϊ́A 18.9 | 6
+uppercase nl ίδιος ΊΔΙΟΣ 54.5 | 8 21 27 42
+uppercase nl ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+uppercase nl ΑΣ. ΑΣ. 31.3 | 13 26
+uppercase nl İIiı İIII 22.2 | 6 11 17
+uppercase nl ijs IJS IJS IJS 63.4 | 6 16 29 34 40 50
+uppercase nl ijsland en IJmuiden IJSLAND EN IJMUIDEN 215.6 | 6 16 29 40 53 68 82 88 101 116 121 127 137 153 168 173 188 201
+uppercase nl don't won’t DON'T WON’T 131.2 | 14 30 44 48 60 66 85 100 115 119
+uppercase nl “hello” world “HELLO” WORLD 158.9 | 7 21 34 46 57 72 79 84 103 119 133 144
+uppercase nl a.b c-d e_f A.B C-D E_F 115.6 | 13 19 32 38 52 59 73 79 92 103
+uppercase nl 1st 2nd 1ST 2ND 81.9 | 11 24 36 42 53 67
+uppercase nl ǆ ǅ Ǆ Ǆ Ǆ Ǆ 91.1 | 27 32 59 64
+uppercase nl éa éa ÉA ÉA 57.8 | 13 26 31 44 44
+uppercase nl i̇́ İ́ 5.6 | 6 6
+uppercase nl ὀδός άνθρωπος ὈΔΌΣ ΆΝΘΡΩΠΟΣ 176.2 | 17 30 45 58 62 76 90 106 119 134 148 164
+uppercase nl ẞ ẞ 14.1 | 
+uppercase nl x­yz X­YZ 38.9 | 13 13 27
+uppercase nl foo bar FOO BAR 90.0 | 12 28 43 49 62 76
+uppercase nl mc·donald MC·DONALD 121.1 | 17 31 38 52 68 82 96 107
+uppercase nl œuvre ŒUVRE 75.6 | 20 34 48 62
+uppercase nl привет мир ПРИВЕТ МИР 130.9 | 14 28 42 55 69 81 87 103 118
+uppercase lt straße STRASSE 93.4 | 13 26 40 53 80
+uppercase lt ß SS 26.7 | 
+uppercase lt ŉ ʼN 18.9 | 
+uppercase lt ﬁx FIX 31.1 | 18
+uppercase lt ΐa Ϊ́A 18.9 | 6
+uppercase lt ίδιος ΊΔΙΟΣ 54.5 | 8 21 27 42
+uppercase lt ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+uppercase lt ΑΣ. ΑΣ. 31.3 | 13 26
+uppercase lt İIiı İIII 22.2 | 6 11 17
+uppercase lt ijs IJS IJS IJS 63.4 | 6 16 29 34 40 50
+uppercase lt ijsland en IJmuiden IJSLAND EN IJMUIDEN 215.6 | 6 16 29 40 53 68 82 88 101 116 121 127 137 153 168 173 188 201
+uppercase lt don't won’t DON'T WON’T 131.2 | 14 30 44 48 60 66 85 100 115 119
+uppercase lt “hello” world “HELLO” WORLD 158.9 | 7 21 34 46 57 72 79 84 103 119 133 144
+uppercase lt a.b c-d e_f A.B C-D E_F 115.6 | 13 19 32 38 52 59 73 79 92 103
+uppercase lt 1st 2nd 1ST 2ND 81.9 | 11 24 36 42 53 67
+uppercase lt ǆ ǅ Ǆ Ǆ Ǆ Ǆ 91.1 | 27 32 59 64
+uppercase lt éa éa ÉA ÉA 57.8 | 13 26 31 44 44
+uppercase lt i̇́ Í 5.6 | 6 6
+uppercase lt ὀδός άνθρωπος ὈΔΌΣ ΆΝΘΡΩΠΟΣ 176.2 | 17 30 45 58 62 76 90 106 119 134 148 164
+uppercase lt ẞ ẞ 14.1 | 
+uppercase lt x­yz X­YZ 38.9 | 13 13 27
+uppercase lt foo bar FOO BAR 90.0 | 12 28 43 49 62 76
+uppercase lt mc·donald MC·DONALD 121.1 | 17 31 38 52 68 82 96 107
+uppercase lt œuvre ŒUVRE 75.6 | 20 34 48 62
+uppercase lt привет мир ПРИВЕТ МИР 130.9 | 14 28 42 55 69 81 87 103 118
+lowercase  straße straße 56.7 | 10 16 22 33 46
+lowercase  ß ß 12.2 | 
+lowercase  ŉ ŉ 12.1 | 
+lowercase  ﬁx ﬁx 20.0 | 10
+lowercase  ΐa ΐa 15.6 | 4
+lowercase  ίδιος ίδιος 40.8 | 4 16 20 31
+lowercase  ΣΑΣ ΟΔΟΣ σας οδος 82.1 | 12 24 34 39 50 61 72
+lowercase  ΑΣ. ας. 26.8 | 12 21
+lowercase  İIiı i̇iiı 18.9 | 4 9 13
+lowercase  ijs IJS ijs ijs 43.3 | 4 9 19 24 29 33
+lowercase  ijsland en IJmuiden ijsland en ijmuiden 164.5 | 4 9 19 23 34 46 57 62 73 85 90 95 99 116 127 131 142 153
+lowercase  don't won’t don't won’t 95.0 | 11 22 33 37 43 48 63 74 85 89
+lowercase  “hello” world “hello” world 108.9 | 7 18 29 33 38 49 56 61 76 87 93 98
+lowercase  a.b c-d e_f a.b c-d e_f 94.5 | 11 17 28 33 43 50 61 67 78 89
+lowercase  1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+lowercase  ǆ ǅ Ǆ ǆ ǆ ǆ 74.0 | 21 27 48 53
+lowercase  éa éa éa éa 50.1 | 11 22 28 39 39
+lowercase  i̇́ i̇́ 4.5 | 4 4
+lowercase  ὀδός άνθρωπος ὀδός άνθρωπος 142.3 | 11 22 33 43 49 60 70 81 93 108 121 133
+lowercase  ẞ ß 12.2 | 
+lowercase  x­yz x­yz 30.0 | 10 10 20
+lowercase  foo bar foo bar 62.3 | 6 17 28 33 44 56
+lowercase  mc·donald mc·donald 93.4 | 17 27 33 44 56 67 78 82
+lowercase  œuvre œuvre 57.8 | 19 30 40 47
+lowercase  привет мир привет мир 104.8 | 11 22 33 44 54 63 69 82 94
+lowercase tr straße straße 56.7 | 10 16 22 33 46
+lowercase tr ß ß 12.2 | 
+lowercase tr ŉ ŉ 12.1 | 
+lowercase tr ﬁx ﬁx 20.0 | 10
+lowercase tr ΐa ΐa 15.6 | 4
+lowercase tr ίδιος ίδιος 40.8 | 4 16 20 31
+lowercase tr ΣΑΣ ΟΔΟΣ σας οδος 82.1 | 12 24 34 39 50 61 72
+lowercase tr ΑΣ. ας. 26.8 | 12 21
+lowercase tr İIiı iıiı 20.0 | 4 10 14
+lowercase tr ijs IJS ijs ıjs 44.5 | 4 9 19 24 30 34
+lowercase tr ijsland en IJmuiden ijsland en ıjmuiden 165.7 | 4 9 19 23 34 46 57 62 73 85 90 96 100 117 128 132 143 155
+lowercase tr don't won’t don't won’t 95.0 | 11 22 33 37 43 48 63 74 85 89
+lowercase tr “hello” world “hello” world 108.9 | 7 18 29 33 38 49 56 61 76 87 93 98
+lowercase tr a.b c-d e_f a.b c-d e_f 94.5 | 11 17 28 33 43 50 61 67 78 89
+lowercase tr 1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+lowercase tr ǆ ǅ Ǆ ǆ ǆ ǆ 74.0 | 21 27 48 53
+lowercase tr éa éa éa éa 50.1 | 11 22 28 39 39
+lowercase tr i̇́ i̇́ 4.5 | 4 4
+lowercase tr ὀδός άνθρωπος ὀδός άνθρωπος 142.3 | 11 22 33 43 49 60 70 81 93 108 121 133
+lowercase tr ẞ ß 12.2 | 
+lowercase tr x­yz x­yz 30.0 | 10 10 20
+lowercase tr foo bar foo bar 62.3 | 6 17 28 33 44 56
+lowercase tr mc·donald mc·donald 93.4 | 17 27 33 44 56 67 78 82
+lowercase tr œuvre œuvre 57.8 | 19 30 40 47
+lowercase tr привет мир привет мир 104.8 | 11 22 33 44 54 63 69 82 94
+lowercase lt straße straße 56.7 | 10 16 22 33 46
+lowercase lt ß ß 12.2 | 
+lowercase lt ŉ ŉ 12.1 | 
+lowercase lt ﬁx ﬁx 20.0 | 10
+lowercase lt ΐa ΐa 15.6 | 4
+lowercase lt ίδιος ίδιος 40.8 | 4 16 20 31
+lowercase lt ΣΑΣ ΟΔΟΣ σας οδος 82.1 | 12 24 34 39 50 61 72
+lowercase lt ΑΣ. ας. 26.8 | 12 21
+lowercase lt İIiı i̇iiı 18.9 | 4 9 13
+lowercase lt ijs IJS ijs ijs 43.3 | 4 9 19 24 29 33
+lowercase lt ijsland en IJmuiden ijsland en ijmuiden 164.5 | 4 9 19 23 34 46 57 62 73 85 90 95 99 116 127 131 142 153
+lowercase lt don't won’t don't won’t 95.0 | 11 22 33 37 43 48 63 74 85 89
+lowercase lt “hello” world “hello” world 108.9 | 7 18 29 33 38 49 56 61 76 87 93 98
+lowercase lt a.b c-d e_f a.b c-d e_f 94.5 | 11 17 28 33 43 50 61 67 78 89
+lowercase lt 1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+lowercase lt ǆ ǅ Ǆ ǆ ǆ ǆ 74.0 | 21 27 48 53
+lowercase lt éa éa éa éa 50.1 | 11 22 28 39 39
+lowercase lt i̇́ i̇́ 4.5 | 4 4
+lowercase lt ὀδός άνθρωπος ὀδός άνθρωπος 142.3 | 11 22 33 43 49 60 70 81 93 108 121 133
+lowercase lt ẞ ß 12.2 | 
+lowercase lt x­yz x­yz 30.0 | 10 10 20
+lowercase lt foo bar foo bar 62.3 | 6 17 28 33 44 56
+lowercase lt mc·donald mc·donald 93.4 | 17 27 33 44 56 67 78 82
+lowercase lt œuvre œuvre 57.8 | 19 30 40 47
+lowercase lt привет мир привет мир 104.8 | 11 22 33 44 54 63 69 82 94
+capitalize  straße Straße 60.0 | 13 19 26 37 49
+capitalize  ß Ss 23.3 | 
+capitalize  ŉ ʼN 18.9 | 
+capitalize  ﬁx Fix 26.7 | 17
+capitalize  ΐa Ϊ́a 16.7 | 6
+capitalize  ίδιος Ίδιος 44.0 | 8 19 23 34
+capitalize  ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+capitalize  ΑΣ. ΑΣ. 31.3 | 13 26
+capitalize  İIiı İIiı 21.1 | 6 11 16
+capitalize  ijs IJS Ijs IJS 54.5 | 6 10 20 26 31 41
+capitalize  ijsland en IJmuiden Ijsland En IJmuiden 174.5 | 6 10 20 24 36 47 58 63 77 88 93 99 109 126 137 141 152 163
+capitalize  don't won’t Don't Won’t 102.4 | 14 26 37 41 46 52 70 81 92 97
+capitalize  “hello” world “Hello” World 116.3 | 7 21 32 37 41 52 59 64 83 94 101 105
+capitalize  a.b c-d e_f A.B C-D E_f 108.9 | 13 19 32 38 52 59 73 79 92 103
+capitalize  1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+capitalize  ǆ ǅ Ǆ ǅ ǅ ǅ 84.5 | 24 30 54 60
+capitalize  éa éa Éa Éa 54.5 | 13 24 30 43 43
+capitalize  i̇́ İ́ 5.6 | 6 6
+capitalize  ὀδός άνθρωπος Ὀδός Άνθρωπος 148.0 | 17 28 39 48 53 66 76 87 98 114 127 138
+capitalize  ẞ ẞ 14.1 | 
+capitalize  x­yz X­yz 33.3 | 13 13 23
+capitalize  foo bar Foo Bar 71.2 | 12 23 34 40 53 64
+capitalize  mc·donald Mc·donald 93.4 | 17 27 33 44 56 67 78 82
+capitalize  œuvre Œuvre 58.9 | 20 31 41 48
+capitalize  привет мир Привет Мир 111.2 | 14 26 37 47 58 67 72 89 100
+capitalize nl straße Straße 60.0 | 13 19 26 37 49
+capitalize nl ß Ss 23.3 | 
+capitalize nl ŉ ʼN 18.9 | 
+capitalize nl ﬁx Fix 26.7 | 17
+capitalize nl ΐa Ϊ́a 16.7 | 6
+capitalize nl ίδιος Ίδιος 44.0 | 8 19 23 34
+capitalize nl ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+capitalize nl ΑΣ. ΑΣ. 31.3 | 13 26
+capitalize nl İIiı İIiı 21.1 | 6 11 16
+capitalize nl ijs IJS IJs IJS 60.0 | 6 16 26 31 37 47
+capitalize nl ijsland en IJmuiden IJsland En IJmuiden 180.1 | 6 16 26 30 41 52 63 69 82 93 99 105 115 131 142 147 158 169
+capitalize nl don't won’t Don't Won’t 102.4 | 14 26 37 41 46 52 70 81 92 97
+capitalize nl “hello” world “Hello” World 116.3 | 7 21 32 37 41 52 59 64 83 94 101 105
+capitalize nl a.b c-d e_f A.B C-D E_f 108.9 | 13 19 32 38 52 59 73 79 92 103
+capitalize nl 1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+capitalize nl ǆ ǅ Ǆ ǅ ǅ ǅ 84.5 | 24 30 54 60
+capitalize nl éa éa Éa Éa 54.5 | 13 24 30 43 43
+capitalize nl i̇́ İ́ 5.6 | 6 6
+capitalize nl ὀδός άνθρωπος Ὀδός Άνθρωπος 148.0 | 17 28 39 48 53 66 76 87 98 114 127 138
+capitalize nl ẞ ẞ 14.1 | 
+capitalize nl x­yz X­yz 33.3 | 13 13 23
+capitalize nl foo bar Foo Bar 71.2 | 12 23 34 40 53 64
+capitalize nl mc·donald Mc·donald 93.4 | 17 27 33 44 56 67 78 82
+capitalize nl œuvre Œuvre 58.9 | 20 31 41 48
+capitalize nl привет мир Привет Мир 111.2 | 14 26 37 47 58 67 72 89 100
+capitalize tr straße Straße 60.0 | 13 19 26 37 49
+capitalize tr ß Ss 23.3 | 
+capitalize tr ŉ ʼN 18.9 | 
+capitalize tr ﬁx Fix 26.7 | 17
+capitalize tr ΐa Ϊ́a 16.7 | 6
+capitalize tr ίδιος Ίδιος 44.0 | 8 19 23 34
+capitalize tr ΣΑΣ ΟΔΟΣ ΣΑΣ ΟΔΟΣ 99.6 | 12 26 38 44 59 72 87
+capitalize tr ΑΣ. ΑΣ. 31.3 | 13 26
+capitalize tr İIiı İIiı 21.1 | 6 11 16
+capitalize tr ijs IJS İjs IJS 54.5 | 6 10 20 26 31 41
+capitalize tr ijsland en IJmuiden İjsland En IJmuiden 174.5 | 6 10 20 24 36 47 58 63 77 88 93 99 109 126 137 141 152 163
+capitalize tr don't won’t Don't Won’t 102.4 | 14 26 37 41 46 52 70 81 92 97
+capitalize tr “hello” world “Hello” World 116.3 | 7 21 32 37 41 52 59 64 83 94 101 105
+capitalize tr a.b c-d e_f A.B C-D E_f 108.9 | 13 19 32 38 52 59 73 79 92 103
+capitalize tr 1st 2nd 1st 2nd 65.6 | 11 21 27 32 43 54
+capitalize tr ǆ ǅ Ǆ ǅ ǅ ǅ 84.5 | 24 30 54 60
+capitalize tr éa éa Éa Éa 54.5 | 13 24 30 43 43
+capitalize tr i̇́ İ̇́ 5.6 | 6 6
+capitalize tr ὀδός άνθρωπος Ὀδός Άνθρωπος 148.0 | 17 28 39 48 53 66 76 87 98 114 127 138
+capitalize tr ẞ ẞ 14.1 | 
+capitalize tr x­yz X­yz 33.3 | 13 13 23
+capitalize tr foo bar Foo Bar 71.2 | 12 23 34 40 53 64
+capitalize tr mc·donald Mc·donald 93.4 | 17 27 33 44 56 67 78 82
+capitalize tr œuvre Œuvre 58.9 | 20 31 41 48
+capitalize tr привет мир Привет Мир 111.2 | 14 26 37 47 58 67 72 89 100
+Onetwo Three-Four Five 221.2
+none 143 140 20 87 87
+uppercase 209 207 21 118 118
+capitalize 147 144 20 94 94
+lowercase 139 137 20 87 87

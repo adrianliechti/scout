@@ -1,0 +1,4 @@
+85	html  one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,227.9,22 0,34,192.3,22 192.3,34,64.5,22 0,64,62.2,22 62.2,64,145.7,22 207.9,64,60,22 | 0,4,267.9,82 10 4 268 82
+87	html white-space:pre-wrap one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,233.5,22 0,34,192.3,22 192.3,34,70.1,22 0,64,62.2,22 62.2,64,145.7,22 207.9,64,60,22 | 0,4,267.9,82 10 4 268 82
+88	html position:relative;white-space:pre-wrap one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,233.5,22 0,34,262.3,22 0,64,267.9,22 | 0,4,267.9,82 10 4 268 82
+145	<style>#p::first-line{font-size:30px}</style><p id=p>x<span id=s>ab<b style="font-weight:4 | 10,24,22.3,22 32.3,24,21.1,22 | 10,24,43.4,22 10 24 43 22

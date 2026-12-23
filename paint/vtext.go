@@ -27,22 +27,14 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 	if st.FontSize <= 0 {
 		return
 	}
-	if e := fr.Ellipsis; e != nil && e.Style != nil && e.Style.Visibility == layout.Visible {
-		// text-overflow's marker, after the last character that fits
-		ef, eobl := e.Style.Font()
-		defer p.drawVertical(dst, e.Text, ef, eobl, e.Style.FontSize*p.s, e.Style, p.fx(b, fr.Baseline), p.fy(b, e.X), 0, 0, p.col(e.Style.TextColor()))
-	}
-	text := fr.Text
-	if fr.Trunc {
-		text = fr.Text[:fr.TruncN]
-	}
+	text, _, off, length := fr.Shown()
 	if text == "" {
 		return
 	}
 	f, obl := st.Font()
 	size := st.FontSize * p.s
-	x0, y0 := p.fx(b, fr.X), p.fy(b, fr.Y)
-	w, h := fr.W*p.s, fr.H*p.s
+	x0, y0 := p.fx(b, fr.X), p.fy(b, fr.Y+off)
+	w, h := fr.W*p.s, length*p.s
 	base := p.fx(b, fr.Baseline)
 	tc, ec := st.TextColor(), st.EmphasisColor
 	var dc *color.NRGBA // (its own)
@@ -56,11 +48,7 @@ func (p *painter) verticalText(dst *image.RGBA, b *layout.Box, fr *layout.Frag, 
 			p.verticalEmphasis(dst, b, f, obl, text, base+dx, fr.Baseline, y0+dy, h, fr.WordGap*p.s, em)
 		}
 		if len(st.Decorations) > 0 {
-			dh := h
-			if fr.Trunc {
-				dh = fr.TruncW * p.s
-			}
-			p.decorateVertical(dst, b, fr, x0+dx, y0+dy, w, dh, deco)
+			p.decorateVertical(dst, b, fr, x0+dx, y0+dy, w, h, deco)
 		}
 	}
 	if len(st.TextShadow) > 0 && !p.clipping {
@@ -133,7 +121,7 @@ func (p *painter) drawVertical(dst *image.RGBA, s string, f *font.Font, obl bool
 		flush(i)
 		run.Break()
 		id := g.Font.VerticalGlyph(r, g.ID)
-		va := g.Font.VerticalAdvance(id, cssSize) + run.LetterSpacing
+		va, size := g.Font.VerticalAdvance(id, g.At(cssSize))+run.LetterSpacing, g.At(size)
 		// the glyph's horizontal center on the central baseline, its
 		// vertical origin at the pen (OpenTypeVerticalData)
 		hw := g.Font.GlyphAdvance(id, size)
@@ -192,7 +180,7 @@ func (p *painter) drawSideways(dst *image.RGBA, s string, f *font.Font, obl bool
 		iy = math.Ceil(start)
 	}
 	tmp := image.NewRGBA(image.Rect(0, 0, wpx, asc+desc))
-	p.drawText(tmp, s, f, obl, size, st, float64(pad)+frac, float64(asc), wordGap, c, true)
+	p.drawText(tmp, s, 0, f, obl, size, st, float64(pad)+frac, float64(asc), wordGap, c, true)
 	ibx := int(math.Round(bx))
 	b := dst.Bounds()
 	for v := 0; v < asc+desc; v++ {
@@ -241,7 +229,7 @@ func (p *painter) drawCombined(dst *image.RGBA, s string, f *font.Font, obl bool
 	m := f.Metrics(size)
 	asc, desc := int(math.Ceil(m.Ascent))+1, int(math.Ceil(m.Descent))+1
 	tmp := image.NewRGBA(image.Rect(0, 0, wpx, asc+desc))
-	p.drawText(tmp, s, f, obl, size, st, 1, float64(asc), 0, c, true)
+	p.drawText(tmp, s, 0, f, obl, size, st, 1, float64(asc), 0, c, true)
 	// scale the run's width down to 1em, centered on the central
 	// baseline, its em box centered in the fragment's length
 	scale := math.Min(1, size/(adv*p.s))

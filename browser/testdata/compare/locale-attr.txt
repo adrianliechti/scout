@@ -1,0 +1,30 @@
+auto auto
+auto auto
+<p lang="de"> "de" "de"
+<p lang=""> auto auto
+<p lang> auto auto
+<p lang="  de "> "  de " "  de "
+<p lang="a&quot;b"> "a\"b" "a\"b"
+<p lang="a\b"> "a\\b" "a\\b"
+<p lang="none"> "none" "none"
+<p lang="auto"> "auto" "auto"
+<p lang="DE-ch"> "DE-ch" "DE-ch"
+<p xml:lang="de"> "it" "it"
+<p lang="de" xml:lang="fr"> "de" "de"
+<svg lang="de"> "de" "de"
+<svg><g lang="de"/></svg> "de" "de"
+<p style="-webkit-locale:de"> "it" "it"
+<p style="-webkit-locale:'de'"> "de" "de"
+<p style="-webkit-locale:auto" lang=de> auto auto
+<p style="-webkit-locale:''"> "" ""
+<table lang=de><tr><td> "de" "de"
+<input lang=de> "de" "de"
+<b lang=de> "de" "de"
+<font lang=de> "de" "de"
+<img lang=de> "de" "de"
+<x-y lang=de> "de" "de"
+<p lang="de" style="all:initial"> auto auto
+<p lang="ü"> "ü" "ü"
+"nl" "nl"
+"nl" "nl"
+"nl" "nl"

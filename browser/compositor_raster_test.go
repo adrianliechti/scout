@@ -88,7 +88,8 @@ func TestCompositorRasterWhileBusy(t *testing.T) {
 			close(release) // (the frames waited for the task: fail, not hang)
 		}
 	}()
-	for _, y := range []float64{300, 700, 1100} {
+	// (as far as the snapshot has the inline SVG images: Compositor.reach)
+	for _, y := range []float64{300, 700, 1000} {
 		win.scroll(0, y)
 		for {
 			f := frame()
@@ -106,13 +107,13 @@ func TestCompositorRasterWhileBusy(t *testing.T) {
 		}
 	}
 	close(painted)
-	pre := w.compose(0, 1100)
+	pre := w.compose(0, 1000)
 	close(release)
 	<-busy
-	for f := frame(); f.More || f.ScrollY != 1100; f = frame() {
+	for f := frame(); f.More || f.ScrollY != 1000; f = frame() {
 	}
 	w.check(p, "after the task")
-	if n, worst := diffRGBA(pre, w.compose(0, 1100), 8); n > len(pre.Pix)/400 {
+	if n, worst := diffRGBA(pre, w.compose(0, 1000), 8); n > len(pre.Pix)/400 {
 		t.Errorf("the tiles painted off the loop differ from the page's: %d channels (worst %d)", n, worst)
 	}
 }

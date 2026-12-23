@@ -6,7 +6,8 @@ package font
 // mark-to-ligature (5) and mark-to-mark (6) attachment, contextual (7)
 // and chaining contextual (8) positioning; extensions (9) are resolved
 // when the table is read. Positions are in font units, for horizontal
-// text; device tables and variations are not read.
+// text; device tables are not read, variations were applied when the
+// instance was made (variation_gpos.go).
 
 func (c *otApply) applyGPOS(sub *otSubtable) bool {
 	st := sub.r
@@ -181,11 +182,18 @@ func (c *otApply) applyCursive(st reader) bool {
 	exitX, exitY := anchor(st.sub(exit))
 	entryX, entryY := anchor(st.sub(entry))
 	pos := b.pos
-	// main direction (left to right)
-	pos[i0].xAdv = int32(exitX) + pos[i0].xOff
-	d := int32(entryX) + pos[j].xOff
-	pos[j].xAdv -= d
-	pos[j].xOff -= d
+	// main direction
+	if b.rtl {
+		d := int32(exitX) + pos[i0].xOff
+		pos[i0].xAdv -= d
+		pos[i0].xOff -= d
+		pos[j].xAdv = int32(entryX) + pos[j].xOff
+	} else {
+		pos[i0].xAdv = int32(exitX) + pos[i0].xOff
+		d := int32(entryX) + pos[j].xOff
+		pos[j].xAdv -= d
+		pos[j].xOff -= d
+	}
 	// cross direction: the child attaches to its parent
 	child, parent := i0, j
 	yOff := int32(entryY - exitY)
@@ -399,17 +407,16 @@ func (c *otApply) applyMarkMark(st reader) bool {
 }
 
 // propagateAttachments adds to attached glyphs the offsets of the glyphs
-// they attach to (HarfBuzz's propagate_attachment_offsets), for text
-// set left to right.
-func propagateAttachments(pos []otPos) {
+// they attach to (HarfBuzz's propagate_attachment_offsets).
+func propagateAttachments(pos []otPos, rtl bool) {
 	for i := range pos {
 		if pos[i].chain != 0 {
-			propagateAttachment(pos, i, maxNesting)
+			propagateAttachment(pos, i, maxNesting, rtl)
 		}
 	}
 }
 
-func propagateAttachment(pos []otPos, i, depth int) {
+func propagateAttachment(pos []otPos, i, depth int, rtl bool) {
 	chain, typ := pos[i].chain, pos[i].attach
 	pos[i].chain = 0
 	j := i + int(chain)
@@ -417,19 +424,30 @@ func propagateAttachment(pos []otPos, i, depth int) {
 		return
 	}
 	if pos[j].chain != 0 {
-		propagateAttachment(pos, j, depth-1)
+		propagateAttachment(pos, j, depth-1, rtl)
 	}
 	if typ&attachCursive != 0 {
 		pos[i].yOff += pos[j].yOff
 		return
 	}
 	pos[i].xOff += pos[j].xOff
-	if j < i {
+	switch {
+	case rtl && j < i:
+		for k := j + 1; k <= i; k++ {
+			pos[i].xOff += pos[k].xAdv
+			pos[i].yOff += pos[k].yAdv
+		}
+	case rtl:
+		for k := i + 1; k <= j; k++ {
+			pos[i].xOff -= pos[k].xAdv
+			pos[i].yOff -= pos[k].yAdv
+		}
+	case j < i:
 		for k := j; k < i; k++ {
 			pos[i].xOff -= pos[k].xAdv
 			pos[i].yOff -= pos[k].yAdv
 		}
-	} else {
+	default:
 		for k := i; k < j; k++ {
 			pos[i].xOff += pos[k].xAdv
 			pos[i].yOff += pos[k].yAdv

@@ -81,6 +81,17 @@ type Font struct {
 	instMu    sync.Mutex
 	instances map[string]*Font
 
+	// a font with features set (features.go): the font it is of, the
+	// features and the glyphs they replace; and the fonts made so of it
+	base     *Font
+	feats    string
+	subst    map[uint16]uint16
+	featured map[string]*Font
+	// the glyphs whose words the layout engine shapes (context.go)
+	ctxMu  sync.Mutex
+	ctxs   map[ctxKey]*context
+	ctxHas ctxFlag
+
 	comp *composite
 
 	once sync.Once
@@ -375,7 +386,7 @@ func (f *Font) parseData(data []byte) error {
 		}
 	}
 	// (and a letter of each script shaped beyond the dense table)
-	for _, r := range [...]rune{0xa800, 0xa882, 0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xabc0, 0x11005,
+	for _, r := range [...]rune{0x0628, 0x0712, 0xa800, 0xa882, 0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xabc0, 0x11005,
 		0x11083, 0x11103, 0x11183, 0x11200, 0x112b0, 0x11305, 0x11400, 0x11481, 0x11580, 0x11600, 0x11680,
 		0x11700} {
 		if f.complex {
@@ -383,7 +394,7 @@ func (f *Font) parseData(data []byte) error {
 		}
 		f.complex = f.glyph(r).g != 0
 	}
-	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
+	f.kern = f.kernOf(tables["kern"])
 	advance := func(g uint16) uint16 {
 		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))
 		return adv
@@ -417,6 +428,9 @@ func (f *Font) glyphAdvance(buf *sfnt.Buffer, g sfnt.GlyphIndex) (uint16, bool) 
 }
 
 func (f *Font) lookupGlyph(buf *sfnt.Buffer, r rune) glyphInfo {
+	if r >= 0xad && (r == 0xad || r == 0x200b || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x2064 || r == 0xfeff) {
+		return glyphInfo{} // (whatever the font has, nothing shows them in a line)
+	}
 	g, err := f.sf.GlyphIndex(buf, r)
 	if err != nil || g == 0 {
 		return glyphInfo{}
@@ -440,7 +454,11 @@ func (f *Font) otherGlyph(r rune) glyphInfo {
 	gi, ok := f.other[r]
 	if !ok {
 		var buf sfnt.Buffer
-		gi = f.lookupGlyph(&buf, r)
+		if f.base != nil {
+			gi = f.substituted(&buf, f.base.glyph(r))
+		} else {
+			gi = f.lookupGlyph(&buf, r)
+		}
 		f.other[r] = gi
 	}
 	f.mu.Unlock()

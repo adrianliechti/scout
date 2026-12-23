@@ -1,15 +1,12 @@
-2	s2 0 104 100 40 |      | 0 0 0 0 0 | 10px 10px 16px 20px 1 2 0px none none auto
-3	s3 0 104 100 40 |      | 0 0 0 0 0 | auto auto 10px 20px 1 2 0px none none auto
-4	s4 0 104 100 40 |      | 0 0 0 0 0 | 20px 10px 16px 20px 1 2 0px none none auto
-5	s5 0 0 0 0 | 0 0 0 0 body | 0 0 0 0 0 | auto auto 16px 20px 1 2 0px none none auto
+3	s3 40 106 22.25 22 |      | 0 0 0 0 0 | auto auto 10px 20px 1 2 0px none none auto
 9	i1 0 282 287 43 | 144 22 0 141 body | 136 18 4 136 18 | 135.5px 15.5px 13.3333px normal 1 2 0px none none auto
 10	i2 295 286 26 26 | 13 13 148 143 body | 13 13 0 13 13 | 13px 13px 13.3333px normal 1 2 3px none none auto
 11	i3 331 280 258 32 | 129 16 166 140 body | 129 16 0 129 16 | 129px 16px 13.3333px normal 1 2 2px none none auto
 12	i4 593 284 88 38 | 44 19 297 142 body | 42 17 1 42 17 | 44px 19px 13.3333px normal 1 2 0px none none auto
 13	i5 681 240 364 72 | 182 36 341 120 body | 180 34 1 180 34 | 176px 30px 13.3333px normal 1 2 0px none none auto
 14	i6 1045 282 67.58 43 | 34 22 523 141 body | 30 18 2 30 18 | 33.7891px 21.5px 13.3333px normal 1 2 0px none none auto
-15	i7 0 327.67 249.67 42.67 | 125 21 0 164 body | 121 17 2 121 17 | 119.836px 17.3333px 13.3333px normal 1 2 0px none none auto
-16	i8 249.67 330.39 320 32 | 160 16 125 165 body | 160 16 0 160 16 | 160px 16px 16px 20px 1 2 0px none none auto
+15	i7 0 327.67 243.66 42.66 | 122 21 0 164 body | 118 17 2 118 17 | 116.828px 17.3281px 13.3333px normal 1 2 0px none none auto
+16	i8 243.66 330.39 320 32 | 160 16 122 165 body | 160 16 0 160 16 | 160px 16px 16px 20px 1 2 0px none none auto
 44	frame.p 3 16 20 7 | 20 7 3 16 body | 20 7 0 20 18 | 20px 7px 16px normal 1 1 16px none none auto
 45	frame 120 80 1 120 1
 48	i1 0 491 593 85 | 148 21 0 123 body | 140 17 4 140 17 | 140.25px 15.25px 13.3333px normal 1 4 0px none none auto

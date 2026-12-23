@@ -76,6 +76,11 @@ type mouseState struct {
 	// (slider.go)
 	slider     *html.Node
 	sliderFrom string
+	part       partPlace // the part of an input it is over (input_parts.go)
+	pressed    partPlace // the one the primary button pressed
+	spin       spinPress
+	spinGen    int            // counts the presses on arrows
+	resizing   resizeDrag     // the box it resizes (resizer.go)
 	last       *html.Node     // pressed last: its scroller scrolls with the keys
 	list       *html.Node     // the list box it selects in (keys.go)
 	text       mouseSelection // the page's text selected (mouse_select.go)
@@ -424,7 +429,9 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 	var child *Context
 	var ox, oy float64
 	if t := c.mouse.capture; t == nil || !c.isConnected(t) {
-		child, ox, oy = c.frameDoc(hit)
+		if child, ox, oy = c.frameDoc(hit); child != nil && (c.mouse.resizing.n != nil || c.resizerAt(hit, m.X, m.Y) != nil) {
+			child, ox, oy = nil, 0, 0 // (on the frame's own corner)
+		}
 	}
 	cm := m
 	cm.X, cm.Y = m.X-ox, m.Y-oy
@@ -486,6 +493,9 @@ func (c *Context) pointerTarget(hit *html.Node) *html.Node {
 	if t := c.mouse.capture; t != nil && c.isConnected(t) {
 		return t
 	}
+	if t := c.mouse.spin.n; t != nil && c.isConnected(t) {
+		return t // (the arrows of a number, while pressed)
+	}
 	return hit
 }
 
@@ -512,6 +522,7 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 		c.fireMouse(mouseEv{typ: "pointerrawupdate", target: target, button: -1, move: true}, m)
 	}
 	c.setHover(target, m, -1, moveButton(m.Buttons))
+	c.hoverPart(target, m)
 	c.fireMouse(mouseEv{typ: "pointermove", target: target, button: -1, move: true}, m)
 	if !c.mouse.noCompat || m.Buttons == 0 {
 		c.fireMouse(mouseEv{typ: "mousemove", target: target, button: moveButton(m.Buttons), move: true}, m)
@@ -524,6 +535,9 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	}
 	if c.mouse.slider != nil && m.Buttons&1 != 0 {
 		c.slideTo(c.mouse.slider, m)
+	}
+	if c.mouse.resizing.n != nil && m.Buttons&1 != 0 {
+		c.resizeTo(m)
 	}
 	if c.mouse.list != nil && m.Buttons&1 != 0 && !c.disposed {
 		c.dragListBox(m)
@@ -551,7 +565,12 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	c.pressed, c.mouse.pressLost, c.mouse.last = target, false, target
 	c.mouse.selecting, c.mouse.collapse = false, false
+	c.mouse.resizing, c.mouse.pressed, c.mouse.spin = resizeDrag{}, partPlace{}, spinPress{}
 	*in.root.dragSlot() = nil
+	corner := c.resizerAt(target, m.X, m.Y)
+	if m.Button == 0 {
+		c.mouse.pressed = c.partAt(target, m.X, m.Y)
+	}
 	up := ancestorsOf(target)
 	ok := c.fireMouse(mouseEv{typ: "pointerdown", target: target, button: m.Button}, m)
 	c.lightDismiss(target, m, true) // (top_layer.go)
@@ -561,9 +580,13 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	} else {
 		ok = c.fireMouse(mouseEv{typ: "mousedown", target: target, button: m.Button, detail: m.ClickCount}, m)
 	}
+	if ok && !c.disposed && corner != nil && c.pressResizer(corner, m) {
+		ok = false
+	}
 	if ok && !c.disposed && c.isConnected(target) {
 		c.mouseDownDefault(target)
-		if !c.disposed && c.isConnected(target) && !c.pressField(target, m) && !c.pressSlider(target, m) &&
+		if !c.disposed && c.isConnected(target) && !c.pressPart(target, m) &&
+			!c.pressField(target, m) && !c.pressSlider(target, m) &&
 			!c.pressListBox(target, m) &&
 			(c.inControl(target) || !c.selectPress(target, m)) && !c.disposed {
 			c.dragPress(target, m, in)
@@ -607,7 +630,7 @@ func (c *Context) fieldOffset(n *html.Node, m MouseInit) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	r := b.ContentBox()
+	r := b.FieldBox()
 	sx, sy := b.ScrollOffset()
 	x, y = b.FieldPoint(x-r.X+sx, y-r.Y+sy)
 	index := 0
@@ -797,12 +820,20 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	if c.mouse.list != nil {
 		c.releaseListBox()
 	}
+	part, spun := c.mouse.pressed, c.mouse.spin.n != nil
+	if part.n != nil {
+		c.releasePart()
+	}
+	if c.mouse.resizing.n != nil {
+		c.resizeTo(m) // (the window can coalesce the last move into the release)
+		c.mouse.resizing = resizeDrag{}
+	}
 	if !c.disposed {
 		c.selectRelease(m)
 	}
 	c.mouse.noCompat = false
 	// implicit release of pointer capture after pointerup
-	captured := c.mouse.capture != nil
+	captured := c.mouse.capture != nil || spun
 	if c.evr != nil {
 		c.evr.pointerCapture = nil
 	}
@@ -816,7 +847,7 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 		c.contextMenu(target, m)
 	}
 	if pressed != nil && m.ClickCount > 0 && !c.disposed {
-		c.clickAfterRelease(pressed, target, m)
+		c.clickAfterRelease(pressed, target, part, m)
 	}
 	if hit == nil {
 		c.pointerLeft(m)
@@ -848,8 +879,8 @@ func (c *Context) stillThere(up []*html.Node) *html.Node {
 
 // clickAfterRelease fires click (auxclick for other buttons, and dblclick
 // for a second click) at the common ancestor of the press and release
-// targets.
-func (c *Context) clickAfterRelease(pressed, target *html.Node, m MouseInit) {
+// targets; part is the part of an input that was pressed.
+func (c *Context) clickAfterRelease(pressed, target *html.Node, part partPlace, m MouseInit) {
 	t := target
 	for t != nil && !containsNode(t, pressed) {
 		t = t.Parent
@@ -868,8 +899,11 @@ func (c *Context) clickAfterRelease(pressed, target *html.Node, m MouseInit) {
 		return
 	}
 	c.clicking.set(t, true)
-	c.fireMouse(mouseEv{typ: "click", target: t, button: 0, detail: m.ClickCount}, m)
+	ok := c.fireMouse(mouseEv{typ: "click", target: t, button: 0, detail: m.ClickCount}, m)
 	c.clicking.del(t)
+	if ok && part.n != nil {
+		c.clickPart(t, part, m)
+	}
 	if m.ClickCount == 2 && !c.disposed {
 		c.fireMouse(mouseEv{typ: "dblclick", target: t, button: 0, detail: 2}, m)
 	}

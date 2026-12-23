@@ -114,14 +114,17 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 	}
 	switch n.Data {
 	case "img":
-		// no image yet: the size of its attributes, whose ratio is the
-		// aspect-ratio they map to (or a <picture> source's)
+		if st.AltImage != AltBlocked {
+			return 0, 0, true, true, 0 // no image yet
+		}
+		// the size of its attributes, whose ratio is the aspect-ratio
+		// they map to (or a <picture> source's)
 		aw, okW := attrPx("width")
 		ah, okH := attrPx("height")
 		if okW && okH {
 			return aw, ah, true, true, 0
 		}
-		if alt := attr(n, "alt"); alt != "" {
+		if alt := st.ControlText; alt != "" {
 			m := lc.metrics(st)
 			return lc.measureText(alt, st) + 16*z, m.lh, true, true, 0
 		}
@@ -155,9 +158,9 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		m := lc.metrics(st)
 		if st.FieldSizingContent {
 			for line := range strings.SplitSeq(st.ControlText, "\n") {
-				w = math.Max(w, lc.measureText(line, st))
+				w = math.Max(w, lc.fieldTextWidth(line, st))
 			}
-			return math.Max(1, math.Ceil(w)), m.lh, true, true, 0
+			return math.Max(1, w), m.lh, true, true, 0
 		}
 		avg, _ := lc.charWidths(st)
 		cols := intAttr(n, "cols", 20)
@@ -171,17 +174,26 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		m := lc.metrics(st)
 		wmax := 0.0
 		walkOptions(n, func(o *html.Node) {
-			wmax = math.Max(wmax, lc.measureText(collapseSpace(textContent(o)), st))
+			wmax = math.Max(wmax, lc.measureText(st.inCase(collapseSpace(textContent(o))), st))
 		})
+		arrow, height := 16*z, m.asc+m.desc+2*z
+		if st.FieldSizingContent {
+			// (the option chosen, not the widest)
+			if wmax, arrow = lc.measureText(st.ShownText(), st), 20*z; st.ControlText == "" {
+				height = 2 * z
+			}
+		} else {
+			wmax = math.Ceil(wmax)
+		}
 		if !st.MenuList {
 			// appearance: none: the text on a line box, no arrow
 			_, lh := selectLine(st, m)
-			return math.Ceil(wmax), lh, true, true, 0
+			return wmax, lh, true, true, 0
 		}
 		// Chrome's menu list (Mac): 16px beside the text for the arrow
 		// and padding, and a line of the font's ascent and descent with
 		// 1px above and below
-		return math.Ceil(wmax) + 16*z, m.asc + m.desc + 2*z, true, true, 0
+		return wmax + arrow, height, true, true, 0
 	case "input":
 		return lc.inputSize(b)
 	}
@@ -203,12 +215,26 @@ func intAttr(n *html.Node, k string, def int) int {
 	return v
 }
 
+// fieldTextWidth is the width of a line of a text field.
+func (lc *lctx) fieldTextWidth(s string, st *Style) float64 {
+	if st.TextSecurity != 0 && !st.ControlPlaceholder {
+		s = MaskText(s, st.TextSecurity)
+	} else {
+		s = st.inCase(s)
+	}
+	return lc.measureText(s, st)
+}
+
 // listBoxHeight is the content height of a select's list: a row for each
 // of its size, as high as its highest option.
 func (lc *lctx) listBoxHeight(b *Box) float64 {
 	size := intAttr(b.Node, "size", 0)
 	if size < 1 {
 		size = 4
+	}
+	if b.Style.FieldSizingContent {
+		size = 0
+		walkOptions(b.Node, func(*html.Node) { size++ })
 	}
 	row := 0.0
 	var walk func(p *Box)
@@ -310,7 +336,7 @@ var invalidAvgCharWidth = map[string]bool{
 func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	n, st, z := b.Node, b.Style, b.Style.zoom()
 	m := lc.metrics(st)
-	typ := strings.ToLower(strings.TrimSpace(attr(n, "type")))
+	typ := InputType(n)
 	switch typ {
 	case "checkbox", "radio":
 		if !st.NativeAppearance {
@@ -323,11 +349,6 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		return 44 * z, 23 * z, true, true, 0
 	case "image":
 		return 0, 0, true, true, 0
-	case "file":
-		// Chrome: room for 34 digits, or the button and its label
-		bw := lc.measureText("Choose File", st) + 16*z
-		w := math.Max(34*m.f.Advance('0', m.size), bw+4*z+lc.measureText("No file chosen", st))
-		return math.Ceil(w), math.Max(m.lh, m.f.Metrics(m.size).LineHeight+6*z), true, true, 0
 	case "submit", "reset", "button":
 		label := st.ControlText
 		if label == "" && !hasAttr(n, "value") {
@@ -338,18 +359,32 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 				label = "Reset"
 			}
 		}
-		return lc.measureText(label, st), m.lh, true, true, 0
+		return lc.measureText(st.inCase(label), st), m.lh, true, true, 0
 	}
+	partsW, partsH := lc.partsSize(b)
 	if st.Date != nil {
 		w, h := lc.dateSize(st.Date, st)
-		return math.Ceil(w*64) / 64, h, true, true, 0
+		return math.Ceil((w+partsW)*64) / 64, math.Max(h, partsH), true, true, 0
+	}
+	if st.FieldSizingContent {
+		// the value and the button after it, or the placeholder
+		w, end := 0.0, partsW
+		if w = lc.fieldTextWidth(st.ControlText, st); st.ControlPlaceholder {
+			w = math.Max(w, 1+end)
+		} else {
+			w = math.Max(w, 1) + end
+		}
+		return w, math.Max(m.lh, partsH), true, true, 0
 	}
 	avg, maxc := lc.charWidths(st)
 	size, stepper := 20, 0.0
 	if typ != "number" { // (the attribute does not apply there)
 		size = intAttr(n, "size", 20)
 	} else if s, ok := numberSize(n); ok {
-		size, stepper = s, stepperWidth*z
+		size = s
+		if p := b.Part(SpinButton); p != nil {
+			stepper = p.Style.Width.Or(0, 0) + fixedBP(p.Style)
+		}
 	}
 	cw := avg * float64(size)
 	if maxc > 0 {
@@ -358,9 +393,6 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 	}
 	return math.Ceil(cw) + stepper, m.lh, true, true, 0
 }
-
-// stepperWidth is the width of a number input's stepper buttons.
-const stepperWidth = 15
 
 // numberSize returns the characters a number input with a min and a max is
 // wide: enough for each of its min, max and step (Blink's
@@ -468,6 +500,10 @@ func (lc *lctx) sizing(b *Box) (nw, nh float64, hasW, hasH bool, ratio float64) 
 	return nw, nh, hasW, hasH, ratio
 }
 
+// toUnit rounds a size got by an aspect ratio down to a 64th of a pixel, as
+// Chrome does.
+func toUnit(v float64) float64 { return math.Floor(v*64+1e-6) / 64 }
+
 // autoSize returns the content size of a replaced box with auto width and
 // height, before min and max sizes (CSS 2.1 §10.3.2, §10.6.2); ok is false
 // for one with a ratio and no natural size, whose width comes from its
@@ -477,9 +513,9 @@ func autoSize(nw, nh float64, hasW, hasH bool, ratio, zoom float64) (w, h float6
 	case hasW && hasH:
 		return nw, nh, true
 	case hasW && ratio > 0:
-		return nw, nw / ratio, true
+		return nw, toUnit(nw / ratio), true
 	case hasH && ratio > 0:
-		return nh * ratio, nh, true
+		return toUnit(nh * ratio), nh, true
 	case ratio > 0:
 		return 0, 0, false
 	}
@@ -501,26 +537,26 @@ func constrain(w, h, ratio, minW, maxW, minH, maxH float64) (float64, float64) {
 	switch {
 	case w > maxW && h > maxH:
 		if maxW <= maxH*ratio {
-			return maxW, math.Max(minH, maxW/ratio)
+			return maxW, math.Max(minH, toUnit(maxW/ratio))
 		}
-		return math.Max(minW, maxH*ratio), maxH
+		return math.Max(minW, toUnit(maxH*ratio)), maxH
 	case w < minW && h < minH:
 		if minW <= minH*ratio {
-			return math.Min(maxW, minH*ratio), minH
+			return math.Min(maxW, toUnit(minH*ratio)), minH
 		}
-		return minW, math.Min(maxH, minW/ratio)
+		return minW, math.Min(maxH, toUnit(minW/ratio))
 	case w < minW && h > maxH:
 		return minW, maxH
 	case w > maxW && h < minH:
 		return maxW, minH
 	case w > maxW:
-		return maxW, math.Max(minH, maxW/ratio)
+		return maxW, math.Max(minH, toUnit(maxW/ratio))
 	case w < minW:
-		return minW, math.Min(maxH, minW/ratio)
+		return minW, math.Min(maxH, toUnit(minW/ratio))
 	case h > maxH:
-		return math.Max(minW, maxH*ratio), maxH
+		return math.Max(minW, toUnit(maxH*ratio)), maxH
 	case h < minH:
-		return math.Min(maxW, minH*ratio), minH
+		return math.Min(maxW, toUnit(minH*ratio)), minH
 	}
 	return w, h
 }
@@ -697,7 +733,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		cw = clampW(w - bpH)
 		switch {
 		case ratio > 0:
-			ch = cw / ratio
+			ch = toUnit(cw / ratio)
 		case hasH:
 			ch = nh
 		default:
@@ -708,7 +744,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		ch = clampH(h - bpV)
 		switch {
 		case ratio > 0:
-			cw = ch * ratio
+			cw = toUnit(ch * ratio)
 		case hasW:
 			cw = nw
 		default:
@@ -727,7 +763,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 				avail = 300 * st.zoom()
 			}
 			cw = math.Max(0, avail-b.mH()-bpH)
-			ch = cw / ratio
+			ch = toUnit(cw / ratio)
 		}
 		if ratio > 0 {
 			minW, maxW, minH, maxH := b.limits(c.cbW, c.cbH)
@@ -739,11 +775,12 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 	if !hok && ratio > 0 && st.AspectRatio > 0 && st.MinHeight.IsAuto() && formControl(b) {
 		ch = math.Max(ch, clampH(nh)) // (its content: a block to Blink)
 	}
-	b.Field = lc.textField(b, cw)
-	if !hok && st.FieldSizingContent && b.Field != nil {
+	b.Field = lc.textField(b, lc.layoutParts(b, cw, ch))
+	if !hok && st.FieldSizingContent && b.Field != nil && b.Node.Data == "textarea" {
 		ch = clampH(float64(len(b.Field.Lines)) * b.Field.LineHeight)
 	}
 	b.W, b.H = cw+bpH, ch+bpV
+	lc.layoutDrawn(b)
 	if !b.inlineLevel && c.w < 0 && c.cbW >= 0 && !c.shrink {
 		b.alignBlock(c.cbW-b.W-b.mH(), blockJustify(b))
 	}
@@ -774,11 +811,18 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 			b.baseline = b.H - (b.Border[Bottom] + b.Padding[Bottom] + free + a)
 		}
 		b.firstBL, b.hasFirstBL = b.baseline, true
+	} else if isTag(b.Node, "textarea") {
+		// its text's, to a flex or grid row (on a line, its bottom)
+		a, _ := lc.metrics(st).leading()
+		b.firstBL, b.hasFirstBL = b.Border[Top]+b.Padding[Top]+a, true
 	} else if n := b.Node; n != nil && n.Namespace == "" && n.Data == "input" && !st.CentralBaseline() &&
 		strings.EqualFold(strings.TrimSpace(attr(n, "type")), "color") {
-		// Chrome: the bottom of the color swatch, 4px above the content
-		// box's end (on vertical lines, the middle of its margin box)
-		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom]-4*st.zoom(), true
+		// Chrome: the bottom of the color swatch (on vertical lines, the
+		// middle of its margin box)
+		b.baseline, b.hasBaseline = b.H, true
+		if p := b.Part(Swatch); p != nil {
+			b.baseline = p.Parent.y + p.y + p.H
+		}
 		b.firstBL, b.hasFirstBL = b.baseline, true
 	}
 }

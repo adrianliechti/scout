@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Rect is a rectangle in CSS px.
@@ -97,9 +98,11 @@ type Box struct {
 	styleOf *html.Node
 	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
 	// fieldset box's computed style, which its style was made from
-	fs    uint8
-	clip  int32 // its index in plBuilder.clips
-	col   int32 // a cell's column in its table (table.go)
+	fs   uint8
+	clip int32 // its index in plBuilder.clips
+	// col is a cell's column in its table (table.go), and 1 for what is
+	// under something else of a drawing (foreign.go)
+	col   int32
 	fsSrc *Style
 
 	// Used box model values.
@@ -148,7 +151,6 @@ type Box struct {
 	baseline    float64 // distance from the border-box top to the box's baseline
 	hasBaseline bool
 	hDef        bool // its height was definite when it was laid out
-	cleared     bool // it has clearance (set by its parent's layout)
 	fixed       bool // position: fixed, or inside one
 	// top: the box is in the top layer (toplayer.go), a child of the root
 	top bool
@@ -156,6 +158,7 @@ type Box struct {
 	// the position option its layout used (0: its own style), and the
 	// last one that fit
 	anchorHidden    bool
+	cutOff          bool // an atomic inline an ellipsis takes the place of
 	tryIdx, lastTry int
 	// a ruby column's: how far its annotation may overhang the text
 	// before and after its ruby container (ruby.go)
@@ -205,6 +208,35 @@ type Line struct {
 	X, Y, W, H float64 // document coordinates
 	Baseline   float64 // document y of the baseline (x in a vertical writing mode)
 	rx, ry, rb float64 // relative to the container's border box
+	// shift is how far text-align moved the content from the line's start
+	// edge; over: it is wider than the line
+	shift float64
+	over  bool
+	// Mark is where the line shows an ellipsis, if it does.
+	Mark *Mark
+}
+
+// Mark is the ellipsis of a line that text-overflow or a line clamp cuts, in
+// the block container's style: its place on the inline axis, from the line's
+// start (its left or upper end), and its length.
+type Mark struct{ Off, W float64 }
+
+// Ellipsis is the text of a line's mark.
+const Ellipsis = "…"
+
+// MarkRect returns the rectangle of the ellipsis of b's line i.
+func (b *Box) MarkRect(i int) (Rect, bool) {
+	if i >= len(b.Lines) || b.Lines[i].Mark == nil {
+		return Rect{}, false
+	}
+	ln := &b.Lines[i]
+	f, _ := b.Style.Font()
+	m := f.Metrics(b.Style.FontSize)
+	if b.Style.WritingMode.Vertical() {
+		h := m.Ascent + m.Descent
+		return Rect{X: ln.Baseline - h/2, Y: ln.Y + ln.Mark.Off, W: h, H: ln.Mark.W}, true
+	}
+	return Rect{X: ln.X + ln.Mark.Off, Y: ln.Baseline - m.Ascent, W: ln.Mark.W, H: m.Ascent + m.Descent}, true
 }
 
 // Frag is a fragment of an inline box or text run on one line. For text,
@@ -223,30 +255,71 @@ type Frag struct {
 	// Hang is how much of it, at the end of its line, are spaces that hang
 	// (white-space: pre-wrap): nothing scrolls to see them.
 	Hang float64
+	// Hyphen is the width of the hyphen shown after the text, which is
+	// not in its rectangle, for a line broken at a soft hyphen (hyphen.go).
+	Hyphen float64
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
+	// Context is what the text has before and after it.
+	Context font.Context
 	// Vertical: the fragment is on a vertical line (a vertical writing
 	// mode): its text runs down its rectangle, or up in sideways-lr.
 	Vertical bool
 	// Inline boxes: whether the fragment has the box's start and end edges.
 	First, Last bool
-	// Text cut by text-overflow: only Text[:TruncN] (TruncW px wide) is
-	// painted when Trunc; Ellipsis is the marker drawn after it.
-	Trunc    bool
-	TruncN   int
-	TruncW   float64
-	Ellipsis *Ellipsis
+	// Cut is what text-overflow or a line clamp leaves of a text fragment,
+	// nil if all of it and no ellipsis is next to it.
+	Cut *Cut
 	// positions relative to the container's border box, set by layout
 	rx, ry, rb float64
 }
 
-// Ellipsis is the text-overflow marker of a line, drawn in the block
-// container's style after the line's last visible character.
-type Ellipsis struct {
-	X     float64 // document x of its start (y on a vertical line)
-	Text  string
-	Style *Style
+// Cut is the part of a text fragment that is shown: Text[From:To], which
+// starts Off px from the fragment's left (upper) end and is W px long. Mark:
+// the line's ellipsis is next to it.
+type Cut struct {
+	From, To int
+	Off, W   float64
+	Mark     bool
+}
+
+// Shown returns the part of a text fragment that is painted, with its
+// context, and where it is on the inline axis: how far from the fragment's
+// left (upper) end it starts, and its length.
+func (fr *Frag) Shown() (text string, ctx font.Context, off, w float64) {
+	c := fr.Cut
+	if c == nil || c.From == 0 && c.To == len(fr.Text) {
+		if fr.Vertical {
+			return fr.Text, fr.Context, 0, fr.H
+		}
+		return fr.Text, fr.Context, 0, fr.W
+	}
+	ctx = fr.Context
+	if c.From > 0 {
+		ctx = ctx.After(fr.Text[:c.From])
+	}
+	if c.To < len(fr.Text) {
+		ctx = ctx.Before(fr.Text[c.To:], fr.Context)
+	}
+	return fr.Text[c.From:c.To], ctx, c.Off, c.W
+}
+
+// IsCut reports whether only a part of the fragment's text is shown.
+func (fr *Frag) IsCut() bool {
+	return fr.Cut != nil && (fr.Cut.From > 0 || fr.Cut.To < len(fr.Text))
+}
+
+// shownRect returns the rectangle of the part of a text fragment that is
+// shown.
+func (fr *Frag) shownRect() Rect {
+	r, c := fr.Rect, fr.Cut
+	if fr.Vertical {
+		r.Y, r.H = r.Y+c.Off, c.W
+	} else {
+		r.X, r.W = r.X+c.Off, c.W
+	}
+	return r
 }
 
 // Kind names, for debugging.
@@ -303,7 +376,9 @@ func (b *Box) UsedInsets() (insets [4]float64, ok bool) { return b.insets, b.has
 func (b *Box) GridTracks() (cols, rows []float64) { return b.gridCols, b.gridRows }
 
 // IsReplaced reports whether b is a replaced element or form control.
-func (b *Box) IsReplaced() bool { return b.kind == kReplaced }
+func (b *Box) IsReplaced() bool {
+	return b.kind == kReplaced || b.Style != nil && b.Style.AltImage.fallsBack() && !b.anonymous
+}
 
 // Anonymous reports whether b was generated without an element.
 func (b *Box) Anonymous() bool { return b.anonymous }
@@ -330,6 +405,9 @@ func (b *Box) BorderBox() Rect {
 			} else {
 				r = r.Union(f.Rect)
 			}
+			if h, ok := b.HyphenRect(&f); ok {
+				r = r.Union(h)
+			}
 		}
 		return r
 	}
@@ -355,12 +433,13 @@ func (b *Box) MarginBox() Rect {
 }
 
 // Rects returns the box's border boxes: one per fragment for inline boxes.
-func (b *Box) Rects() []Rect {
-	xf := b.Xform()
+func (b *Box) Rects() []Rect { return b.rects(b.Xform()) }
+
+func (b *Box) rects(xf Xform) []Rect {
 	if b.IsInline() {
-		out := make([]Rect, 0, len(b.Frags))
-		for _, f := range b.Frags {
-			out = append(out, xf.Rect(f.Rect))
+		out := b.inlineRects()
+		for i, r := range out {
+			out[i] = xf.Rect(r)
 		}
 		return out
 	}
@@ -471,7 +550,7 @@ func (b *Box) isOutOfFlow() bool { return b.kind != kText && b.Style.isOutOfFlow
 
 func (b *Box) inFlexOrGrid() bool {
 	p := b.Parent
-	return p != nil && (p.kind == kFlex || p.kind == kGrid)
+	return p != nil && (p.kind == kFlex || p.kind == kGrid || p.kind == kReplaced)
 }
 
 // isInFlowBlock: a block-level in-flow box.

@@ -1,0 +1,105 @@
+path getBBox R 0,0,0,0
+path getCTM M 1,0,0,1,0,0
+path getScreenCTM M 1,0,0,1,0,0
+path getTotalLength 10
+path getBoundingClientRect R 0,0,0,0
+path at R 5,0,,
+path fill false false
+rect getBBox R 0,0,0,0
+rect getCTM M 1,0,0,1,0,0
+rect getScreenCTM M 1,0,0,1,0,0
+rect getTotalLength InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+rect getBoundingClientRect R 0,0,0,0
+rect at InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+rect fill false false
+circle getBBox R 0,0,0,0
+circle getCTM M 1,0,0,1,0,0
+circle getScreenCTM M 1,0,0,1,0,0
+circle getTotalLength InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+circle getBoundingClientRect R 0,0,0,0
+circle at InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+circle fill false false
+polyline getBBox R 0,0,0,0
+polyline getCTM M 1,0,0,1,0,0
+polyline getScreenCTM M 1,0,0,1,0,0
+polyline getTotalLength InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+polyline getBoundingClientRect R 0,0,0,0
+polyline at InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+polyline fill false false
+line getBBox R 0,0,0,0
+line getCTM M 1,0,0,1,0,0
+line getScreenCTM M 1,0,0,1,0,0
+line getTotalLength InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+line getBoundingClientRect R 0,0,0,0
+line at InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+line fill false false
+styled getBBox R 0,0,0,0
+styled getCTM M 1,0,0,1,0,0
+styled getScreenCTM M 1,0,0,1,0,0
+styled getTotalLength 0
+styled getBoundingClientRect R 0,0,0,0
+styled at InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+styled fill false false
+text getBBox R 0,0,0,0
+text getCTM M 1,0,0,1,0,0
+text getScreenCTM M 1,0,0,1,0,0
+text getComputedTextLength 0
+text getNumberOfChars 0
+text getBoundingClientRect R 0,0,0,0
+svg getBBox R 0,0,0,0
+svg getCTM M 1,0,0,1,0,0
+svg getScreenCTM M 1,0,0,1,0,0
+svg getBoundingClientRect R 0,0,0,0
+insvg getBBox R 0,0,0,0
+insvg getCTM M 1,0,0,1,0,0
+insvg getScreenCTM M 1,0,0,1,0,0
+insvg getTotalLength 10
+insvg getBoundingClientRect R 0,0,0,0
+insvg at R 2.18556948539117e-7,5,,
+insvg fill false false
+g getBBox R 0,0,0,0
+g getCTM M 1,0,0,1,0,0
+g getScreenCTM M 1,0,0,1,8,8
+g getBoundingClientRect R 8,8,0,0
+G getBBox R 0,0,0,0
+G getCTM M 1,0,0,1,0,0
+G getScreenCTM M 1,0,0,1,8,8
+G getBoundingClientRect R 8,8,0,0
+hp getBBox R 0,0,0,0
+hp getCTM M 1,0,0,1,0,0
+hp getScreenCTM M 1,0,0,1,0,0
+hp getTotalLength 10
+hp getBoundingClientRect R 0,0,0,0
+hp at R 5,0,,
+hp fill false false
+ht getBBox R 0,0,0,0
+ht getCTM M 1,0,0,1,0,0
+ht getScreenCTM M 1,0,0,1,0,0
+ht getComputedTextLength 0
+ht getNumberOfChars 0
+ht getBoundingClientRect R 0,0,0,0
+hr getBBox R 0,0,0,0
+hr getCTM M 1,0,0,1,0,0
+hr getScreenCTM M 1,0,0,1,0,0
+hr getTotalLength 20
+hr getBoundingClientRect R 0,0,0,0
+hr at R 5,0,,
+hr fill false false
+zr getBBox R 0,0,5,5
+zr getCTM M 1,0,0,1,0,0
+zr getScreenCTM M 1,0,0,1,108,108
+zr getTotalLength 20
+zr getBoundingClientRect R 108,108,5,5
+zr at R 5,0,,
+zr fill true false
+H getBBox R 0,0,0,0
+H getCTM M 1,0,0,1,0,0
+H getScreenCTM M 1,0,0,1,0,0
+H getBoundingClientRect R 0,0,0,0
+TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': 1 argument required, but only 0 present.
+TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+12,37,65,81
+162
+13
+0

@@ -40,7 +40,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 		cbH = c.cbH
 	}
 	if b.bfcRoot || f == nil {
-		f = &floats{}
+		f = newFloats()
 		fx, fy = 0, 0
 	} else {
 		fx += b.Margin[Left]
@@ -89,9 +89,8 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	b.cellH = contentH + b.bpV()
 	if hasDefH {
 		b.H = defH
-		if lc.heightFromRatio(b, c) && b.Style.MinHeight.IsAuto() && !b.Style.clips() {
-			// min-height: auto: the content's height is a minimum
-			b.H = math.Max(defH, b.clampH(contentH+b.bpV(), c.cbH))
+		if h, ok := lc.raisedByContent(b, c, contentH); ok {
+			b.H = h
 		}
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
@@ -99,8 +98,11 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 			b.H = b.cellH // (min- and max-height don't apply)
 		}
 	}
+	if hasDefH || b.H != math.Max(contentH, 0)+b.bpV() {
+		b.endStrut = strut{} // the margins after its content end in b
+	}
 	switch {
-	case b.kind == kBlock && b.Node != nil && isTag(b.Node, "button"):
+	case b.kind == kBlock && isButton(b):
 		lc.centerButton(b, contentH)
 	case b.kind == kBlock && b.bfcRoot && b.Style.AlignContent != AlignNormal:
 		alignContent(b, contentH)
@@ -169,7 +171,7 @@ func (b *Box) clampLine() int {
 	if b.ellipsisLine == 0 || c == nil || c.clampTarget != b {
 		return -1
 	}
-	for p := b.Parent; p != nil; p = p.Parent {
+	for p := b; p != nil; p = p.Parent {
 		if p == c {
 			return b.ellipsisLine - 1
 		}
@@ -219,11 +221,10 @@ func (lc *lctx) trimTextBox(b *Box, contentH float64) float64 {
 // without a line stands on its content box's bottom (Blink's
 // LayoutButton).
 func (lc *lctx) centerButton(b *Box, contentH float64) {
+	free := max(0, b.H-b.bpV()-contentH)
 	if !b.hasBaseline {
-		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom], true
-		return
+		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom]-free/2, true
 	}
-	free := b.H - b.bpV() - contentH
 	if free <= 0 {
 		return
 	}
@@ -281,88 +282,110 @@ func (b *Box) bottomCollapses() bool {
 		b.Style.Height.IsAuto() && (b.kind == kBlock || b.kind == kCell)
 }
 
-// topStrut returns the margins collapsing at b's top edge: its own and
-// those of its first children, when adjoining.
-func (lc *lctx) topStrut(b *Box, cbW float64) strut {
-	s, _ := lc.topEdge(b, cbW)
-	return s
+// A topPlace is where the top of a block goes as far as that is settled before
+// its layout: at the first border, padding, line or other content in it that
+// parts the margins collapsing there from those after them, or at clearance.
+type topPlace struct {
+	settled bool
+	y       float64 // settled: the top of its border box
+	pushed  bool    // settled: floats it clears moved it down there
+	strut   strut   // the margins collapsing so far, but its own bottom one
+	sides   Clear   // not settled: the floats in it, and those given
 }
 
-// topEdge returns topStrut and collapsesThrough of b: finding the first
-// takes the second of children, so for nested boxes finding them one by one
-// would visit those inside again and again.
-func (lc *lctx) topEdge(b *Box, cbW float64) (s strut, through bool) {
-	s.add(b.Style.Margin[Top].Or(cbW, 0))
-	if b.Style.Margin[Top].IsAuto() {
-		s = strut{}
+// placeTop returns the place of b's top in a containing block cbW wide, in the
+// order and with the rules of Chrome's block layout. y is the end of what is
+// before b, in strut collapsing with its margins, or with known the place of
+// b's containing block, whose own margins collapse with them and are in y.
+// clear is the end of the floats its containing block clears, sides are the
+// floats before b with no place of their own yet: the margins say where.
+func (lc *lctx) placeTop(b *Box, cbW float64, f *floats, y float64, in strut, clear float64, sides Clear, known bool) topPlace {
+	st := b.Style
+	if !st.Margin[Top].IsAuto() {
+		in.add(st.Margin[Top].Or(cbW, 0))
 	}
-	if b.kind == kReplaced || b.kind == kTable || b.kind == kFlex || b.kind == kGrid {
-		return s, false
+	if st.Clear != ClearNone {
+		clear = max(clear, f.clearTo(st.Clear))
 	}
-	if b.bfcRoot || b.inlineFC || b.Style.Border[Top] != 0 || b.Style.Padding[Top].Or(cbW, 0) != 0 {
-		return s, lc.collapsesThrough(b, cbW)
+	at := func(s strut) topPlace {
+		e := topPlace{settled: true, y: y, strut: s}
+		if !known {
+			e.y += s.sum()
+		}
+		if e.y < clear {
+			e.y, e.pushed = clear, true
+		}
+		return e
+	}
+	if b.ownContext() || st.Border[Top] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || b.inlineFC && hasLineContent(b) {
+		return at(in)
 	}
 	cw := cbW
-	if w, ok := b.Style.Width.Resolve(cbW); ok {
+	if w, ok := st.Width.Resolve(cbW); ok {
 		cw = w
 	}
 	inline := false
 	for _, ch := range b.Children {
+		if ch.isFloat() {
+			sides |= ch.floatSide()
+		}
 		if !ch.inFlow() {
 			continue
 		}
 		if ch.IsInline() {
-			inline = true
+			inline = !b.inlineFC
 			continue
+		}
+		if ch.Style.Clear&sides != 0 {
+			return at(in) // the floats go to b's top, and ch below them
+		}
+		e := lc.placeTop(ch, cw, f, y, in, clear, sides, known)
+		if e.settled {
+			switch {
+			case !e.pushed || f.clearTo(ch.Style.Clear) <= clear:
+				return e // (b clears those floats, too)
+			case ch.ownContext():
+				return at(e.strut)
+			}
+			return at(in)
 		}
 		if ch.Style.Clear != ClearNone {
-			return s, lc.collapsesThrough(b, cbW)
+			p := y
+			if !known {
+				p += e.strut.sum()
+			}
+			if p < max(f.clearTo(ch.Style.Clear), clear) {
+				return at(in)
+			}
 		}
-		cs, ok := lc.topEdge(ch, cw)
-		s.addStrut(cs)
-		if !ok {
-			return s, false
-		}
-		s.add(ch.Style.Margin[Bottom].Or(cw, 0))
+		in, sides = e.strut, e.sides
+		in.add(ch.Style.Margin[Bottom].Or(cw, 0))
 	}
-	return s, !inline && lc.adjoining(b, cbW)
+	if inline || !lc.adjoining(b, cbW) {
+		return at(in)
+	}
+	return topPlace{strut: in, sides: sides}
 }
 
-// collapsesThrough reports whether b's top and bottom margins are
-// adjoining: an empty block with no height and no clearance (Chrome: a
-// box with clearance ends where the floats it clears do).
-func (lc *lctx) collapsesThrough(b *Box, cbW float64) bool {
-	if !lc.adjoining(b, cbW) {
-		return false
+// ownContext reports whether b's content is laid out apart from the floats
+// around b.
+func (b *Box) ownContext() bool {
+	return b.bfcRoot || b.kind == kReplaced || b.kind == kTable || b.kind == kFlex || b.kind == kGrid
+}
+
+// floatSide returns the side a float is on, for the boxes that clear it.
+func (b *Box) floatSide() Clear {
+	if b.Style.Float == FloatLeft {
+		return ClearLeft
 	}
-	if b.inlineFC {
-		return !hasLineContent(b)
-	}
-	var sides Clear // the sides of the floats so far (ClearBoth is ClearLeft|ClearRight)
-	for _, ch := range b.Children {
-		switch {
-		case ch.isFloat() && ch.Style.Float == FloatLeft:
-			sides |= ClearLeft
-		case ch.isFloat():
-			sides |= ClearRight
-		}
-		if !ch.inFlow() {
-			continue
-		}
-		// (before it is laid out, a child clearing an earlier float is
-		// taken to get clearance)
-		if ch.Style.Clear&sides != 0 || !lc.collapsesThrough(ch, cbW) {
-			return false
-		}
-	}
-	return true
+	return ClearRight
 }
 
 // adjoining reports whether nothing of b itself, whatever its content,
 // parts its top and bottom margins.
 func (lc *lctx) adjoining(b *Box, cbW float64) bool {
 	st := b.Style
-	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.cleared || b.Marker != nil {
+	if b.bfcRoot || b.kind != kBlock || b.inlineLevel || b.Marker != nil {
 		return false
 	}
 	if st.Border[Top] != 0 || st.Border[Bottom] != 0 || st.Padding[Top].Or(cbW, 0) != 0 || st.Padding[Bottom].Or(cbW, 0) != 0 {
@@ -407,11 +430,14 @@ func zeroLen(l Length) bool { return l.Kind != LengthFixed || l.Calc == nil && l
 // content box origin in BFC coordinates. It returns the content height.
 func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy float64) float64 {
 	ox, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
-	top := b.topCollapses()
 	y := 0.0
 	var pending strut
-	first := true
-	var last *Box
+	// open: nothing parts b's top margin from what comes next, whose place is
+	// b's own; sides are the floats so far then
+	open := b.topCollapses()
+	var sides Clear
+	cleared := false // clearance parts an empty box before from what is before it
+	from, fromStrut, floor := f.from, f.fromStrut, f.cleared
 	// the room the box before leaves below its content, and what b leaves
 	// (ruby.go): with no content, the room above it
 	var sibSpace, endSpace float64
@@ -422,7 +448,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		if ch.isOutOfFlow() {
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
 			if ch.Style.Display.IsInlineLevel() {
-				ch.static.x += alignShift(b.Style, cw) // on an empty line
+				ch.static.x += alignShift(b.Style, b.Style.TextAlign, cw) // on an empty line
 			} else if b.Style.RTL {
 				// right to left: a block-level box starts at the right
 				ch.static.w, ch.static.fx = cw, 1
@@ -431,111 +457,164 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		}
 		if ch.isFloat() {
 			lc.placeFloat(ch, cw, lc.childCbH(b, ch, cbH), f, cx, cy+y+pending.sum(), ox, oy, cx, cy)
+			sides |= ch.floatSide()
 			continue
 		}
-		ts := lc.topStrut(ch, cw)
-		var off float64
-		collapseWithParent := first && top && ch.Style.Clear == ClearNone
-		if collapseWithParent {
-			off = 0
-		} else {
-			s := pending
-			s.addStrut(ts)
-			off = y + s.sum()
-		}
-		ch.cleared = false
+		clear, down := math.Inf(-1), floor
 		if ch.Style.Clear != ClearNone {
-			if cl, ok := f.clearY(ch.Style.Clear); ok && cy+off < cl {
-				off = cl - cy
-				pending = strut{}
-				ch.cleared = true
+			down = max(down, f.clearTo(ch.Style.Clear))
+			clear = down
+		}
+		var e topPlace
+		var off float64
+		with := false // its top margin is b's
+		chFrom, chStrut := cy+y, pending
+		if open {
+			e = lc.placeTop(ch, cw, f, cy, strut{}, math.Inf(-1), sides, true)
+			under := cy
+			if !e.settled {
+				s := fromStrut
+				s.addStrut(e.strut)
+				under = min(cy, from+s.sum())
+			}
+			switch {
+			case clear <= under && ch.Style.Clear&sides == 0:
+				with, sides = true, e.sides
+				chFrom, chStrut = from, fromStrut
+				open = !e.settled
+			default:
+				open = false
+				off = max(0, clear-cy)
+				if !e.settled {
+					y, pending, cleared = off-e.strut.sum(), e.strut, true
+					pending.add(ch.Style.Margin[Bottom].Or(cw, 0))
+				}
+			}
+		} else {
+			e = lc.placeTop(ch, cw, f, cy+y, pending, floor, 0, false)
+			if e.settled {
+				off = e.y - cy
+			} else {
+				s := e.strut.sum()
+				off = y + s
+				// Chrome takes an empty box to get clearance by the margins
+				// before it below the top of b, whatever is between
+				if cy-oy+s < clear {
+					off = max(off, clear-cy)
+					// (the margins before it end there)
+					e = lc.placeTop(ch, cw, f, cy, strut{}, math.Inf(-1), 0, true)
+					y, cleared = off-e.strut.sum(), true
+				}
+				pending = e.strut
+				pending.add(ch.Style.Margin[Bottom].Or(cw, 0))
 			}
 		}
 		chc := cons{cbW: cw, cbH: lc.childCbH(b, ch, cbH), w: -1, h: -1}
 		shiftX := 0.0
+		beside := false
 		if ch.bfcRoot && len(f.list) > 0 {
-			// A box establishing a BFC doesn't overlap floats: it goes beside
-			// them, narrowed, or below them.
-			for tries := 0; tries < 50; tries++ {
-				l, r := f.avail(cy+off, cy+off+1, cx, cx+cw)
-				if l == cx && r == cx+cw {
-					break
-				}
-				need := 0.0
-				if w, ok := ch.specW(cw); ok {
-					ch.edges(cw)
-					need = w + ch.mH()
-				}
-				if r-l >= need || r-l >= cw {
-					shiftX = l - cx
-					chc.availW = r - l
-					if ch.Style.Width.IsAuto() {
-						ch.edges(cw)
-						chc.w = math.Max(0, r-l-ch.mH())
-						if ch.kind == kTable {
-							chc.w = -1
-							chc.shrink = true
-						}
-					}
-					break
-				}
-				nb, ok := f.nextBottom(cy + off)
-				if !ok {
-					break
-				}
-				off = nb - cy
-			}
+			_, beside = f.nextBottom(cy + off)
 		}
 		if lc.t.annot {
 			// the room for the annotations over the first line of ch (or
 			// of the first box in it that its top margin collapses with):
 			// the margins collapsing there, and what the box before leaves
 			// (a first child's are those of its parent's top)
-			if collapseWithParent {
+			if with {
 				f.room.prev = 0
 			} else {
-				s := pending
-				s.addStrut(ts)
-				f.room = annotRoom{s.sum(), sibSpace}
+				f.room = annotRoom{e.strut.sum(), sibSpace}
 			}
 		}
-		lc.layout(ch, chc, f, cx+shiftX, cy+off)
+		chStrut.add(ch.Style.Margin[Top].Or(cw, 0))
+		f.from, f.fromStrut, f.cleared = chFrom, chStrut, down
+		if beside {
+			off, shiftX = lc.layoutBeside(ch, chc, f, cx, cy, off)
+		} else {
+			lc.layout(ch, chc, f, cx, cy+off)
+		}
 		ch.x = ox + shiftX + ch.Margin[Left]
 		ch.y = oy + off
 		if lc.t.annot {
 			sibSpace = 0
-			if !ch.bfcRoot && !lc.collapsesThrough(ch, cw) {
+			if !ch.bfcRoot && e.settled {
 				sibSpace = f.endSpace
 			}
 			endSpace = sibSpace
 		}
-		if lc.collapsesThrough(ch, cw) {
-			if !collapseWithParent {
-				pending.addStrut(ts)
-				pending.add(ch.Margin[Bottom])
-			}
+		if !e.settled {
 			continue
 		}
-		first = false
-		y = off + ch.H
-		pending = lc.bottomStrut(ch)
-		last = ch
+		y, pending, cleared = off+ch.H, lc.bottomStrut(ch), false
 		if bl, ok := firstBaseline(ch); ok && !b.hasFirstBL {
 			b.firstBL, b.hasFirstBL = oy+off+bl, true
 		}
-		if ch.hasBaseline && ch.kind != kTable {
+		if ch.Style.isScrollContainer() && (ch.kind == kBlock || isTag(ch.Node, "textarea")) {
+			b.baseline, b.hasBaseline = oy+off+ch.H+ch.Margin[Bottom], true
+		} else if ch.hasBaseline && ch.kind != kTable {
 			// (an inline-block has no baseline from tables in it)
 			b.baseline, b.hasBaseline = oy+off+ch.baseline, true
 		}
 	}
-	_ = last
 	f.endSpace = endSpace
-	if b.bottomCollapses() {
+	if b.bottomCollapses() && !cleared {
 		b.endStrut = pending
 		return y
 	}
 	b.endStrut = strut{}
 	return y + pending.sum()
+}
+
+// layoutBeside lays out ch, a box that establishes a formatting context and
+// so overlaps no floats (CSS 2.1 §9.5): in the first gap from off down that
+// it fits in, of those at one height the widest first; one between floats
+// has a height of its own. It returns where ch goes and by how much its
+// left margin edge is moved. The margins of ch are those from its
+// containing block's edges, floats may lie in them.
+func (lc *lctx) layoutBeside(ch *Box, c cons, f *floats, cx, cy, off float64) (y, shiftX float64) {
+	const eps = 0.01
+	ch.edges(c.cbW)
+	ml, mr := ch.Margin[Left], ch.Margin[Right]
+	rtl := ch.Parent != nil && ch.Parent.Style.RTL
+	specW, spec := ch.specW(c.cbW)
+	if spec {
+		specW = lc.clampContentW(ch, specW, c.cbW, c.cbW-ml-mr)
+	}
+	for {
+		next, more := f.nextBottom(cy + off)
+		l, r := f.avail(cy+off, cy+off, cx, cx+c.cbW)
+		for {
+			from, to := math.Max(cx+ml, l), math.Min(cx+c.cbW-mr, r)
+			avail, room := to-from, r-from // (what is over at the end may be margin)
+			if rtl {
+				room = to - l
+			}
+			if more && spec && specW > room+eps {
+				break
+			}
+			c := c
+			c.availW = math.Max(avail, tiny) + ml + mr
+			switch {
+			case !ch.Style.Width.IsAuto() || ch.kind == kReplaced:
+			case ch.kind == kTable || fitsContent(ch):
+				c.shrink = true
+			default:
+				c.w = lc.clampContentW(ch, math.Max(avail, 0), c.cbW, math.Max(avail, 0))
+			}
+			lc.layout(ch, c, f, from-ml, cy+off)
+			if more && ch.W > room+eps {
+				break
+			}
+			l1, r1 := f.avail(cy+off, cy+off+ch.H, cx, cx+c.cbW)
+			if l1 <= l && r1 >= r || !more {
+				ch.Margin[Left], ch.Margin[Right] = ml, mr
+				ch.alignBlock(avail-ch.W, blockJustify(ch))
+				return off, from - cx - ml
+			}
+			l, r = l1, r1
+		}
+		off = next - cy
+	}
 }
 
 // bottomStrut returns the margins collapsing at b's bottom edge.
@@ -580,6 +659,13 @@ func (lc *lctx) placeFloat(ch *Box, cw, cbH float64, f *floats, fx, fy, ox, oy, 
 type floats struct {
 	list []floatBox
 	top  float64 // a float's top can't be above an earlier float's
+	// where the block laid out next would be but for the floats it clears:
+	// the end of what is before it, and the margins from there
+	from      float64
+	fromStrut strut
+	// the end of the floats that the boxes around it clear: Chrome lets no
+	// block in them go above it, whatever its margins
+	cleared float64
 	// For the ruby annotations and emphasis marks over the first line of a
 	// block (ruby.go): the room above the block laid out, set by its
 	// parent's layoutBlockChildren; endSpace, the room it leaves below its
@@ -587,6 +673,20 @@ type floats struct {
 	room     annotRoom
 	endSpace float64
 	lines    int
+}
+
+func newFloats() *floats {
+	return &floats{top: math.Inf(-1), cleared: math.Inf(-1)}
+}
+
+// clearTo returns the end of the floats c clears, -∞ without any.
+func (f *floats) clearTo(c Clear) float64 {
+	if c != ClearNone {
+		if y, ok := f.clearY(c); ok {
+			return y
+		}
+	}
+	return math.Inf(-1)
 }
 
 // annotRoom is the room above a block for the annotations over its first

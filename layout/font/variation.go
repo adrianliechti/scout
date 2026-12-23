@@ -13,7 +13,7 @@ import (
 // since the sfnt package ignores variations. Deltas from gvar move the
 // outline points (and the phantom points, which carry the advance), HVAR
 // gives the advances, MVAR the font-wide metrics, cvar the hinting control
-// values and GDEF's variation store the kerning. The arithmetic follows
+// values and GDEF's variation store the positioning. The arithmetic follows
 // fontTools' instancer: per-axis scalars multiply each delta in axis tag
 // order, deltas accumulate as floats, and each value is rounded once, half
 // up.
@@ -330,7 +330,7 @@ func (in *instancer) run(version uint32) ([]byte, error) {
 		out["cvt "] = in.applyCvar(c, slices.Clone(in.t["cvt "]))
 	}
 	if gpos := in.t["GPOS"]; gpos != nil {
-		out["GPOS"] = in.applyKernVariations(gpos, in.t["GDEF"])
+		out["GPOS"] = in.applyPosVariations(gpos, in.t["GDEF"])
 	}
 	return sfntFromTables(version, out), nil
 }

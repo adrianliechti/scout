@@ -1,0 +1,24 @@
+<!DOCTYPE html><html data-size=460x440 data-differ=600><meta charset=utf-8>
+<style>
+body { margin: 10px; font: 16px Arial; width: 440px }
+div { float: left; box-sizing: border-box; width: 100px; height: 70px; margin: 0 10px 12px 0; border: 10px solid #0f08 }
+.i { border-image-source: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAApklEQVR4nGO8Iyf3nwEL8OHiQuGfCFiAwp+Ugqp+zpEwbMYwMGEVpSIYtWDgLWDU0NDAmooCmrYshLNtlOHiG47cZcAmnuCkGY/NnKEfRCy4JIgJFmRxnBag51AYuEGM85AALnMGLoiICRZkcYZzb7CaQ3sfoJeKcHCONINwmUO1VMRlhN2coZ/RGOVs7mAti7je+KDwCdVoUUcssFow9INo1AKCAACe3TH9ECy9MAAAAABJRU5ErkJggg==); border-image-slice: 6 }
+</style>
+<div style="border-image: linear-gradient(red, blue) 1"></div>
+<div style="border-image: linear-gradient(to right, red, blue) 1; border-width: 0 0 4px"></div>
+<div style="border-image: linear-gradient(45deg, red, gold, blue) 30 / 10px / 3px; background: #eee"></div>
+<div style="border-image: conic-gradient(red, gold, blue, red) 1; border-radius: 20px; background: #ddd"></div>
+<div class=i></div>
+<div class=i style="border-image-repeat: repeat"></div>
+<div class=i style="border-image-repeat: round"></div>
+<div class=i style="border-image-repeat: space"></div>
+<div class=i style="border-image-slice: 6 fill"></div>
+<div class=i style="border-image-slice: 6 fill; border-image-repeat: round space"></div>
+<div class=i style="border-image-slice: 25% 40% 0 10; border-image-width: 1 2 1 .5"></div>
+<div class=i style="border-image-width: auto; border-width: 3px"></div>
+<div class=i style="border-image-width: 20px 60px; border-width: 3px 0 7px 5px; border-image-outset: 1"></div>
+<div class=i style="border-image-width: 80%; border-image-slice: 6 fill"></div>
+<div class=i style="border-style: none; border-image-width: 8px"></div>
+<div class=i style="border-image-slice: 100%; border-image-width: 12px; opacity: .6"></div>
+<div style="border-image: url(missing.png) 1; border-color: green"></div>
+<div style="border-image: radial-gradient(red, blue) 20 / 2 round; border-width: 6px"></div>

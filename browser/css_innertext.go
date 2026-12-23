@@ -6,9 +6,10 @@ package browser
 
 import (
 	"strings"
-	"unicode"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/uni"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // cssSkipsContents reports whether n's content-visibility: hidden skips
@@ -215,7 +216,7 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 	switch n.Type {
 	case html.TextNode:
 		if parent.Type != html.ElementNode {
-			t.text(n.Data, "collapse", "none")
+			t.text(n.Data, "collapse", "none", "")
 			return
 		}
 		if isTag(parent, "details") && !hasAttr(parent, "open") {
@@ -226,19 +227,22 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 			t.ranged, t.from, t.to = true, 0, 0
 			defer func() { t.ranged = false }()
 		}
-		ws := c.cssWhiteSpaceCollapse(parent)
+		ws, data := c.cssWhiteSpaceCollapse(parent), n.Data
+		if mask := lyTextSecurity(c.cssProp(parent, "-webkit-text-security")); mask != 0 {
+			ws, data = "preserve", layout.MaskText(data, mask)
+		}
 		if cssIsFlexOrGrid(c.cssDisplay(parent)) {
 			// a run of text in a flex or grid container is an anonymous
 			// block item; white space alone makes none
-			if strings.TrimLeft(n.Data, " \t\n\r\f") == "" && ws == "collapse" {
+			if strings.TrimLeft(data, " \t\n\r\f") == "" && ws == "collapse" {
 				return
 			}
 			t.breakCount(1)
-			t.text(n.Data, ws, c.cssProp(parent, "text-transform"))
+			c.textOf(t, data, ws, parent)
 			t.breakCount(1)
 			return
 		}
-		t.text(n.Data, ws, c.cssProp(parent, "text-transform"))
+		c.textOf(t, data, ws, parent)
 		return
 	case html.ElementNode:
 	default:
@@ -248,7 +252,7 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 		return
 	}
 	display := c.cssDisplay(n)
-	if display == "none" {
+	if display == "none" || n.Namespace == "svg" && !c.svgTextRendered(n) {
 		return
 	}
 	if n.Namespace == "" && n.Data == "br" {
@@ -339,11 +343,46 @@ func (t *cssTextCollector) space() {
 	}
 }
 
-// text appends the text of a text node after white-space processing and
-// text-transform.
-func (t *cssTextCollector) text(s, collapse, transform string) {
+// cssTextCase is the change of case of a computed text-transform.
+func cssTextCase(v string) uni.Case {
+	switch v {
+	case "uppercase":
+		return uni.Uppercase
+	case "lowercase":
+		return uni.Lowercase
+	case "capitalize":
+		return uni.Capitalize
+	}
+	return uni.NoCase
+}
+
+// textOf adds text of n, white-space-collapse being ws, to t.
+func (c *Context) textOf(t *cssTextCollector, data, ws string, n *html.Node) {
+	transform, lang := c.cssProp(n, "text-transform"), ""
+	if transform != "none" && transform != "" {
+		lang, _ = c.selLanguage(n)
+	}
+	t.text(data, ws, transform, lang)
+}
+
+// text appends the text of a text node in language lang after white-space
+// processing and text-transform.
+func (t *cssTextCollector) text(s, collapse, transform, lang string) {
 	if s == "" {
 		return
+	}
+	tr := uni.Transform{Case: cssTextCase(transform), Lang: lang}
+	var buf [8]rune
+	emit := func(i int, r rune) {
+		if tr.Case == uni.NoCase {
+			t.put(r)
+			return
+		}
+		tr.Prev, tr.Prev2 = t.prev, t.prev2
+		out, _ := tr.Next(s, i, buf[:0])
+		for _, r := range out {
+			t.put(r)
+		}
 	}
 	for i, r := range s {
 		if t.ranged {
@@ -355,13 +394,13 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 				continue
 			}
 			t.flushSpace()
-			t.emit(r, transform)
+			emit(i, r)
 			t.lineStart = r == '\n'
 			continue
 		case "preserve-breaks":
 			if r == '\n' {
 				t.pendingSpace = false
-				t.emit('\n', transform)
+				t.put('\n')
 				t.lineStart = true
 				continue
 			}
@@ -371,10 +410,13 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 			}
 		case "preserve-spaces":
 			if r == '\n' || r == '\t' || r == '\r' || r == '\f' {
-				r = ' '
+				t.flushSpace()
+				t.put(' ')
+				t.lineStart = false
+				continue
 			}
 			t.flushSpace()
-			t.emit(r, transform)
+			emit(i, r)
 			t.lineStart = false
 			continue
 		default:
@@ -384,58 +426,10 @@ func (t *cssTextCollector) text(s, collapse, transform string) {
 			}
 		}
 		t.flushSpace()
-		t.emit(r, transform)
+		emit(i, r)
 		t.lineStart = false
 	}
 	t.mute = false
-}
-
-// emit writes one character with text-transform applied.
-func (t *cssTextCollector) emit(r rune, transform string) {
-	switch transform {
-	case "uppercase":
-		for _, u := range strings.ToUpper(string(r)) {
-			t.put(u)
-		}
-		return
-	case "lowercase":
-		for _, u := range strings.ToLower(string(r)) {
-			t.put(u)
-		}
-		return
-	case "capitalize":
-		if unicode.IsLetter(r) && cssWordStart(t.prev, t.prev2) {
-			t.put(unicode.ToTitle(r))
-			return
-		}
-	}
-	t.put(r)
-}
-
-// cssWordChar reports whether r continues a word (capitalize).
-func cssWordChar(r rune) bool {
-	if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) {
-		return false
-	}
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_' ||
-		unicode.Is(unicode.Pc, r)
-}
-
-// cssWordStart reports whether a letter after prev (and prev2 before it)
-// starts a word: apostrophes, a middle dot, a soft hyphen and ZWNJ only
-// join letters.
-func cssWordStart(prev, prev2 rune) bool {
-	if unicode.Is(unicode.Han, prev) || unicode.Is(unicode.Hiragana, prev) {
-		return true
-	}
-	if cssWordChar(prev) {
-		return false
-	}
-	switch prev {
-	case '\'', '’', '·', '­', '‌', '‍':
-		return !cssWordChar(prev2)
-	}
-	return true
 }
 
 // cssLastCell reports whether a table cell is the last of its row.
@@ -493,8 +487,13 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 	if !c.isRendered(n) || isTag(n, "body", "html") {
 		return nil
 	}
-	pos := c.cssProp(n, "position")
-	if pos == "fixed" || c.inTopLayer(n) {
+	if c.inTopLayer(n) {
+		return nil
+	}
+	t := c.layoutTree()
+	static, fixed := c.cssProp(n, "position") == "static", c.cssProp(n, "position") == "fixed"
+	b := t.Box(n)
+	if b == nil || b.Style == nil {
 		return nil
 	}
 	zoom := c.zoomOf(n)
@@ -519,11 +518,13 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 		if c.cssDisplay(p) == "contents" {
 			continue
 		}
-		if c.cssProp(p, "position") != "static" || c.cssProp(p, "transform") != "none" ||
-			c.cssProp(p, "filter") != "none" || isTag(p, "body") {
+		if pb := t.Box(p); pb != nil && pb.Contains(fixed) {
 			return p
 		}
-		if pos == "static" && isTag(p, "td", "th", "table") {
+		if fixed {
+			continue
+		}
+		if isTag(p, "body") || static && isTag(p, "td", "th", "table") {
 			return p
 		}
 		if c.zoomOf(p) != zoom {

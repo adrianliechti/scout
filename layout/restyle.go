@@ -26,6 +26,7 @@ const (
 	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
 	modPrincipal                   // a root with its body's writing mode and direction (principalStyle)
 	modFieldset                    // a fieldset's box or its content box (fieldset.go)
+	modDrawn                       // what an <svg> shows in a box (foreign.go)
 )
 
 // contentsRootStyle is the style of a root element with display:
@@ -72,11 +73,13 @@ func clearPaint(s *Style) {
 	s.BgColor, s.BgClip = color.NRGBA{}, 0
 	s.BgLayers = nil
 	s.MaskLayers = nil
+	s.BorderImage = nil
 	s.Filter, s.BackdropFilter = nil, nil
 	s.Blend = BlendNormal
-	s.ClipShape = nil
+	s.ClipShape, s.ClipRef = nil, ""
 	s.BoxShadow = nil
 	s.Outline = Outline{}
+	s.Resize = ResizeNone
 	s.ListStyleImage = ""
 	s.ObjectFit = ObjectFill
 	s.ObjectPosition = [2]Length{}
@@ -407,6 +410,12 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	if b.fs == fsBox {
 		st = derived(old, fieldsetStyle(base, b.inlineLevel))
 	}
+	if b.styleMod&modDrawn != 0 {
+		if base != b.fsSrc {
+			return false
+		}
+		st = old
+	}
 	if !r.check(old, st) {
 		return false
 	}
@@ -495,16 +504,6 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 		k := len(r.frags)
 		r.frags = append(r.frags, b.Frags...)
 		nb.Frags = r.frags[k:len(r.frags):len(r.frags)]
-		for j := range nb.Frags {
-			if e := nb.Frags[j].Ellipsis; e != nil {
-				// the style of the block container whose line it ends
-				if st := r.newStyleOf(e.Style); st != e.Style {
-					cp := *e
-					cp.Style = st
-					nb.Frags[j].Ellipsis = &cp
-				}
-			}
-		}
 	}
 	if b.mkText != "" {
 		nb.mkStyle = r.markerSource(b.Node)
@@ -566,18 +565,6 @@ func (r *restyler) ancestor(old *Box) *Box {
 		}
 	}
 	return nil
-}
-
-// newStyleOf returns the new style of the nearest ancestor box whose
-// style was old (an ellipsis takes its block container's), old when none
-// was.
-func (r *restyler) newStyleOf(old *Style) *Style {
-	for i := len(r.path) - 1; i >= 0; i-- {
-		if r.path[i][0].Style == old {
-			return r.path[i][1].Style
-		}
-	}
-	return old
 }
 
 // resolvePending sets the continuations and containers that were not

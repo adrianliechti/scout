@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 )
 
 // path is a vector path in device pixels.
@@ -12,6 +13,7 @@ type path struct {
 	ops                    []pathOp
 	minX, minY, maxX, maxY float64
 	started                bool
+	round                  bool // its curves are quarters of ellipses
 }
 
 type pathOp struct {
@@ -65,6 +67,7 @@ func (pa *path) roundRect(r frect, rad radii, rev bool) {
 	if r.empty() {
 		return
 	}
+	pa.ops = slices.Grow(pa.ops, 10)
 	tl, tr, br, bl := rad[0], rad[1], rad[2], rad[3]
 	if !rev {
 		pa.moveTo(r.x0+tl[0], r.y0)

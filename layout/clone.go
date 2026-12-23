@@ -67,12 +67,6 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		b.Lines = slices.Clone(b.Lines)
 		if b.Frags != nil {
 			b.Frags = slices.Clone(b.Frags)
-			for k := range b.Frags {
-				if e := b.Frags[k].Ellipsis; e != nil {
-					c := *e
-					b.Frags[k].Ellipsis = &c
-				}
-			}
 		}
 		if f := b.Field; f != nil {
 			c := *f

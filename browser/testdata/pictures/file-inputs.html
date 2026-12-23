@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html data-size=420x620 data-differ=5000>
+<!-- file inputs and their buttons -->
+<meta charset=utf-8><style>body{margin:8px;font:16px/1.4 Arial}input{display:block;margin-bottom:8px;font-family:Arial}
+.a::file-selector-button{background:#0a7;color:#fff;border:0;border-radius:6px;padding:10px 16px;margin-right:16px;font-weight:bold}
+.b::file-selector-button{border:2px solid red;margin:0 0 0 10px}
+.c{border:1px solid #888;padding:6px;border-radius:4px;width:100%;box-sizing:border-box}
+.c::file-selector-button{float:right}
+.d::file-selector-button{display:none}
+.e{font-size:22px;color:blue}
+.f::-webkit-file-upload-button{background:navy;color:white;font:12px monospace;height:40px;width:150px}
+.g{height:60px}
+.h{width:120px}
+.i::file-selector-button{margin-inline-end:20px;text-transform:uppercase;letter-spacing:2px}
+</style>
+<input type=file><input type=file class=a><input type=file class=b><input type=file class=c><input type=file class=d><input type=file class=e><input type=file class=f><input type=file class=g><input type=file class=h><input type=file class=i multiple><input type=file disabled><div dir=rtl><input type=file class=a></div>

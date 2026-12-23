@@ -135,13 +135,42 @@ func isReplacedTag(n *html.Node) bool {
 	switch n.DataAtom {
 	case hatom.Select:
 		return !ListBox(n)
-	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea,
+	case hatom.Input:
+		return !fileInput(n)
+	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Textarea,
 		hatom.Meter, hatom.Progress, hatom.Audio, hatom.Frame:
 		return true
 	case hatom.Object:
 		return hasAttr(n, "data") || hasAttr(n, "width")
 	}
 	return false
+}
+
+// fileInput reports whether n is a file input: a block container with its
+// button, a generated box, and the names of the files chosen.
+func fileInput(n *html.Node) bool {
+	return isTag(n, "input") && strings.EqualFold(strings.TrimSpace(attr(n, "type")), "file")
+}
+
+// fileButton is the pseudo-element of the button of a file input.
+const fileButton = "file-selector-button"
+
+// isButton reports whether b is the box of a button, which lays out its
+// content on its own, centers it and is as wide as it.
+func isButton(b *Box) bool {
+	return b.Node != nil && (b.Pseudo == "" && !b.anonymous && isTag(b.Node, "button") || b.Pseudo == fileButton)
+}
+
+// pseudoNames are the pseudo-elements with boxes before and after n's
+// children.
+func pseudoNames(n *html.Node) [2]string {
+	switch {
+	case fileInput(n):
+		return [2]string{fileButton, ""}
+	case isTag(n, "input"):
+		return InputParts(n)
+	}
+	return [2]string{"before", "after"}
 }
 
 // ListBox reports whether a select shows its options as a list: its box is
@@ -179,7 +208,8 @@ const formattingContain = ContainLayout | ContainPaint | ContainSizeQuery
 
 // newBox makes the box of element n; parent is the box it goes into.
 func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
-	if n.Namespace == "svg" && n.Data != "svg" {
+	drawn := n.Namespace == "svg" && n.Data != "svg"
+	if drawn && (parent == nil || parent.kind != kReplaced) {
 		return nil // SVG content outside an <svg> renders nothing
 	}
 	b := &Box{Node: n, Style: st, made: madeIn(parent)}
@@ -202,6 +232,10 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		disp = blockified(disp)
 	}
 	switch {
+	case drawn:
+		bd.drawnBox(b, st) // (foreign.go)
+	case st.AltImage.fallsBack():
+		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel()
 	case isReplacedTag(n) || st.ContentImage != "":
 		b.kind = kReplaced
 		b.inlineLevel = disp.IsInlineLevel()
@@ -217,12 +251,12 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 			b.Style = old.Style // (its children's boxes may be the previous ones)
 		}
 	case isTag(n, "br"):
-		b.kind = kBreak
+		b.kind = kBreak // (also in a flex or grid container: fixupItems)
 		b.inlineLevel = true
-		if parent.blockifiesItems() {
-			b.kind = kBlock
-			b.inlineLevel = false
-		}
+	case fileInput(n):
+		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel() // (whatever its display)
+	case isTag(n, "wbr"):
+		b.kind, b.inlineLevel = kInline, true
 	default:
 		switch disp {
 		case DisplayInline, DisplayRuby:
@@ -267,9 +301,9 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	b.bfcRoot = b.kind != kBlock && b.kind != kInline || b.inlineLevel || st.Float != FloatNone ||
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
-		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
+		b.kind == kBlock && isButton(b) || // a button lays out its content on its own
 		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
-		wmRoot || b.fs == fsBox
+		wmRoot || b.fs == fsBox || drawn
 	if b.kind == kInline {
 		b.bfcRoot = false
 	}
@@ -342,9 +376,10 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 		old.made != madeIn(parent) || bd.reused[old] {
 		return nil
 	}
-	if old.fs == fsBox {
-		// a fieldset's box: made from its computed style (fieldset.go)
-		if old.fsSrc != cs || old.styleMod != modFieldset {
+	if old.fsSrc != nil {
+		// the box of a fieldset or in a drawing: made from its computed
+		// style (fieldset.go, foreign.go)
+		if old.fsSrc != cs || old.styleMod&^(modFieldset|modDrawn) != 0 {
 			return nil
 		}
 	} else if old.Style != cs || old.styleMod != 0 {
@@ -353,8 +388,12 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 	if parent.fs == fsContent && isTag(c, "legend") {
 		return nil // (which legend is the rendered one is the fieldset's)
 	}
-	if bd.ps != nil && (bd.ps.PseudoStyle(c, "before") != old.pseudoSt[0] || bd.ps.PseudoStyle(c, "after") != old.pseudoSt[1]) {
-		return nil
+	if bd.ps != nil {
+		for i, name := range pseudoNames(c) {
+			if name != "" && bd.ps.PseudoStyle(c, name) != old.pseudoSt[i] {
+				return nil
+			}
+		}
 	}
 	if cs.Display == DisplayListItem && old.kind == kBlock {
 		// (the item counts in its list now: its marker is made from this)
@@ -441,10 +480,32 @@ func blockified(d Display) Display {
 // fixes up the child list for b's formatting context.
 func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	if b.kind == kReplaced || b.kind == kBreak {
+		switch {
+		case b.kind != kReplaced:
+		case isTag(n, "input"):
+			bd.fillParts(b, n)
+		default:
+			bd.fillDrawn(b, n)
+		}
 		return
 	}
 	if b.fs == fsBox {
 		bd.fillFieldset(b, n, st)
+		return
+	}
+	if b.kind == kInline && isTag(n, "wbr") {
+		// a zero width space, a place to break the line at
+		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: "\u200b"}})
+		return
+	}
+	if st.AltImage.fallsBack() {
+		bd.fillAlt(b, st)
+		return
+	}
+	if fileInput(n) {
+		b.pseudoSt[0] = bd.pseudo(b, n, fileButton)
+		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: st.ControlText}})
+		bd.fixup(b)
 		return
 	}
 	if st.Display == DisplayListItem && b.kind == kBlock {
@@ -528,8 +589,11 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 	}
 	pb := &Box{Node: n, Style: st, Pseudo: which}
 	disp := st.Display
-	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() {
+	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() || b.kind == kReplaced {
 		disp = blockified(disp)
+	}
+	if which == fileButton && (disp == DisplayInline || disp == DisplayContents) {
+		disp = DisplayInlineBlock
 	}
 	switch disp {
 	case DisplayInline, DisplayContents:
@@ -546,7 +610,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || b.kind == kReplaced || which == fileButton
 	}
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.
@@ -649,7 +713,7 @@ func (bd *builder) fixup(b *Box) {
 }
 
 func isWhitespaceText(b *Box) bool {
-	if b.kind != kText {
+	if b.kind != kText || b.Style.TextSecurity != 0 {
 		return false
 	}
 	if b.Style.WhiteSpace != WhiteSpaceNormal && b.Style.WhiteSpace != WhiteSpaceNowrap {
@@ -908,7 +972,15 @@ func (bd *builder) fixupItems(b *Box) {
 		// A -webkit-box doesn't blockify its children: in Chrome a run of
 		// inline-level ones (and text) is one anonymous item, as in a
 		// block container.
-		if c.kind == kText || b.Style.LegacyBox && c.inlineLevel && !c.isOutOfFlow() {
+		// Line breaks and word breaks are text, not elements that become
+		// items.
+		if c.kind == kText || c.kind == kBreak || c.kind == kInline && isTag(c.Node, "wbr") && c.Pseudo == "" ||
+			b.Style.LegacyBox && c.inlineLevel && !c.isOutOfFlow() {
+			if len(run) == 0 && c.kind == kText && !b.Style.LegacyBox && c.Style.TextSecurity == 0 &&
+				strings.Trim(c.textString(), " \t\n\r\f") == "" {
+				b.discard(c) // (preserved spaces too, as in Chrome)
+				continue
+			}
 			run = append(run, c)
 			continue
 		}

@@ -1,0 +1,98 @@
+normal "<span> </span>" | 0 0 0 0 | 0 1
+normal "<span>  </span>" | 0 0 0 0 | 0 1
+normal "<span>\t</span>" | 0 0 0 0 | 0 1
+normal "<span>\n</span>" | 0 0 0 0 | 0 1
+normal "<span></span>" | 0 0 0 0 | 0 1
+normal "<span> </span>x" | 0 4 0 22 | 30 1
+normal "x<span> </span>" | 10 4 0 22 | 30 1
+normal "x<span> </span>y" | 10 4 5.56 22 | 30 1
+normal "<span>​</span>" | 0 4 0 22 | 30 1
+normal "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+normal "<span style=\"padding:1px\"> </span>" | 0 3 2 24 | 30 1
+normal "<b><span> </span></b>" | 0 0 0 0 | 0 1
+normal "<span> </span><i></i>" | 0 0 0 0 | 0 1
+normal "<span></span> " | 0 0 0 0 | 0 1
+normal " <span></span>" | 0 0 0 0 | 0 1
+pre "<span> </span>" | 0 4 5.56 22 | 30 1
+pre "<span>  </span>" | 0 4 11.13 22 | 30 1
+pre "<span>\t</span>" | 0 4 44.45 22 | 30 1
+pre "<span>\n</span>" | 0 4 0 22 | 30 1
+pre "<span></span>" | 0 0 0 0 | 0 1
+pre "<span> </span>x" | 0 4 5.56 22 | 30 1
+pre "x<span> </span>" | 10 4 5.56 22 | 30 1
+pre "x<span> </span>y" | 10 4 5.56 22 | 30 1
+pre "<span>​</span>" | 0 4 0 22 | 30 1
+pre "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+pre "<span style=\"padding:1px\"> </span>" | 0 3 7.56 24 | 30 1
+pre "<b><span> </span></b>" | 0 4 5.56 22 | 30 1
+pre "<span> </span><i></i>" | 0 4 5.56 22 | 30 1
+pre "<span></span> " | 0 4 0 22 | 30 1
+pre " <span></span>" | 5.56 4 0 22 | 30 1
+pre-wrap "<span> </span>" | 0 4 5.56 22 | 30 1
+pre-wrap "<span>  </span>" | 0 4 11.13 22 | 30 1
+pre-wrap "<span>\t</span>" | 0 4 44.45 22 | 30 1
+pre-wrap "<span>\n</span>" | 0 4 0 22 | 30 1
+pre-wrap "<span></span>" | 0 0 0 0 | 0 1
+pre-wrap "<span> </span>x" | 0 4 5.56 22 | 30 1
+pre-wrap "x<span> </span>" | 10 4 5.56 22 | 30 1
+pre-wrap "x<span> </span>y" | 10 4 5.56 22 | 30 1
+pre-wrap "<span>​</span>" | 0 4 0 22 | 30 1
+pre-wrap "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+pre-wrap "<span style=\"padding:1px\"> </span>" | 0 3 7.56 24 | 30 1
+pre-wrap "<b><span> </span></b>" | 0 4 5.56 22 | 30 1
+pre-wrap "<span> </span><i></i>" | 0 4 5.56 22 | 30 1
+pre-wrap "<span></span> " | 0 4 0 22 | 30 1
+pre-wrap " <span></span>" | 5.56 4 0 22 | 30 1
+pre-line "<span> </span>" | 0 0 0 0 | 0 1
+pre-line "<span>  </span>" | 0 0 0 0 | 0 1
+pre-line "<span>\t</span>" | 0 0 0 0 | 0 1
+pre-line "<span>\n</span>" | 0 4 0 22 | 30 1
+pre-line "<span></span>" | 0 0 0 0 | 0 1
+pre-line "<span> </span>x" | 0 4 0 22 | 30 1
+pre-line "x<span> </span>" | 10 4 0 22 | 30 1
+pre-line "x<span> </span>y" | 10 4 5.56 22 | 30 1
+pre-line "<span>​</span>" | 0 4 0 22 | 30 1
+pre-line "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+pre-line "<span style=\"padding:1px\"> </span>" | 0 3 2 24 | 30 1
+pre-line "<b><span> </span></b>" | 0 0 0 0 | 0 1
+pre-line "<span> </span><i></i>" | 0 0 0 0 | 0 1
+pre-line "<span></span> " | 0 0 0 0 | 0 1
+pre-line " <span></span>" | 0 0 0 0 | 0 1
+break-spaces "<span> </span>" | 0 4 5.56 22 | 30 1
+break-spaces "<span>  </span>" | 0 4 11.13 22 | 30 1
+break-spaces "<span>\t</span>" | 0 4 44.45 22 | 30 1
+break-spaces "<span>\n</span>" | 0 4 0 22 | 30 1
+break-spaces "<span></span>" | 0 0 0 0 | 0 1
+break-spaces "<span> </span>x" | 0 4 5.56 22 | 30 1
+break-spaces "x<span> </span>" | 10 4 5.56 22 | 30 1
+break-spaces "x<span> </span>y" | 10 4 5.56 22 | 30 1
+break-spaces "<span>​</span>" | 0 4 0 22 | 30 1
+break-spaces "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+break-spaces "<span style=\"padding:1px\"> </span>" | 0 3 7.56 24 | 30 1
+break-spaces "<b><span> </span></b>" | 0 4 5.56 22 | 30 1
+break-spaces "<span> </span><i></i>" | 0 4 5.56 22 | 30 1
+break-spaces "<span></span> " | 0 4 0 22 | 30 1
+break-spaces " <span></span>" | 5.56 4 0 22 | 30 1
+nowrap "<span> </span>" | 0 0 0 0 | 0 1
+nowrap "<span>  </span>" | 0 0 0 0 | 0 1
+nowrap "<span>\t</span>" | 0 0 0 0 | 0 1
+nowrap "<span>\n</span>" | 0 0 0 0 | 0 1
+nowrap "<span></span>" | 0 0 0 0 | 0 1
+nowrap "<span> </span>x" | 0 4 0 22 | 30 1
+nowrap "x<span> </span>" | 10 4 0 22 | 30 1
+nowrap "x<span> </span>y" | 10 4 5.56 22 | 30 1
+nowrap "<span>​</span>" | 0 4 0 22 | 30 1
+nowrap "<span>&nbsp;</span>" | 0 4 5.56 22 | 30 1
+nowrap "<span style=\"padding:1px\"> </span>" | 0 3 2 24 | 30 1
+nowrap "<b><span> </span></b>" | 0 0 0 0 | 0 1
+nowrap "<span> </span><i></i>" | 0 0 0 0 | 0 1
+nowrap "<span></span> " | 0 0 0 0 | 0 1
+nowrap " <span></span>" | 0 0 0 0 | 0 1
+"éa" 0/22 11/22 11/11 22/0
+"á́b" 0/22 11/22 11/22 11/11 22/0
+"👨‍👩‍👧x" 0/35 25/35 25/35 25/35 25/35 25/35 25/35 25/35 25/10 35/0
+"xẍy" 0/30 10/20 20/20 20/10 30/0
+"ffi" 0/15 5/10 11/4 15/0
+"กำx" 0/33 23/33 23/10 33/0
+"a\r\nb" 0/11 11/11 11/11 11/11 11/0
+"🇨🇭🇩🇪x" 0/60 25/60 25/60 25/60 25/35 50/35 50/35 50/35 50/10 60/0

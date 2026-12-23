@@ -123,7 +123,7 @@ func (c *Context) scrollFieldToCaret(n *html.Node) (layout.Rect, bool) {
 	field := b.Field
 	i := field.LineAt(pos)
 	cr := b.FieldRect(field.Lines[i].XAt(pos), float64(i)*field.LineHeight, 0, field.LineHeight)
-	r := b.ContentBox()
+	r := b.FieldBox()
 	sx, sy := b.ScrollOffset()
 	// the caret is 1px along its line
 	if b.Style.WritingMode.Vertical() {
@@ -154,7 +154,7 @@ func (c *Context) scrollToCaret(t *html.Node, how string) bool {
 				if b == nil {
 					return layout.Rect{}
 				}
-				box, in := lt.BoundingRect(t), b.ContentBox()
+				box, in := lt.BoundingRect(t), b.FieldBox()
 				bb := b.BorderBox()
 				return layout.Rect{X: box.X + in.X - bb.X + cr.X, Y: box.Y + in.Y - bb.Y + cr.Y, W: cr.W, H: cr.H}
 			}, how, how, "auto", reachAll)

@@ -1,0 +1,113 @@
+before u: transform matrix(0, 0, 0, 1, 0, 0); background-color rgb(255, 0, 0); width 10px
+before c: color rgb(0, 0, 0)
+before d: color rgb(0, 0, 0)
+before e: color rgb(0, 0, 0)
+before g: opacity 0; content none
+before h: opacity 0; display none
+before p: color rgb(0, 0, 0)
+before f: background-color rgb(0, 0, 0)
+before m: color rgb(0, 0, 0)
+before s: color rgb(0, 0, 0)
+before b: background-color rgb(0, 0, 0)
+before a: margin-left 0px
+u animations: 4
+  CSSTransition background-color u on ::after 2000 running easing:linear,backgroundColor:rgb(255, 0, 0) > easing:linear,backgroundColor:rgb(0, 0, 255)
+  CSSTransition transform u on ::after 1000 running easing:linear,transform:scaleX(0) > easing:linear,transform:scaleX(1)
+  CSSTransition width u on ::after 500 running easing:linear,width:10px > easing:linear,width:50px
+  CSSAnimation spin a ::before 1000 running easing:linear,opacity:0.5 > easing:linear,opacity:0.6
+  own 0, subtree 3
+  at 400: transform matrix(0.4, 0, 0, 1, 0, 0); background-color rgb(204, 0, 51); width 49.0156px
+  at 700: transform matrix(0.7, 0, 0, 1, 0, 0); background-color rgb(166, 0, 89); width 50px / 3
+  back: background-color 700, transform 700, width 500, spin 1000
+  finished: transform matrix(0, 0, 0, 1, 0, 0); background-color rgb(255, 0, 0); width 10px / 0
+  events: transitioncancel u background-color 0.7 ::after, transitioncancel u transform 0.7 ::after, transitioncancel u width 0.7 ::after, transitionend u background-color 0.7 ::after, transitionend u transform 0.7 ::after, transitionend u width 0.5 ::after, transitionrun u background-color 0 ::after, transitionrun u background-color 0 ::after, transitionrun u transform 0 ::after, transitionrun u transform 0 ::after, transitionrun u width 0 ::after, transitionrun u width 0 ::after, transitionstart u background-color 0 ::after, transitionstart u background-color 0 ::after, transitionstart u transform 0 ::after, transitionstart u transform 0 ::after, transitionstart u width 0 ::after, transitionstart u width 0 ::after
+c animations: 1
+  CSSTransition color c on ::before 1000 running easing:linear,color:rgb(0, 0, 0) > easing:linear,color:rgb(200, 100, 0)
+  own 0, subtree 1
+  at 400: color rgb(80, 40, 0)
+  at 700: color rgb(140, 70, 0) / 1
+  back: color 700
+  finished: color rgb(0, 0, 0) / 0
+  events: transitioncancel c color 0.7 ::before, transitionend c color 0.7 ::before, transitionrun c color 0 ::before, transitionrun c color 0 ::before, transitionstart c color 0 ::before, transitionstart c color 0 ::before
+d animations: 1
+  CSSTransition color d on  1000 running easing:linear,color:rgb(0, 0, 0) > easing:linear,color:rgb(200, 100, 0)
+  own 1, subtree 1
+  at 400: color rgb(80, 40, 0)
+  at 700: color rgb(140, 70, 0) / 1
+  back: color 700
+  finished: color rgb(0, 0, 0) / 0
+  events: transitioncancel d color 0.7 , transitionend d color 0.7 , transitionrun d color 0 , transitionrun d color 0 , transitionstart d color 0 , transitionstart d color 0 
+e animations: 2
+  CSSTransition color e on  1000 running easing:linear,color:rgb(0, 0, 0) > easing:linear,color:rgb(200, 100, 0)
+  CSSTransition color e on ::before 1000 running easing:linear,color:rgb(0, 0, 0) > easing:linear,color:rgb(200, 100, 0)
+  own 1, subtree 2
+  at 400: color rgb(80, 40, 0)
+  at 700: color rgb(140, 70, 0) / 2
+  back: color 700, color 700
+  finished: color rgb(0, 0, 0) / 0
+  events: transitioncancel e color 0.7 , transitioncancel e color 0.7 ::before, transitionend e color 0.7 , transitionend e color 0.7 ::before, transitionrun e color 0 , transitionrun e color 0 , transitionrun e color 0 ::before, transitionrun e color 0 ::before, transitionstart e color 0 , transitionstart e color 0 , transitionstart e color 0 ::before, transitionstart e color 0 ::before
+g animations: 0
+  own 0, subtree 0
+  at 400: opacity 1; content "g"
+  at 700: opacity 1; content "g" / 0
+  back: 
+  finished: opacity 0; content none / 0
+  events: 
+h animations: 0
+  own 0, subtree 0
+  at 400: opacity 1; display block
+  at 700: opacity 1; display block / 0
+  back: 
+  finished: opacity 0; display none / 0
+  events: 
+p animations: 0
+  own 0, subtree 0
+  at 400: color rgb(0, 0, 0)
+  at 700: color rgb(0, 0, 0) / 0
+  back: 
+  finished: color rgb(0, 0, 0) / 0
+  events: 
+f animations: 0
+  own 0, subtree 0
+  at 400: background-color rgb(0, 0, 0)
+  at 700: background-color rgb(0, 0, 0) / 0
+  back: 
+  finished: background-color rgb(0, 0, 0) / 0
+  events: 
+m animations: 1
+  CSSTransition color m on ::marker 1000 running easing:linear,color:rgb(0, 0, 0) > easing:linear,color:rgb(200, 0, 0)
+  own 0, subtree 1
+  at 400: color rgb(80, 0, 0)
+  at 700: color rgb(140, 0, 0) / 1
+  back: color 700
+  finished: color rgb(0, 0, 0) / 0
+  events: transitioncancel m color 0.7 ::marker, transitionend m color 0.7 ::marker, transitionrun m color 0 ::marker, transitionrun m color 0 ::marker, transitionstart m color 0 ::marker, transitionstart m color 0 ::marker
+s animations: 0
+  own 0, subtree 0
+  at 400: color rgb(200, 0, 0)
+  at 700: color rgb(200, 0, 0) / 0
+  back: 
+  finished: color rgb(0, 0, 0) / 0
+  events: 
+b animations: 1
+  CSSTransition background-color b on ::backdrop 1000 running easing:linear,backgroundColor:rgb(0, 0, 0) > easing:linear,backgroundColor:rgb(200, 0, 0)
+  own 0, subtree 1
+  at 400: background-color rgb(80, 0, 0)
+  at 700: background-color rgb(140, 0, 0) / 1
+  back: background-color 700
+  finished: background-color rgb(0, 0, 0) / 0
+  events: transitioncancel b background-color 0.7 ::backdrop, transitionend b background-color 0.7 ::backdrop, transitionrun b background-color 0 ::backdrop, transitionrun b background-color 0 ::backdrop, transitionstart b background-color 0 ::backdrop, transitionstart b background-color 0 ::backdrop
+a animations: 2
+  CSSTransition margin-left a on ::before 1000 running easing:linear,marginLeft:0px > easing:linear,marginLeft:100px
+  CSSTransition opacity a on ::before 1000 running easing:linear,opacity:0 > easing:linear,opacity:1
+  own 0, subtree 2
+  at 400: margin-left 40px
+  at 700: margin-left 70px / 2
+  back: margin-left 700, opacity 700
+  finished: margin-left 0px / 0
+  events: transitioncancel a margin-left 0.7 ::before, transitioncancel a opacity 0.7 ::before, transitionend a margin-left 0.7 ::before, transitionend a opacity 0.7 ::before, transitionrun a margin-left 0 ::before, transitionrun a margin-left 0 ::before, transitionrun a opacity 0 ::before, transitionrun a opacity 0 ::before, transitionstart a margin-left 0 ::before, transitionstart a margin-left 0 ::before, transitionstart a opacity 0 ::before, transitionstart a opacity 0 ::before
+shown 3
+hidden 0
+shown again 0 transform matrix(1, 0, 0, 1, 0, 0); background-color rgb(0, 0, 255); width 50px
+off 3
+removed 0

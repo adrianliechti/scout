@@ -1,14 +1,24 @@
 package font
 
-import "math/bits"
+import (
+	"math/bits"
+	"slices"
+)
 
 // Pair kerning from the GPOS table's "kern" feature (lookup type 2, also
-// wrapped in type 9 extensions), per the OpenType specification. Coverage
+// wrapped in type 9 extensions), per the OpenType specification: that of
+// the script of the letters, else from an old 'kern' table. Coverage
 // and class tables are expanded to dense per-glyph arrays at load, so a
 // lookup is a few array reads.
 
 type kernTable struct {
-	subs []kernSub
+	any bool // some glyphs kern
+	// subs are the subtables of Latin text's lookups, and of any text
+	// whose script has no others; other those of the scripts that have,
+	// script the script of each glyph (0: none of these)
+	subs   []kernSub
+	other  [][]kernSub
+	script []uint8
 	// dense has the pairs of the first kernDense glyphs (text in the
 	// basic Latin letters takes them), nil without kerning
 	dense *[kernDense * kernDense]int16
@@ -27,7 +37,7 @@ func (k *kernTable) kern(a, b uint16) int16 {
 
 // fill precomputes dense.
 func (k *kernTable) fill(numGlyphs int) {
-	if len(k.subs) == 0 {
+	if !k.any {
 		return
 	}
 	n := min(numGlyphs, kernDense)
@@ -40,12 +50,13 @@ func (k *kernTable) fill(numGlyphs int) {
 }
 
 type kernSub struct {
-	cov []int32 // glyph → coverage index, -1: not covered
+	lookup int     // the lookup it is of
+	cov    []int32 // glyph → coverage index, -1: not covered
 	// format 1
 	sets [][]kernPair
 	// format 2
 	class1, class2 []uint16
-	n2             int
+	n1, n2         int
 	vals           []int16
 }
 
@@ -54,49 +65,242 @@ type kernPair struct {
 	adv    int16
 }
 
-// lookup returns the advance adjustment between glyphs a and b.
-func (k *kernTable) lookup(a, b uint16) int16 {
-	for i := range k.subs {
-		s := &k.subs[i]
-		if int(a) >= len(s.cov) {
+// lookup returns the advance adjustment between glyphs a and b: that of
+// each lookup's first subtable that has the pair, added up.
+func (k *kernTable) lookup(a, b uint16) (sum int16) {
+	subs := k.subs
+	if k.script != nil && int(a) < len(k.script) && int(b) < len(k.script) {
+		if s := max(k.script[a], k.script[b]); s != 0 {
+			subs = k.other[s-1]
+		}
+	}
+	for i := 0; i < len(subs); i++ {
+		s := &subs[i]
+		v, ok := s.pair(a, b)
+		if !ok {
 			continue
 		}
-		ci := s.cov[a]
-		if ci < 0 {
-			continue
+		sum += v
+		for i+1 < len(subs) && subs[i+1].lookup == s.lookup {
+			i++
 		}
-		if s.vals == nil { // format 1
-			if int(ci) >= len(s.sets) {
+	}
+	return sum
+}
+
+// pair returns the adjustment a subtable has for a pair.
+func (s *kernSub) pair(a, b uint16) (int16, bool) {
+	if int(a) >= len(s.cov) {
+		return 0, false
+	}
+	ci := s.cov[a]
+	if ci < 0 {
+		return 0, false
+	}
+	if s.vals == nil { // format 1
+		if int(ci) >= len(s.sets) {
+			return 0, false
+		}
+		set := s.sets[ci]
+		lo, hi := 0, len(set)
+		for lo < hi {
+			m := (lo + hi) >> 1
+			if set[m].second < b {
+				lo = m + 1
+			} else {
+				hi = m
+			}
+		}
+		if lo < len(set) && set[lo].second == b {
+			return set[lo].adv, true
+		}
+		return 0, false
+	}
+	c1, c2 := 0, 0
+	if int(a) < len(s.class1) {
+		c1 = int(s.class1[a])
+	}
+	if int(b) < len(s.class2) {
+		c2 = int(s.class2[b])
+	}
+	if c1 >= s.n1 || c2 >= s.n2 {
+		return 0, false
+	}
+	return s.vals[c1*s.n2+c2], true
+}
+
+// kernOf returns the kerning of a face whose cmap is read: that of its
+// GPOS table, else of its 'kern' table.
+func (f *Font) kernOf(old []byte) kernTable {
+	n := f.sf.NumGlyphs()
+	// the glyphs of letters in scripts that have kerning of their own
+	byTag := map[uint32]uint8{}
+	var tags []uint32
+	script := func(add func(tag uint32) bool) []uint8 {
+		var out []uint8
+		for r := rune(0x370); r < denseRunes; r++ {
+			if f.dense[r].g == 0 {
 				continue
 			}
-			set := s.sets[ci]
-			lo, hi := 0, len(set)
-			for lo < hi {
-				m := (lo + hi) >> 1
-				if set[m].second < b {
-					lo = m + 1
-				} else {
-					hi = m
+			sc, _ := simpleScript(r)
+			tg := uint32(0)
+			switch {
+			case r >= 0x590 && r < 0x600:
+				tg = tag("hebr")
+			case sc == nil || sc == scriptLatin:
+				continue
+			default:
+				tg = sc.tags[0]
+			}
+			id, ok := byTag[tg]
+			if !ok {
+				if add(tg) {
+					tags = append(tags, tg)
+					id = uint8(len(tags))
 				}
+				byTag[tg] = id
 			}
-			if lo < len(set) && set[lo].second == b {
-				return set[lo].adv
+			if id != 0 && int(f.dense[r].g) < n {
+				if out == nil {
+					out = make([]uint8, n)
+				}
+				out[f.dense[r].g] = id
 			}
-			continue
 		}
-		c1, c2 := 0, 0
-		if int(a) < len(s.class1) {
-			c1 = int(s.class1[a])
-		}
-		if int(b) < len(s.class2) {
-			c2 = int(s.class2[b])
-		}
-		if j := c1*s.n2 + c2; j < len(s.vals) {
-			return s.vals[j]
-		}
-		return 0
+		return out
 	}
-	return 0
+	return parseKern(&f.ot().gpos, old, n, script)
+}
+
+// parseKern reads the pair kerning of a GPOS table by script: scripts
+// calls add with the tags of the scripts a font has letters of, and
+// returns for the glyphs of those add takes which one's they are.
+func parseKern(gpos *otTable, old []byte, numGlyphs int, scripts func(add func(tag uint32) bool) []uint8) kernTable {
+	var k kernTable
+	kernTag := tag("kern")
+	if gpos.findFeatureAnywhere(kernTag) < 0 {
+		k.subs = parseOldKern(old, numGlyphs)
+		k.any = len(k.subs) > 0
+		k.fill(numGlyphs)
+		return k
+	}
+	lookupsOf := func(tg uint32) []int {
+		s, _, _ := gpos.findScript([]uint32{tg})
+		feats, _ := gpos.featureIndices(langSys(s, nil))
+		fi, ok := feats[kernTag]
+		if !ok {
+			return nil
+		}
+		ls := gpos.featureLookups(fi)
+		slices.Sort(ls)
+		return slices.Compact(ls)
+	}
+	parsed := map[int][]kernSub{}
+	budget := maxSubtables
+	read := func(ls []int) (subs []kernSub) {
+		for _, li := range ls {
+			ps, ok := parsed[li]
+			if !ok {
+				for _, st := range gpos.lookups[li].subs {
+					if st.typ != 2 || budget == 0 {
+						continue
+					}
+					if s, ok := parsePairPos(st.r, numGlyphs); ok {
+						budget--
+						s.lookup = li
+						ps = append(ps, s)
+					}
+				}
+				parsed[li] = ps
+			}
+			subs = append(subs, ps...)
+		}
+		return subs
+	}
+	latin := lookupsOf(taglatn)
+	k.subs = read(latin)
+	k.any = len(k.subs) > 0
+	if scripts != nil {
+		k.script = scripts(func(tg uint32) bool {
+			ls := lookupsOf(tg)
+			if slices.Equal(ls, latin) || len(k.other) == 250 {
+				return false
+			}
+			k.other = append(k.other, read(ls))
+			k.any = k.any || len(k.other[len(k.other)-1]) > 0
+			return true
+		})
+	}
+	k.fill(numGlyphs)
+	return k
+}
+
+// parseOldKern reads the horizontal pairs (format 0) of a 'kern' table, in
+// Microsoft's version or Apple's.
+func parseOldKern(b []byte, numGlyphs int) (subs []kernSub) {
+	if len(b) < 4 {
+		return nil
+	}
+	t := reader{b}
+	n, o := t.u16(2), 4
+	apple := t.u16(0) == 1
+	if apple {
+		n, o = t.u32(4), 8
+	} else if t.u16(0) != 0 {
+		return nil
+	}
+	for range min(n, 32) {
+		var size, head, format int
+		horizontal := false
+		if apple {
+			size, head = t.u32(o), 8
+			c := t.u16(o + 4)
+			format, horizontal = c&0xff, c&0xe000 == 0
+		} else {
+			size, head = t.u16(o+2), 6
+			c := t.u16(o + 4)
+			format, horizontal = c>>8, c&7 == 1
+		}
+		st := t.sub(o + head)
+		if st.b == nil {
+			break
+		}
+		pairs := min(st.u16(0), max(len(st.b)-8, 0)/6)
+		if n == 1 {
+			// (a table's length is cut to 16 bits: a single one goes on)
+			size = len(b) - o
+		}
+		if format == 0 && horizontal {
+			s := kernSub{lookup: len(subs), cov: make([]int32, numGlyphs)}
+			for i := range s.cov {
+				s.cov[i] = -1
+			}
+			for i := range pairs {
+				p := 8 + 6*i
+				l := st.u16(p)
+				if l >= numGlyphs {
+					continue
+				}
+				if s.cov[l] < 0 {
+					s.cov[l] = int32(len(s.sets))
+					s.sets = append(s.sets, nil)
+				}
+				set := &s.sets[s.cov[l]]
+				*set = append(*set, kernPair{second: uint16(st.u16(p + 2)), adv: st.i16(p + 4)})
+			}
+			for _, set := range s.sets {
+				slices.SortStableFunc(set, func(a, b kernPair) int { return int(a.second) - int(b.second) })
+			}
+			if len(s.sets) > 0 {
+				subs = append(subs, s)
+			}
+		}
+		if size <= 0 {
+			break
+		}
+		o += size
+	}
+	return subs
 }
 
 type reader struct{ b []byte }
@@ -122,54 +326,6 @@ func (r reader) sub(off int) reader {
 		return reader{}
 	}
 	return reader{r.b[off:]}
-}
-
-func parseGPOSKern(gpos []byte, numGlyphs int) kernTable {
-	var k kernTable
-	if len(gpos) < 10 {
-		return k
-	}
-	g := reader{gpos}
-	features := g.sub(g.u16(6))
-	lookups := g.sub(g.u16(8))
-	want := map[int]bool{}
-	for i, n := 0, features.u16(0); i < n; i++ {
-		rec := 2 + 6*i
-		if rec+6 > len(features.b) {
-			break
-		}
-		if string(features.b[rec:rec+4]) != "kern" {
-			continue
-		}
-		ft := features.sub(features.u16(rec + 4))
-		for j, m := 0, ft.u16(2); j < m; j++ {
-			want[ft.u16(4+2*j)] = true
-		}
-	}
-	nLookups := lookups.u16(0)
-	for li := 0; li < nLookups; li++ {
-		if !want[li] {
-			continue
-		}
-		lk := lookups.sub(lookups.u16(2 + 2*li))
-		typ := lk.u16(0)
-		for si, n := 0, lk.u16(4); si < n && len(k.subs) < maxSubtables; si++ {
-			st := lk.sub(lk.u16(6 + 2*si))
-			t := typ
-			if t == 9 && st.u16(0) == 1 {
-				t = st.u16(2)
-				st = st.sub(st.u32(4))
-			}
-			if t != 2 {
-				continue
-			}
-			if s, ok := parsePairPos(st, numGlyphs); ok {
-				k.subs = append(k.subs, s)
-			}
-		}
-	}
-	k.fill(numGlyphs)
-	return k
 }
 
 // maxSubtables bounds the subtables read from a font's GPOS or GSUB
@@ -225,7 +381,7 @@ func parsePairPos(st reader, numGlyphs int) (kernSub, bool) {
 		if n2 == 0 || rec == 0 || n1*n2*rec > len(st.b) {
 			return s, false
 		}
-		s.n2 = n2
+		s.n1, s.n2 = n1, n2
 		s.vals = make([]int16, n1*n2)
 		for i := 0; i < n1; i++ {
 			for j := 0; j < n2; j++ {

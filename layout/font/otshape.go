@@ -42,6 +42,7 @@ type otShaper struct {
 	decompose        func(ab rune) (a, b rune, ok bool)
 	compose          func(a, b rune) (rune, bool)
 	setupMasks       func(p *otPlan, b *otBuffer, f *Font)
+	reorderMarks     func(b *otBuffer, start, end int) // the marks of a base, sorted by class
 	normalization    int
 	zeroWidthMarks   int
 }
@@ -56,6 +57,8 @@ type otScript struct {
 	// script tag chosen (hb_ot_shaper_categorize); nil: the default
 	shaper func(chosen uint32) *otShaper
 	data   any // the shaper's configuration of the script
+	rtl    bool
+	joins  bool // its letters join (joining.go)
 }
 
 func (s *otScript) shaperFor(chosen uint32) *otShaper {
@@ -81,16 +84,21 @@ const maxShapeCache = 4096
 type shapeKey struct {
 	text string
 	pre  uint8 // the context: none, a letter, mark or format character, another
+	join uint8 // joinCtx
 }
+
+// joinCtx is the joining context of a text shaped: the joining types of
+// the characters before and after it.
+type joinCtx struct{ pre, post uint8 }
 
 // shapeCached is shape for text set again and again (words: layout
 // measures them, painting draws them, and pages repeat them, as
 // Chrome's word cache does): it returns the glyphs of text, which the
 // caller must not change.
-func (f *Font) shapeCached(text string, pre rune, sc *otScript, lang [2]uint32, disabled Features) []shapedGlyph {
+func (f *Font) shapeCached(text string, pre rune, jc joinCtx, sc *otScript, lang [2]uint32, disabled Features) []shapedGlyph {
 	f.load()
-	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
-	k := shapeKey{text: text}
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
+	k := shapeKey{text: text, join: jc.pre<<4 | jc.post}
 	switch gc := genCatOf(pre); {
 	case pre == 0:
 	case gc >= gcFormat && gc <= gcNonSpacingMark:
@@ -104,7 +112,7 @@ func (f *Font) shapeCached(text string, pre rune, sc *otScript, lang [2]uint32, 
 	if ok {
 		return gs
 	}
-	gs = f.shape(text, pre, sc, lang, disabled, nil)
+	gs = f.shape(text, pre, jc, sc, lang, disabled, nil)
 	k.text = strings.Clone(text) // (not the page's text it is part of)
 	p.cacheMu.Lock()
 	if p.cache == nil || len(p.cache) >= maxShapeCache {
@@ -117,14 +125,18 @@ func (f *Font) shapeCached(text string, pre rune, sc *otScript, lang [2]uint32, 
 
 // shape shapes text, all of script sc and set in face f, appending its
 // glyphs to out; pre is the character before the text (0: none).
-func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabled Features, out []shapedGlyph) []shapedGlyph {
+func (f *Font) shape(text string, pre rune, jc joinCtx, sc *otScript, lang [2]uint32, disabled Features, out []shapedGlyph) []shapedGlyph {
 	f.load()
 	o := f.ot()
-	p := o.plan(f, planKey{script: sc, lang: lang, disabled: disabled})
+	p := o.plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
+	if f.base != nil {
+		f = f.base // (the plan replaces the glyphs)
+	}
 	b := bufferPool.Get().(*otBuffer)
 	defer bufferPool.Put(b)
 	b.reset()
-	b.pre = pre
+	b.pre, b.preJoin, b.postJoin = pre, jc.pre, jc.post
+	b.rtl = sc.rtl && !numericSpan(text)
 	b.maxOps = max(len(text)*64, 16384)
 	b.maxLen = max(len(text)*64, 16384)
 	for i := 0; i < len(text); {
@@ -149,7 +161,11 @@ func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabl
 	if p.shaper.preprocessText != nil {
 		p.shaper.preprocessText(p, b, f)
 	}
+	if b.rtl {
+		b.mirror(f)
+	}
 	b.normalize(p, f)
+	b.fractions(p)
 	if p.shaper.setupMasks != nil {
 		p.shaper.setupMasks(p, b, f)
 	}
@@ -176,13 +192,13 @@ func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabl
 		b.pos = append(b.pos, otPos{xAdv: a})
 	}
 	if p.zeroMarks && p.shaper.zeroWidthMarks == zeroMarksByGDEFEarly {
-		b.zeroMarkWidths(!p.applyGPOS)
+		b.zeroMarkWidths(!p.applyGPOS && !b.rtl)
 	}
 	if p.applyGPOS {
 		p.apply(1, f, b)
 	}
 	if p.zeroMarks && p.shaper.zeroWidthMarks == zeroMarksByGDEFLate {
-		b.zeroMarkWidths(!p.applyGPOS)
+		b.zeroMarkWidths(!p.applyGPOS && !b.rtl)
 	}
 	if b.hasIgnorables {
 		for i := range b.info {
@@ -192,7 +208,7 @@ func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabl
 		}
 	}
 	if b.hasAttachment {
-		propagateAttachments(b.pos)
+		propagateAttachments(b.pos, b.rtl)
 	}
 	// default ignorables hidden: the space glyph, else removed
 	if b.hasIgnorables {
@@ -214,14 +230,58 @@ func (f *Font) shape(text string, pre rune, sc *otScript, lang [2]uint32, disabl
 	return out
 }
 
+// fractions turns on the features of fractions for the digits around a
+// fraction slash (hb_ot_shape_setup_masks_fraction).
+func (b *otBuffer) fractions(p *otPlan) {
+	slash := false
+	for i := range b.info {
+		slash = slash || b.info[i].cp == 0x2044
+	}
+	if !slash {
+		return
+	}
+	frac, numr, dnom := p.oneMask(tag("frac")), p.oneMask(tag("numr")), p.oneMask(tag("dnom"))
+	if frac == 0 && (numr == 0 || dnom == 0) {
+		return
+	}
+	pre, post := numr|frac, frac|dnom
+	if b.rtl {
+		pre, post = frac|dnom, numr|frac
+	}
+	digit := func(i int) bool { return b.info[i].genCat() == gcDecimalNumber }
+	for i := 0; i < len(b.info); i++ {
+		if b.info[i].cp != 0x2044 {
+			continue
+		}
+		start, end := i, i+1
+		for start > 0 && digit(start-1) {
+			start--
+		}
+		for end < len(b.info) && digit(end) {
+			end++
+		}
+		if start == i || end == i+1 {
+			continue
+		}
+		for j := start; j < i; j++ {
+			b.info[j].mask |= pre
+		}
+		b.info[i].mask |= frac
+		for j := i + 1; j < end; j++ {
+			b.info[j].mask |= post
+		}
+		i = end - 1
+	}
+}
+
 var tagENG = tag("ENG ")
 
 // spaceGlyph returns the glyph and advance (font units) a space set
 // alone in script sc gets (shaped once per plan).
 func (f *Font) spaceGlyph(sc *otScript, lang [2]uint32, disabled Features) (uint16, int32) {
-	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
 	p.spaceOnce.Do(func() {
-		if gs := f.shape(" ", ' ', sc, lang, disabled, nil); len(gs) == 1 {
+		if gs := f.shape(" ", ' ', joinCtx{}, sc, lang, disabled, nil); len(gs) == 1 {
 			p.space, p.spaceAdv = gs[0].gid, gs[0].xAdv
 		} else {
 			gi := f.glyph(' ')
@@ -271,6 +331,31 @@ func (o *otFace) advances(f *Font) []uint16 {
 		}
 	})
 	return o.adv
+}
+
+// numericSpan reports whether text, in a right-to-left script, is set
+// left to right all the same: it has digits and no letters
+// (hb_ensure_native_direction).
+func numericSpan(text string) bool {
+	digits := false
+	for _, c := range text {
+		switch genCatOf(c) {
+		case gcDecimalNumber:
+			digits = true
+		case gcLowercaseLetter, gcModifierLetter, gcOtherLetter, gcTitlecaseLetter, gcUppercaseLetter:
+			return false
+		}
+	}
+	return digits
+}
+
+// mirror replaces brackets by those they show as in right-to-left text.
+func (b *otBuffer) mirror(f *Font) {
+	for i := range b.info {
+		if m, ok := Mirrored(b.info[i].cp); ok && f.glyph(m).g != 0 {
+			b.info[i].cp = m
+		}
+	}
 }
 
 // setUnicodeProps sets a glyph's Unicode properties
@@ -645,6 +730,9 @@ func (b *otBuffer) normalize(p *otPlan, f *Font) {
 			}
 			if end-i <= 32 {
 				b.sort(i, end, func(x, y *otGlyph) int { return int(x.ccc()) - int(y.ccc()) })
+				if p.shaper.reorderMarks != nil {
+					p.shaper.reorderMarks(b, i, end)
+				}
 			}
 			i = end
 		}

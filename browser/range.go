@@ -14,6 +14,7 @@ package browser
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 	"weak"
 
 	"github.com/adrianliechti/scout/html"
@@ -854,8 +855,14 @@ func (c *Context) textRects(t *html.Node, from, to int) []rect {
 	if b == nil {
 		return nil
 	}
+	start, end := byteOffset16(t.Data, from), byteOffset16(t.Data, to)
+	if from < to {
+		if r, n := utf8.DecodeLastRuneInString(t.Data[:start]); r >= 0x10000 && utf16Len(t.Data[:start]) > from {
+			start -= n // (amid a surrogate pair)
+		}
+	}
 	var out []rect
-	for _, r := range tree.TextRects(t, byteOffset16(t.Data, from), byteOffset16(t.Data, to)) {
+	for _, r := range tree.TextRects(t, start, end) {
 		out = append(out, c.toViewport(b, r))
 	}
 	return out
@@ -903,13 +910,13 @@ func (c *Context) rectList(rs []rect) js.Value {
 	return arr.Value()
 }
 
-// unionRects implements getBoundingClientRect's union: of the rects with a
-// size, else the first one.
+// unionRects implements getBoundingClientRect's union: of the rects with an
+// area, else the first one.
 func unionRects(rs []rect) rect {
 	var u rect
 	found := false
 	for _, b := range rs {
-		if b.w == 0 && b.h == 0 {
+		if b.w == 0 || b.h == 0 {
 			continue
 		}
 		if !found {

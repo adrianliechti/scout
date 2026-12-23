@@ -13,6 +13,7 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -842,11 +843,11 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			st.TextOverflow = 1
 		}
 	case "font-variant-ligatures":
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "normal")
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "auto", "auto", "normal")
 	case "font-variant-emoji":
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	case "font-feature-settings":
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", v)
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", "auto", "auto", v)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
@@ -878,8 +879,8 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 	case "text-indent":
 		st.TextIndent = L(lv)
 	case "text-transform":
-		st.TextTransform = map[string]layout.TextTransform{"uppercase": layout.TextTransformUppercase,
-			"lowercase": layout.TextTransformLowercase, "capitalize": layout.TextTransformCapitalize}[lv]
+		st.TextTransform = map[string]uni.Case{"uppercase": uni.Uppercase,
+			"lowercase": uni.Lowercase, "capitalize": uni.Capitalize}[lv]
 	case "white-space":
 		st.WhiteSpace = map[string]layout.WhiteSpace{"nowrap": layout.WhiteSpaceNowrap, "pre": layout.WhiteSpacePre,
 			"pre-wrap": layout.WhiteSpacePreWrap, "pre-line": layout.WhiteSpacePreLine, "break-spaces": layout.WhiteSpaceBreakSpaces}[lv]

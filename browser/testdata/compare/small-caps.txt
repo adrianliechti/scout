@@ -1,0 +1,249 @@
+small-caps "abc" 28.8 22 | 9.3 18.7
+small-caps "ABC" 41.1 22 | 13.3 26.7
+small-caps "Abc" 32.8 22 | 13.3 22.7
+small-caps "a b" 24.2 22 | 9.3 14.9
+small-caps "A b" 27.1 22 | 12.3 17.8
+small-caps "a" 9.3 22 | 
+small-caps "A" 13.3 22 | 
+small-caps "aB" 22.7 22 | 9.3
+small-caps "1" 11.1 22 | 
+small-caps "a1" 20.5 22 | 9.3
+small-caps "a.b" 24.2 22 | 9.3 14.9
+small-caps "., !" 22.2 22 | 5.6 11.1 16.7
+small-caps " " 5.6 22 | 
+small-caps "av AV Va" 75.5 22 | 8.3 17.6 22.1 34.0 47.3 52.8 66.2
+small-caps "straße" 65.4 22 | 9.3 17.9 28.0 37.3 56.0
+small-caps "ß" 18.7 22 | 
+small-caps "éa" 18.7 22 | 9.3
+small-caps "éa" 18.7 22 | 9.3 9.3
+small-caps "AVAvav" 63.0 22 | 11.9 23.7 37.1 45.4 53.7
+small-caps "Tomorrow" 90.0 22 | 12.2 23.1 34.8 45.7 55.8 65.9 76.8
+small-caps "fi ffi" 39.0 22 | 8.6 12.5 18.0 26.6 35.1
+small-caps "ŉ" 13.2 22 | 
+small-caps "ﬁ" 12.5 22 | 
+small-caps "ǆ" 18.7 22 | 
+small-caps "ΐ" 3.9 22 | 
+small-caps "ς" 8.7 22 | 
+small-caps "ab­cd" 38.9 22 | 9.3 18.7 18.7 28.8
+small-caps "hello wörld" 103.6 22 | 10.1 19.5 27.2 35.0 45.9 51.5 64.7 75.6 85.7 93.5
+small-caps "привет" 56.7 22 | 10.1 19.4 29.5 38.8 48.1
+small-caps "Ωω" 25.4 22 | 15.0
+small-caps "(a)" 22.7 22 | 6.7 16.0
+small-caps "a-b" 25.3 22 | 9.3 16.0
+small-caps "’s" 13.8 22 | 4.5
+small-caps "ı" 3.9 22 | 
+small-caps "i" 3.9 22 | 
+small-caps "ªº" 14.7 22 | 7.4
+small-caps "ⓐ" 14.0 22 | 
+all-small-caps "abc" 28.8 22 | 9.3 18.7
+all-small-caps "ABC" 28.8 22 | 9.3 18.7
+all-small-caps "Abc" 28.8 22 | 9.3 18.7
+all-small-caps "a b" 22.6 22 | 9.3 13.2
+all-small-caps "A b" 21.8 22 | 8.6 12.5
+all-small-caps "a" 9.3 22 | 
+all-small-caps "A" 9.3 22 | 
+all-small-caps "aB" 18.7 22 | 9.3
+all-small-caps "1" 7.8 22 | 
+all-small-caps "a1" 17.1 22 | 9.3
+all-small-caps "a.b" 22.6 22 | 9.3 13.2
+all-small-caps "., !" 15.6 22 | 3.9 7.8 11.7
+all-small-caps " " 3.9 22 | 
+all-small-caps "av AV Va" 61.0 22 | 8.3 17.6 20.8 29.1 38.4 42.3 51.6
+all-small-caps "straße" 65.4 22 | 9.3 17.9 28.0 37.3 56.0
+all-small-caps "ß" 18.7 22 | 
+all-small-caps "éa" 18.7 22 | 9.3
+all-small-caps "éa" 18.7 22 | 9.3 9.3
+all-small-caps "AVAvav" 51.9 22 | 8.3 16.6 25.9 34.2 42.5
+all-small-caps "Tomorrow" 86.3 22 | 8.6 19.5 31.1 42.0 52.1 62.2 73.1
+all-small-caps "fi ffi" 37.3 22 | 8.6 12.5 16.3 24.9 33.4
+all-small-caps "ŉ" 13.2 22 | 
+all-small-caps "ﬁ" 12.5 22 | 
+all-small-caps "ǆ" 18.7 22 | 
+all-small-caps "ΐ" 3.9 22 | 
+all-small-caps "ς" 8.7 22 | 
+all-small-caps "ab­cd" 38.9 22 | 9.3 18.7 18.7 28.8
+all-small-caps "hello wörld" 101.9 22 | 10.1 19.5 27.2 35.0 45.9 49.8 63.0 73.9 84.0 91.8
+all-small-caps "привет" 56.7 22 | 10.1 19.4 29.5 38.8 48.1
+all-small-caps "Ωω" 20.9 22 | 10.5
+all-small-caps "(a)" 18.7 22 | 4.7 14.0
+all-small-caps "a-b" 23.3 22 | 9.3 14.0
+all-small-caps "’s" 12.5 22 | 3.1
+all-small-caps "ı" 3.9 22 | 
+all-small-caps "i" 3.9 22 | 
+all-small-caps "ªº" 10.3 22 | 5.2
+all-small-caps "ⓐ" 14.0 22 | 
+petite-caps "abc" 28.8 22 | 9.3 18.7
+petite-caps "ABC" 41.1 22 | 13.3 26.7
+petite-caps "Abc" 32.8 22 | 13.3 22.7
+petite-caps "a b" 24.2 22 | 9.3 14.9
+petite-caps "A b" 27.1 22 | 12.3 17.8
+petite-caps "a" 9.3 22 | 
+petite-caps "A" 13.3 22 | 
+petite-caps "aB" 22.7 22 | 9.3
+petite-caps "1" 11.1 22 | 
+petite-caps "a1" 20.5 22 | 9.3
+petite-caps "a.b" 24.2 22 | 9.3 14.9
+petite-caps "., !" 22.2 22 | 5.6 11.1 16.7
+petite-caps " " 5.6 22 | 
+petite-caps "av AV Va" 75.5 22 | 8.3 17.6 22.1 34.0 47.3 52.8 66.2
+petite-caps "straße" 65.4 22 | 9.3 17.9 28.0 37.3 56.0
+petite-caps "ß" 18.7 22 | 
+petite-caps "éa" 18.7 22 | 9.3
+petite-caps "éa" 18.7 22 | 9.3 9.3
+petite-caps "AVAvav" 63.0 22 | 11.9 23.7 37.1 45.4 53.7
+petite-caps "Tomorrow" 90.0 22 | 12.2 23.1 34.8 45.7 55.8 65.9 76.8
+petite-caps "fi ffi" 39.0 22 | 8.6 12.5 18.0 26.6 35.1
+petite-caps "ŉ" 13.2 22 | 
+petite-caps "ﬁ" 12.5 22 | 
+petite-caps "ǆ" 18.7 22 | 
+petite-caps "ΐ" 3.9 22 | 
+petite-caps "ς" 8.7 22 | 
+petite-caps "ab­cd" 38.9 22 | 9.3 18.7 18.7 28.8
+petite-caps "hello wörld" 103.6 22 | 10.1 19.5 27.2 35.0 45.9 51.5 64.7 75.6 85.7 93.5
+petite-caps "привет" 56.7 22 | 10.1 19.4 29.5 38.8 48.1
+petite-caps "Ωω" 25.4 22 | 15.0
+petite-caps "(a)" 22.7 22 | 6.7 16.0
+petite-caps "a-b" 25.3 22 | 9.3 16.0
+petite-caps "’s" 13.8 22 | 4.5
+petite-caps "ı" 3.9 22 | 
+petite-caps "i" 3.9 22 | 
+petite-caps "ªº" 14.7 22 | 7.4
+petite-caps "ⓐ" 14.0 22 | 
+all-petite-caps "abc" 28.8 22 | 9.3 18.7
+all-petite-caps "ABC" 28.8 22 | 9.3 18.7
+all-petite-caps "Abc" 28.8 22 | 9.3 18.7
+all-petite-caps "a b" 22.6 22 | 9.3 13.2
+all-petite-caps "A b" 21.8 22 | 8.6 12.5
+all-petite-caps "a" 9.3 22 | 
+all-petite-caps "A" 9.3 22 | 
+all-petite-caps "aB" 18.7 22 | 9.3
+all-petite-caps "1" 7.8 22 | 
+all-petite-caps "a1" 17.1 22 | 9.3
+all-petite-caps "a.b" 22.6 22 | 9.3 13.2
+all-petite-caps "., !" 15.6 22 | 3.9 7.8 11.7
+all-petite-caps " " 3.9 22 | 
+all-petite-caps "av AV Va" 61.0 22 | 8.3 17.6 20.8 29.1 38.4 42.3 51.6
+all-petite-caps "straße" 65.4 22 | 9.3 17.9 28.0 37.3 56.0
+all-petite-caps "ß" 18.7 22 | 
+all-petite-caps "éa" 18.7 22 | 9.3
+all-petite-caps "éa" 18.7 22 | 9.3 9.3
+all-petite-caps "AVAvav" 51.9 22 | 8.3 16.6 25.9 34.2 42.5
+all-petite-caps "Tomorrow" 86.3 22 | 8.6 19.5 31.1 42.0 52.1 62.2 73.1
+all-petite-caps "fi ffi" 37.3 22 | 8.6 12.5 16.3 24.9 33.4
+all-petite-caps "ŉ" 13.2 22 | 
+all-petite-caps "ﬁ" 12.5 22 | 
+all-petite-caps "ǆ" 18.7 22 | 
+all-petite-caps "ΐ" 3.9 22 | 
+all-petite-caps "ς" 8.7 22 | 
+all-petite-caps "ab­cd" 38.9 22 | 9.3 18.7 18.7 28.8
+all-petite-caps "hello wörld" 101.9 22 | 10.1 19.5 27.2 35.0 45.9 49.8 63.0 73.9 84.0 91.8
+all-petite-caps "привет" 56.7 22 | 10.1 19.4 29.5 38.8 48.1
+all-petite-caps "Ωω" 20.9 22 | 10.5
+all-petite-caps "(a)" 18.7 22 | 4.7 14.0
+all-petite-caps "a-b" 23.3 22 | 9.3 14.0
+all-petite-caps "’s" 12.5 22 | 3.1
+all-petite-caps "ı" 3.9 22 | 
+all-petite-caps "i" 3.9 22 | 
+all-petite-caps "ªº" 10.3 22 | 5.2
+all-petite-caps "ⓐ" 14.0 22 | 
+unicase "abc" 32.3 22 | 11.1 22.3
+unicase "ABC" 28.8 22 | 9.3 18.7
+unicase "Abc" 30.5 22 | 9.3 20.5
+unicase "a b" 26.1 22 | 11.1 15.0
+unicase "A b" 23.6 22 | 8.6 12.5
+unicase "a" 11.1 22 | 
+unicase "A" 9.3 22 | 
+unicase "aB" 20.5 22 | 11.1
+unicase "1" 7.8 22 | 
+unicase "a1" 18.9 22 | 11.1
+unicase "a.b" 26.1 22 | 11.1 15.0
+unicase "., !" 15.6 22 | 3.9 7.8 11.7
+unicase " " 3.9 22 | 
+unicase "av AV Va" 66.2 22 | 11.1 21.1 24.3 32.5 41.9 45.8 55.1
+unicase "straße" 56.7 22 | 10.0 15.6 22.2 33.3 45.6
+unicase "ß" 12.2 22 | 
+unicase "éa" 22.3 22 | 11.1
+unicase "éa" 22.3 22 | 11.1 11.1
+unicase "AVAvav" 57.1 22 | 8.3 16.6 25.9 35.9 47.1
+unicase "Tomorrow" 86.4 22 | 8.6 19.7 36.3 47.5 54.1 60.8 71.9
+unicase "fi ffi" 29.1 22 | 5.6 10.0 13.9 19.1 24.7
+unicase "ŉ" 12.1 22 | 
+unicase "ﬁ" 10.0 22 | 
+unicase "ǆ" 21.0 22 | 
+unicase "ΐ" 4.5 22 | 
+unicase "ς" 9.6 22 | 
+unicase "ab­cd" 43.4 22 | 11.1 22.3 22.3 32.3
+unicase "hello wörld" 94.0 22 | 11.1 22.3 26.7 31.1 42.3 46.2 60.6 71.7 78.4 82.8
+unicase "привет" 63.2 22 | 10.8 22.0 33.1 43.5 54.0
+unicase "Ωω" 26.1 22 | 10.5
+unicase "(a)" 20.5 22 | 4.7 15.8
+unicase "a-b" 26.9 22 | 11.1 15.8
+unicase "’s" 13.1 22 | 3.1
+unicase "ı" 5.6 22 | 
+unicase "i" 4.5 22 | 
+unicase "ªº" 10.3 22 | 5.2
+unicase "ⓐ" 20.0 22 | 
+titling-caps "abc" 32.3 22 | 11.1 22.3
+titling-caps "ABC" 41.1 22 | 13.3 26.7
+titling-caps "Abc" 34.5 22 | 13.3 24.5
+titling-caps "a b" 27.8 22 | 11.1 16.7
+titling-caps "A b" 28.9 22 | 12.3 17.8
+titling-caps "a" 11.1 22 | 
+titling-caps "A" 13.3 22 | 
+titling-caps "aB" 24.5 22 | 11.1
+titling-caps "1" 11.1 22 | 
+titling-caps "a1" 22.3 22 | 11.1
+titling-caps "a.b" 27.8 22 | 11.1 16.7
+titling-caps "., !" 22.2 22 | 5.6 11.1 16.7
+titling-caps " " 5.6 22 | 
+titling-caps "av AV Va" 79.3 22 | 11.1 21.1 25.6 37.4 50.8 56.3 68.2
+titling-caps "straße" 56.7 22 | 10.0 15.6 22.2 33.3 45.6
+titling-caps "ß" 12.2 22 | 
+titling-caps "éa" 22.3 22 | 11.1
+titling-caps "éa" 22.3 22 | 11.1 11.1
+titling-caps "AVAvav" 67.8 22 | 11.9 23.7 36.7 46.7 57.8
+titling-caps "Tomorrow" 87.8 22 | 10.0 21.1 37.8 48.9 55.6 62.2 73.4
+titling-caps "fi ffi" 30.8 22 | 5.6 10.0 15.6 20.8 26.3
+titling-caps "ŉ" 12.1 22 | 
+titling-caps "ﬁ" 10.0 22 | 
+titling-caps "ǆ" 21.0 22 | 
+titling-caps "ΐ" 4.5 22 | 
+titling-caps "ς" 9.6 22 | 
+titling-caps "ab­cd" 43.4 22 | 11.1 22.3 22.3 32.3
+titling-caps "hello wörld" 95.6 22 | 11.1 22.3 26.7 31.1 42.3 47.8 62.3 73.4 80.0 84.5
+titling-caps "привет" 63.2 22 | 10.8 22.0 33.1 43.5 54.0
+titling-caps "Ωω" 30.6 22 | 15.0
+titling-caps "(a)" 24.5 22 | 6.7 17.8
+titling-caps "a-b" 28.9 22 | 11.1 17.8
+titling-caps "’s" 14.1 22 | 4.1
+titling-caps "ı" 5.6 22 | 
+titling-caps "i" 4.5 22 | 
+titling-caps "ªº" 14.7 22 | 7.4
+titling-caps "ⓐ" 20.0 22 | 
+letter-spacing:2px 253.3 22
+word-spacing:5px 232.3 22
+font-kerning:none 210.2 22
+font-synthesis-small-caps:none 210.5 22
+font-synthesis:none 210.5 22
+text-transform:uppercase 260.8 22
+text-transform:lowercase 192.2 22
+text-transform:capitalize 215.9 22
+font-size:9px 90.5 10
+font-family:Georgia 202.5 22
+font-weight:bold 209.9 22
+width:5em;display:inline-block;white-space:normal 100.0 90
+font-variant:small-caps no-common-ligatures 207.3 22
+font:small-caps 30px Arial 310.9 33
+font-feature-settings:"smcp" 207.3 22
+font-variant-ligatures:none 207.3 22
+direction:rtl 207.3 22
+6.3px 36
+7px 45
+8px 53
+9px 54
+10px 63
+11px 71
+12px 72
+13px 81
+15px 98
+16px 99

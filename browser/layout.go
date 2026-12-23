@@ -34,8 +34,9 @@ type layoutState struct {
 
 // lyState is a document's layout inputs and caches beyond the DOM and CSS.
 type lyState struct {
-	busy  busyBars // the progress bars that move
-	epoch int      // bumped when an input changes (scroll offsets, image sizes)
+	busy  busyBars            // the progress bars that move
+	drawn map[*html.Node]bool // the inline <svg>s that show HTML (svg_foreign.go)
+	epoch int                 // bumped when an input changes (scroll offsets, image sizes)
 	// styled is bumped when styles may have changed while the cascade's
 	// inputs did not: effects at another frame, a style-only mutation
 	// (lyAttrOnly). The layout is updated then (lyUpdate).
@@ -85,6 +86,9 @@ type lyState struct {
 	hiddenCV bool // a layout style had content-visibility: hidden
 	// a ::backdrop was styled (top_layer.go)
 	backdrops bool
+	// the inputs with a list attribute, and whether there are suggestions
+	// for them (input_parts.go)
+	lists map[*html.Node]bool
 	// a script listens for contentvisibilityautostatechange events, and a
 	// frame that updates the states is queued (cvFrame)
 	avListen, avFrame bool
@@ -132,6 +136,10 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 		return false
 	}
 	switch name := rec.attrName; {
+	case name == "id" && isTag(t, "datalist"): // (its inputs have an arrow)
+		return false
+	case name == "title" && isTag(t, "img"): // (shown when the image is broken)
+		return false
 	case name == "class", name == "id", name == "role", name == "title", name == "tabindex",
 		strings.HasPrefix(name, "data-"), strings.HasPrefix(name, "aria-"), style && name == "style":
 	default:
@@ -177,6 +185,9 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		tree := c.layoutCache.tree
 		tree.Scroll(sx, sy) // sticky boxes follow the viewport
 		return tree
+	}
+	if len(ly.lists) > 0 && c.lySuggestions() {
+		st = c.cssValidateCache()
 	}
 	anchors := c.scrollAnchors()
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
@@ -293,21 +304,8 @@ func (c *Context) box(n *html.Node) rect {
 	t := c.layoutTree()
 	b := t.Box(n)
 	if b == nil {
-		// an SVG element: its svg root's box
-		if n.Namespace == "svg" {
-			for p := n.Parent; p != nil; p = p.Parent {
-				if p.Type == html.ElementNode && p.Namespace == "svg" && p.Data == "svg" {
-					if pb := t.Box(p); pb != nil {
-						r := c.toViewport(pb, pb.BorderBox())
-						if n.Data == "use" && !c.svgUseResolves(n) {
-							r.w, r.h = 0, 0 // it shows nothing
-						}
-						return r
-					}
-				}
-			}
-		}
-		return rect{}
+		r, _ := c.svgBox(n) // an SVG element, if any
+		return r
 	}
 	r := c.toViewport(b, t.BoundingRect(n))
 	if n.Data == "br" && n.Namespace == "" {
@@ -330,13 +328,13 @@ func (c *Context) clientRects(n *html.Node) []rect {
 	}
 	t := c.layoutTree()
 	var out []rect
-	for _, b := range t.Boxes(n) {
-		for _, r := range b.Rects() {
+	if b := t.Box(n); b != nil {
+		for _, r := range t.Rects(n) {
 			out = append(out, c.toViewport(b, r))
 		}
 	}
 	if len(out) == 0 && n.Namespace == "svg" {
-		if r := c.box(n); r.w > 0 || r.h > 0 {
+		if r, ok := c.svgBox(n); ok {
 			out = append(out, r)
 		}
 	}
@@ -355,6 +353,10 @@ func (c *Context) Box(n *html.Node) (x, y, w, h float64) {
 func (c *Context) BoxModel(n *html.Node) (content, padding, border, margin [4]float64, ok bool) {
 	b := c.lyBox(n)
 	if b == nil {
+		if r, ok := c.svgBox(n); ok {
+			v := [4]float64{r.x, r.y, r.w, r.h}
+			return v, v, v, v, true
+		}
 		return
 	}
 	xf := b.Xform()
@@ -408,9 +410,21 @@ func (c *Context) hitTestAll(x, y float64, first bool) []*html.Node {
 	sx, sy := c.windowScroll()
 	var out []*html.Node
 	seen := map[*html.Node]bool{}
-	for _, b := range t.HitTestAll(x, y, sx, sy) {
-		n := c.hitElement(b)
+	for _, h := range t.HitTestAll(x, y, sx, sy) {
+		n := c.hitElement(h.Box)
 		if n == nil || seen[n] {
+			continue
+		}
+		if h.Part >= 0 {
+			for _, e := range c.svgHits(h.Box, x, y, h.Part, first) {
+				if !seen[e] && !c.isInert(e) {
+					seen[e] = true
+					out = append(out, e)
+				}
+			}
+			if first && len(out) > 0 {
+				return out
+			}
 			continue
 		}
 		seen[n] = true

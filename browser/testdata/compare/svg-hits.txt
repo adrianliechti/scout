@@ -1,0 +1,77 @@
+5 S*79 
+10 S r*8 S*2 rnone*9 S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+15 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+20 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+25 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+30 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+35 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+40 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+45 S r*8 S*2 rnone S*7 rnone S rtrans*8 S*22 rall*9 S rhall*9 S*9 
+50 S*11 rnone*9 S*31 rall*9 S rhall*9 S*9 
+55 S*79 
+60 S*5 c S*5 l*2 S*8 pl*9 S eo*8 S*2 op0*8 S*2 vs*9 S bb*8 S*10 
+65 S*3 c*5 S*3 l*3 S*15 pl S eo*8 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+70 S*2 c*7 S*3 l*3 S*14 pl S eo*2 S*4 eo*2 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+75 S*2 c*7 S*4 l*3 S*13 pl S eo*2 S*4 eo*2 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+80 S c*8 S*5 l*3 S*12 pl S eo*2 S*4 eo*2 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+85 S*2 c*7 S*6 l*3 S*11 pl S eo*2 S*4 eo*2 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+90 S*2 c*7 S*7 l*3 S*10 pl S eo*8 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+95 S*3 c*5 S*9 l*3 S*9 pl S eo*8 S*2 op0*8 S*2 vs S*7 vs S bb*8 S*10 
+100 S*18 l S*32 vs*9 S*19 
+105 S*79 
+110 S*5 clip S*9 u S*35 ar*8 S*2 gr*2 gbb*6 S*10 
+115 S*3 clip*5 S*5 u*5 S*3 t*8 S*2 ts*8 S*12 ar*8 S*2 gr*2 gbb*6 S*10 
+120 S*2 clip*7 S*3 u*7 S*2 t*8 S*2 ts*8 S*12 ar*8 S*2 gbb*8 S*10 
+125 S*2 clip*7 S*3 u*7 S*2 t*8 S*2 ts*8 S*12 ar*8 S*2 gbb*8 S*10 
+130 S clip*8 S*2 u*8 S*2 t*8 S*2 ts*8 S*12 ar*8 S*2 gbb*8 S*10 
+135 S*2 clip*7 S*3 u*7 S*32 ar*8 S*2 gbb*8 S*10 
+140 S*2 clip*7 S*3 u*7 S*32 ar*8 S*2 gbb*6 rect*2 S*10 
+145 S*3 clip*5 S*5 u*5 S*33 ar*8 S*2 gbb*6 rect*2 S*10 
+150 S*79 
+155 S*60 rot S*18 
+160 S under*8 S*4 im*8 S*2 grad*8 S*12 inr*8 S*8 rot*3 S*5 pa*8 S*4 
+165 S under*8 S*4 im*8 S*2 grad*8 S*12 inr*8 S*7 rot*5 S*4 pa*8 S*4 
+170 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*6 rot*7 S*3 pa*8 S*4 
+175 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*5 rot*9 S*2 pa*8 S*4 
+180 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*6 rot*7 S*3 pa*8 S*4 
+185 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*7 rot*5 S*4 pa*8 S*4 
+190 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*8 rot*3 S*5 pa*8 S*4 
+195 S under*2 over*8 S*2 im*8 S*2 grad*8 S*12 inr*8 S*9 rot S*6 pa*8 S*4 
+200 S*3 over*8 S*68 
+205 S*3 over*8 S*68 
+210 S*79 
+215 S*79 
+220 S*25 thin S*25 ns*8 S*4 nof*12 S*4 
+225 S*26 thin S*8 dash*2 S*2 dash*2 S*2 dash*2 S*6 ns*8 S*5 nof*11 S*4 
+230 S*27 thin S*7 dash*2 S*2 dash*2 S*2 dash*2 S*19 nof*11 S*4 
+235 S*28 thin S*36 nof*9 S*5 
+240 S*29 thin S*35 nof*9 S*5 
+245 S*30 thin S*34 nof*8 S*6 
+250 S*31 thin S*34 nof*7 S*6 
+255 S*32 thin S*34 nof*5 S*7 
+260 S*68 nof*3 S*8 
+265 S*79 
+270 S*79 
+275 S*79 
+280 S*79 
+285 S*79 
+290 S*79 
+295 S*79 
+300 X body*78 
+305 X*7 body*72 
+310 X*2 xc*3 X*4 div*3 body*67 
+315 X xc*5 X*3 div*9 body*61 
+320 xc*7 X*2 div*15 body*55 
+325 xc*7 X*2 div*20 body*50 
+330 xc*7 X*2 div*26 body*44 
+335 xc*7 X div*33 body*38 
+340 xc*7 X div*38 body*33 
+345 X xc*5 X*2 div*44 body*27 
+350 X*8 div*50 body*21 
+355 body*4 X*4 div*55 body*16 
+over,under,S,wrap,body,html
+r,S,wrap,body,html
+ar,S,wrap,body,html
+u,S,wrap,body,html
+t,S,wrap,body,html
+inr,S,wrap,body,html

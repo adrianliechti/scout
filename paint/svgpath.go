@@ -122,6 +122,7 @@ func (p *pen) arc(rx, ry, rot float64, large, sweep bool, x, y float64) {
 // its rightmost point.
 func (p *pen) svgEllipse(cx, cy, rx, ry float64) {
 	kx, ky := rx*kappa, ry*kappa
+	p.round = true
 	p.move(cx+rx, cy)
 	p.cubic(cx+rx, cy+ky, cx+kx, cy+ry, cx, cy+ry)
 	p.cubic(cx-kx, cy+ry, cx-rx, cy+ky, cx-rx, cy)
@@ -142,6 +143,7 @@ func (p *pen) svgRect(x, y, w, h, rx, ry float64) {
 		return
 	}
 	kx, ky := rx*(1-kappa), ry*(1-kappa)
+	p.round = true
 	p.move(x+rx, y)
 	p.line(x+w-rx, y)
 	p.cubic(x+w-kx, y, x+w, y+ky, x+w, y+ry)

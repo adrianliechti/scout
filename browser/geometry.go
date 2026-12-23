@@ -40,17 +40,11 @@ func hasDoctype(doc *html.Node) bool {
 // in px of the unzoomed element, as are the values of clientRect.
 func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	b := c.lyBox(n)
-	if b == nil {
-		return 0, 0, 0, 0
+	if b == nil || isTag(n, "wbr") || isTag(n, "br") {
+		return 0, 0, 0, 0 // (line breaks have no box in Chrome)
 	}
 	t := c.layoutTree()
-	br := t.BoundingRect(n)
-	w, h = br.W, br.H
-	first := b.BorderBox()
-	if b.IsInline() && len(b.Frags) > 0 {
-		first = b.Frags[0].Rect
-	}
-	x, y = first.X, first.Y
+	x, y, w, h = t.OffsetRect(n)
 	// undo the scrolling of ancestor scroll containers up to the
 	// offsetParent: offsets do not change with scrolling
 	p := c.cssOffsetParent(n)
@@ -544,11 +538,17 @@ func (c *Context) installElementGeometry(elem *class) {
 	elem.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		c.cssAnimCatchUp(n, true)
+		if isTag(n, "wbr") {
+			return c.domRect(rect{}), nil // (as in Chrome: it is text, not a box)
+		}
 		return c.domRect(c.box(n)), nil
 	})
 	elem.method("getClientRects", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		c.cssAnimCatchUp(n, true)
+		if isTag(n, "wbr") {
+			return c.rectList(nil), nil
+		}
 		return c.rectList(c.clientRects(n)), nil
 	})
 	elem.method("checkVisibility", func(call *js.Call) (js.Value, error) {

@@ -1,0 +1,149 @@
+7	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,6,95,11 / 107.5,0,4,33 33
+15	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,6,95,11 / 107.5,0,4,33 33
+23	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,6,95,11 / 107.5,0,4,33 40
+25	 x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,3,22.3,17 / 16.9,6.8,5.3,11 24.84375
+26	 x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,3,34.7,17 / 16.9,-5.2,17.8,36 24.84375
+28	 <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:top;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,7.9,15.8,12 / 18.2,0,4,30 57
+30	 x<i style="vertical-align:middle;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3.8,11.6,17 / 8,16,8,17 50
+31	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,6,95,11 / 107.5,0,4,33 33
+38	 x<i style="vertical-align:super;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3,11.6,17 / 8,16,8,17 50
+39	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,6,95,11 / 107.5,0,4,33 46.328125
+46	 x<i style="vertical-align:text-top;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,6,11.6,17 / 8,16,8,17 50
+47	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,6,95,11 / 107.5,3,4,33 36
+54	 x<i style="vertical-align:text-bottom;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3,11.6,17 / 8,16,8,17 50
+55	 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,6,95,11 / 107.5,0,4,33 37
+63	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,15,95,11 / 107.5,0,4,33 33
+71	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,15,95,11 / 107.5,0,4,33 33
+79	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,22,95,11 / 107.5,0,4,33 40
+81	 x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,3,22.3,17 / 16.9,6.8,5.3,11 24.84375
+82	 x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,3,34.7,17 / 16.9,-5.2,17.8,36 24.84375
+84	 <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:bottom;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,34.9,15.8,12 / 18.2,27,4,30 57
+86	 x<i style="vertical-align:middle;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,29,11.6,17 / 8,16,8,17 50
+87	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,15,95,11 / 107.5,0,4,33 33
+94	 x<i style="vertical-align:super;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,22.7,11.6,17 / 8,16,8,17 50
+95	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,28.3,95,11 / 107.5,0,4,33 46.328125
+102	 x<i style="vertical-align:text-top;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,29,11.6,17 / 8,16,8,17 50
+103	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,18,95,11 / 107.5,3,4,33 36
+110	 x<i style="vertical-align:text-bottom;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,25,11.6,17 / 8,16,8,17 50
+111	 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,19,95,11 / 107.5,0,4,33 37
+127	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 57
+135	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 57
+143	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 64
+145	width:60px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,3,22.3,17 / 16.9,6.8,5.3,11 24.84375
+146	width:60px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,3,34.7,17 / 16.9,-5.2,17.8,36 24.84375
+148	width:60px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:top;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,7.9,15.8,12 / 18.2,0,4,30 57
+150	width:60px x<i style="vertical-align:middle;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3.8,11.6,17 / 8,16,8,17 50
+151	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 57
+158	width:60px x<i style="vertical-align:super;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3,11.6,17 / 8,16,8,17 50
+159	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 70.328125
+166	width:60px x<i style="vertical-align:text-top;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,6,11.6,17 / 8,16,8,17 50
+167	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,27,4,33 60
+174	width:60px x<i style="vertical-align:text-bottom;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,3,11.6,17 / 8,16,8,17 50
+175	width:60px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,6,58.2,11 0,30,34.2,11 / 46.6,24,4,33 61
+183	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,6,58.2,11 0,39,34.2,11 / 46.6,24,4,33 57
+191	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,6,58.2,11 0,39,34.2,11 / 46.6,24,4,33 57
+199	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,6,58.2,11 0,46,34.2,11 / 46.6,24,4,33 64
+201	width:60px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,3,22.3,17 / 16.9,6.8,5.3,11 24.84375
+202	width:60px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,3,34.7,17 / 16.9,-5.2,17.8,36 24.84375
+204	width:60px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:bottom;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,34.9,15.8,12 / 18.2,27,4,30 57
+206	width:60px x<i style="vertical-align:middle;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,29,11.6,17 / 8,16,8,17 50
+207	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,6,58.2,11 0,39,34.2,11 / 46.6,24,4,33 57
+214	width:60px x<i style="vertical-align:super;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,22.7,11.6,17 / 8,16,8,17 50
+215	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,6,58.2,11 0,52.3,34.2,11 / 46.6,24,4,33 70.328125
+222	width:60px x<i style="vertical-align:text-top;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,29,11.6,17 / 8,16,8,17 50
+223	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,6,58.2,11 0,42,34.2,11 / 46.6,27,4,33 60
+230	width:60px x<i style="vertical-align:text-bottom;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,25,11.6,17 / 8,16,8,17 50
+231	width:60px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,6,58.2,11 0,43,34.2,11 / 46.6,24,4,33 61
+247	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,40,4,33 80
+255	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,47,4,33 80
+263	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,40,4,33 88
+265	width:60px;line-height:40px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,11,22.3,17 / 16.9,14.8,5.3,11 40.84375
+266	width:60px;line-height:40px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,11,34.7,17 / 16.9,2.8,17.8,36 40.84375
+267	width:60px;line-height:40px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 8,11,12.9,17 / 16.9,0.8,4,40 40.84375
+268	width:60px;line-height:40px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:top;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,14,15.8,12 / 18.2,6.1,4,30 65
+270	width:60px;line-height:40px x<i style="vertical-align:middle;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,11.8,11.6,17 / 8,16,8,17 50
+271	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,44.3,4,33 80
+278	width:60px;line-height:40px x<i style="vertical-align:super;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,11,11.6,17 / 8,16,8,17 50
+279	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,40,4,33 94.328125
+286	width:60px;line-height:40px x<i style="vertical-align:text-top;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,22,11.6,17 / 8,16,8,17 51
+287	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,51,4,33 84
+294	width:60px;line-height:40px x<i style="vertical-align:text-bottom;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 8,11,11.6,17 / 8,16,8,17 52
+295	width:60px;line-height:40px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,40,4,33 85
+303	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,40,4,33 80
+311	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,47,4,33 80
+319	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 0,14,58.2,11 0,62,34.2,11 / 46.6,40,4,33 88
+321	width:60px;line-height:40px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 8,11,22.3,17 / 16.9,14.8,5.3,11 40.84375
+322	width:60px;line-height:40px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 8,11,34.7,17 / 16.9,2.8,17.8,36 40.84375
+323	width:60px;line-height:40px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 8,11,12.9,17 / 16.9,0.8,4,40 40.84375
+324	width:60px;line-height:40px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:bottom;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 12,39,15.8,12 / 18.2,31.1,4,30 65
+326	width:60px;line-height:40px x<i style="vertical-align:middle;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,21,11.6,17 / 8,16,8,17 50
+327	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,14,58.2,11 0,54,34.2,11 / 46.6,44.3,4,33 80
+334	width:60px;line-height:40px x<i style="vertical-align:super;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,14.7,11.6,17 / 8,16,8,17 50
+335	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 0,14,58.2,11 0,68.3,34.2,11 / 46.6,40,4,33 94.328125
+342	width:60px;line-height:40px x<i style="vertical-align:text-top;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,22,11.6,17 / 8,17,8,17 51
+343	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 0,14,58.2,11 0,58,34.2,11 / 46.6,51,4,33 84
+350	width:60px;line-height:40px x<i style="vertical-align:text-bottom;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 8,11,11.6,17 / 8,18,8,17 52
+351	width:60px;line-height:40px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 0,14,58.2,11 0,59,34.2,11 / 46.6,40,4,33 85
+363	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:top;"></u></i> => 179.1,3,12.9,17 / 179.1,0,4,40 40
+367	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 92.5,6,95,11 / 88.5,0,4,33 33
+371	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:bottom;"></u></i> => 179.1,19,12.9,17 / 179.1,0,4,40 40
+375	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 92.5,6,95,11 / 88.5,0,4,33 33
+379	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:baseline;"></u></i> => 179.1,26,12.9,17 / 179.1,0,4,40 47
+383	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 92.5,6,95,11 / 88.5,0,4,33 40
+385	direction:rtl;width:200px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 177.8,3,22.3,17 / 186.7,6.8,5.3,11 24.84375
+386	direction:rtl;width:200px x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 165.3,3,34.7,17 / 174.2,-5.2,17.8,36 24.84375
+387	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 179.1,10.2,12.9,17 / 179.1,0,4,40 40
+388	direction:rtl;width:200px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:top;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 196,0,4,50 / 172.2,7.9,15.8,12 / 178.4,0,4,30 57
+390	direction:rtl;width:200px x<i style="vertical-align:middle;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 188.4,3.8,11.6,17 / 188.4,16,8,17 50
+391	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 92.5,6,95,11 / 88.5,0,4,33 33
+395	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:super;"></u></i> => 179.1,32.3,12.9,17 / 179.1,0,4,40 53.328125
+398	direction:rtl;width:200px x<i style="vertical-align:super;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 188.4,3,11.6,17 / 188.4,16,8,17 50
+399	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 92.5,6,95,11 / 88.5,0,4,33 46.328125
+403	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:text-top;"></u></i> => 179.1,3,12.9,17 / 179.1,3,4,40 43
+406	direction:rtl;width:200px x<i style="vertical-align:text-top;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 188.4,6,11.6,17 / 188.4,16,8,17 50
+407	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 92.5,6,95,11 / 88.5,3,4,33 36
+411	direction:rtl;width:200px x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:text-bottom;"></u></i> => 179.1,23,12.9,17 / 179.1,0,4,40 44
+414	direction:rtl;width:200px x<i style="vertical-align:text-bottom;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 188.4,3,11.6,17 / 188.4,16,8,17 50
+415	direction:rtl;width:200px <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 92.5,6,95,11 / 88.5,0,4,33 37
+419	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:top;"></u></i> => 179.1,3,12.9,17 / 179.1,0,4,40 40
+423	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:top;"></u> => 92.5,15,95,11 / 88.5,0,4,33 33
+427	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:bottom;"></u></i> => 179.1,19,12.9,17 / 179.1,0,4,40 40
+431	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:bottom;"></u> => 92.5,15,95,11 / 88.5,0,4,33 33
+435	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:baseline;"></u></i> => 179.1,26,12.9,17 / 179.1,0,4,40 47
+439	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:baseline;"></u> => 92.5,22,95,11 / 88.5,0,4,33 40
+441	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 177.8,3,22.3,17 / 186.7,6.8,5.3,11 24.84375
+442	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 165.3,3,34.7,17 / 174.2,-5.2,17.8,36 24.84375
+443	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 179.1,10.2,12.9,17 / 179.1,0,4,40 40
+444	direction:rtl;width:200px <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:bottom;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 196,0,4,50 / 172.2,34.9,15.8,12 / 178.4,27,4,30 57
+446	direction:rtl;width:200px x<i style="vertical-align:middle;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 188.4,29,11.6,17 / 188.4,16,8,17 50
+447	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 92.5,15,95,11 / 88.5,0,4,33 33
+451	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:super;"></u></i> => 179.1,32.3,12.9,17 / 179.1,0,4,40 53.328125
+454	direction:rtl;width:200px x<i style="vertical-align:super;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 188.4,22.7,11.6,17 / 188.4,16,8,17 50
+455	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:super;"></u> => 92.5,28.3,95,11 / 88.5,0,4,33 46.328125
+459	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:text-top;"></u></i> => 179.1,3,12.9,17 / 179.1,3,4,40 43
+462	direction:rtl;width:200px x<i style="vertical-align:text-top;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 188.4,29,11.6,17 / 188.4,16,8,17 50
+463	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-top;"></u> => 92.5,18,95,11 / 88.5,3,4,33 36
+467	direction:rtl;width:200px x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:text-bottom;"></u></i> => 179.1,23,12.9,17 / 179.1,0,4,40 44
+470	direction:rtl;width:200px x<i style="vertical-align:text-bottom;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 188.4,25,11.6,17 / 188.4,16,8,17 50
+471	direction:rtl;width:200px <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:text-bottom;"></u> => 92.5,19,95,11 / 88.5,0,4,33 37
+479	direction:rtl;width:200px x<i style="vertical-align:top;"><b style="position:absolute">k</b>a</i> => 191.1,3,8.9,17 / 182.2,0,8.9,24 24
+505	font-size:30px;line-height:1 x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 15,-2,41.7,33 / 31.7,7.2,10,20 30
+506	font-size:30px;line-height:1 x<i style="vertical-align:top;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 15,10.8,65.1,33 / 31.7,-4,33.4,67 60
+507	font-size:30px;line-height:1 x<i style="vertical-align:top;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 15,0.8,20.7,33 / 31.7,0,4,40 40
+508	font-size:30px;line-height:1 <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:top;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 19,1.4,26.2,23 / 30.7,0,4,30 55
+510	font-size:30px;line-height:1 x<i style="vertical-align:middle;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 15,0.2,21.7,33 / 15,8,15,33 50
+511	font-size:30px;line-height:1 <i style="vertical-align:top;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,-1,178.1,20 / 201.5,0.7,4,33 33.71875
+512	font-size:30px;line-height:1 <i style="vertical-align:top;padding:5px;border:1px solid;background:red">k</i><u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,-8,27,45 / 27,0.7,4,33 33.71875
+518	font-size:30px;line-height:1 x<i style="vertical-align:super;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 15,-2,21.7,33 / 15,8,15,33 50
+526	font-size:30px;line-height:1 x<i style="vertical-align:text-top;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 15,-2,21.7,33 / 15,8,15,33 50
+534	font-size:30px;line-height:1 x<i style="vertical-align:text-bottom;"><i style="vertical-align:top;line-height:50px">k</i>j</i> => 15,-1,21.7,33 / 15,8,15,33 50
+561	font-size:30px;line-height:1 x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:60%">b</i>c</i> => 15,-2,41.7,33 / 31.7,7.2,10,20 30
+562	font-size:30px;line-height:1 x<i style="vertical-align:bottom;">a<i style="vertical-align:middle;font-size:200%">b</i>c</i> => 15,10.8,65.1,33 / 31.7,-4,33.4,67 60
+563	font-size:30px;line-height:1 x<i style="vertical-align:bottom;">a<u style="display:inline-block;width:4px;height:40px;vertical-align:middle;"></u></i> => 15,0.8,20.7,33 / 31.7,0,4,40 40
+564	font-size:30px;line-height:1 <u style="display:inline-block;width:4px;height:50px;vertical-align:baseline;"></u>x<i style="vertical-align:bottom;font-size:70%">a<u style="display:inline-block;width:4px;height:30px;vertical-align:middle;"></u>k</i>x => 0,0,4,50 / 19,26.4,26.2,23 / 30.7,25,4,30 55
+566	font-size:30px;line-height:1 x<i style="vertical-align:middle;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 15,18,21.7,33 / 15,8,15,33 50
+567	font-size:30px;line-height:1 <i style="vertical-align:bottom;font-size:60%">one two three four five</i> x<u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,14.7,178.1,20 / 201.5,0.7,4,33 33.71875
+568	font-size:30px;line-height:1 <i style="vertical-align:bottom;padding:5px;border:1px solid;background:red">k</i><u style="display:inline-block;width:4px;height:33px;vertical-align:middle;"></u> => 0,-4.3,27,45 / 27,0.7,4,33 33.71875
+574	font-size:30px;line-height:1 x<i style="vertical-align:super;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 15,7,21.7,33 / 15,8,15,33 50
+582	font-size:30px;line-height:1 x<i style="vertical-align:text-top;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 15,16,21.7,33 / 15,8,15,33 50
+590	font-size:30px;line-height:1 x<i style="vertical-align:text-bottom;"><i style="vertical-align:bottom;line-height:50px">k</i>j</i> => 15,18,21.7,33 / 15,8,15,33 50

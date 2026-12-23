@@ -45,6 +45,9 @@ const maxCachedOutlines = 4096
 // Outline returns the outline of glyph g (nil for an empty glyph, such as
 // a space). The segments are shared: callers must not change them.
 func (f *Font) Outline(g uint16) []Segment {
+	if f.base != nil {
+		f = f.base
+	}
 	f.load()
 	c := &f.glyphs
 	c.mu.Lock()

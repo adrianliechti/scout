@@ -4,7 +4,7 @@
 # The late globals are those that N.global gives files that run before the one that defines them.
 late Worker XMLSerializer getComputedStyle matchMedia
 file polyfill.js
-reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa encodeURIComponent parseInt setTimeout
+reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa setTimeout
 lazy webcrypto.js
 reads Array ArrayBuffer DOMException JSON Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap
 window Crypto:wc SubtleCrypto:wc CryptoKey:wc crypto:aec
@@ -86,7 +86,7 @@ reads Attr DOMException DOMImplementation Document Node Object Set String Symbol
 file cssom.js
 reads Array ArrayBuffer DOMException Event EventTarget Math Object Promise Set String Symbol TypeError Uint8Array WeakMap WeakRef WeakSet
 lazy svg.js
-reads Array CSSStyleDeclaration DOMException DOMMatrix DOMPoint Element Map Math Number Object SVGElement SVGGradientElement SVGGraphicsElement SVGMarkerElement SVGSVGElement SVGTextContentElement SVGTextPathElement Set String Symbol TypeError WeakMap getComputedStyle parseFloat
+reads Array DOMException DOMMatrix DOMPoint Element Map Math Number Object SVGElement SVGGradientElement SVGGraphicsElement SVGMarkerElement SVGSVGElement SVGTextContentElement SVGTextPathElement String Symbol TypeError WeakMap getComputedStyle parseFloat
 window SVGPointList:wc SVGTransformList:wc SVGLengthList:wc SVGNumberList:wc SVGStringList:wc SVGAnimatedTransformList:wc SVGAnimatedLengthList:wc SVGAnimatedNumberList:wc SVGLength:wc SVGAnimatedLength:wc SVGAngle:wc SVGNumber:wc SVGAnimatedNumber:wc SVGAnimatedEnumeration:wc SVGAnimatedString:wc SVGRect:wc SVGAnimatedRect:wc SVGPreserveAspectRatio:wc SVGAnimatedPreserveAspectRatio:wc SVGTransform:wc SVGUnitTypes:wc SVGPoint:wc SVGMatrix:wc
 SVGTextContentElement LENGTHADJUST_UNKNOWN:e LENGTHADJUST_SPACING:e LENGTHADJUST_SPACINGANDGLYPHS:e
 SVGTextPathElement TEXTPATH_METHODTYPE_UNKNOWN:e TEXTPATH_METHODTYPE_ALIGN:e TEXTPATH_METHODTYPE_STRETCH:e TEXTPATH_SPACINGTYPE_UNKNOWN:e TEXTPATH_SPACINGTYPE_AUTO:e TEXTPATH_SPACINGTYPE_EXACT:e

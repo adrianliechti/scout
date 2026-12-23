@@ -248,6 +248,15 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
+		if isTag(n, "input") {
+			for _, p := range [...]string{fileButton, layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch} {
+				k := cssStyleKey{n, p}
+				if e, ok := ly.pseudo[k]; ok {
+					oldPseudo[k] = e
+					delete(ly.pseudo, k)
+				}
+			}
+		}
 		if ly.backdrops {
 			k := cssStyleKey{n, "backdrop"}
 			if e, ok := ly.pseudo[k]; ok {
@@ -256,8 +265,20 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
+	self := map[*html.Node]bool{} // the nodes whose boxes are built anew
 	for _, n := range dropped {
 		move(n)
+		if r := c.lyDrawnIn(n); r != nil {
+			self[r] = true // (its drawing may move the HTML it shows)
+		}
+	}
+	for n := range ly.drawn {
+		switch {
+		case !c.isConnected(n):
+			delete(ly.drawn, n)
+		case all:
+			self[n] = true
+		}
 	}
 	// controls look otherwise under the mouse
 	for _, pair := range [...][2]*html.Node{{last.key.hovered, st.cacheKey.hovered}, {last.key.pressed, st.cacheKey.pressed}} {
@@ -270,8 +291,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
-	// self: the nodes whose boxes are built anew
-	self := map[*html.Node]bool{}
 	// a control or image is styled again when what it shows may change
 	stateful := func(n *html.Node) {
 		for p := n; p != nil; p = p.Parent {
@@ -338,13 +357,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		// elements whose text it sets take their new fonts, and those
 		// elements are laid out again (classify)
 		for n, e := range ly.styles {
-			if nl := s.refont(e.ls); nl != e.ls {
+			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				old[n] = e
 				ly.styles[n] = lyEntry{e.es, nl}
 			}
 		}
 		for k, e := range ly.pseudo {
-			if nl := s.refont(e.ls); nl != e.ls {
+			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				oldPseudo[k] = e
 				ly.pseudo[k] = lyEntry{e.es, nl}
 			}

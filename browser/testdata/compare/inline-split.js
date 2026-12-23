@@ -1,0 +1,1 @@
+(() => { const r = v => Math.round(v * 10) / 10, R = q => [q.x, q.y, q.width, q.height].map(r).join(' '); return [...document.querySelectorAll('[id]')].map(e => e.id + ' ' + [...e.getClientRects()].map(R).join(' | ') + ' = ' + R(e.getBoundingClientRect()) + ' off ' + [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]).join('\n'); })()

@@ -3,6 +3,9 @@ package layout
 import (
 	"math"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/layout/font"
@@ -33,9 +36,58 @@ type item struct {
 	segs   []seg
 	m      *fmetrics
 	parent int // the enclosing iOpen item, -1 for the container
-	shift  float64
-	a, d   float64 // line-height box of an inline box
-	edge   float64 // iOpen, iClose: the inline box's start or end edges
+	// iOpen: the distance of its baseline from the line's. For one in an
+	// aligned subtree (valign.go) it is set anew for each line; rel is that
+	// from the subtree's baseline and root the subtree's box, -1: none.
+	shift, rel float64
+	root       int
+	sub        int     // iOpen: the subtree's index on the line, if it is its root
+	a, d       float64 // line-height box of an inline box
+	edge       float64 // iOpen, iClose: the inline box's start or end edges
+	breaks     bool    // iText, iAtomic: the text allows a line break before it
+	joins      bool    // iText: it goes on with the character before it
+	ctx        font.Context
+}
+
+// context returns the context of the text from from to to of a text item.
+func (it *item) context(from, to int) font.Context {
+	c := it.ctx
+	if from > 0 {
+		c = c.After(it.text[:from])
+	}
+	return c.Before(it.text[to:], it.ctx)
+}
+
+// setContexts gives the text items the context they have in each other:
+// text joins across the edges of inline boxes, not across objects.
+func (d *ifcData) setContexts() {
+	var ctx font.Context
+	for i := range d.items {
+		switch it := &d.items[i]; it.kind {
+		case iText:
+			it.ctx = ctx
+			ctx = ctx.After(it.text)
+		case iOpen, iClose:
+		default:
+			ctx = ctx.After("\ufffc")
+		}
+	}
+	ctx = 0
+	for i := len(d.items) - 1; i >= 0; i-- {
+		switch it := &d.items[i]; it.kind {
+		case iText:
+			it.ctx = it.ctx.Before("", ctx)
+			ctx = font.Context(0).Before(it.text, ctx)
+			if it.ctx.Joins() || it.box.Style.LetterSpacing != 0 && it.ctx.Cursive() {
+				// (the box's text is measured without it)
+				it.segs = slices.Clone(it.segs)
+				measureSegs(it.text, it.segs, it.m, it.box.Style, it.ctx)
+			}
+		case iOpen, iClose:
+		default:
+			ctx = 0
+		}
+	}
 }
 
 type atom struct {
@@ -46,9 +98,30 @@ type atom struct {
 	w, sw       float64
 	fa, fd      float64 // text: its fallback fonts' ascent and descent (seg)
 	spaces      int
+	hyphen      float64 // text: the width of the hyphen when the line breaks after it
 	brk, forced bool
 	brkBefore   bool
-	level       uint8 // bidi embedding level (bidi.go)
+	any         bool    // a line may break after it where it would overflow (splits)
+	tabs        bool    // text: its spaces are tabs, whose width depends on their place (tabs.go)
+	kern        float32 // text: the part of w that kerns it with the text before (seg)
+	tail        float32 // text: the part of w that kerns it with the space (seg) or element (kernAcross) after
+	level       uint8   // bidi embedding level (bidi.go)
+}
+
+// unkerned returns the width of a text atom that starts a line: its first
+// glyph kerns with nothing.
+func (a *atom) unkerned() float64 {
+	if a.kern == 0 {
+		return a.w
+	}
+	return snapWidth(a.w - float64(a.kern))
+}
+
+// floatMark is what to restore to take a float a line placed back: the
+// atom it is, the floats and the line's before it, and their top.
+type floatMark struct {
+	atom, floats, placed int
+	top                  float64
 }
 
 type ifcData struct {
@@ -59,6 +132,8 @@ type ifcData struct {
 	ruby  bool  // has ruby columns (ruby.go)
 	// emphasis: has text with emphasis marks (emphasis.go)
 	emphasis bool
+	hyphens  bool // has text whose words are hyphenated (hyphen.go)
+	floats   bool // has floats
 }
 
 // prepareInline collects the inline content of b, the inline boxes'
@@ -67,7 +142,7 @@ type ifcData struct {
 // changes no box, as their current layout may be one the cache keeps.
 func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 	d := &ifcData{emphasis: b.Style.Emphasis != ""}
-	prevSpace := true
+	before := lineStart
 	rootM := lc.metrics(b.Style)
 	var walk func(p *Box, parent int)
 	walk = func(p *Box, parent int) {
@@ -78,18 +153,20 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				if layout {
 					ch.Frags = ch.Frags[:0]
 				}
-				td := lc.prepared(ch, &prevSpace)
+				td := lc.prepared(ch, &before)
 				if len(td.segs) == 0 {
 					continue
 				}
-				d.items = append(d.items, item{kind: iText, box: ch, text: td.out, segs: td.segs, m: td.m, parent: parent})
+				d.items = append(d.items, item{kind: iText, box: ch, text: td.out, segs: td.segs, m: td.m, parent: parent, breaks: td.breaks,
+					joins: joinsPrevious(td.out)})
 				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
+				d.hyphens = d.hyphens || ch.Style.Hyphens != nil && ch.Style.WhiteSpace.wraps()
 			case ch.kind == kBreak:
 				if layout {
 					ch.Frags = ch.Frags[:0]
 				}
 				d.items = append(d.items, item{kind: iBreak, box: ch, m: lc.metrics(ch.Style), parent: parent})
-				prevSpace = true
+				before = lineStart
 			case ch.kind == kInline:
 				if layout {
 					ch.Frags = ch.Frags[:0]
@@ -99,24 +176,30 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				m := lc.metrics(ch.Style)
 				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
 				open := len(d.items)
-				it := item{kind: iOpen, box: ch, m: m, parent: parent, edge: start}
+				it := item{kind: iOpen, box: ch, m: m, parent: parent, edge: start, root: -1}
 				it.a, it.d = m.leading()
-				pm := rootM
-				if parent >= 0 {
-					pm = d.items[parent].m
-					it.shift = d.items[parent].shift
+				if va := ch.Style.VerticalAlign; va == VATop || va == VABottom {
+					it.root = open
+				} else {
+					pm := rootM
+					if parent >= 0 {
+						pm = d.items[parent].m
+						it.rel, it.root = d.items[parent].rel, d.items[parent].root
+					}
+					it.rel += vshift(ch.Style, pm, it.a, it.d, m.lh)
 				}
-				it.shift += vshift(ch.Style, pm, it.a, it.d, m.lh)
+				it.shift = it.rel
 				d.items = append(d.items, it)
 				walk(ch, open)
 				d.items = append(d.items, item{kind: iClose, box: ch, m: m, parent: open, edge: end})
 			case ch.isOutOfFlow():
 				d.items = append(d.items, item{kind: iAbs, box: ch, parent: parent})
 			case ch.Style.Float != FloatNone:
+				d.floats = true
 				d.items = append(d.items, item{kind: iFloat, box: ch, parent: parent})
 			default:
-				d.items = append(d.items, item{kind: iAtomic, box: ch, parent: parent})
-				prevSpace = false
+				before.space = false
+				d.items = append(d.items, item{kind: iAtomic, box: ch, parent: parent, breaks: before.object(ch)})
 				d.ruby = d.ruby || ch.kind == kRubyCol
 				// (Chrome sets the emphasis marks of an atomic inline's own
 				// style beside its line box: lineContent)
@@ -125,41 +208,89 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 		}
 	}
 	walk(b, -1)
+	d.setContexts()
 	n := 0
 	for i := range d.items {
 		n += max(len(d.items[i].segs), 1)
 	}
 	d.atoms = make([]atom, 0, n)
+	// Between two items a line breaks where their text allows it and the
+	// first or a box between them that the second isn't in wraps; the
+	// spaces the first ends with have to be its own to wrap.
+	last, wraps := -1, false // the atom of the text or object before
+	split := false           // the same for a break of a word that overflows
+	set := -1                // the text item before that the next one is set with
+	between := func(it *item) {
+		if last < 0 {
+			return
+		}
+		a := &d.atoms[last]
+		if a.kind == iAtomic && d.items[a.it].box.kind != kRubyCol {
+			a.brk = wraps // (a line may always break after one)
+			return
+		}
+		if a.sw > 0 || a.spaces > 0 {
+			wraps = d.items[a.it].box.Style.WhiteSpace.wraps()
+		}
+		a.brk = it.breaks && wraps
+		a.any = split && !it.joins
+	}
 	for i := range d.items {
 		it := &d.items[i]
 		switch it.kind {
 		case iText:
+			between(it)
+			if set >= 0 {
+				if k := kernAcross(&d.items[set], it); k != 0 {
+					a, end := &d.atoms[last], d.items[set].box.text.end
+					k = snapWidth(end+k) - snapWidth(end)
+					if a.sw > 0 {
+						a.sw = max(0, a.sw+k)
+					} else {
+						a.w, a.tail = max(0, a.w+k), float32(k)
+					}
+				}
+			}
+			set = i
 			for _, s := range it.segs {
 				d.atoms = append(d.atoms, atom{kind: iText, it: i, ts: s.start, twe: s.wordEnd, te: s.end,
 					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, fa: s.fa, fd: s.fd, spaces: s.spaces,
-					brk: s.brk, forced: s.forced})
+					brk: s.brk, forced: s.forced, kern: s.kern, tail: s.tail, tabs: s.tabs})
+			}
+			last, wraps, split = len(d.atoms)-1, it.box.Style.WhiteSpace.wraps(), it.box.Style.splits()
+			if strings.Contains(it.text, softHyphen) {
+				for k := len(d.atoms) - len(it.segs); k < len(d.atoms); k++ {
+					d.atoms[k].hyphen = lc.hyphenWidth(it.text[d.atoms[k].ts:d.atoms[k].twe], it.box.Style)
+				}
+			}
+			if d.atoms[last].forced {
+				last, set = -1, -1
 			}
 		case iOpen, iClose:
-			a := atom{kind: it.kind, it: i, w: it.edge}
-			if it.kind == iOpen && it.box.isRuby() && len(it.box.Children) > 0 && it.box.Children[0].kind == kRubyCol &&
-				it.box.Style.WhiteSpace.wraps() {
-				// a line may break before a ruby whose base allows it
-				a.brkBefore, _ = rubyBreaks(it.box.Children[0])
+			if it.edge != 0 || it.box.Style.VerticalAlign != VABaseline || isolates(it.box) {
+				set = -1
 			}
-			d.atoms = append(d.atoms, a)
+			if it.kind == iClose && it.box.Parent != nil {
+				if ps := it.box.Parent.Style; ps.WhiteSpace.wraps() && !wraps {
+					wraps, split = true, ps.splits()
+				}
+			}
+			d.atoms = append(d.atoms, atom{kind: it.kind, it: i, w: it.edge})
 		case iAtomic:
 			ws := it.box.Style.WhiteSpace
 			if it.box.Parent != nil {
 				ws = it.box.Parent.Style.WhiteSpace
 			}
-			before, after := ws.wraps(), ws.wraps()
-			if it.box.kind == kRubyCol && before {
-				before, after = rubyBreaks(it.box)
-			}
-			d.atoms = append(d.atoms, atom{kind: iAtomic, it: i, brk: after, brkBefore: before})
+			between(it)
+			last, set = len(d.atoms), -1
+			wraps, split = ws.wraps(), false
+			brk := wraps && it.box.kind != kRubyCol
+			d.atoms = append(d.atoms, atom{kind: iAtomic, it: i, brk: brk, brkBefore: brk})
 		case iBreak:
 			d.atoms = append(d.atoms, atom{kind: iBreak, it: i, forced: true})
+			last, set = -1, -1
 		default:
+			set = -1
 			d.atoms = append(d.atoms, atom{kind: it.kind, it: i})
 		}
 	}
@@ -167,23 +298,42 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 	return d
 }
 
+// isolates reports whether the text of inline box b is set apart from
+// that around it: unicode-bidi isolates that of <bdi> and dir.
+func isolates(b *Box) bool {
+	n := b.Node
+	if n == nil {
+		return false
+	}
+	if n.Data == "bdi" {
+		return true
+	}
+	for i := range n.Attr {
+		if n.Attr[i].Key == "dir" {
+			return true
+		}
+	}
+	return false
+}
+
 // vshift returns the baseline offset (down positive) of a box from its
 // parent's baseline for its vertical-align; a and d are the box's ascent
 // and descent for alignment, lh its line-height.
 func vshift(st *Style, pm *fmetrics, a, d, lh float64) float64 {
+	cut := func(x float64) float64 { return math.Trunc(x*64) / 64 } // (Chrome's rounding)
 	switch st.VerticalAlign {
 	case VASub:
-		return snap(pm.size/5 + 1)
+		return cut(snap(pm.size)/5) + 1
 	case VASuper:
-		return -snap(pm.size/3 + 1)
+		return -cut(snap(pm.size)/3) - 1
 	case VATextTop:
 		return a - pm.asc
 	case VATextBottom:
 		return pm.desc - d
 	case VAMiddle:
-		return -pm.xh/2 - (d-a)/2
+		return cut((a-d)/2) - snap(pm.xh/2)
 	case VALength:
-		return -st.VerticalLen.Or(lh, 0)
+		return -cut(st.VerticalLen.Or(lh, 0))
 	}
 	return 0
 }
@@ -232,140 +382,101 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	st := b.Style
 	rootM := lc.metrics(st)
 	rootA, rootD := rootM.leading()
-	indent := st.TextIndent.Or(cw, 0)
+	textIndent := st.TextIndent.Or(cw, 0)
+	broken := false // the line follows a forced break
 	y := 0.0
 	var pendingFloats []int
 	var placed []int // the float items a try at the current line placed
-	var stack []int  // open items at the line start
+	var undo []floatMark
+	var stack []int // open items at the line start
 	var rs annotLines
 	atoms := d.atoms
+	count := 0 // the atoms before the line is broken
 	firstLine := true
 	wraps := st.WhiteSpace.wraps()
 	b.hasBaseline, b.hasFirstBL = false, false
-	for start := 0; start < len(atoms); {
-		lineH := rootM.lh
-		var saved []atom // d.atoms before a try at this line split one of them
-		var left, availW float64
-		var end int
-		var ext lineExtent
-		for {
-			l, r := f.avail(cy+y, cy+y+lineH, cx, cx+cw)
+	// the line: its height as taken, its left end and width, from l to r, and
+	// whether no float narrows it but those in it
+	var lineH, left, availW, l, r float64
+	var whole bool
+	br := breaker{lc: lc, d: d}
+	if st.TextWrap != TextWrapAuto {
+		br.choose = func() {
+			br.chosen = lc.chooseLines(d, st, textIndent, func(line int) (left, right float64) {
+				y := cy + float64(line)*rootM.lh
+				l, r := f.avail(y, y+rootM.lh, cx, cx+cw)
+				return l - cx, r - cx
+			})
+			atoms = d.atoms
+			count = len(atoms)
+		}
+	}
+	if d.floats {
+		br.float = func(j int, x, trail float64, content bool) {
+			it := atoms[j].it
+			if slices.Contains(placed, it) {
+				return // an earlier try at this line placed it
+			}
+			fb := d.items[it].box
+			lc.layout(fb, cons{cbW: cw, cbH: lc.childCbH(b, fb, cbH), w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
+			// It goes below the line when there is no room left, or
+			// it has to clear or stay below floats that end or start
+			// further down.
+			fits := x-trail+fb.W+fb.mH() <= availW+lineFit && len(pendingFloats) == 0 && f.top <= cy+y
+			if fits && fb.Style.Clear != ClearNone {
+				cl, ok := f.clearY(fb.Style.Clear)
+				fits = !ok || cl <= cy+y
+			}
+			if !fits && content {
+				pendingFloats = append(pendingFloats, it)
+				return
+			}
+			undo = append(undo, floatMark{j, len(f.list), len(placed), f.top})
+			lc.placeFloat(fb, cw, lc.childCbH(b, fb, cbH), f, cx, cy+y, ox, oy, cx, cy)
+			placed = append(placed, it)
+			l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
 			left, availW = l-cx, r-l
-			x := 0.0
-			if firstLine {
-				x = indent
+			br.w, br.keep = availW, l > cx || r < cx+cw
+			whole = whole && (content || l <= cx && r >= cx+cw)
+		}
+	}
+	for start := 0; start < len(atoms); {
+		lineH = rootM.lh
+		var end int
+		br.saved = nil
+		count = len(atoms)
+		var ext lineExtent
+		indent := 0.0
+		if (firstLine || broken && st.IndentEachLine) != st.IndentHanging {
+			indent = textIndent
+		}
+		for {
+			l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
+			left, availW = l-cx, r-l
+			whole = l <= cx && r >= cx+cw // no float narrows the line, but those in it
+			br.w, br.keep = availW, !whole
+			end = br.next(start, indent)
+			atoms = d.atoms
+			// a float in the word that goes to the next line goes there
+			// too, not one right at the break
+			next := end
+			for next < len(atoms) && (atoms[next].kind == iFloat || atoms[next].kind == iAbs) {
+				next++
 			}
-			x0 := x
-			end = len(atoms)
-			lastBrk := -1
-			content := false
-			trail := 0.0                   // the collapsible spaces x ends with
-			whole := l <= cx && r >= cx+cw // no float narrows the line, but those in it
-			for j := start; j < len(atoms); j++ {
-				a := &atoms[j]
-				switch a.kind {
-				case iFloat:
-					if slices.Contains(placed, a.it) {
-						continue // an earlier try at this line placed it
-					}
-					fb := d.items[a.it].box
-					lc.layout(fb, cons{cbW: cw, cbH: lc.childCbH(b, fb, cbH), w: -1, h: -1, shrink: true, availW: cw}, nil, 0, 0)
-					// It goes below the line when there is no room left, or
-					// it has to clear or stay below floats that end or start
-					// further down.
-					fits := x-trail+fb.W+fb.mH() <= availW && len(pendingFloats) == 0 && f.top <= cy+y
-					if fits && fb.Style.Clear != ClearNone {
-						cl, ok := f.clearY(fb.Style.Clear)
-						fits = !ok || cl <= cy+y
-					}
-					if fits || !content {
-						lc.placeFloat(fb, cw, lc.childCbH(b, fb, cbH), f, cx, cy+y, ox, oy, cx, cy)
-						placed = append(placed, a.it)
-						l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
-						left, availW = l-cx, r-l
-						whole = whole && (content || l <= cx && r >= cx+cw)
-					} else {
-						pendingFloats = append(pendingFloats, a.it)
-					}
-					continue
-				case iAbs:
-					continue // its static position: finishLine
-				case iBreak:
-					end = j + 1
-					content = true
-				}
-				if a.kind == iBreak {
+			for i, m := range undo {
+				if m.atom >= next {
+					f.list, f.top, placed, undo = f.list[:m.floats], m.top, placed[:m.placed], undo[:i]
+					l, r = f.avail(cy+y, cy+y+lineH, cx, cx+cw)
+					left, availW = l-cx, r-l
 					break
 				}
-				if a.brkBefore && j > start && atoms[j-1].kind != iOpen && content {
-					lastBrk = j - 1
-				}
-				need := a.w
-				if a.kind == iText && d.items[a.it].box.Style.WhiteSpace == WhiteSpaceBreakSpaces {
-					need += a.sw // (a space does not hang: the line has to hold it)
-				}
-				if need > 0 && x+need > availW+0.001 && content {
-					if lastBrk >= start {
-						end = lastBrk + 1
-						break
-					}
-					if a.kind == iText && x+a.w > availW+0.001 && lc.canSplit(d, a) {
-						if saved == nil && (l > cx || r < cx+cw) {
-							saved = slices.Clone(atoms) // a later try may need the word whole
-						}
-						if lc.splitAtom(d, j, availW-x) {
-							atoms = d.atoms
-							end = j + 1
-							x += atoms[j].w
-							break
-						}
-					}
-				} else if a.w > availW+0.001 && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
-					if saved == nil && (l > cx || r < cx+cw) {
-						saved = slices.Clone(atoms)
-					}
-					if lc.splitAtom(d, j, availW-x) {
-						atoms = d.atoms
-						end = j + 1
-						x += atoms[j].w
-						content = true
-						break
-					}
-				}
-				x += a.w + a.sw
-				if a.w+a.sw > 0 {
-					trail = 0
-					if a.kind == iText && d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
-						trail = a.sw
-					}
-				}
-				if a.kind == iText || a.kind == iAtomic || a.w > 0 {
-					content = true
-				}
-				if a.kind == iText && a.sw > 0 && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNormal && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNowrap {
-					content = true // preserved spaces
-				}
-				if a.brk {
-					lastBrk = j
-				}
-				if a.forced {
-					end = j + 1
-					break
-				}
-			}
-			// keep the end edges of boxes closing at the break on this line
-			for end < len(atoms) && atoms[end].kind == iClose {
-				end++
-			}
-			if end <= start {
-				end = start + 1
 			}
 			// A line box that floats narrow too much for its content moves
 			// down to the next float bottom, until it fits or no float
 			// narrows it (CSS 2 §9.5; Chrome tries the next layout
 			// opportunity when the line overflows one floats shortened and
 			// the container wraps lines). A float the try placed stays.
-			if !wraps || whole || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], x0, availW) {
+			if !wraps || whole || !lineHasContent(d, atoms[start:end]) || !lineOverflows(atoms[start:end], indent, availW) {
 				ext = lc.lineExtent(d, b, atoms[start:end], stack, firstLine, rootA, rootD)
 				if f == nil || len(f.list) == 0 || ext.h <= lineH {
 					break
@@ -385,14 +496,15 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 				y = nb - cy
 			}
 			pendingFloats = pendingFloats[:0]
-			if saved != nil {
-				d.atoms, atoms, saved = saved, saved, nil
+			if br.saved != nil {
+				d.atoms, atoms, br.saved = br.saved, br.saved, nil
 			}
 		}
+		undo = undo[:0]
 		last := end >= len(atoms)
 		forcedEnd := atoms[end-1].forced
 		h := ext.h
-		bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, firstLine, last || forcedEnd, indent, ext, ox, oy)
+		bl := lc.finishLine(d, b, atoms[start:end], &stack, left, y, availW, last || forcedEnd, indent, ext, ox, oy)
 		if h > 0 || lineHasContent(d, atoms[start:end]) {
 			if (d.ruby || d.emphasis) && !rubyPart(b) {
 				// annotations and emphasis marks push the line down (ruby.go)
@@ -418,11 +530,13 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			ln := &b.Lines[len(b.Lines)-1]
 			ln.rx, ln.ry, ln.W, ln.H = ox+left, oy+y, availW, h
 			ln.rb = oy + y + bl
+			ln.shift, ln.over = lc.lineShift, lc.lineOver
 			if !b.hasFirstBL {
 				b.firstBL, b.hasFirstBL = oy+y+bl, true
 			}
 			b.baseline, b.hasBaseline = oy+y+bl, true
 			firstLine = false
+			broken = forcedEnd
 		}
 		y += h
 		if la := atoms[end-1]; la.kind == iBreak {
@@ -444,6 +558,16 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 		}
 		pendingFloats = pendingFloats[:0]
 		start = end
+		if len(br.chosen) > 0 {
+			// (others may have split words)
+			for i := range br.chosen {
+				br.chosen[i].start += len(atoms) - count
+				br.chosen[i].end += len(atoms) - count
+			}
+			for len(br.chosen) > 0 && br.chosen[0].start < start {
+				br.chosen = br.chosen[1:]
+			}
+		}
 	}
 	if ov := rs.lower - (oy + y); rs.annot && ov > 0 {
 		// the last line's annotations below it: past the block's padding
@@ -451,6 +575,190 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 	}
 	return y
 }
+
+// breaker finds where the lines of a paragraph end.
+type breaker struct {
+	lc *lctx
+	d  *ifcData
+	w  float64 // the line's width
+	// choose is called after the floats before the content, if there is
+	// anything to choose. chosen are lines that end elsewhere than where they are full
+	// (linebreaks.go)
+	choose func()
+	chosen []lineSpan
+	// keep: a later try at the line may need the words it splits whole;
+	// saved are the atoms before it split one, if it did.
+	keep  bool
+	saved []atom
+	// float places the float atom j on the line, at x of it, trail being the
+	// collapsible spaces before it, or keeps it for the next one.
+	float func(j int, x, trail float64, content bool)
+}
+
+// save keeps the atoms before one of them is split.
+func (br *breaker) save() {
+	if br.keep && br.saved == nil {
+		br.saved = slices.Clone(br.d.atoms)
+	}
+}
+
+// limits returns the atoms, the one after the last the line from atom start
+// may have, and the line's width.
+func (br *breaker) limits(start int) ([]atom, int, float64) {
+	if len(br.chosen) > 0 && br.chosen[0].start == start {
+		return br.d.atoms, br.chosen[0].end, math.Inf(1)
+	}
+	return br.d.atoms, len(br.d.atoms), br.w
+}
+
+// next returns the end of the line that starts with atom start, at x of it:
+// the atom after its last one. It may split an atom.
+func (br *breaker) next(start int, x float64) int {
+	lc, d := br.lc, br.d
+	atoms, end, w := br.limits(start)
+	lastBrk, brkX := -1, 0.0 // where the line may break, that atom's place
+	lastAny := -1            // the same, for a word that overflows
+	content := false
+	trail := 0.0 // the collapsible spaces x ends with
+	for j := start; j < end; j++ {
+		a := &atoms[j]
+		switch a.kind {
+		case iFloat:
+			br.float(j, x, trail, content)
+			_, _, w = br.limits(start)
+			continue
+		case iAbs:
+			continue // its static position: finishLine
+		}
+		if br.choose != nil {
+			br.choose()
+			br.choose = nil
+			atoms, end, w = br.limits(start)
+			a = &atoms[j]
+		}
+		if a.kind == iBreak {
+			end = j + 1
+			break
+		}
+		if a.brkBefore && j > start && atoms[j-1].kind != iOpen && content {
+			lastBrk = j - 1
+		}
+		if !content && a.kern != 0 {
+			a.w, a.kern = a.unkerned(), 0 // (Chrome shapes a line's text anew)
+		}
+		if a.tabs {
+			a.place(d, x)
+		}
+		need := a.w
+		if a.kind == iText && d.items[a.it].box.Style.WhiteSpace == WhiteSpaceBreakSpaces {
+			need += a.sw // (a space does not hang: the line has to hold it)
+		}
+		if d.hyphens && x+need > w+lineFit && (content || a.kind == iText) {
+			// break a word where its hyphen fits
+			word := max(start, lastBrk+1)
+			if k, h := lc.hyphenate(d, word, j, x, w, word == start); k >= 0 {
+				br.save()
+				lc.cut(d, k, h)
+				atoms = d.atoms
+				end = k + 1
+				content = true
+				break
+			}
+		}
+		if need > a.w && lastBrk < start && a.twe > a.ts && x+need > w+lineFit &&
+			(x+a.w <= w+lineFit || !content && grapheme.Next(d.items[a.it].text[a.ts:a.twe]) == a.twe-a.ts) &&
+			(lc.canSplit(d, a) || d.items[a.it].box.Style.Hyphens != nil) {
+			// a word that fits, its spaces don't: they go to the next line
+			br.save()
+			lc.cut(d, j, wordCut{at: a.twe, w: a.w})
+			atoms = d.atoms
+			end = j + 1
+			content = true
+			break
+		}
+		if x+need > w+lineFit && content &&
+			(need > 0 || a.kind == iAtomic || a.kind == iText && a.twe > a.ts) { // (nothing visible also leaves a full line)
+			if lastBrk >= start {
+				if p := &atoms[lastBrk]; p.hyphen > 0 && brkX+p.w+p.hyphen > w+lineFit && lc.canSplit(d, p) {
+					// no room for the hyphen: break the word before it
+					br.save()
+					lc.splitAtom(d, lastBrk, min(w+lineFit-brkX, p.w-0.01), false)
+					atoms = d.atoms
+				}
+				end = lastBrk + 1
+				break
+			}
+			if a.kind == iText && x+a.w > w+lineFit && lc.canSplit(d, a) {
+				br.save()
+				if lc.splitAtom(d, j, w+lineFit-x, lastAny >= start) {
+					atoms = d.atoms
+					end = j + 1
+					x += atoms[j].w
+					break
+				}
+			}
+			if lastAny >= start {
+				end = lastAny + 1
+				break
+			}
+		} else if a.w > w+lineFit && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
+			br.save()
+			if lc.splitAtom(d, j, w+lineFit-x, false) {
+				atoms = d.atoms
+				end = j + 1
+				x += atoms[j].w
+				content = true
+				break
+			}
+		}
+		if d.hyphens && lastBrk < start && x+a.w > w+lineFit && a.kind == iText {
+			// the line overflows: as little as the word allows
+			if h, ok := lc.firstHyphen(d, j); ok {
+				br.save()
+				lc.cut(d, j, h)
+				atoms = d.atoms
+				end = j + 1
+				content = true
+				break
+			}
+		}
+		x += a.w + a.sw
+		if a.w+a.sw > 0 {
+			trail = 0
+			if a.kind == iText && d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
+				trail = a.sw
+			}
+		}
+		if a.kind == iText || a.kind == iAtomic || a.w > 0 {
+			content = true
+		}
+		if a.kind == iText && a.sw > 0 && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNormal && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNowrap {
+			content = true // preserved spaces
+		}
+		if a.brk && (lastBrk < start || a.hyphen == 0 || x-a.sw+a.hyphen <= w+lineFit) {
+			lastBrk, brkX = j, x-a.sw-a.w
+		}
+		if a.any {
+			lastAny = j
+		}
+		if a.forced {
+			end = j + 1
+			break
+		}
+	}
+	// keep the end edges of boxes closing at the break on this line
+	for end < len(atoms) && atoms[end].kind == iClose {
+		end++
+	}
+	if end <= start {
+		end = start + 1
+	}
+	return end
+}
+
+// lineFit is how much wider than a line its contents may be: a layout
+// unit, as in Chrome (and an error of rounding).
+const lineFit = 1.0/64 + 0.001
 
 // lineOverflows reports whether atoms laid on a line from x go past w, by
 // the test the line breaker applies to each atom (the spaces after an atom
@@ -460,7 +768,7 @@ func lineOverflows(atoms []atom, x, w float64) bool {
 		if a.kind == iFloat || a.kind == iAbs {
 			continue
 		}
-		if a.w > 0 && x+a.w > w+0.001 {
+		if a.w > 0 && x+a.w > w+lineFit {
 			return true
 		}
 		x += a.w + a.sw
@@ -472,7 +780,8 @@ func lineHasContent(d *ifcData, atoms []atom) bool {
 	for _, a := range atoms {
 		switch a.kind {
 		case iText:
-			if a.twe > a.ts || a.w > 0 || a.forced {
+			if a.twe > a.ts || a.w > 0 || a.forced ||
+				a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
 				return true // a line ending in a preserved newline has a height
 			}
 		case iAtomic, iBreak:
@@ -487,42 +796,60 @@ func lineHasContent(d *ifcData, atoms []atom) bool {
 }
 
 func (lc *lctx) canSplit(d *ifcData, a *atom) bool {
-	st := d.items[a.it].box.Style
-	return (st.OverflowWrap != OverflowWrapNormal || st.WordBreak == WordBreakBreakWord) && st.WhiteSpace.wraps() && a.twe > a.ts
+	return a.twe > a.ts && d.items[a.it].box.Style.splits()
+}
+
+// splits reports whether a line breaks inside a word that overflows it.
+func (s *Style) splits() bool {
+	return (s.OverflowWrap != OverflowWrapNormal || s.WordBreak == WordBreakBreakWord) && s.WhiteSpace.wraps()
+}
+
+// splitsMin is splits for the words of a min-content width.
+func (s *Style) splitsMin() bool {
+	return (s.OverflowWrap == OverflowWrapAnywhere || s.WordBreak == WordBreakBreakWord) && s.WhiteSpace.wraps()
+}
+
+// joinsPrevious reports whether s starts with a character that goes on
+// with the one before it, a combining mark.
+func joinsPrevious(s string) bool {
+	c, _ := utf8.DecodeRuneInString(s)
+	return c >= 0x300 && (unicode.Is(unicode.M, c) || font.JoinsPrevious(c))
 }
 
 // splitAtom splits the text atom j so that its first part fits in w (at
 // least one character), for overflow-wrap: break-word/anywhere. Like
 // Chrome, it splits a ligature where its first part needs to, shaping
 // each side alone.
-func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
+//
+// With fit it reports false when not even its first character fits.
+func (lc *lctx) splitAtom(d *ifcData, j int, w float64, fit bool) bool {
 	a := d.atoms[j]
 	it := &d.items[a.it]
 	st := it.box.Style
 	text := it.text[:a.twe]
 	run := st.NewRun(it.m.f, it.m.size)
+	run.SetContext(it.context(a.ts, a.twe), text[a.ts:])
 	vert := uprightText(st)
 	x := 0.0
 	cut := -1
 	reshaped := false
+	kern := 0.0 // of the rest with the first part
 	for p := a.ts; p < a.twe; {
 		before := run
-		var n int
-		var cw float64
-		if vert {
-			n, cw = verticalCluster(&run, st, text[p:])
-		} else {
-			n, cw = run.Cluster(text[p:])
-		}
+		n, cw := graphemeIn(&run, st, vert, text[p:])
 		if x+cw > w {
 			switch q, qw := innerFit(before, text[p:p+n], w-x); {
 			case q > 0:
 				cut, x, reshaped = p+q, x+qw, true
 			case p > a.ts:
-				cut = p
+				c, _ := utf8.DecodeRuneInString(text[p:])
+				cut, kern = p, before.KernOf(c)
 			}
 			if cut >= 0 {
 				break
+			}
+			if fit {
+				return false
 			}
 			// (the line's first cluster stays whole)
 		}
@@ -532,20 +859,36 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64) bool {
 	if cut < 0 {
 		return false
 	}
+	lc.cut(d, j, wordCut{at: cut, w: x, kern: kern, reshaped: reshaped})
+	return true
+}
+
+// wordCut is a place to split a text atom at.
+type wordCut struct {
+	at       int     // the byte offset in the item's text
+	w        float64 // the width before it
+	kern     float64 // that the text after it kerns with the one before
+	reshaped bool    // it splits a ligature: each side is shaped alone
+	hyphen   float64 // the width of the hyphen shown there
+}
+
+// cut splits the text atom j in two, the first ending a line.
+func (lc *lctx) cut(d *ifcData, j int, c wordCut) {
+	a := d.atoms[j]
 	first, rest := a, a
-	first.twe, first.te = cut, cut
-	first.swe, first.se = a.ss+(cut-a.ts), a.ss+(cut-a.ts)
-	first.w, first.sw, first.spaces = snapWidth(x), 0, 0
-	first.brk, first.forced = true, false
-	rest.ts, rest.ss = cut, a.ss+(cut-a.ts)
-	rest.w = math.Max(0, a.w-first.w)
-	if reshaped {
-		rest.w = lc.measureText(it.text[cut:a.twe], st)
+	first.twe, first.te = c.at, c.at
+	first.swe, first.se = a.ss+(c.at-a.ts), a.ss+(c.at-a.ts)
+	first.w, first.sw, first.spaces, first.tail = snapWidth(c.w), 0, 0, 0
+	first.brk, first.forced, first.hyphen = true, false, c.hyphen
+	rest.ts, rest.ss = c.at, a.ss+(c.at-a.ts)
+	rest.w, rest.kern = math.Max(0, a.w-c.w-c.kern), 0 // (finishLine rounds it)
+	if c.reshaped {
+		it := &d.items[a.it]
+		rest.w = lc.measureTo(it.text[c.at:a.twe], it.box.Style, a.twe-c.at, it.context(c.at, a.twe))
 	}
 	d.atoms = append(d.atoms[:j+1], d.atoms[j:]...)
 	d.atoms[j] = first
 	d.atoms[j+1] = rest
-	return true
 }
 
 // innerFit returns the longest proper prefix of a ligature's text (its
@@ -572,111 +915,51 @@ func innerFit(run font.Run, lig string, w float64) (int, float64) {
 	return best, bw
 }
 
-// lineExtent is the vertical extent of a line.
-type lineExtent struct {
-	h, baseline float64 // the height, and the baseline from its top
-	content     bool
-	shift       map[int]float64 // the atomic inlines' from the baseline
-}
-
-// lineExtent returns the extent of a line of atoms, on which the inline
-// boxes of stack are open from the start.
-func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first bool, rootA, rootD float64) lineExtent {
-	st := b.Style
-	// vertical extent relative to the root baseline
-	top, bot := 0.0, 0.0
-	include := func(a, d, shift float64) {
-		top = math.Min(top, shift-a)
-		bot = math.Max(bot, shift+d)
-	}
-	content := lineHasContent(d, atoms)
-	if content {
-		top, bot = -rootA, rootD
-	}
-	if first && b.Marker != nil && !st.WritingMode.Vertical() {
-		top = min(top, -lc.markerAscent(b))
-	}
-	if content {
-		for _, oi := range stack {
-			it := &d.items[oi]
-			include(it.a, it.d, it.shift)
-		}
-		// and the fallback fonts of text of line-height normal
-		for _, a := range atoms {
-			if a.kind == iOpen {
-				it := &d.items[a.it]
-				include(it.a, it.d, it.shift)
-			}
-			if a.kind == iText && a.fa+a.fd > 0 && a.twe > a.ts {
-				shift := 0.0
-				if p := d.items[a.it].parent; p >= 0 {
-					shift = d.items[p].shift
+// endLine takes the kerning with what follows off the last text of a line:
+// with text on the next line always, with spaces after it where they are
+// gone before the text is set (at the end of a block, before a forced
+// break) or hang and the end of the line counts for its place.
+func (lc *lctx) endLine(d *ifcData, st *Style, atoms []atom, last bool) {
+	spaces := false // after a
+	for i := len(atoms) - 1; i >= 0; i-- {
+		a := &atoms[i]
+		switch a.kind {
+		case iText:
+			ws := d.items[a.it].box.Style.WhiteSpace
+			gone := last && ws.collapsesSpaces()
+			switch {
+			case a.twe == a.ts:
+				spaces = spaces || a.sw > 0
+				continue
+			case a.tail == 0:
+				return
+			case spaces:
+				if !gone {
+					return
 				}
-				include(a.fa, a.fd, shift)
+			case a.sw > 0:
+				if !gone && (last || !st.alignsEnds() || ws == WhiteSpaceBreakSpaces || ws == WhiteSpacePre) {
+					return
+				}
 			}
+			a.w, a.tail = snap(a.w-float64(a.tail)), 0
+			return
+		case iOpen, iClose, iFloat, iAbs, iBreak:
+		default:
+			return
 		}
 	}
-	type alignedTB struct {
-		h      float64
-		bottom bool
-	}
-	var tb []alignedTB
-	rootM := lc.metrics(st)
-	parentShift := func(p int) (float64, *fmetrics) {
-		if p < 0 {
-			return 0, rootM
-		}
-		return d.items[p].shift, d.items[p].m
-	}
-	var atomicShift map[int]float64
-	central := st.CentralBaseline()
-	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
-	for _, a := range atoms {
-		if a.kind != iAtomic {
-			continue
-		}
-		it := &d.items[a.it]
-		ab := it.box
-		mh := ab.H + ab.mV()
-		asc := atomicAscent(ab, central, mirror)
-		ps, pm := parentShift(it.parent)
-		switch ab.Style.VerticalAlign {
-		case VATop, VABottom:
-			tb = append(tb, alignedTB{mh, ab.Style.VerticalAlign == VABottom})
-			continue
-		}
-		s := ps + vshift(ab.Style, pm, asc, mh-asc, mh)
-		if atomicShift == nil {
-			atomicShift = map[int]float64{}
-		}
-		atomicShift[a.it] = s
-		include(asc, mh-asc, s)
-	}
-	h := bot - top
-	for _, t := range tb {
-		if t.h > h {
-			if t.bottom {
-				top = bot - t.h
-			} else {
-				bot = top + t.h
-			}
-			h = t.h
-		}
-	}
-	if !content && len(tb) == 0 {
-		h = 0
-	}
-	return lineExtent{h, -top, content, atomicShift}
 }
 
 // finishLine aligns the atoms of a line and creates their fragments. It
 // returns the line's baseline from its top.
 func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left, y, availW float64,
-	first, last bool, indent float64, ext lineExtent, ox, oy float64) float64 {
+	last bool, indent float64, ext lineExtent, ox, oy float64) float64 {
 	st := b.Style
 	h, baseline, content, atomicShift := ext.h, ext.baseline, ext.content, ext.shift
 	central := st.CentralBaseline()
 	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
+	lc.endLine(d, st, atoms, last)
 	active := append([]int(nil), (*stack)...)
 	for _, a := range atoms {
 		if a.kind == iOpen {
@@ -686,10 +969,22 @@ func (lc *lctx) finishLine(d *ifcData, b *Box, atoms []atom, stack *[]int, left,
 	// horizontal alignment
 	used := 0.0
 	spaces := 0
+	for i := range atoms {
+		if atoms[i].kind == iText {
+			atoms[i].w = snapWidth(atoms[i].w) // (the rest of a split word)
+			break
+		}
+	}
 	for _, a := range atoms {
 		used += a.w + a.sw
 		if a.kind == iText {
 			spaces += a.spaces
+		}
+	}
+	hyphen := -1
+	if !last {
+		if hyphen = hyphenated(atoms); hyphen >= 0 {
+			used += atoms[hyphen].hyphen
 		}
 	}
 	// the spaces ending the line, from the last content atom on: collapsible
@@ -711,30 +1006,32 @@ trailing:
 				removed += a.sw
 			}
 			spaces -= a.spaces // (justification leaves them as they are)
-			if a.twe > a.ts {
+			if a.twe > a.ts && !isTag(d.items[a.it].box.Parent.Node, "wbr") {
 				break trailing
 			}
-		case iClose, iFloat, iAbs, iOpen:
+		case iClose, iFloat, iAbs, iOpen, iBreak:
 		default:
 			break trailing
 		}
 	}
-	used -= removed
-	if first {
-		used += indent
-	}
+	used += indent - removed
 	if last {
 		hang = min(hang, max(0, used-availW))
 	}
 	used -= hang
 	free := availW - used
-	shift := alignShift(st, free)
+	align := st.align(last)
+	shift := alignShift(st, align, free)
 	gap := 0.0
-	if st.TextAlign == TextAlignJustify && !last && spaces > 0 && free > 0 {
+	if align == TextAlignJustify && spaces > 0 && free > 0 {
 		gap, shift = free/float64(spaces), 0
 	}
+	lc.lineShift, lc.lineOver = shift, free < -1.0/64
+	if st.RTL && gap == 0 {
+		lc.lineShift -= free
+	}
 	x := left + shift
-	if first && !st.RTL {
+	if !st.RTL {
 		x += indent
 	}
 	if st.RTL {
@@ -769,7 +1066,9 @@ trailing:
 		order[i] = i
 	}
 	if d.bidi {
-		order = visualOrder(d.lineLevels(atoms, trailing))
+		lv := d.lineLevels(atoms, trailing)
+		order = visualOrder(lv)
+		d.placeEdges(atoms, order, lv)
 	}
 	var cur []int // the atoms of the text run being placed, in visual order
 	var curStartX float64
@@ -789,9 +1088,15 @@ trailing:
 			ps = d.items[it.parent].shift
 		}
 		fr := Frag{Line: lineIdx, Text: it.text[first.ts:last.te], Start: first.ss, End: last.se, WordGap: gap,
-			RTL: first.level&1 == 1}
+			RTL: first.level&1 == 1, Context: it.context(first.ts, last.te)}
 		fr.rx, fr.ry = curStartX, by+ps-m.asc
 		fr.W, fr.H = endX-curStartX, m.asc+m.desc
+		if lo <= hyphen && hyphen <= hi {
+			fr.Hyphen = atoms[hyphen].hyphen
+			if fr.W -= fr.Hyphen; fr.RTL {
+				fr.rx += fr.Hyphen
+			}
+		}
 		fr.rb = by + ps
 		it.box.Frags = append(it.box.Frags, fr)
 		cur = cur[:0]
@@ -808,6 +1113,18 @@ trailing:
 			extent[item] = [2]float64{min(e[0], x0), max(e[1], x1)}
 		}
 	}
+	// (an edge is in the boxes around its own with its margin)
+	extendEdge := func(item int, x0, x1, m0, m1 float64) {
+		if e, ok := extent[item]; ok {
+			extent[item] = [2]float64{min(e[0], x0), max(e[1], x1)}
+		} else {
+			extent[item] = [2]float64{x0, x1}
+		}
+		if m0 > m1 {
+			m0, m1 = x0, x1
+		}
+		extend(d.items[item].parent, m0, m1)
+	}
 	if d.bidi {
 		extent = map[int][2]float64{}
 	}
@@ -821,7 +1138,7 @@ trailing:
 				p := cur[len(cur)-1]
 				pa := &atoms[p]
 				rtl := a.level&1 == 1
-				if pa.it != a.it || pa.level != a.level || !rtl && i != p+1 || rtl && i != p-1 {
+				if pa.it != a.it || pa.level != a.level || pa.tabs != a.tabs || !rtl && i != p+1 || rtl && i != p-1 {
 					flushText(cx)
 				}
 			}
@@ -835,6 +1152,9 @@ trailing:
 				w += gap * float64(a.spaces)
 			case d.items[a.it].box.Style.WhiteSpace.collapsesSpaces():
 				w = a.w // (removed)
+			}
+			if i == hyphen {
+				w += a.hyphen
 			}
 			if d.bidi {
 				extend(d.items[a.it].parent, cx, cx+w)
@@ -853,7 +1173,7 @@ trailing:
 				default:
 					x0 += m[Left]
 				}
-				extend(a.it, x0, x1)
+				extendEdge(a.it, x0, x1, cx, cx+a.w)
 				x += a.w
 				continue
 			}
@@ -877,7 +1197,7 @@ trailing:
 				default:
 					x1 -= ib.Margin[Right]
 				}
-				extend(oi, x0, x1)
+				extendEdge(oi, x0, x1, cx, cx+a.w)
 				x += a.w
 				continue
 			}
@@ -990,7 +1310,7 @@ trailing:
 // lineLevels returns the bidi levels of a line's atoms. The edges of an
 // inline box take the lowest level of its content on the line, so that they
 // end up around all of it, those of an empty box the level of the content
-// on either side of it. The spaces that end the line take the paragraph's (rule L1),
+// after it. The spaces that end the line take the paragraph's (rule L1),
 // unless they are removed: then they stay with the text before them.
 func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 	lv := make([]uint8, len(atoms))
@@ -1008,8 +1328,8 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 					}
 				}
 			}
-		} else {
-			lv[i] = d.base
+		} else if lv[i] = d.base; k == iFloat || k == iAbs {
+			lv[i] = atoms[i].level // (it doesn't part the text around it)
 		}
 	}
 	const none = 255
@@ -1018,10 +1338,16 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 		return a.kind == iAtomic || a.kind == iText &&
 			(!trailing[j] || a.twe > a.ts || !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces())
 	}
+	// the edges of empty boxes
+	var empty []bool
 	// the lowest level of the content of an item from its edge at i
 	edge := func(i, step, item int) uint8 {
 		low := uint8(none)
 		for j := i + step; j >= 0 && j < len(atoms); j += step {
+			if empty != nil && empty[j] {
+				low = min(low, lv[j])
+				continue
+			}
 			switch atoms[j].kind {
 			case iText, iAtomic:
 				if content(j) {
@@ -1039,34 +1365,120 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 		}
 		return low
 	}
+	edges := func() {
+		for i := range atoms {
+			step, item := 1, atoms[i].it
+			switch atoms[i].kind {
+			case iOpen:
+			case iClose:
+				step, item = -1, d.items[atoms[i].it].parent
+			default:
+				continue
+			}
+			if empty != nil && empty[i] {
+				continue
+			}
+			if l := edge(i, step, item); l != none {
+				lv[i] = l
+				continue
+			}
+			lv[i] = none
+		}
+	}
+	edges()
 	for i := range atoms {
-		step, item := 0, 0
-		switch atoms[i].kind {
-		case iOpen:
-			step, item = 1, atoms[i].it
-		case iClose:
-			step, item = -1, d.items[atoms[i].it].parent
-		default:
+		if lv[i] != none {
 			continue
 		}
-		if l := edge(i, step, item); l != none {
-			lv[i] = l
-			continue
+		if empty == nil {
+			empty = make([]bool, len(atoms))
 		}
-		// (an empty box)
-		var beside [2]uint8
-		for k, step := range [2]int{-1, 1} {
-			beside[k] = d.base
-			for j := i + step; j >= 0 && j < len(atoms); j += step {
-				if content(j) {
-					beside[k] = atoms[j].level
-					break
-				}
+		empty[i], lv[i] = true, d.base
+		box := atoms[i].it
+		if atoms[i].kind == iClose {
+			box = d.items[box].parent
+		}
+		if d.items[box].box.Pseudo == "marker" {
+			continue // (a neutral character that starts the paragraph)
+		}
+		for j := i + 1; j < len(atoms); j++ {
+			if content(j) {
+				lv[i] = atoms[j].level
+				break
 			}
 		}
-		lv[i] = min(beside[0], beside[1])
+	}
+	if empty != nil {
+		edges()
 	}
 	return lv
+}
+
+// placeEdges puts the edges of the inline boxes of a line in visual order
+// on their sides: the start edge at the left for a left-to-right box, else
+// at the right, whichever way what is in the box runs, which is where their
+// levels put them.
+func (d *ifcData) placeEdges(atoms []atom, order []int, lv []uint8) {
+	within := func(a *atom, box int) bool {
+		it := a.it
+		if a.kind == iClose {
+			it = d.items[it].parent
+		}
+		for ; it >= 0; it = d.items[it].parent {
+			if it == box {
+				return true
+			}
+		}
+		return false
+	}
+	// box's edges where they are, before their parts' (its items come first)
+	fix := func(box int) {
+		start, end := -1, -1 // the places of its edges
+		first, last := -1, -1
+		var level uint8
+		for p, i := range order {
+			a := &atoms[i]
+			switch {
+			case a.kind == iOpen && a.it == box:
+				start, level = p, lv[i]
+			case a.kind == iClose && d.items[a.it].parent == box:
+				end, level = p, lv[i]
+			case !within(a, box):
+				continue
+			}
+			if first < 0 {
+				first = p
+			}
+			last = p
+		}
+		if start < 0 && end < 0 || level&1 == 1 == d.items[box].box.Style.RTL {
+			return
+		}
+		if start >= 0 && end >= 0 {
+			order[start], order[end] = order[end], order[start]
+			return
+		}
+		at := max(start, end)
+		i := order[at]
+		if at == first {
+			copy(order[at:last], order[at+1:last+1])
+			order[last] = i
+		} else {
+			copy(order[first+1:at+1], order[first:at])
+			order[first] = i
+		}
+	}
+	for i := range atoms {
+		switch a := &atoms[i]; {
+		case a.kind == iOpen:
+			fix(a.it)
+		case a.kind == iClose:
+			box := d.items[a.it].parent
+			if !slices.ContainsFunc(atoms[:i], func(o atom) bool { return o.kind == iOpen && o.it == box }) {
+				defer fix(box)
+			}
+		}
+	}
 }
 
 // hangFrags notes the part of what finishLine placed on a line that lies
@@ -1133,9 +1545,9 @@ func mirrorLine(d *ifcData, atoms []atom, active []int, line int, top, h float64
 	}
 }
 
-// alignShift returns the offset text-align gives a line's content with
-// free space left over (justification aside).
-func alignShift(st *Style, free float64) float64 {
+// alignShift returns the offset align gives a line's content with free
+// space left over (justification aside).
+func alignShift(st *Style, align TextAlign, free float64) float64 {
 	if free < 0 {
 		// overflowing lines start at the start edge
 		if st.RTL {
@@ -1143,7 +1555,6 @@ func alignShift(st *Style, free float64) float64 {
 		}
 		return 0
 	}
-	align := st.TextAlign
 	if (align == TextAlignStart || align == TextAlignJustify) && st.RTL || align == TextAlignEnd && !st.RTL {
 		align = TextAlignRight
 	}
@@ -1151,7 +1562,7 @@ func alignShift(st *Style, free float64) float64 {
 	case TextAlignRight:
 		return free
 	case TextAlignCenter:
-		return free / 2
+		return math.Floor(free*32) / 64
 	}
 	return 0
 }
@@ -1216,7 +1627,7 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border
-// top: an inline-block's last line, unless it clips (which doesn't matter
+// top: an inline-block's last line, unless it scrolls (which doesn't matter
 // for a button); none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
@@ -1232,7 +1643,7 @@ func atomicBaseline(b *Box) (float64, bool) {
 		}
 		return 0, false
 	}
-	if b.Style.clips() && !isTag(b.Node, "button") {
+	if b.Style.isScrollContainer() && !isButton(b) && !fileInput(b.Node) {
 		return 0, false
 	}
 	if b.hasBaseline {
@@ -1280,5 +1691,5 @@ func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
 		}
 	}
 	walk(b, 0, 0)
-	lc.ellipsis(b, ox)
+	lc.ellipsis(b)
 }

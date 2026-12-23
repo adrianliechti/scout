@@ -1,0 +1,6 @@
+17	-webkit-mask-composite xor, source-over => mask-composite: xor, source-over; | xor, source-over | xor, source-over | match-source | border-box | border-box | repeat
+93	-webkit-mask url(#a) text => mask: url("#a") text; | add | add | match-source | text | border-box | repeat
+94	-webkit-mask url(#a) no-clip border-box => mask: url("#a") no-clip border-box; | add | add | match-source | no-clip | border-box | repeat
+105	mask url(#a) no-clip border-box => mask: url("#a") no-clip border-box; | add | add | match-source | no-clip | border-box | repeat
+122	list-style-image url("#m"), none => url("#m"), none
+127	list-style-image linear-gradient(red, red) => linear-gradient(red, red)

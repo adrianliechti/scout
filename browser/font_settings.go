@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -200,3 +201,126 @@ func (wf *webFonts) systemSized(name string) bool {
 
 // key makes a out of the axes for a cache of fonts.
 func (a fontAxes) key() string { return strconv.FormatFloat(a.size, 'g', -1, 64) + "/" + a.values }
+
+// fontVariantFeatures are the OpenType features the keywords of the
+// font-variant longhands turn on (css-fonts-4 §6). (Those of the common
+// and contextual ligatures and of kerning are in layout.ParseLigatures,
+// those of the small capitals in capsFeatures.)
+var fontVariantFeatures = map[string]string{
+	"discretionary-ligatures": "dlig", "historical-ligatures": "hlig",
+	"lining-nums": "lnum", "oldstyle-nums": "onum", "proportional-nums": "pnum", "tabular-nums": "tnum",
+	"diagonal-fractions": "frac", "stacked-fractions": "afrc", "ordinal": "ordn", "slashed-zero": "zero",
+	"jis78": "jp78", "jis83": "jp83", "jis90": "jp90", "jis04": "jp04", "simplified": "smpl", "traditional": "trad",
+	"full-width": "fwid", "proportional-width": "pwid", "ruby": "ruby",
+	"sub": "subs", "super": "sups", "historical-forms": "hist",
+}
+
+// fontFeatures are the OpenType features a style sets that its fonts
+// apply (font.Font.Featured).
+type fontFeatures struct {
+	set  string // font.FeatureSet
+	caps string // font-variant-caps, which only fonts with such glyphs do; "" for normal
+}
+
+// cssIsZeroSpacing reports whether a computed letter-spacing is none.
+func cssIsZeroSpacing(v string) bool { return v == "normal" || v == "0px" }
+
+// fontFeaturesOf returns those of a style; get returns its computed
+// values.
+func fontFeaturesOf(get func(string) string) fontFeatures {
+	var fs []font.Feature
+	for _, p := range [...]string{"font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian",
+		"font-variant-position", "font-variant-alternates"} {
+		if v := get(p); v != "normal" {
+			if p == "font-variant-ligatures" && !cssIsZeroSpacing(get("letter-spacing")) {
+				continue // (Blink: text with letter spacing has no optional ligatures)
+			}
+			for _, k := range strings.Fields(v) {
+				if t := fontVariantFeatures[k]; t != "" {
+					fs = append(fs, font.Feature{Tag: t, Value: 1})
+				}
+			}
+		}
+	}
+	if v := get("font-feature-settings"); v != "normal" {
+		for _, f := range layout.ParseFeatures(v) {
+			switch f.Tag {
+			case "liga", "clig", "rlig", "calt", "kern":
+				// (the run's: layout.ParseLigatures)
+			default:
+				fs = append(fs, f)
+			}
+		}
+	}
+	var f fontFeatures
+	if len(fs) > 0 {
+		f.set = font.FeatureSet(fs)
+	}
+	if v := get("font-variant-caps"); v != "normal" {
+		f.caps = v
+	}
+	return f
+}
+
+// capsOf returns the small capitals a font-variant-caps value has
+// synthesized for a font without them.
+func capsOf(v string) font.Caps {
+	switch v {
+	case "small-caps", "petite-caps":
+		return font.SmallCaps
+	case "all-small-caps", "all-petite-caps":
+		return font.AllSmallCaps
+	case "unicase":
+		return font.Unicase
+	}
+	return font.NoCaps
+}
+
+// capsFeatures returns the features a font sets font-variant-caps with, ok
+// false when it has no such glyphs: the capitals are synthesized then
+// (Blink's OpenTypeCapsSupport).
+func capsFeatures(f *font.Font, caps string) (tags []string, ok bool) {
+	has := func(tags ...string) bool {
+		return !slices.ContainsFunc(tags, func(t string) bool { return !f.HasFeature(t) })
+	}
+	try := [][]string{}
+	switch caps {
+	case "small-caps":
+		try = [][]string{{"smcp"}}
+	case "all-small-caps":
+		try = [][]string{{"smcp", "c2sc"}}
+	case "petite-caps":
+		try = [][]string{{"pcap"}, {"smcp"}}
+	case "all-petite-caps":
+		try = [][]string{{"pcap", "c2pc"}, {"smcp", "c2sc"}}
+	case "unicase":
+		try = [][]string{{"unic"}}
+	case "titling-caps":
+		try = [][]string{{"titl"}}
+	}
+	for _, t := range try {
+		if has(t...) {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+// featured returns f with the features set, those of its capitals too.
+func (ff fontFeatures) featured(f *font.Font) (g *font.Font, caps bool) {
+	if f == nil || ff == (fontFeatures{}) {
+		return f, false
+	}
+	set := ff.set
+	if ff.caps != "" {
+		var tags []string
+		if tags, caps = capsFeatures(f, ff.caps); caps {
+			fs := make([]font.Feature, len(tags))
+			for i, t := range tags {
+				fs[i] = font.Feature{Tag: t, Value: 1}
+			}
+			set = font.JoinFeatureSets(font.FeatureSet(fs), set)
+		}
+	}
+	return f.Featured(set), caps
+}

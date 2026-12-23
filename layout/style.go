@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/hyphenate"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -382,6 +384,25 @@ const (
 	EdgeAlphabetic
 )
 
+// align returns how the style aligns a line: last is the last one of a
+// block, or one a forced break ends (css-text-3 §7.2).
+func (s *Style) align(last bool) TextAlign {
+	switch {
+	case !last:
+	case s.TextAlignLast != 0:
+		return s.TextAlignLast - 1
+	case s.TextAlign == TextAlignJustify:
+		return TextAlignStart
+	}
+	return s.TextAlign
+}
+
+// alignsEnds reports whether the place of lines depends on where they end:
+// Chrome then measures the end of their text without the spaces after it.
+func (s *Style) alignsEnds() bool {
+	return s.TextAlign >= TextAlignRight || s.TextAlignLast > TextAlignRight
+}
+
 // TextAlign is the text-align property.
 type TextAlign uint8
 
@@ -409,16 +430,6 @@ const (
 	VALength // VerticalAlignLen raises the box
 )
 
-// TextTransform is the text-transform property.
-type TextTransform uint8
-
-const (
-	TextTransformNone TextTransform = iota
-	TextTransformUppercase
-	TextTransformLowercase
-	TextTransformCapitalize
-)
-
 // WordBreak is word-break; OverflowWrap overflow-wrap.
 type WordBreak uint8
 
@@ -427,6 +438,17 @@ const (
 	WordBreakBreakAll
 	WordBreakKeepAll
 	WordBreakBreakWord
+)
+
+// LineBreak is line-break.
+type LineBreak uint8
+
+const (
+	LineBreakAuto LineBreak = iota
+	LineBreakLoose
+	LineBreakNormal
+	LineBreakStrict
+	LineBreakAnywhere
 )
 
 type OverflowWrap uint8
@@ -616,19 +638,45 @@ const (
 // BackgroundLayer is one background-image layer.
 type BackgroundLayer struct {
 	URL      string    // resolved url(), "" for a gradient
+	Ref      string    // a mask's: the id of the SVG <mask> of the document it references
 	Density  float64   // pixels of the image to a CSS px (image-set()); 0 is 1
 	Gradient *Gradient // linear-gradient/radial-gradient approximation
 	// Size: SizeAuto/SizeCover/SizeContain or explicit W/H (Auto allowed).
 	SizeKind     uint8
 	W, H         Length
 	X, Y         Length // background-position
-	RepeatX      bool
-	RepeatY      bool
+	RepeatX      Repeat
+	RepeatY      Repeat
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
+	// Composite and Luminance are a mask layer's: how it combines with the
+	// ones below it, and whether its luminance masks, not its alpha.
+	Composite MaskComposite
+	Luminance bool
 	// Blend is the layer's background-blend-mode: how it blends with the
 	// layers and the color below it.
 	Blend BlendMode
 }
+
+// Repeat is how a background or mask image repeats in one direction (CSS
+// Backgrounds 3 §3.4).
+type Repeat uint8
+
+const (
+	RepeatNone Repeat = iota
+	RepeatTile
+	RepeatRound // resized to fit a whole number of times
+	RepeatSpace // spaced out to fill the area
+)
+
+// MaskComposite is a mask-composite operator (CSS Masking 1 §7.8).
+type MaskComposite uint8
+
+const (
+	MaskAdd MaskComposite = iota
+	MaskSubtract
+	MaskIntersect
+	MaskExclude
+)
 
 // FilterOp is a filter function (Filter Effects 1 §13): Fn is its name, V
 // its amount (1 is 100%), hue-rotate's angle in degrees or blur's standard
@@ -638,6 +686,9 @@ type FilterOp struct {
 	Fn     string
 	V      float64
 	Shadow Shadow
+	// Ref is the id of the SVG <filter> of the document that Fn "url"
+	// references.
+	Ref string
 }
 
 // BlendMode is a mix-blend-mode (Compositing and Blending 1 §10).
@@ -725,6 +776,7 @@ const (
 	AreaPadding
 	AreaContent
 	AreaMargin
+	AreaNone        // mask-clip: no-clip
 	AreaText        // background-clip: text, the glyphs of the box's text
 	AreaBorderLines // background-clip: border-area, where the borders paint
 	AreaTextAndLines
@@ -808,6 +860,18 @@ func (s *Style) widows() int {
 	}
 	return s.Widows
 }
+
+// Resize is the resize property.
+type Resize uint8
+
+const (
+	ResizeNone Resize = iota
+	ResizeBoth
+	ResizeHorizontal
+	ResizeVertical
+	ResizeBlock
+	ResizeInline
+)
 
 // Outline is the outline property: drawn outside the border box, grown
 // by Offset, taking no space.
@@ -916,13 +980,34 @@ type Style struct {
 	LineHeightMin bool
 	LetterSpacing float64
 	WordSpacing   float64
-	TextTransform TextTransform
-	WhiteSpace    WhiteSpace
-	WordBreak     WordBreak
-	OverflowWrap  OverflowWrap
-	TextAlign     TextAlign
+	TextTransform uni.Case // text-transform
+	// Caps are the small capitals text is set in (font-variant-caps),
+	// CapsScale is their size (font.SmallCapsScale).
+	Caps         font.Caps
+	CapsScale    float64
+	TextSecurity rune // shown for every character (-webkit-text-security); 0: none
+	WhiteSpace   WhiteSpace
+	TextWrap     TextWrap
+	WordBreak    WordBreak
+	LineBreak    LineBreak
+	OverflowWrap OverflowWrap
+	TextAlign    TextAlign
+	// TextAlignLast is text-align-last, plus one: 0 for auto.
+	TextAlignLast TextAlign
 	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
 	TextIndent    Length
+	// text-indent's keywords: hanging indents the lines it would not
+	// otherwise, each-line those after a forced break too
+	IndentHanging, IndentEachLine bool
+	// NoHyphens is hyphens: none: no line breaks at a soft hyphen.
+	// Hyphenator is the hyphenate-character, auto unless HyphenatorSet.
+	NoHyphens, HyphenatorSet bool
+	Hyphenator               string
+	// Hyphens is the dictionary lines may break words by (hyphens: auto),
+	// nil: none. HyphenLimits is hyphenate-limit-chars.
+	Hyphens      *hyphenate.Dict
+	HyphenLimits hyphenate.Limits
+
 	VerticalAlign VerticalAlign
 	VerticalLen   Length // for VALength (percent of line-height)
 	TextOverflow  uint8  // 0 clip, 1 ellipsis
@@ -950,7 +1035,8 @@ type Style struct {
 	EmphasisUnder bool
 	EmphasisColor color.NRGBA
 	// LigaturesOff are the ligature features font-variant-ligatures and
-	// font-feature-settings turn off, LigaturesOn those
+	// font-feature-settings turn off (and font.Kern without kerning),
+	// LigaturesOn those
 	// font-feature-settings turns on (which letter spacing then leaves
 	// on): ParseLigatures.
 	LigaturesOff, LigaturesOn font.Features
@@ -999,7 +1085,8 @@ type Style struct {
 	Decorations   []TextDecoration
 	UnderlinePos  UnderlinePosition
 	InkOverlap    bool    // text-decoration-skip-ink: none
-	TabSize       float64 // in spaces
+	TabSize       float64 // in spaces, or px (TabLen)
+	TabLen        bool
 	RTL           bool
 	PointerEvents bool // false: pointer-events: none
 
@@ -1014,22 +1101,28 @@ type Style struct {
 	BgColor  color.NRGBA
 	BgClip   uint8 // the color's (an Area constant)
 	BgLayers []BackgroundLayer
-	// MaskLayers are the mask-image layers (alpha masks, the first on
-	// top), positioned and sized like background layers.
+	// MaskLayers are the mask-image layers (the first on top), positioned
+	// and sized like background layers.
 	MaskLayers []BackgroundLayer
+	// BorderImage is border-image, nil for none.
+	BorderImage *BorderImage
 	// Filter is the filter property's functions, in order (blur,
 	// drop-shadow, invert, brightness, grayscale, sepia, saturate,
-	// contrast, opacity, hue-rotate); url() references are left out.
-	// BackdropFilter is backdrop-filter's.
+	// contrast, opacity, hue-rotate, url). BackdropFilter is
+	// backdrop-filter's.
 	Filter, BackdropFilter []FilterOp
 	// Blend is mix-blend-mode.
 	Blend BlendMode
 	// ClipShape is a clip-path basic shape (nil: none; ClipKind and
 	// ClipBox also clip to its bounding box).
 	ClipShape *ClipShape
+	// ClipRef is the id of the SVG <clipPath> of the document that
+	// clip-path references ("": none).
+	ClipRef string
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline
+	Resize    Resize
 
 	// Lists
 	ListStyleType     string // disc, circle, square, decimal, none, ...
@@ -1094,9 +1187,10 @@ type Style struct {
 	ContentDensity        float64 // (as BackgroundLayer.Density)
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
-	ControlText           string      // the text shown in a form control (its value or placeholder)
+	ControlText           string      // the text shown in a form control (its value or placeholder), an img's (AltImage)
+	AltImage              AltImage    // an <img> without its image
 	Date                  *DateText   // of a date or time input
-	FieldSizingContent    bool        // size a textarea to its lines
+	FieldSizingContent    bool        // size a control to its text (field-sizing)
 	ControlPlaceholder    bool        // ControlText is a placeholder
 	PlaceholderColor      color.NRGBA // of ::placeholder, when ControlPlaceholder
 	CaretColor            color.NRGBA
@@ -1330,14 +1424,21 @@ func Inherit(parent *Style) *Style {
 	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
 	s.UnderlineRight = parent.UnderlineRight
 	s.TextTransform = parent.TextTransform
+	s.Caps, s.CapsScale = parent.Caps, parent.CapsScale
+	s.TextSecurity = parent.TextSecurity
 	s.WhiteSpace = parent.WhiteSpace
+	s.TextWrap = parent.TextWrap
 	s.WordBreak = parent.WordBreak
+	s.LineBreak = parent.LineBreak
 	s.OverflowWrap = parent.OverflowWrap
-	s.TextAlign = parent.TextAlign
+	s.TextAlign, s.TextAlignLast = parent.TextAlign, parent.TextAlignLast
 	s.WebkitAlign = parent.WebkitAlign
 	s.TextIndent = parent.TextIndent
+	s.IndentHanging, s.IndentEachLine = parent.IndentHanging, parent.IndentEachLine
+	s.NoHyphens, s.HyphenatorSet, s.Hyphenator = parent.NoHyphens, parent.HyphenatorSet, parent.Hyphenator
+	s.Hyphens, s.HyphenLimits = parent.Hyphens, parent.HyphenLimits
 	s.Color = parent.Color
-	s.TabSize = parent.TabSize
+	s.TabSize, s.TabLen = parent.TabSize, parent.TabLen
 	s.RTL = parent.RTL
 	s.PointerEvents = parent.PointerEvents
 	s.ListStyleType = parent.ListStyleType
@@ -1411,8 +1512,8 @@ func (s *Style) Font() (*font.Font, bool) {
 
 // NewRun starts measuring text of the style in f at size px (CSS px for
 // layout, device px for painting): with its letter and word spacing and
-// the ligatures Chrome applies. Blink turns the optional ligatures off
-// under letter spacing unless font-feature-settings turns them on, and
+// the ligatures Chrome applies. Blink turns the optional ligatures and
+// the contextual forms off under letter spacing unless font-feature-settings turns them on, and
 // spaces a ligature once.
 func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run := f.NewRun(size)
@@ -1420,8 +1521,12 @@ func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run.Emoji = s.EmojiVariant
 	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
+	run.NoKern = s.LigaturesOff&font.Kern != 0
+	if !f.OwnCaps() {
+		run.Caps, run.CapsScale = s.Caps, s.CapsScale
+	}
 	if s.LetterSpacing != 0 {
-		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
+		run.Ligatures &^= (font.Liga | font.Clig | font.Calt) &^ s.LigaturesOn
 	}
 	return run
 }
@@ -1439,52 +1544,84 @@ func ParseEmojiVariant(v string) font.EmojiVariant {
 	return font.EmojiNormal
 }
 
-// ParseLigatures returns the ligature features the computed values of
-// font-variant-ligatures and font-feature-settings turn off and on.
+// ParseLigatures returns the ligature features, contextual forms and
+// kerning that the computed values of font-variant-ligatures,
+// font-kerning, text-rendering and font-feature-settings turn off and on.
 // font-variant-ligatures: none and no-common-ligatures turn 'liga' and
-// 'clig' off; font-feature-settings sets features by tag ("liga" 0 or
-// off, "clig", "rlig" on), the last setting of a tag winning, over
-// font-variant-ligatures.
-func ParseLigatures(variant, settings string) (off, on font.Features) {
+// 'clig' off, none and no-contextual 'calt'; text-rendering:
+// optimizeSpeed turns off those it doesn't turn on; font-feature-settings
+// sets features by tag ("liga" 0 or off, "clig", "rlig" on), the last
+// setting of a tag winning, over the others.
+func ParseLigatures(variant, kerning, rendering, settings string) (off, on font.Features) {
+	if kerning == "none" {
+		off |= font.Kern
+	}
+	if strings.EqualFold(rendering, "optimizeSpeed") {
+		off |= font.Liga | font.Clig | font.Calt
+	}
 	for _, v := range strings.Fields(strings.ToLower(variant)) {
-		if v == "none" || v == "no-common-ligatures" {
+		switch v {
+		case "none":
+			off |= font.Liga | font.Clig | font.Calt
+		case "no-common-ligatures":
 			off |= font.Liga | font.Clig
+		case "common-ligatures":
+			off &^= font.Liga | font.Clig
+		case "no-contextual":
+			off |= font.Calt
+		case "contextual":
+			off &^= font.Calt
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(settings), "normal") {
-		return off, 0
-	}
-	for _, item := range strings.Split(settings, ",") {
-		item = strings.TrimSpace(item)
-		if len(item) < 6 || item[0] != '"' && item[0] != '\'' || item[5] != item[0] {
-			continue
-		}
+	for _, f := range ParseFeatures(settings) {
 		var ft font.Features
-		switch item[1:5] {
+		switch f.Tag {
 		case "liga":
 			ft = font.Liga
 		case "clig":
 			ft = font.Clig
 		case "rlig":
 			ft = font.Rlig
+		case "calt":
+			ft = font.Calt
+		case "kern":
+			ft = font.Kern
 		default:
 			continue
 		}
-		switch v := strings.ToLower(strings.TrimSpace(item[6:])); v {
-		case "0", "off":
+		if f.Value == 0 {
 			off |= ft
 			on &^= ft
-		case "", "on":
+		} else {
 			off &^= ft
 			on |= ft
-		default:
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				off &^= ft
-				on |= ft
-			}
 		}
 	}
 	return off, on
+}
+
+// ParseFeatures returns the features of a font-feature-settings value.
+func ParseFeatures(settings string) (fs []font.Feature) {
+	for _, item := range strings.Split(settings, ",") {
+		item = strings.TrimSpace(item)
+		if len(item) < 6 || item[0] != '"' && item[0] != '\'' || item[5] != item[0] {
+			continue
+		}
+		f := font.Feature{Tag: item[1:5], Value: 1}
+		switch v := strings.ToLower(strings.TrimSpace(item[6:])); v {
+		case "", "on":
+		case "off":
+			f.Value = 0
+		default:
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				continue
+			}
+			f.Value = n
+		}
+		fs = append(fs, f)
+	}
+	return fs
 }
 
 // ObjectFit is the object-fit property of replaced elements (painting).

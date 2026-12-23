@@ -6,16 +6,15 @@ import (
 	"slices"
 )
 
-// Kerning of an instance: the pair adjustments of the GPOS "kern" feature
-// vary through VariationIndex tables in their value records' device
-// offsets, pointing into GDEF's item variation store. Their deltas are
-// added to the XAdvance of each pair's first value record, the one kern.go
-// reads, as fontTools' instancer does (rounding each delta half up); the
-// rest of GPOS is left as it is.
+// Positioning of an instance: the values of GPOS (pair and single
+// adjustments, the anchors of marks and joined letters) vary through
+// VariationIndex tables in place of their device tables, pointing into
+// GDEF's item variation store. Their deltas are added to the values, as
+// fontTools' instancer does (rounding each delta half up).
 
-// applyKernVariations returns GPOS with the deltas of its kern pair
-// advances at the instance applied (GPOS itself if it has none).
-func (in *instancer) applyKernVariations(gpos, gdef []byte) []byte {
+// applyPosVariations returns GPOS with the deltas of its values at the
+// instance applied (GPOS itself if it has none).
+func (in *instancer) applyPosVariations(gpos, gdef []byte) []byte {
 	// GDEF 1.3 has the item variation store
 	if len(gdef) < 18 || u16(gdef, 0) != 1 || u16(gdef, 2) < 3 || len(gpos) < 10 {
 		return gpos
@@ -24,60 +23,43 @@ func (in *instancer) applyKernVariations(gpos, gdef []byte) []byte {
 	if store == nil {
 		return gpos
 	}
-	k := kernPatcher{gpos: gpos, store: store, done: make([]uint64, len(gpos)/64+1),
+	k := posPatcher{gpos: gpos, store: store, done: make([]uint64, len(gpos)/64+1),
 		visited: map[int]bool{}, work: len(gpos) + 1<<16}
-	at := func(off int) int { // u16 at off, -1 if out of range
-		if off < 0 || off+2 > len(gpos) {
-			return -1
-		}
-		return int(u16(gpos, off))
-	}
-	fl, ll := at(6), at(8)
-	if fl <= 0 || ll <= 0 {
+	ll := k.at(8)
+	if ll <= 0 {
 		return gpos
 	}
-	// the lookups of the kern features, as kern.go finds them
-	var lookups []int
-	for i, n := 0, at(fl); i < n; i++ {
-		rec := fl + 2 + 6*i
-		if rec+6 > len(gpos) {
-			break
-		}
-		if string(gpos[rec:rec+4]) != "kern" {
-			continue
-		}
-		ft := at(rec + 4)
-		if ft <= 0 {
-			continue
-		}
-		ft += fl
-		for j, m := 0, at(ft+2); j < m; j++ {
-			if li := at(ft + 4 + 2*j); li >= 0 && !slices.Contains(lookups, li) {
-				lookups = append(lookups, li)
-			}
-		}
-	}
-	for _, li := range lookups {
-		if li >= at(ll) {
-			continue
-		}
-		lk := at(ll + 2 + 2*li)
+	for li, nl := 0, k.at(ll); li < nl; li++ {
+		lk := k.at(ll + 2 + 2*li)
 		if lk <= 0 {
 			continue
 		}
 		lk += ll
-		typ := at(lk)
-		for si, n := 0, at(lk+4); si < n; si++ {
-			off := at(lk + 6 + 2*si)
+		typ := k.at(lk)
+		for si, n := 0, k.at(lk+4); si < n; si++ {
+			off := k.at(lk + 6 + 2*si)
 			if off <= 0 {
 				continue
 			}
 			st, t := lk+off, typ
-			if t == 9 && at(st) == 1 && st+8 <= len(gpos) {
-				t, st = at(st+2), st+int(u32(gpos, st+4))
+			if t == 9 && k.at(st) == 1 && st+8 <= len(gpos) {
+				t, st = k.at(st+2), st+int(u32(gpos, st+4))
 			}
-			if t == 2 {
+			if st <= 0 || st+6 > len(gpos) || k.visited[st] {
+				continue
+			}
+			k.visited[st] = true
+			switch t {
+			case 1:
+				k.singlePos(st)
+			case 2:
 				k.pairPos(st)
+			case 3:
+				for i, n := 0, 2*k.at(st+4); i < n; i++ {
+					k.anchorAt(st, st+6+2*i)
+				}
+			case 4, 5, 6:
+				k.markPos(st, t == 5)
 			}
 		}
 	}
@@ -87,25 +69,97 @@ func (in *instancer) applyKernVariations(gpos, gdef []byte) []byte {
 	return k.out
 }
 
-// kernPatcher adds the deltas to the pair adjustments of a GPOS table.
-type kernPatcher struct {
+// posPatcher adds the deltas to the values of a GPOS table.
+type posPatcher struct {
 	gpos    []byte
 	out     []byte // the copy, once a value changes
 	store   *itemStore
-	done    []uint64     // XAdvance fields done, as a bit set by offset
+	done    []uint64     // values done, as a bit set by offset
 	visited map[int]bool // subtables done
-	work    int          // value records left to look at
+	work    int          // values left to look at
+}
+
+// at returns the u16 at off, -1 if it is out of range.
+func (k *posPatcher) at(off int) int {
+	if off < 0 || off+2 > len(k.gpos) {
+		return -1
+	}
+	return int(u16(k.gpos, off))
+}
+
+// singlePos patches the SinglePos subtable at st.
+func (k *posPatcher) singlePos(st int) {
+	vf := k.at(st + 4)
+	if vf&0xf0 == 0 {
+		return
+	}
+	switch k.at(st) {
+	case 1:
+		k.record(st+6, st, vf)
+	case 2:
+		size := 2 * bits.OnesCount(uint(vf&0xff))
+		for i, n := 0, k.at(st+6); i < n && k.record(st+8+i*size, st, vf); i++ {
+		}
+	}
+}
+
+// markPos patches the anchors of the MarkBasePos, MarkLigPos or
+// MarkMarkPos subtable at st.
+func (k *posPatcher) markPos(st int, lig bool) {
+	classes, ma, ba := k.at(st+6), k.at(st+8), k.at(st+10)
+	if classes <= 0 || ma <= 0 || ba <= 0 {
+		return
+	}
+	ma, ba = st+ma, st+ba
+	for i, n := 0, k.at(ma); i < n; i++ {
+		if !k.anchorAt(ma, ma+2+4*i+2) {
+			return
+		}
+	}
+	matrix := func(t int) bool {
+		for i, n := 0, k.at(t)*classes; i < n; i++ {
+			if !k.anchorAt(t, t+2+2*i) {
+				return false
+			}
+		}
+		return true
+	}
+	if !lig {
+		matrix(ba)
+		return
+	}
+	for i, n := 0, k.at(ba); i < n; i++ {
+		if off := k.at(ba + 2 + 2*i); off > 0 && !matrix(ba+off) {
+			return
+		}
+	}
+}
+
+// anchorAt patches the anchor table whose offset from base is at off. It
+// reports false when the work allowed is done or the table ends.
+func (k *posPatcher) anchorAt(base, off int) bool {
+	if k.work--; k.work < 0 {
+		return false
+	}
+	a := k.at(off)
+	if a <= 0 {
+		return a == 0
+	}
+	if a += base; k.at(a) == 3 {
+		k.value(a+2, a, a+6)
+		k.value(a+4, a, a+8)
+	}
+	return true
 }
 
 // pairPos patches the PairPos subtable at st.
-func (k *kernPatcher) pairPos(st int) {
+func (k *posPatcher) pairPos(st int) {
 	b := k.gpos
-	if st <= 0 || st+16 > len(b) || k.visited[st] {
+	if st+16 > len(b) {
 		return
 	}
-	k.visited[st] = true
 	vf1, vf2 := int(u16(b, st+4)), int(u16(b, st+6))
-	if vf1&0x44 != 0x44 { // XAdvance and its device
+	if (vf1|vf2)&0xf0 == 0 { // no devices
 		return
 	}
 	sz1, sz2 := 2*bits.OnesCount(uint(vf1&0xff)), 2*bits.OnesCount(uint(vf2&0xff))
@@ -120,7 +174,7 @@ func (k *kernPatcher) pairPos(st int) {
 			rec := 2 + sz1 + sz2
 			cnt := min(int(u16(b, ps)), (len(b)-ps-2)/rec)
 			for j := 0; j < cnt; j++ {
-				if !k.value(ps+2+j*rec+2, ps, vf1) {
+				if o := ps + 2 + j*rec + 2; !k.record(o, ps, vf1) || !k.record(o+sz1, ps, vf2) {
 					return
 				}
 			}
@@ -129,37 +183,50 @@ func (k *kernPatcher) pairPos(st int) {
 		rec := sz1 + sz2
 		cnt := min(int(u16(b, st+12))*int(u16(b, st+14)), (len(b)-st-16)/rec)
 		for j := 0; j < cnt; j++ {
-			if !k.value(st+16+j*rec, st, vf1) {
+			if o := st + 16 + j*rec; !k.record(o, st, vf1) || !k.record(o+sz1, st, vf2) {
 				return
 			}
 		}
 	}
 }
 
-// value adds the delta of the value record at off (format vf, device
-// offsets from base) to its XAdvance. It reports false when the work
-// allowed is done.
-func (k *kernPatcher) value(off, base, vf int) bool {
+// record patches the value record at off (format vf, device offsets from
+// base). It reports false when the work allowed is done.
+func (k *posPatcher) record(off, base, vf int) bool {
 	if k.work--; k.work < 0 {
 		return false
 	}
-	b := k.gpos
-	xa, dev := off+2*bits.OnesCount(uint(vf&0x3)), off+2*bits.OnesCount(uint(vf&0x3f))
-	if dev+2 > len(b) || k.done[xa/64]&(1<<(xa%64)) != 0 {
-		return true
+	dev := off + 2*bits.OnesCount(uint(vf&0xf))
+	for i := range 4 {
+		if vf&(0x10<<i) == 0 {
+			continue
+		}
+		if vf&(1<<i) != 0 {
+			k.value(off+2*bits.OnesCount(uint(vf&(1<<i-1))), base, dev)
+		}
+		dev += 2
 	}
-	k.done[xa/64] |= 1 << (xa % 64)
+	return true
+}
+
+// value adds the delta of the VariationIndex table whose offset from base
+// is at dev to the value at off.
+func (k *posPatcher) value(off, base, dev int) {
+	b := k.gpos
+	if off+2 > len(b) || dev+2 > len(b) || k.done[off/64]&(1<<(off%64)) != 0 {
+		return
+	}
+	k.done[off/64] |= 1 << (off % 64)
 	d := base + int(u16(b, dev))
 	if d == base || d+6 > len(b) || u16(b, d+4) != 0x8000 { // not a VariationIndex table
-		return true
+		return
 	}
 	delta := roundHalfUp(k.store.delta(int(u16(b, d)), int(u16(b, d+2))))
 	if delta == 0 {
-		return true
+		return
 	}
 	if k.out == nil {
 		k.out = slices.Clone(b)
 	}
-	binary.BigEndian.PutUint16(k.out[xa:], uint16(clampInt(float64(i16(b, xa))+delta, -0x8000, 0x7fff)))
-	return true
+	binary.BigEndian.PutUint16(k.out[off:], uint16(clampInt(float64(i16(b, off))+delta, -0x8000, 0x7fff)))
 }

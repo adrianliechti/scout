@@ -34,6 +34,14 @@ type Run struct {
 	// Lang is the text's language (BCP 47), whose glyph forms complex
 	// scripts take (lang.go).
 	Lang string
+	// NoKern sets the run without kerning.
+	NoKern bool
+	// Caps sets the run in small capitals (smallcaps.go), CapsScale is
+	// their size to the run's (0 is 0.7; SmallCapsScale).
+	Caps      Caps
+	capsKind  uint8 // the kind of the text before
+	CapsScale float64
+	capsFull  float64 // the size of the text that isn't small
 	// Hinted rounds the advances of a run in one face to whole pixels
 	// (Part.Hinted).
 	Hinted bool
@@ -50,15 +58,44 @@ type Run struct {
 	cxAt int32
 	last rune
 	cplx bool
+	// the joining type of the last character that isn't transparent
+	joinLast uint8
+	joinPost uint8 // that of what follows the piece of text being set (SetRest)
+	joinEnd  uint8 // that of what follows the text (SetContext)
+	script   uint8 // the kind of the script around spaces and digits (unspaced)
+
+	// words the layout engine shapes (context.go): whether the run may
+	// have any, the word being set or looked up last, the span it is set
+	// from and its next cluster, and what follows the piece of text being
+	// set (SetRest)
+	ctx     bool
+	ctxFace *Font
+	ctxOf   *context
+	word    string
+	rest    string
+	sp      *complexSpan
+	spAt    int32
+	over    string // the rest of a ligature's text, in the next piece
 }
+
+// FreeTypeSizes has runs cut font sizes to 1/64 px, as FreeType does and so
+// Chrome on Linux (not on a Mac): set before any text is measured, to
+// compare layouts with one.
+var FreeTypeSizes bool
 
 // NewRun starts measuring text in f at size px.
 func (f *Font) NewRun(size float64) Run {
 	f.load()
+	if FreeTypeSizes {
+		size = math.Floor(size*64) / 64
+	}
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures, cplx: true}
 	if f.comp == nil {
 		r.scale = size / f.advUpem
-		r.cplx = f.complex
+		r.ctx = f.contextual()
+		r.cplx = f.complex || r.ctx
+	} else {
+		r.ctx = f.comp.contextual()
 	}
 	return r
 }
@@ -97,7 +134,10 @@ func (r *Run) Font() *Font { return r.f }
 func (r *Run) Size() float64 { return r.size }
 
 // Break ends kerning: the next rune isn't kerned against the previous one.
-func (r *Run) Break() { r.prev, r.joinPrev, r.last = 0, false, 0 }
+func (r *Run) Break() {
+	r.prev, r.joinPrev, r.last, r.joinLast = 0, false, 0, joinU
+	r.sp, r.word = nil, ""
+}
 
 // joined notes that c was set: whether the next letter joins to it (a
 // mark leaves it as it was).
@@ -133,11 +173,11 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 	if seg != nil {
 		g.Bold, g.Oblique = seg.Bold, seg.Oblique
 	}
-	if r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0 {
+	if r.kerns(f) {
 		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
 	}
 	r.prev, r.prevFace = gi.g, f
-	adv = float64(gi.adv)*scale + r.LetterSpacing
+	adv = float64(gi.adv) * scale
 	r.joinPrev = size == n && joinsNext(c) // (a lam-alef ends with an alef)
 	return g, size, kern, adv, true
 }
@@ -183,20 +223,63 @@ func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 // kerns reports whether the glyph of face f kerns against the previous
 // one: a glyph of the same face.
 func (r *Run) kerns(f *Font) bool {
-	return r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0
+	return r.prev != 0 && !r.NoKern && (r.f.comp == nil || r.prevFace == f) && f.kern.any
+}
+
+// Kerns reports whether the run may kern glyphs.
+func (r *Run) Kerns() bool {
+	if r.NoKern {
+		return false
+	}
+	if r.f.comp == nil {
+		return r.f.kern.any
+	}
+	for i := range r.f.comp.segs {
+		if f := r.f.comp.segs[i].Font; f != nil && f.kern.any {
+			return true
+		}
+	}
+	return false
+}
+
+// KernOf returns the kerning of c against the previous rune, which its
+// advance includes: 0 in a run it would start.
+func (r *Run) KernOf(c rune) float64 {
+	if r.prev == 0 || r.NoKern || r.leavesScript(c) {
+		return 0
+	}
+	if r.Caps != NoCaps {
+		return r.capsKernOf(c)
+	}
+	f, scale := r.f, r.scale
+	if f.comp != nil {
+		if r.prevFace == nil || !r.prevFace.kern.any {
+			return 0
+		}
+		if f, _ = f.comp.pick(c); f != r.prevFace {
+			return 0
+		}
+		scale = r.size / f.advUpem
+	}
+	if !f.kern.any {
+		return 0
+	}
+	return float64(f.kern.kern(r.prev, f.glyph(c).g)) * scale
 }
 
 // Next returns the advance of c, including its kerning against the
 // previous rune and letter and word spacing.
 func (r *Run) Next(c rune) float64 {
-	if r.f.comp != nil {
+	if r.f.comp != nil || r.Caps != NoCaps {
 		_, kern, adv := r.Glyph(c)
 		return kern + adv
 	}
 	r.joined(c)
 	gi := r.f.glyph(c)
-	if gi.g == 0 {
-		r.prev = 0
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
+			r.prev = 0
+		}
 		w := Fallback(c) * r.size
 		if w == 0 {
 			return 0
@@ -204,7 +287,7 @@ func (r *Run) Next(c rune) float64 {
 		return w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -223,7 +306,7 @@ func (r *Run) Next(c rune) float64 {
 // spacing included (a ligature's letter spacing once, as Chrome spaces
 // clusters).
 func (r *Run) Cluster(s string) (n int, w float64) {
-	if r.f.comp != nil {
+	if r.f.comp != nil || r.Caps != NoCaps {
 		_, n, kern, adv := r.GlyphCluster(s)
 		return n, kern + adv
 	}
@@ -259,15 +342,17 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 	}
 	r.joined(c)
 	// (Next, inlined by hand: most text takes this path)
-	if gi.g == 0 {
-		r.prev = 0
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
+			r.prev = 0
+		}
 		if w = Fallback(c) * r.size; w == 0 {
 			return n, 0
 		}
 		return n, w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -297,12 +382,27 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 // bytes, its kerning against the glyph before (the cluster is drawn at
 // the pen position plus kern) and its advance.
 func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float64) {
+	if r.Caps != NoCaps {
+		return r.capsGlyphs(s, out)
+	}
+	if r.LetterSpacing != 0 && r.cplx && r.unspaced(s) {
+		ls := r.LetterSpacing
+		r.LetterSpacing = 0
+		gs, n, kern, adv = r.Glyphs(s, out)
+		r.LetterSpacing = ls
+		return gs, n, kern, adv
+	}
 	if r.cplx && r.mayComplex(s) {
 		if cl, sp, space, adv, ok := r.complexText(s); ok {
 			if cl == nil {
 				return append(out, space), 1, 0, adv
 			}
 			return sp.clusterGlyphs(cl, out), cl.n, 0, adv
+		}
+	}
+	if r.ctx {
+		if gs, n, kern, adv, ok := r.contextGlyphs(s, out); ok {
+			return gs, n, kern, adv
 		}
 	}
 	c, n := rune(s[0]), 1
@@ -318,6 +418,9 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 		if gs, size, adv, ok := r.emoji(s, c, n, out); ok {
 			return gs, size, 0, adv
 		}
+	}
+	if r.leavesScript(c) {
+		r.prev = 0
 	}
 	f, scale := r.f, r.scale
 	var seg *segment
@@ -518,6 +621,17 @@ func Fallback(c rune) float64 {
 	return 0.55
 }
 
+// ignored reports whether nothing shows c, whatever glyph a font has for
+// it (Unicode's Default_Ignorable_Code_Point, those that occur in text).
+func ignored(c rune) bool {
+	return c >= 0xad && (c == 0xad || c == 0x34f || c >= 0x200b && c <= 0x200f || c >= 0x202a && c <= 0x202e ||
+		c >= 0x2060 && c <= 0x206f || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff)
+}
+
+// kernsAcross reports whether the characters around c, one ignored, kern
+// with each other: HarfBuzz passes over all but the zero-width non-joiner.
+func kernsAcross(c rune) bool { return c != 0x200c && ignored(c) }
+
 // IsZeroWidth reports whether c renders with no advance: format and
 // combining characters, variation selectors.
 func IsZeroWidth(c rune) bool {
@@ -566,12 +680,19 @@ type Glyph struct {
 	// X and Y are the glyph's offset from its cluster's pen position on
 	// the baseline (Run.Glyphs; Y down), in px
 	X, Y float64
+	// Scale is the glyph's size to its run's, 0 the same (small capitals;
+	// At).
+	Scale float64
 }
 
 // Glyph returns the glyph of c with its kerning against the previous rune
 // and its advance (letter and word spacing included), advancing the run:
 // the glyph is drawn at the pen position plus kern.
 func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
+	if r.Caps != NoCaps {
+		g, _, kern, adv = r.GlyphCluster(string(c))
+		return g, kern, adv
+	}
 	r.joined(c)
 	f, scale := r.f, r.scale
 	var gi glyphInfo
@@ -587,8 +708,10 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 		}
 	}
 	g.Font = f
-	if gi.g == 0 {
-		r.prev = 0
+	if gi.g == 0 || c >= 0x34f && ignored(c) {
+		if !kernsAcross(c) {
+			r.prev = 0
+		}
 		w := Fallback(c) * r.size
 		if w == 0 {
 			return g, 0, 0

@@ -94,7 +94,7 @@ func (b *Box) monolithic() bool {
 		b.Style.Contain&(ContainSizeW|ContainSizeH) != 0 || b.Style.LineClamp > 0 || b.isOutOfFlow() || b.owm != b.Style.WritingMode {
 		return true
 	}
-	return b.Node != nil && isTag(b.Node, "button")
+	return isButton(b)
 }
 
 // collect adds the content of the box b, whose border box starts at t in
@@ -337,7 +337,7 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 	run := func(kids []*Box, last bool) {
 		all := b.Children
 		b.Children = kids
-		f := &floats{}
+		f := newFloats()
 		total := lc.layoutBlockChildren(b, colW, cbH, f, ox, oy)
 		b.Children = all
 		total = math.Max(total, f.bottom()-oy)
@@ -590,15 +590,6 @@ func (fr *Frag) move(dx, dy float64) {
 		d = dx
 	}
 	fr.Baseline += d
-	if fr.Ellipsis != nil {
-		e := *fr.Ellipsis
-		if fr.Vertical {
-			e.X += dy
-		} else {
-			e.X += dx
-		}
-		fr.Ellipsis = &e
-	}
 }
 
 func (mk *Marker) move(dx, dy float64) {

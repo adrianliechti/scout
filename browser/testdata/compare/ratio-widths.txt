@@ -1,0 +1,692 @@
+block ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+block ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+block ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+block ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+block ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+block ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+block ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+block ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+block ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+block ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+block ; clip ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+block ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+block ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+block ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+block ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-block ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-block ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+flex ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flex ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+flex ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+flex ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flex ; visible ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+flex ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+flex ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flex ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+flex ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+flex ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flex ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flex ; clip ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+flex ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flex ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+flex ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+flex ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flex ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-flex ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-flex ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-flex ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-flex ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+grid ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+grid ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+grid ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+grid ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+grid ; visible ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+grid ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+grid ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+grid ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+grid ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+grid ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+grid ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+grid ; clip ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+grid ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+grid ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+grid ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+grid ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+grid ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-grid ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-grid ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-grid ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+inline-grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+inline-grid ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+float ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+float ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+float ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+float ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+float ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+float ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+float ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+float ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+float ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+float ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+float ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+float ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+float ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+float ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+float ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+float ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+float ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+float ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+float ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+float ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+float ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+abs ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+abs ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+abs ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+abs ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+abs ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+abs ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+abs ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+abs ; clip ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+abs ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+abs ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+abs ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+abs ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+abs ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+abs ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+abs ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+abs ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+abs ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+abs ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+abs ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+abs ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+abs ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flexitem ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flexitem ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flexitem ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flexitem ; clip ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+flexitem ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+flexitem ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 
+griditem ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+griditem ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+griditem ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+griditem ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+griditem ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+griditem ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+griditem ; visible ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+griditem ; clip ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 
+griditem ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+griditem ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+griditem ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 76x20 ; 
+griditem ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+griditem ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+griditem ; clip ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 20x20 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 20x20 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 20x20 ; 
+griditem ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+griditem ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+colitem ; visible ; height:20px;aspect-ratio:1 ; long ; 400x20 ; 
+colitem ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 400x20 ; 
+colitem ; visible ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+colitem ; visible ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 400x20 ; 
+colitem ; visible ; height:20px;aspect-ratio:1;min-width:10px ; long ; 400x20 ; 
+colitem ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+colitem ; visible ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+colitem ; clip ; height:20px;aspect-ratio:1 ; long ; 400x20 ; 
+colitem ; clip ; height:20px;aspect-ratio:1;min-width:0 ; long ; 400x20 ; 
+colitem ; clip ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+colitem ; clip ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 400x20 ; 
+colitem ; clip ; height:20px;aspect-ratio:1;min-width:10px ; long ; 400x20 ; 
+colitem ; clip ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+colitem ; clip ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1 ; long ; 400x20 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 400x20 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1;max-width:30px ; long ; 30x20 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px ; long ; 400x20 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1;min-width:10px ; long ; 400x20 ; 
+colitem ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 
+colitem ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 400x400 ; 
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; inline-block ; block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x86
+P ; inline-block ; block ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 70x20 ; 70x20
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; inline-block ; block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-block ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x97
+P ; inline-block ; inline-block ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x48
+P ; inline-block ; inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 60x20 ; 60x27
+P ; inline-block ; inline-block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 70x20 ; 70x48
+P ; inline-block ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x97
+P ; inline-block ; inline-block ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x24
+P ; inline-block ; inline-block ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x107
+P ; inline-block ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x27
+P ; inline-block ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x27
+P ; inline-block ; flex ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 70x20
+P ; inline-block ; flex ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; inline-block ; flex ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; inline-block ; flex ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; inline-block ; flex ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; inline-block ; flex ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 60x20 ; 60x20
+P ; inline-block ; flex ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x86
+P ; inline-block ; flex ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; inline-block ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; inline-block ; grid ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 60x20 ; 60x20
+P ; inline-block ; grid ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; inline-block ; grid ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 20x20
+P ; inline-block ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; flex ; block ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 400x20
+P ; flex ; block ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 400x90
+P ; flex ; block ; visible ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 400x0
+P ; flex ; block ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 400x100
+P ; flex ; block ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 400x20
+P ; flex ; block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 400x20
+P ; flex ; block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 400x20
+P ; flex ; block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 400x20
+P ; flex ; block ; hidden ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 400x90
+P ; flex ; block ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 400x60
+P ; flex ; block ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 400x100
+P ; flex ; block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 400x20
+P ; flex ; block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 400x20
+P ; flex ; block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 400x86
+P ; flex ; inline-block ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 400x100
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 400x20
+P ; flex ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 400x20
+P ; flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 400x90
+P ; flex ; flex ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 400x20
+P ; flex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 400x20
+P ; flex ; flex ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 400x20
+P ; flex ; flex ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 400x90
+P ; flex ; flex ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 400x0
+P ; flex ; flex ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 400x100
+P ; flex ; flex ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 400x20
+P ; flex ; flex ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 400x20
+P ; flex ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 400x20
+P ; flex ; grid ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 400x20
+P ; flex ; grid ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 400x90
+P ; flex ; grid ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 400x60
+P ; flex ; grid ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 400x100
+P ; flex ; grid ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 400x20
+P ; flex ; grid ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 400x20
+P ; flex ; grid ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 400x86
+P ; flex ; grid ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 400x100
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 400x20
+P ; flex ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 400x20
+P ; inline-flex ; block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; inline-flex ; block ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-flex ; block ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; inline-flex ; block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; block ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 60x20
+P ; inline-flex ; block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; inline-flex ; block ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 60x20
+P ; inline-flex ; inline-block ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x90
+P ; inline-flex ; inline-block ; visible ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x0
+P ; inline-flex ; inline-block ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x100
+P ; inline-flex ; inline-block ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 70x20
+P ; inline-flex ; inline-block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; hidden ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; inline-flex ; inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; inline-flex ; inline-block ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; inline-flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; inline-flex ; flex ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x86
+P ; inline-flex ; flex ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 70x20
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 20x20
+P ; inline-flex ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; inline-flex ; grid ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; inline-flex ; grid ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; inline-flex ; grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; grid ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 60x20
+P ; inline-flex ; grid ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 70x20
+P ; inline-flex ; grid ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; grid ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; inline-flex ; grid ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x90
+P ; inline-flex ; grid ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x0
+P ; inline-flex ; grid ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x100
+P ; inline-flex ; grid ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 20x20
+P ; inline-flex ; grid ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x20
+P ; inline-flex ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x20
+P ; float ; block ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 70x20
+P ; float ; block ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; float ; block ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; float ; block ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; float ; block ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; float ; block ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 60x20 ; 60x20
+P ; float ; block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; float ; block ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x86
+P ; float ; block ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 20x20
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; float ; block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; float ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x48
+P ; float ; inline-block ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x27
+P ; float ; inline-block ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x27
+P ; float ; inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x48
+P ; float ; inline-block ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x27
+P ; float ; inline-block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 60x20 ; 60x27
+P ; float ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x48
+P ; float ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x27
+P ; float ; inline-block ; hidden ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x97
+P ; float ; inline-block ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x27
+P ; float ; inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x27
+P ; float ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 20x27
+P ; float ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 20x27
+P ; float ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x27
+P ; float ; flex ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 60x20
+P ; float ; flex ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x90
+P ; float ; flex ; visible ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x0
+P ; float ; flex ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x100
+P ; float ; flex ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 70x20 ; 70x20
+P ; float ; flex ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x20
+P ; float ; flex ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x20
+P ; float ; flex ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; float ; flex ; hidden ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; float ; flex ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; float ; flex ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; float ; flex ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; float ; flex ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 20x20
+P ; float ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; float ; grid ; visible ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x86
+P ; float ; grid ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 70x20 ; 70x20
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; float ; grid ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 20x20
+P ; float ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; table ; block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; table ; block ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; table ; block ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; table ; block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; table ; block ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 60x20 ; 60x20
+P ; table ; block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 70x20 ; 70x20
+P ; table ; block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; table ; block ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; table ; block ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x90
+P ; table ; block ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x0
+P ; table ; block ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x100
+P ; table ; block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 20x20
+P ; table ; block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x20
+P ; table ; block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x20
+P ; table ; inline-block ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 70x48
+P ; table ; inline-block ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x97
+P ; table ; inline-block ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x67
+P ; table ; inline-block ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; table ; inline-block ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x27
+P ; table ; inline-block ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 60x20 ; 60x27
+P ; table ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x48
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x27
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x27
+P ; table ; inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 86x86 ; 86x93
+P ; table ; inline-block ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x107
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x27
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 20x27
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x27
+P ; table ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x27
+P ; table ; flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; table ; flex ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; table ; flex ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; table ; flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; table ; flex ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; table ; flex ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 60x20 ; 60x20
+P ; table ; flex ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; table ; flex ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 20x20
+P ; table ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; table ; grid ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 60x20
+P ; table ; grid ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x90
+P ; table ; grid ; visible ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x0
+P ; table ; grid ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x100
+P ; table ; grid ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 70x20 ; 70x20
+P ; table ; grid ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x20
+P ; table ; grid ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x20
+P ; table ; grid ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; table ; grid ; hidden ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; table ; grid ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; table ; grid ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; table ; grid ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; table ; grid ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 20x20
+P ; table ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; mincontent ; block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 70x70 ; 70x70
+P ; mincontent ; block ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 70x20 ; 70x20
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; mincontent ; block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; mincontent ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x97
+P ; mincontent ; inline-block ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x48
+P ; mincontent ; inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 60x20 ; 60x27
+P ; mincontent ; inline-block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 70x20 ; 70x48
+P ; mincontent ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 90x97
+P ; mincontent ; inline-block ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 0x24
+P ; mincontent ; inline-block ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 100x107
+P ; mincontent ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 20x27
+P ; mincontent ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 20x27
+P ; mincontent ; flex ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 70x20
+P ; mincontent ; flex ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 90x90
+P ; mincontent ; flex ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 60x60 ; 60x60
+P ; mincontent ; flex ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 100x100
+P ; mincontent ; flex ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 20x20
+P ; mincontent ; flex ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 60x20 ; 60x20
+P ; mincontent ; flex ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 70x70 ; 70x70
+P ; mincontent ; flex ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 100x100
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 20x20
+P ; mincontent ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 20x20
+P ; mincontent ; grid ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 60x20 ; 60x20
+P ; mincontent ; grid ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 90x90
+P ; mincontent ; grid ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 20x20
+P ; mincontent ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 20x20
+P ; narrow ; block ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 35x20
+P ; narrow ; block ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 35x90
+P ; narrow ; block ; visible ; max-height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrow ; block ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 35x100
+P ; narrow ; block ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 70x20 ; 35x20
+P ; narrow ; block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 35x20
+P ; narrow ; block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 35x20
+P ; narrow ; block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 35x20
+P ; narrow ; block ; hidden ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 35x90
+P ; narrow ; block ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 35x35 ; 35x35
+P ; narrow ; block ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 35x100
+P ; narrow ; block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 35x20
+P ; narrow ; block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 35x20
+P ; narrow ; block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 35x20
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x27
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 35x27
+P ; narrow ; inline-block ; visible ; min-height:20px;aspect-ratio:1 ; long ; 70x70 ; 35x70
+P ; narrow ; inline-block ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 35x107
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 35x27
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 70x20 ; 35x48
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 35x27
+P ; narrow ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 35x27
+P ; narrow ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 35x27
+P ; narrow ; flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 35x20
+P ; narrow ; flex ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 35x90
+P ; narrow ; flex ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 35x20
+P ; narrow ; flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 35x20
+P ; narrow ; flex ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 60x20 ; 35x20
+P ; narrow ; flex ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 70x20 ; 35x20
+P ; narrow ; flex ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 35x20
+P ; narrow ; flex ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 35x20
+P ; narrow ; flex ; hidden ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 35x90
+P ; narrow ; flex ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrow ; flex ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 35x100
+P ; narrow ; flex ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 35x20
+P ; narrow ; flex ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 35x20
+P ; narrow ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 35x20
+P ; narrow ; grid ; visible ; height:20px;aspect-ratio:1 ; long ; 70x20 ; 35x20
+P ; narrow ; grid ; visible ; height:90px;aspect-ratio:1 ; none ; 90x90 ; 35x90
+P ; narrow ; grid ; visible ; min-height:20px;aspect-ratio:1 ; wide ; 35x35 ; 35x35
+P ; narrow ; grid ; visible ; min-height:100px;aspect-ratio:1 ; long ; 100x100 ; 35x100
+P ; narrow ; grid ; visible ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 35x20
+P ; narrow ; grid ; visible ; height:20px;aspect-ratio:1;width:max-content ; wide ; 60x20 ; 35x20
+P ; narrow ; grid ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; min-height:20px;aspect-ratio:1 ; long ; 35x35 ; 35x35
+P ; narrow ; grid ; hidden ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 35x100
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 35x20
+P ; narrow ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; block ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:90px;aspect-ratio:1 ; wide ; 35x90 ; 35x90
+P ; narrowflex ; block ; hidden ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; block ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; visible ; height:20px;aspect-ratio:1 ; wide ; 60x20 ; 35x20
+P ; narrowflex ; inline-block ; visible ; height:90px;aspect-ratio:1 ; long ; 90x90 ; 35x90
+P ; narrowflex ; inline-block ; visible ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 35x0
+P ; narrowflex ; inline-block ; visible ; min-height:100px;aspect-ratio:1 ; wide ; 100x100 ; 35x100
+P ; narrowflex ; inline-block ; visible ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; visible ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; hidden ; height:20px;aspect-ratio:1 ; long ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; hidden ; height:90px;aspect-ratio:1 ; none ; 35x90 ; 35x90
+P ; narrowflex ; inline-block ; hidden ; min-height:20px;aspect-ratio:1 ; wide ; 35x35 ; 35x35
+P ; narrowflex ; inline-block ; hidden ; min-height:100px;aspect-ratio:1 ; long ; 35x100 ; 35x100
+P ; narrowflex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:min-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; hidden ; height:20px;aspect-ratio:1;width:max-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; inline-block ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:0 ; wide ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; min-height:20px;aspect-ratio:1 ; long ; 70x70 ; 35x70
+P ; narrowflex ; flex ; visible ; min-height:100px;aspect-ratio:1 ; none ; 100x100 ; 35x100
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1;width:max-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:max-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; flex ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:0 ; long ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; min-height:20px;aspect-ratio:1 ; none ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; max-height:20px;aspect-ratio:1 ; wide ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; height:20px;aspect-ratio:1;max-width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; height:20px;aspect-ratio:1;width:max-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; flex ; hidden ; height:20px;aspect-ratio:1;min-width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:20px;aspect-ratio:1;min-width:0 ; none ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:90px;aspect-ratio:1 ; wide ; 90x90 ; 35x90
+P ; narrowflex ; grid ; visible ; max-height:20px;aspect-ratio:1 ; long ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:20px;aspect-ratio:1;max-width:min-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:20px;aspect-ratio:1;width:min-content ; wide ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:20px;aspect-ratio:1;width:fit-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; grid ; visible ; height:20px;aspect-ratio:1;min-width:min-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; grid ; hidden ; height:20px;aspect-ratio:1 ; wide ; 20x20 ; 35x20
+P ; narrowflex ; grid ; hidden ; height:90px;aspect-ratio:1 ; long ; 35x90 ; 35x90
+P ; narrowflex ; grid ; hidden ; max-height:20px;aspect-ratio:1 ; none ; 0x0 ; 35x0
+P ; narrowflex ; grid ; hidden ; min-height:100px;aspect-ratio:1 ; wide ; 35x100 ; 35x100
+P ; narrowflex ; grid ; hidden ; height:20px;aspect-ratio:1;width:min-content ; long ; 20x20 ; 35x20
+P ; narrowflex ; grid ; hidden ; height:20px;aspect-ratio:1;width:fit-content ; none ; 20x20 ; 35x20
+P ; narrowflex ; grid ; hidden ; height:20px;aspect-ratio:1;min-width:max-content ; wide ; 20x20 ; 35x20

@@ -39,7 +39,7 @@ func TestShapeEngine(t *testing.T) {
 		{"n\u0306\u0328y", "81:0:1139:0:0 746:0:0:-289:10 712:0:0:0:0 92:5:1024:0:0"},
 		{"Yo\u0302v", "60:0:1366:0:0 182:1:1139:0:0 89:4:1024:0:0"},
 	} {
-		if got := dumpShaped(f.shape(tc.text, 0, latin, otLanguage(""), 0, nil)); got != tc.want {
+		if got := dumpShaped(f.shape(tc.text, 0, joinCtx{}, latin, otLanguage(""), 0, nil)); got != tc.want {
 			t.Errorf("%q:\n got %s\nwant %s", tc.text, got, tc.want)
 		}
 	}

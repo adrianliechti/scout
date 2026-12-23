@@ -18,7 +18,7 @@ func TestShapeSinhala(t *testing.T) {
 		{"ර්\u200dය", "2663:0:719:0:0 11496:0:0:-3:-2"},
 		{"ක්\u200dෂ", "11452:0:1149:0:0"},
 	} {
-		if got := dumpShaped(f.shape(tc.text, 0, scriptSinhala, otLanguage(""), 0, nil)); got != tc.want {
+		if got := dumpShaped(f.shape(tc.text, 0, joinCtx{}, scriptSinhala, otLanguage(""), 0, nil)); got != tc.want {
 			t.Errorf("%q:\n got %s\nwant %s", tc.text, got, tc.want)
 		}
 	}

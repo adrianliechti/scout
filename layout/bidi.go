@@ -200,6 +200,14 @@ func bidiLevels(rs []rune, base uint8) []uint8 {
 		}
 		lv[i] = l
 	}
+	// L1: tabs and the spaces before them take the paragraph's level
+	for i, r := range rs {
+		if r == '\t' {
+			for k := i; k >= 0 && (k == i || rs[k] == ' '); k-- {
+				lv[k] = base
+			}
+		}
+	}
 	return lv
 }
 
@@ -298,7 +306,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 	}
 	d.bidi, d.base = true, base
 	// the paragraph's characters: text, and an object replacement
-	// character for each atomic inline
+	// character for each atomic inline, float and positioned box
 	var rs []rune
 	starts := make([]int, len(d.items))       // each item's first character
 	byteRune := make([][]int32, len(d.items)) // a text item's character at each byte
@@ -316,7 +324,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 			}
 			idx[len(it.text)] = k
 			byteRune[i] = idx
-		case iAtomic, iBreak:
+		case iAtomic, iBreak, iFloat, iAbs:
 			rs = append(rs, 0xfffc)
 		}
 	}
@@ -331,7 +339,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 					a.level = lv[k]
 				}
 			}
-		case iAtomic, iBreak:
+		case iAtomic, iBreak, iFloat, iAbs:
 			if k := starts[a.it]; k < len(lv) {
 				a.level = lv[k]
 			}
@@ -370,9 +378,10 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 				piece := word
 				piece.twe, piece.te = a.ts+at, a.ts+at
 				piece.swe, piece.se = a.ss+at, a.ss+at
-				piece.w = snapWidth(w - x)
+				piece.w, piece.hyphen = snapWidth(w-x), 0
 				split = append(split, piece)
 				word.ts, word.ss, word.level, word.brkBefore = piece.te, piece.se, ls[k], false
+				word.kern = 0
 				word.w = max(0, word.w-piece.w)
 				x = w
 			}
@@ -381,6 +390,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 		if a.te > a.twe && ls[k] != word.level {
 			space := a
 			space.ts, space.ss, space.w, space.level, space.brkBefore = a.twe, a.swe, 0, ls[k], false
+			space.hyphen, space.kern = 0, 0
 			split = append(split, word, space)
 			continue
 		}
@@ -396,7 +406,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 func (lc *lctx) widthTo(it *item, from, to, at int) float64 {
 	st, text := it.box.Style, it.text[from:to]
 	if !uprightText(st) {
-		return lc.measureTo(text, st, at)
+		return lc.measureTo(text, st, at, it.context(from, to))
 	}
 	run := st.NewRun(it.m.f, it.m.size)
 	x := 0.0

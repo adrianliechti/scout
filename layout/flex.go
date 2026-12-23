@@ -70,7 +70,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	row := st.FlexDirection == FlexRow || st.FlexDirection == FlexRowReverse
 	b.W = lc.resolveWidth(b, c)
 	cw := math.Max(0, b.W-b.bpH())
-	defH, hasDefH := lc.ratioDefiniteH(b, c)
+	defH, hasDefH := lc.definiteH(b, c)
 	ch := -1.0
 	if hasDefH {
 		ch = math.Max(0, defH-b.bpV())
@@ -122,7 +122,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	// the container's main size, for an auto-height column container
 	containerMain := availMain
-	if math.IsInf(availMain, 1) || !row && !hasDefH {
+	if !row {
 		m := 0.0
 		for _, ln := range lines {
 			s := 0.0
@@ -134,12 +134,16 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			}
 			m = math.Max(m, s)
 		}
-		if math.IsInf(availMain, 1) {
+		if hasDefH {
+			if h, ok := lc.raisedByContent(b, c, m); ok {
+				defH, containerMain = h, h-b.bpV()
+			}
+		} else if math.IsInf(availMain, 1) {
 			containerMain = m
 		} else {
 			containerMain = math.Min(m, availMain)
 		}
-		if !row {
+		if !hasDefH {
 			containerMain = b.clampH(containerMain+b.bpV(), c.cbH) - b.bpV()
 		}
 	}
@@ -149,15 +153,22 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	// cross sizes
 	for _, ln := range lines {
 		for _, it := range ln.items {
-			lc.flexCross(it, row, cw, ch)
+			lc.flexCross(it, row, cw, ch, st)
 		}
 	}
 	// line cross sizes (baseline alignment included)
+	crossRow := -1.0 // a row's definite height
+	if row {
+		crossRow = ch
+	}
 	for _, ln := range lines {
 		maxBL, maxBelow := 0.0, 0.0
 		maxAbove := 0.0 // of the last baseline
 		for _, it := range ln.items {
 			oc := it.cross + it.c0 + it.c1
+			if it.stretchesRow(st, crossRow) && it.b.Style.Height.IsAuto() {
+				oc = it.b.clampH(math.Max(0, ch-it.c0-it.c1), ch) + it.c0 + it.c1
+			}
 			if row && (it.align == AlignBaseline || it.align == AlignLastBaseline) && !it.ac0 && !it.ac1 {
 				last := it.align == AlignLastBaseline
 				bl := it.c0 + it.measured.itemBaseline(last)
@@ -177,6 +188,15 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		ln.cross = math.Max(ln.cross, math.Max(maxBL+maxBelow, maxAbove+ln.below))
 	}
 	containerCross := crossAvail
+	if row && hasDefH {
+		sum := crossGap * float64(len(lines)-1)
+		for _, ln := range lines {
+			sum += ln.cross
+		}
+		if h, ok := lc.raisedByContent(b, c, sum); ok {
+			defH, containerCross = h, h-b.bpV()
+		}
+	}
 	crossDefinite := (row && hasDefH) || !row
 	// a single-line (nowrap) container's line fills its definite cross
 	// size; a wrapping container with one line leaves that to
@@ -514,7 +534,9 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 	}
 	if basis.Kind == LengthAuto {
 		if row {
-			base, ok = ib.specW(cw)
+			if base, ok = mainSpec(ib, true, cw, ch); !ok && st.Width.contentKeyword() && st.AspectRatio > 0 && st.Height.Fixed() {
+				base, ok = lc.contentW(ib, st.Width, cw), true
+			}
 		} else {
 			base, ok = ib.specH(ch)
 		}
@@ -538,7 +560,7 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 			return mx
 		}
 		w := -1.0
-		if it.align == AlignStretch && ib.Style.Width.IsAuto() && !it.ac0 && !it.ac1 {
+		if it.stretchesColumn(cst) {
 			w = math.Max(0, cw-it.c0-it.c1)
 			w = lc.clampContentW(ib, w, cw, w)
 		}
@@ -565,7 +587,7 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 			h = ib.clampH(math.Max(0, ch-it.c0-it.c1), ch)
 		}
 		if h >= 0 {
-			if w := ratioW(ib, h, cw, ch); w >= 0 {
+			if w := lc.ratioW(ib, h, cw, ch); w >= 0 {
 				base, ok, ratioMain = w, true, w
 			}
 		}
@@ -612,7 +634,8 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 				content = ib.bpH()
 				if ratioMain >= 0 {
 					content = ratioMain
-				} else if _, _, hasW, _, ratio := lc.sizing(ib); ratio > 0 && !hasW && st.Width.IsAuto() {
+				} else if _, _, hasW, _, ratio := lc.sizing(ib); ratio > 0 && st.Width.IsAuto() &&
+					(!hasW || ch >= 0 && (st.MaxHeight.HasPct() || st.MinHeight.HasPct())) {
 					content = lc.measure(ib, cons{cbW: cw, cbH: ch, w: -1, h: -1, shrink: true, availW: cw}).w
 				} else if !st.Width.HasPct() {
 					content += lc.replacedIntrinsicW(ib)
@@ -631,12 +654,21 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 		}
 		if spec, ok := mainSpec(ib, row, cw, ch); ok {
 			content = math.Min(content, spec)
+		} else if row && st.Width.contentKeyword() && st.AspectRatio > 0 && st.Height.Fixed() {
+			content = math.Min(content, base)
 		}
 		minM = math.Min(content, maxM)
 	}
 	it.minM, it.maxM = minM, maxM
 	it.hypo = math.Max(minM, math.Min(base, maxM))
 	return it
+}
+
+// stretchesColumn reports whether it, an item of a column container styled
+// cst, is as wide as the container: those of a wrapping container are as
+// wide as their line, which their content widths give.
+func (it *flexItem) stretchesColumn(cst *Style) bool {
+	return cst.FlexWrap == FlexNoWrap && it.align == AlignStretch && it.b.Style.Width.IsAuto() && !it.ac0 && !it.ac1
 }
 
 // stretchesRow reports whether an item of auto height is as high as its
@@ -771,7 +803,7 @@ func resolveFlexible(items []*flexItem, avail, gap float64) {
 
 // flexCross measures an item at its main size: its hypothetical cross
 // size (§9.4).
-func (lc *lctx) flexCross(it *flexItem, row bool, cw, ch float64) {
+func (lc *lctx) flexCross(it *flexItem, row bool, cw, ch float64, cst *Style) {
 	ib := it.b
 	if row {
 		it.measured = lc.measure(ib, cons{cbW: cw, cbH: ch, w: it.main, h: -1})
@@ -779,8 +811,7 @@ func (lc *lctx) flexCross(it *flexItem, row bool, cw, ch float64) {
 		return
 	}
 	w := -1.0
-	stretch := it.align == AlignStretch && ib.Style.Width.IsAuto() && !it.ac0 && !it.ac1
-	if stretch {
+	if it.stretchesColumn(cst) {
 		w = math.Max(0, cw-it.c0-it.c1)
 		w = lc.clampContentW(ib, w, cw, w)
 	}

@@ -1,0 +1,14 @@
+80	de-1901 Zuckerbäcker Zu|cker|bä|cker Zu|cker|bä|cker 35.56 96.92
+94	ru конституция конституция конституция 91.45 91.45
+95	ru правительство правительство правительство 109.64 109.64
+97	sv försäkringsbolag försäkringsbolag försäkringsbolag 117.41 117.41
+98	da forsikringsselskab forsikringsselskab forsikringsselskab 127.16 127.16
+101	cs pojišťovna pojišťovna pojišťovna 73.61 73.61
+102	hu biztosítótársaság biztosítótársaság biztosítótársaság 120.95 120.95
+103	el ελληνικά ελληνικά ελληνικά 60.64 60.64
+104	la constitutio constitutio constitutio 72.05 72.05
+236	de white-space:break-spaces 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+238	de white-space:break-spaces 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 80.00
+244	de white-space:break-spaces min-content Die Le|bensversi|cherungs|gesell|schaft |und Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 78.25
+257	de text-wrap:pretty 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßenbah|nen. 288 100.00
+274	de letter-spacing:2px 80 Die Le|bensver|siche|rungsge|sell|schaft |und Do|naudampf|schiff|fahrt |zahlt Ra|diobei|trag im |Antisemi­|tismus |und |Straßen|bahnen. 432 80.00

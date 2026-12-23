@@ -527,9 +527,6 @@ type cvGlyph struct {
 	size float64 // a synthesized small capital's is smaller
 }
 
-// smallCapsScale is the size of synthesized small capitals (Chrome's).
-const smallCapsScale = 0.7
-
 // cvPrepareText replaces ASCII whitespace with spaces (HTML's text
 // preparation algorithm).
 func cvPrepareText(s string) string {
@@ -555,31 +552,50 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		kerning = "normal"
 	}
 	type logical struct {
-		cvGlyph
+		cvGlyph   // (x from its cluster's pen position)
 		kern, adv float64
+		more      bool // of the cluster of the glyph before
+	}
+	// the capitals, which a face without its own synthesizes
+	var features fontFeatures
+	caps := capsOf(ts.caps)
+	if ts.caps != "normal" {
+		features.caps = ts.caps
+	}
+	ligatures := font.DefaultFeatures
+	if ts.letter != 0 || ts.rendering == "optimizeSpeed" {
+		ligatures &^= font.Liga | font.Clig | font.Calt
+	}
+	start := func(fc *cvFace) font.Run {
+		f, own := features.featured(fc.f)
+		r := f.NewRun(size)
+		r.LetterSpacing, r.WordSpacing, r.Hinted = ts.letter, ts.word, fc.hinted
+		r.Ligatures, r.NoKern = ligatures, kerning == "none"
+		if caps != font.NoCaps && !own {
+			r.Caps, r.CapsScale = caps, font.SmallCapsScale(size, 1)
+		}
+		return r
 	}
 	var out []cvGlyph
 	pen := 0.0
 	for _, run := range cvBidiRuns(text, ts.rtl) {
 		var gs []logical
 		var cur *cvFace
-		var curSize float64
 		var fr font.Run
 		rt := string(run.text)
 		// cluster sets the cluster that starts s, and returns its length
 		cluster := func(fr *font.Run, fc *cvFace, s string) int {
-			cgs, n, kern, adv := fr.Glyphs(s, nil)
+			glyphs := fr.Glyphs
+			if run.rtl {
+				glyphs = fr.GlyphsRTL
+			}
+			cgs, n, kern, adv := glyphs(s, nil)
 			c0, _ := utf8.DecodeRuneInString(s)
 			for m, g := range cgs {
-				lg := logical{cvGlyph{face: fc, g: g.ID, r: c0, y: g.Y, size: size}, 0, 0}
-				end := adv
-				if m+1 < len(cgs) {
-					end = cgs[m+1].X
-				}
+				lg := logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: c0, x: g.X, y: g.Y, size: g.At(size)}, more: m > 0}
 				if m == 0 {
-					lg.kern = kern + g.X
+					lg.kern, lg.adv = kern, adv
 				}
-				lg.adv = end - g.X
 				gs = append(gs, lg)
 			}
 			return n
@@ -593,11 +609,11 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 					er.LetterSpacing, er.Hinted = ts.letter, fc.hinted
 					egs, _, _, adv := er.Glyphs(rt[i:i+n], nil)
 					for k, g := range egs {
-						end := adv
-						if k+1 < len(egs) {
-							end = egs[k+1].X
+						lg := logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: r, x: g.X, size: size}, more: k > 0}
+						if k == 0 {
+							lg.adv = adv
 						}
-						gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: r, size: size}, 0, end - g.X})
+						gs = append(gs, lg)
 					}
 					cur = nil
 					i += n
@@ -621,8 +637,7 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 					}
 					j += dn
 				}
-				cr := fc.f.NewRun(size)
-				cr.LetterSpacing, cr.WordSpacing, cr.Hinted = ts.letter, ts.word, fc.hinted
+				cr := start(fc)
 				for k := i; k < j; {
 					k += cluster(&cr, fc, rt[k:j])
 				}
@@ -631,21 +646,24 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 				continue
 			}
 			i += rn
-			gr, gsize := r, size
-			if small, upper := cvSmallCap(r, ts.caps); small {
-				gr, gsize = upper, size*smallCapsScale
+			gr := r
+			if run.rtl {
+				gr, _ = font.Mirrored(r)
 			}
 			fc := tf.faceFor(gr)
-			if fc != cur || gsize != curSize {
-				cur, curSize = fc, gsize
-				fr = fc.f.NewRun(gsize)
-				fr.LetterSpacing, fr.WordSpacing, fr.Hinted = ts.letter, ts.word, fc.hinted
+			if caps == font.SmallCaps || caps == font.AllSmallCaps {
+				if _, own := capsFeatures(fc.f, ts.caps); !own {
+					fc = tf.faceFor(unicode.ToUpper(gr))
+				}
+			}
+			if fc != cur {
+				cur, fr = fc, start(fc)
 			}
 			space := gr == ' ' || gr == 0xa0
-			if kerning == "none" || kerning == "auto" && space {
+			if kerning == "auto" && space {
 				fr.Break()
 			}
-			if !space && gr == r && gsize == size && fr.Ligating() {
+			if !space && gr == r && (fr.Ligating() || fr.Contextual() || fr.Caps != font.NoCaps) {
 				i += cluster(&fr, fc, rt[i-rn:]) - rn
 				continue
 			}
@@ -653,24 +671,29 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			if kerning == "auto" && space {
 				fr.Break()
 			}
-			gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: gr, size: gsize}, kern, adv})
+			gs = append(gs, logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: gr, size: g.At(size)}, kern: kern, adv: adv})
 		}
-		if !run.rtl {
-			for _, g := range gs {
-				pen += g.kern
-				g.x = pen
-				out = append(out, g.cvGlyph)
-				pen += g.adv
+		// the clusters from left to right
+		for a := range gs {
+			i := a
+			if run.rtl {
+				i = len(gs) - 1 - a
 			}
-			continue
-		}
-		for j := len(gs) - 1; j >= 0; j-- {
-			g := gs[j]
-			g.x = pen
-			out = append(out, g.cvGlyph)
-			pen += g.adv
-			if j > 0 {
-				pen += g.kern
+			if gs[i].more {
+				continue
+			}
+			c := &gs[i]
+			if !run.rtl {
+				pen += c.kern
+			}
+			for k := i; k < len(gs) && (k == i || gs[k].more); k++ {
+				g := gs[k].cvGlyph
+				g.x += pen
+				out = append(out, g)
+			}
+			pen += c.adv
+			if run.rtl && i > 0 {
+				pen += c.kern
 			}
 		}
 	}
@@ -689,29 +712,6 @@ func cvLeadsComplex(s string) bool {
 		}
 	}
 	return false
-}
-
-// cvSmallCap reports whether fontVariantCaps sets r as a synthesized
-// small capital, and the capital.
-func cvSmallCap(r rune, caps string) (bool, rune) {
-	switch caps {
-	case "small-caps", "petite-caps":
-		if u := unicode.ToUpper(r); u != r && unicode.IsLower(r) {
-			return true, u
-		}
-	case "all-small-caps", "all-petite-caps":
-		if u := unicode.ToUpper(r); u != r && unicode.IsLower(r) {
-			return true, u
-		}
-		if unicode.IsUpper(r) {
-			return true, r
-		}
-	case "unicase":
-		if unicode.IsUpper(r) {
-			return true, r
-		}
-	}
-	return false, r
 }
 
 type cvBidiRun struct {

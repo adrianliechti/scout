@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/adrianliechti/scout/js/internal/uni"
+	"github.com/adrianliechti/scout/internal/uni"
 )
 
 // String builtins (§22.1) and String exotic objects (§10.4.3).
@@ -276,6 +276,9 @@ func (r *Runtime) initString() {
 		return Bool(wellFormedU16(s.U16()))
 	})
 	def("toWellFormed", 0, func(s *String, args []Value) Value {
+		if s.isASCII() || wellFormedU16(s.U16()) {
+			return strVal(s)
+		}
 		u := append([]uint16(nil), s.U16()...)
 		for i := 0; i < len(u); i++ {
 			c := u[i]

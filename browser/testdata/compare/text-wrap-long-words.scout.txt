@@ -1,0 +1,16 @@
+27	balance ; 192 ; Lebensver|sicherungs|gesellschaft ; 3
+28	balance ; 209 ; Lebensver|sicherungs|gesellschaft ; 3
+29	balance ; 226 ; Lebensver|sicherungs|gesellschaft ; 3
+44	balance ; 141 ; Unsere| Zah|lungs|möglich|keiten ; 5
+88	balance ; 209 ; Alle Zah|lungsmög|lichkeiten und| Lebensver|sicherungs|gesellschaft ; 6
+89	balance ; 226 ; Alle Zah|lungsmög|lichkeiten und| Lebensver|sicherungs|gesellschaft ; 6
+90	balance ; 243 ; Alle Zahlungs|möglichkeiten| und| Lebensver|sicherungs|gesellschaft ; 6
+94	balance ; 311 ; Alle Zahlungs|möglichkeiten und| Lebensversiche|rungsgesellschaft ; 4
+107	balance ; 192 ; Krankenkas|senprämien,| Zahlungs|möglich|keiten ; 5
+207	pretty ; 192 ; Alle Zah|lungsmög|lichkeiten| und| Lebensversi|cherungsge|sellschaft ; 7
+208	pretty ; 209 ; Alle Zahlungs|möglichkeiten| und| Lebensversi|cherungsge|sellschaft ; 6
+210	pretty ; 243 ; Alle Zahlungs|möglichkeiten| und| Lebensversi|cherungsgesell|schaft ; 6
+220	pretty ; 413 ; Alle Zahlungs|möglichkeiten und| Lebensversicherungsgesell|schaft ; 4
+232	pretty ; 277 ; Krankenkas|senprämien,| Zahlungsmöglich|keiten ; 4
+233	pretty ; 294 ; Krankenkas|senprämien,| Zahlungsmöglichkei|ten ; 4
+234	pretty ; 311 ; Krankenkas|senprämien,| Zahlungsmöglichkei|ten ; 4

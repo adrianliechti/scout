@@ -25,11 +25,15 @@ type scoutPage struct {
 }
 
 func newScout(o options) *scoutPage {
+	dev := &browser.DeveloperSettings{}
+	dev.DisableCORS.Store(o.snapshot) // (as startChrome)
 	b := browser.New(browser.Options{
+		Developer:         dev,
 		ViewportWidth:     o.w,
 		ViewportHeight:    o.h,
 		NavigationTimeout: o.timeout,
 		LoadFonts:         true, // (geometry with web fonts, as Chrome's)
+		LoadImages:        true, // (and with the images that fail to load)
 		PrefersDark:       o.dark,
 		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -163,6 +167,8 @@ const snapshotJS = `((scripted) => {
   for (const el of document.querySelectorAll('*')) {
     for (const n of attrNames.call(el)) if (/^on/i.test(n)) removeAttr.call(el, n);
   }
+  // (which lazy images load depends on how far each browser gets to scroll)
+  for (const i of document.querySelectorAll('img[loading]')) removeAttr.call(i, 'loading');
   // (Chrome turns scripts off in the page's own process only: the frames of
   // other sites, such as consent dialogs, would run theirs there)
   for (const f of document.querySelectorAll('iframe')) f.setAttribute('sandbox', '');

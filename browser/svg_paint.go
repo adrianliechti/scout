@@ -19,7 +19,7 @@ var svgPropNames = func() map[string]bool {
 	for _, p := range strings.Fields(`alignment-baseline baseline-shift clip-path clip-rule color color-interpolation
 		color-interpolation-filters cx cy d direction display dominant-baseline fill fill-opacity fill-rule filter flood-color
 		flood-opacity font-size height image-rendering isolation lighting-color marker-end marker-mid marker-start mask-image
-		mask-type mix-blend-mode offset-path opacity overflow-x paint-order r rotate rx ry scale shape-rendering stop-color
+		mask-type mix-blend-mode offset-path opacity overflow-x paint-order pointer-events r rotate rx ry scale shape-rendering stop-color
 		stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
 		stroke-opacity stroke-width text-anchor text-decoration-line transform transform-box transform-origin translate
 		vector-effect visibility white-space-collapse width x y`) {
@@ -30,7 +30,7 @@ var svgPropNames = func() map[string]bool {
 
 // svgInherited are the inherited ones an <svg> takes from its ancestors.
 var svgInherited = strings.Fields(`clip-rule color-interpolation color-interpolation-filters direction dominant-baseline fill
-	fill-opacity fill-rule font-size image-rendering marker-end marker-mid marker-start paint-order shape-rendering stroke
+	fill-opacity fill-rule font-size image-rendering marker-end marker-mid marker-start paint-order pointer-events shape-rendering stroke
 	stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width
 	text-anchor visibility white-space-collapse`)
 
@@ -92,10 +92,22 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 		return nil
 	}
 	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
+	im := c.svgImage(n, cb.W/z, cb.H/z)
+	im.Over = b.Over()
+	return im
+}
+
+// svgImage returns the drawing of an inline <svg> with a viewport of w×h
+// CSS px.
+func (c *Context) svgImage(n *html.Node, w, h float64) *paint.SVG {
+	if !c.isConnected(n) {
+		return &paint.SVG{Root: n, W: w, H: h}
+	}
 	styled := func(e *html.Node) bool { return e.Type == html.ElementNode && c.isConnected(e) }
 	var looks map[*cssElemStyle]*layout.Style
+	var alike map[*cssVals]*layout.Style // of elements that share their values
 	var styler *lyStyler
-	return &paint.SVG{Root: n, W: cb.W / z, H: cb.H / z,
+	return &paint.SVG{Root: n, W: w, H: h, Foreign: true,
 		Props: func(e *html.Node, f func(name, value string)) {
 			if !styled(e) {
 				return
@@ -116,11 +128,19 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 				return nil
 			}
 			es := c.cssStyleOf(e, "")
-			st, ok := looks[es]
+			var ok bool
+			var st *layout.Style
+			if es.vals != nil && e.Namespace == "svg" {
+				if st, ok = alike[es.vals]; !ok {
+					defer func() { alike[es.vals] = st }()
+				}
+			} else {
+				st, ok = looks[es]
+			}
 			if !ok {
 				if styler == nil {
 					styler = &lyStyler{c: c, st: c.cssValidateCache(), styles: map[*html.Node]lyEntry{}, pseudo: map[cssStyleKey]lyEntry{}, zoom: 1}
-					looks = map[*cssElemStyle]*layout.Style{}
+					looks, alike = map[*cssElemStyle]*layout.Style{}, map[*cssVals]*layout.Style{}
 				}
 				st = styler.compute(es, e, "")
 				looks[es] = st
@@ -157,12 +177,16 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 			}
 			return s.Lookup(frag), s
 		},
-		// what is in another <svg> of the page (the symbols of an icon
-		// sprite, gradients): ids resolve in the <svg>'s tree, as
-		// svgUseResolves does
+		// (ids resolve in the <svg>'s tree: to what is in another <svg> of
+		// the page too, the symbols of an icon sprite, gradients)
 		ByID: func(id string) *html.Node { return c.svgTarget(n, id) },
+		Laid: c.svgLaid,
 	}
 }
+
+// svgRefs returns what resolves the SVG elements that the effects of an
+// element reference (paint.Options.Refs).
+func (c *Context) svgRefs(n *html.Node) *paint.SVG { return c.svgImage(n, 0, 0) }
 
 // svgImageURL returns the URL of the image an <image> of an inline SVG
 // shows, "" for none.
@@ -218,7 +242,7 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 	var beyond []*html.Node // referenced, and not under n
 	refer := func(id string) {
 		t := c.svgTarget(n, id)
-		h.bool(t != nil)
+		h.bool(t != nil && c.svgLaid(t))
 		if t == nil || containsNode(n, t) {
 			return
 		}
@@ -292,6 +316,10 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 		case html.TextNode:
 			h.str(e.Data)
 		}
+		if e.Data == "foreignObject" && e.Namespace == "svg" {
+			h.u64(0)
+			return true // (its content paints on its own)
+		}
 		for ch := e.FirstChild; ch != nil; ch = ch.NextSibling {
 			if !walk(ch) {
 				return false
@@ -302,6 +330,11 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 	}
 	if !walk(n) {
 		return false
+	}
+	if len(c.lyState().drawn) > 0 {
+		for _, f := range c.lyBox(n).Over() {
+			h.ptr(f)
+		}
 	}
 	for i := 0; i < len(beyond); i++ {
 		if !walk(beyond[i]) {

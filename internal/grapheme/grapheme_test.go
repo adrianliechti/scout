@@ -51,6 +51,19 @@ func TestUnicode(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("line %d: %s: got %v, want %v", i+1, line, got, want)
 		}
+		from := 0
+		for _, to := range want {
+			for at := from; at < to; at++ {
+				f, e := from, to
+				if at == from {
+					f, e = at, at
+				}
+				if a, b := Around(s.String(), at); a != f || b != e {
+					t.Errorf("line %d: %s: around %d: got %d-%d, want %d-%d", i+1, line, at, a, b, f, e)
+				}
+			}
+			from = to
+		}
 	}
 }
 

@@ -1,0 +1,6 @@
+89	330 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 330 ; 58,10,291 8,8,58 291,10,334 8,50,284 8,90,61
+90	330 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 330 ; 8,10,241 288,8,338 241,10,284 8,50,284 8,90,61
+91	330 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 330 ; 58,10,111 8,8,58 111,10,195 288,8,338 195,10,282 8,50,335 8,90,61
+92	330 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 330 ; 58,10,282 8,8,58 282,10,334 8,50,284 8,90,61
+93	330 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 120 ; 330 ; 8,10,173 288,8,338 173,10,284 8,50,284 8,90,61
+119	400 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 400 ; 8,8,58 358,8,408 58,10,282 58,50,319 8,90,127

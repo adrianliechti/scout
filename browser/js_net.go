@@ -77,6 +77,7 @@ func (c *Context) installNetwork() {
 	c.nativeIfMade = n
 
 	c.installURLNatives(n)
+	c.installFormNatives(n)
 	c.installPerfNatives(n)
 	c.installNavTimingNatives(n) // perf_nav.go
 	c.installNavNatives(n)
@@ -302,6 +303,7 @@ func (c *Context) installNetwork() {
 	_ = n.Set("evalMedia", newFn(vm, "evalMedia", func(call *js.Call) (js.Value, error) { return js.Bool(c.evalMediaQuery(call.String(0))), nil }))
 	_ = n.Set("now", newFn(vm, "now", func(*js.Call) (js.Value, error) { return js.Number(c.now()), nil }))
 
+	c.installSVGGeometry(n)
 	c.installCodec(n)
 	c.installNetRequest(n)
 	c.installWebSocket(n)

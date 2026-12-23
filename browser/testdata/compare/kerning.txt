@@ -1,0 +1,212 @@
+x <b>A</b> | 0+78 | 78+72
+x <a>A</a> | 0+72 | 72+67
+<i>x </i><i>A</i> | 0+74 | 74+67
+A<a>V</a> | 0+59 | 59+67
+<a>A</a>V | 0+59 | 59+67
+<a>A</a><a>V</a> | 0+59 | 59+67
+<a>A</a> <a>A</a> | 0+61 | 61+22 | 83+67
+A<a style="padding-left:1px">V</a> | 0+67 | 68+67
+A<a style="padding-right:1px">V</a>A | 0+59 | 59+67 | 127+67
+A<a style="margin-left:.4px">V</a> | 0+67 | 67+67
+<a style="border-right:1px solid">A</a>V | 0+67 | 68+67
+A<a style="margin:0 -2px 0 0">V</a>A | 0+59 | 59+67 | 124+67
+A<a style="font-size:99px">V</a> | 0+67 | 67+66
+A<a style="letter-spacing:1px">V</a> | 0+67 | 67+68
+<div style="letter-spacing:1px">A<a>V</a></div> | 0+60 | 60+68
+A<a style="word-spacing:1px">V</a> | 0+67 | 67+67
+A<a style="color:red">V</a> | 0+59 | 59+67
+A<sup style="font-size:1em">V</sup> | 0+67 | 67+67
+A<sub>V</sub> | 0+67 | 67+56
+A<!-- -->V | 0+59 | 59+67
+A<wbr>V | 0+67 | 67+67
+A<span></span>V | 0+59 | 59+67
+A<span> </span>V | 0+61 | 61+28 | 89+67
+A<span style="padding:0 1px"></span>V | 0+67 | 69+67
+A&shy;V | 0+126
+A&shy;<a>V</a> | 0+59 | 59+67
+AZWSPV | 0+126
+AZWSP<a>V</a> | 0+59 | 59+67
+A<img style="width:0;height:9px">V | 0+67 | 67+67
+A<span style="float:right">x</span>V | 0+67 | 2950+50 | 67+67
+A<span style="position:absolute">x</span>V | 0+67 | 67+50 | 67+67
+A<span style="display:inline-block"></span>V | 0+67 | 67+67
+A<a lang=de>V</a> | 0+67 | 67+67
+A<a dir=rtl>V</a> | 0+67 | 67+67
+A<bdi>V</bdi> | 0+67 | 67+67
+A<a style="font-family:Helvetica">V</a> | 0+67 | 67+67
+A<a style="font-family:Arial,serif">V</a> | 0+67 | 67+67
+A<a style="text-transform:uppercase">v</a> | 0+59 | 59+67
+A<a style="font-variant-ligatures:none">V</a> | 0+67 | 67+67
+A<a style="font-kerning:none">V</a> | 0+67 | 67+67
+<div style="font-kerning:none">A<a>V</a></div> | 0+67 | 67+67
+<div style="width:60px">x-<a>A</a></div> | 0+83 | 0+67
+<div style="width:60px">A <a>A</a></div> | 0+61 | 0+67
+<div style="width:140px;text-align:right">x <a>A</a> A</div> | 7+72 | 79+61 | 73+67
+<div style="width:260px;text-align:justify">x <a>A</a> A x A x</div> | 0+91 | 91+61 | 152+108,0+211
+<div style="float:left">x <a>A</a></div> | 0+72 | 72+67
+<div style="float:left;width:min-content">AV<a>AV</a></div> | 0+119 | 119+126
+1<a>1</a> | 0+48 | 48+56
+f<a>i</a> | 0+28 | 28+22
+T<a>o</a> | 0+50 | 50+56
+P<a>.</a> | 0+54 | 54+28
+<style>.q::before{content:"x "}.q::after{content:"V"}</style><a class=q>A</a> | 72+59
+<span style="white-space:pre">x </span><a>A</a> | 0+72 | 72+67
+x<a> A</a> | 0+50 | 50+89
+x <a> A</a> | 0+72 | 72+67
+A<a style="opacity:.5">V</a> | 0+59 | 59+67
+A<a style="position:relative">V</a> | 0+59 | 59+67
+A<a style="vertical-align:3px">V</a> | 0+67 | 67+67
+&#x410;<a>&#x423;</a> | 0+62 | 62+64
+A,<a>&#x201d;</a> | 0+94 | 94+33
+L<a>&#x2019;</a> | 0+50 | 50+22
+: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font-kerning:none: 133 161 117 50 239 133 133 133 133 133 133 133 133 133 133 133 | 0+67 67+67 133+67 200+28 228+67
+font-kerning:normal: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+text-rendering:optimizeSpeed: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+text-rendering:optimizeSpeed;font-kerning:normal: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+text-rendering:optimizeLegibility: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+text-rendering:geometricPrecision: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font-feature-settings:"kern" 0: 133 161 117 50 239 133 133 133 133 133 133 133 133 133 133 133 | 0+67 67+67 133+67 200+28 228+67
+font-feature-settings:"kern": 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font-kerning:none;font-feature-settings:"kern" 1: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font-kerning:normal;font-feature-settings:"kern" off: 133 161 117 50 239 133 133 133 133 133 133 133 133 133 133 133 | 0+67 67+67 133+67 200+28 228+67
+letter-spacing:1px: 128 159 108 52 243 128 135 128 128 128 128 128 128 128 128 135 | 0+60 60+60 121+62 183+29 212+68
+text-rendering:optimizeSpeed;font-feature-settings:"liga": 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font-variant-ligatures:none: 126 156 106 50 237 126 133 126 126 126 126 126 126 126 126 133 | 0+59 59+59 119+61 180+28 208+67
+font:100px "Liberation Serif";text-rendering:optimizeSpeed: 132 162 104 61 231 132 144 132 132 132 132 132 132 132 132 144 | 0+59 59+59 119+67 185+23 209+72
+font:100px "Liberation Serif": 132 162 104 61 231 132 144 132 132 132 132 132 132 132 132 144 | 0+59 59+59 119+67 185+23 209+72
+ x A A x A | 0,-6+217 0,94+139
+ x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 0,94+50
+ x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 0,94+128
+ x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+61 0,94+128
+ x A<a> </a> | 0,-6+139 | 
+ xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 0,194+50
+ xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 0,194+50
+ xx A<b>x</b> | 0,-6+189 | 189,-6+56
+ A x | 0,-6+139
+text-align:left x A A x A | 0,-6+217 0,94+139
+text-align:left x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 0,94+50
+text-align:left x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 0,94+128
+text-align:left x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+61 0,94+128
+text-align:left x A<a> </a> | 0,-6+139 | 
+text-align:left xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 0,194+50
+text-align:left xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 0,194+50
+text-align:left xx A<b>x</b> | 0,-6+189 | 189,-6+56
+text-align:left A x | 0,-6+139
+text-align:end x A A x A | 38,-6+222 121,94+139
+text-align:end x <a>A</a> x x | 49,-6+72 | 121,-6+61 | 182,-6+78 210,94+50
+text-align:end x A <a>A</a> x x | 43,-6+156 | 199,-6+61 | 132,94+128
+text-align:end x A<a> </a>A x x | 38,-6+133 | 171,-6+22 | 193,-6+67 132,94+128
+text-align:end x A<a> </a> | 121,-6+139 | 
+text-align:end xx-<a>V</a>AVAV x | 127,-6+133 | 0,94+59 | 59,94+245 210,194+50
+text-align:end xxT-<a>V</a>AVAV x | 71,-6+189 | 0,94+59 | 59,94+245 210,194+50
+text-align:end xx A<b>x</b> | 15,-6+189 | 204,-6+56
+text-align:end A x | 121,-6+139
+text-align:right x A A x A | 38,-6+222 121,94+139
+text-align:right x <a>A</a> x x | 49,-6+72 | 121,-6+61 | 182,-6+78 210,94+50
+text-align:right x A <a>A</a> x x | 43,-6+156 | 199,-6+61 | 132,94+128
+text-align:right x A<a> </a>A x x | 38,-6+133 | 171,-6+22 | 193,-6+67 132,94+128
+text-align:right x A<a> </a> | 121,-6+139 | 
+text-align:right xx-<a>V</a>AVAV x | 127,-6+133 | 0,94+59 | 59,94+245 210,194+50
+text-align:right xxT-<a>V</a>AVAV x | 71,-6+189 | 0,94+59 | 59,94+245 210,194+50
+text-align:right xx A<b>x</b> | 15,-6+189 | 204,-6+56
+text-align:right A x | 121,-6+139
+text-align:center x A A x A | 19,-6+222 61,94+139
+text-align:center x <a>A</a> x x | 24,-6+72 | 97,-6+61 | 158,-6+78 105,94+50
+text-align:center x A <a>A</a> x x | 22,-6+156 | 177,-6+61 | 66,94+128
+text-align:center x A<a> </a>A x x | 19,-6+133 | 152,-6+22 | 175,-6+67 66,94+128
+text-align:center x A<a> </a> | 61,-6+139 | 
+text-align:center xx-<a>V</a>AVAV x | 63,-6+133 | 0,94+59 | 59,94+245 105,194+50
+text-align:center xxT-<a>V</a>AVAV x | 36,-6+189 | 0,94+59 | 59,94+245 105,194+50
+text-align:center xx A<b>x</b> | 8,-6+189 | 197,-6+56
+text-align:center A x | 61,-6+139
+text-align:justify x A A x A | 0,-6+260 0,94+139
+text-align:justify x <a>A</a> x x | 0,-6+97 | 97,-6+61 | 158,-6+102 0,94+50
+text-align:justify x A <a>A</a> x x | 0,-6+199 | 199,-6+61 | 0,94+128
+text-align:justify x A<a> </a>A x x | 0,-6+152 | 152,-6+41 | 193,-6+67 0,94+128
+text-align:justify x A<a> </a> | 0,-6+139 | 
+text-align:justify xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 0,194+50
+text-align:justify xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 0,194+50
+text-align:justify xx A<b>x</b> | 0,-6+189 | 189,-6+56
+text-align:justify A x | 0,-6+139
+text-align:-webkit-center x A A x A | 19,-6+222 61,94+139
+text-align:-webkit-center x <a>A</a> x x | 24,-6+72 | 97,-6+61 | 158,-6+78 105,94+50
+text-align:-webkit-center x A <a>A</a> x x | 22,-6+156 | 177,-6+61 | 66,94+128
+text-align:-webkit-center x A<a> </a>A x x | 19,-6+133 | 152,-6+22 | 175,-6+67 66,94+128
+text-align:-webkit-center x A<a> </a> | 61,-6+139 | 
+text-align:-webkit-center xx-<a>V</a>AVAV x | 63,-6+133 | 0,94+59 | 59,94+245 105,194+50
+text-align:-webkit-center xxT-<a>V</a>AVAV x | 36,-6+189 | 0,94+59 | 59,94+245 105,194+50
+text-align:-webkit-center xx A<b>x</b> | 8,-6+189 | 197,-6+56
+text-align:-webkit-center A x | 61,-6+139
+direction:rtl x A A x A | 43,-6+217 121,94+139
+direction:rtl x <a>A</a> x x | 49,-6+72 | 121,-6+61 | 182,-6+78 210,94+50
+direction:rtl x A <a>A</a> x x | 43,-6+156 | 199,-6+61 | 132,94+128
+direction:rtl x A<a> </a>A x x | 43,-6+133 | 177,-6+22 | 199,-6+61 132,94+128
+direction:rtl x A<a> </a> | 121,-6+139 | 
+direction:rtl xx-<a>V</a>AVAV x | 127,-6+133 | -44,94+59 | 15,94+245 210,194+50
+direction:rtl xxT-<a>V</a>AVAV x | 71,-6+189 | -44,94+59 | 15,94+245 210,194+50
+direction:rtl xx A<b>x</b> | 15,-6+189 | 204,-6+56
+direction:rtl A x | 121,-6+139
+direction:rtl;text-align:left x A A x A | 0,-6+217 0,94+139
+direction:rtl;text-align:left x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 0,94+50
+direction:rtl;text-align:left x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 0,94+128
+direction:rtl;text-align:left x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+61 0,94+128
+direction:rtl;text-align:left x A<a> </a> | 0,-6+139 | 
+direction:rtl;text-align:left xx-<a>V</a>AVAV x | 0,-6+133 | -44,94+59 | 15,94+245 0,194+50
+direction:rtl;text-align:left xxT-<a>V</a>AVAV x | 0,-6+189 | -44,94+59 | 15,94+245 0,194+50
+direction:rtl;text-align:left xx A<b>x</b> | 0,-6+189 | 189,-6+56
+direction:rtl;text-align:left A x | 0,-6+139
+direction:rtl;text-align:right x A A x A | 38,-6+222 121,94+139
+direction:rtl;text-align:right x <a>A</a> x x | 49,-6+72 | 121,-6+61 | 182,-6+78 210,94+50
+direction:rtl;text-align:right x A <a>A</a> x x | 43,-6+156 | 199,-6+61 | 132,94+128
+direction:rtl;text-align:right x A<a> </a>A x x | 38,-6+133 | 171,-6+22 | 193,-6+67 132,94+128
+direction:rtl;text-align:right x A<a> </a> | 121,-6+139 | 
+direction:rtl;text-align:right xx-<a>V</a>AVAV x | 127,-6+133 | -44,94+59 | 15,94+245 210,194+50
+direction:rtl;text-align:right xxT-<a>V</a>AVAV x | 71,-6+189 | -44,94+59 | 15,94+245 210,194+50
+direction:rtl;text-align:right xx A<b>x</b> | 15,-6+189 | 204,-6+56
+direction:rtl;text-align:right A x | 121,-6+139
+white-space:break-spaces;text-align:right x A A x A | 15,-6+245 121,94+139
+white-space:break-spaces;text-align:right x <a>A</a> x x | 21,-6+72 | 93,-6+61 | 154,-6+106 210,94+50
+white-space:break-spaces;text-align:right x A <a>A</a> x x | 15,-6+156 | 171,-6+61 | 232,-6+28 132,94+128
+white-space:break-spaces;text-align:right x A<a> </a>A x x | 15,-6+133 | 149,-6+22 | 171,-6+89 132,94+128
+white-space:break-spaces;text-align:right x A<a> </a> | 99,-6+133 | 232,-6+28
+white-space:break-spaces;text-align:right xx-<a>V</a>AVAV x | 127,-6+133 | 0,94+59 | 59,94+272 210,194+50
+white-space:break-spaces;text-align:right xxT-<a>V</a>AVAV x | 71,-6+189 | 0,94+59 | 59,94+272 210,194+50
+white-space:break-spaces;text-align:right xx A<b>x</b> | 15,-6+189 | 204,-6+56
+white-space:break-spaces;text-align:right A x | 121,-6+139
+text-align-last:right x A A x A | 0,-6+222 121,94+139
+text-align-last:right x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 210,94+50
+text-align-last:right x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 132,94+128
+text-align-last:right x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+67 132,94+128
+text-align-last:right x A<a> </a> | 121,-6+139 | 
+text-align-last:right xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 210,194+50
+text-align-last:right xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 210,194+50
+text-align-last:right xx A<b>x</b> | 15,-6+189 | 204,-6+56
+text-align-last:right A x | 121,-6+139
+text-align-last:center x A A x A | 0,-6+222 61,94+139
+text-align-last:center x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 105,94+50
+text-align-last:center x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 66,94+128
+text-align-last:center x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+67 66,94+128
+text-align-last:center x A<a> </a> | 61,-6+139 | 
+text-align-last:center xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 105,194+50
+text-align-last:center xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 105,194+50
+text-align-last:center xx A<b>x</b> | 8,-6+189 | 197,-6+56
+text-align-last:center A x | 61,-6+139
+float:left;width:auto;max-width:260px x A A x A | 0,-6+217 0,94+139
+float:left;width:auto;max-width:260px x <a>A</a> x x | 0,-6+72 | 72,-6+61 | 133,-6+78 0,94+50
+float:left;width:auto;max-width:260px x A <a>A</a> x x | 0,-6+156 | 156,-6+61 | 0,94+128
+float:left;width:auto;max-width:260px x A<a> </a>A x x | 0,-6+133 | 133,-6+22 | 156,-6+61 0,94+128
+float:left;width:auto;max-width:260px x A<a> </a> | 0,-6+139 | 
+float:left;width:auto;max-width:260px xx-<a>V</a>AVAV x | 0,-6+133 | 0,94+59 | 59,94+245 0,194+50
+float:left;width:auto;max-width:260px xxT-<a>V</a>AVAV x | 0,-6+189 | 0,94+59 | 59,94+245 0,194+50
+float:left;width:auto;max-width:260px xx A<b>x</b> | 0,-6+189 | 189,-6+56
+float:left;width:auto;max-width:260px A x | 0,-6+139
+text-indent:5px x A A x A | 5,-6+217 0,94+139
+text-indent:5px x <a>A</a> x x | 5,-6+72 | 77,-6+61 | 138,-6+78 0,94+50
+text-indent:5px x A <a>A</a> x x | 5,-6+156 | 161,-6+61 | 0,94+128
+text-indent:5px x A<a> </a>A x x | 5,-6+133 | 138,-6+22 | 161,-6+61 0,94+128
+text-indent:5px x A<a> </a> | 5,-6+139 | 
+text-indent:5px xx-<a>V</a>AVAV x | 5,-6+133 | 0,94+59 | 59,94+245 0,194+50
+text-indent:5px xxT-<a>V</a>AVAV x | 5,-6+189 | 0,94+59 | 59,94+245 0,194+50
+text-indent:5px xx A<b>x</b> | 5,-6+189 | 194,-6+56
+text-indent:5px A x | 5,-6+139

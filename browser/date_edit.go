@@ -436,13 +436,60 @@ func (c *Context) dateBad(n *html.Node) bool {
 // dateText is what the input shows.
 func (c *Context) dateText(n *html.Node) *layout.DateText {
 	e := c.dateEditOf(n)
-	d := &layout.DateText{At: e.at, All: e.all, Button: c.dateButton(n), Clock: e.key.typ == "time",
+	d := &layout.DateText{At: e.at, All: e.all, Button: c.dateButton(n),
 		Ratio: c.page.profile().DevicePixelRatio, Mark: color.NRGBA{0xb5, 0xd5, 0xff, 255}, MarkText: color.NRGBA{A: 255},
 		Parts: make([]layout.DatePart, len(e.fields))}
 	for i := range e.fields {
 		d.Parts[i] = layout.DatePart{Text: e.fields[i].shows(), Room: dateRooms[e.fields[i].kind]}
 	}
 	return d
+}
+
+// The pseudo-elements of the text of a date input, and of its fields.
+const (
+	dateEditPart  = "-webkit-datetime-edit"
+	dateInnerPart = "-webkit-datetime-edit-fields-wrapper"
+)
+
+var dateFieldParts = [...]string{
+	dateLiteral: "-webkit-datetime-edit-text", dateMonth: "-webkit-datetime-edit-month-field", dateDay: "-webkit-datetime-edit-day-field",
+	dateYear: "-webkit-datetime-edit-year-field", dateHour: "-webkit-datetime-edit-hour-field", dateMinute: "-webkit-datetime-edit-minute-field",
+	dateSecond: "-webkit-datetime-edit-second-field", dateMilli: "-webkit-datetime-edit-millisecond-field",
+	datePeriod: "-webkit-datetime-edit-ampm-field", dateMonthName: "-webkit-datetime-edit-month-field", dateWeek: "-webkit-datetime-edit-week-field",
+}
+
+// dateLook gives the text d of a date input with the style st the look of
+// its pseudo-elements. A color goes from the outer ones to those in them.
+func (s *lyStyler) dateLook(d *layout.DateText, st *layout.Style, n *html.Node) {
+	c := s.c
+	box := func(b *layout.DateBox, part string, in *layout.DateBox) {
+		es := c.cssStyleOf(n, part)
+		b.Color, b.BgColor = in.Color, lyColor(c.cssGet(es, "background-color"))
+		if s.authored(es, "color") {
+			b.Color = lyColor(c.cssGet(es, "color"))
+		}
+		fs := c.cssFontSize(es)
+		for i, side := range [...]string{"top", "right", "bottom", "left"} {
+			b.Padding[i] = s.px(es, c.cssGet(es, "padding-"+side), fs)
+		}
+		if v := c.cssGet(es, "opacity"); v != "1" {
+			o, _ := strconv.ParseFloat(v, 64)
+			b.Color.A, b.BgColor.A = uint8(float64(b.Color.A)*o+0.5), uint8(float64(b.BgColor.A)*o+0.5)
+		}
+	}
+	box(&d.Edit, dateEditPart, &layout.DateBox{Color: st.Color})
+	box(&d.Inner, dateInnerPart, &d.Edit)
+	text := -1
+	for i, f := range c.dateEditOf(n).fields {
+		if f.kind == dateLiteral {
+			if text >= 0 {
+				d.Parts[i].DateBox = d.Parts[text].DateBox
+				continue
+			}
+			text = i
+		}
+		box(&d.Parts[i].DateBox, dateFieldParts[f.kind], &d.Inner)
+	}
 }
 
 // dateButton reports whether the input has a button for its picker.
@@ -565,6 +612,9 @@ func (c *Context) datePartAt(n *html.Node, x, y float64) int {
 	f := b.DateField()
 	if f == nil {
 		return -1
+	}
+	if b.Style.Date.Button && c.partAt(n, x, y).name == layout.PickerIndicator {
+		return len(b.Style.Date.Parts)
 	}
 	r := c.toViewport(b, b.ContentBox())
 	return f.PartAt(b.Style.Date, x-r.x, y-r.y)

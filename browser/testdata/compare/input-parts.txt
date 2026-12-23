@@ -1,0 +1,225 @@
+- number value=5 0.0 24.0 -3.0
+- number value=5 max=10 min=0 15.0 24.0 -3.0
+- number value=5 max=10 min=0 list=l 15.0 24.0 -3.0
+- search value=abc 0.0 24.0 -3.0
+- search value=abc list=l 0.0 24.0 -3.0
+- text list=l value=abc 0.0 24.0 -3.0
+- text list=nope value=abc 0.0 24.0 -3.0
+- date value=2024-03-05 138.0 24.0 -3.0 134 134
+- time value=12:30 109.8 26.8 -4.4 106 106
+- month value=2024-03 166.0 24.0 -3.0 162 162
+- week value=2024-W05 155.0 24.0 -3.0 151 151
+- datetime-local value=2024-03-05T12:30 220.0 24.0 -3.0 216 216
+- date readonly 138.0 24.0 -3.0 134 134
+- color value=#ff8800 50.0 27.0 -7.0 48 48
+- password list=l value=abc 0.0 24.0 -3.0
+a number value=5 0.0 24.0 -3.0
+a number value=5 max=10 min=0 0.0 24.0 -3.0
+a number value=5 max=10 min=0 list=l 0.0 24.0 -3.0
+a search value=abc 0.0 24.0 -3.0
+a search value=abc list=l 0.0 24.0 -3.0
+a text list=l value=abc 0.0 24.0 -3.0
+a text list=nope value=abc 0.0 24.0 -3.0
+a date value=2024-03-05 138.0 24.0 -3.0 134 134
+a time value=12:30 109.8 26.8 -4.4 106 106
+a month value=2024-03 166.0 24.0 -3.0 162 162
+a week value=2024-W05 155.0 24.0 -3.0 151 151
+a datetime-local value=2024-03-05T12:30 220.0 24.0 -3.0 216 216
+a date readonly 138.0 24.0 -3.0 134 134
+a color value=#ff8800 50.0 27.0 -7.0 48 48
+a password list=l value=abc 0.0 24.0 -3.0
+b number value=5 0.0 24.0 -3.0
+b number value=5 max=10 min=0 15.0 24.0 -3.0
+b number value=5 max=10 min=0 list=l 15.0 24.0 -3.0
+b search value=abc 0.0 24.0 -3.0
+b search value=abc list=l 0.0 24.0 -3.0
+b text list=l value=abc 0.0 24.0 -3.0
+b text list=nope value=abc 0.0 24.0 -3.0
+b date value=2024-03-05 152.0 54.0 -18.0 148 148
+b time value=12:30 115.0 56.0 -19.0 111 111
+b month value=2024-03 180.0 54.0 -18.0 176 176
+b week value=2024-W05 169.0 54.0 -18.0 165 165
+b datetime-local value=2024-03-05T12:30 234.0 54.0 -18.0 230 230
+b date readonly 152.0 54.0 -18.0 148 148
+b color value=#ff8800 50.0 27.0 -8.0 48 48
+b password list=l value=abc 0.0 24.0 -3.0
+c number value=5 0.0 24.0 -3.0
+c number value=5 max=10 min=0 0.0 24.0 -3.0
+c number value=5 max=10 min=0 list=l 0.0 24.0 -3.0
+c search value=abc 0.0 24.0 -3.0
+c search value=abc list=l 0.0 24.0 -3.0
+c text list=l value=abc 0.0 24.0 -3.0
+c text list=nope value=abc 0.0 24.0 -3.0
+c date value=2024-03-05 118.0 24.0 -3.0 114 114
+c time value=12:30 79.0 24.0 -3.0 75 75
+c month value=2024-03 146.0 24.0 -3.0 142 142
+c week value=2024-W05 135.0 24.0 -3.0 131 131
+c datetime-local value=2024-03-05T12:30 200.0 24.0 -3.0 196 196
+c date readonly 118.0 24.0 -3.0 114 114
+c color value=#ff8800 50.0 27.0 -13.0 48 48
+c password list=l value=abc 0.0 24.0 -3.0
+d number value=5 0.0 24.0 -3.0
+d number value=5 max=10 min=0 0.0 24.0 -3.0
+d number value=5 max=10 min=0 list=l 0.0 24.0 -3.0
+d search value=abc 0.0 24.0 -3.0
+d search value=abc list=l 0.0 24.0 -3.0
+d text list=l value=abc 0.0 24.0 -3.0
+d text list=nope value=abc 0.0 24.0 -3.0
+d date value=2024-03-05 118.0 24.0 -3.0 114 114
+d time value=12:30 79.0 24.0 -3.0 75 75
+d month value=2024-03 146.0 24.0 -3.0 142 142
+d week value=2024-W05 135.0 24.0 -3.0 131 131
+d datetime-local value=2024-03-05T12:30 200.0 24.0 -3.0 196 196
+d date readonly 118.0 24.0 -3.0 114 114
+d color value=#ff8800 50.0 27.0 -13.0 48 48
+d password list=l value=abc 0.0 24.0 -3.0
+e number value=5 0.0 42.0 -12.0
+e number value=5 max=10 min=0 15.0 42.0 -12.0
+e number value=5 max=10 min=0 list=l 15.0 42.0 -12.0
+e search value=abc 0.0 42.0 -12.0
+e search value=abc list=l 0.0 42.0 -12.0
+e text list=l value=abc 0.0 42.0 -12.0
+e text list=nope value=abc 0.0 42.0 -12.0
+e date value=2024-03-05 159.0 42.0 -12.0 157 157
+e time value=12:30 130.8 42.0 -12.0 129 129
+e month value=2024-03 187.0 42.0 -12.0 185 185
+e week value=2024-W05 176.0 42.0 -12.0 174 174
+e datetime-local value=2024-03-05T12:30 241.0 42.0 -12.0 239 239
+e date readonly 159.0 42.0 -12.0 157 157
+e color value=#ff8800 50.0 27.0 -1.0 48 48
+e password list=l value=abc 0.0 42.0 -12.0
+f number value=5 0.0 24.0 -3.0
+f number value=5 max=10 min=0 15.0 24.0 -3.0
+f number value=5 max=10 min=0 list=l 15.0 24.0 -3.0
+f search value=abc 0.0 24.0 -3.0
+f search value=abc list=l 0.0 24.0 -3.0
+f text list=l value=abc 0.0 24.0 -3.0
+f text list=nope value=abc 0.0 24.0 -3.0
+f date value=2024-03-05 178.0 52.0 -17.0 174 174
+f time value=12:30 149.8 52.0 -17.0 146 146
+f month value=2024-03 206.0 52.0 -17.0 202 202
+f week value=2024-W05 195.0 52.0 -17.0 191 191
+f datetime-local value=2024-03-05T12:30 260.0 52.0 -17.0 256 256
+f date readonly 178.0 52.0 -17.0 174 174
+f color value=#ff8800 50.0 27.0 -7.0 48 48
+f password list=l value=abc 0.0 24.0 -3.0
+g number value=5 0.0 24.0 -3.0
+g number value=5 max=10 min=0 0.0 24.0 -3.0
+g number value=5 max=10 min=0 list=l 0.0 24.0 -3.0
+g search value=abc 0.0 24.0 -3.0
+g search value=abc list=l 0.0 24.0 -3.0
+g text list=l value=abc 0.0 24.0 -3.0
+g text list=nope value=abc 0.0 24.0 -3.0
+g date value=2024-03-05 65.0 24.0 -3.0 61 61
+g time value=12:30 65.0 26.8 -4.4 61 61
+g month value=2024-03 65.0 24.0 -3.0 61 61
+g week value=2024-W05 65.0 24.0 -3.0 61 61
+g datetime-local value=2024-03-05T12:30 65.0 24.0 -3.0 61 61
+g date readonly 65.0 24.0 -3.0 61 61
+g color value=#ff8800 60.0 27.0 -7.0 58 58
+g password list=l value=abc 0.0 24.0 -3.0
+h number value=5 15.0 24.0 -3.0
+h number value=5 max=10 min=0 15.0 24.0 -3.0
+h number value=5 max=10 min=0 list=l 36.4 27.4 -4.7
+h search value=abc 15.0 24.0 -3.0
+h search value=abc list=l 36.4 27.4 -4.7
+h text list=l value=abc 21.4 27.4 -4.7
+h text list=nope value=abc 0.0 24.0 -3.0
+h date value=2024-03-05 138.0 24.0 -3.0 134 134
+h time value=12:30 109.8 26.8 -4.4 106 106
+h month value=2024-03 166.0 24.0 -3.0 162 162
+h week value=2024-W05 155.0 24.0 -3.0 151 151
+h datetime-local value=2024-03-05T12:30 220.0 24.0 -3.0 216 216
+h date readonly 138.0 24.0 -3.0 134 134
+h color value=#ff8800 50.0 27.0 -7.0 48 48
+h password list=l value=abc 0.0 24.0 -3.0
+i number value=5 0.0 40.0 -16.0
+i number value=5 max=10 min=0 15.0 40.0 -16.0
+i number value=5 max=10 min=0 list=l 15.0 40.0 -16.0
+i search value=abc 0.0 40.0 -16.0
+i search value=abc list=l 0.0 40.0 -16.0
+i text list=l value=abc 0.0 40.0 -16.0
+i text list=nope value=abc 0.0 40.0 -16.0
+i date value=2024-03-05 246.0 40.0 -16.0 242 242
+i time value=12:30 183.5 41.5 -16.8 180 180
+i month value=2024-03 299.0 40.0 -16.0 295 295
+i week value=2024-W05 278.0 40.0 -16.0 274 274
+i datetime-local value=2024-03-05T12:30 394.0 40.0 -16.0 390 390
+i date readonly 246.0 40.0 -16.0 242 242
+i color value=#ff8800 50.0 27.0 -7.0 48 48
+i password list=l value=abc 0.0 40.0 -16.0
+j number value=5 0.0 49.0 -21.0
+j number value=5 max=10 min=0 30.0 49.0 -21.0
+j number value=5 max=10 min=0 list=l 30.0 49.0 -21.0
+j search value=abc 0.0 49.0 -21.0
+j search value=abc list=l 0.0 49.0 -21.0
+j text list=l value=abc 0.0 49.0 -21.0
+j text list=nope value=abc 0.0 49.0 -21.0
+j date value=2024-03-05 270.0 49.0 -21.0 131 131
+j time value=12:30 212.6 53.6 -23.3 102 102
+j month value=2024-03 327.0 49.0 -21.0 160 160
+j week value=2024-W05 305.0 49.0 -21.0 149 149
+j datetime-local value=2024-03-05T12:30 428.0 49.0 -21.0 210 210
+j date readonly 270.0 49.0 -21.0 131 131
+j color value=#ff8800 100.0 54.0 -28.0 48 48
+j password list=l value=abc 0.0 49.0 -21.0
+k number value=5 0.0 66.0 -24.0
+k number value=5 max=10 min=0 15.0 66.0 -24.0
+k number value=5 max=10 min=0 list=l 15.0 66.0 -24.0
+k search value=abc 0.0 60.0 -21.0
+k search value=abc list=l 0.0 60.0 -21.0
+k text list=l value=abc 0.0 66.0 -24.0
+k text list=nope value=abc 0.0 66.0 -24.0
+k date value=2024-03-05 138.0 64.0 -23.0 134 134
+k time value=12:30 109.8 64.0 -23.0 106 106
+k month value=2024-03 166.0 64.0 -23.0 162 162
+k week value=2024-W05 155.0 64.0 -23.0 151 151
+k datetime-local value=2024-03-05T12:30 220.0 64.0 -23.0 216 216
+k date readonly 138.0 64.0 -23.0 134 134
+k color value=#ff8800 50.0 60.0 -40.0 48 48
+k password list=l value=abc 0.0 66.0 -24.0
+l number value=5 0.0 24.0 -3.0
+l number value=5 max=10 min=0 15.0 24.0 -3.0
+l number value=5 max=10 min=0 list=l 15.0 24.0 -3.0
+l search value=abc 0.0 24.0 -3.0
+l search value=abc list=l 0.0 24.0 -3.0
+l text list=l value=abc 0.0 24.0 -3.0
+l text list=nope value=abc 0.0 24.0 -3.0
+l date value=2024-03-05 138.0 24.0 -3.0 134 134
+l time value=12:30 109.8 26.8 -4.4 106 106
+l month value=2024-03 166.0 24.0 -3.0 162 162
+l week value=2024-W05 155.0 24.0 -3.0 151 151
+l datetime-local value=2024-03-05T12:30 220.0 24.0 -3.0 216 216
+l date readonly 138.0 24.0 -3.0 134 134
+l color value=#ff8800 50.0 27.0 -7.0 48 48
+l password list=l value=abc 0.0 24.0 -3.0
+m number value=5 0.0 24.0 -3.0
+m number value=5 max=10 min=0 15.0 24.0 -3.0
+m number value=5 max=10 min=0 list=l 15.0 24.0 -3.0
+m search value=abc 0.0 24.0 -3.0
+m search value=abc list=l 0.0 24.0 -3.0
+m text list=l value=abc 0.0 24.0 -3.0
+m text list=nope value=abc 0.0 24.0 -3.0
+m date value=2024-03-05 118.0 24.0 -3.0 114 114
+m time value=12:30 79.0 24.0 -3.0 75 75
+m month value=2024-03 146.0 24.0 -3.0 142 142
+m week value=2024-W05 135.0 24.0 -3.0 131 131
+m datetime-local value=2024-03-05T12:30 200.0 24.0 -3.0 196 196
+m date readonly 118.0 24.0 -3.0 114 114
+m color value=#ff8800 50.0 27.0 -7.0 48 48
+m password list=l value=abc 0.0 24.0 -3.0
+n number value=5 24.0
+n number value=5 max=10 min=0 24.0
+n number value=5 max=10 min=0 list=l 24.0
+n search value=abc 24.0
+n search value=abc list=l 24.0
+n text list=l value=abc 24.0
+n text list=nope value=abc 24.0
+n date value=2024-03-05 24.0 138.0 -124.0 20 20
+n time value=12:30 26.8 109.8 -95.8 23 23
+n month value=2024-03 24.0 166.0 -152.0 20 20
+n week value=2024-W05 24.0 155.0 -141.0 20 20
+n datetime-local value=2024-03-05T12:30 24.0 220.0 -206.0 20 20
+n date readonly 24.0 138.0 -124.0 20 20
+n color value=#ff8800 27.0 50.0 -36.0 25 25
+n password list=l value=abc 24.0

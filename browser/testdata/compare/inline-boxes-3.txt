@@ -1,0 +1,155 @@
+html  a <i></i> b | 10,4,16.7,22 26.7,4,0,22 26.7,4,11.1,22 | 10,4,27.8,22 10 4 28 22
+html white-space:pre a <i></i> b | 10,4,16.7,22 26.7,4,0,22 26.7,4,16.7,22 | 10,4,33.4,22 10 4 33 22
+html white-space:pre-wrap a <i></i> b | 10,4,16.7,22 26.7,4,0,22 26.7,4,16.7,22 | 10,4,33.4,22 10 4 33 22
+html position:relative;white-space:pre-wrap a <i></i> b | 10,4,33.4,22 | 10,4,33.4,22 10 4 33 22
+html   <i></i>b | 10,4,5.6,22 15.6,4,0,22 15.6,4,11.1,22 | 10,4,16.7,22 10 4 17 22
+html white-space:pre  <i></i>b | 10,4,5.6,22 15.6,4,0,22 15.6,4,11.1,22 | 10,4,16.7,22 10 4 17 22
+html white-space:pre-wrap  <i></i>b | 10,4,5.6,22 15.6,4,0,22 15.6,4,11.1,22 | 10,4,16.7,22 10 4 17 22
+html position:relative;white-space:pre-wrap  <i></i>b | 10,4,16.7,22 | 10,4,16.7,22 10 4 17 22
+html  a <i></i> | 10,4,16.7,22 26.7,4,0,22 | 10,4,16.7,22 10 4 17 22
+html white-space:pre a <i></i> | 10,4,16.7,22 26.7,4,0,22 | 10,4,16.7,22 10 4 17 22
+html white-space:pre-wrap a <i></i> | 10,4,16.7,22 26.7,4,0,22 | 10,4,16.7,22 10 4 17 22
+html position:relative;white-space:pre-wrap a <i></i> | 10,4,16.7,22 | 10,4,16.7,22 10 4 17 22
+html  ab<b></b>  | 10,4,22.3,22 32.3,4,0,22 32.3,4,5.6,22 | 10,4,27.8,22 10 4 28 22
+html white-space:pre ab<b></b>  | 10,4,22.3,22 32.3,4,0,22 32.3,4,5.6,22 | 10,4,27.8,22 10 4 28 22
+html white-space:pre-wrap ab<b></b>  | 10,4,22.3,22 32.3,4,0,22 32.3,4,5.6,22 | 10,4,27.8,22 10 4 28 22
+html position:relative;white-space:pre-wrap ab<b></b>  | 10,4,27.8,22 | 10,4,27.8,22 10 4 28 22
+html   <b></b> | 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html white-space:pre  <b></b> | 10,4,5.6,22 15.6,4,0,22 | 10,4,5.6,22 10 4 6 22
+html white-space:pre-wrap  <b></b> | 10,4,5.6,22 15.6,4,0,22 | 10,4,5.6,22 10 4 6 22
+html position:relative;white-space:pre-wrap  <b></b> | 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html  <b></b>  | 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html white-space:pre <b></b>  | 10,4,0,22 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html white-space:pre-wrap <b></b>  | 10,4,0,22 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html position:relative;white-space:pre-wrap <b></b>  | 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html  <b> </b>  | 10,4,5.6,22 | 10,4,5.6,22 10 4 6 22
+html white-space:pre <b> </b>  | 10,4,5.6,22 15.6,4,5.6,22 | 10,4,11.1,22 10 4 11 22
+html white-space:pre-wrap <b> </b>  | 10,4,5.6,22 15.6,4,5.6,22 | 10,4,11.1,22 10 4 11 22
+html position:relative;white-space:pre-wrap <b> </b>  | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html  a <b> </b>c | 10,4,16.7,22 26.7,4,0,22 26.7,4,10,22 | 10,4,26.7,22 10 4 27 22
+html white-space:pre a <b> </b>c | 10,4,16.7,22 26.7,4,5.6,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre-wrap a <b> </b>c | 10,4,16.7,22 26.7,4,5.6,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html position:relative;white-space:pre-wrap a <b> </b>c | 10,4,32.3,22 | 10,4,32.3,22 10 4 32 22
+html  ab中文cd | 10,4,83.4,22 | 10,4,83.4,22 10 4 83 22
+html white-space:pre ab中文cd | 10,4,83.4,22 | 10,4,83.4,22 10 4 83 22
+html white-space:pre-wrap ab中文cd | 10,4,83.4,22 | 10,4,83.4,22 10 4 83 22
+html position:relative;white-space:pre-wrap ab中文cd | 10,4,83.4,22 | 10,4,83.4,22 10 4 83 22
+html  abабcd | 10,4,66,22 | 10,4,66,22 10 4 66 22
+html white-space:pre abабcd | 10,4,66,22 | 10,4,66,22 10 4 66 22
+html white-space:pre-wrap abабcd | 10,4,66,22 | 10,4,66,22 10 4 66 22
+html position:relative;white-space:pre-wrap abабcd | 10,4,66,22 | 10,4,66,22 10 4 66 22
+html  a😀b | 10,4,47.2,22 | 10,4,47.2,22 10 4 47 22
+html white-space:pre a😀b | 10,4,47.2,22 | 10,4,47.2,22 10 4 47 22
+html white-space:pre-wrap a😀b | 10,4,47.2,22 | 10,4,47.2,22 10 4 47 22
+html position:relative;white-space:pre-wrap a😀b | 10,4,47.2,22 | 10,4,47.2,22 10 4 47 22
+html  <i>a</i><b>b</b><u>c</u> | 10,4,11.1,22 21.1,4,12.2,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html white-space:pre <i>a</i><b>b</b><u>c</u> | 10,4,11.1,22 21.1,4,12.2,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html white-space:pre-wrap <i>a</i><b>b</b><u>c</u> | 10,4,11.1,22 21.1,4,12.2,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html position:relative;white-space:pre-wrap <i>a</i><b>b</b><u>c</u> | 10,4,33.3,22 | 10,4,33.3,22 10 4 33 22
+html  a<i>b</i><div>x</div><i>c</i>d | 10,4,22.3,22 0,30,300,30 0,64,21.1,22 | 0,4,300,82 10 4 300 82
+html white-space:pre a<i>b</i><div>x</div><i>c</i>d | 10,4,22.3,22 0,30,300,30 0,64,21.1,22 | 0,4,300,82 10 4 300 82
+html white-space:pre-wrap a<i>b</i><div>x</div><i>c</i>d | 10,4,22.3,22 0,30,300,30 0,64,21.1,22 | 0,4,300,82 10 4 300 82
+html position:relative;white-space:pre-wrap a<i>b</i><div>x</div><i>c</i>d | 10,4,22.3,22 0,30,300,30 0,64,21.1,22 | 0,4,300,82 10 4 300 82
+html  a<!-- -->b | 10,4,11.1,22 21.1,4,11.1,22 | 10,4,22.3,22 10 4 22 22
+html white-space:pre a<!-- -->b | 10,4,11.1,22 21.1,4,11.1,22 | 10,4,22.3,22 10 4 22 22
+html white-space:pre-wrap a<!-- -->b | 10,4,11.1,22 21.1,4,11.1,22 | 10,4,22.3,22 10 4 22 22
+html position:relative;white-space:pre-wrap a<!-- -->b | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html  a​b | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html white-space:pre a​b | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html white-space:pre-wrap a​b | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html position:relative;white-space:pre-wrap a​b | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html  x<b style="padding:1px"></b>y | 10,4,10,22 20,3,2,24 22,4,10,22 | 10,3,22,24 10 4 22 24
+html white-space:pre x<b style="padding:1px"></b>y | 10,4,10,22 20,3,2,24 22,4,10,22 | 10,3,22,24 10 4 22 24
+html white-space:pre-wrap x<b style="padding:1px"></b>y | 10,4,10,22 20,3,2,24 22,4,10,22 | 10,3,22,24 10 4 22 24
+html position:relative;white-space:pre-wrap x<b style="padding:1px"></b>y | 10,4,22,22 | 10,4,22,22 10 4 22 22
+html  <b style="font-size:10px"></b>y | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html white-space:pre <b style="font-size:10px"></b>y | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html white-space:pre-wrap <b style="font-size:10px"></b>y | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html position:relative;white-space:pre-wrap <b style="font-size:10px"></b>y | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html  <b style="font-size:10px"></b> | 10,4,0,22 | 10,4,0,22 10 4 0 22
+html white-space:pre <b style="font-size:10px"></b> | 10,4,0,22 | 10,4,0,22 10 4 0 22
+html white-space:pre-wrap <b style="font-size:10px"></b> | 10,4,0,22 | 10,4,0,22 10 4 0 22
+html position:relative;white-space:pre-wrap <b style="font-size:10px"></b> | 10,4,0,22 | 10,4,0,22 10 4 0 22
+html  a<b style="vertical-align:middle"></b> | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html white-space:pre a<b style="vertical-align:middle"></b> | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html white-space:pre-wrap a<b style="vertical-align:middle"></b> | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html position:relative;white-space:pre-wrap a<b style="vertical-align:middle"></b> | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html  <b style="vertical-align:middle;padding:3px">x</b> | 10,4,17.1,22 | 10,4,17.1,22 10 4 17 22
+html white-space:pre <b style="vertical-align:middle;padding:3px">x</b> | 10,4,17.1,22 | 10,4,17.1,22 10 4 17 22
+html white-space:pre-wrap <b style="vertical-align:middle;padding:3px">x</b> | 10,4,17.1,22 | 10,4,17.1,22 10 4 17 22
+html position:relative;white-space:pre-wrap <b style="vertical-align:middle;padding:3px">x</b> | 10,4,17.1,22 | 10,4,17.1,22 10 4 17 22
+html  <rt>x</rt> | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html white-space:pre <rt>x</rt> | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html white-space:pre-wrap <rt>x</rt> | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html position:relative;white-space:pre-wrap <rt>x</rt> | 10,4,10,22 | 10,4,10,22 10 4 10 22
+html  one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,227.9,22 0,34,192.3,22 192.3,34,64.5,22 0,64,62.3,22 62.3,64,145.7,22 207.9,64,60,22 | 0,4,268,82 10 4 268 82
+html white-space:pre one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,233.5,22 243.5,4,192.3,22 435.7,4,132.3,22 568,4,145.7,22 713.7,4,60,22 | 10,4,763.7,22 10 4 764 22
+html white-space:pre-wrap one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,233.5,22 0,34,192.3,22 192.3,34,64.5,22 256.8,34,5.6,22 0,64,62.3,22 62.3,64,145.7,22 207.9,64,60,22 | 0,4,268,82 10 4 268 82
+html position:relative;white-space:pre-wrap one two three four five six <b>seven eight nine ten</b> eleven twelve <i>thirteen fourteen</i> fifteen | 10,4,233.5,22 0,34,262.3,22 0,64,268,22 | 0,4,268,82 10 4 268 82
+html  a\tb | 10,4,27.8,22 | 10,4,27.8,22 10 4 28 22
+html white-space:pre a\tb | 10,4,11.1,22 21.1,4,23.3,22 44.5,4,11.1,22 | 10,4,45.6,22 10 4 46 22
+html white-space:pre-wrap a\tb | 10,4,11.1,22 21.1,4,23.3,22 44.5,4,11.1,22 | 10,4,45.6,22 10 4 46 22
+html position:relative;white-space:pre-wrap a\tb | 10,4,45.6,22 | 10,4,45.6,22 10 4 46 22
+html  a<slot>b</slot>c | 10,4,11.1,22 21.1,4,11.1,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre a<slot>b</slot>c | 10,4,11.1,22 21.1,4,11.1,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre-wrap a<slot>b</slot>c | 10,4,11.1,22 21.1,4,11.1,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html position:relative;white-space:pre-wrap a<slot>b</slot>c | 10,4,32.3,22 | 10,4,32.3,22 10 4 32 22
+html  <font color=red>ab</font>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre <font color=red>ab</font>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre-wrap <font color=red>ab</font>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html position:relative;white-space:pre-wrap <font color=red>ab</font>c | 10,4,32.3,22 | 10,4,32.3,22 10 4 32 22
+html  <a href=x>ab</a>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre <a href=x>ab</a>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html white-space:pre-wrap <a href=x>ab</a>c | 10,4,22.3,22 32.3,4,10,22 | 10,4,32.3,22 10 4 32 22
+html position:relative;white-space:pre-wrap <a href=x>ab</a>c | 10,4,32.3,22 | 10,4,32.3,22 10 4 32 22
+html  <b style="display:list-item">x</b> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html white-space:pre <b style="display:list-item">x</b> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html white-space:pre-wrap <b style="display:list-item">x</b> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html position:relative;white-space:pre-wrap <b style="display:list-item">x</b> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html  a<video width=9></video>b | 10,132,31.3,22 | 10,132,31.3,22 10 132 31 22
+html white-space:pre a<video width=9></video>b | 10,132,31.3,22 | 10,132,31.3,22 10 132 31 22
+html white-space:pre-wrap a<video width=9></video>b | 10,132,31.3,22 | 10,132,31.3,22 10 132 31 22
+html position:relative;white-space:pre-wrap a<video width=9></video>b | 10,132,31.3,22 | 10,132,31.3,22 10 132 31 22
+html  <details><summary>s</summary>b</details> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html white-space:pre <details><summary>s</summary>b</details> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html white-space:pre-wrap <details><summary>s</summary>b</details> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html position:relative;white-space:pre-wrap <details><summary>s</summary>b</details> | 10,4,0,22 0,30,300,30 0,64,0,22 | 0,30,300,30 10 4 300 82
+html  <b hidden>x</b>a | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html white-space:pre <b hidden>x</b>a | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html white-space:pre-wrap <b hidden>x</b>a | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html position:relative;white-space:pre-wrap <b hidden>x</b>a | 10,4,11.1,22 | 10,4,11.1,22 10 4 11 22
+html  <b style="direction:rtl">ab</b>c | 10,4,23.3,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html white-space:pre <b style="direction:rtl">ab</b>c | 10,4,23.3,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html white-space:pre-wrap <b style="direction:rtl">ab</b>c | 10,4,23.3,22 33.3,4,10,22 | 10,4,33.3,22 10 4 33 22
+html position:relative;white-space:pre-wrap <b style="direction:rtl">ab</b>c | 10,4,33.3,22 | 10,4,33.3,22 10 4 33 22
+html  <bdo dir=rtl>abc</bdo>d | 10,4,32.3,22 42.3,4,11.1,22 | 10,4,43.4,22 10 4 43 22
+html white-space:pre <bdo dir=rtl>abc</bdo>d | 10,4,32.3,22 42.3,4,11.1,22 | 10,4,43.4,22 10 4 43 22
+html white-space:pre-wrap <bdo dir=rtl>abc</bdo>d | 10,4,32.3,22 42.3,4,11.1,22 | 10,4,43.4,22 10 4 43 22
+html position:relative;white-space:pre-wrap <bdo dir=rtl>abc</bdo>d | 10,4,43.4,22 | 10,4,43.4,22 10 4 43 22
+html  <b style="position:relative;left:5px"><i>x</i>y</b> | 15,4,22.3,22 | 15,4,22.3,22 15 4 22 22
+html white-space:pre <b style="position:relative;left:5px"><i>x</i>y</b> | 15,4,22.3,22 | 15,4,22.3,22 15 4 22 22
+html white-space:pre-wrap <b style="position:relative;left:5px"><i>x</i>y</b> | 15,4,22.3,22 | 15,4,22.3,22 15 4 22 22
+html position:relative;white-space:pre-wrap <b style="position:relative;left:5px"><i>x</i>y</b> | 10,4,22.3,22 | 10,4,22.3,22 10 4 22 22
+html  <b style="position:relative;left:5px"><i>x</i>y</b>z | 15,4,22.3,22 32.3,4,10,22 | 15,4,27.3,22 15 4 27 22
+html white-space:pre <b style="position:relative;left:5px"><i>x</i>y</b>z | 15,4,22.3,22 32.3,4,10,22 | 15,4,27.3,22 15 4 27 22
+html white-space:pre-wrap <b style="position:relative;left:5px"><i>x</i>y</b>z | 15,4,22.3,22 32.3,4,10,22 | 15,4,27.3,22 15 4 27 22
+html position:relative;white-space:pre-wrap <b style="position:relative;left:5px"><i>x</i>y</b>z | 10,4,32.3,22 | 10,4,32.3,22 10 4 32 22
+html  a<b style="border:1px solid"><i>b</i>c</b> | 10,4,11.1,22 21.1,3,25.3,24 | 10,3,36.5,24 10 4 36 24
+html white-space:pre a<b style="border:1px solid"><i>b</i>c</b> | 10,4,11.1,22 21.1,3,25.3,24 | 10,3,36.5,24 10 4 36 24
+html white-space:pre-wrap a<b style="border:1px solid"><i>b</i>c</b> | 10,4,11.1,22 21.1,3,25.3,24 | 10,3,36.5,24 10 4 36 24
+html position:relative;white-space:pre-wrap a<b style="border:1px solid"><i>b</i>c</b> | 10,4,36.5,22 | 10,4,36.5,22 10 4 36 22
+html  a<b style="background:red">b<i style="padding:4px">c</i></b> | 10,4,11.1,22 21.1,4,31.3,22 | 10,4,42.5,22 10 4 42 22
+html white-space:pre a<b style="background:red">b<i style="padding:4px">c</i></b> | 10,4,11.1,22 21.1,4,31.3,22 | 10,4,42.5,22 10 4 42 22
+html white-space:pre-wrap a<b style="background:red">b<i style="padding:4px">c</i></b> | 10,4,11.1,22 21.1,4,31.3,22 | 10,4,42.5,22 10 4 42 22
+html position:relative;white-space:pre-wrap a<b style="background:red">b<i style="padding:4px">c</i></b> | 10,4,42.5,22 | 10,4,42.5,22 10 4 42 22
+<style>#p::first-line{font-size:30px}</style><p id=p>x<span id=s>ab<b style="font-weight:4 | 15,18,33.4,33 48.4,18,31.7,33 | 15,18,65.1,33 15 18 65 33
+<p style="writing-mode:vertical-rl">x<span id=s>ab<b style="font-weight:400">cd</b><br>e</ | 54,10,22,22.3 54,32.3,22,21.1 54,53.4,22,0 24,0,22,11.1 | 24,0,52,53.4 54 10 52 53
+<div style="display:flex"><span id=s>ab<b style="font-weight:400">cd</b></span></div> | 0,0,43.4,30 | 0,0,43.4,30 0 0 43 30
+<div style="column-count:2">xx xx xx xx xx xx xx xx xx xx xx xx xx xx <span id=s>ab<b styl | 160,4,22.3,22 182.3,4,21.1,22 203.4,4,89,22 160,34,127.9,22 | 160,4,132.3,52 160 4 132 52
+<div style="line-height:0">x<span id=s>ab<b style="font-weight:400">cd</b></span></div> | 10,-11,22.3,22 32.3,-11,21.1,22 | 10,-11,43.4,22 10 -11 43 22
+<div style="transform:scale(2);transform-origin:0 0">x<span id=s>ab<b style="font-weight:4 | 20,8,44.5,44 64.5,8,42.3,44 | 20,8,86.8,44 10 4 43 22
+<div style="text-align:justify">x some words <span id=s>ab cd <b style="font-weight:400">c | 131.3,4,56,22 187.3,4,112.7,22 0,34,92.3,22 92.3,34,202.4,22 | 0,4,300,52 131 4 300 52
+<style>#s::before{content:"<<"}#s::after{content:">>"}</style><p>x<span id=s>ab<b style="f | 10,24,23.4,22 33.4,24,22.3,22 55.6,24,21.1,22 76.7,24,23.4,22 | 10,24,90.1,22 10 24 90 22
+<style>#s::before{content:"<<";color:red;font-size:9px}</style><p>x<span id=s>ab<b style=" | 10,24,53.9,22 | 10,24,53.9,22 10 24 54 22
+<style>#s::before{content:"";display:block;clear:both}</style><p>x<span id=s>ab<b style="f | 10,24,0,22 0,50,300,0 0,54,43.4,22 | 0,54,43.4,22 10 24 300 52
+<style>#s::before{content:"";margin:0 3px}</style><p>x<span id=s>ab<b style="font-weight:4 | 10,24,49.4,22 | 10,24,49.4,22 10 24 49 22

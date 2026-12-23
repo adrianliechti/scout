@@ -181,6 +181,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 			return cssPx(f) // a bare number is user units
 		}
 	case "transform":
+		if v == "none" && es.n != nil && es.n.Namespace == "svg" && es.pseudo == "" {
+			v = c.svgTransformText(es, v)
+		}
 		return c.cssTransformMatrix(es, v)
 	case "transform-origin", "perspective-origin":
 		return c.cssResolvedOrigin(es, name, v)
@@ -416,6 +419,12 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 			return x
 		}
 		return x + " " + y
+	case "border-image", "-webkit-border-image":
+		if get("border-image-source") == "none" {
+			return "none"
+		}
+		return cssJoinBorderImage(get("border-image-source"), get("border-image-slice"), get("border-image-width"),
+			get("border-image-outset"), get("border-image-repeat"))
 	case "mask":
 		return cssMaskText(func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) })
 	case "grid-template", "grid":
@@ -487,7 +496,7 @@ func cssFlowAlign(v string) string {
 // cssShorthandInitials are the values of the shorthands kept as they are
 // written, where they are not.
 var cssShorthandInitials = map[string]string{
-	"border-image": "none", "scroll-timeline": "none", "view-timeline": "none", "marker": "none",
+	"scroll-timeline": "none", "view-timeline": "none", "marker": "none",
 	"offset": "none 0px auto 0deg", "animation-range": "normal",
 }
 
@@ -903,7 +912,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size)); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{}); wf != nil {
 		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
 		c.webfonts.unitsUsed = true
@@ -1145,6 +1154,17 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return cssNum(v) + "%"
 		}
 		return spec
+	case "text-align-last":
+		if spec == "match-parent" {
+			v := c.cssInherited(es, "text-align-last")
+			if v == "start" || v == "end" {
+				if (c.cssInherited(es, "direction") == "rtl") == (v == "start") {
+					return "right"
+				}
+				return "left"
+			}
+			return v
+		}
 	case "text-align":
 		if spec == "match-parent" || spec == "-webkit-match-parent" {
 			v := c.cssInherited(es, "text-align")
@@ -1542,6 +1562,18 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(spec, base)
 	}
+	if prop == "mask-clip" || prop == "mask-origin" {
+		boxes := lySplitComma(spec)
+		for i, b := range boxes {
+			if n := cssOldBox[b]; n != "" {
+				boxes[i] = n
+			}
+		}
+		return strings.Join(boxes, ", ")
+	}
+	if prop == "border-image-slice" {
+		return cssComputedBorderSlice(spec)
+	}
 	hasLen := false
 	if len(spec) > cssMemoKeyMax {
 		hasLen = cssHasRelLength(spec)
@@ -1774,8 +1806,11 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 	return cssSerializeValues(vals)
 }
 
+// cssResolveRef resolves the URL of a url(); a fragment alone references
+// an element of the document, wherever the style sheet is from (CSS Values 4
+// §4.5.1).
 func cssResolveRef(base *url.URL, ref string) string {
-	if ref == "" {
+	if ref == "" || ref[0] == '#' {
 		return ref
 	}
 	u, err := url.Parse(strings.TrimSpace(ref))
@@ -1977,6 +2012,21 @@ func (c *Context) cssComputeSize(es *cssElemStyle, prop, spec string) string {
 	return c.cssComputeLengths(es, spec, true)
 }
 
+// styleBox returns the box of the element or pseudo-element es is the style
+// of, nil when it is not rendered.
+func (c *Context) styleBox(es *cssElemStyle) *layout.Box {
+	if !c.isRendered(es.n) {
+		return nil
+	}
+	switch es.pseudo {
+	case "":
+		return c.lyBox(es.n)
+	case "before", "after", fileButton:
+		return c.layoutTree().PseudoBox(es.n, es.pseudo)
+	}
+	return nil
+}
+
 // cssResolvedSize is the resolved value of width or height
 // (getComputedStyle): the used size of a rendered box, and as in Chrome
 // the computed value for inline boxes.
@@ -1990,16 +2040,25 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 			}
 		}
 	}
-	if es.pseudo != "" || !c.isRendered(es.n) {
+	if !c.isRendered(es.n) {
 		return computed
 	}
 	disp := c.cssGet(es, "display")
 	if disp == "none" || disp == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
-	if b == nil && es.n.Namespace == "svg" {
+	b := c.styleBox(es)
+	if es.pseudo != "" && b == nil {
+		return computed
+	}
+	if es.n.Namespace == "svg" && b == nil {
 		return computed // an SVG shape's width and height are its own
+	}
+	if es.n.Namespace == "svg" && es.n.Data == "foreignObject" {
+		if prop == "width" {
+			return cssPx(b.W / c.cssZoom(es))
+		}
+		return cssPx(b.H / c.cssZoom(es))
 	}
 	if b == nil {
 		return "auto"
@@ -2034,15 +2093,32 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 		return s.position(es, f[i], fs)
 	}
 	x, y, z := at(0), at(1), ""
+	inSVG := prop == "transform-origin" && es.pseudo == "" && es.n.Namespace == "svg" && !svgOutermost(es.n)
+	if inSVG {
+		if _, _, _, set := c.cssDeclFor(es, prop); !set {
+			x, y = layout.Px(0), layout.Px(0)
+		}
+	}
 	if len(f) > 2 && f[2] != "0px" && f[2] != "0" {
 		z = " " + c.cssComputeLengths(es, f[2], false)
 	}
 	if len(f) == 1 && (f[0] == "top" || f[0] == "bottom") {
 		x, y = layout.Pct(50), s.position(es, f[0], fs)
 	}
-	if es.pseudo == "" && c.isRendered(es.n) {
+	if c.isRendered(es.n) {
 		w, h, ok := 0.0, 0.0, false
-		if b := c.lyBox(es.n); b != nil {
+		if es.pseudo == "" && es.n.Namespace == "svg" && !svgOutermost(es.n) && !inSVG {
+			ok = true // (perspective-origin: of no box)
+		} else if inSVG {
+			if p, _ := c.svgPart(es.n); p != nil {
+				w, h = p.Viewport()
+				if box := c.cssGet(es, "transform-box"); box == "fill-box" || box == "content-box" {
+					r := p.Box()
+					w, h = r.W, r.H
+				}
+				ok = true
+			}
+		} else if b := c.styleBox(es); b != nil {
 			if ok = true; !b.IsInline() || b.IsReplaced() {
 				r := b.BorderBox()
 				if prop == "transform-origin" && c.cssGet(es, "transform-box") == "content-box" {
@@ -2074,13 +2150,10 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 // depends on a percentage (getComputedStyle): the used value of a rendered
 // box that is not inline, as in Chrome.
 func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) string {
-	if es.pseudo != "" || !c.isRendered(es.n) {
-		return computed
-	}
 	if d := c.cssGet(es, "display"); d == "none" || d == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
+	b := c.styleBox(es)
 	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return computed
 	}
@@ -2113,9 +2186,6 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 // neither it nor its opposite is auto that is the length given, if the box
 // is of another size.
 func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) string {
-	if es.pseudo != "" || !c.isRendered(es.n) {
-		return computed
-	}
 	switch c.cssGet(es, "position") {
 	case "relative", "absolute", "fixed":
 	default:
@@ -2124,7 +2194,7 @@ func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) stri
 	if d := c.cssGet(es, "display"); d == "none" || d == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
+	b := c.styleBox(es)
 	if b == nil {
 		return computed
 	}
@@ -2568,9 +2638,13 @@ func (c *Context) cssTransformMatrix(es *cssElemStyle, spec string) string {
 		return spec
 	}
 	var bw, bh float64
-	if es.pseudo == "" && c.isRendered(es.n) {
+	z := c.cssZoom(es)
+	if es.pseudo != "" {
+		if b := c.styleBox(es); b != nil {
+			bw, bh = b.W/z, b.H/z
+		}
+	} else if c.isRendered(es.n) {
 		bw, bh = c.boxSize(es.n)
-		z := c.cssZoom(es)
 		bw, bh = bw/z, bh/z
 	}
 	m, ok := c.cssTransformCompose(es, spec, bw, bh)

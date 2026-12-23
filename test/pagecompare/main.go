@@ -22,10 +22,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 //go:embed dump.js
@@ -117,6 +120,7 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	font.FreeTypeSizes = runtime.GOOS == "linux" // (as the Chrome compared with)
 	if o.report != "" {
 		if err := report(os.Stdout, o.report, o.top); err != nil {
 			fatal(err)
@@ -245,7 +249,7 @@ func run(ctx context.Context, o options, pages []listedPage) error {
 			}()
 			for lp := range queue {
 				if ch == nil {
-					if ch, err = startChrome(ctx, bin, o.w, o.h); err != nil {
+					if ch, err = startChrome(ctx, bin, o); err != nil {
 						fmt.Fprintf(errOut, "pagecompare: starting %s: %v\n", bin, err)
 						ch = nil
 						return

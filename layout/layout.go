@@ -19,9 +19,13 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/grapheme"
+	"github.com/adrianliechti/scout/internal/uni"
 )
 
 // Options are the layout's inputs besides the tree and styles.
@@ -158,6 +162,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
+	lc.drawer, _ = s.(Drawer)
 	lc.anchorer, _ = s.(Anchorer)
 	r := t.Root
 	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
@@ -202,7 +207,11 @@ func (t *Tree) UpdateScrollSizes() {
 func (t *Tree) scrollSizes() {
 	t.unsized = false
 	r := t.Root
-	lx, _, ow, oh := r.overflow()
+	var sp spill
+	lx, _, ow, oh := r.overflow(&sp)
+	for _, x := range sp { // of the initial containing block
+		lx, ow, oh = math.Min(lx, x.l), math.Max(ow, x.r), math.Max(oh, x.b)
+	}
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
@@ -265,39 +274,109 @@ func (t *Tree) Boxes(n *html.Node) []*Box {
 	return append([]*Box{b}, t.all[n]...)
 }
 
+// PseudoBox returns the box of the pseudo-element name of n: "before",
+// "after" or "file-selector-button" (nil: it has none).
+func (t *Tree) PseudoBox(n *html.Node, name string) *Box {
+	var in func(b *Box, inline bool) *Box
+	in = func(b *Box, inline bool) *Box {
+		for _, ch := range b.Children {
+			if ch.Node == n && ch.Pseudo == name {
+				return ch
+			}
+			if ch.anonymous || inline && ch.kind == kInline {
+				if x := in(ch, inline); x != nil {
+					return x
+				}
+			}
+		}
+		return nil
+	}
+	p := t.Box(n)
+	if p != nil {
+		if x := in(p, false); x != nil {
+			return x
+		}
+		if p.kind != kInline {
+			return nil
+		}
+	}
+	// (a block of an inline box, or a child of a box around one that has
+	// display: contents)
+	for a := n.Parent; p == nil && a != nil; a = a.Parent {
+		p = t.Box(a)
+	}
+	for p != nil && (p.kind == kInline || p.anonymous) {
+		p = p.Parent
+	}
+	if p == nil {
+		return nil
+	}
+	return in(p, true)
+}
+
 // Rects returns the border boxes of a node's boxes in document coordinates
 // (getClientRects): one per line fragment for inline boxes. An inline box
 // split by block-level children (<a><div>…</div></a>) also has the boxes
 // that wrap those children, which span their container as in Chrome.
-func (t *Tree) Rects(n *html.Node) []Rect {
-	var out []Rect
+func (t *Tree) Rects(n *html.Node) []Rect { return t.rects(n, (*Box).Xform) }
+
+// rects is Rects with the transforms xform gives boxes.
+func (t *Tree) rects(n *html.Node, xform func(*Box) Xform) []Rect {
 	boxes := t.Boxes(n)
-	for _, b := range boxes {
-		out = append(out, b.Rects()...)
+	switch len(boxes) {
+	case 0:
+		return nil
+	case 1:
+		return boxes[0].rects(xform(boxes[0]))
 	}
-	if len(boxes) > 1 {
-		out = append(out, blockInInlineRects(boxes)...)
-	}
-	return out
+	return splitRects(boxes, xform)
 }
 
-// BoundingRect returns the union of a node's rectangles (zero if none).
+// OffsetRect returns the corner of the first of a node's rectangles in its
+// layout coordinates, without transforms, and the size of the union of
+// those with a width or height.
+func (t *Tree) OffsetRect(n *html.Node) (x, y, w, h float64) {
+	rs := t.rects(n, func(*Box) Xform { return Identity })
+	if len(rs) == 0 {
+		return 0, 0, 0, 0
+	}
+	var all Rect
+	for _, r := range rs {
+		switch {
+		case r.W == 0 && r.H == 0:
+		case all.W == 0 && all.H == 0:
+			all = r
+		default:
+			all = all.Union(r)
+		}
+	}
+	return rs[0].X, rs[0].Y, all.W, all.H
+}
+
+// BoundingRect returns the union of a node's rectangles that have an area,
+// else the first (zero if none).
 func (t *Tree) BoundingRect(n *html.Node) Rect {
 	var r Rect
+	empty := true
 	for i, x := range t.Rects(n) {
-		if i == 0 {
-			r = x
-		} else {
+		switch {
+		case x.W != 0 && x.H != 0 && empty:
+			r, empty = x, false
+		case x.W != 0 && x.H != 0:
 			r = r.Union(x)
+		case i == 0:
+			r = x
 		}
 	}
 	return r
 }
 
-// blockInInlineRects returns the rectangles of the block-level boxes
-// between the pieces of a split inline box, as wide as their container's
-// content box. The pieces sit in anonymous block boxes of that container.
-func blockInInlineRects(pieces []*Box) []Rect {
+// splitRects returns the rectangles of the pieces of a split inline box and
+// of the block-level boxes between them, those in a row together: as wide
+// as their container's content box. The pieces sit in anonymous block boxes
+// of that container. An empty one is where the block after it is, past their
+// margins, unless the container starts above these.
+func splitRects(pieces []*Box, xform func(*Box) Xform) []Rect {
 	within := func(x, a *Box) bool {
 		for ; x != nil; x = x.Parent {
 			if x == a {
@@ -306,61 +385,96 @@ func blockInInlineRects(pieces []*Box) []Rect {
 		}
 		return false
 	}
+	var out []Rect
 	cont := pieces[0].Parent
-	for ; cont != nil; cont = cont.Parent {
-		all := true
-		for _, p := range pieces[1:] {
-			if !within(p, cont) {
-				all = false
-				break
-			}
-		}
-		if all {
-			break
-		}
+	for cont != nil && slices.ContainsFunc(pieces, func(p *Box) bool { return !within(p, cont) }) {
+		cont = cont.Parent
 	}
 	if cont == nil {
-		return nil
+		for _, p := range pieces {
+			out = append(out, p.rects(xform(p))...)
+		}
+		return out
 	}
-	holds := func(ch *Box) bool {
+	cb, xf := cont.ContentBox(), xform(cont)
+	starts := cont.bfcRoot || cont.Border[Top]+cont.Padding[Top] > 0
+	for in, i := 0, 0; starts && i < len(cont.Children); i++ {
+		ch := cont.Children[i]
 		for _, p := range pieces {
 			if within(p, ch) {
-				return true
+				in++
 			}
 		}
-		return false
+		if (in == 0 || in == len(pieces) && !within(pieces[in-1], ch)) &&
+			ch.inFlow() && ch.Node != nil && ch.Node.Parent == cont.Node { // (not one that splits another inline)
+			starts = false // (then an anonymous block has the pieces)
+		}
 	}
-	first, last := -1, -1
-	for i, ch := range cont.Children {
-		if holds(ch) {
-			if first < 0 {
-				first = i
+	var row *Box // the first block of the row before
+	var end float64
+	var gap []Rect // of the pieces since, before xf
+	endRow := func() {
+		if row != nil {
+			y := row.BorderBox().Y
+			out = append(out, xf.Rect(Rect{cb.X, y, cb.W, end - y}))
+			row = nil
+		}
+	}
+	flush := func(next *Box) {
+		endRow()
+		for _, r := range gap {
+			if next != nil && r.W == 0 && r.H == 0 && !starts {
+				r.Y = next.BorderBox().Y
 			}
-			last = i
+			out = append(out, xf.Rect(r))
+		}
+		gap = nil
+	}
+	left := len(pieces)
+	for _, ch := range cont.Children {
+		held, bare := 0, true
+		for _, p := range pieces {
+			if within(p, ch) {
+				held++
+				rs := p.rects(Identity)
+				gap = append(gap, rs...)
+				bare = bare && !slices.ContainsFunc(rs, func(r Rect) bool { return r.W != 0 || r.H != 0 }) &&
+					!slices.ContainsFunc(p.Children, func(c *Box) bool { return !c.inFlow() })
+			}
+		}
+		switch {
+		case held > 0:
+			if left -= held; left == 0 {
+				flush(nil)
+				return out
+			}
+			if !bare {
+				endRow()
+			}
+		case left == len(pieces) || ch.IsInline() || !ch.inFlow():
+		case row != nil && row.Node != nil && ch.Node != nil && row.Node.Parent == ch.Node.Parent:
+			gap, end = nil, ch.BorderBox().Bottom()
+		default:
+			flush(ch)
+			row, end = ch, ch.BorderBox().Bottom()
 		}
 	}
-	var out []Rect
-	cb := cont.ContentBox()
-	xf := cont.Xform()
-	for i := first + 1; first >= 0 && i < last; i++ {
-		ch := cont.Children[i]
-		if ch.IsInline() || ch.isOutOfFlow() || ch.Style == nil || ch.Style.Float != FloatNone || holds(ch) {
-			continue
-		}
-		m := ch.MarginBox()
-		out = append(out, xf.Rect(Rect{cb.X, m.Y, cb.W, m.H}))
-	}
+	flush(nil)
 	return out
 }
 
 // lctx is the state of one layout pass.
 type lctx struct {
-	t        *Tree
-	vw, vh   float64
-	sx, sy   float64 // the viewport's scroll position
-	sticky   bool    // the tree has sticky positioned boxes
-	scroller Scroller
-	anchorer Anchorer
+	t      *Tree
+	vw, vh float64
+	sx, sy float64 // the viewport's scroll position
+	sticky bool    // the tree has sticky positioned boxes
+	// Line.shift and Line.over of the line finishLine placed last
+	lineShift float64
+	lineOver  bool
+	scroller  Scroller
+	drawer    Drawer
+	anchorer  Anchorer
 	// the cell being measured whose content has percentages of the height
 	// it is to have (table.go)
 	measuring *Box
@@ -560,6 +674,10 @@ func (l Length) contentKeyword() bool {
 // contentW resolves a content keyword for b's width as a border-box width
 // (css-sizing-3 §3.1): fit-content fills avail between the other two.
 func (lc *lctx) contentW(b *Box, l Length, avail float64) float64 {
+	st := b.Style
+	if h, ok := st.Height.Resolve(-1); ok && st.AspectRatio > 0 && b.kind != kReplaced {
+		return st.ratioWidth(h, b.bpH()) // whatever its content
+	}
 	mn, mx := lc.contentIntrinsic(b)
 	switch l.Kind {
 	case LengthMinContent:
@@ -595,6 +713,10 @@ func (lc *lctx) clampContentW(b *Box, w, cbW, avail float64) float64 {
 // keywords count as none and auto (see clampContentW).
 func (b *Box) clampW(w, cbW float64) float64 {
 	st := b.Style
+	if st.AspectRatio > 0 {
+		mn, mx := b.ratioLimits(b.bpH(), b.bpV())
+		w = math.Max(mn, math.Min(w, mx))
+	}
 	if v, ok := st.MaxWidth.Resolve(cbW); ok {
 		w = math.Min(w, b.toBorderW(v))
 	} else if st.MaxWidth.Kind == LengthStretch && cbW >= 0 && !st.isOutOfFlow() {
@@ -606,6 +728,30 @@ func (b *Box) clampW(w, cbW float64) float64 {
 		w = math.Max(w, cbW-b.mH())
 	}
 	return math.Max(w, b.bpH())
+}
+
+// ratioLimits returns the border-box widths b's min-height and max-height
+// give through its ratio, between which its width is when it and the height
+// are auto (css-sizing-4 §5.2.2); bpH and bpV are its padding and border.
+func (b *Box) ratioLimits(bpH, bpV float64) (mn, mx float64) {
+	st := b.Style
+	mn, mx = 0, math.Inf(1)
+	if st.AspectRatio <= 0 || b.kind == kReplaced || st.Width.Fixed() || st.Height.Fixed() {
+		return mn, mx
+	}
+	of := func(h float64) float64 {
+		if st.BoxSizing == BorderBox {
+			return toUnit(math.Max(h, bpV) * st.AspectRatio)
+		}
+		return toUnit(h*st.AspectRatio) + bpH
+	}
+	if v, ok := st.MaxHeight.Resolve(-1); ok {
+		mx = of(v)
+	}
+	if v, ok := st.MinHeight.Resolve(-1); ok && v > 0 {
+		mn = of(v)
+	}
+	return mn, mx
 }
 
 // clampH applies min-height and max-height to a border-box height.
@@ -704,8 +850,8 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		lc.dispatch(b, c, f, fx, fy)
 	}
 	b.cellD = 0
-	if b.Style.clips() {
-		// a box that clips has its baselines inside (Chrome)
+	if b.Style.isScrollContainer() {
+		// a scroll container has its baselines inside (Chrome)
 		b.baseline, b.firstBL = math.Max(0, math.Min(b.baseline, b.H)), math.Max(0, math.Min(b.firstBL, b.H))
 	}
 	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
@@ -800,7 +946,9 @@ func (lc *lctx) measure(b *Box, c cons) result {
 // its content where other boxes fill the containing block, as form controls
 // are (Blink's ShouldBlockContainerChildStretchAutoInlineSize; the others
 // are replaced boxes here).
-func fitsContent(b *Box) bool { return isTag(b.Node, "button") && !b.anonymous }
+func fitsContent(b *Box) bool {
+	return isButton(b) || b.Pseudo == "" && !b.anonymous && b.kind != kText && fileInput(b.Node)
+}
 
 // resolveWidth returns b's border-box width as a block-level box in normal
 // flow, or shrink-to-fit, and sets auto margins.
@@ -829,7 +977,9 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 	if !ok && st.Width.Kind == LengthStretch && c.cbW >= 0 {
 		w, ok = math.Max(b.bpH(), avail), true
 	}
-	if !ok {
+	if rw := lc.ratioW(b, -1, c.cbW, c.cbH); !ok && rw >= 0 && justify != AlignStretch {
+		w = rw // of the height it has
+	} else if !ok {
 		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent ||
 			justify != AlignNormal && justify != AlignStretch || justify == AlignNormal && fitsContent(b) {
 			mn, mx := lc.usedIntrinsic(b)
@@ -947,10 +1097,10 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 	if h, ok := b.specH(c.cbH); ok {
 		return b.clampH(h, c.cbH), true
 	}
-	if b.Style.AspectRatio > 0 && b.W > 0 {
-		h := (b.W - b.bpH()) / b.Style.AspectRatio
+	if b.Style.AspectRatio > 0 {
+		h := toUnit((b.W - b.bpH()) / b.Style.AspectRatio)
 		if b.Style.BoxSizing == BorderBox {
-			h = b.W / b.Style.AspectRatio
+			h = toUnit(b.W / b.Style.AspectRatio)
 			return b.clampH(math.Max(h, b.bpV()), c.cbH), true
 		}
 		return b.clampH(h+b.bpV(), c.cbH), true
@@ -961,28 +1111,25 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 // heightFromRatio reports whether definiteH took b's height from its
 // aspect-ratio.
 func (lc *lctx) heightFromRatio(b *Box, c cons) bool {
-	if c.h >= 0 || c.ignoreH || b.Style.AspectRatio <= 0 || b.W <= 0 {
+	if c.h >= 0 || c.ignoreH || b.Style.AspectRatio <= 0 {
 		return false
 	}
 	_, ok := b.specH(c.cbH)
 	return !ok
 }
 
-// ratioDefiniteH is definiteH for flex and grid containers: a height
-// from the aspect ratio is no less than the content's height, as
-// min-height: auto makes it (css-sizing-4 §5.2.1; layoutFlow raises a
-// block container's after laying it out, but these size their items in
-// it, so they measure their content first).
-func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
-	h, ok := lc.definiteH(b, c)
-	if !ok || !lc.heightFromRatio(b, c) || !b.Style.MinHeight.IsAuto() || b.Style.clips() {
-		return h, ok
+// raisedByContent returns the border-box height of b whose content is
+// contentH high when that is more than the height its aspect-ratio gives,
+// which min-height: auto makes the content's a minimum of
+// (css-sizing-4 §5.2.1). (Flex and grid containers size their items in the
+// height of the ratio first, and then in the one returned.)
+func (lc *lctx) raisedByContent(b *Box, c cons, contentH float64) (float64, bool) {
+	if !lc.heightFromRatio(b, c) || !b.Style.MinHeight.IsAuto() || b.Style.isScrollContainer() {
+		return 0, false
 	}
-	m := c
-	m.h, m.ignoreH = -1, true
-	h = math.Max(h, lc.measure(b, m).h) // (clamped to max-height)
-	b.hDef = true                       // (the measure's definiteH cleared it)
-	return h, true
+	defH, _ := lc.definiteH(b, c)
+	h := b.clampH(contentH+b.bpV(), c.cbH)
+	return h, h > defH+0.001
 }
 
 // absPass computes document positions: (ox, oy) is the document position
@@ -1186,17 +1333,48 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		return nil
 	}
 	var out []Rect
+	if start < end {
+		// a cluster of characters isn't cut: the range takes all of it (a
+		// ZWNJ is one of its own when shaped)
+		if !strings.HasPrefix(n.Data[start:], zwnj) {
+			start, _ = grapheme.Around(n.Data, start)
+		}
+		if !strings.HasPrefix(n.Data[end:], zwnj) {
+			_, end = grapheme.Around(n.Data, end)
+		}
+	}
+	// the spaces a line ends with are removed: they have no rectangle
+	empty := start >= end
+	removed := func(i int) bool {
+		f := &b.Frags[i]
+		return !empty && f.Start < f.End && f.W == 0 && !isTabs(f.Text) && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
+			(i == 0 || b.Frags[i-1].Line != f.Line)
+	}
 	if len(b.Frags) > 0 {
 		// collapsed spaces before the text are at its start
-		first := b.Frags[0].Start
-		for _, f := range b.Frags[1:] {
-			first = min(first, f.Start)
+		first := -1
+		for i := range b.Frags {
+			if f := &b.Frags[i]; (first < 0 || f.Start < first) && !removed(i) {
+				first = f.Start
+			}
+		}
+		if first < 0 {
+			first = b.Frags[0].Start
 		}
 		start = max(start, first)
 		end = max(end, start)
 	}
-	for _, f := range b.Frags {
-		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
+	// (as Chrome: a line the range only comes up to counts when there is
+	// nothing else)
+	var places []Rect
+	for i, f := range b.Frags {
+		if i > 0 && end > start {
+			out = b.breakRect(out, n.Data, &b.Frags[i-1], start, end)
+		}
+		if f.Start == f.End {
+			continue // (an empty line: its break shows, not the place before it)
+		}
+		if removed(i) {
 			continue
 		}
 		// along the inline axis, from the fragment's start
@@ -1204,29 +1382,92 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if f.Vertical {
 			x, length = f.Y, f.H
 		}
-		x0 := x
+		last := f.End
+		if (start > f.Start && start <= last || f.Hyphen > 0) && b.Style.WhiteSpace.collapsesSpaces() {
+			// (without the spaces removed at the end of its line)
+			if e := f.Start + len(strings.TrimRight(n.Data[f.Start:last], " \t\n\r\f")); e < last && e > f.Start && t.textOffset(b, n.Data, &f, e) >= length-1.0/32 {
+				if last = e; start > e && i+1 < len(b.Frags) && !strings.HasPrefix(n.Data[f.End:], "\n") {
+					continue
+				}
+			}
+		}
+		if end < f.Start || start > f.End {
+			continue
+		}
+		from, to, whole := 0.0, length, length
 		if start > f.Start {
-			x0 += t.textWidth(b, n.Data[f.Start:f.End], min(start, f.End)-f.Start)
+			from = t.textOffset(b, n.Data, &f, min(start, f.End))
 		}
-		x1 := x + length
 		if end < f.End {
-			x1 = x + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
-		}
-		if x1 < x0 {
-			x1 = x0
+			to = max(from, t.textOffset(b, n.Data, &f, max(end, f.Start)))
+		} else if start > f.Start && length-from < 1.0/32 { // (nothing, but for the rounding)
+			from = min(from, length)
+			to = max(from, min(length, t.textOffset(b, n.Data, &f, f.End)))
 		}
 		if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
 			// right to left (sideways-lr: upwards): offsets run from the
 			// end edge
-			x0, x1 = 2*x+length-x1, 2*x+length-x0
+			if start > f.Start || end < f.End {
+				whole = min(length, t.textOffset(b, n.Data, &f, f.End))
+			}
+			from, to = whole-min(to, whole), whole-min(from, whole)
+		}
+		// (as Chrome, out to 1/64 px; a place alone to the one before it)
+		x0, x1 := x+math.Floor(from*64+1e-4)/64, x+min(length, math.Ceil(to*64-1e-4)/64)
+		if from == to || x1 < x0 {
+			x1 = x0
 		}
 		r := Rect{x0, f.Y, x1 - x0, f.H}
 		if f.Vertical {
 			r = Rect{f.X, x0, f.W, x1 - x0}
 		}
-		out = append(out, b.Xform().Rect(r))
+		if max(start, f.Start) >= min(end, last) {
+			places = append(places, b.Xform().Rect(r))
+		} else {
+			out = append(out, b.Xform().Rect(r))
+			if f.IsCut() && f.Cut.To > f.Cut.From { // (what is shown of it too)
+				if s := f.shownRect().Intersect(r); s.W > 0 && s.H > 0 {
+					out = append(out, b.Xform().Rect(s))
+				}
+			}
+		}
+		if h, ok := b.HyphenRect(&f); ok && end >= last {
+			out = append(out, b.Xform().Rect(h))
+		}
+	}
+	if len(b.Frags) > 0 && end > start {
+		out = b.breakRect(out, n.Data, &b.Frags[len(b.Frags)-1], start, end)
+	}
+	if len(out) == 0 {
+		return places
 	}
 	return out
+}
+
+const zwnj = "\u200c"
+
+// breakRect appends the rectangle of the preserved line break after fragment
+// f of a text box when the range [start, end) of its data has it: an empty
+// one at the end of the line.
+func (b *Box) breakRect(out []Rect, data string, f *Frag, start, end int) []Rect {
+	if f.End < start || f.End >= end || f.End >= len(data) || data[f.End] != '\n' && data[f.End] != '\r' ||
+		!b.Style.WhiteSpace.preservesNewlines() {
+		return out
+	}
+	r := f.Rect
+	atEnd := !b.Style.RTL
+	if f.Vertical {
+		if atEnd != (b.Style.WritingMode == SidewaysLR) {
+			r.Y += r.H
+		}
+		r.H = 0
+	} else {
+		if atEnd {
+			r.X += r.W
+		}
+		r.W = 0
+	}
+	return append(out, b.Xform().Rect(r))
 }
 
 // TextOffsetAt returns the offset in a text node's data closest to a
@@ -1262,9 +1503,9 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
-		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+		w := t.textWidth(b, n.Data, &f, off)
 		if fx+w > x {
-			pw := t.textWidth(b, n.Data[f.Start:f.End], prev-f.Start)
+			pw := t.textWidth(b, n.Data, &f, prev)
 			if x-(fx+pw) < fx+w-x {
 				return prev, true
 			}
@@ -1296,7 +1537,7 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 		}
 	}
 	off = min(max(off, f.Start), f.End)
-	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	w := t.textWidth(b, n.Data, &f, off)
 	if f.Vertical {
 		// a vertical line's caret is a zero-height rectangle across it
 		if b.Style.WritingMode == SidewaysLR {
@@ -1320,23 +1561,39 @@ func (t *Tree) TextFrags(n *html.Node) ([]Frag, bool) {
 	return b.Frags, b.Fixed()
 }
 
-// textWidth measures the source text of a text box's fragment, src, up
-// to byte at (collapsed like layout). Ligatures are those of the whole
-// fragment, a caret inside one taking its share of the advance.
-func (t *Tree) textWidth(b *Box, src string, at int) float64 {
+// textWidth measures the text of b's fragment f, data[f.Start:f.End] of its
+// node's, up to byte off of that (collapsed like layout). Ligatures are
+// those of the whole fragment, a caret inside one taking its share of the
+// advance.
+func (t *Tree) textWidth(b *Box, data string, f *Frag, off int) float64 {
+	return snapWidth(t.textOffset(b, data, f, off))
+}
+
+// textOffset is textWidth before it is rounded.
+func (t *Tree) textOffset(b *Box, data string, f *Frag, off int) float64 {
 	if t.lc == nil {
 		t.lc = &lctx{}
 	}
-	prev := false
-	text, segs := processText(src[:at], b.Style, &prev)
-	if len(segs) == 0 {
-		return 0
+	before := textBefore{mark: off - f.Start}
+	if b.Style.TextTransform == uni.Capitalize {
+		var n int
+		before.prev, n = utf8.DecodeLastRuneInString(data[:f.Start])
+		before.prev2, _ = utf8.DecodeLastRuneInString(data[:f.Start-n])
 	}
-	if at < len(src) && t.lc.ligating(b.Style) {
-		prev = false
-		if all, _ := processText(src, b.Style, &prev); strings.HasPrefix(all, text) {
-			return t.lc.measureTo(all, b.Style, len(text))
+	text, _, _ := processText(data[f.Start:f.End], b.Style, &before)
+	if len(f.Text) == len(text) {
+		text = f.Text // (as its place among the text around has it)
+	}
+	if isTabs(text) {
+		w := f.W
+		if f.Vertical {
+			w = f.H
 		}
+		return b.Style.tabsWidth(t.lc.metrics(b.Style).f, text, w, before.marked)
 	}
-	return t.lc.measureText(text, b.Style)
+	w, _ := t.lc.offsetIn(text, b.Style, before.marked, f.Context)
+	if f.WordGap != 0 {
+		w += f.WordGap * float64(strings.Count(text[:before.marked], " ")+strings.Count(text[:before.marked], "\u00a0"))
+	}
+	return w
 }

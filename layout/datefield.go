@@ -10,10 +10,12 @@ import (
 // between them, and the button for its picker.
 type DateText struct {
 	Parts  []DatePart
-	Clock  bool // the picker is a time's
 	Button bool // the button shows (not in a disabled or read-only input)
-	At     int  // the part with the focus, len(Parts) for the button, -1: none
-	All    bool // the text is selected
+	// Edit is the box of the text, as wide as there is room for, and Inner
+	// that around the fields in it.
+	Edit, Inner DateBox
+	At          int  // the part with the focus, len(Parts) for the button, -1: none
+	All         bool // the text is selected
 
 	// Ratio is the device pixel ratio: Blink scales the padding that it
 	// makes room for by it twice.
@@ -21,9 +23,18 @@ type DateText struct {
 	Mark, MarkText color.NRGBA // the colors of the field with the focus
 }
 
+// DateBox is the look of a part of the text: what pages style by its
+// pseudo-elements.
+type DateBox struct {
+	Padding [4]float64
+	Color   color.NRGBA
+	BgColor color.NRGBA
+}
+
 // DatePart is a field, or the text between two.
 type DatePart struct {
 	Text string
+	DateBox
 	// Room are the widest texts of a field, whose widest the input is
 	// wide enough for; nil for text between fields.
 	Room []string
@@ -43,38 +54,35 @@ func (d *DateText) String() string {
 type DateField struct {
 	X, W        []float64 // the parts' left edges and widths
 	TextW       float64   // the width of what shows of them
-	Y, H        float64   // the fields' top and height
+	Edit, Inner Rect      // the boxes around them
+	Line        Rect      // the parts' text, all of it: its ascent and descent
 	Baseline    float64
 	Button      Rect // the picker's button
-	Icon, Inset float64
 }
 
-// The button of Chrome's date and time inputs: an icon with padding, and
-// for a time a margin before it.
-func dateButton(size, zoom float64, clock bool) (icon, pad, margin float64) {
-	if clock {
-		return 1.05 * size, 3 * zoom, 8 * zoom
-	}
-	return size, 2 * zoom, 0
+// around returns the padding of b on both sides, and above and below.
+func (b *DateBox) around() (h, v float64) {
+	return b.Padding[Left] + b.Padding[Right], b.Padding[Top] + b.Padding[Bottom]
 }
 
-// datePad is the padding around a field.
-const datePad = 1.0
-
-// dateSize is the size of a date or time input that shows d.
+// dateSize is the size of the text of a date or time input that shows d.
 func (lc *lctx) dateSize(d *DateText, st *Style) (w, h float64) {
-	m, datePad := lc.metrics(st), datePad*st.zoom()
-	for _, p := range d.Parts {
+	for i := range d.Parts {
+		p := &d.Parts[i]
 		pw := lc.measureText(p.Text, st)
 		for _, s := range p.Room {
 			pw = math.Max(pw, lc.measureText(s, st))
 		}
-		if w += pw; p.Room != nil {
-			w += 2 * datePad * math.Max(d.Ratio, 1)
+		if p.Room != nil {
+			// (Blink reckons with the padding of its own style sheet,
+			// whatever the page's and the zoom)
+			w += 2 * math.Max(d.Ratio, 1)
 		}
+		w += pw
 	}
-	icon, pad, margin := dateButton(m.size, st.zoom(), d.Clock)
-	return math.Ceil(w) + icon + 2*pad + margin, math.Max(m.lh+2*datePad, icon+2*pad)
+	eh, ev := d.Edit.around()
+	_, iv := d.Inner.around()
+	return math.Ceil(w) + eh, lc.metrics(st).lh + ev + iv
 }
 
 // DateField returns where b, a date or time input's box, shows its parts;
@@ -86,47 +94,54 @@ func (b *Box) DateField() *DateField {
 	}
 	lc := &lctx{}
 	d, m, c := st.Date, lc.metrics(st), b.ContentBox()
-	datePad := datePad * st.zoom()
-	icon, pad, margin := dateButton(m.size, st.zoom(), d.Clock)
-	f := &DateField{Icon: icon, Inset: pad, TextW: math.Max(0, c.W-icon-2*pad-margin)}
+	field := b.FieldBox()
+	f := &DateField{TextW: field.W}
+	eh, ev := d.Edit.around()
+	ih, iv := d.Inner.around()
 	x := 0.0
-	for _, p := range d.Parts {
-		w := lc.measureText(p.Text, st)
-		if p.Room != nil {
-			w += 2 * datePad
-		}
+	for i := range d.Parts {
+		p := &d.Parts[i]
+		pad, _ := p.around()
+		w := math.Ceil(lc.measureText(p.Text, st)*64)/64 + pad // (a LayoutUnit)
 		f.X, f.W = append(f.X, x), append(f.W, w)
 		x += w
 	}
-	if free := f.TextW - x; free > 0 {
+	x0 := field.X - c.X
+	left := x0 + d.Edit.Padding[Left]
+	if free := f.TextW - eh - ih - x; free > 0 {
 		switch st.TextAlign {
 		case TextAlignCenter:
-			free /= 2
+			left += free / 2
 		case TextAlignRight, TextAlignEnd:
-		default:
-			free = 0
-		}
-		for i := range f.X {
-			f.X[i] += free
+			left += free
 		}
 	}
-	line := (c.H-(m.lh+2*datePad))/2 + datePad // the line's top
-	f.Baseline = line + (m.lh-(m.asc+m.desc))/2 + m.asc
-	f.Y, f.H = f.Baseline-m.asc-datePad, m.asc+m.desc+2*datePad
-	f.Button = Rect{X: f.TextW + margin, Y: (c.H - icon - 2*pad) / 2, W: icon + 2*pad, H: icon + 2*pad}
+	f.Edit = Rect{x0, b.partsTop(c.H, m.lh+ev+iv), f.TextW, m.lh + ev + iv}
+	f.Inner = Rect{left, f.Edit.Y + d.Edit.Padding[Top], x + ih, m.lh + iv}
+	left += d.Inner.Padding[Left]
+	for i := range f.X {
+		f.X[i] += left
+	}
+	above, _ := m.leading()
+	f.Baseline = f.Inner.Y + d.Inner.Padding[Top] + above
+	f.Line = Rect{left, f.Baseline - m.asc, x, m.asc + m.desc}
+	if p := b.Part(PickerIndicator); p != nil {
+		f.Button = p.BorderBox()
+		f.Button.X, f.Button.Y = f.Button.X-c.X, f.Button.Y-c.Y
+	}
 	return f
 }
 
-// PartAt returns the field at x, y, or len(d.Parts) for the button, or -1.
+// Part returns the box of part i.
+func (f *DateField) Part(d *DateText, i int) Rect {
+	p := &d.Parts[i].Padding
+	return Rect{f.X[i], f.Line.Y - p[Top], f.W[i], f.Line.H + p[Top] + p[Bottom]}
+}
+
+// PartAt returns the field at x, y, or -1.
 func (f *DateField) PartAt(d *DateText, x, y float64) int {
-	if b := f.Button; d.Button && x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
-		return len(d.Parts)
-	}
-	if x < 0 || x >= f.TextW || y < f.Y || y >= f.Y+f.H {
-		return -1
-	}
 	for i, p := range d.Parts {
-		if p.Room != nil && x >= f.X[i] && x < f.X[i]+f.W[i] {
+		if r := f.Part(d, i); p.Room != nil && x >= math.Max(f.Edit.X, r.X) && x < math.Min(f.Edit.Right(), r.Right()) && y >= r.Y && y < r.Bottom() {
 			return i
 		}
 	}

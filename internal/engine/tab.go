@@ -172,6 +172,7 @@ type Tab struct {
 	menuEvent     *browser.ContextMenuEvent // the page let a contextmenu through (event loop)
 	hovered       any                       // the element under the mouse (input goroutine)
 	cursor, link  string                    // what the window shows (input goroutine)
+	over          string                    // the cursor of what the mouse is over, but for a corner that resizes it
 	locMu         sync.Mutex
 	loc           Location // the location shown
 	locShown      bool
@@ -812,7 +813,7 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 		t.insp.InspectAt(m.x, m.y, false)
 		return
 	}
-	cursor, link := t.cursor, t.link
+	cursor, link, corner := t.over, t.link, ""
 	ok := t.do(func(c *browser.Context) {
 		n := c.HitTest(m.x, m.y)
 		if any(n) != t.hovered {
@@ -825,7 +826,12 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 			}
 		}
 		c.MouseEvent("mouseMoved", browser.MouseInit{X: m.x, Y: m.y, Buttons: m.buttons})
+		corner = c.PartCursor(n, m.x, m.y)
 	})
+	t.over = cursor
+	if corner != "" {
+		cursor = corner
+	}
 	if ok && (cursor != t.cursor || link != t.link) {
 		t.cursor, t.link = cursor, link
 		t.view.ShowHover(cursor, link)

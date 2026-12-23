@@ -107,7 +107,7 @@ border-end-start-radius - s 0px
 border-image-outset - a 0
 border-image-repeat - a stretch
 border-image-slice - a 100%
-border-image-source - a none
+border-image-source - i none
 border-image-width - a 1
 border-inline-end-color - c currentcolor currentcolor
 border-inline-end-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
@@ -449,7 +449,6 @@ y - l 0px
 z-index - I auto auto
 zoom - a 1
 -webkit-border-horizontal-spacing i l 0px
--webkit-border-image - a none
 -webkit-border-vertical-spacing i l 0px
 -webkit-box-align - k stretch stretch,start,end,center,baseline
 -webkit-box-decoration-break - k slice slice,clone
@@ -570,6 +569,7 @@ white-space
 -webkit-column-break-before
 -webkit-column-break-inside
 -webkit-text-stroke
+-webkit-border-image
 -webkit-border-before
 -webkit-border-after
 -webkit-border-start
@@ -800,17 +800,19 @@ var cssWholeShorthands = map[string][]string{
 	"border": {"border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom", "border-left",
 		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "border-top-style", "border-right-style",
 		"border-bottom-style", "border-left-style", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
-		"border-image"},
-	"border-top":    {"border-top-width", "border-top-style", "border-top-color"},
-	"border-right":  {"border-right-width", "border-right-style", "border-right-color"},
-	"border-bottom": {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
-	"border-left":   {"border-left-width", "border-left-style", "border-left-color"},
-	"outline":       {"outline-width", "outline-style", "outline-color"},
-	"flex":          {"flex-grow", "flex-shrink", "flex-basis"},
-	"flex-flow":     {"flex-direction", "flex-wrap"},
-	"gap":           {"row-gap", "column-gap"},
-	"list-style":    {"list-style-type", "list-style-position", "list-style-image"},
-	"column-rule":   {"column-rule-width", "column-rule-style", "column-rule-color"},
+		"border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"},
+	"border-image":         {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"},
+	"-webkit-border-image": {"border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"},
+	"border-top":           {"border-top-width", "border-top-style", "border-top-color"},
+	"border-right":         {"border-right-width", "border-right-style", "border-right-color"},
+	"border-bottom":        {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
+	"border-left":          {"border-left-width", "border-left-style", "border-left-color"},
+	"outline":              {"outline-width", "outline-style", "outline-color"},
+	"flex":                 {"flex-grow", "flex-shrink", "flex-basis"},
+	"flex-flow":            {"flex-direction", "flex-wrap"},
+	"gap":                  {"row-gap", "column-gap"},
+	"list-style":           {"list-style-type", "list-style-position", "list-style-image"},
+	"column-rule":          {"column-rule-width", "column-rule-style", "column-rule-color"},
 
 	"-webkit-text-stroke": {"-webkit-text-stroke-width", "-webkit-text-stroke-color"},
 	"columns":             {"column-width", "column-count"},

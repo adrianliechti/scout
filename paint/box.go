@@ -117,6 +117,9 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 			hasBorder = true
 		}
 	}
+	if st.BorderImage != nil && !b.CollapsedBorders() {
+		hasBorder = true
+	}
 	hasShadow := len(st.BoxShadow) > 0
 	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow {
 		return
@@ -129,7 +132,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 	// snap the border box to device pixels
 	sr := o.snap()
 	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-	if len(st.MaskLayers) > 0 && !p.masking {
+	if len(st.MaskLayers) > 0 && !p.masking && b.MasksDecorations() {
 		p.maskedDecorations(dst, b, r, sr, f, bg)
 		return
 	}
@@ -237,7 +240,8 @@ func (p *painter) borderWidths(b *layout.Box, has sides) [4]float64 {
 // small radius) rather than by its CSS (layout.Style.NativeAppearance).
 func nativeControl(b *layout.Box) bool {
 	n := b.Node
-	return b.Style.NativeAppearance && n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data != "iframe"
+	return b.Style.NativeAppearance && n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data != "iframe" &&
+		!strings.HasPrefix(b.Pseudo, "-webkit-") // (partLook)
 }
 
 // nativeBorder returns the color of a native control's border: Chrome's
@@ -480,10 +484,10 @@ func (p *painter) clipMask(b *layout.Box, clip uint8, bg *bgArea, r image.Rectan
 	return m
 }
 
-// maskedDecorations paints a box's decorations through its mask-image
-// layers: into a layer of its border box (the mask clips what is outside),
-// whose alpha the masks' alpha scales. The mask applies to the box's own
-// background, borders and shadows; scout does not mask its content.
+// maskedDecorations paints a box that shows nothing but its decorations
+// (layout.Box.MasksDecorations) through its mask-image layers: into a layer
+// of its border box (the mask clips what is outside), whose alpha the mask
+// scales. Other boxes are masked as effect groups (popEffect).
 func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rect, sr image.Rectangle, f int, bg bool) {
 	ar := sr.Intersect(dst.Bounds())
 	if ar.Empty() {
@@ -493,25 +497,12 @@ func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rec
 	p.masking = true
 	p.decorations(layer, b, r, f, bg)
 	p.masking = false
-	m := image.NewRGBA(ar)
 	a := p.alpha
 	p.alpha = 1
-	has := allSides
-	if f >= 0 {
-		has = fragSides(b.Style, &b.Frags[f])
-	}
-	o := frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-	p.imageLayers(m, b, b.Style.MaskLayers, p.bgArea(b, o, p.boxRadii(b.Style, r.W, r.H, has), p.borderWidths(b, has), f), nil)
+	mulAlpha(layer, p.maskOf(ar, b.Style.MaskLayers, func(m *image.RGBA, ls []layout.BackgroundLayer) {
+		p.maskImages(m, b, ls, r, f)
+	}))
 	p.alpha = a
-	for i := 0; i+3 < len(layer.Pix); i += 4 {
-		k := uint32(m.Pix[i+3])
-		if k == 255 {
-			continue
-		}
-		for j := i; j < i+4; j++ {
-			layer.Pix[j] = uint8((uint32(layer.Pix[j])*k + 127) / 255)
-		}
-	}
 	draw.Draw(dst, ar, layer, ar.Min, draw.Over)
 }
 
@@ -540,6 +531,10 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		}
 		pos := bg.position(l.Origin)
 		clip, crad := bg.clip(l.Clip)
+		if l.Clip == layout.AreaNone {
+			d := dst.Bounds()
+			clip, crad = frect{float64(d.Min.X), float64(d.Min.Y), float64(d.Max.X), float64(d.Max.Y)}, radii{}
+		}
 		if canvas != nil {
 			clip = frect{float64(canvas.Min.X), float64(canvas.Min.Y), float64(canvas.Max.X), float64(canvas.Max.Y)}
 			crad = radii{}
@@ -593,14 +588,47 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		if tw < 0.5 || th < 0.5 {
 			continue
 		}
+		// a rounded image's other side keeps its ratio, if it is auto
+		autoW := l.SizeKind == layout.SizeAuto || l.SizeKind == layout.SizeExplicit && l.W.IsAuto()
+		autoH := l.SizeKind == layout.SizeAuto || l.SizeKind == layout.SizeExplicit && l.H.IsAuto()
+		if l.RepeatX == layout.RepeatRound {
+			w := pos.w() / math.Max(1, math.Round(pos.w()/tw))
+			if autoH && l.RepeatY != layout.RepeatRound {
+				th *= w / tw
+			}
+			tw = w
+		}
+		if l.RepeatY == layout.RepeatRound {
+			h := pos.h() / math.Max(1, math.Round(pos.h()/th))
+			if autoW && l.RepeatX != layout.RepeatRound {
+				tw *= h / th
+			}
+			th = h
+		}
+		repeatX, repeatY := l.RepeatX != layout.RepeatNone, l.RepeatY != layout.RepeatNone
 		x0 := pos.x0 + offset(l.X, (pos.w()-tw)/p.s)*p.s
 		y0 := pos.y0 + offset(l.Y, (pos.h()-th)/p.s)*p.s
+		stepX, stepY := tw, th // from one tile to the next
+		if l.RepeatX == layout.RepeatSpace {
+			if n := math.Floor(pos.w()/tw + 1e-6); n > 1 {
+				x0, stepX = pos.x0, (pos.w()-tw)/(n-1)
+			} else {
+				repeatX = false
+			}
+		}
+		if l.RepeatY == layout.RepeatSpace {
+			if n := math.Floor(pos.h()/th + 1e-6); n > 1 {
+				y0, stepY = pos.y0, (pos.h()-th)/(n-1)
+			} else {
+				repeatY = false
+			}
+		}
 		// the area painted
 		area := frect{x0, y0, x0 + tw, y0 + th}
-		if l.RepeatX {
+		if repeatX {
 			area.x0, area.x1 = clip.x0, clip.x1
 		}
-		if l.RepeatY {
+		if repeatY {
 			area.y0, area.y1 = clip.y0, clip.y1
 		}
 		area = frect{math.Max(area.x0, clip.x0), math.Max(area.y0, clip.y0), math.Min(area.x1, clip.x1), math.Min(area.y1, clip.y1)}
@@ -649,7 +677,13 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			layer.Rect = ar // (the tile where it is painted: it is only read)
 		}
 		if layer == nil {
-			layer = p.tiled(tile, ar, itw, ith, ix0, iy0, l.RepeatX, l.RepeatY)
+			tx := tiling{at: x0, size: tw, step: stepX, repeat: repeatX}
+			ty := tiling{at: y0, size: th, step: stepY, repeat: repeatY}
+			if tx.whole(ar.Min.X, ar.Max.X) && ty.whole(ar.Min.Y, ar.Max.Y) {
+				layer = p.tiled(tile, ar, itw, ith, ix0, iy0, repeatX, repeatY)
+			} else {
+				layer = tiledBetween(tile, ar, tx, ty)
+			}
 		}
 		var mask image.Image
 		if !crad.zero() {
@@ -696,6 +730,133 @@ func (p *painter) tiled(tile *image.RGBA, ar image.Rectangle, w, h, x0, y0 int, 
 		}
 		if !repeatY {
 			break
+		}
+	}
+	return layer
+}
+
+// tiling is how a tile repeats in one direction (device pixels).
+type tiling struct {
+	at, size float64 // of one of the tiles
+	step     float64 // from one tile to the next
+	repeat   bool
+}
+
+// whole reports whether the tiles between lo and hi begin and end at whole
+// pixels, without gaps between them (or almost: within a quarter pixel).
+func (t tiling) whole(lo, hi int) bool {
+	if !t.repeat {
+		return true // (one tile is put at whole pixels)
+	}
+	off := math.Abs(t.at-math.Round(t.at)) + math.Abs(t.step-t.size)
+	n := math.Max(t.at-float64(lo), float64(hi)-t.at) / t.step
+	return off+math.Abs(t.size-math.Round(t.size))*math.Max(1, n) < 0.25
+}
+
+// tap is what a pixel shows of a tile: pixel at (-1: nothing) and the one
+// after it, that by the weight w of 256.
+type tap struct {
+	at, next int32
+	w        uint32
+}
+
+// taps returns what the pixels from lo to hi show of n pixels of a tile.
+func (t tiling) taps(lo, hi, n int) []tap {
+	out := make([]tap, hi-lo)
+	gap := t.repeat && t.step > t.size+1e-3
+	at, size, step := t.at, t.size, t.step
+	if !t.repeat {
+		at, size = math.Round(at), float64(n)
+	}
+	for i := range out {
+		u := float64(lo+i) + 0.5 - at
+		if t.repeat {
+			u -= math.Floor(u/step) * step
+			if gap && u > step-0.5 {
+				u -= step // the start of the next tile reaches into it
+			}
+		}
+		s := u*float64(n)/size - 0.5
+		k := math.Floor(s)
+		o := tap{int32(k), int32(k) + 1, uint32(math.Round((s - k) * 256))}
+		for _, v := range []*int32{&o.at, &o.next} {
+			switch {
+			case *v >= 0 && *v < int32(n):
+			case t.repeat && !gap:
+				*v = (*v%int32(n) + int32(n)) % int32(n)
+			default:
+				*v = -1
+			}
+		}
+		out[i] = o
+	}
+	return out
+}
+
+// tiledBetween repeats a tile over ar where the tiles don't begin at whole
+// pixels: these then show parts of both, as in Chrome.
+func tiledBetween(tile *image.RGBA, ar image.Rectangle, tx, ty tiling) *image.RGBA {
+	layer := image.NewRGBA(ar)
+	tb := tile.Bounds()
+	w, h := tb.Dx(), tb.Dy()
+	if w == 0 || h == 0 {
+		return layer
+	}
+	cols, rows := tx.taps(ar.Min.X, ar.Max.X, w), ty.taps(ar.Min.Y, ar.Max.Y, h)
+	// rows of the tile, repeated across: the last two
+	var have [2]int32
+	var buf [2][]uint8
+	have[0], have[1] = -1, -1
+	buf[0], buf[1] = make([]uint8, 4*len(cols)), make([]uint8, 4*len(cols))
+	row := func(k int32, keep int32) []uint8 {
+		for i := range have {
+			if have[i] == k {
+				return buf[i]
+			}
+		}
+		i := 0
+		if have[0] == keep {
+			i = 1
+		}
+		have[i] = k
+		src := tile.Pix[tile.PixOffset(tb.Min.X, tb.Min.Y+int(k)):][:4*w]
+		out := buf[i]
+		for x, c := range cols {
+			for j := range int32(4) {
+				var a, b uint32
+				if c.at >= 0 {
+					a = uint32(src[4*c.at+j])
+				}
+				if c.next >= 0 {
+					b = uint32(src[4*c.next+j])
+				}
+				out[4*x+int(j)] = uint8((a*(256-c.w) + b*c.w + 128) >> 8)
+			}
+		}
+		return out
+	}
+	for y, r := range rows {
+		dst := layer.Pix[y*layer.Stride:][:4*len(cols)]
+		var a, b []uint8
+		if r.at >= 0 && r.w < 256 {
+			a = row(r.at, r.next)
+		}
+		if r.next >= 0 && r.w > 0 {
+			b = row(r.next, r.at)
+		}
+		switch {
+		case a != nil && b != nil:
+			for i := range dst {
+				dst[i] = uint8((uint32(a[i])*(256-r.w) + uint32(b[i])*r.w + 128) >> 8)
+			}
+		case a != nil:
+			for i := range dst {
+				dst[i] = uint8((uint32(a[i])*(256-r.w) + 128) >> 8)
+			}
+		case b != nil:
+			for i := range dst {
+				dst[i] = uint8((uint32(b[i])*r.w + 128) >> 8)
+			}
 		}
 	}
 	return layer
@@ -801,6 +962,9 @@ func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image
 // borders paints the border of a box.
 func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64, native bool) {
 	st := b.Style
+	if st.BorderImage != nil && p.borderImage(dst, b, o, bw) {
+		return
+	}
 	// cols: each side's color; inner: the inner half's of a groove or
 	// ridge
 	var cols, inner [4]color.NRGBA
@@ -923,10 +1087,10 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		case layout.BorderDashed, layout.BorderDotted:
 			var pa path
 			if rad.zero() {
-				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted)
+				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted, bounds)
 			} else {
 				hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
-				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true)
+				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true, bounds)
 			}
 			mulMask(m, p.maskPath(bounds, &pa))
 			if oneRing {

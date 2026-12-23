@@ -46,7 +46,7 @@ func markOf(st *layout.Style, f *font.Font) emphasisMark {
 	}
 	m.r, _ = utf8.DecodeRuneInString(st.Emphasis)
 	m.g = gs[0]
-	m.g.X, m.g.Y = 0, 0
+	m.g.X, m.g.Y, m.g.Scale = 0, 0, 0
 	m.emA, m.emD = m.g.Font.EmBox(m.size)
 	fm := m.g.Font.Metrics(m.size)
 	m.asc, m.desc = fm.Ascent, fm.Descent

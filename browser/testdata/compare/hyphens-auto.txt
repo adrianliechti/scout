@@ -1,0 +1,307 @@
+de Hyphenation Hy|phe|na|tion Hy|phe|na|tion 32.02 89.84
+de Lebensversicherungsgesellschaft Le|bens|ver|si|che|rungs|ge|sell|schaft Le|bens|versi|che|rungs|ge|sell|schaft 45.34 236.59
+de Donaudampfschifffahrt Do|nau|dampf|schiff|fahrt Do|nau|dampf|schiff|fahrt 49.80 160.41
+de antisemitismus an|tise|mit|is|mus an|tise|mit|is|mus 30.23 105.81
+de Antisemitismus An|tise|mit|is|mus An|tise|mit|is|mus 30.22 107.58
+de ANTISEMITISMUS AN|TISE|MIT|IS|MUS AN|TISE|MIT|IS|MUS 35.56 136.02
+de AntiSemitismus An|tiSe|mit|is|mus An|tiSe|mit|is|mus 30.22 110.25
+de Mainstream Main|stream Main|stream 48.89 83.58
+de aber aber aber 32.03 32.03
+de Abend Abend Abend 46.27 46.27
+de Ofen Ofen Ofen 34.69 34.69
+de Radio Ra|dio Ra|dio 25.78 41.81
+de Radios Ra|dios Ra|dios 29.36 49.81
+de Ideen Ideen Ideen 40.05 40.05
+de Kaffee Kaf|fee Kaf|fee 29.06 45.97
+de Straßenbahn Stra|ßen|bahn Stra|ßen|bahn 35.59 92.52
+de Österreich Ös|ter|reich Ös|ter|reich 34.67 73.80
+de öffentlich öf|fent|lich öf|fent|lich 32.02 63.75
+de »Mainstream«: »Main|stream«: »Main|stream«: 62.25 105.83
+de (Mainstream) (Main|stream) (Main|stream) 54.22 94.23
+de Mainstream-Presse Main|stream-|Presse Main|stream-|Presse 54.22 138.70
+de e-Mail-Adresse e-|Mail-|Adresse e-Mail-|Adresse 58.70 107.59
+de Regierungs123chef Regierungs123chef Regierungs123chef 138.77 138.77
+de 2023jahrgang 2023jahrgang 2023jahrgang 97.88 97.88
+de www.beispiel.de/versicherung www.beispiel.de/versicherung www.beispiel.de/versicherung 210.78 210.78
+de Mainstream/Presse Mainstream/Presse Mainstream/Presse 137.83 137.83
+de Mainstream's Mainstream's Mainstream's 94.64 94.64
+de Café­haus­besitzer Café­|haus­|be|sit|zer Café­|haus­|besit|zer 40.03 124.52
+de Müller Mül|ler Mül|ler 31.11 43.56
+de Haustür Haus|tür Haus|tür 42.69 56.03
+de Wachstube Wachstube Wachstube 79.45 79.45
+de SPD-Abgeordnete SPD-|Ab|ge|ord|nete SPD-|Ab|ge|ord|nete 38.23 129.86
+de iPhonebesitzer iPho|ne|be|sit|zer iPho|ne|be|sit|zer 37.36 105.84
+de über über über 32.03 32.03
+de überall über|all über|all 37.36 48.03
+en hyphenation hy|phen|ation hy|phen|ation 40.92 87.19
+en Hyphenation Hyphenation Hyphenation 89.84 89.84
+en HYPHENATION HYPHENATION HYPHENATION 114.39 114.39
+en table ta|ble ta|ble 21.36 34.70
+en Tables Tables Tables 46.25 46.25
+en internationalization in|ter|na|tion|al|iza|tion in|ter|na|tion|al|iza|tion 31.13 133.42
+en present present present 53.38 53.38
+en record record record 45.36 45.36
+en associate as|so|ciate as|soci|ate 33.80 67.59
+en don't don't don't 34.20 34.20
+en hyphenation's hyphenation's hyphenation's 98.25 98.25
+en readable read|able read|able 37.36 62.28
+en well-documented well-|doc|umented well-|docu|mented 53.36 120.95
+en iPhones iPhones iPhones 57.83 57.83
+en about about about 40.05 40.05
+en under un|der un|der 23.13 40.92
+en letter let|ter let|ter 22.23 35.58
+en better bet|ter bet|ter 27.58 40.92
+en supercalifragilistic su|per|cal|ifrag|ilis|tic su|per|cal|ifrag|ilistic 36.45 126.27
+en project project project 48.03 48.03
+en naïveté naïveté naïveté 52.48 52.48
+fr hyphénation hy|phé|na|tion hy|phé|na|tion 32.02 87.19
+fr constitution consti|tu|tion consti|tution 47.13 80.94
+fr l'administration l'ad|mi|nis|tra|tion l'ad|mi|nis|tra|tion 29.73 106.22
+fr aujourd'hui au|jour|d'hui au|jour|d'hui 33.30 77.78
+fr Républiques Ré|pu|bliques Répu|bliques 50.70 88.95
+fr CONSTITUTION CONSTI|TU|TION CONSTI|TUTION 65.78 120.00
+fr développement dé|ve|lop|pe|ment dé|ve|lop|pe|ment 35.58 109.42
+it costituzione co|sti|tu|zione costi|tu|zione 38.25 84.50
+it dell'amministrazione del|l'am|mi|ni|stra|zione del|l'am|mini|stra|zione 38.25 144.45
+it Repubblica Re|pub|blica Re|pub|blica 32.91 80.06
+es constitución cons|ti|tu|ción cons|titu|ción 39.13 84.50
+es desarrollo desa|rro|llo desa|rrollo 40.03 70.27
+es Repúblicas Re|pú|bli|cas Re|pú|bli|cas 25.78 79.16
+nl verzekeringsmaatschappij ver|ze|ke|ring|smaat|schap|pij verze|ke|rings|maat|schap|pij 48.02 184.98
+nl Nederlandse Ne|der|landse Ne|der|landse 47.16 90.73
+pt desenvolvimento de|sen|vol|vi|mento de|sen|volvi|mento 44.47 120.08
+de-CH Strasse Strasse Strasse 54.25 54.25
+de-CH Zucker Zu|cker Zu|cker 30.23 48.91
+de-CH Mainstream Main|stream Main|stream 48.89 83.58
+de-CH Lebensversicherung Le|bens|ver|si|che|rung Le|bens|versi|che|rung 40.03 144.09
+de-CH Zuckerbäcker Zu|cker|bä|cker Zu|cker|bä|cker 35.56 96.92
+de-CH Wachstum Wachs|tum Wachs|tum 53.64 74.98
+de-AT Zuckerbäcker Zu|cker|bä|cker Zu|cker|bä|cker 35.56 96.92
+de-1901 Zuckerbäcker Zucker|bäcker Zucker|bäcker 54.23 96.92
+en-GB hyphenation hy|phen|ation hy|phen|ation 40.92 87.19
+en-GB internationalization in|terna|tion|al|iz|ation in|terna|tion|aliz|ation 31.13 133.42
+en-GB record re|cord re|cord 31.13 45.36
+en-GB associate as|so|ci|ate as|so|ci|ate 22.23 67.59
+en-AU record re|cord re|cord 31.13 45.36
+en-AU associate as|so|ci|ate as|so|ci|ate 22.23 67.59
+en-US record record record 45.36 45.36
+fr-CH constitution consti|tu|tion consti|tution 47.13 80.94
+ hyphenation hyphenation hyphenation 87.19 87.19
+pl konstytucja konstytucja konstytucja 80.05 80.05
+pl odpowiedzialność odpowiedzialność odpowiedzialność 126.31 126.31
+fi kansaneläkelaitos kansaneläkelaitos kansaneläkelaitos 127.20 127.20
+tr cumhuriyet cumhuriyet cumhuriyet 78.25 78.25
+ru конституция кон|сти|ту|ция кон|сти|ту|ция 30.25 91.45
+ru правительство пра|ви|тель|ство пра|ви|тель|ство 38.52 109.64
+uk конституція кон|сти|ту|ція кон|сти|ту|ція 30.25 86.08
+sv försäkringsbolag för|säk|rings|bo|lag för|säk|rings|bolag 40.00 117.41
+da forsikringsselskab for|sik|rings|sel|skab for|sik|rings|sel|skab 40.00 127.16
+nb forsikringsselskap for|sik|rings|sel|skap for|sik|rings|sel|skap 40.00 127.16
+no forsikringsselskap for|sik|rings|sel|skap for|sik|rings|sel|skap 40.00 127.16
+cs pojišťovna po|jišťo|vna po|jišťo|vna 35.34 73.61
+hu biztosítótársaság biz|to|sí|tó|tár|sa|ság biz|to|sí|tó|tár|sa|ság 25.80 120.95
+el ελληνικά ελ|λη|νικά ελ|λη|νικά 28.61 60.64
+la constitutio con|sti|tu|tio con|sti|tutio 31.13 72.05
+ca constitució constitució constitució 75.59 75.59
+xx hyphenation hyphenation hyphenation 87.19 87.19
+DE Mainstream Main|stream Main|stream 48.89 83.58
+de-DE-x Mainstream Main|stream Main|stream 48.89 83.58
+zh hyphenation hyphenation hyphenation 87.19 87.19
+de hyphenate-limit-chars:5 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de hyphenate-limit-chars:5 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de hyphenate-limit-chars:5 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-limit-chars:5 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de hyphenate-limit-chars:5 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-limit-chars:5 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-limit-chars:5 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de hyphenate-limit-chars:5 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de hyphenate-limit-chars:5 min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de hyphenate-limit-chars:8 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobeitrag |im |Antisemi­|tismus |und |Stra|ßen|bahnen. 600 1.00
+de hyphenate-limit-chars:8 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobeitrag |im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de hyphenate-limit-chars:8 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-limit-chars:8 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßenbah|nen. 288 100.00
+de hyphenate-limit-chars:8 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-limit-chars:8 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-limit-chars:8 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de hyphenate-limit-chars:8 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de hyphenate-limit-chars:8 min-content Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßenbah|nen. 288 99.58
+de hyphenate-limit-chars:5 3 1 Die |Lebens|ver|siche|rungs|gesell|schaft |und |Donaudampf|schiff|fahrt |zahlt |Radiobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 552 1.00
+de hyphenate-limit-chars:5 3 60 Die |Lebens|versi|che|rungs|gesell|schaft |und |Donaudampf|schiff|fahrt |zahlt |Radiobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 480 60.00
+de hyphenate-limit-chars:5 3 80 Die |Lebens|versiche|rungsge|sellschaft |und |Donaudampf|schifffahrt |zahlt |Radiobei|trag im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-limit-chars:5 3 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt |Radiobeitrag |im Antisemi­|tismus und |Straßenbah|nen. 288 100.00
+de hyphenate-limit-chars:5 3 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-limit-chars:5 3 137 Die Lebensversi|cherungsgesell|schaft und |Donaudampfschiff|fahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-limit-chars:5 3 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de hyphenate-limit-chars:5 3 200 Die Lebensversicherungs|gesellschaft und |Donaudampfschifffahrt |zahlt Radiobeitrag im |Antisemi­tismus und |Straßenbahnen. 144 200.00
+de hyphenate-limit-chars:5 3 min-content Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt |Radiobeitrag |im Antisemi­|tismus und |Straßenbah|nen. 288 99.58
+de hyphenate-limit-chars:5 2 4 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tismus |und |Stra|ßen|bahnen. 624 1.00
+de hyphenate-limit-chars:5 2 4 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßen|bahnen. 504 60.00
+de hyphenate-limit-chars:5 2 4 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-limit-chars:5 2 4 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßen|bahnen. 288 100.00
+de hyphenate-limit-chars:5 2 4 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-limit-chars:5 2 4 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-limit-chars:5 2 4 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de hyphenate-limit-chars:5 2 4 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de hyphenate-limit-chars:5 2 4 min-content Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßen|bahnen. 288 99.58
+de hyphenate-limit-chars:auto 4 4 1 Die |Lebens|versi|cherungs|gesell|schaft |und |Donaudampf|schiff|fahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus |und |Stra|ßenbahnen. 432 1.00
+de hyphenate-limit-chars:auto 4 4 60 Die |Lebens|versi|cherungs|gesell|schaft |und |Donaudampf|schiff|fahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus |und |Stra|ßenbahnen. 432 60.00
+de hyphenate-limit-chars:auto 4 4 80 Die |Lebens|versiche|rungsge|sellschaft |und |Donaudampf|schifffahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-limit-chars:auto 4 4 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt |Radiobeitrag |im Antisemi­|tismus und |Straßen|bahnen. 288 100.00
+de hyphenate-limit-chars:auto 4 4 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-limit-chars:auto 4 4 137 Die Lebensversi|cherungsgesell|schaft und |Donaudampfschiff|fahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-limit-chars:auto 4 4 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de hyphenate-limit-chars:auto 4 4 200 Die Lebensversicherungs|gesellschaft und |Donaudampfschifffahrt |zahlt Radiobeitrag im |Antisemi­tismus und |Straßenbahnen. 144 200.00
+de hyphenate-limit-chars:auto 4 4 min-content Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt |Radiobeitrag |im Antisemi­|tismus und |Straßen|bahnen. 288 99.58
+de hyphenate-character:"=>" 1 "">Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de hyphenate-character:"=>" 60 "">Die |Lebens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de hyphenate-character:"=>" 80 "">Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de hyphenate-character:"=>" 100 "">Die Le|bensversiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de hyphenate-character:"=>" 120 "">Die Lebens|versicherungs|gesellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphenate-character:"=>" 137 "">Die Lebensver|sicherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de hyphenate-character:"=>" 150 "">Die Lebensversi|cherungsgesell|schaft und Do|naudampfschifffahrt |zahlt Radiobeitrag |im Antisemi­tismus |und Straßenbahnen. 168 150.00
+de hyphenate-character:"=>" 200 "">Die Lebensversiche|rungsgesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de hyphenate-character:"=>" min-content "">Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de overflow-wrap:break-word 1 D|i|e |L|e|b|e|n|s|v|e|r|s|i|c|h|e|r|u|n|g|s|g|e|s|e|l|l|s|c|h|a|f|t |u|n|d |D|o|n|a|u|d|a|m|p|f|s|c|h|i|f|f|f|a|h|r|t |z|a|h|l|t |R|a|d|i|o|b|e|i|t|r|a|g |i|m |A|n|t|i|s|e|m|i|­|t|i|s|m|u|s |u|n|d |S|t|r|a|ß|e|n|b|a|h|n|e|n|. 2616 1.00
+de overflow-wrap:break-word 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudam|pfschiff|fahrt |zahlt |Ra|diobei|trag im |Antisem|i­tismus |und |Stra|ßenbah|nen. 504 60.00
+de overflow-wrap:break-word 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de overflow-wrap:break-word 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de overflow-wrap:break-word 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de overflow-wrap:break-word 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de overflow-wrap:break-word 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de overflow-wrap:break-word 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de overflow-wrap:break-word min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de overflow-wrap:anywhere 1 D|i|e |L|e|b|e|n|s|v|e|r|s|i|c|h|e|r|u|n|g|s|g|e|s|e|l|l|s|c|h|a|f|t |u|n|d |D|o|n|a|u|d|a|m|p|f|s|c|h|i|f|f|f|a|h|r|t |z|a|h|l|t |R|a|d|i|o|b|e|i|t|r|a|g |i|m |A|n|t|i|s|e|m|i|­|t|i|s|m|u|s |u|n|d |S|t|r|a|ß|e|n|b|a|h|n|e|n|. 2616 1.00
+de overflow-wrap:anywhere 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudam|pfschiff|fahrt |zahlt |Ra|diobei|trag im |Antisem|i­tismus |und |Stra|ßenbah|nen. 504 60.00
+de overflow-wrap:anywhere 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de overflow-wrap:anywhere 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de overflow-wrap:anywhere 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de overflow-wrap:anywhere 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de overflow-wrap:anywhere 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de overflow-wrap:anywhere 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de overflow-wrap:anywhere min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|af|t |u|n|d |D|o|n|a|u|d|a|m|pf|s|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|nt|is|e|m|i­|ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n. 2136 13.33
+de word-break:break-word 1 D|i|e |L|e|b|e|n|s|v|e|r|s|i|c|h|e|r|u|n|g|s|g|e|s|e|l|l|s|c|h|a|f|t |u|n|d |D|o|n|a|u|d|a|m|p|f|s|c|h|i|f|f|f|a|h|r|t |z|a|h|l|t |R|a|d|i|o|b|e|i|t|r|a|g |i|m |A|n|t|i|s|e|m|i|­|t|i|s|m|u|s |u|n|d |S|t|r|a|ß|e|n|b|a|h|n|e|n|. 2616 1.00
+de word-break:break-word 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudam|pfschiff|fahrt |zahlt |Ra|diobei|trag im |Antisem|i­tismus |und |Stra|ßenbah|nen. 504 60.00
+de word-break:break-word 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de word-break:break-word 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de word-break:break-word 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de word-break:break-word 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de word-break:break-word 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de word-break:break-word 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de word-break:break-word min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|af|t |u|n|d |D|o|n|a|u|d|a|m|pf|s|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|nt|is|e|m|i­|ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n. 2136 13.33
+de word-break:break-all 1 D|i|e |L|e|b|e|n|s|v|e|r|s|i|c|h|e|r|u|n|g|s|g|e|s|e|l|l|s|c|h|a|f|t |u|n|d |D|o|n|a|u|d|a|m|p|f|s|c|h|i|f|f|f|a|h|r|t |z|a|h|l|t |R|a|d|i|o|b|e|i|t|r|a|g |i|m |A|n|t|i|s|e|m|i­|t|i|s|m|u|s |u|n|d |S|t|r|a|ß|e|n|b|a|h|n|e|n. 2568 1.00
+de word-break:break-all 60 Die Leb|ensversi|cherung|sgesells|chaft un|d Dona|udampf|schifffah|rt zahlt |Radiob|eitrag i|m Antis|emi­tism|us und |Straßen|bahnen. 384 60.00
+de word-break:break-all 80 Die Leben|sversicher|ungsgesell|schaft und |Donauda|mpfschifffa|hrt zahlt R|adiobeitra|g im Antise|mi­tismus u|nd Straßen|bahnen. 288 80.00
+de word-break:break-all 100 Die Lebensve|rsicherungsg|esellschaft un|d Donaudam|pfschifffahrt z|ahlt Radiobeit|rag im Antise|mi­tismus und |Straßenbahn|en. 240 100.00
+de word-break:break-all 120 Die Lebensversi|cherungsgesells|chaft und Dona|udampfschifffahr|t zahlt Radiobeit|rag im Antisemi­ti|smus und Straß|enbahnen. 192 120.00
+de word-break:break-all 137 Die Lebensversich|erungsgesellschaft |und Donaudampfs|chifffahrt zahlt Rad|iobeitrag im Antise|mi­tismus und Stra|ßenbahnen. 168 137.00
+de word-break:break-all 150 Die Lebensversicher|ungsgesellschaft un|d Donaudampfschifff|ahrt zahlt Radiobeitr|ag im Antisemi­tismu|s und Straßenbahne|n. 168 150.00
+de word-break:break-all 200 Die Lebensversicherungsge|sellschaft und Donaudampf|schifffahrt zahlt Radiobeitra|g im Antisemi­tismus und Str|aßenbahnen. 120 200.00
+de word-break:break-all min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|af|t |u|n|d |D|o|n|a|u|d|a|m|pf|s|c|hi|fff|a|h|rt |z|a|hl|t |R|a|di|o|b|ei|tr|a|g |i|m |A|nt|is|e|m|i­ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n. 2088 13.34
+de word-break:keep-all 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de word-break:keep-all 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de word-break:keep-all 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de word-break:keep-all 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de word-break:keep-all 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de word-break:keep-all 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de word-break:keep-all 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de word-break:keep-all 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de word-break:keep-all min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de line-break:anywhere 1 D|i|e |L|e|b|e|n|s|v|e|r|s|i|c|h|e|r|u|n|g|s|g|e|s|e|l|l|s|c|h|a|f|t |u|n|d |D|o|n|a|u|d|a|m|p|f|s|c|h|i|f|f|f|a|h|r|t |z|a|h|l|t |R|a|d|i|o|b|e|i|t|r|a|g |i|m |A|n|t|i|s|e|m|i|­|t|i|s|m|u|s |u|n|d |S|t|r|a|ß|e|n|b|a|h|n|e|n|. 2616 1.00
+de line-break:anywhere 60 Die Leb|ensversi|cherung|sgesells|chaft un|d Dona|udampf|schifffah|rt zahlt |Radiob|eitrag i|m Antis|emi­tism|us und |Straßen|bahnen. 384 60.00
+de line-break:anywhere 80 Die Leben|sversicher|ungsgesell|schaft und |Donauda|mpfschifffa|hrt zahlt R|adiobeitra|g im Antise|mi­tismus u|nd Straßen|bahnen. 288 80.00
+de line-break:anywhere 100 Die Lebensve|rsicherungsg|esellschaft un|d Donaudam|pfschifffahrt z|ahlt Radiobeit|rag im Antise|mi­tismus und |Straßenbahn|en. 240 100.00
+de line-break:anywhere 120 Die Lebensversi|cherungsgesells|chaft und Dona|udampfschifffahr|t zahlt Radiobeit|rag im Antisemi­ti|smus und Straß|enbahnen. 192 120.00
+de line-break:anywhere 137 Die Lebensversich|erungsgesellschaft |und Donaudampfs|chifffahrt zahlt Rad|iobeitrag im Antise|mi­tismus und Stra|ßenbahnen. 168 137.00
+de line-break:anywhere 150 Die Lebensversicher|ungsgesellschaft un|d Donaudampfschifff|ahrt zahlt Radiobeitr|ag im Antisemi­tismu|s und Straßenbahne|n. 168 150.00
+de line-break:anywhere 200 Die Lebensversicherungsge|sellschaft und Donaudampf|schifffahrt zahlt Radiobeitra|g im Antisemi­tismus und Str|aßenbahnen. 120 200.00
+de line-break:anywhere min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|af|t |u|n|d |D|o|n|a|u|d|a|m|pf|s|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|nt|is|e|m|i­ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n. 2112 13.33
+de white-space:nowrap 1 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 1.00
+de white-space:nowrap 60 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 60.00
+de white-space:nowrap 80 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 80.00
+de white-space:nowrap 100 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 100.00
+de white-space:nowrap 120 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 120.00
+de white-space:nowrap 137 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 137.00
+de white-space:nowrap 150 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 150.00
+de white-space:nowrap 200 Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 200.00
+de white-space:nowrap min-content Die Lebensversicherungsgesellschaft und Donaudampfschifffahrt zahlt Radiobeitrag im Antisemi­tismus und Straßenbahnen. 24 881.66
+de white-space:pre-wrap 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de white-space:pre-wrap 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de white-space:pre-wrap 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de white-space:pre-wrap 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de white-space:pre-wrap 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de white-space:pre-wrap 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de white-space:pre-wrap 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de white-space:pre-wrap 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de white-space:pre-wrap min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de white-space:break-spaces 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 888 1.00
+de white-space:break-spaces 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de white-space:break-spaces 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 384 80.00
+de white-space:break-spaces 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de white-space:break-spaces 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de white-space:break-spaces 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de white-space:break-spaces 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de white-space:break-spaces 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de white-space:break-spaces min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 384 78.25
+de text-wrap:balance 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de text-wrap:balance 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de text-wrap:balance 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de text-wrap:balance 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de text-wrap:balance 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de text-wrap:balance 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de text-wrap:balance 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de text-wrap:balance 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de text-wrap:balance min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de text-wrap:pretty 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de text-wrap:pretty 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de text-wrap:pretty 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de text-wrap:pretty 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus |und Straßen|bahnen. 288 100.00
+de text-wrap:pretty 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de text-wrap:pretty 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de text-wrap:pretty 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de text-wrap:pretty 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de text-wrap:pretty min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de text-align:justify 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de text-align:justify 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de text-align:justify 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de text-align:justify 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de text-align:justify 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de text-align:justify 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de text-align:justify 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de text-align:justify 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de text-align:justify min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de letter-spacing:2px 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de letter-spacing:2px 60 Die |Le|bens|versi|che|rungs|gesell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tismus |und |Stra|ßen|bah|nen. 600 60.00
+de letter-spacing:2px 80 Die Le|bensver|siche|rungsge|sell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Straßen|bahnen. 456 80.00
+de letter-spacing:2px 100 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 100.00
+de letter-spacing:2px 120 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 120.00
+de letter-spacing:2px 137 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt |zahlt Radiobei|trag im |Antisemi­tismus |und |Straßenbah|nen. 264 137.00
+de letter-spacing:2px 150 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 150.00
+de letter-spacing:2px 200 Die Lebensversiche|rungsgesellschaft und |Donaudampfschiff|fahrt zahlt Radiobei|trag im Antisemi­tis|mus und |Straßenbahnen. 168 200.00
+de letter-spacing:2px min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 94.25
+de text-transform:uppercase 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de text-transform:uppercase 60 Die Le|bens|versi|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 624 60.00
+de text-transform:uppercase 80 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 80.00
+de text-transform:uppercase 100 Die Lebens|versiche|rungsge|sell|schaft |und Do|naudampf|schiff|fahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 384 100.00
+de text-transform:uppercase 120 Die Lebens|versiche|rungsge|sellschaft |und Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im Antisemi­|tismus und |Straßen|bahnen. 312 120.00
+de text-transform:uppercase 137 Die Lebensver|sicherungsge|sellschaft |und Do|naudampf|schifffahrt |zahlt Radiobei|trag im |Antisemi­tismus |und |Straßenbah|nen. 288 137.00
+de text-transform:uppercase 150 Die Lebensversi|cherungsge|sellschaft und |Donaudampf|schifffahrt |zahlt Radiobei|trag im |Antisemi­tismus |und |Straßenbah|nen. 264 150.00
+de text-transform:uppercase 200 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 200.00
+de text-transform:uppercase min-content Die Le|bensver|siche|rungsge|sell|schaft |und Do|naudampf|schiff|fahrt |zahlt Ra|diobei|trag im |Antisemi­|tismus |und |Straßen|bahnen. 432 96.00
+de -webkit-hyphens:auto 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
+de -webkit-hyphens:auto 60 Die Le|bens|versi|che|rungs|gesell|schaft |und Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag im |Antisemi­|tismus |und |Stra|ßenbah|nen. 504 60.00
+de -webkit-hyphens:auto 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 80.00
+de -webkit-hyphens:auto 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+de -webkit-hyphens:auto 120 Die Lebensver|sicherungsge|sellschaft und |Donaudampf|schifffahrt zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de -webkit-hyphens:auto 137 Die Lebensversi|cherungsgesell|schaft und Do|naudampfschiff|fahrt zahlt Ra|diobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 137.00
+de -webkit-hyphens:auto 150 Die Lebensversiche|rungsgesellschaft |und Donaudampf|schifffahrt zahlt Ra|diobeitrag im |Antisemi­tismus und |Straßenbahnen. 168 150.00
+de -webkit-hyphens:auto 200 Die Lebensversicherungs|gesellschaft und Do|naudampfschifffahrt zahlt |Radiobeitrag im Antisemi­|tismus und Straßenbahnen. 120 200.00
+de -webkit-hyphens:auto min-content Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus und |Straßen|bahnen. 360 78.25
+de hyphens:manual 1 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus |und |Straßenbahnen. 264 1.00
+de hyphens:manual 60 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus |und |Straßenbahnen. 264 60.00
+de hyphens:manual 80 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt |Radiobeitrag |im |Antisemi­|tismus und |Straßenbahnen. 240 80.00
+de hyphens:manual 100 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt |Radiobeitrag |im Antisemi­|tismus und |Straßenbahnen. 216 100.00
+de hyphens:manual 120 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt |Radiobeitrag im |Antisemi­tismus |und |Straßenbahnen. 216 120.00
+de hyphens:manual 137 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt Radiobeitrag |im Antisemi­tismus |und |Straßenbahnen. 192 137.00
+de hyphens:manual 150 Die |Lebensversicherungsgesellschaft |und |Donaudampfschifffahrt |zahlt Radiobeitrag |im Antisemi­tismus |und Straßenbahnen. 168 150.00
+de hyphens:manual 200 Die |Lebensversicherungsgesellschaft |und Donaudampfschifffahrt |zahlt Radiobeitrag im |Antisemi­tismus und |Straßenbahnen. 144 200.00
+de hyphens:manual min-content Die |Lebensversicherungsgesellschaft |und Donaudampfschifffahrt zahlt |Radiobeitrag im Antisemi­tismus |und Straßenbahnen. 120 236.59

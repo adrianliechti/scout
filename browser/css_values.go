@@ -560,6 +560,9 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		d, ok := cssParseDisplay(vals)
 		return d, ok
 	case pkImage:
+		if name == "border-image-source" && len(vals) != 1 {
+			return "", false
+		}
 		return cssNormalizeImageList(vals)
 	case pkTime:
 		var out []string
@@ -690,6 +693,12 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 // cssNormalizeAny serializes a loosely validated value.
 func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	switch name {
+	case "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+		return cssBorderImageValue(strings.TrimPrefix(name, "border-image-"), vals)
+	case "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat":
+		return cssBorderImageValue(strings.TrimPrefix(name, "-webkit-mask-box-image-"), vals)
+	case "border-image", "-webkit-border-image":
+		return cssBorderImageText(name, vals)
 	case "font-style":
 		parts := cssSplitSpaces(vals)
 		if len(parts) == 1 && len(parts[0]) == 1 && parts[0][0].isToken(tkIdent) {
@@ -739,31 +748,27 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		return cs, true
 	case "text-indent":
-		var out []string
-		hasLen := false
+		var out, hanging, eachLine string
 		for _, p := range cssSplitSpaces(vals) {
-			if len(p) != 1 {
+			switch {
+			case len(p) != 1:
 				return "", false
-			}
-			if p[0].isToken(tkIdent) {
-				k := strings.ToLower(p[0].tok.value)
-				if k != "hanging" && k != "each-line" {
+			case p[0].isIdent("hanging") && hanging == "":
+				hanging = " hanging"
+			case p[0].isIdent("each-line") && eachLine == "":
+				eachLine = " each-line"
+			default:
+				s, ok := cssLengthValue(&p[0], true, false, false)
+				if !ok || out != "" {
 					return "", false
 				}
-				out = append(out, k)
-				continue
+				out = s
 			}
-			s, ok := cssLengthValue(&p[0], true, false, false)
-			if !ok || hasLen {
-				return "", false
-			}
-			hasLen = true
-			out = append([]string{s}, out...)
 		}
-		if !hasLen {
+		if out == "" {
 			return "", false
 		}
-		return strings.Join(out, " "), true
+		return out + hanging + eachLine, true
 	case "clip":
 		if len(vals) == 1 && vals[0].isIdent("auto") {
 			return "auto", true
@@ -823,7 +828,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	case "shape-outside", "offset-path":
 		return cssNormalizeShape(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
-		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip",
+		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip", "mask-mode",
 		"background-repeat", "background-size":
 		if !cssValidLayers(name, vals) {
 			return "", false
@@ -853,6 +858,39 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		if len(vals) == 1 && vals[0].isToken(tkNumber) && vals[0].tok.isInt && vals[0].tok.num >= 1 {
 			return cssNumberString(vals[0].tok.num), true
+		}
+		return "", false
+	case "hyphenate-limit-chars": // [ auto | <integer [1,∞]> ]{1,3}
+		parts := cssSplitSpaces(vals)
+		if len(parts) == 0 || len(parts) > 3 {
+			return "", false
+		}
+		out := []string{"auto", "auto", "auto"}
+		for i, p := range parts {
+			if len(p) != 1 {
+				return "", false
+			}
+			if !p[0].isIdent("auto") {
+				v, ok := cssNumberValue(&p[0], false, true)
+				if !ok || p[0].isToken(tkNumber) && p[0].tok.num < 1 {
+					return "", false
+				}
+				out[i] = v
+			}
+			if i == 1 {
+				out[2] = out[1]
+			}
+		}
+		switch {
+		case out[1] == "auto" && out[2] == "auto":
+			out = out[:1]
+		case len(parts) < 3:
+			out = out[:2]
+		}
+		return strings.Join(out, " "), true
+	case "-webkit-locale":
+		if len(vals) == 1 && (vals[0].isToken(tkString) || vals[0].isIdent("auto")) {
+			return cssSerializeValues(vals), true
 		}
 		return "", false
 	case "tab-size":

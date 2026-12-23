@@ -1,0 +1,5 @@
+// text-align-last with every text-align, left to right and right to left: the
+// computed values and the places of the lines.
+(() => { const o = []; for (const ta of ['', 'justify', 'center', 'right', 'end', 'match-parent', '-webkit-center']) for (const tl of ['auto','start','end','left','right','center','justify','match-parent']) for (const dir of ['ltr','rtl']) {
+ const p = document.createElement('div'); p.style.cssText = 'text-align:end;text-align-last:center'; const d = document.createElement('div'); d.style.cssText = `text-align:${ta};text-align-last:${tl};direction:${dir}`; d.innerHTML = 'aaaa bbbb cccc dddd eeee ffff gggg<br>hh ii'; p.append(d); document.body.append(p); const r = document.createRange(), w = document.createTreeWalker(d, 4); let t, s = []; while (t = w.nextNode()) { r.selectNodeContents(t); s.push([...r.getClientRects()].map((q) => q.left.toFixed(1) + '+' + q.width.toFixed(1)).join(' ')); } o.push([ta, tl, dir, getComputedStyle(d).textAlign, getComputedStyle(d).textAlignLast].join(' ') + ' | ' + s.join(' | ')); p.remove(); }
+ return o.join('\n'); })()

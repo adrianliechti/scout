@@ -1,0 +1,6 @@
+// Lines of preserved spaces where words may break.
+(() => { const o = [], E = document.getElementById('r'); 
+ const lines = (e) => { const w = document.createTreeWalker(e, 4); let out = '', y = null, n; while (n = w.nextNode()) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects(); if (!b.length) { out += n.data[i]; continue; } const t = b[b.length - 1]; if (y !== null && t.top > y + 5) out += '|'; y = t.top; out += n.data[i] == '\n' ? '/' : n.data[i]; } return out + ' ' + e.offsetHeight / 48; };
+ const T = ['one two three', 'one  two   three', ' one two', 'one ', 'one   ', '   ', 'onetwothree four', 'one<b> two</b> three', '<b>one </b>two', '<b>one</b> two', 'a b c d e f', 'one\ntwo \n three', 'one\ttwo', '日本 語 文字'];
+ for (const ws of ['break-spaces', 'pre-wrap']) for (const ow of ['', 'overflow-wrap:break-word', 'overflow-wrap:anywhere', 'word-break:break-all']) for (const t of T) for (const w of [1, 50, 56, 60, 64, 66, 100, 128, 'min-content', 'max-content']) { E.innerHTML = `<div style="font:32px Arial;line-height:48px;white-space:${ws};${ow};width:${w > 0 ? w + 'px' : w}">${t}</div>`; o.push([ws, ow, JSON.stringify(t), w, E.firstChild.getBoundingClientRect().width.toFixed(2), lines(E.firstChild)].join(' ')); }
+ return o.join('\n'); })()

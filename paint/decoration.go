@@ -347,7 +347,7 @@ func (l *decoLine) dashed(pa *path) {
 		}
 		return
 	}
-	dashes(to-from, th, dotted, func(a, b float64) {
+	dashes(to-from, th, dotted, 0, to-from, func(a, b float64) {
 		if a == b {
 			pa.ellipse(l.rect(from+a-l.th/2, from+a+l.th/2, mid-l.th/2, mid+l.th/2), false)
 			return
