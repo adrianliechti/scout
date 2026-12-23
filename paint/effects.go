@@ -38,9 +38,10 @@ type frame struct {
 // fxGroup is an effect group being painted.
 type fxGroup struct {
 	it    *layout.DisplayItem
-	dst   *image.RGBA // the target it is drawn into at its end
-	alpha float64     // the opacity of the groups it is in
-	layer *image.RGBA // what it paints; nil: nothing in the area painted
+	dst   *image.RGBA      // the target it is drawn into at its end
+	alpha float64          // the opacity of the groups it is in
+	outer *layout.Clipping // the clips outside the group it is in
+	layer *image.RGBA      // what it paints; nil: nothing in the area painted
 }
 
 // effectInfo finds the extent of each effect group in items, and the
@@ -48,9 +49,13 @@ type fxGroup struct {
 func (p *painter) effectInfo(items []layout.DisplayItem) map[*layout.DisplayItem]*fxInfo {
 	var out map[*layout.DisplayItem]*fxInfo
 	type open struct {
-		it *layout.DisplayItem
-		g  *fxInfo
+		it    *layout.DisplayItem
+		g     *fxInfo
+		outer *layout.Clipping
 	}
+	outside := p.outside
+	p.outside = nil
+	defer func() { p.outside = outside }()
 	var stack []open
 	effects := 0
 	unite := func(r image.Rectangle) {
@@ -63,14 +68,20 @@ func (p *painter) effectInfo(items []layout.DisplayItem) map[*layout.DisplayItem
 	}
 	finish := func(o open) {
 		effects--
+		p.outside = o.outer
 		p.groupExtent(o.it, o.g)
-		unite(o.g.ext)
+		ext := o.g.ext
+		if r, ok := p.groupClip(o.it); ok {
+			ext = ext.Intersect(p.boxRect(o.it.Box, r).Inset(-1))
+		}
+		unite(ext)
 	}
 	for i := range items {
 		it := &items[i]
 		switch it.Kind {
 		case layout.ItemPushOpacity:
 			var g *fxInfo
+			o := p.outside
 			if it.Effects {
 				if out == nil {
 					out = map[*layout.DisplayItem]*fxInfo{}
@@ -78,8 +89,9 @@ func (p *painter) effectInfo(items []layout.DisplayItem) map[*layout.DisplayItem
 				g = &fxInfo{index: i}
 				out[it] = g
 				effects++
+				p.enter(it)
 			}
-			stack = append(stack, open{it, g})
+			stack = append(stack, open{it, g, o})
 			continue
 		case layout.ItemPopOpacity:
 			if n := len(stack); n > 0 {
@@ -111,8 +123,8 @@ func (p *painter) itemArea(it *layout.DisplayItem) image.Rectangle {
 		r = it.Xform.Rect(r)
 	}
 	d := p.boxRect(it.Box, r).Inset(-2) // antialiasing (as visible)
-	if it.Clipped {
-		d = d.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
+	if r, ok := p.clipOf(it); ok {
+		d = d.Intersect(p.boxRect(it.Box, r).Inset(-1))
 	}
 	return d
 }
@@ -122,7 +134,8 @@ var everywhere = image.Rect(-1<<24, -1<<24, 1<<24, 1<<24)
 
 // groupExtent grows the extent of what an effect group's items paint by
 // its filters' outsets and its border box (a backdrop-filter paints
-// there), and cuts it to the group's clip.
+// there). It isn't cut to the clips the group is under: its filters may
+// move what is outside them into them.
 func (p *painter) groupExtent(it *layout.DisplayItem, g *fxInfo) {
 	b := it.Box
 	if b == p.tree.Root {
@@ -144,9 +157,6 @@ func (p *painter) groupExtent(it *layout.DisplayItem, g *fxInfo) {
 			r = it.Xform.Rect(r)
 		}
 		g.ext = g.ext.Intersect(p.boxRect(b, r).Inset(-1))
-	}
-	if it.Clipped {
-		g.ext = g.ext.Intersect(p.boxRect(b, it.Clip).Inset(-1))
 	}
 }
 
@@ -224,7 +234,7 @@ func hasSpatial(ops []layout.FilterOp) bool {
 // pushEffect starts an effect group: the backdrop-filter filters what is
 // below, and what the group paints goes to a layer.
 func (p *painter) pushEffect(it *layout.DisplayItem) {
-	g := &fxGroup{it: it, dst: p.dst, alpha: p.alpha}
+	g := &fxGroup{it: it, dst: p.dst, alpha: p.alpha, outer: p.outside}
 	p.stack = append(p.stack, frame{alpha: p.alpha, fx: g})
 	info := p.fxs[it]
 	opacity := p.alpha * it.Opacity
@@ -235,8 +245,8 @@ func (p *painter) pushEffect(it *layout.DisplayItem) {
 	b := it.Box
 	// the area within reach of what is painted, of what the group paints
 	need := p.dst.Bounds().Inset(-info.reach)
-	if it.Clipped {
-		need = need.Intersect(p.boxRect(b, it.Clip).Inset(-1 - info.reach))
+	if r, ok := p.groupClip(it); ok {
+		need = need.Intersect(p.boxRect(b, r).Inset(-1 - info.reach))
 	}
 	area := info.ext.Intersect(need)
 	if area.Empty() {
@@ -248,6 +258,7 @@ func (p *painter) pushEffect(it *layout.DisplayItem) {
 	}
 	g.layer = image.NewRGBA(area)
 	p.dst, p.alpha = g.layer, 1
+	p.enter(it)
 	p.depth++
 	if b == p.tree.Root && p.rootCanvas {
 		p.canvas() // the canvas is the root's to filter
@@ -257,7 +268,7 @@ func (p *painter) pushEffect(it *layout.DisplayItem) {
 // popEffect ends an effect group: its layer is filtered, clipped and
 // drawn into the target below.
 func (p *painter) popEffect(g *fxGroup) {
-	p.dst, p.alpha = g.dst, g.alpha
+	p.dst, p.alpha, p.outside = g.dst, g.alpha, g.outer
 	if g.layer == nil {
 		p.dead--
 		return
@@ -284,19 +295,13 @@ func (p *painter) popEffect(g *fxGroup) {
 		mulAlpha(layer, p.mask(it, layer.Bounds()))
 	}
 	r := layer.Bounds().Intersect(p.dst.Bounds())
-	if it.Clipped {
-		r = r.Intersect(p.boxRect(b, it.Clip))
+	if cr, ok := p.groupClip(it); ok {
+		r = r.Intersect(p.boxRect(b, cr))
 	}
 	if r.Empty() {
 		return
 	}
-	var m *image.Alpha
-	if rb := it.RoundClip; rb != nil {
-		area, rad := p.roundClipArea(rb)
-		if !rad.zero() && touchesCorners(r, area, rad) {
-			m = p.roundedMask(r, area, rad)
-		}
-	}
+	m := p.clipsMask(it, r)
 	mode := st.Blend
 	if b == p.tree.Root {
 		mode = layout.BlendNormal
@@ -307,21 +312,6 @@ func (p *painter) popEffect(g *fxGroup) {
 		p.fillBelow(it, r)
 	}
 	composite(p.dst, r, layer, g.alpha*it.Opacity, m, mode)
-}
-
-// roundClipArea returns the padding box curve a rounded overflow clip
-// clips to, in device pixels.
-func (p *painter) roundClipArea(rb *layout.Box) (frect, radii) {
-	bb := rb.BorderBox()
-	o := p.frect(rb, bb)
-	sr := o.snap()
-	o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-	bw := p.borderWidths(rb, allSides)
-	if rb.IsTable() && rb.CollapsedBorders() {
-		bw = [4]float64{} // (they are clipped too)
-	}
-	rad := p.boxRadii(rb.Style, bb.W, bb.H, allSides).shrink(bw[0], bw[1], bw[2], bw[3])
-	return o.inset(bw[0], bw[1], bw[2], bw[3]), rad
 }
 
 // backdrop applies a box's backdrop-filter (Filter Effects 2 §3): what is
@@ -338,12 +328,13 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 	}
 	box := bounds.Intersect(full)
 	out := box.Intersect(p.dst.Bounds())
-	if it.Clipped {
-		out = out.Intersect(p.boxRect(b, it.Clip))
+	if r, ok := p.groupClip(it); ok {
+		out = out.Intersect(p.boxRect(b, r))
 	}
 	if out.Empty() {
 		return
 	}
+	clips := p.clipsMask(it, out)
 	// (what is further away than the filter reaches does not show in out:
 	// nor does it that the pixels there are mirrored from elsewhere)
 	src := out.Inset(-p.filterReach(it, ops)).Intersect(box)
@@ -384,6 +375,9 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 	}
 	if len(b.Style.MaskLayers) > 0 {
 		mulMask(m, p.mask(it, out))
+	}
+	if clips != nil {
+		mulMask(m, clips)
 	}
 	if refs { // (they may leave it transparent)
 		composite(p.dst, out, img, opacity, m, layout.BlendNormal)

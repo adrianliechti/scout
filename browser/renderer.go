@@ -473,10 +473,19 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			rect(&h, b.BorderBox())
 			h.f64s(b.Border[:])
 			h.f64s(b.Padding[:])
-			if rb := it.RoundClip; rb != nil {
-				rect(&h, rb.BorderBox())
-				h.ptr(rb.Style)
-				h.f64s(rb.Border[:])
+			for cl := it.Clips; cl != nil; cl = cl.Up {
+				if len(a.Effects) == 0 { // (else also what Clip has: the group's filters see beyond its clips)
+					if cl = cl.Shaped; cl == nil {
+						break
+					}
+				}
+				rect(&h, cl.Rect)
+				h.xform(cl.Xform)
+				if cl.Round {
+					rect(&h, cl.Box.BorderBox())
+					h.ptr(cl.Box.Style)
+					h.f64s(cl.Box.Border[:])
+				}
 			}
 			switch it.Kind {
 			case layout.ItemBox, layout.ItemInline:

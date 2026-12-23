@@ -140,6 +140,7 @@ type painter struct {
 	// counts the open effect groups that paint nothing here, depth the
 	// effect groups open
 	items      []layout.DisplayItem
+	outside    *layout.Clipping // the clips the effect group being painted is under (clips.go)
 	fxs        map[*layout.DisplayItem]*fxInfo
 	dead       int
 	depth      int
@@ -320,6 +321,8 @@ func (p *painter) run(items []layout.DisplayItem) {
 		// scale paints into one layer, drawn transformed (up to an effect
 		// group's start or end)
 		j := i + 1
+		outer := p.outerClips(it)
+		cr, clipped := p.clipOf(it)
 		for ; j < len(items); j++ {
 			o := &items[j]
 			if isOpacity(o) {
@@ -328,7 +331,10 @@ func (p *painter) run(items []layout.DisplayItem) {
 				}
 				continue
 			}
-			if o.Xform != it.Xform || o.Clipped != it.Clipped || o.Clip != it.Clip || o.Box.Fixed() != it.Box.Fixed() {
+			if o.Xform != it.Xform || p.outerClips(o) != outer || o.Box.Fixed() != it.Box.Fixed() {
+				break
+			}
+			if r, ok := p.clipOf(o); ok != clipped || r != cr {
 				break
 			}
 		}
@@ -564,13 +570,28 @@ func (p *painter) item(it *layout.DisplayItem) {
 		return
 	}
 	clip := p.dst.Bounds()
-	if it.Clipped {
-		clip = clip.Intersect(p.boxRect(b, it.Clip))
+	if r, ok := p.clipOf(it); ok {
+		clip = clip.Intersect(p.boxRect(b, r))
 	}
 	if clip.Empty() {
 		return
 	}
 	dst := p.dst.SubImage(clip).(*image.RGBA)
+	if o := p.outerClips(it); o != nil {
+		ext := p.extent(it)
+		if !it.Xform.IsIdentity() {
+			ext = it.Xform.Rect(ext)
+		}
+		p.clipTo(dst, p.boxRect(b, ext).Inset(-1), o, func(dst *image.RGBA) { p.mapped(dst, it) })
+		return
+	}
+	p.mapped(dst, it)
+}
+
+// mapped paints an item in the coordinates of its transform, a uniform
+// scale and translation or none.
+func (p *painter) mapped(dst *image.RGBA, it *layout.DisplayItem) {
+	b := it.Box
 	if xf := it.Xform; !xf.IsIdentity() {
 		k, ok := xf.Uniform()
 		if !ok {
@@ -606,22 +627,25 @@ func (p *painter) pop() {
 	p.alpha = f.alpha
 }
 
-// paintClipped paints an item, clipped to the curve of its rounded
-// overflow clip if it has one.
+// paintClipped paints an item in the painter's current coordinates, clipped
+// to the clips under its own transform (the first of its Clips).
 func (p *painter) paintClipped(dst *image.RGBA, it *layout.DisplayItem) {
-	b := it.Box
-	if rb := it.RoundClip; rb != nil {
-		bb := rb.BorderBox()
-		o := p.frect(rb, bb)
-		sr := o.snap()
-		o = frect{float64(sr.Min.X), float64(sr.Min.Y), float64(sr.Max.X), float64(sr.Max.Y)}
-		bw := p.borderWidths(rb, allSides)
-		rad := p.boxRadii(rb.Style, bb.W, bb.H, allSides).shrink(bw[0], bw[1], bw[2], bw[3])
-		area := o.inset(bw[0], bw[1], bw[2], bw[3])
-		p.roundClipped(dst, p.boxRect(b, p.extent(it)), area, rad, func(dst *image.RGBA) { p.paintItem(dst, it) })
+	if cl := p.shaped(it.Clips); cl != nil && cl.Xform == it.Xform {
+		p.ownClips(dst, p.boxRect(it.Box, p.extent(it)), it, cl)
 		return
 	}
 	p.paintItem(dst, it)
+}
+
+func (p *painter) ownClips(dst *image.RGBA, ext image.Rectangle, it *layout.DisplayItem, cl *layout.Clipping) {
+	area, rad := p.clipCurve(cl)
+	p.roundClipped(dst, ext, area, rad, func(dst *image.RGBA) {
+		if up := p.shaped(cl.Up); up != nil && up.Xform == it.Xform {
+			p.ownClips(dst, ext, it, up)
+			return
+		}
+		p.paintItem(dst, it)
+	})
 }
 
 // roundClipped paints into dst clipped to a rounded rectangle (device
@@ -633,7 +657,7 @@ func (p *painter) roundClipped(dst *image.RGBA, ext image.Rectangle, area frect,
 		return
 	}
 	if rad.zero() || !touchesCorners(r, area, rad) {
-		paint(dst)
+		paint(dst.SubImage(area.snap()).(*image.RGBA))
 		return
 	}
 	if cs, _, ok := roundParts(area, rad, r); ok {
@@ -911,8 +935,9 @@ func (p *painter) layer(run []layout.DisplayItem) {
 	xf := first.Xform
 	inv, ok := xf.Invert()
 	clip := p.dst.Bounds()
-	if first.Clipped {
-		clip = clip.Intersect(p.boxRect(first.Box, first.Clip))
+	cr, clipped := p.clipOf(first)
+	if clipped {
+		clip = clip.Intersect(p.boxRect(first.Box, cr))
 	}
 	if !ok || clip.Empty() {
 		keepAlpha() // a degenerate transform paints nothing
@@ -949,8 +974,8 @@ func (p *painter) layer(run []layout.DisplayItem) {
 	if full.Empty() {
 		full = p.dst.Bounds()
 	}
-	if first.Clipped {
-		full = full.Intersect(p.boxRect(first.Box, first.Clip))
+	if clipped {
+		full = full.Intersect(p.boxRect(first.Box, cr))
 	}
 	lf := lb.Intersect(inv.Rect(local(full)))
 	lb = lf.Intersect(inv.Rect(local(clip)))
@@ -995,7 +1020,14 @@ func (p *painter) layer(run []layout.DisplayItem) {
 		p.s * xf.A / ls, p.s * xf.C / ls, p.s * (xf.A*lx0 + xf.C*ly0 + xf.E + sx - p.ox),
 		p.s * xf.B / ls, p.s * xf.D / ls, p.s * (xf.B*lx0 + xf.D*ly0 + xf.F + sy - p.oy),
 	}
-	draw.BiLinear.Transform(p.dst.SubImage(clip).(*image.RGBA), m, img, img.Bounds(), draw.Over, nil)
+	dst := p.dst.SubImage(clip).(*image.RGBA)
+	if o := p.outerClips(first); o != nil {
+		p.clipTo(dst, p.boxRect(first.Box, xf.Rect(lb)).Inset(-2), o, func(dst *image.RGBA) {
+			draw.BiLinear.Transform(dst, m, img, img.Bounds(), draw.Over, nil)
+		})
+		return
+	}
+	draw.BiLinear.Transform(dst, m, img, img.Bounds(), draw.Over, nil)
 }
 
 // visible reports whether a box rectangle intersects the area painted.
@@ -1098,6 +1130,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 		reach int
 		clip  image.Rectangle
 		ok    bool
+		outer *layout.Clipping
 	}
 	var groups []group
 	var boxes []*layout.Box
@@ -1110,11 +1143,12 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 			p.alpha *= it.Opacity
 			open = append(open, it.Effects)
 			if it.Effects {
-				g := group{ok: it.Clipped}
-				g.reach = p.filterReach(it, it.Box.Style.Filter)
-				if it.Clipped {
-					g.clip = p.boxRect(it.Box, it.Clip).Inset(-1)
+				r, ok := p.groupClip(it)
+				g := group{ok: ok, reach: p.filterReach(it, it.Box.Style.Filter)}
+				if ok {
+					g.clip = p.boxRect(it.Box, r).Inset(-1)
 				}
+				g.outer = p.enter(it)
 				groups = append(groups, g)
 				boxes = append(boxes[:len(boxes):len(boxes)], it.Box) // (a new array: areas keep the one before)
 			}
@@ -1126,6 +1160,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 			}
 			if n := len(open); n > 0 {
 				if open[n-1] {
+					p.outside = groups[len(groups)-1].outer
 					groups = groups[:len(groups)-1]
 					boxes = boxes[:len(boxes)-1]
 				}

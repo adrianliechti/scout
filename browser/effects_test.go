@@ -295,6 +295,26 @@ func TestCompositorReferences(t *testing.T) {
 <div class=g style="left:210px;filter:url(#f)"><b></b></div>
 <div class=g id=img style="left:310px;mask:linear-gradient(90deg,#000,transparent)"><b></b></div>
 <div class=g style="left:10px;top:120px;position:fixed;backdrop-filter:url(#f);background:none"></div><div class=g style="left:10px;top:120px;z-index:-1"><b></b></div>`)
+	compositorSteps(t, p, []string{
+		`r.setAttribute('width', '.8')`,
+		`r.style.fill = '#888'`,
+		`o.setAttribute('r', '15')`,
+		`o.parentNode.setAttribute('clipPathUnits', 'objectBoundingBox'); o.setAttribute('cx', '.5'); o.setAttribute('cy', '.5'); o.setAttribute('r', '.3')`,
+		`hue.setAttribute('values', '200')`,
+		`off.setAttribute('dx', '-8')`,
+		`document.querySelectorAll('.g b')[0].style.background = '#0c0'`,
+		`document.querySelectorAll('.g b')[3].style.background = '#0c0'`,
+		`img.style.maskImage = 'linear-gradient(#000, transparent)'`,
+		`document.getElementById('m').remove()`,
+		`document.getElementById('c').id = 'other'`,
+		`document.getElementById('f').remove()`,
+	})
+}
+
+// compositorSteps runs scripts that each change what a page shows, and
+// checks that a window it is open in shows what a new one would.
+func compositorSteps(t *testing.T, p *Page, steps []string) {
+	t.Helper()
 	o := CompositeOptions{Scale: 1, TileSize: 128}
 	settle := func(cp *Compositor, w *testWindow) {
 		for {
@@ -311,20 +331,7 @@ func TestCompositorReferences(t *testing.T) {
 	cp, w := p.NewCompositor(nil), newTestWindow(t)
 	settle(cp, w)
 	w.check(p, "first frame")
-	for step, js := range []string{
-		`r.setAttribute('width', '.8')`,
-		`r.style.fill = '#888'`,
-		`o.setAttribute('r', '15')`,
-		`o.parentNode.setAttribute('clipPathUnits', 'objectBoundingBox'); o.setAttribute('cx', '.5'); o.setAttribute('cy', '.5'); o.setAttribute('r', '.3')`,
-		`hue.setAttribute('values', '200')`,
-		`off.setAttribute('dx', '-8')`,
-		`document.querySelectorAll('.g b')[0].style.background = '#0c0'`,
-		`document.querySelectorAll('.g b')[3].style.background = '#0c0'`,
-		`img.style.maskImage = 'linear-gradient(#000, transparent)'`,
-		`document.getElementById('m').remove()`,
-		`document.getElementById('c').id = 'other'`,
-		`document.getElementById('f').remove()`,
-	} {
+	for step, js := range steps {
 		before := w.compose(0, 0)
 		eval(t, p, js)
 		settle(cp, w)
@@ -338,4 +345,36 @@ func TestCompositorReferences(t *testing.T) {
 			t.Errorf("step %d (%s) changes nothing in view", step, js)
 		}
 	}
+}
+
+// TestCompositorClips: what is under several clips, some of them round,
+// turned or outside of a filter.
+func TestCompositorClips(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(500, 300)
+	loadHTML(t, p, `<!DOCTYPE html><style>body{margin:0;height:2000px}.g{position:absolute;width:80px;height:60px;background:#9cf;top:20px;overflow:hidden}
+.g b{display:block;height:100%;background:linear-gradient(90deg,#c00,#0c0)}</style>
+<div class=g style="left:10px;border-radius:20px" id=a><b style="transform:scale(1.2)"></b></div>
+<div class=g style="left:110px;transform:rotate(10deg)" id=b><b style="width:150%;margin:-10px"></b></div>
+<div class=g style="left:210px" id=c><b style="position:absolute;width:80px;left:-90px;filter:drop-shadow(60px 0 #00c)"></b></div>
+<div class=g style="left:310px;border-radius:10px" id=d><b style="transform:scale(1.3);filter:blur(8px)"></b></div>
+<div class=g style="left:410px" id=e><b style="mix-blend-mode:multiply;height:30px"><i style="position:absolute;top:100px;width:50px;height:50px;background:#c0c"></i></b></div>
+<div class=g style="left:10px;top:150px;border-radius:30px;transform:translateX(5px)" id=f><b style="will-change:transform;transform:translateX(9px)"></b></div>`)
+	compositorSteps(t, p, []string{
+		`a.style.borderRadius = '5px'`,
+		`a.firstChild.style.transform = 'scale(1.2) rotate(30deg)'`,
+		`a.firstChild.style.background = '#00f'`,
+		`b.style.transform = 'rotate(-20deg)'`,
+		`b.firstChild.style.background = '#00f'`,
+		`c.firstChild.style.clipPath = 'inset(0 -60px 30px 0)'`,
+		`c.firstChild.style.width = '40px'`,
+		`c.firstChild.style.left = '-50px'`,
+		`d.firstChild.style.transform = 'scale(1.1)'`,
+		`d.firstChild.style.background = 'linear-gradient(90deg, #00f 10%, #fff)'`,
+		`d.style.width = '70px'`,
+		`e.style.position = 'static'`,
+		`e.firstChild.firstChild.style.background = '#cc0'`,
+		`f.firstChild.style.transform = 'translateX(-20px)'`,
+		`f.style.borderRadius = '0'`,
+	})
 }

@@ -44,14 +44,43 @@ type DisplayItem struct {
 	// its box's filter, clip-path shape and masks, over its backdrop-filtered
 	// backdrop, blended as its mix-blend-mode says (Filter Effects 1 and
 	// 2, CSS Masking 1, Compositing and Blending 1); or it is an isolated
-	// group a descendant blends with. Its Clip, Xform and RoundClip are
+	// group a descendant blends with. Its Clip, Xform and Clips are
 	// its box's, which clip and transform what it paints as a whole.
 	Effects bool
+	// Escapes: something in the Effects group isn't under all the clips the
+	// group is under (what is positioned in a box further out). These clip
+	// each item in it then, not the group as a whole.
+	Escapes bool
 	Xform   Xform // the box's transform (Identity if none)
-	// RoundClip is the innermost ancestor (under the same transform)
-	// whose overflow clip has rounded corners: the item is also clipped
-	// to its padding box curve. nil: none.
-	RoundClip *Box
+	// Clips are the clips the item is under, from the innermost out: Clip
+	// is their intersection, as far as an upright rectangle can be. nil:
+	// none.
+	Clips *Clipping
+}
+
+// Clipping is a clip of a box: of the descendants it contains, or
+// (clip, clip-path) of itself too.
+type Clipping struct {
+	Box    *Box // whose clip it is
+	Rect   Rect // where Xform maps
+	Round  bool // the padding box of Box, with the curve of its corners
+	Xform  Xform
+	Bounds Rect      // of the transformed Rect
+	Up     *Clipping // the next further out
+	// Shaped is the first clip, from this one out, that isn't an upright
+	// rectangle: it has rounded corners, or its transform turns or slants
+	// it. nil: none.
+	Shaped *Clipping
+}
+
+// Under reports whether c is o or a clip under it.
+func (c *Clipping) Under(o *Clipping) bool {
+	for ; c != o; c = c.Up {
+		if c == nil {
+			return false
+		}
+	}
+	return true
 }
 
 type paintList struct {
@@ -62,7 +91,24 @@ type clipInfo struct {
 	r     Rect
 	ok    bool
 	xf    Xform // the transform of the boxes below
-	round *Box  // the innermost rounded overflow clip, under xf
+	clips *Clipping
+}
+
+// clip clips what is below to r of box b (round: to the curve of its
+// padding box).
+func (c *clipInfo) clip(b *Box, r Rect, round bool) {
+	up := c.clips
+	c.clips = &Clipping{Box: b, Rect: r, Round: round, Xform: c.xf, Bounds: c.xf.Rect(r), Up: up}
+	if upright := c.xf.B == 0 && c.xf.C == 0 || c.xf.A == 0 && c.xf.D == 0; round || !upright {
+		c.clips.Shaped = c.clips
+	} else if up != nil {
+		c.clips.Shaped = up.Shaped
+	}
+	r = c.clips.Bounds
+	if c.ok {
+		r = c.r.Intersect(r)
+	}
+	c.r, c.ok = r, true
 }
 
 type plBuilder struct {
@@ -119,15 +165,10 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 	}
 	if b.transformed() {
 		c.xf = b.ownXform().Then(c.xf)
-		c.round = nil // a rounded clip applies under its own transform only
 	}
 	// clip and clip-path clip the box itself and its descendants
 	if r, ok := b.ownClip(); ok {
-		r = c.xf.Rect(r)
-		if c.ok {
-			r = c.r.Intersect(r)
-		}
-		c.r, c.ok = r, true
+		c.clip(b, r, false)
 	}
 	b.clip = int32(len(pb.clips))
 	pb.clips = append(pb.clips, c)
@@ -146,16 +187,12 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 		if !cy {
 			r.Y, r.H = -1e9, 2e9
 		}
-		r = c.xf.Rect(r)
-		if cc.ok {
-			r = cc.r.Intersect(r)
-		}
-		cc.r, cc.ok = r, true
-		if b.Style.HasRadius() && cx && cy {
-			cc.round = b
-		}
+		cc.clip(b, r, b.Style.HasRadius() && cx && cy)
 	}
 	ca, cf := abs, fix
+	if st := b.Style; st.ClipKind == ClipInset || st.ClipShape != nil || st.ClipRef != "" || len(st.MaskLayers) > 0 {
+		ca, cf = &c, &c // a mask is a clip of all in the box, under those of the box
+	}
 	if b.containsAbs() || b == pb.root {
 		ca = &cc // b is its absolutely positioned descendants' containing block
 	} else if ca.xf != cc.xf {
@@ -173,7 +210,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 
 func (pb *plBuilder) emit(kind ItemKind, b *Box, frag int) {
 	c := &pb.clips[b.clip]
-	pb.items = append(pb.items, DisplayItem{Kind: kind, Box: b, Frag: frag, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+	pb.items = append(pb.items, DisplayItem{Kind: kind, Box: b, Frag: frag, Clip: c.r, Clipped: c.ok, Xform: c.xf, Clips: c.clips})
 }
 
 // isLayer reports whether a descendant box paints as its own (pseudo)
@@ -282,7 +319,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	if group {
 		c := &pb.clips[b.clip]
 		pb.items = append(pb.items, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: math.Max(0, math.Min(1, op)), Effects: fx,
-			Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+			Clip: c.r, Clipped: c.ok, Xform: c.xf, Clips: c.clips})
 	}
 	sc := b == pb.root || createsSC(b)
 	outer := pb.blends
@@ -365,7 +402,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 			} else {
 				c := &pb.clips[b.clip]
 				pb.items = slices.Insert(pb.items, start, DisplayItem{Kind: ItemPushOpacity, Box: b, Opacity: 1, Effects: true,
-					Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+					Clip: c.r, Clipped: c.ok, Xform: c.xf, Clips: c.clips})
 				group = true
 			}
 		}
@@ -375,6 +412,14 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		pb.blends = true
 	}
 	if group {
+		if g := &pb.items[start]; g.Effects && g.Clips != nil {
+			under := g.Clips // (the last seen: items next to each other share them)
+			for i := start + 1; i < len(pb.items) && !g.Escapes; i++ {
+				if c := pb.items[i].Clips; c != under && pb.items[i].Kind != ItemPopOpacity {
+					under, g.Escapes = c, !c.Under(g.Clips)
+				}
+			}
+		}
 		pb.items = append(pb.items, DisplayItem{Kind: ItemPopOpacity, Box: b})
 	}
 }
@@ -455,7 +500,7 @@ func (pb *plBuilder) tableBorders(b *Box) {
 	c := &pb.clips[clip]
 	for r := 0; r <= b.tb.edges.rows; r++ {
 		if b.rowBorders(r) {
-			pb.items = append(pb.items, DisplayItem{Kind: ItemTableBorders, Box: b, Frag: r, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+			pb.items = append(pb.items, DisplayItem{Kind: ItemTableBorders, Box: b, Frag: r, Clip: c.r, Clipped: c.ok, Xform: c.xf, Clips: c.clips})
 		}
 	}
 }
@@ -501,7 +546,7 @@ func (pb *plBuilder) inlines(p *Box) {
 		if m := p.Lines[i].Mark; m != nil && m.W > 0 && len(p.Children) > 0 {
 			// (clipped as what is in p is)
 			c := &pb.clips[p.Children[0].clip]
-			pb.items = append(pb.items, DisplayItem{Kind: ItemMark, Box: p, Frag: i, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+			pb.items = append(pb.items, DisplayItem{Kind: ItemMark, Box: p, Frag: i, Clip: c.r, Clipped: c.ok, Xform: c.xf, Clips: c.clips})
 		}
 	}
 }
@@ -632,6 +677,60 @@ func (m Xform) pixelIn(r Rect, x, y float64) bool {
 	return q.X+q.W > r.X && q.X < r.X+r.W && q.Y+q.H > r.Y && q.Y < r.Y+r.H
 }
 
+// pixelTouches reports whether the pixel at a point touches a rounded
+// rectangle that m transforms.
+func (m Xform) pixelTouches(g *Shape, x, y float64) bool {
+	px := Rect{x, y, 1, 1}
+	if !m.IsIdentity() {
+		in, ok := m.Invert()
+		if !ok {
+			return false
+		}
+		px = in.Rect(px)
+	}
+	return g.touches(px)
+}
+
+// inShapes reports whether a pixel is in the curves and shapes that clip an
+// item whose rectangle it touches: rounded and turned clips, the rounded
+// corners of its box, and the clip-path of the boxes it is in. The page is
+// scrolled to (sx, sy).
+func (it *DisplayItem) inShapes(x, y, sx, sy float64) bool {
+	for c := it.Clips; c != nil; c = c.Up {
+		if c = c.Shaped; c == nil {
+			break
+		}
+		if c.Round {
+			if g := c.Box.curve(AreaPadding); !c.Xform.pixelTouches(&g, x, y) {
+				return false
+			}
+		} else if !c.Xform.pixelIn(c.Rect, x, y) {
+			return false
+		}
+	}
+	b := it.Box
+	if it.Kind == ItemBox && b.split == nil && b.Style.HasRadius() {
+		if g := b.curve(AreaBorder); !it.Xform.pixelTouches(&g, x, y) {
+			return false
+		}
+	}
+	for ; b != nil; b = b.Parent {
+		if b.Style.ClipShape == nil {
+			continue
+		}
+		if g, ok := b.ClipPath(); ok {
+			px, py := x, y
+			if it.Box.fixed && !b.fixed {
+				px, py = x+sx, y+sy
+			}
+			if px, py, ok = b.Xform().Inverse(px, py); !ok || !g.contains(px, py) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 	if math.IsNaN(x) || math.IsNaN(y) {
 		return nil
@@ -671,6 +770,11 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 			if seen[b] {
 				continue
 			}
+		}
+		if !it.inShapes(px, py, sx, sy) {
+			continue
+		}
+		if part < 0 {
 			seen[b] = true
 		}
 		out = append(out, Hit{b, part})

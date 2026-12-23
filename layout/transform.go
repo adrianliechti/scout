@@ -267,6 +267,17 @@ func (b *Box) ClipPath() (Shape, bool) {
 	if cs == nil || b.kind == kText {
 		return Shape{}, false
 	}
+	return b.shape(cs), true
+}
+
+// curve returns the border or padding box of b (AreaBorder, AreaPadding)
+// with its rounded corners.
+func (b *Box) curve(area uint8) Shape {
+	return b.shape(&ClipShape{Kind: ShapeInset, Radius: b.Style.Radius, BoxCorners: true, Box: area})
+}
+
+// shape resolves a basic shape against its reference box of b.
+func (b *Box) shape(cs *ClipShape) Shape {
 	ref := b.BorderBox()
 	switch cs.Box {
 	case AreaPadding:
@@ -309,7 +320,74 @@ func (b *Box) ClipPath() (Shape, bool) {
 			{adj(g.Radii[3][0], d[Left]), adj(g.Radii[3][1], d[Bottom])},
 		}
 	}
-	return g, true
+	return g
+}
+
+// contains reports whether a point is in the shape (true for a path, whose
+// commands only painting reads).
+func (g *Shape) contains(x, y float64) bool {
+	switch g.Kind {
+	case ShapeCircle, ShapeEllipse:
+		if !(g.RX > 0) || !(g.RY > 0) {
+			return false
+		}
+		dx, dy := (x-g.CX)/g.RX, (y-g.CY)/g.RY
+		return dx*dx+dy*dy <= 1
+	case ShapeInset:
+		return g.touches(Rect{x, y, 0, 0})
+	case ShapePolygon:
+		wind, cross := 0, 0
+		for i, a := range g.Points {
+			b := g.Points[(i+1)%len(g.Points)]
+			if a[1] <= y == (b[1] <= y) {
+				continue
+			}
+			if x < a[0]+(y-a[1])/(b[1]-a[1])*(b[0]-a[0]) {
+				cross++
+				if b[1] > a[1] {
+					wind++
+				} else {
+					wind--
+				}
+			}
+		}
+		if g.EvenOdd {
+			return cross%2 == 1
+		}
+		return wind != 0
+	}
+	return true
+}
+
+// touches reports whether r touches the rounded rectangle of an inset().
+func (g *Shape) touches(r Rect) bool {
+	o := g.Rect
+	if r.Right() < o.X || r.X > o.Right() || r.Bottom() < o.Y || r.Y > o.Bottom() {
+		return false
+	}
+	for i, rad := range g.Radii {
+		rx, ry := rad[0], rad[1]
+		if rx <= 0 || ry <= 0 {
+			continue
+		}
+		// the point of r nearest to the center of the corner's ellipse, if
+		// all of r is in that corner
+		var dx, dy float64
+		if i == 0 || i == 3 {
+			dx = o.X + rx - r.Right()
+		} else {
+			dx = r.X - (o.Right() - rx)
+		}
+		if i < 2 {
+			dy = o.Y + ry - r.Bottom()
+		} else {
+			dy = r.Y - (o.Bottom() - ry)
+		}
+		if dx > 0 && dy > 0 && (dx/rx)*(dx/rx)+(dy/ry)*(dy/ry) > 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // In resolves a basic shape in its reference box.
