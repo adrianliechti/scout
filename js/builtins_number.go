@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -205,27 +206,20 @@ func numberToRadixString(value float64, radix int) string {
 			}
 		}
 	}
-	// integer part
+	// the integer part: V8 has zeros for the digits beyond the precision
 	var ip []byte
-	bitsVal := math.Float64bits(integer)
-	exponent := int((bitsVal>>52)&0x7ff) - 1075
-	if exponent > 0 && integer >= 1<<53 {
-		// large integers: use big arithmetic of the exact value
-		bi, _ := new(big.Float).SetFloat64(integer).Int(nil)
-		ip = []byte(bi.Text(radix))
-	} else {
-		n := uint64(integer)
-		if n == 0 {
-			ip = []byte{'0'}
-		}
-		for n > 0 {
-			ip = append(ip, chars[n%uint64(radix)])
-			n /= uint64(radix)
-		}
-		for i, j := 0, len(ip)-1; i < j; i, j = i+1, j-1 {
-			ip[i], ip[j] = ip[j], ip[i]
+	for integer/float64(radix) >= 1<<53 {
+		integer /= float64(radix)
+		ip = append(ip, '0')
+	}
+	for {
+		digit := math.Mod(integer, float64(radix))
+		ip = append(ip, chars[int(digit)])
+		if integer = (integer - digit) / float64(radix); integer <= 0 {
+			break
 		}
 	}
+	slices.Reverse(ip)
 	s := string(ip)
 	if len(frac) > 0 {
 		s += "." + string(frac)

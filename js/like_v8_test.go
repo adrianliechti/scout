@@ -11,9 +11,10 @@ import (
 // some changed on the way; arraymove.js shifts, unshifts and splices random
 // arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
 // objects, globals and Object.prototype.toString; classes.js matches character
-// classes, negated ones too, with the case ignored.
+// classes, negated ones too, with the case ignored; numbers.js does all
+// operations on numbers, where compiled code and shortcuts have their limits.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "numbers"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
