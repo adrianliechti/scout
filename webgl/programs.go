@@ -373,9 +373,17 @@ func (c *Context) LinkProgram(p *ProgramObject) {
 			}
 		}
 	}
-	if l.Fragment.Special("gl_FragColor") != nil || l.Fragment.Special("gl_FragData") != nil {
-		for i := range p.outputs {
-			p.outputs[i] = glsl.Float
+	for _, n := range []string{"gl_FragColor", "gl_FragData"} {
+		switch v := l.Fragment.Special(n); {
+		case v == nil:
+		case c.V2: // (the first only, there)
+			if v.Written {
+				p.outputs[0] = glsl.Float
+			}
+		default:
+			for i := range p.outputs {
+				p.outputs[i] = glsl.Float
+			}
 		}
 	}
 }
@@ -504,10 +512,10 @@ func (c *Context) GetActive(fn string, p *ProgramObject, i uint32, uniforms bool
 
 func (c *Context) GetTransformFeedbackVarying(p *ProgramObject, i uint32) *ActiveInfo {
 	const fn = "getTransformFeedbackVarying"
-	if !c.prog(fn, p) {
+	if !c.linkedProg(fn, p) {
 		return nil
 	}
-	if !p.ok || i >= uint32(len(p.linked.Feedback)) {
+	if i >= uint32(len(p.linked.Feedback)) {
 		c.fail(gl.INVALID_VALUE, fn, "index out of range")
 		return nil
 	}
@@ -842,10 +850,10 @@ func (c *Context) GetUniformBlockIndex(p *ProgramObject, name string) int64 {
 }
 
 func (c *Context) block(fn string, p *ProgramObject, i uint32) *glsl.ActiveBlock {
-	if !c.prog(fn, p) {
+	if !c.linkedProg(fn, p) {
 		return nil
 	}
-	if !p.ok || i >= uint32(len(p.linked.Blocks)) {
+	if i >= uint32(len(p.linked.Blocks)) {
 		c.fail(gl.INVALID_VALUE, fn, "invalid uniform block index")
 		return nil
 	}

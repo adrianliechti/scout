@@ -881,6 +881,7 @@
       }
       const src = typeof N.imageSourceFor === 'function' ? N.imageSourceFor(image) : 'type';
       if (src === 'type') throw fail("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.");
+      if (src === 'tainted') throw new DOMException(`${what}: VideoFrames can't be created from tainted sources.`, 'SecurityError');
       if (src === 'unusable') throw new DOMException(`${what}: The provided image cannot be used.`, 'InvalidStateError');
       if (timestamp === undefined) throw fail('A timestamp must be provided when constructing a VideoFrame from an image source.');
       const got = N.vfFromImage(src, alpha === 'discard');

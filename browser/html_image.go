@@ -42,6 +42,7 @@ type imgState struct {
 	load     *imageLoad
 	encoded  []byte // current image data, also available after its blob URL is revoked
 	mime     string
+	tainted  bool        // scripts may not read it (readableImage)
 	decodes  []imgDecode // pending decode() promises
 }
 
@@ -653,7 +654,7 @@ func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL) {
 }
 
 func (st *imgState) take(l *imageLoad) {
-	st.encoded, st.mime = l.res.body, l.res.headers.Get("Content-Type")
+	st.encoded, st.mime, st.tainted = l.res.body, l.res.headers.Get("Content-Type"), l.tainted
 }
 
 // imgSupersede abandons the current request: its queued task is ignored
@@ -661,7 +662,7 @@ func (st *imgState) take(l *imageLoad) {
 func (c *Context) imgSupersede(st *imgState) {
 	st.gen++
 	st.pending, st.deferred = false, false
-	st.load, st.encoded, st.mime = nil, nil, ""
+	st.load, st.encoded, st.mime, st.tainted = nil, nil, "", false
 	c.imgSettleDecodes(st, false)
 }
 

@@ -92,7 +92,11 @@ func (p *parser) fail(near, format string, args ...any) {
 
 // Compile compiles a shader's source.
 func Compile(src string, opt Options) (s *Shader, err error) {
-	pp, err := preprocess(src, opt.Extensions)
+	longest := 256
+	if opt.WebGL2 {
+		longest = 1024
+	}
+	pp, err := preprocess(src, opt.Extensions, longest)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +407,9 @@ func (p *parser) layout(q *qualifiers) {
 		n := p.peek().s
 		p.pos++
 		switch n {
-		case "shared", "packed", "std140":
+		case "shared", "packed":
+			p.fail(n, "Only std140 layout is allowed in WebGL")
+		case "std140":
 			q.layout = n
 		case "row_major":
 			q.rowMajor, q.columnMajor = true, false
@@ -501,11 +507,17 @@ func (p *parser) arrayType(t *Type, empty bool) *Type {
 	x := p.expression()
 	p.expect("]")
 	l, ok := x.(*Lit)
-	if !ok || !l.T.Scalar() || !l.T.integer() {
+	if !ok {
+		p.fail("", "constant expression required")
+	}
+	if !l.T.Scalar() || !l.T.integer() {
 		p.fail("", "array size must be a constant integer expression")
 	}
 	n := int(int32(l.V[0]))
-	if n <= 0 {
+	if n < 0 {
+		p.fail("", "array size must be non-negative")
+	}
+	if n == 0 {
 		p.fail("", "array size must be greater than zero")
 	}
 	if n > 65536 || n*t.size > 1<<20 {
@@ -706,7 +718,7 @@ func (p *parser) variables(t *Type, name string, q qualifiers, global bool) (out
 			switch {
 			case v.Storage == Constant:
 				if !constant && !p.computed(init) {
-					p.fail("=", "assigning non-constant to 'const %s'", v.Type)
+					p.fail("=", "assigning non-constant to 'const %s%s'", v.Prec, v.Type.described())
 				}
 				if constant {
 					v.Value = l.V
@@ -896,7 +908,7 @@ func (p *parser) block(q qualifiers) {
 	p.expect("{")
 	p.inStruct = true
 	defer func() { p.inStruct = false }()
-	s := &Struct{Name: b.Name}
+	s := &Struct{Name: b.Name, block: true}
 	for !p.accept("}") {
 		mq := p.qualifiers()
 		if mq.storage != "" && mq.storage != "uniform" || mq.layout != "" || mq.location >= 0 {
@@ -1417,6 +1429,9 @@ func (p *parser) statement() []Stmt {
 	}
 	x := p.expression()
 	p.expect(";")
+	if x.Type().block() {
+		p.fail("", "expression statement is not allowed for interface blocks")
+	}
 	if _, ok := x.(*Lit); ok {
 		return nil
 	}
@@ -1579,7 +1594,16 @@ func (p *parser) switchStmt() Stmt {
 func (p *parser) expression() Expr {
 	x := p.assignment()
 	for p.accept(",") {
-		if y := p.assignment(); acts(x) {
+		y := p.assignment()
+		for _, t := range [...]*Type{x.Type(), y.Type()} {
+			switch {
+			case t.block():
+				p.fail(",", "sequence operator is not allowed for interface blocks")
+			case p.opt.WebGL2 && (t.Basic == Void || t.Has(Array)):
+				p.fail(",", "sequence operator is not allowed for void, arrays, or structs containing arrays")
+			}
+		}
+		if acts(x) || p.version >= 300 { // (never a constant expression there)
 			x = &Comma{x, y}
 		} else {
 			x = y
@@ -1683,8 +1707,18 @@ func (p *parser) ternary() Expr {
 	a := p.expression()
 	p.expect(":")
 	b := p.assignment()
-	if !a.Type().Same(b.Type()) || a.Type().Basic == Array && p.version < 300 || a.Type().Has(Sampler) {
+	if !a.Type().Same(b.Type()) || a.Type().Has(Sampler) {
 		p.fail("?:", "mismatching ternary operator operand types '%s' and '%s'", a.Type(), b.Type())
+	}
+	switch a.Type().Basic {
+	case Array:
+		p.fail("?:", "ternary operator is not allowed for arrays in ESSL 1.0 and webgl")
+	case StructOf:
+		p.fail("?:", "ternary operator is not allowed for structures in ESSL 1.0 and webgl")
+	case Void:
+		if p.opt.WebGL2 {
+			p.fail("?:", "ternary operator is not allowed for void")
+		}
 	}
 	if l, ok := x.(*Lit); ok {
 		if l.V[0] != 0 {
@@ -1733,6 +1767,9 @@ func (p *parser) count() {
 func (p *parser) binaryOp(op Op, s string, x, y Expr) Expr {
 	p.count()
 	a, b := x.Type(), y.Type()
+	if a.block() || b.block() {
+		p.fail(s, "Invalid operation for interface blocks")
+	}
 	var t *Type
 	switch op {
 	case LogicAnd, LogicOr, LogicXor:
@@ -2006,7 +2043,11 @@ func (p *parser) member(x Expr, name string) Expr {
 	if t.Basic == Array && name == "length" && p.version >= 300 {
 		p.expect("(")
 		p.expect(")")
-		return &Lit{intType, []uint32{uint32(t.Len)}}
+		n := &Lit{intType, []uint32{uint32(t.Len)}}
+		if acts(x) {
+			return &Comma{x, n}
+		}
+		return n
 	}
 	if t.Basic == StructOf {
 		f := t.Struct.field(name)
@@ -2091,11 +2132,13 @@ func (p *parser) primary() Expr {
 		return p.call()
 	}
 	name := p.name()
-	v, _ := p.lookup(name).(*Var)
-	if v == nil {
-		if strings.HasPrefix(name, "gl_") {
-			p.fail(name, "undeclared identifier")
-		}
+	x := p.lookup(name)
+	v, _ := x.(*Var)
+	switch {
+	case v != nil:
+	case x != nil:
+		p.fail(name, "variable expected")
+	default:
 		p.fail(name, "undeclared identifier")
 	}
 	return p.ref(v)

@@ -55,7 +55,7 @@ func (p *Page) LoadFavicon(ctx context.Context, raw string) (*image.RGBA, error)
 	if err != nil || !iconScheme(u) {
 		return nil, errors.New("invalid icon URL")
 	}
-	res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Image", dest: "image"})
+	res, err := p.doRequest(ctx, resourceRequest{url: u, typ: "Image", dest: "image", site: p.cookies.Load()})
 	if err != nil {
 		return nil, err
 	}

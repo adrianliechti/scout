@@ -541,7 +541,7 @@ func (p *Program) linkAttribs(opt LinkOptions) error {
 	}
 	var rest, used []*Var
 	for _, v := range p.Vertex.Globals {
-		if v.Storage != Input || !v.Used && (p.Vertex.Version < 300 || v.Location < 0) {
+		if v.Storage != Input || !v.Used && p.Vertex.Version < 300 {
 			continue
 		}
 		if v.Used {
@@ -552,7 +552,9 @@ func (p *Program) linkAttribs(opt LinkOptions) error {
 			at, bound = v.Location, true
 		}
 		if !bound {
-			rest = append(rest, v)
+			if v.Used {
+				rest = append(rest, v)
+			}
 			continue
 		}
 		if err := place(v, at); err != nil {

@@ -18,8 +18,16 @@ const names = process.argv.length > 2 ? process.argv.slice(2)
 // the web fonts of font-faces.html (those of font-features.html are below /ot/)
 const fonts = ['/good.woff2', '/lazy.woff2'];
 const font = fs.readFileSync(path.join(dir, '../../../layout/font/testdata/woff/notoserif-latin.woff2'));
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const server = http.createServer((q, r) => {
   const url = q.url.split('?')[0];
+  if (url === '/pixel') { // image-origins.html's: ?cors=who may read it&to=where it is
+    const { searchParams: p } = new URL(q.url, 'http://host');
+    if (p.has('cors')) r.setHeader('access-control-allow-origin', p.get('cors'));
+    if (p.has('credentials')) r.setHeader('access-control-allow-credentials', 'true');
+    if (p.has('to')) return r.writeHead(302, { location: p.get('to') }).end();
+    return r.writeHead(200, { 'content-type': 'image/png' }).end(pixel);
+  }
   if (fonts.includes(url)) return r.writeHead(200, { 'content-type': 'font/woff2' }).end(font);
   if (url.startsWith('/ot/')) return r.writeHead(200, { 'content-type': 'font/ttf' }).end(fs.readFileSync(path.join(dir, '../../../layout/font/testdata/ot', path.basename(url))));
   const file = path.join(dir, path.basename(url));
@@ -33,7 +41,7 @@ await Promise.all(names.map(async (name) => {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
   await page.goto(`${origin}/${name}.html`);
   const text = await page.evaluate(fs.readFileSync(path.join(dir, name + '.js'), 'utf8'));
-  fs.writeFileSync(path.join(dir, name + '.txt'), text.replaceAll(origin, 'http://host').trimEnd() + '\n');
+  fs.writeFileSync(path.join(dir, name + '.txt'), text.replaceAll(origin, 'http://host').replaceAll(origin.replace('127.0.0.1', 'localhost'), 'http://other').trimEnd() + '\n');
 }));
 await browser.close();
 server.close();

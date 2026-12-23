@@ -887,8 +887,14 @@ func (k *glCall) image(i int) (im *webgl.Image, found bool) {
 	if o == nil {
 		return nil, false
 	}
+	if k.V2 && k.Bound(gl.PIXEL_UNPACK_BUFFER) {
+		k.Fail(gl.INVALID_OPERATION, "a buffer is bound to PIXEL_UNPACK_BUFFER")
+		return nil, true
+	}
 	if kind := jsGet(o, "0"); kind.IsString() {
 		switch s := toStr(kind); s {
+		case "tainted":
+			k.c.throwDOM("SecurityError", "Failed to execute '"+k.fn+"' on '"+k.iface+"': "+toStr(jsGet(o, "1")))
 		case "data": // an ImageData: [kind, data, width, height, color space, float16]
 			w, h := int(toInt(jsGet(o, "2"))), int(toInt(jsGet(o, "3")))
 			b := bytesOf(jsGet(o, "1"))

@@ -148,8 +148,10 @@ func (f Format) put(b []byte, c [4]float32) {
 		le.PutUint16(b, uint16(clamp01(c[0])*65535+0.5))
 	case Depth24:
 		le.PutUint32(b, uint32(float64(clamp01(c[0]))*0xffffff+0.5))
-	case Depth32F:
+	case Depth32F, Depth32FStencil8:
 		le.PutUint32(b, math.Float32bits(c[0]))
+	case Depth24Stencil8:
+		le.PutUint32(b, uint32(float64(clamp01(c[0]))*0xffffff+0.5)<<8)
 	}
 }
 

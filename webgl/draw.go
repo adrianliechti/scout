@@ -1,6 +1,7 @@
 package webgl
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/webgl/gl"
@@ -49,7 +50,7 @@ func (c *Context) DrawArrays(mode uint32, first, count, instances int32, instanc
 	if instanced && !c.instanced(fn) || !c.prepare(fn, mode, count, instances) || count == 0 || instances == 0 {
 		return
 	}
-	if int64(first)+int64(count) > 1<<31-1 || !c.enough(int(first)+int(count), int(instances)) {
+	if !c.enough(int(first)+int(count), int(instances)) {
 		c.fail(gl.INVALID_OPERATION, fn, "Vertex buffer is not big enough for the draw call")
 		return
 	}
@@ -151,15 +152,15 @@ func (c *Context) prepare(fn string, mode uint32, count, instances int32) bool {
 		c.fail(gl.INVALID_OPERATION, fn, "no valid shader program in use")
 		return false
 	}
-	if f := &c.front; c.caps[gl.STENCIL_TEST] || true {
-		b := &c.back
-		if f.write&0xff != b.write&0xff || f.read&0xff != b.read&0xff || stencilRef(f.ref) != stencilRef(b.ref) {
-			c.fail(gl.INVALID_OPERATION, fn, "front/back stencils settings do not match")
-			return false
-		}
-	}
 	if !c.ready(fn) {
 		return false
+	}
+	if c.caps[gl.STENCIL_TEST] {
+		f, b := &c.front, &c.back
+		if (f.write&0xff != b.write&0xff || f.read&0xff != b.read&0xff || stencilRef(f.ref) != stencilRef(b.ref)) && c.drawBits(gl.STENCIL_BITS) > 0 {
+			c.fail(gl.INVALID_OPERATION, fn, "Stencil reference and mask values must be the same for front facing and back facing triangles.")
+			return false
+		}
 	}
 	if f := c.feedback; f.active && !f.paused {
 		if f.program != p {
@@ -173,7 +174,7 @@ func (c *Context) prepare(fn string, mode uint32, count, instances int32) bool {
 	}
 	d := &c.draw
 	d.Program, d.Mode = p.drv, Primitive(mode)
-	if !c.useAttribs(fn, p) || !c.useBlocks(fn, p) || !c.useTextures(fn, p) || !c.useOutputs(fn, p) {
+	if !c.useAttribs(fn, p) || !c.useBlocks(fn, p) || !c.useTextures(fn, p) || !c.useOutputs(fn, p) || c.overwrites(fn, p) {
 		return false
 	}
 	d.Uniforms = p.values
@@ -181,6 +182,42 @@ func (c *Context) prepare(fn string, mode uint32, count, instances int32) bool {
 		copy(p.values[at:], bitsOf(c.depthRange[0], c.depthRange[1], c.depthRange[1]-c.depthRange[0]))
 	}
 	return true
+}
+
+// overwrites refuses a draw that reads buffers bound for transform
+// feedback, or that writes buffers bound for something else.
+func (c *Context) overwrites(fn string, p *ProgramObject) bool {
+	f := c.feedback
+	if f.bufs[0].buf == nil && f.bufs[1].buf == nil && f.bufs[2].buf == nil && f.bufs[3].buf == nil {
+		return false
+	}
+	for i := range p.linked.Attribs {
+		a := &p.linked.Attribs[i]
+		if a.Location < 0 {
+			continue
+		}
+		for k := range a.Type.Cols {
+			if v := &c.vao.attribs[a.Location+k]; v.on && c.torn(v.buf) {
+				c.fail(gl.INVALID_OPERATION, fn, "It is undefined behavior to use a vertex buffer that is bound for transform feedback.")
+				return true
+			}
+		}
+	}
+	for i := range p.linked.Blocks {
+		if c.torn(c.uniformBufs[p.bindings[i]].buf) {
+			c.fail(gl.INVALID_OPERATION, fn, "It is undefined behavior to use an uniform buffer that is bound for transform feedback.")
+			return true
+		}
+	}
+	if f.active && !f.paused {
+		for i := range f.bufs {
+			if c.torn(f.bufs[i].buf) {
+				c.fail(gl.INVALID_OPERATION, fn, "A transform feedback buffer that would be written to is also bound to a non-transform-feedback target, which would cause undefined behavior.")
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func stencilRef(r int32) int32 { return max(0, min(r, 255)) }
@@ -394,7 +431,7 @@ func (c *Context) useOutputs(fn string, p *ProgramObject) bool {
 		switch have := p.outputs[i]; {
 		case have == glsl.Void:
 			if b := &c.blend[i]; b.r || b.g || b.b || b.a {
-				if c.V2 && p.linked.Fragment.Version == 300 {
+				if c.V2 {
 					c.fail(gl.INVALID_OPERATION, fn, "Active draw buffers with missing fragment shader outputs.")
 					return false
 				}
@@ -603,7 +640,16 @@ func (c *Context) BeginTransformFeedback(mode uint32) {
 			return
 		}
 	}
+	for i := range n {
+		for k := range f.bufs {
+			if k != i && f.bufs[k].buf == f.bufs[i].buf {
+				c.fail(gl.INVALID_OPERATION, fn, "Transform feedback has a buffer bound to multiple outputs.")
+				return
+			}
+		}
+	}
 	f.active, f.paused, f.mode, f.program, f.vertices = true, false, mode, p, 0
+	c.capturers = append(c.capturers, f)
 }
 
 func (c *Context) EndTransformFeedback() {
@@ -615,6 +661,7 @@ func (c *Context) EndTransformFeedback() {
 		return
 	}
 	c.feedback.active, c.feedback.paused, c.feedback.program = false, false, nil
+	c.capturers = slices.DeleteFunc(c.capturers, func(f *TransformFeedback) bool { return f == c.feedback })
 }
 
 func (c *Context) PauseTransformFeedback(pause bool) {

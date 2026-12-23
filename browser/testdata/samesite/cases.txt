@@ -1,0 +1,167 @@
+# One case on each line: name | the page it starts on | what that page runs |
+# what the browser's user does then; "-" is nothing. The sites are A
+# (127.0.0.1) and B (localhost); C is another port of B, and D B over TLS.
+# page.js has what the pages use. Every case ends in requests to B, which
+# has set a cookie of each kind.
+fetch-no-cors A | A | fetch(probe('text'), { mode: 'no-cors', credentials: 'include' }) | -
+fetch-no-cors B | B | fetch(probe('text'), { mode: 'no-cors', credentials: 'include' }) | -
+fetch-no-cors C | C | fetch(probe('text'), { mode: 'no-cors', credentials: 'include' }) | -
+fetch-cors A | A | fetch(probe('text'), { credentials: 'include' }) | -
+fetch-cors B | B | fetch(probe('text'), { credentials: 'include' }) | -
+fetch-cors C | C | fetch(probe('text'), { credentials: 'include' }) | -
+fetch-post A | A | fetch(probe('text'), { method: 'POST', mode: 'no-cors', credentials: 'include', body: 'x' }) | -
+fetch-post B | B | fetch(probe('text'), { method: 'POST', mode: 'no-cors', credentials: 'include', body: 'x' }) | -
+fetch-post C | C | fetch(probe('text'), { method: 'POST', mode: 'no-cors', credentials: 'include', body: 'x' }) | -
+xhr A | A | const x = new XMLHttpRequest(); x.open('GET', probe('text')); x.withCredentials = true; x.send() | -
+xhr B | B | const x = new XMLHttpRequest(); x.open('GET', probe('text')); x.withCredentials = true; x.send() | -
+xhr C | C | const x = new XMLHttpRequest(); x.open('GET', probe('text')); x.withCredentials = true; x.send() | -
+image A | A | new Image().src = probe('image') | -
+image B | B | new Image().src = probe('image') | -
+image C | C | new Image().src = probe('image') | -
+image-credentials A | A | const i = new Image(); i.crossOrigin = 'use-credentials'; i.src = probe('image') | -
+image-credentials B | B | const i = new Image(); i.crossOrigin = 'use-credentials'; i.src = probe('image') | -
+image-credentials C | C | const i = new Image(); i.crossOrigin = 'use-credentials'; i.src = probe('image') | -
+script A | A | add('script', { src: probe('script') }) | -
+script B | B | add('script', { src: probe('script') }) | -
+script C | C | add('script', { src: probe('script') }) | -
+module A | A | add('script', { type: 'module', crossOrigin: 'use-credentials', src: probe('script') }) | -
+module B | B | add('script', { type: 'module', crossOrigin: 'use-credentials', src: probe('script') }) | -
+module C | C | add('script', { type: 'module', crossOrigin: 'use-credentials', src: probe('script') }) | -
+style A | A | add('link', { rel: 'stylesheet', href: probe('style') }) | -
+style B | B | add('link', { rel: 'stylesheet', href: probe('style') }) | -
+style C | C | add('link', { rel: 'stylesheet', href: probe('style') }) | -
+background A | A | document.body.style.background = `url("${probe('image')}")` | -
+background B | B | document.body.style.background = `url("${probe('image')}")` | -
+background C | C | document.body.style.background = `url("${probe('image')}")` | -
+preload A | A | add('link', { rel: 'preload', as: 'script', href: probe('script') }) | -
+preload B | B | add('link', { rel: 'preload', as: 'script', href: probe('script') }) | -
+preload C | C | add('link', { rel: 'preload', as: 'script', href: probe('script') }) | -
+video A | A | add('video', { src: probe('video') }) | -
+video B | B | add('video', { src: probe('video') }) | -
+video C | C | add('video', { src: probe('video') }) | -
+beacon A | A | navigator.sendBeacon(probe('text'), 'x') | -
+beacon B | B | navigator.sendBeacon(probe('text'), 'x') | -
+beacon C | C | navigator.sendBeacon(probe('text'), 'x') | -
+eventsource A | A | new EventSource(probe('events'), { withCredentials: true }) | -
+eventsource B | B | new EventSource(probe('events'), { withCredentials: true }) | -
+eventsource C | C | new EventSource(probe('events'), { withCredentials: true }) | -
+websocket A | A | new WebSocket(probe('socket').replace('http', 'ws')) | -
+websocket B | B | new WebSocket(probe('socket').replace('http', 'ws')) | -
+websocket C | C | new WebSocket(probe('socket').replace('http', 'ws')) | -
+iframe A | A | add('iframe', { src: probe('page') }) | -
+iframe B | B | add('iframe', { src: probe('page') }) | -
+iframe C | C | add('iframe', { src: probe('page') }) | -
+object A | A | add('object', { data: probe('page') }) | -
+object B | B | add('object', { data: probe('page') }) | -
+object C | C | add('object', { data: probe('page') }) | -
+iframe-post A | A | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
+iframe-post B | B | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
+iframe-post C | C | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
+worker A | A | new Worker(URL.createObjectURL(new Blob([`fetch('${probe('text')}', { mode: 'no-cors', credentials: 'include' })`]))) | -
+worker B | B | new Worker(URL.createObjectURL(new Blob([`fetch('${probe('text')}', { mode: 'no-cors', credentials: 'include' })`]))) | -
+worker C | C | new Worker(URL.createObjectURL(new Blob([`fetch('${probe('text')}', { mode: 'no-cors', credentials: 'include' })`]))) | -
+link A | A | link().click() | -
+link B | B | link().click() | -
+link C | C | link().click() | -
+location A | A | location.href = probe('page') | -
+location B | B | location.href = probe('page') | -
+replace A | A | location.replace(probe('page')) | -
+replace B | B | location.replace(probe('page')) | -
+form-get A | A | form({ method: 'GET' }) | -
+form-get B | B | form({ method: 'GET' }) | -
+form-post A | A | form({ method: 'POST' }) | -
+form-post B | B | form({ method: 'POST' }) | -
+form-post C | C | form({ method: 'POST' }) | -
+form-post-blank A | A | form({ method: 'POST', target: '_blank' }) | -
+form-post-blank B | B | form({ method: 'POST', target: '_blank' }) | -
+open A | A | window.open(probe('page')) | -
+open B | B | window.open(probe('page')) | -
+open-noopener A | A | window.open(probe('page'), '', 'noopener') | -
+open-noopener B | B | window.open(probe('page'), '', 'noopener') | -
+open-blank A | A | const w = window.open(); w.location.href = probe('page') | -
+open-blank B | B | const w = window.open(); w.location.href = probe('page') | -
+refresh A | A | add('meta', { 'http-equiv': 'refresh', content: '0;url=' + probe('page') }) | -
+refresh B | B | add('meta', { 'http-equiv': 'refresh', content: '0;url=' + probe('page') }) | -
+refresh C | C | add('meta', { 'http-equiv': 'refresh', content: '0;url=' + probe('page') }) | -
+download A | A | link({ download: '' }).click() | -
+download B | B | link({ download: '' }).click() | -
+typed | - | - | -
+typed, reload | - | - | reload
+link, reload | A | link().click() | reload
+link, script reload | A | link({ href: probe('reloads') }).click() | -
+link, pushState, reload | A | link({ href: probe('pushes') }).click() | reload
+link, replaceState, reload | A | link({ href: probe('replaces') }).click() | reload
+link, history.go(0) | A | link({ href: probe('goes') }).click() | -
+frame in B from A | A | link({ href: page(B, "add('iframe', { src: probe('page') })") }).click() | -
+link, away, back | A | link().click() | away back
+typed, away, back | - | - | away back
+post, old cookies | A | form({ method: 'POST' }) | old
+post get, old cookies | A | form({ method: 'GET' }) | old
+post, redirected | A | form({ method: 'POST', action: to(probe('page')) }) | -
+post, redirected with 307 | A | form({ method: 'POST', action: to(probe('page'), B, 307) }) | -
+typed, redirected by A | - | - | goto A
+typed, redirected by B | - | - | goto B
+link, redirected by A | B | link({ href: to(probe('page'), A) }).click() | -
+link A, redirected by B | A | link({ href: to(probe('page'), B) }).click() | -
+image, redirected by A | B | new Image().src = to(probe('image'), A) | -
+fetch, redirected by A | B | fetch(to(probe('text'), A), { mode: 'no-cors', credentials: 'include' }) | -
+fetch, redirected by C | B | fetch(to(probe('text'), C), { mode: 'no-cors', credentials: 'include' }) | -
+iframe, redirected by A | B | add('iframe', { src: to(probe('page'), A) }) | -
+image in B in A | A | frame(B, "new Image().src = probe('image')") | -
+image in B in B | B | frame(B, "new Image().src = probe('image')") | -
+image in B in C | C | frame(B, "new Image().src = probe('image')") | -
+image in A in B | B | frame(A, "new Image().src = probe('image')") | -
+image in B in A in B | B | frame(A, "frame(B, `new Image().src = probe('image')`)") | -
+iframe in A in B | B | frame(A, "frame(B, `new Image().src = probe('image')`); add('iframe', { src: probe('page') })") | -
+fetch in B in A | A | frame(B, "fetch(probe('text'), { credentials: 'include' })") | -
+fetch same-origin in B in A | A | frame(B, "fetch(probe('text'))") | -
+worker in B in A | A | frame(B, "new Worker(URL.createObjectURL(new Blob([`fetch('${probe('text')}')`])))") | -
+worker script in B in A | A | frame(B, "new Worker(probe('script'))") | -
+worker script in B | B | new Worker(probe('script')) | -
+shared worker script in B | B | new SharedWorker(probe('script')) | -
+shared worker script in B in A | A | frame(B, "new SharedWorker(probe('script'))") | -
+shared worker in B | B | new SharedWorker('/shared.js?n=' + encodeURIComponent(N)) | -
+shared worker in B in A | A | frame(B, "new SharedWorker('/shared.js?n=' + encodeURIComponent(N))") | -
+websocket in B in A | A | frame(B, "new WebSocket(probe('socket').replace('http', 'ws'))") | -
+link in B in A | A | frame(B, "link().click()") | -
+top link in B in A | A | frame(B, "link({ target: '_top' }).click()") | -
+blank link in B in A | A | frame(B, "link({ target: '_blank' }).click()") | -
+top post in B in A | A | frame(B, "form({ method: 'POST', target: '_top' })") | -
+frame of B sent by A | A | const f = add('iframe', { src: B + '/page' }); f.onload = () => { f.onload = null; f.src = probe('page'); } | -
+srcdoc in A | A | add('iframe', { srcdoc: `<img src="${probe('image')}">` }) | -
+srcdoc in B | B | add('iframe', { srcdoc: `<img src="${probe('image')}">` }) | -
+about:blank in B | B | add('iframe').contentDocument.body.innerHTML = `<img src="${probe('image')}">` | -
+blob page in B | B | add('iframe', { src: URL.createObjectURL(new Blob([`<img src="${probe('image')}">`], { type: 'text/html' })) }) | -
+data page in B | B | add('iframe', { src: `data:text/html,<img src="${probe('image')}">` }) | -
+sandbox in B | B | add('iframe', { sandbox: 'allow-scripts', src: page(B, "new Image().src = probe('image')") }) | -
+sandboxed iframe in B | B | add('iframe', { sandbox: 'allow-scripts', src: probe('page') }) | -
+sandboxed frame's frame in B | B | add('iframe', { sandbox: 'allow-scripts', src: page(B, "add('iframe', { src: probe('page') })") }) | -
+sandboxed popup in B | B | add('iframe', { sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox', src: page(B, "window.open(probe('page'))") }) | -
+service worker, typed | B | sw() | goto-sw
+service worker, link A | B | sw() | a-link-sw
+service worker, image of A | B | sw() | a-image-sw
+service worker, iframe of A | B | sw() | a-frame-sw
+service worker script | B | navigator.serviceWorker.register(probe('script')) | -
+document.cookie in B | B | says(document.cookie) | -
+document.cookie in B from A | A | link({ href: page(B, "says(document.cookie)") }).click() | -
+document.cookie in B in A | A | frame(B, "says(document.cookie)") | -
+document.cookie in B in B | B | frame(B, "says(document.cookie)") | -
+document.cookie in B in A in B | B | frame(A, "frame(B, `says(document.cookie)`)") | -
+document.cookie set in B | B | cookies(); says('') | -
+document.cookie set in B from A | A | link({ href: page(B, "cookies(); says('')") }).click() | -
+document.cookie set in B in A | A | frame(B, "cookies(); says('')") | -
+document.cookie set in B in A in B | B | frame(A, "frame(B, `cookies(); says('')`)") | -
+cookieStore in B in A | A | frame(B, "cookieStore.getAll().then((all) => says(all.map((c) => c.name + '=1').join('; ')))") | -
+cookieStore in B | B | cookieStore.getAll().then((all) => says(all.map((c) => c.name + '=1').join('; '))) | -
+cookieStore set in B in A | A | frame(B, "Promise.allSettled(['strict', 'lax', 'none'].map((s) => cookieStore.set({ name: 'r-' + s, value: '1', sameSite: s }))).then((all) => says(''))") | -
+order of changed cookies | B | document.cookie = 'lax=2; SameSite=Lax'; document.cookie = 'strict=1; SameSite=Strict'; says(document.cookie) | -
+login that posts back from A | B | link({ href: page(A, "form({ method: 'POST', action: B + '/login?n=' + encodeURIComponent(N) })") }).click() | -
+top link in B in A, clicked | A | frame(B, "link({ target: '_top', style: 'position: fixed; inset: 0' })") | click
+top post in B in A, clicked | A | frame(B, "onclick = () => form({ method: 'POST', target: '_top' })") | click
+link D | D | link().click() | -
+form-post D | D | form({ method: 'POST' }) | -
+image D | D | new Image().src = probe('image') | -
+iframe D | D | add('iframe', { src: probe('page') }) | -
+image in B in D | D | frame(B, "new Image().src = probe('image')") | -
+websocket D | D | new WebSocket(probe('socket').replace('http', 'ws')) | -
+image, redirected by D | B | new Image().src = to(probe('image'), D) | -

@@ -88,6 +88,7 @@ type Context struct {
 	program     *ProgramObject
 	feedback    *TransformFeedback
 	feedback0   *TransformFeedback
+	capturers   []*TransformFeedback // that are active
 	queries     map[uint32]*Query
 
 	// state

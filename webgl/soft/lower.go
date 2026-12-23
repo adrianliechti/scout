@@ -1058,6 +1058,13 @@ func (l *lower) switchStmt(s *glsl.SwitchStmt) {
 		}
 		match = append(match, m)
 	}
+	for _, c := range s.Cases { // a case may use what one before it declares
+		for _, st := range c.Body {
+			if d, ok := st.(*glsl.DeclStmt); ok {
+				l.set(d.Var, l.zeros(d.Var.Type.Size()))
+			}
+		}
+	}
 	in := l.imm(0) // the lanes that run a case, as it matches or from the one before
 	for i, c := range s.Cases {
 		if c.Default {
