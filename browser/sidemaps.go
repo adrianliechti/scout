@@ -39,22 +39,28 @@ func (m *nodeMap[V]) clear() { m.m.Clear() }
 // some reports whether there may be a value: one was set and not deleted.
 func (m *nodeMap[V]) some() bool { return m.m.Some() }
 
-// A stateMap is a nodeMap that counts its changes.
+// A stateMap is a nodeMap that tells which nodes' values change.
 type stateMap[V comparable] struct {
 	nodeMap[V]
-	changes uint64
+	changed func(*html.Node)
 }
 
 func (m *stateMap[V]) set(n *html.Node, v V) {
 	if old, ok := m.lookup(n); !ok || old != v {
-		m.changes++
 		m.nodeMap.set(n, v)
+		m.note(n)
 	}
 }
 
 func (m *stateMap[V]) del(n *html.Node) {
 	if m.nodeMap.del(n) {
-		m.changes++
+		m.note(n)
+	}
+}
+
+func (m *stateMap[V]) note(n *html.Node) {
+	if m.changed != nil {
+		m.changed(n)
 	}
 }
 

@@ -860,6 +860,7 @@ func (c *Context) cssAnimUpdate() {
 	st := c.cssValidateCache()
 	found := map[cssStyleKey]bool{}
 	nodes, all := st.animDirty.take()
+	st.cleared = nil // (a change after this is noted again)
 	if !all {
 		trees := map[*html.Node]*cssAnimTree{}
 		var parent *html.Node // the last element's, and its tree
@@ -1826,6 +1827,7 @@ func (c *Context) cssTransFlush(a *cssAnimState) {
 	}
 	st := c.cssValidateCache()
 	defer func() { a.inherited, a.still = nil, nil }()
+	st.cleared = nil // (a change after this is noted again)
 	if nodes, all := st.transDirty.take(); !all {
 		rendered := map[*html.Node]bool{c.doc: true}
 		var isRendered func(n *html.Node) bool // connected ones
