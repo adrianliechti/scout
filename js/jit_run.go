@@ -156,7 +156,20 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	c := f.closure()
 	if c == nil {
 		nf := f.native()
-		if nf == nil || nf.realm != r.realm || nf.fn == nil || nf.host != nil || Trace != nil {
+		if nf == nil || nf.realm != r.realm || Trace != nil {
+			return false
+		}
+		if nf.host != nil {
+			if !r.callFast(nf, this, args) {
+				return false
+			}
+			clear(fr.stack[base:fr.sp])
+			fr.stack[base] = Undefined
+			fr.sp = base + 1
+			fr.pc++
+			return true
+		}
+		if nf.fn == nil {
 			return false
 		}
 		if nf.intr != 0 {

@@ -52,6 +52,26 @@ func TestWebGLFloatUniforms(t *testing.T) {
 			check("empty array", g.getError(), g.INVALID_VALUE);
 			g.uniform1f(pos, 1);
 			check("wrong type", g.getError(), g.INVALID_OPERATION);
+			// Arrays, from an element on: what is beyond the end is ignored.
+			const ap = g.createProgram(), as = g.createShader(g.VERTEX_SHADER);
+			g.shaderSource(as, "#version 300 es\nuniform vec2 v[3]; uniform mat2 m[2]; void main(){gl_Position=vec4(v[0]+v[1]+v[2],m[0][0]+m[1][1]);}");
+			g.compileShader(as); g.attachShader(ap, as);
+			const fs = g.createShader(g.FRAGMENT_SHADER);
+			g.shaderSource(fs, "#version 300 es\nprecision highp float; out vec4 c; void main(){c=vec4(1.);}");
+			g.compileShader(fs); g.attachShader(ap, fs); g.linkProgram(ap); g.useProgram(ap);
+			const at = name => g.getUniformLocation(ap, name), all = (name, n) => Array.from({length: n}, (_, i) => [...g.getUniform(ap, at(name + "[" + i + "]"))].join()).join("|");
+			g.uniform2fv(at("v"), new Float32Array([1, 2, 3, 4, 5, 6]));
+			check("array", all("v", 3), "1,2|3,4|5,6");
+			g.uniform2fv(at("v[1]"), new Float32Array([7, 8, 9, 10, 11, 12]));
+			check("array from 1", all("v", 3), "1,2|7,8|9,10");
+			g.uniformMatrix2fv(at("m"), false, new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]));
+			check("matrices", all("m", 2), "1,2,3,4|5,6,7,8");
+			g.uniformMatrix2fv(at("m[1]"), true, new Float32Array([1, 2, 3, 4]));
+			check("transposed", all("m", 2), "1,2,3,4|1,3,2,4");
+			check("arrays", g.getError(), g.NO_ERROR);
+			g.uniform2fv(at("v"), new Float32Array(3));
+			check("half an element", g.getError(), g.INVALID_VALUE);
+			g.useProgram(p);
 			g.linkProgram(p);
 			g.uniform3fv(pos, new Float32Array(3));
 			check("stale location", g.getError(), g.INVALID_OPERATION);

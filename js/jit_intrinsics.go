@@ -133,26 +133,53 @@ func (c *jitCompiler) intrinsic(pc int, in *instr, id intrinsic) bool {
 		a.SubF(f, f, jF1)
 		a.Bind(done)
 		c.pushF(f)
-	default:
-		// Go computes it
+	case name == "sin" || name == "cos":
+		stub := jitStubs.sin
+		if name == "cos" {
+			stub = jitStubs.cos
+		}
 		c.flush()
-		back := a.NewLabel()
+		ask, done := a.NewLabel(), a.NewLabel()
+		a.StF(jState, offJitX, x[0])
+		a.MovF(jF0, x[0])
+		a.CallAbs(stub)
+		a.Br32Imm(masm.NE, jT0, 0, ask)
+		a.Bind(done)
+		c.outOfLine(func() {
+			a.Bind(ask)
+			c.compute(id)
+			a.LdF(jF0, jState, offJitX)
+			a.Jmp(done)
+		})
+		c.dropFloats()
+		f := c.allocF()
+		a.MovF(f, jF0)
+		c.pushF(f)
+	default:
+		c.flush()
 		a.StF(jState, offJitX, x[0])
 		if n > 1 {
 			a.StF(jState, offJitY, x[1])
 		}
-		a.LeaLabel(jT0, back)
-		a.St64(jState, offJitTarget, jT0)
-		a.St32Imm(jState, offJitMath, int32(id))
-		a.St32Imm(jState, offJitReason, exitMath)
-		a.Leave(offJitLR)
-		a.Bind(back)
+		c.compute(id)
 		c.dropFloats()
 		f := c.allocF()
 		a.LdF(f, jState, offJitX)
 		c.pushF(f)
 	}
 	return true
+}
+
+// compute leaves for Go to compute the function id of jitState.x and y, which
+// sets x.
+func (c *jitCompiler) compute(id intrinsic) {
+	a, back := c.a, c.a.NewLabel()
+	a.LeaLabel(jT0, back)
+	a.St64(jState, offJitTarget, jT0)
+	a.St32Imm(jState, offJitMath, int32(id))
+	a.St32Imm(jState, offJitReason, exitMath)
+	a.Leave(offJitLR)
+	a.Bind(back)
 }
 
 // isIntrinsic checks that fn is the builtin function id.

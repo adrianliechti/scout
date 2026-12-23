@@ -121,6 +121,7 @@ func (c *Context) Size() (w, h int) { return c.screen.w, c.screen.h }
 
 // Resize gives the drawing buffer another size, and clears it.
 func (c *Context) Resize(w, h int) {
+	c.last = lastDraw{}
 	for _, t := range []Texture{c.screen.color, c.screen.depth} {
 		if t != nil {
 			t.Free()
@@ -137,6 +138,7 @@ func (c *Context) Resize(w, h int) {
 // belongs to the next frame, which starts empty unless the context
 // preserves its drawing buffer.
 func (c *Context) EndFrame() {
+	c.last = lastDraw{} // (the next one clears the drawing buffer first)
 	c.screen.changed = false
 	c.screen.shown = !c.Attrs.PreserveDrawingBuffer
 }

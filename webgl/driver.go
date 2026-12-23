@@ -312,6 +312,10 @@ type TextureUse struct {
 
 // Draw is one draw call.
 type Draw struct {
+	// Serial, unless 0, is that of draws which only differ in Uniforms:
+	// nothing they refer to has changed in between either. No others have it.
+	Serial uint64
+
 	Target  *Target
 	Program Program
 

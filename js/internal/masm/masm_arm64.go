@@ -500,6 +500,14 @@ func (a *Asm) MovFImm(d F, v float64) {
 func (a *Asm) MovFR(d F, s R) { a.emit(0x9e670000 | uint32(s)<<5 | uint32(d)) }
 func (a *Asm) MovRF(d R, s F) { a.emit(0x9e660000 | uint32(s)<<5 | uint32(d)) }
 
+// HighF sets d to the high half of the bits of s, and SetHighF d to the float
+// with the high half s and a low half of 0.
+func (a *Asm) HighF(d R, s F) { a.emit(0x0e0c3c00 | uint32(s)<<5 | uint32(d)) } // umov d, s.s[1]
+func (a *Asm) SetHighF(d F, s R) {
+	a.emit(0xd3607c00 | uint32(s)<<5 | uint32(tmp)) // lsl tmp, s, #32
+	a.MovFR(d, tmp)
+}
+
 // SetBias sets the number that LdNum and StNum are about.
 func (a *Asm) SetBias(v uint32) {
 	a.MovImm(tmp, uint64(v))
@@ -524,6 +532,14 @@ func (a *Asm) MulF(d, s, t F) { a.f2(0x1e600800, d, s, t) }
 func (a *Asm) DivF(d, s, t F) { a.f2(0x1e601800, d, s, t) }
 func (a *Asm) SqrtF(d, s F)   { a.f1(0x1e61c000, d, s) }
 func (a *Asm) NegF(d, s F)    { a.f1(0x1e614000, d, s) }
+
+// CanFuse says that this processor has MulSubF.
+const CanFuse = true
+
+// MulSubF sets d = r - s*t, rounded once.
+func (a *Asm) MulSubF(d, r, s, t F) {
+	a.emit(0x1f408000 | uint32(t)<<16 | uint32(r)<<10 | uint32(s)<<5 | uint32(d))
+}
 
 // CanRound says that this processor has RoundF.
 const CanRound = true

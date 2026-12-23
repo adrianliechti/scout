@@ -3,6 +3,7 @@ package js
 import (
 	"slices"
 	"sort"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -335,6 +336,25 @@ func (o *Object) TypedArrayName() string {
 		return taNames[ta.kind]
 	}
 	return ""
+}
+
+// Float32Bits returns the elements of a Float32Array as their bits, in its
+// own memory. ok is false for anything else, and for one that has no memory
+// or whose memory isn't aligned.
+func (o *Object) Float32Bits() (bits []uint32, ok bool) {
+	ta, ok := o.internal().(*typedArray)
+	if !ok || ta.kind != taFloat32 {
+		return nil, false
+	}
+	n := ta.length(o.shape.rt)
+	if n == 0 {
+		return nil, false
+	}
+	p := unsafe.Pointer(&ta.ab().data[ta.offset])
+	if uintptr(p)%4 != 0 {
+		return nil, false
+	}
+	return unsafe.Slice((*uint32)(p), n), true
 }
 
 // IsDataView reports whether o is a DataView.

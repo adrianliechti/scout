@@ -1269,6 +1269,9 @@ func (r *Runtime) callNative(f *Object, nf *nativeFunc, this Value, args []Value
 			r.traceNative(f, this, args, v)
 			return v
 		}
+		if r.callFast(nf, this, args) {
+			return Undefined
+		}
 		return r.callHost(f, nf, nf.host, this, args, nil)
 	}
 	if nf.fn == nil {

@@ -31,9 +31,10 @@ type nativeFunc struct {
 	data  any
 	realm *realm
 	// host functions (embedding API)
-	host  Func   // [[Call]]
-	hctor Func   // [[Construct]]
-	hcls  *Class // class constructed by hctor
+	host  Func     // [[Call]]
+	fast  FastFunc // what is tried before host (SetFast)
+	hctor Func     // [[Construct]]
+	hcls  *Class   // class constructed by hctor
 	// frame says whether V8 shows the builtin's frame in stack traces
 	frame   nativeFrame
 	comb    *combElem    // a Promise.all element function

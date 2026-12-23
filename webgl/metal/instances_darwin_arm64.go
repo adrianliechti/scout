@@ -40,6 +40,9 @@ func (g *drawGroup) start(c *webgl.Draw) {
 
 func (g *drawGroup) same(c *webgl.Draw) bool {
 	a := &g.call
+	if c.Serial != 0 && c.Serial == a.Serial {
+		return true
+	}
 	t, u := &g.target, c.Target
 	if a.Program != c.Program {
 		return false
@@ -79,6 +82,7 @@ func (d *driver) Draw(c *webgl.Draw) {
 		len(g.words)+len(c.Uniforms) <= 1<<18 && (g.n+1)*c.Count <= 1<<22 && g.same(c) {
 		g.words = append(g.words, c.Uniforms...)
 		g.n++
+		g.call.Serial = c.Serial
 		return
 	}
 	d.drainDraws()

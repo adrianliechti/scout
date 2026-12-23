@@ -14,11 +14,13 @@ type drawRecorder struct {
 	webgl.Driver
 	draws int
 	attr  webgl.Attrib
+	// serial is that of the last draw.
+	serial uint64
 }
 
 func (r *drawRecorder) Draw(d *webgl.Draw) {
 	r.draws++
-	r.attr = d.Attribs[0]
+	r.attr, r.serial = d.Attribs[0], d.Serial
 }
 
 func drawContext(t testing.TB, vertex string) (*webgl.Context, *drawRecorder, *webgl.ProgramObject) {
@@ -217,5 +219,59 @@ void main() { gl_Position = vec4(pos + normal + tangent + binormal + vec3(uv, 0.
 	}
 	if err := c.GetError(); err != gl.NO_ERROR || r.draws != b.N {
 		b.Fatalf("got %d of %d draws, error %#x", r.draws, b.N, err)
+	}
+}
+
+// DrawAgain is only for what nothing has changed since.
+func TestDrawAgain(t *testing.T) {
+	c, r, p := drawContext(t, "attribute vec4 pos; uniform vec2 shift; void main() { gl_Position = pos + shift.xyxy; }")
+	args := [4]float64{gl.TRIANGLES, 0, 3}
+	call := func(name string, f func()) {
+		c.Begin(name)
+		defer c.End()
+		f()
+	}
+	draw := func() { c.DrawArrays(gl.TRIANGLES, 0, 3, 1, false) }
+	shift := c.GetUniformLocation(p, "shift")
+	again := func(what string, want bool) {
+		t.Helper()
+		n := r.draws
+		if got := c.DrawAgain(false, args); got != want || r.draws-n != map[bool]int{true: 1}[want] {
+			t.Errorf("%s: DrawAgain %v after %d draws, want %v", what, got, r.draws-n, want)
+		}
+	}
+	again("nothing drawn", false)
+	call("drawArrays", draw)
+	again("the same", true)
+	again("and again", true)
+	if c.DrawAgain(true, args) || c.DrawAgain(false, [4]float64{gl.TRIANGLES, 0, 6}) {
+		t.Error("another draw")
+	}
+	if !c.SetFloats(shift, 1, 2, []uint32{1, 2}) || c.SetFloats(shift, 1, 3, []uint32{1, 2, 3}) || c.SetFloats(shift, 1, 2, []uint32{1}) || c.SetFloats(nil, 1, 2, []uint32{1, 2}) {
+		t.Error("SetFloats of other uniforms")
+	}
+	again("a uniform", true)
+	serial := r.serial
+	call("enable", func() { c.Enable(gl.BLEND) })
+	again("other state", false)
+	call("drawArrays", draw)
+	if r.serial == serial {
+		t.Error("two draws with other state have one serial")
+	}
+	// uniform1i(l, {valueOf() { drawArrays() }})
+	call("uniform1i", func() { call("drawArrays", draw) })
+	again("drawn by another function's argument", false)
+	call("drawArrays", func() { call("enable", func() {}); draw() })
+	again("an argument that did something first", true)
+	call("drawArrays", func() { call("drawArrays", draw); c.DrawArrays(gl.TRIANGLES, 0, -1, 1, false) })
+	again("the outer draw failed", false)
+	for name, f := range map[string]func(){"EndFrame": c.EndFrame, "Resize": func() { c.Resize(4, 4) }, "Restore": func() { c.Lose(); c.Restore(); c.UseProgram(p) }, "Lose": c.Lose} {
+		if name == "Lose" {
+			defer func() { f(); again(name, false) }()
+			continue
+		}
+		call("drawArrays", draw)
+		f()
+		again(name, false)
 	}
 }

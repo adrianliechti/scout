@@ -199,6 +199,16 @@ Object.defineProperty(Object.prototype, 'x', { get() { return () => 'got' }, con
 for (const o of old) if (typeof o === 'object') { try { o.x = 5; note(x(o)); delete o.x; note(x(o)); Object.defineProperty(o, 'x', { get: () => () => 6 }); note(callX(o)) } catch (e) { note(e) } }
 const dict = {}; for (let i = 0; i < 50; i++) dict['k' + i] = i; for (let i = 0; i < 300; i++) { note(nameless(dict, 'n' + i % 70)); if (i % 3 == 0) dict['n' + i % 70] = i; if (i % 7 == 0) delete dict['n' + i % 50] }`,
 
+	"numbers": `
+const near = x => { const f = new Float64Array([x]), u = new BigInt64Array(f.buffer), r = []; for (let d = -2n; d <= 2n; d++) { u[0] += d; r.push(f[0], -f[0]); u[0] -= d } return r };
+function sin(x) { return Math.sin(x) } function cos(x) { return Math.cos(x) } function both(x, y) { const a = x * 2; return Math.sin(x) * y + Math.cos(y) - a + Math.sin(a) * (y - x) }
+function mod(x, y) { return x % y } function modKeep(x, y) { const a = x + 1, b = x % y; return a * b + x % 2.5 + (b - y) }
+const show = v => Object.is(v, -0) ? '-0' : v, all = [0, NaN, Infinity, 5e-324, 1e300, 2 ** -27, 2 ** -28, 0.3, 0.78125, 1, 2 ** 31, 2 ** 32, 2 ** 53, 2 ** 63, 2 ** 64].flatMap(near);
+for (const m of [1, 2, 3, 4, 5, 31, 32, 33, 1000, 65537, 2 ** 19, 2 ** 19 + 1]) all.push(...near(m * Math.PI / 4), ...near(m * Math.PI / 2)); all.push('1.5', null, undefined, {}, true);
+for (const x of all) { note([show(sin(x)), show(cos(x)), show(both(x, 0.7)), show(both(3, x))]); for (const y of [0, -0, 1, -1, 0.1, 2.5, 2 * Math.PI, 1e-300, 3, 2 ** 32, 2 ** 53, 1e300, Infinity, NaN, '2.5', x, x / 3]) note([show(mod(x, y)), show(mod(y, x)), show(modKeep(x, y))]) }
+try { sin(1n) } catch (e) { note(e.message) } try { mod(1n, 2) } catch (e) { note(e.message) } note(mod(7n, 4n)); note(sin({ valueOf() { return 2 } }));
+const was = Math.sin; Math.sin = x => 'mine' + x; note(sin(1)); note(both(1, 2)); Math.sin = was; note(sin(1))`,
+
 	"exceptions": `
 function f(i, log) { try { try { if (i % 2) throw i; log.push('a') } catch (e) { log.push('c' + e); if (i % 3 == 0) throw 'again' } finally { log.push('f'); if (i % 5 == 0) return 'early' } return 'end' } catch { log.push('o') } finally { log.push('g') } }
 function g(i) { for (const x of [1, 2, 3]) { try { if (x == i) continue; if (x + i == 5) break; if (i == 6) throw x } catch ({ length }) { return length } finally { i++ } } return i }
@@ -612,7 +622,7 @@ func (p *programmer) expr(n int) string {
 	case 8:
 		return "(" + p.assign() + ")"
 	case 9:
-		return p.pick("Math.floor", "Math.abs", "Math.max", "String", "Number", "Math.round", "Math.sqrt", "Math.trunc", "Math.ceil", "Math.sin", "isNaN", "Number.isFinite", "Number.isNaN") + "(" + p.expr(n-1) + ")"
+		return p.pick("Math.floor", "Math.abs", "Math.max", "String", "Number", "Math.round", "Math.sqrt", "Math.trunc", "Math.ceil", "Math.sin", "Math.cos", "isNaN", "Number.isFinite", "Number.isNaN") + "(" + p.expr(n-1) + ")"
 	case 14:
 		return p.pick("Math.max", "Math.min", "Math.pow", "Math.atan2") + "(" + p.expr(n-1) + ", " + p.expr(n-1) + ")"
 	case 15:

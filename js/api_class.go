@@ -9,6 +9,26 @@ import (
 // throw (see TypeError, DOMException, Throw).
 type Func func(c *Call) (Value, error)
 
+// FastFunc does what a host function does in the usual case, for a call to
+// cost little: there is no Call, no frame in stack traces and no error. It
+// reports whether it did, and the function returns undefined then. If not,
+// which it has to find out before it changes anything, the function itself is
+// called. It must not call into script, allocate objects of the runtime,
+// panic or keep args. (V8's fast API calls are the model.)
+type FastFunc func(this Value, args []Value) bool
+
+// SetFast has calls of o, a host function, try f first.
+func (o *Object) SetFast(f FastFunc) {
+	if nf, ok := o.internal().(*nativeFunc); ok && nf.host != nil {
+		nf.fast = f
+	}
+}
+
+// callFast tries the FastFunc of nf.
+func (r *Runtime) callFast(nf *nativeFunc, this Value, args []Value) bool {
+	return nf.fast != nil && len(r.frames) < r.maxDepth && nf.fast(this, args)
+}
+
 // Call describes one invocation of a native function. It is only valid
 // during the call: do not retain it or the slice returned by Args.
 type Call struct {

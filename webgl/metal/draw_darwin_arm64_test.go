@@ -328,6 +328,79 @@ func TestGroupedDrawSubmission(t *testing.T) {
 	}
 }
 
+// Draws with one serial are a group without another look at them, and those
+// with different ones are only if they are the same.
+func TestDrawSerials(t *testing.T) {
+	d := open(t)
+	dst := canvas(t, d, 4, 1)
+	p := link(t, d, triangle, "uniform vec4 tint; out vec4 color; void main(){color = tint;}")
+	c := draw(t, d, p, dst)
+	at := func(serial uint64, x int, red float32) {
+		c.Serial, c.Scissor.X, c.Scissor.W = serial, x, 1
+		c.Uniforms[0], c.Uniforms[3] = math.Float32bits(red), math.Float32bits(1)
+		d.Draw(c)
+	}
+	group := func(what string, n int) {
+		t.Helper()
+		if d.group.n != n {
+			t.Errorf("%s: a group of %d draws, want %d", what, d.group.n, n)
+		}
+	}
+	at(7, 0, 0)
+	at(7, 0, 1)
+	group("one serial", 2)
+	at(8, 0, 1)
+	group("another, the same state", 3)
+	at(9, 1, 1)
+	group("another state", 1)
+	d.drainDraws()
+	at(9, 1, 0)
+	group("after the group was drawn", 1)
+	at(0, 2, 1)
+	at(0, 3, 0)
+	group("without serials", 1)
+	for x, red := range []byte{255, 0, 255, 0} {
+		pixel(t, d, dst.Colors[0], x, 0, [4]byte{red, 0, 0, 255})
+	}
+}
+
+// The page may be ahead of the GPU by so many command buffers, or by so much
+// memory.
+func TestAhead(t *testing.T) {
+	d := open(t)
+	dst := canvas(t, d, 256, 256)
+	p := link(t, d, triangle, `uniform vec4 tint; out vec4 color; void main(){
+		vec4 c = tint; for (int i = 0; i < 400; i++) c = fract(sin(c * 1.7 + gl_FragCoord.xyxy)); color = c; }`)
+	c := draw(t, d, p, dst)
+	for _, size := range []int{0, 40 << 20} {
+		most, bytes := 0, 0
+		for range 3 * maxPending {
+			c.Uniforms[0]++
+			d.Draw(c)
+			d.transient += size
+			d.Flush()
+			most, bytes = max(most, len(d.pending)), max(bytes, d.flying)
+			sum := 0
+			for _, s := range d.pending {
+				sum += s.transient
+			}
+			if sum != d.flying {
+				t.Fatalf("%d bytes are pending, not %d", sum, d.flying)
+			}
+		}
+		if most >= maxPending || bytes >= maxFlying && most >= minPending {
+			t.Errorf("draws with %d bytes: %d command buffers with %d bytes at once", size, most, bytes)
+		}
+		if size == 0 && most < minPending {
+			t.Errorf("the page waited with %d command buffers pending", most)
+		}
+		d.Finish()
+		if len(d.pending) != 0 || d.flying != 0 {
+			t.Errorf("%d command buffers with %d bytes after Finish", len(d.pending), d.flying)
+		}
+	}
+}
+
 // Keep several large uniform streams in flight. Mutating a sampled texture
 // and starting a visibility query must each drain the group before it.
 func TestQueuedFrames(t *testing.T) {

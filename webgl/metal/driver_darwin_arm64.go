@@ -31,6 +31,7 @@ type driver struct {
 	work, transient       int
 	queries               []query
 	pending               []submission
+	flying                int     // the transient bytes of those pending
 	borrowed              *buffer // keeps the last Buffer.Bytes slice alive
 	spare                 []staging
 	spareBytes            int
@@ -199,9 +200,10 @@ type query struct {
 }
 
 type submission struct {
-	command object
-	serial  uint64
-	queries []query
+	command   object
+	serial    uint64
+	transient int
+	queries   []query
 }
 
 func (d *driver) commands() object {
@@ -246,7 +248,8 @@ func (d *driver) submit() {
 	}
 	d.end()
 	d.command.send("commit")
-	d.pending = append(d.pending, submission{d.command, d.serial, d.queries})
+	d.pending = append(d.pending, submission{d.command, d.serial, d.transient, d.queries})
+	d.flying += d.transient
 	d.command, d.work, d.transient, d.queries = 0, 0, 0, nil
 }
 
@@ -257,6 +260,7 @@ func (d *driver) wait() error {
 	s.command.send("waitUntilCompleted")
 	defer s.command.release()
 	d.completed = s.serial
+	d.flying -= s.transient
 	for _, q := range s.queries {
 		if binary.LittleEndian.Uint64(q.result.bytes(8)) != 0 {
 			q.counter.N++
@@ -271,6 +275,20 @@ func (d *driver) wait() error {
 
 const maxBatchWork = 1024
 
+// The page goes on while the GPU works on what it submitted. A frame may be
+// many command buffers, so that a few of them are no reason to wait, unless
+// they hold on to much memory. (A queue has 64 at most, and commandBuffer
+// waits for one.)
+const (
+	maxPending = 48
+	minPending = 3
+	maxFlying  = 96 << 20
+)
+
+func (d *driver) ahead() bool {
+	return len(d.pending) >= maxPending || len(d.pending) >= minPending && d.flying >= maxFlying
+}
+
 // Limit how much work an application can enqueue before an explicit sync.
 func (d *driver) batch() {
 	if d.work >= maxBatchWork || d.transient >= 32<<20 {
@@ -281,7 +299,7 @@ func (d *driver) batch() {
 func (d *driver) flush() {
 	d.submit()
 	// (what the GPU is done with can be used again)
-	for len(d.pending) > 0 && (len(d.pending) >= 3 || d.pending[0].command.send("status") >= statusCompleted) {
+	for len(d.pending) > 0 && (d.ahead() || d.pending[0].command.send("status") >= statusCompleted) {
 		if err := d.wait(); err != nil {
 			panic(err)
 		}

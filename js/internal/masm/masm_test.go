@@ -388,6 +388,18 @@ func TestFloatOps(t *testing.T) {
 			{"trunc", func(a *Asm, d, x, y F) { a.RoundF(d, x, Truncate) }, func(x, y float64) float64 { return math.Trunc(x) }},
 		}...)
 	}
+	ops = append(ops, op{"high halves", func(a *Asm, d, x, y F) {
+		a.HighF(T1, y)
+		a.HighF(P(1), x)
+		a.Xor32(T1, T1, P(1))
+		a.Xor32(T1, T1, P(1))
+		a.SetHighF(d, T1)
+	}, func(x, y float64) float64 { return math.Float64frombits(math.Float64bits(y) >> 32 << 32) }})
+	if CanFuse {
+		ops = append(ops,
+			op{"mulsub", func(a *Asm, d, x, y F) { a.MulSubF(d, x, y, y) }, func(x, y float64) float64 { return math.FMA(-y, y, x) }},
+			op{"mulsub of a product", func(a *Asm, d, x, y F) { a.MulSubF(d, y, x, y) }, func(x, y float64) float64 { return math.FMA(-x, y, y) }})
+	}
 	same := func(a, b float64) bool {
 		return a != a && b != b || math.Float64bits(a) == math.Float64bits(b)
 	}

@@ -53,6 +53,10 @@ var jitStubs struct {
 	// T0 is 0 then if they are equal, 1 if not, and 2 if Go is to find out.
 	// It changes T0 to T3.
 	same uintptr
+	// sin and cos compute what fdlibm.Sin and Cos do, of F0, to the last bit.
+	// T0 is 0 then, or 1 for the few numbers that Go is to do. They change T0
+	// to T3 and all floating-point registers.
+	sin, cos uintptr
 }
 
 func initJITStubs() bool {
@@ -82,6 +86,11 @@ func initJITStubs() bool {
 		genBareStub(a)
 		a.Bind(same)
 		genSameStub(a)
+		sin, cos := a.NewLabel(), a.NewLabel()
+		a.Bind(sin)
+		genTrigStub(a, false)
+		a.Bind(cos)
+		genTrigStub(a, true)
 		code, err := a.Finish()
 		if err != nil {
 			panic(err)
@@ -92,6 +101,7 @@ func initJITStubs() bool {
 		}
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
+		s.sin, s.cos = at(sin), at(cos)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
 	})
 	return s.ok

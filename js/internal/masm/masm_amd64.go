@@ -470,6 +470,20 @@ func (a *Asm) MovFImm(d F, v float64) {
 	a.MovFR(d, tmp)
 }
 
+// HighF sets d to the high half of the bits of s, and SetHighF d to the float
+// with the high half s and a low half of 0.
+func (a *Asm) HighF(d R, s F) {
+	a.MovRF(d, s)
+	a.rr(0, true, 5, uint8(d), 0xc1) // shr d, 32
+	a.b = append(a.b, 32)
+}
+
+func (a *Asm) SetHighF(d F, s R) {
+	a.rr(0x66, false, uint8(d), uint8(s), 0x0f, 0x6e) // movd
+	a.rr(0x66, false, 6, uint8(d), 0x0f, 0x73)        // psllq d, 32
+	a.b = append(a.b, 32)
+}
+
 // SetBias sets the number that LdNum and StNum are about.
 func (a *Asm) SetBias(v uint32) {
 	a.MovImm(tmp, uint64(v))
@@ -509,6 +523,13 @@ func (a *Asm) MulF(d, s, t F) { a.farith(0x59, d, s, t) }
 func (a *Asm) DivF(d, s, t F) { a.farith(0x5e, d, s, t) }
 
 func (a *Asm) SqrtF(d, s F) { a.rr(0xf2, false, uint8(d), uint8(s), 0x0f, 0x51) }
+
+// CanFuse says that this processor has MulSubF. (Those with FMA3 do, but
+// nothing here encodes its instructions.)
+const CanFuse = false
+
+// MulSubF sets d = r - s*t, rounded once.
+func (a *Asm) MulSubF(d, r, s, t F) { panic("masm: no MulSubF") }
 
 // CanRound says that this processor has RoundF.
 var CanRound = cpu.X86.HasSSE41

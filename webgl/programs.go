@@ -674,6 +674,25 @@ func (c *Context) Uniform(l *UniformLocation, kind uint32, n int, v []uint32, ar
 	copy(to, v)
 }
 
+// SetFloats is Uniform and UniformMatrix for the usual case: floats, vectors
+// or matrices of them, in columns, for a uniform of that type. It reports
+// whether it is that. If not, nothing has changed.
+func (c *Context) SetFloats(l *UniformLocation, cols, rows int, v []uint32) bool {
+	if c.lost || l == nil || c.program == nil || l.p != c.program || l.link != l.p.links {
+		return false
+	}
+	u := &l.p.linked.Uniforms[l.index]
+	n := cols * rows
+	if t := u.Type; t.Basic != glsl.Float || t.Cols != cols || t.Rows != rows {
+		return false
+	}
+	if len(v) != n && (!u.Array || len(v) == 0 || len(v)%n != 0) {
+		return false
+	}
+	copy(l.p.values[u.Word+l.element*n:u.Word+u.Size*n], v)
+	return true
+}
+
 // UniformMatrix sets a uniform matrix, or an array of them.
 func (c *Context) UniformMatrix(l *UniformLocation, cols, rows int, transpose bool, v []uint32) {
 	const fn = "uniformMatrix"
