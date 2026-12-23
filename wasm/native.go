@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"runtime"
-	"sort"
 	"sync"
 	"unsafe"
 	"weak"
@@ -62,27 +61,18 @@ const (
 // instruction which one: the function's index among the module's code
 // and the instruction's (exitWord), so that the host needs no search.
 const (
-	exitDone  = iota // the run's function returned
-	exitTrap         // the code trapped (tsArg)
-	exitCall         // a call of a function that is not compiled
-	exitRare         // an instruction for the host (Thread.rare)
-	exitCheck        // the fuel ran out
-	exitThrow        // throw, throw_ref, rethrow
+	exitDone    = iota // the run's function returned
+	exitTrap           // the code trapped (tsArg)
+	exitCall           // a call of a function that is not compiled
+	exitRare           // an instruction for the host (Thread.rare)
+	exitCheck          // the fuel ran out
+	exitThrow          // throw, throw_ref, rethrow
+	exitCompile        // a function's first call
 )
 
 func exitWord(kind uint64, fn *funcCode, pc int) uint64 {
 	return kind | uint64(pc)<<8 | uint64(fn.code)<<40
 }
-
-// The instance's context, by word.
-const (
-	ctxMem     = iota // the address of the memory's bytes
-	ctxMemLen         // and their number (Memory.tell)
-	ctxFuncs          // the address of the instance's functions ([]*Func)
-	ctxTables         // and tables ([]*Table)
-	ctxHeap           // the address of the heap's run (Heap.nat)
-	ctxGlobals        // the address of each global's value
-)
 
 const (
 	valueStackBytes   = 16 << 20
@@ -111,20 +101,6 @@ func (ns *nativeState) word(at uint64) uint64 {
 
 func (ns *nativeState) setWord(at, v uint64) {
 	binary.LittleEndian.PutUint64(ns.stack[at-ns.stackBase:], v)
-}
-
-// nativeCode is a module's compiled code.
-type nativeCode struct {
-	code  []byte
-	base  uintptr
-	funcs []*funcCode // in the order of their code
-}
-
-// The compiled code of all modules, by address, to find where a return
-// address is.
-var blobs struct {
-	sync.RWMutex
-	list []*nativeCode
 }
 
 // The stubs that all code shares (stubs_amd64.go).
@@ -183,121 +159,6 @@ func isLeaf(fc *funcCode) bool {
 	return true
 }
 
-func pageRound(n int) int { return (n + 1<<16 - 1) &^ (1<<16 - 1) }
-
-// pieceBytes is how many bytes of function bodies a piece of a module's
-// code has, about: as in roomette, the functions of a piece are compiled
-// together, apart from the other pieces', several pieces at a time, and the
-// pieces' code is joined in the functions' order.
-const pieceBytes = 64 << 10
-
-// pieces splits the module's functions into pieces: [from, to) of m.code.
-func pieces(m *Module) [][2]int {
-	var ps [][2]int
-	for i := 0; i < len(m.code); {
-		from, size := i, 0
-		for i < len(m.code) && (size == 0 || size < pieceBytes) {
-			size += len(m.codes[i].body)
-			i++
-		}
-		ps = append(ps, [2]int{from, i})
-	}
-	return ps
-}
-
-// codeEstimate is about how many bytes of code a piece's functions take:
-// a slot instruction becomes about twenty.
-func codeEstimate(m *Module, p [2]int) int {
-	n := 0
-	for _, fc := range m.code[p[0]:p[1]] {
-		n += 24*len(fc.ins) + 128
-	}
-	return n
-}
-
-// eachPiece runs gen for each piece, on several goroutines.
-func eachPiece(n int, gen func(k int)) {
-	var next sync.Mutex
-	k := 0
-	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), n) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				next.Lock()
-				i := k
-				k++
-				next.Unlock()
-				if i >= n {
-					return
-				}
-				gen(i)
-			}
-		}()
-	}
-	wg.Wait()
-}
-
-// compileNative compiles the module's functions to machine code, unless
-// Interpret is set or the system gives no memory for code: the module is
-// then interpreted.
-func (m *Module) compileNative() {
-	if Interpret || len(m.code) == 0 || !initStubs() {
-		return
-	}
-	inline(m)
-	nc, err := genModule(m, stubs.exit)
-	if err != nil {
-		m.nativeErr = err
-		return
-	}
-	blobs.Lock()
-	i := sort.Search(len(blobs.list), func(i int) bool { return blobs.list[i].base > nc.base })
-	blobs.list = append(blobs.list, nil)
-	copy(blobs.list[i+1:], blobs.list[i:])
-	blobs.list[i] = nc
-	blobs.Unlock()
-	runtime.AddCleanup(m, func(nc *nativeCode) {
-		blobs.Lock()
-		for i, b := range blobs.list {
-			if b == nc {
-				blobs.list = append(blobs.list[:i], blobs.list[i+1:]...)
-				break
-			}
-		}
-		blobs.Unlock()
-		host.UnmapCode(nc.code)
-	}, nc)
-	for _, fc := range nc.funcs {
-		fc.native = nc.base + uintptr(fc.start)
-	}
-}
-
-// siteOf is the function and the instruction of a return address in
-// compiled code.
-func siteOf(ret uint64) (*funcCode, int, bool) {
-	blobs.RLock()
-	defer blobs.RUnlock()
-	i := sort.Search(len(blobs.list), func(i int) bool { return uint64(blobs.list[i].base) > ret }) - 1
-	if i < 0 {
-		return nil, 0, false
-	}
-	nc := blobs.list[i]
-	off := uint32(ret - uint64(nc.base))
-	j := sort.Search(len(nc.funcs), func(j int) bool { return nc.funcs[j].start > off }) - 1
-	if j < 0 {
-		return nil, 0, false
-	}
-	fc := nc.funcs[j]
-	off -= fc.start
-	k := sort.Search(len(fc.sites), func(k int) bool { return fc.sites[k].off >= off })
-	if k == len(fc.sites) || fc.sites[k].off != off {
-		return nil, 0, false
-	}
-	return fc, int(fc.sites[k].pc), true
-}
-
 // The instances by their contexts, for the host to know which an exit is
 // of.
 var instances struct {
@@ -306,7 +167,7 @@ var instances struct {
 }
 
 func (in *Instance) setupNative() {
-	if in.Module.code == nil || len(in.Module.code) == 0 || in.Module.code[0].native == 0 {
+	if in.Module.nc == nil {
 		return
 	}
 	ctx := make([]uint64, ctxGlobals+len(in.globals))
@@ -460,7 +321,18 @@ func (t *Thread) nativeRun(stub uintptr) error {
 			t.nativeAbort()
 			return errors.New("wasm: compiled code left from an instance it does not know")
 		}
-		fn, pc := inst.Module.code[word>>40], int(uint32(word>>8))
+		if kind == exitCompile {
+			i := int(word >> 40)
+			at, err := inst.Module.compileNow(i)
+			if err != nil {
+				t.nativeAbort()
+				return err
+			}
+			inst.funcs[inst.Module.importedFuncs+i].native = at
+			ts[tsTarget] = uint64(at)
+			continue
+		}
+		fn, pc := inst.Module.nc.fns[word>>40].Load(), int(uint32(word>>8))
 		fi := int((fp - ns.valuesBase) / 8)
 		r := t.stack[fi : fi+fn.frameSize]
 		in := &fn.ins[pc]

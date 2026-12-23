@@ -195,12 +195,23 @@ func (r *specRunner) load(file string) (*Module, error) {
 		return nil, err
 	}
 	m, err := Compile(bin)
-	if err == nil && m.nativeErr != nil {
-		// a module the compiler should have compiled to machine code
-		return nil, m.nativeErr
+	if err != nil {
+		return nil, err
 	}
-	return m, err
+	// Every function is to be compiled to machine code, called or not; but
+	// some modules run as others do, compiled as they go.
+	if err := compileAll(m); err != nil {
+		return nil, err
+	}
+	if len(bin)%2 == 0 {
+		return Compile(bin)
+	}
+	return m, nil
 }
+
+// compileAll compiles all of a module's functions to machine code, where
+// there is any.
+var compileAll = func(*Module) error { return nil }
 
 func (r *specRunner) instantiate(m *Module) (*Instance, error) {
 	imports := make([]Extern, len(m.Imports))

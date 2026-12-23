@@ -9,7 +9,7 @@ import "unsafe"
 
 // memOp emits a load or a store (enc, with an unsigned offset scaled by
 // size) of register r and [n + off]; it may use X17.
-func (g *agen) memOp(enc, r, n uint32, off, size uint64) {
+func (g *gen) memOp(enc, r, n uint32, off, size uint64) {
 	if off%size != 0 || off/size > 4095 {
 		g.addImm(x17, n, off)
 		n, off = x17, 0
@@ -17,19 +17,19 @@ func (g *agen) memOp(enc, r, n uint32, off, size uint64) {
 	g.emit(enc | uint32(off/size)<<10 | n<<5 | r)
 }
 
-func (g *agen) ldr32(t, n uint32, off uint64) { g.memOp(0xb9400000, t, n, off, 4) }
-func (g *agen) str32(t, n uint32, off uint64) { g.memOp(0xb9000000, t, n, off, 4) }
+func (g *gen) ldr32(t, n uint32, off uint64) { g.memOp(0xb9400000, t, n, off, 4) }
+func (g *gen) str32(t, n uint32, off uint64) { g.memOp(0xb9000000, t, n, off, 4) }
 
 // lsl32 sets w d = w n << by.
-func (g *agen) lsl32(d, n, by uint32) {
+func (g *gen) lsl32(d, n, by uint32) {
 	g.emit(0x53000000 | (32-by)&31<<16 | (31-by)<<10 | n<<5 | d)
 }
 
 // tst sets the flags of w n & (1<<bits - 1).
-func (g *agen) tst(n, bits uint32) { g.emit(0x7200001f | (bits-1)<<10 | n<<5) }
+func (g *gen) tst(n, bits uint32) { g.emit(0x7200001f | (bits-1)<<10 | n<<5) }
 
 // cmpImm compares w n with a constant; it may use X1.
-func (g *agen) cmpImm(n, v uint32) {
+func (g *gen) cmpImm(n, v uint32) {
 	if v < 4096 {
 		g.emit(0x7100001f | v<<10 | n<<5)
 		return
@@ -40,7 +40,7 @@ func (g *agen) cmpImm(n, v uint32) {
 
 // refReg is the register with the reference of slot s, or r with it, which
 // is not null: if it may be (accNull), the code traps.
-func (g *agen) refReg(r, s uint32, imm uint64) uint32 {
+func (g *gen) refReg(r, s uint32, imm uint64) uint32 {
 	x := g.use(r, s)
 	if imm&accNull != 0 {
 		g.trapCbz(true, false, x, TrapNullReference)
@@ -50,7 +50,7 @@ func (g *agen) refReg(r, s uint32, imm uint64) uint32 {
 
 // gc compiles an instruction of opStructNew on; false for one that it
 // leaves to the host.
-func (g *agen) gc(pc int, in *instr) bool {
+func (g *gen) gc(pc int, in *instr) bool {
 	switch op := in.op; op {
 	case opStructNew, opStructNewDef:
 		d := typeAt(uint32(in.imm))
@@ -170,7 +170,7 @@ func (g *agen) gc(pc int, in *instr) bool {
 }
 
 // bump puts a new object of type d and size in X0, or jumps by slow.
-func (g *agen) bump(d *typeDef, size uint64, slow func(acond)) {
+func (g *gen) bump(d *typeDef, size uint64, slow func(acond)) {
 	g.ldr(x2, xCtx, 8*ctxHeap)
 	g.ldr(x0, x2, 0)
 	g.addImm(x1, x0, size)
@@ -179,7 +179,7 @@ func (g *agen) bump(d *typeDef, size uint64, slow func(acond)) {
 
 // bumped is the rest of an allocation: X2 is the heap, X0 the object and
 // X1 its end.
-func (g *agen) bumped(d *typeDef, slow func(acond)) {
+func (g *gen) bumped(d *typeDef, slow func(acond)) {
 	g.ldr(x3, x2, 8)
 	g.cmp(true, x1, x3)
 	slow(aHI)
@@ -190,7 +190,7 @@ func (g *agen) bumped(d *typeDef, slow func(acond)) {
 
 // newArray compiles array.new and array.new_default, of a length that is
 // not known.
-func (g *agen) newArray(pc int, in *instr) {
+func (g *gen) newArray(pc int, in *instr) {
 	d := typeAt(uint32(in.imm))
 	k := fieldKind(&d.fields[0], false)
 	shift := uint32(kindShift(k))
@@ -234,7 +234,7 @@ func (g *agen) newArray(pc int, in *instr) {
 }
 
 // arrayCopy compiles array.copy. The host does one that traps.
-func (g *agen) arrayCopy(pc int, in *instr) {
+func (g *gen) arrayCopy(pc int, in *instr) {
 	shift := uint32(kindShift(fieldKind(&typeAt(uint32(in.imm)).fields[0], false)))
 	slow, done := g.orHost(pc)
 	g.ld(x2, in.b+4)
@@ -263,7 +263,7 @@ func (g *agen) arrayCopy(pc int, in *instr) {
 
 // element sets X16 so that element slot i, of kind k, of the array in x is
 // at X16 + arrayData; it traps if there is none. It uses X1 and X2.
-func (g *agen) element(x, i uint32, k uint64) {
+func (g *gen) element(x, i uint32, k uint64) {
 	n := g.use(x1, i)
 	g.ldr32(x2, x, arrayLength)
 	g.cmp(false, n, x2)
@@ -272,7 +272,7 @@ func (g *agen) element(x, i uint32, k uint64) {
 }
 
 // loadKind loads a field of kind k at n + off to slot a.
-func (g *agen) loadKind(a, n uint32, off, k uint64) {
+func (g *gen) loadKind(a, n uint32, off, k uint64) {
 	switch k {
 	case fkF32, fkF64: // as access
 		v := g.fdst(a)
@@ -308,7 +308,7 @@ func (g *agen) loadKind(a, n uint32, off, k uint64) {
 }
 
 // storeKind stores slot s to a field of kind k at n + off; it uses X1.
-func (g *agen) storeKind(n uint32, off uint64, s uint32, k uint64) {
+func (g *gen) storeKind(n uint32, off uint64, s uint32, k uint64) {
 	switch k {
 	case fkF32, fkF64:
 		if v, ok := g.vreg(s); ok {
@@ -327,7 +327,7 @@ func (g *agen) storeKind(n uint32, off uint64, s uint32, k uint64) {
 }
 
 // storeReg stores general register r to a field of kind k at n + off.
-func (g *agen) storeReg(n uint32, off uint64, r uint32, k uint64) {
+func (g *gen) storeReg(n uint32, off uint64, r uint32, k uint64) {
 	switch k {
 	case fk8s, fk8u:
 		g.memOp(0x39000000, r, n, off, 1)
@@ -341,7 +341,7 @@ func (g *agen) storeReg(n uint32, off uint64, r uint32, k uint64) {
 }
 
 // storeArg stores an operand to a field of a new object, at n + off.
-func (g *agen) storeArg(n uint32, off uint64, a *gcArg, k uint64) {
+func (g *gen) storeArg(n uint32, off uint64, a *gcArg, k uint64) {
 	if !a.isConst {
 		g.storeKind(n, off, a.slot, k)
 		return
@@ -362,7 +362,7 @@ func (g *agen) storeArg(n uint32, off uint64, a *gcArg, k uint64) {
 
 // refIs compares the reference of slot s with type t (castSpec): it is one
 // if a jump of yes is taken, none if one of no is, and else if cc holds.
-func (g *agen) refIs(s uint32, t ValType) (yes, no []int, cc acond) {
+func (g *gen) refIs(s uint32, t ValType) (yes, no []int, cc acond) {
 	null := t&castNonNull == 0
 	object := t&castObject != 0
 	t &= castMask
@@ -435,14 +435,14 @@ func (g *agen) refIs(s uint32, t ValType) (yes, no []int, cc acond) {
 
 // supertype compares X1 with the supertype at d's depth of the type whose
 // rtt is in r; it uses X3.
-func (g *agen) supertype(r uint32, d *typeDef) {
+func (g *gen) supertype(r uint32, d *typeDef) {
 	g.movImm(x3, typeTableBase()+descRTTs+4*uint64(len(d.above)-1))
 	g.emit(0xb8606800 | r<<16 | x3<<5 | r) // ldr w r, [x3, r]
 	g.cmp(false, r, x1)
 }
 
 // funcCheck traps unless the function at X16 is of type t or one below it.
-func (g *agen) funcCheck(t *typeDef) {
+func (g *gen) funcCheck(t *typeDef) {
 	g.ldr32(x2, x16, uint64(unsafe.Offsetof(Func{}.tid)))
 	g.movImm(x1, uint64(t.id))
 	g.cmp(false, x2, x1)

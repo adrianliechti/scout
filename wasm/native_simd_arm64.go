@@ -155,7 +155,7 @@ func init() {
 }
 
 // frameQ moves V v from or to (load) the frame at off.
-func (g *agen) frameQ(load bool, v uint32, off uint64) {
+func (g *gen) frameQ(load bool, v uint32, off uint64) {
 	scaled, unscaled := uint32(0x3d800000), uint32(0x3c800000) // str q, stur q
 	if load {
 		scaled, unscaled = 0x3dc00000, 0x3cc00000
@@ -172,7 +172,7 @@ func (g *agen) frameQ(load bool, v uint32, off uint64) {
 }
 
 // vuse is the register that has the vector of slot s, or v, which it loads.
-func (g *agen) vuse(v, s uint32) uint32 {
+func (g *gen) vuse(v, s uint32) uint32 {
 	if h, ok := g.vreg(s); ok {
 		return h
 	}
@@ -182,9 +182,9 @@ func (g *agen) vuse(v, s uint32) uint32 {
 }
 
 // vld puts the vector of slot s in V v, vst writes that to it.
-func (g *agen) vld(v, s uint32) { g.vmov(v, g.vuse(v, s)) }
+func (g *gen) vld(v, s uint32) { g.vmov(v, g.vuse(v, s)) }
 
-func (g *agen) vst(s, v uint32) {
+func (g *gen) vst(s, v uint32) {
 	h, ok := g.vregTo(s)
 	if !ok {
 		g.frameQ(false, v, 8*uint64(s))
@@ -194,17 +194,17 @@ func (g *agen) vst(s, v uint32) {
 	g.wrote(s)
 }
 
-func (g *agen) vmov(d, s uint32) {
+func (g *gen) vmov(d, s uint32) {
 	if d != s {
 		g.v3(nORR, d, s, s)
 	}
 }
 
 // v3 emits enc with Vd = d, Vn = n, Vm = m.
-func (g *agen) v3(enc, d, n, m uint32) { g.emit(enc | m<<16 | n<<5 | d) }
+func (g *gen) v3(enc, d, n, m uint32) { g.emit(enc | m<<16 | n<<5 | d) }
 
 // vconst puts lo, hi in V v.
-func (g *agen) vconst(v uint32, lo, hi uint64) {
+func (g *gen) vconst(v uint32, lo, hi uint64) {
 	g.movImm(x16, lo)
 	if hi == lo {
 		g.emit(0x4e080c00 | x16<<5 | v) // dup v.2d, x16
@@ -217,7 +217,7 @@ func (g *agen) vconst(v uint32, lo, hi uint64) {
 
 // memN moves size bytes between register r and the memory at the address in
 // register x.
-func (g *agen) memN(load bool, r, x uint32, size uint64) {
+func (g *gen) memN(load bool, r, x uint32, size uint64) {
 	enc := uint32(0x38206800)
 	if load {
 		enc = 0x38606800
@@ -235,7 +235,7 @@ func lg2(n uint64) uint64 {
 }
 
 // simd compiles a vector instruction; false for one it leaves to the host.
-func (g *agen) simd(in *instr) bool {
+func (g *gen) simd(in *instr) bool {
 	sub := byte(in.op - opSIMD)
 	if e := abins[sub]; e.enc != 0 {
 		x, y := in.b, in.c
@@ -418,13 +418,13 @@ func (g *agen) simd(in *instr) bool {
 }
 
 // halves puts the halves of slot s's vector in X0 and X1.
-func (g *agen) halves(s uint32) {
+func (g *gen) halves(s uint32) {
 	v := g.vuse(0, s)
 	g.emit(0x9e660000 | v<<5 | x0) // fmov x0, d
 	g.emit(0x4e183c00 | v<<5 | x1) // mov x1, v.d[1]
 }
 
-func (g *agen) simdMemory(in *instr, sub byte) {
+func (g *gen) simdMemory(in *instr, sub byte) {
 	const ldrQ, strQ, ldrD, ldrS = 0x3ce06800, 0x3ca06800, 0xfc606800, 0xbc606800
 	d := g.fdst(in.a)
 	switch {
@@ -469,13 +469,13 @@ func (g *agen) simdMemory(in *instr, sub byte) {
 }
 
 // setLane sets a lane of size bytes of V v to general register r.
-func (g *agen) setLane(v, r, size, lane uint32) {
+func (g *gen) setLane(v, r, size, lane uint32) {
 	g.emit(0x4e001c00 | (2*lane+1)*size<<16 | r<<5 | v) // ins
 }
 
 // getLane puts a lane of size bytes of V v in general register r, extended
 // to 32 bits (signed) or with zeros.
-func (g *agen) getLane(signed bool, r, v, size, lane uint32) {
+func (g *gen) getLane(signed bool, r, v, size, lane uint32) {
 	enc := uint32(0x0e003c00) // umov
 	if signed {
 		enc = 0x0e002c00 // smov
@@ -487,7 +487,7 @@ func (g *agen) getLane(signed bool, r, v, size, lane uint32) {
 }
 
 // simdLane compiles the splats and the lanes' extraction and replacement.
-func (g *agen) simdLane(in *instr, sub byte) {
+func (g *gen) simdLane(in *instr, sub byte) {
 	lane := uint32(in.imm)
 	switch sub {
 	case 0x0f, 0x10, 0x11, 0x12: // splat: dup
@@ -533,6 +533,6 @@ func (g *agen) simdLane(in *instr, sub byte) {
 
 // simdCompiles says whether vector instruction sub is compiled (for tests).
 func simdCompiles(sub byte) bool {
-	g := &agen{fn: &funcCode{consts: make([]uint64, 2)}, traps: map[TrapCode][]int{}}
+	g := &gen{fn: &funcCode{consts: make([]uint64, 2)}, traps: map[TrapCode][]int{}}
 	return g.simd(&instr{op: opSIMD + uint16(sub)})
 }

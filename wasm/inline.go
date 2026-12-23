@@ -21,11 +21,11 @@ const (
 	inlineRoom  = 300 // how many more a function gets at least; at most as many as it has if that is more
 )
 
-// inline replaces calls in the module's functions, all in their first form,
-// by what they call.
-func inline(m *Module) {
-	sizes := make([]int, len(m.code)) // of each function, 0 if it is not to be inlined
-	calls := make([]int32, len(m.code))
+// inlineSizes is what the inliner needs to know of the module's functions:
+// the size of each, 0 if it is not to be inlined, and how many calls of it
+// there are.
+func inlineSizes(m *Module) (sizes []int, calls []int32) {
+	sizes, calls = make([]int, len(m.code)), make([]int32, len(m.code))
 	for i, fc := range m.code {
 		sizes[i] = inlineSize(fc)
 		for k := range fc.ins {
@@ -34,20 +34,7 @@ func inline(m *Module) {
 			}
 		}
 	}
-	ps := pieces(m)
-	done := make([]funcCode, len(m.code))
-	eachPiece(len(ps), func(k int) {
-		x := &inliner{m: m, sizes: sizes, calls: calls}
-		for i := ps[k][0]; i < ps[k][1]; i++ {
-			done[i] = x.function(m.code[i])
-		}
-	})
-	for i, fc := range m.code {
-		if d := &done[i]; d.ins != nil {
-			fc.ins, fc.consts, fc.brTables, fc.args, fc.handlers = d.ins, d.consts, d.brTables, d.args, d.handlers
-			fc.frameSize, fc.hiddenBase = d.frameSize, d.hiddenBase
-		}
-	}
+	return sizes, calls
 }
 
 // inlineSize is the size of a function that can be inlined, 0 for others.
@@ -81,8 +68,8 @@ type inliner struct {
 	fixes []int // the branches whose targets are to be found
 }
 
-// function returns fc with its calls replaced, or nothing if none is.
-func (x *inliner) function(fc *funcCode) funcCode {
+// function replaces the calls in fc by what they call.
+func (x *inliner) function(fc *funcCode) {
 	x.fc = fc
 	x.room = max(inlineRoom, len(fc.ins))
 	any := false
@@ -93,15 +80,17 @@ func (x *inliner) function(fc *funcCode) funcCode {
 		}
 	}
 	if !any {
-		return funcCode{}
+		return
 	}
-	x.out = funcCode{frameSize: fc.hiddenBase, zero: fc.zero}
+	x.out = *fc
 	x.out.ins = make([]instr, 0, len(fc.ins)+len(fc.ins)/2+16)
+	x.out.consts, x.out.brTables, x.out.args, x.out.handlers = nil, nil, nil, nil
+	x.out.frameSize = fc.hiddenBase
 	x.in = append(x.in[:0], fc.code)
 	x.expand(fc, 0)
 	x.out.hiddenBase = x.out.frameSize
 	x.out.frameSize += fc.frameSize - fc.hiddenBase
-	return x.out
+	*fc = x.out
 }
 
 // wanted is the function that instruction pc of fc, a call, is to be

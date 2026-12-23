@@ -5,11 +5,9 @@ package wasm
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math"
+	"slices"
 	"unsafe"
-
-	"github.com/adrianliechti/scout/internal/host"
 )
 
 // The ARM64 code generator, as the x86-64 one (native_amd64.go): each
@@ -439,20 +437,21 @@ func (a *a64) fillBytes() {
 	a.ret()
 }
 
-type agen struct {
+type gen struct {
 	a64
 	fused struct { // the condition of the instruction at pc, in the flags
 		pc int
 		cc acond
 	}
 	m        *Module
+	region   *codeRegion // the code is for, at off
+	off      int
 	fn       *funcCode
 	start    int
 	pcOff    []uint32
 	branches []struct{ at, pc int }
 	tables   []struct{ at, base, pc int }
 	traps    map[TrapCode][]int
-	calls    []struct{ at, fn int }
 	sites    []nsite
 	regs
 	cold  []coldExit
@@ -466,8 +465,8 @@ type agen struct {
 type coldExit struct {
 	kind        uint64
 	pc, back    int
-	outs        [2]int32 // in agen.outs
-	store, load [2]int32 // in agen.lists
+	outs        [2]int32 // in gen.outs
+	store, load [2]int32 // in gen.lists
 }
 
 // slotRegs are the registers for integers, floatRegs those for floats and
@@ -477,82 +476,79 @@ var (
 	floatRegs = [...]uint32{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
 )
 
-func genModule(m *Module, _ uintptr) (nc *nativeCode, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			nc, err = nil, fmt.Errorf("wasm: compile: %v", r)
-		}
-	}()
-	// the functions, a piece at a time
-	ps := pieces(m)
-	gens := make([]*agen, len(ps))
-	errs := make([]error, len(ps))
-	starts := make([]int, len(m.code))
-	eachPiece(len(ps), func(k int) {
-		defer func() {
-			if r := recover(); r != nil {
-				errs[k] = fmt.Errorf("wasm: compile: %v", r)
-			}
-		}()
-		pg := &agen{m: m}
-		pg.w = make([]uint32, 0, codeEstimate(m, ps[k])/4)
-		for i := ps[k][0]; i < ps[k][1]; i++ {
-			for pg.pos()%4 != 0 {
-				pg.brk()
-			}
-			starts[i] = pg.pos()
-			pg.function(m.code[i])
-		}
-		gens[k] = pg
-	})
-	g := &agen{m: m}
-	total := 0
-	for k, pg := range gens {
-		if errs[k] != nil {
-			return nil, errs[k]
-		}
-		total += len(pg.w) + 4
+// An entry loads its slot and jumps there, and then has what the slot has at
+// first: the function's number and a jump to the region's code that leaves
+// for the host with it. The slot is the entry's end.
+const (
+	entryStep = 32
+	entryRest = 8
+	slotStep  = entryStep
+)
+
+// genHead makes the beginning of a region for n functions, but for their
+// slots.
+func genHead(n int, _ uintptr) ([]byte, codeHead) {
+	var h codeHead
+	g := &gen{}
+	g.w = make([]uint32, 0, entryStep/4*n+16)
+	g.emit(pushLR)
+	g.emit(0xd3400000 | (64-40)<<16 | (63-40)<<10 | x17<<5 | x17) // lsl x17, x17, #40
+	g.addImm(x17, x17, exitCompile)
+	g.str(x17, xTS, 8*tsExit)
+	g.ldr(x16, xTS, 8*tsExitFn)
+	g.blr(x16)
+	g.emit(popLR)
+	g.ldr(x16, xTS, 8*tsTarget)
+	g.br(x16)
+	for g.pos()%8 != 0 {
+		g.brk()
 	}
-	g.w = make([]uint32, 0, total)
-	for k, pg := range gens {
-		for g.pos()%4 != 0 {
-			g.brk()
-		}
-		base := g.pos()
-		g.w = append(g.w, pg.w...)
-		for i := ps[k][0]; i < ps[k][1]; i++ {
-			starts[i] += base
-		}
-		for _, c := range pg.calls {
-			c.at += base
-			g.calls = append(g.calls, c)
-		}
+	h.entries = 4 * g.pos()
+	h.slots = h.entries + 24
+	for i := range n {
+		g.emit(0x58000000 | 24/4<<5 | x16) // ldr x16, slot
+		g.br(x16)
+		g.emit(0x52800000 | uint32(i)&0xffff<<5 | x17) // movz w17
+		g.emit(0x72a00000 | uint32(i)>>16<<5 | x17)    // movk w17, lsl #16
+		g.link(g.b(), 0)
+		g.brk()
+		g.emit(0)
+		g.emit(0)
 	}
-	for _, c := range g.calls {
-		g.link(c.at, starts[c.fn-m.importedFuncs])
-	}
-	code := g.bytes()
-	mapped, err := host.MapCode(pageRound(len(code)))
-	if err != nil {
-		return nil, err
-	}
-	host.BeginWrite()
-	copy(mapped, code)
-	host.EndWrite(unsafe.Pointer(&mapped[0]), len(code))
-	nc = &nativeCode{code: mapped, base: uintptr(unsafe.Pointer(&mapped[0])), funcs: m.code}
-	for i, fc := range m.code {
-		fc.start = uint32(4 * starts[i])
-	}
-	return nc, nil
+	return g.bytes(), h
 }
 
-func (g *agen) site(pc int) {
+func newGen() *gen { return &gen{} }
+
+// generate compiles fc to the code that it has at off in region r.
+func (g *gen) generate(m *Module, r *codeRegion, off int, fc *funcCode) []byte {
+	g.m, g.region, g.off = m, r, off
+	defer func() { g.m, g.region, g.fn = nil, nil, nil }()
+	g.w = g.w[:0]
+	g.function(fc)
+	return g.bytes()
+}
+
+// own is where function f of the module begins, or its entry, as an offset
+// from the function that is compiled.
+func (g *gen) own(f int) int {
+	i := f - g.m.importedFuncs
+	if i == g.fn.code {
+		return g.start
+	}
+	if at, ok := g.region.compiled(g.m.nc, i); ok {
+		return (at - g.off) / 4
+	}
+	return (g.region.head.entries + entryStep*i - g.off) / 4
+}
+
+func (g *gen) site(pc int) {
 	g.sites = append(g.sites, nsite{off: uint32(4 * (g.pos() - g.start)), pc: uint32(pc)})
 }
 
 // exitTo leaves for the host for instruction pc, which reads and writes
 // the frame.
-func (g *agen) exitTo(kind uint64, pc int) {
+func (g *gen) exitTo(kind uint64, pc int) {
 	g.flush()
 	g.exit(kind, pc)
 	if kind != exitThrow {
@@ -560,7 +556,7 @@ func (g *agen) exitTo(kind uint64, pc int) {
 	}
 }
 
-func (g *agen) exit(kind uint64, pc int) {
+func (g *gen) exit(kind uint64, pc int) {
 	g.movImm(x16, exitWord(kind, g.fn, pc))
 	g.str(x16, xTS, 8*tsExit)
 	g.ldr(x16, xTS, 8*tsExitFn)
@@ -568,21 +564,21 @@ func (g *agen) exit(kind uint64, pc int) {
 	g.site(pc)
 }
 
-func (g *agen) loadAll(l []heldReg) {
+func (g *gen) loadAll(l []heldReg) {
 	for _, h := range l {
 		g.load(h)
 	}
 }
 
 // flush stores the registers that may differ from the frame.
-func (g *agen) flush() {
+func (g *gen) flush() {
 	for _, h := range g.unsaved() {
 		g.store(h)
 	}
 }
 
 // keep puts a list of registers in g.lists.
-func (g *agen) keep(l []heldReg) [2]int32 {
+func (g *gen) keep(l []heldReg) [2]int32 {
 	from := len(g.lists)
 	g.lists = append(g.lists, l...)
 	return [2]int32{int32(from), int32(len(g.lists))}
@@ -591,7 +587,7 @@ func (g *agen) keep(l []heldReg) [2]int32 {
 // orHost jumps at cc to code that has the host do instruction pc and goes
 // on after it. The instruction must not have written its result yet, nor
 // any register that has a slot. done is to be called at its end.
-func (g *agen) orHost(pc int) (slow func(cc acond), done func()) {
+func (g *gen) orHost(pc int) (slow func(cc acond), done func()) {
 	c := coldExit{kind: exitRare, pc: pc, store: g.keep(g.mayDiffer())}
 	c.load = g.keep(g.after())
 	c.outs[0] = int32(len(g.outs))
@@ -602,7 +598,7 @@ func (g *agen) orHost(pc int) (slow func(cc acond), done func()) {
 }
 
 // coldCode makes the code out of the way.
-func (g *agen) coldCode() {
+func (g *gen) coldCode() {
 	for _, c := range g.cold {
 		for _, at := range g.outs[c.outs[0]:c.outs[1]] {
 			g.here(at)
@@ -619,19 +615,19 @@ func (g *agen) coldCode() {
 	}
 }
 
-func (g *agen) trapIf(cc acond, code TrapCode) {
+func (g *gen) trapIf(cc acond, code TrapCode) {
 	g.traps[code] = append(g.traps[code], g.bcond(cc))
 }
 
-func (g *agen) trapAlways(code TrapCode) {
+func (g *gen) trapAlways(code TrapCode) {
 	g.traps[code] = append(g.traps[code], g.b())
 }
 
-func (g *agen) trapCbz(w64, nz bool, r uint32, code TrapCode) {
+func (g *gen) trapCbz(w64, nz bool, r uint32, code TrapCode) {
 	g.traps[code] = append(g.traps[code], g.cbz(w64, nz, r))
 }
 
-func (g *agen) branchTo(at, pc int) {
+func (g *gen) branchTo(at, pc int) {
 	g.branch(pc)
 	g.branches = append(g.branches, struct{ at, pc int }{at, pc})
 }
@@ -639,7 +635,7 @@ func (g *agen) branchTo(at, pc int) {
 // fuel counts down the fuel, and leaves for the host when it is out, out
 // of the way at the function's end; store and load are the registers to
 // store before that and to load after it.
-func (g *agen) fuel(pc int, store, load []heldReg) {
+func (g *gen) fuel(pc int, store, load []heldReg) {
 	c := coldExit{kind: exitCheck, pc: pc, store: g.keep(store), load: g.keep(load)}
 	g.emit(0xf1000400 | xFuel<<5 | xFuel) // subs x24, x24, #1
 	c.outs[0] = int32(len(g.outs))
@@ -653,19 +649,18 @@ var alwaysFar = false
 
 // function compiles fc, again with branches that reach further if those
 // of its code do not.
-func (g *agen) function(fc *funcCode) {
-	at, calls := g.pos(), len(g.calls)
+func (g *gen) function(fc *funcCode) {
 	if !alwaysFar && g.compileFunc(fc) {
 		return
 	}
-	g.w, g.calls = g.w[:at], g.calls[:calls]
+	g.w = g.w[:0]
 	g.far = true
 	defer func() { g.far = false }()
 	g.compileFunc(fc)
 }
 
 // compileFunc compiles fc; false if a branch does not reach.
-func (g *agen) compileFunc(fc *funcCode) (ok bool) {
+func (g *gen) compileFunc(fc *funcCode) (ok bool) {
 	if !g.far {
 		defer func() {
 			if r := recover(); r != nil {
@@ -680,7 +675,7 @@ func (g *agen) compileFunc(fc *funcCode) (ok bool) {
 	g.fn = fc
 	g.fused.pc = -1
 	g.start = g.pos()
-	g.pcOff = make([]uint32, len(fc.ins)+1)
+	g.pcOff = resized(g.pcOff, len(fc.ins)+1)
 	g.branches, g.tables, g.sites = nil, nil, nil
 	g.traps = map[TrapCode][]int{}
 	g.assign(g.m, fc, slotRegs[:], floatRegs[:], true)
@@ -755,7 +750,10 @@ func (g *agen) compileFunc(fc *funcCode) (ok bool) {
 	for _, t := range g.tables {
 		g.w[t.at] = uint32(4*g.start + int(g.pcOff[t.pc]) - 4*t.base)
 	}
-	fc.pcOff = g.pcOff
+	fc.pcOff = nil
+	if len(fc.handlers) > 0 { // where catches go on
+		fc.pcOff = slices.Clone(g.pcOff)
+	}
 	fc.sites = g.sites
 	return true
 }
@@ -764,7 +762,7 @@ const x0, x1, x2, x3 uint32 = 0, 1, 2, 3
 
 // frameOp emits a load or store with an unsigned offset (enc, scaled by
 // size) of register r and the frame at off.
-func (g *agen) frameOp(enc, r uint32, off, size uint64) {
+func (g *gen) frameOp(enc, r uint32, off, size uint64) {
 	if off%size == 0 && off/size < 4096 {
 		g.emit(enc | uint32(off/size)<<10 | xFrame<<5 | r)
 		return
@@ -776,7 +774,7 @@ func (g *agen) frameOp(enc, r uint32, off, size uint64) {
 // store writes a register that has a slot to the frame. An instruction that
 // writes an f32 clears the rest of the register, so that the slot's upper
 // half is zero.
-func (g *agen) store(h heldReg) {
+func (g *gen) store(h heldReg) {
 	off := 8 * uint64(h.s)
 	switch h.kind {
 	case kGP:
@@ -789,7 +787,7 @@ func (g *agen) store(h heldReg) {
 }
 
 // load loads a register that has a slot from the frame.
-func (g *agen) load(h heldReg) {
+func (g *gen) load(h heldReg) {
 	off := 8 * uint64(h.s)
 	switch h.kind {
 	case kGP:
@@ -807,7 +805,7 @@ func (g *agen) load(h heldReg) {
 // register of its result, which one of them may have.
 
 // use is the register that has integer slot s, or r, which it loads.
-func (g *agen) use(r, s uint32) uint32 {
+func (g *gen) use(r, s uint32) uint32 {
 	if h, ok := g.reg(s); ok {
 		return h
 	}
@@ -817,7 +815,7 @@ func (g *agen) use(r, s uint32) uint32 {
 
 // dst is the general register to compute the result for slot a in: its own,
 // or r.
-func (g *agen) dst(a, r uint32) uint32 {
+func (g *gen) dst(a, r uint32) uint32 {
 	if h, ok := g.regTo(a); ok {
 		return h
 	}
@@ -825,7 +823,7 @@ func (g *agen) dst(a, r uint32) uint32 {
 }
 
 // ld puts slot s in register r.
-func (g *agen) ld(r uint32, s uint32) {
+func (g *gen) ld(r uint32, s uint32) {
 	p := g.at(s)
 	switch {
 	case p == nowhere:
@@ -840,7 +838,7 @@ func (g *agen) ld(r uint32, s uint32) {
 }
 
 // st writes register r to slot s.
-func (g *agen) st(s uint32, r uint32) {
+func (g *gen) st(s uint32, r uint32) {
 	p := g.to(s)
 	switch {
 	case p == nowhere:
@@ -857,7 +855,7 @@ func (g *agen) st(s uint32, r uint32) {
 }
 
 // fuse is the vector register that has float slot s, or v, which it loads.
-func (g *agen) fuse(double bool, v, s uint32) uint32 {
+func (g *gen) fuse(double bool, v, s uint32) uint32 {
 	if h, ok := g.vreg(s); ok {
 		return h
 	}
@@ -867,7 +865,7 @@ func (g *agen) fuse(double bool, v, s uint32) uint32 {
 
 // fdst is the vector register to compute the result for slot a in: its own,
 // or V0.
-func (g *agen) fdst(a uint32) uint32 {
+func (g *gen) fdst(a uint32) uint32 {
 	if h, ok := g.vregTo(a); ok {
 		return h
 	}
@@ -875,7 +873,7 @@ func (g *agen) fdst(a uint32) uint32 {
 }
 
 // ldF puts slot s in V r as an f32 or an f64.
-func (g *agen) ldF(double bool, r, s uint32) {
+func (g *gen) ldF(double bool, r, s uint32) {
 	p := g.at(s)
 	switch {
 	case p == nowhere:
@@ -889,14 +887,14 @@ func (g *agen) ldF(double bool, r, s uint32) {
 	}
 }
 
-func (g *agen) movF(double bool, d, s uint32) {
+func (g *gen) movF(double bool, d, s uint32) {
 	if d != s {
 		g.emit(0x1e204000 | ftype(double) | s<<5 | d) // fmov
 	}
 }
 
 // stF writes V r, an f32 or an f64, to slot s.
-func (g *agen) stF(double bool, s, r uint32) {
+func (g *gen) stF(double bool, s, r uint32) {
 	p := g.to(s)
 	switch {
 	case p == nowhere:
@@ -913,7 +911,7 @@ func (g *agen) stF(double bool, s, r uint32) {
 }
 
 // copySlot copies slot b, of 64 bits, to slot a.
-func (g *agen) copySlot(a, b uint32) {
+func (g *gen) copySlot(a, b uint32) {
 	d, s := g.to(a), g.at(b)
 	switch {
 	case d != nowhere && d.kind() == kGP:
@@ -932,7 +930,7 @@ func (g *agen) copySlot(a, b uint32) {
 
 // toFrame writes values of types ts, at slots from src on, to the frame's
 // slots from dst on, which are not above those.
-func (g *agen) toFrame(dst, src uint32, ts []ValType) {
+func (g *gen) toFrame(dst, src uint32, ts []ValType) {
 	for _, t := range ts {
 		switch p := g.at(src); {
 		case p != nowhere:
@@ -965,7 +963,7 @@ func ftype(double bool) uint32 {
 }
 
 // setTo puts condition cc in slot a, or leaves it to the next instruction.
-func (g *agen) setTo(a uint32, cc acond) {
+func (g *gen) setTo(a uint32, cc acond) {
 	if g.fuses(g.fn, g.pc, a, true) {
 		g.fused.pc, g.fused.cc = g.pc+1, cc
 		return
@@ -976,7 +974,7 @@ func (g *agen) setTo(a uint32, cc acond) {
 }
 
 // condition is that of the select at hand, which is of slot s.
-func (g *agen) condition(s uint32) acond {
+func (g *gen) condition(s uint32) acond {
 	if g.fused.pc == g.pc {
 		return g.fused.cc
 	}
@@ -984,7 +982,7 @@ func (g *agen) condition(s uint32) acond {
 	return aNE
 }
 
-func (g *agen) instr(pc int, in *instr) {
+func (g *gen) instr(pc int, in *instr) {
 	switch op := in.op; {
 	case (op == opConst || op == opConst128 || op == opCopy || op == opCopy2 || op == opGlobalGet) && g.dead(pc, in.a):
 	case op == opUnreachable:
@@ -1071,13 +1069,13 @@ func (g *agen) instr(pc int, in *instr) {
 			if tail {
 				g.toFrame(0, in.a, g.m.funcType(uint32(f)).Params)
 				g.emit(popLR)
-				g.calls = append(g.calls, struct{ at, fn int }{g.b(), f})
+				g.link(g.b(), g.own(f))
 				return
 			}
 			g.emit(stpPre | xFrame<<10 | xSP<<5 | xCtx)
 			g.addImm(xFrame, xFrame, 8*uint64(in.a))
 			g.emit(0x94000000) // bl
-			g.calls = append(g.calls, struct{ at, fn int }{g.pos() - 1, f})
+			g.link(g.pos()-1, g.own(f))
 			g.site(pc)
 			g.emit(ldpPost | xFrame<<10 | xSP<<5 | xCtx)
 			g.ldr(xMem, xCtx, 8*ctxMem)
@@ -1219,7 +1217,7 @@ func (g *agen) instr(pc int, in *instr) {
 }
 
 // callFunc calls the function at X16, as callFunc of amd64.
-func (g *agen) callFunc(pc int, in *instr, tail bool) {
+func (g *gen) callFunc(pc int, in *instr, tail bool) {
 	g.ldr(x17, x16, uint64(unsafe.Offsetof(Func{}.native)))
 	slow := g.cbz(true, false, x17)
 	if tail {
@@ -1260,7 +1258,7 @@ func (g *agen) callFunc(pc int, in *instr, tail bool) {
 	g.loadAll(g.after())
 }
 
-func (g *agen) fnType(in *instr) *FuncType {
+func (g *gen) fnType(in *instr) *FuncType {
 	if in.op == opCall || in.op == opReturnCall {
 		return g.m.funcType(uint32(in.imm))
 	}
@@ -1269,7 +1267,7 @@ func (g *agen) fnType(in *instr) *FuncType {
 
 // within makes the memory's address in r one of the machine's; it traps
 // unless n bytes are there. It uses X3 and X17.
-func (g *agen) within(r, n uint32) {
+func (g *gen) within(r, n uint32) {
 	g.movR(false, r, r)
 	g.add(x3, r, n)
 	g.ldr(x17, xCtx, 8*ctxMemLen)
@@ -1281,7 +1279,7 @@ func (g *agen) within(r, n uint32) {
 // ea is a register, X0, X1 or a slot's, with the address of an access of
 // size bytes at the address in slot b plus off; it traps if that is beyond
 // the memory.
-func (g *agen) ea(b uint32, off, size uint64) uint32 {
+func (g *gen) ea(b uint32, off, size uint64) uint32 {
 	known := g.knows(g.fn, b, off+size)
 	x := uint32(x1)
 	switch {
@@ -1305,7 +1303,7 @@ func (g *agen) ea(b uint32, off, size uint64) uint32 {
 }
 
 // access compiles a load or a store.
-func (g *agen) access(in *instr, op byte) {
+func (g *gen) access(in *instr, op byte) {
 	sizes := [...]uint64{4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4, 4, 8, 4, 8, 1, 2, 1, 2, 4}
 	x := g.ea(in.b, in.imm, sizes[op-0x28])
 	// size<<30, opc<<22 of the register-offset forms
@@ -1339,7 +1337,7 @@ func (g *agen) access(in *instr, op byte) {
 	g.st(in.a, d)
 }
 
-func (g *agen) numeric(in *instr) bool {
+func (g *gen) numeric(in *instr) bool {
 	op := in.op
 	if op >= opFC && op <= opFC+7 {
 		sub := uint32(op - opFC)
@@ -1498,7 +1496,7 @@ func (g *agen) numeric(in *instr) bool {
 	return true
 }
 
-func (g *agen) floatOp(in *instr, w byte) bool {
+func (g *gen) floatOp(in *instr, w byte) bool {
 	double := w >= 0x99
 	k := w - 0x8b
 	if double {
@@ -1531,13 +1529,13 @@ func (g *agen) floatOp(in *instr, w byte) bool {
 }
 
 // fbound compares V0, an f64, with constant v.
-func (g *agen) fbound(v float64) {
+func (g *gen) fbound(v float64) {
 	g.movImm(x16, math.Float64bits(v))
 	g.emit(0x9e670000 | x16<<5 | 1)   // fmov d1, x16
 	g.emit(0x1e602000 | 1<<16 | 0<<5) // fcmp d0, d1
 }
 
-func (g *agen) convert(in *instr, w byte) bool {
+func (g *gen) convert(in *instr, w byte) bool {
 	switch w {
 	case 0xa8, 0xa9, 0xaa, 0xab, 0xae, 0xaf, 0xb0, 0xb1: // trapping truncations
 		single := w == 0xa8 || w == 0xa9 || w == 0xae || w == 0xaf

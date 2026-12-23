@@ -4,13 +4,11 @@ package wasm
 
 import (
 	"encoding/binary"
-	"fmt"
 	"math"
+	"slices"
 	"unsafe"
 
 	"golang.org/x/sys/cpu"
-
-	"github.com/adrianliechti/scout/internal/host"
 )
 
 // The x86-64 code generator. Each instruction (ops.go) becomes a few
@@ -272,6 +270,8 @@ type gen struct {
 	x86
 	fused    fusedCond
 	m        *Module
+	region   *codeRegion // the code is for, at off
+	off      int
 	fn       *funcCode
 	start    int
 	pcOff    []uint32
@@ -281,10 +281,9 @@ type gen struct {
 		at   int
 		code TrapCode
 	}
-	calls []struct{ at, fn int } // calls of the module's functions
-	pool  []struct{ at, k int }  // RIP operands of the pool
-	exits []int                  // RIP operands of the exit slot
-	vpool []vpoolRef             // RIP operands of vector constants
+	pool  []struct{ at, k int } // RIP operands of the pool
+	exits []int                 // RIP operands of the exit slot
+	vpool []vpoolRef            // RIP operands of vector constants
 	sites []nsite
 	regs
 	cold  []coldExit
@@ -321,125 +320,120 @@ func usesSIMD(fc *funcCode) bool {
 	return false
 }
 
-// genModule compiles the module's functions into code mapped to run.
-func genModule(m *Module, exitAddr uintptr) (nc *nativeCode, err error) {
-	g := &gen{m: m}
+// An entry is a jump by its slot, and then what the slot has at first: a
+// push of the function's number and a jump to the region's code that leaves
+// for the host with it.
+const (
+	entryStep = 16
+	entryRest = 6
+	slotStep  = 8
+)
+
+// genHead makes the beginning of a region for n functions, but for their
+// slots.
+func genHead(n int, exitAddr uintptr) ([]byte, codeHead) {
+	var h codeHead
+	g := &gen{}
+	g.b = make([]byte, 0, (entryStep+slotStep)*n+1024)
 	// the exit's address, for every call of it
 	g.b = binary.LittleEndian.AppendUint64(g.b, uint64(exitAddr))
-	// trap stubs
-	trapAt := make([]int, len(trapMessages))
 	for c := range trapMessages {
-		trapAt[c] = g.pos()
+		h.traps[c] = g.pos()
 		g.storeImm(tsWord(tsArg), uint64(c))
 		g.storeImm(tsWord(tsExit), exitTrap)
 		g.callExitRaw()
 		g.ud2()
 	}
-	// the functions, a piece at a time
-	ps := pieces(m)
-	gens := make([]*gen, len(ps))
-	errs := make([]error, len(ps))
-	starts := make([]int, len(m.code))
-	eachPiece(len(ps), func(k int) {
-		defer func() {
-			if r := recover(); r != nil {
-				errs[k] = fmt.Errorf("wasm: compile: %v", r)
-			}
-		}()
-		pg := &gen{m: m}
-		pg.b = make([]byte, 0, codeEstimate(m, ps[k]))
-		for i := ps[k][0]; i < ps[k][1]; i++ {
-			for pg.pos()%16 != 0 {
-				pg.raw(0xcc)
-			}
-			starts[i] = pg.pos()
-			pg.function(m.code[i])
-		}
-		gens[k] = pg
-	})
-	total := len(g.b) + 8*len(poolValues) + 8
-	for k, pg := range gens {
-		if errs[k] != nil {
-			return nil, errs[k]
-		}
-		total += len(pg.b) + 16 + 16*len(pg.vpool)
-	}
-	g.b = append(make([]byte, 0, total), g.b...)
-	for k, pg := range gens {
-		for g.pos()%16 != 0 {
-			g.raw(0xcc)
-		}
-		base := g.pos()
-		g.b = append(g.b, pg.b...)
-		for i := ps[k][0]; i < ps[k][1]; i++ {
-			starts[i] += base
-		}
-		for _, t := range pg.traps {
-			t.at += base
-			g.traps = append(g.traps, t)
-		}
-		for _, c := range pg.calls {
-			c.at += base
-			g.calls = append(g.calls, c)
-		}
-		for _, p := range pg.pool {
-			p.at += base
-			g.pool = append(g.pool, p)
-		}
-		for _, at := range pg.exits {
-			g.exits = append(g.exits, at+base)
-		}
-		for _, v := range pg.vpool {
-			v.at += base
-			g.vpool = append(g.vpool, v)
-		}
-	}
-	for g.pos()%8 != 0 {
-		g.raw(0xcc)
-	}
-	poolAt := g.pos()
-	for _, v := range poolValues {
-		g.b = binary.LittleEndian.AppendUint64(g.b, math.Float64bits(v))
-	}
-	// the vector constants, each once
-	for g.pos()%16 != 0 {
-		g.raw(0xcc)
-	}
-	vAt := map[[2]uint64]int{}
-	for _, v := range g.vpool {
-		at, ok := vAt[v.v]
-		if !ok {
-			at = g.pos()
-			vAt[v.v] = at
-			g.b = binary.LittleEndian.AppendUint64(g.b, v.v[0])
-			g.b = binary.LittleEndian.AppendUint64(g.b, v.v[1])
-		}
-		g.put32(v.at, at-v.at-4)
-	}
-	for _, t := range g.traps {
-		g.bind(t.at, trapAt[t.code])
-	}
-	for _, c := range g.calls {
-		g.bind(c.at, starts[c.fn-m.importedFuncs])
-	}
-	for _, p := range g.pool {
-		g.put32(p.at, poolAt+8*p.k-p.at-4)
-	}
+	compile := g.pos()
+	g.pop(rax)
+	g.ins(0, true, 4, xr(rax), false, 0xc1) // shl rax, 40
+	g.raw(40)
+	g.aluImm(xOr, true, xr(rax), exitCompile)
+	g.movTo(true, tsWord(tsExit), rax)
+	g.callExitRaw()
+	g.ins(0, false, 4, tsWord(tsTarget), false, 0xff) // jmp [r12+tsTarget]
 	for _, at := range g.exits {
 		g.put32(at, 0-at-4)
 	}
-	mapped, err := host.MapCode(pageRound(len(g.b)))
-	if err != nil {
-		return nil, err
+	g.pad(16)
+	h.pool = g.pos()
+	for _, v := range poolValues {
+		g.b = binary.LittleEndian.AppendUint64(g.b, math.Float64bits(v))
 	}
-	host.BeginWrite()
-	copy(mapped, g.b)
-	host.EndWrite(unsafe.Pointer(&mapped[0]), len(g.b))
-	nc = &nativeCode{code: mapped, base: uintptr(unsafe.Pointer(&mapped[0])), funcs: m.code}
-	for i, fc := range m.code {
-		fc.start = uint32(starts[i])
+	g.pad(16)
+	h.entries = g.pos()
+	h.slots = h.entries + entryStep*n
+	for i := range n {
+		at := g.ins(0, false, 4, xop{mem: true, rip: true}, false, 0xff) // jmp [rip+slot]
+		g.bind(at, h.slots+slotStep*i)
+		g.raw(0x68) // push
+		g.imm32(int32(i))
+		g.bind(g.jmp(), compile)
 	}
-	return nc, nil
+	g.b = append(g.b, make([]byte, slotStep*n)...)
+	return g.b, h
+}
+
+func newGen() *gen { return &gen{} }
+
+// generate compiles fc to the code that it has at off in region r.
+func (g *gen) generate(m *Module, r *codeRegion, off int, fc *funcCode) []byte {
+	g.m, g.region, g.off = m, r, off
+	defer func() { g.m, g.region, g.fn = nil, nil, nil }()
+	g.b = g.b[:0]
+	g.traps, g.pool, g.exits, g.vpool = g.traps[:0], g.pool[:0], g.exits[:0], g.vpool[:0]
+	g.function(fc)
+	if len(g.vpool) > 0 { // the vector constants, each once
+		g.pad(16)
+		pool := map[[2]uint64]int{}
+		for _, v := range g.vpool {
+			at, ok := pool[v.v]
+			if !ok {
+				at = g.pos()
+				pool[v.v] = at
+				g.b = binary.LittleEndian.AppendUint64(g.b, v.v[0])
+				g.b = binary.LittleEndian.AppendUint64(g.b, v.v[1])
+			}
+			g.bind(v.at, at)
+		}
+	}
+	for _, t := range g.traps {
+		g.bind(t.at, r.head.traps[t.code]-off)
+	}
+	for _, p := range g.pool {
+		g.bind(p.at, r.head.pool+8*p.k-off)
+	}
+	for _, at := range g.exits {
+		g.bind(at, -off)
+	}
+	return g.b
+}
+
+// pad fills up to a multiple of n.
+func (g *gen) pad(n int) {
+	for g.pos()%n != 0 {
+		g.raw(0xcc)
+	}
+}
+
+// callOwn calls function f of the module, or jumps to it.
+func (g *gen) callOwn(f int, jump bool) {
+	i := f - g.m.importedFuncs
+	at, ok := g.region.compiled(g.m.nc, i)
+	if i == g.fn.code { // itself
+		at, ok = g.off+g.start, true
+	}
+	switch {
+	case !ok && jump:
+		g.bind(g.ins(0, false, 4, xop{mem: true, rip: true}, false, 0xff), g.region.head.slots+slotStep*i-g.off)
+	case !ok:
+		g.bind(g.ins(0, false, 2, xop{mem: true, rip: true}, false, 0xff), g.region.head.slots+slotStep*i-g.off)
+	case jump:
+		g.bind(g.jmp(), at-g.off)
+	default:
+		g.raw(0xe8, 0, 0, 0, 0)
+		g.bind(g.pos()-4, at-g.off)
+	}
 }
 
 // callExitRaw calls the exit stub through the slot at the code's start.
@@ -564,7 +558,7 @@ func (g *gen) function(fc *funcCode) {
 	g.fn = fc
 	g.fused.pc = -1
 	g.start = g.pos()
-	g.pcOff = make([]uint32, len(fc.ins)+1)
+	g.pcOff = resized(g.pcOff, len(fc.ins)+1)
 	g.branches, g.tables, g.sites = g.branches[:0], g.tables[:0], nil
 	fp := floatRegs[:]
 	if usesSIMD(fc) {
@@ -625,7 +619,10 @@ func (g *gen) function(fc *funcCode) {
 	for _, t := range g.tables {
 		g.put32(t.at, g.start+int(g.pcOff[t.pc])-t.base)
 	}
-	fc.pcOff = g.pcOff
+	fc.pcOff = nil
+	if len(fc.handlers) > 0 { // where catches go on
+		fc.pcOff = slices.Clone(g.pcOff)
+	}
 	fc.sites = g.sites
 }
 
@@ -961,14 +958,13 @@ func (g *gen) instr(pc int, in *instr) {
 		if f >= g.m.importedFuncs {
 			if tail {
 				g.toFrame(0, in.a, g.m.funcType(uint32(f)).Params)
-				g.calls = append(g.calls, struct{ at, fn int }{g.jmp(), f})
+				g.callOwn(f, true)
 				return
 			}
 			g.push(r15)
 			g.push(rbp)
 			g.lea(true, rbp, slot(in.a))
-			g.raw(0xe8, 0, 0, 0, 0)
-			g.calls = append(g.calls, struct{ at, fn int }{g.pos() - 4, f})
+			g.callOwn(f, false)
 			g.site(pc)
 			g.pop(rbp)
 			g.pop(r15)

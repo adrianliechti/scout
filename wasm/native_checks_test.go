@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func init() {
+	compileAll = func(m *Module) error {
+		if m.nc == nil {
+			return nil
+		}
+		for i := range m.code {
+			if _, err := m.compileNow(i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // pageModule makes a module with a memory of a page and functions of types
 // (i32, i32) -> i32, exported as "a", "b" and so on; a body begins with its
 // locals.

@@ -92,6 +92,17 @@ func FuncOf(ref uint64) *Func {
 
 const pageSize = 65536
 
+// The words of an instance's context (Instance.ctx), what compiled code
+// reaches of it.
+const (
+	ctxMem     = iota // the address of the memory's bytes
+	ctxMemLen         // and their number (Memory.tell)
+	ctxFuncs          // the address of the instance's functions ([]*Func)
+	ctxTables         // and tables ([]*Table)
+	ctxHeap           // the address of the heap's run (Heap.nat)
+	ctxGlobals        // the address of each global's value
+)
+
 // A Memory is a linear memory. A shared memory never moves: it takes the
 // address space of its maximum at once, and may be used from several
 // goroutines.
@@ -551,7 +562,7 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	fs := make([]Func, len(m.code))
 	for i, code := range m.code {
 		d := m.types[m.funcs[m.importedFuncs+i]]
-		fs[i] = Func{typ: &d.fn, tid: d.id, inst: in, code: code, native: code.native}
+		fs[i] = Func{typ: &d.fn, tid: d.id, inst: in, code: code, native: m.address(i)}
 		in.funcs = append(in.funcs, &fs[i])
 	}
 	for _, l := range m.mems[m.importedMems:] {

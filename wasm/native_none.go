@@ -12,6 +12,7 @@ type nativeState struct{ ts []uint64 }
 type nativeCode struct{}
 
 func (m *Module) compileNative()                             {}
+func (m *Module) address(int) uintptr                        { return 0 }
 func (in *Instance) setupNative()                            {}
 func (t *Thread) allocNative()                               { t.noNative = true }
 func (t *Thread) nativeStart(*Func, int) error               { panic("wasm: no compiled code") }
