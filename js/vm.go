@@ -1116,7 +1116,11 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // property access helpers
 
 func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
-	if o.exotic == nil && !o.shape.dict && !key.isIndex() {
+	if key == atomLength && o.class == classArray && o.exotic == nil {
+		return Number(float64(arrayLen(o)))
+	}
+	// (a typed array is like any object but for the names that are numbers)
+	if (o.exotic == nil || o.class == classTypedArray && !r.namesNumber(key)) && !o.shape.dict && !key.isIndex() {
 		if i := o.shape.find(key); i >= 0 {
 			if o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
 				c.shape = o.shape
@@ -1176,6 +1180,11 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 	g := v.accessor().get
 	if g == nil {
 		return Undefined
+	}
+	if g.flags&objLengthGetter != 0 && receiver.k == KindObject {
+		if ta, ok := receiver.obj().internal.(*typedArray); ok {
+			return Number(float64(ta.length(r)))
+		}
 	}
 	return r.callObj(g, receiver, nil)
 }

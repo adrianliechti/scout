@@ -86,7 +86,26 @@ func (ta *typedArray) byteLength(r *Runtime) int { return ta.length(r) * taSizes
 
 // rawGet reads element i (assumed in bounds).
 func (r *Runtime) taRawGet(ta *typedArray, i int) Value {
-	return rawBytesToValue(ta.ab().data[ta.offset+i*taSizes[ta.kind]:], ta.kind, true)
+	b := ta.ab().data[ta.offset:]
+	switch ta.kind {
+	case taInt8:
+		return Number(float64(int8(b[i])))
+	case taUint8, taUint8C:
+		return Number(float64(b[i]))
+	case taInt16:
+		return Number(float64(int16(binary.LittleEndian.Uint16(b[2*i:]))))
+	case taUint16:
+		return Number(float64(binary.LittleEndian.Uint16(b[2*i:])))
+	case taInt32:
+		return Number(float64(int32(binary.LittleEndian.Uint32(b[4*i:]))))
+	case taUint32:
+		return Number(float64(binary.LittleEndian.Uint32(b[4*i:])))
+	case taFloat32:
+		return Number(float64(math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))))
+	case taFloat64:
+		return Number(math.Float64frombits(binary.LittleEndian.Uint64(b[8*i:])))
+	}
+	return rawBytesToValue(b[i*taSizes[ta.kind]:], ta.kind, true)
 }
 
 func rawBytesToValue(b []byte, kind taKind, little bool) Value {
@@ -177,7 +196,21 @@ func (r *Runtime) taSet(ta *typedArray, i int, num Value) {
 	if ab.immutable {
 		return
 	}
-	numericToRawBytes(ab.data[ta.offset+i*taSizes[ta.kind]:], ta.kind, num, true)
+	b := ab.data[ta.offset:]
+	switch ta.kind {
+	case taInt8, taUint8:
+		b[i] = byte(toUint32f(num.n))
+	case taInt16, taUint16:
+		binary.LittleEndian.PutUint16(b[2*i:], uint16(toUint32f(num.n)))
+	case taInt32, taUint32:
+		binary.LittleEndian.PutUint32(b[4*i:], toUint32f(num.n))
+	case taFloat32:
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(float32(num.n)))
+	case taFloat64:
+		binary.LittleEndian.PutUint64(b[8*i:], math.Float64bits(num.n))
+	default:
+		numericToRawBytes(b[i*taSizes[ta.kind]:], ta.kind, num, true)
+	}
 }
 
 // typedArrayGetNumeric is the fast path for ta[number].
@@ -714,6 +747,9 @@ func (r *Runtime) initTypedArrayCtors() {
 		_, ta := r.thisTA(this, "length")
 		return Number(float64(ta.length(r)))
 	}, nil)
+	if i := tap.shape.find(atomLength); i >= 0 && tap.slots[i].k == kindAccessor {
+		tap.slots[i].accessor().get.flags |= objLengthGetter
+	}
 	r.defineGetter(tap, symToStringTag, "[Symbol.toStringTag]", func(r *Runtime, this Value, args []Value) Value {
 		if this.k == KindObject {
 			if ta, ok := this.obj().internal.(*typedArray); ok {
