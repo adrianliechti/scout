@@ -1,10 +1,11 @@
 package js
 
 import (
-	"math"
 	"os"
 	"sync/atomic"
 	"unsafe"
+
+	"github.com/adrianliechti/scout/js/internal/fdlibm"
 )
 
 // The compiler to machine code. A function that has run a few times, or
@@ -212,7 +213,7 @@ func (id intrinsic) compute(x, y float64) float64 {
 	case intrPow:
 		return jsPow(x, y)
 	case intrAtan2:
-		return math.Atan2(x, y)
+		return fdlibm.Atan2(x, y)
 	}
 	return mathFuncs[id-intrMath].fn(x)
 }

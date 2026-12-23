@@ -1179,7 +1179,7 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 		*k.on = true
 	}
 	b.From, b.To, b.Scissor = from, to, Rect{0, 0, to.W, to.H}
-	if c.caps[gl.SCISSOR_TEST] {
+	if c.caps.scissorTest {
 		b.Scissor = intersect(b.Scissor, c.scissor)
 	}
 	if b.Color || b.Depth || b.Stencil {
@@ -1273,7 +1273,7 @@ func (c *Context) InvalidateFramebuffer(target uint32, list []uint32, w, h int32
 // clearScissor is the part a clear reaches.
 func (c *Context) clearScissor(t *Target) Rect {
 	r := Rect{0, 0, t.W, t.H}
-	if c.caps[gl.SCISSOR_TEST] {
+	if c.caps.scissorTest {
 		r = intersect(r, c.scissor)
 	}
 	return r
@@ -1316,7 +1316,7 @@ func (c *Context) Clear(mask uint32) {
 		c.fail(gl.INVALID_VALUE, fn, "invalid mask")
 		return
 	}
-	if !c.ready(fn) || c.caps[gl.RASTERIZER_DISCARD] {
+	if !c.ready(fn) || c.caps.discard {
 		return
 	}
 	forms := c.drawFormats()
@@ -1410,7 +1410,7 @@ func (c *Context) ClearBuffer(kind, buffer uint32, i int32, v []uint32) {
 		c.fail(gl.INVALID_VALUE, fn, "invalid array size")
 		return
 	}
-	if !c.ready(fn) || c.caps[gl.RASTERIZER_DISCARD] {
+	if !c.ready(fn) || c.caps.discard {
 		return
 	}
 	t := c.drawTarget()
@@ -1453,7 +1453,7 @@ func (c *Context) ClearBufferfi(buffer uint32, i int32, d float32, s int32) {
 		c.fail(gl.INVALID_VALUE, fn, "index out of range")
 		return
 	}
-	if !c.ready(fn) || c.caps[gl.RASTERIZER_DISCARD] {
+	if !c.ready(fn) || c.caps.discard {
 		return
 	}
 	t := c.drawTarget()

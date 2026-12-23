@@ -1,6 +1,7 @@
 package webgl
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -50,7 +51,7 @@ func (c *Context) DrawArrays(mode uint32, first, count, instances int32, instanc
 	if instanced && !c.instanced(fn) || !c.prepare(fn, mode, count, instances) || count == 0 || instances == 0 {
 		return
 	}
-	if !c.enough(int(first)+int(count), int(instances)) {
+	if int64(first)+int64(count) > c.inputs.vertices || int64(instances) > c.inputs.instances {
 		c.fail(gl.INVALID_OPERATION, fn, "Vertex buffer is not big enough for the draw call")
 		return
 	}
@@ -63,15 +64,27 @@ func (c *Context) DrawElements(mode uint32, count int32, kind uint32, at int64, 
 	if c.lost || !c.drawMode(fn, mode) {
 		return
 	}
-	t := componentTypes[kind]
-	switch {
-	case kind != gl.UNSIGNED_BYTE && kind != gl.UNSIGNED_SHORT && !(kind == gl.UNSIGNED_INT && (c.V2 || c.exts["OES_element_index_uint"])):
+	var t ComponentType
+	switch kind {
+	case gl.UNSIGNED_BYTE:
+		t = UnsignedByte
+	case gl.UNSIGNED_SHORT:
+		t = UnsignedShort
+	case gl.UNSIGNED_INT:
+		if !c.V2 && !c.exts["OES_element_index_uint"] {
+			c.badEnum(fn, "type")
+			return
+		}
+		t = UnsignedInt
+	default:
 		c.badEnum(fn, "type")
 		return
+	}
+	switch {
 	case count < 0 || instances < 0 || at < 0:
 		c.fail(gl.INVALID_VALUE, fn, "count, instances or offset < 0")
 		return
-	case at%int64(t.Size()) != 0:
+	case at&int64(t.Size()-1) != 0:
 		c.fail(gl.INVALID_OPERATION, fn, "offset not a multiple of the type's size")
 		return
 	}
@@ -95,7 +108,7 @@ func (c *Context) DrawElements(mode uint32, count int32, kind uint32, at int64, 
 	if count == 0 || instances == 0 {
 		return
 	}
-	if at+int64(count)*int64(t.Size()) > int64(b.size) {
+	if at > int64(b.size)-int64(count)*int64(t.Size()) {
 		c.fail(gl.INVALID_OPERATION, fn, "Insufficient buffer size")
 		return
 	}
@@ -103,7 +116,7 @@ func (c *Context) DrawElements(mode uint32, count int32, kind uint32, at int64, 
 	if r.min > r.max {
 		return
 	}
-	if !c.enough(int(r.max)+1, int(instances)) {
+	if int64(r.max)+1 > c.inputs.vertices || int64(instances) > c.inputs.instances {
 		c.fail(gl.INVALID_OPERATION, fn, "Vertex buffer is not big enough for the draw call")
 		return
 	}
@@ -155,7 +168,7 @@ func (c *Context) prepare(fn string, mode uint32, count, instances int32) bool {
 	if !c.ready(fn) {
 		return false
 	}
-	if c.caps[gl.STENCIL_TEST] {
+	if c.caps.stencilTest {
 		f, b := &c.front, &c.back
 		if (f.write&0xff != b.write&0xff || f.read&0xff != b.read&0xff || stencilRef(f.ref) != stencilRef(b.ref)) && c.drawBits(gl.STENCIL_BITS) > 0 {
 			c.fail(gl.INVALID_OPERATION, fn, "Stencil reference and mask values must be the same for front facing and back facing triangles.")
@@ -222,7 +235,20 @@ func (c *Context) overwrites(fn string, p *ProgramObject) bool {
 
 func stencilRef(r int32) int32 { return max(0, min(r, 255)) }
 
+// The driver attributes and their bounds are valid for one linked program
+// until the vertex array, constant attributes or buffer sizes change.
+type vertexInputs struct {
+	program             *glsl.Program
+	vertices, instances int64
+}
+
 func (c *Context) useAttribs(fn string, p *ProgramObject) bool {
+	if c.inputs.program == p.linked {
+		return true
+	}
+	// A failed validation may have already overwritten some attributes.
+	c.inputs.program = nil
+	limits := vertexInputs{program: p.linked, vertices: math.MaxInt64, instances: math.MaxInt64}
 	d := &c.draw
 	if d.Attribs == nil {
 		d.Attribs = make([]Attrib, 16)
@@ -268,17 +294,31 @@ func (c *Context) useAttribs(fn string, p *ProgramObject) bool {
 				return false
 			}
 			t := componentTypes[v.kind]
-			*out = Attrib{Buffer: v.buf.drv, Offset: v.offset, Stride: v.stride, Size: v.size, Type: t, Normalized: v.normalized, Integer: v.integer, Divisor: v.divisor}
+			*out = Attrib{Buffer: v.buf.drv, Offset: int(v.offset), Stride: v.stride, Size: v.size, Type: t, Normalized: v.normalized, Integer: v.integer, Divisor: v.divisor}
 			if out.Buffer == nil { // it has no data
 				out.Buffer = c.nothing()
 			}
+			size := t.Size()
+			if t != Int2101010 && t != UnsignedInt2101010 {
+				size *= v.size
+			}
 			if out.Stride == 0 {
-				if out.Stride = t.Size(); t != Int2101010 && t != UnsignedInt2101010 {
-					out.Stride *= v.size
-				}
+				out.Stride = size
+			}
+			// Count complete elements, including a final one with no
+			// trailing padding. A divisor repeats each for that many instances.
+			var n int64
+			if remaining := int64(v.buf.size) - v.offset; remaining >= int64(size) {
+				n = 1 + (remaining-int64(size))/int64(out.Stride)
+			}
+			if v.divisor == 0 {
+				limits.vertices = min(limits.vertices, n)
+			} else {
+				limits.instances = min(limits.instances, n*int64(v.divisor))
 			}
 		}
 	}
+	c.inputs = limits
 	return true
 }
 
@@ -289,37 +329,6 @@ func (c *Context) nothing() Buffer {
 		c.empty.Resize(0)
 	}
 	return c.empty
-}
-
-// enough checks that the attributes' buffers reach for a number of
-// vertices and instances.
-func (c *Context) enough(vertices, instances int) bool {
-	for i := range c.program.linked.Attribs {
-		a := &c.program.linked.Attribs[i]
-		if a.Location < 0 {
-			continue // gl_VertexID, gl_InstanceID
-		}
-		for k := range a.Type.Cols {
-			at := a.Location + k
-			v := &c.vao.attribs[at]
-			if !v.on {
-				continue
-			}
-			n := vertices
-			if v.divisor > 0 {
-				n = (instances + v.divisor - 1) / v.divisor
-			}
-			d := &c.draw.Attribs[at]
-			size := d.Type.Size()
-			if d.Type != Int2101010 && d.Type != UnsignedInt2101010 {
-				size *= d.Size
-			}
-			if (n-1)*d.Stride+d.Offset+size > v.buf.size {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (c *Context) useBlocks(fn string, p *ProgramObject) bool {
@@ -418,11 +427,11 @@ func (c *Context) attached(t *TextureObject) bool {
 		}
 	}
 	d, s := f.depths()
-	return in(d) && (c.caps[gl.DEPTH_TEST] && c.depthMask || !c.V2) || in(s) && (c.caps[gl.STENCIL_TEST] || !c.V2)
+	return in(d) && (c.caps.depthTest && c.depthMask || !c.V2) || in(s) && (c.caps.stencilTest || !c.V2)
 }
 
 func (c *Context) useOutputs(fn string, p *ProgramObject) bool {
-	if c.caps[gl.RASTERIZER_DISCARD] {
+	if c.caps.discard {
 		return true
 	}
 	for i, f := range c.drawFormats() {
@@ -492,23 +501,30 @@ func (c *Context) submit(fn string) {
 	d.Viewport, d.DepthRange = c.viewport, c.depthRange
 	d.Scissor = c.clearScissor(t)
 	d.Cull = CullNone
-	if c.caps[gl.CULL_FACE] {
-		d.Cull = map[uint32]Cull{gl.FRONT: CullFront, gl.BACK: CullBack, gl.FRONT_AND_BACK: CullBoth}[c.cullFace]
+	if c.caps.cullFace {
+		switch c.cullFace {
+		case gl.FRONT:
+			d.Cull = CullFront
+		case gl.BACK:
+			d.Cull = CullBack
+		case gl.FRONT_AND_BACK:
+			d.Cull = CullBoth
+		}
 	}
 	d.FrontCW, d.LineWidth = c.frontFace == gl.CW, min(c.lineWidth, max(c.info.Limits.LineWidth, 1))
 	d.PolygonOffset = [2]float32{}
-	if c.caps[gl.POLYGON_OFFSET_FILL] {
+	if c.caps.polygonOffsetFill {
 		d.PolygonOffset = c.offset
 	}
-	d.DepthTest, d.DepthFunc, d.DepthWrite = c.caps[gl.DEPTH_TEST] && t.Depth.Texture != nil, Func(c.depthFunc-gl.NEVER), c.depthMask
-	d.Stencil = c.caps[gl.STENCIL_TEST] && t.Stencil.Texture != nil
+	d.DepthTest, d.DepthFunc, d.DepthWrite = c.caps.depthTest && t.Depth.Texture != nil, Func(c.depthFunc-gl.NEVER), c.depthMask
+	d.Stencil = c.caps.stencilTest && t.Stencil.Texture != nil
 	if d.Stencil {
 		d.Front, d.Back = c.side(&c.front), c.side(&c.back)
 	}
 	d.Blend, d.BlendColor = c.blending(c.drawFormats()), c.blendColor
-	d.AlphaToCoverage, d.SampleCoverage = c.caps[gl.SAMPLE_ALPHA_TO_COVERAGE], c.caps[gl.SAMPLE_COVERAGE]
+	d.AlphaToCoverage, d.SampleCoverage = c.caps.alphaToCoverage, c.caps.sampleCoverage
 	d.CoverageValue, d.CoverageInvert = c.coverage, c.invert
-	d.Discard = c.caps[gl.RASTERIZER_DISCARD]
+	d.Discard = c.caps.discard
 	d.Samples = nil
 	if q := c.queries[gl.ANY_SAMPLES_PASSED]; q != nil {
 		d.Samples = &q.counter

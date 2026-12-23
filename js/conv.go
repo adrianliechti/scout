@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/js/internal/fdlibm"
 	"github.com/adrianliechti/scout/js/parser"
 )
 
@@ -703,19 +704,8 @@ func jsMod(x, y float64) float64 {
 	return math.Mod(x, y)
 }
 
-// jsPow implements Number::exponentiate (§6.1.6.1.3).
-func jsPow(x, y float64) float64 {
-	if y != y {
-		return math.NaN()
-	}
-	if y == 0 {
-		return 1
-	}
-	if (x == 1 || x == -1) && math.IsInf(y, 0) {
-		return math.NaN()
-	}
-	return math.Pow(x, y)
-}
+// jsPow implements Number::exponentiate (§6.1.6.1.3), with V8's results.
+func jsPow(x, y float64) float64 { return fdlibm.Pow(x, y) }
 
 // instanceofOperator implements §13.10.2 InstanceofOperator.
 func (r *Runtime) instanceofOperator(v, target Value) bool {

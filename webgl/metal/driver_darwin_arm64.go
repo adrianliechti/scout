@@ -269,9 +269,11 @@ func (d *driver) wait() error {
 	return nil
 }
 
+const maxBatchWork = 1024
+
 // Limit how much work an application can enqueue before an explicit sync.
 func (d *driver) batch() {
-	if d.work >= 1024 || d.transient >= 32<<20 {
+	if d.work >= maxBatchWork || d.transient >= 32<<20 {
 		d.flush()
 	}
 }

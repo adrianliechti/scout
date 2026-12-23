@@ -92,7 +92,7 @@ type Context struct {
 	queries     map[uint32]*Query
 
 	// state
-	caps         map[uint32]bool
+	caps         capabilities
 	blend        [maxDrawBuffers]blendState
 	blends       []BlendState // what the driver gets of it
 	blendColor   [4]float32
@@ -120,6 +120,7 @@ type Context struct {
 
 	// scratch for draws
 	draw     Draw
+	inputs   vertexInputs
 	textures []TextureUse
 	blocks   []BufferRange
 	formats  []*texFormat
@@ -165,6 +166,7 @@ func New(d Driver, v2 bool, a Attributes, w, h int) *Context {
 }
 
 func (c *Context) reset() {
+	c.inputs = vertexInputs{}
 	c.vao0 = &VertexArray{Object: Object{ctx: c}}
 	c.vao = c.vao0
 	c.feedback0 = &TransformFeedback{Object: Object{ctx: c}}
@@ -175,7 +177,7 @@ func (c *Context) reset() {
 	for i := range c.values {
 		c.values[i] = attribValue{v: [4]uint32{0, 0, 0, math.Float32bits(1)}, kind: gl.FLOAT}
 	}
-	c.caps = map[uint32]bool{gl.DITHER: true}
+	c.caps = capabilities{dither: true}
 	for i := range c.blend {
 		c.blend[i] = blendState{src: gl.ONE, dst: gl.ZERO, srcA: gl.ONE, dstA: gl.ZERO, eq: gl.FUNC_ADD, eqA: gl.FUNC_ADD, r: true, g: true, b: true, a: true}
 	}
@@ -403,21 +405,43 @@ func equalFold(a, b string) bool {
 
 // ---- simple state
 
-func (c *Context) capability(fn string, k uint32) bool {
+type capabilities struct {
+	cullFace, depthTest, dither, polygonOffsetFill            bool
+	alphaToCoverage, sampleCoverage, scissorTest, stencilTest bool
+	discard                                                   bool
+}
+
+func (c *Context) capability(fn string, k uint32) *bool {
 	switch k {
-	case gl.BLEND, gl.CULL_FACE, gl.DEPTH_TEST, gl.DITHER, gl.POLYGON_OFFSET_FILL, gl.SAMPLE_ALPHA_TO_COVERAGE, gl.SAMPLE_COVERAGE, gl.SCISSOR_TEST, gl.STENCIL_TEST:
-		return true
+	case gl.BLEND:
+		return &c.blend[0].on
+	case gl.CULL_FACE:
+		return &c.caps.cullFace
+	case gl.DEPTH_TEST:
+		return &c.caps.depthTest
+	case gl.DITHER:
+		return &c.caps.dither
+	case gl.POLYGON_OFFSET_FILL:
+		return &c.caps.polygonOffsetFill
+	case gl.SAMPLE_ALPHA_TO_COVERAGE:
+		return &c.caps.alphaToCoverage
+	case gl.SAMPLE_COVERAGE:
+		return &c.caps.sampleCoverage
+	case gl.SCISSOR_TEST:
+		return &c.caps.scissorTest
+	case gl.STENCIL_TEST:
+		return &c.caps.stencilTest
 	case gl.RASTERIZER_DISCARD:
 		if c.V2 {
-			return true
+			return &c.caps.discard
 		}
 	}
 	c.badEnum(fn, "capability")
-	return false
+	return nil
 }
 
 func (c *Context) enable(fn string, k uint32, on bool) {
-	if c.lost || !c.capability(fn, k) {
+	if c.lost {
 		return
 	}
 	if k == gl.BLEND {
@@ -425,21 +449,20 @@ func (c *Context) enable(fn string, k uint32, on bool) {
 			c.blend[i].on = on
 		}
 		c.blends = nil
+	} else if v := c.capability(fn, k); v != nil {
+		*v = on
 	}
-	c.caps[k] = on
 }
 
 func (c *Context) Enable(k uint32)  { c.enable("enable", k, true) }
 func (c *Context) Disable(k uint32) { c.enable("disable", k, false) }
 
 func (c *Context) IsEnabled(k uint32) bool {
-	if c.lost || !c.capability("isEnabled", k) {
+	if c.lost {
 		return false
 	}
-	if k == gl.BLEND {
-		return c.blend[0].on
-	}
-	return c.caps[k]
+	v := c.capability("isEnabled", k)
+	return v != nil && *v
 }
 
 // drawBufferIndex checks OES_draw_buffers_indexed's index.
