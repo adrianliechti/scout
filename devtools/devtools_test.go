@@ -631,12 +631,12 @@ func TestHandler(t *testing.T) {
 	}
 	_, msg, err := ws.Read(ctx)
 	for err == nil && strings.HasPrefix(string(msg), `[{"method":`) && !strings.Contains(string(msg), `{"id":1,`) {
-		_, msg, err = ws.Read(ctx) // (an event of the page came first)
+		_, msg, err = ws.Read(ctx) // (an event of the page came first, perhaps in the same message)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(msg), `[{"id":1,"result":{`) || !strings.Contains(string(msg), `"title":"Test page"`) {
+	if !strings.Contains(string(msg), `{"id":1,"result":{`) || !strings.Contains(string(msg), `"title":"Test page"`) {
 		t.Errorf("reply %.200s", msg)
 	}
 }
