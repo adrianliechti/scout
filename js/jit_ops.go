@@ -156,16 +156,16 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.elem(pc, in)
 	case OpToPropKeyRef:
 		// (a number is a key as it is, a string or symbol too)
+		top := len(c.stack) - 1
+		convert := !c.isNumber(c.stack[top]) && c.stack[top].how != isShared
+		if convert {
+			// what stepOp makes of others is in the stack, so that is where
+			// the code after this must find it
+			c.spill(top)
+		}
 		s := c.slow(pc)
-		if e := c.stack[len(c.stack)-1]; !c.isNumber(e) && e.how != isShared {
-			if !e.inMem() {
-				return c.step(pc, in)
-			}
-			if e.how == inStack {
-				e.idx = c.slotOff(len(c.stack) - 1)
-			}
-			b, o := c.address(e, jT0)
-			a.Ld8(jT0, b, o+offK)
+		if convert {
+			a.Ld8(jT0, jBase, c.slotOff(top)+offK)
 			a.Br32Imm(masm.LO, jT0, int32(KindNumber), s.label())
 			a.Br32Imm(masm.HI, jT0, int32(KindSymbol), s.label())
 		}

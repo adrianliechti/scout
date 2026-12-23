@@ -140,6 +140,9 @@ for (let i = 0; i < 9; i++) for (const x of all) { note(type(x)); note(all.map(y
 
 	"names": `
 function get(o, k) { return o[k] } function put(o, k, v) { return o[k] = v } function strictPut(o, k, v) { 'use strict'; o[k] = v } function add(o, k) { o[k] += 1; return o[k]++ } function call(o, k) { return o[k](1) }
+let converted = 0; const costly = { toString() { return 'a' + (converted++ % 2 ? 'b' : '') } };
+function once(o, key) { const k = key, before = converted; o[k] += 1; o[k]++; o[k] ??= 5; o[k] &&= 6; o[k] ||= 7; (o[k] = 1, o)[k] = 2; return converted - before }
+for (let i = 0; i < 40; i++) note(once({ a: i }, costly) + once({ a: i }, i % 3 ? 'a' : i));
 const sym = Symbol('s'), dict = {}; for (let i = 0; i < 40; i++) dict['k' + i] = i;
 class P { constructor() { this.a = 1 } get g() { return 'got' + this.a } set s(v) { this.a = v } m(x) { return this.a + x } }
 const make = [() => ({ a: 1, b: 2 }), () => new P, () => [1, 2, 3], () => Object.freeze({ a: 1 }), () => Object.create({ a: 'inherited', m: x => x }), () => Object.create(null), () => ({ ...dict }),
