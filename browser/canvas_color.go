@@ -24,6 +24,7 @@ type cvPix struct {
 	img  *image.RGBA
 	f    []float32
 	cs   *colorSpace // nil: srgb
+	glow bool        // see cvSurface
 }
 
 func (p *cvPix) empty() bool { return p.img == nil && p.f == nil }
@@ -50,7 +51,7 @@ func (p cvPix) in(cs *colorSpace, float bool) cvPix {
 		return p
 	}
 	x := newColorXform(p.cs, cs)
-	out := cvPix{w: p.w, h: p.h, cs: cs}
+	out := cvPix{w: p.w, h: p.h, cs: cs, glow: p.glow}
 	if float || p.f != nil {
 		out.f = make([]float32, p.w*p.h*4)
 		for y := 0; y < p.h; y++ {

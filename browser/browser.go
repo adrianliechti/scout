@@ -19,6 +19,7 @@ import (
 	"github.com/adrianliechti/scout"
 
 	"github.com/adrianliechti/scout/layout/font"
+	"github.com/adrianliechti/scout/webgl"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -75,6 +76,10 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
+	// WebGL makes the driver a WebGL context draws with, such as one for a
+	// GPU; nil, or a nil driver, draws in software (package webgl/soft).
+	// With an error there is no context, as in a browser without a GPU.
+	WebGL func() (webgl.Driver, error)
 	// LoadFonts fetches the web fonts of @font-face rules when layout first
 	// sets text in them, as Chrome does, and the document's load event
 	// waits for them. By default fonts are fetched when the page is

@@ -1,16 +1,16 @@
 (function (N) {
   'use strict';
-  // The interfaces of WebGL's contexts and objects and of WebGPU, whose
-  // objects scout never makes: there is no GPU, so no WebGL context
-  // (canvas.js) and no WebGPU adapter (navapis.js). SHAPES has their
-  // members as Chromium 158 has them, read from its interface objects
+  // The interfaces of WebGL's contexts and objects, whose functions are
+  // native (webgl.go), and of WebGPU, whose objects scout never makes:
+  // there is no adapter (navapis.js). SHAPES has their members as Chromium
+  // 158 has them, read from its interface objects
   // (each one's own keys in order; a promise operation is one that
   // returns a promise when called on another object), one interface a
   // line: "name|parent|statics|members". A member is "x" (a readonly attribute), "x=" (an
   // attribute), "f()" (an operation), "f()p" (a promise operation),
   // "K:v" (a constant) or "@@iterator=f"; statics "+" repeat the
   // constants, and parent "*" makes a namespace object of constants.
-  // Members used on anything else fail as Chrome's do: "Illegal
+  // WebGPU's members fail as Chrome's do on anything else: "Illegal
   // invocation". The WebGPU errors and events, which pages can construct,
   // and GPUCanvasContext, which getContext('webgpu') makes, follow.
   const G = globalThis;
@@ -93,6 +93,7 @@ WebGLVertexArrayObject|WebGLObject||`;
       ? { [name]: class extends Parent { constructor() { illegal(); super(); } } }[name]
       : { [name]: class { constructor() { illegal(); } } }[name];
     const proto = cls.prototype;
+    const native = name.startsWith('WebGL') && list.length ? N.glMembers(name) : {};
     for (const m of list) {
       if (m.startsWith('@@iterator=')) {
         define(proto, Symbol.iterator, proto[m.slice(11)]);
@@ -102,13 +103,13 @@ WebGLVertexArrayObject|WebGLObject||`;
         if (statics === '+') constant(cls, m.slice(0, i), Number(m.slice(i + 1)));
       } else if (m.endsWith('()') || m.endsWith('()p')) {
         const k = m.slice(0, m.indexOf('('));
-        const fn = m.endsWith('p') ? { [k]() { return Promise.reject(new TypeError('Illegal invocation')); } }[k] : { [k]() { invalid(); } }[k];
+        const fn = native[k] ? native[k] : m.endsWith('p') ? { [k]() { return Promise.reject(new TypeError('Illegal invocation')); } }[k] : { [k]() { invalid(); } }[k];
         Object.defineProperty(proto, k, { value: fn, writable: true, enumerable: true, configurable: true });
       } else {
         const k = m.endsWith('=') ? m.slice(0, -1) : m;
         Object.defineProperty(proto, k, {
-          get: { get [k]() { return invalid(); } }.__lookupGetter__(k),
-          set: m.endsWith('=') ? { set [k](v) { invalid(); } }.__lookupSetter__(k) : undefined,
+          get: native['get ' + k] || { get [k]() { return invalid(); } }.__lookupGetter__(k),
+          set: m.endsWith('=') ? native['set ' + k] || { set [k](v) { invalid(); } }.__lookupSetter__(k) : undefined,
           enumerable: true, configurable: true,
         });
       }
@@ -116,6 +117,19 @@ WebGLVertexArrayObject|WebGLObject||`;
     tag(cls, name);
     define(G, name, cls);
     made[name] = cls;
+  }
+  // canvas.js makes contexts with it
+  N.glSetup(Object.fromEntries(Object.entries(made).filter(([k]) => k.startsWith('WebGL'))));
+  N.newGLContext = N.glNew;
+  for (const k of ['WebGL2RenderingContext', 'WebGLRenderingContext']) {
+    if (!made[k]) continue;
+    if (!secure) { delete made[k].prototype.makeXRCompatible; continue; }
+    // there is no headset
+    const { getContextAttributes } = made[k].prototype;
+    made[k].prototype.makeXRCompatible = { async makeXRCompatible() {
+      Reflect.apply(getContextAttributes, this, []);
+      throw new DOMException('An attempt was made to use an object that is not, or is no longer, usable.', 'InvalidStateError');
+    } }.makeXRCompatible;
   }
   if (!secure || typeof DOMException !== 'function') return;
 

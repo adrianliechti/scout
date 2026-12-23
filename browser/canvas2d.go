@@ -20,6 +20,7 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/webgl"
 )
 
 // Canvas objects canvas.js holds as opaque handles.
@@ -34,7 +35,9 @@ type cvSurface struct {
 	cs     *colorSpace // the canvas's color space (nil: srgb)
 	float  bool        // colorType float16
 	opaque bool        // alpha false: the bitmap stays opaque, over black
+	glow   bool        // colors may be greater than their alpha (paint.Glow)
 	stale  bool        // img lags f
+	gl     *glContext  // the WebGL context whose drawing buffer it is (webgl.go); img is what it showed last
 	node   *html.Node  // a canvas element's
 	owner  *Context
 	// version names what the bitmap shows: it changes whenever the bitmap
@@ -70,6 +73,12 @@ type cvClip struct {
 type cvImage struct {
 	cvPix
 	conv map[cvConvKey]cvPix
+	// What it was decoded from, and its pixels before they were multiplied
+	// with alpha (straight). unmultiplied: an ImageBitmap to be used so.
+	encoded      []byte
+	mime         string
+	plain        []byte
+	unmultiplied bool
 }
 
 type cvConvKey struct {
@@ -110,6 +119,9 @@ func cvHost(v js.Value) any {
 // alloc allocates the bitmap on the first drawing; false when there is
 // none (an empty or too large canvas).
 func (s *cvSurface) alloc() bool {
+	if s.gl != nil {
+		return false
+	}
 	if s.img != nil && !s.float || s.f != nil {
 		return true
 	}
@@ -154,23 +166,35 @@ func (s *cvSurface) keepOpaque(r image.Rectangle) {
 	}
 }
 
-func (s *cvSurface) allocated() bool { return s.f != nil || (s.img != nil && !s.float) }
+func (s *cvSurface) allocated() bool { return s.f != nil || (s.img != nil && !s.float) || s.gl != nil }
 
 func (s *cvSurface) resize(w, h int) {
+	if s.gl != nil {
+		if w == s.w && h == s.h {
+			return
+		}
+		s.gl.Resize(w, h)
+	}
 	s.w, s.h, s.img, s.f, s.stale = max(w, 0), max(h, 0), nil, nil, false
 	s.changed()
 }
 
 // pix returns the surface's pixels (not copied).
 func (s *cvSurface) pix() cvPix {
-	if s.float {
-		return cvPix{w: s.w, h: s.h, f: s.f, cs: s.cs}
+	if s.gl != nil {
+		return cvPix{w: s.w, h: s.h, img: s.gl.read(), cs: s.cs, glow: s.glow}
 	}
-	return cvPix{w: s.w, h: s.h, img: s.img, cs: s.cs}
+	if s.float {
+		return cvPix{w: s.w, h: s.h, f: s.f, cs: s.cs, glow: s.glow}
+	}
+	return cvPix{w: s.w, h: s.h, img: s.img, cs: s.cs, glow: s.glow}
 }
 
 // u8 returns the surface's pixels as 8-bit values in its color space.
 func (s *cvSurface) u8() *image.RGBA {
+	if s.gl != nil {
+		return s.gl.read()
+	}
 	if !s.float {
 		return s.img
 	}
@@ -188,10 +212,18 @@ func (s *cvSurface) display() *image.RGBA {
 	if !s.allocated() {
 		return nil
 	}
-	if !s.float && sameSpace(s.cs, spSRGB) {
-		return s.img
+	img := s.img
+	if s.gl != nil {
+		img = s.gl.show()
 	}
-	p := s.pix().in(spSRGB, false)
+	if !s.float && sameSpace(s.cs, spSRGB) {
+		return img
+	}
+	p := s.pix()
+	if s.gl != nil {
+		p = cvPix{w: s.w, h: s.h, img: img, cs: s.cs}
+	}
+	p = p.in(spSRGB, false)
 	if p.f != nil {
 		return floatTo8(p.f, s.w, s.h)
 	}
@@ -729,7 +761,7 @@ func (s *cvSurface) composite(l *cvLayer, st *cvState) {
 				i := ((y-l.r.Min.Y)*lw + x - l.r.Min.X) * 4
 				sc = [4]float32{l.pix[i] * ga, l.pix[i+1] * ga, l.pix[i+2] * ga, l.pix[i+3] * ga}
 			}
-			if sc[3] <= 0 && !unbounded {
+			if sc == ([4]float32{}) && !unbounded {
 				continue
 			}
 			d := row[(x-r.Min.X)*4 : (x-r.Min.X)*4+4]
@@ -1125,7 +1157,49 @@ func decodeCvImage(data []byte, mime string) *cvImage {
 	}
 	p := decodedPix(dec)
 	p.cs = imageColorSpace(data)
-	return newCvImage(p)
+	im := newCvImage(p)
+	if p.f != nil || !p.img.Opaque() {
+		im.encoded, im.mime = data, mime
+	}
+	return im
+}
+
+// straight returns the image's pixels in a color space as they were before
+// they were multiplied with alpha, four bytes each; nil when that makes no
+// difference.
+func (im *cvImage) straight(cs *colorSpace) []byte {
+	if im.empty() || im.f == nil && im.img.Opaque() {
+		return nil
+	}
+	if im.plain == nil && im.encoded != nil {
+		if dec := decodeImage(im.encoded, im.mime); dec != nil {
+			n, ok := dec.(*image.NRGBA)
+			if b := dec.Bounds(); !ok || n.Stride != 4*b.Dx() {
+				n = image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+				for y := range b.Dy() {
+					for x := range b.Dx() {
+						n.Set(x, y, dec.At(b.Min.X+x, b.Min.Y+y))
+					}
+				}
+			}
+			im.plain = n.Pix
+		}
+		im.encoded = nil
+	}
+	if im.plain != nil && sameSpace(im.cs, cs) {
+		return im.plain
+	}
+	out := make([]byte, 4*im.w*im.h)
+	if p := im.in(cs, false); p.f != nil {
+		for i := 0; i+4 <= len(p.f); i += 4 {
+			if a := p.f[i+3]; a > 0 {
+				out[i], out[i+1], out[i+2], out[i+3] = to8(p.f[i]/a), to8(p.f[i+1]/a), to8(p.f[i+2]/a), to8(a)
+			}
+		}
+	} else {
+		webgl.Unpremultiply(out, p.img.Pix)
+	}
+	return out
 }
 
 // srcIn returns a source's pixels in a color space (cached for images).
@@ -1165,6 +1239,7 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 	if !(sw > 0 && sh > 0 && dw > 0 && dh > 0) || !s.alloc() {
 		return
 	}
+	s.glow = s.glow || src.glow && !s.opaque
 	toDevice := st.m.mul(mat6{dw / sw, 0, 0, dh / sh, dx - sx*dw/sw, dy - sy*dh/sh})
 	inv, ok := toDevice.invert()
 	if !ok {
@@ -1210,7 +1285,7 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 
 // copy copies pixels; transparent ones get a bitmap.
 func (p cvPix) copy() cvPix {
-	out := cvPix{w: p.w, h: p.h, cs: p.cs}
+	out := cvPix{w: p.w, h: p.h, cs: p.cs, glow: p.glow}
 	switch {
 	case p.f != nil:
 		out.f = append([]float32(nil), p.f[:p.w*p.h*4]...)
@@ -1272,10 +1347,14 @@ func (c *Context) installCanvas2D(n *js.Object) {
 	// over (transferToImageBitmap()).
 	def("cvTransfer", func(call *js.Call) js.Value {
 		s := c.cvSurfaceArg(call.Arg(0))
-		if s == nil || !s.alloc() {
+		if s == nil || !s.alloc() && s.gl == nil {
 			return js.Null
 		}
 		im := newCvImage(s.pix())
+		if s.gl != nil {
+			s.gl.EndFrame()
+			return c.cvHandle(im)
+		}
 		s.resize(s.w, s.h)
 		return c.cvHandle(im)
 	})

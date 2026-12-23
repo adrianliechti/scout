@@ -616,6 +616,9 @@ func (c *Context) paintImage(n *html.Node) image.Image {
 	if isHTMLTag(n, "canvas") {
 		if s := c.lyState().cvSurfaces.get(n); s != nil {
 			if bitmap := s.display(); bitmap != nil {
+				if s.glow && glows(bitmap.Pix) {
+					return paint.Glow{RGBA: bitmap}
+				}
 				return bitmap
 			}
 		}

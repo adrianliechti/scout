@@ -24,6 +24,8 @@ type Page struct {
 	ID               string
 	BrowserContextID string
 
+	gl glAgent // its WebGL contexts
+
 	nextNavTiming  *navTiming          // for the next document's context (perf_nav.go)
 	nextIsolated   bool                // the next frame document is cross-origin isolated (window_surface.go)
 	nextController *swVersion          // the service worker of the next frame document (frames.go)

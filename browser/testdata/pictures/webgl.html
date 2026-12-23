@@ -1,0 +1,142 @@
+<!doctype html>
+<html data-size=800x480 data-differ=700>
+<title>WebGL 1: a scene in each canvas</title>
+<style>body { margin: 0; background: #eee } canvas { display: block; float: left }</style>
+<body>
+<script>
+const scene = (draw, attrs) => {
+  const c = document.createElement('canvas');
+  c.width = 80; c.height = 80;
+  document.body.append(c);
+  const gl = c.getContext('webgl', attrs);
+  try { draw(gl); } catch (e) { console.error(scenes, e.stack || e); }
+  const err = gl.getError();
+  if (err) console.error('scene ' + scenes + ': error ' + err);
+  if (scenes++ % 4) { // most as a 2D canvas: there may be 16 contexts
+    const d = document.createElement('canvas');
+    d.width = 80; d.height = 80;
+    d.getContext('2d').drawImage(c, 0, 0);
+    c.replaceWith(d);
+    gl.getExtension('WEBGL_lose_context').loseContext();
+  }
+};
+let scenes = 0;
+const program = (gl, vs, fs) => {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const x = gl.createShader(t);
+    gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x);
+    if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(scenes, gl.getShaderInfoLog(x));
+  }
+  gl.bindAttribLocation(p, 0, 'p');
+  gl.linkProgram(p); gl.useProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(scenes, gl.getProgramInfoLog(p));
+  p.u = (n) => gl.getUniformLocation(p, n);
+  return p;
+};
+const attrib = (gl, i, size, data, type = gl.FLOAT, norm = false) => {
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, data instanceof Array ? new Float32Array(data) : data, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(i);
+  gl.vertexAttribPointer(i, size, type, norm, 0, 0);
+};
+const QUAD = [-1, -1, 1, -1, -1, 1, 1, 1];
+const plain = 'attribute vec4 p; void main() { gl_Position = p; }';
+const uv = 'attribute vec4 p; varying vec2 v; void main() { gl_Position = p; v = p.xy * .5 + .5; }';
+const flat = 'precision mediump float; uniform vec4 c; void main() { gl_FragColor = c; }';
+const colored = 'attribute vec4 p; attribute vec4 c; varying vec4 v; void main() { gl_Position = p; v = c; }';
+const passing = 'precision mediump float; varying vec4 v; void main() { gl_FragColor = v; }';
+const tex2 = 'precision mediump float; varying vec2 v; uniform sampler2D t; void main() { gl_FragColor = texture2D(t, v); }';
+const texture = (gl, w, h, data, o = {}) => {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, o.format || gl.RGBA, w, h, 0, o.format || gl.RGBA, o.type || gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, o.min || gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, o.mag || gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, o.s || gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, o.t || o.s || gl.CLAMP_TO_EDGE);
+  return t;
+};
+const dots = (w, h, f) => { const d = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) d.set(f(i % w, i / w | 0), i * 4); return d; };
+const four = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128]);
+const rainbow = [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1];
+
+// colours between corners
+scene((gl) => { program(gl, colored, passing); attrib(gl, 0, 2, [-.9, -.8, .9, -.6, 0, .9]); attrib(gl, 1, 4, rainbow.slice(0, 12)); gl.drawArrays(gl.TRIANGLES, 0, 3); });
+// without antialiasing, without alpha
+scene((gl) => { program(gl, colored, passing); gl.clearColor(1, 1, 1, .5); gl.clear(gl.COLOR_BUFFER_BIT); attrib(gl, 0, 2, [-.9, -.8, .9, -.6, 0, .9]); attrib(gl, 1, 4, new Uint8Array(rainbow.map((x) => x * 200)), gl.UNSIGNED_BYTE, true); gl.drawArrays(gl.TRIANGLES, 0, 3); }, { antialias: false, alpha: false });
+// perspective
+scene((gl) => { program(gl, colored, passing); attrib(gl, 0, 4, [-1, -1, 0, 1, 1, -1, 0, 1, -3, 3, 0, 5, 3, 3, 0, 5]); attrib(gl, 1, 4, rainbow); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// clipped at the near plane and behind the eye
+scene((gl) => { program(gl, colored, passing); attrib(gl, 0, 4, [-1, -1, -2, 1, 1, -1, 0, 1, 0, 1, 0, 1, -1, 1, 0, 1, 1, 1, 0, 1, 0, -3, 0, -1]); attrib(gl, 1, 4, [...rainbow, 1, 0, 1, 1, 0, 1, 1, 1]); gl.drawArrays(gl.TRIANGLES, 0, 6); });
+// depth
+scene((gl) => { const p = program(gl, plain, flat); gl.enable(gl.DEPTH_TEST); attrib(gl, 0, 3, [-.9, -.9, .5, .9, -.9, -.5, .9, .9, 0, -.9, .5, 0, .9, .5, 0, 0, -.9, 0]); gl.uniform4f(p.u('c'), 1, .5, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.uniform4f(p.u('c'), 0, .5, 1, 1); gl.drawArrays(gl.TRIANGLES, 3, 3); });
+// depth range, functions and no depth writes
+scene((gl) => { const p = program(gl, plain, flat); gl.enable(gl.DEPTH_TEST); attrib(gl, 0, 3, [-.9, -.9, .5, .9, -.9, -.5, .9, .9, 0, -.9, .5, 0, .9, .5, 0, 0, -.9, 0]); gl.depthRange(.2, .6); gl.uniform4f(p.u('c'), 1, .5, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthRange(0, 1); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.uniform4f(p.u('c'), 0, .5, 1, 1); gl.drawArrays(gl.TRIANGLES, 3, 3); gl.depthFunc(gl.NOTEQUAL); gl.uniform4f(p.u('c'), 0, .5, .2, 1); gl.scissor(0, 0, 40, 40); gl.enable(gl.SCISSOR_TEST); gl.drawArrays(gl.TRIANGLES, 3, 3); });
+// culling
+scene((gl) => { const p = program(gl, plain, flat); gl.enable(gl.CULL_FACE); attrib(gl, 0, 2, [-.9, -.9, 0, -.9, -.4, 0, .1, -.9, .5, 0, .9, -.9, -.9, .1, 0, .1, -.4, .9, .1, .1, .5, .9, .9, .1]); gl.uniform4f(p.u('c'), 1, 0, .5, 1); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.cullFace(gl.FRONT); gl.frontFace(gl.CW); gl.uniform4f(p.u('c'), 0, 0, .5, 1); gl.drawArrays(gl.TRIANGLES, 6, 6); });
+// blending
+for (const [s, d, eq] of [['SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA'], ['ONE', 'ONE'], ['DST_COLOR', 'ZERO'], ['ONE', 'ONE', 'FUNC_REVERSE_SUBTRACT'], ['SRC_ALPHA_SATURATE', 'ONE'], ['CONSTANT_COLOR', 'ONE_MINUS_CONSTANT_COLOR']]) {
+  scene((gl) => { const p = program(gl, colored, passing); gl.clearColor(.2, .4, .6, .8); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendColor(.7, .5, .3, .6); gl.blendFunc(gl[s], gl[d]); if (eq) gl.blendEquation(gl[eq]); attrib(gl, 0, 2, [-.8, -.8, .8, -.8, -.8, .8, .8, .8]); attrib(gl, 1, 4, [1, .2, 0, .9, 0, 1, .2, .1, .2, 0, 1, .5, 1, 1, 1, 1]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+}
+// color mask, scissor and clear
+scene((gl) => { gl.enable(gl.SCISSOR_TEST); for (let i = 0; i < 16; i++) { gl.scissor(i % 4 * 20 + 1, (i >> 2) * 20 + 2, 17, 15); gl.colorMask(!!(i & 1), !!(i & 2), !!(i & 4), true); gl.clearColor(1, .8, .6, i & 8 ? 1 : .5); gl.clear(gl.COLOR_BUFFER_BIT); } });
+// stencil: a hole, then its border
+scene((gl) => { const p = program(gl, plain, flat); attrib(gl, 0, 2, [-.5, -.5, .7, -.3, 0, .7, ...QUAD]); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.colorMask(false, false, false, false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.colorMask(true, true, true, true); gl.stencilFunc(gl.NOTEQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.uniform4f(p.u('c'), .3, .7, .3, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 3, 4); }, { stencil: true });
+// points
+scene((gl) => { program(gl, 'attribute vec4 p; void main() { gl_Position = vec4(p.xy, 0, 1); gl_PointSize = p.z; }', 'precision mediump float; void main() { vec2 q = gl_PointCoord - .5; if (dot(q, q) > .25) discard; gl_FragColor = vec4(gl_PointCoord, 1, 1); }'); attrib(gl, 0, 3, [-.6, -.6, 10, 0, 0, 30, .6, .6, 21, -.9, .8, 40, .7, -.7, 3]); gl.drawArrays(gl.POINTS, 0, 5); }, { antialias: false });
+// lines
+for (const antialias of [false, true]) scene((gl) => { const p = program(gl, plain, flat); gl.uniform4f(p.u('c'), 0, 0, 0, 1); const l = []; for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6 + .1; l.push(.2 * Math.cos(a), .2 * Math.sin(a), .9 * Math.cos(a), .9 * Math.sin(a)); } attrib(gl, 0, 2, [...l, -.95, -.95, .95, -.95, .95, .95, -.95, .95]); gl.drawArrays(gl.LINES, 0, 24); gl.drawArrays(gl.LINE_LOOP, 24, 4); }, { antialias });
+// indices, a fan
+scene((gl) => { program(gl, colored, passing); const v = [0, 0], c = [1, 1, 1, 1]; for (let i = 0; i <= 8; i++) { v.push(Math.cos(i * Math.PI / 4) * .9, Math.sin(i * Math.PI / 4) * .9); c.push(i & 1, i >> 1 & 1, i >> 2 & 1, 1); } attrib(gl, 0, 2, v); attrib(gl, 1, 4, c); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([9, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), gl.STATIC_DRAW); gl.drawElements(gl.TRIANGLE_FAN, 10, gl.UNSIGNED_SHORT, 4); });
+// textures: filters and wrapping
+scene((gl) => { program(gl, uv, tex2); texture(gl, 2, 2, four); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+scene((gl) => { program(gl, uv, tex2); texture(gl, 2, 2, four, { mag: gl.LINEAR }); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+scene((gl) => { program(gl, uv, tex2.replace(', v)', ', v * 3. - 1.)')); texture(gl, 2, 2, four, { mag: gl.LINEAR, s: gl.REPEAT, t: gl.MIRRORED_REPEAT }); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// mipmaps on a plane into the distance
+for (const min of ['LINEAR_MIPMAP_LINEAR', 'NEAREST_MIPMAP_NEAREST', 'LINEAR']) {
+  scene((gl) => { program(gl, 'attribute vec4 p; attribute vec2 c; varying vec2 v; void main() { gl_Position = p; v = c; }', tex2); texture(gl, 64, 64, dots(64, 64, (x, y) => (x >> 3 ^ y >> 3) & 1 ? [255, 255, 255, 255] : [x * 4, y * 4, 0, 255]), { min: gl[min], mag: gl.LINEAR, s: gl.REPEAT }); gl.generateMipmap(gl.TEXTURE_2D); attrib(gl, 0, 4, [-1, -1, 0, 1, 1, -1, 0, 1, -6, 4, 0, 6, 6, 4, 0, 6]); attrib(gl, 1, 2, [0, 0, 2, 0, -5, 12, 7, 12]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+}
+// formats
+for (const [format, type, data] of [['ALPHA', 'UNSIGNED_BYTE', [255, 128, 64, 0]], ['LUMINANCE', 'UNSIGNED_BYTE', [255, 128, 64, 0]], ['LUMINANCE_ALPHA', 'UNSIGNED_BYTE', [255, 128, 128, 255, 255, 64, 0, 192]], ['RGB', 'UNSIGNED_SHORT_5_6_5', [0xf800, 0x07e0, 0x001f, 0x7bef]], ['RGBA', 'UNSIGNED_SHORT_4_4_4_4', [0xf00f, 0x0f0f, 0x00f8, 0x7777]], ['RGBA', 'UNSIGNED_SHORT_5_5_5_1', [0xf801, 0x07c1, 0x003e, 0x7bdf]]]) {
+  scene((gl) => { program(gl, uv, tex2); texture(gl, 2, 2, new (type === 'UNSIGNED_BYTE' ? Uint8Array : Uint16Array)(data), { format: gl[format], type: gl[type] }); attrib(gl, 0, 2, QUAD); gl.clearColor(1, .5, .5, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+}
+// a canvas as a texture, flipped and premultiplied
+for (const [flip, pre] of [[0, 0], [1, 1]]) scene((gl) => {
+  const c = document.createElement('canvas'); c.width = c.height = 16; const d = c.getContext('2d'); d.fillStyle = 'rgba(255, 0, 0, .5)'; d.fillRect(2, 2, 9, 5); d.fillStyle = '#04f'; d.fillRect(8, 9, 8, 7);
+  program(gl, uv, tex2); texture(gl, 1, 1, null); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+});
+// a cube map, seen from inside
+scene((gl) => { program(gl, uv, 'precision mediump float; varying vec2 v; uniform samplerCube t; void main() { vec2 a = v * vec2(6.283, 3.1416); gl_FragColor = textureCube(t, vec3(sin(a.y) * cos(a.x), cos(a.y), sin(a.y) * sin(a.x))); }'); gl.bindTexture(gl.TEXTURE_CUBE_MAP, gl.createTexture()); for (let i = 0; i < 6; i++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, dots(4, 4, (x, y) => [i & 1 ? x * 80 : 255, i & 2 ? y * 80 : 100, i & 4 ? 255 : 0, 255])); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// a framebuffer with depth, shown as a texture
+scene((gl) => {
+  const t = texture(gl, 32, 32, null, { mag: gl.LINEAR }), f = gl.createFramebuffer(), r = gl.createRenderbuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 32, 32); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r);
+  gl.viewport(0, 0, 32, 32); gl.enable(gl.DEPTH_TEST); gl.clearColor(.9, .9, .3, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  program(gl, colored, passing); attrib(gl, 0, 3, [-.9, -.9, .5, .9, -.9, -.5, .9, .9, 0, -.9, .5, 0, .9, .5, 0, 0, -.9, 0]); attrib(gl, 1, 4, [...rainbow, .5, 0, 0, 1, 0, .5, .5, 1]); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, 80, 80); gl.disable(gl.DEPTH_TEST); gl.disableVertexAttribArray(1);
+  program(gl, uv, tex2); attrib(gl, 0, 2, [-.9, -.9, .9, -.7, -.7, .9, .9, .9]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+});
+// copies of what was drawn
+scene((gl) => { program(gl, colored, passing); attrib(gl, 0, 2, QUAD); attrib(gl, 1, 4, rainbow); gl.viewport(0, 0, 40, 40); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); texture(gl, 1, 1, null); gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 10, 10, 32, 32, 0); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 8, 8, 0, 0, 8, 8); gl.disableVertexAttribArray(1); program(gl, uv, tex2); gl.viewport(40, 40, 40, 40); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// polygon offset
+scene((gl) => { const p = program(gl, plain, flat); gl.enable(gl.DEPTH_TEST); attrib(gl, 0, 3, [-1, -1, 0, 1, -1, .5, 0, 1, .2]); gl.uniform4f(p.u('c'), 1, 0, 0, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.POLYGON_OFFSET_FILL); gl.uniform4f(p.u('c'), 0, .6, 0, 1); gl.polygonOffset(1, 1); gl.viewport(0, 0, 80, 40); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.viewport(0, 0, 80, 80); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 40, 80, 40); gl.polygonOffset(-1, -1); gl.uniform4f(p.u('c'), 0, 0, .9, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); });
+// instances
+scene((gl) => { const e = gl.getExtension('ANGLE_instanced_arrays'); program(gl, 'attribute vec4 p; attribute vec3 o; attribute vec4 c; varying vec4 v; void main() { gl_Position = vec4(p.xy * o.z + o.xy, 0, 1); v = c; }', passing); attrib(gl, 0, 2, [-1, -1, 1, -1, 0, 1]); const o = [], c = []; for (let i = 0; i < 9; i++) o.push((i % 3 - 1) * .6, ((i / 3 | 0) - 1) * .6, .1 + i * .03); for (let i = 0; i < 5; i++) c.push(i / 5, 1 - i / 5, .5, 1); const g = gl.getProgramParameter(gl.getParameter(gl.CURRENT_PROGRAM), gl.ACTIVE_ATTRIBUTES); const at = (n) => gl.getAttribLocation(gl.getParameter(gl.CURRENT_PROGRAM), n); attrib(gl, at('o'), 3, o); e.vertexAttribDivisorANGLE(at('o'), 1); attrib(gl, at('c'), 4, c); e.vertexAttribDivisorANGLE(at('c'), 2); e.drawArraysInstancedANGLE(gl.TRIANGLES, 0, 3, 9); });
+// lighting: a sphere of normals, with derivatives for the edge
+scene((gl) => { gl.getExtension('OES_standard_derivatives'); program(gl, uv, '#extension GL_OES_standard_derivatives : enable\nprecision highp float; varying vec2 v; void main() { vec2 q = v * 2. - 1.; float r = dot(q, q); float a = 1. - smoothstep(.8 - fwidth(r), .8, r); vec3 n = vec3(q, sqrt(max(0., .8 - r))); vec3 l = normalize(vec3(.4, .7, .6)); float d = max(0., dot(normalize(n), l)); float s = pow(max(0., reflect(-l, normalize(n)).z), 20.); gl_FragColor = vec4((vec3(.1, .2, .5) + d * vec3(.6, .5, .2) + s) * a, a); }'); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// loops, arrays, matrices
+scene((gl) => { const p = program(gl, uv, 'precision highp float; varying vec2 v; uniform vec3 b[4]; uniform mat3 m; float field(vec2 q) { float s = 0.; for (int i = 0; i < 4; i++) { vec2 d = q - b[i].xy; s += b[i].z / dot(d, d); } return s; } void main() { vec3 q = m * vec3(v, 1.); float f = field(q.xy); gl_FragColor = f > 1. ? vec4(f * .3, .4, 1. - f * .2, 1.) : vec4(fract(f * 6.), 0., .2, 1.); }'); gl.uniform3fv(p.u('b'), [.3, .3, .02, .7, .4, .03, .5, .8, .01, .2, .7, .015]); gl.uniformMatrix3fv(p.u('m'), false, [.9, .2, 0, -.2, .9, 0, .1, 0, 1]); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// the bits of noise functions
+scene((gl) => { program(gl, uv, 'precision highp float; varying vec2 v; vec3 mod289(vec3 x) { return x - floor(x * (1. / 289.)) * 289.; } vec2 mod289(vec2 x) { return x - floor(x * (1. / 289.)) * 289.; } vec3 permute(vec3 x) { return mod289(((x * 34.) + 1.) * x); } float snoise(vec2 v) { const vec4 C = vec4(.211324865405187, .366025403784439, -.577350269189626, .024390243902439); vec2 i = floor(v + dot(v, C.yy)); vec2 x0 = v - i + dot(i, C.xx); vec2 i1 = x0.x > x0.y ? vec2(1., 0.) : vec2(0., 1.); vec4 x12 = x0.xyxy + C.xxzz; x12.xy -= i1; i = mod289(i); vec3 p = permute(permute(i.y + vec3(0., i1.y, 1.)) + i.x + vec3(0., i1.x, 1.)); vec3 m = max(.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.); m = m * m; m = m * m; vec3 x = 2. * fract(p * C.www) - 1.; vec3 h = abs(x) - .5; vec3 a0 = x - floor(x + .5); m *= 1.79284291400159 - .85373472095314 * (a0 * a0 + h * h); vec3 g; g.x = a0.x * x0.x + h.x * x0.y; g.yz = a0.yz * x12.xz + h.yz * x12.yw; return 130. * dot(m, g); } void main() { float n = .5 + .5 * snoise(v * 6.); n += .25 * snoise(v * 13.); gl_FragColor = vec4(n, n * n, sqrt(abs(n)), 1.); }'); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// colours that were not premultiplied
+scene((gl) => { program(gl, uv, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(v, 1., v.x); }'); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }, { premultipliedAlpha: false });
+// colours over their alpha
+scene((gl) => { program(gl, uv, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(v.y, .5, 0., v.x); }'); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// float textures, linearly
+scene((gl) => { gl.getExtension('OES_texture_float'); gl.getExtension('OES_texture_float_linear'); program(gl, uv, tex2.replace('texture2D(t, v)', 'texture2D(t, v) * .1')); texture(gl, 2, 2, new Float32Array([10, 0, 0, 10, 0, 20, 0, 10, 0, 0, 30, 10, -5, 5, 10, 10]), { type: gl.FLOAT, mag: gl.LINEAR }); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+// sample coverage
+scene((gl) => { program(gl, uv, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(1., 0., 0., v.x); }'); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); attrib(gl, 0, 2, QUAD); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); });
+</script>

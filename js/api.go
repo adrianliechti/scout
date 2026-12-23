@@ -316,14 +316,27 @@ func (re *Realm) NewSharedArrayBuffer(data []byte) *Object {
 
 // NewUint8Array creates a Uint8Array over a new ArrayBuffer backed by data
 // (no copy).
-func (re *Realm) NewUint8Array(data []byte) *Object {
+func (re *Realm) NewUint8Array(data []byte) *Object { return re.newTypedArray(taUint8, data) }
+
+// NewTypedArray creates a typed array of the kind a constructor name says
+// ("Float32Array"), over a new ArrayBuffer backed by data (no copy). It
+// returns nil for other names.
+func (re *Realm) NewTypedArray(name string, data []byte) *Object {
+	k := slices.Index(taNames[:], name)
+	if k < 0 {
+		return nil
+	}
+	return re.newTypedArray(taKind(k), data)
+}
+
+func (re *Realm) newTypedArray(k taKind, data []byte) *Object {
 	r := re.rt
 	prev := r.realm
 	r.realm = re.in()
 	defer func() { r.realm = prev }()
 	r.need(lazyTyped)
 	buf := re.NewArrayBuffer(data)
-	return r.newTypedArrayObject(taUint8, r.typedArrayProtos[taUint8], buf, 0, len(data), false)
+	return r.newTypedArrayObject(k, r.typedArrayProtos[k], buf, 0, len(data)/taSizes[k], false)
 }
 
 // Constructor returns the constructor of a host class in this realm.

@@ -19,6 +19,7 @@ import (
 // ArrayBuffers) that are copied between the runtimes here.
 
 type workerState struct {
+	gl       glAgent // its WebGL contexts
 	id       int64
 	page     *Page
 	owner    *Context   // the realm that created the Worker object

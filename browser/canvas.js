@@ -3,11 +3,9 @@
   // The 2D context: state, paths and argument checks live here; the bitmap
   // and the drawing model (paint, shadows, compositing, clipping, images,
   // pixel access) are in canvas2d.go, reached through the N.cv* natives;
-  // fonts, text metrics and text drawing in canvas_text.go. There is no
-  // GPU: a WebGL context cannot be made (getContext fires
-  // webglcontextcreationerror and returns null, as Chrome does without a
-  // usable GPU), WebGPU has no adapter (gpu.js has the interfaces), and
-  // bitmaprenderer shows ImageBitmaps.
+  // fonts, text metrics and text drawing in canvas_text.go. The WebGL
+  // contexts are made in webgl.go; WebGPU has no adapter (gpu.js has the
+  // interfaces of both), and bitmaprenderer shows ImageBitmaps.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -934,10 +932,10 @@
   };
   const MIME = (type) => (String(type).toLowerCase() === 'image/jpeg' ? 'image/jpeg' : 'image/png');
 
-  // ---------------------------------------------------------------- no GPU
-  // WebGLContextEvent; noGPU fires the webglcontextcreationerror a canvas
-  // gets when no WebGL context can be made, with Chrome's message when it
-  // has no usable GPU.
+  // ---------------------------------------------------------------- WebGL
+  // The contexts are gpu.js's and webgl.go's. noGPU fires the
+  // webglcontextcreationerror a canvas gets when none can be made, with
+  // Chrome's message when it has no usable GPU.
   const NO_GPU = 'Could not create a WebGL context, VENDOR = 0xffff, DEVICE = 0xffff, Sandboxed = no, Optimus = no, AMD switchable = no, Reset notification strategy = 0x0000, ErrorMessage = BindToCurrentSequence failed: .';
   class WebGLContextEvent extends Event {
     #statusMessage;
@@ -950,9 +948,45 @@
     get statusMessage() { return this.#statusMessage; }
   }
   tag(WebGLContextEvent, 'WebGLContextEvent');
-  const noGPU = (canvas, message = NO_GPU) => {
-    const ev = new WebGLContextEvent('webglcontextcreationerror', { cancelable: true, statusMessage: message });
+  const fireGL = (canvas, type, statusMessage) => {
+    const ev = new WebGLContextEvent(type, { cancelable: true, statusMessage });
     if (N.dispatchTrusted) N.dispatchTrusted(canvas, ev); else canvas.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  const noGPU = (canvas, message = NO_GPU) => { fireGL(canvas, 'webglcontextcreationerror', message); };
+  const glSettings = (o, where) => {
+    const r = { alpha: true, antialias: true, depth: true, desynchronized: false, failIfMajorPerformanceCaveat: false, powerPreference: 'default',
+      premultipliedAlpha: true, preserveDrawingBuffer: false, stencil: false, xrCompatible: false };
+    if (!isObject(o)) return r;
+    for (const k of Object.keys(r)) {
+      const v = o[k];
+      if (v === undefined) continue;
+      if (k !== 'powerPreference') { r[k] = !!v; continue; }
+      const str = String(v);
+      if (!['default', 'low-power', 'high-performance'].includes(str)) throw new TypeError(`${where}: Failed to read the 'powerPreference' property from 'CanvasContextCreationAttributesModule': The provided value '${str}' is not a valid enum value of type CanvasPowerPreference.`);
+      r[k] = str;
+    }
+    return r;
+  };
+  // glSource finds the pixels of what texImage2D gets, for webgl.go:
+  // undefined for no image; ['data', …] for an ImageData; [reason] for one
+  // without pixels to give; else what canvas2d.go reads them from, and
+  // whether it is an ImageBitmap.
+  const glSource = (v) => {
+    if (ImageData && v instanceof ImageData) return ['data', v.data, v.width, v.height, v.colorSpace, v.pixelFormat === 'rgba-float16'];
+    if (!isImageSource(v)) return undefined;
+    if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || closedFrame(v)) return ['The source data has been detached.'];
+    if (isElement(v, 'HTMLVideoElement')) return ['no video'];
+    if (isElement(v, 'HTMLImageElement') && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return ['no image'];
+    if ((isElement(v, 'HTMLCanvasElement') || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return ['no canvas'];
+    return [sourceOf(v), BITMAPS.has(v)];
+  };
+  // newGL makes a context of a canvas, or fires the error and returns null.
+  const newGL = (canvas, surface, id, options, where) => {
+    const settings = glSettings(options, where);
+    const ctx = N.newGLContext(canvas, surface, id === 'webgl2', settings, glSource, fireGL);
+    if (!ctx) noGPU(canvas);
+    return ctx;
   };
 
   // ImageBitmapRenderingContext shows ImageBitmaps: the canvas's bitmap
@@ -1008,9 +1042,12 @@
       if (!OFFSCREEN_IDS.includes(id)) throw new TypeError(`Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '${id}' is not a valid enum value of type OffscreenRenderingContextType.`);
       if (s.detached) throw domErr("Failed to execute 'getContext' on 'OffscreenCanvas': OffscreenCanvas object is detached.", 'InvalidStateError');
       if (s.kind === null) {
-        if (id === 'webgl' || id === 'webgl2') { noGPU(this); return null; }
         if (id === 'webgpu' && !N.gpuCanvasContext) return null;
-        if (id === '2d') s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'"));
+        if (id === 'webgl' || id === 'webgl2') {
+          const ctx = newGL(this, s.surface, id, options, "Failed to execute 'getContext' on 'OffscreenCanvas'");
+          if (!ctx) return null;
+          s.context = ctx;
+        } else if (id === '2d') s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'"));
         else if (id === 'bitmaprenderer') s.context = newBitmapRenderer(this, s.surface);
         else s.context = N.gpuCanvasContext(this);
         s.kind = id;
@@ -1131,7 +1168,7 @@
     if (o.resizeWidth !== undefined && o.resizeHeight !== undefined) { ow = o.resizeWidth; oh = o.resizeHeight; }
     else if (o.resizeWidth !== undefined) { ow = o.resizeWidth; oh = Math.ceil(sh * o.resizeWidth / sw); }
     else if (o.resizeHeight !== undefined) { oh = o.resizeHeight; ow = Math.ceil(sw * o.resizeHeight / sh); }
-    const handle = N.cvBitmap(src, x, y, sw, sh, ow, oh, o.imageOrientation === 'flipY', o.resizeQuality !== 'pixelated');
+    const handle = N.cvBitmap(src, x, y, sw, sh, ow, oh, o.imageOrientation === 'flipY', o.resizeQuality !== 'pixelated', o.premultiplyAlpha === 'none');
     return handle ? newBitmap(handle, ow, oh) : null;
   };
   const inTask = (fn) => new Promise((resolve, reject) => {
@@ -1222,12 +1259,17 @@
     method('getContext', function (contextId, options = undefined) {
       need(arguments, 1, 'getContext', 'HTMLCanvasElement');
       const s = elState(this);
-      const id = String(contextId);
+      const name = String(contextId);
+      const id = name === 'experimental-webgl' ? 'webgl' : name;
       if (s.offscreen) throw domErr("Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
-      const webgl = id === 'webgl' || id === 'experimental-webgl' || id === 'webgl2';
+      const webgl = id === 'webgl' || id === 'webgl2';
       if (s.kind === null) {
-        if (webgl) { noGPU(this); return null; }
-        if (id === '2d') {
+        if (webgl) {
+          const surface = N.cvNew(this, this.width, this.height);
+          const ctx = newGL(this, surface, id, options, "Failed to execute 'getContext' on 'HTMLCanvasElement'");
+          if (!ctx) return null;
+          s.surface = surface; s.context = ctx;
+        } else if (id === '2d') {
           const settings = ctxSettings(options, "Failed to execute 'getContext' on 'HTMLCanvasElement'");
           s.surface = N.cvNew(this, this.width, this.height);
           s.context = newContext(CanvasRenderingContext2D, this, s.surface, settings);
