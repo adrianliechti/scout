@@ -37,9 +37,11 @@ type cvSurface struct {
 	opaque bool        // alpha false: the bitmap stays opaque, over black
 	glow   bool        // colors may be greater than their alpha (paint.Glow)
 	stale  bool        // img lags f
-	gl     *glContext  // the WebGL context whose drawing buffer it is (webgl.go); img is what it showed last
-	node   *html.Node  // a canvas element's
-	owner  *Context
+	// tainted: something of another origin was drawn on it (cvPix)
+	tainted bool
+	gl      *glContext // the WebGL context whose drawing buffer it is (webgl.go); img is what it showed last
+	node    *html.Node // a canvas element's
+	owner   *Context
 	// version names what the bitmap shows: it changes whenever the bitmap
 	// does (changed), so that a window repaints a canvas only then
 	version uint64
@@ -220,9 +222,9 @@ func (s *cvSurface) pix() cvPix {
 		return cvPix{w: s.w, h: s.h, img: s.gl.read(), cs: s.cs, glow: s.glow}
 	}
 	if s.float {
-		return cvPix{w: s.w, h: s.h, f: s.f, cs: s.cs, glow: s.glow}
+		return cvPix{w: s.w, h: s.h, f: s.f, cs: s.cs, glow: s.glow, tainted: s.tainted}
 	}
-	return cvPix{w: s.w, h: s.h, img: s.img, cs: s.cs, glow: s.glow}
+	return cvPix{w: s.w, h: s.h, img: s.img, cs: s.cs, glow: s.glow, tainted: s.tainted}
 }
 
 // u8 returns the surface's pixels as 8-bit values in its color space.
@@ -1175,9 +1177,36 @@ func (c *Context) cvSource(v js.Value) (src cvPix, im *cvImage, ok bool) {
 		if im == nil {
 			return cvPix{}, nil, false
 		}
-		return im.cvPix, im, true
+		src := im.cvPix
+		src.tainted = st.tainted
+		return src, im, true
 	}
 	return cvPix{}, nil, false
+}
+
+// cvTainted tells whether scripts may not read the pixels of a source, or
+// of a canvas element or its surface.
+func (c *Context) cvTainted(v js.Value) bool {
+	switch x := cvHost(v).(type) {
+	case *cvSurface:
+		return x.tainted
+	case *cvImage:
+		return x.tainted
+	}
+	n := c.nodeArg(v)
+	if n == nil {
+		return false
+	}
+	owner := c.nodeHome(n)
+	if owner == nil {
+		owner = c
+	}
+	if isHTMLTag(n, "canvas") {
+		s := owner.lyState().cvSurfaces.get(n)
+		return s != nil && s.tainted
+	}
+	st := owner.hstate().img.get(n)
+	return st != nil && st.tainted
 }
 
 // decodeCvImage decodes an image for drawing, in the color space of its
@@ -1320,7 +1349,7 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 
 // copy copies pixels; transparent ones get a bitmap.
 func (p cvPix) copy() cvPix {
-	out := cvPix{w: p.w, h: p.h, cs: p.cs, glow: p.glow}
+	out := cvPix{w: p.w, h: p.h, cs: p.cs, glow: p.glow, tainted: p.tainted}
 	switch {
 	case p.f != nil:
 		out.f = append([]float32(nil), p.f[:p.w*p.h*4]...)
@@ -1387,15 +1416,27 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		}
 		im := newCvImage(s.pix())
 		if s.gl != nil {
-			s.gl.EndFrame()
+			s.gl.TakeFrame()
 			return c.cvHandle(im)
 		}
 		s.resize(s.w, s.h)
 		return c.cvHandle(im)
 	})
+	// cvResize(surface, w, h, keep) clears a surface, for another size; it
+	// may be read again unless keep.
 	def("cvResize", func(call *js.Call) js.Value {
 		if s := c.cvSurfaceArg(call.Arg(0)); s != nil {
 			s.resize(int(toInt(call.Arg(1))), int(toInt(call.Arg(2))))
+			s.tainted = s.tainted && call.Bool(3)
+		}
+		return js.Undefined
+	})
+	// cvTainted(source) tells whether scripts may not read its pixels, and
+	// cvTaint(surface, source) makes a surface so if the source is.
+	def("cvTainted", func(call *js.Call) js.Value { return js.Bool(c.cvTainted(call.Arg(0))) })
+	def("cvTaint", func(call *js.Call) js.Value {
+		if s := c.cvSurfaceArg(call.Arg(0)); s != nil && c.cvTainted(call.Arg(1)) {
+			s.tainted = true
 		}
 		return js.Undefined
 	})
@@ -1524,9 +1565,10 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		if dh < 0 {
 			dy, dh = dy+dh, -dh
 		}
-		if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+		if sw == 0 || sh == 0 || dw == 0 || dh == 0 || sx >= float64(src.w) || sy >= float64(src.h) || sx+sw <= 0 || sy+sh <= 0 {
 			return js.True
 		}
+		s.tainted = s.tainted || src.tainted
 		if src.img != nil && src.img == s.img || len(src.f) > 0 && len(s.f) > 0 && &src.f[0] == &s.f[0] {
 			src = src.copy() // drawing a canvas onto itself
 		}

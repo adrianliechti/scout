@@ -492,12 +492,18 @@
     return im === undefined ? v : im;
   };
   const closedFrame = (v) => frameImage(v) === null;
+  // An image of another origin taints what it is drawn on: scripts can show
+  // it, but not read it.
+  const checkClean = (v, what, why = 'Tainted canvases may not be exported.') => {
+    if (N.cvTainted(v)) throw domErr(`Failed to execute ${what}: ${why}`, 'SecurityError');
+  };
   // For VideoFrame (media.js): the handle of an image source's pixels;
   // 'type' for what isn't one, 'unusable' for one without pixels to give.
   N.imageSourceFor = (v) => {
     if (!isImageSource(v)) return 'type';
     if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || (OFFSCREEN.has(v) && OFFSCREEN.get(v).detached)) return 'unusable';
     if ((isElement(v, 'HTMLCanvasElement') || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return 'unusable';
+    if (N.cvTainted(sourceOf(v))) return 'tainted';
     if (isElement(v, 'HTMLVideoElement')) return 'unusable';
     if (isElement(v, 'HTMLImageElement') && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return 'unusable';
     return sourceOf(v);
@@ -552,7 +558,7 @@
         get: styleGetter('fillStyle'),
         set(v) {
           const ctx = ctxOf(this), st = ctx.state;
-          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.fillStyle = v; return; }
+          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.fillStyle = v; if (PATTERNS.has(v)) N.cvTaint(ctx.surface, PATTERNS.get(v).image); return; }
           const c = ctxColor(ctx, v);
           if (c !== null) st.fillStyle = c;
         },
@@ -561,7 +567,7 @@
         get: styleGetter('strokeStyle'),
         set(v) {
           const ctx = ctxOf(this), st = ctx.state;
-          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.strokeStyle = v; return; }
+          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.strokeStyle = v; if (PATTERNS.has(v)) N.cvTaint(ctx.surface, PATTERNS.get(v).image); return; }
           const c = ctxColor(ctx, v);
           if (c !== null) st.strokeStyle = c;
         },
@@ -622,7 +628,7 @@
     const methods = Object.assign(pathMethods(iface, (o) => { const c = ctxOf(o); return { pd: c.path, m: c.state.matrix }; }), {
       save() { const c = ctxOf(this); c.stack.push(copyState(c.state)); },
       restore() { const c = ctxOf(this); if (c.stack.length) c.state = c.stack.pop(); },
-      reset() { resetCtx(this, true); },
+      reset() { resetCtx(this, true, true); },
       isContextLost() { return false; },
       getContextAttributes() {
         const s = ctxOf(this).settings;
@@ -836,14 +842,15 @@
         need(arguments, 4, 'getImageData', iface);
         const c = ctxOf(this);
         let x = Math.trunc(Number(sx)), y = Math.trunc(Number(sy)), w = Math.trunc(Number(sw)), h = Math.trunc(Number(sh));
-        if (!finiteAll(x, y, w, h)) throw new TypeError(`Failed to execute 'getImageData' on '${iface}': The provided value is non-finite.`);
+        if (!finiteAll(x, y, w, h)) throw new TypeError(`Failed to execute 'getImageData' on '${iface}': Value is not of type 'long'.`);
+        checkClean(c.surface, `'getImageData' on '${iface}'`, 'The canvas has been tainted by cross-origin data.');
         if (w === 0 || h === 0) throw indexSize();
         if (w < 0) { x += w; w = -w; }
         if (h < 0) { y += h; h = -h; }
         const o = imageDataSettings(settings, c);
         const float = o.pixelFormat === 'rgba-float16';
         const buf = N.cvGetImageData(c.surface, x, y, w, h, o.colorSpace, float);
-        if (!buf) throw new RangeError(`Failed to execute 'getImageData' on '${iface}': Out of memory at ImageData creation.`);
+        if (!buf) throw new RangeError(`Failed to execute 'getImageData' on '${iface}': Out of memory at ImageData creation`);
         const data = float ? new Float16Array(buf) : new Uint8ClampedArray(buf);
         return new ImageData(data, w, h, o);
       },
@@ -924,11 +931,11 @@
   };
   // resetCtx resets a context's state (a resized canvas, reset()), and with
   // clear, its bitmap.
-  const resetCtx = (ctx, clear) => {
+  const resetCtx = (ctx, clear, keep = false) => {
     const c = CTX.get(ctx);
     if (!c) return;
     c.state = defaultState(); c.stack = []; c.path = new PathData();
-    if (clear) N.cvResize(c.surface, c.canvas.width, c.canvas.height);
+    if (clear) N.cvResize(c.surface, c.canvas.width, c.canvas.height, keep);
   };
   const MIME = (type) => (String(type).toLowerCase() === 'image/jpeg' ? 'image/jpeg' : 'image/png');
 
@@ -978,8 +985,11 @@
     if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || closedFrame(v)) return ['The source data has been detached.'];
     if (isElement(v, 'HTMLVideoElement')) return ['no video'];
     if (isElement(v, 'HTMLImageElement') && (!v.complete || !v.naturalWidth || !v.naturalHeight)) return ['no image'];
-    if ((isElement(v, 'HTMLCanvasElement') || OFFSCREEN.has(v)) && (v.width === 0 || v.height === 0)) return ['no canvas'];
-    return [sourceOf(v), BITMAPS.has(v)];
+    const canvas = isElement(v, 'HTMLCanvasElement') || OFFSCREEN.has(v);
+    if (canvas && (v.width === 0 || v.height === 0)) return ['no canvas'];
+    const source = sourceOf(v), bitmap = BITMAPS.has(v);
+    if (N.cvTainted(source)) return ['tainted', canvas ? 'Tainted canvases may not be loaded.' : `The ${bitmap ? 'ImageBitmap' : 'image element'} contains cross-origin data, and may not be loaded.`];
+    return [source, bitmap];
   };
   // newGL makes a context of a canvas, or fires the error and returns null.
   const newGL = (canvas, surface, id, options, where) => {
@@ -1001,7 +1011,7 @@
       need(arguments, 1, 'transferFromImageBitmap', 'ImageBitmapRenderingContext');
       if (bitmap === null) {
         s.shown = null;
-        N.cvResize(s.surface, s.canvas.width, s.canvas.height);
+        N.cvResize(s.surface, s.canvas.width, s.canvas.height, true);
         return;
       }
       if (!BITMAPS.has(bitmap)) throw new TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'.");
@@ -1075,6 +1085,7 @@
         const s = offState(this);
         if (s.detached) throw domErr("Failed to execute 'convertToBlob' on 'OffscreenCanvas': OffscreenCanvas object is detached.", 'InvalidStateError');
         if (s.width === 0 || s.height === 0) throw domErr("Failed to execute 'convertToBlob' on 'OffscreenCanvas': The size of the OffscreenCanvas is zero.", 'IndexSizeError');
+        checkClean(s.surface, "'convertToBlob' on 'OffscreenCanvas'", 'A tainted OffscreenCanvas may not be exported.');
         const type = MIME(isObject(options) && options.type !== undefined ? options.type : 'image/png');
         const bytes = N.cvEncode(s.surface, type, isObject(options) ? options.quality : undefined, false);
         if (!bytes) throw domErr("Failed to execute 'convertToBlob' on 'OffscreenCanvas': Encoding failed.", 'EncodingError');
@@ -1102,17 +1113,20 @@
   }
   tag(ImageBitmap, 'ImageBitmap');
   const newBitmap = (handle, w, h) => new ImageBitmap(KEY, handle, w, h);
+  const movable = (s, how) => { if (N.cvTainted(s.handle)) throw domErr(`Non-origin-clean ImageBitmap cannot be ${how}.`, 'DataCloneError'); };
   // Serializable and transferable (polyfill.js), also to other realms (worker.js).
   if (N.cloneSym) {
     define(ImageBitmap.prototype, N.cloneSym, function () {
       const s = bmState(this);
       if (s.closed) throw domErr('An ImageBitmap is detached and could not be cloned.', 'DataCloneError');
+      movable(s, 'cloned');
       return newBitmap(s.handle, s.width, s.height);
     });
   }
   if (N.transferSym) {
     define(ImageBitmap.prototype, N.transferSym, function () {
       const s = bmState(this);
+      movable(s, 'transferred');
       const b = newBitmap(s.handle, s.width, s.height);
       s.closed = true; s.handle = null;
       return b;
@@ -1125,6 +1139,7 @@
     define(ImageBitmap.prototype, N.realmCloneSym, function () {
       const s = bmState(this);
       if (s.closed) throw domErr('An ImageBitmap is detached and could not be cloned.', 'DataCloneError');
+      movable(s, 'cloned');
       return { type: 'ImageBitmap', data: { pixels: N.cvImagePixels(s.handle), width: s.width, height: s.height } };
     });
     N.realmDecoders.ImageBitmap = (d) => newBitmap(N.cvImageFromPixels(d.pixels, d.width, d.height), d.width, d.height);
@@ -1288,13 +1303,15 @@
       const s = elState(this);
       if (s.offscreen) throw domErr("Failed to execute 'toDataURL' on 'HTMLCanvasElement': Cannot read from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
       if (this.width === 0 || this.height === 0) return 'data:,';
+      checkClean(s.surface || this, "'toDataURL' on 'HTMLCanvasElement'");
       return N.cvEncode(s.surface || this, MIME(type === undefined ? 'image/png' : type), quality, true) || 'data:,';
     });
     method('toBlob', function (callback, type = undefined, quality = undefined) {
       need(arguments, 1, 'toBlob', 'HTMLCanvasElement');
-      if (typeof callback !== 'function') throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function.");
+      if (typeof callback !== 'function') throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
       const s = elState(this);
       if (s.offscreen) throw domErr("Failed to execute 'toBlob' on 'HTMLCanvasElement': Cannot read from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
+      checkClean(s.surface || this, "'toBlob' on 'HTMLCanvasElement'");
       const mime = MIME(type === undefined ? 'image/png' : type);
       const bytes = this.width === 0 || this.height === 0 ? null : N.cvEncode(s.surface || this, mime, quality, false);
       const blob = bytes ? new Blob([bytes], { type: mime }) : null;
@@ -1305,9 +1322,6 @@
       if (s.kind !== null || s.offscreen) throw domErr("Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context or has already transferred.", 'InvalidStateError');
       s.offscreen = true;
       return new OffscreenCanvas(this.width, this.height);
-    });
-    method('captureStream', function (frameRequestRate = undefined) {
-      throw domErr("Failed to execute 'captureStream' on 'HTMLCanvasElement': Media capture is not supported.", 'NotSupportedError');
     });
     // Setting the width or height clears the bitmap and resets the context.
     for (const k of ['width', 'height']) {

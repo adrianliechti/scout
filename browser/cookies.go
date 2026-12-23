@@ -662,12 +662,30 @@ type cookieTransport struct {
 	jar  *CookieJar
 }
 
-type omitCookiesKey struct{}
+// noCookiesKey is the context's key for which of the requests made with it
+// send and store no cookies: a func(*url.URL) bool.
+type noCookiesKey struct{}
 
-// withoutCookies marks the requests made with ctx as sending and storing
-// no cookies.
-func withoutCookies(ctx context.Context) context.Context {
-	return context.WithValue(ctx, omitCookiesKey{}, true)
+// cookies returns ctx for r and its redirects, which have cookies or not.
+func (r *resourceRequest) cookies(ctx context.Context) context.Context {
+	if !r.noCookie && r.ownCookies == "" {
+		return ctx
+	}
+	left := r.noCookie
+	return context.WithValue(ctx, noCookiesKey{}, func(u *url.URL) bool {
+		left = left || urlOrigin(u) != r.ownCookies // (for good: from then on it is another origin's request)
+		return left
+	})
+}
+
+// sameOriginCookies has a request made by a document of an origin send
+// cookies to that alone (credentials mode "same-origin").
+func (r *resourceRequest) sameOriginCookies(origin string) {
+	if urlOrigin(r.url) != origin {
+		r.noCookie = true
+	} else {
+		r.ownCookies = origin
+	}
 }
 
 func (t *cookieTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -675,7 +693,7 @@ func (t *cookieTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	if req.Context().Value(omitCookiesKey{}) != nil {
+	if no, ok := req.Context().Value(noCookiesKey{}).(func(*url.URL) bool); ok && no(req.URL) {
 		return next.RoundTrip(req)
 	}
 	if h := t.jar.header(req.URL, true); h != "" {

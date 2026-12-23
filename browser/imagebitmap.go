@@ -42,6 +42,7 @@ func (c *Context) installImageBitmap(n *js.Object) {
 		if call.Bool(7) {
 			out.flipRows()
 		}
+		out.tainted = src.tainted
 		bm := newCvImage(out)
 		if bm.unmultiplied = call.Bool(9); bm.unmultiplied && im != nil && sx == 0 && sy == 0 && sw == ow && sh == oh && ow == float64(src.w) && oh == float64(src.h) {
 			if pix := im.straight(src.cs); pix != nil {
@@ -64,6 +65,7 @@ func (c *Context) installImageBitmap(n *js.Object) {
 			return js.False
 		}
 		s.resize(src.w, src.h)
+		s.tainted = src.tainted
 		s.alloc()
 		w, h := float64(src.w), float64(src.h)
 		st := cvState{m: identity6, alpha: 1, cs: s.cs, float: s.float}

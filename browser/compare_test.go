@@ -3,6 +3,8 @@ package browser
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +33,21 @@ func TestAsChrome(t *testing.T) {
 		})
 	}
 	site.Handle("/ot/", http.StripPrefix("/ot/", http.FileServer(http.Dir("../layout/font/testdata/ot")))) // font-features.html's
+	site.HandleFunc("/pixel", func(w http.ResponseWriter, r *http.Request) {                               // image-origins.html's
+		q, h := r.URL.Query(), w.Header()
+		if q.Has("cors") {
+			h.Set("Access-Control-Allow-Origin", q.Get("cors"))
+		}
+		if q.Has("credentials") {
+			h.Set("Access-Control-Allow-Credentials", "true")
+		}
+		if q.Has("to") {
+			http.Redirect(w, r, q.Get("to"), http.StatusFound)
+			return
+		}
+		h.Set("Content-Type", "image/png")
+		_ = png.Encode(w, image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	})
 	srv := httptest.NewServer(site)
 	t.Cleanup(srv.Close)
 	read := func(t *testing.T, file string) string {
@@ -44,7 +61,7 @@ func TestAsChrome(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(file), ".html")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b := New(Options{LoadFonts: strings.HasPrefix(name, "font-f"), ScriptTimeout: time.Minute})
+			b := New(Options{LoadFonts: strings.HasPrefix(name, "font-f"), LoadImages: strings.HasPrefix(name, "image-"), ScriptTimeout: time.Minute})
 			t.Cleanup(b.Close)
 			p := b.NewPage()
 			p.SetViewport(1280, 720)
@@ -64,6 +81,7 @@ func TestAsChrome(t *testing.T) {
 				}
 			}
 			said = strings.ReplaceAll(said, srv.URL, "http://host")
+			said = strings.ReplaceAll(said, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), "http://other")
 			got := strings.Split(strings.TrimRight(said, "\n "), "\n")
 			want := strings.Split(read(t, name+".txt"), "\n")
 			if len(got) != len(want) {

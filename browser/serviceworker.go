@@ -701,7 +701,7 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	if typ == "error" || (mode == "navigate" && typ == "opaque") {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
 	}
-	res := &resourceResponse{url: r.url, status: int(nnum(nget(parts, "status"))), statusText: nstr(nget(parts, "statusText")), headers: http.Header{}}
+	res := &resourceResponse{url: r.url, workerType: typ, status: int(nnum(nget(parts, "status"))), statusText: nstr(nget(parts, "statusText")), headers: http.Header{}}
 	if s := nstr(nget(parts, "url")); s != "" {
 		if u, err := url.Parse(s); err == nil {
 			res.url = u

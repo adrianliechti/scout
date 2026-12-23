@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -216,21 +215,20 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	request := resourceRequest{
 		url: u, method: str("method", "GET"), headers: headers, body: body,
 		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
-		noCookie: creds == "omit" || creds == "same-origin" && cross,
+		noCookie: creds == "omit",
 		redirect: str("redirect", "follow"), cors: cors,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
+	}
+	if creds == "same-origin" {
+		request.sameOriginCookies(c.origin())
 	}
 	// Each redirect hop recomputes the Referer (strict-origin-when-cross-
 	// origin against the new URL) and widens Sec-Fetch-Site.
 	page := c.page
 	request.onRedirect = func(req *http.Request, via []*http.Request) error {
-		if cors != nil && !page.b.corsDisabled() && len(via) > 0 && req.Response != nil {
-			// a redirect of another origin is a response to check, too
-			prev := via[len(via)-1]
-			if urlOrigin(prev.URL) != cors.origin {
-				if err := cors.allowed(req.Response.Header, prev.Header.Get("Origin")); err != nil {
-					return fmt.Errorf("redirect: %w", err)
-				}
+		if cors != nil && !page.b.corsDisabled() {
+			if err := cors.redirected(req, via); err != nil {
+				return err
 			}
 		}
 		// a CORS request redirected to another origin sends Origin; a
@@ -619,9 +617,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	if r.body != nil {
 		body = bytes.NewReader(r.body)
 	}
-	if r.noCookie {
-		ctx = withoutCookies(ctx)
-	}
+	ctx = r.cookies(ctx)
 	hreq, err := http.NewRequestWithContext(ctx, r.method, r.url.String(), body)
 	if err != nil {
 		return nil, err

@@ -50,7 +50,10 @@ type resourceRequest struct {
 	loaderID string
 	referrer string
 	noCookie bool
-	redirect string // follow (default), manual, error
+	// ownCookies is set in credentials mode "same-origin": the origin that
+	// gets cookies, until a redirect leaves it
+	ownCookies string
+	redirect   string // follow (default), manual, error
 	// onRedirect, if set, adjusts each redirected request (netreq.go:
 	// per-hop Referer and Sec-Fetch-Site), or fails the request.
 	onRedirect func(req *http.Request, via []*http.Request) error
@@ -88,6 +91,7 @@ type resourceResponse struct {
 	redirected bool
 	urlList    []string   // the redirect chain, first to last (netreq.go)
 	controller *swVersion // the service worker that handled a navigation
+	workerType string     // the type of a response a service worker gave
 	decoded    bool       // body is past its Content-Encoding (the header stays, as in Chrome)
 }
 
@@ -343,9 +347,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	if r.body != nil {
 		body = bytes.NewReader(r.body)
 	}
-	if r.noCookie {
-		ctx = withoutCookies(ctx)
-	}
+	ctx = r.cookies(ctx)
 	if p.b.cache != nil {
 		ctx = withCache(ctx, cacheRequest{partition: cachePartition(r), mode: r.cache, stream: r.stream != nil})
 	}
