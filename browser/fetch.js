@@ -782,6 +782,7 @@
       }
       if (Object.keys(o).length) {
         if (r.mode === 'navigate') r.mode = 'same-origin';
+        delete r.asker;
         r.referrer = 'about:client';
         r.referrerPolicy = '';
       }
@@ -883,7 +884,7 @@
     RQ.set(c, {
       url: p.url, method: p.method, mode: p.mode, credentials: p.mode === 'navigate' ? 'include' : 'same-origin', cache: 'default',
       redirect: p.mode === 'navigate' ? 'manual' : p.redirect, referrer: p.referrer || '', referrerPolicy: '', integrity: '',
-      keepalive: false, priority: 'auto', destination: p.destination, signal: new AbortController().signal,
+      keepalive: false, priority: 'auto', destination: p.destination, signal: new AbortController().signal, asker: p.asker,
     });
     bodyOwners.set(c, { body: bytes ? { stream: null, bytes: new Uint8Array(bytes), used: false, fetch: null } : null, headers: newHeaders('immutable', p.headers) });
     return c;
@@ -1047,7 +1048,7 @@
         const res = await new Promise((ok, fail) => {
           try {
             reqId = N.request({
-              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache,
+              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker,
             }, (x) => {
               reqId = null;
               if (source) sourceEnd(source, x ? { reason: new TypeError('network error') } : null);

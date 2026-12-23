@@ -68,7 +68,7 @@ func (a *app) openURLs(window string, urls []string) {
 }
 
 func (a *app) openRegularWindow(links *windowLinks) {
-	if err := a.openWindow("", false, links); err != nil {
+	if err := a.openWindow("", "", false, links); err != nil {
 		log.Printf("open links: %v", err)
 	}
 	a.mu.Lock()

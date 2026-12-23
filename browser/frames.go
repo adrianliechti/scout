@@ -578,7 +578,7 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 		if !isAboutBlank(req.url) {
 			f.navigate(req, c)
 		}
-		p.emit(WindowOpenEvent{URL: req.url.String()})
+		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin()})
 	}
 	return f
 }

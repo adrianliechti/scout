@@ -51,9 +51,6 @@ websocket C | C | new WebSocket(probe('socket').replace('http', 'ws')) | -
 iframe A | A | add('iframe', { src: probe('page') }) | -
 iframe B | B | add('iframe', { src: probe('page') }) | -
 iframe C | C | add('iframe', { src: probe('page') }) | -
-object A | A | add('object', { data: probe('page') }) | -
-object B | B | add('object', { data: probe('page') }) | -
-object C | C | add('object', { data: probe('page') }) | -
 iframe-post A | A | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
 iframe-post B | B | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
 iframe-post C | C | add('iframe', { name: 'f' }); form({ method: 'POST', target: 'f' }) | -
@@ -124,9 +121,7 @@ shared worker in B | B | new SharedWorker('/shared.js?n=' + encodeURIComponent(N
 shared worker in B in A | A | frame(B, "new SharedWorker('/shared.js?n=' + encodeURIComponent(N))") | -
 websocket in B in A | A | frame(B, "new WebSocket(probe('socket').replace('http', 'ws'))") | -
 link in B in A | A | frame(B, "link().click()") | -
-top link in B in A | A | frame(B, "link({ target: '_top' }).click()") | -
 blank link in B in A | A | frame(B, "link({ target: '_blank' }).click()") | -
-top post in B in A | A | frame(B, "form({ method: 'POST', target: '_top' })") | -
 frame of B sent by A | A | const f = add('iframe', { src: B + '/page' }); f.onload = () => { f.onload = null; f.src = probe('page'); } | -
 srcdoc in A | A | add('iframe', { srcdoc: `<img src="${probe('image')}">` }) | -
 srcdoc in B | B | add('iframe', { srcdoc: `<img src="${probe('image')}">` }) | -

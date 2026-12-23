@@ -222,6 +222,9 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	if creds == "same-origin" {
 		request.sameOriginCookies(c.origin())
 	}
+	if a := jsGet(spec, "asker"); !isNullish(a) { // a service worker's fetch of a page's navigation
+		request.site = &cookieSite{top: true, asker: toStr(a)}
+	}
 	// Each redirect hop recomputes the Referer (strict-origin-when-cross-
 	// origin against the new URL) and widens Sec-Fetch-Site.
 	page := c.page

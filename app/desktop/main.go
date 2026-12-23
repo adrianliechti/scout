@@ -122,15 +122,15 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		}
 		// A further window has its ID and what it opens in its address.
 		page := struct {
-			Start, Window string
-			Private       bool
+			Start, Origin, Window string
+			Private               bool
 		}{Start: start}
 		if q := r.URL.Query(); q.Get("window") != "" {
-			page.Start, page.Window = q.Get("open"), q.Get("window")
+			page.Start, page.Origin, page.Window = q.Get("open"), q.Get("origin"), q.Get("window")
 			page.Private = a.isPrivate(page.Window)
 		}
 		if first := a.firstURL(page.Window); first != "" {
-			page.Start = first
+			page.Start, page.Origin = first, ""
 		}
 		if page.Start == "" {
 			g := prefs.general()

@@ -90,10 +90,12 @@ func (a *app) renderer(window string) *shell.Renderer {
 // newWindow opens a window showing url, or the start page for "", private
 // or not. It returns when the native window has opened.
 func (a *app) newWindow(url string, private bool) error {
-	return a.openWindow(url, private, nil)
+	return a.openWindow(url, "", private, nil)
 }
 
-func (a *app) openWindow(url string, private bool, links *windowLinks) error {
+// openWindow opens a window showing url, for a page of an origin ("": for
+// the user).
+func (a *app) openWindow(url, origin string, private bool, links *windowLinks) error {
 	a.mu.Lock()
 	a.next++
 	id := strconv.Itoa(a.next)
@@ -117,6 +119,9 @@ func (a *app) openWindow(url string, private bool, links *windowLinks) error {
 	params := map[string]string{"window": id}
 	if url != "" {
 		params["open"] = url
+	}
+	if origin != "" {
+		params["origin"] = origin
 	}
 	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: private}
 	if !private {

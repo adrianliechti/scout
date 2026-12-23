@@ -688,8 +688,12 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 		case <-time.After(b.opts.NavigationTimeout):
 		}
 	}
-	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "clientId", "resultingClientId", "preload"},
-		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, clientID, resultingClientID, pre)
+	var asker any // of a page's navigation, for its cookies (samesite.go)
+	if r.site != nil && r.site.top {
+		asker = r.site.asker
+	}
+	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "clientId", "resultingClientId", "preload", "asker"},
+		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, clientID, resultingClientID, pre, asker)
 	ev := b.swDispatch(v, "fetch", req, b.opts.NavigationTimeout)
 	if !ev.ok {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}

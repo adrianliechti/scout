@@ -119,15 +119,15 @@ func (v *view) ShowContextMenu(m engine.ContextMenu) {
 func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 	switch command {
 	case "link-tab":
-		v.send("open", openTab{URL: m.Link, Background: true})
+		v.send("open", openTab{URL: m.Link, Origin: m.Origin, Background: true})
 	case "link-window":
-		if err := v.app.newWindow(m.Link, v.private); err != nil {
+		if err := v.app.openWindow(m.Link, m.Origin, v.private, nil); err != nil {
 			log.Printf("scout: new window: %v", err)
 		}
 	case "copy-link":
 		writeText(m.Link)
 	case "image-tab":
-		v.send("open", openTab{URL: m.Image, Background: true})
+		v.send("open", openTab{URL: m.Image, Origin: m.Origin, Background: true})
 	case "copy-image":
 		writeText(m.Image)
 	case "search":
