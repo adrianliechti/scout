@@ -510,13 +510,14 @@ func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.
 func (k *glCall) done(err *error) {
 	k.depth--
 	k.call = nil
-	if r := recover(); r != nil {
-		t, ok := r.(*hostThrow)
-		if !ok {
-			k.failed(r)
-			return
-		}
-		*err = t.Unwrap()
+	switch r := recover().(type) {
+	case nil:
+	case *hostThrow:
+		*err = r.Unwrap()
+	case *js.Exception, *js.InterruptedError, *js.GoPanic: // from an argument's conversion
+		panic(r)
+	default:
+		k.failed(r)
 	}
 }
 
