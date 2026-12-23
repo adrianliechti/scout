@@ -11,7 +11,8 @@ WebDriver server (classic and BiDi) for Selenium, WebdriverIO and Puppeteer,
 or as a Go library.
 
 - **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
-  to bytecode and interprets it. It supports ES2023+ and modules, and passes
+  to bytecode, and what runs often to machine code on x86-64 and ARM64
+  (Linux, macOS and Windows). It supports ES2023+ and modules, and passes
   99.2% of test262 (excluding `intl402` and Temporal). `Intl` formats with
   CLDR locale data the way Chrome does.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules

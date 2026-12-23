@@ -2,9 +2,10 @@
 
 A pure-Go (no cgo) JavaScript engine for the scout headless browser. Its
 design follows [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT):
-source → AST → stack-machine bytecode → interpreter. ECMA-262 is the
-normative reference; functions implementing abstract operations are named
-after them and cite the section. Only the standard library is used.
+source → AST → stack-machine bytecode → interpreter, and from there to
+machine code for what runs often. ECMA-262 is the normative reference;
+functions implementing abstract operations are named after them and cite the
+section. Only the standard library is used.
 
 The embedding API is our own, designed for a browser host (DOM classes with
 thousands of natives, wrappers mapping back to Go objects, several realms per
@@ -20,7 +21,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `../internal/uni/` | Unicode normalization (UAX #15) and full case mapping (SpecialCasing, Final_Sigma) with generated tables |
 | `internal/intl/` | locale data and formatting behind `Intl`: CLDR blob (`cldr.bin`, generator in `cldrgen/`), locale negotiation, numbers, plurals, date patterns (`dtpg.go`, `interval.go`), time zone names, collation, segmentation |
 | `compile*.go`, `scope.go`, `bytecode.go` | AST → bytecode, scope analysis, closure capture, opcode definitions and disassembler |
-| `vm.go` | interpreter loop, inline caches, calls |
+| `vm.go`, `vm_step.go` | interpreter loop, inline caches, calls; a single instruction by itself, for compiled code |
+| `jit*.go` | bytecode → machine code: when and how compiled code runs (`jit.go`, `jit_run.go`), the compiler (`jit_compile.go`, `jit_ops.go`), builtins it knows (`jit_intrinsics.go`), shared pieces of code (`jit_stubs.go`) |
+| `internal/masm/` | the compiler's assembler for x86-64 and ARM64 |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
 | `value.go`, `string.go`, `atom.go`, `conv.go` | 24-byte `Value`, ASCII/UTF-16 strings with ropes, global and per-runtime atoms, conversions |
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
@@ -137,6 +140,19 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   functions; slot arrays sized from the transition chain.
 - **Inline caches** per instruction for property loads and stores, global
   lookups and prototype hits, invalidated by a prototype epoch.
+- **Machine code** (x86-64 and ARM64, on Linux, macOS and Windows): a
+  function is compiled after 30 calls or 200 iterations of its loops, from
+  its bytecode. Compiled code does what is quick itself:
+  arithmetic, branches, properties that the inline caches have, elements of
+  arrays, calls among compiled functions, and builtins such as `Math.floor`,
+  `charCodeAt` or `push`. It uses the interpreter's frames, so it can leave
+  at any instruction for the rest: Go code performs that one instruction, or
+  the interpreter takes over where an expectation (that a variable is a
+  number, say) did not hold. Exceptions, stack traces, `Interrupt` and
+  the depth of recursion are the same either way. `Runtime.SetInterpret`
+  turns it off for a runtime, the environment variable
+  `SCOUT_JS_COMPILE=never` for a process, and `always` compiles every
+  function at its first call, for tests. Other platforms interpret.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution.
@@ -176,18 +192,21 @@ not agent), and prints pass rates per area and directory, the largest
 failure clusters and failures by feature. Stage-3 proposals listed in
 `features.txt` are skipped unless `-proposals` is given.
 
-Results (test262 of 2026-12-15, Unicode 17):
+Results (test262 of 2026-12-20, Unicode 17; the same interpreted and
+compiled):
 
 | Area | Pass | Rate |
 |---|---|---|
-| language | 43584/44062 | 98.9% |
-| built-ins without Temporal | 37330/37470 | 99.6% |
-| annexB | 1377/1377 | 100% |
-| staging without Temporal | 2669/2765 | 96.5% |
-| all, without intl402 and Temporal | 85194/85908 | 99.2% |
-| intl402 without Temporal (test262 of 2026-12-18) | 2060/2214 | 93.0% |
+| language | 43590/44074 | 98.9% |
+| built-ins without Temporal | 37485/37626 | 99.6% |
+| annexB | 1341/1351 | 99.3% |
+| staging without Temporal | 2682/2766 | 97.0% |
+| all, without intl402 and Temporal | 85098/85817 | 99.2% |
+| intl402 without Temporal | 2060/2214 | 93.0% |
 
-Temporal is not implemented. The intl402 failures (77 of 1107 files) are
+Temporal is not implemented. The annexB failures are the setters of
+`RegExp.$1`, `lastMatch` and so on, which exist here as in V8, and which the
+legacy RegExp proposal does not want. The intl402 failures (77 of 1107 files) are
 mostly DurationFormat details, time zone IDs (we keep ICU's spelling as
 Chrome does), the legacy constructor fallback symbol, rarer locale tag
 canonicalization, and the option reading order of a few constructors.
@@ -202,14 +221,22 @@ proposals.
 Other tests: `go test ./js/...` also runs API tests, the RegExp golden test
 (captures compared with the previous matcher over ~90 patterns and all
 inputs, start positions and sticky modes), the RegExp fast-path tests, the
-parser tests and the browser polyfill page-startup test.
+parser tests and the browser polyfill page-startup test. `TestLikeV8`
+compares scripts in `testdata` with V8's output, and
+`TestCompiledLikeInterpreted` runs random programs compiled and
+interpreted (`-programs 1000 -first 5000` for more and other ones). After a
+change to the compiler, also run the tests with `SCOUT_JS_COMPILE=always`,
+and on the other architecture:
+
+    SCOUT_JS_COMPILE=always go test ./js
+    GOARCH=arm64 CGO_ENABLED=0 go test -c -o js.test ./js && cd js && qemu-aarch64-static ../js.test -test.short
 
 ## Performance
 
 `CGO_ENABLED=0 go test ./js/bench -bench . -benchmem`. The numbers below
 are ns/op on an Apple M-series machine, from the last side-by-side run with
 goja (since removed from the module; see the git history of
-js/bench/goja_test.go to rerun it).
+js/bench/goja_test.go to rerun it). They are from before the compiler.
 
 | Workload | scout | goja |
 |---|---|---|
