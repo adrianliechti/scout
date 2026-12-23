@@ -116,8 +116,7 @@ func (r *regs) assign(fc *funcCode, gp, fp []uint32) {
 			r.maybe |= 1 << i
 		}
 		switch op := in.op; {
-		case op == opJmp, op == opBrIf, op == opBrIfNot, op == opBrIfZero64, op == opBrIfNonZero64,
-			op >= opBrCmp && op < opBrCmp+10, op >= opBrCmpI && op < opBrCmpI+10:
+		case isBranch(op):
 			r.targets[in.imm] = true
 		case op == opBrTable:
 			for _, t := range fc.brTables[in.imm] {
@@ -277,6 +276,21 @@ func (r *regs) atLabel(pc int) {
 	}
 }
 
+// snapshot is the state of the registers, for code out of the way that
+// leaves for the host in the middle of an instruction and goes on after
+// it (restore).
+func (r *regs) snapshot() regState { return regState{r.dirty, slices.Clone(r.cache)} }
+
+type regState struct {
+	dirty uint32
+	cache []cacheEnt
+}
+
+func (r *regs) restore(s regState) {
+	r.dirty = s.dirty
+	copy(r.cache, s.cache)
+}
+
 // check makes sure that the code wrote no register that a label did not
 // count on.
 func (r *regs) check() {
@@ -305,12 +319,19 @@ func writesA(op uint16) bool {
 			return true
 		}
 		return false
-	case op >= opBrCmp && op < opBrCmpI+10:
+	case op >= opBrCmp && op < opBrCmp64I+10:
 		return false
 	case op >= opNum+0x36 && op <= opNum+0x3e: // stores
 		return false
 	case op == opSIMD+0x0b, op >= opSIMD+0x58 && op <= opSIMD+0x5b: // vector stores
 		return false
+	case op >= opStructNew:
+		switch op {
+		case opStructSet, opArraySet, opArrayFill, opArrayCopy, opArrayInitData, opArrayInitElem,
+			opRefCast, opNullCheck, opBrOnCast, opBrOnCastFail:
+			return false
+		}
+		return true
 	case op >= opAtomic:
 		return false
 	}
@@ -335,8 +356,7 @@ func regSlots(fc *funcCode, ni, nf int) (ints, floats []uint32) {
 	}
 	for pc, in := range fc.ins {
 		switch op := in.op; {
-		case op == opJmp, op == opBrIf, op == opBrIfNot, op == opBrIfZero64, op == opBrIfNonZero64,
-			op >= opBrCmp && op < opBrCmp+10, op >= opBrCmpI && op < opBrCmpI+10:
+		case isBranch(op):
 			loop(pc, int(in.imm))
 		case op == opBrTable:
 			for _, t := range fc.brTables[in.imm] {
@@ -349,10 +369,25 @@ func regSlots(fc *funcCode, ni, nf int) (ints, floats []uint32) {
 	for pc, in := range fc.ins {
 		d += depth[pc]
 		w := uint64(1) << (3 * min(d, 6))
-		for _, s := range [...]uint32{in.a, in.b, in.c} {
+		use := func(s uint32) {
 			if int(s) < limit {
 				weight[s] += w
 			}
+		}
+		switch op := in.op; {
+		case op == opStructNew, op == opArrayNewFixed:
+			for _, a := range fc.args[in.b : in.b+in.c] {
+				if !a.isConst {
+					use(a.slot)
+				}
+			}
+			use(in.a)
+		case op >= opBrCmpI && op < opBrCmpI+10, op >= opBrCmp64I && op < opBrCmp64I+10, op == opBrOnCast, op == opBrOnCastFail:
+			use(in.b)
+		default:
+			use(in.a)
+			use(in.b)
+			use(in.c)
 		}
 	}
 	for s, cl := range fc.classes[:limit] {

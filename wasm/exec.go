@@ -28,6 +28,9 @@ type Thread struct {
 	// Data is the embedder's.
 	Data any
 
+	heap   *Heap   // the instances' that are made on it (Heap.NewThread)
+	joined []*Heap // those that know of it
+
 	ns       *nativeState // compiled code's stacks (native.go)
 	noNative bool
 }
@@ -54,6 +57,7 @@ type run struct {
 type suspension struct {
 	at    int
 	n     int
+	end   int // of the frames
 	types []ValType
 	// In compiled code: where it left.
 	native      bool
@@ -73,8 +77,8 @@ var (
 	errBusy      = errors.New("wasm: thread is suspended")
 )
 
-// NewThread makes a thread.
-func NewThread() *Thread { return &Thread{} }
+// NewThread makes a thread with a heap of its own.
+func NewThread() *Thread { return NewHeap().NewThread() }
 
 // Call calls f with args and returns its results.
 func (t *Thread) Call(f *Func, args ...uint64) ([]uint64, error) {
@@ -155,6 +159,9 @@ func (t *Thread) call(f *Func, args []uint64, suspendable bool) ([]uint64, error
 	if len(args) != np {
 		return nil, errors.New("wasm: wrong number of arguments")
 	}
+	if f.inst != nil && f.inst.heap != t.heap {
+		t.join(f.inst.heap)
+	}
 	at := t.sp
 	if !t.ensure(at + max(np, nr)) {
 		return nil, trap(TrapStackExhausted)
@@ -186,6 +193,9 @@ func (t *Thread) invoke(f *Func, at int, suspendable bool) error {
 		}
 		saved := t.sp
 		t.sp = at + n
+		if t.heap != nil && t.heap.want {
+			t.heap.Collect()
+		}
 		s := t.stack[at : at+n]
 		gen := t.gen
 		err := f.host(t, s)
@@ -299,10 +309,10 @@ func (t *Thread) unwind(exc *Exception, base int) bool {
 					dst += copy(t.stack[dst:], exc.Payload)
 				}
 				if cc.ref {
-					t.stack[dst] = exc.Ref()
+					t.stack[dst] = fr.inst.heap.exnRef(exc)
 				}
 				if h.hidden >= 0 {
-					t.stack[fr.fp+fr.fn.hiddenBase+h.hidden] = exc.Ref()
+					t.stack[fr.fp+fr.fn.hiddenBase+h.hidden] = fr.inst.heap.exnRef(exc)
 				}
 				fr.pc = cc.target
 				return true
@@ -490,6 +500,27 @@ outer:
 				if uint32(r[in.b]) >= in.c {
 					pc = int(in.imm)
 				}
+			case opBrCmp64 + 0:
+				if r[in.b] == r[in.c] {
+					pc = int(in.imm)
+				}
+			case opBrCmp64 + 1:
+				if r[in.b] != r[in.c] {
+					pc = int(in.imm)
+				}
+			case opBrCmp64 + 2, opBrCmp64 + 3, opBrCmp64 + 4, opBrCmp64 + 5, opBrCmp64 + 6, opBrCmp64 + 7, opBrCmp64 + 8, opBrCmp64 + 9:
+				if compare64(in.op-opBrCmp64, r[in.b], r[in.c]) {
+					pc = int(in.imm)
+				}
+			case opBrCmp64I + 0, opBrCmp64I + 1, opBrCmp64I + 2, opBrCmp64I + 3, opBrCmp64I + 4,
+				opBrCmp64I + 5, opBrCmp64I + 6, opBrCmp64I + 7, opBrCmp64I + 8, opBrCmp64I + 9:
+				if compare64(in.op-opBrCmp64I, r[in.b], uint64(int64(int32(in.c)))) {
+					pc = int(in.imm)
+				}
+			case opBrOnCast, opBrOnCastFail:
+				if refIs(r[in.b], ValType(in.c)) == (in.op == opBrOnCast) {
+					pc = int(in.imm)
+				}
 			case opBrTable:
 				tab := fn.brTables[in.imm]
 				i := uint64(uint32(r[in.b]))
@@ -526,22 +557,30 @@ outer:
 			case opCallIndirect, opReturnCallIndirect:
 				tb := inst.tables[in.c]
 				i := uint64(uint32(r[in.b]))
-				if i >= uint64(len(tb.elems)) {
+				if i >= uint64(len(tb.funcs)) {
 					tc = TrapTableOutOfBounds
 					goto trap
 				}
-				ref := tb.elems[i]
-				if ref == 0 {
+				callee = tb.funcs[i]
+				if callee == nil {
 					tc = TrapIndirectCallNull
 					goto trap
 				}
-				callee = FuncOf(ref)
-				if callee == nil || callee.tid != uint32(in.imm) {
+				if !isSub(callee.tid, uint32(in.imm)) {
 					tc = TrapIndirectCallType
 					goto trap
 				}
 				argAt = fp + int(in.a)
 				tail = in.op == opReturnCallIndirect
+				goto call
+			case opCallRef, opReturnCallRef:
+				callee = FuncOf(r[in.b])
+				if callee == nil {
+					tc = TrapNullReference
+					goto trap
+				}
+				argAt = fp + int(in.a)
+				tail = in.op == opReturnCallRef
 				goto call
 			case opReturnCall:
 				callee = inst.funcs[in.imm]
@@ -553,17 +592,17 @@ outer:
 				n := slotCount(tag.typ.Params)
 				p := make([]uint64, n)
 				copy(p, r[in.a:])
-				exc = &Exception{Tag: tag, Payload: p}
+				exc = inst.heap.NewException(tag, p)
 				goto throw
 			case opThrowRef:
 				if r[in.b] == 0 {
 					tc = TrapRethrowNull
 					goto trap
 				}
-				exc = ExceptionOf(r[in.b])
+				exc = inst.heap.exception(r[in.b])
 				goto throw
 			case opRethrow:
-				exc = ExceptionOf(r[fn.hiddenBase+int(in.imm)])
+				exc = inst.heap.exception(r[fn.hiddenBase+int(in.imm)])
 				if exc == nil {
 					tc = TrapRethrowNull
 					goto trap
@@ -1091,6 +1130,7 @@ outer:
 
 			default:
 				var err error
+				t.sp = fp + fn.frameSize // for a collection
 				tc, err = t.rare(in, r, inst, mem, fn)
 				if err != nil {
 					t.frames[len(t.frames)-1].pc = pc
@@ -1137,7 +1177,7 @@ outer:
 						goto throw
 					}
 					if err == ErrSuspend && t.CanSuspend() && !tail && callee.host != nil {
-						t.susp = &suspension{at: argAt, n: nr, types: ft.Results}
+						t.susp = &suspension{at: argAt, n: nr, end: fp + fn.frameSize, types: ft.Results}
 						return ErrSuspended
 					}
 					if err == ErrSuspend {
@@ -1201,6 +1241,31 @@ outer:
 	}
 }
 
+// compare64 is comparison k of x and y (opBrCmp).
+func compare64(k uint16, x, y uint64) bool {
+	switch k {
+	case 0:
+		return x == y
+	case 1:
+		return x != y
+	case 2:
+		return int64(x) < int64(y)
+	case 3:
+		return x < y
+	case 4:
+		return int64(x) > int64(y)
+	case 5:
+		return x > y
+	case 6:
+		return int64(x) <= int64(y)
+	case 7:
+		return x <= y
+	case 8:
+		return int64(x) >= int64(y)
+	}
+	return x >= y
+}
+
 // round64 rounds x, quieting a NaN as the processor's arithmetic does.
 func round64(f func(float64) float64, x float64) float64 {
 	if x != x {
@@ -1216,23 +1281,19 @@ func round64(f func(float64) float64, x float64) float64 {
 func (t *Thread) rare(in *instr, r []uint64, inst *Instance, mem []byte, fn *funcCode) (TrapCode, error) {
 	switch in.op {
 	case opRefFunc:
-		r[in.a] = inst.funcs[in.imm].Ref()
+		r[in.a] = inst.ref(uint32(in.imm))
 	case opTableGet:
-		tb := inst.tables[in.imm]
-		i := uint64(uint32(r[in.b]))
-		if i >= uint64(len(tb.elems)) {
+		v, ok := inst.tables[in.imm].Get(uint32(r[in.b]))
+		if !ok {
 			return TrapTableOutOfBounds, nil
 		}
-		r[in.a] = tb.elems[i]
+		r[in.a] = v
 	case opTableSet:
-		tb := inst.tables[in.imm]
-		i := uint64(uint32(r[in.b]))
-		if i >= uint64(len(tb.elems)) {
+		if !inst.tables[in.imm].Set(uint32(r[in.b]), r[in.c]) {
 			return TrapTableOutOfBounds, nil
 		}
-		tb.fill(i, 1, r[in.c])
 	case opTableSize:
-		r[in.a] = uint64(len(inst.tables[in.imm].elems))
+		r[in.a] = inst.tables[in.imm].size()
 	case opTableGrow:
 		prev, ok := inst.tables[in.imm].Grow(uint32(r[in.c]), r[in.b])
 		if !ok {
@@ -1243,14 +1304,14 @@ func (t *Thread) rare(in *instr, r []uint64, inst *Instance, mem []byte, fn *fun
 	case opTableFill:
 		tb := inst.tables[in.imm]
 		i, n, v := uint64(uint32(r[in.a])), uint64(uint32(r[in.c])), r[in.b]
-		if i+n > uint64(len(tb.elems)) {
+		if i+n > tb.size() {
 			return TrapTableOutOfBounds, nil
 		}
 		tb.fill(i, n, v)
 	case opTableCopy:
 		dt, st := inst.tables[in.imm>>32], inst.tables[uint32(in.imm)]
 		d, s, n := uint64(uint32(r[in.a])), uint64(uint32(r[in.b])), uint64(uint32(r[in.c]))
-		if s+n > uint64(len(st.elems)) || d+n > uint64(len(dt.elems)) {
+		if s+n > st.size() || d+n > dt.size() {
 			return TrapTableOutOfBounds, nil
 		}
 		dt.copyFrom(d, st, s, n)
@@ -1296,6 +1357,8 @@ func (t *Thread) rare(in *instr, r []uint64, inst *Instance, mem []byte, fn *fun
 		}
 	default:
 		switch {
+		case in.op >= opStructNew:
+			return t.gcOp(in, r, inst, fn), nil
 		case in.op >= opAtomic:
 			return t.atomic(in, r, mem, inst)
 		case in.op >= opSIMD:

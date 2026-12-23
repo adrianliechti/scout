@@ -483,8 +483,7 @@ func (g *gen) label(pc int) {
 // before one to where caught exceptions go on.
 func (g *gen) branching(in *instr) {
 	switch op := in.op; {
-	case op == opJmp, op == opBrIf, op == opBrIfNot, op == opBrIfZero64, op == opBrIfNonZero64,
-		op >= opBrCmp && op < opBrCmp+10, op >= opBrCmpI && op < opBrCmpI+10:
+	case isBranch(op):
 		g.storeCache()
 		if g.catches[in.imm] {
 			g.flush()
@@ -759,6 +758,13 @@ func (g *gen) instr(pc int, in *instr) {
 	case op >= opBrCmpI && op < opBrCmpI+10:
 		g.aluImm(xCmp, false, g.src(in.b), int32(in.c))
 		g.branchTo(g.jcc(intConds[op-opBrCmpI]), int(in.imm))
+	case op >= opBrCmp64 && op < opBrCmp64+10:
+		x := g.srcReg(rax, in.b)
+		g.alu(xCmp, true, x, g.src(in.c))
+		g.branchTo(g.jcc(intConds[op-opBrCmp64]), int(in.imm))
+	case op >= opBrCmp64I && op < opBrCmp64I+10:
+		g.aluImm(xCmp, true, g.src(in.b), int32(in.c))
+		g.branchTo(g.jcc(intConds[op-opBrCmp64I]), int(in.imm))
 	case op == opBrTable:
 		tab := g.fn.brTables[in.imm]
 		g.ld32(rax, in.b)
@@ -822,9 +828,23 @@ func (g *gen) instr(pc int, in *instr) {
 		g.mov(true, rdx, xmi(rdx, rax, 3, 0))
 		g.ins(0, true, rdx, xr(rdx), false, 0x85) // test rdx, rdx
 		g.trapIf(ccE, TrapIndirectCallNull)
-		g.aluImm(xCmp, false, fieldOf(rdx, unsafe.Offsetof(Func{}.tid)), int32(in.imm))
-		g.trapIf(ccNE, TrapIndirectCallType)
+		if t := typeAt(uint32(in.imm)); t.final {
+			g.aluImm(xCmp, false, fieldOf(rdx, unsafe.Offsetof(Func{}.tid)), int32(in.imm))
+			g.trapIf(ccNE, TrapIndirectCallType)
+		} else {
+			g.funcCheck(t)
+		}
 		g.callFunc(pc, in, op == opReturnCallIndirect)
+	case op == opCallRef, op == opReturnCallRef:
+		g.callFlush(in)
+		g.ld64(rdx, in.b)
+		g.ins(0, true, rdx, xr(rdx), false, 0x85) // test rdx, rdx
+		g.trapIf(ccE, TrapNullReference)
+		g.callFunc(pc, in, op == opReturnCallRef)
+	case op >= opStructNew:
+		if !g.gc(pc, in) {
+			g.exitTo(exitRare, pc)
+		}
 	case op == opThrow, op == opThrowRef, op == opRethrow:
 		g.exitTo(exitThrow, pc)
 		g.ud2()
@@ -959,8 +979,7 @@ func (g *gen) fnType(in *instr) *FuncType {
 	if in.op == opCall || in.op == opReturnCall {
 		return g.m.funcType(uint32(in.imm))
 	}
-	t := typeOf(uint32(in.imm))
-	return &t
+	return typeOf(uint32(in.imm))
 }
 
 // Memory.

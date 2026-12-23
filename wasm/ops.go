@@ -51,9 +51,11 @@ const (
 	opElemDrop  // drop element segment imm
 	opMemoryInit
 	opDataDrop
-	opMemoryCopy // copy [r[b]:+r[c]] to r[a]
-	opMemoryFill // fill [r[a]:+r[c]] with byte r[b]
-	opWrap       // r[a] = uint32(r[b])
+	opMemoryCopy    // copy [r[b]:+r[c]] to r[a]
+	opMemoryFill    // fill [r[a]:+r[c]] with byte r[b]
+	opWrap          // r[a] = uint32(r[b])
+	opCallRef       // call the function r[b], of type imm, its arguments at a on
+	opReturnCallRef // tail call it
 	opLast
 )
 
@@ -61,10 +63,84 @@ const (
 // (opBrCmpI), as i32, pc = imm; the op is that of the comparison at
 // opBrCmp + (wasm opcode - 0x46): eq, ne, lt_s, lt_u, gt_s, gt_u, le_s,
 // le_u, ge_s, ge_u.
+//
+// opBrCmp64 and opBrCmp64I are the same of i64 (at the opcode - 0x51), c
+// sign-extended.
 const (
-	opBrCmp  uint16 = 0x40
-	opBrCmpI uint16 = 0x50
+	opBrCmp    uint16 = 0x40
+	opBrCmpI   uint16 = 0x50
+	opBrCmp64  uint16 = 0x60
+	opBrCmp64I uint16 = 0x70
 )
+
+// isBranch says whether op is a jump to imm.
+func isBranch(op uint16) bool {
+	return op >= opJmp && op <= opBrIfNonZero64 || op >= opBrCmp && op < opBrCmp64I+10 && op&0xf < 10 ||
+		op == opBrOnCast || op == opBrOnCastFail
+}
+
+// The instructions on structs, arrays and other references. An access of a
+// field or an element has as imm the field's kind (fk*), its offset
+// (accOffset), and accNull if the reference may be null.
+//
+// A cast has the reference type to cast to as its imm or its c, with what is
+// known of the operand (cast*).
+const (
+	opStructNew     uint16 = 0x700 + iota // r[a] = a struct of type imm of the c operands from args[b] on
+	opStructNewDef                        // r[a] = a struct of type imm, all zero
+	opStructGet                           // r[a] = the field imm of r[b]
+	opStructSet                           // the field imm of r[b] = r[c]
+	opArrayNew                            // r[a] = an array of type imm of r[b] elements r[c]
+	opArrayNewDef                         // r[a] = an array of type imm of r[b] elements, all zero
+	opArrayNewFixed                       // r[a] = an array of type imm of the c operands from args[b] on
+	opArrayNewData                        // r[a] = an array of type imm from data segment c, r[b+1] elements at r[b]
+	opArrayNewElem                        // the same from an element segment
+	opArrayLen                            // r[a] = the length of r[b]; imm accNull
+	opArrayGet                            // r[a] = r[b][r[c]]
+	opArraySet                            // r[a][r[b]] = r[c]
+	opArrayFill                           // r[b][r[b+1]:+r[c]] = r[b+2]; imm the array's type
+	opArrayCopy                           // r[b][r[b+1]:] = r[b+2][r[b+3]:+r[b+4]]; imm the first's type
+	opArrayInitData                       // r[b][r[b+1]:] = data segment c [r[b+2]:+r[b+3]]; imm the array's type
+	opArrayInitElem                       // the same from an element segment
+	opRefTest                             // r[a] = r[b] is of type imm
+	opRefCast                             // trap unless r[b] is of type imm
+	opNullCheck                           // trap if r[b] is null
+	opBrOnCast                            // if r[b] is of type c: pc = imm
+	opBrOnCastFail                        // if r[b] is not of type c: pc = imm
+	opRefI31                              // r[a] = the i31 of r[b]
+	opI31GetS                             // r[a] = the value of i31 r[b]; imm accNull
+	opI31GetU
+	opGCLast
+)
+
+const (
+	fk8s = iota
+	fk8u
+	fk16s
+	fk16u
+	fk32
+	fk64 // a reference too
+	fkF32
+	fkF64
+	fkV128
+
+	accKind   = 0xff
+	accNull   = 1 << 8
+	accOffset = 32
+
+	// what is known of a cast's operand, in bits that a type does not use
+	castNonNull = 1 << 7  // it is not null
+	castObject  = 1 << 31 // it is null, a struct or an array
+	castMask    = 1<<32 - 1 - castNonNull - castObject
+)
+
+// A gcArg is an operand of an instruction with any number of them: a slot,
+// or a constant.
+type gcArg struct {
+	isConst bool
+	slot    uint32
+	c, c2   uint64
+}
 
 // The numeric instructions, the loads and the stores have the code of
 // their opcode in the binary format, after opNum; their operands are slots.
@@ -121,9 +197,9 @@ type funcCode struct {
 	ins         []instr
 	consts      []uint64
 	brTables    [][]uint32
+	args        []gcArg
 	handlers    []handler
 	typ         *FuncType
-	typeID      uint32
 	paramSlots  int
 	localSlots  int // the parameters and the locals
 	frameSize   int // slots

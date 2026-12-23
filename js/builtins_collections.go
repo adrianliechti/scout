@@ -678,6 +678,7 @@ func (w *weakColl) get(k Value) (Value, bool) {
 
 func (w *weakColl) set(k, v Value) {
 	if k.IsObject() {
+		k.obj().heldWeakly()
 		w.objs.Set(&k.obj().extend().side, v)
 		return
 	}
@@ -901,6 +902,7 @@ type weakTarget struct {
 
 func newWeakTarget(v Value) *weakTarget {
 	if v.IsObject() {
+		v.obj().heldWeakly()
 		return &weakTarget{p: weak.Make(v.obj())}
 	}
 	return &weakTarget{sym: v}
@@ -966,6 +968,7 @@ func (fr *finRegistry) register(t, held, token Value) {
 		c.token = token
 	}
 	if t.IsObject() {
+		t.obj().heldWeakly()
 		pf := fr.r.pendingFin
 		runtime.AddCleanup(t.obj(), func(c pendingFin) {
 			pf.mu.Lock()

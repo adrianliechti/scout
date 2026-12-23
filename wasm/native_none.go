@@ -17,3 +17,11 @@ func (t *Thread) allocNative()                               { t.noNative = true
 func (t *Thread) nativeStart(*Func, int) error               { panic("wasm: no compiled code") }
 func (t *Thread) nativeResume(*suspension, *Exception) error { panic("wasm: no compiled code") }
 func (t *Thread) nativeAbort()                               {}
+
+// The memory of a heap (heap.go) is Go's, held on to by its arena.
+
+func mapArena(size int) []byte { return make([]byte, size) }
+
+func unmapArena([]byte) {}
+
+func describeType(*typeDef) {}

@@ -650,8 +650,7 @@ func (g *agen) label(pc int) {
 // before one to where caught exceptions go on.
 func (g *agen) branching(in *instr) {
 	switch op := in.op; {
-	case op == opJmp, op == opBrIf, op == opBrIfNot, op == opBrIfZero64, op == opBrIfNonZero64,
-		op >= opBrCmp && op < opBrCmp+10, op >= opBrCmpI && op < opBrCmpI+10:
+	case isBranch(op):
 		g.storeCache()
 		if g.catches[in.imm] {
 			g.flush()
@@ -801,6 +800,18 @@ func (g *agen) instr(pc int, in *instr) {
 			g.cmp(false, x, x1)
 		}
 		g.branchTo(g.bcond(aIntConds[op-opBrCmpI]), int(in.imm))
+	case op >= opBrCmp64 && op < opBrCmp64+10:
+		g.cmp(true, g.use(x0, in.b), g.use(x1, in.c))
+		g.branchTo(g.bcond(aIntConds[op-opBrCmp64]), int(in.imm))
+	case op >= opBrCmp64I && op < opBrCmp64I+10:
+		x := g.use(x0, in.b)
+		if in.c < 4096 {
+			g.emit(0xf100001f | in.c<<10 | x<<5) // cmp x, #c
+		} else {
+			g.movImm(x1, uint64(int32(in.c)))
+			g.cmp(true, x, x1)
+		}
+		g.branchTo(g.bcond(aIntConds[op-opBrCmp64I]), int(in.imm))
 	case op == opBrTable:
 		tab := g.fn.brTables[in.imm]
 		g.ld(x0, in.b)
@@ -863,11 +874,17 @@ func (g *agen) instr(pc int, in *instr) {
 		g.ldr(x16, x16, uint64(unsafe.Offsetof(Table{}.funcs)))
 		g.emit(0xf8607800 | x0<<16 | x16<<5 | x16) // ldr x16, [x16, x0, lsl #3]
 		g.trapCbz(true, false, x16, TrapIndirectCallNull)
-		g.emit(0xb9400000 | uint32(unsafe.Offsetof(Func{}.tid)/4)<<10 | x16<<5 | x17) // ldr w17, [x16, #tid]
-		g.movImm(x1, in.imm)
-		g.cmp(false, x17, x1)
-		g.trapIf(aNE, TrapIndirectCallType)
+		g.funcCheck(typeAt(uint32(in.imm)))
 		g.callFunc(pc, in, op == opReturnCallIndirect)
+	case op == opCallRef, op == opReturnCallRef:
+		g.callFlush(in)
+		g.ld(x16, in.b)
+		g.trapCbz(true, false, x16, TrapNullReference)
+		g.callFunc(pc, in, op == opReturnCallRef)
+	case op >= opStructNew:
+		if !g.gc(pc, in) {
+			g.exitTo(exitRare, pc)
+		}
 	case op == opThrow, op == opThrowRef, op == opRethrow:
 		g.exitTo(exitThrow, pc)
 		g.brk()
@@ -992,8 +1009,7 @@ func (g *agen) fnType(in *instr) *FuncType {
 	if in.op == opCall || in.op == opReturnCall {
 		return g.m.funcType(uint32(in.imm))
 	}
-	t := typeOf(uint32(in.imm))
-	return &t
+	return typeOf(uint32(in.imm))
 }
 
 // access compiles a load or a store: the address in X1, checked.

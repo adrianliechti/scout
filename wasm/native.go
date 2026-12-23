@@ -75,6 +75,7 @@ const (
 	ctxMem     = iota // the address of the memory's descriptor (Memory.nat)
 	ctxFuncs          // the address of the instance's functions ([]*Func)
 	ctxTables         // and tables ([]*Table)
+	ctxHeap           // the address of the heap's run (Heap.nat)
 	ctxGlobals        // the address of each global's value
 )
 
@@ -285,6 +286,7 @@ func (in *Instance) setupNative() {
 	if len(in.tables) > 0 {
 		ctx[ctxTables] = uint64(uintptr(unsafe.Pointer(&in.tables[0])))
 	}
+	ctx[ctxHeap] = uint64(uintptr(unsafe.Pointer(&in.heap.nat)))
 	for i, g := range in.globals {
 		ctx[ctxGlobals+i] = uint64(uintptr(unsafe.Pointer(&g.val)))
 	}
@@ -299,11 +301,14 @@ func (in *Instance) setupNative() {
 	if instances.m == nil {
 		instances.m = map[uintptr]weak.Pointer[Instance]{}
 	}
-	instances.m[key] = weak.Make(in)
+	w := weak.Make(in)
+	instances.m[key] = w
 	instances.Unlock()
 	runtime.AddCleanup(in, func(key uintptr) {
 		instances.Lock()
-		delete(instances.m, key)
+		if instances.m[key] == w { // its context's memory may be another one's already
+			delete(instances.m, key)
+		}
 		instances.Unlock()
 	}, key)
 }
@@ -430,7 +435,7 @@ func (t *Thread) nativeRun(stub uintptr) error {
 			err = t.invoke(callee, fi+int(in.a), false)
 			if err == ErrSuspend && t.CanSuspend() {
 				t.sp = saved
-				t.susp = &suspension{at: fi + int(in.a), n: slotCount(callee.typ.Results), types: callee.typ.Results,
+				t.susp = &suspension{at: fi + int(in.a), n: slotCount(callee.typ.Results), end: fi + fn.frameSize, types: callee.typ.Results,
 					native: true, sp: sp, fp: fp, ctx: ctx}
 				return ErrSuspended
 			}
@@ -466,14 +471,14 @@ func thrown(in *instr, r []uint64, inst *Instance, fn *funcCode) error {
 		tag := inst.tags[in.imm]
 		p := make([]uint64, slotCount(tag.typ.Params))
 		copy(p, r[in.a:])
-		return &Exception{Tag: tag, Payload: p}
+		return inst.heap.NewException(tag, p)
 	case opThrowRef:
 		if r[in.b] == 0 {
 			return trap(TrapRethrowNull)
 		}
-		return ExceptionOf(r[in.b])
+		return inst.heap.exception(r[in.b])
 	}
-	exc := ExceptionOf(r[fn.hiddenBase+int(in.imm)])
+	exc := inst.heap.exception(r[fn.hiddenBase+int(in.imm)])
 	if exc == nil {
 		return trap(TrapRethrowNull)
 	}
@@ -502,10 +507,10 @@ func (t *Thread) nativeCatch(exc *Exception, sp, fp, ctx uint64) bool {
 				dst += copy(t.stack[dst:], exc.Payload)
 			}
 			if cc.ref {
-				t.stack[dst] = exc.Ref()
+				t.stack[dst] = inst.heap.exnRef(exc)
 			}
 			if h.hidden >= 0 {
-				t.stack[int((fp-ns.valuesBase)/8)+fn.hiddenBase+h.hidden] = exc.Ref()
+				t.stack[int((fp-ns.valuesBase)/8)+fn.hiddenBase+h.hidden] = inst.heap.exnRef(exc)
 			}
 			ns.setWord(resume, uint64(fn.native)+uint64(fn.pcOff[cc.target]))
 			ns.ts[tsSP], ns.ts[tsFP], ns.ts[tsCtx] = resume, fp, ctx
@@ -534,4 +539,61 @@ func (t *Thread) nativeResume(s *suspension, exc *Exception) error {
 		ts[tsSP], ts[tsFP], ts[tsCtx] = s.sp, s.fp, s.ctx
 	}
 	return t.nativeRun(stubs.resume)
+}
+
+// The memory of a heap (heap.go).
+
+func mapArena(size int) []byte {
+	b, err := host.MapStack(size)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func unmapArena(b []byte) { host.UnmapStack(b) }
+
+// typeTable is what compiled code reads of types: for each, at its rtt
+// (typeDef.rtt), sixteen words: its kind and how many supertypes it has,
+// and the rtts of the supertypes from the top down, then its own, as many
+// as there is room for. It is made for the first type that needs it.
+var typeTable struct {
+	base uint64 // 0 if there is none
+	mem  []byte
+}
+
+// typeTableBase is where the table is, for code that is to read it.
+func typeTableBase() uint64 {
+	if typeTable.base == 0 {
+		panic("no memory for the table of types") // what needs it is interpreted
+	}
+	return typeTable.base
+}
+
+const (
+	descWords = 1 << rttShift / 4
+	descRTTs  = 4 // where the rtts begin, in bytes
+)
+
+// describeType puts d in the table; typeDefs is locked.
+func describeType(d *typeDef) {
+	if typeTable.mem == nil {
+		if d.kind == defFunc && d.final && d.super < 0 {
+			return
+		}
+		b, err := host.MapStack(maxTypeID << rttShift)
+		if err != nil {
+			return
+		}
+		typeTable.mem = b
+		typeTable.base = uint64(uintptr(unsafe.Pointer(&b[0])))
+		for _, e := range (*typeDefs.list.Load())[1:d.id] {
+			describeType(e)
+		}
+	}
+	w := unsafe.Slice((*uint32)(unsafe.Pointer(&typeTable.mem[d.rtt()])), descWords)
+	w[0] = uint32(d.kind) | uint32(len(d.above)-1)<<8
+	for i, id := range d.above[:min(len(d.above), maxDepth+1)] {
+		w[1+i] = id << rttShift
+	}
 }
