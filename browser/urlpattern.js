@@ -10,7 +10,7 @@
   const SPECIAL = ['ftp', 'file', 'http', 'https', 'ws', 'wss'];
   const DEFAULT_PORT = { ftp: '21', http: '80', https: '443', ws: '80', wss: '443' };
   const COMPONENTS = ['protocol', 'username', 'password', 'hostname', 'port', 'pathname', 'search', 'hash'];
-  const usv = (v) => String(v).toWellFormed();
+  const usv = N.usv;
 
   // ------------------------------------------------------------ tokenizer
   const isASCII = (cp) => cp.codePointAt(0) <= 0x7f;

@@ -923,10 +923,10 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 		case layout.BorderDashed, layout.BorderDotted:
 			var pa path
 			if rad.zero() {
-				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted)
+				pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, bs == layout.BorderDotted, bounds)
 			} else {
 				hb := [4]float64{bw[0] / 2, bw[1] / 2, bw[2] / 2, bw[3] / 2}
-				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true)
+				pa.dashedRing(o.inset(hb[0], hb[1], hb[2], hb[3]), rad.shrink(hb[0], hb[1], hb[2], hb[3]), bw[i], bs == layout.BorderDotted, true, bounds)
 			}
 			mulMask(m, p.maskPath(bounds, &pa))
 			if oneRing {

@@ -77,6 +77,7 @@ func (c *Context) installNetwork() {
 	c.nativeIfMade = n
 
 	c.installURLNatives(n)
+	c.installFormNatives(n)
 	c.installPerfNatives(n)
 	c.installNavTimingNatives(n) // perf_nav.go
 	c.installNavNatives(n)

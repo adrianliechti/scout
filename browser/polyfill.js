@@ -255,61 +255,9 @@
 
   // ---------------------------------------------------------------- URL, URLSearchParams
   // WebIDL USVString conversion: lone surrogates become U+FFFD.
-  const usv = (v) => {
-    const s = String(v);
-    let out = '', last = 0;
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      if (c < 0xd800 || c > 0xdfff) continue;
-      if (c <= 0xdbff && i + 1 < s.length) { const d = s.charCodeAt(i + 1); if (d >= 0xdc00 && d <= 0xdfff) { i++; continue; } }
-      out += s.slice(last, i) + '�'; last = i + 1;
-    }
-    return last === 0 ? s : out + s.slice(last);
-  };
-  // UTF-8 decoding with U+FFFD for each maximal invalid subpart.
-  const utf8Decode = (b) => {
-    let out = '';
-    for (let i = 0; i < b.length;) {
-      const c = b[i];
-      if (c < 0x80) { out += String.fromCharCode(c); i++; continue; }
-      let need = 0, cp = 0, lo = 0x80, hi = 0xbf;
-      if (c >= 0xc2 && c <= 0xdf) { need = 1; cp = c & 0x1f; }
-      else if (c >= 0xe0 && c <= 0xef) { need = 2; cp = c & 0xf; if (c === 0xe0) lo = 0xa0; if (c === 0xed) hi = 0x9f; }
-      else if (c >= 0xf0 && c <= 0xf4) { need = 3; cp = c & 7; if (c === 0xf0) lo = 0x90; if (c === 0xf4) hi = 0x8f; }
-      else { out += '�'; i++; continue; }
-      let j = i + 1, ok = true;
-      for (let k = 0; k < need; k++, j++) {
-        const d = b[j];
-        if (d === undefined || d < lo || d > hi) { ok = false; break; }
-        lo = 0x80; hi = 0xbf; cp = (cp << 6) | (d & 0x3f);
-      }
-      out += ok ? String.fromCodePoint(cp) : '�';
-      i = j;
-    }
-    return out;
-  };
-  // application/x-www-form-urlencoded byte serializer and parser.
-  const encodeForm = (s) => encodeURIComponent(s).replace(/%20/g, '+').replace(/[!'()~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  const decodeForm = (s) => {
-    s = s.replace(/\+/g, ' ');
-    if (s.indexOf('%') < 0) return s;
-    return s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => {
-      const bytes = [];
-      for (let i = 0; i < m.length; i += 3) bytes.push(parseInt(m.substr(i + 1, 2), 16));
-      return utf8Decode(bytes);
-    });
-  };
-  const parseForm = (s, list) => {
-    list.length = 0;
-    for (const part of s.split('&')) {
-      if (!part) continue;
-      const i = part.indexOf('=');
-      list.push(i < 0 ? [decodeForm(part), ''] : [decodeForm(part.slice(0, i)), decodeForm(part.slice(i + 1))]);
-    }
-    return list;
-  };
+  const usv = N.usv;
   const argsRequired = (n, args, method, iface) => {
-    if (args.length < n) throw new TypeError(`Failed to execute '${method}' on '${iface}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`);
+    if (args.length < n) throw new TypeError(`Failed to ${method === 'constructor' ? `construct '${iface}'` : `execute '${method}' on '${iface}'`}: ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`);
   };
   // WebIDL interface members are enumerable (unlike class members).
   const enumerableMembers = (cls) => {
@@ -334,14 +282,21 @@
   Object.setPrototypeOf(PairListIterator.prototype, IteratorPrototype);
   tag(PairListIterator, 'URLSearchParams Iterator');
 
-  let attachParams; // (params, onUpdate(serialized|null), query) for URL objects
+  let attachParams; // (params, onUpdate(), query) for URL objects
   let resetParams; // (params, query) replaces the list in place
+  let paramsList; // the list of a URLSearchParams
   class URLSearchParams {
     #list = [];
     #url = null;
     static {
-      attachParams = (p, onUpdate, q) => { p.#url = onUpdate; parseForm(q, p.#list); };
-      resetParams = (p, q) => { parseForm(q, p.#list); };
+      attachParams = (p, onUpdate, q) => { p.#url = onUpdate; p.#list = N.formParse(q); };
+      resetParams = (p, q) => {
+        // (iterators hold on to the list)
+        const l = p.#list, to = N.formParse(q);
+        l.length = to.length;
+        for (let i = 0; i < to.length; i++) l[i] = to[i];
+      };
+      paramsList = (p) => p.#list;
     }
     constructor(init = '') {
       if (init !== null && (typeof init === 'object' || typeof init === 'function')) {
@@ -353,7 +308,7 @@
               throw new TypeError("Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.");
             }
             const a = Array.from(pair);
-            if (a.length !== 2) throw new TypeError("Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+            if (a.length !== 2) throw new TypeError("Failed to construct 'URLSearchParams': Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
             this.#list.push([usv(a[0]), usv(a[1])]);
           }
         } else {
@@ -367,9 +322,9 @@
       }
       let s = usv(init);
       if (s.startsWith('?')) s = s.slice(1);
-      parseForm(s, this.#list);
+      if (s !== '') this.#list = N.formParse(s);
     }
-    #update() { if (this.#url) { const s = this.toString(); this.#url(s === '' ? null : s); } }
+    #update() { if (this.#url) this.#url(); }
     get size() { return this.#list.length; }
     append(name, value) {
       argsRequired(2, arguments, 'append', 'URLSearchParams');
@@ -419,7 +374,7 @@
     keys() { return new PairListIterator(this.#list, 0); }
     values() { return new PairListIterator(this.#list, 1); }
     entries() { return new PairListIterator(this.#list, 2); }
-    toString() { return this.#list.map((p) => encodeForm(p[0]) + '=' + encodeForm(p[1])).join('&'); }
+    toString() { return N.formSerialize(this.#list); }
   }
   enumerableMembers(URLSearchParams);
   define(URLSearchParams.prototype, Symbol.iterator, URLSearchParams.prototype.entries);
@@ -439,16 +394,25 @@
       return r ? new globalThis.Blob([r.bytes], { type: r.type }) : undefined;
     };
   }
-  const parseWithBase = (url, base) => (base === undefined ? N.parseURL(usv(url)) : N.parseURL(usv(url), usv(base)));
+  const parseWithBase = N.parseURL; // (url, base)
   class URL {
-    #r; #params;
+    #r; // the parsed URL
+    #params = null; // its searchParams, once read
+    #stale = false; // #params changed since the query of #r
     constructor(url, base) {
       argsRequired(1, arguments, 'constructor', 'URL');
       const r = parseWithBase(url, base);
       if (!r) throw new TypeError("Failed to construct 'URL': Invalid URL");
       this.#r = r;
-      this.#params = new URLSearchParams();
-      attachParams(this.#params, (q) => { this.#r = N.urlSet(this.#r.href, 'query', q) || this.#r; }, r.query || '');
+    }
+    // The parsed URL with the query of the parameters.
+    #now() {
+      if (this.#stale) {
+        this.#stale = false;
+        const q = N.formSerialize(paramsList(this.#params));
+        this.#r = N.urlSet(this.#r.href, 'query', q === '' ? null : q) || this.#r;
+      }
+      return this.#r;
     }
     static canParse(url, base) { argsRequired(1, arguments, 'canParse', 'URL'); return parseWithBase(url, base) !== null; }
     static parse(url, base) { argsRequired(1, arguments, 'parse', 'URL'); try { return new URL(url, base); } catch (e) { return null; } }
@@ -461,40 +425,49 @@
       return id;
     }
     static revokeObjectURL(id) { id = usv(id); blobURLs.delete(id); N.blobURLRevoke(id); }
-    #apply(component, v) { const r = N.urlSet(this.#r.href, component, usv(v)); if (r) this.#r = r; }
-    get href() { return this.#r.href; }
+    #apply(component, v) { const r = N.urlSet(this.#now().href, component, usv(v)); if (r) this.#r = r; }
+    get href() { return this.#now().href; }
     set href(v) {
       const r = N.parseURL(usv(v));
       if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL");
-      this.#r = r;
-      resetParams(this.#params, r.query || '');
+      this.#r = r; this.#stale = false;
+      if (this.#params) resetParams(this.#params, r.query || '');
     }
-    get origin() { return this.#r.origin; }
-    get protocol() { return this.#r.protocol; }
+    get origin() { return this.#now().origin; }
+    get protocol() { return this.#now().protocol; }
     set protocol(v) { this.#apply('protocol', v); }
-    get username() { return this.#r.username; }
+    get username() { return this.#now().username; }
     set username(v) { this.#apply('username', v); }
-    get password() { return this.#r.password; }
+    get password() { return this.#now().password; }
     set password(v) { this.#apply('password', v); }
-    get host() { return this.#r.host; }
+    get host() { return this.#now().host; }
     set host(v) { this.#apply('host', v); }
-    get hostname() { return this.#r.hostname; }
+    get hostname() { return this.#now().hostname; }
     set hostname(v) { this.#apply('hostname', v); }
-    get port() { return this.#r.port; }
+    get port() { return this.#now().port; }
     set port(v) { this.#apply('port', v); }
-    get pathname() { return this.#r.pathname; }
+    get pathname() { return this.#now().pathname; }
     set pathname(v) { this.#apply('pathname', v); }
-    get search() { return this.#r.search; }
+    get search() { return this.#now().search; }
     set search(v) {
-      v = usv(v);
       this.#apply('search', v);
-      resetParams(this.#params, v.startsWith('?') ? v.slice(1) : v);
+      if (this.#params) resetParams(this.#params, this.#r.query || '');
     }
-    get searchParams() { return this.#params; }
-    get hash() { return this.#r.hash; }
+    get searchParams() {
+      if (!this.#params) {
+        const p = new URLSearchParams();
+        attachParams(p, () => {
+          this.#stale = true;
+          if (this.#r.opaque) this.#now(); // (removing the query changes its path)
+        }, this.#r.query || '');
+        this.#params = p;
+      }
+      return this.#params;
+    }
+    get hash() { return this.#now().hash; }
     set hash(v) { this.#apply('hash', v); }
-    toString() { return this.#r.href; }
-    toJSON() { return this.#r.href; }
+    toString() { return this.#now().href; }
+    toJSON() { return this.#now().href; }
   }
   enumerableMembers(URL);
   tag(URL, 'URL');

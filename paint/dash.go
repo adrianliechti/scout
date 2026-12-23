@@ -30,10 +30,21 @@ func dashGap(length, dash, gap float64) float64 {
 }
 
 // dashes calls f with the dashes [from, to) of a line length long and w
-// thick, or the centers of its dots (round; from == to).
-func dashes(length, w float64, dotted bool, f func(from, to float64)) (round bool) {
+// thick, or the centers of its dots (round; from == to): those that reach
+// into the part of the line from lo to hi, and maybe some next to it (the
+// lines beside a page may be as long as the page, and are painted in tiles).
+func dashes(length, w float64, dotted bool, lo, hi float64, f func(from, to float64)) (round bool) {
 	if length <= 0 || w <= 0 {
 		return false
+	}
+	run := func(at, step, end float64, f func(at float64)) {
+		if !(step < length) { // (also where there is room for one only)
+			step = length + 1
+		}
+		k := math.Max(0, math.Floor((lo-at)/step)-1)
+		for end = math.Min(end, hi+step); at+k*step < end; k++ {
+			f(at + k*step)
+		}
 	}
 	if dotted && w > 3 {
 		if length < 2*w {
@@ -41,18 +52,14 @@ func dashes(length, w float64, dotted bool, f func(from, to float64)) (round boo
 			return true
 		}
 		step := dashGap(length, w, w) + w
-		for at := w / 2; at <= length-w/2+0.05; at += step {
-			f(at, at)
-		}
+		run(w/2, step, length-w/2+0.05, func(at float64) { f(at, at) })
 		return true
 	}
 	dash, gap := w, w
 	if dotted {
 		// (whole dots and gaps: the first and the last take up the rest)
 		from, to := squareDots(int(math.Round(length)), int(math.Round(w)), f)
-		for at := from; at < to; at += dash + gap {
-			f(at, math.Min(to, at+dash))
-		}
+		run(from, dash+gap, to, func(at float64) { f(at, math.Min(to, at+dash)) })
 		return false
 	}
 	if dash, gap = 2*w, w; w < 3 {
@@ -67,9 +74,7 @@ func dashes(length, w float64, dotted bool, f func(from, to float64)) (round boo
 	default:
 		gap = dashGap(length, dash, gap)
 	}
-	for at := 0.0; at < length-0.01; at += dash + gap {
-		f(at, math.Min(length, at+dash))
-	}
+	run(0, dash+gap, length-0.01, func(at float64) { f(at, math.Min(length, at+dash)) })
 	return false
 }
 
@@ -109,11 +114,13 @@ func squareDots(length, w int, f func(from, to float64)) (float64, float64) {
 }
 
 // dashedLine adds the dashes or dots of a line that fills the rectangle o
-// in its length (along: horizontally) to a path.
-func (pa *path) dashedLine(o frect, along, dotted bool) {
+// in its length (along: horizontally) to a path: those that show in clip.
+func (pa *path) dashedLine(o frect, along, dotted bool, clip image.Rectangle) {
 	length, w := o.h(), o.w()
+	lo, hi := float64(clip.Min.Y)-o.y0, float64(clip.Max.Y)-o.y0
 	if along {
 		length, w = w, length
+		lo, hi = float64(clip.Min.X)-o.x0, float64(clip.Max.X)-o.x0
 	}
 	rect := func(from, to float64) frect {
 		if along {
@@ -121,7 +128,7 @@ func (pa *path) dashedLine(o frect, along, dotted bool) {
 		}
 		return frect{o.x0, o.y0 + from, o.x1, o.y0 + to}
 	}
-	dashes(length, w, dotted, func(from, to float64) {
+	dashes(length, w, dotted, lo, hi, func(from, to float64) {
 		if from == to {
 			pa.ellipse(rect(from-w/2, from+w/2), false)
 			return
@@ -138,7 +145,7 @@ func (p *painter) dashedRect(dst *image.RGBA, o frect, bw [4]float64, dotted [4]
 		if w <= 0 {
 			continue
 		}
-		pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, dotted[i])
+		pa.dashedLine(borderStrip(o, bw, i), i == layout.Top || i == layout.Bottom, dotted[i], dst.Bounds())
 		if c.A == 255 {
 			p.fillPath(dst, &pa, c)
 			pa = path{}
@@ -149,8 +156,9 @@ func (p *painter) dashedRect(dst *image.RGBA, o frect, bw [4]float64, dotted [4]
 
 // dashedRing adds the dashes or dots of a line w thick along a rounded
 // rectangle, from the end of its first corner clockwise, to a path; clipped
-// says that dashes are clipped to the line: they are wider then.
-func (pa *path) dashedRing(r frect, rad radii, w float64, dotted, clipped bool) {
+// says that dashes are clipped to the line: they are wider then. Only
+// those that may show in clip are added.
+func (pa *path) dashedRing(r frect, rad radii, w float64, dotted, clipped bool, clip image.Rectangle) {
 	var line path
 	line.roundRect(r, rad, false)
 	pts, length := line.outline()
@@ -186,9 +194,14 @@ func (pa *path) dashedRing(r frect, rad radii, w float64, dotted, clipped bool) 
 		t := math.Min(1, (d-a.d)/l)
 		return a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t, -(b.y - a.y) / l, (b.x - a.x) / l
 	}
+	reach := dash + w
+	near := frect{float64(clip.Min.X) - reach, float64(clip.Min.Y) - reach, float64(clip.Max.X) + reach, float64(clip.Max.Y) + reach}
 	for d := 0.0; d < length-0.01; d += dash + gap {
+		x, y, _, _ := at(d)
+		if !near.has(x, y) {
+			continue
+		}
 		if round {
-			x, y, _, _ := at(d)
 			pa.ellipse(frect{x - rd, y - rd, x + rd, y + rd}, false)
 			continue
 		}

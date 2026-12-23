@@ -276,6 +276,9 @@ func (r *Runtime) initString() {
 		return Bool(wellFormedU16(s.U16()))
 	})
 	def("toWellFormed", 0, func(s *String, args []Value) Value {
+		if s.isASCII() || wellFormedU16(s.U16()) {
+			return strVal(s)
+		}
 		u := append([]uint16(nil), s.U16()...)
 		for i := 0; i < len(u); i++ {
 			c := u[i]

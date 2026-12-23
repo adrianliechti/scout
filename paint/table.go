@@ -87,7 +87,7 @@ func (p *painter) tableBorder(dst *image.RGBA, r image.Rectangle, t layout.Table
 		}
 		o := frect{float64(r.Min.X), float64(r.Min.Y), float64(r.Max.X), float64(r.Max.Y)}
 		var pa path
-		pa.dashedLine(o, along, t.Style == layout.BorderDotted)
+		pa.dashedLine(o, along, t.Style == layout.BorderDotted, dst.Bounds())
 		p.fillPath(dst, &pa, c)
 	default:
 		fillRect(dst, r, c)

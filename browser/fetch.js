@@ -11,10 +11,7 @@
   const illegal = () => { throw new TypeError('Illegal invocation'); };
   const blobBytes = (b) => (N.blobBytes ? N.blobBytes(b) : b.__bytes());
   const isDisturbed = (s) => (N.streamIsDisturbed ? N.streamIsDisturbed(s) : false);
-  const usv = (s) => {
-    s = String(s);
-    return s.toWellFormed ? s.toWellFormed() : s;
-  };
+  const usv = N.usv;
   const utf8 = (s) => new TextEncoder().encode(s);
   const latin1 = (bytes) => {
     let s = '';

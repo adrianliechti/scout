@@ -365,7 +365,7 @@ func (p *painter) outline(dst *image.RGBA, b *layout.Box, o frect, rad radii) {
 			return
 		}
 		var pa path
-		pa.dashedRing(outer.inset(w/2, w/2, w/2, w/2), spreadRadii(rad, off+w/2), w, dotted, false)
+		pa.dashedRing(outer.inset(w/2, w/2, w/2, w/2), spreadRadii(rad, off+w/2), w, dotted, false, dst.Bounds())
 		p.fillPath(dst, &pa, c)
 	case layout.BorderInset, layout.BorderOutset, layout.BorderGroove, layout.BorderRidge:
 		// each side in the dark or light shade of a 3D border (the

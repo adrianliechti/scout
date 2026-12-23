@@ -4,7 +4,7 @@
 # The late globals are those that N.global gives files that run before the one that defines them.
 late Worker XMLSerializer getComputedStyle matchMedia
 file polyfill.js
-reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa encodeURIComponent parseInt setTimeout
+reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa setTimeout
 lazy webcrypto.js
 reads Array ArrayBuffer DOMException JSON Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap
 window Crypto:wc SubtleCrypto:wc CryptoKey:wc crypto:aec
