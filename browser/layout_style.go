@@ -527,6 +527,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.OverflowX = lyOverflows[get("overflow-x")]
 	st.OverflowY = lyOverflows[get("overflow-y")]
+	if v := get("resize"); v != "none" {
+		st.Resize = lyResizes[v]
+	}
 	if st.OverflowX == layout.OverflowVisible && st.OverflowY != layout.OverflowVisible && st.OverflowY != layout.OverflowClip {
 		st.OverflowX = layout.OverflowAuto
 	}
@@ -1315,6 +1318,9 @@ func (s *lyStyler) line(v string) float64 {
 	}
 	return s.c.lineWidth(math.Round(w*s.zoom*1024) / 1024)
 }
+
+var lyResizes = map[string]layout.Resize{"both": layout.ResizeBoth, "horizontal": layout.ResizeHorizontal, "vertical": layout.ResizeVertical,
+	"block": layout.ResizeBlock, "inline": layout.ResizeInline}
 
 // lyTextSecurity returns the character -webkit-text-security shows for
 // every other one (0: none).

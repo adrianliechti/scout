@@ -78,6 +78,7 @@ func clearPaint(s *Style) {
 	s.ClipShape = nil
 	s.BoxShadow = nil
 	s.Outline = Outline{}
+	s.Resize = ResizeNone
 	s.ListStyleImage = ""
 	s.ObjectFit = ObjectFill
 	s.ObjectPosition = [2]Length{}

@@ -27,6 +27,7 @@ const (
 	// last row; Box.TableBorders)
 	ItemTableBorders
 	ItemOutline // a box's outline, over its content (Box.OutlineRects)
+	ItemResizer // the corner that resizes a box, over its content (Box.Resizer)
 )
 
 // DisplayItem is one thing to paint.
@@ -247,12 +248,10 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	// the outlines of what is painted so far
 	outlines := func() {
 		for _, o := range pb.outlined[outlined:] {
-			pb.emit(ItemOutline, o, 0)
+			pb.over(o)
 		}
 		pb.outlined = pb.outlined[:outlined]
-		if b.outlined() {
-			pb.emit(ItemOutline, b, 0)
-		}
+		pb.over(b)
 	}
 	if b.skip {
 		outlines()
@@ -353,6 +352,16 @@ func (pb *plBuilder) emitBox(b *Box) {
 	}
 }
 
+// over emits what paints over a box's content.
+func (pb *plBuilder) over(b *Box) {
+	if b.resizable() {
+		pb.emit(ItemResizer, b, 0)
+	}
+	if b.outlined() {
+		pb.emit(ItemOutline, b, 0)
+	}
+}
+
 // box emits a box's background and borders: in each column it is in.
 func (pb *plBuilder) box(b *Box) {
 	for i := range max(1, len(b.Pieces())) {
@@ -367,7 +376,7 @@ func (pb *plBuilder) blocks(p *Box) {
 			continue
 		}
 		pb.box(ch)
-		if ch.outlined() {
+		if ch.outlined() || ch.resizable() {
 			pb.outlined = append(pb.outlined, ch)
 		}
 		if ch.Marker != nil {
@@ -575,7 +584,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 		b := it.Box
 		part := -1
 		switch it.Kind {
-		case ItemPushOpacity, ItemPopOpacity, ItemMarker, ItemTableBorders, ItemOutline:
+		case ItemPushOpacity, ItemPopOpacity, ItemMarker, ItemTableBorders, ItemOutline, ItemResizer:
 			continue
 		case ItemReplaced:
 			if first || b.Node == nil || b.Node.Namespace != "svg" {

@@ -469,6 +469,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 						loaded(&h, l.URL)
 					}
 				}
+			case layout.ItemResizer:
+				r, _, _, _ := b.Resizer()
+				rect(&h, r)
 			case layout.ItemOutline:
 				for _, r := range b.OutlineRects() {
 					rect(&h, r)

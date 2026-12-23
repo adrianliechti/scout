@@ -820,6 +820,18 @@ func (s *Style) widows() int {
 	return s.Widows
 }
 
+// Resize is the resize property.
+type Resize uint8
+
+const (
+	ResizeNone Resize = iota
+	ResizeBoth
+	ResizeHorizontal
+	ResizeVertical
+	ResizeBlock
+	ResizeInline
+)
+
 // Outline is the outline property: drawn outside the border box, grown
 // by Offset, taking no space.
 type Outline struct {
@@ -1051,6 +1063,7 @@ type Style struct {
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline
+	Resize    Resize
 
 	// Lists
 	ListStyleType     string // disc, circle, square, decimal, none, ...

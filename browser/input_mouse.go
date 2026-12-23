@@ -76,6 +76,7 @@ type mouseState struct {
 	// (slider.go)
 	slider     *html.Node
 	sliderFrom string
+	resizing   resizeDrag     // the box it resizes (resizer.go)
 	last       *html.Node     // pressed last: its scroller scrolls with the keys
 	list       *html.Node     // the list box it selects in (keys.go)
 	text       mouseSelection // the page's text selected (mouse_select.go)
@@ -424,7 +425,9 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 	var child *Context
 	var ox, oy float64
 	if t := c.mouse.capture; t == nil || !c.isConnected(t) {
-		child, ox, oy = c.frameDoc(hit)
+		if child, ox, oy = c.frameDoc(hit); child != nil && (c.mouse.resizing.n != nil || c.resizerAt(hit, m.X, m.Y) != nil) {
+			child, ox, oy = nil, 0, 0 // (on the frame's own corner)
+		}
 	}
 	cm := m
 	cm.X, cm.Y = m.X-ox, m.Y-oy
@@ -525,6 +528,9 @@ func (c *Context) mouseMove(hit *html.Node, m MouseInit) {
 	if c.mouse.slider != nil && m.Buttons&1 != 0 {
 		c.slideTo(c.mouse.slider, m)
 	}
+	if c.mouse.resizing.n != nil && m.Buttons&1 != 0 {
+		c.resizeTo(m)
+	}
 	if c.mouse.list != nil && m.Buttons&1 != 0 && !c.disposed {
 		c.dragListBox(m)
 	}
@@ -551,7 +557,9 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	c.pressed, c.mouse.pressLost, c.mouse.last = target, false, target
 	c.mouse.selecting, c.mouse.collapse = false, false
+	c.mouse.resizing = resizeDrag{}
 	*in.root.dragSlot() = nil
+	corner := c.resizerAt(target, m.X, m.Y)
 	up := ancestorsOf(target)
 	ok := c.fireMouse(mouseEv{typ: "pointerdown", target: target, button: m.Button}, m)
 	c.lightDismiss(target, m, true) // (top_layer.go)
@@ -560,6 +568,9 @@ func (c *Context) mousePress(hit *html.Node, m MouseInit, in inputRoute) {
 		c.mouse.noCompat = true
 	} else {
 		ok = c.fireMouse(mouseEv{typ: "mousedown", target: target, button: m.Button, detail: m.ClickCount}, m)
+	}
+	if ok && !c.disposed && corner != nil && c.pressResizer(corner, m) {
+		ok = false
 	}
 	if ok && !c.disposed && c.isConnected(target) {
 		c.mouseDownDefault(target)
@@ -796,6 +807,10 @@ func (c *Context) mouseRelease(hit *html.Node, m MouseInit, in inputRoute) {
 	}
 	if c.mouse.list != nil {
 		c.releaseListBox()
+	}
+	if c.mouse.resizing.n != nil {
+		c.resizeTo(m) // (the window can coalesce the last move into the release)
+		c.mouse.resizing = resizeDrag{}
 	}
 	if !c.disposed {
 		c.selectRelease(m)

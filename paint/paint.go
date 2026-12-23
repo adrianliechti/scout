@@ -728,6 +728,10 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		if p.visible(b, p.extent(it), dst) {
 			p.outlineItem(dst, b)
 		}
+	case layout.ItemResizer:
+		if p.visible(b, p.extent(it), dst) {
+			p.resizer(dst, b)
+		}
 	case layout.ItemInline:
 		f := b.Frags[it.Frag]
 		if !p.visible(b, p.extent(it), dst) {
@@ -798,6 +802,9 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return b.ControlExtent()
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
+	case layout.ItemResizer:
+		r, _, _, _ := b.Resizer()
+		return r
 	case layout.ItemOutline:
 		rs := b.OutlineRects()
 		if len(rs) == 0 {
