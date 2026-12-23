@@ -1,0 +1,192 @@
+v flat: 60 20 60 20
+v thin: 60 20 60 20
+v dot: 60 20 60 20
+v absflat: 60 20 60 20
+v absthin: 60 20 60 20
+v absdot: 60 20 60 20
+v absmargin: 87 47 60 20
+v relflat: 60 20 60 20
+v nested: 95 55 60 20
+v nestedflat: 60 20 60 20
+v deep: 60 75 60 20
+v margin: 95 55 60 20
+v big: 60 23 60 20
+v inline: 100 36 60 20
+v ib: 100 43 60 20
+v ibflat: 100 20 60 20
+v float: 95 35 60 20
+v floatflat: 60 20 60 20
+v lineflat: 90 50 60 20
+v nowrap: 146 20 60 20
+v neg: 81 41 60 20
+v trans: 60 20 60 20
+v table: 94 54 60 20
+v padc: 82 52 60 20
+v p flat: 66 26 66 26
+v p thin: 66 26 66 26
+v p dot: 66 26 66 26
+v p absflat: 66 26 66 26
+v p absthin: 66 26 66 26
+v p absdot: 66 26 66 26
+v p absmargin: 87 47 66 26
+v p relflat: 66 26 66 26
+v p nested: 98 58 66 26
+v p nestedflat: 66 26 66 26
+v p deep: 66 78 66 26
+v p margin: 98 58 66 26
+v p big: 66 26 66 26
+v p inline: 103 39 66 26
+v p ib: 103 46 66 26
+v p ibflat: 103 26 66 26
+v p float: 98 38 66 26
+v p floatflat: 66 26 66 26
+v p lineflat: 93 53 66 26
+v p nowrap: 149 26 66 26
+v p neg: 84 44 66 26
+v p trans: 66 26 66 26
+v p table: 97 57 66 26
+v p padc: 85 55 66 26
+v f flat: 60 20 60 20
+v f thin: 60 20 60 20
+v f dot: 60 20 60 20
+v f absflat: 60 20 60 20
+v f absthin: 60 20 60 20
+v f absdot: 60 20 60 20
+v f absmargin: 87 47 60 20
+v f relflat: 60 20 60 20
+v f nested: 100 55 60 20
+v f nestedflat: 60 20 60 20
+v f deep: 60 75 60 20
+v f margin: 60 55 60 20
+v f big: 60 23 60 20
+v f inline: 100 36 60 20
+v f ib: 60 35 60 20
+v f ibflat: 60 20 60 20
+v f float: 60 35 60 20
+v f floatflat: 60 20 60 20
+v f lineflat: 60 50 60 20
+v f nowrap: 146 20 60 20
+v f neg: 60 41 60 20
+v f trans: 60 20 60 20
+v f table: 60 54 60 20
+v f padc: 82 52 60 20
+v p f flat: 66 26 66 26
+v p f thin: 66 26 66 26
+v p f dot: 66 26 66 26
+v p f absflat: 66 26 66 26
+v p f absthin: 66 26 66 26
+v p f absdot: 66 26 66 26
+v p f absmargin: 87 47 66 26
+v p f relflat: 66 26 66 26
+v p f nested: 103 58 66 26
+v p f nestedflat: 66 26 66 26
+v p f deep: 66 78 66 26
+v p f margin: 66 58 66 26
+v p f big: 66 26 66 26
+v p f inline: 103 39 66 26
+v p f ib: 66 38 66 26
+v p f ibflat: 66 26 66 26
+v p f float: 66 38 66 26
+v p f floatflat: 66 26 66 26
+v p f lineflat: 66 53 66 26
+v p f nowrap: 149 26 66 26
+v p f neg: 66 44 66 26
+v p f trans: 66 26 66 26
+v p f table: 66 57 66 26
+v p f padc: 85 55 66 26
+s flat: 90 20 60 20
+s thin: 70 50 60 20
+s dot: 70 30 60 20
+s absflat: 60 20 60 20
+s absthin: 60 20 60 20
+s absdot: 60 20 60 20
+s absmargin: 87 47 60 20
+s relflat: 60 20 60 20
+s nested: 95 55 60 20
+s nestedflat: 60 20 60 20
+s deep: 60 80 60 20
+s margin: 100 60 60 20
+s big: 60 28 60 20
+s inline: 100 36 60 20
+s ib: 100 43 60 20
+s ibflat: 100 20 60 20
+s float: 100 40 60 20
+s floatflat: 90 20 60 20
+s lineflat: 90 50 60 20
+s nowrap: 146 20 60 20
+s neg: 81 41 60 20
+s trans: 60 20 60 20
+s table: 98 58 60 20
+s padc: 84 54 60 20
+s p flat: 96 26 66 26
+s p thin: 76 56 66 26
+s p dot: 76 36 66 26
+s p absflat: 66 26 66 26
+s p absthin: 66 26 66 26
+s p absdot: 66 26 66 26
+s p absmargin: 87 47 66 26
+s p relflat: 66 26 66 26
+s p nested: 98 58 66 26
+s p nestedflat: 66 26 66 26
+s p deep: 66 86 66 26
+s p margin: 106 66 66 26
+s p big: 66 34 66 26
+s p inline: 106 42 66 26
+s p ib: 106 49 66 26
+s p ibflat: 106 26 66 26
+s p float: 106 46 66 26
+s p floatflat: 96 26 66 26
+s p lineflat: 96 56 66 26
+s p nowrap: 149 26 66 26
+s p neg: 87 47 66 26
+s p trans: 66 26 66 26
+s p table: 104 64 66 26
+s p padc: 90 60 66 26
+s f flat: 60 20 60 20
+s f thin: 70 50 60 20
+s f dot: 70 30 60 20
+s f absflat: 60 20 60 20
+s f absthin: 60 20 60 20
+s f absdot: 60 20 60 20
+s f absmargin: 87 47 60 20
+s f relflat: 60 20 60 20
+s f nested: 100 55 60 20
+s f nestedflat: 100 20 60 20
+s f deep: 60 75 60 20
+s f margin: 60 60 60 20
+s f big: 60 28 60 20
+s f inline: 100 36 60 20
+s f ib: 60 40 60 20
+s f ibflat: 60 20 60 20
+s f float: 60 40 60 20
+s f floatflat: 60 20 60 20
+s f lineflat: 60 50 60 20
+s f nowrap: 146 20 60 20
+s f neg: 60 41 60 20
+s f trans: 60 20 60 20
+s f table: 60 58 60 20
+s f padc: 84 54 60 20
+s p f flat: 66 26 66 26
+s p f thin: 76 56 66 26
+s p f dot: 76 36 66 26
+s p f absflat: 66 26 66 26
+s p f absthin: 66 26 66 26
+s p f absdot: 66 26 66 26
+s p f absmargin: 87 47 66 26
+s p f relflat: 66 26 66 26
+s p f nested: 106 58 66 26
+s p f nestedflat: 106 26 66 26
+s p f deep: 66 78 66 26
+s p f margin: 66 66 66 26
+s p f big: 66 34 66 26
+s p f inline: 106 39 66 26
+s p f ib: 66 46 66 26
+s p f ibflat: 66 26 66 26
+s p f float: 66 46 66 26
+s p f floatflat: 66 26 66 26
+s p f lineflat: 66 56 66 26
+s p f nowrap: 149 26 66 26
+s p f neg: 66 47 66 26
+s p f trans: 66 26 66 26
+s p f table: 66 64 66 26
+s p f padc: 90 60 66 26

@@ -1,0 +1,1 @@
+[...document.querySelectorAll('iframe')].map(f=>{const d=f.contentDocument,e=d.documentElement,b=d.body;f.contentWindow.scrollTo(1e4,1e4);return f.id+': '+[e.scrollWidth,e.scrollHeight,e.offsetWidth,e.offsetHeight,b.scrollWidth,b.scrollHeight,f.contentWindow.scrollX,f.contentWindow.scrollY].join(' ')}).join('\n')

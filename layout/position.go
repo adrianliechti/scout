@@ -298,6 +298,11 @@ func (b *Box) spilled(sp *spill, from int, add func(l, t, r, b float64)) {
 	})
 }
 
+// nowhere is the extent of nothing: its union with others is theirs.
+func nowhere() (left, top, right, bottom float64) {
+	return math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+}
+
 // overflow computes scroll sizes; it returns the extent (left, top, right,
 // bottom) of b and its descendants as seen by its ancestors: border boxes
 // where their transforms put them, without the margins and padding that
@@ -308,8 +313,8 @@ func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 	r := b.bounds()
 	x0, y0, x1, y1 := r.X, r.Y, r.Right(), r.Bottom()
 	if b.IsInline() {
-		if len(b.Frags) == 0 { // (it is nowhere)
-			x0, y0, x1, y1 = math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		if len(b.Frags) == 0 {
+			x0, y0, x1, y1 = nowhere()
 		}
 		if r, ok := b.hangless(); ok {
 			x0, y0, x1, y1 = r.X, r.Y, r.Right(), r.Bottom()
@@ -342,45 +347,71 @@ func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 		b.ScrollW, b.ScrollH = pb.W, pb.H
 		return lx, ly, ox, oy
 	}
+	// A scroll container scrolls to the end of its in-flow content, with
+	// the margins there, and its padding after it; other boxes overflow
+	// by what their content covers.
+	scrolls := b.Style.isScrollContainer()
+	var padR, padB float64
+	if scrolls {
+		padR, padB = b.Padding[Right], b.Padding[Bottom]
+		if b.kind == kBlock && b.cols == nil && !b.Style.WritingMode.Vertical() {
+			ey = math.Max(ey, y0-b.scrollY+b.cellH-b.Border[Bottom])
+		}
+	}
 	for _, ln := range b.Lines {
-		ex = math.Max(ex, ln.X+ln.W*0)
-		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
+		ey = math.Max(ey, ln.Y+ln.H+padB)
 		oy = math.Max(oy, ln.Y+ln.H)
 	}
 	add := func(l, t, r, b float64) {
-		lx, ly, ox, oy = math.Min(lx, l), math.Min(ly, t), math.Max(ox, r), math.Max(oy, b)
-		sx, ex, ey = math.Min(sx, l), math.Max(ex, r), math.Max(ey, b)
+		if l < r && t < b { // (what is empty overflows nothing, as in Chrome)
+			lx, ly, ox, oy = math.Min(lx, l), math.Min(ly, t), math.Max(ox, r), math.Max(oy, b)
+			sx, ex, ey = math.Min(sx, l), math.Max(ex, r), math.Max(ey, b)
+		}
 	}
 	from := len(*sp)
 	for _, ch := range b.Children {
-		if !ch.IsInline() && !ch.inFlow() {
+		inline := ch.IsInline()
+		flow := inline || ch.inFlow()
+		if flow || ch.isFloat() {
+			add(ch.overflow(sp))
+		} else {
 			b.overflowOf(ch, sp, add)
 			continue
 		}
-		cl, ct, cx, cy := ch.overflow(sp)
-		lx, ly, ox, oy = math.Min(lx, cl), math.Min(ly, ct), math.Max(ox, cx), math.Max(oy, cy)
-		// in-flow content ends after the child's margin (a negative
-		// one too) and b's padding; the overflow of its positioned
-		// descendants doesn't
-		own := ch.bounds().Bottom()
-		if !ch.IsInline() && b.cols == nil {
-			own += ch.Margin[Bottom]
-			if b.bottomCollapses() {
-				// a margin collapsing through b's bottom is b's own
-				own = math.Min(own, math.Max(ch.bounds().Bottom(), pb.Bottom()))
+		switch {
+		case inline:
+			if len(ch.Frags) > 0 && scrolls {
+				r := ch.bounds()
+				if h, ok := ch.hangless(); ok {
+					r = h
+				}
+				ex, ey = math.Max(ex, r.Right()+padR), math.Max(ey, r.Bottom()+padB)
 			}
-			// likewise at the inline end, with the margin as specified
-			// (Chrome: not the one an over-constrained width adjusts)
-			mr := ch.Style.Margin[Right].Or(b.ContentBox().W, 0)
-			ex = math.Max(ex, ch.BorderBox().Right()+mr+b.Padding[Right])
-			ml := ch.Style.Margin[Left].Or(b.ContentBox().W, 0)
-			sx = math.Min(sx, ch.BorderBox().X-ml-b.Padding[Left])
+		case b.cols != nil:
+			if scrolls {
+				ey = math.Max(ey, ch.bounds().Bottom()+padB)
+			}
+		case scrolls || b.inlineFC && flow: // (a line is as wide as the margin boxes in it)
+			// the margins at the inline end as specified (Chrome: not the
+			// one an over-constrained width adjusts)
+			cw := b.ContentBox().W
+			r := ch.BorderBox()
+			if !b.inlineFC {
+				// (where the flow has it, not where position: relative does)
+				r.X, r.Y = b.ax-b.scrollX+ch.x, b.ay-b.scrollY+ch.y
+			}
+			ex = math.Max(ex, r.Right()+ch.Style.Margin[Right].Or(cw, 0)+padR)
+			sx = math.Min(sx, r.X-ch.Style.Margin[Left].Or(cw, 0)-padR)
+			switch {
+			case !scrolls:
+			case b.kind == kBlock: // (its margins are in cellH)
+				ey = math.Max(ey, r.Bottom()+padB)
+			case b.kind == kFlex: // (a negative one doesn't count)
+				ey = math.Max(ey, r.Bottom()+math.Max(0, ch.Margin[Bottom])+padB)
+			default:
+				ey = math.Max(ey, r.Bottom()+ch.Margin[Bottom]+padB)
+			}
 		}
-		ey = math.Max(ey, own+b.Padding[Bottom])
-		if cy > ch.BorderBox().Bottom() && ch.IsInline() {
-			cy += b.Padding[Bottom]
-		}
-		sx, ex, ey = math.Min(sx, cl), math.Max(ex, cx), math.Max(ey, cy)
 	}
 	b.spilled(sp, from, add)
 	if b.kind == kTable && b.CollapsedBorders() && !b.Style.isScrollContainer() {
@@ -411,7 +442,7 @@ func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 	if cy {
 		ly, oy = y0, y1
 	}
-	if b.transformed() {
+	if b.transformed() && lx <= ox {
 		m := b.ownXform().Rect(Rect{lx, ly, ox - lx, oy - ly})
 		return m.X, m.Y, m.Right(), m.Bottom()
 	}

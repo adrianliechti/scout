@@ -1,0 +1,120 @@
+s none: 60 0 60 0
+s empty: 60 8 60 0
+s two: 60 12 60 0
+s then: 60 34 60 0
+s first: 60 34 60 0
+s in: 60 20 60 0
+s high: 60 36 60 0
+s wide: 106 8 60 0
+s neg: 60 8 60 0
+s pad: 60 18 60 0
+s abs: 60 0 60 0
+s flt: 60 16 60 0
+s f none: 60 0 60 0
+s f empty: 60 16 60 0
+s f two: 60 40 60 0
+s f then: 60 50 60 0
+s f first: 60 50 60 0
+s f in: 60 36 60 0
+s f high: 60 16 60 0
+s f wide: 106 16 60 0
+s f neg: 60 8 60 0
+s f pad: 60 18 60 0
+s f abs: 60 0 60 0
+s f flt: 60 16 60 0
+s g none: 60 0 60 0
+s g empty: 60 16 60 0
+s g two: 60 40 60 0
+s g then: 60 50 60 0
+s g first: 60 50 60 0
+s g in: 60 36 60 0
+s g high: 60 36 60 0
+s g wide: 106 16 60 0
+s g neg: 60 3 60 0
+s g pad: 60 18 60 0
+s g abs: 60 0 60 0
+s g flt: 60 16 60 0
+s b none: 60 0 60 0
+s b empty: 60 16 60 0
+s b two: 60 32 60 0
+s b then: 60 42 60 0
+s b first: 60 42 60 0
+s b in: 60 36 60 0
+s b high: 60 36 60 0
+s b wide: 106 16 60 0
+s b neg: 60 8 60 0
+s b pad: 60 18 60 0
+s b abs: 60 0 60 0
+s b flt: 60 16 60 0
+s p none: 66 6 66 6
+s p empty: 66 14 66 6
+s p two: 66 18 66 6
+s p then: 66 40 66 6
+s p first: 66 40 66 6
+s p in: 66 26 66 6
+s p high: 66 42 66 6
+s p wide: 112 14 66 6
+s p neg: 66 14 66 6
+s p pad: 66 24 66 6
+s p abs: 66 6 66 6
+s p flt: 66 22 66 6
+t none: 0 30 0 30
+t empty: 16 30 0 30
+t two: 24 30 0 30
+t then: 16 34 0 30
+t first: 16 34 0 30
+t in: 16 30 0 30
+t high: 16 36 0 30
+t wide: 106 30 0 30
+t neg: 16 30 0 30
+t pad: 18 30 0 30
+t abs: 0 30 0 30
+t flt: 16 30 0 30
+t f none: 0 30 0 30
+t f empty: 16 30 0 30
+t f two: 24 40 0 30
+t f then: 16 50 0 30
+t f first: 16 50 0 30
+t f in: 16 36 0 30
+t f high: 16 30 0 30
+t f wide: 106 30 0 30
+t f neg: 16 30 0 30
+t f pad: 18 30 0 30
+t f abs: 0 30 0 30
+t f flt: 16 30 0 30
+t g none: 0 30 0 30
+t g empty: 16 30 0 30
+t g two: 24 40 0 30
+t g then: 24 50 0 30
+t g first: 24 50 0 30
+t g in: 56 36 0 30
+t g high: 16 36 0 30
+t g wide: 106 30 0 30
+t g neg: 16 30 0 30
+t g pad: 18 30 0 30
+t g abs: 0 30 0 30
+t g flt: 16 30 0 30
+t b none: 0 30 0 30
+t b empty: 16 30 0 30
+t b two: 24 32 0 30
+t b then: 16 42 0 30
+t b first: 16 42 0 30
+t b in: 16 36 0 30
+t b high: 16 36 0 30
+t b wide: 106 30 0 30
+t b neg: 16 30 0 30
+t b pad: 18 30 0 30
+t b abs: 0 30 0 30
+t b flt: 16 30 0 30
+t p none: 6 36 6 36
+t p empty: 22 36 6 36
+t p two: 30 36 6 36
+t p then: 22 40 6 36
+t p first: 22 40 6 36
+t p in: 22 36 6 36
+t p high: 22 42 6 36
+t p wide: 112 36 6 36
+t p neg: 22 36 6 36
+t p pad: 24 36 6 36
+t p abs: 6 36 6 36
+t p flt: 22 36 6 36

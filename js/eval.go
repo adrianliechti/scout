@@ -9,7 +9,11 @@ import (
 
 // compile compiles a parsed program for this runtime.
 func (r *Runtime) compile(prog *parser.Program, src *sourceInfo, kind int, ev *evalContext) (*funcCode, error) {
-	c := newCompiler(r, prog, src)
+	return r.compiled(newCompiler(r, prog, src), kind, ev)
+}
+
+// compiled runs c.
+func (r *Runtime) compiled(c *compiler, kind int, ev *evalContext) (*funcCode, error) {
 	fc, err := c.compileProgram(kind, ev)
 	if err == nil && debugDisassemble {
 		fmt.Fprintln(os.Stderr, fc.disassemble())
@@ -176,21 +180,11 @@ func (r *Runtime) compileScriptAt(name, src string, lineOff, colOff int, strict 
 
 // compileSource compiles the script si describes.
 func (r *Runtime) compileSource(si *sourceInfo, strict bool) (*funcCode, error) {
-	prog, err := parser.Parse(si.src, parser.Options{File: si.file, Strict: strict})
-	if err != nil {
-		if se, ok := err.(*parser.SyntaxError); ok && se.Line > 0 {
-			c := *se
-			c.Line, c.Column = si.inResource(se.Line, se.Column)
-			err = &c
-		}
-		return nil, r.syntaxError(err, true)
-	}
-	si.sourceURL = prog.SourceURL
-	fc, err := r.compile(prog, si, progScript, nil)
+	sc, err := r.compileOnce(si, false, strict)
 	if err != nil {
 		return nil, r.syntaxError(err, true)
 	}
-	return fc, nil
+	return sc.fc, nil
 }
 
 // RunScript compiles and runs a script in the main realm, returning its

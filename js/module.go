@@ -3,8 +3,6 @@ package js
 import (
 	"sort"
 	"strings"
-
-	"github.com/adrianliechti/scout/js/parser"
 )
 
 // ModuleLoader resolves an import specifier relative to the referring
@@ -70,6 +68,7 @@ const (
 
 type moduleRecord struct {
 	name      string
+	from      *scriptCode // keeps the code in the runtime's cache
 	code      *funcCode
 	info      *moduleInfo
 	cells     []*Cell
@@ -96,17 +95,12 @@ func (r *Runtime) RegisterModule(name string, exports map[string]Value) {
 }
 
 func (r *Runtime) parseModule(name, src string) (*moduleRecord, error) {
-	prog, err := parser.Parse(src, parser.Options{File: name, Module: true})
+	sc, err := r.compileOnce(&sourceInfo{file: name, src: src}, true, false)
 	if err != nil {
 		return nil, r.syntaxErrorFrom(err)
 	}
-	c := newCompiler(r, prog, &sourceInfo{file: name, src: src, sourceURL: prog.SourceURL})
-	fc, err := c.compileProgram(progModule, nil)
-	if err != nil {
-		return nil, r.syntaxErrorFrom(err)
-	}
-	mi := c.module
-	m := &moduleRecord{name: name, code: fc, info: mi, requested: map[string]*moduleRecord{}}
+	mi := sc.module
+	m := &moduleRecord{name: name, from: sc, code: sc.fc, info: mi, requested: map[string]*moduleRecord{}}
 	m.cells = make([]*Cell, mi.nslots)
 	for i := range m.cells {
 		if mi.slotTDZ[i] {

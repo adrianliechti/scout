@@ -148,7 +148,7 @@ func cookieControl(n *html.Node) bool {
 
 func (c *Context) cookieButton(n *html.Node) {
 	p := c.cookiePrompt
-	if len(p.buttons) >= 32 || cookieAction(n) == 0 || slices.Contains(p.buttons, n) || !c.inCookiePrompt(n) {
+	if len(p.buttons) >= 32 || slices.Contains(p.buttons, n) || c.cookieAction(n) == 0 {
 		return
 	}
 	if len(p.buttons) == 0 {
@@ -166,8 +166,8 @@ func (c *Context) dismissCookies() {
 	var best *html.Node
 	rank := 0
 	for _, n := range p.buttons {
-		action := cookieAction(n)
-		if action <= rank || !c.isConnected(n) || !c.inCookiePrompt(n) || !c.cookieClickable(n) {
+		action := c.cookieAction(n)
+		if action <= rank || !c.isConnected(n) || !c.cookieClickable(n) {
 			continue
 		}
 		best, rank = n, action
@@ -242,9 +242,39 @@ func cookieContainer(n *html.Node) bool {
 	return false
 }
 
+// cookieButtons are the buttons of consent managers whose ids tell what
+// they do, whatever a site writes on them ("AKZEPTIEREN" on blick.ch).
+var cookieButtons = map[string]int{
+	"onetrust-reject-all-handler":                           3,
+	"onetrust-accept-btn-handler":                           1,
+	"didomi-notice-disagree-button":                         3,
+	"didomi-notice-agree-button":                            1,
+	"CybotCookiebotDialogBodyButtonDecline":                 3,
+	"CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll": 1,
+	"uc-deny-all-button":                                    3,
+	"uc-accept-all-button":                                  1,
+}
+
+// cookieAction ranks what a button of a cookie prompt does: 3 rejects, 2
+// allows the necessary cookies, 1 accepts all, 0 is something else, or a
+// button elsewhere.
+func (c *Context) cookieAction(n *html.Node) int {
+	if action := cookieLabel(n); action != 0 && c.inCookiePrompt(n) {
+		return action
+	}
+	action := cookieButtons[attr(n, "id")]
+	if action == 0 {
+		action = cookieButtons[attr(n, "data-testid")]
+	}
+	if action != 0 && n.Parent != nil && c.inCookiePrompt(n.Parent) { // (its own id says nothing of where it is)
+		return action
+	}
+	return 0
+}
+
 // Use complete labels within cookie prompts. A generic "OK", "continue",
 // "agree" or "save" might approve something unrelated to cookies.
-func cookieAction(n *html.Node) int {
+func cookieLabel(n *html.Node) int {
 	label := attr(n, "value")
 	if !isTag(n, "input") {
 		label = textContent(n)

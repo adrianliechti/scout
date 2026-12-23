@@ -135,10 +135,13 @@ var polyfillFiles = sync.OnceValue(func() []*polyfillFile {
 // their names (js.ShareNames), and the files every page runs, compiled in
 // the background.
 var preparePolyfill = sync.OnceFunc(func() {
+	var names sync.WaitGroup
 	for _, f := range polyfillFiles() {
-		if f.lazy {
-			js.ShareNames(f.src)
-		} else {
+		names.Go(func() { js.ShareNames(f.src) })
+	}
+	names.Wait()
+	for _, f := range polyfillFiles() {
+		if !f.lazy {
 			go f.prg()
 		}
 	}

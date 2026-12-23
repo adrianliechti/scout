@@ -1,0 +1,15 @@
+flat: inner 300x0 html 300 56 300 56 300 0 body 284 40 40 40 a 8 8 150 0 b 8 8 284 40 c 0 0 300 0 rgb(1, 2, 3) rgba(0, 0, 0, 0)
+flat emptied: inner 300x0 html 300 8 300 8 300 0 body 284 0 0 0
+flat 20px: inner 300x20 html 300 20 300 8 300 20 body 284 0 0 0
+thin: inner 0x90 html 47 101 0 101 0 90 body 39 85 85 85 a 8 8 0 45 b 8 53 0 40 c 0 0 0 90 rgb(0, 0, 0) rgb(4, 5, 6)
+thin emptied: inner 0x90 html 0 90 0 8 0 90 body 0 0 0 0
+thin 20px: inner 0x20 html 0 20 0 8 0 20 body 0 0 0 0
+none: inner 0x0 html 47 56 0 56 0 0 body 39 40 40 40 a 8 8 0 0 b 8 8 0 40 c 0 0 0 0 rgb(1, 2, 3) rgb(4, 5, 6)
+none emptied: inner 0x0 html 0 0 0 8 0 0 body 0 0 0 0
+none 20px: inner 0x20 html 0 20 0 8 0 20 body 0 0 0 0
+gone: inner 0x0 html 0 0 0 0 0 0 body 0 0 0 0 a 0 0 0 0 b 0 0 0 0 c 0 0 0 0 rgb(1, 2, 3) rgb(4, 5, 6)
+gone emptied: inner 0x0 html 0 0 0 0 0 0 body 0 0 0 0
+gone 20px: inner 0x0 html 0 0 0 0 0 0 body 0 0 0 0
+low: inner 300x8 html 300 60 300 60 300 8 body 284 44 44 44 a 8 8 150 4 b 8 12 284 40 c 0 0 300 8 rgb(0, 0, 0) rgba(0, 0, 0, 0)
+low emptied: inner 300x8 html 300 8 300 8 300 8 body 284 0 0 0
+low 20px: inner 300x20 html 300 20 300 8 300 20 body 284 0 0 0

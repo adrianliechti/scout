@@ -1,0 +1,18 @@
+<!doctype html>
+<style>
+body { margin: 8px }
+.v, .s { width: 60px; height: 20px; border: 1px solid; margin: 4px; position: relative }
+.s { overflow: auto } .p { padding: 3px } .f { display: flex } .i { font: 10px/12px Arial }
+</style>
+<div id="out"></div>
+<script>
+const kids = { flat: '<p style="width:90px;height:0;margin:0"></p>', thin: '<p style="width:0;height:50px;margin:0 0 0 70px"></p>', dot: '<p style="width:0;height:0;margin:30px 0 0 70px"></p>',
+  absflat: '<p style="position:absolute;margin:0;left:70px;top:30px;width:10px;height:0"></p>', absthin: '<p style="position:absolute;margin:0;left:70px;top:30px;height:10px;width:0"></p>', absdot: '<p style="position:absolute;margin:0;left:70px;top:30px;height:0;width:0"></p>',
+  absmargin: '<p style="position:absolute;margin:7px;left:70px;top:30px;height:10px;width:10px"></p>', relflat: '<p style="position:relative;margin:0;left:70px;top:30px;height:0;width:10px"></p>',
+  nested: '<div style="height:0"><p style="width:90px;height:50px;margin:5px"></p></div>', nestedflat: '<div style="height:0"><p style="width:90px;height:0;margin:5px"></p></div>', deep: '<div style="width:40px"><div style="width:20px;height:70px;margin:5px"></div></div>',
+  margin: '<p style="width:90px;height:50px;margin:5px"></p>', big: '<p style="width:50px;height:18px;margin:5px"></p>', inline: 'aaaaaaaaaa bbbbbbbbbbbbbbbbbb cc', ib: '<b style="display:inline-block;width:90px;height:30px;margin:5px"></b>', ibflat: '<b style="display:inline-block;width:90px;height:0;margin:5px"></b>',
+  float: '<p style="float:left;width:90px;height:30px;margin:5px"></p>', floatflat: '<p style="float:left;width:90px;height:0;margin:0"></p>', lineflat: '<p style="width:90px;height:50px;margin:0;line-height:0">x</p>', nowrap: '<p style="width:30px;white-space:nowrap;margin:3px">xxxxxxxxxx xxxxxxxxxxxxxxxxxx</p>',
+  neg: '<p style="width:90px;height:50px;margin:-9px 0 0 -9px"></p>', trans: '<p style="width:10px;height:0;margin:0;transform:translate(90px,50px)"></p>', table: '<table cellspacing=0 style="width:90px;height:50px;margin:4px"></table>', padc: '<p style="padding:25px 40px;margin:2px;width:0"></p>' }
+for (const c of ['v', 's']) for (const m of ['', ' p', ' f', ' p f'])
+  for (const k in kids) out.insertAdjacentHTML('beforeend', `<div class="i ${c}${m}" data-k="${c}${m} ${k}">${kids[k]}</div>`)
+</script>

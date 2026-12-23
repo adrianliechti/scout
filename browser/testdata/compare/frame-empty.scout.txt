@@ -1,0 +1,3 @@
+10	gone: inner 0x0 html 47 56 0 56 0 0 body 39 40 40 40 a 8 8 0 0 b 8 8 0 40 c 0 0 0 0 rgb(1, 2, 3) rgb(4, 5, 6)
+11	gone emptied: inner 0x0 html 0 0 0 8 0 0 body 0 0 0 0
+12	gone 20px: inner 0x0 html 0 0 0 8 0 0 body 0 0 0 0

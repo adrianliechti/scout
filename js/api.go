@@ -576,8 +576,9 @@ func Compile(name, src string) (s *Script, err error) {
 	return compileShared(name, src, false)
 }
 
-// ShareNames makes the identifiers of src the same for all runtimes made
-// from now on, as compiling it does. An embedder that compiles a script on
+// ShareNames makes the identifiers of src, and its string literals that may
+// be the names of properties, the same for all runtimes made from now on, as
+// compiling it does. An embedder that compiles a script on
 // first use calls it early: a runtime that met the names before the script
 // was compiled would have to compile it again for itself.
 func ShareNames(src string) {
@@ -586,6 +587,22 @@ func ShareNames(src string) {
 	}
 	seen := map[string]bool{}
 	for i := 0; i < len(src); {
+		if q := src[i]; q == '\'' || q == '"' {
+			// a literal without escapes, on one line and with no blanks (an
+			// apostrophe in a comment may look like the start of one)
+			j := i + 1
+			for j < len(src) && j-i <= 40 && src[j] > ' ' && src[j] < 0x7f && src[j] != q && src[j] != '\\' {
+				j++
+			}
+			if j < len(src) && src[j] == q {
+				if name := src[i+1 : j]; name != "" && !seen[name] {
+					seen[name] = true
+					gatoms.intern(name)
+				}
+				i = j + 1
+				continue
+			}
+		}
 		if !ident(src[i]) {
 			i++
 			continue
