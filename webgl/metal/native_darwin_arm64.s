@@ -1,5 +1,3 @@
-//go:build !ios
-
 #include "textflag.h"
 
 // These four entries are called by the runtime with the C ABI.

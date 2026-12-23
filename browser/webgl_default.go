@@ -1,4 +1,4 @@
-//go:build !metal || !darwin || !arm64 || ios
+//go:build !metal || !darwin || !arm64
 
 package browser
 

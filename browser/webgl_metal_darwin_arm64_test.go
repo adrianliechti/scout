@@ -1,4 +1,4 @@
-//go:build metal && !ios
+//go:build metal
 
 package browser
 
