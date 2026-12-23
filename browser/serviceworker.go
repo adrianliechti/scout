@@ -319,6 +319,7 @@ func (b *Browser) swStart(v *swVersion) bool {
 		ws.ctx = c
 		ws.owner = c
 		v.ctx = c
+		c.joinSite(nil, nil)
 		c.install() // worker.js and serviceworker.js shape the global
 		if v.module {
 			c.loadModuleGraph(u, string(v.script), "anonymous", func() {
@@ -424,7 +425,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, cache: "no-cache",
+		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, site: &client.cookies, cache: "no-cache",
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")

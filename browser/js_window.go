@@ -1119,7 +1119,7 @@ func (c *Context) getCookie() string {
 		return ""
 	}
 	if j := c.page.b.Jar(); j != nil {
-		return j.header(c.url, false)
+		return j.header(c.url, false, c.cookieUse())
 	}
 	jar := c.page.b.client.Jar // a custom client's
 	if jar == nil {
@@ -1140,7 +1140,7 @@ func (c *Context) setCookie(s string) {
 		return
 	}
 	if j := c.page.b.Jar(); j != nil {
-		j.SetCookieString(c.url, s, false)
+		j.setCookie(c.url, s, false, c.cookieUse())
 		return
 	}
 	jar := c.page.b.client.Jar // a custom client's

@@ -127,6 +127,8 @@ type docState struct {
 	cqEval       *cssCQEval    // the container a container query reads (css_container.go)
 	loaderID     string
 	mimeType     string
+	askedBy      string     // the origin that navigated here, "" for the user (samesite.go)
+	cookies      cookieSite // which cookies its requests and scripts have
 	disposed     bool
 
 	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)

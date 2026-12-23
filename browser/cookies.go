@@ -38,7 +38,8 @@ type CookieRecord struct {
 	SameSite                  string // "Strict", "Lax", "None" or "" (unspecified)
 	HostOnly                  bool
 
-	created    int64 // creation order (Cookie header order among equal paths)
+	created    int64     // creation order (Cookie header order among equal paths)
+	set        time.Time // when it got its value (zero: an earlier run)
 	lastAccess time.Time
 }
 
@@ -313,9 +314,10 @@ func hasPrefixFold(s, prefix string) bool {
 }
 
 // store is RFC 6265bis's storage model (§5.7) for a cookie set by a
-// response to (or a document at) u; http is false for document.cookie.
+// response to (or a document at) u; http is false for document.cookie, and
+// use says how close to its site the request or document is.
 // It reports whether the cookie was stored (or deleted, when expired).
-func (j *CookieJar) store(u *url.URL, a cookieAttrs, http bool) bool {
+func (j *CookieJar) store(u *url.URL, a cookieAttrs, http bool, use siteUse) bool {
 	if u == nil || u.Host == "" {
 		return false
 	}
@@ -368,7 +370,7 @@ func (j *CookieJar) store(u *url.URL, a cookieAttrs, http bool) bool {
 	if r.HttpOnly && !http {
 		return false
 	}
-	if r.SameSite == "None" && !r.Secure {
+	if r.SameSite == "None" && !r.Secure || use == crossSite && r.SameSite != "None" {
 		return false
 	}
 	// Prefixes (case-insensitive): __Secure- needs Secure; __Host- needs
@@ -403,12 +405,14 @@ func (j *CookieJar) store(u *url.URL, a cookieAttrs, http bool) bool {
 	k := r.key()
 	j.seq++
 	j.edits++
-	r.created, r.lastAccess = j.seq, now
+	r.created, r.set, r.lastAccess = j.seq, now, now
 	if old := j.recs[k]; old != nil {
 		if old.HttpOnly && !http {
 			return false
 		}
-		r.created = old.created
+		if old.Value == r.Value { // (as Chrome: a new value makes a new cookie)
+			r.created, r.set = old.created, old.set
+		}
 		delete(j.recs, k)
 	}
 	if r.expired(now) {
@@ -443,8 +447,9 @@ func (j *CookieJar) evict(domain string, now time.Time) {
 
 // matching returns the cookies to send to u in Cookie header order
 // (longer paths first, then older ones), http false leaving out HttpOnly
-// ones (document.cookie).
-func (j *CookieJar) matching(u *url.URL, http bool) []*CookieRecord {
+// ones (document.cookie), and only those for a request or document this
+// close to their site.
+func (j *CookieJar) matching(u *url.URL, http bool, use siteUse) []*CookieRecord {
 	if u == nil {
 		return nil
 	}
@@ -463,7 +468,7 @@ func (j *CookieJar) matching(u *url.URL, http bool) []*CookieRecord {
 		if r.HostOnly && host != r.Domain || !r.HostOnly && !domainMatch(host, r.Domain) {
 			continue
 		}
-		if !pathMatch(path, r.Path) || r.Secure && !secure || r.HttpOnly && !http {
+		if !pathMatch(path, r.Path) || r.Secure && !secure || r.HttpOnly && !http || !r.allowed(use, now) {
 			continue
 		}
 		r.lastAccess = now
@@ -481,9 +486,9 @@ func (j *CookieJar) matching(u *url.URL, http bool) []*CookieRecord {
 
 // header serializes the cookies to send to u (§5.8.3); http false is
 // document.cookie's view.
-func (j *CookieJar) header(u *url.URL, http bool) string {
+func (j *CookieJar) header(u *url.URL, http bool, use siteUse) string {
 	var sb strings.Builder
-	for i, r := range j.matching(u, http) {
+	for i, r := range j.matching(u, http, use) {
 		if i > 0 {
 			sb.WriteString("; ")
 		}
@@ -499,12 +504,16 @@ func (j *CookieJar) header(u *url.URL, http bool) string {
 // SetCookieString stores a cookie from a Set-Cookie header value received
 // from u (http) or a document.cookie string of a document at u.
 func (j *CookieJar) SetCookieString(u *url.URL, line string, http bool) bool {
-	a, ok := parseSetCookie(line)
-	return ok && j.store(u, a, http)
+	return j.setCookie(u, line, http, sameSite)
 }
 
-// CookieHeader returns the Cookie header for a request to u.
-func (j *CookieJar) CookieHeader(u *url.URL) string { return j.header(u, true) }
+func (j *CookieJar) setCookie(u *url.URL, line string, http bool, use siteUse) bool {
+	a, ok := parseSetCookie(line)
+	return ok && j.store(u, a, http, use)
+}
+
+// CookieHeader returns the Cookie header for a request to u of its own site.
+func (j *CookieJar) CookieHeader(u *url.URL) string { return j.header(u, true, sameSite) }
 
 // SetCookies implements http.CookieJar, for cookies given as fields
 // (CDP, WebDriver) or parsed by a custom client.
@@ -529,14 +538,14 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		case http.SameSiteNoneMode:
 			a.sameSite = "None"
 		}
-		j.store(u, a, true)
+		j.store(u, a, true, sameSite)
 	}
 }
 
 // Cookies implements http.CookieJar.
 func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
 	var out []*http.Cookie
-	for _, r := range j.matching(u, true) {
+	for _, r := range j.matching(u, true, sameSite) {
 		out = append(out, &http.Cookie{Name: r.Name, Value: r.Value})
 	}
 	return out
@@ -560,7 +569,7 @@ func (j *CookieJar) All() []CookieRecord {
 // ForURL returns the cookies that would be sent to u.
 func (j *CookieJar) ForURL(u *url.URL) []CookieRecord {
 	var out []CookieRecord
-	for _, r := range j.matching(u, true) {
+	for _, r := range j.matching(u, true, sameSite) {
 		out = append(out, *r)
 	}
 	return out
@@ -644,7 +653,7 @@ func (b *Browser) isHTTPOnly(u *url.URL, name string) bool {
 	if j == nil {
 		return false
 	}
-	for _, r := range j.matching(u, true) {
+	for _, r := range j.matching(u, true, sameSite) {
 		if r.Name == name && r.HttpOnly {
 			return true
 		}
@@ -654,28 +663,42 @@ func (b *Browser) isHTTPOnly(u *url.URL, name string) bool {
 
 // cookieTransport sends and stores the browser's cookies on every request
 // of its HTTP client, redirects and WebSocket handshakes included, from
-// the raw headers. A request whose context carries omitCookies (fetch's
-// credentials "omit", or "same-origin" to another origin) neither sends
-// nor stores any.
+// the raw headers. The request's context (cookieRequest) says which.
 type cookieTransport struct {
 	next http.RoundTripper
 	jar  *CookieJar
 }
 
-// noCookiesKey is the context's key for which of the requests made with it
-// send and store no cookies: a func(*url.URL) bool.
-type noCookiesKey struct{}
+// cookieRequest says which cookies a request and its redirects send and
+// store; a request without one has them all.
+type cookieRequest struct {
+	// omit leaves them out (fetch's credentials "omit"). In mode
+	// "same-origin", own is the origin that gets some, and omit is set for
+	// good once a redirect leaves it.
+	omit bool
+	own  string
+	site *cookieSite // samesite.go
+}
 
-// cookies returns ctx for r and its redirects, which have cookies or not.
+type cookieRequestKey struct{}
+
+// cookies returns ctx for r and its redirects.
 func (r *resourceRequest) cookies(ctx context.Context) context.Context {
-	if !r.noCookie && r.ownCookies == "" {
-		return ctx
+	c := &cookieRequest{omit: r.noCookie, own: r.ownCookies, site: r.site}
+	if c.site == nil && r.client != nil {
+		c.site = &r.client.cookies
 	}
-	left := r.noCookie
-	return context.WithValue(ctx, noCookiesKey{}, func(u *url.URL) bool {
-		left = left || urlOrigin(u) != r.ownCookies // (for good: from then on it is another origin's request)
-		return left
-	})
+	return context.WithValue(ctx, cookieRequestKey{}, c)
+}
+
+// requestCookies is what ctx says of the cookies of a request to u.
+func requestCookies(ctx context.Context, u *url.URL) (site *cookieSite, omit bool) {
+	c, _ := ctx.Value(cookieRequestKey{}).(*cookieRequest)
+	if c == nil {
+		return nil, false
+	}
+	c.omit = c.omit || c.own != "" && urlOrigin(u) != c.own
+	return c.site, c.omit
 }
 
 // sameOriginCookies has a request made by a document of an origin send
@@ -693,10 +716,11 @@ func (t *cookieTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	if no, ok := req.Context().Value(noCookiesKey{}).(func(*url.URL) bool); ok && no(req.URL) {
+	site, omit := requestCookies(req.Context(), req.URL)
+	if omit {
 		return next.RoundTrip(req)
 	}
-	if h := t.jar.header(req.URL, true); h != "" {
+	if h := t.jar.header(req.URL, true, site.use(req.URL, req.Method)); h != "" {
 		req = req.Clone(req.Context())
 		if old := req.Header.Get("Cookie"); old != "" {
 			h = old + "; " + h
@@ -706,7 +730,7 @@ func (t *cookieTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := next.RoundTrip(req)
 	if err == nil {
 		for _, line := range resp.Header.Values("Set-Cookie") {
-			t.jar.SetCookieString(req.URL, line, true)
+			t.jar.setCookie(req.URL, line, true, site.setUse(req.URL))
 		}
 	}
 	return resp, err

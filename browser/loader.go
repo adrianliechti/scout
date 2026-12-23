@@ -38,6 +38,7 @@ type fetchedDocument struct {
 	encoding   string
 	undeclared bool
 	raw        []byte
+	askedBy    string // the origin that asked for the document, of a frame's (samesite.go)
 }
 
 type resourceRequest struct {
@@ -53,7 +54,10 @@ type resourceRequest struct {
 	// ownCookies is set in credentials mode "same-origin": the origin that
 	// gets cookies, until a redirect leaves it
 	ownCookies string
-	redirect   string // follow (default), manual, error
+	// site says how close to its site the request is (samesite.go); nil:
+	// as the client's requests
+	site     *cookieSite
+	redirect string // follow (default), manual, error
 	// onRedirect, if set, adjusts each redirected request (netreq.go:
 	// per-hop Referer and Sec-Fetch-Site), or fails the request.
 	onRedirect func(req *http.Request, via []*http.Request) error
@@ -126,7 +130,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
-		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(),
+		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
 		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
 		onRedirect: func(next *http.Request, via []*http.Request) error {
 			prev := via[len(via)-1]
