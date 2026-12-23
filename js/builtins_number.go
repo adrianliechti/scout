@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/js/internal/fdlibm"
 	"github.com/adrianliechti/scout/js/internal/intl"
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -410,35 +411,25 @@ func (r *Runtime) initMath() {
 		})
 	}
 	f1("abs", math.Abs)
-	f1("acos", math.Acos)
-	f1("acosh", math.Acosh)
-	f1("asin", math.Asin)
-	f1("asinh", func(x float64) float64 {
-		if x == 0 {
-			return x
-		}
-		return math.Asinh(x)
-	})
-	f1("atan", math.Atan)
-	f1("atanh", math.Atanh)
-	f1("cbrt", math.Cbrt)
+	f1("acos", fdlibm.Acos)
+	f1("acosh", fdlibm.Acosh)
+	f1("asin", fdlibm.Asin)
+	f1("asinh", fdlibm.Asinh)
+	f1("atan", fdlibm.Atan)
+	f1("atanh", fdlibm.Atanh)
+	f1("cbrt", fdlibm.Cbrt)
 	f1("ceil", math.Ceil)
-	f1("cos", math.Cos)
-	f1("cosh", math.Cosh)
-	f1("exp", math.Exp)
-	f1("expm1", math.Expm1)
+	f1("cos", fdlibm.Cos)
+	f1("cosh", fdlibm.Cosh)
+	f1("exp", fdlibm.Exp)
+	f1("expm1", fdlibm.Expm1)
 	f1("floor", math.Floor)
 	f1("fround", func(x float64) float64 { return float64(float32(x)) })
 	f1("f16round", func(x float64) float64 { return float16ToFloat64(float64ToFloat16(x)) })
-	f1("log", math.Log)
-	f1("log1p", math.Log1p)
-	f1("log10", math.Log10)
-	f1("log2", func(x float64) float64 {
-		if x > 0 && x == math.Exp2(math.Round(math.Log2(x))) {
-			return math.Round(math.Log2(x))
-		}
-		return math.Log2(x)
-	})
+	f1("log", fdlibm.Log)
+	f1("log1p", fdlibm.Log1p)
+	f1("log10", fdlibm.Log10)
+	f1("log2", fdlibm.Log2)
 	f1("round", func(x float64) float64 {
 		if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
 			return x
@@ -464,17 +455,17 @@ func (r *Runtime) initMath() {
 		}
 		return x
 	})
-	f1("sin", math.Sin)
-	f1("sinh", math.Sinh)
+	f1("sin", fdlibm.Sin)
+	f1("sinh", fdlibm.Sinh)
 	f1("sqrt", math.Sqrt)
-	f1("tan", math.Tan)
-	f1("tanh", math.Tanh)
+	f1("tan", fdlibm.Tan)
+	f1("tanh", fdlibm.Tanh)
 	f1("trunc", math.Trunc)
 	f1("clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(toUint32f(x))) })
 	r.defineFunc(m, "atan2", 2, func(r *Runtime, this Value, args []Value) Value {
 		y := r.toNumber(arg(args, 0))
 		x := r.toNumber(arg(args, 1))
-		return Number(math.Atan2(y, x))
+		return Number(fdlibm.Atan2(y, x))
 	})
 	r.defineFunc(m, "pow", 2, func(r *Runtime, this Value, args []Value) Value {
 		x := r.toNumber(arg(args, 0))
@@ -550,7 +541,7 @@ func (r *Runtime) initMath() {
 		sum, comp := 0.0, 0.0
 		for _, x := range vals {
 			v := x / maxv
-			s := v*v - comp
+			s := float64(v*v) - comp // (not fused on ARM64)
 			t := sum + s
 			comp = (t - sum) - s
 			sum = t

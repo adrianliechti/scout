@@ -14,9 +14,11 @@ import (
 // arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
 // objects, globals and Object.prototype.toString; classes.js matches character
 // classes, negated ones too, with the case ignored; statements.js has loops,
-// conditions, updates and variables used before their declaration.
+// conditions, updates and variables used before their declaration; math.js has
+// ** and Math's functions, to the last digit (Node 22's, V8 12.4: Chrome's
+// sin, cos and pow differ, and from V8 15.1 on most others).
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "math"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
