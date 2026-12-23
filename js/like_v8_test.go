@@ -1,9 +1,11 @@
 package js
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestLikeV8 runs the scripts of testdata and compares what they return
@@ -11,9 +13,10 @@ import (
 // some changed on the way; arraymove.js shifts, unshifts and splices random
 // arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
 // objects, globals and Object.prototype.toString; classes.js matches character
-// classes, negated ones too, with the case ignored.
+// classes, negated ones too, with the case ignored; statements.js has loops,
+// conditions, updates and variables used before their declaration.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
@@ -82,5 +85,31 @@ for (let round = 0; round < 40; round++) {
 out.slice(0, 5).join('\n')`)
 	if got != "" {
 		t.Error(got)
+	}
+}
+
+// TestInterruptLoops: Interrupt ends loops of every form.
+func TestInterruptLoops(t *testing.T) {
+	for _, src := range []string{
+		`while (true);`, `for (;;);`, `do {} while (true)`, `do {} while (1 < 2)`,
+		`let i = 0; while (i >= 0) i++`, `for (let i = 0; i != -1; i++);`, `let o = {}; while (o) {}`,
+		`let a = 0; while (!a || a > 5) {}`, `l: while (1) { continue l }`,
+	} {
+		r := New()
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.RunScript("loop.js", src)
+			done <- err
+		}()
+		time.Sleep(5 * time.Millisecond)
+		r.Interrupt("stop")
+		select {
+		case err := <-done:
+			if _, ok := errors.AsType[*InterruptedError](err); !ok {
+				t.Errorf("%s: %v", src, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s goes on", src)
+		}
 	}
 }

@@ -436,12 +436,11 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			stack[sp-1] = r.toPropertyKeyValue(stack[sp-1])
 		case OpToPropKeyRef:
 			if obj := stack[sp-2]; obj.IsNullish() {
-				if in.a == 1 {
-					panic(r.newTypeError("Cannot set properties of %s (setting '%s')", r.typeofString(obj), r.keyForMessage(stack[sp-1])))
-				}
 				panic(r.newTypeError("Cannot read properties of %s (reading '%s')", r.typeofString(obj), r.keyForMessage(stack[sp-1])))
 			}
-			stack[sp-1] = r.toPropertyKeyValue(stack[sp-1])
+			if stack[sp-1].k != KindNumber { // (nobody sees when a number is converted)
+				stack[sp-1] = r.toPropertyKeyValue(stack[sp-1])
+			}
 
 		case OpObject:
 			if in.a == 1 {
@@ -677,21 +676,19 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpJmpFalse:
 			sp--
 			v := stack[sp]
-			if v.k == KindBool {
-				if v.n == 0 {
-					pc = int(in.a)
+			if v.k == KindBool && v.n == 0 || v.k != KindBool && !toBoolean(v) {
+				if int(in.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
 				}
-			} else if !toBoolean(v) {
 				pc = int(in.a)
 			}
 		case OpJmpTrue:
 			sp--
 			v := stack[sp]
-			if v.k == KindBool {
-				if v.n != 0 {
-					pc = int(in.a)
+			if v.k == KindBool && v.n != 0 || v.k != KindBool && toBoolean(v) {
+				if int(in.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
 				}
-			} else if toBoolean(v) {
 				pc = int(in.a)
 			}
 		case OpJmpFalseKeep:
@@ -991,6 +988,243 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			} else {
 				lt, ok := r.isLessThan(a, b, true)
 				stack[sp-1] = Bool(ok && !lt)
+			}
+		// ---- merged neighbours (fuse)
+		case OpGetLocGetLoc:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = regs[insts[pc].a]
+			sp += 2
+			pc++
+		case OpGetLocInt:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = Value{k: KindNumber, n: float64(insts[pc].a)}
+			sp += 2
+			pc++
+		case OpGetLocConst:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = consts[insts[pc].a]
+			sp += 2
+			pc++
+		case OpPutLocGetLoc:
+			regs[in.a] = stack[sp-1]
+			stack[sp-1] = regs[insts[pc].a]
+			pc++
+		case OpUninitPutLoc:
+			regs[insts[pc].a] = uninit
+			pc++
+		case OpIncLoc:
+			v := &regs[in.a]
+			if v.k == KindNumber {
+				v.n++
+				pc += 2
+				continue
+			}
+			if v.k == kindUninit {
+				r.throwUninit(in.b)
+			}
+			stack[sp] = *v
+			sp++
+		case OpDecLoc:
+			v := &regs[in.a]
+			if v.k == KindNumber {
+				v.n--
+				pc += 2
+				continue
+			}
+			if v.k == kindUninit {
+				r.throwUninit(in.b)
+			}
+			stack[sp] = *v
+			sp++
+		case OpGetLocElem:
+			fr.pc = pc
+			pc++
+			stack[sp-1] = r.getElem(stack[sp-1], regs[in.a])
+		case OpGetLocField:
+			obj := &regs[in.a]
+			next := &insts[pc]
+			fr.pc = pc
+			pc++
+			if obj.k == KindObject {
+				o := obj.obj()
+				c := &fr.inst.caches[next.b]
+				if o.shape == c.shape {
+					if c.holder == nil {
+						if v := &o.slots[c.idx]; v.k != kindLazy {
+							stack[sp] = *v
+							sp++
+							continue
+						}
+					} else if o.proto == c.proto && c.epoch == r.protoEpoch {
+						v := c.holder.slots[c.idx]
+						if v.k == kindAccessor {
+							v = r.callGetter(v, *obj, Atom(next.a))
+						}
+						stack[sp] = v
+						sp++
+						continue
+					}
+				}
+				stack[sp] = r.getFieldCached(o, Atom(next.a), c)
+			} else {
+				stack[sp] = r.getV(*obj, Atom(next.a))
+			}
+			sp++
+		case OpGetLocField2:
+			obj := &regs[in.a]
+			next := &insts[pc]
+			fr.pc = pc
+			pc++
+			stack[sp] = *obj
+			if obj.k == KindObject {
+				o := obj.obj()
+				c := &fr.inst.caches[next.b]
+				if o.shape == c.shape && c.holder == nil && o.slots[c.idx].k != kindLazy {
+					stack[sp+1] = o.slots[c.idx]
+				} else if o.shape == c.shape && c.holder != nil && o.proto == c.proto && c.epoch == r.protoEpoch {
+					v := c.holder.slots[c.idx]
+					if v.k == kindAccessor {
+						v = r.callGetter(v, *obj, Atom(next.a))
+					}
+					stack[sp+1] = v
+				} else {
+					stack[sp+1] = r.getFieldCached(o, Atom(next.a), c)
+				}
+			} else {
+				stack[sp+1] = r.getV(*obj, Atom(next.a))
+			}
+			sp += 2
+		case OpEqJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n == b.n
+			} else {
+				t = r.isLooselyEqual(*a, *b)
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpNeJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n != b.n
+			} else {
+				t = !r.isLooselyEqual(*a, *b)
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpStrictEqJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n == b.n
+			} else {
+				t = a.k == b.k && sameValueNonNumber(*a, *b)
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpStrictNeJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n != b.n
+			} else {
+				t = a.k != b.k || !sameValueNonNumber(*a, *b)
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpLtJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n < b.n
+			} else {
+				lt, ok := r.isLessThan(*a, *b, true)
+				t = ok && lt
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpLeJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n <= b.n
+			} else {
+				lt, ok := r.isLessThan(*b, *a, false)
+				t = ok && !lt
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpGtJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n > b.n
+			} else {
+				lt, ok := r.isLessThan(*b, *a, false)
+				t = ok && lt
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
+			}
+		case OpGeJmp:
+			sp -= 2
+			var t bool
+			if a, b := &stack[sp], &stack[sp+1]; a.k == KindNumber && b.k == KindNumber {
+				t = a.n >= b.n
+			} else {
+				lt, ok := r.isLessThan(*a, *b, true)
+				t = ok && !lt
+			}
+			next := &insts[pc]
+			pc++
+			if t == (next.op == OpJmpTrue) {
+				if int(next.a) < pc && r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+				pc = int(next.a)
 			}
 		case OpInstanceof:
 			sp--
