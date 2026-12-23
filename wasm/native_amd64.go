@@ -14,14 +14,14 @@ import (
 // The x86-64 code generator. Each instruction (ops.go) becomes a few
 // machine instructions that read its operands from the frame (RBP + 8*slot)
 // or from the registers that hold slots, and write its result there. R12
-// is the thread's state block, R15 the instance's context, R13 the
-// memory's descriptor and R14 its base, which the code loads again after
-// every call. RBX counts the fuel down. The other registers are for values
-// (regs.go) but for RAX, RCX, RDX and XMM0 to XMM5, which are scratch; a
-// function without vector instructions uses XMM0 and XMM1 alone.
+// is the thread's state block, R15 the instance's context and R14 the
+// memory's base, which the code loads again after every call. RBX counts
+// the fuel down. The other registers are for values (regs.go) but for RAX,
+// RCX, RDX and XMM0 to XMM5, which are scratch; a function without vector
+// instructions uses XMM0 and XMM1 alone.
 //
-// Every access of the memory is checked: its end against the length in
-// the descriptor, which for a shared memory another goroutine may change.
+// Every access of the memory is checked, its end against the length in the
+// context, but for those that a check before covers (known.go).
 
 // Where a function's caller's frame and context are, from where its
 // return address is, and how far below that its caller resumes.

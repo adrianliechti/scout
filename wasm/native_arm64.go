@@ -13,11 +13,11 @@ import (
 // The ARM64 code generator, as the x86-64 one (native_amd64.go): each
 // instruction takes its operands from the registers that have them, or
 // loads them from the frame (X23 + 8*slot), computes and writes its
-// result. X19 is the thread's state block, X20 the instance's context, X21
-// the memory's descriptor and X22 its base; X24 counts the fuel down. X0
-// to X3, X16, X17 and V0 to V3, V16 are scratch; X18 and X28 (g) are never
-// touched; the others but V31 are for values (regs.go). The encodings
-// follow roomette's (internal/kernel/machine_arm64.go).
+// result. X19 is the thread's state block, X20 the instance's context and
+// X22 the memory's base; X24 counts the fuel down. X0 to X3, X16, X17 and
+// V0 to V3, V16 are scratch; X18 and X28 (g) are never touched; the others
+// but V31 are for values (regs.go). The encodings follow roomette's
+// (internal/kernel/machine_arm64.go).
 //
 // A call pushes the caller's X20 and X23 as a pair; the callee pushes its
 // return address (LR) in its prologue, in 16 bytes as the stack pointer

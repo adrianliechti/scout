@@ -18,14 +18,14 @@ import (
 // Compiled code. On amd64 and arm64 a module's functions are compiled from
 // their instructions (ops.go) to machine code, which runs on the frames
 // that the interpreter would: the thread's stack of values, the frame at
-// RBP (X23). The
-// layout, the stubs and the way into and out of the code are roomette's:
-// the code has a stack of its own (the thread's machine stack, for return
-// addresses), and leaves for the host by saving its state in the thread's
-// state block (ts, at R12) and returning from swap; the host then resumes
-// it there. It leaves to call a host function or a function that is
-// interpreted, for the rare instructions (Thread.rare), to throw, to trap,
-// and now and then to let an interrupt stop it.
+// RBP (X23). The layout, the stubs and the way into and out of the code are
+// roomette's: the code has a stack of its own (the thread's machine stack,
+// for return addresses), and leaves for the host by saving its state in the
+// thread's state block (ts, at R12) and returning from swap; the host then
+// resumes it there. It leaves to call a host function or a function that is
+// not compiled yet (native_code.go), for the rare instructions
+// (Thread.rare), for memory when an allocation finds none, to throw, to
+// trap, and now and then to let an interrupt stop it.
 //
 // A call of compiled code by compiled code pushes the caller's R15 (the
 // context of its instance) and RBP, and then its return address (X20,
@@ -34,8 +34,8 @@ import (
 // exception through (the offsets unwind*).
 //
 // Instance state that the code reads is in the instance's context (ctx,
-// at R15): the memory's base and length (R13 at the descriptor, R14 the
-// base), its functions, tables and globals.
+// at R15): the memory's base (which R14 has) and length, its functions,
+// tables and globals.
 
 // The thread's state block, by word.
 const (

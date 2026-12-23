@@ -18,9 +18,11 @@ or as a Go library.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
   and compiles them to machine code on x86-64 and ARM64 (Linux, macOS and
   Windows), and to bytecode for an interpreter elsewhere. It has
-  WebAssembly 2.0 with SIMD, threads, tail calls, extended constants and
-  exception handling (both proposals), and suspends for JS Promise
-  Integration.
+  WebAssembly 3.0's garbage collection, typed function references,
+  exceptions (the legacy ones too), tail calls and SIMD, threads, and the
+  JavaScript side of it: string builtins and Promise Integration. Structs
+  and arrays have a heap of their own, and compiled JavaScript calls
+  compiled functions without going through Go.
 - **DOM and Web APIs.** HTML parsing, the CSS cascade and selectors, events,
   forms, shadow DOM and custom elements, mutation, resize and intersection observers,
   `fetch`, XHR, WebSocket, workers and service workers, WebAssembly,
@@ -478,6 +480,9 @@ WASM_SPECTEST=$dir/v2/testdata:$dir/threads/testdata:$dir/tail-call/testdata:$di
   go test ./wasm -run TestSpec
 ```
 
+Those of WebAssembly 3.0 are to be converted first (`wasm-tools
+json-from-wast`): [`wasm/spectest_test.go`](wasm/spectest_test.go) says how.
+
 These pass but for 10 commands of the exception tests that need typed
 references (the GC proposal). The legacy exception tests of the
 specification's `test/legacy/exceptions` pass too.
@@ -527,12 +532,11 @@ CPU and memory that loading and scrolling them take, compared to a run before
   only (Islamic, Chinese, Hebrew and the others fall back to Gregorian),
   and segments words without dictionaries (Chinese, Japanese and Thai
   text breaks differently from Chrome). No Temporal.
-- WebAssembly's machine code is plain: a function keeps its most used
-  values in registers and the rest in memory, and atomics go through Go.
-  On other systems, or with `SCOUT_WASM_INTERPRET=1`, it is interpreted,
-  five to twenty times slower. No GC, typed function references,
-  memory64, multiple memories or relaxed SIMD. Workers share the page's
-  event loop, so `memory.atomic.wait` cannot block.
+- WebAssembly is compiled once, when a function is first called, without the
+  optimizations that Chrome does later to what runs often. On other systems,
+  or with `SCOUT_WASM_INTERPRET=1`, it is interpreted, five to twenty times
+  slower. No memory64, multiple memories or relaxed SIMD. Workers share the
+  page's event loop, so `memory.atomic.wait` cannot block.
 - Latin, Greek, Cyrillic, CJK and Hebrew text is set with kerning and
   standard ligatures (`liga`, `clig`, `rlig`; `ccmp` joins emoji
   sequences), Arabic joined through presentation forms; no contextual
