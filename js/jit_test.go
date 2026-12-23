@@ -52,6 +52,137 @@ func TestCompiledLikeInterpreted(t *testing.T) {
 	}
 }
 
+// edgeCases are scripts that log what is special about the instructions that
+// compiled code performs itself for the usual values.
+var edgeCases = map[string]string{
+	"strings": `
+function eq(a, b) { return a === b } function loose(a, b) { return a == b } function ne(a, b) { return a !== b }
+function which(s) { switch (s) { case '': return 0; case 'abc': return 1; case 'abcdefghi': return 2; case 'gr\u00fc\u00dfe': return 3 } return 4 }
+const make = n => { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(97 + i % 26); return s };
+for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 23, 24, 40, 300]) for (const wide of ['', '\u00e9', '\u20ac']) {
+	const s = make(n), all = [wide + s, s + wide, (wide + s).slice(0), make(n) + wide];
+	for (let i = 0; i < n; i++) all.push(s.slice(0, i) + '#' + s.slice(i + 1) + wide);
+	let bits = '';
+	for (const x of all) for (const y of [all[0], all[1], all[all.length - 1]]) bits += eq(x, y) ? ne(x, y) ? 'x' : '1' : loose(x, y) || !ne(x, y) ? 'x' : '0';
+	note(bits); note(which(s) + which(s + wide));
+}
+note(which('gr' + '\u00fc\u00dfe') + which('gr\u00fc\u00dff'));
+const long = make(70000), long2 = make(69999) + '#'; for (let i = 0; i < 20; i++) note([eq(long, long2), eq(long, make(70000)), eq(1, '1'), loose(1, '1'), loose('a', null)]);`,
+
+	"elements": `
+function put(a, i, v) { a[i] = v } function strictPut(a, i, v) { 'use strict'; a[i] = v } function get(a, i) { return a[i] }
+function fill(a, n) { for (let i = 0; i < n; i++) a[a.length] = i; return a }
+class Sub extends Array {}
+const kinds = {
+	plain: () => [1, 2, 3], empty: () => [], holes: () => [1, , 3, , 5], room: () => new Array(5), sub: () => Sub.of(1, 2),
+	frozen: () => Object.freeze([1, , 2]), sealed: () => Object.seal([1, , 2]), fixed: () => Object.preventExtensions([1, , 2]),
+	fixedLength: () => Object.defineProperty([1, , 2], 'length', { writable: false }), args: () => (function () { return arguments })(1, 2),
+	other: () => Object.setPrototypeOf([1, , 2], { 1: 'one', 3: 'three' }), none: () => Object.setPrototypeOf([1, , 2], null),
+	object: () => ({ 1: 1, length: 1 }), typed: () => new Uint8Array(3), string: () => 'abc', slow: () => { const a = [1, 2]; a[100000000] = 1; return a },
+};
+const names = Object.keys(kinds), each = when => { for (const kind of names) for (const i of [0, 1, 2, 3, 4, 5, -1, 1.5, '1', -0, 4294967295, 4294967294, NaN, 'x']) for (const f of [put, strictPut]) {
+	const a = kinds[kind](); let r = get(a, i);
+	try { f(a, i, 'new') } catch (e) { r += e }
+	if (typeof a === 'string') { note([when, kind, r]); continue }
+	note([when, kind, i, r, get(a, i), a.length, Object.keys(a).join()]);
+} };
+each('usual');
+note(fill([], 100).length); note(fill(new Array(3), 9)); note(fill([1], 5).concat(fill([], 3)));
+switch (variant) { // (what has changed once is slow for good)
+case 0: Array.prototype[1] = 'inherited'; each('inherited'); delete Array.prototype[1]; break;
+case 1: Object.defineProperty(Array.prototype, 3, { set(v) { note('set ' + v) }, get() { return 'got' }, configurable: true }); each('setter'); break;
+case 2: Object.prototype[2] = 'far'; each('far'); Object.defineProperty(Object.prototype, 2, { writable: false }); each('readonly'); delete Object.prototype[2]; break;
+case 3: Object.setPrototypeOf(Array.prototype, { 1: 'between' }); each('between'); Object.setPrototypeOf(Array.prototype, Object.prototype); break;
+}
+each('again');`,
+
+	"getters": `
+let calls = 0;
+class A { constructor(n) { this.n = n } get half() { return this.n / 2 } get fn() { calls++; return function (x) { return [this.n, x] } }
+	get bad() { if (this.n % 3 == 0) throw new Error('bad ' + this.n); return this.n } get deep() { return this.n-- > 0 ? this.deep + 1 : 0 }
+	get grow() { this['p' + this.n] = 1; return Object.keys(this).length } get me() { return this } set only(v) { } get args() { return arguments.length } }
+class B extends A { get half() { return super.half + 1 } }
+Object.defineProperty(Object.prototype, 'sloppy', { get: function () { return typeof this + (this === globalThis) }, configurable: true });
+Object.defineProperty(Object.prototype, 'strict', { get: function () { 'use strict'; return typeof this }, configurable: true });
+Object.defineProperty(Object.prototype, 'arrow', { get: () => typeof this, configurable: true });
+Object.defineProperty(Object.prototype, 'bound', { get: function () { return this.b }.bind({ b: 'b' }), configurable: true });
+function use(o, i) { let a = i * 2, b = i + 0.5, c = o.half; try { c += o.bad } catch (e) { c = e.message } finally { a++ } return [a + b, c, o.fn(i), o.me.me.n, o.args, o.only, a] }
+function prims(v) { return [v.sloppy, v.strict, v.arrow, v.bound] }
+function native(m, t, r) { return m.size + t.length + t.byteLength + r.flags }
+function outer(o, i) { return (i + o.half) * (o.half + i) + o.me.half }
+for (let i = 0; i < 40; i++) { const o = i % 5 == 4 ? new B(i) : new A(i); note(use(o, i)); note(prims([1, 'x', true, o, {}, Symbol(), 1n][i % 7])); note(outer(o, i)); note(o.grow); note(native(new Map([[1, 2]]), new Uint8Array(i), /a/g)) }
+const f = new A(1); let sum = 0; for (let i = 0; i < 30000; i++) { const x = f.fn(i); sum += x[0] + x[1] + f.half } note(sum); // (while the collector marks too)
+note(calls); note(new A(500).deep);
+try { note(new A(1e9).deep) } catch (e) { note(e.name) }
+let o = new A(4); function twice() { return o.half + o.half } for (let i = 0; i < 9; i++) note(twice());
+Object.defineProperty(A.prototype, 'half', { get() { return 'changed' }, configurable: true }); note(twice());
+Object.defineProperty(A.prototype, 'half', { value: 7 }); note(twice());
+Object.defineProperty(o, 'half', { get() { return 'own' } }); note(twice());`,
+
+	"globals": `
+var v = 0; let l = 0; const c = 0; globalThis.dyn = 0; Object.defineProperty(globalThis, 'ro', { value: 1, configurable: true });
+Object.defineProperty(globalThis, 'acc', { get() { return 'acc' }, set(x) { note('set ' + x) }, configurable: true });
+function setV(x) { v = x; return v } function setL(x) { l = x; return l } function setC(x) { c = x } function setDyn(x) { dyn = x; return dyn }
+function setRo(x) { ro = x; return ro } function strictRo(x) { 'use strict'; ro = x } function setAcc(x) { acc = x; return acc }
+function setLate(x) { late = x; return late } function strictNew(x) { 'use strict'; fresh = x }
+const t = f => { try { note(f()) } catch (e) { note(e.name + ' ' + e.message) } };
+for (let i = 0; i < 20; i++) { for (const x of [i, 'x' + i, {}]) { t(() => setV(x)); t(() => setL(x)); t(() => setC(x)); t(() => setDyn(x)); t(() => setRo(x)); t(() => strictRo(x)); t(() => setAcc(x)); t(() => setLate(x)); t(() => strictNew(x)) }
+	if (i == 10) { delete globalThis.dyn; Object.defineProperty(globalThis, 'v', { writable: false }) } }
+note(v); let late = 1; note(setLate(3)); note(late);`,
+
+	"typeof": `
+function type(x) { return typeof x } function same(x, y) { return typeof x === typeof y } function num(x) { return typeof (x * 2) + typeof (x < 2) + typeof void x + typeof 'x' }
+const all = [undefined, null, true, 1, 'x', Symbol(), 1n, {}, [], type, class {}, Math.max, new Proxy({}, {}), new Proxy(type, {}), /x/, new Date(0)];
+for (let i = 0; i < 9; i++) for (const x of all) { note(type(x)); note(all.map(y => same(x, y) ? 1 : 0).join('')); if (typeof x === 'number') note(num(x)) }`,
+
+	"names": `
+function get(o, k) { return o[k] } function put(o, k, v) { return o[k] = v } function strictPut(o, k, v) { 'use strict'; o[k] = v } function add(o, k) { o[k] += 1; return o[k]++ } function call(o, k) { return o[k](1) }
+const sym = Symbol('s'), dict = {}; for (let i = 0; i < 40; i++) dict['k' + i] = i;
+class P { constructor() { this.a = 1 } get g() { return 'got' + this.a } set s(v) { this.a = v } m(x) { return this.a + x } }
+const make = [() => ({ a: 1, b: 2 }), () => new P, () => [1, 2, 3], () => Object.freeze({ a: 1 }), () => Object.create({ a: 'inherited', m: x => x }), () => Object.create(null), () => ({ ...dict }),
+	() => new Proxy({ a: 1 }, { get: (t, k) => String(k) + 'p', set: () => true }), () => 'str', () => 5, () => null, () => undefined, () => function f(a) {}, () => ({ [sym]: 1, 1: 'one', m() { return this[sym] } }), () => new Uint8Array(3)];
+const keys = ['a', 'b', 'g', 's', 'm', 'length', '1', '01', 'k' + 7, 'none', sym, 0, 1.5, null, { toString() { return 'a' } }, '__proto__', 'constructor', 'na' + 'me', '-1'];
+for (let i = 0; i < 6; i++) for (const m of make) for (const k of keys) {
+	const t = f => { try { const r = f(m()); return typeof r === 'function' ? 'f' : String(r) } catch (e) { return e.name + e.message } };
+	note([t(o => get(o, k)), t(o => (put(o, k, 'v'), get(o, k))), t(o => (strictPut(o, k, 7), get(o, k) + Object.keys(o).join())), t(o => add(o, k)), t(o => call(o, k)), t(o => { put(o, k, 1); delete o[k]; return get(o, k) })]);
+}`,
+
+	"exceptions": `
+function f(i, log) { try { try { if (i % 2) throw i; log.push('a') } catch (e) { log.push('c' + e); if (i % 3 == 0) throw 'again' } finally { log.push('f'); if (i % 5 == 0) return 'early' } return 'end' } catch { log.push('o') } finally { log.push('g') } }
+function g(i) { for (const x of [1, 2, 3]) { try { if (x == i) continue; if (x + i == 5) break; if (i == 6) throw x } catch ({ length }) { return length } finally { i++ } } return i }
+function h(i) { try { return i } finally { i = 'changed' } } function* gen(n) { try { for (let i = 0; i < n; i++) yield i } catch (e) { yield 'c' + e } finally { yield 'f' } }
+for (let i = 0; i < 40; i++) { const log = []; note([f(i, log), log, g(i % 8), h(i)]); const it = gen(i % 4), r = []; for (const v of it) { r.push(v); if (i % 7 == 6) break } if (i % 5 == 4) { const x = gen(3); x.next(); r.push(x.throw(i).value, x.return(1).value, x.next().value) } note(r) }`,
+}
+
+func TestCompiledEdgeCases(t *testing.T) {
+	calls, loops := jitCalls, jitLoops
+	defer func() { jitCalls, jitLoops = calls, loops }()
+	run := func(src string, variant int, interpret bool) []string {
+		r := New()
+		r.SetInterpret(interpret)
+		v, err := r.RunScript("edge.js", fmt.Sprintf("var variant = %d;", variant)+"var log = []; function note(v) { log.push(Array.isArray(v) ? v.map(String).join() : String(v)) }\n"+src+"\nlog.join('\\n')")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(r.toString(v).String(), "\n")
+	}
+	for name, src := range edgeCases {
+		if name == "getters" { // (whose calls return otherwise while it marks)
+			defer debug.SetGCPercent(debug.SetGCPercent(5))
+		}
+		for i, n := range []uint32{1, 5, 30, 10} {
+			jitCalls, jitLoops = n, n-1
+			want, got := run(src, i, true), run(src, i, false)
+			for i := range want {
+				if i >= len(got) || got[i] != want[i] {
+					t.Errorf("%s, compiled after %d calls, line %d of %d:\n%s\nwant\n%s", name, n, i, len(want), got[min(i, len(got)-1)], want[i])
+					break
+				}
+			}
+		}
+	}
+}
+
 // TestSharedCompiledCode runs a script in several runtimes at once, which
 // share its code: some have compiled none of it themselves.
 func TestSharedCompiledCode(t *testing.T) {
@@ -113,6 +244,17 @@ var rab = new ArrayBuffer(8, { maxByteLength: 16 }), t8 = new Uint8Array(rab), g
 var all = [i8, u8, c8, i16, u16, i32, u32, f32, f64, f16, t8, gone, g2, 'abc'];
 function get(a, i) { return a[i]; }
 function put(a, i, v) { return a[i] = v; }
+class Moody { constructor(n) { this.n = n; } get half() { if (this.n > 30) throw 'too much ' + this.n; return this.n++ / 2; } }
+Object.defineProperty(Moody.prototype, 'self', { get: function () { return typeof this + this.n; } });
+Object.defineProperty(Object.prototype, 'loosely', { get: function () { return typeof this + (this === globalThis); } });
+var moody = new Moody(0), row = [], tag = Symbol('tag');
+var names = ['a', 'b', 'zz', 'x', 'length', '1', 'n', 'twice', tag, 'k' + 7, 'gr\u00fc\u00dfe', 'gr\u00fc' + '\u00dfe', 'constructor', 'a long name of ' + 'something', 'a long name of something', 0];
+var things = [g3, new Point(1, 2), new Counter(3), g2, dict, {}, { x: 1, a: 'a' }, { a: 1, x: 'x' }];
+function named(o, k) { return o[k]; }
+function rename(o, k, v) { return o[k] = v; }
+function change(o, k, v) { return o[k] += v; }
+function same(a, b) { return a === b ? 1 : a == b ? 2 : 3; }
+function mood(m) { return m.half + 1; }
 function detach() { gone.buffer.transfer(); return gone.length + ' ' + gone[0]; }
 `)
 	p.vars = []string{"g0", "g1", "l0"}
@@ -291,7 +433,20 @@ func (p *programmer) expr(n int) string {
 		}
 		return p.pick("0", "1", "-1", "2", "7", "0.5", "-0", "1e10", "4294967296", "2147483647", "NaN", "Infinity", "'s'", "'10'", "''", "true", "false", "null", "undefined", "l1", "g3", "g2", "10n")
 	}
-	switch p.IntN(28) {
+	switch p.IntN(35) {
+	case 28:
+		return "(row[(" + p.expr(n-1) + ") & " + p.pick("3", "7", "15", "row.length") + "]" + p.pick("", "", " = calm("+p.expr(n-1)+")") + ")"
+	case 29:
+		return p.pick("(row[row.length] = "+p.pick(p.vars...)+")", "(row.length = 0)", "(row.length & 63)", "(row = new Array(9)).length", "(delete row[3])",
+			"(Array.prototype[2] = 'inherited')", "(delete Array.prototype[2])", "Object.freeze(row).length", "(row = []).length", "(row = Object.preventExtensions([1, , 3])).length")
+	case 30:
+		return "typeof named(things[(" + p.expr(n-1) + ") & 7], names[(" + p.expr(n-1) + ") & 15])"
+	case 31:
+		return p.pick("rename", "change") + "(things[(" + p.expr(n-1) + ") & 7], names[(" + p.expr(n-1) + ") & 15], " + p.pick("1", "'s'", "0.5") + ")"
+	case 32:
+		return "same(" + p.pick("names[("+p.expr(n-1)+") & 15]", "typeof "+p.pick(p.vars...), "'' + g1") + ", " + p.pick("names[("+p.expr(n-1)+") & 15]", "typeof "+p.expr(n-1), "'s'") + ")"
+	case 33:
+		return p.pick("mood(moody)", "moody.self", "(moody = new Moody("+p.expr(n-1)+")).half", "moody?.half", "("+p.pick(p.vars...)+")?.loosely", "g3.loosely", "new Counter(1).loosely")
 	case 0:
 		return p.pick("-", "+", "~", "!", "!!", "typeof ", "void ") + p.expr(n-1)
 	case 1:

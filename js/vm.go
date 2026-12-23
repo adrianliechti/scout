@@ -972,7 +972,12 @@ func (r *Runtime) getElem(obj, key Value) Value {
 			r.traceGet("get", o, k, v)
 			return v
 		}
-		return r.get(o, r.toPropertyKey(key), obj)
+		k := r.toPropertyKey(key)
+		if key.k != KindNumber && !o.shape.dict {
+			var c propCache // (compiled code finds it in the shared cache)
+			return r.getFieldCached(o, k, &c)
+		}
+		return r.get(o, k, obj)
 	}
 	if obj.k == KindString && key.k == KindNumber {
 		s := obj.str()
@@ -1072,6 +1077,11 @@ func (r *Runtime) putElem(obj, key, v Value, strict bool) {
 			}
 		}
 		k := r.toPropertyKey(key)
+		if key.k != KindNumber && !o.shape.dict {
+			var c propCache // (as getElem)
+			r.putFieldCached(o, k, v, strict, &c)
+			return
+		}
 		if !r.set(o, k, v, obj) && strict {
 			r.throwReadOnly(o, k)
 		}

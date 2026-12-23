@@ -114,6 +114,8 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		}
 	case OpGetGlobal, OpGetGlobalTypeof:
 		c.getGlobal(pc, in)
+	case OpPutGlobal:
+		c.putGlobal(pc, in)
 	case OpCheckThisInit:
 		e := c.pop()
 		c.stack = c.stack[:len(c.stack)+1]
@@ -151,16 +153,22 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpPutField:
 		c.putField(pc, in)
 	case OpGetElem, OpGetElem2, OpPutElem:
-		if c.noted(pc) {
-			return c.step(pc, in)
-		}
 		c.elem(pc, in)
 	case OpToPropKeyRef:
-		// (a number is a key as it is)
-		if !c.isNumber(c.stack[len(c.stack)-1]) {
-			return c.step(pc, in)
-		}
+		// (a number is a key as it is, a string or symbol too)
 		s := c.slow(pc)
+		if e := c.stack[len(c.stack)-1]; !c.isNumber(e) && e.how != isShared {
+			if !e.inMem() {
+				return c.step(pc, in)
+			}
+			if e.how == inStack {
+				e.idx = c.slotOff(len(c.stack) - 1)
+			}
+			b, o := c.address(e, jT0)
+			a.Ld8(jT0, b, o+offK)
+			a.Br32Imm(masm.LO, jT0, int32(KindNumber), s.label())
+			a.Br32Imm(masm.HI, jT0, int32(KindSymbol), s.label())
+		}
 		if e := c.stack[len(c.stack)-2]; e.inMem() {
 			if e.how == inStack {
 				e.idx = c.slotOff(len(c.stack) - 2)
@@ -241,7 +249,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 
 	case OpTypeof:
 		if !c.typeof(pc) {
-			return c.step(pc, in)
+			c.typeName()
 		}
 	case OpNot:
 		c.reserve(1, 1)
@@ -517,6 +525,7 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	}
 	a.Ld64(jT1, o, offObjShape)
 	other := a.NewLabel()
+	getter := c.getter(pc, o, s)
 	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, proto)
 	a.Ld64(jT0, o, offObjSlots)
@@ -524,7 +533,8 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	a.AddMul24(o, jT0, jT1)
 	a.BrMem8Imm(masm.EQ, o, offK, int32(kindLazy), s.label())
 	a.Bind(done)
-	c.shared(other, o, sharedKey(Atom(in.a), 0), jitStubs.get, s, done)
+	found := a.NewLabel()
+	c.shared(other, o, sharedKey(Atom(in.a), 0), jitStubs.get, s, found)
 	c.outOfLine(func() {
 		a.Bind(proto)
 		a.Ld64(jT0, o, offObjProto)
@@ -537,10 +547,95 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 		a.Ld64(jT0, jT0, offObjSlots)
 		a.Ld32S(jT1, jCaches, k+offCacheIdx)
 		a.AddMul24(o, jT0, jT1)
-		a.BrMem8Imm(masm.EQ, o, offK, int32(kindAccessor), s.label())
+		a.Bind(found)
+		a.BrMem8Imm(masm.EQ, o, offK, int32(kindAccessor), getter)
 		a.Jmp(done)
 	})
 	c.push(entry{how: inMemory, reg: uint8(o)})
+}
+
+// putGlobal compiles the assignment to a global variable, see putGlobal of
+// Runtime.
+func (c *jitCompiler) putGlobal(pc int, in *instr) {
+	c.settle(1)
+	c.reserve(1, 0)
+	a, s := c.a, c.slow(pc)
+	v := c.pop()
+	p := c.allocP()
+	key := Atom(in.a)
+	site := offRealmSites + int32(key%Atom(len(realm{}.globalSites)))*int32(unsafe.Sizeof(globalSite{}))
+	object, found := a.NewLabel(), a.NewLabel()
+	a.Ld64(p, jState, offRealm)
+	a.BrMem32Imm(masm.NE, p, site+offSiteKey, in.a, s.label())
+	a.Ld64(jT1, p, site+offSiteLex)
+	a.Br64Imm(masm.EQ, jT1, 0, object)
+	if in.b != 2 {
+		a.BrMem8Imm(masm.EQ, jT1, offLexV+offK, int32(kindUninit), s.label())
+		a.BrMem8Imm(masm.NE, jT1, offLexConst, 0, s.label())
+	}
+	a.AddImm(p, jT1, offLexV)
+	a.Bind(found)
+	c.outOfLine(func() {
+		a.Bind(object)
+		a.Ld32S(jT0, p, site+offSiteIdx)
+		a.Ld64(jT1, p, offRealmGlobal)
+		a.Ld64(jT2, jT1, offObjShape)
+		a.Br64Mem(masm.GE, jT0, jT2, offShapeEntries+ptrSize, s.label())
+		a.Ld64(jT2, jT2, offShapeEntries)
+		a.AddMul8(jT2, jT2, jT0)
+		a.BrMem32Imm(masm.NE, jT2, offEntryKey, in.a, s.label())
+		a.Ld8(jT2, jT2, offEntryFlags)
+		a.BrBits(masm.EQ, jT2, uint32(propWritable), s.label())
+		a.BrBits(masm.NE, jT2, uint32(propAccessor), s.label())
+		a.Ld64(jT1, jT1, offObjSlots)
+		a.AddMul24(p, jT1, jT0)
+		a.Jmp(found)
+	})
+	s.label()
+	c.store(p, 0, v, false)
+}
+
+// getter emits, out of line, the call of the getter of the accessor whose
+// address is in o, for the OpGetField(2) at pc. For Go the frame is before
+// that instruction meanwhile, so that it may perform it in place of the call
+// (see also jitReturn).
+func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
+	a := c.a
+	l := a.NewLabel()
+	s.label()
+	c.outOfLine(func() {
+		a.Bind(l)
+		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, s.label())
+		a.Ld64(jT0, o, offP)
+		a.Ld64(jT0, jT0, offAccessorGet)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		a.Ld64(jT1, jT0, offObjInternal)
+		a.MovImm(jT2, uint64(closureType))
+		a.Br64(masm.NE, jT1, jT2, s.label())
+		a.St64(jState, offJitTarget, jT0)
+		n := len(s.stack)
+		c.flushAs(s.stack, s.locals)
+		this := n - 1
+		if c.fc.code[pc].op == OpGetField2 { // (which leaves the object)
+			for off := int32(0); off < valSize; off += 8 {
+				a.Ld64(jT0, jBase, c.slotOff(this)+off)
+				a.St64(jBase, c.slotOff(n)+off, jT0)
+			}
+			this = n
+		}
+		a.Ld64(jT0, jState, offJitTarget)
+		a.St64(jBase, c.slotOff(this+1)+offP, jT0)
+		a.St64Imm(jBase, c.slotOff(this+1)+offN, 0)
+		a.St64Imm(jBase, c.slotOff(this+1)+offK, int32(KindObject))
+		back := c.away(pc, n)
+		a.MovImm(jT0, 0)
+		a.AddImm(jT1, jBase, c.slotOff(this))
+		a.JmpAbs(jitStubs.call)
+		a.Bind(back)
+		c.storeReturned(this)
+		a.Jmp(c.entry[pc+1])
+	})
+	return l
 }
 
 // shared emits, out of line, the lookup of key for the object o in the
@@ -800,15 +895,23 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	if c.seen != nil {
 		seen = c.seen[pc]
 	}
+	named := seen == seenOther
+	if named {
+		seen = 0
+	}
 	kind := taKind(seen &^ (seenTyped | seenAny))
-	s.generic = seen&seenAny != 0 || !kind.compiled()
+	s.generic = named || seen&seenAny != 0 || !kind.compiled()
 	var v entry
 	if put {
 		v = c.pop()
 	}
 	key, e := c.pop(), c.pop()
-	i := c.index(key, s)
 	o := c.allocP()
+	done, found := a.NewLabel(), a.NewLabel()
+	if named && key.inMem() && !key.num && key.how != isShared {
+		c.namedElem(o, e, key, put, s, found)
+	}
+	i := c.index(key, s)
 	c.object(o, e, s)
 	if in.op == OpGetElem2 {
 		c.stack = c.stack[:len(c.stack)+1]
@@ -823,17 +926,59 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 		}
 		return
 	}
-	done := a.NewLabel()
 	if seen == seenMixed {
 		c.typedElems(o, i, put, v, s, done)
 	}
 	a.Ld16(jT0, o, offObjFlags)
 	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
 	a.BrMem64Imm(masm.NE, o, offObjExotic, 0, s.label())
-	a.Br64Mem(masm.HS, i, o, offObjArr+ptrSize, s.label())
+	beyond, hole := a.NewLabel(), a.NewLabel()
+	a.Br64Mem(masm.HS, i, o, offObjArr+ptrSize, beyond)
 	a.Ld64(jT0, o, offObjArr)
-	a.AddMul24(o, jT0, i)
-	a.BrMem8Imm(masm.EQ, o, offK, int32(kindEmpty), s.label())
+	a.AddMul24(jT0, jT0, i)
+	a.BrMem8Imm(masm.EQ, jT0, offK, int32(kindEmpty), hole)
+	a.Mov(o, jT0)
+	a.Bind(found)
+	c.outOfLine(func() {
+		// an element that the array does not have, nor what it inherits from
+		bare := func() {
+			a.BrMem8Imm(masm.NE, o, offObjClass, int32(classArray), s.label())
+			a.Ld64(jT0, o, offObjProto)
+			a.CallAbs(jitStubs.bare)
+			a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		}
+		a.Bind(beyond)
+		if !put {
+			// (what is no index is the name of a property)
+			a.Br64Imm(masm.LT, i, 0, s.label())
+			a.Br64Imm(masm.GE, i, math.MaxInt32, s.label())
+			a.Bind(hole)
+			bare()
+			a.MovImm(o, uint64(uintptr(unsafe.Pointer(&undefinedValue))))
+			a.Jmp(found)
+			return
+		}
+		a.Br64Mem(masm.NE, i, o, offObjArr+ptrSize, s.label())
+		a.Br64Mem(masm.GE, i, o, offObjArr+2*ptrSize, s.label())
+		a.Ld16(jT0, o, offObjFlags)
+		a.BrBits(masm.EQ, jT0, uint32(objExtensible), s.label())
+		a.BrBits(masm.NE, jT0, uint32(objLengthReadonly), s.label())
+		bare()
+		a.AddImm(jT0, i, 1)
+		a.St64(o, offObjArr+ptrSize, jT0)
+		place := a.NewLabel()
+		a.Bind(place)
+		a.Ld64(jT0, o, offObjArr)
+		a.AddMul24(o, jT0, i)
+		a.Jmp(found)
+
+		a.Bind(hole)
+		a.Ld16(jT0, o, offObjFlags)
+		a.BrBits(masm.EQ, jT0, uint32(objExtensible), s.label())
+		bare()
+		a.Jmp(place)
+	})
+	s.label()
 	if put {
 		c.store(o, 0, v, false)
 		a.Bind(done)
@@ -842,6 +987,49 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	a.Bind(done)
 	c.push(entry{how: inMemory, reg: uint8(o)})
 }
+
+// namedElem emits the lookup of the property of e that a string or symbol
+// names, whose address is in o at found then.
+func (c *jitCompiler) namedElem(o masm.R, e, key entry, put bool, s *slowPath, found masm.Label) {
+	a := c.a
+	str, sym, look := a.NewLabel(), a.NewLabel(), a.NewLabel()
+	b, off := c.address(key, jT0)
+	a.Ld8(jT1, b, off+offK)
+	a.Br32Imm(masm.EQ, jT1, int32(KindString), str)
+	a.Br32Imm(masm.EQ, jT1, int32(KindSymbol), sym)
+	s.label()
+	c.outOfLine(func() {
+		a.Bind(str)
+		b, off := c.address(key, jT0)
+		a.Ld64(jT2, b, off+offP)
+		a.Ld32(jT2, jT2, offStringAtom)
+		a.Jmp(look)
+		a.Bind(sym)
+		b, off = c.address(key, jT0)
+		a.Ld64(jT2, b, off+offP)
+		a.Ld32(jT2, jT2, offSymbolAtom)
+		a.Bind(look)
+		a.Br32Imm(masm.LE, jT2, 0, s.label()) // not known, or an index
+		how, stub := uint64(0), jitStubs.get
+		if put {
+			how, stub = sharedPut, jitStubs.put
+		}
+		c.object(o, e, s)
+		a.Mov(jT0, o)
+		a.MovImm(jT3, how)
+		a.AddShl(jT3, jT3, jT2, 2)
+		a.CallAbs(stub)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		if !put {
+			a.BrMem8Imm(masm.EQ, jT0, offK, int32(kindAccessor), s.label())
+		}
+		a.Mov(o, jT0)
+		a.Jmp(found)
+	})
+}
+
+// undefinedValue is where compiled code finds the value of what is not there.
+var undefinedValue Value
 
 // compiled says that compiled code has the elements of such arrays.
 func (k taKind) compiled() bool { return k <= taFloat64 && k != taFloat16 }
@@ -1669,6 +1857,9 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 		a.Br64(masm.EQ, jT0, jT1, yes)
 		a.Ld64(jT2, jT0, offStringN)
 		a.Br64Mem(masm.NE, jT2, jT1, offStringN, no)
+		a.CallAbs(jitStubs.same)
+		a.Br64Imm(masm.EQ, jT0, 0, yes)
+		a.Br64Imm(masm.EQ, jT0, 1, no)
 		a.Jmp(s.label())
 	}
 	if y.how == isShared && y.val.k == KindString {
@@ -1709,6 +1900,47 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 		a.BrF(masm.FEQ, jF0, jF1, yes)
 		return false
 	}
+}
+
+// typeName compiles typeof x.
+func (c *jitCompiler) typeName() {
+	c.reserve(1, 0)
+	a := c.a
+	e := c.pop()
+	p := c.allocP()
+	switch {
+	case e.inMem() && !c.isNumber(e) && e.how != isShared:
+		b, o := c.address(e, jT0)
+		a.Ld8(jT1, b, o+offK)
+		a.Ld64(jT0, b, o+offP)
+		object, found := a.NewLabel(), a.NewLabel()
+		a.Br32Imm(masm.EQ, jT1, int32(KindObject), object)
+		a.Bind(found)
+		a.AddImm(p, jState, offJitTypes)
+		a.AddMul24(p, p, jT1)
+		c.outOfLine(func() {
+			a.Bind(object)
+			a.Ld16(jT0, jT0, offObjFlags)
+			html := a.NewLabel()
+			a.BrBits(masm.NE, jT0, uint32(objIsHTMLDDA), html)
+			a.BrBits(masm.EQ, jT0, uint32(objCallable), found)
+			a.MovImm(jT1, uint64(KindObject)+1)
+			a.Jmp(found)
+			a.Bind(html)
+			a.MovImm(jT1, uint64(KindUndefined))
+			a.Jmp(found)
+		})
+	default:
+		kind := KindNumber
+		switch {
+		case e.how == inBool:
+			kind = KindBool
+		case e.how == isConst || e.how == isShared:
+			kind = e.val.k
+		}
+		a.AddImm(p, jState, offJitTypes+int32(kind)*valSize)
+	}
+	c.push(entry{how: inMemory, reg: uint8(p)})
 }
 
 // typeof compiles typeof x === "type".

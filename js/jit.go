@@ -77,6 +77,9 @@ type jitState struct {
 	shade   uintptr // Go's write barrier
 	lr, lr2 uintptr // return addresses (ARM64)
 	floats  [14]float64
+	// types has the results of typeof by the kind of the value, and after
+	// KindObject that of functions.
+	types [KindObject + 2]Value
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -279,6 +282,7 @@ const (
 
 	offJit        = int32(unsafe.Offsetof(Runtime{}.jit))
 	offJitFrame   = offJit + int32(unsafe.Offsetof(jitState{}.frame))
+	offJitTypes   = offJit + int32(unsafe.Offsetof(jitState{}.types))
 	offJitTarget  = offJit + int32(unsafe.Offsetof(jitState{}.target))
 	offJitBase    = offJit + int32(unsafe.Offsetof(jitState{}.base))
 	offJitFuel    = offJit + int32(unsafe.Offsetof(jitState{}.fuel))
@@ -296,12 +300,15 @@ const (
 
 	offRealmThis        = int32(unsafe.Offsetof(realm{}.thisValue))
 	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
+	offRealmArrayProto  = int32(unsafe.Offsetof(realm{}.arrayProto))
+	offRealmObjectProto = int32(unsafe.Offsetof(realm{}.objectProto))
 	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
 	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
 	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
 	offSiteIdx          = int32(unsafe.Offsetof(globalSite{}.idx))
 	offSiteLex          = int32(unsafe.Offsetof(globalSite{}.lex))
 	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
+	offLexConst         = int32(unsafe.Offsetof(globalLexBinding{}.isConst))
 
 	offFrameFn        = int32(unsafe.Offsetof(frame{}.fnObj))
 	offFrameClo       = int32(unsafe.Offsetof(frame{}.clo))
@@ -358,9 +365,11 @@ const (
 	offObjClass    = int32(unsafe.Offsetof(Object{}.class))
 	offObjFlags    = int32(unsafe.Offsetof(Object{}.flags))
 
-	offShapeEntries = int32(unsafe.Offsetof(Shape{}.entries))
-	offEntryKey     = int32(unsafe.Offsetof(shapeEntry{}.key))
-	entrySize       = int32(unsafe.Sizeof(shapeEntry{}))
+	offShapeEntries  = int32(unsafe.Offsetof(Shape{}.entries))
+	offShapeHasIndex = int32(unsafe.Offsetof(Shape{}.hasIndex))
+	offEntryKey      = int32(unsafe.Offsetof(shapeEntry{}.key))
+	offEntryFlags    = int32(unsafe.Offsetof(shapeEntry{}.flags))
+	entrySize        = int32(unsafe.Sizeof(shapeEntry{}))
 
 	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
 
@@ -368,6 +377,7 @@ const (
 	offStringA    = int32(unsafe.Offsetof(String{}.a))
 	offStringU    = int32(unsafe.Offsetof(String{}.u))
 	offStringRope = int32(unsafe.Offsetof(String{}.rope))
+	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
 
 	offTyped       = int32(unsafe.Offsetof(typedArray{}.kind))
 	offTypedOffset = int32(unsafe.Offsetof(typedArray{}.offset))

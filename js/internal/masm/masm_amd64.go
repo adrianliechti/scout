@@ -287,6 +287,18 @@ func (a *Asm) Br64Mem(cc Cond, x, b R, off int32, l Label) {
 	a.jcc(intCC[cc], l)
 }
 
+// Br32Mem and Br8Mem do for the 32 and 8 bits there.
+func (a *Asm) Br32Mem(cc Cond, x, b R, off int32, l Label) {
+	a.rm(0, false, uint8(x), b, off, 0x3b)
+	a.jcc(intCC[cc], l)
+}
+
+// (x has no more than the 8 bits)
+func (a *Asm) Br8Mem(cc Cond, x, b R, off int32, l Label) {
+	a.Ld8(tmp, b, off)
+	a.Br32(cc, x, tmp, l)
+}
+
 // BrMem8Imm, BrMem32Imm and BrMem64Imm branch to l if the value at b+off
 // cc v. (Compared as signed or unsigned numbers of that size, by cc.)
 func (a *Asm) BrMem8Imm(cc Cond, b R, off, v int32, l Label) {

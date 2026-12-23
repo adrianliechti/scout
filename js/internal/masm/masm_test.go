@@ -322,6 +322,11 @@ func TestBranches(t *testing.T) {
 				branch(func(l Label) { a.BrMem64Imm(cc, State, offR, v, l) })
 				branch(func(l Label) { a.BrMem8Imm(cc&1, State, offR, v&0x7f, l) })
 				branch(func(l Label) { a.BrBits(cc&1, x, mask, l) })
+				branch(func(l Label) { a.Br32Mem(cc, x, State, offR+8, l) })
+				branch(func(l Label) {
+					a.Ld8(T0, State, offR)
+					a.Br8Mem(cc&1, T0, State, offR+8, l)
+				})
 				branch(func(l Label) { a.DecMem32(State, offR+16, l) })
 			})
 			for range 30 {
@@ -337,6 +342,7 @@ func TestBranches(t *testing.T) {
 				a, b, iv := in[0], in[1], uint64(int64(v))
 				want := []bool{condHolds(cc, a, b, 64), condHolds(cc, a, b, 32), condHolds(cc, a, iv, 64), condHolds(cc, a, iv, 32), condHolds(cc, a, b, 64),
 					condHolds(cc, a, iv, 32), condHolds(cc, a, iv, 64), (a&0xff == iv&0x7f) == (cc&1 == EQ), (uint32(a)&mask == 0) == (cc&1 == EQ),
+					condHolds(cc, a, b, 32), (a&0xff == b&0xff) == (cc&1 == EQ),
 					int32(uint32(in[2])-1) < 0}
 				for i, w := range want {
 					if (s.mem[i] == 0) != w {

@@ -42,9 +42,17 @@ var jitStubs struct {
 	// registers.
 	shade, shadeF uintptr
 	// get and put look for the object T0 and the key T3 (as sharedEntry has
-	// it) in the sharedCache. T0 is then where the value is, or where it is
-	// to be stored, or 0. They change T0 to T3.
+	// it) in the sharedCache. T0 is then where the value (or accessor) is,
+	// or where it is to be stored, or 0. They change T0 to T3.
 	get, put uintptr
+	// bare tells whether arrays with the prototype T0 inherit no elements:
+	// it is Array.prototype as it was made in this respect. T0 is 0 if not.
+	// It changes T0, T2 and T3.
+	bare uintptr
+	// same compares the strings T0 and T1, which have the same length T2.
+	// T0 is 0 then if they are equal, 1 if not, and 2 if Go is to find out.
+	// It changes T0 to T3.
+	same uintptr
 }
 
 func initJITStubs() bool {
@@ -55,7 +63,7 @@ func initJITStubs() bool {
 		}
 		a := &masm.Asm{}
 		enter, call, shade, shadeF := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
-		construct, get, put := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		construct, get, put, bare, same := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 		a.Bind(enter)
 		genEnterStub(a)
 		a.Bind(call)
@@ -70,6 +78,10 @@ func initJITStubs() bool {
 		genLookup(a, false)
 		a.Bind(put)
 		genLookup(a, true)
+		a.Bind(bare)
+		genBareStub(a)
+		a.Bind(same)
+		genSameStub(a)
 		code, err := a.Finish()
 		if err != nil {
 			panic(err)
@@ -79,7 +91,7 @@ func initJITStubs() bool {
 			return
 		}
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
-		s.construct = at(construct)
+		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
 	})
 	return s.ok
@@ -123,6 +135,87 @@ func genShadeStub(a *masm.Asm, floats bool) {
 	a.St64(masm.BarrierResult, 8, T2)
 	each(func(f masm.F, off int32) { a.LdF(f, State, off) })
 	a.Leave(offJitLR2)
+}
+
+func genBareStub(a *masm.Asm) {
+	const T0, T2, T3, State = masm.T0, masm.T2, masm.T3, masm.State
+	no := a.NewLabel()
+	a.Ld64(T2, State, offRealm)
+	a.Br64Mem(masm.NE, T0, T2, offRealmArrayProto, no)
+	a.BrMem64Imm(masm.NE, T0, offObjArr+ptrSize, 0, no)
+	a.Ld64(T3, T0, offObjShape)
+	a.BrMem8Imm(masm.NE, T3, offShapeHasIndex, 0, no)
+	a.Ld64(T0, T0, offObjProto)
+	a.Br64Mem(masm.NE, T0, T2, offRealmObjectProto, no)
+	a.Ld64(T3, T0, offObjShape)
+	a.BrMem8Imm(masm.NE, T3, offShapeHasIndex, 0, no)
+	a.Ret() // (Object.prototype inherits nothing)
+	a.Bind(no)
+	a.MovImm(T0, 0)
+	a.Ret()
+}
+
+func genSameStub(a *masm.Asm) {
+	const T0, T1, T2, T3 = masm.T0, masm.T1, masm.T2, masm.T3
+	equal, differ, unknown := a.NewLabel(), a.NewLabel(), a.NewLabel()
+	wide, compare, loop, small, tiny := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	next := func(n int32) {
+		a.AddImm(T0, T0, n)
+		a.AddImm(T1, T1, n)
+		a.AddImm(T2, T2, -n)
+	}
+	a.BrMem8Imm(masm.NE, T0, offStringRope, 0, unknown)
+	a.BrMem8Imm(masm.NE, T1, offStringRope, 0, unknown)
+	a.BrMem64Imm(masm.NE, T0, offStringU, 0, wide)
+	a.BrMem64Imm(masm.NE, T1, offStringU, 0, differ)
+	a.Ld64(T0, T0, offStringA)
+	a.Ld64(T1, T1, offStringA)
+	a.Bind(compare)
+	a.Br64Imm(masm.GT, T2, 1<<16, unknown) // (that would take long)
+	a.Br64Imm(masm.LT, T2, 8, small)
+	a.Bind(loop)
+	a.Ld64(T3, T0, 0)
+	a.Br64Mem(masm.NE, T3, T1, 0, differ)
+	next(8)
+	a.Br64Imm(masm.GE, T2, 8, loop)
+	// the last 8, some of them again
+	a.Add(T0, T0, T2)
+	a.Add(T1, T1, T2)
+	a.Ld64(T3, T0, -8)
+	a.Br64Mem(masm.NE, T3, T1, -8, differ)
+	a.Bind(equal)
+	a.MovImm(T0, 0)
+	a.Ret()
+
+	a.Bind(small)
+	a.Br64Imm(masm.LT, T2, 4, tiny)
+	a.Ld32(T3, T0, 0)
+	a.Br32Mem(masm.NE, T3, T1, 0, differ)
+	a.Add(T0, T0, T2)
+	a.Add(T1, T1, T2)
+	a.Ld32(T3, T0, -4)
+	a.Br32Mem(masm.EQ, T3, T1, -4, equal)
+	a.Jmp(differ)
+	a.Bind(tiny)
+	a.Br64Imm(masm.EQ, T2, 0, equal)
+	a.Ld8(T3, T0, 0)
+	a.Br8Mem(masm.NE, T3, T1, 0, differ)
+	next(1)
+	a.Jmp(tiny)
+
+	a.Bind(wide)
+	a.BrMem64Imm(masm.EQ, T1, offStringU, 0, differ)
+	a.Ld64(T0, T0, offStringU)
+	a.Ld64(T1, T1, offStringU)
+	a.Add(T2, T2, T2)
+	a.Jmp(compare)
+
+	a.Bind(differ)
+	a.MovImm(T0, 1)
+	a.Ret()
+	a.Bind(unknown)
+	a.MovImm(T0, 2)
+	a.Ret()
 }
 
 // genLookup generates jitStubs.get or put.
@@ -181,8 +274,7 @@ func genLookup(a *masm.Asm, put bool) {
 		a.Ld64(T0, T2, offCacheHolder)
 		a.Ld64(T0, T0, offObjSlots)
 		a.Ld32S(T1, T2, offCacheIdx)
-		a.AddMul24(T0, T0, T1)
-		a.BrMem8Imm(masm.EQ, T0, offK, int32(kindAccessor), miss)
+		a.AddMul24(T0, T0, T1) // (maybe an accessor)
 	}
 	a.Ret()
 	a.Bind(miss)

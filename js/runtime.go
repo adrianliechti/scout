@@ -326,6 +326,10 @@ func New() *Runtime {
 	r.strSymbol = sharedStrSymbol
 	r.strBigint = sharedStrBigint
 	r.strFunction = sharedStrFunction
+	for k := KindUndefined; k < KindObject; k++ {
+		r.jit.types[k] = r.typeOf(Value{k: k})
+	}
+	r.jit.types[KindObject], r.jit.types[KindObject+1] = strVal(r.strObject), strVal(r.strFunction)
 	r.main = r.newRealm()
 	r.realm = r.main
 	return r

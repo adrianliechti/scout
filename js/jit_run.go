@@ -292,6 +292,16 @@ func (r *Runtime) jitReturn(v Value) {
 	r.frames = r.frames[:top]
 	fr := r.frames[top-1]
 	in := &fr.code.code[fr.pc]
+	if in.op == OpGetField || in.op == OpGetField2 { // of a getter
+		if in.op == OpGetField {
+			fr.sp--
+		}
+		fr.stack[fr.sp+1] = Undefined
+		fr.stack[fr.sp] = v
+		fr.sp++
+		fr.pc++
+		return
+	}
 	base := fr.sp - int(in.a) - 2
 	made := in.op == OpNew || in.op == OpSuperCall
 	switch in.op {
