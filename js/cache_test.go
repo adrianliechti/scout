@@ -2,8 +2,11 @@ package js
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"weak"
 )
 
 // TestCachedNamesOfBothTables accesses properties whose names have the same
@@ -78,4 +81,62 @@ func compileAtOnce(t *testing.T) {
 	calls, loops, aside := jitCalls, jitLoops, jitAside
 	t.Cleanup(func() { jitCalls, jitLoops, jitAside = calls, loops, aside })
 	jitAside = false
+}
+
+// TestCachesKeepNoRealm has functions of one realm use objects of another in
+// all ways that caches remember. They must not keep that realm.
+func TestCachesKeepNoRealm(t *testing.T) {
+	compileAtOnce(t)
+	for _, interpret := range []bool{true, false} {
+		jitCalls, jitLoops = 3, 2
+		r := New()
+		r.SetInterpret(interpret)
+		// (this realm's objects have the same shapes, so that the caches change)
+		const objects = `class A { m() { return 1 } get g() { return 2 } set g(v) {} } class B extends A { f = 3; #p = 4; p() { return this.#p } }
+			var objects = [new A, new B, Object.create(new A), [1], function () {}, new Map, /x/, new Error('e'), {}, Object.create(null)]; objects`
+		if _, err := r.RunScript("main.js", `function get(o) { return [o.m, o.g, o.f, o.none, o.toString, o.length, o.own] } function call(o) { return o.toString() }
+			function put(o) { o.f = 5; o.g = 6; o.own = 7; o.own = 8; return o.own } function named(o, k) { return o[k] }
+			class Base { constructor(o) { return o } } class Stamp extends Base { x = 1; #y = 2 }
+			function use(list) { for (const o of list) for (let i = 0; i < 6; i++) { get(o); put(o); try { call(o) } catch {} for (const k of ['m', 'f', 'none2', 'constructor']) named(o, k);
+				if (i == 5) { try { new Stamp(o) } catch {} get(o) } } }`); err != nil {
+			t.Fatal(err)
+		}
+		use, err := r.RunScript("use.js", "use")
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := func(re *Realm) (Value, weak.Pointer[Object]) {
+			v, err := re.RunScript("objects.js", objects)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := v.obj()
+			for end.proto != nil {
+				end = end.proto
+			}
+			return v, weak.Make(end)
+		}
+		mine, _ := r.RunScript("mine.js", objects)
+		w := func() weak.Pointer[Object] {
+			v, w := other(r.NewRealm())
+			for range 5 {
+				for _, list := range []Value{v, mine, v} {
+					if _, err := r.Call(use, Undefined, list); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			return w
+		}()
+		r.runJobs(func(error) {}) // (which leaves nothing on the stacks)
+		for i := 0; w.Value() != nil; i++ {
+			if i == 20 {
+				t.Errorf("the other realm stays (interpreted: %v)", interpret)
+				break
+			}
+			runtime.GC()
+			time.Sleep(5 * time.Millisecond)
+		}
+		runtime.KeepAlive(r)
+	}
 }

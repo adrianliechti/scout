@@ -1720,6 +1720,7 @@ func (r *Runtime) wipeStacks() {
 		r.frames, r.framePool = nil, nil
 	}
 	clear(r.frames[:cap(r.frames)])
+	r.jit.frame = nil // (the last one entered)
 	for _, fr := range r.framePool {
 		if fr.fnObj != nil {
 			fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil

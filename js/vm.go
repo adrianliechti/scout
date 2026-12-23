@@ -8,7 +8,6 @@ import (
 	"weak"
 )
 
-// propCache is a monomorphic inline cache for named property loads.
 // propCache is an inline cache for named property access. A hit requires
 // the receiver's shape to match; for properties found on the prototype
 // chain (holder != nil) the receiver's [[Prototype]] and the runtime's
@@ -75,6 +74,33 @@ func (r *Runtime) share(c *propCache, key uint64) {
 		}, weak.Make(r))
 	}
 	*sc.entry(c.shape, key) = sharedEntry{propCache: *c, key: key}
+}
+
+// remember has c, the cache of an access to key (as share has it), be what
+// the access found.
+//
+// The caches of a document's code must not keep other documents that the page
+// has had, or that were in its frames. A prototype of another realm is only
+// for the shared cache.
+func (r *Runtime) remember(c *propCache, found propCache, key uint64) {
+	r.share(&found, key)
+	if r.foreign(found.proto) {
+		found = propCache{}
+	}
+	*c = found
+}
+
+// foreign says whether the prototype p, if any, is of another realm than the
+// function that runs: the Object.prototype that it ends in knows.
+func (r *Runtime) foreign(p *Object) bool {
+	if p == nil {
+		return false
+	}
+	for p.proto != nil {
+		p = p.proto
+	}
+	re, ok := p.internal().(*realm)
+	return ok && re != r.realm
 }
 
 // exec runs fr until it returns (suspended=false) or suspends at a
@@ -682,11 +708,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 		if i := o.shape.find(key); i >= 0 {
 			if o.shape.entries[i].flags&propAccessor == 0 && !o.slots[i].isLazy() {
 				o.shape.ownCached = o.shape.dict
-				c.shape = o.shape
-				c.idx = int32(i)
-				c.holder = nil
-				c.next = nil
-				r.share(c, sharedKey(key, 0))
+				r.remember(c, propCache{shape: o.shape, idx: int32(i)}, sharedKey(key, 0))
 				return o.slots[i]
 			}
 		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
@@ -695,13 +717,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				r.markChain(o)
 			}
 			o.shape.missCached = o.shape.dict
-			c.shape = o.shape
-			c.holder = p
-			c.proto = o.proto
-			c.idx = int32(i)
-			c.epoch = r.protoEpoch
-			c.next = nil
-			r.share(c, sharedKey(key, 0))
+			r.remember(c, propCache{shape: o.shape, holder: p, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
 			v := p.slots[i]
 			if v.isAccessor() {
 				return r.callGetter(v, objVal(o), key)
@@ -727,15 +743,18 @@ func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
 	if e.shape != o.shape || e.key != k {
 		return Undefined, false
 	}
-	*c = e.propCache
-	if c.holder == nil {
+	if e.holder == nil {
+		*c = e.propCache
 		v := o.slots[c.idx]
 		return v, !v.isLazy()
 	}
-	if o.proto != c.proto || c.epoch != r.protoEpoch {
+	if o.proto != e.proto || e.epoch != r.protoEpoch {
 		return Undefined, false
 	}
-	v := c.holder.slots[c.idx]
+	if !r.foreign(e.proto) { // (see remember)
+		*c = e.propCache
+	}
+	v := e.holder.slots[e.idx]
 	if v.isAccessor() {
 		return r.callGetter(v, objVal(o), key), true
 	}
@@ -888,11 +907,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 				}
 				s.ownCached = s.dict
 				o.slots[i] = v
-				c.shape = s
-				c.idx = int32(i)
-				c.holder = nil
-				c.next = nil
-				r.share(c, sharedKey(key, sharedPut))
+				r.remember(c, propCache{shape: s, idx: int32(i)}, sharedKey(key, sharedPut))
 				return
 			}
 		} else if o.flags&objExtensible != 0 && !s.dict {
@@ -900,12 +915,9 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 			switch {
 			case p != nil && p.slots[i].isAccessor():
 				if set := p.slots[i].accessor().set; set != nil {
-					c.shape = s
-					c.holder = p
-					c.proto = o.proto
-					c.idx = int32(i)
-					c.epoch = r.protoEpoch
-					c.next = nil
+					if !r.foreign(o.proto) {
+						*c = propCache{shape: s, holder: p, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}
+					}
 					r.callObj(set, objVal(o), []Value{v})
 					return
 				}
@@ -918,12 +930,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 						if p == nil {
 							r.markChain(o)
 						}
-						c.shape = s
-						c.next = o.shape
-						c.proto = o.proto
-						c.epoch = r.protoEpoch
-						c.holder = nil
-						r.share(c, sharedKey(key, sharedPut))
+						r.remember(c, propCache{shape: s, next: o.shape, proto: o.proto, epoch: r.protoEpoch}, sharedKey(key, sharedPut))
 					}
 					return
 				}
@@ -1301,8 +1308,7 @@ func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *pr
 	if o.shape.dict || o.isExotic() {
 		return false
 	}
-	*c = propCache{shape: s, proto: o.proto, next: o.shape, epoch: r.protoEpoch}
-	r.share(c, sharedKey(key, sharedDefine))
+	r.remember(c, propCache{shape: s, proto: o.proto, next: o.shape, epoch: r.protoEpoch}, sharedKey(key, sharedDefine))
 	return true
 }
 
