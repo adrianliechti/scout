@@ -130,7 +130,7 @@ func (w *worker) fill(t *triangle, x0, y0, x1, y1 int32, multi bool) {
 		if y+1 > y1 {
 			rows &= 0x00ff
 		}
-		from, to := int32(0), last // the quads to look at
+		from, to := int32(0), last     // the quads to look at
 		in, out := int32(0), int32(-1) // those that are whole
 		if last > 0 {
 			// (a little more, and less, than what the edges say: the tests

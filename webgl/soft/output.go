@@ -8,30 +8,52 @@ import (
 type blendKind uint8
 
 const (
-	blendSkip    blendKind = iota // it doesn't
-	blendNone                     // it replaces what is there
-	blendOver                     // over it, premultiplied by its alpha
-	blendAlpha                    // over it, not premultiplied
-	blendGeneral                  // any other way
+	blendSkip      blendKind = iota // it doesn't
+	blendNone                       // it replaces what is there
+	blendOver                       // over it, premultiplied by its alpha
+	blendAlpha                      // over it, not premultiplied
+	blendAlphaBoth                  // the same, with alpha multiplied by itself too
+	blendAdd                        // added to it
+	blendAddAlpha                   // added to it, multiplied by its alpha
+	blendGeneral                    // any other way
+	blendKeep      blendKind = 0x80 // with one of the others: the alpha there stays
 )
 
 func kindOf(b webgl.BlendState, t *texture) blendKind {
-	if b.Write != [4]bool{true, true, true, true} || t.store != store8 || t.comps != 4 || t.srgb {
+	if t.comps != 4 || t.srgb || t.store != store8 && t.store != storeFloat || t.desc.Format == webgl.RGB10A2 {
+		return blendGeneral
+	}
+	var keep blendKind
+	switch b.Write {
+	case [4]bool{true, true, true, true}:
+	case [4]bool{true, true, true, false}:
+		keep = blendKeep
+		b.SrcA, b.DstA, b.OpA = b.Src, b.Dst, b.Op // any will do
+		if b.Src == webgl.SrcAlpha && b.Dst == webgl.OneMinusSrcAlpha {
+			b.SrcA = webgl.FactorOne
+		}
+	default:
 		return blendGeneral
 	}
 	if !b.Enabled {
-		return blendNone
+		return blendNone | keep
 	}
-	if b.Op == webgl.BlendAdd && b.OpA == webgl.BlendAdd && b.Dst == webgl.OneMinusSrcAlpha && b.DstA == webgl.OneMinusSrcAlpha && b.SrcA == webgl.FactorOne {
-		switch b.Src {
-		case webgl.FactorOne:
-			return blendOver
-		case webgl.SrcAlpha:
-			return blendAlpha
-		}
+	if b.Op != webgl.BlendAdd || b.OpA != webgl.BlendAdd || b.Dst != b.DstA {
+		return blendGeneral
 	}
-	if b.Src == webgl.FactorOne && b.SrcA == webgl.FactorOne && b.Dst == webgl.FactorZero && b.DstA == webgl.FactorZero && b.Op == webgl.BlendAdd && b.OpA == webgl.BlendAdd {
-		return blendNone
+	switch [3]webgl.Factor{b.Src, b.SrcA, b.Dst} {
+	case [3]webgl.Factor{webgl.FactorOne, webgl.FactorOne, webgl.FactorZero}:
+		return blendNone | keep
+	case [3]webgl.Factor{webgl.FactorOne, webgl.FactorOne, webgl.OneMinusSrcAlpha}:
+		return blendOver | keep
+	case [3]webgl.Factor{webgl.SrcAlpha, webgl.FactorOne, webgl.OneMinusSrcAlpha}:
+		return blendAlpha | keep
+	case [3]webgl.Factor{webgl.SrcAlpha, webgl.SrcAlpha, webgl.OneMinusSrcAlpha}:
+		return blendAlphaBoth | keep
+	case [3]webgl.Factor{webgl.FactorOne, webgl.FactorOne, webgl.FactorOne}:
+		return blendAdd | keep
+	case [3]webgl.Factor{webgl.SrcAlpha, webgl.SrcAlpha, webgl.FactorOne}:
+		return blendAddAlpha | keep
 	}
 	return blendGeneral
 }
@@ -47,6 +69,7 @@ func (w *worker) write(j *job, i int, c *[4]*reg, n int) {
 	width := a.m.w
 	if kind := j.blend[i]; kind != blendGeneral {
 		c0, c1, c2, c3 := c[0].f(), c[1].f(), c[2].f(), c[3].f()
+		floats := a.t.store == storeFloat
 		for g := range n {
 			m := r.mask[g]
 			at := a.offset + int(r.y[g])*width + int(r.x[g])
@@ -54,8 +77,12 @@ func (w *worker) write(j *job, i int, c *[4]*reg, n int) {
 				if m>>k&1 == 0 {
 					continue
 				}
-				p := a.m.u8[(at+k&1+k>>1*width)*4:][:4:4]
-				put8(kind, p, c0[g][k], c1[g][k], c2[g][k], c3[g][k])
+				p := (at + k&1 + k>>1*width) * 4
+				if floats {
+					putFloat(kind, a.m.f[p:p+4:p+4], c0[g][k], c1[g][k], c2[g][k], c3[g][k])
+				} else {
+					put8(kind, a.m.u8[p:p+4:p+4], c0[g][k], c1[g][k], c2[g][k], c3[g][k])
+				}
 			}
 		}
 		return
@@ -80,25 +107,63 @@ func (j *job) blending(i int) webgl.BlendState {
 }
 
 func put8(kind blendKind, p []uint8, r, g, b, a float32) {
-	switch kind {
-	case blendNone:
+	if kind&blendKeep != 0 {
+		was := p[3]
+		put8(kind&^blendKeep, p, r, g, b, a)
+		p[3] = was
+		return
+	}
+	if kind == blendNone {
 		p[0], p[1], p[2], p[3] = toByte(r), toByte(g), toByte(b), toByte(a)
 		return
-	case blendAlpha:
-		a = clampLane(a, 0, 1)
-		r, g, b = clampLane(r, 0, 1)*a, clampLane(g, 0, 1)*a, clampLane(b, 0, 1)*a
-	default:
-		r, g, b, a = clampLane(r, 0, 1), clampLane(g, 0, 1), clampLane(b, 0, 1), clampLane(a, 0, 1)
 	}
-	if a >= 1 {
+	r, g, b, a = clampLane(r, 0, 1), clampLane(g, 0, 1), clampLane(b, 0, 1), clampLane(a, 0, 1)
+	q := 1 - a
+	switch kind {
+	case blendAlpha:
+		r, g, b = r*a, g*a, b*a
+	case blendAlphaBoth:
+		r, g, b, a = r*a, g*a, b*a, a*a
+	case blendAdd:
+		q = 1
+	case blendAddAlpha:
+		r, g, b, a, q = r*a, g*a, b*a, a*a, 1
+	}
+	if q <= 0 {
 		p[0], p[1], p[2], p[3] = uint8(r*255+0.5), uint8(g*255+0.5), uint8(b*255+0.5), 255
 		return
 	}
-	q := 1 - a
 	p[0] = uint8(min(r*255+float32(p[0])*q+0.5, 255))
 	p[1] = uint8(min(g*255+float32(p[1])*q+0.5, 255))
 	p[2] = uint8(min(b*255+float32(p[2])*q+0.5, 255))
 	p[3] = uint8(min(a*255+float32(p[3])*q+0.5, 255))
+}
+
+// putFloat is put8 for floats, which aren't clamped.
+func putFloat(kind blendKind, p []float32, r, g, b, a float32) {
+	_ = p[3]
+	was := p[3]
+	q := 1 - a
+	switch kind &^ blendKeep {
+	case blendNone:
+		p[0], p[1], p[2] = r, g, b
+		if kind&blendKeep == 0 {
+			p[3] = a
+		}
+		return
+	case blendAlpha:
+		r, g, b = r*a, g*a, b*a
+	case blendAlphaBoth:
+		r, g, b, a = r*a, g*a, b*a, a*a
+	case blendAdd:
+		q = 1
+	case blendAddAlpha:
+		r, g, b, a, q = r*a, g*a, b*a, a*a, 1
+	}
+	p[0], p[1], p[2], p[3] = r+p[0]*q, g+p[1]*q, b+p[2]*q, a+was*q
+	if kind&blendKeep != 0 {
+		p[3] = was
+	}
 }
 
 // writeSamples is write for four samples to a pixel: they are kept apart
@@ -109,6 +174,8 @@ func (w *worker) writeSamples(j *job, i int, c *[4]*reg, n int) {
 	kind := j.blend[i]
 	b := j.blending(i)
 	width := a.m.w
+	floats := a.t.store == storeFloat
+	// (where the alpha stays, the samples may go on to differ in it)
 	replaces := kind == blendNone || kind == blendGeneral && !b.Enabled && b.Write == [4]bool{true, true, true, true}
 	for g := range n {
 		m := r.mask[g]
@@ -121,9 +188,12 @@ func (w *worker) writeSamples(j *job, i int, c *[4]*reg, n int) {
 			p := at + k&1 + k>>1*width
 			v := [4]uint32{c[0][g][k], c[1][g][k], c[2][g][k], c[3][g][k]}
 			put := func(m *image, at int) {
-				if kind == blendGeneral {
+				switch {
+				case kind == blendGeneral:
 					a.t.blend(m, at, v, &b, &j.d.BlendColor)
-				} else {
+				case floats:
+					putFloat(kind, m.f[at*4:][:4:4], funbits(v[0]), funbits(v[1]), funbits(v[2]), funbits(v[3]))
+				default:
 					put8(kind, m.u8[at*4:][:4:4], funbits(v[0]), funbits(v[1]), funbits(v[2]), funbits(v[3]))
 				}
 			}

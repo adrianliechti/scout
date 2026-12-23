@@ -13,7 +13,7 @@ type sampled struct {
 	s           webgl.SamplerState
 	first, last int  // the levels it may use
 	lod         bool // whether the level or the filter depends on how far off it is
-	direct      bool // bytes of four components that need no conversion
+	kind        texKind
 }
 
 func newSampled(u webgl.TextureUse) sampled {
@@ -25,7 +25,7 @@ func newSampled(u webgl.TextureUse) sampled {
 	s.first = min(u.Sampler.BaseLevel, len(t.levels)-1)
 	s.last = max(min(u.Sampler.MaxLevel, len(t.levels)-1), s.first)
 	s.lod = u.Sampler.Mip != webgl.NoMip || u.Sampler.Min != u.Sampler.Mag || u.Sampler.Anisotropy > 1
-	s.direct = t.store == store8 && t.comps == 4 && !t.srgb && t.plain
+	s.kind = t.kind()
 	return s
 }
 
@@ -167,8 +167,9 @@ func (w *worker) sampleSlot(t *texIns, slot, n int, to *[4]reg) {
 		w.level(&s, t, x, y, z, n)
 	}
 	st := &s.s
-	if s.direct && t.op.dim == glsl.Dim2D && t.op.ref == none && t.op.offset == [3]int{} && !(st.Anisotropy > 1 && t.op.how <= glsl.SampleBias) {
-		w.sample8(&s, o, x, y, n)
+	probed := st.Anisotropy > 1 && t.op.dim == glsl.Dim2D && t.op.how <= glsl.SampleBias && t.op.ref == none
+	if s.fast(t.op) {
+		w.sampleFast(&s, t.op, o, x, y, z, n, probed)
 		return
 	}
 	if t.op.of != glsl.Float {
@@ -178,7 +179,7 @@ func (w *worker) sampleSlot(t *texIns, slot, n int, to *[4]reg) {
 	ref := coord(t.ref)
 	probes := 1
 	var ax, ay *reg
-	if st.Anisotropy > 1 && t.op.dim == glsl.Dim2D && t.op.how <= glsl.SampleBias && t.op.ref == none {
+	if probed {
 		ax, ay = &w.tex.a, &w.tex.b // set by level
 		probes = 0
 	}
@@ -419,77 +420,6 @@ func (s *sampled) levels(lod float32) (filter webgl.Filter, a, b int, f float32)
 		return s.s.Min, a, b, lod - float32(k)
 	}
 	return s.s.Min, s.first, s.first, 0
-}
-
-// sample8 reads the commonest textures.
-func (w *worker) sample8(s *sampled, o [4]*reg, x, y *reg, n int) {
-	o0, o1, o2, o3 := o[0].f(), o[1].f(), o[2].f(), o[3].f()
-	ws, wt := s.s.WrapS, s.s.WrapT
-	lod := &w.tex.lod
-	levels := s.t.levels
-	for i := range 4 * n {
-		g, k := i/4, i%4
-		u, v := x.f()[g][k], y.f()[g][k]
-		filter, a, b, f := s.levels(lod[i])
-		m := &levels[a]
-		if filter == webgl.Nearest && f == 0 {
-			px := wrap(floorInt(u*float32(m.w)), int32(m.w), ws)
-			py := wrap(floorInt(v*float32(m.h)), int32(m.h), wt)
-			c := m.u8[(int(py)*m.w+int(px))*4:][:4]
-			o0[g][k], o1[g][k], o2[g][k], o3[g][k] = float32(c[0])*(1.0/255), float32(c[1])*(1.0/255), float32(c[2])*(1.0/255), float32(c[3])*(1.0/255)
-			continue
-		}
-		read := bilinear8
-		if filter == webgl.Nearest {
-			read = nearest8
-		}
-		c := read(m, u, v, ws, wt)
-		const scale = 1.0 / (255 * 256)
-		r0, r1, r2, r3 := float32(c&0xffff)*scale, float32(c>>16&0xffff)*scale, float32(c>>32&0xffff)*scale, float32(c>>48)*scale
-		if f > 0 && a != b {
-			c = read(&levels[b], u, v, ws, wt)
-			r0 += (float32(c&0xffff)*scale - r0) * f
-			r1 += (float32(c>>16&0xffff)*scale - r1) * f
-			r2 += (float32(c>>32&0xffff)*scale - r2) * f
-			r3 += (float32(c>>48)*scale - r3) * f
-		}
-		o0[g][k], o1[g][k], o2[g][k], o3[g][k] = r0, r1, r2, r3
-	}
-}
-
-// spread gives each byte of a texel 16 bits.
-func spread(b []byte) uint64 {
-	_ = b[3]
-	return uint64(b[0]) | uint64(b[1])<<16 | uint64(b[2])<<32 | uint64(b[3])<<48
-}
-
-func nearest8(m *image, u, v float32, ws, wt webgl.Wrap) uint64 {
-	px := wrap(floorInt(u*float32(m.w)), int32(m.w), ws)
-	py := wrap(floorInt(v*float32(m.h)), int32(m.h), wt)
-	return spread(m.u8[(int(py)*m.w+int(px))*4:]) << 8
-}
-
-// bilinear8 mixes four texels, by weights of 8 bits as GPUs do: the
-// result's components are 256 times the bytes.
-func bilinear8(m *image, u, v float32, ws, wt webgl.Wrap) uint64 {
-	w, h := int32(m.w), int32(m.h)
-	fx, fy := u*float32(w)*256-128, v*float32(h)*256-128
-	ix, iy := floorInt(fx), floorInt(fy)
-	x0, y0 := ix>>8, iy>>8
-	a, b := uint64(ix&255), uint64(iy&255)
-	x1, y1 := x0+1, y0+1
-	if x0 < 0 || x1 >= w {
-		x0, x1 = wrap(x0, w, ws), wrap(x1, w, ws)
-	}
-	if y0 < 0 || y1 >= h {
-		y0, y1 = wrap(y0, h, wt), wrap(y1, h, wt)
-	}
-	r0, r1 := m.u8[int(y0)*m.w*4:], m.u8[int(y1)*m.w*4:]
-	w11 := a * b >> 8
-	w10 := a - w11
-	w01 := b - w11
-	w00 := 256 - a - w01
-	return spread(r0[x0*4:])*w00 + spread(r0[x1*4:])*w10 + spread(r1[x0*4:])*w01 + spread(r1[x1*4:])*w11
 }
 
 // point is where a lane samples.
