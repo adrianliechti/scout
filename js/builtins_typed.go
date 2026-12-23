@@ -649,7 +649,7 @@ func (r *Runtime) newTypedArrayObject(kind taKind, proto *Object, buf *Object, o
 	if !tracking && !ta.store.resizable && !ta.store.immutable && !ta.isOutOfBounds(r) {
 		ta.plain = length
 	}
-	return &Object{shape: r.rootShape, proto: proto, class: classTypedArray, flags: objExtensible, exotic: typedArrayExotic{}, internal: ta}
+	return &Object{shape: r.typedRoot, proto: proto, class: classTypedArray, flags: objExtensible, exotic: typedArrayExotic{}, internal: ta}
 }
 
 // allocateTypedArray creates a typed array with a fresh buffer.

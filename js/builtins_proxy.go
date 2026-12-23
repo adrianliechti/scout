@@ -454,7 +454,7 @@ func (r *Runtime) proxyCreate(target, handler Value) *Object {
 		panic(r.newTypeError("Cannot create proxy with a non-object as target or handler"))
 	}
 	t := target.obj()
-	o := &Object{shape: r.rootShape, class: classProxy, flags: objExtensible, exotic: proxyExotic{},
+	o := &Object{shape: r.exoticRoot, class: classProxy, flags: objExtensible, exotic: proxyExotic{},
 		internal: &proxyData{target: t, handler: handler.obj()}}
 	if t.flags&objCallable != 0 {
 		o.flags |= objCallable

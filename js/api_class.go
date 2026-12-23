@@ -592,7 +592,7 @@ func accessorName(cached *string, prefix, name string, sym Atom) string {
 func (r *Runtime) newHostObject(cls *Class, proto *Object, host any) *Object {
 	o := &Object{shape: r.childRoot(proto), proto: proto, class: classHost, flags: objExtensible | cls.instFlags, internal: host, hclass: cls}
 	if cls.exotic != nil {
-		o.exotic = cls.exotic
+		o.exotic, o.shape = cls.exotic, r.exoticRoot
 	}
 	return o
 }

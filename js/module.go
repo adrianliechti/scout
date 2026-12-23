@@ -555,7 +555,7 @@ func (r *Runtime) moduleNamespace(m *moduleRecord) *Object {
 	names := r.exportedNames(m, map[*moduleRecord]bool{})
 	sort.Slice(names, func(i, j int) bool { return utf16Less(names[i], names[j]) })
 	nd := &nsData{m: m, cells: map[Atom]*Cell{}}
-	o := &Object{shape: r.rootShape, class: classModuleNS, internal: nd, exotic: nsExotic{}}
+	o := &Object{shape: r.exoticRoot, class: classModuleNS, internal: nd, exotic: nsExotic{}}
 	r.addProp(o, symToStringTag, StringValue("Module"), 0)
 	m.namespace = o // before resolving: export * as ns from itself
 	for _, n := range names {

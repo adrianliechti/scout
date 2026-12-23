@@ -17,16 +17,19 @@ var (
 	fuzzFirst    = flag.Int("first", 0, "the number of the first of them")
 )
 
-// TestCompiledLikeInterpreted runs random programs interpreted and compiled,
+// TestCompiledLikeInterpreted runs random programs interpreted (without inline
+// caches, which the interpreter shares with compiled code) and compiled,
 // from the first call on and later, with the collector at work.
 func TestCompiledLikeInterpreted(t *testing.T) {
 	calls, loops := jitCalls, jitLoops
 	defer func() { jitCalls, jitLoops = calls, loops }()
 	defer debug.SetGCPercent(debug.SetGCPercent(5))
 	limit := time.Duration(0)
+	defer func() { noCaches = false }()
 	run := func(src string, interpret bool) string {
 		r := New()
 		r.SetInterpret(interpret)
+		noCaches = interpret
 		stop := time.AfterFunc(limit, func() { r.Interrupt("it takes too long") })
 		defer stop.Stop()
 		v, err := r.RunScript("random.js", src)
@@ -147,6 +150,22 @@ for (let i = 0; i < 6; i++) for (const m of make) for (const k of keys) {
 	note([t(o => get(o, k)), t(o => (put(o, k, 'v'), get(o, k))), t(o => (strictPut(o, k, 7), get(o, k) + Object.keys(o).join())), t(o => add(o, k)), t(o => call(o, k)), t(o => { put(o, k, 1); delete o[k]; return get(o, k) })]);
 }`,
 
+	"absent": `
+function x(o) { return o.x } function nameless(o, k) { return o[k] } function callX(o) { return typeof o.x === 'function' ? o.x(1) : 0 } function len(o) { return o.length }
+class A {} class B extends A {} class C extends Array {}
+const proxy = new Proxy({}, { get: (t, k) => 'p' + String(k) }), make = [() => ({}), () => new A, () => new B, () => Object.create(null), () => proxy, () => Object.create(proxy), () => [], () => new C, () => x, () => new Uint8Array(2),
+	() => new String('ab'), () => Object.create(String.prototype), () => Object.create(Uint8Array.prototype), () => (function () { return arguments })(1), () => Object.create(Object.create(null)), () => Object.create({}), () => 'str', () => 1, () => /x/, () => new Map];
+const look = when => { for (let i = 0; i < 4; i++) for (const m of make) { const t = f => { try { return f(m()) } catch (e) { return e.name } };
+	note([when, t(x), t(callX), t(o => nameless(o, 'x')), t(o => nameless(o, 'length')), t(o => nameless(o, 'NaN')), t(o => nameless(o, '1.5')), t(len), t(o => String(o.zz))]) } };
+look('before');
+const old = make.map(m => m());
+A.prototype.x = v => 'A' + v; look('A'); note(old.map(o => typeof x(o)).join());
+Object.prototype.x = function () { return typeof this }; look('Object'); note(old.map(o => typeof x(o)).join()); delete A.prototype.x; look('no A'); delete Object.prototype.x; look('none'); note(old.map(o => typeof x(o)).join());
+Object.setPrototypeOf(A.prototype, { x: () => 'new' }); look('A proto'); note(old.map(o => typeof x(o)).join());
+Object.defineProperty(Object.prototype, 'x', { get() { return () => 'got' }, configurable: true }); look('getter'); delete Object.prototype.x; look('end');
+for (const o of old) if (typeof o === 'object') { try { o.x = 5; note(x(o)); delete o.x; note(x(o)); Object.defineProperty(o, 'x', { get: () => () => 6 }); note(callX(o)) } catch (e) { note(e) } }
+const dict = {}; for (let i = 0; i < 50; i++) dict['k' + i] = i; for (let i = 0; i < 300; i++) { note(nameless(dict, 'n' + i % 70)); if (i % 3 == 0) dict['n' + i % 70] = i; if (i % 7 == 0) delete dict['n' + i % 50] }`,
+
 	"exceptions": `
 function f(i, log) { try { try { if (i % 2) throw i; log.push('a') } catch (e) { log.push('c' + e); if (i % 3 == 0) throw 'again' } finally { log.push('f'); if (i % 5 == 0) return 'early' } return 'end' } catch { log.push('o') } finally { log.push('g') } }
 function g(i) { for (const x of [1, 2, 3]) { try { if (x == i) continue; if (x + i == 5) break; if (i == 6) throw x } catch ({ length }) { return length } finally { i++ } } return i }
@@ -157,9 +176,11 @@ for (let i = 0; i < 40; i++) { const log = []; note([f(i, log), log, g(i % 8), h
 func TestCompiledEdgeCases(t *testing.T) {
 	calls, loops := jitCalls, jitLoops
 	defer func() { jitCalls, jitLoops = calls, loops }()
+	defer func() { noCaches = false }()
 	run := func(src string, variant int, interpret bool) []string {
 		r := New()
 		r.SetInterpret(interpret)
+		noCaches = interpret
 		v, err := r.RunScript("edge.js", fmt.Sprintf("var variant = %d;", variant)+"var log = []; function note(v) { log.push(Array.isArray(v) ? v.map(String).join() : String(v)) }\n"+src+"\nlog.join('\\n')")
 		if err != nil {
 			t.Fatal(err)

@@ -13,7 +13,7 @@ import (
 type stringExotic struct{ baseExotic }
 
 func (r *Runtime) newStringObject(s *String, proto *Object) *Object {
-	o := &Object{shape: r.rootShape, proto: proto, class: classString, flags: objExtensible, internal: strVal(s), exotic: stringExotic{}}
+	o := &Object{shape: r.exoticRoot, proto: proto, class: classString, flags: objExtensible, internal: strVal(s), exotic: stringExotic{}}
 	r.addProp(o, atomLength, Number(float64(s.Len())), 0)
 	return o
 }

@@ -381,6 +381,9 @@ func (re *Realm) SetGlobalClass(cls *Class, host any) {
 	g.class = classHost
 	if cls.exotic != nil {
 		g.exotic = cls.exotic
+		if !g.shape.dict { // (see exoticRoot)
+			g.shape = g.shape.cloneDict()
+		}
 	}
 	re.rt.protoEpoch++
 }

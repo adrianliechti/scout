@@ -583,7 +583,7 @@ func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) b
 			o.shape.entries[i].flags = flags[i]
 		}
 	} else {
-		s := r.rootShape
+		s := r.rootOf(o)
 		for i, e := range o.shape.entries {
 			s = s.withProp(e.key, flags[i])
 		}
@@ -794,7 +794,7 @@ func (o *Object) SortOwn(rank func(key string) int) {
 			s.buildIndex()
 		}
 	} else {
-		s := r.rootShape
+		s := r.rootOf(o)
 		for _, j := range perm {
 			s = s.withProp(old.entries[j].key, old.entries[j].flags)
 		}

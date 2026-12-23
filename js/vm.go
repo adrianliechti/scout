@@ -689,7 +689,11 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				r.share(c, sharedKey(key, 0))
 				return o.slots[i]
 			}
-		} else if p, i := r.protoLookup(o, key); p != nil {
+		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
+			if p == nil { // (it is undefined until the chain changes)
+				p, i = absent, 0
+				r.markChain(o)
+			}
 			o.shape.missCached = o.shape.dict
 			c.shape = o.shape
 			c.holder = p
@@ -707,6 +711,10 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 	}
 	return r.get(o, key, objVal(o))
 }
+
+// absent has the value of properties that an object does not have, for
+// caches: it is what they inherit.
+var absent = &Object{shape: &Shape{}, slots: make([]Value, 1)}
 
 // getShared is getFieldCached for what the shared cache has.
 func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
@@ -781,13 +789,16 @@ func (r *Runtime) protoLookup(o *Object, key Atom) (*Object, int) {
 	return r.chainLookup(o.proto, key)
 }
 
+// notThere is the index of a property that no object of the chain has.
+const notThere = -2
+
 // chainLookup is protoLookup for a chain that begins with first. key is not
 // an array index.
 func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
-	depth := 0
-	for p := first; p != nil && depth < 16; p = p.proto {
+	depth, p := 0, first
+	for ; p != nil && depth < 16; p = p.proto {
 		// (String.prototype is a String object: only its indices are exotic)
-		if p.exotic != nil && p != r.stringProto || (p.class == classArray && key == atomLength) {
+		if p.exotic != nil && p != r.stringProto || key == atomLength && (p.class == classArray || p.exotic != nil) {
 			return nil, -1
 		}
 		if i := p.shape.find(key); i >= 0 {
@@ -803,6 +814,9 @@ func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
 			return p, i
 		}
 		depth++
+	}
+	if p == nil {
+		return nil, notThere
 	}
 	return nil, -1
 }
@@ -935,9 +949,11 @@ func (r *Runtime) markChain(o *Object) {
 
 // protoChanged must be called after a change to an object's own property
 // layout or [[Prototype]]; it invalidates prototype-chain caches when the
-// object is part of a cached chain.
+// object is part of a cached chain. (It is not part of one then any more, so
+// more changes do no harm to other caches.)
 func (r *Runtime) protoChanged(o *Object) {
 	if o.flags&objIsProto != 0 {
+		o.flags &^= objIsProto
 		r.protoEpoch++
 	}
 }

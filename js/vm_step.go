@@ -303,9 +303,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 								o.slots = growSlots(o.slots, o.shape)
 							}
 							o.slots = append(o.slots, stack[sp+1])
-							if o.flags&objIsProto != 0 {
-								r.protoEpoch++
-							}
+							r.protoChanged(o)
 							return pc, sp
 						}
 					} else if v := c.holder.slots[c.idx]; v.k == kindAccessor && v.accessor().set != nil {

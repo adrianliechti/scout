@@ -164,6 +164,10 @@ type Runtime struct {
 	locale    string         // the default locale of Intl ("": en-US)
 	localeFmt localeCaches   // builtins_intl.go
 	rootShape *Shape
+	// exoticRoot and typedRoot are the root shapes of exotic objects that
+	// have names as they like, and of typed arrays. No ordinary object has
+	// their shapes, so what caches know of those does not concern them.
+	exoticRoot, typedRoot *Shape
 	// childRoots has the root shapes of childRoot, with the prototypes.
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
@@ -313,6 +317,7 @@ func New() *Runtime {
 		inbox:          &runtimeInbox{},
 	}
 	r.rootShape = &Shape{rt: r}
+	r.exoticRoot, r.typedRoot = &Shape{rt: r}, &Shape{rt: r}
 	r.checkFn = r.checkInterrupt
 	r.smallIntStrings = &sharedSmallInts
 	r.strUndefined = sharedStrUndefined

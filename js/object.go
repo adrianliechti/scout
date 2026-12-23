@@ -234,6 +234,21 @@ func (r *Runtime) childRoot(proto *Object) *Shape {
 	return s
 }
 
+// rootOf returns the root shape of objects such as o.
+func (r *Runtime) rootOf(o *Object) *Shape {
+	switch {
+	case o.class == classTypedArray:
+		return r.typedRoot
+	case o.exotic != nil && o.class != classArguments: // (exotic only in its elements)
+		return r.exoticRoot
+	case o.proto != nil:
+		if s, ok := r.childRoots.Get(o.proto.side); ok {
+			return s
+		}
+	}
+	return r.rootShape
+}
+
 // newObjectRoom creates an ordinary object with the shape root (without
 // properties) that has room for n of them.
 func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
@@ -399,9 +414,7 @@ func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
 		o.slots = growSlots(o.slots, s)
 	}
 	o.slots = append(o.slots, v)
-	if o.flags&objIsProto != 0 {
-		r.protoEpoch++
-	}
+	r.protoChanged(o)
 }
 
 // setOwn defines or overwrites an own data property with the given flags

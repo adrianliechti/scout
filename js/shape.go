@@ -101,7 +101,10 @@ func (o *Object) dictChanged() {
 
 // cacheable says that inline caches may refer to s: it is not a dictionary
 // that keeps changing, as one that is used as a map does.
-func (s *Shape) cacheable() bool { return !s.dict || s.moves < shapeMaxMoves }
+func (s *Shape) cacheable() bool { return (!s.dict || s.moves < shapeMaxMoves) && !noCaches }
+
+// noCaches is for tests: every property is looked up.
+var noCaches bool
 
 // compact closes the holes deleted properties left in o.
 func (o *Object) compact() {
