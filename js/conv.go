@@ -277,6 +277,9 @@ func toInt32f(f float64) int32 {
 	if i := int32(f); float64(i) == f {
 		return i
 	}
+	if f > -1<<62 && f < 1<<62 {
+		return int32(int64(f)) // the truncated value modulo 2^32
+	}
 	if f != f || math.IsInf(f, 0) {
 		return 0
 	}
