@@ -1,0 +1,35 @@
+<!DOCTYPE html><html><meta charset=utf-8><title>Transitions of generated boxes</title>
+<style>
+body { margin: 8px; font: 16px/20px Arial; }
+.u { position: relative; color: rgb(0, 0, 0); }
+.u::after { content: "x"; position: absolute; left: 0; bottom: 0; width: 10px; height: 2px; background: rgb(255, 0, 0); transform: scaleX(0); transition: transform 1s linear, background-color 2s linear, width 500ms; }
+.u.on::after { transform: scaleX(1); background: rgb(0, 0, 255); width: 50px; }
+.c::before { content: "c"; transition: color 1s linear; }
+.c.on { color: rgb(200, 100, 0); }
+.d { transition: color 1s linear; }
+.d::before { content: "d"; }
+.d.on { color: rgb(200, 100, 0); }
+.e { transition: color 1s linear; }
+.e::before { content: "e"; transition: color 1s linear; }
+.e.on { color: rgb(200, 100, 0); }
+.g::before { transition: opacity 1s linear; opacity: 0; }
+.g.on::before { content: "g"; opacity: 1; }
+.h::before { content: "h"; display: none; transition: opacity 1s linear; opacity: 0; }
+.h.on::before { display: block; opacity: 1; }
+.p { font: 13px Arial; }
+.p::placeholder { color: rgb(0, 0, 0); transition: color 1s linear; }
+.p.on::placeholder { color: rgb(200, 0, 0); }
+.f::file-selector-button { background: rgb(0, 0, 0); transition: background-color 1s linear; }
+.f.on::file-selector-button { background: rgb(200, 0, 0); }
+.m { margin-left: 30px; }
+.m::marker { color: rgb(0, 0, 0); transition: color 1s linear; }
+.m.on::marker { color: rgb(200, 0, 0); }
+.s::selection { color: rgb(0, 0, 0); transition: color 1s linear; }
+.s.on::selection { color: rgb(200, 0, 0); }
+.b::backdrop { background: rgb(0, 0, 0); transition: background-color 1s linear; }
+.b.on::backdrop { background: rgb(200, 0, 0); }
+.a::before { content: "a"; animation: spin 1s linear; opacity: 0; transition: opacity 1s linear, margin-left 1s linear; }
+.a.on::before { opacity: 1; margin-left: 100px; }
+@keyframes spin { from { opacity: 0.5 } to { opacity: 0.6 } }
+</style>
+<body><div class=u>underline</div><div class=c>x</div><div class=d>x</div><div class=e>x</div><div class=g>x</div><div class=h>x</div><input class=p placeholder=hold><input type=file class=f><ul><li class=m>x</ul><div class=s>x</div><dialog class=b>x</dialog><div class=a>x</div></body></html>

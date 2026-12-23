@@ -265,7 +265,7 @@ func (c *Context) animating() (wait time.Duration) {
 		if ae.behind {
 			continue
 		}
-		if k.pseudo == "" && len(a.trans[k.n]) > 0 {
+		if len(a.trans[k]) > 0 {
 			return observeMoving
 		}
 		for _, an := range a.anims[k] {

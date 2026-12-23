@@ -111,7 +111,7 @@ type cssAnimListed struct {
 	tr *cssTransition
 }
 
-var cssAnimPseudoOrder = []string{"", "marker", "before", "after"}
+var cssAnimPseudoOrder = []string{"", "marker", "before", "after", "backdrop"}
 
 // cssAnimsUnder lists the running animations and transitions of n, or with
 // deep those of its tree's elements under it and of their pseudo-elements,
@@ -143,13 +143,13 @@ func (c *Context) cssAnimsUnder(n *html.Node, deep bool) (out []cssAnimListed) {
 		}
 		return false
 	}
-	for e, ts := range a.trans {
-		if !under(cssStyleKey{n: e}) {
+	for k, ts := range a.trans {
+		if !under(k) || !cssAnimShown(k.pseudo) {
 			continue
 		}
 		for _, t := range ts {
 			if t.at(now) < t.start+t.duration {
-				out = append(out, cssAnimListed{k: cssStyleKey{n: e}, tr: t})
+				out = append(out, cssAnimListed{k: k, tr: t})
 			}
 		}
 	}
@@ -464,7 +464,7 @@ func (c *Context) installAnimObjects(nat *js.Object) {
 			if clock.idle {
 				t.obj = nil
 				delete(a.objects, obj)
-				c.cssTransCancel(o.k.n, t.prop)
+				c.cssTransCancel(o.k, t.prop)
 				c.cssAnimChanged(o.k)
 				return js.Number(-1)
 			}
@@ -482,7 +482,7 @@ func (c *Context) installAnimObjects(nat *js.Object) {
 				c.clearTimer(t.timer)
 				t.timer = 0
 			}
-			c.cssTransSchedule(o.k.n, t)
+			c.cssTransSchedule(o.k, t)
 			c.cssAnimChanged(o.k)
 			return js.Number(float64(o.gen))
 		}
