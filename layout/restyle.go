@@ -73,6 +73,7 @@ func clearPaint(s *Style) {
 	s.BgColor, s.BgClip = color.NRGBA{}, 0
 	s.BgLayers = nil
 	s.MaskLayers = nil
+	s.BorderImage = nil
 	s.Filter, s.BackdropFilter = nil, nil
 	s.Blend = BlendNormal
 	s.ClipShape = nil

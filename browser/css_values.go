@@ -560,6 +560,9 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		d, ok := cssParseDisplay(vals)
 		return d, ok
 	case pkImage:
+		if name == "border-image-source" && len(vals) != 1 {
+			return "", false
+		}
 		return cssNormalizeImageList(vals)
 	case pkTime:
 		var out []string
@@ -690,6 +693,12 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 // cssNormalizeAny serializes a loosely validated value.
 func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	switch name {
+	case "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+		return cssBorderImageValue(strings.TrimPrefix(name, "border-image-"), vals)
+	case "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat":
+		return cssBorderImageValue(strings.TrimPrefix(name, "-webkit-mask-box-image-"), vals)
+	case "border-image", "-webkit-border-image":
+		return cssBorderImageText(name, vals)
 	case "font-style":
 		parts := cssSplitSpaces(vals)
 		if len(parts) == 1 && len(parts[0]) == 1 && parts[0][0].isToken(tkIdent) {

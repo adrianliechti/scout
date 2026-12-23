@@ -835,6 +835,11 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		bb := b.BorderBox()
 		r = p.highlightExtent(r, b.Node, it.Frag, bb.X, bb.Y)
 	}
+	if bi := b.Style.BorderImage; bi != nil {
+		o := bi.Outsets(b.Border)
+		return growShadows(r, b.Style.BoxShadow).Union(layout.Rect{X: r.X - o[layout.Left], Y: r.Y - o[layout.Top],
+			W: r.W + o[layout.Left] + o[layout.Right], H: r.H + o[layout.Top] + o[layout.Bottom]})
+	}
 	return growShadows(r, b.Style.BoxShadow)
 }
 

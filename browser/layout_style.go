@@ -829,6 +829,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if img := get("mask-image"); img != "" && img != "none" {
 		st.MaskLayers = s.imageLayers(es, img, fs, true)
 	}
+	if img := get("border-image-source"); img != "" && img != "none" {
+		st.BorderImage = s.borderImage(es, img, fs)
+	}
 	st.Filter = s.filter(es, get("filter"), fs, st.Color)
 	st.BackdropFilter = s.filter(es, get("backdrop-filter"), fs, st.Color)
 	st.Blend = layout.ParseBlendMode(get("mix-blend-mode"))

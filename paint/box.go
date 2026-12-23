@@ -117,6 +117,9 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 			hasBorder = true
 		}
 	}
+	if st.BorderImage != nil && !b.CollapsedBorders() {
+		hasBorder = true
+	}
 	hasShadow := len(st.BoxShadow) > 0
 	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow {
 		return
@@ -801,6 +804,9 @@ func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image
 // borders paints the border of a box.
 func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw [4]float64, native bool) {
 	st := b.Style
+	if st.BorderImage != nil && p.borderImage(dst, b, o, bw) {
+		return
+	}
 	// cols: each side's color; inner: the inner half's of a groove or
 	// ridge
 	var cols, inner [4]color.NRGBA

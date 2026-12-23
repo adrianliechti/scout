@@ -1050,6 +1050,8 @@ type Style struct {
 	// MaskLayers are the mask-image layers (alpha masks, the first on
 	// top), positioned and sized like background layers.
 	MaskLayers []BackgroundLayer
+	// BorderImage is border-image, nil for none.
+	BorderImage *BorderImage
 	// Filter is the filter property's functions, in order (blur,
 	// drop-shadow, invert, brightness, grayscale, sepia, saturate,
 	// contrast, opacity, hue-rotate); url() references are left out.

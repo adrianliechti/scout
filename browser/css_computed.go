@@ -419,6 +419,12 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 			return x
 		}
 		return x + " " + y
+	case "border-image", "-webkit-border-image":
+		if get("border-image-source") == "none" {
+			return "none"
+		}
+		return cssJoinBorderImage(get("border-image-source"), get("border-image-slice"), get("border-image-width"),
+			get("border-image-outset"), get("border-image-repeat"))
 	case "mask":
 		return cssMaskText(func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) })
 	case "grid-template", "grid":
@@ -490,7 +496,7 @@ func cssFlowAlign(v string) string {
 // cssShorthandInitials are the values of the shorthands kept as they are
 // written, where they are not.
 var cssShorthandInitials = map[string]string{
-	"border-image": "none", "scroll-timeline": "none", "view-timeline": "none", "marker": "none",
+	"scroll-timeline": "none", "view-timeline": "none", "marker": "none",
 	"offset": "none 0px auto 0deg", "animation-range": "normal",
 }
 
@@ -1544,6 +1550,9 @@ func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (st
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(spec, base)
+	}
+	if prop == "border-image-slice" {
+		return cssComputedBorderSlice(spec)
 	}
 	hasLen := false
 	if len(spec) > cssMemoKeyMax {

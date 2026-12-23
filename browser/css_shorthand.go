@@ -102,6 +102,8 @@ var cssBorderStyles = map[string]bool{"none": true, "hidden": true, "dotted": tr
 // cssLeafLonghands lists the longhands a whole shorthand sets.
 func cssLeafLonghands(name string) []string {
 	switch name {
+	case "border-image", "-webkit-border-image":
+		return cssBorderImageLonghands
 	case "border":
 		return []string{"border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
 			"border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
@@ -481,6 +483,8 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandGridTemplate(vals)
 	case "mask":
 		return cssExpandMask(vals)
+	case "border-image", "-webkit-border-image":
+		return cssExpandBorderImage(name, vals)
 	case "page-break-before", "page-break-after", "page-break-inside":
 		if v := cssTrimWS(vals); len(v) == 1 && v[0].isToken(tkIdent) {
 			k := strings.ToLower(v[0].tok.value)

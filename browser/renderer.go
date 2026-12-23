@@ -451,6 +451,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 				for _, l := range b.Style.MaskLayers {
 					loaded(&h, l.URL)
 				}
+				if bi := b.Style.BorderImage; bi != nil {
+					loaded(&h, bi.Image.URL)
+				}
 			}
 			switch it.Kind {
 			case layout.ItemBox:
