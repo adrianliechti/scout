@@ -1,0 +1,16 @@
+<!doctype html>
+<style>
+body { margin: 8px }
+.s { overflow: auto; width: 60px; height: 0; border: 1px solid; margin: 4px }
+.t { overflow: auto; width: 0; height: 30px; border: 1px solid; margin: 4px }
+.f { display: flex; flex-direction: column } .g { display: grid } .b > * { display: flow-root }
+.p { padding: 3px }
+.s > *, .t > * { margin: 8px }
+</style>
+<div id="out"></div>
+<script>
+const kids = { none: '', empty: '<p></p>', two: '<p></p><p style="margin:12px"></p>', then: '<p>x</p><p></p>', first: '<p></p><p>x</p>', in: '<p><b style="display:block;margin:20px"></b></p>',
+  high: '<p style="height:20px"></p>', wide: '<p style="width:90px"></p>', neg: '<p style="margin:8px 8px -5px"></p>', pad: '<p style="padding:1px"></p>', abs: '<p style="position:absolute;margin:8px"></p>', flt: '<p style="float:left"></p>' }
+for (const c of ['s', 't']) for (const m of ['', ' f', ' g', ' b', ' p'])
+  for (const k in kids) out.insertAdjacentHTML('beforeend', `<div class="${c}${m}" data-k="${c}${m} ${k}">${kids[k]}</div>`)
+</script>

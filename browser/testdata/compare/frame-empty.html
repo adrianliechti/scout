@@ -1,0 +1,19 @@
+<!doctype html>
+<style>iframe { border: 0; display: block }</style>
+<iframe id="flat" style="width: 300px; height: 0"></iframe>
+<iframe id="thin" style="width: 0; height: 90px"></iframe>
+<iframe id="none" style="width: 0; height: 0"></iframe>
+<iframe id="gone" style="display: none"></iframe>
+<iframe id="low" style="width: 300px; height: 8px"></iframe>
+<script>
+for (const f of document.querySelectorAll('iframe')) {
+  const d = f.contentDocument
+  d.open()
+  d.write(`<!doctype html><style>
+    body { margin: 8px } #a { height: 50vh; width: 50vw } #b { height: 40px } #c { position: fixed; inset: 0 }
+    @media (max-height: 0px) { #b { color: rgb(1, 2, 3) } }
+    @media (max-width: 0px) { #b { background: rgb(4, 5, 6) } }
+  </style><div id=a></div><div id=b>two words</div><div id=c></div>`)
+  d.close()
+}
+</script>

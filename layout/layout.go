@@ -31,7 +31,7 @@ import (
 // Options are the layout's inputs besides the tree and styles.
 type Options struct {
 	// ViewportWidth and ViewportHeight are the initial containing block's
-	// size (default 1280x720).
+	// size.
 	ViewportWidth, ViewportHeight float64
 	// ScrollX and ScrollY are the viewport's scroll position, which the
 	// offsets of sticky positioned boxes depend on (see Tree.Scroll).
@@ -106,12 +106,7 @@ func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool
 }
 
 func (opt Options) defaults() Options {
-	if opt.ViewportWidth <= 0 {
-		opt.ViewportWidth = 1280
-	}
-	if opt.ViewportHeight <= 0 {
-		opt.ViewportHeight = 720
-	}
+	opt.ViewportWidth, opt.ViewportHeight = max(0, opt.ViewportWidth), max(0, opt.ViewportHeight)
 	return opt
 }
 
@@ -208,14 +203,17 @@ func (t *Tree) scrollSizes() {
 	t.unsized = false
 	r := t.Root
 	var sp spill
-	lx, _, ow, oh := r.overflow(&sp)
+	lx, ly, ow, oh := r.overflow(&sp)
+	if lx >= ow || ly >= oh {
+		lx, ow, oh = 0, 0, 0
+	}
 	for _, x := range sp { // of the initial containing block
 		lx, ow, oh = math.Min(lx, x.l), math.Max(ow, x.r), math.Max(oh, x.b)
 	}
-	// The viewport scrolls the root's scrollable area: the body's margins
-	// and the root's padding count.
 	pb := r.PaddingBox()
-	ow, oh = math.Max(ow, pb.X+r.ScrollW), math.Max(oh, pb.Y+r.ScrollH)
+	if !r.BorderBox().Empty() { // (the root's margins count, where the flow has it)
+		ow, oh = math.Max(ow, r.x+r.W+r.Margin[Right]), math.Max(oh, r.y+r.H+r.Margin[Bottom])
+	}
 	vw, vh := t.Viewport.W, t.Viewport.H
 	t.Width = math.Max(vw, ow)
 	t.Height = math.Max(vh, oh)

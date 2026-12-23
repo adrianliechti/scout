@@ -1,0 +1,21 @@
+<!doctype html>
+<style>iframe { border: 0; display: block; width: 200px; height: 60px }</style>
+<div id="out"></div>
+<script>
+const docs = {
+  body: 'body{margin:8px}', wide: 'body{margin:8px;width:300px;height:20px}', tall: 'body{margin:8px;height:90px}',
+  htmlfixed: 'html{height:60px}body{margin:8px;height:90px;width:300px}', htmlmargin: 'html{margin:10px}body{margin:8px;height:90px;width:300px}',
+  htmlpad: 'html{padding:5px;height:40px;width:150px}body{margin:8px;height:90px;width:300px}', htmlauto: 'html{overflow:auto;height:40px;width:150px}body{margin:8px;height:90px;width:300px}',
+  htmlflow: 'html{display:flow-root;height:40px;width:150px}body{margin:8px;height:90px;width:300px}', htmlflex: 'html{display:flex;height:40px;width:150px}body{margin:8px;height:90px;width:300px;flex:none}',
+  htmlgrid: 'html{display:grid;height:40px;width:150px}body{margin:8px;height:90px;width:300px}', htmlhidden: 'html{overflow:hidden;height:40px;width:150px}body{margin:8px;height:90px;width:300px}',
+  bodyauto: 'html{height:40px;width:150px;overflow:hidden}body{margin:8px;height:20px;width:100px;overflow:auto}', both: 'html{overflow:auto;height:40px;width:150px;margin:9px}body{margin:8px;height:90px;width:300px;overflow:auto}',
+  inner: 'body{margin:0}body::after{content:"";display:block;margin:30px;height:50px;width:250px}', innerfixed: 'html,body{height:100%;margin:0}body::after{content:"";display:block;margin:30px;height:50px;width:250px}',
+  zero: 'html{width:0}body{margin:8px}', float: 'body{margin:8px;float:left;width:300px;height:100px}html{height:20px}', abs: 'body{margin:8px;position:absolute;width:300px;height:100px}html{height:20px}',
+  rtl: 'html{direction:rtl}body{margin:8px;height:90px;width:300px}', htmlrel: 'html{position:relative;left:20px;top:20px;margin:6px}body{margin:8px;height:90px;width:300px}',
+}
+for (const k in docs) {
+  const f = document.createElement('iframe'); f.id = k; out.append(f)
+  const d = f.contentDocument; d.open(); d.write('<!doctype html><style>' + docs[k] + '</style><body>'); d.close()
+  for (const s of d.styleSheets) void s; d.documentElement.style.setProperty('scrollbar-width', 'none')
+}
+</script>
