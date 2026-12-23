@@ -352,6 +352,10 @@ func kindOfSampler(d glsl.Dim) Kind {
 	return Texture2D
 }
 
+func shaderType(f *texFormat) glsl.Basic {
+	return [...]glsl.Basic{ClassFloat: glsl.Float, ClassInt: glsl.Int, ClassUint: glsl.Uint}[f.drv.Info().Class]
+}
+
 func (c *Context) useTextures(fn string, p *ProgramObject) bool {
 	l := p.linked
 	if p.dirty { // two samplers of different types can't read one unit
@@ -387,9 +391,7 @@ func (c *Context) useTextures(fn string, p *ProgramObject) bool {
 				c.fail(gl.INVALID_OPERATION, fn, "Feedback loop formed between Framebuffer and active Texture.")
 				return false
 			}
-			f := t.image(0, t.baseLevel()).f
-			class := map[glsl.Basic]FormatClass{glsl.Float: ClassFloat, glsl.Int: ClassInt, glsl.Uint: ClassUint}[s.Type.Of]
-			if c.V2 && (f.drv.Info().Class != class || s.Type.Shadow != use.Sampler.Compare) {
+			if c.V2 && (shaderType(t.image(0, t.baseLevel()).f) != s.Type.Of || s.Type.Shadow != use.Sampler.Compare) {
 				c.fail(gl.INVALID_OPERATION, fn, "Mismatch between texture format and sampler type (signed/unsigned/float/shadow).")
 				return false
 			}
@@ -427,7 +429,6 @@ func (c *Context) useOutputs(fn string, p *ProgramObject) bool {
 		if f == nil {
 			continue
 		}
-		want := map[FormatClass]glsl.Basic{ClassFloat: glsl.Float, ClassInt: glsl.Int, ClassUint: glsl.Uint}[f.drv.Info().Class]
 		switch have := p.outputs[i]; {
 		case have == glsl.Void:
 			if b := &c.blend[i]; b.r || b.g || b.b || b.a {
@@ -436,7 +437,7 @@ func (c *Context) useOutputs(fn string, p *ProgramObject) bool {
 					return false
 				}
 			}
-		case have != want:
+		case have != shaderType(f):
 			c.fail(gl.INVALID_OPERATION, fn, "Fragment shader output type does not match the bound framebuffer attachment type.")
 			return false
 		}

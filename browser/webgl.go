@@ -493,9 +493,11 @@ func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.
 		}
 		return js.Undefined, js.TypeError("Failed to execute '%s' on '%s': %d argument%s required, but only %d present.", name, iface, f.args, s, n)
 	}
-	k := &glCall{}
+	var k *glCall
 	if g.depth < len(g.calls) { // (arguments' conversions can call back)
 		k = &g.calls[g.depth]
+	} else {
+		k = &glCall{}
 	}
 	g.depth++
 	*k = glCall{g, call, name, iface}

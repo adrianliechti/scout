@@ -260,6 +260,7 @@ func (c *Context) Restore() {
 	c.lost = false
 	c.errors = nil
 	c.exts = map[string]bool{}
+	c.changed() // extensions can affect texture completeness and renderability
 	c.arrayBuffer, c.copyRead, c.copyWrite, c.packBuffer, c.unpackBuf, c.uniformBuf, c.feedbackBuf = nil, nil, nil, nil, nil, nil, nil
 	c.renderbuf, c.drawFB, c.readFB, c.program, c.unit = nil, nil, nil, nil, 0
 	c.queries = map[uint32]*Query{}
