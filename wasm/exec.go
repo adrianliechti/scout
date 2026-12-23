@@ -1126,6 +1126,8 @@ outer:
 				r[in.a] = u64f(float64(r[in.b]))
 			case opNum + 0xbb:
 				r[in.a] = u64f(float64(f32(r[in.b])))
+			case opNum + 0xbc, opNum + 0xbd, opNum + 0xbe, opNum + 0xbf: // reinterpretations
+				r[in.a] = r[in.b]
 			case opNum + 0xc0:
 				r[in.a] = uint64(uint32(int32(int8(r[in.b]))))
 			case opNum + 0xc1:

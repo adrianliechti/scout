@@ -82,11 +82,13 @@ const (
 	rFloats  = rCounter + rLoops
 	rLocals  = rFloats + rF64 + rF32
 	// main's references: eqrefs, then one (ref null T) for each of the
-	// types rBase on, and an i32 for an index
+	// types rBase on, an i32 for an index, and v128s
 	rRefs   = rLocals
 	rEq     = 5
 	rTyped  = rRefs + rEq
 	rIndex  = rTyped + rTypes
+	rVecs   = rIndex + 1
+	rVec    = 5
 	rBase   = 2 // (sub (struct (mut i32) (mut i64) (mut i8) (mut i16)))
 	rTypes  = 6
 	rDerive = 3 // (sub rBase (struct ... (mut f64) (mut f32) (mut (ref null rBase))))
@@ -304,6 +306,165 @@ func (g *randGen) look(wide bool, d int, ref func()) {
 	}
 }
 
+// vop is a random vector instruction of a kind (sUnary, ...).
+func (g *randGen) vop(kind uint8) uint32 {
+	for {
+		if sub := uint32(g.r.IntN(len(simdShapes))); simdShapes[sub].kind == kind {
+			return sub
+		}
+	}
+}
+
+// vexpr puts a v128 on the stack. As with the scalars, floats become
+// integers before they go anywhere else.
+func (g *randGen) vexpr(d int) {
+	k := g.r.IntN(17)
+	if d <= 0 {
+		k %= 3
+	}
+	simd := func(sub uint32, b ...byte) {
+		g.emit(0xfd)
+		g.uleb(sub)
+		g.emit(b...)
+		sh := &simdShapes[sub]
+		switch {
+		case sub >= 0xe0 && sub <= 0xeb || sub >= 0x67 && sub <= 0x6a || sub == 0x5e || sh.kind != sExtract && sh.t == F32:
+			g.emit(0xfd, 0xf8, 1) // i32x4.trunc_sat_f32x4_s
+		case sub >= 0xec && sub <= 0xf7 || sub == 0x74 || sub == 0x75 || sub == 0x7a || sub == 0x94 || sub == 0x5f || sh.kind != sExtract && sh.t == F64:
+			g.emit(0xfd, 0xfc, 1) // i32x4.trunc_sat_f64x2_s_zero
+		}
+	}
+	scalar := func(t ValType) {
+		switch t {
+		case I32, I64:
+			g.expr(t == I64, d-1)
+		default:
+			g.fexpr(t == F64, d-1)
+		}
+	}
+	switch k {
+	case 0:
+		g.emit(0xfd, 0x0c)
+		n, x := g.r.IntN(4), byte(g.r.Uint32())
+		for i := range byte(16) {
+			switch n {
+			case 0:
+				x = 0
+			case 1:
+				x = byte(g.r.Uint32())
+			case 2:
+				x = i
+			}
+			g.emit(x)
+		}
+	case 1, 2:
+		g.emit(0x20)
+		g.uleb(rVecs + uint32(g.r.IntN(rVec)))
+	case 3, 4, 5, 6:
+		op := g.vop(sBinary)
+		g.vexpr(d - 1)
+		g.vexpr(d - 1)
+		simd(op)
+	case 7, 8:
+		op := g.vop(sUnary)
+		g.vexpr(d - 1)
+		simd(op)
+	case 9:
+		op := g.vop(sShift)
+		g.vexpr(d - 1)
+		g.expr(false, d-1)
+		simd(op)
+	case 10: // bitselect
+		g.vexpr(d - 1)
+		g.vexpr(d - 1)
+		g.vexpr(d - 1)
+		simd(g.vop(sTernary))
+	case 11: // a shuffle, often one that a single instruction does
+		g.vexpr(d - 1)
+		g.vexpr(d - 1)
+		lanes := make([]byte, 16)
+		size := 1 << g.r.IntN(5)
+		n := g.r.IntN(32)
+		for i := 0; i < 16; i += size {
+			switch {
+			case n < 16: // any
+				n0 := size * g.r.IntN(32/size)
+				for j := range size {
+					lanes[i+j] = byte(n0 + j)
+				}
+			case n < 24: // consecutive bytes
+				for j := range size {
+					lanes[i+j] = byte(i+j+2*(n-16)) & 31
+				}
+			default: // interleaved
+				for j := range size {
+					lanes[i+j] = byte(i/2 + j + (n-24)&1*8 + i/size&1*16)
+					if i/size&1 == 1 {
+						lanes[i+j] -= byte(size / 2)
+					}
+					lanes[i+j] &= 31
+				}
+			}
+		}
+		simd(0x0d, lanes...)
+	case 12:
+		op := g.vop(sSplat)
+		scalar(simdShapes[op].t)
+		simd(op)
+	case 13:
+		op := g.vop(sReplace)
+		g.vexpr(d - 1)
+		scalar(simdShapes[op].t)
+		simd(op, byte(g.r.IntN(int(simdShapes[op].lanes))))
+	case 14:
+		op := g.vop(sLoad)
+		g.addr(d)
+		simd(op, 0, byte(g.r.IntN(16)))
+	case 15:
+		op := g.vop(sLoadLane)
+		g.addr(d)
+		g.vexpr(d - 1)
+		simd(op, 0, byte(g.r.IntN(16)), byte(g.r.IntN(int(simdShapes[op].lanes))))
+	case 16: // select, or local.tee
+		g.vexpr(d - 1)
+		if g.r.IntN(2) == 0 {
+			g.vexpr(d - 1)
+			g.expr(false, d-1)
+			g.emit(0x1b)
+		} else {
+			g.emit(0x22)
+			g.uleb(rVecs + uint32(g.r.IntN(rVec)))
+		}
+	}
+}
+
+// lane puts an integer that depends on a vector on the stack.
+func (g *randGen) lane(wide bool, d int) {
+	g.vexpr(d)
+	if op := g.vop(sTest); g.r.IntN(2) == 0 {
+		g.emit(0xfd)
+		g.uleb(op)
+		if wide {
+			g.emit(0xad)
+		}
+		return
+	}
+	for {
+		op := g.vop(sExtract)
+		sh := &simdShapes[op]
+		if sh.t == I64 && !wide {
+			continue
+		}
+		g.emit(0xfd, byte(op), byte(g.r.IntN(int(sh.lanes))))
+		conv := map[ValType][]byte{I32: {0xad}, F32: {0xfc, 4}, F64: {0xfc, 6}}
+		if !wide {
+			conv = map[ValType][]byte{F32: {0xfc, 0}, F64: {0xfc, 2}}
+		}
+		g.emit(conv[sh.t]...)
+		return
+	}
+}
+
 type randGen struct {
 	r     *rand.Rand
 	b     []byte
@@ -476,7 +637,7 @@ func (g *randGen) constant(wide bool) {
 
 // expr puts a value of type i64 (wide) or i32 on the stack.
 func (g *randGen) expr(wide bool, d int) {
-	k := g.r.IntN(18)
+	k := g.r.IntN(20)
 	if d <= 0 {
 		k %= 2
 	} else if !g.main {
@@ -598,6 +759,25 @@ func (g *randGen) expr(wide bool, d int) {
 		} else {
 			g.element(rBytes, d)
 		}
+	case 18:
+		g.lane(wide, d-1)
+	case 19: // the bits of a float, that are those of an integer
+		g.expr(wide, d-1)
+		if wide {
+			g.emit(0xbf)
+			if g.r.IntN(2) == 0 {
+				g.emit(0x22)
+				g.uleb(g.flocal(true))
+			}
+			g.emit(0xbd)
+		} else {
+			g.emit(0xbe)
+			if g.r.IntN(2) == 0 {
+				g.emit(0x22)
+				g.uleb(g.flocal(false))
+			}
+			g.emit(0xbc)
+		}
 	case 15: // floats compared
 		double := g.r.IntN(2) == 0
 		g.fexpr(double, d-1)
@@ -635,13 +815,26 @@ func (g *randGen) stmts(n, d int) {
 }
 
 func (g *randGen) stmt(d int) {
-	k := g.r.IntN(17)
+	k := g.r.IntN(21)
 	if d <= 0 {
 		k %= 3
 	} else if !g.main {
 		k %= 12
 	}
 	switch k {
+	case 17, 18, 19: // a vector local
+		g.vexpr(4)
+		g.emit(0x21)
+		g.uleb(rVecs + uint32(g.r.IntN(rVec)))
+	case 20: // a vector, or a lane of it, stored
+		g.addr(2)
+		g.vexpr(3)
+		if g.r.IntN(2) == 0 {
+			g.emit(0xfd, 0x0b, 0, byte(g.r.IntN(16)))
+		} else {
+			op := g.vop(sStoreLane)
+			g.emit(0xfd, byte(op), 0, byte(g.r.IntN(16)), byte(g.r.IntN(int(simdShapes[op].lanes))))
+		}
 	case 12: // an eqref
 		g.ref(3)
 		g.emit(0x21)
@@ -749,7 +942,7 @@ func randomModule(seed uint64) []byte {
 	helper.expr(true, 4)
 	helper.emit(0x20, 1, 0x7c, 0x0b) // + y
 	main := &randGen{r: r, main: true}
-	main.emit(5 + 1 + rTypes + 1)
+	main.emit(5 + 1 + rTypes + 1 + 1)
 	main.uleb(rI32)
 	main.emit(0x7f)
 	main.uleb(rI64)
@@ -765,6 +958,7 @@ func randomModule(seed uint64) []byte {
 		main.emit(1, 0x63, rBase+i)
 	}
 	main.emit(1, 0x7f)
+	main.emit(rVec, 0x7b)
 	main.stmts(6+r.IntN(14), 3)
 	// the result: all the locals and the global, mixed
 	main.emit(0x23, 0)
@@ -783,6 +977,12 @@ func randomModule(seed uint64) []byte {
 			main.emit(0xfc, 6) // i64.trunc_sat_f64_s
 		}
 		main.emit(0x42, 31, 0x89, 0x85) // rotl 31, xor
+	}
+	for l := range byte(rVec) {
+		for i := range byte(2) {
+			main.emit(0x20, rVecs+l, 0xfd, 0x1d, i) // i64x2.extract_lane
+			main.emit(0x42, 31, 0x89, 0x85)
+		}
 	}
 	for l := range byte(rEq + rTypes) {
 		for range 6 {

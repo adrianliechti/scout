@@ -48,30 +48,6 @@ func (g *agen) refReg(r, s uint32, imm uint64) uint32 {
 	return x
 }
 
-// orHost jumps at cc to code that has the host do instruction pc and goes
-// on after it. The instruction must not have written its result, nor a
-// register that has a slot. done is to be called at its end.
-func (g *agen) orHost(pc int) (slow func(cc acond), done func()) {
-	state := g.snapshot()
-	var outs []int
-	return func(cc acond) { outs = append(outs, g.bcond(cc)) }, func() {
-		back := g.pos()
-		g.cold = append(g.cold, func() {
-			for _, at := range outs {
-				g.here(at)
-			}
-			g.restore(state)
-			g.exitTo(exitRare, pc)
-			for i, e := range state.cache {
-				if e.used {
-					g.loadHeld(heldReg{s: e.s, r: g.cregs[i], kind: e.kind})
-				}
-			}
-			g.link(g.b(), back)
-		})
-	}
-}
-
 // gc compiles an instruction of opStructNew on; false for one that it
 // leaves to the host.
 func (g *agen) gc(pc int, in *instr) bool {
@@ -234,19 +210,13 @@ func (g *agen) newArray(pc int, in *instr) {
 		var store uint32 // with a post-index
 		switch k {
 		case fkF32, fkF64:
-			v, _, ok := g.vreg(in.c)
-			if !ok {
-				v = 0
-				g.ldF(k == fkF64, v, in.c)
-			}
+			v := g.fuse(k == fkF64, 0, in.c)
 			store = 0xbc004400 | v
 			if k == fkF64 {
 				store = 0xfc008400 | v
 			}
 		case fkV128:
-			g.ld(x1, in.c)
-			g.ld(x2, in.c+1)
-			store = 0xa8810000 | x2<<10 | x1 // stp x1, x2, [], #16
+			store = 0x3c810400 | g.vuse(0, in.c) // str q, [], #16
 		default:
 			store = [...]uint32{0x38001400, 0x78002400, 0xb8004400, 0xf8008400}[shift] | g.use(x1, in.c)
 		}
@@ -275,10 +245,7 @@ func (g *agen) element(x, i uint32, k uint64) {
 func (g *agen) loadKind(a, n uint32, off, k uint64) {
 	switch k {
 	case fkF32, fkF64: // as access
-		v, _, ok := g.vreg(a)
-		if !ok {
-			v = 0
-		}
+		v := g.fdst(a)
 		if k == fkF32 {
 			g.memOp(0xbd400000, v, n, off, 4)
 		} else {
@@ -287,10 +254,9 @@ func (g *agen) loadKind(a, n uint32, off, k uint64) {
 		g.stF(k == fkF64, a, v)
 		return
 	case fkV128:
-		g.memOp(0xf9400000, x1, n, off, 8)
-		g.memOp(0xf9400000, x2, n, off+8, 8)
-		g.st(a, x1)
-		g.st(a+1, x2)
+		v := g.fdst(a)
+		g.memOp(0x3dc00000, v, n, off, 16) // ldr q
+		g.vst(a, v)
 		return
 	}
 	d := g.dst(a, x0)
@@ -315,7 +281,7 @@ func (g *agen) loadKind(a, n uint32, off, k uint64) {
 func (g *agen) storeKind(n uint32, off uint64, s uint32, k uint64) {
 	switch k {
 	case fkF32, fkF64:
-		if v, _, ok := g.vreg(s); ok {
+		if v, ok := g.vreg(s); ok {
 			if k == fkF32 {
 				g.memOp(0xbd000000, v, n, off, 4)
 			} else {
@@ -324,8 +290,7 @@ func (g *agen) storeKind(n uint32, off uint64, s uint32, k uint64) {
 			return
 		}
 	case fkV128:
-		g.storeReg(n, off, g.use(x1, s), fk64)
-		g.storeReg(n, off+8, g.use(x1, s+1), fk64)
+		g.memOp(0x3d800000, g.vuse(0, s), n, off, 16) // str q
 		return
 	}
 	g.storeReg(n, off, g.use(x1, s), k)

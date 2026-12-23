@@ -9,15 +9,6 @@ import "unsafe"
 // its size to where the heap's run goes on; if that is beyond the run's
 // end, the host does the whole instruction, out of the way (cold).
 
-// srcReg is the register that holds integer slot s, or r with it.
-func (g *gen) srcReg(r uint8, s uint32) uint8 {
-	if h, ok := g.rg(s); ok {
-		return h
-	}
-	g.ld64(r, s)
-	return r
-}
-
 func (g *gen) testReg(r uint8) { g.ins(0, true, r, xr(r), false, 0x85) }
 
 func (g *gen) testImm(r uint8, v int32) {
@@ -34,30 +25,6 @@ func (g *gen) refReg(r uint8, s uint32, imm uint64) uint8 {
 		g.trapIf(ccE, TrapNullReference)
 	}
 	return x
-}
-
-// orHost jumps at cc to code that has the host do instruction pc and goes
-// on after it. The instruction must not have written its result, nor a
-// register that has a slot. done is to be called at its end.
-func (g *gen) orHost(pc int) (slow func(cc cond), done func()) {
-	state := g.snapshot()
-	var outs []int
-	return func(cc cond) { outs = append(outs, g.jcc(cc)) }, func() {
-		back := g.pos()
-		g.cold = append(g.cold, func() {
-			for _, at := range outs {
-				g.here(at)
-			}
-			g.restore(state)
-			g.exitTo(exitRare, pc)
-			for i, e := range state.cache {
-				if e.used {
-					g.load(heldReg{s: e.s, r: g.cregs[i], kind: e.kind})
-				}
-			}
-			g.bind(g.jmp(), back)
-		})
-	}
 }
 
 // gc compiles an instruction of opStructNew on; false for one that it
@@ -246,9 +213,12 @@ func (g *gen) newArray(pc int, in *instr) {
 		var x uint8
 		var float bool
 		if k == fkF32 || k == fkF64 {
-			x, float = g.floatReg(in.c)
+			x, float = g.xg(in.c)
 		}
-		if !float && k != fkV128 {
+		switch {
+		case k == fkV128:
+			x = g.vuse(xmm0, in.c)
+		case !float:
 			x = g.srcReg(rcx, in.c)
 		}
 		loop := g.pos()
@@ -257,11 +227,8 @@ func (g *gen) newArray(pc int, in *instr) {
 		case float:
 			g.sse(0xf3-byte(k-fkF32), false, x, at, 0x11)
 		case k == fkV128:
-			g.ld64(rcx, in.c+1)
-			g.movTo(true, at, rcx)
-			g.ld64(rcx, in.c)
 			at.disp -= 8
-			g.movTo(true, at, rcx)
+			g.sse(0xf3, false, x, at, 0x7f) // movdqu
 			g.aluImm(xSub, false, xr(rdx), 1)
 		default:
 			g.storeReg(at, x, k)
@@ -296,10 +263,7 @@ func (g *gen) element(x uint8, i uint32, k uint64) xop {
 func (g *gen) loadKind(a uint32, m xop, k uint64) {
 	switch k {
 	case fkF32, fkF64:
-		x := uint8(xmm0)
-		if r, ok := g.floatReg(a); ok {
-			x = r
-		}
+		x := g.fdest(a)
 		g.sse(0xf3-byte(k-fkF32), false, x, m, 0x10) // movss, movsd
 		if k == fkF32 {
 			g.stF32(a, x)
@@ -308,11 +272,9 @@ func (g *gen) loadKind(a uint32, m xop, k uint64) {
 		}
 		return
 	case fkV128:
-		g.mov(true, rdx, m)
-		m.disp += 8
-		g.mov(true, rax, m)
-		g.st64(a, rdx)
-		g.st64(a+1, rax)
+		x := g.fdest(a)
+		g.sse(0xf3, false, x, m, 0x6f) // movdqu
+		g.vst(a, x)
 		return
 	}
 	d := g.dest(a)
@@ -335,17 +297,13 @@ func (g *gen) loadKind(a uint32, m xop, k uint64) {
 func (g *gen) storeKind(m xop, s uint32, k uint64) {
 	switch k {
 	case fkF32, fkF64:
-		if x, ok := g.floatReg(s); ok {
+		if x, ok := g.xg(s); ok {
 			g.sse(0xf3-byte(k-fkF32), false, x, m, 0x11)
 			return
 		}
 		k -= fkF32 - fk32
 	case fkV128:
-		g.ld64(rdx, s)
-		g.movTo(true, m, rdx)
-		m.disp += 8
-		g.ld64(rdx, s+1)
-		g.movTo(true, m, rdx)
+		g.sse(0xf3, false, g.vuse(xmm0, s), m, 0x7f)
 		return
 	}
 	g.storeReg(m, g.srcReg(rdx, s), k)

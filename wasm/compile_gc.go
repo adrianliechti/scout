@@ -426,7 +426,6 @@ func (c *compiler) brOnCast(fail bool) {
 			s := c.use(c.stack[len(c.stack)-1])
 			home := c.base + c.sh
 			c.maxSh = max(c.maxSh, c.sh+1)
-			c.mark(home, I32)
 			c.emit(instr{op: opRefTest, a: home, b: s, imm: uint64(spec)})
 			return c.condJump(opnd{t: I32, k: kLocal, src: home}, invert != fail)
 		}

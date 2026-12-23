@@ -8,17 +8,19 @@ import (
 	"golang.org/x/sys/cpu"
 )
 
-// The vector instructions on x86-64, with SSE up to 4.2. An instruction
-// loads its vectors from the frame to XMM0 and XMM1 (unaligned, as a v128
-// takes two slots at any 8 bytes), computes in XMM0 to XMM7 and stores
-// its result. Masks and other constants are in the code's pool (vconst).
-// Lanes and scalars move through general registers and the frame.
+// The vector instructions on x86-64, with SSE up to 4.2, and the forms of
+// AVX that leave their operands as they are if the processor has them. An
+// instruction reads its vectors from their registers, or loads them from
+// the frame (unaligned, as a v128 takes two slots at any 8 bytes) to XMM0
+// and XMM1; what takes more than one step it computes in XMM0 to XMM4, with
+// XMM5 for a complement. Masks and other constants are in the code's pool
+// (vconst).
 //
 // Without SSSE3, SSE4.1 and SSE4.2 the host runs them.
 
 var hasSIMD = cpu.X86.HasSSSE3 && cpu.X86.HasSSE41 && cpu.X86.HasSSE42
 
-const xmm3, xmm4, xmm5, xmm6, xmm7 = 3, 4, 5, 6, 7
+const xmm3, xmm4, xmm5 = 3, 4, 5
 
 // The opcode maps of vop.
 const (
@@ -42,16 +44,78 @@ func (g *gen) vop(op uint16, d, s uint8) {
 	}
 }
 
-func (g *gen) vld(x uint8, s uint32) { g.sse(0xf3, false, x, g.vlane(s, 0), 0x6f) } // movdqu
-func (g *gen) vst(s uint32, x uint8) { g.sse(0xf3, false, x, g.vlane(s, 0), 0x7f) }
-func (g *gen) vmov(d, s uint8)       { g.sse(0x66, false, d, xr(s), 0x6f) } // movdqa
-func (g *gen) vzero(x uint8)         { g.sse(0x66, false, x, xr(x), 0xef) } // pxor
-func (g *gen) vones(x uint8)         { g.sse(0x66, false, x, xr(x), 0x76) } // pcmpeqd
+// vop3 emits d = x op y, of a register x and a register or the frame y. The
+// operation commutes or not; d may be that of an operand.
+func (g *gen) vop3(op uint16, d, x uint8, y xop, commutes bool) {
+	if hasAVX {
+		pre, opmap := byte(vex66), byte(vex0F)
+		switch op >> 8 {
+		case 1:
+			opmap = vex0F38
+		case 2:
+			pre = vexNone
+		case 3:
+			pre = vexF3
+		}
+		g.vex(pre, opmap, false, byte(op), d, x, y)
+		return
+	}
+	if y.mem { // which SSE has aligned
+		g.sse(0xf3, false, xmm1, y, 0x6f)
+		y = xr(xmm1)
+	}
+	switch {
+	case y.reg != d || x == d:
+		g.vmov(d, x)
+		g.vop(op, d, y.reg)
+	case commutes:
+		g.vop(op, d, x)
+	default:
+		g.vmov(xmm5, y.reg)
+		g.vmov(d, x)
+		g.vop(op, d, xmm5)
+	}
+}
 
-// vnot complements XMM x, with XMM7.
+// vuse is the XMM register that has the vector of slot s, or x with it.
+func (g *gen) vuse(x uint8, s uint32) uint8 {
+	if r, ok := g.xg(s); ok {
+		return r
+	}
+	g.vld(x, s)
+	return x
+}
+
+// vld puts the vector of slot s in XMM x, vst writes that to it.
+func (g *gen) vld(x uint8, s uint32) {
+	if r, ok := g.xg(s); ok {
+		g.vmov(x, r)
+		return
+	}
+	g.sse(0xf3, false, x, g.src(s), 0x6f) // movdqu
+}
+
+func (g *gen) vst(s uint32, x uint8) {
+	if r, ok := g.vregTo(s); ok {
+		g.vmov(uint8(r), x)
+		g.wrote(s)
+		return
+	}
+	g.sse(0xf3, false, x, slot(s), 0x7f)
+}
+
+func (g *gen) vmov(d, s uint8) {
+	if d != s {
+		g.sse(0, false, d, xr(s), 0x28) // movaps
+	}
+}
+func (g *gen) vzero(x uint8) { g.sse(0, false, x, xr(x), 0x57) }    // xorps
+func (g *gen) vones(x uint8) { g.sse(0x66, false, x, xr(x), 0x76) } // pcmpeqd
+
+// vnot complements XMM x, with XMM5.
 func (g *gen) vnot(x uint8) {
-	g.vones(xmm7)
-	g.sse(0x66, false, x, xr(xmm7), 0xef)
+	g.vones(xmm5)
+	g.sse(0x66, false, x, xr(xmm5), 0xef)
 }
 
 // vshift shifts XMM x by n: op 0x71 (words), 0x72 (doublewords) or 0x73
@@ -82,6 +146,13 @@ func (g *gen) vconst(x uint8, lo, hi uint64) {
 	g.vpool = append(g.vpool, vpoolRef{at, [2]uint64{lo, hi}})
 }
 
+// vpoolOp emits an instruction of the 0F map without a prefix (andps and
+// the like) on XMM x and 16 bytes of the pool, which are aligned.
+func (g *gen) vpoolOp(op byte, x uint8, lo, hi uint64) {
+	at := g.sse(0, false, x, xop{mem: true, rip: true}, op)
+	g.vpool = append(g.vpool, vpoolRef{at, [2]uint64{lo, hi}})
+}
+
 type vpoolRef struct {
 	at int
 	v  [2]uint64
@@ -90,11 +161,11 @@ type vpoolRef struct {
 // bytes8 is b in each byte of a word.
 func bytes8(b byte) uint64 { return 0x0101010101010101 * uint64(b) }
 
-// vbin is a vector instruction that is one instruction of SSE: XMM0 =
-// XMM0 op XMM1, of its operands b and c (swap: c and b), maybe complemented.
+// vbin is a vector instruction that is one instruction of SSE of its
+// operands b and c (swap: c and b), maybe complemented.
 type vbin struct {
-	op        uint16
-	swap, not bool
+	op                  uint16
+	swap, not, commutes bool
 }
 
 var vbins [256]vbin
@@ -147,6 +218,17 @@ func init() {
 	b[0xf6] = vbin{op: 0x5d, swap: true}
 	b[0xf7] = vbin{op: 0x5f, swap: true}
 
+	// those that do not commute: subtractions, narrowing, and as said above
+	for sub := range b {
+		e := &b[sub]
+		switch byte(sub) {
+		case 0x65, 0x66, 0x71, 0x72, 0x73, 0x85, 0x86, 0x91, 0x92, 0x93, 0xb1, 0xd1, 0xe5, 0xe7, 0xf1, 0xf3:
+		default:
+			eq := e.op == 0x74 || e.op == 0x75 || e.op == 0x76 || e.op == m6638|0x29
+			e.commutes = !e.swap && (eq || sub < 0x23 || sub > 0x40 && (sub < 0xd6 || sub > 0xdb))
+		}
+	}
+
 	for sub, op := range map[byte]uint16{
 		0x60: m6638 | 0x1c, 0x80: m6638 | 0x1d, 0xa0: m6638 | 0x1e, // abs
 		0x87: m6638 | 0x20, 0x89: m6638 | 0x30, 0xa7: m6638 | 0x23, // extend_low
@@ -170,19 +252,18 @@ func (g *gen) simd(in *instr) bool {
 		if e.swap {
 			x, y = y, x
 		}
-		g.vld(xmm0, x)
-		g.vld(xmm1, y)
-		g.vop(e.op, xmm0, xmm1)
+		d := g.fdest(in.a)
+		g.vop3(e.op, d, g.vuse(xmm0, x), g.fsrc(y), e.commutes)
 		if e.not {
-			g.vnot(xmm0)
+			g.vnot(d)
 		}
-		g.vst(in.a, xmm0)
+		g.vst(in.a, d)
 		return true
 	}
 	if op := vunary[sub]; op != 0 {
-		g.vld(xmm0, in.b)
-		g.vop(op, xmm0, xmm0)
-		g.vst(in.a, xmm0)
+		d := g.fdest(in.a)
+		g.vop(op, d, g.vuse(xmm0, in.b))
+		g.vst(in.a, d)
 		return true
 	}
 	switch {
@@ -193,36 +274,8 @@ func (g *gen) simd(in *instr) bool {
 		return true
 	}
 	switch sub {
-	case 0x0d: // i8x16.shuffle
-		var lanes [16]byte
-		binary.LittleEndian.PutUint64(lanes[:], g.fn.consts[in.imm])
-		binary.LittleEndian.PutUint64(lanes[8:], g.fn.consts[in.imm+1])
-		var m1, m2 [16]byte
-		first, second := false, false
-		for i, l := range lanes {
-			m1[i], m2[i] = 0x80, 0x80
-			if l < 16 {
-				m1[i], first = l, true
-			} else {
-				m2[i], second = l-16, true
-			}
-		}
-		if first {
-			g.vld(xmm0, in.b)
-			g.vconst(xmm2, binary.LittleEndian.Uint64(m1[:]), binary.LittleEndian.Uint64(m1[8:]))
-			g.vop(m6638|0x00, xmm0, xmm2) // pshufb
-		}
-		if second {
-			g.vld(xmm1, in.c)
-			g.vconst(xmm3, binary.LittleEndian.Uint64(m2[:]), binary.LittleEndian.Uint64(m2[8:]))
-			g.vop(m6638|0x00, xmm1, xmm3)
-			if first {
-				g.vop(0xeb, xmm0, xmm1) // por
-			} else {
-				g.vmov(xmm0, xmm1)
-			}
-		}
-		g.vst(in.a, xmm0)
+	case 0x0d:
+		g.shuffle(in)
 	case 0x0e: // i8x16.swizzle: an index from 16 on has its top bit set
 		g.vld(xmm0, in.b)
 		g.vld(xmm1, in.c)
@@ -283,16 +336,13 @@ func (g *gen) simd(in *instr) bool {
 		g.vop(0xef, xmm0, xmm1)
 		g.vst(in.a, xmm0)
 	case 0x53: // v128.any_true
-		g.zeroEDX()
-		g.ld64(rax, in.b)
-		g.alu(xOr, true, rax, g.fslot(in.b+1))
+		x := g.vuse(xmm0, in.b)
+		g.vop(m6638|0x17, x, x) // ptest
 		g.setTo(in.a, ccNE)
 	case 0x63, 0x83, 0xa3, 0xc3: // all_true: no lane is zero
 		eq := [...]uint16{0x74, 0x75, 0x76, m6638 | 0x29}[(sub-0x63)/0x20]
-		g.vld(xmm0, in.b)
 		g.vzero(xmm1)
-		g.vop(eq, xmm1, xmm0)
-		g.zeroEDX()
+		g.vop(eq, xmm1, g.vuse(xmm0, in.b))
 		g.vop(m6638|0x17, xmm1, xmm1) // ptest
 		g.setTo(in.a, ccE)
 	case 0x64, 0x84, 0xa4, 0xc4: // bitmask
@@ -482,50 +532,224 @@ func (g *gen) simd(in *instr) bool {
 	return true
 }
 
+// shuffle compiles i8x16.shuffle.
+func (g *gen) shuffle(in *instr) {
+	var lanes [16]byte
+	binary.LittleEndian.PutUint64(lanes[:], g.fn.consts[in.imm])
+	binary.LittleEndian.PutUint64(lanes[8:], g.fn.consts[in.imm+1])
+	var m1, m2 [16]byte
+	first, second := false, false
+	for i, l := range lanes {
+		m1[i], m2[i] = 0x80, 0x80
+		if l < 16 {
+			m1[i], first = l, true
+		} else {
+			m2[i], second = l-16, true
+		}
+	}
+	d := g.fdest(in.a)
+	one := in.b
+	if !first {
+		one = in.c
+		m1 = m2
+	}
+	if first != second { // of one vector
+		if sel, ok := shuffle32(&m1); ok {
+			g.pshufd(d, g.vuse(xmm0, one), sel)
+			g.vst(in.a, d)
+			return
+		}
+		g.vshuffle(d, g.vuse(xmm0, one), &m1)
+		g.vst(in.a, d)
+		return
+	}
+	x, y := g.vuse(xmm0, in.b), g.vuse(xmm1, in.c)
+	if op, swap, ok := unpacks(&lanes); ok {
+		if swap {
+			x, y = y, x
+		}
+		g.vop3(op, d, x, xr(y), false)
+		g.vst(in.a, d)
+		return
+	}
+	if n, ok := concats(&lanes); ok { // bytes n to n+15 of both
+		if n > 16 {
+			x, y, n = y, x, n-16
+		}
+		if hasAVX {
+			g.vex(vex66, vex0F3A, false, 0x0f, d, y, xr(x)) // vpalignr
+			g.raw(n)
+		} else {
+			g.vmov(xmm5, y)
+			g.ins(0x66, false, xmm5, xr(x), false, 0x0f, 0x3a, 0x0f)
+			g.raw(n)
+			d = xmm5
+		}
+		g.vst(in.a, d)
+		return
+	}
+	if sel, ok := shuffles2(&lanes); ok { // two lanes of 32 bits of each
+		if hasAVX {
+			g.vex(vexNone, vex0F, false, 0xc6, d, x, xr(y)) // vshufps
+		} else {
+			g.vmov(xmm5, x)
+			g.sse(0, false, xmm5, xr(y), 0xc6)
+			d = xmm5
+		}
+		g.raw(sel)
+		g.vst(in.a, d)
+		return
+	}
+	g.vshuffle(xmm0, x, &m1)
+	g.vshuffle(xmm1, y, &m2)
+	g.vop3(0xeb, d, xmm0, xr(xmm1), true) // por
+	g.vst(in.a, d)
+}
+
+// vshuffle sets XMM d to the bytes of XMM x that m says (pshufb).
+func (g *gen) vshuffle(d, x uint8, m *[16]byte) {
+	lo, hi := binary.LittleEndian.Uint64(m[:]), binary.LittleEndian.Uint64(m[8:])
+	op := xop{mem: true, rip: true}
+	var at int
+	if hasAVX {
+		at = g.vex(vex66, vex0F38, false, 0x00, d, x, op)
+	} else {
+		g.vmov(d, x)
+		at = g.ins(0x66, false, d, op, false, 0x0f, 0x38, 0x00)
+	}
+	g.vpool = append(g.vpool, vpoolRef{at, [2]uint64{lo, hi}})
+}
+
+// shuffle32 is the selector of pshufd for a shuffle of whole lanes of 32
+// bits.
+func shuffle32(m *[16]byte) (sel byte, ok bool) {
+	for i := range 4 {
+		l := m[4*i]
+		if l&3 != 0 || l >= 16 || m[4*i+1] != l+1 || m[4*i+2] != l+2 || m[4*i+3] != l+3 {
+			return 0, false
+		}
+		sel |= l / 4 << (2 * i)
+	}
+	return sel, true
+}
+
+// shuffles2 is that of shufps, whose lower half is of the first vector and
+// upper half of the second.
+func shuffles2(m *[16]byte) (sel byte, ok bool) {
+	var a [16]byte
+	for i, l := range m {
+		if l>>4 != byte(i>>3) {
+			return 0, false
+		}
+		a[i] = l & 15
+	}
+	return shuffle32(&a)
+}
+
+// unpacks is the instruction that interleaves the lanes of the lower or the
+// upper halves of two vectors as m does.
+func unpacks(m *[16]byte) (op uint16, swap, ok bool) {
+	ops := [...]uint16{0x60, 0x61, 0x62, 0x6c, 0x68, 0x69, 0x6a, 0x6d}
+	for k, op := range ops {
+		size := 1 << (k & 3)
+		from := k >> 2 * 8
+		same, swapped := true, true
+		for i, l := range m {
+			lane := i / size
+			at := byte(from + lane/2*size + i%size)
+			same = same && l == at+byte(lane&1*16)
+			swapped = swapped && l == at+byte((lane&1^1)*16)
+		}
+		if same || swapped {
+			return op, swapped, true
+		}
+	}
+	return 0, false, false
+}
+
+// concats is the first byte of a shuffle that takes 16 in a row of the two
+// vectors, the first after the second again.
+func concats(m *[16]byte) (n byte, ok bool) {
+	for i, l := range m {
+		if l != (m[0]+byte(i))&31 {
+			return 0, false
+		}
+	}
+	return m[0], true
+}
+
 // simdMemory compiles the loads and stores.
 func (g *gen) simdMemory(in *instr, sub byte) bool {
+	d := uint8(xmm0)
+	if sub != 0x0b && sub-0x58 > 3 {
+		d = g.fdest(in.a)
+	}
 	switch {
 	case sub == 0x00:
-		g.ea(in.b, in.imm, 16)
-		g.sse(0xf3, false, xmm0, memAt(rcx), 0x6f)
-		g.vst(in.a, xmm0)
+		g.sse(0xf3, false, d, g.addr(in.b, in.imm, 16), 0x6f)
 	case sub <= 0x06: // load and extend: pmovsx, pmovzx
-		g.ea(in.b, in.imm, 8)
-		g.ins(0x66, false, xmm0, memAt(rcx), false, 0x0f, 0x38, [...]byte{0x20, 0x30, 0x23, 0x33, 0x25, 0x35}[sub-1])
-		g.vst(in.a, xmm0)
-	case sub <= 0x0a: // load and splat
+		g.ins(0x66, false, d, g.addr(in.b, in.imm, 8), false, 0x0f, 0x38, [...]byte{0x20, 0x30, 0x23, 0x33, 0x25, 0x35}[sub-1])
+	case sub <= 0x08: // load and splat
 		size := int32(1) << (sub - 0x07)
-		g.ea(in.b, in.imm, size)
-		g.loadN(rax, memAt(rcx), size)
-		g.splat(in.a, size)
+		m := g.addr(in.b, in.imm, size)
+		g.loadN(rax, m, size)
+		g.splat(d, rax, size)
+	case sub == 0x09:
+		g.sse(0x66, false, d, g.addr(in.b, in.imm, 4), 0x6e) // movd
+		g.pshufd(d, d, 0)
+	case sub == 0x0a:
+		g.sse(0xf2, false, d, g.addr(in.b, in.imm, 8), 0x12) // movddup
 	case sub == 0x0b:
-		g.ea(in.b, in.imm, 16)
-		g.vld(xmm0, in.c)
-		g.sse(0xf3, false, xmm0, memAt(rcx), 0x7f)
+		m := g.addr(in.b, in.imm, 16)
+		g.sse(0xf3, false, g.vuse(xmm0, in.c), m, 0x7f)
+		return true
 	case sub <= 0x57: // load a lane
-		size := int32(1) << (sub - 0x54)
-		lane := int32(in.imm >> 32)
-		g.ea(in.b, in.imm&0xffffffff, size)
-		g.loadN(rax, memAt(rcx), size)
-		g.copySlots(in.a, in.c, 2)
-		g.storeN(g.vlane(in.a, lane*size), rax, size)
+		m := g.addr(in.b, in.imm&0xffffffff, 1<<(sub-0x54))
+		g.vld(xmm0, in.c)
+		g.insertLane(xmm0, m, int32(1)<<(sub-0x54), byte(in.imm>>32))
+		d = xmm0
 	case sub <= 0x5b: // store a lane
-		size := int32(1) << (sub - 0x58)
-		lane := int32(in.imm >> 32)
-		g.ea(in.b, in.imm&0xffffffff, size)
-		g.loadN(rax, g.vlane(in.c, lane*size), size)
-		g.storeN(memAt(rcx), rax, size)
-	default: // load32_zero, load64_zero
-		size := int32(4)
-		if sub == 0x5d {
-			size = 8
-		}
-		g.ea(in.b, in.imm, size)
-		g.loadN(rax, memAt(rcx), size)
-		g.st64(in.a, rax)
-		g.stImm(in.a+1, 0)
+		m := g.addr(in.b, in.imm&0xffffffff, 1<<(sub-0x58))
+		g.extractLane(m, g.vuse(xmm0, in.c), int32(1)<<(sub-0x58), byte(in.imm>>32))
+		return true
+	case sub == 0x5c: // load32_zero
+		g.sse(0x66, false, d, g.addr(in.b, in.imm, 4), 0x6e) // movd
+	default: // load64_zero
+		g.sse(0xf3, false, d, g.addr(in.b, in.imm, 8), 0x7e) // movq
 	}
+	g.vst(in.a, d)
 	return true
+}
+
+// insertLane sets a lane of size bytes of XMM x to a general register or
+// memory.
+func (g *gen) insertLane(x uint8, s xop, size int32, lane byte) {
+	switch size {
+	case 1:
+		g.ins(0x66, false, x, s, false, 0x0f, 0x3a, 0x20) // pinsrb
+	case 2:
+		g.sse(0x66, false, x, s, 0xc4) // pinsrw
+	default:
+		g.ins(0x66, size == 8, x, s, false, 0x0f, 0x3a, 0x22) // pinsrd, pinsrq
+	}
+	g.raw(lane)
+}
+
+// extractLane writes a lane of size bytes of XMM x to a general register,
+// zero-extended, or memory.
+func (g *gen) extractLane(d xop, x uint8, size int32, lane byte) {
+	switch {
+	case size >= 4 && lane == 0:
+		g.sse(0x66, size == 8, x, d, 0x7e) // movd, movq
+		return
+	case size == 1:
+		g.ins(0x66, false, x, d, false, 0x0f, 0x3a, 0x14) // pextrb
+	case size == 2:
+		g.ins(0x66, false, x, d, false, 0x0f, 0x3a, 0x15) // pextrw
+	default:
+		g.ins(0x66, size == 8, x, d, false, 0x0f, 0x3a, 0x16) // pextrd, pextrq
+	}
+	g.raw(lane)
 }
 
 // loadN loads size bytes at m to r, zero-extended.
@@ -540,83 +764,101 @@ func (g *gen) loadN(r uint8, m xop, size int32) {
 	}
 }
 
-// storeN stores the low size bytes of r at m.
-func (g *gen) storeN(m xop, r uint8, size int32) {
+// splat sets each lane of size bytes of XMM x to general register r.
+func (g *gen) splat(x, r uint8, size int32) {
+	g.sse(0x66, size == 8, x, xr(r), 0x6e) // movd, movq
 	switch size {
 	case 1:
-		g.ins(0, false, r, m, true, 0x88)
+		g.vop(0x60, x, x) // punpcklbw
+		fallthrough
 	case 2:
-		g.ins(0x66, false, r, m, false, 0x89)
+		g.sse(0xf2, false, x, xr(x), 0x70) // pshuflw
+		g.raw(0)
+		g.pshufd(x, x, 0)
+	case 4:
+		g.pshufd(x, x, 0)
 	default:
-		g.movTo(size == 8, m, r)
+		g.vop(0x6c, x, x) // punpcklqdq
 	}
 }
 
-// splat stores the size bytes in RAX, zero-extended, to each lane of slot
-// a's vector.
-func (g *gen) splat(a uint32, size int32) {
-	switch size {
-	case 1:
-		g.ins(0, false, rax, xr(rax), false, 0x69) // imul eax, eax, 0x01010101
-		g.imm32(0x01010101)
-	case 2:
-		g.ins(0, false, rax, xr(rax), false, 0x69)
-		g.imm32(0x00010001)
-	}
-	if size < 8 {
-		g.mov(false, rcx, xr(rax))
-		g.ins(0, true, 4, xr(rcx), false, 0xc1) // shl rcx, 32
-		g.raw(32)
-		g.alu(xOr, true, rax, xr(rcx))
-	}
-	g.st64(a, rax)
-	g.st64(a+1, rax)
-}
-
-// simdLane compiles the splats and the lanes' extraction and replacement,
-// through the frame.
+// simdLane compiles the splats and the lanes' extraction and replacement.
 func (g *gen) simdLane(in *instr, sub byte) {
-	if sub <= 0x14 { // splat
-		size := [...]int32{1, 2, 4, 8, 4, 8}[sub-0x0f]
-		g.ld64(rax, in.b)
-		switch size {
-		case 1:
-			g.ins(0, false, rax, xr(rax), true, 0x0f, 0xb6) // movzx eax, al
-		case 2:
-			g.ins(0, false, rax, xr(rax), false, 0x0f, 0xb7) // movzx eax, ax
-		case 4:
-			g.mov(false, rax, xr(rax))
+	switch {
+	case sub == 0x13: // f32x4.splat
+		d := g.fdest(in.a)
+		x, ok := g.xg(in.b)
+		if !ok {
+			x = d
+			g.ldF32(d, in.b)
 		}
-		g.splat(in.a, size)
+		g.pshufd(d, x, 0)
+		g.vst(in.a, d)
+		return
+	case sub == 0x14:
+		d := g.fdest(in.a)
+		g.sse(0xf2, false, d, g.fsrc(in.b), 0x12) // movddup
+		g.vst(in.a, d)
+		return
+	case sub < 0x13:
+		d := g.fdest(in.a)
+		g.splat(d, g.srcReg(rax, in.b), 1<<(sub-0x0f))
+		g.vst(in.a, d)
 		return
 	}
-	lane := int32(in.imm)
+	lane := byte(in.imm)
 	switch sub {
-	case 0x15, 0x16, 0x18, 0x19, 0x1b, 0x1d, 0x1f, 0x21: // extract
-		size := int32(4)
-		switch sub {
-		case 0x15, 0x16:
-			size = 1
-		case 0x18, 0x19:
-			size = 2
-		case 0x1d, 0x21:
-			size = 8
-		}
-		m := g.vlane(in.b, lane*size)
+	case 0x15, 0x16, 0x18, 0x19, 0x1b, 0x1d: // extract
+		size := [...]int32{1, 1, 0, 2, 2, 0, 4, 0, 8}[sub-0x15]
+		x := g.vuse(xmm0, in.b)
+		d := g.dest(in.a)
+		g.extractLane(xr(d), x, size, lane)
 		switch sub {
 		case 0x15:
-			g.ins(0, false, rax, m, false, 0x0f, 0xbe) // movsx
+			g.ins(0, false, d, xr(d), true, 0x0f, 0xbe) // movsx
 		case 0x18:
-			g.ins(0, false, rax, m, false, 0x0f, 0xbf)
-		default:
-			g.loadN(rax, m, size)
+			g.ins(0, false, d, xr(d), false, 0x0f, 0xbf)
 		}
-		g.st64(in.a, rax)
+		g.st64(in.a, d)
+	case 0x1f: // f32x4.extract_lane
+		d := g.fdest(in.a)
+		x := g.vuse(xmm0, in.b)
+		if lane == 0 {
+			g.vmov(d, x)
+		} else {
+			g.pshufd(d, x, lane)
+		}
+		g.stF32(in.a, d)
+	case 0x21:
+		d := g.fdest(in.a)
+		x := g.vuse(xmm0, in.b)
+		if lane == 0 {
+			g.vmov(d, x)
+		} else {
+			g.pshufd(d, x, 0xee)
+		}
+		g.stF64(in.a, d)
+	case 0x20: // f32x4.replace_lane
+		g.ldF32(xmm1, in.c)
+		g.vld(xmm0, in.b)
+		g.ins(0x66, false, xmm0, xr(xmm1), false, 0x0f, 0x3a, 0x21) // insertps
+		g.raw(lane << 4)
+		g.vst(in.a, xmm0)
+	case 0x22:
+		g.ldF64(xmm1, in.c)
+		g.vld(xmm0, in.b)
+		if lane == 0 {
+			g.sse(0xf2, false, xmm0, xr(xmm1), 0x10) // movsd
+		} else {
+			g.vop(0x6c, xmm0, xmm1) // punpcklqdq
+		}
+		g.vst(in.a, xmm0)
 	default: // replace
-		size := [...]int32{1, 0, 0, 2, 0, 4, 0, 8, 0, 4, 0, 8}[sub-0x17]
-		g.ld64(rax, in.c)
-		g.copySlots(in.a, in.b, 2)
-		g.storeN(g.vlane(in.a, lane*size), rax, size)
+		size := [...]int32{1, 0, 0, 2, 0, 4, 0, 8}[sub-0x17]
+		d := g.fdest(in.a)
+		g.vld(d, in.b)
+		g.insertLane(d, xr(g.srcReg(rax, in.c)), size, lane)
+		g.vst(in.a, d)
 	}
 }
 

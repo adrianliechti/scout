@@ -79,6 +79,11 @@ func (a *x86) ins(pre byte, w bool, reg uint8, rm xop, byteRegs bool, op ...byte
 		a.b = append(a.b, rex)
 	}
 	a.b = append(a.b, op...)
+	return a.operand(reg, rm)
+}
+
+// operand emits the ModRM byte and what follows it.
+func (a *x86) operand(reg uint8, rm xop) int {
 	reg &= 7
 	if !rm.mem {
 		a.b = append(a.b, 0xc0|reg<<3|rm.reg&7)
@@ -112,6 +117,36 @@ func (a *x86) ins(pre byte, w bool, reg uint8, rm xop, byteRegs bool, op ...byte
 		a.imm32(rm.disp)
 	}
 	return -1
+}
+
+// The prefixes and the opcode maps of vex.
+const (
+	vexNone, vex66, vexF3, vexF2 = 0, 1, 2, 3
+	vex0F, vex0F38, vex0F3A      = 1, 2, 3
+)
+
+// vex emits an instruction with a VEX prefix, on 128 bits: reg = v op rm.
+func (a *x86) vex(pre, opmap byte, w bool, op byte, reg, v uint8, rm xop) int {
+	r, x, b := byte(0x80), byte(0x40), byte(0x20)
+	if reg >= 8 {
+		r = 0
+	}
+	if rm.mem && !rm.rip && rm.index != noIndex && rm.index >= 8 {
+		x = 0
+	}
+	if !rm.rip && rm.reg >= 8 {
+		b = 0
+	}
+	last := ^v&15<<3 | pre
+	if opmap == vex0F && !w && x != 0 && b != 0 {
+		a.b = append(a.b, 0xc5, r|last, op)
+	} else {
+		if w {
+			last |= 0x80
+		}
+		a.b = append(a.b, 0xc4, r|x|b|opmap, last, op)
+	}
+	return a.operand(reg, rm)
 }
 
 func (a *x86) mov(w bool, d uint8, s xop)   { a.ins(0, w, d, s, false, 0x8b) }

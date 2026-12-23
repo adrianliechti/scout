@@ -2,9 +2,9 @@
 
 package wasm
 
-// The vector instructions on ARM64, with NEON: an instruction loads its
-// vectors from the frame to V0 and V1, computes in V0 to V3 and stores its
-// result. Lanes and scalars move through general registers and the frame.
+// The vector instructions on ARM64, with NEON: an instruction reads its
+// vectors from their registers, or loads them from the frame to V0 and V1;
+// what takes more than one step it computes in V0 to V3.
 // The encodings are those of the Arm architecture's manual, checked with
 // an assembler.
 
@@ -63,9 +63,8 @@ const (
 	q        = 1 << 30
 )
 
-// vbin3 is a vector instruction that is one or two of NEON on V0 and V1,
-// of its operands b and c (swap: c and b): V0 = V0 op V1, maybe
-// complemented.
+// vbin3 is a vector instruction that is one or two of NEON on its operands
+// b and c (swap: c and b), maybe complemented.
 type vbin3 struct {
 	enc       uint32
 	swap, not bool
@@ -73,7 +72,7 @@ type vbin3 struct {
 
 var abins [256]vbin3
 
-// aunary are those that are one or two instructions on V0.
+// aunary are those that are one or two instructions on one operand.
 var aunary [256][2]uint32
 
 func init() {
@@ -155,17 +154,12 @@ func init() {
 	u[0xff] = [2]uint32{0x2f20a400, 0x6e61d800} // ushll .2d, ucvtf .2d
 }
 
-// vframe moves V v from or to (load) slot s.
-func (g *agen) vframe(load bool, v, s uint32) {
-	g.noReg(s)
-	g.noReg(s + 1)
-	g.uncache(s, true)
-	g.uncache(s+1, true)
+// frameQ moves V v from or to (load) the frame at off.
+func (g *agen) frameQ(load bool, v uint32, off uint64) {
 	scaled, unscaled := uint32(0x3d800000), uint32(0x3c800000) // str q, stur q
 	if load {
 		scaled, unscaled = 0x3dc00000, 0x3cc00000
 	}
-	off := 8 * uint64(s)
 	switch {
 	case off%16 == 0 && off/16 < 4096:
 		g.emit(scaled | uint32(off/16)<<10 | xFrame<<5 | v)
@@ -177,8 +171,34 @@ func (g *agen) vframe(load bool, v, s uint32) {
 	}
 }
 
-func (g *agen) vld(v, s uint32) { g.vframe(true, v, s) }
-func (g *agen) vst(s, v uint32) { g.vframe(false, v, s) }
+// vuse is the register that has the vector of slot s, or v, which it loads.
+func (g *agen) vuse(v, s uint32) uint32 {
+	if h, ok := g.vreg(s); ok {
+		return h
+	}
+	g.inFrame(s)
+	g.frameQ(true, v, 8*uint64(s))
+	return v
+}
+
+// vld puts the vector of slot s in V v, vst writes that to it.
+func (g *agen) vld(v, s uint32) { g.vmov(v, g.vuse(v, s)) }
+
+func (g *agen) vst(s, v uint32) {
+	h, ok := g.vregTo(s)
+	if !ok {
+		g.frameQ(false, v, 8*uint64(s))
+		return
+	}
+	g.vmov(h, v)
+	g.wrote(s)
+}
+
+func (g *agen) vmov(d, s uint32) {
+	if d != s {
+		g.v3(nORR, d, s, s)
+	}
+}
 
 // v3 emits enc with Vd = d, Vn = n, Vm = m.
 func (g *agen) v3(enc, d, n, m uint32) { g.emit(enc | m<<16 | n<<5 | d) }
@@ -193,27 +213,6 @@ func (g *agen) vconst(v uint32, lo, hi uint64) {
 	g.emit(0x9e670000 | x16<<5 | v) // fmov d, x16
 	g.movImm(x16, hi)
 	g.emit(0x4e181c00 | x16<<5 | v) // mov v.d[1], x16
-}
-
-// frameN moves size bytes between register r and the frame at off: a
-// load zero-extends, or sign-extends to 32 bits (signed).
-func (g *agen) frameN(load, signed bool, r uint32, off, size uint64) {
-	g.noReg(uint32(off / 8))
-	g.uncache(uint32(off/8), true)
-	enc := uint32(0x39000000) // strb
-	if load {
-		enc = 0x39400000
-		if signed {
-			enc = 0x39c00000
-		}
-	}
-	enc |= uint32(lg2(size)) << 30
-	if off%size == 0 && off/size < 4096 {
-		g.emit(enc | uint32(off/size)<<10 | xFrame<<5 | r)
-		return
-	}
-	g.addImm(x17, xFrame, off)
-	g.emit(enc | x17<<5 | r)
 }
 
 // memN moves size bytes between register r and the memory at X1.
@@ -242,22 +241,22 @@ func (g *agen) simd(in *instr) bool {
 		if e.swap {
 			x, y = y, x
 		}
-		g.vld(0, x)
-		g.vld(1, y)
-		g.v3(e.enc, 0, 0, 1)
+		x, y = g.vuse(0, x), g.vuse(1, y)
+		d := g.fdst(in.a)
+		g.v3(e.enc, d, x, y)
 		if e.not {
-			g.v3(nMVN, 0, 0, 0)
+			g.v3(nMVN, d, d, 0)
 		}
-		g.vst(in.a, 0)
+		g.vst(in.a, d)
 		return true
 	}
 	if e := aunary[sub]; e[0] != 0 {
-		g.vld(0, in.b)
-		g.v3(e[0], 0, 0, 0)
+		x, d := g.vuse(0, in.b), g.fdst(in.a)
+		g.v3(e[0], d, x, 0)
 		if e[1] != 0 {
-			g.v3(e[1], 0, 0, 0)
+			g.v3(e[1], d, d, 0)
 		}
-		g.vst(in.a, 0)
+		g.vst(in.a, d)
 		return true
 	}
 	switch {
@@ -301,15 +300,13 @@ func (g *agen) simd(in *instr) bool {
 		g.v3(nBIT, 0, 1, 2)
 		g.vst(in.a, 0)
 	case 0x53: // v128.any_true
-		g.ld(x0, in.b)
-		g.ld(x1, in.b+1)
+		g.halves(in.b)
 		g.emit(0xaa010000) // orr x0, x0, x1
 		g.emit(0xf100001f) // cmp x0, #0
 		g.cset(aNE, x0)
 		g.st(in.a, x0)
 	case 0xc3: // i64x2.all_true
-		g.ld(x0, in.b)
-		g.ld(x1, in.b+1)
+		g.halves(in.b)
 		g.emit(0xf100001f) // cmp x0, #0
 		g.emit(0xfa401824) // ccmp x1, #0, #4, ne
 		g.cset(aNE, x0)
@@ -345,8 +342,7 @@ func (g *agen) simd(in *instr) bool {
 		g.emit(0x1e260000) // fmov w0, s0
 		g.st(in.a, x0)
 	case 0xc4: // i64x2.bitmask
-		g.ld(x0, in.b)
-		g.ld(x1, in.b+1)
+		g.halves(in.b)
 		g.emit(0xd37ffc00) // lsr x0, x0, #63
 		g.emit(0xd37ffc00 | x1<<5 | x1)
 		g.emit(0xaa010400) // orr x0, x0, x1, lsl #1
@@ -404,16 +400,27 @@ func (g *agen) simd(in *instr) bool {
 		g.v3(nADDP|vS, 0, 2, 3)
 		g.vst(in.a, 0)
 	case 0xd5: // i64x2.mul: of the general registers
-		for i := range uint32(2) {
-			g.ld(x0, in.b+i)
-			g.ld(x1, in.c+i)
-			g.emit(0x9b017c00) // mul x0, x0, x1
-			g.st(in.a+i, x0)
-		}
+		x, y := g.vuse(0, in.b), g.vuse(1, in.c)
+		g.emit(0x9e660000 | x<<5 | x0) // fmov x0, d
+		g.emit(0x9e660000 | y<<5 | x1) // fmov x1, d
+		g.emit(0x4e183c00 | x<<5 | x2) // mov x2, v.d[1]
+		g.emit(0x4e183c00 | y<<5 | x3) // mov x3, v.d[1]
+		g.emit(0x9b017c00)             // mul x0, x0, x1
+		g.emit(0x9b037c42)             // mul x2, x2, x3
+		g.emit(0x9e670000 | x0<<5 | 0) // fmov d0, x0
+		g.emit(0x4e181c00 | x2<<5 | 0) // mov v0.d[1], x2
+		g.vst(in.a, 0)
 	default:
 		return false
 	}
 	return true
+}
+
+// halves puts the halves of slot s's vector in X0 and X1.
+func (g *agen) halves(s uint32) {
+	v := g.vuse(0, s)
+	g.emit(0x9e660000 | v<<5 | x0) // fmov x0, d
+	g.emit(0x4e183c00 | v<<5 | x1) // mov x1, v.d[1]
 }
 
 // ea puts the address of an access of size bytes at the address in slot b
@@ -435,78 +442,108 @@ func (g *agen) ea(b uint32, off, size uint64) {
 
 func (g *agen) simdMemory(in *instr, sub byte) {
 	const ldrQ, strQ, ldrD, ldrS = 0x3ce06800, 0x3ca06800, 0xfc606800, 0xbc606800
+	d := g.fdst(in.a)
 	switch {
 	case sub == 0x00:
 		g.ea(in.b, in.imm, 16)
-		g.v3(ldrQ, 0, xMem, x1)
-		g.vst(in.a, 0)
+		g.v3(ldrQ, d, xMem, x1)
 	case sub <= 0x06: // load and extend
 		g.ea(in.b, in.imm, 8)
-		g.v3(ldrD, 0, xMem, x1)
-		g.v3([...]uint32{0x0f08a400, 0x2f08a400, 0x0f10a400, 0x2f10a400, 0x0f20a400, 0x2f20a400}[sub-1], 0, 0, 0)
-		g.vst(in.a, 0)
+		g.v3(ldrD, d, xMem, x1)
+		g.v3([...]uint32{0x0f08a400, 0x2f08a400, 0x0f10a400, 0x2f10a400, 0x0f20a400, 0x2f20a400}[sub-1], d, d, 0)
 	case sub <= 0x0a: // load and splat: ld1r
 		size := uint32(sub - 0x07)
 		g.ea(in.b, in.imm, 1<<size)
 		g.emit(0x8b000000 | x1<<16 | xMem<<5 | x16) // add x16, x22, x1
-		g.emit(0x4d40c000 | size<<10 | x16<<5 | 0)
-		g.vst(in.a, 0)
+		g.emit(0x4d40c000 | size<<10 | x16<<5 | d)
 	case sub == 0x0b:
 		g.ea(in.b, in.imm, 16)
-		g.vld(0, in.c)
-		g.v3(strQ, 0, xMem, x1)
+		g.v3(strQ, g.vuse(0, in.c), xMem, x1)
+		return
 	case sub <= 0x57: // load a lane
 		size := uint64(1) << (sub - 0x54)
-		lane := in.imm >> 32
 		g.ea(in.b, in.imm&0xffffffff, size)
 		g.memN(true, x2, size)
-		g.copySlots(in.a, in.c, 2)
-		g.frameN(false, false, x2, 8*uint64(in.a)+lane*size, size)
+		g.vld(0, in.c)
+		g.setLane(0, x2, uint32(size), uint32(in.imm>>32))
+		d = 0
 	case sub <= 0x5b: // store a lane
 		size := uint64(1) << (sub - 0x58)
-		lane := in.imm >> 32
 		g.ea(in.b, in.imm&0xffffffff, size)
-		g.frameN(true, false, x2, 8*uint64(in.c)+lane*size, size)
+		g.getLane(false, x2, g.vuse(0, in.c), uint32(size), uint32(in.imm>>32))
 		g.memN(false, x2, size)
+		return
 	default: // load32_zero, load64_zero
 		enc, size := uint32(ldrS), uint64(4)
 		if sub == 0x5d {
 			enc, size = ldrD, 8
 		}
 		g.ea(in.b, in.imm, size)
-		g.v3(enc, 0, xMem, x1)
-		g.vst(in.a, 0)
+		g.v3(enc, d, xMem, x1)
 	}
+	g.vst(in.a, d)
+}
+
+// setLane sets a lane of size bytes of V v to general register r.
+func (g *agen) setLane(v, r, size, lane uint32) {
+	g.emit(0x4e001c00 | (2*lane+1)*size<<16 | r<<5 | v) // ins
+}
+
+// getLane puts a lane of size bytes of V v in general register r, extended
+// to 32 bits (signed) or with zeros.
+func (g *agen) getLane(signed bool, r, v, size, lane uint32) {
+	enc := uint32(0x0e003c00) // umov
+	if signed {
+		enc = 0x0e002c00 // smov
+	}
+	if size == 8 {
+		enc |= q
+	}
+	g.emit(enc | (2*lane+1)*size<<16 | v<<5 | r)
 }
 
 // simdLane compiles the splats and the lanes' extraction and replacement.
 func (g *agen) simdLane(in *instr, sub byte) {
-	if sub <= 0x14 { // splat: dup
-		shape := [...]uint32{0, 1, 2, 3, 2, 3}[sub-0x0f]
-		g.ld(x0, in.b)
-		g.v3(nDUP|1<<(16+shape), 0, x0, 0)
-		g.vst(in.a, 0)
-		return
-	}
-	lane := in.imm
+	lane := uint32(in.imm)
 	switch sub {
-	case 0x15, 0x16, 0x18, 0x19, 0x1b, 0x1d, 0x1f, 0x21: // extract
-		size := uint64(4)
-		switch sub {
-		case 0x15, 0x16:
-			size = 1
-		case 0x18, 0x19:
-			size = 2
-		case 0x1d, 0x21:
+	case 0x0f, 0x10, 0x11, 0x12: // splat: dup
+		x, d := g.use(x0, in.b), g.fdst(in.a)
+		g.v3(nDUP|1<<(16+uint32(sub-0x0f)), d, x, 0)
+		g.vst(in.a, d)
+	case 0x13, 0x14: // of a lane
+		x, d := g.fuse(sub == 0x14, 0, in.b), g.fdst(in.a)
+		g.v3(0x4e000400|1<<(18+uint32(sub-0x13)), d, x, 0)
+		g.vst(in.a, d)
+	case 0x15, 0x16, 0x18, 0x19, 0x1b, 0x1d: // extract
+		size := [...]uint32{1, 1, 0, 2, 2, 0, 4, 0, 8}[sub-0x15]
+		x, d := g.vuse(0, in.b), g.dst(in.a, x0)
+		g.getLane(sub == 0x15 || sub == 0x18, d, x, size, lane)
+		g.st(in.a, d)
+	case 0x1f, 0x21: // to a float: dup of a lane alone
+		double := sub == 0x21
+		size := uint32(4)
+		if double {
 			size = 8
 		}
-		g.frameN(true, sub == 0x15 || sub == 0x18, x0, 8*uint64(in.b)+lane*size, size)
-		g.st(in.a, x0)
+		x, d := g.vuse(0, in.b), g.fdst(in.a)
+		g.emit(0x5e000400 | (2*lane+1)*size<<16 | x<<5 | d)
+		g.stF(double, in.a, d)
+	case 0x20, 0x22: // replace by a float: ins of a lane
+		size := uint32(4)
+		if sub == 0x22 {
+			size = 8
+		}
+		y := g.fuse(sub == 0x22, 1, in.c)
+		g.vld(0, in.b)
+		g.emit(0x6e000400 | (2*lane+1)*size<<16 | y<<5 | 0)
+		g.vst(in.a, 0)
 	default: // replace
-		size := [...]uint64{1, 0, 0, 2, 0, 4, 0, 8, 0, 4, 0, 8}[sub-0x17]
-		g.ld(x2, in.c)
-		g.copySlots(in.a, in.b, 2)
-		g.frameN(false, false, x2, 8*uint64(in.a)+lane*size, size)
+		size := [...]uint32{1, 0, 0, 2, 0, 4, 0, 8}[sub-0x17]
+		y := g.use(x2, in.c)
+		d := g.fdst(in.a)
+		g.vld(d, in.b)
+		g.setLane(d, y, size, lane)
+		g.vst(in.a, d)
 	}
 }
 
