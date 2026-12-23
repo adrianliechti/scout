@@ -366,9 +366,9 @@ func (b *Box) Rects() []Rect { return b.rects(b.Xform()) }
 
 func (b *Box) rects(xf Xform) []Rect {
 	if b.IsInline() {
-		out := make([]Rect, 0, len(b.Frags))
-		for _, f := range b.Frags {
-			out = append(out, xf.Rect(f.Rect))
+		out := b.inlineRects()
+		for i, r := range out {
+			out[i] = xf.Rect(r)
 		}
 		return out
 	}

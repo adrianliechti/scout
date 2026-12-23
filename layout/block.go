@@ -222,11 +222,10 @@ func (lc *lctx) trimTextBox(b *Box, contentH float64) float64 {
 // without a line stands on its content box's bottom (Blink's
 // LayoutButton).
 func (lc *lctx) centerButton(b *Box, contentH float64) {
+	free := max(0, b.H-b.bpV()-contentH)
 	if !b.hasBaseline {
-		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom], true
-		return
+		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom]-free/2, true
 	}
-	free := b.H - b.bpV() - contentH
 	if free <= 0 {
 		return
 	}

@@ -329,6 +329,9 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 			runIt = a.it
 		}
 		textIt = a.it
+		if a.tabs {
+			a.place(d, line+lineSW)
+		}
 		if a.twe > a.ts && d.items[a.it].box.Style.splitsMin() {
 			// a break after every character
 			lc.eachCluster(&d.items[a.it], &a, func(w float64, last bool) {
@@ -345,9 +348,13 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 				w = a.unkerned()
 			}
 			some = true
-			run += runSW + w + hyphen
+			if a.twe > a.ts {
+				run += runSW
+				runSW = 0
+			} // (else spaces after those of the text before)
+			run += w + hyphen
 		}
-		runSW = a.sw
+		runSW += a.sw
 		line += lineSW + a.w
 		lineSW = a.sw
 		if tb := d.items[a.it].box; tb != nil && !tb.Style.WhiteSpace.collapsesSpaces() {

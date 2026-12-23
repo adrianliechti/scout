@@ -1049,7 +1049,8 @@ type Style struct {
 	Decorations   []TextDecoration
 	UnderlinePos  UnderlinePosition
 	InkOverlap    bool    // text-decoration-skip-ink: none
-	TabSize       float64 // in spaces
+	TabSize       float64 // in spaces, or px (TabLen)
+	TabLen        bool
 	RTL           bool
 	PointerEvents bool // false: pointer-events: none
 
@@ -1395,7 +1396,7 @@ func Inherit(parent *Style) *Style {
 	s.IndentHanging, s.IndentEachLine = parent.IndentHanging, parent.IndentEachLine
 	s.NoHyphens, s.HyphenatorSet, s.Hyphenator = parent.NoHyphens, parent.HyphenatorSet, parent.Hyphenator
 	s.Color = parent.Color
-	s.TabSize = parent.TabSize
+	s.TabSize, s.TabLen = parent.TabSize, parent.TabLen
 	s.RTL = parent.RTL
 	s.PointerEvents = parent.PointerEvents
 	s.ListStyleType = parent.ListStyleType

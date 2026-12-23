@@ -206,6 +206,12 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 			lim = st.ShapeEnd(s, i)
 		}
 		r, _ := utf8.DecodeRuneInString(s[i:])
+		if r == '\t' && st != nil { // (in a text field: elsewhere tabs are fragments of their own)
+			pen += st.TabWidth(f, pen, 1)
+			run.Break()
+			i++
+			continue
+		}
 		gs, n, kern, adv := run.Glyphs(s[i:lim], gbuf[:0])
 		g := gs[0]
 		i += n
@@ -432,7 +438,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	if e := fr.Ellipsis; e != nil {
 		defer p.ellipsis(dst, b, fr, e)
 	}
-	if fr.Text == "" {
+	if fr.Text == "" || fr.Text[0] == '\t' { // (tabs aren't underlined either)
 		return
 	}
 	icons := layout.IconLigatures(st, fr.Text)

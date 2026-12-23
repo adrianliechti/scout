@@ -1314,10 +1314,16 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		end = max(end, start)
 	}
 	for i, f := range b.Frags {
+		if i > 0 && end > start {
+			out = b.breakRect(out, n.Data, &b.Frags[i-1], start, end)
+		}
 		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
 			continue
 		}
-		if f.W == 0 && end > start && f.End > f.Start && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
+		if f.Start == f.End {
+			continue // (an empty line: its break shows, not the place before it)
+		}
+		if f.W == 0 && end > start && !isTabs(f.Text) && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
 			(i == 0 || b.Frags[i-1].Line != f.Line) {
 			continue // the spaces a line ends with, which are removed
 		}
@@ -1326,21 +1332,28 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if f.Vertical {
 			x, length = f.Y, f.H
 		}
-		x0 := x
+		from, to, whole := 0.0, length, length
 		if start > f.Start {
-			x0 += t.textWidth(b, n.Data, &f, min(start, f.End))
+			from = t.textOffset(b, n.Data, &f, min(start, f.End))
 		}
-		x1 := x + length
 		if end < f.End {
-			x1 = x + t.textWidth(b, n.Data, &f, max(end, f.Start))
-		}
-		if x1 < x0 {
-			x1 = x0
+			to = max(from, t.textOffset(b, n.Data, &f, max(end, f.Start)))
+		} else if start > f.Start && length-from < 1.0/32 { // (nothing, but for the rounding)
+			from = min(from, length)
+			to = max(from, min(length, t.textOffset(b, n.Data, &f, f.End)))
 		}
 		if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
 			// right to left (sideways-lr: upwards): offsets run from the
 			// end edge
-			x0, x1 = 2*x+length-x1, 2*x+length-x0
+			if start > f.Start || end < f.End {
+				whole = min(length, t.textOffset(b, n.Data, &f, f.End))
+			}
+			from, to = whole-min(to, whole), whole-min(from, whole)
+		}
+		// (as Chrome, out to 1/64 px; a place alone to the one before it)
+		x0, x1 := x+math.Floor(from*64+1e-4)/64, x+min(length, math.Ceil(to*64-1e-4)/64)
+		if from == to || x1 < x0 {
+			x1 = x0
 		}
 		r := Rect{x0, f.Y, x1 - x0, f.H}
 		if f.Vertical {
@@ -1351,7 +1364,34 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 			out = append(out, b.Xform().Rect(h))
 		}
 	}
+	if len(b.Frags) > 0 && end > start {
+		out = b.breakRect(out, n.Data, &b.Frags[len(b.Frags)-1], start, end)
+	}
 	return out
+}
+
+// breakRect appends the rectangle of the preserved line break after fragment
+// f of a text box when the range [start, end) of its data has it: an empty
+// one at the end of the line.
+func (b *Box) breakRect(out []Rect, data string, f *Frag, start, end int) []Rect {
+	if f.End < start || f.End >= end || f.End >= len(data) || data[f.End] != '\n' && data[f.End] != '\r' ||
+		!b.Style.WhiteSpace.preservesNewlines() {
+		return out
+	}
+	r := f.Rect
+	atEnd := !b.Style.RTL
+	if f.Vertical {
+		if atEnd != (b.Style.WritingMode == SidewaysLR) {
+			r.Y += r.H
+		}
+		r.H = 0
+	} else {
+		if atEnd {
+			r.X += r.W
+		}
+		r.W = 0
+	}
+	return append(out, b.Xform().Rect(r))
 }
 
 // TextOffsetAt returns the offset in a text node's data closest to a
@@ -1450,6 +1490,11 @@ func (t *Tree) TextFrags(n *html.Node) ([]Frag, bool) {
 // those of the whole fragment, a caret inside one taking its share of the
 // advance.
 func (t *Tree) textWidth(b *Box, data string, f *Frag, off int) float64 {
+	return snapWidth(t.textOffset(b, data, f, off))
+}
+
+// textOffset is textWidth before it is rounded.
+func (t *Tree) textOffset(b *Box, data string, f *Frag, off int) float64 {
 	if t.lc == nil {
 		t.lc = &lctx{}
 	}
@@ -1463,5 +1508,16 @@ func (t *Tree) textWidth(b *Box, data string, f *Frag, off int) float64 {
 	if len(f.Text) == len(text) {
 		text = f.Text // (as its place among the text around has it)
 	}
-	return t.lc.measureTo(text, b.Style, before.marked)
+	if isTabs(text) {
+		w := f.W
+		if f.Vertical {
+			w = f.H
+		}
+		return b.Style.tabsWidth(t.lc.metrics(b.Style).f, text, w, before.marked)
+	}
+	w, _ := t.lc.offsetIn(text, b.Style, before.marked)
+	if f.WordGap != 0 {
+		w += f.WordGap * float64(strings.Count(text[:before.marked], " ")+strings.Count(text[:before.marked], "\u00a0"))
+	}
+	return w
 }

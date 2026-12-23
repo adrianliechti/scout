@@ -211,7 +211,7 @@ func (c *composite) find(r rune, dyn bool) (int, *Font, bool) {
 			pend = true
 			continue
 		}
-		if s.Font.glyph(r).g != 0 {
+		if s.Font.glyph(r).g != 0 || ignored(r) { // (it needs no glyph, so no other face)
 			return i, s.Font, pend
 		}
 	}

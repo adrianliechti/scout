@@ -1321,6 +1321,7 @@ func (c *Context) cssAnimStart(k cssStyleKey, an *cssAnimation) {
 // cssAnimReschedule (re)schedules the next event of an animation from its
 // current time.
 func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
+	now := c.cssAnimFrame() // (first: a new frame may reschedule it, cssAnimPlay)
 	if an.timer != 0 {
 		c.clearTimer(an.timer)
 		an.timer = 0
@@ -1329,7 +1330,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 		return
 	}
 	tm := &an.eff.tm
-	l, _ := an.eff.local(c.cssAnimFrame())
+	l, _ := an.eff.local(now)
 	if an.eff.held {
 		// a paused animation fires the events of the phase it is held in
 		ph := tm.phase(l, false)

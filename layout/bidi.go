@@ -200,6 +200,14 @@ func bidiLevels(rs []rune, base uint8) []uint8 {
 		}
 		lv[i] = l
 	}
+	// L1: tabs and the spaces before them take the paragraph's level
+	for i, r := range rs {
+		if r == '\t' {
+			for k := i; k >= 0 && (k == i || rs[k] == ' '); k-- {
+				lv[k] = base
+			}
+		}
+	}
 	return lv
 }
 
@@ -298,7 +306,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 	}
 	d.bidi, d.base = true, base
 	// the paragraph's characters: text, and an object replacement
-	// character for each atomic inline
+	// character for each atomic inline, float and positioned box
 	var rs []rune
 	starts := make([]int, len(d.items))       // each item's first character
 	byteRune := make([][]int32, len(d.items)) // a text item's character at each byte
@@ -316,7 +324,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 			}
 			idx[len(it.text)] = k
 			byteRune[i] = idx
-		case iAtomic, iBreak:
+		case iAtomic, iBreak, iFloat, iAbs:
 			rs = append(rs, 0xfffc)
 		}
 	}
@@ -331,7 +339,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 					a.level = lv[k]
 				}
 			}
-		case iAtomic, iBreak:
+		case iAtomic, iBreak, iFloat, iAbs:
 			if k := starts[a.it]; k < len(lv) {
 				a.level = lv[k]
 			}

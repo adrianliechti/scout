@@ -1,0 +1,150 @@
+mix-blend-mode:multiply | 10,4,60.1,22 | 4 22
+mask-image:linear-gradient(red,red) | 10,4,60.1,22 | 4 22
+clip-path:inset(0) | 10,4,60.1,22 | 4 22
+isolation:isolate | 10,4,60.1,22 | 4 22
+will-change:opacity | 10,4,60.1,22 | 4 22
+z-index:1 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+position:sticky | 10,4,60.1,22 | 4 22
+overflow:hidden | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+outline:0 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+outline:1px none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+outline:1px solid transparent | 10,4,60.1,22 | 4 22
+background:transparent | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+background-image:none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+background-image:url(x) | 10,4,60.1,22 | 4 22
+background-size:3px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+border:0 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+border:0 solid | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+border-image:linear-gradient(red,red) 1 | 10,4,60.1,22 | 4 22
+padding:0 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+padding:0 0 0 0px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+padding:0% | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+padding:1% | 10,1,66.1,28 | 1 28
+margin:0 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+margin:auto | 10,4,60.1,22 | 4 22
+margin-top:3px | 10,4,60.1,22 | 4 22
+margin:0 1px | 11,4,60.1,22 | 4 22
+box-shadow:none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+anchor-name:--a | 10,4,60.1,22 | 4 22
+container-type:inline-size | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+contain:paint | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+backdrop-filter:blur(1px) | 10,4,60.1,22 | 4 22
+backface-visibility:hidden | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+perspective:3px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+transform:scale(2) | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+visibility:hidden | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+direction:rtl | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+opacity:1 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+opacity:0 | 10,4,60.1,22 | 4 22
+scroll-snap-align:start | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+shape-outside:circle() | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+column-count:2 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+top:3px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+letter-spacing:1px | 10,4,24.3,22 34.3,4,23.1,22 57.4,4,18.7,22 | 4 22
+font-style:italic | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+text-shadow:1px 1px red | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+font-size:20px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+animation:x 1s | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+transition:all 1s | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+width:50px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+text-emphasis:dot | 10,8,22.3,22 32.3,8,21.1,22 53.4,8,16.7,22 | 8 22
+-webkit-box-decoration-break:clone | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+appearance:button | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+resize:both | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+position:relative | 10,4,60.1,22 | 4 22
+filter:none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+transform:none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+mask:none | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+overflow:clip | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+vertical-align:3px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child  | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child vertical-align:super | 10,11.7,60.1,22 | 12 22
+child vertical-align:top | 10,4,60.1,22 | 4 22
+child vertical-align:0 | 10,4,60.1,22 | 4 22
+child vertical-align:text-top | 10,4,60.1,22 | 4 22
+child line-height:50px | 10,14,22.3,22 32.3,14,21.1,22 53.4,14,16.7,22 | 14 22
+child font-family:Georgia | 10,4,22.3,22 32.3,4,18.9,22 51.1,4,16.7,22 | 4 22
+child font-weight:700 | 10,4,22.3,22 32.3,4,23.3,22 55.6,4,16.7,22 | 4 22
+child font-style:italic | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child font-size:20px | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child font-size:20.1px | 10,4,22.3,22 32.3,4,21.2,22 53.5,4,16.7,22 | 4 22
+child letter-spacing:3px | 10,4,22.3,22 32.3,4,27.1,22 59.4,4,16.7,22 | 4 22
+child margin:0 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child margin-top:9px | 10,4,60.1,22 | 4 22
+child padding:3px | 10,4,22.3,22 32.3,1,27.1,28 59.4,4,16.7,22 | 4 28
+child border:1px solid | 10,4,22.3,22 32.3,3,23.1,24 55.4,4,16.7,22 | 4 24
+child position:relative | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child position:relative;top:5px | 10,4,22.3,22 32.3,9,21.1,22 53.4,4,16.7,22 | 4 27
+child background:red | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child position:absolute | 10,4,22.3,22 32.3,4,16.7,22 | 4 22
+child float:left | 31.1,4,22.3,22 53.4,4,16.7,22 | 4 22
+child display:inline-block | 10,4,60.1,22 | 4 22
+child display:contents | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child display:none | 10,4,22.3,22 32.3,4,16.7,22 | 4 22
+child font-family:monospace | 10,4,63,22 | 4 22
+child visibility:hidden | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child text-transform:uppercase | 10,4,22.3,22 32.3,4,28.9,22 61.1,4,16.7,22 | 4 22
+child display:inline-flex | 10,4,60.1,22 | 4 22
+child display:ruby | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child transform:translate(9px) | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+child opacity:.5 | 10,4,22.3,22 32.3,4,21.1,22 53.4,4,16.7,22 | 4 22
+html  <i>ab<small>c</small></i>d | 10,4,30.6,22 40.6,4,11.1,22 | 10 4 42 22
+html position:relative <i>ab<small>c</small></i>d | 10,4,41.7,22 | 10 4 42 22
+html  <i><small>c</small></i> | 10,4,8.3,22 | 10 4 8 22
+html position:relative <i><small>c</small></i> | 10,4,8.3,22 | 10 4 8 22
+html  <i><img></i> | 10,4,20,22 | 10 4 20 22
+html position:relative <i><img></i> | 10,4,20,22 | 10 4 20 22
+html  <i>x<img></i>y | 10,4,30,22 40,4,10,22 | 10 4 40 22
+html position:relative <i>x<img></i>y | 10,4,40,22 | 10 4 40 22
+html  <i><b></b></i> | 10,4,0,22 | 10 4 0 22
+html position:relative <i><b></b></i> | 10,4,0,22 | 10 4 0 22
+html  <a><i></i></a><i>x</i> | 10,4,0,22 10,4,10,22 | 10 4 10 22
+html position:relative <a><i></i></a><i>x</i> | 10,4,10,22 | 10 4 10 22
+html   <i></i>  | 10,4,5.6,22 | 10 4 6 22
+html position:relative  <i></i>  | 10,4,5.6,22 | 10 4 6 22
+html  <i> </i> | 10,4,5.6,22 | 10 4 6 22
+html position:relative <i> </i> | 10,4,5.6,22 | 10 4 6 22
+html  <!-- c --> | 10,4,0,22 | 10 4 0 22
+html position:relative <!-- c --> | 10,4,0,22 | 10 4 0 22
+html  <i>a</i><!-- -->b | 10,4,11.1,22 21.1,4,11.1,22 | 10 4 22 22
+html position:relative <i>a</i><!-- -->b | 10,4,22.3,22 | 10 4 22 22
+html  a<wbr>b | 10,4,11.1,22 21.1,4,0,22 21.1,4,11.1,22 | 10 4 22 22
+html position:relative a<wbr>b | 10,4,22.3,22 | 10 4 22 22
+html  some words <i>which</i> wrap and <b>go on</b> here in the next lines | 10,4,113.4,22 123.4,4,51.1,22 174.5,4,93.4,22 267.9,4,24.4,22 0,34,24.4,22 24.4,34,190.1,22 | 10 4 292 52
+html position:relative some words <i>which</i> wrap and <b>go on</b> here in the next lines | 10,4,282.3,22 0,34,214.6,22 | 10 4 292 52
+html  a<br><br>b | 10,4,11.1,22 21.1,4,0,22 0,34,0,22 0,64,11.1,22 | 10 4 21 82
+html position:relative a<br><br>b | 10,4,11.1,22 0,34,0,22 0,64,11.1,22 | 10 4 21 82
+html  <br>x | 10,4,0,22 0,34,10,22 | 10 4 10 52
+html position:relative <br>x | 10,4,0,22 0,34,10,22 | 10 4 10 52
+html  long words that end here <br> and go on | 10,4,220.2,22 230.2,4,0,22 0,34,89,22 | 10 4 230 52
+html position:relative long words that end here <br> and go on | 10,4,220.2,22 0,34,89,22 | 10 4 230 52
+html  ab <span dir=rtl>cd</span> | 10,4,27.8,22 37.8,4,21.1,22 | 10 4 49 22
+html position:relative ab <span dir=rtl>cd</span> | 10,4,48.9,22 | 10 4 49 22
+html  ab<b style="font-weight:400"></b> | 10,4,22.3,22 32.3,4,0,22 | 10 4 22 22
+html position:relative ab<b style="font-weight:400"></b> | 10,4,22.3,22 | 10 4 22 22
+html  ​ | 10,4,0,22 | 10 4 0 22
+html position:relative ​ | 10,4,0,22 | 10 4 0 22
+html  ­x | 10,4,10,22 | 10 4 10 22
+html position:relative ­x | 10,4,10,22 | 10 4 10 22
+html  <q>x</q> | 10,4,6.7,22 16.7,4,10,22 26.7,4,6.7,22 | 10 4 23 22
+html position:relative <q>x</q> | 10,4,23.3,22 | 10 4 23 22
+html  <svg width=5 height=5></svg> | 10,4,5,22 | 10 4 5 22
+html position:relative <svg width=5 height=5></svg> | 10,4,5,22 | 10 4 5 22
+html  <button>x</button>y | 10,4,32.7,22 | 10 4 33 22
+html position:relative <button>x</button>y | 10,4,32.7,22 | 10 4 33 22
+html  <label>a</label> | 10,4,11.1,22 | 10 4 11 22
+html position:relative <label>a</label> | 10,4,11.1,22 | 10 4 11 22
+html  a<div></div>b | 10,4,11.1,22 0,30,300,0 0,34,11.1,22 | 10 4 300 52
+html position:relative a<div></div>b | 10,4,11.1,22 0,30,300,0 0,34,11.1,22 | 10 4 300 52
+html  <div>a</div> | 10,4,0,22 0,30,300,30 0,64,0,22 | 10 4 300 82
+html position:relative <div>a</div> | 10,4,0,22 0,30,300,30 0,64,0,22 | 10 4 300 82
+html  <table></table> | 10,4,0,22 0,30,300,0 0,34,0,22 | 10 4 300 52
+html position:relative <table></table> | 10,4,0,22 0,30,300,0 0,34,0,22 | 10 4 300 52
+html  x<ul><li>a</ul> | 10,4,10,22 0,50,300,30 0,104,0,22 | 10 4 300 122
+html position:relative x<ul><li>a</ul> | 10,4,10,22 0,50,300,30 0,104,0,22 | 10 4 300 122
+html  <canvas width=3 height=3></canvas> | 10,4,3,22 | 10 4 3 22
+html position:relative <canvas width=3 height=3></canvas> | 10,4,3,22 | 10 4 3 22
+html  é😀x | 10,4,46.1,22 | 10 4 46 22
+html position:relative é😀x | 10,4,46.1,22 | 10 4 46 22
+html  a אב 1 ג | 10,4,16.7,22 26.7,4,14,22 40.7,4,11.1,22 51.8,4,30.1,22 | 10 4 72 22
+html position:relative a אב 1 ג | 10,4,71.9,22 | 10 4 72 22

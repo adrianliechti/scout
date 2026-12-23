@@ -235,19 +235,17 @@ func (b *Box) hangless() (r Rect, ok bool) {
 	rtl := b.container != nil && b.container.Style.RTL
 	for i, f := range b.Frags {
 		x := f.Rect
-		h := min(f.Hang, x.W)
+		start, size := &x.X, &x.W
 		if f.Vertical {
-			h = min(f.Hang, x.H)
-			x.H -= h
-			if rtl {
-				x.Y += h
-			}
-		} else {
-			x.W -= h
-			if rtl {
-				x.X += h
-			}
+			start, size = &x.Y, &x.H
 		}
+		// (it may be amid the spaces: then it has no size where they start)
+		if rtl {
+			*start += f.Hang
+		} else {
+			*start -= max(0, f.Hang-*size)
+		}
+		*size = max(0, *size-f.Hang)
 		if i == 0 {
 			r = x
 		} else {

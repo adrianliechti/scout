@@ -60,6 +60,29 @@ func TestComposite(t *testing.T) {
 	}
 }
 
+// Characters nothing shows need no font: no segment loads after the first
+// that takes them, and the system's fonts aren't searched for them.
+func TestInvisibleNeedNoFont(t *testing.T) {
+	sans, _ := Face(Sans, 400, false)
+	mono, _ := Face(Mono, 400, false)
+	loads := 0
+	c := NewComposite([]Part{
+		{Font: mono, Ranges: []Range{{0, 0x10ffff}}},
+		{Font: nil, Ranges: []Range{{0, 0x10ffff}}, Load: func() { loads++ }},
+	}, sans, false)
+	for _, r := range []rune{0xad, 0x200b, 0x200d, 0x200e, 0x200f, 0x202a, 0x2060, 0xfe0f, 0xfeff} {
+		if w := c.Advance(r, 20); w != 0 {
+			t.Errorf("%U is %v wide", r, w)
+		}
+		if f := systemFont(r); f != nil {
+			t.Errorf("%U: %s", r, f.Name())
+		}
+	}
+	if loads != 0 {
+		t.Errorf("%d loads", loads)
+	}
+}
+
 func BenchmarkMeasureComposite(b *testing.B) {
 	sans, _ := Face(Sans, 400, false)
 	mono, _ := Face(Mono, 400, false)

@@ -137,9 +137,9 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	m := &fmetrics{f: f, oblique: obl, size: size, asc: fm.Ascent, desc: fm.Descent, xh: fm.XHeight}
 	switch {
 	case st.LineHeight > 0:
-		m.lh = st.LineHeight
+		m.lh = snap(st.LineHeight)
 	case st.LineHeightNum > 0:
-		m.lh = st.LineHeightNum * size
+		m.lh = float64(float32(snap(size)) * (float32(st.LineHeightNum) * 100) / 100)
 	case st.LineHeightZero:
 		m.lh = 0
 	default:
@@ -173,6 +173,7 @@ type seg struct {
 	spaces                  int     // trailing space count (for justification)
 	brk                     bool    // a soft wrap opportunity after the segment
 	forced                  bool    // a forced break (preserved newline) after it
+	tabs                    bool    // its spaces are tabs (tabs.go)
 	kern                    float32 // the part of w that kerns the word with the text before it
 	tail                    float32 // and with the space after it
 }
@@ -268,8 +269,18 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 			*prevSpace = true
 			tr.Prev = ' '
 		case isSpace: // preserved
-			if inSpaces && ws == WhiteSpaceBreakSpaces {
-				closeSeg(i, true, false) // (a line may end after each space)
+			if ws == WhiteSpaceBreakSpaces { // a line may end after each space
+				if inSpaces {
+					closeSeg(i, true, false)
+				} else if i == 0 {
+					breaks = before.prev == ' ' || before.prev == '\t'
+				}
+			}
+			if tab := r == '\t'; tab != cur.tabs {
+				if out.Len() > cur.start {
+					closeSeg(i, false, false)
+				}
+				cur.tabs = tab
 			}
 			if !inSpaces {
 				cur.wordEnd = out.Len()
@@ -389,7 +400,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) 
 			}
 			for _, r := range text[s.wordEnd:s.end] {
 				if r == '\t' {
-					s.sw += m.space * st.TabSize
+					s.sw += st.TabWidth(m.f, 0, 1)
 				} else {
 					s.sw += m.space
 				}
@@ -422,12 +433,6 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) 
 	pos := 0
 	advance := func(end int) float64 {
 		for pos < end {
-			if text[pos] == '\t' {
-				x += m.space * st.TabSize
-				run.Break()
-				pos++
-				continue
-			}
 			var n int
 			var w float64
 			if vert {
@@ -444,6 +449,14 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) 
 		s := &segs[i]
 		if i > 0 && segs[i-1].forced {
 			run.Break()
+		}
+		if s.tabs {
+			// (the line it is on places it: this is its widest)
+			s.w, s.kern, s.tail, s.fa, s.fd = 0, 0, 0, 0, 0
+			s.sw = snapWidth(st.TabWidth(m.f, 0, s.spaces))
+			run.Break()
+			pos, x, end = s.end, 0, 0
+			continue
 		}
 		x0 := snapWidth(advance(s.start))
 		s.kern = 0
@@ -547,31 +560,39 @@ func (lc *lctx) measureText(s string, st *Style) float64 {
 // places carets in it. Ligatures join characters between soft wrap
 // opportunities, as layout measures segments.
 func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
+	w, inside := lc.offsetIn(s, st, at)
+	if inside {
+		return snap(w)
+	}
+	return snapWidth(w)
+}
+
+// offsetIn is measureTo before it is rounded; inside reports whether the
+// offset is in a ligature.
+func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
 	m := lc.metrics(st)
 	if IconLigatures(st, s) {
-		w := 0.0
 		for _, word := range strings.Fields(s[:at]) {
 			w += IconWidth(m.f, word, m.size)
 		}
-		return snapWidth(w + float64(strings.Count(s[:at], " "))*m.space)
+		return w + float64(strings.Count(s[:at], " "))*m.space, false
 	}
 	if combined(st) {
 		if at > 0 {
-			return m.size // (one unit)
+			return m.size, false // (one unit)
 		}
-		return 0
+		return 0, false
 	}
 	run := st.NewRun(m.f, m.size)
 	vert := uprightText(st)
-	inside := false
 	lim := len(s) // where the piece ligatures may join in ends
 	if run.Ligating() {
 		lim = 0
 	}
-	w := 0.0
 	for pos := 0; pos < at; {
 		if s[pos] == '\t' {
-			w += m.space * st.TabSize
+			w += st.TabWidth(m.f, w, 1)
+			run.Break()
 			pos++
 			continue
 		}
@@ -596,10 +617,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 			w += run.KernOf(c)
 		}
 	}
-	if inside {
-		return snap(w)
-	}
-	return snapWidth(w)
+	return w, inside
 }
 
 // shapes reports whether text in style st may have ligatures or kerning.

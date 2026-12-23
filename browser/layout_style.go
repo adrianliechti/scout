@@ -812,8 +812,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.TextShadow = s.shadows(es, get("text-shadow"), fs, st.Color)
 	st.BoxShadow = s.shadows(es, get("box-shadow"), fs, st.Color)
 	s.outline(st, es, get, fs)
-	if ts, err := strconv.ParseFloat(get("tab-size"), 64); err == nil {
-		st.TabSize = ts
+	if v := get("tab-size"); v != "8" {
+		if ts, err := strconv.ParseFloat(v, 64); err == nil {
+			st.TabSize = ts
+		} else {
+			st.TabSize, st.TabLen = s.px(es, v, fs), true
+		}
 	}
 	st.PointerEvents = get("pointer-events") != "none"
 	s.decorations(st, es, get, n, pseudo, fs)

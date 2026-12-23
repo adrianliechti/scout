@@ -1,0 +1,4 @@
+// Baseline shifts, in 1/64 px.
+(() => { const o = []; const R = (r) => [r.y, r.height].map((x) => +(x*64).toFixed(2)).join('+'); const T = document.getElementById('t');
+ for (const f of ['16px Arial', '13px Arial', '14px/1.5 Arial', '14.4px/1.4 Arial', '20px/30px Arial', '17px Arial', '12.8px Arial']) for (const va of ['middle', 'sub', 'super', 'text-top', 'text-bottom', 'top', '20%', '.2em', '3px']) for (const h of ['5px', '10px', '13.3px', '24px', '40.7px']) { T.style.font = f; T.innerHTML = `x<b style="display:inline-block;width:3px;height:${h};vertical-align:${va}"></b><i>k</i><b style="font-size:70%;vertical-align:${va}">k</b>`; o.push(f + ' ' + va + ' ' + h + ' => ' + [...T.querySelectorAll('*')].map((e) => R(e.getBoundingClientRect())).join(' / ') + ' ' + T.getBoundingClientRect().height * 64); }
+ return o.join('\n'); })()

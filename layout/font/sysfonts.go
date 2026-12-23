@@ -136,7 +136,7 @@ func indexSystemFonts() {
 
 // systemFont returns an installed font that has r, nil for none.
 func systemFont(r rune) *Font {
-	if r < 0x20 || r >= 0xe000 && r < 0xf900 { // controls, private use
+	if r < 0x20 || r >= 0xe000 && r < 0xf900 || ignored(r) { // controls, private use, what nothing shows
 		return nil
 	}
 	sysFonts.once.Do(indexSystemFonts)

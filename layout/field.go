@@ -290,11 +290,13 @@ type charRun struct {
 	upright *Style
 	end     int     // where the current cluster ends
 	share   float64 // the advance of each of its characters
+	st      *Style  // where the tabs of the line go to, which is x wide so far
+	x       float64
 }
 
 func (c *charRun) reset() {
 	c.run.Break()
-	c.end = 0
+	c.end, c.x = 0, 0
 }
 
 // next returns the character at byte pos of text, its length and its
@@ -304,13 +306,18 @@ func (c *charRun) next(text string, pos int) (rune, int, float64) {
 	if pos >= c.end {
 		var cn int
 		var w float64
-		if c.upright != nil {
+		if r == '\t' {
+			f, _ := c.st.Font()
+			cn, w = n, c.st.TabWidth(f, c.x, 1)
+			c.run.Break()
+		} else if c.upright != nil {
 			cn, w = verticalCluster(&c.run, c.upright, text[pos:])
 		} else {
 			cn, w = c.run.Cluster(text[pos:])
 		}
 		c.end = pos + cn
 		c.share = w
+		c.x += w
 		if cn > n {
 			c.share = w / float64(utf8.RuneCountInString(text[pos:c.end]))
 		}
@@ -338,7 +345,7 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	m := lc.metrics(st)
 	field := &TextField{LineHeight: m.lh}
 	wrap := multi && st.WhiteSpace.wraps() && !strings.EqualFold(attr(n, "wrap"), "off")
-	cr := charRun{run: st.NewRun(m.f, m.size)}
+	cr := charRun{run: st.NewRun(m.f, m.size), st: st}
 	if uprightText(st) {
 		cr.upright = st
 	}

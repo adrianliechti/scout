@@ -118,7 +118,7 @@ func TestLineHeightAndAlign(t *testing.T) {
 	d.eq("lh height", d.find("lh").H, 24)
 	d.eq("ib top", d.find("ib").Y-d.find("lh").Y, 17)
 	d.eq("big height", d.find("big").H, 37)
-	d.eq("sub height", d.find("sub").H, 21.2)
+	d.eq("sub height", d.find("sub").H, 21.1875)
 	d.eq("img line", d.find("img").H, 24)
 	// the bottom margin edge of a replaced element (or of an inline-block
 	// without a baseline) sits on the baseline, the strut's descent below

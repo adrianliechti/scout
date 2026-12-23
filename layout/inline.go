@@ -36,11 +36,16 @@ type item struct {
 	segs   []seg
 	m      *fmetrics
 	parent int // the enclosing iOpen item, -1 for the container
-	shift  float64
-	a, d   float64 // line-height box of an inline box
-	edge   float64 // iOpen, iClose: the inline box's start or end edges
-	breaks bool    // iText, iAtomic: the text allows a line break before it
-	joins  bool    // iText: it goes on with the character before it
+	// iOpen: the distance of its baseline from the line's. For one in an
+	// aligned subtree (valign.go) it is set anew for each line; rel is that
+	// from the subtree's baseline and root the subtree's box, -1: none.
+	shift, rel float64
+	root       int
+	sub        int     // iOpen: the subtree's index on the line, if it is its root
+	a, d       float64 // line-height box of an inline box
+	edge       float64 // iOpen, iClose: the inline box's start or end edges
+	breaks     bool    // iText, iAtomic: the text allows a line break before it
+	joins      bool    // iText: it goes on with the character before it
 }
 
 type atom struct {
@@ -55,6 +60,7 @@ type atom struct {
 	brk, forced bool
 	brkBefore   bool
 	any         bool    // a line may break after it where it would overflow (splits)
+	tabs        bool    // text: its spaces are tabs, whose width depends on their place (tabs.go)
 	kern        float32 // text: the part of w that kerns it with the text before (seg)
 	tail        float32 // text: the part of w that kerns it with the space (seg) or element (kernAcross) after
 	level       uint8   // bidi embedding level (bidi.go)
@@ -125,14 +131,19 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				m := lc.metrics(ch.Style)
 				d.emphasis = d.emphasis || ch.Style.Emphasis != ""
 				open := len(d.items)
-				it := item{kind: iOpen, box: ch, m: m, parent: parent, edge: start}
+				it := item{kind: iOpen, box: ch, m: m, parent: parent, edge: start, root: -1}
 				it.a, it.d = m.leading()
-				pm := rootM
-				if parent >= 0 {
-					pm = d.items[parent].m
-					it.shift = d.items[parent].shift
+				if va := ch.Style.VerticalAlign; va == VATop || va == VABottom {
+					it.root = open
+				} else {
+					pm := rootM
+					if parent >= 0 {
+						pm = d.items[parent].m
+						it.rel, it.root = d.items[parent].rel, d.items[parent].root
+					}
+					it.rel += vshift(ch.Style, pm, it.a, it.d, m.lh)
 				}
-				it.shift += vshift(ch.Style, pm, it.a, it.d, m.lh)
+				it.shift = it.rel
 				d.items = append(d.items, it)
 				walk(ch, open)
 				d.items = append(d.items, item{kind: iClose, box: ch, m: m, parent: open, edge: end})
@@ -197,7 +208,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 			for _, s := range it.segs {
 				d.atoms = append(d.atoms, atom{kind: iText, it: i, ts: s.start, twe: s.wordEnd, te: s.end,
 					ss: s.src, swe: s.srcWordEnd, se: s.srcEnd, w: s.w, sw: s.sw, fa: s.fa, fd: s.fd, spaces: s.spaces,
-					brk: s.brk, forced: s.forced, kern: s.kern, tail: s.tail})
+					brk: s.brk, forced: s.forced, kern: s.kern, tail: s.tail, tabs: s.tabs})
 			}
 			last, wraps, split = len(d.atoms)-1, it.box.Style.WhiteSpace.wraps(), it.box.Style.splits()
 			if strings.Contains(it.text, softHyphen) {
@@ -262,19 +273,20 @@ func isolates(b *Box) bool {
 // parent's baseline for its vertical-align; a and d are the box's ascent
 // and descent for alignment, lh its line-height.
 func vshift(st *Style, pm *fmetrics, a, d, lh float64) float64 {
+	cut := func(x float64) float64 { return math.Trunc(x*64) / 64 } // (Chrome's rounding)
 	switch st.VerticalAlign {
 	case VASub:
-		return snap(pm.size/5 + 1)
+		return cut(snap(pm.size)/5) + 1
 	case VASuper:
-		return -snap(pm.size/3 + 1)
+		return -cut(snap(pm.size)/3) - 1
 	case VATextTop:
 		return a - pm.asc
 	case VATextBottom:
 		return pm.desc - d
 	case VAMiddle:
-		return -pm.xh/2 - (d-a)/2
+		return cut((a-d)/2) - snap(pm.xh/2)
 	case VALength:
-		return -st.VerticalLen.Or(lh, 0)
+		return -cut(st.VerticalLen.Or(lh, 0))
 	}
 	return 0
 }
@@ -398,6 +410,9 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 				}
 				if !content && a.kern != 0 {
 					a.w, a.kern = a.unkerned(), 0 // (Chrome shapes a line's text anew)
+				}
+				if a.tabs {
+					a.place(d, x)
 				}
 				need := a.w
 				if a.kind == iText && d.items[a.it].box.Style.WhiteSpace == WhiteSpaceBreakSpaces {
@@ -721,103 +736,6 @@ func innerFit(run font.Run, lig string, w float64) (int, float64) {
 	return best, bw
 }
 
-// lineExtent is the vertical extent of a line.
-type lineExtent struct {
-	h, baseline float64 // the height, and the baseline from its top
-	content     bool
-	shift       map[int]float64 // the atomic inlines' from the baseline
-}
-
-// lineExtent returns the extent of a line of atoms, on which the inline
-// boxes of stack are open from the start.
-func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first bool, rootA, rootD float64) lineExtent {
-	st := b.Style
-	// vertical extent relative to the root baseline
-	top, bot := 0.0, 0.0
-	include := func(a, d, shift float64) {
-		top = math.Min(top, shift-a)
-		bot = math.Max(bot, shift+d)
-	}
-	content := lineHasContent(d, atoms)
-	if content {
-		top, bot = -rootA, rootD
-	}
-	if first && b.Marker != nil && !st.WritingMode.Vertical() {
-		top = min(top, -lc.markerAscent(b))
-	}
-	if content {
-		for _, oi := range stack {
-			it := &d.items[oi]
-			include(it.a, it.d, it.shift)
-		}
-		// and the fallback fonts of text of line-height normal
-		for _, a := range atoms {
-			if a.kind == iOpen {
-				it := &d.items[a.it]
-				include(it.a, it.d, it.shift)
-			}
-			if a.kind == iText && a.fa+a.fd > 0 && a.twe > a.ts {
-				shift := 0.0
-				if p := d.items[a.it].parent; p >= 0 {
-					shift = d.items[p].shift
-				}
-				include(a.fa, a.fd, shift)
-			}
-		}
-	}
-	type alignedTB struct {
-		h      float64
-		bottom bool
-	}
-	var tb []alignedTB
-	rootM := lc.metrics(st)
-	parentShift := func(p int) (float64, *fmetrics) {
-		if p < 0 {
-			return 0, rootM
-		}
-		return d.items[p].shift, d.items[p].m
-	}
-	var atomicShift map[int]float64
-	central := st.CentralBaseline()
-	mirror := st.WritingMode == VerticalLR // (mirrorLine turns the line)
-	for _, a := range atoms {
-		if a.kind != iAtomic {
-			continue
-		}
-		it := &d.items[a.it]
-		ab := it.box
-		mh := ab.H + ab.mV()
-		asc := atomicAscent(ab, central, mirror)
-		ps, pm := parentShift(it.parent)
-		switch ab.Style.VerticalAlign {
-		case VATop, VABottom:
-			tb = append(tb, alignedTB{mh, ab.Style.VerticalAlign == VABottom})
-			continue
-		}
-		s := ps + vshift(ab.Style, pm, asc, mh-asc, mh)
-		if atomicShift == nil {
-			atomicShift = map[int]float64{}
-		}
-		atomicShift[a.it] = s
-		include(asc, mh-asc, s)
-	}
-	h := bot - top
-	for _, t := range tb {
-		if t.h > h {
-			if t.bottom {
-				top = bot - t.h
-			} else {
-				bot = top + t.h
-			}
-			h = t.h
-		}
-	}
-	if !content && len(tb) == 0 {
-		h = 0
-	}
-	return lineExtent{h, -top, content, atomicShift}
-}
-
 // endLine takes the kerning with what follows off the last text of a line:
 // with text on the next line always, with spaces after it where they are
 // gone before the text is set (at the end of a block, before a forced
@@ -909,10 +827,10 @@ trailing:
 				removed += a.sw
 			}
 			spaces -= a.spaces // (justification leaves them as they are)
-			if a.twe > a.ts {
+			if a.twe > a.ts && !isTag(d.items[a.it].box.Parent.Node, "wbr") {
 				break trailing
 			}
-		case iClose, iFloat, iAbs, iOpen:
+		case iClose, iFloat, iAbs, iOpen, iBreak:
 		default:
 			break trailing
 		}
@@ -1023,7 +941,7 @@ trailing:
 				p := cur[len(cur)-1]
 				pa := &atoms[p]
 				rtl := a.level&1 == 1
-				if pa.it != a.it || pa.level != a.level || !rtl && i != p+1 || rtl && i != p-1 {
+				if pa.it != a.it || pa.level != a.level || pa.tabs != a.tabs || !rtl && i != p+1 || rtl && i != p-1 {
 					flushText(cx)
 				}
 			}
@@ -1213,8 +1131,8 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 					}
 				}
 			}
-		} else {
-			lv[i] = d.base
+		} else if lv[i] = d.base; k == iFloat || k == iAbs {
+			lv[i] = atoms[i].level // (it doesn't part the text around it)
 		}
 	}
 	const none = 255
@@ -1355,7 +1273,7 @@ func alignShift(st *Style, align TextAlign, free float64) float64 {
 	case TextAlignRight:
 		return free
 	case TextAlignCenter:
-		return free / 2
+		return math.Floor(free*32) / 64
 	}
 	return 0
 }

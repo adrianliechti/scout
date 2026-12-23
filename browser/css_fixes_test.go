@@ -116,6 +116,40 @@ for (const t of ['animationstart', 'animationend']) q.addEventListener(t, (e) =>
 	}
 }
 
+// TestAnimationEventsOnce: an animation whose next event is scheduled when
+// the time of the next frame isn't known yet, which moves its start, ends
+// once.
+func TestAnimationEventsOnce(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!DOCTYPE html><style>
+@keyframes k { from { opacity: 0 } to { opacity: 1 } }
+.q { animation: k .05s linear }
+</style><div id=q></div><script>
+window.log = [];
+for (const t of ['animationstart', 'animationend']) q.addEventListener(t, (e) => log.push(t));
+</script>`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Do(func(c *Context) {
+		if _, err := c.Evaluate(`q.className = "q"; getComputedStyle(q).opacity`); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(40 * time.Millisecond)
+		c.page.turn++
+		for k, ans := range c.cssAnims().anims {
+			c.cssAnimReschedule(k, ans[0])
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got, want := eval(t, p, `log.join()`), "animationstart,animationend"; got != want {
+		t.Fatalf("events = %q, want %q", got, want)
+	}
+}
+
 // TestTextBoxTrimLineClamp: text-box-trim in a line clamp container; one
 // whose lines end right at the clamp keeps its end (Chrome's values).
 func TestTextBoxTrimLineClamp(t *testing.T) {

@@ -910,13 +910,13 @@ func (c *Context) rectList(rs []rect) js.Value {
 	return arr.Value()
 }
 
-// unionRects implements getBoundingClientRect's union: of the rects with a
-// size, else the first one.
+// unionRects implements getBoundingClientRect's union: of the rects with an
+// area, else the first one.
 func unionRects(rs []rect) rect {
 	var u rect
 	found := false
 	for _, b := range rs {
-		if b.w == 0 && b.h == 0 {
+		if b.w == 0 || b.h == 0 {
 			continue
 		}
 		if !found {

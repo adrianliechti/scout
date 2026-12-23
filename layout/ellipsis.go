@@ -109,7 +109,10 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 			case fx+fw <= limit+0.01:
 				last, endX = fr, fx+fw
 			default:
-				n, w := fitPrefix(pc.box.Style, fr.Text, fr.WordGap, limit-fx)
+				n, w := 0, 0.0
+				if !isTabs(fr.Text) {
+					n, w = fitPrefix(pc.box.Style, fr.Text, fr.WordGap, limit-fx)
+				}
 				fr.Trunc, fr.TruncN, fr.TruncW = true, n, w
 				last, endX = fr, fx+w
 				cut = true

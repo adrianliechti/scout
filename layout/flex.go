@@ -612,7 +612,8 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 				content = ib.bpH()
 				if ratioMain >= 0 {
 					content = ratioMain
-				} else if _, _, hasW, _, ratio := lc.sizing(ib); ratio > 0 && !hasW && st.Width.IsAuto() {
+				} else if _, _, hasW, _, ratio := lc.sizing(ib); ratio > 0 && st.Width.IsAuto() &&
+					(!hasW || ch >= 0 && (st.MaxHeight.HasPct() || st.MinHeight.HasPct())) {
 					content = lc.measure(ib, cons{cbW: cw, cbH: ch, w: -1, h: -1, shrink: true, availW: cw}).w
 				} else if !st.Width.HasPct() {
 					content += lc.replacedIntrinsicW(ib)
