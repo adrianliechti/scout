@@ -485,8 +485,9 @@ func (c *Context) dispose() {
 	delete(c.page.scrolls, c)
 	// A frame's realm stays usable by the realms holding its objects. The
 	// runtime is shared by the page's realms: only interrupt script that is
-	// running now (a guard at depth 0 clears the interrupt).
-	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
+	// running now (a guard at depth 0 clears the interrupt), and with a
+	// worker its own only: its owner's terminate() goes on.
+	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 && (c.worker == nil || c.depth > 0) {
 		c.rt.Interrupt(interruptDisposed)
 	}
 }

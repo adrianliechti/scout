@@ -51,15 +51,44 @@ type cvSurface struct {
 var cvVersions atomic.Uint64
 
 // changed records that the bitmap changed.
-func (s *cvSurface) changed() { s.version = cvVersions.Add(1) }
+func (s *cvSurface) changed() {
+	s.version = cvVersions.Add(1)
+	if s.owner != nil {
+		s.owner.lyState().canvasDrawn = s.version
+	}
+}
 
 // canvasVersion returns the version of the bitmap the canvas element n
-// shows (cvSurface.version), as paintImage finds it: 0 without one.
+// shows (cvSurface.version), as paintImage finds it: 0 without one. A
+// frame element's is the newest of the canvases in its document.
 func (c *Context) canvasVersion(n *html.Node) uint64 {
+	if isFrameElement(n) {
+		if f := c.frameOf(n); f != nil && f.ctx != nil {
+			return f.ctx.canvasDrawn()
+		}
+		return 0
+	}
 	if s := c.lyState().cvSurfaces.get(n); s != nil {
 		return s.version
 	}
 	return 0
+}
+
+// canvasDrawn is the version of the canvas drawn last in the document and
+// its frames.
+func (c *Context) canvasDrawn() uint64 {
+	if c.disposed {
+		return 0
+	}
+	v := c.lyState().canvasDrawn
+	if c.fr != nil {
+		for _, f := range c.fr.children {
+			if !f.discarded && f.ctx != nil {
+				v = max(v, f.ctx.canvasDrawn())
+			}
+		}
+	}
+	return v
 }
 
 // cvClip is a clipping region: coverage over the whole surface.

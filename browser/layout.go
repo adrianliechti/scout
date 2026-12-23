@@ -58,6 +58,7 @@ type lyState struct {
 	animations                     map[string]*imagePlayback
 	imageRevision, subtreeRevision uint64
 	cvSurfaces                     nodeMap[*cvSurface] // canvas elements' 2D surfaces (canvas2d.go)
+	canvasDrawn                    uint64              // the version of the one drawn last
 	cvDecoded                      map[*byte]*cvImage  // images decoded for drawImage, by their data
 	styles                         map[*html.Node]lyEntry
 	pseudo                         map[cssStyleKey]lyEntry
