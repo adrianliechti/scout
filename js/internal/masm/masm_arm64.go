@@ -468,7 +468,16 @@ func (a *Asm) MulF(d, s, t F) { a.f2(0x1e600800, d, s, t) }
 func (a *Asm) DivF(d, s, t F) { a.f2(0x1e601800, d, s, t) }
 func (a *Asm) SqrtF(d, s F)   { a.f1(0x1e61c000, d, s) }
 func (a *Asm) NegF(d, s F)    { a.f1(0x1e614000, d, s) }
-func (a *Asm) AbsF(d, s F)    { a.f1(0x1e60c000, d, s) }
+
+// CanRound says that this processor has RoundF.
+const CanRound = true
+
+// RoundF sets d to s rounded to an integer.
+func (a *Asm) RoundF(d, s F, how Rounding) {
+	a.f1([...]uint32{Floor: 0x1e654000, Ceil: 0x1e64c000, Truncate: 0x1e65c000}[how], d, s)
+}
+
+func (a *Asm) AbsF(d, s F) { a.f1(0x1e60c000, d, s) }
 
 var floatCC = [...]uint32{FEQ: 0, FNE: 1, FLT: 4, FNLT: 5, FLE: 9, FNLE: 8, FGT: 12, FNGT: 13, FGE: 10, FNGE: 11}
 

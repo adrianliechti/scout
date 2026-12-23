@@ -350,11 +350,12 @@ func TestBranches(t *testing.T) {
 
 func TestFloatOps(t *testing.T) {
 	r := newRunner(t)
-	ops := []struct {
+	type op struct {
 		name string
 		gen  func(a *Asm, d, x, y F)
 		want func(x, y float64) float64
-	}{
+	}
+	ops := []op{
 		{"mov", func(a *Asm, d, x, y F) { a.MovF(d, y) }, func(x, y float64) float64 { return y }},
 		{"add", func(a *Asm, d, x, y F) { a.AddF(d, x, y) }, func(x, y float64) float64 { return x + y }},
 		{"sub", func(a *Asm, d, x, y F) { a.SubF(d, x, y) }, func(x, y float64) float64 { return x - y }},
@@ -363,6 +364,13 @@ func TestFloatOps(t *testing.T) {
 		{"neg", func(a *Asm, d, x, y F) { a.NegF(d, x) }, func(x, y float64) float64 { return -x }},
 		{"abs", func(a *Asm, d, x, y F) { a.AbsF(d, x) }, func(x, y float64) float64 { return math.Abs(x) }},
 		{"sqrt", func(a *Asm, d, x, y F) { a.SqrtF(d, x) }, func(x, y float64) float64 { return math.Sqrt(x) }},
+	}
+	if CanRound {
+		ops = append(ops, []op{
+			{"floor", func(a *Asm, d, x, y F) { a.RoundF(d, x, Floor) }, func(x, y float64) float64 { return math.Floor(x) }},
+			{"ceil", func(a *Asm, d, x, y F) { a.RoundF(d, x, Ceil) }, func(x, y float64) float64 { return math.Ceil(x) }},
+			{"trunc", func(a *Asm, d, x, y F) { a.RoundF(d, x, Truncate) }, func(x, y float64) float64 { return math.Trunc(x) }},
+		}...)
 	}
 	same := func(a, b float64) bool {
 		return a != a && b != b || math.Float64bits(a) == math.Float64bits(b)

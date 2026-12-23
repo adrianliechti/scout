@@ -42,11 +42,17 @@ type Shape struct {
 	// holes counts the entries of deleted properties in a large dictionary,
 	// whose key is atomInvalid (removeSlot): what lists entries skips them.
 	holes int
+	// ownCached and missCached say that inline caches rely on where this
+	// dictionary has a property, or on that it does not have one. moves
+	// counts how often they were wrong (dictChanged).
+	ownCached, missCached bool
+	moves                 uint8
 }
 
 const (
 	shapeLinearMax = 24 // linear search up to this many entries
 	shapeMaxShared = 32 // switch to dictionary mode beyond this
+	shapeMaxMoves  = 50 // changes after which a dictionary is not cached any more
 )
 
 func (s *Shape) find(key Atom) int {
@@ -81,12 +87,29 @@ func (s *Shape) buildIndex() {
 	}
 }
 
+// dictChanged is called before o's dictionary changes in a way that inline
+// caches do not stand: o gets another shape, which they do not know.
+func (o *Object) dictChanged() {
+	if s := o.shape; s.ownCached || s.missCached {
+		n := *s
+		n.ownCached, n.missCached = false, false
+		n.moves++
+		o.shape = &n
+		*s = Shape{rt: s.rt, dict: true} // (what it had is not to be kept by caches)
+	}
+}
+
+// cacheable says that inline caches may refer to s: it is not a dictionary
+// that keeps changing, as one that is used as a map does.
+func (s *Shape) cacheable() bool { return !s.dict || s.moves < shapeMaxMoves }
+
 // compact closes the holes deleted properties left in o.
 func (o *Object) compact() {
-	s := o.shape
-	if s.holes == 0 {
+	if o.shape.holes == 0 {
 		return
 	}
+	o.dictChanged()
+	s := o.shape
 	entries, slots := s.entries[:0], o.slots[:0]
 	if n := len(s.entries) - s.holes; 4*n < cap(s.entries) { // (a cache that was emptied)
 		entries, slots = make([]shapeEntry, 0, 2*n), make([]Value, 0, 2*n)

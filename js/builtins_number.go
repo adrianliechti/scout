@@ -51,14 +51,14 @@ func (r *Runtime) initNumber() {
 	r.setOwn(ctor, r.atoms.internGo("MAX_SAFE_INTEGER"), Number(9007199254740991), 0)
 	r.setOwn(ctor, r.atoms.internGo("MIN_SAFE_INTEGER"), Number(-9007199254740991), 0)
 	r.setOwn(ctor, r.atoms.internGo("EPSILON"), Number(math.Pow(2, -52)), 0)
-	r.defineFunc(ctor, "isFinite", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(ctor, "isFinite", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
 		return Bool(v.k == KindNumber && !math.IsNaN(v.n) && !math.IsInf(v.n, 0))
-	})
-	r.defineFunc(ctor, "isNaN", 1, func(r *Runtime, this Value, args []Value) Value {
+	}), intrIsFinite)
+	intrinsicFunc(r.defineFunc(ctor, "isNaN", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
 		return Bool(v.k == KindNumber && math.IsNaN(v.n))
-	})
+	}), intrIsNaN)
 	r.defineFunc(ctor, "isInteger", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
 		return Bool(v.k == KindNumber && isIntegralNumber(v.n))
@@ -385,55 +385,43 @@ func toPrecisionString(x float64, p int) string {
 // ---------------------------------------------------------------------------
 // Math
 
-func (r *Runtime) initMath() {
-	m := r.newObjectProto(r.objectProto, classObject)
-	r.defineGlobalBuiltin(r.atoms.internGo("Math"), objVal(m))
-	r.setOwn(m, symToStringTag, StringValue("Math"), propConfigurable)
-	consts := map[string]float64{"E": math.E, "LN10": math.Ln10, "LN2": math.Ln2, "LOG10E": math.Log10E, "LOG2E": math.Log2E,
-		"PI": math.Pi, "SQRT1_2": math.Sqrt2 / 2, "SQRT2": math.Sqrt2}
-	for _, k := range []string{"E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"} {
-		r.setOwn(m, r.atoms.internGo(k), Number(consts[k]), 0)
-	}
-	f1 := func(name string, fn func(float64) float64) {
-		r.defineFunc(m, name, 1, func(r *Runtime, this Value, args []Value) Value {
-			v := arg(args, 0)
-			if v.k == KindNumber {
-				return Number(fn(v.n))
-			}
-			return Number(fn(r.toNumber(v)))
-		})
-	}
-	f1("abs", math.Abs)
-	f1("acos", math.Acos)
-	f1("acosh", math.Acosh)
-	f1("asin", math.Asin)
-	f1("asinh", func(x float64) float64 {
+// mathFuncs are the functions of Math that take one number and do nothing but
+// compute, in the order of its properties.
+var mathFuncs = []struct {
+	name string
+	fn   func(x float64) float64
+}{
+	{"abs", math.Abs},
+	{"acos", math.Acos},
+	{"acosh", math.Acosh},
+	{"asin", math.Asin},
+	{"asinh", func(x float64) float64 {
 		if x == 0 {
 			return x
 		}
 		return math.Asinh(x)
-	})
-	f1("atan", math.Atan)
-	f1("atanh", math.Atanh)
-	f1("cbrt", math.Cbrt)
-	f1("ceil", math.Ceil)
-	f1("cos", math.Cos)
-	f1("cosh", math.Cosh)
-	f1("exp", math.Exp)
-	f1("expm1", math.Expm1)
-	f1("floor", math.Floor)
-	f1("fround", func(x float64) float64 { return float64(float32(x)) })
-	f1("f16round", func(x float64) float64 { return float16ToFloat64(float64ToFloat16(x)) })
-	f1("log", math.Log)
-	f1("log1p", math.Log1p)
-	f1("log10", math.Log10)
-	f1("log2", func(x float64) float64 {
+	}},
+	{"atan", math.Atan},
+	{"atanh", math.Atanh},
+	{"cbrt", math.Cbrt},
+	{"ceil", math.Ceil},
+	{"cos", math.Cos},
+	{"cosh", math.Cosh},
+	{"exp", math.Exp},
+	{"expm1", math.Expm1},
+	{"floor", math.Floor},
+	{"fround", func(x float64) float64 { return float64(float32(x)) }},
+	{"f16round", func(x float64) float64 { return float16ToFloat64(float64ToFloat16(x)) }},
+	{"log", math.Log},
+	{"log1p", math.Log1p},
+	{"log10", math.Log10},
+	{"log2", func(x float64) float64 {
 		if x > 0 && x == math.Exp2(math.Round(math.Log2(x))) {
 			return math.Round(math.Log2(x))
 		}
 		return math.Log2(x)
-	})
-	f1("round", func(x float64) float64 {
+	}},
+	{"round", func(x float64) float64 {
 		if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
 			return x
 		}
@@ -448,8 +436,8 @@ func (r *Runtime) initMath() {
 			return f + 1
 		}
 		return f
-	})
-	f1("sign", func(x float64) float64 {
+	}},
+	{"sign", func(x float64) float64 {
 		switch {
 		case x > 0:
 			return 1
@@ -457,30 +445,51 @@ func (r *Runtime) initMath() {
 			return -1
 		}
 		return x
-	})
-	f1("sin", math.Sin)
-	f1("sinh", math.Sinh)
-	f1("sqrt", math.Sqrt)
-	f1("tan", math.Tan)
-	f1("tanh", math.Tanh)
-	f1("trunc", math.Trunc)
-	f1("clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(toUint32f(x))) })
-	r.defineFunc(m, "atan2", 2, func(r *Runtime, this Value, args []Value) Value {
+	}},
+	{"sin", math.Sin},
+	{"sinh", math.Sinh},
+	{"sqrt", math.Sqrt},
+	{"tan", math.Tan},
+	{"tanh", math.Tanh},
+	{"trunc", math.Trunc},
+	{"clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(toUint32f(x))) }},
+}
+
+func (r *Runtime) initMath() {
+	m := r.newObjectProto(r.objectProto, classObject)
+	r.defineGlobalBuiltin(r.atoms.internGo("Math"), objVal(m))
+	r.setOwn(m, symToStringTag, StringValue("Math"), propConfigurable)
+	consts := map[string]float64{"E": math.E, "LN10": math.Ln10, "LN2": math.Ln2, "LOG10E": math.Log10E, "LOG2E": math.Log2E,
+		"PI": math.Pi, "SQRT1_2": math.Sqrt2 / 2, "SQRT2": math.Sqrt2}
+	for _, k := range []string{"E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"} {
+		r.setOwn(m, r.atoms.internGo(k), Number(consts[k]), 0)
+	}
+	for i, f := range mathFuncs {
+		fn := f.fn
+		intrinsicFunc(r.defineFunc(m, f.name, 1, func(r *Runtime, this Value, args []Value) Value {
+			v := arg(args, 0)
+			if v.k == KindNumber {
+				return Number(fn(v.n))
+			}
+			return Number(fn(r.toNumber(v)))
+		}), intrMath+intrinsic(i))
+	}
+	intrinsicFunc(r.defineFunc(m, "atan2", 2, func(r *Runtime, this Value, args []Value) Value {
 		y := r.toNumber(arg(args, 0))
 		x := r.toNumber(arg(args, 1))
 		return Number(math.Atan2(y, x))
-	})
-	r.defineFunc(m, "pow", 2, func(r *Runtime, this Value, args []Value) Value {
+	}), intrAtan2)
+	intrinsicFunc(r.defineFunc(m, "pow", 2, func(r *Runtime, this Value, args []Value) Value {
 		x := r.toNumber(arg(args, 0))
 		y := r.toNumber(arg(args, 1))
 		return Number(jsPow(x, y))
-	})
+	}), intrPow)
 	r.defineFunc(m, "imul", 2, func(r *Runtime, this Value, args []Value) Value {
 		a := r.toInt32(arg(args, 0))
 		b := r.toInt32(arg(args, 1))
 		return Number(float64(a * b))
 	})
-	r.defineFunc(m, "max", 2, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(m, "max", 2, func(r *Runtime, this Value, args []Value) Value {
 		res := negInf
 		nan := false
 		for _, a := range args {
@@ -496,8 +505,8 @@ func (r *Runtime) initMath() {
 			return nanValue
 		}
 		return Number(res)
-	})
-	r.defineFunc(m, "min", 2, func(r *Runtime, this Value, args []Value) Value {
+	}), intrMax)
+	intrinsicFunc(r.defineFunc(m, "min", 2, func(r *Runtime, this Value, args []Value) Value {
 		res := posInf
 		nan := false
 		for _, a := range args {
@@ -513,7 +522,7 @@ func (r *Runtime) initMath() {
 			return nanValue
 		}
 		return Number(res)
-	})
+	}), intrMin)
 	r.defineFunc(m, "hypot", 2, func(r *Runtime, this Value, args []Value) Value {
 		var vals []float64
 		for _, a := range args {

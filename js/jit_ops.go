@@ -251,7 +251,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 }
 
 // noted says that the instruction did not get what it is compiled for.
-func (c *jitCompiler) noted(pc int) bool { return c.seen != nil && c.seen[pc] != 0 }
+func (c *jitCompiler) noted(pc int) bool { return c.seen != nil && c.seen[pc] == seenOther }
 
 // throws is label for when stepOp will throw: nothing resumes.
 func (s *slowPath) throws() masm.Label {
@@ -438,8 +438,24 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 		c.stack = c.stack[:len(c.stack)+1]
 	}
 	o, k := c.allocP(), cacheOff(in.b)
-	proto, done := a.NewLabel(), a.NewLabel()
-	c.object(o, e, s)
+	proto, done, prim, inherited := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	if e.inMem() && !e.num {
+		b, off := c.address(e, o)
+		a.BrMem8Imm(masm.NE, b, off+offK, int32(KindObject), prim)
+		c.outOfLine(func() {
+			// a string's method (see getPrimitiveField)
+			a.Bind(prim)
+			a.BrMem8Imm(masm.NE, b, off+offK, int32(KindString), s.label())
+			a.MovImm(jT0, uint64(uintptr(unsafe.Pointer(primitiveShape))))
+			a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheShape, s.label())
+			a.Ld64(jT0, jState, offRealm)
+			a.Ld64(jT0, jT0, offRealmStringProto)
+			a.Jmp(inherited)
+		})
+		a.Ld64(o, b, off+offP)
+	} else {
+		a.Jmp(s.label())
+	}
 	a.Ld64(jT1, o, offObjShape)
 	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, s.label())
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, proto)
@@ -451,6 +467,7 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	c.outOfLine(func() {
 		a.Bind(proto)
 		a.Ld64(jT0, o, offObjProto)
+		a.Bind(inherited)
 		a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheProto, s.label())
 		a.Ld32(jT0, jState, offProtoEpoch)
 		a.Ld32(jT1, jCaches, k+offCacheEpoch)
@@ -555,23 +572,7 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 		v = c.pop()
 	}
 	key, e := c.pop(), c.pop()
-	i := jT1
-	switch {
-	case key.how == inInt:
-		i = masm.R(key.reg)
-	case key.how == isConst && key.num:
-		n := key.val.n
-		if n != math.Trunc(n) || n < 0 || n > 1<<30 {
-			a.Jmp(s.label())
-			n = 0
-		}
-		a.MovImm(jT1, uint64(n))
-	default:
-		f := c.float(key, s)
-		a.TruncF(jT1, f, s.label())
-		a.CvtF(jF1, jT1)
-		a.BrF(masm.FNE, jF1, f, s.label())
-	}
+	i := c.index(key, s)
 	o := c.allocP()
 	c.object(o, e, s)
 	a.Ld16(jT0, o, offObjFlags)
@@ -594,32 +595,61 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 // ---------------------------------------------------------------------------
 // calls
 
-// away stores the frame's state for a call.
-func (c *jitCompiler) away(pc int) (back masm.Label) {
+// away stores the frame's state for a call, except for the stack of height
+// sp.
+func (c *jitCompiler) away(pc, sp int) (back masm.Label) {
 	a := c.a
-	c.flush()
 	back = a.NewLabel()
 	a.St64Imm(jFrame, offFramePC, int32(pc))
-	a.St64Imm(jFrame, offFrameSP, int32(len(c.stack)))
+	a.St64Imm(jFrame, offFrameSP, int32(sp))
 	a.LeaLabel(jT0, back)
 	a.St64(jFrame, offFrameRet, jT0)
 	return back
 }
 
 func (c *jitCompiler) call(pc int, in *instr) {
-	a := c.a
-	back := c.away(pc)
+	if c.seen != nil && c.seen[pc] > seenOther && c.intrinsic(pc, in, intrinsic(c.seen[pc])) {
+		return
+	}
+	c.flush()
 	base := len(c.stack) - int(in.a) - 2
-	a.MovImm(jT0, uint64(in.a))
+	c.jumpToCall(pc, int(in.a), base)
+	c.storeReturned(base)
+	c.returned(base)
+}
+
+// jumpToCall emits a call: the function is entry base+1 of the stack.
+func (c *jitCompiler) jumpToCall(pc, argc, base int) {
+	a := c.a
+	back := c.away(pc, base+2+argc)
+	a.MovImm(jT0, uint64(argc))
 	a.AddImm(jT1, jBase, c.slotOff(base))
 	a.JmpAbs(jitStubs.call)
 	a.Bind(back)
-	c.returned(base)
+}
+
+// slowCall is slow for a call: if it is not of the function that the code is
+// for, or not with values that it can do, it is an ordinary call.
+func (c *jitCompiler) slowCall(pc int) *slowPath {
+	s := c.slow(pc)
+	s.call = true
+	return s
+}
+
+// callAnyway emits the code of a slowCall.
+func (c *jitCompiler) callAnyway(s *slowPath) {
+	argc := int(c.fc.code[s.pc].a)
+	base := len(s.stack) - argc - 2
+	c.flushAs(s.stack, s.locals)
+	c.jumpToCall(s.pc, argc, base)
+	c.storeReturned(base)
+	c.a.Jmp(c.entry[s.pc+1]) // (where stepOp goes on too)
 }
 
 func (c *jitCompiler) construct(pc int, in *instr) {
 	a := c.a
-	back := c.away(pc)
+	c.flush()
+	back := c.away(pc, len(c.stack))
 	base := len(c.stack) - int(in.a) - 1
 	a.St32Imm(jState, offJitReason, exitOp)
 	a.Leave(offJitLR)
@@ -628,16 +658,21 @@ func (c *jitCompiler) construct(pc int, in *instr) {
 	done := a.NewLabel()
 	a.And32Imm(jT3, jT2, 0xff)
 	a.Br32Imm(masm.NE, jT3, int32(KindObject), done)
-	c.returned(base)
+	c.storeReturned(base)
 	a.Bind(done)
+	c.returned(base)
 }
 
-// returned stores what a call returned as entry base.
-func (c *jitCompiler) returned(base int) {
+// storeReturned stores what a call returned as entry base.
+func (c *jitCompiler) storeReturned(base int) {
 	a, off := c.a, c.slotOff(base)
 	a.St64(jBase, off+offN, jT1)
 	a.St64(jBase, off+offK, jT2)
 	c.storePointer(jBase, off+offP, true, barrierCheck)
+}
+
+// returned is for after a call whose result is entry base.
+func (c *jitCompiler) returned(base int) {
 	c.stack = append(c.stack[:base], entry{})
 	c.dropFloats()
 	c.resumes = true

@@ -12,9 +12,10 @@ import (
 // arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
 // objects, globals and Object.prototype.toString; classes.js matches character
 // classes, negated ones too, with the case ignored; numbers.js does all
-// operations on numbers, where compiled code and shortcuts have their limits.
+// operations on numbers, where compiled code and shortcuts have their limits;
+// intrinsics.js calls the builtins that compiled code does itself.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "numbers"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "numbers", "intrinsics"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

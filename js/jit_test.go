@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-var fuzzPrograms = flag.Int("programs", 30, "how many random programs TestCompiledLikeInterpreted runs")
+var (
+	fuzzPrograms = flag.Int("programs", 30, "how many random programs TestCompiledLikeInterpreted runs")
+	fuzzFirst    = flag.Int("first", 0, "the number of the first of them")
+)
 
 // TestCompiledLikeInterpreted runs random programs interpreted and compiled,
 // from the first call on and later, with the collector at work.
@@ -31,7 +34,7 @@ func TestCompiledLikeInterpreted(t *testing.T) {
 		}
 		return r.toString(v).String()
 	}
-	for seed := range *fuzzPrograms {
+	for seed := *fuzzFirst; seed < *fuzzFirst+*fuzzPrograms; seed++ {
 		src := randomProgram(uint64(seed))
 		limit = 100 * time.Millisecond
 		want := run(src, true)
@@ -93,6 +96,9 @@ func randomProgram(seed uint64) string {
 function note(v) { if (log.length < 400) log.push(typeof v === 'object' && v ? JSON.stringify(v, function (k, x) { return typeof x === 'function' ? 'f' : x === undefined ? 'u' : typeof x === 'number' && !isFinite(x) ? String(x) : typeof x === 'bigint' ? x + 'n' : x; }) : Object.is(v, -0) ? '-0' : String(v).slice(0, 99)); }
 function calm(v) { return typeof v === 'string' && v.length > 50 ? 's' : v; } // (they double)
 function calmAll() { g0 = calm(g0); g1 = calm(g1); l0 = calm(l0); for (var i = 0; i < 9; i++) g2[i] = calm(g2[i]); for (var k in g3) g3[k] = calm(g3[k]); }
+var list = [], dict = {}; for (var i = 0; i < 45; i++) dict['k' + i] = i;
+function who(a, b) { 'use strict'; return typeof this + typeof a + typeof b + arguments.length; }
+function loose(a) { return typeof this + (this === globalThis) + arguments.length; }
 function Point(x, y) { this.x = x; this.y = y; }
 Point.prototype.sum = function () { return this.x + this.y; };
 Point.prototype.kind = 'point';
@@ -269,7 +275,7 @@ func (p *programmer) expr(n int) string {
 		}
 		return p.pick("0", "1", "-1", "2", "7", "0.5", "-0", "1e10", "4294967296", "2147483647", "NaN", "Infinity", "'s'", "'10'", "''", "true", "false", "null", "undefined", "l1", "g3", "g2", "10n")
 	}
-	switch p.IntN(22) {
+	switch p.IntN(28) {
 	case 0:
 		return p.pick("-", "+", "~", "!", "!!", "typeof ", "void ") + p.expr(n-1)
 	case 1:
@@ -289,7 +295,19 @@ func (p *programmer) expr(n int) string {
 	case 8:
 		return "(" + p.assign() + ")"
 	case 9:
-		return p.pick("Math.floor", "Math.abs", "Math.max", "String", "Number", "Math.round") + "(" + p.expr(n-1) + ")"
+		return p.pick("Math.floor", "Math.abs", "Math.max", "String", "Number", "Math.round", "Math.sqrt", "Math.trunc", "Math.ceil", "Math.sin", "isNaN", "Number.isFinite", "Number.isNaN") + "(" + p.expr(n-1) + ")"
+	case 14:
+		return p.pick("Math.max", "Math.min", "Math.pow", "Math.atan2") + "(" + p.expr(n-1) + ", " + p.expr(n-1) + ")"
+	case 15:
+		return p.pick("'abcdefghi'", "'\\u20acuro\\ud83d'", "String(g1)", "(g0 + 'xyz')") + ".charCodeAt(" + p.expr(n-1) + ")"
+	case 16:
+		return "list.push(calm(" + p.expr(n-1) + "))"
+	case 17:
+		return p.pick("who.call(", "loose.call(") + p.expr(n-1) + ", " + p.expr(n-1) + ")"
+	case 18:
+		return p.pick("who", "loose", "Math.max", "''.concat") + ".apply(" + p.expr(n-1) + ", [" + p.expr(n-1) + ", " + p.expr(n-1) + "])"
+	case 19:
+		return p.pick("dict.k7", "dict.k40", "dict.none", "dict.toString", "(delete dict.k7)", "(dict.k7 = 1)", "(dict.none = 2)", "(delete dict.none)", "(dict.k40 = "+p.pick(p.vars...)+")")
 	case 10:
 		if p.IntN(4) == 0 { // (no values in it that are arrays: they would double)
 			return "[typeof " + p.expr(n-1) + ", +(" + p.expr(n-1) + " < 1)]"

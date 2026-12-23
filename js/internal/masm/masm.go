@@ -57,6 +57,15 @@ func (c FCond) Not() FCond { return c ^ 1 }
 // Not returns the opposite of c.
 func (c Cond) Not() Cond { return c ^ 1 }
 
+// Rounding is how RoundF rounds.
+type Rounding uint8
+
+const (
+	Floor Rounding = iota
+	Ceil
+	Truncate
+)
+
 // Label is a place in the code, bound at most once.
 type Label int32
 

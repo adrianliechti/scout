@@ -11,7 +11,8 @@ import (
 // the receiver's shape to match; for properties found on the prototype
 // chain (holder != nil) the receiver's [[Prototype]] and the runtime's
 // prototype epoch must match as well (any change to an object on a cached
-// chain bumps the epoch, see protoChanged).
+// chain bumps the epoch, see protoChanged). An object in dictionary mode
+// gets another shape when what caches know of it changes (dictChanged).
 type propCache struct {
 	shape  *Shape
 	holder *Object
@@ -270,6 +271,9 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fn := stack[base+1]
 			if fn.k != KindObject || fn.obj().flags&objCallable == 0 {
 				r.throwNotFunction(fn, in.b, fr.code.consts)
+			}
+			if nf, ok := fn.obj().internal.(*nativeFunc); ok && nf.intr != 0 {
+				fr.inst.noteCall(fr.code, fr.pc, nf.intr)
 			}
 			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
 			for i := base + 1; i < sp; i++ {
@@ -530,9 +534,10 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // property access helpers
 
 func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
-	if o.exotic == nil && !o.shape.dict && !key.isIndex() {
+	if o.exotic == nil && !key.isIndex() && o.shape.cacheable() {
 		if i := o.shape.find(key); i >= 0 {
 			if o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+				o.shape.ownCached = o.shape.dict
 				c.shape = o.shape
 				c.idx = int32(i)
 				c.holder = nil
@@ -540,6 +545,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				return o.slots[i]
 			}
 		} else if p, i := r.protoLookup(o, key); p != nil {
+			o.shape.missCached = o.shape.dict
 			c.shape = o.shape
 			c.holder = p
 			c.proto = o.proto
@@ -680,10 +686,11 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return
 	}
-	if o.exotic == nil && !o.shape.dict && !key.isIndex() && !(o.class == classArray && key == atomLength) {
+	if o.exotic == nil && !key.isIndex() && o.shape.cacheable() && !(o.class == classArray && key == atomLength) {
 		s := o.shape
 		if i := s.find(key); i >= 0 {
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable {
+				s.ownCached = s.dict
 				o.slots[i] = v
 				c.shape = s
 				c.idx = int32(i)
@@ -691,7 +698,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 				c.next = nil
 				return
 			}
-		} else if o.flags&objExtensible != 0 {
+		} else if o.flags&objExtensible != 0 && !s.dict {
 			p, i := r.protoLookup(o, key)
 			switch {
 			case p != nil && p.slots[i].k == kindAccessor:

@@ -3,6 +3,7 @@
 package js
 
 import (
+	"slices"
 	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -48,6 +49,11 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		j.base, j.frame, j.target = base, fr, fr.code.jit.Load().base+uintptr(at)
 		masm.Call(unsafe.Pointer(r), jitStubs.enter)
 		fr = r.frames[len(r.frames)-1]
+		for j.reason == exitMath {
+			j.frame, j.x = fr, intrinsic(j.math).compute(j.x, j.y)
+			masm.Call(unsafe.Pointer(r), jitStubs.enter)
+			fr = r.frames[len(r.frames)-1]
+		}
 		switch j.reason {
 		case exitOp:
 			in := &fr.code.code[fr.pc]
@@ -105,14 +111,49 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
+	this, args := fr.stack[base], fr.stack[base+2:fr.sp]
 	c, ok := f.internal.(*closure)
-	if !ok || c.realm != r.realm || c.code.isGen || c.code.isAsync {
+	if !ok {
+		nf, ok := f.internal.(*nativeFunc)
+		if !ok || nf.intr == 0 || nf.realm != r.realm {
+			return false
+		}
+		if fr.inst.noteCall(fr.code, fr.pc, nf.intr) {
+			fr.inst.news = true
+		} else if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
+			r.jitCompile(fr)
+		}
+		// f.call(this, ...) and f.apply(this, args) are calls of f
+		if nf.intr != intrCall && nf.intr != intrApply || this.k != KindObject ||
+			this.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+			return false
+		}
+		f = this.obj()
+		if c, ok = f.internal.(*closure); !ok {
+			return false
+		}
+		if nf.intr == intrCall {
+			this, args = arg(args, 0), args[min(1, len(args)):]
+		} else if list := arg(args, 1); list.IsNullish() {
+			this, args = arg(args, 0), nil
+		} else {
+			if list.k != KindObject || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().exotic != nil {
+				return false
+			}
+			this, args = arg(args, 0), slices.Clone(list.obj().arr)
+			for _, v := range args {
+				if v.k == kindEmpty {
+					return false
+				}
+			}
+		}
+	}
+	if c.realm != r.realm || c.code.isGen || c.code.isAsync {
 		return false
 	}
 	if r.interrupted.Load() {
 		r.checkInterrupt()
 	}
-	this := fr.stack[base]
 	if !c.code.strict && !c.code.isArrow && this.k != KindObject {
 		if this.IsNullish() {
 			this = r.globalThis()
@@ -120,7 +161,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			this = objVal(r.toObject(this))
 		}
 	}
-	r.jitPush(r.newPooledFrame(f, c, this, fr.stack[base+2:fr.sp], nil))
+	r.jitPush(r.newPooledFrame(f, c, this, args, nil))
 	return true
 }
 

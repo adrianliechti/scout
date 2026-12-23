@@ -3,6 +3,8 @@ package masm
 import (
 	"encoding/binary"
 	"math"
+
+	"golang.org/x/sys/cpu"
 )
 
 // Supported says that there is an assembler for this architecture.
@@ -443,6 +445,15 @@ func (a *Asm) MulF(d, s, t F) { a.farith(0x59, d, s, t) }
 func (a *Asm) DivF(d, s, t F) { a.farith(0x5e, d, s, t) }
 
 func (a *Asm) SqrtF(d, s F) { a.rr(0xf2, false, uint8(d), uint8(s), 0x0f, 0x51) }
+
+// CanRound says that this processor has RoundF.
+var CanRound = cpu.X86.HasSSE41
+
+// RoundF sets d to s rounded to an integer.
+func (a *Asm) RoundF(d, s F, how Rounding) {
+	a.rr(0x66, false, uint8(d), uint8(s), 0x0f, 0x3a, 0x0b)
+	a.b = append(a.b, [...]byte{Floor: 9, Ceil: 10, Truncate: 11}[how])
+}
 
 func (a *Asm) NegF(d, s F) {
 	a.MovImm(tmp, 1<<63)

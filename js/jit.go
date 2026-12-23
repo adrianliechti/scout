@@ -1,6 +1,7 @@
 package js
 
 import (
+	"math"
 	"os"
 	"sync/atomic"
 	"unsafe"
@@ -17,8 +18,8 @@ import (
 // performs a single instruction (stepOp), goes on from there, and it can be
 // entered at every instruction that something jumps to. It does what is
 // quick itself: arithmetic of numbers, branches, properties that an inline
-// cache has, elements of arrays, calls of compiled functions. For the rest
-// it leaves (exitOp).
+// cache has, elements of arrays, calls of compiled functions and of some
+// builtins (jit_intrinsics.go). For the rest it leaves (exitOp).
 //
 // It has no stack of its own. A call from compiled code to compiled code
 // pushes a frame (Runtime.frames) and jumps; a return jumps to where the
@@ -30,7 +31,7 @@ import (
 // # The garbage collector
 //
 // Go does not preempt code that it does not know, so no phase of a
-// collection begins or ends while compiled code runs. Every so many loops
+// collection begins or ends while compiled code runs. Every so often
 // it leaves for a moment to let that happen (jitFuel). A pointer in a
 // machine register is safe for as long: what it points to cannot be freed
 // before the phase that is running ends. Where compiled code stores a
@@ -51,7 +52,7 @@ const (
 	// jitMaxCode is the number of instructions up to which functions are
 	// compiled.
 	jitMaxCode = 20000
-	// jitFuel is how many loop iterations compiled code runs for before it
+	// jitFuel is how many loop iterations and calls compiled code does before it
 	// lets Go's scheduler and Interrupt in.
 	jitFuel = 5000
 	// jitRetries is how often a function is compiled again.
@@ -68,6 +69,8 @@ type jitState struct {
 	fuel    int32
 	reason  int32   // why the code left: exit*
 	ret     Value   // exitReturn: the value returned
+	math    int32   // exitMath: the function, for x and perhaps y
+	x, y    float64 // and x is what it returns, to target
 	barrier uint32  // whether the collector marks, while compiled code runs
 	flag    *uint32 // what barrier is a copy of
 	shade   uintptr // Go's write barrier
@@ -88,6 +91,7 @@ const (
 	exitReturn        // the function returned jitState.ret
 	exitFuel          // jitFuel ran out; frame.pc is next
 	exitInterp        // what the code expected does not hold; frame.pc is next
+	exitMath          // Go is to compute a function of numbers
 )
 
 // jitted is what a funcCode has of its machine code.
@@ -153,12 +157,64 @@ func (r *Runtime) jitLoop(fr *frame, pc int) bool {
 	return jc != nil && jc.entry[pc] >= 0 && !r.jit.off && Trace == nil
 }
 
+// What codeInst.seen has of an instruction: seenOther, or the intrinsic that
+// a call called.
+const seenOther = 1
+
 // note remembers that the instruction at pc was not given numbers.
 func (ci *codeInst) note(fc *funcCode, pc int) {
 	if ci.seen == nil {
 		ci.seen = make([]uint8, len(fc.code))
 	}
-	ci.seen[pc] = 1
+	ci.seen[pc] = seenOther
+}
+
+// noteCall remembers that the instruction at pc called the builtin function
+// id. It reports whether that is news.
+func (ci *codeInst) noteCall(fc *funcCode, pc int, id intrinsic) bool {
+	if ci.seen == nil {
+		ci.seen = make([]uint8, len(fc.code))
+	}
+	switch ci.seen[pc] {
+	case uint8(id), seenOther:
+		return false
+	case 0:
+		ci.seen[pc] = uint8(id)
+	default:
+		ci.seen[pc] = seenOther
+	}
+	return true
+}
+
+// An intrinsic is a builtin function that the compiler knows.
+type intrinsic uint8
+
+const (
+	intrCharCodeAt intrinsic = iota + 2 // (see seenOther)
+	intrPush
+	intrIsNaN
+	intrIsFinite
+	intrMax
+	intrMin
+	intrPow
+	intrAtan2
+	intrCall
+	intrApply
+	intrMath // and up: those of mathFuncs
+)
+
+// intrinsicFunc marks f, a builtin function, as id.
+func intrinsicFunc(f *Object, id intrinsic) { f.internal.(*nativeFunc).intr = id }
+
+// compute returns what the function id of numbers returns.
+func (id intrinsic) compute(x, y float64) float64 {
+	switch id {
+	case intrPow:
+		return jsPow(x, y)
+	case intrAtan2:
+		return math.Atan2(x, y)
+	}
+	return mathFuncs[id-intrMath].fn(x)
 }
 
 // Offsets of what compiled code reads and writes.
@@ -186,15 +242,19 @@ const (
 	offJitShade   = offJit + int32(unsafe.Offsetof(jitState{}.shade))
 	offJitLR      = offJit + int32(unsafe.Offsetof(jitState{}.lr))
 	offJitLR2     = offJit + int32(unsafe.Offsetof(jitState{}.lr2))
+	offJitMath    = offJit + int32(unsafe.Offsetof(jitState{}.math))
+	offJitX       = offJit + int32(unsafe.Offsetof(jitState{}.x))
+	offJitY       = offJit + int32(unsafe.Offsetof(jitState{}.y))
 	offJitFloats  = offJit + int32(unsafe.Offsetof(jitState{}.floats))
 
-	offRealmThis   = int32(unsafe.Offsetof(realm{}.thisValue))
-	offRealmGlobal = int32(unsafe.Offsetof(realm{}.global))
-	offRealmSites  = int32(unsafe.Offsetof(realm{}.globalSites))
-	offSiteKey     = int32(unsafe.Offsetof(globalSite{}.key))
-	offSiteIdx     = int32(unsafe.Offsetof(globalSite{}.idx))
-	offSiteLex     = int32(unsafe.Offsetof(globalSite{}.lex))
-	offLexV        = int32(unsafe.Offsetof(globalLexBinding{}.v))
+	offRealmThis        = int32(unsafe.Offsetof(realm{}.thisValue))
+	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
+	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
+	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
+	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
+	offSiteIdx          = int32(unsafe.Offsetof(globalSite{}.idx))
+	offSiteLex          = int32(unsafe.Offsetof(globalSite{}.lex))
+	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
 
 	offFrameFn        = int32(unsafe.Offsetof(frame{}.fnObj))
 	offFrameClo       = int32(unsafe.Offsetof(frame{}.clo))
@@ -248,14 +308,19 @@ const (
 	offEntryKey     = int32(unsafe.Offsetof(shapeEntry{}.key))
 	entrySize       = int32(unsafe.Sizeof(shapeEntry{}))
 
-	offStringN = int32(unsafe.Offsetof(String{}.n))
+	offStringN    = int32(unsafe.Offsetof(String{}.n))
+	offStringA    = int32(unsafe.Offsetof(String{}.a))
+	offStringU    = int32(unsafe.Offsetof(String{}.u))
+	offStringRope = int32(unsafe.Offsetof(String{}.rope))
+
+	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
 
 	offTryPC = int32(unsafe.Offsetof(tryEntry{}.pc))
 	offTrySP = int32(unsafe.Offsetof(tryEntry{}.sp))
 )
 
-// closureType is the type word of an interface that holds a *closure.
-var closureType = func() uintptr {
-	var x any = (*closure)(nil)
-	return *(*uintptr)(unsafe.Pointer(&x))
-}()
+// closureType and nativeFuncType are the type words of interfaces that hold
+// a *closure or a *nativeFunc.
+var closureType, nativeFuncType = typeWord((*closure)(nil)), typeWord((*nativeFunc)(nil))
+
+func typeWord(x any) uintptr { return *(*uintptr)(unsafe.Pointer(&x)) }

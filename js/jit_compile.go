@@ -78,6 +78,7 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 		return false
 	}
 	fc.jitTries.Add(1)
+	fr.inst.news = false
 	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: fr.inst.seen}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
@@ -378,6 +379,7 @@ func (c *jitCompiler) resume(pc int) {
 				a.TruncF(r, jF0, c.interp)
 				a.Mov32(r, r)
 			case inBool:
+				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindBool), c.interp)
 				a.LdF(jF0, jBase, off+offN)
 				a.TruncF(masm.R(e.reg), jF0, c.interp)
 			case inMemory:
@@ -836,13 +838,13 @@ type slowPath struct {
 	locals  []local
 	l       masm.Label
 	used    bool
-	generic bool       // the instruction is known not to get numbers always
-	next    masm.Label // where to go on in this function instead (-1)
+	generic bool // the instruction is known not to get numbers always
+	call    bool // it is a call, which goes ahead for whatever function
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
 	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
-		generic: c.seen != nil && c.seen[pc] != 0}
+		generic: c.noted(pc)}
 }
 
 // label is where to branch to leave.
@@ -853,15 +855,18 @@ func (s *slowPath) label() masm.Label {
 		s.c.resumes = true
 		s.c.outOfLine(func() {
 			s.c.a.Bind(s.l)
+			if s.call {
+				s.c.callAnyway(s)
+				return
+			}
 			s.c.leave(s.pc, s.stack, s.locals)
 		})
 	}
 	return s.l
 }
 
-// leave has stepOp perform the instruction at pc.
-func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
-	a := c.a
+// flushAs is flushEntries with what was known of the locals.
+func (c *jitCompiler) flushAs(stack []entry, locals []local) {
 	now := c.locals
 	c.locals = locals
 	for i := range locals {
@@ -869,6 +874,12 @@ func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
 	}
 	c.flushEntries(stack)
 	c.locals = now
+}
+
+// leave has stepOp perform the instruction at pc.
+func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
+	a := c.a
+	c.flushAs(stack, locals)
 	a.St64Imm(jFrame, offFramePC, int32(pc))
 	a.St64Imm(jFrame, offFrameSP, int32(len(stack)))
 	a.St32Imm(jState, offJitReason, exitOp)

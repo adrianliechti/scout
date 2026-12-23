@@ -183,6 +183,7 @@ type codeInst struct {
 	// code, seen has what the compiler should know of each instruction.
 	calls, loops uint32
 	seen         []uint8
+	news         bool // seen has calls that the machine code does not know
 }
 
 // newCodeInst creates an instance; its caches are allocated when the code
