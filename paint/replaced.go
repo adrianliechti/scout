@@ -170,7 +170,7 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 	if fx <= 2 && fy <= 2 {
 		// the whole image mapped onto dr, of which only the visible
 		// pixels are computed: the same pixels whatever part is painted
-		draw.ApproxBiLinear.Scale(dst.SubImage(vis).(*image.RGBA), dr, img, sb, draw.Over, opts)
+		scaleBilinear(dst, vis, dr, img, uint32(math.Round(p.alpha*255)), false)
 		return
 	}
 	if im := p.scaledImage(img, dr.Dx(), dr.Dy(), still); im != nil {
@@ -206,7 +206,7 @@ func (p *painter) glow(dst, img *image.RGBA, r image.Rectangle) {
 	at := img.Rect.Min.Add(vis.Min.Sub(r.Min))
 	if r.Size() != img.Rect.Size() {
 		im := image.NewRGBA(vis)
-		draw.ApproxBiLinear.Scale(im, r, img, img.Rect, draw.Src, nil)
+		scaleBilinear(im, vis, r, img, 255, true)
 		img, at = im, vis.Min
 	}
 	alpha := uint32(math.Round(p.alpha * 255))

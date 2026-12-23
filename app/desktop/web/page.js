@@ -309,7 +309,7 @@ export class Page {
       }
       Object.assign(canvas.style, {
         left: u.Left + 'px', top: u.Top + 'px',
-        width: u.Size.X / f.Scale + 'px', height: u.Size.Y / f.Scale + 'px',
+        width: (u.W ?? u.Size.X / f.Scale) + 'px', height: (u.H ?? u.Size.Y / f.Scale) + 'px',
       });
       const { Min, Max } = u.Area;
       const w = Max.X - Min.X, h = Max.Y - Min.Y;

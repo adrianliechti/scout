@@ -266,6 +266,9 @@ func (g *glContext) endFrame() {
 	g.surface.changed()
 	if n := g.surface.node; g.c.isConnected(n) { // (others aren't shown, and keep what they have)
 		g.EndFrame()
+		if g.watched {
+			g.Start()
+		}
 	} else {
 		g.Unchanged()
 	}

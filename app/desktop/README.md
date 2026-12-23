@@ -287,6 +287,9 @@ gets a go-shell `Renderer` of its own, which it gives back when it closes.
 content to ordered go-shell image layers. Only changed rectangles need
 pixels. Scrolling moves retained images. Core Animation presents IOSurfaces
 on macOS and DirectComposition presents Direct3D 11 surfaces on Windows.
+A canvas that changes in every frame, such as a WebGL scene, gets a layer
+with its bitmap at its own size, which the system scales to the canvas's
+size on the display.
 
 [`media.go`](media.go) plays the pages' audio and video. Each tab's view
 is its page's `browser.MediaHost`: a player becomes a go-shell `Video`,

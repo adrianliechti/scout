@@ -41,6 +41,7 @@ type sticky struct {
 type update struct {
 	browser.TileRef
 	Left, Top float64         // CSS px within the layer
+	W, H      float64         `json:",omitzero"` // CSS px the canvas is scaled to, unless its pixels are device px
 	Size      image.Point     // canvas dimensions, device px
 	Area      image.Rectangle // patch within the canvas, device px
 }
@@ -64,6 +65,12 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 	header.Drops = f.Drops
 	for _, l := range f.Layers {
 		node := layer{ID: l.ID, Kind: l.Kind}
+		if l.Kind == browser.CanvasLayer { // (it moves like one of these)
+			node.Kind = browser.DocumentLayer
+			if l.Fixed {
+				node.Kind = browser.FixedLayer
+			}
+		}
 		if l.Kind == browser.StickyLayer {
 			c := l.Sticky
 			node.Sticky = &sticky{Rect: c.Rect, Container: c.Container, Width: c.Width, Height: c.Height}
@@ -88,7 +95,7 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 		add(update{TileRef: t.TileRef, Left: left, Top: top, Size: t.Size}, t.Image)
 	}
 	for _, c := range f.Contents {
-		u := update{TileRef: browser.TileRef{Layer: c.Layer}, Left: c.X, Top: c.Y}
+		u := update{TileRef: browser.TileRef{Layer: c.Layer}, Left: c.X, Top: c.Y, W: c.W, H: c.H}
 		if c.Image != nil {
 			u.Size = c.Image.Bounds().Size()
 		}
@@ -123,7 +130,7 @@ func appendPixels(dst []byte, src *image.RGBA) []byte {
 			a := int(dst[j+3])
 			if a != 255 && a != 0 {
 				for k := range 3 {
-					dst[j+k] = byte((255*int(dst[j+k]) + a/2) / a)
+					dst[j+k] = byte(min(255, (255*int(dst[j+k])+a/2)/a)) // (a WebGL canvas may have more color than alpha)
 				}
 			}
 		}

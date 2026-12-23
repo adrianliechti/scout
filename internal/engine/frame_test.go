@@ -73,4 +73,26 @@ func TestFrame(t *testing.T) {
 	if !bytes.Equal(pixels, []byte{128, 0, 0, 128, 0, 10, 0, 255, 0, 0, 254, 255}) {
 		t.Fatalf("unexpected RGBA: %v", pixels)
 	}
+
+	// Canvases move like the document or a fixed layer, and are scaled.
+	// Their colors may be greater than their alpha.
+	fixed.SetRGBA(0, 0, color.RGBA{R: 200, G: 50, A: 100})
+	packet, err = EncodeFrame(browser.CompositorFrame{
+		LayersChanged: true, Scale: 2,
+		Layers:   []browser.CompositorLayer{{ID: 1, Kind: browser.CanvasLayer}, {ID: 2, Kind: browser.CanvasLayer, Fixed: true}},
+		Contents: []browser.LayerContent{{Layer: 1, X: 4, Y: 6, W: 30, H: 20, Image: fixed}},
+	}, s, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, pixels = decodeFrame(t, packet)
+	if got.Layers[0].Kind != browser.DocumentLayer || got.Layers[1].Kind != browser.FixedLayer {
+		t.Fatalf("wrong layers: %+v", got.Layers)
+	}
+	if u := got.Updates[0]; u.Left != 4 || u.Top != 6 || u.W != 30 || u.H != 20 || u.Size != image.Pt(1, 1) {
+		t.Fatalf("wrong canvas: %+v", u)
+	}
+	if !bytes.Equal(pixels, []byte{255, 128, 0, 100}) {
+		t.Fatalf("unexpected RGBA: %v", pixels)
+	}
 }

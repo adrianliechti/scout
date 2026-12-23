@@ -960,7 +960,7 @@ func (t *Tab) paint() {
 		scale, visual := max(t.size.scale, t.render), t.visual
 		t.mu.Unlock()
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Full: full, Before: t.applyScroll, Window: t.window, Visual: visual})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: t.applyScroll, Window: t.window, Visual: visual})
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}

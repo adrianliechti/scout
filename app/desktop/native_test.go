@@ -237,3 +237,43 @@ func TestNativeFallback(t *testing.T) {
 		return
 	}
 }
+
+// A canvas's bitmap is scaled by the shell to where the canvas is.
+func TestNativeCanvas(t *testing.T) {
+	s := new(recordingSurface)
+	n := nativePage{surface: s}
+	n.viewport(input{Type: "open", Width: 320, Height: 200, Ratio: 2})
+	bitmap, tile := image.NewRGBA(image.Rect(0, 0, 100, 50)), image.NewRGBA(image.Rect(0, 0, 16, 16))
+	show := func(f browser.CompositorFrame) {
+		t.Helper()
+		n.apply(f, engine.ScrollState{})
+		if err := n.present(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	content := []browser.LayerContent{{Layer: 4, X: 10, Y: 300, W: 160, H: 90, Image: bitmap}}
+	show(browser.CompositorFrame{
+		Reset: true, LayersChanged: true, TileSize: 512, Scale: 2, Height: 2000,
+		Layers:   []browser.CompositorLayer{{ID: 1}, {ID: 4, Kind: browser.CanvasLayer}, {ID: 2}},
+		Tiles:    []browser.TileUpdate{{TileRef: browser.TileRef{Layer: 1}, Size: tile.Rect.Size(), Image: tile}, {TileRef: browser.TileRef{Layer: 2}, Size: tile.Rect.Size(), Image: tile}},
+		Contents: content,
+	})
+	check := func(what string, y, updates int) {
+		t.Helper()
+		if len(s.layers) != 3 {
+			t.Fatalf("%s: %d layers", what, len(s.layers))
+		}
+		if l := s.layers[1]; l.Size != image.Pt(100, 50) || l.Bounds != image.Rect(20, y, 340, y+180) || len(l.Updates) != updates {
+			t.Fatalf("%s: %+v", what, l)
+		}
+	}
+	check("shown", 600, 1)
+	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 100}})
+	show(browser.CompositorFrame{Scale: 2})
+	check("scrolled", 400, 0)
+	show(browser.CompositorFrame{Scale: 2, Contents: content})
+	check("drawn", 400, 1)
+	show(browser.CompositorFrame{LayersChanged: true, Scale: 2, Contents: content,
+		Layers: []browser.CompositorLayer{{ID: 1}, {ID: 4, Kind: browser.CanvasLayer, Fixed: true}, {ID: 2}}})
+	check("fixed", 600, 1)
+}

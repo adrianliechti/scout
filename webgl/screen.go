@@ -141,6 +141,14 @@ func (c *Context) EndFrame() {
 	c.screen.shown = !c.Attrs.PreserveDrawingBuffer
 }
 
+// Start has the GPU draw what was asked for, so that Present waits less. (In
+// software that would only draw frames that nobody looks at.)
+func (c *Context) Start() {
+	if !c.info.Software {
+		c.drv.Flush()
+	}
+}
+
 // TakeFrame is EndFrame for one who keeps the frame: the next starts empty
 // in any case.
 func (c *Context) TakeFrame() {
