@@ -1,0 +1,38 @@
+self: number
+selfexpr: number
+selfexpr2: 5
+let: SyntaxError: Identifier 'c' has already been declared
+letblock: SyntaxError: Identifier 'c' has already been declared
+letouter: 3
+const: SyntaxError: Identifier 'c' has already been declared
+class: SyntaxError: Identifier 'c' has already been declared
+blockfn: SyntaxError: Identifier 'g' has already been declared
+topfn: number
+catch: 2
+for: SyntaxError: Identifier 'i' has already been declared
+forin: 5
+with: 2
+fnlet: SyntaxError: Identifier 'c' has already been declared
+annexlet: number
+annexvar: function
+evallet: SyntaxError: Identifier 'z' has already been declared
+evalletin: 1
+arrowparam: SyntaxError: Identifier 'a' has already been declared
+arrowargs: 5
+arrowargs2: function5
+arrowparamargs: SyntaxError: Identifier 'arguments' has already been declared
+nestedparam: SyntaxError: Identifier 'a' has already been declared
+paramfn: SyntaxError: Identifier 'a' has already been declared
+paramnew: 8
+paramarrow: 1,5
+paramlater: SyntaxError: Identifier 'b' has already been declared
+bodyvar: 2
+bodyvarkeep: 1
+outervar: 1
+outerfn: 2,1
+outerfnparam: 2,1
+delete: number,true,undefined
+gen: 7,8
+static: ReferenceError: r is not defined
+field: 2
+switchs: SyntaxError: Identifier 's' has already been declared

@@ -322,6 +322,17 @@ func (r *Runtime) yieldStarStep(it *iterRecord, mode int, received Value, async 
 // for-in (§14.7.5.9 EnumerateObjectProperties)
 
 type forInIterator struct {
+	// While obj has this shape, keys are what is left to visit, from pos on.
+	// (Compiled code goes on by itself then.) nil: slow has the state.
+	obj   *Object
+	shape *Shape
+	keys  []Value
+	pos   int
+	slow  *forInSlow
+}
+
+// forInSlow looks up the keys of any object as it goes.
+type forInSlow struct {
 	obj  *Object
 	keys []Atom
 	pos  int
@@ -337,14 +348,82 @@ type forInIterator struct {
 }
 
 func (r *Runtime) forInStart(v Value) Value {
-	it := &forInIterator{}
-	if !v.IsNullish() {
-		it.obj = r.toObject(v)
+	if v.IsNullish() {
+		return ptrVal(&forInIterator{slow: &forInSlow{}})
 	}
-	return ptrVal(it)
+	o := r.toObject(v)
+	if keys, ok := r.enumerated(o); ok {
+		return ptrVal(&forInIterator{obj: o, shape: o.shape, keys: keys})
+	}
+	return ptrVal(&forInIterator{slow: &forInSlow{obj: o}})
+}
+
+// enumerated returns the keys that for-in visits of o, if its shape tells.
+func (r *Runtime) enumerated(o *Object) ([]Value, bool) {
+	s := o.shape
+	if s.dict || s.hasIndex || o.isExotic() || len(o.arr) > 0 || o.class == classArray || r.filling != nil {
+		return nil, false
+	}
+	if !r.inheritsNoKeys(o) {
+		return nil, false
+	}
+	if s.enumerable == nil {
+		keys := make([]Value, 0, len(s.entries))
+		for i, e := range s.entries {
+			ent := r.atoms.entry(e.key)
+			if ent.hasIndex || o.slots[i].isLazy() {
+				return nil, false
+			}
+			if ent.sym == nil && e.flags&propEnumerable != 0 {
+				keys = append(keys, r.atoms.toValue(e.key))
+			}
+		}
+		s.enumerable = keys
+	}
+	return s.enumerable, true
+}
+
+// inheritsNoKeys reports whether for-in finds nothing in the prototypes of
+// o, and not until they change (Runtime.protoEpoch). The shared cache has the
+// answer for the objects of a shape.
+func (r *Runtime) inheritsNoKeys(o *Object) bool {
+	if sc := r.shared.Load(); sc != nil {
+		if e := sc.find(o.shape, sharedForIn); e != nil && e.proto == o.proto && e.epoch == r.protoEpoch {
+			return true
+		}
+	}
+	for p := o.proto; p != nil; p = p.proto {
+		if p.flags&objFastArray != 0 { // (its elements come and go unnoticed)
+			return false
+		}
+	}
+	if !noneEnumerable(o.proto) {
+		return false
+	}
+	r.markChain(o)
+	r.share(&propCache{shape: o.shape, proto: o.proto, epoch: r.protoEpoch}, sharedForIn)
+	return true
 }
 
 func (r *Runtime) forInNext(it *forInIterator) (Value, bool) {
+	if it.slow != nil {
+		return r.forInSlowly(it.slow)
+	}
+	for ; it.pos < len(it.keys); it.pos++ {
+		k := it.keys[it.pos]
+		if it.obj.shape != it.shape { // it may be gone
+			slot := 0
+			if enumerable, _ := r.ownEnumerable(it.obj, r.toPropertyKey(k), &slot); !enumerable {
+				continue
+			}
+		}
+		it.pos++
+		return k, true
+	}
+	return Undefined, false
+}
+
+func (r *Runtime) forInSlowly(it *forInSlow) (Value, bool) {
 	for it.obj != nil {
 		if !it.started {
 			it.started = true
@@ -391,7 +470,7 @@ func (r *Runtime) forInNext(it *forInIterator) (Value, bool) {
 }
 
 // seen reports whether an object before the one enumerated has the key k.
-func (it *forInIterator) seen(r *Runtime, k Atom) bool {
+func (it *forInSlow) seen(r *Runtime, k Atom) bool {
 	if it.visited == nil {
 		it.visited = map[Atom]bool{}
 	}

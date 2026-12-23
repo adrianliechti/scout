@@ -39,6 +39,7 @@ const (
 	OpHomeRaw
 	OpUninit
 	OpArgCount // arguments.length
+	OpGetArg   // arguments[key], A=1 mapped (the parameters are in their registers): key -> v
 
 	OpGetLoc    // A
 	OpPutLoc    // A: v ->
@@ -229,7 +230,7 @@ const (
 
 var opNames = [...]string{
 	"nop", "pop", "dup", "dup2", "swap", "rot3l", "rot3r", "insert2", "insert3", "insert4",
-	"undef", "null", "true", "false", "int", "const", "this_raw", "new_target_raw", "callee_raw", "home_raw", "uninit", "arg_count",
+	"undef", "null", "true", "false", "int", "const", "this_raw", "new_target_raw", "callee_raw", "home_raw", "uninit", "arg_count", "get_arg",
 	"get_loc", "put_loc", "set_loc", "get_loc_chk", "put_loc_chk",
 	"get_cell", "put_cell", "set_cell", "get_cell_chk", "put_cell_chk", "new_cell", "copy_cell",
 	"get_clo", "put_clo", "set_clo", "get_clo_chk", "put_clo_chk",
@@ -321,7 +322,7 @@ var opStack = [OpLast][2]int8{
 	OpNop: {0, 0}, OpPop: {1, 0}, OpDup: {1, 2}, OpDup2: {2, 4}, OpSwap: {2, 2}, OpRot3L: {3, 3}, OpRot3R: {3, 3},
 	OpInsert2: {2, 3}, OpInsert3: {3, 4}, OpInsert4: {4, 5},
 	OpUndef: {0, 1}, OpNull: {0, 1}, OpTrue: {0, 1}, OpFalse: {0, 1}, OpInt: {0, 1}, OpConst: {0, 1},
-	OpThisRaw: {0, 1}, OpNewTargetRaw: {0, 1}, OpCalleeRaw: {0, 1}, OpHomeRaw: {0, 1}, OpUninit: {0, 1}, OpArgCount: {0, 1},
+	OpThisRaw: {0, 1}, OpNewTargetRaw: {0, 1}, OpCalleeRaw: {0, 1}, OpHomeRaw: {0, 1}, OpUninit: {0, 1}, OpArgCount: {0, 1}, OpGetArg: {1, 1},
 	OpGetLoc: {0, 1}, OpPutLoc: {1, 0}, OpSetLoc: {1, 1}, OpGetLocChk: {0, 1}, OpPutLocChk: {1, 0},
 	OpGetCell: {0, 1}, OpPutCell: {1, 0}, OpSetCell: {1, 1}, OpGetCellChk: {0, 1}, OpPutCellChk: {1, 0},
 	OpNewCell: {0, 0}, OpCopyCell: {0, 0},

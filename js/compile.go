@@ -116,7 +116,7 @@ type evalScope struct {
 	allowSuperProp bool
 	allowSuperCall bool
 	inClassField   bool
-	inParams       bool // eval in the parameter list of a non-arrow function
+	inParams       bool // eval in a parameter list
 	hasVarObj      bool
 	funcScopeDepth int // depth of the caller's variable scope (-1 = global)
 }
@@ -299,6 +299,8 @@ type funcState struct {
 	strict  bool
 	isArrow bool
 	hasEval bool
+	// body is the scope of what the body declares, if it isn't in scope
+	body    *scope
 	kind    parser.FuncKind
 	isAsync bool
 	isGen   bool
@@ -366,8 +368,9 @@ type compiler struct {
 	// annexB: block-level function declarations hoisted to a var binding
 	// (Annex B.3.2)
 	annexB map[*parser.FuncDecl]bool
-	// argCounts are the reads of arguments.length that need no object
-	argCounts map[*parser.MemberExpr]bool
+	// argReads are the reads of arguments.length and arguments[i] that need
+	// no object
+	argReads map[*parser.MemberExpr]bool
 	// gnames collects the dynamic global atoms of shareable code (r == nil)
 	gnames map[Atom]bool
 	// bufs are the buffers of the functions finished, for further ones
@@ -876,12 +879,13 @@ func (fs *funcState) resolve(name string, sc *scope) resolution {
 		if s.withVar != nil {
 			res.dyn = append(res.dyn, s.withVar)
 		}
-		if v, ok := s.vars[name]; ok {
+		v, ok := s.vars[name]
+		if s.varObj != nil && (!ok || v.kind == vkFuncName) { // (its name is outside of the function)
+			res.dyn = append(res.dyn, s.varObj)
+		}
+		if ok {
 			res.v = v
 			return res
-		}
-		if s.varObj != nil {
-			res.dyn = append(res.dyn, s.varObj)
 		}
 	}
 	return res
@@ -1105,15 +1109,6 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	case fs.isEval && ev != nil && ev.scope != nil && ev.scope.funcScopeDepth >= 0:
 		// sloppy direct eval inside a function: vars go to the caller's
 		// variable environment
-		if ev.scope.inParams {
-			// ECMA-262 §19.2.1.3 EvalDeclarationInstantiation (parameter
-			// expressions may not declare "arguments")
-			collectVarNames(prog.Body, func(id *parser.Identifier) {
-				if id.Name == "arguments" {
-					c.syntaxErrorAt(id.Pos(), "invalid redefinition of 'arguments'")
-				}
-			}, nil)
-		}
 		c.declareEvalVars(fs, ev, rs)
 	default:
 		// global code: var/function declarations become global properties
@@ -1389,7 +1384,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	// mapped arguments object: parameters must be cells
 	argsVar := sc.vars["arguments"]
 	usesArgs := argsVar != nil && argsVar.kind == vkArguments && argsVar.used
-	mapped := usesArgs && !fs.strict && f.SimpleParams
+	mapped := usesArgs && fs.mapsArguments()
 	if mapped {
 		for _, p := range f.Params {
 			if id, ok := p.(*parser.Identifier); ok {
@@ -1526,22 +1521,14 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		}
 	}
 	// eval var object
-	if sc.varObj != nil && sc.varObj.used {
-		fs.allocVar(sc.varObj)
-		if sc.varObj.isCell {
-			fs.emit(OpNewCell, int32(sc.varObj.idx), 1)
-		}
-		fs.emit(OpObject, 1, 0)
-		fs.emitInitVar(sc.varObj)
-	}
+	fs.emitVarObj(sc)
 	// other variables of the function scope
 	fs.enterScopeVars(sc, true)
 	// non-simple parameters: defaults and destructuring
 	if !f.SimpleParams {
 		// parameter bindings start uninitialized (TDZ) until their
 		// initializer has run
-		fs.inParams = !fs.isArrow
-		defer func() { fs.inParams = false }()
+		fs.inParams = true
 		var tdz []*variable
 		for i, p := range f.Params {
 			if id, ok := p.(*parser.Identifier); ok {
@@ -1586,6 +1573,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		for _, v := range tdz {
 			v.tdz = false
 		}
+		fs.inParams = false
 	} else if len(f.Params) > 0 {
 		if rest, ok := f.Params[len(f.Params)-1].(*parser.RestElement); ok {
 			fs.emit(OpRestArgs, int32(len(f.Params)-1), 0)
@@ -1597,6 +1585,17 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		fs.emitGetVar(sc.vars["this"])
 		fs.emitGetVar(sc.vars["<func>"])
 		fs.emitFieldInitCall()
+	}
+	if fs.body != nil {
+		sc = fs.body
+		fs.emitVarObj(sc)
+		fs.enterScopeVars(sc, true)
+		for _, v := range sc.order {
+			if v.outer != nil && v.kind == vkVar {
+				fs.emitGetVar(v.outer)
+				fs.emitInitVar(v)
+			}
+		}
 	}
 	fs.hoistFunctions(sc)
 	if fs.isGen {
@@ -1630,11 +1629,24 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	fs.curPos = f.End - 1
 	if fs.kind == parser.FuncDerivedConstructor {
 		fs.op(OpUndef)
-		fs.emitGetVarRaw(sc.vars["this"])
+		fs.emitGetVarRaw(fs.scope.vars["this"])
 		fs.op(OpDerivedReturn)
 	} else {
 		fs.op(OpReturnUndef)
 	}
+}
+
+// emitVarObj makes the object for the variables that evals declare in sc.
+func (fs *funcState) emitVarObj(sc *scope) {
+	if sc.varObj == nil || !sc.varObj.used {
+		return
+	}
+	fs.allocVar(sc.varObj)
+	if sc.varObj.isCell {
+		fs.emit(OpNewCell, int32(sc.varObj.idx), 1)
+	}
+	fs.emit(OpObject, 1, 0)
+	fs.emitInitVar(sc.varObj)
 }
 
 // classHasFields says whether the instances of the class whose constructor
@@ -1846,11 +1858,19 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	}
 }
 
+// varScope returns the scope of the variables that the body declares.
+func (fs *funcState) varScope() *scope {
+	if fs.body != nil {
+		return fs.body
+	}
+	return fs.scope
+}
+
 func (fs *funcState) isAnnexBBlockFunc(n *parser.FuncDecl, sc *scope) bool {
 	if fs.strict || n.F.IsAsync || n.F.IsGenerator {
 		return false
 	}
-	if sc.kind == scFunc && sc == fs.scope {
+	if sc == fs.varScope() {
 		return false
 	}
 	return fs.c.annexB[n] && fs.annexBVarScope(n, sc) != nil
@@ -1865,7 +1885,7 @@ func (fs *funcState) annexBVarScope(n *parser.FuncDecl, sc *scope) *scope {
 		if s.fn != fs {
 			return nil
 		}
-		if s == fs.scope {
+		if s == fs.varScope() {
 			return s
 		}
 		if !first {

@@ -1,0 +1,25 @@
+// Functions declared with the name of a parameter.
+const out = []; const t = (name, f) => { let r; for (let i = 0; i < 60; i++) { try { r = f() } catch (e) { r = String(e) } } out.push(name + ': ' + String(r)) };
+const ty = (...v) => v.map(x => typeof x === 'function' ? 'fn ' + x() : String(x)).join();
+t('read', () => { function f(a) { function a() { return 1 } return ty(arguments[0], a, arguments.length) } return f(1) + '|' + f() });
+t('object', () => { function f(a) { function a() { return 1 } const o = arguments; return ty(o[0], a) } return f(1) + '|' + f() });
+t('assign', () => { function f(a) { function a() { return 1 } a = 5; const x = arguments[0]; arguments[0] = 6; return ty(x, a) } return f(1) });
+t('second', () => { function f(a, b) { function b() { return 2 } return ty(...arguments) } return f(1, 7) + '|' + f(1) });
+t('twice', () => { function f(a, a) { function a() { return 2 } return ty(...arguments) } return f(1, 7) });
+t('last', () => { function f(a) { function a() { return 1 } function a() { return 2 } return ty(arguments[0], a) } return f(1) });
+t('captured', () => { function f(a) { function a() { return 1 } const g = () => a; return ty(arguments[0], g()) } return f(1) });
+t('selfcapture', () => { function f(a) { function a(n) { return n ? a(n - 1) : 'end' } return ty(arguments[0], a(3)) } return f(1) });
+t('strict', () => { function f(a) { 'use strict'; function a() { return 1 } return ty(arguments[0], a) } return f(1) });
+t('default', () => { function f(a, b = 1) { function a() { return 1 } return ty(arguments[0], a, b) } return f(4) });
+t('rest', () => { function f(a, ...b) { function b() { return 1 } return ty(arguments[1], a, b) } return f(4, 5) });
+t('defaultClosure', () => { function f(a, b = () => a) { function a() { return 1 } return ty(a, b()) } return f(4) });
+t('nestedBlock', () => { function f(a) { { function a() { return 1 } } return ty(arguments[0], a) } return f(4) });
+t('eval', () => { function f(a) { function a() { return 1 } return ty(eval('arguments[0]'), eval('a')) } return f(1) });
+t('named', () => { function f(arguments) { function arguments() { return 1 } return ty(arguments) } return f(1) });
+t('fnNamedArguments', () => { function f(a) { function arguments() { return 1 } return ty(arguments, a) } return f(1) });
+t('noArgs', () => { function f(a) { function a() { return 1 } return ty(a) } return f(1) });
+t('var', () => { function f(a) { var a; function a() { return 1 } var a = 3; return ty(arguments[0], a) } return f(1) });
+t('gen', () => { function* f(a) { function a() { return 1 } yield arguments[0]; yield a } return ty(...f(1)) });
+t('label', () => { function f(a) { l: function a() { return 1 } return ty(arguments[0], a) } return f(1) });
+t('Function', () => ty(new Function('a', 'function a() { return 8 } return arguments[0]')(1)));
+out.join('\n');

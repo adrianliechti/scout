@@ -52,6 +52,8 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.a.Ld64(jT0, jFrame, offFrameArgs+ptrSize)
 		c.a.CvtF(f, jT0)
 		c.pushF(f)
+	case OpGetArg:
+		c.getArgument(pc, in.a == 1)
 	case OpInt:
 		c.pushConst(Number(float64(in.a)))
 	case OpConst:
@@ -313,6 +315,24 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.outcome(in.op == OpNe || in.op == OpStrictNe, s, c.equal(x, y, in.op == OpEq || in.op == OpNe, s))
 	case OpLt, OpLe, OpGt, OpGe:
 		c.compare(pc, in)
+
+	case OpForInNext:
+		c.flush()
+		c.reserve(1, 0)
+		s := c.slow(pc)
+		p := c.allocP()
+		a.Ld64(jT0, jBase, c.localOff(in.a)+offP)
+		a.Ld64(jT1, jT0, offForInShape)
+		a.Br64Imm(masm.EQ, jT1, 0, s.label())
+		a.Ld64(p, jT0, offForInObj)
+		a.Br64Mem(masm.NE, jT1, p, offObjShape, s.label())
+		a.Ld64(jT1, jT0, offForInPos)
+		a.Br64Mem(masm.HS, jT1, jT0, offForInKeys+ptrSize, c.target(in.b))
+		a.Ld64(p, jT0, offForInKeys)
+		a.AddMul16(p, p, jT1)
+		a.AddImm(jT1, jT1, 1)
+		a.St64(jT0, offForInPos, jT1)
+		c.push(entry{how: inMemory, reg: uint8(p)})
 
 	default:
 		return c.step(pc, in)
@@ -879,6 +899,34 @@ func (c *jitCompiler) fieldInit(pc int, in *instr) {
 	a.Br64Imm(masm.EQ, jT0, 0, c.target(in.a))
 	c.stack = c.stack[:len(c.stack)+1]
 	c.pushObject()
+}
+
+// getArgument compiles arguments[i].
+func (c *jitCompiler) getArgument(pc int, mapped bool) {
+	c.reserve(1, 1)
+	a, s := c.a, c.slow(pc)
+	key, params := c.pop(), 0
+	if mapped {
+		params = c.fc.nparams
+	}
+	if key.how == isConst && key.num {
+		if n := key.val.num(); n >= 0 && n < float64(params) && n == math.Trunc(n) {
+			// (into the stack, which is where Go would leave it)
+			a.BrMem64Imm(masm.LS, jFrame, offFrameArgs+ptrSize, int32(n), s.label())
+			c.store(jBase, c.slotOff(len(c.stack)), entry{how: inLocal, idx: int32(n)}, false)
+			c.push(entry{})
+			return
+		}
+	}
+	i := c.index(key, s)
+	a.Br64Mem(masm.HS, i, jFrame, offFrameArgs+ptrSize, s.label())
+	if params > 0 { // (the first are the parameters)
+		a.Br64Imm(masm.LO, i, int32(params), s.label())
+	}
+	p := c.allocP()
+	a.Ld64(p, jFrame, offFrameArgs)
+	a.AddMul16(p, p, i)
+	c.push(entry{how: inMemory, reg: uint8(p)})
 }
 
 // elem compiles the access to an element of an array or typed array: its key

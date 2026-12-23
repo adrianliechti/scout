@@ -11,11 +11,13 @@ import (
 // TestLikeV8 compares scripts in testdata with their output from V8.
 // The scripts cover property enumeration, array moves, mapped arguments,
 // character classes, loops, conditions and updates. They also exercise
-// numeric shortcuts, compiled builtins and reads of arguments.length.
+// numeric shortcuts, compiled builtins, reads of arguments.length and
+// arguments[i], and the scopes of parameters and evals.
 // The math fixture compares Math and ** with Node 22 (V8 12.4) down to
 // the last digit. Other V8 versions can differ.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math",
+		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

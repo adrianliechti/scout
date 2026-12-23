@@ -422,6 +422,11 @@ const (
 
 	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
 
+	offForInObj   = int32(unsafe.Offsetof(forInIterator{}.obj))
+	offForInShape = int32(unsafe.Offsetof(forInIterator{}.shape))
+	offForInKeys  = int32(unsafe.Offsetof(forInIterator{}.keys))
+	offForInPos   = int32(unsafe.Offsetof(forInIterator{}.pos))
+
 	offCharStrings = int32(unsafe.Offsetof(Runtime{}.charStrings))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))

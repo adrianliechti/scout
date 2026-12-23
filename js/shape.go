@@ -42,6 +42,9 @@ type Shape struct {
 	// holes counts the entries of deleted properties in a large dictionary,
 	// whose key is atomInvalid (removeSlot): what lists entries skips them.
 	holes int
+	// enumerable has the names of the enumerable properties, once for-in has
+	// visited an object of this shape (Runtime.enumerated).
+	enumerable []Value
 	// ownCached and missCached say that inline caches rely on where this
 	// dictionary has a property, or on that it does not have one. moves
 	// counts how often they were wrong (dictChanged).

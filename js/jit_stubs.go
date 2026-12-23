@@ -221,18 +221,25 @@ func genSameStub(a *masm.Asm) {
 // genLookup generates jitStubs.get or put.
 func genLookup(a *masm.Asm, put bool) {
 	const T0, T1, T2, T3, State = masm.T0, masm.T1, masm.T2, masm.T3, masm.State
-	miss, other := a.NewLabel(), a.NewLabel()
-	a.Ld64(T1, T0, offObjShape)
-	a.Shift32Imm(masm.Shr, T2, T1, 4)
-	a.Xor32(T2, T2, T3)
-	a.And32Imm(T2, T2, (1<<sharedBits-1)<<1)
-	a.Ld64(T1, State, offShared)
-	a.Br64Imm(masm.EQ, T1, 0, miss)
-	a.AddMul24(T2, T1, T2)
-	a.Ld64(T1, T0, offObjShape)
-	a.Br64Mem(masm.NE, T1, T2, offCacheShape, miss)
-	a.Ld64(T1, T2, offSharedKey)
-	a.Br64(masm.NE, T1, T3, miss)
+	miss, other, second, found := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	try := func(place int32, no masm.Label) { // (see sharedIndex: times 2 here)
+		a.Ld64(T1, T0, offObjShape)
+		a.Shift32Imm(masm.Shr, T2, T1, 4)
+		a.Xor32(T2, T2, T3)
+		a.And32Imm(T2, T2, (1<<sharedBits-1)<<1)
+		if place != 0 {
+			a.Xor32Imm(T2, T2, place<<1)
+		}
+		a.Ld64(T1, State, offShared)
+		a.Br64Imm(masm.EQ, T1, 0, miss)
+		a.AddMul24(T2, T1, T2)
+		a.Ld64(T1, T0, offObjShape)
+		a.Br64Mem(masm.NE, T1, T2, offCacheShape, no)
+		a.Ld64(T1, T2, offSharedKey)
+		a.Br64(masm.NE, T1, T3, no)
+	}
+	try(0, second)
+	a.Bind(found)
 	epoch := func() { // T3 is the prototype
 		a.Ld64(T3, T0, offObjProto)
 		a.Br64Mem(masm.NE, T3, T2, offCacheProto, miss)
@@ -277,6 +284,10 @@ func genLookup(a *masm.Asm, put bool) {
 		a.AddMul16(T0, T0, T1) // (maybe an accessor)
 	}
 	a.Ret()
+	a.Bind(second)
+	try(1, miss)
+	a.Jmp(found)
+
 	a.Bind(miss)
 	a.MovImm(T0, 0)
 	a.Ret()

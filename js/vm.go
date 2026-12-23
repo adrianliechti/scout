@@ -26,7 +26,8 @@ type propCache struct {
 
 // A sharedCache has what the inline caches of a runtime have been filled
 // with, by shape and key, for instructions that get objects of many shapes:
-// a propCache only has the last. It is direct mapped.
+// a propCache only has the last. There are two places for each, or lookups
+// that take turns would keep replacing each other.
 //
 // It would keep documents and whatever else its prototypes know, so each
 // collection has it go (Runtime.shared is nil then, until there is something
@@ -46,14 +47,35 @@ type sharedEntry struct {
 func sharedKey(key Atom, how uint64) uint64 { return uint64(key)<<2 | how }
 
 const (
+	sharedForIn  = 1 // without a key: what for-in finds in the prototypes (inheritsNoKeys)
 	sharedPut    = 2
 	sharedDefine = 3
 )
 
-// entry returns where a cache for s and key would be. (Compiled code
-// computes this too: genLookup.)
-func (sc *sharedCache) entry(s *Shape, key uint64) *sharedEntry {
-	return &sc[(uint32(uintptr(unsafe.Pointer(s))>>4)^uint32(key))>>1&(1<<sharedBits-1)]
+// find returns the cache for s and key, if there is one. (Compiled code has
+// genLookup.)
+func (sc *sharedCache) find(s *Shape, key uint64) *sharedEntry {
+	i := sharedIndex(s, key)
+	if e := &sc[i]; e.shape == s && e.key == key {
+		return e
+	}
+	if e := &sc[i^1]; e.shape == s && e.key == key {
+		return e
+	}
+	return nil
+}
+
+func sharedIndex(s *Shape, key uint64) uint32 {
+	return (uint32(uintptr(unsafe.Pointer(s))>>4) ^ uint32(key)) >> 1 & (1<<sharedBits - 1)
+}
+
+// put has e in the first of its places; what was there moves to the other.
+func (sc *sharedCache) put(e sharedEntry) {
+	i := sharedIndex(e.shape, e.key)
+	if old := &sc[i]; old.shape != e.shape || old.key != e.key {
+		sc[i^1] = *old
+	}
+	sc[i] = e
 }
 
 // share remembers what c, the cache of an access to key (times 4, see
@@ -73,7 +95,7 @@ func (r *Runtime) share(c *propCache, key uint64) {
 			}
 		}, weak.Make(r))
 	}
-	*sc.entry(c.shape, key) = sharedEntry{propCache: *c, key: key}
+	sc.put(sharedEntry{propCache: *c, key: key})
 }
 
 // remember has c, the cache of an access to key (as share has it), be what
@@ -739,8 +761,8 @@ func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
 		return Undefined, false
 	}
 	k := sharedKey(key, 0)
-	e := sc.entry(o.shape, k)
-	if e.shape != o.shape || e.key != k {
+	e := sc.find(o.shape, k)
+	if e == nil {
 		return Undefined, false
 	}
 	if e.holder == nil {
@@ -1880,6 +1902,31 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 	acc := accessorVal(&accessor{get: r.throwTypeErrorFn, set: r.throwTypeErrorFn})
 	r.addProp(o, atomCallee, acc, propAccessor)
 	return o
+}
+
+// getArgument is arguments[key] in a function that doesn't make that object.
+// If it would be mapped, its parameters are in their registers.
+func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
+	if key.IsNumber() {
+		n := key.num()
+		if i := int(n); float64(i) == n && i >= 0 && i < 1<<30 {
+			switch o := r.objectProto; {
+			case i >= len(fr.args):
+				if !o.shape.hasIndex && len(o.arr) == 0 {
+					return Undefined
+				}
+			case mapped && i < fr.code.nparams:
+				return fr.regs[i]
+			default:
+				return fr.args[i]
+			}
+		}
+	}
+	o := r.createArguments(fr, mapped)
+	if mapped {
+		copy(o.arr, fr.regs[:min(fr.code.nparams, len(o.arr))])
+	}
+	return r.getElem(objVal(o), key)
 }
 
 // argumentsExotic implements the mapped arguments exotic object.

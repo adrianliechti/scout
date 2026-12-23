@@ -82,6 +82,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpArgCount:
 		stack[sp] = Number(float64(len(fr.args)))
 		sp++
+	case OpGetArg:
+		stack[sp-1] = r.getArgument(fr, stack[sp-1], in.a == 1)
 	case OpNewTargetRaw:
 		stack[sp] = fr.newTarget
 		sp++

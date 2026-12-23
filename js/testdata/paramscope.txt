@@ -1,0 +1,69 @@
+var: 3,4
+varkeeps: 4,4
+func: function,4
+assign: 4
+nodecl: 9
+outer: 2,1
+outerfunc: function,1
+nested: function,1
+let: 2,1
+argsfn: function,object,0
+argsvar: object,true
+direct: 2,outer x
+directlet: 1
+directconst: 1
+directfn: function,outer x
+directclass: function,outer x
+directblock: function,outer x
+later: ReferenceError
+computed: 5,7
+destr: 3,1
+destrnoexpr: 3,1,function
+rest: 1,2,3,3
+loop: 13
+evalbody: 2,outer x
+evalbodyparam: 2,1
+evalbodyparam0: 2,2
+evalparam: 5,5,5
+evalparam2: 5,5,,6
+evalparamvar: SyntaxError: Identifier 'a' has already been declared
+evalbodyargs: 5
+evalbodyargs2: 5
+evalbodyargs3: 5,object
+evalinner: 1
+evalinner2: 1,1
+evalfn: function,1
+evalstrict: 1,1
+evalread: 3,1
+evallex: SyntaxError
+nestedeval: 9,1
+annexparam: 1
+annexargs: function
+annexvar: undefined,function
+annexlet: number
+self: 1,true
+selfeval: 3
+gen: 1,2,1
+genfn: function,1,function,outer x
+letconflict: SyntaxErrorIdentifier 'a' has already been declared
+classconflict: SyntaxErrorIdentifier 'a' has already been declared
+letargs: 3
+letargs2: 3,2
+letargs3: 3
+fnargs: function
+varargs: 3
+varargs2: 7
+argread: 2,,2
+argthis: true
+derived: 6,5
+derived2: true
+method: 1,2,function
+capt: 10,11,12
+recur: 1,2,3
+tdz: ReferenceError
+names: 0,27
+switch: outer x,2
+catch: outer x,5
+forvar: 3,ReferenceError
+withs: 3,,outer x|,3,outer x
+spread: 9,1

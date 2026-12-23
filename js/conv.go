@@ -712,6 +712,15 @@ func jsMod(x, y float64) float64 {
 	if ax < 1<<63 && ay < 1<<53 && ax == math.Trunc(ax) && ay == math.Trunc(ay) {
 		return math.Copysign(float64(int64(ax)%int64(ay)), x)
 	}
+	// With so few digits the quotient is off by one at most, when it is
+	// rounded up to an integer, and what remains is a number of 53 bits.
+	if q := math.Trunc(ax / ay); q < 1<<53 {
+		m := math.FMA(-q, ay, ax)
+		if m < 0 {
+			m += ay
+		}
+		return math.Copysign(m, x)
+	}
 	return math.Mod(x, y)
 }
 

@@ -642,8 +642,18 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 		}
 		return
 	}
-	if !keep && fs.c.argCounts[n] {
-		fs.op(OpArgCount)
+	if !keep && fs.c.argReads[n] {
+		if !n.Computed {
+			fs.op(OpArgCount)
+			return
+		}
+		fs.emitExpr(n.Prop, sc)
+		fs.setPos(n)
+		mapped := int32(0)
+		if fs.mapsArguments() {
+			mapped = 1
+		}
+		fs.emit(OpGetArg, mapped, 0)
 		return
 	}
 	fs.emitExpr(n.Obj, sc)
