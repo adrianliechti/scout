@@ -87,11 +87,15 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 	cp.mu.Lock()
 	cp.more = false
-	readings := cp.readings
-	cp.readings = nil
+	readings, fades := cp.readings, cp.fades
+	cp.readings, cp.fades = nil, nil
 	cp.mu.Unlock()
 	for _, r := range readings { // (the page goes on meanwhile)
 		r.finish()
+	}
+	for _, d := range fades {
+		c := &q.f.Contents[d.at]
+		c.Image = d.l.show(c.Image)
 	}
 	if q.err != nil {
 		return CompositorFrame{}, q.err
@@ -124,6 +128,7 @@ type compSnap struct {
 	// live items, SVG images too large to sign
 	loopOnly map[*compLayer][]image.Rectangle
 	opt      paint.Options
+	frozen   map[*html.Node]*html.Node // the copies of elements
 }
 
 // snapshot leaves frames off the loop a snapshot of the frame just
@@ -152,7 +157,14 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 		var f *html.Node
 		if n.Type == html.ElementNode && n.Namespace == "" {
 			switch n.Data {
-			case "input", "progress", "meter", "img", "html":
+			case "input", "progress", "meter", "img":
+				if old != nil {
+					if f = old.frozen[n]; f != nil && slices.Equal(f.Attr, n.Attr) {
+						break
+					}
+				}
+				f = copyNode(n, false)
+			case "html":
 				f = copyNode(n, false)
 			case "select":
 				f = copyNode(n, true) // (and its options)
@@ -165,12 +177,18 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 				}
 			}
 		}
-		frozen[n] = f
+		if f != nil {
+			frozen[n] = f
+		}
 		return f
 	}
 	var reuse *layout.Tree // (no frame off the loop paints the last any more: they hold mu)
+	spare := map[int][]layout.DisplayItem{}
 	if old != nil {
 		reuse = old.tree
+		for l, items := range old.items {
+			spare[l.ID] = items
+		}
 	}
 	clone, box := tree.Clone(func(b *layout.Box) *html.Node {
 		if b.Node == nil {
@@ -178,7 +196,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 		}
 		return freeze(b.Node)
 	}, reuse)
-	s.tree = clone
+	s.tree, s.frozen = clone, frozen
 	node := func(n *html.Node) *html.Node {
 		if f := frozen[n]; f != nil {
 			return f
@@ -223,7 +241,11 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 		if l.Kind != DocumentLayer || l.backdrop || l.frameParts != nil || l.videoParts != nil {
 			continue
 		}
-		items := make([]layout.DisplayItem, len(l.items))
+		items := spare[l.ID]
+		if n := len(l.items); cap(items) < n {
+			items = make([]layout.DisplayItem, n+n/16)
+		}
+		items = items[:len(l.items)]
 		ok := true
 		for i, it := range l.items {
 			if it.Box != nil {

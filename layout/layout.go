@@ -72,8 +72,10 @@ type Tree struct {
 	// principal: an HTML root's style, its body's, and the style its box
 	// takes from them (builder.principalStyle)
 	principal [3]*Style
-	// slab holds the boxes of a copy (Clone)
-	slab []Box
+	// slab holds the boxes of a copy (Clone), and copies them by those of
+	// the tree
+	slab   []Box
+	copies map[*Box]*Box
 }
 
 // Layout lays out the document of root (a document node or its root

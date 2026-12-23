@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/webgl"
 	"github.com/adrianliechti/scout/webgl/soft"
 )
@@ -187,10 +188,11 @@ func TestCompositorCanvasLayer(t *testing.T) {
 			`o.textContent = 'other text'`, `o.style.top = '60px'`, `c.style.marginLeft = '17px'`, `c.style.width = '333px'`, `c.width = 100`, `c.height = 77`,
 			`scrollTo(0, 60)`, `scrollTo(0, 0)`, `o.remove()`}},
 		{"background below", `<div style="background:linear-gradient(red, blue);padding:10px">` + fmt.Sprintf(canvas, "border:3px solid; padding: 5px; background: #ff0") + `</div>`, draw, "dc", []string{`c.style.background = 'none'`}},
-		{"fixed", fmt.Sprintf(canvas, "position:fixed;left:30px;top:10px") + overlay, draw, "dfcd", []string{`scrollTo(0, 80)`}}, // (its box is below it)
+		{"fixed", fmt.Sprintf(canvas, "position:fixed;left:30px;top:10px") + overlay, draw, "dcd", []string{`scrollTo(0, 80)`}},
+		{"fixed with a border", fmt.Sprintf(canvas, "position:fixed;left:30px;top:10px;border:2px solid red") + overlay, draw, "dfcd", []string{`scrollTo(0, 80)`}}, // (its box is below it)
 		{"in a fixed box", `<div style="position:fixed;left:30px;top:10px;background:#cde">` + fmt.Sprintf(canvas, "") + `<b>text</b></div>`, draw, "dfcf", []string{`scrollTo(0, 80)`}},
 		{"scaled", fmt.Sprintf(canvas, "transform:translate(20px,10px) scale(1.2,.9)"), draw, "dc", nil},
-		{"two", fmt.Sprintf(canvas, "") + `<canvas id=d width=200 height=200></canvas>` + overlay, draw + `; const one = draw; draw = () => { one(); one('d') }`, "dcdcd", nil},
+		{"two", fmt.Sprintf(canvas, "") + `<canvas id=d width=200 height=200></canvas>` + overlay, draw + `; const one = draw; draw = () => { one(); one('d') }`, "dccd", nil},
 		{"inside a clip", `<div style="overflow:hidden;width:400px">` + fmt.Sprintf(canvas, "") + `</div>`, draw, "dc", []string{`c.parentNode.style.width = '100px'`}},
 
 		{"clipped", `<div style="overflow:hidden;width:200px">` + fmt.Sprintf(canvas, "") + `</div>`, draw, "d", []string{`c.parentNode.style.width = '400px'`}},
@@ -198,7 +200,10 @@ func TestCompositorCanvasLayer(t *testing.T) {
 		{"in a round clip", `<div style="overflow:hidden;border-radius:30px;width:300px">` + fmt.Sprintf(canvas, "") + `</div>`, draw, "d", nil},
 		{"turned", fmt.Sprintf(canvas, "transform:rotate(5deg)"), draw, "d", nil},
 		{"mirrored", fmt.Sprintf(canvas, "transform:scaleX(-1)"), draw, "d", nil},
-		{"translucent", `<div style="opacity:.5">` + fmt.Sprintf(canvas, "") + `</div>`, draw, "d", []string{`c.parentNode.style.opacity = 1`}},
+		{"translucent", `<div style="opacity:.5">` + fmt.Sprintf(canvas, "") + `</div>`, draw, "dc", []string{`c.parentNode.style.opacity = 1`, `c.parentNode.style.opacity = 0`, `c.parentNode.style.opacity = .7`}},
+		{"translucent webgl", `<div style="opacity:.5;background:#fd8">` + fmt.Sprintf(canvas, "opacity:.6") + `</div>`, gl, "dc", []string{`c.style.opacity = 1`, `c.style.opacity = .1`}},
+		{"translucent webgl read later", `<div style="opacity:.5;background:#fd8">` + fmt.Sprintf(canvas, "opacity:.6") + `</div>` + overlay, gl, "dcd", []string{`c.style.opacity = 1`, `c.style.opacity = 0`, `c.style.opacity = .3`}},
+		{"in a translucent box", `<div style="opacity:.5;background:#cde">text` + fmt.Sprintf(canvas, "") + `<b>text</b></div>`, draw, "dcd", []string{`c.parentNode.style.opacity = .8`}},
 		{"filtered", fmt.Sprintf(canvas, "filter:invert(1)"), draw, "d", nil},
 		{"under a backdrop filter", fmt.Sprintf(canvas, "") + `<div style="position:absolute;left:20px;top:30px;width:120px;height:50px;backdrop-filter:blur(3px)"></div>`, draw, "d", nil},
 		{"blended", `<div style="background:#aaf">` + fmt.Sprintf(canvas, "mix-blend-mode:multiply") + `</div>`, draw, "d", nil},
@@ -212,7 +217,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var p *Page
-			if c.name == "webgl read later" {
+			if strings.HasSuffix(c.name, "webgl read later") {
 				p = laterPage(t, func() { time.Sleep(3 * time.Millisecond) })
 			} else {
 				_, p = newTestPage(t)
@@ -223,7 +228,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 			cp.pause = time.Hour // (however slow the machine is)
 			rare := c.name == "drawn now and then"
 			if rare {
-				cp.pause = -1
+				cp.pause = -time.Hour
 			}
 			w := newTestWindow(t)
 			o := CompositeOptions{Scale: 2, Live: true, Canvases: c.name != "not asked for"}
@@ -231,7 +236,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 				if got := eval(t, p, script); strings.HasPrefix(got, "ERR") {
 					t.Fatal(got)
 				}
-				if strings.HasPrefix(c.name, "webgl") { // (it shows what was drawn at the end of the page's frame)
+				if strings.Contains(c.name, "webgl") { // (it shows what was drawn at the end of the page's frame)
 					eval(t, p, `var shown = false; requestAnimationFrame(() => setTimeout(() => { shown = true }))`)
 					for eval(t, p, `shown`) != "true" {
 						time.Sleep(time.Millisecond)
@@ -282,7 +287,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 				w.check(p, c.name+": "+s+", drawn")
 			}
 			switch c.name {
-			case "inside a clip", "translucent", "clipped":
+			case "inside a clip", "clipped":
 				if got, was := kinds(w), c.layers; got == was {
 					t.Errorf("layers %q as before", got)
 				}
@@ -293,5 +298,87 @@ func TestCompositorCanvasLayer(t *testing.T) {
 				t.Error("a canvas that is gone is still known")
 			}
 		})
+	}
+}
+
+// TestCompositorCanvasFades has canvases that nothing draws on while the page
+// fades or moves them, as animations do.
+func TestCompositorCanvasFades(t *testing.T) {
+	const page = `<!DOCTYPE html><body style="margin:0;height:3000px;background:#234"><div style="filter:blur(5px);width:300px;height:200px;background:linear-gradient(red, blue)"></div>
+		<div id=o style="position:absolute;left:40px;top:20px;width:240px;height:200px;%s"><canvas id=a width=60 height=50 style="position:absolute;width:100%%;height:100%%"></canvas><canvas id=b width=60 height=50 style="position:absolute;width:100%%;height:100%%"></canvas></div>
+		<p style="position:absolute;top:40px;left:60px;color:#fff">above</p><script>
+		for (const [v, color] of [[a, '#fc4'], [b, '#4cf']]) { const g = v.getContext('2d'); g.fillStyle = color; g.fillRect(8, 8, 40, 30); g.fillStyle = 'rgba(0, 0, 0, .4)'; g.fillRect(20, 20, 40, 30) }</script>`
+	for _, c := range []struct {
+		name, style, step string // step is of i
+		layers            string
+	}{
+		{"one over another", "transform:scale(1.5,2)", `b.style.opacity = i % 11 / 10`, "dccd"},
+		{"by turns", "", `b.style.opacity = i % 11 / 10; if (i % 5 == 0) { const g = a.getContext('2d'); g.fillStyle = '#' + i * 11; g.fillRect(i, 9, 20, 20) }`, "dccd"},
+		{"both", "", `a.style.opacity = 1 - i % 11 / 10; b.style.opacity = i % 11 / 10`, "dccd"},
+		{"their box", "", `o.style.opacity = i % 11 / 10`, "dccd"},
+		{"moving", "", `o.style.transform = 'translate(' + 5 * i + 'px, 3px)'`, "dccd"},
+		{"growing", "", `b.style.transform = 'scale(' + (1 + i / 20) + ')'`, "dccd"},
+		{"turning", "", `b.style.transform = 'rotate(' + i + 'deg)'`, "dcd"}, // (it is in tiles, without what is below it)
+
+		{"filtered", "filter:hue-rotate(90deg)", `b.style.opacity = i % 11 / 10`, "d"},
+		{"blended", "", `b.style.opacity = i % 11 / 10; b.style.mixBlendMode = 'screen'`, "d"},
+		{"once", "", `b.style.opacity = .5`, "d"},
+		{"with the layout", "", `o.style.left = 40 + i + 'px'`, "d"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, p := newTestPage(t)
+			p.SetViewport(420, 330)
+			loadHTML(t, p, fmt.Sprintf(page, c.style))
+			cp := p.NewCompositor(nil)
+			cp.pause = time.Hour
+			w := newTestWindow(t)
+			for i := range 15 {
+				if got := eval(t, p, fmt.Sprintf(`{ const i = %d; %s }`, i, c.step)); strings.HasPrefix(got, "ERR") {
+					t.Fatal(got)
+				}
+				f, err := cp.Frame(CompositeOptions{Scale: 2, Live: true, Canvases: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				w.check(p, fmt.Sprintf("%s, step %d", c.name, i))
+				if c.layers != "d" && c.name != "turning" && i > canvasBusy+2 && len(f.Tiles) > 0 {
+					t.Errorf("step %d paints %d tiles", i, len(f.Tiles))
+				}
+			}
+			got := ""
+			for _, l := range w.layers {
+				got += string("dfsvc"[l.Kind])
+			}
+			if got != c.layers {
+				t.Errorf("layers %q, want %q", got, c.layers)
+			}
+		})
+	}
+}
+
+// TestCompositorCanvasFadesSlowly has frames that take longer than canvasPause.
+func TestCompositorCanvasFadesSlowly(t *testing.T) {
+	cp := &Compositor{pause: canvasPause}
+	n, now := &html.Node{}, time.Now()
+	for i := range 6 {
+		if got := cp.canvasChanged(n, now); got {
+			t.Fatalf("busy after change %d, %v apart", i+1, canvasPause+time.Millisecond)
+		}
+		now = now.Add(canvasPause + time.Millisecond)
+	}
+	cp.took = time.Second
+	busy := 0
+	for range 6 {
+		now = now.Add(cp.took + 10*time.Millisecond)
+		for range 2 { // (its bitmap and its opacity)
+			if cp.canvasChanged(n, now) {
+				busy++
+			}
+		}
+	}
+	if busy != 1 || !cp.canvases[n].layer {
+		t.Errorf("found to be busy %d times", busy)
 	}
 }

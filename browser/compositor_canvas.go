@@ -1,7 +1,9 @@
 package browser
 
 import (
+	"encoding/binary"
 	"image"
+	"math"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
@@ -13,10 +15,12 @@ import (
 // bitmap and scales it to its size on the display, as the GPU does best.
 // Painted in tiles it is scaled here, in software, for every frame: on a
 // display with two pixels a CSS pixel usually to several times the pixels
-// it has.
+// it has. So does one that an animation fades or moves, as YouTube's glow
+// around a video, two small canvases that take turns: what is below them
+// needn't be painted again then either.
 
 // A canvas is busy when canvasBusy frames found it changed, none later than
-// canvasPause after the one before.
+// canvasPause after the one before (and the time that one took).
 const (
 	canvasBusy  = 3
 	canvasPause = 250 * time.Millisecond
@@ -34,6 +38,64 @@ type canvasUse struct {
 	layer   bool      // it was busy: it gets a layer, if it can have one
 }
 
+// canvasLook is how a canvas is shown, but for its place in the layout: what
+// animations change.
+type canvasLook struct {
+	alpha float64 // the opacity of the groups it is in
+	xform layout.Xform
+}
+
+// canvasChanged counts a change of a canvas, one a frame, and reports whether
+// it has become busy.
+func (cp *Compositor) canvasChanged(n *html.Node, now time.Time) bool {
+	u := cp.canvases[n]
+	if u == nil {
+		if cp.canvases == nil {
+			cp.canvases = map[*html.Node]*canvasUse{}
+		}
+		u = &canvasUse{}
+		cp.canvases[n] = u
+	}
+	if u.changes > 0 && u.at.Equal(now) {
+		return false
+	}
+	if now.Sub(u.at) > cp.pause+cp.took {
+		u.changes = 0
+	}
+	u.at = now
+	if u.changes++; u.changes != canvasBusy {
+		return false
+	}
+	u.layer = true
+	return true
+}
+
+// plainCanvasBox reports whether an item is the box of a canvas without
+// decorations: it paints nothing.
+func plainCanvasBox(it *layout.DisplayItem, sig *itemSig) bool {
+	return it.Kind == layout.ItemBox && sig.area.Empty() && it.Box != nil && isHTMLTag(it.Box.Node, "canvas")
+}
+
+// pairCanvas gives the canvas that is the first of items a layer if the next
+// is one with a layer that covers some of it: it takes no more layers for
+// what is between them, and the page may draw on them by turns.
+func (cp *Compositor) pairCanvas(list []layout.DisplayItem, items []itemSig) {
+	n := items[0].canvas
+	if u := cp.canvases[n]; u != nil && u.layer {
+		return
+	}
+	for i := 1; i < len(items); i++ {
+		s := &items[i]
+		if plainCanvasBox(&list[s.index], s) {
+			continue
+		}
+		if u := cp.canvases[s.canvas]; s.canvas != nil && u != nil && u.layer && s.area.Overlaps(items[0].area) {
+			cp.canvases[n] = &canvasUse{layer: true}
+		}
+		return
+	}
+}
+
 // busyCanvases counts the canvases' changes since the frame before, and
 // reports whether one has become busy.
 func (cp *Compositor) busyCanvases(c *Context, now time.Time) (more bool) {
@@ -47,20 +109,8 @@ func (cp *Compositor) busyCanvases(c *Context, now time.Time) (more bool) {
 			if isFrameElement(n) || c.canvasVersion(n) == sg.drawn {
 				continue
 			}
-			u := cp.canvases[n]
-			if u == nil {
-				if cp.canvases == nil {
-					cp.canvases = map[*html.Node]*canvasUse{}
-				}
-				u = &canvasUse{}
-				cp.canvases[n] = u
-			}
-			if now.Sub(u.at) > cp.pause {
-				u.changes = 0
-			}
-			u.at = now
-			if u.changes++; u.changes == canvasBusy {
-				u.layer, more = true, true
+			if cp.canvasChanged(n, now) {
+				more = true
 			}
 		}
 	}
@@ -129,6 +179,19 @@ func (cp *Compositor) canvasPlace(c *Context, it *layout.DisplayItem, scale floa
 	return r, true
 }
 
+// fadedOnly reports whether the groups open, by the indexes of their starts,
+// do nothing but fade what is in them, and how much.
+func fadedOnly(list []layout.DisplayItem, open []int) (alpha float64, ok bool) {
+	alpha = 1
+	for _, i := range open {
+		if list[i].Effects {
+			return 0, false
+		}
+		alpha *= list[i].Opacity
+	}
+	return alpha, true
+}
+
 // contains reports whether r is in o, but for a rounding error.
 func contains(o, r layout.Rect) bool {
 	const e = 1.0 / 64
@@ -147,17 +210,46 @@ func (cp *Compositor) canvasContents(c *Context, f *CompositorFrame) {
 			if r := s.displayLater(); r != nil {
 				cp.readings = append(cp.readings, r)
 				content.Image = r.img
+				if l.alpha < 1 {
+					cp.fades = append(cp.fades, canvasFade{l, len(f.Contents)})
+				}
 			} else if im := s.display(); im != nil && !im.Rect.Empty() {
-				// (the page draws on while the window takes it)
-				if l.bitmap == nil || l.bitmap.Rect.Size() != im.Rect.Size() {
-					l.bitmap = image.NewRGBA(image.Rectangle{Max: im.Rect.Size()})
-				}
-				for y, n := 0, 4*im.Rect.Dx(); y < im.Rect.Dy(); y++ {
-					copy(l.bitmap.Pix[y*l.bitmap.Stride:][:n], im.Pix[y*im.Stride:])
-				}
-				content.Image = l.bitmap
+				content.Image = l.show(im) // (the page draws on while the window takes it)
 			}
 		}
 		f.Contents = append(f.Contents, content)
 	}
+}
+
+// canvasFade is a content of a frame to fade, once the GPU delivered it.
+type canvasFade struct {
+	l  *compLayer
+	at int // its index in the frame's Contents
+}
+
+// show returns a copy of a canvas layer's bitmap, at the layer's opacity (nil:
+// it can't be seen, as in tiles).
+func (l *compLayer) show(im *image.RGBA) *image.RGBA {
+	if l.alpha <= 0.002 {
+		return nil
+	}
+	if l.bitmap == nil || l.bitmap.Rect.Size() != im.Rect.Size() {
+		l.bitmap = image.NewRGBA(image.Rectangle{Max: im.Rect.Size()})
+	}
+	alpha := uint32(math.Round(l.alpha * 255))
+	for y, n := 0, 4*im.Rect.Dx(); y < im.Rect.Dy(); y++ {
+		to, from := l.bitmap.Pix[y*l.bitmap.Stride:][:n], im.Pix[y*im.Stride:][:n]
+		if alpha == 255 {
+			copy(to, from)
+			continue
+		}
+		for i := 0; i+4 <= n; i += 4 {
+			// two channels at a time, divided by 255 and rounded
+			c := binary.LittleEndian.Uint32(from[i:])
+			a, b := c&0xff00ff*alpha+0x800080, c>>8&0xff00ff*alpha+0x800080
+			a, b = (a+a>>8&0xff00ff)>>8&0xff00ff, (b+b>>8&0xff00ff)&0xff00ff00
+			binary.LittleEndian.PutUint32(to[i:], a|b)
+		}
+	}
+	return l.bitmap
 }

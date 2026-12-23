@@ -30,12 +30,23 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 	} else {
 		slab = make([]Box, n)
 	}
-	copies := make(map[*Box]*Box, n)
+	var copies map[*Box]*Box
+	if reuse != nil && reuse.copies != nil {
+		copies, reuse.copies = reuse.copies, nil
+		clear(copies)
+	} else {
+		copies = make(map[*Box]*Box, n)
+	}
 	i := 0
 	if t.Root != nil {
 		t.Root.Walk(func(b *Box) bool {
-			slab[i] = *b
-			copies[b] = &slab[i]
+			c := &slab[i]
+			children, lines, frags := c.Children, c.Lines, c.Frags // (of the copy before)
+			*c = *b
+			c.Children = cloneInto(children, b.Children)
+			c.Lines = cloneInto(lines, b.Lines)
+			c.Frags = cloneInto(frags, b.Frags)
+			copies[b] = c
 			i++
 			return true
 		})
@@ -57,16 +68,8 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		b.cont, b.container = box(b.cont), box(b.container)
 		b.clampedBy, b.clampTarget = box(b.clampedBy), box(b.clampTarget)
 		b.discarded = nil
-		if b.Children != nil {
-			ch := make([]*Box, len(b.Children))
-			for k, x := range b.Children {
-				ch[k] = box(x)
-			}
-			b.Children = ch
-		}
-		b.Lines = slices.Clone(b.Lines)
-		if b.Frags != nil {
-			b.Frags = slices.Clone(b.Frags)
+		for k, x := range b.Children {
+			b.Children[k] = box(x)
 		}
 		if f := b.Field; f != nil {
 			c := *f
@@ -95,6 +98,19 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		b.sub, b.earlier = nil, nil
 	}
 	c = &Tree{Root: box(t.Root), Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left,
-		vertical: t.vertical, annot: t.annot, principal: t.principal, slab: slab}
+		vertical: t.vertical, annot: t.annot, principal: t.principal, slab: slab, copies: copies}
 	return c, box
+}
+
+// cloneInto returns a copy of s, in the memory of buf if it fits.
+func cloneInto[T any](buf, s []T) []T {
+	if s == nil {
+		return nil
+	}
+	if buf == nil || cap(buf) < len(s) {
+		return slices.Clone(s)
+	}
+	n := copy(buf[:len(s)], s)
+	clear(buf[n:max(n, len(buf))]) // (what they point to)
+	return buf[:n]
 }
