@@ -59,7 +59,7 @@ const (
 	// A heap that has more than this alive does not grow.
 	maxHeap = 4 << 30
 	// The least that is allocated between two collections.
-	minThreshold = 32 << 20
+	minThreshold = 64 << 20
 )
 
 // The references that are not addresses.
@@ -486,7 +486,7 @@ func (h *Heap) Collect() {
 	h.sweep()
 	h.want = false
 	h.allocated = 0
-	h.threshold = max(h.least, h.live)
+	h.threshold = max(h.least, h.live+min(h.live, 256<<20))
 }
 
 func (h *Heap) markRoots() {
@@ -1065,12 +1065,14 @@ type objectTable interface{ mark() }
 // held on to at all: another one is made anew when it is gone, and nobody
 // can tell.
 type Objects[T any] struct {
-	h    *Heap
-	m    map[uint64]*objectEntry[T]
-	keep func(o *T, others []*T)
+	h       *Heap
+	at      map[uint64]int32 // the entry of each reference
+	entries []objectEntry[T]
+	keep    func(o *T, others []*T)
 }
 
 type objectEntry[T any] struct {
+	ref      uint64
 	weak     weak.Pointer[T]
 	strong   *T
 	observed bool
@@ -1079,76 +1081,91 @@ type objectEntry[T any] struct {
 // NewObjects makes the table of a heap's objects. keep is to make o keep
 // others alive until it is called again.
 func NewObjects[T any](h *Heap, keep func(o *T, others []*T)) *Objects[T] {
-	x := &Objects[T]{h: h, m: map[uint64]*objectEntry[T]{}, keep: keep}
+	x := &Objects[T]{h: h, at: map[uint64]int32{}, keep: keep}
 	h.objects = x
 	return x
 }
 
 // Get is the object of ref, nil if there is none.
 func (x *Objects[T]) Get(ref uint64) *T {
-	if e := x.m[ref]; e != nil {
-		return e.weak.Value()
+	if i, ok := x.at[ref]; ok {
+		return x.entries[i].weak.Value()
 	}
 	return nil
 }
 
 // Add makes o the object of ref.
 func (x *Objects[T]) Add(ref uint64, o *T) {
-	x.m[ref] = &objectEntry[T]{weak: weak.Make(o)}
+	e := objectEntry[T]{ref: ref, weak: weak.Make(o)}
+	if i, ok := x.at[ref]; ok { // its object is gone
+		x.entries[i] = e
+		return
+	}
+	x.at[ref] = int32(len(x.entries))
+	x.entries = append(x.entries, e)
 }
 
 // Observe says that it can be seen from now on when the object of ref is
 // gone, while the embedder has it.
 func (x *Objects[T]) Observe(ref uint64) {
-	if e := x.m[ref]; e != nil {
+	if i, ok := x.at[ref]; ok {
+		e := &x.entries[i]
 		e.observed, e.strong = true, e.weak.Value()
 	}
 }
 
 // Len is how many objects there are.
-func (x *Objects[T]) Len() int { return len(x.m) }
+func (x *Objects[T]) Len() int { return len(x.entries) }
 
 // mark marks the structs whose objects the embedder has, after what code can
 // reach was marked.
 func (x *Objects[T]) mark() {
 	h := x.h
-	var only []uint64 // that only the embedder has, if at all
-	for ref, e := range x.m {
-		switch {
-		case e.weak.Value() == nil:
-			delete(x.m, ref)
-		case !e.observed:
-			h.markObject(ref)
+	var watched, only []int32 // the entries that are observed, and those that only the embedder has
+	for i := 0; i < len(x.entries); {
+		e := &x.entries[i]
+		o := e.weak.Value()
+		if o == nil { // the last takes its place
+			delete(x.at, e.ref)
+			n := len(x.entries) - 1
+			if i != n {
+				*e = x.entries[n]
+				x.at[e.ref] = int32(i)
+			}
+			x.entries[n] = objectEntry[T]{}
+			x.entries = x.entries[:n]
+			continue
 		}
+		if e.observed {
+			e.strong = o
+			watched = append(watched, int32(i))
+		} else {
+			h.markObject(e.ref)
+		}
+		i++
 	}
 	h.drain()
-	for ref, e := range x.m {
-		if e.observed {
-			if o := e.weak.Value(); h.marked(ref) {
-				e.strong = o
-			} else {
-				only = append(only, ref)
-			}
+	for _, i := range watched {
+		if !h.marked(x.entries[i].ref) {
+			only = append(only, i)
 		}
 	}
 	// What those refer to: a struct that is marked then is one that another
 	// one's object keeps the object of.
-	for _, ref := range only {
-		h.push(ref)
+	for _, i := range only {
+		h.push(x.entries[i].ref)
 	}
 	h.drain()
 	var others []*T
-	for _, ref := range only {
-		if h.marked(ref) {
-			others = append(others, x.m[ref].weak.Value())
+	for _, i := range only {
+		if e := &x.entries[i]; h.marked(e.ref) {
+			others = append(others, e.strong)
 		}
 	}
-	for _, ref := range only {
-		h.setMark(ref)
-		e := x.m[ref]
-		if o := e.weak.Value(); o != nil {
-			x.keep(o, others)
-		}
+	for _, i := range only {
+		e := &x.entries[i]
+		h.setMark(e.ref)
+		x.keep(e.strong, others)
 		e.strong = nil
 	}
 }

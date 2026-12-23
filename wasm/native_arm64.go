@@ -213,9 +213,9 @@ const (
 	popLR   = 0xf84107fe // ldr x30, [sp], #16
 )
 
-func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
+func genStubs() (code []byte, at stubAt) {
 	var a a64
-	entry = a.pos()
+	entry := a.pos()
 	a.emit(movFrSP)
 	a.str(x16, xTS, 8*tsGoSP)
 	a.str(xLR, xTS, 8*tsGoLR)
@@ -227,7 +227,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.ldr(xFuel, xTS, 8*tsFuel)
 	a.ldr(x16, xTS, 8*tsTarget)
 	a.blr(x16)
-	entryRet = a.pos()
+	at.entryRet = uintptr(4 * a.pos())
 	a.str(xFuel, xTS, 8*tsFuel)
 	a.movImm(x16, exitDone)
 	a.str(x16, xTS, 8*tsExit)
@@ -238,7 +238,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.ldr(xLR, xTS, 8*tsGoLR)
 	a.ret()
 
-	exit = a.pos()
+	at.exit = uintptr(4 * a.pos())
 	a.emit(pushLR)
 	a.emit(movFrSP)
 	a.str(x16, xTS, 8*tsSP)
@@ -250,7 +250,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.ldr(xLR, xTS, 8*tsGoLR)
 	a.ret()
 
-	resume = a.pos()
+	at.resume = uintptr(4 * a.pos())
 	a.emit(movFrSP)
 	a.str(x16, xTS, 8*tsGoSP)
 	a.str(xLR, xTS, 8*tsGoLR)
@@ -263,7 +263,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.emit(popLR)
 	a.ret()
 
-	direct = a.pos()
+	at.direct = uintptr(4 * a.pos())
 	keep := [...][2]uint32{{xTS, xCtx}, {21, xMem}, {29, xLR}}
 	for _, p := range keep {
 		a.emit(stpPre | p[1]<<10 | xSP<<5 | p[0])
@@ -284,7 +284,159 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 		a.emit(ldpPost | p[1]<<10 | xSP<<5 | p[0])
 	}
 	a.ret()
-	return a.bytes(), 4 * entry, 4 * resume, 4 * exit, 4 * entryRet, 4 * direct
+
+	at.entry = uintptr(4 * entry)
+	at.move = uintptr(4 * a.pos())
+	a.moveBytes()
+	at.fill = uintptr(4 * a.pos())
+	a.fillBytes()
+	return a.bytes(), at
+}
+
+// Loads and stores with an offset from -256 to 255 of any alignment, and
+// the ones of a pair of vectors that go on or back by 32.
+const (
+	ldurB    = 0x38400000
+	ldurH    = 0x78400000
+	ldurW    = 0xb8400000
+	ldurX    = 0xf8400000
+	ldurQ    = 0x3cc00000
+	sturB    = 0x38000000
+	sturH    = 0x78000000
+	sturW    = 0xb8000000
+	sturX    = 0xf8000000
+	sturQ    = 0x3c800000
+	ldpQPost = 0xacc10000
+	stpQPost = 0xac810000
+	ldpQPre  = 0xadff0000
+	stpQPre  = 0xadbf0000
+	ldpQ     = 0xad400000
+	stpQ     = 0xad000000
+	stpQ1    = 0xad3f0000 // at -32
+	ldpQ1    = 0xad7f0000
+)
+
+// near emits such a load or store of register t at n + off.
+func (a *a64) near(enc, t, n uint32, off int32) { a.emit(enc | uint32(off)&0x1ff<<12 | n<<5 | t) }
+
+// pair emits one of vectors t and u.
+func (a *a64) pair(enc, t, u, n uint32) { a.emit(enc | u<<10 | n<<5 | t) }
+
+func (a *a64) cmpImm(n, v uint32)     { a.emit(0xf100001f | v<<10 | n<<5) }
+func (a *a64) add(d, n, m uint32)     { a.emit(0x8b000000 | m<<16 | n<<5 | d) }
+func (a *a64) subsImm(d, n, v uint32) { a.emit(0xf1000000 | v<<10 | n<<5 | d) }
+
+// moveBytes makes the routine that copies X2 bytes from X1 to X0, which may
+// overlap: it loads what it is going to write over first. It uses X3, X16,
+// X17, V0, V1, V2 and V3 but for these three.
+func (a *a64) moveBytes() {
+	// two that overlap in the middle do for up to twice their size
+	two := func(ld, st, t, u uint32, size int32) {
+		a.near(ld, t, x1, 0)
+		a.near(ld, u, x16, -size)
+		a.near(st, t, x0, 0)
+		a.near(st, u, x17, -size)
+		a.ret()
+	}
+	a.add(x16, x1, x2)
+	a.cmpImm(x2, 16)
+	over16 := a.bcond(aHI)
+	a.add(x17, x0, x2)
+	a.cmpImm(x2, 8)
+	under8 := a.bcond(aLO)
+	a.near(ldurX, x3, x1, 0)
+	a.near(ldurX, x16, x16, -8)
+	a.near(sturX, x3, x0, 0)
+	a.near(sturX, x16, x17, -8)
+	a.ret()
+	a.here(under8)
+	a.cmpImm(x2, 4)
+	under4 := a.bcond(aLO)
+	a.near(ldurW, x3, x1, 0)
+	a.near(ldurW, x16, x16, -4)
+	a.near(sturW, x3, x0, 0)
+	a.near(sturW, x16, x17, -4)
+	a.ret()
+	a.here(under4)
+	none := a.cbz(true, false, x2)
+	a.near(ldurB, x16, x16, -1)
+	a.cmpImm(x2, 1)
+	one := a.bcond(aEQ)
+	a.near(ldurH, x3, x1, 0)
+	a.near(sturH, x3, x0, 0)
+	a.here(one)
+	a.near(sturB, x16, x17, -1)
+	a.here(none)
+	a.ret()
+
+	a.here(over16)
+	a.add(x17, x0, x2)
+	a.cmpImm(x2, 32)
+	over32 := a.bcond(aHI)
+	two(ldurQ, sturQ, 0, 1, 16)
+
+	a.here(over32)
+	a.emit(0xcb010003) // sub x3, x0, x1
+	a.cmp(true, x3, x2)
+	backward := a.bcond(aLO)
+	a.pair(ldpQ1, 1, 2, x16)
+	a.subsImm(x2, x2, 32)
+	loop := a.pos()
+	a.pair(ldpQPost, 0, 3, x1)
+	a.pair(stpQPost, 0, 3, x0)
+	a.subsImm(x2, x2, 32)
+	a.link(a.bcond(aHI), loop)
+	a.pair(stpQ1, 1, 2, x17)
+	a.ret()
+
+	a.here(backward)
+	a.pair(ldpQ, 1, 2, x1)
+	a.subsImm(x2, x2, 32)
+	loop = a.pos()
+	a.pair(ldpQPre, 0, 3, x16)
+	a.pair(stpQPre, 0, 3, x17)
+	a.subsImm(x2, x2, 32)
+	a.link(a.bcond(aHI), loop)
+	a.pair(stpQ, 1, 2, x0)
+	a.ret()
+}
+
+// fillBytes makes the routine that sets X2 bytes at X0 to W1. It uses X3,
+// X17 and V0 but for these three.
+func (a *a64) fillBytes() {
+	a.emit(0x4e010c00 | x1<<5) // dup v0.16b, w1
+	a.add(x17, x0, x2)
+	a.cmpImm(x2, 16)
+	over16 := a.bcond(aHI)
+	a.emit(0x9e660000 | x3) // fmov x3, d0
+	a.cmpImm(x2, 8)
+	under8 := a.bcond(aLO)
+	a.near(sturX, x3, x0, 0)
+	a.near(sturX, x3, x17, -8)
+	a.ret()
+	a.here(under8)
+	a.cmpImm(x2, 4)
+	under4 := a.bcond(aLO)
+	a.near(sturW, x3, x0, 0)
+	a.near(sturW, x3, x17, -4)
+	a.ret()
+	a.here(under4)
+	loop := a.pos()
+	none := a.cbz(true, false, x2)
+	a.emit(0x38001400 | x0<<5 | x3) // strb w3, [x0], #1
+	a.subsImm(x2, x2, 1)
+	a.link(a.b(), loop)
+	a.here(none)
+	a.ret()
+
+	a.here(over16)
+	a.near(sturQ, 0, x17, -16)
+	a.subsImm(x2, x2, 16)
+	loop = a.pos()
+	a.emit(0x3c810400 | x0<<5) // str q0, [x0], #16
+	a.subsImm(x2, x2, 16)
+	a.link(a.bcond(aHI), loop)
+	a.ret()
 }
 
 type agen struct {
@@ -954,6 +1106,23 @@ func (g *agen) instr(pc int, in *instr) {
 		g.ld(x16, in.b)
 		g.trapCbz(true, false, x16, TrapNullReference)
 		g.callFunc(pc, in, op == opReturnCallRef)
+	case op == opMemoryCopy:
+		g.ld(x0, in.a)
+		g.ld(x1, in.b)
+		g.ld(x2, in.c)
+		g.movR(false, x2, x2)
+		g.within(x0, x2)
+		g.within(x1, x2)
+		g.ldr(x16, xTS, 8*tsMove)
+		g.blr(x16)
+	case op == opMemoryFill:
+		g.ld(x0, in.a)
+		g.ld(x1, in.b)
+		g.ld(x2, in.c)
+		g.movR(false, x2, x2)
+		g.within(x0, x2)
+		g.ldr(x16, xTS, 8*tsFill)
+		g.blr(x16)
 	case op >= opStructNew:
 		if !g.gc(pc, in) {
 			g.exitTo(exitRare, pc)
@@ -1096,6 +1265,17 @@ func (g *agen) fnType(in *instr) *FuncType {
 		return g.m.funcType(uint32(in.imm))
 	}
 	return typeOf(uint32(in.imm))
+}
+
+// within makes the memory's address in r one of the machine's; it traps
+// unless n bytes are there. It uses X3 and X17.
+func (g *agen) within(r, n uint32) {
+	g.movR(false, r, r)
+	g.add(x3, r, n)
+	g.ldr(x17, xCtx, 8*ctxMemLen)
+	g.cmp(true, x3, x17)
+	g.trapIf(aHI, TrapMemoryOutOfBounds)
+	g.add(r, r, xMem)
 }
 
 // ea is a register, X0, X1 or a slot's, with the address of an access of

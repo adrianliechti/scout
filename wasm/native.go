@@ -53,6 +53,8 @@ const (
 	tsGoLR            // Go's link register in swap (arm64)
 	tsTop             // where a call by other machine code has its arguments (Direct)
 	tsRunSP           // the code's stack pointer when such a call began
+	tsMove            // the routine that copies bytes
+	tsFill            // and the one that sets them
 	tsWords    = 16
 )
 
@@ -127,16 +129,26 @@ var blobs struct {
 
 // The stubs that all code shares (stubs_amd64.go).
 var stubs struct {
-	once                          sync.Once
-	ok                            bool
-	code                          []byte
-	entry, resume, exit, entryRet uintptr
-	direct                        uintptr
+	once sync.Once
+	ok   bool
+	code []byte
+	stubAt
+}
+
+// stubAt is where they are.
+type stubAt struct {
+	entry    uintptr // runs a function (tsTarget)
+	entryRet uintptr // where that returns to
+	exit     uintptr // leaves for the host
+	resume   uintptr // goes back to where the code left
+	direct   uintptr // is for calls by other machine code (Direct)
+	move     uintptr // copies bytes, which may overlap
+	fill     uintptr // sets bytes
 }
 
 func initStubs() bool {
 	stubs.once.Do(func() {
-		code, entry, resume, exit, entryRet, direct := genStubs()
+		code, at := genStubs()
 		mapped, err := host.MapCode(pageRound(len(code)))
 		if err != nil {
 			return
@@ -146,8 +158,10 @@ func initStubs() bool {
 		host.EndWrite(unsafe.Pointer(&mapped[0]), len(code))
 		base := uintptr(unsafe.Pointer(&mapped[0]))
 		stubs.code = mapped
-		stubs.entry, stubs.resume, stubs.exit, stubs.entryRet = base+uintptr(entry), base+uintptr(resume), base+uintptr(exit), base+uintptr(entryRet)
-		stubs.direct = base + uintptr(direct)
+		for _, p := range []*uintptr{&at.entry, &at.entryRet, &at.exit, &at.resume, &at.direct, &at.move, &at.fill} {
+			*p += base
+		}
+		stubs.stubAt = at
 		stubs.ok = true
 	})
 	return stubs.ok
@@ -375,6 +389,7 @@ func (t *Thread) allocNative() {
 	ns.ts[tsStackEnd] = ns.valuesBase + valueStackBytes - 8*leafSlots
 	ns.ts[tsFuel] = fuelPeriod
 	ns.ts[tsExitFn] = uint64(stubs.exit)
+	ns.ts[tsMove], ns.ts[tsFill] = uint64(stubs.move), uint64(stubs.fill)
 	old := t.stack
 	t.stack = unsafe.Slice((*uint64)(unsafe.Pointer(&values[0])), valueStackBytes/8)
 	copy(t.stack, old)

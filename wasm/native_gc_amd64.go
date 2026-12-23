@@ -81,6 +81,8 @@ func (g *gen) gc(pc int, in *instr) bool {
 	case opArraySet:
 		x := g.refReg(rax, in.a, in.imm)
 		g.storeKind(g.element(x, in.b, in.imm&accKind), in.c, in.imm&accKind)
+	case opArrayCopy:
+		g.arrayCopy(pc, in)
 	case opNullCheck:
 		g.aluImm(xCmp, true, g.src(in.b), 0)
 		g.trapIf(ccE, TrapNullReference)
@@ -238,6 +240,43 @@ func (g *gen) newArray(pc int, in *instr) {
 		g.here(end)
 	}
 	g.st64(in.a, rax)
+	done()
+}
+
+// arrayCopy compiles array.copy. The host does one that traps.
+func (g *gen) arrayCopy(pc int, in *instr) {
+	shift := kindShift(fieldKind(&typeAt(uint32(in.imm)).fields[0], false))
+	slow, done := g.orHost(pc)
+	// where the elements are in the array and from where on, to r
+	elements := func(r uint8, at uint32) {
+		g.ld64(r, at)
+		g.testReg(r)
+		slow(ccE)
+		g.ld32(rcx, at+1)
+		g.alu(xAdd, false, rcx, g.src(in.b+4))
+		slow(ccB)
+		g.alu(xCmp, false, rcx, xm(r, arrayLength))
+		slow(ccA)
+		g.ld32(rcx, at+1)
+		if shift == 4 {
+			g.alu(xAdd, true, rcx, xr(rcx))
+		}
+		g.lea(true, r, xmi(r, rcx, min(shift, 3), arrayData))
+	}
+	elements(rax, in.b)
+	elements(rdx, in.b+2)
+	g.ld32(rcx, in.b+4)
+	if shift > 0 {
+		g.ins(0, true, 4, xr(rcx), false, 0xc1) // shl rcx, shift
+		g.raw(shift)
+	}
+	g.push(rsi)
+	g.push(rdi)
+	g.mov(true, rdi, xr(rax))
+	g.mov(true, rsi, xr(rdx))
+	g.ins(0, false, 2, tsWord(tsMove), false, 0xff) // call
+	g.pop(rdi)
+	g.pop(rsi)
 	done()
 }
 

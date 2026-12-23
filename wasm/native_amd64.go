@@ -47,12 +47,10 @@ func ctxWord(i int) xop                { return xm(r15, int32(8*i)) }
 func memAt(index uint8) xop            { return xmi(r14, index, 0, 0) }
 func fieldOf(r uint8, off uintptr) xop { return xm(r, int32(off)) }
 
-// genStubs makes the code that all compiled code shares: entry runs a
-// function (tsTarget), exit leaves for the host and resume goes back; direct
-// is for calls by other machine code (Direct).
-func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
+// genStubs makes the code that all compiled code shares.
+func genStubs() (code []byte, at stubAt) {
 	var a x86
-	entry = a.pos()
+	entry := a.pos()
 	a.movTo(true, tsWord(tsGoSP), rsp)
 	a.mov(true, rsp, tsWord(tsSP))
 	a.mov(true, r15, tsWord(tsCtx))
@@ -60,14 +58,14 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.mov(true, rbp, tsWord(tsFP))
 	a.mov(true, rbx, tsWord(tsFuel))
 	a.ins(0, false, 2, tsWord(tsTarget), false, 0xff) // call [r12+tsTarget]
-	entryRet = a.pos()
+	at.entryRet = uintptr(a.pos())
 	a.movTo(true, tsWord(tsFuel), rbx)
 	a.storeImm(tsWord(tsExit), exitDone)
 	a.movTo(true, tsWord(tsSP), rsp)
 	a.mov(true, rsp, tsWord(tsGoSP))
 	a.ret()
 
-	exit = a.pos()
+	at.exit = uintptr(a.pos())
 	a.movTo(true, tsWord(tsSP), rsp)
 	a.movTo(true, tsWord(tsFP), rbp)
 	a.movTo(true, tsWord(tsCtx), r15)
@@ -75,7 +73,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.mov(true, rsp, tsWord(tsGoSP))
 	a.ret()
 
-	resume = a.pos()
+	at.resume = uintptr(a.pos())
 	a.movTo(true, tsWord(tsGoSP), rsp)
 	a.mov(true, rsp, tsWord(tsSP))
 	a.mov(true, rbp, tsWord(tsFP))
@@ -84,7 +82,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.mov(true, r14, ctxWord(ctxMem))
 	a.ret()
 
-	direct = a.pos()
+	at.direct = uintptr(a.pos())
 	keep := [...]uint8{rbx, rbp, r12, r13, r14, r15}
 	for _, r := range keep {
 		a.push(r)
@@ -105,7 +103,149 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 		a.pop(keep[len(keep)-1-i])
 	}
 	a.ret()
-	return a.b, entry, resume, exit, entryRet, direct
+
+	at.entry = uintptr(entry)
+	at.move = uintptr(a.pos())
+	a.moveBytes()
+	at.fill = uintptr(a.pos())
+	a.fillBytes()
+	return a.b, at
+}
+
+// bigBytes is how many bytes the processor's own instructions are better
+// for than a loop.
+const bigBytes = 2048
+
+// moveBytes makes the routine that copies RCX bytes from RSI to RDI, which
+// may overlap: it loads what it is going to write over first. It uses RAX,
+// RDX, XMM0 and XMM1 but for these three.
+func (a *x86) moveBytes() {
+	const movdqu, movdquTo = 0x6f, 0x7f
+	first, last := func(r uint8) xop { return xm(r, 0) }, func(r uint8, size int32) xop { return xmi(r, rcx, 0, -size) }
+	// two that overlap in the middle do for up to twice their size
+	two := func(w bool) {
+		n := int32(4)
+		if w {
+			n = 8
+		}
+		a.mov(w, rax, first(rsi))
+		a.mov(w, rdx, last(rsi, n))
+		a.movTo(w, first(rdi), rax)
+		a.movTo(w, last(rdi, n), rdx)
+		a.ret()
+	}
+	a.aluImm(xCmp, true, xr(rcx), 16)
+	over16 := a.jcc(ccA)
+	a.aluImm(xCmp, false, xr(rcx), 8)
+	under8 := a.jcc(ccB)
+	two(true)
+	a.here(under8)
+	a.aluImm(xCmp, false, xr(rcx), 4)
+	under4 := a.jcc(ccB)
+	two(false)
+	a.here(under4)
+	a.ins(0, false, rcx, xr(rcx), false, 0x85)
+	none := a.jcc(ccE)
+	a.ins(0, false, rdx, last(rsi, 1), false, 0x0f, 0xb6)
+	a.aluImm(xCmp, false, xr(rcx), 1)
+	one := a.jcc(ccE)
+	a.ins(0, false, rax, first(rsi), false, 0x0f, 0xb7)
+	a.ins(0x66, false, rax, first(rdi), false, 0x89)
+	a.here(one)
+	a.ins(0, false, rdx, last(rdi, 1), true, 0x88)
+	a.here(none)
+	a.ret()
+
+	a.here(over16)
+	a.sse(0xf3, false, 1, last(rsi, 16), movdqu)
+	a.aluImm(xCmp, true, xr(rcx), 32)
+	over32 := a.jcc(ccA)
+	a.sse(0xf3, false, 0, first(rsi), movdqu)
+	a.sse(0xf3, false, 0, first(rdi), movdquTo)
+	a.sse(0xf3, false, 1, last(rdi, 16), movdquTo)
+	a.ret()
+
+	a.here(over32)
+	a.mov(true, rax, xr(rdi))
+	a.alu(xSub, true, rax, xr(rsi))
+	a.alu(xCmp, true, rax, xr(rcx))
+	backward := a.jcc(ccB)
+	a.aluImm(xCmp, true, xr(rcx), bigBytes)
+	small := a.jcc(ccB)
+	a.aluImm(xCmp, true, xr(rax), -64) // just below, which rep movsb does a byte at a time
+	near := a.jcc(ccAE)
+	a.raw(0xf3, 0xa4) // rep movsb
+	a.ret()
+	a.here(small)
+	a.here(near)
+	a.lea(true, rdx, xm(rcx, -16))
+	a.alu(xXor, false, rax, xr(rax))
+	loop := a.pos()
+	a.sse(0xf3, false, 0, xmi(rsi, rax, 0, 0), movdqu)
+	a.sse(0xf3, false, 0, xmi(rdi, rax, 0, 0), movdquTo)
+	a.aluImm(xAdd, true, xr(rax), 16)
+	a.alu(xCmp, true, rax, xr(rdx))
+	a.bind(a.jcc(ccB), loop)
+	a.sse(0xf3, false, 1, last(rdi, 16), movdquTo)
+	a.ret()
+
+	a.here(backward)
+	a.sse(0xf3, false, 1, first(rsi), movdqu)
+	loop = a.pos()
+	a.sse(0xf3, false, 0, last(rsi, 16), movdqu)
+	a.sse(0xf3, false, 0, last(rdi, 16), movdquTo)
+	a.aluImm(xSub, true, xr(rcx), 16)
+	a.aluImm(xCmp, true, xr(rcx), 16)
+	a.bind(a.jcc(ccA), loop)
+	a.sse(0xf3, false, 1, first(rdi), movdquTo)
+	a.ret()
+}
+
+// fillBytes makes the routine that sets RCX bytes at RDI to AL. It uses
+// RDX and XMM0 but for these three.
+func (a *x86) fillBytes() {
+	last := func(size int32) xop { return xmi(rdi, rcx, 0, -size) }
+	a.ins(0, false, rax, xr(rax), true, 0x0f, 0xb6) // movzx eax, al
+	a.aluImm(xCmp, true, xr(rcx), bigBytes)
+	small := a.jcc(ccB)
+	a.raw(0xf3, 0xaa) // rep stosb
+	a.ret()
+	a.here(small)
+	a.movImm(rdx, 0x0101010101010101)
+	a.ins(0, true, rax, xr(rdx), false, 0x0f, 0xaf) // imul rax, rdx
+	a.aluImm(xCmp, false, xr(rcx), 16)
+	over16 := a.jcc(ccA)
+	a.aluImm(xCmp, false, xr(rcx), 8)
+	under8 := a.jcc(ccB)
+	a.movTo(true, xm(rdi, 0), rax)
+	a.movTo(true, last(8), rax)
+	a.ret()
+	a.here(under8)
+	a.aluImm(xCmp, false, xr(rcx), 4)
+	under4 := a.jcc(ccB)
+	a.movTo(false, xm(rdi, 0), rax)
+	a.movTo(false, last(4), rax)
+	a.ret()
+	a.here(under4)
+	loop := a.pos()
+	a.aluImm(xSub, false, xr(rcx), 1)
+	none := a.jcc(ccB)
+	a.ins(0, false, rax, xmi(rdi, rcx, 0, 0), true, 0x88)
+	a.bind(a.jmp(), loop)
+	a.here(none)
+	a.ret()
+
+	a.here(over16)
+	a.ins(0x66, true, 0, xr(rax), false, 0x0f, 0x6e) // movq xmm0, rax
+	a.sse(0x66, false, 0, xr(0), 0x6c)               // punpcklqdq xmm0, xmm0
+	a.sse(0xf3, false, 0, last(16), 0x7f)
+	a.aluImm(xSub, false, xr(rcx), 16)
+	loop = a.pos()
+	a.sse(0xf3, false, 0, xm(rdi, 0), 0x7f)
+	a.aluImm(xAdd, true, xr(rdi), 16)
+	a.aluImm(xSub, false, xr(rcx), 16)
+	a.bind(a.jcc(ccA), loop)
+	a.ret()
 }
 
 // The constants of the code, at the end of a module's code.
@@ -1198,22 +1338,7 @@ func (g *gen) memoryCopy(in *instr) {
 	g.trapIf(ccA, TrapMemoryOutOfBounds)
 	g.alu(xAdd, true, rdi, xr(r14))
 	g.alu(xAdd, true, rsi, xr(r14))
-	g.alu(xCmp, true, rdi, xr(rsi))
-	fwd1 := g.jcc(ccBE)
-	g.lea(true, rax, xmi(rsi, rcx, 0, 0))
-	g.alu(xCmp, true, rdi, xr(rax))
-	fwd2 := g.jcc(ccAE)
-	// backward, for a destination within the source
-	g.lea(true, rsi, xmi(rsi, rcx, 0, -1))
-	g.lea(true, rdi, xmi(rdi, rcx, 0, -1))
-	g.raw(0xfd)       // std
-	g.raw(0xf3, 0xa4) // rep movsb
-	g.raw(0xfc)       // cld
-	done := g.jmp()
-	g.here(fwd1)
-	g.here(fwd2)
-	g.raw(0xf3, 0xa4)
-	g.here(done)
+	g.ins(0, false, 2, tsWord(tsMove), false, 0xff) // call
 	g.pop(rdi)
 	g.pop(rsi)
 }
@@ -1227,7 +1352,7 @@ func (g *gen) memoryFill(in *instr) {
 	g.ld32(rax, in.b)
 	g.push(rdi)
 	g.lea(true, rdi, xmi(rdx, r14, 0, 0))
-	g.raw(0xf3, 0xaa) // rep stosb
+	g.ins(0, false, 2, tsWord(tsFill), false, 0xff) // call
 	g.pop(rdi)
 }
 

@@ -104,6 +104,8 @@ func (g *agen) gc(pc int, in *instr) bool {
 		x := g.refReg(x0, in.a, in.imm)
 		g.element(x, in.b, in.imm&accKind)
 		g.storeKind(x16, arrayData, in.c, in.imm&accKind)
+	case opArrayCopy:
+		g.arrayCopy(pc, in)
 	case opNullCheck:
 		g.trapCbz(true, false, g.use(x0, in.b), TrapNullReference)
 	case opRefI31:
@@ -228,6 +230,34 @@ func (g *agen) newArray(pc int, in *instr) {
 		g.here(end)
 	}
 	g.st(in.a, x0)
+	done()
+}
+
+// arrayCopy compiles array.copy. The host does one that traps.
+func (g *agen) arrayCopy(pc int, in *instr) {
+	shift := uint32(kindShift(fieldKind(&typeAt(uint32(in.imm)).fields[0], false)))
+	slow, done := g.orHost(pc)
+	g.ld(x2, in.b+4)
+	g.movR(false, x2, x2)
+	// where the elements are in the array and from where on, to r
+	elements := func(r, at uint32) {
+		g.ld(r, at)
+		g.cmpImm(r, 0)
+		slow(aEQ)
+		g.ld(x3, at+1)
+		g.movR(false, x3, x3)
+		g.add(x16, x3, x2)
+		g.ldr32(x17, r, arrayLength)
+		g.cmp(true, x16, x17)
+		slow(aHI)
+		g.emit(0x8b000000 | x3<<16 | shift<<10 | r<<5 | r) // add r, r, x3, lsl #shift
+		g.addImm(r, r, arrayData)
+	}
+	elements(x0, in.b)
+	elements(x1, in.b+2)
+	g.emit(0xd3400000 | (64-shift)&63<<16 | (63-shift)<<10 | x2<<5 | x2) // lsl x2, x2, #shift
+	g.ldr(x16, xTS, 8*tsMove)
+	g.blr(x16)
 	done()
 }
 
