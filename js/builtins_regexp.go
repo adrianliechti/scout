@@ -158,11 +158,11 @@ type regexpCacheKey struct {
 
 func makeRegexpCacheKey(pattern *String, flags string) regexpCacheKey {
 	pattern.flatten()
-	if pattern.u == nil {
-		return regexpCacheKey{pattern: pattern.a, flags: flags}
+	if !pattern.isWide() {
+		return regexpCacheKey{pattern: pattern.ascii(), flags: flags}
 	}
-	b := make([]byte, 2*len(pattern.u))
-	for i, c := range pattern.u {
+	b := make([]byte, 2*len(pattern.units()))
+	for i, c := range pattern.units() {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
 	return regexpCacheKey{pattern: string(b), wide: true, flags: flags}
@@ -1030,10 +1030,10 @@ func (r *Runtime) regexpMatch(re *regexp.Regexp, s *String, start int, sticky bo
 		r.reMachine = &regexp.Machine{}
 	}
 	s.flatten()
-	if s.u == nil {
-		return r.reMachine.Exec(re, s.a, nil, start, sticky, r.checkFn)
+	if !s.isWide() {
+		return r.reMachine.Exec(re, s.ascii(), nil, start, sticky, r.checkFn)
 	}
-	return r.reMachine.Exec(re, "", s.u, start, sticky, r.checkFn)
+	return r.reMachine.Exec(re, "", s.units(), start, sticky, r.checkFn)
 }
 
 // fastReplace is RegExp.prototype[@@replace] for fastRegExp objects: all

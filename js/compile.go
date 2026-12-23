@@ -685,11 +685,11 @@ func markShared(c *compiler, fc *funcCode) {
 			return
 		}
 		s.flatten()
-		if s.u == nil && s.n <= 32 && s.atom == 0 {
+		if !s.isWide() && s.n <= 32 && s.atom == 0 {
 			// (only one there is: a text that is no name, such as ")", would
 			// clash with the local atom of a runtime that met it before)
-			if a, ok := gatoms.lookup(s.a); ok && !a.isIndex() {
-				s.atom = c.globalAtom(s.a)
+			if a, ok := gatoms.lookup(s.ascii()); ok && !a.isIndex() {
+				s.atom = c.globalAtom(s.ascii())
 			}
 		}
 		s.shared = true

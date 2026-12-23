@@ -376,9 +376,8 @@ const (
 	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
 
 	offStringN    = int32(unsafe.Offsetof(String{}.n))
-	offStringA    = int32(unsafe.Offsetof(String{}.a))
-	offStringU    = int32(unsafe.Offsetof(String{}.u))
-	offStringRope = int32(unsafe.Offsetof(String{}.rope))
+	offStringP    = int32(unsafe.Offsetof(String{}.p))
+	offStringForm = int32(unsafe.Offsetof(String{}.form))
 	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
 
 	offTyped       = offObjTyped + int32(unsafe.Offsetof(typedArray{}.kind))

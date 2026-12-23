@@ -1,30 +1,83 @@
 package js
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
 
 // String is an immutable JavaScript string (a sequence of UTF-16 code
-// units). Strings whose code units are all ASCII are stored as Go strings;
-// others as []uint16. Long concatenations produce ropes that are flattened
+// units). Strings whose code units are all ASCII have a byte for each,
+// others 16 bits. Long concatenations produce ropes that are flattened
 // lazily.
+//
+// Programs make many of them, so that it is small: p is what form says.
 type String struct {
-	a     string   // ASCII content (valid when u == nil and !isRope)
-	u     []uint16 // UTF-16 content (contains at least one unit >= 0x80)
-	left  *String  // rope children
-	right *String
-	n     int  // length in code units
-	rope  bool // left/right valid
+	p     unsafe.Pointer // *byte, *uint16 or *String (what a rope has left)
+	right *String        // of a rope
+	n     int            // length in code units
+	atom  Atom           // cached atom, 0 if unknown
+	form  stringForm
 	// shared strings are package-level constants used by every Runtime; they
 	// never cache runtime-specific atoms.
 	shared bool
-	// sliced marks long substrings sharing their parent's storage
-	sliced bool
-	atom   Atom // cached atom, 0 if unknown
+}
+
+type stringForm uint8
+
+const (
+	stringASCII stringForm = iota
+	stringWide             // UTF-16, with at least one unit >= 0x80
+	stringRope
+)
+
+// ascii returns the content of an ASCII string.
+func (s *String) ascii() string { return unsafe.String((*byte)(s.p), s.n) }
+
+// units returns the content of a wide string.
+func (s *String) units() []uint16 { return unsafe.Slice((*uint16)(s.p), s.n) }
+
+func (s *String) isWide() bool { return s.form == stringWide }
+
+func wideString(u []uint16) *String {
+	return &String{p: unsafe.Pointer(unsafe.SliceData(u)), n: len(u), form: stringWide}
+}
+
+// newASCII makes an ASCII string of n characters, for the caller to fill in.
+// Short ones have them in the same allocation.
+func newASCII(n int) (*String, []byte) {
+	switch {
+	case n <= 16:
+		s := new(struct {
+			String
+			b [16]byte
+		})
+		s.p, s.n = unsafe.Pointer(&s.b), n
+		return &s.String, s.b[:n]
+	case n <= 32:
+		s := new(struct {
+			String
+			b [32]byte
+		})
+		s.p, s.n = unsafe.Pointer(&s.b), n
+		return &s.String, s.b[:n]
+	}
+	b := make([]byte, n)
+	return &String{p: unsafe.Pointer(&b[0]), n: n}, b
+}
+
+// copyASCII makes a string of a copy of b.
+func copyASCII(b []byte) *String {
+	if len(b) == 0 {
+		return emptyString
+	}
+	s, to := newASCII(len(b))
+	copy(to, b)
+	return s
 }
 
 const ropeThreshold = 256
@@ -32,7 +85,9 @@ const ropeThreshold = 256
 var emptyString = &String{shared: true}
 
 // sharedString creates a package-level constant string.
-func sharedString(s string) *String { return &String{a: s, n: len(s), shared: true} }
+func sharedString(s string) *String {
+	return &String{p: unsafe.Pointer(unsafe.StringData(s)), n: len(s), shared: true}
+}
 
 // NewString creates a string from a Go string (UTF-8 or WTF-8).
 func NewString(s string) *String {
@@ -40,28 +95,30 @@ func NewString(s string) *String {
 		if s == "" {
 			return emptyString
 		}
-		return &String{a: s, n: len(s)}
+		return asciiString(s)
 	}
 	return newStringU16(parser.DecodeWTF8(s))
 }
 
-func asciiString(s string) *String { return &String{a: s, n: len(s)} }
+func asciiString(s string) *String {
+	return &String{p: unsafe.Pointer(unsafe.StringData(s)), n: len(s)}
+}
 
 // newStringU16 creates a string from UTF-16 code units (taking ownership).
 func newStringU16(u []uint16) *String {
 	for _, c := range u {
 		if c >= 0x80 {
-			return &String{u: u, n: len(u)}
+			return wideString(u)
 		}
 	}
-	b := make([]byte, len(u))
+	if len(u) == 0 {
+		return emptyString
+	}
+	s, b := newASCII(len(u))
 	for i, c := range u {
 		b[i] = byte(c)
 	}
-	if len(b) == 0 {
-		return emptyString
-	}
-	return &String{a: string(b), n: len(b)}
+	return s
 }
 
 // Len returns the length in UTF-16 code units.
@@ -69,101 +126,94 @@ func (s *String) Len() int { return s.n }
 
 func (s *String) isASCII() bool {
 	s.flatten()
-	return s.u == nil
+	return !s.isWide()
 }
 
 // flatten converts a rope into a flat string in place.
 func (s *String) flatten() {
-	if !s.rope {
-		return
+	if s.form == stringRope {
+		s.join()
 	}
+}
+
+func (s *String) join() {
 	// determine if all leaves are ASCII
 	ascii := true
 	stack := []*String{s}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if n.rope {
-			stack = append(stack, n.right, n.left)
-		} else if n.u != nil {
+		if n.form == stringRope {
+			stack = append(stack, n.right, (*String)(n.p))
+		} else if n.isWide() {
 			ascii = false
 			break
 		}
 	}
 	if ascii {
-		var b strings.Builder
-		b.Grow(s.n)
+		b := make([]byte, 0, s.n)
 		stack = append(stack[:0], s)
 		for len(stack) > 0 {
 			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if n.rope {
-				stack = append(stack, n.right, n.left)
+			if n.form == stringRope {
+				stack = append(stack, n.right, (*String)(n.p))
 			} else {
-				b.WriteString(n.a)
+				b = append(b, n.ascii()...)
 			}
 		}
-		s.a = b.String()
+		s.p, s.form = unsafe.Pointer(unsafe.SliceData(b)), stringASCII
 	} else {
 		u := make([]uint16, 0, s.n)
 		stack = append(stack[:0], s)
 		for len(stack) > 0 {
 			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if n.rope {
-				stack = append(stack, n.right, n.left)
-			} else if n.u != nil {
-				u = append(u, n.u...)
+			if n.form == stringRope {
+				stack = append(stack, n.right, (*String)(n.p))
 			} else {
-				for i := 0; i < len(n.a); i++ {
-					u = append(u, uint16(n.a[i]))
-				}
+				u = appendU16(u, n)
 			}
 		}
-		s.u = u
+		s.p, s.form = unsafe.Pointer(unsafe.SliceData(u)), stringWide
 	}
-	s.rope = false
-	s.left, s.right = nil, nil
+	s.right = nil
 }
 
 // At returns the code unit at index i.
 func (s *String) At(i int) uint16 {
 	s.flatten()
-	if s.u != nil {
-		return s.u[i]
+	if s.isWide() {
+		return s.units()[i]
 	}
-	return uint16(s.a[i])
+	return uint16(s.ascii()[i])
 }
 
 // U16 returns the content as UTF-16 code units (may allocate).
 func (s *String) U16() []uint16 {
 	s.flatten()
-	if s.u != nil {
-		return s.u
+	if s.isWide() {
+		return s.units()
 	}
-	u := make([]uint16, len(s.a))
-	for i := 0; i < len(s.a); i++ {
-		u[i] = uint16(s.a[i])
-	}
-	return u
+	return appendU16(make([]uint16, 0, s.n), s)
 }
 
 // String converts to a Go UTF-8 string; lone surrogates become U+FFFD.
 func (s *String) String() string {
 	s.flatten()
-	if s.u == nil {
-		return s.a
+	if !s.isWide() {
+		return s.ascii()
 	}
-	return string(utf16.Decode(s.u))
+	return string(utf16.Decode(s.units()))
 }
 
 // WTF8 converts to a lossless WTF-8 Go string.
 func (s *String) WTF8() string {
 	s.flatten()
-	if s.u == nil {
-		return s.a
+	if !s.isWide() {
+		return s.ascii()
 	}
-	return parser.EncodeWTF8(s.u)
+	return parser.EncodeWTF8(s.units())
 }
 
 // Equals compares two strings for equality.
@@ -176,29 +226,21 @@ func (s *String) Equals(o *String) bool {
 	}
 	s.flatten()
 	o.flatten()
-	if s.u == nil {
-		if o.u != nil {
-			return false
-		}
-		return s.a == o.a
-	}
-	if o.u == nil {
+	if s.form != o.form {
 		return false
 	}
-	for i, c := range s.u {
-		if o.u[i] != c {
-			return false
-		}
+	if !s.isWide() {
+		return s.ascii() == o.ascii()
 	}
-	return true
+	return slices.Equal(s.units(), o.units())
 }
 
 // Compare compares by code units (-1, 0, 1).
 func (s *String) Compare(o *String) int {
 	s.flatten()
 	o.flatten()
-	if s.u == nil && o.u == nil {
-		return strings.Compare(s.a, o.a)
+	if !s.isWide() && !o.isWide() {
+		return strings.Compare(s.ascii(), o.ascii())
 	}
 	n := s.n
 	if o.n < n {
@@ -254,26 +296,29 @@ func concatStrings(a, b *String) *String {
 	}
 	n := a.n + b.n
 	if n >= ropeThreshold {
-		return &String{left: a, right: b, n: n, rope: true}
+		return &String{p: unsafe.Pointer(a), right: b, n: n, form: stringRope}
 	}
 	a.flatten()
 	b.flatten()
-	if a.u == nil && b.u == nil {
-		return &String{a: a.a + b.a, n: n}
+	if !a.isWide() && !b.isWide() {
+		s, to := newASCII(n)
+		copy(to, a.ascii())
+		copy(to[a.n:], b.ascii())
+		return s
 	}
 	u := make([]uint16, 0, n)
 	u = appendU16(u, a)
 	u = appendU16(u, b)
-	return &String{u: u, n: n}
+	return wideString(u)
 }
 
 func appendU16(u []uint16, s *String) []uint16 {
 	s.flatten()
-	if s.u != nil {
-		return append(u, s.u...)
+	if s.isWide() {
+		return append(u, s.units()...)
 	}
-	for i := 0; i < len(s.a); i++ {
-		u = append(u, uint16(s.a[i]))
+	for _, c := range []byte(s.ascii()) {
+		u = append(u, uint16(c))
 	}
 	return u
 }
@@ -287,13 +332,13 @@ func (s *String) Substring(i, j int) *String {
 		return emptyString
 	}
 	s.flatten()
-	if s.u == nil {
-		return &String{a: s.a[i:j], n: j - i, sliced: j-i > ropeThreshold}
+	if !s.isWide() {
+		return asciiString(s.ascii()[i:j])
 	}
-	sub := s.u[i:j]
+	sub := s.units()[i:j]
 	for _, c := range sub {
 		if c >= 0x80 {
-			return &String{u: sub, n: j - i, sliced: j-i > ropeThreshold}
+			return wideString(sub)
 		}
 	}
 	return newStringU16(append([]uint16(nil), sub...))
@@ -315,14 +360,14 @@ func (s *String) IndexOf(sub *String, from int) int {
 	}
 	s.flatten()
 	sub.flatten()
-	if s.u == nil && sub.u == nil {
-		i := strings.Index(s.a[from:], sub.a)
+	if !s.isWide() && !sub.isWide() {
+		i := strings.Index(s.ascii()[from:], sub.ascii())
 		if i < 0 {
 			return -1
 		}
 		return i + from
 	}
-	if s.u == nil && sub.u != nil {
+	if !s.isWide() && sub.isWide() {
 		return -1
 	}
 	first := sub.At(0)
@@ -443,12 +488,12 @@ func (b *stringBuilder) writeGo(s string) {
 
 func (b *stringBuilder) writeString(s *String) {
 	s.flatten()
-	if s.u == nil {
-		b.writeASCII(s.a)
+	if !s.isWide() {
+		b.writeASCII(s.ascii())
 		return
 	}
 	b.toWide()
-	b.u = append(b.u, s.u...)
+	b.u = append(b.u, s.units()...)
 }
 
 // writeRange appends s[i:j] without creating a substring.
@@ -457,12 +502,12 @@ func (b *stringBuilder) writeRange(s *String, i, j int) {
 		return
 	}
 	s.flatten()
-	if s.u == nil {
-		b.writeASCII(s.a[i:j])
+	if !s.isWide() {
+		b.writeASCII(s.ascii()[i:j])
 		return
 	}
 	b.toWide()
-	b.u = append(b.u, s.u[i:j]...)
+	b.u = append(b.u, s.units()[i:j]...)
 }
 
 // grow reserves room for n more code units (assuming ASCII).
@@ -488,7 +533,7 @@ func (b *stringBuilder) String() *String {
 	if len(b.a) == 0 {
 		return emptyString
 	}
-	return &String{a: string(b.a), n: len(b.a)}
+	return copyASCII(b.a)
 }
 
 // goStringToJS is a helper converting a Go UTF-8 string; invalid bytes are

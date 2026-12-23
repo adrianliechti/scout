@@ -355,12 +355,12 @@ func (r *Runtime) initString() {
 			panic(r.newRangeError("Invalid string length"))
 		}
 		s.flatten()
-		if s.u == nil {
-			return strVal(asciiString(strings.Repeat(s.a, int(n))))
+		if !s.isWide() {
+			return strVal(asciiString(strings.Repeat(s.ascii(), int(n))))
 		}
 		u := make([]uint16, 0, s.Len()*int(n))
 		for i := 0; i < int(n); i++ {
-			u = append(u, s.u...)
+			u = append(u, s.units()...)
 		}
 		return strVal(newStringU16(u))
 	})
@@ -734,29 +734,29 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 // mappings for the common special cases.
 func (r *Runtime) caseConvert(s *String, upper bool) *String {
 	s.flatten()
-	if s.u == nil && len(s.a) == 1 {
-		ch := s.a[0]
+	if !s.isWide() && s.n == 1 {
+		ch := s.ascii()[0]
 		if upper && ch >= 'a' && ch <= 'z' || !upper && ch >= 'A' && ch <= 'Z' {
 			return r.charString(uint16(ch ^ 0x20))
 		}
 		return s
 	}
-	if s.u == nil {
+	if !s.isWide() {
 		var t string
 		if upper {
-			t = strings.ToUpper(s.a)
+			t = strings.ToUpper(s.ascii())
 		} else {
-			t = strings.ToLower(s.a)
+			t = strings.ToLower(s.ascii())
 		}
 		switch {
-		case t == s.a:
+		case t == s.ascii():
 			return s
 		case len(t) == 1:
 			return r.charString(uint16(t[0]))
 		}
 		return asciiString(t)
 	}
-	runes := u16Runes(s.u)
+	runes := u16Runes(s.units())
 	if upper {
 		runes = uni.ToUpper(runes)
 	} else {

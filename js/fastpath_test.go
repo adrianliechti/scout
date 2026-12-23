@@ -1,6 +1,7 @@
 package js
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -120,5 +121,38 @@ func TestToInt32(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for range 200000 {
 		check(math.Ldexp(rnd.Float64()*2-1, rnd.IntN(100)))
+	}
+}
+
+// TestStrings builds strings of the lengths and kinds that are kept in
+// different ways, and has them used as keys, compared and cut.
+func TestStrings(t *testing.T) {
+	r := New()
+	for _, unit := range []string{"a", "é", "漢", "\\ud83d"} {
+		for _, n := range []int{0, 1, 2, 15, 16, 17, 31, 32, 33, 64, 255, 256, 257, 1000} {
+			v, err := r.RunScript("a.js", fmt.Sprintf(`(function () {
+				var unit = '%s', n = %d, s = '', want = [];
+				for (var i = 0; i < n; i++) { s += i %% 3 ? 'x' : unit; want.push(i %% 3 ? 120 : unit.charCodeAt(0)) }
+				var same = '';
+				for (var i = n - 1; i >= 0; i--) same = (i %% 3 ? 'x' : unit) + same;
+				var o = {}; o[s] = 1;
+				var cut = '';
+				for (var i = 0; i < n; i += 7) cut += s.substring(i, i + 7);
+				if (s.length != n) return 'length ' + s.length;
+				if (s !== same || s !== cut || s < same || s > cut) return 'differs';
+				if (n && (s === s.slice(1) || s === 'y' + s.slice(1) || s === s.slice(0, -1) + 'y')) return 'the same';
+				if (o[same] !== 1 || o[cut] !== 1 || o[s + 'z'] !== undefined) return 'key';
+				for (var i = 0; i < n; i++) if (s.charCodeAt(i) !== want[i] || same.at(i) !== cut[i]) return 'unit ' + i;
+				if (n && (s + s).indexOf(s + unit) !== 0 || (s + s).indexOf(s + 'y') !== -1) return 'indexOf';
+				if (s.toUpperCase().toLowerCase() !== s) return 'case';
+				return 'ok';
+			})()`, unit, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.String(); got != "ok" {
+				t.Errorf("%d of %s: %s", n, unit, got)
+			}
+		}
 	}
 }

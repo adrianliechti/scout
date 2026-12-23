@@ -126,7 +126,7 @@ func stringToNumber(s *String) float64 {
 	if !t.isASCII() {
 		return math.NaN()
 	}
-	str := t.a
+	str := t.ascii()
 	if len(str) > 2 && str[0] == '0' {
 		base := 0
 		switch str[1] {
@@ -358,9 +358,17 @@ func (r *Runtime) toString(v Value) *String {
 	return emptyString
 }
 
+func intString(i int64) *String {
+	var b [20]byte
+	return copyASCII(strconv.AppendInt(b[:0], i, 10))
+}
+
 func (r *Runtime) numberToString(f float64) *String {
-	if i := int64(f); float64(i) == f && i >= 0 && i < smallIntCache && !(f == 0 && math.Signbit(f)) {
-		return r.smallIntStrings[i]
+	if i := int64(f); float64(i) == f && -1<<53 < i && i < 1<<53 {
+		if 0 <= i && i < smallIntCache {
+			return r.smallIntStrings[i]
+		}
+		return intString(i)
 	}
 	return asciiString(parser.NumberToString(f))
 }
@@ -788,7 +796,7 @@ func stringToBigInt(s *String) (*big.Int, bool) {
 	if !t.isASCII() {
 		return nil, false
 	}
-	str := t.a
+	str := t.ascii()
 	if str == "" {
 		return new(big.Int), true
 	}
