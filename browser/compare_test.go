@@ -30,6 +30,7 @@ func TestAsChrome(t *testing.T) {
 			http.ServeFile(w, r, "../layout/font/testdata/woff/notoserif-latin.woff2")
 		})
 	}
+	site.Handle("/ot/", http.StripPrefix("/ot/", http.FileServer(http.Dir("../layout/font/testdata/ot")))) // font-features.html's
 	srv := httptest.NewServer(site)
 	t.Cleanup(srv.Close)
 	read := func(t *testing.T, file string) string {
@@ -43,7 +44,7 @@ func TestAsChrome(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(file), ".html")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b := New(Options{LoadFonts: name == "font-faces", ScriptTimeout: time.Minute})
+			b := New(Options{LoadFonts: strings.HasPrefix(name, "font-f"), ScriptTimeout: time.Minute})
 			t.Cleanup(b.Close)
 			p := b.NewPage()
 			p.SetViewport(1280, 720)

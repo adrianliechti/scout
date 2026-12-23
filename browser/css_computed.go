@@ -912,7 +912,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size)); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{}); wf != nil {
 		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
 		c.webfonts.unitsUsed = true

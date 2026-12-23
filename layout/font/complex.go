@@ -366,13 +366,7 @@ func (r *Run) complex(s string, c rune, n int) (cl *complexCluster, sp *complexS
 
 // shapeSpan shapes a span of script sc in face f.
 func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript, jc joinCtx) *complexSpan {
-	var disabled Features
-	if r.Ligatures&Liga == 0 {
-		disabled |= Liga
-	}
-	if r.Ligatures&Clig == 0 {
-		disabled |= Clig
-	}
+	disabled := r.disabled()
 	lang := otLanguage(r.Lang)
 	gs := f.shapeCached(text, r.last, jc, sc, lang, disabled)
 	rtl := sc.rtl && !numericSpan(text)

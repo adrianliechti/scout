@@ -1479,8 +1479,8 @@ func (s *Style) Font() (*font.Font, bool) {
 
 // NewRun starts measuring text of the style in f at size px (CSS px for
 // layout, device px for painting): with its letter and word spacing and
-// the ligatures Chrome applies. Blink turns the optional ligatures off
-// under letter spacing unless font-feature-settings turns them on, and
+// the ligatures Chrome applies. Blink turns the optional ligatures and
+// the contextual forms off under letter spacing unless font-feature-settings turns them on, and
 // spaces a ligature once.
 func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run := f.NewRun(size)
@@ -1489,9 +1489,11 @@ func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
 	run.NoKern = s.LigaturesOff&font.Kern != 0
-	run.Caps, run.CapsScale = s.Caps, s.CapsScale
+	if !f.OwnCaps() {
+		run.Caps, run.CapsScale = s.Caps, s.CapsScale
+	}
 	if s.LetterSpacing != 0 {
-		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
+		run.Ligatures &^= (font.Liga | font.Clig | font.Calt) &^ s.LigaturesOn
 	}
 	return run
 }
@@ -1509,58 +1511,84 @@ func ParseEmojiVariant(v string) font.EmojiVariant {
 	return font.EmojiNormal
 }
 
-// ParseLigatures returns the ligature features, and kerning, that the
-// computed values of font-variant-ligatures, font-kerning and
-// font-feature-settings turn off and on.
+// ParseLigatures returns the ligature features, contextual forms and
+// kerning that the computed values of font-variant-ligatures,
+// font-kerning, text-rendering and font-feature-settings turn off and on.
 // font-variant-ligatures: none and no-common-ligatures turn 'liga' and
-// 'clig' off; font-feature-settings sets features by tag ("liga" 0 or
-// off, "clig", "rlig" on), the last setting of a tag winning, over
-// font-variant-ligatures and font-kerning.
-func ParseLigatures(variant, kerning, settings string) (off, on font.Features) {
+// 'clig' off, none and no-contextual 'calt'; text-rendering:
+// optimizeSpeed turns off those it doesn't turn on; font-feature-settings
+// sets features by tag ("liga" 0 or off, "clig", "rlig" on), the last
+// setting of a tag winning, over the others.
+func ParseLigatures(variant, kerning, rendering, settings string) (off, on font.Features) {
 	if kerning == "none" {
 		off |= font.Kern
 	}
+	if strings.EqualFold(rendering, "optimizeSpeed") {
+		off |= font.Liga | font.Clig | font.Calt
+	}
 	for _, v := range strings.Fields(strings.ToLower(variant)) {
-		if v == "none" || v == "no-common-ligatures" {
+		switch v {
+		case "none":
+			off |= font.Liga | font.Clig | font.Calt
+		case "no-common-ligatures":
 			off |= font.Liga | font.Clig
+		case "common-ligatures":
+			off &^= font.Liga | font.Clig
+		case "no-contextual":
+			off |= font.Calt
+		case "contextual":
+			off &^= font.Calt
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(settings), "normal") {
-		return off, 0
-	}
-	for _, item := range strings.Split(settings, ",") {
-		item = strings.TrimSpace(item)
-		if len(item) < 6 || item[0] != '"' && item[0] != '\'' || item[5] != item[0] {
-			continue
-		}
+	for _, f := range ParseFeatures(settings) {
 		var ft font.Features
-		switch item[1:5] {
+		switch f.Tag {
 		case "liga":
 			ft = font.Liga
 		case "clig":
 			ft = font.Clig
 		case "rlig":
 			ft = font.Rlig
+		case "calt":
+			ft = font.Calt
 		case "kern":
 			ft = font.Kern
 		default:
 			continue
 		}
-		switch v := strings.ToLower(strings.TrimSpace(item[6:])); v {
-		case "0", "off":
+		if f.Value == 0 {
 			off |= ft
 			on &^= ft
-		case "", "on":
+		} else {
 			off &^= ft
 			on |= ft
-		default:
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				off &^= ft
-				on |= ft
-			}
 		}
 	}
 	return off, on
+}
+
+// ParseFeatures returns the features of a font-feature-settings value.
+func ParseFeatures(settings string) (fs []font.Feature) {
+	for _, item := range strings.Split(settings, ",") {
+		item = strings.TrimSpace(item)
+		if len(item) < 6 || item[0] != '"' && item[0] != '\'' || item[5] != item[0] {
+			continue
+		}
+		f := font.Feature{Tag: item[1:5], Value: 1}
+		switch v := strings.ToLower(strings.TrimSpace(item[6:])); v {
+		case "", "on":
+		case "off":
+			f.Value = 0
+		default:
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				continue
+			}
+			f.Value = n
+		}
+		fs = append(fs, f)
+	}
+	return fs
 }
 
 // ObjectFit is the object-fit property of replaced elements (painting).

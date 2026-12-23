@@ -63,6 +63,19 @@ type Run struct {
 	joinPost uint8 // that of what follows the piece of text being set (SetRest)
 	joinEnd  uint8 // that of what follows the text (SetContext)
 	script   uint8 // the kind of the script around spaces and digits (unspaced)
+
+	// words the layout engine shapes (context.go): whether the run may
+	// have any, the word being set or looked up last, the span it is set
+	// from and its next cluster, and what follows the piece of text being
+	// set (SetRest)
+	ctx     bool
+	ctxFace *Font
+	ctxOf   *context
+	word    string
+	rest    string
+	sp      *complexSpan
+	spAt    int32
+	over    string // the rest of a ligature's text, in the next piece
 }
 
 // FreeTypeSizes has runs cut font sizes to 1/64 px, as FreeType does and so
@@ -79,7 +92,10 @@ func (f *Font) NewRun(size float64) Run {
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures, cplx: true}
 	if f.comp == nil {
 		r.scale = size / f.advUpem
-		r.cplx = f.complex
+		r.ctx = f.contextual()
+		r.cplx = f.complex || r.ctx
+	} else {
+		r.ctx = f.comp.contextual()
 	}
 	return r
 }
@@ -118,7 +134,10 @@ func (r *Run) Font() *Font { return r.f }
 func (r *Run) Size() float64 { return r.size }
 
 // Break ends kerning: the next rune isn't kerned against the previous one.
-func (r *Run) Break() { r.prev, r.joinPrev, r.last, r.joinLast = 0, false, 0, joinU }
+func (r *Run) Break() {
+	r.prev, r.joinPrev, r.last, r.joinLast = 0, false, 0, joinU
+	r.sp, r.word = nil, ""
+}
 
 // joined notes that c was set: whether the next letter joins to it (a
 // mark leaves it as it was).
@@ -204,7 +223,7 @@ func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 // kerns reports whether the glyph of face f kerns against the previous
 // one: a glyph of the same face.
 func (r *Run) kerns(f *Font) bool {
-	return r.prev != 0 && !r.NoKern && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0
+	return r.prev != 0 && !r.NoKern && (r.f.comp == nil || r.prevFace == f) && f.kern.any
 }
 
 // Kerns reports whether the run may kern glyphs.
@@ -213,10 +232,10 @@ func (r *Run) Kerns() bool {
 		return false
 	}
 	if r.f.comp == nil {
-		return len(r.f.kern.subs) > 0
+		return r.f.kern.any
 	}
 	for i := range r.f.comp.segs {
-		if f := r.f.comp.segs[i].Font; f != nil && len(f.kern.subs) > 0 {
+		if f := r.f.comp.segs[i].Font; f != nil && f.kern.any {
 			return true
 		}
 	}
@@ -234,7 +253,7 @@ func (r *Run) KernOf(c rune) float64 {
 	}
 	f, scale := r.f, r.scale
 	if f.comp != nil {
-		if r.prevFace == nil || len(r.prevFace.kern.subs) == 0 {
+		if r.prevFace == nil || !r.prevFace.kern.any {
 			return 0
 		}
 		if f, _ = f.comp.pick(c); f != r.prevFace {
@@ -242,7 +261,7 @@ func (r *Run) KernOf(c rune) float64 {
 		}
 		scale = r.size / f.advUpem
 	}
-	if len(f.kern.subs) == 0 {
+	if !f.kern.any {
 		return 0
 	}
 	return float64(f.kern.kern(r.prev, f.glyph(c).g)) * scale
@@ -268,7 +287,7 @@ func (r *Run) Next(c rune) float64 {
 		return w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && !r.NoKern && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -333,7 +352,7 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		return n, w + r.LetterSpacing
 	}
 	adv := float64(gi.adv)
-	if r.prev != 0 && !r.NoKern && len(r.f.kern.subs) > 0 {
+	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
@@ -379,6 +398,11 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 				return append(out, space), 1, 0, adv
 			}
 			return sp.clusterGlyphs(cl, out), cl.n, 0, adv
+		}
+	}
+	if r.ctx {
+		if gs, n, kern, adv, ok := r.contextGlyphs(s, out); ok {
+			return gs, n, kern, adv
 		}
 	}
 	c, n := rune(s[0]), 1

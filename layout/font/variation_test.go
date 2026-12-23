@@ -302,11 +302,17 @@ func TestInstantiateKern(t *testing.T) {
 			t.Fatal(err)
 		}
 		tabs := tableDir(out)
-		k := parseGPOSKern(tabs["GPOS"], int(u16(tabs["maxp"], 4)))
+		k := gposKern(tabs["GPOS"], int(u16(tabs["maxp"], 4)))
 		if got := k.kern(uint16(T), uint16(o)); got != want {
 			t.Errorf("To at weight %v: %d, want %d", w, got, want)
 		}
 	}
+}
+
+// gposKern reads the kerning of Latin text of a GPOS table.
+func gposKern(b []byte, numGlyphs int) kernTable {
+	t := parseOTTable(b, false, nil)
+	return parseKern(&t, nil, numGlyphs, nil)
 }
 
 // checkKern compares the kerning kern.go reads of a font, for all glyph
@@ -315,7 +321,7 @@ func checkKern(t *testing.T, name string, data []byte, want [][3]int) {
 	t.Helper()
 	tabs := tableDir(data)
 	n := int(u16(tabs["maxp"], 4))
-	k := parseGPOSKern(tabs["GPOS"], n)
+	k := gposKern(tabs["GPOS"], n)
 	pairs := map[[2]int]int{}
 	for _, p := range want {
 		pairs[[2]int{p[0], p[1]}] = p[2]

@@ -46,7 +46,7 @@ type lyStyler struct {
 // refont returns a layout style of the previous layout with the font its
 // families resolve to now, when it changed: a copy, shared by the
 // elements that shared ls.
-func (s *lyStyler) refont(ls *layout.Style) *layout.Style {
+func (s *lyStyler) refont(ls *layout.Style, es *cssElemStyle) *layout.Style {
 	if !s.refonts || ls == nil {
 		return ls
 	}
@@ -54,10 +54,13 @@ func (s *lyStyler) refont(ls *layout.Style) *layout.Style {
 		return nl
 	}
 	nl := ls
-	if f := s.c.refontFace(ls); f != ls.Face {
+	if f := s.c.refontFace(ls, es); f != ls.Face {
 		cp := *ls
 		cp.Face = f
 		nl = &cp
+	}
+	if ls.Face == nil {
+		return nl // (elements may share the style but not what sets the font)
 	}
 	if s.refonted == nil {
 		s.refonted = map[*layout.Style]*layout.Style{}
@@ -76,7 +79,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 	es := s.c.cssStyleOf(n, "")
 	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
 		// (whether a child of <details> is rendered depends on its parent)
-		e.ls = s.refont(e.ls)
+		e.ls = s.refont(e.ls, e.es)
 		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
 			if e.ls.AltImage != layout.AltNone {
 				// (what it shows may have changed its size)
@@ -188,7 +191,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		return ls
 	}
 	if e, ok := s.oldPseudo[k]; ok && e.es == es && !inputPart(pseudo) { // (a part's look depends on more)
-		e.ls = s.refont(e.ls)
+		e.ls = s.refont(e.ls, e.es)
 		if e.ls != nil && e.ls.ContentImage != "" {
 			e.ls = s.refreshReplaced(e.ls, n)
 		} else if e.ls != nil && pseudo == "marker" {
@@ -652,7 +655,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if fst == "italic" || strings.HasPrefix(fst, "oblique") {
 		st.Italic = true
 	}
-	st.Face = c.webFont(st.FontFamily, st.FontWeight, fst, get("font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, st.FontSize))
+	st.Face = c.styleFont(st, es)
 	switch lh := get("line-height"); {
 	case lh == "normal" || lh == "":
 	case strings.HasSuffix(lh, "px"):
@@ -668,18 +671,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v := get("letter-spacing"); v != "normal" {
 		st.LetterSpacing = s.px(es, v, fs)
 	}
-	if v, k, f := get("font-variant-ligatures"), get("font-kerning"), get("font-feature-settings"); v != "normal" || k == "none" || f != "normal" {
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, k, f)
+	if v, k, r, f := get("font-variant-ligatures"), get("font-kerning"), get("text-rendering"), get("font-feature-settings"); v != "normal" || k == "none" || r != "auto" || f != "normal" {
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, k, r, f)
 	}
 	if v := get("font-variant-caps"); v != "normal" && get("font-synthesis-small-caps") != "none" {
-		switch v {
-		case "small-caps", "petite-caps":
-			st.Caps = font.SmallCaps
-		case "all-small-caps", "all-petite-caps":
-			st.Caps = font.AllSmallCaps
-		case "unicase":
-			st.Caps = font.Unicase
-		}
+		st.Caps = capsOf(v)
 		st.CapsScale = font.SmallCapsScale(st.FontSize, c.page.profile().DevicePixelRatio)
 	}
 	if v := get("font-variant-emoji"); v != "normal" {

@@ -34,10 +34,11 @@ const (
 	Rlig                      // required ligatures
 	Ccmp                      // glyph composition (the ligatures of clusters)
 	Kern                      // kerning (Run.NoKern)
+	Calt                      // contextual alternates (context.go)
 
 	// DefaultFeatures are the ligature features browsers apply by default
 	// (Ccmp, which they apply too, joins the characters of a cluster).
-	DefaultFeatures = Liga | Clig | Rlig
+	DefaultFeatures = Liga | Clig | Rlig | Calt
 )
 
 func featureOf(tag string) Features {

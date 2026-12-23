@@ -97,7 +97,7 @@ type joinCtx struct{ pre, post uint8 }
 // caller must not change.
 func (f *Font) shapeCached(text string, pre rune, jc joinCtx, sc *otScript, lang [2]uint32, disabled Features) []shapedGlyph {
 	f.load()
-	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
 	k := shapeKey{text: text, join: jc.pre<<4 | jc.post}
 	switch gc := genCatOf(pre); {
 	case pre == 0:
@@ -128,7 +128,10 @@ func (f *Font) shapeCached(text string, pre rune, jc joinCtx, sc *otScript, lang
 func (f *Font) shape(text string, pre rune, jc joinCtx, sc *otScript, lang [2]uint32, disabled Features, out []shapedGlyph) []shapedGlyph {
 	f.load()
 	o := f.ot()
-	p := o.plan(f, planKey{script: sc, lang: lang, disabled: disabled})
+	p := o.plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
+	if f.base != nil {
+		f = f.base // (the plan replaces the glyphs)
+	}
 	b := bufferPool.Get().(*otBuffer)
 	defer bufferPool.Put(b)
 	b.reset()
@@ -162,6 +165,7 @@ func (f *Font) shape(text string, pre rune, jc joinCtx, sc *otScript, lang [2]ui
 		b.mirror(f)
 	}
 	b.normalize(p, f)
+	b.fractions(p)
 	if p.shaper.setupMasks != nil {
 		p.shaper.setupMasks(p, b, f)
 	}
@@ -226,12 +230,56 @@ func (f *Font) shape(text string, pre rune, jc joinCtx, sc *otScript, lang [2]ui
 	return out
 }
 
+// fractions turns on the features of fractions for the digits around a
+// fraction slash (hb_ot_shape_setup_masks_fraction).
+func (b *otBuffer) fractions(p *otPlan) {
+	slash := false
+	for i := range b.info {
+		slash = slash || b.info[i].cp == 0x2044
+	}
+	if !slash {
+		return
+	}
+	frac, numr, dnom := p.oneMask(tag("frac")), p.oneMask(tag("numr")), p.oneMask(tag("dnom"))
+	if frac == 0 && (numr == 0 || dnom == 0) {
+		return
+	}
+	pre, post := numr|frac, frac|dnom
+	if b.rtl {
+		pre, post = frac|dnom, numr|frac
+	}
+	digit := func(i int) bool { return b.info[i].genCat() == gcDecimalNumber }
+	for i := 0; i < len(b.info); i++ {
+		if b.info[i].cp != 0x2044 {
+			continue
+		}
+		start, end := i, i+1
+		for start > 0 && digit(start-1) {
+			start--
+		}
+		for end < len(b.info) && digit(end) {
+			end++
+		}
+		if start == i || end == i+1 {
+			continue
+		}
+		for j := start; j < i; j++ {
+			b.info[j].mask |= pre
+		}
+		b.info[i].mask |= frac
+		for j := i + 1; j < end; j++ {
+			b.info[j].mask |= post
+		}
+		i = end - 1
+	}
+}
+
 var tagENG = tag("ENG ")
 
 // spaceGlyph returns the glyph and advance (font units) a space set
 // alone in script sc gets (shaped once per plan).
 func (f *Font) spaceGlyph(sc *otScript, lang [2]uint32, disabled Features) (uint16, int32) {
-	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled})
+	p := f.ot().plan(f, planKey{script: sc, lang: lang, disabled: disabled, feats: f.feats})
 	p.spaceOnce.Do(func() {
 		if gs := f.shape(" ", ' ', joinCtx{}, sc, lang, disabled, nil); len(gs) == 1 {
 			p.space, p.spaceAdv = gs[0].gid, gs[0].xAdv

@@ -642,7 +642,7 @@ func (lc *lctx) shapes(st *Style) bool {
 	}
 	m := lc.metrics(st)
 	run := st.NewRun(m.f, m.size)
-	return run.Ligating() || run.Kerns()
+	return run.Ligating() || run.Contextual() || run.Kerns()
 }
 
 // breakMode returns how the style has text broken into lines.

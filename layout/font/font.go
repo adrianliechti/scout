@@ -81,6 +81,17 @@ type Font struct {
 	instMu    sync.Mutex
 	instances map[string]*Font
 
+	// a font with features set (features.go): the font it is of, the
+	// features and the glyphs they replace; and the fonts made so of it
+	base     *Font
+	feats    string
+	subst    map[uint16]uint16
+	featured map[string]*Font
+	// the glyphs whose words the layout engine shapes (context.go)
+	ctxMu  sync.Mutex
+	ctxs   map[ctxKey]*context
+	ctxHas ctxFlag
+
 	comp *composite
 
 	once sync.Once
@@ -383,7 +394,7 @@ func (f *Font) parseData(data []byte) error {
 		}
 		f.complex = f.glyph(r).g != 0
 	}
-	f.kern = parseGPOSKern(tables["GPOS"], f.sf.NumGlyphs())
+	f.kern = f.kernOf(tables["kern"])
 	advance := func(g uint16) uint16 {
 		adv, _ := f.glyphAdvance(&buf, sfnt.GlyphIndex(g))
 		return adv
@@ -443,7 +454,11 @@ func (f *Font) otherGlyph(r rune) glyphInfo {
 	gi, ok := f.other[r]
 	if !ok {
 		var buf sfnt.Buffer
-		gi = f.lookupGlyph(&buf, r)
+		if f.base != nil {
+			gi = f.substituted(&buf, f.base.glyph(r))
+		} else {
+			gi = f.lookupGlyph(&buf, r)
+		}
 		f.other[r] = gi
 	}
 	f.mu.Unlock()

@@ -109,13 +109,15 @@ type stageMap struct {
 type planKey struct {
 	script   *otScript
 	lang     [2]uint32 // language system tags, preferred first
-	disabled Features  // the optional ligature features turned off
+	disabled Features  // the features turned off
+	feats    string    // the features a style sets (FeatureSet)
 }
 
 // otPlan is a compiled shape plan.
 type otPlan struct {
 	face        *otFace
 	script      *otScript
+	user        []Feature // the features a style sets
 	chosen      [2]uint32 // the script tags chosen in GSUB and GPOS
 	found       [2]bool
 	globalMask  uint32
@@ -189,7 +191,7 @@ func (o *otFace) plan(f *Font, key planKey) *otPlan {
 }
 
 func newPlan(o *otFace, key planKey) *otPlan {
-	p := &otPlan{face: o, script: key.script}
+	p := &otPlan{face: o, script: key.script, user: parseFeatureSet(key.feats)}
 	var langs []uint32
 	for _, l := range key.lang {
 		if l != 0 {
@@ -230,6 +232,13 @@ var (
 		{"kern", fGlobalHasFallback}, {"liga", fGlobal}, {"rclt", fGlobal}}
 )
 
+// disableable are the features on by default that runs turn off
+// (Run.Ligatures, Run.NoKern).
+var disableable = []struct {
+	tag string
+	f   Features
+}{{"liga", Liga}, {"clig", Clig}, {"rlig", Rlig}, {"calt", Calt}, {"kern", Kern}}
+
 func collectFeatures(m *mapBuilder, p *otPlan, key planKey) {
 	m.enableFeature(tag("rvrn"), 0)
 	m.addGSUBPause(nil)
@@ -255,13 +264,15 @@ func collectFeatures(m *mapBuilder, p *otPlan, key planKey) {
 	for _, f := range horizontalFeatures {
 		m.addFeature(tag(f.tag), f.flags, 1)
 	}
-	// the ligatures letter spacing turns off (as Chrome asks, a feature
-	// turned off by the user)
-	if key.disabled&Liga != 0 {
-		m.addFeature(tag("liga"), fGlobal, 0)
+	// the features styles, and letter spacing, turn off, and those styles
+	// set
+	for _, f := range disableable {
+		if key.disabled&f.f != 0 {
+			m.addFeature(tag(f.tag), fGlobal, 0)
+		}
 	}
-	if key.disabled&Clig != 0 {
-		m.addFeature(tag("clig"), fGlobal, 0)
+	for _, f := range p.user {
+		m.addFeature(tag(f.Tag), fGlobal, f.Value)
 	}
 	if p.shaper.overrideFeatures != nil {
 		p.shaper.overrideFeatures(m, p)

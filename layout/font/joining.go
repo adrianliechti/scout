@@ -454,6 +454,7 @@ func (c Context) Cursive() bool {
 // SetRest gives a run what follows the piece of its text it sets next, for
 // a text set in pieces: letters join across their ends.
 func (r *Run) SetRest(rest string) {
+	r.rest = rest
 	if !r.cplx {
 		return
 	}

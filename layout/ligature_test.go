@@ -142,23 +142,39 @@ func TestLigatureEllipsis(t *testing.T) {
 }
 
 func TestParseLigatures(t *testing.T) {
+	const common = font.Liga | font.Clig
 	for _, tc := range []struct {
-		variant, settings string
-		off, on           font.Features
+		variant, rendering, settings string
+		off, on                      font.Features
+		spaced                       font.Features // of these, what letter spacing leaves
 	}{
-		{"normal", "normal", 0, 0},
-		{"none", "normal", font.Liga | font.Clig, 0},
-		{"no-common-ligatures discretionary-ligatures", "normal", font.Liga | font.Clig, 0},
-		{"no-contextual", "normal", 0, 0},
-		{"normal", `"liga" 0`, font.Liga, 0},
-		{"normal", `'liga' off, "rlig" 0`, font.Liga | font.Rlig, 0},
-		{"none", `"liga"`, font.Clig, font.Liga},
-		{"normal", `"liga" 0, "liga" 2, "kern" 0`, font.Kern, font.Liga},
-		{"normal", `"clig" on`, 0, font.Clig},
+		{"normal", "auto", "normal", 0, 0, 0},
+		{"none", "auto", "normal", common | font.Calt, 0, 0},
+		{"no-common-ligatures discretionary-ligatures", "auto", "normal", common, 0, 0},
+		{"no-contextual", "auto", "normal", font.Calt, 0, 0},
+		{"contextual", "auto", "normal", 0, 0, 0},
+		{"normal", "auto", `"liga" 0`, font.Liga, 0, 0},
+		{"normal", "auto", `'liga' off, "rlig" 0`, font.Liga | font.Rlig, 0, 0},
+		{"none", "auto", `"liga"`, font.Clig | font.Calt, font.Liga, font.Liga},
+		{"normal", "auto", `"liga" 0, "liga" 2, "kern" 0`, font.Kern, font.Liga, font.Liga},
+		{"normal", "auto", `"clig" on`, 0, font.Clig, font.Clig},
+		{"normal", "auto", `"calt"`, 0, font.Calt, font.Calt},
+		{"normal", "auto", `"calt" 0, "ss01"`, font.Calt, 0, 0},
+		{"normal", "optimizespeed", "normal", common | font.Calt, 0, 0},
+		{"contextual", "optimizespeed", "normal", common, 0, 0},
+		{"common-ligatures", "optimizespeed", "normal", font.Calt, 0, 0},
+		{"normal", "optimizespeed", `"calt"`, common, font.Calt, font.Calt},
+		{"normal", "optimizelegibility", "normal", 0, 0, 0},
 	} {
-		off, on := layout.ParseLigatures(tc.variant, "auto", tc.settings)
+		off, on := layout.ParseLigatures(tc.variant, "auto", tc.rendering, tc.settings)
 		if off != tc.off || on != tc.on {
-			t.Errorf("%q, %q: off %b on %b, want %b %b", tc.variant, tc.settings, off, on, tc.off, tc.on)
+			t.Errorf("%q, %q, %q: off %b on %b, want %b %b", tc.variant, tc.rendering, tc.settings, off, on, tc.off, tc.on)
+		}
+		s := layout.NewStyle()
+		s.LigaturesOff, s.LigaturesOn, s.LetterSpacing = off, on, 1
+		f, _ := s.Font()
+		if got := s.NewRun(f, 16).Ligatures & (common | font.Calt); got != tc.spaced {
+			t.Errorf("%q, %q, %q with letter spacing: %b, want %b", tc.variant, tc.rendering, tc.settings, got, tc.spaced)
 		}
 	}
 }

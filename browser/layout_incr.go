@@ -357,13 +357,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		// elements whose text it sets take their new fonts, and those
 		// elements are laid out again (classify)
 		for n, e := range ly.styles {
-			if nl := s.refont(e.ls); nl != e.ls {
+			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				old[n] = e
 				ly.styles[n] = lyEntry{e.es, nl}
 			}
 		}
 		for k, e := range ly.pseudo {
-			if nl := s.refont(e.ls); nl != e.ls {
+			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				oldPseudo[k] = e
 				ly.pseudo[k] = lyEntry{e.es, nl}
 			}

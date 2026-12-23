@@ -25,6 +25,9 @@ type otFace struct {
 
 // ot returns the face's layout data.
 func (f *Font) ot() *otFace {
+	if f.base != nil {
+		return f.base.ot()
+	}
 	f.otOnce.Do(func() {
 		tables := tableDir(f.data)
 		o := &otFace{numGlyphs: f.sf.NumGlyphs()}

@@ -843,11 +843,11 @@ func (s *Styler) apply(st *layout.Style, name, v string, parent *layout.Style) {
 			st.TextOverflow = 1
 		}
 	case "font-variant-ligatures":
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "auto", "normal")
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, "auto", "auto", "normal")
 	case "font-variant-emoji":
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	case "font-feature-settings":
-		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", "auto", v)
+		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures("normal", "auto", "auto", v)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
