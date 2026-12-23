@@ -186,3 +186,63 @@ func TestTextureViews(t *testing.T) {
 		})
 	}
 }
+
+// TestReadLater has other goroutines wait for what was drawn, while more is.
+func TestReadLater(t *testing.T) {
+	d := open(t)
+	a := makeTexture(t, d, webgl.RGBA8, 300, 200, 1)
+	r := webgl.Rect{W: 300, H: 200}
+	fill := func(n int) []byte { return bytes.Repeat([]byte{byte(n), byte(n >> 8), 7, 255}, 300*200) }
+	const n = 50
+	errs := make(chan error, n)
+	for i := range n {
+		a.Texture.Write(0, webgl.Box{W: 300, H: 200, D: 1}, fill(i))
+		wait := d.ReadLater(a, r)
+		if wait == nil {
+			t.Fatal("ReadLater can't read colors")
+		}
+		go func() {
+			err := wait(func(pix []byte) {
+				if !bytes.Equal(pix, fill(i)) {
+					errs <- fmt.Errorf("read %d: other pixels, the first are %v", i, pix[:4])
+				} else {
+					errs <- nil
+				}
+			})
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	got := make([]byte, 4*300*200)
+	if d.Read(a, r, got); !bytes.Equal(got, fill(n-1)) {
+		t.Error("Read after ReadLater has other pixels")
+	}
+	if ms := makeTexture(t, d, webgl.RGBA8, 4, 4, 4); d.ReadLater(ms, webgl.Rect{W: 4, H: 4}) != nil {
+		t.Error("ReadLater of samples")
+	}
+	if z := makeTexture(t, d, webgl.Depth24, 4, 4, 1); d.ReadLater(z, webgl.Rect{W: 4, H: 4}) != nil {
+		t.Error("ReadLater of depths")
+	}
+	// One that ends after the driver is closed.
+	d2, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := makeTexture(t, d2.(*driver), webgl.RGBA8, 300, 200, 1)
+	b.Texture.Write(0, webgl.Box{W: 300, H: 200, D: 1}, fill(9))
+	wait := d2.(*driver).ReadLater(b, r)
+	d2.Close()
+	if err := wait(func(pix []byte) {
+		if !bytes.Equal(pix, fill(9)) {
+			t.Error("other pixels after Close")
+		}
+	}); err != nil {
+		t.Error(err)
+	}
+}

@@ -39,6 +39,15 @@ type Driver interface {
 	Close()
 }
 
+// A LaterReader is a driver that can read while more is drawn (optional).
+type LaterReader interface {
+	// ReadLater starts what Read does. The function that it returns waits for
+	// the end and gives the pixels to use, which has to be done with them when
+	// it returns. It is to be called once, on any goroutine, and may be after
+	// Close. ReadLater returns nil where only Read will do.
+	ReadLater(from Surface, r Rect) func(use func(pix []byte)) error
+}
+
 // Info describes a driver.
 type Info struct {
 	Name     string // of the renderer

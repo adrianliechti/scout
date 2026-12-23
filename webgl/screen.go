@@ -171,6 +171,32 @@ func (c *Context) Present(pix []byte) {
 	c.read(pix)
 }
 
+// PresentLater is Present for those who can wait for the GPU on another
+// goroutine: there the function that it returns, which is to be called once,
+// sets pix. It returns nil if the driver can't do that.
+func (c *Context) PresentLater() func(pix []byte) error {
+	d, ok := c.drv.(LaterReader)
+	if !ok {
+		return nil
+	}
+	s := &c.screen
+	s.resolve()
+	w, h := s.w, s.h
+	wait := d.ReadLater(Surface{Texture: s.single}, Rect{0, 0, w, h})
+	if wait == nil {
+		return nil
+	}
+	s.dirty = false
+	return func(pix []byte) error {
+		return wait(func(from []byte) {
+			n := 4 * w
+			for y := range h {
+				copy(pix[y*n:(y+1)*n], from[(h-1-y)*n:])
+			}
+		})
+	}
+}
+
 // Pixels reads the drawing buffer as a page finds it: empty after EndFrame.
 func (c *Context) Pixels(pix []byte) {
 	c.screen.source()

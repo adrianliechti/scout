@@ -340,6 +340,46 @@ func (d *driver) Read(from webgl.Surface, r webgl.Rect, to []byte) {
 	}
 }
 
+// ReadLater is Read of colors without samples. The function that it returns
+// uses nothing of the driver but returned: it has its own references to the
+// command buffer and the storage, both of which Metal allows to be used on any
+// thread.
+func (d *driver) ReadLater(from webgl.Surface, r webgl.Rect) func(use func(pix []byte)) error {
+	d.drainDraws()
+	defer runtime.KeepAlive(from)
+	t, _ := from.Texture.(*texture)
+	if t == nil || r.W <= 0 || r.H <= 0 || t.desc.Samples > 1 {
+		return nil
+	}
+	if f := t.desc.Format; f.Info().Depth || f.Info().Stencil {
+		return nil
+	}
+	defer pool().drain()
+	a := surface(from, false)
+	if a.p == nil {
+		return nil
+	}
+	if w, h := t.size(a.level); r.X < 0 || r.Y < 0 || r.W > w-r.X || r.H > h-r.Y {
+		return nil
+	}
+	n := r.W * r.H * a.p.size
+	buf := a.read(r)
+	cmd := d.command.retain()
+	d.flush()
+	return func(use func(pix []byte)) error {
+		defer pool().drain()
+		cmd.send("waitUntilCompleted")
+		e := cmd.send("error")
+		defer cmd.release()
+		defer d.returned.add(buf)
+		if e != 0 {
+			return metalError("command buffer", e)
+		}
+		use(buf.bytes(n))
+		return nil
+	}
+}
+
 func (d *driver) Copy(to webgl.Surface, x, y int, from webgl.Surface, r webgl.Rect) {
 	d.drainDraws()
 	defer pool().drain()

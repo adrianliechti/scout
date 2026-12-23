@@ -140,6 +140,7 @@ type Tab struct {
 	tasks   chan func()   // input and navigation, in order
 	wake    chan struct{} // pending moves, scrolls or a resize to apply
 	repaint chan struct{} // render a frame now
+	framed  chan struct{} // the page made one
 	done    chan struct{}
 	close   sync.Once
 
@@ -236,6 +237,7 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 		tasks:         make(chan func(), 256),
 		wake:          make(chan struct{}, 1),
 		repaint:       make(chan struct{}, 1),
+		framed:        make(chan struct{}, 1),
 		relocate:      make(chan struct{}, 1),
 		done:          make(chan struct{}),
 		size:          viewport{width, height, scale},
@@ -940,16 +942,28 @@ func (t *Tab) locate() {
 
 func (t *Tab) paint() {
 	comp := t.page.NewCompositor(func() { t.signal(t.repaint) }) // images loaded
+	t.page.OnFrame(func() { t.signal(t.framed) })
+	before := func(c *browser.Context) {
+		select {
+		case <-t.framed: // (this frame shows what the page made until now)
+		default:
+		}
+		t.applyScroll(c)
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	changed := time.Now()
 	var last browser.CompositorFrame // what the window was told last
 	sent := false
+	// framed is nil while nothing changes: many pages make frames all the
+	// time that look the same.
+	framed := t.framed
 	for {
 		select {
 		case <-t.done:
 			return
 		case <-t.repaint:
+		case <-framed:
 		case <-timer.C:
 		}
 		if t.hidden.Load() {
@@ -960,7 +974,7 @@ func (t *Tab) paint() {
 		scale, visual := max(t.size.scale, t.render), t.visual
 		t.mu.Unlock()
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: t.applyScroll, Window: t.window, Visual: visual})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: before, Window: t.window, Visual: visual})
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}
@@ -979,8 +993,9 @@ func (t *Tab) paint() {
 			changed = time.Now() // (a new page is about to show)
 		}
 		next := t.frameInterval
+		framed = t.framed
 		if time.Since(changed) > idleAfter {
-			next = idleInterval
+			next, framed = idleInterval, nil
 		}
 		timer.Reset(next)
 	}

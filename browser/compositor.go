@@ -73,6 +73,7 @@ type Compositor struct {
 	highlight *paint.Highlight
 	canvases  map[*html.Node]*canvasUse // those that change (compositor_canvas.go)
 	pause     time.Duration             // canvasPause
+	readings  []*glReading              // bitmaps of the frame that the GPU has yet to deliver
 
 	// frames off the event loop (compositor_raster.go)
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it

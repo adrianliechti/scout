@@ -51,6 +51,7 @@ type Page struct {
 	// documents show are fetched (image_loader.go), and the speculative
 	// parser fetches those it finds ahead (speculate.go)
 	painted atomic.Bool
+	onFrame atomic.Pointer[func()] // OnFrame
 
 	subsMu sync.Mutex
 	subs   map[int]func(Event)

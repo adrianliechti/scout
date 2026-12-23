@@ -144,7 +144,10 @@ func (cp *Compositor) canvasContents(c *Context, f *CompositorFrame) {
 		l.stale = false
 		content := LayerContent{Layer: l.ID, X: l.canvas.X, Y: l.canvas.Y, W: l.canvas.W, H: l.canvas.H}
 		if s := c.lyState().cvSurfaces.get(l.key.node); s != nil {
-			if im := s.display(); im != nil && !im.Rect.Empty() {
+			if r := s.displayLater(); r != nil {
+				cp.readings = append(cp.readings, r)
+				content.Image = r.img
+			} else if im := s.display(); im != nil && !im.Rect.Empty() {
 				// (the page draws on while the window takes it)
 				if l.bitmap == nil || l.bitmap.Rect.Size() != im.Rect.Size() {
 					l.bitmap = image.NewRGBA(image.Rectangle{Max: im.Rect.Size()})

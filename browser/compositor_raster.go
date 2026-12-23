@@ -87,7 +87,12 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 	cp.mu.Lock()
 	cp.more = false
+	readings := cp.readings
+	cp.readings = nil
 	cp.mu.Unlock()
+	for _, r := range readings { // (the page goes on meanwhile)
+		r.finish()
+	}
 	if q.err != nil {
 		return CompositorFrame{}, q.err
 	}

@@ -97,6 +97,11 @@ func (c *Context) queueFrame(after time.Time) {
 	r.timer = c.addTask(at, c.runFrame)
 }
 
+// OnFrame has f called after every frame that the page made (its animation
+// callbacks): a window that shows the page need not look for changes all the
+// time to be in time with it. f runs on the event loop, and must return soon.
+func (p *Page) OnFrame(f func()) { p.onFrame.Store(&f) }
+
 // runFrame makes a frame.
 func (c *Context) runFrame() {
 	r := &c.rendering
@@ -146,6 +151,9 @@ func (c *Context) runFrame() {
 	}
 	c.observeLayout()
 	c.endGLFrame() // webgl.go
+	if f := c.page.onFrame.Load(); f != nil && c.worker == nil {
+		(*f)()
+	}
 	r.ended = time.Now()
 	r.rest = min(r.ended.Sub(start)/2, frameInterval)
 	if r.pending() || c.mouse.text.beyond {

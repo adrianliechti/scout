@@ -34,6 +34,7 @@ type driver struct {
 	borrowed              *buffer // keeps the last Buffer.Bytes slice alive
 	spare                 []staging
 	spareBytes            int
+	returned              returned
 }
 
 func newDriver() (webgl.Driver, error) {
@@ -88,6 +89,7 @@ func (d *driver) Close() {
 			b.release()
 		}
 		d.spare = nil
+		d.returned.close()
 		d.resources.close()
 		d.queue.release()
 		d.device.release()
@@ -278,12 +280,15 @@ func (d *driver) batch() {
 
 func (d *driver) flush() {
 	d.submit()
-	if len(d.pending) >= 3 {
+	// (what the GPU is done with can be used again)
+	for len(d.pending) > 0 && (len(d.pending) >= 3 || d.pending[0].command.send("status") >= statusCompleted) {
 		if err := d.wait(); err != nil {
 			panic(err)
 		}
 	}
 }
+
+const statusCompleted = 4 // MTLCommandBufferStatusCompleted; MTLCommandBufferStatusError follows
 
 func (d *driver) finish() {
 	d.submit()
@@ -306,6 +311,9 @@ type staging struct {
 }
 
 func (d *driver) stage(n int) staging {
+	for _, b := range d.returned.take() {
+		d.recycle(b)
+	}
 	size := (n + 4095) &^ 4095
 	for i, b := range d.spare {
 		if b.size == size && b.last <= d.completed {
@@ -335,6 +343,40 @@ func (d *driver) recycle(b staging) {
 	b.last = d.serial
 	d.spare = append(d.spare, b)
 	d.spareBytes += b.size
+}
+
+// returned is storage that other goroutines are done with (ReadLater).
+type returned struct {
+	sync.Mutex
+	list   []staging
+	closed bool
+}
+
+func (r *returned) add(b staging) {
+	r.Lock()
+	defer r.Unlock()
+	if r.closed {
+		b.release()
+		return
+	}
+	r.list = append(r.list, b)
+}
+
+func (r *returned) take() []staging {
+	r.Lock()
+	defer r.Unlock()
+	l := r.list
+	r.list = nil
+	return l
+}
+
+func (r *returned) close() {
+	r.Lock()
+	defer r.Unlock()
+	for _, b := range r.list {
+		b.release()
+	}
+	r.list, r.closed = nil, true
 }
 
 // A buffer shares its storage between Go and Metal. Orphan storage which

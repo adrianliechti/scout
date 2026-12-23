@@ -1,11 +1,164 @@
 package browser
 
 import (
+	"bytes"
 	"fmt"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/adrianliechti/scout/webgl"
+	"github.com/adrianliechti/scout/webgl/soft"
 )
+
+// laterDriver is the software driver with a GPU's reads: what they read is
+// there once gate lets them through.
+type laterDriver struct {
+	webgl.Driver
+	gate func()
+}
+
+func (d *laterDriver) ReadLater(from webgl.Surface, r webgl.Rect) func(use func([]byte)) error {
+	pix := make([]byte, 4*r.W*r.H)
+	d.Read(from, r, pix)
+	return func(use func([]byte)) error {
+		d.gate()
+		use(pix)
+		return nil
+	}
+}
+
+func laterPage(t *testing.T, gate func()) *Page {
+	t.Helper()
+	b := New(Options{WebGL: func() (webgl.Driver, error) { return &laterDriver{soft.New(), gate}, nil }})
+	t.Cleanup(b.Close)
+	return b.NewPage()
+}
+
+// TestCompositorCanvasLater has the page draw on while a frame waits for the
+// GPU to deliver what it shows.
+func TestCompositorCanvasLater(t *testing.T) {
+	gate := make(chan struct{}, 100)
+	waits := make(chan struct{}, 100)
+	p := laterPage(t, func() { waits <- struct{}{}; <-gate })
+	p.SetViewport(420, 330)
+	loadHTML(t, p, `<!DOCTYPE html><body style="margin:0"><canvas id=c width=80 height=60 style="width:300px;height:240px"></canvas><script>
+		const gl = c.getContext('webgl', {premultipliedAlpha: false});
+		function draw(x) { gl.clearColor(x / 255, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT) }</script>`)
+	shown := func() int { // in a screenshot
+		t.Helper()
+		b, err := p.Screenshot(t.Context(), ScreenshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _, _, _ := img.At(20, 20).RGBA()
+		return int(r >> 8)
+	}
+	cp := p.NewCompositor(nil)
+	cp.pause = time.Hour
+	made := make(chan struct{}, 100)
+	p.OnFrame(func() { made <- struct{}{} })
+	draw := func(x int) {
+		for len(made) > 0 {
+			<-made
+		}
+		eval(t, p, fmt.Sprintf(`requestAnimationFrame(() => draw(%d))`, x))
+		<-made
+	}
+	type result struct {
+		f   CompositorFrame
+		err error
+	}
+	frames := make(chan result, 1)
+	start := func() {
+		go func() {
+			f, err := cp.Frame(CompositeOptions{Scale: 1, Live: true, Canvases: true})
+			frames <- result{f, err}
+		}()
+	}
+	red := func(r result) int {
+		t.Helper()
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if len(r.f.Contents) != 1 || r.f.Contents[0].Image == nil {
+			t.Fatalf("a frame has %d contents", len(r.f.Contents))
+		}
+		return int(r.f.Contents[0].Image.RGBAAt(5, 5).R)
+	}
+	for i := 0; ; i++ { // until it has a layer
+		draw(i + 1)
+		start()
+		r := <-frames
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if len(r.f.Contents) > 0 {
+			t.Fatal("a frame did not wait for the GPU")
+		}
+		if u := cp.canvases; i >= canvasBusy-1 && len(u) == 1 {
+			break
+		}
+		if i > 30 {
+			t.Fatal("the canvas isn't found to be busy")
+		}
+	}
+	draw(100)
+	start()
+	<-waits
+	// The frame waits, and the page draws the next.
+	draw(150)
+	select {
+	case <-frames:
+		t.Fatal("the frame did not wait for the GPU")
+	default:
+	}
+	gate <- struct{}{}
+	first := <-frames
+	if got := red(first); got != 100 {
+		t.Errorf("the first frame shows %d, want 100", got)
+	}
+	// The window has the first image until the next frame is there, whatever
+	// the page does.
+	if got := shown(); got != 150 {
+		t.Errorf("a screenshot shows %d, want 150", got)
+	}
+	draw(200)
+	if got := shown(); got != 200 {
+		t.Errorf("a screenshot shows %d, want 200", got)
+	}
+	if got := red(first); got != 100 {
+		t.Errorf("the first frame's image became %d", got)
+	}
+	// Whoever needs a picture on its way waits for it.
+	draw(220)
+	start()
+	<-waits
+	gate <- struct{}{}
+	if got := shown(); got != 220 {
+		t.Errorf("a screenshot shows %d, want 220", got)
+	}
+	if got := red(first); got != 100 {
+		t.Errorf("the first frame's image became %d before there was another", got)
+	}
+	if got := red(<-frames); got != 220 {
+		t.Errorf("a frame shows %d, want 220", got)
+	}
+	// So does a page that goes away.
+	draw(230)
+	start()
+	<-waits
+	gate <- struct{}{}
+	loadHTML(t, p, `<!DOCTYPE html>gone`)
+	if got := red(<-frames); got != 230 {
+		t.Errorf("a frame shows %d, want 230", got)
+	}
+}
 
 // TestCompositorCanvasLayer has canvases that change in every frame, and
 // compares what a window shows that scales their bitmaps with a screenshot.
@@ -29,6 +182,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 	}{
 		{"canvas", fmt.Sprintf(canvas, ""), draw, "dc", nil},
 		{"webgl", fmt.Sprintf(canvas, ""), gl, "dc", nil},
+		{"webgl read later", fmt.Sprintf(canvas, "") + overlay, gl, "dcd", []string{`c.width = 100`, `c.height = 77; c.width = 90`, `o.remove()`}},
 		{"overlay", fmt.Sprintf(canvas, "") + overlay, draw, "dcd", []string{
 			`o.textContent = 'other text'`, `o.style.top = '60px'`, `c.style.marginLeft = '17px'`, `c.style.width = '333px'`, `c.width = 100`, `c.height = 77`,
 			`scrollTo(0, 60)`, `scrollTo(0, 0)`, `o.remove()`}},
@@ -57,7 +211,12 @@ func TestCompositorCanvasLayer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			_, p := newTestPage(t)
+			var p *Page
+			if c.name == "webgl read later" {
+				p = laterPage(t, func() { time.Sleep(3 * time.Millisecond) })
+			} else {
+				_, p = newTestPage(t)
+			}
 			p.SetViewport(420, 330)
 			loadHTML(t, p, `<!DOCTYPE html><body style="margin:0;height:3000px">`+c.body+`<script>`+c.script+`</script>`)
 			cp := p.NewCompositor(nil)
@@ -72,7 +231,7 @@ func TestCompositorCanvasLayer(t *testing.T) {
 				if got := eval(t, p, script); strings.HasPrefix(got, "ERR") {
 					t.Fatal(got)
 				}
-				if c.name == "webgl" { // (it shows what was drawn at the end of the page's frame)
+				if strings.HasPrefix(c.name, "webgl") { // (it shows what was drawn at the end of the page's frame)
 					eval(t, p, `var shown = false; requestAnimationFrame(() => setTimeout(() => { shown = true }))`)
 					for eval(t, p, `shown`) != "true" {
 						time.Sleep(time.Millisecond)
