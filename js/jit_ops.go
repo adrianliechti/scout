@@ -1335,8 +1335,8 @@ func (c *jitCompiler) outcome(neg bool, s *slowPath, t test) {
 
 // jump compiles the conditional jump at q for the outcome of t, or for the
 // opposite if neg. first is the instruction where stepOp goes on after s,
-// with the value to test on the stack, or q if s performs the jump. val is
-// the value that is tested (nil: it is the outcome).
+// with the outcome on the stack. val is the value that is tested, where s
+// performs the jump itself (nil: it is the outcome of what s performs).
 func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t test) {
 	a, in := c.a, &c.fc.code[q]
 	truth := in.op == OpJmpTrue || in.op == OpJmpTrueKeep // of the value, to jump
@@ -1373,7 +1373,7 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 		}
 	}
 	a.Bind(next)
-	if !s.used || first == q {
+	if !s.used || val != nil {
 		return
 	}
 	// stepOp has performed what was tested: here comes the rest

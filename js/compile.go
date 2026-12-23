@@ -2257,20 +2257,31 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 	var finCatch *label
 	if n.Handler != nil {
 		fs.bindDepth(catchL, 1)
-		if fin != nil {
-			finCatch = fs.newLabel()
-			t2 := fs.emit(OpTry, 0, 0)
-			fs.adjust(0)
-			fs.labelRef(t2, finCatch, 0)
-			fs.pushCtrl(&ctrlEntry{kind: ctrlTry})
-		}
 		csc := fs.c.scopeOf(n)
-		if n.Param != nil && csc != nil {
-			fs.enterScopeVars(csc, false)
-			fs.emitBindingInit(n.Param, csc, true)
-		} else {
+		bind := n.Param != nil && csc != nil
+		if !bind {
 			csc = sc
 			fs.op(OpPop)
+		}
+		if fin != nil {
+			// (the exception is in a variable meanwhile: what the finally
+			// block follows must all have the same height of the stack)
+			exc := 0
+			if bind {
+				exc = fs.newReg()
+				fs.emit(OpPutLoc, int32(exc), 0)
+			}
+			finCatch = fs.newLabel()
+			t2 := fs.emit(OpTry, 0, 0)
+			fs.labelRef(t2, finCatch, 0)
+			fs.pushCtrl(&ctrlEntry{kind: ctrlTry})
+			if bind {
+				fs.emit(OpGetLoc, int32(exc), 0)
+			}
+		}
+		if bind {
+			fs.enterScopeVars(csc, false)
+			fs.emitBindingInit(n.Param, csc, true)
 		}
 		hsc := fs.enterBlock(n.Handler, csc)
 		fs.emitStatements(n.Handler.Body, hsc)

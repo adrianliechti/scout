@@ -378,3 +378,45 @@ func TestInterruptCompiled(t *testing.T) {
 		}
 	}
 }
+
+// TestStaysCompiled runs functions and checks that they were compiled, and
+// that compiled code goes on after each instruction that Go performed.
+func TestStaysCompiled(t *testing.T) {
+	if !initJITStubs() {
+		t.Skip("nothing is compiled here")
+	}
+	for _, src := range []string{
+		`function f(i) { const a = 'x' + i % 2; if (a === 'x1') return 1; if (a !== 'x0') return 2; return a == 'x0' || a < 'x' ? 3 : 4 }`,
+		`function f(i) { let n = 0; for (const s of ['ab', 'b' + i, 'c']) { while (!(s === 'b' + i) && n < 2) n++; n += s === 'c' && 1 } return n }`,
+		`function f(i) { try { if (i % 2) throw i; return 1 } catch (e) { return e } finally { i++ } }`,
+		`function f(i) { try { try { throw i } catch { i += 2 } finally { i++ } } finally { i++ } return i }`,
+		`function f(i) { for (const x of [1, 2]) try { if (x + i & 1) continue; i += x } catch (e) { i = e } finally { if (i > 1e6) break } return i }`,
+		`function f(i) { let [a, , b = 'z', ...c] = 'x' + i; switch (a + b) { case 'x1': return 1; case 'x2': return c.length } return typeof b === 'string' ? i : b }`,
+	} {
+		r := New()
+		r.SetInterpret(false)
+		v, err := r.RunScript("f.js", src+"; let was = 0; for (let i = 0; i < 100; i++) was += f(i); f")
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		fc := v.obj().internal.(*closure).code
+		jc := fc.jit.Load()
+		if jc == nil {
+			t.Errorf("not compiled: %s", src)
+			continue
+		}
+		for pc := 1; pc < len(fc.code); pc++ {
+			// what follows an instruction that has strings here
+			switch op := fc.code[pc-1].op; op {
+			case OpStrictEq, OpStrictNe, OpEq, OpLt, OpAdd:
+				// (these are never left: x === undefined, typeof x === 'string')
+				if by := fc.code[pc-2].op; by == OpUndef || by == OpConst && fc.code[pc-3].op == OpTypeof {
+					continue
+				}
+				if jc.entry[pc] < 0 {
+					t.Errorf("no way back to %v at %d after %v: %s", fc.code[pc].op, pc, op, src)
+				}
+			}
+		}
+	}
+}

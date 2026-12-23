@@ -77,8 +77,18 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				}
 				r.jitReturn(v)
 				continue
-			case OpInitialYield, OpYield, OpAwait, OpYieldRaw:
-				return r.runInner(fr)
+			case OpInitialYield, OpYield, OpAwait, OpYieldRaw: // (as runInner)
+				v := Undefined
+				if in.op != OpInitialYield {
+					fr.sp--
+					v = fr.stack[fr.sp]
+				}
+				fr.pc++
+				fr.suspendOp = in.op
+				if in.op == OpYieldRaw && in.a != 0 {
+					fr.suspendOp = opYieldRawAsync
+				}
+				return v, true, nil
 			}
 			fr.pc, fr.sp = r.stepOp(fr, fr.sp)
 			if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
