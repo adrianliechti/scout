@@ -43,7 +43,8 @@ type Func struct {
 	code *funcCode
 	host HostFunc
 	// Compiled code: where the function begins, and its instance's
-	// context (native.go); 0 for a function that is interpreted.
+	// context (native.go); 0 for a function that is interpreted. The first
+	// is of the threads that may use the instance at once (machine).
 	native uintptr
 	nctx   uintptr
 	marked int // the last collection that found a reference (Heap.Release)
@@ -61,6 +62,9 @@ func (f *Func) Index() int {
 	}
 	return int(f.code.index)
 }
+
+// machine is f.native.
+func (f *Func) machine() uintptr { return atomic.LoadUintptr(&f.native) }
 
 // Instance is the instance that the function is of (nil for a host
 // function).

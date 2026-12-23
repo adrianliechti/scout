@@ -310,6 +310,15 @@ func moveSlots(in *instr, by uint32) bool {
 		default:
 			a, b, c = true, true, true
 		}
+	case op < opStructNew: // atomics
+		switch sub := op - opAtomic; {
+		case sub < 0x10:
+			return false
+		case sub >= 0x17 && sub <= 0x1d:
+			b, c = true, true
+		default:
+			a, b, c = true, true, sub >= 0x1e && sub <= 0x47
+		}
 	default:
 		switch op {
 		case opStructNew, opArrayNewFixed, opStructNewDef: // b is an index

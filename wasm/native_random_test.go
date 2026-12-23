@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -55,8 +56,8 @@ func checkRandomFrom(t *testing.T, from uint64, n int) {
 			}
 			r, err := th.Call(f, 0x12345678, 0xfffffff0, 7, 0x0123456789abcdef)
 			var tr *Trap
-			if seed%8 == 7 && errors.As(err, &tr) && tr.Code == TrapMemoryOutOfBounds {
-				r, err = []uint64{1 << 63}, nil
+			if seed%8 == 7 && errors.As(err, &tr) && (tr.Code == TrapMemoryOutOfBounds || tr.Code == TrapUnalignedAtomic) {
+				r, err = []uint64{1<<63 + uint64(tr.Code)}, nil
 			}
 			if err != nil {
 				t.Fatalf("seed %d: %v", seed, err)
@@ -99,6 +100,8 @@ const (
 	rTypes  = 6
 	rDerive = 3 // (sub rBase (struct ... (mut f64) (mut f32) (mut (ref null rBase))))
 	rBytes  = 4 // (array (mut i8)), and arrays of i64, eqref and f32
+
+	rHelpers = 4
 )
 
 // randomTypes is the types from rBase on.
@@ -477,6 +480,8 @@ type randGen struct {
 	depth int // of loops
 	main  bool
 	wild  bool // it may trap
+	// how many of the helpers it may call
+	helpers int
 }
 
 func (g *randGen) emit(b ...byte) { g.b = append(g.b, b...) }
@@ -644,11 +649,11 @@ func (g *randGen) constant(wide bool) {
 
 // expr puts a value of type i64 (wide) or i32 on the stack.
 func (g *randGen) expr(wide bool, d int) {
-	k := g.r.IntN(20)
+	k := g.r.IntN(22)
 	if d <= 0 {
 		k %= 2
 	} else if !g.main {
-		k %= 16
+		k %= 17
 	}
 	switch k {
 	case 0:
@@ -746,10 +751,10 @@ func (g *randGen) expr(wide bool, d int) {
 		g.expr(wide, d-1)
 		g.emit(0x0b)
 	case 13: // a call, or the global
-		if g.main {
+		if g.helpers > 0 && (g.main || g.r.IntN(2) == 0) {
 			g.expr(false, d-1)
 			g.expr(true, d-1)
-			g.emit(0x10, 0)
+			g.emit(0x10, byte(g.r.IntN(g.helpers)))
 		} else {
 			g.emit(0x23, 0)
 		}
@@ -758,7 +763,16 @@ func (g *randGen) expr(wide bool, d int) {
 		}
 	case 14: // a float, truncated
 		g.trunc(wide, d-1)
-	case 16:
+	case 16: // an atomic access
+		g.atomic(wide, d-1)
+	case 20: // two results
+		g.emit(0x20, rTyped+byte(g.r.IntN(2)))
+		g.expr(false, d-1)
+		g.emit(0x10, rHelpers, 0xad, 0x85)
+		if !wide {
+			g.emit(0xa7)
+		}
+	case 21:
 		g.look(wide, d, func() { g.ref(d - 1) })
 	case 17: // an element
 		if wide {
@@ -797,6 +811,40 @@ func (g *randGen) expr(wide bool, d int) {
 		if wide {
 			g.emit(0xad)
 		}
+	}
+}
+
+// atomic puts the result of an atomic access on the stack.
+func (g *randGen) atomic(wide bool, d int) {
+	sub := byte(0x10 + g.r.IntN(0x4f-0x10-7))
+	if sub >= 0x17 { // the stores have none
+		sub += 7
+	}
+	sizes := atomicSizes[(sub-0x10)%7:]
+	if sub >= 0x1e {
+		sizes = atomicSizes[(sub-0x1e)%7:]
+	}
+	is64 := 7-len(sizes) == 1 || 7-len(sizes) >= 4
+	g.aligned(d)
+	if sub >= 0x1e {
+		g.expr(is64, d-1)
+	}
+	if sub >= 0x48 { // cmpxchg, half of them of what is there
+		g.expr(is64, d-1)
+	}
+	g.emit(0xfe, sub, byte(bits.TrailingZeros64(sizes[0])), 8*byte(g.r.IntN(2)))
+	if is64 && !wide {
+		g.emit(0xa7)
+	} else if !is64 && wide {
+		g.emit(0xad)
+	}
+}
+
+// aligned puts an address for an atomic access on the stack.
+func (g *randGen) aligned(d int) {
+	g.addr(d)
+	if !g.wild || g.r.IntN(100) > 0 {
+		g.emit(0x41, 0x78, 0x71) // & -8
 	}
 }
 
@@ -924,6 +972,18 @@ func (g *randGen) stmt(d int) {
 		g.addr(2)
 		g.expr(wide, 3)
 		switch {
+		case g.r.IntN(5) == 0:
+			// to the aligned address, again
+			g.emit(0x1a, 0x1a)
+			g.aligned(2)
+			g.expr(wide, 2)
+			if wide {
+				g.emit(0xfe, []byte{0x18, 0x1b, 0x1c, 0x1d}[g.r.IntN(4)])
+				g.emit(map[byte]byte{0x18: 3, 0x1b: 0, 0x1c: 1, 0x1d: 2}[g.b[len(g.b)-1]], 0)
+			} else {
+				g.emit(0xfe, []byte{0x17, 0x19, 0x1a}[g.r.IntN(3)])
+				g.emit(map[byte]byte{0x17: 2, 0x19: 0, 0x1a: 1}[g.b[len(g.b)-1]], 0)
+			}
 		case wide:
 			g.emit(0x37, 3, 0)
 		case g.r.IntN(2) == 0:
@@ -973,20 +1033,40 @@ func (g *randGen) stmt(d int) {
 		if g.main {
 			g.expr(false, 2)
 			g.expr(true, 2)
-			g.emit(0x10, 0, 0x1a)
+			g.emit(0x10, byte(g.r.IntN(g.helpers)), 0x1a)
 		}
 	}
 }
 
-// randomModule makes a module of a helper (i32, i64) -> i64 and main
-// (i32, i32, i32, i64) -> i64, a memory and a global.
+// randomModule makes a module of rHelpers helpers (i32, i64) -> i64, most of
+// them small enough to go into what calls them, one that has two results,
+// and main (i32, i32, i32, i64) -> i64, a memory and a global.
 func randomModule(seed uint64) []byte {
 	r := rand.New(rand.NewPCG(seed, 99))
-	helper := &randGen{r: r}
-	helper.emit(1, 1, 0x7e) // locals: one i64
-	helper.expr(true, 4)
-	helper.emit(0x20, 1, 0x7c, 0x0b) // + y
-	main := &randGen{r: r, main: true}
+	var funcs []*randGen
+	for i := range rHelpers {
+		helper := &randGen{r: r, helpers: i}
+		helper.emit(1, 1, 0x7e) // locals: one i64
+		if i == 0 {
+			helper.expr(true, 4)
+		} else {
+			switch r.IntN(4) {
+			case 0:
+				helper.stmt(0)
+			case 1: // x &= 3; do y = y*5 + x while (--x > 0)
+				helper.emit(0x20, 0, 0x41, 3, 0x71, 0x21, 0, 0x03, 0x40, 0x20, 1, 0x42, 5, 0x7e, 0x20, 0, 0xad, 0x7c, 0x21, 1,
+					0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x41, 0, 0x4a, 0x0d, 0, 0x0b)
+			}
+			helper.expr(true, 1+r.IntN(2))
+		}
+		helper.emit(0x20, 1, 0x7c, 0x0b) // + y
+		funcs = append(funcs, helper)
+	}
+	// (7, y) if the struct x is null, or else (x.1, x.0 + y)
+	funcs = append(funcs, &randGen{b: []byte{0, 0x20, 0, 0xd1, 0x04, 0x40, 0x42, 7, 0x20, 1, 0x0f, 0x0b,
+		0x20, 0, 0xfb, 2, rBase, 1, 0x20, 0, 0xfb, 2, rBase, 0, 0x20, 1, 0x6a, 0x0b}})
+	main := &randGen{r: r, main: true, helpers: rHelpers}
+	funcs = append(funcs, main)
 	main.wild = seed%8 == 7
 	main.emit(5 + 1 + rTypes + 1 + 1 + 1)
 	main.uleb(rI32)
@@ -1060,16 +1140,17 @@ func randomModule(seed uint64) []byte {
 		mod = append(mod, b...)
 	}
 	mod = append(mod, 0, 'a', 's', 'm', 1, 0, 0, 0)
-	section(1, append([]byte{2 + rTypes, 0x60, 2, 0x7f, 0x7e, 1, 0x7e, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7e, 1, 0x7e}, randomTypes...)...)
-	section(3, 2, 0, 1)
+	types := append([]byte{3 + rTypes, 0x60, 2, 0x7f, 0x7e, 1, 0x7e, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7e, 1, 0x7e}, randomTypes...)
+	section(1, append(types, 0x60, 2, 0x63, rBase, 0x7f, 2, 0x7e, 0x7f)...)
+	section(3, append(append([]byte{rHelpers + 2}, make([]byte, rHelpers)...), rBase+rTypes, 1)...)
 	section(5, 1, 0, 1)
 	section(6, 1, 0x7e, 1, 0x42, 5, 0x0b)
-	section(7, 2, 4, 'm', 'a', 'i', 'n', 0, 1, 3, 'm', 'e', 'm', 2, 0)
+	section(7, 2, 4, 'm', 'a', 'i', 'n', 0, rHelpers+1, 3, 'm', 'e', 'm', 2, 0)
 	var code []byte
-	for _, f := range []*randGen{helper, main} {
+	for _, f := range funcs {
 		code = append(code, leb(uint32(len(f.b)))...)
 		code = append(code, f.b...)
 	}
-	section(10, append([]byte{2}, code...)...)
+	section(10, append([]byte{rHelpers + 2}, code...)...)
 	return mod
 }

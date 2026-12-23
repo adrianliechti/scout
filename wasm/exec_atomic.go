@@ -84,18 +84,26 @@ func atomicRMW(mem []byte, ea uint64, size uint64, f func(old uint64) uint64) ui
 // read-modify-write instructions, in their order.
 var atomicSizes = [7]uint64{4, 8, 1, 2, 1, 2, 4}
 
+// atomicSize is how many bytes instruction sub accesses, 0 for those that
+// wait and notify.
+func atomicSize(sub uint16) uint64 {
+	switch {
+	case sub < 0x10:
+		return 0
+	case sub <= 0x1d:
+		return atomicSizes[(sub-0x10)%7]
+	}
+	return atomicSizes[(sub-0x1e)%7]
+}
+
 func (t *Thread) atomic(in *instr, r []uint64, mem []byte, inst *Instance) (TrapCode, error) {
 	sub := in.op - opAtomic
-	var size uint64
-	switch {
-	case sub == 0 || sub == 1:
+	size := atomicSize(sub)
+	if size == 0 {
 		size = 4
-	case sub == 2:
-		size = 8
-	case sub >= 0x10 && sub <= 0x1d:
-		size = atomicSizes[(sub-0x10)%7]
-	default:
-		size = atomicSizes[(sub-0x1e)%7]
+		if sub == 2 {
+			size = 8
+		}
 	}
 	ea := uint64(uint32(r[in.b])) + in.imm
 	if ea+size > uint64(len(mem)) {

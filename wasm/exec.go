@@ -219,7 +219,7 @@ func (t *Thread) invoke(f *Func, at int, suspendable bool) error {
 	saved := t.sp
 	t.runs = append(t.runs, run{base: len(t.frames), sp: at, f: f, suspendable: suspendable})
 	var err error
-	if f.native != 0 && t.ns != nil {
+	if t.ns != nil && f.machine() != 0 {
 		err = t.nativeStart(f, at)
 	} else {
 		t.frames = append(t.frames, frame{fn: code, inst: f.inst, fp: at})
@@ -1206,7 +1206,7 @@ outer:
 
 		call:
 			t.frames[len(t.frames)-1].pc = pc
-			if callee.host != nil || callee.native != 0 && t.ns != nil {
+			if callee.host != nil || t.ns != nil && callee.machine() != 0 {
 				// the host's, or compiled code: a call that returns here
 				ft := callee.typ
 				np, nr := slotCount(ft.Params), slotCount(ft.Results)

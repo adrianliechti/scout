@@ -348,7 +348,9 @@ func (r *regs) plainOperands(m *Module, fc *funcCode, in *instr) {
 	case opRefIsNull, opWrap:
 		r.use(in.b, clInt)
 		r.put(in.a, clInt)
-	case opRefFunc, opTableSize:
+	case opRefFunc:
+		r.put(in.a, clInt)
+	case opTableSize:
 		r.accs = append(r.accs, access{in.a, clInt, hDef | hFrame})
 	case opTableGet:
 		r.useFrame(in.b, 1)
@@ -418,18 +420,30 @@ func (r *regs) simdOperands(fc *funcCode, in *instr) {
 
 func (r *regs) atomicOperands(in *instr) {
 	switch sub := in.op - opAtomic; {
-	case sub == 1, sub == 2, sub > 0x47: // wait, cmpxchg
-		r.useFrame(in.b, 3)
-	case sub >= 0x10 && sub <= 0x16: // loads
-		r.useFrame(in.b, 1)
-	default:
-		r.useFrame(in.b, 1)
-		r.useFrame(in.c, 1)
-		if sub >= 0x17 && sub <= 0x1d { // stores
-			return
+	case sub < 0x10: // the host's: notify, and the waits
+		if sub == 0 {
+			r.useFrame(in.b, 1)
+			r.useFrame(in.c, 1)
+		} else {
+			r.useFrame(in.b, 3)
 		}
+		r.accs = append(r.accs, access{in.a, clInt, hDef | hFrame})
+	case sub <= 0x16: // loads
+		r.use(in.b, clInt)
+		r.put(in.a, clInt)
+	case sub <= 0x1d: // stores
+		r.use(in.b, clInt)
+		r.use(in.c, clInt)
+	case sub <= 0x47:
+		r.use(in.b, clInt)
+		r.use(in.c, clInt)
+		r.put(in.a, clInt)
+	default: // cmpxchg
+		r.use(in.b, clInt)
+		r.use(in.b+1, clInt)
+		r.use(in.b+2, clInt)
+		r.put(in.a, clInt)
 	}
-	r.accs = append(r.accs, access{in.a, clInt, hDef | hFrame})
 }
 
 func (r *regs) gcOperands(fc *funcCode, in *instr) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 	"weak"
 
@@ -277,7 +278,7 @@ func (t *Thread) nativeStart(f *Func, at int) error {
 	t.runs[len(t.runs)-1].nsp = ts[tsSP]
 	ts[tsFP] = t.ns.valuesBase + uint64(at)*8
 	ts[tsCtx] = uint64(f.nctx)
-	ts[tsTarget] = uint64(f.native)
+	ts[tsTarget] = uint64(f.machine())
 	return t.nativeRun(stubs.entry)
 }
 
@@ -328,7 +329,7 @@ func (t *Thread) nativeRun(stub uintptr) error {
 				t.nativeAbort()
 				return err
 			}
-			inst.funcs[inst.Module.importedFuncs+i].native = at
+			atomic.StoreUintptr(&inst.funcs[inst.Module.importedFuncs+i].native, at)
 			ts[tsTarget] = uint64(at)
 			continue
 		}
@@ -476,11 +477,11 @@ func DirectCode() uintptr { return stubs.direct }
 
 // Direct returns f to call on t, or nil if it is not compiled.
 func (t *Thread) Direct(f *Func) *Direct {
-	if t.ns == nil || f.native == 0 || f.inst == nil || f.inst.heap != t.heap ||
+	if t.ns == nil || f.machine() == 0 || f.inst == nil || f.inst.heap != t.heap ||
 		slotCount(f.typ.Params) > maxDirect || slotCount(f.typ.Results) > maxDirect {
 		return nil
 	}
-	return &Direct{ts: &t.ns.ts[0], ctx: uint64(f.nctx), target: uint64(f.native), t: t, f: f}
+	return &Direct{ts: &t.ns.ts[0], ctx: uint64(f.nctx), target: uint64(f.machine()), t: t, f: f}
 }
 
 // TopWord is where the address of the arguments is.

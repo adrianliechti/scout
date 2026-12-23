@@ -32,13 +32,13 @@ import (
 
 // nativeCode is a module's compiled code.
 type nativeCode struct {
-	fns []atomic.Pointer[funcCode] // the functions that are compiled, as they are then
+	fns   []atomic.Pointer[funcCode] // the functions that are compiled, as they are then
+	sizes []int                      // for the inliner
+	calls []int32
 
 	sync.Mutex // for the rest, and to compile
 	regions    []*codeRegion
-	left       int   // about how much code the other functions will have
-	sizes      []int // for the inliner
-	calls      []int32
+	left       int // about how much code the other functions will have
 }
 
 type codeRegion struct {
@@ -113,7 +113,7 @@ func (nc *nativeCode) free() {
 // grow adds a region with room for need bytes of code at least.
 func (nc *nativeCode) grow(need int) (*codeRegion, error) {
 	b, head := genHead(len(nc.fns), stubs.exit)
-	code, err := host.MapCode(pageRound(len(b) + 16 + max(need, min(nc.left, maxRegion))))
+	code, err := host.MapCode(pageRound(len(b) + 16 + max(need, min(max(nc.left, 1<<16), maxRegion))))
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +169,8 @@ func (m *Module) address(i int) uintptr {
 // The generators, for one function after another.
 var gens = sync.Pool{New: func() any { return newGen() }}
 
-// compileNow compiles function i of the module's code and returns where it
-// begins.
+// compileNow compiles function i of the module's code, which is called, and
+// returns where it begins.
 func (m *Module) compileNow(i int) (at uintptr, err error) {
 	nc := m.nc
 	nc.Lock()
@@ -183,26 +183,34 @@ func (m *Module) compileNow(i int) (at uintptr, err error) {
 			at, err = 0, fmt.Errorf("wasm: compile: %v", r)
 		}
 	}()
-	fc := m.code[i]
 	fn := new(funcCode)
-	*fn = *fc // which the interpreter and the inliner go on with
+	*fn = *m.code[i] // which the interpreter and the inliner go on with
 	(&inliner{m: m, sizes: nc.sizes, calls: nc.calls}).function(fn)
 	g := gens.Get().(*gen)
 	defer gens.Put(g)
-	r := nc.regions[len(nc.regions)-1]
-	start := (r.used + 15) &^ 15
-	code := g.generate(m, r, start, fn)
-	if start+len(code) > len(r.code) {
-		if r, err = nc.grow(len(code) + len(code)/4); err != nil {
-			return 0, err
-		}
-		start = (r.used + 15) &^ 15
-		code = g.generate(m, r, start, fn) // whose calls are others
+	g.generate(m, fn)
+	if err := nc.add(g, i, fn); err != nil {
+		return 0, err
 	}
-	r.write(start, code)
-	r.used = start + len(code)
-	nc.left -= codeEstimate(fc)
-	fn.start, fn.native = uint32(start), r.base+uintptr(start)
+	return fn.native, nil
+}
+
+// add gives the code that g made for function i, fn now, its place, and has
+// all calls of the function find it.
+func (nc *nativeCode) add(g *gen, i int, fn *funcCode) (err error) {
+	r := nc.regions[len(nc.regions)-1]
+	at := (r.used + 15) &^ 15
+	if n := g.size(); at+n > len(r.code) {
+		if r, err = nc.grow(n + n/4); err != nil {
+			return err
+		}
+		at = (r.used + 15) &^ 15
+	}
+	code := g.place(nc, r, i, at)
+	r.write(at, code)
+	r.used = at + len(code)
+	nc.left -= codeEstimate(fn)
+	fn.start, fn.native = uint32(at), r.base+uintptr(at)
 	regions.Lock()
 	r.funcs = append(r.funcs, fn)
 	regions.Unlock()
@@ -213,7 +221,7 @@ func (m *Module) compileNow(i int) (at uintptr, err error) {
 		atomic.StoreUint64((*uint64)(slot), uint64(fn.native))
 		host.EndWrite(slot, 8)
 	}
-	return fn.native, nil
+	return nil
 }
 
 // siteOf is the function and the instruction of a return address in

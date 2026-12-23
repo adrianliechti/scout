@@ -444,13 +444,12 @@ type gen struct {
 		cc acond
 	}
 	m        *Module
-	region   *codeRegion // the code is for, at off
-	off      int
 	fn       *funcCode
 	start    int
 	pcOff    []uint32
 	branches []struct{ at, pc int }
 	tables   []struct{ at, base, pc int }
+	calls    []struct{ at, fn int } // of the functions of the module's code
 	traps    map[TrapCode][]int
 	sites    []nsite
 	regs
@@ -520,26 +519,34 @@ func genHead(n int, _ uintptr) ([]byte, codeHead) {
 
 func newGen() *gen { return &gen{} }
 
-// generate compiles fc to the code that it has at off in region r.
-func (g *gen) generate(m *Module, r *codeRegion, off int, fc *funcCode) []byte {
-	g.m, g.region, g.off = m, r, off
-	defer func() { g.m, g.region, g.fn = nil, nil, nil }()
+// generate makes the code of fc, for place.
+func (g *gen) generate(m *Module, fc *funcCode) {
+	g.m = m
 	g.w = g.w[:0]
 	g.function(fc)
+	g.m, g.fn = nil, nil
+}
+
+func (g *gen) size() int { return 4 * len(g.w) }
+
+// place returns the code, of function i, as it is at off in region r.
+func (g *gen) place(nc *nativeCode, r *codeRegion, i, off int) []byte {
+	for _, c := range g.calls {
+		at, ok := r.compiled(nc, c.fn)
+		switch {
+		case c.fn == i: // itself
+			at = off
+		case !ok:
+			at = r.head.entries + entryStep*c.fn
+		}
+		g.link(c.at, (at-off)/4)
+	}
 	return g.bytes()
 }
 
-// own is where function f of the module begins, or its entry, as an offset
-// from the function that is compiled.
-func (g *gen) own(f int) int {
-	i := f - g.m.importedFuncs
-	if i == g.fn.code {
-		return g.start
-	}
-	if at, ok := g.region.compiled(g.m.nc, i); ok {
-		return (at - g.off) / 4
-	}
-	return (g.region.head.entries + entryStep*i - g.off) / 4
+// callOwn records that the branch before is to function f of the module.
+func (g *gen) callOwn(f int) {
+	g.calls = append(g.calls, struct{ at, fn int }{g.pos() - 1, f - g.m.importedFuncs})
 }
 
 func (g *gen) site(pc int) {
@@ -671,7 +678,7 @@ func (g *gen) compileFunc(fc *funcCode) (ok bool) {
 			}
 		}()
 	}
-	g.cold, g.outs, g.lists = g.cold[:0], g.outs[:0], g.lists[:0]
+	g.cold, g.outs, g.lists, g.calls = g.cold[:0], g.outs[:0], g.lists[:0], g.calls[:0]
 	g.fn = fc
 	g.fused.pc = -1
 	g.start = g.pos()
@@ -1069,13 +1076,14 @@ func (g *gen) instr(pc int, in *instr) {
 			if tail {
 				g.toFrame(0, in.a, g.m.funcType(uint32(f)).Params)
 				g.emit(popLR)
-				g.link(g.b(), g.own(f))
+				g.b()
+				g.callOwn(f)
 				return
 			}
 			g.emit(stpPre | xFrame<<10 | xSP<<5 | xCtx)
 			g.addImm(xFrame, xFrame, 8*uint64(in.a))
 			g.emit(0x94000000) // bl
-			g.link(g.pos()-1, g.own(f))
+			g.callOwn(f)
 			g.site(pc)
 			g.emit(ldpPost | xFrame<<10 | xSP<<5 | xCtx)
 			g.ldr(xMem, xCtx, 8*ctxMem)
@@ -1205,6 +1213,12 @@ func (g *gen) instr(pc int, in *instr) {
 		g.st(in.a, d)
 	case op >= opNum+0x45 && op <= opNum+0xc4, op >= opImm && op < opImm+0x100, op >= opFC && op <= opFC+7:
 		if !g.numeric(in) {
+			g.exitTo(exitRare, pc)
+		}
+	case op == opRefFunc:
+		g.refFunc(pc, in)
+	case op >= opAtomic && op < opStructNew:
+		if !g.atomic(in) {
 			g.exitTo(exitRare, pc)
 		}
 	case op >= opSIMD && op < opSIMD+0x100:

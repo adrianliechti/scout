@@ -270,8 +270,6 @@ type gen struct {
 	x86
 	fused    fusedCond
 	m        *Module
-	region   *codeRegion // the code is for, at off
-	off      int
 	fn       *funcCode
 	start    int
 	pcOff    []uint32
@@ -284,6 +282,7 @@ type gen struct {
 	pool  []struct{ at, k int } // RIP operands of the pool
 	exits []int                 // RIP operands of the exit slot
 	vpool []vpoolRef            // RIP operands of vector constants
+	calls []ownCall
 	sites []nsite
 	regs
 	cold  []coldExit
@@ -376,27 +375,35 @@ func genHead(n int, exitAddr uintptr) ([]byte, codeHead) {
 
 func newGen() *gen { return &gen{} }
 
-// generate compiles fc to the code that it has at off in region r.
-func (g *gen) generate(m *Module, r *codeRegion, off int, fc *funcCode) []byte {
-	g.m, g.region, g.off = m, r, off
-	defer func() { g.m, g.region, g.fn = nil, nil, nil }()
+// generate makes the code of fc, for place.
+func (g *gen) generate(m *Module, fc *funcCode) {
+	g.m = m
 	g.b = g.b[:0]
-	g.traps, g.pool, g.exits, g.vpool = g.traps[:0], g.pool[:0], g.exits[:0], g.vpool[:0]
+	g.traps, g.pool, g.exits, g.vpool, g.calls = g.traps[:0], g.pool[:0], g.exits[:0], g.vpool[:0], g.calls[:0]
 	g.function(fc)
-	if len(g.vpool) > 0 { // the vector constants, each once
-		g.pad(16)
-		pool := map[[2]uint64]int{}
-		for _, v := range g.vpool {
-			at, ok := pool[v.v]
-			if !ok {
-				at = g.pos()
-				pool[v.v] = at
-				g.b = binary.LittleEndian.AppendUint64(g.b, v.v[0])
-				g.b = binary.LittleEndian.AppendUint64(g.b, v.v[1])
-			}
-			g.bind(v.at, at)
-		}
+	g.m, g.fn = nil, nil
+	if len(g.vpool) == 0 {
+		return
 	}
+	// the vector constants, each once
+	g.pad(16)
+	pool := map[[2]uint64]int{}
+	for _, v := range g.vpool {
+		at, ok := pool[v.v]
+		if !ok {
+			at = g.pos()
+			pool[v.v] = at
+			g.b = binary.LittleEndian.AppendUint64(g.b, v.v[0])
+			g.b = binary.LittleEndian.AppendUint64(g.b, v.v[1])
+		}
+		g.bind(v.at, at)
+	}
+}
+
+func (g *gen) size() int { return len(g.b) }
+
+// place returns the code, of function i, as it is at off in region r.
+func (g *gen) place(nc *nativeCode, r *codeRegion, i, off int) []byte {
 	for _, t := range g.traps {
 		g.bind(t.at, r.head.traps[t.code]-off)
 	}
@@ -405,6 +412,24 @@ func (g *gen) generate(m *Module, r *codeRegion, off int, fc *funcCode) []byte {
 	}
 	for _, at := range g.exits {
 		g.bind(at, -off)
+	}
+	for _, c := range g.calls {
+		at, ok := r.compiled(nc, c.fn)
+		switch {
+		case c.fn == i: // itself
+			at = off
+		case !ok:
+			g.bind(c.at+2, r.head.slots+slotStep*c.fn-off)
+			continue
+		}
+		// not by the slot: call and jmp are a byte shorter
+		if c.jump {
+			copy(g.b[c.at:], []byte{0xe9, 0, 0, 0, 0, 0xcc})
+			g.bind(c.at+1, at-off)
+		} else {
+			copy(g.b[c.at:], []byte{0x67, 0xe8}) // with a prefix that says nothing
+			g.bind(c.at+2, at-off)
+		}
 	}
 	return g.b
 }
@@ -416,24 +441,21 @@ func (g *gen) pad(n int) {
 	}
 }
 
-// callOwn calls function f of the module, or jumps to it.
+// callOwn calls function f of the module, or jumps to it, by its slot (see
+// place).
 func (g *gen) callOwn(f int, jump bool) {
-	i := f - g.m.importedFuncs
-	at, ok := g.region.compiled(g.m.nc, i)
-	if i == g.fn.code { // itself
-		at, ok = g.off+g.start, true
+	g.calls = append(g.calls, ownCall{g.pos(), f - g.m.importedFuncs, jump})
+	sub := uint8(2)
+	if jump {
+		sub = 4
 	}
-	switch {
-	case !ok && jump:
-		g.bind(g.ins(0, false, 4, xop{mem: true, rip: true}, false, 0xff), g.region.head.slots+slotStep*i-g.off)
-	case !ok:
-		g.bind(g.ins(0, false, 2, xop{mem: true, rip: true}, false, 0xff), g.region.head.slots+slotStep*i-g.off)
-	case jump:
-		g.bind(g.jmp(), at-g.off)
-	default:
-		g.raw(0xe8, 0, 0, 0, 0)
-		g.bind(g.pos()-4, at-g.off)
-	}
+	g.ins(0, false, sub, xop{mem: true, rip: true}, false, 0xff)
+}
+
+// An ownCall is a call of function fn of the module's code.
+type ownCall struct {
+	at, fn int
+	jump   bool
 }
 
 // callExitRaw calls the exit stub through the slot at the code's start.
@@ -1064,12 +1086,18 @@ func (g *gen) instr(pc int, in *instr) {
 		if !g.numeric(in) {
 			g.exitTo(exitRare, pc)
 		}
+	case op == opRefFunc:
+		g.refFunc(pc, in)
+	case op >= opAtomic && op < opStructNew:
+		if !g.atomic(in) {
+			g.exitTo(exitRare, pc)
+		}
 	case op >= opSIMD && op < opSIMD+0x100:
 		if !g.simd(in) {
 			g.exitTo(exitRare, pc)
 		}
 	default:
-		// tables, bulk memory, memory.grow, ref.func, atomics
+		// tables, bulk memory, memory.grow, memory.atomic.wait and notify
 		g.exitTo(exitRare, pc)
 	}
 }
