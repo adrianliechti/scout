@@ -437,9 +437,19 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 	vw, vh := c.viewport()
 	var order []string
 	uses := map[string]*imageUse{}
-	var dist float64 // (of the box being walked)
-	lazy := false    // (of the box being walked)
+	var at *layout.Box // the box being walked
+	var dist float64   // its, if measured: few boxes show images that are missing
+	measured := false
+	lazy := false // (of the box being walked)
 	var node *html.Node
+	measure := func() {
+		if measured {
+			return
+		}
+		measured = true
+		r := c.toViewport(at, at.BorderBox())
+		dist = max(0, -(r.x+r.w), r.x-vw) + max(0, -(r.y+r.h), r.y-vh)
+	}
 	add := func(u string, layout, img bool) {
 		if u == "" {
 			return
@@ -449,12 +459,14 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 			if _, ok := ly.images[u]; ok {
 				return
 			}
+			measure()
 			use = &imageUse{dist: dist, lazy: true}
 			uses[u] = use
 			order = append(order, u)
 		}
 		use.layout = use.layout || layout
 		use.img = use.img || img
+		measure()
 		use.dist = min(use.dist, dist)
 		use.lazy = use.lazy && lazy
 		if use.node == nil {
@@ -469,9 +481,7 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		if st.Display == layout.DisplayNone {
 			return false
 		}
-		r := c.toViewport(b, b.BorderBox())
-		dist = max(0, -(r.x+r.w), r.x-vw) + max(0, -(r.y+r.h), r.y-vh)
-		lazy = false
+		at, measured, lazy = b, false, false
 		for _, l := range st.BgLayers {
 			add(l.URL, false, false)
 		}

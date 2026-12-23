@@ -2,10 +2,12 @@ package browser
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"maps"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -32,55 +34,84 @@ import (
 // loop before it paints off the loop.
 const rasterWait = 2 * time.Millisecond
 
-// loopFrame is a frame queued on the event loop (Page.DoFirst).
+// loopFrame is a frame queued on the event loop (Page.queueFirst).
 type loopFrame struct {
 	done chan struct{}
 	full bool
+	// late ticks while the frame has not started, for frames off the loop
+	// (nil: there are none). The loop stops it: whoever waits for the frame
+	// needn't wake up before it is done.
+	late *time.Ticker
 	// set on the loop, with the Compositor's mu held: ran, the frame ran
 	// (a frame off the loop then gives way to it)
-	ran bool
+	ran atomic.Bool
 	f   CompositorFrame
 	err error
+}
+
+// begin marks q as run, with the Compositor's mu held.
+func (q *loopFrame) begin() {
+	q.ran.Store(true)
+	if q.late != nil {
+		q.late.Stop()
+	}
 }
 
 // queue queues a frame on the event loop.
 func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 	q := &loopFrame{done: make(chan struct{}), full: o.Full}
-	go func() {
-		defer close(q.done)
-		err := cp.page.DoFirst(func(c *Context) {
-			if c != nil && !(o.Live && c.renderBlocked()) {
-				// the window's scroll position and the layout, before the
-				// frames off the loop give way (they paint meanwhile)
-				if o.Before != nil {
-					o.Before(c)
-				}
-				cp.loader.merge(c) // (the images that arrived, before the layout)
-				c.layoutTree()
+	if o.Window != nil && !o.Full {
+		// (the window may start scrolling while the loop is busy)
+		q.late = time.NewTicker(rasterWait)
+	}
+	cp.page.queueFirst(func(c *Context) {
+		if c != nil && !(o.Live && c.renderBlocked()) {
+			// the window's scroll position and the layout, before the
+			// frames off the loop give way (they paint meanwhile)
+			if o.Before != nil {
+				o.Before(c)
 			}
+			cp.loader.merge(c) // (the images that arrived, before the layout)
+			c.layoutTree()
+		}
+		cp.mu.Lock()
+		defer cp.mu.Unlock()
+		if q.ran.Load() {
+			return // (given up: the page closed first)
+		}
+		q.begin()
+		if c == nil {
+			q.err = errors.New("composite: no document")
+			return
+		}
+		q.f, q.err = cp.frame(c, o)
+	}, func(panicked any) {
+		if panicked != nil {
 			cp.mu.Lock()
-			defer cp.mu.Unlock()
-			if q.ran {
-				return // (given up: the page closed first)
-			}
-			q.ran = true
-			if c == nil {
-				q.err = errors.New("composite: no document")
-				return
-			}
-			q.f, q.err = cp.frame(c, o)
-		})
-		if err != nil {
-			// the page closed: the task may run still, later, and then
-			// leaves q as it is
-			cp.mu.Lock()
-			if !q.ran {
-				q.ran, q.err = true, err
+			if !q.ran.Load() {
+				q.begin()
+				q.err = fmt.Errorf("composite: %v", panicked)
 			}
 			cp.mu.Unlock()
 		}
-	}()
+		close(q.done)
+	})
 	return q
+}
+
+// wait waits until q is done, or the page closed: the task may run still
+// then, later, and leaves q as it is.
+func (cp *Compositor) wait(q *loopFrame) {
+	select {
+	case <-q.done:
+	case <-cp.page.closed:
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if !q.ran.Load() {
+		q.begin()
+		q.err = ErrPageClosed
+	}
 }
 
 // take returns the frame of a loop frame that is done.
@@ -129,6 +160,30 @@ type compSnap struct {
 	loopOnly map[*compLayer][]image.Rectangle
 	opt      paint.Options
 	frozen   map[*html.Node]*html.Node // the copies of elements
+}
+
+// A snapshot copies the layout. That is for nothing when the next frame
+// changes the page again, as an animation does, unless the window scrolls:
+// after snapRow frames that changed it, none snapStill after the one before,
+// there is a snapshot when the page rests that long, or scrolls. If a script
+// holds the loop just when the window begins to scroll such a page, that
+// waits for the next frame on the loop.
+const (
+	snapRow   = 6
+	snapStill = 100 * time.Millisecond
+)
+
+// animating reports whether the page changes all the time, and does not
+// scroll. changed: the frame at now found it changed.
+func (cp *Compositor) animating(now time.Time, changed, scrolls bool) bool {
+	rests := now.Sub(cp.changed) > cp.still
+	if changed {
+		cp.changed = now
+		if cp.row++; rests {
+			cp.row = 0
+		}
+	}
+	return cp.row >= snapRow && !rests && !scrolls
 }
 
 // snapshot leaves frames off the loop a snapshot of the frame just
@@ -392,14 +447,14 @@ func copyNode(n *html.Node, deep bool) *html.Node {
 // meanwhile (its frame comes first), or there is no snapshot of the
 // layers as they are.
 func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFrame, ok bool) {
+	x, y, scrolled := o.Window()
+	if !scrolled || q.ran.Load() {
+		return f, false // (without waiting for q's frame, which holds mu)
+	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	s := cp.snap
-	if q.ran || s == nil || s.commit != cp.commits || s.gen != cp.gen || cp.last.Scale == 0 {
-		return f, false
-	}
-	x, y, scrolled := o.Window()
-	if !scrolled {
+	if q.ran.Load() || s == nil || s.commit != cp.commits || s.gen != cp.gen || cp.last.Scale == 0 {
 		return f, false
 	}
 	f = cp.last

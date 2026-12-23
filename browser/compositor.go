@@ -83,6 +83,9 @@ type Compositor struct {
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
 	queued  *loopFrame      // the frame queued on the loop, not returned yet (Frame's)
 	commits uint64          // counts the layerings (relayer)
+	changed time.Time       // when the last of them was
+	row     int             // how many came within still of the one before
+	still   time.Duration   // snapStill
 	snap    *compSnap       // what frames off the loop paint
 	last    CompositorFrame // the sizes and colors of the last frame on the loop
 	more    bool            // the last frame off the loop had more to paint (More)
@@ -383,7 +386,7 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), pause: canvasPause}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), pause: canvasPause, still: snapStill}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -398,7 +401,7 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 	q := cp.queued
 	if q != nil && o.Full && !q.full {
 		// (a frame afresh replaces what the one queued changes)
-		<-q.done
+		cp.wait(q)
 		cp.take(q)
 		q = nil
 	}
@@ -406,22 +409,18 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 		q = cp.queue(o)
 		cp.queued = q
 	}
-	if o.Window != nil && !o.Full {
-		// (the window may start scrolling while the loop is busy)
-		t := time.NewTicker(rasterWait)
-		defer t.Stop()
-		for done := false; !done; {
-			select {
-			case <-q.done:
-				done = true
-			case <-t.C:
-				if f, ok := cp.raster(o, q); ok {
-					return f, nil
-				}
+	for closed := false; q.late != nil && !q.ran.Load() && !closed; {
+		select {
+		case <-q.done:
+		case <-cp.page.closed:
+			closed = true
+		case <-q.late.C:
+			if f, ok := cp.raster(o, q); ok {
+				return f, nil
 			}
 		}
 	}
-	<-q.done
+	cp.wait(q)
 	cp.queued = nil
 	return cp.take(q)
 }
@@ -560,7 +559,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	cp.popupLayer(c, scale, &f)
 	cp.last = f.metrics()
-	if o.Window != nil {
+	if o.Window != nil && !cp.animating(now, relayered, now.Sub(c.page.userScrolled) < scrollingFor) {
 		cp.snapshot(c, tree, opt)
 	}
 	return f, nil

@@ -679,17 +679,27 @@ func (c *Context) childFrames() []*frame {
 	if r == nil || len(r.children) == 0 {
 		return nil
 	}
-	if r.listVersion == c.mutationVersion && r.list != nil {
+	// (a frame made or discarded sets listVersion to -1)
+	if r.listVersion == c.childListVersion && r.list != nil {
 		return r.list
 	}
 	var out []*frame
-	c.walkShadowIncluding(c.doc, func(n *html.Node) {
-		if f := r.children[n]; f != nil && !f.discarded {
+	for n, f := range r.children {
+		if !f.discarded && c.isConnected(n) {
 			out = append(out, f)
 		}
-	})
+	}
+	if len(out) > 1 {
+		// (in tree order)
+		out = out[:0]
+		c.walkShadowIncluding(c.doc, func(n *html.Node) {
+			if f := r.children[n]; f != nil && !f.discarded {
+				out = append(out, f)
+			}
+		})
+	}
 	r.list = out
-	r.listVersion = c.mutationVersion
+	r.listVersion = c.childListVersion
 	return out
 }
 

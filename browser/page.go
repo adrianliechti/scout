@@ -297,6 +297,26 @@ func (p *Page) DoFirst(fn func(c *Context)) error {
 	}, fn)
 }
 
+// queueFirst is DoFirst for one who waits otherwise: it returns at once, and
+// done is called on the event loop when fn has returned, with what it
+// panicked with, if it did. When the page closes neither may be called.
+func (p *Page) queueFirst(fn func(c *Context), done func(panicked any)) {
+	task := func() {
+		defer func() { done(recover()) }()
+		fn(p.ctx)
+	}
+	select {
+	case p.first <- task:
+	default:
+		go func() {
+			select {
+			case p.first <- task:
+			case <-p.closed:
+			}
+		}()
+	}
+}
+
 func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 	done := make(chan struct{})
 	var panicVal any
