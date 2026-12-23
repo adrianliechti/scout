@@ -7,6 +7,11 @@ web view supplies the controls and Scout's web inspector.
 Use Go 1.27.5+ with [Task](https://taskfile.dev). Install the Xcode
 command line tools on macOS or the WebView2 runtime on Windows.
 
+To test changes in a sibling `go-shell` checkout, run
+`go work init . ../../../go-shell` once from `app/desktop`. This optional
+workspace uses the local shell and its `appbundle` tool together. Set
+`GOWORK=off` to build or test with the version pinned in `go.mod`.
+
 ```sh
 cd app/desktop
 task run             # start page
@@ -21,6 +26,23 @@ installs to `/Applications/Scout.app` on macOS or
 `%LOCALAPPDATA%\Programs\Scout\Scout.exe` on Windows. To choose another
 folder, use `INSTALL_DIR`, e.g. `task install INSTALL_DIR="$HOME/Applications"`
 on macOS.
+
+## Default browser
+
+After installation, select Scout in the operating system.
+
+- On macOS, open **System Settings → Desktop & Dock → Default web browser**
+  and choose **Scout**.
+- On Windows 11, open **Settings → Apps → Default apps → Scout** and
+  choose **Set default**. Both `task install` and Scoop register Scout for
+  the current user. For a standalone download, put the executable in its
+  permanent folder and run `.\Scout.exe --register-browser` there. Run
+  `.\Scout.exe --unregister-browser` before moving or deleting it.
+
+Links from other apps open in regular tabs. When launching Scout, the
+first link replaces the start page. Opening a local HTML or XHTML file
+allows Scout to load that document for this session. Other local files
+remain subject to the [developer settings](#developer).
 
 ## Settings
 

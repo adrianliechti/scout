@@ -460,3 +460,22 @@ if (saved) {
 } else {
   newTab(document.body.dataset.start);
 }
+
+// Links opened from another app belong to a regular window. The OS can
+// send several at once, even while this window is loading.
+if (!privateWindow) {
+  let links, retry;
+  function connect() {
+    links = new WebSocket('ws://' + location.host + '/open-urls?window=' + encodeURIComponent(windowID));
+    links.onmessage = e => {
+      for (const url of JSON.parse(e.data)) newTab(url);
+    };
+    links.onclose = () => { retry = setTimeout(connect, 1000); };
+  }
+  connect();
+  addEventListener('pagehide', () => {
+    clearTimeout(retry);
+    links.onclose = links.onmessage = null;
+    links.close();
+  });
+}
