@@ -1562,6 +1562,15 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(spec, base)
 	}
+	if prop == "mask-clip" || prop == "mask-origin" {
+		boxes := lySplitComma(spec)
+		for i, b := range boxes {
+			if n := cssOldBox[b]; n != "" {
+				boxes[i] = n
+			}
+		}
+		return strings.Join(boxes, ", ")
+	}
 	if prop == "border-image-slice" {
 		return cssComputedBorderSlice(spec)
 	}
@@ -1797,8 +1806,11 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 	return cssSerializeValues(vals)
 }
 
+// cssResolveRef resolves the URL of a url(); a fragment alone references
+// an element of the document, wherever the style sheet is from (CSS Values 4
+// §4.5.1).
 func cssResolveRef(base *url.URL, ref string) string {
-	if ref == "" {
+	if ref == "" || ref[0] == '#' {
 		return ref
 	}
 	u, err := url.Parse(strings.TrimSpace(ref))

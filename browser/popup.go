@@ -739,7 +739,7 @@ func (u *popup) paint(scale float64, again bool) (img *image.RGBA) {
 		w, h := c.viewport()
 		img = image.NewRGBA(image.Rect(0, 0, devicePixels(w*scale), devicePixels(h*scale)))
 		paint.PaintInto(img, img.Bounds(), tree, paint.Options{Clip: layout.Rect{W: w, H: h}, Scale: scale, NoCanvas: true,
-			Highlight: highlight, Selection: selection, Checked: c.isChecked, URLImage: c.lyState().paintable})
+			Highlight: highlight, Selection: selection, Checked: c.isChecked, URLImage: c.lyState().paintable, Refs: c.svgRefs})
 	})
 	return img
 }

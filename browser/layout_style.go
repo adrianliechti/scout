@@ -1952,8 +1952,10 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		posX, posY = get("background-position-x"), get("background-position-y")
 	}
 	repeats, clips, origins := get(pre+"repeat"), get(pre+"clip"), get(pre+"origin")
-	var blends []string
-	if !mask {
+	var blends, composites, modes []string
+	if mask {
+		composites, modes = get("mask-composite"), get("mask-mode")
+	} else {
 		blends = get("background-blend-mode")
 	}
 	at := func(l []string, i int) string {
@@ -1967,6 +1969,17 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		var l layout.BackgroundLayer
 		im, l.Density = s.imageSet(im)
 		l.Density = s.density(l.Density)
+		if mask {
+			switch at(composites, i) {
+			case "subtract", "source-out":
+				l.Composite = layout.MaskSubtract
+			case "intersect", "source-in", "destination-in":
+				l.Composite = layout.MaskIntersect
+			case "exclude", "xor":
+				l.Composite = layout.MaskExclude
+			}
+			l.Luminance = at(modes, i) == "luminance"
+		}
 		switch {
 		case im == "none" || im == "":
 			continue
@@ -1974,6 +1987,12 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 			l.URL = lyURL(im)
 			if l.URL == "" {
 				continue
+			}
+			if id, ok := strings.CutPrefix(l.URL, "#"); ok {
+				if !mask {
+					continue // (no image)
+				}
+				l.URL, l.Ref = "", id
 			}
 		case strings.Contains(im, "gradient("):
 			l.Gradient = s.gradient(es, im, fs)
@@ -2004,19 +2023,15 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 			l.X = s.position(es, at(posX, i), fs)
 			l.Y = s.position(es, at(posY, i), fs)
 		}
-		rx, ry := true, true
+		l.RepeatX, l.RepeatY = layout.RepeatTile, layout.RepeatTile
 		switch rep := strings.Fields(at(repeats, i)); {
 		case len(rep) == 1 && rep[0] == "repeat-x":
-			ry = false
+			l.RepeatY = layout.RepeatNone
 		case len(rep) == 1 && rep[0] == "repeat-y":
-			rx = false
-		case len(rep) == 1:
-			rx = rep[0] != "no-repeat"
-			ry = rx
-		case len(rep) == 2:
-			rx, ry = rep[0] != "no-repeat", rep[1] != "no-repeat"
+			l.RepeatX = layout.RepeatNone
+		case len(rep) == 1 || len(rep) == 2:
+			l.RepeatX, l.RepeatY = lyRepeat(rep[0]), lyRepeat(rep[len(rep)-1])
 		}
-		l.RepeatX, l.RepeatY = rx, ry
 		l.Clip = lyArea(at(clips, i))
 		if !mask {
 			l.Blend = layout.ParseBlendMode(at(blends, i))
@@ -2030,13 +2045,30 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	return out
 }
 
-// lyArea maps a value of background-clip or background-origin.
+// lyRepeat maps a keyword of background-repeat.
+func lyRepeat(v string) layout.Repeat {
+	switch v {
+	case "no-repeat":
+		return layout.RepeatNone
+	case "round":
+		return layout.RepeatRound
+	case "space":
+		return layout.RepeatSpace
+	}
+	return layout.RepeatTile
+}
+
+// lyArea maps a value of background-clip or background-origin (or of
+// mask-clip and mask-origin: a box without SVG geometry has its content
+// box as fill-box, and its border box as stroke-box and view-box).
 func lyArea(v string) uint8 {
 	switch v {
-	case "padding-box":
+	case "padding-box", "padding":
 		return layout.AreaPadding
-	case "content-box":
+	case "content-box", "fill-box", "content":
 		return layout.AreaContent
+	case "no-clip":
+		return layout.AreaNone
 	case "text":
 		return layout.AreaText
 	case "border-area":
@@ -2508,6 +2540,10 @@ func (s *lyStyler) clip(st *layout.Style, es *cssElemStyle, get func(string) str
 		}
 	}
 	if v := get("clip-path"); v != "" && v != "none" {
+		if id, ok := strings.CutPrefix(lyURL(v), "#"); ok {
+			st.ClipRef = id
+			return
+		}
 		st.ClipShape = s.clipShape(es, v, fs, st.Radius)
 		if g := st.ClipShape; g != nil {
 			st.ClipKind = layout.ClipShapeKind
@@ -2891,10 +2927,24 @@ func (s *lyStyler) filter(es *cssElemStyle, v string, fs float64, cur color.NRGB
 	}
 	var out []layout.FilterOp
 	for _, f := range cssParseComponents(v) {
+		if f.isToken(tkURL) {
+			if id, ok := strings.CutPrefix(f.tok.value, "#"); ok {
+				out = append(out, layout.FilterOp{Fn: "url", Ref: id})
+			}
+			continue
+		}
 		if !f.fn {
 			continue
 		}
 		name := strings.ToLower(f.tok.value)
+		if name == "url" {
+			if len(f.children) > 0 && f.children[0].isToken(tkString) {
+				if id, ok := strings.CutPrefix(f.children[0].tok.value, "#"); ok {
+					out = append(out, layout.FilterOp{Fn: "url", Ref: id})
+				}
+			}
+			continue
+		}
 		var args []cssValue
 		for _, a := range f.children {
 			if !a.isWS() {

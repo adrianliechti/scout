@@ -457,6 +457,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		Scale:         scale,
 		Image:         signedImages(c, c.paintImages(nil, scale, 0)),
 		URLImage:      c.lyState().paintable,
+		Refs:          c.svgRefs,
 		MediaControls: c.mediaControls,
 		Checked:       c.isChecked,
 		Selection:     selection,
@@ -1505,6 +1506,13 @@ func serializeCallbacks(opt paint.Options) paint.Options {
 			mu.Lock()
 			defer mu.Unlock()
 			return fn(u)
+		}
+	}
+	if fn := opt.Refs; fn != nil {
+		opt.Refs = func(n *html.Node) *paint.SVG {
+			mu.Lock()
+			defer mu.Unlock()
+			return fn(n).Locked(&mu)
 		}
 	}
 	if fn := opt.MediaControls; fn != nil {

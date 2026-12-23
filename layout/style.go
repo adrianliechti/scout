@@ -638,19 +638,45 @@ const (
 // BackgroundLayer is one background-image layer.
 type BackgroundLayer struct {
 	URL      string    // resolved url(), "" for a gradient
+	Ref      string    // a mask's: the id of the SVG <mask> of the document it references
 	Density  float64   // pixels of the image to a CSS px (image-set()); 0 is 1
 	Gradient *Gradient // linear-gradient/radial-gradient approximation
 	// Size: SizeAuto/SizeCover/SizeContain or explicit W/H (Auto allowed).
 	SizeKind     uint8
 	W, H         Length
 	X, Y         Length // background-position
-	RepeatX      bool
-	RepeatY      bool
+	RepeatX      Repeat
+	RepeatY      Repeat
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
+	// Composite and Luminance are a mask layer's: how it combines with the
+	// ones below it, and whether its luminance masks, not its alpha.
+	Composite MaskComposite
+	Luminance bool
 	// Blend is the layer's background-blend-mode: how it blends with the
 	// layers and the color below it.
 	Blend BlendMode
 }
+
+// Repeat is how a background or mask image repeats in one direction (CSS
+// Backgrounds 3 §3.4).
+type Repeat uint8
+
+const (
+	RepeatNone Repeat = iota
+	RepeatTile
+	RepeatRound // resized to fit a whole number of times
+	RepeatSpace // spaced out to fill the area
+)
+
+// MaskComposite is a mask-composite operator (CSS Masking 1 §7.8).
+type MaskComposite uint8
+
+const (
+	MaskAdd MaskComposite = iota
+	MaskSubtract
+	MaskIntersect
+	MaskExclude
+)
 
 // FilterOp is a filter function (Filter Effects 1 §13): Fn is its name, V
 // its amount (1 is 100%), hue-rotate's angle in degrees or blur's standard
@@ -660,6 +686,9 @@ type FilterOp struct {
 	Fn     string
 	V      float64
 	Shadow Shadow
+	// Ref is the id of the SVG <filter> of the document that Fn "url"
+	// references.
+	Ref string
 }
 
 // BlendMode is a mix-blend-mode (Compositing and Blending 1 §10).
@@ -747,6 +776,7 @@ const (
 	AreaPadding
 	AreaContent
 	AreaMargin
+	AreaNone        // mask-clip: no-clip
 	AreaText        // background-clip: text, the glyphs of the box's text
 	AreaBorderLines // background-clip: border-area, where the borders paint
 	AreaTextAndLines
@@ -1071,21 +1101,24 @@ type Style struct {
 	BgColor  color.NRGBA
 	BgClip   uint8 // the color's (an Area constant)
 	BgLayers []BackgroundLayer
-	// MaskLayers are the mask-image layers (alpha masks, the first on
-	// top), positioned and sized like background layers.
+	// MaskLayers are the mask-image layers (the first on top), positioned
+	// and sized like background layers.
 	MaskLayers []BackgroundLayer
 	// BorderImage is border-image, nil for none.
 	BorderImage *BorderImage
 	// Filter is the filter property's functions, in order (blur,
 	// drop-shadow, invert, brightness, grayscale, sepia, saturate,
-	// contrast, opacity, hue-rotate); url() references are left out.
-	// BackdropFilter is backdrop-filter's.
+	// contrast, opacity, hue-rotate, url). BackdropFilter is
+	// backdrop-filter's.
 	Filter, BackdropFilter []FilterOp
 	// Blend is mix-blend-mode.
 	Blend BlendMode
 	// ClipShape is a clip-path basic shape (nil: none; ClipKind and
 	// ClipBox also clip to its bounding box).
 	ClipShape *ClipShape
+	// ClipRef is the id of the SVG <clipPath> of the document that
+	// clip-path references ("": none).
+	ClipRef string
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline

@@ -83,6 +83,9 @@ func (b *svgBuild) filter(n *html.Node, v string, st *svgState) []svgFilterOp {
 			if l := b.s.Look(n); l != nil {
 				z := styleZoom(l)
 				for _, f := range l.Filter {
+					if f.Ref != "" {
+						continue
+					}
 					if f.Fn == "blur" {
 						f.V /= z
 					}

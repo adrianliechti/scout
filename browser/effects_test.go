@@ -280,3 +280,62 @@ func TestCompositorBackdropChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestCompositorReferences changes the SVG masks, clip paths and filters
+// that boxes reference, and what they apply to: the window shows what it
+// would of a compositor that starts there.
+func TestCompositorReferences(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 300)
+	loadHTML(t, p, `<!DOCTYPE html><style>body{margin:0;height:2000px}.g{position:absolute;width:80px;height:60px;background:#39f;top:20px}.g b{display:block;margin:10px;height:20px;background:#c00}</style>
+<svg width=0 height=0 style="position:absolute"><mask id=m maskContentUnits=objectBoundingBox><rect id=r width=.5 height=1 fill=white /></mask>
+<clipPath id=c><circle id=o cx=40 cy=30 r=25 /></clipPath><filter id=f><feOffset id=off dx=5 dy=5 /><feColorMatrix id=hue type=hueRotate values=90 /></filter></svg>
+<div class=g style="left:10px;mask:url(#m)"><b></b></div>
+<div class=g style="left:110px;clip-path:url(#c)"><b></b></div>
+<div class=g style="left:210px;filter:url(#f)"><b></b></div>
+<div class=g id=img style="left:310px;mask:linear-gradient(90deg,#000,transparent)"><b></b></div>
+<div class=g style="left:10px;top:120px;position:fixed;backdrop-filter:url(#f);background:none"></div><div class=g style="left:10px;top:120px;z-index:-1"><b></b></div>`)
+	o := CompositeOptions{Scale: 1, TileSize: 128}
+	settle := func(cp *Compositor, w *testWindow) {
+		for {
+			f, err := cp.Frame(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.apply(f)
+			if !f.More {
+				return
+			}
+		}
+	}
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	settle(cp, w)
+	w.check(p, "first frame")
+	for step, js := range []string{
+		`r.setAttribute('width', '.8')`,
+		`r.style.fill = '#888'`,
+		`o.setAttribute('r', '15')`,
+		`o.parentNode.setAttribute('clipPathUnits', 'objectBoundingBox'); o.setAttribute('cx', '.5'); o.setAttribute('cy', '.5'); o.setAttribute('r', '.3')`,
+		`hue.setAttribute('values', '200')`,
+		`off.setAttribute('dx', '-8')`,
+		`document.querySelectorAll('.g b')[0].style.background = '#0c0'`,
+		`document.querySelectorAll('.g b')[3].style.background = '#0c0'`,
+		`img.style.maskImage = 'linear-gradient(#000, transparent)'`,
+		`document.getElementById('m').remove()`,
+		`document.getElementById('c').id = 'other'`,
+		`document.getElementById('f').remove()`,
+	} {
+		before := w.compose(0, 0)
+		eval(t, p, js)
+		settle(cp, w)
+		fresh := newTestWindow(t)
+		settle(p.NewCompositor(nil), fresh)
+		got, want := w.compose(0, 0), fresh.compose(0, 0)
+		if n, worst := diffRGBA(want, got, 2); n > 0 {
+			t.Errorf("step %d (%s): %d channels differ from a new window's (worst %d)", step, js, n, worst)
+		}
+		if n, _ := diffRGBA(before, got, 2); n == 0 {
+			t.Errorf("step %d (%s) changes nothing in view", step, js)
+		}
+	}
+}

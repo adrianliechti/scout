@@ -184,6 +184,10 @@ func (c *Context) svgImage(n *html.Node, w, h float64) *paint.SVG {
 	}
 }
 
+// svgRefs returns what resolves the SVG elements that the effects of an
+// element reference (paint.Options.Refs).
+func (c *Context) svgRefs(n *html.Node) *paint.SVG { return c.svgImage(n, 0, 0) }
+
 // svgImageURL returns the URL of the image an <image> of an inline SVG
 // shows, "" for none.
 func (c *Context) svgImageURL(href string) string {

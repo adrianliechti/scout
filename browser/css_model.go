@@ -1190,6 +1190,7 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 		cssBlockPut(b, cssDecl{name: name, value: v, important: important}, parsing)
 		return true
 	}
+	alias := name
 	name = cssCanonicalProperty(name)
 	if name == "" || b.rule != nil && b.rule.kind == cssRulePositionTry && !cssPositionTryAllowed(name) {
 		return false
@@ -1239,6 +1240,9 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 			cssBlockPut(b, cssDecl{name: l, value: parts[i], important: important}, parsing)
 		}
 		return true
+	}
+	if !cssMaskKeywords(alias, vals) {
+		return false
 	}
 	v, ok := cssNormalizeValue(name, vals)
 	if !ok {

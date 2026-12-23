@@ -213,7 +213,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 		for _, sg := range l.sigs {
 			it := &list[sg.index]
 			b := it.Box
-			if sg.canvas != nil {
+			if sg.canvas != nil || sg.refs {
 				loopOnly = append(loopOnly, sg.area)
 				continue
 			}

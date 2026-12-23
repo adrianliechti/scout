@@ -12,10 +12,10 @@ import (
 
 // Effects (Filter Effects 1 and 2, CSS Masking 1, Compositing and Blending
 // 1): a stacking context with a filter, a clip-path shape, a
-// backdrop-filter or a mix-blend-mode, or one a descendant blends in
+// backdrop-filter, masks or a mix-blend-mode, or one a descendant blends in
 // (layout.DisplayItem.Effects), is painted offscreen, into a layer of its
 // own. At its end the layer goes through the filter functions, is clipped
-// to the shape and is drawn over (or blended with) what is below it, at
+// to the shape, masked and is drawn over (or blended with) what is below it, at
 // the group's opacity, as Chrome draws its effect nodes. A backdrop-filter
 // first filters what is painted below the box, within its border box.
 //
@@ -129,18 +129,21 @@ func (p *painter) groupExtent(it *layout.DisplayItem, g *fxInfo) {
 		g.ext = everywhere // (with the canvas)
 	}
 	st := b.Style
-	sc, lin := p.fxScale(it)
-	g.reach = 0
-	for _, op := range st.Filter {
-		g.reach += opReach(op, sc, lin)
-	}
-	g.ext = g.ext.Inset(-g.reach)
+	g.reach = p.filterReach(it, st.Filter)
+	g.ext = p.filterExtent(it, g.ext)
 	if len(st.BackdropFilter) > 0 {
 		bb := b.BorderBox()
 		if !it.Xform.IsIdentity() {
 			bb = it.Xform.Rect(bb)
 		}
 		g.ext = g.ext.Union(p.boxRect(b, bb).Inset(-1))
+	}
+	if len(st.MaskLayers) > 0 && g.reach == 0 {
+		r := p.maskExtent(b, st.MaskLayers)
+		if !it.Xform.IsIdentity() {
+			r = it.Xform.Rect(r)
+		}
+		g.ext = g.ext.Intersect(p.boxRect(b, r).Inset(-1))
 	}
 	if it.Clipped {
 		g.ext = g.ext.Intersect(p.boxRect(b, it.Clip).Inset(-1))
@@ -158,12 +161,41 @@ func (p *painter) fxScale(it *layout.DisplayItem) (float64, layout.Xform) {
 	return p.s * k, layout.Xform{A: x.A * p.s, B: x.B * p.s, C: x.C * p.s, D: x.D * p.s}
 }
 
-// reachOf returns how far filters move paint, one after the other.
-func reachOf(ops []layout.FilterOp, sc float64, lin layout.Xform) (n int) {
+// filterReach returns how far filters of an effect group's box move paint,
+// one after the other, in device pixels.
+func (p *painter) filterReach(it *layout.DisplayItem, ops []layout.FilterOp) (n int) {
+	if len(ops) == 0 {
+		return 0
+	}
+	sc, lin := p.fxScale(it)
 	for _, op := range ops {
+		if op.Ref != "" {
+			if ref, f := p.filterRef(it, op.Ref); f != nil {
+				n += f.reach(ref.n, ref.m)
+			}
+			continue
+		}
 		n += opReach(op, sc, lin)
 	}
-	return n
+	return min(n, 1<<16)
+}
+
+// filterExtent returns where an effect group's box's filters paint, if what
+// it holds paints in ext.
+func (p *painter) filterExtent(it *layout.DisplayItem, ext image.Rectangle) image.Rectangle {
+	ops := it.Box.Style.Filter
+	for i := range ops {
+		if ops[i].Ref == "" {
+			ext = ext.Inset(-p.filterReach(it, ops[i:i+1]))
+		} else if ref, f := p.filterRef(it, ops[i].Ref); f != nil {
+			_, px, ok := f.region(ref.n, ref.m)
+			if !ok {
+				return image.Rectangle{}
+			}
+			ext = px.out()
+		}
+	}
+	return ext
 }
 
 // opReach returns how far a filter function moves paint, in device pixels.
@@ -182,7 +214,7 @@ func opReach(op layout.FilterOp, sc float64, lin layout.Xform) int {
 // around a pixel).
 func hasSpatial(ops []layout.FilterOp) bool {
 	for _, op := range ops {
-		if op.Fn == "blur" || op.Fn == "drop-shadow" {
+		if op.Fn == "blur" || op.Fn == "drop-shadow" || op.Ref != "" {
 			return true
 		}
 	}
@@ -236,13 +268,20 @@ func (p *painter) popEffect(g *fxGroup) {
 	st := b.Style
 	layer := g.layer
 	if len(st.Filter) > 0 {
-		sc, lin := p.fxScale(it)
-		applyFilters(layer, st.Filter, sc, lin, false)
+		layer = p.filters(it, layer, st.Filter, false)
 	}
 	if st.ClipShape != nil {
 		if m := p.shapeMask(it, layer.Bounds()); m != nil {
 			mulAlpha(layer, m)
 		}
+	}
+	if st.ClipRef != "" {
+		if m := p.clipRef(it, st.ClipRef, layer.Bounds()); m != nil {
+			mulAlpha(layer, m)
+		}
+	}
+	if len(st.MaskLayers) > 0 {
+		mulAlpha(layer, p.mask(it, layer.Bounds()))
 	}
 	r := layer.Bounds().Intersect(p.dst.Bounds())
 	if it.Clipped {
@@ -305,10 +344,9 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 	if out.Empty() {
 		return
 	}
-	sc, lin := p.fxScale(it)
 	// (what is further away than the filter reaches does not show in out:
 	// nor does it that the pixels there are mirrored from elsewhere)
-	src := out.Inset(-reachOf(ops, sc, lin)).Intersect(box)
+	src := out.Inset(-p.filterReach(it, ops)).Intersect(box)
 	var img *image.RGBA
 	switch {
 	case src.In(p.dst.Bounds()) && (p.depth > 0 || p.opt.Below == nil):
@@ -323,8 +361,34 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 		img = image.NewRGBA(src)
 		copyRect(img, p.dst, src)
 	}
-	img = p.filtered(img, ops, sc, lin)
+	refs := false
+	for i := range ops {
+		refs = refs || ops[i].Ref != ""
+	}
+	if refs {
+		img = p.filters(it, img, ops, true)
+	} else {
+		sc, lin := p.fxScale(it)
+		img = p.filtered(img, ops, sc, lin)
+	}
 	m := p.maskPath(out, shape)
+	if id := b.Style.ClipRef; id != "" {
+		if s := p.clipRef(it, id, out); s != nil {
+			mulMask(m, s)
+		}
+	}
+	if b.Style.ClipShape != nil {
+		if s := p.shapeMask(it, out); s != nil {
+			mulMask(m, s)
+		}
+	}
+	if len(b.Style.MaskLayers) > 0 {
+		mulMask(m, p.mask(it, out))
+	}
+	if refs { // (they may leave it transparent)
+		composite(p.dst, out, img, opacity, m, layout.BlendNormal)
+		return
+	}
 	lerpInto(p.dst, out, img, m, opacity)
 }
 
@@ -461,19 +525,29 @@ func lerpInto(dst *image.RGBA, r image.Rectangle, src *image.RGBA, m *image.Alph
 // mulAlpha scales the pixels of img by a mask (zero outside it).
 func mulAlpha(img *image.RGBA, m *image.Alpha) {
 	b := img.Bounds()
+	in := b.Intersect(m.Rect)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		row := img.Pix[img.PixOffset(b.Min.X, y):][:4*b.Dx()]
-		for x := 0; x < b.Dx(); x++ {
-			pt := image.Pt(b.Min.X+x, y)
-			k := uint32(0)
-			if pt.In(m.Rect) {
-				k = uint32(m.Pix[m.PixOffset(pt.X, pt.Y)])
-			}
-			if k == 255 {
-				continue
-			}
-			for c := 0; c < 4; c++ {
-				row[4*x+c] = uint8((uint32(row[4*x+c])*k + 127) / 255)
+		if y < in.Min.Y || y >= in.Max.Y || in.Empty() {
+			clear(row)
+			continue
+		}
+		x0, x1 := 4*(in.Min.X-b.Min.X), 4*(in.Max.X-b.Min.X)
+		clear(row[:x0])
+		clear(row[x1:])
+		row = row[x0:x1]
+		for x, k := range m.Pix[m.PixOffset(in.Min.X, y):][:in.Dx()] {
+			px := row[4*x : 4*x+4 : 4*x+4]
+			switch k {
+			case 255:
+			case 0:
+				clear(px)
+			default:
+				k := uint32(k)
+				px[0] = uint8((uint32(px[0])*k + 127) / 255)
+				px[1] = uint8((uint32(px[1])*k + 127) / 255)
+				px[2] = uint8((uint32(px[2])*k + 127) / 255)
+				px[3] = uint8((uint32(px[3])*k + 127) / 255)
 			}
 		}
 	}

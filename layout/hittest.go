@@ -29,6 +29,7 @@ const (
 	ItemOutline // a box's outline, over its content (Box.OutlineRects)
 	ItemResizer // the corner that resizes a box, over its content (Box.Resizer)
 	ItemMark    // the ellipsis of line Frag of a block container (Box.MarkRect)
+	ItemMask    // a box's mask layers (the painter's own: in no display list)
 )
 
 // DisplayItem is one thing to paint.
@@ -40,7 +41,7 @@ type DisplayItem struct {
 	Clipped bool
 	Opacity float64 // for ItemPushOpacity
 	// Effects: an ItemPushOpacity group is painted offscreen, then through
-	// its box's filter and clip-path shape, over its backdrop-filtered
+	// its box's filter, clip-path shape and masks, over its backdrop-filtered
 	// backdrop, blended as its mix-blend-mode says (Filter Effects 1 and
 	// 2, CSS Masking 1, Compositing and Blending 1); or it is an isolated
 	// group a descendant blends with. Its Clip, Xform and RoundClip are
@@ -218,7 +219,48 @@ func zOf(b *Box) int {
 // that need it painted offscreen first (DisplayItem.Effects).
 func hasEffects(b *Box) bool {
 	st := b.Style
-	return len(st.Filter) > 0 || len(st.BackdropFilter) > 0 || st.Blend != BlendNormal || st.ClipShape != nil
+	return st.hasEffects() || len(st.MaskLayers) > 0 && !b.MasksDecorations()
+}
+
+func (st *Style) hasEffects() bool {
+	return len(st.Filter) > 0 || len(st.BackdropFilter) > 0 || st.Blend != BlendNormal || st.ClipShape != nil || st.ClipRef != ""
+}
+
+// Refs calls f with the ids of the SVG elements of the document that the
+// box's effects reference: masks, clip paths and filters.
+func (st *Style) Refs(f func(id string)) {
+	if st.ClipRef != "" {
+		f(st.ClipRef)
+	}
+	for i := range st.MaskLayers {
+		if id := st.MaskLayers[i].Ref; id != "" {
+			f(id)
+		}
+	}
+	for _, ops := range [2][]FilterOp{st.Filter, st.BackdropFilter} {
+		for i := range ops {
+			if id := ops[i].Ref; id != "" {
+				f(id)
+			}
+		}
+	}
+}
+
+// MasksDecorations reports whether b has masks and shows nothing but its
+// background, borders and inner shadows (an icon: a color masked by a
+// picture): masking these does what masking the box and all in it does.
+func (b *Box) MasksDecorations() bool {
+	st := b.Style
+	if len(st.MaskLayers) == 0 || len(b.Children) > 0 || len(b.Frags) > 0 || b.IsReplaced() || b.IsInline() || b.split != nil ||
+		b.Marker != nil || st.hasEffects() || st.NativeAppearance || st.Resize != ResizeNone || st.Outline.Auto || st.Outline.Width > 0 {
+		return false
+	}
+	for i := range st.MaskLayers {
+		if st.MaskLayers[i].Clip == AreaNone || st.MaskLayers[i].Ref != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // stackingContext paints a stacking context (or a positioned box or float
@@ -233,7 +275,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	op := b.Style.Opacity
 	start := len(pb.items)
 	fx := hasEffects(b)
-	if b == pb.root && len(b.Style.Filter) == 0 && len(b.Style.BackdropFilter) == 0 && b.Style.ClipShape == nil {
+	if b == pb.root && len(b.Style.Filter) == 0 && len(b.Style.BackdropFilter) == 0 && b.Style.ClipShape == nil && b.Style.ClipRef == "" && len(b.Style.MaskLayers) == 0 {
 		fx = false // the root blends with nothing
 	}
 	group := op < 1 || fx

@@ -828,7 +828,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	case "shape-outside", "offset-path":
 		return cssNormalizeShape(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
-		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip",
+		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip", "mask-mode",
 		"background-repeat", "background-size":
 		if !cssValidLayers(name, vals) {
 			return "", false

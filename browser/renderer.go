@@ -137,6 +137,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 		Highlight:     highlight,
 		Image:         c.paintImages(nil, scale, 0),
 		URLImage:      c.lyState().paintable,
+		Refs:          c.svgRefs,
 		MediaControls: c.mediaControls,
 		Checked:       c.isChecked,
 		Selection:     selection,
@@ -334,6 +335,7 @@ type itemSig struct {
 	reach int             // how far the filters it is in move it (device px)
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
+	refs  bool            // an effect it is in is an SVG element's (paint.Options.Refs)
 	// canvas is a canvas element's: what it shows changes without the
 	// layout, when its bitmap does; drawn is the version of the bitmap
 	// painted (canvasVersion)
@@ -394,6 +396,31 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 	ly := c.lyState()
 	loaded := ly.signImage
 	out := make([]itemSig, len(areas))
+	// what the SVG elements that effects reference paint
+	refs := map[*html.Node]uint64{}
+	referenced := func(h *sigHash, b *layout.Box, id string) {
+		n := b.Node
+		for p := b.Parent; n == nil && p != nil; p = p.Parent {
+			n = p.Node
+		}
+		t := c.svgTarget(n, id)
+		if t == nil {
+			h.u64(0)
+			return
+		}
+		s, ok := refs[t]
+		if !ok {
+			rh := sigHash{h: 14695981039346656037}
+			if !svgSig(&rh, c, t) {
+				*nonce++
+				rh.u64(*nonce)
+			}
+			rh.bool(c.svgLaid(t))
+			s = rh.h
+			refs[t] = s
+		}
+		h.u64(s)
+	}
 	for k, a := range areas {
 		it := &list[a.Index]
 		b := it.Box
@@ -410,10 +437,18 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		h.u64(uint64(it.Kind))
 		h.u64(uint64(it.Frag))
 		h.f64(a.Alpha)
+		refd := false
 		for _, e := range a.Effects {
 			// the effect groups it is in: their filters, shapes, blending
 			// and geometry
 			h.ptr(e.Style)
+			e.Style.Refs(func(id string) {
+				refd = true
+				referenced(&h, e, id)
+			})
+			for i := range e.Style.MaskLayers {
+				loaded(&h, e.Style.MaskLayers[i].URL)
+			}
 			rect(&h, e.BorderBox())
 			h.f64s(e.Margin[:])
 			h.f64s(e.Border[:])
@@ -535,7 +570,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if dx != 0 || dy != 0 {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
-		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed()}
+		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed(), refs: refd}
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas") {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}

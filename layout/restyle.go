@@ -76,7 +76,7 @@ func clearPaint(s *Style) {
 	s.BorderImage = nil
 	s.Filter, s.BackdropFilter = nil, nil
 	s.Blend = BlendNormal
-	s.ClipShape = nil
+	s.ClipShape, s.ClipRef = nil, ""
 	s.BoxShadow = nil
 	s.Outline = Outline{}
 	s.Resize = ResizeNone

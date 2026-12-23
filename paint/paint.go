@@ -60,6 +60,10 @@ type Options struct {
 	// Progress is where in its cycle (0 to 1) the bar of a progress
 	// element without a value is, which moves to and fro.
 	Progress float64
+	// Refs returns what resolves the ids of the SVG elements that the
+	// effects of an element reference (layout.Style.Refs): an SVG without
+	// a drawing of its own, with the callbacks of an inline <svg>.
+	Refs func(n *html.Node) *SVG
 	// Highlight is the document's selection (nil: none).
 	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
@@ -107,8 +111,10 @@ type painter struct {
 	ox, oy float64 // document position of the image origin (CSS px)
 	tree   *layout.Tree
 	alpha  float64 // the opacity of the current group
-	// masking is set while decorations paint into the layer of a mask
-	masking bool
+	// masking is set while decorations paint into the layer of a mask;
+	// maskLayers are the mask layers an ItemMask paints
+	masking    bool
+	maskLayers []layout.BackgroundLayer
 	// clipping: text paints into the mask of a background, without its
 	// shadows
 	clipping bool
@@ -423,6 +429,19 @@ func (sh *shared) serialize(opt Options) Options {
 			return im
 		}
 	}
+	if f := opt.Refs; f != nil {
+		refs := map[*html.Node]*SVG{}
+		opt.Refs = func(n *html.Node) *SVG {
+			sh.mu.Lock()
+			defer sh.mu.Unlock()
+			s, ok := refs[n]
+			if !ok {
+				s = f(n)
+				refs[n] = s
+			}
+			return s
+		}
+	}
 	if f := opt.MediaControls; f != nil {
 		mcs := map[*html.Node]*MediaControls{}
 		opt.MediaControls = func(n *html.Node) *MediaControls {
@@ -541,7 +560,7 @@ func (p *painter) item(it *layout.DisplayItem) {
 		return
 	}
 	b := it.Box
-	if b.Style.Visibility != layout.Visible {
+	if b.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask {
 		return
 	}
 	clip := p.dst.Bounds()
@@ -723,6 +742,8 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		if b.Pseudo != "" && b.Style.NativeAppearance {
 			p.partLook(dst, b)
 		}
+	case layout.ItemMask:
+		p.maskItem(dst, b)
 	case layout.ItemTableBorders:
 		if p.visible(b, p.extent(it), dst) {
 			p.tableBorders(dst, b, it.Frag)
@@ -809,6 +830,8 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		return b.ControlExtent()
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
+	case layout.ItemMask:
+		return p.maskExtent(b, p.maskLayers)
 	case layout.ItemResizer:
 		r, _, _, _ := b.Resizer()
 		return r
@@ -961,7 +984,7 @@ func (p *painter) layer(run []layout.DisplayItem) {
 			p.item(it)
 			continue
 		}
-		if p.alpha <= 0.002 || it.Box.Style.Visibility != layout.Visible {
+		if p.alpha <= 0.002 || it.Box.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask {
 			continue
 		}
 		p.paintClipped(img, it)
@@ -1088,10 +1111,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 			open = append(open, it.Effects)
 			if it.Effects {
 				g := group{ok: it.Clipped}
-				sc, lin := p.fxScale(it)
-				for _, op := range it.Box.Style.Filter {
-					g.reach += opReach(op, sc, lin)
-				}
+				g.reach = p.filterReach(it, it.Box.Style.Filter)
 				if it.Clipped {
 					g.clip = p.boxRect(it.Box, it.Clip).Inset(-1)
 				}
@@ -1170,8 +1190,7 @@ func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
 			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
 		}
 		if !r.Empty() {
-			sc, lin := p.fxScale(it)
-			out = append(out, BackdropArea{r, reachOf(it.Box.Style.BackdropFilter, sc, lin)})
+			out = append(out, BackdropArea{r, p.filterReach(it, it.Box.Style.BackdropFilter)})
 		}
 	}
 	return out
