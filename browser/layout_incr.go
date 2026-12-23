@@ -248,11 +248,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
-		if isFileInput(n) {
-			k := cssStyleKey{n, fileButton}
-			if e, ok := ly.pseudo[k]; ok {
-				oldPseudo[k] = e
-				delete(ly.pseudo, k)
+		if isTag(n, "input") {
+			for _, p := range [...]string{fileButton, layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch} {
+				k := cssStyleKey{n, p}
+				if e, ok := ly.pseudo[k]; ok {
+					oldPseudo[k] = e
+					delete(ly.pseudo, k)
+				}
 			}
 		}
 		if ly.backdrops {

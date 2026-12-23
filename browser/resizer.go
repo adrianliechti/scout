@@ -48,11 +48,18 @@ func (c *Context) inBox(b *layout.Box, x, y float64) (float64, float64, bool) {
 	return b.Xform().Inverse(x, y)
 }
 
-// ResizeCursor returns the CSS cursor for a viewport point of n, the
-// element there, on the corner that resizes a box: "" elsewhere.
-func (c *Context) ResizeCursor(n *html.Node, x, y float64) string {
+// PartCursor returns the CSS cursor for a viewport point of n, the element
+// there, on the corner that resizes a box or on a part of an input: ""
+// elsewhere, where it is the element's own.
+func (c *Context) PartCursor(n *html.Node, x, y float64) string {
 	if c.mouse.resizing.n != nil {
 		n = c.mouse.resizing.n
+	} else if at := c.partAt(n, x, y); at.n != nil {
+		cur := c.cssGet(c.cssStyleOf(n, at.name), "cursor")
+		if cur == "auto" {
+			cur = "default"
+		}
+		return cur
 	} else if n = c.resizerAt(n, x, y); n == nil {
 		return ""
 	}

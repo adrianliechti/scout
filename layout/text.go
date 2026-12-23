@@ -98,6 +98,7 @@ type fmetrics struct {
 	asc     float64 // rounded ascent and descent: the content area
 	desc    float64
 	lh      float64 // line-height in px
+	normal  float64 // that of line-height: normal
 	xh      float64
 	space   float64 // advance of a space
 }
@@ -134,7 +135,8 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	default:
 		m.lh = fm.LineHeight
 	}
-	m.lh = math.Floor(float64(float32(m.lh))*64) / 64 // (a float, then a LayoutUnit)
+	unit := func(v float64) float64 { return math.Floor(float64(float32(v))*64) / 64 } // (a float, then a LayoutUnit)
+	m.lh, m.normal = unit(m.lh), unit(fm.LineHeight)
 	if st.LineHeightMin {
 		m.lh = math.Max(m.lh, fm.LineHeight)
 	}

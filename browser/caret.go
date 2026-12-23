@@ -40,7 +40,7 @@ func (c *Context) caretAt(x, y float64) (caretPos, bool) {
 	if b := t.Box(h); b != nil && b.Field != nil && len(b.Field.Lines) > 0 {
 		if off, ok := c.fieldOffset(h, MouseInit{X: x, Y: y}); ok {
 			i := b.Field.LineAt(off)
-			r := b.ContentBox()
+			r := b.FieldBox()
 			sx, sy := b.ScrollOffset()
 			fr := b.FieldRect(b.Field.Lines[i].XAt(off), float64(i)*b.Field.LineHeight, 0, b.Field.LineHeight)
 			cr := layout.Rect{X: r.X + fr.X - sx, Y: r.Y + fr.Y - sy, W: fr.W, H: fr.H}

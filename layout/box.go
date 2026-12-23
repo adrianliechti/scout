@@ -480,7 +480,7 @@ func (b *Box) isOutOfFlow() bool { return b.kind != kText && b.Style.isOutOfFlow
 
 func (b *Box) inFlexOrGrid() bool {
 	p := b.Parent
-	return p != nil && (p.kind == kFlex || p.kind == kGrid)
+	return p != nil && (p.kind == kFlex || p.kind == kGrid || p.kind == kReplaced)
 }
 
 // isInFlowBlock: a block-level in-flow box.

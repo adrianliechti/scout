@@ -17,6 +17,6 @@
 94	<select;appearance:none"><option>ab</select> font:16px/0 Arial | 2 2 20 0px 0 0
 96	<select;appearance:none"><option>ab</select> font:16px/.5 Arial | 10 10 20 8px 8 8
 114	<textarea rows=2">ab</textarea> font:16px/0 Arial | 6 6 20 0px 4 4
-121	<input type=date">  | 14.17 21.33 22 normal 17 17
+121	<input type=date">  | 14.16 21.33 22 normal 17 17
 124	<input type=date"> font:16px/0 Arial | 17 24 24 0px 20 20
 219	<input type=text value=ab;height:60px"> font:16px/1.15 Arial | 37.8 66 66 18.4px 62 62

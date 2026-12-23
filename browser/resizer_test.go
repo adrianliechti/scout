@@ -73,7 +73,7 @@ func TestResizer(t *testing.T) {
 		cursor := ""
 		if err := p.Do(func(c *Context) {
 			c.MouseEvent("mouseMoved", MouseInit{X: x, Y: y})
-			cursor = c.ResizeCursor(c.HitTest(x, y), x, y)
+			cursor = c.PartCursor(c.HitTest(x, y), x, y)
 			c.MouseEvent("mousePressed", MouseInit{X: x, Y: y, ClickCount: 1})
 			c.MouseEvent("mouseMoved", MouseInit{X: x + tc.dx/2, Y: y + tc.dy/2, Buttons: 1})
 			c.MouseEvent("mouseMoved", MouseInit{X: x + tc.dx, Y: y + tc.dy, Buttons: 1})

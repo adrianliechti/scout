@@ -52,14 +52,7 @@ func (c *Context) controlKey(n *html.Node, k KeyInit) bool {
 		if k.Key != "Escape" || c.isDisabled(n) || hasAttr(n, "readonly") || c.controlValue(n) == "" {
 			return false
 		}
-		c.setTyped(n, "")
-		c.selection.set(n, [2]int{})
-		c.userValidity.set(n, true)
-		c.lyStateChanged(n)
-		c.sliderInput(n)
-		if !c.disposed {
-			c.fire(n, "search", true, false)
-		}
+		c.clearSearch(n)
 		return true
 	}
 	return false
@@ -115,13 +108,16 @@ func (c *Context) numberKey(n *html.Node, k KeyInit) bool {
 	if k.Key == "ArrowDown" {
 		dir = -1
 	}
-	c.stepNumber(n, dir)
+	if c.stepNumber(n, dir) {
+		c.fireInputChange(n)
+		c.edited.del(n)
+	}
 	return true
 }
 
 // stepNumber steps a number as its user does: from outside the range to
-// its end, without a step by 1, and telling input and change.
-func (c *Context) stepNumber(n *html.Node, dir float64) {
+// its end, without a step by 1. It reports whether the value changed.
+func (c *Context) stepNumber(n *html.Node, dir float64) bool {
 	si := c.inputSteps(n, "number")
 	if si.any {
 		si.any, si.step = false, 1
@@ -143,22 +139,21 @@ func (c *Context) stepNumber(n *html.Node, dir float64) {
 	case !up && si.hasMax && cur > si.max:
 		cur = si.max
 	case up && si.hasMax && cur >= si.max, !up && si.hasMin && cur <= si.min:
-		return
+		return false
 	default:
 		v, ok := c.stepped(n, si, cur, dir, 1)
 		if !ok || !c.fireInputEvent(n, "beforeinput", "insertText", c.numberToInput("number", v)) || c.disposed {
-			return
+			return false
 		}
 		cur = v
 	}
 	v := c.numberToInput("number", cur)
 	if v == old {
-		return
+		return false
 	}
 	c.setControlValue(n, v)
 	c.userValidity.set(n, true)
-	c.fireInputChange(n)
-	c.edited.del(n)
+	return true
 }
 
 // numberText keeps of a text typed or pasted into a number what can go on

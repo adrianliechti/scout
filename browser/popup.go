@@ -594,7 +594,7 @@ func (c *Context) datalistOf(n *html.Node) *html.Node {
 	if id == "" || !isTag(n, "input") {
 		return nil
 	}
-	if l := findFirst(rootOf(n), func(x *html.Node) bool { return attr(x, "id") == id }); isTag(l, "datalist") {
+	if l := c.elementByID(rootOf(n), id); isTag(l, "datalist") {
 		return l
 	}
 	return nil

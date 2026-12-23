@@ -164,8 +164,11 @@ func isButton(b *Box) bool {
 // pseudoNames are the pseudo-elements with boxes before and after n's
 // children.
 func pseudoNames(n *html.Node) [2]string {
-	if fileInput(n) {
+	switch {
+	case fileInput(n):
 		return [2]string{fileButton, ""}
+	case isTag(n, "input"):
+		return InputParts(n)
 	}
 	return [2]string{"before", "after"}
 }
@@ -479,7 +482,11 @@ func blockified(d Display) Display {
 // fixes up the child list for b's formatting context.
 func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	if b.kind == kReplaced || b.kind == kBreak {
-		if b.kind == kReplaced {
+		switch {
+		case b.kind != kReplaced:
+		case isTag(n, "input"):
+			bd.fillParts(b, n)
+		default:
 			bd.fillDrawn(b, n)
 		}
 		return
@@ -580,7 +587,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 	}
 	pb := &Box{Node: n, Style: st, Pseudo: which}
 	disp := st.Display
-	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() {
+	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() || b.kind == kReplaced {
 		disp = blockified(disp)
 	}
 	if which == fileButton && (disp == DisplayInline || disp == DisplayContents) {
@@ -601,7 +608,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || which == fileButton
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || b.kind == kReplaced || which == fileButton
 	}
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.

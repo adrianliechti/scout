@@ -1,9 +1,4 @@
-84	date 13.333  | 15.17 21.33
 87	date 13.333 height:30px | 21.5 34
 90	date 13.333 height:31px | 22 35
 93	date 13.333 height:40px;padding:3px | 29.5 50
-96	date 13.333 padding:4px 10px 9px | 19.17 34.33
-99	date 13.333 border:0 | 13.17 17.33
-102	date 13.333 background:red | 15.17 21.33
-105	date 13.333 appearance:none | 15.17 21.33
 108	date 13.333 appearance:none;height:33px;padding:5px | 28 47

@@ -826,7 +826,7 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 			}
 		}
 		c.MouseEvent("mouseMoved", browser.MouseInit{X: m.x, Y: m.y, Buttons: m.buttons})
-		corner = c.ResizeCursor(n, m.x, m.y)
+		corner = c.PartCursor(n, m.x, m.y)
 	})
 	t.over = cursor
 	if corner != "" {

@@ -171,7 +171,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 	sx, sy := b.ScrollOffset()
 	top0 := 0.0
 	if b.Node.Data == "input" {
-		top0 = (b.ContentBox().W - lh) / 2 // the line centered across the field
+		top0 = (b.FieldBox().W - lh) / 2 // the line centered across the field
 	}
 	// dev maps a rectangle of the field (CSS px) to device pixels
 	dev := func(x, y, w, h float64) frect {
@@ -291,9 +291,8 @@ func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 	p.fillPath(dst, &pa, p.col(st.Color))
 }
 
-// vDate paints a date or time input: its fields, then the picker's
-// icon, upright, at the inline end. Chrome sets them in the locale's
-// direction, left to right.
+// vDate paints a date or time input: its fields, in the
+// locale's direction, left to right.
 func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe) {
 	st := b.Style
 	text := st.Date.String()
@@ -301,8 +300,4 @@ func (p *painter) vDate(dst *image.RGBA, b *layout.Box, fr cframe) {
 	f, obl, size := p.controlFont(st)
 	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
 	p.vtext(clip, fr, text, f, obl, size, st, p.s, p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
-	if st.Date.Button {
-		cx, cy := fr.pt(fr.il-2*p.zs(st)-size/2, fr.bl/2)
-		p.dateIcon(dst, cx-size/2, cy-size/2, size, st.Date.Clock, st)
-	}
 }

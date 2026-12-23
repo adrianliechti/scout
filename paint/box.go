@@ -240,7 +240,8 @@ func (p *painter) borderWidths(b *layout.Box, has sides) [4]float64 {
 // small radius) rather than by its CSS (layout.Style.NativeAppearance).
 func nativeControl(b *layout.Box) bool {
 	n := b.Node
-	return b.Style.NativeAppearance && n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data != "iframe"
+	return b.Style.NativeAppearance && n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data != "iframe" &&
+		!strings.HasPrefix(b.Pseudo, "-webkit-") // (partLook)
 }
 
 // nativeBorder returns the color of a native control's border: Chrome's

@@ -135,7 +135,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 	cc := c
 	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() {
 		r := b.clipArea()
-		if b.kind == kReplaced {
+		if b.kind == kReplaced && !b.hasParts() {
 			r = b.ContentBox()
 		}
 		if !cx {
@@ -295,10 +295,12 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		for _, l := range neg {
 			pb.stackingContext(l)
 		}
-		pb.blocks(b)
-		pb.tableBorders(b)
-		pb.floats(b)
-		pb.inlines(b)
+		if b.kind != kReplaced { // (what is in it painted with it)
+			pb.blocks(b)
+			pb.tableBorders(b)
+			pb.floats(b)
+			pb.inlines(b)
+		}
 		outlines()
 		for _, l := range zero {
 			pb.stackingContext(l)
@@ -382,6 +384,9 @@ func (pb *plBuilder) blocks(p *Box) {
 		if ch.Marker != nil {
 			pb.emit(ItemMarker, ch, 0)
 		}
+		if ch.kind == kReplaced {
+			continue // (what is in it paints with it)
+		}
 		pb.blocks(ch)
 		pb.tableBorders(ch)
 	}
@@ -419,7 +424,7 @@ func (pb *plBuilder) floats(p *Box) {
 			pb.stackingContext(ch)
 			continue
 		}
-		if ch.inlineLevel && !ch.IsInline() {
+		if ch.kind == kReplaced || ch.inlineLevel && !ch.IsInline() {
 			continue // atomic inlines paint their floats themselves
 		}
 		pb.floats(ch)

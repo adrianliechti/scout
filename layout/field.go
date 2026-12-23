@@ -328,8 +328,8 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		if !isTag(n, "input") {
 			return nil
 		}
-		switch strings.ToLower(strings.TrimSpace(attr(n, "type"))) {
-		case "", "text", "search", "email", "tel", "url", "number", "password":
+		switch InputType(n) {
+		case "text", "search", "email", "tel", "url", "number", "password":
 		default:
 			return nil
 		}
@@ -467,8 +467,8 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 }
 
 // FieldRect maps a rectangle of b's text field, x along its lines from
-// their line-left edge and y across them from the content box's
-// block-start edge, to coordinates relative to b's content box, before
+// their line-left edge and y across them from the field box's
+// block-start edge, to coordinates relative to that (FieldBox), before
 // scrolling. In vertical writing modes the lines run down (up in
 // sideways-lr) and follow one another leftwards (vertical-rl,
 // sideways-rl) or rightwards.
@@ -477,19 +477,19 @@ func (b *Box) FieldRect(x, y, w, h float64) Rect {
 	if !wm.Vertical() {
 		return Rect{X: x, Y: y, W: w, H: h}
 	}
-	cb := b.ContentBox()
+	cb := b.FieldBox()
 	px, py, pw, ph := physRect(wm, x, y, w, h, cb.W, cb.H)
 	return Rect{X: px, Y: py, W: pw, H: ph}
 }
 
-// FieldPoint maps a point relative to b's content box, before scrolling,
+// FieldPoint maps a point relative to b's field box, before scrolling,
 // to its text field's coordinates: FieldRect's inverse.
 func (b *Box) FieldPoint(x, y float64) (float64, float64) {
 	wm := b.Style.WritingMode
 	if !wm.Vertical() {
 		return x, y
 	}
-	cb := b.ContentBox()
+	cb := b.FieldBox()
 	switch wm {
 	case VerticalRL, SidewaysRL:
 		return y, cb.W - x

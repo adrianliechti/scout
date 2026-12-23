@@ -34,6 +34,7 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout"
 )
 
 const cssFrameMs = 1000.0 / 60
@@ -1492,7 +1493,8 @@ type cssTransition struct {
 
 // cssTransPseudos are the pseudo-elements that run transitions.
 var cssTransPseudos = map[string]bool{"before": true, "after": true, "marker": true, "backdrop": true, "placeholder": true, fileButton: true,
-	"-webkit-slider-thumb": true, "-webkit-slider-runnable-track": true, "-webkit-progress-bar": true, "-webkit-progress-value": true}
+	"-webkit-slider-thumb": true, "-webkit-slider-runnable-track": true, "-webkit-progress-bar": true, "-webkit-progress-value": true,
+	layout.SpinButton: true, layout.ClearButton: true, layout.PickerIndicator: true, layout.SwatchWrapper: true, layout.Swatch: true}
 
 // cssAnimShown reports whether scripts see the animations of a
 // pseudo-element (not those of a control's parts).

@@ -333,6 +333,10 @@ func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 		sx, ex, ey = sx-b.scrollX, ex-b.scrollX, ey-b.scrollY
 	}
 	lx, ly, ox, oy := x0, y0, x1, y1 // what b's ancestors see
+	if b.hasParts() {
+		b.partsOverflow(sp)
+		return lx, ly, ox, oy
+	}
 	if b.kind == kReplaced && len(b.Children) > 0 {
 		for _, ch := range b.Children { // (HTML in a drawing: overflows its own box)
 			ch.overflow(sp)
@@ -394,7 +398,7 @@ func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 		b.ScrollW = math.Max(pb.W, pb.Right()-sx)
 	}
 	b.ScrollH = math.Max(pb.H, ey-pb.Y)
-	if field := b.Field; field != nil {
+	if field := b.Field; field != nil && !b.clipsPlaceholder() {
 		w, h := field.Width, float64(len(field.Lines))*field.LineHeight
 		if b.Style.WritingMode.Vertical() {
 			w, h = h, w

@@ -1,0 +1,40 @@
+text  placeholder="a long placeholder text" 60 60 0
+text  value=12345678901234567890 60 178 118
+text  value=123456 60 60 0
+text  placeholder="a long placeholder text" style="overf 60 60 0
+text p placeholder="a long placeholder text" 60 60 0
+text p value=12345678901234567890 60 178 118
+text p value=123456 60 60 0
+text p placeholder="a long placeholder text" style="overf 60 60 0
+search  placeholder="a long placeholder text" 52 52 0
+search  value=12345678901234567890 52 193 141
+search  value=123456 52 68 16
+search  placeholder="a long placeholder text" style="overf 52 52 0
+search p placeholder="a long placeholder text" 40 40 0
+search p value=12345678901234567890 40 193 153
+search p value=123456 40 68 28
+search p placeholder="a long placeholder text" style="overf 40 40 0
+number  placeholder="a long placeholder text" 60 60 0
+number  value=12345678901234567890 60 193 133
+number  value=123456 60 68 8
+number  placeholder="a long placeholder text" style="overf 60 60 0
+number p placeholder="a long placeholder text" 60 60 0
+number p value=12345678901234567890 60 193 133
+number p value=123456 60 68 8
+number p placeholder="a long placeholder text" style="overf 60 60 0
+password  placeholder="a long placeholder text" 60 60 0
+password  value=12345678901234567890 60 112 52
+password  value=123456 60 60 0
+password  placeholder="a long placeholder text" style="overf 60 60 0
+password p placeholder="a long placeholder text" 60 60 0
+password p value=12345678901234567890 60 112 52
+password p value=123456 60 60 0
+password p placeholder="a long placeholder text" style="overf 60 60 0
+email  placeholder="a long placeholder text" 60 60 0
+email  value=12345678901234567890 60 178 118
+email  value=123456 60 60 0
+email  placeholder="a long placeholder text" style="overf 60 60 0
+email p placeholder="a long placeholder text" 60 60 0
+email p value=12345678901234567890 60 178 118
+email p value=123456 60 60 0
+email p placeholder="a long placeholder text" style="overf 60 60 0

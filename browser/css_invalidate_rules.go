@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // cssReach is where the subjects of a selector are from the element that
@@ -508,7 +509,8 @@ func (w *cssRuleWalk) check(n *html.Node, idx []int) {
 		switch e.pseudo {
 		case "before", "after", "marker", "placeholder", "backdrop", "file-selector-button":
 		case "-webkit-slider-runnable-track", "-webkit-slider-thumb", "-webkit-progress-bar", "-webkit-progress-value",
-			"-webkit-meter-bar", "-webkit-meter-optimum-value", "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value":
+			"-webkit-meter-bar", "-webkit-meter-optimum-value", "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value",
+			layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch:
 		default:
 			below = true // the text below may read it (::selection, ::first-line)
 		}

@@ -69,7 +69,7 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box, slice int) {
 		return
 	}
 	if b.Field != nil {
-		p.textField(dst, b, cr)
+		p.textField(dst, b, p.frect(b, b.FieldBox()))
 		return
 	}
 	if b.Style.WritingMode.Vertical() && p.verticalControl(dst, b, cr) {
@@ -234,7 +234,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 	typ = strings.ToLower(strings.TrimSpace(typ))
 	st := b.Style
 	switch typ {
-	case "hidden":
+	case "hidden", "color": // (a color's swatch is a box)
 		return
 	case "checkbox", "radio":
 		checked := false
@@ -249,15 +249,6 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		return
 	case "range":
 		p.slider(dst, b, newHframe(st, r))
-		return
-	case "color":
-		v, _ := attr(n, "value")
-		c := parseHex(v)
-		// Chrome's swatch: 4px and 2px in, with a 1px gray border
-		box := r.inset(4*p.zs(st), 2*p.zs(st), 4*p.zs(st), 2*p.zs(st)).snap()
-		fillRect(dst, box, p.col(color.NRGBA{0x77, 0x77, 0x77, 0xff}))
-		bw := int(math.Max(1, math.Round(p.zs(st))))
-		fillRect(dst, box.Inset(bw), p.col(c))
 		return
 	case "image":
 		if alt, ok := attr(n, "alt"); ok {
@@ -616,10 +607,14 @@ func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect) {
 	f, obl, size := p.controlFont(st)
 	x := func(v float64) float64 { return r.x0 + v*p.s }
 	y := func(v float64) float64 { return r.y0 + v*p.s }
-	clip := dst.SubImage(frect{r.x0, r.y0, x(at.TextW), r.y1}.snap()).(*image.RGBA)
+	dev := func(v layout.Rect) frect { return frect{x(v.X), y(v.Y), x(v.Right()), y(v.Bottom())} }
+	clip := dst.SubImage(frect{x(at.Edit.X), r.y0, x(at.Edit.Right()), r.y1}.snap()).(*image.RGBA)
+	fillRect(clip, dev(at.Edit).snap(), p.col(d.Edit.BgColor))
+	fillRect(clip, dev(at.Inner).snap(), p.col(d.Inner.BgColor))
 	base := math.Round(y(at.Baseline))
 	for i, part := range d.Parts {
-		c, box := st.Color, frect{x(at.X[i]), y(at.Y), x(at.X[i] + at.W[i]), y(at.Y + at.H)}
+		c, box := part.Color, dev(at.Part(d, i))
+		fillRect(clip, box.snap(), p.col(part.BgColor))
 		if i == d.At {
 			c = d.MarkText
 			fillRect(clip, box.snap(), p.col(d.Mark))
@@ -627,40 +622,33 @@ func (p *painter) dateField(dst *image.RGBA, b *layout.Box, r frect) {
 		if d.All {
 			fillRect(clip, box.snap(), p.col(DefaultHighlight))
 		}
-		if part.Room != nil {
-			box.x0 += p.s
-		}
-		p.drawString(clip, part.Text, f, obl, size, st, box.x0, base, 0, p.col(c))
+		p.drawString(clip, part.Text, f, obl, size, st, box.x0+part.Padding[layout.Left]*p.s, base, 0, p.col(c))
 	}
-	if d.Button {
-		bt := at.Button
+	if bt := at.Button; d.Button && bt.W > 0 && d.At == len(d.Parts) {
 		box := frect{x(bt.X), y(bt.Y), x(bt.X + bt.W), y(bt.Y + bt.H)}
-		p.dateIcon(dst, box.x0+at.Inset*p.s, box.y0+at.Inset*p.s, at.Icon*p.s, d.Clock, st)
-		if d.At == len(d.Parts) {
-			ring := color.NRGBA{16, 16, 16, 255}
-			if st.DarkScheme {
-				ring = color.NRGBA{255, 255, 255, 255}
-			}
-			p.strokeRounded(dst, frect{box.x0 - p.zs(st), box.y0 - p.zs(st), box.x1 + p.zs(st), box.y1 + p.zs(st)}, uniformRadii(p.zs(st)), p.col(ring), 2*math.Max(1, math.Round(p.zs(st)/2)))
+		ring := color.NRGBA{16, 16, 16, 255}
+		if st.DarkScheme {
+			ring = color.NRGBA{255, 255, 255, 255}
 		}
+		p.strokeRounded(dst, frect{box.x0 - p.zs(st), box.y0 - p.zs(st), box.x1 + p.zs(st), box.y1 + p.zs(st)}, uniformRadii(p.zs(st)), p.col(ring), 2*math.Max(1, math.Round(p.zs(st)/2)))
 	}
 }
 
 // dateIcon draws the icon of a date picker's button, a calendar, or a time
-// picker's, a clock (Chrome's, 24 units to size).
-func (p *painter) dateIcon(dst *image.RGBA, x, y, size float64, clock bool, st *layout.Style) {
+// picker's, a clock (Chrome's, 24 units to size), as large as fits in r.
+func (p *painter) dateIcon(dst *image.RGBA, r frect, clock bool, st *layout.Style) {
 	c := color.NRGBA{A: 255}
 	if st.DarkScheme {
 		c = color.NRGBA{255, 255, 255, 255}
 	}
 	var pa path
 	// (a background image of whole pixels, the calendar 16 wide and 15 high)
-	x1, y1 := math.Round(x+size), math.Round(y+size)
-	x, y = math.Round(x), math.Round(y)
-	size = math.Min(x1-x, y1-y)
+	x, y := math.Round(r.x0), math.Round(r.y0)
+	w, h := math.Round(r.x1)-x, math.Round(r.y1)-y
+	size := math.Min(w, h)
 	if !clock {
-		h := math.Round(size * 15 / 16)
-		x, size = x+(size-h)/2, h
+		size = math.Min(math.Round(w*15/16), h)
+		x += (math.Round(size*16/15) - size) / 2
 	}
 	k := size / 24
 	poly := func(xy ...float64) {

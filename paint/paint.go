@@ -720,6 +720,9 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			dst = dst.SubImage(p.boxRect(b, b.PaddingBox())).(*image.RGBA)
 		}
 		p.decorations(dst, b, bb, -1, !canvas)
+		if b.Pseudo != "" && b.Style.NativeAppearance {
+			p.partLook(dst, b)
+		}
 	case layout.ItemTableBorders:
 		if p.visible(b, p.extent(it), dst) {
 			p.tableBorders(dst, b, it.Frag)

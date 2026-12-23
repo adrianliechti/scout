@@ -86,6 +86,9 @@ type lyState struct {
 	hiddenCV bool // a layout style had content-visibility: hidden
 	// a ::backdrop was styled (top_layer.go)
 	backdrops bool
+	// the inputs with a list attribute, and whether there are suggestions
+	// for them (input_parts.go)
+	lists map[*html.Node]bool
 	// a script listens for contentvisibilityautostatechange events, and a
 	// frame that updates the states is queued (cvFrame)
 	avListen, avFrame bool
@@ -133,6 +136,8 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 		return false
 	}
 	switch name := rec.attrName; {
+	case name == "id" && isTag(t, "datalist"): // (its inputs have an arrow)
+		return false
 	case name == "class", name == "id", name == "role", name == "title", name == "tabindex",
 		strings.HasPrefix(name, "data-"), strings.HasPrefix(name, "aria-"), style && name == "style":
 	default:
@@ -178,6 +183,9 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		tree := c.layoutCache.tree
 		tree.Scroll(sx, sy) // sticky boxes follow the viewport
 		return tree
+	}
+	if len(ly.lists) > 0 && c.lySuggestions() {
+		st = c.cssValidateCache()
 	}
 	anchors := c.scrollAnchors()
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {

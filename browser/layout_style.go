@@ -178,7 +178,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		s.pseudo[k] = lyEntry{es, ls}
 		return ls
 	}
-	if e, ok := s.oldPseudo[k]; ok && e.es == es {
+	if e, ok := s.oldPseudo[k]; ok && e.es == es && !inputPart(pseudo) { // (a part's look depends on more)
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && e.ls.ContentImage != "" {
 			e.ls = s.refreshReplaced(e.ls, n)
@@ -249,6 +249,9 @@ const fileButton = "file-selector-button"
 // content evaluates a computed content value of a pseudo-element: strings,
 // counters and quotes; ok false for none/normal (no box).
 func (s *lyStyler) content(n *html.Node, pseudo, v string) (string, bool) {
+	if inputPart(pseudo) {
+		return "", s.c.hasPart(n, pseudo)
+	}
 	if pseudo == fileButton {
 		if hasAttr(n, "multiple") {
 			return "Choose Files", isFileInput(n)
@@ -418,6 +421,9 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st := layout.NewStyle()
 	st.Display = lyDisplay(get("display"))
+	if pseudo == layout.PickerIndicator && !isDateInput(n) && !s.overruled(es, "display") {
+		st.Display = layout.DisplayListItem
+	}
 	if st.Display == layout.DisplayNone {
 		return nil
 	}
@@ -1018,6 +1024,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if pseudo == fileButton {
 		st.NativeAppearance, st.DarkScheme = s.nativeAppearance(es, n, get), c.cssUsedDark(es)
 		st.Control = c.controlLook(n)
+	} else if inputPart(pseudo) {
+		s.partStyle(st, es, n, pseudo, get)
 	}
 	if pseudo == "" && (n.Namespace == "" || n.Namespace == "svg" && n.Data == "svg") {
 		switch get("object-fit") {
@@ -1407,6 +1415,8 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 		case "checkbox", "radio", "color", "hidden":
 		case "date", "month", "week", "time", "datetime-local":
 			st.Date = c.dateText(n)
+			s.dateLook(st.Date, st, n)
+			st.RTL = false // (Chrome: the direction of the language)
 		default:
 			st.LineHeightMin = true
 			v := c.fieldText(n)

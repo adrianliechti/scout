@@ -331,7 +331,7 @@ var invalidAvgCharWidth = map[string]bool{
 func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	n, st, z := b.Node, b.Style, b.Style.zoom()
 	m := lc.metrics(st)
-	typ := strings.ToLower(strings.TrimSpace(attr(n, "type")))
+	typ := InputType(n)
 	switch typ {
 	case "checkbox", "radio":
 		if !st.NativeAppearance {
@@ -356,29 +356,30 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		}
 		return lc.measureText(label, st), m.lh, true, true, 0
 	}
+	partsW, partsH := lc.partsSize(b)
 	if st.Date != nil {
 		w, h := lc.dateSize(st.Date, st)
-		return math.Ceil(w*64) / 64, h, true, true, 0
+		return math.Ceil((w+partsW)*64) / 64, math.Max(h, partsH), true, true, 0
 	}
 	if st.FieldSizingContent {
 		// the value and the button after it, or the placeholder
-		w, end := 0.0, 0.0
-		if typ == "number" || typ == "search" {
-			end = stepperWidth * z
-		}
+		w, end := 0.0, partsW
 		if w = lc.fieldTextWidth(st.ControlText, st); st.ControlPlaceholder {
 			w = math.Max(w, 1+end)
 		} else {
 			w = math.Max(w, 1) + end
 		}
-		return w, m.lh, true, true, 0
+		return w, math.Max(m.lh, partsH), true, true, 0
 	}
 	avg, maxc := lc.charWidths(st)
 	size, stepper := 20, 0.0
 	if typ != "number" { // (the attribute does not apply there)
 		size = intAttr(n, "size", 20)
 	} else if s, ok := numberSize(n); ok {
-		size, stepper = s, stepperWidth*z
+		size = s
+		if p := b.Part(SpinButton); p != nil {
+			stepper = p.Style.Width.Or(0, 0) + fixedBP(p.Style)
+		}
 	}
 	cw := avg * float64(size)
 	if maxc > 0 {
@@ -387,9 +388,6 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 	}
 	return math.Ceil(cw) + stepper, m.lh, true, true, 0
 }
-
-// stepperWidth is the width of a number input's stepper buttons.
-const stepperWidth = 15
 
 // numberSize returns the characters a number input with a min and a max is
 // wide: enough for each of its min, max and step (Blink's
@@ -768,8 +766,8 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 	if !hok && ratio > 0 && st.AspectRatio > 0 && st.MinHeight.IsAuto() && formControl(b) {
 		ch = math.Max(ch, clampH(nh)) // (its content: a block to Blink)
 	}
-	b.Field = lc.textField(b, cw)
-	if !hok && st.FieldSizingContent && b.Field != nil {
+	b.Field = lc.textField(b, lc.layoutParts(b, cw, ch))
+	if !hok && st.FieldSizingContent && b.Field != nil && b.Node.Data == "textarea" {
 		ch = clampH(float64(len(b.Field.Lines)) * b.Field.LineHeight)
 	}
 	b.W, b.H = cw+bpH, ch+bpV
@@ -806,9 +804,12 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		b.firstBL, b.hasFirstBL = b.baseline, true
 	} else if n := b.Node; n != nil && n.Namespace == "" && n.Data == "input" && !st.CentralBaseline() &&
 		strings.EqualFold(strings.TrimSpace(attr(n, "type")), "color") {
-		// Chrome: the bottom of the color swatch, 4px above the content
-		// box's end (on vertical lines, the middle of its margin box)
-		b.baseline, b.hasBaseline = b.H-b.Border[Bottom]-b.Padding[Bottom]-4*st.zoom(), true
+		// Chrome: the bottom of the color swatch (on vertical lines, the
+		// middle of its margin box)
+		b.baseline, b.hasBaseline = b.H, true
+		if p := b.Part(Swatch); p != nil {
+			b.baseline = p.Parent.y + p.y + p.H
+		}
 		b.firstBL, b.hasFirstBL = b.baseline, true
 	}
 }

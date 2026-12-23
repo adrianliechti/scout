@@ -90,7 +90,7 @@ func (bd *builder) drawnBox(b *Box, st *Style) {
 // layoutDrawn lays out what the drawing b shows in boxes, b's own size being
 // known.
 func (lc *lctx) layoutDrawn(b *Box) {
-	if len(b.Children) == 0 || lc.drawer == nil {
+	if len(b.Children) == 0 || b.hasParts() || lc.drawer == nil {
 		return
 	}
 	at := lc.drawer.Place(b.Node, b.W-b.bpH(), b.H-b.bpV())

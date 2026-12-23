@@ -27,6 +27,7 @@ const (
 	ControlPressed
 	ControlDisabled
 	ControlMixed // a checkbox that is indeterminate
+	ControlUp    // the arrow of a number hovered or pressed is the upper one
 )
 
 // ControlParts are the styles of the parts of a control: a slider's
