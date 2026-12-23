@@ -106,6 +106,7 @@ type parser struct {
 	pos       int
 	unicode   bool // u or v
 	vmode     bool
+	icase     bool // the case is ignored here (modifiers change it)
 	ngroups   int
 	names     []string // group index (1-based) -> name
 	hasNamed  bool
@@ -188,7 +189,7 @@ func (p *parser) prescan() {
 
 // Parse parses a pattern given as UTF-16 code units.
 func parse(pattern []uint16, flags Flags) (n *node, p *parser, err error) {
-	p = &parser{unicode: flags.Unicode || flags.UnicodeSets, vmode: flags.UnicodeSets}
+	p = &parser{unicode: flags.Unicode || flags.UnicodeSets, vmode: flags.UnicodeSets, icase: flags.IgnoreCase}
 	if p.unicode {
 		for i := 0; i < len(pattern); i++ {
 			c := rune(pattern[i])
@@ -514,7 +515,10 @@ func (p *parser) parseGroup() *node {
 		if neg && !rem.IgnoreCase && !rem.Multiline && !rem.DotAll && !add.IgnoreCase && !add.Multiline && !add.DotAll {
 			p.errorf("Invalid flag group")
 		}
+		icase := p.icase
+		p.icase = (icase || add.IgnoreCase) && !rem.IgnoreCase
 		d := p.parseDisjunction()
+		p.icase = icase
 		p.expectClose()
 		return &node{kind: nMods, subs: []*node{d}, addMods: add, remMods: rem}
 	}
@@ -827,6 +831,9 @@ func (p *parser) parseClassEscape() *charSet {
 			s = spaceSet()
 		case 'w':
 			s = wordSet()
+			if p.unicode && p.icase {
+				s.closeCase() // (ſ and the Kelvin sign)
+			}
 		}
 		if c >= 'A' && c <= 'Z' {
 			s = s.complement()
@@ -853,6 +860,10 @@ func (p *parser) parseClassEscape() *charSet {
 		s, strs := lookupProperty(body, p.vmode)
 		if s == nil {
 			p.propertyError()
+		}
+		if p.vmode && p.icase {
+			s = &charSet{ranges: s.ranges, strs: s.strs} // (it may be shared)
+			s.closeCase()
 		}
 		if c == 'P' {
 			if strs {
@@ -1044,7 +1055,19 @@ func (p *parser) parseClass() *charSet {
 	}
 	s.normalize()
 	if neg {
+		listed := s
 		s = s.complement()
+		s.not = listed
+	}
+	return s
+}
+
+// folded returns s as the v flag's set operations see it: with everything
+// equal to its members when the case is ignored (MaybeSimpleCaseFolding;
+// the folded characters stand for all that fold to them).
+func (p *parser) folded(s *charSet) *charSet {
+	if p.vmode && p.icase {
+		s.closeCase()
 	}
 	return s
 }
@@ -1172,11 +1195,11 @@ func (p *parser) parseClassSetItem() (*charSet, bool) {
 			}
 			s := &charSet{}
 			s.addRange(a, b)
-			return s, true
+			return p.folded(s), true
 		}
 		s := &charSet{}
 		s.addRange(a, a)
-		return s, false
+		return p.folded(s), false
 	}
 	p.pos = save
 	s := p.parseClassSetOperand()
@@ -1287,7 +1310,7 @@ func (p *parser) parseClassSetOperand() *charSet {
 				cur = append(cur, c)
 			}
 			s.normalize()
-			return s
+			return p.folded(s)
 		}
 		p.pos++
 		if set := p.parseClassEscape(); set != nil {

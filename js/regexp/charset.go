@@ -17,6 +17,41 @@ type charSet struct {
 	ranges []rng
 	strs   [][]rune // strings of length != 1 (sorted by length, descending)
 	name   string   // used temporarily for named backreferences
+	// not is what a negated class ([^...]) lists: when the case is
+	// ignored, it matches what matches none of that, not what matches
+	// something else (nil: the set isn't one, or its case is folded)
+	not *charSet
+}
+
+// caseFolding are the code points equal to others when the case is ignored
+// by simple case folding.
+var caseFolding = sync.OnceValue(func() []rune {
+	var out []rune
+	for c := rune(0); c <= unicode.MaxRune; c++ {
+		if unicode.SimpleFold(c) != c {
+			out = append(out, c)
+		}
+	}
+	return out
+})
+
+// closeCase adds what equals the members of s by simple case folding.
+func (s *charSet) closeCase() {
+	s.normalize()
+	var more []rng
+	for _, c := range caseFolding() {
+		if s.contains(c) {
+			for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+				if !s.contains(f) {
+					more = append(more, rng{f, f})
+				}
+			}
+		}
+	}
+	if more != nil {
+		s.ranges = append(slices.Clone(s.ranges), more...)
+		s.normalize()
+	}
 }
 
 func (s *charSet) addRange(lo, hi rune) { s.ranges = append(s.ranges, rng{lo, hi}) }

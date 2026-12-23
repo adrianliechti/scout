@@ -12,7 +12,8 @@ import (
 // The golden hashes were produced by the previous (closure-based) matcher:
 // for each pattern, the SHA-256 prefix of every Match result over all
 // inputs, start positions and sticky modes. The backtracking VM must give
-// identical captures.
+// identical captures. ([^a] with the i flag has V8's hash: that matcher
+// matched "a" for "A" not being in the class.)
 var diffPatterns = []struct{ p, f string }{
 	{`a`, ""}, {`abc`, ""}, {`a|b|c`, ""}, {`(a)(b)?`, ""}, {`a*`, ""}, {`a+?`, ""}, {`a{2,3}`, ""}, {`a{2,}?b`, ""},
 	{`(a|ab)(c|bcd)(d*)`, ""}, {`(a*)*b`, ""}, {`(a*)+`, ""}, {`(?:a|b)*c`, ""}, {`(a+|b)*`, ""}, {`(a+|b){0,}`, ""},
@@ -89,7 +90,7 @@ var golden = map[string]string{
 	"K/iu":                      "1801db8ab4e9ba96",
 	"k/iu":                      "1801db8ab4e9ba96",
 	"ß/i":                       "12d0a49a16a6a17e",
-	"[^a]/i":                    "153013035f1ae44b",
+	"[^a]/i":                    "a49988d2a25fe52f",
 	"^a/m":                      "c0d516981a5c0de9",
 	"a$/m":                      "47b8f590b62b4210",
 	"^$/m":                      "9b6aeb071d1bb0eb",

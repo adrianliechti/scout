@@ -197,6 +197,10 @@ func (c *compiler) charTest(n *node, f Flags) func(rune) bool {
 	if !icase {
 		return set.contains
 	}
+	if set.not != nil {
+		listed := c.charTest(&node{kind: nSet, set: set.not}, f)
+		return func(ch rune) bool { return !listed(ch) }
+	}
 	return func(ch rune) bool {
 		if set.contains(ch) {
 			return true
