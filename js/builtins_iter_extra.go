@@ -13,7 +13,7 @@ import (
 func (r *Runtime) newIterHelper(u *iterRecord, next func() (Value, bool)) (*Object, *iterHelper) {
 	h := &iterHelper{underlying: u, next: next}
 	o := r.newObjectProto(r.iteratorHelperProto, classIterator)
-	o.internal = h
+	o.extend().internal = h
 	return o, h
 }
 
@@ -42,7 +42,7 @@ func (r *Runtime) closeAll(open []*iterRecord, exc *Exception) {
 
 // flattenableNoStrings is GetIteratorFlattenable(v, reject-primitives).
 func (r *Runtime) flattenableNoStrings(v Value) *iterRecord {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("%s is not an iterable object", r.safeToString(v)))
 	}
 	return r.getIteratorFlattenable(v)
@@ -50,7 +50,7 @@ func (r *Runtime) flattenableNoStrings(v Value) *iterRecord {
 
 func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 	thisObj := func(this Value, name string) *Object {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Iterator.prototype.%s called on non-object", name))
 		}
 		return this.obj()
@@ -61,33 +61,33 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 		panic(exc)
 	}
 	sizeArg := func(o *Object, v Value, what string) int {
-		if v.k != KindNumber {
+		if !v.IsNumber() {
 			argError(o, r.newTypeError("%s must be a number", what))
 		}
-		if n := v.n; n != math.Trunc(n) || math.IsInf(n, 0) {
+		if n := v.num(); n != math.Trunc(n) || math.IsInf(n, 0) {
 			argError(o, r.newTypeError("%s must be an integer", what))
 		}
-		if v.n < 1 || v.n > 1<<32-1 {
+		if v.num() < 1 || v.num() > 1<<32-1 {
 			argError(o, r.newRangeError("%s must be between 1 and 2^32-1", what))
 		}
-		return int(v.n)
+		return int(v.num())
 	}
 
 	r.defineFunc(ip, "includes", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := thisObj(this, "includes")
 		search := arg(args, 0)
 		skip := 0.0
-		if s := arg(args, 1); s.k != KindUndefined {
+		if s := arg(args, 1); !s.IsUndefined() {
 			switch {
-			case s.k != KindNumber:
+			case !s.IsNumber():
 				argError(o, r.newTypeError("skippedElements must be a number"))
-			case math.IsInf(s.n, 1):
-			case s.n != math.Trunc(s.n) && !math.IsInf(s.n, -1):
+			case math.IsInf(s.num(), 1):
+			case s.num() != math.Trunc(s.num()) && !math.IsInf(s.num(), -1):
 				argError(o, r.newTypeError("skippedElements must be an integer"))
-			case s.n < 0 || s.n > 1<<53-1:
+			case s.num() < 0 || s.num() > 1<<53-1:
 				argError(o, r.newRangeError("skippedElements out of range"))
 			}
-			skip = s.n + 0 // -0 → 0
+			skip = s.num() + 0 // -0 → 0
 		}
 		u := r.directIter(o)
 		for skipped := 0.0; ; {
@@ -139,9 +139,9 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 		size := sizeArg(o, arg(args, 0), "windowSize")
 		partial := false
 		switch us := arg(args, 1); {
-		case us.k == KindUndefined:
-		case us.k == KindString && us.str().String() == "only-full":
-		case us.k == KindString && us.str().String() == "allow-partial":
+		case us.IsUndefined():
+		case us.IsString() && us.str().String() == "only-full":
+		case us.IsString() && us.str().String() == "allow-partial":
 			partial = true
 		default:
 			argError(o, r.newTypeError("undersized must be \"only-full\" or \"allow-partial\""))
@@ -178,11 +178,11 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 		type source struct{ open, iterable Value }
 		srcs := make([]source, len(args))
 		for i, it := range args {
-			if it.k != KindObject {
+			if !it.IsObject() {
 				panic(r.newTypeError("Iterator.concat: argument is not an object"))
 			}
 			m := r.getMethod(it, symIterator)
-			if m.k == KindUndefined {
+			if m.IsUndefined() {
 				panic(r.newTypeError("Iterator.concat: argument is not iterable"))
 			}
 			srcs[i] = source{m, it}
@@ -193,7 +193,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 			for idx < len(srcs) {
 				if cur == nil {
 					it := r.call(srcs[idx].open, srcs[idx].iterable)
-					if it.k != KindObject {
+					if !it.IsObject() {
 						panic(r.newTypeError("iterator is not an object"))
 					}
 					cur = r.directIter(it.obj())
@@ -217,7 +217,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 
 	r.defineFunc(ctor, "zip", 1, func(r *Runtime, this Value, args []Value) Value {
 		iterables := arg(args, 0)
-		if iterables.k != KindObject {
+		if !iterables.IsObject() {
 			panic(r.newTypeError("Iterator.zip: iterables is not an object"))
 		}
 		mode, padOpt := r.zipOptions(arg(args, 1))
@@ -239,7 +239,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 			iters = append(iters, it)
 		}
 		padding := make([]Value, len(iters))
-		if mode == "longest" && padOpt.k != KindUndefined {
+		if mode == "longest" && !padOpt.IsUndefined() {
 			var pit *iterRecord
 			if e := r.tryCall(func() { pit = r.getIterator(padOpt, false) }); e != nil {
 				r.closeAll(iters, e)
@@ -273,7 +273,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 
 	r.defineFunc(ctor, "zipKeyed", 1, func(r *Runtime, this Value, args []Value) Value {
 		iterables := arg(args, 0)
-		if iterables.k != KindObject {
+		if !iterables.IsObject() {
 			panic(r.newTypeError("Iterator.zipKeyed: iterables is not an object"))
 		}
 		obj := iterables.obj()
@@ -293,7 +293,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 			if e := r.tryCall(func() { v = r.get(obj, key, iterables) }); e != nil {
 				r.closeAll(iters, e)
 			}
-			if v.k == KindUndefined {
+			if v.IsUndefined() {
 				continue
 			}
 			var it *iterRecord
@@ -304,7 +304,7 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 			iters = append(iters, it)
 		}
 		padding := make([]Value, len(iters))
-		if mode == "longest" && padOpt.k != KindUndefined {
+		if mode == "longest" && !padOpt.IsUndefined() {
 			for i, key := range keys {
 				if e := r.tryCall(func() { padding[i] = r.get(padOpt.obj(), key, padOpt) }); e != nil {
 					r.closeAll(iters, e)
@@ -324,16 +324,16 @@ func (r *Runtime) initIteratorExtras(ip, ctor *Object) {
 // zipOptions reads the options of Iterator.zip / zipKeyed.
 func (r *Runtime) zipOptions(options Value) (mode string, padding Value) {
 	mode = "shortest"
-	if options.k == KindUndefined {
+	if options.IsUndefined() {
 		return
 	}
-	if options.k != KindObject {
+	if !options.IsObject() {
 		panic(r.newTypeError("options must be an object"))
 	}
 	m := r.get(options.obj(), r.atoms.internGo("mode"), options)
-	if m.k != KindUndefined {
+	if !m.IsUndefined() {
 		s := ""
-		if m.k == KindString {
+		if m.IsString() {
 			s = m.str().String()
 		}
 		if s != "shortest" && s != "longest" && s != "strict" {
@@ -343,7 +343,7 @@ func (r *Runtime) zipOptions(options Value) (mode string, padding Value) {
 	}
 	if mode == "longest" {
 		padding = r.get(options.obj(), r.atoms.internGo("padding"), options)
-		if padding.k != KindUndefined && padding.k != KindObject {
+		if !padding.IsUndefined() && !padding.IsObject() {
 			panic(r.newTypeError("padding must be an object"))
 		}
 	}
@@ -354,7 +354,7 @@ func (r *Runtime) zipOptions(options Value) (mode string, padding Value) {
 // produced a result, without reading its value.
 func (r *Runtime) iterStepNoValue(it *iterRecord) bool {
 	res := r.call(it.next, objVal(it.iter))
-	if res.k != KindObject {
+	if !res.IsObject() {
 		it.done = true
 		panic(r.newTypeError("iterator result is not an object"))
 	}

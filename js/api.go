@@ -44,7 +44,7 @@ func (re *Realm) Global() *Object { return re.global }
 func (re *Realm) SetGlobalThis(o *Object) {
 	g := re.global
 	if i := g.shape.find(atomGlobalThis); i >= 0 && g.shape.entries[i].flags&propAccessor == 0 {
-		if v := g.slots[i]; v.k == KindObject && (v.obj() == g || v.obj() == re.thisValue) {
+		if v := g.slots[i]; v.IsObject() && (v.obj() == g || v.obj() == re.thisValue) {
 			g.slots[i] = objVal(o)
 		}
 	}
@@ -288,7 +288,7 @@ func (re *Realm) NewDate(t float64) *Object {
 	if !re.lazyDone[lazyDate] {
 		re.rt.realizeLazy(re.in(), lazyDate)
 	}
-	return &Object{shape: re.rt.rootShape, proto: re.dateProto, class: classDate, flags: objExtensible, internal: Number(timeClip(t))}
+	return newExtObject(Object{shape: re.rt.rootShape, proto: re.dateProto, class: classDate, flags: objExtensible}, objExt{internal: Number(timeClip(t))})
 }
 
 // NewArrayBuffer creates an ArrayBuffer backed by data (no copy).
@@ -297,7 +297,7 @@ func (re *Realm) NewArrayBuffer(data []byte) *Object {
 		re.rt.realizeLazy(re.in(), lazyTyped)
 	}
 	o := &Object{shape: re.rt.rootShape, proto: re.arrayBufferProto, class: classArrayBuffer, flags: objExtensible}
-	o.internal = &arrayBuffer{data: data}
+	o.extend().internal = &arrayBuffer{data: data}
 	return o
 }
 
@@ -310,7 +310,7 @@ func (re *Realm) NewSharedArrayBuffer(data []byte) *Object {
 		re.rt.realizeLazy(re.in(), lazyTyped)
 	}
 	o := &Object{shape: re.rt.rootShape, proto: re.sharedArrayBufferProto, class: classSharedArrayBuffer, flags: objExtensible}
-	o.internal = &arrayBuffer{data: data, shared: true}
+	o.extend().internal = &arrayBuffer{data: data, shared: true}
 	return o
 }
 
@@ -376,11 +376,15 @@ func (re *Realm) NewInstance(cls *Class, host any) *Object {
 func (re *Realm) SetGlobalClass(cls *Class, host any) {
 	g := re.global
 	g.proto = re.classRealm(cls).proto
-	g.hclass = cls
-	g.internal = host
+	g.extend().hclass = cls
+	g.extend().internal = host
 	g.class = classHost
 	if cls.exotic != nil {
-		g.exotic = cls.exotic
+		g.extend().exotic = cls.exotic
+		g.flags |= objExotic
+		if !g.shape.dict { // (see exoticRoot)
+			g.shape = g.shape.cloneDict()
+		}
 	}
 	re.rt.protoEpoch++
 }
@@ -401,7 +405,7 @@ func (r *Runtime) AtomString(a Atom) string { return r.atoms.goString(a) }
 
 // SymbolAtom returns the atom of a symbol value (0 if v is not a symbol).
 func (r *Runtime) SymbolAtom(v Value) Atom {
-	if v.k != KindSymbol {
+	if !v.IsSymbol() {
 		return 0
 	}
 	return v.sym().atom
@@ -510,7 +514,7 @@ func (r *Runtime) SetDeadline(t time.Time) {
 
 // ToString converts v with ToString.
 func (r *Runtime) ToString(v Value) (s string, err error) {
-	if v.k == KindString {
+	if v.IsString() {
 		return v.str().String(), nil
 	}
 	err = r.enter(nil, func() { s = r.toString(v).String() })
@@ -519,8 +523,8 @@ func (r *Runtime) ToString(v Value) (s string, err error) {
 
 // ToNumber converts v with ToNumber.
 func (r *Runtime) ToNumber(v Value) (f float64, err error) {
-	if v.k == KindNumber {
-		return v.n, nil
+	if v.IsNumber() {
+		return v.num(), nil
 	}
 	err = r.enter(nil, func() { f = r.toNumber(v) })
 	return
@@ -528,7 +532,7 @@ func (r *Runtime) ToNumber(v Value) (f float64, err error) {
 
 // ToBigInt64 converts v with ToBigInt64 (ECMA-262 §7.1.15).
 func (r *Runtime) ToBigInt64(v Value) (n int64, err error) {
-	if v.k == KindBigInt {
+	if v.IsBigInt() {
 		return bigToInt64(v.big()), nil
 	}
 	err = r.enter(nil, func() { n = bigToInt64(r.toBigInt(v)) })
@@ -549,7 +553,7 @@ func BigInt64(n int64) Value { return bigVal(big.NewInt(n)) }
 
 // ToObject converts v with ToObject.
 func (r *Runtime) ToObject(v Value) (o *Object, err error) {
-	if v.k == KindObject {
+	if v.IsObject() {
 		return v.obj(), nil
 	}
 	err = r.enter(nil, func() { o = r.toObject(v) })
@@ -665,8 +669,14 @@ func compileShared(name, src string, builtin bool) (s *Script, err error) {
 // Snapshot returns a copy of o, a builtin function or namespace, that keeps
 // the properties o has now whatever scripts do to o later.
 func (o *Object) Snapshot() *Object {
+	x := objExt{internal: o.internal()}
+	if o.ext != nil {
+		x.exotic, x.hclass, x.side = o.ext.exotic, o.ext.hclass, o.ext.side
+	}
 	c := new(Object)
 	*c = *o
+	c.ext = &x
+	c.flags &^= objClosure | objNative // (c is without the data that follows o)
 	c.slots = slices.Clone(o.slots)
 	if c.shape.dict {
 		c.shape = c.shape.cloneDict()
@@ -680,7 +690,7 @@ func (o *Object) IsLazy(name string) bool {
 	if i < 0 {
 		return false
 	}
-	switch v := o.slots[i]; v.k {
+	switch v := o.slots[i]; v.Kind() {
 	case kindLazy:
 		return true
 	case kindAccessor:
@@ -773,7 +783,7 @@ func Str(s string) Value { return strVal(NewString(s)) }
 // AsString returns the Go string (UTF-8; lone surrogates become U+FFFD) when
 // v is a string.
 func (v Value) AsString() (string, bool) {
-	if v.k != KindString {
+	if !v.IsString() {
 		return "", false
 	}
 	return v.str().String(), true
@@ -782,7 +792,7 @@ func (v Value) AsString() (string, bool) {
 // WTF8 returns the string, losslessly (lone surrogates included), as WTF-8
 // when v is a string; StringValue turns it back.
 func (v Value) WTF8() (string, bool) {
-	if v.k != KindString {
+	if !v.IsString() {
 		return "", false
 	}
 	return v.str().WTF8(), true
@@ -803,22 +813,22 @@ func (v Value) SameValue(w Value) bool { return sameValue(v, w) }
 // Int returns the number payload truncated to an int64 (0 for NaN and
 // non-numbers, saturating at the int64 range).
 func (v Value) Int() int64 {
-	if v.k != KindNumber || v.n != v.n {
+	if !v.IsNumber() || v.num() != v.num() {
 		return 0
 	}
-	if v.n >= math.MaxInt64 {
+	if v.num() >= math.MaxInt64 {
 		return math.MaxInt64
 	}
-	if v.n <= math.MinInt64 {
+	if v.num() <= math.MinInt64 {
 		return math.MinInt64
 	}
-	return int64(v.n)
+	return int64(v.num())
 }
 
 // WellFormed reports whether v is not a string, or a string without lone
 // surrogates (which String turns into U+FFFD).
 func (v Value) WellFormed() bool {
-	return v.k != KindString || wellFormedU16(v.str().U16())
+	return !v.IsString() || wellFormedU16(v.str().U16())
 }
 
 // wellFormedU16 reports whether u has no lone surrogates.
@@ -843,18 +853,18 @@ func wellFormedU16(u []uint16) bool {
 // are returned verbatim, other primitives as by ToString, objects as
 // "[object Class]".
 func (v Value) String() string {
-	switch v.k {
+	switch v.Kind() {
 	case KindUndefined:
 		return "undefined"
 	case KindNull:
 		return "null"
 	case KindBool:
-		if v.n != 0 {
+		if v.n == kindTrue {
 			return "true"
 		}
 		return "false"
 	case KindNumber:
-		return numberToGoString(v.n)
+		return numberToGoString(v.num())
 	case KindString:
 		return v.str().String()
 	case KindSymbol:
@@ -873,11 +883,11 @@ func (v Value) String() string {
 // Export converts a primitive to the corresponding Go value: nil
 // (undefined/null), bool, float64, string, *big.Int, *Object.
 func (v Value) Export() any {
-	switch v.k {
+	switch v.Kind() {
 	case KindBool:
-		return v.n != 0
+		return v.n == kindTrue
 	case KindNumber:
-		return v.n
+		return v.num()
 	case KindString:
 		return v.str().String()
 	case KindBigInt:

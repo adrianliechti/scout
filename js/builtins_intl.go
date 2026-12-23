@@ -134,11 +134,11 @@ func (r *Runtime) supportedLocalesOf(c *Object, svc intl.Service) {
 
 // canonicalizeLocaleList implements CanonicalizeLocaleList.
 func (r *Runtime) canonicalizeLocaleList(v Value) []string {
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return nil
 	}
 	var o *Object
-	if v.k == KindString || v.k == KindObject && v.obj().internal != nil && isIntlLocale(v.obj()) {
+	if v.IsString() || v.IsObject() && v.obj().internal() != nil && isIntlLocale(v.obj()) {
 		o = r.newArrayFrom([]Value{v})
 	} else {
 		o = r.toObject(v)
@@ -151,12 +151,12 @@ func (r *Runtime) canonicalizeLocaleList(v Value) []string {
 			continue
 		}
 		e := r.get(o, key, objVal(o))
-		if e.k != KindString && e.k != KindObject {
+		if !e.IsString() && !e.IsObject() {
 			panic(r.newTypeError("Language ID should be string or object."))
 		}
 		var tag string
-		if e.k == KindObject && isIntlLocale(e.obj()) {
-			tag = e.obj().internal.(*intlLocale).tag.String()
+		if e.IsObject() && isIntlLocale(e.obj()) {
+			tag = e.obj().internal().(*intlLocale).tag.String()
 		} else {
 			tag = r.toString(e).String()
 		}
@@ -173,7 +173,7 @@ func (r *Runtime) canonicalizeLocaleList(v Value) []string {
 
 // coerceOptions implements CoerceOptionsToObject (nil: undefined).
 func (r *Runtime) coerceOptions(v Value) *Object {
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return nil
 	}
 	return r.toObject(v)
@@ -182,10 +182,10 @@ func (r *Runtime) coerceOptions(v Value) *Object {
 // getOptionsObject implements GetOptionsObject (newer constructors:
 // a non-object throws).
 func (r *Runtime) getOptionsObject(v Value) *Object {
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return nil
 	}
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("Options argument must be an object"))
 	}
 	return v.obj()
@@ -202,7 +202,7 @@ func (r *Runtime) optGet(o *Object, name string) Value {
 // undefined ("" def with a nil list means undefined stays "").
 func (r *Runtime) getStringOption(o *Object, name, service string, values []string, def string) string {
 	v := r.optGet(o, name)
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return def
 	}
 	s := r.toString(v).String()
@@ -216,7 +216,7 @@ func (r *Runtime) getStringOption(o *Object, name, service string, values []stri
 // false, 2 true.
 func (r *Runtime) getBoolOption(o *Object, name string) int {
 	v := r.optGet(o, name)
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return 0
 	}
 	if toBoolean(v) {
@@ -227,7 +227,7 @@ func (r *Runtime) getBoolOption(o *Object, name string) int {
 
 // defaultNumberOption implements DefaultNumberOption (-1: undefined).
 func (r *Runtime) defaultNumberOption(v Value, lo, hi int, def int, name string) int {
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return def
 	}
 	f := r.toNumber(v)
@@ -270,8 +270,8 @@ func (r *Runtime) intlResolve(svc intl.Service, req []string, relevant []string,
 // thisIntl returns the internal state of an Intl object of type T, or
 // throws V8's incompatible receiver error.
 func thisIntl[T any](r *Runtime, this Value, method string) *T {
-	if this.k == KindObject {
-		if s, ok := this.obj().internal.(*T); ok {
+	if this.IsObject() {
+		if s, ok := this.obj().internal().(*T); ok {
 			return s
 		}
 	}

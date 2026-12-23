@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -573,7 +574,7 @@ func (p *painter) item(it *layout.DisplayItem) {
 	if r, ok := p.clipOf(it); ok {
 		clip = clip.Intersect(p.boxRect(b, r))
 	}
-	if clip.Empty() {
+	if clip.Empty() || p.misses(it, clip) {
 		return
 	}
 	dst := p.dst.SubImage(clip).(*image.RGBA)
@@ -586,6 +587,21 @@ func (p *painter) item(it *layout.DisplayItem) {
 		return
 	}
 	p.mapped(dst, it)
+}
+
+// misses reports whether an item surely paints nothing in clip. Most don't
+// where a small part of a page is painted again.
+func (p *painter) misses(it *layout.DisplayItem, clip image.Rectangle) bool {
+	switch it.Kind {
+	case layout.ItemBox, layout.ItemInline, layout.ItemText, layout.ItemReplaced:
+	default:
+		return false
+	}
+	r := p.extent(it)
+	if !it.Xform.IsIdentity() {
+		r = it.Xform.Rect(r)
+	}
+	return !p.boxRect(it.Box, r).Inset(-3).Overlaps(clip) // (paintItem looks closer, see visible)
 }
 
 // mapped paints an item in the coordinates of its transform, a uniform
@@ -1103,7 +1119,7 @@ func fillRect(dst *image.RGBA, r image.Rectangle, c color.NRGBA) {
 // ItemArea is where a display item may paint in the image Paint renders.
 type ItemArea struct {
 	Index int             // the item's, in the tree's display list
-	Area  image.Rectangle // device pixels: its extent, with shadows and outlines, transformed and clipped (it may reach beyond the image)
+	Area  image.Rectangle // device pixels: its extent, with shadows and outlines, transformed and clipped (it may reach beyond the image; empty for a box without decorations)
 	Alpha float64         // the opacity of its group
 	// Effects are the boxes of the effect groups it is in, outermost
 	// first: what it paints depends on their filters, clip-path shapes and
@@ -1115,15 +1131,18 @@ type ItemArea struct {
 
 // ItemAreas returns where the display items that paint (all but opacity
 // groups' starts and ends) may paint, in paint order.
-func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
+func ItemAreas(t *layout.Tree, opt Options) []ItemArea { return AppendItemAreas(nil, t, opt) }
+
+// AppendItemAreas is ItemAreas, appending to out.
+func AppendItemAreas(out []ItemArea, t *layout.Tree, opt Options) []ItemArea {
 	if t == nil {
-		return nil
+		return out
 	}
 	opt.normalize()
 	clip := opt.area(t)
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
 	items := t.DisplayList()
-	out := make([]ItemArea, 0, len(items))
+	out = slices.Grow(out, len(items))
 	// the effect groups open: their boxes, how far their filters reach
 	// and their clips
 	type group struct {
@@ -1132,6 +1151,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 		ok    bool
 		outer *layout.Clipping
 	}
+	p.canvasBox = p.canvasSource()
 	var groups []group
 	var boxes []*layout.Box
 	var open []bool // the groups open: effect groups or not
@@ -1172,7 +1192,7 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 		if len(boxes) > 0 {
 			a.Effects = boxes
 		}
-		if it.Box != nil {
+		if it.Box != nil && (len(boxes) > 0 || !p.plain(it)) {
 			d := p.itemArea(it)
 			for k := len(groups) - 1; k >= 0; k-- {
 				g := groups[k]
@@ -1187,6 +1207,21 @@ func ItemAreas(t *layout.Tree, opt Options) []ItemArea {
 		out = append(out, a)
 	}
 	return out
+}
+
+// plain reports whether an item is a box without anything to paint, as most
+// boxes are that are there for the layout. (It may say no for one.)
+func (p *painter) plain(it *layout.DisplayItem) bool {
+	b := it.Box
+	if it.Kind != layout.ItemBox || b == p.tree.Root || b == p.canvasBox {
+		return false
+	}
+	st := b.Style
+	if hasBackground(st) || b.Border != [4]float64{} || st.BorderImage != nil || len(st.BoxShadow) > 0 ||
+		st.NativeAppearance || st.ColumnRule.Width > 0 && st.ColumnRule.Style > layout.BorderHidden || b.BehindCell() != [4]*layout.Box{} {
+		return false
+	}
+	return b.Node == nil || p.opt.Highlight.CaretIn(b.Node, it.Frag) == nil && p.opt.Highlight.Span(b.Node, it.Frag) == nil
 }
 
 // BackdropArea is where a backdrop-filter filters what is painted below it.

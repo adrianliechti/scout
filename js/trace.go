@@ -21,7 +21,7 @@ var (
 )
 
 func (r *Runtime) traceSummary(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindUndefined:
 		return "undefined"
 	case KindNull:
@@ -32,7 +32,7 @@ func (r *Runtime) traceSummary(v Value) string {
 		}
 		return "false"
 	case KindNumber:
-		return strconv.FormatFloat(v.n, 'g', -1, 64)
+		return strconv.FormatFloat(v.num(), 'g', -1, 64)
 	case KindString:
 		s := v.str().String()
 		if len(s) > 120 {
@@ -41,10 +41,10 @@ func (r *Runtime) traceSummary(v Value) string {
 		return strconv.Quote(s)
 	case KindObject:
 		o := v.obj()
-		if _, ok := o.internal.(*closure); ok {
+		if o.closure() != nil {
 			return "fn:" + r.functionNameOf(o)
 		}
-		if _, ok := o.internal.(*nativeFunc); ok {
+		if _, ok := o.internal().(*nativeFunc); ok {
 			return "native:" + r.functionNameOf(o)
 		}
 		if o.class == classArray {
@@ -53,11 +53,11 @@ func (r *Runtime) traceSummary(v Value) string {
 				var sb strings.Builder
 				ok := true
 				for _, e := range o.arr[:n] {
-					if e.k != KindNumber || e.n < 9 || e.n > 126 || e.n != float64(int(e.n)) {
+					if !e.IsNumber() || e.num() < 9 || e.num() > 126 || e.num() != float64(int(e.num())) {
 						ok = false
 						break
 					}
-					sb.WriteByte(byte(e.n))
+					sb.WriteByte(byte(e.num()))
 				}
 				if ok && n > 3 {
 					t := sb.String()
@@ -77,7 +77,7 @@ func (r *Runtime) traceSummary(v Value) string {
 		}
 		return "[" + o.ConstructorName() + "]"
 	}
-	return "kind" + strconv.Itoa(int(v.k))
+	return "kind" + strconv.Itoa(int(v.Kind()))
 }
 
 func (r *Runtime) traceHost(o *Object) bool {
@@ -87,7 +87,7 @@ func (r *Runtime) traceHost(o *Object) bool {
 		}
 		return false
 	}
-	return o == r.global || o.hclass != nil || o.exotic != nil && o.class != classArray || o.ConstructorName() == "Window"
+	return o == r.global || o.hclass() != nil || o.isExotic() && o.class != classArray || o.ConstructorName() == "Window"
 }
 
 func (r *Runtime) traceName(o *Object) string {
@@ -128,7 +128,7 @@ func (r *Runtime) traceNative(f *Object, this Value, args []Value, v Value) {
 	var b strings.Builder
 	b.WriteString(tag)
 	b.WriteString("call ")
-	if this.k == KindObject {
+	if this.IsObject() {
 		b.WriteString(this.obj().ConstructorName())
 		b.WriteByte('.')
 	}

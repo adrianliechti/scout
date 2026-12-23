@@ -227,7 +227,7 @@ func (r *Runtime) link(m *moduleRecord) {
 // the module is evaluated.
 func (r *Runtime) initModuleEnvironment(m *moduleRecord) {
 	fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-	fr := r.newFrame(fnObj, fnObj.internal.(*closure), Bool(true), nil, nil)
+	fr := r.newFrame(fnObj, fnObj.closure(), Bool(true), nil, nil)
 	fr.module = m
 	if m.code.isAsync {
 		r.startCoroutine(fr)
@@ -355,7 +355,7 @@ func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
 	}
 	run := func() Value {
 		fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-		c := fnObj.internal.(*closure)
+		c := fnObj.closure()
 		fr := r.newFrame(fnObj, c, Undefined, nil, nil)
 		fr.module = m
 		if m.code.isAsync {
@@ -398,7 +398,7 @@ func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
 			fail(exc.val)
 			return
 		}
-		if res.k == KindObject && promiseOf(res.obj()) != nil {
+		if res.IsObject() && promiseOf(res.obj()) != nil {
 			r.performPromiseThenNative(res.obj(), func(Value) Value {
 				m.status = modEvaluated
 				cap.doResolve(r, Undefined)
@@ -475,17 +475,17 @@ func (r *Runtime) dynamicImport(fr *frame, specifier, options Value) Value {
 // importType validates the options of import(specifier, options)
 // (EvaluateImportCall) and returns the type attribute.
 func (r *Runtime) importType(options Value) string {
-	if options.k == KindUndefined {
+	if options.IsUndefined() {
 		return ""
 	}
-	if options.k != KindObject {
+	if !options.IsObject() {
 		panic(r.newTypeError("the second argument of import() must be an object"))
 	}
 	with := r.get(options.obj(), r.atoms.internGo("with"), options)
-	if with.k == KindUndefined {
+	if with.IsUndefined() {
 		return ""
 	}
-	if with.k != KindObject {
+	if !with.IsObject() {
 		panic(r.newTypeError("the 'with' option of import() must be an object"))
 	}
 	typ := ""
@@ -498,7 +498,7 @@ func (r *Runtime) importType(options Value) string {
 			continue
 		}
 		v := r.get(o, k, with)
-		if v.k != KindString {
+		if !v.IsString() {
 			panic(r.newTypeError("import attribute values must be strings"))
 		}
 		if r.atoms.goString(k) == "type" {
@@ -555,7 +555,7 @@ func (r *Runtime) moduleNamespace(m *moduleRecord) *Object {
 	names := r.exportedNames(m, map[*moduleRecord]bool{})
 	sort.Slice(names, func(i, j int) bool { return utf16Less(names[i], names[j]) })
 	nd := &nsData{m: m, cells: map[Atom]*Cell{}}
-	o := &Object{shape: r.rootShape, class: classModuleNS, internal: nd, exotic: nsExotic{}}
+	o := newExtObject(Object{shape: r.exoticRoot, class: classModuleNS}, objExt{internal: nd, exotic: nsExotic{}})
 	r.addProp(o, symToStringTag, StringValue("Module"), 0)
 	m.namespace = o // before resolving: export * as ns from itself
 	for _, n := range names {
@@ -586,9 +586,9 @@ func utf16Less(a, b string) bool {
 }
 
 func (nsExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	if c, ok := nd.cells[key]; ok {
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			panic(r.newReferenceError("Cannot access '%s' before initialization", r.atoms.goString(key)))
 		}
 		return dataDesc(c.v, propWritable|propEnumerable), true
@@ -597,7 +597,7 @@ func (nsExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescrip
 }
 
 func (e nsExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *PropertyDescriptor) bool {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	if _, ok := nd.cells[key]; !ok {
 		if r.atoms.isSymbol(key) {
 			return r.ordinaryDefineOwnProperty(o, key, d)
@@ -615,7 +615,7 @@ func (e nsExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Property
 }
 
 func (nsExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	if _, ok := nd.cells[key]; ok {
 		return true
 	}
@@ -623,9 +623,9 @@ func (nsExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
 }
 
 func (nsExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	if c, ok := nd.cells[key]; ok {
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			panic(r.newReferenceError("Cannot access '%s' before initialization", r.atoms.goString(key)))
 		}
 		return c.v
@@ -639,7 +639,7 @@ func (nsExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 func (nsExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool { return false }
 
 func (nsExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	if _, ok := nd.cells[key]; ok {
 		return false
 	}
@@ -650,7 +650,7 @@ func (nsExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
 }
 
 func (nsExotic) ownKeys(r *Runtime, o *Object) []Atom {
-	nd := o.internal.(*nsData)
+	nd := o.internal().(*nsData)
 	keys := append([]Atom(nil), nd.atoms...)
 	return append(keys, symToStringTag)
 }

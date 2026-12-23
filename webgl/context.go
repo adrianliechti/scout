@@ -120,6 +120,7 @@ type Context struct {
 
 	// scratch for draws
 	draw     Draw
+	last     lastDraw
 	inputs   vertexInputs
 	textures []TextureUse
 	blocks   []BufferRange
@@ -250,6 +251,7 @@ func (c *Context) GetError() uint32 {
 // Lose loses the context, as WEBGL_lose_context does; Restore starts it
 // anew.
 func (c *Context) Lose() {
+	c.last = lastDraw{}
 	if !c.lost {
 		c.lost = true
 		c.errors = append(c.errors[:0], gl.CONTEXT_LOST_WEBGL)
@@ -259,6 +261,7 @@ func (c *Context) Lose() {
 func (c *Context) Lost() bool { return c.lost }
 
 func (c *Context) Restore() {
+	c.last = lastDraw{}
 	c.lost = false
 	c.errors = nil
 	c.exts = map[string]bool{}
@@ -278,7 +281,7 @@ func (c *Context) Restore() {
 }
 
 // Close gives back what the driver holds.
-func (c *Context) Close() { c.lost = true; c.drv.Close() }
+func (c *Context) Close() { c.last, c.lost = lastDraw{}, true; c.drv.Close() }
 
 // own checks an object an operation needs: not nil, of this context and
 // not deleted.

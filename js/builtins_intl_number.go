@@ -31,7 +31,7 @@ func (r *Runtime) numberingSystemOption(opts *Object, service string) string {
 // calendar, collation): "" for undefined.
 func (r *Runtime) typeOption(opts *Object, name string) string {
 	v := r.optGet(opts, name)
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return ""
 	}
 	s := r.toString(v).String()
@@ -63,8 +63,8 @@ func (r *Runtime) digitOptions(o *intl.NumberOptions, opts *Object, mnfdDefault,
 	if inc != 1 {
 		mxfdDefault = mnfdDefault
 	}
-	hasSd := mnsd.k != KindUndefined || mxsd.k != KindUndefined
-	hasFd := mnfd.k != KindUndefined || mxfd.k != KindUndefined
+	hasSd := !mnsd.IsUndefined() || !mxsd.IsUndefined()
+	hasFd := !mnfd.IsUndefined() || !mxfd.IsUndefined()
 	needSd, needFd := true, true
 	if priority == "auto" {
 		needSd = hasSd
@@ -160,7 +160,7 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 	// SetNumberFormatUnitOptions
 	o.Style = r.getStringOption(opts, "style", svc, []string{"decimal", "percent", "currency", "unit"}, "decimal")
 	cur := r.optGet(opts, "currency")
-	if cur.k != KindUndefined {
+	if !cur.IsUndefined() {
 		c := r.toString(cur).String()
 		if !isWellFormedCurrency(c) {
 			panic(r.newRangeError("Invalid currency code : %s", c))
@@ -170,7 +170,7 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 	o.CurrencyDisplay = r.getStringOption(opts, "currencyDisplay", svc, []string{"code", "symbol", "narrowSymbol", "name"}, "symbol")
 	o.CurrencySign = r.getStringOption(opts, "currencySign", svc, []string{"standard", "accounting"}, "standard")
 	unit := r.optGet(opts, "unit")
-	if unit.k != KindUndefined {
+	if !unit.IsUndefined() {
 		u := r.toString(unit).String()
 		if !isWellFormedUnit(u) {
 			panic(r.newRangeError("Invalid unit argument for Intl.NumberFormat() '%s'", u))
@@ -203,7 +203,7 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 	o.SignDisplay = r.getStringOption(opts, "signDisplay", svc, []string{"auto", "never", "always", "exceptZero", "negative"}, "auto")
 	nf.f = intl.NewNumberFormatter(res.Data, nf.locale, *o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().numberFormatProto, classObject)
-	obj.internal = nf
+	obj.extend().internal = nf
 	return obj
 }
 
@@ -212,9 +212,9 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 func (r *Runtime) groupingOption(opts *Object, def string) string {
 	v := r.optGet(opts, "useGrouping")
 	switch {
-	case v.k == KindUndefined:
+	case v.IsUndefined():
 		return def
-	case v.k == KindBool && v.n != 0:
+	case v.n == kindTrue:
 		return "always"
 	case !toBoolean(v):
 		return "false"
@@ -232,7 +232,7 @@ func (r *Runtime) groupingOption(opts *Object, def string) string {
 // toIntlMathValue implements ToIntlMathematicalValue.
 func (r *Runtime) toIntlMathValue(v Value) intl.Decimal {
 	p := r.toPrimitive(v, hintNumber)
-	switch p.k {
+	switch p.Kind() {
 	case KindBigInt:
 		return intl.FromInt(p.big().String())
 	case KindString:
@@ -308,10 +308,10 @@ func (r *Runtime) initNumberFormat(ns *Object) {
 		})
 	}, nil)
 	rangeArgs := func(r *Runtime, args []Value, method string) (intl.Decimal, intl.Decimal) {
-		if arg(args, 0).k == KindUndefined {
+		if arg(args, 0).IsUndefined() {
 			panic(r.newTypeError("Invalid start : undefined"))
 		}
-		if arg(args, 1).k == KindUndefined {
+		if arg(args, 1).IsUndefined() {
 			panic(r.newTypeError("Invalid end : undefined"))
 		}
 		a, b := r.toIntlMathValue(arg(args, 0)), r.toIntlMathValue(arg(args, 1))
@@ -342,13 +342,13 @@ func (r *Runtime) initNumberFormat(ns *Object) {
 // numberToLocaleString implements Number.prototype.toLocaleString and
 // BigInt.prototype.toLocaleString.
 func (r *Runtime) numberToLocaleString(d intl.Decimal, locales, options Value) Value {
-	if locales.k == KindUndefined && options.k == KindUndefined {
+	if locales.IsUndefined() && options.IsUndefined() {
 		if f := r.defaultNumberFormatter(); f != nil {
 			return StringValue(f.FormatString(d))
 		}
 	}
 	r.need(lazyIntl)
-	nf := r.newNumberFormat(locales, options, nil).internal.(*intlNumberFormat)
+	nf := r.newNumberFormat(locales, options, nil).internal().(*intlNumberFormat)
 	return StringValue(nf.f.FormatString(d))
 }
 
@@ -400,7 +400,7 @@ func (r *Runtime) initPluralRules(ns *Object) {
 		pr.f = intl.NewNumberFormatter(res.Data, pr.locale, pr.o)
 		pr.rules = intl.Plurals(pr.locale, pr.ordinal)
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().pluralRulesProto, classObject)
-		o.internal = pr
+		o.extend().internal = pr
 		return objVal(o)
 	}, nil)
 	ir.pluralRulesProto = p
@@ -434,10 +434,10 @@ func (r *Runtime) initPluralRules(ns *Object) {
 	})
 	r.defineFunc(p, "selectRange", 2, func(r *Runtime, this Value, args []Value) Value {
 		pr := thisIntl[intlPluralRules](r, this, "Intl.PluralRules.prototype.selectRange")
-		if arg(args, 0).k == KindUndefined {
+		if arg(args, 0).IsUndefined() {
 			panic(r.newTypeError("Invalid startRange : undefined"))
 		}
-		if arg(args, 1).k == KindUndefined {
+		if arg(args, 1).IsUndefined() {
 			panic(r.newTypeError("Invalid endRange : undefined"))
 		}
 		a, b := r.toNumber(arg(args, 0)), r.toNumber(arg(args, 1))

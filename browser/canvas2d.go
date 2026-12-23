@@ -246,6 +246,15 @@ func (s *cvSurface) u8() *image.RGBA {
 	return s.img
 }
 
+// displayLater is display for the painter of a window that waits for the GPU
+// itself (glContext.showLater), or nil.
+func (s *cvSurface) displayLater() *glReading {
+	if s.gl == nil || s.float || !sameSpace(s.cs, spSRGB) {
+		return nil
+	}
+	return s.gl.showLater()
+}
+
 // display returns the surface's pixels as 8-bit sRGB, for painting.
 func (s *cvSurface) display() *image.RGBA {
 	if !s.allocated() {

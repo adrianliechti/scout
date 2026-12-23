@@ -8,11 +8,11 @@ import (
 // Symbol (§20.4)
 
 func (r *Runtime) thisSymbolValue(v Value, method string) *Symbol {
-	if v.k == KindSymbol {
+	if v.IsSymbol() {
 		return v.sym()
 	}
-	if v.k == KindObject && v.obj().class == classSymbol {
-		if s, ok := v.obj().internal.(Value); ok {
+	if v.IsObject() && v.obj().class == classSymbol {
+		if s, ok := v.obj().internal().(Value); ok {
 			return s.sym()
 		}
 	}
@@ -27,7 +27,7 @@ func (r *Runtime) initSymbol() {
 	r.symbolProto = proto
 	ctor := r.newNativeCtor("Symbol", 0, func(r *Runtime, this Value, args []Value) Value {
 		var desc *String
-		if d := arg(args, 0); d.k != KindUndefined {
+		if d := arg(args, 0); !d.IsUndefined() {
 			desc = r.toString(d)
 		}
 		return symVal(r.atoms.newSymbol(desc))
@@ -60,7 +60,7 @@ func (r *Runtime) initSymbol() {
 	})
 	r.defineFunc(ctor, "keyFor", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		if v.k != KindSymbol {
+		if !v.IsSymbol() {
 			panic(r.newTypeError("%s is not a symbol", r.noSideEffectsToString(v)))
 		}
 		if v.sym().key != nil {
@@ -92,24 +92,24 @@ func (r *Runtime) initSymbol() {
 // Boolean (§20.3)
 
 func (r *Runtime) thisBooleanValue(v Value, method string) bool {
-	if v.k == KindBool {
-		return v.n != 0
+	if v.IsBool() {
+		return v.n == kindTrue
 	}
-	if v.k == KindObject && v.obj().class == classBoolean {
-		return v.obj().internal.(Value).n != 0
+	if v.IsObject() && v.obj().class == classBoolean {
+		return v.obj().internal().(Value).n == kindTrue
 	}
 	panic(r.newTypeError("Boolean.prototype.%s requires that 'this' be a Boolean", method))
 }
 
 func (r *Runtime) initBoolean() {
 	proto := r.newObjectProto(r.objectProto, classBoolean)
-	proto.internal = False
+	proto.extend().internal = False
 	r.booleanProto = proto
 	ctor := r.newNativeCtor("Boolean", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(toBoolean(arg(args, 0)))
 	}, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.booleanProto, classBoolean)
-		o.internal = Bool(toBoolean(arg(args, 0)))
+		o.extend().internal = Bool(toBoolean(arg(args, 0)))
 		return objVal(o)
 	}, proto)
 	r.setOwn(r.global, atomBoolean, objVal(ctor), propHidden)
@@ -163,14 +163,14 @@ func (r *Runtime) initErrors() {
 				r.addProp(o, atomError2, arg(args, 0), propHidden)
 				r.addProp(o, atomSuppressed, arg(args, 1), propHidden)
 			}
-			if m := arg(args, msgIdx); m.k != KindUndefined {
+			if m := arg(args, msgIdx); !m.IsUndefined() {
 				msg := r.toString(m)
 				if kind == errType {
 					msg = r.illegalConstructorMessage(msg)
 				}
 				r.addProp(o, atomMessage, strVal(msg), propHidden)
 			}
-			if opts := arg(args, msgIdx+1); opts.k == KindObject && r.hasProperty(opts.obj(), atomCause) {
+			if opts := arg(args, msgIdx+1); opts.IsObject() && r.hasProperty(opts.obj(), atomCause) {
 				r.addProp(o, atomCause, r.get(opts.obj(), atomCause, opts), propHidden)
 			}
 			if kind == errAggregate {
@@ -198,18 +198,18 @@ func (r *Runtime) initErrors() {
 	}
 	ep := r.errorProto
 	r.errorProtoToString = r.defineFunc(ep, "toString", 0, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Error.prototype.toString called on non-object"))
 		}
 		o := this.obj()
 		name := r.get(o, atomName, this)
 		ns := asciiString("Error")
-		if name.k != KindUndefined {
+		if !name.IsUndefined() {
 			ns = r.toString(name)
 		}
 		msg := r.get(o, atomMessage, this)
 		ms := emptyString
-		if msg.k != KindUndefined {
+		if !msg.IsUndefined() {
 			ms = r.toString(msg)
 		}
 		if ns.Len() == 0 {
@@ -224,11 +224,11 @@ func (r *Runtime) initErrors() {
 	r.setOwn(ec, atomStackTraceLimit, Int(10), propDefault)
 	r.defineFunc(ec, "captureStackTrace", 2, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k != KindObject {
+		if !o.IsObject() {
 			panic(r.newTypeError("Error.captureStackTrace: argument is not an object"))
 		}
 		var filter *Object
-		if f := arg(args, 1); f.k == KindObject && f.obj().flags&objCallable != 0 {
+		if f := arg(args, 1); f.IsObject() && f.obj().flags&objCallable != 0 {
 			filter = f.obj()
 		}
 		// skip captureStackTrace itself
@@ -241,7 +241,7 @@ func (r *Runtime) initErrors() {
 	})
 	r.defineFunc(ec, "isError", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindObject && v.obj().class == classError)
+		return Bool(v.IsObject() && v.obj().class == classError)
 	})
 	r.initCallSite()
 }
@@ -254,8 +254,8 @@ func (r *Runtime) initCallSite() {
 	r.callSiteProto = p
 	get := func(name string, fn func(cs *callSiteInfo) Value) {
 		r.defineFunc(p, name, 0, func(r *Runtime, this Value, args []Value) Value {
-			if this.k == KindObject {
-				if cs, ok := this.obj().internal.(*callSiteInfo); ok {
+			if this.IsObject() {
+				if cs, ok := this.obj().internal().(*callSiteInfo); ok {
 					return fn(cs)
 				}
 			}
@@ -342,7 +342,7 @@ func (r *Runtime) initCallSite() {
 func (r *Runtime) newCallSite(cs callSiteInfo) *Object {
 	o := r.newObjectProto(r.callSiteProto, classObject)
 	c := cs
-	o.internal = &c
+	o.extend().internal = &c
 	return o
 }
 

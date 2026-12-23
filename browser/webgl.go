@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 	"weak"
@@ -112,10 +113,15 @@ type glContext struct {
 	space, unpackSpace string
 	calls              [4]glCall // one for each call in progress, usually one
 	depth              int
-	watched            bool  // something paints the canvas
-	restorable         bool  // lost by loseContext()
-	broken             bool  // the driver failed
-	used               int64 // when it was used last, by the agent's clock
+	watched            bool // something paints the canvas
+	// reading is what the canvas shows, until surface.img has it; lent is the
+	// image that a window has from the last one
+	reading    *glReading
+	lent       *image.RGBA
+	images     []*image.RGBA
+	restorable bool  // lost by loseContext()
+	broken     bool  // the driver failed
+	used       int64 // when it was used last, by the agent's clock
 }
 
 type glExtension struct {
@@ -220,6 +226,7 @@ func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attribut
 		c.onDispose = append(c.onDispose, func() {
 			c.glAgent().each(func(g *glContext) {
 				if g.c == c {
+					g.settle()
 					g.Close()
 				}
 			})
@@ -266,6 +273,9 @@ func (g *glContext) endFrame() {
 	g.surface.changed()
 	if n := g.surface.node; g.c.isConnected(n) { // (others aren't shown, and keep what they have)
 		g.EndFrame()
+		if g.watched {
+			g.Start()
+		}
 	} else {
 		g.Unchanged()
 	}
@@ -276,6 +286,7 @@ func (g *glContext) endFrame() {
 func (g *glContext) show() (img *image.RGBA) {
 	s := g.surface
 	g.watched = true
+	g.settle()
 	if s.img == nil || g.Dirty() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -283,14 +294,92 @@ func (g *glContext) show() (img *image.RGBA) {
 				img = s.img
 			}
 		}()
-		w, h := g.Size()
-		if s.img == nil || s.img.Rect.Dx() != w || s.img.Rect.Dy() != h {
-			s.img = image.NewRGBA(image.Rect(0, 0, w, h))
+		if w, h := g.Size(); s.img == nil || s.img == g.lent || s.img.Rect.Dx() != w || s.img.Rect.Dy() != h {
+			s.img = g.spare()
 		}
 		g.Present(s.img.Pix)
-		g.toPremultiplied(s.img)
+		if g.unmultiplied() {
+			toPremultiplied(s.img)
+		}
 	}
 	return s.img
+}
+
+// A glReading is what a canvas shows on its way from the GPU. Whoever needs
+// it finishes it, on any goroutine.
+type glReading struct {
+	img         *image.RGBA
+	once        sync.Once
+	wait        func(pix []byte) error
+	premultiply bool
+}
+
+func (r *glReading) finish() {
+	r.once.Do(func() {
+		// (the driver tells the page about a failure, as it waits for the
+		// same later)
+		if r.wait(r.img.Pix) == nil && r.premultiply {
+			toPremultiplied(r.img)
+		}
+		r.wait = nil
+	})
+}
+
+// showLater is show for the painter of a window, which waits for the GPU in
+// the page's stead. It has the image until the next reading. nil: the driver
+// can't do that, or there is nothing new to read.
+func (g *glContext) showLater() (r *glReading) {
+	g.watched = true
+	defer func() {
+		if e := recover(); e != nil {
+			g.failed(e)
+			r = nil
+		}
+	}()
+	g.settle()
+	if !g.Dirty() {
+		return nil
+	}
+	wait := g.PresentLater()
+	if wait == nil {
+		return nil
+	}
+	r = &glReading{img: g.spare(), wait: wait, premultiply: g.unmultiplied()}
+	g.reading, g.lent = r, r.img
+	return r
+}
+
+// settle waits for the reading there is.
+func (g *glContext) settle() {
+	if r := g.reading; r != nil {
+		g.reading = nil
+		r.finish()
+		g.surface.img = r.img
+	}
+}
+
+// spare returns an image for what the canvas shows, other than the one it
+// has and the one that a window may be taking.
+func (g *glContext) spare() *image.RGBA {
+	w, h := g.Size()
+	keep := g.images[:0]
+	var out *image.RGBA
+	for _, im := range g.images {
+		if im.Rect.Dx() != w || im.Rect.Dy() != h {
+			continue
+		}
+		keep = append(keep, im)
+		if im != g.surface.img && im != g.lent {
+			out = im
+		}
+	}
+	clear(g.images[len(keep):])
+	g.images = keep
+	if out == nil {
+		out = image.NewRGBA(image.Rect(0, 0, w, h))
+		g.images = append(g.images, out)
+	}
+	return out
 }
 
 // glows tells whether colors are greater than their alpha.
@@ -311,16 +400,17 @@ func (g *glContext) read() *image.RGBA {
 		defer g.guard()
 		g.Pixels(img.Pix)
 	}()
-	g.toPremultiplied(img)
+	if g.unmultiplied() {
+		toPremultiplied(img)
+	}
 	return img
 }
 
-// toPremultiplied makes the pixels of a context whose colors aren't
-// multiplied with alpha what canvases have.
-func (g *glContext) toPremultiplied(img *image.RGBA) {
-	if g.Attrs.PremultipliedAlpha || !g.Attrs.Alpha {
-		return
-	}
+// unmultiplied tells whether the context's colors aren't multiplied with
+// alpha, as those of canvases are.
+func (g *glContext) unmultiplied() bool { return !g.Attrs.PremultipliedAlpha && g.Attrs.Alpha }
+
+func toPremultiplied(img *image.RGBA) {
 	for p := img.Pix; len(p) >= 4; p = p[4:] {
 		if a := uint32(p[3]); a != 255 {
 			p[0] = uint8((uint32(p[0])*a + 127) / 255)
@@ -390,20 +480,21 @@ func (c *Context) glMembers(iface string) js.Value {
 			}
 			return g, err
 		}
-		components := map[string]int{"uniform1f": 1, "uniform2f": 2, "uniform3f": 3, "uniform4f": 4}
 		for name, f := range glFunctions() {
-			base, vector := strings.CutSuffix(name, "v")
-			n := components[base]
-			_ = out.Set(name, vm.NewFunction(name, f.args, func(call *js.Call) (js.Value, error) {
+			fn := vm.NewFunction(name, f.args, func(call *js.Call) (js.Value, error) {
 				g, err := this(call)
 				if err != nil {
 					return js.Undefined, err
 				}
-				if n != 0 && call.Len() == f.args && g.floatUniform(call, name, n, vector) {
-					return js.Undefined, nil
-				}
 				return g.run(call, name, iface, &f)
-			}).Value())
+			})
+			if fast := glFastFunction(name); fast != nil {
+				fn.SetFast(func(this js.Value, args []js.Value) bool {
+					g, ok := js.HostOf[*glContext](this, glContextClass)
+					return ok && g.name == iface && len(args) == f.args && fast(g, args)
+				})
+			}
+			_ = out.Set(name, fn.Value())
 		}
 		get := func(name string, f func(g *glContext) js.Value) js.Func {
 			return func(call *js.Call) (js.Value, error) {
@@ -490,33 +581,84 @@ func (c *Context) glMembers(iface string) js.Value {
 	return out.Value()
 }
 
-// Plain numbers and Float32Arrays need no conversions that can call back
-// into script. Avoid setting up a glCall for these frequent uniform writes.
-// Context.Uniform still checks the program, location, type and array length.
-func (g *glContext) floatUniform(call *js.Call, name string, n int, vector bool) bool {
-	l, ok := js.HostOf[*webgl.UniformLocation](call.Arg(0), glObjectClass)
-	if !ok {
-		return false
-	}
-	var bits [4]uint32
-	v := bits[:n]
-	if vector {
-		v, ok = glTypedList(call.Object(1), "Float32Array")
-		if !ok {
-			return false
-		}
-	} else {
-		for i := range n {
-			x := call.Arg(i + 1)
-			if !x.IsNumber() {
+// glFastFunction returns the usual case of the functions that pages call for
+// every object they draw (nil: it has none): with arguments that need no
+// conversion, which could call back into script, and without anything to
+// complain about. They return whether it is that, see js.FastFunc.
+func glFastFunction(name string) func(g *glContext, args []js.Value) bool {
+	floats := func(n int) func(g *glContext, args []js.Value) bool {
+		return func(g *glContext, args []js.Value) bool {
+			l, ok := js.HostOf[*webgl.UniformLocation](args[0], glObjectClass)
+			if !ok {
 				return false
 			}
-			v[i] = math.Float32bits(float32(x.Float()))
+			var bits [4]uint32
+			for i, x := range args[1:] {
+				if !x.IsNumber() {
+					return false
+				}
+				bits[i&3] = math.Float32bits(float32(x.Float()))
+			}
+			return g.SetFloats(l, 1, n, bits[:n])
 		}
 	}
-	g.Call = name
-	g.Uniform(l, gl.FLOAT, n, v, vector)
-	return true
+	list := func(cols, rows int) func(g *glContext, args []js.Value) bool {
+		return func(g *glContext, args []js.Value) bool {
+			l, ok := js.HostOf[*webgl.UniformLocation](args[0], glObjectClass)
+			o := args[len(args)-1].Object()
+			if !ok || o == nil || len(args) == 3 && (!args[1].IsBool() || args[1].Truthy()) { // (transpose)
+				return false
+			}
+			v, ok := o.Float32Bits()
+			return ok && g.SetFloats(l, cols, rows, v)
+		}
+	}
+	draw := func(elements bool) func(g *glContext, args []js.Value) bool {
+		return func(g *glContext, args []js.Value) bool {
+			var a [4]float64
+			for i, x := range args {
+				if !x.IsNumber() {
+					return false
+				}
+				a[i&3] = x.Float()
+			}
+			return g.drawAgain(elements, a)
+		}
+	}
+	switch name {
+	case "uniform1f":
+		return floats(1)
+	case "uniform2f":
+		return floats(2)
+	case "uniform3f":
+		return floats(3)
+	case "uniform4f":
+		return floats(4)
+	case "uniform1fv":
+		return list(1, 1)
+	case "uniform2fv":
+		return list(1, 2)
+	case "uniform3fv":
+		return list(1, 3)
+	case "uniform4fv":
+		return list(1, 4)
+	case "uniformMatrix2fv":
+		return list(2, 2)
+	case "uniformMatrix3fv":
+		return list(3, 3)
+	case "uniformMatrix4fv":
+		return list(4, 4)
+	case "drawElements":
+		return draw(true)
+	case "drawArrays":
+		return draw(false)
+	}
+	return nil
+}
+
+func (g *glContext) drawAgain(elements bool, args [4]float64) bool {
+	defer g.guard()
+	return g.DrawAgain(elements, args)
 }
 
 // run calls a function of the context.
@@ -536,7 +678,7 @@ func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.
 	}
 	g.depth++
 	*k = glCall{g, call, name, iface}
-	g.Call = name
+	g.Begin(name)
 	defer k.done(&err)
 	if r := f.run(k); r != nil {
 		return g.value(r), nil
@@ -545,6 +687,7 @@ func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.
 }
 
 func (k *glCall) done(err *error) {
+	k.End()
 	k.depth--
 	k.call = nil
 	switch r := recover().(type) {

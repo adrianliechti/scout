@@ -16,10 +16,9 @@ type Module struct {
 	Exports []Export
 	Customs []Custom
 
-	types   []FuncType
-	typeIDs []uint32 // the process-wide id of each type
+	types   []*typeDef
 	funcs   []uint32 // the type index of every function, imported ones first
-	tables  []TableType
+	tables  []tableDef
 	mems    []Limits
 	globals []globalDef // imported ones first, with no init
 	tags    []uint32    // type indexes, imported ones first
@@ -34,8 +33,7 @@ type Module struct {
 	dataCount    uint32
 
 	code []*funcCode // the compiled functions the module defines
-	// nativeErr is why the functions are not compiled to machine code
-	nativeErr error
+	nc   *nativeCode // and their machine code; nil if they are interpreted
 }
 
 type globalDef struct {
@@ -43,14 +41,22 @@ type globalDef struct {
 	init constExpr
 }
 
+type tableDef struct {
+	TableType
+	init constExpr // of its elements, nil for null
+}
+
 // A constExpr is a constant expression, kept as its instructions.
 type constExpr []constOp
 
 type constOp struct {
-	op  byte // 0x41..0x44, 0x23 global.get, 0xd0 ref.null, 0xd2 ref.func, 0x6a..0x6c, 0x7c..0x7e, 0xfd v128.const
+	op  uint16 // 0x41..0x44, 0x23 global.get, 0xd0 ref.null, 0xd2 ref.func, 0x6a..0x6c, 0x7c..0x7e, 0xfd v128.const, constGC+...
 	val uint64
-	hi  uint64 // v128.const
+	hi  uint64 // v128.const, array.new_fixed's length
 }
+
+// constGC is where the instructions of prefix 0xfb are among a constOp's.
+const constGC = 0xfb00
 
 const (
 	segActive = iota
@@ -86,6 +92,10 @@ type decoder struct {
 	b   []byte
 	p   int
 	err *CompileError
+	// The module's types, by index, and how many more those of the group
+	// that is read make: a reference to one of those is recursiveRef.
+	types []*typeDef
+	group int
 }
 
 func (d *decoder) fail(format string, args ...any) {
@@ -208,29 +218,175 @@ func (d *decoder) count(min int) int {
 }
 
 func (d *decoder) valType() ValType {
-	t := ValType(d.byte())
-	switch t {
-	case I32, I64, F32, F64, V128, FuncRef, ExternRef, ExnRef:
+	at := d.p
+	switch t := ValType(d.byte()); t {
+	case I32, I64, F32, F64, V128:
 		return t
-	}
-	if d.err == nil {
-		d.p--
-		d.fail("malformed value type 0x%02x", byte(t))
+	default:
+		d.p = min(at, len(d.b))
+		if r := d.refTypeOr0(); r != 0 {
+			return r
+		}
+		if d.err == nil {
+			d.p = at
+			d.fail("malformed value type 0x%02x", byte(t))
+		}
 	}
 	return 0
 }
 
 func (d *decoder) refType() ValType {
-	t := ValType(d.byte())
-	switch t {
-	case FuncRef, ExternRef, ExnRef:
-		return t
+	at := d.p
+	t := d.refTypeOr0()
+	if t == 0 && d.err == nil {
+		b := d.b[at]
+		d.p = at
+		d.fail("malformed reference type 0x%02x", b)
 	}
-	if d.err == nil {
-		d.p--
-		d.fail("malformed reference type 0x%02x", byte(t))
+	return t
+}
+
+// refTypeOr0 reads a reference type: 0 if there is none.
+func (d *decoder) refTypeOr0() ValType {
+	b := ValType(d.byte())
+	switch {
+	case b >= ExnRef && b <= NullExnRef:
+		return b
+	case b == 0x63:
+		return d.heapType()
+	case b == 0x64:
+		return d.heapType().NonNull()
 	}
 	return 0
+}
+
+// heapType reads a heap type: it is the nullable reference to it.
+func (d *decoder) heapType() ValType {
+	at := d.p
+	x := d.sleb(33)
+	if d.err != nil {
+		return AnyRef
+	}
+	if x < 0 {
+		if t := ValType(x & 0x7f); x >= -64 && t >= ExnRef && t <= NullExnRef {
+			return t
+		}
+		d.p = at
+		d.fail("unknown heap type %d", x)
+		return AnyRef
+	}
+	if x < int64(len(d.types)) {
+		return refTo(d.types[x].id, true)
+	}
+	if g := x - int64(len(d.types)); g < int64(d.group) {
+		return recursiveRef | ValType(g)<<refIDShift
+	}
+	d.p = at
+	d.fail("unknown type %d", x)
+	return AnyRef
+}
+
+// typeSection reads the types, group by group.
+func (d *decoder) typeSection() {
+	for range d.count(1) {
+		n := 1
+		if !d.eof() && d.b[d.p] == 0x4e { // rec
+			d.p++
+			n = d.count(1)
+		}
+		if len(d.types)+n > maxTypes {
+			d.fail("type count %d exceeds internal limit of %d", len(d.types)+n, maxTypes)
+		}
+		d.group = n
+		group := make([]typeDef, n)
+		for i := range group {
+			d.subType(&group[i], i)
+		}
+		d.group = 0
+		if d.err != nil {
+			return
+		}
+		first, err := defineTypes(group)
+		if err != nil {
+			d.fail("%s", err)
+			return
+		}
+		for i := range group {
+			d.types = append(d.types, typeAt(first+uint32(i)))
+		}
+	}
+}
+
+// maxTypes is the most types a module may define (the JavaScript API's
+// limit).
+const maxTypes = 1000000
+
+// subType reads type i of a group.
+func (d *decoder) subType(t *typeDef, i int) {
+	t.super, t.final = -1, true
+	b := d.byte()
+	if b == 0x50 || b == 0x4f {
+		t.final = b == 0x4f
+		switch n := d.count(1); n {
+		case 0:
+		case 1:
+			x := int(d.u32())
+			switch {
+			case x < len(d.types):
+				t.super = int64(d.types[x].id)
+			case x < len(d.types)+i:
+				t.super = -2 - int64(x-len(d.types))
+			default:
+				d.fail("unknown type: type %d: invalid supertype %d", len(d.types)+i, x)
+			}
+		default:
+			d.fail("unknown type: type %d has %d supertypes", len(d.types)+i, n)
+		}
+		b = d.byte()
+	}
+	switch b {
+	case 0x60:
+		t.kind = defFunc
+		t.fn.Params = []ValType{}
+		for range d.count(1) {
+			t.fn.Params = append(t.fn.Params, d.valType())
+		}
+		for range d.count(1) {
+			t.fn.Results = append(t.fn.Results, d.valType())
+		}
+	case 0x5f:
+		t.kind = defStruct
+		n := d.count(2)
+		if n > maxFields {
+			d.fail("struct has more than %d fields", maxFields)
+			return
+		}
+		for range n {
+			t.fields = append(t.fields, d.field())
+		}
+	case 0x5e:
+		t.kind = defArray
+		t.fields = []field{d.field()}
+	default:
+		if d.err == nil {
+			d.p--
+			d.fail("invalid function type form")
+		}
+	}
+}
+
+// maxFields is the most fields a struct may have (the JavaScript API's
+// limit).
+const maxFields = 10000
+
+func (d *decoder) field() (f field) {
+	if !d.eof() && (d.b[d.p] == byte(packedI8) || d.b[d.p] == byte(packedI16)) {
+		f.typ = ValType(d.byte())
+	} else {
+		f.typ = d.valType()
+	}
+	f.mutable = d.mutability()
+	return
 }
 
 func (d *decoder) limits(memory bool) (l Limits) {
@@ -256,23 +412,23 @@ func (d *decoder) limits(memory bool) (l Limits) {
 
 func (d *decoder) globalType() (g GlobalType) {
 	g.Type = d.valType()
-	switch d.byte() {
-	case 0:
-	case 1:
-		g.Mutable = true
-	default:
-		if d.err == nil {
-			d.p--
-			d.fail("malformed mutability")
-		}
-	}
+	g.Mutable = d.mutability()
 	return
+}
+
+func (d *decoder) mutability() bool {
+	b := d.byte()
+	if b > 1 && d.err == nil {
+		d.p--
+		d.fail("malformed mutability")
+	}
+	return b == 1
 }
 
 func (d *decoder) constExpr() constExpr {
 	var e constExpr
 	for d.err == nil {
-		op := d.byte()
+		op := uint16(d.byte())
 		switch op {
 		case 0x0b:
 			return e
@@ -291,7 +447,20 @@ func (d *decoder) constExpr() constExpr {
 		case 0x23, 0xd2:
 			e = append(e, constOp{op: op, val: uint64(d.u32())})
 		case 0xd0:
-			e = append(e, constOp{op: op, val: uint64(d.refType())})
+			e = append(e, constOp{op: op, val: uint64(d.heapType())})
+		case 0xfb:
+			c := constOp{op: constGC + uint16(min(d.u32(), 0xff))}
+			switch c.op - constGC {
+			case 0, 1, 6, 7: // struct.new, struct.new_default, array.new, array.new_default
+				c.val = uint64(d.u32())
+			case 8: // array.new_fixed
+				c.val, c.hi = uint64(d.u32()), uint64(d.u32())
+			case 26, 27, 28: // any.convert_extern, extern.convert_any, ref.i31
+			default:
+				d.fail("constant expression required")
+				return nil
+			}
+			e = append(e, c)
 		case 0x6a, 0x6b, 0x6c, 0x7c, 0x7d, 0x7e:
 			e = append(e, constOp{op: op})
 		case 0xfd:
@@ -345,7 +514,7 @@ func decode(b []byte) (*Module, error) {
 			break
 		}
 		end := d.p + int(size)
-		sd := &decoder{b: b[:end], p: d.p}
+		sd := &decoder{b: b[:end], p: d.p, types: m.types}
 		if id != 0 {
 			order, ok := sectionOrder[id]
 			if !ok {
@@ -368,24 +537,8 @@ func decode(b []byte) (*Module, error) {
 				sd.p = end
 			}
 		case 1:
-			for range sd.count(3) {
-				if sd.byte() != 0x60 && sd.err == nil {
-					sd.p--
-					sd.fail("invalid function type form")
-					break
-				}
-				var t FuncType
-				for range sd.count(1) {
-					t.Params = append(t.Params, sd.valType())
-				}
-				for range sd.count(1) {
-					t.Results = append(t.Results, sd.valType())
-				}
-				if t.Params == nil {
-					t.Params = []ValType{}
-				}
-				m.types = append(m.types, t)
-			}
+			sd.typeSection()
+			m.types = sd.types
 		case 2:
 			for range sd.count(4) {
 				im := Import{Module: sd.name(), Name: sd.name()}
@@ -398,7 +551,7 @@ func decode(b []byte) (*Module, error) {
 				case KindTable:
 					im.Table.Elem = sd.refType()
 					im.Table.Limits = sd.limits(false)
-					m.tables = append(m.tables, im.Table)
+					m.tables = append(m.tables, tableDef{TableType: im.Table})
 					m.importedTables++
 				case KindMemory:
 					im.Memory = sd.limits(true)
@@ -429,9 +582,20 @@ func decode(b []byte) (*Module, error) {
 			}
 		case 4:
 			for range sd.count(2) {
-				var t TableType
+				var t tableDef
+				init := !sd.eof() && sd.b[sd.p] == 0x40
+				if init {
+					sd.p++
+					if sd.byte() != 0 && sd.err == nil {
+						sd.p--
+						sd.fail("malformed table")
+					}
+				}
 				t.Elem = sd.refType()
 				t.Limits = sd.limits(false)
+				if init {
+					t.init = sd.constExpr()
+				}
 				m.tables = append(m.tables, t)
 			}
 		case 5:
@@ -484,7 +648,7 @@ func decode(b []byte) (*Module, error) {
 					break
 				}
 				fend := sd.p + int(size)
-				fd := &decoder{b: b[:fend], p: sd.p}
+				fd := &decoder{b: b[:fend], p: sd.p, types: m.types}
 				var c codeBody
 				total := uint64(0)
 				for range fd.count(2) {
@@ -566,7 +730,11 @@ func (d *decoder) elemSeg() (s elemSeg) {
 		}
 		return
 	}
+	exprs := flags&4 != 0
 	s.typ = FuncRef
+	if !exprs {
+		s.typ = FuncRef.NonNull()
+	}
 	switch {
 	case flags&1 == 0:
 		s.mode = segActive
@@ -579,7 +747,6 @@ func (d *decoder) elemSeg() (s elemSeg) {
 	default:
 		s.mode = segDeclarative
 	}
-	exprs := flags&4 != 0
 	if flags&3 != 0 {
 		// an explicit element kind or reference type
 		if exprs {

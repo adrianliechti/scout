@@ -2,11 +2,12 @@ package js
 
 import (
 	"math"
+	"runtime"
 	"slices"
 	"unsafe"
+	"weak"
 )
 
-// propCache is a monomorphic inline cache for named property loads.
 // propCache is an inline cache for named property access. A hit requires
 // the receiver's shape to match; for properties found on the prototype
 // chain (holder != nil) the receiver's [[Prototype]] and the runtime's
@@ -21,6 +22,107 @@ type propCache struct {
 	next  *Shape
 	idx   int32
 	epoch uint32
+}
+
+// A sharedCache has what the inline caches of a runtime have been filled
+// with, by shape and key, for instructions that get objects of many shapes:
+// a propCache only has the last. There are two places for each, or lookups
+// that take turns would keep replacing each other.
+//
+// It would keep documents and whatever else its prototypes know, so each
+// collection has it go (Runtime.shared is nil then, until there is something
+// to remember again).
+type sharedCache [1 << sharedBits]sharedEntry
+
+const sharedBits = 10
+
+type sharedEntry struct {
+	propCache
+	// key is the Atom times 4 (atomLocalBit must remain, thus the 64 bits),
+	// plus sharedPut or sharedDefine for the caches of what stores a property
+	// or defines a new one.
+	key uint64
+}
+
+func sharedKey(key Atom, how uint64) uint64 { return uint64(key)<<2 | how }
+
+const (
+	sharedForIn  = 1 // without a key: what for-in finds in the prototypes (inheritsNoKeys)
+	sharedPut    = 2
+	sharedDefine = 3
+)
+
+// find returns the cache for s and key, if there is one. (Compiled code has
+// genLookup.)
+func (sc *sharedCache) find(s *Shape, key uint64) *sharedEntry {
+	i := sharedIndex(s, key)
+	if e := &sc[i]; e.shape == s && e.key == key {
+		return e
+	}
+	if e := &sc[i^1]; e.shape == s && e.key == key {
+		return e
+	}
+	return nil
+}
+
+func sharedIndex(s *Shape, key uint64) uint32 {
+	return (uint32(uintptr(unsafe.Pointer(s))>>4) ^ uint32(key)) >> 1 & (1<<sharedBits - 1)
+}
+
+// put has e in the first of its places; what was there moves to the other.
+func (sc *sharedCache) put(e sharedEntry) {
+	i := sharedIndex(e.shape, e.key)
+	if old := &sc[i]; old.shape != e.shape || old.key != e.key {
+		sc[i^1] = *old
+	}
+	sc[i] = e
+}
+
+// share remembers what c, the cache of an access to key (times 4, see
+// sharedEntry), was filled with.
+func (r *Runtime) share(c *propCache, key uint64) {
+	sc := r.shared.Load()
+	if sc == nil {
+		sc = new(sharedCache)
+		r.shared.Store(sc)
+		// Nobody has the sentinel: the next collection finds it. (Compiled
+		// code that uses the table then does so to the end undisturbed: until
+		// it returns to Go, no collection can begin that would free it.)
+		type sentinel struct{ _ *sentinel }
+		runtime.AddCleanup(new(sentinel), func(w weak.Pointer[Runtime]) {
+			if r := w.Value(); r != nil {
+				r.shared.Store(nil)
+			}
+		}, weak.Make(r))
+	}
+	sc.put(sharedEntry{propCache: *c, key: key})
+}
+
+// remember has c, the cache of an access to key (as share has it), be what
+// the access found.
+//
+// The caches of a document's code must not keep other documents that the page
+// has had, or that were in its frames. A prototype of another realm is only
+// for the shared cache.
+func (r *Runtime) remember(c *propCache, found propCache, key uint64) {
+	r.share(&found, key)
+	if r.foreign(found.proto) {
+		found = propCache{}
+	}
+	*c = found
+}
+
+// foreign says whether the prototype p, if any, is of another realm than the
+// function that runs: the Object.prototype that it ends in knows.
+func (r *Runtime) foreign(p *Object) bool {
+	if p == nil {
+		return false
+	}
+	for p.proto != nil {
+		p = p.proto
+	}
+	re, ok := p.internal().(*realm)
+	return ok && re != r.realm
 }
 
 // exec runs fr until it returns (suspended=false) or suspends at a
@@ -41,7 +143,7 @@ func (r *Runtime) exec(fr *frame) (Value, bool) {
 		exc := fr.pendingExc // (what a generator is resumed with)
 		if exc != nil {
 			fr.pendingExc = nil
-		} else if len(r.frames)-1 > base || r.jitEntry(fr) >= 0 {
+		} else if len(r.frames)-1 > base || r.jitEntry(fr) != 0 {
 			v, susp, exc = r.runJIT(base)
 		} else {
 			v, susp, exc = r.runInner(fr)
@@ -118,7 +220,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			pc++
 		case OpGetLocInt:
 			stack[sp] = regs[in.a]
-			stack[sp+1] = Value{k: KindNumber, n: float64(insts[pc].a)}
+			stack[sp+1] = Int(int64(insts[pc].a))
 			sp += 2
 			pc++
 		case OpGetLocConst:
@@ -135,24 +237,24 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			pc++
 		case OpIncLoc:
 			v := &regs[in.a]
-			if v.k == KindNumber {
-				v.n++
+			if v.IsNumber() {
+				v.setNum(v.num() + 1)
 				pc += 2
 				continue
 			}
-			if v.k == kindUninit {
+			if v.isUninit() {
 				r.throwUninit(in.b)
 			}
 			stack[sp] = *v
 			sp++
 		case OpDecLoc:
 			v := &regs[in.a]
-			if v.k == KindNumber {
-				v.n--
+			if v.IsNumber() {
+				v.setNum(v.num() - 1)
 				pc += 2
 				continue
 			}
-			if v.k == kindUninit {
+			if v.isUninit() {
 				r.throwUninit(in.b)
 			}
 			stack[sp] = *v
@@ -166,7 +268,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpSetLoc:
 			regs[in.a] = stack[sp-1]
 		case OpGetLocChk:
-			if regs[in.a].k == kindUninit {
+			if regs[in.a].isUninit() {
 				r.throwUninit(in.b)
 			}
 			stack[sp] = regs[in.a]
@@ -179,7 +281,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fr.cells[in.a].v = stack[sp]
 		case OpGetCellChk:
 			c := fr.cells[in.a]
-			if c.v.k == kindUninit {
+			if c.v.isUninit() {
 				r.throwUninit(in.b)
 			}
 			stack[sp] = c.v
@@ -192,7 +294,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fr.clo.cells[in.a].v = stack[sp]
 		case OpGetCloChk:
 			c := fr.clo.cells[in.a]
-			if c.v.k == kindUninit {
+			if c.v.isUninit() {
 				r.throwUninit(in.b)
 			}
 			stack[sp] = c.v
@@ -233,7 +335,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			stack[sp] = False
 			sp++
 		case OpInt:
-			stack[sp] = Value{k: KindNumber, n: float64(in.a)}
+			stack[sp] = Int(int64(in.a))
 			sp++
 		case OpConst:
 			stack[sp] = fr.code.consts[in.a]
@@ -253,24 +355,24 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fallthrough
 		case OpGetField:
 			obj := stack[sp-1]
-			if obj.k == KindObject {
+			if obj.IsObject() {
 				o := obj.obj()
 				c := &fr.inst.caches[in.b]
 				if o.shape == c.shape {
 					if c.holder == nil {
-						if v := o.slots[c.idx]; v.k != kindLazy {
+						if v := o.slots[c.idx]; !v.isLazy() {
 							stack[sp-1] = v
 							continue
 						}
 					} else if o.proto == c.proto && c.epoch == r.protoEpoch {
-						if v := c.holder.slots[c.idx]; v.k != kindAccessor {
+						if v := c.holder.slots[c.idx]; !v.isAccessor() {
 							stack[sp-1] = v
 							continue
 						}
 					}
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGetLocField2:
 			stack[sp] = regs[in.a]
 			sp++
@@ -279,18 +381,18 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fallthrough
 		case OpGetField2:
 			obj := stack[sp-1]
-			if obj.k == KindObject {
+			if obj.IsObject() {
 				o := obj.obj()
 				c := &fr.inst.caches[in.b]
 				if o.shape == c.shape {
 					if c.holder == nil {
-						if v := o.slots[c.idx]; v.k != kindLazy {
+						if v := o.slots[c.idx]; !v.isLazy() {
 							stack[sp] = v
 							sp++
 							continue
 						}
 					} else if o.proto == c.proto && c.epoch == r.protoEpoch {
-						if v := c.holder.slots[c.idx]; v.k != kindAccessor {
+						if v := c.holder.slots[c.idx]; !v.isAccessor() {
 							stack[sp] = v
 							sp++
 							continue
@@ -298,9 +400,9 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					}
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpPutField:
-			if obj := &stack[sp-2]; obj.k == KindObject {
+			if obj := &stack[sp-2]; obj.IsObject() {
 				o := obj.obj()
 				c := &fr.inst.caches[in.b]
 				if o.shape == c.shape && c.holder == nil && c.next == nil {
@@ -309,7 +411,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					continue
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGetLocElem:
 			stack[sp] = regs[in.a]
 			sp++
@@ -318,14 +420,18 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			fallthrough
 		case OpGetElem:
 			sp--
-			if stack[sp].k != KindNumber {
+			if !stack[sp].IsNumber() {
 				fr.inst.note(fr.code, fr.pc)
+			} else if o := &stack[sp-1]; o.IsObject() && o.obj().class == classTypedArray {
+				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
 			stack[sp-1] = r.getElem(stack[sp-1], stack[sp])
 		case OpPutElem:
 			sp -= 3
-			if stack[sp+1].k != KindNumber {
+			if !stack[sp+1].IsNumber() {
 				fr.inst.note(fr.code, fr.pc)
+			} else if o := &stack[sp]; o.IsObject() && o.obj().class == classTypedArray {
+				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
 			r.putElem(stack[sp], stack[sp+1], stack[sp+2], fr.code.strict)
 
@@ -333,10 +439,10 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			argc := int(in.a)
 			base := sp - argc - 2
 			fn := stack[base+1]
-			if fn.k != KindObject || fn.obj().flags&objCallable == 0 {
+			if !fn.IsObject() || fn.obj().flags&objCallable == 0 {
 				r.throwNotFunction(fn, in.b, fr.code.consts)
 			}
-			if nf, ok := fn.obj().internal.(*nativeFunc); ok && nf.intr != 0 {
+			if nf, ok := fn.obj().internal().(*nativeFunc); ok && nf.intr != 0 {
 				fr.inst.noteCall(fr.code, fr.pc, nf.intr)
 			}
 			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
@@ -359,25 +465,25 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				truth = toBoolean(stack[sp])
 			} else {
 				a, b := &stack[sp-2], &stack[sp-1]
-				if a.k != KindNumber || b.k != KindNumber {
+				if !a.IsNumber() || !b.IsNumber() {
 					// Let stepOp compare, then dispatch the jump normally.
-					pc, sp = r.stepOp(fr, sp)
+					pc, sp = r.stepOp(fr, in, sp)
 					continue
 				}
 				sp -= 2
 				switch in.op {
 				case OpEq, OpStrictEq:
-					truth = a.n == b.n
+					truth = a.num() == b.num()
 				case OpNe, OpStrictNe:
-					truth = a.n != b.n
+					truth = a.num() != b.num()
 				case OpLt:
-					truth = a.n < b.n
+					truth = a.num() < b.num()
 				case OpLe:
-					truth = a.n <= b.n
+					truth = a.num() <= b.num()
 				case OpGt:
-					truth = a.n > b.n
+					truth = a.num() > b.num()
 				case OpGe:
-					truth = a.n >= b.n
+					truth = a.num() >= b.num()
 				}
 				in = &insts[pc]
 				pc++
@@ -433,96 +539,96 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpNot:
 			stack[sp-1] = Bool(!toBoolean(stack[sp-1]))
 		case OpInc:
-			if v := &stack[sp-1]; v.k == KindNumber {
-				v.n++
+			if v := &stack[sp-1]; v.IsNumber() {
+				v.setNum(v.num() + 1)
 			} else {
 				fr.inst.note(fr.code, fr.pc)
 				*v = r.incDec(*v, 1)
 			}
 		case OpDec:
-			if v := &stack[sp-1]; v.k == KindNumber {
-				v.n--
+			if v := &stack[sp-1]; v.IsNumber() {
+				v.setNum(v.num() - 1)
 			} else {
 				fr.inst.note(fr.code, fr.pc)
 				*v = r.incDec(*v, -1)
 			}
 		case OpToNumeric:
-			if stack[sp-1].k != KindNumber {
+			if !stack[sp-1].IsNumber() {
 				fr.inst.note(fr.code, fr.pc)
 				stack[sp-1] = r.toNumeric(stack[sp-1])
 			}
 		case OpAdd:
 			a, b := &stack[sp-2], &stack[sp-1]
 			sp--
-			if a.k == KindNumber && b.k == KindNumber {
-				a.n += b.n
+			if a.IsNumber() && b.IsNumber() {
+				a.setNum(a.num() + b.num())
 			} else {
 				fr.inst.note(fr.code, fr.pc)
 				*a = r.addValues(*a, *b)
 			}
 		case OpSub:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n -= b.n
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(a.num() - b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpMul:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n *= b.n
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(a.num() * b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpDiv:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n /= b.n
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(a.num() / b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpShl:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toInt32f(a.n) << (toUint32f(b.n) & 31))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toInt32f(a.num()) << (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpSar:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toInt32f(a.n) >> (toUint32f(b.n) & 31))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toInt32f(a.num()) >> (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpShr:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toUint32f(a.n) >> (toUint32f(b.n) & 31))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toUint32f(a.num()) >> (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitAnd:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toInt32f(a.n) & toInt32f(b.n))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toInt32f(a.num()) & toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitOr:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toInt32f(a.n) | toInt32f(b.n))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toInt32f(a.num()) | toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitXor:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				a.n = float64(toInt32f(a.n) ^ toInt32f(b.n))
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				a.setNum(float64(toInt32f(a.num()) ^ toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpEq:
 			sp--
 			stack[sp-1] = Bool(r.isLooselyEqual(stack[sp-1], stack[sp]))
@@ -536,35 +642,35 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			sp--
 			stack[sp-1] = Bool(!strictEquals(stack[sp-1], stack[sp]))
 		case OpLt:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				stack[sp-2] = Bool(a.n < b.n)
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				stack[sp-2] = Bool(a.num() < b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGt:
-			if a, b := &stack[sp-2], &stack[sp-1]; a.k == KindNumber && b.k == KindNumber {
-				stack[sp-2] = Bool(a.n > b.n)
+			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
+				stack[sp-2] = Bool(a.num() > b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 
 		default:
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		}
 	}
 }
 
 // derivedReturn is what a derived constructor that returns v results in.
 func (r *Runtime) derivedReturn(v, this Value) Value {
-	if v.k == KindObject {
+	if v.IsObject() {
 		return v
 	}
-	if v.k != KindUndefined {
+	if !v.IsUndefined() {
 		panic(r.newTypeError("derived class constructor must return an object or undefined"))
 	}
-	if this.k == kindUninit {
+	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
 	return this
@@ -588,7 +694,7 @@ func (r *Runtime) exprRefText(ref int32, consts []Value) string {
 	case ref > 0:
 		return r.atoms.goString(Atom(ref - 1))
 	case ref < 0 && int(-ref-1) < len(consts):
-		if s := consts[-ref-1]; s.k == KindString {
+		if s := consts[-ref-1]; s.IsString() {
 			return s.str().String()
 		}
 	}
@@ -613,36 +719,68 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // property access helpers
 
 func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
-	if key == atomLength && o.class == classArray && o.exotic == nil {
+	if key == atomLength && o.class == classArray && !o.isExotic() {
 		return Number(float64(arrayLen(o)))
 	}
+	if v, ok := r.getShared(o, key, c); ok {
+		return v
+	}
 	// A typed array is like any object except for numeric property names.
-	if (o.exotic == nil || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
+	if (!o.isExotic() || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
 		if i := o.shape.find(key); i >= 0 {
-			if o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+			if o.shape.entries[i].flags&propAccessor == 0 && !o.slots[i].isLazy() {
 				o.shape.ownCached = o.shape.dict
-				c.shape = o.shape
-				c.idx = int32(i)
-				c.holder = nil
-				c.next = nil
+				r.remember(c, propCache{shape: o.shape, idx: int32(i)}, sharedKey(key, 0))
 				return o.slots[i]
 			}
-		} else if p, i := r.protoLookup(o, key); p != nil {
+		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
+			if p == nil { // (it is undefined until the chain changes)
+				p, i = absent, 0
+				r.markChain(o)
+			}
 			o.shape.missCached = o.shape.dict
-			c.shape = o.shape
-			c.holder = p
-			c.proto = o.proto
-			c.idx = int32(i)
-			c.epoch = r.protoEpoch
-			c.next = nil
+			r.remember(c, propCache{shape: o.shape, holder: p, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
 			v := p.slots[i]
-			if v.k == kindAccessor {
+			if v.isAccessor() {
 				return r.callGetter(v, objVal(o), key)
 			}
 			return v
 		}
 	}
 	return r.get(o, key, objVal(o))
+}
+
+// absent has the value of properties that an object does not have, for
+// caches: it is what they inherit.
+var absent = &Object{shape: &Shape{}, slots: make([]Value, 1)}
+
+// getShared is getFieldCached for what the shared cache has.
+func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
+	sc := r.shared.Load()
+	if sc == nil {
+		return Undefined, false
+	}
+	k := sharedKey(key, 0)
+	e := sc.find(o.shape, k)
+	if e == nil {
+		return Undefined, false
+	}
+	if e.holder == nil {
+		*c = e.propCache
+		v := o.slots[c.idx]
+		return v, !v.isLazy()
+	}
+	if o.proto != e.proto || e.epoch != r.protoEpoch {
+		return Undefined, false
+	}
+	if !r.foreign(e.proto) { // (see remember)
+		*c = e.propCache
+	}
+	v := e.holder.slots[e.idx]
+	if v.isAccessor() {
+		return r.callGetter(v, objVal(o), key), true
+	}
+	return v, true
 }
 
 // primitiveShape marks the caches of properties read from a primitive. No
@@ -653,7 +791,7 @@ var primitiveShape = &Shape{}
 // and numbers.
 func (r *Runtime) getPrimitiveField(v Value, key Atom, c *propCache) Value {
 	var proto *Object
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		if key == atomLength {
 			return Number(float64(v.str().n))
@@ -675,7 +813,7 @@ func (r *Runtime) getPrimitiveField(v Value, key Atom, c *propCache) Value {
 		*c = propCache{shape: primitiveShape, holder: p, proto: proto, idx: int32(i), epoch: r.protoEpoch}
 	}
 	f := c.holder.slots[c.idx]
-	if f.k == kindAccessor {
+	if f.isAccessor() {
 		return r.callGetter(f, v, key)
 	}
 	return f
@@ -692,17 +830,20 @@ func (r *Runtime) protoLookup(o *Object, key Atom) (*Object, int) {
 	return r.chainLookup(o.proto, key)
 }
 
+// notThere is the index of a property that no object of the chain has.
+const notThere = -2
+
 // chainLookup is protoLookup for a chain that begins with first. key is not
 // an array index.
 func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
-	depth := 0
-	for p := first; p != nil && depth < 16; p = p.proto {
+	depth, p := 0, first
+	for ; p != nil && depth < 16; p = p.proto {
 		// (String.prototype is a String object: only its indices are exotic)
-		if p.exotic != nil && p != r.stringProto || (p.class == classArray && key == atomLength) {
+		if p.isExotic() && p != r.stringProto || key == atomLength && (p.class == classArray || p.isExotic()) {
 			return nil, -1
 		}
 		if i := p.shape.find(key); i >= 0 {
-			if p.slots[i].k == kindLazy {
+			if p.slots[i].isLazy() {
 				return nil, -1
 			}
 			for q := first; ; q = q.proto {
@@ -715,6 +856,9 @@ func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
 		}
 		depth++
 	}
+	if p == nil {
+		return nil, notThere
+	}
 	return nil, -1
 }
 
@@ -723,8 +867,8 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 	if g == nil {
 		return Undefined
 	}
-	if g.flags&objLengthGetter != 0 && receiver.k == KindObject {
-		if ta, ok := receiver.obj().internal.(*typedArray); ok {
+	if g.flags&objLengthGetter != 0 && receiver.IsObject() {
+		if ta, ok := receiver.obj().internal().(*typedArray); ok {
 			return Number(float64(ta.length(r)))
 		}
 	}
@@ -738,12 +882,12 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 // strict or top-level caller), arguments a copy of the arguments of the
 // function's newest active call (null when it is not running).
 func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
-	if receiver.k != KindObject || key != atomCaller && key != atomArguments {
+	if !receiver.IsObject() || key != atomCaller && key != atomArguments {
 		return Undefined, false
 	}
 	f := receiver.obj()
-	c, ok := f.internal.(*closure)
-	if !ok || c.code.strict || !isConstructorCode(c.code) {
+	c := f.closure()
+	if c == nil || c.code.strict || !isConstructorCode(c.code) {
 		return Undefined, false
 	}
 	for i := len(r.frames) - 1; i >= 0; i-- {
@@ -774,29 +918,28 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return
 	}
-	if o.exotic == nil && !key.isIndex() && o.shape.cacheable() && !(o.class == classArray && key == atomLength) {
+	if !o.isExotic() && !key.isIndex() && o.shape.cacheable() && !(o.class == classArray && key == atomLength) {
 		s := o.shape
 		if i := s.find(key); i >= 0 {
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable {
+				if o.flags&objSharedSlots != 0 {
+					o.own()
+					o.slots[i] = v
+					return
+				}
 				s.ownCached = s.dict
 				o.slots[i] = v
-				c.shape = s
-				c.idx = int32(i)
-				c.holder = nil
-				c.next = nil
+				r.remember(c, propCache{shape: s, idx: int32(i)}, sharedKey(key, sharedPut))
 				return
 			}
 		} else if o.flags&objExtensible != 0 && !s.dict {
 			p, i := r.protoLookup(o, key)
 			switch {
-			case p != nil && p.slots[i].k == kindAccessor:
+			case p != nil && p.slots[i].isAccessor():
 				if set := p.slots[i].accessor().set; set != nil {
-					c.shape = s
-					c.holder = p
-					c.proto = o.proto
-					c.idx = int32(i)
-					c.epoch = r.protoEpoch
-					c.next = nil
+					if !r.foreign(o.proto) {
+						*c = propCache{shape: s, holder: p, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}
+					}
 					r.callObj(set, objVal(o), []Value{v})
 					return
 				}
@@ -809,11 +952,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 						if p == nil {
 							r.markChain(o)
 						}
-						c.shape = s
-						c.next = o.shape
-						c.proto = o.proto
-						c.epoch = r.protoEpoch
-						c.holder = nil
+						r.remember(c, propCache{shape: s, next: o.shape, proto: o.proto, epoch: r.protoEpoch}, sharedKey(key, sharedPut))
 					}
 					return
 				}
@@ -829,7 +968,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 // objects (so a missing property can be added without consulting traps).
 func (r *Runtime) chainIsPlain(o *Object) bool {
 	for p := o.proto; p != nil; p = p.proto {
-		if p.exotic != nil {
+		if p.isExotic() {
 			return false
 		}
 	}
@@ -844,24 +983,26 @@ func (r *Runtime) markChain(o *Object) {
 
 // protoChanged must be called after a change to an object's own property
 // layout or [[Prototype]]; it invalidates prototype-chain caches when the
-// object is part of a cached chain.
+// object is part of a cached chain. (It is not part of one then any more, so
+// more changes do no harm to other caches.)
 func (r *Runtime) protoChanged(o *Object) {
 	if o.flags&objIsProto != 0 {
+		o.flags &^= objIsProto
 		r.protoEpoch++
 	}
 }
 
 // getElem implements obj[key].
 func (r *Runtime) getElem(obj, key Value) Value {
-	if obj.k == KindObject {
+	if obj.IsObject() {
 		o := obj.obj()
-		if key.k == KindNumber && o.flags&objFastArray != 0 {
-			if i := int(key.n); float64(i) == key.n && i >= 0 && i < len(o.arr) {
-				if v := o.arr[i]; v.k != kindEmpty {
-					if o.exotic == nil {
+		if key.IsNumber() && o.flags&objFastArray != 0 {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) {
+				if v := o.arr[i]; !v.isEmpty() {
+					if !o.isExotic() {
 						return v
 					}
-					if ad, ok := o.internal.(*argumentsData); ok {
+					if ad, ok := o.internal().(*argumentsData); ok {
 						if i < len(ad.cells) && ad.cells[i] != nil {
 							return ad.cells[i].v
 						}
@@ -870,8 +1011,8 @@ func (r *Runtime) getElem(obj, key Value) Value {
 				}
 			}
 		}
-		if key.k == KindNumber && o.class == classTypedArray {
-			if v, ok := r.typedArrayGetNumeric(o, key.n); ok {
+		if key.IsNumber() && o.class == classTypedArray {
+			if v, ok := r.typedArrayGetNumeric(o, key.num()); ok {
 				return v
 			}
 		}
@@ -881,11 +1022,16 @@ func (r *Runtime) getElem(obj, key Value) Value {
 			r.traceGet("get", o, k, v)
 			return v
 		}
-		return r.get(o, r.toPropertyKey(key), obj)
+		k := r.toPropertyKey(key)
+		if !key.IsNumber() && !o.shape.dict {
+			var c propCache // (compiled code finds it in the shared cache)
+			return r.getFieldCached(o, k, &c)
+		}
+		return r.get(o, k, obj)
 	}
-	if obj.k == KindString && key.k == KindNumber {
+	if obj.IsString() && key.IsNumber() {
 		s := obj.str()
-		if i := int(key.n); float64(i) == key.n && i >= 0 && i < s.n {
+		if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < s.n {
 			return strVal(r.charString(s.At(i)))
 		}
 	}
@@ -898,7 +1044,7 @@ func (r *Runtime) getElem(obj, key Value) Value {
 
 // putField implements obj.key = v.
 func (r *Runtime) putField(obj Value, key Atom, v Value, strict bool) {
-	if obj.k == KindObject {
+	if obj.IsObject() {
 		o := obj.obj()
 		if !r.set(o, key, v, obj) && strict {
 			r.throwReadOnly(o, key)
@@ -929,7 +1075,7 @@ func (r *Runtime) setFailure(o *Object, key Atom) *Exception {
 		return r.newTypeError("'set' on proxy: trap returned falsish for property '%s'", k)
 	}
 	for p, depth := o, 0; p != nil && depth < 100; p, depth = p.proto, depth+1 {
-		if p.exotic != nil && p.class == classProxy {
+		if p.isExotic() && p.class == classProxy {
 			break
 		}
 		d, ok := r.getOwnProperty(p, key)
@@ -967,20 +1113,25 @@ func (r *Runtime) putPrimitive(obj Value, key Atom, v Value, strict bool) {
 
 // putElem implements obj[key] = v.
 func (r *Runtime) putElem(obj, key, v Value, strict bool) {
-	if obj.k == KindObject {
+	if obj.IsObject() {
 		o := obj.obj()
-		if key.k == KindNumber && o.flags&objFastArray != 0 && o.exotic == nil {
-			if i := int(key.n); float64(i) == key.n && i >= 0 && i < len(o.arr) && o.arr[i].k != kindEmpty {
+		if key.IsNumber() && o.flags&objFastArray != 0 && !o.isExotic() {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
 				o.arr[i] = v
 				return
 			}
 		}
-		if key.k == KindNumber && o.class == classTypedArray {
-			if r.typedArraySetNumeric(o, key.n, v) {
+		if key.IsNumber() && o.class == classTypedArray {
+			if r.typedArraySetNumeric(o, key.num(), v) {
 				return
 			}
 		}
 		k := r.toPropertyKey(key)
+		if !key.IsNumber() && !o.shape.dict {
+			var c propCache // (as getElem)
+			r.putFieldCached(o, k, v, strict, &c)
+			return
+		}
 		if !r.set(o, k, v, obj) && strict {
 			r.throwReadOnly(o, k)
 		}
@@ -995,7 +1146,7 @@ func (r *Runtime) putElem(obj, key, v Value, strict bool) {
 // keyForMessage names a property key in an error message without calling
 // user code (objects are not converted).
 func (r *Runtime) keyForMessage(key Value) string {
-	if key.k == KindObject {
+	if key.IsObject() {
 		return "[object]"
 	}
 	return r.atoms.goString(r.toPropertyKey(key))
@@ -1011,7 +1162,7 @@ func (r *Runtime) deleteRef(obj Value, key Atom, strict bool) bool {
 }
 
 func (r *Runtime) superBase(home Value) *Object {
-	if home.k != KindObject {
+	if !home.IsObject() {
 		panic(r.newSyntaxError("'super' keyword unexpected here"))
 	}
 	p := r.getPrototypeOf(home.obj())
@@ -1019,7 +1170,7 @@ func (r *Runtime) superBase(home Value) *Object {
 }
 
 func (r *Runtime) getSuper(this, home, key Value) Value {
-	if this.k == kindUninit {
+	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
 	k := r.toPropertyKey(key)
@@ -1031,7 +1182,7 @@ func (r *Runtime) getSuper(this, home, key Value) Value {
 }
 
 func (r *Runtime) putSuper(this, home, key, v Value) {
-	if this.k == kindUninit {
+	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
 	k := r.toPropertyKey(key)
@@ -1049,14 +1200,14 @@ func (r *Runtime) putSuper(this, home, key, v Value) {
 
 // toPropertyKeyValue converts v to a string or symbol value.
 func (r *Runtime) toPropertyKeyValue(v Value) Value {
-	switch v.k {
+	switch v.Kind() {
 	case KindString, KindSymbol:
 		return v
 	case KindNumber:
-		return strVal(r.numberToString(v.n))
+		return strVal(r.numberToString(v.num()))
 	}
 	p := r.toPrimitive(v, hintString)
-	if p.k == KindSymbol {
+	if p.IsSymbol() {
 		return p
 	}
 	return strVal(r.toString(p))
@@ -1097,9 +1248,13 @@ func (r *Runtime) privateBrandError(format string, args ...any) *Exception {
 	return r.newTypeError(format, args...)
 }
 
-func (r *Runtime) getPrivate(obj, symv Value) Value {
+// The inline caches of private names have own properties only. The name is
+// a variable of the class, so they remember its atom too: as epoch, or as idx
+// where a field is defined.
+
+func (r *Runtime) getPrivate(obj, symv Value, c *propCache) Value {
 	sym := symv.sym()
-	if obj.k != KindObject {
+	if !obj.IsObject() {
 		panic(r.privateBrandError("Cannot read private member %s from an object whose class did not declare it", r.privateDesc(sym)))
 	}
 	o := obj.obj()
@@ -1108,19 +1263,28 @@ func (r *Runtime) getPrivate(obj, symv Value) Value {
 		panic(r.privateBrandError("Cannot read private member %s from an object whose class did not declare it", r.privateDesc(sym)))
 	}
 	v := o.slots[i]
-	if v.k == kindAccessor {
+	if v.isAccessor() {
 		g := v.accessor().get
 		if g == nil {
 			panic(r.newTypeError("'%s' was defined without a getter", r.privateDesc(sym)))
 		}
 		return r.callObj(g, obj, nil)
 	}
+	r.cachePrivate(o, sym, i, c, 0)
 	return v
 }
 
-func (r *Runtime) putPrivate(obj, symv, v Value) {
+func (r *Runtime) cachePrivate(o *Object, sym *Symbol, i int, c *propCache, how uint64) {
+	if s := o.shape; s.cacheable() {
+		s.ownCached = s.dict
+		*c = propCache{shape: s, idx: int32(i), epoch: uint32(sym.atom)}
+		r.share(c, sharedKey(sym.atom, how))
+	}
+}
+
+func (r *Runtime) putPrivate(obj, symv, v Value, c *propCache) {
 	sym := symv.sym()
-	if obj.k != KindObject {
+	if !obj.IsObject() {
 		panic(r.privateBrandError("Cannot write private member %s to an object whose class did not declare it", r.privateDesc(sym)))
 	}
 	o := obj.obj()
@@ -1129,7 +1293,7 @@ func (r *Runtime) putPrivate(obj, symv, v Value) {
 		panic(r.privateBrandError("Cannot write private member %s to an object whose class did not declare it", r.privateDesc(sym)))
 	}
 	cur := o.slots[i]
-	if cur.k == kindAccessor {
+	if cur.isAccessor() {
 		s := cur.accessor().set
 		if s == nil {
 			panic(r.newTypeError("'%s' was defined without a setter", r.privateDesc(sym)))
@@ -1141,18 +1305,33 @@ func (r *Runtime) putPrivate(obj, symv, v Value) {
 		panic(r.newTypeError("cannot assign to private method %s", r.privateDesc(sym)))
 	}
 	o.slots[i] = v
+	r.cachePrivate(o, sym, i, c, sharedPut)
 }
 
-func (r *Runtime) definePrivateField(obj, symv, v Value) {
+func (r *Runtime) definePrivateField(obj, symv, v Value, c *propCache) {
 	sym := symv.sym()
-	if obj.k != KindObject {
+	if !obj.IsObject() {
 		panic(r.newTypeError("not an object"))
 	}
 	o := obj.obj()
 	if o.shape.find(sym.atom) >= 0 {
 		panic(r.newTypeError("private field %s already defined", r.privateDesc(sym)))
 	}
-	r.addProp(o, sym.atom, v, propWritable)
+	if r.addCached(o, sym.atom, v, propWritable, c) {
+		c.idx = int32(sym.atom)
+	}
+}
+
+// addCached is addProp for an instruction that defines a field: c is its
+// inline cache. It reports whether it filled that.
+func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *propCache) bool {
+	s := o.shape
+	r.addProp(o, key, v, flags)
+	if o.shape.dict || o.isExotic() {
+		return false
+	}
+	r.remember(c, propCache{shape: s, proto: o.proto, next: o.shape, epoch: r.protoEpoch}, sharedKey(key, sharedDefine))
+	return true
 }
 
 // installPrivateMethods adds the private methods/accessors of a private name
@@ -1171,7 +1350,7 @@ func (r *Runtime) installPrivateMethods(obj, symv Value) {
 }
 
 func (r *Runtime) hasPrivate(symv, obj Value) Value {
-	if obj.k != KindObject {
+	if !obj.IsObject() {
 		panic(r.newTypeError("Cannot use 'in' operator to search for '%s' in %s", r.privateDesc(symv.sym()), r.noSideEffectsToString(obj)))
 	}
 	return Bool(obj.obj().shape.find(symv.sym().atom) >= 0)
@@ -1180,10 +1359,12 @@ func (r *Runtime) hasPrivate(symv, obj Value) Value {
 // ---------------------------------------------------------------------------
 // literal helpers
 
-func (r *Runtime) defineLiteralField(o *Object, key Atom, v Value) {
-	if o.exotic == nil && o.flags&objFastArray == 0 && !key.isIndex() {
+// defineField performs OpDefineField: the field of a literal or class. c is
+// its inline cache.
+func (r *Runtime) defineField(o *Object, key Atom, v Value, c *propCache) {
+	if !o.isExotic() && o.flags&(objFastArray|objExtensible) == objExtensible && !key.isIndex() {
 		if i := o.shape.find(key); i < 0 {
-			r.addProp(o, key, v, propDefault)
+			r.addCached(o, key, v, propDefault, c)
 			return
 		}
 	}
@@ -1203,11 +1384,11 @@ func methodPrefix(flags int) string {
 // defineMethod defines a method / accessor on obj (object literals and
 // classes) and sets its [[HomeObject]].
 func (r *Runtime) defineMethod(obj *Object, key Atom, fn *Object, flags int) {
-	if c, ok := fn.internal.(*closure); ok {
+	if c := fn.closure(); c != nil {
 		c.home = obj
 	}
 	enum := flags&mdEnumerable != 0 || flags&mdIDL != 0 && !r.atoms.isSymbol(key)
-	if obj.exotic == nil && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
+	if !obj.isExotic() && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
 		f := propConfigurable
 		if enum {
 			f |= propEnumerable
@@ -1249,7 +1430,7 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 	if from.hasPlainData() {
 		s := from.shape
 		if len(excl) == 0 && !s.dict && target.shape == r.rootShape && target.class == classObject &&
-			target.exotic == nil && target.flags&(objExtensible|objIsProto) == objExtensible && s.allDefault() {
+			!target.isExotic() && target.flags&(objExtensible|objIsProto) == objExtensible && s.allDefault() {
 			// a copy: it has the layout of its source
 			target.shape, target.slots = s, append(target.slots[:0], from.slots...)
 			return
@@ -1261,9 +1442,9 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 		}
 		return
 	}
-	if from.exotic == nil && from.flags&objFastArray != 0 && len(excl) == 0 {
+	if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 {
 		for i, v := range from.arr {
-			if v.k != kindEmpty {
+			if !v.isEmpty() {
 				r.createDataProperty(target, indexAtom(uint32(i)), v)
 			}
 		}
@@ -1276,7 +1457,7 @@ outer:
 				continue outer
 			}
 		}
-		if from.exotic == nil && from.flags&objFastArray != 0 && len(excl) == 0 && k.isIndex() {
+		if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 && k.isIndex() {
 			continue
 		}
 		d, ok := r.getOwnProperty(from, k)
@@ -1290,11 +1471,11 @@ outer:
 // in its slots, none of them an array index: they can be read without running
 // code.
 func (o *Object) hasPlainData() bool {
-	if o.class != classObject || o.exotic != nil || o.hclass != nil || o.shape.hasIndex || len(o.arr) > 0 {
+	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex || len(o.arr) > 0 {
 		return false
 	}
 	for i := range o.slots {
-		if k := o.slots[i].k; k == kindAccessor || k == kindLazy {
+		if k := o.slots[i].Kind(); k == kindAccessor || k == kindLazy {
 			return false
 		}
 	}
@@ -1336,7 +1517,7 @@ func (s *Shape) allDefault() bool {
 // arraySpread appends the elements of an iterable to a literal array. It
 // reports whether it is one.
 func (r *Runtime) arraySpread(a *Object, iterable Value) bool {
-	if iterable.k == KindObject {
+	if iterable.IsObject() {
 		src := iterable.obj()
 		if r.isPlainArrayIteration(src) {
 			// iterate without an iterator object; iterStep re-reads the
@@ -1374,7 +1555,7 @@ func (r *Runtime) arrayToArgs(v Value) []Value {
 	if o.flags&objFastArray != 0 {
 		args := make([]Value, len(o.arr))
 		for i, x := range o.arr {
-			if x.k == kindEmpty {
+			if x.isEmpty() {
 				x = Undefined
 			}
 			args[i] = x
@@ -1391,16 +1572,16 @@ func (r *Runtime) arrayToArgs(v Value) []Value {
 
 func (r *Runtime) negate(v Value) Value {
 	n := r.toNumeric(v)
-	if n.k == KindNumber {
-		return Number(-n.n)
+	if n.IsNumber() {
+		return Number(-n.num())
 	}
 	return bigVal(bigNeg(n.big()))
 }
 
 func (r *Runtime) incDec(v Value, d int) Value {
 	n := r.toNumeric(v)
-	if n.k == KindNumber {
-		return Number(n.n + float64(d))
+	if n.IsNumber() {
+		return Number(n.num() + float64(d))
 	}
 	return bigVal(bigAddInt(n.big(), d))
 }
@@ -1433,7 +1614,7 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		*c = globalSite{key: key, lex: b}
 		return b, -1
 	}
-	if re.global.exotic == nil {
+	if !re.global.isExotic() {
 		if i := re.global.shape.find(key); i >= 0 {
 			*c = globalSite{key: key, idx: int32(i)}
 			return nil, int32(i)
@@ -1445,7 +1626,7 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 func (r *Runtime) getGlobal(key Atom, typeofMode bool) Value {
 	b, i := r.lookupGlobal(key)
 	if b != nil {
-		if b.v.k == kindUninit {
+		if b.v.isUninit() {
 			r.throwUninit(int32(key))
 		}
 		return b.v
@@ -1453,10 +1634,10 @@ func (r *Runtime) getGlobal(key Atom, typeofMode bool) Value {
 	g := r.global
 	if i >= 0 {
 		v := g.slots[i]
-		if v.k == kindLazy {
+		if v.isLazy() {
 			v, _ = r.resolveSlot(g, key, int(i))
 		}
-		if v.k == kindAccessor {
+		if v.isAccessor() {
 			if get := v.accessor().get; get != nil {
 				return r.callObj(get, objVal(g), nil)
 			}
@@ -1479,7 +1660,7 @@ func (r *Runtime) putGlobal(key Atom, v Value, mode int32) {
 	b, i := r.lookupGlobal(key)
 	if b != nil {
 		if mode != 2 {
-			if b.v.k == kindUninit {
+			if b.v.isUninit() {
 				r.throwUninit(int32(key))
 			}
 			if b.isConst {
@@ -1587,7 +1768,7 @@ func (r *Runtime) withHas(o *Object, key Atom) bool {
 		return true
 	}
 	u := r.get(o, symUnscopables, objVal(o))
-	if u.k == KindObject {
+	if u.IsObject() {
 		if toBoolean(r.get(u.obj(), key, u)) {
 			return false
 		}
@@ -1635,16 +1816,16 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 	protoParent := r.objectProto
 	ctorParent := r.functionProto
 	if hasHeritage {
-		if heritage.k == KindNull {
+		if heritage.IsNull() {
 			protoParent = nil
 		} else {
-			if heritage.k != KindObject || heritage.obj().flags&objConstructor == 0 {
+			if !heritage.IsObject() || heritage.obj().flags&objConstructor == 0 {
 				panic(r.newTypeError("parent class must be a constructor"))
 			}
 			pp := r.get(heritage.obj(), atomPrototype, heritage)
-			if pp.k == KindObject {
+			if pp.IsObject() {
 				protoParent = pp.obj()
-			} else if pp.k == KindNull {
+			} else if pp.IsNull() {
 				protoParent = nil
 			} else {
 				panic(r.newTypeError("parent prototype must be an object or null"))
@@ -1656,7 +1837,7 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 	ctor := r.makeClosure(fr, idx)
 	ctor.proto = ctorParent
 	ctor.flags |= objConstructor | objClassCtor
-	c := ctor.internal.(*closure)
+	c := ctor.closure()
 	c.home = proto
 	r.addProp(ctor, atomPrototype, objVal(proto), 0)
 	r.addProp(proto, atomConstructor, objVal(ctor), propHidden)
@@ -1670,7 +1851,7 @@ func (r *Runtime) superCall(fn, newTarget Value, args []Value) Value {
 	if superCtor == nil || superCtor.flags&objConstructor == 0 {
 		panic(r.newTypeError("parent class must be a constructor"))
 	}
-	if newTarget.k != KindObject {
+	if !newTarget.IsObject() {
 		panic(r.newSyntaxError("'super' keyword unexpected here"))
 	}
 	return r.construct(superCtor, args, newTarget.obj())
@@ -1686,7 +1867,7 @@ type argumentsData struct {
 
 // mappedArguments is a mapped arguments object with what it refers to.
 type mappedArguments struct {
-	Object
+	extObject
 	data  argumentsData
 	slots [3]Value
 }
@@ -1703,8 +1884,9 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			r.argumentsShape = o.shape
 		}
 		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
-		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals,
-			slots: m.slots[:], internal: &m.data, exotic: argumentsExotic{}}
+		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic, arr: vals,
+			slots: m.slots[:], ext: &m.x}
+		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
 		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
 		pc := fr.code.paramCells
 		for i := range min(len(vals), len(pc)) {
@@ -1722,6 +1904,31 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 	return o
 }
 
+// getArgument is arguments[key] in a function that doesn't make that object.
+// If it would be mapped, its parameters are in their registers.
+func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
+	if key.IsNumber() {
+		n := key.num()
+		if i := int(n); float64(i) == n && i >= 0 && i < 1<<30 {
+			switch o := r.objectProto; {
+			case i >= len(fr.args):
+				if !o.shape.hasIndex && len(o.arr) == 0 {
+					return Undefined
+				}
+			case mapped && i < fr.code.nparams:
+				return fr.regs[i]
+			default:
+				return fr.args[i]
+			}
+		}
+	}
+	o := r.createArguments(fr, mapped)
+	if mapped {
+		copy(o.arr, fr.regs[:min(fr.code.nparams, len(o.arr))])
+	}
+	return r.getElem(objVal(o), key)
+}
+
 // argumentsExotic implements the mapped arguments exotic object.
 type argumentsExotic struct{ baseExotic }
 
@@ -1729,7 +1936,7 @@ func (argumentsExotic) mappedCell(o *Object, key Atom) *Cell {
 	if !key.isIndex() {
 		return nil
 	}
-	ad := o.internal.(*argumentsData)
+	ad := o.internal().(*argumentsData)
 	i := int(key.index())
 	if i < len(ad.cells) {
 		return ad.cells[i]
@@ -1738,7 +1945,7 @@ func (argumentsExotic) mappedCell(o *Object, key Atom) *Cell {
 }
 
 func (argumentsExotic) unmap(o *Object, key Atom) {
-	ad := o.internal.(*argumentsData)
+	ad := o.internal().(*argumentsData)
 	ad.cells[key.index()] = nil
 }
 
@@ -1788,7 +1995,7 @@ func (e argumentsExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Va
 }
 
 func (e argumentsExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
-	if receiver.k == KindObject && receiver.obj() == o {
+	if receiver.IsObject() && receiver.obj() == o {
 		if c := e.mappedCell(o, key); c != nil {
 			if d, ok := r.ordinaryGetOwnProperty(o, key); ok && d.Writable {
 				c.v = v

@@ -3,6 +3,7 @@ package js
 import (
 	"slices"
 	"sort"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -23,8 +24,8 @@ func (o *Object) Get(name string) (Value, error) {
 
 // GetAtom returns o[key].
 func (o *Object) GetAtom(key Atom) (v Value, err error) {
-	if o.exotic == nil {
-		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+	if !o.isExotic() {
+		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && !o.slots[i].isLazy() {
 			return o.slots[i], nil
 		}
 	}
@@ -36,7 +37,7 @@ func (o *Object) GetAtom(key Atom) (v Value, err error) {
 // GetIndex returns o[i].
 func (o *Object) GetIndex(i int) (Value, error) {
 	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) {
-		if v := o.arr[i]; v.k != kindEmpty {
+		if v := o.arr[i]; !v.isEmpty() {
 			return v, nil
 		}
 	}
@@ -77,7 +78,7 @@ func (o *Object) TrySet(name string, v Value) (ok bool, err error) {
 
 // SetIndex performs o[i] = v (strict).
 func (o *Object) SetIndex(i int, v Value) error {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && o.arr[i].k != kindEmpty {
+	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
 		o.arr[i] = v
 		return nil
 	}
@@ -121,7 +122,7 @@ func (o *Object) DeleteAtom(key Atom) error {
 // DefineValue defines an own data property (DefinePropertyOrThrow).
 func (o *Object) DefineValue(key Atom, v Value, flags PropFlags) error {
 	r := o.shape.rt
-	if r.filling == nil && o.exotic == nil && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
+	if r.filling == nil && !o.isExotic() && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
 		r.addProp(o, key, v, flags&propDefault)
 		r.protoChanged(o)
 		return nil
@@ -193,7 +194,7 @@ func (o *Object) OwnKeys() (keys []Atom, err error) {
 
 // Prototype returns [[GetPrototypeOf]]() (nil for null).
 func (o *Object) Prototype() (p *Object, err error) {
-	if o.exotic == nil {
+	if !o.isExotic() {
 		return o.proto, nil
 	}
 	r := o.shape.rt
@@ -252,7 +253,7 @@ func (o *Object) DateValue() (t float64, ok bool) {
 	if o.class != classDate {
 		return 0, false
 	}
-	return o.internal.(Value).n, true
+	return o.internal().(Value).num(), true
 }
 
 func (o *Object) IsConstructor() bool { return o.flags&objConstructor != 0 }
@@ -285,19 +286,19 @@ func (o *Object) IsFunction() bool {
 // IsArrayBuffer reports whether o is an ArrayBuffer (not a
 // SharedArrayBuffer).
 func (o *Object) IsArrayBuffer() bool {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	return ok && !ab.shared
 }
 
 // IsSharedArrayBuffer reports whether o is a SharedArrayBuffer.
 func (o *Object) IsSharedArrayBuffer() bool {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	return ok && ab.shared
 }
 
 // IsDetached reports whether o is a detached ArrayBuffer, or a view on one.
 func (o *Object) IsDetached() bool {
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *arrayBuffer:
 		return d.detached
 	case *typedArray:
@@ -313,7 +314,7 @@ func (o *Object) IsDetached() bool {
 // transfers (postMessage). SharedArrayBuffers and other objects give a
 // TypeError.
 func (o *Object) Detach() error {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	if !ok || ab.shared {
 		return TypeError("not a detachable ArrayBuffer")
 	}
@@ -324,29 +325,48 @@ func (o *Object) Detach() error {
 
 // IsTypedArray reports whether o is a typed array.
 func (o *Object) IsTypedArray() bool {
-	_, ok := o.internal.(*typedArray)
+	_, ok := o.internal().(*typedArray)
 	return ok
 }
 
 // TypedArrayName returns the constructor name of a typed array
 // ("Uint8Array", "Float64Array", ...), or "" for other objects.
 func (o *Object) TypedArrayName() string {
-	if ta, ok := o.internal.(*typedArray); ok {
+	if ta, ok := o.internal().(*typedArray); ok {
 		return taNames[ta.kind]
 	}
 	return ""
 }
 
+// Float32Bits returns the elements of a Float32Array as their bits, in its
+// own memory. ok is false for anything else, and for one that has no memory
+// or whose memory isn't aligned.
+func (o *Object) Float32Bits() (bits []uint32, ok bool) {
+	ta, ok := o.internal().(*typedArray)
+	if !ok || ta.kind != taFloat32 {
+		return nil, false
+	}
+	n := ta.length(o.shape.rt)
+	if n == 0 {
+		return nil, false
+	}
+	p := unsafe.Pointer(&ta.ab().data[ta.offset])
+	if uintptr(p)%4 != 0 {
+		return nil, false
+	}
+	return unsafe.Slice((*uint32)(p), n), true
+}
+
 // IsDataView reports whether o is a DataView.
 func (o *Object) IsDataView() bool {
-	_, ok := o.internal.(*dataView)
+	_, ok := o.internal().(*dataView)
 	return ok
 }
 
 // IsArrayBufferView reports whether o is a typed array or a DataView (the
 // WebIDL ArrayBufferView). Bytes returns the viewed bytes.
 func (o *Object) IsArrayBufferView() bool {
-	switch o.internal.(type) {
+	switch o.internal().(type) {
 	case *typedArray, *dataView:
 		return true
 	}
@@ -356,7 +376,7 @@ func (o *Object) IsArrayBufferView() bool {
 // Buffer returns the ArrayBuffer or SharedArrayBuffer of a typed array or
 // DataView, or nil.
 func (o *Object) Buffer() *Object {
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *typedArray:
 		return d.buf
 	case *dataView:
@@ -366,14 +386,14 @@ func (o *Object) Buffer() *Object {
 }
 
 // Class returns the host class of a host object, or nil.
-func (o *Object) Class() *Class { return o.hclass }
+func (o *Object) Class() *Class { return o.hclass() }
 
 // Host returns the host slot of a host object (nil for other objects).
 func (o *Object) Host() any {
-	if o.hclass == nil {
+	if o.hclass() == nil {
 		return nil
 	}
-	return o.internal
+	return o.internal()
 }
 
 // SetHost replaces the host slot of a host object.
@@ -382,16 +402,16 @@ func (o *Object) Host() any {
 func (o *Object) SetCodeLike() { o.flags |= objCodeLike }
 
 func (o *Object) SetHost(v any) {
-	if o.hclass != nil {
-		o.internal = v
+	if o.hclass() != nil {
+		o.extend().internal = v
 	}
 }
 
 // ClassName returns a short description of the object's kind ("Object",
 // "Array", "Function", the host class name, ...).
 func (o *Object) ClassName() string {
-	if o.hclass != nil {
-		return o.hclass.spec.Name
+	if o.hclass() != nil {
+		return o.hclass().spec.Name
 	}
 	switch o.class {
 	case classArray:
@@ -433,7 +453,7 @@ func (o *Object) ClassName() string {
 	case classSharedArrayBuffer:
 		return "SharedArrayBuffer"
 	case classTypedArray:
-		return taNames[o.internal.(*typedArray).kind]
+		return taNames[o.internal().(*typedArray).kind]
 	case classDataView:
 		return "DataView"
 	}
@@ -475,7 +495,7 @@ func (o *Object) MarkHandled() {
 // of bounds). ok is false for other objects.
 func (o *Object) Bytes() (b []byte, ok bool) {
 	r := o.shape.rt
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *arrayBuffer:
 		return d.data, true
 	case *typedArray:
@@ -506,7 +526,7 @@ func (o *Object) Elements() ([]Value, error) {
 	if o.flags&objFastArray != 0 {
 		out := make([]Value, len(o.arr))
 		for i, v := range o.arr {
-			if v.k == kindEmpty {
+			if v.isEmpty() {
 				v = Undefined
 			}
 			out[i] = v
@@ -535,10 +555,10 @@ func (o *Object) AppendNumbers(dst []float64) (_ []float64, ok bool) {
 	n := len(dst)
 	dst = slices.Grow(dst, len(o.arr))
 	for _, v := range o.arr {
-		if v.k != KindNumber {
+		if !v.IsNumber() {
 			return dst[:n], false
 		}
-		dst = append(dst, v.n)
+		dst = append(dst, v.num())
 	}
 	return dst, true
 }
@@ -559,7 +579,7 @@ func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) b
 			continue
 		}
 		v := Undefined
-		if e.flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+		if e.flags&propAccessor == 0 && !o.slots[i].isLazy() {
 			v = o.slots[i]
 		}
 		cur := e.flags&propEnumerable != 0
@@ -583,7 +603,7 @@ func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) b
 			o.shape.entries[i].flags = flags[i]
 		}
 	} else {
-		s := r.rootShape
+		s := r.rootOf(o)
 		for i, e := range o.shape.entries {
 			s = s.withProp(e.key, flags[i])
 		}
@@ -625,7 +645,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 			}
 			name := r.ownKeyName(e.key)
 			v := Undefined
-			if e.flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+			if e.flags&propAccessor == 0 && !o.slots[i].isLazy() {
 				v = o.slots[i]
 			}
 			cur := e.flags&propEnumerable != 0
@@ -642,7 +662,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 					changed = true
 				}
 				if ks.Length >= 0 {
-					conformLength(o, e.key, v, ks.Length, o.slots[i:i+1])
+					conformLength(o, i, e.key, v, ks.Length)
 				}
 			}
 		}
@@ -688,17 +708,19 @@ type conformItem struct {
 // conformLength gives the method held by o's own data property key (v,
 // stored in slot) the length n; a constructor's own "length" takes n as
 // its value.
-func conformLength(o *Object, key Atom, v Value, n int, slot []Value) {
-	if key == atomLength && o.flags&objCallable != 0 && v.k == KindNumber {
-		slot[0] = Int(int64(n))
+func conformLength(o *Object, i int, key Atom, v Value, n int) {
+	if key == atomLength && o.flags&objCallable != 0 && v.IsNumber() {
+		o.own()
+		o.slots[i] = Int(int64(n))
 		return
 	}
-	if v.k != KindObject || v.obj().flags&objCallable == 0 {
+	if !v.IsObject() || v.obj().flags&objCallable == 0 {
 		return
 	}
 	f := v.obj()
 	if j := f.shape.find(atomLength); j >= 0 && f.shape.entries[j].flags&propAccessor == 0 &&
-		f.slots[j].k == KindNumber && f.slots[j].n != float64(n) {
+		f.slots[j].IsNumber() && f.slots[j].num() != float64(n) {
+		f.own()
 		f.slots[j] = Int(int64(n))
 	}
 }
@@ -794,7 +816,7 @@ func (o *Object) SortOwn(rank func(key string) int) {
 			s.buildIndex()
 		}
 	} else {
-		s := r.rootShape
+		s := r.rootOf(o)
 		for _, j := range perm {
 			s = s.withProp(old.entries[j].key, old.entries[j].flags)
 		}

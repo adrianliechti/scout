@@ -27,13 +27,11 @@ type Page struct {
 	gl      glAgent                    // its WebGL contexts
 	cookies atomic.Pointer[cookieSite] // its document's (samesite.go), for other goroutines
 
-	nextNavTiming  *navTiming          // for the next document's context (perf_nav.go)
-	nextIsolated   bool                // the next frame document is cross-origin isolated (window_surface.go)
-	nextController *swVersion          // the service worker of the next frame document (frames.go)
-	wasmBuffers    []*wasmBuffer       // the realms' Memory buffers (wasm.go)
-	wasmExterns    map[uint64]js.Value // externrefs' values (wasm.go)
-	wasmExternIDs  map[any]uint64      // and the externrefs of values
-	wasmExternSeq  uint64
+	nextNavTiming  *navTiming               // for the next document's context (perf_nav.go)
+	nextIsolated   bool                     // the next frame document is cross-origin isolated (window_surface.go)
+	nextController *swVersion               // the service worker of the next frame document (frames.go)
+	wasmBuffers    []*wasmBuffer            // the realms' Memory buffers (wasm.go)
+	wasm           *wasmAgent               // the realms' WebAssembly heap (wasm.go)
 	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
 	mediaMu   sync.Mutex
@@ -53,6 +51,7 @@ type Page struct {
 	// documents show are fetched (image_loader.go), and the speculative
 	// parser fetches those it finds ahead (speculate.go)
 	painted atomic.Bool
+	onFrame atomic.Pointer[func()] // OnFrame
 
 	subsMu sync.Mutex
 	subs   map[int]func(Event)

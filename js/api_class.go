@@ -9,6 +9,26 @@ import (
 // throw (see TypeError, DOMException, Throw).
 type Func func(c *Call) (Value, error)
 
+// FastFunc does what a host function does in the usual case, for a call to
+// cost little: there is no Call, no frame in stack traces and no error. It
+// reports whether it did, and the function returns undefined then. If not,
+// which it has to find out before it changes anything, the function itself is
+// called. It must not call into script, allocate objects of the runtime,
+// panic or keep args. (V8's fast API calls are the model.)
+type FastFunc func(this Value, args []Value) bool
+
+// SetFast has calls of o, a host function, try f first.
+func (o *Object) SetFast(f FastFunc) {
+	if nf, ok := o.internal().(*nativeFunc); ok && nf.host != nil {
+		nf.fast = f
+	}
+}
+
+// callFast tries the FastFunc of nf.
+func (r *Runtime) callFast(nf *nativeFunc, this Value, args []Value) bool {
+	return nf.fast != nil && len(r.frames) < r.maxDepth && nf.fast(this, args)
+}
+
 // Call describes one invocation of a native function. It is only valid
 // during the call: do not retain it or the slice returned by Args.
 type Call struct {
@@ -94,13 +114,13 @@ func (c *Call) Arg(i int) Value {
 
 // Has reports whether argument i was passed and is not undefined (WebIDL
 // optional argument presence).
-func (c *Call) Has(i int) bool { return i < len(c.args) && c.args[i].k != KindUndefined }
+func (c *Call) Has(i int) bool { return i < len(c.args) && !c.args[i].IsUndefined() }
 
 // String converts argument i with ToString (WebIDL DOMString; lone
 // surrogates become U+FFFD). Throws for symbols.
 func (c *Call) String(i int) string {
 	v := c.Arg(i)
-	if v.k == KindString {
+	if v.IsString() {
 		return v.str().String()
 	}
 	return c.r.toString(v).String()
@@ -118,8 +138,8 @@ func (c *Call) OptString(i int, def string) string {
 // Float converts argument i with ToNumber.
 func (c *Call) Float(i int) float64 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		return v.n
+	if v.IsNumber() {
+		return v.num()
 	}
 	return c.r.toNumber(v)
 }
@@ -129,8 +149,8 @@ func (c *Call) Float(i int) float64 {
 func (c *Call) Int(i int) int {
 	v := c.Arg(i)
 	var f float64
-	if v.k == KindNumber {
-		f = v.n
+	if v.IsNumber() {
+		f = v.num()
 		if f != f {
 			return 0
 		}
@@ -150,8 +170,8 @@ func (c *Call) Int(i int) int {
 // Int32 converts argument i with ToInt32 (WebIDL long).
 func (c *Call) Int32(i int) int32 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		if n := int32(v.n); float64(n) == v.n {
+	if v.IsNumber() {
+		if n := int32(v.num()); float64(n) == v.num() {
 			return n
 		}
 	}
@@ -161,8 +181,8 @@ func (c *Call) Int32(i int) int32 {
 // Uint32 converts argument i with ToUint32 (WebIDL unsigned long).
 func (c *Call) Uint32(i int) uint32 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		if n := uint32(v.n); float64(n) == v.n {
+	if v.IsNumber() {
+		if n := uint32(v.num()); float64(n) == v.num() {
 			return n
 		}
 	}
@@ -191,7 +211,7 @@ func (c *Call) ThisObject() *Object { return c.this.Object() }
 // constructor: its prototype comes from new.target (so JavaScript
 // subclasses work) and its host slot is set to host.
 func (c *Call) NewInstance(host any) *Object {
-	nf, _ := c.fn.internal.(*nativeFunc)
+	nf, _ := c.fn.internal().(*nativeFunc)
 	if nf == nil || nf.hcls == nil {
 		panic(c.r.newTypeError("NewInstance called outside a host class constructor"))
 	}
@@ -205,13 +225,13 @@ func (c *Call) NewInstance(host any) *Object {
 // (or a subclass) whose slot holds a T. Otherwise it returns a TypeError
 // ("Illegal invocation").
 func This[T any](c *Call, cls *Class) (T, error) {
-	if c.this.k == KindObject {
+	if c.this.IsObject() {
 		o := c.this.obj()
-		if o.hclass != nil && !o.hclass.is(cls) {
+		if o.hclass() != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
 		}
-		if o.hclass != nil && o.hclass.is(cls) {
-			if t, ok := o.internal.(T); ok {
+		if o.hclass() != nil && o.hclass().is(cls) {
+			if t, ok := o.internal().(T); ok {
 				return t, nil
 			}
 		}
@@ -223,13 +243,13 @@ func This[T any](c *Call, cls *Class) (T, error) {
 // HostOf returns the host slot of v when v is an instance of cls (or a
 // subclass; cls may be nil to accept any host class) holding a T.
 func HostOf[T any](v Value, cls *Class) (T, bool) {
-	if v.k == KindObject {
+	if v.IsObject() {
 		o := v.obj()
-		if o.hclass != nil && cls != nil && !o.hclass.is(cls) {
+		if o.hclass() != nil && cls != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
 		}
-		if o.hclass != nil && (cls == nil || o.hclass.is(cls)) {
-			t, ok := o.internal.(T)
+		if o.hclass() != nil && (cls == nil || o.hclass().is(cls)) {
+			t, ok := o.internal().(T)
 			return t, ok
 		}
 	}
@@ -240,7 +260,7 @@ func HostOf[T any](v Value, cls *Class) (T, bool) {
 // forwarded returns the target of a forwarding host object (WindowProxy),
 // or o itself.
 func forwarded(o *Object) *Object {
-	if x := o.hclass.exotic; x != nil && x.x.Forward != nil {
+	if x := o.hclass().exotic; x != nil && x.x.Forward != nil {
 		if t := x.x.Forward(o); t != nil {
 			return t
 		}
@@ -270,7 +290,7 @@ func (r *Runtime) callHost(f *Object, nf *nativeFunc, fn Func, this Value, args 
 		r.throwGoError(err)
 	}
 	r.popFrame()
-	if newTarget != nil && v.k != KindObject {
+	if newTarget != nil && !v.IsObject() {
 		panic(r.newTypeError("%s constructor did not return an object", nf.name))
 	}
 	return v
@@ -467,18 +487,18 @@ func (r *Runtime) classRealm(cls *Class) *classRealm {
 		protoParent, ctorParent = pr.proto, pr.ctor
 	}
 	proto := r.newObjectProto(protoParent, classObject)
-	ctor := &Object{shape: r.rootShape, proto: ctorParent, class: classFunction,
-		flags:    objExtensible | objCallable | objConstructor,
-		internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, hctor: spec.Construct, hcls: cls}}
+	ctor := newExtObject(Object{shape: r.rootShape, proto: ctorParent, class: classFunction,
+		flags: objExtensible | objCallable | objConstructor},
+		objExt{internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, hctor: spec.Construct, hcls: cls}})
 	if spec.Call == nil {
 		name := spec.Name
-		ctor.internal.(*nativeFunc).fn = func(r *Runtime, this Value, args []Value) Value {
+		ctor.internal().(*nativeFunc).fn = func(r *Runtime, this Value, args []Value) Value {
 			panic(r.newTypeError("Failed to construct '%s': Please use the 'new' operator, this DOM object constructor cannot be called as a function.", name))
 		}
 	}
 	if spec.Construct == nil {
 		msg := "Failed to construct '" + spec.Name + "': Illegal constructor"
-		ctor.internal.(*nativeFunc).hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
+		ctor.internal().(*nativeFunc).hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
 	}
 	cr := &classRealm{ctor: ctor, proto: proto}
 	r.classes[cls] = cr
@@ -561,7 +581,7 @@ func (r *Runtime) newHostFunc(name string, length int, fn Func) *Object {
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
 	*o = Object{shape: r.fnShape(), slots: no.slotBuf[:2:2], proto: r.functionProto, class: classFunction,
-		flags: objExtensible | objCallable, internal: &no.fn}
+		flags: objExtensible | objCallable | objNative}
 	return o
 }
 
@@ -590,11 +610,13 @@ func accessorName(cached *string, prefix, name string, sym Atom) string {
 
 // newHostObject creates an instance of a host class.
 func (r *Runtime) newHostObject(cls *Class, proto *Object, host any) *Object {
-	o := &Object{shape: r.rootShape, proto: proto, class: classHost, flags: objExtensible | cls.instFlags, internal: host, hclass: cls}
+	o, x := Object{shape: r.exoticRoot, proto: proto, class: classHost, flags: objExtensible | cls.instFlags}, objExt{internal: host, hclass: cls}
 	if cls.exotic != nil {
-		o.exotic = cls.exotic
+		x.exotic = cls.exotic
+	} else {
+		o.shape = r.childRoot(proto)
 	}
-	return o
+	return newExtObject(o, x)
 }
 
 // ---------------------------------------------------------------------------
@@ -753,12 +775,12 @@ func (h *hostExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value 
 
 func (h *hostExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
 	if t := h.fwd(o); t != nil {
-		if receiver.k == KindObject && receiver.obj() == o {
+		if receiver.IsObject() && receiver.obj() == o {
 			receiver = objVal(t)
 		}
 		return r.set(t, key, v, receiver)
 	}
-	if receiver.k == KindObject && receiver.obj() == o {
+	if receiver.IsObject() && receiver.obj() == o {
 		if h.x.Len != nil && key.isIndex() {
 			if h.x.SetItem == nil {
 				return false

@@ -28,19 +28,19 @@ func (r *Runtime) arrayFromAsync(c Value, args []Value) Value {
 
 func (s *fromAsyncState) start(c, items Value) {
 	r := s.r
-	s.mapping = s.mapFn.k != KindUndefined
+	s.mapping = !s.mapFn.IsUndefined()
 	if s.mapping && !s.mapFn.isCallable() {
 		panic(r.newTypeError("Array.fromAsync: mapFn is not a function"))
 	}
 	usingAsync := r.getMethod(items, symAsyncIterator)
 	var usingSync Value
-	if usingAsync.k == KindUndefined {
+	if usingAsync.IsUndefined() {
 		usingSync = r.getMethod(items, symIterator)
 	}
 	switch {
-	case usingAsync.k != KindUndefined:
+	case !usingAsync.IsUndefined():
 		s.it = r.getIteratorFromMethod(items, usingAsync)
-	case usingSync.k != KindUndefined:
+	case !usingSync.IsUndefined():
 		s.it = r.createAsyncFromSyncIterator(r.getIteratorFromMethod(items, usingSync))
 	}
 	if s.it != nil {
@@ -96,11 +96,11 @@ func (s *fromAsyncState) closeAndReject(err Value) {
 	var res Value
 	exc := r.tryCall(func() {
 		m := r.getMethod(objVal(s.it.iter), atomReturn)
-		if m.k != KindUndefined {
+		if !m.IsUndefined() {
 			res = r.call(m, objVal(s.it.iter))
 		}
 	})
-	if exc != nil || res.k == KindUndefined && res.p == nil {
+	if exc != nil || res.IsUndefined() && res.p == nil {
 		s.reject(err)
 		return
 	}
@@ -127,7 +127,7 @@ func (s *fromAsyncState) onNext(res Value) {
 	var v Value
 	done := false
 	s.step(false, func() {
-		if res.k != KindObject {
+		if !res.IsObject() {
 			panic(r.newTypeError("iterator result is not an object"))
 		}
 		if toBoolean(r.get(res.obj(), atomDone, res)) {

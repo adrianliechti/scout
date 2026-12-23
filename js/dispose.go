@@ -18,11 +18,11 @@ type disposeStack struct {
 func (r *Runtime) getDisposeMethod(v Value, async bool) (Value, bool) {
 	if async {
 		m := r.getMethod(v, symAsyncDispose)
-		if m.k != KindUndefined {
+		if !m.IsUndefined() {
 			return m, true
 		}
 		m = r.getMethod(v, symDispose)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			return m, false
 		}
 		// wrap the sync method: its result is ignored, errors reject
@@ -39,7 +39,7 @@ func (r *Runtime) getDisposeMethod(v Value, async bool) (Value, bool) {
 		return objVal(w), true
 	}
 	m := r.getMethod(v, symDispose)
-	return m, m.k != KindUndefined
+	return m, !m.IsUndefined()
 }
 
 // addDisposableResource implements AddDisposableResource for using
@@ -51,7 +51,7 @@ func (r *Runtime) addDisposableResource(ds *disposeStack, v Value, async bool) {
 		}
 		return
 	}
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("using declaration value is not an object"))
 	}
 	m, ok := r.getDisposeMethod(v, async)
@@ -83,7 +83,7 @@ func (r *Runtime) disposeResources(ds *disposeStack, completion Value, isThrow b
 	ds.disposed = true
 	for i := len(res) - 1; i >= 0; i-- {
 		d := res[i]
-		if d.method.k == KindUndefined {
+		if d.method.IsUndefined() {
 			continue
 		}
 		if exc := r.tryCall(func() { r.call(d.method, d.value) }); exc != nil {
@@ -123,7 +123,7 @@ func (r *Runtime) disposeResourcesAsync(ds *disposeStack, completion Value, isTh
 		for ; i >= 0; i-- {
 			d := res[i]
 			var result Value
-			if d.method.k != KindUndefined {
+			if !d.method.IsUndefined() {
 				if exc := r.tryCall(func() { result = r.call(d.method, d.value) }); exc != nil {
 					record(exc.val)
 					continue
@@ -162,8 +162,8 @@ func (r *Runtime) disposeResourcesAsync(ds *disposeStack, completion Value, isTh
 // DisposableStack / AsyncDisposableStack
 
 func (r *Runtime) thisDisposeStack(v Value, class classID, name string) *disposeStack {
-	if v.k == KindObject && v.obj().class == class {
-		return v.obj().internal.(*disposeStack)
+	if v.IsObject() && v.obj().class == class {
+		return v.obj().internal().(*disposeStack)
 	}
 	panic(r.newTypeError("%s method called on incompatible receiver", name))
 }
@@ -184,7 +184,7 @@ func (r *Runtime) initDisposableStacks() {
 				def = r.asyncDisposableStackProto
 			}
 			o := r.ordinaryCreateFromConstructor(nt, def, class)
-			o.internal = &disposeStack{}
+			o.extend().internal = &disposeStack{}
 			return objVal(o)
 		}, proto)
 		if async {
@@ -246,19 +246,19 @@ func (r *Runtime) initDisposableStacks() {
 				p = r.asyncDisposableStackProto
 			}
 			o := r.newObjectProto(p, class)
-			o.internal = &disposeStack{res: ds.res}
+			o.extend().internal = &disposeStack{res: ds.res}
 			ds.res = nil
 			ds.disposed = true
 			return objVal(o)
 		})
 		if async {
 			f := r.defineFunc(proto, "disposeAsync", 0, func(r *Runtime, this Value, args []Value) Value {
-				if this.k != KindObject || this.obj().class != class {
+				if !this.IsObject() || this.obj().class != class {
 					cap := r.newNativeCapability()
 					cap.doReject(r, objVal(r.newError(errType, "not an AsyncDisposableStack")))
 					return cap.promise
 				}
-				ds := this.obj().internal.(*disposeStack)
+				ds := this.obj().internal().(*disposeStack)
 				if ds.disposed {
 					cap := r.newNativeCapability()
 					cap.doResolve(r, Undefined)

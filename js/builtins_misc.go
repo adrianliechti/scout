@@ -299,22 +299,22 @@ func (r *Runtime) initDOMException() {
 	proto := r.newObjectProto(r.errorProtos[errError], classObject)
 	ctor := r.newNativeCtor("DOMException", 0, nil, func(r *Runtime, args []Value, nt *Object) Value {
 		msg, name := emptyString, asciiString("Error")
-		if a := arg(args, 0); a.k != KindUndefined {
+		if a := arg(args, 0); !a.IsUndefined() {
 			msg = r.toString(a)
 		}
-		if a := arg(args, 1); a.k != KindUndefined {
+		if a := arg(args, 1); !a.IsUndefined() {
 			name = r.toString(a)
 		}
 		o := r.ordinaryCreateFromConstructor(nt, proto, classError)
-		o.internal = &domExceptionData{name: name, message: msg}
+		o.extend().internal = &domExceptionData{name: name, message: msg}
 		r.captureErrorStack(o, nt)
 		return objVal(o)
 	}, proto)
 	r.setOwn(r.global, r.atoms.internGo("DOMException"), objVal(ctor), propHidden)
 	r.domExceptionCtor, r.domExceptionProto = ctor, proto
 	thisDE := func(v Value) *domExceptionData {
-		if v.k == KindObject {
-			if d, ok := v.obj().internal.(*domExceptionData); ok {
+		if v.IsObject() {
+			if d, ok := v.obj().internal().(*domExceptionData); ok {
 				return d
 			}
 		}
@@ -353,15 +353,15 @@ func (r *Runtime) initUint8Base64() {
 	getAlphabet := func(opts Value) (bool, string) {
 		url := false
 		last := "loose"
-		if opts.k == KindUndefined {
+		if opts.IsUndefined() {
 			return url, last
 		}
-		if opts.k != KindObject {
+		if !opts.IsObject() {
 			panic(r.newTypeError("options must be an object"))
 		}
 		a := r.get(opts.obj(), r.atoms.internGo("alphabet"), opts)
-		if a.k != KindUndefined {
-			if a.k != KindString {
+		if !a.IsUndefined() {
+			if !a.IsString() {
 				panic(r.newTypeError("invalid alphabet"))
 			}
 			switch a.str().String() {
@@ -373,8 +373,8 @@ func (r *Runtime) initUint8Base64() {
 			}
 		}
 		l := r.get(opts.obj(), r.atoms.internGo("lastChunkHandling"), opts)
-		if l.k != KindUndefined {
-			if l.k != KindString {
+		if !l.IsUndefined() {
+			if !l.IsString() {
 				panic(r.newTypeError("invalid lastChunkHandling"))
 			}
 			switch l.str().String() {
@@ -387,8 +387,8 @@ func (r *Runtime) initUint8Base64() {
 		return url, last
 	}
 	thisU8 := func(v Value) *typedArray {
-		if v.k == KindObject {
-			if ta, ok := v.obj().internal.(*typedArray); ok && ta.kind == taUint8 {
+		if v.IsObject() {
+			if ta, ok := v.obj().internal().(*typedArray); ok && ta.kind == taUint8 {
 				return ta
 			}
 		}
@@ -405,7 +405,7 @@ func (r *Runtime) initUint8Base64() {
 		opts := arg(args, 0)
 		url, _ := getAlphabet(opts)
 		omit := false
-		if opts.k == KindObject {
+		if opts.IsObject() {
 			omit = toBoolean(r.get(opts.obj(), r.atoms.internGo("omitPadding"), opts))
 		}
 		enc := base64.StdEncoding
@@ -430,7 +430,7 @@ func (r *Runtime) initUint8Base64() {
 	}
 	r.defineFunc(ctor, "fromBase64", 1, func(r *Runtime, this Value, args []Value) Value {
 		s := arg(args, 0)
-		if s.k != KindString {
+		if !s.IsString() {
 			panic(r.newTypeError("fromBase64 requires a string"))
 		}
 		url, last := getAlphabet(arg(args, 1))
@@ -439,12 +439,12 @@ func (r *Runtime) initUint8Base64() {
 			panic(r.newSyntaxError("%s", err.Error()))
 		}
 		a := r.allocateTypedArray(taUint8, r.typedArrayCtors[taUint8], int64(len(out)))
-		copy(a.internal.(*typedArray).ab().data, out)
+		copy(a.internal().(*typedArray).ab().data, out)
 		return objVal(a)
 	})
 	r.defineFunc(ctor, "fromHex", 1, func(r *Runtime, this Value, args []Value) Value {
 		s := arg(args, 0)
-		if s.k != KindString {
+		if !s.IsString() {
 			panic(r.newTypeError("fromHex requires a string"))
 		}
 		out, _, err := fromHex(s.str().String(), -1)
@@ -452,7 +452,7 @@ func (r *Runtime) initUint8Base64() {
 			panic(r.newSyntaxError("%s", err.Error()))
 		}
 		a := r.allocateTypedArray(taUint8, r.typedArrayCtors[taUint8], int64(len(out)))
-		copy(a.internal.(*typedArray).ab().data, out)
+		copy(a.internal().(*typedArray).ab().data, out)
 		return objVal(a)
 	})
 	result := func(read, written int) Value {
@@ -464,7 +464,7 @@ func (r *Runtime) initUint8Base64() {
 	r.defineFunc(proto, "setFromBase64", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
 		s := arg(args, 0)
-		if s.k != KindString {
+		if !s.IsString() {
 			panic(r.newTypeError("setFromBase64 requires a string"))
 		}
 		url, last := getAlphabet(arg(args, 1))
@@ -479,7 +479,7 @@ func (r *Runtime) initUint8Base64() {
 	r.defineFunc(proto, "setFromHex", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
 		s := arg(args, 0)
-		if s.k != KindString {
+		if !s.IsString() {
 			panic(r.newTypeError("setFromHex requires a string"))
 		}
 		dst := bytesOf(ta)

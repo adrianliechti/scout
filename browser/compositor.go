@@ -34,7 +34,9 @@ import (
 //     scrolls, as layout would;
 //   - video layers show the frames of a video that the page's MediaHost
 //     plays, where the window draws them itself: what the page paints
-//     after the video is in the layers above.
+//     after the video is in the layers above;
+//   - canvas layers have the bitmap of a canvas, which the window scales
+//     (CompositeOptions.Canvases).
 //
 // A frame that only scrolled paints the tiles that came near the viewport
 // and nothing else. Images are fetched in the background: a frame shows
@@ -62,6 +64,7 @@ type Compositor struct {
 	ty                float64   // where a frame found it last, on the loop or off it (track)
 	at, moved         time.Time // when the frame before rendered, when one found the viewport scrolled
 	nonce             uint64
+	signs             signBuf
 	nextID            int
 	layers            []*compLayer
 	scroll            []Scroller
@@ -69,6 +72,12 @@ type Compositor struct {
 
 	selection paint.TextSelection
 	highlight *paint.Highlight
+	canvases  map[*html.Node]*canvasUse // those that change (compositor_canvas.go)
+	looks     map[*html.Node]canvasLook // of all canvases, in the last layering
+	pause     time.Duration             // canvasPause
+	took      time.Duration             // the last frame, on the loop
+	readings  []*glReading              // bitmaps of the frame that the GPU has yet to deliver
+	fades     []canvasFade              // those of them to fade
 
 	// frames off the event loop (compositor_raster.go)
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
@@ -110,6 +119,9 @@ type CompositeOptions struct {
 	// Live blinks the text caret and repaints the canvases whose bitmaps
 	// changed (as the page draws, not in every frame).
 	Live bool
+	// Canvases: the window shows CanvasLayers, for the canvases that change
+	// all the time (with Live).
+	Canvases bool
 	// Full renders the page afresh, as a new generation.
 	Full bool
 	// Before, if not nil, runs on the event loop as the frame starts, in
@@ -143,6 +155,10 @@ const (
 	// page's MediaHost, where its Video placement says. It has no tiles
 	// or content of its own.
 	VideoLayer
+	// CanvasLayer shows a canvas: its LayerContent is the bitmap, and where
+	// the window scales it to. It scrolls with the document, or stays in
+	// the viewport when Fixed.
+	CanvasLayer
 )
 
 // CompositorLayer is a layer of the page.
@@ -159,6 +175,8 @@ type CompositorLayer struct {
 	Sticky layout.StickyConstraint
 	// Video is a VideoLayer's placement.
 	Video VideoPlacement
+	// Fixed: a CanvasLayer stays in the viewport.
+	Fixed bool
 }
 
 // VideoPlacement says where a VideoLayer shows its video's frames.
@@ -198,7 +216,7 @@ type TileUpdate struct {
 	Image *image.RGBA
 }
 
-// LayerContent is the new content of a fixed or sticky layer.
+// LayerContent is the new content of a fixed, sticky or canvas layer.
 type LayerContent struct {
 	Layer int
 	// X and Y are where the top left corner of Image goes, in CSS px: in
@@ -207,8 +225,11 @@ type LayerContent struct {
 	// the layer is where it was painted; a sticky layer's are where the
 	// box sticks to the viewport.
 	X, Y float64
+	// W and H are the size of a canvas layer in CSS px: Image fills it,
+	// scaled. (0: another layer, whose pixels are device pixels.)
+	W, H float64
 	// Image is the content, its Bounds() at (0, 0); nil when the layer
-	// paints nothing.
+	// paints nothing. A canvas layer's is valid until the next frame.
 	Image *image.RGBA
 }
 
@@ -264,7 +285,7 @@ type CompositorFrame struct {
 	Drops []TileRef
 	// Tiles are the tiles painted.
 	Tiles []TileUpdate
-	// Contents are the new contents of fixed and sticky layers.
+	// Contents are the new contents of fixed, sticky and canvas layers.
 	Contents []LayerContent
 	// Scrollers, when ScrollersChanged, are the elements that scroll
 	// their content, for a window that sends the wheel over them to the
@@ -314,6 +335,9 @@ type compLayer struct {
 	backdrop bool
 	sigs     []itemSig // its items' (areas: of the document, the viewport, or without the sticky offset)
 	live     []int     // its canvases' items (indexes in sigs)
+	// memory for those of the next frame
+	spareItems []layout.DisplayItem
+	spareSigs  []itemSig
 
 	// a document layer's tiles the window has
 	tiles map[image.Point]*compTile
@@ -332,6 +356,12 @@ type compLayer struct {
 	origin [2]float64
 	size   image.Point
 	stale  bool
+
+	// a canvas layer's content: where it shows (CSS px), its opacity, and
+	// its bitmap at that
+	canvas layout.Rect
+	alpha  float64
+	bitmap *image.RGBA
 }
 
 type compTile struct {
@@ -344,7 +374,7 @@ type compTile struct {
 type layerKey struct {
 	kind   LayerKind
 	n      int        // document and fixed layers: the how-manyth of the kind
-	node   *html.Node // sticky layers: the sticky box's
+	node   *html.Node // sticky layers: the sticky box's; video and canvas layers: the element
 	pseudo string
 }
 
@@ -353,7 +383,7 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0)}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), pause: canvasPause}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -407,6 +437,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		return CompositorFrame{Deferred: true}, nil
 	}
 	start := time.Now()
+	defer func() { cp.took = time.Since(start) }()
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -439,7 +470,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
-		cp.layers, cp.tree, cp.scroll = nil, nil, nil
+		cp.layers, cp.tree, cp.scroll, cp.canvases, cp.looks = nil, nil, nil, nil, nil
 		cp.cache.Clear()
 		f.Reset = true
 		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
@@ -466,8 +497,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	images := c.sampleImages(time.Now(), 0)
 	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
+	busy := o.Live && o.Canvases && cp.busyCanvases(c, now)
 	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
-	relayered := layoutChanged || cp.images != images
+	relayered := layoutChanged || cp.images != images || busy
 	if !relayered && cp.highlight != highlight && !cp.rehighlight(tree, opt, ts) {
 		relayered = true
 	}
@@ -478,7 +510,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	cp.loader.update(c, layoutChanged || sx != cp.sx || sy != cp.sy)
 	if relayered {
 		cp.commits++
-		cp.relayer(c, tree, opt, ts, pw, ph, &f)
+		cp.relayer(c, tree, opt, ts, pw, ph, o.Live && o.Canvases, now, &f)
 		// (the canvas's background covers all tiles)
 		if sig := canvasImages(c.lyState(), tree) ^ canvasFill(c.lyState(), tree, f.Background); sig != cp.canvasSig {
 			cp.canvasSig = sig
@@ -517,6 +549,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	paints := time.Now()
 	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
+	cp.canvasContents(c, &f)
 	if relayered {
 		// what animations cost, for how often they run (cssUnseen)
 		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
@@ -660,8 +693,9 @@ func canvasBackground(t *layout.Tree) color.NRGBA {
 
 // relayer cuts the display list of a new layout (or of one whose images
 // loaded) into layers, and finds what changed in each since the frame
-// before: the layers' tiles get the areas to repaint.
-func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, ts, pw, ph int, f *CompositorFrame) {
+// before: the layers' tiles get the areas to repaint. busy says that
+// canvases that change all the time get layers.
+func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, ts, pw, ph int, busy bool, now time.Time, f *CompositorFrame) {
 	sx, sy, s := opt.ScrollX, opt.ScrollY, opt.Scale
 
 	// the boxes in sticky layers, by the sticky positioned box of the
@@ -700,13 +734,19 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			return 0, 0
 		}
 	}
-	sigs := signItems(c, tree, opt, &cp.nonce, offset)
+	sigs := signItems(c, tree, opt, &cp.nonce, offset, &cp.signs)
 
 	// cut the items into layers, in runs of the same kind
 	list := tree.DisplayList()
 	view := image.Pt(int(math.Round(sx*s)), int(math.Round(sy*s)))
 	var layers, docs, fixed []*compLayer
 	videos := 0
+	canvases := maxCanvasLayers // that may get a layer
+	if !busy || blendsBelow(list) {
+		canvases = 0
+	}
+	looks := cp.looks
+	cp.looks = nil
 	sticky := map[*layout.Box]*compLayer{}
 	old := make(map[layerKey]*compLayer, len(cp.layers))
 	for _, l := range cp.layers {
@@ -715,9 +755,16 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	add := func(key layerKey, kind LayerKind) *compLayer {
 		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
 		if p := old[key]; p != nil {
-			// (most frames have about the items of the one before)
-			l.items = make([]layout.DisplayItem, 0, len(p.items)+len(p.items)/16+4)
-			l.sigs = make([]itemSig, 0, len(p.sigs)+len(p.sigs)/16+4)
+			// (most frames have about the items of the one before: they
+			// take the memory of the one before that)
+			l.items, l.sigs = p.spareItems, p.spareSigs
+			p.spareItems, p.spareSigs = nil, nil
+			if n := len(p.items); cap(l.items) < n {
+				l.items = make([]layout.DisplayItem, 0, n+n/16+4)
+			}
+			if n := len(p.sigs); cap(l.sigs) < n {
+				l.sigs = make([]itemSig, 0, n+n/16+4)
+			}
 		}
 		layers = append(layers, l)
 		switch kind {
@@ -750,6 +797,33 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		sig := sigs[k]
 		k++
 		b := it.Box
+		if canvases > 0 && plainCanvasBox(it, &sig) {
+			continue // (it would be a layer between its canvas and one below)
+		}
+		// a busy canvas, if there can still be layers above it
+		alpha, faded := 1.0, false
+		if sig.canvas != nil && canvases > 0 && !isFrameElement(sig.canvas) {
+			if alpha, faded = fadedOnly(list, open); faded {
+				look := canvasLook{alpha, it.Xform}
+				if was, ok := looks[sig.canvas]; ok && was != look {
+					cp.canvasChanged(sig.canvas, now)
+				}
+				if cp.looks == nil {
+					cp.looks = map[*html.Node]canvasLook{}
+				}
+				cp.looks[sig.canvas] = look
+				cp.pairCanvas(list, sigs[k-1:])
+			}
+		}
+		if faded && stuck[b] == nil && len(docs) < maxDocLayers && len(fixed) < maxFixedLayers {
+			if r, ok := cp.canvasPlace(c, it, s); ok {
+				cur = add(layerKey{kind: CanvasLayer, node: b.Node}, CanvasLayer)
+				cur.Fixed, cur.canvas, cur.alpha = b.Fixed(), r, alpha
+				cur.add(list, open, it, sig)
+				canvases--
+				continue
+			}
+		}
 		var l *compLayer
 		switch {
 		case b != nil && b.Fixed():
@@ -877,15 +951,28 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			damaged[l] = diffs
 			continue
 		}
-		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
+		l.bitmap = p.bitmap
+		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	staleBackdrops(layers, damaged, opt)
+	was := cp.layers
 	cp.layers = layers
+	cp.keepCanvases()
 	if !same {
 		f.LayersChanged = true
 		f.Layers = make([]CompositorLayer, len(layers))
 		for i, l := range layers {
 			f.Layers[i] = l.CompositorLayer
+		}
+	}
+	// nothing reads the items of the frame before any more
+	for _, l := range layers {
+		if i := slices.IndexFunc(was, func(p *compLayer) bool { return p.ID == l.ID }); i >= 0 {
+			p := was[i]
+			clear(p.items)
+			clear(p.sigs)
+			l.spareItems, l.spareSigs = p.items[:0], p.sigs[:0]
+			p.items, p.sigs = nil, nil
 		}
 	}
 }
@@ -1056,7 +1143,7 @@ func (l *compLayer) place(s float64) {
 // sameLayer reports whether the window has a layer as it is (NaN insets
 // are equal).
 func sameLayer(a, b *CompositorLayer) bool {
-	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque || a.Video != b.Video {
+	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque || a.Video != b.Video || a.Fixed != b.Fixed {
 		return false
 	}
 	if a.Kind != StickyLayer && !a.Video.Stuck {
@@ -1181,7 +1268,7 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 
 	var jobs []compJob
 	for _, l := range cp.layers {
-		if l.Kind == VideoLayer {
+		if l.Kind == VideoLayer || l.Kind == CanvasLayer {
 			continue // (the window draws it)
 		}
 		var loopOnly []image.Rectangle
@@ -1329,6 +1416,9 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 	}
 }
 
+// fewPixels are painted sooner than other threads are awake to help.
+const fewPixels = 128 * 128
+
 // run paints jobs in parallel, in order: the workers take the next job as
 // they finish one, all of those in view, and those out of view until the
 // deadline. It reports the jobs painted.
@@ -1390,19 +1480,30 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 		}
 	}
 	var next atomic.Int32
-	var wg sync.WaitGroup
-	for range min(cp.workers, len(jobs)) {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(jobs) || jobs[i].near && time.Now().After(deadline) {
-					return
-				}
-				work(&jobs[i])
-				painted[i] = true
+	loop := func() {
+		for {
+			i := int(next.Add(1)) - 1
+			if i >= len(jobs) || jobs[i].near && time.Now().After(deadline) {
+				return
 			}
-		})
+			work(&jobs[i])
+			painted[i] = true
+		}
 	}
+	workers, area := min(cp.workers, len(jobs)), 0
+	for i := range jobs {
+		if !jobs[i].empty {
+			area += jobs[i].rect.Dx() * jobs[i].rect.Dy()
+		}
+	}
+	if area < fewPixels {
+		workers = 1
+	}
+	var wg sync.WaitGroup
+	for range workers - 1 {
+		wg.Go(loop)
+	}
+	loop()
 	wg.Wait()
 	return painted
 }

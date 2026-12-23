@@ -46,6 +46,7 @@ type nativePage struct {
 type nativeTile struct {
 	id      uint64
 	x, y    float64 // CSS pixels in the document, or the viewport for fixed content
+	w, h    float64 // what a canvas's bitmap is scaled to (0: the pixels are device pixels)
 	size    image.Point
 	updates []*image.RGBA
 }
@@ -143,7 +144,7 @@ func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 			tile = &nativeTile{id: n.nextID}
 			n.tiles[ref] = tile
 		}
-		tile.x, tile.y = c.X, c.Y
+		tile.x, tile.y, tile.w, tile.h = c.X, c.Y, c.W, c.H
 		tile.size = c.Image.Rect.Size()
 		tile.updates = []*image.RGBA{c.Image}
 	}
@@ -183,12 +184,20 @@ func (n *nativePage) present() error {
 			x, y := l.Sticky.Offset(n.x, n.y)
 			dx += x
 			dy += y
+		case browser.CanvasLayer:
+			if l.Fixed {
+				dx, dy = -n.vx, -n.vy
+			}
 		}
 		// Round shared edges together at fractional DPI.
 		for _, t := range n.ordered[l.ID] {
 			x, y := t.x+dx, t.y+dy
 			left, top := n.device(x), n.device(y)
-			right, bottom := n.device(x+float64(t.size.X)/n.scale), n.device(y+float64(t.size.Y)/n.scale)
+			w, h := t.w, t.h
+			if w == 0 {
+				w, h = float64(t.size.X)/n.scale, float64(t.size.Y)/n.scale
+			}
+			right, bottom := n.device(x+w), n.device(y+h)
 			r := image.Rect(left, top, max(left+1, right), max(top+1, bottom))
 			order = append(order, shell.Layer{ID: t.id, Size: t.size, Bounds: r, Updates: t.updates})
 			t.updates = nil

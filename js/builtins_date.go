@@ -182,8 +182,8 @@ func localTime(loc *time.Location, t float64) float64 { return t + localTZA(loc,
 func utcTime(loc *time.Location, t float64) float64   { return t - localTZA(loc, t, false) }
 
 func (r *Runtime) thisTimeValue(v Value, method string) (*Object, float64) {
-	if v.k == KindObject && v.obj().class == classDate {
-		return v.obj(), v.obj().internal.(Value).n
+	if v.IsObject() && v.obj().class == classDate {
+		return v.obj(), v.obj().internal().(Value).num()
 	}
 	if method == "valueOf" || strings.HasPrefix(method, "get") && method != "getYear" {
 		panic(r.newTypeError("this is not a Date object.")) // V8's getters
@@ -191,7 +191,7 @@ func (r *Runtime) thisTimeValue(v Value, method string) (*Object, float64) {
 	panic(r.newTypeError("Method Date.prototype.%s called on incompatible receiver %s", method, r.noSideEffectsToString(v)))
 }
 
-func setTimeValue(o *Object, t float64) { o.internal = Number(t) }
+func setTimeValue(o *Object, t float64) { o.extend().internal = Number(t) }
 
 func (r *Runtime) initDate() {
 	proto := r.newObjectProto(r.objectProto, classObject)
@@ -205,11 +205,11 @@ func (r *Runtime) initDate() {
 			tv = nowMs()
 		case 1:
 			v := args[0]
-			if v.k == KindObject && v.obj().class == classDate {
-				tv = v.obj().internal.(Value).n
+			if v.IsObject() && v.obj().class == classDate {
+				tv = v.obj().internal().(Value).num()
 			} else {
 				p := r.toPrimitive(v, hintDefault)
-				if p.k == KindString {
+				if p.IsString() {
 					tv = parseDate(r.zone(), p.str().String())
 				} else {
 					tv = r.toNumber(p)
@@ -220,7 +220,7 @@ func (r *Runtime) initDate() {
 			tv = timeClip(utcTime(r.zone(), r.dateFromArgs(args)))
 		}
 		o := r.ordinaryCreateFromConstructor(nt, r.dateProto, classDate)
-		o.internal = Number(tv)
+		o.extend().internal = Number(tv)
 		return objVal(o)
 	}, proto)
 	r.defineGlobalBuiltin(r.atoms.internGo("Date"), objVal(ctor))
@@ -379,17 +379,17 @@ func (r *Runtime) initDate() {
 	r.defineFunc(proto, "toJSON", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		tv := r.toPrimitive(objVal(o), hintNumber)
-		if tv.k == KindNumber && (math.IsNaN(tv.n) || math.IsInf(tv.n, 0)) {
+		if tv.IsNumber() && (math.IsNaN(tv.num()) || math.IsInf(tv.num(), 0)) {
 			return Null
 		}
 		return r.invoke(objVal(o), r.atoms.internGo("toISOString"))
 	})
 	f := r.newNativeFunc("[Symbol.toPrimitive]", 1, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Method Date.prototype [ @@toPrimitive ] called on incompatible receiver %s", r.noSideEffectsToString(this)))
 		}
 		h := arg(args, 0)
-		if h.k == KindString {
+		if h.IsString() {
 			switch h.str().String() {
 			case "string", "default":
 				return r.ordinaryToPrimitive(this.obj(), hintString)

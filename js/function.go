@@ -1,6 +1,7 @@
 package js
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -30,13 +31,15 @@ type nativeFunc struct {
 	data  any
 	realm *realm
 	// host functions (embedding API)
-	host  Func   // [[Call]]
-	hctor Func   // [[Construct]]
-	hcls  *Class // class constructed by hctor
+	host  Func     // [[Call]]
+	fast  FastFunc // what is tried before host (SetFast)
+	hctor Func     // [[Construct]]
+	hcls  *Class   // class constructed by hctor
 	// frame says whether V8 shows the builtin's frame in stack traces
-	frame nativeFrame
-	comb  *combElem // a Promise.all element function
-	intr  intrinsic // which one the compiler knows it as
+	frame   nativeFrame
+	comb    *combElem    // a Promise.all element function
+	intr    intrinsic    // which one the compiler knows it as
+	machine *machineFunc // what compiled code calls instead (SetMachineCode)
 }
 
 // nativeFrame says when a builtin's frame appears in stack traces.
@@ -50,7 +53,7 @@ const (
 
 // hideFrame sets when the frame of builtin f shows in stack traces.
 func hideFrame(f *Object, how nativeFrame) *Object {
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		nf.frame = how
 	}
 	return f
@@ -79,31 +82,28 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 	case fc.isAsync:
 		proto = r.asyncFunctionProto
 	}
-	// One allocation holds the object, its closure data and room for the
-	// length/name/prototype slots.
-	co := &closureObject{}
-	co.closure = closure{code: fc, inst: inst, cells: cells, realm: r.realm}
+	if inst.fnSlots == nil {
+		// The prototype object is created on first access (see lazy.go).
+		inst.fnSlots = []Value{Number(float64(fc.length)), strVal(r.codeName(fc)), lazyVal(lazyFuncProto, nil)}
+	}
+	co := &closureObject{closure: closure{code: fc, inst: inst, cells: cells, realm: r.realm}}
 	o := &co.Object
-	*o = Object{proto: proto, class: classFunction, flags: objExtensible | objCallable, internal: &co.closure}
-	co.slotBuf[0] = Number(float64(fc.length))
-	co.slotBuf[1] = strVal(r.codeName(fc))
+	*o = Object{proto: proto, class: classFunction, flags: objExtensible | objCallable | objClosure | objSharedSlots}
 	if isConstructorCode(fc) {
 		o.flags |= objConstructor
-		// The prototype object is created on first access (see lazy.go).
-		co.slotBuf[2] = Value{k: kindLazy, n: lazyFuncProto}
-		o.shape = r.fnShapeProto()
-		o.slots = co.slotBuf[:3:3]
+		o.shape = r.fnShapeShared()
+		o.slots = inst.fnSlots[:3:3]
 	} else if fc.isGen {
 		gp := r.generatorProto
 		if fc.isAsync {
 			gp = r.asyncGeneratorProto
 		}
-		co.slotBuf[2] = objVal(r.newObjectProto(gp, classObject))
 		o.shape = r.fnShapeProto()
-		o.slots = co.slotBuf[:3:3]
+		o.slots = []Value{inst.fnSlots[0], inst.fnSlots[1], objVal(r.newObjectProto(gp, classObject))}
+		o.flags &^= objSharedSlots
 	} else {
 		o.shape = r.fnShape()
-		o.slots = co.slotBuf[:2:2]
+		o.slots = inst.fnSlots[:2:2]
 	}
 	return o
 }
@@ -112,7 +112,19 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 type closureObject struct {
 	Object
 	closure closure
-	slotBuf [3]Value
+}
+
+// own gives o slots of its own before one of them changes: the functions
+// made of the same code begin with the same.
+func (o *Object) own() {
+	if o.flags&objSharedSlots == 0 {
+		return
+	}
+	o.flags &^= objSharedSlots
+	o.slots = slices.Clone(o.slots)
+	if r := o.shape.rt; o.shape == r.fnShape3Shared {
+		o.shape = r.fnShapeProto()
+	}
 }
 
 // fnShape is the shape {length, name} of function objects.
@@ -131,6 +143,16 @@ func (r *Runtime) fnShapeProto() *Shape {
 	return r.fnShape3
 }
 
+// fnShapeShared is fnShapeProto for functions with shared slots. They have
+// another one so that no inline cache for assignments knows it.
+func (r *Runtime) fnShapeShared() *Shape {
+	if r.fnShape3Shared == nil {
+		s := r.fnShapeProto()
+		r.fnShape3Shared = &Shape{rt: r, entries: slices.Clone(s.entries)}
+	}
+	return r.fnShape3Shared
+}
+
 func (r *Runtime) codeName(fc *funcCode) *String {
 	if fc.nameStr == nil {
 		fc.nameStr = NewString(fc.name)
@@ -146,7 +168,7 @@ func (r *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
 	*o = Object{shape: r.fnShape(), slots: no.slotBuf[:2:2], proto: r.functionProto, class: classFunction,
-		flags: objExtensible | objCallable, internal: &no.fn}
+		flags: objExtensible | objCallable | objNative}
 	return o
 }
 
@@ -161,7 +183,7 @@ type nativeObject struct {
 func (r *Runtime) newNativeCtor(name string, length int, fn nativeFn, ctor nativeCtor, proto *Object) *Object {
 	o := r.newNativeFunc(name, length, fn)
 	o.flags |= objConstructor
-	o.internal.(*nativeFunc).ctor = ctor
+	o.internal().(*nativeFunc).ctor = ctor
 	if proto != nil {
 		r.addProp(o, atomPrototype, objVal(proto), 0)
 		r.setOwn(proto, atomConstructor, objVal(o), propHidden)
@@ -227,7 +249,7 @@ func (r *Runtime) setFunctionNameIfAnon(fn *Object, key Atom) {
 	i := fn.shape.find(atomName)
 	if i >= 0 {
 		v := fn.slots[i]
-		if v.k != KindString || v.str().Len() != 0 {
+		if !v.IsString() || v.str().Len() != 0 {
 			return
 		}
 		if fn.shape.entries[i].flags&propAccessor != 0 {
@@ -321,16 +343,16 @@ func (r *Runtime) initFunction() {
 // boundFunctionCreate implements §10.4.1.3 BoundFunctionCreate plus the
 // name/length setup of Function.prototype.bind.
 func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) *Object {
-	o := &Object{shape: r.rootShape, proto: r.getPrototypeOf(target), class: classBoundFunction,
-		flags:    objExtensible | objCallable | (target.flags & objConstructor),
-		internal: &boundFunc{target: target, this: this, args: args}}
+	o := newExtObject(Object{shape: r.rootShape, proto: r.getPrototypeOf(target), class: classBoundFunction,
+		flags: objExtensible | objCallable | (target.flags & objConstructor)},
+		objExt{internal: &boundFunc{target: target, this: this, args: args}})
 	l := 0.0
 	if r.hasOwnProperty(target, atomLength) {
 		tl := r.get(target, atomLength, objVal(target))
-		if tl.k == KindNumber {
-			if tl.n == posInf {
+		if tl.IsNumber() {
+			if tl.num() == posInf {
 				l = posInf
-			} else if tl.n != negInf {
+			} else if tl.num() != negInf {
 				l = r.toIntegerOrInfinity(tl) - float64(len(args))
 				if l <= 0 {
 					l = 0 // also -0
@@ -341,7 +363,7 @@ func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) 
 	r.addProp(o, atomLength, Number(l), propConfigurable)
 	name := r.get(target, atomName, objVal(target))
 	ns := emptyString
-	if name.k == KindString {
+	if name.IsString() {
 		ns = name.str()
 	}
 	r.addProp(o, atomName, strVal(concatStrings(asciiString("bound "), ns)), propConfigurable)
@@ -354,7 +376,7 @@ func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) 
 // embedder's JavaScript (CompileBuiltin) read the same, named as their
 // "name" property says ("get x" for a getter).
 func (r *Runtime) functionToString(f *Object) string {
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		if fi.code.source != nil && fi.code.source.builtin {
 			return nativeFunctionString(r.functionNameOf(f))
@@ -375,15 +397,15 @@ func nativeFunctionString(name string) string {
 
 // createListFromArrayLike implements §7.3.19.
 func (r *Runtime) createListFromArrayLike(v Value) []Value {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("CreateListFromArrayLike called on non-object"))
 	}
 	o := v.obj()
-	if o.exotic == nil && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
+	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
 		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.arr) {
 			out := make([]Value, len(o.arr))
 			for i, x := range o.arr {
-				if x.k == kindEmpty {
+				if x.isEmpty() {
 					x = r.get(o, indexAtom(uint32(i)), v)
 				}
 				out[i] = x
@@ -427,7 +449,7 @@ func (r *Runtime) createDynamicFunction(args []Value, kind string, newTarget *Ob
 	}
 	// the program's completion value is the function
 	fn := r.runProgramCode(fc, r.globalThis())
-	if newTarget != nil && fn.k == KindObject {
+	if newTarget != nil && fn.IsObject() {
 		var def *Object
 		switch kind {
 		case "generator":
@@ -463,7 +485,7 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 	if se, ok := err.(*parser.SyntaxError); ok {
 		o := r.newError(errSyntax, se.Msg)
 		if (se.File != "" || script) && se.Line > 0 {
-			o.internal = &syntaxLocation{se.File, se.Line, se.Column}
+			o.extend().internal = &syntaxLocation{se.File, se.Line, se.Column}
 		}
 		return r.exception(objVal(o))
 	}
@@ -479,8 +501,8 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 func (r *Runtime) addSourcePositions() {
 	fp := r.functionProto
 	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+		if this.IsObject() {
+			if c := this.obj().closure(); c != nil {
 				l, _ := c.code.source.position(c.code.funcPos)
 				return Int(int64(l))
 			}
@@ -488,8 +510,8 @@ func (r *Runtime) addSourcePositions() {
 		return Undefined
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+		if this.IsObject() {
+			if c := this.obj().closure(); c != nil {
 				_, col := c.code.source.position(c.code.funcPos)
 				return Int(int64(col))
 			}
@@ -497,8 +519,8 @@ func (r *Runtime) addSourcePositions() {
 		return Undefined
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("fileName"), "fileName", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+		if this.IsObject() {
+			if c := this.obj().closure(); c != nil {
 				return StringValue(c.code.source.file)
 			}
 		}

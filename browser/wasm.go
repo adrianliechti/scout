@@ -3,8 +3,10 @@ package browser
 import (
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/wasm"
@@ -27,22 +29,71 @@ import (
 // scout/wasm function (wasmFunction); the page knows the function of each
 // (Page.wasmFuncs), so that one realm's exported function imported into
 // another's instance is the same function there.
+//
+// The realms of a page share a heap of structs, arrays and references to
+// JavaScript values (wasmAgent), so that references pass from the code of
+// one to that of another.
 
 type wasmStore struct {
 	mu    sync.Mutex
 	seq   int64
-	objs  map[int64]any // *wasm.Module, *wasm.Memory, *wasm.Table, *wasm.Global, *wasm.Tag
+	objs  map[int64]any // *wasmModule, *wasm.Memory, *wasm.Table, *wasm.Global, *wasm.Tag
 	ids   map[any]int64
 	jsTag *wasm.Tag // WebAssembly.JSTag
 }
 
 // wasmRealm is a realm's WebAssembly state.
 type wasmRealm struct {
+	agent     *wasmAgent
 	thread    *wasm.Thread     // runs the realm's calls into code
 	instances []*wasm.Instance // closed with the realm
 	handles   []int64          // the handles of what the realm made, dropped with it
 	funcs     map[*wasm.Func]*js.Object
 	helpers   map[string]callable // of wasm.js
+}
+
+// wasmAgent is what the realms of a page share, while there is one that uses
+// it.
+type wasmAgent struct {
+	realms  int
+	heap    *wasm.Heap
+	externs *wasm.Externs[js.Value]   // the JavaScript values that code has
+	objects *wasm.Objects[js.Object]  // the JavaScript objects of structs and arrays
+	refs    js.ObjectMap[*wasmObject] // what those stand for
+}
+
+// A wasmObject is what the JavaScript object of a struct or an array knows.
+type wasmObject struct {
+	ref  uint64
+	keep []*js.Object // that live as long as the object (wasm.Objects)
+}
+
+func (c *Context) wasmAgent() *wasmAgent {
+	if a := c.wasm.agent; a != nil {
+		return a
+	}
+	a := c.page.wasm
+	if a == nil {
+		h := wasm.NewHeap()
+		a = &wasmAgent{heap: h, externs: wasm.NewExterns[js.Value](h)}
+		a.objects = wasm.NewObjects(h, func(o *js.Object, others []*js.Object) { a.refs.Get(o).keep = others })
+		c.page.wasm = a
+	}
+	a.realms++
+	c.wasm.agent = a
+	return a
+}
+
+// object is the JavaScript object of a struct or an array: frozen, with
+// no prototype and no properties.
+func (a *wasmAgent) object(rt *js.Runtime, ref uint64) js.Value {
+	o := a.objects.Get(ref)
+	if o == nil {
+		o = rt.NewOpaque(func(*js.Object) { a.objects.Observe(ref) })
+		a.refs.Set(o, &wasmObject{ref: ref})
+		a.objects.Add(ref, o)
+	}
+	return o.Value()
 }
 
 // wasmError is a failure that wasm.js throws as the realm's error of that
@@ -107,12 +158,16 @@ func (c *Context) wasmOwn(o any) int64 {
 }
 
 // compile validates and compiles a module.
-func (s *wasmStore) compile(bin []byte) (int64, error) {
+func (s *wasmStore) compile(bin []byte, opts wasmOptions) (int64, error) {
 	m, err := wasm.Compile(bin)
 	if err != nil {
 		return 0, &wasmError{"CompileError", err.Error()}
 	}
-	return s.handle(m), nil
+	wm, err := opts.module(m)
+	if err != nil {
+		return 0, err
+	}
+	return s.handle(wm), nil
 }
 
 // wasmThread is the thread that runs the realm's calls.
@@ -124,7 +179,7 @@ func (c *Context) wasmThread() *wasm.Thread {
 }
 
 func (c *Context) newWasmThread() *wasm.Thread {
-	t := wasm.NewThread()
+	t := c.wasmAgent().heap.NewThread()
 	t.Data = c
 	rt := c.rt
 	t.Interrupt = func() error { return rt.CheckInterrupt() }
@@ -181,17 +236,85 @@ func (c *Context) toWasm(t wasm.ValType, v js.Value) (uint64, error) {
 	case wasm.I64:
 		n, err := c.rt.ToBigInt64(v)
 		return uint64(n), err
-	case wasm.ExternRef:
-		return c.externOf(v), nil
-	case wasm.FuncRef:
-		if v.IsNull() {
+	}
+	if t.IsRef() {
+		return c.refToWasm(t, v)
+	}
+	return 0, errIncompatible
+}
+
+// The integers that are references of their own (wasm.I31).
+const minI31, maxI31 = -1 << 30, 1<<30 - 1
+
+// refToWasm is toWasm for a reference type; it runs no JavaScript.
+func (c *Context) refToWasm(t wasm.ValType, v js.Value) (uint64, error) {
+	if t.Top() == wasm.ExnRef {
+		return 0, errIncompatible
+	}
+	if v.IsNull() {
+		if t.Nullable() {
 			return 0, nil
 		}
+		return 0, errIncompatible
+	}
+	a := c.wasmAgent()
+	top := t.Top()
+	switch top {
+	case wasm.FuncRef:
 		if f := c.page.wasmFuncs.Get(v.Object()); f != nil {
-			return f.Ref(), nil
+			if ref := a.heap.FuncRef(f); t.Has(ref) {
+				return ref, nil
+			}
+		}
+	case wasm.ExternRef, wasm.AnyRef:
+		if n := v.Float(); v.IsNumber() && n >= minI31 && n <= maxI31 && n == float64(int32(n)) && (n != 0 || !math.Signbit(n)) {
+			if ref := wasm.I31(int32(n)); t.Has(ref) {
+				return ref, nil
+			}
+		} else if o := a.refs.Get(v.Object()); o != nil {
+			if t.Has(o.ref) {
+				return o.ref, nil
+			}
+		} else if t.OrNull() == top {
+			return a.externs.Ref(v), nil
 		}
 	}
 	return 0, errIncompatible
+}
+
+// toWasmFor is toWasm for the value of a global or a table. Its error says
+// after what, in V8's words, why a value is no reference of the type.
+func (c *Context) toWasmFor(t wasm.ValType, v js.Value, what string) (uint64, error) {
+	bits, err := c.toWasm(t, v)
+	if err != errIncompatible || !t.IsRef() {
+		return bits, err
+	}
+	why := "JS object does not match expected wasm type"
+	switch t.OrNull() {
+	case wasm.FuncRef:
+		why = "function-typed object must be null (if nullable) or a Wasm function object"
+	case wasm.ExternRef:
+		why = "null is not allowed for (ref extern)"
+	case wasm.AnyRef:
+		why = "null is not allowed for (ref any)"
+	case wasm.EqRef:
+		why = "eqref object must be null (if nullable), or a wasm struct/array, or a Number that fits in i31ref range"
+	case wasm.I31Ref:
+		why = "i31ref object must be null (if nullable) or a Number that fits in i31ref range"
+	case wasm.StructRef:
+		why = "structref object must be null (if nullable) or a wasm struct"
+	case wasm.ArrayRef:
+		why = "arrayref object must be null (if nullable) or a wasm array"
+	case wasm.NullRef, wasm.NullFuncRef, wasm.NullExternRef:
+		why = "only null allowed for null types"
+	default:
+		if c.page.wasmFuncs.Get(v.Object()) != nil {
+			why = "assigned exported function has to be a subtype of the expected type"
+		} else if c.wasmAgent().refs.Get(v.Object()) != nil {
+			why = "object is not a subtype of expected type"
+		}
+	}
+	return 0, &wasmError{"TypeError", what + why}
 }
 
 // toJS converts the bits of a value of type t to a JavaScript value
@@ -206,11 +329,13 @@ func (c *Context) toJS(t wasm.ValType, bits uint64) (js.Value, error) {
 		return js.Number(float64(math.Float32frombits(uint32(bits)))), nil
 	case wasm.F64:
 		return js.Number(math.Float64frombits(bits)), nil
-	case wasm.ExternRef:
-		if bits == 0 {
-			return js.Null, nil
-		}
-		return c.page.wasmExterns[bits], nil
+	}
+	if !t.IsRef() {
+		return js.Undefined, errIncompatible
+	}
+	switch t.Top() {
+	case wasm.ExternRef, wasm.AnyRef:
+		return c.refToJS(bits), nil
 	case wasm.FuncRef:
 		if f := wasm.FuncOf(bits); f != nil {
 			return c.wasmFunction(f, -1), nil
@@ -220,65 +345,48 @@ func (c *Context) toJS(t wasm.ValType, bits uint64) (js.Value, error) {
 	return js.Undefined, errIncompatible
 }
 
-// externKey is what tells primitives apart for their externrefs.
-type externKey struct {
-	k js.Kind
-	n uint64
-	s string
+// refToJS is the JavaScript value of an externref or an anyref.
+func (c *Context) refToJS(ref uint64) js.Value {
+	if ref == 0 {
+		return js.Null
+	}
+	if n, ok := wasm.IsI31(ref); ok {
+		return js.Number(float64(n))
+	}
+	a := c.wasmAgent()
+	if wasm.IsObject(ref) {
+		return a.object(c.rt, ref)
+	}
+	v, _ := a.externs.Value(ref)
+	return v
 }
 
-// externOf is v's externref: one for each object, and for each primitive
-// value but symbols, of the page.
-func (c *Context) externOf(v js.Value) uint64 {
-	if v.IsNull() {
-		return 0
-	}
-	p := c.page
-	var key any
-	switch v.Kind() {
-	case js.KindObject:
-		key = v.Object()
-	case js.KindNumber:
-		f := v.Float()
-		switch {
-		case f == 0:
-			f = 0 // SameValueZero
-		case f != f:
-			f = math.NaN()
-		}
-		key = externKey{k: js.KindNumber, n: math.Float64bits(f)}
-	case js.KindString:
-		s, _ := v.AsString()
-		key = externKey{k: js.KindString, s: s}
-	case js.KindBool:
-		key = externKey{k: js.KindBool, n: uint64(toNum(v))}
-	case js.KindUndefined, js.KindBigInt:
-		key = externKey{k: v.Kind(), s: v.String()}
-	}
-	if id, ok := p.wasmExternIDs[key]; ok && key != nil {
-		return id
-	}
-	if p.wasmExterns == nil {
-		p.wasmExterns, p.wasmExternIDs = map[uint64]js.Value{}, map[any]uint64{}
-	}
-	p.wasmExternSeq++
-	p.wasmExterns[p.wasmExternSeq] = v
-	if key != nil {
-		p.wasmExternIDs[key] = p.wasmExternSeq
-	}
-	return p.wasmExternSeq
-}
-
-// wasmArgs converts arguments to the bits of params.
+// wasmArgs converts arguments to the bits of params, after buf. References
+// come last: converting the others may run code, which may collect what
+// only buf refers to.
 func (c *Context) wasmArgs(params []wasm.ValType, arg func(int) js.Value, buf []uint64) ([]uint64, error) {
+	refs := false
 	for i, t := range params {
+		if t.IsRef() {
+			refs = true
+			buf = append(buf, 0)
+			continue
+		}
 		b, err := c.toWasm(t, arg(i))
 		if err != nil {
 			return nil, err
 		}
 		buf = append(buf, b)
-		if t == wasm.V128 {
-			buf = append(buf, 0)
+	}
+	if refs { // there is no v128: the slots are the parameters'
+		for i, t := range params {
+			if t.IsRef() {
+				b, err := c.refToWasm(t, arg(i))
+				if err != nil {
+					return nil, err
+				}
+				buf[len(buf)-len(params)+i] = b
+			}
 		}
 	}
 	return buf, nil
@@ -320,32 +428,9 @@ func (c *Context) wasmSetResults(types []wasm.ValType, stack []uint64, ret js.Va
 		return err
 	}
 	o := arr.Object()
-	for i, t := range types {
-		v, err := o.GetIndex(i)
-		if err != nil {
-			return err
-		}
-		if stack[i], err = c.toWasm(t, v); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func typeString(ts []wasm.ValType) string {
-	b := make([]byte, len(ts))
-	for i, t := range ts {
-		b[i] = byte(t)
-	}
-	return string(b)
-}
-
-func typesOf(s string) []wasm.ValType {
-	ts := make([]wasm.ValType, len(s))
-	for i := range len(s) {
-		ts[i] = wasm.ValType(s[i])
-	}
-	return ts
+	bits, err := c.wasmArgs(types, func(i int) js.Value { v, _ := o.GetIndex(i); return v }, nil)
+	copy(stack, bits)
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -361,30 +446,80 @@ func (c *Context) wasmFunction(f *wasm.Func, index int) js.Value {
 		index = max(f.Index(), 0)
 	}
 	ft := f.Type()
-	v := newFnN(c.realm(), strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
-		var buf [8]uint64
+	re := c.realm()
+	// (no newFn: nothing below throws but by its error)
+	done := func(call *js.Call, res []uint64, err error) (js.Value, error) {
+		c.wasmRefreshBuffers()
+		v := js.Undefined
+		if err == nil {
+			v, err = c.wasmReturn(ft.Results, res)
+		}
+		if err != nil {
+			return js.Undefined, c.wasmJSErr(err)
+		}
+		if o := v.Object(); o != nil {
+			v = mapWindow(re, call, o, v)
+		}
+		return v, nil
+	}
+	var o *js.Object
+	called := false
+	o = re.NewFunction(strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
+		var buf, res [8]uint64
 		args, err := c.wasmArgs(ft.Params, call.Arg, buf[:0])
 		if err != nil {
 			return js.Undefined, c.wasmJSErr(err)
 		}
-		res, err := c.wasmThread().Call(f, args...)
-		c.wasmRefreshBuffers()
-		if err != nil {
-			return js.Undefined, c.wasmJSErr(err)
+		t := c.wasmThread()
+		if !called {
+			called = true
+			defer c.wasmMachineCode(o, f, done)
 		}
-		v, err := c.wasmReturn(ft.Results, res)
-		if err != nil {
-			return js.Undefined, c.wasmJSErr(err)
-		}
-		return v, nil
+		out, err := t.CallTo(res[:0], f, args)
+		return done(call, out, err)
 	})
-	o := v.Object()
 	if c.wasm.funcs == nil {
 		c.wasm.funcs = map[*wasm.Func]*js.Object{}
 	}
 	c.wasm.funcs[f] = o
 	c.page.wasmFuncs.Set(o, f)
-	return v
+	return o.Value()
+}
+
+// wasmMachineCode lets compiled JavaScript call o, which is f, without
+// leaving for Go, if f is compiled and of numbers. done is what follows a
+// call.
+func (c *Context) wasmMachineCode(o *js.Object, f *wasm.Func, done func(*js.Call, []uint64, error) (js.Value, error)) {
+	ft := f.Type()
+	if len(ft.Results) > 1 {
+		return
+	}
+	var types []js.MachineType
+	for _, t := range append(slices.Clip(ft.Params), ft.Results...) {
+		switch t {
+		case wasm.I32:
+			types = append(types, js.MachineInt32)
+		case wasm.F32:
+			types = append(types, js.MachineFloat32)
+		case wasm.F64:
+			types = append(types, js.MachineFloat64)
+		default:
+			return
+		}
+	}
+	d := c.wasmThread().Direct(f)
+	if d == nil {
+		return
+	}
+	m := &js.MachineFunc{Params: types[:len(ft.Params)], Args: d.TopWord(), Code: wasm.DirectCode(), Data: unsafe.Pointer(d),
+		Finish: func(call *js.Call) (js.Value, error) {
+			res, err := d.Finish()
+			return done(call, res, err)
+		}}
+	if len(ft.Results) == 1 {
+		m.Result = types[len(ft.Params)]
+	}
+	o.SetMachineCode(m)
 }
 
 // wasmHostFunc is the function of a JavaScript import fn.
@@ -470,6 +605,9 @@ func (c *Context) wasmJSErr(err error) error {
 }
 
 func wasmTrapError(tr *wasm.Trap) *wasmError {
+	if tr.Code == wasm.TrapStringTooLong {
+		return &wasmError{"RangeError", tr.Error()}
+	}
 	if tr.Code == wasm.TrapStackExhausted {
 		return &wasmError{"RangeError", "Maximum call stack size exceeded"}
 	}
@@ -548,7 +686,8 @@ func (c *Context) wasmFromJS(err error) error {
 		return err
 	}
 	if r.IsNull() || r.IsUndefined() {
-		return &wasm.Exception{Tag: s.jsTag, Payload: []uint64{c.externOf(v)}, Data: err}
+		ref, _ := c.refToWasm(wasm.ExternRef, v)
+		return c.wasmException(s.jsTag, []uint64{ref}, err)
 	}
 	o, ok := asObj(r)
 	if !ok {
@@ -564,7 +703,14 @@ func (c *Context) wasmFromJS(err error) error {
 	if perr != nil {
 		return err
 	}
-	return &wasm.Exception{Tag: tag, Payload: payload, Data: err}
+	return c.wasmException(tag, payload, err)
+}
+
+// wasmException is the exception that code gets of a JavaScript one.
+func (c *Context) wasmException(tag *wasm.Tag, payload []uint64, err error) error {
+	exc := c.wasmAgent().heap.NewException(tag, payload)
+	exc.Data = err
+	return exc
 }
 
 // ---------------------------------------------------------------------------
@@ -572,24 +718,32 @@ func (c *Context) wasmFromJS(err error) error {
 
 // wasmInstantiate instantiates a module with its imports, in import order:
 // for a function a JavaScript function, or {suspending: fn}; for the others
-// their handles. It returns the exports, in export order: an exported
+// their handles. Those that the module's options provide are not among them
+// (wasm_strings.go). It returns the exports, in export order: an exported
 // function, or the handle of the others.
-func (c *Context) wasmInstantiate(m *wasm.Module, args []js.Value) ([]js.Value, error) {
+func (c *Context) wasmInstantiate(wm *wasmModule, args []js.Value) ([]js.Value, error) {
+	m := wm.Module
 	s := c.page.b.wasmStore()
 	imports := make([]wasm.Extern, len(m.Imports))
 	link := func(i int, msg string) error {
 		im := m.Imports[i]
 		return &wasmError{"LinkError", "Import #" + strconv.Itoa(i) + " \"" + im.Module + "\" \"" + im.Name + "\": " + msg}
 	}
-	for i, im := range m.Imports {
-		arg := args[i]
+	next := 0
+	for i := range m.Imports {
+		im := &m.Imports[i]
+		if imports[i] = c.wasmProvided(wm, i); imports[i] != nil {
+			continue
+		}
+		arg := args[next]
+		next++
 		if im.Kind == wasm.KindFunc {
 			if f := c.page.wasmFuncs.Get(arg.Object()); f != nil {
 				imports[i] = f
 			} else if _, ok := assertFunction(arg); ok {
-				imports[i] = wasm.NewHostFunc(im.Func, c.wasmHostFunc(arg, &im.Func, false))
+				imports[i] = im.NewHostFunc(c.wasmHostFunc(arg, &im.Func, false))
 			} else if o, ok := asObj(arg); ok {
-				imports[i] = wasm.NewHostFunc(im.Func, c.wasmHostFunc(jsGet(o, "suspending"), &im.Func, true))
+				imports[i] = im.NewHostFunc(c.wasmHostFunc(jsGet(o, "suspending"), &im.Func, true))
 			} else {
 				return nil, link(i, "function import requires a callable")
 			}
@@ -701,6 +855,13 @@ func (c *Context) wasmDispose() {
 	}
 	for _, o := range c.wasm.funcs {
 		c.page.wasmFuncs.Delete(o)
+	}
+	if a := c.wasm.agent; a != nil {
+		if a.realms--; a.realms == 0 {
+			c.page.wasm = nil // the heap goes with the last realm
+		} else if len(c.wasm.instances) > 0 {
+			a.heap.Release()
+		}
 	}
 	c.wasm.instances, c.wasm.funcs = nil, nil
 	c.page.b.wasmStore().drop(c.wasm.handles)

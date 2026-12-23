@@ -8,6 +8,8 @@ type jitArena struct{}
 
 func (r *Runtime) jitCompile(fr *frame) bool { return false }
 
+func machineEntry(*MachineFunc) uintptr { return 0 }
+
 func (r *Runtime) runJIT(base int) (Value, bool, *Exception) {
 	panic("js: no compiled code")
 }

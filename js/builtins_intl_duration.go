@@ -95,7 +95,7 @@ func (r *Runtime) initDurationFormat(ns *Object) {
 		}
 		df.fracDigits = r.defaultNumberOption(r.optGet(opts, "fractionalDigits"), 0, 9, -1, "fractionalDigits")
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().durationFormatProto, classObject)
-		o.internal = df
+		o.extend().internal = df
 		return objVal(o)
 	}, nil)
 	ir.durationFormatProto = p
@@ -132,8 +132,8 @@ func (r *Runtime) initDurationFormat(ns *Object) {
 // durationRecord implements ToDurationRecord.
 func (r *Runtime) durationRecord(v Value) [10]float64 {
 	var d [10]float64
-	if v.k != KindObject {
-		if v.k == KindString {
+	if !v.IsObject() {
+		if v.IsString() {
 			panic(r.newRangeError("Invalid duration"))
 		}
 		panic(r.newTypeError("Invalid duration"))
@@ -146,7 +146,7 @@ func (r *Runtime) durationRecord(v Value) [10]float64 {
 	order := []int{3, 4, 8, 7, 5, 1, 9, 6, 2, 0}
 	for _, i := range order {
 		x := r.get(o, r.atoms.internGo(durationUnits[i].name), v)
-		if x.k == KindUndefined {
+		if x.IsUndefined() {
 			continue
 		}
 		any = true

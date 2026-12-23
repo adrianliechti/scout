@@ -35,17 +35,17 @@ func (c *Context) installWasmNatives(n *js.Object) {
 
 	// Modules
 	set("wasmCompile", func(call *js.Call) (js.Value, error) {
-		h, err := store().compile(bytesArg(call.Arg(0)))
+		h, err := store().compile(bytesArg(call.Arg(0)), wasmOptionsOf(call, 2))
 		if err != nil {
 			return fail(err, call.String(1))
 		}
 		return num(h), nil
 	})
 	set("wasmCompileAsync", func(call *js.Call) (js.Value, error) {
-		bin, api := bytesArg(call.Arg(0)), call.String(1)
+		bin, api, opts := bytesArg(call.Arg(0)), call.String(1), wasmOptionsOf(call, 2)
 		p, resolve, reject := vm.NewPromise()
 		go func() {
-			h, err := store().compile(bin)
+			h, err := store().compile(bin, opts)
 			c.post(func() {
 				if c.disposed {
 					return
@@ -63,18 +63,24 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		return p.Value(), nil
 	})
 	set("wasmValidate", func(call *js.Call) (js.Value, error) {
-		return js.Bool(wasm.Validate(bytesArg(call.Arg(0))) == nil), nil
+		m, err := wasm.Compile(bytesArg(call.Arg(0)))
+		if err == nil {
+			_, err = wasmOptionsOf(call, 1).module(m)
+		}
+		return js.Bool(err == nil), nil
 	})
-	module := func(v js.Value) *wasm.Module { m, _ := store().get(v.Int()).(*wasm.Module); return m }
-	// wasmModuleImports(h) -> [[module, name, kind, valtype, mutable]]
+	module := func(v js.Value) *wasmModule { m, _ := store().get(v.Int()).(*wasmModule); return m }
+	// wasmModuleImports(h) -> [[module, name, kind, valtype, mutable, index]], without those that the options provide
 	set("wasmModuleImports", func(call *js.Call) (js.Value, error) {
 		m := module(call.Arg(0))
 		if m == nil {
 			return illegal()
 		}
 		var out []js.Value
-		for _, im := range m.Imports {
-			out = append(out, list(js.Str(im.Module), js.Str(im.Name), js.Str(im.Kind.String()), num(int64(im.Global.Type)), js.Bool(im.Global.Mutable)))
+		for i, im := range m.Imports {
+			if m.provided(i) == notProvided {
+				out = append(out, list(js.Str(im.Module), js.Str(im.Name), js.Str(im.Kind.String()), num(int64(im.Global.Type)), js.Bool(im.Global.Mutable), num(int64(i))))
+			}
 		}
 		return newArray(vm, out).Value(), nil
 	})
@@ -112,9 +118,12 @@ func (c *Context) installWasmNatives(n *js.Object) {
 			return illegal()
 		}
 		lst, _ := asObj(call.Arg(1))
-		args := make([]js.Value, len(m.Imports))
-		for i := range args {
-			args[i], _ = lst.GetIndex(i)
+		var args []js.Value
+		for i := range m.Imports {
+			if m.provided(i) == notProvided {
+				v, _ := lst.GetIndex(len(args))
+				args = append(args, v)
+			}
 		}
 		out, err := c.wasmInstantiate(m, args)
 		if err != nil {
@@ -196,7 +205,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		if mx := call.Arg(2).Int(); mx >= 0 {
 			tt.HasMax, tt.Max = true, uint64(mx)
 		}
-		init, err := c.toWasm(tt.Elem, call.Arg(3))
+		init, err := c.toWasmFor(tt.Elem, call.Arg(3), "WebAssembly.Table(): Argument 2 must be undefined or a value of type compatible with the type of the new table: ")
 		if err != nil {
 			return fail(err, "")
 		}
@@ -204,6 +213,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		if err != nil {
 			return fail(&wasmError{"RangeError", "WebAssembly.Table(): could not allocate table"}, "")
 		}
+		c.wasmAgent().heap.AddTable(t)
 		return num(c.wasmOwn(t)), nil
 	})
 	set("wasmTableType", func(call *js.Call) (js.Value, error) {
@@ -240,7 +250,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		if t == nil {
 			return illegal()
 		}
-		bits, err := c.toWasm(t.Type().Elem, call.Arg(2))
+		bits, err := c.toWasmFor(t.Type().Elem, call.Arg(2), "WebAssembly.Table.set(): Argument 1 is invalid for table: ")
 		if err != nil {
 			return fail(err, "")
 		}
@@ -255,7 +265,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		if t == nil {
 			return illegal()
 		}
-		bits, err := c.toWasm(t.Type().Elem, call.Arg(2))
+		bits, err := c.toWasmFor(t.Type().Elem, call.Arg(2), "WebAssembly.Table.grow(): Argument 1 is invalid: ")
 		if err != nil {
 			return fail(err, "")
 		}
@@ -271,11 +281,13 @@ func (c *Context) installWasmNatives(n *js.Object) {
 	// wasmGlobalNew(valtype, mutable, value)
 	set("wasmGlobalNew", func(call *js.Call) (js.Value, error) {
 		gt := wasm.GlobalType{Type: wasm.ValType(call.Arg(0).Int()), Mutable: call.Arg(1).Truthy()}
-		bits, err := c.toWasm(gt.Type, call.Arg(2))
+		bits, err := c.toWasmFor(gt.Type, call.Arg(2), "WebAssembly.Global(): ")
 		if err != nil {
 			return fail(err, "")
 		}
-		return num(c.wasmOwn(wasm.NewGlobal(gt, bits))), nil
+		g := wasm.NewGlobal(gt, bits)
+		c.wasmAgent().heap.AddGlobal(g)
+		return num(c.wasmOwn(g)), nil
 	})
 	set("wasmGlobalType", func(call *js.Call) (js.Value, error) {
 		g := globalOf(call.Arg(0))
@@ -300,7 +312,7 @@ func (c *Context) installWasmNatives(n *js.Object) {
 		if g == nil {
 			return illegal()
 		}
-		bits, err := c.toWasm(g.Type().Type, call.Arg(1))
+		bits, err := c.toWasmFor(g.Type().Type, call.Arg(1), "set WebAssembly.Global.value: ")
 		if err != nil {
 			return fail(err, "")
 		}
@@ -310,14 +322,31 @@ func (c *Context) installWasmNatives(n *js.Object) {
 
 	// Tags: wasmTagNew(params) -> h; wasmTagParams(h) -> params
 	set("wasmTagNew", func(call *js.Call) (js.Value, error) {
-		return num(c.wasmOwn(wasm.NewTag(typesOf(call.String(0))))), nil
+		ps, _ := asObj(call.Arg(0))
+		vals, err := ps.Elements()
+		if err != nil {
+			return js.Undefined, err
+		}
+		types := make([]wasm.ValType, len(vals))
+		for i, v := range vals {
+			types[i] = wasm.ValType(v.Int())
+		}
+		return num(c.wasmOwn(wasm.NewTag(types))), nil
 	})
 	set("wasmTagParams", func(call *js.Call) (js.Value, error) {
 		t, _ := store().get(call.Arg(0).Int()).(*wasm.Tag)
 		if t == nil {
 			return illegal()
 		}
-		return js.Str(typeString(t.Params())), nil
+		var out []js.Value
+		for _, p := range t.Params() {
+			out = append(out, num(int64(p)))
+		}
+		return newArray(vm, out).Value(), nil
+	})
+	// wasmTypeName(type) -> its name in the text format
+	set("wasmTypeName", func(call *js.Call) (js.Value, error) {
+		return js.Str(wasm.ValType(call.Arg(0).Int()).String()), nil
 	})
 	set("wasmJSTag", func(call *js.Call) (js.Value, error) {
 		s := store()

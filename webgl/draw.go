@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/adrianliechti/scout/webgl/gl"
 	"github.com/adrianliechti/scout/webgl/glsl"
@@ -36,6 +37,58 @@ type Sync struct {
 	turn int
 }
 
+// drawSerials counts the draws of all contexts (see Draw.Serial).
+var drawSerials atomic.Uint64
+
+// lastDraw is what DrawAgain compares with: a drawElements, or drawArrays,
+// that Context.draw still has everything of.
+type lastDraw struct {
+	ok       bool
+	elements bool
+	args     [4]float64
+	drew     bool // since Begin
+}
+
+// Begin and End are around every function of the page's that may change the
+// context's state, other than DrawAgain and SetFloats, for DrawAgain to know
+// about it. The functions may be nested, as arguments' conversions can call
+// others.
+func (c *Context) Begin(fn string) {
+	c.Call = fn
+	c.last.drew = false
+}
+
+func (c *Context) End() {
+	// Any function but one that drew last may have changed the state, also
+	// after another that it called drew.
+	if !c.last.drew {
+		c.last.ok = false
+	}
+	c.last.drew = false
+}
+
+// DrawAgain is drawElements, or drawArrays, right after the same with the
+// same arguments, but for calls of SetFloats: nothing has to be checked
+// again. It reports whether it is that. If not, nothing has changed.
+func (c *Context) DrawAgain(elements bool, args [4]float64) bool {
+	if l := &c.last; !l.ok || c.lost || l.elements != elements || l.args != args {
+		return false
+	}
+	if c.Call = "drawArrays"; elements {
+		c.Call = "drawElements"
+	}
+	c.touch()
+	c.drv.Draw(&c.draw)
+	return true
+}
+
+// drew notes a draw for DrawAgain.
+func (c *Context) drew(elements bool, args [4]float64) {
+	if c.draw.Feedback == nil && !c.draw.Discard {
+		c.last = lastDraw{ok: true, elements: elements, args: args, drew: true}
+	}
+}
+
 func (c *Context) DrawArrays(mode uint32, first, count, instances int32, instanced bool) {
 	fn := "drawArrays"
 	if instanced {
@@ -57,7 +110,9 @@ func (c *Context) DrawArrays(mode uint32, first, count, instances int32, instanc
 	}
 	d := &c.draw
 	d.First, d.Count, d.Instances, d.Index, d.Restart = int(first), int(count), int(instances), nil, false
-	c.submit(fn)
+	if c.submit(fn) && !instanced {
+		c.drew(false, [4]float64{float64(mode), float64(first), float64(count)})
+	}
 }
 
 func (c *Context) DrawElements(mode uint32, count int32, kind uint32, at int64, instances int32, fn string) {
@@ -123,7 +178,9 @@ func (c *Context) DrawElements(mode uint32, count int32, kind uint32, at int64, 
 	d := &c.draw
 	d.First, d.Count, d.Instances, d.Index, d.IndexType, d.Restart = int(at), int(count), int(instances), b.drv, t, c.V2
 	d.IndexMin, d.IndexMax = r.min, r.max
-	c.submit(fn)
+	if c.submit(fn) && fn == "drawElements" {
+		c.drew(true, [4]float64{float64(mode), float64(count), float64(kind), float64(at)})
+	}
 }
 
 // DrawRangeElements is drawElements with a promise about the indices.
@@ -160,6 +217,7 @@ func (c *Context) drawMode(fn string, mode uint32) bool {
 
 // prepare checks the state a draw needs, and gathers it for the driver.
 func (c *Context) prepare(fn string, mode uint32, count, instances int32) bool {
+	c.last.ok = false
 	p := c.program
 	if p == nil || !p.ok {
 		c.fail(gl.INVALID_OPERATION, fn, "no valid shader program in use")
@@ -488,14 +546,15 @@ func (c *Context) side(s *stencilSide) StencilState {
 		Fail: stencilOps[s.fail], DepthFail: stencilOps[s.zfail], Pass: stencilOps[s.ok]}
 }
 
-// submit draws what prepare gathered.
 // watchdog is how many vertices a draw may have. More would keep the page
 // from doing anything else for long, and a browser's watchdog over the GPU
 // takes the context away.
 const watchdog = 1 << 28
 
-func (c *Context) submit(fn string) {
+// submit draws what prepare gathered. It reports whether it did.
+func (c *Context) submit(fn string) bool {
 	d := &c.draw
+	d.Serial = drawSerials.Add(1)
 	t := c.drawTarget()
 	d.Target = t
 	d.Viewport, d.DepthRange = c.viewport, c.depthRange
@@ -532,7 +591,7 @@ func (c *Context) submit(fn string) {
 	d.Feedback = nil
 	if f := c.feedback; f.active && !f.paused {
 		if !c.capture(fn, f) {
-			return
+			return false
 		}
 	}
 	if !d.Discard {
@@ -543,9 +602,10 @@ func (c *Context) submit(fn string) {
 		if c.Hung != nil {
 			c.Hung()
 		}
-		return
+		return false
 	}
 	c.drv.Draw(d)
+	return true
 }
 
 // capture says where transform feedback puts a draw's vertices.

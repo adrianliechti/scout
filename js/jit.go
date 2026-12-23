@@ -2,6 +2,7 @@ package js
 
 import (
 	"os"
+	"runtime"
 	"sync/atomic"
 	"unsafe"
 
@@ -69,6 +70,7 @@ type jitState struct {
 	base    int     // the index of the frame that runJIT returns from
 	fuel    int32
 	reason  int32   // why the code left: exit*
+	exit    uintptr // exitOp: the jitExit
 	ret     Value   // exitReturn: the value returned
 	math    int32   // exitMath: the function, for x and perhaps y
 	x, y    float64 // and x is what it returns, to target
@@ -77,6 +79,9 @@ type jitState struct {
 	shade   uintptr // Go's write barrier
 	lr, lr2 uintptr // return addresses (ARM64)
 	floats  [14]float64
+	// types has the results of typeof by the kind of the value, and after
+	// KindObject that of functions.
+	types [KindObject + 2]Value
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -88,12 +93,30 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp     = iota // stepOp is to perform the instruction at frame.pc
-	exitReturn        // the function returned jitState.ret
-	exitFuel          // jitFuel ran out; frame.pc is next
-	exitInterp        // what the code expected does not hold; frame.pc is next
-	exitMath          // Go is to compute a function of numbers
+	exitOp      = iota // stepOp is to perform the instruction of jitState.exit
+	exitReturn         // the function returned jitState.ret
+	exitFuel           // jitFuel ran out; frame.pc is next
+	exitInterp         // what the code expected does not hold; frame.pc is next
+	exitMath           // Go is to compute a function of numbers
+	exitMachine        // finishMachine is to do the rest of the call at frame.pc
 )
+
+// A jitExit is in the machine code next to where that leaves (exitOp), for
+// Go to need nothing else, which it would have to wait for: what it knows of
+// the function is not in the processor's caches when it is compiled code
+// that runs. The one of a call is in front of where that returns to.
+type jitExit struct {
+	in     instr
+	pc, sp int32
+	next   int32 // where the code goes on at pc+1, relative to this field; 0: not known
+}
+
+// callOfCall, as c of an OpCall in a jitExit, says that it is of the function
+// that f.call(this, ...) calls: this is where f was. The result belongs one
+// lower.
+const callOfCall = 1
+
+const exitSize = int32(unsafe.Sizeof(jitExit{}))
 
 // jitted is what a funcCode has of its machine code.
 type jitted struct {
@@ -101,6 +124,7 @@ type jitted struct {
 	// jitAt is where calls enter it (0: there is none), for compiled code.
 	jitAt    atomic.Uintptr
 	jitTries atomic.Int32 // how often it was compiled; negative: never again
+	jitBusy  atomic.Bool  // it is being compiled
 	// frameSize is nlocals + maxStack.
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
@@ -119,16 +143,24 @@ type jitCode struct {
 	mem    *jitArena
 }
 
+// jitAside has a goroutine compile, while the page goes on interpreting. A
+// single processor would have to do both by turns, and the page would wait.
+var jitAside = runtime.GOMAXPROCS(0) > 1
+
 // enterJIT is what runInner returns as the exception when the function is to
 // go on in compiled code.
 var enterJIT = new(Exception)
 
 // SCOUT_JS_COMPILE is for tests and measurements: "never" has all runtimes
-// interpret, "always" compiles every function when it is first called.
+// interpret, "always" compiles every function when it is first called, before
+// it runs, and "now" the usual ones without a goroutine.
 var jitOff = func() bool {
 	mode := os.Getenv("SCOUT_JS_COMPILE")
 	if mode == "always" {
-		jitCalls, jitLoops = 1, 0
+		jitCalls, jitLoops, jitAside = 1, 0, false
+	}
+	if mode == "now" {
+		jitAside = false
 	}
 	return mode == "never"
 }()
@@ -137,12 +169,13 @@ var jitOff = func() bool {
 // none is compiled to machine code.
 func (r *Runtime) SetInterpret(on bool) { r.jit.off = on }
 
-// jitEntry returns where fr's compiled code can go on at fr.pc, or -1.
-func (r *Runtime) jitEntry(fr *frame) int32 {
-	if jc := fr.code.jit.Load(); jc != nil && !r.jit.off && Trace == nil {
-		return jc.entry[fr.pc]
+// jitEntry returns where fr's compiled code can go on at fr.pc, or 0. (Other
+// code may take the place of that at any moment.)
+func (r *Runtime) jitEntry(fr *frame) uintptr {
+	if jc := fr.code.jit.Load(); jc != nil && !r.jit.off && Trace == nil && jc.entry[fr.pc] >= 0 {
+		return jc.base + uintptr(jc.entry[fr.pc])
 	}
-	return -1
+	return 0
 }
 
 // jitLoop is called when fr, which is interpreted, has looped often and is
@@ -158,9 +191,16 @@ func (r *Runtime) jitLoop(fr *frame, pc int) bool {
 	return jc != nil && jc.entry[pc] >= 0 && !r.jit.off && Trace == nil
 }
 
-// What codeInst.seen has of an instruction: seenOther, or the intrinsic that
-// a call called.
-const seenOther = 1
+// What codeInst.seen has of an instruction: seenOther, the intrinsic that a
+// call called, or for an access to an element seenTyped and the kind of the
+// typed array, with seenAny if what it gets is not always a number, or
+// seenMixed: arrays and typed arrays, or several kinds of those.
+const (
+	seenOther = 1
+	seenMixed = 2
+	seenTyped = 0x40
+	seenAny   = 0x80
+)
 
 // note remembers that the instruction at pc was not given numbers.
 func (ci *codeInst) note(fc *funcCode, pc int) {
@@ -168,6 +208,43 @@ func (ci *codeInst) note(fc *funcCode, pc int) {
 		ci.seen = make([]uint8, len(fc.code))
 	}
 	ci.seen[pc] = seenOther
+}
+
+// noteResult remembers that the result of the instruction at pc is not what
+// compiled code expected.
+func (ci *codeInst) noteResult(fc *funcCode, pc int) {
+	if ci.seen != nil && ci.seen[pc]&seenTyped != 0 {
+		ci.seen[pc] |= seenAny
+		return
+	}
+	ci.note(fc, pc)
+}
+
+// noteElem remembers of which object the instruction at pc accesses an
+// element, by a number.
+func (ci *codeInst) noteElem(fc *funcCode, pc int, o *Object) {
+	was := uint8(0)
+	if ci.seen != nil {
+		was = ci.seen[pc]
+	}
+	now := was
+	switch {
+	case o.class != classTypedArray:
+		if was&seenTyped != 0 {
+			now = seenMixed
+		}
+	case was == 0:
+		now = seenTyped + uint8(o.internal().(*typedArray).kind)
+	case was&seenTyped != 0 && was&^seenAny != seenTyped+uint8(o.internal().(*typedArray).kind):
+		now = seenMixed
+	}
+	if now == was {
+		return
+	}
+	if ci.seen == nil {
+		ci.seen = make([]uint8, len(fc.code))
+	}
+	ci.seen[pc], ci.news = now, true
 }
 
 // noteCall remembers that the instruction at pc called the builtin function
@@ -192,7 +269,11 @@ type intrinsic uint8
 
 const (
 	intrCharCodeAt intrinsic = iota + 2 // (see seenOther)
+	intrCodePointAt
+	intrFromCharCode
 	intrPush
+	intrPop
+	intrIsArray
 	intrIsNaN
 	intrIsFinite
 	intrMax
@@ -205,7 +286,7 @@ const (
 )
 
 // intrinsicFunc marks f, a builtin function, as id.
-func intrinsicFunc(f *Object, id intrinsic) { f.internal.(*nativeFunc).intr = id }
+func intrinsicFunc(f *Object, id intrinsic) { f.internal().(*nativeFunc).intr = id }
 
 // compute returns what the function id of numbers returns.
 func (id intrinsic) compute(x, y float64) float64 {
@@ -222,7 +303,6 @@ func (id intrinsic) compute(x, y float64) float64 {
 const (
 	offP    = int32(unsafe.Offsetof(Value{}.p))
 	offN    = int32(unsafe.Offsetof(Value{}.n))
-	offK    = int32(unsafe.Offsetof(Value{}.k))
 	valSize = int32(unsafe.Sizeof(Value{}))
 	ptrSize = int32(unsafe.Sizeof(uintptr(0)))
 
@@ -230,12 +310,16 @@ const (
 	offFrames     = int32(unsafe.Offsetof(Runtime{}.frames))
 	offFramePool  = int32(unsafe.Offsetof(Runtime{}.framePool))
 	offProtoEpoch = int32(unsafe.Offsetof(Runtime{}.protoEpoch))
+	offShared     = int32(unsafe.Offsetof(Runtime{}.shared))
+	offSharedKey  = int32(unsafe.Offsetof(sharedEntry{}.key))
 
 	offJit        = int32(unsafe.Offsetof(Runtime{}.jit))
 	offJitFrame   = offJit + int32(unsafe.Offsetof(jitState{}.frame))
+	offJitTypes   = offJit + int32(unsafe.Offsetof(jitState{}.types))
 	offJitTarget  = offJit + int32(unsafe.Offsetof(jitState{}.target))
 	offJitBase    = offJit + int32(unsafe.Offsetof(jitState{}.base))
 	offJitFuel    = offJit + int32(unsafe.Offsetof(jitState{}.fuel))
+	offJitExit    = offJit + int32(unsafe.Offsetof(jitState{}.exit))
 	offJitReason  = offJit + int32(unsafe.Offsetof(jitState{}.reason))
 	offJitRet     = offJit + int32(unsafe.Offsetof(jitState{}.ret))
 	offJitBarrier = offJit + int32(unsafe.Offsetof(jitState{}.barrier))
@@ -250,12 +334,15 @@ const (
 
 	offRealmThis        = int32(unsafe.Offsetof(realm{}.thisValue))
 	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
+	offRealmArrayProto  = int32(unsafe.Offsetof(realm{}.arrayProto))
+	offRealmObjectProto = int32(unsafe.Offsetof(realm{}.objectProto))
 	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
 	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
 	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
 	offSiteIdx          = int32(unsafe.Offsetof(globalSite{}.idx))
 	offSiteLex          = int32(unsafe.Offsetof(globalSite{}.lex))
 	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
+	offLexConst         = int32(unsafe.Offsetof(globalLexBinding{}.isConst))
 
 	offFrameFn        = int32(unsafe.Offsetof(frame{}.fnObj))
 	offFrameClo       = int32(unsafe.Offsetof(frame{}.clo))
@@ -278,6 +365,9 @@ const (
 	offCloCode  = int32(unsafe.Offsetof(closure{}.code))
 	offCloInst  = int32(unsafe.Offsetof(closure{}.inst))
 	offCloCells = int32(unsafe.Offsetof(closure{}.cells))
+	offCloHome  = int32(unsafe.Offsetof(closure{}.home))
+
+	offCloFieldInit = int32(unsafe.Offsetof(closure{}.fieldInit))
 
 	offCodeAt       = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.jitAt))
 	offCodeSize     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.frameSize))
@@ -286,7 +376,11 @@ const (
 	offCodeNCells   = int32(unsafe.Offsetof(funcCode{}.ncells))
 	offCodeMaxStack = int32(unsafe.Offsetof(funcCode{}.maxStack))
 	offCodeBind     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.bindThis))
+	offCodeDerived  = int32(unsafe.Offsetof(funcCode{}.isDerived))
 	offInstCaches   = int32(unsafe.Offsetof(codeInst{}.caches))
+	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.list))
+	offFreshN       = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.n))
+	offFreshProto   = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.proto))
 
 	offCacheShape  = int32(unsafe.Offsetof(propCache{}.shape))
 	offCacheHolder = int32(unsafe.Offsetof(propCache{}.holder))
@@ -296,32 +390,47 @@ const (
 	offCacheEpoch  = int32(unsafe.Offsetof(propCache{}.epoch))
 	cacheSize      = int32(unsafe.Sizeof(propCache{}))
 
-	offObjShape    = int32(unsafe.Offsetof(Object{}.shape))
-	offObjSlots    = int32(unsafe.Offsetof(Object{}.slots))
-	offObjProto    = int32(unsafe.Offsetof(Object{}.proto))
-	offObjArr      = int32(unsafe.Offsetof(Object{}.arr))
-	offObjInternal = int32(unsafe.Offsetof(Object{}.internal))
-	offObjExotic   = int32(unsafe.Offsetof(Object{}.exotic))
-	offObjClass    = int32(unsafe.Offsetof(Object{}.class))
-	offObjFlags    = int32(unsafe.Offsetof(Object{}.flags))
+	offObjShape = int32(unsafe.Offsetof(Object{}.shape))
+	offObjSlots = int32(unsafe.Offsetof(Object{}.slots))
+	offObjProto = int32(unsafe.Offsetof(Object{}.proto))
+	offObjArr   = int32(unsafe.Offsetof(Object{}.arr))
+	// where the objects of these kinds have their data
+	offObjClosure = int32(unsafe.Offsetof(closureObject{}.closure))
+	offObjNative  = int32(unsafe.Offsetof(nativeObject{}.fn))
+	offObjTyped   = int32(unsafe.Offsetof(typedObject{}.ta))
+	offObjClass   = int32(unsafe.Offsetof(Object{}.class))
+	offObjFlags   = int32(unsafe.Offsetof(Object{}.flags))
 
-	offShapeEntries = int32(unsafe.Offsetof(Shape{}.entries))
-	offEntryKey     = int32(unsafe.Offsetof(shapeEntry{}.key))
-	entrySize       = int32(unsafe.Sizeof(shapeEntry{}))
+	offShapeEntries  = int32(unsafe.Offsetof(Shape{}.entries))
+	offShapeHasIndex = int32(unsafe.Offsetof(Shape{}.hasIndex))
+	offEntryKey      = int32(unsafe.Offsetof(shapeEntry{}.key))
+	offEntryFlags    = int32(unsafe.Offsetof(shapeEntry{}.flags))
+	entrySize        = int32(unsafe.Sizeof(shapeEntry{}))
+
+	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
 
 	offStringN    = int32(unsafe.Offsetof(String{}.n))
-	offStringA    = int32(unsafe.Offsetof(String{}.a))
-	offStringU    = int32(unsafe.Offsetof(String{}.u))
-	offStringRope = int32(unsafe.Offsetof(String{}.rope))
+	offStringP    = int32(unsafe.Offsetof(String{}.p))
+	offStringForm = int32(unsafe.Offsetof(String{}.form))
+	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
+
+	offTyped       = offObjTyped + int32(unsafe.Offsetof(typedArray{}.kind))
+	offTypedOffset = offObjTyped + int32(unsafe.Offsetof(typedArray{}.offset))
+	offTypedStore  = offObjTyped + int32(unsafe.Offsetof(typedArray{}.store))
+	offTypedPlain  = offObjTyped + int32(unsafe.Offsetof(typedArray{}.plain))
+	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
+
+	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
+
+	offForInObj   = int32(unsafe.Offsetof(forInIterator{}.obj))
+	offForInShape = int32(unsafe.Offsetof(forInIterator{}.shape))
+	offForInKeys  = int32(unsafe.Offsetof(forInIterator{}.keys))
+	offForInPos   = int32(unsafe.Offsetof(forInIterator{}.pos))
+
+	offCharStrings = int32(unsafe.Offsetof(Runtime{}.charStrings))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
 
 	offTryPC = int32(unsafe.Offsetof(tryEntry{}.pc))
 	offTrySP = int32(unsafe.Offsetof(tryEntry{}.sp))
 )
-
-// closureType and nativeFuncType are the type words of interfaces that hold
-// a *closure or a *nativeFunc.
-var closureType, nativeFuncType = typeWord((*closure)(nil)), typeWord((*nativeFunc)(nil))
-
-func typeWord(x any) uintptr { return *(*uintptr)(unsafe.Pointer(&x)) }

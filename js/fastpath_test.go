@@ -1,6 +1,7 @@
 package js
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -42,6 +43,19 @@ func TestFastPaths(t *testing.T) {
 			for (const v of [null, undefined]) try { f(v) } catch (e) { m.push(e.message) } m.join()`,
 			"Cannot read properties of null (reading 'trim'),Cannot read properties of undefined (reading 'trim')"},
 
+		{"search in arrays", `
+			const o = {}, y = Symbol(), list = [1, "ab", NaN, o, , -0, 2n, y, null, undefined, true, 7, false], s = "a", out = [];
+			for (const x of [1, s + "b", NaN, o, undefined, 0, -0, 2n, y, Object(y), null, true, false, "1", 2, {}, 3n, "ac", 1n])
+				out.push([list.indexOf(x), list.indexOf(x, 5), list.includes(x), list.includes(x, -4), list.lastIndexOf(x), [].indexOf(x), [1, 2, 3].indexOf(x, 1)].map(Number).join(" "));
+			out.join()`, "0 -1 1 0 0 -1 -1,1 -1 1 0 1 -1 -1,-1 -1 1 0 -1 -1 -1,3 -1 1 0 3 -1 -1,9 9 1 1 9 -1 -1,5 5 1 0 5 -1 -1,5 5 1 0 5 -1 -1," +
+			"6 6 1 0 6 -1 -1,7 7 1 0 7 -1 -1,-1 -1 0 0 -1 -1 -1,8 8 1 0 8 -1 -1,10 10 1 1 10 -1 -1,12 12 1 1 12 -1 -1,-1 -1 0 0 -1 -1 -1," +
+			"-1 -1 0 0 -1 -1 1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1"},
+		{"search in arrays with inherited elements", `
+			const list = [1, , 3, , 5]; Array.prototype[1] = "in"; let calls = 0;
+			Object.defineProperty(Array.prototype, 3, {get() { calls++; this.length = 3; return "got" }, configurable: true});
+			const out = [list.indexOf("in"), list.includes("in"), list.indexOf(undefined), list.length, calls, list.indexOf(3), [, , 1, , 2].includes(2), [1, 2, , , 4].indexOf("got")];
+			delete Array.prototype[1]; delete Array.prototype[3]; out.push([, 1].includes(undefined), [, 1].indexOf(undefined)); out.join()`,
+			"1,true,-1,3,1,2,false,3,true,-1"},
 		{"a spread copy is its own object", `
 			const a = {x: 1, y: {z: 2}}, b = {...a}; b.x = 5; b.n = 1; a.m = 2; a.y.z = 3; const c = {...a}; delete c.x;
 			JSON.stringify([a, b, c])`, `[{"x":1,"y":{"z":3},"m":2},{"x":5,"y":{"z":3},"n":1},{"y":{"z":3},"m":2}]`},
@@ -120,5 +134,103 @@ func TestToInt32(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for range 200000 {
 		check(math.Ldexp(rnd.Float64()*2-1, rnd.IntN(100)))
+	}
+}
+
+// TestStrings builds strings of the lengths and kinds that are kept in
+// different ways, and has them used as keys, compared and cut.
+func TestStrings(t *testing.T) {
+	r := New()
+	for _, unit := range []string{"a", "é", "漢", "\\ud83d"} {
+		for _, n := range []int{0, 1, 2, 15, 16, 17, 31, 32, 33, 64, 255, 256, 257, 1000} {
+			v, err := r.RunScript("a.js", fmt.Sprintf(`(function () {
+				var unit = '%s', n = %d, s = '', want = [];
+				for (var i = 0; i < n; i++) { s += i %% 3 ? 'x' : unit; want.push(i %% 3 ? 120 : unit.charCodeAt(0)) }
+				var same = '';
+				for (var i = n - 1; i >= 0; i--) same = (i %% 3 ? 'x' : unit) + same;
+				var o = {}; o[s] = 1;
+				var cut = '';
+				for (var i = 0; i < n; i += 7) cut += s.substring(i, i + 7);
+				if (s.length != n) return 'length ' + s.length;
+				if (s !== same || s !== cut || s < same || s > cut) return 'differs';
+				if (n && (s === s.slice(1) || s === 'y' + s.slice(1) || s === s.slice(0, -1) + 'y')) return 'the same';
+				if (o[same] !== 1 || o[cut] !== 1 || o[s + 'z'] !== undefined) return 'key';
+				for (var i = 0; i < n; i++) if (s.charCodeAt(i) !== want[i] || same.at(i) !== cut[i]) return 'unit ' + i;
+				if (n && (s + s).indexOf(s + unit) !== 0 || (s + s).indexOf(s + 'y') !== -1) return 'indexOf';
+				if (s.toUpperCase().toLowerCase() !== s) return 'case';
+				return 'ok';
+			})()`, unit, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.String(); got != "ok" {
+				t.Errorf("%d of %s: %s", n, unit, got)
+			}
+		}
+	}
+}
+
+// No bits that a script or a host may have for a NaN are another value.
+func TestNumbersOfAnyBits(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("a.js", `(function () {
+		var ints = new BigUint64Array(64), floats = new Float64Array(ints.buffer), view = new DataView(ints.buffer), singles = new Float32Array(ints.buffer);
+		for (var i = 0; i < 40; i++) ints[i] = 0xffffffffffffffffn - BigInt(i);
+		for (; i < 48; i++) ints[i] = 0x7fffffffffffffffn - BigInt(i);
+		for (; i < 56; i++) ints[i] = 0xfff0000000000001n + BigInt(i);
+		for (; i < 64; i++) ints[i] = BigInt(i); // (the smallest numbers)
+		var bad = [];
+		function check(how, i, v) {
+			if (typeof v !== 'number' || v === v === i < 56 || i >= 56 && v !== i * 5e-324) bad.push(how + ' ' + i + ' ' + typeof v);
+		}
+		function direct(a, i) { return a[i] }
+		function either(a, i) { var v = a[i]; return v }
+		for (var n = 0; n < 300; n++) {
+			for (i = 0; i < 64; i++) {
+				check('direct', i, direct(floats, i));
+				if (n % 2) check('either', i, either(floats, i)); else either([1, 2, 3], 1);
+				if (n < 3) check('view', i, view.getFloat64(i * 8, true));
+			}
+			for (i = 0; i < 112; i++) if (typeof singles[i] !== 'number') bad.push('single ' + i);
+		}
+		floats.forEach(function (v, i) { check('forEach', i, v) });
+		Array.from(floats).forEach(function (v, i) { check('from', i, v) });
+		floats.slice().sort().forEach(function (v, i) { if (typeof v !== 'number') bad.push('sort') });
+		return bad.slice(0, 5).join();
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.String(); got != "" {
+		t.Error(got)
+	}
+	for i := range uint64(64) {
+		if v := Number(math.Float64frombits(^i)); !v.IsNumber() || v.Float() == v.Float() {
+			t.Errorf("NaN %d: %v", i, v.Kind())
+		}
+	}
+}
+
+// TestTypedArrayCopies makes typed arrays of each kind from those of each
+// other, some of which copy their bytes. The hash of the elements is
+// node's.
+func TestTypedArrayCopies(t *testing.T) {
+	got := runJS(t, `
+const kinds = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array];
+const out = [];
+for (const A of kinds) {
+	const a = new A([1, 200, -1, 70000, 3000000000, 1.5, 255]);
+	for (const B of kinds) {
+		const b = new B(a), c = new B(9);
+		c.set(a, 1);
+		out.push(b.join() + "|" + c.join() + "|" + b.slice(1, 3).join());
+	}
+}
+let h = 0;
+const s = out.join("\n");
+for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+s.length + " " + h`)
+	if want := "5233 1552567689"; got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

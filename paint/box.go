@@ -651,7 +651,7 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 				return downscale(img, itw, ith)
 			}
 			tile := image.NewRGBA(image.Rect(0, 0, itw, ith))
-			draw.ApproxBiLinear.Scale(tile, tile.Bounds(), img, img.Bounds(), draw.Src, nil)
+			scaleBilinear(tile, tile.Rect, tile.Rect, img, 255, true)
 			return tile
 		}
 		var tile, layer *image.RGBA

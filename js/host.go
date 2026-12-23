@@ -19,7 +19,7 @@ func InstallConsole(r *Runtime) {
 		return func(r *Runtime, this Value, args []Value) Value {
 			parts := make([]string, len(args))
 			for i, a := range args {
-				if a.k == KindString {
+				if a.IsString() {
 					parts[i] = a.str().String()
 				} else {
 					parts[i] = Inspect(r, a)
@@ -47,7 +47,7 @@ func Inspect(r *Runtime, v Value) string {
 }
 
 func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Object]bool) {
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		if depth == 0 {
 			b.WriteString(v.str().String())
@@ -78,13 +78,13 @@ func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Obje
 		fmt.Fprintf(b, "[Function: %s]", r.functionNameOf(o))
 		return
 	case o.class == classError:
-		if i := o.shape.find(atomStack); i >= 0 && o.slots[i].k == KindString {
+		if i := o.shape.find(atomStack); i >= 0 && o.slots[i].IsString() {
 			b.WriteString(r.safeToString(v) + "\n" + strings.TrimRight(o.slots[i].str().String(), "\n"))
 			return
 		}
 		b.WriteString(r.safeToString(v))
 		return
-	case o.class == classArray && o.exotic == nil:
+	case o.class == classArray && !o.isExotic():
 		b.WriteString("[")
 		n := int(arrayLen(o))
 		for i := 0; i < n && i < 100; i++ {
@@ -103,7 +103,7 @@ func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Obje
 		b.WriteString("]")
 		return
 	}
-	if o.exotic != nil || o.class != classObject {
+	if o.isExotic() || o.class != classObject {
 		b.WriteString(r.safeToString(v))
 		return
 	}
@@ -123,7 +123,7 @@ func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Obje
 			continue
 		}
 		v := o.slots[i]
-		if v.k == kindLazy {
+		if v.isLazy() {
 			v = r.get(o, e.key, objVal(o))
 		}
 		r.inspect(b, v, depth+1, seen)

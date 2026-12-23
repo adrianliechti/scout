@@ -1,0 +1,41 @@
+sum: 0,1,6,0ab
+beyond: x,,,,x,,1,x,
+mapped: changed,,,1,,changed,changed,,|changed,2,,2,5,changed,changed,5,|changed,2,3,3,5,changed,changed,5,3|,,,0,,,,,
+strict: 1,,changed|1,2,changed
+notSimple: 1,,changed,7|1,2,changed,2
+rest: 1,2,2
+twice: 1,changed
+captured: by closure,by closure
+arrow: 5
+wrote: w,w
+inc: 2
+compound: 3
+del: ,1
+call: 7,2,two
+calls: 7,3
+opt: [object Object],1,
+evals: 4
+strictEval: 4
+shadow: x
+local: o
+maybe: 2
+inner: i,o
+decl: function,function
+variable: 6,
+keyEffects: 5,5
+order: 11
+symbols: function,true,function
+strictCallee: TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+withs: w,object
+gen: 1,2
+key: k
+bad: Error: no key
+applied: now,now,now
+many: 5
+class: 2,3,1,,1
+new: n,2
+bound: 6
+callback: 30,41
+typeofs: number,undefined,false,true
+recurse: 15
+inherits: inherited,

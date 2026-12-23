@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
+	"weak"
 )
 
 // An Extern is a function, table, memory, global or tag: what an instance
@@ -36,15 +38,16 @@ var ErrSuspend = errors.New("wasm: suspend")
 // A Func is a function of an instance or of the embedder.
 type Func struct {
 	typ  *FuncType
-	tid  uint32
+	tid  uint32    // the id of its type
 	inst *Instance // nil for a host function
 	code *funcCode
 	host HostFunc
-	ref  atomic.Uint64
 	// Compiled code: where the function begins, and its instance's
-	// context (native.go); 0 for a function that is interpreted.
+	// context (native.go); 0 for a function that is interpreted. The first
+	// is of the threads that may use the instance at once (machine).
 	native uintptr
 	nctx   uintptr
+	marked int // the last collection that found a reference (Heap.Release)
 }
 
 func (*Func) Kind() ExternKind { return KindFunc }
@@ -60,91 +63,49 @@ func (f *Func) Index() int {
 	return int(f.code.index)
 }
 
+// machine is f.native.
+func (f *Func) machine() uintptr { return atomic.LoadUintptr(&f.native) }
+
 // Instance is the instance that the function is of (nil for a host
 // function).
 func (f *Func) Instance() *Instance { return f.inst }
 
 // NewHostFunc makes a function of the embedder.
-func NewHostFunc(t FuncType, fn HostFunc) *Func {
-	t2 := t
-	return &Func{typ: &t2, tid: typeID(t), host: fn}
-}
+func NewHostFunc(t FuncType, fn HostFunc) *Func { return newHostFunc(typeAt(typeID(t)), fn) }
 
-// The references of functions: a function gets a number the first time
-// something needs its reference, and keeps it until its instance closes.
-var funcRefs struct {
-	mu   sync.Mutex
-	list atomic.Pointer[[]atomic.Pointer[Func]] // by reference; 0 is null
-	free []uint64
-}
+// NewHostFunc makes a function of the embedder of just the type that the
+// import asks for.
+func (im *Import) NewHostFunc(fn HostFunc) *Func { return newHostFunc(im.typ, fn) }
 
-func init() {
-	l := make([]atomic.Pointer[Func], 1, 1024)
-	funcRefs.list.Store(&l)
-}
+func newHostFunc(d *typeDef, fn HostFunc) *Func { return &Func{typ: &d.fn, tid: d.id, host: fn} }
 
-// Ref is the function's reference, its funcref value.
-func (f *Func) Ref() uint64 {
-	if r := f.ref.Load(); r != 0 {
-		return r
-	}
-	funcRefs.mu.Lock()
-	defer funcRefs.mu.Unlock()
-	if r := f.ref.Load(); r != 0 {
-		return r
-	}
-	l := *funcRefs.list.Load()
-	var r uint64
-	if n := len(funcRefs.free); n > 0 {
-		r = funcRefs.free[n-1]
-		funcRefs.free = funcRefs.free[:n-1]
-		l[r].Store(f)
-	} else {
-		r = uint64(len(l))
-		if len(l) == cap(l) {
-			// a new array: readers of the old one see what it had
-			nl := make([]atomic.Pointer[Func], len(l), 2*cap(l))
-			for i := range l {
-				nl[i].Store(l[i].Load())
-			}
-			l = nl
-		}
-		l = l[:r+1]
-		l[r].Store(f)
-		funcRefs.list.Store(&l)
-	}
-	f.ref.Store(r)
-	return r
-}
+// A reference to a function, a funcref that is not null, is the address of
+// its Func. Go's collector does not see it, so that something else has to
+// hold on to the function while there may be one: a heap (Heap.FuncRef).
 
-// FuncOf is the function of a reference (nil for null or a reference that
-// is none).
+func (f *Func) addr() uint64 { return uint64(uintptr(unsafe.Pointer(f))) }
+
+// FuncOf is the function of a reference, nil for null.
 func FuncOf(ref uint64) *Func {
-	l := *funcRefs.list.Load()
-	if ref < uint64(len(l)) {
-		return l[ref].Load()
-	}
-	return nil
-}
-
-func releaseRef(f *Func) {
-	r := f.ref.Load()
-	if r == 0 {
-		return
-	}
-	funcRefs.mu.Lock()
-	defer funcRefs.mu.Unlock()
-	l := *funcRefs.list.Load()
-	if l[r].CompareAndSwap(f, nil) {
-		funcRefs.free = append(funcRefs.free, r)
-	}
-	f.ref.Store(0)
+	p := uintptr(ref)
+	return *(**Func)(unsafe.Pointer(&p))
 }
 
 // ---------------------------------------------------------------------------
 // Memories
 
 const pageSize = 65536
+
+// The words of an instance's context (Instance.ctx), what compiled code
+// reaches of it.
+const (
+	ctxMem     = iota // the address of the memory's bytes
+	ctxMemLen         // and their number (Memory.tell)
+	ctxFuncs          // the address of the instance's functions ([]*Func)
+	ctxTables         // and tables ([]*Table)
+	ctxHeap           // the address of the heap's run (Heap.nat)
+	ctxGlobals        // the address of each global's value
+)
 
 // A Memory is a linear memory. A shared memory never moves: it takes the
 // address space of its maximum at once, and may be used from several
@@ -155,9 +116,11 @@ type Memory struct {
 	all    []byte // shared: the bytes it may grow to
 	size   atomic.Uint64
 	limits Limits
-	// What compiled code reads of it: the address of its bytes and their
-	// length, which another goroutine may change for a shared memory.
-	nat [2]uint64
+	// The contexts of the instances that use it, for compiled code: they have
+	// the address of its bytes and their length, which another goroutine may
+	// change for a shared memory.
+	ctxs []weak.Pointer[uint64]
+	some int // how many were left when the dead ones were last removed
 }
 
 func (*Memory) Kind() ExternKind { return KindMemory }
@@ -184,19 +147,32 @@ func NewMemory(l Limits) (*Memory, error) {
 		m.buf = make([]byte, size)
 	}
 	m.size.Store(size)
-	m.setNat()
 	return m, nil
 }
 
-func (m *Memory) setNat() {
+// attach has ctx, an instance's context, follow the memory.
+func (m *Memory) attach(ctx []uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.ctxs) >= 2*m.some+8 {
+		m.ctxs = slices.DeleteFunc(m.ctxs, func(w weak.Pointer[uint64]) bool { return w.Value() == nil })
+		m.some = len(m.ctxs)
+	}
+	m.ctxs = append(m.ctxs, weak.Make(&ctx[ctxMem]))
+	m.tell(&ctx[ctxMem])
+}
+
+// tell writes where the memory is, and its length, to a context.
+func (m *Memory) tell(ctx *uint64) {
 	b := m.buf
 	if m.all != nil {
 		b = m.all
 	}
+	words := (*[2]uint64)(unsafe.Pointer(ctx)) // ctxMem, ctxMemLen
 	if cap(b) > 0 {
-		m.nat[0] = uint64(uintptr(unsafe.Pointer(&b[:1][0])))
+		words[0] = uint64(uintptr(unsafe.Pointer(&b[:1][0])))
 	}
-	atomic.StoreUint64(&m.nat[1], m.size.Load())
+	atomic.StoreUint64(&words[1], m.size.Load())
 }
 
 // Type is the memory's limits (Min as declared).
@@ -258,7 +234,11 @@ func (m *Memory) Grow(delta uint64) (uint64, bool) {
 		}
 	}
 	m.size.Store(n)
-	m.setNat()
+	for _, w := range m.ctxs {
+		if ctx := w.Value(); ctx != nil {
+			m.tell(ctx)
+		}
+	}
 	return prev, true
 }
 
@@ -272,9 +252,11 @@ const maxTableSize = 10000000
 type Table struct {
 	typ   TableType
 	elems []uint64
-	// The functions of a table of funcref, element by element, which
-	// compiled code calls through (nil for null).
-	funcs []*Func
+	// The functions of a table of functions (nil for null), which has no
+	// elems: compiled code calls through them, and Go's collector sees them.
+	funcs  []*Func
+	isFunc bool
+	heap   *Heap // that knows of it
 }
 
 func (*Table) Kind() ExternKind { return KindTable }
@@ -284,42 +266,45 @@ func NewTable(t TableType, init uint64) (*Table, error) {
 	if t.Min > maxTableSize || t.HasMax && t.Max < t.Min {
 		return nil, errors.New("wasm: invalid table limits")
 	}
-	tb := &Table{typ: t, elems: make([]uint64, t.Min)}
-	if t.Elem == FuncRef {
-		tb.funcs = make([]*Func, t.Min)
-	}
-	tb.fill(0, t.Min, init)
+	tb := &Table{typ: t, isFunc: t.Elem.Top() == FuncRef}
+	tb.Grow(uint32(t.Min), init)
 	return tb, nil
 }
 
+func (t *Table) size() uint64 { return uint64(len(t.elems) + len(t.funcs)) }
+
 // fill sets elements [i, i+n) to v.
 func (t *Table) fill(i, n, v uint64) {
-	for j := i; j < i+n; j++ {
-		t.elems[j] = v
-	}
-	if t.funcs != nil {
-		f := FuncOf(v)
-		for j := i; j < i+n; j++ {
-			t.funcs[j] = f
+	if t.isFunc {
+		fs, f := t.funcs[i:i+n], FuncOf(v)
+		for j := range fs {
+			fs[j] = f
 		}
+		return
+	}
+	es := t.elems[i : i+n]
+	for j := range es {
+		es[j] = v
 	}
 }
 
 // copyFrom copies n elements of src from s on to d on.
 func (t *Table) copyFrom(d uint64, src *Table, s, n uint64) {
-	copy(t.elems[d:d+n], src.elems[s:s+n])
-	if t.funcs != nil {
+	if t.isFunc {
 		copy(t.funcs[d:d+n], src.funcs[s:s+n])
+	} else {
+		copy(t.elems[d:d+n], src.elems[s:s+n])
 	}
 }
 
 // put sets elements from d on to refs.
 func (t *Table) put(d uint64, refs []uint64) {
-	copy(t.elems[d:], refs)
-	if t.funcs != nil {
-		for i, r := range refs {
-			t.funcs[d+uint64(i)] = FuncOf(r)
-		}
+	if !t.isFunc {
+		copy(t.elems[d:], refs)
+		return
+	}
+	for i, r := range refs {
+		t.funcs[d+uint64(i)] = FuncOf(r)
 	}
 }
 
@@ -327,19 +312,25 @@ func (t *Table) put(d uint64, refs []uint64) {
 func (t *Table) Type() TableType { return t.typ }
 
 // Size is how many elements the table has.
-func (t *Table) Size() uint32 { return uint32(len(t.elems)) }
+func (t *Table) Size() uint32 { return uint32(t.size()) }
 
 // Get is element i.
 func (t *Table) Get(i uint32) (uint64, bool) {
-	if uint64(i) >= uint64(len(t.elems)) {
+	if uint64(i) >= t.size() {
 		return 0, false
+	}
+	if t.isFunc {
+		if f := t.funcs[i]; f != nil {
+			return f.addr(), true
+		}
+		return 0, true
 	}
 	return t.elems[i], true
 }
 
 // Set sets element i.
 func (t *Table) Set(i uint32, v uint64) bool {
-	if uint64(i) >= uint64(len(t.elems)) {
+	if uint64(i) >= t.size() {
 		return false
 	}
 	t.fill(uint64(i), 1, v)
@@ -349,7 +340,7 @@ func (t *Table) Set(i uint32, v uint64) bool {
 // Grow adds n elements init: it returns the size before, or false if the
 // table cannot grow that much.
 func (t *Table) Grow(n uint32, init uint64) (uint32, bool) {
-	prev := uint64(len(t.elems))
+	prev := t.size()
 	max := uint64(maxTableSize)
 	if t.typ.HasMax && t.typ.Max < max {
 		max = t.typ.Max
@@ -357,14 +348,13 @@ func (t *Table) Grow(n uint32, init uint64) (uint32, bool) {
 	if prev+uint64(n) > max {
 		return uint32(prev), false
 	}
-	for range n {
-		t.elems = append(t.elems, init)
+	if t.isFunc {
+		t.funcs = append(t.funcs, make([]*Func, n)...)
+	} else {
+		t.elems = append(t.elems, make([]uint64, n)...)
 	}
-	if t.funcs != nil {
-		f := FuncOf(init)
-		for range n {
-			t.funcs = append(t.funcs, f)
-		}
+	if init != 0 {
+		t.fill(prev, uint64(n), init)
 	}
 	return uint32(prev), true
 }
@@ -376,6 +366,7 @@ func (t *Table) Grow(n uint32, init uint64) (uint32, bool) {
 type Global struct {
 	typ     GlobalType
 	val, hi uint64
+	heap    *Heap // that knows of it
 }
 
 func (*Global) Kind() ExternKind { return KindGlobal }
@@ -394,16 +385,20 @@ func (g *Global) Set(v uint64) { g.val = v }
 
 // A Tag is the tag of exceptions.
 type Tag struct {
-	typ FuncType
-	tid uint32
+	typ  *FuncType
+	tid  uint32
+	refs bool // some of the values are references
 }
 
 func (*Tag) Kind() ExternKind { return KindTag }
 
 // NewTag makes a tag of exceptions with these values.
 func NewTag(params []ValType) *Tag {
-	t := FuncType{Params: append([]ValType{}, params...)}
-	return &Tag{typ: t, tid: typeID(t)}
+	return newTag(typeAt(typeID(FuncType{Params: append([]ValType{}, params...)})))
+}
+
+func newTag(d *typeDef) *Tag {
+	return &Tag{typ: &d.fn, tid: d.id, refs: slices.ContainsFunc(d.fn.Params, ValType.IsRef)}
 }
 
 // Params are the types of the values of the tag's exceptions.
@@ -415,41 +410,22 @@ type Exception struct {
 	Tag     *Tag
 	Payload []uint64
 	Data    any
-	ref     atomic.Uint64
+	heap    *Heap // whose reference, an exnref, is ref (Heap.exnRef)
+	ref     uint64
 }
 
 func (e *Exception) Error() string { return "wasm: uncaught exception" }
 
-// The references of exceptions (exnref).
-var exnRefs struct {
-	mu   sync.Mutex
-	list []*Exception
-}
-
-// Ref is the exception's reference, its exnref value.
-func (e *Exception) Ref() uint64 {
-	if r := e.ref.Load(); r != 0 {
-		return r
+// NewException makes an exception with the values of payload, whose
+// references are of the heap.
+func (h *Heap) NewException(tag *Tag, payload []uint64) *Exception {
+	e := &Exception{Tag: tag, Payload: payload}
+	if tag.refs {
+		h.mu.Lock()
+		h.thrown.add(e)
+		h.mu.Unlock()
 	}
-	exnRefs.mu.Lock()
-	defer exnRefs.mu.Unlock()
-	if exnRefs.list == nil {
-		exnRefs.list = []*Exception{nil}
-	}
-	r := uint64(len(exnRefs.list))
-	exnRefs.list = append(exnRefs.list, e)
-	e.ref.Store(r)
-	return r
-}
-
-// ExceptionOf is the exception of a reference.
-func ExceptionOf(ref uint64) *Exception {
-	exnRefs.mu.Lock()
-	defer exnRefs.mu.Unlock()
-	if ref < uint64(len(exnRefs.list)) {
-		return exnRefs.list[ref]
-	}
-	return nil
+	return e
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +444,9 @@ type Instance struct {
 	exports []Extern
 	mem     *Memory  // memory 0
 	ctx     []uint64 // what compiled code reaches of the instance (native.go)
+	heap    *Heap
+	pinned  bool // the heap holds on to it (Heap.pin)
+	closed  bool
 }
 
 // Exports are the instance's exports, in the order of the module's.
@@ -483,13 +462,20 @@ func (in *Instance) Export(name string) Extern {
 	return nil
 }
 
-// Close lets the references of the instance's functions go to others.
-func (in *Instance) Close() {
-	for _, f := range in.funcs {
-		if f.inst == in {
-			releaseRef(f)
-		}
+// Heap is the heap that the instance's references are of.
+func (in *Instance) Heap() *Heap { return in.heap }
+
+// Close says that the embedder is done with the instance: its heap lets go
+// of it once nothing refers to its functions (Heap.Release).
+func (in *Instance) Close() { in.closed = true }
+
+// ref is the reference of function i.
+func (in *Instance) ref(i uint32) uint64 {
+	f := in.funcs[i]
+	if f.inst != nil && f.inst.pinned {
+		return f.addr()
 	}
+	return in.heap.FuncRef(f)
 }
 
 // linkErr is a LinkError of import i, its message as V8 has it.
@@ -499,13 +485,18 @@ func linkErr(i int, _ *Import, format string, args ...any) error {
 
 // Instantiate makes an instance of the module with its imports, in the
 // module's order of them, and runs its start function on t (a new thread
-// if t is nil). Code that traps or throws while the instance is set up
-// fails it with that error, after what it has done.
+// if t is nil), whose heap is the instance's. Imports that have references
+// to structs, arrays or values of the embedder are to be of that heap too.
+// Code that traps or throws while the instance is set up fails it with that
+// error, after what it has done.
 func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	if len(imports) != len(m.Imports) {
 		return nil, &LinkError{Index: -1, Msg: fmt.Sprintf("module needs %d imports, got %d", len(m.Imports), len(imports))}
 	}
-	in := &Instance{Module: m}
+	if t == nil {
+		t = NewThread()
+	}
+	in := &Instance{Module: m, heap: t.heap}
 	for i := range m.Imports {
 		im := &m.Imports[i]
 		ex := imports[i]
@@ -515,7 +506,7 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 		switch im.Kind {
 		case KindFunc:
 			f := ex.(*Func)
-			if f.tid != m.typeIDs[im.typeIdx] {
+			if !isSub(f.tid, im.typ.id) {
 				return nil, linkErr(i, im, "imported function does not match the expected type")
 			}
 			in.funcs = append(in.funcs, f)
@@ -524,7 +515,7 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 			if tb.typ.Elem != im.Table.Elem {
 				return nil, linkErr(i, im, "imported table does not match the expected type")
 			}
-			if size := uint64(len(tb.elems)); size < im.Table.Min {
+			if size := tb.size(); size < im.Table.Min {
 				return nil, linkErr(i, im, "table import has %d elements which is smaller than the declared initial of %d", size, im.Table.Min)
 			}
 			if im.Table.HasMax {
@@ -535,6 +526,7 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 					return nil, linkErr(i, im, "table import has a larger maximum size %d than the module's declared maximum %d", tb.typ.Max, im.Table.Max)
 				}
 			}
+			in.heap.AddTable(tb)
 			in.tables = append(in.tables, tb)
 		case KindMemory:
 			mem := ex.(*Memory)
@@ -558,28 +550,24 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 			if g.typ.Mutable != im.Global.Mutable {
 				return nil, linkErr(i, im, "imported global does not match the expected mutability")
 			}
-			if g.typ.Type != im.Global.Type {
+			if g.typ.Type != im.Global.Type && (g.typ.Mutable || !matches(g.typ.Type, im.Global.Type)) {
 				return nil, linkErr(i, im, "imported global does not match the expected type")
 			}
+			in.heap.AddGlobal(g)
 			in.globals = append(in.globals, g)
 		case KindTag:
 			tg := ex.(*Tag)
-			if tg.tid != m.typeIDs[im.typeIdx] {
+			if tg.tid != im.typ.id {
 				return nil, linkErr(i, im, "imported tag does not match the expected signature")
 			}
 			in.tags = append(in.tags, tg)
 		}
 	}
+	fs := make([]Func, len(m.code))
 	for i, code := range m.code {
-		fi := m.importedFuncs + i
-		in.funcs = append(in.funcs, &Func{typ: code.typ, tid: m.typeIDs[m.funcs[fi]], inst: in, code: code, native: code.native})
-	}
-	for _, tt := range m.tables[m.importedTables:] {
-		tb, err := NewTable(tt, 0)
-		if err != nil {
-			return nil, &LinkError{Index: -1, Msg: "could not allocate table"}
-		}
-		in.tables = append(in.tables, tb)
+		d := m.types[m.funcs[m.importedFuncs+i]]
+		fs[i] = Func{typ: &d.fn, tid: d.id, inst: in, code: code, native: m.address(i)}
+		in.funcs = append(in.funcs, &fs[i])
 	}
 	for _, l := range m.mems[m.importedMems:] {
 		mem, err := NewMemory(l)
@@ -592,11 +580,28 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 		in.mem = in.mems[0]
 	}
 	for _, g := range m.globals[m.importedGlobals:] {
-		v, hi := in.eval(g.init)
-		in.globals = append(in.globals, &Global{typ: g.GlobalType, val: v, hi: hi})
+		v, hi, err := in.eval(g.init)
+		if err != nil {
+			return nil, err
+		}
+		gl := &Global{typ: g.GlobalType, val: v, hi: hi}
+		in.heap.AddGlobal(gl)
+		in.globals = append(in.globals, gl)
+	}
+	for _, tt := range m.tables[m.importedTables:] {
+		init, _, err := in.eval(tt.init)
+		if err != nil {
+			return nil, err
+		}
+		tb, err := NewTable(tt.TableType, init)
+		if err != nil {
+			return nil, &LinkError{Index: -1, Msg: "could not allocate table"}
+		}
+		in.heap.AddTable(tb)
+		in.tables = append(in.tables, tb)
 	}
 	for _, ti := range m.tags[m.importedTags:] {
-		in.tags = append(in.tags, &Tag{typ: m.types[ti], tid: m.typeIDs[ti]})
+		in.tags = append(in.tags, newTag(m.types[ti]))
 	}
 	in.setupNative()
 	in.exports = make([]Extern, len(m.Exports))
@@ -617,11 +622,19 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	in.elems = make([][]uint64, len(m.elems))
 	for i, s := range m.elems {
 		refs := make([]uint64, len(s.items))
-		for j, e := range s.items {
-			refs[j], _ = in.eval(e)
+		if s.mode != segDeclarative {
+			for j, e := range s.items {
+				var err error
+				if refs[j], _, err = in.eval(e); err != nil {
+					return nil, err
+				}
+			}
 		}
 		in.elems[i] = refs
 	}
+	in.heap.mu.Lock()
+	in.heap.instances.add(in)
+	in.heap.mu.Unlock()
 	in.datas = make([][]byte, len(m.datas))
 	for i, s := range m.datas {
 		in.datas[i] = s.bytes
@@ -629,7 +642,10 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	for i, s := range m.elems {
 		switch s.mode {
 		case segActive:
-			off, _ := in.eval(s.offset)
+			off, _, err := in.eval(s.offset)
+			if err != nil {
+				return nil, err
+			}
 			if err := in.tableInit(s.table, uint32(i), uint32(off), 0, uint32(len(s.items))); err != nil {
 				return nil, err
 			}
@@ -640,7 +656,10 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	}
 	for i, s := range m.datas {
 		if s.mode == segActive {
-			off, _ := in.eval(s.offset)
+			off, _, err := in.eval(s.offset)
+			if err != nil {
+				return nil, err
+			}
 			if err := in.memoryInit(uint32(i), uint32(off), 0, uint32(len(s.bytes))); err != nil {
 				return nil, err
 			}
@@ -648,9 +667,6 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 		}
 	}
 	if m.start >= 0 {
-		if t == nil {
-			t = NewThread()
-		}
 		if _, err := t.Call(in.funcs[m.start]); err != nil {
 			return nil, err
 		}
@@ -658,62 +674,100 @@ func (m *Module) Instantiate(imports []Extern, t *Thread) (*Instance, error) {
 	return in, nil
 }
 
-// eval evaluates a constant expression.
-func (in *Instance) eval(e constExpr) (uint64, uint64) {
-	var stack [8]uint64
-	var his [8]uint64
-	n := 0
+// eval evaluates a constant expression (null if it is nil).
+func (in *Instance) eval(e constExpr) (uint64, uint64, error) {
+	var room [8][2]uint64
+	stack := room[:0]
+	push := func(v, hi uint64) { stack = append(stack, [2]uint64{v, hi}) }
+	pop := func() uint64 {
+		v := stack[len(stack)-1][0]
+		stack = stack[:len(stack)-1]
+		return v
+	}
 	for _, op := range e {
 		switch op.op {
-		case 0x41, 0x42, 0x43, 0x44:
-			stack[n] = op.val
-			n++
-		case 0xfd:
-			stack[n], his[n] = op.val, op.hi
-			n++
+		case 0x41, 0x42, 0x43, 0x44, 0xfd:
+			push(op.val, op.hi)
 		case 0x23:
 			g := in.globals[op.val]
-			stack[n], his[n] = g.val, g.hi
-			n++
+			push(g.val, g.hi)
 		case 0xd0:
-			stack[n] = 0
-			n++
+			push(0, 0)
 		case 0xd2:
-			stack[n] = in.funcs[op.val].Ref()
-			n++
+			push(in.ref(uint32(op.val)), 0)
 		case 0x6a:
-			n--
-			stack[n-1] = uint64(uint32(stack[n-1]) + uint32(stack[n]))
+			y, x := pop(), pop()
+			push(uint64(uint32(x)+uint32(y)), 0)
 		case 0x6b:
-			n--
-			stack[n-1] = uint64(uint32(stack[n-1]) - uint32(stack[n]))
+			y, x := pop(), pop()
+			push(uint64(uint32(x)-uint32(y)), 0)
 		case 0x6c:
-			n--
-			stack[n-1] = uint64(uint32(stack[n-1]) * uint32(stack[n]))
+			y, x := pop(), pop()
+			push(uint64(uint32(x)*uint32(y)), 0)
 		case 0x7c:
-			n--
-			stack[n-1] += stack[n]
+			y, x := pop(), pop()
+			push(x+y, 0)
 		case 0x7d:
-			n--
-			stack[n-1] -= stack[n]
+			y, x := pop(), pop()
+			push(x-y, 0)
 		case 0x7e:
-			n--
-			stack[n-1] *= stack[n]
-		}
-		if n == len(stack) {
-			break
+			y, x := pop(), pop()
+			push(x*y, 0)
+		case constGC + 0, constGC + 1:
+			// no collection comes between here and where the object goes
+			d := in.Module.types[op.val]
+			ref := in.heap.alloc(d, uint64(d.size))
+			if ref == 0 {
+				return 0, 0, trap(TrapOutOfMemory)
+			}
+			if op.op == constGC+0 {
+				vals := stack[len(stack)-len(d.fields):]
+				for i := range d.fields {
+					f := &d.fields[i]
+					storeField(ref+uint64(f.off), fieldKind(f, false), vals[i][0], vals[i][1])
+				}
+				stack = stack[:len(stack)-len(d.fields)]
+			}
+			push(ref, 0)
+		case constGC + 6, constGC + 7, constGC + 8:
+			d := in.Module.types[op.val]
+			n := op.hi
+			if op.op != constGC+8 {
+				n = uint64(uint32(pop()))
+			}
+			ref, tc := in.heap.newArray(d, n)
+			if tc != noTrap {
+				return 0, 0, trap(tc)
+			}
+			f := &d.fields[0]
+			switch op.op {
+			case constGC + 6:
+				v := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				fillArray(ref, f, 0, n, v[0], v[1])
+			case constGC + 8:
+				vals := stack[uint64(len(stack))-n:]
+				for i, v := range vals {
+					storeField(ref+arrayData+uint64(i)*uint64(f.size()), fieldKind(f, false), v[0], v[1])
+				}
+				stack = stack[:uint64(len(stack))-n]
+			}
+			push(ref, 0)
+		case constGC + 28:
+			push(I31(int32(uint32(pop()))), 0)
 		}
 	}
-	if n == 0 {
-		return 0, 0
+	if len(stack) == 0 {
+		return 0, 0, nil
 	}
-	return stack[n-1], his[n-1]
+	v := stack[len(stack)-1]
+	return v[0], v[1], nil
 }
 
 func (in *Instance) tableInit(table, elem, d, s, n uint32) error {
 	tb := in.tables[table]
 	src := in.elems[elem]
-	if uint64(s)+uint64(n) > uint64(len(src)) || uint64(d)+uint64(n) > uint64(len(tb.elems)) {
+	if uint64(s)+uint64(n) > uint64(len(src)) || uint64(d)+uint64(n) > tb.size() {
 		return trap(TrapTableOutOfBounds)
 	}
 	tb.put(uint64(d), src[s:s+n])

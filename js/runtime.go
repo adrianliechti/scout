@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/internal/side"
 	"github.com/adrianliechti/scout/js/regexp"
 )
 
@@ -57,10 +58,10 @@ func (e *Exception) Error() (s string) {
 	v := e.val
 	msg := ""
 	stack := ""
-	if v.k == KindObject {
+	if v.IsObject() {
 		o := v.obj()
 		if o.class == classError {
-			if i := o.shape.find(atomStack); i >= 0 && o.slots[i].k == KindString {
+			if i := o.shape.find(atomStack); i >= 0 && o.slots[i].IsString() {
 				stack = o.slots[i].str().String()
 			}
 		}
@@ -69,7 +70,7 @@ func (e *Exception) Error() (s string) {
 		msg = e.r.safeToString(v)
 	}
 	frames := stackFrames(stack)
-	if v.k == KindObject {
+	if v.IsObject() {
 		if loc := e.r.syntaxErrorLocation(v.obj()); loc != "" {
 			frames = strings.TrimSuffix("    at "+loc+"\n"+frames, "\n")
 		}
@@ -83,7 +84,7 @@ func (e *Exception) Error() (s string) {
 // syntaxErrorLocation is "file:line:col" for a SyntaxError of a named
 // script that did not compile, "" for other values.
 func (r *Runtime) syntaxErrorLocation(o *Object) string {
-	loc, ok := o.internal.(*syntaxLocation)
+	loc, ok := o.internal().(*syntaxLocation)
 	if o.class != classError || !ok || loc.file == "" {
 		return ""
 	}
@@ -94,11 +95,11 @@ func (r *Runtime) syntaxErrorLocation(o *Object) string {
 // compile is: the script's name ("" if unnamed) and the 1-based line and
 // column. ok is false for other exceptions.
 func (e *Exception) SyntaxLocation() (file string, line, col int, ok bool) {
-	if e.val.k != KindObject {
+	if !e.val.IsObject() {
 		return "", 0, 0, false
 	}
 	o := e.val.obj()
-	loc, isLoc := o.internal.(*syntaxLocation)
+	loc, isLoc := o.internal().(*syntaxLocation)
 	if o.class != classError || !isLoc {
 		return "", 0, 0, false
 	}
@@ -163,11 +164,19 @@ type Runtime struct {
 	locale    string         // the default locale of Intl ("": en-US)
 	localeFmt localeCaches   // builtins_intl.go
 	rootShape *Shape
+	// exoticRoot and typedRoot are the root shapes of exotic objects that
+	// have names as they like, and of typed arrays. No ordinary object has
+	// their shapes, so what caches know of those does not concern them.
+	exoticRoot, typedRoot *Shape
+	// childRoots has the root shapes of childRoot, with the prototypes.
+	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
 	fnShape2   *Shape
 	checkFn    func() // r.checkInterrupt, allocated once
 	fnShape3   *Shape
+
+	fnShape3Shared *Shape
 	// argumentsShape is that of a mapped arguments object
 	argumentsShape *Shape
 	// tagStrings are the results of Object.prototype.toString by tag
@@ -193,6 +202,7 @@ type Runtime struct {
 	startTime   time.Time
 	apiDepth    int // nesting of embedder calls into JavaScript
 	protoEpoch  uint32
+	shared      atomic.Pointer[sharedCache]
 
 	// host hooks
 	moduleLoader     ModuleLoader
@@ -309,6 +319,7 @@ func New() *Runtime {
 		inbox:          &runtimeInbox{},
 	}
 	r.rootShape = &Shape{rt: r}
+	r.exoticRoot, r.typedRoot = &Shape{rt: r}, &Shape{rt: r}
 	r.checkFn = r.checkInterrupt
 	r.smallIntStrings = &sharedSmallInts
 	r.strUndefined = sharedStrUndefined
@@ -322,6 +333,10 @@ func New() *Runtime {
 	r.strSymbol = sharedStrSymbol
 	r.strBigint = sharedStrBigint
 	r.strFunction = sharedStrFunction
+	for k := KindUndefined; k < KindObject; k++ {
+		r.jit.types[k] = r.typeOf(Value{n: uint64(k)})
+	}
+	r.jit.types[KindObject], r.jit.types[KindObject+1] = strVal(r.strObject), strVal(r.strFunction)
 	r.main = r.newRealm()
 	r.realm = r.main
 	return r
@@ -381,10 +396,10 @@ func (r *Runtime) safeToString(v Value) (s string) {
 			panic(rec)
 		}
 	}()
-	if v.k == KindSymbol {
+	if v.IsSymbol() {
 		return r.symbolDescriptiveString(v.sym())
 	}
-	if v.k == KindObject && v.obj().class == classError {
+	if v.IsObject() && v.obj().class == classError {
 		o := v.obj()
 		name := r.get(o, atomName, v)
 		msg := r.get(o, atomMessage, v)
@@ -514,11 +529,11 @@ func (cs *callSiteInfo) lineCol() (int, int) {
 // functionNameOf returns the "name" of a function without side effects.
 func (r *Runtime) functionNameOf(f *Object) string {
 	if i := f.shape.find(atomName); i >= 0 {
-		if v := f.slots[i]; v.k == KindString {
+		if v := f.slots[i]; v.IsString() {
 			return v.str().String()
 		}
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		return fi.code.name
 	case *nativeFunc:
@@ -541,13 +556,13 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 	for i := start; i >= 0 && len(sites) < limit; i-- {
 		fr := r.frames[i]
 		cs := callSiteInfo{fn: fr.fnObj, code: fr.code, pc: fr.pc, this: fr.this,
-			isCtor: fr.newTarget.k == KindObject}
+			isCtor: fr.newTarget.IsObject()}
 		if fr.code == nil {
 			if isHostFunction(fr.fnObj) {
 				continue // Web API frames are not shown, as in browsers
 			}
 			if fr.fnObj != nil {
-				if nf, ok := fr.fnObj.internal.(*nativeFunc); ok {
+				if nf, ok := fr.fnObj.internal().(*nativeFunc); ok {
 					if nf.frame == frameHidden || nf.frame == frameUnderNative && i > 0 && r.frames[i-1].code == nil {
 						continue // V8 shows neither trampolines nor inner builtins
 					}
@@ -573,7 +588,7 @@ func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteIn
 	var p *Object
 	if re.awaiter != nil {
 		p = re.awaiter.resultPromise()
-	} else if re.cap != nil && re.cap.promise.k == KindObject {
+	} else if re.cap != nil && re.cap.promise.IsObject() {
 		p = re.cap.promise.obj()
 	}
 	for steps := 0; p != nil && len(sites) < limit && steps < 1000; steps++ {
@@ -591,13 +606,13 @@ func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteIn
 			}
 			sites = append(sites, callSiteInfo{fn: fr.fnObj, code: fr.code, pc: fr.pc - 1, this: fr.this, async: true})
 			p = next.awaiter.resultPromise()
-		case next.handler.k == KindObject && combElemOf(next.handler.obj()) != nil:
+		case next.handler.IsObject() && combElemOf(next.handler.obj()) != nil:
 			c := combElemOf(next.handler.obj())
 			sites = append(sites, callSiteInfo{native: true, async: true, combinator: c.name, index: c.index})
-			if c.cap != nil && c.cap.promise.k == KindObject {
+			if c.cap != nil && c.cap.promise.IsObject() {
 				p = c.cap.promise.obj()
 			}
-		case next.cap != nil && next.cap.promise.k == KindObject:
+		case next.cap != nil && next.cap.promise.IsObject():
 			p = next.cap.promise.obj() // a then() chain
 		}
 	}
@@ -605,7 +620,7 @@ func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteIn
 }
 
 func combElemOf(f *Object) *combElem {
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		return nf.comb
 	}
 	return nil
@@ -620,13 +635,13 @@ func (r *Runtime) stackTraceLimit() int {
 		return 0
 	}
 	v := r.errorCtors[errError].slots[i]
-	if v.k != KindNumber || math.IsNaN(v.n) || v.n < 0 {
+	if !v.IsNumber() || math.IsNaN(v.num()) || v.num() < 0 {
 		return 0
 	}
-	if v.n > 64 {
+	if v.num() > 64 {
 		return 64
 	}
-	return int(v.n)
+	return int(v.num())
 }
 
 // formatStack formats call sites like V8 ("    at f (url:1:2)" lines).
@@ -735,25 +750,25 @@ func (r *Runtime) frameFuncName(cs *callSiteInfo) string {
 // the one enumerable key of the receiver or its prototypes that holds it.
 // Only data properties and accessor slots are read; no code runs.
 func (r *Runtime) methodName(cs *callSiteInfo) string {
-	if cs.this.k != KindObject || cs.fn == nil || cs.code == nil {
+	if !cs.this.IsObject() || cs.fn == nil || cs.code == nil {
 		return ""
 	}
 	recv, fn := cs.this.obj(), cs.fn
 	holds := func(v Value, flags propFlags) bool {
 		if flags&propAccessor != 0 {
-			if v.k != kindAccessor {
+			if !v.isAccessor() {
 				return false
 			}
 			a := v.rawAccessor()
 			return a != nil && (a.get == fn || a.set == fn)
 		}
-		return v.k == KindObject && v.obj() == fn
+		return v.IsObject() && v.obj() == fn
 	}
 	name := strings.TrimPrefix(strings.TrimPrefix(cs.code.name, "get "), "set ")
 	if name != "" {
 		if key, ok := r.atoms.lookup(NewString(name)); ok {
 			for o, depth := recv, 0; o != nil && depth < 100; o, depth = o.proto, depth+1 {
-				if o.exotic != nil && o.class == classProxy {
+				if o.isExotic() && o.class == classProxy {
 					break
 				}
 				if i := o.shape.find(key); i >= 0 {
@@ -768,7 +783,7 @@ func (r *Runtime) methodName(cs *callSiteInfo) string {
 	found := ""
 	scanned := 0
 	for o, depth := recv, 0; o != nil && depth < 100; o, depth = o.proto, depth+1 {
-		if o.exotic != nil && o.class == classProxy {
+		if o.isExotic() && o.class == classProxy {
 			break
 		}
 		for i := range o.shape.entries {
@@ -794,19 +809,19 @@ func isHostFunction(f *Object) bool {
 	if f == nil {
 		return false
 	}
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		return nf.host != nil || nf.hctor != nil
 	}
-	return f.hclass != nil // callable host instance
+	return f.hclass() != nil // callable host instance
 }
 
 // isTopLevelReceiver reports whether a call's this value makes it a plain
 // function call in stack traces (V8's IsToplevel).
 func (r *Runtime) isTopLevelReceiver(this Value) bool {
-	if this.k == KindUndefined || this.k == KindNull {
+	if this.IsUndefined() || this.IsNull() {
 		return true
 	}
-	if this.k != KindObject {
+	if !this.IsObject() {
 		return false
 	}
 	o := this.obj()
@@ -818,7 +833,7 @@ func (r *Runtime) isTopLevelReceiver(this Value) bool {
 // @@toStringTag data property, or the name of a "constructor" data
 // property found on the prototype chain.
 func (r *Runtime) receiverTypeName(this Value) string {
-	switch this.k {
+	switch this.Kind() {
 	case KindObject:
 	case KindString:
 		return "String"
@@ -834,10 +849,10 @@ func (r *Runtime) receiverTypeName(this Value) string {
 		return ""
 	}
 	o := this.obj()
-	if o.hclass != nil && !o.hclass.spec.NoToStringTag {
+	if o.hclass() != nil && !o.hclass().spec.NoToStringTag {
 		// (a class without a tag of its own, such as one shared by
 		// several interfaces, is named by its prototype's)
-		return o.hclass.spec.Name
+		return o.hclass().spec.Name
 	}
 	if o.flags&objCallable != 0 {
 		if n := r.functionNameOf(o); n != "" {
@@ -845,10 +860,10 @@ func (r *Runtime) receiverTypeName(this Value) string {
 		}
 	}
 	dataProp := func(key Atom) (Value, bool) { return r.dataPropNoSideEffects(o, key) }
-	if v, ok := dataProp(symToStringTag); ok && v.k == KindString {
+	if v, ok := dataProp(symToStringTag); ok && v.IsString() {
 		return v.str().String()
 	}
-	if v, ok := dataProp(atomConstructor); ok && v.k == KindObject {
+	if v, ok := dataProp(atomConstructor); ok && v.IsObject() {
 		if n := r.functionNameOf(v.obj()); n != "" {
 			return n
 		}
@@ -861,7 +876,7 @@ func (r *Runtime) receiverTypeName(this Value) string {
 // or a builtin not built yet.
 func (r *Runtime) dataPropNoSideEffects(o *Object, key Atom) (Value, bool) {
 	for p, depth := o, 0; p != nil && depth < 100; p, depth = p.proto, depth+1 {
-		if p.exotic != nil && p.class == classProxy {
+		if p.isExotic() && p.class == classProxy {
 			return Undefined, false
 		}
 		if i := p.shape.find(key); i >= 0 {
@@ -869,7 +884,7 @@ func (r *Runtime) dataPropNoSideEffects(o *Object, key Atom) (Value, bool) {
 				return Undefined, false
 			}
 			v := p.slots[i]
-			if v.k == kindLazy {
+			if v.isLazy() {
 				return Undefined, false
 			}
 			return v, true
@@ -884,7 +899,7 @@ func (r *Runtime) dataPropNoSideEffects(o *Object, key Atom) (Value, bool) {
 // object whose toString is Object.prototype's as "#<Constructor>", others
 // as "[object Tag]".
 func (r *Runtime) noSideEffectsToString(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindObject:
 	case KindSymbol:
 		return r.symbolDescriptiveString(v.sym())
@@ -896,13 +911,13 @@ func (r *Runtime) noSideEffectsToString(v Value) string {
 		return r.functionToString(o)
 	}
 	str := func(key Atom) (string, bool) {
-		if s, ok := r.dataPropNoSideEffects(o, key); ok && s.k == KindString {
+		if s, ok := r.dataPropNoSideEffects(o, key); ok && s.IsString() {
 			return s.str().String(), true
 		}
 		return "", false
 	}
 	ts, _ := r.dataPropNoSideEffects(o, atomToString)
-	if o.class == classError || ts.k == KindObject && ts.obj() == r.errorProtoToString {
+	if o.class == classError || ts.IsObject() && ts.obj() == r.errorProtoToString {
 		name, ok := str(atomName)
 		if !ok {
 			name = "Error"
@@ -916,8 +931,8 @@ func (r *Runtime) noSideEffectsToString(v Value) string {
 		}
 		return name + ": " + msg
 	}
-	if ts.k == KindObject && ts.obj() == r.objectProtoToString {
-		if c, ok := r.dataPropNoSideEffects(o, atomConstructor); ok && c.k == KindObject && c.obj().flags&objCallable != 0 {
+	if ts.IsObject() && ts.obj() == r.objectProtoToString {
+		if c, ok := r.dataPropNoSideEffects(o, atomConstructor); ok && c.IsObject() && c.obj().flags&objCallable != 0 {
 			if n := r.functionNameOf(c.obj()); n != "" {
 				return "#<" + n + ">"
 			}
@@ -940,7 +955,7 @@ func (r *Runtime) noSideEffectsToString(v Value) string {
 	case classArguments:
 		tag = "Arguments"
 	case classTypedArray:
-		if ta, ok := o.internal.(*typedArray); ok {
+		if ta, ok := o.internal().(*typedArray); ok {
 			tag = taNames[ta.kind]
 		}
 	}
@@ -953,7 +968,7 @@ func (r *Runtime) noSideEffectsToString(v Value) string {
 // typeWithArticle is typeof v as V8's messages phrase it ("a number",
 // "an object", "null").
 func (r *Runtime) typeWithArticle(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindNull:
 		return "null"
 	case KindObject:
@@ -1029,7 +1044,7 @@ func (r *Runtime) captureStack(o *Object, skipUntil *Object) {
 // errorHeader is the first line of a V8 stack: Error.prototype.toString
 // of the object, computed from data properties only (no user code runs).
 func (r *Runtime) errorHeader(o *Object) string {
-	if d, ok := o.internal.(*domExceptionData); ok { // name/message are getters
+	if d, ok := o.internal().(*domExceptionData); ok { // name/message are getters
 		if d.message.Len() == 0 {
 			return d.name.String()
 		}
@@ -1044,7 +1059,7 @@ func (r *Runtime) errorHeader(o *Object) string {
 				if p.shape.entries[i].flags&propAccessor != 0 {
 					return "", false
 				}
-				switch v := p.slots[i]; v.k {
+				switch v := p.slots[i]; v.Kind() {
 				case KindString:
 					return v.str().String(), true
 				case KindUndefined:
@@ -1174,7 +1189,7 @@ func (r *Runtime) CheckInterrupt() error {
 
 // call implements Call(F, V, args) (§7.3.14).
 func (r *Runtime) call(f Value, this Value, args ...Value) Value {
-	if f.k != KindObject || f.obj().flags&objCallable == 0 {
+	if !f.IsObject() || f.obj().flags&objCallable == 0 {
 		panic(r.newTypeError("%s is not a function", r.valueDesc(f)))
 	}
 	return r.callObj(f.obj(), this, args)
@@ -1182,7 +1197,7 @@ func (r *Runtime) call(f Value, this Value, args ...Value) Value {
 
 // valueDesc describes a value for error messages.
 func (r *Runtime) valueDesc(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindUndefined:
 		return "undefined"
 	case KindNull:
@@ -1208,7 +1223,7 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	if f.flags&(objWebCtor|objIllegalCtor) != 0 {
 		panic(r.interfaceCallError(f))
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		if f.flags&objClassCtor != 0 {
 			panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
@@ -1227,7 +1242,7 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	case *proxyData:
 		return r.proxyCall(f, fi, this, args)
 	}
-	if f.hclass != nil && f.hclass.instCall != nil {
+	if f.hclass() != nil && f.hclass().instCall != nil {
 		return r.callHostInstance(f, this, args)
 	}
 	panic(r.newTypeError("not a function"))
@@ -1241,7 +1256,7 @@ func (r *Runtime) callHostInstance(f *Object, this Value, args []Value) Value {
 		r.realm = re
 		defer func() { r.realm = prev }()
 	}
-	return r.callHost(f, nil, f.hclass.instCall, this, args, nil)
+	return r.callHost(f, nil, f.hclass().instCall, this, args, nil)
 }
 
 func (r *Runtime) callNative(f *Object, nf *nativeFunc, this Value, args []Value) Value {
@@ -1253,6 +1268,9 @@ func (r *Runtime) callNative(f *Object, nf *nativeFunc, this Value, args []Value
 			v := r.callHost(f, nf, nf.host, this, args, nil)
 			r.traceNative(f, this, args, v)
 			return v
+		}
+		if r.callFast(nf, this, args) {
+			return Undefined
 		}
 		return r.callHost(f, nf, nf.host, this, args, nil)
 	}
@@ -1313,7 +1331,7 @@ func (r *Runtime) construct(f *Object, args []Value, newTarget *Object) Value {
 	if newTarget == nil {
 		newTarget = f
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		return r.constructClosure(f, fi, args, newTarget)
 	case *nativeFunc:
@@ -1355,7 +1373,7 @@ func (r *Runtime) functionNameOrDesc(f *Object) string {
 
 // constructValue checks that f is a constructor and constructs.
 func (r *Runtime) constructValue(f Value, args []Value, newTarget *Object) Value {
-	if f.k != KindObject || f.obj().flags&objConstructor == 0 {
+	if !f.IsObject() || f.obj().flags&objConstructor == 0 {
 		panic(r.newTypeError("%s is not a constructor", r.valueDesc(f)))
 	}
 	return r.construct(f.obj(), args, newTarget)
@@ -1373,7 +1391,7 @@ func (r *Runtime) getPrototypeFromConstructor(newTarget *Object, def *Object) *O
 		return def
 	}
 	p := r.get(newTarget, atomPrototype, objVal(newTarget))
-	if p.k == KindObject {
+	if p.IsObject() {
 		return p.obj()
 	}
 	if re := realmOf(newTarget); re != nil && re != r.realm && def != nil {
@@ -1425,9 +1443,12 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 		res := r.callClosure(f, c, uninit, args, newTarget)
 		return res
 	}
-	this := r.ordinaryCreateFromConstructor(newTarget, r.objectProto, classObject)
+	this := r.createThis(newTarget)
 	res := r.callClosure(f, c, objVal(this), args, newTarget)
-	if res.k == KindObject {
+	if nt := newTarget.closure(); nt != nil {
+		nt.inst.fresh.slots = max(nt.inst.fresh.slots, len(this.slots))
+	}
+	if res.IsObject() {
 		return res
 	}
 	return objVal(this)
@@ -1461,11 +1482,11 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 		defer func() { r.realm = prev }()
 	}
 	code := c.code
-	if !code.strict && !code.isArrow && this.k != kindUninit {
+	if !code.strict && !code.isArrow && !this.isUninit() {
 		// OrdinaryCallBindThis (§10.2.1.2) for sloppy functions
-		if this.k == KindUndefined || this.k == KindNull {
+		if this.IsUndefined() || this.IsNull() {
 			this = r.globalThis()
-		} else if this.k != KindObject {
+		} else if !this.IsObject() {
 			this = objVal(r.toObject(this))
 		}
 	}
@@ -1596,7 +1617,7 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 		return re
 	}
 	for depth := 0; o != nil && depth < 10000; depth++ {
-		if re, ok := o.internal.(*realm); ok {
+		if re, ok := o.internal().(*realm); ok {
 			return re
 		}
 		o = o.proto
@@ -1608,7 +1629,7 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 // revoked proxies.
 func realmOf(o *Object) *realm {
 	for depth := 0; o != nil && depth < 10000; depth++ {
-		switch d := o.internal.(type) {
+		switch d := o.internal().(type) {
 		case *closure:
 			return d.realm
 		case *nativeFunc:
@@ -1702,6 +1723,7 @@ func (r *Runtime) wipeStacks() {
 		r.frames, r.framePool = nil, nil
 	}
 	clear(r.frames[:cap(r.frames)])
+	r.jit.frame = nil // (the last one entered)
 	for _, fr := range r.framePool {
 		if fr.fnObj != nil {
 			fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil

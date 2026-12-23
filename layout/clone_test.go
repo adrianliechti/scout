@@ -1,6 +1,7 @@
 package layout_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -61,5 +62,64 @@ func TestClone(t *testing.T) {
 	}
 	if got := cq.BorderBox(); got != wantQ {
 		t.Errorf("the copy's #q moved to %v, want %v", got, wantQ)
+	}
+}
+
+// TestCloneReuse checks that a copy that takes the memory of one before is
+// the same as one that doesn't, whatever the copy before was of, and that
+// neither has any of the tree's own memory.
+func TestCloneReuse(t *testing.T) {
+	pages := []string{
+		`<p>Some text that wraps over a few lines in a narrow box, and <b>bold</b> text.</p><ul><li>one<li>two</ul>`,
+		`<p>x</p>`,
+		`<div></div><p>Other text <i>in</i> more <u>than</u> one <b>piece</b></p><table><tr><td>a<td>b</table><p>a<p>b<p>c`,
+		`<div style="columns:2"><p>Text in two columns that is long enough to be in both of them</p></div>`,
+		``,
+		`<p>Some text that wraps over a few lines in a narrow box, and <b>bold</b> text.</p>`,
+	}
+	describe := func(tr *layout.Tree) string {
+		var out strings.Builder
+		var walk func(b *layout.Box, depth int)
+		walk = func(b *layout.Box, depth int) {
+			fmt.Fprintf(&out, "%*s%p %v lines %v children %d %v\n", depth, "", b.Node, b.BorderBox(), b.Lines, len(b.Children), b.Children == nil)
+			for i := range b.Frags {
+				f := &b.Frags[i]
+				fmt.Fprintf(&out, "%*s- %v %q %d-%d\n", depth, "", f.Rect, f.Text, f.Start, f.End)
+			}
+			for _, c := range b.Children {
+				if c.Parent != b {
+					t.Errorf("a child's parent is another box")
+				}
+				walk(c, depth+1)
+			}
+		}
+		walk(tr.Root, 0)
+		return out.String()
+	}
+	opt := layout.Options{ViewportWidth: 150, ViewportHeight: 600}
+	var last *layout.Tree
+	for round := range 2 {
+		for i, page := range pages {
+			root, s := layouttest.Parse(page)
+			tree := layout.Layout(root, s, opt)
+			was := describe(tree)
+			fresh, _ := tree.Clone(nil, nil)
+			again, box := tree.Clone(nil, last)
+			if got, want := describe(again), describe(fresh); got != want || want != was {
+				t.Fatalf("round %d, page %d: the copy in used memory is\n%s\nwant\n%s\nof\n%s", round, i, got, want, was)
+			}
+			tree.Root.Walk(func(b *layout.Box) bool {
+				c := box(b)
+				if c == nil || c == b {
+					t.Fatalf("page %d: a box has no copy", i)
+				}
+				if len(b.Frags) > 0 && &b.Frags[0] == &c.Frags[0] || len(b.Lines) > 0 && &b.Lines[0] == &c.Lines[0] ||
+					len(b.Children) > 0 && &b.Children[0] == &c.Children[0] {
+					t.Fatalf("page %d: the copy shares the tree's memory", i)
+				}
+				return true
+			})
+			last = again
+		}
 	}
 }

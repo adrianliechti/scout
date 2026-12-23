@@ -358,6 +358,12 @@ func (it *itemSig) redrawn(c *Context) bool {
 	return true
 }
 
+// signBuf is memory for signItems.
+type signBuf struct {
+	areas []paint.ItemArea
+	sigs  []itemSig
+}
+
 // signatures returns the items of a frame, and records whether the layout
 // has sticky boxes.
 func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []itemSig {
@@ -376,7 +382,7 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 			return false
 		})
 	}
-	out := signItems(c, t, opt, &r.nonce, nil)
+	out := signItems(c, t, opt, &r.nonce, nil, &signBuf{})
 	list := t.DisplayList()
 	for k := range out {
 		if b := list[out[k].index].Box; b != nil {
@@ -390,13 +396,21 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 // paint order, and where they paint in the image opt renders. offset, if
 // not nil, returns an offset (CSS px) the geometry of a box's items is
 // signed without: a box the compositor moves by itself is the same item
-// wherever it moved. nonce counts the items that differ in every frame.
-func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, offset func(b *layout.Box) (dx, dy float64)) []itemSig {
+// wherever it moved. nonce counts the items that differ in every frame. The
+// result is in buf's memory.
+func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, offset func(b *layout.Box) (dx, dy float64), buf *signBuf) []itemSig {
 	list := t.DisplayList()
-	areas := paint.ItemAreas(t, opt)
+	areas := paint.AppendItemAreas(buf.areas[:0], t, opt)
+	defer func() {
+		clear(areas) // (their boxes)
+		buf.areas = areas
+	}()
 	ly := c.lyState()
 	loaded := ly.signImage
-	out := make([]itemSig, len(areas))
+	if cap(buf.sigs) < len(areas) {
+		buf.sigs = make([]itemSig, len(areas)+len(areas)/16)
+	}
+	out := buf.sigs[:len(areas)]
 	// what the SVG elements that effects reference paint
 	refs := map[*html.Node]uint64{}
 	referenced := func(h *sigHash, b *layout.Box, id string) {

@@ -130,6 +130,7 @@ func TestIntegerOps(t *testing.T) {
 		{"addimm", func(a *Asm, d, x, y R) { a.AddImm(d, x, small) }, func(x, y uint64) uint64 { return x + uint64(int64(small)) }},
 		{"addimm32", func(a *Asm, d, x, y R) { a.AddImm(d, x, imm) }, func(x, y uint64) uint64 { return x + uint64(int64(imm)) }},
 		{"addmul8", func(a *Asm, d, x, y R) { a.AddMul8(d, x, y) }, func(x, y uint64) uint64 { return x + 8*y }},
+		{"addmul16", func(a *Asm, d, x, y R) { a.AddMul16(d, x, y) }, func(x, y uint64) uint64 { return x + 16*y }},
 		{"addmul24", func(a *Asm, d, x, y R) { a.AddMul24(d, x, y) }, func(x, y uint64) uint64 { return x + 24*y }},
 		{"and", func(a *Asm, d, x, y R) { a.And32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x & y)) }},
 		{"or", func(a *Asm, d, x, y R) { a.Or32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x | y)) }},
@@ -244,11 +245,17 @@ func TestMemory(t *testing.T) {
 			a.St32Imm(b, al+20, 77)
 			a.Clear(b, al+24, 5)
 			a.St64Imm(b, al+64, -3)
+			a.SetBias(32)
+			a.LdNum(f, State, offR+8)
+			a.StF(State, offMem+64, f)
+			a.StNum(State, offMem+72, f)
+			a.StF(State, offMem+80, f)
 		})
-		s := &state{r: [4]uint64{uint64(uintptr(at(0)))}}
+		num := randInt()
+		s := &state{r: [4]uint64{uint64(uintptr(at(0))), num}}
 		p := uint32At(at, off&^3)
 		want := []uint64{*(*uint64)(at(al)), uint64(p), uint64(int64(int32(p))), uint64(*(*uint16)(at(off &^ 1))), uint64(*(*uint8)(at(off))),
-			*(*uint64)(at(al)), *(*uint64)(at(al)), *(*uint64)(at(al + 8))}
+			*(*uint64)(at(al)), *(*uint64)(at(al)), *(*uint64)(at(al + 8)), num - 32, num, num - 32}
 		next := *(*uint64)(at(al + 72))
 		run(s)
 		for i, w := range want {
@@ -322,6 +329,11 @@ func TestBranches(t *testing.T) {
 				branch(func(l Label) { a.BrMem64Imm(cc, State, offR, v, l) })
 				branch(func(l Label) { a.BrMem8Imm(cc&1, State, offR, v&0x7f, l) })
 				branch(func(l Label) { a.BrBits(cc&1, x, mask, l) })
+				branch(func(l Label) { a.Br32Mem(cc, x, State, offR+8, l) })
+				branch(func(l Label) {
+					a.Ld8(T0, State, offR)
+					a.Br8Mem(cc&1, T0, State, offR+8, l)
+				})
 				branch(func(l Label) { a.DecMem32(State, offR+16, l) })
 			})
 			for range 30 {
@@ -337,6 +349,7 @@ func TestBranches(t *testing.T) {
 				a, b, iv := in[0], in[1], uint64(int64(v))
 				want := []bool{condHolds(cc, a, b, 64), condHolds(cc, a, b, 32), condHolds(cc, a, iv, 64), condHolds(cc, a, iv, 32), condHolds(cc, a, b, 64),
 					condHolds(cc, a, iv, 32), condHolds(cc, a, iv, 64), (a&0xff == iv&0x7f) == (cc&1 == EQ), (uint32(a)&mask == 0) == (cc&1 == EQ),
+					condHolds(cc, a, b, 32), (a&0xff == b&0xff) == (cc&1 == EQ),
 					int32(uint32(in[2])-1) < 0}
 				for i, w := range want {
 					if (s.mem[i] == 0) != w {
@@ -374,6 +387,18 @@ func TestFloatOps(t *testing.T) {
 			{"ceil", func(a *Asm, d, x, y F) { a.RoundF(d, x, Ceil) }, func(x, y float64) float64 { return math.Ceil(x) }},
 			{"trunc", func(a *Asm, d, x, y F) { a.RoundF(d, x, Truncate) }, func(x, y float64) float64 { return math.Trunc(x) }},
 		}...)
+	}
+	ops = append(ops, op{"high halves", func(a *Asm, d, x, y F) {
+		a.HighF(T1, y)
+		a.HighF(P(1), x)
+		a.Xor32(T1, T1, P(1))
+		a.Xor32(T1, T1, P(1))
+		a.SetHighF(d, T1)
+	}, func(x, y float64) float64 { return math.Float64frombits(math.Float64bits(y) >> 32 << 32) }})
+	if CanFuse {
+		ops = append(ops,
+			op{"mulsub", func(a *Asm, d, x, y F) { a.MulSubF(d, x, y, y) }, func(x, y float64) float64 { return math.FMA(-y, y, x) }},
+			op{"mulsub of a product", func(a *Asm, d, x, y F) { a.MulSubF(d, y, x, y) }, func(x, y float64) float64 { return math.FMA(-x, y, y) }})
 	}
 	same := func(a, b float64) bool {
 		return a != a && b != b || math.Float64bits(a) == math.Float64bits(b)
@@ -514,5 +539,107 @@ func TestJumps(t *testing.T) {
 	run(s)
 	if s.out != 3 {
 		t.Fatal(s.out)
+	}
+}
+
+// TestSmallValues has loads and stores of less than 64 bits, and scaled
+// addresses.
+func TestSmallValues(t *testing.T) {
+	r := newRunner(t)
+	for range 300 {
+		b, d := pick2(allRegs())
+		f, n := pick(allF()), uint8(rand.IntN(4))
+		off := int32(rand.IntN(200))
+		if rand.IntN(3) == 0 {
+			off += 40000
+		}
+		run := r.build(func(a *Asm) {
+			at := offMem + 8*20 + off&7
+			a.Ld64(d, State, offR)
+			a.AddImm(b, State, -(off &^ 7))
+			a.St8(b, at+off&^7, d)
+			a.St16(b, at+off&^7+8, d)
+			a.LdF(f, State, offF)
+			a.StF32(b, at+off&^7+16, f)
+			a.Ld8S(d, b, at+off&^7)
+			a.St64(State, offMem, d)
+			a.Ld16S(d, b, at+off&^7+8)
+			a.St64(State, offMem+8, d)
+			a.LdF32(f, b, at+off&^7+16)
+			a.StF(State, offMem+16, f)
+			a.LdF(f, State, offF)
+			a.Ld64(b, State, offR+8)
+			a.Ld64(d, State, offR)
+			a.AddShl(d, b, d, n)
+			a.St64(State, offMem+24, d)
+			a.NearF(d, f)
+			a.St64(State, offMem+32, d)
+		})
+		for range 10 {
+			s := &state{r: [4]uint64{randInt(), randInt()}, f: [4]float64{randFloat()}}
+			for i := range s.mem {
+				s.mem[i] = 0x5555555555555555
+			}
+			run(s)
+			x, y, v := s.r[0], s.r[1], s.f[0]
+			// (only as many bytes as there are)
+			bytes := unsafe.Slice((*byte)(unsafe.Pointer(&s.mem[20])), 64)
+			for i, c := range bytes {
+				j := int32(i) - off&7
+				if j == 0 || j == 8 || j == 9 || j >= 16 && j < 20 {
+					continue
+				}
+				if c != 0x55 {
+					t.Fatalf("byte %d of %d was changed", i, off&7)
+				}
+			}
+			if w := uint64(uint32(int32(int8(x)))); s.mem[0] != w {
+				t.Fatalf("int8 of %#x: %#x", x, s.mem[0])
+			}
+			if w := uint64(uint32(int32(int16(x)))); s.mem[1] != w {
+				t.Fatalf("int16 of %#x: %#x", x, s.mem[1])
+			}
+			if got, w := math.Float64frombits(s.mem[2]), float64(float32(v)); got != w && (got == got || w == w) {
+				t.Fatalf("float32 of %v: %v", v, got)
+			}
+			if s.mem[3] != y+x<<n {
+				t.Fatalf("%#x + %#x << %d: %#x", y, x, n, s.mem[3])
+			}
+			if math.Abs(v) < 1<<53 && int64(s.mem[4]) != int64(math.RoundToEven(v)) {
+				t.Fatalf("the integer nearest to %v: %d", v, int64(s.mem[4]))
+			}
+		}
+	}
+}
+
+func TestWords(t *testing.T) {
+	r := newRunner(t)
+	run := r.build(func(a *Asm) {
+		at, before, after := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Bind(before)
+		a.LeaLabel(T0, at)
+		a.St64(State, offMem, T0)
+		a.LeaLabel(T0, before)
+		a.St64(State, offMem+8, T0)
+		a.Jmp(after)
+		a.Bind(at)
+		a.Word(0x12345678)
+		a.WordTo(before)
+		a.WordTo(after)
+		a.Bind(after)
+		a.LeaLabel(T0, after)
+		a.St64(State, offMem+16, T0)
+	})
+	s := &state{}
+	run(s)
+	at := s.mem[0]
+	word := func(i uint64) int32 { return **(**int32)(unsafe.Pointer(&[]uint64{at + 4*i}[0])) }
+	if word(0) != 0x12345678 {
+		t.Errorf("the word is %#x", word(0))
+	}
+	for i, want := range s.mem[1:3] {
+		if got := at + 4*uint64(i+1) + uint64(int64(word(uint64(i+1)))); got != want {
+			t.Errorf("word %d is for %#x, want %#x", i+1, got, want)
+		}
 	}
 }

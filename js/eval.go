@@ -28,7 +28,7 @@ func (r *Runtime) runProgramCode(fc *funcCode, this Value) Value {
 
 func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 	fnObj := r.newClosure(fc, ci, nil)
-	c := fnObj.internal.(*closure)
+	c := fnObj.closure()
 	fr := r.newFrame(fnObj, c, this, nil, nil)
 	v, _ := r.exec(fr)
 	return v
@@ -36,7 +36,7 @@ func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 
 func (r *Runtime) runProgramWithCells(fc *funcCode, this Value, cells []*Cell) Value {
 	fnObj := r.newClosure(fc, newCodeInst(fc), cells)
-	c := fnObj.internal.(*closure)
+	c := fnObj.closure()
 	fr := r.newFrame(fnObj, c, this, nil, nil)
 	v, _ := r.exec(fr)
 	return v
@@ -46,14 +46,14 @@ func (r *Runtime) runProgramWithCells(fc *funcCode, this Value, cells []*Cell) V
 // eval when the callee is %eval% (§19.2.1.1 PerformEval), an ordinary call
 // otherwise.
 func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int) Value {
-	if fn.k != KindObject || fn.obj() != r.evalFn {
-		if fn.k != KindObject || fn.obj().flags&objCallable == 0 {
+	if !fn.IsObject() || fn.obj() != r.evalFn {
+		if !fn.IsObject() || fn.obj().flags&objCallable == 0 {
 			panic(r.newTypeError("eval is not a function"))
 		}
 		return r.callObj(fn.obj(), this, args)
 	}
 	x := r.evalCode(arg(args, 0))
-	if x.k != KindString {
+	if !x.IsString() {
 		return x
 	}
 	es := fr.code.evalScopes[scopeIdx]
@@ -88,7 +88,7 @@ func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int
 		panic(r.syntaxErrorFrom(err))
 	}
 	thisv := fr.this
-	if fr.code.isArrow || thisv.k == kindUninit {
+	if fr.code.isArrow || thisv.isUninit() {
 		thisv = Undefined
 	}
 	return r.runProgramWithCells(fc, thisv, cells)
@@ -98,7 +98,7 @@ func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int
 // (SetCodeLike) stands for its string value (HostGetCodeForEval of the
 // Dynamic Code Brand Checks proposal); any other value is returned as is.
 func (r *Runtime) evalCode(x Value) Value {
-	if x.k == KindObject && x.obj().flags&objCodeLike != 0 {
+	if x.IsObject() && x.obj().flags&objCodeLike != 0 {
 		return strVal(r.toString(x))
 	}
 	return x
@@ -107,7 +107,7 @@ func (r *Runtime) evalCode(x Value) Value {
 // indirectEval implements the global eval function (§19.2.1).
 func (r *Runtime) indirectEval(x Value) Value {
 	x = r.evalCode(x)
-	if x.k != KindString {
+	if !x.IsString() {
 		return x
 	}
 	src := x.str().WTF8()

@@ -3,7 +3,10 @@
 package js
 
 import (
-	"math"
+	"math/bits"
+	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -20,7 +23,7 @@ const (
 	inInt                 // a number, the int32 in general register reg
 	inBool                // a boolean, 0 or 1 in general register reg
 	inMemory              // idx bytes from the address in general register reg
-	inThis                // it is the this of the function
+	inFrame               // idx bytes into the frame, as this and new.target are
 )
 
 // An entry is what the compiler knows of a value on the operand stack.
@@ -62,24 +65,85 @@ type jitCompiler struct {
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
+	done    bool     // all instructions are compiled, except for what is in later
 	later   []func() // code out of the way
 	interp  masm.Label
+	out     masm.Label // leaves with the jitExit in T0
 	ret     masm.Label
 }
 
-// jitCompile compiles fr's function. It reports whether there is compiled
-// code then.
+// jitCompile compiles fr's function, or has that done meanwhile (jitAside).
+// It reports whether there is new code already.
 func (r *Runtime) jitCompile(fr *frame) bool {
 	fc := fr.code
 	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
 		return false
 	}
 	if n := fc.jitTries.Load(); n < 0 || n > jitRetries {
+		fr.inst.news = false
 		return false
 	}
-	fc.jitTries.Add(1)
+	if !fc.jitBusy.CompareAndSwap(false, true) {
+		return false
+	}
 	fr.inst.news = false
-	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: fr.inst.seen}
+	fc.jitTries.Add(1)
+	if jitAside {
+		compileAside(jitJob{fc, slices.Clone(fr.inst.seen)})
+		return false
+	}
+	return jitJob{fc, fr.inst.seen}.compile()
+}
+
+// A jitJob is a function to compile, with what instances of it have seen
+// (codeInst.seen).
+type jitJob struct {
+	fc   *funcCode
+	seen []uint8
+}
+
+// jitReplaced counts when code took the place of older code of the function,
+// for frames that are in that.
+var jitReplaced atomic.Uint32
+
+// jitJobs are those for the goroutine, which runs while there are any.
+var jitJobs struct {
+	sync.Mutex
+	list    []jitJob
+	running bool
+}
+
+func compileAside(j jitJob) {
+	q := &jitJobs
+	q.Lock()
+	defer q.Unlock()
+	q.list = append(q.list, j)
+	if q.running {
+		return
+	}
+	q.running = true
+	go func() {
+		for {
+			q.Lock()
+			if len(q.list) == 0 {
+				q.list, q.running = nil, false
+				q.Unlock()
+				return
+			}
+			j := q.list[0]
+			q.list[0] = jitJob{}
+			q.list = q.list[1:]
+			q.Unlock()
+			j.compile()
+		}
+	}()
+}
+
+// compile reports whether there is new code for the function.
+func (j jitJob) compile() bool {
+	fc := j.fc
+	defer fc.jitBusy.Store(false)
+	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: j.seen}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
 		return false
@@ -106,6 +170,9 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	if !fc.isGen && !fc.isAsync {
 		fc.jitAt.Store(base + uintptr(jc.entry[0]))
 	}
+	if jc.older != nil {
+		jitReplaced.Add(1)
+	}
 	return true
 }
 
@@ -117,7 +184,7 @@ func jumps(in *instr) (a, b, next bool) {
 		return true, false, false
 	case OpGosub: // (a finally block comes back by OpRet)
 		return true, false, true
-	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume:
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
 		return true, false, true
 	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpIterResult, OpAsyncIterClose, OpYieldStar:
 		return false, true, true
@@ -158,6 +225,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 1, sp - 1, sp, 0
 	case OpJmpNullish:
 		return in.b + 1, sp, sp - in.b - 1, 0
+	case OpFieldInit:
+		return 2, sp, sp - 2, 0
 	case OpTry:
 		return 0, sp, sp + 1, 0
 	case OpWithGet, OpWithDelete:
@@ -275,7 +344,7 @@ func (c *jitCompiler) compile() {
 	c.labels = make([]masm.Label, n)
 	c.entry = make([]masm.Label, n)
 	c.locals = make([]local, c.fc.nlocals)
-	c.interp, c.ret = a.NewLabel(), a.NewLabel()
+	c.interp, c.out, c.ret = a.NewLabel(), a.NewLabel(), a.NewLabel()
 	for pc := range code {
 		c.entry[pc], c.labels[pc] = -1, -1
 		if c.leader[pc] {
@@ -313,9 +382,14 @@ func (c *jitCompiler) compile() {
 			panic("js: the compiler lost track of the operand stack at " + code[pc].op.String())
 		}
 	}
+	c.done = true
 	c.emitLater()
 	a.Bind(c.interp)
 	a.St32Imm(jState, offJitReason, exitInterp)
+	a.Leave(offJitLR)
+	a.Bind(c.out)
+	a.St64(jState, offJitExit, jT0)
+	a.St32Imm(jState, offJitReason, exitOp)
 	a.Leave(offJitLR)
 	c.genReturn()
 }
@@ -348,42 +422,46 @@ func (c *jitCompiler) outOfLine(f func()) {
 // from pc on expects of them, and loads the registers.
 func (c *jitCompiler) resume(pc int) {
 	a := c.a
-	here, from := a.NewLabel(), a.NewLabel()
+	here := a.NewLabel()
 	a.Bind(here)
-	c.entry[pc] = from
+	if c.entry[pc] < 0 {
+		c.entry[pc] = a.NewLabel()
+	}
+	from := c.entry[pc]
 	stack := append([]entry(nil), c.stack...)
 	c.outOfLine(func() {
 		a.Bind(from)
 		for i, l := range c.locals {
 			off := c.localOff(int32(i))
 			if l.num {
-				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindNumber), c.interp)
+				c.kindAt(masm.NE, jBase, off, KindNumber, c.interp)
 			}
 			if l.freg >= 0 {
-				a.LdF(masm.F(l.freg), jBase, off+offN)
+				a.LdNum(masm.F(l.freg), jBase, off+offN)
 			}
 		}
 		for i, e := range stack {
 			off := c.slotOff(i)
 			if e.num && e.how != isConst && e.how != inLocal {
-				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindNumber), c.interp)
+				c.kindAt(masm.NE, jBase, off, KindNumber, c.interp)
 			}
 			switch e.how {
 			case inFloat:
-				a.LdF(masm.F(e.reg), jBase, off+offN)
+				a.LdNum(masm.F(e.reg), jBase, off+offN)
 			case inInt:
 				// (it may be another number than an int32, such as the NaN of
 				// charCodeAt, which TruncF makes 0 on ARM64)
 				r := masm.R(e.reg)
-				a.LdF(jF0, jBase, off+offN)
+				a.LdNum(jF0, jBase, off+offN)
 				a.TruncF(r, jF0, c.interp)
 				a.Mov32(r, r)
 				a.CvtF32(jF1, r)
 				a.BrF(masm.FNE, jF1, jF0, c.interp)
 			case inBool:
-				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindBool), c.interp)
-				a.LdF(jF0, jBase, off+offN)
-				a.TruncF(masm.R(e.reg), jF0, c.interp)
+				r := masm.R(e.reg)
+				c.kindAt(masm.NE, jBase, off, KindBool, c.interp)
+				a.Ld64(r, jBase, off+offN)
+				a.Shift32Imm(masm.Shr, r, r, 4)
 			case inMemory:
 				a.AddImm(masm.R(e.reg), jBase, off-e.idx)
 			}
@@ -544,7 +622,7 @@ func (c *jitCompiler) pin(e entry) {
 
 func (c *jitCompiler) pushF(f masm.F) { c.push(entry{how: inFloat, num: true, reg: uint8(f)}) }
 func (c *jitCompiler) pushConst(v Value) {
-	c.push(entry{how: isConst, num: v.k == KindNumber, val: v})
+	c.push(entry{how: isConst, num: v.IsNumber(), val: v})
 }
 
 // spill stores entry i to its slot.
@@ -623,8 +701,8 @@ func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
 		return jBase, e.idx
 	case inLocal:
 		return jBase, c.localOff(e.idx)
-	case inThis:
-		return jFrame, offFrameThis
+	case inFrame:
+		return jFrame, e.idx
 	case inMemory:
 		return masm.R(e.reg), e.idx
 	case isShared:
@@ -635,7 +713,37 @@ func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
 }
 
 func (e *entry) inMem() bool {
-	return e.how == inStack || e.how == inLocal || e.how == inMemory || e.how == isShared || e.how == inThis
+	return e.how == inStack || e.how == inLocal || e.how == inMemory || e.how == isShared || e.how == inFrame
+}
+
+// kindAt branches to l if the value at b+o is of the kind, or if it is not
+// with NE for cc. (For KindBool it needs T1.)
+func (c *jitCompiler) kindAt(cc masm.Cond, b masm.R, o int32, kind Kind, l masm.Label) {
+	a := c.a
+	switch kind {
+	case KindNumber:
+		cc = map[masm.Cond]masm.Cond{masm.EQ: masm.HS, masm.NE: masm.LO}[cc]
+		a.BrMem64Imm(cc, b, o+offN, numberBias, l)
+	case KindBool:
+		a.Ld64(jT1, b, o+offN)
+		if cc == masm.EQ {
+			a.Br64Imm(masm.EQ, jT1, int32(KindBool), l)
+			a.Br64Imm(masm.EQ, jT1, int32(kindTrue), l)
+			return
+		}
+		is := a.NewLabel()
+		a.Br64Imm(masm.EQ, jT1, int32(KindBool), is)
+		a.Br64Imm(masm.NE, jT1, int32(kindTrue), l)
+		a.Bind(is)
+	default:
+		a.BrMem64Imm(cc, b, o+offN, int32(kind), l)
+	}
+}
+
+// boolBits makes d the n of the boolean in s.
+func (c *jitCompiler) boolBits(d, s masm.R) {
+	c.a.Shift32Imm(masm.Shl, d, s, uint8(bits.TrailingZeros64(kindTrue-uint64(KindBool))))
+	c.a.AddImm(d, d, int32(KindBool))
 }
 
 // store stores e at base+off, where there is a number already if num.
@@ -645,52 +753,52 @@ func (c *jitCompiler) store(base masm.R, off int32, e entry, num bool) {
 
 func (c *jitCompiler) storeMode(base masm.R, off int32, e entry, num bool, b barrierMode) {
 	a := c.a
-	kind := KindNumber
 	switch {
 	case e.how == isConst:
-		kind = e.val.k
-		if bits := math.Float64bits(e.val.n); int64(bits) == int64(int32(bits)) {
-			a.St64Imm(base, off+offN, int32(bits))
+		if n := e.val.n; int64(n) == int64(int32(n)) {
+			a.St64Imm(base, off+offN, int32(n))
 		} else {
-			a.MovImm(jT1, bits)
+			a.MovImm(jT1, n)
 			a.St64(base, off+offN, jT1)
 		}
 	case e.how == inFloat:
-		a.StF(base, off+offN, masm.F(e.reg))
+		a.StNum(base, off+offN, masm.F(e.reg))
 	case e.how == inInt:
 		a.CvtF32(jF0, masm.R(e.reg))
-		a.StF(base, off+offN, jF0)
+		a.StNum(base, off+offN, jF0)
 	case e.how == inBool:
-		kind = KindBool
-		a.CvtF32(jF0, masm.R(e.reg))
-		a.StF(base, off+offN, jF0)
+		c.boolBits(jT1, masm.R(e.reg))
+		a.St64(base, off+offN, jT1)
 	case e.num:
-		if e.how == inLocal {
-			if f := c.locals[e.idx].freg; f >= 0 {
-				a.StF(base, off+offN, masm.F(f))
-				break
-			}
-		}
 		b, o := c.address(e, jT0)
-		a.LdF(jF0, b, o+offN)
-		a.StF(base, off+offN, jF0)
+		a.Ld64(jT1, b, o+offN)
+		a.St64(base, off+offN, jT1)
 	default:
 		sb, so := c.address(e, jT0)
-		a.Ld64(jT1, sb, so+offK)
-		a.LdF(jF0, sb, so+offN)
+		a.Ld64(jT1, sb, so+offN)
 		a.Ld64(jT0, sb, so+offP)
-		a.St64(base, off+offK, jT1)
-		a.StF(base, off+offN, jF0)
+		a.St64(base, off+offN, jT1)
 		c.storePointer(base, off+offP, true, b)
 		return
 	}
-	if num && kind == KindNumber {
-		return
-	}
-	a.St64Imm(base, off+offK, int32(kind))
 	if !num {
 		c.storePointer(base, off+offP, false, b)
 	}
+}
+
+// storeObject stores the object in T0 as a value at base+off.
+func (c *jitCompiler) storeObject(base masm.R, off int32) { c.storeKind(base, off, KindObject) }
+
+// storeKind stores the string or whatever in T0 as a value at base+off.
+func (c *jitCompiler) storeKind(base masm.R, off int32, kind Kind) {
+	c.a.St64Imm(base, off+offN, int32(kind))
+	c.storePointer(base, off+offP, true, barrierCheck)
+}
+
+// pushObject pushes the object in T0.
+func (c *jitCompiler) pushObject() {
+	c.storeObject(jBase, c.slotOff(len(c.stack)))
+	c.push(entry{})
 }
 
 // storePointer stores the pointer in T0, or nil, at base+off.
@@ -741,7 +849,7 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 	case isConst:
 		if e.num {
 			f := c.allocF()
-			a.MovFImm(f, e.val.n)
+			a.MovFImm(f, e.val.num())
 			return f
 		}
 	case inBool:
@@ -754,10 +862,10 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 		}
 		b, o := c.address(e, jT0)
 		if !e.num && !(e.how == inLocal && c.locals[e.idx].num) {
-			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindNumber), slow.label())
+			c.kindAt(masm.NE, b, o, KindNumber, slow.label())
 		}
 		f := c.allocF()
-		a.LdF(f, b, o+offN)
+		a.LdNum(f, b, o+offN)
 		if e.how == inLocal && (slow == nil || !slow.generic) {
 			c.locals[e.idx].num = true
 			c.locals[e.idx].freg = int8(f)
@@ -781,7 +889,7 @@ func (c *jitCompiler) int32Of(e entry, scratch masm.R, slow *slowPath) masm.R {
 	case e.how == inInt:
 		return masm.R(e.reg)
 	case e.how == isConst && e.num:
-		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.n))))
+		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.num()))))
 		return scratch
 	}
 	c.a.TruncF(scratch, c.float(e, slow), slow.label())
@@ -796,36 +904,32 @@ func (c *jitCompiler) object(d masm.R, e entry, slow *slowPath) {
 		return
 	}
 	b, o := c.address(e, d)
-	c.a.BrMem8Imm(masm.NE, b, o+offK, int32(KindObject), slow.label())
+	c.kindAt(masm.NE, b, o, KindObject, slow.label())
 	c.a.Ld64(d, b, o+offP)
 }
 
-// load puts e into T0 (its pointer), T1 and T2.
+// load puts e into T0 (its pointer) and T1.
 func (c *jitCompiler) load(e entry) {
 	a := c.a
-	kind := KindNumber
 	switch e.how {
 	case isConst:
-		kind = e.val.k
-		a.MovImm(jT1, math.Float64bits(e.val.n))
+		a.MovImm(jT1, e.val.n)
 	case inFloat:
 		a.MovRF(jT1, masm.F(e.reg))
+		a.AddImm(jT1, jT1, numberBias)
 	case inInt:
 		a.CvtF32(jF0, masm.R(e.reg))
 		a.MovRF(jT1, jF0)
+		a.AddImm(jT1, jT1, numberBias)
 	case inBool:
-		kind = KindBool
-		a.CvtF32(jF0, masm.R(e.reg))
-		a.MovRF(jT1, jF0)
+		c.boolBits(jT1, masm.R(e.reg))
 	default:
 		b, o := c.address(e, jT0)
 		a.Ld64(jT1, b, o+offN)
-		a.Ld64(jT2, b, o+offK)
 		a.Ld64(jT0, b, o+offP)
 		return
 	}
 	a.MovImm(jT0, 0)
-	a.MovImm(jT2, uint64(kind))
 }
 
 // ---------------------------------------------------------------------------
@@ -882,10 +986,36 @@ func (c *jitCompiler) flushAs(stack []entry, locals []local) {
 func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
 	a := c.a
 	c.flushAs(stack, locals)
-	a.St64Imm(jFrame, offFramePC, int32(pc))
-	a.St64Imm(jFrame, offFrameSP, int32(len(stack)))
-	a.St32Imm(jState, offJitReason, exitOp)
-	a.Leave(offJitLR)
+	at := a.NewLabel()
+	a.LeaLabel(jT0, at)
+	a.Jmp(c.out)
+	a.Bind(at)
+	c.exitData(pc, len(stack))
+}
+
+// exitData puts the jitExit for the instruction at pc here, with the stack
+// of height sp.
+func (c *jitCompiler) exitData(pc, sp int) { c.exitDataOf(&c.fc.code[pc], pc, sp) }
+
+func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
+	a := c.a
+	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp)} {
+		a.Word(uint32(v))
+	}
+	next := pc + 1
+	if next >= len(c.entry) || c.depth[next] < 0 {
+		a.Word(0)
+		return
+	}
+	if c.entry[next] < 0 {
+		if c.done { // (there is no entry)
+			a.Word(0)
+			return
+		}
+		c.entry[next] = a.NewLabel() // which resume binds
+	}
+	a.WordTo(c.entry[next])
 }
 
 // step has stepOp perform the instruction at pc always.
@@ -918,7 +1048,7 @@ func (c *jitCompiler) dropFloats() {
 	}
 }
 
-// genReturn emits the end of the function: it returns T0, T1, T2.
+// genReturn emits the end of the function: it returns T0 and T1.
 func (c *jitCompiler) genReturn() {
 	a := c.a
 	out := a.NewLabel()
@@ -927,7 +1057,14 @@ func (c *jitCompiler) genReturn() {
 	a.AddImm(jT3, jT3, -1)
 	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, out)
-	a.BrMem8Imm(masm.NE, jFrame, offFrameNewTarget+offK, 0, out)
+	made, plain := a.NewLabel(), a.NewLabel()
+	a.BrMem64Imm(masm.NE, jFrame, offFrameNewTarget+offN, 0, made)
+	a.Bind(plain)
+	c.outOfLine(func() {
+		a.Bind(made)
+		a.Clear(jFrame, offFrameNewTarget, int(valSize/8))
+		a.Jmp(plain)
+	})
 	// clear the frame, for the next call at this depth
 	words := c.fc.frameSize * int(valSize/8)
 	if words <= 60 {
@@ -957,7 +1094,6 @@ func (c *jitCompiler) genReturn() {
 
 	a.Bind(out)
 	a.St64(jState, offJitRet+offN, jT1)
-	a.St64(jState, offJitRet+offK, jT2)
 	c.storePointer(jState, offJitRet+offP, true, barrierCheck)
 	a.St32Imm(jState, offJitReason, exitReturn)
 	a.Leave(offJitLR)

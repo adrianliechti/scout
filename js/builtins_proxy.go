@@ -18,7 +18,7 @@ type proxyExotic struct{}
 // may revoke the proxy, and the invariant checks after it use the target
 // read before (§10.5).
 func (r *Runtime) proxyCheck(o *Object) proxyData {
-	pd := o.internal.(*proxyData)
+	pd := o.internal().(*proxyData)
 	if pd.handler == nil {
 		panic(r.newTypeError("cannot perform operation on a revoked proxy"))
 	}
@@ -60,11 +60,11 @@ func (proxyExotic) getPrototypeOf(r *Runtime, o *Object) *Object {
 	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "getPrototypeOf")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.getPrototypeOf(pd.target)
 	}
 	v := r.call(trap, objVal(pd.handler), objVal(pd.target))
-	if v.k != KindObject && v.k != KindNull {
+	if !v.IsObject() && !v.IsNull() {
 		panic(r.newTypeError("proxy: getPrototypeOf trap returned neither object nor null"))
 	}
 	p := v.Object()
@@ -83,7 +83,7 @@ func (proxyExotic) setPrototypeOf(r *Runtime, o *Object, p *Object) bool {
 	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "setPrototypeOf")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.setPrototypeOf(pd.target, p)
 	}
 	pv := Null
@@ -108,7 +108,7 @@ func (proxyExotic) isExtensible(r *Runtime, o *Object) bool {
 	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "isExtensible")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.isExtensible(pd.target)
 	}
 	res := toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target)))
@@ -124,7 +124,7 @@ func (proxyExotic) preventExtensions(r *Runtime, o *Object) bool {
 	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "preventExtensions")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.preventExtensions(pd.target)
 	}
 	res := toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target)))
@@ -143,15 +143,15 @@ func (proxyExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDesc
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "getOwnPropertyDescriptor")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.getOwnProperty(pd.target, key)
 	}
 	res := r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key))
-	if res.k != KindObject && res.k != KindUndefined {
+	if !res.IsObject() && !res.IsUndefined() {
 		panic(r.newTypeError("proxy: getOwnPropertyDescriptor trap returned neither object nor undefined"))
 	}
 	targetDesc, has := r.getOwnProperty(pd.target, key)
-	if res.k == KindUndefined {
+	if res.IsUndefined() {
 		if !has || pd.unchecked {
 			return PropertyDescriptor{}, false
 		}
@@ -214,7 +214,7 @@ func (proxyExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Propert
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "defineProperty")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.defineOwnProperty(pd.target, key, d)
 	}
 	descObj := r.fromPropertyDescriptor(*d)
@@ -257,7 +257,7 @@ func (proxyExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "has")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.hasProperty(pd.target, key)
 	}
 	res := toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key)))
@@ -283,7 +283,7 @@ func (proxyExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "get")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.get(pd.target, key, receiver)
 	}
 	v := r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key), receiver)
@@ -291,7 +291,7 @@ func (proxyExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 		if td.isData() && !td.Writable && !sameValue(v, td.Value) {
 			panic(r.newTypeError("proxy: get trap result differs from non-writable, non-configurable property"))
 		}
-		if td.isAccessor() && td.Getter.k == KindUndefined && v.k != KindUndefined {
+		if td.isAccessor() && td.Getter.IsUndefined() && !v.IsUndefined() {
 			panic(r.newTypeError("proxy: get trap must report undefined for a property without getter"))
 		}
 	}
@@ -307,7 +307,7 @@ func (proxyExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool 
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "set")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.set(pd.target, key, v, receiver)
 	}
 	if !toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key), v, receiver)) {
@@ -317,7 +317,7 @@ func (proxyExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool 
 		if td.isData() && !td.Writable && !sameValue(v, td.Value) {
 			panic(r.newTypeError("proxy: cannot change the value of a non-writable, non-configurable property"))
 		}
-		if td.isAccessor() && td.Setter.k == KindUndefined {
+		if td.isAccessor() && td.Setter.IsUndefined() {
 			panic(r.newTypeError("proxy: cannot set a property without setter"))
 		}
 	}
@@ -333,7 +333,7 @@ func (proxyExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
 	}
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "deleteProperty")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.deleteProperty(pd.target, key)
 	}
 	if !toBoolean(r.call(trap, objVal(pd.handler), objVal(pd.target), r.atoms.toValue(key))) {
@@ -356,11 +356,11 @@ func (proxyExotic) ownKeys(r *Runtime, o *Object) []Atom {
 	defer r.proxyLeave()
 	pd := r.proxyCheck(o)
 	trap := r.proxyTrap(pd, "ownKeys")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.ownPropertyKeys(pd.target)
 	}
 	res := r.call(trap, objVal(pd.handler), objVal(pd.target))
-	if res.k != KindObject {
+	if !res.IsObject() {
 		panic(r.newTypeError("proxy: ownKeys trap result is not an object"))
 	}
 	ro := res.obj()
@@ -369,7 +369,7 @@ func (proxyExotic) ownKeys(r *Runtime, o *Object) []Atom {
 	seen := map[Atom]bool{}
 	for i := int64(0); i < n; i++ {
 		v := r.getIdx(ro, i)
-		if v.k != KindString && v.k != KindSymbol {
+		if !v.IsString() && !v.IsSymbol() {
 			panic(r.newTypeError("proxy: ownKeys trap result contains a non-property key"))
 		}
 		k := r.toPropertyKey(v)
@@ -424,7 +424,7 @@ func (r *Runtime) proxyCall(f *Object, _ *proxyData, this Value, args []Value) V
 	defer r.proxyLeave()
 	pd := r.proxyCheck(f)
 	trap := r.proxyTrap(pd, "apply")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.call(objVal(pd.target), this, args...)
 	}
 	argArray := r.newArrayFrom(append([]Value(nil), args...))
@@ -437,12 +437,12 @@ func (r *Runtime) proxyConstruct(f *Object, _ *proxyData, args []Value, newTarge
 	defer r.proxyLeave()
 	pd := r.proxyCheck(f)
 	trap := r.proxyTrap(pd, "construct")
-	if trap.k == KindUndefined {
+	if trap.IsUndefined() {
 		return r.construct(pd.target, args, newTarget)
 	}
 	argArray := r.newArrayFrom(append([]Value(nil), args...))
 	res := r.call(trap, objVal(pd.handler), objVal(pd.target), objVal(argArray), objVal(newTarget))
-	if res.k != KindObject {
+	if !res.IsObject() {
 		panic(r.newTypeError("proxy: construct trap must return an object"))
 	}
 	return res
@@ -450,12 +450,12 @@ func (r *Runtime) proxyConstruct(f *Object, _ *proxyData, args []Value, newTarge
 
 // proxyCreate implements §10.5.14 ProxyCreate.
 func (r *Runtime) proxyCreate(target, handler Value) *Object {
-	if target.k != KindObject || handler.k != KindObject {
+	if !target.IsObject() || !handler.IsObject() {
 		panic(r.newTypeError("Cannot create proxy with a non-object as target or handler"))
 	}
 	t := target.obj()
-	o := &Object{shape: r.rootShape, class: classProxy, flags: objExtensible, exotic: proxyExotic{},
-		internal: &proxyData{target: t, handler: handler.obj()}}
+	o := newExtObject(Object{shape: r.exoticRoot, class: classProxy, flags: objExtensible},
+		objExt{exotic: proxyExotic{}, internal: &proxyData{target: t, handler: handler.obj()}})
 	if t.flags&objCallable != 0 {
 		o.flags |= objCallable
 		if t.flags&objConstructor != 0 {
@@ -473,7 +473,7 @@ func (r *Runtime) initProxy() {
 	r.defineFunc(ctor, "revocable", 2, func(r *Runtime, this Value, args []Value) Value {
 		p := r.proxyCreate(arg(args, 0), arg(args, 1))
 		revoke := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
-			pd := p.internal.(*proxyData)
+			pd := p.internal().(*proxyData)
 			pd.handler = nil
 			pd.target = nil
 			return Undefined
@@ -491,7 +491,7 @@ func (r *Runtime) initReflect() {
 	r.setOwn(re, symToStringTag, StringValue("Reflect"), propConfigurable)
 	target := func(args []Value, fn string) *Object {
 		t := arg(args, 0)
-		if t.k != KindObject {
+		if !t.IsObject() {
 			panic(r.newTypeError("Reflect.%s called on non-object", fn))
 		}
 		return t.obj()
@@ -585,7 +585,7 @@ func (r *Runtime) initReflect() {
 	r.defineFunc(re, "setPrototypeOf", 2, func(r *Runtime, this Value, args []Value) Value {
 		t := target(args, "setPrototypeOf")
 		p := arg(args, 1)
-		if p.k != KindObject && p.k != KindNull {
+		if !p.IsObject() && !p.IsNull() {
 			panic(r.newTypeError("Object prototype may only be an Object or null"))
 		}
 		return Bool(r.setPrototypeOf(t, p.Object()))

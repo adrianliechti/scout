@@ -38,23 +38,23 @@ type orderedMap struct {
 func newOrderedMap() *orderedMap { return &orderedMap{index: map[mapKey]*mapEntry{}} }
 
 func keyOfValue(v Value) mapKey {
-	switch v.k {
+	switch v.Kind() {
 	case KindNumber:
-		if v.n != v.n {
+		if v.num() != v.num() {
 			return mapKey{k: KindNumber, s: "NaN"}
 		}
-		if v.n == 0 {
+		if v.num() == 0 {
 			return mapKey{k: KindNumber}
 		}
-		return mapKey{k: KindNumber, n: v.n}
+		return mapKey{k: KindNumber, n: v.num()}
 	case KindString:
 		return mapKey{k: KindString, s: v.str().WTF8()}
 	case KindBigInt:
 		return mapKey{k: KindBigInt, s: v.big().String()}
 	case KindBool:
-		return mapKey{k: KindBool, n: v.n}
+		return mapKey{k: KindBool, n: float64(v.n)}
 	}
-	return mapKey{k: v.k, p: v.p}
+	return mapKey{k: v.Kind(), p: v.p}
 }
 
 func (m *orderedMap) get(k Value) (*mapEntry, bool) {
@@ -68,7 +68,7 @@ func (m *orderedMap) set(k, v Value) {
 		e.value = v
 		return
 	}
-	if k.k == KindNumber && k.n == 0 {
+	if k.IsNumber() && k.num() == 0 {
 		k = Number(0) // normalize -0
 	}
 	e := &mapEntry{key: k, value: v, prev: m.tail}
@@ -162,8 +162,8 @@ type mapIterState struct {
 }
 
 func (r *Runtime) thisMap(v Value, class classID, method string) *orderedMap {
-	if v.k == KindObject && v.obj().class == class {
-		if m, ok := v.obj().internal.(*orderedMap); ok {
+	if v.IsObject() && v.obj().class == class {
+		if m, ok := v.obj().internal().(*orderedMap); ok {
 			return m
 		}
 	}
@@ -181,7 +181,7 @@ func (r *Runtime) initMapSet() {
 	mctor := r.newNativeCtor("Map", 0, nil, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.mapProto, classMap)
 		m := newOrderedMap()
-		o.internal = m
+		o.extend().internal = m
 		it := arg(args, 0)
 		if it.IsNullish() {
 			return objVal(o)
@@ -199,7 +199,7 @@ func (r *Runtime) initMapSet() {
 		keys, groups := r.groupBy(arg(args, 0), arg(args, 1), false)
 		o := r.newObjectProto(r.mapProto, classMap)
 		m := newOrderedMap()
-		o.internal = m
+		o.extend().internal = m
 		for i, k := range keys {
 			m.set(k, objVal(r.newArrayFrom(groups[i])))
 		}
@@ -269,8 +269,8 @@ func (r *Runtime) initMapSet() {
 	r.setOwn(mip, symToStringTag, StringValue("Map Iterator"), propConfigurable)
 	r.defineFunc(mip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
 		var st *mapIterState
-		if this.k == KindObject && this.obj().proto != nil {
-			st, _ = this.obj().internal.(*mapIterState)
+		if this.IsObject() && this.obj().proto != nil {
+			st, _ = this.obj().internal().(*mapIterState)
 		}
 		if st == nil || this.obj().class != classIterator {
 			panic(r.newTypeError("not a Map Iterator"))
@@ -280,7 +280,7 @@ func (r *Runtime) initMapSet() {
 	newMapIter := func(this Value, kind int, class classID, proto *Object, method string) Value {
 		m := r.thisMap(this, class, method)
 		o := r.newObjectProto(proto, classIterator)
-		o.internal = &mapIterState{c: mapCursor{m: m}, kind: kind}
+		o.extend().internal = &mapIterState{c: mapCursor{m: m}, kind: kind}
 		return objVal(o)
 	}
 	r.defineFunc(mp, "keys", 0, func(r *Runtime, this Value, args []Value) Value {
@@ -301,7 +301,7 @@ func (r *Runtime) initMapSet() {
 	sctor := r.newNativeCtor("Set", 0, nil, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.setProto, classSet)
 		m := newOrderedMap()
-		o.internal = m
+		o.extend().internal = m
 		it := arg(args, 0)
 		if it.IsNullish() {
 			return objVal(o)
@@ -310,7 +310,7 @@ func (r *Runtime) initMapSet() {
 		if !adder.isCallable() {
 			panic(r.newTypeError("Set.prototype.add is not a function"))
 		}
-		if it.k == KindObject && r.isPlainArrayIteration(it.obj()) && adder.k == KindObject && adder.obj() == r.setAdd {
+		if it.IsObject() && r.isPlainArrayIteration(it.obj()) && adder.IsObject() && adder.obj() == r.setAdd {
 			rec := iterRecord{arr: it.obj()}
 			for {
 				v, ok := r.iterStep(&rec)
@@ -368,8 +368,8 @@ func (r *Runtime) initMapSet() {
 	r.setOwn(sip, symToStringTag, StringValue("Set Iterator"), propConfigurable)
 	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
 		var st *mapIterState
-		if this.k == KindObject {
-			st, _ = this.obj().internal.(*mapIterState)
+		if this.IsObject() {
+			st, _ = this.obj().internal().(*mapIterState)
 		}
 		if st == nil || this.obj().proto == nil {
 			panic(r.newTypeError("not a Set Iterator"))
@@ -400,7 +400,7 @@ func (r *Runtime) mapIterNext(st *mapIterState) Value {
 		return objVal(r.createIterResult(e.value, false))
 	}
 	v := e.value
-	if st.c.m != nil && v.k == KindUndefined && e.key.k != KindUndefined {
+	if st.c.m != nil && v.IsUndefined() && !e.key.IsUndefined() {
 		// Set entries: [v, v]
 	}
 	return objVal(r.createIterResult(objVal(r.newArrayFrom([]Value{e.key, v})), false))
@@ -411,7 +411,7 @@ func (r *Runtime) addEntriesFromIterable(target *Object, iterable, adder Value) 
 	iter := r.getIterator(iterable, false)
 	r.forEachIter(iter, func(item Value) {
 		exc := r.tryCall(func() {
-			if item.k != KindObject {
+			if !item.IsObject() {
 				panic(r.newTypeError("Iterator value %s is not an entry object", r.noSideEffectsToString(item)))
 			}
 			k := r.getIdx(item.obj(), 0)
@@ -437,7 +437,7 @@ type setRecord struct {
 
 // getSetRecord implements §24.2.1.2 GetSetRecord.
 func (r *Runtime) getSetRecord(v Value) *setRecord {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("set-like argument must be an object"))
 	}
 	o := v.obj()
@@ -463,7 +463,7 @@ func (r *Runtime) getSetRecord(v Value) *setRecord {
 
 func (r *Runtime) setRecordKeys(rec *setRecord) *iterRecord {
 	it := r.call(rec.keys, objVal(rec.obj))
-	if it.k != KindObject {
+	if !it.IsObject() {
 		panic(r.newTypeError("keys() result is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
@@ -472,7 +472,7 @@ func (r *Runtime) setRecordKeys(rec *setRecord) *iterRecord {
 func (r *Runtime) initSetMethods(sp *Object) {
 	newSet := func(m *orderedMap) Value {
 		o := r.newObjectProto(r.setProto, classSet)
-		o.internal = m
+		o.extend().internal = m
 		return objVal(o)
 	}
 	copyMap := func(m *orderedMap) *orderedMap {
@@ -483,7 +483,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		return n
 	}
 	canon := func(v Value) Value {
-		if v.k == KindNumber && v.n == 0 {
+		if v.IsNumber() && v.num() == 0 {
 			return Number(0)
 		}
 		return v
@@ -644,7 +644,7 @@ type weakColl struct {
 }
 
 func canBeHeldWeakly(r *Runtime, v Value) bool {
-	switch v.k {
+	switch v.Kind() {
 	case KindObject:
 		return true
 	case KindSymbol:
@@ -666,10 +666,10 @@ func (r *Runtime) isRegisteredSymbol(s *Symbol) bool {
 }
 
 func (w *weakColl) get(k Value) (Value, bool) {
-	if k.k == KindObject {
-		return w.objs.Get(k.obj().side)
+	if k.IsObject() {
+		return w.objs.Get(k.obj().side())
 	}
-	if k.k == KindSymbol && w.syms != nil {
+	if k.IsSymbol() && w.syms != nil {
 		v, ok := w.syms[k.sym()]
 		return v, ok
 	}
@@ -677,8 +677,9 @@ func (w *weakColl) get(k Value) (Value, bool) {
 }
 
 func (w *weakColl) set(k, v Value) {
-	if k.k == KindObject {
-		w.objs.Set(&k.obj().side, v)
+	if k.IsObject() {
+		k.obj().heldWeakly()
+		w.objs.Set(&k.obj().extend().side, v)
 		return
 	}
 	if w.syms == nil {
@@ -688,10 +689,10 @@ func (w *weakColl) set(k, v Value) {
 }
 
 func (w *weakColl) remove(k Value) bool {
-	if k.k == KindObject {
-		return w.objs.Delete(&k.obj().side)
+	if k.IsObject() {
+		return w.objs.Delete(&k.obj().extend().side)
 	}
-	if k.k == KindSymbol && w.syms != nil {
+	if k.IsSymbol() && w.syms != nil {
 		if _, ok := w.syms[k.sym()]; ok {
 			delete(w.syms, k.sym())
 			return true
@@ -701,8 +702,8 @@ func (w *weakColl) remove(k Value) bool {
 }
 
 func (r *Runtime) thisWeak(v Value, class classID, method string) *weakColl {
-	if v.k == KindObject && v.obj().class == class {
-		if w, ok := v.obj().internal.(*weakColl); ok {
+	if v.IsObject() && v.obj().class == class {
+		if w, ok := v.obj().internal().(*weakColl); ok {
 			return w
 		}
 	}
@@ -718,7 +719,7 @@ func (r *Runtime) initWeak() {
 	r.weakMapProto = wmp
 	wmc := r.newNativeCtor("WeakMap", 0, nil, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.weakMapProto, classWeakMap)
-		o.internal = &weakColl{}
+		o.extend().internal = &weakColl{}
 		it := arg(args, 0)
 		if !it.IsNullish() {
 			adder := r.get(o, atomSet, objVal(o))
@@ -785,7 +786,7 @@ func (r *Runtime) initWeak() {
 	r.weakSetProto = wsp
 	wsc := r.newNativeCtor("WeakSet", 0, nil, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.weakSetProto, classWeakSet)
-		o.internal = &weakColl{}
+		o.extend().internal = &weakColl{}
 		it := arg(args, 0)
 		if !it.IsNullish() {
 			adder := r.get(o, atomAdd, objVal(o))
@@ -830,18 +831,18 @@ func (r *Runtime) initWeak() {
 			panic(r.newTypeError("WeakRef: invalid target"))
 		}
 		o := r.ordinaryCreateFromConstructor(nt, r.weakRefProto, classWeakRef)
-		o.internal = newWeakTarget(t)
+		o.extend().internal = newWeakTarget(t)
 		r.keepDuringJob(t)
 		return objVal(o)
 	}, wrp)
 	r.defineGlobalBuiltin(r.atoms.internGo("WeakRef"), objVal(wrc))
 	r.setOwn(wrp, symToStringTag, StringValue("WeakRef"), propConfigurable)
 	r.defineFunc(wrp, "deref", 0, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject || this.obj().class != classWeakRef {
+		if !this.IsObject() || this.obj().class != classWeakRef {
 			panic(r.newTypeError("WeakRef.prototype.deref called on incompatible receiver"))
 		}
-		v := this.obj().internal.(*weakTarget).get()
-		if v.k != KindUndefined {
+		v := this.obj().internal().(*weakTarget).get()
+		if !v.IsUndefined() {
 			r.keepDuringJob(v)
 		}
 		return v
@@ -856,14 +857,14 @@ func (r *Runtime) initWeak() {
 			panic(r.newTypeError("FinalizationRegistry: cleanup must be callable"))
 		}
 		o := r.ordinaryCreateFromConstructor(nt, r.finRegProto, classFinalizationRegistry)
-		o.internal = &finRegistry{r: r, cleanup: cb}
+		o.extend().internal = &finRegistry{r: r, cleanup: cb}
 		return objVal(o)
 	}, frp)
 	r.defineGlobalBuiltin(r.atoms.internGo("FinalizationRegistry"), objVal(frc))
 	r.setOwn(frp, symToStringTag, StringValue("FinalizationRegistry"), propConfigurable)
 	thisFR := func(v Value) *finRegistry {
-		if v.k == KindObject && v.obj().class == classFinalizationRegistry {
-			return v.obj().internal.(*finRegistry)
+		if v.IsObject() && v.obj().class == classFinalizationRegistry {
+			return v.obj().internal().(*finRegistry)
 		}
 		panic(r.newTypeError("not a FinalizationRegistry"))
 	}
@@ -876,7 +877,7 @@ func (r *Runtime) initWeak() {
 		if sameValue(t, held) {
 			panic(r.newTypeError("FinalizationRegistry.prototype.register: target and holdings must not be the same"))
 		}
-		if !canBeHeldWeakly(r, token) && token.k != KindUndefined {
+		if !canBeHeldWeakly(r, token) && !token.IsUndefined() {
 			panic(r.newTypeError("FinalizationRegistry.prototype.register: invalid unregister token"))
 		}
 		fr.register(t, held, token)
@@ -900,14 +901,15 @@ type weakTarget struct {
 }
 
 func newWeakTarget(v Value) *weakTarget {
-	if v.k == KindObject {
+	if v.IsObject() {
+		v.obj().heldWeakly()
 		return &weakTarget{p: weak.Make(v.obj())}
 	}
 	return &weakTarget{sym: v}
 }
 
 func (w *weakTarget) get() Value {
-	if w.sym.k != KindUndefined {
+	if !w.sym.IsUndefined() {
 		return w.sym
 	}
 	if o := w.p.Value(); o != nil {
@@ -917,7 +919,7 @@ func (w *weakTarget) get() Value {
 }
 
 func (r *Runtime) keepDuringJob(v Value) {
-	if v.k == KindObject {
+	if v.IsObject() {
 		r.keptAlive = append(r.keptAlive, v.obj())
 	}
 }
@@ -955,17 +957,18 @@ func (fr *finRegistry) register(t, held, token Value) {
 		fr.cells = map[*finCell]bool{}
 	}
 	fr.cells[c] = true
-	switch token.k {
+	switch token.Kind() {
 	case KindObject:
-		l, _ := fr.byToken.Get(token.obj().side)
+		l, _ := fr.byToken.Get(token.obj().side())
 		if n := len(l); n >= 16 && n&(n-1) == 0 { // (forget those called)
 			l = slices.DeleteFunc(l, func(c *finCell) bool { return !fr.cells[c] })
 		}
-		fr.byToken.Set(&token.obj().side, append(l, c))
+		fr.byToken.Set(&token.obj().extend().side, append(l, c))
 	case KindSymbol:
 		c.token = token
 	}
-	if t.k == KindObject {
+	if t.IsObject() {
+		t.obj().heldWeakly()
 		pf := fr.r.pendingFin
 		runtime.AddCleanup(t.obj(), func(c pendingFin) {
 			pf.mu.Lock()
@@ -977,15 +980,15 @@ func (fr *finRegistry) register(t, held, token Value) {
 
 func (fr *finRegistry) unregister(token Value) bool {
 	n := len(fr.cells)
-	if token.k == KindObject {
-		l, _ := fr.byToken.Get(token.obj().side)
+	if token.IsObject() {
+		l, _ := fr.byToken.Get(token.obj().side())
 		for _, c := range l {
 			delete(fr.cells, c)
 		}
-		fr.byToken.Delete(&token.obj().side)
+		fr.byToken.Delete(&token.obj().extend().side)
 	} else {
 		for c := range fr.cells {
-			if c.token.k == KindSymbol && sameValue(c.token, token) {
+			if c.token.IsSymbol() && sameValue(c.token, token) {
 				delete(fr.cells, c)
 			}
 		}

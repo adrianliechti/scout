@@ -4,15 +4,17 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/image/draw"
 
 	"github.com/adrianliechti/scout/layout"
 )
@@ -79,6 +81,9 @@ func (w *testWindow) apply(f CompositorFrame) (repainted, added int) {
 		draw.Draw(tile, u.Image.Bounds(), u.Image, u.Image.Bounds().Min, draw.Src)
 	}
 	for _, c := range f.Contents {
+		if c.W > 0 && c.Image != nil { // (a canvas's is the compositor's)
+			c.Image = &image.RGBA{Pix: slices.Clone(c.Image.Pix), Stride: c.Image.Stride, Rect: c.Image.Rect}
+		}
 		w.contents[c.Layer] = c
 	}
 	w.f = f
@@ -102,6 +107,17 @@ func (w *testWindow) compose(sx, sy float64) *image.RGBA {
 					draw.Draw(img, tile.Bounds().Add(at), tile, image.Point{}, draw.Over)
 				}
 			}
+		case CanvasLayer:
+			c := w.contents[l.ID]
+			if c.Image == nil {
+				continue
+			}
+			x, y := c.X, c.Y
+			if !l.Fixed {
+				x, y = x-sx, y-sy
+			}
+			r := image.Rect(int(math.Round(x*s)), int(math.Round(y*s)), int(math.Round((x+c.W)*s)), int(math.Round((y+c.H)*s)))
+			draw.ApproxBiLinear.Scale(img, r, c.Image, c.Image.Rect, draw.Over, nil)
 		case FixedLayer, StickyLayer:
 			c, ok := w.contents[l.ID]
 			if !ok || c.Image == nil {

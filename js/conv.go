@@ -12,11 +12,11 @@ import (
 
 // toBoolean implements §7.1.2 ToBoolean.
 func toBoolean(v Value) bool {
-	switch v.k {
+	switch v.Kind() {
 	case KindBool:
-		return v.n != 0
+		return v.n == kindTrue
 	case KindNumber:
-		return v.n != 0 && v.n == v.n
+		return v.num() != 0 && v.num() == v.num()
 	case KindString:
 		return v.str().n != 0
 	case KindUndefined, KindNull:
@@ -38,12 +38,12 @@ const (
 
 // toPrimitive implements §7.1.1 ToPrimitive.
 func (r *Runtime) toPrimitive(v Value, hint int) Value {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		return v
 	}
 	o := v.obj()
 	exotic := r.getMethod(v, symToPrimitive)
-	if exotic.k != KindUndefined {
+	if !exotic.IsUndefined() {
 		h := "default"
 		switch hint {
 		case hintNumber:
@@ -52,7 +52,7 @@ func (r *Runtime) toPrimitive(v Value, hint int) Value {
 			h = "string"
 		}
 		res := r.call(exotic, v, StringValue(h))
-		if res.k == KindObject {
+		if res.IsObject() {
 			panic(r.newTypeError("cannot convert object to primitive value"))
 		}
 		return res
@@ -73,7 +73,7 @@ func (r *Runtime) ordinaryToPrimitive(o *Object, hint int) Value {
 		f := r.get(o, m, objVal(o))
 		if f.isCallable() {
 			res := r.call(f, objVal(o))
-			if res.k != KindObject {
+			if !res.IsObject() {
 				return res
 			}
 		}
@@ -83,15 +83,18 @@ func (r *Runtime) ordinaryToPrimitive(o *Object, hint int) Value {
 
 // toNumber implements §7.1.4 ToNumber.
 func (r *Runtime) toNumber(v Value) float64 {
-	switch v.k {
+	switch v.Kind() {
 	case KindNumber:
-		return v.n
+		return v.num()
 	case KindUndefined:
 		return math.NaN()
 	case KindNull:
 		return 0
 	case KindBool:
-		return v.n
+		if v.n == kindTrue {
+			return 1
+		}
+		return 0
 	case KindString:
 		return stringToNumber(v.str())
 	case KindSymbol:
@@ -106,12 +109,12 @@ func (r *Runtime) toNumber(v Value) float64 {
 
 // toNumeric implements §7.1.3 ToNumeric: returns a number or bigint value.
 func (r *Runtime) toNumeric(v Value) Value {
-	switch v.k {
+	switch v.Kind() {
 	case KindNumber, KindBigInt:
 		return v
 	}
 	p := r.toPrimitive(v, hintNumber)
-	if p.k == KindBigInt {
+	if p.IsBigInt() {
 		return p
 	}
 	return Number(r.toNumber(p))
@@ -126,7 +129,7 @@ func stringToNumber(s *String) float64 {
 	if !t.isASCII() {
 		return math.NaN()
 	}
-	str := t.a
+	str := t.ascii()
 	if len(str) > 2 && str[0] == '0' {
 		base := 0
 		switch str[1] {
@@ -252,8 +255,8 @@ func parseDecimalLiteral(s string) float64 {
 // toIntegerOrInfinity implements §7.1.5.
 func (r *Runtime) toIntegerOrInfinity(v Value) float64 {
 	var f float64
-	if v.k == KindNumber {
-		f = v.n
+	if v.IsNumber() {
+		f = v.num()
 	} else {
 		f = r.toNumber(v)
 	}
@@ -268,8 +271,8 @@ func (r *Runtime) toIntegerOrInfinity(v Value) float64 {
 
 // toInt32 implements §7.1.6 ToInt32.
 func (r *Runtime) toInt32(v Value) int32 {
-	if v.k == KindNumber {
-		return toInt32f(v.n)
+	if v.IsNumber() {
+		return toInt32f(v.num())
 	}
 	return toInt32f(r.toNumber(v))
 }
@@ -334,17 +337,17 @@ func (r *Runtime) toIndexMsg(v Value, msg string) int64 {
 
 // toString implements §7.1.17 ToString.
 func (r *Runtime) toString(v Value) *String {
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		return v.str()
 	case KindNumber:
-		return r.numberToString(v.n)
+		return r.numberToString(v.num())
 	case KindUndefined:
 		return r.strUndefined
 	case KindNull:
 		return r.strNull
 	case KindBool:
-		if v.n != 0 {
+		if v.n == kindTrue {
 			return r.strTrue
 		}
 		return r.strFalse
@@ -358,16 +361,24 @@ func (r *Runtime) toString(v Value) *String {
 	return emptyString
 }
 
+func intString(i int64) *String {
+	var b [20]byte
+	return copyASCII(strconv.AppendInt(b[:0], i, 10))
+}
+
 func (r *Runtime) numberToString(f float64) *String {
-	if i := int64(f); float64(i) == f && i >= 0 && i < smallIntCache && !(f == 0 && math.Signbit(f)) {
-		return r.smallIntStrings[i]
+	if i := int64(f); float64(i) == f && -1<<53 < i && i < 1<<53 {
+		if 0 <= i && i < smallIntCache {
+			return r.smallIntStrings[i]
+		}
+		return intString(i)
 	}
 	return asciiString(parser.NumberToString(f))
 }
 
 // toObject implements §7.1.18 ToObject.
 func (r *Runtime) toObject(v Value) *Object {
-	switch v.k {
+	switch v.Kind() {
 	case KindObject:
 		return v.obj()
 	case KindUndefined, KindNull:
@@ -377,24 +388,24 @@ func (r *Runtime) toObject(v Value) *Object {
 }
 
 func (r *Runtime) wrapPrimitive(v Value) *Object {
-	switch v.k {
+	switch v.Kind() {
 	case KindBool:
 		o := r.newObjectProto(r.booleanProto, classBoolean)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindNumber:
 		o := r.newObjectProto(r.numberProto, classNumber)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindString:
 		return r.newStringObject(v.str(), r.stringProto)
 	case KindSymbol:
 		o := r.newObjectProto(r.symbolProto, classSymbol)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindBigInt:
 		o := r.newObjectProto(r.bigintProto, classBigInt)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	}
 	return r.toObject(v)
@@ -402,17 +413,17 @@ func (r *Runtime) wrapPrimitive(v Value) *Object {
 
 // toPropertyKey implements §7.1.19 ToPropertyKey, returning an atom.
 func (r *Runtime) toPropertyKey(v Value) Atom {
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		return r.atoms.intern(v.str())
 	case KindNumber:
-		if i := uint32(v.n); float64(i) == v.n && i < uint32(atomIndexBit) {
-			if i != 0 || !math.Signbit(v.n) {
+		if i := uint32(v.num()); float64(i) == v.num() && i < uint32(atomIndexBit) {
+			if i != 0 || !math.Signbit(v.num()) {
 				return indexAtom(i)
 			}
 			return indexAtom(0)
 		}
-		return r.atoms.intern(r.numberToString(v.n))
+		return r.atoms.intern(r.numberToString(v.num()))
 	case KindSymbol:
 		return v.sym().atom
 	case KindObject:
@@ -423,7 +434,7 @@ func (r *Runtime) toPropertyKey(v Value) Atom {
 
 // typeofString returns the typeof result for v (as a Go string).
 func (r *Runtime) typeofString(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindUndefined:
 		return "undefined"
 	case KindNull:
@@ -451,7 +462,7 @@ func (r *Runtime) typeofString(v Value) string {
 }
 
 func (r *Runtime) typeOf(v Value) Value {
-	switch v.k {
+	switch v.Kind() {
 	case KindUndefined:
 		return strVal(r.strUndefined)
 	case KindNull:
@@ -480,7 +491,7 @@ func (r *Runtime) typeOf(v Value) Value {
 
 // requireObjectCoercible implements §7.2.1.
 func (r *Runtime) requireObjectCoercible(v Value) {
-	if v.k == KindUndefined || v.k == KindNull {
+	if v.IsUndefined() || v.IsNull() {
 		panic(r.newTypeError("Cannot convert undefined or null to object"))
 	}
 }
@@ -491,46 +502,46 @@ func (r *Runtime) requireObjectCoercible(v Value) {
 // isLooselyEqual implements §7.2.14 IsLooselyEqual.
 func (r *Runtime) isLooselyEqual(x, y Value) bool {
 	for {
-		if x.k == y.k {
+		if x.Kind() == y.Kind() {
 			return strictEquals(x, y)
 		}
 		if x.IsNullish() && y.IsNullish() {
 			return true
 		}
-		if x.k == KindObject && x.obj().flags&objIsHTMLDDA != 0 && y.IsNullish() ||
-			y.k == KindObject && y.obj().flags&objIsHTMLDDA != 0 && x.IsNullish() {
+		if x.IsObject() && x.obj().flags&objIsHTMLDDA != 0 && y.IsNullish() ||
+			y.IsObject() && y.obj().flags&objIsHTMLDDA != 0 && x.IsNullish() {
 			return true
 		}
 		switch {
-		case x.k == KindNumber && y.k == KindString:
-			return x.n == stringToNumber(y.str())
-		case x.k == KindString && y.k == KindNumber:
-			return stringToNumber(x.str()) == y.n
-		case x.k == KindBigInt && y.k == KindString:
+		case x.IsNumber() && y.IsString():
+			return x.num() == stringToNumber(y.str())
+		case x.IsString() && y.IsNumber():
+			return stringToNumber(x.str()) == y.num()
+		case x.IsBigInt() && y.IsString():
 			b, ok := stringToBigInt(y.str())
 			if !ok {
 				return false
 			}
 			return x.big().Cmp(b) == 0
-		case x.k == KindString && y.k == KindBigInt:
+		case x.IsString() && y.IsBigInt():
 			x, y = y, x
 			continue
-		case x.k == KindBool:
-			x = Number(x.n)
+		case x.IsBool():
+			x = Number(r.toNumber(x))
 			continue
-		case y.k == KindBool:
-			y = Number(y.n)
+		case y.IsBool():
+			y = Number(r.toNumber(y))
 			continue
-		case (x.k == KindString || x.k == KindNumber || x.k == KindBigInt || x.k == KindSymbol) && y.k == KindObject:
+		case (x.IsString() || x.IsNumber() || x.IsBigInt() || x.IsSymbol()) && y.IsObject():
 			y = r.toPrimitive(y, hintDefault)
 			continue
-		case x.k == KindObject && (y.k == KindString || y.k == KindNumber || y.k == KindBigInt || y.k == KindSymbol):
+		case x.IsObject() && (y.IsString() || y.IsNumber() || y.IsBigInt() || y.IsSymbol()):
 			x = r.toPrimitive(x, hintDefault)
 			continue
-		case x.k == KindBigInt && y.k == KindNumber:
-			return bigEqualsNumber(x.big(), y.n)
-		case x.k == KindNumber && y.k == KindBigInt:
-			return bigEqualsNumber(y.big(), x.n)
+		case x.IsBigInt() && y.IsNumber():
+			return bigEqualsNumber(x.big(), y.num())
+		case x.IsNumber() && y.IsBigInt():
+			return bigEqualsNumber(y.big(), x.num())
 		}
 		return false
 	}
@@ -570,17 +581,17 @@ func (r *Runtime) isLessThan(x, y Value, leftFirst bool) (bool, bool) {
 		py = r.toPrimitive(y, hintNumber)
 		px = r.toPrimitive(x, hintNumber)
 	}
-	if px.k == KindString && py.k == KindString {
+	if px.IsString() && py.IsString() {
 		return px.str().Compare(py.str()) < 0, true
 	}
-	if px.k == KindBigInt && py.k == KindString {
+	if px.IsBigInt() && py.IsString() {
 		ny, ok := stringToBigInt(py.str())
 		if !ok {
 			return false, false
 		}
 		return px.big().Cmp(ny) < 0, true
 	}
-	if px.k == KindString && py.k == KindBigInt {
+	if px.IsString() && py.IsBigInt() {
 		nx, ok := stringToBigInt(px.str())
 		if !ok {
 			return false, false
@@ -589,42 +600,42 @@ func (r *Runtime) isLessThan(x, y Value, leftFirst bool) (bool, bool) {
 	}
 	nx := r.toNumeric(px)
 	ny := r.toNumeric(py)
-	if nx.k == KindNumber && ny.k == KindNumber {
-		if nx.n != nx.n || ny.n != ny.n {
+	if nx.IsNumber() && ny.IsNumber() {
+		if nx.num() != nx.num() || ny.num() != ny.num() {
 			return false, false
 		}
-		return nx.n < ny.n, true
+		return nx.num() < ny.num(), true
 	}
-	if nx.k == KindBigInt && ny.k == KindBigInt {
+	if nx.IsBigInt() && ny.IsBigInt() {
 		return nx.big().Cmp(ny.big()) < 0, true
 	}
-	if nx.k == KindBigInt {
-		c, ok := compareBigNumber(nx.big(), ny.n)
+	if nx.IsBigInt() {
+		c, ok := compareBigNumber(nx.big(), ny.num())
 		return c < 0, ok
 	}
-	c, ok := compareBigNumber(ny.big(), nx.n)
+	c, ok := compareBigNumber(ny.big(), nx.num())
 	return c > 0, ok
 }
 
 // addValues implements the + operator (§13.15.3 ApplyStringOrNumericBinaryOperator).
 func (r *Runtime) addValues(a, b Value) Value {
-	if a.k == KindNumber && b.k == KindNumber {
-		return Number(a.n + b.n)
+	if a.IsNumber() && b.IsNumber() {
+		return Number(a.num() + b.num())
 	}
-	if a.k == KindString && b.k == KindString {
+	if a.IsString() && b.IsString() {
 		return strVal(r.concat(a.str(), b.str()))
 	}
 	pa := r.toPrimitive(a, hintDefault)
 	pb := r.toPrimitive(b, hintDefault)
-	if pa.k == KindString || pb.k == KindString {
+	if pa.IsString() || pb.IsString() {
 		return strVal(r.concat(r.toString(pa), r.toString(pb)))
 	}
 	na := r.toNumeric(pa)
 	nb := r.toNumeric(pb)
-	if na.k == KindNumber && nb.k == KindNumber {
-		return Number(na.n + nb.n)
+	if na.IsNumber() && nb.IsNumber() {
+		return Number(na.num() + nb.num())
 	}
-	if na.k == KindBigInt && nb.k == KindBigInt {
+	if na.IsBigInt() && nb.IsBigInt() {
 		return bigVal(new(big.Int).Add(na.big(), nb.big()))
 	}
 	panic(r.newTypeError("Cannot mix BigInt and other types, use explicit conversions"))
@@ -634,10 +645,10 @@ func (r *Runtime) addValues(a, b Value) Value {
 func (r *Runtime) arith(op int, a, b Value) Value {
 	na := r.toNumeric(a)
 	nb := r.toNumeric(b)
-	if na.k == KindNumber && nb.k == KindNumber {
-		return Number(numberOp(op, na.n, nb.n))
+	if na.IsNumber() && nb.IsNumber() {
+		return Number(numberOp(op, na.num(), nb.num()))
 	}
-	if na.k == KindBigInt && nb.k == KindBigInt {
+	if na.IsBigInt() && nb.IsBigInt() {
 		return bigVal(r.bigintOp(op, na.big(), nb.big()))
 	}
 	panic(r.newTypeError("Cannot mix BigInt and other types, use explicit conversions"))
@@ -701,6 +712,15 @@ func jsMod(x, y float64) float64 {
 	if ax < 1<<63 && ay < 1<<53 && ax == math.Trunc(ax) && ay == math.Trunc(ay) {
 		return math.Copysign(float64(int64(ax)%int64(ay)), x)
 	}
+	// With so few digits the quotient is off by one at most, when it is
+	// rounded up to an integer, and what remains is a number of 53 bits.
+	if q := math.Trunc(ax / ay); q < 1<<53 {
+		m := math.FMA(-q, ay, ax)
+		if m < 0 {
+			m += ay
+		}
+		return math.Copysign(m, x)
+	}
 	return math.Mod(x, y)
 }
 
@@ -709,11 +729,11 @@ func jsPow(x, y float64) float64 { return fdlibm.Pow(x, y) }
 
 // instanceofOperator implements §13.10.2 InstanceofOperator.
 func (r *Runtime) instanceofOperator(v, target Value) bool {
-	if target.k != KindObject {
+	if !target.IsObject() {
 		panic(r.newTypeError("Right-hand side of 'instanceof' is not an object"))
 	}
 	h := r.getMethod(target, symHasInstance)
-	if h.k != KindUndefined {
+	if !h.IsUndefined() {
 		return toBoolean(r.call(h, target, v))
 	}
 	if !target.isCallable() {
@@ -727,16 +747,16 @@ func (r *Runtime) ordinaryHasInstance(c, o Value) bool {
 	if !c.isCallable() {
 		return false
 	}
-	if bf, ok := c.obj().internal.(*boundFunc); ok {
+	if bf, ok := c.obj().internal().(*boundFunc); ok {
 		return r.instanceofOperator(o, objVal(bf.target))
 	}
-	if o.k != KindObject {
+	if !o.IsObject() {
 		return false
 	}
 	p := r.get(c.obj(), atomPrototype, c)
-	if p.k != KindObject {
+	if !p.IsObject() {
 		shown := ""
-		if p.k == KindSymbol {
+		if p.IsSymbol() {
 			shown = r.symbolDescriptiveString(p.sym())
 		} else {
 			shown = r.toString(p).String()
@@ -766,7 +786,7 @@ func (r *Runtime) getMethod(v Value, key Atom) Value {
 
 // toStringForConcat is ToString used by template literals.
 func (r *Runtime) valueToGoString(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindSymbol:
 		return r.symbolDescriptiveString(v.sym())
 	case KindObject:
@@ -788,7 +808,7 @@ func stringToBigInt(s *String) (*big.Int, bool) {
 	if !t.isASCII() {
 		return nil, false
 	}
-	str := t.a
+	str := t.ascii()
 	if str == "" {
 		return new(big.Int), true
 	}

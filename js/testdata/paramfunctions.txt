@@ -1,0 +1,21 @@
+read: fn 1,fn 1,1|undefined,fn 1,0
+object: fn 1,fn 1|undefined,fn 1
+assign: 5,6
+second: 1,fn 2|1
+twice: 1,fn 2
+last: fn 2,fn 2
+captured: fn 1,fn 1
+selfcapture: fn end,end
+strict: 1,fn 1
+default: 4,fn 1,1
+rest: 5,4,fn 1
+defaultClosure: fn 1,4
+nestedBlock: 4,4
+eval: fn 1,fn 1
+named: fn 1
+fnNamedArguments: fn 1,1
+noArgs: fn 1
+var: 3,3
+gen: fn 1,fn 1
+label: fn 1,fn 1
+Function: fn 8

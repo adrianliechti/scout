@@ -62,7 +62,7 @@ func (r *Runtime) newPromiseObject(proto *Object) *Object {
 		proto = r.promiseProto
 	}
 	o := r.newObjectProto(proto, classPromise)
-	o.internal = &promiseData{}
+	o.extend().internal = &promiseData{}
 	return o
 }
 
@@ -70,7 +70,7 @@ func promiseOf(o *Object) *promiseData {
 	if o == nil {
 		return nil
 	}
-	pd, _ := o.internal.(*promiseData)
+	pd, _ := o.internal().(*promiseData)
 	return pd
 }
 
@@ -132,11 +132,11 @@ func (r *Runtime) createResolvingFunctions(p *Object, st *resolvingState) (*Obje
 // resolvePromise implements the body of a promise resolve function
 // (§27.2.1.3.2) without the alreadyResolved check.
 func (r *Runtime) resolvePromise(p *Object, resolution Value) {
-	if resolution.k == KindObject && resolution.obj() == p {
+	if resolution.IsObject() && resolution.obj() == p {
 		r.rejectPromise(p, objVal(r.newError(errType, "promise self resolution")))
 		return
 	}
-	if resolution.k != KindObject {
+	if !resolution.IsObject() {
 		r.fulfillPromise(p, resolution)
 		return
 	}
@@ -151,7 +151,7 @@ func (r *Runtime) resolvePromise(p *Object, resolution Value) {
 	}
 	// PromiseResolveThenableJob runs in the realm of then
 	var thenRealm *realm
-	if then.k == KindObject {
+	if then.IsObject() {
 		thenRealm = realmOf(then.obj())
 	}
 	r.enqueueJobIn(thenRealm, func() {
@@ -207,7 +207,7 @@ func (r *Runtime) triggerReactions(reactions []*promiseReaction, arg Value) {
 
 // promiseReactionJob implements §27.2.2.1 NewPromiseReactionJob.
 func (r *Runtime) promiseReactionJob(re *promiseReaction, argument Value) {
-	if re.native == nil && re.handler.k == KindObject && callbacksDisabled(re.handler.obj()) {
+	if re.native == nil && re.handler.IsObject() && callbacksDisabled(re.handler.obj()) {
 		return // HTML: the handler's realm can no longer run script
 	}
 	prev := r.curReaction
@@ -218,7 +218,7 @@ func (r *Runtime) promiseReactionJob(re *promiseReaction, argument Value) {
 	switch {
 	case re.native != nil:
 		exc = r.tryCall(func() { result = re.native(argument) })
-	case re.handler.k == KindUndefined:
+	case re.handler.IsUndefined():
 		if re.reject {
 			exc = r.exception(argument)
 		} else {
@@ -270,7 +270,7 @@ func (r *Runtime) performPromiseThenNative(p *Object, onFulfilled, onRejected fu
 // handlerRealm is the realm of a reaction job (NewPromiseReactionJob):
 // that of the handler function, else the current realm.
 func (r *Runtime) handlerRealm(h Value) *realm {
-	if h.k == KindObject {
+	if h.IsObject() {
 		if re := realmOf(h.obj()); re != nil {
 			return re
 		}
@@ -299,7 +299,7 @@ func (r *Runtime) addReactions(p *Object, fr, rr *promiseReaction) {
 
 // newPromiseCapability implements §27.2.1.5 NewPromiseCapability(C).
 func (r *Runtime) newPromiseCapability(c Value) *promiseCapability {
-	if c.k == KindObject && c.obj() == r.promiseCtor {
+	if c.IsObject() && c.obj() == r.promiseCtor {
 		return r.newNativeCapability()
 	}
 	if !c.isConstructor() {
@@ -307,7 +307,7 @@ func (r *Runtime) newPromiseCapability(c Value) *promiseCapability {
 	}
 	cap := &promiseCapability{}
 	executor := r.newNativeFunc("", 2, func(r *Runtime, this Value, args []Value) Value {
-		if cap.resolve.k != KindUndefined || cap.reject.k != KindUndefined {
+		if !cap.resolve.IsUndefined() || !cap.reject.IsUndefined() {
 			panic(r.newTypeError("resolve or reject already set"))
 		}
 		cap.resolve = arg(args, 0)
@@ -324,9 +324,9 @@ func (r *Runtime) newPromiseCapability(c Value) *promiseCapability {
 
 // promiseResolve implements §27.2.4.7.1 PromiseResolve(C, x).
 func (r *Runtime) promiseResolve(c *Object, x Value) Value {
-	if x.k == KindObject && promiseOf(x.obj()) != nil {
+	if x.IsObject() && promiseOf(x.obj()) != nil {
 		ctor := r.get(x.obj(), atomConstructor, x)
-		if ctor.k == KindObject && ctor.obj() == c {
+		if ctor.IsObject() && ctor.obj() == c {
 			return x
 		}
 	}
@@ -341,7 +341,7 @@ func (r *Runtime) promiseResolveIntrinsic(x Value) *Object {
 }
 
 func (r *Runtime) thisPromise(v Value, method string) *Object {
-	if v.k == KindObject && promiseOf(v.obj()) != nil {
+	if v.IsObject() && promiseOf(v.obj()) != nil {
 		return v.obj()
 	}
 	panic(r.newTypeError("Method %s called on incompatible receiver %s", method, r.noSideEffectsToString(v)))
@@ -379,7 +379,7 @@ func (r *Runtime) initPromise() {
 		return r.invoke(this, atomThen, Undefined, arg(args, 0))
 	})
 	r.defineFunc(proto, "finally", 1, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Promise.prototype.finally called on non-object"))
 		}
 		c := r.speciesConstructor(this.obj(), r.promiseCtor)
@@ -405,7 +405,7 @@ func (r *Runtime) initPromise() {
 	})
 
 	r.promiseResolveFn = r.defineFunc(ctor, "resolve", 1, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("PromiseResolve called on non-object"))
 		}
 		return r.promiseResolve(this.obj(), arg(args, 0))
@@ -424,7 +424,7 @@ func (r *Runtime) initPromise() {
 		return objVal(o)
 	})
 	r.defineFunc(ctor, "try", 1, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Promise.try called on non-object"))
 		}
 		cap := r.newPromiseCapability(this)
@@ -482,10 +482,10 @@ func (r *Runtime) invoke(v Value, key Atom, args ...Value) Value {
 // speciesConstructor implements §7.3.22 SpeciesConstructor.
 func (r *Runtime) speciesConstructor(o *Object, def *Object) *Object {
 	c := r.get(o, atomConstructor, objVal(o))
-	if c.k == KindUndefined {
+	if c.IsUndefined() {
 		return def
 	}
-	if c.k != KindObject {
+	if !c.IsObject() {
 		panic(r.newTypeError("constructor is not an object"))
 	}
 	s := r.get(c.obj(), symSpecies, c)
@@ -570,7 +570,7 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 					}
 					return Undefined
 				})
-				onF.internal.(*nativeFunc).comb = &combElem{"Promise.all", i, cap}
+				onF.internal().(*nativeFunc).comb = &combElem{"Promise.all", i, cap}
 				r.invokeCloseOnError(it, next, objVal(onF), cap.rejectValue(r))
 			case combAllSettled:
 				remaining++
@@ -598,7 +598,7 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 					})
 				}
 				onF := mk(true)
-				onF.internal.(*nativeFunc).comb = &combElem{"Promise.allSettled", i, cap}
+				onF.internal().(*nativeFunc).comb = &combElem{"Promise.allSettled", i, cap}
 				r.invokeCloseOnError(it, next, objVal(onF), objVal(mk(false)))
 			case combAny:
 				remaining++
@@ -640,7 +640,7 @@ func (r *Runtime) invokeCloseOnError(it *iterRecord, p Value, onF, onR Value) {
 
 func (c *promiseCapability) resolveValue(r *Runtime) Value {
 	if c.native != nil {
-		if c.resolve.k == KindUndefined {
+		if c.resolve.IsUndefined() {
 			res, rej := r.createResolvingFunctions(c.native, c.state)
 			c.resolve, c.reject = objVal(res), objVal(rej)
 		}
@@ -658,7 +658,7 @@ func (c *promiseCapability) rejectValue(r *Runtime) Value {
 // (Realm.SetCallbacksEnabled).
 func callbacksDisabled(f *Object) bool {
 	for depth := 0; f != nil && depth < 1000; depth++ {
-		switch d := f.internal.(type) {
+		switch d := f.internal().(type) {
 		case *closure:
 			return d.realm != nil && d.realm.callbacksDisabled
 		case *boundFunc:

@@ -128,7 +128,7 @@ func (o *Object) PeekOwnProperties() []OwnProperty {
 
 // ProxyTarget returns a Proxy's target and handler (nil once revoked).
 func (o *Object) ProxyTarget() (target, handler *Object, ok bool) {
-	d, ok := o.internal.(*proxyData)
+	d, ok := o.internal().(*proxyData)
 	if !ok || o.class != classProxy {
 		return nil, nil, false
 	}
@@ -142,7 +142,7 @@ func (o *Object) ProxyTarget() (target, handler *Object, ok bool) {
 // does, which reports and defines the non-configurable properties of a
 // Window its target does not have.
 func (o *Object) SetProxyUnchecked() {
-	if d, ok := o.internal.(*proxyData); ok && o.class == classProxy {
+	if d, ok := o.internal().(*proxyData); ok && o.class == classProxy {
 		d.unchecked = true
 	}
 }
@@ -153,7 +153,7 @@ func (o *Object) PeekLength() (int, bool) {
 	if o.class == classArray {
 		return int(arrayLen(o)), true
 	}
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *orderedMap:
 		return d.size, true
 	case *typedArray:
@@ -167,7 +167,7 @@ func (o *Object) PeekLength() (int, bool) {
 // PeekEntries returns the entries of a Map (keys and values) or a Set
 // (keys only) in insertion order, without calling an iterator.
 func (o *Object) PeekEntries() (keys, values []Value, ok bool) {
-	m, ok := o.internal.(*orderedMap)
+	m, ok := o.internal().(*orderedMap)
 	if !ok || (o.class != classMap && o.class != classSet) {
 		return nil, nil, false
 	}
@@ -196,8 +196,8 @@ func (o *Object) ConstructorName() string {
 		return "Object"
 	}
 	if p := o.proto; p != nil {
-		if c, acc, ok := p.Peek("constructor"); ok && !acc && c.k == KindObject {
-			if n, acc, ok := c.obj().PeekOwn("name"); ok && !acc && n.k == KindString && n.str().Len() > 0 {
+		if c, acc, ok := p.Peek("constructor"); ok && !acc && c.IsObject() {
+			if n, acc, ok := c.obj().PeekOwn("name"); ok && !acc && n.IsString() && n.str().Len() > 0 {
 				return n.str().String()
 			}
 		}
@@ -208,7 +208,7 @@ func (o *Object) ConstructorName() string {
 // RegExpSource returns the pattern and flags a RegExp object was created
 // with, whatever its source and flags getters now say.
 func (o *Object) RegExpSource() (source, flags string, ok bool) {
-	d, ok := o.internal.(*regexpData)
+	d, ok := o.internal().(*regexpData)
 	if !ok {
 		return "", "", false
 	}
@@ -219,7 +219,7 @@ func (o *Object) RegExpSource() (source, flags string, ok bool) {
 // stack when that is a string data property, otherwise "name: message"
 // read from data properties.
 func (o *Object) ErrorDescription() string {
-	if v, acc, ok := o.PeekOwn("stack"); ok && !acc && v.k == KindString {
+	if v, acc, ok := o.PeekOwn("stack"); ok && !acc && v.IsString() {
 		return v.str().String()
 	}
 	return o.shape.rt.errorHeader(o)
@@ -243,7 +243,7 @@ func (re *Realm) NewMap(keys, vals []Value) *Object {
 	for i, k := range keys {
 		m.set(k, vals[i])
 	}
-	return &Object{shape: re.rt.rootShape, proto: re.mapProto, class: classMap, flags: objExtensible, internal: m}
+	return newExtObject(Object{shape: re.rt.rootShape, proto: re.mapProto, class: classMap, flags: objExtensible}, objExt{internal: m})
 }
 
 // NewSet creates a Set with the given values.
@@ -255,7 +255,7 @@ func (re *Realm) NewSet(vals []Value) *Object {
 	for _, v := range vals {
 		m.set(v, v)
 	}
-	return &Object{shape: re.rt.rootShape, proto: re.setProto, class: classSet, flags: objExtensible, internal: m}
+	return newExtObject(Object{shape: re.rt.rootShape, proto: re.setProto, class: classSet, flags: objExtensible}, objExt{internal: m})
 }
 
 // NewRegExp creates a RegExp; a bad pattern or flags is a SyntaxError.

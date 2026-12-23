@@ -42,6 +42,9 @@ type Shape struct {
 	// holes counts the entries of deleted properties in a large dictionary,
 	// whose key is atomInvalid (removeSlot): what lists entries skips them.
 	holes int
+	// enumerable has the names of the enumerable properties, once for-in has
+	// visited an object of this shape (Runtime.enumerated).
+	enumerable []Value
 	// ownCached and missCached say that inline caches rely on where this
 	// dictionary has a property, or on that it does not have one. moves
 	// counts how often they were wrong (dictChanged).
@@ -101,7 +104,10 @@ func (o *Object) dictChanged() {
 
 // cacheable says that inline caches may refer to s: it is not a dictionary
 // that keeps changing, as one that is used as a map does.
-func (s *Shape) cacheable() bool { return !s.dict || s.moves < shapeMaxMoves }
+func (s *Shape) cacheable() bool { return (!s.dict || s.moves < shapeMaxMoves) && !noCaches }
+
+// noCaches is for tests: every property is looked up.
+var noCaches bool
 
 // compact closes the holes deleted properties left in o.
 func (o *Object) compact() {

@@ -1,12 +1,13 @@
 // Package wasm is a WebAssembly runtime in pure Go: it decodes and
-// validates modules, compiles their functions to bytecode and interprets
-// it.
+// validates modules, and compiles their functions to machine code or
+// interprets them.
 //
-// It has WebAssembly 2.0 (multi-value, reference types, bulk memory,
-// SIMD, saturating conversions, sign extension), threads (shared memories
-// and atomics), tail calls, extended constant expressions and exception
-// handling: both the exnref proposal (try_table, throw_ref) and the legacy
-// one (try, catch, delegate, rethrow).
+// It has WebAssembly 3.0 but for memories of 64-bit addresses, several
+// memories and the relaxed vector instructions: structs and arrays (garbage
+// collection), typed function references, exceptions (try_table,
+// throw_ref), tail calls and extended constant expressions, and what 2.0
+// has. It also has threads (shared memories and atomics) and the legacy
+// exceptions (try, catch, delegate, rethrow).
 //
 // # Compiling
 //
@@ -22,25 +23,38 @@
 //
 // # Machine code
 //
-// On x86-64 and ARM64, under Linux, macOS and Windows, Compile goes on to
-// compile the module's functions to machine code (native.go,
-// native_amd64.go, native_arm64.go), as roomette does its kernel: from the
-// instructions above, each to a few machine instructions on the same
-// frames, in code that runs on a stack of its own and leaves for the host
-// through the thread's state block, with a word that says why and from
-// where (exitWord). It compiles a large module in pieces on all CPUs and
-// joins them. Each function keeps the slots it uses most in registers,
-// integers in general ones and floats in vector ones, and the floats of
-// its operand stack in a few more until they are needed in the frame
-// (regs.go). It calls compiled functions directly, those of other
-// instances too, checks every access of the memory, and has the vector
-// instructions as SSE (up to 4.2) and NEON (native_simd_*.go). It leaves
-// for the host to call anything else, for the rare instructions (atomics,
-// tables, bulk memory but memory.copy and fill on x86-64), to throw and to
-// trap. The host finds the frames of compiled code from their return
-// addresses, to unwind exceptions through them. Where code cannot be
-// compiled, or Interpret is set (SCOUT_WASM_INTERPRET), the interpreter
-// runs it.
+// On x86-64 and ARM64, under Linux, macOS and Windows, functions run as
+// machine code (native.go, native_amd64.go, native_arm64.go), made as
+// roomette does its kernel: from the instructions above, each to a few
+// machine instructions on the same frames, in code that runs on a stack of
+// its own and leaves for the host through the thread's state block, with a
+// word that says why and from where (exitWord). Compile only prepares it: a
+// function is compiled at its first call (native_code.go).
+//
+// Before that, small functions that it calls go into it (inline.go), and
+// the values that it uses most get registers, by the webs of its slots
+// (regs.go). Every access of the memory is checked but where a check before
+// has shown that it is inside (known.go). Vector instructions are SSE, up to
+// 4.2, AVX's encodings of them, and NEON (native_simd_*.go). Structs and
+// arrays are allocated, read and written without the host, and their types
+// tested (native_gc_*.go).
+//
+// Compiled functions call each other directly, those of other instances
+// too, and machine code of the embedder's can call them (Thread.Direct). The
+// code leaves for the host to call anything else, for what is rare (the
+// instructions on tables, a memory that grows, waiting on one, an allocation
+// that finds no room), to throw and to trap. The host finds the frames of
+// compiled code from their return addresses, to unwind exceptions through
+// them. Where code cannot be compiled, or Interpret is set
+// (SCOUT_WASM_INTERPRET), the interpreter runs it.
+//
+// # The heap
+//
+// Structs and arrays are not Go's: they have a heap of their own (Heap),
+// outside of the memory that Go's collector knows, with a collector that
+// marks what code and the embedder can reach. Threads, tables and globals
+// belong to a heap, and what they have in common are its objects; a heap is
+// one agent's, whose code runs one at a time.
 //
 // # Running
 //
@@ -56,7 +70,7 @@
 // function returns one to throw it into code, which may catch it, and an
 // exception that code does not catch is the error of the call.
 //
-// References are numbers: a function's is Func.Ref, an exception's
-// Exception.Ref, and an externref is whatever the embedder makes of it; 0
-// is null.
+// References are numbers, 0 is null: a function's is Heap.FuncRef, and a
+// struct's or an array's is its address. The embedder's values (anyref and
+// externref) have the numbers that Externs gives them.
 package wasm

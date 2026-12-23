@@ -28,6 +28,9 @@ func (fs *funcState) capFor(v *variable) capture {
 // makeEvalScope snapshots the scope chain at a direct eval call site.
 func (fs *funcState) makeEvalScope(sc *scope) int32 {
 	es := &evalScope{strict: fs.strict, funcScopeDepth: -1, inParams: fs.inParams}
+	if fs.isEval && fs.c.evalOuter != nil {
+		es.inParams = fs.c.evalOuter.inParams
+	}
 	// parse context from the nearest non-arrow function
 	for f := fs; f != nil && !f.dummy; f = f.parent {
 		if f.isArrow {
@@ -60,6 +63,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 		if s.withVar != nil && (s.withVar.allocated || s.withVar.cloIdx >= 0) {
 			es.vars = append(es.vars, evalVar{withObj: true, cap: fs.capFor(s.withVar), scopeDepth: depth})
 		}
+		isVarScope := (s.kind == scFunc || s == s.fn.body) && !s.fn.program
 		hasVarScope := false
 		for _, v := range s.order {
 			if !v.allocated && v.cloIdx < 0 {
@@ -71,8 +75,8 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 			ev := evalVar{name: v.name, kind: v.kind, tdz: v.tdz, isConst: v.isConst, scopeDepth: depth}
 			if s.kind == scEvalOuter {
 				ev.inVarScope = v.inVarScope
-			} else if s.kind == scFunc && !s.fn.program {
-				ev.inVarScope = true
+			} else if isVarScope && es.funcScopeDepth < 0 {
+				ev.inVarScope = !v.kind.isLexical() && v.kind != vkFuncName
 			}
 			if ev.inVarScope {
 				hasVarScope = true
@@ -85,7 +89,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 			es.hasVarObj = true
 			hasVarScope = true
 		}
-		if es.funcScopeDepth < 0 && ((s.kind == scFunc && !s.fn.program) || (s.kind == scEvalOuter && hasVarScope)) {
+		if es.funcScopeDepth < 0 && (isVarScope || (s.kind == scEvalOuter && hasVarScope)) {
 			es.funcScopeDepth = depth
 		}
 		depth++
@@ -168,7 +172,21 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 		}
 		fs.evalVarDefs = append(fs.evalVarDefs, name)
 	}
-	collectVarNames(c.prog.Body, func(id *parser.Identifier) { add(id.Name) }, func(fd *parser.FuncDecl) {
+	// not what the scopes up to there declare, or the parameters that the
+	// eval is in (EvalDeclarationInstantiation, step 3)
+	check := func(id *parser.Identifier) {
+		s := top.parent
+		for d := 0; s != nil && d <= ev.scope.funcScopeDepth; d++ {
+			if v, ok := s.vars[id.Name]; ok && (v.kind.isLexical() || v.kind == vkFunc && !v.inVarScope || v.inVarScope && ev.scope.inParams) {
+				c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
+			}
+			s = s.parent
+		}
+	}
+	collectVarNames(c.prog.Body, func(id *parser.Identifier) {
+		check(id)
+		add(id.Name)
+	}, func(fd *parser.FuncDecl) {
 		if fd.F.IsAsync || fd.F.IsGenerator {
 			return
 		}
@@ -186,6 +204,7 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 	})
 	for _, st := range c.prog.Body {
 		if fd, ok := st.(*parser.FuncDecl); ok {
+			check(fd.F.Name)
 			add(fd.F.Name.Name)
 			top.funcDecls = append(top.funcDecls, fd)
 		}

@@ -306,8 +306,8 @@ func (e *atomEntry) key() string {
 		return ""
 	}
 	e.str.flatten()
-	if e.str.u == nil {
-		return e.str.a
+	if !e.str.isWide() {
+		return e.str.ascii()
 	}
 	return e.str.WTF8()
 }
@@ -361,8 +361,8 @@ func (t *atomTable) intern(s *String) Atom {
 	}
 	s.flatten()
 	var key string
-	if s.u == nil {
-		key = s.a
+	if !s.isWide() {
+		key = s.ascii()
 		if idx, ok := isArrayIndexString(key); ok && idx < uint32(atomIndexBit) {
 			return Atom(idx) | atomIndexBit
 		}
@@ -383,14 +383,14 @@ func (t *atomTable) intern(s *String) Atom {
 	}
 	a := Atom(len(t.entries)) | atomLocalBit
 	e := atomEntry{str: s}
-	if s.u == nil {
+	if !s.isWide() {
 		if idx, ok := isArrayIndexString(key); ok {
 			e.index, e.hasIndex = idx, true
 		}
 	}
 	if s.shared {
 		// keep a private copy so that the entry can cache nothing shared
-		e.str = &String{a: s.a, u: s.u, n: s.n}
+		e.str = &String{p: s.p, n: s.n, form: s.form}
 	}
 	e.str.atom = a
 	t.entries = append(t.entries, e)
@@ -408,8 +408,8 @@ func (t *atomTable) lookup(s *String) (Atom, bool) {
 	}
 	s.flatten()
 	var key string
-	if s.u == nil {
-		key = s.a
+	if !s.isWide() {
+		key = s.ascii()
 		if idx, ok := isArrayIndexString(key); ok && idx < uint32(atomIndexBit) {
 			return Atom(idx) | atomIndexBit, true
 		}
@@ -474,7 +474,7 @@ func (t *atomTable) isSymbol(a Atom) bool {
 // toString returns the string form of a (symbols return their description).
 func (t *atomTable) toString(a Atom) *String {
 	if a&atomIndexBit != 0 {
-		return asciiString(strconv.FormatUint(uint64(a&^atomIndexBit), 10))
+		return intString(int64(a &^ atomIndexBit))
 	}
 	e := t.entry(a)
 	if e.sym != nil {
@@ -489,7 +489,7 @@ func (t *atomTable) toString(a Atom) *String {
 // toValue converts an atom to a string or symbol value.
 func (t *atomTable) toValue(a Atom) Value {
 	if a&atomIndexBit != 0 {
-		return strVal(asciiString(strconv.FormatUint(uint64(a&^atomIndexBit), 10)))
+		return strVal(intString(int64(a &^ atomIndexBit)))
 	}
 	e := t.entry(a)
 	if e.sym != nil {

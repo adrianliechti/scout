@@ -31,8 +31,9 @@ const (
 const (
 	F0 F = 0 // scratch
 	F1 F = 1
-	// tmpF is the assembler's.
-	tmpF F = 16
+	// tmpF is the assembler's, biasF has the bias.
+	tmpF  F = 16
+	biasF F = 17
 )
 
 const (
@@ -146,16 +147,25 @@ func (a *Asm) mem(enc, t uint32, b R, off int32, size uint) {
 
 func (a *Asm) Ld64(d, b R, off int32) { a.mem(0xf9400000, uint32(d), b, off, 3) }
 
-// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign.
+// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign; Ld16S and Ld8S
+// with the sign to 32 bits and with zeros from there.
 func (a *Asm) Ld32(d, b R, off int32)  { a.mem(0xb9400000, uint32(d), b, off, 2) }
 func (a *Asm) Ld16(d, b R, off int32)  { a.mem(0x79400000, uint32(d), b, off, 1) }
 func (a *Asm) Ld8(d, b R, off int32)   { a.mem(0x39400000, uint32(d), b, off, 0) }
 func (a *Asm) Ld32S(d, b R, off int32) { a.mem(0xb9800000, uint32(d), b, off, 2) }
+func (a *Asm) Ld16S(d, b R, off int32) { a.mem(0x79c00000, uint32(d), b, off, 1) }
+func (a *Asm) Ld8S(d, b R, off int32)  { a.mem(0x39c00000, uint32(d), b, off, 0) }
 func (a *Asm) St64(b R, off int32, s R) {
 	a.mem(0xf9000000, uint32(s), b, off, 3)
 }
 func (a *Asm) St32(b R, off int32, s R) {
 	a.mem(0xb9000000, uint32(s), b, off, 2)
+}
+func (a *Asm) St16(b R, off int32, s R) {
+	a.mem(0x79000000, uint32(s), b, off, 1)
+}
+func (a *Asm) St8(b R, off int32, s R) {
+	a.mem(0x39000000, uint32(s), b, off, 0)
 }
 
 // St64Imm and St32Imm store a small constant.
@@ -179,6 +189,16 @@ func (a *Asm) St32Imm(b R, off, v int32) {
 
 func (a *Asm) LdF(d F, b R, off int32) { a.mem(0xfd400000, uint32(d), b, off, 3) }
 func (a *Asm) StF(b R, off int32, s F) { a.mem(0xfd000000, uint32(s), b, off, 3) }
+
+// LdF32 and StF32 are LdF and StF for a float of 32 bits in memory.
+func (a *Asm) LdF32(d F, b R, off int32) {
+	a.mem(0xbd400000, uint32(d), b, off, 2)
+	a.f1(0x1e22c000, d, d)
+}
+func (a *Asm) StF32(b R, off int32, s F) {
+	a.f1(0x1e624000, tmpF, s)
+	a.mem(0xbd000000, uint32(tmpF), b, off, 2)
+}
 
 // Ld128 and St128 move 16 bytes through a floating-point register.
 func (a *Asm) Ld128(d F, b R, off int32) { a.mem(0x3dc00000, uint32(d), b, off, 4) }
@@ -224,8 +244,14 @@ func (a *Asm) add(d, s, t R, shift uint32) {
 // Add sets d = s + t (64 bits).
 func (a *Asm) Add(d, s, t R) { a.add(d, s, t, 0) }
 
+// AddShl sets d = b + i<<n, for n up to 3.
+func (a *Asm) AddShl(d, b, i R, n uint8) { a.add(d, b, i, uint32(n)) }
+
 // AddMul8 sets d = b + 8*i.
 func (a *Asm) AddMul8(d, b, i R) { a.add(d, b, i, 3) }
+
+// AddMul16 sets d = b + 16*i.
+func (a *Asm) AddMul16(d, b, i R) { a.add(d, b, i, 4) }
 
 // AddMul24 sets d = b + 24*i.
 func (a *Asm) AddMul24(d, b, i R) {
@@ -278,6 +304,18 @@ func (a *Asm) brImm(cc Cond, w bool, x R, v int32, l Label) {
 func (a *Asm) Br64Mem(cc Cond, x, b R, off int32, l Label) {
 	a.Ld64(tmp, b, off)
 	a.Br64(cc, x, tmp, l)
+}
+
+// Br32Mem and Br8Mem do for the 32 and 8 bits there.
+func (a *Asm) Br32Mem(cc Cond, x, b R, off int32, l Label) {
+	a.Ld32(tmp, b, off)
+	a.Br32(cc, x, tmp, l)
+}
+
+// (x has no more than the 8 bits)
+func (a *Asm) Br8Mem(cc Cond, x, b R, off int32, l Label) {
+	a.Ld8(tmp, b, off)
+	a.Br32(cc, x, tmp, l)
 }
 
 // BrMem8Imm, BrMem32Imm and BrMem64Imm branch to l if the value at b+off
@@ -462,12 +500,46 @@ func (a *Asm) MovFImm(d F, v float64) {
 func (a *Asm) MovFR(d F, s R) { a.emit(0x9e670000 | uint32(s)<<5 | uint32(d)) }
 func (a *Asm) MovRF(d R, s F) { a.emit(0x9e660000 | uint32(s)<<5 | uint32(d)) }
 
+// HighF sets d to the high half of the bits of s, and SetHighF d to the float
+// with the high half s and a low half of 0.
+func (a *Asm) HighF(d R, s F) { a.emit(0x0e0c3c00 | uint32(s)<<5 | uint32(d)) } // umov d, s.s[1]
+func (a *Asm) SetHighF(d F, s R) {
+	a.emit(0xd3607c00 | uint32(s)<<5 | uint32(tmp)) // lsl tmp, s, #32
+	a.MovFR(d, tmp)
+}
+
+// SetBias sets the number that LdNum and StNum are about.
+func (a *Asm) SetBias(v uint32) {
+	a.MovImm(tmp, uint64(v))
+	a.MovFR(biasF, tmp)
+}
+
+// LdNum loads a float whose bits have the bias added, as an integer.
+func (a *Asm) LdNum(d F, b R, off int32) {
+	a.LdF(d, b, off)
+	a.f2(0x7ee08400, d, d, biasF) // SUB
+}
+
+// StNum stores s for LdNum.
+func (a *Asm) StNum(b R, off int32, s F) {
+	a.f2(0x5ee08400, tmpF, s, biasF) // ADD
+	a.StF(b, off, tmpF)
+}
+
 func (a *Asm) AddF(d, s, t F) { a.f2(0x1e602800, d, s, t) }
 func (a *Asm) SubF(d, s, t F) { a.f2(0x1e603800, d, s, t) }
 func (a *Asm) MulF(d, s, t F) { a.f2(0x1e600800, d, s, t) }
 func (a *Asm) DivF(d, s, t F) { a.f2(0x1e601800, d, s, t) }
 func (a *Asm) SqrtF(d, s F)   { a.f1(0x1e61c000, d, s) }
 func (a *Asm) NegF(d, s F)    { a.f1(0x1e614000, d, s) }
+
+// CanFuse says that this processor has MulSubF.
+const CanFuse = true
+
+// MulSubF sets d = r - s*t, rounded once.
+func (a *Asm) MulSubF(d, r, s, t F) {
+	a.emit(0x1f408000 | uint32(t)<<16 | uint32(r)<<10 | uint32(s)<<5 | uint32(d))
+}
 
 // CanRound says that this processor has RoundF.
 const CanRound = true
@@ -497,6 +569,10 @@ func (a *Asm) TruncF(d R, s F, l Label) {
 	a.emit(0xb100041f | uint32(d)<<5) // cmn d, #1: overflows for the greatest
 	a.bcc(6, l)                       // vs
 }
+
+// NearF sets d to the integer that is nearest to s, the even one of two, if
+// it fits 64 bits.
+func (a *Asm) NearF(d R, s F) { a.emit(0x9e600000 | uint32(s)<<5 | uint32(d)) }
 
 // CvtF sets d = s, a signed 64-bit integer; CvtF32 one of 32 bits.
 func (a *Asm) CvtF(d F, s R)   { a.emit(0x9e620000 | uint32(s)<<5 | uint32(d)) }

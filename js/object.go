@@ -3,6 +3,8 @@ package js
 import (
 	"math"
 	"sort"
+	"unsafe"
+	"weak"
 
 	"github.com/adrianliechti/scout/internal/side"
 )
@@ -68,6 +70,10 @@ const (
 	// instead of returning it. Blink's TrustedScript is one.
 	objCodeLike
 	objLengthGetter // the length getter of %TypedArray%.prototype
+	objExotic       // has an exoticObject
+	objClosure      // the Object of a closureObject
+	objNative       // the Object of a nativeObject
+	objSharedSlots  // slots are those of a codeInst: see own
 )
 
 // Object is a JavaScript object.
@@ -77,20 +83,116 @@ type Object struct {
 	proto *Object
 	// arr holds dense elements for fast arrays (holes are kindEmpty).
 	arr []Value
-	// internal holds class-specific data (*closure, *nativeFunc, ...).
-	internal any
-	// exotic overrides the ordinary internal methods (nil = ordinary).
-	exotic exoticObject
+	// ext is what most objects have nothing of: programs make so many plain
+	// objects that their size decides how long that takes.
+	ext *objExt
 	// alen is the length of an array in slow (dictionary element) mode.
 	alen  uint32
 	class classID
 	flags objFlags
+}
+
+// objExt extends an Object.
+type objExt struct {
+	// internal holds class-specific data (*closure, *nativeFunc, ...).
+	internal any
+	// exotic overrides the ordinary internal methods (nil = ordinary).
+	exotic exoticObject
 	// hclass is the host class of host objects (internal holds the host
 	// slot then).
 	hclass *Class
 	// side has the values kept with this object: those of WeakMaps and
 	// WeakSets, and of the host (ObjectMap).
 	side *side.Entry
+}
+
+// extObject is an Object allocated together with its objExt.
+type extObject struct {
+	Object
+	x objExt
+}
+
+// newExtObject makes an object of o and x.
+func newExtObject(o Object, x objExt) *Object {
+	p := &extObject{Object: o, x: x}
+	p.ext = &p.x
+	if x.exotic != nil {
+		p.flags |= objExotic
+	}
+	return &p.Object
+}
+
+// extend returns o.ext, which it has then.
+func (o *Object) extend() *objExt {
+	if o.ext == nil {
+		o.ext = new(objExt)
+	}
+	return o.ext
+}
+
+func (o *Object) internal() any {
+	if o.flags&(objClosure|objNative) != 0 {
+		return o.packed()
+	}
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.internal
+}
+
+func (o *Object) packed() any {
+	if o.flags&objClosure != 0 {
+		return o.closure()
+	}
+	return &(*nativeObject)(unsafe.Pointer(o)).fn
+}
+
+// closure returns the data of a function of JavaScript, nil for others.
+func (o *Object) closure() *closure {
+	if o.flags&objClosure != 0 {
+		return &(*closureObject)(unsafe.Pointer(o)).closure
+	}
+	if o.ext == nil {
+		return nil
+	}
+	c, _ := o.ext.internal.(*closure) // (that of a Snapshot)
+	return c
+}
+
+// native returns the data of a builtin function, nil for others.
+func (o *Object) native() *nativeFunc {
+	if o.flags&objNative != 0 {
+		return &(*nativeObject)(unsafe.Pointer(o)).fn
+	}
+	if o.ext == nil {
+		return nil
+	}
+	f, _ := o.ext.internal.(*nativeFunc)
+	return f
+}
+
+func (o *Object) isExotic() bool { return o.flags&objExotic != 0 }
+
+// exotic returns the internal methods of an exotic object.
+func (o *Object) exotic() exoticObject {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.exotic
+}
+
+func (o *Object) hclass() *Class {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.hclass
+}
+
+func (o *Object) side() *side.Entry {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.side
 }
 
 // exoticObject is implemented by objects with non-ordinary internal methods
@@ -115,7 +217,7 @@ type protoExotic interface {
 }
 
 // baseExotic provides ordinary behavior; exotics embed it and override what
-// they need. Dispatch goes through Object.exotic, so overridden
+// they need. Dispatch goes through Object.exotic(), so overridden
 // getOwnProperty/defineOwnProperty are honored by the generic algorithms.
 type baseExotic struct{}
 
@@ -173,6 +275,9 @@ func slotDesc(v Value, flags propFlags) PropertyDescriptor {
 // object creation helpers
 
 func (r *Runtime) newObjectProto(proto *Object, class classID) *Object {
+	if class != classObject { // (it will have internal data)
+		return newExtObject(Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}, objExt{})
+	}
 	return &Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}
 }
 
@@ -207,7 +312,131 @@ type (
 		Object
 		buf [8]Value
 	}
+	object12 struct {
+		Object
+		buf [12]Value
+	}
+	object16 struct {
+		Object
+		buf [16]Value
+	}
 )
+
+// childRoot returns the shape without properties for the objects that a class
+// makes, which inherit from proto. Each class has its own, so that instances
+// of different classes have different shapes even with the same properties:
+// inline caches find the methods by the shape.
+func (r *Runtime) childRoot(proto *Object) *Shape {
+	if proto == nil || proto == r.objectProto {
+		return r.rootShape
+	}
+	if s, ok := r.childRoots.Get(proto.side()); ok {
+		return s
+	}
+	s := &Shape{rt: r}
+	r.childRoots.Set(&proto.extend().side, s)
+	return s
+}
+
+// rootOf returns the root shape of objects such as o.
+func (r *Runtime) rootOf(o *Object) *Shape {
+	switch {
+	case o.class == classTypedArray:
+		return r.typedRoot
+	case o.isExotic() && o.class != classArguments: // (exotic only in its elements)
+		return r.exoticRoot
+	case o.proto != nil:
+		if s, ok := r.childRoots.Get(o.proto.side()); ok {
+			return s
+		}
+	}
+	return r.rootShape
+}
+
+// newObjectRoom creates an ordinary object with the shape root (without
+// properties) that has room for n of them.
+func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
+	var o *Object
+	var slots []Value
+	switch {
+	case n <= 0:
+		o = &Object{}
+	case n == 1:
+		p := &object1{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 2:
+		p := &object2{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 3:
+		p := &object3{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 4:
+		p := &object4{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 6:
+		p := &object6{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 8:
+		p := &object8{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 12:
+		p := &object12{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 16:
+		p := &object16{}
+		o, slots = &p.Object, p.buf[:0]
+	default:
+		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxShared))
+	}
+	o.shape, o.slots, o.proto, o.flags = root, slots, proto, objExtensible
+	return o
+}
+
+// freshMax is how many objects are made at once for compiled code.
+const freshMax = 32
+
+// createThis creates the object that a constructor initializes when it is
+// called for newTarget.
+func (r *Runtime) createThis(newTarget *Object) *Object {
+	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
+	if c := newTarget.closure(); c != nil {
+		return r.newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
+	}
+	return r.newObjectProto(proto, classObject)
+}
+
+// takeFresh is createThis for calls from compiled code, which it leaves
+// objects for the next ones.
+func (r *Runtime) takeFresh(newTarget *Object) *Object {
+	c := newTarget.closure()
+	if c == nil {
+		return r.createThis(newTarget)
+	}
+	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
+	f := &c.inst.fresh
+	if o := f.sample.Value(); o != nil {
+		f.slots = max(f.slots, len(o.slots))
+	}
+	if f.proto != proto || f.n == 0 {
+		size := min(2*len(f.list), freshMax)
+		if f.proto != proto {
+			size = 1
+			f.proto, f.root = proto, r.childRoot(proto)
+		}
+		if size != len(f.list) {
+			f.list = make([]*Object, size)
+		}
+		for i := range f.list {
+			f.list[i] = r.newObjectRoom(proto, f.root, f.slots)
+		}
+		f.n = size
+		f.sample = weak.Make(f.list[size-1])
+	}
+	f.n--
+	o := f.list[f.n]
+	f.list[f.n] = nil
+	return o
+}
 
 // newLiteralObject creates an ordinary object with shape s (whose entries
 // are plain data properties) and the given slot values, in one allocation
@@ -289,9 +518,7 @@ func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
 		o.slots = growSlots(o.slots, s)
 	}
 	o.slots = append(o.slots, v)
-	if o.flags&objIsProto != 0 {
-		r.protoEpoch++
-	}
+	r.protoChanged(o)
 }
 
 // setOwn defines or overwrites an own data property with the given flags
@@ -320,6 +547,7 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 			o.shape.entries[i].flags = flags
 			r.protoChanged(o)
 		}
+		o.own()
 		o.slots[i] = v
 		return
 	}
@@ -333,6 +561,7 @@ func (r *Runtime) setOwnAccessor(o *Object, key Atom, get, set *Object, flags pr
 // makeDict puts o in dictionary mode for a change of its properties other
 // than that there is one more.
 func (r *Runtime) makeDict(o *Object) {
+	o.own()
 	if !o.shape.dict {
 		o.shape = o.shape.cloneDict()
 	} else {
@@ -393,7 +622,7 @@ func (r *Runtime) arrayToSlow(o *Object) {
 	// indices must come before existing string keys in the shape for
 	// natural ordering; ownKeys sorts indices anyway.
 	for i, v := range arr {
-		if v.k != kindEmpty {
+		if !v.isEmpty() {
 			r.addProp(o, indexAtom(uint32(i)), v, propDefault)
 		}
 	}
@@ -403,7 +632,7 @@ func (r *Runtime) arrayToSlow(o *Object) {
 // [[GetPrototypeOf]] etc. (§10.1.1 - §10.1.4)
 
 func (r *Runtime) getPrototypeOf(o *Object) *Object {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.getPrototypeOf(r, o)
 	}
 	return o.proto
@@ -425,7 +654,7 @@ func (r *Runtime) ordinarySetPrototypeOf(o *Object, v *Object) bool {
 		if p == o {
 			return false
 		}
-		if _, ok := p.exotic.(protoExotic); ok {
+		if _, ok := p.exotic().(protoExotic); ok {
 			break
 		}
 		p = p.proto
@@ -436,24 +665,24 @@ func (r *Runtime) ordinarySetPrototypeOf(o *Object, v *Object) bool {
 }
 
 func (r *Runtime) setPrototypeOf(o *Object, v *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.setPrototypeOf(r, o, v)
 	}
 	return r.ordinarySetPrototypeOf(o, v)
 }
 
 func (r *Runtime) isExtensible(o *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.isExtensible(r, o)
 	}
 	return o.flags&objExtensible != 0
 }
 
 func (r *Runtime) preventExtensions(o *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.preventExtensions(r, o)
 	}
-	if ta, ok := o.internal.(*typedArray); ok && ta.isLengthTracking() {
+	if ta, ok := o.internal().(*typedArray); ok && ta.isLengthTracking() {
 		return false
 	}
 	o.flags &^= objExtensible
@@ -464,8 +693,8 @@ func (r *Runtime) preventExtensions(o *Object) bool {
 // [[GetOwnProperty]] (§10.1.5)
 
 func (r *Runtime) getOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool) {
-	if o.exotic != nil {
-		return o.exotic.getOwnProperty(r, o, key)
+	if o.isExotic() {
+		return o.exotic().getOwnProperty(r, o, key)
 	}
 	return r.ordinaryGetOwnProperty(o, key)
 }
@@ -475,7 +704,7 @@ func (r *Runtime) getOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool)
 func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool) {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && o.arr[i].k != kindEmpty {
+		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
 			return dataDesc(o.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
@@ -488,13 +717,13 @@ func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescripto
 		return dataDesc(Number(float64(arrayLen(o))), f), true
 	}
 	if b, ok := r.base(o, key); ok {
-		if b.v.k == kindEmpty {
+		if b.v.isEmpty() {
 			return PropertyDescriptor{}, false
 		}
 		return slotDesc(b.v, b.flags), true
 	}
 	if i := o.shape.find(key); i >= 0 {
-		if o.slots[i].k == kindLazy {
+		if o.slots[i].isLazy() {
 			if _, i = r.resolveSlot(o, key, i); i < 0 {
 				return PropertyDescriptor{}, false
 			}
@@ -511,8 +740,8 @@ func (r *Runtime) defineOwnProperty(o *Object, key Atom, d *PropertyDescriptor) 
 	if r.filling != nil && r.filling.define(o, key, d) {
 		return true
 	}
-	if o.exotic != nil {
-		return o.exotic.defineOwnProperty(r, o, key, d)
+	if o.isExotic() {
+		return o.exotic().defineOwnProperty(r, o, key, d)
 	}
 	if o.class == classArray {
 		return r.arrayDefineOwnProperty(o, key, d)
@@ -534,7 +763,7 @@ func (r *Runtime) definePropertyOrThrow(o *Object, key Atom, d *PropertyDescript
 
 // createDataProperty implements §7.3.5 CreateDataProperty.
 func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
-	if r.filling == nil && o.exotic == nil && o.flags&objExtensible != 0 {
+	if r.filling == nil && !o.isExotic() && o.flags&objExtensible != 0 {
 		// fast path: absent property on an ordinary extensible object
 		if o.flags&objFastArray != 0 && key.isIndex() {
 			i := key.index()
@@ -573,7 +802,7 @@ func (r *Runtime) createDataPropertyOrThrow(o *Object, key Atom, v Value) {
 func (r *Runtime) ordinaryDefineOwnProperty(o *Object, key Atom, d *PropertyDescriptor) bool {
 	current, has := r.getOwnPropertyForDefine(o, key)
 	ext := o.flags&objExtensible != 0
-	if o.exotic != nil {
+	if o.isExotic() {
 		ext = r.isExtensible(o)
 	}
 	return r.validateAndApplyPropertyDescriptor(o, key, ext, d, current, has)
@@ -582,13 +811,13 @@ func (r *Runtime) ordinaryDefineOwnProperty(o *Object, key Atom, d *PropertyDesc
 func (r *Runtime) getOwnPropertyForDefine(o *Object, key Atom) (PropertyDescriptor, bool) {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && o.arr[i].k != kindEmpty {
+		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
 			return dataDesc(o.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
 	}
 	if i := o.shape.find(key); i >= 0 {
-		if o.slots[i].k == kindLazy {
+		if o.slots[i].isLazy() {
 			if _, i = r.resolveSlot(o, key, i); i < 0 {
 				return PropertyDescriptor{}, false
 			}
@@ -766,6 +995,7 @@ func (r *Runtime) putOwnSlot(o *Object, key Atom, v Value, flags propFlags) {
 			o.shape.entries[i].flags = flags
 			r.protoChanged(o)
 		}
+		o.own()
 		o.slots[i] = v
 		return
 	}
@@ -792,7 +1022,7 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 			// fast path for plain data definitions
 			if !d.isAccessor() && (!d.HasWritable || d.Writable) && (!d.HasEnumerable || d.Enumerable) && (!d.HasConfigurable || d.Configurable) {
 				i := int(idx)
-				if key.isIndex() && i < len(o.arr) && o.arr[i].k != kindEmpty {
+				if key.isIndex() && i < len(o.arr) && !o.arr[i].isEmpty() {
 					if d.HasValue {
 						o.arr[i] = d.Value
 					}
@@ -944,8 +1174,8 @@ func (r *Runtime) indexKey(i uint32) Atom {
 
 func (r *Runtime) hasProperty(o *Object, key Atom) bool {
 	for o != nil {
-		if o.exotic != nil {
-			return o.exotic.hasProperty(r, o, key)
+		if o.isExotic() {
+			return o.exotic().hasProperty(r, o, key)
 		}
 		if r.hasOwnFast(o, key) {
 			return true
@@ -958,13 +1188,13 @@ func (r *Runtime) hasProperty(o *Object, key Atom) bool {
 func (r *Runtime) hasOwnFast(o *Object, key Atom) bool {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		return int(i) < len(o.arr) && o.arr[i].k != kindEmpty
+		return int(i) < len(o.arr) && !o.arr[i].isEmpty()
 	}
 	if o.class == classArray && key == atomLength {
 		return true
 	}
 	if b, ok := r.base(o, key); ok {
-		return b.v.k != kindEmpty
+		return !b.v.isEmpty()
 	}
 	return o.shape.find(key) >= 0
 }
@@ -983,7 +1213,7 @@ func (r *Runtime) ordinaryHasProperty(o *Object, key Atom) bool {
 
 // hasOwnProperty implements §7.3.12 HasOwnProperty.
 func (r *Runtime) hasOwnProperty(o *Object, key Atom) bool {
-	if o.exotic == nil {
+	if !o.isExotic() {
 		return r.hasOwnFast(o, key)
 	}
 	_, ok := r.getOwnProperty(o, key)
@@ -996,13 +1226,13 @@ func (r *Runtime) hasOwnProperty(o *Object, key Atom) bool {
 // get implements O.[[Get]](P, Receiver).
 func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 	for obj := o; obj != nil; obj = obj.proto {
-		if obj.exotic != nil {
-			return obj.exotic.get(r, obj, key, receiver)
+		if obj.isExotic() {
+			return obj.exotic().get(r, obj, key, receiver)
 		}
 		if key.isIndex() && obj.flags&objFastArray != 0 {
 			i := key.index()
 			if int(i) < len(obj.arr) {
-				if v := obj.arr[i]; v.k != kindEmpty {
+				if v := obj.arr[i]; !v.isEmpty() {
 					return v
 				}
 			}
@@ -1012,12 +1242,12 @@ func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 		}
 		if i := obj.shape.find(key); i >= 0 {
 			v := obj.slots[i]
-			if v.k == kindLazy {
+			if v.isLazy() {
 				if v, i = r.resolveSlot(obj, key, i); i < 0 {
 					continue
 				}
 			}
-			if v.k == kindAccessor {
+			if v.isAccessor() {
 				g := v.accessor().get
 				if g == nil {
 					return Undefined
@@ -1044,7 +1274,7 @@ func (r *Runtime) ordinaryGet(o *Object, key Atom, receiver Value) Value {
 		return r.get(p, key, receiver)
 	}
 	if d.isAccessor() {
-		if d.Getter.k != KindObject {
+		if !d.Getter.IsObject() {
 			return Undefined
 		}
 		return r.call(d.Getter, receiver)
@@ -1054,10 +1284,10 @@ func (r *Runtime) ordinaryGet(o *Object, key Atom, receiver Value) Value {
 
 // getV implements §7.3.3 GetV (property lookup on any value).
 func (r *Runtime) getV(v Value, key Atom) Value {
-	if v.k == KindObject {
+	if v.IsObject() {
 		return r.get(v.obj(), key, v)
 	}
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		s := v.str()
 		if key == atomLength {
@@ -1090,11 +1320,11 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return true
 	}
-	if receiver.k == KindObject && receiver.obj() == o && o.exotic == nil {
+	if receiver.IsObject() && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
 		if key.isIndex() && o.flags&objFastArray != 0 {
 			i := int(key.index())
-			if i < len(o.arr) && o.arr[i].k != kindEmpty {
+			if i < len(o.arr) && !o.arr[i].isEmpty() {
 				o.arr[i] = v
 				return true
 			}
@@ -1104,6 +1334,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 				if f&propWritable == 0 {
 					return false
 				}
+				o.own()
 				o.slots[i] = v
 				return true
 			}
@@ -1111,11 +1342,11 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		}
 		// walk the prototype chain looking for setters/readonly
 		for p := o.proto; p != nil; p = p.proto {
-			if p.exotic != nil {
+			if p.isExotic() {
 				return r.ordinarySet(o, key, v, receiver)
 			}
 			if key.isIndex() && p.flags&objFastArray != 0 {
-				if int(key.index()) < len(p.arr) && p.arr[key.index()].k != kindEmpty {
+				if int(key.index()) < len(p.arr) && !p.arr[key.index()].isEmpty() {
 					return r.ordinarySet(o, key, v, receiver)
 				}
 				if !p.shape.hasIndex {
@@ -1186,8 +1417,8 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		r.addProp(o, key, v, propDefault)
 		return true
 	}
-	if o.exotic != nil {
-		return o.exotic.set(r, o, key, v, receiver)
+	if o.isExotic() {
+		return o.exotic().set(r, o, key, v, receiver)
 	}
 	return r.ordinarySet(o, key, v, receiver)
 }
@@ -1211,7 +1442,7 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 		if !ownDesc.Writable {
 			return false
 		}
-		if receiver.k != KindObject {
+		if !receiver.IsObject() {
 			return false
 		}
 		ro := receiver.obj()
@@ -1228,7 +1459,7 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 		}
 		return r.createDataProperty(ro, key, v)
 	}
-	if ownDesc.Setter.k != KindObject {
+	if !ownDesc.Setter.IsObject() {
 		return false
 	}
 	r.call(ownDesc.Setter, receiver, v)
@@ -1239,8 +1470,8 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 // [[Delete]] (§10.1.10)
 
 func (r *Runtime) deleteProperty(o *Object, key Atom) bool {
-	if o.exotic != nil {
-		return o.exotic.deleteProperty(r, o, key)
+	if o.isExotic() {
+		return o.exotic().deleteProperty(r, o, key)
 	}
 	return r.ordinaryDelete(o, key)
 }
@@ -1276,8 +1507,8 @@ func (r *Runtime) ordinaryDelete(o *Object, key Atom) bool {
 // [[OwnPropertyKeys]] (§10.1.11)
 
 func (r *Runtime) ownPropertyKeys(o *Object) []Atom {
-	if o.exotic != nil {
-		return o.exotic.ownKeys(r, o)
+	if o.isExotic() {
+		return o.exotic().ownKeys(r, o)
 	}
 	return r.ordinaryOwnPropertyKeys(o)
 }
@@ -1287,7 +1518,7 @@ func (r *Runtime) ownPropertyKeys(o *Object) []Atom {
 func (r *Runtime) ordinaryOwnPropertyKeys(o *Object) []Atom {
 	keys := make([]Atom, 0, len(o.arr)+len(o.shape.entries)+1)
 	for i, v := range o.arr {
-		if v.k != kindEmpty {
+		if !v.isEmpty() {
 			keys = append(keys, indexAtom(uint32(i)))
 		}
 	}

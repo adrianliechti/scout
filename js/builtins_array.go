@@ -18,15 +18,15 @@ func (r *Runtime) keyOf(i int64) Atom {
 }
 
 func (r *Runtime) lengthOf(o *Object) int64 {
-	if o.class == classArray && o.exotic == nil {
+	if o.class == classArray && !o.isExotic() {
 		return int64(arrayLen(o))
 	}
 	return r.toLength(r.get(o, atomLength, objVal(o)))
 }
 
 func (r *Runtime) getIdx(o *Object, i int64) Value {
-	if o.flags&objFastArray != 0 && o.exotic == nil && i < int64(len(o.arr)) {
-		if v := o.arr[i]; v.k != kindEmpty {
+	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) {
+		if v := o.arr[i]; !v.isEmpty() {
 			return v
 		}
 	}
@@ -34,10 +34,25 @@ func (r *Runtime) getIdx(o *Object, i int64) Value {
 }
 
 func (r *Runtime) hasIdx(o *Object, i int64) bool {
-	if o.flags&objFastArray != 0 && o.exotic == nil && i < int64(len(o.arr)) && o.arr[i].k != kindEmpty {
+	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) && !o.arr[i].isEmpty() {
 		return true
 	}
 	return r.hasProperty(o, r.keyOf(i))
+}
+
+// skipOthers returns the first index from k on, below n, where o may have x
+// or lacks an element.
+func skipOthers(o *Object, x Value, k, n int64) int64 {
+	if o.flags&objFastArray == 0 || o.isExotic() || k < 0 {
+		return k
+	}
+	if m := int64(len(o.arr)); m < n {
+		n = m
+	}
+	if k >= n {
+		return k
+	}
+	return k + int64(indexValue(o.arr[k:n], x))
 }
 
 func (r *Runtime) setIdx(o *Object, i int64, v Value) {
@@ -90,20 +105,20 @@ func (r *Runtime) arraySpeciesCreate(orig *Object, n int64) *Object {
 		return r.arrayCreate(n, nil)
 	}
 	c := r.get(orig, atomConstructor, objVal(orig))
-	if c.k == KindObject {
+	if c.IsObject() {
 		c = r.get(c.obj(), symSpecies, c)
-		if c.k == KindNull {
+		if c.IsNull() {
 			c = Undefined
 		}
 	}
-	if c.k == KindUndefined {
+	if c.IsUndefined() {
 		return r.arrayCreate(n, nil)
 	}
 	if !c.isConstructor() {
 		panic(r.newTypeError("species is not a constructor"))
 	}
 	res := r.construct(c.obj(), []Value{Number(float64(n))}, nil)
-	if res.k != KindObject {
+	if !res.IsObject() {
 		panic(r.newTypeError("species constructor did not return an object"))
 	}
 	return res.obj()
@@ -118,7 +133,7 @@ func (r *Runtime) callbackArg(args []Value, name string) Value {
 }
 
 func relIndex(r *Runtime, v Value, length int64, def int64) int64 {
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		return def
 	}
 	rel := r.toIntegerOrInfinity(v)
@@ -143,13 +158,13 @@ func (r *Runtime) initArray() {
 		p := r.getPrototypeFromConstructor(nt, r.arrayProto)
 		if len(args) == 1 {
 			l := args[0]
-			if l.k != KindNumber {
+			if !l.IsNumber() {
 				a := r.arrayCreate(0, p)
 				a.arr = append(a.arr, l)
 				return objVal(a)
 			}
-			n := toUint32f(l.n)
-			if float64(n) != l.n {
+			n := toUint32f(l.num())
+			if float64(n) != l.num() {
 				panic(r.newRangeError("Invalid array length"))
 			}
 			return objVal(r.arrayCreate(int64(n), p))
@@ -167,9 +182,9 @@ func (r *Runtime) initArray() {
 	r.setOwn(r.global, atomArray, objVal(ctor), propHidden)
 	r.defineSpecies(ctor)
 
-	r.defineFunc(ctor, "isArray", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(ctor, "isArray", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(r.isArray(arg(args, 0)))
-	})
+	}), intrIsArray)
 	r.defineFunc(ctor, "of", 0, func(r *Runtime, this Value, args []Value) Value {
 		n := int64(len(args))
 		var a *Object
@@ -188,15 +203,15 @@ func (r *Runtime) initArray() {
 		items := arg(args, 0)
 		mapFn := arg(args, 1)
 		thisArg := arg(args, 2)
-		mapping := mapFn.k != KindUndefined
+		mapping := !mapFn.IsUndefined()
 		if mapping && !mapFn.isCallable() {
 			panic(r.newTypeError("Array.from: mapFn is not a function"))
 		}
-		if items.k == KindUndefined || items.k == KindNull {
+		if items.IsUndefined() || items.IsNull() {
 			panic(r.notIterable(items, ""))
 		}
 		using := r.getMethod(items, symIterator)
-		if using.k != KindUndefined {
+		if !using.IsUndefined() {
 			var a *Object
 			if this.isConstructor() {
 				a = r.construct(this.obj(), nil, nil).obj()
@@ -260,9 +275,9 @@ func (r *Runtime) initArray() {
 		items := append([]Value{objVal(o)}, args...)
 		for _, e := range items {
 			spreadable := false
-			if e.k == KindObject {
+			if e.IsObject() {
 				sv := r.get(e.obj(), symIsConcatSpreadable, e)
-				if sv.k != KindUndefined {
+				if !sv.IsUndefined() {
 					spreadable = toBoolean(sv)
 				} else {
 					spreadable = r.isArray(e)
@@ -274,7 +289,7 @@ func (r *Runtime) initArray() {
 				if n+l > 1<<53-1 {
 					panic(r.newTypeError("array too long"))
 				}
-				if eo.flags&objFastArray != 0 && eo.exotic == nil && a.flags&objFastArray != 0 && a.exotic == nil && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
+				if eo.flags&objFastArray != 0 && !eo.isExotic() && a.flags&objFastArray != 0 && !a.isExotic() && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
 					a.arr = append(a.arr, eo.arr...)
 					n += l
 					continue
@@ -435,7 +450,7 @@ func (r *Runtime) initArray() {
 				continue
 			}
 			el := r.getIdx(src, si)
-			if mapper.k != KindUndefined {
+			if !mapper.IsUndefined() {
 				el = r.call(mapper, thisArg, el, Number(float64(si)), objVal(src))
 			}
 			if depth > 0 && r.isArray(el) {
@@ -454,7 +469,7 @@ func (r *Runtime) initArray() {
 		o := r.toObject(this)
 		n := r.lengthOf(o)
 		depth := 1.0
-		if d := arg(args, 0); d.k != KindUndefined {
+		if d := arg(args, 0); !d.IsUndefined() {
 			depth = r.toIntegerOrInfinity(d)
 			if depth < 0 {
 				depth = 0
@@ -480,8 +495,12 @@ func (r *Runtime) initArray() {
 		}
 		k := relIndex(r, arg(args, 1), n, 0)
 		x := arg(args, 0)
+		nan := x.IsNumber() && x.num() != x.num()
 		for ; k < n; k++ {
-			if sameValueZero(r.getIdx(o, k), x) {
+			if !nan {
+				k = skipOthers(o, x, k, n)
+			}
+			if k < n && sameValueZero(r.getIdx(o, k), x) {
 				return True
 			}
 		}
@@ -496,7 +515,8 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 1), n, 0)
 		x := arg(args, 0)
 		for ; k < n; k++ {
-			if r.hasIdx(o, k) && strictEquals(r.getIdx(o, k), x) {
+			k = skipOthers(o, x, k, n)
+			if k < n && r.hasIdx(o, k) && strictEquals(r.getIdx(o, k), x) {
 				return Number(float64(k))
 			}
 		}
@@ -560,12 +580,12 @@ func (r *Runtime) initArray() {
 		}
 		return strVal(b.String())
 	})
-	r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
 			n := len(o.arr) - 1
 			v := o.arr[n]
-			if v.k != kindEmpty {
+			if !v.isEmpty() {
 				o.arr[n] = Undefined
 				o.arr = o.arr[:n]
 				return v
@@ -580,10 +600,10 @@ func (r *Runtime) initArray() {
 		r.deleteIdx(o, n-1)
 		r.setLength(o, n-1)
 		return v
-	})
+	}), intrPop)
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
 			o.arr = append(o.arr, args...)
 			return Number(float64(len(o.arr)))
 		}
@@ -636,7 +656,7 @@ func (r *Runtime) initArray() {
 	reduceFn("reduceRight", true)
 	r.defineFunc(proto, "reverse", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && !r.arrayHasHoles(o) {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && !r.arrayHasHoles(o) {
 			a := o.arr
 			for i, j := 0, len(a)-1; i < j; i, j = i+1, j-1 {
 				a[i], a[j] = a[j], a[i]
@@ -672,7 +692,7 @@ func (r *Runtime) initArray() {
 		o := r.toObject(this)
 		if len(o.arr) > 0 && movable(o) {
 			v := o.arr[0]
-			if v.k == kindEmpty {
+			if v.isEmpty() {
 				v = Undefined
 			}
 			o.arr[0] = Undefined
@@ -728,7 +748,7 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 0), n, 0)
 		final := relIndex(r, arg(args, 1), n, n)
 		count := max(final-k, 0)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.proto == r.arrayProto && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
 			vals := make([]Value, count)
 			copy(vals, o.arr[k:k+count])
 			return objVal(r.newArrayFrom(vals))
@@ -746,7 +766,7 @@ func (r *Runtime) initArray() {
 	})
 	r.defineFunc(proto, "sort", 1, func(r *Runtime, this Value, args []Value) Value {
 		cmp := arg(args, 0)
-		if cmp.k != KindUndefined && !cmp.isCallable() {
+		if !cmp.IsUndefined() && !cmp.isCallable() {
 			panic(r.newTypeError("The comparison function must be either a function or undefined: %s", r.noSideEffectsToString(cmp)))
 		}
 		o := r.toObject(this)
@@ -832,7 +852,7 @@ func (r *Runtime) initArray() {
 	})
 	r.defineFunc(proto, "toSorted", 1, func(r *Runtime, this Value, args []Value) Value {
 		cmp := arg(args, 0)
-		if cmp.k != KindUndefined && !cmp.isCallable() {
+		if !cmp.IsUndefined() && !cmp.isCallable() {
 			panic(r.newTypeError("The comparison function must be either a function or undefined: %s", r.noSideEffectsToString(cmp)))
 		}
 		o := r.toObject(this)
@@ -910,11 +930,11 @@ func (r *Runtime) initArray() {
 // a fast array that nothing keeps from changing, and its holes show no
 // element of a prototype.
 func movable(o *Object) bool {
-	if o.flags&objFastArray == 0 || o.class != classArray || o.exotic != nil || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
+	if o.flags&objFastArray == 0 || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
 		return false
 	}
 	for p := o.proto; p != nil; p = p.proto {
-		if p.exotic != nil || len(p.arr) > 0 || p.shape.hasIndex {
+		if p.isExotic() || len(p.arr) > 0 || p.shape.hasIndex {
 			return false
 		}
 	}
@@ -956,7 +976,7 @@ func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 		return false
 	}
 	i := r.arrayProto.shape.find(atomConstructor)
-	if i < 0 || r.arrayProto.slots[i].k != KindObject || r.arrayProto.slots[i].obj() != r.arrayCtor {
+	if i < 0 || !r.arrayProto.slots[i].IsObject() || r.arrayProto.slots[i].obj() != r.arrayCtor {
 		return false
 	}
 	j := r.arrayCtor.shape.find(symSpecies)
@@ -968,7 +988,7 @@ func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 
 func (r *Runtime) arrayHasHoles(o *Object) bool {
 	for _, v := range o.arr {
-		if v.k == kindEmpty {
+		if v.isEmpty() {
 			return true
 		}
 	}
@@ -995,7 +1015,7 @@ func (r *Runtime) sortIndexedProperties(o *Object, n int64, cmp Value, skipHoles
 	var defined []Value
 	undef := 0
 	for _, v := range vals {
-		if v.k == KindUndefined {
+		if v.IsUndefined() {
 			undef++
 		} else {
 			defined = append(defined, v)
@@ -1011,19 +1031,19 @@ func (r *Runtime) sortIndexedProperties(o *Object, n int64, cmp Value, skipHoles
 // sortValues sorts with SortCompare (stable merge sort).
 func (r *Runtime) sortValues(vals []Value, cmp Value) {
 	less := func(a, b Value) bool {
-		if cmp.k != KindUndefined {
+		if !cmp.IsUndefined() {
 			v := r.toNumber(r.call(cmp, Undefined, a, b))
 			return v < 0
 		}
-		if a.k == KindNumber && b.k == KindNumber {
+		if a.IsNumber() && b.IsNumber() {
 			// compare as strings
-			if a.n == b.n {
+			if a.num() == b.num() {
 				return false
 			}
 		}
 		return r.toString(a).Compare(r.toString(b)) < 0
 	}
-	if cmp.k == KindUndefined {
+	if cmp.IsUndefined() {
 		// precompute strings
 		type pair struct {
 			s *String
@@ -1114,7 +1134,7 @@ func (r *Runtime) leaveJoin(o *Object) {
 func (r *Runtime) arrayJoin(o *Object, sepv Value) *String {
 	n := r.lengthOf(o)
 	sep := asciiString(",")
-	if sepv.k != KindUndefined {
+	if !sepv.IsUndefined() {
 		sep = r.toString(sepv)
 	}
 	if r.enterJoin(o) {

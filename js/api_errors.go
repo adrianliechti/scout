@@ -116,7 +116,7 @@ func (r *Runtime) exceptionFromGo(err error) any {
 		return &Exception{r: r, val: t.JSValue((*Realm)(r.realm)), goErr: err}
 	}
 	o := r.newError(errError, err.Error())
-	o.internal = &goErrorData{err}
+	o.extend().internal = &goErrorData{err}
 	return &Exception{r: r, val: objVal(o), goErr: err}
 }
 
@@ -126,8 +126,8 @@ func (e *Exception) Unwrap() error {
 	if e.goErr != nil {
 		return e.goErr
 	}
-	if e.val.k == KindObject {
-		if d, ok := e.val.obj().internal.(*goErrorData); ok {
+	if e.val.IsObject() {
+		if d, ok := e.val.obj().internal().(*goErrorData); ok {
 			return d.err
 		}
 	}

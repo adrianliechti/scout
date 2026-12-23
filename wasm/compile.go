@@ -24,7 +24,6 @@ const (
 // An opnd is an entry of the operand stack at compile time.
 type opnd struct {
 	t    ValType // 0: unknown, under an unreachable instruction
-	pt   ValType // the type the value was made as, before reinterpretations
 	k    uint8
 	home uint32 // the slot of its position on the stack
 	src  uint32
@@ -67,8 +66,9 @@ type ctrl struct {
 	elseAt          int // if: the jump to the else part, -1 if none
 	handler         int // the handler of the code directly in it
 	try             int // cTry, cCatch: its handler
-	hidden          int // cCatch: its hidden slot
+	hidden          int // cCatch: its hidden slot, -1 until a rethrow needs it
 	catchAll        bool
+	set             int // how many of compiler.set there were before it
 }
 
 func (f *ctrl) labelTypes() []ValType {
@@ -93,8 +93,11 @@ type compiler struct {
 	ctrls   []ctrl
 	code    []instr
 	prod    int // the last instruction, if it put a value on the stack's top
+	bound   int // the last target of branches (bind)
 	hidden  int
-	retFix  []fixup // catch clauses that return from the function
+	retFix  []fixup  // catch clauses that return from the function
+	unset   []bool   // the locals without a default value that have none yet; nil if there are none
+	set     []uint32 // those that code of the open blocks set, in order
 	err     error
 }
 
@@ -102,18 +105,28 @@ func (m *Module) compileFunc(i int, refs []bool) (*funcCode, error) {
 	body := m.codes[i]
 	fidx := uint32(m.importedFuncs + i)
 	ft := m.funcType(fidx)
-	c := &compiler{m: m, refs: refs, d: decoder{b: body.body}, off: body.offset, prod: -1}
-	c.fn = &funcCode{typ: ft, typeID: m.typeIDs[m.funcs[fidx]], index: fidx, code: i}
+	c := &compiler{m: m, refs: refs, d: decoder{b: body.body, types: m.types}, off: body.offset, prod: -1}
+	c.fn = &funcCode{typ: ft, index: fidx, code: i}
 	c.locals = append(append([]ValType{}, ft.Params...), body.locals...)
 	c.localAt = make([]uint32, len(c.locals))
 	slot := uint32(0)
 	for j, t := range c.locals {
 		c.localAt[j] = slot
-		c.mark(slot, t)
 		slot += uint32(t.slots())
 		if j == len(ft.Params)-1 {
 			c.fn.paramSlots = int(slot)
 		}
+		if j >= len(ft.Params) && !defaultable(t) {
+			if c.unset == nil {
+				c.unset = make([]bool, len(c.locals))
+			}
+			c.unset[j] = true
+		}
+	}
+	c.fn.zero = ^uint32(0)
+	if len(m.mems) > 0 {
+		c.fn.zero = slot
+		slot++
 	}
 	c.base = slot
 	c.fn.localSlots = int(slot)
@@ -138,6 +151,7 @@ func (m *Module) compileFunc(i int, refs []bool) (*funcCode, error) {
 	if len(c.retFix) > 0 {
 		pc := len(c.code)
 		c.code = append(c.code, instr{op: opReturn, b: c.base})
+		c.maxSh = max(c.maxSh, uint32(c.fn.resultSlots))
 		for _, fx := range c.retFix {
 			c.fn.handlers[fx.i].catches[fx.j].target = pc
 		}
@@ -180,7 +194,8 @@ func (c *compiler) emitProd(in instr) {
 // bind makes the next instruction a target of branches.
 func (c *compiler) bind() int {
 	c.prod = -1
-	return len(c.code)
+	c.bound = len(c.code)
+	return c.bound
 }
 
 func (c *compiler) setUnreachable() {
@@ -194,33 +209,8 @@ func (c *compiler) setUnreachable() {
 // ---------------------------------------------------------------------------
 // The operand stack
 
-// mark records that slot s holds values of type t (funcCode.classes).
-func (c *compiler) mark(s uint32, t ValType) {
-	cl := uint8(clInt)
-	switch t {
-	case 0:
-		return
-	case F32:
-		cl = clF32
-	case F64:
-		cl = clF64
-	case V128:
-		cl = clVec
-	}
-	for i := range uint32(t.slots()) {
-		for int(s+i) >= len(c.fn.classes) {
-			c.fn.classes = append(c.fn.classes, 0)
-		}
-		c.fn.classes[s+i] |= cl
-	}
-}
-
 func (c *compiler) pushOp(e opnd) opnd {
-	if e.pt == 0 {
-		e.pt = e.t
-	}
 	e.home = c.base + c.sh
-	c.mark(e.home, e.t)
 	c.stack = append(c.stack, e)
 	n := uint32(1)
 	if e.t == V128 {
@@ -231,6 +221,34 @@ func (c *compiler) pushOp(e opnd) opnd {
 		c.maxSh = c.sh
 	}
 	return e
+}
+
+// invert makes the comparison of integers that computed the stack's top, if
+// it was the last instruction, its opposite: i32.eqz of it.
+func (c *compiler) invert() bool {
+	n := len(c.stack)
+	if n <= c.top().height || c.stack[n-1].t != I32 || c.stack[n-1].k != kSlot || c.prod < 0 || c.prod != len(c.code)-1 || c.code[c.prod].a != c.stack[n-1].home {
+		return false
+	}
+	p := &c.code[c.prod]
+	base := p.op & 0xff00
+	switch k := p.op & 0xff; {
+	case base != opNum && base != opImm:
+		return false
+	case k >= 0x46 && k <= 0x4f:
+		p.op = base + 0x46 + invertCmp[k-0x46]
+	case k >= 0x51 && k <= 0x5a:
+		p.op = base + 0x51 + invertCmp[k-0x51]
+	default:
+		return false
+	}
+	return true
+}
+
+// constTop says whether the stack's top is a constant.
+func (c *compiler) constTop() bool {
+	n := len(c.stack)
+	return n > c.top().height && c.stack[n-1].k == kConst
 }
 
 func (c *compiler) push(t ValType) opnd { return c.pushOp(opnd{t: t, k: kSlot}) }
@@ -248,7 +266,7 @@ func (c *compiler) pop(want ValType) opnd {
 		return opnd{t: want, k: kSlot, home: c.base + c.sh}
 	}
 	e := c.stack[len(c.stack)-1]
-	if want != 0 && e.t != 0 && e.t != want {
+	if want != 0 && e.t != 0 && e.t != want && !matches(e.t, want) {
 		c.fail("type mismatch: expected %s, found %s", want, e.t)
 	}
 	c.stack = c.stack[:len(c.stack)-1]
@@ -315,6 +333,35 @@ func (c *compiler) moveTo(dst uint32, e opnd) {
 	}
 }
 
+// settleBefore is settle ahead of the last instruction, if that computed a
+// condition from above the entry, so that it can become part of the jump
+// (condJump).
+func (c *compiler) settleBefore(i int) {
+	prod := c.prod
+	if c.stack[i].k == kSlot || prod < 0 || prod != len(c.code)-1 || c.code[prod].a < c.base+c.sh {
+		c.settle(i)
+		return
+	}
+	last := c.code[prod]
+	c.code = c.code[:prod]
+	c.settle(i)
+	c.prod = c.emit(last)
+}
+
+// useBefore is use of an operand below cond, ahead of the instruction that
+// computed cond if it is the last, so that the two stay together.
+func (c *compiler) useBefore(e opnd, cond *opnd) uint32 {
+	prod := c.prod
+	if e.k != kConst || cond.k != kSlot || prod < 0 || prod != len(c.code)-1 || c.code[prod].a != cond.home || cond.home == e.home {
+		return c.use(e)
+	}
+	last := c.code[prod]
+	c.code = c.code[:prod]
+	s := c.use(e)
+	c.prod = c.emit(last)
+	return s
+}
+
 // settle puts entry i of the stack in its slot.
 func (c *compiler) settle(i int) {
 	e := &c.stack[i]
@@ -359,7 +406,6 @@ func (c *compiler) place(vals []opnd) uint32 {
 func (c *compiler) transfer(f *ctrl, vals []opnd) {
 	dst := f.slot
 	for _, v := range vals {
-		c.mark(dst, v.t)
 		c.moveTo(dst, v)
 		dst += uint32(v.t.slots())
 	}
@@ -375,20 +421,19 @@ func (c *compiler) blockType() (params, results []ValType) {
 		c.fail("unexpected end")
 		return
 	}
-	switch b := c.d.b[c.d.p]; ValType(b) {
-	case 0x40:
+	switch b := c.d.b[c.d.p]; {
+	case b == 0x40:
 		c.d.p++
 		return nil, nil
-	case I32, I64, F32, F64, V128, FuncRef, ExternRef, ExnRef:
-		c.d.p++
-		return nil, []ValType{ValType(b)}
+	case b > 0x40 && b < 0x80: // a value type
+		return nil, []ValType{c.d.valType()}
 	}
 	idx := c.d.sleb(33)
-	if idx < 0 || idx >= int64(len(c.m.types)) {
+	if idx < 0 || idx >= int64(len(c.m.types)) || c.m.types[idx].kind != defFunc {
 		c.fail("unknown type %d", idx)
 		return
 	}
-	t := c.m.types[idx]
+	t := &c.m.types[idx].fn
 	return t.Params, t.Results
 }
 
@@ -436,7 +481,7 @@ func (c *compiler) table(x uint32) *TableType {
 		c.fail("unknown table %d", x)
 		return &TableType{Elem: FuncRef}
 	}
-	return &c.m.tables[x]
+	return &c.m.tables[x].TableType
 }
 
 func (c *compiler) needDataCount(x uint32) {
@@ -461,7 +506,8 @@ func (c *compiler) enter(kind uint8, params, results []ValType) *ctrl {
 	}
 	height := len(c.stack)
 	slot := c.base + c.sh
-	for _, v := range vals {
+	for i, v := range vals {
+		v.t = params[i]
 		c.pushOp(v)
 	}
 	for i := height; i < len(c.stack); i++ {
@@ -469,7 +515,7 @@ func (c *compiler) enter(kind uint8, params, results []ValType) *ctrl {
 	}
 	outer := c.top()
 	c.ctrls = append(c.ctrls, ctrl{kind: kind, params: params, results: results, height: height, slot: slot,
-		dead: outer.unreachable || outer.dead, elseAt: -1, handler: outer.handler, try: -1, hidden: -1})
+		dead: outer.unreachable || outer.dead, elseAt: -1, handler: outer.handler, try: -1, hidden: -1, set: len(c.set)})
 	return c.top()
 }
 
@@ -477,6 +523,10 @@ func (c *compiler) enter(kind uint8, params, results []ValType) *ctrl {
 // slots, which are those of the block's results.
 func (c *compiler) endBody() {
 	f := c.top()
+	for _, x := range c.set[f.set:] {
+		c.unset[x] = true // what the body set, other ways out of the block may not have
+	}
+	c.set = c.set[:f.set]
 	vals := c.popVals(f.results)
 	if len(c.stack) != f.height {
 		c.fail("type mismatch: values remaining on stack at end of block")
@@ -527,41 +577,96 @@ func (c *compiler) leave() {
 	}
 }
 
-// condJump pops nothing: it emits a jump, to be fixed, taken when cond is
-// not zero, or with invert when it is.
+// invertCmp is the opposite of each comparison (intOps).
 var invertCmp = [10]uint16{1, 0, 8, 9, 6, 7, 4, 5, 2, 3}
 
+// testOp is the fused test and branch for in, an i32.and, or 0.
+func testOp(in *instr) uint16 {
+	switch in.op {
+	case opNum + 0x71:
+		return opBrTest
+	case opImm + 0x71:
+		return opBrTest + tstImm
+	case opNum + 0x83:
+		return opBrTest + tst64
+	case opImm + 0x83:
+		if int64(in.imm) == int64(int32(in.imm)) {
+			return opBrTest + tst64 + tstImm
+		}
+	}
+	return 0
+}
+
+// zeroTest removes the last instruction, an eqz, if it is of an and that a
+// test can stand for.
+func (c *compiler) zeroTest() bool {
+	n := len(c.code) - 2
+	if n < 0 || c.bound > n {
+		return false
+	}
+	and, eqz := &c.code[n], &c.code[n+1]
+	if and.a != eqz.b || eqz.a != eqz.b || testOp(and) == 0 {
+		return false
+	}
+	c.code = c.code[:n+1]
+	return true
+}
+
+// test makes the last instruction, an and, the fused test op.
+func (c *compiler) test(op uint16, invert bool) int {
+	p := &c.code[len(c.code)-1]
+	p.op = op
+	if op&tstImm != 0 {
+		p.c = uint32(p.imm)
+	}
+	if invert {
+		p.op |= tstZero
+	}
+	return len(c.code) - 1
+}
+
+// condJump pops nothing: it emits a jump, to be fixed, taken when cond is
+// not zero, or with invert when it is. The instruction that computed cond,
+// if it is the last, becomes part of the jump.
 func (c *compiler) condJump(cond opnd, invert bool) int {
 	if cond.k == kSlot && c.prod >= 0 && c.prod == len(c.code)-1 && c.code[c.prod].a == cond.home {
 		p := &c.code[c.prod]
 		c.prod = -1
-		switch {
-		case p.op == opNum+0x45: // i32.eqz
-			p.op = opBrIfNot
+		pick := func(op, inverted uint16) int {
+			p.op = op
 			if invert {
-				p.op = opBrIf
+				p.op = inverted
 			}
 			return len(c.code) - 1
-		case p.op == opNum+0x50: // i64.eqz
-			p.op = opBrIfZero64
-			if invert {
-				p.op = opBrIfNonZero64
+		}
+		compare := func(base, k uint16) int { return pick(base+k, base+invertCmp[k]) }
+		if t := testOp(p); t != 0 {
+			return c.test(t, invert)
+		}
+		switch op := p.op; {
+		case op == opNum+0x45: // i32.eqz
+			if c.zeroTest() {
+				return c.test(testOp(&c.code[len(c.code)-1]), !invert)
 			}
-			return len(c.code) - 1
-		case p.op >= opNum+0x46 && p.op <= opNum+0x4f:
-			k := p.op - (opNum + 0x46)
-			if invert {
-				k = invertCmp[k]
+			return pick(opBrIfNot, opBrIf)
+		case op == opNum+0x50, op == opRefIsNull: // i64.eqz
+			if op != opRefIsNull && c.zeroTest() {
+				return c.test(testOp(&c.code[len(c.code)-1]), !invert)
 			}
-			p.op = opBrCmp + k
-			return len(c.code) - 1
-		case p.op >= opImm+0x46 && p.op <= opImm+0x4f:
-			k := p.op - (opImm + 0x46)
-			if invert {
-				k = invertCmp[k]
-			}
-			p.op, p.c = opBrCmpI+k, uint32(p.imm)
-			return len(c.code) - 1
+			return pick(opBrIfZero64, opBrIfNonZero64)
+		case op >= opNum+0x46 && op <= opNum+0x4f:
+			return compare(opBrCmp, op-(opNum+0x46))
+		case op >= opImm+0x46 && op <= opImm+0x4f:
+			p.c = uint32(p.imm)
+			return compare(opBrCmpI, op-(opImm+0x46))
+		case op >= opNum+0x51 && op <= opNum+0x5a:
+			return compare(opBrCmp64, op-(opNum+0x51))
+		case op >= opImm+0x51 && op <= opImm+0x5a && int64(p.imm) == int64(int32(p.imm)):
+			p.c = uint32(p.imm)
+			return compare(opBrCmp64I, op-(opImm+0x51))
+		case op == opRefTest && !deepCast(ValType(p.imm)):
+			p.c = uint32(p.imm)
+			return pick(opBrOnCast, opBrOnCastFail)
 		}
 	}
 	s := c.use(cond)
@@ -593,23 +698,32 @@ func (c *compiler) br(l uint32) {
 
 func (c *compiler) brIf(l uint32) {
 	cond := c.pop(I32)
+	c.branchIf(l, func(invert bool) int { return c.condJump(cond, invert) })
+}
+
+// branchIf branches to label l, with its values from the stack, where they
+// stay, by the jump that jump emits: one that is taken if the branch is, or
+// with invert if it is not.
+func (c *compiler) branchIf(l uint32, jump func(invert bool) int) {
 	f := c.label(l)
 	if f == nil {
 		return
 	}
-	vals := c.popVals(f.labelTypes())
-	for _, v := range vals {
+	types := f.labelTypes()
+	vals := c.popVals(types)
+	for i, v := range vals {
+		v.t = types[i]
 		c.pushOp(v)
 	}
 	n := len(vals)
 	if f.kind != cFunc && (n == 0 || c.stack[len(c.stack)-n].home == f.slot) {
 		for i := len(c.stack) - n; i < len(c.stack); i++ {
-			c.settle(i)
+			c.settleBefore(i)
 		}
-		c.fixTo(f, c.condJump(cond, false))
+		c.fixTo(f, jump(false))
 		return
 	}
-	skip := c.condJump(cond, true)
+	skip := jump(true)
 	vals = append(vals[:0], c.stack[len(c.stack)-n:]...)
 	if f.kind == cFunc {
 		c.ret(vals)
@@ -656,7 +770,7 @@ func (c *compiler) brTable() {
 				}
 				continue
 			}
-			if e := c.stack[j].t; e != 0 && e != ty {
+			if e := c.stack[j].t; e != 0 && !matches(e, ty) {
 				c.fail("type mismatch: br_table expected %s, found %s", ty, e)
 			}
 		}
@@ -715,9 +829,12 @@ func (c *compiler) setLocal(x uint32, tee bool) {
 	t := c.locals[x]
 	slot := c.localAt[x]
 	e := c.pop(t)
+	if c.unset != nil && c.unset[x] {
+		c.unset[x] = false
+		c.set = append(c.set, x)
+	}
 	if e.k == kSlot && c.prod >= 0 && c.prod == len(c.code)-1 && c.code[c.prod].a == e.home && !c.hasLocal(slot) {
 		c.code[c.prod].a = slot
-		c.mark(slot, e.pt) // what the instruction writes there
 		c.prod = -1
 	} else {
 		c.settleLocal(slot)
@@ -725,6 +842,7 @@ func (c *compiler) setLocal(x uint32, tee bool) {
 	}
 	if tee {
 		if e.k == kConst {
+			e.t = t
 			c.pushOp(e)
 		} else {
 			c.pushOp(opnd{t: t, k: kLocal, src: slot})
@@ -741,7 +859,7 @@ func (c *compiler) call(t *FuncType, op uint16, imm uint64, idx *opnd, table uin
 	vals := c.popVals(t.Params)
 	a := c.place(vals)
 	c.emit(instr{op: op, a: a, b: is, c: table, imm: imm})
-	if op == opReturnCall || op == opReturnCallIndirect {
+	if op == opReturnCall || op == opReturnCallIndirect || op == opReturnCallRef {
 		c.setUnreachable()
 		return
 	}
@@ -751,21 +869,9 @@ func (c *compiler) call(t *FuncType, op uint16, imm uint64, idx *opnd, table uin
 }
 
 func (c *compiler) tailCallType(t *FuncType) {
-	if !equalTypes(t.Results, c.fn.typ.Results) {
+	if !matchAll(t.Results, c.fn.typ.Results) {
 		c.fail("type mismatch: tail call's results differ from the function's")
 	}
-}
-
-func equalTypes(a, b []ValType) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func (c *compiler) unary(op uint16, in, out ValType) {
@@ -870,15 +976,15 @@ func (c *compiler) instr(op byte) {
 	case op >= 0x45 && op <= 0xc4:
 		sig := numSig[op]
 		switch {
-		case op == 0xad || op >= 0xbc && op <= 0xbf:
-			// i64.extend_i32_u and the reinterpretations change nothing
-			// of the bits: an i32 is kept zero-extended
+		case op == 0xad || op >= 0xbc && op <= 0xbf && c.constTop():
+			// i64.extend_i32_u changes nothing of the bits, as an i32 is
+			// kept zero-extended, nor does the reinterpretation of a
+			// constant; that of another value is a copy, which may be from
+			// one kind of register to another
 			e := c.pop(sig.in1)
 			e.t = sig.out
-			if e.k == kLocal {
-				c.mark(e.src, e.t) // read as the other type
-			}
 			c.pushOp(e)
+		case op == 0x45 && c.invert():
 		case op == 0xa7:
 			c.unary(opWrap, I64, I32)
 		case sig.in2 == 0:
@@ -890,14 +996,13 @@ func (c *compiler) instr(op byte) {
 	case op >= 0x28 && op <= 0x35:
 		mo := memOps[op-0x28]
 		off := c.memarg(mo.align, false)
-		c.unaryImm(opNum+uint16(op), I32, mo.t, off)
+		c.load(opNum+uint16(op), mo.t, off)
 		return
 	case op >= 0x36 && op <= 0x3e:
 		mo := memOps[op-0x28]
 		off := c.memarg(mo.align, false)
 		v := c.pop(mo.t)
-		x := c.pop(I32)
-		sx := c.use(x)
+		sx, off := c.address(off)
 		c.emit(instr{op: opNum + uint16(op), b: sx, c: c.use(v), imm: off})
 		return
 	}
@@ -969,7 +1074,7 @@ func (c *compiler) instr(op byte) {
 				c.fail("unknown tag %d", x)
 				return
 			}
-			tag, params = int(x), c.m.types[c.m.tags[x]].Params
+			tag, params = int(x), c.m.tagType(int(x)).Params
 		}
 		if f.catchAll {
 			c.fail("catch after catch_all")
@@ -981,11 +1086,6 @@ func (c *compiler) instr(op byte) {
 		h := &c.fn.handlers[f.try]
 		if f.kind == cTry {
 			h.end = len(c.code)
-		}
-		if f.hidden < 0 {
-			f.hidden = c.hidden
-			c.hidden++
-			h.hidden = f.hidden
 		}
 		h.catches = append(h.catches, catchClause{tag: tag, target: c.bind(), dst: f.slot})
 		f.kind = cCatch
@@ -1020,6 +1120,11 @@ func (c *compiler) instr(op byte) {
 			c.fail("rethrow does not refer to a catch block")
 			return
 		}
+		if f.hidden < 0 {
+			f.hidden = c.hidden
+			c.hidden++
+			c.fn.handlers[f.try].hidden = f.hidden
+		}
 		c.emit(instr{op: opRethrow, imm: uint64(f.hidden)})
 		c.setUnreachable()
 	case 0x08: // throw
@@ -1028,7 +1133,7 @@ func (c *compiler) instr(op byte) {
 			c.fail("unknown tag %d", x)
 			return
 		}
-		vals := c.popVals(c.m.types[c.m.tags[x]].Params)
+		vals := c.popVals(c.m.tagType(int(x)).Params)
 		c.emit(instr{op: opThrow, a: c.place(vals), imm: uint64(x)})
 		c.setUnreachable()
 	case 0x0a: // throw_ref
@@ -1041,7 +1146,7 @@ func (c *compiler) instr(op byte) {
 		f := c.top()
 		switch f.kind {
 		case cIf:
-			if !equalTypes(f.params, f.results) {
+			if !matchAll(f.params, f.results) {
 				c.fail("type mismatch: if without else must have equal parameters and results")
 				return
 			}
@@ -1089,22 +1194,33 @@ func (c *compiler) instr(op byte) {
 	case 0x11, 0x13: // call_indirect, return_call_indirect
 		ti := c.u32()
 		table := c.u32()
-		if int(ti) >= len(c.m.types) {
-			c.fail("unknown type %d", ti)
+		t := c.funcType(ti)
+		if t == nil {
 			return
 		}
-		if tt := c.table(table); tt.Elem != FuncRef {
+		if tt := c.table(table); !matches(tt.Elem, FuncRef) {
 			c.fail("type mismatch: call_indirect on a table of %s", tt.Elem)
 			return
 		}
-		t := &c.m.types[ti]
 		o := opCallIndirect
 		if op == 0x13 {
-			c.tailCallType(t)
+			c.tailCallType(&t.fn)
 			o = opReturnCallIndirect
 		}
 		idx := c.pop(I32)
-		c.call(t, o, uint64(c.m.typeIDs[ti]), &idx, table)
+		c.call(&t.fn, o, uint64(t.id), &idx, table)
+	case 0x14, 0x15: // call_ref, return_call_ref
+		t := c.funcType(c.u32())
+		if t == nil {
+			return
+		}
+		o := opCallRef
+		if op == 0x15 {
+			c.tailCallType(&t.fn)
+			o = opReturnCallRef
+		}
+		f := c.pop(t.ref(true))
+		c.call(&t.fn, o, uint64(t.id), &f, 0)
 	case 0x1a: // drop
 		c.pop(0)
 	case 0x1b, 0x1c: // select
@@ -1120,6 +1236,10 @@ func (c *compiler) instr(op byte) {
 		y := c.pop(t)
 		x := c.pop(t)
 		if op == 0x1b {
+			if x.t.IsRef() || y.t.IsRef() {
+				c.fail("type mismatch: select without a type on references")
+				return
+			}
 			if x.t != 0 && y.t != 0 && x.t != y.t {
 				c.fail("type mismatch: select of %s and %s", x.t, y.t)
 				return
@@ -1128,12 +1248,8 @@ func (c *compiler) instr(op byte) {
 			if t == 0 {
 				t = y.t
 			}
-			if t.IsRef() {
-				c.fail("type mismatch: select without a type on references")
-				return
-			}
 		}
-		sx, sy := c.use(x), c.use(y)
+		sx, sy := c.useBefore(x, &cond), c.useBefore(y, &cond)
 		sc := c.use(cond)
 		r := c.push(t)
 		o := opSelect
@@ -1143,6 +1259,10 @@ func (c *compiler) instr(op byte) {
 		c.emitProd(instr{op: o, a: r.home, b: sx, c: sy, imm: uint64(sc)})
 	case 0x20: // local.get
 		if x, ok := c.localIdx(); ok {
+			if c.unset != nil && c.unset[x] {
+				c.fail("uninitialized non-defaultable local: %d", x)
+				return
+			}
 			c.pushOp(opnd{t: c.locals[x], k: kLocal, src: c.localAt[x]})
 		}
 	case 0x21, 0x22: // local.set, local.tee
@@ -1210,15 +1330,10 @@ func (c *compiler) instr(op byte) {
 			c.pushOp(opnd{t: F64, k: kConst, c: binary.LittleEndian.Uint64(b)})
 		}
 	case 0xd0: // ref.null
-		t := c.d.refType()
+		t := c.d.heapType()
 		c.pushOp(opnd{t: t, k: kConst})
 	case 0xd1: // ref.is_null
-		e := c.pop(0)
-		if e.t != 0 && !e.t.IsRef() {
-			c.fail("type mismatch: ref.is_null of %s", e.t)
-			return
-		}
-		s := c.use(e)
+		s := c.use(c.popRef())
 		r := c.push(I32)
 		c.emitProd(instr{op: opRefIsNull, a: r.home, b: s})
 	case 0xd2: // ref.func
@@ -1231,8 +1346,35 @@ func (c *compiler) instr(op byte) {
 			c.fail("undeclared function reference")
 			return
 		}
-		r := c.push(FuncRef)
+		r := c.push(c.m.types[c.m.funcs[x]].ref(false))
 		c.emitProd(instr{op: opRefFunc, a: r.home, imm: uint64(x)})
+	case 0xd3: // ref.eq
+		c.binary(0x51, EqRef, I32)
+	case 0xd4: // ref.as_non_null
+		e := c.popRef()
+		c.checkNull(e)
+		e.t = e.t.NonNull()
+		c.pushOp(e)
+	case 0xd5: // br_on_null
+		l := c.u32()
+		e := c.popRef()
+		c.branchIf(l, func(invert bool) int { return c.nullJump(e, !invert) })
+		e.t = e.t.NonNull()
+		c.pushOp(e)
+	case 0xd6: // br_on_non_null
+		l := c.u32()
+		e := c.popRef()
+		t := e.t
+		e.t = e.t.NonNull()
+		c.pushOp(e)
+		c.branchIf(l, func(invert bool) int {
+			e := c.stack[len(c.stack)-1]
+			e.t = t
+			return c.nullJump(e, invert)
+		})
+		c.pop(0)
+	case 0xfb:
+		c.prefixFB(c.u32())
 	case 0xfc:
 		c.prefixFC(c.u32())
 	case 0xfd:
@@ -1243,6 +1385,23 @@ func (c *compiler) instr(op byte) {
 		c.d.p--
 		c.fail("invalid opcode 0x%x", op)
 	}
+}
+
+// address pops the address of an access and gives its slot and the offset:
+// one that is constant is all in the offset.
+func (c *compiler) address(off uint64) (slot uint32, offset uint64) {
+	x := c.pop(I32)
+	if x.k == kConst {
+		return c.fn.zero, off + uint64(uint32(x.c))
+	}
+	return c.use(x), off
+}
+
+// load emits a load of a value of type t.
+func (c *compiler) load(op uint16, t ValType, off uint64) {
+	s, off := c.address(off)
+	r := c.push(t)
+	c.emitProd(instr{op: op, a: r.home, b: s, imm: off})
 }
 
 func (c *compiler) unaryImm(op uint16, in, out ValType, imm uint64) {
@@ -1291,12 +1450,12 @@ func (c *compiler) tryTable() {
 		}
 		var want []ValType
 		if cl.tag >= 0 {
-			want = append(want, c.m.types[c.m.tags[cl.tag]].Params...)
+			want = append(want, c.m.tagType(cl.tag).Params...)
 		}
 		if cl.kind == 1 || cl.kind == 3 {
-			want = append(want, ExnRef)
+			want = append(want, ExnRef.NonNull())
 		}
-		if !equalTypes(want, f.labelTypes()) {
+		if !matchAll(want, f.labelTypes()) {
 			c.fail("type mismatch: catch's values do not match its label")
 			return
 		}
@@ -1359,7 +1518,7 @@ func (c *compiler) prefixFC(sub uint32) {
 			c.fail("unknown element segment %d", e)
 			return
 		}
-		if t := c.table(x); t.Elem != c.m.elems[e].typ {
+		if t := c.table(x); !matches(c.m.elems[e].typ, t.Elem) {
 			c.fail("type mismatch: element segment of %s in a table of %s", c.m.elems[e].typ, t.Elem)
 			return
 		}
@@ -1374,7 +1533,7 @@ func (c *compiler) prefixFC(sub uint32) {
 	case 14: // table.copy
 		dst, src := c.u32(), c.u32()
 		td, ts := c.table(dst), c.table(src)
-		if td.Elem != ts.Elem {
+		if !matches(ts.Elem, td.Elem) {
 			c.fail("type mismatch: table.copy from %s to %s", ts.Elem, td.Elem)
 			return
 		}

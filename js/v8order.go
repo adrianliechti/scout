@@ -127,7 +127,7 @@ func (r *Runtime) ownDataObject(o *Object, key Atom) *Object {
 	if i < 0 || o.shape.entries[i].flags&propAccessor != 0 {
 		return nil
 	}
-	if v := o.slots[i]; v.k == KindObject {
+	if v := o.slots[i]; v.IsObject() {
 		return v.obj()
 	}
 	return nil

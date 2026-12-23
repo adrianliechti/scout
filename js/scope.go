@@ -25,6 +25,16 @@ const (
 	vkUsing
 )
 
+// isLexical reports whether let, const and the like make such variables, so
+// that no var may have the name.
+func (k varKind) isLexical() bool {
+	switch k {
+	case vkLet, vkConst, vkUsing, vkClass, vkClassName:
+		return true
+	}
+	return false
+}
+
 type scopeKind uint8
 
 const (
@@ -61,6 +71,9 @@ type variable struct {
 	inVarScope bool
 	// allocated reports whether storage has been assigned.
 	allocated bool
+	// outer is the parameter (or arguments) that gives a variable of the
+	// body's own scope its first value.
+	outer *variable
 	// module export cell index for module top-level variables (-1)
 	modCell int
 }
@@ -158,9 +171,31 @@ type resolver struct {
 	refs      []*refChunk // the last one filled up to nrefs
 	nrefs     int
 	private   []privateRef
-	argCounts []argCountRef
+	argReads  []argRead
 	evalSites []evalSite
 	heritage  []*scope // class scopes whose heritage is being walked
+}
+
+// mapsArguments reports whether the arguments object of the function shares
+// its elements with the parameters.
+func (fs *funcState) mapsArguments() bool { return !fs.strict && fs.f.SimpleParams }
+
+// paramsInRegisters reports whether each parameter of the function whose
+// scope s is, and whose parameters are simple, has the register of its
+// argument: no closure captured it, and no other has its name.
+func (s *scope) paramsInRegisters() bool {
+	names := map[string]bool{}
+	for _, p := range s.fn.f.Params {
+		id, ok := p.(*parser.Identifier)
+		if !ok || names[id.Name] {
+			return false
+		}
+		names[id.Name] = true
+		if v := s.vars[id.Name]; v == nil || v.kind != vkParam || v.captured {
+			return false
+		}
+	}
+	return true
 }
 
 // scopeOf returns the scope created for an AST node.
@@ -179,32 +214,36 @@ func (rs *resolver) addRef(name string, sc *scope) {
 	rs.nrefs++
 }
 
-// An argCountRef is where arguments.length is read.
-type argCountRef struct {
+// An argRead is where arguments.length or arguments[i] is read.
+type argRead struct {
 	n  *parser.MemberExpr
 	sc *scope
 }
 
-// isArgCount reports whether n is arguments.length.
-func isArgCount(n *parser.MemberExpr) bool {
+// isArgRead reports whether n is arguments.length or arguments[i].
+func isArgRead(n *parser.MemberExpr) bool {
 	id, ok := n.Obj.(*parser.Identifier)
-	return ok && id.Name == "arguments" && n.Name == "length" && !n.Computed && !n.Private && !n.Optional
+	return ok && id.Name == "arguments" && (n.Computed || n.Name == "length" && !n.Private) && !n.Optional
 }
 
 // walkRef is walkExpr for a member that isn't, or not only, read.
 func (rs *resolver) walkRef(e parser.Expr, sc *scope) {
-	if n, ok := e.(*parser.MemberExpr); ok && isArgCount(n) {
+	if n, ok := e.(*parser.MemberExpr); ok && isArgRead(n) {
 		rs.walkExpr(n.Obj, sc)
+		if n.Computed {
+			rs.walkExpr(n.Prop, sc)
+		}
 		return
 	}
 	rs.walkExpr(e, sc)
 }
 
-// resolveArgCounts finds the reads of arguments.length that need no
-// arguments object: in functions where nothing else could refer to it.
-func (rs *resolver) resolveArgCounts() {
-	own := rs.argCounts[:0]
-	for _, r := range rs.argCounts {
+// resolveArgReads finds the reads of arguments.length and arguments[i] that
+// need no arguments object: in functions where nothing else could refer to
+// it.
+func (rs *resolver) resolveArgReads() {
+	own := rs.argReads[:0]
+	for _, r := range rs.argReads {
 		s := r.sc
 		for s != nil && s.withVar == nil && s.varObj == nil && s.vars["arguments"] == nil {
 			s = s.parent
@@ -224,12 +263,16 @@ func (rs *resolver) resolveArgCounts() {
 		if s.vars["arguments"].used {
 			continue
 		}
-		if rs.c.argCounts == nil {
-			rs.c.argCounts = map[*parser.MemberExpr]bool{}
+		if r.n.Computed && s.fn.mapsArguments() && !s.paramsInRegisters() {
+			rs.resolveRef("arguments", r.sc)
+			continue
 		}
-		rs.c.argCounts[r.n] = true
+		if rs.c.argReads == nil {
+			rs.c.argReads = map[*parser.MemberExpr]bool{}
+		}
+		rs.c.argReads[r.n] = true
 	}
-	rs.argCounts = nil
+	rs.argReads = nil
 }
 
 // declarePseudoVars declares the implicit bindings of a non-arrow function.
@@ -793,8 +836,11 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 		rs.walkExpr(n.Callee, sc)
 		rs.walkExprs(n.Args, sc)
 	case *parser.MemberExpr:
-		if isArgCount(n) {
-			rs.argCounts = append(rs.argCounts, argCountRef{n, sc})
+		if isArgRead(n) {
+			rs.argReads = append(rs.argReads, argRead{n, sc})
+			if n.Computed {
+				rs.walkExpr(n.Prop, sc)
+			}
 			return
 		}
 		rs.walkExpr(n.Obj, sc)
@@ -829,6 +875,14 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	sc := newScope(scFunc, outer, fs)
 	fs.scope = sc
 	rs.c.scopes[f] = sc
+	// What the body declares is in the scope of the parameters, unless these
+	// have expressions, which must not see it (FunctionDeclarationInstantiation,
+	// steps 27 and 28).
+	body := sc
+	if f.ExprBody == nil && !f.SimpleParams && slices.ContainsFunc(f.Params, hasExpression) {
+		body = newScope(scBlock, sc, fs)
+		fs.body = body
+	}
 	isArrow := f.Kind == parser.FuncArrow
 	if !isArrow {
 		rs.declarePseudoVars(fs, sc)
@@ -841,19 +895,22 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 			v.kind = vkParam
 		})
 	}
-	// arguments object: not needed when the body declares a function, or
-	// (with no parameter expressions) a let or const named arguments
+	// arguments object: not needed when the body declares, in the same scope,
+	// a function, let or const named arguments
 	// (FunctionDeclarationInstantiation, step 18; a class cannot be named
 	// arguments)
 	if !isArrow && f.Kind != parser.FuncClassFieldInit && f.Kind != parser.FuncStaticBlock {
 		if _, isParam := sc.vars["arguments"]; !isParam {
 			shadowed := false
 			for _, st := range f.Body {
+				if body != sc {
+					break
+				}
 				switch n := st.(type) {
 				case *parser.FuncDecl:
 					shadowed = shadowed || n.F.Name.Name == "arguments"
 				case *parser.VarDecl:
-					if f.SimpleParams && n.Kind != parser.DeclVar {
+					if n.Kind != parser.DeclVar {
 						for _, d := range n.List {
 							parser.WalkPatternNames(d.Target, func(id *parser.Identifier) {
 								shadowed = shadowed || id.Name == "arguments"
@@ -869,23 +926,24 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	}
 	rs.c.checkRedeclarations(f.Body)
 	// var declarations
-	collectVarNames(f.Body, func(id *parser.Identifier) {
-		if v, ok := sc.vars[id.Name]; ok {
-			if v.kind == vkArguments {
-				v.kind = vkArguments
-			}
+	declareVar := func(name string) {
+		if _, ok := body.vars[name]; ok {
 			return
 		}
-		sc.declare(id.Name, vkVar)
+		v := body.declare(name, vkVar)
+		if o, ok := sc.vars[name]; ok && o != v {
+			v.outer = o
+			rs.addRef(name, sc)
+		}
+	}
+	collectVarNames(f.Body, func(id *parser.Identifier) {
+		declareVar(id.Name)
 	}, func(fd *parser.FuncDecl) {
 		if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
-			v, ok := sc.vars[fd.F.Name.Name]
-			if ok && v.kind == vkParam {
+			if v, ok := sc.vars[fd.F.Name.Name]; ok && v.kind == vkParam {
 				return // B.3.2.1: F is not a parameter name
 			}
-			if !ok {
-				sc.declare(fd.F.Name.Name, vkVar)
-			}
+			declareVar(fd.F.Name.Name)
 			rs.c.annexB[fd] = true
 		}
 	})
@@ -900,21 +958,29 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 			break
 		}
 		if fd, ok := st2.(*parser.FuncDecl); ok {
-			v := sc.declare(fd.F.Name.Name, vkFunc)
-			if v.kind == vkParam || v.kind == vkArguments {
+			v := body.declare(fd.F.Name.Name, vkFunc)
+			// (a simple parameter stays one: arguments[i] is the function)
+			if v.kind == vkArguments || v.kind == vkParam && !f.SimpleParams {
 				v.kind = vkFunc
 			}
-			sc.funcDecls = append(sc.funcDecls, fd)
+			body.funcDecls = append(body.funcDecls, fd)
 		}
 	}
 	// lexical declarations of the body
+	declared := func(name string) bool {
+		if v, ok := sc.vars[name]; ok && v.kind != vkHidden && v.kind != vkArguments {
+			return true
+		}
+		_, ok := body.vars[name]
+		return ok && body != sc
+	}
 	for _, st := range f.Body {
 		switch n := st.(type) {
 		case *parser.VarDecl:
 			if n.Kind != parser.DeclVar {
 				for _, d := range n.List {
 					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) {
-						if old, ok := sc.vars[id.Name]; ok && old.kind != vkHidden && old.kind != vkArguments {
+						if declared(id.Name) {
 							rs.c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
 						}
 					})
@@ -922,12 +988,12 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 			}
 		case *parser.ClassDecl:
 			if n.C.Name != nil {
-				if old, ok := sc.vars[n.C.Name.Name]; ok && old.kind != vkHidden && old.kind != vkArguments {
+				if declared(n.C.Name.Name) {
 					rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.C.Name.Name+"' has already been declared")
 				}
 			}
 		}
-		rs.declareLexicalStmt(st, sc, true)
+		rs.declareLexicalStmt(st, body, true)
 	}
 	// named function expression binding
 	if f.Name != nil && !f.IsDecl && f.Kind != parser.FuncArrow {
@@ -942,6 +1008,15 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	for _, p := range f.Params {
 		rs.walkPattern(p, sc)
 	}
+	// (evals in the parameters and in the body declare their variables in
+	// different places)
+	evalObject := func(s *scope) {
+		if fs.hasEval && !fs.strict && s.varObj == nil {
+			s.varObj = &variable{name: "<varobj>", kind: vkHidden, sc: s, cloIdx: -1, modCell: -1}
+		}
+	}
+	evalObject(sc)
+	fs.hasEval = false
 	switch f.Kind {
 	case parser.FuncClassConstructor:
 		rs.addRef("this", sc)
@@ -959,12 +1034,30 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	if f.ExprBody != nil {
 		rs.walkExpr(f.ExprBody, sc)
 	} else {
-		rs.walkStmts(f.Body, sc)
+		rs.walkStmts(f.Body, body)
 	}
-	if fs.hasEval && !fs.strict {
-		sc.varObj = &variable{name: "<varobj>", kind: vkHidden, sc: sc, cloIdx: -1, modCell: -1}
-	}
+	evalObject(body)
 	return fs
+}
+
+// hasExpression reports whether a parameter has an initializer or a computed
+// key (ContainsExpression).
+func hasExpression(p parser.Expr) bool {
+	switch n := p.(type) {
+	case *parser.AssignPattern:
+		return true
+	case *parser.RestElement:
+		return hasExpression(n.Target)
+	case *parser.ArrayPattern:
+		return slices.ContainsFunc(n.Elems, hasExpression) || hasExpression(n.Rest)
+	case *parser.ObjectPattern:
+		for _, p := range n.Props {
+			if p.Computed || hasExpression(p.Value) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // walkClass analyzes a class definition.
@@ -1085,7 +1178,7 @@ func (rs *resolver) resolve() {
 			}
 		}
 	}
-	rs.resolveArgCounts()
+	rs.resolveArgReads()
 }
 
 // privateVisible reports whether a private name reference resolves to a

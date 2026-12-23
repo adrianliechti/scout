@@ -109,7 +109,7 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 		o.HourCycle = res.Keywords["hc"]
 	}
 	tz := r.optGet(opts, "timeZone")
-	if tz.k == KindUndefined {
+	if tz.IsUndefined() {
 		o.TimeZone = TimeZoneID(r.zone())
 		if c, ok := intl.CanonicalZone(o.TimeZone); ok {
 			o.TimeZone = c
@@ -126,7 +126,7 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 	for _, c := range dateComponents {
 		if c.values == nil {
 			v := r.optGet(opts, c.name)
-			if v.k != KindUndefined {
+			if !v.IsUndefined() {
 				o.FracDigits = r.defaultNumberOption(v, 1, 3, 0, c.name)
 				hasExplicit = true
 			}
@@ -172,14 +172,14 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 	}
 	dtf.f = intl.NewDateFormatter(res.Data, dtf.locale, *o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().dateTimeFormatProto, classObject)
-	obj.internal = dtf
+	obj.extend().internal = dtf
 	return obj
 }
 
 // dateValue converts a format argument to a time value.
 func (r *Runtime) dateValue(v Value) float64 {
 	var t float64
-	if v.k == KindUndefined {
+	if v.IsUndefined() {
 		t = nowMs()
 	} else {
 		t = timeClip(r.toNumber(v))
@@ -247,10 +247,10 @@ func (r *Runtime) initDateTimeFormat(ns *Object) {
 		})
 	}, nil)
 	rangeArgs := func(r *Runtime, args []Value) (float64, float64) {
-		if arg(args, 0).k == KindUndefined {
+		if arg(args, 0).IsUndefined() {
 			panic(r.newTypeError("Invalid start : undefined"))
 		}
-		if arg(args, 1).k == KindUndefined {
+		if arg(args, 1).IsUndefined() {
 			panic(r.newTypeError("Invalid end : undefined"))
 		}
 		a, b := timeClip(r.toNumber(arg(args, 0))), timeClip(r.toNumber(arg(args, 1)))
@@ -291,13 +291,13 @@ func (r *Runtime) dateToLocaleString(t float64, locales, options Value, required
 	}
 	r.need(lazyIntl)
 	key := required + "/" + defaults
-	if locales.k == KindUndefined && options.k == KindUndefined {
+	if locales.IsUndefined() && options.IsUndefined() {
 		if f := r.localeFmt.date[key]; f != nil && r.localeFmt.dateFor[key] == r.defaultLocale()+"|"+TimeZoneID(r.zone()) {
 			return StringValue(f.FormatString(t))
 		}
 	}
-	d := r.newDateTimeFormat(locales, options, required, defaults, nil).internal.(*intlDateTimeFormat)
-	if locales.k == KindUndefined && options.k == KindUndefined {
+	d := r.newDateTimeFormat(locales, options, required, defaults, nil).internal().(*intlDateTimeFormat)
+	if locales.IsUndefined() && options.IsUndefined() {
 		if r.localeFmt.date == nil {
 			r.localeFmt.date = map[string]*intl.DateFormatter{}
 			r.localeFmt.dateFor = map[string]string{}

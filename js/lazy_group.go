@@ -51,13 +51,13 @@ func (re *Realm) NewLazyGroup(build func()) *LazyGroup {
 // Add gives o the property key, which the group builds: an accessor, or
 // data property. It takes the place of a property o has.
 func (g *LazyGroup) Add(o *Object, key Atom, isAccessor bool, flags PropFlags) {
-	v := Value{k: kindLazy, p: unsafe.Pointer(g), n: lazyHost}
+	v := lazyVal(lazyHost, unsafe.Pointer(g))
 	f := propFlags(flags) & propDefault
 	if isAccessor {
 		v = accessorVal(&accessor{lazy: g})
 		f = f&^propWritable | propAccessor
 	}
-	base := lazyBase{v: Value{k: kindEmpty}}
+	base := lazyBase{v: empty}
 	if i := o.shape.find(key); i >= 0 {
 		base = lazyBase{o.slots[i], o.shape.entries[i].flags}
 	}
@@ -89,7 +89,7 @@ func (g *LazyGroup) resolve() {
 		r.maxDepth -= lazyDepth
 		g.state = lazyBuilt
 		for p := range g.props { // not defined after all
-			if i, ok := g.at(p); ok && p.o.slots[i].k == kindLazy {
+			if i, ok := g.at(p); ok && p.o.slots[i].isLazy() {
 				p.o.slots[i] = Undefined
 			} else if ok {
 				p.o.slots[i].rawAccessor().lazy = nil
@@ -108,9 +108,9 @@ func (g *LazyGroup) at(p lazyProp) (int, bool) {
 	if i < 0 {
 		return 0, false
 	}
-	switch v := p.o.slots[i]; v.k {
+	switch v := p.o.slots[i]; v.Kind() {
 	case kindLazy:
-		return i, v.n == lazyHost && (*LazyGroup)(v.p) == g
+		return i, v.lazy().host() == g
 	case kindAccessor:
 		return i, v.rawAccessor().lazy == g
 	}
@@ -144,9 +144,9 @@ func (g *LazyGroup) fill(o *Object, key Atom, v Value) bool {
 	i, ok := g.at(p)
 	switch {
 	case !ok: // a script's now
-	case o.slots[i].k == kindLazy && v.k != kindAccessor:
+	case o.slots[i].isLazy() && !v.isAccessor():
 		o.slots[i] = v
-	case o.slots[i].k == kindAccessor && v.k == kindAccessor:
+	case o.slots[i].isAccessor() && v.isAccessor():
 		a, b := o.slots[i].rawAccessor(), v.rawAccessor()
 		a.get, a.set, a.lazy = b.get, b.set, nil
 	default:
@@ -163,7 +163,7 @@ func (g *LazyGroup) define(o *Object, key Atom, d *PropertyDescriptor) bool {
 	}
 	if d.isAccessor() {
 		a := &accessor{get: d.Getter.Object(), set: d.Setter.Object()}
-		if base.v.k == kindAccessor { // redefined in part
+		if base.v.isAccessor() { // redefined in part
 			if !d.HasGet {
 				a.get = base.v.accessor().get
 			}

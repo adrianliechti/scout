@@ -60,8 +60,19 @@
 
   // ---------------------------------------------------------------- values
   const I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b, FUNCREF = 0x70, EXTERNREF = 0x6f;
-  const typeCode = { i32: I32, i64: I64, f32: F32, f64: F64, v128: V128, anyfunc: FUNCREF, funcref: FUNCREF, externref: EXTERNREF };
-  const typeName = { [I32]: 'i32', [I64]: 'i64', [F32]: 'f32', [F64]: 'f64', [V128]: 'v128', [FUNCREF]: 'funcref', [EXTERNREF]: 'externref' };
+  const typeCode = {
+    i32: I32, i64: I64, f32: F32, f64: F64, v128: V128, anyfunc: FUNCREF, funcref: FUNCREF, externref: EXTERNREF,
+    anyref: 0x6e, eqref: 0x6d, i31ref: 0x6c, structref: 0x6b, arrayref: 0x6a,
+  };
+  const isRef = (t) => t > 0xff || t < V128;
+  // the options argument of what compiles: whether the module's imports of
+  // wasm:js-string are the builtin functions, and the name of the module
+  // that has the string constants (wasm_strings.go)
+  const compileOptions = (o) => {
+    if (!isObject(o)) return [false, undefined];
+    const { builtins, importedStringConstants: constants } = o;
+    return [isObject(builtins) && Array.from(builtins, String).includes('js-string'), typeof constants === 'string' ? constants : undefined];
+  };
   // the values of a multi-value import's result
   N.wasmIterate = (ret, n) => {
     if (!isObject(ret) || typeof ret[Symbol.iterator] !== 'function') throw new TypeError('multi-return value must be iterable');
@@ -88,10 +99,10 @@
     return h;
   };
   const moduleFrom = (h) => { const m = Object.create(Module.prototype); MOD.set(m, h); return m; };
-  const Module = ctor(function Module(bytes) {
+  const Module = ctor(function Module(bytes, options) {
     needNew(new.target, 'Module');
     const b = bytesOf(bytes, 'WebAssembly.Module()');
-    MOD.set(this, N.wasmCompile(b, 'WebAssembly.Module()'));
+    MOD.set(this, N.wasmCompile(b, 'WebAssembly.Module()', ...compileOptions(options)));
   }, 1);
   members(Module, {
     imports(moduleObject) {
@@ -122,7 +133,7 @@
     const imports = N.wasmModuleImports(h);
     if (importObject !== undefined && !isObject(importObject)) throw new TypeError(`${api}: Argument 1 must be an object`);
     if (imports.length && importObject === undefined) throw new TypeError(`${api}: Imports argument must be present and must be an object`);
-    const args = imports.map(([module, name, kind, valtype, mutable], i) => {
+    const args = imports.map(([module, name, kind, valtype, mutable, i]) => {
       const o = importObject[module];
       if (!isObject(o)) throw new TypeError(`${api}: Import #${i} "${module}": module is not an object or function`);
       const v = o[name];
@@ -141,13 +152,16 @@
         case 'global': {
           if (GLOBAL.has(v)) return GLOBAL.get(v).h;
           const t = valtype;
-          const ref = t === FUNCREF || t === EXTERNREF;
-          if (!ref && typeof v !== 'number' && typeof v !== 'bigint') throw link('global import must be a number, valid Wasm reference, or WebAssembly.Global object');
+          if (!isRef(t) && typeof v !== 'number' && typeof v !== 'bigint') throw link('global import must be a number, valid Wasm reference, or WebAssembly.Global object');
           if (t === I64 && typeof v !== 'bigint') throw link('global import must be a BigInt value');
-          if (t !== I64 && typeof v === 'bigint') throw link('global import must be a number');
+          if (!isRef(t) && t !== I64 && typeof v === 'bigint') throw link('global import must be a number');
           if (mutable) throw link('imported mutable global must be a WebAssembly.Global object');
           if (t === FUNCREF && v !== null && !N.wasmIsFunction(v)) throw link('imported funcref global must be null or a WebAssembly function');
-          return N.wasmGlobalNew(t, false, v);
+          try {
+            return N.wasmGlobalNew(t, false, v);
+          } catch (e) {
+            throw isRef(t) ? link(e.message.replace(/^.*?: /, '')) : e;
+          }
         }
         default:
           if (!isObject(v) || !TAG.has(v)) throw link('tag import requires a WebAssembly.Tag');
@@ -251,17 +265,17 @@
     if (!t) { t = Object.create(Table.prototype); TABLE.set(t, { h, elem: N.wasmTableType(h) }); tables.set(h, t); }
     return t;
   };
-  const defaultValue = (t) => (t === EXTERNREF ? undefined : t === FUNCREF ? null : t === I64 ? 0n : 0);
+  const defaultValue = (t) => (t === EXTERNREF ? undefined : isRef(t) ? null : t === I64 ? 0n : 0);
   const Table = ctor(function Table(descriptor, value) {
     needNew(new.target, 'Table');
     const api = 'WebAssembly.Table()';
     if (!isObject(descriptor)) throw new TypeError(`${api}: Argument 0 must be a table descriptor`);
     const elem = typeCode[String(descriptor.element)];
-    if (elem !== FUNCREF && elem !== EXTERNREF) throw new TypeError(`${api}: Descriptor property 'element' must be a WebAssembly reference type`);
+    if (elem === undefined || !isRef(elem)) throw new TypeError(`${api}: Descriptor property 'element' must be a WebAssembly reference type`);
     const initial = descriptor.initial !== undefined ? descriptorInt(api, descriptor, 'initial', 10000000, true) : descriptorInt(api, descriptor, 'minimum', 10000000, true);
     const maximum = descriptorInt(api, descriptor, 'maximum', 0xffffffff, false);
     if (maximum !== undefined && maximum < initial) throw new RangeError(`${api}: Property 'maximum': value ${maximum} is below the lower bound ${initial}`);
-    const init = arguments.length < 2 ? defaultValue(elem) : value;
+    const init = value === undefined ? defaultValue(elem) : value;
     const h = N.wasmTableNew(elem, initial, maximum === undefined ? -1 : maximum, init);
     TABLE.set(this, { h, elem });
     tables.set(h, this);
@@ -287,7 +301,7 @@
       const t = tableOf(api)(this);
       const i = index(api, idx);
       const size = N.wasmTableSize(t.h);
-      if (i >= size) throw new RangeError(`${api}: invalid address ${i} in ${typeName[t.elem]} table of size ${size}`);
+      if (i >= size) throw new RangeError(`${api}: invalid address ${i} in ${N.wasmTypeName(t.elem)} table of size ${size}`);
       N.wasmTableSet(t.h, i, arguments.length < 2 ? defaultValue(t.elem) : value);
     },
     get(idx) {
@@ -295,7 +309,7 @@
       const t = tableOf(api)(this);
       const i = index(api, idx);
       const size = N.wasmTableSize(t.h);
-      if (i >= size) throw new RangeError(`${api}: invalid address ${i} in ${typeName[t.elem]} table of size ${size}`);
+      if (i >= size) throw new RangeError(`${api}: invalid address ${i} in ${N.wasmTypeName(t.elem)} table of size ${size}`);
       return N.wasmTableGet(t.h, i);
     },
   });
@@ -321,7 +335,7 @@
     const mutable = !!descriptor.mutable;
     const type = typeCode[String(descriptor.value)];
     if (type === undefined || type === V128) throw new TypeError(`${api}: Descriptor property 'value' must be a WebAssembly type`);
-    const h = N.wasmGlobalNew(type, mutable, v === undefined ? defaultValue(type) : v);
+    const h = N.wasmGlobalNew(type, mutable, (isRef(type) ? arguments.length < 2 : v === undefined) ? defaultValue(type) : v);
     GLOBAL.set(this, { h, type, mutable });
     globals.set(h, this);
   }, 1);
@@ -346,7 +360,7 @@
     let t = tags.get(h);
     if (!t) {
       t = Object.create(Tag.prototype);
-      TAG.set(t, { params: Array.from(N.wasmTagParams(h), (c) => c.charCodeAt(0)), h });
+      TAG.set(t, { params: N.wasmTagParams(h), h });
       tags.set(h, t);
     }
     return t;
@@ -361,7 +375,7 @@
       if (t === undefined) throw new TypeError('WebAssembly.Tag(): Argument 0 parameter type at index #0 must be a value type');
       return t;
     });
-    const h = N.wasmTagNew(String.fromCharCode(...params));
+    const h = N.wasmTagNew(params);
     TAG.set(this, { params, h });
     tags.set(h, this);
   }, 1);
@@ -442,21 +456,28 @@
   // ---------------------------------------------------------------- namespace functions
   const later = (fn) => new Promise((resolve) => resolve()).then(fn);
   const isModule = (v) => isObject(v) && MOD.has(v);
-  const validate = native({ validate(bytes) {
-    return N.wasmValidate(bytesOf(bytes, 'WebAssembly.validate()'));
+  const lengthOne = (f) => Object.defineProperty(f, 'length', { value: 1 });
+  const validate = native({ validate(bytes, options) {
+    return N.wasmValidate(bytesOf(bytes, 'WebAssembly.validate()'), ...compileOptions(options));
   } }.validate);
-  const compile = native({ compile(bytes) {
-    let b;
-    try { b = bytesOf(bytes, 'WebAssembly.compile()'); } catch (e) { return Promise.reject(e); }
-    return N.wasmCompileAsync(b, 'WebAssembly.compile()').then(moduleFrom);
+  const compile = native({ compile(bytes, options) {
+    let b, opts;
+    try {
+      b = bytesOf(bytes, 'WebAssembly.compile()');
+      opts = compileOptions(options);
+    } catch (e) { return Promise.reject(e); }
+    return N.wasmCompileAsync(b, 'WebAssembly.compile()', ...opts).then(moduleFrom);
   } }.compile);
-  const instantiateFn = native({ instantiate(source, importObject) {
+  const instantiateFn = native({ instantiate(source, importObject, options) {
     const api = 'WebAssembly.instantiate()';
     if (importObject !== undefined && !isObject(importObject)) return Promise.reject(new TypeError(`${api}: Argument 1 must be an object`));
     if (isModule(source)) return later(() => instanceFrom(instantiate(MOD.get(source), importObject, api)));
-    let b;
-    try { b = bytesOf(source, api, 'Argument 0 must be a buffer source or a WebAssembly.Module object'); } catch (e) { return Promise.reject(e); }
-    return N.wasmCompileAsync(b, api).then((h) => ({ module: moduleFrom(h), instance: instanceFrom(instantiate(h, importObject, api)) }));
+    let b, opts;
+    try {
+      b = bytesOf(source, api, 'Argument 0 must be a buffer source or a WebAssembly.Module object');
+      opts = compileOptions(options);
+    } catch (e) { return Promise.reject(e); }
+    return N.wasmCompileAsync(b, api, ...opts).then((h) => ({ module: moduleFrom(h), instance: instanceFrom(instantiate(h, importObject, api)) }));
   } }.instantiate);
   const streamBytes = (source, api) => Promise.resolve(source).then((r) => {
     if (!isObject(r) || Object.prototype.toString.call(r) !== '[object Response]') throw new TypeError(`${api}: Argument 0 must be provided and must be a Response`);
@@ -466,16 +487,18 @@
     if (r.bodyUsed) throw new TypeError(`${api}: Response body has already been used`);
     return r.arrayBuffer();
   });
-  const compileStreaming = native({ compileStreaming(source) {
+  const compileStreaming = native({ compileStreaming(source, options) {
     const api = 'WebAssembly.compileStreaming()';
-    return streamBytes(source, api).then((ab) => N.wasmCompileAsync(new Uint8Array(ab), api)).then(moduleFrom);
+    return streamBytes(source, api).then((ab) => N.wasmCompileAsync(new Uint8Array(ab), api, ...compileOptions(options))).then(moduleFrom);
   } }.compileStreaming);
-  const instantiateStreaming = native({ instantiateStreaming(source, importObject) {
+  const instantiateStreaming = native({ instantiateStreaming(source, importObject, options) {
     const api = 'WebAssembly.instantiateStreaming()';
     if (importObject !== undefined && !isObject(importObject)) return Promise.reject(new TypeError(`${api}: Argument 1 must be an object`));
-    return streamBytes(source, api).then((ab) => N.wasmCompileAsync(new Uint8Array(ab), api))
+    return streamBytes(source, api).then((ab) => N.wasmCompileAsync(new Uint8Array(ab), api, ...compileOptions(options)))
       .then((h) => ({ module: moduleFrom(h), instance: instanceFrom(instantiate(h, importObject, api)) }));
   } }.instantiateStreaming);
+
+  for (const f of [validate, compile, instantiateFn, compileStreaming, instantiateStreaming]) lengthOne(f);
 
   // the namespace, in Chrome's order
   const WebAssembly = {};

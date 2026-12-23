@@ -30,6 +30,80 @@ type Collator struct {
 	exp    map[string]string // expansions (-1 in tailor)
 	lang   string
 	frSec  bool // backwards secondary (fr-CA)
+	ascii  *asciiWeights
+}
+
+// asciiWeights has the weights of the ASCII characters, for strings of
+// nothing else: most are. V8 has such a table too. All secondary weights of
+// ASCII are the same.
+type asciiWeights struct {
+	primary  [128]int32
+	tertiary [128]int8
+}
+
+// newASCIIWeights returns the weights c gives the ASCII characters, or nil
+// if they are not a matter of the character alone: with digraphs, numbers
+// or ignored punctuation.
+func (c *Collator) newASCIIWeights() *asciiWeights {
+	if c.O.Numeric || c.O.IgnorePunctuation {
+		return nil
+	}
+	for k := range c.tailor {
+		if len(k) > 1 && isASCII(k) {
+			return nil
+		}
+	}
+	w := &asciiWeights{}
+	for i := range w.primary {
+		es := c.elements(string(rune(i)))
+		if len(es) != 1 || es[0].p == 0 || es[0].s != common {
+			return nil
+		}
+		w.primary[i], w.tertiary[i] = int32(es[0].p), int8(c.tertiary(es[0]))
+	}
+	return w
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// compare is Compare for ASCII strings that differ.
+func (w *asciiWeights) compare(a, b string, tertiary bool) int {
+	n := min(len(a), len(b))
+	third := 0
+	for i := range n {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if p, q := w.primary[x], w.primary[y]; p != q {
+			if p < q {
+				return -1
+			}
+			return 1
+		}
+		if t, u := w.tertiary[x], w.tertiary[y]; third == 0 && t != u {
+			third = 1
+			if t < u {
+				third = -1
+			}
+		}
+	}
+	switch {
+	case len(a) < len(b):
+		return -1
+	case len(a) > len(b):
+		return 1
+	case tertiary:
+		return third
+	}
+	return 0
 }
 
 type elem struct {
@@ -121,6 +195,7 @@ func NewCollator(tag string, o CollatorOptions) *Collator {
 			}
 		}
 	}
+	c.ascii = c.newASCIIWeights()
 	return c
 }
 
@@ -318,7 +393,14 @@ func (c *Collator) Compare(a, b string) int {
 	if a == b {
 		return 0
 	}
+	if c.ascii != nil && isASCII(a) && isASCII(b) {
+		return c.ascii.compare(a, b, c.O.Sensitivity != "base" && c.O.Sensitivity != "accent")
+	}
 	ea, eb := c.elements(a), c.elements(b)
+	return c.compareElements(ea, eb)
+}
+
+func (c *Collator) compareElements(ea, eb []elem) int {
 	if c.O.IgnorePunctuation {
 		ea, eb = dropVariable(ea), dropVariable(eb)
 	}
@@ -340,28 +422,28 @@ func (c *Collator) Compare(a, b string) int {
 	if c.O.Sensitivity == "accent" {
 		return 0
 	}
+	return cmpWeights(ea, eb, c.tertiary)
+}
+
+// tertiary returns the weight of e at the third level.
+func (c *Collator) tertiary(e elem) int {
 	upperFirst := c.O.CaseFirst == "upper"
-	tert := func(e elem) int {
-		t := e.t
-		if e.p != 0 && t&1 != 0 && upperFirst {
-			t -= 2
-		}
-		return t + 2
-	}
 	if c.O.Sensitivity == "case" {
 		// case differences only: base letters' case bits
-		tert = func(e elem) int {
-			if e.p == 0 {
-				return 0
-			}
-			t := e.t & 1
-			if upperFirst {
-				t = 1 - t
-			}
-			return t + 1
+		if e.p == 0 {
+			return 0
 		}
+		t := e.t & 1
+		if upperFirst {
+			t = 1 - t
+		}
+		return t + 1
 	}
-	return cmpWeights(ea, eb, tert)
+	t := e.t
+	if e.p != 0 && t&1 != 0 && upperFirst {
+		t -= 2
+	}
+	return t + 2
 }
 
 func dropVariable(es []elem) []elem {

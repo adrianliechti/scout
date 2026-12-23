@@ -121,6 +121,7 @@ func (c *Context) Size() (w, h int) { return c.screen.w, c.screen.h }
 
 // Resize gives the drawing buffer another size, and clears it.
 func (c *Context) Resize(w, h int) {
+	c.last = lastDraw{}
 	for _, t := range []Texture{c.screen.color, c.screen.depth} {
 		if t != nil {
 			t.Free()
@@ -137,8 +138,17 @@ func (c *Context) Resize(w, h int) {
 // belongs to the next frame, which starts empty unless the context
 // preserves its drawing buffer.
 func (c *Context) EndFrame() {
+	c.last = lastDraw{} // (the next one clears the drawing buffer first)
 	c.screen.changed = false
 	c.screen.shown = !c.Attrs.PreserveDrawingBuffer
+}
+
+// Start has the GPU draw what was asked for, so that Present waits less. (In
+// software that would only draw frames that nobody looks at.)
+func (c *Context) Start() {
+	if !c.info.Software {
+		c.drv.Flush()
+	}
 }
 
 // TakeFrame is EndFrame for one who keeps the frame: the next starts empty
@@ -161,6 +171,32 @@ func (c *Context) Present(pix []byte) {
 	c.screen.dirty = false
 	c.screen.resolve()
 	c.read(pix)
+}
+
+// PresentLater is Present for those who can wait for the GPU on another
+// goroutine: there the function that it returns, which is to be called once,
+// sets pix. It returns nil if the driver can't do that.
+func (c *Context) PresentLater() func(pix []byte) error {
+	d, ok := c.drv.(LaterReader)
+	if !ok {
+		return nil
+	}
+	s := &c.screen
+	s.resolve()
+	w, h := s.w, s.h
+	wait := d.ReadLater(Surface{Texture: s.single}, Rect{0, 0, w, h})
+	if wait == nil {
+		return nil
+	}
+	s.dirty = false
+	return func(pix []byte) error {
+		return wait(func(from []byte) {
+			n := 4 * w
+			for y := range h {
+				copy(pix[y*n:(y+1)*n], from[(h-1-y)*n:])
+			}
+		})
+	}
 }
 
 // Pixels reads the drawing buffer as a page finds it: empty after EndFrame.
