@@ -1,6 +1,7 @@
 package wasm
 
 import (
+	"encoding/binary"
 	"errors"
 	"sync"
 	"testing"
@@ -220,6 +221,56 @@ func TestTypeIDs(t *testing.T) {
 		seen[id] = i
 		if typeID(FuncType{Params: append([]ValType{}, ft.Params...), Results: append([]ValType{}, ft.Results...)}) != id {
 			t.Errorf("type %d has two ids", i)
+		}
+	}
+}
+
+// testModule puts sections, each an id and its bytes, together.
+func testModule(sections ...[]byte) []byte {
+	mod := []byte{0, 'a', 's', 'm', 1, 0, 0, 0}
+	for _, s := range sections {
+		mod = append(mod, s[0])
+		mod = binary.AppendUvarint(mod, uint64(len(s)-1))
+		mod = append(mod, s[1:]...)
+	}
+	return mod
+}
+
+// TestIndirectHostCall calls functions of the embedder through a table, at
+// an index that is computed above the arguments: compiled code may have it
+// in a register alone.
+func TestIndirectHostCall(t *testing.T) {
+	m, err := Compile(testModule(
+		[]byte{1, 2, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f}, // (i32, i32) -> i32, (i32) -> i32
+		[]byte{2, 2, 1, 'e', 1, 'a', 0, 0, 1, 'e', 1, 'b', 0, 0},
+		[]byte{3, 2, 1, 1},
+		[]byte{4, 1, 0x70, 0, 8},
+		[]byte{7, 2, 1, 'f', 0, 2, 1, 't', 0, 3},
+		[]byte{9, 1, 0, 0x41, 4, 0x0b, 2, 0, 1}, // table[4], table[5]
+		[]byte{10, 2,
+			14, 0, 0x41, 10, 0x20, 0, 0x20, 0, 0x41, 3, 0x6a, 0x11, 0, 0, 0x0b, // call_indirect(10, x)[x+3]
+			14, 0, 0x41, 10, 0x20, 0, 0x20, 0, 0x41, 3, 0x6a, 0x13, 0, 0, 0x0b, // the same as a tail call
+		},
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := func(k uint64) *Func {
+		return NewHostFunc(FuncType{Params: []ValType{I32, I32}, Results: []ValType{I32}}, func(_ *Thread, stack []uint64) error {
+			stack[0] = k*stack[0] + stack[1]
+			return nil
+		})
+	}
+	in, err := m.Instantiate([]Extern{host(100), host(1000)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"f", "t"} {
+		for x, want := range map[uint64]uint64{1: 1001, 2: 10002} {
+			r, err := NewThread().Call(in.Export(name).(*Func), x)
+			if err != nil || r[0] != want {
+				t.Errorf("%s(%d) = %v, %v; want %d", name, x, r, err, want)
+			}
 		}
 	}
 }

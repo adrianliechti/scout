@@ -976,6 +976,7 @@ func (g *agen) callFunc(pc int, in *instr, tail bool) {
 	}
 	done := g.b()
 	g.here(slow)
+	g.str(x16, xTS, 8*tsArg) // whom: the index's slot is dead
 	g.exitTo(exitCall, pc)
 	if tail {
 		g.through = true

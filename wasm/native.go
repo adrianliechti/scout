@@ -44,7 +44,7 @@ const (
 	tsFP              // its frame
 	tsCtx             // its context
 	tsExit            // why it left: exit*
-	tsArg             // a trap's code
+	tsArg             // a trap's code, or the function a call is of
 	tsTarget          // the function a run starts with
 	tsStackEnd        // the end of the stack of values
 	tsLimit           // the lowest the machine stack may go
@@ -426,12 +426,7 @@ func (t *Thread) nativeRun(stub uintptr) error {
 		var err error
 		switch kind {
 		case exitCall:
-			var callee *Func
-			if in.op == opCall || in.op == opReturnCall {
-				callee = inst.funcs[in.imm]
-			} else {
-				callee = inst.tables[in.c].funcs[uint32(r[in.b])]
-			}
+			callee := *(**Func)(unsafe.Pointer(&ts[tsArg]))
 			err = t.invoke(callee, fi+int(in.a), false)
 			if err == ErrSuspend && t.CanSuspend() {
 				t.sp = saved

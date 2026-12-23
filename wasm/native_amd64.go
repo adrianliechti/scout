@@ -944,6 +944,7 @@ func (g *gen) callFunc(pc int, in *instr, tail bool) {
 	}
 	done := g.jmp()
 	g.here(slow)
+	g.movTo(true, tsWord(tsArg), rdx) // whom: the index's slot is dead
 	g.exitTo(exitCall, pc)
 	if tail {
 		g.through = true
