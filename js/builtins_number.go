@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/js/internal/fdlibm"
 	"github.com/adrianliechti/scout/js/internal/intl"
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -394,35 +395,25 @@ var mathFuncs = []struct {
 	fn   func(x float64) float64
 }{
 	{"abs", math.Abs},
-	{"acos", math.Acos},
-	{"acosh", math.Acosh},
-	{"asin", math.Asin},
-	{"asinh", func(x float64) float64 {
-		if x == 0 {
-			return x
-		}
-		return math.Asinh(x)
-	}},
-	{"atan", math.Atan},
-	{"atanh", math.Atanh},
-	{"cbrt", math.Cbrt},
+	{"acos", fdlibm.Acos},
+	{"acosh", fdlibm.Acosh},
+	{"asin", fdlibm.Asin},
+	{"asinh", fdlibm.Asinh},
+	{"atan", fdlibm.Atan},
+	{"atanh", fdlibm.Atanh},
+	{"cbrt", fdlibm.Cbrt},
 	{"ceil", math.Ceil},
-	{"cos", math.Cos},
-	{"cosh", math.Cosh},
-	{"exp", math.Exp},
-	{"expm1", math.Expm1},
+	{"cos", fdlibm.Cos},
+	{"cosh", fdlibm.Cosh},
+	{"exp", fdlibm.Exp},
+	{"expm1", fdlibm.Expm1},
 	{"floor", math.Floor},
 	{"fround", func(x float64) float64 { return float64(float32(x)) }},
 	{"f16round", func(x float64) float64 { return float16ToFloat64(float64ToFloat16(x)) }},
-	{"log", math.Log},
-	{"log1p", math.Log1p},
-	{"log10", math.Log10},
-	{"log2", func(x float64) float64 {
-		if x > 0 && x == math.Exp2(math.Round(math.Log2(x))) {
-			return math.Round(math.Log2(x))
-		}
-		return math.Log2(x)
-	}},
+	{"log", fdlibm.Log},
+	{"log1p", fdlibm.Log1p},
+	{"log10", fdlibm.Log10},
+	{"log2", fdlibm.Log2},
 	{"round", func(x float64) float64 {
 		if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
 			return x
@@ -448,11 +439,11 @@ var mathFuncs = []struct {
 		}
 		return x
 	}},
-	{"sin", math.Sin},
-	{"sinh", math.Sinh},
+	{"sin", fdlibm.Sin},
+	{"sinh", fdlibm.Sinh},
 	{"sqrt", math.Sqrt},
-	{"tan", math.Tan},
-	{"tanh", math.Tanh},
+	{"tan", fdlibm.Tan},
+	{"tanh", fdlibm.Tanh},
 	{"trunc", math.Trunc},
 	{"clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(toUint32f(x))) }},
 }
@@ -479,7 +470,7 @@ func (r *Runtime) initMath() {
 	intrinsicFunc(r.defineFunc(m, "atan2", 2, func(r *Runtime, this Value, args []Value) Value {
 		y := r.toNumber(arg(args, 0))
 		x := r.toNumber(arg(args, 1))
-		return Number(math.Atan2(y, x))
+		return Number(fdlibm.Atan2(y, x))
 	}), intrAtan2)
 	intrinsicFunc(r.defineFunc(m, "pow", 2, func(r *Runtime, this Value, args []Value) Value {
 		x := r.toNumber(arg(args, 0))
@@ -555,7 +546,7 @@ func (r *Runtime) initMath() {
 		sum, comp := 0.0, 0.0
 		for _, x := range vals {
 			v := x / maxv
-			s := v*v - comp
+			s := float64(v*v) - comp // (not fused on ARM64)
 			t := sum + s
 			comp = (t - sum) - s
 			sum = t
