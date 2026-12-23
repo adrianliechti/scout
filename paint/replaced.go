@@ -260,7 +260,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		p.dateField(dst, b, r)
 		return
 	}
-	text := st.ControlText
+	text := st.ShownText()
 	if text == "" {
 		return
 	}
@@ -308,7 +308,7 @@ func hflip(st *layout.Style, r, f frect) frect {
 func (p *painter) selectBox(dst *image.RGBA, b *layout.Box, r frect) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
-	text := st.ControlText
+	text := st.ShownText()
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
 	y := p.centeredBaseline(f, size, r)
 	if !st.MenuList {

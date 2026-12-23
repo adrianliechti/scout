@@ -14,6 +14,7 @@ package browser
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 	"weak"
 
 	"github.com/adrianliechti/scout/html"
@@ -854,8 +855,14 @@ func (c *Context) textRects(t *html.Node, from, to int) []rect {
 	if b == nil {
 		return nil
 	}
+	start, end := byteOffset16(t.Data, from), byteOffset16(t.Data, to)
+	if from < to {
+		if r, n := utf8.DecodeLastRuneInString(t.Data[:start]); r >= 0x10000 && utf16Len(t.Data[:start]) > from {
+			start -= n // (amid a surrogate pair)
+		}
+	}
 	var out []rect
-	for _, r := range tree.TextRects(t, byteOffset16(t.Data, from), byteOffset16(t.Data, to)) {
+	for _, r := range tree.TextRects(t, start, end) {
 		out = append(out, c.toViewport(b, r))
 	}
 	return out

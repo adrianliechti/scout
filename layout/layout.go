@@ -21,8 +21,11 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/grapheme"
+	"github.com/adrianliechti/scout/internal/uni"
 )
 
 // Options are the layout's inputs besides the tree and styles.
@@ -1296,6 +1299,11 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		return nil
 	}
 	var out []Rect
+	if start < end {
+		// a cluster of characters isn't cut: the range takes all of it
+		start, _ = grapheme.Around(n.Data, start)
+		_, end = grapheme.Around(n.Data, end)
+	}
 	if len(b.Frags) > 0 {
 		// collapsed spaces before the text are at its start
 		first := b.Frags[0].Start
@@ -1320,11 +1328,11 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		}
 		x0 := x
 		if start > f.Start {
-			x0 += t.textWidth(b, n.Data[f.Start:f.End], min(start, f.End)-f.Start)
+			x0 += t.textWidth(b, n.Data, &f, min(start, f.End))
 		}
 		x1 := x + length
 		if end < f.End {
-			x1 = x + t.textWidth(b, n.Data[f.Start:f.End], max(end, f.Start)-f.Start)
+			x1 = x + t.textWidth(b, n.Data, &f, max(end, f.Start))
 		}
 		if x1 < x0 {
 			x1 = x0
@@ -1379,9 +1387,9 @@ func (t *Tree) TextOffsetAt(n *html.Node, x, y float64) (int, bool) {
 	}
 	prev := f.Start
 	for off := f.Start; off <= f.End; {
-		w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+		w := t.textWidth(b, n.Data, &f, off)
 		if fx+w > x {
-			pw := t.textWidth(b, n.Data[f.Start:f.End], prev-f.Start)
+			pw := t.textWidth(b, n.Data, &f, prev)
 			if x-(fx+pw) < fx+w-x {
 				return prev, true
 			}
@@ -1413,7 +1421,7 @@ func (t *Tree) CaretRect(n *html.Node, off int) (Rect, bool) {
 		}
 	}
 	off = min(max(off, f.Start), f.End)
-	w := t.textWidth(b, n.Data[f.Start:f.End], off-f.Start)
+	w := t.textWidth(b, n.Data, &f, off)
 	if f.Vertical {
 		// a vertical line's caret is a zero-height rectangle across it
 		if b.Style.WritingMode == SidewaysLR {
@@ -1437,21 +1445,23 @@ func (t *Tree) TextFrags(n *html.Node) ([]Frag, bool) {
 	return b.Frags, b.Fixed()
 }
 
-// textWidth measures the source text of a text box's fragment, src, up
-// to byte at (collapsed like layout). Ligatures are those of the whole
-// fragment, a caret inside one taking its share of the advance.
-func (t *Tree) textWidth(b *Box, src string, at int) float64 {
+// textWidth measures the text of b's fragment f, data[f.Start:f.End] of its
+// node's, up to byte off of that (collapsed like layout). Ligatures are
+// those of the whole fragment, a caret inside one taking its share of the
+// advance.
+func (t *Tree) textWidth(b *Box, data string, f *Frag, off int) float64 {
 	if t.lc == nil {
 		t.lc = &lctx{}
 	}
-	text, segs, _ := processText(src[:at], b.Style, &textBefore{})
-	if len(segs) == 0 {
-		return 0
+	before := textBefore{mark: off - f.Start}
+	if b.Style.TextTransform == uni.Capitalize {
+		var n int
+		before.prev, n = utf8.DecodeLastRuneInString(data[:f.Start])
+		before.prev2, _ = utf8.DecodeLastRuneInString(data[:f.Start-n])
 	}
-	if at < len(src) && t.lc.shapes(b.Style) {
-		if all, _, _ := processText(src, b.Style, &textBefore{}); strings.HasPrefix(all, text) {
-			return t.lc.measureTo(all, b.Style, len(text))
-		}
+	text, _, _ := processText(data[f.Start:f.End], b.Style, &before)
+	if len(f.Text) == len(text) {
+		text = f.Text // (as its place among the text around has it)
 	}
-	return t.lc.measureText(text, b.Style)
+	return t.lc.measureTo(text, b.Style, before.marked)
 }

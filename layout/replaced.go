@@ -171,12 +171,12 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		m := lc.metrics(st)
 		wmax := 0.0
 		walkOptions(n, func(o *html.Node) {
-			wmax = math.Max(wmax, lc.measureText(collapseSpace(textContent(o)), st))
+			wmax = math.Max(wmax, lc.measureText(st.inCase(collapseSpace(textContent(o))), st))
 		})
 		arrow, height := 16*z, m.asc+m.desc+2*z
 		if st.FieldSizingContent {
 			// (the option chosen, not the widest)
-			if wmax, arrow = lc.measureText(st.ControlText, st), 20*z; st.ControlText == "" {
+			if wmax, arrow = lc.measureText(st.ShownText(), st), 20*z; st.ControlText == "" {
 				height = 2 * z
 			}
 		} else {
@@ -216,6 +216,8 @@ func intAttr(n *html.Node, k string, def int) int {
 func (lc *lctx) fieldTextWidth(s string, st *Style) float64 {
 	if st.TextSecurity != 0 && !st.ControlPlaceholder {
 		s = MaskText(s, st.TextSecurity)
+	} else {
+		s = st.inCase(s)
 	}
 	return lc.measureText(s, st)
 }
@@ -354,7 +356,7 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 				label = "Reset"
 			}
 		}
-		return lc.measureText(label, st), m.lh, true, true, 0
+		return lc.measureText(st.inCase(label), st), m.lh, true, true, 0
 	}
 	partsW, partsH := lc.partsSize(b)
 	if st.Date != nil {

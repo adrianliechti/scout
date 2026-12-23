@@ -36,6 +36,12 @@ type Run struct {
 	Lang string
 	// NoKern sets the run without kerning.
 	NoKern bool
+	// Caps sets the run in small capitals (smallcaps.go), CapsScale is
+	// their size to the run's (0 is 0.7; SmallCapsScale).
+	Caps      Caps
+	capsKind  uint8 // the kind of the text before
+	CapsScale float64
+	capsFull  float64 // the size of the text that isn't small
 	// Hinted rounds the advances of a run in one face to whole pixels
 	// (Part.Hinted).
 	Hinted bool
@@ -218,6 +224,9 @@ func (r *Run) KernOf(c rune) float64 {
 	if r.prev == 0 || r.NoKern {
 		return 0
 	}
+	if r.Caps != NoCaps {
+		return r.capsKernOf(c)
+	}
 	f, scale := r.f, r.scale
 	if f.comp != nil {
 		if r.prevFace == nil || len(r.prevFace.kern.subs) == 0 {
@@ -237,7 +246,7 @@ func (r *Run) KernOf(c rune) float64 {
 // Next returns the advance of c, including its kerning against the
 // previous rune and letter and word spacing.
 func (r *Run) Next(c rune) float64 {
-	if r.f.comp != nil {
+	if r.f.comp != nil || r.Caps != NoCaps {
 		_, kern, adv := r.Glyph(c)
 		return kern + adv
 	}
@@ -273,7 +282,7 @@ func (r *Run) Next(c rune) float64 {
 // spacing included (a ligature's letter spacing once, as Chrome spaces
 // clusters).
 func (r *Run) Cluster(s string) (n int, w float64) {
-	if r.f.comp != nil {
+	if r.f.comp != nil || r.Caps != NoCaps {
 		_, n, kern, adv := r.GlyphCluster(s)
 		return n, kern + adv
 	}
@@ -349,6 +358,9 @@ func (r *Run) GlyphCluster(s string) (g Glyph, n int, kern, adv float64) {
 // bytes, its kerning against the glyph before (the cluster is drawn at
 // the pen position plus kern) and its advance.
 func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float64) {
+	if r.Caps != NoCaps {
+		return r.capsGlyphs(s, out)
+	}
 	if r.cplx && r.mayComplex(s) {
 		if cl, sp, space, adv, ok := r.complexText(s); ok {
 			if cl == nil {
@@ -629,12 +641,19 @@ type Glyph struct {
 	// X and Y are the glyph's offset from its cluster's pen position on
 	// the baseline (Run.Glyphs; Y down), in px
 	X, Y float64
+	// Scale is the glyph's size to its run's, 0 the same (small capitals;
+	// At).
+	Scale float64
 }
 
 // Glyph returns the glyph of c with its kerning against the previous rune
 // and its advance (letter and word spacing included), advancing the run:
 // the glyph is drawn at the pen position plus kern.
 func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
+	if r.Caps != NoCaps {
+		g, _, kern, adv = r.GlyphCluster(string(c))
+		return g, kern, adv
+	}
 	r.joined(c)
 	f, scale := r.f, r.scale
 	var gi glyphInfo

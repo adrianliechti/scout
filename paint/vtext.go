@@ -133,7 +133,7 @@ func (p *painter) drawVertical(dst *image.RGBA, s string, f *font.Font, obl bool
 		flush(i)
 		run.Break()
 		id := g.Font.VerticalGlyph(r, g.ID)
-		va := g.Font.VerticalAdvance(id, cssSize) + run.LetterSpacing
+		va, size := g.Font.VerticalAdvance(id, g.At(cssSize))+run.LetterSpacing, g.At(size)
 		// the glyph's horizontal center on the central baseline, its
 		// vertical origin at the pen (OpenTypeVerticalData)
 		hw := g.Font.GlyphAdvance(id, size)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/image/font/sfnt"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/bidi"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -315,8 +317,9 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 				m = m.mul(svgMatrix{c.stretch, 0, 0, 1, 0, 0})
 			}
 			m = m.mul(svgMatrix{1, 0, 0, 1, g.X, g.Y})
+			size := g.At(c.size)
 			if g.Font.IsColor() {
-				if k := colorNode(g, c.size, m, sp); k != nil {
+				if k := colorNode(g, size, m, sp); k != nil {
 					*b.n++
 					out.kids = append(out.kids, k)
 					continue
@@ -326,7 +329,7 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 			if !ok {
 				continue
 			}
-			k := c.size / g.Font.UnitsPerEm()
+			k := size / g.Font.UnitsPerEm()
 			slant := 0.0
 			if g.Oblique {
 				slant = -obliqueSlant * k
@@ -336,7 +339,7 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 			pa.ops = append(pa.ops, q.ops...)
 			if g.Bold {
 				bold.ops = append(bold.ops, q.ops...)
-				thick = fakeBold(c.size)
+				thick = fakeBold(size)
 			}
 		}
 	}
@@ -530,7 +533,12 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			switch c.Type {
 			case html.TextNode:
-				for _, r := range c.Data {
+				look := st.font.style()
+				tr := uni.Transform{Case: look.TextTransform, Lang: look.Lang}
+				if k := len(t.chars); k > 0 {
+					tr.Prev = t.chars[k-1].r
+				}
+				for i, r := range c.Data {
 					if r == '\n' || r == '\r' || r == '\t' {
 						r = ' '
 					}
@@ -546,7 +554,15 @@ func (b *svgBuild) layText(n *html.Node, st svgState) *svgTextLayout {
 					if r > 0xffff {
 						u = 2
 					}
-					t.chars = append(t.chars, svgChar{r: r, span: me, units: u, stretch: 1})
+					if tr.Case == uni.NoCase || r == ' ' {
+						tr.Prev2, tr.Prev = tr.Prev, r
+						t.chars = append(t.chars, svgChar{r: r, span: me, units: u, stretch: 1})
+						continue
+					}
+					shown, _ := tr.Next(c.Data, i, nil)
+					for _, r := range shown {
+						t.chars = append(t.chars, svgChar{r: r, span: me, units: utf16.RuneLen(r), stretch: 1})
+					}
 				}
 			case html.ElementNode:
 				if c.Data != "tspan" && c.Data != "textPath" && c.Data != "a" || !svgPasses(c) {

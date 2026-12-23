@@ -9,6 +9,7 @@ import (
 
 	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/internal/linebreak"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -342,6 +343,9 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		cr.upright = st
 	}
 	text := st.ControlText
+	if st.TextTransform != uni.NoCase && mask == 0 {
+		text = fieldCase(text, st)
+	}
 	start := 0
 	// a right-to-left field, or one with right-to-left text, lays its
 	// lines out by the bidi algorithm
@@ -464,6 +468,45 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		text = text[end:]
 	}
 	return field
+}
+
+// ShownText returns the text of a form control that isn't edited as it
+// shows, with its text-transform.
+func (s *Style) ShownText() string { return s.inCase(s.ControlText) }
+
+// inCase returns text with the text-transform of s.
+func (s *Style) inCase(text string) string {
+	if s.TextTransform == uni.NoCase {
+		return text
+	}
+	tr := uni.Transform{Case: s.TextTransform, Lang: s.Lang}
+	out := make([]rune, 0, len(text))
+	for i := 0; i < len(text); {
+		var n int
+		out, n = tr.Next(text, i, out)
+		i += n
+	}
+	return string(out)
+}
+
+// fieldCase returns the text of a text field with its text-transform. The
+// offsets in it stay those of its value: a character that shows as several
+// is left as it is.
+func fieldCase(s string, st *Style) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	tr := uni.Transform{Case: st.TextTransform, Lang: st.Lang}
+	var buf [8]rune
+	for i := 0; i < len(s); {
+		shown, n := tr.Next(s, i, buf[:0])
+		if r, _ := utf8.DecodeRuneInString(s[i:]); len(shown) == 1 && utf16.RuneLen(shown[0]) == utf16.RuneLen(r) {
+			out.WriteRune(shown[0])
+		} else {
+			out.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return out.String()
 }
 
 // FieldRect maps a rectangle of b's text field, x along its lines from

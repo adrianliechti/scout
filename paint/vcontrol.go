@@ -140,7 +140,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 		p.vDate(dst, b, fr)
 		return true
 	}
-	text := st.ControlText
+	text := st.ShownText()
 	if text == "" {
 		return true
 	}
@@ -258,7 +258,7 @@ func (p *painter) vTextField(dst *image.RGBA, b *layout.Box, r frect) {
 func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 	st := b.Style
 	f, obl, size := p.controlFont(st)
-	text := st.ControlText
+	text := st.ShownText()
 	r := fr.r
 	clip := dst.SubImage(r.snap()).(*image.RGBA)
 	if !st.MenuList {

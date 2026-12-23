@@ -281,3 +281,30 @@ func finalSigma(s []rune, i int) bool {
 	}
 	return true
 }
+
+// HasUpper reports whether c's full uppercase mapping is another character
+// or several.
+func HasUpper(c rune) bool {
+	if c < 0x80 {
+		return 'a' <= c && c <= 'z'
+	}
+	if unicode.ToUpper(c) != c {
+		return true
+	}
+	load()
+	_, ok := data.upper[c]
+	return ok
+}
+
+// Upper returns the full uppercase mapping of s in language lang (BCP 47,
+// "" unknown).
+func Upper(s, lang string) string {
+	t := Transform{Case: Uppercase, Lang: lang}
+	var buf []rune
+	for i := 0; i < len(s); {
+		var n int
+		buf, n = t.Next(s, i, buf)
+		i += n
+	}
+	return string(buf)
+}

@@ -245,6 +245,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 // c's alpha (as Skia draws color glyphs with the paint's alpha), or as a
 // mask of c while text shadows paint.
 func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, obl bool, src *image.Uniform, c color.NRGBA, bounds image.Rectangle) {
+	size = g.At(size)
 	if p.ink != nil {
 		p.ink.add(g, gx, y, size, obl || g.Oblique)
 		return
@@ -351,7 +352,7 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 			// a mark: centered over its base (fonts place marks with GPOS
 			// anchors, which aren't read)
 			gx = baseLeft + baseW
-			if x0, _, x1, _, ok := cl.g.Font.GlyphBounds(cl.g.ID, size); ok {
+			if x0, _, x1, _, ok := cl.g.Font.GlyphBounds(cl.g.ID, cl.g.At(size)); ok {
 				gx = baseLeft + baseW/2 - (x0+x1)/2
 			}
 		} else {

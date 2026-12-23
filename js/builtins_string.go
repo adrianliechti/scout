@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/adrianliechti/scout/js/internal/uni"
+	"github.com/adrianliechti/scout/internal/uni"
 )
 
 // String builtins (§22.1) and String exotic objects (§10.4.3).

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -150,7 +151,7 @@ func markerStyle(item, ms *Style) *Style {
 	st := Inherit(base)
 	st.TextIndent, st.WhiteSpace = Length{}, WhiteSpacePre
 	if ms == nil {
-		st.TextTransform = TextTransformNone
+		st.TextTransform = uni.NoCase
 	}
 	st.Zoom = item.Zoom
 	st.ListStyleType, st.ListStylePosition = item.ListStyleType, item.ListStylePosition

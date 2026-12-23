@@ -32,12 +32,11 @@ func (t *Tree) TextSpans(n *html.Node, start, end int) []TextSpan {
 			length = f.H
 		}
 		from, to := 0.0, length
-		src := n.Data[f.Start:f.End]
 		if start > f.Start {
-			from = min(t.textWidth(b, src, start-f.Start), length)
+			from = min(t.textWidth(b, n.Data, f, start), length)
 		}
 		if end < f.End {
-			to = min(t.textWidth(b, src, end-f.Start), length)
+			to = min(t.textWidth(b, n.Data, f, end), length)
 		}
 		to = max(from, to)
 		if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
@@ -111,7 +110,7 @@ func (t *Tree) CaretIn(n *html.Node, off int) (frag int, r Rect) {
 		length = f.H
 	}
 	off = min(max(off, f.Start), f.End)
-	w := min(t.textWidth(b, n.Data[f.Start:f.End], off-f.Start), length)
+	w := min(t.textWidth(b, n.Data, f, off), length)
 	if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {
 		w = length - w
 	}
@@ -214,7 +213,7 @@ func (t *Tree) PlaceOf(n *html.Node, start, end int) (Place, bool) {
 		if b.kind == kBreak || off <= f.Start {
 			return 0
 		}
-		return min(t.textWidth(b, n.Data[f.Start:f.End], min(off, f.End)-f.Start), length)
+		return min(t.textWidth(b, n.Data, f, min(off, f.End)), length)
 	}
 	p := Place{b.container, f.Line, at(start), at(end)}
 	if f.RTL || f.Vertical && b.Style.WritingMode == SidewaysLR {

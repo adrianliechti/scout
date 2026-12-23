@@ -9,6 +9,7 @@ import (
 
 	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/internal/linebreak"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -39,6 +40,12 @@ type textBefore struct {
 	space bool // it ends with a collapsible space (or a line starts there)
 	lines linebreak.Breaker
 	mode  linebreak.Mode // of its last text, which decides about the break after it
+	// its last characters as shown, which tell where a word starts
+	// (text-transform: capitalize)
+	prev, prev2 rune
+	// marked is how much of what processText returned shows for the text
+	// before byte mark of its source
+	mark, marked int
 }
 
 // lineStart is the start of a line.
@@ -48,6 +55,7 @@ var lineStart = textBefore{space: true}
 // break before it. A ruby column counts as the text of its base.
 func (t *textBefore) object(b *Box) bool {
 	if b.kind != kRubyCol {
+		t.prev, t.prev2 = '\ufffc', t.prev
 		return t.lines.Next(linebreak.Object, "", t.mode)
 	}
 	breaks, first := false, true
@@ -188,6 +196,7 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 			}
 		}
 		before.mode, before.space = mode, false
+		before.marked = len(MaskText(src[:min(before.mark, len(src))], st.TextSecurity))
 		return out, []seg{{end: len(out), wordEnd: len(out), srcEnd: len(src), srcWordEnd: len(src)}}, breaks
 	}
 	ws := st.WhiteSpace
@@ -201,7 +210,8 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 	hasWord := false
 	lb, prevSpace := &before.lines, &before.space
 	mode := st.breakMode()
-	capNext := true
+	tr := uni.Transform{Case: st.TextTransform, Lang: st.Lang, Prev: before.prev, Prev2: before.prev2}
+	mark := before.mark
 	shy := false // the last character is a soft hyphen, not to break at
 	closeSeg := func(srcAt int, brk, forced bool) {
 		if !inSpaces {
@@ -218,6 +228,9 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 		hasWord = false
 	}
 	for i := 0; i < len(src); {
+		if i >= mark {
+			before.marked, mark = out.Len(), len(src)+1
+		}
 		r, n := utf8.DecodeRuneInString(src[i:])
 		isNL := r == '\n' || r == '\r' && !keepNL
 		if r == '\r' && keepNL {
@@ -236,7 +249,7 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 			cur.src = i + n
 			*prevSpace = true
 			*lb = linebreak.Breaker{}
-			capNext = true
+			tr.Prev = ' '
 		case isSpace && collapse:
 			if *prevSpace {
 				if out.Len() == cur.start {
@@ -253,7 +266,7 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 			lb.Next(' ', "", mode)
 			cur.spaces++
 			*prevSpace = true
-			capNext = true
+			tr.Prev = ' '
 		case isSpace: // preserved
 			if inSpaces && ws == WhiteSpaceBreakSpaces {
 				closeSeg(i, true, false) // (a line may end after each space)
@@ -271,7 +284,7 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 			}
 			cur.spaces++
 			*prevSpace = false
-			capNext = true
+			tr.Prev = ' '
 		default:
 			switch {
 			case out.Len() == 0 && len(segs) == 0:
@@ -289,24 +302,27 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 				closeSeg(i, true, false)
 			}
 			shy = r == '\u00ad' && st.NoHyphens
-			switch st.TextTransform {
-			case TextTransformUppercase:
-				r = unicode.ToUpper(r)
-			case TextTransformLowercase:
-				r = unicode.ToLower(r)
-			case TextTransformCapitalize:
-				if capNext && unicode.IsLetter(r) {
-					r = unicode.ToTitle(r)
+			if tr.Case == uni.NoCase {
+				out.WriteRune(r)
+			} else {
+				var buf [8]rune
+				shown, _ := tr.Next(src, i, buf[:0])
+				for _, r := range shown {
+					out.WriteRune(r)
 				}
 			}
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				capNext = false
-			}
-			out.WriteRune(r)
 			hasWord = true
 			*prevSpace = false
 		}
 		i += n
+	}
+	if mark <= len(src) {
+		before.marked = out.Len()
+	}
+	if s := out.String(); s != "" {
+		var n int
+		before.prev, n = utf8.DecodeLastRuneInString(s)
+		before.prev2, _ = utf8.DecodeLastRuneInString(s[:len(s)-n])
 	}
 	if out.Len() > cur.start || len(segs) == 0 && out.Len() > 0 {
 		closeSeg(len(src), wrap && inSpaces, false)

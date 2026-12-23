@@ -603,7 +603,8 @@ func lineHasContent(d *ifcData, atoms []atom) bool {
 	for _, a := range atoms {
 		switch a.kind {
 		case iText:
-			if a.twe > a.ts || a.w > 0 || a.forced {
+			if a.twe > a.ts || a.w > 0 || a.forced ||
+				a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
 				return true // a line ending in a preserved newline has a height
 			}
 		case iAtomic, iBreak:

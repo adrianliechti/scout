@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -426,16 +427,6 @@ const (
 	VATop
 	VABottom
 	VALength // VerticalAlignLen raises the box
-)
-
-// TextTransform is the text-transform property.
-type TextTransform uint8
-
-const (
-	TextTransformNone TextTransform = iota
-	TextTransformUppercase
-	TextTransformLowercase
-	TextTransformCapitalize
 )
 
 // WordBreak is word-break; OverflowWrap overflow-wrap.
@@ -958,13 +949,17 @@ type Style struct {
 	LineHeightMin bool
 	LetterSpacing float64
 	WordSpacing   float64
-	TextTransform TextTransform
-	TextSecurity  rune // shown for every character (-webkit-text-security); 0: none
-	WhiteSpace    WhiteSpace
-	WordBreak     WordBreak
-	LineBreak     LineBreak
-	OverflowWrap  OverflowWrap
-	TextAlign     TextAlign
+	TextTransform uni.Case // text-transform
+	// Caps are the small capitals text is set in (font-variant-caps),
+	// CapsScale is their size (font.SmallCapsScale).
+	Caps         font.Caps
+	CapsScale    float64
+	TextSecurity rune // shown for every character (-webkit-text-security); 0: none
+	WhiteSpace   WhiteSpace
+	WordBreak    WordBreak
+	LineBreak    LineBreak
+	OverflowWrap OverflowWrap
+	TextAlign    TextAlign
 	// TextAlignLast is text-align-last, plus one: 0 for auto.
 	TextAlignLast TextAlign
 	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
@@ -1388,6 +1383,7 @@ func Inherit(parent *Style) *Style {
 	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
 	s.UnderlineRight = parent.UnderlineRight
 	s.TextTransform = parent.TextTransform
+	s.Caps, s.CapsScale = parent.Caps, parent.CapsScale
 	s.TextSecurity = parent.TextSecurity
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak
@@ -1483,6 +1479,7 @@ func (s *Style) NewRun(f *font.Font, size float64) font.Run {
 	run.Lang = s.Lang
 	run.Ligatures = font.DefaultFeatures &^ s.LigaturesOff
 	run.NoKern = s.LigaturesOff&font.Kern != 0
+	run.Caps, run.CapsScale = s.Caps, s.CapsScale
 	if s.LetterSpacing != 0 {
 		run.Ligatures &^= (font.Liga | font.Clig) &^ s.LigaturesOn
 	}

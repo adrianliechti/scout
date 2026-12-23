@@ -89,3 +89,32 @@ func nextUnicode(s string) int {
 	}
 	return i
 }
+
+// Around returns the ends of the cluster of s that byte i is inside, or i
+// for both where it is between two clusters or at an end of s.
+func Around(s string, i int) (from, to int) {
+	if i <= 0 || i >= len(s) || s[i] < utf8.RuneSelf && s[i-1] < utf8.RuneSelf && s[i] != '\n' {
+		return i, i
+	}
+	// back to a character that starts a cluster whatever is before it
+	for from = i; from > 0 && !utf8.RuneStart(s[from]); {
+		from--
+	}
+	for from > 0 {
+		r, n := utf8.DecodeLastRuneInString(s[:from])
+		from -= n
+		if p := property(r); p == other || p == control || p == cr {
+			break
+		}
+	}
+	for {
+		to = from + max(Next(s[from:]), 1)
+		if to == i {
+			return i, i
+		}
+		if to > i {
+			return from, to
+		}
+		from = to
+	}
+}

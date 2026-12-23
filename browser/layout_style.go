@@ -10,6 +10,7 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/layout/font"
 	"github.com/adrianliechti/scout/paint"
 )
 
@@ -662,6 +663,17 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v, k, f := get("font-variant-ligatures"), get("font-kerning"), get("font-feature-settings"); v != "normal" || k == "none" || f != "normal" {
 		st.LigaturesOff, st.LigaturesOn = layout.ParseLigatures(v, k, f)
 	}
+	if v := get("font-variant-caps"); v != "normal" && get("font-synthesis-small-caps") != "none" {
+		switch v {
+		case "small-caps", "petite-caps":
+			st.Caps = font.SmallCaps
+		case "all-small-caps", "all-petite-caps":
+			st.Caps = font.AllSmallCaps
+		case "unicase":
+			st.Caps = font.Unicase
+		}
+		st.CapsScale = font.SmallCapsScale(st.FontSize, c.page.profile().DevicePixelRatio)
+	}
 	if v := get("font-variant-emoji"); v != "normal" {
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	}
@@ -671,14 +683,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v := get("word-spacing"); v != "normal" {
 		st.WordSpacing = s.px(es, v, fs)
 	}
-	switch get("text-transform") {
-	case "uppercase":
-		st.TextTransform = layout.TextTransformUppercase
-	case "lowercase":
-		st.TextTransform = layout.TextTransformLowercase
-	case "capitalize":
-		st.TextTransform = layout.TextTransformCapitalize
-	}
+	st.TextTransform = cssTextCase(get("text-transform"))
 	st.TextSecurity = lyTextSecurity(get("-webkit-text-security"))
 	collapse, wrap := get("white-space-collapse"), get("text-wrap-mode")
 	switch {

@@ -307,7 +307,7 @@ func (t *rangeTextWalk) textNode(n *html.Node, from, to int) {
 	}
 	t.ranged = true
 	at := t.sb.Len()
-	t.cssTextCollector.text(data, ws, c.cssProp(p, "text-transform"))
+	c.textOf(&t.cssTextCollector, data, ws, p)
 	t.ranged = false
 	if s := t.sb.String()[at:]; s != "" {
 		t.some = true
