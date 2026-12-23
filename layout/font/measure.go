@@ -186,6 +186,28 @@ func (r *Run) kerns(f *Font) bool {
 	return r.prev != 0 && (r.f.comp == nil || r.prevFace == f) && len(f.kern.subs) > 0
 }
 
+// KernOf returns the kerning of c against the previous rune, which its
+// advance includes: 0 in a run it would start.
+func (r *Run) KernOf(c rune) float64 {
+	if r.prev == 0 {
+		return 0
+	}
+	f, scale := r.f, r.scale
+	if f.comp != nil {
+		if r.prevFace == nil || len(r.prevFace.kern.subs) == 0 {
+			return 0
+		}
+		if f, _ = f.comp.pick(c); f != r.prevFace {
+			return 0
+		}
+		scale = r.size / f.advUpem
+	}
+	if len(f.kern.subs) == 0 {
+		return 0
+	}
+	return float64(f.kern.kern(r.prev, f.glyph(c).g)) * scale
+}
+
 // Next returns the advance of c, including its kerning against the
 // previous rune and letter and word spacing.
 func (r *Run) Next(c rune) float64 {
@@ -196,7 +218,9 @@ func (r *Run) Next(c rune) float64 {
 	r.joined(c)
 	gi := r.f.glyph(c)
 	if gi.g == 0 {
-		r.prev = 0
+		if c != softHyphen {
+			r.prev = 0
+		}
 		w := Fallback(c) * r.size
 		if w == 0 {
 			return 0
@@ -260,7 +284,9 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 	r.joined(c)
 	// (Next, inlined by hand: most text takes this path)
 	if gi.g == 0 {
-		r.prev = 0
+		if c != softHyphen {
+			r.prev = 0
+		}
 		if w = Fallback(c) * r.size; w == 0 {
 			return n, 0
 		}
@@ -518,6 +544,10 @@ func Fallback(c rune) float64 {
 	return 0.55
 }
 
+// softHyphen has no glyph and no width where no line breaks at it; the
+// characters around it kern with each other, as HarfBuzz has it.
+const softHyphen = 0xad
+
 // IsZeroWidth reports whether c renders with no advance: format and
 // combining characters, variation selectors.
 func IsZeroWidth(c rune) bool {
@@ -588,7 +618,9 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 	}
 	g.Font = f
 	if gi.g == 0 {
-		r.prev = 0
+		if c != softHyphen {
+			r.prev = 0
+		}
 		w := Fallback(c) * r.size
 		if w == 0 {
 			return g, 0, 0

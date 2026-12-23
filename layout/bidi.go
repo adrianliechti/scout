@@ -370,9 +370,10 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 				piece := word
 				piece.twe, piece.te = a.ts+at, a.ts+at
 				piece.swe, piece.se = a.ss+at, a.ss+at
-				piece.w = snapWidth(w - x)
+				piece.w, piece.hyphen = snapWidth(w-x), 0
 				split = append(split, piece)
 				word.ts, word.ss, word.level, word.brkBefore = piece.te, piece.se, ls[k], false
+				word.kern = 0
 				word.w = max(0, word.w-piece.w)
 				x = w
 			}
@@ -381,6 +382,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 		if a.te > a.twe && ls[k] != word.level {
 			space := a
 			space.ts, space.ss, space.w, space.level, space.brkBefore = a.twe, a.swe, 0, ls[k], false
+			space.hyphen, space.kern = 0, 0
 			split = append(split, word, space)
 			continue
 		}

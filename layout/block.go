@@ -453,38 +453,9 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		}
 		chc := cons{cbW: cw, cbH: lc.childCbH(b, ch, cbH), w: -1, h: -1}
 		shiftX := 0.0
+		beside := false
 		if ch.bfcRoot && len(f.list) > 0 {
-			// A box establishing a BFC doesn't overlap floats: it goes beside
-			// them, narrowed, or below them.
-			for tries := 0; tries < 50; tries++ {
-				l, r := f.avail(cy+off, cy+off+1, cx, cx+cw)
-				if l == cx && r == cx+cw {
-					break
-				}
-				need := 0.0
-				if w, ok := ch.specW(cw); ok {
-					ch.edges(cw)
-					need = w + ch.mH()
-				}
-				if r-l >= need || r-l >= cw {
-					shiftX = l - cx
-					chc.availW = r - l
-					if ch.Style.Width.IsAuto() {
-						ch.edges(cw)
-						chc.w = math.Max(0, r-l-ch.mH())
-						if ch.kind == kTable {
-							chc.w = -1
-							chc.shrink = true
-						}
-					}
-					break
-				}
-				nb, ok := f.nextBottom(cy + off)
-				if !ok {
-					break
-				}
-				off = nb - cy
-			}
+			_, beside = f.nextBottom(cy + off)
 		}
 		if lc.t.annot {
 			// the room for the annotations over the first line of ch (or
@@ -499,7 +470,11 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 				f.room = annotRoom{s.sum(), sibSpace}
 			}
 		}
-		lc.layout(ch, chc, f, cx+shiftX, cy+off)
+		if beside {
+			off, shiftX = lc.layoutBeside(ch, chc, f, cx, cy, off)
+		} else {
+			lc.layout(ch, chc, f, cx, cy+off)
+		}
 		ch.x = ox + shiftX + ch.Margin[Left]
 		ch.y = oy + off
 		if lc.t.annot {
@@ -536,6 +511,58 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 	}
 	b.endStrut = strut{}
 	return y + pending.sum()
+}
+
+// layoutBeside lays out ch, a box that establishes a formatting context and
+// so overlaps no floats (CSS 2.1 §9.5): in the first gap from off down that
+// it fits in, of those at one height the widest first; one between floats
+// has a height of its own. It returns where ch goes and by how much its
+// left margin edge is moved. The margins of ch are those from its
+// containing block's edges, floats may lie in them.
+func (lc *lctx) layoutBeside(ch *Box, c cons, f *floats, cx, cy, off float64) (y, shiftX float64) {
+	const eps = 0.01
+	ch.edges(c.cbW)
+	ml, mr := ch.Margin[Left], ch.Margin[Right]
+	rtl := ch.Parent != nil && ch.Parent.Style.RTL
+	specW, spec := ch.specW(c.cbW)
+	if spec {
+		specW = lc.clampContentW(ch, specW, c.cbW, c.cbW-ml-mr)
+	}
+	for {
+		next, more := f.nextBottom(cy + off)
+		l, r := f.avail(cy+off, cy+off, cx, cx+c.cbW)
+		for {
+			from, to := math.Max(cx+ml, l), math.Min(cx+c.cbW-mr, r)
+			avail, room := to-from, r-from // (what is over at the end may be margin)
+			if rtl {
+				room = to - l
+			}
+			if more && spec && specW > room+eps {
+				break
+			}
+			c := c
+			c.availW = math.Max(avail, tiny) + ml + mr
+			switch {
+			case !ch.Style.Width.IsAuto() || ch.kind == kReplaced:
+			case ch.kind == kTable || fitsContent(ch):
+				c.shrink = true
+			default:
+				c.w = lc.clampContentW(ch, math.Max(avail, 0), c.cbW, math.Max(avail, 0))
+			}
+			lc.layout(ch, c, f, from-ml, cy+off)
+			if more && ch.W > room+eps {
+				break
+			}
+			l1, r1 := f.avail(cy+off, cy+off+ch.H, cx, cx+c.cbW)
+			if l1 <= l && r1 >= r || !more {
+				ch.Margin[Left], ch.Margin[Right] = ml, mr
+				ch.alignBlock(avail-ch.W, blockJustify(ch))
+				return off, from - cx - ml
+			}
+			l, r = l1, r1
+		}
+		off = next - cy
+	}
 }
 
 // bottomStrut returns the margins collapsing at b's bottom edge.

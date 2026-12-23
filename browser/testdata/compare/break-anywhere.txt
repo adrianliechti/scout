@@ -1,0 +1,63 @@
+a Donaudampf: min 17 h200 max 114.5  0:D|o|n|a|u|d|a|m|p|f  15:D|o|n|a|u|d|a|m|p|f  25:D|on|au|da|m|pf  30:Do|na|ud|am|pf  45:Don|auda|mpf  60:Donau|dampf
+a an Donau und: min 14 h200 max 125.7  0:a|n|D|o|n|a|u|u|n|d  15:a|n|D|o|n|a|u|u|n|d  25:an|D|on|au|un|d  30:an|Do|na|u|un|d  45:an|Don|au|und  60:an|Donau|und
+a mm: min 17 h40 max 33.3  0:m|m  15:m|m  25:m|m  30:m|m  45:mm  60:mm
+a x<b>mm</b>y: min 18 h80 max 55.6  0:x|m|m|y  15:x|m|m|y  25:x|m|m|y  30:xm|my  45:xm|my  60:xmmy
+a fi ffi: min 6 h100 max 30.8  0:f|i|f|f|i  15:fi|ff|i  25:fi|ffi  30:fi|ffi  45:fiffi  60:fiffi
+a A V: min 13 h40 max 31.1  0:A|V  15:A|V  25:A|V  30:A|V  45:AV  60:AV
+a AVV: min 13 h60 max 38.5  0:A|V|V  15:A|V|V  25:A|V|V  30:AV|V  45:AVV  60:AVV
+a x<b class=p>yy</b>z: min 16 h80 max 52.3  0:x|y|y|z  15:x|y|y|z  25:x|y|y|z  30:xy|yz  45:xyy|z  60:xyyz
+a <span class=o>Do</span>nau: min 37 h40 max 59.0  0:Don|a|u  15:Don|a|u  25:Don|au  30:Don|au  45:Don|au  60:Donau
+a Do<span class=o>nau</span>: min 33 h40 max 59.0  0:D|o|nau  15:D|o|nau  25:D|o|nau  30:Do|nau  45:Do|nau  60:Donau
+a ab<i class=i></i>cd: min 12 h100 max 55.4  0:a|b|c|d  15:a|b|c|d  25:ab|cd  30:ab|cd  45:ab|cd  60:abcd
+a éé: min 11 h40 max 22.3  0:é|é  15:é|é  25:éé  30:éé  45:éé  60:éé
+a 👍🏽👍🏽: min 25 h40 max 49.9  0:👍🏽|👍🏽  15:👍🏽|👍🏽  25:👍🏽|👍🏽  30:👍🏽|👍🏽  45:👍🏽|👍🏽  60:👍🏽👍🏽
+a nau-e: min 11 h100 max 51.2  0:n|a|u|-|e  15:n|a|u|-|e  25:na|u-|e  30:na|u-e  45:nau-|e  60:nau-e
+a &nbsp;&nbsp;a: min 11 h40 max 22.3  0: | |a  15:  |a  25:  a  30:  a  45:  a  60:  a
+a 漢字: min 20 h40 max 40.0  0:漢|字  15:漢|字  25:漢|字  30:漢|字  45:漢字  60:漢字
+a a​b: min 11 h40 max 22.3  0:a|​|b  15:a​|b  25:a​b  30:a​b  45:a​b  60:a​b
+a <span class=n>Donau</span>a: min 59 h40 max 70.1  0:Donau|a  15:Donau|a  25:Donau|a  30:Donau|a  45:Donau|a  60:Donau|a
+a مرحبا: min 12 h80 max 46.3  0:م|ر|ح|ب|ا  15:م|ر|ح|با  25:مر|حبا  30:مر|حبا  45:مرحب|ا  60:مرحبا
+a Do.: min 14 h60 max 31.1  0:D|o|.  15:D|o|.  25:D|o.  30:Do|.  45:Do.  60:Do.
+a (D): min 14 h60 max 27.8  0:(|D|)  15:(|D|)  25:(D|)  30:(D)  45:(D)  60:(D)
+w Donaudampf: min 17 h200 max 114.5  0:D|o|n|a|u|d|a|m|p|f  15:D|o|n|a|u|d|a|m|p|f  25:D|on|au|da|m|pf  30:Do|na|ud|am|pf  45:Don|auda|mpf  60:Donau|dampf
+w an Donau und: min 14 h200 max 125.7  0:a|n|D|o|n|a|u|u|n|d  15:a|n|D|o|n|a|u|u|n|d  25:an|D|on|au|un|d  30:an|Do|na|u|un|d  45:an|Don|au|und  60:an|Donau|und
+w mm: min 17 h40 max 33.3  0:m|m  15:m|m  25:m|m  30:m|m  45:mm  60:mm
+w x<b>mm</b>y: min 18 h80 max 55.6  0:x|m|m|y  15:x|m|m|y  25:x|m|m|y  30:xm|my  45:xm|my  60:xmmy
+w fi ffi: min 6 h100 max 30.8  0:f|i|f|f|i  15:fi|ff|i  25:fi|ffi  30:fi|ffi  45:fiffi  60:fiffi
+w A V: min 13 h40 max 31.1  0:A|V  15:A|V  25:A|V  30:A|V  45:AV  60:AV
+w AVV: min 13 h60 max 38.5  0:A|V|V  15:A|V|V  25:A|V|V  30:AV|V  45:AVV  60:AVV
+w x<b class=p>yy</b>z: min 16 h80 max 52.3  0:x|y|y|z  15:x|y|y|z  25:x|y|y|z  30:xy|yz  45:xyy|z  60:xyyz
+w <span class=o>Do</span>nau: min 37 h40 max 59.0  0:Don|a|u  15:Don|a|u  25:Don|au  30:Don|au  45:Don|au  60:Donau
+w Do<span class=o>nau</span>: min 33 h40 max 59.0  0:D|o|nau  15:D|o|nau  25:D|o|nau  30:Do|nau  45:Do|nau  60:Donau
+w ab<i class=i></i>cd: min 12 h100 max 55.4  0:a|b|c|d  15:a|b|c|d  25:ab|cd  30:ab|cd  45:ab|cd  60:abcd
+w éé: min 11 h40 max 22.3  0:é|é  15:é|é  25:éé  30:éé  45:éé  60:éé
+w 👍🏽👍🏽: min 25 h40 max 49.9  0:👍🏽|👍🏽  15:👍🏽|👍🏽  25:👍🏽|👍🏽  30:👍🏽|👍🏽  45:👍🏽|👍🏽  60:👍🏽👍🏽
+w nau-e: min 11 h100 max 51.2  0:n|a|u|-|e  15:n|a|u|-|e  25:na|u-|e  30:na|u-e  45:nau-|e  60:nau-e
+w &nbsp;&nbsp;a: min 11 h40 max 22.3  0: | |a  15:  |a  25:  a  30:  a  45:  a  60:  a
+w 漢字: min 20 h40 max 40.0  0:漢|字  15:漢|字  25:漢|字  30:漢|字  45:漢字  60:漢字
+w a​b: min 11 h40 max 22.3  0:a|​|b  15:a​|b  25:a​b  30:a​b  45:a​b  60:a​b
+w <span class=n>Donau</span>a: min 59 h40 max 70.1  0:Donau|a  15:Donau|a  25:Donau|a  30:Donau|a  45:Donau|a  60:Donau|a
+w مرحبا: min 12 h80 max 46.3  0:م|ر|ح|ب|ا  15:م|ر|ح|با  25:مر|حبا  30:مر|حبا  45:مرحب|ا  60:مرحبا
+w Do.: min 14 h60 max 31.1  0:D|o|.  15:D|o|.  25:D|o.  30:Do|.  45:Do.  60:Do.
+w (D): min 14 h60 max 27.8  0:(|D|)  15:(|D|)  25:(D|)  30:(D)  45:(D)  60:(D)
+b Donaudampf: min 115 h20 max 114.5  0:D|o|n|a|u|d|a|m|p|f  15:D|o|n|a|u|d|a|m|p|f  25:D|on|au|da|m|pf  30:Do|na|ud|am|pf  45:Don|auda|mpf  60:Donau|dampf
+b an Donau und: min 59 h60 max 125.7  0:a|n|D|o|n|a|u|u|n|d  15:a|n|D|o|n|a|u|u|n|d  25:an|D|on|au|un|d  30:an|Do|na|u|un|d  45:an|Don|au|und  60:an|Donau|und
+b mm: min 33 h20 max 33.3  0:m|m  15:m|m  25:m|m  30:m|m  45:mm  60:mm
+b x<b>mm</b>y: min 56 h20 max 55.6  0:x|m|m|y  15:x|m|m|y  25:x|m|m|y  30:xm|my  45:xm|my  60:xmmy
+b fi ffi: min 15 h40 max 30.8  0:f|i|f|f|i  15:fi|ff|i  25:fi|ffi  30:fi|ffi  45:fiffi  60:fiffi
+b A V: min 13 h40 max 31.1  0:A|V  15:A|V  25:A|V  30:A|V  45:AV  60:AV
+b AVV: min 39 h20 max 38.5  0:A|V|V  15:A|V|V  25:A|V|V  30:AV|V  45:AVV  60:AVV
+b x<b class=p>yy</b>z: min 52 h20 max 52.3  0:x|y|y|z  15:x|y|y|z  25:x|y|y|z  30:xy|yz  45:xyy|z  60:xyyz
+b <span class=o>Do</span>nau: min 59 h20 max 59.0  0:Don|a|u  15:Don|a|u  25:Don|au  30:Don|au  45:Don|au  60:Donau
+b Do<span class=o>nau</span>: min 59 h20 max 59.0  0:D|o|nau  15:D|o|nau  25:D|o|nau  30:Do|nau  45:Do|nau  60:Donau
+b ab<i class=i></i>cd: min 22 h60 max 55.4  0:a|b|c|d  15:a|b|c|d  25:ab|cd  30:ab|cd  45:ab|cd  60:abcd
+b éé: min 22 h20 max 22.3  0:é|é  15:é|é  25:éé  30:éé  45:éé  60:éé
+b 👍🏽👍🏽: min 25 h40 max 49.9  0:👍🏽|👍🏽  15:👍🏽|👍🏽  25:👍🏽|👍🏽  30:👍🏽|👍🏽  45:👍🏽|👍🏽  60:👍🏽👍🏽
+b nau-e: min 40 h40 max 51.2  0:n|a|u|-|e  15:n|a|u|-|e  25:na|u-|e  30:na|u-e  45:nau-|e  60:nau-e
+b &nbsp;&nbsp;a: min 22 h20 max 22.3  0: | |a  15:  |a  25:  a  30:  a  45:  a  60:  a
+b 漢字: min 20 h40 max 40.0  0:漢|字  15:漢|字  25:漢|字  30:漢|字  45:漢字  60:漢字
+b a​b: min 11 h40 max 22.3  0:a|​|b  15:a​|b  25:a​b  30:a​b  45:a​b  60:a​b
+b <span class=n>Donau</span>a: min 70 h20 max 70.1  0:Donau|a  15:Donau|a  25:Donau|a  30:Donau|a  45:Donau|a  60:Donau|a
+b مرحبا: min 46 h20 max 46.3  0:م|ر|ح|ب|ا  15:م|ر|ح|با  25:مر|حبا  30:مر|حبا  45:مرحب|ا  60:مرحبا
+b Do.: min 31 h20 max 31.1  0:D|o|.  15:D|o|.  25:D|o.  30:Do|.  45:Do.  60:Do.
+b (D): min 28 h20 max 27.8  0:(|D|)  15:(|D|)  25:(D|)  30:(D)  45:(D)  60:(D)

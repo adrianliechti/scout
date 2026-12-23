@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/adrianliechti/scout/internal/linebreak"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -18,34 +19,69 @@ type textData struct {
 
 	// the text processed and measured (prepared), for the layouts of its
 	// container after the first in a pass (intrinsic sizes, then the
-	// final layout); it depends on the source text, the style and whether
-	// white space precedes it
-	src             string
-	st              *Style
-	prevIn, prevOut bool
-	out             string
-	segs            []seg
-	m               *fmetrics
+	// final layout); it depends on the source text, the style and the
+	// text before it
+	src           string
+	st            *Style
+	before, after textBefore
+	out           string
+	segs          []seg
+	breaks        bool // a line may break before the text
+	m             *fmetrics
+}
+
+// textBefore is what the text of an inline formatting context up to a
+// position means for the text after it.
+type textBefore struct {
+	space bool // it ends with a collapsible space (or a line starts there)
+	lines linebreak.Breaker
+	mode  linebreak.Mode // of its last text, which decides about the break after it
+}
+
+// lineStart is the start of a line.
+var lineStart = textBefore{space: true}
+
+// object adds an atomic inline to the text and reports whether a line may
+// break before it. A ruby column counts as the text of its base.
+func (t *textBefore) object(b *Box) bool {
+	if b.kind != kRubyCol {
+		return t.lines.Next(linebreak.Object, "", t.mode)
+	}
+	breaks, first := false, true
+	b.Children[0].Walk(func(x *Box) bool {
+		if x.kind == kText {
+			for _, r := range x.textString() {
+				if unicode.IsSpace(r) {
+					continue
+				}
+				if brk := t.lines.Next(r, "", t.mode); first {
+					breaks, first = brk, false
+				}
+			}
+			t.mode = x.Style.breakMode()
+		}
+		return true
+	})
+	return breaks
 }
 
 // prepared returns the processed and measured text of a text box, the one
-// of its last layout while its source, style and the white space before
-// it hold; prevSpace is whether white space precedes it and becomes
-// whether white space ends it.
-func (lc *lctx) prepared(b *Box, prevSpace *bool) *textData {
+// of its last layout while its source, style and the text before it, which
+// it is added to, hold.
+func (lc *lctx) prepared(b *Box, before *textBefore) *textData {
 	src := b.textString()
 	td := b.text
 	if td == nil {
 		td = &textData{}
 		b.text = td
 	}
-	if td.m != nil && td.st == b.Style && td.prevIn == *prevSpace && td.src == src {
-		*prevSpace = td.prevOut
+	if td.m != nil && td.st == b.Style && td.before == *before && td.src == src {
+		*before = td.after
 		return td
 	}
-	td.src, td.st, td.prevIn = src, b.Style, *prevSpace
-	td.out, td.segs = processText(src, b.Style, prevSpace)
-	td.prevOut = *prevSpace
+	td.src, td.st, td.before = src, b.Style, *before
+	td.out, td.segs, td.breaks = processText(src, b.Style, before)
+	td.after = *before
 	td.m = lc.metrics(b.Style)
 	if len(td.segs) > 0 {
 		measureSegs(td.out, td.segs, td.m, b.Style)
@@ -124,25 +160,26 @@ type seg struct {
 	spaces                  int     // trailing space count (for justification)
 	brk                     bool    // a soft wrap opportunity after the segment
 	forced                  bool    // a forced break (preserved newline) after it
+	kern                    float32 // the part of w that kerns the word with the text before it
 }
 
 // processText collapses and transforms the white space of src for style st
-// and splits it into segments. prevSpace carries whether the text before
-// ended with a collapsible space (or a line start).
-func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
+// and splits it into segments. before is the text before it, to which it
+// is added. breaks reports whether a line may break between the two.
+func processText(src string, st *Style, before *textBefore) (text string, segs []seg, breaks bool) {
 	ws := st.WhiteSpace
 	collapse := ws.collapsesSpaces()
 	keepNL := ws.preservesNewlines()
 	wrap := ws.wraps()
 	var out strings.Builder
 	out.Grow(len(src))
-	var segs []seg
 	cur := seg{start: 0, src: 0}
 	inSpaces := false // the current segment has trailing spaces
 	hasWord := false
-	var prev rune = -1
-	var prev2 rune = -1
+	lb, prevSpace := &before.lines, &before.space
+	mode := st.breakMode()
 	capNext := true
+	shy := false // the last character is a soft hyphen, not to break at
 	closeSeg := func(srcAt int, brk, forced bool) {
 		if !inSpaces {
 			cur.wordEnd = out.Len()
@@ -175,7 +212,7 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			closeSeg(i, false, true)
 			cur.src = i + n
 			*prevSpace = true
-			prev, prev2 = -1, -1
+			*lb = linebreak.Breaker{}
 			capNext = true
 		case isSpace && collapse:
 			if *prevSpace {
@@ -190,9 +227,9 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 				inSpaces = true
 			}
 			out.WriteByte(' ')
+			lb.Next(' ', "", mode)
 			cur.spaces++
 			*prevSpace = true
-			prev2, prev = prev, ' '
 			capNext = true
 		case isSpace: // preserved
 			if inSpaces && ws == WhiteSpaceBreakSpaces {
@@ -203,6 +240,7 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 				cur.srcWordEnd = i
 				inSpaces = true
 			}
+			lb.Next(' ', "", mode)
 			if r == '\t' {
 				out.WriteByte('\t')
 			} else {
@@ -210,14 +248,24 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			}
 			cur.spaces++
 			*prevSpace = false
-			prev2, prev = prev, ' '
 			capNext = true
 		default:
-			if inSpaces {
+			switch {
+			case out.Len() == 0 && len(segs) == 0:
+				if before.mode != mode {
+					b := *lb
+					breaks = b.Next(r, src[i+n:], before.mode)
+					lb.Next(r, src[i+n:], mode)
+				} else {
+					breaks = lb.Next(r, src[i+n:], mode)
+				}
+			case inSpaces:
 				closeSeg(i, wrap, false)
-			} else if hasWord && wrap && breakBetween(prev2, prev, r, st.WordBreak) {
+				lb.Next(r, src[i+n:], mode)
+			case lb.Next(r, src[i+n:], mode) && hasWord && wrap && !shy:
 				closeSeg(i, true, false)
 			}
+			shy = r == '\u00ad' && st.NoHyphens
 			switch st.TextTransform {
 			case TextTransformUppercase:
 				r = unicode.ToUpper(r)
@@ -234,10 +282,6 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 			out.WriteRune(r)
 			hasWord = true
 			*prevSpace = false
-			prev2, prev = prev, r
-			if r == 0x200b && wrap { // zero width space
-				closeSeg(i+n, true, false)
-			}
 		}
 		i += n
 	}
@@ -246,59 +290,8 @@ func processText(src string, st *Style, prevSpace *bool) (string, []seg) {
 	} else if len(segs) > 0 && inSpaces {
 		segs[len(segs)-1].brk = wrap
 	}
-	return out.String(), segs
-}
-
-// breakBetween reports a soft wrap opportunity between two characters of a
-// word (UAX #14, roughly): around ideographs and emoji, after hyphens and
-// slashes before letters, anywhere with word-break: break-all; never
-// inside an emoji sequence.
-func breakBetween(p2, p, c rune, wb WordBreak) bool {
-	if p < 0 {
-		return false
-	}
-	// an emoji sequence holds together (LB8a, LB9, LB30a, LB30b): no break
-	// after a joiner, before what joins the emoji before, between
-	// regional indicators
-	if p == 0x200d || font.JoinsPrevious(c) || isRegional(p) && isRegional(c) {
-		return false
-	}
-	if wb == WordBreakBreakAll && (unicode.IsLetter(p) || unicode.IsDigit(p)) && (unicode.IsLetter(c) || unicode.IsDigit(c)) {
-		return true
-	}
-	if (font.IsCJK(p) || font.IsCJK(c)) && wb != WordBreakKeepAll {
-		return !noBreakBefore(c) && !noBreakAfter(p)
-	}
-	// emoji break as ideographs (class ID, EB, EM); a variation selector or
-	// modifier ends the emoji before it
-	if font.JoinsPrevious(p) && p2 >= 0 && p != 0x20e3 {
-		p = p2
-	}
-	if (font.IsPictograph(p) || isModifier(p) || isRegional(p) || font.IsPictograph(c) || isRegional(c)) && wb != WordBreakKeepAll {
-		return !noBreakBefore(c) && !noBreakAfter(p)
-	}
-	switch p {
-	case '-', 0x2010, 0x2013:
-		return unicode.IsLetter(c) && p2 >= 0 && (unicode.IsLetter(p2) || unicode.IsDigit(p2))
-	case '/':
-		return unicode.IsLetter(c) && p2 >= 0 && p2 != '/' && p2 != ':'
-	case 0x2014: // em dash
-		return true
-	case '?', '!':
-		return unicode.IsLetter(c)
-	}
-	return false
-}
-
-func isRegional(c rune) bool { return c >= 0x1f1e6 && c <= 0x1f1ff }
-func isModifier(c rune) bool { return c >= 0x1f3fb && c <= 0x1f3ff }
-
-func noBreakBefore(c rune) bool {
-	return strings.ContainsRune("、。，．：；？！）」』】〉》〕｝〗〙〛ー・ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ)]}.,;:!?%’”", c)
-}
-
-func noBreakAfter(c rune) bool {
-	return strings.ContainsRune("「『（【〈《〔｛〖〘〚([{‘“$", c)
+	before.mode = mode
+	return out.String(), segs, breaks
 }
 
 // IconLigatures reports whether text s of style st is set as an icon
@@ -400,7 +393,15 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) {
 	}
 	for i := range segs {
 		s := &segs[i]
+		if i > 0 && segs[i-1].forced {
+			run.Break()
+		}
 		x0 := snapWidth(advance(s.start))
+		s.kern = 0
+		if s.start > 0 && s.wordEnd > s.start && !vert {
+			c, _ := utf8.DecodeRuneInString(text[s.start:])
+			s.kern = float32(run.KernOf(c))
+		}
 		x1 := snapWidth(advance(s.wordEnd))
 		x2 := snapWidth(advance(s.end))
 		s.w = x1 - x0
@@ -509,6 +510,31 @@ func (lc *lctx) ligating(st *Style) bool {
 	return run.Ligating()
 }
 
+// breakMode returns how the style has text broken into lines.
+func (s *Style) breakMode() linebreak.Mode {
+	var m linebreak.Mode
+	switch s.WordBreak {
+	case WordBreakBreakAll:
+		m |= linebreak.BreakAll
+	case WordBreakKeepAll:
+		m |= linebreak.KeepAll
+	}
+	lang, _, _ := strings.Cut(s.Lang, "-")
+	zh := strings.EqualFold(lang, "zh")
+	switch s.LineBreak {
+	case LineBreakLoose:
+		m |= linebreak.Loose
+	case LineBreakStrict:
+		m |= linebreak.Strict
+	case LineBreakAnywhere:
+		m |= linebreak.Anywhere
+	}
+	if zh || strings.EqualFold(lang, "ja") && (s.LineBreak == LineBreakNormal || s.LineBreak == LineBreakLoose) {
+		m |= linebreak.Chinese
+	}
+	return m
+}
+
 // ShapeEnd returns where the text from byte i of s, set in the style,
 // stops being measured as one piece: at its next soft wrap opportunity
 // inside a word, where text wraps. Ligatures don't cross it (spaces end
@@ -517,19 +543,13 @@ func (s *Style) ShapeEnd(text string, i int) int {
 	if !s.WhiteSpace.wraps() {
 		return len(text)
 	}
-	prev2, prev := rune(-1), rune(-1)
-	if i > 0 {
-		prev, _ = utf8.DecodeLastRuneInString(text[:i])
-		if i > 1 {
-			prev2, _ = utf8.DecodeLastRuneInString(text[:i-utf8.RuneLen(prev)])
-		}
-	}
-	for j := i; j < len(text); {
+	var lb linebreak.Breaker
+	mode := s.breakMode()
+	for j := strings.LastIndexByte(text[:i], ' ') + 1; j < len(text); {
 		r, n := utf8.DecodeRuneInString(text[j:])
-		if j > i && (prev == 0x200b || breakBetween(prev2, prev, r, s.WordBreak)) {
+		if lb.Next(r, text[j+n:], mode) && j > i {
 			return j
 		}
-		prev2, prev = prev, r
 		j += n
 	}
 	return len(text)

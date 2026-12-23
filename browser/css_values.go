@@ -739,31 +739,27 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		return cs, true
 	case "text-indent":
-		var out []string
-		hasLen := false
+		var out, hanging, eachLine string
 		for _, p := range cssSplitSpaces(vals) {
-			if len(p) != 1 {
+			switch {
+			case len(p) != 1:
 				return "", false
-			}
-			if p[0].isToken(tkIdent) {
-				k := strings.ToLower(p[0].tok.value)
-				if k != "hanging" && k != "each-line" {
+			case p[0].isIdent("hanging") && hanging == "":
+				hanging = " hanging"
+			case p[0].isIdent("each-line") && eachLine == "":
+				eachLine = " each-line"
+			default:
+				s, ok := cssLengthValue(&p[0], true, false, false)
+				if !ok || out != "" {
 					return "", false
 				}
-				out = append(out, k)
-				continue
+				out = s
 			}
-			s, ok := cssLengthValue(&p[0], true, false, false)
-			if !ok || hasLen {
-				return "", false
-			}
-			hasLen = true
-			out = append([]string{s}, out...)
 		}
-		if !hasLen {
+		if out == "" {
 			return "", false
 		}
-		return strings.Join(out, " "), true
+		return out + hanging + eachLine, true
 	case "clip":
 		if len(vals) == 1 && vals[0].isIdent("auto") {
 			return "auto", true

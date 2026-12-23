@@ -253,6 +253,9 @@ func (b *Box) hangless() (r Rect, ok bool) {
 		} else {
 			r = r.Union(x)
 		}
+		if h, ok := b.HyphenRect(&f); ok {
+			r = r.Union(h)
+		}
 	}
 	return r, true
 }

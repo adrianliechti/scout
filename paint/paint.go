@@ -778,6 +778,9 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		}
 		f := &b.Frags[it.Frag]
 		r := layout.Rect{X: f.X - f.H, Y: f.Y - f.H, W: f.W + 2*f.H, H: 3 * f.H}
+		if h, ok := b.HyphenRect(f); ok {
+			r = r.Union(h)
+		}
 		if e := f.Ellipsis; e != nil {
 			r = r.Union(layout.Rect{X: e.X, Y: f.Y, W: e.Style.FontSize * 2, H: f.H})
 		}

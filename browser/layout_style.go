@@ -678,6 +678,22 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	case "break-word":
 		st.WordBreak = layout.WordBreakBreakWord
 	}
+	switch get("line-break") {
+	case "loose":
+		st.LineBreak = layout.LineBreakLoose
+	case "normal":
+		st.LineBreak = layout.LineBreakNormal
+	case "strict":
+		st.LineBreak = layout.LineBreakStrict
+	case "anywhere":
+		st.LineBreak = layout.LineBreakAnywhere
+	}
+	st.NoHyphens = get("hyphens") == "none"
+	if hc := get("hyphenate-character"); strings.HasPrefix(hc, `"`) {
+		if v := cssTrimWS(cssParseComponents(hc)); len(v) == 1 && v[0].isToken(tkString) {
+			st.HyphenatorSet, st.Hyphenator = true, v[0].tok.value
+		}
+	}
 	switch get("overflow-wrap") {
 	case "break-word":
 		st.OverflowWrap = layout.OverflowWrapBreakWord
@@ -706,7 +722,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	case "end":
 		st.TextAlign = layout.TextAlignEnd
 	}
-	st.TextIndent = length("text-indent")
+	ti := get("text-indent")
+	ti, st.IndentEachLine = strings.CutSuffix(ti, " each-line")
+	ti, st.IndentHanging = strings.CutSuffix(ti, " hanging")
+	st.TextIndent = s.length(es, ti, fs)
 	switch va := get("vertical-align"); va {
 	case "baseline":
 	case "middle":

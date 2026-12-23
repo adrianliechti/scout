@@ -225,6 +225,9 @@ type Frag struct {
 	// Hang is how much of it, at the end of its line, are spaces that hang
 	// (white-space: pre-wrap): nothing scrolls to see them.
 	Hang float64
+	// Hyphen is the width of the hyphen shown after the text, which is
+	// not in its rectangle, for a line broken at a soft hyphen (hyphen.go).
+	Hyphen float64
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
@@ -331,6 +334,9 @@ func (b *Box) BorderBox() Rect {
 				r = f.Rect
 			} else {
 				r = r.Union(f.Rect)
+			}
+			if h, ok := b.HyphenRect(&f); ok {
+				r = r.Union(h)
 			}
 		}
 		return r

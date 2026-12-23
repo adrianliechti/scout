@@ -226,6 +226,8 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 			b.kind = kBlock
 			b.inlineLevel = false
 		}
+	case isTag(n, "wbr") && !parent.blockifiesItems():
+		b.kind, b.inlineLevel = kInline, true
 	default:
 		switch disp {
 		case DisplayInline, DisplayRuby:
@@ -452,6 +454,11 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	}
 	if b.fs == fsBox {
 		bd.fillFieldset(b, n, st)
+		return
+	}
+	if b.kind == kInline && isTag(n, "wbr") {
+		// a zero width space, a place to break the line at
+		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: "\u200b"}})
 		return
 	}
 	if st.Display == DisplayListItem && b.kind == kBlock {

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/internal/grapheme"
+	"github.com/adrianliechti/scout/internal/linebreak"
 	"github.com/adrianliechti/scout/layout/font"
 )
 
@@ -368,6 +369,7 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 	// Share backing storage across lines, keeping the initial allocation
 	// small for long values with many multi-byte characters.
 	stops := make([]fieldStop, 0, min(len(text), 1024)+1)
+	mode := st.breakMode()
 	for {
 		cr.reset()
 		stops = append(stops, fieldStop{offset: start})
@@ -379,15 +381,23 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			paraLv, paraAt = bidiLevels([]rune(para), base), 0
 		}
 		end, split, splitAt := 0, 0, 0
-		prev, prev2 := rune(-1), rune(-1)
+		prev := rune(-1)
+		var lb linebreak.Breaker
 		for end < len(text) && text[end] != '\n' {
 			cluster := text[end : end+grapheme.Next(text[end:])]
 			first, _ := utf8.DecodeRuneInString(cluster)
 			inLigature := end < cr.end // (no wrap inside one)
-			if wrap && !inLigature && (prev == ' ' || prev == '\t' || prev == 0x200b || breakBetween(prev2, prev, first, st.WordBreak)) {
-				split, splitAt = end, len(stops)
+			if wrap {
+				for p := 0; p < len(cluster); {
+					r, n := utf8.DecodeRuneInString(cluster[p:])
+					brk := lb.Next(r, text[end+p+n:], mode)
+					if p == 0 && !inLigature && end > 0 && (brk || prev == ' ' || prev == '\t') {
+						split, splitAt = end, len(stops)
+					}
+					p += n
+				}
 			}
-			prev2, prev = prev, first
+			prev = first
 			last := stops[len(stops)-1]
 			x, offset := last.x, last.offset
 			if password {

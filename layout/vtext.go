@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"github.com/adrianliechti/scout/internal/grapheme"
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/layout/font"
@@ -76,6 +77,17 @@ func LineLength(st *Style, f *font.Font, size float64, s string) float64 {
 		pos += n
 	}
 	return w
+}
+
+// graphemeIn is clusterIn for as many clusters as the user-perceived
+// character that starts s has: a line never breaks before a mark.
+func graphemeIn(run *font.Run, st *Style, vertical bool, s string) (n int, w float64) {
+	for g := grapheme.Next(s); n < g; {
+		cn, cw := clusterIn(run, st, vertical, s[n:])
+		n += cn
+		w += cw
+	}
+	return n, w
 }
 
 // clusterIn measures the cluster that starts s in style st: vertical

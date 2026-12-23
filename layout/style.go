@@ -429,6 +429,17 @@ const (
 	WordBreakBreakWord
 )
 
+// LineBreak is line-break.
+type LineBreak uint8
+
+const (
+	LineBreakAuto LineBreak = iota
+	LineBreakLoose
+	LineBreakNormal
+	LineBreakStrict
+	LineBreakAnywhere
+)
+
 type OverflowWrap uint8
 
 const (
@@ -919,10 +930,19 @@ type Style struct {
 	TextTransform TextTransform
 	WhiteSpace    WhiteSpace
 	WordBreak     WordBreak
+	LineBreak     LineBreak
 	OverflowWrap  OverflowWrap
 	TextAlign     TextAlign
 	WebkitAlign   WebkitAlign // text-align: -webkit-left/center/right (aligns block children too)
 	TextIndent    Length
+	// text-indent's keywords: hanging indents the lines it would not
+	// otherwise, each-line those after a forced break too
+	IndentHanging, IndentEachLine bool
+	// NoHyphens is hyphens: none: no line breaks at a soft hyphen.
+	// Hyphenator is the hyphenate-character, auto unless HyphenatorSet.
+	NoHyphens, HyphenatorSet bool
+	Hyphenator               string
+
 	VerticalAlign VerticalAlign
 	VerticalLen   Length // for VALength (percent of line-height)
 	TextOverflow  uint8  // 0 clip, 1 ellipsis
@@ -1332,10 +1352,13 @@ func Inherit(parent *Style) *Style {
 	s.TextTransform = parent.TextTransform
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak
+	s.LineBreak = parent.LineBreak
 	s.OverflowWrap = parent.OverflowWrap
 	s.TextAlign = parent.TextAlign
 	s.WebkitAlign = parent.WebkitAlign
 	s.TextIndent = parent.TextIndent
+	s.IndentHanging, s.IndentEachLine = parent.IndentHanging, parent.IndentEachLine
+	s.NoHyphens, s.HyphenatorSet, s.Hyphenator = parent.NoHyphens, parent.HyphenatorSet, parent.Hyphenator
 	s.Color = parent.Color
 	s.TabSize = parent.TabSize
 	s.RTL = parent.RTL

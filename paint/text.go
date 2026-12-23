@@ -419,6 +419,11 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	if st.FontSize <= 0 {
 		return
 	}
+	if r, ok := b.HyphenRect(fr); ok && !fr.Trunc {
+		// (as a text of its own, with its shadows and decorations)
+		p.text(dst, b, &layout.Frag{Rect: r, Line: fr.Line, Baseline: fr.Baseline, Text: st.Hyphen(), Start: fr.End, End: fr.End,
+			RTL: fr.RTL, Vertical: fr.Vertical}, over)
+	}
 	if fr.Vertical {
 		p.verticalText(dst, b, fr, over) // (vtext.go)
 		return

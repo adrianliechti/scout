@@ -464,28 +464,3 @@ func (m *fmetrics) emBox() (a, d float64) {
 	}
 	return a, math.Round(m.size - a)
 }
-
-// rubyBreaks returns whether a line may break before and after ruby column
-// col: where the text of its base allows it, at an ideographic character
-// (bases of letters break nowhere between them, as in a word).
-func rubyBreaks(col *Box) (before, after bool) {
-	first, last := rune(-1), rune(-1)
-	col.Children[0].Walk(func(x *Box) bool {
-		if x.kind == kText {
-			for _, r := range x.textString() {
-				if unicode.IsSpace(r) {
-					continue
-				}
-				if first < 0 {
-					first = r
-				}
-				last = r
-			}
-		}
-		return true
-	})
-	ideo := func(r rune) bool {
-		return r >= 0 && (unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r))
-	}
-	return first < 0 || ideo(first), last < 0 || ideo(last)
-}

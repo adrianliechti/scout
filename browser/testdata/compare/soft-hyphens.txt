@@ -1,0 +1,231 @@
+- Donau&shy;dampf&shy;schiff: min 65.6 max 160.8
+  0: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  55: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  60: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  66: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  90: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw90
+  110: 0:Donau~6.7 | 0:dampf~schiff  h60 sw110
+  120: 0:Donau~6.7 | 0:dampf~schiff  h60 sw120
+  130: 0:Donau~dampf~6.7 | 0:schiff  h60 sw130
+  160: 0:Donau~dampf~6.7 | 0:schiff  h60 sw160
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+- an Donau&shy;dampf&shy;schiff und: min 65.6 max 227.6
+  0: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  h150 sw66
+  55: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  h150 sw66
+  60: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  h150 sw66
+  66: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  h150 sw66
+  90: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff und  h120 sw90
+  110: 0:an Donau~6.7 | 0:dampf~schiff  | 0:und  h90 sw110
+  120: 0:an Donau~6.7 | 0:dampf~schiff  | 0:und  h90 sw120
+  130: 0:an Donau~6.7 | 0:dampf~schiff  | 0:und  h90 sw130
+  160: 0:an Donau~dampf~6.7 | 0:schiff und  h60 sw160
+  text "an Donau­dampf­schiff und" sel "an Donau­dampf­schiff und"
+- an Donau&shy;<b>dampf</b>&shy;schiff: min 66.7 max 193.1
+  0: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw67
+  55: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw67
+  60: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw67
+  66: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw67
+  90: 0:an  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw90
+  110: 0:an Donau~6.7 | 0:dampf~schiff  h60 sw110
+  120: 0:an Donau~6.7 | 0:dampf~schiff  h60 sw120
+  130: 0:an Donau~6.7 | 0:dampf~schiff  h60 sw130
+  160: 0:an Donau~dampf~6.7 | 0:schiff  h60 sw160
+  text "an Donau­dampf­schiff" sel "an Donau­dampf­schiff"
+- an <b>Donau&shy;</b>dampf: min 68.9 max 145.6
+  0: 0:an  | 0:Donau~6.7 | 0:dampf  h90 sw69
+  55: 0:an  | 0:Donau~6.7 | 0:dampf  h90 sw69
+  60: 0:an  | 0:Donau~6.7 | 0:dampf  h90 sw69
+  66: 0:an  | 0:Donau~6.7 | 0:dampf  h90 sw69
+  90: 0:an  | 0:Donau~6.7 | 0:dampf  h90 sw90
+  110: 0:an Donau~6.7 | 0:dampf  h60 sw110
+  120: 0:an Donau~6.7 | 0:dampf  h60 sw120
+  130: 0:an Donau~6.7 | 0:dampf  h60 sw130
+  160: 0:an Donau~dampf  h30 sw160
+  text "an Donau­dampf" sel "an Donau­dampf"
+- Donau&shy; dampf: min 65.6 max 120.1
+  0: 0:Donau~6.7  | 0:dampf  h60 sw66
+  55: 0:Donau~6.7  | 0:dampf  h60 sw66
+  60: 0:Donau~6.7  | 0:dampf  h60 sw66
+  66: 0:Donau~6.7  | 0:dampf  h60 sw66
+  90: 0:Donau~6.7  | 0:dampf  h60 sw90
+  110: 0:Donau~6.7  | 0:dampf  h60 sw110
+  120: 0:Donau~6.7  | 0:dampf  h60 sw120
+  130: 0:Donau~ dampf  h30 sw130
+  160: 0:Donau~ dampf  h30 sw160
+  text "Donau­ dampf" sel "Donau­ dampf"
+- &shy;Donau: min 58.9 max 58.9
+  0: ~6.70:Donau  h60 sw59
+  55: ~6.70:Donau  h60 sw59
+  60: ~0:Donau  h30 sw60
+  66: ~0:Donau  h30 sw66
+  90: ~0:Donau  h30 sw90
+  110: ~0:Donau  h30 sw110
+  120: ~0:Donau  h30 sw120
+  130: ~0:Donau  h30 sw130
+  160: ~0:Donau  h30 sw160
+  text "­Donau" sel "­Donau"
+- Donau&shy;: min 65.6 max 65.6
+  0: 0:Donau~  h30 sw59
+  55: 0:Donau~  h30 sw59
+  60: 0:Donau~  h30 sw60
+  66: 0:Donau~  h30 sw66
+  90: 0:Donau~  h30 sw90
+  110: 0:Donau~  h30 sw110
+  120: 0:Donau~  h30 sw120
+  130: 0:Donau~  h30 sw130
+  160: 0:Donau~  h30 sw160
+  text "Donau­" sel "Donau­"
+- Donau-&shy;dampf: min 72.3 max 121.2
+  0: 0:Donau-~6.7 | 0:dampf  h60 sw72
+  55: 0:Donau-~6.7 | 0:dampf  h60 sw72
+  60: 0:Donau-~6.7 | 0:dampf  h60 sw72
+  66: 0:Donau-~6.7 | 0:dampf  h60 sw72
+  90: 0:Donau-~6.7 | 0:dampf  h60 sw90
+  110: 0:Donau-~6.7 | 0:dampf  h60 sw110
+  120: 0:Donau-~6.7 | 0:dampf  h60 sw120
+  130: 0:Donau-~dampf  h30 sw130
+  160: 0:Donau-~dampf  h30 sw160
+  text "Donau-­dampf" sel "Donau-­dampf"
+- Donau&shy;<i style="display:inline-block;width:20px;height:5px"></i>: min 65.6 max 78.9
+  0: 0:Donau~6.7  h60 sw66
+  55: 0:Donau~6.7  h60 sw66
+  60: 0:Donau~6.7  h60 sw66
+  66: 0:Donau~6.7  h60 sw66
+  90: 0:Donau~  h30 sw90
+  110: 0:Donau~  h30 sw110
+  120: 0:Donau~  h30 sw120
+  130: 0:Donau~  h30 sw130
+  160: 0:Donau~  h30 sw160
+  text "Donau­" sel "Donau­"
+- Donau&shy;<br>dampf: min 58.9 max 58.9
+  0: 0:Donau~ | 0:dampf  h60 sw59
+  55: 0:Donau~ | 0:dampf  h60 sw59
+  60: 0:Donau~ | 0:dampf  h60 sw60
+  66: 0:Donau~ | 0:dampf  h60 sw66
+  90: 0:Donau~ | 0:dampf  h60 sw90
+  110: 0:Donau~ | 0:dampf  h60 sw110
+  120: 0:Donau~ | 0:dampf  h60 sw120
+  130: 0:Donau~ | 0:dampf  h60 sw130
+  160: 0:Donau~ | 0:dampf  h60 sw160
+  text "Donau­\ndampf" sel "Donau­\ndampf"
+- 漢字&shy;漢字: min 26.7 max 80
+  0: 0:漢 | 0:字~6.7 | 0:漢 | 0:字  h120 sw27
+  55: 0:漢字~6.7 | 0:漢字  h60 sw55
+  60: 0:漢字~漢 | 0:字  h60 sw60
+  66: 0:漢字~漢 | 0:字  h60 sw66
+  90: 0:漢字~漢字  h30 sw90
+  110: 0:漢字~漢字  h30 sw110
+  120: 0:漢字~漢字  h30 sw120
+  130: 0:漢字~漢字  h30 sw130
+  160: 0:漢字~漢字  h30 sw160
+  text "漢字­漢字" sel "漢字­漢字"
+none Donau&shy;dampf&shy;schiff: min 160.8 max 160.8
+  0: 0:Donau~dampf~schiff  h30 sw161
+  55: 0:Donau~dampf~schiff  h30 sw161
+  60: 0:Donau~dampf~schiff  h30 sw161
+  66: 0:Donau~dampf~schiff  h30 sw161
+  90: 0:Donau~dampf~schiff  h30 sw161
+  110: 0:Donau~dampf~schiff  h30 sw161
+  120: 0:Donau~dampf~schiff  h30 sw161
+  130: 0:Donau~dampf~schiff  h30 sw161
+  160: 0:Donau~dampf~schiff  h30 sw161
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+auto Donau&shy;dampf&shy;schiff: min 65.6 max 160.8
+  0: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  55: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  60: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  66: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  90: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw90
+  110: 0:Donau~6.7 | 0:dampf~schiff  h60 sw110
+  120: 0:Donau~6.7 | 0:dampf~schiff  h60 sw120
+  130: 0:Donau~dampf~6.7 | 0:schiff  h60 sw130
+  160: 0:Donau~dampf~6.7 | 0:schiff  h60 sw160
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+char Donau&shy;dampf&shy;schiff: min 82.3 max 160.8
+  0: 0:Donau~23.4 | 0:dampf~23.4 | 0:schiff  h90 sw82
+  55: 0:Donau~23.4 | 0:dampf~23.4 | 0:schiff  h90 sw82
+  60: 0:Donau~23.4 | 0:dampf~23.4 | 0:schiff  h90 sw82
+  66: 0:Donau~23.4 | 0:dampf~23.4 | 0:schiff  h90 sw82
+  90: 0:Donau~23.4 | 0:dampf~23.4 | 0:schiff  h90 sw90
+  110: 0:Donau~23.4 | 0:dampf~schiff  h60 sw110
+  120: 0:Donau~23.4 | 0:dampf~schiff  h60 sw120
+  130: 0:Donau~23.4 | 0:dampf~schiff  h60 sw130
+  160: 0:Donau~dampf~23.4 | 0:schiff  h60 sw160
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+now Donau&shy;dampf&shy;schiff: min 160.8 max 160.8
+  0: 0:Donau~dampf~schiff  h30 sw161
+  55: 0:Donau~dampf~schiff  h30 sw161
+  60: 0:Donau~dampf~schiff  h30 sw161
+  66: 0:Donau~dampf~schiff  h30 sw161
+  90: 0:Donau~dampf~schiff  h30 sw161
+  110: 0:Donau~dampf~schiff  h30 sw161
+  120: 0:Donau~dampf~schiff  h30 sw161
+  130: 0:Donau~dampf~schiff  h30 sw161
+  160: 0:Donau~dampf~schiff  h30 sw161
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+r Donau&shy;dampf&shy;schiff: min 65.6 max 160.8
+  0: 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h90 sw66
+  55: 0:Donau~6.7 | 0:dampf~6.7 | 8.7:schiff  h90 sw66
+  60: 0:Donau~6.7 | 0:dampf~6.7 | 13.7:schiff  h90 sw66
+  66: 0.4:Donau~6.7 | 3.7:dampf~6.7 | 19.7:schiff  h90 sw66
+  90: 24.4:Donau~6.7 | 27.7:dampf~6.7 | 43.7:schiff  h90 sw90
+  110: 44.4:Donau~6.7 | 8.1:dampf~schiff  h60 sw110
+  120: 54.4:Donau~6.7 | 18.1:dampf~schiff  h60 sw120
+  130: 8.8:Donau~dampf~6.7 | 83.7:schiff  h60 sw130
+  160: 38.8:Donau~dampf~6.7 | 113.7:schiff  h60 sw160
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"
+j an der Donau&shy;dampf&shy;schiff und der Elbe: min 65.6 max 342.1
+  0: 0:an  | 0:der  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  | 0:der  | 0:Elbe  h240 sw66
+  55: 0:an  | 0:der  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  | 0:der  | 0:Elbe  h240 sw66
+  60: 0:an der  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  | 0:der  | 0:Elbe  h210 sw66
+  66: 0:an der  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  | 0:und  | 0:der  | 0:Elbe  h210 sw66
+  90: 0:an der  | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff und  | 0:der Elbe  h150 sw90
+  110: 0:an der  | 0:Donau~6.7 | 0:dampf~schiff  | 0:und der  | 0:Elbe  h150 sw110
+  120: 0:an der  | 0:Donau~6.7 | 0:dampf~schiff  | 0:und der Elbe  h120 sw120
+  130: 0:an der Donau~6.7 | 0:dampf~schiff  | 0:und der Elbe  h90 sw130
+  160: 0:an der Donau~6.7 | 0:dampf~schiff und  | 0:der Elbe  h90 sw160
+  text "an der Donau­dampf­schiff und der Elbe" sel "an der Donau­dampf­schiff und der Elbe"
+bw Donau&shy;damp: min 16.7 max 109
+  0: 0:D | 0:o | 0:n | 0:a | 0:u~6.7 | 0:d | 0:a | 0:m | 0:p  h300 sw17
+  55: 0:Dona | 0:u~6.7 | 0:damp  h90 sw55
+  60: 0:Dona | 0:u~6.7 | 0:damp  h90 sw60
+  66: 0:Donau~6.7 | 0:damp  h60 sw66
+  90: 0:Donau~6.7 | 0:damp  h60 sw90
+  110: 0:Donau~damp  h30 sw110
+  120: 0:Donau~damp  h30 sw120
+  130: 0:Donau~damp  h30 sw130
+  160: 0:Donau~damp  h30 sw160
+  text "Donau­damp" sel "Donau­damp"
+ba Donau&shy;damp: min 17.8 max 109
+  0: 0:D | 0:o | 0:n | 0:a | 0:u~6.7 | 0:d | 0:a | 0:m | 0:p  h270 sw18
+  55: 0:Dona | 0:u~dam | 0:p  h90 sw55
+  60: 0:Dona | 0:u~dam | 0:p  h90 sw60
+  66: 0:Donau~6.7 | 0:damp  h60 sw66
+  90: 0:Donau~da | 0:mp  h60 sw90
+  110: 0:Donau~damp  h30 sw110
+  120: 0:Donau~damp  h30 sw120
+  130: 0:Donau~damp  h30 sw130
+  160: 0:Donau~damp  h30 sw160
+  text "Donau­damp" sel "Donau­damp"
+pre an  Donau&shy;dampf&shy;schiff: min 65.6 max 194.2
+  0: 0:an   | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw66
+  55: 0:an   | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw66
+  60: 0:an   | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw66
+  66: 0:an   | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw66
+  90: 0:an   | 0:Donau~6.7 | 0:dampf~6.7 | 0:schiff  h120 sw90
+  110: 0:an  Donau~6.7 | 0:dampf~schiff  h60 sw110
+  120: 0:an  Donau~6.7 | 0:dampf~schiff  h60 sw120
+  130: 0:an  Donau~6.7 | 0:dampf~schiff  h60 sw130
+  160: 0:an  Donau~dampf~6.7 | 0:schiff  h60 sw160
+  text "an  Donau­dampf­schiff" sel "an  Donau­dampf­schiff"
+- Do<span class=big>nau&shy;dampf</span>&shy;schiff: min 90 max 205.3
+  0: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw90
+  55: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw90
+  60: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw90
+  66: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw90
+  90: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw90
+  110: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw110
+  120: 0:Donau~10 | 0:dampf~6.7 | 0:schiff  h96 sw120
+  130: 0:Donau~10 | 0:dampf~schiff  h66 sw130
+  160: 0:Donau~10 | 0:dampf~schiff  h66 sw160
+  text "Donau­dampf­schiff" sel "Donau­dampf­schiff"

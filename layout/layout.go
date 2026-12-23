@@ -1293,6 +1293,9 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 			r = Rect{f.X, x0, f.W, x1 - x0}
 		}
 		out = append(out, b.Xform().Rect(r))
+		if h, ok := b.HyphenRect(&f); ok && end > f.Start+strings.LastIndex(n.Data[f.Start:f.End], softHyphen) {
+			out = append(out, b.Xform().Rect(h))
+		}
 	}
 	return out
 }
@@ -1395,14 +1398,12 @@ func (t *Tree) textWidth(b *Box, src string, at int) float64 {
 	if t.lc == nil {
 		t.lc = &lctx{}
 	}
-	prev := false
-	text, segs := processText(src[:at], b.Style, &prev)
+	text, segs, _ := processText(src[:at], b.Style, &textBefore{})
 	if len(segs) == 0 {
 		return 0
 	}
 	if at < len(src) && t.lc.ligating(b.Style) {
-		prev = false
-		if all, _ := processText(src, b.Style, &prev); strings.HasPrefix(all, text) {
+		if all, _, _ := processText(src, b.Style, &textBefore{}); strings.HasPrefix(all, text) {
 			return t.lc.measureTo(all, b.Style, len(text))
 		}
 	}
