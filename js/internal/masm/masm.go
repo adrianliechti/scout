@@ -10,7 +10,10 @@
 // register, offset or immediate.
 package masm
 
-import "errors"
+import (
+	"encoding/binary"
+	"errors"
+)
 
 // R is a general register, F a floating-point one.
 type (
@@ -111,6 +114,18 @@ func (a *Asm) fix(l Label, kind uint8) {
 	a.fixups = append(a.fixups, fixup{int32(len(a.b)), l, kind})
 }
 
+// Word puts a word of data here, where no code gets to.
+func (a *Asm) Word(w uint32) { a.b = binary.LittleEndian.AppendUint32(a.b, w) }
+
+// WordTo is Word for how far l is from here.
+func (a *Asm) WordTo(l Label) {
+	a.fix(l, fixWord)
+	a.Word(0)
+}
+
+// fixWord is the fixup of WordTo.
+const fixWord = 0xff
+
 var errFar = errors.New("masm: a branch is too far")
 
 // Finish resolves the branches and returns the code, which is the
@@ -120,6 +135,10 @@ func (a *Asm) Finish() ([]byte, error) {
 		to := a.labels[f.label]
 		if to < 0 {
 			return nil, errors.New("masm: a label is not bound")
+		}
+		if f.kind == fixWord {
+			binary.LittleEndian.PutUint32(a.b[f.at:], uint32(to-f.at))
+			continue
 		}
 		if !a.patch(int(f.at), int(to), f.kind) {
 			return nil, errFar

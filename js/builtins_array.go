@@ -182,9 +182,9 @@ func (r *Runtime) initArray() {
 	r.setOwn(r.global, atomArray, objVal(ctor), propHidden)
 	r.defineSpecies(ctor)
 
-	r.defineFunc(ctor, "isArray", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(ctor, "isArray", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(r.isArray(arg(args, 0)))
-	})
+	}), intrIsArray)
 	r.defineFunc(ctor, "of", 0, func(r *Runtime, this Value, args []Value) Value {
 		n := int64(len(args))
 		var a *Object
@@ -580,7 +580,7 @@ func (r *Runtime) initArray() {
 		}
 		return strVal(b.String())
 	})
-	r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
 			n := len(o.arr) - 1
@@ -600,7 +600,7 @@ func (r *Runtime) initArray() {
 		r.deleteIdx(o, n-1)
 		r.setLength(o, n-1)
 		return v
-	})
+	}), intrPop)
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {

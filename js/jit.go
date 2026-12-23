@@ -69,6 +69,7 @@ type jitState struct {
 	base    int     // the index of the frame that runJIT returns from
 	fuel    int32
 	reason  int32   // why the code left: exit*
+	exit    uintptr // exitOp: the jitExit
 	ret     Value   // exitReturn: the value returned
 	math    int32   // exitMath: the function, for x and perhaps y
 	x, y    float64 // and x is what it returns, to target
@@ -91,12 +92,29 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp     = iota // stepOp is to perform the instruction at frame.pc
+	exitOp     = iota // stepOp is to perform the instruction of jitState.exit
 	exitReturn        // the function returned jitState.ret
 	exitFuel          // jitFuel ran out; frame.pc is next
 	exitInterp        // what the code expected does not hold; frame.pc is next
 	exitMath          // Go is to compute a function of numbers
 )
+
+// A jitExit is in the machine code next to where that leaves (exitOp), for
+// Go to need nothing else, which it would have to wait for: what it knows of
+// the function is not in the processor's caches when it is compiled code
+// that runs. The one of a call is in front of where that returns to.
+type jitExit struct {
+	in     instr
+	pc, sp int32
+	next   int32 // where the code goes on at pc+1, relative to this field; 0: not known
+}
+
+// callOfCall, as c of an OpCall in a jitExit, says that it is of the function
+// that f.call(this, ...) calls: this is where f was. The result belongs one
+// lower.
+const callOfCall = 1
+
+const exitSize = int32(unsafe.Sizeof(jitExit{}))
 
 // jitted is what a funcCode has of its machine code.
 type jitted struct {
@@ -239,7 +257,11 @@ type intrinsic uint8
 
 const (
 	intrCharCodeAt intrinsic = iota + 2 // (see seenOther)
+	intrCodePointAt
+	intrFromCharCode
 	intrPush
+	intrPop
+	intrIsArray
 	intrIsNaN
 	intrIsFinite
 	intrMax
@@ -285,6 +307,7 @@ const (
 	offJitTarget  = offJit + int32(unsafe.Offsetof(jitState{}.target))
 	offJitBase    = offJit + int32(unsafe.Offsetof(jitState{}.base))
 	offJitFuel    = offJit + int32(unsafe.Offsetof(jitState{}.fuel))
+	offJitExit    = offJit + int32(unsafe.Offsetof(jitState{}.exit))
 	offJitReason  = offJit + int32(unsafe.Offsetof(jitState{}.reason))
 	offJitRet     = offJit + int32(unsafe.Offsetof(jitState{}.ret))
 	offJitBarrier = offJit + int32(unsafe.Offsetof(jitState{}.barrier))
@@ -386,6 +409,8 @@ const (
 	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
 
 	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
+
+	offCharStrings = int32(unsafe.Offsetof(Runtime{}.charStrings))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
 

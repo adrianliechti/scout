@@ -1,13 +1,12 @@
 package js
 
-// stepOp performs the instruction of fr at fr.pc: any that neither leaves
+// stepOp performs in, the instruction of fr at fr.pc: any that neither leaves
 // the function nor suspends it. sp is the height of the operand stack; it
 // returns the next instruction and the new height. The interpreter's loop
 // (runInner) has the fast paths of the common instructions and comes here
 // for the rest; compiled code leaves for it (jit_run.go).
-func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
+func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	code := fr.code
-	in := &code.code[fr.pc]
 	pc := fr.pc + 1
 	consts := code.consts
 	stack := fr.stack

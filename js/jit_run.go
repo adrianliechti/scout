@@ -28,25 +28,35 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		j.shade = **(**uintptr)(unsafe.Pointer(&shade))
 	}
 	interpret := false
+	// the jitExit that the code of the frame left with, unless code has been
+	// entered since
+	var exit *jitExit
+	var left *frame
 	for {
 		fr := r.frames[len(r.frames)-1]
-		at := int32(-1)
-		if !interpret {
-			at = r.jitEntry(fr)
-		}
-		if at < 0 {
-			interpret = false
-			v, susp, exc := r.runInner(fr)
-			if exc == enterJIT {
+		if exit != nil && fr == left && fr.pc == int(exit.pc)+1 && exit.next != 0 && !j.off && Trace == nil {
+			j.target = uintptr(unsafe.Pointer(&exit.next)) + uintptr(exit.next)
+		} else {
+			at := int32(-1)
+			if !interpret {
+				at = r.jitEntry(fr)
+			}
+			if at < 0 {
+				interpret = false
+				v, susp, exc := r.runInner(fr)
+				if exc == enterJIT {
+					continue
+				}
+				if exc != nil || susp || len(r.frames)-1 == base {
+					return v, susp, exc
+				}
+				r.jitReturn(v)
 				continue
 			}
-			if exc != nil || susp || len(r.frames)-1 == base {
-				return v, susp, exc
-			}
-			r.jitReturn(v)
-			continue
+			j.target = fr.code.jit.Load().base + uintptr(at)
 		}
-		j.base, j.frame, j.target = base, fr, fr.code.jit.Load().base+uintptr(at)
+		exit = nil
+		j.base, j.frame = base, fr
 		masm.Call(unsafe.Pointer(r), jitStubs.enter)
 		fr = r.frames[len(r.frames)-1]
 		for j.reason == exitMath {
@@ -56,7 +66,9 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		}
 		switch j.reason {
 		case exitOp:
-			in := &fr.code.code[fr.pc]
+			exit, left = *(**jitExit)(unsafe.Pointer(&j.exit)), fr
+			fr.pc, fr.sp = int(exit.pc), int(exit.sp)
+			in := &exit.in
 			switch in.op {
 			case OpCall:
 				if r.jitCall(fr, in) {
@@ -90,9 +102,14 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				}
 				return v, true, nil
 			}
-			fr.pc, fr.sp = r.stepOp(fr, fr.sp)
+			fr.pc, fr.sp = r.stepOp(fr, in, fr.sp)
+			if in.op == OpCall && in.c == callOfCall {
+				fr.sp--
+				fr.stack[fr.sp-1], fr.stack[fr.sp] = fr.stack[fr.sp], Undefined
+			}
 			if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
 				r.jitCompile(fr)
+				exit = nil
 			}
 		case exitReturn:
 			v := j.ret
@@ -134,23 +151,32 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	this, args := fr.stack[base], fr.stack[base+2:fr.sp]
 	c := f.closure()
 	if c == nil {
-		nf, ok := f.internal().(*nativeFunc)
-		if !ok || nf.intr == 0 || nf.realm != r.realm {
+		nf := f.native()
+		if nf == nil || nf.realm != r.realm || nf.fn == nil || nf.host != nil || Trace != nil {
 			return false
 		}
-		if fr.inst.noteCall(fr.code, fr.pc, nf.intr) {
-			fr.inst.news = true
-		} else if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
-			r.jitCompile(fr)
+		if nf.intr != 0 {
+			if fr.inst.noteCall(fr.code, fr.pc, nf.intr) {
+				fr.inst.news = true
+			} else if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
+				r.jitCompile(fr)
+			}
 		}
 		// f.call(this, ...) and f.apply(this, args) are calls of f
-		if nf.intr != intrCall && nf.intr != intrApply || !this.IsObject() ||
-			this.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
-			return false
+		if (nf.intr == intrCall || nf.intr == intrApply) && this.IsObject() &&
+			this.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) == 0 {
+			f = this.obj()
+			c = f.closure()
 		}
-		f = this.obj()
-		if c = f.closure(); c == nil {
-			return false
+		if c == nil {
+			r.pushNativeFrame(fn.obj(), this, nil)
+			v := nf.fn(r, this, args)
+			r.popFrame()
+			clear(fr.stack[base+1 : fr.sp])
+			fr.stack[base] = v
+			fr.sp = base + 1
+			fr.pc++
+			return true
 		}
 		if nf.intr == intrCall {
 			this, args = arg(args, 0), args[min(1, len(args)):]

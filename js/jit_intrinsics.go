@@ -20,11 +20,35 @@ func (c *jitCompiler) intrinsic(pc int, in *instr, id intrinsic) bool {
 		}
 		c.arrayPush(pc)
 		return true
-	case id == intrCharCodeAt:
+	case id == intrPop:
+		if n != 0 || !this.inMem() || this.num {
+			return false
+		}
+		c.arrayPop(pc)
+		return true
+	case id == intrCall:
+		if n < 1 || !this.inMem() || this.num {
+			return false
+		}
+		c.callOfCall(pc, in)
+		return true
+	case id == intrIsArray:
+		if n != 1 {
+			return false
+		}
+		c.isArray(pc)
+		return true
+	case id == intrFromCharCode:
+		if n != 1 || !args[0].inMem() && !args[0].num {
+			return false
+		}
+		c.fromCharCode(pc)
+		return true
+	case id == intrCharCodeAt || id == intrCodePointAt:
 		if n != 1 || !this.inMem() || this.num {
 			return false
 		}
-		c.charCodeAt(pc)
+		c.charCodeAt(pc, id)
 		return true
 	case id == intrMax, id == intrMin:
 		if n < 1 || n > 4 {
@@ -173,11 +197,78 @@ func (c *jitCompiler) minMax(f, y masm.F, greater bool) {
 	})
 }
 
-func (c *jitCompiler) charCodeAt(pc int) {
+// callOfCall compiles f.call(this, ...) as the call of f.
+func (c *jitCompiler) callOfCall(pc int, in *instr) {
+	a, s := c.a, c.slowCall(pc)
+	argc := int(in.a)
+	base := len(c.stack) - argc - 2
+	c.isIntrinsic(c.stack[base+1], intrCall, s)
+	c.object(jT0, c.stack[base], s)
+	a.Ld16(jT1, jT0, offObjFlags)
+	a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
+	c.flush()
+	c.store(jBase, c.slotOff(base+1), entry{how: inStack, idx: c.slotOff(base + 2)}, false)
+	c.store(jBase, c.slotOff(base+2), entry{how: inStack, idx: c.slotOff(base)}, false)
+	sp := len(c.stack)
+	back := c.away(pc, sp)
+	a.MovImm(jT0, uint64(argc-1))
+	a.AddImm(jT1, jBase, c.slotOff(base+1))
+	a.JmpAbs(jitStubs.call)
+	call := instr{op: OpCall, a: in.a - 1, b: in.b, c: callOfCall}
+	c.exitDataOf(&call, pc, sp)
+	a.Bind(back)
+	c.storeReturned(base)
+	c.returned(base)
+}
+
+func (c *jitCompiler) isArray(pc int) {
+	c.reserve(1, 0)
+	a, s := c.a, c.slowCall(pc)
+	e, fn := c.pop(), c.pop()
+	c.pop()
+	c.isIntrinsic(fn, intrIsArray, s)
+	p, done := c.allocP(), a.NewLabel()
+	a.MovImm(p, 0)
+	if e.inMem() && !e.num {
+		b, o := c.address(e, jT0)
+		c.kindAt(masm.NE, b, o, KindObject, done)
+		a.Ld64(jT0, b, o+offP)
+		a.Ld16(jT1, jT0, offObjFlags)
+		a.BrBits(masm.NE, jT1, uint32(objExotic), s.label())
+		a.BrMem8Imm(masm.NE, jT0, offObjClass, int32(classArray), done)
+		a.MovImm(p, 1)
+	}
+	a.Bind(done)
+	c.push(entry{how: inBool, reg: uint8(p)})
+}
+
+func (c *jitCompiler) fromCharCode(pc int) {
+	c.reserve(0, 1)
+	a, s := c.a, c.slowCall(pc)
+	e, fn := c.pop(), c.pop()
+	c.pop()
+	c.isIntrinsic(fn, intrFromCharCode, s)
+	a.Mov32(jT0, c.int32Of(e, jT0, s))
+	c.charString(s)
+	c.storeKind(jBase, c.slotOff(len(c.stack)), KindString)
+	c.push(entry{})
+}
+
+// charString puts the string of the one character in T0 there.
+func (c *jitCompiler) charString(s *slowPath) {
+	a := c.a
+	a.Br32Imm(masm.HS, jT0, int32(len(Runtime{}.charStrings)), s.label())
+	a.AddMul8(jT0, jState, jT0)
+	a.Ld64(jT0, jT0, offCharStrings)
+	a.Br64Imm(masm.EQ, jT0, 0, s.label())
+}
+
+// charCodeAt compiles that and codePointAt.
+func (c *jitCompiler) charCodeAt(pc int, id intrinsic) {
 	c.reserve(1, 1)
 	a, s := c.a, c.slowCall(pc)
 	pos, fn, this := c.pop(), c.pop(), c.pop()
-	c.isIntrinsic(fn, intrCharCodeAt, s)
+	c.isIntrinsic(fn, id, s)
 	i := c.index(pos, s)
 	b, o := c.address(this, jT0)
 	c.kindAt(masm.NE, b, o, KindString, s.label())
@@ -195,6 +286,10 @@ func (c *jitCompiler) charCodeAt(pc int) {
 		a.Add(jT2, jT2, i)
 		a.Add(jT2, jT2, i)
 		a.Ld16(p, jT2, 0)
+		if id == intrCodePointAt { // (it may be half of one)
+			a.And32Imm(jT0, p, 0xfc00)
+			a.Br32Imm(masm.EQ, jT0, 0xd800, s.label())
+		}
 		a.Jmp(done)
 	})
 	c.push(entry{how: inInt, num: true, reg: uint8(p)})
@@ -224,6 +319,31 @@ func (c *jitCompiler) arrayPush(pc int) {
 	f := c.allocF()
 	a.CvtF(f, jT1)
 	c.pushF(f)
+}
+
+func (c *jitCompiler) arrayPop(pc int) {
+	c.reserve(2, 0)
+	a, s := c.a, c.slowCall(pc)
+	fn, this := c.pop(), c.pop()
+	c.isIntrinsic(fn, intrPop, s)
+	o, slot := c.allocP(), c.allocP()
+	c.object(o, this, s)
+	a.BrMem8Imm(masm.NE, o, offObjClass, int32(classArray), s.label())
+	a.Ld16(jT0, o, offObjFlags)
+	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
+	a.BrBits(masm.NE, jT0, uint32(objLengthReadonly|objExotic), s.label())
+	a.Ld64(jT1, o, offObjArr+ptrSize)
+	a.Br64Imm(masm.EQ, jT1, 0, s.label())
+	a.AddImm(jT1, jT1, -1)
+	a.Ld64(jT0, o, offObjArr)
+	a.AddMul16(slot, jT0, jT1)
+	c.kindAt(masm.EQ, slot, 0, kindEmpty, s.label())
+	a.St64(o, offObjArr+ptrSize, jT1)
+	c.store(jBase, c.slotOff(len(c.stack)), entry{how: inMemory, reg: uint8(slot)}, false)
+	// (the collector knows of the pointer now: that was a store of it)
+	a.St64Imm(slot, offN, 0)
+	a.St64Imm(slot, offP, 0)
+	c.push(entry{})
 }
 
 // index returns a register with the number key, which is not checked to be

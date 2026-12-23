@@ -463,6 +463,9 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Jmp(ready)
 
 	a.Bind(slow)
+	a.Ld64(T0, Frame, offFrameRet)
+	a.AddImm(T0, T0, -exitSize)
+	a.St64(State, offJitExit, T0)
 	a.St32Imm(State, offJitReason, exitOp)
 	a.Leave(offJitLR)
 }

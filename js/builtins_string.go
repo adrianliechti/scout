@@ -139,7 +139,7 @@ func (r *Runtime) initString() {
 	}, proto)
 	r.setOwn(r.global, atomString, objVal(ctor), propHidden)
 
-	r.defineFunc(ctor, "fromCharCode", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(ctor, "fromCharCode", 1, func(r *Runtime, this Value, args []Value) Value {
 		if len(args) == 1 {
 			return strVal(r.charString(r.toUint16(args[0])))
 		}
@@ -148,7 +148,7 @@ func (r *Runtime) initString() {
 			u[i] = r.toUint16(a)
 		}
 		return strVal(newStringU16(u))
-	})
+	}), intrFromCharCode)
 	r.defineFunc(ctor, "fromCodePoint", 1, func(r *Runtime, this Value, args []Value) Value {
 		var b stringBuilder
 		for _, a := range args {
@@ -178,8 +178,11 @@ func (r *Runtime) initString() {
 		f := r.defineFunc(proto, name, length, func(r *Runtime, this Value, args []Value) Value {
 			return fn(r.thisStr(this, name), args)
 		})
-		if name == "charCodeAt" {
+		switch name {
+		case "charCodeAt":
 			intrinsicFunc(f, intrCharCodeAt)
+		case "codePointAt":
+			intrinsicFunc(f, intrCodePointAt)
 		}
 	}
 	r.defineFunc(proto, "toString", 0, func(r *Runtime, this Value, args []Value) Value {

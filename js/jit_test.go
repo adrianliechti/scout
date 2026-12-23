@@ -122,6 +122,34 @@ Object.defineProperty(A.prototype, 'half', { get() { return 'changed' }, configu
 Object.defineProperty(A.prototype, 'half', { value: 7 }); note(twice());
 Object.defineProperty(o, 'half', { get() { return 'own' } }); note(twice());`,
 
+	"builtins": `
+const P = new Proxy([1], {}), S = class extends Array {}, tell = e => e.name + ': ' + e.message;
+const all = () => [[], [1, 2], [1, , ], [, 1], new Array(3), new S(1, 2, 3), P, {}, { length: 2, 0: 'a', 1: 'b', pop: [].pop, push: [].push }, 'ab', 1, null, undefined, true, 1n, new Uint8Array(2), arguments_(1, 2),
+	Object.freeze([1, 2]), Object.seal([1, 2]), Object.preventExtensions([1, 2]), Object.defineProperty([1, 2], 'length', { writable: false }), Object.create([1, 2]), Object.setPrototypeOf([1, , ], { 1: 'far', pop: [].pop })];
+function arguments_() { return arguments }
+function isArr(a) { return Array.isArray(a) } function isNot(a) { if (!Array.isArray(a)) return 'no'; return 'yes' }
+function pop(a) { return a.pop() } function popped(a) { a.pop(); return a.length } function push(a, v) { return a.push(v) }
+for (const f of [isArr, isNot, pop, popped]) for (let i = 0; i < all().length; i++) { const a = all()[i]; for (let k = 0; k < 4; k++) { let r; try { r = f(a) } catch (e) { r = tell(e) } note([f.name, i, k, String(r), a && a.length]) } }
+for (let i = 0; i < all().length; i++) { const a = all()[i]; let r; try { r = push(a, 'v') } catch (e) { r = tell(e) } note([i, r, a && a.length]) }
+const stack = []; let sum = 0; for (let i = 0; i < 30000; i++) { stack.push({ i }); stack.push('s' + i); if (i % 3) { sum += pop(stack).length; sum += pop(stack).i } } note(sum + ' ' + stack.length); // (while the collector marks too)
+let checked = 0; while (stack.length) { const s = pop(stack), o = pop(stack); if (s === 's' + o.i) checked++ } note(checked);
+switch (variant) { case 0: Array.prototype[1] = 'inherited'; note([pop([1, , ]), pop([1, 2, , ])]); delete Array.prototype[1]; break; case 1: Array.prototype.pop = function () { return 'mine' }; note(pop([1])); break; case 2: { const was = Array.isArray; Array.isArray = () => 'is'; const r = isArr(1) + isNot(1); Array.isArray = was; note(r); break } }
+function from(n) { return String.fromCharCode(n) } function point(s, i) { return s.codePointAt(i) } function unit(s, i) { return s.charCodeAt(i) } function at(s, i) { return s[i] } function call(s, i) { return s[i](i) }
+for (const n of [0, 65, 127, 128, 233, 255, 256, 0x20ac, 0xd83d, 65535, 65536, 65601, -1, 1.7, -0, NaN, Infinity, 1e20, '66', null, undefined, {}, true]) for (let k = 0; k < 2; k++) { const s = from(n); note([n, s.length, s.charCodeAt(0), s === from(n)]) }
+try { from(1n) } catch (e) { note(tell(e)) } try { from(Symbol()) } catch (e) { note(tell(e)) }
+for (const s of ['', 'abc', 'gr\u00fc\u00dfe', '\u20acx\ud83d\ude00y\ud83d', new String('box')]) for (const i of [0, 1, 2, 3, 4, 5, -1, 1.5, NaN, '1', undefined]) note([s, i, point(s, i), unit(s, i), at(s, i)].map(String).join('|'));
+for (const n of [12, 40, 400, 4000]) for (const f of [at, point, unit]) { let rope = 'x'; for (let i = 0; i < n; i++) rope += 'y' + i; note(f(rope, 3) + f(rope, 20)) } function atRope(s, i) { return s[i] } for (let i = 0; i < 256; i++) from(i); for (let k = 0; k < 60; k++) { let rope = 'x'; for (let i = 0; i < 400; i++) rope += 'y' + i; note(atRope(rope, 16 + k % 8)) } try { call('abc', 1) } catch (e) { note(tell(e)) } note(at([1, 2], 1)); note(at({ 1: 'o' }, 1)); note([1, 'two', { valueOf() { return 1 } }].map(k => String(at('abc', k))));
+String.prototype[7] = 'proto'; note([at('abc', 7), at('abcdefghi', 7)]); delete String.prototype[7];
+'use strict';
+function who(...a) { return [typeof this, this === globalThis, this && this.n, ...a].join() } function strictWho() { 'use strict'; return [typeof this, this && this.n, arguments.length, ...arguments].join() }
+class C { constructor() { this.n = 'c' } m(x) { return super.toString.call(this) + this.n + x } static s() { return 1 } } function thrower() { throw new Error('thrown ' + arguments.length) } function* gen(x) { yield this.n; yield x } const arrow = (a, b) => a + '-' + b, bound = strictWho.bind({ n: 'b' }, 1);
+function viaCall(f, t, a, b) { const x = a + 1; const r = [f.call(), f.call(t), f.call(t, a), f.call(t, a, b), f.call(t, a, b, x)]; return r.map(String).join(' / ') + x }
+function viaCallKeep(f, t, i) { return 1 + i * 2 + f.call(t, i + 1, i * 3) + (i + 0.5) }
+for (let round = 0; round < 3; round++) for (const f of [who, strictWho, C.prototype.m, arrow, bound, thrower, gen, C, Math.max, [].concat, Function.prototype.call, C.s, { call() { return 'own' + arguments.length } }, { call: who }, 5]) for (const t of [undefined, null, { n: 'o' }, 5, 'str']) { let r; try { r = viaCall(f, t, 1, 'b') } catch (e) { r = tell(e) } note(r); try { r = viaCallKeep(f, t, round) } catch (e) { r = tell(e) } note(r) }
+function depth(n) { return n ? depth.call(this, n - 1) + 1 : 0 } note(depth.call({}, 300)); try { note(depth.call(1, 1e9)) } catch (e) { note(e.name) }
+let total = 0; for (let i = 0; i < 20000; i++) total += strictWho.call({ n: i }, i, [i]).length; note(total);
+try { (function inner() { thrower.call(1, 2, 3) })() } catch (e) { note(e.stack.split('\n').slice(0, 3).map(l => l.trim().split(' (')[0])) }`,
+
 	"globals": `
 var v = 0; let l = 0; const c = 0; globalThis.dyn = 0; Object.defineProperty(globalThis, 'ro', { value: 1, configurable: true });
 Object.defineProperty(globalThis, 'acc', { get() { return 'acc' }, set(x) { note('set ' + x) }, configurable: true });
@@ -191,7 +219,7 @@ func TestCompiledEdgeCases(t *testing.T) {
 		return strings.Split(r.toString(v).String(), "\n")
 	}
 	for name, src := range edgeCases {
-		if name == "getters" { // (whose calls return otherwise while it marks)
+		if name == "getters" || name == "builtins" { // (some paths are for when it marks)
 			defer debug.SetGCPercent(debug.SetGCPercent(5))
 		}
 		for i, n := range []uint32{1, 5, 30, 10} {

@@ -159,6 +159,18 @@ func (o *Object) closure() *closure {
 	return c
 }
 
+// native returns the data of a builtin function, nil for others.
+func (o *Object) native() *nativeFunc {
+	if o.flags&objNative != 0 {
+		return &(*nativeObject)(unsafe.Pointer(o)).fn
+	}
+	if o.ext == nil {
+		return nil
+	}
+	f, _ := o.ext.internal.(*nativeFunc)
+	return f
+}
+
 func (o *Object) isExotic() bool { return o.flags&objExotic != 0 }
 
 // exotic returns the internal methods of an exotic object.

@@ -599,3 +599,35 @@ func TestSmallValues(t *testing.T) {
 		}
 	}
 }
+
+func TestWords(t *testing.T) {
+	r := newRunner(t)
+	run := r.build(func(a *Asm) {
+		at, before, after := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Bind(before)
+		a.LeaLabel(T0, at)
+		a.St64(State, offMem, T0)
+		a.LeaLabel(T0, before)
+		a.St64(State, offMem+8, T0)
+		a.Jmp(after)
+		a.Bind(at)
+		a.Word(0x12345678)
+		a.WordTo(before)
+		a.WordTo(after)
+		a.Bind(after)
+		a.LeaLabel(T0, after)
+		a.St64(State, offMem+16, T0)
+	})
+	s := &state{}
+	run(s)
+	at := s.mem[0]
+	word := func(i uint64) int32 { return **(**int32)(unsafe.Pointer(&[]uint64{at + 4*i}[0])) }
+	if word(0) != 0x12345678 {
+		t.Errorf("the word is %#x", word(0))
+	}
+	for i, want := range s.mem[1:3] {
+		if got := at + 4*uint64(i+1) + uint64(int64(word(uint64(i+1)))); got != want {
+			t.Errorf("word %d is for %#x, want %#x", i+1, got, want)
+		}
+	}
+}

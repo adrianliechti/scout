@@ -62,8 +62,10 @@ type jitCompiler struct {
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
+	done    bool     // all instructions are compiled, except for what is in later
 	later   []func() // code out of the way
 	interp  masm.Label
+	out     masm.Label // leaves with the jitExit in T0
 	ret     masm.Label
 }
 
@@ -277,7 +279,7 @@ func (c *jitCompiler) compile() {
 	c.labels = make([]masm.Label, n)
 	c.entry = make([]masm.Label, n)
 	c.locals = make([]local, c.fc.nlocals)
-	c.interp, c.ret = a.NewLabel(), a.NewLabel()
+	c.interp, c.out, c.ret = a.NewLabel(), a.NewLabel(), a.NewLabel()
 	for pc := range code {
 		c.entry[pc], c.labels[pc] = -1, -1
 		if c.leader[pc] {
@@ -315,9 +317,14 @@ func (c *jitCompiler) compile() {
 			panic("js: the compiler lost track of the operand stack at " + code[pc].op.String())
 		}
 	}
+	c.done = true
 	c.emitLater()
 	a.Bind(c.interp)
 	a.St32Imm(jState, offJitReason, exitInterp)
+	a.Leave(offJitLR)
+	a.Bind(c.out)
+	a.St64(jState, offJitExit, jT0)
+	a.St32Imm(jState, offJitReason, exitOp)
 	a.Leave(offJitLR)
 	c.genReturn()
 }
@@ -350,9 +357,12 @@ func (c *jitCompiler) outOfLine(f func()) {
 // from pc on expects of them, and loads the registers.
 func (c *jitCompiler) resume(pc int) {
 	a := c.a
-	here, from := a.NewLabel(), a.NewLabel()
+	here := a.NewLabel()
 	a.Bind(here)
-	c.entry[pc] = from
+	if c.entry[pc] < 0 {
+		c.entry[pc] = a.NewLabel()
+	}
+	from := c.entry[pc]
 	stack := append([]entry(nil), c.stack...)
 	c.outOfLine(func() {
 		a.Bind(from)
@@ -712,9 +722,11 @@ func (c *jitCompiler) storeMode(base masm.R, off int32, e entry, num bool, b bar
 }
 
 // storeObject stores the object in T0 as a value at base+off.
-func (c *jitCompiler) storeObject(base masm.R, off int32) {
-	a := c.a
-	a.St64Imm(base, off+offN, int32(KindObject))
+func (c *jitCompiler) storeObject(base masm.R, off int32) { c.storeKind(base, off, KindObject) }
+
+// storeKind stores the string or whatever in T0 as a value at base+off.
+func (c *jitCompiler) storeKind(base masm.R, off int32, kind Kind) {
+	c.a.St64Imm(base, off+offN, int32(kind))
 	c.storePointer(base, off+offP, true, barrierCheck)
 }
 
@@ -909,10 +921,36 @@ func (c *jitCompiler) flushAs(stack []entry, locals []local) {
 func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
 	a := c.a
 	c.flushAs(stack, locals)
-	a.St64Imm(jFrame, offFramePC, int32(pc))
-	a.St64Imm(jFrame, offFrameSP, int32(len(stack)))
-	a.St32Imm(jState, offJitReason, exitOp)
-	a.Leave(offJitLR)
+	at := a.NewLabel()
+	a.LeaLabel(jT0, at)
+	a.Jmp(c.out)
+	a.Bind(at)
+	c.exitData(pc, len(stack))
+}
+
+// exitData puts the jitExit for the instruction at pc here, with the stack
+// of height sp.
+func (c *jitCompiler) exitData(pc, sp int) { c.exitDataOf(&c.fc.code[pc], pc, sp) }
+
+func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
+	a := c.a
+	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp)} {
+		a.Word(uint32(v))
+	}
+	next := pc + 1
+	if next >= len(c.entry) || c.depth[next] < 0 {
+		a.Word(0)
+		return
+	}
+	if c.entry[next] < 0 {
+		if c.done { // (there is no entry)
+			a.Word(0)
+			return
+		}
+		c.entry[next] = a.NewLabel() // which resume binds
+	}
+	a.WordTo(c.entry[next])
 }
 
 // step has stepOp perform the instruction at pc always.

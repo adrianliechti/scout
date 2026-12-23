@@ -324,7 +324,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					}
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGetLocField2:
 			stack[sp] = regs[in.a]
 			sp++
@@ -352,7 +352,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					}
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpPutField:
 			if obj := &stack[sp-2]; obj.IsObject() {
 				o := obj.obj()
@@ -363,7 +363,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					continue
 				}
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGetLocElem:
 			stack[sp] = regs[in.a]
 			sp++
@@ -419,7 +419,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				a, b := &stack[sp-2], &stack[sp-1]
 				if !a.IsNumber() || !b.IsNumber() {
 					// Let stepOp compare, then dispatch the jump normally.
-					pc, sp = r.stepOp(fr, sp)
+					pc, sp = r.stepOp(fr, in, sp)
 					continue
 				}
 				sp -= 2
@@ -524,63 +524,63 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpMul:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(a.num() * b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpDiv:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(a.num() / b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpShl:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toInt32f(a.num()) << (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpSar:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toInt32f(a.num()) >> (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpShr:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toUint32f(a.num()) >> (toUint32f(b.num()) & 31)))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitAnd:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toInt32f(a.num()) & toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitOr:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toInt32f(a.num()) | toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpBitXor:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				a.setNum(float64(toInt32f(a.num()) ^ toInt32f(b.num())))
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpEq:
 			sp--
 			stack[sp-1] = Bool(r.isLooselyEqual(stack[sp-1], stack[sp]))
@@ -599,17 +599,17 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		case OpGt:
 			if a, b := &stack[sp-2], &stack[sp-1]; a.IsNumber() && b.IsNumber() {
 				stack[sp-2] = Bool(a.num() > b.num())
 				sp--
 				continue
 			}
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 
 		default:
-			pc, sp = r.stepOp(fr, sp)
+			pc, sp = r.stepOp(fr, in, sp)
 		}
 	}
 }

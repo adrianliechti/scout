@@ -632,7 +632,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.MovImm(jT0, 0)
 		a.AddImm(jT1, jBase, c.slotOff(this))
 		a.JmpAbs(jitStubs.call)
-		a.Bind(back)
+		c.comeBack(back, pc, n)
 		c.storeReturned(this)
 		a.Jmp(c.entry[pc+1])
 	})
@@ -911,11 +911,16 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 		c.namedElem(o, e, key, put, s, found)
 	}
 	i := c.index(key, s)
-	c.object(o, e, s)
+	typed := seen&seenTyped != 0 && kind.compiled()
+	if !put && !typed && e.inMem() && !e.num {
+		c.stringElem(o, e, i, len(c.stack), in.op == OpGetElem2, s, done)
+	} else {
+		c.object(o, e, s)
+	}
 	if in.op == OpGetElem2 {
 		c.stack = c.stack[:len(c.stack)+1]
 	}
-	if seen&seenTyped != 0 && kind.compiled() {
+	if typed {
 		a.BrMem8Imm(masm.NE, o, offObjClass, int32(classTypedArray), s.label())
 		c.typedElem(o, i, kind, s)
 		if put {
@@ -985,6 +990,41 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	}
 	a.Bind(done)
 	c.push(entry{how: inMemory, reg: uint8(o)})
+}
+
+// stringElem is object for the e of e[i], with the case that it is a string,
+// out of line: that goes on at done, with o the address of the character.
+func (c *jitCompiler) stringElem(o masm.R, e entry, i masm.R, height int, keep bool, s *slowPath, done masm.Label) {
+	a := c.a
+	if keep {
+		height++
+	}
+	slot := c.slotOff(height)
+	str, wide, char := a.NewLabel(), a.NewLabel(), a.NewLabel()
+	b, off := c.address(e, o)
+	c.kindAt(masm.NE, b, off, KindObject, str)
+	a.Ld64(o, b, off+offP)
+	s.label()
+	c.outOfLine(func() {
+		a.Bind(str)
+		c.kindAt(masm.NE, b, off, KindString, s.label())
+		a.Ld64(jT0, b, off+offP)
+		a.BrMem8Imm(masm.EQ, jT0, offStringForm, int32(stringRope), s.label())
+		a.Br64Mem(masm.HS, i, jT0, offStringN, s.label())
+		a.Ld64(jT2, jT0, offStringP)
+		a.Add(jT2, jT2, i)
+		a.BrMem8Imm(masm.EQ, jT0, offStringForm, int32(stringWide), wide)
+		a.Ld8(jT0, jT2, 0)
+		a.Bind(char)
+		c.charString(s)
+		c.storeKind(jBase, slot, KindString)
+		a.AddImm(o, jBase, slot)
+		a.Jmp(done)
+		a.Bind(wide)
+		a.Add(jT2, jT2, i)
+		a.Ld16(jT0, jT2, 0)
+		a.Jmp(char)
+	})
 }
 
 // namedElem emits the lookup of the property of e that a string or symbol
@@ -1238,6 +1278,20 @@ func (c *jitCompiler) away(pc, sp int) (back masm.Label) {
 	return back
 }
 
+// comeBack is where the call that away was for returns to, after the
+// jitExit for when Go has to perform it.
+func (c *jitCompiler) comeBack(back masm.Label, pc, sp int) {
+	c.exitData(pc, sp)
+	c.a.Bind(back)
+}
+
+// exitCall leaves for Go to perform a call.
+func (c *jitCompiler) exitCall() {
+	c.a.Ld64(jT0, jFrame, offFrameRet)
+	c.a.AddImm(jT0, jT0, -exitSize)
+	c.a.Jmp(c.out)
+}
+
 func (c *jitCompiler) call(pc int, in *instr) {
 	if c.seen != nil && c.seen[pc] > seenOther && c.intrinsic(pc, in, intrinsic(c.seen[pc])) {
 		return
@@ -1256,7 +1310,7 @@ func (c *jitCompiler) jumpToCall(pc, argc, base int) {
 	a.MovImm(jT0, uint64(argc))
 	a.AddImm(jT1, jBase, c.slotOff(base))
 	a.JmpAbs(jitStubs.call)
-	a.Bind(back)
+	c.comeBack(back, pc, base+2+argc)
 }
 
 // slowCall is slow for a call: if it is not of the function that the code is
@@ -1282,7 +1336,8 @@ func (c *jitCompiler) callAnyway(s *slowPath) {
 func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 	a := c.a
 	c.flush()
-	back := c.away(pc, len(c.stack))
+	sp := len(c.stack)
+	back := c.away(pc, sp)
 	slow := a.NewLabel()
 	slot := func(i int) int32 { return c.slotOff(base + i) }
 	c.kindAt(masm.NE, jBase, slot(0), KindObject, slow)
@@ -1305,35 +1360,32 @@ func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 	a.JmpAbs(jitStubs.construct)
 	c.outOfLine(func() {
 		a.Bind(slow)
-		a.St32Imm(jState, offJitReason, exitOp)
-		a.Leave(offJitLR)
+		c.exitCall()
 	})
-	c.constructed(back, base)
+	c.comeBack(back, pc, sp)
+	c.constructed(base)
 }
 
 // apply compiles OpApply, a call with an array of arguments. Go pushes the
 // frame.
 func (c *jitCompiler) apply(pc int, in *instr) {
-	a := c.a
 	c.flush()
 	base := len(c.stack) - 3
 	back := c.away(pc, len(c.stack))
-	a.St32Imm(jState, offJitReason, exitOp)
-	a.Leave(offJitLR)
+	c.exitCall()
+	c.comeBack(back, pc, len(c.stack))
 	if in.a == 0 {
-		a.Bind(back)
 		c.storeReturned(base)
 		c.returned(base)
 		return
 	}
-	c.constructed(back, base)
+	c.constructed(base)
 }
 
 // constructed is where a constructor returns to: the new object, if that is
 // not what it returned, is in the slot already.
-func (c *jitCompiler) constructed(back masm.Label, base int) {
+func (c *jitCompiler) constructed(base int) {
 	a := c.a
-	a.Bind(back)
 	done := a.NewLabel()
 	a.Br64Imm(masm.NE, jT1, int32(KindObject), done)
 	c.storeReturned(base)
