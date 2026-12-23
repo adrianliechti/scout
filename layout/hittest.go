@@ -28,13 +28,14 @@ const (
 	ItemTableBorders
 	ItemOutline // a box's outline, over its content (Box.OutlineRects)
 	ItemResizer // the corner that resizes a box, over its content (Box.Resizer)
+	ItemMark    // the ellipsis of line Frag of a block container (Box.MarkRect)
 )
 
 // DisplayItem is one thing to paint.
 type DisplayItem struct {
 	Kind    ItemKind
 	Box     *Box
-	Frag    int  // fragment index for ItemInline and ItemText
+	Frag    int  // fragment index for ItemInline and ItemText, line index for ItemMark
 	Clip    Rect // the clip (from overflow, clip and clip-path), if Clipped, transformed
 	Clipped bool
 	Opacity float64 // for ItemPushOpacity
@@ -225,6 +226,9 @@ func hasEffects(b *Box) bool {
 func (pb *plBuilder) stackingContext(b *Box) {
 	if b.anchorHidden {
 		return // position-visibility hides it and its subtree
+	}
+	if b.cutOff && b.inlineLevel && !b.IsInline() && !b.isOutOfFlow() && !b.isFloat() {
+		return // a line's ellipsis took its place
 	}
 	op := b.Style.Opacity
 	start := len(pb.items)
@@ -451,6 +455,13 @@ func (pb *plBuilder) inlines(p *Box) {
 		}
 		pb.inlines(ch)
 	}
+	for i := range p.Lines {
+		if m := p.Lines[i].Mark; m != nil && m.W > 0 && len(p.Children) > 0 {
+			// (clipped as what is in p is)
+			c := &pb.clips[p.Children[0].clip]
+			pb.items = append(pb.items, DisplayItem{Kind: ItemMark, Box: p, Frag: i, Clip: c.r, Clipped: c.ok, Xform: c.xf, RoundClip: c.round})
+		}
+	}
 }
 
 // FlowText calls f for the fragments of the text in b that clips its
@@ -512,6 +523,9 @@ func (it *DisplayItem) Rect() Rect {
 		return Rect{}
 	case ItemMarker:
 		return Rect{}
+	case ItemMark:
+		r, _ := it.Box.MarkRect(it.Frag)
+		return r
 	case ItemTableBorders:
 		return it.Box.RowBorders(it.Frag)
 	case ItemBox:
@@ -589,7 +603,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 		b := it.Box
 		part := -1
 		switch it.Kind {
-		case ItemPushOpacity, ItemPopOpacity, ItemMarker, ItemTableBorders, ItemOutline, ItemResizer:
+		case ItemPushOpacity, ItemPopOpacity, ItemMarker, ItemTableBorders, ItemOutline, ItemResizer, ItemMark:
 			continue
 		case ItemReplaced:
 			if first || b.Node == nil || b.Node.Namespace != "svg" {

@@ -40,7 +40,7 @@ func hasDoctype(doc *html.Node) bool {
 // in px of the unzoomed element, as are the values of clientRect.
 func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	b := c.lyBox(n)
-	if b == nil {
+	if b == nil || isTag(n, "wbr") {
 		return 0, 0, 0, 0
 	}
 	t := c.layoutTree()
@@ -538,11 +538,17 @@ func (c *Context) installElementGeometry(elem *class) {
 	elem.method("getBoundingClientRect", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		c.cssAnimCatchUp(n, true)
+		if isTag(n, "wbr") {
+			return c.domRect(rect{}), nil // (as in Chrome: it is text, not a box)
+		}
 		return c.domRect(c.box(n)), nil
 	})
 	elem.method("getClientRects", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
 		c.cssAnimCatchUp(n, true)
+		if isTag(n, "wbr") {
+			return c.rectList(nil), nil
+		}
 		return c.rectList(c.clientRects(n)), nil
 	})
 	elem.method("checkVisibility", func(call *js.Call) (js.Value, error) {

@@ -172,7 +172,7 @@ func (b *Box) clampLine() int {
 	if b.ellipsisLine == 0 || c == nil || c.clampTarget != b {
 		return -1
 	}
-	for p := b.Parent; p != nil; p = p.Parent {
+	for p := b; p != nil; p = p.Parent {
 		if p == c {
 			return b.ellipsisLine - 1
 		}

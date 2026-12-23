@@ -1,0 +1,8 @@
+a<wbr>b 0 0 0 0 0 0 0 0 0 BODY | 16.90625 11 0 17 1 inline auto true
+<wbr> 0 0 0 0 0 0 0 0 0 BODY | 8 11 0 17 1 inline auto true
+<b>a<wbr>b</b> 0 0 0 0 0 0 0 0 0 BODY | 16.90625 11 0 17 1 inline auto true
+<div style="display:flex">a<wbr>b</div> 0 0 0 0 0 0 0 0 0 BODY | 16.90625 11 0 17 1 block auto true
+<div style="width:5px">aaa<wbr>bbb</div> 0 0 0 0 0 0 0 0 0 BODY | 34.703125 11 0 17 1 inline auto true
+<wbr style="display:block">x 0 0 0 0 0 0 0 0 0 BODY | 8 11 0 17 1 block auto true
+<wbr style="position:absolute">x 0 0 0 0 0 0 0 0 0 BODY | 8 11 0 17 1 block auto true
+<wbr>text</wbr> 0 0 0 0 0 0 0 0 0 BODY | 8 11 0 17 1 inline auto true

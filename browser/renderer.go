@@ -494,15 +494,16 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 					h.f64(fr.WordGap)
 					h.bool(fr.First)
 					h.bool(fr.Last)
-					h.bool(fr.Trunc)
-					h.u64(uint64(fr.TruncN))
-					h.f64(fr.TruncW)
-					if e := fr.Ellipsis; e != nil {
-						h.f64(e.X - dx)
-						h.str(e.Text)
-						h.ptr(e.Style)
+					if c := fr.Cut; c != nil {
+						h.u64(uint64(c.From)<<32 | uint64(c.To))
+						h.f64(c.Off)
+						h.f64(c.W)
 					}
 				}
+			case layout.ItemMark:
+				r, _ := b.MarkRect(it.Frag)
+				rect(&h, r)
+				h.f64(b.Lines[it.Frag].Baseline - dy)
 			case layout.ItemMarker:
 				if m := b.Marker; m != nil {
 					h.str(m.Text)

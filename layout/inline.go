@@ -606,6 +606,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			ln := &b.Lines[len(b.Lines)-1]
 			ln.rx, ln.ry, ln.W, ln.H = ox+left, oy+y, availW, h
 			ln.rb = oy + y + bl
+			ln.shift, ln.over = lc.lineShift, lc.lineOver
 			if !b.hasFirstBL {
 				b.firstBL, b.hasFirstBL = oy+y+bl, true
 			}
@@ -891,6 +892,10 @@ trailing:
 	if align == TextAlignJustify && spaces > 0 && free > 0 {
 		gap, shift = free/float64(spaces), 0
 	}
+	lc.lineShift, lc.lineOver = shift, free < -1.0/64
+	if st.RTL && gap == 0 {
+		lc.lineShift -= free
+	}
 	x := left + shift
 	if !st.RTL {
 		x += indent
@@ -927,7 +932,9 @@ trailing:
 		order[i] = i
 	}
 	if d.bidi {
-		order = visualOrder(d.lineLevels(atoms, trailing))
+		lv := d.lineLevels(atoms, trailing)
+		order = visualOrder(lv)
+		d.placeEdges(atoms, order, lv)
 	}
 	var cur []int // the atoms of the text run being placed, in visual order
 	var curStartX float64
@@ -971,6 +978,18 @@ trailing:
 			}
 			extent[item] = [2]float64{min(e[0], x0), max(e[1], x1)}
 		}
+	}
+	// (an edge is in the boxes around its own with its margin)
+	extendEdge := func(item int, x0, x1, m0, m1 float64) {
+		if e, ok := extent[item]; ok {
+			extent[item] = [2]float64{min(e[0], x0), max(e[1], x1)}
+		} else {
+			extent[item] = [2]float64{x0, x1}
+		}
+		if m0 > m1 {
+			m0, m1 = x0, x1
+		}
+		extend(d.items[item].parent, m0, m1)
 	}
 	if d.bidi {
 		extent = map[int][2]float64{}
@@ -1020,7 +1039,7 @@ trailing:
 				default:
 					x0 += m[Left]
 				}
-				extend(a.it, x0, x1)
+				extendEdge(a.it, x0, x1, cx, cx+a.w)
 				x += a.w
 				continue
 			}
@@ -1044,7 +1063,7 @@ trailing:
 				default:
 					x1 -= ib.Margin[Right]
 				}
-				extend(oi, x0, x1)
+				extendEdge(oi, x0, x1, cx, cx+a.w)
 				x += a.w
 				continue
 			}
@@ -1157,7 +1176,7 @@ trailing:
 // lineLevels returns the bidi levels of a line's atoms. The edges of an
 // inline box take the lowest level of its content on the line, so that they
 // end up around all of it, those of an empty box the level of the content
-// on either side of it. The spaces that end the line take the paragraph's (rule L1),
+// after it. The spaces that end the line take the paragraph's (rule L1),
 // unless they are removed: then they stay with the text before them.
 func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 	lv := make([]uint8, len(atoms))
@@ -1185,10 +1204,16 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 		return a.kind == iAtomic || a.kind == iText &&
 			(!trailing[j] || a.twe > a.ts || !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces())
 	}
+	// the edges of empty boxes
+	var empty []bool
 	// the lowest level of the content of an item from its edge at i
 	edge := func(i, step, item int) uint8 {
 		low := uint8(none)
 		for j := i + step; j >= 0 && j < len(atoms); j += step {
+			if empty != nil && empty[j] {
+				low = min(low, lv[j])
+				continue
+			}
 			switch atoms[j].kind {
 			case iText, iAtomic:
 				if content(j) {
@@ -1206,34 +1231,120 @@ func (d *ifcData) lineLevels(atoms []atom, trailing []bool) []uint8 {
 		}
 		return low
 	}
+	edges := func() {
+		for i := range atoms {
+			step, item := 1, atoms[i].it
+			switch atoms[i].kind {
+			case iOpen:
+			case iClose:
+				step, item = -1, d.items[atoms[i].it].parent
+			default:
+				continue
+			}
+			if empty != nil && empty[i] {
+				continue
+			}
+			if l := edge(i, step, item); l != none {
+				lv[i] = l
+				continue
+			}
+			lv[i] = none
+		}
+	}
+	edges()
 	for i := range atoms {
-		step, item := 0, 0
-		switch atoms[i].kind {
-		case iOpen:
-			step, item = 1, atoms[i].it
-		case iClose:
-			step, item = -1, d.items[atoms[i].it].parent
-		default:
+		if lv[i] != none {
 			continue
 		}
-		if l := edge(i, step, item); l != none {
-			lv[i] = l
-			continue
+		if empty == nil {
+			empty = make([]bool, len(atoms))
 		}
-		// (an empty box)
-		var beside [2]uint8
-		for k, step := range [2]int{-1, 1} {
-			beside[k] = d.base
-			for j := i + step; j >= 0 && j < len(atoms); j += step {
-				if content(j) {
-					beside[k] = atoms[j].level
-					break
-				}
+		empty[i], lv[i] = true, d.base
+		box := atoms[i].it
+		if atoms[i].kind == iClose {
+			box = d.items[box].parent
+		}
+		if d.items[box].box.Pseudo == "marker" {
+			continue // (a neutral character that starts the paragraph)
+		}
+		for j := i + 1; j < len(atoms); j++ {
+			if content(j) {
+				lv[i] = atoms[j].level
+				break
 			}
 		}
-		lv[i] = min(beside[0], beside[1])
+	}
+	if empty != nil {
+		edges()
 	}
 	return lv
+}
+
+// placeEdges puts the edges of the inline boxes of a line in visual order
+// on their sides: the start edge at the left for a left-to-right box, else
+// at the right, whichever way what is in the box runs, which is where their
+// levels put them.
+func (d *ifcData) placeEdges(atoms []atom, order []int, lv []uint8) {
+	within := func(a *atom, box int) bool {
+		it := a.it
+		if a.kind == iClose {
+			it = d.items[it].parent
+		}
+		for ; it >= 0; it = d.items[it].parent {
+			if it == box {
+				return true
+			}
+		}
+		return false
+	}
+	// box's edges where they are, before their parts' (its items come first)
+	fix := func(box int) {
+		start, end := -1, -1 // the places of its edges
+		first, last := -1, -1
+		var level uint8
+		for p, i := range order {
+			a := &atoms[i]
+			switch {
+			case a.kind == iOpen && a.it == box:
+				start, level = p, lv[i]
+			case a.kind == iClose && d.items[a.it].parent == box:
+				end, level = p, lv[i]
+			case !within(a, box):
+				continue
+			}
+			if first < 0 {
+				first = p
+			}
+			last = p
+		}
+		if start < 0 && end < 0 || level&1 == 1 == d.items[box].box.Style.RTL {
+			return
+		}
+		if start >= 0 && end >= 0 {
+			order[start], order[end] = order[end], order[start]
+			return
+		}
+		at := max(start, end)
+		i := order[at]
+		if at == first {
+			copy(order[at:last], order[at+1:last+1])
+			order[last] = i
+		} else {
+			copy(order[first+1:at+1], order[first:at])
+			order[first] = i
+		}
+	}
+	for i := range atoms {
+		switch a := &atoms[i]; {
+		case a.kind == iOpen:
+			fix(a.it)
+		case a.kind == iClose:
+			box := d.items[a.it].parent
+			if !slices.ContainsFunc(atoms[:i], func(o atom) bool { return o.kind == iOpen && o.it == box }) {
+				defer fix(box)
+			}
+		}
+	}
 }
 
 // hangFrags notes the part of what finishLine placed on a line that lies
@@ -1446,5 +1557,5 @@ func (lc *lctx) placeInline(b *Box, ox, oy float64, fixed bool) {
 		}
 	}
 	walk(b, 0, 0)
-	lc.ellipsis(b, ox)
+	lc.ellipsis(b)
 }

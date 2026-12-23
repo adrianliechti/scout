@@ -771,6 +771,10 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		p.replaced(dst, b, it.Frag)
 	case layout.ItemMarker:
 		p.marker(dst, b)
+	case layout.ItemMark:
+		if p.visible(b, p.extent(it), dst) {
+			p.ellipsis(dst, b, it.Frag)
+		}
 	}
 }
 
@@ -788,9 +792,6 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		if h, ok := b.HyphenRect(f); ok {
 			r = r.Union(h)
 		}
-		if e := f.Ellipsis; e != nil {
-			r = r.Union(layout.Rect{X: e.X, Y: f.Y, W: e.Style.FontSize * 2, H: f.H})
-		}
 		return p.highlightExtent(growShadows(r, b.Style.TextShadow), b.Node, it.Frag, f.X, f.Y)
 	case layout.ItemMarker:
 		r := b.BorderBox()
@@ -801,6 +802,9 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 			}
 		}
 		return r
+	case layout.ItemMark:
+		r, _ := b.MarkRect(it.Frag)
+		return layout.Rect{X: r.X - r.H, Y: r.Y - r.H, W: r.W + 2*r.H, H: r.H * 3}
 	case layout.ItemReplaced:
 		return b.ControlExtent()
 	case layout.ItemTableBorders:

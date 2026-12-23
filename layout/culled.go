@@ -44,6 +44,16 @@ func (b *Box) contentRects(out []Rect) []Rect {
 					continue // (spaces removed at the end of a line)
 				}
 				out = append(out, f.Rect)
+				if f.Cut != nil { // (as in Chrome: what is shown of it too, and the ellipsis)
+					if f.IsCut() && f.Cut.To > f.Cut.From {
+						out = append(out, f.shownRect())
+					}
+					if f.Cut.Mark && c.container != nil {
+						if r, ok := c.container.MarkRect(f.Line); ok {
+							out = append(out, r)
+						}
+					}
+				}
 			}
 		case c.kind == kBreak:
 			for i := range c.Frags {
@@ -54,6 +64,11 @@ func (b *Box) contentRects(out []Rect) []Rect {
 					r.W = 0
 				}
 				out = append(out, r)
+				if f := &c.Frags[i]; f.Cut != nil && f.Cut.Mark && c.container != nil {
+					if r, ok := c.container.MarkRect(f.Line); ok {
+						out = append(out, r)
+					}
+				}
 			}
 		}
 	}

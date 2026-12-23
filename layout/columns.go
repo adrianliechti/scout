@@ -590,15 +590,6 @@ func (fr *Frag) move(dx, dy float64) {
 		d = dx
 	}
 	fr.Baseline += d
-	if fr.Ellipsis != nil {
-		e := *fr.Ellipsis
-		if fr.Vertical {
-			e.X += dy
-		} else {
-			e.X += dx
-		}
-		fr.Ellipsis = &e
-	}
 }
 
 func (mk *Marker) move(dx, dy float64) {

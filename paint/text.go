@@ -422,7 +422,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	if st.FontSize <= 0 {
 		return
 	}
-	if r, ok := b.HyphenRect(fr); ok && !fr.Trunc {
+	if r, ok := b.HyphenRect(fr); ok && !fr.IsCut() {
 		// (as a text of its own, with its shadows and decorations)
 		p.text(dst, b, &layout.Frag{Rect: r, Line: fr.Line, Baseline: fr.Baseline, Text: st.Hyphen(), Start: fr.End, End: fr.End,
 			RTL: fr.RTL, Vertical: fr.Vertical}, over)
@@ -431,23 +431,17 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 		p.verticalText(dst, b, fr, over) // (vtext.go)
 		return
 	}
-	if e := fr.Ellipsis; e != nil {
-		defer p.ellipsis(dst, b, fr, e)
-	}
 	if fr.Text == "" || fr.Text[0] == '\t' { // (tabs aren't underlined either)
 		return
 	}
 	icons := layout.IconLigatures(st, fr.Text)
-	text, w := fr.Text, fr.W
-	if fr.Trunc {
-		text, w = fr.Text[:fr.TruncN], fr.TruncW
-	}
+	text, ctx, off, w := fr.Shown()
 	if text == "" {
 		return
 	}
 	f, obl := st.Font()
 	size := st.FontSize * p.s
-	x := p.fx(b, fr.X)
+	x := p.fx(b, fr.X+off)
 	y := p.fy(b, fr.Baseline)
 	tc, ec := st.TextColor(), st.EmphasisColor
 	var dc *color.NRGBA // (its own)
@@ -464,9 +458,9 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 		// over it (css-text-decor-3 §2.5): under a color emoji, Chrome's
 		draw := func(c color.NRGBA) {
 			if fr.RTL {
-				p.drawTextRTL(dst, text, fr.Context, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
+				p.drawTextRTL(dst, text, ctx, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
 			} else {
-				p.drawText(dst, text, fr.Context, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+				p.drawText(dst, text, ctx, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 			}
 		}
 		glyphs := func() { p.inked(st, c, deco, draw) }
@@ -489,7 +483,7 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 		if st.Emphasis != "" {
 			pad = size // (the marks beside the text)
 		}
-		ext := p.boxRect(b, layout.Rect{X: fr.X, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(pad)))
+		ext := p.boxRect(b, layout.Rect{X: fr.X + off, Y: fr.Y, W: w, H: fr.H}).Inset(-int(math.Ceil(pad)))
 		p.glyphMasks = true
 		p.textShadows(dst, st, ext, func(dst *image.RGBA, dx, dy float64, c color.NRGBA) { run(dst, dx, dy, c, c, &c) })
 		p.glyphMasks = false
@@ -497,13 +491,15 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 	run(dst, 0, 0, p.col(tc), p.col(ec), dc)
 }
 
-// ellipsis draws the text-overflow marker of a line in its block
-// container's style.
-func (p *painter) ellipsis(dst *image.RGBA, b *layout.Box, fr *layout.Frag, e *layout.Ellipsis) {
-	st := e.Style
-	if st == nil || st.FontSize <= 0 || st.Visibility != layout.Visible {
+// ellipsis draws the ellipsis of a block container's line i: in the
+// container's style, but for its underlines.
+func (p *painter) ellipsis(dst *image.RGBA, b *layout.Box, i int) {
+	r, ok := b.MarkRect(i)
+	if !ok || b.Style.Visibility != layout.Visible {
 		return
 	}
-	f, obl := st.Font()
-	p.drawString(dst, e.Text, f, obl, st.FontSize*p.s, st, p.fx(b, e.X), p.fy(b, fr.Baseline), 0, p.col(st.TextColor()))
+	st, box := *b.Style, *b
+	st.Decorations, st.Emphasis, box.Style = nil, "", &st
+	p.text(dst, &box, &layout.Frag{Rect: r, Line: i, Baseline: b.Lines[i].Baseline, Text: layout.Ellipsis,
+		Vertical: st.WritingMode.Vertical()}, nil)
 }

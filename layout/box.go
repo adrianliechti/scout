@@ -158,6 +158,7 @@ type Box struct {
 	// the position option its layout used (0: its own style), and the
 	// last one that fit
 	anchorHidden    bool
+	cutOff          bool // an atomic inline an ellipsis takes the place of
 	tryIdx, lastTry int
 	// a ruby column's: how far its annotation may overhang the text
 	// before and after its ruby container (ruby.go)
@@ -207,6 +208,35 @@ type Line struct {
 	X, Y, W, H float64 // document coordinates
 	Baseline   float64 // document y of the baseline (x in a vertical writing mode)
 	rx, ry, rb float64 // relative to the container's border box
+	// shift is how far text-align moved the content from the line's start
+	// edge; over: it is wider than the line
+	shift float64
+	over  bool
+	// Mark is where the line shows an ellipsis, if it does.
+	Mark *Mark
+}
+
+// Mark is the ellipsis of a line that text-overflow or a line clamp cuts, in
+// the block container's style: its place on the inline axis, from the line's
+// start (its left or upper end), and its length.
+type Mark struct{ Off, W float64 }
+
+// Ellipsis is the text of a line's mark.
+const Ellipsis = "…"
+
+// MarkRect returns the rectangle of the ellipsis of b's line i.
+func (b *Box) MarkRect(i int) (Rect, bool) {
+	if i >= len(b.Lines) || b.Lines[i].Mark == nil {
+		return Rect{}, false
+	}
+	ln := &b.Lines[i]
+	f, _ := b.Style.Font()
+	m := f.Metrics(b.Style.FontSize)
+	if b.Style.WritingMode.Vertical() {
+		h := m.Ascent + m.Descent
+		return Rect{X: ln.Baseline - h/2, Y: ln.Y + ln.Mark.Off, W: h, H: ln.Mark.W}, true
+	}
+	return Rect{X: ln.X + ln.Mark.Off, Y: ln.Baseline - m.Ascent, W: ln.Mark.W, H: m.Ascent + m.Descent}, true
 }
 
 // Frag is a fragment of an inline box or text run on one line. For text,
@@ -238,22 +268,58 @@ type Frag struct {
 	Vertical bool
 	// Inline boxes: whether the fragment has the box's start and end edges.
 	First, Last bool
-	// Text cut by text-overflow: only Text[:TruncN] (TruncW px wide) is
-	// painted when Trunc; Ellipsis is the marker drawn after it.
-	Trunc    bool
-	TruncN   int
-	TruncW   float64
-	Ellipsis *Ellipsis
+	// Cut is what text-overflow or a line clamp leaves of a text fragment,
+	// nil if all of it and no ellipsis is next to it.
+	Cut *Cut
 	// positions relative to the container's border box, set by layout
 	rx, ry, rb float64
 }
 
-// Ellipsis is the text-overflow marker of a line, drawn in the block
-// container's style after the line's last visible character.
-type Ellipsis struct {
-	X     float64 // document x of its start (y on a vertical line)
-	Text  string
-	Style *Style
+// Cut is the part of a text fragment that is shown: Text[From:To], which
+// starts Off px from the fragment's left (upper) end and is W px long. Mark:
+// the line's ellipsis is next to it.
+type Cut struct {
+	From, To int
+	Off, W   float64
+	Mark     bool
+}
+
+// Shown returns the part of a text fragment that is painted, with its
+// context, and where it is on the inline axis: how far from the fragment's
+// left (upper) end it starts, and its length.
+func (fr *Frag) Shown() (text string, ctx font.Context, off, w float64) {
+	c := fr.Cut
+	if c == nil || c.From == 0 && c.To == len(fr.Text) {
+		if fr.Vertical {
+			return fr.Text, fr.Context, 0, fr.H
+		}
+		return fr.Text, fr.Context, 0, fr.W
+	}
+	ctx = fr.Context
+	if c.From > 0 {
+		ctx = ctx.After(fr.Text[:c.From])
+	}
+	if c.To < len(fr.Text) {
+		ctx = ctx.Before(fr.Text[c.To:], fr.Context)
+	}
+	return fr.Text[c.From:c.To], ctx, c.Off, c.W
+}
+
+// IsCut reports whether only a part of the fragment's text is shown.
+func (fr *Frag) IsCut() bool {
+	return fr.Cut != nil && (fr.Cut.From > 0 || fr.Cut.To < len(fr.Text))
+}
+
+// shownRect returns the rectangle of the part of a text fragment that is
+// shown.
+func (fr *Frag) shownRect() Rect {
+	r, c := fr.Rect, fr.Cut
+	if fr.Vertical {
+		r.Y, r.H = r.Y+c.Off, c.W
+	} else {
+		r.X, r.W = r.X+c.Off, c.W
+	}
+	return r
 }
 
 // Kind names, for debugging.

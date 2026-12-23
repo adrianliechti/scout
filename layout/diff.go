@@ -98,14 +98,15 @@ func diffBox(ta, tb *Tree, a, b *Box, path string) string {
 	}
 	for i := range a.Lines {
 		x, y := a.Lines[i], b.Lines[i]
-		if x.X != y.X || x.Y != y.Y || x.W != y.W || x.H != y.H || x.Baseline != y.Baseline {
+		if x.X != y.X || x.Y != y.Y || x.W != y.W || x.H != y.H || x.Baseline != y.Baseline ||
+			(x.Mark == nil) != (y.Mark == nil) || x.Mark != nil && *x.Mark != *y.Mark {
 			return f(fmt.Sprintf("line %d", i), x, y)
 		}
 	}
 	for i := range a.Frags {
 		x, y := a.Frags[i], b.Frags[i]
 		if x.Rect != y.Rect || x.Line != y.Line || x.Baseline != y.Baseline || x.Text != y.Text || x.Start != y.Start ||
-			x.End != y.End || x.First != y.First || x.Last != y.Last || x.Trunc != y.Trunc || x.WordGap != y.WordGap {
+			x.End != y.End || x.First != y.First || x.Last != y.Last || (x.Cut == nil) != (y.Cut == nil) || x.Cut != nil && *x.Cut != *y.Cut || x.WordGap != y.WordGap {
 			return f(fmt.Sprintf("fragment %d", i), x, y)
 		}
 	}

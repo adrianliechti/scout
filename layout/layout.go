@@ -465,13 +465,16 @@ func splitRects(pieces []*Box, xform func(*Box) Xform) []Rect {
 
 // lctx is the state of one layout pass.
 type lctx struct {
-	t        *Tree
-	vw, vh   float64
-	sx, sy   float64 // the viewport's scroll position
-	sticky   bool    // the tree has sticky positioned boxes
-	scroller Scroller
-	drawer   Drawer
-	anchorer Anchorer
+	t      *Tree
+	vw, vh float64
+	sx, sy float64 // the viewport's scroll position
+	sticky bool    // the tree has sticky positioned boxes
+	// Line.shift and Line.over of the line finishLine placed last
+	lineShift float64
+	lineOver  bool
+	scroller  Scroller
+	drawer    Drawer
+	anchorer  Anchorer
 	// the cell being measured whose content has percentages of the height
 	// it is to have (table.go)
 	measuring *Box
@@ -1376,6 +1379,11 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 			r = Rect{f.X, x0, f.W, x1 - x0}
 		}
 		out = append(out, b.Xform().Rect(r))
+		if f.IsCut() && f.Cut.To > f.Cut.From { // (as in Chrome: what is shown of it too)
+			if s := f.shownRect().Intersect(r); s.W > 0 && s.H > 0 {
+				out = append(out, b.Xform().Rect(s))
+			}
+		}
 		if h, ok := b.HyphenRect(&f); ok && end > f.Start+strings.LastIndex(n.Data[f.Start:f.End], softHyphen) {
 			out = append(out, b.Xform().Rect(h))
 		}

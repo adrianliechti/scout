@@ -136,8 +136,8 @@ func TestLigatureEllipsis(t *testing.T) {
 	robotoFace(t)
 	d := lay(t, roboto+`<div id=e style="width:33px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">difficult</div>`)
 	fr := d.box("e").Children[0].Frags[0]
-	if !fr.Trunc || fr.Text[:fr.TruncN] != "di" {
-		t.Errorf("truncated to %q (%v)", fr.Text[:fr.TruncN], fr.Trunc)
+	if text, _, _, _ := fr.Shown(); !fr.IsCut() || text != "di" {
+		t.Errorf("truncated to %q", text)
 	}
 }
 

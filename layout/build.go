@@ -249,15 +249,11 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 			b.Style = old.Style // (its children's boxes may be the previous ones)
 		}
 	case isTag(n, "br"):
-		b.kind = kBreak
+		b.kind = kBreak // (also in a flex or grid container: fixupItems)
 		b.inlineLevel = true
-		if parent.blockifiesItems() {
-			b.kind = kBlock
-			b.inlineLevel = false
-		}
 	case fileInput(n):
 		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel() // (whatever its display)
-	case isTag(n, "wbr") && !parent.blockifiesItems():
+	case isTag(n, "wbr"):
 		b.kind, b.inlineLevel = kInline, true
 	default:
 		switch disp {
@@ -970,7 +966,15 @@ func (bd *builder) fixupItems(b *Box) {
 		// A -webkit-box doesn't blockify its children: in Chrome a run of
 		// inline-level ones (and text) is one anonymous item, as in a
 		// block container.
-		if c.kind == kText || b.Style.LegacyBox && c.inlineLevel && !c.isOutOfFlow() {
+		// Line breaks and word breaks are text, not elements that become
+		// items.
+		if c.kind == kText || c.kind == kBreak || c.kind == kInline && isTag(c.Node, "wbr") && c.Pseudo == "" ||
+			b.Style.LegacyBox && c.inlineLevel && !c.isOutOfFlow() {
+			if len(run) == 0 && c.kind == kText && !b.Style.LegacyBox && c.Style.TextSecurity == 0 &&
+				strings.Trim(c.textString(), " \t\n\r\f") == "" {
+				b.discard(c) // (preserved spaces too, as in Chrome)
+				continue
+			}
 			run = append(run, c)
 			continue
 		}
