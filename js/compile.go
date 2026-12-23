@@ -186,6 +186,7 @@ type codeInst struct {
 	seen         []uint8
 	news         bool // seen has calls that the machine code does not know
 	fresh        freshObjects
+	fnSlots      []Value // the first slots of its functions
 }
 
 // freshObjects are for the instances that a constructor makes.

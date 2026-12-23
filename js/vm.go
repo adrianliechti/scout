@@ -845,8 +845,8 @@ func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
 		return Undefined, false
 	}
 	f := receiver.obj()
-	c, ok := f.internal().(*closure)
-	if !ok || c.code.strict || !isConstructorCode(c.code) {
+	c := f.closure()
+	if c == nil || c.code.strict || !isConstructorCode(c.code) {
 		return Undefined, false
 	}
 	for i := len(r.frames) - 1; i >= 0; i-- {
@@ -881,6 +881,11 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 		s := o.shape
 		if i := s.find(key); i >= 0 {
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable {
+				if o.flags&objSharedSlots != 0 {
+					o.own()
+					o.slots[i] = v
+					return
+				}
 				s.ownCached = s.dict
 				o.slots[i] = v
 				c.shape = s
@@ -1351,7 +1356,7 @@ func methodPrefix(flags int) string {
 // defineMethod defines a method / accessor on obj (object literals and
 // classes) and sets its [[HomeObject]].
 func (r *Runtime) defineMethod(obj *Object, key Atom, fn *Object, flags int) {
-	if c, ok := fn.internal().(*closure); ok {
+	if c := fn.closure(); c != nil {
 		c.home = obj
 	}
 	enum := flags&mdEnumerable != 0 || flags&mdIDL != 0 && !r.atoms.isSymbol(key)
@@ -1804,7 +1809,7 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 	ctor := r.makeClosure(fr, idx)
 	ctor.proto = ctorParent
 	ctor.flags |= objConstructor | objClassCtor
-	c := ctor.internal().(*closure)
+	c := ctor.closure()
 	c.home = proto
 	r.addProp(ctor, atomPrototype, objVal(proto), 0)
 	r.addProp(proto, atomConstructor, objVal(ctor), propHidden)

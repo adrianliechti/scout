@@ -175,6 +175,8 @@ type Runtime struct {
 	fnShape2   *Shape
 	checkFn    func() // r.checkInterrupt, allocated once
 	fnShape3   *Shape
+
+	fnShape3Shared *Shape
 	// argumentsShape is that of a mapped arguments object
 	argumentsShape *Shape
 	// tagStrings are the results of Object.prototype.toString by tag
@@ -1440,7 +1442,7 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 	}
 	this := r.createThis(newTarget)
 	res := r.callClosure(f, c, objVal(this), args, newTarget)
-	if nt, ok := newTarget.internal().(*closure); ok {
+	if nt := newTarget.closure(); nt != nil {
 		nt.inst.fresh.slots = max(nt.inst.fresh.slots, len(this.slots))
 	}
 	if res.k == KindObject {

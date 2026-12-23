@@ -561,8 +561,7 @@ func (r *Runtime) newHostFunc(name string, length int, fn Func) *Object {
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
 	*o = Object{shape: r.fnShape(), slots: no.slotBuf[:2:2], proto: r.functionProto, class: classFunction,
-		flags: objExtensible | objCallable | objNative, ext: &no.x}
-	no.x.internal = &no.fn
+		flags: objExtensible | objCallable | objNative}
 	return o
 }
 

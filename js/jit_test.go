@@ -578,7 +578,7 @@ func TestStaysCompiled(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}
-		fc := v.obj().internal().(*closure).code
+		fc := v.obj().closure().code
 		jc := fc.jit.Load()
 		if jc == nil {
 			t.Errorf("not compiled: %s", src)
@@ -595,6 +595,57 @@ func TestStaysCompiled(t *testing.T) {
 				if jc.entry[pc] < 0 {
 					t.Errorf("no way back to %v at %d after %v: %s", fc.code[pc].op, pc, op, src)
 				}
+			}
+		}
+	}
+}
+
+// TestSharedSlots changes the properties that functions made of the same
+// code begin with, which must not show on the others.
+func TestSharedSlots(t *testing.T) {
+	calls, loops := jitCalls, jitLoops
+	defer func() { jitCalls, jitLoops = calls, loops }()
+	jitCalls, jitLoops = 3, 3
+	changes := []string{
+		"f.prototype = 7", "f.prototype.x = 7", "f.extra = 7", "f.length = 7", "f.name = 'n'",
+		"Object.defineProperty(f, 'name', { value: 'n' })", "Object.defineProperty(f, 'name', { value: 'n', writable: true }); f.name = 'm'",
+		"Object.defineProperty(f, 'length', { get() { return 7 } })", "Object.defineProperty(f, 'prototype', { writable: false })",
+		"delete f.name", "delete f.length; f.length = 8", "Object.freeze(f)", "Object.freeze(f); f.prototype", "Object.assign(f, { a: 1, b: 2, c: 3 })",
+		"Object.setPrototypeOf(f, null)", "f[0] = 1", "f.prototype; f.prototype = 8", "new f", "f.extra = 7; f.prototype = 9", "Reflect.set(f, 'prototype', 3)",
+	}
+	for _, kind := range []string{"function (a, b) { return a }", "(a, b) => a", "({ m(a, b) { return a } }).m", "function* (a, b) { yield a }", "class { constructor(a, b) {} }", "class { static name = 'own'; constructor(a, b) {} }"} {
+		for _, change := range changes {
+			src := fmt.Sprintf(`
+				function make() { return %s }
+				function change(f) { try { %s } catch (e) { return e.name } }
+				function show(f) {
+					var p = f.prototype;
+					return Reflect.ownKeys(f).map(k => { var d = Object.getOwnPropertyDescriptor(f, k);
+						return String(k) + (typeof d.value == 'object' ? '{' + Reflect.ownKeys(d.value).map(String) + '}' : d.value) + d.writable + d.enumerable + d.configurable }) +
+						'/' + (p && p.constructor === f) + Object.isFrozen(f) + (Object.getPrototypeOf(f) == null) + f.length + f.name + typeof f.prototype + f.extra
+				}
+				var before = show(make()), all = [], log = [];
+				for (var i = 0; i < 12; i++) { all.push(make()); all.push(make()); change(all[2 * i]); change(all[2 * i]) }
+				for (var i = 0; i < 12; i++) {
+					if (show(all[2 * i + 1]) != before) log.push('other ' + i + ': ' + show(all[2 * i + 1]) + ' not ' + before);
+					if (show(all[2 * i]) != show(all[0])) log.push('changed ' + i + ': ' + show(all[2 * i]) + ' not ' + show(all[0]));
+				}
+				if (show(make()) != before) log.push('new: ' + show(make()) + ' not ' + before);
+				log.concat(show(all[0])).join('\n')`, kind, change)
+			var got [2]string
+			for i, interpret := range []bool{true, false} {
+				r := New()
+				r.SetInterpret(interpret)
+				noCaches = interpret
+				v, err := r.RunScript("a.js", src)
+				noCaches = false
+				if err != nil {
+					t.Fatal(err)
+				}
+				got[i] = v.String()
+			}
+			if got[0] != got[1] || strings.Contains(got[1], "\n") {
+				t.Errorf("%s, %s:\n%s\nand without caches\n%s", kind, change, got[1], got[0])
 			}
 		}
 	}

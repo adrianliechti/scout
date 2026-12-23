@@ -47,7 +47,7 @@ func (o *Object) NameMember(key Atom) {
 // ConformLength gives the builtin method o holds as key the length n.
 func (o *Object) ConformLength(key Atom, n int) {
 	if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k == KindObject && isBuiltinFunc(o.slots[i].obj()) {
-		conformLength(o, key, o.slots[i], n, o.slots[i:i+1])
+		conformLength(o, i, key, o.slots[i], n)
 	}
 }
 
@@ -147,6 +147,7 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 		nf.name = name
 	}
 	if i >= 0 {
+		f.own()
 		f.slots[i] = strVal(NewString(name))
 		return
 	}
@@ -159,8 +160,8 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 // property, provided the prototype object is still the one the function
 // was created with (only its "constructor" property).
 func (r *Runtime) unmakeConstructor(f *Object) {
-	c, ok := f.internal().(*closure)
-	if !ok || c.code.source == nil || !c.code.source.builtin || c.code.isClassCtor || f.flags&objConstructor == 0 {
+	c := f.closure()
+	if c == nil || c.code.source == nil || !c.code.source.builtin || c.code.isClassCtor || f.flags&objConstructor == 0 {
 		return
 	}
 	i := f.shape.find(atomPrototype)

@@ -642,7 +642,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 					changed = true
 				}
 				if ks.Length >= 0 {
-					conformLength(o, e.key, v, ks.Length, o.slots[i:i+1])
+					conformLength(o, i, e.key, v, ks.Length)
 				}
 			}
 		}
@@ -688,9 +688,10 @@ type conformItem struct {
 // conformLength gives the method held by o's own data property key (v,
 // stored in slot) the length n; a constructor's own "length" takes n as
 // its value.
-func conformLength(o *Object, key Atom, v Value, n int, slot []Value) {
+func conformLength(o *Object, i int, key Atom, v Value, n int) {
 	if key == atomLength && o.flags&objCallable != 0 && v.k == KindNumber {
-		slot[0] = Int(int64(n))
+		o.own()
+		o.slots[i] = Int(int64(n))
 		return
 	}
 	if v.k != KindObject || v.obj().flags&objCallable == 0 {
@@ -699,6 +700,7 @@ func conformLength(o *Object, key Atom, v Value, n int, slot []Value) {
 	f := v.obj()
 	if j := f.shape.find(atomLength); j >= 0 && f.shape.entries[j].flags&propAccessor == 0 &&
 		f.slots[j].k == KindNumber && f.slots[j].n != float64(n) {
+		f.own()
 		f.slots[j] = Int(int64(n))
 	}
 }

@@ -1070,7 +1070,7 @@ func (r *Runtime) fastReplace(rx *Object, d *regexpData, s *String, replaceValue
 	// objects and rest parameters copy it)
 	reusableArgs := false
 	if replStr == nil {
-		if cl, ok := replaceValue.obj().internal().(*closure); ok && !cl.code.isGen && !cl.code.isAsync {
+		if cl := replaceValue.obj().closure(); cl != nil && !cl.code.isGen && !cl.code.isAsync {
 			reusableArgs = true
 		}
 	}

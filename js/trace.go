@@ -41,7 +41,7 @@ func (r *Runtime) traceSummary(v Value) string {
 		return strconv.Quote(s)
 	case KindObject:
 		o := v.obj()
-		if _, ok := o.internal().(*closure); ok {
+		if o.closure() != nil {
 			return "fn:" + r.functionNameOf(o)
 		}
 		if _, ok := o.internal().(*nativeFunc); ok {

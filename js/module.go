@@ -227,7 +227,7 @@ func (r *Runtime) link(m *moduleRecord) {
 // the module is evaluated.
 func (r *Runtime) initModuleEnvironment(m *moduleRecord) {
 	fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-	fr := r.newFrame(fnObj, fnObj.internal().(*closure), Bool(true), nil, nil)
+	fr := r.newFrame(fnObj, fnObj.closure(), Bool(true), nil, nil)
 	fr.module = m
 	if m.code.isAsync {
 		r.startCoroutine(fr)
@@ -355,7 +355,7 @@ func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
 	}
 	run := func() Value {
 		fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-		c := fnObj.internal().(*closure)
+		c := fnObj.closure()
 		fr := r.newFrame(fnObj, c, Undefined, nil, nil)
 		fr.module = m
 		if m.code.isAsync {

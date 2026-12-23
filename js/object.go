@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"sort"
+	"unsafe"
 	"weak"
 
 	"github.com/adrianliechti/scout/internal/side"
@@ -72,6 +73,7 @@ const (
 	objExotic       // has an exoticObject
 	objClosure      // the Object of a closureObject
 	objNative       // the Object of a nativeObject
+	objSharedSlots  // slots are those of a codeInst: see own
 )
 
 // Object is a JavaScript object.
@@ -129,10 +131,32 @@ func (o *Object) extend() *objExt {
 }
 
 func (o *Object) internal() any {
+	if o.flags&(objClosure|objNative) != 0 {
+		return o.packed()
+	}
 	if o.ext == nil {
 		return nil
 	}
 	return o.ext.internal
+}
+
+func (o *Object) packed() any {
+	if o.flags&objClosure != 0 {
+		return o.closure()
+	}
+	return &(*nativeObject)(unsafe.Pointer(o)).fn
+}
+
+// closure returns the data of a function of JavaScript, nil for others.
+func (o *Object) closure() *closure {
+	if o.flags&objClosure != 0 {
+		return &(*closureObject)(unsafe.Pointer(o)).closure
+	}
+	if o.ext == nil {
+		return nil
+	}
+	c, _ := o.ext.internal.(*closure) // (that of a Snapshot)
+	return c
 }
 
 func (o *Object) isExotic() bool { return o.flags&objExotic != 0 }
@@ -363,7 +387,7 @@ const freshMax = 32
 // called for newTarget.
 func (r *Runtime) createThis(newTarget *Object) *Object {
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
-	if c, ok := newTarget.internal().(*closure); ok {
+	if c := newTarget.closure(); c != nil {
 		return r.newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
 	}
 	return r.newObjectProto(proto, classObject)
@@ -372,8 +396,8 @@ func (r *Runtime) createThis(newTarget *Object) *Object {
 // takeFresh is createThis for calls from compiled code, which it leaves
 // objects for the next ones.
 func (r *Runtime) takeFresh(newTarget *Object) *Object {
-	c, ok := newTarget.internal().(*closure)
-	if !ok {
+	c := newTarget.closure()
+	if c == nil {
 		return r.createThis(newTarget)
 	}
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
@@ -511,6 +535,7 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 			o.shape.entries[i].flags = flags
 			r.protoChanged(o)
 		}
+		o.own()
 		o.slots[i] = v
 		return
 	}
@@ -524,6 +549,7 @@ func (r *Runtime) setOwnAccessor(o *Object, key Atom, get, set *Object, flags pr
 // makeDict puts o in dictionary mode for a change of its properties other
 // than that there is one more.
 func (r *Runtime) makeDict(o *Object) {
+	o.own()
 	if !o.shape.dict {
 		o.shape = o.shape.cloneDict()
 	} else {
@@ -957,6 +983,7 @@ func (r *Runtime) putOwnSlot(o *Object, key Atom, v Value, flags propFlags) {
 			o.shape.entries[i].flags = flags
 			r.protoChanged(o)
 		}
+		o.own()
 		o.slots[i] = v
 		return
 	}
@@ -1295,6 +1322,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 				if f&propWritable == 0 {
 					return false
 				}
+				o.own()
 				o.slots[i] = v
 				return true
 			}

@@ -132,8 +132,8 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	}
 	f := fn.obj()
 	this, args := fr.stack[base], fr.stack[base+2:fr.sp]
-	c, ok := f.internal().(*closure)
-	if !ok {
+	c := f.closure()
+	if c == nil {
 		nf, ok := f.internal().(*nativeFunc)
 		if !ok || nf.intr == 0 || nf.realm != r.realm {
 			return false
@@ -149,7 +149,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			return false
 		}
 		f = this.obj()
-		if c, ok = f.internal().(*closure); !ok {
+		if c = f.closure(); c == nil {
 			return false
 		}
 		if nf.intr == intrCall {
@@ -183,8 +183,8 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
-	c, ok := f.internal().(*closure)
-	if !ok || c.realm != r.realm || c.code.isDerived {
+	c := f.closure()
+	if c == nil || c.realm != r.realm || c.code.isDerived {
 		return false
 	}
 	this := objVal(r.takeFresh(f))
@@ -236,8 +236,8 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
-	c, ok := f.internal().(*closure)
-	if !ok || c.realm != r.realm || !super && (c.code.isGen || c.code.isAsync) {
+	c := f.closure()
+	if c == nil || c.realm != r.realm || !super && (c.code.isGen || c.code.isAsync) {
 		return false
 	}
 	switch {

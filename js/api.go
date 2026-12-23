@@ -669,7 +669,10 @@ func compileShared(name, src string, builtin bool) (s *Script, err error) {
 // Snapshot returns a copy of o, a builtin function or namespace, that keeps
 // the properties o has now whatever scripts do to o later.
 func (o *Object) Snapshot() *Object {
-	x := *o.extend()
+	x := objExt{internal: o.internal()}
+	if o.ext != nil {
+		x.exotic, x.hclass, x.side = o.ext.exotic, o.ext.hclass, o.ext.side
+	}
 	c := new(Object)
 	*c = *o
 	c.ext = &x

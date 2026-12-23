@@ -104,7 +104,7 @@ var lazyGroupOf = func() map[string]lazyGroup {
 func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 	if v.n == lazyFuncProto {
 		var re *realm
-		if c, ok := o.internal().(*closure); ok {
+		if c := o.closure(); c != nil {
 			re = c.realm
 		}
 		if re == nil {
@@ -112,6 +112,7 @@ func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 		}
 		p := &Object{shape: re.protoShape(), proto: re.objectProto, class: classObject, flags: objExtensible}
 		p.slots = []Value{objVal(o)}
+		o.own()
 		o.slots[i] = objVal(p)
 		return
 	}
