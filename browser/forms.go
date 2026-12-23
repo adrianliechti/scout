@@ -1313,7 +1313,8 @@ func (c *Context) resetForm(form *html.Node) {
 	if !ok {
 		return
 	}
-	for _, n := range c.listedElements(form) {
+	listed := c.listedElements(form)
+	for _, n := range listed {
 		c.values.del(n)
 		c.hstate().typed.del(n)
 		c.dateReset(n)
@@ -1336,7 +1337,7 @@ func (c *Context) resetForm(form *html.Node) {
 			c.ceEnqueueCallback(n, "formResetCallback")
 		}
 	}
-	c.mutationVersion++
+	c.lyStateChanged(listed...)
 }
 
 // ---------------------------------------------------------------------------
