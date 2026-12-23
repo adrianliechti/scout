@@ -80,8 +80,8 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
 			if e.ls.AltImage != layout.AltNone {
 				// (what it shows may have changed its size)
-				if ls := s.compute(es, n, ""); !ls.Equal(e.ls) {
-					e.ls = ls
+				if s.refreshReplaced(e.ls, n) != e.ls {
+					e.ls = s.compute(es, n, "")
 				}
 			} else {
 				e.ls = s.refreshReplaced(e.ls, n)
