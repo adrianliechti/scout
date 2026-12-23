@@ -154,6 +154,7 @@ type resolver struct {
 	refs      []*refChunk // the last one filled up to nrefs
 	nrefs     int
 	private   []privateRef
+	argCounts []argCountRef
 	evalSites []evalSite
 	heritage  []*scope // class scopes whose heritage is being walked
 }
@@ -172,6 +173,59 @@ func (rs *resolver) addRef(name string, sc *scope) {
 	}
 	rs.refs[len(rs.refs)-1][rs.nrefs] = ref{name, sc}
 	rs.nrefs++
+}
+
+// An argCountRef is where arguments.length is read.
+type argCountRef struct {
+	n  *parser.MemberExpr
+	sc *scope
+}
+
+// isArgCount reports whether n is arguments.length.
+func isArgCount(n *parser.MemberExpr) bool {
+	id, ok := n.Obj.(*parser.Identifier)
+	return ok && id.Name == "arguments" && n.Name == "length" && !n.Computed && !n.Private && !n.Optional
+}
+
+// walkRef is walkExpr for a member that isn't, or not only, read.
+func (rs *resolver) walkRef(e parser.Expr, sc *scope) {
+	if n, ok := e.(*parser.MemberExpr); ok && isArgCount(n) {
+		rs.walkExpr(n.Obj, sc)
+		return
+	}
+	rs.walkExpr(e, sc)
+}
+
+// resolveArgCounts finds the reads of arguments.length that need no
+// arguments object: in functions where nothing else could refer to it.
+func (rs *resolver) resolveArgCounts() {
+	own := rs.argCounts[:0]
+	for _, r := range rs.argCounts {
+		s := r.sc
+		for s != nil && s.withVar == nil && s.varObj == nil && s.vars["arguments"] == nil {
+			s = s.parent
+		}
+		if s != nil && s.withVar == nil && s.varObj == nil && s.fn == r.sc.fn && s.vars["arguments"].kind == vkArguments &&
+			!s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
+			own = append(own, r)
+		} else {
+			rs.resolveRef("arguments", r.sc)
+		}
+	}
+	for _, r := range own {
+		s := r.sc
+		for s.vars["arguments"] == nil {
+			s = s.parent
+		}
+		if s.vars["arguments"].used {
+			continue
+		}
+		if rs.c.argCounts == nil {
+			rs.c.argCounts = map[*parser.MemberExpr]bool{}
+		}
+		rs.c.argCounts[r.n] = true
+	}
+	rs.argCounts = nil
 }
 
 // declarePseudoVars declares the implicit bindings of a non-arrow function.
@@ -644,7 +698,7 @@ func (rs *resolver) walkPattern(e parser.Expr, sc *scope) {
 			rs.walkPattern(n.Rest, sc)
 		}
 	default:
-		rs.walkExpr(e, sc)
+		rs.walkRef(e, sc)
 	}
 }
 
@@ -671,7 +725,7 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 	case *parser.TemplateLit:
 		rs.walkExprs(n.Exprs, sc)
 	case *parser.TaggedTemplate:
-		rs.walkExpr(n.Tag, sc)
+		rs.walkRef(n.Tag, sc)
 		rs.walkExprs(n.Quasi.Exprs, sc)
 	case *parser.ArrayLit:
 		rs.walkExprs(n.Elems, sc)
@@ -697,9 +751,13 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 	case *parser.ClassLit:
 		rs.walkClass(n.C, sc)
 	case *parser.UnaryExpr:
-		rs.walkExpr(n.X, sc)
+		if n.Op == parser.Delete {
+			rs.walkRef(n.X, sc)
+		} else {
+			rs.walkExpr(n.X, sc)
+		}
 	case *parser.UpdateExpr:
-		rs.walkExpr(n.X, sc)
+		rs.walkRef(n.X, sc)
 	case *parser.BinaryExpr:
 		if pi, ok := n.L.(*parser.PrivateIdent); ok {
 			rs.addPrivateRef(pi.Name, sc, pi.Pos())
@@ -720,7 +778,7 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 			rs.addRef("new.target", sc)
 			rs.addRef("<func>", sc)
 		} else {
-			rs.walkExpr(n.Callee, sc)
+			rs.walkRef(n.Callee, sc)
 		}
 		rs.walkExprs(n.Args, sc)
 		if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" {
@@ -731,6 +789,10 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 		rs.walkExpr(n.Callee, sc)
 		rs.walkExprs(n.Args, sc)
 	case *parser.MemberExpr:
+		if isArgCount(n) {
+			rs.argCounts = append(rs.argCounts, argCountRef{n, sc})
+			return
+		}
 		rs.walkExpr(n.Obj, sc)
 		if n.Computed {
 			rs.walkExpr(n.Prop, sc)
@@ -1019,6 +1081,7 @@ func (rs *resolver) resolve() {
 			}
 		}
 	}
+	rs.resolveArgCounts()
 }
 
 // privateVisible reports whether a private name reference resolves to a

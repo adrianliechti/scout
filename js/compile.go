@@ -346,6 +346,8 @@ type compiler struct {
 	// annexB: block-level function declarations hoisted to a var binding
 	// (Annex B.3.2)
 	annexB map[*parser.FuncDecl]bool
+	// argCounts are the reads of arguments.length that need no object
+	argCounts map[*parser.MemberExpr]bool
 	// gnames collects the dynamic global atoms of shareable code (r == nil)
 	gnames map[Atom]bool
 	// bufs are the buffers of the functions finished, for further ones
@@ -872,6 +874,9 @@ func (fs *funcState) emitGetName(name string, sc *scope, typeofMode bool) {
 		}
 	}
 	if res.v != nil {
+		if res.v.kind == vkArguments && !res.v.used {
+			panic("js: arguments is used where the resolver did not see it")
+		}
 		fs.emitGetVar(res.v)
 	} else if typeofMode {
 		fs.emit(OpGetGlobalTypeof, fs.atom(name), 0)

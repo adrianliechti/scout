@@ -571,6 +571,10 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 		}
 		return
 	}
+	if !keep && fs.c.argCounts[n] {
+		fs.op(OpArgCount)
+		return
+	}
 	fs.emitExpr(n.Obj, sc)
 	if n.Optional {
 		fs.jump(OpJmpNullish, fs.chainL, 0)

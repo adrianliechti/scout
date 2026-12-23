@@ -46,6 +46,11 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.pushConst(False)
 	case OpUninit:
 		c.pushConst(uninit)
+	case OpArgCount:
+		f := c.allocF()
+		c.a.Ld64(jT0, jFrame, offFrameArgs+ptrSize)
+		c.a.CvtF(f, jT0)
+		c.pushF(f)
 	case OpInt:
 		c.pushConst(Number(float64(in.a)))
 	case OpConst:
