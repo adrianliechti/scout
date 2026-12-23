@@ -23,10 +23,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `internal/fdlibm/` | `**` and the functions of `Math` whose last digit is up to the implementation, ported from V8 12.4 (Node 22) and the same on every platform |
 | `compile*.go`, `scope.go`, `bytecode.go` | AST → bytecode, scope analysis, closure capture, opcode definitions and disassembler |
 | `vm.go`, `vm_step.go` | interpreter loop, inline caches, calls; a single instruction by itself, for compiled code |
-| `jit*.go` | bytecode → machine code: when and how compiled code runs (`jit.go`, `jit_run.go`), the compiler (`jit_compile.go`, `jit_ops.go`), builtins it knows (`jit_intrinsics.go`), shared pieces of code (`jit_stubs.go`) |
+| `jit*.go` | bytecode → machine code: when and how compiled code runs (`jit.go`, `jit_run.go`), the compiler (`jit_compile.go`, `jit_ops.go`), builtins it knows (`jit_intrinsics.go`), shared pieces of code (`jit_stubs.go`), host functions that are machine code (`jit_machine.go`) |
 | `internal/masm/` | the compiler's assembler for x86-64 and ARM64 |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
-| `value.go`, `string.go`, `atom.go`, `conv.go` | 24-byte `Value`, ASCII/UTF-16 strings with ropes, global and per-runtime atoms, conversions |
+| `value.go`, `string.go`, `atom.go`, `conv.go` | 16-byte `Value`, ASCII/UTF-16 strings with ropes, global and per-runtime atoms, conversions |
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
@@ -134,30 +134,39 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 
 ## Engine design
 
-- **Values** are 24-byte structs, passed by value; numbers, booleans,
-  undefined and null never allocate. Strings are ASCII Go strings or UTF-16
-  slices, concatenation builds ropes, flattened on demand.
-- **Shapes** (hidden classes) with transition trees; precomputed shapes for
-  functions; slot arrays sized from the transition chain.
+- **Values** are 16-byte structs, passed by value; numbers, booleans,
+  undefined and null never allocate. One word is a pointer, which the
+  collector has to find, the other the kind or the bits of a number, moved
+  past the kinds (NaN boxing with the pointer beside it). Strings have 8 or
+  16 bits per code unit, short ones together with their header;
+  concatenation builds ropes, flattened on demand.
+- **Shapes** (hidden classes) with transition trees, a root of its own for
+  the instances of each class; precomputed shapes for functions; slot arrays
+  sized from the transition chain.
 - **Inline caches** per instruction for property loads and stores, global
-  lookups, private names, defined fields and prototype hits, invalidated by
-  a prototype epoch. Each has the last shape only; behind them is one table
-  per runtime, by shape and name, for code that gets objects of many shapes
-  (as V8's megamorphic stub cache).
+  lookups, private names, defined fields, prototype hits, getters and
+  properties that are not there, invalidated by a prototype epoch. Each has
+  the last shape only; behind them is one table per runtime, by shape and
+  name, for code that gets objects of many shapes (as V8's megamorphic stub
+  cache).
 - **Machine code** (x86-64 and ARM64, on Linux, macOS and Windows): a
   function is compiled after 30 calls or 200 iterations of its loops, from
-  its bytecode. Compiled code does what is quick itself:
-  arithmetic, branches, properties that the inline caches have, elements of
-  arrays and typed arrays, calls among compiled functions, `new` and
-  `super()` of classes and functions, and builtins such as `Math.floor`,
-  `charCodeAt` or `push`. It uses the interpreter's frames, so it can leave
-  at any instruction for the rest: Go code performs that one instruction, or
-  the interpreter takes over where an expectation (that a variable is a
-  number, say) did not hold. Exceptions, stack traces, `Interrupt` and
+  its bytecode, by a goroutine while the page goes on interpreting. Compiled
+  code does what is quick itself: arithmetic, branches, properties that the
+  inline caches have, elements of arrays, typed arrays and strings, calls
+  among compiled functions, getters and `f.call`, `new` and `super()` of
+  classes and functions, exported WebAssembly functions, and builtins such as
+  `Math.floor`, `charCodeAt`, `push` or `Array.isArray`. It uses the
+  interpreter's frames, so it can leave at any instruction for the rest: Go
+  code performs that one instruction, or the interpreter takes over where an
+  expectation (that a variable is a number, say) did not hold. Beside each
+  place where it leaves is a record of what Go needs to know, and of where to
+  go on (`jitExit`). Exceptions, stack traces, `Interrupt` and
   the depth of recursion are the same either way. `Runtime.SetInterpret`
   turns it off for a runtime, the environment variable
-  `SCOUT_JS_COMPILE=never` for a process, and `always` compiles every
-  function at its first call, for tests. Other platforms interpret.
+  `SCOUT_JS_COMPILE=never` for a process; for tests, `always` compiles every
+  function at its first call and `now` the usual ones without the goroutine.
+  Other platforms interpret.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution.
@@ -174,8 +183,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   it calls often.
 - **Object literals** with static keys are created by one instruction with
   the final shape cached per instruction, in a single allocation (object
-  and slots): about 140 ns and 176 bytes for `{i, s}`. An object is 120
-  bytes; arrays keep elements densely.
+  and slots) of 112 bytes for `{i, s}`. What few objects have, such as an
+  exotic object's behavior, is apart from the 80 bytes of the others. Arrays
+  keep elements densely. Functions made of the same code share the slots
+  of `length`, `name` and `prototype` until one of them changes.
 - **RegExp**: compiled to a flat program for a backtracking VM with an
   explicit stack (no recursion, no closures, no allocation per exec).
   Literal merging, auto-possessive quantifiers, literal-prefix,
