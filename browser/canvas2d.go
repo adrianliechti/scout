@@ -9,9 +9,11 @@ package browser
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"image"
 	"image/draw"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -641,23 +643,85 @@ func putF32(s []float32) {
 	}
 }
 
-// paintLayer applies the paint to coverage over r.
-func paintLayer(r image.Rectangle, cov []float32, p *cvPaint) *cvLayer {
+// paintLayer applies the paint to coverage.
+func paintLayer(cov *cvCover, p *cvPaint) *cvLayer {
+	r := cov.r
 	l := newLayer(r)
 	w := r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			i := (y-r.Min.Y)*w + (x - r.Min.X)
-			cv := cov[i]
+		row, lo, hi := cov.row(y)
+		for i := lo; i < hi; i++ {
+			cv := row[i]
 			if cv <= 0 {
 				continue
 			}
-			c := p.at(x, y)
-			o := l.pix[i*4 : i*4+4]
+			c := p.at(r.Min.X+i, y)
+			o := l.pix[((y-r.Min.Y)*w+i)*4:][:4]
 			o[0], o[1], o[2], o[3] = c[0]*cv, c[1]*cv, c[2]*cv, c[3]*cv
 		}
 	}
 	return l
+}
+
+// drawCover paints coverage: what draw does with its paintLayer, looking
+// at the covered pixels only.
+func (s *cvSurface) drawCover(cov *cvCover, p *cvPaint, st *cvState) {
+	if s.float || st.hasShadow() || cvUnbounded(st.op) {
+		l := paintLayer(cov, p)
+		s.draw(l, st)
+		l.release()
+		return
+	}
+	if !s.alloc() {
+		return
+	}
+	s.changed()
+	dst := s.img
+	r := cov.r.Intersect(dst.Bounds())
+	clip := st.clip
+	if clip != nil && (clip.w != s.w || clip.h != s.h) {
+		clip = nil
+	}
+	ga := float32(st.alpha)
+	c := p.col
+	// what a fully covered pixel becomes, when that hides what is below
+	solid := p.kind == 0 && st.op == 0 && c[3]*ga >= 1
+	var full uint32
+	if solid {
+		full = uint32(to8(c[0]*ga)) | uint32(to8(c[1]*ga))<<8 | uint32(to8(c[2]*ga))<<16 | 255<<24
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row, lo, hi := cov.row(y)
+		lo, hi = max(lo, r.Min.X-cov.r.Min.X), min(hi, r.Max.X-cov.r.Min.X)
+		if lo >= hi {
+			continue
+		}
+		px := dst.Pix[dst.PixOffset(cov.r.Min.X+lo, y):][:(hi-lo)*4]
+		for i, cv := range row[lo:hi] {
+			if cv <= 0 {
+				continue
+			}
+			x := cov.r.Min.X + lo + i
+			cm := float32(1)
+			if clip != nil {
+				if cm = clip.a[y*s.w+x]; cm <= 0 {
+					continue
+				}
+			}
+			d := px[i*4:][:4]
+			if solid && cv >= 1 && cm >= 1 {
+				binary.LittleEndian.PutUint32(d, full)
+				continue
+			}
+			if p.kind != 0 {
+				c = p.at(x, y)
+			}
+			compositePixel(d, [4]float32{float32(c[0]*cv) * ga, float32(c[1]*cv) * ga, float32(c[2]*cv) * ga, float32(c[3]*cv) * ga}, cm, st.op)
+		}
+	}
+	if s.opaque {
+		s.keepOpaque(cov.r)
+	}
 }
 
 // shadowLayer renders the shadow of l (the shadow color with l's alpha,
@@ -799,26 +863,35 @@ func (s *cvSurface) composite(l *cvLayer, st *cvState) {
 			if sc == ([4]float32{}) && !unbounded {
 				continue
 			}
-			d := row[(x-r.Min.X)*4 : (x-r.Min.X)*4+4]
-			if st.op == 0 && cm >= 1 { // source-over, unclipped
-				if sc[3] >= 1 {
-					d[0], d[1], d[2], d[3] = to8(sc[0]), to8(sc[1]), to8(sc[2]), 255
-					continue
-				}
-				f := (1 - sc[3]) / 255
-				d[0], d[1], d[2], d[3] = to8(sc[0]+float32(d[0])*f), to8(sc[1]+float32(d[1])*f), to8(sc[2]+float32(d[2])*f), to8(sc[3]+float32(d[3])*f)
-				continue
-			}
-			dc := [4]float32{float32(d[0]) / 255, float32(d[1]) / 255, float32(d[2]) / 255, float32(d[3]) / 255}
-			res := compositeOp(st.op, sc, dc)
-			for k := 0; k < 4; k++ {
-				v := res[k]
-				if cm < 1 {
-					v = dc[k] + (v-dc[k])*cm
-				}
-				d[k] = to8(v)
-			}
+			compositePixel(row[(x-r.Min.X)*4:][:4], sc, cm, st.op)
 		}
+	}
+}
+
+// compositePixel composites the source color sc onto the pixel d with the
+// operator op, clipped to cm (0-1).
+func compositePixel(d []uint8, sc [4]float32, cm float32, op int) {
+	_ = d[3]
+	if sc[3] <= 0 && !cvUnbounded(op) {
+		return
+	}
+	if op == 0 && cm >= 1 { // source-over, unclipped
+		if sc[3] >= 1 {
+			d[0], d[1], d[2], d[3] = to8(sc[0]), to8(sc[1]), to8(sc[2]), 255
+			return
+		}
+		f := (1 - sc[3]) / 255
+		d[0], d[1], d[2], d[3] = to8(sc[0]+float32(d[0])*f), to8(sc[1]+float32(d[1])*f), to8(sc[2]+float32(d[2])*f), to8(sc[3]+float32(d[3])*f)
+		return
+	}
+	dc := [4]float32{float32(d[0]) / 255, float32(d[1]) / 255, float32(d[2]) / 255, float32(d[3]) / 255}
+	res := compositeOp(op, sc, dc)
+	for k := 0; k < 4; k++ {
+		v := res[k]
+		if cm < 1 {
+			v = dc[k] + (v-dc[k])*cm
+		}
+		d[k] = to8(v)
 	}
 }
 
@@ -1089,10 +1162,8 @@ func (s *cvSurface) fillPolys(polys [][]vec, evenOdd bool, p *cvPaint, st *cvSta
 		return
 	}
 	cov := rasterize(polys, evenOdd, r)
-	l := paintLayer(r, cov, p)
-	putF32(cov)
-	s.draw(l, st)
-	l.release()
+	s.drawCover(&cov, p, st)
+	cov.release()
 }
 
 func devicePolys(subs []cvSub, m mat6) [][]vec {
@@ -1298,9 +1369,9 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 	l := newLayer(r)
 	w := r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			i := (y-r.Min.Y)*w + x - r.Min.X
-			cv := cov[i]
+		row, lo, hi := cov.row(y)
+		for i := lo; i < hi; i++ {
+			x, cv := r.Min.X+i, row[i]
 			if cv <= 0 {
 				continue
 			}
@@ -1311,11 +1382,13 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 			} else {
 				c = px(int(math.Floor(u.x)), int(math.Floor(u.y)))
 			}
-			o := l.pix[i*4 : i*4+4]
+			o := l.pix[((y-r.Min.Y)*w+i)*4:][:4]
 			o[0], o[1], o[2], o[3] = c[0]*cv, c[1]*cv, c[2]*cv, c[3]*cv
 		}
 	}
+	cov.release()
 	s.draw(l, st)
+	l.release()
 }
 
 // copy copies pixels; transparent ones get a bitmap.
@@ -1441,8 +1514,13 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		}
 		s.changed()
 		for yy := r.Min.Y; yy < r.Max.Y; yy++ {
-			for xx := r.Min.X; xx < r.Max.X; xx++ {
-				cv := cov[(yy-r.Min.Y)*r.Dx()+xx-r.Min.X]
+			row, lo, hi := cov.row(yy)
+			if clip == nil && !s.float && lo < hi && row[lo] >= 1 && row[hi-1] >= 1 && !slices.ContainsFunc(row[lo:hi], func(v float32) bool { return v < 1 }) {
+				clear(s.img.Pix[s.img.PixOffset(r.Min.X+lo, yy):][:(hi-lo)*4])
+				continue
+			}
+			for i := lo; i < hi; i++ {
+				xx, cv := r.Min.X+i, row[i]
 				if clip != nil {
 					cv *= clip.a[yy*s.w+xx]
 				}
@@ -1463,6 +1541,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 				}
 			}
 		}
+		cov.release()
 		s.keepOpaque(r)
 		return js.Undefined
 	})
@@ -1482,14 +1561,16 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		if !r.Empty() {
 			cov := rasterize(polys, call.Bool(3), r)
 			for y := r.Min.Y; y < r.Max.Y; y++ {
-				for x := r.Min.X; x < r.Max.X; x++ {
-					v := cov[(y-r.Min.Y)*r.Dx()+x-r.Min.X]
-					if old != nil {
-						v *= old.a[y*s.w+x]
+				row, lo, hi := cov.row(y)
+				at := y*s.w + r.Min.X
+				copy(nc.a[at+lo:at+hi], row[lo:hi])
+				if old != nil {
+					for i := at + lo; i < at+hi; i++ {
+						nc.a[i] *= old.a[i]
 					}
-					nc.a[y*s.w+x] = v
 				}
 			}
+			cov.release()
 		}
 		return c.cvHandle(nc)
 	})

@@ -125,15 +125,19 @@ func (c *Context) lyStateChanged(nodes ...*html.Node) { c.lyBump(true, nodes...)
 func (c *Context) lyImageChanged(n *html.Node) { c.lyBump(false, n) }
 
 // lyBump bumps the mutation version for a change of state, and records
-// the elements for the next layout. The cascade takes the change into
-// account (it keeps its styles) unless it may change what selectors
-// match: a control's state, when selectors read form state.
+// the elements for the next layout. The cascade keeps its styles, but for
+// those a control's state decides (form, formStateChanged).
 func (c *Context) lyBump(form bool, nodes ...*html.Node) {
 	c.mutationVersion++
 	if form {
 		c.autoDirChanged(nodes)
 	}
-	if st := c.css; st != nil && st.accounted == c.mutationVersion-1 && !(form && st.formState) {
+	if form {
+		for _, n := range nodes {
+			c.formStateChanged(n)
+		}
+	}
+	if st := c.css; st != nil && st.accounted == c.mutationVersion-1 {
 		st.accounted = c.mutationVersion
 	}
 	ly := c.ly

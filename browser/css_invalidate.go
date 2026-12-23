@@ -5,9 +5,10 @@ package browser
 // elements for which a rule matches otherwise than when they were styled
 // (css_invalidate_rules.go), and of the elements below that read a
 // declaration of these (css_invalidate_decls.go). So does a change of the
-// hovered, pressed or focused element or of the target (cssStatesChanged).
-// Changes that are not DOM mutation records (form state, slot
-// assignment...), style sheet and viewport changes drop every style.
+// hovered, pressed or focused element, of the target or of the state of a
+// form control (cssStatesChanged). Other changes that are not DOM mutation
+// records (slot assignment...), style sheet and viewport changes drop every
+// style.
 // Dropped styles are kept: cssStyleOf takes one back when its element still
 // matches the same declarations and inherits from the same style
 // (reuseStyle), with its computed values and the layout style mapped from
@@ -113,9 +114,7 @@ func cssSelFeatures(l *selectorList) cssFeatures {
 				case pcDir:
 					f |= cssFeatDir
 				}
-				switch s.pc {
-				case pcChecked, pcDefault, pcIndeterminate, pcPlaceholderShown, pcValid, pcInvalid,
-					pcUserValid, pcUserInvalid, pcInRange, pcOutOfRange:
+				if cssStateOf(s.pc) == stateForm {
 					f |= cssFeatFormState
 				}
 				f |= cssSelFeatures(s.list)
@@ -1271,12 +1270,20 @@ func (inv *cssInvalidator) dropSlotted(tree *html.Node, kept bool) {
 // drop drops the cached styles of a subtree. For one inserted in or removed
 // from a tree (in), it also looks for <style> and <link> elements. kept
 // keeps the matched rules of the elements below the root (dropInherited).
+//
+// Changes come in bursts with no style read in between: a list whose items
+// are checked one after the other, each of which drops its siblings. So the
+// subtrees dropped whole are remembered until a style is computed.
 func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 	sheets := in != nil
 	if !sheets && (inv.all || inv.scanOnly) {
 		return
 	}
 	c, st := inv.c, inv.st
+	if _, done := st.cleared[root]; done && !sheets {
+		return
+	}
+	visits := inv.visits
 	depth := 0 // of shadow trees in the subtree
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
@@ -1284,6 +1291,9 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 			return
 		}
 		if n.Type == html.ElementNode {
+			if _, done := st.cleared[n]; done && !sheets {
+				return
+			}
 			if sheets && cssIsSheetOwner(n) {
 				inv.sheet(in)
 			}
@@ -1330,7 +1340,16 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 		}
 	}
 	walk(root)
+	if !kept && !inv.all && !inv.scanOnly && inv.visits-visits >= cssClearedMin {
+		if st.cleared == nil {
+			st.cleared = map[*html.Node]struct{}{}
+		}
+		st.cleared[root] = struct{}{}
+	}
 }
+
+// cssClearedMin is the size of a subtree worth remembering as dropped.
+const cssClearedMin = 4
 
 // cssMaxStale bounds the dropped styles kept for reuse (removed elements
 // add to them; layoutTree clears them after each layout pass).
@@ -1544,7 +1563,8 @@ func cssIsSheetOwner(n *html.Node) bool {
 }
 
 // Element states: :hover, :active, the :focus pseudo-classes and :target
-// read the hovered, pressed and focused elements and the target. When
+// read the hovered, pressed and focused elements and the target (:checked,
+// :valid and the like the state of controls: css_invalidate_form.go). When
 // one of these changes, the state flips for the elements of one flat
 // tree chain and not the other's, and only the styles that rules with the
 // state decide from there change (cssStatesChanged): moving the mouse
@@ -1556,11 +1576,12 @@ const (
 	stateActive        // :active (Context.pressed)
 	stateFocus         // :focus, :focus-visible, :focus-within (Context.focused)
 	stateTarget        // :target, :target-within (Context.target)
+	stateForm          // :checked, :valid, :placeholder-shown... (css_invalidate_form.go)
 	stateCount
 )
 
 // cssStateNames are the names of the states in a cssRefIndex.
-var cssStateNames = [stateCount]string{":hover", ":active", ":focus", ":target"}
+var cssStateNames = [stateCount]string{":hover", ":active", ":focus", ":target", ":form"}
 
 func cssStateOf(pc pcKind) int {
 	switch pc {
@@ -1572,6 +1593,9 @@ func cssStateOf(pc pcKind) int {
 		return stateFocus
 	case pcTarget, pcTargetWithin:
 		return stateTarget
+	case pcChecked, pcDefault, pcIndeterminate, pcPlaceholderShown, pcValid, pcInvalid,
+		pcUserValid, pcUserInvalid, pcInRange, pcOutOfRange:
+		return stateForm
 	}
 	return -1
 }
@@ -1583,13 +1607,21 @@ func cssStateOf(pc pcKind) int {
 // false when it cannot tell.
 func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	k := old
-	k.focused, k.shown, k.hovered, k.pressed, k.t = key.focused, key.shown, key.hovered, key.pressed, key.t
-	if k != key || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
+	k.focused, k.shown, k.hovered, k.pressed, k.t, k.form = key.focused, key.shown, key.hovered, key.pressed, key.t, key.form
+	if k != key || st.formAll || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
 	defer st.hold()()
 	st.looked = 0
 	inv := cssInvalidator{c: c, st: st, budget: 2*len(st.styles) + 1024}
+	// changed drops what the state g of e, which is another, decides
+	changed := func(g int, e *html.Node) bool {
+		if !inv.namesChanged(e, cssStateNames[g:g+1]) {
+			return false
+		}
+		inv.hasAnchors(&mutationRecord{typ: "attributes", target: e}, &cssMutation{states: 1 << g})
+		return !inv.all
+	}
 	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
 		{old.focused, key.focused}, {old.t, key.t}} {
 		if pair[0] == pair[1] && (g != stateFocus || old.shown == key.shown) {
@@ -1607,16 +1639,14 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 			}
 		}
 		for _, e := range flips {
-			if !c.isConnected(e) {
-				continue
-			}
-			if !inv.namesChanged(e, cssStateNames[g:g+1]) {
+			if c.isConnected(e) && !changed(g, e) {
 				return false
 			}
-			inv.hasAnchors(&mutationRecord{typ: "attributes", target: e}, &cssMutation{states: 1 << g})
-			if inv.all {
-				return false
-			}
+		}
+	}
+	for _, e := range c.cssFormReaders(st.takeFormChanged()) {
+		if !changed(stateForm, e) {
+			return false
 		}
 	}
 	return true

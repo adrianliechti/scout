@@ -185,5 +185,6 @@ func (c *Context) cssInclusiveBloom(st *cssState, n *html.Node, rel *cssAncFeat)
 		st.blooms = map[*html.Node]*cssBloomEntry{}
 	}
 	st.blooms[n] = e
+	st.cleared = nil
 	return e
 }
