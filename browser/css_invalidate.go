@@ -1270,12 +1270,20 @@ func (inv *cssInvalidator) dropSlotted(tree *html.Node, kept bool) {
 // drop drops the cached styles of a subtree. For one inserted in or removed
 // from a tree (in), it also looks for <style> and <link> elements. kept
 // keeps the matched rules of the elements below the root (dropInherited).
+//
+// Changes come in bursts with no style read in between: a list whose items
+// are checked one after the other, each of which drops its siblings. So the
+// subtrees dropped whole are remembered until a style is computed.
 func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 	sheets := in != nil
 	if !sheets && (inv.all || inv.scanOnly) {
 		return
 	}
 	c, st := inv.c, inv.st
+	if _, done := st.cleared[root]; done && !sheets {
+		return
+	}
+	visits := inv.visits
 	depth := 0 // of shadow trees in the subtree
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
@@ -1283,6 +1291,9 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 			return
 		}
 		if n.Type == html.ElementNode {
+			if _, done := st.cleared[n]; done && !sheets {
+				return
+			}
 			if sheets && cssIsSheetOwner(n) {
 				inv.sheet(in)
 			}
@@ -1329,7 +1340,16 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 		}
 	}
 	walk(root)
+	if !kept && !inv.all && !inv.scanOnly && inv.visits-visits >= cssClearedMin {
+		if st.cleared == nil {
+			st.cleared = map[*html.Node]struct{}{}
+		}
+		st.cleared[root] = struct{}{}
+	}
 }
+
+// cssClearedMin is the size of a subtree worth remembering as dropped.
+const cssClearedMin = 4
 
 // cssMaxStale bounds the dropped styles kept for reuse (removed elements
 // add to them; layoutTree clears them after each layout pass).

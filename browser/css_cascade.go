@@ -104,7 +104,10 @@ type cssState struct {
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
 	droppedAll bool
-	candBuf    []int
+	// subtrees that were dropped whole and had nothing computed in them
+	// since: dropping them again finds nothing (cssInvalidator.drop)
+	cleared map[*html.Node]struct{}
+	candBuf []int
 	// the form controls whose state changed since the last validation
 	// (formAll: too many) (css_invalidate_form.go)
 	formChanged []*html.Node
@@ -1543,6 +1546,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 }
 
 func (st *cssState) putStyle(es *cssElemStyle) {
+	st.cleared = nil
 	if es.pseudo == "" {
 		st.styles[es.n] = es
 		return
