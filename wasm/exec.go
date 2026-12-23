@@ -431,6 +431,38 @@ outer:
 				if r[in.b] != 0 {
 					pc = int(in.imm)
 				}
+			case opBrTest:
+				if uint32(r[in.b])&uint32(r[in.c]) != 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tstZero:
+				if uint32(r[in.b])&uint32(r[in.c]) == 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tstImm:
+				if uint32(r[in.b])&in.c != 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tstImm + tstZero:
+				if uint32(r[in.b])&in.c == 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tst64:
+				if r[in.b]&r[in.c] != 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tst64 + tstZero:
+				if r[in.b]&r[in.c] == 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tst64 + tstImm:
+				if r[in.b]&uint64(int32(in.c)) != 0 {
+					pc = int(in.imm)
+				}
+			case opBrTest + tst64 + tstImm + tstZero:
+				if r[in.b]&uint64(int32(in.c)) == 0 {
+					pc = int(in.imm)
+				}
 			case opBrCmp + 0:
 				if uint32(r[in.b]) == uint32(r[in.c]) {
 					pc = int(in.imm)

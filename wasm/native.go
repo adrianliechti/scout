@@ -74,7 +74,8 @@ func exitWord(kind uint64, fn *funcCode, pc int) uint64 {
 
 // The instance's context, by word.
 const (
-	ctxMem     = iota // the address of the memory's descriptor (Memory.nat)
+	ctxMem     = iota // the address of the memory's bytes
+	ctxMemLen         // and their number (Memory.tell)
 	ctxFuncs          // the address of the instance's functions ([]*Func)
 	ctxTables         // and tables ([]*Table)
 	ctxHeap           // the address of the heap's run (Heap.nat)
@@ -150,6 +151,22 @@ func initStubs() bool {
 		stubs.ok = true
 	})
 	return stubs.ok
+}
+
+// leafSlots is how many slots a function that calls none may have in its
+// frame without a look at the stack's end: every other one leaves room for
+// them.
+const leafSlots = 256
+
+// isLeaf says whether fc calls no function and has no loop: it returns soon.
+func isLeaf(fc *funcCode) bool {
+	for i := range fc.ins {
+		switch fc.ins[i].op {
+		case opCheck, opCall, opCallIndirect, opCallRef, opReturnCall, opReturnCallIndirect, opReturnCallRef:
+			return false
+		}
+	}
+	return true
 }
 
 func pageRound(n int) int { return (n + 1<<16 - 1) &^ (1<<16 - 1) }
@@ -273,16 +290,13 @@ var instances struct {
 	m map[uintptr]weak.Pointer[Instance]
 }
 
-var zeroMem [2]uint64 // the descriptor of no memory
-
 func (in *Instance) setupNative() {
 	if in.Module.code == nil || len(in.Module.code) == 0 || in.Module.code[0].native == 0 {
 		return
 	}
 	ctx := make([]uint64, ctxGlobals+len(in.globals))
-	ctx[ctxMem] = uint64(uintptr(unsafe.Pointer(&zeroMem)))
 	if in.mem != nil {
-		ctx[ctxMem] = uint64(uintptr(unsafe.Pointer(&in.mem.nat)))
+		in.mem.attach(ctx)
 	}
 	if len(in.funcs) > 0 {
 		ctx[ctxFuncs] = uint64(uintptr(unsafe.Pointer(&in.funcs[0])))
@@ -357,7 +371,7 @@ func (t *Thread) allocNative() {
 		valuesBase: uint64(uintptr(unsafe.Pointer(&values[0]))), stackBase: uint64(uintptr(unsafe.Pointer(&stack[0])))}
 	ns.ts[tsSP] = (ns.stackBase + machineStackBytes) &^ 15
 	ns.ts[tsLimit] = ns.stackBase + machineStackSlack
-	ns.ts[tsStackEnd] = ns.valuesBase + valueStackBytes
+	ns.ts[tsStackEnd] = ns.valuesBase + valueStackBytes - 8*leafSlots
 	ns.ts[tsFuel] = fuelPeriod
 	ns.ts[tsExitFn] = uint64(stubs.exit)
 	old := t.stack
@@ -587,7 +601,7 @@ func (d *Direct) TopWord() *uint64 { return &d.t.ns.ts[tsTop] }
 // nativeTop sets tsTop, for t.sp.
 func (t *Thread) nativeTop() {
 	top := uint64(0)
-	if t.susp == nil && t.sp+maxDirect <= valueStackBytes/8 {
+	if t.susp == nil && t.sp+leafSlots <= valueStackBytes/8 {
 		top = t.ns.valuesBase + uint64(t.sp)*8
 	}
 	t.ns.ts[tsTop] = top

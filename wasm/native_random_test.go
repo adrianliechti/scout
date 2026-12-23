@@ -54,10 +54,14 @@ func checkRandomFrom(t *testing.T, from uint64, n int) {
 				return nil
 			}
 			r, err := th.Call(f, 0x12345678, 0xfffffff0, 7, 0x0123456789abcdef)
+			var tr *Trap
+			if seed%8 == 7 && errors.As(err, &tr) && tr.Code == TrapMemoryOutOfBounds {
+				r, err = []uint64{1 << 63}, nil
+			}
 			if err != nil {
 				t.Fatalf("seed %d: %v", seed, err)
 			}
-			return r, bytes.Clone(in.Export("mem").(*Memory).Bytes()[:4096])
+			return r, bytes.Clone(in.Export("mem").(*Memory).Bytes())
 		}
 		got, gotMem := run(false)
 		want, wantMem := run(true)
@@ -89,6 +93,8 @@ const (
 	rIndex  = rTyped + rTypes
 	rVecs   = rIndex + 1
 	rVec    = 5
+	rPtr    = rVecs + rVec // i32s, addresses below 4 KiB mostly
+	rPtrs   = 3
 	rBase   = 2 // (sub (struct (mut i32) (mut i64) (mut i8) (mut i16)))
 	rTypes  = 6
 	rDerive = 3 // (sub rBase (struct ... (mut f64) (mut f32) (mut (ref null rBase))))
@@ -470,6 +476,7 @@ type randGen struct {
 	b     []byte
 	depth int // of loops
 	main  bool
+	wild  bool // it may trap
 }
 
 func (g *randGen) emit(b ...byte) { g.b = append(g.b, b...) }
@@ -800,8 +807,23 @@ func vt(wide bool) byte {
 	return 0x7f
 }
 
-// addr puts an address of 8 bytes in the first 4 KiB on the stack.
+// addr puts an address in the first 4 KiB on the stack; in a wild function,
+// now and then one near the memory's end or beyond.
 func (g *randGen) addr(d int) {
+	switch k := g.r.IntN(8); {
+	case g.wild && g.r.IntN(200) == 0:
+		g.emit(0x41)
+		g.sleb(int64(0x10000 - g.r.IntN(20)))
+		return
+	case k == 0:
+		g.emit(0x41)
+		g.sleb(int64(g.r.IntN(0xff0)))
+		return
+	case k < 4 && g.main:
+		g.emit(0x20)
+		g.uleb(rPtr + uint32(g.r.IntN(rPtrs)))
+		return
+	}
 	g.expr(false, d-1)
 	g.emit(0x41)
 	g.sleb(0xff0)
@@ -815,7 +837,7 @@ func (g *randGen) stmts(n, d int) {
 }
 
 func (g *randGen) stmt(d int) {
-	k := g.r.IntN(21)
+	k := g.r.IntN(23)
 	if d <= 0 {
 		k %= 3
 	} else if !g.main {
@@ -826,6 +848,29 @@ func (g *randGen) stmt(d int) {
 		g.vexpr(4)
 		g.emit(0x21)
 		g.uleb(rVecs + uint32(g.r.IntN(rVec)))
+	case 21, 22: // an address
+		p := rPtr + uint32(g.r.IntN(rPtrs))
+		switch g.r.IntN(4) {
+		case 0: // the next
+			g.emit(0x20)
+			g.uleb(p)
+			g.emit(0x41, byte(g.r.IntN(12)), 0x6a)
+		case 1: // another's
+			g.emit(0x20)
+			g.uleb(rPtr + uint32(g.r.IntN(rPtrs)))
+		default:
+			g.expr(false, 3)
+			g.emit(0x41)
+			g.sleb(0xff0)
+			g.emit(0x71)
+			if g.wild {
+				g.emit(0x41)
+				g.sleb(int64(0xf000 + g.r.IntN(24)))
+				g.emit(0x6a)
+			}
+		}
+		g.emit(0x21)
+		g.uleb(p)
 	case 20: // a vector, or a lane of it, stored
 		g.addr(2)
 		g.vexpr(3)
@@ -942,7 +987,8 @@ func randomModule(seed uint64) []byte {
 	helper.expr(true, 4)
 	helper.emit(0x20, 1, 0x7c, 0x0b) // + y
 	main := &randGen{r: r, main: true}
-	main.emit(5 + 1 + rTypes + 1 + 1)
+	main.wild = seed%8 == 7
+	main.emit(5 + 1 + rTypes + 1 + 1 + 1)
 	main.uleb(rI32)
 	main.emit(0x7f)
 	main.uleb(rI64)
@@ -959,6 +1005,7 @@ func randomModule(seed uint64) []byte {
 	}
 	main.emit(1, 0x7f)
 	main.emit(rVec, 0x7b)
+	main.emit(rPtrs, 0x7f)
 	main.stmts(6+r.IntN(14), 3)
 	// the result: all the locals and the global, mixed
 	main.emit(0x23, 0)

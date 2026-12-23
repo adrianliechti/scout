@@ -73,10 +73,20 @@ const (
 	opBrCmp64I uint16 = 0x70
 )
 
+// Fused tests of bits: at opBrTest + tst*, if r[b] & r[c] is not zero, or
+// with tstZero if it is, pc = imm.
+const (
+	opBrTest uint16 = 0x80
+
+	tstZero = 1 // branch if it is zero
+	tstImm  = 2 // the second operand is c, sign-extended
+	tst64   = 4 // of i64
+)
+
 // isBranch says whether op is a jump to imm.
 func isBranch(op uint16) bool {
 	return op >= opJmp && op <= opBrIfNonZero64 || op >= opBrCmp && op < opBrCmp64I+10 && op&0xf < 10 ||
-		op == opBrOnCast || op == opBrOnCastFail
+		op >= opBrTest && op < opBrTest+8 || op == opBrOnCast || op == opBrOnCastFail
 }
 
 // The instructions on structs, arrays and other references. An access of a
@@ -205,6 +215,7 @@ type funcCode struct {
 	frameSize   int // slots
 	resultSlots int
 	hiddenBase  int
+	zero        uint32 // the slot, a local, that is always zero, for the accesses at constant addresses; none if there is no memory
 	index       uint32
 	// Compiled code (native.go): where it begins, where each instruction's
 	// code begins, and the calls and exits of the code.

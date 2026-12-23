@@ -185,8 +185,9 @@ type regs struct {
 	now     [64]heldReg
 	then    [64]heldReg // what the registers have after the instruction
 	changes []uint32    // the slots for which wr differs from rd
-	dirty   uint64      // the registers that may differ from the frame
-	dirtyIn []uint64    // the same at each instruction that branches go to
+	known   knowing
+	dirty   uint64   // the registers that may differ from the frame
+	dirtyIn []uint64 // the same at each instruction that branches go to
 	list    []heldReg
 }
 
@@ -225,6 +226,13 @@ func kindClass(k uint64) uint8 {
 func (r *regs) use(s uint32, cl uint8) { r.accs = append(r.accs, access{s, cl, 0}) }
 func (r *regs) put(s uint32, cl uint8) { r.accs = append(r.accs, access{s, cl, hDef}) }
 
+// address records the read of an address, unless it is constant.
+func (r *regs) address(fc *funcCode, s uint32) {
+	if s != fc.zero {
+		r.use(s, clInt)
+	}
+}
+
 // useFrame records the reads of the n slots from s on in the frame.
 func (r *regs) useFrame(s, n uint32) {
 	for i := range n {
@@ -247,7 +255,7 @@ func (r *regs) operands(m *Module, fc *funcCode, in *instr) {
 		r.plainOperands(m, fc, in)
 	case op < opNum:
 		r.use(in.b, clInt)
-		if op < opBrCmpI || op >= opBrCmp64 && op < opBrCmp64I {
+		if op < opBrCmpI || op >= opBrCmp64 && op < opBrCmp64I || op >= opBrTest && op&tstImm == 0 {
 			r.use(in.c, clInt)
 		}
 	case op < opImm:
@@ -266,10 +274,10 @@ func (r *regs) operands(m *Module, fc *funcCode, in *instr) {
 			r.useFrame(in.b, 1)
 			r.accs = append(r.accs, access{in.a, clInt, hDef | hFrame})
 		case w >= 0x36:
-			r.use(in.b, clInt)
+			r.address(fc, in.b)
 			r.use(in.c, classOf(memOps[w-0x28].t))
 		default:
-			r.use(in.b, clInt)
+			r.address(fc, in.b)
 			r.put(in.a, classOf(memOps[w-0x28].t))
 		}
 	case op < opFC:
@@ -284,7 +292,7 @@ func (r *regs) operands(m *Module, fc *funcCode, in *instr) {
 		r.use(in.b, cl)
 		r.put(in.a, clInt)
 	case op < opAtomic:
-		r.simdOperands(in)
+		r.simdOperands(fc, in)
 	case op < opStructNew:
 		r.atomicOperands(in)
 	default:
@@ -363,14 +371,14 @@ func (r *regs) plainOperands(m *Module, fc *funcCode, in *instr) {
 	}
 }
 
-func (r *regs) simdOperands(in *instr) {
+func (r *regs) simdOperands(fc *funcCode, in *instr) {
 	sh := &simdShapes[byte(in.op-opSIMD)]
 	switch sh.kind {
 	case sLoad:
-		r.use(in.b, clInt)
+		r.address(fc, in.b)
 		r.put(in.a, clVec)
 	case sStore, sStoreLane:
-		r.use(in.b, clInt)
+		r.address(fc, in.b)
 		r.use(in.c, clVec)
 	case sSplat:
 		r.use(in.b, classOf(sh.t))
@@ -545,6 +553,7 @@ func (r *regs) assign(m *Module, fc *funcCode, gp, fp []uint32, vectors bool) {
 	r.scan(fc)
 	r.choose(fc, gp, fp, vectors)
 	r.begin(fc)
+	r.beginKnowing(m)
 }
 
 // mark records a branch from an instruction to another.
@@ -864,6 +873,8 @@ func (r *regs) joinEdges(b int) {
 				}
 				if x >= 0 {
 					r.join(x, r.entries[at])
+				} else {
+					r.ivs[r.entries[at]].def = r.blocks[e.to].start // written on the way
 				}
 				at++
 			}
@@ -890,6 +901,8 @@ func (r *regs) joinEntry(b int, loop bool) {
 		for i, y := range r.entries[at:] {
 			if x := r.exits[int(p.at)+i]; x >= 0 {
 				r.join(x, y)
+			} else {
+				r.ivs[y].def = r.blocks[b].start
 			}
 		}
 	}
@@ -1111,7 +1124,10 @@ func (r *regs) entry(fc *funcCode, f func(s uint32, p place, vec bool)) {
 
 // step begins instruction pc: it finds where the slots are for it, and what
 // may be dirty before it.
-func (r *regs) step(pc int) {
+func (r *regs) step(fc *funcCode, pc int) {
+	if pc > 0 {
+		r.learn(&fc.ins[pc-1], r.accs[r.accAt[pc-1]:r.accAt[pc]])
+	}
 	for _, s := range r.changes {
 		p := r.wr[s]
 		r.rd[s] = p
@@ -1139,7 +1155,9 @@ func (r *regs) step(pc int) {
 	if r.marks[pc]&(mTarget|mLeader) == 0 {
 		return
 	}
-	if b := r.blockAt[pc]; b > 0 && !r.blocks[b-1].falls {
+	b := r.blockAt[pc]
+	r.knownAt(fc, int(b), pc)
+	if b > 0 && !r.blocks[b-1].falls {
 		r.dirty = 0
 	}
 	if r.marks[pc]&mTarget == 0 {
@@ -1162,6 +1180,7 @@ func (r *regs) step(pc int) {
 
 // branch records what is dirty at a branch to instruction to.
 func (r *regs) branch(to int) {
+	r.know(to)
 	if to > r.pc {
 		r.dirtyIn[to] |= r.dirty
 	} else if r.dirty&r.live(2*uint32(to))&^r.dirtyIn[to] != 0 {

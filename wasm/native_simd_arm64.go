@@ -215,13 +215,14 @@ func (g *agen) vconst(v uint32, lo, hi uint64) {
 	g.emit(0x4e181c00 | x16<<5 | v) // mov v.d[1], x16
 }
 
-// memN moves size bytes between register r and the memory at X1.
-func (g *agen) memN(load bool, r uint32, size uint64) {
+// memN moves size bytes between register r and the memory at the address in
+// register x.
+func (g *agen) memN(load bool, r, x uint32, size uint64) {
 	enc := uint32(0x38206800)
 	if load {
 		enc = 0x38606800
 	}
-	g.emit(enc | uint32(lg2(size))<<30 | x1<<16 | xMem<<5 | r)
+	g.emit(enc | uint32(lg2(size))<<30 | x<<16 | xMem<<5 | r)
 }
 
 func lg2(n uint64) uint64 {
@@ -423,63 +424,46 @@ func (g *agen) halves(s uint32) {
 	g.emit(0x4e183c00 | v<<5 | x1) // mov x1, v.d[1]
 }
 
-// ea puts the address of an access of size bytes at the address in slot b
-// plus off in X1, trapping if it is beyond the memory.
-func (g *agen) ea(b uint32, off, size uint64) {
-	g.ld(x0, b)
-	g.movR(false, x0, x0)
-	if off < 4096 {
-		g.emit(0x91000000 | uint32(off)<<10 | x0<<5 | x1) // add x1, x0, #off
-	} else {
-		g.movImm(x1, off)
-		g.emit(0x8b000000 | x0<<16 | x1<<5 | x1) // add x1, x1, x0
-	}
-	g.emit(0x91000000 | uint32(size)<<10 | x1<<5 | x2) // add x2, x1, #size
-	g.ldr(x3, xMemD, 8)
-	g.cmp(true, x2, x3)
-	g.trapIf(aHI, TrapMemoryOutOfBounds)
-}
-
 func (g *agen) simdMemory(in *instr, sub byte) {
 	const ldrQ, strQ, ldrD, ldrS = 0x3ce06800, 0x3ca06800, 0xfc606800, 0xbc606800
 	d := g.fdst(in.a)
 	switch {
 	case sub == 0x00:
-		g.ea(in.b, in.imm, 16)
-		g.v3(ldrQ, d, xMem, x1)
+		x := g.ea(in.b, in.imm, 16)
+		g.v3(ldrQ, d, xMem, x)
 	case sub <= 0x06: // load and extend
-		g.ea(in.b, in.imm, 8)
-		g.v3(ldrD, d, xMem, x1)
+		x := g.ea(in.b, in.imm, 8)
+		g.v3(ldrD, d, xMem, x)
 		g.v3([...]uint32{0x0f08a400, 0x2f08a400, 0x0f10a400, 0x2f10a400, 0x0f20a400, 0x2f20a400}[sub-1], d, d, 0)
 	case sub <= 0x0a: // load and splat: ld1r
 		size := uint32(sub - 0x07)
-		g.ea(in.b, in.imm, 1<<size)
-		g.emit(0x8b000000 | x1<<16 | xMem<<5 | x16) // add x16, x22, x1
+		x := g.ea(in.b, in.imm, 1<<size)
+		g.emit(0x8b000000 | x<<16 | xMem<<5 | x16) // add x16, x22, x1
 		g.emit(0x4d40c000 | size<<10 | x16<<5 | d)
 	case sub == 0x0b:
-		g.ea(in.b, in.imm, 16)
-		g.v3(strQ, g.vuse(0, in.c), xMem, x1)
+		x := g.ea(in.b, in.imm, 16)
+		g.v3(strQ, g.vuse(0, in.c), xMem, x)
 		return
 	case sub <= 0x57: // load a lane
 		size := uint64(1) << (sub - 0x54)
-		g.ea(in.b, in.imm&0xffffffff, size)
-		g.memN(true, x2, size)
+		x := g.ea(in.b, in.imm&0xffffffff, size)
+		g.memN(true, x2, x, size)
 		g.vld(0, in.c)
 		g.setLane(0, x2, uint32(size), uint32(in.imm>>32))
 		d = 0
 	case sub <= 0x5b: // store a lane
 		size := uint64(1) << (sub - 0x58)
-		g.ea(in.b, in.imm&0xffffffff, size)
+		x := g.ea(in.b, in.imm&0xffffffff, size)
 		g.getLane(false, x2, g.vuse(0, in.c), uint32(size), uint32(in.imm>>32))
-		g.memN(false, x2, size)
+		g.memN(false, x2, x, size)
 		return
 	default: // load32_zero, load64_zero
 		enc, size := uint32(ldrS), uint64(4)
 		if sub == 0x5d {
 			enc, size = ldrD, 8
 		}
-		g.ea(in.b, in.imm, size)
-		g.v3(enc, d, xMem, x1)
+		x := g.ea(in.b, in.imm, size)
+		g.v3(enc, d, xMem, x)
 	}
 	g.vst(in.a, d)
 }

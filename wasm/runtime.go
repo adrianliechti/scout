@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+	"weak"
 )
 
 // An Extern is a function, table, memory, global or tag: what an instance
@@ -100,9 +101,11 @@ type Memory struct {
 	all    []byte // shared: the bytes it may grow to
 	size   atomic.Uint64
 	limits Limits
-	// What compiled code reads of it: the address of its bytes and their
-	// length, which another goroutine may change for a shared memory.
-	nat [2]uint64
+	// The contexts of the instances that use it, for compiled code: they have
+	// the address of its bytes and their length, which another goroutine may
+	// change for a shared memory.
+	ctxs []weak.Pointer[uint64]
+	some int // how many were left when the dead ones were last removed
 }
 
 func (*Memory) Kind() ExternKind { return KindMemory }
@@ -129,19 +132,32 @@ func NewMemory(l Limits) (*Memory, error) {
 		m.buf = make([]byte, size)
 	}
 	m.size.Store(size)
-	m.setNat()
 	return m, nil
 }
 
-func (m *Memory) setNat() {
+// attach has ctx, an instance's context, follow the memory.
+func (m *Memory) attach(ctx []uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.ctxs) >= 2*m.some+8 {
+		m.ctxs = slices.DeleteFunc(m.ctxs, func(w weak.Pointer[uint64]) bool { return w.Value() == nil })
+		m.some = len(m.ctxs)
+	}
+	m.ctxs = append(m.ctxs, weak.Make(&ctx[ctxMem]))
+	m.tell(&ctx[ctxMem])
+}
+
+// tell writes where the memory is, and its length, to a context.
+func (m *Memory) tell(ctx *uint64) {
 	b := m.buf
 	if m.all != nil {
 		b = m.all
 	}
+	words := (*[2]uint64)(unsafe.Pointer(ctx)) // ctxMem, ctxMemLen
 	if cap(b) > 0 {
-		m.nat[0] = uint64(uintptr(unsafe.Pointer(&b[:1][0])))
+		words[0] = uint64(uintptr(unsafe.Pointer(&b[:1][0])))
 	}
-	atomic.StoreUint64(&m.nat[1], m.size.Load())
+	atomic.StoreUint64(&words[1], m.size.Load())
 }
 
 // Type is the memory's limits (Min as declared).
@@ -203,7 +219,11 @@ func (m *Memory) Grow(delta uint64) (uint64, bool) {
 		}
 	}
 	m.size.Store(n)
-	m.setNat()
+	for _, w := range m.ctxs {
+		if ctx := w.Value(); ctx != nil {
+			m.tell(ctx)
+		}
+	}
 	return prev, true
 }
 

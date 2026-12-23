@@ -150,12 +150,11 @@ func (c *compiler) simd(sub uint32) {
 	switch sh.kind {
 	case sLoad:
 		off := c.memarg(sh.align, false)
-		c.unaryImm(op, I32, V128, off)
+		c.load(op, V128, off)
 	case sStore:
 		off := c.memarg(sh.align, false)
 		v := c.pop(V128)
-		x := c.pop(I32)
-		sx := c.use(x)
+		sx, off := c.address(off)
 		c.emit(instr{op: op, b: sx, c: c.use(v), imm: off})
 	case sConst:
 		if b := c.d.bytes(16); b != nil {

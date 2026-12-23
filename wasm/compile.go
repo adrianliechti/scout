@@ -93,6 +93,7 @@ type compiler struct {
 	ctrls   []ctrl
 	code    []instr
 	prod    int // the last instruction, if it put a value on the stack's top
+	bound   int // the last target of branches (bind)
 	hidden  int
 	retFix  []fixup  // catch clauses that return from the function
 	unset   []bool   // the locals without a default value that have none yet; nil if there are none
@@ -121,6 +122,11 @@ func (m *Module) compileFunc(i int, refs []bool) (*funcCode, error) {
 			}
 			c.unset[j] = true
 		}
+	}
+	c.fn.zero = ^uint32(0)
+	if len(m.mems) > 0 {
+		c.fn.zero = slot
+		slot++
 	}
 	c.base = slot
 	c.fn.localSlots = int(slot)
@@ -188,7 +194,8 @@ func (c *compiler) emitProd(in instr) {
 // bind makes the next instruction a target of branches.
 func (c *compiler) bind() int {
 	c.prod = -1
-	return len(c.code)
+	c.bound = len(c.code)
+	return c.bound
 }
 
 func (c *compiler) setUnreachable() {
@@ -214,6 +221,28 @@ func (c *compiler) pushOp(e opnd) opnd {
 		c.maxSh = c.sh
 	}
 	return e
+}
+
+// invert makes the comparison of integers that computed the stack's top, if
+// it was the last instruction, its opposite: i32.eqz of it.
+func (c *compiler) invert() bool {
+	n := len(c.stack)
+	if n <= c.top().height || c.stack[n-1].t != I32 || c.stack[n-1].k != kSlot || c.prod < 0 || c.prod != len(c.code)-1 || c.code[c.prod].a != c.stack[n-1].home {
+		return false
+	}
+	p := &c.code[c.prod]
+	base := p.op & 0xff00
+	switch k := p.op & 0xff; {
+	case base != opNum && base != opImm:
+		return false
+	case k >= 0x46 && k <= 0x4f:
+		p.op = base + 0x46 + invertCmp[k-0x46]
+	case k >= 0x51 && k <= 0x5a:
+		p.op = base + 0x51 + invertCmp[k-0x51]
+	default:
+		return false
+	}
+	return true
 }
 
 // constTop says whether the stack's top is a constant.
@@ -317,6 +346,20 @@ func (c *compiler) settleBefore(i int) {
 	c.code = c.code[:prod]
 	c.settle(i)
 	c.prod = c.emit(last)
+}
+
+// useBefore is use of an operand below cond, ahead of the instruction that
+// computed cond if it is the last, so that the two stay together.
+func (c *compiler) useBefore(e opnd, cond *opnd) uint32 {
+	prod := c.prod
+	if e.k != kConst || cond.k != kSlot || prod < 0 || prod != len(c.code)-1 || c.code[prod].a != cond.home || cond.home == e.home {
+		return c.use(e)
+	}
+	last := c.code[prod]
+	c.code = c.code[:prod]
+	s := c.use(e)
+	c.prod = c.emit(last)
+	return s
 }
 
 // settle puts entry i of the stack in its slot.
@@ -537,6 +580,51 @@ func (c *compiler) leave() {
 // invertCmp is the opposite of each comparison (intOps).
 var invertCmp = [10]uint16{1, 0, 8, 9, 6, 7, 4, 5, 2, 3}
 
+// testOp is the fused test and branch for in, an i32.and, or 0.
+func testOp(in *instr) uint16 {
+	switch in.op {
+	case opNum + 0x71:
+		return opBrTest
+	case opImm + 0x71:
+		return opBrTest + tstImm
+	case opNum + 0x83:
+		return opBrTest + tst64
+	case opImm + 0x83:
+		if int64(in.imm) == int64(int32(in.imm)) {
+			return opBrTest + tst64 + tstImm
+		}
+	}
+	return 0
+}
+
+// zeroTest removes the last instruction, an eqz, if it is of an and that a
+// test can stand for.
+func (c *compiler) zeroTest() bool {
+	n := len(c.code) - 2
+	if n < 0 || c.bound > n {
+		return false
+	}
+	and, eqz := &c.code[n], &c.code[n+1]
+	if and.a != eqz.b || eqz.a != eqz.b || testOp(and) == 0 {
+		return false
+	}
+	c.code = c.code[:n+1]
+	return true
+}
+
+// test makes the last instruction, an and, the fused test op.
+func (c *compiler) test(op uint16, invert bool) int {
+	p := &c.code[len(c.code)-1]
+	p.op = op
+	if op&tstImm != 0 {
+		p.c = uint32(p.imm)
+	}
+	if invert {
+		p.op |= tstZero
+	}
+	return len(c.code) - 1
+}
+
 // condJump pops nothing: it emits a jump, to be fixed, taken when cond is
 // not zero, or with invert when it is. The instruction that computed cond,
 // if it is the last, becomes part of the jump.
@@ -552,10 +640,19 @@ func (c *compiler) condJump(cond opnd, invert bool) int {
 			return len(c.code) - 1
 		}
 		compare := func(base, k uint16) int { return pick(base+k, base+invertCmp[k]) }
+		if t := testOp(p); t != 0 {
+			return c.test(t, invert)
+		}
 		switch op := p.op; {
 		case op == opNum+0x45: // i32.eqz
+			if c.zeroTest() {
+				return c.test(testOp(&c.code[len(c.code)-1]), !invert)
+			}
 			return pick(opBrIfNot, opBrIf)
 		case op == opNum+0x50, op == opRefIsNull: // i64.eqz
+			if op != opRefIsNull && c.zeroTest() {
+				return c.test(testOp(&c.code[len(c.code)-1]), !invert)
+			}
 			return pick(opBrIfZero64, opBrIfNonZero64)
 		case op >= opNum+0x46 && op <= opNum+0x4f:
 			return compare(opBrCmp, op-(opNum+0x46))
@@ -887,6 +984,7 @@ func (c *compiler) instr(op byte) {
 			e := c.pop(sig.in1)
 			e.t = sig.out
 			c.pushOp(e)
+		case op == 0x45 && c.invert():
 		case op == 0xa7:
 			c.unary(opWrap, I64, I32)
 		case sig.in2 == 0:
@@ -898,14 +996,13 @@ func (c *compiler) instr(op byte) {
 	case op >= 0x28 && op <= 0x35:
 		mo := memOps[op-0x28]
 		off := c.memarg(mo.align, false)
-		c.unaryImm(opNum+uint16(op), I32, mo.t, off)
+		c.load(opNum+uint16(op), mo.t, off)
 		return
 	case op >= 0x36 && op <= 0x3e:
 		mo := memOps[op-0x28]
 		off := c.memarg(mo.align, false)
 		v := c.pop(mo.t)
-		x := c.pop(I32)
-		sx := c.use(x)
+		sx, off := c.address(off)
 		c.emit(instr{op: opNum + uint16(op), b: sx, c: c.use(v), imm: off})
 		return
 	}
@@ -1152,7 +1249,7 @@ func (c *compiler) instr(op byte) {
 				t = y.t
 			}
 		}
-		sx, sy := c.use(x), c.use(y)
+		sx, sy := c.useBefore(x, &cond), c.useBefore(y, &cond)
 		sc := c.use(cond)
 		r := c.push(t)
 		o := opSelect
@@ -1288,6 +1385,23 @@ func (c *compiler) instr(op byte) {
 		c.d.p--
 		c.fail("invalid opcode 0x%x", op)
 	}
+}
+
+// address pops the address of an access and gives its slot and the offset:
+// one that is constant is all in the offset.
+func (c *compiler) address(off uint64) (slot uint32, offset uint64) {
+	x := c.pop(I32)
+	if x.k == kConst {
+		return c.fn.zero, off + uint64(uint32(x.c))
+	}
+	return c.use(x), off
+}
+
+// load emits a load of a value of type t.
+func (c *compiler) load(op uint16, t ValType, off uint64) {
+	s, off := c.address(off)
+	r := c.push(t)
+	c.emitProd(instr{op: op, a: r.home, b: s, imm: off})
 }
 
 func (c *compiler) unaryImm(op uint16, in, out ValType, imm uint64) {

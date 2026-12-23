@@ -56,8 +56,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.movTo(true, tsWord(tsGoSP), rsp)
 	a.mov(true, rsp, tsWord(tsSP))
 	a.mov(true, r15, tsWord(tsCtx))
-	a.mov(true, r13, ctxWord(ctxMem))
-	a.mov(true, r14, xm(r13, 0))
+	a.mov(true, r14, ctxWord(ctxMem))
 	a.mov(true, rbp, tsWord(tsFP))
 	a.mov(true, rbx, tsWord(tsFuel))
 	a.ins(0, false, 2, tsWord(tsTarget), false, 0xff) // call [r12+tsTarget]
@@ -82,8 +81,7 @@ func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	a.mov(true, rbp, tsWord(tsFP))
 	a.mov(true, rbx, tsWord(tsFuel))
 	a.mov(true, r15, tsWord(tsCtx))
-	a.mov(true, r13, ctxWord(ctxMem))
-	a.mov(true, r14, xm(r13, 0))
+	a.mov(true, r14, ctxWord(ctxMem))
 	a.ret()
 
 	direct = a.pos()
@@ -132,6 +130,7 @@ const (
 
 type gen struct {
 	x86
+	fused    fusedCond
 	m        *Module
 	fn       *funcCode
 	start    int
@@ -164,7 +163,7 @@ type coldExit struct {
 }
 
 // slotRegs are the registers for integers.
-var slotRegs = [...]uint32{rsi, rdi, r8, r9, r10, r11}
+var slotRegs = [...]uint32{rsi, rdi, r8, r9, r10, r11, r13}
 
 // floatRegs are those for floats and vectors; the first ones not in a
 // function with vector instructions, which need them.
@@ -423,6 +422,7 @@ func (g *gen) fuel(pc int, store, load []heldReg) {
 
 func (g *gen) function(fc *funcCode) {
 	g.fn = fc
+	g.fused.pc = -1
 	g.start = g.pos()
 	g.pcOff = make([]uint32, len(fc.ins)+1)
 	g.branches, g.tables, g.sites = g.branches[:0], g.tables[:0], nil
@@ -432,12 +432,19 @@ func (g *gen) function(fc *funcCode) {
 	}
 	g.assign(g.m, fc, slotRegs[:], fp, hasSIMD)
 	// the prologue: fuel, room on the stacks, locals zero
-	g.fuel(0, nil, nil)
-	g.lea(true, rax, slot(uint32(fc.frameSize)))
-	g.alu(xCmp, true, rax, tsWord(tsStackEnd))
-	g.trapIf(ccA, TrapStackExhausted)
-	g.alu(xCmp, true, rsp, tsWord(tsLimit))
-	g.trapIf(ccB, TrapStackExhausted)
+	leaf := isLeaf(fc)
+	if !leaf {
+		g.fuel(0, nil, nil)
+	}
+	if !leaf || fc.frameSize > leafSlots {
+		g.lea(true, rax, slot(uint32(fc.frameSize)))
+		g.alu(xCmp, true, rax, tsWord(tsStackEnd))
+		g.trapIf(ccA, TrapStackExhausted)
+	}
+	if !leaf {
+		g.alu(xCmp, true, rsp, tsWord(tsLimit))
+		g.trapIf(ccB, TrapStackExhausted)
+	}
 	g.entry(fc, func(s uint32, p place, vec bool) {
 		switch {
 		case int(s) < fc.paramSlots:
@@ -456,7 +463,7 @@ func (g *gen) function(fc *funcCode) {
 		}
 	})
 	for pc := range fc.ins {
-		g.step(pc)
+		g.step(fc, pc)
 		if g.catches(pc) {
 			g.flush()
 		}
@@ -714,6 +721,10 @@ func (g *gen) toFrame(dst, src uint32, ts []ValType) {
 
 // setTo writes condition cc of the flags as 0 or 1 to slot a.
 func (g *gen) setTo(a uint32, cc cond) {
+	if g.fuses(g.fn, g.pc, a, true) {
+		g.fused = fusedCond{pc: g.pc + 1, cc: cc}
+		return
+	}
 	g.setcc(cc, rax)
 	d := g.dest(a)
 	g.ins(0, false, d, xr(rax), true, 0x0f, 0xb6) // movzx d, al
@@ -730,14 +741,31 @@ func (g *gen) instr(pc int, in *instr) {
 	case op == opJmp:
 		g.branchTo(g.jmp(), int(in.imm))
 	case op == opBrIf, op == opBrIfNot:
-		g.aluImm(xCmp, false, g.src(in.b), 0)
+		if g.fused.pc == pc {
+			g.fusedJump(int(in.imm), op == opBrIfNot)
+			break
+		}
+		g.cmp0(false, in.b)
 		cc := ccNE
 		if op == opBrIfNot {
 			cc = ccE
 		}
 		g.branchTo(g.jcc(cc), int(in.imm))
+	case op >= opBrTest && op < opBrTest+8:
+		how, wide := op-opBrTest, op&tst64 != 0
+		if how&tstImm != 0 {
+			g.ins(0, wide, 0, g.src(in.b), false, 0xf7) // test, imm32
+			g.imm32(int32(in.c))
+		} else {
+			g.ins(0, wide, g.srcReg(rax, in.b), g.src(in.c), false, 0x85)
+		}
+		cc := ccNE
+		if how&tstZero != 0 {
+			cc = ccE
+		}
+		g.branchTo(g.jcc(cc), int(in.imm))
 	case op == opBrIfZero64, op == opBrIfNonZero64:
-		g.aluImm(xCmp, true, g.src(in.b), 0)
+		g.cmp0(true, in.b)
 		cc := ccE
 		if op == opBrIfNonZero64 {
 			cc = ccNE
@@ -803,7 +831,7 @@ func (g *gen) instr(pc int, in *instr) {
 			g.site(pc)
 			g.pop(rbp)
 			g.pop(r15)
-			g.mov(true, r14, xm(r13, 0))
+			g.mov(true, r14, ctxWord(ctxMem))
 			g.loadAll(g.after())
 			return
 		}
@@ -877,7 +905,7 @@ func (g *gen) instr(pc int, in *instr) {
 		g.mov(true, rcx, ctxWord(ctxGlobals+int(in.imm)))
 		g.sse(0xf3, false, g.vuse(xmm0, in.b), xm(rcx, 0), 0x7f)
 	case op == opRefIsNull:
-		g.aluImm(xCmp, true, g.src(in.b), 0)
+		g.cmp0(true, in.b)
 		g.setTo(in.a, ccE)
 	case op == opWrap:
 		d := g.dest(in.a)
@@ -891,7 +919,7 @@ func (g *gen) instr(pc int, in *instr) {
 		g.access(in, byte(op-opNum))
 	case op == opNum+0x3f: // memory.size
 		d := g.dest(in.a)
-		g.mov(true, d, xm(r13, 8))
+		g.mov(true, d, ctxWord(ctxMemLen))
 		g.ins(0, true, 5, xr(d), false, 0xc1) // shr d, 16
 		g.raw(16)
 		g.st64(in.a, d)
@@ -907,6 +935,57 @@ func (g *gen) instr(pc int, in *instr) {
 		// tables, bulk memory, memory.grow, ref.func, atomics
 		g.exitTo(exitRare, pc)
 	}
+}
+
+// A fusedCond is the condition of the instruction at pc, which is in the
+// flags: cc, and with ordered not unordered, or with unordered that as well.
+type fusedCond struct {
+	pc                 int
+	cc                 cond
+	ordered, unordered bool
+}
+
+// fusedJump jumps if g.fused holds, or if not.
+func (g *gen) fusedJump(to int, not bool) {
+	f := &g.fused
+	switch {
+	case !f.ordered && !f.unordered:
+		if not {
+			f.cc ^= 1
+		}
+		g.branchTo(g.jcc(f.cc), to)
+	case f.ordered == not: // one of two
+		if not {
+			f.cc ^= 1
+		}
+		g.branchTo(g.jcc(ccP), to)
+		g.branchTo(g.jcc(f.cc), to)
+	default: // both
+		if not {
+			f.cc ^= 1
+		}
+		over := g.jcc(ccP)
+		g.branchTo(g.jcc(f.cc), to)
+		g.here(over)
+	}
+}
+
+// condition is the condition of the select at hand.
+func (g *gen) condition(in *instr) cond {
+	if g.fused.pc == g.pc {
+		return g.fused.cc
+	}
+	g.cmp0(false, uint32(in.imm))
+	return ccNE
+}
+
+// cmp0 compares integer slot s with zero.
+func (g *gen) cmp0(wide bool, s uint32) {
+	if r, ok := g.rg(s); ok {
+		g.ins(0, wide, r, xr(r), false, 0x85) // test
+		return
+	}
+	g.aluImm(xCmp, wide, g.src(s), 0)
 }
 
 // selects compiles opSelect and opSelect2.
@@ -926,10 +1005,9 @@ func (g *gen) selects(in *instr) {
 				g.ldF(x, s, kind)
 			}
 		}
-		g.aluImm(xCmp, false, g.src(uint32(in.imm)), 0)
-		x, y, z, cc := g.fdest(in.a), in.b, in.c, ccNE
+		x, y, z, cc := g.fdest(in.a), in.b, in.c, g.condition(in)
 		if vector(pc) && uint8(pc.reg()) == x {
-			y, z, cc = in.c, in.b, ccE
+			y, z, cc = in.c, in.b, cc^1
 		}
 		ld(x, y)
 		over := g.jcc(cc)
@@ -945,18 +1023,17 @@ func (g *gen) selects(in *instr) {
 	if vector(pb) || vector(pc) {
 		g.ld64(rax, in.b)
 		g.ld64(rcx, in.c)
-		g.aluImm(xCmp, false, g.src(uint32(in.imm)), 0)
-		g.ins(0, true, rax, xr(rcx), false, 0x0f, 0x44) // cmove
+		g.ins(0, true, rax, xr(rcx), false, 0x0f, 0x40|byte(g.condition(in)^1)) // cmov
 		g.st64(in.a, rax)
 		return
 	}
-	g.aluImm(xCmp, false, g.src(uint32(in.imm)), 0)
+	cc := g.condition(in)
 	d := g.dest(in.a)
 	if r, ok := g.rg(in.c); ok && r == d {
-		g.ins(0, true, d, g.src(in.b), false, 0x0f, 0x45) // cmovne
+		g.ins(0, true, d, g.src(in.b), false, 0x0f, 0x40|byte(cc)) // cmov
 	} else {
 		g.ld64(d, in.b)
-		g.ins(0, true, d, g.src(in.c), false, 0x0f, 0x44) // cmove
+		g.ins(0, true, d, g.src(in.c), false, 0x0f, 0x40|byte(cc^1))
 	}
 	g.st64(in.a, d)
 }
@@ -972,8 +1049,7 @@ func (g *gen) callFunc(pc int, in *instr, tail bool) {
 		ft := g.fnType(in)
 		g.toFrame(0, in.a, ft.Params)
 		g.mov(true, r15, fieldOf(rdx, unsafe.Offsetof(Func{}.nctx)))
-		g.mov(true, r13, ctxWord(ctxMem))
-		g.mov(true, r14, xm(r13, 0))
+		g.mov(true, r14, ctxWord(ctxMem))
 		g.ins(0, false, 4, xr(rax), false, 0xff) // jmp rax
 		g.here(slow)
 		g.movTo(true, tsWord(tsArg), rdx)
@@ -988,15 +1064,13 @@ func (g *gen) callFunc(pc int, in *instr, tail bool) {
 	g.push(r15)
 	g.push(rbp)
 	g.mov(true, r15, fieldOf(rdx, unsafe.Offsetof(Func{}.nctx)))
-	g.mov(true, r13, ctxWord(ctxMem))
-	g.mov(true, r14, xm(r13, 0))
+	g.mov(true, r14, ctxWord(ctxMem))
 	g.lea(true, rbp, slot(in.a))
 	g.ins(0, false, 2, xr(rax), false, 0xff) // call rax
 	g.site(pc)
 	g.pop(rbp)
 	g.pop(r15)
-	g.mov(true, r13, ctxWord(ctxMem))
-	g.mov(true, r14, xm(r13, 0))
+	g.mov(true, r14, ctxWord(ctxMem))
 	n := int32(len(g.outs))
 	g.outs = append(g.outs, slow)
 	g.cold = append(g.cold, coldExit{kind: exitCall, pc: pc, back: g.pos(), outs: [2]int32{n, n + 1}})
@@ -1015,23 +1089,41 @@ func (g *gen) fnType(in *instr) *FuncType {
 // addr is the operand of an access of size bytes at the address in slot b
 // plus off, trapping if it is beyond the memory; it may use RAX and RDX.
 func (g *gen) addr(b uint32, off uint64, size int32) xop {
+	end := off + uint64(size)
+	known := g.knows(g.fn, b, end)
+	if b == g.fn.zero {
+		if !known {
+			g.movImm(rdx, end)
+			g.alu(xCmp, true, rdx, ctxWord(ctxMemLen))
+			g.trapIf(ccA, TrapMemoryOutOfBounds)
+		}
+		if off < 1<<31 {
+			return xm(r14, int32(off))
+		}
+		g.movImm(rax, off)
+		return xmi(r14, rax, 0, 0)
+	}
 	x, ok := g.rg(b)
 	if !ok {
 		x = rax
 		g.ld32(rax, b)
 	}
-	if off+uint64(size) < 1<<31 {
-		g.lea(true, rdx, xm(x, int32(off)+size))
-		g.alu(xCmp, true, rdx, xm(r13, 8))
-		g.trapIf(ccA, TrapMemoryOutOfBounds)
+	if end < 1<<31 {
+		if !known {
+			g.lea(true, rdx, xm(x, int32(end)))
+			g.alu(xCmp, true, rdx, ctxWord(ctxMemLen))
+			g.trapIf(ccA, TrapMemoryOutOfBounds)
+		}
 		return xmi(r14, x, 0, int32(off))
 	}
 	g.movImm(rdx, off)
 	g.alu(xAdd, true, rdx, xr(x))
 	g.mov(true, rax, xr(rdx))
-	g.aluImm(xAdd, true, xr(rdx), size)
-	g.alu(xCmp, true, rdx, xm(r13, 8))
-	g.trapIf(ccA, TrapMemoryOutOfBounds)
+	if !known {
+		g.aluImm(xAdd, true, xr(rdx), size)
+		g.alu(xCmp, true, rdx, ctxWord(ctxMemLen))
+		g.trapIf(ccA, TrapMemoryOutOfBounds)
+	}
 	return xmi(r14, rax, 0, 0)
 }
 
@@ -1098,10 +1190,10 @@ func (g *gen) memoryCopy(in *instr) {
 	g.mov(true, rdi, xr(rax))
 	g.mov(true, rsi, xr(rdx))
 	g.lea(true, rax, xmi(rsi, rcx, 0, 0))
-	g.alu(xCmp, true, rax, xm(r13, 8))
+	g.alu(xCmp, true, rax, ctxWord(ctxMemLen))
 	g.trapIf(ccA, TrapMemoryOutOfBounds)
 	g.lea(true, rax, xmi(rdi, rcx, 0, 0))
-	g.alu(xCmp, true, rax, xm(r13, 8))
+	g.alu(xCmp, true, rax, ctxWord(ctxMemLen))
 	g.trapIf(ccA, TrapMemoryOutOfBounds)
 	g.alu(xAdd, true, rdi, xr(r14))
 	g.alu(xAdd, true, rsi, xr(r14))
@@ -1129,7 +1221,7 @@ func (g *gen) memoryFill(in *instr) {
 	g.ld32(rdx, in.a)
 	g.ld32(rcx, in.c)
 	g.lea(true, rax, xmi(rdx, rcx, 0, 0))
-	g.alu(xCmp, true, rax, xm(r13, 8))
+	g.alu(xCmp, true, rax, ctxWord(ctxMemLen))
 	g.trapIf(ccA, TrapMemoryOutOfBounds)
 	g.ld32(rax, in.b)
 	g.push(rdi)
@@ -1157,7 +1249,7 @@ func (g *gen) numeric(in *instr) bool {
 	}
 	switch {
 	case w == 0x45 || w == 0x50: // eqz
-		g.aluImm(xCmp, w == 0x50, g.src(in.b), 0)
+		g.cmp0(w == 0x50, in.b)
 		g.setTo(in.a, ccE)
 	case w >= 0x46 && w <= 0x4f || w >= 0x51 && w <= 0x5a: // integer comparisons
 		wide := w >= 0x51
@@ -1446,6 +1538,17 @@ func (g *gen) floatCmp(in *instr, w byte) {
 		g.ldF(r, x, kind)
 	}
 	g.sse(pre, false, r, g.fsrc(y), 0x2e) // ucomis
+	if g.fuses(g.fn, g.pc, in.a, k >= 2) {
+		switch k {
+		case 0:
+			g.fused = fusedCond{pc: g.pc + 1, cc: ccE, ordered: true}
+		case 1:
+			g.fused = fusedCond{pc: g.pc + 1, cc: ccNE, unordered: true}
+		default:
+			g.fused = fusedCond{pc: g.pc + 1, cc: cc}
+		}
+		return
+	}
 	switch k {
 	case 0:
 		g.setcc(ccE, rax)
