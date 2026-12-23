@@ -52,10 +52,8 @@ func (w *worker) tile(d *Driver, tx, ty int, list []int32) {
 		switch {
 		case t.point:
 			w.square(t, a, b, c, e)
-		case r.job.target.samples > 1:
-			w.fillSamples(t, a, b, c, e)
 		default:
-			w.fill(t, a, b, c, e)
+			w.fill(t, a, b, c, e, r.job.target.samples > 1)
 		}
 	}
 	w.flush()
@@ -69,165 +67,161 @@ func (w *worker) finishJob() {
 	w.raster.count = 0
 }
 
-const (
-	blockBits = 3
-	blockSize = 1 << blockBits
-)
+// side is a triangle's edge along the rows of quads: from what quad on, or
+// up to what quad, a row's samples can be inside, and all are.
+type side struct{ some, all, step float64 }
 
-// fill finds the pixels of a triangle in x0..x1, y0..y1 (both in).
-func (w *worker) fill(t *triangle, x0, y0, x1, y1 int32) {
-	var ax, by, e0 [3]int64
-	for i := range 3 {
-		ax[i], by[i] = int64(t.a[i])*sub, int64(t.b[i])*sub
-		e0[i] = t.c[i] + int64(t.a[i])*(sub/2) + int64(t.b[i])*(sub/2) // at the pixel 0, 0
-	}
-	if x1-x0 < blockSize && y1-y0 < blockSize {
-		w.quads(t, x0, y0, x1, y1, &ax, &by, &e0)
-		return
-	}
-	var far, near [3]int64 // from a block's first pixel to the ones deepest in and out
-	for i := range 3 {
-		far[i] = (max(ax[i], 0) + max(by[i], 0)) * (blockSize - 1)
-		near[i] = (min(ax[i], 0) + min(by[i], 0)) * (blockSize - 1)
-	}
-	for y := y0 &^ (blockSize - 1); y <= y1; y += blockSize {
-		for x := x0 &^ (blockSize - 1); x <= x1; x += blockSize {
-			in := true
-			out := false
-			for i := range 3 {
-				e := e0[i] + ax[i]*int64(x) + by[i]*int64(y)
-				out = out || e+far[i] < 0
-				in = in && e+near[i] >= 0
-			}
-			if out {
-				continue
-			}
-			if in && x >= x0 && y >= y0 && x+blockSize-1 <= x1 && y+blockSize-1 <= y1 {
-				for qy := y; qy < y+blockSize; qy += 2 {
-					for qx := x; qx < x+blockSize; qx += 2 {
-						w.quad(t, qx, qy, 15)
-					}
-				}
-				continue
-			}
-			w.quads(t, max(x, x0), max(y, y0), min(x+blockSize-1, x1), min(y+blockSize-1, y1), &ax, &by, &e0)
-		}
-	}
-}
-
-// quads tests every pixel.
-func (w *worker) quads(t *triangle, x0, y0, x1, y1 int32, ax, by, e0 *[3]int64) {
-	qx0, qy0 := x0&^1, y0&^1
-	var row [3]int64
-	for i := range 3 {
-		row[i] = e0[i] + ax[i]*int64(qx0) + by[i]*int64(qy0)
-	}
-	for y := qy0; y <= y1; y += 2 {
-		a, b, c := row[0], row[1], row[2]
-		for x := qx0; x <= x1; x += 2 {
-			m := uint32(uint64((a|b|c))>>63) |
-				uint32(uint64((a+ax[0])|(b+ax[1])|(c+ax[2]))>>63)<<1 |
-				uint32(uint64((a+by[0])|(b+by[1])|(c+by[2]))>>63)<<2 |
-				uint32(uint64((a+ax[0]+by[0])|(b+ax[1]+by[1])|(c+ax[2]+by[2]))>>63)<<3
-			m ^= 15
-			if m != 0 {
-				if x < x0 {
-					m &= 0b1010
-				}
-				if x+1 > x1 {
-					m &= 0b0101
-				}
-				if y < y0 {
-					m &= 0b1100
-				}
-				if y+1 > y1 {
-					m &= 0b0011
-				}
-				if m != 0 {
-					w.quad(t, x, y, m)
-				}
-			}
-			a, b, c = a+2*ax[0], b+2*ax[1], c+2*ax[2]
-		}
-		for i := range 3 {
-			row[i] += 2 * by[i]
-		}
-	}
-}
-
-// fillSamples is fill for targets with four samples to a pixel.
-func (w *worker) fillSamples(t *triangle, x0, y0, x1, y1 int32) {
-	var e0 [3]int64
-	var so [4][3]int64
-	for i := range 3 {
-		e0[i] = t.c[i] + int64(t.a[i])*(sub/2) + int64(t.b[i])*(sub/2)
-		for s, p := range samples4 {
-			so[s][i] = int64(t.a[i])*int64(p[0])*(sub/16) + int64(t.b[i])*int64(p[1])*(sub/16)
-		}
-	}
-	var far, near [3]int64 // for the samples of a block
-	const reach = 6 * sub / 16
+// fill finds the pixels of a triangle in x0..x1, y0..y1 (both in), or with
+// four samples to a pixel those.
+func (w *worker) fill(t *triangle, x0, y0, x1, y1 int32, multi bool) {
+	qx, qy := x0&^1, y0&^1
+	last := (x1 - qx) >> 1
+	var e, dx, dy, lo [3]int64 // at a quad's first pixel, from quad to quad, and its least
+	var at [16][3]int64        // the samples of a quad from there
+	// left and right edges: at most two of each
+	const none = 1e9
+	left, right := [2]side{{-none, -none, 0}, {-none, -none, 0}}, [2]side{{none, none, 0}, {none, none, 0}}
+	nl, nr := 0, 0
+	level := -1 // a horizontal edge
 	for i := range 3 {
 		a, b := int64(t.a[i]), int64(t.b[i])
-		const most = (blockSize - 1) * sub
-		far[i] = max(a*(most+reach), -a*reach) + max(b*(most+reach), -b*reach)
-		near[i] = min(a*(most+reach), -a*reach) + min(b*(most+reach), -b*reach)
-	}
-	for y := y0 &^ (blockSize - 1); y <= y1; y += blockSize {
-		for x := x0 &^ (blockSize - 1); x <= x1; x += blockSize {
-			in, out := true, false
-			var e [3]int64
-			for i := range 3 {
-				e[i] = e0[i] + (int64(t.a[i])*int64(x)+int64(t.b[i])*int64(y))*sub
-				out = out || e[i]+far[i] < 0
-				in = in && e[i]+near[i] >= 0
+		ax, by := a*sub, b*sub
+		e[i] = t.c[i] + ax*int64(qx) + by*int64(qy) + a*(sub/2) + b*(sub/2)
+		dx[i], dy[i] = 2*ax, 2*by
+		least, most := min(ax, 0)+min(by, 0), max(ax, 0)+max(by, 0)
+		if multi {
+			l, m := int64(0), int64(0)
+			for s, p := range samples4 {
+				o := (a*int64(p[0]) + b*int64(p[1])) * (sub / 16)
+				l, m = min(l, o), max(m, o)
+				at[s][i], at[4+s][i], at[8+s][i], at[12+s][i] = o, o+ax, o+by, o+ax+by
 			}
-			if out {
+			least, most = least+l, most+m
+		} else {
+			at[1][i], at[2][i], at[3][i] = ax, by, ax+by
+		}
+		lo[i] = least
+		if last == 0 {
+			continue
+		}
+		switch {
+		case a > 0:
+			inv := -1 / float64(dx[i])
+			left[nl] = side{float64(e[i]+most) * inv, float64(e[i]+least) * inv, float64(dy[i]) * inv}
+			nl++
+		case a < 0:
+			inv := -1 / float64(dx[i])
+			right[nr] = side{float64(e[i]+most) * inv, float64(e[i]+least) * inv, float64(dy[i]) * inv}
+			nr++
+		default:
+			level = i
+		}
+	}
+	n := 4
+	if multi {
+		n = 16
+	}
+	end := float64(last)
+	for y := qy; y <= y1; y += 2 {
+		rows := uint32(0xffff)
+		if y < y0 {
+			rows &= 0xff00
+		}
+		if y+1 > y1 {
+			rows &= 0x00ff
+		}
+		from, to := int32(0), last // the quads to look at
+		in, out := int32(0), int32(-1) // those that are whole
+		if last > 0 {
+			// (a little more, and less, than what the edges say: the tests
+			// of the samples are exact)
+			const bit = 1e-6
+			l, r := &left[0], &right[0]
+			a, b, c, d := l.some, l.all, r.some, r.all
+			l.some, l.all, r.some, r.all = a+l.step, b+l.step, c+r.step, d+r.step
+			if nl > 1 {
+				l = &left[1]
+				if l.some > a {
+					a = l.some
+				}
+				if l.all > b {
+					b = l.all
+				}
+				l.some, l.all = l.some+l.step, l.all+l.step
+			} else if nr > 1 {
+				r = &right[1]
+				if r.some < c {
+					c = r.some
+				}
+				if r.all < d {
+					d = r.all
+				}
+				r.some, r.all = r.some+r.step, r.all+r.step
+			}
+			if a > c+bit || a > end+bit || c < -bit { // nothing here
+				e[0], e[1], e[2] = e[0]+dy[0], e[1]+dy[1], e[2]+dy[2]
 				continue
 			}
-			whole := x >= x0 && y >= y0 && x+blockSize-1 <= x1 && y+blockSize-1 <= y1
-			for qy := max(y, y0&^1); qy <= min(y+blockSize-1, y1); qy += 2 {
-				for qx := max(x, x0&^1); qx <= min(x+blockSize-1, x1); qx += 2 {
-					m := uint32(0xffff)
-					if !in {
-						m = 0
-						for k := range int32(4) {
-							px, py := int64(qx-x+k&1)*sub, int64(qy-y+k>>1)*sub
-							a, b, c := e[0]+int64(t.a[0])*px+int64(t.b[0])*py, e[1]+int64(t.a[1])*px+int64(t.b[1])*py, e[2]+int64(t.a[2])*px+int64(t.b[2])*py
-							for s := range so {
-								m |= (uint32(uint64((a+so[s][0])|(b+so[s][1])|(c+so[s][2]))>>63) ^ 1) << (4*uint32(k) + uint32(s))
-							}
-						}
-					}
-					if !whole {
-						m &= pixels4(qx, qy, x0, y0, x1, y1)
-					}
-					if m != 0 {
-						w.quad(t, qx, qy, m)
-					}
-				}
+			if a > 0 {
+				from = int32(a + (1 - bit))
+			}
+			if c < end {
+				to = int32(c + bit)
+			}
+			if in = last + 1; b < 0 {
+				in = 0
+			} else if b < end {
+				in = int32(b + (1 + bit))
+			}
+			if out = last; d < 0 {
+				out = -1
+			} else if d <= end {
+				out = int32(d+(1-bit)) - 1
+			}
+			if level >= 0 && e[level]+lo[level] < 0 {
+				out = -1
 			}
 		}
+		for q := from; q <= to; q++ {
+			m := uint32(0xffff)
+			if q < in || q > out {
+				a, b, c := e[0]+dx[0]*int64(q), e[1]+dx[1]*int64(q), e[2]+dx[2]*int64(q)
+				m = 0
+				for s := n - 1; s >= 0; s-- {
+					o := &at[s&15]
+					m = m<<1 | uint32(uint64((a+o[0])|(b+o[1])|(c+o[2]))>>63)
+				}
+				if m ^= 0xffff; !multi { // (four of the samples count)
+					m = whole[m&15]
+				}
+			}
+			m &= rows
+			if q == 0 && qx < x0 {
+				m &= 0xf0f0
+			}
+			if q == last && qx+2*q+1 > x1 {
+				m &= 0x0f0f
+			}
+			if m != 0 {
+				if !multi {
+					m = m&1 | m>>3&2 | m>>6&4 | m>>9&8
+				}
+				w.quad(t, qx+2*q, y, m)
+			}
+		}
+		e[0], e[1], e[2] = e[0]+dy[0], e[1]+dy[1], e[2]+dy[2]
 	}
 }
 
-// pixels4 masks the pixels of a quad inside a rectangle.
-func pixels4(x, y, x0, y0, x1, y1 int32) uint32 {
-	m := uint32(0xffff)
-	if x < x0 {
-		m &= 0xf0f0
+// whole has the masks of whole pixels for those of single samples.
+var whole = func() (t [16]uint32) {
+	for m := range t {
+		for k := range 4 {
+			t[m] |= uint32(m>>k&1) * 15 << (4 * k)
+		}
 	}
-	if x+1 > x1 {
-		m &= 0x0f0f
-	}
-	if y < y0 {
-		m &= 0xff00
-	}
-	if y+1 > y1 {
-		m &= 0x00ff
-	}
-	return m
-}
+	return t
+}()
 
 // square finds the pixels of a point.
 func (w *worker) square(t *triangle, x0, y0, x1, y1 int32) {
@@ -624,10 +618,14 @@ func (w *worker) interpolate(j *job, fs *code, n int) {
 			continue
 		}
 		b1, b2 := r.b1.f(), r.b2.f()
+		var last *triangle
+		var v0, d1, d2 float32
 		for g := range n {
-			t := r.tri[g]
-			v0 := verts[int(t.v[0])*stride+k]
-			d1, d2 := verts[int(t.v[1])*stride+k]-v0, verts[int(t.v[2])*stride+k]-v0
+			if t := r.tri[g]; t != last {
+				last = t
+				v0 = verts[int(t.v[0])*stride+k]
+				d1, d2 = verts[int(t.v[1])*stride+k]-v0, verts[int(t.v[2])*stride+k]-v0
+			}
 			p, a, b := &f[g], &b1[g], &b2[g]
 			p[0] = v0 + a[0]*d1 + b[0]*d2
 			p[1] = v0 + a[1]*d1 + b[1]*d2

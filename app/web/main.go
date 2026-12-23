@@ -47,6 +47,7 @@ func newBrowser(proxy string) *browser.Browser {
 		Cache:      browser.MemoryCache(),
 		CacheSize:  64 << 20,
 		LoadImages: true, LoadFonts: true,
+		ScriptTimeout: 2 * time.Minute, // (the user can close the tab)
 	}
 	zone := js.Global().Get("Intl").Get("DateTimeFormat").New().Call("resolvedOptions").Get("timeZone")
 	if zone.Type() == js.TypeString && browser.CheckTimeZone(zone.String()) == nil {

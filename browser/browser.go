@@ -43,7 +43,9 @@ type Options struct {
 	Download func(context.Context, Download) error
 	// NavigationTimeout bounds fetching a document and running its scripts.
 	NavigationTimeout time.Duration
-	// ScriptTimeout bounds a single synchronous run of JavaScript.
+	// ScriptTimeout bounds a single synchronous run of JavaScript, 30
+	// seconds without one. (Pages compute for seconds, as with maps of the
+	// world, and an interpreter takes longer than Chrome.)
 	ScriptTimeout time.Duration
 	// HTTPClient overrides the default client. Its Jar is used for cookies.
 	HTTPClient *http.Client
@@ -171,7 +173,7 @@ func New(opts Options) *Browser {
 		opts.NavigationTimeout = 30 * time.Second
 	}
 	if opts.ScriptTimeout == 0 {
-		opts.ScriptTimeout = 10 * time.Second
+		opts.ScriptTimeout = 30 * time.Second
 	}
 	if opts.ViewportWidth == 0 {
 		opts.ViewportWidth = 1920

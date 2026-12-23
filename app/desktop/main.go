@@ -78,7 +78,8 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
 			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
-			LoadImages: true, LoadFonts: true, SystemFonts: true}
+			LoadImages: true, LoadFonts: true, SystemFonts: true,
+			ScriptTimeout: 2 * time.Minute} // (the user can close the tab)
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
 		}

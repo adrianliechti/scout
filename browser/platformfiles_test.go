@@ -362,7 +362,7 @@ digest 32
 idb x
 pattern y
 canvas data:image/png
-webgl functionnull
+webgl function[object WebGLRenderingContext]
 rect 4
 svg 6
 permissions prompt
