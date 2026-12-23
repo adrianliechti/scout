@@ -94,7 +94,7 @@ func (b *Box) monolithic() bool {
 		b.Style.Contain&(ContainSizeW|ContainSizeH) != 0 || b.Style.LineClamp > 0 || b.isOutOfFlow() || b.owm != b.Style.WritingMode {
 		return true
 	}
-	return b.Node != nil && isTag(b.Node, "button")
+	return isButton(b)
 }
 
 // collect adds the content of the box b, whose border box starts at t in

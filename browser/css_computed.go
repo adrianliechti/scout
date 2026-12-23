@@ -1980,6 +1980,21 @@ func (c *Context) cssComputeSize(es *cssElemStyle, prop, spec string) string {
 	return c.cssComputeLengths(es, spec, true)
 }
 
+// styleBox returns the box of the element or pseudo-element es is the style
+// of, nil when it is not rendered.
+func (c *Context) styleBox(es *cssElemStyle) *layout.Box {
+	if !c.isRendered(es.n) {
+		return nil
+	}
+	switch es.pseudo {
+	case "":
+		return c.lyBox(es.n)
+	case "before", "after", fileButton:
+		return c.layoutTree().PseudoBox(es.n, es.pseudo)
+	}
+	return nil
+}
+
 // cssResolvedSize is the resolved value of width or height
 // (getComputedStyle): the used size of a rendered box, and as in Chrome
 // the computed value for inline boxes.
@@ -1993,14 +2008,17 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 			}
 		}
 	}
-	if es.pseudo != "" || !c.isRendered(es.n) {
+	if !c.isRendered(es.n) {
 		return computed
 	}
 	disp := c.cssGet(es, "display")
 	if disp == "none" || disp == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
+	b := c.styleBox(es)
+	if es.pseudo != "" && b == nil {
+		return computed
+	}
 	if es.n.Namespace == "svg" && b == nil {
 		return computed // an SVG shape's width and height are its own
 	}
@@ -2055,9 +2073,9 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 	if len(f) == 1 && (f[0] == "top" || f[0] == "bottom") {
 		x, y = layout.Pct(50), s.position(es, f[0], fs)
 	}
-	if es.pseudo == "" && c.isRendered(es.n) {
+	if c.isRendered(es.n) {
 		w, h, ok := 0.0, 0.0, false
-		if es.n.Namespace == "svg" && !svgOutermost(es.n) && !inSVG {
+		if es.pseudo == "" && es.n.Namespace == "svg" && !svgOutermost(es.n) && !inSVG {
 			ok = true // (perspective-origin: of no box)
 		} else if inSVG {
 			if p, _ := c.svgPart(es.n); p != nil {
@@ -2068,7 +2086,7 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 				}
 				ok = true
 			}
-		} else if b := c.lyBox(es.n); b != nil {
+		} else if b := c.styleBox(es); b != nil {
 			if ok = true; !b.IsInline() || b.IsReplaced() {
 				r := b.BorderBox()
 				if prop == "transform-origin" && c.cssGet(es, "transform-box") == "content-box" {
@@ -2100,13 +2118,10 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 // depends on a percentage (getComputedStyle): the used value of a rendered
 // box that is not inline, as in Chrome.
 func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) string {
-	if es.pseudo != "" || !c.isRendered(es.n) {
-		return computed
-	}
 	if d := c.cssGet(es, "display"); d == "none" || d == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
+	b := c.styleBox(es)
 	if b == nil || b.IsInline() && !b.IsReplaced() {
 		return computed
 	}
@@ -2139,9 +2154,6 @@ func (c *Context) cssResolvedEdge(es *cssElemStyle, prop, computed string) strin
 // neither it nor its opposite is auto that is the length given, if the box
 // is of another size.
 func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) string {
-	if es.pseudo != "" || !c.isRendered(es.n) {
-		return computed
-	}
 	switch c.cssGet(es, "position") {
 	case "relative", "absolute", "fixed":
 	default:
@@ -2150,7 +2162,7 @@ func (c *Context) cssResolvedInset(es *cssElemStyle, prop, computed string) stri
 	if d := c.cssGet(es, "display"); d == "none" || d == "contents" {
 		return computed
 	}
-	b := c.lyBox(es.n)
+	b := c.styleBox(es)
 	if b == nil {
 		return computed
 	}
@@ -2594,9 +2606,13 @@ func (c *Context) cssTransformMatrix(es *cssElemStyle, spec string) string {
 		return spec
 	}
 	var bw, bh float64
-	if es.pseudo == "" && c.isRendered(es.n) {
+	z := c.cssZoom(es)
+	if es.pseudo != "" {
+		if b := c.styleBox(es); b != nil {
+			bw, bh = b.W/z, b.H/z
+		}
+	} else if c.isRendered(es.n) {
 		bw, bh = c.boxSize(es.n)
-		z := c.cssZoom(es)
 		bw, bh = bw/z, bh/z
 	}
 	m, ok := c.cssTransformCompose(es, spec, bw, bh)

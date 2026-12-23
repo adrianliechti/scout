@@ -215,6 +215,15 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 	if b.kind == kInline {
 		return mn, mx
 	}
+	if b.kind == kBlock && b.Pseudo == "" && !b.anonymous && fileInput(b.Node) && !st.FieldSizingContent {
+		// (as wide as 34 digits, whatever its content)
+		m := lc.metrics(st)
+		mx = math.Ceil(34 * (m.f.Advance('0', m.size) + st.LetterSpacing))
+		mn = mx
+		if st.Width.HasPct() || st.MaxWidth.HasPct() {
+			mn = 0
+		}
+	}
 	if st.Width.Kind == LengthMinContent {
 		mx = mn
 	}

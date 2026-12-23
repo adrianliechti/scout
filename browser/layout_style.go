@@ -189,9 +189,13 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 			}
 		} else if e.ls != nil {
 			// the text can depend on attributes and on the list position
-			if txt, _ := s.content(n, pseudo, s.c.cssGet(es, "content")); txt != e.ls.Content {
+			look := e.ls.Control
+			if pseudo == fileButton {
+				look = s.c.controlLook(n)
+			}
+			if txt, _ := s.content(n, pseudo, s.c.cssGet(es, "content")); txt != e.ls.Content || look != e.ls.Control {
 				cp := *e.ls
-				cp.Content = txt
+				cp.Content, cp.Control = txt, look
 				e.ls = &cp
 			}
 		}
@@ -239,9 +243,18 @@ func (s *lyStyler) markerContent(ls *layout.Style, n *html.Node, es *cssElemStyl
 	}
 }
 
+// fileButton is the pseudo-element of the button of a file input.
+const fileButton = "file-selector-button"
+
 // content evaluates a computed content value of a pseudo-element: strings,
 // counters and quotes; ok false for none/normal (no box).
 func (s *lyStyler) content(n *html.Node, pseudo, v string) (string, bool) {
+	if pseudo == fileButton {
+		if hasAttr(n, "multiple") {
+			return "Choose Files", isFileInput(n)
+		}
+		return "Choose File", isFileInput(n)
+	}
 	switch v {
 	case "", "none", "normal":
 		return "", false
@@ -657,6 +670,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	case "capitalize":
 		st.TextTransform = layout.TextTransformCapitalize
 	}
+	st.TextSecurity = lyTextSecurity(get("-webkit-text-security"))
 	collapse, wrap := get("white-space-collapse"), get("text-wrap-mode")
 	switch {
 	case collapse == "break-spaces":
@@ -995,6 +1009,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 
 	st.Transform = s.transform(es, get, fs)
 	s.clip(st, es, get, fs)
+	if pseudo == fileButton {
+		st.NativeAppearance, st.DarkScheme = s.nativeAppearance(es, n, get), c.cssUsedDark(es)
+		st.Control = c.controlLook(n)
+	}
 	if pseudo == "" && (n.Namespace == "" || n.Namespace == "svg" && n.Data == "svg") {
 		switch get("object-fit") {
 		case "contain":
@@ -1018,7 +1036,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 					st.CaretColor = lyColor(col)
 				}
 			}
-			if isTag(n, "textarea") {
+			if isTag(n, "textarea", "input", "select") {
 				st.FieldSizingContent = get("field-sizing") == "content"
 			}
 			if !isTag(n, "button", "input", "select", "textarea") { // as in Chrome
@@ -1089,7 +1107,7 @@ func (s *lyStyler) nativeAppearance(es *cssElemStyle, n *html.Node, get func(str
 	default:
 		return false
 	}
-	if get("appearance") == "none" {
+	if get("appearance") == "none" || isFileInput(n) && es.pseudo == "" {
 		return false
 	}
 	if n.Data == "meter" {
@@ -1298,6 +1316,20 @@ func (s *lyStyler) line(v string) float64 {
 	return s.c.lineWidth(math.Round(w*s.zoom*1024) / 1024)
 }
 
+// lyTextSecurity returns the character -webkit-text-security shows for
+// every other one (0: none).
+func lyTextSecurity(v string) rune {
+	switch v {
+	case "disc":
+		return '•'
+	case "circle":
+		return '◦'
+	case "square":
+		return '■'
+	}
+	return 0
+}
+
 func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 	c := s.c
 	st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = false, 0, 0, 0
@@ -1355,9 +1387,11 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 			}
 		case "file":
 			s := c.hstate().files.get(n)
-			st.ControlText = s.first
-			if s.count > 1 {
+			switch st.ControlText = s.first; {
+			case s.count > 1:
 				st.ControlText = itoa(s.count) + " files"
+			case s.count == 0:
+				st.ControlText = "No file chosen"
 			}
 		case "range":
 			st.ControlText = c.controlValue(n) // (its thumb's position)

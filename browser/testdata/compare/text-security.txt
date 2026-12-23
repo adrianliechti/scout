@@ -1,0 +1,112 @@
+<span></span>: 0x0 | 0  0
+<span style="white-space:pre"></span>: 0x0 | 0  0
+x <span style="white-space:pre-wrap"></span> x: 0x17 | 20  0
+<span>a</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">a</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">a</span> x: 5.6x17 | 20 • 0
+<span>ab</span>: 11.2x17 | 20 •• 0
+<span style="white-space:pre">ab</span>: 11.2x17 | 20 •• 0
+x <span style="white-space:pre-wrap">ab</span> x: 11.2x17 | 20 •• 0
+<span>a b</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">a b</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">a b</span> x: 16.8x17 | 20 ••• 0
+<span>a  b</span>: 22.4x17 | 20 •••• 0
+<span style="white-space:pre">a  b</span>: 22.4x17 | 20 •••• 0
+x <span style="white-space:pre-wrap">a  b</span> x: 22.4x17 | 20 •••• 0
+<span> a </span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre"> a </span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap"> a </span> x: 16.8x17 | 20 ••• 0
+<span>a
+b</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">a
+b</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">a
+b</span> x: 16.8x17 | 20 ••• 0
+<span>a
+
+  b</span>: 33.6x17 | 20 •••••• 0
+<span style="white-space:pre">a
+
+  b</span>: 33.6x17 | 20 •••••• 0
+x <span style="white-space:pre-wrap">a
+
+  b</span> x: 33.6x17 | 20 •••••• 0
+<span>é</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">é</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">é</span> x: 5.6x17 | 20 • 0
+<span>😀</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">😀</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">😀</span> x: 5.6x17 | 20 • 0
+<span>👨‍👩‍👧</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">👨‍👩‍👧</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">👨‍👩‍👧</span> x: 5.6x17 | 20 • 0
+<span>🇨🇭</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">🇨🇭</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">🇨🇭</span> x: 5.6x17 | 20 • 0
+<span>a­b</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">a­b</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">a­b</span> x: 16.8x17 | 20 ••• 0
+<span>a​b</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">a​b</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">a​b</span> x: 16.8x17 | 20 ••• 0
+<span>a	b</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">a	b</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">a	b</span> x: 16.8x17 | 20 ••• 0
+<span>ABC</span>: 16.8x17 | 20 ••• 0
+<span style="white-space:pre">ABC</span>: 16.8x17 | 20 ••• 0
+x <span style="white-space:pre-wrap">ABC</span> x: 16.8x17 | 20 ••• 0
+<span>אב</span>: 11.2x17 | 20 •• 0
+<span style="white-space:pre">אב</span>: 11.2x17 | 20 •• 0
+x <span style="white-space:pre-wrap">אב</span> x: 11.2x17 | 20 •• 0
+<span>一二</span>: 11.2x17 | 20 •• 0
+<span style="white-space:pre">一二</span>: 11.2x17 | 20 •• 0
+x <span style="white-space:pre-wrap">一二</span> x: 11.2x17 | 20 •• 0
+<span>&nbsp;</span>: 5.6x17 | 20 • 0
+<span style="white-space:pre">&nbsp;</span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap">&nbsp;</span> x: 5.6x17 | 20 • 0
+<span> </span>: 5.6x17 | 20 • 0
+<span style="white-space:pre"> </span>: 5.6x17 | 20 • 0
+x <span style="white-space:pre-wrap"> </span> x: 5.6x17 | 20 • 0
+<span>a<br>b</span>: 5.6x17 5.6x17 | 40 •
+• 0
+<span style="white-space:pre">a<br>b</span>: 5.6x17 5.6x17 | 40 •
+• 0
+x <span style="white-space:pre-wrap">a<br>b</span> x: 5.6x17 5.6x17 | 40 •
+• 0
+<span>a <b>b</b> c</span>: 28x17 | 20 ••••• 0
+<span style="white-space:pre">a <b>b</b> c</span>: 28x17 | 20 ••••• 0
+x <span style="white-space:pre-wrap">a <b>b</b> c</span> x: 28x17 | 20 ••••• 0
+<span style="-webkit-text-security:circle">abc def</span>: 39.7x17 | 20 ◦◦◦◦◦◦◦ 0
+<span style="-webkit-text-security:square">abc def</span>: 67.7x17 | 20 ■■■■■■■ 0
+<span style="-webkit-text-security:none">abc def</span>: 52.5x17 | 20 abc def 0
+<span style="-webkit-text-security:disc">abc def</span>: 39.2x17 | 20 ••••••• 0
+<span>word word word word word word word word word word word word word word word word word: 1120.3x17 | 20 •••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••• 0
+<span style="overflow-wrap:anywhere">word word word word word word word word word word wor: 397.7x17 397.7x17 324.9x17 | 60 •••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••• 0
+<span style="text-transform:uppercase;letter-spacing:2px;word-spacing:9px">a b c</span>: 38x17 | 20 ••••• 0
+<span style="font-weight:bold;font-size:30px">a b c</span>: 52.5x33 | 25 ••••• 0
+<span style="font-family:serif">a b c</span>: 28x17 | 20 ••••• 0
+<input style="-webkit-text-security:disc" value="ab cd">: 36.015625 24 disc
+<input type=password style="-webkit-text-security:disc" value="ab cd">: 36.015625 24 disc
+<textarea style="-webkit-text-security:disc">ab cd
+x</textarea>: 34.015625 42 disc
+<input style="-webkit-text-security:disc" placeholder="ab cd">: 47.140625 24 disc
+<input style="-webkit-text-security:disc" value="é😀">: 19.203125 24 disc
+<input style="-webkit-text-security:circle" value="ab cd">: 36.359375 24 circle
+<input type=password style="-webkit-text-security:circle" value="ab cd">: 36.015625 24 disc
+<textarea style="-webkit-text-security:circle">ab cd
+x</textarea>: 34.359375 42 circle
+<input style="-webkit-text-security:circle" placeholder="ab cd">: 47.140625 24 circle
+<input style="-webkit-text-security:circle" value="é😀">: 19.34375 24 circle
+<input style="-webkit-text-security:square" value="ab cd">: 56.328125 24 square
+<input type=password style="-webkit-text-security:square" value="ab cd">: 36.015625 24 disc
+<textarea style="-webkit-text-security:square">ab cd
+x</textarea>: 54.328125 42 square
+<input style="-webkit-text-security:square" placeholder="ab cd">: 47.140625 24 square
+<input style="-webkit-text-security:square" value="é😀">: 27.328125 24 square
+<input style="-webkit-text-security:none" value="ab cd">: 47.140625 24 none
+<input type=password style="-webkit-text-security:none" value="ab cd">: 36.015625 24 disc
+<textarea style="-webkit-text-security:none">ab cd
+x</textarea>: 45.140625 42 none
+<input style="-webkit-text-security:none" placeholder="ab cd">: 47.140625 24 none
+range 13.6 11.2
+selected ••• •••••• abcdef

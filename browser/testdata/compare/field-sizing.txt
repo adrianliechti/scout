@@ -1,0 +1,107 @@
+<input class=x type=text >: 9 24 1
+<input class=x type=text value=12345>: 52.5 24 45
+<input class=x type=text placeholder="a placeholder">: 104.1 24 96
+<input class=x type=text placeholder="a placeholder" value=1>: 16.9 24 9
+<input class=x type=text size=40 value=12>: 25.8 24 18
+<input class=x type=text value=123 style="width:300px">: 308 24 300
+<input class=x type=text value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=text value=123 style="padding:0;border:0">: 26.7 18 27
+<input class=x type=text min=1 max=100 value=3>: 16.9 24 9
+<input class=x type=text value=123 style="text-align:right;letter-spacing:3px">: 43.7 24 36
+<input class=x type=search >: 24 24 16
+<input class=x type=search value=12345>: 67.5 24 60
+<input class=x type=search placeholder="a placeholder">: 104.1 24 96
+<input class=x type=search placeholder="a placeholder" value=1>: 31.9 24 24
+<input class=x type=search size=40 value=12>: 40.8 24 33
+<input class=x type=search value=123 style="width:300px">: 300 24 292
+<input class=x type=search value=123 style="min-width:80px;max-width:90px">: 80 24 72
+<input class=x type=search value=123 style="padding:0;border:0">: 41.7 18 42
+<input class=x type=search min=1 max=100 value=3>: 31.9 24 24
+<input class=x type=search value=123 style="text-align:right;letter-spacing:3px">: 58.7 24 51
+<input class=x type=password >: 9 24 1
+<input class=x type=password value=12345>: 36 24 28
+<input class=x type=password placeholder="a placeholder">: 104.1 24 96
+<input class=x type=password placeholder="a placeholder" value=1>: 13.6 24 6
+<input class=x type=password size=40 value=12>: 19.2 24 11
+<input class=x type=password value=123 style="width:300px">: 308 24 300
+<input class=x type=password value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=password value=123 style="padding:0;border:0">: 16.8 18 17
+<input class=x type=password min=1 max=100 value=3>: 13.6 24 6
+<input class=x type=password value=123 style="text-align:right;letter-spacing:3px">: 33.8 24 26
+<input class=x type=email >: 9 24 1
+<input class=x type=email value=12345>: 52.5 24 45
+<input class=x type=email placeholder="a placeholder">: 104.1 24 96
+<input class=x type=email placeholder="a placeholder" value=1>: 16.9 24 9
+<input class=x type=email size=40 value=12>: 25.8 24 18
+<input class=x type=email value=123 style="width:300px">: 308 24 300
+<input class=x type=email value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=email value=123 style="padding:0;border:0">: 26.7 18 27
+<input class=x type=email min=1 max=100 value=3>: 16.9 24 9
+<input class=x type=email value=123 style="text-align:right;letter-spacing:3px">: 43.7 24 36
+<input class=x type=url >: 9 24 1
+<input class=x type=url value=12345>: 52.5 24 45
+<input class=x type=url placeholder="a placeholder">: 104.1 24 96
+<input class=x type=url placeholder="a placeholder" value=1>: 16.9 24 9
+<input class=x type=url size=40 value=12>: 25.8 24 18
+<input class=x type=url value=123 style="width:300px">: 308 24 300
+<input class=x type=url value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=url value=123 style="padding:0;border:0">: 26.7 18 27
+<input class=x type=url min=1 max=100 value=3>: 16.9 24 9
+<input class=x type=url value=123 style="text-align:right;letter-spacing:3px">: 43.7 24 36
+<input class=x type=tel >: 9 24 1
+<input class=x type=tel value=12345>: 52.5 24 45
+<input class=x type=tel placeholder="a placeholder">: 104.1 24 96
+<input class=x type=tel placeholder="a placeholder" value=1>: 16.9 24 9
+<input class=x type=tel size=40 value=12>: 25.8 24 18
+<input class=x type=tel value=123 style="width:300px">: 308 24 300
+<input class=x type=tel value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=tel value=123 style="padding:0;border:0">: 26.7 18 27
+<input class=x type=tel min=1 max=100 value=3>: 16.9 24 9
+<input class=x type=tel value=123 style="text-align:right;letter-spacing:3px">: 43.7 24 36
+<input class=x type=number >: 24 24 16
+<input class=x type=number value=12345>: 67.5 24 60
+<input class=x type=number placeholder="a placeholder">: 104.1 24 96
+<input class=x type=number placeholder="a placeholder" value=1>: 31.9 24 24
+<input class=x type=number size=40 value=12>: 40.8 24 33
+<input class=x type=number value=123 style="width:300px">: 308 24 300
+<input class=x type=number value=123 style="min-width:80px;max-width:90px">: 88 24 80
+<input class=x type=number value=123 style="padding:0;border:0">: 41.7 18 42
+<input class=x type=number min=1 max=100 value=3>: 31.9 24 24
+<input class=x type=number value=123 style="text-align:right;letter-spacing:3px">: 58.7 24 51
+<input class=x type=date>: 138 24 134
+<input class=x type=checkbox>: 13 13 13
+<input class=x type=range>: 129 16 129
+<input class=x type=color>: 50 27 48
+<input class=x type=submit>: 65.8 24 62
+<input class=x type=file>: 206.8 24 207
+<select class=x ><option>a<option selected>second<option>a much longer third option</select>: 73.6 21 72
+<select class=x multiple><option>a<option selected>second<option>a much longer third option</select>: 191 62.6 189
+<select class=x size=2><option>a<option selected>second<option>a much longer third option</select>: 191 62.6 189
+<select class=x style="width:100px"><option>a<option selected>second<option>a much longer third option</select>: 100 21 98
+<select class=x></select>: 22 4 20
+<select class=x><option></select>: 22 4 20
+<textarea class=x ></textarea>: 7 24 5
+<textarea class=x >text</textarea>: 31.8 24 30
+<textarea class=x >two
+lines</textarea>: 38.9 42 37
+<textarea class=x >a longer line of text here</textarea>: 177.7 24 176
+<textarea class=x rows=4 cols=50></textarea>: 7 24 5
+<textarea class=x rows=4 cols=50>text</textarea>: 31.8 24 30
+<textarea class=x rows=4 cols=50>two
+lines</textarea>: 38.9 42 37
+<textarea class=x rows=4 cols=50>a longer line of text here</textarea>: 177.7 24 176
+<textarea class=x placeholder="a placeholder"></textarea>: 102.1 24 100
+<textarea class=x placeholder="a placeholder">text</textarea>: 31.8 24 30
+<textarea class=x placeholder="a placeholder">two
+lines</textarea>: 38.9 42 37
+<textarea class=x placeholder="a placeholder">a longer line of text here</textarea>: 177.7 24 176
+<textarea class=x style="max-width:60px"></textarea>: 7 24
+<textarea class=x style="max-width:60px">text</textarea>: 31.8 24
+<textarea class=x style="max-width:60px">two
+lines</textarea>: 38.9 42
+<textarea class=x style="max-width:60px">a longer line of text here</textarea>: 66 78
+a 16.9
+abc def 60.5
+ 9.0
+wide wide wide 115.6
+placeholder 38.3

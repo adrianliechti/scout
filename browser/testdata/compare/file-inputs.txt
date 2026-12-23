@@ -1,0 +1,43 @@
+a button: display inline-block; width 123px; height 29px; color rgb(0, 0, 0); backgroundColor rgb(239, 239, 239); borderTopWidth 2px; borderTopStyle outset; borderTopColor rgb(0, 0, 0); paddingLeft 6px; paddingTop 1px; marginLeft 0px; marginRight 4px; fontSize 20px; fontWeight 400; letterSpacing normal; lineHeight normal; textTransform none; textAlign center; textWrapMode nowrap; boxSizing border-box; overflowX clip; cursor default; userSelect none; appearance auto
+b button: display inline-block; width 87px; height 21px; color rgba(16, 16, 16, 0.3); backgroundColor rgba(239, 239, 239, 0.3); borderTopWidth 2px; borderTopStyle outset; borderTopColor rgba(118, 118, 118, 0.3); paddingLeft 6px; paddingTop 1px; marginLeft 0px; marginRight 4px; fontSize 13px; fontWeight 400; letterSpacing normal; lineHeight normal; textTransform none; textAlign center; textWrapMode nowrap; boxSizing border-box; overflowX clip; cursor default; userSelect none; appearance auto
+c button: display inline-block; width 127px; height 19px; color rgb(255, 0, 0); backgroundColor rgb(239, 239, 239); borderTopWidth 1px; borderTopStyle solid; borderTopColor rgb(0, 0, 255); paddingLeft 6px; paddingTop 1px; marginLeft 4px; marginRight 0px; fontSize 13px; fontWeight 400; letterSpacing normal; lineHeight normal; textTransform none; textAlign center; textWrapMode nowrap; boxSizing border-box; overflowX clip; cursor default; userSelect none; appearance auto
+size : 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x::file-selector-button{margin-right:50px}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x::file-selector-button{width:300px}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x{letter-spacing:3px}: 16 1 355 21 22.390625 2 inline-block clip pre start 21, 16 1 355 21 22.390625 2 inline-block clip pre start 21, 16 1 355 21 22.390625 2 inline-block clip pre start 21
+size .x::file-selector-button{width:300px;margin:0 20px}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x::file-selector-button{display:none}: 16 4 253 15 22.390625 2 inline-block clip pre start 15, 16 4 253 15 22.390625 2 inline-block clip pre start 15, 16 4 253 15 22.390625 2 inline-block clip pre start 15
+size .x::file-selector-button{padding:10px 20px}: 16 0 253 39 39 10 inline-block clip pre start 39, 16 0 253 39 39 10 inline-block clip pre start 39, 16 0 253 39 39 10 inline-block clip pre start 39
+size .x::file-selector-button{height:80px}: 16 0 253 80 80 30.5 inline-block clip pre start 80, 16 0 253 80 80 30.5 inline-block clip pre start 80, 16 0 253 80 80 30.5 inline-block clip pre start 80
+size .x{font-size:30px}: 16 0 568 40 40 16 inline-block clip pre start 40, 16 0 568 40 40 16 inline-block clip pre start 40, 16 0 568 40 40 16 inline-block clip pre start 40
+size .x{padding:10px;border:3px solid}: 16 0 279 47 47 14 inline-block clip pre start 41, 16 0 279 47 47 14 inline-block clip pre start 41, 16 0 279 47 47 14 inline-block clip pre start 41
+size .x{height:100px}: 16 1 253 100 101 2 inline-block clip pre start 100, 16 1 253 100 101 2 inline-block clip pre start 100, 16 1 253 100 101 2 inline-block clip pre start 100
+size .x{width:100px}: 16 1 100 21 22.390625 2 inline-block clip pre start 21, 16 1 100 21 22.390625 2 inline-block clip pre start 21, 16 1 100 21 22.390625 2 inline-block clip pre start 21
+size .x{width:min-content}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x{width:max-content}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x{line-height:60px}: 16 0 253 60 60 20 inline-block clip pre start 60, 16 0 253 60 60 20 inline-block clip pre start 60, 16 0 253 60 60 20 inline-block clip pre start 60
+size .x::file-selector-button{position:absolute}: 16 4 253 15 22.390625 2 inline-block clip pre start 15, 16 4 253 15 22.390625 2 inline-block clip pre start 15, 16 4 253 15 22.390625 2 inline-block clip pre start 15
+size .x{field-sizing:content}: 16 1 176 21 22.390625 2 inline-block clip pre start 21, 16 1 182 21 22.390625 2 inline-block clip pre start 21, 16 1 176 21 22.390625 2 inline-block clip pre start 21
+size .x{display:block}: 0 22.390625 253 21 65.78125 45.390625 block clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 block clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 block clip pre start 21
+size .x{display:flex}: 0 22.390625 253 21 65.78125 45.390625 flex clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 flex clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 flex clip pre start 21
+size .x{display:grid}: 0 22.390625 253 21 65.78125 45.390625 grid clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 grid clip pre start 21, 0 22.390625 253 21 65.78125 45.390625 grid clip pre start 21
+size .x{display:inline}: 16 1 253 21 22.390625 2 inline clip pre start 21, 16 1 253 21 22.390625 2 inline clip pre start 21, 16 1 253 21 22.390625 2 inline clip pre start 21
+size .x{display:flex;align-items:center;height:80px}: 0 22.390625 253 80 124.78125 104.390625 flex clip pre start 80, 0 22.390625 253 80 124.78125 104.390625 flex clip pre start 80, 0 22.390625 253 80 124.78125 104.390625 flex clip pre start 80
+size .x{appearance:none}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x::file-selector-button{appearance:none}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+size .x{writing-mode:vertical-rl}: 16 0 21 253 259.390625 239 inline-block clip pre start 253, 16 0 21 253 259.390625 239 inline-block clip pre start 253, 16 0 21 253 259.390625 239 inline-block clip pre start 253
+size .x::file-selector-button{vertical-align:top;height:60px}: 16 4 253 60 64 2 inline-block clip pre start 60, 16 4 253 60 64 2 inline-block clip pre start 60, 16 4 253 60 64 2 inline-block clip pre start 60
+size .x::file-selector-button{display:block}: 16 0 253 36 39.390625 19 inline-block clip pre start 36, 16 0 253 36 39.390625 19 inline-block clip pre start 36, 16 0 253 36 39.390625 19 inline-block clip pre start 36
+size .x{overflow:visible;white-space:normal;text-align:right;width:120px}: 16 0 120 36 39.390625 19 inline-block clip normal start 36, 16 0 120 36 39.390625 19 inline-block clip normal start 36, 16 0 120 36 39.390625 19 inline-block clip normal start 36
+size .x::before{content:"before"}: 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21, 16 1 253 21 22.390625 2 inline-block clip pre start 21
+none 176
+multiple 182
+one 176
+chosen 242
+two 133
+emptied 182
+text 9
+file 182
+sheet 182
+class 210
+at the button true, at the text true

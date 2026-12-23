@@ -248,6 +248,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
+		if isFileInput(n) {
+			k := cssStyleKey{n, fileButton}
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		}
 		if ly.backdrops {
 			k := cssStyleKey{n, "backdrop"}
 			if e, ok := ly.pseudo[k]; ok {

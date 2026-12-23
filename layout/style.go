@@ -928,6 +928,7 @@ type Style struct {
 	LetterSpacing float64
 	WordSpacing   float64
 	TextTransform TextTransform
+	TextSecurity  rune // shown for every character (-webkit-text-security); 0: none
 	WhiteSpace    WhiteSpace
 	WordBreak     WordBreak
 	LineBreak     LineBreak
@@ -1116,7 +1117,7 @@ type Style struct {
 	ObjectPosition        [2]Length   // object-position x, y
 	ControlText           string      // the text shown in a form control (its value or placeholder)
 	Date                  *DateText   // of a date or time input
-	FieldSizingContent    bool        // size a textarea to its lines
+	FieldSizingContent    bool        // size a control to its text (field-sizing)
 	ControlPlaceholder    bool        // ControlText is a placeholder
 	PlaceholderColor      color.NRGBA // of ::placeholder, when ControlPlaceholder
 	CaretColor            color.NRGBA
@@ -1350,6 +1351,7 @@ func Inherit(parent *Style) *Style {
 	s.WritingMode, s.TextOrientation, s.TextCombine = parent.WritingMode, parent.TextOrientation, parent.TextCombine
 	s.UnderlineRight = parent.UnderlineRight
 	s.TextTransform = parent.TextTransform
+	s.TextSecurity = parent.TextSecurity
 	s.WhiteSpace = parent.WhiteSpace
 	s.WordBreak = parent.WordBreak
 	s.LineBreak = parent.LineBreak

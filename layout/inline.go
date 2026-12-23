@@ -1362,7 +1362,7 @@ func atomicBaseline(b *Box) (float64, bool) {
 		}
 		return 0, false
 	}
-	if b.Style.clips() && !isTag(b.Node, "button") {
+	if b.Style.clips() && !isButton(b) && !fileInput(b.Node) {
 		return 0, false
 	}
 	if b.hasBaseline {

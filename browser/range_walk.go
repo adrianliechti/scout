@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // Walking what a selection contains, in the order of the light or of the
@@ -287,10 +288,11 @@ func (t *rangeTextWalk) textNode(n *html.Node, from, to int) {
 	if v := c.cssProp(p, "visibility"); v != "visible" && v != "" {
 		hidden = true
 	}
-	ws := c.cssWhiteSpaceCollapse(p)
+	ws, data := c.cssWhiteSpaceCollapse(p), n.Data
+	mask := lyTextSecurity(c.cssProp(p, "-webkit-text-security"))
 	item := cssIsFlexOrGrid(c.cssDisplay(p))
 	if item {
-		if strings.TrimLeft(n.Data, " \t\n\r\f") == "" && ws == "collapse" {
+		if strings.TrimLeft(data, " \t\n\r\f") == "" && ws == "collapse" && mask == 0 {
 			return
 		}
 		t.startBlock()
@@ -299,9 +301,13 @@ func (t *rangeTextWalk) textNode(n *html.Node, from, to int) {
 	if hidden || !c.selectable(p) {
 		t.from, t.to = 0, 0
 	}
+	if mask != 0 {
+		ws, data = "preserve", layout.MaskText(data[t.from:t.to], mask)
+		t.from, t.to = 0, len(data)
+	}
 	t.ranged = true
 	at := t.sb.Len()
-	t.cssTextCollector.text(n.Data, ws, c.cssProp(p, "text-transform"))
+	t.cssTextCollector.text(data, ws, c.cssProp(p, "text-transform"))
 	t.ranged = false
 	if s := t.sb.String()[at:]; s != "" {
 		t.some = true

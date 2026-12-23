@@ -259,29 +259,6 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 		bw := int(math.Max(1, math.Round(p.zs(st))))
 		fillRect(dst, box.Inset(bw), p.col(c))
 		return
-	case "file":
-		// the button at the inline start, then the file's name
-		f, obl, size := p.controlFont(st)
-		y := p.centeredBaseline(f, size, r)
-		btn := "Choose File"
-		bw := measure(f, size, btn) + 12*p.zs(st)
-		bh := math.Min(r.h(), size*1.4)
-		br := hflip(st, r, frect{r.x0, r.y0 + (r.h()-bh)/2, r.x0 + bw, r.y0 + (r.h()+bh)/2})
-		cc := controls(st)
-		p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
-		p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
-		p.drawString(dst, btn, f, obl, size, nil, br.x0+6*p.zs(st), y, 0, p.col(st.TextColor()))
-		text := st.ControlText
-		if text == "" {
-			text = "No file chosen"
-		}
-		clip := dst.SubImage(r.snap()).(*image.RGBA)
-		x := br.x1 + 4*p.zs(st)
-		if st.RTL {
-			x = br.x0 - 4*p.zs(st) - measure(f, size, text)
-		}
-		p.drawString(clip, text, f, obl, size, nil, x, y, 0, p.col(st.TextColor()))
-		return
 	case "image":
 		if alt, ok := attr(n, "alt"); ok {
 			p.textBlock(dst, b, r, alt)

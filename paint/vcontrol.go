@@ -133,8 +133,7 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 	case "range":
 		p.slider(dst, b, fr)
 		return true
-	case "file":
-		p.vFile(dst, b, fr)
+	case "file": // (its button and text are boxes)
 		return true
 	}
 	if st.Date != nil {
@@ -290,27 +289,6 @@ func (p *painter) vSelect(dst *image.RGBA, b *layout.Box, fr cframe) {
 	}
 	pa.close()
 	p.fillPath(dst, &pa, p.col(st.Color))
-}
-
-// vFile paints a file input: its button, then the file's name.
-func (p *painter) vFile(dst *image.RGBA, b *layout.Box, fr cframe) {
-	st := b.Style
-	f, obl, size := p.controlFont(st)
-	btn := "Choose File"
-	tw := p.vmeasure(f, size, st, btn)
-	bw := tw + 12*p.zs(st)
-	bh := math.Min(fr.bl, size*1.4)
-	br := fr.rect(0, (fr.bl-bh)/2, bw, (fr.bl+bh)/2)
-	cc := controls(st)
-	p.fillRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.buttonFace))
-	p.strokeRounded(dst, br, uniformRadii(2*p.zs(st)), p.col(cc.button), math.Max(1, p.zs(st)))
-	p.vtext(dst, fr, btn, f, obl, size, st, 6*p.zs(st), tw, 0, fr.bl, p.col(st.TextColor()))
-	text := st.ControlText
-	if text == "" {
-		text = "No file chosen"
-	}
-	clip := dst.SubImage(fr.r.snap()).(*image.RGBA)
-	p.vtext(clip, fr, text, f, obl, size, st, bw+4*p.zs(st), p.vmeasure(f, size, st, text), 0, fr.bl, p.col(st.TextColor()))
 }
 
 // vDate paints a date or time input: its fields, then the picker's

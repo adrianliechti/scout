@@ -342,7 +342,8 @@ input[type=search i] { box-sizing: border-box; }
 input::placeholder, textarea::placeholder { color: #757575; }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i] { font-family: monospace; padding-block: 0; padding-inline: 1px 0; cursor: default; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; padding: 0; background-color: transparent; border: none; cursor: default; }
-input[type=file i] { align-items: baseline; white-space: pre; text-overflow: ellipsis !important; }
+input[type=file i] { align-items: baseline; white-space: pre; text-align: start !important; text-overflow: ellipsis !important; }
+input[type=file i]::file-selector-button { display: inline-block; font: -webkit-small-control; font-size: inherit; color: ButtonText; letter-spacing: normal; word-spacing: normal; line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; text-align: center; white-space: nowrap; appearance: auto; user-select: none; cursor: default; margin-inline-end: 4px; padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; box-sizing: border-box; overflow: clip; }
 input[type=image i] { cursor: pointer; }
 input[type=image i] { overflow: clip; overflow-clip-margin: content-box; }
 input[type=password i] { -webkit-text-security: disc !important; }
@@ -360,7 +361,7 @@ input:disabled, textarea:disabled { cursor: default; color: light-dark(rgb(84, 8
 input:is([type=checkbox i], [type=radio i], [type=range i], [type=file i], [type=image i], [type=hidden i]):disabled { background-color: transparent; }
 input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
 input[type=range i]:disabled { color: rgb(197, 197, 197); }
-button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
+button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled, input[type=reset i]:disabled, input[type=color i]:disabled, input[type=file i]:disabled::file-selector-button { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)); }
 select:disabled { opacity: 0.7; color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); border-color: rgba(118, 118, 118, 0.3); }
 progress, meter { appearance: auto; box-sizing: border-box; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
 meter { inline-size: 5em; }
@@ -545,7 +546,9 @@ func (cs *cssComplexSel) info() *cssSelInfo {
 	if err != nil {
 		return e
 	}
-	e.compiled, e.pseudo = compiled, cs.pseudoElement()
+	if e.compiled, e.pseudo = compiled, cs.pseudoElement(); e.pseudo == "-webkit-file-upload-button" {
+		e.pseudo = fileButton // (its older name)
+	}
 	e.usesScope, e.scopeSubject = selUsesScope(compiled), selSubjectIsScope(compiled)
 	e.anc = cssAncestorHashes(compiled)
 	e.spec = cs.specificity(0)

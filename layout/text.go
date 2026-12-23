@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/adrianliechti/scout/internal/grapheme"
 	"github.com/adrianliechti/scout/internal/linebreak"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -167,6 +168,23 @@ type seg struct {
 // and splits it into segments. before is the text before it, to which it
 // is added. breaks reports whether a line may break between the two.
 func processText(src string, st *Style, before *textBefore) (text string, segs []seg, breaks bool) {
+	if st.TextSecurity != 0 && src != "" {
+		// (spaces and line breaks are characters to hide, too)
+		mode := st.breakMode()
+		out := MaskText(src, st.TextSecurity)
+		if before.mode != mode {
+			b := before.lines
+			breaks = b.Next(st.TextSecurity, "", before.mode)
+		}
+		for i, r := range out {
+			brk := before.lines.Next(r, out[i+utf8.RuneLen(r):], mode)
+			if i == 0 && before.mode == mode {
+				breaks = brk
+			}
+		}
+		before.mode, before.space = mode, false
+		return out, []seg{{end: len(out), wordEnd: len(out), srcEnd: len(src), srcWordEnd: len(src)}}, breaks
+	}
 	ws := st.WhiteSpace
 	collapse := ws.collapsesSpaces()
 	keepNL := ws.preservesNewlines()
@@ -292,6 +310,15 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 	}
 	before.mode = mode
 	return out.String(), segs, breaks
+}
+
+// MaskText returns s with every character (grapheme cluster) shown as mask.
+func MaskText(s string, mask rune) string {
+	n := 0
+	for i := 0; i < len(s); i += grapheme.Next(s[i:]) {
+		n++
+	}
+	return strings.Repeat(string(mask), n)
 }
 
 // IconLigatures reports whether text s of style st is set as an icon

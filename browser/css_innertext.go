@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // cssSkipsContents reports whether n's content-visibility: hidden skips
@@ -226,19 +227,22 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 			t.ranged, t.from, t.to = true, 0, 0
 			defer func() { t.ranged = false }()
 		}
-		ws := c.cssWhiteSpaceCollapse(parent)
+		ws, data := c.cssWhiteSpaceCollapse(parent), n.Data
+		if mask := lyTextSecurity(c.cssProp(parent, "-webkit-text-security")); mask != 0 {
+			ws, data = "preserve", layout.MaskText(data, mask)
+		}
 		if cssIsFlexOrGrid(c.cssDisplay(parent)) {
 			// a run of text in a flex or grid container is an anonymous
 			// block item; white space alone makes none
-			if strings.TrimLeft(n.Data, " \t\n\r\f") == "" && ws == "collapse" {
+			if strings.TrimLeft(data, " \t\n\r\f") == "" && ws == "collapse" {
 				return
 			}
 			t.breakCount(1)
-			t.text(n.Data, ws, c.cssProp(parent, "text-transform"))
+			t.text(data, ws, c.cssProp(parent, "text-transform"))
 			t.breakCount(1)
 			return
 		}
-		t.text(n.Data, ws, c.cssProp(parent, "text-transform"))
+		t.text(data, ws, c.cssProp(parent, "text-transform"))
 		return
 	case html.ElementNode:
 	default:

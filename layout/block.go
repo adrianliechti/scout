@@ -100,7 +100,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 		}
 	}
 	switch {
-	case b.kind == kBlock && b.Node != nil && isTag(b.Node, "button"):
+	case b.kind == kBlock && isButton(b):
 		lc.centerButton(b, contentH)
 	case b.kind == kBlock && b.bfcRoot && b.Style.AlignContent != AlignNormal:
 		alignContent(b, contentH)

@@ -155,9 +155,9 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		m := lc.metrics(st)
 		if st.FieldSizingContent {
 			for line := range strings.SplitSeq(st.ControlText, "\n") {
-				w = math.Max(w, lc.measureText(line, st))
+				w = math.Max(w, lc.fieldTextWidth(line, st))
 			}
-			return math.Max(1, math.Ceil(w)), m.lh, true, true, 0
+			return math.Max(1, w), m.lh, true, true, 0
 		}
 		avg, _ := lc.charWidths(st)
 		cols := intAttr(n, "cols", 20)
@@ -173,15 +173,24 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 		walkOptions(n, func(o *html.Node) {
 			wmax = math.Max(wmax, lc.measureText(collapseSpace(textContent(o)), st))
 		})
+		arrow, height := 16*z, m.asc+m.desc+2*z
+		if st.FieldSizingContent {
+			// (the option chosen, not the widest)
+			if wmax, arrow = lc.measureText(st.ControlText, st), 20*z; st.ControlText == "" {
+				height = 2 * z
+			}
+		} else {
+			wmax = math.Ceil(wmax)
+		}
 		if !st.MenuList {
 			// appearance: none: the text on a line box, no arrow
 			_, lh := selectLine(st, m)
-			return math.Ceil(wmax), lh, true, true, 0
+			return wmax, lh, true, true, 0
 		}
 		// Chrome's menu list (Mac): 16px beside the text for the arrow
 		// and padding, and a line of the font's ascent and descent with
 		// 1px above and below
-		return math.Ceil(wmax) + 16*z, m.asc + m.desc + 2*z, true, true, 0
+		return wmax + arrow, height, true, true, 0
 	case "input":
 		return lc.inputSize(b)
 	}
@@ -203,12 +212,24 @@ func intAttr(n *html.Node, k string, def int) int {
 	return v
 }
 
+// fieldTextWidth is the width of a line of a text field.
+func (lc *lctx) fieldTextWidth(s string, st *Style) float64 {
+	if st.TextSecurity != 0 && !st.ControlPlaceholder {
+		s = MaskText(s, st.TextSecurity)
+	}
+	return lc.measureText(s, st)
+}
+
 // listBoxHeight is the content height of a select's list: a row for each
 // of its size, as high as its highest option.
 func (lc *lctx) listBoxHeight(b *Box) float64 {
 	size := intAttr(b.Node, "size", 0)
 	if size < 1 {
 		size = 4
+	}
+	if b.Style.FieldSizingContent {
+		size = 0
+		walkOptions(b.Node, func(*html.Node) { size++ })
 	}
 	row := 0.0
 	var walk func(p *Box)
@@ -323,11 +344,6 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 		return 44 * z, 23 * z, true, true, 0
 	case "image":
 		return 0, 0, true, true, 0
-	case "file":
-		// Chrome: room for 34 digits, or the button and its label
-		bw := lc.measureText("Choose File", st) + 16*z
-		w := math.Max(34*m.f.Advance('0', m.size), bw+4*z+lc.measureText("No file chosen", st))
-		return math.Ceil(w), math.Max(m.lh, m.f.Metrics(m.size).LineHeight+6*z), true, true, 0
 	case "submit", "reset", "button":
 		label := st.ControlText
 		if label == "" && !hasAttr(n, "value") {
@@ -343,6 +359,19 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 	if st.Date != nil {
 		w, h := lc.dateSize(st.Date, st)
 		return math.Ceil(w*64) / 64, h, true, true, 0
+	}
+	if st.FieldSizingContent {
+		// the value and the button after it, or the placeholder
+		w, end := 0.0, 0.0
+		if typ == "number" || typ == "search" {
+			end = stepperWidth * z
+		}
+		if w = lc.fieldTextWidth(st.ControlText, st); st.ControlPlaceholder {
+			w = math.Max(w, 1+end)
+		} else {
+			w = math.Max(w, 1) + end
+		}
+		return w, m.lh, true, true, 0
 	}
 	avg, maxc := lc.charWidths(st)
 	size, stepper := 20, 0.0

@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><meta charset=utf-8><title>The used values of generated boxes</title>
+<style>
+body { margin: 8px; font: 16px/20px Arial; width: 500px; }
+.t::before { content: "before"; }
+.t::after { content: "a"; }
+.block::before { display: block; padding: 5%; margin: 10% auto; border: 1px solid; }
+.block::after { display: block; width: 50%; height: 30px; box-sizing: border-box; padding: 3px; margin-left: auto; }
+.ib::before { display: inline-block; width: calc(10% + 3px); min-height: 40px; transform: translate(50%, 50%); }
+.abs { position: relative; height: 50px; }
+.abs::before { position: absolute; inset: 0; content: ""; transform: rotate(10deg); transform-origin: 25% 75%; }
+.abs::after { position: absolute; left: 10%; bottom: 5px; content: "xy"; }
+.rel::before { position: relative; top: 10%; left: 1em; display: inline-block; }
+.flex { display: flex; height: 60px; }
+.flex::before { flex: 1; content: ""; }
+.flex::after { width: 30%; }
+.grid { display: grid; grid-template-columns: 1fr 3fr; }
+.float::before { float: left; height: 3em; content: ""; width: 20px; }
+.contents { display: contents; }
+.contents::before { display: block; }
+.none { display: none; }
+.off::before { content: none; width: 20%; }
+.zoom { zoom: 2; }
+.zoom::before { display: block; height: 10px; }
+</style>
+<body><div class="t">x</div><div class="t block">x</div><span class="t block">x</span><div class="t ib">x</div><div class="t abs">x</div><div class="t rel">x</div><div class="t flex">x</div><div class="t grid">x</div><div class="t float">x</div><div class="t contents">x</div><div class="t none">x</div><div class="t off">x</div><div class="t zoom block">x</div><ul><li class="t block">x</ul></body></html>

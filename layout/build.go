@@ -135,13 +135,39 @@ func isReplacedTag(n *html.Node) bool {
 	switch n.DataAtom {
 	case hatom.Select:
 		return !ListBox(n)
-	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Input, hatom.Textarea,
+	case hatom.Input:
+		return !fileInput(n)
+	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Textarea,
 		hatom.Meter, hatom.Progress, hatom.Audio, hatom.Frame:
 		return true
 	case hatom.Object:
 		return hasAttr(n, "data") || hasAttr(n, "width")
 	}
 	return false
+}
+
+// fileInput reports whether n is a file input: a block container with its
+// button, a generated box, and the names of the files chosen.
+func fileInput(n *html.Node) bool {
+	return isTag(n, "input") && strings.EqualFold(strings.TrimSpace(attr(n, "type")), "file")
+}
+
+// fileButton is the pseudo-element of the button of a file input.
+const fileButton = "file-selector-button"
+
+// isButton reports whether b is the box of a button, which lays out its
+// content on its own, centers it and is as wide as it.
+func isButton(b *Box) bool {
+	return b.Node != nil && (b.Pseudo == "" && !b.anonymous && isTag(b.Node, "button") || b.Pseudo == fileButton)
+}
+
+// pseudoNames are the pseudo-elements with boxes before and after n's
+// children.
+func pseudoNames(n *html.Node) [2]string {
+	if fileInput(n) {
+		return [2]string{fileButton, ""}
+	}
+	return [2]string{"before", "after"}
 }
 
 // ListBox reports whether a select shows its options as a list: its box is
@@ -226,6 +252,8 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 			b.kind = kBlock
 			b.inlineLevel = false
 		}
+	case fileInput(n):
+		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel() // (whatever its display)
 	case isTag(n, "wbr") && !parent.blockifiesItems():
 		b.kind, b.inlineLevel = kInline, true
 	default:
@@ -272,7 +300,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	b.bfcRoot = b.kind != kBlock && b.kind != kInline || b.inlineLevel || st.Float != FloatNone ||
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
-		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
+		b.kind == kBlock && isButton(b) || // a button lays out its content on its own
 		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
 		wmRoot || b.fs == fsBox || drawn
 	if b.kind == kInline {
@@ -359,8 +387,12 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 	if parent.fs == fsContent && isTag(c, "legend") {
 		return nil // (which legend is the rendered one is the fieldset's)
 	}
-	if bd.ps != nil && (bd.ps.PseudoStyle(c, "before") != old.pseudoSt[0] || bd.ps.PseudoStyle(c, "after") != old.pseudoSt[1]) {
-		return nil
+	if bd.ps != nil {
+		for i, name := range pseudoNames(c) {
+			if name != "" && bd.ps.PseudoStyle(c, name) != old.pseudoSt[i] {
+				return nil
+			}
+		}
 	}
 	if cs.Display == DisplayListItem && old.kind == kBlock {
 		// (the item counts in its list now: its marker is made from this)
@@ -461,6 +493,12 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: "\u200b"}})
 		return
 	}
+	if fileInput(n) {
+		b.pseudoSt[0] = bd.pseudo(b, n, fileButton)
+		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: st.ControlText}})
+		bd.fixup(b)
+		return
+	}
 	if st.Display == DisplayListItem && b.kind == kBlock {
 		bd.marker(b, n, st)
 	}
@@ -545,6 +583,9 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() {
 		disp = blockified(disp)
 	}
+	if which == fileButton && (disp == DisplayInline || disp == DisplayContents) {
+		disp = DisplayInlineBlock
+	}
 	switch disp {
 	case DisplayInline, DisplayContents:
 		pb.kind, pb.inlineLevel = kInline, true
@@ -560,7 +601,7 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind, pb.inlineLevel, pb.bfcRoot = kTable, disp == DisplayInlineTable, true
 	default:
 		pb.kind = kBlock
-		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid
+		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || which == fileButton
 	}
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.
@@ -663,7 +704,7 @@ func (bd *builder) fixup(b *Box) {
 }
 
 func isWhitespaceText(b *Box) bool {
-	if b.kind != kText {
+	if b.kind != kText || b.Style.TextSecurity != 0 {
 		return false
 	}
 	if b.Style.WhiteSpace != WhiteSpaceNormal && b.Style.WhiteSpace != WhiteSpaceNowrap {

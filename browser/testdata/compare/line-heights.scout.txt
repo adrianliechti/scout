@@ -19,5 +19,4 @@
 114	<textarea rows=2">ab</textarea> font:16px/0 Arial | 6 6 20 0px 4 4
 121	<input type=date">  | 14.17 21.33 22 normal 17 17
 124	<input type=date"> font:16px/0 Arial | 17 24 24 0px 20 20
-159	<input type=file"> font:16px/1.15 Arial | 16.8 24 24 18.4px 24 24
 219	<input type=text value=ab;height:60px"> font:16px/1.15 Arial | 37.8 66 66 18.4px 62 62

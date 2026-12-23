@@ -271,6 +271,46 @@ func (t *Tree) Boxes(n *html.Node) []*Box {
 	return append([]*Box{b}, t.all[n]...)
 }
 
+// PseudoBox returns the box of the pseudo-element name of n: "before",
+// "after" or "file-selector-button" (nil: it has none).
+func (t *Tree) PseudoBox(n *html.Node, name string) *Box {
+	var in func(b *Box, inline bool) *Box
+	in = func(b *Box, inline bool) *Box {
+		for _, ch := range b.Children {
+			if ch.Node == n && ch.Pseudo == name {
+				return ch
+			}
+			if ch.anonymous || inline && ch.kind == kInline {
+				if x := in(ch, inline); x != nil {
+					return x
+				}
+			}
+		}
+		return nil
+	}
+	p := t.Box(n)
+	if p != nil {
+		if x := in(p, false); x != nil {
+			return x
+		}
+		if p.kind != kInline {
+			return nil
+		}
+	}
+	// (a block of an inline box, or a child of a box around one that has
+	// display: contents)
+	for a := n.Parent; p == nil && a != nil; a = a.Parent {
+		p = t.Box(a)
+	}
+	for p != nil && (p.kind == kInline || p.anonymous) {
+		p = p.Parent
+	}
+	if p == nil {
+		return nil
+	}
+	return in(p, true)
+}
+
 // Rects returns the border boxes of a node's boxes in document coordinates
 // (getClientRects): one per line fragment for inline boxes. An inline box
 // split by block-level children (<a><div>…</div></a>) also has the boxes
@@ -868,7 +908,9 @@ func (lc *lctx) measure(b *Box, c cons) result {
 // its content where other boxes fill the containing block, as form controls
 // are (Blink's ShouldBlockContainerChildStretchAutoInlineSize; the others
 // are replaced boxes here).
-func fitsContent(b *Box) bool { return isTag(b.Node, "button") && !b.anonymous }
+func fitsContent(b *Box) bool {
+	return isButton(b) || b.Pseudo == "" && !b.anonymous && b.kind != kText && fileInput(b.Node)
+}
 
 // resolveWidth returns b's border-box width as a block-level box in normal
 // flow, or shrink-to-fit, and sets auto margins.

@@ -212,7 +212,7 @@ func (l FieldLine) Runs() []FieldRun {
 // have the levels lv (from the line's first one), base its level: its
 // clusters in visual order, and the caret positions of its insertion
 // points. The stops' x are their logical advances from the line's start.
-func (l *FieldLine) reorder(lv []uint8, base uint8, password bool) {
+func (l *FieldLine) reorder(lv []uint8, base uint8, masked bool) {
 	n := len(l.stops) - 1
 	cl := make([]fieldCluster, n)
 	levels := make([]uint8, n)
@@ -220,7 +220,7 @@ func (l *FieldLine) reorder(lv []uint8, base uint8, password bool) {
 	for k := range n {
 		be := bs + grapheme.Next(l.Text[bs:])
 		c := fieldCluster{w: l.stops[k+1].x - l.stops[k].x, level: base, bs: bs, be: be}
-		if !password && ri < len(lv) {
+		if !masked && ri < len(lv) {
 			c.level = lv[ri]
 		}
 		ri += utf8.RuneCountInString(l.Text[bs:be])
@@ -320,15 +320,16 @@ func (c *charRun) next(text string, pos int) (rune, int, float64) {
 func (lc *lctx) textField(b *Box, width float64) *TextField {
 	st, n := b.Style, b.Node
 	multi := isTag(n, "textarea")
-	password := false
+	mask := st.TextSecurity
+	if st.ControlPlaceholder {
+		mask = 0
+	}
 	if !multi {
 		if !isTag(n, "input") {
 			return nil
 		}
 		switch strings.ToLower(strings.TrimSpace(attr(n, "type"))) {
-		case "", "text", "search", "email", "tel", "url", "number":
-		case "password":
-			password = !st.ControlPlaceholder
+		case "", "text", "search", "email", "tel", "url", "number", "password":
 		default:
 			return nil
 		}
@@ -400,11 +401,11 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 			prev = first
 			last := stops[len(stops)-1]
 			x, offset := last.x, last.offset
-			if password {
+			if mask != 0 {
 				for _, r := range cluster {
 					offset += utf16.RuneLen(r)
 				}
-				x += cr.run.Next('•')
+				x += cr.run.Next(mask)
 			} else {
 				for p := end; p < end+len(cluster); {
 					r, n, w := cr.next(text, p)
@@ -426,12 +427,12 @@ func (lc *lctx) textField(b *Box, width float64) *TextField {
 		}
 		last := stops[len(stops)-1]
 		line := FieldLine{Text: text[:end], Start: start, End: last.offset, stops: stops}
-		if password {
-			line.Text = strings.Repeat("•", len(stops)-1)
+		if mask != 0 {
+			line.Text = strings.Repeat(string(mask), len(stops)-1)
 		}
 		lw := last.x
 		if bidiText {
-			line.reorder(paraLv[min(paraAt, len(paraLv)):], base, password)
+			line.reorder(paraLv[min(paraAt, len(paraLv)):], base, mask != 0)
 			paraAt += utf8.RuneCountInString(text[:end])
 		}
 		field.Width = math.Max(field.Width, lw)
