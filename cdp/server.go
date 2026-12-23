@@ -286,17 +286,19 @@ func (s *Server) addTarget(p *browser.Page, opener string) *target {
 // createTarget opens a page, announces it to discovering/auto-attaching
 // connections and starts loading url.
 func (s *Server) createTarget(url, browserContextID string) *target {
-	return s.createTargetOpener(url, browserContextID, "")
+	return s.createTargetOpener(url, "", browserContextID, "")
 }
 
-func (s *Server) createTargetOpener(url, browserContextID, opener string) *target {
+// createTargetOpener creates a target for a page of an origin that opens url
+// ("": for the client).
+func (s *Server) createTargetOpener(url, origin, browserContextID, opener string) *target {
 	p := s.b.NewPageInContext(browserContextID)
 	t := s.addTarget(p, opener)
 	for _, c := range s.connections() {
 		c.targetCreated(t)
 	}
 	if url != "" && url != "about:blank" {
-		p.StartNavigation(url, "", func(string, error) {})
+		p.StartNavigationFrom(origin, url, "", func(string, error) {})
 	}
 	return t
 }

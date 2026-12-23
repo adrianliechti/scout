@@ -178,18 +178,18 @@ func (t *Tab) onEvent(ev browser.Event) {
 			t.mu.Unlock()
 		}
 	case browser.WindowOpenEvent:
-		go t.s.openPopup(t, e.URL)
+		go t.s.openPopup(t, e.URL, e.Origin)
 	}
 }
 
-func (s *Session) openPopup(opener *Tab, u string) {
+func (s *Session) openPopup(opener *Tab, u, origin string) {
 	if err := s.checkURL(u); err != nil {
 		opener.note("[popup blocked] %s: %v", u, err)
 		return
 	}
 	nt := s.newTab()
 	if u != "" && u != "about:blank" {
-		nt.Page.StartNavigation(u, opener.Page.URL(), func(string, error) {})
+		nt.Page.StartNavigationFrom(origin, u, opener.Page.URL(), func(string, error) {})
 	}
 	opener.note("[new tab %s] opened %s; it is now the active tab", nt.ID, u)
 }

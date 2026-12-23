@@ -59,11 +59,11 @@ reads Array Blob DOMException DOMMatrix Event EventTarget Float16Array Float64Ar
 window createImageBitmap:wec CanvasGradient:wc CanvasPattern:wc TextMetrics:wc Path2D:wc CanvasRenderingContext2D:wc OffscreenCanvasRenderingContext2D:wc OffscreenCanvas:wc ImageBitmap:wc ImageBitmapRenderingContext:wc WebGLContextEvent:wc
 N imageSourceFor:wec
 N.realmDecoders ImageBitmap:wec
-HTMLCanvasElement.prototype width:aec height:aec getContext:wec toDataURL:wec toBlob:wec transferControlToOffscreen:wec captureStream:wec
+HTMLCanvasElement.prototype width:aec height:aec getContext:wec toDataURL:wec toBlob:wec transferControlToOffscreen:wec
 lazy gpu.js
-reads DOMException Event EventTarget Number Object Promise Set String Symbol TypeError WeakMap
+reads DOMException Event EventTarget Number Object Promise Reflect Set String Symbol TypeError WeakMap
 window WebGLObject:wc GPUAdapter:wc! GPUAdapterInfo:wc! GPUBindGroup:wc! GPUBindGroupLayout:wc! GPUBuffer:wc! GPUBufferUsage:wc! GPUColorWrite:wc! GPUCommandBuffer:wc! GPUCommandEncoder:wc! GPUCompilationInfo:wc! GPUCompilationMessage:wc! GPUComputePassEncoder:wc! GPUComputePipeline:wc! GPUDevice:wc! GPUDeviceLostInfo:wc! GPUExternalTexture:wc! GPUMapMode:wc! GPUPipelineLayout:wc! GPUQuerySet:wc! GPUQueue:wc! GPURenderBundle:wc! GPURenderBundleEncoder:wc! GPURenderPassEncoder:wc! GPURenderPipeline:wc! GPUSampler:wc! GPUShaderModule:wc! GPUShaderStage:wc! GPUSupportedFeatures:wc! GPUSupportedLimits:wc! GPUTexture:wc! GPUTextureUsage:wc! GPUTextureView:wc! WebGL2RenderingContext:wc WebGLActiveInfo:wc WebGLBuffer:wc WebGLFramebuffer:wc WebGLProgram:wc WebGLQuery:wc WebGLRenderbuffer:wc WebGLRenderingContext:wc WebGLSampler:wc WebGLShader:wc WebGLShaderPrecisionFormat:wc WebGLSync:wc WebGLTexture:wc WebGLTransformFeedback:wc WebGLUniformLocation:wc WebGLVertexArrayObject:wc GPUError:wc! GPUValidationError:wc! GPUOutOfMemoryError:wc! GPUInternalError:wc! GPUPipelineError:wc! GPUUncapturedErrorEvent:wc! GPUCanvasContext:wc!
-N gpuCanvasContext:wec!
+N newGLContext:wec gpuCanvasContext:wec!
 lazy rtc.js
 reads Array Blob DOMException Date Element Event EventTarget HTMLCanvasElement HTMLMediaElement Math Number Object Promise ReadableStream Reflect Set String Symbol TypeError Uint8Array WeakMap WeakSet WritableStream btoa setTimeout
 window MediaStreamTrack:wc CanvasCaptureMediaStreamTrack:wc BrowserCaptureMediaStreamTrack:wc MediaStreamTrackGenerator:wc MediaStreamTrackProcessor:wc MediaStreamTrackAudioStats:wc MediaStreamTrackVideoStats:wc MediaStream:wc webkitMediaStream:wc MediaStreamTrackEvent:wc MediaStreamEvent:wc OverconstrainedError:wc BlobEvent:wc MediaRecorder:wc ImageCapture:wc CaptureController:wc CropTarget:wc RestrictionTarget:wc

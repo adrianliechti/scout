@@ -336,8 +336,9 @@ type itemSig struct {
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
 	refs  bool            // an effect it is in is an SVG element's (paint.Options.Refs)
-	// canvas is a canvas element's: what it shows changes without the
-	// layout, when its bitmap does; drawn is the version of the bitmap
+	// canvas is a canvas element's, or a frame's: what it shows changes
+	// without the layout, when its bitmap (one in the frame's document)
+	// does; drawn is the version of the bitmap
 	// painted (canvasVersion)
 	canvas *html.Node
 	drawn  uint64
@@ -580,7 +581,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
 		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed(), refs: refd}
-		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isHTMLTag(b.Node, "canvas") {
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && (isHTMLTag(b.Node, "canvas") || isFrameElement(b.Node)) {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}
 	}

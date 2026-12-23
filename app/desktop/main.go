@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
@@ -90,7 +91,8 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
 			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
-			LoadImages: true, LoadFonts: true, SystemFonts: true}
+			LoadImages: true, LoadFonts: true, SystemFonts: true,
+			ScriptTimeout: 2 * time.Minute} // (the user can close the tab)
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
 		}
@@ -120,15 +122,15 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		}
 		// A further window has its ID and what it opens in its address.
 		page := struct {
-			Start, Window string
-			Private       bool
+			Start, Origin, Window string
+			Private               bool
 		}{Start: start}
 		if q := r.URL.Query(); q.Get("window") != "" {
-			page.Start, page.Window = q.Get("open"), q.Get("window")
+			page.Start, page.Origin, page.Window = q.Get("open"), q.Get("origin"), q.Get("window")
 			page.Private = a.isPrivate(page.Window)
 		}
 		if first := a.firstURL(page.Window); first != "" {
-			page.Start = first
+			page.Start, page.Origin = first, ""
 		}
 		if page.Start == "" {
 			g := prefs.general()

@@ -292,6 +292,7 @@ type funcState struct {
 	ncells     int
 	depth      int
 	maxDepth   int
+	bound      int // where a label was bound last
 	captures   []capture
 	captureIdx map[*variable]int
 	ctrl       *ctrlEntry
@@ -456,47 +457,50 @@ func (fs *funcState) emit(op Op, a, b int32) int {
 }
 
 func (fs *funcState) emit3(op Op, a, b, c int32) int {
+	if n := len(fs.insts); op == OpPutLoc && n > 0 && fs.insts[n-1].op == OpDup && fs.bound != n {
+		fs.insts[n-1] = instr{op: OpSetLoc, a: a}
+		fs.adjust(-1)
+		return n - 1
+	}
 	fs.insts = append(fs.insts, instr{op, a, b, c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
-	if eff, ok := opStack[op]; ok {
-		fs.adjust(eff[1] - eff[0])
-	} else {
-		switch op {
-		case OpArray:
-			fs.adjust(1 - int(a))
-		case OpCall:
-			fs.adjust(-int(a) - 1)
-		case OpEval:
-			fs.adjust(-int(a) - 1)
-		case OpNew:
-			fs.adjust(-int(a))
-		case OpObjectLit:
-			fs.adjust(1 - int(a))
-		case OpSuperCall:
-			fs.adjust(-int(a) - 1)
-		case OpCopyDataProps:
-			fs.adjust(-int(a) - 1)
-		case OpDispose:
-			if b == 1 {
-				fs.adjust(-1)
-			}
-		case OpDisposeAsync:
-			if b == 0 {
-				fs.adjust(1)
-			}
-		case OpDefPrivate:
-			if a == 1 {
-				fs.adjust(-1)
-			} else {
-				fs.adjust(-2)
-			}
-		case OpClass:
-			if b&1 != 0 {
-				fs.adjust(1)
-			} else {
-				fs.adjust(2)
-			}
+	switch op {
+	case OpArray:
+		fs.adjust(1 - int(a))
+	case OpCall:
+		fs.adjust(-int(a) - 1)
+	case OpEval:
+		fs.adjust(-int(a) - 1)
+	case OpNew:
+		fs.adjust(-int(a))
+	case OpObjectLit:
+		fs.adjust(1 - int(a))
+	case OpSuperCall:
+		fs.adjust(-int(a) - 1)
+	case OpCopyDataProps:
+		fs.adjust(-int(a) - 1)
+	case OpDispose:
+		if b == 1 {
+			fs.adjust(-1)
 		}
+	case OpDisposeAsync:
+		if b == 0 {
+			fs.adjust(1)
+		}
+	case OpDefPrivate:
+		if a == 1 {
+			fs.adjust(-1)
+		} else {
+			fs.adjust(-2)
+		}
+	case OpClass:
+		if b&1 != 0 {
+			fs.adjust(1)
+		} else {
+			fs.adjust(2)
+		}
+	default:
+		fs.adjust(int(opStack[op][1]) - int(opStack[op][0]))
 	}
 	return len(fs.insts) - 1
 }
@@ -571,6 +575,7 @@ func (fs *funcState) bind(l *label) {
 		panic("compiler: label bound twice")
 	}
 	l.pos = len(fs.insts)
+	fs.bound = l.pos
 	for _, ref := range l.refs {
 		field := ref >> 28
 		i := ref & (1<<28 - 1)
@@ -782,7 +787,7 @@ var putOps = [3][2]Op{{OpPutLoc, OpPutLocChk}, {OpPutCell, OpPutCellChk}, {OpPut
 // emitGetVar loads a variable (with TDZ check when needed).
 func (fs *funcState) emitGetVar(v *variable) {
 	k, idx := fs.varAccess(v)
-	if v.tdz {
+	if v.tdz && !(v.ready && k != 2) {
 		fs.emit(getOps[k][1], idx, fs.atom(v.name))
 	} else {
 		fs.emit(getOps[k][0], idx, 0)
@@ -822,7 +827,7 @@ func (fs *funcState) emitPutVar(v *variable) {
 		return
 	}
 	k, idx := fs.varAccess(v)
-	if v.tdz {
+	if v.tdz && !(v.ready && k != 2) {
 		fs.emit(putOps[k][1], idx, fs.atom(v.name))
 	} else {
 		fs.emit(putOps[k][0], idx, 0)
@@ -944,6 +949,10 @@ func (fs *funcState) emitInitName(name string, sc *scope) {
 		return
 	}
 	fs.emitInitVar(res.v)
+	switch res.v.kind {
+	case vkLet, vkConst, vkClass:
+		res.v.ready = !res.v.sc.isSwitch
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1185,6 +1194,7 @@ func (fs *funcState) finish(fc *funcCode) {
 	// (the code outlives the compiler: it is kept without the slack the
 	// slices grew by, and they are the next function's)
 	fc.code = slices.Clone(fs.insts)
+	fuse(fc.code)
 	fc.pos = slices.Clone(fs.pos)
 	fc.consts = slices.Clone(fs.consts)
 	clear(fs.consts)
@@ -1243,6 +1253,7 @@ func (fs *funcState) enterScopeVars(sc *scope, isFuncScope bool) {
 			continue // pseudo variables initialized by the prologue
 		}
 		fs.allocVar(v)
+		v.ready = false
 		if v.isCell {
 			b := int32(1) // undefined
 			if v.tdz {
@@ -1700,11 +1711,11 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	fs.setPos(s)
 	switch n := s.(type) {
 	case *parser.ExprStmt:
-		fs.emitExpr(n.X, sc)
 		if fs.completionReg >= 0 && fs.program {
+			fs.emitExpr(n.X, sc)
 			fs.emit(OpPutLoc, int32(fs.completionReg), 0)
 		} else {
-			fs.op(OpPop)
+			fs.emitExprDiscard(n.X, sc)
 		}
 	case *parser.VarDecl:
 		fs.emitVarDecl(n, sc)
@@ -1838,9 +1849,8 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 }
 
 func (fs *funcState) emitIf(n *parser.IfStmt, sc *scope) {
-	fs.emitExpr(n.Test, sc)
 	elseL := fs.newLabel()
-	fs.jump(OpJmpFalse, elseL, 0)
+	fs.emitJumpIf(n.Test, sc, false, elseL)
 	fs.emitStmt(n.Cons, sc)
 	if n.Alt != nil {
 		end := fs.newLabel()
@@ -1858,14 +1868,15 @@ func (fs *funcState) loopEntry(labels []string) *ctrlEntry {
 }
 
 func (fs *funcState) emitWhile(n *parser.WhileStmt, sc *scope, labels []string) {
+	// (the test comes after the body, so that a round takes one jump)
 	e := fs.loopEntry(labels)
 	top := fs.newLabel()
+	fs.jump(OpJmp, e.continueL, 0)
 	fs.bind(top)
-	fs.bind(e.continueL)
-	fs.emitExpr(n.Test, sc)
-	fs.jump(OpJmpFalse, e.breakL, 0)
 	fs.emitStmt(n.Body, sc)
-	fs.jump(OpJmp, top, 0)
+	fs.bind(e.continueL)
+	fs.setPos(n)
+	fs.emitJumpIf(n.Test, sc, true, top)
 	fs.popCtrl()
 	fs.bind(e.breakL)
 }
@@ -1876,8 +1887,7 @@ func (fs *funcState) emitDoWhile(n *parser.DoWhileStmt, sc *scope, labels []stri
 	fs.bind(top)
 	fs.emitStmt(n.Body, sc)
 	fs.bind(e.continueL)
-	fs.emitExpr(n.Test, sc)
-	fs.jump(OpJmpTrue, top, 0)
+	fs.emitJumpIf(n.Test, sc, true, top)
 	fs.popCtrl()
 	fs.bind(e.breakL)
 }
@@ -1900,29 +1910,31 @@ func (fs *funcState) emitFor(n *parser.ForStmt, sc *scope, labels []string) {
 	case *parser.VarDecl:
 		fs.emitVarDecl(init, inner)
 	case parser.Expr:
-		fs.emitExpr(init, inner)
-		fs.op(OpPop)
+		fs.emitExprDiscard(init, inner)
 	}
 	if inner != sc {
 		fs.perIterationCopy(inner)
 	}
 	e := fs.loopEntry(labels)
-	top := fs.newLabel()
-	fs.bind(top)
+	top, test := fs.newLabel(), fs.newLabel()
 	if n.Test != nil {
-		fs.emitExpr(n.Test, inner)
-		fs.jump(OpJmpFalse, e.breakL, 0)
+		fs.jump(OpJmp, test, 0)
 	}
+	fs.bind(top)
 	fs.emitStmt(n.Body, inner)
 	fs.bind(e.continueL)
 	if inner != sc {
 		fs.perIterationCopy(inner)
 	}
 	if n.Update != nil {
-		fs.emitExpr(n.Update, inner)
-		fs.op(OpPop)
+		fs.emitExprDiscard(n.Update, inner)
 	}
-	fs.jump(OpJmp, top, 0)
+	if n.Test != nil {
+		fs.bind(test)
+		fs.emitJumpIf(n.Test, inner, true, top)
+	} else {
+		fs.jump(OpJmp, top, 0)
+	}
 	fs.popCtrl()
 	fs.bind(e.breakL)
 	fs.leaveBlock(inner, sc)

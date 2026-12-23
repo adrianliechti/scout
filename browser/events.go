@@ -123,8 +123,9 @@ type BindingCalledEvent struct {
 // PageClosedEvent: the page was closed.
 type PageClosedEvent struct{}
 
-// WindowOpenEvent: page script called window.open or followed target=_blank.
-type WindowOpenEvent struct{ URL string }
+// WindowOpenEvent: page script called window.open or followed target=_blank,
+// in a document of Origin (for Page.StartNavigationFrom).
+type WindowOpenEvent struct{ URL, Origin string }
 
 // ContextMenuEvent: the right mouse button opened a context menu over
 // Target, an element of Context's document, and no listener canceled the

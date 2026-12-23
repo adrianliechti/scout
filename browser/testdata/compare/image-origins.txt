@@ -1,0 +1,86 @@
+same origin: ok
+other origin: SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+other, allowed, not asked: SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+cors, all: ok
+cors, us: ok
+cors, others: error
+cors, none: error
+credentials, all: error
+credentials, us: error
+credentials, us, true: ok
+cors, same origin: ok
+to other: SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+to other and back: SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+cors, to other: ok
+cors, to other, us: ok
+cors, hop refuses: error
+cors, hop allows: ok
+cors, back: error
+cors, back, all: ok
+cors, back, us: error
+cors, back, null: ok
+data: ok
+data, foreignObject: ok
+blob: ok
+toDataURL SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.
+toBlob SecurityError: Failed to execute 'toBlob' on 'HTMLCanvasElement': Tainted canvases may not be exported. | TypeError: Failed to execute 'toBlob' on 'HTMLCanvasElement': 1 argument required, but only 0 present. | TypeError: Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.
+captureStream SecurityError: Failed to execute 'captureStream' on 'HTMLCanvasElement': Canvas is not origin-clean.
+no size SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data. | TypeError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': Value is not of type 'long'.
+VideoFrame SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources. | SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.
+cleared SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+reset SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+width ok
+height attribute ok
+no width ok
+outside ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+invisible ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+no destination ok ok
+no source ok ok
+not a number ok ok
+singular ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+clipped ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+a tainted canvas ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+pattern made ok ok
+pattern set ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+pattern for lines ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+pattern of a canvas ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+bitmap of image ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  posted DataCloneError: Non-origin-clean ImageBitmap cannot be cloned.
+  moved DataCloneError: Non-origin-clean ImageBitmap cannot be transferred.
+crop ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+offscreen SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data. | SecurityError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': A tainted OffscreenCanvas may not be exported.
+  its bitmap ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  after SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  reset SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  width ok
+renderer SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.
+  emptied SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.
+bitmap of canvas ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  posted DataCloneError: Non-origin-clean ImageBitmap cannot be cloned.
+  moved DataCloneError: Non-origin-clean ImageBitmap cannot be transferred.
+crop ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+offscreen SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data. | SecurityError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': A tainted OffscreenCanvas may not be exported.
+  its bitmap ok SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  after SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  reset SecurityError: Failed to execute 'getImageData' on 'OffscreenCanvasRenderingContext2D': The canvas has been tainted by cross-origin data.
+  width ok
+renderer SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.
+  emptied SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.
+clean bitmap ok
+webgl image SecurityError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+webgl image SecurityError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+webgl canvas SecurityError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': Tainted canvases may not be loaded. 0
+webgl canvas SecurityError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': Tainted canvases may not be loaded. 0
+webgl bitmap SecurityError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': The ImageBitmap contains cross-origin data, and may not be loaded. 0
+webgl bitmap SecurityError: Failed to execute 'texSubImage2D' on 'WebGLRenderingContext': The ImageBitmap contains cross-origin data, and may not be loaded. 0
+webgl bad arguments SecurityError: Failed to execute 'texImage2D' on 'WebGLRenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+webgl2 image SecurityError: Failed to execute 'texImage2D' on 'WebGL2RenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+webgl2 image SecurityError: Failed to execute 'texSubImage2D' on 'WebGL2RenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+webgl2 canvas SecurityError: Failed to execute 'texImage2D' on 'WebGL2RenderingContext': Tainted canvases may not be loaded. 0
+webgl2 canvas SecurityError: Failed to execute 'texSubImage2D' on 'WebGL2RenderingContext': Tainted canvases may not be loaded. 0
+webgl2 bitmap SecurityError: Failed to execute 'texImage2D' on 'WebGL2RenderingContext': The ImageBitmap contains cross-origin data, and may not be loaded. 0
+webgl2 bitmap SecurityError: Failed to execute 'texSubImage2D' on 'WebGL2RenderingContext': The ImageBitmap contains cross-origin data, and may not be loaded. 0
+webgl2 bad arguments SecurityError: Failed to execute 'texImage2D' on 'WebGL2RenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+3D SecurityError: Failed to execute 'texImage3D' on 'WebGL2RenderingContext': The image element contains cross-origin data, and may not be loaded. 0
+unpack buffer ok 1282
+sandboxed SecurityError

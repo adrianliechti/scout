@@ -1,0 +1,620 @@
+# Shaders to compile (v, f: GLSL ES 1.00; V, F: 3.00) or link (vf, VF: the
+# parts divided by "~~"), one to a line; rules.json has Chrome's results.
+# In a fragment shader of 1.00 "precision mediump float;" comes first, in
+# 3.00 that and "out vec4 c;".
+f void main() { bool lowp a; }
+f lowp bool a; void main() { }
+v mediump bvec3 a; void main() { }
+f lowp vec2 a; void main() { gl_FragColor = vec4(a, a); }
+f struct S { lowp bool b; }; void main() { }
+f void f(lowp bool b) { } void main() { }
+f lowp struct S { float a; }; void main() { }
+f precision lowp bool; void main() { }
+f precision lowp vec2; void main() { }
+f precision highp sampler2D; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }
+f void main() { while (true) { } }
+f void main() { do { } while (false); }
+f void main() { for (;;) { } }
+f void main() { for (int i = 0; ; i++) { } }
+f void main() { for (int i = 0; i < 4; ) { } }
+f void main() { int i = 0; for (; i < 4; i++) { } }
+f void main() { for (int i = 0; i < 4; i++) { } }
+f void main() { for (int i = 0; i < 4; ++i) { } }
+f void main() { for (int i = 4; i > 0; i--) { } }
+f void main() { for (int i = 4; i > 0; i -= 2) { } }
+f void main() { for (int i = 1; i < 64; i *= 2) { } }
+f void main() { for (float i = 0.; i < 4.; i += .5) { } }
+f void main() { for (int i = 0; 4 > i; i++) { } }
+f void main() { for (int i = 0; i != 4; i++) { } }
+f void main() { for (int i = 0; i == 4; i++) { } }
+f uniform int n; void main() { for (int i = 0; i < n; i++) { } }
+v uniform int n; void main() { for (int i = 0; i < n; i++) { } }
+f void main() { int n = 4; for (int i = 0; i < n; i++) { } }
+f const int n = 4; void main() { for (int i = 0; i < n; i++) { } }
+f void main() { const int n = 4; for (int i = 0; i < n + 1; i++) { } }
+f void main() { for (int i = 0; i < 4; i++) { i = 2; } }
+f void main() { for (int i = 0; i < 4; i++) { i++; } }
+f void f(out int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }
+f void f(in int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }
+f void f(inout int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }
+f void main() { for (int i = 0, j = 0; i < 4; i++) { } }
+f void main() { for (int i = 0; i < 4 && true; i++) { } }
+f void main() { for (int i = 0; true; i++) { } }
+f void main() { for (int i = 0; i < 4; i += 1 + 1) { } }
+f uniform int n; void main() { for (int i = 0; i < 4; i += n) { } }
+f uniform int n; void main() { for (int i = n; i < 4; i++) { } }
+f void main() { int j = 0; for (int i = 0; i < 4; j++) { } }
+f void main() { for (int i = 0; i < 4; i = i + 1) { } }
+f void main() { for (int i = 0; i < 4; i++) { for (int j = 0; j < i; j++) { } } }
+f void main() { for (int i = 0; i < 4; i++) { for (int i = 0; i < 2; i++) { } } }
+f void main() { for (int i = 0; i < 4; i++) { int i = 5; i = 3; } }
+f void main() { for (int i = 0; i < 4; i++) { if (i == 2) break; else continue; } }
+f void main() { for (bool b = true; b; b = false) { } }
+f void main() { int i; for (i = 0; i < 4; i++) { } }
+f float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }
+v float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }
+f uniform float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }
+v uniform float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }
+f uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[i]; gl_FragColor = vec4(s); }
+f uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[3 - i]; gl_FragColor = vec4(s); }
+f uniform float a[4]; void main() { int j = 1; gl_FragColor = vec4(a[j]); }
+f uniform vec4 a; uniform int n; void main() { gl_FragColor = vec4(a[n]); }
+v uniform vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }
+f uniform mat4 a; uniform int n; void main() { gl_FragColor = a[n]; }
+v uniform mat4 a; uniform int n; void main() { gl_Position = a[n]; }
+v attribute vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }
+f varying vec4 a[2]; uniform int n; void main() { gl_FragColor = a[n]; }
+f uniform sampler2D s[2]; uniform int n; void main() { gl_FragColor = texture2D(s[n], vec2(0.)); }
+v uniform sampler2D s[2]; uniform int n; void main() { gl_Position = texture2D(s[n], vec2(0.)); }
+f uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) gl_FragColor += texture2D(s[i], vec2(0.)); }
+f void main() { gl_FragData[0] = vec4(1.); }
+f void main() { gl_FragData[1] = vec4(1.); }
+f uniform int n; void main() { gl_FragData[n] = vec4(1.); }
+f void main() { gl_FragData[0] = vec4(1.); gl_FragColor = vec4(1.); }
+f void f() { gl_FragData[0] = vec4(1.); } void main() { gl_FragColor = vec4(1.); }
+f float a[4]; void main() { a[4] = 1.; }
+f float a[4]; void main() { a[-1] = 1.; }
+f vec3 a; void main() { a[3] = 1.; }
+f mat2 a; void main() { a[2][0] = 1.; }
+f uniform float a[4]; const int k = 5; void main() { gl_FragColor = vec4(a[k]); }
+f uint a; void main() { }
+f int uint; void main() { }
+f float mat2x2; void main() { }
+f mat2x3 a; void main() { }
+f uvec2 a; void main() { }
+f uniform sampler3D s; void main() { }
+f int sampler3D; void main() { }
+f int sampler2DShadow; void main() { }
+f int isampler2D; void main() { }
+f int sampler2DArray; void main() { }
+f int samplerExternalOES; void main() { }
+f int __foo; void main() { }
+f int foo__bar; void main() { }
+F int foo__bar; void main() { }
+F int __foo; void main() { }
+F int foo__; void main() { }
+f #define foo__bar 1
+f #define GL_foo 1
+f #define __LINE__ 1
+f #undef GL_ES
+f #undef __VERSION__
+f #define a__b 1\nvoid main() { }
+F #define a__b 1\nvoid main() { }
+F #define GL_foo 1\nvoid main() { }
+f #define GL_foo 1\nvoid main() { }
+f int gl_foo; void main() { }
+f int webgl_foo; void main() { }
+f int _webgl_foo; void main() { }
+f int webglfoo; void main() { }
+f struct webgl_S { float a; }; void main() { }
+f struct S { float gl_a; }; void main() { }
+f #if FOO\n#endif\nvoid main() { }
+f #if FOO == 0\n#endif\nvoid main() { }
+F #if FOO\n#endif\nvoid main() { }
+f #if defined(FOO) && FOO\n#endif\nvoid main() { }
+f #ifdef 3\n#endif\nvoid main() { }
+f #if 1 / 0\n#endif\nvoid main() { }
+f #if 0\n#elif 1 / 0\n#endif\nvoid main() { }
+f #if 1\n#elif BAD BAD\n#endif\nvoid main() { }
+f #if 0\n#foo\n#endif\nvoid main() { }
+f #foo\nvoid main() { }
+f #error stop here\nvoid main() { }
+f #pragma foo\nvoid main() { }
+f #pragma optimize(off)\nvoid main() { }
+f #extension GL_foo : enable\nvoid main() { }
+f #extension GL_foo : require\nvoid main() { }
+f #extension all : enable\nvoid main() { }
+f #extension all : warn\nvoid main() { }
+f #extension GL_OES_standard_derivatives : enable\nvoid main() { gl_FragColor = vec4(dFdx(1.)); }
+f void main() { gl_FragColor = vec4(dFdx(1.)); }
+f void main() { }\n#extension GL_OES_standard_derivatives : enable\n
+f #version 100\nvoid main() { }
+f #version 200\nvoid main() { }
+f #version 300 es\nvoid main() { }
+f #version 300\nvoid main() { }
+f #line 5\nvoid main() { foo }
+f #line 5 2\nvoid main() { foo }
+f #line foo\nvoid main() { }
+f #define A(x) x\nvoid main() { float a = A(1.); }
+f #define A(x) x\nvoid main() { float a = A(1., 2.); }
+f #define A(x) x\nvoid main() { float a = A(1.; }
+f #define A(x, x) x\nvoid main() { }
+f #define A 1\n#define A 2\nvoid main() { }
+f #define A 1\n#define A 1\nvoid main() { }
+f #define A B\n#define B A\nint A; void main() { }
+f #define A(x) x ## x\nvoid main() { float A(1); }
+f #ifdef GL_ES\nvoid main() { }\n#endif
+f #ifdef GL_ES\nvoid main() { }
+f void main() { }\n#endif
+f void main() { }\n#else
+f #if GL_FRAGMENT_PRECISION_HIGH\nvoid main() { }\n#endif
+f #if __VERSION__ == 100\nvoid main() { }\n#endif
+f void main() { /* open
+f void main() { float a = 1.0f; }
+F void main() { float a = 1.0f; }
+f void main() { float a = 1; }
+f void main() { float a = 1.0 + 1; }
+f void main() { int a = 1.0; }
+f void main() { int a = 08; }
+f void main() { int a = 0x; }
+f void main() { int a = 0xFFFFFFFF; }
+f void main() { int a = 4294967296; }
+F void main() { int a = 4294967295; }
+F void main() { uint a = 4294967296u; }
+f void main() { float a = 1e50; }
+f void main() { float a = 1e; }
+f void main() { float a = .5e+1; }
+f void main() { float a = 1.5.x; }
+f void main() { int a = 1 % 2; }
+f void main() { int a = 1 & 2; }
+f void main() { int a = 1 << 2; }
+f void main() { int a = ~2; }
+f void main() { int a; a %= 2; }
+f void main() { bool a = true ^^ false; }
+f void main() { bool a = 1 && 0; }
+f void main() { vec2 a = vec2(1.); bool b = a < a; }
+f void main() { vec2 a = vec2(1.); bool b = a == a; }
+f void main() { vec2 a = vec2(1.) * vec3(1.); }
+f void main() { mat2 a = mat2(1.) * mat3(1.); }
+f void main() { vec2 a = mat2(1.) * vec2(1.); }
+f void main() { ivec2 a = ivec2(1) * 2; }
+f void main() { ivec2 a = ivec2(1) * 2.; }
+f void main() { vec2 a = vec2(1., 2., 3.); }
+f void main() { vec3 a = vec3(1., 2.); }
+f void main() { vec3 a = vec3(vec2(1.), vec2(1.)); }
+f void main() { vec3 a = vec3(vec2(1.), 1., 1.); }
+f void main() { mat2 a = mat2(vec3(1.), 1.); }
+f void main() { mat2 a = mat2(mat3(1.)); }
+F void main() { mat2 a = mat2(mat3(1.)); }
+f void main() { mat2 a = mat2(mat2(1.), 1.); }
+f void main() { vec4 a = vec4(mat2(1.)); }
+f void main() { vec3 a = vec3(mat2(1.)); }
+f void main() { float a = float(mat2(1.)); }
+f void main() { float a = float(vec2(1.), 1.); }
+f void main() { float a = float(); }
+f void main() { vec2 a = vec2(1.).xyz; }
+f void main() { vec2 a; a.xx = vec2(1.); }
+f void main() { vec2 a; a.xg = vec2(1.); }
+f void main() { vec2 a; a.q = 1.; }
+f void main() { vec4 a; a.xyzwx; }
+f void main() { float a; a.x; }
+f void main() { vec2 a; a.foo; }
+f void main() { vec2 a; a.length(); }
+F void main() { vec2 a; a.length(); }
+F void main() { float a[2]; int n = a.length(); }
+F void main() { float a[2]; int n = a.length; }
+F void main() { float a[2]; const int n = a.length(); float b[n]; }
+f void main() { float a[2]; float b[2]; a = b; }
+F void main() { float a[2]; float b[2]; a = b; }
+F void main() { float a[2]; float b[3]; a = b; }
+F void main() { float a[2]; float b[2]; bool c = a == b; }
+f void main() { float a[2]; float b[2]; bool c = a == b; }
+F void main() { float a[] = float[](1., 2.); }
+F void main() { float a[]; }
+F void main() { float[2] a = float[2](1., 2.); }
+F void main() { float[2] a[3]; }
+F void main() { float a[2] = float[3](1., 2., 3.); }
+F void main() { float a[2] = { 1., 2. }; }
+f void main() { float a[2] = float[2](1., 2.); }
+f void main() { float a[0]; }
+f void main() { float a[-2]; }
+f void main() { float a[2.]; }
+f uniform int n; void main() { float a[n]; }
+f void main() { int n = 2; float a[n]; }
+f float a[]; void main() { }
+f struct S { float a; }; void main() { S s = S(1.); }
+f struct S { float a; }; void main() { S s = S(1); }
+f struct S { float a; }; void main() { S s = S(1., 2.); }
+f struct S { float a; }; void main() { S s; s.b = 1.; }
+f struct S { float a; }; void main() { S s, t; bool b = s == t; }
+f struct S { float a[2]; }; void main() { S s, t; bool b = s == t; }
+f struct S { float a[2]; }; void main() { S s, t; s = t; }
+f struct S { sampler2D a; }; void main() { S s; }
+f struct S { sampler2D a; }; uniform S s; void main() { gl_FragColor = texture2D(s.a, vec2(0.)); }
+f struct S { sampler2D a; }; uniform S s; void main() { S t = s; }
+f struct S { struct T { float a; } t; }; void main() { }
+F struct S { struct T { float a; } t; }; void main() { }
+f struct S { float a; } s; void main() { s.a = 1.; }
+f struct { float a; } s; void main() { s.a = 1.; }
+f struct S { }; void main() { }
+f struct S { float a, a; }; void main() { }
+f struct S { float a; }; struct S { float b; }; void main() { }
+f struct S { float a; }; void main() { struct S { float b; }; S s; s.b = 1.; }
+f void main() { struct S { float b; }; } void f() { S s; }
+f struct S { const float a; }; void main() { }
+f struct S { void a; }; void main() { }
+f struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; void main() { }
+f struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; struct E { D d; }; void main() { }
+f struct S { S s; }; void main() { }
+f uniform struct S { float a; } s; void main() { gl_FragColor = vec4(s.a); }
+f varying struct S { float a; } s; void main() { }
+f struct S { float a; }; varying S s; void main() { }
+f varying int a; void main() { }
+f varying bool a; void main() { }
+f varying mat3 a[2]; void main() { }
+v attribute int a; void main() { }
+v attribute float a[2]; void main() { }
+v attribute mat4 a; void main() { }
+f attribute float a; void main() { }
+v void main() { attribute float a; }
+f void main() { uniform float a; }
+f void main() { varying float a; }
+f uniform float a = 1.; void main() { }
+f varying float a = 1.; void main() { }
+f const float a; void main() { }
+f const float a = 1.; void main() { a = 2.; }
+f const float a = sin(1.); void main() { }
+f uniform float u; const float a = u; void main() { }
+f uniform float u; float a = u; void main() { gl_FragColor = vec4(a); }
+f float b = 1.; float a = b; void main() { gl_FragColor = vec4(a); }
+F float b = 1.; float a = b; void main() { }
+F uniform float u; float a = u; void main() { }
+f float f() { return 1.; } float a = f(); void main() { gl_FragColor = vec4(a); }
+f uniform float a; void main() { a = 1.; }
+f varying float a; void main() { a = 1.; }
+v varying float a; void main() { a = 1.; float b = a; }
+v attribute float a; void main() { a = 1.; }
+f void main() { 1. = 2.; }
+f void main() { float a; (a) = 2.; }
+f void main() { float a, b; (a, b) = 2.; }
+f void main() { float a, b; (true ? a : b) = 2.; }
+f void main() { float a; a++ ++; }
+f void main() { float a; a++; ++a; a--; -a; +a; !a; }
+f void main() { bool a; !a; -a; }
+f void main() { bool a; a++; }
+f void main() { gl_FragCoord.x = 1.; }
+f void main() { gl_FrontFacing = true; }
+f void main() { gl_Position = vec4(1.); }
+v void main() { gl_FragColor = vec4(1.); }
+v void main() { gl_FragCoord; }
+v void main() { gl_PointSize = 1.; gl_Position = vec4(gl_PointSize); }
+f void main() { float a; float a; }
+f void main() { float a; { float a; } }
+f void main() { float a = 1.; { float a = a; } }
+f float a; float a; void main() { }
+f float main; void main() { }
+f void f(float a) { float a; } void main() { }
+F void f(float a) { float a; } void main() { }
+f void f(float a, float a) { } void main() { }
+f void f(void) { } void main() { f(); }
+f void f(void a) { } void main() { }
+f void f(float) { } void main() { f(1.); }
+f void f(float a[2]) { } void main() { float a[2]; f(a); }
+f void f(float a[2]) { } void main() { float a[3]; f(a); }
+f void f(float a[]) { } void main() { }
+f void f(const float a) { a = 1.; } void main() { }
+f void f(const in float a) { } void main() { }
+f void f(const out float a) { } void main() { }
+f void f(out float a) { a = 1.; } void main() { f(1.); }
+f void f(out float a) { a = 1.; } uniform float u; void main() { f(u); }
+f void f(out float a) { a = 1.; } void main() { vec2 v; f(v.x); }
+f void f(out vec2 a) { a = vec2(1.); } void main() { vec2 v; f(v.xx); }
+f void f(sampler2D s) { } uniform sampler2D t; void main() { f(t); }
+f void f(out sampler2D s) { } void main() { }
+f sampler2D f() { } void main() { }
+f sampler2D s; void main() { }
+f void main() { sampler2D s; }
+f uniform sampler2D s; void main() { sampler2D t = s; }
+f uniform sampler2D s, t; void main() { bool b = s == t; }
+f uniform sampler2D s; void main() { s; }
+f float[2] f() { float a[2]; return a; } void main() { }
+F float[2] f() { float a[2]; return a; } void main() { }
+f float f() { } void main() { f(); }
+f float f() { return 1; } void main() { f(); }
+f float f() { return; } void main() { }
+f void f() { return 1.; } void main() { }
+f void f() { return; } void main() { }
+f float f(float a) { if (a > 0.) return 1.; } void main() { f(1.); }
+f float f(); void main() { f(); }
+f float f(); float f() { return 1.; } void main() { f(); }
+f float f(); float f(); float f() { return 1.; } void main() { f(); }
+F float f(); float f(); float f() { return 1.; } void main() { f(); }
+f float f(); int f() { return 1; } void main() { f(); }
+f float f(in float a); float f(out float a) { return 1.; } void main() { }
+f float f() { return 1.; } float f() { return 2.; } void main() { }
+f float f(float a) { return a; } float f(int a) { return 2.; } void main() { f(1); f(1.); }
+f float f(float a) { return a; } void main() { f(1); }
+f void f() { f(); } void main() { }
+f void g(); void f() { g(); } void g() { f(); } void main() { }
+f void f() { main(); } void main() { }
+f void main() { f(); } void f() { }
+f void main() { void f(); }
+f void main() { void f() { } }
+f float sin(float a) { return a; } void main() { gl_FragColor = vec4(sin(1.)); }
+f float sin(int a) { return 1.; } void main() { gl_FragColor = vec4(sin(1)); }
+F float sin(float a) { return a; } void main() { }
+F float sin(int a) { return 1.; } void main() { }
+f float sin; void main() { }
+F float sin; void main() { }
+f void main() { float sin = sin(1.); }
+f void main(void) { }
+f void main(float a) { }
+f int main() { return 1; }
+f float a;
+f
+f void main() { if (1) { } }
+f void main() { if (true) float a = 1.; a; }
+f void main() { if (true) { } else { } }
+f void main() { if (vec2(1.) == vec2(1.)) discard; }
+v void main() { discard; }
+f void main() { break; }
+f void main() { continue; }
+f void main() { switch (1) { case 1: break; } }
+F void main() { switch (1) { case 1: break; } }
+F void main() { switch (1) { case 1: } }
+F void main() { switch (1) { } }
+F void main() { switch (1.) { case 1.: break; } }
+F void main() { switch (1) { float a; case 1: break; } }
+F void main() { switch (1) { case 1: case 1: break; } }
+F void main() { switch (1) { default: default: break; } }
+F void main() { switch (1) { case 1u: break; } }
+F void main() { switch (1u) { case 1u: break; } }
+F uniform int n; void main() { switch (1) { case n: break; } }
+F void main() { switch (1) { case 1: continue; } }
+F void main() { switch (1) { case 1: { break; } default: { } } }
+F void main() { switch (1) { case 1: { case 2: break; } } }
+F void main() { while (true) { break; } }
+F void main() { while (bool b = true) { break; } }
+F void main() { int i = 0; do { i++; } while (i < 4); }
+F void main() { do int i = 0; while (false); }
+F void main() { for (int i = 0, j = 2; i < j; i++, j--) { } }
+F uniform sampler2D s[2]; uniform int n; void main() { c = texture(s[n], vec2(0.)); }
+F uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) c += texture(s[i], vec2(0.)); }
+F uniform sampler2D s[2]; const int k = 1; void main() { c = texture(s[k], vec2(0.)); }
+F uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }
+F precision mediump sampler3D; uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }
+F uniform mediump sampler3D s; void main() { c = texture(s, vec3(0.)); }
+F uniform mediump sampler2D s; void main() { c = texture2D(s, vec2(0.)); }
+F uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 7)); }
+F uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 8)); }
+F uniform mediump sampler2D s; uniform ivec2 o; void main() { c = textureOffset(s, vec2(0.), o); }
+F varying float a; void main() { }
+F attribute float a; void main() { }
+F void main() { gl_FragColor = vec4(1.); }
+F void main() { gl_FragDepth = 1.; }
+F void main() { gl_FragDepth = vec2(1.); }
+F in int a; void main() { }
+F flat in int a; void main() { }
+F flat in float a; void main() { }
+F in vec4 a[2]; void main() { }
+F struct S { float a; }; in S s; void main() { }
+F struct S { int a; }; in S s; void main() { }
+F struct S { int a; }; flat in S s; void main() { }
+F in bool a; void main() { }
+F centroid in float a; void main() { }
+F smooth in float a; void main() { }
+F smooth centroid in float a; void main() { }
+F centroid flat in int a; void main() { }
+F in centroid float a; void main() { }
+F in float a; void main() { a = 1.; }
+F layout(location = 0) out vec4 d; void main() { }
+F layout(location = 1) out vec4 d; layout(location = 0) out vec4 e; void main() { }
+F out int d; void main() { }
+F out mat2 d; void main() { }
+F out bool d; void main() { }
+F uniform B { float a; }; void main() { c = vec4(a); }
+F uniform B { float a; } b; void main() { c = vec4(b.a); }
+F uniform B { float a; } b[2]; void main() { c = vec4(b[1].a); }
+F uniform B { float a; } b[2]; uniform int n; void main() { c = vec4(b[n].a); }
+F uniform B { float a; } b; void main() { c = vec4(a); }
+F uniform B { float a; }; float a; void main() { }
+F uniform B { float a; }; void main() { a = 1.; }
+F uniform B { sampler2D a; }; void main() { }
+F uniform B { }; void main() { }
+F uniform B { float a; }; uniform B { float b; }; void main() { }
+F layout(std140) uniform B { mat3 a; }; void main() { }
+F layout(std140, row_major) uniform B { mat3 a; layout(column_major) mat3 b; }; void main() { }
+F layout(std430) uniform B { mat3 a; }; void main() { }
+F layout(std140) uniform; uniform B { mat3 a; }; void main() { }
+F layout(std140) uniform float a; void main() { }
+F layout(location = 1) uniform float a; void main() { }
+F layout(foo) uniform B { float a; }; void main() { }
+F uniform B { float a[]; }; void main() { }
+F uniform B { struct S { float a; } s; }; void main() { }
+F uniform uint a; void main() { uint b = a << 1; b = a >> 1u; b ^= 1u; b = ~b; }
+F void main() { uint a = 1; }
+F void main() { int a = 1u; }
+F void main() { int a = 5 % 3; ivec2 b = ivec2(3) % 2; }
+F void main() { float a = 5. % 3.; }
+F void main() { int a = 1 << 1u; uint b = 1u << 1; }
+F void main() { ivec2 a = 1 << ivec2(1); }
+F void main() { ivec2 a = ivec2(1) << 1; }
+F void main() { bool a = true & false; }
+F void main() { mat2x3 a = mat2x3(1.); mat3x2 b = transpose(a); mat2 d = b * a; }
+F void main() { mat2x3 a = mat2x3(1.); mat2 d = a * a; }
+F void main() { mat3 a = outerProduct(vec3(1.), vec3(1.)); float d = determinant(a); a = inverse(a); }
+F const float a = determinant(mat2(1.)); void main() { float b[int(a)]; }
+F void main() { float a = floatBitsToInt(1.); }
+F void main() { vec4 a = unpackHalf2x16(1u).xyxy; uint b = packSnorm2x16(vec2(1.)); }
+F const int a = int(sin(0.)) + 1; void main() { float b[a]; }
+F const int[2] a = int[2](1, 2); void main() { float b[a[1]]; }
+f const int a = int(max(1., 2.)); void main() { float b[a]; }
+f const vec2 a = vec2(1., 2.); void main() { float b[int(a.y)]; }
+F void main() { float a = modf(1.5, a); }
+F void main() { bool a = isnan(1.); }
+f void main() { bool a = isnan(1.); }
+f void main() { float a = round(1.); }
+f void main() { float a = mod(1, 2); }
+f void main() { float a = max(1., 2); }
+f void main() { vec2 a = max(vec2(1.), 2.); }
+f void main() { vec2 a = max(2., vec2(1.)); }
+f void main() { vec2 a = step(2., vec2(1.)); }
+f void main() { vec2 a = foo(2.); }
+f void main() { vec2 a = undefined; }
+f void main() { vec2 a = cross(vec2(1.), vec2(1.)); }
+f void main() { gl_FragColor = texture2DLod(foo, vec2(0.), 1.); }
+f uniform sampler2D s; void main() { gl_FragColor = texture2DLod(s, vec2(0.), 1.); }
+f uniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }
+f #extension GL_EXT_shader_texture_lod : enable\nuniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }
+v uniform sampler2D s; void main() { gl_Position = texture2DLod(s, vec2(0.), 1.); }
+v uniform sampler2D s; void main() { gl_Position = texture2D(s, vec2(0.), 1.); }
+f uniform samplerCube s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }
+f #extension GL_EXT_frag_depth : enable\nvoid main() { gl_FragDepthEXT = 1.; }
+f void main() { gl_FragDepthEXT = 1.; }
+f #extension GL_EXT_draw_buffers : enable\nvoid main() { gl_FragData[1] = vec4(1.); }
+f #extension GL_EXT_draw_buffers : enable\nvoid main() { for (int i = 0; i < gl_MaxDrawBuffers; i++) gl_FragData[i] = vec4(1.); }
+f invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }
+f invariant gl_FrontFacing; void main() { }
+f invariant gl_PointCoord; void main() { }
+f invariant gl_FragColor; void main() { }
+f invariant varying vec4 a; void main() { }
+f varying vec4 a; invariant a; void main() { }
+f varying invariant vec4 a; void main() { }
+v invariant gl_Position; void main() { }
+v invariant gl_PointSize; void main() { }
+v invariant foo; void main() { }
+v uniform float a; invariant a; void main() { }
+v float a; invariant a; void main() { }
+v invariant uniform float a; void main() { }
+v void main() { invariant gl_Position; }
+v #pragma STDGL invariant(all)\nvarying vec4 v; void main() { }
+f #pragma STDGL invariant(all)\nvarying vec4 v; void main() { }
+F #pragma STDGL invariant(all)\nvoid main() { }
+F invariant in vec4 a; void main() { }
+F in vec4 a; invariant a; void main() { }
+V out vec4 a; invariant a; void main() { }
+V invariant out vec4 a; void main() { }
+V invariant centroid out vec4 a; void main() { }
+V layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; }
+V layout(location = 1) out vec4 a; void main() { }
+V in vec4 a[2]; void main() { }
+V in bool a; void main() { }
+V struct S { float a; }; in S a; void main() { }
+V flat in vec4 a; void main() { }
+V out int a; void main() { }
+V flat out int a; void main() { }
+V void main() { gl_Position = vec4(gl_VertexID, gl_InstanceID, 0, 1); }
+V void main() { gl_VertexID = 1; }
+V in vec4 a; void main() { a.x = 1.; }
+V out vec4 a; void main() { a.x = 1.; }
+f precision highp float; float a; void main() { }
+f uniform highp vec4 a; void main() { gl_FragColor = a; }
+f void main() { int a = gl_MaxDrawBuffers + gl_MaxVertexAttribs; }
+f void main() { int a = gl_MaxVertexOutputVectors; }
+f void main() { ; ; }
+f ; void main() { }
+F ; void main() { }
+f void main() { float a = 1. ; b = 2.; }
+f void main() { float a = ; }
+f void main() { float a }
+f void main() { return }
+f void main() {
+f void main() } {
+f void main() { a.b.c; }
+f void main() { @ }
+f void main() { "a"; }
+f void main() { float ä; }
+f // ä is fine in comments\nvoid main() { }
+f void main() { float a = 1. ? 2. : 3.; }
+f void main() { float a = true ? 2. : 3; }
+f void main() { float a = true ? 2. : 3.; }
+f void main() { float a[2]; float b[2]; true ? a : b; }
+f void main() { true ? f() : g(); }
+f void f() { } void main() { true ? f() : f(); }
+f void f() { } void main() { float a = f(); }
+f void main() { vec4 v = vec4(1.); v.xy.x = 2.; v.yx = v.xy; v.xy[1] = 3.; }
+f void main() { vec4 v; v[1.] = 2.; }
+f void main() { float v; v[1] = 2.; }
+f void main() { mat3 m; m[1].xz = vec2(1.); m[1][2] = 2.; }
+f void main() { mat3 m; m.x; }
+f void main() { const float a = 1., b = 2.; gl_FragColor = vec4(a, b, a, b); }
+f void main() { int a = 1, a = 2; }
+f void main() { float a, b[2], d = 1.; }
+f lowp highp float a; void main() { }
+f uniform const float a; void main() { }
+f const uniform float a; void main() { }
+f void main() { lowp const float a = 1.; }
+F lowp const float a = 1.; void main() { }
+F in lowp float a; void main() { }
+f varying lowp vec2 v; void main() { }
+f lowp varying vec2 v; void main() { }
+vf varying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }
+vf void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }
+vf void main() { } ~~ varying float a; void main() { }
+vf varying vec2 a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }
+vf varying vec2 a; void main() { } ~~ varying float a; void main() { }
+vf varying highp float a; void main() { } ~~ varying lowp float a; void main() { gl_FragColor = vec4(a); }
+vf invariant varying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }
+vf varying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }
+vf invariant varying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }
+vf invariant varying float a; void main() { } ~~ varying float a; void main() { }
+vf invariant gl_Position; void main() { } ~~ invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }
+vf void main() { } ~~ invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }
+vf void main() { } ~~ invariant gl_FragCoord; void main() { }
+vf invariant gl_Position; void main() { } ~~ void main() { gl_FragColor = gl_FragCoord; }
+vf void main() { } ~~ invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }
+vf invariant gl_PointSize; void main() { gl_PointSize = 1.; } ~~ invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }
+vf #pragma STDGL invariant(all)\nvarying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }
+vf #pragma STDGL invariant(all)\nvarying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }
+vf #pragma STDGL invariant(all)\nvarying float a; void main() { } ~~ #pragma STDGL invariant(all)\nvarying float a; void main() { gl_FragColor = vec4(a); }
+vf uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }
+vf uniform mediump float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }
+vf uniform float a; void main() { } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }
+vf uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { }
+vf uniform float a; void main() { } ~~ uniform float a; void main() { }
+vf uniform vec2 a; void main() { } ~~ uniform float a; void main() { }
+vf uniform vec2 a; void main() { } ~~ uniform mediump float a; void main() { gl_FragColor = vec4(a); }
+vf uniform mediump float a[2]; void main() { } ~~ uniform float a[3]; void main() { gl_FragColor = vec4(a[1]); }
+vf struct S { float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }
+vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }
+vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct T { float a; }; uniform T s; void main() { gl_FragColor = vec4(s.a); }
+vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }
+vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }
+vf uniform float a; void main() { gl_Position = vec4(a); } ~~ varying float a; void main() { gl_FragColor = vec4(1.); }
+vf attribute float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }
+VF out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF out float a; void main() { } ~~ in float b; void main() { c = vec4(b); }
+VF out float a; void main() { } ~~ in float b; void main() { }
+VF out vec2 a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF flat out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF centroid out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF out float a; void main() { } ~~ centroid in float a; void main() { c = vec4(a); }
+VF smooth out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF invariant out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }
+VF uniform mediump float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }
+VF uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }
+VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }
+VF uniform B { float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }
+VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float b; }; void main() { c = vec4(b); }
+VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a, b; }; void main() { c = vec4(b); }
+VF uniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); } ~~ uniform B { float a; } y; void main() { c = vec4(y.a); }
+VF uniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }
+VF layout(std140) uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }
+VF uniform B { mediump float a; } x[2]; void main() { gl_Position = vec4(x[0].a); } ~~ uniform B { float a; } y[3]; void main() { c = vec4(y[0].a); }
+VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }
+VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct S { float a; vec2 b; }; in S s; void main() { c = vec4(s.a); }
+VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct S { float a; vec2 d; }; in S s; void main() { c = vec4(s.a); }
+VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct T { float a; vec2 b; }; in T s; void main() { c = vec4(s.a); }
+VF out float a[2]; void main() { } ~~ in float a[3]; void main() { c = vec4(a[0]); }
+VF layout(location = 0) in vec4 a; in mat4 b; void main() { gl_Position = b * a; } ~~ void main() { }
+VF layout(location = 13) in mat4 b; void main() { gl_Position = b[0]; } ~~ void main() { }
+VF layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; } ~~ void main() { }
+VF layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a; } ~~ void main() { }
+f int f(struct s { int m; } g) { return g.m; } s a; void main() { }
+F int f(struct s { int m; } g) { return g.m; } void main() { }
+f struct s { int m; } f() { s a; return a; } void main() { }
+F struct s { int m; } f() { s a; return a; } void main() { }
+f int f(struct { int m; } g) { return g.m; } void main() { }
+f int f(struct s { int m; }); void main() { }
+f void main() { for (struct s { int m; } a; false; ) { } }
+f void main() { float a = (struct s { float m; }(1.)).m; }

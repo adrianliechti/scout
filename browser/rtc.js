@@ -325,6 +325,7 @@
           if (!Number.isFinite(rate)) throw new TypeError(execMsg('captureStream', 'HTMLCanvasElement', 'The provided double value is non-finite.'));
           if (rate < 0) throw domError(execMsg('captureStream', 'HTMLCanvasElement', 'Given frame rate is not supported.'), 'NotSupportedError');
         }
+        if (N.cvTainted(this)) throw domError(execMsg('captureStream', 'HTMLCanvasElement', 'Canvas is not origin-clean.'), 'SecurityError');
         const canvas = this;
         const label = base64(random(64));
         const size = () => [canvas.width, canvas.height];

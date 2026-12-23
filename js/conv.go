@@ -894,6 +894,11 @@ func (r *Runtime) bigintOp(op int, x, y *big.Int) *big.Int {
 }
 
 // canonicalNumericIndexString implements §7.1.21.
+func (r *Runtime) namesNumber(key Atom) bool {
+	_, ok := r.canonicalNumericIndexString(key)
+	return ok
+}
+
 func (r *Runtime) canonicalNumericIndexString(key Atom) (float64, bool) {
 	if key.isIndex() {
 		return float64(key.index()), true

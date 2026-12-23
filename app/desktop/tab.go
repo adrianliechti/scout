@@ -71,7 +71,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	if open.Text != "" && !a.prefs.waitForFilters(ctx) {
 		return
 	}
-	tab := engine.NewTab(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text)
+	tab := engine.NewTabFrom(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text, open.Origin)
 	defer tab.Close()
 	v.tab = tab // (before any input: the context menu acts on it)
 	hasSurface := native != nil
@@ -154,6 +154,7 @@ type input struct {
 	Shift                float64
 	Hidden, Scroll, Dark bool
 	NewTab               bool
+	Origin               string // of the page that opens the tab (engine.NewTabFrom)
 }
 
 // Limits of the viewport: at most maxScale device px per CSS px of the
@@ -433,10 +434,11 @@ func (v *view) ShowHover(cursor, link string) {
 // tabs open without switching to them.
 type openTab struct {
 	URL        string
+	Origin     string // of the page that opens it (engine.NewTabFrom)
 	Background bool
 }
 
-func (v *view) OpenTab(url string) { v.send("open", openTab{URL: url}) }
+func (v *view) OpenTab(url, origin string) { v.send("open", openTab{URL: url, Origin: origin}) }
 func (v *view) SetClipboard(item browser.ClipboardItem) {
 	if err := shell.WriteClipboard(shell.ClipboardItem(item)); err != nil {
 		log.Printf("scout: write clipboard: %v", err)

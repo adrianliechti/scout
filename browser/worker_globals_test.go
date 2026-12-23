@@ -61,3 +61,19 @@ func TestInitScriptNotInWorker(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// A page's script goes on after it terminates a worker, also in the
+// worker's event.
+func TestWorkerTerminateGoesOn(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<body></body>`)
+	eval(t, p, `const make = (src) => new Worker(URL.createObjectURL(new Blob([src])));
+		const w = make('postMessage(1)');
+		w.onmessage = () => {
+			w.terminate();
+			const v = make('onmessage = (e) => postMessage("got " + e.data)');
+			v.onmessage = (e) => { v.terminate(); window.res = e.data; };
+			v.postMessage('it');
+		}; 0`)
+	waitResult(t, p, "got it")
+}

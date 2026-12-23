@@ -22,7 +22,8 @@ const zooms = new Map();
 const site = url => { try { return new URL(url).host; } catch { return ''; } };
 
 class Tab {
-  constructor(text, useNewTabPage) {
+  constructor(text, useNewTabPage, origin) {
+    this.origin = origin; // of the page that opens it, '' for the user
     this.item = clone('tab');
     this.button = this.item.querySelector('[role=tab]');
     this.panel = clone('panel');
@@ -76,7 +77,7 @@ class Tab {
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, NewTab: useNewTabPage, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
+      this.send('open', { Text: text, NewTab: useNewTabPage, Origin: this.origin, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };
@@ -86,7 +87,7 @@ class Tab {
       switch (Type) {
         case 'location': this.location(Data); break;
         case 'suggestions': if (this === active) bar.show(Data); break;
-        case 'open': newTab(Data.URL, { background: Data.Background, opener: this }); break;
+        case 'open': newTab(Data.URL, { background: Data.Background, opener: this, origin: Data.Origin }); break;
         case 'command': command(Data); break;
         case 'history-page-menu': this.history?.contentWindow.menuCommand?.(Data); break;
         case 'inspect': if (!this.inspector) this.toggleInspector(); break;
@@ -105,7 +106,7 @@ class Tab {
       this.showHistory(false);
       const error = this.panel.querySelector('[role=alert]');
       error.hidden = false;
-      error.querySelector('button').onclick = () => this.connect(this.loc.URL);
+      error.querySelector('button').onclick = () => { this.origin = ''; this.connect(this.loc.URL); };
     };
   }
 
@@ -215,10 +216,10 @@ class Tab {
 
 // A tab a page opens goes after its opener and the tabs opened from it
 // before, as in Chrome. A background tab opens without switching to it.
-function newTab(text, { background = false, opener = null } = {}) {
+function newTab(text, { background = false, opener = null, origin = '' } = {}) {
   // A window's first tab and restored tabs already know what to show,
   // including an explicit empty string for the Start Page.
-  const tab = new Tab(text ?? '', text == null);
+  const tab = new Tab(text ?? '', text == null, origin);
   let i = tabs.length;
   if (opener && tabs.includes(opener)) {
     tab.opener = opener;
@@ -458,7 +459,7 @@ if (saved) {
   for (const url of saved.urls) newTab(url);
   activate(tabs[saved.selected]);
 } else {
-  newTab(document.body.dataset.start);
+  newTab(document.body.dataset.start, { origin: document.body.dataset.origin });
 }
 
 // Links opened from another app belong to a regular window. The OS can

@@ -1,0 +1,4992 @@
+[
+ {
+  "rule": "f void main() { bool lowp a; }",
+  "sources": [
+   "precision mediump float;void main() { bool lowp a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'lowp' : syntax error"
+ },
+ {
+  "rule": "f lowp bool a; void main() { }",
+  "sources": [
+   "precision mediump float;lowp bool a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : illegal type for precision qualifier"
+ },
+ {
+  "rule": "v mediump bvec3 a; void main() { }",
+  "sources": [
+   "mediump bvec3 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : illegal type for precision qualifier"
+ },
+ {
+  "rule": "f lowp vec2 a; void main() { gl_FragColor = vec4(a, a); }",
+  "sources": [
+   "precision mediump float;lowp vec2 a; void main() { gl_FragColor = vec4(a, a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct S { lowp bool b; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { lowp bool b; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : illegal type for precision qualifier"
+ },
+ {
+  "rule": "f void f(lowp bool b) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(lowp bool b) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : illegal type for precision qualifier"
+ },
+ {
+  "rule": "f lowp struct S { float a; }; void main() { }",
+  "sources": [
+   "precision mediump float;lowp struct S { float a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'structure' : illegal type for precision qualifier"
+ },
+ {
+  "rule": "f precision lowp bool; void main() { }",
+  "sources": [
+   "precision mediump float;precision lowp bool; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : illegal type argument for default precision qualifier"
+ },
+ {
+  "rule": "f precision lowp vec2; void main() { }",
+  "sources": [
+   "precision mediump float;precision lowp vec2; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'float' : illegal type argument for default precision qualifier"
+ },
+ {
+  "rule": "f precision highp sampler2D; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }",
+  "sources": [
+   "precision mediump float;precision highp sampler2D; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { while (true) { } }",
+  "sources": [
+   "precision mediump float;void main() { while (true) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'while' : This type of loop is not allowed\nERROR: 0:1: 'for' : Missing init declaration\nERROR: 0:1: 'for' : Invalid condition\nERROR: 0:1: '' : Infinite loop detected in the shader"
+ },
+ {
+  "rule": "f void main() { do { } while (false); }",
+  "sources": [
+   "precision mediump float;void main() { do { } while (false); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'do' : This type of loop is not allowed"
+ },
+ {
+  "rule": "f void main() { for (;;) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (;;) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid init declaration\nERROR: 0:1: 'for' : Missing condition\nERROR: 0:1: 'for' : Missing expression\nERROR: 0:1: '' : Infinite loop detected in the shader"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; ; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; ; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Missing condition\nERROR: 0:1: '' : Infinite loop detected in the shader"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; ) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; ) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Missing expression"
+ },
+ {
+  "rule": "f void main() { int i = 0; for (; i < 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { int i = 0; for (; i < 4; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid init declaration\nERROR: 0:1: 'i' : Expected loop index\nERROR: 0:1: 'i' : Expected loop index"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; ++i) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; ++i) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 4; i > 0; i--) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 4; i > 0; i--) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 4; i > 0; i -= 2) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 4; i > 0; i -= 2) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 1; i < 64; i *= 2) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 1; i < 64; i *= 2) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '*=' : Invalid operator"
+ },
+ {
+  "rule": "f void main() { for (float i = 0.; i < 4.; i += .5) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (float i = 0.; i < 4.; i += .5) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 0; 4 > i; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; 4 > i; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid condition"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i != 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i != 4; i++) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i == 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i == 4; i++) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform int n; void main() { for (int i = 0; i < n; i++) { } }",
+  "sources": [
+   "precision mediump float;uniform int n; void main() { for (int i = 0; i < n; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be compared with non-constant expression"
+ },
+ {
+  "rule": "v uniform int n; void main() { for (int i = 0; i < n; i++) { } }",
+  "sources": [
+   "uniform int n; void main() { for (int i = 0; i < n; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be compared with non-constant expression"
+ },
+ {
+  "rule": "f void main() { int n = 4; for (int i = 0; i < n; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { int n = 4; for (int i = 0; i < n; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be compared with non-constant expression"
+ },
+ {
+  "rule": "f const int n = 4; void main() { for (int i = 0; i < n; i++) { } }",
+  "sources": [
+   "precision mediump float;const int n = 4; void main() { for (int i = 0; i < n; i++) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { const int n = 4; for (int i = 0; i < n + 1; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { const int n = 4; for (int i = 0; i < n + 1; i++) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { i = 2; } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { i = 2; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be statically assigned to within the body of the loop"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { i++; } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { i++; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be statically assigned to within the body of the loop"
+ },
+ {
+  "rule": "f void f(out int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }",
+  "sources": [
+   "precision mediump float;void f(out int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be statically assigned to within the body of the loop"
+ },
+ {
+  "rule": "f void f(in int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }",
+  "sources": [
+   "precision mediump float;void f(in int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(inout int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }",
+  "sources": [
+   "precision mediump float;void f(inout int x) { x = 1; } void main() { for (int i = 0; i < 4; i++) { f(i); } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be statically assigned to within the body of the loop"
+ },
+ {
+  "rule": "f void main() { for (int i = 0, j = 0; i < 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0, j = 0; i < 4; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid init declaration\nERROR: 0:1: 'i' : Expected loop index\nERROR: 0:1: 'i' : Expected loop index"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4 && true; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4 && true; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid condition"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; true; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; true; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid condition\nERROR: 0:1: '' : Infinite loop detected in the shader"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i += 1 + 1) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i += 1 + 1) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform int n; void main() { for (int i = 0; i < 4; i += n) { } }",
+  "sources": [
+   "precision mediump float;uniform int n; void main() { for (int i = 0; i < 4; i += n) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be modified by non-constant expression"
+ },
+ {
+  "rule": "f uniform int n; void main() { for (int i = n; i < 4; i++) { } }",
+  "sources": [
+   "precision mediump float;uniform int n; void main() { for (int i = n; i < 4; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : Loop index cannot be initialized with non-constant expression\nERROR: 0:1: 'i' : Expected loop index\nERROR: 0:1: 'i' : Expected loop index"
+ },
+ {
+  "rule": "f void main() { int j = 0; for (int i = 0; i < 4; j++) { } }",
+  "sources": [
+   "precision mediump float;void main() { int j = 0; for (int i = 0; i < 4; j++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'j' : Expected loop index"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i = i + 1) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i = i + 1) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : Invalid operator"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { for (int j = 0; j < i; j++) { } } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { for (int j = 0; j < i; j++) { } } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'j' : Loop index cannot be compared with non-constant expression"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { for (int i = 0; i < 2; i++) { } } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { for (int i = 0; i < 2; i++) { } } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { int i = 5; i = 3; } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { int i = 5; i = 3; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'i' : redefinition\nERROR: 0:1: 'i' : Loop index cannot be statically assigned to within the body of the loop"
+ },
+ {
+  "rule": "f void main() { for (int i = 0; i < 4; i++) { if (i == 2) break; else continue; } }",
+  "sources": [
+   "precision mediump float;void main() { for (int i = 0; i < 4; i++) { if (i == 2) break; else continue; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { for (bool b = true; b; b = false) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (bool b = true; b; b = false) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'bool' : Invalid type for loop index\nERROR: 0:1: 'for' : Invalid condition\nERROR: 0:1: 'b' : Expected loop index"
+ },
+ {
+  "rule": "f void main() { int i; for (i = 0; i < 4; i++) { } }",
+  "sources": [
+   "precision mediump float;void main() { int i; for (i = 0; i < 4; i++) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid init declaration\nERROR: 0:1: 'i' : Expected loop index\nERROR: 0:1: 'i' : Expected loop index"
+ },
+ {
+  "rule": "f float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }",
+  "sources": [
+   "precision mediump float;float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "v float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }",
+  "sources": [
+   "float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "f uniform float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }",
+  "sources": [
+   "precision mediump float;uniform float a[4]; uniform int n; void main() { gl_FragColor = vec4(a[n]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "v uniform float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }",
+  "sources": [
+   "uniform float a[4]; uniform int n; void main() { gl_Position = vec4(a[n]); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[i]; gl_FragColor = vec4(s); }",
+  "sources": [
+   "precision mediump float;uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[i]; gl_FragColor = vec4(s); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[3 - i]; gl_FragColor = vec4(s); }",
+  "sources": [
+   "precision mediump float;uniform float a[4]; void main() { float s = 0.; for (int i = 0; i < 4; i++) s += a[3 - i]; gl_FragColor = vec4(s); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform float a[4]; void main() { int j = 1; gl_FragColor = vec4(a[j]); }",
+  "sources": [
+   "precision mediump float;uniform float a[4]; void main() { int j = 1; gl_FragColor = vec4(a[j]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'j' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "f uniform vec4 a; uniform int n; void main() { gl_FragColor = vec4(a[n]); }",
+  "sources": [
+   "precision mediump float;uniform vec4 a; uniform int n; void main() { gl_FragColor = vec4(a[n]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "v uniform vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }",
+  "sources": [
+   "uniform vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform mat4 a; uniform int n; void main() { gl_FragColor = a[n]; }",
+  "sources": [
+   "precision mediump float;uniform mat4 a; uniform int n; void main() { gl_FragColor = a[n]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "v uniform mat4 a; uniform int n; void main() { gl_Position = a[n]; }",
+  "sources": [
+   "uniform mat4 a; uniform int n; void main() { gl_Position = a[n]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v attribute vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }",
+  "sources": [
+   "attribute vec4 a; uniform int n; void main() { gl_Position = vec4(a[n]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "f varying vec4 a[2]; uniform int n; void main() { gl_FragColor = a[n]; }",
+  "sources": [
+   "precision mediump float;varying vec4 a[2]; uniform int n; void main() { gl_FragColor = a[n]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "f uniform sampler2D s[2]; uniform int n; void main() { gl_FragColor = texture2D(s[n], vec2(0.)); }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s[2]; uniform int n; void main() { gl_FragColor = texture2D(s[n], vec2(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "v uniform sampler2D s[2]; uniform int n; void main() { gl_Position = texture2D(s[n], vec2(0.)); }",
+  "sources": [
+   "uniform sampler2D s[2]; uniform int n; void main() { gl_Position = texture2D(s[n], vec2(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) gl_FragColor += texture2D(s[i], vec2(0.)); }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) gl_FragColor += texture2D(s[i], vec2(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { gl_FragData[0] = vec4(1.); }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragData[0] = vec4(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { gl_FragData[1] = vec4(1.); }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragData[1] = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : array index for gl_FragData must be zero when GL_EXT_draw_buffers is disabled"
+ },
+ {
+  "rule": "f uniform int n; void main() { gl_FragData[n] = vec4(1.); }",
+  "sources": [
+   "precision mediump float;uniform int n; void main() { gl_FragData[n] = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'n' : Index expression can only contain const or loop symbols"
+ },
+ {
+  "rule": "f void main() { gl_FragData[0] = vec4(1.); gl_FragColor = vec4(1.); }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragData[0] = vec4(1.); gl_FragColor = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: cannot use both gl_FragData and gl_FragColor"
+ },
+ {
+  "rule": "f void f() { gl_FragData[0] = vec4(1.); } void main() { gl_FragColor = vec4(1.); }",
+  "sources": [
+   "precision mediump float;void f() { gl_FragData[0] = vec4(1.); } void main() { gl_FragColor = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: cannot use both gl_FragData and gl_FragColor"
+ },
+ {
+  "rule": "f float a[4]; void main() { a[4] = 1.; }",
+  "sources": [
+   "precision mediump float;float a[4]; void main() { a[4] = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : array index out of range"
+ },
+ {
+  "rule": "f float a[4]; void main() { a[-1] = 1.; }",
+  "sources": [
+   "precision mediump float;float a[4]; void main() { a[-1] = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : index expression is negative"
+ },
+ {
+  "rule": "f vec3 a; void main() { a[3] = 1.; }",
+  "sources": [
+   "precision mediump float;vec3 a; void main() { a[3] = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : vector field selection out of range"
+ },
+ {
+  "rule": "f mat2 a; void main() { a[2][0] = 1.; }",
+  "sources": [
+   "precision mediump float;mat2 a; void main() { a[2][0] = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : matrix field selection out of range"
+ },
+ {
+  "rule": "f uniform float a[4]; const int k = 5; void main() { gl_FragColor = vec4(a[k]); }",
+  "sources": [
+   "precision mediump float;uniform float a[4]; const int k = 5; void main() { gl_FragColor = vec4(a[k]); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : array index out of range"
+ },
+ {
+  "rule": "f uint a; void main() { }",
+  "sources": [
+   "precision mediump float;uint a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'uint' : syntax error"
+ },
+ {
+  "rule": "f int uint; void main() { }",
+  "sources": [
+   "precision mediump float;int uint; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float mat2x2; void main() { }",
+  "sources": [
+   "precision mediump float;float mat2x2; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f mat2x3 a; void main() { }",
+  "sources": [
+   "precision mediump float;mat2x3 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'mat2x3' : syntax error"
+ },
+ {
+  "rule": "f uvec2 a; void main() { }",
+  "sources": [
+   "precision mediump float;uvec2 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'uvec2' : syntax error"
+ },
+ {
+  "rule": "f uniform sampler3D s; void main() { }",
+  "sources": [
+   "precision mediump float;uniform sampler3D s; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler3D' : Illegal use of reserved word\nERROR: 0:1: 'sampler3D' : syntax error"
+ },
+ {
+  "rule": "f int sampler3D; void main() { }",
+  "sources": [
+   "precision mediump float;int sampler3D; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler3D' : Illegal use of reserved word\nERROR: 0:1: 'sampler3D' : syntax error"
+ },
+ {
+  "rule": "f int sampler2DShadow; void main() { }",
+  "sources": [
+   "precision mediump float;int sampler2DShadow; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2DShadow' : Illegal use of reserved word\nERROR: 0:1: 'sampler2DShadow' : syntax error"
+ },
+ {
+  "rule": "f int isampler2D; void main() { }",
+  "sources": [
+   "precision mediump float;int isampler2D; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f int sampler2DArray; void main() { }",
+  "sources": [
+   "precision mediump float;int sampler2DArray; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f int samplerExternalOES; void main() { }",
+  "sources": [
+   "precision mediump float;int samplerExternalOES; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'samplerExternalOES' : syntax error"
+ },
+ {
+  "rule": "f int __foo; void main() { }",
+  "sources": [
+   "precision mediump float;int __foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '__foo' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords"
+ },
+ {
+  "rule": "f int foo__bar; void main() { }",
+  "sources": [
+   "precision mediump float;int foo__bar; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo__bar' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords"
+ },
+ {
+  "rule": "F int foo__bar; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;int foo__bar; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'foo__bar' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords"
+ },
+ {
+  "rule": "F int __foo; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;int __foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '__foo' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords"
+ },
+ {
+  "rule": "F int foo__; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;int foo__; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'foo__' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords"
+ },
+ {
+  "rule": "f #define foo__bar 1",
+  "sources": [
+   "precision mediump float;#define foo__bar 1"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '#' : invalid character\nERROR: 0:1: 'define' : syntax error"
+ },
+ {
+  "rule": "f #define GL_foo 1",
+  "sources": [
+   "precision mediump float;#define GL_foo 1"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '#' : invalid character\nERROR: 0:1: 'define' : syntax error"
+ },
+ {
+  "rule": "f #define __LINE__ 1",
+  "sources": [
+   "precision mediump float;#define __LINE__ 1"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '#' : invalid character\nERROR: 0:1: 'define' : syntax error"
+ },
+ {
+  "rule": "f #undef GL_ES",
+  "sources": [
+   "precision mediump float;#undef GL_ES"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '#' : invalid character\nERROR: 0:1: 'undef' : syntax error"
+ },
+ {
+  "rule": "f #undef __VERSION__",
+  "sources": [
+   "precision mediump float;#undef __VERSION__"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '#' : invalid character\nERROR: 0:1: 'undef' : syntax error"
+ },
+ {
+  "rule": "f #define a__b 1\\nvoid main() { }",
+  "sources": [
+   "#define a__b 1\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: 'a__b' : macro name with a double underscore is reserved - unintented behavior is possible"
+ },
+ {
+  "rule": "F #define a__b 1\\nvoid main() { }",
+  "sources": [
+   "#version 300 es\n#define a__b 1\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:2: 'a__b' : macro name with a double underscore is reserved - unintented behavior is possible"
+ },
+ {
+  "rule": "F #define GL_foo 1\\nvoid main() { }",
+  "sources": [
+   "#version 300 es\n#define GL_foo 1\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'GL_foo' : macro name is reserved"
+ },
+ {
+  "rule": "f #define GL_foo 1\\nvoid main() { }",
+  "sources": [
+   "#define GL_foo 1\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'GL_foo' : macro name is reserved"
+ },
+ {
+  "rule": "f int gl_foo; void main() { }",
+  "sources": [
+   "precision mediump float;int gl_foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_foo' : reserved built-in name"
+ },
+ {
+  "rule": "f int webgl_foo; void main() { }",
+  "sources": [
+   "precision mediump float;int webgl_foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'webgl_foo' : reserved built-in name"
+ },
+ {
+  "rule": "f int _webgl_foo; void main() { }",
+  "sources": [
+   "precision mediump float;int _webgl_foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '_webgl_foo' : reserved built-in name"
+ },
+ {
+  "rule": "f int webglfoo; void main() { }",
+  "sources": [
+   "precision mediump float;int webglfoo; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct webgl_S { float a; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct webgl_S { float a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'webgl_S' : reserved built-in name"
+ },
+ {
+  "rule": "f struct S { float gl_a; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { float gl_a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_a' : reserved built-in name"
+ },
+ {
+  "rule": "f #if FOO\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if FOO\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'FOO' : unexpected token after conditional expression"
+ },
+ {
+  "rule": "f #if FOO == 0\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if FOO == 0\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'FOO' : unexpected token after conditional expression"
+ },
+ {
+  "rule": "F #if FOO\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#version 300 es\n#if FOO\n#endif\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'FOO' : unexpected token after conditional expression"
+ },
+ {
+  "rule": "f #if defined(FOO) && FOO\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if defined(FOO) && FOO\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #ifdef 3\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#ifdef 3\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '3' : unexpected token"
+ },
+ {
+  "rule": "f #if 1 / 0\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if 1 / 0\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '1 / 0' : division by zero"
+ },
+ {
+  "rule": "f #if 0\\n#elif 1 / 0\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if 0\n#elif 1 / 0\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '1 / 0' : division by zero"
+ },
+ {
+  "rule": "f #if 1\\n#elif BAD BAD\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if 1\n#elif BAD BAD\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #if 0\\n#foo\\n#endif\\nvoid main() { }",
+  "sources": [
+   "#if 0\n#foo\n#endif\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #foo\\nvoid main() { }",
+  "sources": [
+   "#foo\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : invalid directive name"
+ },
+ {
+  "rule": "f #error stop here\\nvoid main() { }",
+  "sources": [
+   "#error stop here\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' :  stop here"
+ },
+ {
+  "rule": "f #pragma foo\\nvoid main() { }",
+  "sources": [
+   "#pragma foo\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: 'foo' : unrecognized pragma"
+ },
+ {
+  "rule": "f #pragma optimize(off)\\nvoid main() { }",
+  "sources": [
+   "#pragma optimize(off)\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #extension GL_foo : enable\\nvoid main() { }",
+  "sources": [
+   "#extension GL_foo : enable\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: 'GL_foo' : extension is not supported"
+ },
+ {
+  "rule": "f #extension GL_foo : require\\nvoid main() { }",
+  "sources": [
+   "#extension GL_foo : require\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'GL_foo' : extension is not supported"
+ },
+ {
+  "rule": "f #extension all : enable\\nvoid main() { }",
+  "sources": [
+   "#extension all : enable\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'all' : extension cannot have 'enable' behavior"
+ },
+ {
+  "rule": "f #extension all : warn\\nvoid main() { }",
+  "sources": [
+   "#extension all : warn\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #extension GL_OES_standard_derivatives : enable\\nvoid main() { gl_FragColor = vec4(dFdx(1.)); }",
+  "sources": [
+   "#extension GL_OES_standard_derivatives : enable\nprecision mediump float;void main() { gl_FragColor = vec4(dFdx(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { gl_FragColor = vec4(dFdx(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragColor = vec4(dFdx(1.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'GL_OES_standard_derivatives' : extension is disabled"
+ },
+ {
+  "rule": "f void main() { }\\n#extension GL_OES_standard_derivatives : enable\\n",
+  "sources": [
+   "precision mediump float;void main() { }\n#extension GL_OES_standard_derivatives : enable\n"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:2: '\n' : extension directive should occur before any non-preprocessor tokens"
+ },
+ {
+  "rule": "f #version 100\\nvoid main() { }",
+  "sources": [
+   "#version 100\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #version 200\\nvoid main() { }",
+  "sources": [
+   "#version 200\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '200' : client/version number not supported"
+ },
+ {
+  "rule": "f #version 300 es\\nvoid main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : unsupported shader version 300\nERROR: 0:?: '' : syntax error"
+ },
+ {
+  "rule": "f #version 300\\nvoid main() { }",
+  "sources": [
+   "#version 300\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '\n' : invalid version directive"
+ },
+ {
+  "rule": "f #line 5\\nvoid main() { foo }",
+  "sources": [
+   "#line 5\nprecision mediump float;void main() { foo }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:5: 'foo' : undeclared identifier\nERROR: 0:5: '}' : syntax error"
+ },
+ {
+  "rule": "f #line 5 2\\nvoid main() { foo }",
+  "sources": [
+   "#line 5 2\nprecision mediump float;void main() { foo }"
+  ],
+  "ok": false,
+  "log": "ERROR: 2:5: 'foo' : undeclared identifier\nERROR: 2:5: '}' : syntax error"
+ },
+ {
+  "rule": "f #line foo\\nvoid main() { }",
+  "sources": [
+   "#line foo\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : invalid line number"
+ },
+ {
+  "rule": "f #define A(x) x\\nvoid main() { float a = A(1.); }",
+  "sources": [
+   "#define A(x) x\nprecision mediump float;void main() { float a = A(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #define A(x) x\\nvoid main() { float a = A(1., 2.); }",
+  "sources": [
+   "#define A(x) x\nprecision mediump float;void main() { float a = A(1., 2.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'A' : Too many arguments for macro\nERROR: 0:2: ';' : syntax error"
+ },
+ {
+  "rule": "f #define A(x) x\\nvoid main() { float a = A(1.; }",
+  "sources": [
+   "#define A(x) x\nprecision mediump float;void main() { float a = A(1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'A' : unterminated macro invocation\nERROR: 0:2: '' : syntax error"
+ },
+ {
+  "rule": "f #define A(x, x) x\\nvoid main() { }",
+  "sources": [
+   "#define A(x, x) x\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'x' : duplicate macro parameter name"
+ },
+ {
+  "rule": "f #define A 1\\n#define A 2\\nvoid main() { }",
+  "sources": [
+   "#define A 1\n#define A 2\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'A' : macro redefined"
+ },
+ {
+  "rule": "f #define A 1\\n#define A 1\\nvoid main() { }",
+  "sources": [
+   "#define A 1\n#define A 1\nprecision mediump float;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #define A B\\n#define B A\\nint A; void main() { }",
+  "sources": [
+   "#define A B\n#define B A\nprecision mediump float;int A; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #define A(x) x ## x\\nvoid main() { float A(1); }",
+  "sources": [
+   "#define A(x) x ## x\nprecision mediump float;void main() { float A(1); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '1' : syntax error"
+ },
+ {
+  "rule": "f #ifdef GL_ES\\nvoid main() { }\\n#endif",
+  "sources": [
+   "#ifdef GL_ES\nprecision mediump float;void main() { }\n#endif"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:3: '' : unexpected end of file found in directive"
+ },
+ {
+  "rule": "f #ifdef GL_ES\\nvoid main() { }",
+  "sources": [
+   "#ifdef GL_ES\nprecision mediump float;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'ifdef' : unexpected end of file found in conditional block"
+ },
+ {
+  "rule": "f void main() { }\\n#endif",
+  "sources": [
+   "precision mediump float;void main() { }\n#endif"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'endif' : unexpected #endif found without a matching #if\nWARNING: 0:2: '' : unexpected end of file found in directive"
+ },
+ {
+  "rule": "f void main() { }\\n#else",
+  "sources": [
+   "precision mediump float;void main() { }\n#else"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'else' : unexpected #else found without a matching #if\nWARNING: 0:2: '' : unexpected end of file found in directive"
+ },
+ {
+  "rule": "f #if GL_FRAGMENT_PRECISION_HIGH\\nvoid main() { }\\n#endif",
+  "sources": [
+   "#if GL_FRAGMENT_PRECISION_HIGH\nprecision mediump float;void main() { }\n#endif"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:3: '' : unexpected end of file found in directive"
+ },
+ {
+  "rule": "f #if __VERSION__ == 100\\nvoid main() { }\\n#endif",
+  "sources": [
+   "#if __VERSION__ == 100\nprecision mediump float;void main() { }\n#endif"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:3: '' : unexpected end of file found in directive"
+ },
+ {
+  "rule": "f void main() { /* open",
+  "sources": [
+   "precision mediump float;void main() { /* open"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'EOF while in a comment' : unexpected end of file found in comment\nERROR: 0:1: '' : syntax error"
+ },
+ {
+  "rule": "f void main() { float a = 1.0f; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1.0f; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '1.0f' : Floating-point suffix unsupported prior to GLSL ES 3.00\nERROR: 0:1: '1.0f' : syntax error"
+ },
+ {
+  "rule": "F void main() { float a = 1.0f; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a = 1.0f; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = 1; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : cannot convert from 'const int' to 'mediump float'"
+ },
+ {
+  "rule": "f void main() { float a = 1.0 + 1; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1.0 + 1; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '+' : wrong operand types - no operation '+' exists that takes a left-hand operand of type 'const float' and a right operand of type 'const int' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { int a = 1.0; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 1.0; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : cannot convert from 'const float' to 'mediump int'"
+ },
+ {
+  "rule": "f void main() { int a = 08; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 08; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '08' : invalid number\nERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { int a = 0x; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 0x; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '0x' : invalid number\nERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { int a = 0xFFFFFFFF; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 0xFFFFFFFF; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { int a = 4294967296; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 4294967296; }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: '4294967296' : Integer overflow"
+ },
+ {
+  "rule": "F void main() { int a = 4294967295; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { int a = 4294967295; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { uint a = 4294967296u; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { uint a = 4294967296u; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '4294967296u' : Integer overflow"
+ },
+ {
+  "rule": "f void main() { float a = 1e50; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1e50; }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: '1e50' : Float overflow"
+ },
+ {
+  "rule": "f void main() { float a = 1e; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1e; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '1e' : invalid number\nERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { float a = .5e+1; }",
+  "sources": [
+   "precision mediump float;void main() { float a = .5e+1; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = 1.5.x; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1.5.x; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '1.5.x' : invalid number\nERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { int a = 1 % 2; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 1 % 2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '%' : integer modulus operator supported in GLSL ES 3.00 and above only"
+ },
+ {
+  "rule": "f void main() { int a = 1 & 2; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 1 & 2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '&' : bit-wise operator supported in GLSL ES 3.00 and above only"
+ },
+ {
+  "rule": "f void main() { int a = 1 << 2; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 1 << 2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '<<' : bit-wise operator supported in GLSL ES 3.00 and above only"
+ },
+ {
+  "rule": "f void main() { int a = ~2; }",
+  "sources": [
+   "precision mediump float;void main() { int a = ~2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '~' : bit-wise operator supported in GLSL ES 3.00 and above only"
+ },
+ {
+  "rule": "f void main() { int a; a %= 2; }",
+  "sources": [
+   "precision mediump float;void main() { int a; a %= 2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '%=' : integer modulus operator supported in GLSL ES 3.00 and above only"
+ },
+ {
+  "rule": "f void main() { bool a = true ^^ false; }",
+  "sources": [
+   "precision mediump float;void main() { bool a = true ^^ false; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { bool a = 1 && 0; }",
+  "sources": [
+   "precision mediump float;void main() { bool a = 1 && 0; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '&&' : Left hand side of && must be a scalar bool\nERROR: 0:1: '&&' : wrong operand types - no operation '&&' exists that takes a left-hand operand of type 'const int' and a right operand of type 'const int' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { vec2 a = vec2(1.); bool b = a < a; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = vec2(1.); bool b = a < a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '<' : comparison operator only defined for scalars\nERROR: 0:1: '<' : wrong operand types - no operation '<' exists that takes a left-hand operand of type 'mediump 2-component vector of float' and a right operand of type 'mediump 2-component vector of float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { vec2 a = vec2(1.); bool b = a == a; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = vec2(1.); bool b = a == a; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec2 a = vec2(1.) * vec3(1.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = vec2(1.) * vec3(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '*' : wrong operand types - no operation '*' exists that takes a left-hand operand of type 'const 2-component vector of float' and a right operand of type 'const 3-component vector of float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { mat2 a = mat2(1.) * mat3(1.); }",
+  "sources": [
+   "precision mediump float;void main() { mat2 a = mat2(1.) * mat3(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '*' : wrong operand types - no operation '*' exists that takes a left-hand operand of type 'const 2X2 matrix of float' and a right operand of type 'const 3X3 matrix of float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { vec2 a = mat2(1.) * vec2(1.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = mat2(1.) * vec2(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { ivec2 a = ivec2(1) * 2; }",
+  "sources": [
+   "precision mediump float;void main() { ivec2 a = ivec2(1) * 2; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { ivec2 a = ivec2(1) * 2.; }",
+  "sources": [
+   "precision mediump float;void main() { ivec2 a = ivec2(1) * 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '*' : wrong operand types - no operation '*' exists that takes a left-hand operand of type 'const 2-component vector of int' and a right operand of type 'const float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { vec2 a = vec2(1., 2., 3.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = vec2(1., 2., 3.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : too many arguments"
+ },
+ {
+  "rule": "f void main() { vec3 a = vec3(1., 2.); }",
+  "sources": [
+   "precision mediump float;void main() { vec3 a = vec3(1., 2.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : not enough data provided for construction"
+ },
+ {
+  "rule": "f void main() { vec3 a = vec3(vec2(1.), vec2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec3 a = vec3(vec2(1.), vec2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec3 a = vec3(vec2(1.), 1., 1.); }",
+  "sources": [
+   "precision mediump float;void main() { vec3 a = vec3(vec2(1.), 1., 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : too many arguments"
+ },
+ {
+  "rule": "f void main() { mat2 a = mat2(vec3(1.), 1.); }",
+  "sources": [
+   "precision mediump float;void main() { mat2 a = mat2(vec3(1.), 1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { mat2 a = mat2(mat3(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { mat2 a = mat2(mat3(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { mat2 a = mat2(mat3(1.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { mat2 a = mat2(mat3(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { mat2 a = mat2(mat2(1.), 1.); }",
+  "sources": [
+   "precision mediump float;void main() { mat2 a = mat2(mat2(1.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : constructing matrix from matrix can only take one argument"
+ },
+ {
+  "rule": "f void main() { vec4 a = vec4(mat2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec4 a = vec4(mat2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec3 a = vec3(mat2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec3 a = vec3(mat2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = float(mat2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { float a = float(mat2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = float(vec2(1.), 1.); }",
+  "sources": [
+   "precision mediump float;void main() { float a = float(vec2(1.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : too many arguments"
+ },
+ {
+  "rule": "f void main() { float a = float(); }",
+  "sources": [
+   "precision mediump float;void main() { float a = float(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : constructor does not have any arguments"
+ },
+ {
+  "rule": "f void main() { vec2 a = vec2(1.).xyz; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = vec2(1.).xyz; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'xyz' : vector field selection out of range\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: '=' : cannot convert from 'const float' to 'mediump 2-component vector of float'"
+ },
+ {
+  "rule": "f void main() { vec2 a; a.xx = vec2(1.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a; a.xx = vec2(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' :  l-value of swizzle cannot have duplicate components"
+ },
+ {
+  "rule": "f void main() { vec2 a; a.xg = vec2(1.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a; a.xg = vec2(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'xg' : illegal - vector component fields not from the same set\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const 2-component vector of float' to 'mediump float'"
+ },
+ {
+  "rule": "f void main() { vec2 a; a.q = 1.; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a; a.q = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'q' : vector field selection out of range"
+ },
+ {
+  "rule": "f void main() { vec4 a; a.xyzwx; }",
+  "sources": [
+   "precision mediump float;void main() { vec4 a; a.xyzwx; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'xyzwx' : illegal vector field selection"
+ },
+ {
+  "rule": "f void main() { float a; a.x; }",
+  "sources": [
+   "precision mediump float;void main() { float a; a.x; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'x' :  field selection requires structure or vector on left hand side"
+ },
+ {
+  "rule": "f void main() { vec2 a; a.foo; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a; a.foo; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : illegal vector field selection"
+ },
+ {
+  "rule": "f void main() { vec2 a; a.length(); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a; a.length(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : methods supported in GLSL ES 3.00 and above only\nERROR: 0:1: 'length' : length can only be called on arrays"
+ },
+ {
+  "rule": "F void main() { vec2 a; a.length(); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { vec2 a; a.length(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'length' : length can only be called on arrays"
+ },
+ {
+  "rule": "F void main() { float a[2]; int n = a.length(); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; int n = a.length(); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a[2]; int n = a.length; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; int n = a.length; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '.' : cannot apply dot operator to an array\nERROR: 0:2: '=' : array / non-array mismatch\nERROR: 0:2: '=' : cannot convert from 'mediump array[2] of float' to 'mediump int'"
+ },
+ {
+  "rule": "F void main() { float a[2]; const int n = a.length(); float b[n]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; const int n = a.length(); float b[n]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a[2]; float b[2]; a = b; }",
+  "sources": [
+   "precision mediump float;void main() { float a[2]; float b[2]; a = b; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : Invalid operation for arrays\nERROR: 0:1: 'assign' : cannot convert from 'mediump array[2] of float' to 'mediump array[2] of float'"
+ },
+ {
+  "rule": "F void main() { float a[2]; float b[2]; a = b; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; float b[2]; a = b; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a[2]; float b[3]; a = b; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; float b[3]; a = b; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : array size mismatch\nERROR: 0:2: 'assign' : cannot convert from 'mediump array[3] of float' to 'mediump array[2] of float'"
+ },
+ {
+  "rule": "F void main() { float a[2]; float b[2]; bool c = a == b; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2]; float b[2]; bool c = a == b; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a[2]; float b[2]; bool c = a == b; }",
+  "sources": [
+   "precision mediump float;void main() { float a[2]; float b[2]; bool c = a == b; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '==' : Invalid operation for arrays\nERROR: 0:1: '==' : wrong operand types - no operation '==' exists that takes a left-hand operand of type 'mediump array[2] of float' and a right operand of type 'mediump array[2] of float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "F void main() { float a[] = float[](1., 2.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[] = float[](1., 2.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a[]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : implicitly sized arrays only allowed for tessellation shaders or geometry shader inputs"
+ },
+ {
+  "rule": "F void main() { float[2] a = float[2](1., 2.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float[2] a = float[2](1., 2.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float[2] a[3]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float[2] a[3]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'mediump array[2] of float' : cannot declare arrays of arrays"
+ },
+ {
+  "rule": "F void main() { float a[2] = float[3](1., 2., 3.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2] = float[3](1., 2., 3.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : array size mismatch\nERROR: 0:2: '=' : cannot convert from 'const array[3] of float' to 'mediump array[2] of float'"
+ },
+ {
+  "rule": "F void main() { float a[2] = { 1., 2. }; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a[2] = { 1., 2. }; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '{' : syntax error"
+ },
+ {
+  "rule": "f void main() { float a[2] = float[2](1., 2.); }",
+  "sources": [
+   "precision mediump float;void main() { float a[2] = float[2](1., 2.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : array constructor supported in GLSL ES 3.00 and above only\nERROR: 0:1: '[]' : first-class arrays (array initializer) supported in GLSL ES 3.00 and above only\nERROR: 0:1: '=' : Invalid operation for arrays\nERROR: 0:1: '=' : cannot convert from 'const array[2] of float' to 'mediump array[2] of float'"
+ },
+ {
+  "rule": "f void main() { float a[0]; }",
+  "sources": [
+   "precision mediump float;void main() { float a[0]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : array size must be greater than zero"
+ },
+ {
+  "rule": "f void main() { float a[-2]; }",
+  "sources": [
+   "precision mediump float;void main() { float a[-2]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : array size must be non-negative"
+ },
+ {
+  "rule": "f void main() { float a[2.]; }",
+  "sources": [
+   "precision mediump float;void main() { float a[2.]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : array size must be a constant integer expression"
+ },
+ {
+  "rule": "f uniform int n; void main() { float a[n]; }",
+  "sources": [
+   "precision mediump float;uniform int n; void main() { float a[n]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : constant expression required\nERROR: 0:1: '' : array size must be a constant integer expression"
+ },
+ {
+  "rule": "f void main() { int n = 2; float a[n]; }",
+  "sources": [
+   "precision mediump float;void main() { int n = 2; float a[n]; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : constant expression required\nERROR: 0:1: '' : array size must be a constant integer expression"
+ },
+ {
+  "rule": "f float a[]; void main() { }",
+  "sources": [
+   "precision mediump float;float a[]; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : implicitly sized array supported in GLSL ES 3.00 and above only\nERROR: 0:1: 'a' : implicitly sized arrays only allowed for tessellation shaders or geometry shader inputs"
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { S s = S(1.); }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { S s = S(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { S s = S(1); }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { S s = S(1); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : Structure constructor arguments do not match structure fields"
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { S s = S(1., 2.); }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { S s = S(1., 2.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'constructor' : Number of constructor parameters does not match the number of structure fields"
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { S s; s.b = 1.; }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { S s; s.b = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'b' :  no such field in structure\nERROR: 0:1: 'assign' : cannot convert from 'const float' to 'structure 'S' (symbol id 3001)'"
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { S s, t; bool b = s == t; }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { S s, t; bool b = s == t; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct S { float a[2]; }; void main() { S s, t; bool b = s == t; }",
+  "sources": [
+   "precision mediump float;struct S { float a[2]; }; void main() { S s, t; bool b = s == t; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '==' : undefined operation for structs containing arrays\nERROR: 0:1: '==' : wrong operand types - no operation '==' exists that takes a left-hand operand of type 'structure 'S' (symbol id 3001)' and a right operand of type 'structure 'S' (symbol id 3001)' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f struct S { float a[2]; }; void main() { S s, t; s = t; }",
+  "sources": [
+   "precision mediump float;struct S { float a[2]; }; void main() { S s, t; s = t; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : undefined operation for structs containing arrays\nERROR: 0:1: 'assign' : cannot convert from 'structure 'S' (symbol id 3001)' to 'structure 'S' (symbol id 3001)'"
+ },
+ {
+  "rule": "f struct S { sampler2D a; }; void main() { S s; }",
+  "sources": [
+   "precision mediump float;struct S { sampler2D a; }; void main() { S s; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'structure' : structures must be uniform (structure contains a sampler)"
+ },
+ {
+  "rule": "f struct S { sampler2D a; }; uniform S s; void main() { gl_FragColor = texture2D(s.a, vec2(0.)); }",
+  "sources": [
+   "precision mediump float;struct S { sampler2D a; }; uniform S s; void main() { gl_FragColor = texture2D(s.a, vec2(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct S { sampler2D a; }; uniform S s; void main() { S t = s; }",
+  "sources": [
+   "precision mediump float;struct S { sampler2D a; }; uniform S s; void main() { S t = s; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'structure' : structures must be uniform (structure contains a sampler)\nERROR: 0:1: '=' : undefined operation for structs containing samplers\nERROR: 0:1: '=' : cannot convert from 'uniform structure 'S' (symbol id 3001)' to 'structure 'S' (symbol id 3001)'"
+ },
+ {
+  "rule": "f struct S { struct T { float a; } t; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { struct T { float a; } t; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'struct' : Embedded struct definitions are not allowed"
+ },
+ {
+  "rule": "F struct S { struct T { float a; } t; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { struct T { float a; } t; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'struct' : Embedded struct definitions are not allowed"
+ },
+ {
+  "rule": "f struct S { float a; } s; void main() { s.a = 1.; }",
+  "sources": [
+   "precision mediump float;struct S { float a; } s; void main() { s.a = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct { float a; } s; void main() { s.a = 1.; }",
+  "sources": [
+   "precision mediump float;struct { float a; } s; void main() { s.a = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct S { }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '}' : syntax error"
+ },
+ {
+  "rule": "f struct S { float a, a; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { float a, a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : Duplicate field name in structure"
+ },
+ {
+  "rule": "f struct S { float a; }; struct S { float b; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; struct S { float b; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'S' : redefinition of a struct"
+ },
+ {
+  "rule": "f struct S { float a; }; void main() { struct S { float b; }; S s; s.b = 1.; }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; void main() { struct S { float b; }; S s; s.b = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { struct S { float b; }; } void f() { S s; }",
+  "sources": [
+   "precision mediump float;void main() { struct S { float b; }; } void f() { S s; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'S' : undeclared identifier\nERROR: 0:1: 's' : syntax error"
+ },
+ {
+  "rule": "f struct S { const float a; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { const float a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'const' : invalid qualifier on struct member"
+ },
+ {
+  "rule": "f struct S { void a; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { void a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : illegal use of type 'void'"
+ },
+ {
+  "rule": "f struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; struct E { D d; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct A { float a; }; struct B { A a; }; struct C { B b; }; struct D { C c; }; struct E { D d; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'd' : Reference of struct type D exceeds maximum allowed nesting level of 4"
+ },
+ {
+  "rule": "f struct S { S s; }; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { S s; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'S' : syntax error"
+ },
+ {
+  "rule": "f uniform struct S { float a; } s; void main() { gl_FragColor = vec4(s.a); }",
+  "sources": [
+   "precision mediump float;uniform struct S { float a; } s; void main() { gl_FragColor = vec4(s.a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f varying struct S { float a; } s; void main() { }",
+  "sources": [
+   "precision mediump float;varying struct S { float a; } s; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' : cannot be used with a structure"
+ },
+ {
+  "rule": "f struct S { float a; }; varying S s; void main() { }",
+  "sources": [
+   "precision mediump float;struct S { float a; }; varying S s; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' : cannot be used with a structure"
+ },
+ {
+  "rule": "f varying int a; void main() { }",
+  "sources": [
+   "precision mediump float;varying int a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' : cannot be bool or int"
+ },
+ {
+  "rule": "f varying bool a; void main() { }",
+  "sources": [
+   "precision mediump float;varying bool a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' : cannot be bool or int"
+ },
+ {
+  "rule": "f varying mat3 a[2]; void main() { }",
+  "sources": [
+   "precision mediump float;varying mat3 a[2]; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v attribute int a; void main() { }",
+  "sources": [
+   "attribute int a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'attribute' : cannot be bool or int"
+ },
+ {
+  "rule": "v attribute float a[2]; void main() { }",
+  "sources": [
+   "attribute float a[2]; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'attribute' : cannot declare arrays of this qualifier"
+ },
+ {
+  "rule": "v attribute mat4 a; void main() { }",
+  "sources": [
+   "attribute mat4 a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f attribute float a; void main() { }",
+  "sources": [
+   "precision mediump float;attribute float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'attribute' :  supported in vertex shaders only"
+ },
+ {
+  "rule": "v void main() { attribute float a; }",
+  "sources": [
+   "void main() { attribute float a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'attribute' : only allowed at global scope\nERROR: 0:1: 'attribute' : Local variables can only use the const storage qualifier.\nERROR: 0:1: 'attribute' : invalid qualifier combination"
+ },
+ {
+  "rule": "f void main() { uniform float a; }",
+  "sources": [
+   "precision mediump float;void main() { uniform float a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'uniform' : only allowed at global scope\nERROR: 0:1: 'uniform' : Local variables can only use the const storage qualifier.\nERROR: 0:1: 'uniform' : invalid qualifier combination"
+ },
+ {
+  "rule": "f void main() { varying float a; }",
+  "sources": [
+   "precision mediump float;void main() { varying float a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' : only allowed at global scope\nERROR: 0:1: 'varying' : Local variables can only use the const storage qualifier.\nERROR: 0:1: 'varying' : invalid qualifier combination"
+ },
+ {
+  "rule": "f uniform float a = 1.; void main() { }",
+  "sources": [
+   "precision mediump float;uniform float a = 1.; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'uniform' :  cannot initialize this type of qualifier"
+ },
+ {
+  "rule": "f varying float a = 1.; void main() { }",
+  "sources": [
+   "precision mediump float;varying float a = 1.; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'varying' :  cannot initialize this type of qualifier"
+ },
+ {
+  "rule": "f const float a; void main() { }",
+  "sources": [
+   "precision mediump float;const float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : variables with qualifier 'const' must be initialized"
+ },
+ {
+  "rule": "f const float a = 1.; void main() { a = 2.; }",
+  "sources": [
+   "precision mediump float;const float a = 1.; void main() { a = 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a const)"
+ },
+ {
+  "rule": "f const float a = sin(1.); void main() { }",
+  "sources": [
+   "precision mediump float;const float a = sin(1.); void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform float u; const float a = u; void main() { }",
+  "sources": [
+   "precision mediump float;uniform float u; const float a = u; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : assigning non-constant to 'const mediump float'"
+ },
+ {
+  "rule": "f uniform float u; float a = u; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "precision mediump float;uniform float u; float a = u; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: '=' : global variable initializers should be constant expressions (uniforms and globals are allowed in global initializers for legacy compatibility)"
+ },
+ {
+  "rule": "f float b = 1.; float a = b; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "precision mediump float;float b = 1.; float a = b; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": "WARNING: 0:1: '=' : global variable initializers should be constant expressions (uniforms and globals are allowed in global initializers for legacy compatibility)"
+ },
+ {
+  "rule": "F float b = 1.; float a = b; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float b = 1.; float a = b; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : global variable initializers must be constant expressions"
+ },
+ {
+  "rule": "F uniform float u; float a = u; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform float u; float a = u; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : global variable initializers must be constant expressions"
+ },
+ {
+  "rule": "f float f() { return 1.; } float a = f(); void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "precision mediump float;float f() { return 1.; } float a = f(); void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : global variable initializers must be constant expressions"
+ },
+ {
+  "rule": "f uniform float a; void main() { a = 1.; }",
+  "sources": [
+   "precision mediump float;uniform float a; void main() { a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a uniform \"a\")"
+ },
+ {
+  "rule": "f varying float a; void main() { a = 1.; }",
+  "sources": [
+   "precision mediump float;varying float a; void main() { a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a varying \"a\")"
+ },
+ {
+  "rule": "v varying float a; void main() { a = 1.; float b = a; }",
+  "sources": [
+   "varying float a; void main() { a = 1.; float b = a; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v attribute float a; void main() { a = 1.; }",
+  "sources": [
+   "attribute float a; void main() { a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify an attribute \"a\")"
+ },
+ {
+  "rule": "f void main() { 1. = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { 1. = 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a const)"
+ },
+ {
+  "rule": "f void main() { float a; (a) = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { float a; (a) = 2.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a, b; (a, b) = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { float a, b; (a, b) = 2.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a, b; (true ? a : b) = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { float a, b; (true ? a : b) = 2.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a; a++ ++; }",
+  "sources": [
+   "precision mediump float;void main() { float a; a++ ++; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '++' : l-value required"
+ },
+ {
+  "rule": "f void main() { float a; a++; ++a; a--; -a; +a; !a; }",
+  "sources": [
+   "precision mediump float;void main() { float a; a++; ++a; a--; -a; +a; !a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '!' : wrong operand type - no operation '!' exists that takes an operand of type mediump float (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { bool a; !a; -a; }",
+  "sources": [
+   "precision mediump float;void main() { bool a; !a; -a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '-' : wrong operand type - no operation '-' exists that takes an operand of type bool (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { bool a; a++; }",
+  "sources": [
+   "precision mediump float;void main() { bool a; a++; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '++' : wrong operand type - no operation '++' exists that takes an operand of type bool (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f void main() { gl_FragCoord.x = 1.; }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragCoord.x = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify gl_FragCoord \"gl_FragCoord\")"
+ },
+ {
+  "rule": "f void main() { gl_FrontFacing = true; }",
+  "sources": [
+   "precision mediump float;void main() { gl_FrontFacing = true; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify gl_FrontFacing \"gl_FrontFacing\")"
+ },
+ {
+  "rule": "f void main() { gl_Position = vec4(1.); }",
+  "sources": [
+   "precision mediump float;void main() { gl_Position = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_Position' : undeclared identifier\nERROR: 0:1: 'assign' : l-value required (can't modify a const)\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const 4-component vector of float' to 'const highp float'"
+ },
+ {
+  "rule": "v void main() { gl_FragColor = vec4(1.); }",
+  "sources": [
+   "void main() { gl_FragColor = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_FragColor' : undeclared identifier\nERROR: 0:1: 'assign' : l-value required (can't modify a const)\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const 4-component vector of float' to 'const highp float'"
+ },
+ {
+  "rule": "v void main() { gl_FragCoord; }",
+  "sources": [
+   "void main() { gl_FragCoord; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_FragCoord' : undeclared identifier"
+ },
+ {
+  "rule": "v void main() { gl_PointSize = 1.; gl_Position = vec4(gl_PointSize); }",
+  "sources": [
+   "void main() { gl_PointSize = 1.; gl_Position = vec4(gl_PointSize); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a; float a; }",
+  "sources": [
+   "precision mediump float;void main() { float a; float a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : redefinition"
+ },
+ {
+  "rule": "f void main() { float a; { float a; } }",
+  "sources": [
+   "precision mediump float;void main() { float a; { float a; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = 1.; { float a = a; } }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1.; { float a = a; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float a; float a; void main() { }",
+  "sources": [
+   "precision mediump float;float a; float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : redefinition"
+ },
+ {
+  "rule": "f float main; void main() { }",
+  "sources": [
+   "precision mediump float;float main; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'main' : redefinition of a function"
+ },
+ {
+  "rule": "f void f(float a) { float a; } void main() { }",
+  "sources": [
+   "precision mediump float;void f(float a) { float a; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : redefinition"
+ },
+ {
+  "rule": "F void f(float a) { float a; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void f(float a) { float a; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : redefinition"
+ },
+ {
+  "rule": "f void f(float a, float a) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(float a, float a) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : redefinition"
+ },
+ {
+  "rule": "f void f(void) { } void main() { f(); }",
+  "sources": [
+   "precision mediump float;void f(void) { } void main() { f(); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(void a) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(void a) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : illegal use of type 'void'"
+ },
+ {
+  "rule": "f void f(float) { } void main() { f(1.); }",
+  "sources": [
+   "precision mediump float;void f(float) { } void main() { f(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(float a[2]) { } void main() { float a[2]; f(a); }",
+  "sources": [
+   "precision mediump float;void f(float a[2]) { } void main() { float a[2]; f(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(float a[2]) { } void main() { float a[3]; f(a); }",
+  "sources": [
+   "precision mediump float;void f(float a[2]) { } void main() { float a[3]; f(a); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void f(float a[]) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(float a[]) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : implicitly sized array supported in GLSL ES 3.00 and above only\nERROR: 0:1: 'a' : function parameter array must specify a size"
+ },
+ {
+  "rule": "f void f(const float a) { a = 1.; } void main() { }",
+  "sources": [
+   "precision mediump float;void f(const float a) { a = 1.; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a const \"a\")"
+ },
+ {
+  "rule": "f void f(const in float a) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(const in float a) { } void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(const out float a) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(const out float a) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'out' : invalid parameter qualifier"
+ },
+ {
+  "rule": "f void f(out float a) { a = 1.; } void main() { f(1.); }",
+  "sources": [
+   "precision mediump float;void f(out float a) { a = 1.; } void main() { f(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a const)\nERROR: 0:1: 'f' : Constant value cannot be passed for 'out' or 'inout' parameters."
+ },
+ {
+  "rule": "f void f(out float a) { a = 1.; } uniform float u; void main() { f(u); }",
+  "sources": [
+   "precision mediump float;void f(out float a) { a = 1.; } uniform float u; void main() { f(u); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' : l-value required (can't modify a uniform \"u\")\nERROR: 0:1: 'f' : Constant value cannot be passed for 'out' or 'inout' parameters."
+ },
+ {
+  "rule": "f void f(out float a) { a = 1.; } void main() { vec2 v; f(v.x); }",
+  "sources": [
+   "precision mediump float;void f(out float a) { a = 1.; } void main() { vec2 v; f(v.x); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(out vec2 a) { a = vec2(1.); } void main() { vec2 v; f(v.xx); }",
+  "sources": [
+   "precision mediump float;void f(out vec2 a) { a = vec2(1.); } void main() { vec2 v; f(v.xx); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'assign' :  l-value of swizzle cannot have duplicate components\nERROR: 0:1: 'f' : Constant value cannot be passed for 'out' or 'inout' parameters."
+ },
+ {
+  "rule": "f void f(sampler2D s) { } uniform sampler2D t; void main() { f(t); }",
+  "sources": [
+   "precision mediump float;void f(sampler2D s) { } uniform sampler2D t; void main() { f(t); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f(out sampler2D s) { } void main() { }",
+  "sources": [
+   "precision mediump float;void f(out sampler2D s) { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2D' : opaque types cannot be output parameters"
+ },
+ {
+  "rule": "f sampler2D f() { } void main() { }",
+  "sources": [
+   "precision mediump float;sampler2D f() { } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2D' : sampler2Ds can't be function return values\nERROR: 0:1: 'f' : Function does not return a value"
+ },
+ {
+  "rule": "f sampler2D s; void main() { }",
+  "sources": [
+   "precision mediump float;sampler2D s; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2D' : sampler2Ds must be uniform"
+ },
+ {
+  "rule": "f void main() { sampler2D s; }",
+  "sources": [
+   "precision mediump float;void main() { sampler2D s; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2D' : sampler2Ds must be uniform"
+ },
+ {
+  "rule": "f uniform sampler2D s; void main() { sampler2D t = s; }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s; void main() { sampler2D t = s; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sampler2D' : sampler2Ds must be uniform\nERROR: 0:1: '=' : Invalid operation for variables with an opaque type\nERROR: 0:1: '=' : cannot convert from 'uniform lowp sampler2D' to 'lowp sampler2D'"
+ },
+ {
+  "rule": "f uniform sampler2D s, t; void main() { bool b = s == t; }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s, t; void main() { bool b = s == t; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '==' : Invalid operation for variables with an opaque type\nERROR: 0:1: '==' : wrong operand types - no operation '==' exists that takes a left-hand operand of type 'uniform lowp sampler2D' and a right operand of type 'uniform lowp sampler2D' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "f uniform sampler2D s; void main() { s; }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s; void main() { s; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float[2] f() { float a[2]; return a; } void main() { }",
+  "sources": [
+   "precision mediump float;float[2] f() { float a[2]; return a; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'first-class array' : not supported\nERROR: 0:1: 'return' : function return is not matching type:"
+ },
+ {
+  "rule": "F float[2] f() { float a[2]; return a; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float[2] f() { float a[2]; return a; } void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f() { } void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f() { } void main() { f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : Function does not return a value"
+ },
+ {
+  "rule": "f float f() { return 1; } void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f() { return 1; } void main() { f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'return' : function return is not matching type:"
+ },
+ {
+  "rule": "f float f() { return; } void main() { }",
+  "sources": [
+   "precision mediump float;float f() { return; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'return' : non-void function must return a value\nERROR: 0:1: 'f' : Function does not return a value"
+ },
+ {
+  "rule": "f void f() { return 1.; } void main() { }",
+  "sources": [
+   "precision mediump float;void f() { return 1.; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'return' : void function cannot return a value"
+ },
+ {
+  "rule": "f void f() { return; } void main() { }",
+  "sources": [
+   "precision mediump float;void f() { return; } void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f(float a) { if (a > 0.) return 1.; } void main() { f(1.); }",
+  "sources": [
+   "precision mediump float;float f(float a) { if (a > 0.) return 1.; } void main() { f(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f(); void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f(); void main() { f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: Function f() called by main() is undefined"
+ },
+ {
+  "rule": "f float f(); float f() { return 1.; } void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f(); float f() { return 1.; } void main() { f(); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f(); float f(); float f() { return 1.; } void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f(); float f(); float f() { return 1.; } void main() { f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'function' : duplicate function prototype declarations are not allowed"
+ },
+ {
+  "rule": "F float f(); float f(); float f() { return 1.; } void main() { f(); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float f(); float f(); float f() { return 1.; } void main() { f(); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f(); int f() { return 1; } void main() { f(); }",
+  "sources": [
+   "precision mediump float;float f(); int f() { return 1; } void main() { f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'int' : function must have the same return type in all of its declarations\nERROR: 0:1: 'return' : function return is not matching type:"
+ },
+ {
+  "rule": "f float f(in float a); float f(out float a) { return 1.; } void main() { }",
+  "sources": [
+   "precision mediump float;float f(in float a); float f(out float a) { return 1.; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'out' : function must have the same parameter qualifiers in all of its declarations"
+ },
+ {
+  "rule": "f float f() { return 1.; } float f() { return 2.; } void main() { }",
+  "sources": [
+   "precision mediump float;float f() { return 1.; } float f() { return 2.; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : function already has a body"
+ },
+ {
+  "rule": "f float f(float a) { return a; } float f(int a) { return 2.; } void main() { f(1); f(1.); }",
+  "sources": [
+   "precision mediump float;float f(float a) { return a; } float f(int a) { return 2.; } void main() { f(1); f(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f float f(float a) { return a; } void main() { f(1); }",
+  "sources": [
+   "precision mediump float;float f(float a) { return a; } void main() { f(1); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void f() { f(); } void main() { }",
+  "sources": [
+   "precision mediump float;void f() { f(); } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: Recursive function call in the following call chain: f"
+ },
+ {
+  "rule": "f void g(); void f() { g(); } void g() { f(); } void main() { }",
+  "sources": [
+   "precision mediump float;void g(); void f() { g(); } void g() { f(); } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: Recursive function call in the following call chain: f <- g <- f"
+ },
+ {
+  "rule": "f void f() { main(); } void main() { }",
+  "sources": [
+   "precision mediump float;void f() { main(); } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'main' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void main() { f(); } void f() { }",
+  "sources": [
+   "precision mediump float;void main() { f(); } void f() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void main() { void f(); }",
+  "sources": [
+   "precision mediump float;void main() { void f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'function' : local function prototype declarations are not allowed"
+ },
+ {
+  "rule": "f void main() { void f() { } }",
+  "sources": [
+   "precision mediump float;void main() { void f() { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '{' : syntax error"
+ },
+ {
+  "rule": "f float sin(float a) { return a; } void main() { gl_FragColor = vec4(sin(1.)); }",
+  "sources": [
+   "precision mediump float;float sin(float a) { return a; } void main() { gl_FragColor = vec4(sin(1.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'sin' : built-in functions cannot be redefined"
+ },
+ {
+  "rule": "f float sin(int a) { return 1.; } void main() { gl_FragColor = vec4(sin(1)); }",
+  "sources": [
+   "precision mediump float;float sin(int a) { return 1.; } void main() { gl_FragColor = vec4(sin(1)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F float sin(float a) { return a; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float sin(float a) { return a; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'sin' : Name of a built-in function cannot be redeclared as function"
+ },
+ {
+  "rule": "F float sin(int a) { return 1.; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float sin(int a) { return 1.; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'sin' : Name of a built-in function cannot be redeclared as function"
+ },
+ {
+  "rule": "f float sin; void main() { }",
+  "sources": [
+   "precision mediump float;float sin; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F float sin; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;float sin; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float sin = sin(1.); }",
+  "sources": [
+   "precision mediump float;void main() { float sin = sin(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main(void) { }",
+  "sources": [
+   "precision mediump float;void main(void) { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main(float a) { }",
+  "sources": [
+   "precision mediump float;void main(float a) { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'main' : function cannot take any parameter(s)"
+ },
+ {
+  "rule": "f int main() { return 1; }",
+  "sources": [
+   "precision mediump float;int main() { return 1; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'int' : main function cannot return a value"
+ },
+ {
+  "rule": "f float a;",
+  "sources": [
+   "precision mediump float;float a;"
+  ],
+  "ok": false,
+  "log": "ERROR: -1:-1: '' : Missing main()"
+ },
+ {
+  "rule": "f",
+  "sources": [
+   "precision mediump float;"
+  ],
+  "ok": false,
+  "log": "ERROR: -1:-1: '' : Missing main()"
+ },
+ {
+  "rule": "f void main() { if (1) { } }",
+  "sources": [
+   "precision mediump float;void main() { if (1) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : boolean expression expected\nERROR: 0:1: '' : boolean expression expected"
+ },
+ {
+  "rule": "f void main() { if (true) float a = 1.; a; }",
+  "sources": [
+   "precision mediump float;void main() { if (true) float a = 1.; a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : undeclared identifier"
+ },
+ {
+  "rule": "f void main() { if (true) { } else { } }",
+  "sources": [
+   "precision mediump float;void main() { if (true) { } else { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { if (vec2(1.) == vec2(1.)) discard; }",
+  "sources": [
+   "precision mediump float;void main() { if (vec2(1.) == vec2(1.)) discard; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v void main() { discard; }",
+  "sources": [
+   "void main() { discard; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'discard' : discard supported in fragment shaders only"
+ },
+ {
+  "rule": "f void main() { break; }",
+  "sources": [
+   "precision mediump float;void main() { break; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : break statement only allowed in loops and switch statements"
+ },
+ {
+  "rule": "f void main() { continue; }",
+  "sources": [
+   "precision mediump float;void main() { continue; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : continue statement only allowed in loops"
+ },
+ {
+  "rule": "f void main() { switch (1) { case 1: break; } }",
+  "sources": [
+   "precision mediump float;void main() { switch (1) { case 1: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'switch' : Illegal use of reserved word\nERROR: 0:1: 'switch' : syntax error"
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: break; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'switch' : no statement between the last case label and the end of the switch statement"
+ },
+ {
+  "rule": "F void main() { switch (1) { } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { switch (1.) { case 1.: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1.) { case 1.: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'case' : case label must be a scalar integer\nERROR: 0:2: 'switch' : statement before the first label\nERROR: 0:2: 'switch' : init-expression in a switch statement must be a scalar integer"
+ },
+ {
+  "rule": "F void main() { switch (1) { float a; case 1: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { float a; case 1: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'switch' : statement before the first label"
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: case 1: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: case 1: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'case' : duplicate case label"
+ },
+ {
+  "rule": "F void main() { switch (1) { default: default: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { default: default: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'default' : duplicate case label"
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1u: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1u: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'case' : case label type does not match switch init-expression type"
+ },
+ {
+  "rule": "F void main() { switch (1u) { case 1u: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1u) { case 1u: break; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform int n; void main() { switch (1) { case n: break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform int n; void main() { switch (1) { case n: break; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '' : constant expression required\nERROR: 0:2: 'case' : case label must be constant\nERROR: 0:2: 'switch' : statement before the first label"
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: continue; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: continue; } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '' : continue statement only allowed in loops"
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: { break; } default: { } } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: { break; } default: { } } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { switch (1) { case 1: { case 2: break; } } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { switch (1) { case 1: { case 2: break; } } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'case' : case and default labels need to be inside switch statements"
+ },
+ {
+  "rule": "F void main() { while (true) { break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { while (true) { break; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { while (bool b = true) { break; } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { while (bool b = true) { break; } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { int i = 0; do { i++; } while (i < 4); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { int i = 0; do { i++; } while (i < 4); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { do int i = 0; while (false); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { do int i = 0; while (false); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { for (int i = 0, j = 2; i < j; i++, j--) { } }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { for (int i = 0, j = 2; i < j; i++, j--) { } }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform sampler2D s[2]; uniform int n; void main() { c = texture(s[n], vec2(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform sampler2D s[2]; uniform int n; void main() { c = texture(s[n], vec2(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '[' : array index for samplers must be constant integral expressions"
+ },
+ {
+  "rule": "F uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) c += texture(s[i], vec2(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform sampler2D s[2]; void main() { for (int i = 0; i < 2; i++) c += texture(s[i], vec2(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '[' : array index for samplers must be constant integral expressions"
+ },
+ {
+  "rule": "F uniform sampler2D s[2]; const int k = 1; void main() { c = texture(s[k], vec2(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform sampler2D s[2]; const int k = 1; void main() { c = texture(s[k], vec2(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'sampler3D' : No precision specified"
+ },
+ {
+  "rule": "F precision mediump sampler3D; uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;precision mediump sampler3D; uniform sampler3D s; void main() { c = texture(s, vec3(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform mediump sampler3D s; void main() { c = texture(s, vec3(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform mediump sampler3D s; void main() { c = texture(s, vec3(0.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform mediump sampler2D s; void main() { c = texture2D(s, vec2(0.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform mediump sampler2D s; void main() { c = texture2D(s, vec2(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'texture2D' : no matching overloaded function found\nERROR: 0:2: '=' : dimension mismatch\nERROR: 0:2: 'assign' : cannot convert from 'const mediump float' to 'out mediump 4-component vector of float'"
+ },
+ {
+  "rule": "F uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 7)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 7)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 8)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform mediump sampler2D s; void main() { c = textureOffset(s, vec2(0.), ivec2(1, 8)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '8' : Texture offset value out of valid range"
+ },
+ {
+  "rule": "F uniform mediump sampler2D s; uniform ivec2 o; void main() { c = textureOffset(s, vec2(0.), o); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform mediump sampler2D s; uniform ivec2 o; void main() { c = textureOffset(s, vec2(0.), o); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'textureOffset' : Texture offset must be a constant expression"
+ },
+ {
+  "rule": "F varying float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;varying float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'varying' : Illegal use of reserved word"
+ },
+ {
+  "rule": "F attribute float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;attribute float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'attribute' : Illegal use of reserved word"
+ },
+ {
+  "rule": "F void main() { gl_FragColor = vec4(1.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { gl_FragColor = vec4(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'gl_FragColor' : undeclared identifier\nERROR: 0:2: 'assign' : l-value required (can't modify a const)\nERROR: 0:2: '=' : dimension mismatch\nERROR: 0:2: 'assign' : cannot convert from 'const 4-component vector of float' to 'const highp float'"
+ },
+ {
+  "rule": "F void main() { gl_FragDepth = 1.; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { gl_FragDepth = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { gl_FragDepth = vec2(1.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { gl_FragDepth = vec2(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : dimension mismatch\nERROR: 0:2: 'assign' : cannot convert from 'const 2-component vector of float' to 'FragDepth highp float'"
+ },
+ {
+  "rule": "F in int a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in int a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : must use 'flat' interpolation here"
+ },
+ {
+  "rule": "F flat in int a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;flat in int a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F flat in float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;flat in float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F in vec4 a[2]; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in vec4 a[2]; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F struct S { float a; }; in S s; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { float a; }; in S s; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F struct S { int a; }; in S s; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { int a; }; in S s; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : must use 'flat' interpolation here"
+ },
+ {
+  "rule": "F struct S { int a; }; flat in S s; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { int a; }; flat in S s; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F in bool a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in bool a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : cannot be bool"
+ },
+ {
+  "rule": "F centroid in float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;centroid in float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F smooth in float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;smooth in float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F smooth centroid in float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;smooth centroid in float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F centroid flat in int a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;centroid flat in int a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'qualifier sequence' : Storage qualifiers have to be after interpolation qualifiers."
+ },
+ {
+  "rule": "F in centroid float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in centroid float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'centroid' : invalid qualifier combination"
+ },
+ {
+  "rule": "F in float a; void main() { a = 1.; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'assign' : l-value required (can't modify an input \"a\")"
+ },
+ {
+  "rule": "F layout(location = 0) out vec4 d; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(location = 0) out vec4 d; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'c' : when EXT_blend_func_extended extension is not enabled, must explicitly specify all locations when using multiple fragment outputs"
+ },
+ {
+  "rule": "F layout(location = 1) out vec4 d; layout(location = 0) out vec4 e; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(location = 1) out vec4 d; layout(location = 0) out vec4 e; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'c' : when EXT_blend_func_extended extension is not enabled, must explicitly specify all locations when using multiple fragment outputs"
+ },
+ {
+  "rule": "F out int d; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;out int d; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'c' : when EXT_blend_func_extended extension is not enabled, must explicitly specify all locations when using multiple fragment outputs\nERROR: 0:2: 'd' : when EXT_blend_func_extended extension is not enabled, must explicitly specify all locations when using multiple fragment outputs"
+ },
+ {
+  "rule": "F out mat2 d; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;out mat2 d; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'out' : cannot be matrix"
+ },
+ {
+  "rule": "F out bool d; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;out bool d; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'out' : cannot be bool"
+ },
+ {
+  "rule": "F uniform B { float a; }; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform B { float a; } b; void main() { c = vec4(b.a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } b; void main() { c = vec4(b.a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform B { float a; } b[2]; void main() { c = vec4(b[1].a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } b[2]; void main() { c = vec4(b[1].a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F uniform B { float a; } b[2]; uniform int n; void main() { c = vec4(b[n].a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } b[2]; uniform int n; void main() { c = vec4(b[n].a); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '[' : array indexes for uniform block arrays must be constant integral expressions"
+ },
+ {
+  "rule": "F uniform B { float a; } b; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } b; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : undeclared identifier"
+ },
+ {
+  "rule": "F uniform B { float a; }; float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : redefinition"
+ },
+ {
+  "rule": "F uniform B { float a; }; void main() { a = 1.; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'assign' : l-value required (can't modify a uniform \"a\")"
+ },
+ {
+  "rule": "F uniform B { sampler2D a; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { sampler2D a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'B' : Opaque types are not allowed in interface blocks"
+ },
+ {
+  "rule": "F uniform B { }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '}' : syntax error"
+ },
+ {
+  "rule": "F uniform B { float a; }; uniform B { float b; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; uniform B { float b; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'B' : redefinition of an interface block name"
+ },
+ {
+  "rule": "F layout(std140) uniform B { mat3 a; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(std140) uniform B { mat3 a; }; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F layout(std140, row_major) uniform B { mat3 a; layout(column_major) mat3 b; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(std140, row_major) uniform B { mat3 a; layout(column_major) mat3 b; }; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F layout(std430) uniform B { mat3 a; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(std430) uniform B { mat3 a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'std430' : invalid layout qualifier: not supported\nERROR: 0:2: 'std430' : The std430 layout is supported only for shader storage blocks."
+ },
+ {
+  "rule": "F layout(std140) uniform; uniform B { mat3 a; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(std140) uniform; uniform B { mat3 a; }; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F layout(std140) uniform float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(std140) uniform float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'std140' : layout qualifier only valid for interface blocks"
+ },
+ {
+  "rule": "F layout(location = 1) uniform float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(location = 1) uniform float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'location' : invalid layout qualifier: only valid on program inputs and outputs"
+ },
+ {
+  "rule": "F layout(foo) uniform B { float a; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;layout(foo) uniform B { float a; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'foo' : invalid layout qualifier"
+ },
+ {
+  "rule": "F uniform B { float a[]; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a[]; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : array members of interface blocks must specify a size"
+ },
+ {
+  "rule": "F uniform B { struct S { float a; } s; }; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { struct S { float a; } s; }; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'struct' : Embedded struct definitions are not allowed"
+ },
+ {
+  "rule": "F uniform uint a; void main() { uint b = a << 1; b = a >> 1u; b ^= 1u; b = ~b; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform uint a; void main() { uint b = a << 1; b = a >> 1u; b ^= 1u; b = ~b; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { uint a = 1; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { uint a = 1; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : cannot convert from 'const int' to 'mediump uint'"
+ },
+ {
+  "rule": "F void main() { int a = 1u; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { int a = 1u; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : cannot convert from 'const uint' to 'mediump int'"
+ },
+ {
+  "rule": "F void main() { int a = 5 % 3; ivec2 b = ivec2(3) % 2; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { int a = 5 % 3; ivec2 b = ivec2(3) % 2; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a = 5. % 3.; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a = 5. % 3.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '%' : wrong operand types - no operation '%' exists that takes a left-hand operand of type 'const float' and a right operand of type 'const float' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "F void main() { int a = 1 << 1u; uint b = 1u << 1; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { int a = 1 << 1u; uint b = 1u << 1; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { ivec2 a = 1 << ivec2(1); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { ivec2 a = 1 << ivec2(1); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '<<' : wrong operand types - no operation '<<' exists that takes a left-hand operand of type 'const int' and a right operand of type 'const 2-component vector of int' (or there is no acceptable conversion)\nERROR: 0:2: '=' : dimension mismatch\nERROR: 0:2: '=' : cannot convert from 'const int' to 'mediump 2-component vector of int'"
+ },
+ {
+  "rule": "F void main() { ivec2 a = ivec2(1) << 1; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { ivec2 a = ivec2(1) << 1; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { bool a = true & false; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { bool a = true & false; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '&' : wrong operand types - no operation '&' exists that takes a left-hand operand of type 'const bool' and a right operand of type 'const bool' (or there is no acceptable conversion)"
+ },
+ {
+  "rule": "F void main() { mat2x3 a = mat2x3(1.); mat3x2 b = transpose(a); mat2 d = b * a; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { mat2x3 a = mat2x3(1.); mat3x2 b = transpose(a); mat2 d = b * a; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { mat2x3 a = mat2x3(1.); mat2 d = a * a; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { mat2x3 a = mat2x3(1.); mat2 d = a * a; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '*' : wrong operand types - no operation '*' exists that takes a left-hand operand of type 'mediump 2X3 matrix of float' and a right operand of type 'mediump 2X3 matrix of float' (or there is no acceptable conversion)\nERROR: 0:2: '=' : dimension mismatch\nERROR: 0:2: '=' : cannot convert from 'mediump 2X3 matrix of float' to 'mediump 2X2 matrix of float'"
+ },
+ {
+  "rule": "F void main() { mat3 a = outerProduct(vec3(1.), vec3(1.)); float d = determinant(a); a = inverse(a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { mat3 a = outerProduct(vec3(1.), vec3(1.)); float d = determinant(a); a = inverse(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F const float a = determinant(mat2(1.)); void main() { float b[int(a)]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;const float a = determinant(mat2(1.)); void main() { float b[int(a)]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a = floatBitsToInt(1.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a = floatBitsToInt(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: '=' : cannot convert from 'const highp int' to 'mediump float'"
+ },
+ {
+  "rule": "F void main() { vec4 a = unpackHalf2x16(1u).xyxy; uint b = packSnorm2x16(vec2(1.)); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { vec4 a = unpackHalf2x16(1u).xyxy; uint b = packSnorm2x16(vec2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F const int a = int(sin(0.)) + 1; void main() { float b[a]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;const int a = int(sin(0.)) + 1; void main() { float b[a]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F const int[2] a = int[2](1, 2); void main() { float b[a[1]]; }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;const int[2] a = int[2](1, 2); void main() { float b[a[1]]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f const int a = int(max(1., 2.)); void main() { float b[a]; }",
+  "sources": [
+   "precision mediump float;const int a = int(max(1., 2.)); void main() { float b[a]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f const vec2 a = vec2(1., 2.); void main() { float b[int(a.y)]; }",
+  "sources": [
+   "precision mediump float;const vec2 a = vec2(1., 2.); void main() { float b[int(a.y)]; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F void main() { float a = modf(1.5, a); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { float a = modf(1.5, a); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'a' : undeclared identifier\nERROR: 0:2: 'assign' : l-value required (can't modify a const)\nERROR: 0:2: 'modf' : Constant value cannot be passed for 'out' or 'inout' parameters."
+ },
+ {
+  "rule": "F void main() { bool a = isnan(1.); }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { bool a = isnan(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { bool a = isnan(1.); }",
+  "sources": [
+   "precision mediump float;void main() { bool a = isnan(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'isnan' : no matching overloaded function found\nERROR: 0:1: '=' : cannot convert from 'const mediump float' to 'bool'"
+ },
+ {
+  "rule": "f void main() { float a = round(1.); }",
+  "sources": [
+   "precision mediump float;void main() { float a = round(1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'round' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void main() { float a = mod(1, 2); }",
+  "sources": [
+   "precision mediump float;void main() { float a = mod(1, 2); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'mod' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void main() { float a = max(1., 2); }",
+  "sources": [
+   "precision mediump float;void main() { float a = max(1., 2); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'max' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void main() { vec2 a = max(vec2(1.), 2.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = max(vec2(1.), 2.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec2 a = max(2., vec2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = max(2., vec2(1.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'max' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: '=' : cannot convert from 'const mediump float' to 'mediump 2-component vector of float'"
+ },
+ {
+  "rule": "f void main() { vec2 a = step(2., vec2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = step(2., vec2(1.)); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec2 a = foo(2.); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = foo(2.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: '=' : cannot convert from 'const mediump float' to 'mediump 2-component vector of float'"
+ },
+ {
+  "rule": "f void main() { vec2 a = undefined; }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = undefined; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'undefined' : undeclared identifier\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: '=' : cannot convert from 'const highp float' to 'mediump 2-component vector of float'"
+ },
+ {
+  "rule": "f void main() { vec2 a = cross(vec2(1.), vec2(1.)); }",
+  "sources": [
+   "precision mediump float;void main() { vec2 a = cross(vec2(1.), vec2(1.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'cross' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: '=' : cannot convert from 'const mediump float' to 'mediump 2-component vector of float'"
+ },
+ {
+  "rule": "f void main() { gl_FragColor = texture2DLod(foo, vec2(0.), 1.); }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragColor = texture2DLod(foo, vec2(0.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : undeclared identifier\nERROR: 0:1: 'texture2DLod' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const mediump float' to 'FragColor mediump 4-component vector of float'"
+ },
+ {
+  "rule": "f uniform sampler2D s; void main() { gl_FragColor = texture2DLod(s, vec2(0.), 1.); }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s; void main() { gl_FragColor = texture2DLod(s, vec2(0.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'texture2DLod' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const mediump float' to 'FragColor mediump 4-component vector of float'"
+ },
+ {
+  "rule": "f uniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }",
+  "sources": [
+   "precision mediump float;uniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'GL_EXT_shader_texture_lod' : extension is disabled"
+ },
+ {
+  "rule": "f #extension GL_EXT_shader_texture_lod : enable\\nuniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }",
+  "sources": [
+   "#extension GL_EXT_shader_texture_lod : enable\nprecision mediump float;uniform sampler2D s; void main() { gl_FragColor = texture2DLodEXT(s, vec2(0.), 1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v uniform sampler2D s; void main() { gl_Position = texture2DLod(s, vec2(0.), 1.); }",
+  "sources": [
+   "uniform sampler2D s; void main() { gl_Position = texture2DLod(s, vec2(0.), 1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v uniform sampler2D s; void main() { gl_Position = texture2D(s, vec2(0.), 1.); }",
+  "sources": [
+   "uniform sampler2D s; void main() { gl_Position = texture2D(s, vec2(0.), 1.); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'texture2D' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const mediump float' to 'out highp 4-component vector of float'"
+ },
+ {
+  "rule": "f uniform samplerCube s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }",
+  "sources": [
+   "precision mediump float;uniform samplerCube s; void main() { gl_FragColor = texture2D(s, vec2(0.)); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'texture2D' : no matching overloaded function found\nERROR: 0:1: '=' : dimension mismatch\nERROR: 0:1: 'assign' : cannot convert from 'const mediump float' to 'FragColor mediump 4-component vector of float'"
+ },
+ {
+  "rule": "f #extension GL_EXT_frag_depth : enable\\nvoid main() { gl_FragDepthEXT = 1.; }",
+  "sources": [
+   "#extension GL_EXT_frag_depth : enable\nprecision mediump float;void main() { gl_FragDepthEXT = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { gl_FragDepthEXT = 1.; }",
+  "sources": [
+   "precision mediump float;void main() { gl_FragDepthEXT = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'GL_EXT_frag_depth' : extension is disabled"
+ },
+ {
+  "rule": "f #extension GL_EXT_draw_buffers : enable\\nvoid main() { gl_FragData[1] = vec4(1.); }",
+  "sources": [
+   "#extension GL_EXT_draw_buffers : enable\nprecision mediump float;void main() { gl_FragData[1] = vec4(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #extension GL_EXT_draw_buffers : enable\\nvoid main() { for (int i = 0; i < gl_MaxDrawBuffers; i++) gl_FragData[i] = vec4(1.); }",
+  "sources": [
+   "#extension GL_EXT_draw_buffers : enable\nprecision mediump float;void main() { for (int i = 0; i < gl_MaxDrawBuffers; i++) gl_FragData[i] = vec4(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }",
+  "sources": [
+   "precision mediump float;invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f invariant gl_FrontFacing; void main() { }",
+  "sources": [
+   "precision mediump float;invariant gl_FrontFacing; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "f invariant gl_PointCoord; void main() { }",
+  "sources": [
+   "precision mediump float;invariant gl_PointCoord; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f invariant gl_FragColor; void main() { }",
+  "sources": [
+   "precision mediump float;invariant gl_FragColor; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f invariant varying vec4 a; void main() { }",
+  "sources": [
+   "precision mediump float;invariant varying vec4 a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f varying vec4 a; invariant a; void main() { }",
+  "sources": [
+   "precision mediump float;varying vec4 a; invariant a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f varying invariant vec4 a; void main() { }",
+  "sources": [
+   "precision mediump float;varying invariant vec4 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'qualifier sequence' : The invariant qualifier has to be first in the expression."
+ },
+ {
+  "rule": "v invariant gl_Position; void main() { }",
+  "sources": [
+   "invariant gl_Position; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v invariant gl_PointSize; void main() { }",
+  "sources": [
+   "invariant gl_PointSize; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "v invariant foo; void main() { }",
+  "sources": [
+   "invariant foo; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'foo' : undeclared identifier declared as invariant or precise"
+ },
+ {
+  "rule": "v uniform float a; invariant a; void main() { }",
+  "sources": [
+   "uniform float a; invariant a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "v float a; invariant a; void main() { }",
+  "sources": [
+   "float a; invariant a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "v invariant uniform float a; void main() { }",
+  "sources": [
+   "invariant uniform float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "v void main() { invariant gl_Position; }",
+  "sources": [
+   "void main() { invariant gl_Position; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'invariant' : only allowed at global scope\nERROR: 0:1: 'invariant varying' : only allowed at global scope"
+ },
+ {
+  "rule": "v #pragma STDGL invariant(all)\\nvarying vec4 v; void main() { }",
+  "sources": [
+   "#pragma STDGL invariant(all)\nvarying vec4 v; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f #pragma STDGL invariant(all)\\nvarying vec4 v; void main() { }",
+  "sources": [
+   "#pragma STDGL invariant(all)\nprecision mediump float;varying vec4 v; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F #pragma STDGL invariant(all)\\nvoid main() { }",
+  "sources": [
+   "#version 300 es\n#pragma STDGL invariant(all)\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'invariant' : #pragma STDGL invariant(all) can not be used in fragment shader"
+ },
+ {
+  "rule": "F invariant in vec4 a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;invariant in vec4 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "F in vec4 a; invariant a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in vec4 a; invariant a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'invariant' : Cannot be qualified as invariant."
+ },
+ {
+  "rule": "V out vec4 a; invariant a; void main() { }",
+  "sources": [
+   "#version 300 es\nout vec4 a; invariant a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V invariant out vec4 a; void main() { }",
+  "sources": [
+   "#version 300 es\ninvariant out vec4 a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V invariant centroid out vec4 a; void main() { }",
+  "sources": [
+   "#version 300 es\ninvariant centroid out vec4 a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; }",
+  "sources": [
+   "#version 300 es\nlayout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V layout(location = 1) out vec4 a; void main() { }",
+  "sources": [
+   "#version 300 es\nlayout(location = 1) out vec4 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'location' : invalid layout qualifier: only valid on program inputs and outputs"
+ },
+ {
+  "rule": "V in vec4 a[2]; void main() { }",
+  "sources": [
+   "#version 300 es\nin vec4 a[2]; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : cannot declare arrays of this qualifier"
+ },
+ {
+  "rule": "V in bool a; void main() { }",
+  "sources": [
+   "#version 300 es\nin bool a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : cannot be bool"
+ },
+ {
+  "rule": "V struct S { float a; }; in S a; void main() { }",
+  "sources": [
+   "#version 300 es\nstruct S { float a; }; in S a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : cannot be used with a structure"
+ },
+ {
+  "rule": "V flat in vec4 a; void main() { }",
+  "sources": [
+   "#version 300 es\nflat in vec4 a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'in' : invalid qualifier combination\nERROR: 0:2: 'flat' : qualifier can only be used with in and out variables"
+ },
+ {
+  "rule": "V out int a; void main() { }",
+  "sources": [
+   "#version 300 es\nout int a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'out' : must use 'flat' interpolation here"
+ },
+ {
+  "rule": "V flat out int a; void main() { }",
+  "sources": [
+   "#version 300 es\nflat out int a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V void main() { gl_Position = vec4(gl_VertexID, gl_InstanceID, 0, 1); }",
+  "sources": [
+   "#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID, gl_InstanceID, 0, 1); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "V void main() { gl_VertexID = 1; }",
+  "sources": [
+   "#version 300 es\nvoid main() { gl_VertexID = 1; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'assign' : l-value required (can't modify gl_VertexID \"gl_VertexID\")"
+ },
+ {
+  "rule": "V in vec4 a; void main() { a.x = 1.; }",
+  "sources": [
+   "#version 300 es\nin vec4 a; void main() { a.x = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'assign' : l-value required (can't modify an input \"a\")"
+ },
+ {
+  "rule": "V out vec4 a; void main() { a.x = 1.; }",
+  "sources": [
+   "#version 300 es\nout vec4 a; void main() { a.x = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f precision highp float; float a; void main() { }",
+  "sources": [
+   "precision mediump float;precision highp float; float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f uniform highp vec4 a; void main() { gl_FragColor = a; }",
+  "sources": [
+   "precision mediump float;uniform highp vec4 a; void main() { gl_FragColor = a; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { int a = gl_MaxDrawBuffers + gl_MaxVertexAttribs; }",
+  "sources": [
+   "precision mediump float;void main() { int a = gl_MaxDrawBuffers + gl_MaxVertexAttribs; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { int a = gl_MaxVertexOutputVectors; }",
+  "sources": [
+   "precision mediump float;void main() { int a = gl_MaxVertexOutputVectors; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'gl_MaxVertexOutputVectors' : undeclared identifier\nERROR: 0:1: '=' : cannot convert from 'const highp float' to 'mediump int'"
+ },
+ {
+  "rule": "f void main() { ; ; }",
+  "sources": [
+   "precision mediump float;void main() { ; ; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f ; void main() { }",
+  "sources": [
+   "precision mediump float;; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "F ; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { float a = 1. ; b = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1. ; b = 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'b' : undeclared identifier\nERROR: 0:1: 'assign' : l-value required (can't modify a const)"
+ },
+ {
+  "rule": "f void main() { float a = ; }",
+  "sources": [
+   "precision mediump float;void main() { float a = ; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: ';' : syntax error"
+ },
+ {
+  "rule": "f void main() { float a }",
+  "sources": [
+   "precision mediump float;void main() { float a }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '}' : syntax error"
+ },
+ {
+  "rule": "f void main() { return }",
+  "sources": [
+   "precision mediump float;void main() { return }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '}' : syntax error"
+ },
+ {
+  "rule": "f void main() {",
+  "sources": [
+   "precision mediump float;void main() {"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : syntax error"
+ },
+ {
+  "rule": "f void main() } {",
+  "sources": [
+   "precision mediump float;void main() } {"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '}' : syntax error"
+ },
+ {
+  "rule": "f void main() { a.b.c; }",
+  "sources": [
+   "precision mediump float;void main() { a.b.c; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : undeclared identifier\nERROR: 0:1: 'b' :  field selection requires structure or vector on left hand side\nERROR: 0:1: 'c' :  field selection requires structure or vector on left hand side"
+ },
+ {
+  "rule": "f void main() { @ }",
+  "sources": [
+   "precision mediump float;void main() { @ }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '@' : invalid character"
+ },
+ {
+  "rule": "f void main() { \"a\"; }",
+  "sources": [
+   "precision mediump float;void main() { \"a\"; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '\"' : invalid character\nERROR: 0:1: '\"' : invalid character\nERROR: 0:1: 'a' : undeclared identifier"
+ },
+ {
+  "rule": "f void main() { float ä; }",
+  "sources": [
+   "precision mediump float;void main() { float ä; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '?' : syntax error"
+ },
+ {
+  "rule": "f // ä is fine in comments\\nvoid main() { }",
+  "sources": [
+   "precision mediump float;// ä is fine in comments\nvoid main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a = 1. ? 2. : 3.; }",
+  "sources": [
+   "precision mediump float;void main() { float a = 1. ? 2. : 3.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : boolean expression expected\nERROR: 0:1: '' : boolean expression expected"
+ },
+ {
+  "rule": "f void main() { float a = true ? 2. : 3; }",
+  "sources": [
+   "precision mediump float;void main() { float a = true ? 2. : 3; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '?:' : mismatching ternary operator operand types 'const float and 'const int'\nERROR: 0:1: '=' : cannot convert from 'const int' to 'mediump float'"
+ },
+ {
+  "rule": "f void main() { float a = true ? 2. : 3.; }",
+  "sources": [
+   "precision mediump float;void main() { float a = true ? 2. : 3.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { float a[2]; float b[2]; true ? a : b; }",
+  "sources": [
+   "precision mediump float;void main() { float a[2]; float b[2]; true ? a : b; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '?:' : ternary operator is not allowed for arrays in ESSL 1.0 and webgl"
+ },
+ {
+  "rule": "f void main() { true ? f() : g(); }",
+  "sources": [
+   "precision mediump float;void main() { true ? f() : g(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'f' : no matching overloaded function found\nERROR: 0:1: 'g' : no matching overloaded function found"
+ },
+ {
+  "rule": "f void f() { } void main() { true ? f() : f(); }",
+  "sources": [
+   "precision mediump float;void f() { } void main() { true ? f() : f(); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void f() { } void main() { float a = f(); }",
+  "sources": [
+   "precision mediump float;void f() { } void main() { float a = f(); }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '=' : operation with void operands\nERROR: 0:1: '=' : cannot convert from 'void' to 'mediump float'"
+ },
+ {
+  "rule": "f void main() { vec4 v = vec4(1.); v.xy.x = 2.; v.yx = v.xy; v.xy[1] = 3.; }",
+  "sources": [
+   "precision mediump float;void main() { vec4 v = vec4(1.); v.xy.x = 2.; v.yx = v.xy; v.xy[1] = 3.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { vec4 v; v[1.] = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { vec4 v; v[1.] = 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '[]' : integer expression required"
+ },
+ {
+  "rule": "f void main() { float v; v[1] = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { float v; v[1] = 2.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'v' :  left of '[' is not of type array, matrix, or vector \nERROR: 0:1: 'assign' : l-value required (can't modify a const)"
+ },
+ {
+  "rule": "f void main() { mat3 m; m[1].xz = vec2(1.); m[1][2] = 2.; }",
+  "sources": [
+   "precision mediump float;void main() { mat3 m; m[1].xz = vec2(1.); m[1][2] = 2.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { mat3 m; m.x; }",
+  "sources": [
+   "precision mediump float;void main() { mat3 m; m.x; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'x' :  field selection requires structure or vector on left hand side"
+ },
+ {
+  "rule": "f void main() { const float a = 1., b = 2.; gl_FragColor = vec4(a, b, a, b); }",
+  "sources": [
+   "precision mediump float;void main() { const float a = 1., b = 2.; gl_FragColor = vec4(a, b, a, b); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f void main() { int a = 1, a = 2; }",
+  "sources": [
+   "precision mediump float;void main() { int a = 1, a = 2; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'a' : redefinition"
+ },
+ {
+  "rule": "f void main() { float a, b[2], d = 1.; }",
+  "sources": [
+   "precision mediump float;void main() { float a, b[2], d = 1.; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f lowp highp float a; void main() { }",
+  "sources": [
+   "precision mediump float;lowp highp float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'qualifier sequence' : The precision qualifier specified multiple times."
+ },
+ {
+  "rule": "f uniform const float a; void main() { }",
+  "sources": [
+   "precision mediump float;uniform const float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'const' : invalid qualifier combination"
+ },
+ {
+  "rule": "f const uniform float a; void main() { }",
+  "sources": [
+   "precision mediump float;const uniform float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'uniform' : invalid qualifier combination\nERROR: 0:1: 'a' : variables with qualifier 'const' must be initialized"
+ },
+ {
+  "rule": "f void main() { lowp const float a = 1.; }",
+  "sources": [
+   "precision mediump float;void main() { lowp const float a = 1.; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'qualifier sequence' : Precision qualifiers have to be after storage qualifiers."
+ },
+ {
+  "rule": "F lowp const float a = 1.; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;lowp const float a = 1.; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'qualifier sequence' : Precision qualifiers have to be after storage qualifiers."
+ },
+ {
+  "rule": "F in lowp float a; void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;in lowp float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f varying lowp vec2 v; void main() { }",
+  "sources": [
+   "precision mediump float;varying lowp vec2 v; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f lowp varying vec2 v; void main() { }",
+  "sources": [
+   "precision mediump float;lowp varying vec2 v; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'qualifier sequence' : Precision qualifiers have to be after storage qualifiers."
+ },
+ {
+  "rule": "vf varying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "varying float a; void main() { }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "void main() { }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "FRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf void main() { } ~~ varying float a; void main() { }",
+  "sources": [
+   "void main() { }",
+   "precision mediump float;varying float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf varying vec2 a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "varying vec2 a; void main() { }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Types of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf varying vec2 a; void main() { } ~~ varying float a; void main() { }",
+  "sources": [
+   "varying vec2 a; void main() { }",
+   "precision mediump float;varying float a; void main() { }"
+  ],
+  "ok": true,
+  "log": "Types of varying 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf varying highp float a; void main() { } ~~ varying lowp float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "varying highp float a; void main() { }",
+   "precision mediump float;varying lowp float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf invariant varying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "invariant varying float a; void main() { }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Invariances of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf varying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "varying float a; void main() { }",
+   "precision mediump float;invariant varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Invariances of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf invariant varying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "invariant varying float a; void main() { }",
+   "precision mediump float;invariant varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf invariant varying float a; void main() { } ~~ varying float a; void main() { }",
+  "sources": [
+   "invariant varying float a; void main() { }",
+   "precision mediump float;varying float a; void main() { }"
+  ],
+  "ok": true,
+  "log": "Invariances of varying 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf invariant gl_Position; void main() { } ~~ invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }",
+  "sources": [
+   "invariant gl_Position; void main() { }",
+   "precision mediump float;invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }"
+  ],
+  "ok": false,
+  "log": "gl_FragCoord can only be declared invariant if and only if gl_Position is declared invariant."
+ },
+ {
+  "rule": "vf void main() { } ~~ invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }",
+  "sources": [
+   "void main() { }",
+   "precision mediump float;invariant gl_FragCoord; void main() { gl_FragColor = gl_FragCoord; }"
+  ],
+  "ok": false,
+  "log": "gl_FragCoord can only be declared invariant if and only if gl_Position is declared invariant."
+ },
+ {
+  "rule": "vf void main() { } ~~ invariant gl_FragCoord; void main() { }",
+  "sources": [
+   "void main() { }",
+   "precision mediump float;invariant gl_FragCoord; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf invariant gl_Position; void main() { } ~~ void main() { gl_FragColor = gl_FragCoord; }",
+  "sources": [
+   "invariant gl_Position; void main() { }",
+   "precision mediump float;void main() { gl_FragColor = gl_FragCoord; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf void main() { } ~~ invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }",
+  "sources": [
+   "void main() { }",
+   "precision mediump float;invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }"
+  ],
+  "ok": false,
+  "log": "gl_PointCoord can only be declared invariant if and only if gl_PointSize is declared invariant."
+ },
+ {
+  "rule": "vf invariant gl_PointSize; void main() { gl_PointSize = 1.; } ~~ invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }",
+  "sources": [
+   "invariant gl_PointSize; void main() { gl_PointSize = 1.; }",
+   "precision mediump float;invariant gl_PointCoord; void main() { gl_FragColor = gl_PointCoord.xyxy; }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf #pragma STDGL invariant(all)\\nvarying float a; void main() { } ~~ varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "#pragma STDGL invariant(all)\nvarying float a; void main() { }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Invariances of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf #pragma STDGL invariant(all)\\nvarying float a; void main() { } ~~ invariant varying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "#pragma STDGL invariant(all)\nvarying float a; void main() { }",
+   "precision mediump float;invariant varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf #pragma STDGL invariant(all)\\nvarying float a; void main() { } ~~ #pragma STDGL invariant(all)\\nvarying float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "#pragma STDGL invariant(all)\nvarying float a; void main() { }",
+   "#pragma STDGL invariant(all)\nprecision mediump float;varying float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Invariances of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "vf uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "uniform float a; void main() { gl_Position = vec4(a); }",
+   "precision mediump float;uniform float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Precisions of uniform 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf uniform mediump float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "uniform mediump float a; void main() { gl_Position = vec4(a); }",
+   "precision mediump float;uniform float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf uniform float a; void main() { } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "uniform float a; void main() { }",
+   "precision mediump float;uniform float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { }",
+  "sources": [
+   "uniform float a; void main() { gl_Position = vec4(a); }",
+   "precision mediump float;uniform float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf uniform float a; void main() { } ~~ uniform float a; void main() { }",
+  "sources": [
+   "uniform float a; void main() { }",
+   "precision mediump float;uniform float a; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf uniform vec2 a; void main() { } ~~ uniform float a; void main() { }",
+  "sources": [
+   "uniform vec2 a; void main() { }",
+   "precision mediump float;uniform float a; void main() { }"
+  ],
+  "ok": false,
+  "log": "Types of uniform 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf uniform vec2 a; void main() { } ~~ uniform mediump float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "uniform vec2 a; void main() { }",
+   "precision mediump float;uniform mediump float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Types of uniform 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf uniform mediump float a[2]; void main() { } ~~ uniform float a[3]; void main() { gl_FragColor = vec4(a[1]); }",
+  "sources": [
+   "uniform mediump float a[2]; void main() { }",
+   "precision mediump float;uniform float a[3]; void main() { gl_FragColor = vec4(a[1]); }"
+  ],
+  "ok": false,
+  "log": "Array sizes of uniform 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf struct S { float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }",
+  "sources": [
+   "struct S { float a; }; uniform S s; void main() { gl_Position = vec4(s.a); }",
+   "precision mediump float;struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }"
+  ],
+  "ok": false,
+  "log": "Precisions of uniform 's' member 's.a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }",
+  "sources": [
+   "struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); }",
+   "precision mediump float;struct S { float a; }; uniform S s; void main() { gl_FragColor = vec4(s.a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct T { float a; }; uniform T s; void main() { gl_FragColor = vec4(s.a); }",
+  "sources": [
+   "struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); }",
+   "precision mediump float;struct T { float a; }; uniform T s; void main() { gl_FragColor = vec4(s.a); }"
+  ],
+  "ok": false,
+  "log": "Structure names of uniform 's' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }",
+  "sources": [
+   "struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); }",
+   "precision mediump float;struct S { float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }"
+  ],
+  "ok": false,
+  "log": "Field names of uniform 's' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); } ~~ struct S { float a; float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }",
+  "sources": [
+   "struct S { mediump float a; }; uniform S s; void main() { gl_Position = vec4(s.a); }",
+   "precision mediump float;struct S { float a; float b; }; uniform S s; void main() { gl_FragColor = vec4(s.b); }"
+  ],
+  "ok": false,
+  "log": "Field numbers of uniform 's' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "vf uniform float a; void main() { gl_Position = vec4(a); } ~~ varying float a; void main() { gl_FragColor = vec4(1.); }",
+  "sources": [
+   "uniform float a; void main() { gl_Position = vec4(a); }",
+   "precision mediump float;varying float a; void main() { gl_FragColor = vec4(1.); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "vf attribute float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { gl_FragColor = vec4(a); }",
+  "sources": [
+   "attribute float a; void main() { gl_Position = vec4(a); }",
+   "precision mediump float;uniform float a; void main() { gl_FragColor = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nout float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF out float a; void main() { } ~~ in float b; void main() { c = vec4(b); }",
+  "sources": [
+   "#version 300 es\nout float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float b; void main() { c = vec4(b); }"
+  ],
+  "ok": false,
+  "log": "FRAGMENT varying b does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF out float a; void main() { } ~~ in float b; void main() { }",
+  "sources": [
+   "#version 300 es\nout float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float b; void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF out vec2 a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nout vec2 a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Types of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF flat out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nflat out float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Interpolation types of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF centroid out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\ncentroid out float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF out float a; void main() { } ~~ centroid in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nout float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;centroid in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF smooth out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nsmooth out float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF invariant out float a; void main() { } ~~ in float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\ninvariant out float a; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF uniform mediump float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform mediump float a; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform float a; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF uniform float a; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform float a; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform float a; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Precisions of uniform 'a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF uniform B { float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform B { float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Precisions of uniform block 'B' member 'B.a' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float b; }; void main() { c = vec4(b); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float b; }; void main() { c = vec4(b); }"
+  ],
+  "ok": false,
+  "log": "Field names of uniform block 'B' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a, b; }; void main() { c = vec4(b); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a, b; }; void main() { c = vec4(b); }"
+  ],
+  "ok": false,
+  "log": "Field numbers of uniform block 'B' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF uniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); } ~~ uniform B { float a; } y; void main() { c = vec4(y.a); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } y; void main() { c = vec4(y.a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF uniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; } x; void main() { gl_Position = vec4(x.a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Instance name qualifiers of uniform block 'B' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF layout(std140) uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform B { float a; }; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nlayout(std140) uniform B { mediump float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; }; void main() { c = vec4(a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF uniform B { mediump float a; } x[2]; void main() { gl_Position = vec4(x[0].a); } ~~ uniform B { float a; } y[3]; void main() { c = vec4(y[0].a); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; } x[2]; void main() { gl_Position = vec4(x[0].a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform B { float a; } y[3]; void main() { c = vec4(y[0].a); }"
+  ],
+  "ok": false,
+  "log": "Array sizes of uniform block 'B' differ between VERTEX and FRAGMENT shaders."
+ },
+ {
+  "rule": "VF uniform B { mediump float a; }; void main() { gl_Position = vec4(a); } ~~ uniform float a; void main() { c = vec4(a); }",
+  "sources": [
+   "#version 300 es\nuniform B { mediump float a; }; void main() { gl_Position = vec4(a); }",
+   "#version 300 es\nprecision mediump float; out vec4 c;uniform float a; void main() { c = vec4(a); }"
+  ],
+  "ok": false,
+  "log": "Name conflicts between a uniform and a uniform block field: a"
+ },
+ {
+  "rule": "VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct S { float a; vec2 b; }; in S s; void main() { c = vec4(s.a); }",
+  "sources": [
+   "#version 300 es\nstruct S { float a; vec2 b; }; out S s; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { float a; vec2 b; }; in S s; void main() { c = vec4(s.a); }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct S { float a; vec2 d; }; in S s; void main() { c = vec4(s.a); }",
+  "sources": [
+   "#version 300 es\nstruct S { float a; vec2 b; }; out S s; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;struct S { float a; vec2 d; }; in S s; void main() { c = vec4(s.a); }"
+  ],
+  "ok": false,
+  "log": "Field names of varying 's' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying s does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF struct S { float a; vec2 b; }; out S s; void main() { } ~~ struct T { float a; vec2 b; }; in T s; void main() { c = vec4(s.a); }",
+  "sources": [
+   "#version 300 es\nstruct S { float a; vec2 b; }; out S s; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;struct T { float a; vec2 b; }; in T s; void main() { c = vec4(s.a); }"
+  ],
+  "ok": false,
+  "log": "Structure names of varying 's' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying s does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF out float a[2]; void main() { } ~~ in float a[3]; void main() { c = vec4(a[0]); }",
+  "sources": [
+   "#version 300 es\nout float a[2]; void main() { }",
+   "#version 300 es\nprecision mediump float; out vec4 c;in float a[3]; void main() { c = vec4(a[0]); }"
+  ],
+  "ok": false,
+  "log": "Array sizes of varying 'a' differ between VERTEX and FRAGMENT shaders.\nFRAGMENT varying a does not match any VERTEX varying"
+ },
+ {
+  "rule": "VF layout(location = 0) in vec4 a; in mat4 b; void main() { gl_Position = b * a; } ~~ void main() { }",
+  "sources": [
+   "#version 300 es\nlayout(location = 0) in vec4 a; in mat4 b; void main() { gl_Position = b * a; }",
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "VF layout(location = 13) in mat4 b; void main() { gl_Position = b[0]; } ~~ void main() { }",
+  "sources": [
+   "#version 300 es\nlayout(location = 13) in mat4 b; void main() { gl_Position = b[0]; }",
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "Attribute (b) at location 13 is too big to fit"
+ },
+ {
+  "rule": "VF layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; } ~~ void main() { }",
+  "sources": [
+   "#version 300 es\nlayout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a + b; }",
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "Attribute 'b' aliases attribute 'a' at location 1"
+ },
+ {
+  "rule": "VF layout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a; } ~~ void main() { }",
+  "sources": [
+   "#version 300 es\nlayout(location = 1) in vec4 a; layout(location = 1) in vec4 b; void main() { gl_Position = a; }",
+   "#version 300 es\nprecision mediump float; out vec4 c;void main() { }"
+  ],
+  "ok": false,
+  "log": "Attribute 'b' aliases attribute 'a' at location 1"
+ },
+ {
+  "rule": "f int f(struct s { int m; } g) { return g.m; } s a; void main() { }",
+  "sources": [
+   "precision mediump float;int f(struct s { int m; } g) { return g.m; } s a; void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'g' : Function parameter type cannot be a structure definition\nERROR: 0:1: 's' : syntax error"
+ },
+ {
+  "rule": "F int f(struct s { int m; } g) { return g.m; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;int f(struct s { int m; } g) { return g.m; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:2: 'g' : Function parameter type cannot be a structure definition"
+ },
+ {
+  "rule": "f struct s { int m; } f() { s a; return a; } void main() { }",
+  "sources": [
+   "precision mediump float;struct s { int m; } f() { s a; return a; } void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "F struct s { int m; } f() { s a; return a; } void main() { }",
+  "sources": [
+   "#version 300 es\nprecision mediump float; out vec4 c;struct s { int m; } f() { s a; return a; } void main() { }"
+  ],
+  "ok": true,
+  "log": ""
+ },
+ {
+  "rule": "f int f(struct { int m; } g) { return g.m; } void main() { }",
+  "sources": [
+   "precision mediump float;int f(struct { int m; } g) { return g.m; } void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'g' : Function parameter type cannot be a structure definition"
+ },
+ {
+  "rule": "f int f(struct s { int m; }); void main() { }",
+  "sources": [
+   "precision mediump float;int f(struct s { int m; }); void main() { }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: '' : Function parameter type cannot be a structure definition"
+ },
+ {
+  "rule": "f void main() { for (struct s { int m; } a; false; ) { } }",
+  "sources": [
+   "precision mediump float;void main() { for (struct s { int m; } a; false; ) { } }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'for' : Invalid init declaration\nERROR: 0:1: 'for' : Invalid condition\nERROR: 0:1: 'for' : Missing expression"
+ },
+ {
+  "rule": "f void main() { float a = (struct s { float m; }(1.)).m; }",
+  "sources": [
+   "precision mediump float;void main() { float a = (struct s { float m; }(1.)).m; }"
+  ],
+  "ok": false,
+  "log": "ERROR: 0:1: 'structure' : constructor can't be a structure definition"
+ }
+]

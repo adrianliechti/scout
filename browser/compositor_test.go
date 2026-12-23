@@ -584,16 +584,18 @@ func TestCompositorFrameChanges(t *testing.T) {
 	loadHTML(t, p, `<body style="margin:0"><iframe id=f style="display:block;border:0;width:300px;height:150px" srcdoc="<body style='margin:0;height:400px'><div id=d style='width:50px;height:50px;background:blue'></div>"></iframe></body>`)
 	comp := p.NewCompositor(nil)
 	for range 2 {
-		if _, err := comp.Frame(CompositeOptions{Scale: 1}); err != nil {
+		if _, err := comp.Frame(CompositeOptions{Scale: 1, Live: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, change := range []string{
 		`f.contentDocument.getElementById('d').style.background = 'red'`,
 		`f.contentWindow.scrollTo(0, 20)`,
+		`var cv = f.contentDocument.body.appendChild(f.contentDocument.createElement('canvas')), c2 = cv.getContext('2d'); c2.fillRect(0, 0, 9, 9)`,
+		`c2.fillStyle = 'red'; c2.fillRect(0, 0, 9, 9)`,
 	} {
 		eval(t, p, change+`; 0`)
-		g, err := comp.Frame(CompositeOptions{Scale: 1})
+		g, err := comp.Frame(CompositeOptions{Scale: 1, Live: true})
 		if err != nil {
 			t.Fatal(err)
 		}

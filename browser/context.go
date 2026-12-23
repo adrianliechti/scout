@@ -97,6 +97,7 @@ type Context struct {
 	timers    timerQueue
 	timerMap  map[int]*jsTimer
 	rendering rendering // rendering.go
+	gl        glState   // webgl.go
 	timerSeq  int       // the last id of a script's timer
 	taskSeq   int       // and of the browser's own (addTimer, addTask)
 	// fr is the frame/membrane state of the realm (frames.go, membrane.go).
@@ -126,6 +127,8 @@ type docState struct {
 	cqEval       *cssCQEval    // the container a container query reads (css_container.go)
 	loaderID     string
 	mimeType     string
+	askedBy      string     // the origin that navigated here, "" for the user (samesite.go)
+	cookies      cookieSite // which cookies its requests and scripts have
 	disposed     bool
 
 	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)
@@ -331,8 +334,9 @@ type docState struct {
 	baseCacheFallback string
 	navTiming         *navTiming // the navigation's fetch timing (perf_nav.go)
 	historyState      js.Value
-	localStorage      *storageArea
-	sessionStorage    *storageArea
+	// its Web Storage areas (joinStorage), nil for an opaque origin
+	localStorage   *storageArea
+	sessionStorage *storageArea
 }
 
 type jsHelpers struct {
@@ -384,14 +388,6 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 		c.setDocContentType(doc, mimeType) // document.contentType
 	}
 	c.Handles = newHandleTable()
-	origin := c.origin()
-	c.localStorage = p.b.storageFor(origin)
-	if s := p.sessionStorage[origin]; s != nil {
-		c.sessionStorage = s
-	} else {
-		c.sessionStorage = newStorageArea()
-		p.sessionStorage[origin] = c.sessionStorage
-	}
 	return c
 }
 
@@ -486,8 +482,9 @@ func (c *Context) dispose() {
 	delete(c.page.scrolls, c)
 	// A frame's realm stays usable by the realms holding its objects. The
 	// runtime is shared by the page's realms: only interrupt script that is
-	// running now (a guard at depth 0 clears the interrupt).
-	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 {
+	// running now (a guard at depth 0 clears the interrupt), and with a
+	// worker its own only: its owner's terminate() goes on.
+	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 && (c.worker == nil || c.depth > 0) {
 		c.rt.Interrupt(interruptDisposed)
 	}
 }
