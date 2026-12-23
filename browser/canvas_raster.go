@@ -294,6 +294,12 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 		nseg := k - 1
 		if s.closed {
 			nseg = k
+			if st.join == "miter" {
+				if ring := strokeRing(pts, hw, st.miterLimit); ring != nil {
+					out = append(out, ring...)
+					continue
+				}
+			}
 		}
 		dir := func(i int) vec { // direction of segment i
 			a, b := pts[i], pts[(i+1)%k]
@@ -485,12 +491,15 @@ type cvRaster struct {
 var cvRasters = sync.Pool{New: func() any { return new(cvRaster) }}
 
 // rasterize returns the coverage of the polygons in r. Each polygon is
-// implicitly closed. A row is sampled on cvSubsamples lines, on each of
-// which the coverage is exact.
+// implicitly closed. The coverage of simple shapes is exact; of others, a row
+// is sampled on cvSubsamples lines, on each of which it is exact.
 func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) cvCover {
 	w, h := r.Dx(), r.Dy()
 	if w <= 0 || h <= 0 {
 		return cvCover{r: r}
+	}
+	if cov, ok := rasterizeExact(polys, r); ok {
+		return cov
 	}
 	cov := cvCover{r: r, a: getF32(w * h), span: make([]int32, 2*h)}
 	z := cvRasters.Get().(*cvRaster)
