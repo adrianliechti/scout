@@ -34,6 +34,34 @@ func TestLikeV8(t *testing.T) {
 	}
 }
 
+// TestStringTooLong checks that results longer than a string can be throw a
+// RangeError before they use up the memory.
+func TestStringTooLong(t *testing.T) {
+	defer func(n int) { maxStringLength = n }(maxStringLength)
+	maxStringLength = 3000
+	const long = "RangeError: Invalid string length"
+	for _, c := range [][2]string{
+		{`m.replace(/(.+)/g, '$1'.repeat(4))`, long},
+		{`m.replace(/(?<x>.+)/, '$<x>'.repeat(4))`, long},
+		{`m.replace(/a/g, 'bcde')`, long},
+		{`m.replace(/a/g, () => 'bcde')`, long},
+		{`m.replace(m, '$&'.repeat(4))`, long},
+		{"(m + 'x' + m).replace('x', \"$`$'\")", long},
+		{`m.replaceAll('a', 'bcde')`, long},
+		{`JSON.stringify([m, [m, m]])`, long},
+		{`m.replace(/(.+)/g, '$1'.repeat(3))`, "3000"},
+		{`m.replace(/a/g, 'bcd')`, "3000"},
+		{`m.replace(/a/g, () => 'bcd')`, "3000"},
+		{`m.replaceAll('a', '$&$&$&')`, "3000"},
+		{`(m + m + m).replace(/a/g, 'b')`, "3000"},
+		{`(m + m + m).replaceAll('a', 'b')`, "3000"},
+	} {
+		if got := runJS(t, `var m = 'a'.repeat(1000); try { String((`+c[0]+`).length) } catch (e) { String(e) }`); got != c[1] {
+			t.Errorf("%s: %s, want %s", c[0], got, c[1])
+		}
+	}
+}
+
 // TestForInShadow checks what V8 does otherwise: a proxy's prototype is
 // enumerated, and an index that is not enumerable hides that of a prototype.
 func TestForInShadow(t *testing.T) {

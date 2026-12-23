@@ -836,11 +836,13 @@ func (r *Runtime) regexpReplace(rx *Object, s *String, replaceValue Value) *Stri
 			repl = r.getSubstitution(matched, s, pos, caps, named, replStr)
 		}
 		if pos >= nextPos {
+			r.room(&b, pos-nextPos+repl.Len())
 			b.writeRange(s, nextPos, pos)
 			b.writeString(repl)
 			nextPos = pos + matched.Len()
 		}
 	}
+	r.room(&b, n-nextPos)
 	b.writeRange(s, nextPos, n)
 	return b.String()
 }
@@ -1078,7 +1080,7 @@ func (r *Runtime) fastReplace(rx *Object, d *regexpData, s *String, replaceValue
 	}
 	var b stringBuilder
 	if simple {
-		b.grow(n + (len(buf)/stride)*replStr.Len())
+		b.grow(min(n+(len(buf)/stride)*replStr.Len(), maxStringLength))
 	} else {
 		b.grow(n + n/4)
 	}
@@ -1118,11 +1120,13 @@ func (r *Runtime) fastReplace(rx *Object, d *regexpData, s *String, replaceValue
 			}
 		}
 		if pos >= nextPos {
+			r.room(&b, pos-nextPos+repl.Len())
 			b.writeRange(s, nextPos, pos)
 			b.writeString(repl)
 			nextPos = c[1]
 		}
 	}
+	r.room(&b, n-nextPos)
 	b.writeRange(s, nextPos, n)
 	return b.String()
 }

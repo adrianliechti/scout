@@ -222,11 +222,10 @@ func (s *String) Compare(o *String) int {
 	return 0
 }
 
-// concatStrings concatenates two strings.
 // maxStringLength is the longest string V8 makes (String::kMaxLength on
 // 64-bit): longer ones throw a RangeError, where holding them could run
-// the process out of memory.
-const maxStringLength = 1<<29 - 24
+// the process out of memory. (Only tests change it.)
+var maxStringLength = 1<<29 - 24
 
 // concat is concatStrings for script: a result longer than maxStringLength
 // throws RangeError.
@@ -237,6 +236,15 @@ func (r *Runtime) concat(a, b *String) *String {
 	return concatStrings(a, b)
 }
 
+// room throws RangeError if b is to be longer than a string can be with n
+// more code units.
+func (r *Runtime) room(b *stringBuilder, n int) {
+	if b.len()+n > maxStringLength {
+		panic(r.newRangeError("Invalid string length"))
+	}
+}
+
+// concatStrings concatenates two strings.
 func concatStrings(a, b *String) *String {
 	if a.n == 0 {
 		return b

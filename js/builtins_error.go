@@ -218,7 +218,7 @@ func (r *Runtime) initErrors() {
 		if ms.Len() == 0 {
 			return strVal(ns)
 		}
-		return strVal(concatStrings(concatStrings(ns, asciiString(": ")), ms))
+		return strVal(r.concat(r.concat(ns, asciiString(": ")), ms))
 	})
 	ec := r.errorCtors[errError]
 	r.setOwn(ec, atomStackTraceLimit, Int(10), propDefault)
