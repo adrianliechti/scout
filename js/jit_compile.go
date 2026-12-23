@@ -372,12 +372,14 @@ func (c *jitCompiler) resume(pc int) {
 			case inFloat:
 				a.LdF(masm.F(e.reg), jBase, off+offN)
 			case inInt:
-				// (it may be another number than an int32: a bit operation of
-				// BigInts is not a number at all, though)
+				// (it may be another number than an int32, such as the NaN of
+				// charCodeAt, which TruncF makes 0 on ARM64)
 				r := masm.R(e.reg)
 				a.LdF(jF0, jBase, off+offN)
 				a.TruncF(r, jF0, c.interp)
 				a.Mov32(r, r)
+				a.CvtF32(jF1, r)
+				a.BrF(masm.FNE, jF1, jF0, c.interp)
 			case inBool:
 				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindBool), c.interp)
 				a.LdF(jF0, jBase, off+offN)

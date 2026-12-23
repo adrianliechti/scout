@@ -497,7 +497,7 @@ func (a *Asm) BrF(cc FCond, x, y F, l Label) {
 }
 
 // TruncF sets d to s without its fraction (64 bits). If that does not fit,
-// it branches to l.
+// it branches to l; for NaN it may branch or set d to 0.
 func (a *Asm) TruncF(d R, s F, l Label) {
 	a.rr(0xf2, true, uint8(d), uint8(s), 0x0f, 0x2c)
 	a.aluImm(7, true, d, 1) // overflows for the "integer indefinite" only

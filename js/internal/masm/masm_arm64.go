@@ -488,7 +488,7 @@ func (a *Asm) BrF(cc FCond, x, y F, l Label) {
 }
 
 // TruncF sets d to s without its fraction (64 bits). If that does not fit,
-// it branches to l.
+// it branches to l; for NaN it may branch or set d to 0.
 func (a *Asm) TruncF(d R, s F, l Label) {
 	a.emit(0x9e780000 | uint32(s)<<5 | uint32(d)) // fcvtzs, which saturates
 	a.emit(0xd2f00000 | uint32(tmp2))             // movz tmp2, #0x8000, lsl 48
