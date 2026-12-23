@@ -193,6 +193,7 @@ type Runtime struct {
 	startTime   time.Time
 	apiDepth    int // nesting of embedder calls into JavaScript
 	protoEpoch  uint32
+	shared      atomic.Pointer[sharedCache]
 
 	// host hooks
 	moduleLoader     ModuleLoader
@@ -1425,8 +1426,11 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 		res := r.callClosure(f, c, uninit, args, newTarget)
 		return res
 	}
-	this := r.ordinaryCreateFromConstructor(newTarget, r.objectProto, classObject)
+	this := r.createThis(newTarget)
 	res := r.callClosure(f, c, objVal(this), args, newTarget)
+	if nt, ok := newTarget.internal.(*closure); ok {
+		nt.inst.fresh.slots = max(nt.inst.fresh.slots, len(this.slots))
+	}
 	if res.k == KindObject {
 		return res
 	}

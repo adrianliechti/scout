@@ -140,12 +140,16 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Shapes** (hidden classes) with transition trees; precomputed shapes for
   functions; slot arrays sized from the transition chain.
 - **Inline caches** per instruction for property loads and stores, global
-  lookups and prototype hits, invalidated by a prototype epoch.
+  lookups, private names, defined fields and prototype hits, invalidated by
+  a prototype epoch. Each has the last shape only; behind them is one table
+  per runtime, by shape and name, for code that gets objects of many shapes
+  (as V8's megamorphic stub cache).
 - **Machine code** (x86-64 and ARM64, on Linux, macOS and Windows): a
   function is compiled after 30 calls or 200 iterations of its loops, from
   its bytecode. Compiled code does what is quick itself:
   arithmetic, branches, properties that the inline caches have, elements of
-  arrays, calls among compiled functions, and builtins such as `Math.floor`,
+  arrays and typed arrays, calls among compiled functions, `new` and
+  `super()` of classes and functions, and builtins such as `Math.floor`,
   `charCodeAt` or `push`. It uses the interpreter's frames, so it can leave
   at any instruction for the rest: Go code performs that one instruction, or
   the interpreter takes over where an expectation (that a variable is a
@@ -164,6 +168,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   script that it compiles later shareable.
 - **Calls** of ordinary functions reuse pooled frames and register buffers;
   native calls reuse pooled `Call` records.
+- **Constructors** make their objects with room for as many properties as
+  the earlier instances got, in a single allocation. Machine code cannot
+  allocate, so Go makes up to 32 at a time in advance for a constructor that
+  it calls often.
 - **Object literals** with static keys are created by one instruction with
   the final shape cached per instruction, in a single allocation (object
   and slots): about 140 ns and 176 bytes for `{i, s}`. An object is 120

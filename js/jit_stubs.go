@@ -34,10 +34,17 @@ var jitStubs struct {
 	// and its T0 arguments. The caller has stored its pc, sp and ret. The
 	// result is in T0 (p), T1 (n) and T2 (k) then.
 	call uintptr
+	// construct calls the constructor T2 for the new.target P1 with the T0
+	// arguments from T1 on, and leaves the new object at T3.
+	construct uintptr
 	// shade is the write barrier for T2 about to be stored at T3. It
 	// changes both. shadeF is shade that keeps the floating-point
 	// registers.
 	shade, shadeF uintptr
+	// get and put look for the object T0 and the key T3 (as sharedEntry has
+	// it) in the sharedCache. T0 is then where the value is, or where it is
+	// to be stored, or 0. They change T0 to T3.
+	get, put uintptr
 }
 
 func initJITStubs() bool {
@@ -48,14 +55,21 @@ func initJITStubs() bool {
 		}
 		a := &masm.Asm{}
 		enter, call, shade, shadeF := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+		construct, get, put := a.NewLabel(), a.NewLabel(), a.NewLabel()
 		a.Bind(enter)
 		genEnterStub(a)
 		a.Bind(call)
-		genCallStub(a)
+		genCallStub(a, false)
+		a.Bind(construct)
+		genCallStub(a, true)
 		a.Bind(shade)
 		genShadeStub(a, false)
 		a.Bind(shadeF)
 		genShadeStub(a, true)
+		a.Bind(get)
+		genLookup(a, false)
+		a.Bind(put)
+		genLookup(a, true)
 		code, err := a.Finish()
 		if err != nil {
 			panic(err)
@@ -65,7 +79,8 @@ func initJITStubs() bool {
 			return
 		}
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
-		s.enter, s.call, s.shade, s.shadeF, s.ok = at(enter), at(call), at(shade), at(shadeF), true
+		s.construct = at(construct)
+		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
 	})
 	return s.ok
 }
@@ -110,50 +125,189 @@ func genShadeStub(a *masm.Asm, floats bool) {
 	a.Leave(offJitLR2)
 }
 
-func genCallStub(a *masm.Asm) {
+// genLookup generates jitStubs.get or put.
+func genLookup(a *masm.Asm, put bool) {
+	const T0, T1, T2, T3, State = masm.T0, masm.T1, masm.T2, masm.T3, masm.State
+	miss, other := a.NewLabel(), a.NewLabel()
+	a.Ld64(T1, T0, offObjShape)
+	a.Shift32Imm(masm.Shr, T2, T1, 4)
+	a.Xor32(T2, T2, T3)
+	a.And32Imm(T2, T2, (1<<sharedBits-1)<<1)
+	a.Ld64(T1, State, offShared)
+	a.Br64Imm(masm.EQ, T1, 0, miss)
+	a.AddMul24(T2, T1, T2)
+	a.Ld64(T1, T0, offObjShape)
+	a.Br64Mem(masm.NE, T1, T2, offCacheShape, miss)
+	a.Ld64(T1, T2, offSharedKey)
+	a.Br64(masm.NE, T1, T3, miss)
+	epoch := func() { // T3 is the prototype
+		a.Ld64(T3, T0, offObjProto)
+		a.Br64Mem(masm.NE, T3, T2, offCacheProto, miss)
+		a.Ld32(T3, State, offProtoEpoch)
+		a.Ld32(T1, T2, offCacheEpoch)
+		a.Br32(masm.NE, T3, T1, miss)
+	}
+	if put {
+		a.BrMem64Imm(masm.NE, T2, offCacheNext, 0, other)
+	} else {
+		a.BrMem64Imm(masm.NE, T2, offCacheHolder, 0, other)
+	}
+	a.Ld64(T0, T0, offObjSlots)
+	a.Ld32S(T1, T2, offCacheIdx)
+	a.AddMul24(T0, T0, T1)
+	if !put {
+		a.BrMem8Imm(masm.EQ, T0, offK, int32(kindLazy), miss)
+	}
+	a.Ret()
+
+	a.Bind(other)
+	if put {
+		// (see putField)
+		a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, miss)
+		epoch()
+		a.Ld16(T1, T0, offObjFlags)
+		a.BrBits(masm.EQ, T1, uint32(objExtensible), miss)
+		a.BrBits(masm.NE, T1, uint32(objIsProto), miss)
+		a.Ld64(T1, T0, offObjSlots+ptrSize)
+		a.Br64Mem(masm.GE, T1, T0, offObjSlots+2*ptrSize, miss)
+		a.Ld64(T3, T2, offCacheNext)
+		a.St64(T0, offObjShape, T3)
+		a.AddImm(T3, T1, 1)
+		a.St64(T0, offObjSlots+ptrSize, T3)
+		a.Ld64(T0, T0, offObjSlots)
+		a.AddMul24(T0, T0, T1)
+	} else {
+		epoch()
+		a.Ld64(T0, T2, offCacheHolder)
+		a.Ld64(T0, T0, offObjSlots)
+		a.Ld32S(T1, T2, offCacheIdx)
+		a.AddMul24(T0, T0, T1)
+		a.BrMem8Imm(masm.EQ, T0, offK, int32(kindAccessor), miss)
+	}
+	a.Ret()
+	a.Bind(miss)
+	a.MovImm(T0, 0)
+	a.Ret()
+}
+
+// The slot of the property prototype in functions and classes.
+const protoSlot = 2
+
+// genCallStub generates jitStubs.call or construct.
+func genCallStub(a *masm.Asm, construct bool) {
 	const T0, T1, T2, T3, State, Frame, Base = masm.T0, masm.T1, masm.T2, masm.T3, masm.State, masm.Frame, masm.Base
 	P0, P1, P2, P3 := masm.P(0), masm.P(1), masm.P(2), masm.P(3)
-	slow, setup, ready, bind, bound, push := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	slow, setup, ready, push := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 
-	a.BrMem8Imm(masm.NE, T1, valSize+offK, int32(KindObject), slow)
-	a.Ld64(T2, T1, valSize+offP)
+	if !construct {
+		a.BrMem8Imm(masm.NE, T1, valSize+offK, int32(KindObject), slow)
+		a.Ld64(T2, T1, valSize+offP)
+	}
 	a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, slow)
 	a.DecMem32(State, offJitFuel, slow) // (recursion may take long too)
-	a.Ld64(T3, State, offFrames+ptrSize)
+	a.Ld64(P2, State, offFrames+ptrSize)
 	a.Ld64(P0, State, offFramePool+ptrSize)
-	a.Br64(masm.HS, T3, P0, slow)
+	a.Br64(masm.HS, P2, P0, slow)
 	a.Ld64(P0, State, offFramePool)
-	a.AddMul8(P0, P0, T3)
+	a.AddMul8(P0, P0, P2)
 	a.Ld64(P0, P0, 0) // the new frame
 	a.Br64Mem(masm.NE, T2, P0, offFrameFn, setup)
 
 	a.Bind(ready)
-	a.Ld64(P1, P0, offFrameClo)
-	a.Ld64(P2, P1, offCloRealm)
+	a.Ld64(P2, P0, offFrameClo)
+	a.Ld64(P2, P2, offCloRealm)
 	a.Br64Mem(masm.NE, P2, State, offRealm, slow)
-	a.Ld64(P1, P0, offFrameCode)
-	a.BrMem64Imm(masm.EQ, P1, offCodeAt, 0, slow)
-	a.Ld64(P2, T1, offP)
-	a.BrMem8Imm(masm.NE, P1, offCodeBind, 0, bind)
-	a.Ld64(P3, T1, offN)
-	a.St64(P0, offFrameThis+offN, P3)
-	a.Ld64(P3, T1, offK)
-	a.St64(P0, offFrameThis+offK, P3)
-	a.Bind(bound)
-	a.St64(P0, offFrameThis+offP, P2)
-	a.AddImm(T1, T1, 2*valSize)
+	a.Ld64(P2, P0, offFrameCode)
+	a.BrMem64Imm(masm.EQ, P2, offCodeAt, 0, slow)
+	setThis := func(kind Kind) {
+		a.St64Imm(P0, offFrameThis+offN, 0)
+		a.St64Imm(P0, offFrameThis+offK, int32(kind))
+	}
+	if construct {
+		derived, made := a.NewLabel(), a.NewLabel()
+		a.Ld16(P3, T2, offObjFlags)
+		a.BrBits(masm.EQ, P3, uint32(objConstructor), slow)
+		a.BrMem8Imm(masm.NE, P2, offCodeDerived, 0, derived)
+		// this is one of the objects made for the constructor P1, if its
+		// prototype is still the one that they have
+		a.Ld64(P2, P1, offObjInternal)
+		a.MovImm(P3, uint64(closureType))
+		a.Br64(masm.NE, P2, P3, slow)
+		a.Ld64(P3, P1, offObjShape)
+		a.BrMem64Imm(masm.LE, P3, offShapeEntries+ptrSize, protoSlot, slow)
+		a.Ld64(P2, P3, offShapeEntries)
+		a.BrMem32Imm(masm.NE, P2, protoSlot*entrySize+offEntryKey, int32(atomPrototype), slow)
+		a.Ld64(P3, P1, offObjSlots)
+		a.BrMem8Imm(masm.NE, P3, protoSlot*valSize+offK, int32(KindObject), slow)
+		a.Ld64(P3, P3, protoSlot*valSize+offP)
+		a.Ld64(P2, P1, offObjInternal+ptrSize)
+		a.Ld64(P2, P2, offCloInst)
+		a.Br64Mem(masm.NE, P3, P2, offFreshProto, slow)
+		a.Ld64(P3, P2, offFreshN)
+		a.Br64Imm(masm.EQ, P3, 0, slow)
+		a.AddImm(P3, P3, -1)
+		a.St64(P2, offFreshN, P3)
+		a.Ld64(P2, P2, offFreshList)
+		a.AddMul8(P2, P2, P3)
+		a.Ld64(P3, P2, 0)
+		a.St64Imm(P2, 0, 0)
+		a.St64(P0, offFrameThis+offP, P3)
+		setThis(KindObject)
+		a.St64(T3, offP, P3)
+		a.St64Imm(T3, offN, 0)
+		a.St64Imm(T3, offK, int32(KindObject))
+		a.Bind(made)
+		a.St64(P0, offFrameNewTarget+offP, P1)
+		a.St64Imm(P0, offFrameNewTarget+offN, 0)
+		a.St64Imm(P0, offFrameNewTarget+offK, int32(KindObject))
+		defer func() {
+			a.Bind(derived)
+			a.St64Imm(P0, offFrameThis+offP, 0)
+			setThis(kindUninit)
+			a.Jmp(made)
+		}()
+	} else {
+		bind, bound := a.NewLabel(), a.NewLabel()
+		a.Ld64(P3, T1, offP)
+		a.BrMem8Imm(masm.NE, P2, offCodeBind, 0, bind)
+		a.Ld64(P2, T1, offN)
+		a.St64(P0, offFrameThis+offN, P2)
+		a.Ld64(P2, T1, offK)
+		a.St64(P0, offFrameThis+offK, P2)
+		a.Bind(bound)
+		a.St64(P0, offFrameThis+offP, P3)
+		a.AddImm(T1, T1, 2*valSize)
+		defer func() {
+			// A sloppy function's this is an object: undefined and null are
+			// the global one, stepOp makes objects of other values.
+			a.Bind(bind)
+			a.Ld8(P2, T1, offK)
+			isObj := a.NewLabel()
+			a.Br32Imm(masm.EQ, P2, int32(KindObject), isObj)
+			a.Br32Imm(masm.HI, P2, int32(KindNull), slow)
+			a.Ld64(P2, State, offRealm)
+			a.Ld64(P3, P2, offRealmThis)
+			a.Br64Imm(masm.NE, P3, 0, isObj)
+			a.Ld64(P3, P2, offRealmGlobal)
+			a.Bind(isObj)
+			setThis(KindObject)
+			a.Jmp(bound)
+		}()
+	}
 	a.St64(P0, offFrameArgs, T1)
 	a.St64(P0, offFrameArgs+ptrSize, T0)
 	a.St64(P0, offFrameArgs+2*ptrSize, T0)
 	a.St64Imm(P0, offFramePC, 0)
 	a.St64Imm(P0, offFrameSP, 0)
 	a.St64Imm(P0, offFrameTries+ptrSize, 0)
+	a.Ld64(T3, State, offFrames+ptrSize)
 	a.Ld64(P2, State, offFrames)
 	a.AddMul8(P2, P2, T3)
 	a.St64(P2, 0, P0)
 	a.AddImm(T3, T3, 1)
 	a.St64(State, offFrames+ptrSize, T3)
 	a.Mov(Frame, P0)
+	a.Ld64(P1, P0, offFrameCode)
 	genLoadFrame(a, T2)
 	// the arguments that are parameters
 	a.Ld64(P2, P1, offCodeNParams)
@@ -175,29 +329,18 @@ func genCallStub(a *masm.Asm) {
 	a.Bind(done)
 	a.JmpMem(P1, offCodeAt)
 
-	// A sloppy function's this is an object: undefined and null are the
-	// global one, stepOp makes objects of other values.
-	a.Bind(bind)
-	a.Ld8(P3, T1, offK)
-	isObj := a.NewLabel()
-	a.Br32Imm(masm.EQ, P3, int32(KindObject), isObj)
-	a.Br32Imm(masm.HI, P3, int32(KindNull), slow)
-	a.Ld64(P3, State, offRealm)
-	a.Ld64(P2, P3, offRealmThis)
-	a.Br64Imm(masm.NE, P2, 0, isObj)
-	a.Ld64(P2, P3, offRealmGlobal)
-	a.Bind(isObj)
-	a.St64Imm(P0, offFrameThis+offN, 0)
-	a.St64Imm(P0, offFrameThis+offK, int32(KindObject))
-	a.Jmp(bound)
-
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
-	a.Ld64(P1, T2, offObjInternal)
-	a.MovImm(P2, uint64(closureType))
-	a.Br64(masm.NE, P1, P2, slow)
-	a.Ld16(P1, T2, offObjFlags)
-	a.BrBits(masm.NE, P1, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
+	a.Ld64(P2, T2, offObjInternal)
+	a.MovImm(P3, uint64(closureType))
+	a.Br64(masm.NE, P2, P3, slow)
+	if construct {
+		// (P1 has the new.target)
+		a.St64(State, offJitTarget, P1)
+	} else {
+		a.Ld16(P2, T2, offObjFlags)
+		a.BrBits(masm.NE, P2, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
+	}
 	a.Ld64(P1, T2, offObjInternal+ptrSize)
 	a.Ld64(P2, P1, offCloCode)
 	a.BrMem64Imm(masm.EQ, P2, offCodeAt, 0, slow)
@@ -205,12 +348,13 @@ func genCallStub(a *masm.Asm) {
 	a.BrMem64Imm(masm.EQ, P3, offInstCaches, 0, slow)
 	a.Ld64(P3, P2, offCodeSize)
 	a.Br64Mem(masm.GT, P3, P0, offFrameBuf+2*ptrSize, slow)
-	a.St64(P0, offFrameBuf+ptrSize, P3)
 	a.Ld64(P3, P2, offCodeNCells)
 	a.Br64Mem(masm.GT, P3, P0, offFrameCellBuf+2*ptrSize, slow)
 	a.St64(P0, offFrameCellBuf+ptrSize, P3)
 	a.St64(P0, offFrameCells+ptrSize, P3)
 	a.St64(P0, offFrameCells+2*ptrSize, P3)
+	a.Ld64(P3, P2, offCodeSize)
+	a.St64(P0, offFrameBuf+ptrSize, P3)
 	a.Ld64(P3, P0, offFrameCellBuf)
 	a.St64(P0, offFrameCells, P3)
 	a.St64(P0, offFrameFn, T2)
@@ -228,6 +372,9 @@ func genCallStub(a *masm.Asm) {
 	a.Ld64(P3, P2, offCodeMaxStack)
 	a.St64(P0, offFrameStack+ptrSize, P3)
 	a.St64(P0, offFrameStack+2*ptrSize, P3)
+	if construct {
+		a.Ld64(P1, State, offJitTarget)
+	}
 	a.Jmp(ready)
 
 	a.Bind(slow)

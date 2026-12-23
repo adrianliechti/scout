@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"sort"
+	"weak"
 
 	"github.com/adrianliechti/scout/internal/side"
 )
@@ -207,7 +208,99 @@ type (
 		Object
 		buf [8]Value
 	}
+	object12 struct {
+		Object
+		buf [12]Value
+	}
+	object16 struct {
+		Object
+		buf [16]Value
+	}
 )
+
+// newObjectRoom creates an ordinary object that has room for n properties.
+func (r *Runtime) newObjectRoom(proto *Object, n int) *Object {
+	var o *Object
+	var slots []Value
+	switch {
+	case n <= 0:
+		o = &Object{}
+	case n == 1:
+		p := &object1{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 2:
+		p := &object2{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 3:
+		p := &object3{}
+		o, slots = &p.Object, p.buf[:0]
+	case n == 4:
+		p := &object4{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 6:
+		p := &object6{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 8:
+		p := &object8{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 12:
+		p := &object12{}
+		o, slots = &p.Object, p.buf[:0]
+	case n <= 16:
+		p := &object16{}
+		o, slots = &p.Object, p.buf[:0]
+	default:
+		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxShared))
+	}
+	o.shape, o.slots, o.proto, o.flags = r.rootShape, slots, proto, objExtensible
+	return o
+}
+
+// freshMax is how many objects are made at once for compiled code.
+const freshMax = 32
+
+// createThis creates the object that a constructor initializes when it is
+// called for newTarget.
+func (r *Runtime) createThis(newTarget *Object) *Object {
+	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
+	if c, ok := newTarget.internal.(*closure); ok {
+		return r.newObjectRoom(proto, c.inst.fresh.slots)
+	}
+	return r.newObjectProto(proto, classObject)
+}
+
+// takeFresh is createThis for calls from compiled code, which it leaves
+// objects for the next ones.
+func (r *Runtime) takeFresh(newTarget *Object) *Object {
+	c, ok := newTarget.internal.(*closure)
+	if !ok {
+		return r.createThis(newTarget)
+	}
+	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
+	f := &c.inst.fresh
+	if o := f.sample.Value(); o != nil {
+		f.slots = max(f.slots, len(o.slots))
+	}
+	if f.proto != proto || f.n == 0 {
+		size := min(2*len(f.list), freshMax)
+		if f.proto != proto {
+			size = 1
+		}
+		f.proto = proto
+		if size != len(f.list) {
+			f.list = make([]*Object, size)
+		}
+		for i := range f.list {
+			f.list[i] = r.newObjectRoom(proto, f.slots)
+		}
+		f.n = size
+		f.sample = weak.Make(f.list[size-1])
+	}
+	f.n--
+	o := f.list[f.n]
+	f.list[f.n] = nil
+	return o
+}
 
 // newLiteralObject creates an ordinary object with shape s (whose entries
 // are plain data properties) and the given slot values, in one allocation

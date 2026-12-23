@@ -107,6 +107,13 @@ class Counter { constructor(n) { this.n = n; } next(d) { this.n += d; return thi
 class Loud extends Counter { constructor(n) { super(n); this.loud = true; } next(d) { return super.next(d) + 1; } }
 var g0 = 1, g1 = 'g', g2 = [1, 2.5, 'x', null, , 7], g3 = { a: 1, b: { c: 'deep' }, length: 3 };
 let l0 = 5; const l1 = -0;
+var buf = new ArrayBuffer(40), i8 = new Int8Array(buf, 3, 9), u8 = new Uint8Array(buf), c8 = new Uint8ClampedArray(6), i16 = new Int16Array(buf, 2),
+  u16 = new Uint16Array(buf), i32 = new Int32Array(buf, 4, 5), u32 = new Uint32Array(buf), f32 = new Float32Array(9), f64 = new Float64Array(5), f16 = new Float16Array(4);
+var rab = new ArrayBuffer(8, { maxByteLength: 16 }), t8 = new Uint8Array(rab), gone = new Int32Array(4); gone.fill(7);
+var all = [i8, u8, c8, i16, u16, i32, u32, f32, f64, f16, t8, gone, g2, 'abc'];
+function get(a, i) { return a[i]; }
+function put(a, i, v) { return a[i] = v; }
+function detach() { gone.buffer.transfer(); return gone.length + ' ' + gone[0]; }
 `)
 	p.vars = []string{"g0", "g1", "l0"}
 	for i := range 2 + p.IntN(4) {
@@ -115,6 +122,7 @@ let l0 = 5; const l1 = -0;
 	for range 3 {
 		fmt.Fprintf(&p.b, "for (let i = 0; i < %d; i++) { try { note(%s); } catch (e) { note('caught ' + e); } }\n", 5+p.IntN(30), p.call("i"))
 	}
+	p.b.WriteString("note([].slice.call(u8)); note([].slice.call(c8)); note([].slice.call(f32)); note([].slice.call(f64)); note(t8.length);\n")
 	p.b.WriteString("note(g0); note(g1); note(g2); note(g3); note(l0);\nlog.join('\\n');\n")
 	return p.b.String()
 }
@@ -164,7 +172,9 @@ func (p *programmer) block(n int) {
 
 func (p *programmer) assign() string {
 	v := p.pick(p.vars...)
-	switch p.IntN(9) {
+	switch p.IntN(10) {
+	case 9:
+		return p.typed() + "[" + p.pick(p.pick(p.vars...), p.expr(1), "3", "0") + "]" + p.pick(" = ", " = ", " += ", " |= ") + p.expr(2)
 	case 0:
 		return v + p.pick("++", "--")
 	case 1:
@@ -258,6 +268,11 @@ func (p *programmer) statement() {
 	}
 }
 
+// typed is a typed array.
+func (p *programmer) typed() string {
+	return p.pick("i8", "u8", "c8", "i16", "u16", "i32", "u32", "f32", "f64", "f16", "t8", "gone")
+}
+
 func (p *programmer) binary(x, y string) string {
 	return "(" + x + " " + p.pick("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "<", ">", "<=", ">=", "==", "!=", "===", "!==", "&&", "||", "??", ",", "+", "-", "*", "<", "===") + " " + y + ")"
 }
@@ -309,6 +324,18 @@ func (p *programmer) expr(n int) string {
 		return p.pick("who", "loose", "Math.max", "''.concat") + ".apply(" + p.expr(n-1) + ", [" + p.expr(n-1) + ", " + p.expr(n-1) + "])"
 	case 19:
 		return p.pick("dict.k7", "dict.k40", "dict.none", "dict.toString", "(delete dict.k7)", "(dict.k7 = 1)", "(dict.none = 2)", "(delete dict.none)", "(dict.k40 = "+p.pick(p.vars...)+")")
+	case 20, 21:
+		return p.typed() + "[" + p.pick(p.pick(p.vars...), p.expr(1), "1", "2") + p.pick("", "", " & 3", " | 0") + "]"
+	case 22:
+		if p.IntN(3) == 0 {
+			return "put(all[(" + p.expr(1) + ") & 15] || u8, " + p.pick("3", p.expr(1)) + ", calm(" + p.expr(1) + "))"
+		}
+		return "get(all[(" + p.expr(1) + ") & 15] || u8, " + p.pick("0", "1", p.expr(1)) + ")"
+	case 23:
+		if p.IntN(9) == 0 {
+			return p.pick("detach()", "rab.resize(12)", "rab.resize(3)")
+		}
+		return p.pick(p.typed(), "all[l0 & 15]?") + ".length"
 	case 10:
 		if p.IntN(4) == 0 { // (no values in it that are arrays: they would double)
 			return "[typeof " + p.expr(n-1) + ", +(" + p.expr(n-1) + " < 1)]"

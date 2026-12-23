@@ -4,6 +4,7 @@ package js
 
 import (
 	"math"
+	"math/bits"
 	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -60,7 +61,18 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			c.push(entry{how: isShared, val: *v, at: uintptr(unsafe.Pointer(v))})
 		}
 	case OpThisRaw:
-		c.push(entry{how: inThis})
+		c.push(entry{how: inFrame, idx: offFrameThis})
+	case OpNewTargetRaw:
+		c.push(entry{how: inFrame, idx: offFrameNewTarget})
+	case OpCalleeRaw:
+		a.Ld64(jT0, jFrame, offFrameFn)
+		c.pushObject()
+	case OpHomeRaw:
+		s := c.slow(pc)
+		a.Ld64(jT0, jFrame, offFrameClo)
+		a.Ld64(jT0, jT0, offCloHome)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		c.pushObject()
 
 	case OpGetLoc:
 		c.pushLocal(in.a)
@@ -110,6 +122,27 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			a.BrMem8Imm(masm.EQ, b, o+offK, int32(kindUninit), c.slow(pc).throws())
 		}
 
+	case OpThrowIfInit:
+		s := c.slow(pc)
+		e := c.pop()
+		if !e.inMem() {
+			a.Jmp(s.throws())
+			break
+		}
+		b, o := c.address(e, jT0)
+		a.BrMem8Imm(masm.NE, b, o+offK, int32(kindUninit), s.throws())
+
+	case OpGetPrivate, OpGetPrivate2:
+		c.getPrivate(pc, in)
+	case OpPutPrivate:
+		c.putPrivate(pc, in)
+	case OpDefPrivate:
+		if in.a == 1 {
+			return c.step(pc, in)
+		}
+		c.defineField(pc, in)
+	case OpDefineField:
+		c.defineField(pc, in)
 	case OpGetField, OpGetField2:
 		if Atom(in.a) == atomLength && !c.noted(pc) && c.length(pc, in) {
 			break
@@ -148,7 +181,28 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpCall:
 		c.call(pc, in)
 	case OpNew:
-		c.construct(pc, in)
+		c.construct(pc, len(c.stack)-int(in.a)-1, int(in.a), false)
+	case OpSuperCall:
+		c.construct(pc, len(c.stack)-int(in.a)-2, int(in.a), true)
+	case OpApply:
+		if in.a != 0 && in.a != 2 {
+			return c.step(pc, in)
+		}
+		c.apply(pc, in)
+	case OpFieldInit:
+		c.fieldInit(pc, in)
+	case OpDerivedReturn:
+		s := c.slow(pc)
+		this, v := c.pop(), c.pop()
+		if v.how != isConst || v.val.k != KindUndefined || !this.inMem() {
+			a.Jmp(s.throws())
+			return false
+		}
+		b, o := c.address(this, jT0)
+		a.BrMem8Imm(masm.EQ, b, o+offK, int32(kindUninit), s.throws())
+		c.load(this)
+		a.Jmp(c.ret)
+		return false
 	case OpReturn:
 		c.load(c.pop())
 		a.Jmp(c.ret)
@@ -462,13 +516,15 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 		a.Jmp(s.label())
 	}
 	a.Ld64(jT1, o, offObjShape)
-	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, s.label())
+	other := a.NewLabel()
+	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, proto)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
 	a.AddMul24(o, jT0, jT1)
 	a.BrMem8Imm(masm.EQ, o, offK, int32(kindLazy), s.label())
 	a.Bind(done)
+	c.shared(other, o, sharedKey(Atom(in.a), 0), jitStubs.get, s, done)
 	c.outOfLine(func() {
 		a.Bind(proto)
 		a.Ld64(jT0, o, offObjProto)
@@ -487,6 +543,26 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	c.push(entry{how: inMemory, reg: uint8(o)})
 }
 
+// shared emits, out of line, the lookup of key for the object o in the
+// sharedCache. It goes on at done with o the address of the value. If key
+// has no Atom, that is in T2.
+func (c *jitCompiler) shared(l masm.Label, o masm.R, key uint64, stub uintptr, s *slowPath, done masm.Label) {
+	a := c.a
+	s.label()
+	c.outOfLine(func() {
+		a.Bind(l)
+		a.Mov(jT0, o)
+		a.MovImm(jT3, key)
+		if key < 4 {
+			a.AddShl(jT3, jT3, jT2, 2)
+		}
+		a.CallAbs(stub)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		a.Mov(o, jT0)
+		a.Jmp(done)
+	})
+}
+
 // length compiles the length of an array or string.
 func (c *jitCompiler) length(pc int, in *instr) bool {
 	if e := c.stack[len(c.stack)-1]; !e.inMem() || c.isNumber(e) {
@@ -498,13 +574,13 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 	if in.op == OpGetField2 {
 		c.stack = c.stack[:len(c.stack)+1]
 	}
-	str, conv := a.NewLabel(), a.NewLabel()
+	str, conv, typed := a.NewLabel(), a.NewLabel(), a.NewLabel()
 	b, o := c.address(e, jT2)
 	a.Ld8(jT1, b, o+offK)
 	a.Ld64(jT0, b, o+offP)
 	a.Br32Imm(masm.NE, jT1, int32(KindObject), str)
 	a.Ld8(jT1, jT0, offObjClass)
-	a.Br32Imm(masm.NE, jT1, int32(classArray), s.label())
+	a.Br32Imm(masm.NE, jT1, int32(classArray), typed)
 	a.Ld16(jT1, jT0, offObjFlags)
 	a.BrBits(masm.EQ, jT1, uint32(objFastArray), s.label())
 	a.Ld64(jT1, jT0, offObjArr+ptrSize)
@@ -516,6 +592,35 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 		a.Br32Imm(masm.NE, jT1, int32(KindString), s.label())
 		a.Ld64(jT1, jT0, offStringN)
 		a.Jmp(conv)
+
+		// a typed array has it from a getter that its prototypes have
+		a.Bind(typed)
+		k := cacheOff(in.b)
+		a.Br32Imm(masm.NE, jT1, int32(classTypedArray), s.label())
+		a.Ld64(jT1, jT0, offObjShape)
+		a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, s.label())
+		a.Ld64(jT1, jT0, offObjProto)
+		a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheProto, s.label())
+		a.Ld32(jT1, jState, offProtoEpoch)
+		a.Ld32(jT2, jCaches, k+offCacheEpoch)
+		a.Br32(masm.NE, jT1, jT2, s.label())
+		a.Ld64(jT1, jCaches, k+offCacheHolder)
+		a.Br64Imm(masm.EQ, jT1, 0, s.label())
+		a.Ld64(jT1, jT1, offObjSlots)
+		a.Ld32S(jT2, jCaches, k+offCacheIdx)
+		a.AddMul24(jT1, jT1, jT2)
+		a.BrMem8Imm(masm.NE, jT1, offK, int32(kindAccessor), s.label())
+		a.Ld64(jT1, jT1, offP)
+		a.Ld64(jT1, jT1, offAccessorGet)
+		a.Br64Imm(masm.EQ, jT1, 0, s.label())
+		a.Ld16(jT1, jT1, offObjFlags)
+		a.BrBits(masm.EQ, jT1, uint32(objLengthGetter), s.label())
+		a.Ld64(jT0, jT0, offObjInternal+ptrSize)
+		a.Ld64(jT1, jT0, offTypedStore)
+		a.BrMem64Imm(masm.EQ, jT1, offBufferData, 0, s.label())
+		a.Ld64(jT1, jT0, offTypedPlain)
+		a.Br64Imm(masm.NE, jT1, 0, conv)
+		a.Jmp(s.label())
 	})
 	c.pushF(f)
 	return true
@@ -527,51 +632,176 @@ func (c *jitCompiler) putField(pc int, in *instr) {
 	a, s := c.a, c.slow(pc)
 	v, e := c.pop(), c.pop()
 	o, k := c.allocP(), cacheOff(in.b)
-	add, done := a.NewLabel(), a.NewLabel()
+	add, done, other, found := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	c.object(o, e, s)
 	a.Ld64(jT1, o, offObjShape)
-	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, s.label())
+	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, s.label())
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheNext, 0, add)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
 	a.AddMul24(o, jT0, jT1)
+	a.Bind(found)
 	c.store(o, 0, v, false)
 	a.Bind(done)
+	c.shared(other, o, sharedKey(Atom(in.a), sharedPut), jitStubs.put, s, found)
 	c.outOfLine(func() {
-		// a new property, for which there is room
 		a.Bind(add)
-		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, s.label())
-		a.Ld64(jT0, o, offObjProto)
-		a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheProto, s.label())
-		a.Ld32(jT0, jState, offProtoEpoch)
-		a.Ld32(jT1, jCaches, k+offCacheEpoch)
-		a.Br32(masm.NE, jT0, jT1, s.label())
-		a.Ld16(jT0, o, offObjFlags)
-		a.BrBits(masm.EQ, jT0, uint32(objExtensible), s.label())
-		a.BrBits(masm.NE, jT0, uint32(objIsProto), s.label())
-		a.Ld64(jT0, o, offObjSlots+ptrSize)
-		a.Br64Mem(masm.GE, jT0, o, offObjSlots+2*ptrSize, s.label())
-		a.Ld64(jT1, jCaches, k+offCacheNext)
-		a.St64(o, offObjShape, jT1)
-		a.AddImm(jT1, jT0, 1)
-		a.St64(o, offObjSlots+ptrSize, jT1)
-		a.Ld64(jT1, o, offObjSlots)
-		a.AddMul24(o, jT1, jT0)
-		c.storeMode(o, 0, v, false, barrierOff)
+		c.addField(o, k, v, s)
 		a.Jmp(done)
 	})
 	s.label()
 }
 
-// elem compiles the access to an element of an array: its key is a number.
+// addField adds a property to the object o, for which there must be room.
+// The inline cache at k is for that.
+func (c *jitCompiler) addField(o masm.R, k int32, v entry, s *slowPath) {
+	a := c.a
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, s.label())
+	a.Ld64(jT0, o, offObjProto)
+	a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheProto, s.label())
+	a.Ld32(jT0, jState, offProtoEpoch)
+	a.Ld32(jT1, jCaches, k+offCacheEpoch)
+	a.Br32(masm.NE, jT0, jT1, s.label())
+	a.Ld16(jT0, o, offObjFlags)
+	a.BrBits(masm.EQ, jT0, uint32(objExtensible), s.label())
+	a.BrBits(masm.NE, jT0, uint32(objIsProto), s.label())
+	a.Ld64(jT0, o, offObjSlots+ptrSize)
+	a.Br64Mem(masm.GE, jT0, o, offObjSlots+2*ptrSize, s.label())
+	a.Ld64(jT1, jCaches, k+offCacheNext)
+	a.St64(o, offObjShape, jT1)
+	a.AddImm(jT1, jT0, 1)
+	a.St64(o, offObjSlots+ptrSize, jT1)
+	a.Ld64(jT1, o, offObjSlots)
+	a.AddMul24(o, jT1, jT0)
+	c.storeMode(o, 0, v, false, barrierOff)
+}
+
+// defineField compiles OpDefineField and OpDefPrivate.
+func (c *jitCompiler) defineField(pc int, in *instr) {
+	private := in.op == OpDefPrivate
+	c.settle(1)
+	c.reserve(1, 0)
+	a, s := c.a, c.slow(pc)
+	v := c.pop()
+	var sym entry
+	if private {
+		sym = c.pop()
+	}
+	e := c.pop()
+	c.stack = c.stack[:len(c.stack)+1]
+	o, k := c.allocP(), cacheOff(in.b)
+	done, other, found := a.NewLabel(), a.NewLabel(), a.NewLabel()
+	c.object(o, e, s)
+	key := sharedKey(Atom(in.a), sharedDefine)
+	if private {
+		c.privateKey(sym, s)
+		key = sharedDefine
+	}
+	a.Ld64(jT1, o, offObjShape)
+	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
+	if private {
+		a.Ld32(jT1, jCaches, k+offCacheIdx)
+		a.Br32(masm.NE, jT1, jT2, other)
+	}
+	c.addField(o, k, v, s)
+	a.Bind(done)
+	c.shared(other, o, key, jitStubs.put, s, found)
+	c.outOfLine(func() {
+		a.Bind(found)
+		c.storeMode(o, 0, v, false, barrierOff)
+		a.Jmp(done)
+	})
+}
+
+// privateKey loads the Atom of the private name e into T2.
+func (c *jitCompiler) privateKey(e entry, s *slowPath) {
+	a := c.a
+	if !e.inMem() || e.num {
+		a.Jmp(s.label())
+		return
+	}
+	b, o := c.address(e, jT0)
+	a.BrMem8Imm(masm.NE, b, o+offK, int32(KindSymbol), s.label())
+	a.Ld64(jT2, b, o+offP)
+	a.Ld32(jT2, jT2, offSymbolAtom)
+}
+
+func (c *jitCompiler) getPrivate(pc int, in *instr) {
+	c.reserve(1, 0)
+	a, s := c.a, c.slow(pc)
+	sym, e := c.pop(), c.pop()
+	if in.op == OpGetPrivate2 {
+		c.stack = c.stack[:len(c.stack)+1]
+	}
+	o := c.allocP()
+	c.object(o, e, s)
+	done := a.NewLabel()
+	c.privateSlot(o, sym, cacheOff(in.b), 0, s)
+	a.Bind(done)
+	c.push(entry{how: inMemory, reg: uint8(o)})
+}
+
+func (c *jitCompiler) putPrivate(pc int, in *instr) {
+	c.settle(3)
+	c.reserve(1, 0)
+	s := c.slow(pc)
+	v, sym, e := c.pop(), c.pop(), c.pop()
+	o := c.allocP()
+	c.object(o, e, s)
+	c.privateSlot(o, sym, cacheOff(in.b), sharedPut, s)
+	c.store(o, 0, v, false)
+}
+
+// privateSlot has the object o become the address of its private field sym.
+func (c *jitCompiler) privateSlot(o masm.R, sym entry, k int32, key uint64, s *slowPath) {
+	a := c.a
+	other, done := a.NewLabel(), a.NewLabel()
+	c.privateKey(sym, s)
+	a.Ld64(jT1, o, offObjShape)
+	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
+	a.Ld32(jT1, jCaches, k+offCacheEpoch)
+	a.Br32(masm.NE, jT1, jT2, other)
+	a.Ld64(jT0, o, offObjSlots)
+	a.Ld32S(jT1, jCaches, k+offCacheIdx)
+	a.AddMul24(o, jT0, jT1)
+	a.Bind(done)
+	stub := jitStubs.get
+	if key != 0 {
+		stub = jitStubs.put
+	}
+	c.shared(other, o, key, stub, s, done)
+}
+
+// fieldInit compiles OpFieldInit.
+func (c *jitCompiler) fieldInit(pc int, in *instr) {
+	a, s := c.a, c.slow(pc)
+	e := c.pop()
+	c.flush()
+	c.object(jT0, e, s)
+	a.Ld64(jT0, jT0, offObjInternal+ptrSize)
+	a.Ld64(jT0, jT0, offCloFieldInit)
+	c.stack = c.stack[:len(c.stack)-1]
+	a.Br64Imm(masm.EQ, jT0, 0, c.target(in.a))
+	c.stack = c.stack[:len(c.stack)+1]
+	c.pushObject()
+}
+
+// elem compiles the access to an element of an array or typed array: its key
+// is a number.
 func (c *jitCompiler) elem(pc int, in *instr) {
 	put := in.op == OpPutElem
 	if put {
 		c.settle(3)
 	}
-	c.reserve(1, 2)
+	c.reserve(1, 3)
 	a, s := c.a, c.slow(pc)
+	var seen uint8
+	if c.seen != nil {
+		seen = c.seen[pc]
+	}
+	kind := taKind(seen &^ (seenTyped | seenAny))
+	s.generic = seen&seenAny != 0 || !kind.compiled()
 	var v entry
 	if put {
 		v = c.pop()
@@ -580,6 +810,23 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	i := c.index(key, s)
 	o := c.allocP()
 	c.object(o, e, s)
+	if in.op == OpGetElem2 {
+		c.stack = c.stack[:len(c.stack)+1]
+	}
+	if seen&seenTyped != 0 && kind.compiled() {
+		a.BrMem8Imm(masm.NE, o, offObjClass, int32(classTypedArray), s.label())
+		c.typedElem(o, i, kind, s)
+		if put {
+			c.typedStore(o, kind, v, s)
+		} else {
+			c.typedLoad(o, kind, s)
+		}
+		return
+	}
+	done := a.NewLabel()
+	if seen == seenMixed {
+		c.typedElems(o, i, put, v, s, done)
+	}
 	a.Ld16(jT0, o, offObjFlags)
 	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
 	a.BrMem64Imm(masm.NE, o, offObjExotic, 0, s.label())
@@ -589,12 +836,190 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	a.BrMem8Imm(masm.EQ, o, offK, int32(kindEmpty), s.label())
 	if put {
 		c.store(o, 0, v, false)
+		a.Bind(done)
 		return
 	}
-	if in.op == OpGetElem2 {
-		c.stack = c.stack[:len(c.stack)+1]
-	}
+	a.Bind(done)
 	c.push(entry{how: inMemory, reg: uint8(o)})
+}
+
+// compiled says that compiled code has the elements of such arrays.
+func (k taKind) compiled() bool { return k <= taFloat64 && k != taFloat16 }
+
+// typedElem has o, a typed array of the kind, become the address of its
+// element i. (T0 and T2)
+func (c *jitCompiler) typedElem(o, i masm.R, kind taKind, s *slowPath) {
+	a := c.a
+	a.Ld64(o, o, offObjInternal+ptrSize)
+	a.BrMem8Imm(masm.NE, o, offTyped, int32(kind), s.label())
+	c.typedAddress(o, i, kind, s)
+}
+
+func (c *jitCompiler) typedAddress(o, i masm.R, kind taKind, s *slowPath) {
+	a := c.a
+	a.Br64Mem(masm.HS, i, o, offTypedPlain, s.label())
+	a.Ld64(jT0, o, offTypedStore)
+	a.Ld64(jT2, o, offTypedOffset)
+	a.Ld64(jT0, jT0, offBufferData)
+	a.Br64Imm(masm.EQ, jT0, 0, s.label()) // (it is detached)
+	a.Add(o, jT0, jT2)
+	a.AddShl(o, o, i, uint8(bits.TrailingZeros(uint(taSizes[kind]))))
+}
+
+// typedLoad pushes the element of a typed array at p.
+func (c *jitCompiler) typedLoad(p masm.R, kind taKind, s *slowPath) {
+	a := c.a
+	e := entry{how: inInt, num: true, reg: uint8(p)}
+	switch kind {
+	case taInt8:
+		a.Ld8S(p, p, 0)
+	case taUint8, taUint8C:
+		a.Ld8(p, p, 0)
+	case taInt16:
+		a.Ld16S(p, p, 0)
+	case taUint16:
+		a.Ld16(p, p, 0)
+	case taInt32:
+		a.Ld32(p, p, 0)
+	default:
+		f := c.allocF()
+		switch kind {
+		case taUint32:
+			a.Ld32(p, p, 0)
+			a.CvtF(f, p)
+		case taFloat32:
+			a.LdF32(f, p, 0)
+		case taFloat64:
+			a.LdF(f, p, 0)
+		}
+		c.result(f, s)
+		return
+	}
+	if s.generic {
+		c.store(jBase, c.slotOff(len(c.stack)), e, false)
+		e = entry{}
+	}
+	c.push(e)
+}
+
+// typedStore stores v to the element of a typed array at p.
+func (c *jitCompiler) typedStore(p masm.R, kind taKind, v entry, s *slowPath) {
+	a := c.a
+	switch kind {
+	case taFloat32:
+		a.StF32(p, 0, c.float(v, s))
+	case taFloat64:
+		a.StF(p, 0, c.float(v, s))
+	case taUint8C:
+		f := c.float(v, s)
+		done, low, high := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.MovFImm(jF1, 0)
+		a.BrF(masm.FNGT, f, jF1, low)
+		a.MovFImm(jF1, 255)
+		a.BrF(masm.FGE, f, jF1, high)
+		a.NearF(jT0, f)
+		a.St8(p, 0, jT0)
+		a.Bind(done)
+		c.outOfLine(func() {
+			for _, x := range []struct {
+				l masm.Label
+				v uint64
+			}{{low, 0}, {high, 255}} {
+				a.Bind(x.l)
+				a.MovImm(jT0, x.v)
+				a.St8(p, 0, jT0)
+				a.Jmp(done)
+			}
+		})
+	default:
+		r := c.int32Of(v, jT0, s)
+		switch taSizes[kind] {
+		case 1:
+			a.St8(p, 0, r)
+		case 2:
+			a.St16(p, 0, r)
+		case 4:
+			a.St32(p, 0, r)
+		}
+	}
+}
+
+// typedElems emits, out of line, the access to element i of o, if that is a
+// typed array of whatever kind. It goes on at done: with the store of v done
+// if put, or with o the address of the value.
+func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, done masm.Label) {
+	a := c.a
+	typed := a.NewLabel()
+	a.BrMem8Imm(masm.EQ, o, offObjClass, int32(classTypedArray), typed)
+	s.label()
+	slot := c.slotOff(len(c.stack))
+	var fv masm.F
+	if put {
+		// (it is a number for stores that are not slow)
+		fv = c.allocF()
+	}
+	c.outOfLine(func() {
+		a.Bind(typed)
+		if put {
+			if !v.inMem() && !v.num {
+				a.Jmp(s.label())
+				return
+			}
+			switch {
+			case v.how == inFloat:
+				a.MovF(fv, masm.F(v.reg))
+			case v.how == inInt:
+				a.CvtF32(fv, masm.R(v.reg))
+			case v.how == isConst:
+				a.MovFImm(fv, v.val.n)
+			default:
+				b, off := c.address(v, jT0)
+				a.BrMem8Imm(masm.NE, b, off+offK, int32(KindNumber), s.label())
+				a.LdF(fv, b, off+offN)
+			}
+		}
+		a.Ld64(o, o, offObjInternal+ptrSize)
+		for kind := range numTypedArrayKinds {
+			if !kind.compiled() {
+				continue
+			}
+			next := a.NewLabel()
+			a.BrMem8Imm(masm.NE, o, offTyped, int32(kind), next)
+			c.typedAddress(o, i, kind, s)
+			if put {
+				c.typedStore(o, kind, entry{how: inFloat, num: true, reg: uint8(fv)}, s)
+			} else {
+				switch kind {
+				case taUint32:
+					a.Ld32(o, o, 0)
+					a.CvtF(jF1, o)
+				case taFloat32:
+					a.LdF32(jF1, o, 0)
+				case taFloat64:
+					a.LdF(jF1, o, 0)
+				default:
+					switch kind {
+					case taInt8:
+						a.Ld8S(o, o, 0)
+					case taUint8, taUint8C:
+						a.Ld8(o, o, 0)
+					case taInt16:
+						a.Ld16S(o, o, 0)
+					case taUint16:
+						a.Ld16(o, o, 0)
+					case taInt32:
+						a.Ld32(o, o, 0)
+					}
+					a.CvtF32(jF1, o)
+				}
+				c.store(jBase, slot, entry{how: inFloat, num: true, reg: uint8(jF1)}, false)
+				a.AddImm(o, jBase, slot)
+			}
+			a.Jmp(done)
+			a.Bind(next)
+		}
+		a.Jmp(s.label())
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -651,15 +1076,62 @@ func (c *jitCompiler) callAnyway(s *slowPath) {
 	c.a.Jmp(c.entry[s.pc+1]) // (where stepOp goes on too)
 }
 
-func (c *jitCompiler) construct(pc int, in *instr) {
+// construct compiles OpNew, or OpSuperCall if super: base is the entry of the
+// constructor.
+func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 	a := c.a
 	c.flush()
 	back := c.away(pc, len(c.stack))
-	base := len(c.stack) - int(in.a) - 1
+	slow := a.NewLabel()
+	slot := func(i int) int32 { return c.slotOff(base + i) }
+	a.BrMem8Imm(masm.NE, jBase, slot(0)+offK, int32(KindObject), slow)
+	a.Ld64(jT2, jBase, slot(0)+offP)
+	args := 1
+	if super {
+		args = 2
+		a.BrMem64Imm(masm.NE, jT2, offObjExotic, 0, slow)
+		a.Ld64(jT2, jT2, offObjProto)
+		a.Br64Imm(masm.EQ, jT2, 0, slow)
+		a.BrMem8Imm(masm.NE, jBase, slot(1)+offK, int32(KindObject), slow)
+		a.Ld64(masm.P(1), jBase, slot(1)+offP)
+	} else {
+		a.Mov(masm.P(1), jT2)
+	}
+	a.MovImm(jT0, uint64(argc))
+	a.AddImm(jT1, jBase, slot(args))
+	a.AddImm(jT3, jBase, slot(0))
+	a.JmpAbs(jitStubs.construct)
+	c.outOfLine(func() {
+		a.Bind(slow)
+		a.St32Imm(jState, offJitReason, exitOp)
+		a.Leave(offJitLR)
+	})
+	c.constructed(back, base)
+}
+
+// apply compiles OpApply, a call with an array of arguments. Go pushes the
+// frame.
+func (c *jitCompiler) apply(pc int, in *instr) {
+	a := c.a
+	c.flush()
+	base := len(c.stack) - 3
+	back := c.away(pc, len(c.stack))
 	a.St32Imm(jState, offJitReason, exitOp)
 	a.Leave(offJitLR)
+	if in.a == 0 {
+		a.Bind(back)
+		c.storeReturned(base)
+		c.returned(base)
+		return
+	}
+	c.constructed(back, base)
+}
+
+// constructed is where a constructor returns to: the new object, if that is
+// not what it returned, is in the slot already.
+func (c *jitCompiler) constructed(back masm.Label, base int) {
+	a := c.a
 	a.Bind(back)
-	// (the new object is in the slot already)
 	done := a.NewLabel()
 	a.And32Imm(jT3, jT2, 0xff)
 	a.Br32Imm(masm.NE, jT3, int32(KindObject), done)

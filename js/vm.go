@@ -2,8 +2,10 @@ package js
 
 import (
 	"math"
+	"runtime"
 	"slices"
 	"unsafe"
+	"weak"
 )
 
 // propCache is a monomorphic inline cache for named property loads.
@@ -21,6 +23,58 @@ type propCache struct {
 	next  *Shape
 	idx   int32
 	epoch uint32
+}
+
+// A sharedCache has what the inline caches of a runtime have been filled
+// with, by shape and key, for instructions that get objects of many shapes:
+// a propCache only has the last. It is direct mapped.
+//
+// It would keep documents and whatever else its prototypes know, so each
+// collection has it go (Runtime.shared is nil then, until there is something
+// to remember again).
+type sharedCache [1 << sharedBits]sharedEntry
+
+const sharedBits = 10
+
+type sharedEntry struct {
+	propCache
+	// key is the Atom times 4 (atomLocalBit must remain, thus the 64 bits),
+	// plus sharedPut or sharedDefine for the caches of what stores a property
+	// or defines a new one.
+	key uint64
+}
+
+func sharedKey(key Atom, how uint64) uint64 { return uint64(key)<<2 | how }
+
+const (
+	sharedPut    = 2
+	sharedDefine = 3
+)
+
+// entry returns where a cache for s and key would be. (Compiled code
+// computes this too: genLookup.)
+func (sc *sharedCache) entry(s *Shape, key uint64) *sharedEntry {
+	return &sc[(uint32(uintptr(unsafe.Pointer(s))>>4)^uint32(key))>>1&(1<<sharedBits-1)]
+}
+
+// share remembers what c, the cache of an access to key (times 4, see
+// sharedEntry), was filled with.
+func (r *Runtime) share(c *propCache, key uint64) {
+	sc := r.shared.Load()
+	if sc == nil {
+		sc = new(sharedCache)
+		r.shared.Store(sc)
+		// Nobody has the sentinel: the next collection finds it. (Compiled
+		// code that uses the table then does so to the end undisturbed: until
+		// it returns to Go, no collection can begin that would free it.)
+		type sentinel struct{ _ *sentinel }
+		runtime.AddCleanup(new(sentinel), func(w weak.Pointer[Runtime]) {
+			if r := w.Value(); r != nil {
+				r.shared.Store(nil)
+			}
+		}, weak.Make(r))
+	}
+	*sc.entry(c.shape, key) = sharedEntry{propCache: *c, key: key}
 }
 
 // exec runs fr until it returns (suspended=false) or suspends at a
@@ -320,12 +374,16 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			sp--
 			if stack[sp].k != KindNumber {
 				fr.inst.note(fr.code, fr.pc)
+			} else if o := &stack[sp-1]; o.k == KindObject && o.obj().class == classTypedArray {
+				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
 			stack[sp-1] = r.getElem(stack[sp-1], stack[sp])
 		case OpPutElem:
 			sp -= 3
 			if stack[sp+1].k != KindNumber {
 				fr.inst.note(fr.code, fr.pc)
+			} else if o := &stack[sp]; o.k == KindObject && o.obj().class == classTypedArray {
+				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
 			r.putElem(stack[sp], stack[sp+1], stack[sp+2], fr.code.strict)
 
@@ -616,6 +674,9 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 	if key == atomLength && o.class == classArray && o.exotic == nil {
 		return Number(float64(arrayLen(o)))
 	}
+	if v, ok := r.getShared(o, key, c); ok {
+		return v
+	}
 	// A typed array is like any object except for numeric property names.
 	if (o.exotic == nil || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
 		if i := o.shape.find(key); i >= 0 {
@@ -625,6 +686,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				c.idx = int32(i)
 				c.holder = nil
 				c.next = nil
+				r.share(c, sharedKey(key, 0))
 				return o.slots[i]
 			}
 		} else if p, i := r.protoLookup(o, key); p != nil {
@@ -635,6 +697,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 			c.idx = int32(i)
 			c.epoch = r.protoEpoch
 			c.next = nil
+			r.share(c, sharedKey(key, 0))
 			v := p.slots[i]
 			if v.k == kindAccessor {
 				return r.callGetter(v, objVal(o), key)
@@ -643,6 +706,32 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 		}
 	}
 	return r.get(o, key, objVal(o))
+}
+
+// getShared is getFieldCached for what the shared cache has.
+func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
+	sc := r.shared.Load()
+	if sc == nil {
+		return Undefined, false
+	}
+	k := sharedKey(key, 0)
+	e := sc.entry(o.shape, k)
+	if e.shape != o.shape || e.key != k {
+		return Undefined, false
+	}
+	*c = e.propCache
+	if c.holder == nil {
+		v := o.slots[c.idx]
+		return v, v.k != kindLazy
+	}
+	if o.proto != c.proto || c.epoch != r.protoEpoch {
+		return Undefined, false
+	}
+	v := c.holder.slots[c.idx]
+	if v.k == kindAccessor {
+		return r.callGetter(v, objVal(o), key), true
+	}
+	return v, true
 }
 
 // primitiveShape marks the caches of properties read from a primitive. No
@@ -784,6 +873,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 				c.idx = int32(i)
 				c.holder = nil
 				c.next = nil
+				r.share(c, sharedKey(key, sharedPut))
 				return
 			}
 		} else if o.flags&objExtensible != 0 && !s.dict {
@@ -814,6 +904,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 						c.proto = o.proto
 						c.epoch = r.protoEpoch
 						c.holder = nil
+						r.share(c, sharedKey(key, sharedPut))
 					}
 					return
 				}
@@ -1097,7 +1188,11 @@ func (r *Runtime) privateBrandError(format string, args ...any) *Exception {
 	return r.newTypeError(format, args...)
 }
 
-func (r *Runtime) getPrivate(obj, symv Value) Value {
+// The inline caches of private names have own properties only. The name is
+// a variable of the class, so they remember its atom too: as epoch, or as idx
+// where a field is defined.
+
+func (r *Runtime) getPrivate(obj, symv Value, c *propCache) Value {
 	sym := symv.sym()
 	if obj.k != KindObject {
 		panic(r.privateBrandError("Cannot read private member %s from an object whose class did not declare it", r.privateDesc(sym)))
@@ -1115,10 +1210,19 @@ func (r *Runtime) getPrivate(obj, symv Value) Value {
 		}
 		return r.callObj(g, obj, nil)
 	}
+	r.cachePrivate(o, sym, i, c, 0)
 	return v
 }
 
-func (r *Runtime) putPrivate(obj, symv, v Value) {
+func (r *Runtime) cachePrivate(o *Object, sym *Symbol, i int, c *propCache, how uint64) {
+	if s := o.shape; s.cacheable() {
+		s.ownCached = s.dict
+		*c = propCache{shape: s, idx: int32(i), epoch: uint32(sym.atom)}
+		r.share(c, sharedKey(sym.atom, how))
+	}
+}
+
+func (r *Runtime) putPrivate(obj, symv, v Value, c *propCache) {
 	sym := symv.sym()
 	if obj.k != KindObject {
 		panic(r.privateBrandError("Cannot write private member %s to an object whose class did not declare it", r.privateDesc(sym)))
@@ -1141,9 +1245,10 @@ func (r *Runtime) putPrivate(obj, symv, v Value) {
 		panic(r.newTypeError("cannot assign to private method %s", r.privateDesc(sym)))
 	}
 	o.slots[i] = v
+	r.cachePrivate(o, sym, i, c, sharedPut)
 }
 
-func (r *Runtime) definePrivateField(obj, symv, v Value) {
+func (r *Runtime) definePrivateField(obj, symv, v Value, c *propCache) {
 	sym := symv.sym()
 	if obj.k != KindObject {
 		panic(r.newTypeError("not an object"))
@@ -1152,7 +1257,22 @@ func (r *Runtime) definePrivateField(obj, symv, v Value) {
 	if o.shape.find(sym.atom) >= 0 {
 		panic(r.newTypeError("private field %s already defined", r.privateDesc(sym)))
 	}
-	r.addProp(o, sym.atom, v, propWritable)
+	if r.addCached(o, sym.atom, v, propWritable, c) {
+		c.idx = int32(sym.atom)
+	}
+}
+
+// addCached is addProp for an instruction that defines a field: c is its
+// inline cache. It reports whether it filled that.
+func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *propCache) bool {
+	s := o.shape
+	r.addProp(o, key, v, flags)
+	if o.shape.dict || o.exotic != nil {
+		return false
+	}
+	*c = propCache{shape: s, proto: o.proto, next: o.shape, epoch: r.protoEpoch}
+	r.share(c, sharedKey(key, sharedDefine))
+	return true
 }
 
 // installPrivateMethods adds the private methods/accessors of a private name
@@ -1180,10 +1300,12 @@ func (r *Runtime) hasPrivate(symv, obj Value) Value {
 // ---------------------------------------------------------------------------
 // literal helpers
 
-func (r *Runtime) defineLiteralField(o *Object, key Atom, v Value) {
-	if o.exotic == nil && o.flags&objFastArray == 0 && !key.isIndex() {
+// defineField performs OpDefineField: the field of a literal or class. c is
+// its inline cache.
+func (r *Runtime) defineField(o *Object, key Atom, v Value, c *propCache) {
+	if o.exotic == nil && o.flags&(objFastArray|objExtensible) == objExtensible && !key.isIndex() {
 		if i := o.shape.find(key); i < 0 {
-			r.addProp(o, key, v, propDefault)
+			r.addCached(o, key, v, propDefault, c)
 			return
 		}
 	}

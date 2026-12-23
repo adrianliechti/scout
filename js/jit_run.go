@@ -66,6 +66,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				if r.jitNew(fr, in) {
 					continue
 				}
+			case OpSuperCall, OpApply:
+				if r.jitSuper(fr, in) {
+					continue
+				}
 			case OpDerivedReturn:
 				v := r.derivedReturn(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
 				if len(r.frames)-1 == base {
@@ -77,6 +81,9 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				return r.runInner(fr)
 			}
 			fr.pc, fr.sp = r.stepOp(fr, fr.sp)
+			if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
+				r.jitCompile(fr)
+			}
 		case exitReturn:
 			v := j.ret
 			j.ret = Undefined
@@ -90,7 +97,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				r.checkInterrupt()
 			}
 		case exitInterp:
-			fr.inst.note(fr.code, fr.pc-1)
+			fr.inst.noteResult(fr.code, fr.pc-1)
 			jc := fr.code.jit.Load()
 			if n := jc.gaveUp.Add(1); n%10 == 0 {
 				r.jitCompile(fr)
@@ -154,14 +161,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	if c.realm != r.realm || c.code.isGen || c.code.isAsync {
 		return false
 	}
-	if !c.code.strict && !c.code.isArrow && this.k != KindObject {
-		if this.IsNullish() {
-			this = r.globalThis()
-		} else {
-			this = objVal(r.toObject(this))
-		}
-	}
-	r.jitPush(r.newPooledFrame(f, c, this, args, nil))
+	r.jitPush(r.newPooledFrame(f, c, r.callThis(c, this), args, nil))
 	return true
 }
 
@@ -177,12 +177,89 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 	if !ok || c.realm != r.realm || c.code.isDerived {
 		return false
 	}
-	this := objVal(r.ordinaryCreateFromConstructor(f, r.objectProto, classObject))
+	this := objVal(r.takeFresh(f))
 	nf := r.newPooledFrame(f, c, this, fr.stack[base+1:fr.sp], f)
 	// (what the expression results in if the constructor returns no object)
 	fr.stack[base] = this
 	r.jitPush(nf)
 	return true
+}
+
+// jitSuper is jitCall for OpSuperCall, and for OpApply that calls with an
+// array of arguments, in particular super(...args) as in a constructor that
+// a class does not have.
+func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
+	r.jit.fuel = jitFuel
+	if r.interrupted.Load() {
+		r.checkInterrupt()
+	}
+	base, super := fr.sp-int(in.a)-2, true
+	var args []Value
+	if in.op == OpApply {
+		base = fr.sp - 3
+		list := fr.stack[base+2].obj()
+		if in.a != 0 && in.a != 2 || list.exotic != nil || list.flags&objFastArray == 0 {
+			return false
+		}
+		super, args = in.a == 2, list.arr
+		for i := range args {
+			if args[i].k == kindEmpty {
+				return false
+			}
+		}
+	}
+	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
+	if super {
+		if fr.stack[base].obj().exotic != nil || fr.stack[base+1].k != KindObject {
+			return false
+		}
+		nt = fr.stack[base+1].obj()
+		fn = Value{k: KindNull}
+		if p := fr.stack[base].obj().proto; p != nil {
+			fn = objVal(p)
+		}
+		if fn.k != KindObject || fn.obj().flags&objConstructor == 0 {
+			return false
+		}
+	}
+	if fn.k != KindObject || !super && fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+		return false
+	}
+	f := fn.obj()
+	c, ok := f.internal.(*closure)
+	if !ok || c.realm != r.realm || !super && (c.code.isGen || c.code.isAsync) {
+		return false
+	}
+	switch {
+	case !super:
+		this = r.callThis(c, this)
+	case c.code.isDerived:
+		this = uninit
+	default:
+		this = objVal(r.takeFresh(nt))
+	}
+	if in.op == OpSuperCall {
+		// (the slots are cleared when the frame returns)
+		args = fr.stack[base+2 : fr.sp]
+	}
+	nf := r.newPooledFrame(f, c, this, args, nt)
+	if super && this.k == KindObject {
+		fr.stack[base] = this
+	}
+	r.jitPush(nf)
+	return true
+}
+
+// callThis is the this of a call of the function c with this
+// (OrdinaryCallBindThis).
+func (r *Runtime) callThis(c *closure, this Value) Value {
+	if !c.code.strict && !c.code.isArrow && this.k != KindObject {
+		if this.IsNullish() {
+			return r.globalThis()
+		}
+		return objVal(r.toObject(this))
+	}
+	return this
 }
 
 // jitPush makes fr the current frame.
@@ -206,11 +283,15 @@ func (r *Runtime) jitReturn(v Value) {
 	fr := r.frames[top-1]
 	in := &fr.code.code[fr.pc]
 	base := fr.sp - int(in.a) - 2
-	if in.op == OpNew {
+	made := in.op == OpNew || in.op == OpSuperCall
+	switch in.op {
+	case OpNew:
 		base++
-		if v.k != KindObject {
-			v = fr.stack[base]
-		}
+	case OpApply:
+		base, made = fr.sp-3, in.a == 2
+	}
+	if made && v.k != KindObject {
+		v = fr.stack[base]
 	}
 	clear(fr.stack[base+1 : fr.sp])
 	fr.stack[base] = v

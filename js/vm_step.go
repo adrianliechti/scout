@@ -299,6 +299,9 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 					if c.next != nil {
 						if o.flags&objExtensible != 0 {
 							o.shape = c.next
+							if len(o.slots) == cap(o.slots) {
+								o.slots = growSlots(o.slots, o.shape)
+							}
 							o.slots = append(o.slots, stack[sp+1])
 							if o.flags&objIsProto != 0 {
 								r.protoEpoch++
@@ -317,19 +320,25 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		r.putField(obj, Atom(in.a), stack[sp+1], strict)
 	case OpGetElem:
 		sp--
-		if stack[sp].k != KindNumber {
+		if o := &stack[sp-1]; stack[sp].k != KindNumber {
 			fr.inst.note(code, fr.pc)
+		} else if o.k == KindObject {
+			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		stack[sp-1] = r.getElem(stack[sp-1], stack[sp])
 	case OpGetElem2:
-		if stack[sp-1].k != KindNumber {
+		if o := &stack[sp-2]; stack[sp-1].k != KindNumber {
 			fr.inst.note(code, fr.pc)
+		} else if o.k == KindObject {
+			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		stack[sp-1] = r.getElem(stack[sp-2], stack[sp-1])
 	case OpPutElem:
 		sp -= 3
-		if stack[sp+1].k != KindNumber {
+		if o := &stack[sp]; stack[sp+1].k != KindNumber {
 			fr.inst.note(code, fr.pc)
+		} else if o.k == KindObject {
+			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		r.putElem(stack[sp], stack[sp+1], stack[sp+2], strict)
 	case OpDeleteField:
@@ -352,19 +361,19 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		r.putSuper(stack[sp], stack[sp+1], stack[sp+2], stack[sp+3])
 	case OpGetPrivate:
 		sp--
-		stack[sp-1] = r.getPrivate(stack[sp-1], stack[sp])
+		stack[sp-1] = r.getPrivate(stack[sp-1], stack[sp], &fr.inst.caches[in.b])
 	case OpGetPrivate2:
-		stack[sp-1] = r.getPrivate(stack[sp-2], stack[sp-1])
+		stack[sp-1] = r.getPrivate(stack[sp-2], stack[sp-1], &fr.inst.caches[in.b])
 	case OpPutPrivate:
 		sp -= 3
-		r.putPrivate(stack[sp], stack[sp+1], stack[sp+2])
+		r.putPrivate(stack[sp], stack[sp+1], stack[sp+2], &fr.inst.caches[in.b])
 	case OpDefPrivate:
 		if in.a == 1 {
 			sp--
 			r.installPrivateMethods(stack[sp-1], stack[sp])
 		} else {
 			sp -= 2
-			r.definePrivateField(stack[sp-1], stack[sp], stack[sp+1])
+			r.definePrivateField(stack[sp-1], stack[sp], stack[sp+1], &fr.inst.caches[in.b])
 		}
 	case OpHasPrivate:
 		sp--
@@ -442,7 +451,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpDefineField:
 		sp--
 		o := stack[sp-1].obj()
-		r.defineLiteralField(o, Atom(in.a), stack[sp])
+		r.defineField(o, Atom(in.a), stack[sp], &fr.inst.caches[in.b])
 	case OpDefineElem:
 		sp -= 2
 		o := stack[sp-1].obj()
@@ -520,13 +529,12 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		sp--
 		ctor := stack[sp-1].obj()
 		ctor.internal.(*closure).fieldInit = stack[sp].obj()
-	case OpInitFields:
-		sp -= 2
-		fn := stack[sp]
-		if fn.k == KindObject {
-			if c, ok := fn.obj().internal.(*closure); ok && c.fieldInit != nil {
-				r.callObj(c.fieldInit, stack[sp+1], nil)
-			}
+	case OpFieldInit:
+		if c := stack[sp-1].obj().internal.(*closure); c.fieldInit != nil {
+			stack[sp-1] = objVal(c.fieldInit)
+		} else {
+			sp -= 2
+			pc = int(in.a)
 		}
 	case OpCall:
 		argc := int(in.a)

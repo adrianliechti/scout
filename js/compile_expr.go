@@ -386,11 +386,11 @@ func (fs *funcState) emitObjectLit(n *parser.ObjectLit, sc *scope) {
 				fs.op(OpDefineElem)
 			} else {
 				fs.emitExprNamed(p.Value, sc, p.Key)
-				fs.emit(OpDefineField, fs.atomKey(p.Key), 0)
+				fs.emit(OpDefineField, fs.atomKey(p.Key), fs.newCache())
 			}
 		case parser.PropShorthand:
 			fs.emitGetName(p.Key, sc, false)
-			fs.emit(OpDefineField, fs.atomKey(p.Key), 0)
+			fs.emit(OpDefineField, fs.atomKey(p.Key), fs.newCache())
 		case parser.PropProto:
 			fs.emitExpr(p.Value, sc)
 			fs.op(OpSetProto)
@@ -654,9 +654,9 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 		fs.emitGetName("#"+n.Name, sc, false)
 		fs.setPos(n)
 		if keep {
-			fs.op(OpGetPrivate2)
+			fs.emit(OpGetPrivate2, 0, fs.newCache())
 		} else {
-			fs.op(OpGetPrivate)
+			fs.emit(OpGetPrivate, 0, fs.newCache())
 		}
 		return
 	}
@@ -859,9 +859,11 @@ func (fs *funcState) emitSuperBind(sc *scope) {
 	fs.emitGetVarRaw(res.v)
 	fs.op(OpThrowIfInit)
 	fs.emitInitVar(res.v)
-	fs.emitPseudo("<func>", sc)
-	fs.emitGetVarRaw(res.v)
-	fs.op(OpInitFields)
+	if fs.classHasFields() {
+		fs.emitGetVarRaw(res.v)
+		fs.emitPseudo("<func>", sc)
+		fs.emitFieldInitCall()
+	}
 }
 
 // emitOptChain emits an optional chain. mode 0: value; 1: (this, func) for
@@ -1017,7 +1019,7 @@ func (fs *funcState) emitRefGet(t *parser.MemberExpr) {
 	}
 	switch {
 	case t.Private:
-		fs.op(OpGetPrivate)
+		fs.emit(OpGetPrivate, 0, fs.newCache())
 	case t.Computed:
 		fs.op(OpGetElem)
 	default:
@@ -1043,7 +1045,7 @@ func (fs *funcState) emitRefPut(t *parser.MemberExpr, needValue bool) {
 		if needValue {
 			fs.op(OpInsert3)
 		}
-		fs.op(OpPutPrivate)
+		fs.emit(OpPutPrivate, 0, fs.newCache())
 	case t.Computed:
 		if needValue {
 			fs.op(OpInsert3)
@@ -1457,6 +1459,10 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 	if ctor == nil {
 		ctor = fs.c.defaultConstructor(cd)
 	}
+	if fs.c.ctorClass == nil {
+		fs.c.ctorClass = map[*parser.Func]*parser.ClassDef{}
+	}
+	fs.c.ctorClass[ctor] = cd
 	fc := fs.compileFunction(ctor, className)
 	fc.name = className
 	fc.inferred = cd.InferredName
@@ -1611,8 +1617,6 @@ func (fs *funcState) emitFieldInit(f *parser.Func, sc *scope) {
 				fs.emitGetName("#"+m.Key, sc, false)
 			} else if m.Computed {
 				fs.emitGetName(fieldKeyName(fieldKey-1), sc, false)
-			} else {
-				fs.emit(OpConst, fs.constIdx(StringValue(m.Key)), 0)
 			}
 			if m.Value != nil {
 				name := m.Key
@@ -1631,9 +1635,11 @@ func (fs *funcState) emitFieldInit(f *parser.Func, sc *scope) {
 				fs.op(OpUndef)
 			}
 			if m.Private {
-				fs.emit(OpDefPrivate, 0, 0)
-			} else {
+				fs.emit(OpDefPrivate, 0, fs.newCache())
+			} else if m.Computed {
 				fs.op(OpDefineElem)
+			} else {
+				fs.emit(OpDefineField, fs.atomKey(m.Key), fs.newCache())
 			}
 			fs.op(OpPop)
 		case parser.ClassStaticBlock:

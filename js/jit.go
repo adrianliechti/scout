@@ -158,9 +158,16 @@ func (r *Runtime) jitLoop(fr *frame, pc int) bool {
 	return jc != nil && jc.entry[pc] >= 0 && !r.jit.off && Trace == nil
 }
 
-// What codeInst.seen has of an instruction: seenOther, or the intrinsic that
-// a call called.
-const seenOther = 1
+// What codeInst.seen has of an instruction: seenOther, the intrinsic that a
+// call called, or for an access to an element seenTyped and the kind of the
+// typed array, with seenAny if what it gets is not always a number, or
+// seenMixed: arrays and typed arrays, or several kinds of those.
+const (
+	seenOther = 1
+	seenMixed = 2
+	seenTyped = 0x40
+	seenAny   = 0x80
+)
 
 // note remembers that the instruction at pc was not given numbers.
 func (ci *codeInst) note(fc *funcCode, pc int) {
@@ -168,6 +175,43 @@ func (ci *codeInst) note(fc *funcCode, pc int) {
 		ci.seen = make([]uint8, len(fc.code))
 	}
 	ci.seen[pc] = seenOther
+}
+
+// noteResult remembers that the result of the instruction at pc is not what
+// compiled code expected.
+func (ci *codeInst) noteResult(fc *funcCode, pc int) {
+	if ci.seen != nil && ci.seen[pc]&seenTyped != 0 {
+		ci.seen[pc] |= seenAny
+		return
+	}
+	ci.note(fc, pc)
+}
+
+// noteElem remembers of which object the instruction at pc accesses an
+// element, by a number.
+func (ci *codeInst) noteElem(fc *funcCode, pc int, o *Object) {
+	was := uint8(0)
+	if ci.seen != nil {
+		was = ci.seen[pc]
+	}
+	now := was
+	switch {
+	case o.class != classTypedArray:
+		if was&seenTyped != 0 {
+			now = seenMixed
+		}
+	case was == 0:
+		now = seenTyped + uint8(o.internal.(*typedArray).kind)
+	case was&seenTyped != 0 && was&^seenAny != seenTyped+uint8(o.internal.(*typedArray).kind):
+		now = seenMixed
+	}
+	if now == was {
+		return
+	}
+	if ci.seen == nil {
+		ci.seen = make([]uint8, len(fc.code))
+	}
+	ci.seen[pc], ci.news = now, true
 }
 
 // noteCall remembers that the instruction at pc called the builtin function
@@ -230,6 +274,8 @@ const (
 	offFrames     = int32(unsafe.Offsetof(Runtime{}.frames))
 	offFramePool  = int32(unsafe.Offsetof(Runtime{}.framePool))
 	offProtoEpoch = int32(unsafe.Offsetof(Runtime{}.protoEpoch))
+	offShared     = int32(unsafe.Offsetof(Runtime{}.shared))
+	offSharedKey  = int32(unsafe.Offsetof(sharedEntry{}.key))
 
 	offJit        = int32(unsafe.Offsetof(Runtime{}.jit))
 	offJitFrame   = offJit + int32(unsafe.Offsetof(jitState{}.frame))
@@ -278,6 +324,9 @@ const (
 	offCloCode  = int32(unsafe.Offsetof(closure{}.code))
 	offCloInst  = int32(unsafe.Offsetof(closure{}.inst))
 	offCloCells = int32(unsafe.Offsetof(closure{}.cells))
+	offCloHome  = int32(unsafe.Offsetof(closure{}.home))
+
+	offCloFieldInit = int32(unsafe.Offsetof(closure{}.fieldInit))
 
 	offCodeAt       = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.jitAt))
 	offCodeSize     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.frameSize))
@@ -286,7 +335,11 @@ const (
 	offCodeNCells   = int32(unsafe.Offsetof(funcCode{}.ncells))
 	offCodeMaxStack = int32(unsafe.Offsetof(funcCode{}.maxStack))
 	offCodeBind     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.bindThis))
+	offCodeDerived  = int32(unsafe.Offsetof(funcCode{}.isDerived))
 	offInstCaches   = int32(unsafe.Offsetof(codeInst{}.caches))
+	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.list))
+	offFreshN       = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.n))
+	offFreshProto   = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.proto))
 
 	offCacheShape  = int32(unsafe.Offsetof(propCache{}.shape))
 	offCacheHolder = int32(unsafe.Offsetof(propCache{}.holder))
@@ -309,10 +362,20 @@ const (
 	offEntryKey     = int32(unsafe.Offsetof(shapeEntry{}.key))
 	entrySize       = int32(unsafe.Sizeof(shapeEntry{}))
 
+	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
+
 	offStringN    = int32(unsafe.Offsetof(String{}.n))
 	offStringA    = int32(unsafe.Offsetof(String{}.a))
 	offStringU    = int32(unsafe.Offsetof(String{}.u))
 	offStringRope = int32(unsafe.Offsetof(String{}.rope))
+
+	offTyped       = int32(unsafe.Offsetof(typedArray{}.kind))
+	offTypedOffset = int32(unsafe.Offsetof(typedArray{}.offset))
+	offTypedStore  = int32(unsafe.Offsetof(typedArray{}.store))
+	offTypedPlain  = int32(unsafe.Offsetof(typedArray{}.plain))
+	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
+
+	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
 

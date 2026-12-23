@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"weak"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -184,6 +185,21 @@ type codeInst struct {
 	calls, loops uint32
 	seen         []uint8
 	news         bool // seen has calls that the machine code does not know
+	fresh        freshObjects
+}
+
+// freshObjects are for the instances that a constructor makes.
+type freshObjects struct {
+	// slots is how many properties the instances were seen to have: they
+	// get room for as many.
+	slots int
+	// list has objects with the prototype proto that nobody has yet, for
+	// compiled code: it takes them from the end, n are left. sample is the
+	// first it took.
+	list   []*Object
+	n      int
+	proto  *Object
+	sample weak.Pointer[Object]
 }
 
 // newCodeInst creates an instance; its caches are allocated when the code
@@ -340,6 +356,7 @@ type compiler struct {
 	funcStates map[*parser.Func]*funcState
 	classInit  map[*parser.ClassDef][2]*parser.Func
 	defCtors   map[*parser.ClassDef]*parser.Func
+	ctorClass  map[*parser.Func]*parser.ClassDef // of the constructors
 	lines      parser.LineIndex
 	evalOuter  *evalScope
 	module     *moduleInfo
@@ -542,6 +559,8 @@ func (fs *funcState) jump(op Op, l *label, b int32) {
 		fs.adjust(-1)
 	case OpJmpNullish:
 		target = fs.depth - 1 - int(b)
+	case OpFieldInit:
+		target = fs.depth - 2
 	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete:
 		// handled by caller
 		target = -1
@@ -1572,10 +1591,10 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		}
 	}
 	// class constructors: initialize fields
-	if fs.kind == parser.FuncClassConstructor {
-		fs.emitGetVar(sc.vars["<func>"])
+	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
 		fs.emitGetVar(sc.vars["this"])
-		fs.op(OpInitFields)
+		fs.emitGetVar(sc.vars["<func>"])
+		fs.emitFieldInitCall()
 	}
 	fs.hoistFunctions(sc)
 	if fs.isGen {
@@ -1614,6 +1633,30 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	} else {
 		fs.op(OpReturnUndef)
 	}
+}
+
+// classHasFields says whether the instances of the class whose constructor
+// this is, or an arrow function in it, get fields (or it cannot tell).
+func (fs *funcState) classHasFields() bool {
+	for fs.isArrow && fs.parent != nil {
+		fs = fs.parent
+	}
+	cd := fs.c.ctorClass[fs.f]
+	if cd == nil {
+		return true
+	}
+	inst, _ := fs.c.classInitFuncs(cd)
+	return inst != nil
+}
+
+// emitFieldInitCall emits the call of the field initializer of the
+// constructor on the stack, for the object below it. It takes both.
+func (fs *funcState) emitFieldInitCall() {
+	none := fs.newLabel()
+	fs.jump(OpFieldInit, none, 0)
+	fs.emit(OpCall, 0, 0)
+	fs.op(OpPop)
+	fs.bind(none)
 }
 
 // emitReturn emits a return of the value on the stack, running enclosing

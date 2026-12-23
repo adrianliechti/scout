@@ -49,6 +49,11 @@ type typedArray struct {
 	offset   int
 	fixedLen int // element length when not length-tracking
 	tracking bool
+
+	// store is buf's, and plain how many elements it has as long as it has
+	// any data: 0 if the buffer can be resized. (For compiled code.)
+	store *arrayBuffer
+	plain int
 }
 
 func (ta *typedArray) ab() *arrayBuffer { return ta.buf.internal.(*arrayBuffer) }
@@ -640,9 +645,11 @@ func (r *Runtime) validateTA(v Value, method string) (*Object, *typedArray, int)
 }
 
 func (r *Runtime) newTypedArrayObject(kind taKind, proto *Object, buf *Object, offset, length int, tracking bool) *Object {
-	o := &Object{shape: r.rootShape, proto: proto, class: classTypedArray, flags: objExtensible, exotic: typedArrayExotic{},
-		internal: &typedArray{buf: buf, kind: kind, offset: offset, fixedLen: length, tracking: tracking}}
-	return o
+	ta := &typedArray{buf: buf, kind: kind, offset: offset, fixedLen: length, tracking: tracking, store: buf.internal.(*arrayBuffer)}
+	if !tracking && !ta.store.resizable && !ta.store.immutable && !ta.isOutOfBounds(r) {
+		ta.plain = length
+	}
+	return &Object{shape: r.rootShape, proto: proto, class: classTypedArray, flags: objExtensible, exotic: typedArrayExotic{}, internal: ta}
 }
 
 // allocateTypedArray creates a typed array with a fresh buffer.

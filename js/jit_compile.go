@@ -20,7 +20,7 @@ const (
 	inInt                 // a number, the int32 in general register reg
 	inBool                // a boolean, 0 or 1 in general register reg
 	inMemory              // idx bytes from the address in general register reg
-	inThis                // it is the this of the function
+	inFrame               // idx bytes into the frame, as this and new.target are
 )
 
 // An entry is what the compiler knows of a value on the operand stack.
@@ -71,6 +71,7 @@ type jitCompiler struct {
 // code then.
 func (r *Runtime) jitCompile(fr *frame) bool {
 	fc := fr.code
+	fr.inst.news = false
 	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
 		return false
 	}
@@ -78,7 +79,6 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 		return false
 	}
 	fc.jitTries.Add(1)
-	fr.inst.news = false
 	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: fr.inst.seen}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
@@ -117,7 +117,7 @@ func jumps(in *instr) (a, b, next bool) {
 		return true, false, false
 	case OpGosub: // (a finally block comes back by OpRet)
 		return true, false, true
-	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume:
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
 		return true, false, true
 	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpIterResult, OpAsyncIterClose, OpYieldStar:
 		return false, true, true
@@ -158,6 +158,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 1, sp - 1, sp, 0
 	case OpJmpNullish:
 		return in.b + 1, sp, sp - in.b - 1, 0
+	case OpFieldInit:
+		return 2, sp, sp - 2, 0
 	case OpTry:
 		return 0, sp, sp + 1, 0
 	case OpWithGet, OpWithDelete:
@@ -623,8 +625,8 @@ func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
 		return jBase, e.idx
 	case inLocal:
 		return jBase, c.localOff(e.idx)
-	case inThis:
-		return jFrame, offFrameThis
+	case inFrame:
+		return jFrame, e.idx
 	case inMemory:
 		return masm.R(e.reg), e.idx
 	case isShared:
@@ -635,7 +637,7 @@ func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
 }
 
 func (e *entry) inMem() bool {
-	return e.how == inStack || e.how == inLocal || e.how == inMemory || e.how == isShared || e.how == inThis
+	return e.how == inStack || e.how == inLocal || e.how == inMemory || e.how == isShared || e.how == inFrame
 }
 
 // store stores e at base+off, where there is a number already if num.
@@ -691,6 +693,20 @@ func (c *jitCompiler) storeMode(base masm.R, off int32, e entry, num bool, b bar
 	if !num {
 		c.storePointer(base, off+offP, false, b)
 	}
+}
+
+// storeObject stores the object in T0 as a value at base+off.
+func (c *jitCompiler) storeObject(base masm.R, off int32) {
+	a := c.a
+	a.St64Imm(base, off+offN, 0)
+	a.St64Imm(base, off+offK, int32(KindObject))
+	c.storePointer(base, off+offP, true, barrierCheck)
+}
+
+// pushObject pushes the object in T0.
+func (c *jitCompiler) pushObject() {
+	c.storeObject(jBase, c.slotOff(len(c.stack)))
+	c.push(entry{})
 }
 
 // storePointer stores the pointer in T0, or nil, at base+off.
@@ -927,7 +943,14 @@ func (c *jitCompiler) genReturn() {
 	a.AddImm(jT3, jT3, -1)
 	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, out)
-	a.BrMem8Imm(masm.NE, jFrame, offFrameNewTarget+offK, 0, out)
+	made, plain := a.NewLabel(), a.NewLabel()
+	a.BrMem8Imm(masm.NE, jFrame, offFrameNewTarget+offK, 0, made)
+	a.Bind(plain)
+	c.outOfLine(func() {
+		a.Bind(made)
+		a.Clear(jFrame, offFrameNewTarget, int(valSize/8))
+		a.Jmp(plain)
+	})
 	// clear the frame, for the next call at this depth
 	words := c.fc.frameSize * int(valSize/8)
 	if words <= 60 {

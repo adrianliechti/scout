@@ -82,10 +82,10 @@ const (
 	OpGetSuper    // this home key -> v
 	OpGetSuper2   // this home key -> this v
 	OpPutSuper    // this home key v ->
-	OpGetPrivate  // obj sym -> v
+	OpGetPrivate  // B=cache: obj sym -> v
 	OpGetPrivate2 // obj sym -> obj v
 	OpPutPrivate  // obj sym v ->
-	OpDefPrivate  // obj sym v -> obj
+	OpDefPrivate  // A=0 B=cache: obj sym v -> obj, or A=1 (methods): obj sym -> obj
 	OpHasPrivate  // sym obj -> bool
 	OpPrivateSym  // A=atom: -> sym
 	OpToPropKey   // key -> key'
@@ -98,7 +98,7 @@ const (
 	OpArrayPush        // arr v -> arr
 	OpArrayHole        // arr -> arr
 	OpArraySpread      // arr iterable -> arr
-	OpDefineField      // A=atom: obj v -> obj
+	OpDefineField      // A=atom B=cache: obj v -> obj
 	OpDefineElem       // obj key v -> obj
 	OpDefineMethod     // A=atom B=flags: obj fn -> obj
 	OpDefineMethodE    // B=flags: obj key fn -> obj
@@ -112,7 +112,7 @@ const (
 	OpClosure      // A=function index
 	OpClass        // A=ctor function index, B=has heritage: [heritage] -> ctor proto
 	OpSetFieldInit // ctor fn -> ctor
-	OpInitFields   // func this ->
+	OpFieldInit    // A=label: this func -> this init | (it has no fields: jump)
 	OpCall         // A=argc: this fn args... -> v
 	OpNew          // A=argc: fn args... -> v
 	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super)
@@ -336,7 +336,7 @@ var opStack = [OpLast][2]int8{
 	OpPrivateSym: {0, 1}, OpToPropKey: {1, 1}, OpToPropKeyRef: {1, 1},
 	OpObject: {0, 1}, OpArrayPush: {2, 1}, OpArrayHole: {1, 1}, OpArraySpread: {2, 1}, OpDefineField: {2, 1},
 	OpDefineElem: {3, 1}, OpDefineMethod: {2, 1}, OpDefineMethodE: {3, 1}, OpSetProto: {2, 1}, OpSetFuncName: {2, 2},
-	OpClosure: {0, 1}, OpSetFieldInit: {2, 1}, OpInitFields: {2, 0}, OpApply: {3, 1},
+	OpClosure: {0, 1}, OpSetFieldInit: {2, 1}, OpFieldInit: {2, 2}, OpApply: {3, 1},
 	OpReturn: {1, 0}, OpReturnUndef: {0, 0}, OpDerivedReturn: {2, 0},
 	OpJmp: {0, 0}, OpJmpFalse: {1, 0}, OpJmpTrue: {1, 0},
 	OpTry: {0, 0}, OpEndTry: {0, 0}, OpThrow: {1, 0}, OpGosub: {0, 0}, OpRet: {0, 0}, OpThrowError: {0, 0},
