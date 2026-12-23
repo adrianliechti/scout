@@ -19,6 +19,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `regexp/` | regular expressions: parser (`syntax.go`), compiler and backtracking VM (`vm.go`), prefilters and `Machine` (`match.go`), Unicode sets (`charset.go`), generated Unicode property tables (`ucd_tables.go`, generator in `internal/ucdgen`) |
 | `../internal/uni/` | Unicode normalization (UAX #15) and full case mapping (SpecialCasing, Final_Sigma) with generated tables |
 | `internal/intl/` | locale data and formatting behind `Intl`: CLDR blob (`cldr.bin`, generator in `cldrgen/`), locale negotiation, numbers, plurals, date patterns (`dtpg.go`, `interval.go`), time zone names, collation, segmentation |
+| `internal/fdlibm/` | `**` and the functions of `Math` whose last digit is up to the implementation, ported from V8 12.4 (Node 22) and the same on every platform |
 | `compile*.go`, `scope.go`, `bytecode.go` | AST → bytecode, scope analysis, closure capture, opcode definitions and disassembler |
 | `vm.go` | interpreter loop, inline caches, calls |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
