@@ -516,3 +516,73 @@ func TestJumps(t *testing.T) {
 		t.Fatal(s.out)
 	}
 }
+
+// TestSmallValues has loads and stores of less than 64 bits, and scaled
+// addresses.
+func TestSmallValues(t *testing.T) {
+	r := newRunner(t)
+	for range 300 {
+		b, d := pick2(allRegs())
+		f, n := pick(allF()), uint8(rand.IntN(4))
+		off := int32(rand.IntN(200))
+		if rand.IntN(3) == 0 {
+			off += 40000
+		}
+		run := r.build(func(a *Asm) {
+			at := offMem + 8*20 + off&7
+			a.Ld64(d, State, offR)
+			a.AddImm(b, State, -(off &^ 7))
+			a.St8(b, at+off&^7, d)
+			a.St16(b, at+off&^7+8, d)
+			a.LdF(f, State, offF)
+			a.StF32(b, at+off&^7+16, f)
+			a.Ld8S(d, b, at+off&^7)
+			a.St64(State, offMem, d)
+			a.Ld16S(d, b, at+off&^7+8)
+			a.St64(State, offMem+8, d)
+			a.LdF32(f, b, at+off&^7+16)
+			a.StF(State, offMem+16, f)
+			a.LdF(f, State, offF)
+			a.Ld64(b, State, offR+8)
+			a.Ld64(d, State, offR)
+			a.AddShl(d, b, d, n)
+			a.St64(State, offMem+24, d)
+			a.NearF(d, f)
+			a.St64(State, offMem+32, d)
+		})
+		for range 10 {
+			s := &state{r: [4]uint64{randInt(), randInt()}, f: [4]float64{randFloat()}}
+			for i := range s.mem {
+				s.mem[i] = 0x5555555555555555
+			}
+			run(s)
+			x, y, v := s.r[0], s.r[1], s.f[0]
+			// (only as many bytes as there are)
+			bytes := unsafe.Slice((*byte)(unsafe.Pointer(&s.mem[20])), 64)
+			for i, c := range bytes {
+				j := int32(i) - off&7
+				if j == 0 || j == 8 || j == 9 || j >= 16 && j < 20 {
+					continue
+				}
+				if c != 0x55 {
+					t.Fatalf("byte %d of %d was changed", i, off&7)
+				}
+			}
+			if w := uint64(uint32(int32(int8(x)))); s.mem[0] != w {
+				t.Fatalf("int8 of %#x: %#x", x, s.mem[0])
+			}
+			if w := uint64(uint32(int32(int16(x)))); s.mem[1] != w {
+				t.Fatalf("int16 of %#x: %#x", x, s.mem[1])
+			}
+			if got, w := math.Float64frombits(s.mem[2]), float64(float32(v)); got != w && (got == got || w == w) {
+				t.Fatalf("float32 of %v: %v", v, got)
+			}
+			if s.mem[3] != y+x<<n {
+				t.Fatalf("%#x + %#x << %d: %#x", y, x, n, s.mem[3])
+			}
+			if math.Abs(v) < 1<<53 && int64(s.mem[4]) != int64(math.RoundToEven(v)) {
+				t.Fatalf("the integer nearest to %v: %d", v, int64(s.mem[4]))
+			}
+		}
+	}
+}

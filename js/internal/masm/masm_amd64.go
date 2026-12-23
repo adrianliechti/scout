@@ -142,16 +142,28 @@ func (a *Asm) MovImm(d R, v uint64) {
 
 func (a *Asm) Ld64(d, b R, off int32) { a.rm(0, true, uint8(d), b, off, 0x8b) }
 
-// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign.
+// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign; Ld16S and Ld8S
+// with the sign to 32 bits and with zeros from there.
 func (a *Asm) Ld32(d, b R, off int32)  { a.rm(0, false, uint8(d), b, off, 0x8b) }
 func (a *Asm) Ld16(d, b R, off int32)  { a.rm(0, false, uint8(d), b, off, 0x0f, 0xb7) }
 func (a *Asm) Ld8(d, b R, off int32)   { a.rm(0, false, uint8(d), b, off, 0x0f, 0xb6) }
 func (a *Asm) Ld32S(d, b R, off int32) { a.rm(0, true, uint8(d), b, off, 0x63) }
+func (a *Asm) Ld16S(d, b R, off int32) { a.rm(0, false, uint8(d), b, off, 0x0f, 0xbf) }
+func (a *Asm) Ld8S(d, b R, off int32)  { a.rm(0, false, uint8(d), b, off, 0x0f, 0xbe) }
 func (a *Asm) St64(b R, off int32, s R) {
 	a.rm(0, true, uint8(s), b, off, 0x89)
 }
 func (a *Asm) St32(b R, off int32, s R) {
 	a.rm(0, false, uint8(s), b, off, 0x89)
+}
+func (a *Asm) St16(b R, off int32, s R) {
+	a.rm(0x66, false, uint8(s), b, off, 0x89)
+}
+func (a *Asm) St8(b R, off int32, s R) {
+	if s >= 4 && s < 8 && b < 8 {
+		a.b = append(a.b, 0x40) // (or it would be AH and so on)
+	}
+	a.rm(0, false, uint8(s), b, off, 0x88)
 }
 
 // St64Imm and St32Imm store a small constant.
@@ -167,6 +179,17 @@ func (a *Asm) St32Imm(b R, off, v int32) {
 
 func (a *Asm) LdF(d F, b R, off int32) { a.rm(0xf2, false, uint8(d), b, off, 0x0f, 0x10) }
 func (a *Asm) StF(b R, off int32, s F) { a.rm(0xf2, false, uint8(s), b, off, 0x0f, 0x11) }
+
+// LdF32 and StF32 are LdF and StF for a float of 32 bits in memory.
+func (a *Asm) LdF32(d F, b R, off int32) {
+	a.rm(0xf3, false, uint8(d), b, off, 0x0f, 0x10)
+	a.rr(0xf3, false, uint8(d), uint8(d), 0x0f, 0x5a)
+}
+func (a *Asm) StF32(b R, off int32, s F) {
+	a.rr(0, false, uint8(tmpF), uint8(tmpF), 0x0f, 0x57)
+	a.rr(0xf2, false, uint8(tmpF), uint8(s), 0x0f, 0x5a)
+	a.rm(0xf3, false, uint8(tmpF), b, off, 0x0f, 0x11)
+}
 
 // Ld128 and St128 move 16 bytes through a floating-point register.
 func (a *Asm) Ld128(d F, b R, off int32) { a.rm(0, false, uint8(d), b, off, 0x0f, 0x10) }
@@ -197,6 +220,9 @@ func (a *Asm) AddImm(d, s R, v int32) {
 
 // Add sets d = s + t (64 bits).
 func (a *Asm) Add(d, s, t R) { a.lea(d, s, t, 0) }
+
+// AddShl sets d = b + i<<n, for n up to 3.
+func (a *Asm) AddShl(d, b, i R, n uint8) { a.lea(d, b, i, n) }
 
 // AddMul8 sets d = b + 8*i.
 func (a *Asm) AddMul8(d, b, i R) { a.lea(d, b, i, 3) }
@@ -503,6 +529,10 @@ func (a *Asm) TruncF(d R, s F, l Label) {
 	a.aluImm(7, true, d, 1) // overflows for the "integer indefinite" only
 	a.jcc(0, l)
 }
+
+// NearF sets d to the integer that is nearest to s, the even one of two, if
+// it fits 64 bits.
+func (a *Asm) NearF(d R, s F) { a.rr(0xf2, true, uint8(d), uint8(s), 0x0f, 0x2d) }
 
 // CvtF sets d = s, a signed 64-bit integer; CvtF32 one of 32 bits.
 func (a *Asm) CvtF(d F, s R) {

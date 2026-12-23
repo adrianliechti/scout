@@ -146,16 +146,25 @@ func (a *Asm) mem(enc, t uint32, b R, off int32, size uint) {
 
 func (a *Asm) Ld64(d, b R, off int32) { a.mem(0xf9400000, uint32(d), b, off, 3) }
 
-// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign.
+// Ld32, Ld16 and Ld8 extend with zeros, Ld32S with the sign; Ld16S and Ld8S
+// with the sign to 32 bits and with zeros from there.
 func (a *Asm) Ld32(d, b R, off int32)  { a.mem(0xb9400000, uint32(d), b, off, 2) }
 func (a *Asm) Ld16(d, b R, off int32)  { a.mem(0x79400000, uint32(d), b, off, 1) }
 func (a *Asm) Ld8(d, b R, off int32)   { a.mem(0x39400000, uint32(d), b, off, 0) }
 func (a *Asm) Ld32S(d, b R, off int32) { a.mem(0xb9800000, uint32(d), b, off, 2) }
+func (a *Asm) Ld16S(d, b R, off int32) { a.mem(0x79c00000, uint32(d), b, off, 1) }
+func (a *Asm) Ld8S(d, b R, off int32)  { a.mem(0x39c00000, uint32(d), b, off, 0) }
 func (a *Asm) St64(b R, off int32, s R) {
 	a.mem(0xf9000000, uint32(s), b, off, 3)
 }
 func (a *Asm) St32(b R, off int32, s R) {
 	a.mem(0xb9000000, uint32(s), b, off, 2)
+}
+func (a *Asm) St16(b R, off int32, s R) {
+	a.mem(0x79000000, uint32(s), b, off, 1)
+}
+func (a *Asm) St8(b R, off int32, s R) {
+	a.mem(0x39000000, uint32(s), b, off, 0)
 }
 
 // St64Imm and St32Imm store a small constant.
@@ -179,6 +188,16 @@ func (a *Asm) St32Imm(b R, off, v int32) {
 
 func (a *Asm) LdF(d F, b R, off int32) { a.mem(0xfd400000, uint32(d), b, off, 3) }
 func (a *Asm) StF(b R, off int32, s F) { a.mem(0xfd000000, uint32(s), b, off, 3) }
+
+// LdF32 and StF32 are LdF and StF for a float of 32 bits in memory.
+func (a *Asm) LdF32(d F, b R, off int32) {
+	a.mem(0xbd400000, uint32(d), b, off, 2)
+	a.f1(0x1e22c000, d, d)
+}
+func (a *Asm) StF32(b R, off int32, s F) {
+	a.f1(0x1e624000, tmpF, s)
+	a.mem(0xbd000000, uint32(tmpF), b, off, 2)
+}
 
 // Ld128 and St128 move 16 bytes through a floating-point register.
 func (a *Asm) Ld128(d F, b R, off int32) { a.mem(0x3dc00000, uint32(d), b, off, 4) }
@@ -223,6 +242,9 @@ func (a *Asm) add(d, s, t R, shift uint32) {
 
 // Add sets d = s + t (64 bits).
 func (a *Asm) Add(d, s, t R) { a.add(d, s, t, 0) }
+
+// AddShl sets d = b + i<<n, for n up to 3.
+func (a *Asm) AddShl(d, b, i R, n uint8) { a.add(d, b, i, uint32(n)) }
 
 // AddMul8 sets d = b + 8*i.
 func (a *Asm) AddMul8(d, b, i R) { a.add(d, b, i, 3) }
@@ -497,6 +519,10 @@ func (a *Asm) TruncF(d R, s F, l Label) {
 	a.emit(0xb100041f | uint32(d)<<5) // cmn d, #1: overflows for the greatest
 	a.bcc(6, l)                       // vs
 }
+
+// NearF sets d to the integer that is nearest to s, the even one of two, if
+// it fits 64 bits.
+func (a *Asm) NearF(d R, s F) { a.emit(0x9e600000 | uint32(s)<<5 | uint32(d)) }
 
 // CvtF sets d = s, a signed 64-bit integer; CvtF32 one of 32 bits.
 func (a *Asm) CvtF(d F, s R)   { a.emit(0x9e620000 | uint32(s)<<5 | uint32(d)) }
