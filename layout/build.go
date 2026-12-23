@@ -234,6 +234,8 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	switch {
 	case drawn:
 		bd.drawnBox(b, st) // (foreign.go)
+	case st.AltImage.fallsBack():
+		b.kind, b.inlineLevel = kBlock, disp.IsInlineLevel()
 	case isReplacedTag(n) || st.ContentImage != "":
 		b.kind = kReplaced
 		b.inlineLevel = disp.IsInlineLevel()
@@ -494,6 +496,10 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	if b.kind == kInline && isTag(n, "wbr") {
 		// a zero width space, a place to break the line at
 		b.add(&Box{Style: st, kind: kText, inlineLevel: true, text: &textData{generated: "\u200b"}})
+		return
+	}
+	if st.AltImage.fallsBack() {
+		bd.fillAlt(b, st)
 		return
 	}
 	if fileInput(n) {

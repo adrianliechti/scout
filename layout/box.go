@@ -376,7 +376,9 @@ func (b *Box) UsedInsets() (insets [4]float64, ok bool) { return b.insets, b.has
 func (b *Box) GridTracks() (cols, rows []float64) { return b.gridCols, b.gridRows }
 
 // IsReplaced reports whether b is a replaced element or form control.
-func (b *Box) IsReplaced() bool { return b.kind == kReplaced }
+func (b *Box) IsReplaced() bool {
+	return b.kind == kReplaced || b.Style != nil && b.Style.AltImage.fallsBack() && !b.anonymous
+}
 
 // Anonymous reports whether b was generated without an element.
 func (b *Box) Anonymous() bool { return b.anonymous }

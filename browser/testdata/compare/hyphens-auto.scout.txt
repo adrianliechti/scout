@@ -14,5 +14,5 @@
 236	de white-space:break-spaces 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
 238	de white-space:break-spaces 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 80.00
 244	de white-space:break-spaces min-content Die Le|bensversi|cherungs|gesell|schaft |und Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 78.25
-257	de text-wrap:pretty 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­tis|mus und |Straßenbah|nen. 288 100.00
+257	de text-wrap:pretty 100 Die Lebens|versiche|rungsgesell|schaft und |Donaudampf|schifffahrt |zahlt Ra|diobeitrag im |Antisemi­|tismus und |Straßenbah|nen. 288 100.00
 274	de letter-spacing:2px 80 Die Le|bensver|siche|rungsge|sell|schaft |und Do|naudampf|schiff|fahrt |zahlt Ra|diobei|trag im |Antisemi­|tismus |und |Straßen|bahnen. 432 80.00

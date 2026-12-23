@@ -1623,7 +1623,7 @@ func lineMargins(ab *Box, mirrored bool) (over, under float64) {
 }
 
 // atomicBaseline returns the baseline of an atomic inline from its border
-// top: an inline-block's last line, unless it clips (which doesn't matter
+// top: an inline-block's last line, unless it scrolls (which doesn't matter
 // for a button); none for replaced
 // elements (their bottom margin edge sits on the baseline).
 func atomicBaseline(b *Box) (float64, bool) {
@@ -1639,7 +1639,7 @@ func atomicBaseline(b *Box) (float64, bool) {
 		}
 		return 0, false
 	}
-	if b.Style.clips() && !isButton(b) && !fileInput(b.Node) {
+	if b.Style.isScrollContainer() && !isButton(b) && !fileInput(b.Node) {
 		return 0, false
 	}
 	if b.hasBaseline {

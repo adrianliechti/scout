@@ -1154,7 +1154,8 @@ type Style struct {
 	ContentDensity        float64 // (as BackgroundLayer.Density)
 	ObjectFit             ObjectFit
 	ObjectPosition        [2]Length   // object-position x, y
-	ControlText           string      // the text shown in a form control (its value or placeholder)
+	ControlText           string      // the text shown in a form control (its value or placeholder), an img's (AltImage)
+	AltImage              AltImage    // an <img> without its image
 	Date                  *DateText   // of a date or time input
 	FieldSizingContent    bool        // size a control to its text (field-sizing)
 	ControlPlaceholder    bool        // ControlText is a placeholder

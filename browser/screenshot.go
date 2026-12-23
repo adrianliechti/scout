@@ -482,7 +482,9 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 		if st.ListStyleImage != "" && st.Display == layout.DisplayListItem {
 			add(st.ListStyleImage, true, false)
 		}
-		add(st.ContentImage, true, false)
+		if st.ContentImage != layout.BrokenImage {
+			add(st.ContentImage, true, false)
+		}
 		if b.Node != nil && b.Pseudo == "" && b.Node.Namespace == "svg" && b.Node.Data == "svg" {
 			// documents its <use>s show (icon sprites)
 			walkSVGUses(b.Node, func(e *html.Node, href string) {

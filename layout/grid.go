@@ -1208,7 +1208,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	st := b.Style
 	b.W = lc.resolveWidth(b, c)
 	cw := math.Max(0, b.W-b.bpH())
-	defH, hasDefH := lc.ratioDefiniteH(b, c)
+	defH, hasDefH := lc.definiteH(b, c)
 	ch := -1.0
 	if hasDefH {
 		ch = math.Max(0, defH-b.bpV())
@@ -1313,6 +1313,11 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		contentH = h // size containment
 	}
 	if hasDefH {
+		if h, ok := lc.raisedByContent(b, c, contentH); ok {
+			c.h = h
+			lc.layoutGrid(b, c)
+			return
+		}
 		b.H = defH
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
@@ -1355,7 +1360,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			h = math.Max(0, ah-it.b.mV())
 		}
 		if w < 0 {
-			w = ratioW(it.b, h, aw, ah)
+			w = lc.ratioW(it.b, h, aw, ah)
 		}
 		lc.layout(it.b, cons{cbW: aw, cbH: ah, w: w, h: h, shrink: w < 0, availW: aw}, nil, 0, 0)
 		ib := it.b
@@ -1440,10 +1445,36 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	}
 }
 
+// ratioWidth returns the border-box width of a box whose height property is
+// h, by its ratio; bp is its horizontal padding and border.
+func (st *Style) ratioWidth(h, bp float64) float64 {
+	if v, ok := st.MaxHeight.Resolve(-1); ok {
+		h = math.Min(h, v)
+	}
+	if v, ok := st.MinHeight.Resolve(-1); ok {
+		h = math.Max(h, v)
+	}
+	if st.BoxSizing == BorderBox {
+		return math.Max(bp, toUnit(h*st.AspectRatio))
+	}
+	return toUnit(h*st.AspectRatio) + bp
+}
+
+// ratioMinW returns the least width b's height gives it through its ratio:
+// its content's min-content width when min-width is auto
+// (css-sizing-4 §5.2.1).
+func (lc *lctx) ratioMinW(b *Box, padding float64) float64 {
+	if st := b.Style; !st.MinWidth.IsAuto() || st.isScrollContainer() || st.isOutOfFlow() && st.clips() {
+		return 0 // (overflow: clip: as Chrome)
+	}
+	mn, _ := lc.computeIntrinsicW(b, true, padding)
+	return mn
+}
+
 // ratioW returns the border-box width an auto-width box with a preferred
 // aspect ratio takes from a stretched height h or its own definite height
 // in a containing block of cbW x cbH, or -1.
-func ratioW(b *Box, h, cbW, cbH float64) float64 {
+func (lc *lctx) ratioW(b *Box, h, cbW, cbH float64) float64 {
 	st := b.Style
 	if st.AspectRatio <= 0 || b.kind == kReplaced || !st.Width.IsAuto() {
 		return -1
@@ -1455,10 +1486,13 @@ func ratioW(b *Box, h, cbW, cbH float64) float64 {
 		}
 		h = b.clampH(v, cbH)
 	}
+	w := 0.0
 	if st.BoxSizing == BorderBox {
-		return b.clampW(h*st.AspectRatio, cbW)
+		w = toUnit(h * st.AspectRatio)
+	} else {
+		w = toUnit(math.Max(0, h-b.bpV())*st.AspectRatio) + b.bpH()
 	}
-	return b.clampW(math.Max(0, h-b.bpV())*st.AspectRatio+b.bpH(), cbW)
+	return lc.clampContentW(b, math.Max(w, lc.ratioMinW(b, b.pctPadding())), cbW, cbW)
 }
 
 func minInt(a, b int) int {

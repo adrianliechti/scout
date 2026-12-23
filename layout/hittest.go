@@ -136,7 +136,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 	cc := c
 	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() {
 		r := b.clipArea()
-		if b.kind == kReplaced && !b.hasParts() {
+		if b.IsReplaced() && !b.hasParts() {
 			r = b.ContentBox()
 		}
 		if !cx {

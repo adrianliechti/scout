@@ -674,6 +674,10 @@ func (l Length) contentKeyword() bool {
 // contentW resolves a content keyword for b's width as a border-box width
 // (css-sizing-3 §3.1): fit-content fills avail between the other two.
 func (lc *lctx) contentW(b *Box, l Length, avail float64) float64 {
+	st := b.Style
+	if h, ok := st.Height.Resolve(-1); ok && st.AspectRatio > 0 && b.kind != kReplaced {
+		return st.ratioWidth(h, b.bpH()) // whatever its content
+	}
 	mn, mx := lc.contentIntrinsic(b)
 	switch l.Kind {
 	case LengthMinContent:
@@ -709,6 +713,10 @@ func (lc *lctx) clampContentW(b *Box, w, cbW, avail float64) float64 {
 // keywords count as none and auto (see clampContentW).
 func (b *Box) clampW(w, cbW float64) float64 {
 	st := b.Style
+	if st.AspectRatio > 0 {
+		mn, mx := b.ratioLimits(b.bpH(), b.bpV())
+		w = math.Max(mn, math.Min(w, mx))
+	}
 	if v, ok := st.MaxWidth.Resolve(cbW); ok {
 		w = math.Min(w, b.toBorderW(v))
 	} else if st.MaxWidth.Kind == LengthStretch && cbW >= 0 && !st.isOutOfFlow() {
@@ -720,6 +728,30 @@ func (b *Box) clampW(w, cbW float64) float64 {
 		w = math.Max(w, cbW-b.mH())
 	}
 	return math.Max(w, b.bpH())
+}
+
+// ratioLimits returns the border-box widths b's min-height and max-height
+// give through its ratio, between which its width is when it and the height
+// are auto (css-sizing-4 §5.2.2); bpH and bpV are its padding and border.
+func (b *Box) ratioLimits(bpH, bpV float64) (mn, mx float64) {
+	st := b.Style
+	mn, mx = 0, math.Inf(1)
+	if st.AspectRatio <= 0 || b.kind == kReplaced || st.Width.Fixed() || st.Height.Fixed() {
+		return mn, mx
+	}
+	of := func(h float64) float64 {
+		if st.BoxSizing == BorderBox {
+			return toUnit(math.Max(h, bpV) * st.AspectRatio)
+		}
+		return toUnit(h*st.AspectRatio) + bpH
+	}
+	if v, ok := st.MaxHeight.Resolve(-1); ok {
+		mx = of(v)
+	}
+	if v, ok := st.MinHeight.Resolve(-1); ok && v > 0 {
+		mn = of(v)
+	}
+	return mn, mx
 }
 
 // clampH applies min-height and max-height to a border-box height.
@@ -818,8 +850,8 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		lc.dispatch(b, c, f, fx, fy)
 	}
 	b.cellD = 0
-	if b.Style.clips() {
-		// a box that clips has its baselines inside (Chrome)
+	if b.Style.isScrollContainer() {
+		// a scroll container has its baselines inside (Chrome)
 		b.baseline, b.firstBL = math.Max(0, math.Min(b.baseline, b.H)), math.Max(0, math.Min(b.firstBL, b.H))
 	}
 	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
@@ -945,7 +977,9 @@ func (lc *lctx) resolveWidth(b *Box, c cons) float64 {
 	if !ok && st.Width.Kind == LengthStretch && c.cbW >= 0 {
 		w, ok = math.Max(b.bpH(), avail), true
 	}
-	if !ok {
+	if rw := lc.ratioW(b, -1, c.cbW, c.cbH); !ok && rw >= 0 && justify != AlignStretch {
+		w = rw // of the height it has
+	} else if !ok {
 		if c.shrink || b.inlineLevel || b.kind == kTable || st.Width.Kind == LengthFitContent ||
 			justify != AlignNormal && justify != AlignStretch || justify == AlignNormal && fitsContent(b) {
 			mn, mx := lc.usedIntrinsic(b)
@@ -1063,10 +1097,10 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 	if h, ok := b.specH(c.cbH); ok {
 		return b.clampH(h, c.cbH), true
 	}
-	if b.Style.AspectRatio > 0 && b.W > 0 {
-		h := (b.W - b.bpH()) / b.Style.AspectRatio
+	if b.Style.AspectRatio > 0 {
+		h := toUnit((b.W - b.bpH()) / b.Style.AspectRatio)
 		if b.Style.BoxSizing == BorderBox {
-			h = b.W / b.Style.AspectRatio
+			h = toUnit(b.W / b.Style.AspectRatio)
 			return b.clampH(math.Max(h, b.bpV()), c.cbH), true
 		}
 		return b.clampH(h+b.bpV(), c.cbH), true
@@ -1077,28 +1111,25 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 // heightFromRatio reports whether definiteH took b's height from its
 // aspect-ratio.
 func (lc *lctx) heightFromRatio(b *Box, c cons) bool {
-	if c.h >= 0 || c.ignoreH || b.Style.AspectRatio <= 0 || b.W <= 0 {
+	if c.h >= 0 || c.ignoreH || b.Style.AspectRatio <= 0 {
 		return false
 	}
 	_, ok := b.specH(c.cbH)
 	return !ok
 }
 
-// ratioDefiniteH is definiteH for flex and grid containers: a height
-// from the aspect ratio is no less than the content's height, as
-// min-height: auto makes it (css-sizing-4 §5.2.1; layoutFlow raises a
-// block container's after laying it out, but these size their items in
-// it, so they measure their content first).
-func (lc *lctx) ratioDefiniteH(b *Box, c cons) (float64, bool) {
-	h, ok := lc.definiteH(b, c)
-	if !ok || !lc.heightFromRatio(b, c) || !b.Style.MinHeight.IsAuto() || b.Style.clips() {
-		return h, ok
+// raisedByContent returns the border-box height of b whose content is
+// contentH high when that is more than the height its aspect-ratio gives,
+// which min-height: auto makes the content's a minimum of
+// (css-sizing-4 §5.2.1). (Flex and grid containers size their items in the
+// height of the ratio first, and then in the one returned.)
+func (lc *lctx) raisedByContent(b *Box, c cons, contentH float64) (float64, bool) {
+	if !lc.heightFromRatio(b, c) || !b.Style.MinHeight.IsAuto() || b.Style.isScrollContainer() {
+		return 0, false
 	}
-	m := c
-	m.h, m.ignoreH = -1, true
-	h = math.Max(h, lc.measure(b, m).h) // (clamped to max-height)
-	b.hDef = true                       // (the measure's definiteH cleared it)
-	return h, true
+	defH, _ := lc.definiteH(b, c)
+	h := b.clampH(contentH+b.bpV(), c.cbH)
+	return h, h > defH+0.001
 }
 
 // absPass computes document positions: (ox, oy) is the document position

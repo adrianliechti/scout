@@ -40,8 +40,8 @@ func hasDoctype(doc *html.Node) bool {
 // in px of the unzoomed element, as are the values of clientRect.
 func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 	b := c.lyBox(n)
-	if b == nil || isTag(n, "wbr") {
-		return 0, 0, 0, 0
+	if b == nil || isTag(n, "wbr") || isTag(n, "br") {
+		return 0, 0, 0, 0 // (line breaks have no box in Chrome)
 	}
 	t := c.layoutTree()
 	x, y, w, h = t.OffsetRect(n)

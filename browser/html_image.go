@@ -23,6 +23,7 @@ import (
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/codec/ico"
 	"github.com/adrianliechti/scout/js"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // imgState is an img element's current image request.
@@ -764,8 +765,7 @@ func svgNaturalSize(data []byte) (w, h, ratio float64, ok bool) {
 }
 
 // imageSize reads the natural size of an image from its header. It fails
-// for a body that is no image: an unknown format is accepted (with no
-// size) only when served as image/*.
+// for a body that is no image.
 func imageSize(b []byte, contentType string) (int, int, bool) {
 	be16 := func(i int) int { return int(binary.BigEndian.Uint16(b[i:])) }
 	le16 := func(i int) int { return int(binary.LittleEndian.Uint16(b[i:])) }
@@ -814,11 +814,8 @@ func imageSize(b []byte, contentType string) (int, int, bool) {
 		}
 		return 0, 0, true
 	case len(b) >= 12 && string(b[4:8]) == "ftyp":
-		// AVIF and HEIF: the image spatial extents in the item properties
-		if w, h, ok := isobmffImageSize(b); ok {
-			return w, h, true
-		}
-		return 0, 0, strings.HasPrefix(strings.ToLower(contentType), "image/")
+		// AVIF: the image spatial extents in the item properties
+		return isobmffImageSize(b)
 	case len(b) >= 26 && string(b[:2]) == "BM":
 		w, h := int32(binary.LittleEndian.Uint32(b[18:])), int32(binary.LittleEndian.Uint32(b[22:]))
 		if h < 0 {
@@ -852,7 +849,7 @@ func imageSize(b []byte, contentType string) (int, int, bool) {
 		}
 		return w, h, true
 	}
-	return 0, 0, strings.HasPrefix(ct, "image/")
+	return 0, 0, false
 }
 
 // isobmffImageSize reads the size of an AVIF or HEIF image (ISO/IEC
@@ -1065,14 +1062,20 @@ func (c *Context) installHTMLImage(img *class) {
 		}
 		return js.Int(0), nil
 	})
-	// width/height: the attribute, else (no rendering) the natural size.
+	// width/height: the size it is rendered at, else the attribute, else
+	// the natural size.
 	for _, d := range []struct {
-		name    string
-		natural func(*imgState) float64
-	}{{"width", func(st *imgState) float64 { return st.natural.w }}, {"height", func(st *imgState) float64 { return st.natural.h }}} {
+		name     string
+		rendered func(layout.Rect) float64
+		natural  func(*imgState) float64
+	}{{"width", func(r layout.Rect) float64 { return r.W }, func(st *imgState) float64 { return st.natural.w }},
+		{"height", func(r layout.Rect) float64 { return r.H }, func(st *imgState) float64 { return st.natural.h }}} {
 		d := d
 		img.accessor(d.name, func(this js.Value) (js.Value, error) {
 			n, st := state(this)
+			if b := c.lyBox(n); b != nil {
+				return js.Int(int64(math.Round(d.rendered(b.ContentBox()) / c.zoomOf(n)))), nil
+			}
 			if v, ok := parseHTMLNonNegInt(attr(n, d.name)); ok && v <= math.MaxInt32 {
 				return js.Int(v), nil
 			}

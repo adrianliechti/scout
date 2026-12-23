@@ -114,14 +114,17 @@ func (lc *lctx) naturalSize(b *Box) (w, h float64, hasW, hasH bool, ratio float6
 	}
 	switch n.Data {
 	case "img":
-		// no image yet: the size of its attributes, whose ratio is the
-		// aspect-ratio they map to (or a <picture> source's)
+		if st.AltImage != AltBlocked {
+			return 0, 0, true, true, 0 // no image yet
+		}
+		// the size of its attributes, whose ratio is the aspect-ratio
+		// they map to (or a <picture> source's)
 		aw, okW := attrPx("width")
 		ah, okH := attrPx("height")
 		if okW && okH {
 			return aw, ah, true, true, 0
 		}
-		if alt := attr(n, "alt"); alt != "" {
+		if alt := st.ControlText; alt != "" {
 			m := lc.metrics(st)
 			return lc.measureText(alt, st) + 16*z, m.lh, true, true, 0
 		}
@@ -497,6 +500,10 @@ func (lc *lctx) sizing(b *Box) (nw, nh float64, hasW, hasH bool, ratio float64) 
 	return nw, nh, hasW, hasH, ratio
 }
 
+// toUnit rounds a size got by an aspect ratio down to a 64th of a pixel, as
+// Chrome does.
+func toUnit(v float64) float64 { return math.Floor(v*64+1e-6) / 64 }
+
 // autoSize returns the content size of a replaced box with auto width and
 // height, before min and max sizes (CSS 2.1 §10.3.2, §10.6.2); ok is false
 // for one with a ratio and no natural size, whose width comes from its
@@ -506,9 +513,9 @@ func autoSize(nw, nh float64, hasW, hasH bool, ratio, zoom float64) (w, h float6
 	case hasW && hasH:
 		return nw, nh, true
 	case hasW && ratio > 0:
-		return nw, nw / ratio, true
+		return nw, toUnit(nw / ratio), true
 	case hasH && ratio > 0:
-		return nh * ratio, nh, true
+		return toUnit(nh * ratio), nh, true
 	case ratio > 0:
 		return 0, 0, false
 	}
@@ -530,26 +537,26 @@ func constrain(w, h, ratio, minW, maxW, minH, maxH float64) (float64, float64) {
 	switch {
 	case w > maxW && h > maxH:
 		if maxW <= maxH*ratio {
-			return maxW, math.Max(minH, maxW/ratio)
+			return maxW, math.Max(minH, toUnit(maxW/ratio))
 		}
-		return math.Max(minW, maxH*ratio), maxH
+		return math.Max(minW, toUnit(maxH*ratio)), maxH
 	case w < minW && h < minH:
 		if minW <= minH*ratio {
-			return math.Min(maxW, minH*ratio), minH
+			return math.Min(maxW, toUnit(minH*ratio)), minH
 		}
-		return minW, math.Min(maxH, minW/ratio)
+		return minW, math.Min(maxH, toUnit(minW/ratio))
 	case w < minW && h > maxH:
 		return minW, maxH
 	case w > maxW && h < minH:
 		return maxW, minH
 	case w > maxW:
-		return maxW, math.Max(minH, maxW/ratio)
+		return maxW, math.Max(minH, toUnit(maxW/ratio))
 	case w < minW:
-		return minW, math.Min(maxH, minW/ratio)
+		return minW, math.Min(maxH, toUnit(minW/ratio))
 	case h > maxH:
-		return math.Max(minW, maxH*ratio), maxH
+		return math.Max(minW, toUnit(maxH*ratio)), maxH
 	case h < minH:
-		return math.Min(maxW, minH*ratio), minH
+		return math.Min(maxW, toUnit(minH*ratio)), minH
 	}
 	return w, h
 }
@@ -726,7 +733,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		cw = clampW(w - bpH)
 		switch {
 		case ratio > 0:
-			ch = cw / ratio
+			ch = toUnit(cw / ratio)
 		case hasH:
 			ch = nh
 		default:
@@ -737,7 +744,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		ch = clampH(h - bpV)
 		switch {
 		case ratio > 0:
-			cw = ch * ratio
+			cw = toUnit(ch * ratio)
 		case hasW:
 			cw = nw
 		default:
@@ -756,7 +763,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 				avail = 300 * st.zoom()
 			}
 			cw = math.Max(0, avail-b.mH()-bpH)
-			ch = cw / ratio
+			ch = toUnit(cw / ratio)
 		}
 		if ratio > 0 {
 			minW, maxW, minH, maxH := b.limits(c.cbW, c.cbH)
@@ -804,6 +811,10 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 			b.baseline = b.H - (b.Border[Bottom] + b.Padding[Bottom] + free + a)
 		}
 		b.firstBL, b.hasFirstBL = b.baseline, true
+	} else if isTag(b.Node, "textarea") {
+		// its text's, to a flex or grid row (on a line, its bottom)
+		a, _ := lc.metrics(st).leading()
+		b.firstBL, b.hasFirstBL = b.Border[Top]+b.Padding[Top]+a, true
 	} else if n := b.Node; n != nil && n.Namespace == "" && n.Data == "input" && !st.CentralBaseline() &&
 		strings.EqualFold(strings.TrimSpace(attr(n, "type")), "color") {
 		// Chrome: the bottom of the color swatch (on vertical lines, the

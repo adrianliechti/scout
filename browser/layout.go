@@ -138,6 +138,8 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 	switch name := rec.attrName; {
 	case name == "id" && isTag(t, "datalist"): // (its inputs have an arrow)
 		return false
+	case name == "title" && isTag(t, "img"): // (shown when the image is broken)
+		return false
 	case name == "class", name == "id", name == "role", name == "title", name == "tabindex",
 		strings.HasPrefix(name, "data-"), strings.HasPrefix(name, "aria-"), style && name == "style":
 	default:

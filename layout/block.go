@@ -89,9 +89,8 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	b.cellH = contentH + b.bpV()
 	if hasDefH {
 		b.H = defH
-		if lc.heightFromRatio(b, c) && b.Style.MinHeight.IsAuto() && !b.Style.clips() {
-			// min-height: auto: the content's height is a minimum
-			b.H = math.Max(defH, b.clampH(contentH+b.bpV(), c.cbH))
+		if h, ok := lc.raisedByContent(b, c, contentH); ok {
+			b.H = h
 		}
 	} else {
 		b.H = b.clampH(contentH+b.bpV(), c.cbH)
@@ -550,7 +549,9 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		if bl, ok := firstBaseline(ch); ok && !b.hasFirstBL {
 			b.firstBL, b.hasFirstBL = oy+off+bl, true
 		}
-		if ch.hasBaseline && ch.kind != kTable {
+		if ch.Style.isScrollContainer() && (ch.kind == kBlock || isTag(ch.Node, "textarea")) {
+			b.baseline, b.hasBaseline = oy+off+ch.H+ch.Margin[Bottom], true
+		} else if ch.hasBaseline && ch.kind != kTable {
 			// (an inline-block has no baseline from tables in it)
 			b.baseline, b.hasBaseline = oy+off+ch.baseline, true
 		}

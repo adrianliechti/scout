@@ -52,8 +52,8 @@ type lineSpan struct{ start, end int }
 // lineBreaks returns the places where lines may end from atom start up to the
 // next forced break, that start before and that end after them, and the atom
 // after it; nil if the lines can't be chosen. A last word is only hyphenated
-// when it is longer than w, the room for a line, and starts one.
-func (lc *lctx) lineBreaks(d *ifcData, start int, w float64) ([]lineBreak, int) {
+// when it starts a line, but not by balance.
+func (lc *lctx) lineBreaks(d *ifcData, start int) ([]lineBreak, int) {
 	bs := make([]lineBreak, 1, len(d.atoms)-start+2)
 	bs[0].atom = start - 1
 	x, end := 0.0, 0.0
@@ -101,7 +101,7 @@ func (lc *lctx) lineBreaks(d *ifcData, start int, w float64) ([]lineBreak, int) 
 			if a.twe > a.ts {
 				nowrap = !st.WhiteSpace.wraps()
 			}
-			if points, ends := d.hyphenPoints(buf[:0], j); len(points) > 0 && (!ends || a.w > w) {
+			if points, ends := d.hyphenPoints(buf[:0], j); len(points) > 0 {
 				hyphen := lc.widthOfHyphen(st)
 				from := 0
 				if ends {
@@ -135,7 +135,7 @@ func (lc *lctx) lineBreaks(d *ifcData, start int, w float64) ([]lineBreak, int) 
 	for stop < len(d.atoms) && d.atoms[stop].kind == iClose {
 		stop++
 	}
-	if b := &bs[len(bs)-1]; len(bs) > 1 && b.atom >= visible {
+	if b := &bs[len(bs)-1]; len(bs) > 1 && b.atom >= visible && b.cut.at == 0 {
 		b.end, b.hyphen = end, false
 	} else {
 		add(lineBreak{end: end})
@@ -179,7 +179,7 @@ func (lc *lctx) chooseLines(d *ifcData, st *Style, indent float64, room func(lin
 	}
 	var out []lineSpan
 	for start := 0; start < len(d.atoms); {
-		bs, next := lc.lineBreaks(d, start, r-l)
+		bs, next := lc.lineBreaks(d, start)
 		if bs == nil {
 			break
 		}
@@ -288,7 +288,11 @@ func (lc *lctx) chooseEnds(out []lineSpan, d *ifcData, st *Style, bs []lineBreak
 			if b.weak && !slices.Contains(full, first+j) {
 				continue
 			}
-			for i := j - 1; i >= max(k-1, b.from-first); i-- {
+			from := 0
+			if pretty {
+				from = b.from - first
+			}
+			for i := j - 1; i >= max(k-1, from); i-- {
 				free := w - (b.end - bs[first+i].next)
 				if free < -0.001 && !(b.hyphen && free >= -1.0/64-0.001) {
 					break

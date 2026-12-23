@@ -46,6 +46,8 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box, slice int) {
 	var img image.Image
 	still := true // (another image is another value: Options.Cache)
 	switch {
+	case b.Style.ContentImage == layout.BrokenImage:
+		img = brokenIcon()
 	case b.Style.ContentImage != "" && p.opt.URLImage != nil:
 		img = p.opt.URLImage(b.Style.ContentImage)
 	case n != nil && p.opt.Image != nil:
@@ -83,8 +85,13 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box, slice int) {
 	case "progress", "meter":
 		p.gauge(dst, b, newHframe(b.Style, cr))
 	case "img":
-		if alt, ok := attr(n, "alt"); ok && alt != "" && cb.W > 0 && cb.H > 0 {
-			p.textBlock(dst, b, cr, alt)
+		switch b.Style.AltImage {
+		case layout.AltBlocked:
+			p.textBlock(dst, b, cr, b.Style.ControlText)
+		case layout.AltMissing:
+			if r := p.frect(b, b.PaddingBox()); r.w() > 2*p.s && r.h() > 2*p.s {
+				p.strokeRounded(dst, r, radii{}, color.NRGBA{0xc0, 0xc0, 0xc0, 0xff}, max(1, math.Floor(p.s)))
+			}
 		}
 	}
 }

@@ -78,7 +78,14 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		// (whether a child of <details> is rendered depends on its parent)
 		e.ls = s.refont(e.ls)
 		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
-			e.ls = s.refreshReplaced(e.ls, n)
+			if e.ls.AltImage != layout.AltNone {
+				// (what it shows may have changed its size)
+				if ls := s.compute(es, n, ""); !ls.Equal(e.ls) {
+					e.ls = ls
+				}
+			} else {
+				e.ls = s.refreshReplaced(e.ls, n)
+			}
 		}
 		if e.ls != nil && e.ls.ListStyleImage != "" {
 			cp := *e.ls
@@ -1358,10 +1365,29 @@ func lyTextSecurity(v string) rune {
 	return 0
 }
 
+// lyAltImage notes how img n shows that it has no image.
+func lyAltImage(st *layout.Style, n *html.Node, is *imgState) {
+	text, alt := getAttr(n, "alt")
+	if !alt {
+		text = attr(n, "title")
+	}
+	given := hasAttr(n, "src") || imgUsesSrcset(n)
+	switch {
+	case is != nil && is.pending, is == nil && given:
+	case is != nil && !is.broken:
+		st.AltImage, st.ControlText = layout.AltBlocked, attr(n, "alt")
+	case given || text != "":
+		st.AltFallback(text, alt, attr(n, "src") == "" && !imgUsesSrcset(n))
+	default:
+		st.AltImage = layout.AltMissing
+	}
+}
+
 func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 	c := s.c
 	st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = false, 0, 0, 0
 	st.ControlText, st.ControlPlaceholder, st.Date = "", false, nil
+	st.AltImage = layout.AltNone
 	if st.ContentImage != "" {
 		if ly := c.ly; ly != nil {
 			if im := ly.images[st.ContentImage]; im != nil {
@@ -1394,6 +1420,9 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 				lyNatural(st, ly.images[k]) // (the image it still shows)
 				lyDensity(st, ly.kept[n].density)
 			}
+		}
+		if !st.HasNatural {
+			lyAltImage(st, n, is)
 		}
 	case "input":
 		t := inputType(n)
