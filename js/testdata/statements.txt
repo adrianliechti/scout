@@ -1,0 +1,86 @@
+tdz1 ReferenceError: Cannot access 'x' before initialization
+tdz2 ReferenceError: Cannot access 'x' before initialization
+tdz switch ReferenceError: Cannot access 'x' before initialization
+tdz switch put ReferenceError: Cannot access 'x' before initialization
+tdz loop ReferenceError,0,ReferenceError,1,ReferenceError,2
+tdz closure Cannot access 'z' before initialization5
+tdz self ReferenceError: Cannot access 'q' before initialization
+tdz class A
+tdz class2 ReferenceError: Cannot access 'B' before initialization
+tdz inc ReferenceError: Cannot access 'x' before initialization
+tdz dec ReferenceError: Cannot access 'x' before initialization
+const inc TypeError: Assignment to constant variable.
+const assign TypeError: Assignment to constant variable.
+const tdz assign ReferenceError: Cannot access 'c' before initialization
+inc string 6number
+inc bigint 6bigint
+inc undefined NaN
+inc obj 8 1
+postfix value number56
+postfix member 2 3
+getter setter g,s2,g,s3,g,s2,s5,s6
+key order v,k
+key num {"0":3,"1.5":2,"1e+21":4}
+key null TypeError: Cannot set properties of null (setting '0')
+key null get TypeError: Cannot read properties of undefined (reading '1.5')
+strict frozen TypeError: Cannot assign to read only property '0' of object '[object Array]'
+strict frozen push idx TypeError: Cannot add property 5, object is not extensible
+and or 0nmf01mf00mf01mf00mf21t01mt11mt1
+nullish 1
+while 13
+while and 3 6
+do 4
+do false 1
+for no test 10
+for no upd 6
+for closures 0,1,2
+for closures test 0,1,2,3
+for closures upd 1,2,3
+for label 00 10 
+while label 13
+for(;false;) 2
+while(0) 3
+nan cmp false,false,1,1,0,1
+cmp conv ab1abab3ab
+cmp str 1,3,4,5,7,8
+cmp undefined 3
+switch one,str,d,null,u,d
+assign value 9
+assign cond 2
+assign destr 2 1 1,2
+assign default 1,2,4,2,2
+logical assign 5,6,7,8,9
+void 2
+iife 2
+valueOf neg 2
+ref error stmt ReferenceError: nope is not defined
+ref error not ReferenceError: nope is not defined
+ref error and ReferenceError: nope is not defined
+undef field TypeError: Cannot read properties of undefined (reading 'b')
+undef call TypeError: o.a is not a function
+gen 0,2 3
+finally 0,f0,f1,2,f2
+try let 2
+args map 6
+derived Must call super constructor in derived class before accessing 'this' or returning from derived constructor1
+default param tdz ReferenceError: Cannot access 'b' before initialization
+with 2,2,2
+eval 3
+eval completion 2,3,5,7,1,2
+eval tdz ReferenceError: Cannot access 'w' before initialization
+comma 5
+cond void oeo
+mod loop 45
+dec cmp 210-1
+float idx 0,2,4,6
+neg idx 1 30,-1
+finally loop 0ff2f
+switch in loop d3d
+let shadow ReferenceError3
+let in label 2
+async tdz NaN
+for of tdz ReferenceError
+for in let a!b!
+global 4 5
+compare in and 10
+assign in while 1,2,3

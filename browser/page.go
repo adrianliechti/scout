@@ -638,6 +638,14 @@ func (p *Page) navigateAndWait(ctx context.Context, req *navRequest) error {
 // loop) once the response has been received and the new document created, or
 // with an error.
 func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loaderID string, err error)) {
+	p.StartNavigationFrom("", rawURL, referrer, onCommit)
+}
+
+// StartNavigationFrom is StartNavigation on behalf of a page of an origin
+// (WindowOpenEvent.Origin, Context.Origin), whose link opens here say, and
+// not of the user ("" is the user): another site's cookies that are only
+// for its own pages' requests (SameSite) stay out of it.
+func (p *Page) StartNavigationFrom(origin, rawURL, referrer string, onCommit func(loaderID string, err error)) {
 	u, err := p.resolveURL(rawURL)
 	if err != nil {
 		onCommit("", err)
@@ -649,7 +657,7 @@ func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loa
 		ref.source = referrerURL(source)
 	}
 	p.post(func() {
-		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true})
+		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true, askedBy: origin})
 	})
 }
 

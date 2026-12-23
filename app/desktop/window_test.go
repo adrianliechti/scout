@@ -109,7 +109,7 @@ func TestWindowPage(t *testing.T) {
 	if body := get("/"); !strings.Contains(body, `data-start="go.dev" data-window=""`) {
 		t.Errorf("first window: %s", body)
 	}
-	if body := get("/?window=4&open=https%3A%2F%2Fexample.com%2F"); !strings.Contains(body, `data-start="https://example.com/" data-window="4"`) {
+	if body := get("/?window=4&open=https%3A%2F%2Fexample.com%2F&origin=https%3A%2F%2Fgo.dev"); !strings.Contains(body, `data-start="https://example.com/" data-window="4" data-origin="https://go.dev"`) {
 		t.Errorf("further window: %s", body)
 	}
 	// Without go-shell running there is no window to open.

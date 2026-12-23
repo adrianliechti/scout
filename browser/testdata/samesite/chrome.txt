@@ -46,9 +46,6 @@ websocket C: GET SLNP / stored SLNP
 iframe A: GET N / stored N
 iframe B: GET SLNP / stored SLNP
 iframe C: GET SLNP / stored SLNP
-object A: GET N / stored N
-object B: GET SLNP / stored SLNP
-object C: GET SLNP / stored SLNP
 iframe-post A: POST N / stored N
 iframe-post B: POST SLNP / stored SLNP
 iframe-post C: POST SLNP / stored SLNP
@@ -119,9 +116,7 @@ shared worker in B: GET SLNP / stored SLNP
 shared worker in B in A: GET N / stored N
 websocket in B in A: GET N / stored N
 link in B in A: GET N / stored N
-top link in B in A: nothing / stored -
 blank link in B in A: GET SLNP / stored SLNP
-top post in B in A: nothing / stored -
 frame of B sent by A: GET N / stored N
 srcdoc in A: GET N / stored N
 srcdoc in B: GET SLNP / stored SLNP

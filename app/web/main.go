@@ -225,7 +225,7 @@ func (v *view) ShowHover(cursor, link string) {
 }
 
 // OpenTab asks for a new tab: the page has one, which opens the URL.
-func (v *view) OpenTab(url string) { v.post("open", struct{ URL string }{url}) }
+func (v *view) OpenTab(url, _ string) { v.post("open", struct{ URL string }{url}) }
 
 // SetClipboard has the page write the text: the worker has no clipboard.
 func (v *view) SetClipboard(item browser.ClipboardItem) {

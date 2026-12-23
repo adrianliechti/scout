@@ -334,8 +334,9 @@ type docState struct {
 	baseCacheFallback string
 	navTiming         *navTiming // the navigation's fetch timing (perf_nav.go)
 	historyState      js.Value
-	localStorage      *storageArea
-	sessionStorage    *storageArea
+	// its Web Storage areas (joinStorage), nil for an opaque origin
+	localStorage   *storageArea
+	sessionStorage *storageArea
 }
 
 type jsHelpers struct {
@@ -387,14 +388,6 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 		c.setDocContentType(doc, mimeType) // document.contentType
 	}
 	c.Handles = newHandleTable()
-	origin := c.origin()
-	c.localStorage = p.b.storageFor(origin)
-	if s := p.sessionStorage[origin]; s != nil {
-		c.sessionStorage = s
-	} else {
-		c.sessionStorage = newStorageArea()
-		p.sessionStorage[origin] = c.sessionStorage
-	}
 	return c
 }
 

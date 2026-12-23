@@ -98,10 +98,15 @@ func (c *Context) installWindow() {
 
 	// Storage
 	c.installStorage()
-	ls := c.storageObject(c.localStorage, "local")
-	ss := c.storageObject(c.sessionStorage, "session")
-	ro("localStorage", func() js.Value { return ls.Value() })
-	ro("sessionStorage", func() js.Value { return ss.Value() })
+	for _, kind := range []string{"local", "session"} {
+		area, name := c.storageArea(kind == "session"), kind+"Storage"
+		if area == nil {
+			ro(name, func() js.Value { c.denyStorage(name); return js.Undefined })
+			continue
+		}
+		o := c.storageObject(area, kind)
+		ro(name, func() js.Value { return o.Value() })
+	}
 
 	// Timers
 	timerArgs := func(call *js.Call) (js.Value, time.Duration, []js.Value) {
@@ -233,7 +238,7 @@ func (c *Context) installWindow() {
 			u = "about:blank"
 		}
 		if r, err := c.resolve(u); err == nil {
-			c.page.emit(WindowOpenEvent{URL: r.String()})
+			c.page.emit(WindowOpenEvent{URL: r.String(), Origin: c.origin()})
 		}
 		return js.Null, nil
 	}))
@@ -659,32 +664,31 @@ func (c *Context) storageRemove(s *storageMap, k string) {
 	c.storageEvent(s, k, old, had, nil)
 }
 
-// storageEvent notifies other pages sharing the area (same origin).
+// storageEvent notifies the other documents that share the area: those of
+// every page, or for sessionStorage of c's own.
 func (c *Context) storageEvent(s *storageMap, key, old string, had bool, nv *string) {
-	if s.kind != "local" {
-		return
+	pages := []*Page{c.page}
+	if s.kind == "local" {
+		pages = c.page.b.Pages()
 	}
-	for _, p := range c.page.b.Pages() {
-		if p == c.page {
-			continue
-		}
-		origin := c.origin()
-		url := c.url.String()
+	url := c.url.String()
+	for _, p := range pages {
 		p.post(func() {
-			oc := p.ctx
-			if oc == nil || oc.disposed || oc.realmIfMade == nil || oc.origin() != origin {
-				return
+			for _, oc := range append([]*Context{p.ctx}, p.frameContexts()...) {
+				if oc == nil || oc == c || oc.disposed || oc.realmIfMade == nil || oc.storageArea(s.kind == "session") != s.area {
+					continue
+				}
+				ev := oc.newEventObject("StorageEvent", "storage", false, false)
+				oc.setEventField(ev, "key", key)
+				if had {
+					oc.setEventField(ev, "oldValue", old)
+				}
+				if nv != nil {
+					oc.setEventField(ev, "newValue", *nv)
+				}
+				oc.setEventField(ev, "url", url)
+				oc.dispatch(oc.window(), ev)
 			}
-			ev := oc.newEventObject("StorageEvent", "storage", false, false)
-			oc.setEventField(ev, "key", key)
-			if had {
-				oc.setEventField(ev, "oldValue", old)
-			}
-			if nv != nil {
-				oc.setEventField(ev, "newValue", *nv)
-			}
-			oc.setEventField(ev, "url", url)
-			oc.dispatch(oc.window(), ev)
 		})
 	}
 }

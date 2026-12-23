@@ -50,6 +50,18 @@ func cookieOrigin(o string) string {
 	return "null"
 }
 
+// originURL stands for a serialized origin as a request's initiator, nil
+// for the user's own requests.
+func originURL(o string) *url.URL {
+	if o == "" {
+		return nil
+	}
+	if u, err := url.Parse(o); err == nil && o != "null" {
+		return u
+	}
+	return aboutBlankURL
+}
+
 // use is how close to its site a request to u is.
 func (s *cookieSite) use(u *url.URL, method string) siteUse {
 	if s == nil {
@@ -96,7 +108,8 @@ func (r *CookieRecord) allowed(use siteUse, now time.Time) bool {
 }
 
 // joinSite makes c, a new document shown in f (nil: the page itself) or a
-// worker (of owner), part of the site for cookies of what it is in.
+// worker (of owner), part of the site for cookies of what it is in, and
+// gives it its storage. Its origin is known by then.
 func (c *Context) joinSite(f *frame, owner *Context) {
 	site := cookieOrigin(c.origin())
 	s := cookieSite{party: site, asker: site}
@@ -111,6 +124,7 @@ func (c *Context) joinSite(f *frame, owner *Context) {
 		s.party = ""
 	}
 	c.cookies = s
+	c.joinStorage()
 }
 
 // cookieUse is how close the document is to its own site: whether its
@@ -139,5 +153,8 @@ func (req *navRequest) asked(src, in, shown *Context) {
 	}
 	if req.askedBy != "" {
 		req.cookies.asker = cookieOrigin(req.askedBy)
+	}
+	if src == nil || req.histEntry != nil {
+		req.initiatorURL = originURL(req.askedBy) // (Sec-Fetch-Site)
 	}
 }

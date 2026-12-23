@@ -294,8 +294,8 @@ func (b *Browser) Close() {
 	}
 }
 
-// storageFor is the localStorage area of origin.
-func (b *Browser) storageFor(origin string) *storageArea { return b.originStorage(origin).local }
+// storageFor is the localStorage area of a storage key.
+func (b *Browser) storageFor(key string) *storageArea { return b.originStorage(key).local }
 
 func newID() string {
 	var buf [16]byte

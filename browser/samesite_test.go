@@ -2,6 +2,8 @@ package browser
 
 import (
 	"bufio"
+	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -159,15 +161,16 @@ func TestSameSiteAsChrome(t *testing.T) {
 		return b
 	}
 	s := &samesiteServer{page: read("page.js"), log: map[string][]string{}}
-	one, two, tls := httptest.NewServer(s), httptest.NewServer(s), httptest.NewTLSServer(s)
+	one, two, three := httptest.NewServer(s), httptest.NewServer(s), httptest.NewTLSServer(s)
 	t.Cleanup(func() {
-		for _, srv := range []*httptest.Server{one, two, tls} {
+		for _, srv := range []*httptest.Server{one, two, three} {
 			srv.CloseClientConnections()
 			srv.Close()
 		}
 	})
 	local := func(srv *httptest.Server) string { return strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) }
-	s.a, s.b, s.c, s.d = one.URL, local(one), local(two), local(tls)
+	s.a, s.b, s.c, s.d = one.URL, local(one), local(two), local(three)
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // (the test server's own certificate)
 	want := map[string]string{}
 	for _, l := range strings.Split(strings.TrimSpace(string(read("chrome.txt"))), "\n") {
 		name, _, _ := strings.Cut(l, ": ")
@@ -186,7 +189,7 @@ func TestSameSiteAsChrome(t *testing.T) {
 		t.Run(f[0], func(t *testing.T) {
 			t.Parallel()
 			hits, _, _ := strings.Cut(strings.TrimPrefix(want[f[0]], f[0]+": "), " / ")
-			if got := s.run(t, f[0], f[1], f[2], f[3], len(strings.Split(hits, ", ")), tls.Client().Transport); got != want[f[0]] {
+			if got := s.run(t, f[0], f[1], f[2], f[3], len(strings.Split(hits, ", ")), transport); got != want[f[0]] {
 				t.Errorf("\nscout:  %s\nChrome: %s", got, want[f[0]])
 			}
 		})
@@ -195,9 +198,11 @@ func TestSameSiteAsChrome(t *testing.T) {
 
 // run is a case's outcome; n is how many requests it ends with in Chrome.
 func (s *samesiteServer) run(t *testing.T, name, start, script, then string, n int, transport http.RoundTripper) string {
-	b := New(Options{LoadImages: true, Transport: transport})
+	b := New(Options{LoadImages: true, Transport: transport, Video: ChromeVideo, Audio: ChromeAudio,
+		Download: func(_ context.Context, d Download) error { return d.Body.Close() }})
 	t.Cleanup(b.Close)
 	p := b.NewPage()
+	p.SetMediaHost(newFakeHost())
 	enc := strings.NewReplacer("+", "%20").Replace
 	probe := func(typ string) string { return s.b + "/p?t=" + typ + "&n=" + enc(url.QueryEscape(name)) }
 	at := func(o, run string) string {
@@ -211,6 +216,7 @@ func (s *samesiteServer) run(t *testing.T, name, start, script, then string, n i
 	eval := func(code string) {
 		p.post(func() {
 			if c := p.ctx; c != nil {
+				c.UserGesture()
 				_, _ = c.runScriptSource(code, "case")
 			}
 		})
@@ -233,6 +239,9 @@ func (s *samesiteServer) run(t *testing.T, name, start, script, then string, n i
 	case start != "":
 		visit(at(map[string]string{"A": s.a, "B": s.b, "C": s.c, "D": s.d}[start], ""))
 		eval(script)
+		if strings.HasPrefix(name, "background") {
+			_, _ = p.Screenshot(t.Context(), ScreenshotOptions{}) // (painting loads it)
+		}
 		if then == "click" {
 			time.Sleep(200 * time.Millisecond)
 		} else if then == "" || then == "old" {
@@ -279,4 +288,59 @@ func (s *samesiteServer) run(t *testing.T, name, start, script, then string, n i
 		got = "nothing"
 	}
 	return name + ": " + got + " / stored " + letters(strings.Join(s.hits("show "+name), ""), "r-")
+}
+
+// TestPopupOrigin follows a link that opens a tab of its own: the embedder
+// learns whose link it was, and the tab it opens for that page goes without
+// the cookies that are only for the other site's pages.
+func TestPopupOrigin(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/set":
+			setKinds(w.Header(), "")
+		case "/link":
+			_, _ = w.Write([]byte(`<a target="_blank" href="http://` + strings.Replace(r.Host, "127.0.0.1", "localhost", 1) + `/tab">x</a>`))
+		case "/tab":
+			mu.Lock()
+			got = append(got, letters(r.Header.Get("Cookie"), "")+" "+r.Header.Get("Sec-Fetch-Site"))
+			mu.Unlock()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	other := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	b := New(Options{})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	opened := make(chan WindowOpenEvent, 1)
+	p.Subscribe(func(ev Event) {
+		if ev, ok := ev.(WindowOpenEvent); ok {
+			opened <- ev
+		}
+	})
+	for _, u := range []string{other + "/set", srv.URL + "/link"} {
+		if err := p.Navigate(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eval(t, p, `document.querySelector('a').click()`)
+	ev := <-opened
+	if ev.URL != other+"/tab" || ev.Origin != srv.URL {
+		t.Fatalf("opened %+v", ev)
+	}
+	mu.Lock()
+	got = nil // (scout's own popup may have loaded it)
+	mu.Unlock()
+	for _, origin := range []string{ev.Origin, ""} {
+		done := make(chan struct{})
+		b.NewPage().StartNavigationFrom(origin, ev.URL, "", func(string, error) { close(done) })
+		<-done
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if s := strings.Join(got[max(0, len(got)-2):], ", "); s != "LNP cross-site, SLNP none" {
+		t.Errorf("sent %s", s)
+	}
 }
