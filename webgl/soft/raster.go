@@ -262,15 +262,17 @@ func (w *worker) quad(t *triangle, x, y int32, m uint32) {
 		}
 	}
 	if j.early && (j.depth || j.d.Stencil) {
-		if j.target.samples == 1 && !j.d.Stencil {
+		if j.d.Stencil {
+			m = j.test(t, x, y, m, nil, true)
+		} else if j.target.samples == 1 {
 			m = j.testDepth(t, x, y, m)
 		} else {
-			m = j.test(t, x, y, m, nil, true)
+			m = j.testDepths(t, x, y, m)
 		}
 		if m == 0 {
 			return
 		}
-	} else if !j.early && j.depth && j.fs.out.depth == noOperand && !j.d.Stencil && j.target.samples == 1 {
+	} else if !j.early && j.depth && j.fs.out.depth == noOperand && !j.d.Stencil {
 		// hidden pixels need no shader; those left are tested again, in
 		// order, when it is known which are discarded
 		if w.hidden(t, x, y, m) {
@@ -335,11 +337,76 @@ func (j *job) testDepth(t *triangle, x, y int32, m uint32) uint32 {
 	return m
 }
 
-func (w *worker) hidden(t *triangle, x, y int32, m uint32) bool {
-	j := w.raster.job
-	z := t.depths(x, y)
+// testDepths is testDepth for four samples to a pixel.
+func (j *job) testDepths(t *triangle, x, y int32, m uint32) uint32 {
 	d := &j.target.depth
 	at := d.offset + int(y)*d.m.w + int(x)
+	f := j.d.DepthFunc
+	write := j.d.DepthWrite
+	for k := range int32(4) {
+		if m>>(4*k)&15 == 0 {
+			continue
+		}
+		row := d.m.f[(at+int(k&1)+int(k>>1)*d.m.w)*4:][:4:4]
+		z := t.samples(x+k&1, y+k>>1)
+		for s := range row {
+			bit := uint32(1) << (int(4*k) + s)
+			if m&bit == 0 {
+				continue
+			}
+			var ok bool
+			switch f {
+			case webgl.LessEqual:
+				ok = z[s] <= row[s]
+			case webgl.Less:
+				ok = z[s] < row[s]
+			default:
+				ok = compare(f, z[s], row[s])
+			}
+			if !ok {
+				m &^= bit
+			} else if write {
+				row[s] = z[s]
+			}
+		}
+	}
+	return m
+}
+
+// samples are the depths of a pixel's samples, just as test has them.
+func (t *triangle) samples(x, y int32) (z [4]float32) {
+	fx, fy := float32(x-t.x0), float32(y-t.y0)
+	for s := range z {
+		o := &samples4[s]
+		z[s] = t.z.at(fx+float32(o[0])*(1.0/16), fy+float32(o[1])*(1.0/16))
+		if t.clamp {
+			z[s] = clampLane(z[s], 0, 1)
+		}
+	}
+	return z
+}
+
+// hidden tells whether four pixels are behind what is there.
+func (w *worker) hidden(t *triangle, x, y int32, m uint32) bool {
+	j := w.raster.job
+	d := &j.target.depth
+	at := d.offset + int(y)*d.m.w + int(x)
+	if j.target.samples > 1 {
+		for k := range int32(4) {
+			if m>>(4*k)&15 == 0 {
+				continue
+			}
+			row := d.m.f[(at+int(k&1)+int(k>>1)*d.m.w)*4:][:4:4]
+			z := t.samples(x+k&1, y+k>>1)
+			for s := range row {
+				if m>>(int(4*k)+s)&1 != 0 && compare(j.d.DepthFunc, z[s], row[s]) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	z := t.depths(x, y)
 	for k := range 4 {
 		if m>>k&1 != 0 && compare(j.d.DepthFunc, z[k], d.m.f[at+k&1+k>>1*d.m.w]) {
 			return false
