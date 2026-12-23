@@ -1067,7 +1067,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 				stack[sp] = r.getFieldCached(o, Atom(next.a), c)
 			} else {
-				stack[sp] = r.getV(*obj, Atom(next.a))
+				stack[sp] = r.getPrimitiveField(*obj, Atom(next.a), &fr.inst.caches[next.b])
 			}
 			sp++
 		case OpGetLocField2:
@@ -1091,7 +1091,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					stack[sp+1] = r.getFieldCached(o, Atom(next.a), c)
 				}
 			} else {
-				stack[sp+1] = r.getV(*obj, Atom(next.a))
+				stack[sp+1] = r.getPrimitiveField(*obj, Atom(next.a), &fr.inst.caches[next.b])
 			}
 			sp += 2
 		case OpEqJmp:
