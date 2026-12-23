@@ -287,6 +287,11 @@ func (d *driver) encode(c *webgl.Draw, stride uint32) {
 	} else {
 		g.draw(enc, c.Instances)
 	}
+	// pass counted one draw. Count the other WebGL draws in this group
+	// too, so the GPU can start while the page builds the next group.
+	if stride != 0 {
+		d.work += c.Instances - 1
+	}
 	if c.Samples != nil {
 		d.end()
 	}

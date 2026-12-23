@@ -324,7 +324,7 @@ func (c *Context) parameter2(p uint32) (any, bool) {
 	case gl.TRANSFORM_FEEDBACK_PAUSED:
 		return c.feedback.paused, true
 	case gl.RASTERIZER_DISCARD:
-		return c.caps[p], true
+		return c.caps.discard, true
 	case gl.READ_BUFFER:
 		if f := c.readFB; f != nil {
 			return num(int(f.readBuffer))

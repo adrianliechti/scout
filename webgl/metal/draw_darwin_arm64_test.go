@@ -301,6 +301,35 @@ void main(){color=vec4(xy.y, gb, 1.0);}`)
 	pixel(t, d, other.Colors[0], 3, 0, [4]byte{60, 84, 0, 255})
 }
 
+func TestGroupedDrawSubmission(t *testing.T) {
+	d := open(t)
+	dst := canvas(t, d, 2, 1)
+	p := link(t, d, triangle, "uniform vec4 tint; out vec4 color; void main(){color = tint;}")
+	c := draw(t, d, p, dst)
+	c.Scissor.W = 1
+	c.Uniforms[0], c.Uniforms[3] = math.Float32bits(1), math.Float32bits(1)
+	for range maxBatchWork {
+		d.Draw(c)
+	}
+	// A new group should start the GPU on the first one, without a
+	// readback, finish or explicit flush.
+	c.Scissor.X = 1
+	c.Uniforms[0], c.Uniforms[1] = 0, math.Float32bits(1)
+	d.Draw(c)
+	if len(d.pending) == 0 {
+		t.Fatal("first group still waiting for submission")
+	}
+	pixel(t, d, dst.Colors[0], 0, 0, [4]byte{255, 0, 0, 255})
+	pixel(t, d, dst.Colors[0], 1, 0, [4]byte{0, 255, 0, 255})
+
+	// One draw with many instances should remain a single unit of work.
+	c.Instances = maxBatchWork
+	d.Draw(c)
+	if len(d.pending) != 0 {
+		t.Fatal("counted individual instances as separate WebGL draws")
+	}
+}
+
 // Keep several large uniform streams in flight. Mutating a sampled texture
 // and starting a visibility query must each drain the group before it.
 func TestQueuedFrames(t *testing.T) {
