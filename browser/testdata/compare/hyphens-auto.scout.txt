@@ -7,10 +7,6 @@
 102	hu biztosítótársaság biztosítótársaság biztosítótársaság 120.95 120.95
 103	el ελληνικά ελληνικά ελληνικά 60.64 60.64
 104	la constitutio constitutio constitutio 72.05 72.05
-181	de overflow-wrap:anywhere min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|a|ft |u|n|d |D|o|n|a|u|d|a|m|p|fs|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|n|ti|s|e|m|i­|ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n|. 2184 13.33
-190	de word-break:break-word min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|a|ft |u|n|d |D|o|n|a|u|d|a|m|p|fs|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|n|ti|s|e|m|i­|ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n|. 2184 13.33
-199	de word-break:break-all min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|af|t |u|n|d |D|o|n|a|u|d|a|m|pf|s|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|nt|is|e|m|i­ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n. 2112 13.34
-217	de line-break:anywhere min-content D|ie |L|e|b|e|n|s|v|e|rs|ic|h|e|r|u|n|g|s|g|e|s|el|ls|c|h|a|ft |u|n|d |D|o|n|a|u|d|a|m|p|fs|c|hi|fff|a|h|rt |z|a|hl|t |R|a|d|i|o|b|ei|tr|a|g |i|m |A|n|ti|s|e|m|i­ti|s|m|u|s |u|n|d |S|tr|a|ß|e|n|b|a|h|n|e|n|. 2160 13.33
 236	de white-space:break-spaces 1 Die |Le|bens|ver|si|che|rungs|ge|sell|schaft |und |Do|naudampf|schiff|fahrt |zahlt |Ra|diobei|trag |im |Antisemi­|tis|mus |und |Stra|ßen|bah|nen. 672 1.00
 238	de white-space:break-spaces 80 Die Le|bensversi|cherungs|gesell|schaft und |Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 80.00
 244	de white-space:break-spaces min-content Die Le|bensversi|cherungs|gesell|schaft |und Do|naudampf|schifffahrt |zahlt Ra|diobeitrag |im |Antisemi­|tismus |und |Straßen|bahnen. 384 78.25

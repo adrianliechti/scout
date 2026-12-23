@@ -1,0 +1,121 @@
+ Championship winners 313.0781 18 111111000
+ Hello world 79.1406 18 111111000
+ one <b>two</b> three 99.6094 18 111111000
+ a<span style="displa 42.5469 18 111111000
+ the quick <i>brown</ 112.0625 18 111111000
+ <span style="display 40.5938 18 111111000
+ مرحبا بكم 65.3750 19 111111000
+ 日本語 日本語 100.4531 21 111111000
+ super­califragilisti 126.2656 18 111111000
+ aaa-bbb 58.7188 18 111111000
+text-wrap:balance Championship winners 313.0781 18 111111000
+text-wrap:balance Hello world 79.1406 18 111111000
+text-wrap:balance one <b>two</b> three 99.6094 18 111111000
+text-wrap:balance a<span style="displa 42.5469 18 111111000
+text-wrap:balance the quick <i>brown</ 112.0625 18 111111000
+text-wrap:balance <span style="display 40.5938 18 111111000
+text-wrap:balance مرحبا بكم 65.3750 19 111111000
+text-wrap:balance 日本語 日本語 100.4531 21 111111000
+text-wrap:balance super­califragilisti 126.2656 18 111111000
+text-wrap:balance aaa-bbb 58.7188 18 111111000
+text-indent:3.3px Championship winners 316.3750 18 111111000
+text-indent:3.3px Hello world 82.4375 18 111111000
+text-indent:3.3px one <b>two</b> three 102.9063 18 111111000
+text-indent:3.3px a<span style="displa 45.8438 18 111111000
+text-indent:3.3px the quick <i>brown</ 115.3594 18 111111000
+text-indent:3.3px <span style="display 43.8906 18 111111000
+text-indent:3.3px مرحبا بكم 68.6719 19 111111000
+text-indent:3.3px 日本語 日本語 103.7500 21 111111000
+text-indent:3.3px super­califragilisti 129.5625 18 111111000
+text-indent:3.3px aaa-bbb 62.0156 18 111111000
+float:1 Championship winners 323.2656 18 111111000
+float:1 Hello world 89.3281 18 111111000
+float:1 one <b>two</b> three 109.7969 18 111111000
+float:1 a<span style="displa 52.7344 18 111111000
+float:1 the quick <i>brown</ 122.2500 18 111111000
+float:1 <span style="display 50.7813 18 111111000
+float:1 مرحبا بكم 75.5625 19 111111000
+float:1 日本語 日本語 110.6406 21 111111000
+float:1 super­califragilisti 136.4531 18 111111000
+float:1 aaa-bbb 68.9063 18 111111000
+direction:rtl Championship winners 313.0781 18 111111000
+direction:rtl Hello world 79.1406 18 111111000
+direction:rtl one <b>two</b> three 99.6094 18 111111000
+direction:rtl a<span style="displa 42.5469 18 111111000
+direction:rtl the quick <i>brown</ 112.0625 18 111111000
+direction:rtl <span style="display 40.5938 18 111111000
+direction:rtl مرحبا بكم 65.3750 19 111111000
+direction:rtl 日本語 日本語 100.4531 21 111111000
+direction:rtl super­califragilisti 126.2656 18 111111000
+direction:rtl aaa-bbb 58.7188 18 111111000
+letter-spacing:.3px Championship winners 325.3750 18 111111000
+letter-spacing:.3px Hello world 82.4531 18 111111000
+letter-spacing:.3px one <b>two</b> three 103.5156 18 111111000
+letter-spacing:.3px a<span style="displa 43.4531 18 111111000
+letter-spacing:.3px the quick <i>brown</ 116.5625 18 111111000
+letter-spacing:.3px <span style="display 40.5938 18 111111000
+letter-spacing:.3px مرحبا بكم 65.6875 19 111111000
+letter-spacing:.3px 日本語 日本語 102.5469 21 111111000
+letter-spacing:.3px super­califragilisti 132.2656 18 111111000
+letter-spacing:.3px aaa-bbb 60.8281 18 111111000
+word-break:break-all Championship winners 313.0781 18 111111000
+word-break:break-all Hello world 79.1406 18 111111000
+word-break:break-all one <b>two</b> three 99.6094 18 111111000
+word-break:break-all a<span style="displa 42.5469 18 111111000
+word-break:break-all the quick <i>brown</ 112.0625 18 111111000
+word-break:break-all <span style="display 40.5938 18 111111000
+word-break:break-all مرحبا بكم 65.3750 19 111111000
+word-break:break-all 日本語 日本語 100.4531 21 111111000
+word-break:break-all super­califragilisti 126.2656 18 111111000
+word-break:break-all aaa-bbb 58.7188 18 111111000
+padding:0 1.1px Championship winners 315.2656 18 111111000
+padding:0 1.1px Hello world 81.3281 18 111111000
+padding:0 1.1px one <b>two</b> three 101.7969 18 111111000
+padding:0 1.1px a<span style="displa 44.7344 18 111111000
+padding:0 1.1px the quick <i>brown</ 114.2500 18 111111000
+padding:0 1.1px <span style="display 42.7813 18 111111000
+padding:0 1.1px مرحبا بكم 67.5625 19 111111000
+padding:0 1.1px 日本語 日本語 102.6406 21 111111000
+padding:0 1.1px super­califragilisti 128.4531 18 111111000
+padding:0 1.1px aaa-bbb 60.9063 18 111111000
+overflow-wrap:anywhere Hello wonder 3 3 3 3 3 3 2 2 2 | 6 6 6 6 6 6 6 6 6 | 0 0 0 0 0 0 0 0 0
+overflow-wrap:anywhere one <b>two</ 4 4 4 4 4 4 2 2 2 | 4 4 4 4 4 4 4 4 4 | 0 0 0 0 0 0 0 0 0
+overflow-wrap:anywhere aaaaaaaaaaaa 3 3 3 3 3 3 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+overflow-wrap:anywhere super­califr 3 3 3 3 3 3 2 2 2 | 7 7 7 7 7 7 7 7 7 | 0 0 0 0 0 0 0 0 0
+overflow-wrap:anywhere 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+word-break:break-all Hello wonder 3 3 3 3 3 3 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+word-break:break-all one <b>two</ 4 4 4 4 4 4 2 2 2 | 4 4 4 4 4 4 4 4 4 | 0 0 0 0 0 0 0 0 0
+word-break:break-all aaaaaaaaaaaa 3 3 3 3 3 3 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+word-break:break-all super­califr 3 3 3 3 3 3 2 2 2 | 7 7 7 7 7 7 7 7 7 | 0 0 0 0 0 0 0 0 0
+word-break:break-all 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+hyphens:manual Hello wonder 6 6 6 6 6 6 6 6 6 | 6 6 6 6 6 6 6 6 6 | 0 0 0 0 0 0 0 0 0
+hyphens:manual one <b>two</ 4 4 4 4 4 4 4 4 4 | 4 4 4 4 4 4 4 4 4 | 0 0 0 0 0 0 0 0 0
+hyphens:manual aaaaaaaaaaaa 21 21 21 21 21 21 21 21 21 | 21 21 21 21 21 21 21 21 21 | 0 0 0 0 0 0 0 0 0
+hyphens:manual super­califr 7 7 7 7 7 7 7 7 7 | 7 7 7 7 7 7 7 7 7 | 0 0 0 0 0 0 0 0 0
+hyphens:manual 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+text-align:right Hello wonder 6 6 6 6 6 6 6 6 6 | 6 6 6 6 6 6 6 6 6 | 0.0469 0.0313 0.0156 0 0 0 42.6563 42.6563 42.6406
+text-align:right one <b>two</ 4 4 4 4 4 4 4 4 4 | 4 4 4 4 4 4 4 4 4 | 0.0469 0.0313 0.0156 0 0 0 40.8906 40.8906 40.875
+text-align:right aaaaaaaaaaaa 21 21 21 21 21 21 21 21 21 | 21 21 21 21 21 21 21 21 21 | 0.0469 0.0313 0.0156 0 0 0 0 0 0
+text-align:right super­califr 7 7 7 7 7 7 7 7 7 | 7 7 7 7 7 7 7 7 7 | 0.0469 0.0313 0.0156 0 0 0 39.9844 39.9844 39.9688
+text-align:right 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0.0469 0.0313 0.0156 0 0 0 15.9688 15.9688 15.9531
+text-align:center Hello wonder 6 6 6 6 6 6 6 6 6 | 6 6 6 6 6 6 6 6 6 | 0.0156 0.0156 0 0 0 0 21.3281 21.3281 21.3125
+text-align:center one <b>two</ 4 4 4 4 4 4 4 4 4 | 4 4 4 4 4 4 4 4 4 | 0.0156 0.0156 0 0 0 0 20.4375 20.4375 20.4375
+text-align:center aaaaaaaaaaaa 21 21 21 21 21 21 21 21 21 | 21 21 21 21 21 21 21 21 21 | 0.0156 0.0156 0 0 0 0 0 0 0
+text-align:center super­califr 7 7 7 7 7 7 7 7 7 | 7 7 7 7 7 7 7 7 7 | 0.0156 0.0156 0 0 0 0 19.9844 19.9844 19.9844
+text-align:center 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0.0156 0.0156 0 0 0 0 7.9844 7.9844 7.9688
+text-align:justify;text-align-last:justify Hello wonder 6 6 6 6 6 6 6 6 6 | 6 6 6 6 6 6 6 6 6 | 0 0 0 0 0 0 0 0 0
+text-align:justify;text-align-last:justify one <b>two</ 4 4 4 4 4 4 4 4 4 | 4 4 4 4 4 4 4 4 4 | 0 0 0 0 0 0 0 0 0
+text-align:justify;text-align-last:justify aaaaaaaaaaaa 21 21 21 21 21 21 21 21 21 | 21 21 21 21 21 21 21 21 21 | 0 0 0 0 0 0 0 0 0
+text-align:justify;text-align-last:justify super­califr 7 7 7 7 7 7 7 7 7 | 7 7 7 7 7 7 7 7 7 | 0 0 0 0 0 0 0 0 0
+text-align:justify;text-align-last:justify 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0 0 0 0 0 0 0 0 0
+direction:rtl Hello wonder 6 6 6 6 6 6 6 6 6 | 6 6 6 6 6 6 6 6 6 | 0.0469 0.0313 0.0156 0 0 -0.0156 42.6563 42.6563 42.6406
+direction:rtl one <b>two</ 4 4 4 4 4 4 4 4 4 | 4 4 4 4 4 4 4 4 4 | 0.0469 0.0313 0.0156 0 0 -0.0156 40.8906 40.8906 40.875
+direction:rtl aaaaaaaaaaaa 21 21 21 21 21 21 21 21 21 | 21 21 21 21 21 21 21 21 21 | 0.0469 0.0313 0.0156 0 0 -0.0156 -0.0313 -0.0313 -0.0469
+direction:rtl super­califr 7 7 7 7 7 7 7 7 7 | 7 7 7 7 7 7 7 7 7 | 0.0469 0.0313 0.0156 0 0 -0.0156 39.9844 39.9844 39.9688
+direction:rtl 日本語 日本語 4 4 4 4 4 4 2 2 2 | 7 7 7 7 7 7 6 6 6 | 0.0469 0.0313 0.0156 0 0 -0.0156 15.9688 15.9688 15.9531
+float left Hello wo 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18
+float right Hello wo 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18
+float left one <b>t 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18
+float right one <b>t 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18
+float left aaaaaaaa 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18
+float right aaaaaaaa 0:18 0:18 0:18 0:18 0:18 0:18 18:18 18:18 18:18

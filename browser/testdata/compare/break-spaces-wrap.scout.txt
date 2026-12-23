@@ -10,4 +10,3 @@
 404	break-spaces overflow-wrap:anywhere "one\ttwo" 60 60.00 one	|two 2
 405	break-spaces overflow-wrap:anywhere "one\ttwo" 64 64.00 one	|two 2
 406	break-spaces overflow-wrap:anywhere "one\ttwo" 66 66.00 one	|two 2
-499	break-spaces word-break:break-all "one<b> two</b> three" min-content 28.44 o|n|e |t|w|o |th|r|e|e 10

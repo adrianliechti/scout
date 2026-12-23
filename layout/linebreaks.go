@@ -218,7 +218,7 @@ func (lc *lctx) chooseEnds(out []lineSpan, d *ifcData, st *Style, bs []lineBreak
 		w := width(len(lines)-1) + bs[i].next
 		to := i
 		for j := i + 1; j <= last; j++ {
-			if b := &bs[j]; b.end <= w+0.001 || b.hyphen && b.end <= w+1.0/64+0.001 {
+			if b := &bs[j]; b.end <= w+lineFit {
 				if i >= b.from {
 					to = j
 				}

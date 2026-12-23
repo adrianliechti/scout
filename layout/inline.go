@@ -422,7 +422,7 @@ func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64)
 			// It goes below the line when there is no room left, or
 			// it has to clear or stay below floats that end or start
 			// further down.
-			fits := x-trail+fb.W+fb.mH() <= availW && len(pendingFloats) == 0 && f.top <= cy+y
+			fits := x-trail+fb.W+fb.mH() <= availW+lineFit && len(pendingFloats) == 0 && f.top <= cy+y
 			if fits && fb.Style.Clear != ClearNone {
 				cl, ok := f.clearY(fb.Style.Clear)
 				fits = !ok || cl <= cy+y
@@ -653,7 +653,7 @@ func (br *breaker) next(start int, x float64) int {
 		if a.kind == iText && d.items[a.it].box.Style.WhiteSpace == WhiteSpaceBreakSpaces {
 			need += a.sw // (a space does not hang: the line has to hold it)
 		}
-		if d.hyphens && x+need > w+0.001 && (content || a.kind == iText) {
+		if d.hyphens && x+need > w+lineFit && (content || a.kind == iText) {
 			// break a word where its hyphen fits
 			word := max(start, lastBrk+1)
 			if k, h := lc.hyphenate(d, word, j, x, w, word == start); k >= 0 {
@@ -665,8 +665,8 @@ func (br *breaker) next(start int, x float64) int {
 				break
 			}
 		}
-		if need > a.w && lastBrk < start && a.twe > a.ts && x+need > w+0.001 &&
-			(x+a.w <= w+0.001 || !content && grapheme.Next(d.items[a.it].text[a.ts:a.twe]) == a.twe-a.ts) &&
+		if need > a.w && lastBrk < start && a.twe > a.ts && x+need > w+lineFit &&
+			(x+a.w <= w+lineFit || !content && grapheme.Next(d.items[a.it].text[a.ts:a.twe]) == a.twe-a.ts) &&
 			(lc.canSplit(d, a) || d.items[a.it].box.Style.Hyphens != nil) {
 			// a word that fits, its spaces don't: they go to the next line
 			br.save()
@@ -676,21 +676,21 @@ func (br *breaker) next(start int, x float64) int {
 			content = true
 			break
 		}
-		if x+need > w+0.001 && content &&
+		if x+need > w+lineFit && content &&
 			(need > 0 || a.kind == iAtomic || a.kind == iText && a.twe > a.ts) { // (nothing visible also leaves a full line)
 			if lastBrk >= start {
-				if p := &atoms[lastBrk]; p.hyphen > 0 && brkX+p.w+p.hyphen > w+0.001 && lc.canSplit(d, p) {
+				if p := &atoms[lastBrk]; p.hyphen > 0 && brkX+p.w+p.hyphen > w+lineFit && lc.canSplit(d, p) {
 					// no room for the hyphen: break the word before it
 					br.save()
-					lc.splitAtom(d, lastBrk, min(w-brkX, p.w-0.01), false)
+					lc.splitAtom(d, lastBrk, min(w+lineFit-brkX, p.w-0.01), false)
 					atoms = d.atoms
 				}
 				end = lastBrk + 1
 				break
 			}
-			if a.kind == iText && x+a.w > w+0.001 && lc.canSplit(d, a) {
+			if a.kind == iText && x+a.w > w+lineFit && lc.canSplit(d, a) {
 				br.save()
-				if lc.splitAtom(d, j, w-x, lastAny >= start) {
+				if lc.splitAtom(d, j, w+lineFit-x, lastAny >= start) {
 					atoms = d.atoms
 					end = j + 1
 					x += atoms[j].w
@@ -701,9 +701,9 @@ func (br *breaker) next(start int, x float64) int {
 				end = lastAny + 1
 				break
 			}
-		} else if a.w > w+0.001 && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
+		} else if a.w > w+lineFit && x == 0 && a.kind == iText && lc.canSplit(d, a) && !content {
 			br.save()
-			if lc.splitAtom(d, j, w-x, false) {
+			if lc.splitAtom(d, j, w+lineFit-x, false) {
 				atoms = d.atoms
 				end = j + 1
 				x += atoms[j].w
@@ -711,7 +711,7 @@ func (br *breaker) next(start int, x float64) int {
 				break
 			}
 		}
-		if d.hyphens && lastBrk < start && x+a.w > w+0.001 && a.kind == iText {
+		if d.hyphens && lastBrk < start && x+a.w > w+lineFit && a.kind == iText {
 			// the line overflows: as little as the word allows
 			if h, ok := lc.firstHyphen(d, j); ok {
 				br.save()
@@ -735,7 +735,7 @@ func (br *breaker) next(start int, x float64) int {
 		if a.kind == iText && a.sw > 0 && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNormal && d.items[a.it].box.Style.WhiteSpace != WhiteSpaceNowrap {
 			content = true // preserved spaces
 		}
-		if a.brk && (lastBrk < start || a.hyphen == 0 || x-a.sw+a.hyphen <= w+0.001) {
+		if a.brk && (lastBrk < start || a.hyphen == 0 || x-a.sw+a.hyphen <= w+lineFit) {
 			lastBrk, brkX = j, x-a.sw-a.w
 		}
 		if a.any {
@@ -756,6 +756,10 @@ func (br *breaker) next(start int, x float64) int {
 	return end
 }
 
+// lineFit is how much wider than a line its contents may be: a layout
+// unit, as in Chrome (and an error of rounding).
+const lineFit = 1.0/64 + 0.001
+
 // lineOverflows reports whether atoms laid on a line from x go past w, by
 // the test the line breaker applies to each atom (the spaces after an atom
 // that overflows hang).
@@ -764,7 +768,7 @@ func lineOverflows(atoms []atom, x, w float64) bool {
 		if a.kind == iFloat || a.kind == iAbs {
 			continue
 		}
-		if a.w > 0 && x+a.w > w+0.001 {
+		if a.w > 0 && x+a.w > w+lineFit {
 			return true
 		}
 		x += a.w + a.sw
