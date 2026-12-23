@@ -130,6 +130,7 @@ func TestIntegerOps(t *testing.T) {
 		{"addimm", func(a *Asm, d, x, y R) { a.AddImm(d, x, small) }, func(x, y uint64) uint64 { return x + uint64(int64(small)) }},
 		{"addimm32", func(a *Asm, d, x, y R) { a.AddImm(d, x, imm) }, func(x, y uint64) uint64 { return x + uint64(int64(imm)) }},
 		{"addmul8", func(a *Asm, d, x, y R) { a.AddMul8(d, x, y) }, func(x, y uint64) uint64 { return x + 8*y }},
+		{"addmul16", func(a *Asm, d, x, y R) { a.AddMul16(d, x, y) }, func(x, y uint64) uint64 { return x + 16*y }},
 		{"addmul24", func(a *Asm, d, x, y R) { a.AddMul24(d, x, y) }, func(x, y uint64) uint64 { return x + 24*y }},
 		{"and", func(a *Asm, d, x, y R) { a.And32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x & y)) }},
 		{"or", func(a *Asm, d, x, y R) { a.Or32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x | y)) }},
@@ -244,11 +245,17 @@ func TestMemory(t *testing.T) {
 			a.St32Imm(b, al+20, 77)
 			a.Clear(b, al+24, 5)
 			a.St64Imm(b, al+64, -3)
+			a.SetBias(32)
+			a.LdNum(f, State, offR+8)
+			a.StF(State, offMem+64, f)
+			a.StNum(State, offMem+72, f)
+			a.StF(State, offMem+80, f)
 		})
-		s := &state{r: [4]uint64{uint64(uintptr(at(0)))}}
+		num := randInt()
+		s := &state{r: [4]uint64{uint64(uintptr(at(0))), num}}
 		p := uint32At(at, off&^3)
 		want := []uint64{*(*uint64)(at(al)), uint64(p), uint64(int64(int32(p))), uint64(*(*uint16)(at(off &^ 1))), uint64(*(*uint8)(at(off))),
-			*(*uint64)(at(al)), *(*uint64)(at(al)), *(*uint64)(at(al + 8))}
+			*(*uint64)(at(al)), *(*uint64)(at(al)), *(*uint64)(at(al + 8)), num - 32, num, num - 32}
 		next := *(*uint64)(at(al + 72))
 		run(s)
 		for i, w := range want {

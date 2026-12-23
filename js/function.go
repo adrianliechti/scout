@@ -82,7 +82,7 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 	}
 	if inst.fnSlots == nil {
 		// The prototype object is created on first access (see lazy.go).
-		inst.fnSlots = []Value{Number(float64(fc.length)), strVal(r.codeName(fc)), {k: kindLazy, n: lazyFuncProto}}
+		inst.fnSlots = []Value{Number(float64(fc.length)), strVal(r.codeName(fc)), lazyVal(lazyFuncProto, nil)}
 	}
 	co := &closureObject{closure: closure{code: fc, inst: inst, cells: cells, realm: r.realm}}
 	o := &co.Object
@@ -247,7 +247,7 @@ func (r *Runtime) setFunctionNameIfAnon(fn *Object, key Atom) {
 	i := fn.shape.find(atomName)
 	if i >= 0 {
 		v := fn.slots[i]
-		if v.k != KindString || v.str().Len() != 0 {
+		if !v.IsString() || v.str().Len() != 0 {
 			return
 		}
 		if fn.shape.entries[i].flags&propAccessor != 0 {
@@ -347,10 +347,10 @@ func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) 
 	l := 0.0
 	if r.hasOwnProperty(target, atomLength) {
 		tl := r.get(target, atomLength, objVal(target))
-		if tl.k == KindNumber {
-			if tl.n == posInf {
+		if tl.IsNumber() {
+			if tl.num() == posInf {
 				l = posInf
-			} else if tl.n != negInf {
+			} else if tl.num() != negInf {
 				l = r.toIntegerOrInfinity(tl) - float64(len(args))
 				if l <= 0 {
 					l = 0 // also -0
@@ -361,7 +361,7 @@ func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) 
 	r.addProp(o, atomLength, Number(l), propConfigurable)
 	name := r.get(target, atomName, objVal(target))
 	ns := emptyString
-	if name.k == KindString {
+	if name.IsString() {
 		ns = name.str()
 	}
 	r.addProp(o, atomName, strVal(concatStrings(asciiString("bound "), ns)), propConfigurable)
@@ -395,7 +395,7 @@ func nativeFunctionString(name string) string {
 
 // createListFromArrayLike implements §7.3.19.
 func (r *Runtime) createListFromArrayLike(v Value) []Value {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("CreateListFromArrayLike called on non-object"))
 	}
 	o := v.obj()
@@ -403,7 +403,7 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.arr) {
 			out := make([]Value, len(o.arr))
 			for i, x := range o.arr {
-				if x.k == kindEmpty {
+				if x.isEmpty() {
 					x = r.get(o, indexAtom(uint32(i)), v)
 				}
 				out[i] = x
@@ -447,7 +447,7 @@ func (r *Runtime) createDynamicFunction(args []Value, kind string, newTarget *Ob
 	}
 	// the program's completion value is the function
 	fn := r.runProgramCode(fc, r.globalThis())
-	if newTarget != nil && fn.k == KindObject {
+	if newTarget != nil && fn.IsObject() {
 		var def *Object
 		switch kind {
 		case "generator":
@@ -499,7 +499,7 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 func (r *Runtime) addSourcePositions() {
 	fp := r.functionProto
 	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
+		if this.IsObject() {
 			if c := this.obj().closure(); c != nil {
 				l, _ := c.code.source.position(c.code.funcPos)
 				return Int(int64(l))
@@ -508,7 +508,7 @@ func (r *Runtime) addSourcePositions() {
 		return Undefined
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
+		if this.IsObject() {
 			if c := this.obj().closure(); c != nil {
 				_, col := c.code.source.position(c.code.funcPos)
 				return Int(int64(col))
@@ -517,7 +517,7 @@ func (r *Runtime) addSourcePositions() {
 		return Undefined
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("fileName"), "fileName", func(r *Runtime, this Value, args []Value) Value {
-		if this.k == KindObject {
+		if this.IsObject() {
 			if c := this.obj().closure(); c != nil {
 				return StringValue(c.code.source.file)
 			}

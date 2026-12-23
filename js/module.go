@@ -398,7 +398,7 @@ func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
 			fail(exc.val)
 			return
 		}
-		if res.k == KindObject && promiseOf(res.obj()) != nil {
+		if res.IsObject() && promiseOf(res.obj()) != nil {
 			r.performPromiseThenNative(res.obj(), func(Value) Value {
 				m.status = modEvaluated
 				cap.doResolve(r, Undefined)
@@ -475,17 +475,17 @@ func (r *Runtime) dynamicImport(fr *frame, specifier, options Value) Value {
 // importType validates the options of import(specifier, options)
 // (EvaluateImportCall) and returns the type attribute.
 func (r *Runtime) importType(options Value) string {
-	if options.k == KindUndefined {
+	if options.IsUndefined() {
 		return ""
 	}
-	if options.k != KindObject {
+	if !options.IsObject() {
 		panic(r.newTypeError("the second argument of import() must be an object"))
 	}
 	with := r.get(options.obj(), r.atoms.internGo("with"), options)
-	if with.k == KindUndefined {
+	if with.IsUndefined() {
 		return ""
 	}
-	if with.k != KindObject {
+	if !with.IsObject() {
 		panic(r.newTypeError("the 'with' option of import() must be an object"))
 	}
 	typ := ""
@@ -498,7 +498,7 @@ func (r *Runtime) importType(options Value) string {
 			continue
 		}
 		v := r.get(o, k, with)
-		if v.k != KindString {
+		if !v.IsString() {
 			panic(r.newTypeError("import attribute values must be strings"))
 		}
 		if r.atoms.goString(k) == "type" {
@@ -588,7 +588,7 @@ func utf16Less(a, b string) bool {
 func (nsExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
 	nd := o.internal().(*nsData)
 	if c, ok := nd.cells[key]; ok {
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			panic(r.newReferenceError("Cannot access '%s' before initialization", r.atoms.goString(key)))
 		}
 		return dataDesc(c.v, propWritable|propEnumerable), true
@@ -625,7 +625,7 @@ func (nsExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
 func (nsExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 	nd := o.internal().(*nsData)
 	if c, ok := nd.cells[key]; ok {
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			panic(r.newReferenceError("Cannot access '%s' before initialization", r.atoms.goString(key)))
 		}
 		return c.v

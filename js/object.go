@@ -610,7 +610,7 @@ func (r *Runtime) arrayToSlow(o *Object) {
 	// indices must come before existing string keys in the shape for
 	// natural ordering; ownKeys sorts indices anyway.
 	for i, v := range arr {
-		if v.k != kindEmpty {
+		if !v.isEmpty() {
 			r.addProp(o, indexAtom(uint32(i)), v, propDefault)
 		}
 	}
@@ -692,7 +692,7 @@ func (r *Runtime) getOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool)
 func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool) {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && o.arr[i].k != kindEmpty {
+		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
 			return dataDesc(o.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
@@ -705,13 +705,13 @@ func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescripto
 		return dataDesc(Number(float64(arrayLen(o))), f), true
 	}
 	if b, ok := r.base(o, key); ok {
-		if b.v.k == kindEmpty {
+		if b.v.isEmpty() {
 			return PropertyDescriptor{}, false
 		}
 		return slotDesc(b.v, b.flags), true
 	}
 	if i := o.shape.find(key); i >= 0 {
-		if o.slots[i].k == kindLazy {
+		if o.slots[i].isLazy() {
 			if _, i = r.resolveSlot(o, key, i); i < 0 {
 				return PropertyDescriptor{}, false
 			}
@@ -799,13 +799,13 @@ func (r *Runtime) ordinaryDefineOwnProperty(o *Object, key Atom, d *PropertyDesc
 func (r *Runtime) getOwnPropertyForDefine(o *Object, key Atom) (PropertyDescriptor, bool) {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && o.arr[i].k != kindEmpty {
+		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
 			return dataDesc(o.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
 	}
 	if i := o.shape.find(key); i >= 0 {
-		if o.slots[i].k == kindLazy {
+		if o.slots[i].isLazy() {
 			if _, i = r.resolveSlot(o, key, i); i < 0 {
 				return PropertyDescriptor{}, false
 			}
@@ -1010,7 +1010,7 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 			// fast path for plain data definitions
 			if !d.isAccessor() && (!d.HasWritable || d.Writable) && (!d.HasEnumerable || d.Enumerable) && (!d.HasConfigurable || d.Configurable) {
 				i := int(idx)
-				if key.isIndex() && i < len(o.arr) && o.arr[i].k != kindEmpty {
+				if key.isIndex() && i < len(o.arr) && !o.arr[i].isEmpty() {
 					if d.HasValue {
 						o.arr[i] = d.Value
 					}
@@ -1176,13 +1176,13 @@ func (r *Runtime) hasProperty(o *Object, key Atom) bool {
 func (r *Runtime) hasOwnFast(o *Object, key Atom) bool {
 	if o.flags&objFastArray != 0 && key.isIndex() {
 		i := key.index()
-		return int(i) < len(o.arr) && o.arr[i].k != kindEmpty
+		return int(i) < len(o.arr) && !o.arr[i].isEmpty()
 	}
 	if o.class == classArray && key == atomLength {
 		return true
 	}
 	if b, ok := r.base(o, key); ok {
-		return b.v.k != kindEmpty
+		return !b.v.isEmpty()
 	}
 	return o.shape.find(key) >= 0
 }
@@ -1220,7 +1220,7 @@ func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 		if key.isIndex() && obj.flags&objFastArray != 0 {
 			i := key.index()
 			if int(i) < len(obj.arr) {
-				if v := obj.arr[i]; v.k != kindEmpty {
+				if v := obj.arr[i]; !v.isEmpty() {
 					return v
 				}
 			}
@@ -1230,12 +1230,12 @@ func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 		}
 		if i := obj.shape.find(key); i >= 0 {
 			v := obj.slots[i]
-			if v.k == kindLazy {
+			if v.isLazy() {
 				if v, i = r.resolveSlot(obj, key, i); i < 0 {
 					continue
 				}
 			}
-			if v.k == kindAccessor {
+			if v.isAccessor() {
 				g := v.accessor().get
 				if g == nil {
 					return Undefined
@@ -1262,7 +1262,7 @@ func (r *Runtime) ordinaryGet(o *Object, key Atom, receiver Value) Value {
 		return r.get(p, key, receiver)
 	}
 	if d.isAccessor() {
-		if d.Getter.k != KindObject {
+		if !d.Getter.IsObject() {
 			return Undefined
 		}
 		return r.call(d.Getter, receiver)
@@ -1272,10 +1272,10 @@ func (r *Runtime) ordinaryGet(o *Object, key Atom, receiver Value) Value {
 
 // getV implements §7.3.3 GetV (property lookup on any value).
 func (r *Runtime) getV(v Value, key Atom) Value {
-	if v.k == KindObject {
+	if v.IsObject() {
 		return r.get(v.obj(), key, v)
 	}
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		s := v.str()
 		if key == atomLength {
@@ -1308,11 +1308,11 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return true
 	}
-	if receiver.k == KindObject && receiver.obj() == o && !o.isExotic() {
+	if receiver.IsObject() && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
 		if key.isIndex() && o.flags&objFastArray != 0 {
 			i := int(key.index())
-			if i < len(o.arr) && o.arr[i].k != kindEmpty {
+			if i < len(o.arr) && !o.arr[i].isEmpty() {
 				o.arr[i] = v
 				return true
 			}
@@ -1334,7 +1334,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 				return r.ordinarySet(o, key, v, receiver)
 			}
 			if key.isIndex() && p.flags&objFastArray != 0 {
-				if int(key.index()) < len(p.arr) && p.arr[key.index()].k != kindEmpty {
+				if int(key.index()) < len(p.arr) && !p.arr[key.index()].isEmpty() {
 					return r.ordinarySet(o, key, v, receiver)
 				}
 				if !p.shape.hasIndex {
@@ -1430,7 +1430,7 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 		if !ownDesc.Writable {
 			return false
 		}
-		if receiver.k != KindObject {
+		if !receiver.IsObject() {
 			return false
 		}
 		ro := receiver.obj()
@@ -1447,7 +1447,7 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 		}
 		return r.createDataProperty(ro, key, v)
 	}
-	if ownDesc.Setter.k != KindObject {
+	if !ownDesc.Setter.IsObject() {
 		return false
 	}
 	r.call(ownDesc.Setter, receiver, v)
@@ -1506,7 +1506,7 @@ func (r *Runtime) ownPropertyKeys(o *Object) []Atom {
 func (r *Runtime) ordinaryOwnPropertyKeys(o *Object) []Atom {
 	keys := make([]Atom, 0, len(o.arr)+len(o.shape.entries)+1)
 	for i, v := range o.arr {
-		if v.k != kindEmpty {
+		if !v.isEmpty() {
 			keys = append(keys, indexAtom(uint32(i)))
 		}
 	}

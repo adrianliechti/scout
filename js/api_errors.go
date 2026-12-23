@@ -126,7 +126,7 @@ func (e *Exception) Unwrap() error {
 	if e.goErr != nil {
 		return e.goErr
 	}
-	if e.val.k == KindObject {
+	if e.val.IsObject() {
 		if d, ok := e.val.obj().internal().(*goErrorData); ok {
 			return d.err
 		}

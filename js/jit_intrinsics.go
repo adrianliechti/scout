@@ -180,7 +180,7 @@ func (c *jitCompiler) charCodeAt(pc int) {
 	c.isIntrinsic(fn, intrCharCodeAt, s)
 	i := c.index(pos, s)
 	b, o := c.address(this, jT0)
-	a.BrMem8Imm(masm.NE, b, o+offK, int32(KindString), s.label())
+	c.kindAt(masm.NE, b, o, KindString, s.label())
 	a.Ld64(jT0, b, o+offP)
 	a.BrMem8Imm(masm.EQ, jT0, offStringForm, int32(stringRope), s.label())
 	a.Br64Mem(masm.HS, i, jT0, offStringN, s.label())
@@ -216,7 +216,7 @@ func (c *jitCompiler) arrayPush(pc int) {
 	a.Ld64(jT1, o, offObjArr+ptrSize)
 	a.Br64Mem(masm.GE, jT1, o, offObjArr+2*ptrSize, s.label())
 	a.Ld64(jT0, o, offObjArr)
-	a.AddMul24(slot, jT0, jT1)
+	a.AddMul16(slot, jT0, jT1)
 	c.store(slot, 0, v, false)
 	a.Ld64(jT1, o, offObjArr+ptrSize)
 	a.AddImm(jT1, jT1, 1)
@@ -234,7 +234,7 @@ func (c *jitCompiler) index(key entry, s *slowPath) masm.R {
 	case key.how == inInt:
 		return masm.R(key.reg)
 	case key.how == isConst && key.num:
-		n := key.val.n
+		n := key.val.num()
 		if n != math.Trunc(n) || n < 0 || n > 1<<30 {
 			a.Jmp(s.label())
 			n = 0

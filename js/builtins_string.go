@@ -89,7 +89,7 @@ func (e stringExotic) ownKeys(r *Runtime, o *Object) []Atom {
 
 // thisStringValue / ToString(RequireObjectCoercible(this)).
 func (r *Runtime) thisStr(this Value, method string) *String {
-	if this.k == KindString {
+	if this.IsString() {
 		return this.str()
 	}
 	if this.IsNullish() {
@@ -99,21 +99,21 @@ func (r *Runtime) thisStr(this Value, method string) *String {
 }
 
 func (r *Runtime) thisStringValue(v Value) *String {
-	if v.k == KindString {
+	if v.IsString() {
 		return v.str()
 	}
-	if v.k == KindObject && v.obj().class == classString {
+	if v.IsObject() && v.obj().class == classString {
 		return stringOf(v.obj())
 	}
 	panic(r.newTypeError("not a string"))
 }
 
 func isRegExp(r *Runtime, v Value) bool {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		return false
 	}
 	m := r.get(v.obj(), symMatch, v)
-	if m.k != KindUndefined {
+	if !m.IsUndefined() {
 		return toBoolean(m)
 	}
 	return v.obj().class == classRegExp
@@ -126,7 +126,7 @@ func (r *Runtime) initString() {
 		if len(args) == 0 {
 			return strVal(emptyString)
 		}
-		if args[0].k == KindSymbol {
+		if args[0].IsSymbol() {
 			return StringValue(r.symbolDescriptiveString(args[0].sym()))
 		}
 		return strVal(r.toString(args[0]))
@@ -233,7 +233,7 @@ func (r *Runtime) initString() {
 		}
 		search := r.toString(arg(args, 0))
 		end := s.Len()
-		if e := arg(args, 1); e.k != KindUndefined {
+		if e := arg(args, 1); !e.IsUndefined() {
 			end = int(math.Max(0, math.Min(r.toIntegerOrInfinity(e), float64(s.Len()))))
 		}
 		start := end - search.Len()
@@ -303,7 +303,7 @@ func (r *Runtime) initString() {
 	})
 	def("normalize", 0, func(s *String, args []Value) Value {
 		f := "NFC"
-		if a := arg(args, 0); a.k != KindUndefined {
+		if a := arg(args, 0); !a.IsUndefined() {
 			f = r.toString(a).String()
 		}
 		switch f {
@@ -320,7 +320,7 @@ func (r *Runtime) initString() {
 				return strVal(s)
 			}
 			filler := asciiString(" ")
-			if f := arg(args, 1); f.k != KindUndefined {
+			if f := arg(args, 1); !f.IsUndefined() {
 				filler = r.toString(f)
 			}
 			if filler.Len() == 0 {
@@ -377,7 +377,7 @@ func (r *Runtime) initString() {
 		n := float64(s.Len())
 		start := math.Max(0, math.Min(r.toIntegerOrInfinity(arg(args, 0)), n))
 		end := n
-		if e := arg(args, 1); e.k != KindUndefined {
+		if e := arg(args, 1); !e.IsUndefined() {
 			end = math.Max(0, math.Min(r.toIntegerOrInfinity(e), n))
 		}
 		if start > end {
@@ -389,7 +389,7 @@ func (r *Runtime) initString() {
 		n := int64(s.Len())
 		start := relIndex(r, arg(args, 0), n, 0)
 		l := n - start
-		if e := arg(args, 1); e.k != KindUndefined {
+		if e := arg(args, 1); !e.IsUndefined() {
 			l = int64(math.Max(0, math.Min(r.toIntegerOrInfinity(e), float64(n-start))))
 		}
 		if l <= 0 {
@@ -414,21 +414,21 @@ func (r *Runtime) initString() {
 	r.defineFunc(proto, "split", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sep, limit := arg(args, 0), arg(args, 1)
-		if sep.k == KindObject { // only objects are asked for Symbol.split
-			if m := r.getMethod(sep, symSplit); m.k != KindUndefined {
+		if sep.IsObject() { // only objects are asked for Symbol.split
+			if m := r.getMethod(sep, symSplit); !m.IsUndefined() {
 				return r.call(m, sep, this, limit)
 			}
 		}
 		s := r.toString(this)
 		lim := uint32(math.MaxUint32)
-		if limit.k != KindUndefined {
+		if !limit.IsUndefined() {
 			lim = r.toUint32(limit)
 		}
 		sepStr := r.toString(sep)
 		if lim == 0 {
 			return objVal(r.newArrayFrom([]Value{}))
 		}
-		if sep.k == KindUndefined {
+		if sep.IsUndefined() {
 			return objVal(r.newArrayFrom([]Value{strVal(s)}))
 		}
 		n := s.Len()
@@ -465,8 +465,8 @@ func (r *Runtime) initString() {
 	r.defineFunc(proto, "replace", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
-		if sv.k == KindObject {
-			if m := r.getMethod(sv, symReplace); m.k != KindUndefined {
+		if sv.IsObject() {
+			if m := r.getMethod(sv, symReplace); !m.IsUndefined() {
 				return r.call(m, sv, this, rv)
 			}
 		}
@@ -492,7 +492,7 @@ func (r *Runtime) initString() {
 	r.defineFunc(proto, "replaceAll", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
-		if sv.k == KindObject {
+		if sv.IsObject() {
 			if isRegExp(r, sv) {
 				flags := r.get(sv.obj(), atomFlags, sv)
 				r.requireObjectCoercible(flags)
@@ -500,7 +500,7 @@ func (r *Runtime) initString() {
 					panic(r.newTypeError("replaceAll must be called with a global RegExp"))
 				}
 			}
-			if m := r.getMethod(sv, symReplace); m.k != KindUndefined {
+			if m := r.getMethod(sv, symReplace); !m.IsUndefined() {
 				return r.call(m, sv, this, rv)
 			}
 		}
@@ -545,7 +545,7 @@ func (r *Runtime) initString() {
 		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			r.requireObjectCoercible(this)
 			rx := arg(args, 0)
-			if rx.k == KindObject {
+			if rx.IsObject() {
 				if name == "matchAll" && isRegExp(r, rx) {
 					fl := r.get(rx.obj(), atomFlags, rx)
 					r.requireObjectCoercible(fl)
@@ -553,13 +553,13 @@ func (r *Runtime) initString() {
 						panic(r.newTypeError("matchAll must be called with a global RegExp"))
 					}
 				}
-				if m := r.getMethod(rx, sym); m.k != KindUndefined {
+				if m := r.getMethod(rx, sym); !m.IsUndefined() {
 					return r.call(m, rx, this)
 				}
 			}
 			s := r.toString(this)
 			var pat Value = rx
-			if rx.k == KindUndefined {
+			if rx.IsUndefined() {
 				pat = Undefined
 			}
 			re := r.regexpCreate(pat, StringValue(flags))
@@ -580,7 +580,7 @@ func (r *Runtime) initString() {
 	}
 	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
 		var it *strIter
-		if this.k == KindObject {
+		if this.IsObject() {
 			it, _ = this.obj().internal().(*strIter)
 		}
 		if it == nil {
@@ -690,7 +690,7 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 				}
 			}
 			if digits >= 1 && digits <= m {
-				if v := captures[digits-1]; v.k != KindUndefined {
+				if v := captures[digits-1]; !v.IsUndefined() {
 					t := r.toString(v)
 					r.room(&b, t.Len())
 					b.writeString(t)
@@ -700,7 +700,7 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 				b.writeUnit('$')
 			}
 		case d == '<':
-			if namedCaptures.k == KindUndefined {
+			if namedCaptures.IsUndefined() {
 				b.writeUnit('$')
 				continue
 			}
@@ -717,7 +717,7 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 			}
 			name := replacement.Substring(i+2, end)
 			v := r.get(r.toObject(namedCaptures), r.atoms.intern(name), namedCaptures)
-			if v.k != KindUndefined {
+			if !v.IsUndefined() {
 				t := r.toString(v)
 				r.room(&b, t.Len())
 				b.writeString(t)

@@ -32,7 +32,7 @@ func (re *Realm) NameBuiltins() {
 func (re *Realm) NameInterface(o *Object) {
 	r := re.rt
 	r.nameMembers(o, 0)
-	if j := o.shape.find(atomPrototype); j >= 0 && o.shape.entries[j].flags&propAccessor == 0 && o.slots[j].k == KindObject {
+	if j := o.shape.find(atomPrototype); j >= 0 && o.shape.entries[j].flags&propAccessor == 0 && o.slots[j].IsObject() {
 		r.nameMembers(o.slots[j].obj(), 0)
 	}
 }
@@ -46,7 +46,7 @@ func (o *Object) NameMember(key Atom) {
 
 // ConformLength gives the builtin method o holds as key the length n.
 func (o *Object) ConformLength(key Atom, n int) {
-	if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k == KindObject && isBuiltinFunc(o.slots[i].obj()) {
+	if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].IsObject() && isBuiltinFunc(o.slots[i].obj()) {
 		conformLength(o, i, key, o.slots[i], n)
 	}
 }
@@ -64,7 +64,7 @@ func (r *Runtime) nameMembers(o *Object, depth int) {
 		// namespace's members
 		r.nameMembers(fo, depth-1)
 		if j := fo.shape.find(atomPrototype); j >= 0 && fo.shape.entries[j].flags&propAccessor == 0 {
-			if p := fo.slots[j]; p.k == KindObject && p.obj() != r.global {
+			if p := fo.slots[j]; p.IsObject() && p.obj() != r.global {
 				r.nameMembers(p.obj(), 0)
 			}
 		}
@@ -93,7 +93,7 @@ func (r *Runtime) nameMember(o *Object, i int) *Object {
 		}
 		return nil
 	}
-	if v.k != KindObject || e.key == atomConstructor || e.key == atomPrototype || v.obj() == r.global {
+	if !v.IsObject() || e.key == atomConstructor || e.key == atomPrototype || v.obj() == r.global {
 		return nil
 	}
 	fo := v.obj()
@@ -130,7 +130,7 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 		return
 	}
 	var cur *String
-	if i >= 0 && f.slots[i].k == KindString {
+	if i >= 0 && f.slots[i].IsString() {
 		cur = f.slots[i].str()
 	} else if nf, ok := f.internal().(*nativeFunc); ok && nf.name != "" {
 		cur = asciiString(nf.name)
@@ -168,12 +168,12 @@ func (r *Runtime) unmakeConstructor(f *Object) {
 	if i < 0 || f.shape.entries[i].flags&propAccessor != 0 {
 		return
 	}
-	if p := f.slots[i]; p.k == KindObject {
+	if p := f.slots[i]; p.IsObject() {
 		po := p.obj()
-		if len(po.shape.entries) != 1 || po.shape.entries[0].key != atomConstructor || po.slots[0].k != KindObject || po.slots[0].obj() != f {
+		if len(po.shape.entries) != 1 || po.shape.entries[0].key != atomConstructor || !po.slots[0].IsObject() || po.slots[0].obj() != f {
 			return
 		}
-	} else if p.k != kindLazy {
+	} else if !p.isLazy() {
 		return
 	}
 	f.flags &^= objConstructor

@@ -32,7 +32,7 @@ var jitStubs struct {
 	enter uintptr
 	// call calls a function: the values from T1 on are this, the function
 	// and its T0 arguments. The caller has stored its pc, sp and ret. The
-	// result is in T0 (p), T1 (n) and T2 (k) then.
+	// result is in T0 (p) and T1 (n) then.
 	call uintptr
 	// construct calls the constructor T2 for the new.target P1 with the T0
 	// arguments from T1 on, and leaves the new object at T3.
@@ -99,6 +99,7 @@ func initJITStubs() bool {
 
 func genEnterStub(a *masm.Asm) {
 	a.Enter(offJitLR)
+	a.SetBias(numberBias)
 	// (from here on the collector cannot begin or end to mark)
 	a.Ld64(masm.T0, masm.State, offJitFlag)
 	a.Ld32(masm.T0, masm.T0, 0)
@@ -133,6 +134,7 @@ func genShadeStub(a *masm.Asm, floats bool) {
 	a.St64(masm.BarrierResult, 0, T2)
 	a.Ld64(T2, T3, 0)
 	a.St64(masm.BarrierResult, 8, T2)
+	a.SetBias(numberBias)
 	each(func(f masm.F, off int32) { a.LdF(f, State, off) })
 	a.Leave(offJitLR2)
 }
@@ -245,9 +247,9 @@ func genLookup(a *masm.Asm, put bool) {
 	}
 	a.Ld64(T0, T0, offObjSlots)
 	a.Ld32S(T1, T2, offCacheIdx)
-	a.AddMul24(T0, T0, T1)
+	a.AddMul16(T0, T0, T1)
 	if !put {
-		a.BrMem8Imm(masm.EQ, T0, offK, int32(kindLazy), miss)
+		a.BrMem64Imm(masm.EQ, T0, offN, int32(kindLazy), miss)
 	}
 	a.Ret()
 
@@ -266,13 +268,13 @@ func genLookup(a *masm.Asm, put bool) {
 		a.AddImm(T3, T1, 1)
 		a.St64(T0, offObjSlots+ptrSize, T3)
 		a.Ld64(T0, T0, offObjSlots)
-		a.AddMul24(T0, T0, T1)
+		a.AddMul16(T0, T0, T1)
 	} else {
 		epoch()
 		a.Ld64(T0, T2, offCacheHolder)
 		a.Ld64(T0, T0, offObjSlots)
 		a.Ld32S(T1, T2, offCacheIdx)
-		a.AddMul24(T0, T0, T1) // (maybe an accessor)
+		a.AddMul16(T0, T0, T1) // (maybe an accessor)
 	}
 	a.Ret()
 	a.Bind(miss)
@@ -290,7 +292,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	slow, setup, ready, push := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 
 	if !construct {
-		a.BrMem8Imm(masm.NE, T1, valSize+offK, int32(KindObject), slow)
+		a.BrMem64Imm(masm.NE, T1, valSize+offN, int32(KindObject), slow)
 		a.Ld64(T2, T1, valSize+offP)
 	}
 	a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, slow)
@@ -310,8 +312,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Ld64(P2, P0, offFrameCode)
 	a.BrMem64Imm(masm.EQ, P2, offCodeAt, 0, slow)
 	setThis := func(kind Kind) {
-		a.St64Imm(P0, offFrameThis+offN, 0)
-		a.St64Imm(P0, offFrameThis+offK, int32(kind))
+		a.St64Imm(P0, offFrameThis+offN, int32(kind))
 	}
 	if construct {
 		derived, made := a.NewLabel(), a.NewLabel()
@@ -327,7 +328,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.Ld64(P2, P3, offShapeEntries)
 		a.BrMem32Imm(masm.NE, P2, protoSlot*entrySize+offEntryKey, int32(atomPrototype), slow)
 		a.Ld64(P3, P1, offObjSlots)
-		a.BrMem8Imm(masm.NE, P3, protoSlot*valSize+offK, int32(KindObject), slow)
+		a.BrMem64Imm(masm.NE, P3, protoSlot*valSize+offN, int32(KindObject), slow)
 		a.Ld64(P3, P3, protoSlot*valSize+offP)
 		a.Ld64(P2, P1, offObjClosure+offCloInst)
 		a.Br64Mem(masm.NE, P3, P2, offFreshProto, slow)
@@ -342,12 +343,10 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.St64(P0, offFrameThis+offP, P3)
 		setThis(KindObject)
 		a.St64(T3, offP, P3)
-		a.St64Imm(T3, offN, 0)
-		a.St64Imm(T3, offK, int32(KindObject))
+		a.St64Imm(T3, offN, int32(KindObject))
 		a.Bind(made)
 		a.St64(P0, offFrameNewTarget+offP, P1)
-		a.St64Imm(P0, offFrameNewTarget+offN, 0)
-		a.St64Imm(P0, offFrameNewTarget+offK, int32(KindObject))
+		a.St64Imm(P0, offFrameNewTarget+offN, int32(KindObject))
 		defer func() {
 			a.Bind(derived)
 			a.St64Imm(P0, offFrameThis+offP, 0)
@@ -360,8 +359,6 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.BrMem8Imm(masm.NE, P2, offCodeBind, 0, bind)
 		a.Ld64(P2, T1, offN)
 		a.St64(P0, offFrameThis+offN, P2)
-		a.Ld64(P2, T1, offK)
-		a.St64(P0, offFrameThis+offK, P2)
 		a.Bind(bound)
 		a.St64(P0, offFrameThis+offP, P3)
 		a.AddImm(T1, T1, 2*valSize)
@@ -369,10 +366,10 @@ func genCallStub(a *masm.Asm, construct bool) {
 			// A sloppy function's this is an object: undefined and null are
 			// the global one, stepOp makes objects of other values.
 			a.Bind(bind)
-			a.Ld8(P2, T1, offK)
+			a.Ld64(P2, T1, offN)
 			isObj := a.NewLabel()
-			a.Br32Imm(masm.EQ, P2, int32(KindObject), isObj)
-			a.Br32Imm(masm.HI, P2, int32(KindNull), slow)
+			a.Br64Imm(masm.EQ, P2, int32(KindObject), isObj)
+			a.Br64Imm(masm.HI, P2, int32(KindNull), slow)
 			a.Ld64(P2, State, offRealm)
 			a.Ld64(P3, P2, offRealmThis)
 			a.Br64Imm(masm.NE, P3, 0, isObj)
@@ -412,8 +409,6 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Ld64(P3, T1, offN)
 	a.St64(T3, offP, T0)
 	a.St64(T3, offN, P3)
-	a.Ld64(T0, T1, offK)
-	a.St64(T3, offK, T0)
 	a.AddImm(T1, T1, valSize)
 	a.AddImm(T3, T3, valSize)
 	a.AddImm(P2, P2, -1)
@@ -457,7 +452,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Ld64(P3, P2, offCodeNLocals)
 	a.St64(P0, offFrameRegs+ptrSize, P3)
 	a.St64(P0, offFrameRegs+2*ptrSize, P3)
-	a.AddMul24(P1, P1, P3)
+	a.AddMul16(P1, P1, P3)
 	a.St64(P0, offFrameStack, P1)
 	a.Ld64(P3, P2, offCodeMaxStack)
 	a.St64(P0, offFrameStack+ptrSize, P3)

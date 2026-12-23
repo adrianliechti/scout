@@ -196,8 +196,8 @@ func (o *Object) ConstructorName() string {
 		return "Object"
 	}
 	if p := o.proto; p != nil {
-		if c, acc, ok := p.Peek("constructor"); ok && !acc && c.k == KindObject {
-			if n, acc, ok := c.obj().PeekOwn("name"); ok && !acc && n.k == KindString && n.str().Len() > 0 {
+		if c, acc, ok := p.Peek("constructor"); ok && !acc && c.IsObject() {
+			if n, acc, ok := c.obj().PeekOwn("name"); ok && !acc && n.IsString() && n.str().Len() > 0 {
 				return n.str().String()
 			}
 		}
@@ -219,7 +219,7 @@ func (o *Object) RegExpSource() (source, flags string, ok bool) {
 // stack when that is a string data property, otherwise "name: message"
 // read from data properties.
 func (o *Object) ErrorDescription() string {
-	if v, acc, ok := o.PeekOwn("stack"); ok && !acc && v.k == KindString {
+	if v, acc, ok := o.PeekOwn("stack"); ok && !acc && v.IsString() {
 		return v.str().String()
 	}
 	return o.shape.rt.errorHeader(o)

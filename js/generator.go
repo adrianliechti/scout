@@ -56,7 +56,7 @@ func (r *Runtime) startCoroutine(fr *frame) Value {
 		proto := def
 		if fr.fnObj != nil {
 			p := r.get(fr.fnObj, atomPrototype, objVal(fr.fnObj))
-			if p.k == KindObject {
+			if p.IsObject() {
 				proto = p.obj()
 			}
 		}
@@ -149,7 +149,7 @@ func (gs *genState) resultPromise() *Object {
 			p = gs.queue[0].cap.promise
 		}
 	}
-	if p.k != KindObject {
+	if !p.IsObject() {
 		return nil
 	}
 	return p.obj()
@@ -188,7 +188,7 @@ func (r *Runtime) createIterResult(v Value, done bool) *Object {
 // sync generators
 
 func (r *Runtime) thisGenerator(v Value, method string) *genState {
-	if v.k == KindObject && v.obj().class == classGenerator {
+	if v.IsObject() && v.obj().class == classGenerator {
 		if gs, ok := v.obj().internal().(*genState); ok {
 			return gs
 		}
@@ -245,7 +245,7 @@ func (r *Runtime) generatorResume(gs *genState, mode int, v Value) Value {
 func (r *Runtime) asyncGenEnqueue(this Value, mode int, v Value) Value {
 	cap := r.newNativeCapability()
 	var gs *genState
-	if this.k == KindObject && this.obj().class == classAsyncGenerator {
+	if this.IsObject() && this.obj().class == classAsyncGenerator {
 		gs, _ = this.obj().internal().(*genState)
 	}
 	if gs == nil {

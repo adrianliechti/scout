@@ -116,7 +116,7 @@ func (r *Runtime) initCollator(ns *Object) {
 // localeCompare implements String.prototype.localeCompare with a
 // collator of the locales and options.
 func (r *Runtime) localeCompareIntl(a, b string, locales, options Value) int {
-	if locales.k == KindUndefined && options.k == KindUndefined {
+	if locales.IsUndefined() && options.IsUndefined() {
 		loc := r.defaultLocale()
 		if r.localeFmt.coll == nil || r.localeFmt.collFor != loc {
 			r.need(lazyIntl)
@@ -242,7 +242,7 @@ func (r *Runtime) initListFormat(ns *Object) {
 		return objVal(res)
 	})
 	items := func(r *Runtime, v Value) []string {
-		if v.k == KindUndefined {
+		if v.IsUndefined() {
 			return nil
 		}
 		it := r.getIterator(v, false)
@@ -252,7 +252,7 @@ func (r *Runtime) initListFormat(ns *Object) {
 			if !ok {
 				break
 			}
-			if x.k != KindString {
+			if !x.IsString() {
 				r.iteratorClose(it)
 				panic(r.newTypeError("Iterable yielded %s which is not a string", r.noSideEffectsToString(x)))
 			}
@@ -381,11 +381,11 @@ type intlLocale struct {
 func isIntlLocale(o *Object) bool { _, ok := o.internal().(*intlLocale); return ok }
 
 func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
-	if tagV.k != KindString && tagV.k != KindObject {
+	if !tagV.IsString() && !tagV.IsObject() {
 		panic(r.newTypeError("First argument to Intl.Locale constructor can't be empty or missing"))
 	}
 	var s string
-	if tagV.k == KindObject && isIntlLocale(tagV.obj()) {
+	if tagV.IsObject() && isIntlLocale(tagV.obj()) {
 		s = tagV.obj().internal().(*intlLocale).tag.String()
 	} else {
 		s = r.toString(tagV).String()
@@ -398,7 +398,7 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	bad := func() { panic(r.newRangeError("Incorrect locale information provided")) }
 	str := func(name string, valid func(string) bool) (string, bool) {
 		v := r.optGet(opts, name)
-		if v.k == KindUndefined {
+		if v.IsUndefined() {
 			return "", false
 		}
 		x := r.toString(v).String()
@@ -429,7 +429,7 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	}
 	kw := func(opt, key string, values []string) {
 		v := r.optGet(opts, opt)
-		if v.k == KindUndefined {
+		if v.IsUndefined() {
 			return
 		}
 		var x string

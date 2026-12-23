@@ -25,12 +25,12 @@ func (r *Runtime) isPlainArrayIteration(o *Object) bool {
 	}
 	ap := r.arrayProto
 	i := ap.shape.find(symIterator)
-	if i < 0 || ap.slots[i].k != KindObject || ap.slots[i].obj() != r.arrayProtoValues {
+	if i < 0 || !ap.slots[i].IsObject() || ap.slots[i].obj() != r.arrayProtoValues {
 		return false
 	}
 	aip := r.arrayIteratorProto
 	j := aip.shape.find(atomNext)
-	if j < 0 || aip.slots[j].k != KindObject || aip.slots[j].obj() != r.arrayIterNext {
+	if j < 0 || !aip.slots[j].IsObject() || aip.slots[j].obj() != r.arrayIterNext {
 		return false
 	}
 	return true
@@ -44,23 +44,23 @@ func (r *Runtime) getIterator(v Value, async bool) *iterRecord {
 // getIteratorDesc is GetIterator with the source text of the iterated
 // expression (may be empty) for the error message.
 func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord {
-	if v.k == KindUndefined || v.k == KindNull {
+	if v.IsUndefined() || v.IsNull() {
 		panic(r.notIterable(v, desc))
 	}
 	if async {
 		m := r.getMethod(v, symAsyncIterator)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			sync := r.getIteratorDesc(v, false, desc)
 			r.materializeIter(sync)
 			return r.createAsyncFromSyncIterator(sync)
 		}
 		it := r.call(m, v)
-		if it.k != KindObject {
+		if !it.IsObject() {
 			panic(r.newTypeError("Result of the Symbol.asyncIterator method is not an object"))
 		}
 		return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
 	}
-	if v.k == KindObject && r.isPlainArrayIteration(v.obj()) {
+	if v.IsObject() && r.isPlainArrayIteration(v.obj()) {
 		return &iterRecord{arr: v.obj()}
 	}
 	m := r.getV(v, symIterator)
@@ -68,7 +68,7 @@ func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord 
 		panic(r.notIterable(v, desc))
 	}
 	it := r.call(m, v)
-	if it.k != KindObject {
+	if !it.IsObject() {
 		panic(r.newTypeError("Result of the Symbol.iterator method is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
@@ -87,7 +87,7 @@ func (r *Runtime) notIterable(v Value, desc string) *Exception {
 // callbackDesc describes a non-callable callback the way V8's builtins do
 // ("number 1 is not a function", "object null is not a function").
 func (r *Runtime) callbackDesc(v Value) string {
-	if v.k == KindNull {
+	if v.IsNull() {
 		return "object null"
 	}
 	return r.valueDescIter(v)
@@ -95,7 +95,7 @@ func (r *Runtime) callbackDesc(v Value) string {
 
 // valueDescIter describes a value the way V8's iteration errors do.
 func (r *Runtime) valueDescIter(v Value) string {
-	switch v.k {
+	switch v.Kind() {
 	case KindObject:
 		if v.obj().flags&objCallable != 0 {
 			return "function"
@@ -118,7 +118,7 @@ func (r *Runtime) valueDescIter(v Value) string {
 // getIteratorFromMethod implements §7.4.3.
 func (r *Runtime) getIteratorFromMethod(v Value, m Value) *iterRecord {
 	it := r.call(m, v)
-	if it.k != KindObject {
+	if !it.IsObject() {
 		panic(r.newTypeError("Result of the Symbol.iterator method is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
@@ -160,18 +160,18 @@ func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 		i := it.index
 		it.index++
 		if a.flags&objFastArray != 0 {
-			if v := a.arr[i]; v.k != kindEmpty {
+			if v := a.arr[i]; !v.isEmpty() {
 				return v, true
 			}
 		}
 		return r.get(a, r.indexKey(uint32(i)), objVal(a)), true
 	}
-	if it.next.k != KindObject || it.next.obj().flags&objCallable == 0 {
+	if !it.next.IsObject() || it.next.obj().flags&objCallable == 0 {
 		it.done = true
 		panic(r.newTypeError("iterator next is not a function"))
 	}
 	res := r.callObj(it.next.obj(), objVal(it.iter), nil)
-	if res.k != KindObject {
+	if !res.IsObject() {
 		it.done = true
 		panic(r.newTypeError("iterator result is not an object"))
 	}
@@ -225,11 +225,11 @@ func (r *Runtime) iteratorClose(it *iterRecord) {
 	}
 	it.done = true
 	m := r.getMethod(objVal(it.iter), atomReturn)
-	if m.k == KindUndefined {
+	if m.IsUndefined() {
 		return
 	}
 	res := r.call(m, objVal(it.iter))
-	if res.k != KindObject {
+	if !res.IsObject() {
 		panic(r.newTypeError("iterator result is not an object"))
 	}
 }
@@ -244,7 +244,7 @@ func (r *Runtime) iteratorCloseQuiet(it *iterRecord) {
 	it.done = true
 	r.tryCall(func() {
 		m := r.getMethod(objVal(it.iter), atomReturn)
-		if m.k != KindUndefined {
+		if !m.IsUndefined() {
 			r.call(m, objVal(it.iter))
 		}
 	})
@@ -294,11 +294,11 @@ func (r *Runtime) yieldStarStep(it *iterRecord, mode int, received Value, async 
 	switch mode {
 	case resumeThrow:
 		m := r.getMethod(iter, atomThrow)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			if async {
 				r.tryCall(func() {
 					rm := r.getMethod(iter, atomReturn)
-					if rm.k != KindUndefined {
+					if !rm.IsUndefined() {
 						r.call(rm, iter)
 					}
 				})
@@ -310,7 +310,7 @@ func (r *Runtime) yieldStarStep(it *iterRecord, mode int, received Value, async 
 		return r.call(m, iter, received), false
 	case resumeReturn:
 		m := r.getMethod(iter, atomReturn)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			return received, true
 		}
 		return r.call(m, iter, received), false
@@ -427,7 +427,7 @@ func (r *Runtime) ownEnumerable(o *Object, key Atom, slot *int) (enumerable, ok 
 	if !o.isExotic() && r.filling == nil {
 		if o.flags&objFastArray != 0 && key.isIndex() {
 			i := int(key.index())
-			ok = i < len(o.arr) && o.arr[i].k != kindEmpty
+			ok = i < len(o.arr) && !o.arr[i].isEmpty()
 			return ok, ok
 		}
 		if es := o.shape.entries; *slot < len(es) && (o.class != classArray || key != atomLength) {
@@ -438,7 +438,7 @@ func (r *Runtime) ownEnumerable(o *Object, key Atom, slot *int) (enumerable, ok 
 			if i < 0 {
 				return false, false
 			}
-			if o.slots[i].k != kindLazy {
+			if !o.slots[i].isLazy() {
 				*slot = i + 1
 				return es[i].flags&propEnumerable != 0, true
 			}

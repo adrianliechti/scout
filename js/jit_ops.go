@@ -94,7 +94,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.reserve(1, 0)
 		p := c.cell(in)
 		if in.op == OpGetCellChk || in.op == OpGetCloChk {
-			a.BrMem8Imm(masm.EQ, p, offK, int32(kindUninit), c.slow(pc).throws())
+			c.kindAt(masm.EQ, p, 0, kindUninit, c.slow(pc).throws())
 		}
 		c.push(entry{how: inMemory, reg: uint8(p)})
 	case OpPutCell, OpPutCellChk, OpSetCell, OpPutClo, OpPutCloChk, OpSetClo:
@@ -102,7 +102,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.reserve(1, 0)
 		p := c.cell(in)
 		if in.op == OpPutCellChk || in.op == OpPutCloChk {
-			a.BrMem8Imm(masm.EQ, p, offK, int32(kindUninit), c.slow(pc).throws())
+			c.kindAt(masm.EQ, p, 0, kindUninit, c.slow(pc).throws())
 		}
 		if in.op == OpSetCell || in.op == OpSetClo {
 			c.settle(0)
@@ -121,7 +121,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.stack = c.stack[:len(c.stack)+1]
 		if e.inMem() {
 			b, o := c.address(e, jT0)
-			a.BrMem8Imm(masm.EQ, b, o+offK, int32(kindUninit), c.slow(pc).throws())
+			c.kindAt(masm.EQ, b, o, kindUninit, c.slow(pc).throws())
 		}
 
 	case OpThrowIfInit:
@@ -132,7 +132,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			break
 		}
 		b, o := c.address(e, jT0)
-		a.BrMem8Imm(masm.NE, b, o+offK, int32(kindUninit), s.throws())
+		c.kindAt(masm.NE, b, o, kindUninit, s.throws())
 
 	case OpGetPrivate, OpGetPrivate2:
 		c.getPrivate(pc, in)
@@ -165,16 +165,19 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		}
 		s := c.slow(pc)
 		if convert {
-			a.Ld8(jT0, jBase, c.slotOff(top)+offK)
-			a.Br32Imm(masm.LO, jT0, int32(KindNumber), s.label())
-			a.Br32Imm(masm.HI, jT0, int32(KindSymbol), s.label())
+			number := a.NewLabel()
+			a.Ld64(jT0, jBase, c.slotOff(top)+offN)
+			a.Br64Imm(masm.HS, jT0, numberBias, number)
+			a.Br64Imm(masm.LO, jT0, int32(KindString), s.label())
+			a.Br64Imm(masm.HI, jT0, int32(KindSymbol), s.label())
+			a.Bind(number)
 		}
 		if e := c.stack[len(c.stack)-2]; e.inMem() {
 			if e.how == inStack {
 				e.idx = c.slotOff(len(c.stack) - 2)
 			}
 			b, o := c.address(e, jT0)
-			a.BrMem8Imm(masm.LS, b, o+offK, int32(KindNull), s.throws())
+			a.BrMem64Imm(masm.LS, b, o+offN, int32(KindNull), s.throws())
 		}
 	case OpRequireObjectCoercible:
 		s := c.slow(pc)
@@ -184,7 +187,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			return c.step(pc, in)
 		}
 		b, o := c.address(e, jT0)
-		a.BrMem8Imm(masm.LS, b, o+offK, int32(KindNull), s.throws())
+		a.BrMem64Imm(masm.LS, b, o+offN, int32(KindNull), s.throws())
 
 	case OpCall:
 		c.call(pc, in)
@@ -202,12 +205,12 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpDerivedReturn:
 		s := c.slow(pc)
 		this, v := c.pop(), c.pop()
-		if v.how != isConst || v.val.k != KindUndefined || !this.inMem() {
+		if v.how != isConst || !v.val.IsUndefined() || !this.inMem() {
 			a.Jmp(s.throws())
 			return false
 		}
 		b, o := c.address(this, jT0)
-		a.BrMem8Imm(masm.EQ, b, o+offK, int32(kindUninit), s.throws())
+		c.kindAt(masm.EQ, b, o, kindUninit, s.throws())
 		c.load(this)
 		a.Jmp(c.ret)
 		return false
@@ -407,7 +410,7 @@ func (c *jitCompiler) checkInit(pc int, i int32) {
 	if c.locals[i].set || c.locals[i].num {
 		return
 	}
-	c.a.BrMem8Imm(masm.EQ, jBase, c.localOff(i)+offK, int32(kindUninit), c.slow(pc).throws())
+	c.kindAt(masm.EQ, jBase, c.localOff(i), kindUninit, c.slow(pc).throws())
 	c.locals[i].set = true
 }
 
@@ -428,7 +431,7 @@ func (c *jitCompiler) putLocal(i int32, e entry) {
 	l := local{freg: noReg, num: c.isNumber(e)}
 	switch e.how {
 	case isConst:
-		l.set = e.val.k != kindUninit
+		l.set = !e.val.isUninit()
 	case isShared, inFloat, inInt, inBool:
 		l.set = true
 	case inLocal:
@@ -471,7 +474,7 @@ func (c *jitCompiler) getGlobal(pc int, in *instr) {
 	a.Ld64(jT1, p, site+offSiteLex)
 	a.Br64Imm(masm.EQ, jT1, 0, object)
 	a.AddImm(p, jT1, offLexV)
-	a.BrMem8Imm(masm.EQ, p, offK, int32(kindUninit), s.throws())
+	c.kindAt(masm.EQ, p, 0, kindUninit, s.throws())
 	a.Bind(done)
 	c.outOfLine(func() {
 		a.Bind(object)
@@ -483,9 +486,9 @@ func (c *jitCompiler) getGlobal(pc int, in *instr) {
 		a.AddMul8(jT2, jT2, jT0)
 		a.BrMem32Imm(masm.NE, jT2, offEntryKey, in.a, s.label())
 		a.Ld64(jT1, jT1, offObjSlots)
-		a.AddMul24(p, jT1, jT0)
-		a.BrMem8Imm(masm.EQ, p, offK, int32(kindLazy), s.label())
-		a.BrMem8Imm(masm.EQ, p, offK, int32(kindAccessor), s.label())
+		a.AddMul16(p, jT1, jT0)
+		c.kindAt(masm.EQ, p, 0, kindLazy, s.label())
+		c.kindAt(masm.EQ, p, 0, kindAccessor, s.label())
 		a.Jmp(done)
 	})
 	s.label() // (now: the code that uses it comes later)
@@ -508,11 +511,11 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	proto, done, prim, inherited := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	if e.inMem() && !e.num {
 		b, off := c.address(e, o)
-		a.BrMem8Imm(masm.NE, b, off+offK, int32(KindObject), prim)
+		c.kindAt(masm.NE, b, off, KindObject, prim)
 		c.outOfLine(func() {
 			// a string's method (see getPrimitiveField)
 			a.Bind(prim)
-			a.BrMem8Imm(masm.NE, b, off+offK, int32(KindString), s.label())
+			c.kindAt(masm.NE, b, off, KindString, s.label())
 			a.MovImm(jT0, uint64(uintptr(unsafe.Pointer(primitiveShape))))
 			a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheShape, s.label())
 			a.Ld64(jT0, jState, offRealm)
@@ -530,8 +533,8 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, proto)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
-	a.AddMul24(o, jT0, jT1)
-	a.BrMem8Imm(masm.EQ, o, offK, int32(kindLazy), s.label())
+	a.AddMul16(o, jT0, jT1)
+	c.kindAt(masm.EQ, o, 0, kindLazy, s.label())
 	a.Bind(done)
 	found := a.NewLabel()
 	c.shared(other, o, sharedKey(Atom(in.a), 0), jitStubs.get, s, found)
@@ -546,9 +549,9 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 		a.Ld64(jT0, jCaches, k+offCacheHolder)
 		a.Ld64(jT0, jT0, offObjSlots)
 		a.Ld32S(jT1, jCaches, k+offCacheIdx)
-		a.AddMul24(o, jT0, jT1)
+		a.AddMul16(o, jT0, jT1)
 		a.Bind(found)
-		a.BrMem8Imm(masm.EQ, o, offK, int32(kindAccessor), getter)
+		c.kindAt(masm.EQ, o, 0, kindAccessor, getter)
 		a.Jmp(done)
 	})
 	c.push(entry{how: inMemory, reg: uint8(o)})
@@ -570,7 +573,7 @@ func (c *jitCompiler) putGlobal(pc int, in *instr) {
 	a.Ld64(jT1, p, site+offSiteLex)
 	a.Br64Imm(masm.EQ, jT1, 0, object)
 	if in.b != 2 {
-		a.BrMem8Imm(masm.EQ, jT1, offLexV+offK, int32(kindUninit), s.label())
+		c.kindAt(masm.EQ, jT1, offLexV, kindUninit, s.label())
 		a.BrMem8Imm(masm.NE, jT1, offLexConst, 0, s.label())
 	}
 	a.AddImm(p, jT1, offLexV)
@@ -588,7 +591,7 @@ func (c *jitCompiler) putGlobal(pc int, in *instr) {
 		a.BrBits(masm.EQ, jT2, uint32(propWritable), s.label())
 		a.BrBits(masm.NE, jT2, uint32(propAccessor), s.label())
 		a.Ld64(jT1, jT1, offObjSlots)
-		a.AddMul24(p, jT1, jT0)
+		a.AddMul16(p, jT1, jT0)
 		a.Jmp(found)
 	})
 	s.label()
@@ -624,8 +627,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		}
 		a.Ld64(jT0, jState, offJitTarget)
 		a.St64(jBase, c.slotOff(this+1)+offP, jT0)
-		a.St64Imm(jBase, c.slotOff(this+1)+offN, 0)
-		a.St64Imm(jBase, c.slotOff(this+1)+offK, int32(KindObject))
+		a.St64Imm(jBase, c.slotOff(this+1)+offN, int32(KindObject))
 		back := c.away(pc, n)
 		a.MovImm(jT0, 0)
 		a.AddImm(jT1, jBase, c.slotOff(this))
@@ -670,9 +672,9 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 	}
 	str, conv, typed := a.NewLabel(), a.NewLabel(), a.NewLabel()
 	b, o := c.address(e, jT2)
-	a.Ld8(jT1, b, o+offK)
+	a.Ld64(jT1, b, o+offN)
 	a.Ld64(jT0, b, o+offP)
-	a.Br32Imm(masm.NE, jT1, int32(KindObject), str)
+	a.Br64Imm(masm.NE, jT1, int32(KindObject), str)
 	a.Ld8(jT1, jT0, offObjClass)
 	a.Br32Imm(masm.NE, jT1, int32(classArray), typed)
 	a.Ld16(jT1, jT0, offObjFlags)
@@ -683,7 +685,7 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 	a.CvtF(f, jT1)
 	c.outOfLine(func() {
 		a.Bind(str)
-		a.Br32Imm(masm.NE, jT1, int32(KindString), s.label())
+		a.Br64Imm(masm.NE, jT1, int32(KindString), s.label())
 		a.Ld64(jT1, jT0, offStringN)
 		a.Jmp(conv)
 
@@ -702,8 +704,8 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT1, 0, s.label())
 		a.Ld64(jT1, jT1, offObjSlots)
 		a.Ld32S(jT2, jCaches, k+offCacheIdx)
-		a.AddMul24(jT1, jT1, jT2)
-		a.BrMem8Imm(masm.NE, jT1, offK, int32(kindAccessor), s.label())
+		a.AddMul16(jT1, jT1, jT2)
+		c.kindAt(masm.NE, jT1, 0, kindAccessor, s.label())
 		a.Ld64(jT1, jT1, offP)
 		a.Ld64(jT1, jT1, offAccessorGet)
 		a.Br64Imm(masm.EQ, jT1, 0, s.label())
@@ -733,7 +735,7 @@ func (c *jitCompiler) putField(pc int, in *instr) {
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheNext, 0, add)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
-	a.AddMul24(o, jT0, jT1)
+	a.AddMul16(o, jT0, jT1)
 	a.Bind(found)
 	c.store(o, 0, v, false)
 	a.Bind(done)
@@ -766,7 +768,7 @@ func (c *jitCompiler) addField(o masm.R, k int32, v entry, s *slowPath) {
 	a.AddImm(jT1, jT0, 1)
 	a.St64(o, offObjSlots+ptrSize, jT1)
 	a.Ld64(jT1, o, offObjSlots)
-	a.AddMul24(o, jT1, jT0)
+	a.AddMul16(o, jT1, jT0)
 	c.storeMode(o, 0, v, false, barrierOff)
 }
 
@@ -815,7 +817,7 @@ func (c *jitCompiler) privateKey(e entry, s *slowPath) {
 		return
 	}
 	b, o := c.address(e, jT0)
-	a.BrMem8Imm(masm.NE, b, o+offK, int32(KindSymbol), s.label())
+	c.kindAt(masm.NE, b, o, KindSymbol, s.label())
 	a.Ld64(jT2, b, o+offP)
 	a.Ld32(jT2, jT2, offSymbolAtom)
 }
@@ -857,7 +859,7 @@ func (c *jitCompiler) privateSlot(o masm.R, sym entry, k int32, key uint64, s *s
 	a.Br32(masm.NE, jT1, jT2, other)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
-	a.AddMul24(o, jT0, jT1)
+	a.AddMul16(o, jT0, jT1)
 	a.Bind(done)
 	stub := jitStubs.get
 	if key != 0 {
@@ -932,8 +934,8 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	beyond, hole := a.NewLabel(), a.NewLabel()
 	a.Br64Mem(masm.HS, i, o, offObjArr+ptrSize, beyond)
 	a.Ld64(jT0, o, offObjArr)
-	a.AddMul24(jT0, jT0, i)
-	a.BrMem8Imm(masm.EQ, jT0, offK, int32(kindEmpty), hole)
+	a.AddMul16(jT0, jT0, i)
+	c.kindAt(masm.EQ, jT0, 0, kindEmpty, hole)
 	a.Mov(o, jT0)
 	a.Bind(found)
 	c.outOfLine(func() {
@@ -966,7 +968,7 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 		place := a.NewLabel()
 		a.Bind(place)
 		a.Ld64(jT0, o, offObjArr)
-		a.AddMul24(o, jT0, i)
+		a.AddMul16(o, jT0, i)
 		a.Jmp(found)
 
 		a.Bind(hole)
@@ -991,9 +993,9 @@ func (c *jitCompiler) namedElem(o masm.R, e, key entry, put bool, s *slowPath, f
 	a := c.a
 	str, sym, look := a.NewLabel(), a.NewLabel(), a.NewLabel()
 	b, off := c.address(key, jT0)
-	a.Ld8(jT1, b, off+offK)
-	a.Br32Imm(masm.EQ, jT1, int32(KindString), str)
-	a.Br32Imm(masm.EQ, jT1, int32(KindSymbol), sym)
+	a.Ld64(jT1, b, off+offN)
+	a.Br64Imm(masm.EQ, jT1, int32(KindString), str)
+	a.Br64Imm(masm.EQ, jT1, int32(KindSymbol), sym)
 	s.label()
 	c.outOfLine(func() {
 		a.Bind(str)
@@ -1018,7 +1020,7 @@ func (c *jitCompiler) namedElem(o masm.R, e, key entry, put bool, s *slowPath, f
 		a.CallAbs(stub)
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
 		if !put {
-			a.BrMem8Imm(masm.EQ, jT0, offK, int32(kindAccessor), s.label())
+			c.kindAt(masm.EQ, jT0, 0, kindAccessor, s.label())
 		}
 		a.Mov(o, jT0)
 		a.Jmp(found)
@@ -1075,6 +1077,7 @@ func (c *jitCompiler) typedLoad(p masm.R, kind taKind, s *slowPath) {
 			a.LdF32(f, p, 0)
 		case taFloat64:
 			a.LdF(f, p, 0)
+			c.anyNaN(f)
 		}
 		c.result(f, s)
 		return
@@ -1084,6 +1087,20 @@ func (c *jitCompiler) typedLoad(p masm.R, kind taKind, s *slowPath) {
 		e = entry{}
 	}
 	c.push(e)
+}
+
+// anyNaN makes f, if it is a NaN, one that a Value can have (see
+// numberBits).
+func (c *jitCompiler) anyNaN(f masm.F) {
+	a := c.a
+	nan, done := a.NewLabel(), a.NewLabel()
+	a.BrF(masm.FNE, f, f, nan)
+	a.Bind(done)
+	c.outOfLine(func() {
+		a.Bind(nan)
+		a.MovFImm(f, math.NaN())
+		a.Jmp(done)
+	})
 }
 
 // typedStore stores v to the element of a typed array at p.
@@ -1155,11 +1172,11 @@ func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, do
 			case v.how == inInt:
 				a.CvtF32(fv, masm.R(v.reg))
 			case v.how == isConst:
-				a.MovFImm(fv, v.val.n)
+				a.MovFImm(fv, v.val.num())
 			default:
 				b, off := c.address(v, jT0)
-				a.BrMem8Imm(masm.NE, b, off+offK, int32(KindNumber), s.label())
-				a.LdF(fv, b, off+offN)
+				c.kindAt(masm.NE, b, off, KindNumber, s.label())
+				a.LdNum(fv, b, off+offN)
 			}
 		}
 		for kind := range numTypedArrayKinds {
@@ -1180,6 +1197,7 @@ func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, do
 					a.LdF32(jF1, o, 0)
 				case taFloat64:
 					a.LdF(jF1, o, 0)
+					c.anyNaN(jF1)
 				default:
 					switch kind {
 					case taInt8:
@@ -1267,7 +1285,7 @@ func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 	back := c.away(pc, len(c.stack))
 	slow := a.NewLabel()
 	slot := func(i int) int32 { return c.slotOff(base + i) }
-	a.BrMem8Imm(masm.NE, jBase, slot(0)+offK, int32(KindObject), slow)
+	c.kindAt(masm.NE, jBase, slot(0), KindObject, slow)
 	a.Ld64(jT2, jBase, slot(0)+offP)
 	args := 1
 	if super {
@@ -1276,7 +1294,7 @@ func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 		a.BrBits(masm.NE, masm.P(1), uint32(objExotic), slow)
 		a.Ld64(jT2, jT2, offObjProto)
 		a.Br64Imm(masm.EQ, jT2, 0, slow)
-		a.BrMem8Imm(masm.NE, jBase, slot(1)+offK, int32(KindObject), slow)
+		c.kindAt(masm.NE, jBase, slot(1), KindObject, slow)
 		a.Ld64(masm.P(1), jBase, slot(1)+offP)
 	} else {
 		a.Mov(masm.P(1), jT2)
@@ -1317,8 +1335,7 @@ func (c *jitCompiler) constructed(back masm.Label, base int) {
 	a := c.a
 	a.Bind(back)
 	done := a.NewLabel()
-	a.And32Imm(jT3, jT2, 0xff)
-	a.Br32Imm(masm.NE, jT3, int32(KindObject), done)
+	a.Br64Imm(masm.NE, jT1, int32(KindObject), done)
 	c.storeReturned(base)
 	a.Bind(done)
 	c.returned(base)
@@ -1328,7 +1345,6 @@ func (c *jitCompiler) constructed(back masm.Label, base int) {
 func (c *jitCompiler) storeReturned(base int) {
 	a, off := c.a, c.slotOff(base)
 	a.St64(jBase, off+offN, jT1)
-	a.St64(jBase, off+offK, jT2)
 	c.storePointer(jBase, off+offP, true, barrierCheck)
 }
 
@@ -1390,7 +1406,7 @@ func (c *jitCompiler) bits(pc int, in *instr) {
 		}
 		rx := c.int32Of(x, jT0, s)
 		if y.how == isConst && y.num {
-			n := toInt32f(y.val.n)
+			n := toInt32f(y.val.num())
 			d = c.allocP()
 			switch in.op {
 			case OpBitAnd:
@@ -1567,15 +1583,15 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 	after := c.pc
 	c.outOfLine(func() {
 		a.Bind(rest)
-		cc := masm.EQ
+		cc := masm.NE
 		if jumps {
-			cc = masm.NE
+			cc = masm.EQ
 		}
 		l := taken
 		if keep && val != nil {
 			panic("js: a tested value has been performed")
 		}
-		a.BrMem64Imm(cc, jBase, c.slotOff(h)+offN, 0, l)
+		a.BrMem64Imm(cc, jBase, c.slotOff(h)+offN, int32(kindTrue), l)
 		if c.leader[after] {
 			a.Jmp(c.labels[after])
 		} else {
@@ -1617,15 +1633,15 @@ func (c *jitCompiler) truthy(e entry, s *slowPath) test {
 	}
 	return func(yes, no masm.Label, want bool) bool {
 		b, o := c.address(e, jT1)
-		obj, str, boolean := a.NewLabel(), a.NewLabel(), a.NewLabel()
-		a.Ld8(jT0, b, o+offK)
-		a.Br32Imm(masm.EQ, jT0, int32(KindBool), boolean)
-		a.Br32Imm(masm.EQ, jT0, int32(KindObject), obj)
-		a.Br32Imm(masm.LS, jT0, int32(KindNull), no)
-		a.Br32Imm(masm.EQ, jT0, int32(KindString), str)
-		a.Br32Imm(masm.EQ, jT0, int32(KindBigInt), s.label())
-		a.Br32Imm(masm.NE, jT0, int32(KindNumber), yes)
-		a.LdF(jF0, b, o+offN)
+		obj, str := a.NewLabel(), a.NewLabel()
+		a.Ld64(jT0, b, o+offN)
+		a.Br64Imm(masm.EQ, jT0, int32(kindTrue), yes)
+		a.Br64Imm(masm.LS, jT0, int32(KindBool), no) // (that is false)
+		a.Br64Imm(masm.EQ, jT0, int32(KindObject), obj)
+		a.Br64Imm(masm.EQ, jT0, int32(KindString), str)
+		a.Br64Imm(masm.EQ, jT0, int32(KindBigInt), s.label())
+		a.Br64Imm(masm.LO, jT0, numberBias, yes)
+		a.LdNum(jF0, b, o+offN)
 		a.MovFImm(jF1, 0)
 		a.BrF(masm.FEQ, jF0, jF1, no)
 		a.BrF(masm.FNE, jF0, jF0, no)
@@ -1633,9 +1649,6 @@ func (c *jitCompiler) truthy(e entry, s *slowPath) test {
 		a.Bind(str)
 		a.Ld64(jT0, b, o+offP)
 		a.BrMem64Imm(masm.EQ, jT0, offStringN, 0, no)
-		a.Jmp(yes)
-		a.Bind(boolean)
-		a.BrMem64Imm(masm.EQ, b, o+offN, 0, no)
 		a.Jmp(yes)
 		a.Bind(obj)
 		a.Ld64(jT0, b, o+offP)
@@ -1653,7 +1666,7 @@ func (c *jitCompiler) jumpNullish(pc int, in *instr) {
 	known := !e.inMem() || c.isNumber(e) || e.how == isShared
 	c.flush() // (the value stays, or it is in memory)
 	n := len(c.stack)
-	off := c.slotOff(n-1) + offK
+	off := c.slotOff(n-1) + offN
 	if in.op == OpJmpNullish {
 		if known && !nullish {
 			return
@@ -1662,7 +1675,7 @@ func (c *jitCompiler) jumpNullish(pc int, in *instr) {
 		if known {
 			a.Jmp(to)
 		} else {
-			a.BrMem8Imm(masm.LS, jBase, off, int32(KindNull), to)
+			a.BrMem64Imm(masm.LS, jBase, off, int32(KindNull), to)
 		}
 		return
 	}
@@ -1670,7 +1683,7 @@ func (c *jitCompiler) jumpNullish(pc int, in *instr) {
 	if known && !nullish {
 		a.Jmp(to)
 	} else if !known {
-		a.BrMem8Imm(masm.HI, jBase, off, int32(KindNull), to)
+		a.BrMem64Imm(masm.HI, jBase, off, int32(KindNull), to)
 	}
 	c.stack = c.stack[:n-1]
 }
@@ -1679,7 +1692,7 @@ func (c *jitCompiler) compare(pc int, in *instr) {
 	a := c.a
 	x, y := c.stack[len(c.stack)-2], c.stack[len(c.stack)-1]
 	isInt := func(e entry) bool {
-		return e.how == inInt || e.how == isConst && e.num && float64(int32(e.val.n)) == e.val.n
+		return e.how == inInt || e.how == isConst && e.num && float64(int32(e.val.num())) == e.val.num()
 	}
 	if isInt(x) && isInt(y) && (x.how == inInt || y.how == inInt) {
 		y, x = c.pop(), c.pop()
@@ -1694,7 +1707,7 @@ func (c *jitCompiler) compare(pc int, in *instr) {
 				cond, to = cc.Not(), no
 			}
 			if y.how == isConst {
-				a.Br32Imm(cond, masm.R(x.reg), int32(y.val.n), to)
+				a.Br32Imm(cond, masm.R(x.reg), int32(y.val.num()), to)
 			} else {
 				a.Br32(cond, masm.R(x.reg), masm.R(y.reg), to)
 			}
@@ -1723,7 +1736,7 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	if x.how == isConst || x.how == isShared {
 		x, y = y, x
 	}
-	if (x.how == isConst || x.how == isShared) && !(loose && x.val.k != y.val.k) {
+	if (x.how == isConst || x.how == isShared) && !(loose && x.val.Kind() != y.val.Kind()) {
 		if y.how == isConst || y.how == isShared {
 			return always(strictEquals(x.val, y.val))
 		}
@@ -1744,18 +1757,18 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 			return func(yes, no masm.Label, want bool) bool {
 				b, o := c.address(x, jT0)
 				if want {
-					a.BrMem8Imm(masm.NE, b, o+offK, int32(y.val.k), no)
+					c.kindAt(masm.NE, b, o, y.val.Kind(), no)
 				} else {
-					a.BrMem8Imm(masm.EQ, b, o+offK, int32(y.val.k), yes)
+					c.kindAt(masm.EQ, b, o, y.val.Kind(), yes)
 				}
 				return want
 			}
 		}
 		return func(yes, no masm.Label, want bool) bool {
 			b, o := c.address(x, jT0)
-			a.Ld8(jT1, b, o+offK)
-			a.Br32Imm(masm.LS, jT1, int32(KindNull), yes)
-			a.Br32Imm(masm.NE, jT1, int32(KindObject), no)
+			a.Ld64(jT1, b, o+offN)
+			a.Br64Imm(masm.LS, jT1, int32(KindNull), yes)
+			a.Br64Imm(masm.NE, jT1, int32(KindObject), no)
 			a.Ld64(jT0, b, o+offP)
 			a.Ld16(jT0, jT0, offObjFlags)
 			a.BrBits(masm.NE, jT0, uint32(objIsHTMLDDA), yes)
@@ -1778,14 +1791,14 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	}
 	switch {
 	case nx && ny:
-		if x.how == inInt && (y.how == inInt || y.how == isConst && float64(int32(y.val.n)) == y.val.n) ||
-			y.how == inInt && x.how == isConst && float64(int32(x.val.n)) == x.val.n {
+		if x.how == inInt && (y.how == inInt || y.how == isConst && float64(int32(y.val.num())) == y.val.num()) ||
+			y.how == inInt && x.how == isConst && float64(int32(x.val.num())) == x.val.num() {
 			if x.how == isConst {
 				x, y = y, x
 			}
 			return func(yes, no masm.Label, want bool) bool {
 				if y.how == isConst {
-					a.Br32Imm(masm.EQ, masm.R(x.reg), int32(y.val.n), yes)
+					a.Br32Imm(masm.EQ, masm.R(x.reg), int32(y.val.num()), yes)
 				} else {
 					a.Br32(masm.EQ, masm.R(x.reg), masm.R(y.reg), yes)
 				}
@@ -1803,8 +1816,8 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 		fx := c.float(x, s)
 		return func(yes, no masm.Label, want bool) bool {
 			b, o := c.address(y, jT0)
-			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindNumber), other(no))
-			a.LdF(jF1, b, o+offN)
+			c.kindAt(masm.NE, b, o, KindNumber, other(no))
+			a.LdNum(jF1, b, o+offN)
 			return floats(fx, jF1)(yes, no, want)
 		}
 	}
@@ -1817,7 +1830,7 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	if y.how == inBool {
 		x, y = y, x
 	}
-	if y.how == isConst && y.val.k != KindBool || !x.inMem() && !(x.how == inBool && y.inMem()) || !y.inMem() && y.how != isConst {
+	if y.how == isConst && !y.val.IsBool() || !x.inMem() && !(x.how == inBool && y.inMem()) || !y.inMem() && y.how != isConst {
 		// (what is left is rare)
 		return func(yes, no masm.Label, want bool) bool {
 			a.Jmp(s.label())
@@ -1828,8 +1841,8 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 		return func(yes, no masm.Label, want bool) bool {
 			b, o := c.address(y, jT0)
 			zero := a.NewLabel()
-			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindBool), other(no))
-			a.BrMem64Imm(masm.EQ, b, o+offN, 0, zero)
+			c.kindAt(masm.NE, b, o, KindBool, other(no))
+			a.BrMem64Imm(masm.EQ, b, o+offN, int32(KindBool), zero)
 			a.Br32Imm(masm.NE, masm.R(x.reg), 0, yes)
 			a.Jmp(no)
 			a.Bind(zero)
@@ -1840,12 +1853,10 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	if y.how == isConst { // true or false
 		return func(yes, no masm.Label, want bool) bool {
 			b, o := c.address(x, jT0)
-			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindBool), other(no))
-			cc := masm.EQ
-			if y.val.n != 0 {
-				cc = masm.NE
+			if loose {
+				c.kindAt(masm.NE, b, o, KindBool, s.label())
 			}
-			a.BrMem64Imm(cc, b, o+offN, 0, yes)
+			a.BrMem64Imm(masm.EQ, b, o+offN, int32(y.val.n), yes)
 			return false
 		}
 	}
@@ -1858,10 +1869,10 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 		a.Br64Imm(masm.EQ, jT0, 1, no)
 		a.Jmp(s.label())
 	}
-	if y.how == isShared && y.val.k == KindString {
+	if y.how == isShared && y.val.IsString() {
 		return func(yes, no masm.Label, want bool) bool {
 			b, o := c.address(x, jT0)
-			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindString), other(no))
+			c.kindAt(masm.NE, b, o, KindString, other(no))
 			a.Ld64(jT0, b, o+offP)
 			a.MovImm(jT1, uint64(uintptr(y.val.p)))
 			strings(yes, no)
@@ -1871,28 +1882,24 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	return func(yes, no masm.Label, want bool) bool {
 		bx, ox := c.address(x, jT2)
 		by, oy := c.address(y, jT3)
-		num, str, boolean := a.NewLabel(), a.NewLabel(), a.NewLabel()
-		a.Ld8(jT0, bx, ox+offK)
-		a.Ld8(jT1, by, oy+offK)
-		a.Br32(masm.NE, jT0, jT1, other(no))
-		a.Br32Imm(masm.EQ, jT0, int32(KindNumber), num)
-		a.Br32Imm(masm.EQ, jT0, int32(KindString), str)
-		a.Br32Imm(masm.EQ, jT0, int32(KindBool), boolean)
-		a.Br32Imm(masm.EQ, jT0, int32(KindBigInt), s.label())
+		num, str := a.NewLabel(), a.NewLabel()
+		a.Ld64(jT0, bx, ox+offN)
+		a.Ld64(jT1, by, oy+offN)
+		a.Br64Imm(masm.HS, jT0, numberBias, num)
+		a.Br64(masm.NE, jT0, jT1, other(no))
+		a.Br64Imm(masm.EQ, jT0, int32(KindString), str)
+		a.Br64Imm(masm.EQ, jT0, int32(KindBigInt), s.label())
 		a.Ld64(jT0, bx, ox+offP)
 		a.Br64Mem(masm.EQ, jT0, by, oy+offP, yes)
-		a.Jmp(no)
-		a.Bind(boolean)
-		a.Ld64(jT0, bx, ox+offN)
-		a.Br64Mem(masm.EQ, jT0, by, oy+offN, yes)
 		a.Jmp(no)
 		a.Bind(str)
 		a.Ld64(jT0, bx, ox+offP)
 		a.Ld64(jT1, by, oy+offP)
 		strings(yes, no)
 		a.Bind(num)
-		a.LdF(jF0, bx, ox+offN)
-		a.LdF(jF1, by, oy+offN)
+		a.Br64Imm(masm.LO, jT1, numberBias, other(no))
+		a.LdNum(jF0, bx, ox+offN)
+		a.LdNum(jF1, by, oy+offN)
 		a.BrF(masm.FEQ, jF0, jF1, yes)
 		return false
 	}
@@ -1907,13 +1914,15 @@ func (c *jitCompiler) typeName() {
 	switch {
 	case e.inMem() && !c.isNumber(e) && e.how != isShared:
 		b, o := c.address(e, jT0)
-		a.Ld8(jT1, b, o+offK)
+		a.Ld64(jT1, b, o+offN)
 		a.Ld64(jT0, b, o+offP)
-		object, found := a.NewLabel(), a.NewLabel()
+		object, number, found := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Br64Imm(masm.HS, jT1, numberBias, number)
+		a.And32Imm(jT1, jT1, kindMask)
 		a.Br32Imm(masm.EQ, jT1, int32(KindObject), object)
 		a.Bind(found)
 		a.AddImm(p, jState, offJitTypes)
-		a.AddMul24(p, p, jT1)
+		a.AddMul16(p, p, jT1)
 		c.outOfLine(func() {
 			a.Bind(object)
 			a.Ld16(jT0, jT0, offObjFlags)
@@ -1925,6 +1934,9 @@ func (c *jitCompiler) typeName() {
 			a.Bind(html)
 			a.MovImm(jT1, uint64(KindUndefined))
 			a.Jmp(found)
+			a.Bind(number)
+			a.MovImm(jT1, uint64(KindNumber))
+			a.Jmp(found)
 		})
 	default:
 		kind := KindNumber
@@ -1932,7 +1944,7 @@ func (c *jitCompiler) typeName() {
 		case e.how == inBool:
 			kind = KindBool
 		case e.how == isConst || e.how == isShared:
-			kind = e.val.k
+			kind = e.val.Kind()
 		}
 		a.AddImm(p, jState, offJitTypes+int32(kind)*valSize)
 	}
@@ -1954,7 +1966,7 @@ func (c *jitCompiler) typeof(pc int) bool {
 		return false
 	}
 	v := c.fc.consts[code[pc+1].a]
-	if v.k != KindString {
+	if !v.IsString() {
 		return false
 	}
 	name := v.str().String()
@@ -1976,20 +1988,20 @@ func (c *jitCompiler) typeof(pc int) bool {
 		b, o := c.address(e, jT0)
 		if name != "undefined" && name != "object" && name != "function" {
 			if want {
-				a.BrMem8Imm(masm.NE, b, o+offK, int32(k), no)
+				c.kindAt(masm.NE, b, o, k, no)
 			} else {
-				a.BrMem8Imm(masm.EQ, b, o+offK, int32(k), yes)
+				c.kindAt(masm.EQ, b, o, k, yes)
 			}
 			return want
 		}
-		a.Ld8(jT1, b, o+offK)
+		a.Ld64(jT1, b, o+offN)
 		switch name {
 		case "undefined":
-			a.Br32Imm(masm.EQ, jT1, int32(KindUndefined), yes)
+			a.Br64Imm(masm.EQ, jT1, int32(KindUndefined), yes)
 		case "object":
-			a.Br32Imm(masm.EQ, jT1, int32(KindNull), yes)
+			a.Br64Imm(masm.EQ, jT1, int32(KindNull), yes)
 		}
-		a.Br32Imm(masm.NE, jT1, int32(KindObject), no)
+		a.Br64Imm(masm.NE, jT1, int32(KindObject), no)
 		a.Ld64(jT0, b, o+offP)
 		a.Ld16(jT0, jT0, offObjFlags)
 		switch name {

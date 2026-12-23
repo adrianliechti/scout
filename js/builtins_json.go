@@ -39,7 +39,7 @@ func (r *Runtime) initJSON() {
 	})
 	r.defineFunc(j, "isRawJSON", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindObject && v.obj().internal() == rawJSONTag)
+		return Bool(v.IsObject() && v.obj().internal() == rawJSONTag)
 	})
 	r.defineFunc(j, "rawJSON", 1, func(r *Runtime, this Value, args []Value) Value {
 		// V8's JsonParser::ParseRawJson: one primitive, no whitespace
@@ -372,14 +372,14 @@ func (p *jsonParser) parseString() *String {
 // internalizeJSONProperty implements §25.5.1.1 InternalizeJSONProperty.
 func (r *Runtime) internalizeJSONProperty(holder *Object, name Atom, reviver Value) Value {
 	val := r.get(holder, name, objVal(holder))
-	if val.k == KindObject {
+	if val.IsObject() {
 		o := val.obj()
 		if r.isArray(val) {
 			n := r.lengthOf(o)
 			for i := int64(0); i < n; i++ {
 				k := r.keyOf(i)
 				nv := r.internalizeJSONProperty(o, k, reviver)
-				if nv.k == KindUndefined {
+				if nv.IsUndefined() {
 					r.deleteProperty(o, k)
 				} else {
 					r.createDataProperty(o, k, nv)
@@ -388,7 +388,7 @@ func (r *Runtime) internalizeJSONProperty(holder *Object, name Atom, reviver Val
 		} else {
 			for _, k := range r.enumerableOwnKeys(o) {
 				nv := r.internalizeJSONProperty(o, k, reviver)
-				if nv.k == KindUndefined {
+				if nv.IsUndefined() {
 					r.deleteProperty(o, k)
 				} else {
 					r.createDataProperty(o, k, nv)
@@ -428,7 +428,7 @@ type jsonState struct {
 // jsonStringify implements §25.5.2 JSON.stringify.
 func (r *Runtime) jsonStringify(value, replacer, space Value) (*String, bool) {
 	st := &jsonState{gap: emptyString, indent: emptyString}
-	if replacer.k == KindObject {
+	if replacer.IsObject() {
 		if replacer.isCallable() {
 			st.replacer = replacer
 		} else if r.isArray(replacer) {
@@ -439,7 +439,7 @@ func (r *Runtime) jsonStringify(value, replacer, space Value) (*String, bool) {
 			for i := int64(0); i < n; i++ {
 				v := r.getIdx(ro, i)
 				var item *String
-				switch v.k {
+				switch v.Kind() {
 				case KindString:
 					item = v.str()
 				case KindNumber:
@@ -459,7 +459,7 @@ func (r *Runtime) jsonStringify(value, replacer, space Value) (*String, bool) {
 			}
 		}
 	}
-	if space.k == KindObject {
+	if space.IsObject() {
 		switch space.obj().class {
 		case classNumber:
 			space = Number(r.toNumber(space))
@@ -467,7 +467,7 @@ func (r *Runtime) jsonStringify(value, replacer, space Value) (*String, bool) {
 			space = strVal(r.toString(space))
 		}
 	}
-	switch space.k {
+	switch space.Kind() {
 	case KindNumber:
 		n := math.Min(10, r.toIntegerOrInfinity(space))
 		if n >= 1 {
@@ -497,16 +497,16 @@ func (r *Runtime) serializeJSONProperty(st *jsonState, key Atom, holder *Object)
 }
 
 func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, value Value) bool {
-	if value.k == KindObject || value.k == KindBigInt {
+	if value.IsObject() || value.IsBigInt() {
 		toJSON := r.getV(value, r.atoms.internGo("toJSON"))
 		if toJSON.isCallable() {
 			value = r.call(toJSON, value, r.atoms.toValue(key))
 		}
 	}
-	if st.replacer.k != KindUndefined {
+	if !st.replacer.IsUndefined() {
 		value = r.call(st.replacer, objVal(holder), r.atoms.toValue(key), value)
 	}
-	if value.k == KindObject {
+	if value.IsObject() {
 		o := value.obj()
 		switch o.class {
 		case classNumber:
@@ -523,12 +523,12 @@ func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, va
 			return true
 		}
 	}
-	switch value.k {
+	switch value.Kind() {
 	case KindNull:
 		st.b.writeASCII("null")
 		return true
 	case KindBool:
-		if value.n != 0 {
+		if value.n == kindTrue {
 			st.b.writeASCII("true")
 		} else {
 			st.b.writeASCII("false")
@@ -539,10 +539,10 @@ func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, va
 		quoteJSONString(&st.b, value.str())
 		return true
 	case KindNumber:
-		if math.IsNaN(value.n) || math.IsInf(value.n, 0) {
+		if math.IsNaN(value.num()) || math.IsInf(value.num(), 0) {
 			st.b.writeASCII("null")
 		} else {
-			st.b.writeString(r.numberToString(value.n))
+			st.b.writeString(r.numberToString(value.num()))
 		}
 		return true
 	case KindBigInt:
@@ -625,7 +625,7 @@ func (r *Runtime) jsonCheckCycle(st *jsonState, o *Object) {
 // st.stack[start]: the path from there, with long middles elided.
 func (r *Runtime) jsonCircularMessage(st *jsonState, start int) string {
 	ctor := func(o *Object) string {
-		if c, ok := r.dataPropNoSideEffects(o, atomConstructor); ok && c.k == KindObject && c.obj().flags&objCallable != 0 {
+		if c, ok := r.dataPropNoSideEffects(o, atomConstructor); ok && c.IsObject() && c.obj().flags&objCallable != 0 {
 			if n := r.functionNameOf(c.obj()); n != "" {
 				return "object with constructor '" + n + "'"
 			}

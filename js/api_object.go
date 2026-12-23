@@ -24,7 +24,7 @@ func (o *Object) Get(name string) (Value, error) {
 // GetAtom returns o[key].
 func (o *Object) GetAtom(key Atom) (v Value, err error) {
 	if !o.isExotic() {
-		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && !o.slots[i].isLazy() {
 			return o.slots[i], nil
 		}
 	}
@@ -36,7 +36,7 @@ func (o *Object) GetAtom(key Atom) (v Value, err error) {
 // GetIndex returns o[i].
 func (o *Object) GetIndex(i int) (Value, error) {
 	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) {
-		if v := o.arr[i]; v.k != kindEmpty {
+		if v := o.arr[i]; !v.isEmpty() {
 			return v, nil
 		}
 	}
@@ -77,7 +77,7 @@ func (o *Object) TrySet(name string, v Value) (ok bool, err error) {
 
 // SetIndex performs o[i] = v (strict).
 func (o *Object) SetIndex(i int, v Value) error {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && o.arr[i].k != kindEmpty {
+	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
 		o.arr[i] = v
 		return nil
 	}
@@ -252,7 +252,7 @@ func (o *Object) DateValue() (t float64, ok bool) {
 	if o.class != classDate {
 		return 0, false
 	}
-	return o.internal().(Value).n, true
+	return o.internal().(Value).num(), true
 }
 
 func (o *Object) IsConstructor() bool { return o.flags&objConstructor != 0 }
@@ -506,7 +506,7 @@ func (o *Object) Elements() ([]Value, error) {
 	if o.flags&objFastArray != 0 {
 		out := make([]Value, len(o.arr))
 		for i, v := range o.arr {
-			if v.k == kindEmpty {
+			if v.isEmpty() {
 				v = Undefined
 			}
 			out[i] = v
@@ -535,10 +535,10 @@ func (o *Object) AppendNumbers(dst []float64) (_ []float64, ok bool) {
 	n := len(dst)
 	dst = slices.Grow(dst, len(o.arr))
 	for _, v := range o.arr {
-		if v.k != KindNumber {
+		if !v.IsNumber() {
 			return dst[:n], false
 		}
-		dst = append(dst, v.n)
+		dst = append(dst, v.num())
 	}
 	return dst, true
 }
@@ -559,7 +559,7 @@ func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) b
 			continue
 		}
 		v := Undefined
-		if e.flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+		if e.flags&propAccessor == 0 && !o.slots[i].isLazy() {
 			v = o.slots[i]
 		}
 		cur := e.flags&propEnumerable != 0
@@ -625,7 +625,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 			}
 			name := r.ownKeyName(e.key)
 			v := Undefined
-			if e.flags&propAccessor == 0 && o.slots[i].k != kindLazy {
+			if e.flags&propAccessor == 0 && !o.slots[i].isLazy() {
 				v = o.slots[i]
 			}
 			cur := e.flags&propEnumerable != 0
@@ -689,17 +689,17 @@ type conformItem struct {
 // stored in slot) the length n; a constructor's own "length" takes n as
 // its value.
 func conformLength(o *Object, i int, key Atom, v Value, n int) {
-	if key == atomLength && o.flags&objCallable != 0 && v.k == KindNumber {
+	if key == atomLength && o.flags&objCallable != 0 && v.IsNumber() {
 		o.own()
 		o.slots[i] = Int(int64(n))
 		return
 	}
-	if v.k != KindObject || v.obj().flags&objCallable == 0 {
+	if !v.IsObject() || v.obj().flags&objCallable == 0 {
 		return
 	}
 	f := v.obj()
 	if j := f.shape.find(atomLength); j >= 0 && f.shape.entries[j].flags&propAccessor == 0 &&
-		f.slots[j].k == KindNumber && f.slots[j].n != float64(n) {
+		f.slots[j].IsNumber() && f.slots[j].num() != float64(n) {
 		f.own()
 		f.slots[j] = Int(int64(n))
 	}

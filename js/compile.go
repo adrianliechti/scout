@@ -623,7 +623,7 @@ func (fs *funcState) bindDepth(l *label, depth int) {
 }
 
 func (fs *funcState) constIdx(v Value) int32 {
-	switch v.k {
+	switch v.Kind() {
 	case KindString:
 		key := v.str().WTF8()
 		if i, ok := fs.constStr[key]; ok {
@@ -633,7 +633,7 @@ func (fs *funcState) constIdx(v Value) int32 {
 		fs.constStr[key] = len(fs.consts) - 1
 		return int32(len(fs.consts) - 1)
 	case KindNumber:
-		bits := math.Float64bits(v.n)
+		bits := math.Float64bits(v.num())
 		if i, ok := fs.constNum[bits]; ok {
 			return int32(i)
 		}
@@ -696,18 +696,18 @@ func markShared(c *compiler, fc *funcCode) {
 		s.shared = true
 	}
 	for i, v := range fc.consts {
-		switch v.k {
+		switch v.Kind() {
 		case KindString:
 			markStr(v.str())
 		case kindInternal:
 			if site := (*templateSite)(v.p); site != nil {
 				for _, x := range site.cooked {
-					if x.k == KindString {
+					if x.IsString() {
 						markStr(x.str())
 					}
 				}
 				for _, x := range site.raw {
-					if x.k == KindString {
+					if x.IsString() {
 						markStr(x.str())
 					}
 				}

@@ -94,13 +94,13 @@ func (c *Call) Arg(i int) Value {
 
 // Has reports whether argument i was passed and is not undefined (WebIDL
 // optional argument presence).
-func (c *Call) Has(i int) bool { return i < len(c.args) && c.args[i].k != KindUndefined }
+func (c *Call) Has(i int) bool { return i < len(c.args) && !c.args[i].IsUndefined() }
 
 // String converts argument i with ToString (WebIDL DOMString; lone
 // surrogates become U+FFFD). Throws for symbols.
 func (c *Call) String(i int) string {
 	v := c.Arg(i)
-	if v.k == KindString {
+	if v.IsString() {
 		return v.str().String()
 	}
 	return c.r.toString(v).String()
@@ -118,8 +118,8 @@ func (c *Call) OptString(i int, def string) string {
 // Float converts argument i with ToNumber.
 func (c *Call) Float(i int) float64 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		return v.n
+	if v.IsNumber() {
+		return v.num()
 	}
 	return c.r.toNumber(v)
 }
@@ -129,8 +129,8 @@ func (c *Call) Float(i int) float64 {
 func (c *Call) Int(i int) int {
 	v := c.Arg(i)
 	var f float64
-	if v.k == KindNumber {
-		f = v.n
+	if v.IsNumber() {
+		f = v.num()
 		if f != f {
 			return 0
 		}
@@ -150,8 +150,8 @@ func (c *Call) Int(i int) int {
 // Int32 converts argument i with ToInt32 (WebIDL long).
 func (c *Call) Int32(i int) int32 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		if n := int32(v.n); float64(n) == v.n {
+	if v.IsNumber() {
+		if n := int32(v.num()); float64(n) == v.num() {
 			return n
 		}
 	}
@@ -161,8 +161,8 @@ func (c *Call) Int32(i int) int32 {
 // Uint32 converts argument i with ToUint32 (WebIDL unsigned long).
 func (c *Call) Uint32(i int) uint32 {
 	v := c.Arg(i)
-	if v.k == KindNumber {
-		if n := uint32(v.n); float64(n) == v.n {
+	if v.IsNumber() {
+		if n := uint32(v.num()); float64(n) == v.num() {
 			return n
 		}
 	}
@@ -205,7 +205,7 @@ func (c *Call) NewInstance(host any) *Object {
 // (or a subclass) whose slot holds a T. Otherwise it returns a TypeError
 // ("Illegal invocation").
 func This[T any](c *Call, cls *Class) (T, error) {
-	if c.this.k == KindObject {
+	if c.this.IsObject() {
 		o := c.this.obj()
 		if o.hclass() != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
@@ -223,7 +223,7 @@ func This[T any](c *Call, cls *Class) (T, error) {
 // HostOf returns the host slot of v when v is an instance of cls (or a
 // subclass; cls may be nil to accept any host class) holding a T.
 func HostOf[T any](v Value, cls *Class) (T, bool) {
-	if v.k == KindObject {
+	if v.IsObject() {
 		o := v.obj()
 		if o.hclass() != nil && cls != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
@@ -270,7 +270,7 @@ func (r *Runtime) callHost(f *Object, nf *nativeFunc, fn Func, this Value, args 
 		r.throwGoError(err)
 	}
 	r.popFrame()
-	if newTarget != nil && v.k != KindObject {
+	if newTarget != nil && !v.IsObject() {
 		panic(r.newTypeError("%s constructor did not return an object", nf.name))
 	}
 	return v
@@ -755,12 +755,12 @@ func (h *hostExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value 
 
 func (h *hostExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
 	if t := h.fwd(o); t != nil {
-		if receiver.k == KindObject && receiver.obj() == o {
+		if receiver.IsObject() && receiver.obj() == o {
 			receiver = objVal(t)
 		}
 		return r.set(t, key, v, receiver)
 	}
-	if receiver.k == KindObject && receiver.obj() == o {
+	if receiver.IsObject() && receiver.obj() == o {
 		if h.x.Len != nil && key.isIndex() {
 			if h.x.SetItem == nil {
 				return false

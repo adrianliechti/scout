@@ -205,7 +205,7 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(op, "isPrototypeOf", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		if v.k != KindObject {
+		if !v.IsObject() {
 			return False
 		}
 		o := r.toObject(this)
@@ -280,11 +280,11 @@ func (r *Runtime) initObject() {
 	}, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		p := arg(args, 0)
-		if this.k != KindObject || (p.k != KindObject && p.k != KindNull) {
+		if !this.IsObject() || (!p.IsObject() && !p.IsNull()) {
 			return Undefined
 		}
 		var po *Object
-		if p.k == KindObject {
+		if p.IsObject() {
 			po = p.obj()
 		}
 		if !r.setPrototypeOf(this.obj(), po) {
@@ -305,14 +305,14 @@ func (r *Runtime) initObject() {
 		o := arg(args, 0)
 		r.requireObjectCoercible(o)
 		p := arg(args, 1)
-		if p.k != KindObject && p.k != KindNull {
+		if !p.IsObject() && !p.IsNull() {
 			panic(r.newTypeError("Object prototype may only be an Object or null: %s", r.noSideEffectsToString(p)))
 		}
-		if o.k != KindObject {
+		if !o.IsObject() {
 			return o
 		}
 		var po *Object
-		if p.k == KindObject {
+		if p.IsObject() {
 			po = p.obj()
 		}
 		if !r.setPrototypeOf(o.obj(), po) {
@@ -322,25 +322,25 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(ctor, "create", 2, func(r *Runtime, this Value, args []Value) Value {
 		p := arg(args, 0)
-		if p.k != KindObject && p.k != KindNull {
+		if !p.IsObject() && !p.IsNull() {
 			panic(r.newTypeError("Object prototype may only be an Object or null: %s", r.noSideEffectsToString(p)))
 		}
 		var po *Object
-		if p.k == KindObject {
+		if p.IsObject() {
 			po = p.obj()
 		}
 		o := r.newObjectProto(po, classObject)
 		if po != nil && po.flags&objIsProto != 0 { // (others may have but this heir)
 			o.shape = r.childRoot(po)
 		}
-		if props := arg(args, 1); props.k != KindUndefined {
+		if props := arg(args, 1); !props.IsUndefined() {
 			r.objectDefineProperties(o, props)
 		}
 		return objVal(o)
 	})
 	r.defineFunc(ctor, "defineProperty", 3, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k != KindObject {
+		if !o.IsObject() {
 			panic(r.newTypeError("Object.defineProperty called on non-object"))
 		}
 		k := r.toPropertyKey(arg(args, 1))
@@ -350,7 +350,7 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(ctor, "defineProperties", 2, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k != KindObject {
+		if !o.IsObject() {
 			panic(r.newTypeError("Object.defineProperties called on non-object"))
 		}
 		r.objectDefineProperties(o.obj(), arg(args, 1))
@@ -392,12 +392,12 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(ctor, "fromEntries", 1, func(r *Runtime, this Value, args []Value) Value {
 		it := arg(args, 0)
-		if it.k == KindUndefined || it.k == KindNull {
+		if it.IsUndefined() || it.IsNull() {
 			panic(r.newTypeError("%s is not iterable", r.safeToString(it)))
 		}
 		o := r.NewObject()
 		r.forEachIter(r.getIterator(it, false), func(e Value) {
-			if e.k != KindObject {
+			if !e.IsObject() {
 				panic(r.newTypeError("Iterator value %s is not an entry object", r.noSideEffectsToString(e)))
 			}
 			k := r.get(e.obj(), indexAtom(0), e)
@@ -434,36 +434,36 @@ func (r *Runtime) initObject() {
 	})
 	r.defineFunc(ctor, "preventExtensions", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k == KindObject && !r.preventExtensions(o.obj()) {
+		if o.IsObject() && !r.preventExtensions(o.obj()) {
 			panic(r.newTypeError("cannot prevent extensions"))
 		}
 		return o
 	})
 	r.defineFunc(ctor, "isExtensible", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		return Bool(o.k == KindObject && r.isExtensible(o.obj()))
+		return Bool(o.IsObject() && r.isExtensible(o.obj()))
 	})
 	r.defineFunc(ctor, "freeze", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k == KindObject && !r.setIntegrityLevel(o.obj(), true) {
+		if o.IsObject() && !r.setIntegrityLevel(o.obj(), true) {
 			panic(r.newTypeError("cannot freeze object"))
 		}
 		return o
 	})
 	r.defineFunc(ctor, "seal", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		if o.k == KindObject && !r.setIntegrityLevel(o.obj(), false) {
+		if o.IsObject() && !r.setIntegrityLevel(o.obj(), false) {
 			panic(r.newTypeError("cannot seal object"))
 		}
 		return o
 	})
 	r.defineFunc(ctor, "isFrozen", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		return Bool(o.k != KindObject || r.testIntegrityLevel(o.obj(), true))
+		return Bool(!o.IsObject() || r.testIntegrityLevel(o.obj(), true))
 	})
 	r.defineFunc(ctor, "isSealed", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
-		return Bool(o.k != KindObject || r.testIntegrityLevel(o.obj(), false))
+		return Bool(!o.IsObject() || r.testIntegrityLevel(o.obj(), false))
 	})
 	r.defineFunc(ctor, "groupBy", 2, func(r *Runtime, this Value, args []Value) Value {
 		keys, groups := r.groupBy(arg(args, 0), arg(args, 1), true)
@@ -493,7 +493,7 @@ func (r *Runtime) groupBy(items, cb Value, propertyKeys bool) ([]Value, [][]Valu
 		k++
 		if propertyKeys {
 			key = r.toPropertyKeyValue(key)
-		} else if key.k == KindNumber && key.n == 0 {
+		} else if key.IsNumber() && key.num() == 0 {
 			key = Number(0)
 		}
 		for i, ek := range keys {
@@ -526,7 +526,7 @@ var (
 
 // objectToString implements Object.prototype.toString (§20.1.3.6).
 func (r *Runtime) objectToString(this Value) *String {
-	switch this.k {
+	switch this.Kind() {
 	case KindUndefined:
 		return tagUndefined
 	case KindNull:
@@ -561,7 +561,7 @@ func (r *Runtime) objectToString(this Value) *String {
 		}
 	}
 	tag := r.get(o, symToStringTag, objVal(o))
-	if tag.k == KindString {
+	if tag.IsString() {
 		// (a class has the one string for all its instances)
 		t := tag.str()
 		s := r.tagStrings[t]
@@ -578,7 +578,7 @@ func (r *Runtime) objectToString(this Value) *String {
 
 // toPropertyDescriptor implements §6.2.6.5.
 func (r *Runtime) toPropertyDescriptor(v Value) PropertyDescriptor {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		panic(r.newTypeError("property descriptor must be an object"))
 	}
 	o := v.obj()
@@ -601,7 +601,7 @@ func (r *Runtime) toPropertyDescriptor(v Value) PropertyDescriptor {
 	}
 	if r.hasProperty(o, atomGet) {
 		g := r.get(o, atomGet, v)
-		if g.k != KindUndefined && !g.isCallable() {
+		if !g.IsUndefined() && !g.isCallable() {
 			panic(r.newTypeError("getter must be a function"))
 		}
 		d.HasGet = true
@@ -609,7 +609,7 @@ func (r *Runtime) toPropertyDescriptor(v Value) PropertyDescriptor {
 	}
 	if r.hasProperty(o, atomSet) {
 		s := r.get(o, atomSet, v)
-		if s.k != KindUndefined && !s.isCallable() {
+		if !s.IsUndefined() && !s.isCallable() {
 			panic(r.newTypeError("setter must be a function"))
 		}
 		d.HasSet = true
@@ -785,7 +785,7 @@ func (r *Runtime) testIntegrityLevel(o *Object, frozen bool) bool {
 
 // isArray implements §7.2.2 IsArray (iterative for proxy chains).
 func (r *Runtime) isArray(v Value) bool {
-	if v.k != KindObject {
+	if !v.IsObject() {
 		return false
 	}
 	o := v.obj()

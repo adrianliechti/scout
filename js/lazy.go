@@ -22,12 +22,33 @@ const (
 	numLazyGroups
 )
 
-// lazyFuncProto marks the not yet created prototype object of an ordinary
-// function (Value.n of a kindLazy slot outside the global object).
-const lazyFuncProto = 1000
+const (
+	// lazyFuncProto marks the not yet created prototype object of an ordinary
+	// function (a kindLazy slot outside the global object).
+	lazyFuncProto lazyGroup = 100 + iota
+	// lazyHost marks a property of a LazyGroup (lazyRef.p).
+	lazyHost
+)
 
-// lazyHost marks a property of a LazyGroup (Value.p).
-const lazyHost = 1001
+// lazyRef is what a kindLazy value refers to.
+type lazyRef struct {
+	g lazyGroup
+	p unsafe.Pointer // the *realm of the group, or *LazyGroup
+}
+
+func lazyVal(g lazyGroup, p unsafe.Pointer) Value {
+	return Value{n: uint64(kindLazy), p: unsafe.Pointer(&lazyRef{g, p})}
+}
+
+func (v Value) lazy() *lazyRef { return (*lazyRef)(v.p) }
+
+// host returns the LazyGroup of a property that one makes, otherwise nil.
+func (l *lazyRef) host() *LazyGroup {
+	if l.g != lazyHost {
+		return nil
+	}
+	return (*LazyGroup)(l.p)
+}
 
 var lazyGroupKeys = [numLazyGroups][]string{
 	lazyMath:         {"Math"},
@@ -67,7 +88,7 @@ func (r *Runtime) initLazyGroup(g lazyGroup) {
 // registerLazy installs the placeholders of a group on the global object.
 func (r *Runtime) registerLazy(g lazyGroup) {
 	for _, name := range lazyGroupKeys[g] {
-		r.addProp(r.global, r.atoms.internGo(name), Value{k: kindLazy, p: unsafe.Pointer(r.realm), n: float64(g)}, propHidden)
+		r.addProp(r.global, r.atoms.internGo(name), lazyVal(g, unsafe.Pointer(r.realm)), propHidden)
 	}
 }
 
@@ -102,7 +123,8 @@ var lazyGroupOf = func() map[string]lazyGroup {
 
 // resolveLazy materializes the placeholder in o.slots[i].
 func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
-	if v.n == lazyFuncProto {
+	l := v.lazy()
+	if l.g == lazyFuncProto {
 		var re *realm
 		if c := o.closure(); c != nil {
 			re = c.realm
@@ -116,11 +138,11 @@ func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 		o.slots[i] = objVal(p)
 		return
 	}
-	if v.n == lazyHost {
-		(*LazyGroup)(v.p).resolve()
+	if h := l.host(); h != nil {
+		h.resolve()
 		return
 	}
-	r.realizeLazy((*realm)(v.p), lazyGroup(v.n))
+	r.realizeLazy((*realm)(l.p), l.g)
 }
 
 func (r *Runtime) realizeLazy(re *realm, g lazyGroup) {
@@ -148,7 +170,7 @@ func (r *Runtime) defineGlobalBuiltin(key Atom, v Value) {
 		}
 		r.builtins[key] = v
 		g := r.global
-		if i := g.shape.find(key); i >= 0 && g.slots[i].k == kindLazy {
+		if i := g.shape.find(key); i >= 0 && g.slots[i].isLazy() {
 			g.slots[i] = v
 		}
 		return
@@ -159,9 +181,9 @@ func (r *Runtime) defineGlobalBuiltin(key Atom, v Value) {
 // resolveSlot returns o.slots[i], building a lazy group first if needed.
 func (r *Runtime) resolveSlot(o *Object, key Atom, i int) (Value, int) {
 	v := o.slots[i]
-	for v.k == kindLazy {
-		if v.n == lazyHost && (*LazyGroup)(v.p).state == lazyBuilding {
-			if b := (*LazyGroup)(v.p).props[lazyProp{o, key}]; b.v.k != kindEmpty {
+	for v.isLazy() {
+		if h := v.lazy().host(); h != nil && h.state == lazyBuilding {
+			if b := h.props[lazyProp{o, key}]; !b.v.isEmpty() {
 				return b.v, i
 			}
 			return Undefined, i // not defined yet

@@ -31,8 +31,9 @@ const (
 const (
 	F0 F = 0 // scratch
 	F1 F = 1
-	// tmpF is the assembler's.
-	tmpF F = 16
+	// tmpF is the assembler's, biasF has the bias.
+	tmpF  F = 16
+	biasF F = 17
 )
 
 const (
@@ -248,6 +249,9 @@ func (a *Asm) AddShl(d, b, i R, n uint8) { a.add(d, b, i, uint32(n)) }
 
 // AddMul8 sets d = b + 8*i.
 func (a *Asm) AddMul8(d, b, i R) { a.add(d, b, i, 3) }
+
+// AddMul16 sets d = b + 16*i.
+func (a *Asm) AddMul16(d, b, i R) { a.add(d, b, i, 4) }
 
 // AddMul24 sets d = b + 24*i.
 func (a *Asm) AddMul24(d, b, i R) {
@@ -495,6 +499,24 @@ func (a *Asm) MovFImm(d F, v float64) {
 // MovFR and MovRF move the bits of a float.
 func (a *Asm) MovFR(d F, s R) { a.emit(0x9e670000 | uint32(s)<<5 | uint32(d)) }
 func (a *Asm) MovRF(d R, s F) { a.emit(0x9e660000 | uint32(s)<<5 | uint32(d)) }
+
+// SetBias sets the number that LdNum and StNum are about.
+func (a *Asm) SetBias(v uint32) {
+	a.MovImm(tmp, uint64(v))
+	a.MovFR(biasF, tmp)
+}
+
+// LdNum loads a float whose bits have the bias added, as an integer.
+func (a *Asm) LdNum(d F, b R, off int32) {
+	a.LdF(d, b, off)
+	a.f2(0x7ee08400, d, d, biasF) // SUB
+}
+
+// StNum stores s for LdNum.
+func (a *Asm) StNum(b R, off int32, s F) {
+	a.f2(0x5ee08400, tmpF, s, biasF) // ADD
+	a.StF(b, off, tmpF)
+}
 
 func (a *Asm) AddF(d, s, t F) { a.f2(0x1e602800, d, s, t) }
 func (a *Asm) SubF(d, s, t F) { a.f2(0x1e603800, d, s, t) }

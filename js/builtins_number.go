@@ -16,11 +16,11 @@ import (
 // Number (§21.1), Math (§21.3) and BigInt (§21.2).
 
 func (r *Runtime) thisNumberValue(v Value, method string) float64 {
-	if v.k == KindNumber {
-		return v.n
+	if v.IsNumber() {
+		return v.num()
 	}
-	if v.k == KindObject && v.obj().class == classNumber {
-		return v.obj().internal().(Value).n
+	if v.IsObject() && v.obj().class == classNumber {
+		return v.obj().internal().(Value).num()
 	}
 	panic(r.newTypeError("Number.prototype.%s requires that 'this' be a Number", method))
 }
@@ -54,19 +54,19 @@ func (r *Runtime) initNumber() {
 	r.setOwn(ctor, r.atoms.internGo("EPSILON"), Number(math.Pow(2, -52)), 0)
 	intrinsicFunc(r.defineFunc(ctor, "isFinite", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindNumber && !math.IsNaN(v.n) && !math.IsInf(v.n, 0))
+		return Bool(v.IsNumber() && !math.IsNaN(v.num()) && !math.IsInf(v.num(), 0))
 	}), intrIsFinite)
 	intrinsicFunc(r.defineFunc(ctor, "isNaN", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindNumber && math.IsNaN(v.n))
+		return Bool(v.IsNumber() && math.IsNaN(v.num()))
 	}), intrIsNaN)
 	r.defineFunc(ctor, "isInteger", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindNumber && isIntegralNumber(v.n))
+		return Bool(v.IsNumber() && isIntegralNumber(v.num()))
 	})
 	r.defineFunc(ctor, "isSafeInteger", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindNumber && isIntegralNumber(v.n) && math.Abs(v.n) <= 9007199254740991)
+		return Bool(v.IsNumber() && isIntegralNumber(v.num()) && math.Abs(v.num()) <= 9007199254740991)
 	})
 	r.setOwn(ctor, r.atoms.internGo("parseFloat"), r.get(r.global, r.atoms.internGo("parseFloat"), Undefined), propHidden)
 	r.setOwn(ctor, r.atoms.internGo("parseInt"), r.get(r.global, r.atoms.internGo("parseInt"), Undefined), propHidden)
@@ -77,7 +77,7 @@ func (r *Runtime) initNumber() {
 	r.defineFunc(proto, "toString", 1, func(r *Runtime, this Value, args []Value) Value {
 		x := r.thisNumberValue(this, "toString")
 		radix := 10.0
-		if a := arg(args, 0); a.k != KindUndefined {
+		if a := arg(args, 0); !a.IsUndefined() {
 			radix = r.toIntegerOrInfinity(a)
 		}
 		if radix < 2 || radix > 36 {
@@ -119,12 +119,12 @@ func (r *Runtime) initNumber() {
 		if math.IsInf(f, 0) || f < 0 || f > 100 {
 			panic(r.newRangeError("toExponential() argument must be between 0 and 100"))
 		}
-		return StringValue(toExponentialString(x, int(f), fv.k == KindUndefined))
+		return StringValue(toExponentialString(x, int(f), fv.IsUndefined()))
 	})
 	r.defineFunc(proto, "toPrecision", 1, func(r *Runtime, this Value, args []Value) Value {
 		x := r.thisNumberValue(this, "toPrecision")
 		pv := arg(args, 0)
-		if pv.k == KindUndefined {
+		if pv.IsUndefined() {
 			return strVal(r.numberToString(x))
 		}
 		p := r.toIntegerOrInfinity(pv)
@@ -143,11 +143,11 @@ func (r *Runtime) initNumber() {
 
 func (r *Runtime) toNumberFromNumeric(v Value) float64 {
 	p := r.toNumeric(v)
-	if p.k == KindBigInt {
+	if p.IsBigInt() {
 		f, _ := new(big.Float).SetInt(p.big()).Float64()
 		return f
 	}
-	return p.n
+	return p.num()
 }
 
 // numberToRadixString implements Number::toString(x, radix) for radix != 10
@@ -461,8 +461,8 @@ func (r *Runtime) initMath() {
 		fn := f.fn
 		intrinsicFunc(r.defineFunc(m, f.name, 1, func(r *Runtime, this Value, args []Value) Value {
 			v := arg(args, 0)
-			if v.k == KindNumber {
-				return Number(fn(v.n))
+			if v.IsNumber() {
+				return Number(fn(v.num()))
 			}
 			return Number(fn(r.toNumber(v)))
 		}), intrMath+intrinsic(i))
@@ -562,10 +562,10 @@ func (r *Runtime) initMath() {
 		var vals []float64
 		it := r.getIterator(items, false)
 		r.forEachIter(it, func(v Value) {
-			if v.k != KindNumber {
+			if !v.IsNumber() {
 				panic(r.newTypeError("Math.sumPrecise: value is not a number"))
 			}
-			vals = append(vals, v.n)
+			vals = append(vals, v.num())
 		})
 		return Number(sumPrecise(vals))
 	})
@@ -730,10 +730,10 @@ func bigAddInt(b *big.Int, d int) *big.Int {
 }
 
 func (r *Runtime) thisBigIntValue(v Value) *big.Int {
-	if v.k == KindBigInt {
+	if v.IsBigInt() {
 		return v.big()
 	}
-	if v.k == KindObject && v.obj().class == classBigInt {
+	if v.IsObject() && v.obj().class == classBigInt {
 		return v.obj().internal().(Value).big()
 	}
 	panic(r.newTypeError("not a BigInt"))
@@ -742,11 +742,11 @@ func (r *Runtime) thisBigIntValue(v Value) *big.Int {
 // toBigInt implements §7.1.13 ToBigInt.
 func (r *Runtime) toBigInt(v Value) *big.Int {
 	p := r.toPrimitive(v, hintNumber)
-	switch p.k {
+	switch p.Kind() {
 	case KindBigInt:
 		return p.big()
 	case KindBool:
-		if p.n != 0 {
+		if p.n == kindTrue {
 			return big.NewInt(1)
 		}
 		return big.NewInt(0)
@@ -767,11 +767,11 @@ func (r *Runtime) initBigInt() {
 	r.bigintProto = proto
 	ctor := r.newNativeCtor("BigInt", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := r.toPrimitive(arg(args, 0), hintNumber)
-		if v.k == KindNumber {
-			if !isIntegralNumber(v.n) {
+		if v.IsNumber() {
+			if !isIntegralNumber(v.num()) {
 				panic(r.newRangeError("The number %s cannot be converted to a BigInt because it is not an integer", r.noSideEffectsToString(v)))
 			}
-			bf := new(big.Float).SetFloat64(v.n)
+			bf := new(big.Float).SetFloat64(v.num())
 			bi, _ := bf.Int(nil)
 			return bigVal(bi)
 		}
@@ -814,7 +814,7 @@ func (r *Runtime) initBigInt() {
 	r.defineFunc(proto, "toString", 0, func(r *Runtime, this Value, args []Value) Value {
 		b := r.thisBigIntValue(this)
 		radix := 10.0
-		if a := arg(args, 0); a.k != KindUndefined {
+		if a := arg(args, 0); !a.IsUndefined() {
 			radix = r.toIntegerOrInfinity(a)
 		}
 		if radix < 2 || radix > 36 {

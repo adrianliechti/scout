@@ -43,6 +43,19 @@ func TestFastPaths(t *testing.T) {
 			for (const v of [null, undefined]) try { f(v) } catch (e) { m.push(e.message) } m.join()`,
 			"Cannot read properties of null (reading 'trim'),Cannot read properties of undefined (reading 'trim')"},
 
+		{"search in arrays", `
+			const o = {}, y = Symbol(), list = [1, "ab", NaN, o, , -0, 2n, y, null, undefined, true, 7, false], s = "a", out = [];
+			for (const x of [1, s + "b", NaN, o, undefined, 0, -0, 2n, y, Object(y), null, true, false, "1", 2, {}, 3n, "ac", 1n])
+				out.push([list.indexOf(x), list.indexOf(x, 5), list.includes(x), list.includes(x, -4), list.lastIndexOf(x), [].indexOf(x), [1, 2, 3].indexOf(x, 1)].map(Number).join(" "));
+			out.join()`, "0 -1 1 0 0 -1 -1,1 -1 1 0 1 -1 -1,-1 -1 1 0 -1 -1 -1,3 -1 1 0 3 -1 -1,9 9 1 1 9 -1 -1,5 5 1 0 5 -1 -1,5 5 1 0 5 -1 -1," +
+			"6 6 1 0 6 -1 -1,7 7 1 0 7 -1 -1,-1 -1 0 0 -1 -1 -1,8 8 1 0 8 -1 -1,10 10 1 1 10 -1 -1,12 12 1 1 12 -1 -1,-1 -1 0 0 -1 -1 -1," +
+			"-1 -1 0 0 -1 -1 1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1,-1 -1 0 0 -1 -1 -1"},
+		{"search in arrays with inherited elements", `
+			const list = [1, , 3, , 5]; Array.prototype[1] = "in"; let calls = 0;
+			Object.defineProperty(Array.prototype, 3, {get() { calls++; this.length = 3; return "got" }, configurable: true});
+			const out = [list.indexOf("in"), list.includes("in"), list.indexOf(undefined), list.length, calls, list.indexOf(3), [, , 1, , 2].includes(2), [1, 2, , , 4].indexOf("got")];
+			delete Array.prototype[1]; delete Array.prototype[3]; out.push([, 1].includes(undefined), [, 1].indexOf(undefined)); out.join()`,
+			"1,true,-1,3,1,2,false,3,true,-1"},
 		{"a spread copy is its own object", `
 			const a = {x: 1, y: {z: 2}}, b = {...a}; b.x = 5; b.n = 1; a.m = 2; a.y.z = 3; const c = {...a}; delete c.x;
 			JSON.stringify([a, b, c])`, `[{"x":1,"y":{"z":3},"m":2},{"x":5,"y":{"z":3},"n":1},{"y":{"z":3},"m":2}]`},
@@ -153,6 +166,47 @@ func TestStrings(t *testing.T) {
 			if got := v.String(); got != "ok" {
 				t.Errorf("%d of %s: %s", n, unit, got)
 			}
+		}
+	}
+}
+
+// No bits that a script or a host may have for a NaN are another value.
+func TestNumbersOfAnyBits(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("a.js", `(function () {
+		var ints = new BigUint64Array(64), floats = new Float64Array(ints.buffer), view = new DataView(ints.buffer), singles = new Float32Array(ints.buffer);
+		for (var i = 0; i < 40; i++) ints[i] = 0xffffffffffffffffn - BigInt(i);
+		for (; i < 48; i++) ints[i] = 0x7fffffffffffffffn - BigInt(i);
+		for (; i < 56; i++) ints[i] = 0xfff0000000000001n + BigInt(i);
+		for (; i < 64; i++) ints[i] = BigInt(i); // (the smallest numbers)
+		var bad = [];
+		function check(how, i, v) {
+			if (typeof v !== 'number' || v === v === i < 56 || i >= 56 && v !== i * 5e-324) bad.push(how + ' ' + i + ' ' + typeof v);
+		}
+		function direct(a, i) { return a[i] }
+		function either(a, i) { var v = a[i]; return v }
+		for (var n = 0; n < 300; n++) {
+			for (i = 0; i < 64; i++) {
+				check('direct', i, direct(floats, i));
+				if (n % 2) check('either', i, either(floats, i)); else either([1, 2, 3], 1);
+				if (n < 3) check('view', i, view.getFloat64(i * 8, true));
+			}
+			for (i = 0; i < 112; i++) if (typeof singles[i] !== 'number') bad.push('single ' + i);
+		}
+		floats.forEach(function (v, i) { check('forEach', i, v) });
+		Array.from(floats).forEach(function (v, i) { check('from', i, v) });
+		floats.slice().sort().forEach(function (v, i) { if (typeof v !== 'number') bad.push('sort') });
+		return bad.slice(0, 5).join();
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.String(); got != "" {
+		t.Error(got)
+	}
+	for i := range uint64(64) {
+		if v := Number(math.Float64frombits(^i)); !v.IsNumber() || v.Float() == v.Float() {
+			t.Errorf("NaN %d: %v", i, v.Kind())
 		}
 	}
 }

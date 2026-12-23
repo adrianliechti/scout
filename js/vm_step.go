@@ -72,7 +72,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		stack[sp] = False
 		sp++
 	case OpInt:
-		stack[sp] = Value{k: KindNumber, n: float64(in.a)}
+		stack[sp] = Int(int64(in.a))
 		sp++
 	case OpConst:
 		stack[sp] = consts[in.a]
@@ -110,13 +110,13 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		regs[in.a] = stack[sp-1]
 	case OpGetLocChk:
 		v := regs[in.a]
-		if v.k == kindUninit {
+		if v.isUninit() {
 			r.throwUninit(in.b)
 		}
 		stack[sp] = v
 		sp++
 	case OpPutLocChk:
-		if regs[in.a].k == kindUninit {
+		if regs[in.a].isUninit() {
 			r.throwUninit(in.b)
 		}
 		sp--
@@ -131,14 +131,14 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		fr.cells[in.a].v = stack[sp-1]
 	case OpGetCellChk:
 		v := fr.cells[in.a].v
-		if v.k == kindUninit {
+		if v.isUninit() {
 			r.throwUninit(in.b)
 		}
 		stack[sp] = v
 		sp++
 	case OpPutCellChk:
 		c := fr.cells[in.a]
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			r.throwUninit(in.b)
 		}
 		sp--
@@ -162,14 +162,14 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		fr.clo.cells[in.a].v = stack[sp-1]
 	case OpGetCloChk:
 		v := fr.clo.cells[in.a].v
-		if v.k == kindUninit {
+		if v.isUninit() {
 			r.throwUninit(in.b)
 		}
 		stack[sp] = v
 		sp++
 	case OpPutCloChk:
 		c := fr.clo.cells[in.a]
-		if c.v.k == kindUninit {
+		if c.v.isUninit() {
 			r.throwUninit(in.b)
 		}
 		sp--
@@ -190,11 +190,11 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		panic(r.newTypeError("Assignment to constant variable."))
 	case OpThrowIfInit:
 		sp--
-		if stack[sp].k != kindUninit {
+		if !stack[sp].isUninit() {
 			panic(r.newReferenceError("'this' can be initialized only once"))
 		}
 	case OpCheckThisInit:
-		if stack[sp-1].k == kindUninit {
+		if stack[sp-1].isUninit() {
 			panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 		}
 	case OpGlobalDecl:
@@ -242,18 +242,18 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 
 	case OpGetField:
 		obj := stack[sp-1]
-		if obj.k == KindObject {
+		if obj.IsObject() {
 			o := obj.obj()
 			c := &fr.inst.caches[in.b]
 			if o.shape == c.shape {
 				if c.holder == nil {
-					if v := o.slots[c.idx]; v.k != kindLazy {
+					if v := o.slots[c.idx]; !v.isLazy() {
 						stack[sp-1] = v
 						return pc, sp
 					}
 				} else if o.proto == c.proto && c.epoch == r.protoEpoch {
 					v := c.holder.slots[c.idx]
-					if v.k == kindAccessor {
+					if v.isAccessor() {
 						v = r.callGetter(v, obj, Atom(in.a))
 					}
 					stack[sp-1] = v
@@ -266,14 +266,14 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		}
 	case OpGetField2:
 		obj := stack[sp-1]
-		if obj.k == KindObject {
+		if obj.IsObject() {
 			o := obj.obj()
 			c := &fr.inst.caches[in.b]
-			if o.shape == c.shape && c.holder == nil && o.slots[c.idx].k != kindLazy {
+			if o.shape == c.shape && c.holder == nil && !o.slots[c.idx].isLazy() {
 				stack[sp] = o.slots[c.idx]
 			} else if o.shape == c.shape && c.holder != nil && o.proto == c.proto && c.epoch == r.protoEpoch {
 				v := c.holder.slots[c.idx]
-				if v.k == kindAccessor {
+				if v.isAccessor() {
 					v = r.callGetter(v, obj, Atom(in.a))
 				}
 				stack[sp] = v
@@ -287,7 +287,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpPutField:
 		sp -= 2
 		obj := stack[sp]
-		if obj.k == KindObject {
+		if obj.IsObject() {
 			o := obj.obj()
 			c := &fr.inst.caches[in.b]
 			if o.shape == c.shape {
@@ -306,7 +306,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 							r.protoChanged(o)
 							return pc, sp
 						}
-					} else if v := c.holder.slots[c.idx]; v.k == kindAccessor && v.accessor().set != nil {
+					} else if v := c.holder.slots[c.idx]; v.isAccessor() && v.accessor().set != nil {
 						r.callObj(v.accessor().set, obj, []Value{stack[sp+1]})
 						return pc, sp
 					}
@@ -318,24 +318,24 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		r.putField(obj, Atom(in.a), stack[sp+1], strict)
 	case OpGetElem:
 		sp--
-		if o := &stack[sp-1]; stack[sp].k != KindNumber {
+		if o := &stack[sp-1]; !stack[sp].IsNumber() {
 			fr.inst.note(code, fr.pc)
-		} else if o.k == KindObject {
+		} else if o.IsObject() {
 			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		stack[sp-1] = r.getElem(stack[sp-1], stack[sp])
 	case OpGetElem2:
-		if o := &stack[sp-2]; stack[sp-1].k != KindNumber {
+		if o := &stack[sp-2]; !stack[sp-1].IsNumber() {
 			fr.inst.note(code, fr.pc)
-		} else if o.k == KindObject {
+		} else if o.IsObject() {
 			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		stack[sp-1] = r.getElem(stack[sp-2], stack[sp-1])
 	case OpPutElem:
 		sp -= 3
-		if o := &stack[sp]; stack[sp+1].k != KindNumber {
+		if o := &stack[sp]; !stack[sp+1].IsNumber() {
 			fr.inst.note(code, fr.pc)
-		} else if o.k == KindObject {
+		} else if o.IsObject() {
 			fr.inst.noteElem(code, fr.pc, o.obj())
 		}
 		r.putElem(stack[sp], stack[sp+1], stack[sp+2], strict)
@@ -388,7 +388,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 			}
 			panic(r.newTypeError("Cannot read properties of %s (reading '%s')", r.typeofString(obj), r.keyForMessage(stack[sp-1])))
 		}
-		if stack[sp-1].k != KindNumber { // (nobody can tell when it is converted)
+		if !stack[sp-1].IsNumber() { // (nobody can tell when it is converted)
 			stack[sp-1] = r.toPropertyKeyValue(stack[sp-1])
 		}
 
@@ -416,7 +416,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		a.arr = append(a.arr, empty)
 	case OpArraySpread:
 		sp--
-		if v := stack[sp]; (v.k == KindUndefined || v.k == KindNull) && in.b != 0 {
+		if v := stack[sp]; (v.IsUndefined() || v.IsNull()) && in.b != 0 {
 			// V8's message names the spread expression; a call's
 			// spread (a=1) adds its own odd suffix
 			desc := r.exprRefText(in.b, consts)
@@ -466,9 +466,9 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpSetProto:
 		sp--
 		p := stack[sp]
-		if p.k == KindObject {
+		if p.IsObject() {
 			r.setPrototypeOf(stack[sp-1].obj(), p.obj())
-		} else if p.k == KindNull {
+		} else if p.IsNull() {
 			r.setPrototypeOf(stack[sp-1].obj(), nil)
 		}
 	case OpCopyDataProps:
@@ -480,7 +480,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		sp -= n + 1
 	case OpSetFuncName:
 		fn := stack[sp-1]
-		if fn.k == KindObject {
+		if fn.IsObject() {
 			r.setFunctionNameIfAnon(fn.obj(), r.toPropertyKey(stack[sp-2]))
 		}
 	case OpSetHome:
@@ -538,7 +538,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		argc := int(in.a)
 		base := sp - argc - 2
 		fn := stack[base+1]
-		if fn.k != KindObject || fn.obj().flags&objCallable == 0 {
+		if !fn.IsObject() || fn.obj().flags&objCallable == 0 {
 			r.throwNotFunction(fn, in.b, consts)
 		}
 		res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
@@ -551,7 +551,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		argc := int(in.a)
 		base := sp - argc - 1
 		fn := stack[base]
-		if fn.k != KindObject || fn.obj().flags&objConstructor == 0 {
+		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			r.throwNotConstructor(fn, in.b, consts)
 		}
 		args := make([]Value, argc)
@@ -568,12 +568,12 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		a, b := stack[sp-1], stack[sp]
 		switch in.a {
 		case 0:
-			if b.k != KindObject || b.obj().flags&objCallable == 0 {
+			if !b.IsObject() || b.obj().flags&objCallable == 0 {
 				r.throwNotFunction(b, 0, nil)
 			}
 			stack[sp-1] = r.callObj(b.obj(), a, args)
 		case 1:
-			if a.k != KindObject || a.obj().flags&objConstructor == 0 {
+			if !a.IsObject() || a.obj().flags&objConstructor == 0 {
 				r.throwNotConstructor(a, 0, nil)
 			}
 			stack[sp-1] = r.construct(a.obj(), args, b.obj())
@@ -640,10 +640,10 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		sp--
 		panic(r.exception(stack[sp]))
 	case OpGosub:
-		regs[in.b] = Value{k: KindNumber, n: float64(pc)}
+		regs[in.b] = Int(int64(pc))
 		pc = int(in.a)
 	case OpRet:
-		pc = int(regs[in.b].n)
+		pc = int(regs[in.b].num())
 	case OpThrowError:
 		panic(r.newErrorException(int(in.a), consts[in.b].str().String(), nil))
 
@@ -677,7 +677,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		sp++
 	case OpIterResult:
 		res := stack[sp-1]
-		if res.k != KindObject {
+		if !res.IsObject() {
 			panic(r.newTypeError("iterator result is not an object"))
 		}
 		if toBoolean(r.get(res.obj(), atomDone, res)) {
@@ -704,14 +704,14 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpAsyncIterClose:
 		it := (*iterRecord)(regs[in.a].p)
 		m := r.getMethod(objVal(it.iter), atomReturn)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			pc = int(in.b)
 		} else {
 			stack[sp] = r.call(m, objVal(it.iter))
 			sp++
 		}
 	case OpCheckObject:
-		if stack[sp-1].k != KindObject {
+		if !stack[sp-1].IsObject() {
 			panic(r.newTypeError("iterator result is not an object"))
 		}
 
@@ -734,7 +734,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		}
 	case OpYieldStarResult:
 		res := stack[sp-1]
-		if res.k != KindObject {
+		if !res.IsObject() {
 			panic(r.newTypeError("iterator result is not an object"))
 		}
 		ro := res.obj()
@@ -755,54 +755,54 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		stack[sp-1] = Bool(!toBoolean(stack[sp-1]))
 	case OpNeg:
 		v := stack[sp-1]
-		if v.k == KindNumber {
-			stack[sp-1] = Number(-v.n)
+		if v.IsNumber() {
+			stack[sp-1] = Number(-v.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.negate(v)
 		}
 	case OpPlus:
 		v := stack[sp-1]
-		if v.k != KindNumber {
+		if !v.IsNumber() {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = Number(r.toNumber(v))
 		}
 	case OpBitNot:
-		if stack[sp-1].k != KindNumber {
+		if !stack[sp-1].IsNumber() {
 			fr.inst.note(code, fr.pc)
 		}
 		v := r.toNumeric(stack[sp-1])
-		if v.k == KindNumber {
-			stack[sp-1] = Number(float64(^toInt32f(v.n)))
+		if v.IsNumber() {
+			stack[sp-1] = Number(float64(^toInt32f(v.num())))
 		} else {
 			stack[sp-1] = bigVal(bigNot(v.big()))
 		}
 	case OpInc:
 		v := stack[sp-1]
-		if v.k == KindNumber {
-			stack[sp-1] = Number(v.n + 1)
+		if v.IsNumber() {
+			stack[sp-1] = Number(v.num() + 1)
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.incDec(v, 1)
 		}
 	case OpDec:
 		v := stack[sp-1]
-		if v.k == KindNumber {
-			stack[sp-1] = Number(v.n - 1)
+		if v.IsNumber() {
+			stack[sp-1] = Number(v.num() - 1)
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.incDec(v, -1)
 		}
 	case OpToNumeric:
-		if stack[sp-1].k != KindNumber {
+		if !stack[sp-1].IsNumber() {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.toNumeric(stack[sp-1])
 		}
 	case OpAdd:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(a.n + b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(a.num() + b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.addValues(a, b)
@@ -810,8 +810,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpSub:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(a.n - b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(a.num() - b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.arith(opSub, a, b)
@@ -819,8 +819,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpMul:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(a.n * b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(a.num() * b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.arith(opMul, a, b)
@@ -828,8 +828,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpDiv:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(a.n / b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(a.num() / b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.arith(opDiv, a, b)
@@ -837,8 +837,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpMod:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(jsMod(a.n, b.n))
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(jsMod(a.num(), b.num()))
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.arith(opMod, a, b)
@@ -850,8 +850,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		sp--
 		a, b := stack[sp-1], stack[sp]
 		op := int(in.op-OpShl) + opShl
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Number(numberOp(op, a.n, b.n))
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Number(numberOp(op, a.num(), b.num()))
 		} else {
 			fr.inst.note(code, fr.pc)
 			stack[sp-1] = r.arith(op, a, b)
@@ -871,8 +871,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpLt:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Bool(a.n < b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Bool(a.num() < b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			lt, ok := r.isLessThan(a, b, true)
@@ -881,8 +881,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpGt:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Bool(a.n > b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Bool(a.num() > b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			lt, ok := r.isLessThan(b, a, false)
@@ -891,8 +891,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpLe:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Bool(a.n <= b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Bool(a.num() <= b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			lt, ok := r.isLessThan(b, a, false)
@@ -901,8 +901,8 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpGe:
 		sp--
 		a, b := stack[sp-1], stack[sp]
-		if a.k == KindNumber && b.k == KindNumber {
-			stack[sp-1] = Bool(a.n >= b.n)
+		if a.IsNumber() && b.IsNumber() {
+			stack[sp-1] = Bool(a.num() >= b.num())
 		} else {
 			fr.inst.note(code, fr.pc)
 			lt, ok := r.isLessThan(a, b, true)
@@ -914,7 +914,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpIn:
 		sp--
 		obj := stack[sp]
-		if obj.k != KindObject {
+		if !obj.IsObject() {
 			panic(r.newTypeError("Cannot use 'in' operator to search for '%s' in %s", r.noSideEffectsToString(stack[sp-1]), r.noSideEffectsToString(obj)))
 		}
 		if Trace != nil {
@@ -926,7 +926,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		}
 		stack[sp-1] = Bool(r.hasProperty(obj.obj(), r.toPropertyKey(stack[sp-1])))
 	case OpToString:
-		if v := stack[sp-1]; v.k != KindString {
+		if v := stack[sp-1]; !v.IsString() {
 			stack[sp-1] = strVal(r.toString(v))
 		}
 	case OpTemplateObject:

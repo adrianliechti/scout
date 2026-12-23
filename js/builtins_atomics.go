@@ -58,7 +58,7 @@ func (op atomicsOp) apply(old, v uint64) uint64 {
 // validateIntegerTA implements §25.4.3.1 ValidateIntegerTypedArray.
 func (r *Runtime) validateIntegerTA(v Value, waitable bool) *typedArray {
 	var ta *typedArray
-	if v.k == KindObject {
+	if v.IsObject() {
 		ta, _ = v.obj().internal().(*typedArray)
 	}
 	if ta == nil {
@@ -311,7 +311,7 @@ func (r *Runtime) atomicsWaitAsync(args []Value) Value {
 		expect = uint64(uint32(expect))
 	}
 	timeout := math.Inf(1)
-	if t := arg(args, 3); t.k != KindUndefined {
+	if t := arg(args, 3); !t.IsUndefined() {
 		timeout = r.toNumber(t)
 		if math.IsNaN(timeout) {
 			timeout = math.Inf(1)
@@ -368,7 +368,7 @@ func (r *Runtime) atomicsWait(args []Value) Value {
 		expect = uint64(uint32(expect))
 	}
 	timeout := math.Inf(1)
-	if t := arg(args, 3); t.k != KindUndefined {
+	if t := arg(args, 3); !t.IsUndefined() {
 		timeout = r.toNumber(t)
 		if math.IsNaN(timeout) {
 			timeout = math.Inf(1)
@@ -441,7 +441,7 @@ func (r *Runtime) atomicsNotify(args []Value) Value {
 	ta := r.validateIntegerTA(arg(args, 0), true)
 	i := r.validateAtomicAccess(ta, arg(args, 1))
 	count := math.Inf(1)
-	if c := arg(args, 2); c.k != KindUndefined {
+	if c := arg(args, 2); !c.IsUndefined() {
 		count = math.Max(r.toIntegerOrInfinity(c), 0)
 	}
 	if !ta.ab().shared {
@@ -525,7 +525,7 @@ func (r *Runtime) initAtomics() {
 	})
 	rmw("xor", atomicsXor)
 	r.defineFunc(at, "pause", 0, func(r *Runtime, this Value, args []Value) Value {
-		if n := arg(args, 0); n.k != KindUndefined && (n.k != KindNumber || n.n != math.Trunc(n.n) || math.IsInf(n.n, 0)) {
+		if n := arg(args, 0); !n.IsUndefined() && (!n.IsNumber() || n.num() != math.Trunc(n.num()) || math.IsInf(n.num(), 0)) {
 			panic(r.newTypeError("Atomics.pause: argument must be an integral number"))
 		}
 		return Undefined

@@ -269,7 +269,6 @@ func (id intrinsic) compute(x, y float64) float64 {
 const (
 	offP    = int32(unsafe.Offsetof(Value{}.p))
 	offN    = int32(unsafe.Offsetof(Value{}.n))
-	offK    = int32(unsafe.Offsetof(Value{}.k))
 	valSize = int32(unsafe.Sizeof(Value{}))
 	ptrSize = int32(unsafe.Sizeof(uintptr(0)))
 

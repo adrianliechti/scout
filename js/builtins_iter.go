@@ -30,7 +30,7 @@ func (r *Runtime) initIterators() {
 		cap := r.newPromiseCapability(objVal(r.promiseCtor))
 		exc := r.tryCall(func() {
 			m := r.getMethod(this, atomReturn)
-			if m.k == KindUndefined {
+			if m.IsUndefined() {
 				cap.doResolve(r, Undefined)
 				return
 			}
@@ -48,7 +48,7 @@ func (r *Runtime) initIterators() {
 	aip := r.newObjectProto(ip, classObject)
 	r.arrayIteratorProto = aip
 	r.arrayIterNext = r.defineFunc(aip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("not an Array Iterator"))
 		}
 		st, ok := this.obj().internal().(*arrayIterState)
@@ -105,7 +105,7 @@ func (r *Runtime) initIterators() {
 					}
 				case resumeReturn:
 					m := r.getMethod(iter, atomReturn)
-					if m.k == KindUndefined {
+					if m.IsUndefined() {
 						res = objVal(r.createIterResult(arg(args, 0), true))
 						return
 					}
@@ -116,13 +116,13 @@ func (r *Runtime) initIterators() {
 					}
 				case resumeThrow:
 					m := r.getMethod(iter, atomThrow)
-					if m.k == KindUndefined {
+					if m.IsUndefined() {
 						r.iteratorClose(it)
 						panic(r.newTypeError("iterator does not have a throw method"))
 					}
 					res = r.call(m, iter, arg(args, 0))
 				}
-				if res.k != KindObject {
+				if !res.IsObject() {
 					panic(r.newTypeError("iterator result is not an object"))
 				}
 			})
@@ -150,7 +150,7 @@ func (r *Runtime) initIterators() {
 	// SetterThatIgnoresPrototypeProperties (§27.1.3.2.1.1)
 	setter := func(key Atom) nativeFn {
 		return func(r *Runtime, this Value, args []Value) Value {
-			if this.k != KindObject {
+			if !this.IsObject() {
 				panic(r.newTypeError("not an object"))
 			}
 			o := this.obj()
@@ -172,7 +172,7 @@ func (r *Runtime) initIterators() {
 		return objVal(ctor)
 	}, setter(atomConstructor))
 	r.defineFuncSym(ip, symDispose, "[Symbol.dispose]", 0, func(r *Runtime, this Value, args []Value) Value {
-		if m := r.getMethod(this, atomReturn); m.k != KindUndefined {
+		if m := r.getMethod(this, atomReturn); !m.IsUndefined() {
 			r.call(m, this)
 		}
 		return Undefined
@@ -181,7 +181,7 @@ func (r *Runtime) initIterators() {
 
 func (r *Runtime) iteratorCtorObj() *Object {
 	v := r.get(r.iteratorProto, atomConstructor, objVal(r.iteratorProto))
-	if v.k == KindObject {
+	if v.IsObject() {
 		return v.obj()
 	}
 	return nil
@@ -252,7 +252,7 @@ func (r *Runtime) initIteratorHelpers() {
 	r.iteratorHelperProto = hp
 	r.setOwn(hp, symToStringTag, StringValue("Iterator Helper"), propConfigurable)
 	thisHelper := func(v Value) *iterHelper {
-		if v.k == KindObject {
+		if v.IsObject() {
 			if h, ok := v.obj().internal().(*iterHelper); ok {
 				return h
 			}
@@ -310,7 +310,7 @@ func (r *Runtime) initIteratorHelpers() {
 		return objVal(r.createIterResult(Undefined, true))
 	})
 	getDirect := func(this Value) *iterRecord {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Iterator helper called on non-object"))
 		}
 		return &iterRecord{iter: this.obj(), next: r.get(this.obj(), atomNext, this)}
@@ -325,7 +325,7 @@ func (r *Runtime) initIteratorHelpers() {
 		panic(exc)
 	}
 	checkFn := func(this Value, f Value) {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Iterator helper called on non-object"))
 		}
 		if !f.isCallable() {
@@ -374,7 +374,7 @@ func (r *Runtime) initIteratorHelpers() {
 		})
 	})
 	limitArg := func(this Value, v Value) float64 {
-		if this.k != KindObject {
+		if !this.IsObject() {
 			panic(r.newTypeError("Iterator helper called on non-object"))
 		}
 		var n float64
@@ -574,7 +574,7 @@ func (r *Runtime) initIteratorHelpers() {
 	wp := r.newObjectProto(ip, classObject)
 	r.wrapForValidIteratorProto = wp
 	thisWrapped := func(this Value) *iterRecord {
-		if this.k == KindObject {
+		if this.IsObject() {
 			if w, ok := this.obj().internal().(wrappedIter); ok {
 				return w.iterRecord
 			}
@@ -588,7 +588,7 @@ func (r *Runtime) initIteratorHelpers() {
 	r.defineFunc(wp, "return", 0, func(r *Runtime, this Value, args []Value) Value {
 		it := thisWrapped(this)
 		m := r.getMethod(objVal(it.iter), atomReturn)
-		if m.k == KindUndefined {
+		if m.IsUndefined() {
 			return objVal(r.createIterResult(Undefined, true))
 		}
 		return r.call(m, objVal(it.iter))
@@ -596,7 +596,7 @@ func (r *Runtime) initIteratorHelpers() {
 	r.defineFunc(ctor, "from", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := arg(args, 0)
 		var it *iterRecord
-		if o.k == KindString {
+		if o.IsString() {
 			it = r.getIterator(o, false)
 		} else {
 			it = r.getIteratorFlattenable(o)
@@ -618,19 +618,19 @@ type wrappedIter struct{ *iterRecord }
 
 // getIteratorFlattenable implements §7.4.13 GetIteratorFlattenable.
 func (r *Runtime) getIteratorFlattenable(v Value) *iterRecord {
-	if v.k != KindObject {
-		if v.k != KindString {
+	if !v.IsObject() {
+		if !v.IsString() {
 			panic(r.newTypeError("value is not an object"))
 		}
 	}
 	m := r.getMethod(v, symIterator)
 	var it Value
-	if m.k == KindUndefined {
+	if m.IsUndefined() {
 		it = v
 	} else {
 		it = r.call(m, v)
 	}
-	if it.k != KindObject {
+	if !it.IsObject() {
 		panic(r.newTypeError("iterator is not an object"))
 	}
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}

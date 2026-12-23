@@ -127,7 +127,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	}
 	base := fr.sp - int(in.a) - 2
 	fn := fr.stack[base+1]
-	if fn.k != KindObject || fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+	if !fn.IsObject() || fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
 		return false
 	}
 	f := fn.obj()
@@ -144,7 +144,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			r.jitCompile(fr)
 		}
 		// f.call(this, ...) and f.apply(this, args) are calls of f
-		if nf.intr != intrCall && nf.intr != intrApply || this.k != KindObject ||
+		if nf.intr != intrCall && nf.intr != intrApply || !this.IsObject() ||
 			this.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
 			return false
 		}
@@ -157,12 +157,12 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		} else if list := arg(args, 1); list.IsNullish() {
 			this, args = arg(args, 0), nil
 		} else {
-			if list.k != KindObject || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().isExotic() {
+			if !list.IsObject() || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().isExotic() {
 				return false
 			}
 			this, args = arg(args, 0), slices.Clone(list.obj().arr)
 			for _, v := range args {
-				if v.k == kindEmpty {
+				if v.isEmpty() {
 					return false
 				}
 			}
@@ -179,7 +179,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 	base := fr.sp - int(in.a) - 1
 	fn := fr.stack[base]
-	if fn.k != KindObject || fn.obj().flags&objConstructor == 0 {
+	if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 		return false
 	}
 	f := fn.obj()
@@ -213,26 +213,26 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 		super, args = in.a == 2, list.arr
 		for i := range args {
-			if args[i].k == kindEmpty {
+			if args[i].isEmpty() {
 				return false
 			}
 		}
 	}
 	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
 	if super {
-		if fr.stack[base].obj().isExotic() || fr.stack[base+1].k != KindObject {
+		if fr.stack[base].obj().isExotic() || !fr.stack[base+1].IsObject() {
 			return false
 		}
 		nt = fr.stack[base+1].obj()
-		fn = Value{k: KindNull}
+		fn = Null
 		if p := fr.stack[base].obj().proto; p != nil {
 			fn = objVal(p)
 		}
-		if fn.k != KindObject || fn.obj().flags&objConstructor == 0 {
+		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			return false
 		}
 	}
-	if fn.k != KindObject || !super && fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+	if !fn.IsObject() || !super && fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
 		return false
 	}
 	f := fn.obj()
@@ -253,7 +253,7 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		args = fr.stack[base+2 : fr.sp]
 	}
 	nf := r.newPooledFrame(f, c, this, args, nt)
-	if super && this.k == KindObject {
+	if super && this.IsObject() {
 		fr.stack[base] = this
 	}
 	r.jitPush(nf)
@@ -263,7 +263,7 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 // callThis is the this of a call of the function c with this
 // (OrdinaryCallBindThis).
 func (r *Runtime) callThis(c *closure, this Value) Value {
-	if !c.code.strict && !c.code.isArrow && this.k != KindObject {
+	if !c.code.strict && !c.code.isArrow && !this.IsObject() {
 		if this.IsNullish() {
 			return r.globalThis()
 		}
@@ -310,7 +310,7 @@ func (r *Runtime) jitReturn(v Value) {
 	case OpApply:
 		base, made = fr.sp-3, in.a == 2
 	}
-	if made && v.k != KindObject {
+	if made && !v.IsObject() {
 		v = fr.stack[base]
 	}
 	clear(fr.stack[base+1 : fr.sp])
