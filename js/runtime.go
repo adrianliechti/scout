@@ -157,6 +157,7 @@ type Runtime struct {
 	main *realm
 
 	atoms     *atomTable
+	code      codeCache      // compiled scripts and modules (codecache.go)
 	tz        *time.Location // the local time zone of Date (nil: time.Local)
 	locale    string         // the default locale of Intl ("": en-US)
 	localeFmt localeCaches   // builtins_intl.go

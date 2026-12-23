@@ -644,7 +644,8 @@ func (c *Context) documentCharset(d *html.Node) string {
 // module scripts use), and what a classic script needs to decode it
 // otherwise.
 func (f *scriptFetch) setBody(b []byte, contentType string) {
-	f.src = encUTF8Decode(b)
+	f.text = scriptTexts.share(encUTF8Decode(b))
+	f.src = f.text.s
 	f.ctype = contentType
 	if !encIsASCII(b) {
 		f.raw = b

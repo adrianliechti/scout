@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash/maphash"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
@@ -43,6 +46,36 @@ func (b *Browser) compile(name, src string) (*js.Script, error) {
 	}
 	progCache.items[key] = prg
 	return prg, nil
+}
+
+// scriptText is the text of a script, one for all the documents that
+// fetched it as long as one of them is there.
+type scriptText struct{ s string }
+
+type scriptTextCache struct {
+	mu   sync.Mutex
+	seed maphash.Seed
+	m    map[uint64]weak.Pointer[scriptText]
+}
+
+var scriptTexts = &scriptTextCache{seed: maphash.MakeSeed(), m: map[uint64]weak.Pointer[scriptText]{}}
+
+func (sc *scriptTextCache) share(s string) *scriptText {
+	t := &scriptText{s}
+	if len(s) < 4096 {
+		return t
+	}
+	k := maphash.String(sc.seed, s)
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if o := sc.m[k].Value(); o != nil && o.s == s {
+		return o
+	}
+	if len(sc.m) >= 1024 {
+		maps.DeleteFunc(sc.m, func(_ uint64, w weak.Pointer[scriptText]) bool { return w.Value() == nil })
+	}
+	sc.m[k] = weak.Make(t)
+	return t
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +119,7 @@ type scriptFetch struct {
 	reqURL string
 	err    error
 	raw    []byte // the body when not ASCII-only, for classic scripts (encoding.go)
+	text   *scriptText
 	ctype  string // the response's Content-Type
 }
 

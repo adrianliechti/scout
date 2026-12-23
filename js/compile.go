@@ -28,8 +28,8 @@ type sourceInfo struct {
 	// eval is set for code from eval and the Function constructor (dynFn):
 	// origin is V8's "eval at f (url:1:2)" note of where it came from, and
 	// referrer the calling script's name, for import().
-	eval     bool
-	dynFn    bool
+	eval  bool
+	dynFn bool
 	// handler is the name of the function of an event handler attribute
 	// (CompileHandler), which has no binding of its name
 	handler  string
@@ -645,7 +645,7 @@ func (c *compiler) globalAtom(name string) Atom {
 
 // markShared prepares code compiled without a runtime for sharing: every
 // string reachable from it is flagged shared (so no runtime caches a local
-// atom in it) and short string constants get their global atom.
+// atom in it) and short string constants get their global atom, if any.
 func markShared(c *compiler, fc *funcCode) {
 	markStr := func(s *String) {
 		if s == nil || s.shared {
@@ -653,8 +653,10 @@ func markShared(c *compiler, fc *funcCode) {
 		}
 		s.flatten()
 		if s.u == nil && s.n <= 32 && s.atom == 0 {
-			if a := c.globalAtom(s.a); !a.isIndex() {
-				s.atom = a
+			// (only one there is: a text that is no name, such as ")", would
+			// clash with the local atom of a runtime that met it before)
+			if a, ok := gatoms.lookup(s.a); ok && !a.isIndex() {
+				s.atom = c.globalAtom(s.a)
 			}
 		}
 		s.shared = true
