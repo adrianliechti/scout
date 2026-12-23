@@ -94,7 +94,7 @@ type cssState struct {
 	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
 	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
 	validMut   int  // mutationVersion at the last validation
-	formState  bool // a compiled selector reads form state (cssFormFingerprint)
+	formState  bool // a compiled selector reads form state (formStateChanged)
 	layoutSize int  // elements in the last layout (layout.go)
 	pinned     bool // validated for a layout pass (layout.go)
 	// while pinned: the elements that match the start of an @scope, of an
@@ -104,7 +104,14 @@ type cssState struct {
 	// (all: every one may have), which a layout update styles again (lyUpdate)
 	dropped    []*html.Node
 	droppedAll bool
-	candBuf    []int
+	// subtrees that were dropped whole and had nothing computed in them
+	// since: dropping them again finds nothing (cssInvalidator.drop)
+	cleared map[*html.Node]struct{}
+	candBuf []int
+	// the form controls whose state changed since the last validation
+	// (formAll: too many) (css_invalidate_form.go)
+	formChanged []*html.Node
+	formAll     bool
 
 	ruleSeq    int
 	registered map[string]*cssRegProp
@@ -678,6 +685,7 @@ func (c *Context) cssValidateCache() *cssState {
 		st.stale = false
 		if same := key; st.scopes != nil {
 			same.focused, same.shown, same.hovered, same.pressed, same.t = st.cacheKey.focused, st.cacheKey.shown, st.cacheKey.hovered, st.cacheKey.pressed, st.cacheKey.t
+			same.form = st.cacheKey.form
 			if same == st.cacheKey && !st.dropAll && st.accounted == c.mutationVersion {
 				if c.cssSheetsChanged(st); st.formState {
 					key.form = c.cssFormFingerprint()
@@ -727,6 +735,7 @@ func (c *Context) cssValidateCache() *cssState {
 			st.blooms = nil
 			st.droppedAll = true
 			st.changedAll()
+			st.formChanged, st.formAll = nil, false
 		}
 		st.cacheKey = key
 		st.accounted = c.mutationVersion
@@ -777,7 +786,7 @@ func (c *Context) cssElemStateFingerprint() uint64 {
 
 // cssFormFingerprint summarizes form state selectors may depend on.
 func (c *Context) cssFormFingerprint() uint64 {
-	return c.checkedState.changes + c.selectedState.changes + c.indeterminate.changes + c.userValidity.changes + c.values.changes
+	return c.formChanges
 }
 
 // cssNodeHash mixes a node's address (state fingerprints).
@@ -1537,6 +1546,7 @@ func (c *Context) cssStyleOf(n *html.Node, pseudo string) *cssElemStyle {
 }
 
 func (st *cssState) putStyle(es *cssElemStyle) {
+	st.cleared = nil
 	if es.pseudo == "" {
 		st.styles[es.n] = es
 		return

@@ -1,0 +1,124 @@
+package js
+
+import (
+	"math"
+	"math/rand/v2"
+	"testing"
+)
+
+// The fast paths of property access on primitives, of object spread and of
+// Object.assign must not be told from the general ones.
+func TestFastPaths(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		// one access site (f), run before and after its cache is outdated
+		{"string method replaced", `
+			const f = s => s.trim(), out = [f(" a "), f(" a ")], trim = String.prototype.trim;
+			String.prototype.trim = () => "new"; out.push(f(" a "));
+			String.prototype.trim = trim; out.push(f(" a ")); out.join()`, "a,a,new,a"},
+		{"string property added, turned into a getter and deleted", `
+			const f = s => s.zz, out = [f("a"), f("a")];
+			Object.prototype.zz = 1; out.push(f("a"));
+			String.prototype.zz = 2; out.push(f("a"));
+			Object.defineProperty(String.prototype, "zz", {get() { "use strict"; return typeof this + this }, configurable: true}); out.push(f("a"), f("b"));
+			delete String.prototype.zz; out.push(f("a"));
+			delete Object.prototype.zz; out.push(f("a")); out.join()`, ",,1,2,stringa,stringb,1,"},
+		{"prototype of a prototype changed", `
+			const f = s => s.zz, out = [f("a")];
+			Object.setPrototypeOf(String.prototype, {zz: 3}); out.push(f("a"));
+			Object.setPrototypeOf(String.prototype, Object.prototype); out.push(f("a")); out.join()`, ",3,"},
+		{"one site, many receivers", `
+			const f = v => v.toString(), a = {toString: () => "obj"}, out = [];
+			for (let i = 0; i < 3; i++) out.push(f("s"), f(1.5), f(true), f(a), f([1, 2]), f(new String("so")), f(2n), f(Symbol("y")));
+			out.slice(8).join()`, "s,1.5,true,obj,1,2,so,2,Symbol(y),s,1.5,true,obj,1,2,so,2,Symbol(y)"},
+		{"string length and indices", `
+			const f = s => s.length, g = (s, i) => s[i]; String.prototype[7] = "seven";
+			const out = [f("abc"), f(new String("ab")), f([1]), f({length: 9}), f(String.prototype), g("abc", 1), g("abc", 7), g("abc", 3)];
+			delete String.prototype[7]; out.join()`, "3,2,1,9,0,b,seven,"},
+		{"object that inherits from String.prototype", `
+			const o = Object.create(String.prototype), f = o => o.length, g = o => o.trim;
+			[f(o), f(o), g(o) === String.prototype.trim, g(o) === g("")].join()`, "0,0,true,true"},
+		{"null and undefined", `
+			const f = s => s.trim; f("a"); f("a"); let m = [];
+			for (const v of [null, undefined]) try { f(v) } catch (e) { m.push(e.message) } m.join()`,
+			"Cannot read properties of null (reading 'trim'),Cannot read properties of undefined (reading 'trim')"},
+
+		{"a spread copy is its own object", `
+			const a = {x: 1, y: {z: 2}}, b = {...a}; b.x = 5; b.n = 1; a.m = 2; a.y.z = 3; const c = {...a}; delete c.x;
+			JSON.stringify([a, b, c])`, `[{"x":1,"y":{"z":3},"m":2},{"x":5,"y":{"z":3},"n":1},{"y":{"z":3},"m":2}]`},
+		{"spread makes plain properties", `
+			const s = Symbol("s"), a = Object.defineProperties({}, {r: {value: 1, enumerable: true}, h: {value: 2}, g: {get: () => 3, enumerable: true}, [s]: {value: 4, enumerable: true}});
+			const f = Object.freeze({q: 1, w: 2});
+			JSON.stringify([Object.getOwnPropertyDescriptors({...a}), ({...a})[s], Object.getOwnPropertyDescriptor({...f}, "q"), Object.isFrozen({...f})])`,
+			`[{"r":{"value":1,"writable":true,"enumerable":true,"configurable":true},"g":{"value":3,"writable":true,"enumerable":true,"configurable":true}},4,{"value":1,"writable":true,"enumerable":true,"configurable":true},false]`},
+		{"spread of read-only and of hidden data", `
+			const a = Object.defineProperty({x: 1}, "r", {value: 2, enumerable: true}), b = Object.defineProperty({x: 1}, "h", {value: 2, writable: true, configurable: true});
+			const c = {...a}, d = {...b}; c.r = 3; JSON.stringify([c, Reflect.ownKeys(d), Object.assign({}, b)])`, `[{"x":1,"r":3},["x"],{"x":1}]`},
+		{"spread order and indices", `
+			const s = Symbol(), a = {b: 1, [s]: 2, 2: 3, a: 4, 1: 5}, b = {[s]: 0, z: 1, ...a, y: 2};
+			Reflect.ownKeys(b).map(String).join() + b[s]`, "1,2,z,b,a,y,Symbol()2"},
+		{"rest", `
+			const s = Symbol(), {a, ["b"]: b, ...r} = {a: 1, b: 2, c: 3, [s]: 4, 5: 6}, {x, ...none} = {x: 1}, {q, ...all} = {w: 1};
+			JSON.stringify([a, b, r, r[s], none, all])`, `[1,2,{"5":6,"c":3},4,{},{"w":1}]`},
+		{"spread of a dictionary with deleted keys", `
+			const d = {}; for (let i = 0; i < 80; i++) d["k" + i] = i; for (let i = 0; i < 80; i++) if (i % 9) delete d["k" + i];
+			const c = {...d}, e = Object.assign({}, d), {k9, ...r} = d; c.k9 = -1; JSON.stringify([d, c, e, r])`,
+			`[{"k0":0,"k9":9,"k18":18,"k27":27,"k36":36,"k45":45,"k54":54,"k63":63,"k72":72},` +
+				`{"k0":0,"k9":-1,"k18":18,"k27":27,"k36":36,"k45":45,"k54":54,"k63":63,"k72":72},` +
+				`{"k0":0,"k9":9,"k18":18,"k27":27,"k36":36,"k45":45,"k54":54,"k63":63,"k72":72},` +
+				`{"k0":0,"k18":18,"k27":27,"k36":36,"k45":45,"k54":54,"k63":63,"k72":72}]`},
+		{"spread of others", `
+			JSON.stringify([{...[1, 2]}, {..."ab"}, {...null}, {...1}, {...new Date(0)}, {...class { static a = 1 }}, {...new Proxy({p: 1}, {})}, {...Object.create({i: 1})}])`,
+			`[{"0":1,"1":2},{"0":"a","1":"b"},{},{},{},{"a":1},{"p":1},{}]`},
+
+		{"assign to setters that change the source", `
+			const log = [], from = {a: 1, b: 2, c: 3, d: 4}, to = {set a(v) { log.push("a" + v); from.b = 20; delete from.c; from.e = 5; }, set b(v) { log.push("b" + v) }};
+			Object.assign(to, from); JSON.stringify([log, Object.keys(to), to.d, from])`,
+			`[["a1","b20"],["a","b","d"],4,{"a":1,"b":20,"d":4,"e":5}]`},
+		{"assign with a symbol among the keys", `
+			const s = Symbol("s"), log = [], to = new Proxy({}, {set(t, k, v) { log.push(String(k) + v); return true }});
+			Object.assign(to, {a: 1, [s]: 2, b: 3}); log.join()`, "a1,b3,Symbol(s)2"},
+		{"assign to a frozen object", `
+			let m; try { Object.assign(Object.freeze({a: 1}), {a: 2}) } catch (e) { m = e.message } m`,
+			"Cannot assign to read only property 'a' of object '#<Object>'"},
+		{"assign to itself and to an array", `
+			const o = {a: 1, b: 2}, a = [1]; Object.assign(o, o, {b: 3}); Object.assign(a, {length: 3, x: 1}); JSON.stringify([o, a, a.x])`,
+			`[{"a":1,"b":3},[1,null,null],1]`},
+		{"assign to a prototype in use", `
+			class A {} const a = new A, f = o => o.m, out = [f(a), f(a)]; Object.assign(A.prototype, {m: 1}); out.push(f(a)); out.join()`, ",,1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runJS(t, tt.src); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestToInt32(t *testing.T) {
+	want := func(f float64) int32 { // §7.1.6 by the letter
+		if f != f || math.IsInf(f, 0) {
+			return 0
+		}
+		m := math.Mod(math.Trunc(f), 1<<32)
+		if m < 0 {
+			m += 1 << 32
+		}
+		return int32(uint32(m))
+	}
+	check := func(f float64) {
+		if got := toInt32f(f); got != want(f) {
+			t.Fatalf("toInt32f(%v) = %d, want %d", f, got, want(f))
+		}
+	}
+	for _, f := range []float64{0, math.Copysign(0, -1), .5, -.5, 1 << 31, 1<<31 - 1, -1 << 31, -1<<31 - 1, -1<<31 - .5, 1 << 32, 1<<32 + 1.5,
+		1 << 53, 1 << 62, -1 << 62, 1 << 63, -1 << 63, 1 << 64, 1e300, -1e300, math.NaN(), math.Inf(1), math.Inf(-1), math.SmallestNonzeroFloat64} {
+		check(f)
+		check(math.Nextafter(f, math.Inf(1)))
+		check(math.Nextafter(f, math.Inf(-1)))
+	}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for range 200000 {
+		check(math.Ldexp(rnd.Float64()*2-1, rnd.IntN(100)))
+	}
+}

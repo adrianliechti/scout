@@ -331,7 +331,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 				stack[sp-1] = r.getFieldCached(o, Atom(in.a), c)
 			} else {
-				stack[sp-1] = r.getV(obj, Atom(in.a))
+				stack[sp-1] = r.getPrimitiveField(obj, Atom(in.a), &fr.inst.caches[in.b])
 			}
 		case OpGetField2:
 			obj := stack[sp-1]
@@ -350,7 +350,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 					stack[sp] = r.getFieldCached(o, Atom(in.a), c)
 				}
 			} else {
-				stack[sp] = r.getV(obj, Atom(in.a))
+				stack[sp] = r.getPrimitiveField(obj, Atom(in.a), &fr.inst.caches[in.b])
 			}
 			sp++
 		case OpPutField:
@@ -1380,6 +1380,42 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 	return r.get(o, key, objVal(o))
 }
 
+// primitiveShape marks the caches of properties read from a primitive. No
+// object has it. Their proto is the primitive's prototype.
+var primitiveShape = &Shape{}
+
+// getPrimitiveField is getV with an inline cache for the methods of strings
+// and numbers.
+func (r *Runtime) getPrimitiveField(v Value, key Atom, c *propCache) Value {
+	var proto *Object
+	switch v.k {
+	case KindString:
+		if key == atomLength {
+			return Number(float64(v.str().n))
+		}
+		proto = r.stringProto
+	case KindNumber:
+		proto = r.numberProto
+	default:
+		return r.getV(v, key)
+	}
+	if c.shape != primitiveShape || c.proto != proto || c.epoch != r.protoEpoch {
+		if key.isIndex() {
+			return r.getV(v, key)
+		}
+		p, i := r.chainLookup(proto, key)
+		if p == nil {
+			return r.getV(v, key)
+		}
+		*c = propCache{shape: primitiveShape, holder: p, proto: proto, idx: int32(i), epoch: r.protoEpoch}
+	}
+	f := c.holder.slots[c.idx]
+	if f.k == kindAccessor {
+		return r.callGetter(f, v, key)
+	}
+	return f
+}
+
 // protoLookup finds key on the prototype chain of o (which must not have it
 // as an own property) for caching. It returns nil when the chain contains
 // exotic objects or synthesized properties. Objects on the walked chain are
@@ -1388,16 +1424,23 @@ func (r *Runtime) protoLookup(o *Object, key Atom) (*Object, int) {
 	if o.class == classArray && key == atomLength {
 		return nil, -1
 	}
+	return r.chainLookup(o.proto, key)
+}
+
+// chainLookup is protoLookup for a chain that begins with first. key is not
+// an array index.
+func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
 	depth := 0
-	for p := o.proto; p != nil && depth < 16; p = p.proto {
-		if p.exotic != nil || (p.class == classArray && key == atomLength) {
+	for p := first; p != nil && depth < 16; p = p.proto {
+		// (String.prototype is a String object: only its indices are exotic)
+		if p.exotic != nil && p != r.stringProto || (p.class == classArray && key == atomLength) {
 			return nil, -1
 		}
 		if i := p.shape.find(key); i >= 0 {
 			if p.slots[i].k == kindLazy {
 				return nil, -1
 			}
-			for q := o.proto; ; q = q.proto {
+			for q := first; ; q = q.proto {
 				q.flags |= objIsProto
 				if q == p {
 					break
@@ -1937,6 +1980,21 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 	for _, e := range excluded {
 		excl = append(excl, r.toPropertyKey(e))
 	}
+	if from.hasPlainData() {
+		s := from.shape
+		if len(excl) == 0 && !s.dict && target.shape == r.rootShape && target.class == classObject &&
+			target.exotic == nil && target.flags&(objExtensible|objIsProto) == objExtensible && s.allDefault() {
+			// a copy: it has the layout of its source
+			target.shape, target.slots = s, append(target.slots[:0], from.slots...)
+			return
+		}
+		for i, e := range s.entries {
+			if e.flags&propEnumerable != 0 && !slices.Contains(excl, e.key) {
+				r.createDataProperty(target, e.key, from.slots[i])
+			}
+		}
+		return
+	}
 	if from.exotic == nil && from.flags&objFastArray != 0 && len(excl) == 0 {
 		for i, v := range from.arr {
 			if v.k != kindEmpty {
@@ -1960,6 +2018,53 @@ outer:
 			r.createDataProperty(target, k, r.get(from, k, objVal(from)))
 		}
 	}
+}
+
+// hasPlainData reports whether all own properties of o are data properties
+// in its slots, none of them an array index: they can be read without running
+// code.
+func (o *Object) hasPlainData() bool {
+	if o.class != classObject || o.exotic != nil || o.hclass != nil || o.shape.hasIndex || len(o.arr) > 0 {
+		return false
+	}
+	for i := range o.slots {
+		if k := o.slots[i].k; k == kindAccessor || k == kindLazy {
+			return false
+		}
+	}
+	return true
+}
+
+// assignProp is a step of Object.assign: to[k] = from[k], if from has k.
+func (r *Runtime) assignProp(to, from *Object, k Atom) {
+	d, ok := r.getOwnProperty(from, k)
+	if ok && d.Enumerable {
+		if v := r.get(from, k, objVal(from)); !r.set(to, k, v, objVal(to)) {
+			r.throwReadOnly(to, k)
+		}
+	}
+}
+
+// hasSymbolKey reports whether a key is a symbol: those are listed after the
+// strings, whatever their place.
+func (r *Runtime) hasSymbolKey(s *Shape) bool {
+	for i := range s.entries {
+		if r.atoms.isSymbol(s.entries[i].key) {
+			return true
+		}
+	}
+	return false
+}
+
+// allDefault reports whether all properties are writable, enumerable and
+// configurable.
+func (s *Shape) allDefault() bool {
+	for i := range s.entries {
+		if s.entries[i].flags != propDefault {
+			return false
+		}
+	}
+	return true
 }
 
 // arraySpread appends the elements of an iterable to a literal array. It

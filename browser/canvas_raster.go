@@ -6,11 +6,11 @@ package browser
 // fill rules.
 
 import (
-	"cmp"
 	"encoding/binary"
 	"image"
 	"math"
 	"slices"
+	"sync"
 )
 
 type vec struct{ x, y float64 }
@@ -207,7 +207,8 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 	}
 	hw := st.width / 2
 	var out [][]vec
-	add := func(pts []vec) {
+	var arena []vec // the points of the polygons
+	add := func(pts ...vec) {
 		area := 0.0
 		for i := range pts {
 			j := (i + 1) % len(pts)
@@ -221,20 +222,29 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 				pts[i], pts[j] = pts[j], pts[i]
 			}
 		}
-		out = append(out, pts)
+		if len(arena)+len(pts) > cap(arena) {
+			arena = make([]vec, 0, max(2*cap(arena), 32, len(pts)))
+		}
+		k := len(arena)
+		arena = append(arena, pts...)
+		out = append(out, arena[k:len(arena):len(arena)])
 	}
+	var round []vec
 	disc := func(c vec) {
 		n := 8
 		if hw > tol {
 			n = int(math.Ceil(math.Pi / math.Acos(1-tol/hw)))
 		}
 		n = max(8, min(n, 360))
-		pts := make([]vec, n)
+		if cap(round) < n {
+			round = make([]vec, n)
+		}
+		pts := round[:n]
 		for i := range pts {
 			a := 2 * math.Pi * float64(i) / float64(n)
 			pts[i] = vec{c.x + hw*math.Cos(a), c.y + hw*math.Sin(a)}
 		}
-		add(pts)
+		add(pts...)
 	}
 	normal := func(d vec) vec { return vec{-d.y, d.x}.mul(hw) }
 	join := func(p, d0, d1 vec) {
@@ -261,12 +271,12 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 				b := n0.add(n1)
 				if l := b.len(); l > 0 {
 					m := p.add(b.mul(hw * ratio / l))
-					add([]vec{p, o0, m, o1})
+					add(p, o0, m, o1)
 					return
 				}
 			}
 		}
-		add([]vec{p, o0, o1})
+		add(p, o0, o1)
 	}
 	capAt := func(p, d vec) { // d points away from the line
 		switch st.cap {
@@ -275,7 +285,7 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 		case "square":
 			n := normal(d)
 			e := d.mul(hw)
-			add([]vec{p.add(n), p.add(n).add(e), p.sub(n).add(e), p.sub(n)})
+			add(p.add(n), p.add(n).add(e), p.sub(n).add(e), p.sub(n))
 		}
 	}
 	for _, s := range subs {
@@ -293,7 +303,7 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 		for i := 0; i < nseg; i++ {
 			a, b := pts[i], pts[(i+1)%k]
 			n := normal(dir(i))
-			add([]vec{a.add(n), b.add(n), b.sub(n), a.sub(n)})
+			add(a.add(n), b.add(n), b.sub(n), a.sub(n))
 		}
 		for i := 1; i < nseg; i++ {
 			join(pts[i], dir(i-1), dir(i))
@@ -398,11 +408,6 @@ func dashLines(subs []polyline, pattern []float64, offset float64) []polyline {
 
 const cvSubsamples = 16
 
-type cvEdge struct {
-	x0, y0, x1, y1 float64 // y0 < y1
-	dir            int
-}
-
 // polysBounds returns the pixel bounds of the polygons.
 func polysBounds(polys [][]vec) image.Rectangle {
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -419,107 +424,179 @@ func polysBounds(polys [][]vec) image.Rectangle {
 	return image.Rect(clamp(math.Floor(minX)), clamp(math.Floor(minY)), clamp(math.Ceil(maxX)), clamp(math.Ceil(maxY)))
 }
 
-// rasterize returns the antialiased coverage (0-1) of the polygons in r,
-// row by row. Each polygon is implicitly closed.
-func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) []float32 {
-	w, h := r.Dx(), r.Dy()
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	cov := getF32(w * h)
-	var edges []cvEdge
-	const lim = 1 << 24 // keeps far-away coordinates finite and exact enough
-	clampc := func(v float64) float64 { return math.Max(-lim, math.Min(lim, v)) }
-	for _, p := range polys {
-		for i := range p {
-			a, b := p[i], p[(i+1)%len(p)]
-			if math.IsNaN(a.x) || math.IsNaN(a.y) || math.IsNaN(b.x) || math.IsNaN(b.y) || a.y == b.y {
-				continue
-			}
-			e := cvEdge{x0: clampc(a.x), y0: clampc(a.y), x1: clampc(b.x), y1: clampc(b.y), dir: 1}
-			if e.y0 > e.y1 {
-				e.x0, e.y0, e.x1, e.y1, e.dir = e.x1, e.y1, e.x0, e.y0, -1
-			}
-			if e.y1 <= float64(r.Min.Y) || e.y0 >= float64(r.Max.Y) || e.y0 == e.y1 {
-				continue
-			}
-			edges = append(edges, e)
-		}
-	}
-	if len(edges) == 0 {
-		return cov
-	}
-	slices.SortFunc(edges, func(a, b cvEdge) int { return cmp.Compare(a.y0, b.y0) })
-	acc := make([]float32, w+1)
-	diff := make([]float32, w+1)
-	type xing struct {
-		x   float64
-		dir int
-	}
-	var xs []xing
-	var active []int
-	next := 0
-	const inv = float32(1.0 / cvSubsamples)
-	ox := float64(r.Min.X)
-	for row := r.Min.Y; row < r.Max.Y; row++ {
-		top, bottom := float64(row), float64(row+1)
-		for next < len(edges) && edges[next].y0 < bottom {
-			active = append(active, next)
-			next++
-		}
-		// Drop edges that ended above this row.
-		k := 0
-		for _, i := range active {
-			if edges[i].y1 > top {
-				active[k] = i
-				k++
-			}
-		}
-		active = active[:k]
-		if len(active) == 0 {
-			if next >= len(edges) {
-				break
-			}
+// cvCover is the antialiased coverage (0-1) of a shape in r, row by row.
+// What isn't 0 in the row y from the top is in [span[2y], span[2y+1]).
+type cvCover struct {
+	r    image.Rectangle
+	a    []float32
+	span []int32
+}
+
+// release returns the coverage to the pool; it is unusable then.
+func (c *cvCover) release() {
+	putF32(c.a)
+	c.a = nil
+}
+
+// row returns the row y and where its first and last covered pixels are.
+func (c *cvCover) row(y int) (row []float32, lo, hi int) {
+	y -= c.r.Min.Y
+	w := c.r.Dx()
+	return c.a[y*w : (y+1)*w], int(c.span[2*y]), int(c.span[2*y+1])
+}
+
+// union adds the coverage of a shape whose rectangle is in c's: the larger
+// of both at each pixel.
+func (c *cvCover) union(o *cvCover) {
+	dx := o.r.Min.X - c.r.Min.X
+	for y := o.r.Min.Y; y < o.r.Max.Y; y++ {
+		from, lo, hi := o.row(y)
+		if lo >= hi {
 			continue
 		}
-		clear(acc)
-		clear(diff)
-		any := false
-		for s := 0; s < cvSubsamples; s++ {
-			sy := top + (float64(s)+0.5)/cvSubsamples
-			xs = xs[:0]
-			for _, i := range active {
-				e := &edges[i]
-				if sy >= e.y0 && sy < e.y1 {
-					x := e.x0 + (sy-e.y0)*(e.x1-e.x0)/(e.y1-e.y0)
-					xs = append(xs, xing{x - ox, e.dir})
-				}
-			}
-			if len(xs) < 2 {
+		to, a, b := c.row(y)
+		for i := lo; i < hi; i++ {
+			to[i+dx] = max(to[i+dx], from[i])
+		}
+		if a < b {
+			lo, hi = min(lo, a-dx), max(hi, b-dx)
+		}
+		at := 2 * (y - c.r.Min.Y)
+		c.span[at], c.span[at+1] = int32(lo+dx), int32(hi+dx)
+	}
+}
+
+// cvEdge is an edge of a polygon on the sample lines it crosses.
+type cvEdge struct {
+	x0, y0, slope float64
+	x             float64 // on the current line
+	end           int32   // the first line past it
+	dir           int32
+	next          int32 // the next edge that starts on the same line
+}
+
+// cvRaster is the working memory of rasterize.
+type cvRaster struct {
+	edges, active []cvEdge
+	starts        []int32 // the first edge that starts on each line, -1 none
+	acc, diff     []float32
+}
+
+var cvRasters = sync.Pool{New: func() any { return new(cvRaster) }}
+
+// rasterize returns the coverage of the polygons in r. Each polygon is
+// implicitly closed. A row is sampled on cvSubsamples lines, on each of
+// which the coverage is exact.
+func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) cvCover {
+	w, h := r.Dx(), r.Dy()
+	if w <= 0 || h <= 0 {
+		return cvCover{r: r}
+	}
+	cov := cvCover{r: r, a: getF32(w * h), span: make([]int32, 2*h)}
+	z := cvRasters.Get().(*cvRaster)
+	defer cvRasters.Put(z)
+
+	// The edges, by the line they start on.
+	const lim = 1 << 24 // keeps far-away coordinates finite and exact enough
+	clampc := func(v float64) float64 { return max(-lim, min(lim, v)) }
+	z.edges, z.active = z.edges[:0], z.active[:0]
+	z.starts = slices.Grow(z.starts[:0], h*cvSubsamples)[:h*cvSubsamples]
+	for i := range z.starts {
+		z.starts[i] = -1
+	}
+	ox, oy := float64(r.Min.X), float64(r.Min.Y)
+	lines := float64(len(z.starts))
+	// the first line at or below y
+	lineAt := func(y float64) float64 { return math.Ceil((y-oy)*cvSubsamples - 0.5) }
+	first, last := len(z.starts), 0
+	for _, p := range polys {
+		if len(p) == 0 {
+			continue
+		}
+		a := p[len(p)-1]
+		for _, b := range p {
+			a0, b0 := a, b
+			a = b
+			if a0.y == b0.y || a0.x != a0.x || a0.y != a0.y || b0.x != b0.x || b0.y != b0.y { // (level, or NaN)
 				continue
 			}
-			// Insertion sort: there are few crossings, mostly in order.
-			for j := 1; j < len(xs); j++ {
-				for k := j; k > 0 && xs[k].x < xs[k-1].x; k-- {
-					xs[k], xs[k-1] = xs[k-1], xs[k]
-				}
+			x0, y0, x1, y1, dir := clampc(a0.x), clampc(a0.y), clampc(b0.x), clampc(b0.y), int32(1)
+			if y0 > y1 {
+				x0, y0, x1, y1, dir = x1, y1, x0, y0, -1
 			}
-			wind := 0
-			for j := 0; j < len(xs)-1; j++ {
-				wind += xs[j].dir
+			from, to := max(lineAt(y0), 0), min(lineAt(y1), lines)
+			if !(from < to) {
+				continue
+			}
+			l := int(from)
+			first, last = min(first, l), max(last, int(to))
+			z.edges = append(z.edges, cvEdge{x0: x0 - ox, y0: y0, slope: (x1 - x0) / (y1 - y0), end: int32(to), dir: dir, next: z.starts[l]})
+			z.starts[l] = int32(len(z.edges) - 1)
+		}
+	}
+	if len(z.edges) == 0 {
+		return cov
+	}
+
+	z.acc = slices.Grow(z.acc[:0], w+1)[:w+1]
+	z.diff = slices.Grow(z.diff[:0], w+1)[:w+1]
+	acc, diff := z.acc, z.diff
+	clear(acc)
+	clear(diff)
+	active := z.active
+	const inv = float32(1.0 / cvSubsamples)
+	fw := float64(w)
+	for row := first / cvSubsamples; row*cvSubsamples < last; row++ {
+		lo, hi := w, 0
+		for s := 0; s < cvSubsamples; s++ {
+			l := row*cvSubsamples + s
+			for i := z.starts[l]; i >= 0; i = z.edges[i].next {
+				active = append(active, z.edges[i])
+			}
+			// Where the edges cross the line, from left to right: they are
+			// mostly in the order they had on the line before.
+			sy := float64(r.Min.Y+row) + (float64(s)+0.5)/cvSubsamples
+			k := 0
+			for i := range active {
+				if int(active[i].end) <= l {
+					continue
+				}
+				x := active[i].x0 + (sy-active[i].y0)*active[i].slope
+				if k == i && (k == 0 || active[k-1].x <= x) {
+					active[k].x = x
+					k++
+					continue
+				}
+				e := active[i]
+				e.x = x
+				j := k
+				for ; j > 0 && active[j-1].x > x; j-- {
+					active[j] = active[j-1]
+				}
+				active[j] = e
+				k++
+			}
+			active = active[:k]
+			wind, in, from := int32(0), false, 0.0
+			for i := range active {
+				wind += active[i].dir
 				inside := wind != 0
 				if evenOdd {
 					inside = wind&1 != 0
 				}
-				if !inside {
+				if inside == in {
 					continue
 				}
-				xa, xb := math.Max(xs[j].x, 0), math.Min(xs[j+1].x, float64(w))
+				if in = inside; in {
+					from = active[i].x
+					continue
+				}
+				xa, xb := max(from, 0), min(active[i].x, fw)
 				if xb <= xa {
 					continue
 				}
-				any = true
 				ia, ib := int(xa), int(xb)
+				lo, hi = min(lo, ia), max(hi, ib+1)
 				if ia == ib {
 					acc[ia] += float32(xb-xa) * inv
 					continue
@@ -527,27 +604,25 @@ func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) []float32 {
 				acc[ia] += float32(float64(ia+1)-xa) * inv
 				diff[ia+1] += inv
 				diff[ib] -= inv
-				if ib < w {
-					acc[ib] += float32(xb-float64(ib)) * inv
-				}
+				acc[ib] += float32(xb-float64(ib)) * inv
 			}
 		}
-		if !any {
+		if lo >= hi {
 			continue
 		}
+		hi = min(hi, w)
+		line := cov.a[row*w+lo : row*w+hi]
+		ac, df := acc[lo:hi], diff[lo:hi]
 		run := float32(0)
-		line := cov[(row-r.Min.Y)*w:]
-		for x := 0; x < w; x++ {
-			run += diff[x]
-			v := run + acc[x]
-			if v > 1 {
-				v = 1
-			}
-			if v > 0 {
-				line[x] = v
-			}
+		for x := range line {
+			run += df[x]
+			line[x] = min(run+ac[x], 1)
 		}
+		clear(acc[lo : hi+1])
+		clear(diff[lo : hi+1])
+		cov.span[2*row], cov.span[2*row+1] = int32(lo), int32(hi)
 	}
+	z.active = active
 	return cov
 }
 

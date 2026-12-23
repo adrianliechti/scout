@@ -1113,22 +1113,14 @@ func (s *cvSurface) fillPolysUnion(sets [][][]vec, p *cvPaint, st *cvState) {
 		}
 		return
 	}
-	var cov []float32
+	cov := cvCover{r: r, a: getF32(r.Dx() * r.Dy()), span: make([]int32, 2*r.Dy())}
 	for _, set := range sets {
-		cv := rasterize(set, false, r)
-		if cov == nil {
-			cov = cv
-			continue
-		}
-		for i, v := range cv {
-			cov[i] = max(cov[i], v)
-		}
-		putF32(cv)
+		cv := rasterize(set, false, polysBounds(set).Intersect(r))
+		cov.union(&cv)
+		cv.release()
 	}
-	l := paintLayer(r, cov, p)
-	putF32(cov)
-	s.draw(l, st)
-	l.release()
+	s.drawCover(&cov, p, st)
+	cov.release()
 }
 
 // ---------------------------------------------------------------------------

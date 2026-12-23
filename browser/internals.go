@@ -163,7 +163,7 @@ func (c *Context) installElementInternals(he *class) {
 			msg = ""
 		}
 		st.message = msg
-		c.mutationVersion++
+		c.lyStateChanged(st.el)
 		return js.Undefined, nil
 	})
 	ei.getter("willValidate", func(this js.Value) (js.Value, error) {

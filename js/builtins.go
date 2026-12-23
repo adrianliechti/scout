@@ -410,14 +410,18 @@ func (r *Runtime) initObject() {
 				continue
 			}
 			from := r.toObject(src)
-			for _, k := range r.ownPropertyKeys(from) {
-				d, ok := r.getOwnProperty(from, k)
-				if ok && d.Enumerable {
-					v := r.get(from, k, objVal(from))
-					if !r.set(to, k, v, objVal(to)) {
-						r.throwReadOnly(to, k)
+			if s := from.shape; !s.dict && from.hasPlainData() && !r.hasSymbolKey(s) {
+				for i, e := range s.entries {
+					if from.shape != s { // a setter of to changed it
+						r.assignProp(to, from, e.key)
+					} else if e.flags&propEnumerable != 0 && !r.set(to, e.key, from.slots[i], objVal(to)) {
+						r.throwReadOnly(to, e.key)
 					}
 				}
+				continue
+			}
+			for _, k := range r.ownPropertyKeys(from) {
+				r.assignProp(to, from, k)
 			}
 		}
 		return objVal(to)

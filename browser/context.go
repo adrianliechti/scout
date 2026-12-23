@@ -235,7 +235,7 @@ type docState struct {
 	tokenListState     js.ObjectMap[*tokenList]
 	selection          nodeMap[[2]int]
 	indeterminate      stateMap[bool]
-	customValidity     nodeMap[string]
+	customValidity     stateMap[string]
 	userValidity       stateMap[bool]
 	submitting         nodeMap[bool]
 	parserForm         nodeMap[*html.Node]   // forms the parser associated controls with (forms.go)
@@ -286,6 +286,7 @@ type docState struct {
 	values         stateMap[string]
 	checkedState   stateMap[bool]
 	selectedState  stateMap[bool]
+	formChanges    uint64 // of the state of form controls (formStateChanged)
 	focused        *html.Node
 	focus          focusState // focus.go
 	caretSince     time.Time
@@ -372,6 +373,7 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 			scrollRestoration: "auto",
 		},
 	}
+	c.watchFormState()                                      // css_invalidate_form.go
 	c.takeNavTiming(p)                                      // perf_nav.go
 	if d := c.parseNavigatedXML(body, mimeType); d != nil { // xml_nav.go
 		doc = d
