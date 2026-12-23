@@ -256,8 +256,20 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
+	self := map[*html.Node]bool{} // the nodes whose boxes are built anew
 	for _, n := range dropped {
 		move(n)
+		if r := c.lyDrawnIn(n); r != nil {
+			self[r] = true // (its drawing may move the HTML it shows)
+		}
+	}
+	for n := range ly.drawn {
+		switch {
+		case !c.isConnected(n):
+			delete(ly.drawn, n)
+		case all:
+			self[n] = true
+		}
 	}
 	// controls look otherwise under the mouse
 	for _, pair := range [...][2]*html.Node{{last.key.hovered, st.cacheKey.hovered}, {last.key.pressed, st.cacheKey.pressed}} {
@@ -270,8 +282,6 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
-	// self: the nodes whose boxes are built anew
-	self := map[*html.Node]bool{}
 	// a control or image is styled again when what it shows may change
 	stateful := func(n *html.Node) {
 		for p := n; p != nil; p = p.Parent {

@@ -101,7 +101,7 @@ func (p *SVGPart) child(n *html.Node) *SVGPart {
 	default:
 		c.Laid = false
 	}
-	if p.n.Data == "switch" && svgSwitched(p.n) != n || !svgPasses(n) {
+	if p.n.Data == "switch" && SVGSwitched(p.n) != n || !svgPasses(n) {
 		c.Laid = false
 	}
 	b.style(n, d, &c.st)
@@ -143,8 +143,8 @@ func (p *SVGPart) child(n *html.Node) *SVGPart {
 	return c
 }
 
-// svgSwitched returns the child a <switch> shows, nil for none.
-func svgSwitched(n *html.Node) *html.Node {
+// SVGSwitched returns the child a <switch> shows, nil for none.
+func SVGSwitched(n *html.Node) *html.Node {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && svgPasses(c) {
 			return c
@@ -175,7 +175,7 @@ func (p *SVGPart) build() *svgNode {
 
 // Box returns its object bounding box, in its space.
 func (p *SVGPart) Box() layout.Rect {
-	if !p.Laid {
+	if !p.Laid || p.n.Data == "foreignObject" && !p.Shown {
 		return layout.Rect{}
 	}
 	var r frect
@@ -186,6 +186,9 @@ func (p *SVGPart) Box() layout.Rect {
 	}
 	return layout.Rect{X: r.x0, Y: r.y0, W: r.w(), H: r.h()}
 }
+
+// Viewport returns the size of the nearest viewport, in its units.
+func (p *SVGPart) Viewport() (w, h float64) { return p.b.vw, p.b.vh }
 
 // Bounds returns its bounding box mapped to the viewport of the outermost
 // <svg>.
@@ -604,10 +607,14 @@ func (st *svgState) hit(filled bool) (h uint8) {
 // px, the topmost first, or only that. (An SVG is for hit tests or
 // painting.)
 func (s *SVG) HitTest(x, y, w, h float64, first bool) []*html.Node {
-	s.hits = true
+	of := s
+	if s.of != nil {
+		of = s.of
+	}
+	of.hits = true
 	n := s.scene(w, h)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	of.mu.Lock()
+	defer of.mu.Unlock()
 	t := svgHits{first: first}
 	t.node(n, svgIdentity, x, y, nil)
 	return t.out

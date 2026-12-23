@@ -181,6 +181,9 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 			return cssPx(f) // a bare number is user units
 		}
 	case "transform":
+		if v == "none" && es.n != nil && es.n.Namespace == "svg" && es.pseudo == "" {
+			v = c.svgTransformText(es, v)
+		}
 		return c.cssTransformMatrix(es, v)
 	case "transform-origin", "perspective-origin":
 		return c.cssResolvedOrigin(es, name, v)
@@ -1998,8 +2001,14 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 		return computed
 	}
 	b := c.lyBox(es.n)
-	if b == nil && es.n.Namespace == "svg" {
+	if es.n.Namespace == "svg" && b == nil {
 		return computed // an SVG shape's width and height are its own
+	}
+	if es.n.Namespace == "svg" && es.n.Data == "foreignObject" {
+		if prop == "width" {
+			return cssPx(b.W / c.cssZoom(es))
+		}
+		return cssPx(b.H / c.cssZoom(es))
 	}
 	if b == nil {
 		return "auto"
@@ -2034,6 +2043,12 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 		return s.position(es, f[i], fs)
 	}
 	x, y, z := at(0), at(1), ""
+	inSVG := prop == "transform-origin" && es.pseudo == "" && es.n.Namespace == "svg" && !svgOutermost(es.n)
+	if inSVG {
+		if _, _, _, set := c.cssDeclFor(es, prop); !set {
+			x, y = layout.Px(0), layout.Px(0)
+		}
+	}
 	if len(f) > 2 && f[2] != "0px" && f[2] != "0" {
 		z = " " + c.cssComputeLengths(es, f[2], false)
 	}
@@ -2042,7 +2057,18 @@ func (c *Context) cssResolvedOrigin(es *cssElemStyle, prop, computed string) str
 	}
 	if es.pseudo == "" && c.isRendered(es.n) {
 		w, h, ok := 0.0, 0.0, false
-		if b := c.lyBox(es.n); b != nil {
+		if es.n.Namespace == "svg" && !svgOutermost(es.n) && !inSVG {
+			ok = true // (perspective-origin: of no box)
+		} else if inSVG {
+			if p, _ := c.svgPart(es.n); p != nil {
+				w, h = p.Viewport()
+				if box := c.cssGet(es, "transform-box"); box == "fill-box" || box == "content-box" {
+					r := p.Box()
+					w, h = r.W, r.H
+				}
+				ok = true
+			}
+		} else if b := c.lyBox(es.n); b != nil {
 			if ok = true; !b.IsInline() || b.IsReplaced() {
 				r := b.BorderBox()
 				if prop == "transform-origin" && c.cssGet(es, "transform-box") == "content-box" {

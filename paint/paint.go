@@ -758,10 +758,10 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 			t, r, bt, l := bw[0]+b.Padding[0]*p.s, bw[1]+b.Padding[1]*p.s, bw[2]+b.Padding[2]*p.s, bw[3]+b.Padding[3]*p.s
 			rad := p.boxRadii(b.Style, bb.W, bb.H, allSides).shrink(t, r, bt, l)
 			area := o.inset(t, r, bt, l)
-			p.roundClipped(dst, p.boxRect(b, bb), area, rad, func(dst *image.RGBA) { p.replaced(dst, b) })
+			p.roundClipped(dst, p.boxRect(b, bb), area, rad, func(dst *image.RGBA) { p.replaced(dst, b, it.Frag) })
 			return
 		}
-		p.replaced(dst, b)
+		p.replaced(dst, b, it.Frag)
 	case layout.ItemMarker:
 		p.marker(dst, b)
 	}

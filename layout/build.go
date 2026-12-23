@@ -179,7 +179,8 @@ const formattingContain = ContainLayout | ContainPaint | ContainSizeQuery
 
 // newBox makes the box of element n; parent is the box it goes into.
 func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
-	if n.Namespace == "svg" && n.Data != "svg" {
+	drawn := n.Namespace == "svg" && n.Data != "svg"
+	if drawn && (parent == nil || parent.kind != kReplaced) {
 		return nil // SVG content outside an <svg> renders nothing
 	}
 	b := &Box{Node: n, Style: st, made: madeIn(parent)}
@@ -202,6 +203,8 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		disp = blockified(disp)
 	}
 	switch {
+	case drawn:
+		bd.drawnBox(b, st) // (foreign.go)
 	case isReplacedTag(n) || st.ContentImage != "":
 		b.kind = kReplaced
 		b.inlineLevel = disp.IsInlineLevel()
@@ -269,7 +272,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
 		b.kind == kBlock && isTag(n, "button") || // a button lays out its content on its own
 		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
-		wmRoot || b.fs == fsBox
+		wmRoot || b.fs == fsBox || drawn
 	if b.kind == kInline {
 		b.bfcRoot = false
 	}
@@ -342,9 +345,10 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 		old.made != madeIn(parent) || bd.reused[old] {
 		return nil
 	}
-	if old.fs == fsBox {
-		// a fieldset's box: made from its computed style (fieldset.go)
-		if old.fsSrc != cs || old.styleMod != modFieldset {
+	if old.fsSrc != nil {
+		// the box of a fieldset or in a drawing: made from its computed
+		// style (fieldset.go, foreign.go)
+		if old.fsSrc != cs || old.styleMod&^(modFieldset|modDrawn) != 0 {
 			return nil
 		}
 	} else if old.Style != cs || old.styleMod != 0 {
@@ -441,6 +445,9 @@ func blockified(d Display) Display {
 // fixes up the child list for b's formatting context.
 func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 	if b.kind == kReplaced || b.kind == kBreak {
+		if b.kind == kReplaced {
+			bd.fillDrawn(b, n)
+		}
 		return
 	}
 	if b.fs == fsBox {

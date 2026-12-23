@@ -303,9 +303,15 @@ func (cp *Compositor) inlineSVG(b *layout.Box, opt paint.Options, sc float64) (i
 	if kw <= 0 || kh <= 0 {
 		return nil, true
 	}
-	im := cp.cache.SVG(sv, kw, kh)
-	return &paint.SVG{W: sv.W, H: sv.H, Raster: func(w, h int) *image.RGBA {
-		if w == kw && h == kh {
+	ims := make([]*image.RGBA, len(sv.Over)+1)
+	for i := range ims {
+		if s := sv.Slice(i); !s.Blank() {
+			ims[i] = cp.cache.SVG(s, kw, kh)
+		}
+	}
+	return &paint.SVG{W: sv.W, H: sv.H, Over: sv.Over, Raster: func(slice, w, h int) *image.RGBA {
+		im := ims[slice]
+		if im == nil || w == kw && h == kh {
 			return im
 		}
 		scaled := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))

@@ -248,7 +248,7 @@ func (t *cssTextCollector) node(n, parent *html.Node) {
 		return
 	}
 	display := c.cssDisplay(n)
-	if display == "none" {
+	if display == "none" || n.Namespace == "svg" && !c.svgTextRendered(n) {
 		return
 	}
 	if n.Namespace == "" && n.Data == "br" {
@@ -493,8 +493,13 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 	if !c.isRendered(n) || isTag(n, "body", "html") {
 		return nil
 	}
-	pos := c.cssProp(n, "position")
-	if pos == "fixed" || c.inTopLayer(n) {
+	if c.inTopLayer(n) {
+		return nil
+	}
+	t := c.layoutTree()
+	static, fixed := c.cssProp(n, "position") == "static", c.cssProp(n, "position") == "fixed"
+	b := t.Box(n)
+	if b == nil || b.Style == nil {
 		return nil
 	}
 	zoom := c.zoomOf(n)
@@ -519,11 +524,13 @@ func (c *Context) cssOffsetParent(n *html.Node) *html.Node {
 		if c.cssDisplay(p) == "contents" {
 			continue
 		}
-		if c.cssProp(p, "position") != "static" || c.cssProp(p, "transform") != "none" ||
-			c.cssProp(p, "filter") != "none" || isTag(p, "body") {
+		if pb := t.Box(p); pb != nil && pb.Contains(fixed) {
 			return p
 		}
-		if pos == "static" && isTag(p, "td", "th", "table") {
+		if fixed {
+			continue
+		}
+		if isTag(p, "body") || static && isTag(p, "td", "th", "table") {
 			return p
 		}
 		if c.zoomOf(p) != zoom {

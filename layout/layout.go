@@ -19,6 +19,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -158,6 +159,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
+	lc.drawer, _ = s.(Drawer)
 	lc.anchorer, _ = s.(Anchorer)
 	r := t.Root
 	rc := cons{cbW: lc.vw, cbH: lc.vh, w: -1, h: -1}
@@ -202,7 +204,11 @@ func (t *Tree) UpdateScrollSizes() {
 func (t *Tree) scrollSizes() {
 	t.unsized = false
 	r := t.Root
-	lx, _, ow, oh := r.overflow()
+	var sp spill
+	lx, _, ow, oh := r.overflow(&sp)
+	for _, x := range sp { // of the initial containing block
+		lx, ow, oh = math.Min(lx, x.l), math.Max(ow, x.r), math.Max(oh, x.b)
+	}
 	// The viewport scrolls the root's scrollable area: the body's margins
 	// and the root's padding count.
 	pb := r.PaddingBox()
@@ -269,35 +275,65 @@ func (t *Tree) Boxes(n *html.Node) []*Box {
 // (getClientRects): one per line fragment for inline boxes. An inline box
 // split by block-level children (<a><div>…</div></a>) also has the boxes
 // that wrap those children, which span their container as in Chrome.
-func (t *Tree) Rects(n *html.Node) []Rect {
-	var out []Rect
+func (t *Tree) Rects(n *html.Node) []Rect { return t.rects(n, (*Box).Xform) }
+
+// rects is Rects with the transforms xform gives boxes.
+func (t *Tree) rects(n *html.Node, xform func(*Box) Xform) []Rect {
 	boxes := t.Boxes(n)
-	for _, b := range boxes {
-		out = append(out, b.Rects()...)
+	switch len(boxes) {
+	case 0:
+		return nil
+	case 1:
+		return boxes[0].rects(xform(boxes[0]))
 	}
-	if len(boxes) > 1 {
-		out = append(out, blockInInlineRects(boxes)...)
-	}
-	return out
+	return splitRects(boxes, xform)
 }
 
-// BoundingRect returns the union of a node's rectangles (zero if none).
+// OffsetRect returns the corner of the first of a node's rectangles in its
+// layout coordinates, without transforms, and the size of the union of
+// those with a width or height.
+func (t *Tree) OffsetRect(n *html.Node) (x, y, w, h float64) {
+	rs := t.rects(n, func(*Box) Xform { return Identity })
+	if len(rs) == 0 {
+		return 0, 0, 0, 0
+	}
+	var all Rect
+	for _, r := range rs {
+		switch {
+		case r.W == 0 && r.H == 0:
+		case all.W == 0 && all.H == 0:
+			all = r
+		default:
+			all = all.Union(r)
+		}
+	}
+	return rs[0].X, rs[0].Y, all.W, all.H
+}
+
+// BoundingRect returns the union of a node's rectangles that have an area,
+// else the first (zero if none).
 func (t *Tree) BoundingRect(n *html.Node) Rect {
 	var r Rect
+	empty := true
 	for i, x := range t.Rects(n) {
-		if i == 0 {
-			r = x
-		} else {
+		switch {
+		case x.W != 0 && x.H != 0 && empty:
+			r, empty = x, false
+		case x.W != 0 && x.H != 0:
 			r = r.Union(x)
+		case i == 0:
+			r = x
 		}
 	}
 	return r
 }
 
-// blockInInlineRects returns the rectangles of the block-level boxes
-// between the pieces of a split inline box, as wide as their container's
-// content box. The pieces sit in anonymous block boxes of that container.
-func blockInInlineRects(pieces []*Box) []Rect {
+// splitRects returns the rectangles of the pieces of a split inline box and
+// of the block-level boxes between them, those in a row together: as wide
+// as their container's content box. The pieces sit in anonymous block boxes
+// of that container. An empty one is where the block after it is, past their
+// margins, unless the container starts above these.
+func splitRects(pieces []*Box, xform func(*Box) Xform) []Rect {
 	within := func(x, a *Box) bool {
 		for ; x != nil; x = x.Parent {
 			if x == a {
@@ -306,50 +342,81 @@ func blockInInlineRects(pieces []*Box) []Rect {
 		}
 		return false
 	}
+	var out []Rect
 	cont := pieces[0].Parent
-	for ; cont != nil; cont = cont.Parent {
-		all := true
-		for _, p := range pieces[1:] {
-			if !within(p, cont) {
-				all = false
-				break
-			}
-		}
-		if all {
-			break
-		}
+	for cont != nil && slices.ContainsFunc(pieces, func(p *Box) bool { return !within(p, cont) }) {
+		cont = cont.Parent
 	}
 	if cont == nil {
-		return nil
+		for _, p := range pieces {
+			out = append(out, p.rects(xform(p))...)
+		}
+		return out
 	}
-	holds := func(ch *Box) bool {
+	cb, xf := cont.ContentBox(), xform(cont)
+	starts := cont.bfcRoot || cont.Border[Top]+cont.Padding[Top] > 0
+	for in, i := 0, 0; starts && i < len(cont.Children); i++ {
+		ch := cont.Children[i]
 		for _, p := range pieces {
 			if within(p, ch) {
-				return true
+				in++
 			}
 		}
-		return false
+		if (in == 0 || in == len(pieces) && !within(pieces[in-1], ch)) &&
+			ch.inFlow() && ch.Node != nil && ch.Node.Parent == cont.Node { // (not one that splits another inline)
+			starts = false // (then an anonymous block has the pieces)
+		}
 	}
-	first, last := -1, -1
-	for i, ch := range cont.Children {
-		if holds(ch) {
-			if first < 0 {
-				first = i
+	var row *Box // the first block of the row before
+	var end float64
+	var gap []Rect // of the pieces since, before xf
+	endRow := func() {
+		if row != nil {
+			y := row.BorderBox().Y
+			out = append(out, xf.Rect(Rect{cb.X, y, cb.W, end - y}))
+			row = nil
+		}
+	}
+	flush := func(next *Box) {
+		endRow()
+		for _, r := range gap {
+			if next != nil && r.W == 0 && r.H == 0 && !starts {
+				r.Y = next.BorderBox().Y
 			}
-			last = i
+			out = append(out, xf.Rect(r))
+		}
+		gap = nil
+	}
+	left := len(pieces)
+	for _, ch := range cont.Children {
+		held, bare := 0, true
+		for _, p := range pieces {
+			if within(p, ch) {
+				held++
+				rs := p.rects(Identity)
+				gap = append(gap, rs...)
+				bare = bare && !slices.ContainsFunc(rs, func(r Rect) bool { return r.W != 0 || r.H != 0 }) &&
+					!slices.ContainsFunc(p.Children, func(c *Box) bool { return !c.inFlow() })
+			}
+		}
+		switch {
+		case held > 0:
+			if left -= held; left == 0 {
+				flush(nil)
+				return out
+			}
+			if !bare {
+				endRow()
+			}
+		case left == len(pieces) || ch.IsInline() || !ch.inFlow():
+		case row != nil && row.Node != nil && ch.Node != nil && row.Node.Parent == ch.Node.Parent:
+			gap, end = nil, ch.BorderBox().Bottom()
+		default:
+			flush(ch)
+			row, end = ch, ch.BorderBox().Bottom()
 		}
 	}
-	var out []Rect
-	cb := cont.ContentBox()
-	xf := cont.Xform()
-	for i := first + 1; first >= 0 && i < last; i++ {
-		ch := cont.Children[i]
-		if ch.IsInline() || ch.isOutOfFlow() || ch.Style == nil || ch.Style.Float != FloatNone || holds(ch) {
-			continue
-		}
-		m := ch.MarginBox()
-		out = append(out, xf.Rect(Rect{cb.X, m.Y, cb.W, m.H}))
-	}
+	flush(nil)
 	return out
 }
 
@@ -360,6 +427,7 @@ type lctx struct {
 	sx, sy   float64 // the viewport's scroll position
 	sticky   bool    // the tree has sticky positioned boxes
 	scroller Scroller
+	drawer   Drawer
 	anchorer Anchorer
 	// the cell being measured whose content has percentages of the height
 	// it is to have (table.go)

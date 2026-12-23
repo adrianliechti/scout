@@ -147,6 +147,15 @@ func (b *Box) containsFixed() bool {
 
 func (b *Box) containsAbs() bool { return b.Style.isPositioned() || b.containsFixed() }
 
+// Contains reports whether b is the containing block of its absolutely
+// positioned descendants, or of its fixed positioned ones.
+func (b *Box) Contains(fixed bool) bool {
+	if fixed {
+		return b.containsFixed()
+	}
+	return b.containsAbs()
+}
+
 // Xform returns the accumulated transform of b and its ancestors: the
 // mapping from b's layout coordinates to the document.
 func (b *Box) Xform() Xform {

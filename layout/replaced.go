@@ -744,6 +744,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		ch = clampH(float64(len(b.Field.Lines)) * b.Field.LineHeight)
 	}
 	b.W, b.H = cw+bpH, ch+bpV
+	lc.layoutDrawn(b)
 	if !b.inlineLevel && c.w < 0 && c.cbW >= 0 && !c.shrink {
 		b.alignBlock(c.cbW-b.W-b.mH(), blockJustify(b))
 	}

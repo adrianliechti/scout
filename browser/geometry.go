@@ -44,13 +44,7 @@ func (c *Context) offsetRect(n *html.Node) (x, y, w, h float64) {
 		return 0, 0, 0, 0
 	}
 	t := c.layoutTree()
-	br := t.BoundingRect(n)
-	w, h = br.W, br.H
-	first := b.BorderBox()
-	if b.IsInline() && len(b.Frags) > 0 {
-		first = b.Frags[0].Rect
-	}
-	x, y = first.X, first.Y
+	x, y, w, h = t.OffsetRect(n)
 	// undo the scrolling of ancestor scroll containers up to the
 	// offsetParent: offsets do not change with scrolling
 	p := c.cssOffsetParent(n)

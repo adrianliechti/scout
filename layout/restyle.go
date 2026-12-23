@@ -26,6 +26,7 @@ const (
 	modLegacy                      // an item of a -webkit-box (legacyItemStyle)
 	modPrincipal                   // a root with its body's writing mode and direction (principalStyle)
 	modFieldset                    // a fieldset's box or its content box (fieldset.go)
+	modDrawn                       // what an <svg> shows in a box (foreign.go)
 )
 
 // contentsRootStyle is the style of a root element with display:
@@ -406,6 +407,12 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	}
 	if b.fs == fsBox {
 		st = derived(old, fieldsetStyle(base, b.inlineLevel))
+	}
+	if b.styleMod&modDrawn != 0 {
+		if base != b.fsSrc {
+			return false
+		}
+		st = old
 	}
 	if !r.check(old, st) {
 		return false

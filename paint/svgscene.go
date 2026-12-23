@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,9 @@ type svgNode struct {
 	// in a scene for hit tests
 	hit  uint8
 	text *svgTextLayout
+
+	foreign bool // a <foreignObject>, whose content others paint
+	over    bool // one of SVG.Over
 
 	// base is where the baseline of a line of glyphs starts: it goes on a
 	// whole pixel if it is level or upright
@@ -295,6 +299,21 @@ func (d *svgDecls) value(n *html.Node, name string) string {
 // scene returns the drawing at a viewport of w×h CSS px, in whose units its
 // root's matrix places it.
 func (s *SVG) scene(w, h float64) *svgNode {
+	if s.of != nil {
+		n := s.of.scene(w, h)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.built == nil || s.builtW != w || s.builtH != h {
+			s.of.mu.Lock()
+			defer s.of.mu.Unlock()
+			at := 0
+			if n = n.part(&at, s.slice); n == nil {
+				n = &svgNode{src: s.Root, m: svgIdentity}
+			}
+			s.built, s.builtW, s.builtH = n, w, h
+		}
+		return s.built
+	}
 	s.prepare()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -408,7 +427,7 @@ func (b *svgBuild) element(n *html.Node, st svgState, depth int) *svgNode {
 	switch n.Data {
 	case "g", "a", "switch", "svg", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "text":
 	case "foreignObject":
-		if !b.measure {
+		if !b.measure && !b.s.Foreign || b.used > 0 || b.clipping {
 			return nil
 		}
 	default:
@@ -431,7 +450,7 @@ func (b *svgBuild) element(n *html.Node, st svgState, depth int) *svgNode {
 		out.kids = b.children(n, st, depth+1)
 	case "switch":
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if c.Type == html.ElementNode && svgPasses(c) && c.Data != "foreignObject" {
+			if c.Type == html.ElementNode && svgPasses(c) && (c.Data != "foreignObject" || b.s.Foreign) {
 				if k := b.element(c, st, depth+1); k != nil {
 					out.kids = []*svgNode{k}
 				}
@@ -459,6 +478,7 @@ func (b *svgBuild) element(n *html.Node, st svgState, depth int) *svgNode {
 		}
 	case "foreignObject":
 		b.rect(out, n, d, &st)
+		out.foreign, out.over = true, slices.Contains(b.s.Over, n)
 	case "text":
 		if !b.text(out, n, st) {
 			return nil
@@ -1135,18 +1155,19 @@ func (b *svgBuild) effects(out *svgNode, n *html.Node, d *svgDecls, st *svgState
 		}
 		return
 	}
-	if b.hits {
-		if v := d.get("clip-path"); v != "" && v != "none" {
-			if c := b.clipPath(n, v); c != nil {
-				out.fx = &svgFX{clip: c}
-			}
-		}
-		return
-	}
 	if v := d.get("opacity"); v != "" {
 		if o, ok := svgNumber(v); ok && o < 1 {
 			fx.opacity, some = max(0, o), true
 		}
+	}
+	if b.hits { // (the opacity is for Foreigns)
+		if v := d.get("clip-path"); v != "" && v != "none" {
+			fx.clip = b.clipPath(n, v)
+		}
+		if some || fx.clip != nil {
+			out.fx = &fx
+		}
+		return
 	}
 	if v := d.get("mix-blend-mode"); v != "" && v != "normal" {
 		fx.blend, some = layout.ParseBlendMode(strings.ToLower(v)), true
@@ -1285,18 +1306,15 @@ func (b *svgBuild) transform(out *svgNode, n *html.Node, d *svgDecls) svgMatrix 
 	if n.Data == "linearGradient" || n.Data == "radialGradient" {
 		name = "gradientTransform"
 	}
-	v := svgAttr(n, name)
-	if b.s.Look == nil {
-		if s := d.get("transform"); s == "none" {
-			v = ""
-		} else if s != "" {
-			v = s
-		}
+	m := svgIdentity
+	if s := d.get("transform"); b.s.Look == nil && s != "" {
+		m = cssTransform(s)
+	} else {
+		m = parseTransform(svgAttr(n, name))
 	}
-	if v == "" {
-		return svgIdentity
+	if m == svgIdentity {
+		return m
 	}
-	m := parseTransform(v)
 	if origin == "" {
 		origin = svgAttr(n, "transform-origin")
 	}

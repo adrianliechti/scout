@@ -1,0 +1,6 @@
+(() => { const r = v => Math.round(v * 10) / 10, out = [], R = q => q ? [q.x, q.y, q.width, q.height].map(r).join(' ') : 'none';
+for (const e of document.querySelectorAll('body [id]')) { let bb = ''; if (e.getBBox) { try { bb = ' | ' + R(e.getBBox()); } catch (x) { bb = ' | ' + x.name; } } const s = getComputedStyle(e); out.push(e.id.padEnd(5) + R(e.getBoundingClientRect()) + ' ' + e.getClientRects().length + bb + (e.offsetWidth === undefined ? '' : ` | off ${e.offsetLeft} ${e.offsetTop} ${e.offsetWidth} ${e.offsetHeight} ${e.offsetParent && (e.offsetParent.id || e.offsetParent.localName)}`) + ' | ' + s.width + ' ' + s.height + ' ' + s.display + ' ' + s.fontSize + ' ' + s.color + ' ' + e.scrollWidth + 'x' + e.scrollHeight + ' ' + e.clientWidth); }
+for (let y = 14; y < 560; y += 9) { let l = ''; for (let x = 12.5; x < 440; x += 9) { const e = document.elementFromPoint(x, y); l += (e ? e.id || e.localName : '-') + ' '; } out.push(y + ' ' + l.replace(/(\S+ )\1+/g, (m, a) => a.trim() + '*' + m.length / a.length + ' ')); }
+out.push(JSON.stringify(s1.innerHTML.length), JSON.stringify(document.body.innerText), document.documentElement.scrollHeight);
+const c = document.createRange(); c.selectNodeContents(sp); out.push(R(c.getBoundingClientRect()));
+return out.join('\n'); })()

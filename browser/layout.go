@@ -34,8 +34,9 @@ type layoutState struct {
 
 // lyState is a document's layout inputs and caches beyond the DOM and CSS.
 type lyState struct {
-	busy  busyBars // the progress bars that move
-	epoch int      // bumped when an input changes (scroll offsets, image sizes)
+	busy  busyBars            // the progress bars that move
+	drawn map[*html.Node]bool // the inline <svg>s that show HTML (svg_foreign.go)
+	epoch int                 // bumped when an input changes (scroll offsets, image sizes)
 	// styled is bumped when styles may have changed while the cascade's
 	// inputs did not: effects at another frame, a style-only mutation
 	// (lyAttrOnly). The layout is updated then (lyUpdate).
@@ -317,8 +318,8 @@ func (c *Context) clientRects(n *html.Node) []rect {
 	}
 	t := c.layoutTree()
 	var out []rect
-	for _, b := range t.Boxes(n) {
-		for _, r := range b.Rects() {
+	if b := t.Box(n); b != nil {
+		for _, r := range t.Rects(n) {
 			out = append(out, c.toViewport(b, r))
 		}
 	}
@@ -399,13 +400,13 @@ func (c *Context) hitTestAll(x, y float64, first bool) []*html.Node {
 	sx, sy := c.windowScroll()
 	var out []*html.Node
 	seen := map[*html.Node]bool{}
-	for _, b := range t.HitTestAll(x, y, sx, sy) {
-		n := c.hitElement(b)
+	for _, h := range t.HitTestAll(x, y, sx, sy) {
+		n := c.hitElement(h.Box)
 		if n == nil || seen[n] {
 			continue
 		}
-		if n.Namespace == "svg" && n.Data == "svg" {
-			for _, e := range c.svgHits(n, x, y, first) {
+		if h.Part >= 0 {
+			for _, e := range c.svgHits(h.Box, x, y, h.Part, first) {
 				if !seen[e] && !c.isInert(e) {
 					seen[e] = true
 					out = append(out, e)
@@ -414,6 +415,7 @@ func (c *Context) hitTestAll(x, y float64, first bool) []*html.Node {
 			if first && len(out) > 0 {
 				return out
 			}
+			continue
 		}
 		seen[n] = true
 		out = append(out, n)

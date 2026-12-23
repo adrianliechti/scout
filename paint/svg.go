@@ -61,10 +61,16 @@ type SVG struct {
 	// pattern, clip path, mask or marker in what isn't displayed doesn't
 	// work. nil: all are.
 	Laid func(n *html.Node) bool
-	// Raster, if not nil, renders the image in place of Root and the
-	// callbacks: it returns renderings made before, for painters that run
-	// while the page changes the document and its styles.
-	Raster func(w, h int) *image.RGBA
+	// Foreign says that the content of <foreignObject>s is shown by others:
+	// a <switch> may choose one. Over are those that something that follows
+	// is painted over, in tree order (Slice).
+	Foreign bool
+	Over    []*html.Node
+	// Raster, if not nil, renders a slice of the image (0 if it has only
+	// one) in place of Root and the callbacks: it returns renderings made
+	// before, for painters that run while the page changes the document and
+	// its styles.
+	Raster func(slice, w, h int) *image.RGBA
 	// Sig, if not 0, signs all that the image paints, with what the
 	// callbacks answer: a Cache keeps the renderings of SVGs with the same
 	// Sig as those of one. SigOf holds what Sig is made of, if that is
@@ -87,13 +93,17 @@ type SVG struct {
 	parts          map[*html.Node]*SVGPart // at a viewport of partsW×partsH
 	partsW, partsH float64
 	hits           bool // built is for hit tests
+
+	slices []*SVG // (Slice)
+	of     *SVG   // the SVG it is a slice of
+	slice  int
 }
 
 // Locked returns an SVG of the same document whose callbacks hold mu, for
 // painters that render it, or other images of its page, at once: the
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
-	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
+	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
 	if f := s.Props; f != nil {
 		l.Props = func(n *html.Node, g func(name, value string)) {
 			mu.Lock()
@@ -295,15 +305,19 @@ func (s *SVG) RenderAt(w, h int, cssW, cssH float64) *image.RGBA {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
 	if s.Raster != nil {
-		return s.Raster(w, h)
+		return s.Raster(s.slice, w, h)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	if s.Root == nil || !(cssW > 0) || !(cssH > 0) {
 		return img
 	}
 	n := s.scene(cssW, cssH)
-	s.mu.Lock() // (the scene notes boxes as it paints)
-	defer s.mu.Unlock()
+	of := s
+	if s.of != nil {
+		of = s.of
+	}
+	of.mu.Lock() // (the scene notes boxes as it paints)
+	defer of.mu.Unlock()
 	if s.back.A > 0 {
 		draw.Draw(img, img.Rect, image.NewUniform(s.back), image.Point{}, draw.Src)
 	}
@@ -332,46 +346,137 @@ func (m svgMatrix) apply(x, y float64) (float64, float64) {
 
 func (m svgMatrix) scale() float64 { return math.Sqrt(math.Abs(m[0]*m[3] - m[1]*m[2])) }
 
-// parseTransform parses an SVG transform list.
+// parseTransform parses an SVG transform list: the identity if it isn't
+// valid.
 func parseTransform(t string) svgMatrix {
-	m := svgIdentity
-	for t = strings.TrimSpace(t); t != ""; t = strings.TrimSpace(t) {
-		open := strings.IndexByte(t, '(')
-		cl := strings.IndexByte(t, ')')
-		if open < 0 || cl < open {
-			break
+	m, _ := ParseSVGTransform(t)
+	return m
+}
+
+// ParseSVGTransform returns the matrix (a, b, c, d, e, f) of an SVG
+// transform list, the identity and false if it isn't valid.
+func ParseSVGTransform(t string) (m [6]float64, ok bool) {
+	const spaces = " \t\n\r\f"
+	out := svgIdentity
+	for t = strings.Trim(t, spaces); t != ""; {
+		name, rest, _ := strings.Cut(t, "(")
+		list, rest, closed := strings.Cut(rest, ")")
+		args, valid := svgNumberList(list)
+		if !closed || !valid {
+			return svgIdentity, false
 		}
-		name := strings.TrimSpace(strings.Trim(t[:open], ", "))
-		args := svgNumbers(t[open+1 : cl])
-		t = t[cl+1:]
+		n := len(args)
 		arg := func(i int, def float64) float64 {
-			if i < len(args) {
+			if i < n {
 				return args[i]
 			}
 			return def
 		}
-		switch name {
-		case "matrix":
-			if len(args) == 6 {
-				m = m.mul(svgMatrix{args[0], args[1], args[2], args[3], args[4], args[5]})
-			}
-		case "translate":
-			m = m.mul(svgMatrix{1, 0, 0, 1, arg(0, 0), arg(1, 0)})
-		case "scale":
-			sx := arg(0, 1)
-			m = m.mul(svgMatrix{sx, 0, 0, arg(1, sx), 0, 0})
-		case "rotate":
-			a := arg(0, 0) * math.Pi / 180
+		switch name = strings.TrimRight(name, spaces); {
+		case name == "matrix" && n == 6:
+			out = out.mul(svgMatrix(args))
+		case name == "translate" && (n == 1 || n == 2):
+			out = out.mul(svgMatrix{1, 0, 0, 1, args[0], arg(1, 0)})
+		case name == "scale" && (n == 1 || n == 2):
+			out = out.mul(svgMatrix{args[0], 0, 0, arg(1, args[0]), 0, 0})
+		case name == "rotate" && (n == 1 || n == 3):
+			s, c := math.Sincos(args[0] * math.Pi / 180)
 			cx, cy := arg(1, 0), arg(2, 0)
-			c, s := math.Cos(a), math.Sin(a)
-			m = m.mul(svgMatrix{1, 0, 0, 1, cx, cy}).mul(svgMatrix{c, s, -s, c, 0, 0}).mul(svgMatrix{1, 0, 0, 1, -cx, -cy})
-		case "skewX":
-			m = m.mul(svgMatrix{1, 0, math.Tan(arg(0, 0) * math.Pi / 180), 1, 0, 0})
-		case "skewY":
-			m = m.mul(svgMatrix{1, math.Tan(arg(0, 0) * math.Pi / 180), 0, 1, 0, 0})
+			out = out.mul(svgMatrix{1, 0, 0, 1, cx, cy}).mul(svgMatrix{c, s, -s, c, 0, 0}).mul(svgMatrix{1, 0, 0, 1, -cx, -cy})
+		case name == "skewX" && n == 1:
+			out = out.mul(svgMatrix{1, 0, math.Tan(args[0] * math.Pi / 180), 1, 0, 0})
+		case name == "skewY" && n == 1:
+			out = out.mul(svgMatrix{1, math.Tan(args[0] * math.Pi / 180), 0, 1, 0, 0})
+		default:
+			return svgIdentity, false
+		}
+		t = strings.TrimLeft(rest, spaces)
+		if next, comma := strings.CutPrefix(t, ","); comma {
+			if t = strings.TrimLeft(next, spaces); t == "" {
+				return svgIdentity, false
+			}
 		}
 	}
+	return out, true
+}
+
+// cssAngle returns an angle in degrees, without its unit; other values as
+// they are.
+func cssAngle(a string) string {
+	units := [...]struct {
+		name string
+		deg  float64
+	}{{"deg", 1}, {"turn", 360}, {"grad", .9}, {"rad", 180 / math.Pi}}
+	for _, u := range units {
+		if v, ok := strings.CutSuffix(a, u.name); ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil {
+				return strconv.FormatFloat(f*u.deg, 'g', -1, 64)
+			}
+		}
+	}
+	return a
+}
+
+// cssTransform parses the transform property of an SVG file's own style
+// sheet: 2D functions, with lengths in px.
+func cssTransform(t string) svgMatrix {
+	m := svgIdentity
+	for t = strings.TrimSpace(t); t != ""; t = strings.TrimSpace(t) {
+		name, rest, ok := strings.Cut(t, "(")
+		list, rest, closed := strings.Cut(rest, ")")
+		if !ok || !closed {
+			return svgIdentity // (none)
+		}
+		t = rest
+		args := strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' })
+		for i, a := range args {
+			args[i] = cssAngle(strings.TrimSuffix(a, "px"))
+		}
+		name = strings.ToLower(name)
+		switch arg := strings.Join(args, " "); name {
+		case "translatex":
+			name, list = "translate", arg
+		case "translatey":
+			name, list = "translate", "0 "+arg
+		case "scalex":
+			name, list = "scale", arg+" 1"
+		case "scaley":
+			name, list = "scale", "1 "+arg
+		case "rotatez":
+			name, list = "rotate", arg
+		case "skewx":
+			name, list = "skewX", arg
+		case "skewy":
+			name, list = "skewY", arg
+		default:
+			list = arg
+		}
+		f, ok := ParseSVGTransform(name + "(" + list + ")")
+		if !ok {
+			return svgIdentity
+		}
+		m = m.mul(f)
+	}
 	return m
+}
+
+// svgNumberList parses numbers with white space, a comma or nothing between
+// them, false if there is something else.
+func svgNumberList(s string) (out []float64, ok bool) {
+	const spaces = " \t\n\r\f"
+	for s = strings.Trim(s, spaces); s != ""; {
+		end := numberEnd(s, 0)
+		f, err := strconv.ParseFloat(s[:end], 64)
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, f)
+		s = strings.TrimLeft(s[end:], spaces)
+		if next, comma := strings.CutPrefix(s, ","); comma && next != "" {
+			s = strings.TrimLeft(next, spaces)
+		}
+	}
+	return out, true
 }
 
 func svgAttr(n *html.Node, key string) string {

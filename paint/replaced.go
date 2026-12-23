@@ -28,8 +28,9 @@ func attr(n *html.Node, name string) (string, bool) {
 	return "", false
 }
 
-// replaced paints the content of a replaced element.
-func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
+// replaced paints the content of a replaced element, a slice of it if it is
+// a drawing with HTML.
+func (p *painter) replaced(dst *image.RGBA, b *layout.Box, slice int) {
 	// Generated images inside ::before and ::after have no DOM node.
 	n := b.Node
 	cb := b.ContentBox()
@@ -50,6 +51,15 @@ func (p *painter) replaced(dst *image.RGBA, b *layout.Box) {
 	case n != nil && p.opt.Image != nil:
 		img = p.opt.Image(n)
 		still = n.Namespace == "" && n.Data == "img"
+	}
+	if sv, ok := img.(*SVG); ok && len(b.Children) > 0 {
+		if slice > len(sv.Over) {
+			return
+		}
+		if sv = sv.Slice(slice); sv.Blank() {
+			return
+		}
+		img = sv
 	}
 	if img != nil && !img.Bounds().Empty() {
 		p.drawFitted(dst, img, cr, b.Style, still)
@@ -124,7 +134,11 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 		return
 	}
 	if sv, ok := img.(*SVG); ok {
-		img = p.svgImage(sv, dr.Dx(), dr.Dy(), still)
+		im := p.svgImage(sv, dr.Dx(), dr.Dy(), still)
+		if im == nil {
+			return // (a blank slice)
+		}
+		img = im
 	}
 	sb := img.Bounds()
 	var opts *draw.Options

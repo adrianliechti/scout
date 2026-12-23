@@ -23,7 +23,7 @@ type svgDrawing struct {
 // svgRoot returns the outermost <svg> an SVG element is in, or the
 // outermost element of its tree if that is none.
 func svgRoot(n *html.Node) *html.Node {
-	for p := n.Parent; p != nil && p.Type == html.ElementNode && p.Namespace == "svg"; p = p.Parent {
+	for p := n.Parent; p != nil && p.Type == html.ElementNode && p.Namespace == "svg" && !svgOutermost(n); p = p.Parent {
 		n = p
 	}
 	return n
@@ -83,9 +83,10 @@ func (c *Context) svgBox(n *html.Node) (r rect, ok bool) {
 	return rect{b.X, b.Y, b.W, b.H}, true
 }
 
-// svgHits returns the elements of an inline <svg> at a viewport point,
-// topmost first, or only that.
-func (c *Context) svgHits(root *html.Node, x, y float64, first bool) []*html.Node {
+// svgHits returns the elements of a part of the drawing of an inline <svg>
+// at a viewport point, topmost first, or only that.
+func (c *Context) svgHits(b *layout.Box, x, y float64, part int, first bool) []*html.Node {
+	root := b.Node
 	d := c.svgDrawingOf(root)
 	if d == nil {
 		return nil
@@ -96,8 +97,9 @@ func (c *Context) svgHits(root *html.Node, x, y float64, first bool) []*html.Nod
 		}
 		if d.hits == nil {
 			d.hits = c.svgImage(root, d.w, d.h)
+			d.hits.Over = b.Over()
 		}
-		return d.hits.HitTest(x, y, d.w, d.h, first)
+		return d.hits.Slice(part).HitTest(x, y, d.w, d.h, first)
 	}
 	return nil
 }

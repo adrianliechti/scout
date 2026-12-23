@@ -1,0 +1,20 @@
+a inline hidden 100px 100px none 8 8 100 100 1 true 
+b none visible auto auto none 0 0 0 0 0 true 
+c inline visible 10px 10px none 0 0 0 0 0 true 
+d inline visible 10px 10px none 8 8 10 10 1 true 
+e block visible 10px 10px none 8 8 10 10 1 true 
+f inline visible 10px 10px none 8 8 10 10 1 true 
+g none visible auto auto none 0 0 0 0 0 true 
+h inline visible 10px 10px none 0 0 0 0 0 true 
+i none visible auto auto none 0 0 0 0 0 false 
+j inline visible 10px 10px none 0 0 0 0 0 false 
+k none visible auto auto none 0 0 0 0 0 false 
+l block visible auto auto none 8 14 9.4 17 1 true 
+m none visible auto auto none 0 0 0 0 0 false 
+q inline scroll 10px 10px none 8 8 10 10 1 true 
+r none visible 10px 10px none 0 0 0 0 0 false 
+n none hidden 20px 20px none 0 0 0 0 0 false 
+o inline visible 20px 20px none 108 88 20 20 1 true 
+p block hidden 20px 20px matrix(0.939693, 0.34202, -0.34202, 0.939693, 0, 0) 5.2 109.2 25.6 25.6 1 true 
+s inline hidden 300px 150px none 8 132 300 150 1 true 
+t block visible auto auto none 0 0 0 0 0 true "ll\ndd\nsy\ns1\ncl"

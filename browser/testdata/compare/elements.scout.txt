@@ -63,8 +63,6 @@
 233	<math display=block><mi>x math {  }
 234	<math><mi>x mi {  }
 235	<math><mfrac><mi>x</mi><mi>y mfrac {  }
-236	<svg><text>a text { text-wrap-mode:nowrap }
-238	<svg><foreignObject> foreignObject { overflow-block:hidden; overflow-inline:hidden; overflow-x:hidden; overflow-y:hidden }
 240	<svg><a href=x> a {  }
 243	<svg><linearGradient> linearGradient::marker { display:inline-block; text-wrap-mode:nowrap; white-space-collapse:preserve }
 250	<div align=center> ::marker { display:inline-block; font-variant:tabular-nums; font-variant-numeric:tabular-nums; text-align:-webkit-center; text-wrap-mode:nowrap; unicode-bidi:isolate; white-space-collapse:preserve; font: }

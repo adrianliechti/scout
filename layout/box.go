@@ -97,9 +97,11 @@ type Box struct {
 	styleOf *html.Node
 	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
 	// fieldset box's computed style, which its style was made from
-	fs    uint8
-	clip  int32 // its index in plBuilder.clips
-	col   int32 // a cell's column in its table (table.go)
+	fs   uint8
+	clip int32 // its index in plBuilder.clips
+	// col is a cell's column in its table (table.go), and 1 for what is
+	// under something else of a drawing (foreign.go)
+	col   int32
 	fsSrc *Style
 
 	// Used box model values.
@@ -355,8 +357,9 @@ func (b *Box) MarginBox() Rect {
 }
 
 // Rects returns the box's border boxes: one per fragment for inline boxes.
-func (b *Box) Rects() []Rect {
-	xf := b.Xform()
+func (b *Box) Rects() []Rect { return b.rects(b.Xform()) }
+
+func (b *Box) rects(xf Xform) []Rect {
 	if b.IsInline() {
 		out := make([]Rect, 0, len(b.Frags))
 		for _, f := range b.Frags {

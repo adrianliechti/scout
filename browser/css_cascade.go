@@ -796,6 +796,7 @@ func defaultUAScope() *cssScope {
 // svg.css, the parts scout's layout uses). An inline <svg> clips: as a
 // flex or grid item its automatic minimum size is 0.
 const cssSVGUA = `svg:not(:root), symbol, image, marker, pattern, foreignObject { overflow: hidden; }
+text, foreignObject { display: block; }
 svg:not(:root) { overflow-clip-margin: content-box; }
 text { white-space: nowrap; }
 :focus-visible { outline: auto 5px -webkit-focus-ring-color; }

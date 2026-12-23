@@ -1,0 +1,1 @@
+(() => [...document.querySelectorAll('[id]')].map(e => { const p = e.offsetParent; return e.id + ' ' + [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, p && (p.id || p.localName), e.clientWidth, e.clientHeight, e.scrollWidth, e.scrollHeight].join(' '); }).join('\n'))()

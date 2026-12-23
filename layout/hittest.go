@@ -132,8 +132,11 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 		return
 	}
 	cc := c
-	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() && b.kind != kReplaced {
+	if cx, cy := b.Style.clipsAxes(); (cx || cy) && !b.IsInline() {
 		r := b.clipArea()
+		if b.kind == kReplaced {
+			r = b.ContentBox()
+		}
 		if !cx {
 			r.X, r.W = -1e9, 2e9
 		}
@@ -261,6 +264,9 @@ func (pb *plBuilder) stackingContext(b *Box) {
 		var layers []*Box
 		var collect func(p *Box)
 		collect = func(p *Box) {
+			if p.kind == kReplaced {
+				return // (what is in a drawing paints with it)
+			}
 			for _, ch := range p.Children {
 				if isLayer(ch) {
 					layers = append(layers, ch)
@@ -340,7 +346,7 @@ func (pb *plBuilder) emitBox(b *Box) {
 	}
 	pb.box(b)
 	if b.kind == kReplaced {
-		pb.emit(ItemReplaced, b, 0)
+		pb.replaced(b)
 	}
 	if b.Marker != nil {
 		pb.emit(ItemMarker, b, 0)
@@ -363,9 +369,6 @@ func (pb *plBuilder) blocks(p *Box) {
 		pb.box(ch)
 		if ch.outlined() {
 			pb.outlined = append(pb.outlined, ch)
-		}
-		if ch.kind == kReplaced {
-			pb.emit(ItemReplaced, ch, 0)
 		}
 		if ch.Marker != nil {
 			pb.emit(ItemMarker, ch, 0)
@@ -426,6 +429,10 @@ func (pb *plBuilder) inlines(p *Box) {
 		}
 		if ch.inlineLevel {
 			pb.stackingContext(ch) // atomic inline
+			continue
+		}
+		if ch.kind == kReplaced {
+			pb.replaced(ch)
 			continue
 		}
 		pb.inlines(ch)
@@ -503,7 +510,7 @@ func (it *DisplayItem) Rect() Rect {
 
 // HitTest returns the topmost box at a point in viewport coordinates, the
 // viewport scrolled by (sx, sy): the deepest box in paint order whose
-// border box (or line fragment) contains it. Text runs are returned as
+// border box (or line fragment) the pixel there touches. Text runs are returned as
 // such; their element is their parent. nil: nothing (outside the
 // document).
 func (t *Tree) HitTest(x, y, sx, sy float64) *Box {
@@ -511,27 +518,71 @@ func (t *Tree) HitTest(x, y, sx, sy float64) *Box {
 	if len(hits) == 0 {
 		return nil
 	}
-	return hits[0]
+	return hits[0].Box
 }
 
-// HitTestAll returns all boxes at a point, topmost first.
-func (t *Tree) HitTestAll(x, y, sx, sy float64) []*Box {
+// Hit is a box at a point, or the part of the drawing of an <svg> whose box
+// is there.
+type Hit struct {
+	Box *Box
+	// Part is -1 for the box, else the number of the part (Box.Over).
+	Part int
+}
+
+// HitTestAll returns all boxes at a point, topmost first, each <svg>'s after
+// the parts of its drawing.
+func (t *Tree) HitTestAll(x, y, sx, sy float64) []Hit {
 	return t.hitTest(x, y, sx, sy, false)
 }
 
-func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []*Box {
+// pixelIn reports whether the pixel with its top left corner at a point
+// touches r: what Chrome tests boxes with, so that one from 20.5 is under
+// the mouse at 20.
+func pixelIn(r Rect, x, y float64) bool {
+	return x+1 > r.X && x < r.X+r.W && y+1 > r.Y && y < r.Y+r.H
+}
+
+// pixelIn is pixelIn for a rectangle that m transforms. Two parallelograms
+// touch if they do along the axes of both.
+func (m Xform) pixelIn(r Rect, x, y float64) bool {
+	if m.IsIdentity() {
+		return pixelIn(r, x, y)
+	}
+	if !pixelIn(m.Rect(r), x, y) {
+		return false
+	}
+	if m.B == 0 && m.C == 0 {
+		return true
+	}
+	in, ok := m.Invert()
+	if !ok {
+		return false
+	}
+	q := in.Rect(Rect{x, y, 1, 1})
+	return q.X+q.W > r.X && q.X < r.X+r.W && q.Y+q.H > r.Y && q.Y < r.Y+r.H
+}
+
+func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 	if math.IsNaN(x) || math.IsNaN(y) {
 		return nil
 	}
+	x, y = math.Floor(x*64)/64, math.Floor(y*64)/64 // (as precise as boxes)
 	items := t.DisplayList()
-	var out []*Box
+	var out []Hit
 	seen := map[*Box]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		it := &items[i]
-		if it.Kind == ItemPushOpacity || it.Kind == ItemPopOpacity || it.Kind == ItemMarker || it.Kind == ItemReplaced || it.Kind == ItemTableBorders || it.Kind == ItemOutline {
-			continue
-		}
 		b := it.Box
+		part := -1
+		switch it.Kind {
+		case ItemPushOpacity, ItemPopOpacity, ItemMarker, ItemTableBorders, ItemOutline:
+			continue
+		case ItemReplaced:
+			if first || b.Node == nil || b.Node.Namespace != "svg" {
+				continue
+			}
+			part = it.Frag
+		}
 		if !b.Style.PointerEvents || b.Style.Visibility != Visible {
 			continue
 		}
@@ -539,27 +590,20 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []*Box {
 		if !b.fixed {
 			px, py = x+sx, y+sy
 		}
-		if it.Clipped && !it.Clip.Contains(px, py) {
+		if it.Clipped && !pixelIn(it.Clip, px, py) {
 			continue
-		}
-		if !it.Xform.IsIdentity() {
-			var ok bool
-			if px, py, ok = it.Xform.Inverse(px, py); !ok {
-				continue
-			}
 		}
 		r := it.Rect()
-		if r.W <= 0 && r.H <= 0 {
+		if r.W <= 0 && r.H <= 0 || !it.Xform.pixelIn(r, px, py) {
 			continue
 		}
-		if !(px >= r.X && px < r.X+r.W && py >= r.Y && py < r.Y+r.H) {
-			continue
+		if part < 0 {
+			if seen[b] {
+				continue
+			}
+			seen[b] = true
 		}
-		if seen[b] {
-			continue
-		}
-		seen[b] = true
-		out = append(out, b)
+		out = append(out, Hit{b, part})
 		if first {
 			return out
 		}

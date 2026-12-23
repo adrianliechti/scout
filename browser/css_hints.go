@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/paint"
 )
 
 // Presentational hints (HTML §15, "Rendering"): attributes such as
@@ -49,21 +50,21 @@ func (c *Context) cssHintBlock(n *html.Node) *cssDeclBlock {
 
 // svgPresentationAttrs are the SVG presentation attributes the cascade
 // takes, each setting the property of its name (SVG 2 §6.6), and whether
-// a number alone is a length in px there. The geometry properties (x, r,
-// d...), transform, display and overflow are left to the SVG renderer.
+// a number alone is a length in px there. The transform of an element in a
+// drawing is left to the SVG renderer.
 var svgPresentationAttrs = map[string]bool{
 	"alignment-baseline": false, "baseline-shift": true, "clip-path": false, "clip-rule": false,
 	"color": false, "color-interpolation": false, "color-interpolation-filters": false, "color-rendering": false,
-	"cursor": false, "direction": false, "dominant-baseline": false, "fill": false, "fill-opacity": false,
+	"cursor": false, "direction": false, "display": false, "dominant-baseline": false, "fill": false, "fill-opacity": false,
 	"fill-rule": false, "filter": false, "flood-color": false, "flood-opacity": false, "font-family": false,
 	"font-size": true, "font-size-adjust": false, "font-stretch": false, "font-style": false, "font-variant": false,
 	"font-weight": false, "image-rendering": false, "letter-spacing": true, "lighting-color": false,
 	"marker-end": false, "marker-mid": false, "marker-start": false, "mask": false, "mask-type": false,
-	"opacity": false, "paint-order": false, "pointer-events": false, "shape-rendering": false,
+	"opacity": false, "overflow": false, "paint-order": false, "pointer-events": false, "shape-rendering": false,
 	"stop-color": false, "stop-opacity": false, "stroke": false, "stroke-dasharray": false,
 	"stroke-dashoffset": true, "stroke-linecap": false, "stroke-linejoin": false, "stroke-miterlimit": false,
 	"stroke-opacity": false, "stroke-width": true, "text-anchor": false, "text-decoration": false,
-	"text-rendering": false, "unicode-bidi": false, "vector-effect": false, "visibility": false,
+	"text-rendering": false, "transform-origin": false, "unicode-bidi": false, "vector-effect": false, "visibility": false,
 	"word-spacing": true, "writing-mode": false,
 }
 
@@ -79,6 +80,30 @@ var svgGeometryAttrs = map[string]map[string]bool{
 	"foreignObject": {"x": true, "y": true, "width": true, "height": true},
 	"svg":           {"x": true, "y": true},
 	"use":           {"x": true, "y": true},
+}
+
+// svgStyleAttr tells whether an attribute of an SVG element can decide its
+// style by itself: a presentation attribute, or one pseudo-classes read.
+func svgStyleAttr(n *html.Node, name string) bool {
+	switch name {
+	case "transform", "width", "height":
+		if svgOutermost(n) {
+			return true
+		}
+	case "href", "xlink:href":
+		return n.Data == "a" // (:link)
+	case "lang", "xml:lang", "dir":
+		return true
+	}
+	_, ok := svgPresentationAttrs[name]
+	return ok || svgGeometryAttrs[n.Data][name]
+}
+
+// svgOutermost tells whether n is an <svg> with a box, not one in the
+// drawing of another.
+func svgOutermost(n *html.Node) bool {
+	return n.Data == "svg" && n.Namespace == "svg" &&
+		(n.Parent == nil || n.Parent.Namespace != "svg" || n.Parent.Data == "foreignObject")
 }
 
 // svgLengthUnits are the units of an SVG length attribute.
@@ -105,11 +130,48 @@ func cssSVGLength(prop, v string) string {
 	return strconv.FormatFloat(f, 'f', -1, 64) + unit
 }
 
+// svgTransformCSS returns the CSS transform a transform attribute stands
+// for, ok false if it isn't valid or empty.
+func svgTransformCSS(v string) (css string, ok bool) {
+	m, ok := paint.ParseSVGTransform(v)
+	if !ok || strings.TrimSpace(v) == "" {
+		return "", false
+	}
+	var sb strings.Builder
+	sb.WriteString("matrix(")
+	for i, f := range m {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(strconv.FormatFloat(f, 'f', -1, 64))
+	}
+	sb.WriteByte(')')
+	return sb.String(), true
+}
+
+// svgTransformText returns the transform of an element in a drawing whose
+// style sets none: that of its attribute, which only the SVG renderer
+// takes (the cascade doesn't, so that shapes can share their styles).
+func (c *Context) svgTransformText(es *cssElemStyle, computed string) string {
+	v, ok := getAttr(es.n, "transform")
+	if !ok || svgOutermost(es.n) {
+		return computed
+	}
+	if _, _, _, set := c.cssDeclFor(es, "transform"); set {
+		return computed // (none, by a rule)
+	}
+	if css, ok := svgTransformCSS(v); ok {
+		return css
+	}
+	return computed
+}
+
 // cssSVGHintText builds the declarations of an SVG element's presentation
 // attributes: each a value of its property alone, else ignored.
 func cssSVGHintText(n *html.Node) string {
 	var sb strings.Builder
 	geometry := svgGeometryAttrs[n.Data]
+	outer := svgOutermost(n)
 	for _, a := range n.Attr {
 		if a.Namespace != "" {
 			continue
@@ -119,7 +181,10 @@ func cssSVGHintText(n *html.Node) string {
 		if !ok && geometry[a.Key] {
 			v, ok = cssSVGLength(a.Key, v), true
 		}
-		if !ok && n.Data == "svg" && (a.Key == "width" || a.Key == "height") {
+		if !ok && outer && a.Key == "transform" {
+			v, ok = svgTransformCSS(v)
+		}
+		if !ok && outer && (a.Key == "width" || a.Key == "height") {
 			// the size of an <svg> (SVG 2, as in Chrome): a valid
 			// non-negative length or percentage, else none
 			if l := cssSVGLength(a.Key, v); l != "0px" || strings.TrimSuffix(strings.TrimSpace(v), "px") == "0" {

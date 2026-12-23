@@ -92,7 +92,9 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 		return nil
 	}
 	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
-	return c.svgImage(n, cb.W/z, cb.H/z)
+	im := c.svgImage(n, cb.W/z, cb.H/z)
+	im.Over = b.Over()
+	return im
 }
 
 // svgImage returns the drawing of an inline <svg> with a viewport of w×h
@@ -105,7 +107,7 @@ func (c *Context) svgImage(n *html.Node, w, h float64) *paint.SVG {
 	var looks map[*cssElemStyle]*layout.Style
 	var alike map[*cssVals]*layout.Style // of elements that share their values
 	var styler *lyStyler
-	return &paint.SVG{Root: n, W: w, H: h,
+	return &paint.SVG{Root: n, W: w, H: h, Foreign: true,
 		Props: func(e *html.Node, f func(name, value string)) {
 			if !styled(e) {
 				return
@@ -310,6 +312,10 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 		case html.TextNode:
 			h.str(e.Data)
 		}
+		if e.Data == "foreignObject" && e.Namespace == "svg" {
+			h.u64(0)
+			return true // (its content paints on its own)
+		}
 		for ch := e.FirstChild; ch != nil; ch = ch.NextSibling {
 			if !walk(ch) {
 				return false
@@ -320,6 +326,11 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 	}
 	if !walk(n) {
 		return false
+	}
+	if len(c.lyState().drawn) > 0 {
+		for _, f := range c.lyBox(n).Over() {
+			h.ptr(f)
+		}
 	}
 	for i := 0; i < len(beyond); i++ {
 		if !walk(beyond[i]) {

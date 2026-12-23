@@ -1,6 +1,9 @@
 package layout
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Absolutely positioned boxes (CSS 2.1 §10.3.7, §10.6.4, css-position-3):
 // laid out after the in-flow content, against the padding box of the
@@ -254,12 +257,53 @@ func (b *Box) hangless() (r Rect, ok bool) {
 	return r, true
 }
 
+// spill is the overflow of positioned boxes on the way up to their
+// containing blocks: the boxes between, which don't move with them or clip
+// them, don't scroll to them either.
+type spill []spilled
+
+type spilled struct {
+	cb         *Box
+	l, t, r, b float64
+}
+
+// overflowOf adds the overflow of b's child ch to what calls add: at once,
+// or if another box contains the child, there. Fixed positioned boxes of
+// the viewport are nobody's.
+func (b *Box) overflowOf(ch *Box, sp *spill, add func(l, t, r, b float64)) {
+	l, t, r, bt := ch.overflow(sp)
+	if ch.kind != kText && ch.isOutOfFlow() { // (a text run has its element's style)
+		if cb := cbBoxOf(ch); cb != b {
+			if cb != nil || !ch.top && ch.Style.Position != PositionFixed {
+				*sp = append(*sp, spilled{cb, l, t, r, bt})
+			}
+			return
+		}
+	}
+	add(l, t, r, bt)
+}
+
+// spilled adds the overflow of the boxes b contains from further down,
+// those since index from.
+func (b *Box) spilled(sp *spill, from int, add func(l, t, r, b float64)) {
+	if from == len(*sp) {
+		return
+	}
+	*sp = slices.DeleteFunc(*sp, func(x spilled) bool {
+		if x.cb == b {
+			add(x.l, x.t, x.r, x.b)
+		}
+		return x.cb == b
+	})
+}
+
 // overflow computes scroll sizes; it returns the extent (left, top, right,
 // bottom) of b and its descendants as seen by its ancestors: border boxes
 // where their transforms put them, without the margins and padding that
-// only extend b's own scrollable area. That area extends right and down, but left instead of right when
-// b is right to left (its scroll origin is at the right).
-func (b *Box) overflow() (left, top, right, bottom float64) {
+// only extend b's own scrollable area. That area extends right and down,
+// but left instead of right when b is right to left (its scroll origin is
+// at the right).
+func (b *Box) overflow(sp *spill) (left, top, right, bottom float64) {
 	r := b.bounds()
 	x0, y0, x1, y1 := r.X, r.Y, r.Right(), r.Bottom()
 	if b.IsInline() {
@@ -269,10 +313,14 @@ func (b *Box) overflow() (left, top, right, bottom float64) {
 		if r, ok := b.hangless(); ok {
 			x0, y0, x1, y1 = r.X, r.Y, r.Right(), r.Bottom()
 		}
-		for _, ch := range b.Children {
-			cl, ct, cx, cy := ch.overflow()
-			x0, y0, x1, y1 = math.Min(x0, cl), math.Min(y0, ct), math.Max(x1, cx), math.Max(y1, cy)
+		add := func(l, t, r, b float64) {
+			x0, y0, x1, y1 = math.Min(x0, l), math.Min(y0, t), math.Max(x1, r), math.Max(y1, b)
 		}
+		from := len(*sp)
+		for _, ch := range b.Children {
+			b.overflowOf(ch, sp, add)
+		}
+		b.spilled(sp, from, add)
 		return x0, y0, x1, y1
 	}
 	pb := b.PaddingBox()
@@ -282,43 +330,54 @@ func (b *Box) overflow() (left, top, right, bottom float64) {
 		sx, ex, ey = sx-b.scrollX, ex-b.scrollX, ey-b.scrollY
 	}
 	lx, ly, ox, oy := x0, y0, x1, y1 // what b's ancestors see
+	if b.kind == kReplaced && len(b.Children) > 0 {
+		for _, ch := range b.Children { // (HTML in a drawing: overflows its own box)
+			ch.overflow(sp)
+		}
+		b.ScrollW, b.ScrollH = pb.W, pb.H
+		return lx, ly, ox, oy
+	}
 	for _, ln := range b.Lines {
 		ex = math.Max(ex, ln.X+ln.W*0)
 		ey = math.Max(ey, ln.Y+ln.H+b.Padding[Bottom])
 		oy = math.Max(oy, ln.Y+ln.H)
 	}
+	add := func(l, t, r, b float64) {
+		lx, ly, ox, oy = math.Min(lx, l), math.Min(ly, t), math.Max(ox, r), math.Max(oy, b)
+		sx, ex, ey = math.Min(sx, l), math.Max(ex, r), math.Max(ey, b)
+	}
+	from := len(*sp)
 	for _, ch := range b.Children {
-		if ch.fixed && !b.fixed || escapesScroller(ch) {
-			ch.overflow()
+		if !ch.IsInline() && !ch.inFlow() {
+			b.overflowOf(ch, sp, add)
 			continue
 		}
-		cl, ct, cx, cy := ch.overflow()
+		cl, ct, cx, cy := ch.overflow(sp)
 		lx, ly, ox, oy = math.Min(lx, cl), math.Min(ly, ct), math.Max(ox, cx), math.Max(oy, cy)
-		if ch.IsInline() || ch.inFlow() {
-			// in-flow content ends after the child's margin (a negative
-			// one too) and b's padding; the overflow of its positioned
-			// descendants doesn't
-			own := ch.bounds().Bottom()
-			if !ch.IsInline() && b.cols == nil {
-				own += ch.Margin[Bottom]
-				if b.bottomCollapses() {
-					// a margin collapsing through b's bottom is b's own
-					own = math.Min(own, math.Max(ch.bounds().Bottom(), pb.Bottom()))
-				}
-				// likewise at the inline end, with the margin as specified
-				// (Chrome: not the one an over-constrained width adjusts)
-				mr := ch.Style.Margin[Right].Or(b.ContentBox().W, 0)
-				ex = math.Max(ex, ch.BorderBox().Right()+mr+b.Padding[Right])
-				ml := ch.Style.Margin[Left].Or(b.ContentBox().W, 0)
-				sx = math.Min(sx, ch.BorderBox().X-ml-b.Padding[Left])
+		// in-flow content ends after the child's margin (a negative
+		// one too) and b's padding; the overflow of its positioned
+		// descendants doesn't
+		own := ch.bounds().Bottom()
+		if !ch.IsInline() && b.cols == nil {
+			own += ch.Margin[Bottom]
+			if b.bottomCollapses() {
+				// a margin collapsing through b's bottom is b's own
+				own = math.Min(own, math.Max(ch.bounds().Bottom(), pb.Bottom()))
 			}
-			ey = math.Max(ey, own+b.Padding[Bottom])
-			if cy > ch.BorderBox().Bottom() && ch.IsInline() {
-				cy += b.Padding[Bottom]
-			}
+			// likewise at the inline end, with the margin as specified
+			// (Chrome: not the one an over-constrained width adjusts)
+			mr := ch.Style.Margin[Right].Or(b.ContentBox().W, 0)
+			ex = math.Max(ex, ch.BorderBox().Right()+mr+b.Padding[Right])
+			ml := ch.Style.Margin[Left].Or(b.ContentBox().W, 0)
+			sx = math.Min(sx, ch.BorderBox().X-ml-b.Padding[Left])
+		}
+		ey = math.Max(ey, own+b.Padding[Bottom])
+		if cy > ch.BorderBox().Bottom() && ch.IsInline() {
+			cy += b.Padding[Bottom]
 		}
 		sx, ex, ey = math.Min(sx, cl), math.Max(ex, cx), math.Max(ey, cy)
 	}
+	b.spilled(sp, from, add)
 	if b.kind == kTable && b.CollapsedBorders() && !b.Style.isScrollContainer() {
 		ex, ey = math.Max(ex, x1), math.Max(ey, y1) // (Chrome)
 	}

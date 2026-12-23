@@ -196,7 +196,7 @@ func (c *Context) cssAdoptedSheets(root *html.Node) []*cssSheet {
 
 // cssCheckVisibility implements Element.checkVisibility(options).
 func (c *Context) cssCheckVisibility(n *html.Node, opts js.Value) bool {
-	if n == nil || !c.isRendered(n) {
+	if n == nil || !c.isRendered(n) && (n.Namespace != "svg" || svgOutermost(n) || !c.svgLaid(n)) {
 		return false
 	}
 	if c.cssDisplay(n) == "contents" {

@@ -1,0 +1,1 @@
+(() => { const r = v => Math.round(v * 10) / 10; return [...document.querySelectorAll('[id]')].map(e => { const s = getComputedStyle(e), b = e.getBoundingClientRect(); return [e.id, s.transform, s.transformOrigin, s.transformBox, ...[b.x, b.y, b.width, b.height].map(r)].join(' | '); }).join('\n'); })()

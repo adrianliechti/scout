@@ -508,6 +508,9 @@ func (inv *cssInvalidator) attrNames(t *html.Node, rec *mutationRecord) (names [
 		"autoplay", "controls", "loop", "muted", "playsinline", "enterkeyhint", "inputmode", "accesskey":
 		return names, true
 	}
+	if t.Namespace == "svg" && !svgStyleAttr(t, name) {
+		return names, true // (the drawing's: transform, d, points...)
+	}
 	return names, false
 }
 
