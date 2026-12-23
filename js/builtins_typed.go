@@ -43,6 +43,21 @@ var taSizes = [numTypedArrayKinds]int{1, 1, 1, 2, 2, 4, 4, 2, 4, 8, 8, 8}
 
 func (k taKind) isBigInt() bool { return k == taBigInt64 || k == taBigUint64 }
 
+// copiesFrom says whether the elements of kind from become those of kind k
+// by copying their bytes: they are of the same kind, or integers of the same
+// size, which wrap around.
+func (k taKind) copiesFrom(from taKind) bool {
+	switch {
+	case k == from:
+		return true
+	case k == taUint8C:
+		return from == taUint8
+	case k == taFloat16 || k == taFloat32 || k == taFloat64 || from == taFloat16 || from == taFloat32 || from == taFloat64:
+		return false
+	}
+	return taSizes[k] == taSizes[from]
+}
+
 type typedArray struct {
 	buf      *Object // ArrayBuffer object
 	kind     taKind
@@ -816,7 +831,7 @@ func (r *Runtime) constructTypedArray(kind taKind, args []Value, nt *Object) *Ob
 		buf := r.allocateArrayBuffer(r.arrayBufferCtor, int64(n*size), -1, false)
 		o := r.newTypedArrayObject(kind, proto, buf, 0, n, false)
 		ta := o.internal().(*typedArray)
-		if src.kind == kind {
+		if kind.copiesFrom(src.kind) {
 			copy(buf.internal().(*arrayBuffer).data, src.ab().data[src.offset:src.offset+n*size])
 		} else {
 			for i := 0; i < n; i++ {
@@ -1186,14 +1201,14 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 				if sta.kind.isBigInt() != ta.kind.isBigInt() {
 					panic(r.newTypeError("Cannot mix BigInt and other types, use explicit conversions"))
 				}
-				// §23.2.3.26.2: the same element type copies the bytes as
-				// they are (copy handles views that overlap); another
-				// converts each element, from a copy of the source bytes
+				// §23.2.3.26.2: the same element type, or an integer of the
+				// same size, copies the bytes as they are (copy handles
+				// views that overlap); another converts each element, from a copy of the source bytes
 				// when both views share a buffer. No Value per element: a
 				// 2 GiB source would need 48 GiB of them.
 				esz := taSizes[sta.kind]
 				src := sta.ab().data[sta.offset : sta.offset+slen*esz]
-				if sta.kind == ta.kind {
+				if ta.kind.copiesFrom(sta.kind) {
 					copy(ta.ab().data[ta.offset+int(off)*esz:], src)
 					return Undefined
 				}
@@ -1239,6 +1254,9 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 				dstB := int64(ata.offset)
 				limit := min(int64(ta.offset)+final*sz, int64(len(src)))
 				if !ata.ab().immutable {
+					if ata.ab() != ta.ab() && srcB < limit { // no bytes that it copies are copied again
+						srcB += int64(copy(dst[dstB:], src[srcB:limit]))
+					}
 					for srcB < limit {
 						dst[dstB] = src[srcB]
 						srcB++

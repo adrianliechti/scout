@@ -210,3 +210,27 @@ func TestNumbersOfAnyBits(t *testing.T) {
 		}
 	}
 }
+
+// TestTypedArrayCopies makes typed arrays of each kind from those of each
+// other, some of which copy their bytes. The hash of the elements is
+// node's.
+func TestTypedArrayCopies(t *testing.T) {
+	got := runJS(t, `
+const kinds = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array];
+const out = [];
+for (const A of kinds) {
+	const a = new A([1, 200, -1, 70000, 3000000000, 1.5, 255]);
+	for (const B of kinds) {
+		const b = new B(a), c = new B(9);
+		c.set(a, 1);
+		out.push(b.join() + "|" + c.join() + "|" + b.slice(1, 3).join());
+	}
+}
+let h = 0;
+const s = out.join("\n");
+for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+s.length + " " + h`)
+	if want := "5233 1552567689"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
