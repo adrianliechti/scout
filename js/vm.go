@@ -394,7 +394,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			if fn.k != KindObject || fn.obj().flags&objCallable == 0 {
 				r.throwNotFunction(fn, in.b, fr.code.consts)
 			}
-			if nf, ok := fn.obj().internal.(*nativeFunc); ok && nf.intr != 0 {
+			if nf, ok := fn.obj().internal().(*nativeFunc); ok && nf.intr != 0 {
 				fr.inst.noteCall(fr.code, fr.pc, nf.intr)
 			}
 			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
@@ -671,14 +671,14 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // property access helpers
 
 func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
-	if key == atomLength && o.class == classArray && o.exotic == nil {
+	if key == atomLength && o.class == classArray && !o.isExotic() {
 		return Number(float64(arrayLen(o)))
 	}
 	if v, ok := r.getShared(o, key, c); ok {
 		return v
 	}
 	// A typed array is like any object except for numeric property names.
-	if (o.exotic == nil || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
+	if (!o.isExotic() || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
 		if i := o.shape.find(key); i >= 0 {
 			if o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
 				o.shape.ownCached = o.shape.dict
@@ -798,7 +798,7 @@ func (r *Runtime) chainLookup(first *Object, key Atom) (*Object, int) {
 	depth, p := 0, first
 	for ; p != nil && depth < 16; p = p.proto {
 		// (String.prototype is a String object: only its indices are exotic)
-		if p.exotic != nil && p != r.stringProto || key == atomLength && (p.class == classArray || p.exotic != nil) {
+		if p.isExotic() && p != r.stringProto || key == atomLength && (p.class == classArray || p.isExotic()) {
 			return nil, -1
 		}
 		if i := p.shape.find(key); i >= 0 {
@@ -827,7 +827,7 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 		return Undefined
 	}
 	if g.flags&objLengthGetter != 0 && receiver.k == KindObject {
-		if ta, ok := receiver.obj().internal.(*typedArray); ok {
+		if ta, ok := receiver.obj().internal().(*typedArray); ok {
 			return Number(float64(ta.length(r)))
 		}
 	}
@@ -845,7 +845,7 @@ func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
 		return Undefined, false
 	}
 	f := receiver.obj()
-	c, ok := f.internal.(*closure)
+	c, ok := f.internal().(*closure)
 	if !ok || c.code.strict || !isConstructorCode(c.code) {
 		return Undefined, false
 	}
@@ -877,7 +877,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return
 	}
-	if o.exotic == nil && !key.isIndex() && o.shape.cacheable() && !(o.class == classArray && key == atomLength) {
+	if !o.isExotic() && !key.isIndex() && o.shape.cacheable() && !(o.class == classArray && key == atomLength) {
 		s := o.shape
 		if i := s.find(key); i >= 0 {
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable {
@@ -934,7 +934,7 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 // objects (so a missing property can be added without consulting traps).
 func (r *Runtime) chainIsPlain(o *Object) bool {
 	for p := o.proto; p != nil; p = p.proto {
-		if p.exotic != nil {
+		if p.isExotic() {
 			return false
 		}
 	}
@@ -965,10 +965,10 @@ func (r *Runtime) getElem(obj, key Value) Value {
 		if key.k == KindNumber && o.flags&objFastArray != 0 {
 			if i := int(key.n); float64(i) == key.n && i >= 0 && i < len(o.arr) {
 				if v := o.arr[i]; v.k != kindEmpty {
-					if o.exotic == nil {
+					if !o.isExotic() {
 						return v
 					}
-					if ad, ok := o.internal.(*argumentsData); ok {
+					if ad, ok := o.internal().(*argumentsData); ok {
 						if i < len(ad.cells) && ad.cells[i] != nil {
 							return ad.cells[i].v
 						}
@@ -1041,7 +1041,7 @@ func (r *Runtime) setFailure(o *Object, key Atom) *Exception {
 		return r.newTypeError("'set' on proxy: trap returned falsish for property '%s'", k)
 	}
 	for p, depth := o, 0; p != nil && depth < 100; p, depth = p.proto, depth+1 {
-		if p.exotic != nil && p.class == classProxy {
+		if p.isExotic() && p.class == classProxy {
 			break
 		}
 		d, ok := r.getOwnProperty(p, key)
@@ -1081,7 +1081,7 @@ func (r *Runtime) putPrimitive(obj Value, key Atom, v Value, strict bool) {
 func (r *Runtime) putElem(obj, key, v Value, strict bool) {
 	if obj.k == KindObject {
 		o := obj.obj()
-		if key.k == KindNumber && o.flags&objFastArray != 0 && o.exotic == nil {
+		if key.k == KindNumber && o.flags&objFastArray != 0 && !o.isExotic() {
 			if i := int(key.n); float64(i) == key.n && i >= 0 && i < len(o.arr) && o.arr[i].k != kindEmpty {
 				o.arr[i] = v
 				return
@@ -1293,7 +1293,7 @@ func (r *Runtime) definePrivateField(obj, symv, v Value, c *propCache) {
 func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *propCache) bool {
 	s := o.shape
 	r.addProp(o, key, v, flags)
-	if o.shape.dict || o.exotic != nil {
+	if o.shape.dict || o.isExotic() {
 		return false
 	}
 	*c = propCache{shape: s, proto: o.proto, next: o.shape, epoch: r.protoEpoch}
@@ -1329,7 +1329,7 @@ func (r *Runtime) hasPrivate(symv, obj Value) Value {
 // defineField performs OpDefineField: the field of a literal or class. c is
 // its inline cache.
 func (r *Runtime) defineField(o *Object, key Atom, v Value, c *propCache) {
-	if o.exotic == nil && o.flags&(objFastArray|objExtensible) == objExtensible && !key.isIndex() {
+	if !o.isExotic() && o.flags&(objFastArray|objExtensible) == objExtensible && !key.isIndex() {
 		if i := o.shape.find(key); i < 0 {
 			r.addCached(o, key, v, propDefault, c)
 			return
@@ -1351,11 +1351,11 @@ func methodPrefix(flags int) string {
 // defineMethod defines a method / accessor on obj (object literals and
 // classes) and sets its [[HomeObject]].
 func (r *Runtime) defineMethod(obj *Object, key Atom, fn *Object, flags int) {
-	if c, ok := fn.internal.(*closure); ok {
+	if c, ok := fn.internal().(*closure); ok {
 		c.home = obj
 	}
 	enum := flags&mdEnumerable != 0 || flags&mdIDL != 0 && !r.atoms.isSymbol(key)
-	if obj.exotic == nil && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
+	if !obj.isExotic() && obj.flags&objExtensible != 0 && obj.class != classArray && !key.isIndex() && obj.shape.find(key) < 0 {
 		f := propConfigurable
 		if enum {
 			f |= propEnumerable
@@ -1397,7 +1397,7 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 	if from.hasPlainData() {
 		s := from.shape
 		if len(excl) == 0 && !s.dict && target.shape == r.rootShape && target.class == classObject &&
-			target.exotic == nil && target.flags&(objExtensible|objIsProto) == objExtensible && s.allDefault() {
+			!target.isExotic() && target.flags&(objExtensible|objIsProto) == objExtensible && s.allDefault() {
 			// a copy: it has the layout of its source
 			target.shape, target.slots = s, append(target.slots[:0], from.slots...)
 			return
@@ -1409,7 +1409,7 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 		}
 		return
 	}
-	if from.exotic == nil && from.flags&objFastArray != 0 && len(excl) == 0 {
+	if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 {
 		for i, v := range from.arr {
 			if v.k != kindEmpty {
 				r.createDataProperty(target, indexAtom(uint32(i)), v)
@@ -1424,7 +1424,7 @@ outer:
 				continue outer
 			}
 		}
-		if from.exotic == nil && from.flags&objFastArray != 0 && len(excl) == 0 && k.isIndex() {
+		if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 && k.isIndex() {
 			continue
 		}
 		d, ok := r.getOwnProperty(from, k)
@@ -1438,7 +1438,7 @@ outer:
 // in its slots, none of them an array index: they can be read without running
 // code.
 func (o *Object) hasPlainData() bool {
-	if o.class != classObject || o.exotic != nil || o.hclass != nil || o.shape.hasIndex || len(o.arr) > 0 {
+	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex || len(o.arr) > 0 {
 		return false
 	}
 	for i := range o.slots {
@@ -1581,7 +1581,7 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		*c = globalSite{key: key, lex: b}
 		return b, -1
 	}
-	if re.global.exotic == nil {
+	if !re.global.isExotic() {
 		if i := re.global.shape.find(key); i >= 0 {
 			*c = globalSite{key: key, idx: int32(i)}
 			return nil, int32(i)
@@ -1804,7 +1804,7 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 	ctor := r.makeClosure(fr, idx)
 	ctor.proto = ctorParent
 	ctor.flags |= objConstructor | objClassCtor
-	c := ctor.internal.(*closure)
+	c := ctor.internal().(*closure)
 	c.home = proto
 	r.addProp(ctor, atomPrototype, objVal(proto), 0)
 	r.addProp(proto, atomConstructor, objVal(ctor), propHidden)
@@ -1834,7 +1834,7 @@ type argumentsData struct {
 
 // mappedArguments is a mapped arguments object with what it refers to.
 type mappedArguments struct {
-	Object
+	extObject
 	data  argumentsData
 	slots [3]Value
 }
@@ -1851,8 +1851,9 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			r.argumentsShape = o.shape
 		}
 		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
-		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals,
-			slots: m.slots[:], internal: &m.data, exotic: argumentsExotic{}}
+		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic, arr: vals,
+			slots: m.slots[:], ext: &m.x}
+		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
 		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
 		pc := fr.code.paramCells
 		for i := range min(len(vals), len(pc)) {
@@ -1877,7 +1878,7 @@ func (argumentsExotic) mappedCell(o *Object, key Atom) *Cell {
 	if !key.isIndex() {
 		return nil
 	}
-	ad := o.internal.(*argumentsData)
+	ad := o.internal().(*argumentsData)
 	i := int(key.index())
 	if i < len(ad.cells) {
 		return ad.cells[i]
@@ -1886,7 +1887,7 @@ func (argumentsExotic) mappedCell(o *Object, key Atom) *Cell {
 }
 
 func (argumentsExotic) unmap(o *Object, key Atom) {
-	ad := o.internal.(*argumentsData)
+	ad := o.internal().(*argumentsData)
 	ad.cells[key.index()] = nil
 }
 

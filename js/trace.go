@@ -41,10 +41,10 @@ func (r *Runtime) traceSummary(v Value) string {
 		return strconv.Quote(s)
 	case KindObject:
 		o := v.obj()
-		if _, ok := o.internal.(*closure); ok {
+		if _, ok := o.internal().(*closure); ok {
 			return "fn:" + r.functionNameOf(o)
 		}
-		if _, ok := o.internal.(*nativeFunc); ok {
+		if _, ok := o.internal().(*nativeFunc); ok {
 			return "native:" + r.functionNameOf(o)
 		}
 		if o.class == classArray {
@@ -87,7 +87,7 @@ func (r *Runtime) traceHost(o *Object) bool {
 		}
 		return false
 	}
-	return o == r.global || o.hclass != nil || o.exotic != nil && o.class != classArray || o.ConstructorName() == "Window"
+	return o == r.global || o.hclass() != nil || o.isExotic() && o.class != classArray || o.ConstructorName() == "Window"
 }
 
 func (r *Runtime) traceName(o *Object) string {

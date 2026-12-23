@@ -59,7 +59,7 @@ func (op atomicsOp) apply(old, v uint64) uint64 {
 func (r *Runtime) validateIntegerTA(v Value, waitable bool) *typedArray {
 	var ta *typedArray
 	if v.k == KindObject {
-		ta, _ = v.obj().internal.(*typedArray)
+		ta, _ = v.obj().internal().(*typedArray)
 	}
 	if ta == nil {
 		panic(r.newTypeError("%s is not an integer typed array.", r.noSideEffectsToString(v)))

@@ -322,9 +322,8 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.BrMem8Imm(masm.NE, P2, offCodeDerived, 0, derived)
 		// this is one of the objects made for the constructor P1, if its
 		// prototype is still the one that they have
-		a.Ld64(P2, P1, offObjInternal)
-		a.MovImm(P3, uint64(closureType))
-		a.Br64(masm.NE, P2, P3, slow)
+		a.Ld16(P3, P1, offObjFlags)
+		a.BrBits(masm.EQ, P3, uint32(objClosure), slow)
 		a.Ld64(P3, P1, offObjShape)
 		a.BrMem64Imm(masm.LE, P3, offShapeEntries+ptrSize, protoSlot, slow)
 		a.Ld64(P2, P3, offShapeEntries)
@@ -332,8 +331,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.Ld64(P3, P1, offObjSlots)
 		a.BrMem8Imm(masm.NE, P3, protoSlot*valSize+offK, int32(KindObject), slow)
 		a.Ld64(P3, P3, protoSlot*valSize+offP)
-		a.Ld64(P2, P1, offObjInternal+ptrSize)
-		a.Ld64(P2, P2, offCloInst)
+		a.Ld64(P2, P1, offObjClosure+offCloInst)
 		a.Br64Mem(masm.NE, P3, P2, offFreshProto, slow)
 		a.Ld64(P3, P2, offFreshN)
 		a.Br64Imm(masm.EQ, P3, 0, slow)
@@ -427,17 +425,15 @@ func genCallStub(a *masm.Asm, construct bool) {
 
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
-	a.Ld64(P2, T2, offObjInternal)
-	a.MovImm(P3, uint64(closureType))
-	a.Br64(masm.NE, P2, P3, slow)
+	a.Ld16(P2, T2, offObjFlags)
+	a.BrBits(masm.EQ, P2, uint32(objClosure), slow)
 	if construct {
 		// (P1 has the new.target)
 		a.St64(State, offJitTarget, P1)
 	} else {
-		a.Ld16(P2, T2, offObjFlags)
 		a.BrBits(masm.NE, P2, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
 	}
-	a.Ld64(P1, T2, offObjInternal+ptrSize)
+	a.AddImm(P1, T2, offObjClosure)
 	a.Ld64(P2, P1, offCloCode)
 	a.BrMem64Imm(masm.EQ, P2, offCodeAt, 0, slow)
 	a.Ld64(P3, P1, offCloInst)

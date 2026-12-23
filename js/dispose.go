@@ -163,7 +163,7 @@ func (r *Runtime) disposeResourcesAsync(ds *disposeStack, completion Value, isTh
 
 func (r *Runtime) thisDisposeStack(v Value, class classID, name string) *disposeStack {
 	if v.k == KindObject && v.obj().class == class {
-		return v.obj().internal.(*disposeStack)
+		return v.obj().internal().(*disposeStack)
 	}
 	panic(r.newTypeError("%s method called on incompatible receiver", name))
 }
@@ -184,7 +184,7 @@ func (r *Runtime) initDisposableStacks() {
 				def = r.asyncDisposableStackProto
 			}
 			o := r.ordinaryCreateFromConstructor(nt, def, class)
-			o.internal = &disposeStack{}
+			o.extend().internal = &disposeStack{}
 			return objVal(o)
 		}, proto)
 		if async {
@@ -246,7 +246,7 @@ func (r *Runtime) initDisposableStacks() {
 				p = r.asyncDisposableStackProto
 			}
 			o := r.newObjectProto(p, class)
-			o.internal = &disposeStack{res: ds.res}
+			o.extend().internal = &disposeStack{res: ds.res}
 			ds.res = nil
 			ds.disposed = true
 			return objVal(o)
@@ -258,7 +258,7 @@ func (r *Runtime) initDisposableStacks() {
 					cap.doReject(r, objVal(r.newError(errType, "not an AsyncDisposableStack")))
 					return cap.promise
 				}
-				ds := this.obj().internal.(*disposeStack)
+				ds := this.obj().internal().(*disposeStack)
 				if ds.disposed {
 					cap := r.newNativeCapability()
 					cap.doResolve(r, Undefined)

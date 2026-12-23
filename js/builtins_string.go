@@ -13,12 +13,12 @@ import (
 type stringExotic struct{ baseExotic }
 
 func (r *Runtime) newStringObject(s *String, proto *Object) *Object {
-	o := &Object{shape: r.exoticRoot, proto: proto, class: classString, flags: objExtensible, internal: strVal(s), exotic: stringExotic{}}
+	o := newExtObject(Object{shape: r.exoticRoot, proto: proto, class: classString, flags: objExtensible}, objExt{internal: strVal(s), exotic: stringExotic{}})
 	r.addProp(o, atomLength, Number(float64(s.Len())), 0)
 	return o
 }
 
-func stringOf(o *Object) *String { return o.internal.(Value).str() }
+func stringOf(o *Object) *String { return o.internal().(Value).str() }
 
 func (stringExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
 	if key.isIndex() {
@@ -581,7 +581,7 @@ func (r *Runtime) initString() {
 	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
 		var it *strIter
 		if this.k == KindObject {
-			it, _ = this.obj().internal.(*strIter)
+			it, _ = this.obj().internal().(*strIter)
 		}
 		if it == nil {
 			panic(r.newTypeError("not a String Iterator"))
@@ -602,7 +602,7 @@ func (r *Runtime) initString() {
 	r.defineFuncSym(proto, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {
 		s := r.thisStr(this, "[Symbol.iterator]")
 		o := r.newObjectProto(sip, classIterator)
-		o.internal = &strIter{s: s}
+		o.extend().internal = &strIter{s: s}
 		return objVal(o)
 	})
 	// Annex B HTML methods

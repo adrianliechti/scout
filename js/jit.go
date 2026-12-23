@@ -204,8 +204,8 @@ func (ci *codeInst) noteElem(fc *funcCode, pc int, o *Object) {
 			now = seenMixed
 		}
 	case was == 0:
-		now = seenTyped + uint8(o.internal.(*typedArray).kind)
-	case was&seenTyped != 0 && was&^seenAny != seenTyped+uint8(o.internal.(*typedArray).kind):
+		now = seenTyped + uint8(o.internal().(*typedArray).kind)
+	case was&seenTyped != 0 && was&^seenAny != seenTyped+uint8(o.internal().(*typedArray).kind):
 		now = seenMixed
 	}
 	if now == was {
@@ -252,7 +252,7 @@ const (
 )
 
 // intrinsicFunc marks f, a builtin function, as id.
-func intrinsicFunc(f *Object, id intrinsic) { f.internal.(*nativeFunc).intr = id }
+func intrinsicFunc(f *Object, id intrinsic) { f.internal().(*nativeFunc).intr = id }
 
 // compute returns what the function id of numbers returns.
 func (id intrinsic) compute(x, y float64) float64 {
@@ -356,14 +356,16 @@ const (
 	offCacheEpoch  = int32(unsafe.Offsetof(propCache{}.epoch))
 	cacheSize      = int32(unsafe.Sizeof(propCache{}))
 
-	offObjShape    = int32(unsafe.Offsetof(Object{}.shape))
-	offObjSlots    = int32(unsafe.Offsetof(Object{}.slots))
-	offObjProto    = int32(unsafe.Offsetof(Object{}.proto))
-	offObjArr      = int32(unsafe.Offsetof(Object{}.arr))
-	offObjInternal = int32(unsafe.Offsetof(Object{}.internal))
-	offObjExotic   = int32(unsafe.Offsetof(Object{}.exotic))
-	offObjClass    = int32(unsafe.Offsetof(Object{}.class))
-	offObjFlags    = int32(unsafe.Offsetof(Object{}.flags))
+	offObjShape = int32(unsafe.Offsetof(Object{}.shape))
+	offObjSlots = int32(unsafe.Offsetof(Object{}.slots))
+	offObjProto = int32(unsafe.Offsetof(Object{}.proto))
+	offObjArr   = int32(unsafe.Offsetof(Object{}.arr))
+	// where the objects of these kinds have their data
+	offObjClosure = int32(unsafe.Offsetof(closureObject{}.closure))
+	offObjNative  = int32(unsafe.Offsetof(nativeObject{}.fn))
+	offObjTyped   = int32(unsafe.Offsetof(typedObject{}.ta))
+	offObjClass   = int32(unsafe.Offsetof(Object{}.class))
+	offObjFlags   = int32(unsafe.Offsetof(Object{}.flags))
 
 	offShapeEntries  = int32(unsafe.Offsetof(Shape{}.entries))
 	offShapeHasIndex = int32(unsafe.Offsetof(Shape{}.hasIndex))
@@ -379,10 +381,10 @@ const (
 	offStringRope = int32(unsafe.Offsetof(String{}.rope))
 	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
 
-	offTyped       = int32(unsafe.Offsetof(typedArray{}.kind))
-	offTypedOffset = int32(unsafe.Offsetof(typedArray{}.offset))
-	offTypedStore  = int32(unsafe.Offsetof(typedArray{}.store))
-	offTypedPlain  = int32(unsafe.Offsetof(typedArray{}.plain))
+	offTyped       = offObjTyped + int32(unsafe.Offsetof(typedArray{}.kind))
+	offTypedOffset = offObjTyped + int32(unsafe.Offsetof(typedArray{}.offset))
+	offTypedStore  = offObjTyped + int32(unsafe.Offsetof(typedArray{}.store))
+	offTypedPlain  = offObjTyped + int32(unsafe.Offsetof(typedArray{}.plain))
 	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
 
 	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
@@ -392,9 +394,3 @@ const (
 	offTryPC = int32(unsafe.Offsetof(tryEntry{}.pc))
 	offTrySP = int32(unsafe.Offsetof(tryEntry{}.sp))
 )
-
-// closureType and nativeFuncType are the type words of interfaces that hold
-// a *closure or a *nativeFunc.
-var closureType, nativeFuncType = typeWord((*closure)(nil)), typeWord((*nativeFunc)(nil))
-
-func typeWord(x any) uintptr { return *(*uintptr)(unsafe.Pointer(&x)) }

@@ -135,11 +135,9 @@ func (c *jitCompiler) intrinsic(pc int, in *instr, id intrinsic) bool {
 func (c *jitCompiler) isIntrinsic(fn entry, id intrinsic, s *slowPath) {
 	a := c.a
 	c.object(jT0, fn, s)
-	a.Ld64(jT1, jT0, offObjInternal)
-	a.MovImm(jT2, uint64(nativeFuncType))
-	a.Br64(masm.NE, jT1, jT2, s.label())
-	a.Ld64(jT0, jT0, offObjInternal+ptrSize)
-	a.BrMem8Imm(masm.NE, jT0, offNativeIntr, int32(id), s.label())
+	a.Ld16(jT1, jT0, offObjFlags)
+	a.BrBits(masm.EQ, jT1, uint32(objNative), s.label())
+	a.BrMem8Imm(masm.NE, jT0, offObjNative+offNativeIntr, int32(id), s.label())
 }
 
 // minMax sets f to the greater or lesser of f and y.
@@ -215,8 +213,7 @@ func (c *jitCompiler) arrayPush(pc int) {
 	a.Ld16(jT0, o, offObjFlags)
 	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
 	a.BrBits(masm.EQ, jT0, uint32(objExtensible), s.label())
-	a.BrBits(masm.NE, jT0, uint32(objLengthReadonly), s.label())
-	a.BrMem64Imm(masm.NE, o, offObjExotic, 0, s.label())
+	a.BrBits(masm.NE, jT0, uint32(objLengthReadonly|objExotic), s.label())
 	a.Ld64(jT1, o, offObjArr+ptrSize)
 	a.Br64Mem(masm.GE, jT1, o, offObjArr+2*ptrSize, s.label())
 	a.Ld64(jT0, o, offObjArr)

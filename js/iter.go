@@ -17,7 +17,7 @@ type iterRecord struct {
 // protocol is unobservable (array with intact %Array.prototype.values% and
 // %ArrayIteratorPrototype%.next).
 func (r *Runtime) isPlainArrayIteration(o *Object) bool {
-	if o.class != classArray || o.exotic != nil || o.proto != r.arrayProto {
+	if o.class != classArray || o.isExotic() || o.proto != r.arrayProto {
 		return false
 	}
 	if o.shape.find(symIterator) >= 0 {
@@ -130,7 +130,7 @@ func (r *Runtime) materializeIter(it *iterRecord) {
 		return
 	}
 	o := r.newArrayIterator(objVal(it.arr), iterKindValues)
-	ai := o.internal.(*arrayIterState)
+	ai := o.internal().(*arrayIterState)
 	ai.index = it.index
 	if it.done {
 		ai.done = true
@@ -353,7 +353,7 @@ func (r *Runtime) forInNext(it *forInIterator) (Value, bool) {
 			}
 			it.keys = r.ownPropertyKeys(it.obj)
 			it.pos, it.slot = 0, 0
-			it.dups = it.obj.exotic != nil
+			it.dups = it.obj.isExotic()
 		}
 		for it.pos < len(it.keys) {
 			k := it.keys[it.pos]
@@ -408,7 +408,7 @@ func (it *forInIterator) seen(r *Runtime, k Atom) bool {
 // prototypes: the built-in ones and those of classes.
 func noneEnumerable(o *Object) bool {
 	for ; o != nil; o = o.proto {
-		if o.exotic != nil || len(o.arr) > 0 {
+		if o.isExotic() || len(o.arr) > 0 {
 			return false
 		}
 		for i := range o.shape.entries {
@@ -424,7 +424,7 @@ func noneEnumerable(o *Object) bool {
 // is enumerable. slot is where the key before it was found: keys are listed
 // in the shape's order.
 func (r *Runtime) ownEnumerable(o *Object, key Atom, slot *int) (enumerable, ok bool) {
-	if o.exotic == nil && r.filling == nil {
+	if !o.isExotic() && r.filling == nil {
 		if o.flags&objFastArray != 0 && key.isIndex() {
 			i := int(key.index())
 			ok = i < len(o.arr) && o.arr[i].k != kindEmpty

@@ -39,7 +39,7 @@ func (r *Runtime) initJSON() {
 	})
 	r.defineFunc(j, "isRawJSON", 1, func(r *Runtime, this Value, args []Value) Value {
 		v := arg(args, 0)
-		return Bool(v.k == KindObject && v.obj().internal == rawJSONTag)
+		return Bool(v.k == KindObject && v.obj().internal() == rawJSONTag)
 	})
 	r.defineFunc(j, "rawJSON", 1, func(r *Runtime, this Value, args []Value) Value {
 		// V8's JsonParser::ParseRawJson: one primitive, no whitespace
@@ -58,7 +58,7 @@ func (r *Runtime) initJSON() {
 			panic(r.newSyntaxError("Invalid value for JSON.rawJSON"))
 		}
 		o := r.newObjectProto(nil, classObject)
-		o.internal = rawJSONTag
+		o.extend().internal = rawJSONTag
 		r.createDataPropertyOrThrow(o, r.atoms.internGo("rawJSON"), strVal(s))
 		r.setIntegrityLevel(o, true)
 		return objVal(o)
@@ -514,11 +514,11 @@ func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, va
 		case classString:
 			value = strVal(r.toString(value))
 		case classBoolean:
-			value = o.internal.(Value)
+			value = o.internal().(Value)
 		case classBigInt:
-			value = o.internal.(Value)
+			value = o.internal().(Value)
 		}
-		if o.internal == rawJSONTag {
+		if o.internal() == rawJSONTag {
 			st.b.writeString(r.toString(r.get(o, r.atoms.internGo("rawJSON"), value)))
 			return true
 		}

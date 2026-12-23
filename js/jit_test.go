@@ -578,7 +578,7 @@ func TestStaysCompiled(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", src, err)
 		}
-		fc := v.obj().internal.(*closure).code
+		fc := v.obj().internal().(*closure).code
 		jc := fc.jit.Load()
 		if jc == nil {
 			t.Errorf("not compiled: %s", src)

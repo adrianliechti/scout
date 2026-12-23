@@ -446,3 +446,37 @@ func TestPeekOwnProperties(t *testing.T) {
 		t.Errorf("a Proxy's properties: %v", props)
 	}
 }
+
+// TestSnapshotCalls calls copies of functions from compiled code, which finds
+// what it needs of a function next to the object unless that is a copy.
+func TestSnapshotCalls(t *testing.T) {
+	r := New()
+	if _, err := r.RunScript("a.js", "function own(v) { return v + 1 }"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"own", "Math.max", "Array.prototype.push"} {
+		f, err := r.RunScript("b.js", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := f.Object().Snapshot()
+		if c.flags&(objClosure|objNative) != 0 {
+			t.Errorf("the copy of %s says that its data follows it", name)
+		}
+		r.Global().Set("copy", c.Value())
+		got, err := r.RunScript("c.js", `
+			var get = { get v() { return 1 } }, a = [];
+			(function () {
+				a.copy = copy;
+				var n = 0;
+				for (var i = 0; i < 3000; i++) n = copy.name == "push" ? a.copy(i) : copy(i, 1);
+				return n;
+			})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[string]float64{"own": 3000, "Math.max": 2999, "Array.prototype.push": 3000}[name]; got.Float() != want {
+			t.Errorf("the copy of %s returned %v, want %v", name, got.Float(), want)
+		}
+	}
+}

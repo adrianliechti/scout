@@ -84,7 +84,7 @@ func (e *Exception) Error() (s string) {
 // syntaxErrorLocation is "file:line:col" for a SyntaxError of a named
 // script that did not compile, "" for other values.
 func (r *Runtime) syntaxErrorLocation(o *Object) string {
-	loc, ok := o.internal.(*syntaxLocation)
+	loc, ok := o.internal().(*syntaxLocation)
 	if o.class != classError || !ok || loc.file == "" {
 		return ""
 	}
@@ -99,7 +99,7 @@ func (e *Exception) SyntaxLocation() (file string, line, col int, ok bool) {
 		return "", 0, 0, false
 	}
 	o := e.val.obj()
-	loc, isLoc := o.internal.(*syntaxLocation)
+	loc, isLoc := o.internal().(*syntaxLocation)
 	if o.class != classError || !isLoc {
 		return "", 0, 0, false
 	}
@@ -531,7 +531,7 @@ func (r *Runtime) functionNameOf(f *Object) string {
 			return v.str().String()
 		}
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		return fi.code.name
 	case *nativeFunc:
@@ -560,7 +560,7 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 				continue // Web API frames are not shown, as in browsers
 			}
 			if fr.fnObj != nil {
-				if nf, ok := fr.fnObj.internal.(*nativeFunc); ok {
+				if nf, ok := fr.fnObj.internal().(*nativeFunc); ok {
 					if nf.frame == frameHidden || nf.frame == frameUnderNative && i > 0 && r.frames[i-1].code == nil {
 						continue // V8 shows neither trampolines nor inner builtins
 					}
@@ -618,7 +618,7 @@ func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteIn
 }
 
 func combElemOf(f *Object) *combElem {
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		return nf.comb
 	}
 	return nil
@@ -766,7 +766,7 @@ func (r *Runtime) methodName(cs *callSiteInfo) string {
 	if name != "" {
 		if key, ok := r.atoms.lookup(NewString(name)); ok {
 			for o, depth := recv, 0; o != nil && depth < 100; o, depth = o.proto, depth+1 {
-				if o.exotic != nil && o.class == classProxy {
+				if o.isExotic() && o.class == classProxy {
 					break
 				}
 				if i := o.shape.find(key); i >= 0 {
@@ -781,7 +781,7 @@ func (r *Runtime) methodName(cs *callSiteInfo) string {
 	found := ""
 	scanned := 0
 	for o, depth := recv, 0; o != nil && depth < 100; o, depth = o.proto, depth+1 {
-		if o.exotic != nil && o.class == classProxy {
+		if o.isExotic() && o.class == classProxy {
 			break
 		}
 		for i := range o.shape.entries {
@@ -807,10 +807,10 @@ func isHostFunction(f *Object) bool {
 	if f == nil {
 		return false
 	}
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		return nf.host != nil || nf.hctor != nil
 	}
-	return f.hclass != nil // callable host instance
+	return f.hclass() != nil // callable host instance
 }
 
 // isTopLevelReceiver reports whether a call's this value makes it a plain
@@ -847,10 +847,10 @@ func (r *Runtime) receiverTypeName(this Value) string {
 		return ""
 	}
 	o := this.obj()
-	if o.hclass != nil && !o.hclass.spec.NoToStringTag {
+	if o.hclass() != nil && !o.hclass().spec.NoToStringTag {
 		// (a class without a tag of its own, such as one shared by
 		// several interfaces, is named by its prototype's)
-		return o.hclass.spec.Name
+		return o.hclass().spec.Name
 	}
 	if o.flags&objCallable != 0 {
 		if n := r.functionNameOf(o); n != "" {
@@ -874,7 +874,7 @@ func (r *Runtime) receiverTypeName(this Value) string {
 // or a builtin not built yet.
 func (r *Runtime) dataPropNoSideEffects(o *Object, key Atom) (Value, bool) {
 	for p, depth := o, 0; p != nil && depth < 100; p, depth = p.proto, depth+1 {
-		if p.exotic != nil && p.class == classProxy {
+		if p.isExotic() && p.class == classProxy {
 			return Undefined, false
 		}
 		if i := p.shape.find(key); i >= 0 {
@@ -953,7 +953,7 @@ func (r *Runtime) noSideEffectsToString(v Value) string {
 	case classArguments:
 		tag = "Arguments"
 	case classTypedArray:
-		if ta, ok := o.internal.(*typedArray); ok {
+		if ta, ok := o.internal().(*typedArray); ok {
 			tag = taNames[ta.kind]
 		}
 	}
@@ -1042,7 +1042,7 @@ func (r *Runtime) captureStack(o *Object, skipUntil *Object) {
 // errorHeader is the first line of a V8 stack: Error.prototype.toString
 // of the object, computed from data properties only (no user code runs).
 func (r *Runtime) errorHeader(o *Object) string {
-	if d, ok := o.internal.(*domExceptionData); ok { // name/message are getters
+	if d, ok := o.internal().(*domExceptionData); ok { // name/message are getters
 		if d.message.Len() == 0 {
 			return d.name.String()
 		}
@@ -1221,7 +1221,7 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	if f.flags&(objWebCtor|objIllegalCtor) != 0 {
 		panic(r.interfaceCallError(f))
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		if f.flags&objClassCtor != 0 {
 			panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
@@ -1240,7 +1240,7 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	case *proxyData:
 		return r.proxyCall(f, fi, this, args)
 	}
-	if f.hclass != nil && f.hclass.instCall != nil {
+	if f.hclass() != nil && f.hclass().instCall != nil {
 		return r.callHostInstance(f, this, args)
 	}
 	panic(r.newTypeError("not a function"))
@@ -1254,7 +1254,7 @@ func (r *Runtime) callHostInstance(f *Object, this Value, args []Value) Value {
 		r.realm = re
 		defer func() { r.realm = prev }()
 	}
-	return r.callHost(f, nil, f.hclass.instCall, this, args, nil)
+	return r.callHost(f, nil, f.hclass().instCall, this, args, nil)
 }
 
 func (r *Runtime) callNative(f *Object, nf *nativeFunc, this Value, args []Value) Value {
@@ -1326,7 +1326,7 @@ func (r *Runtime) construct(f *Object, args []Value, newTarget *Object) Value {
 	if newTarget == nil {
 		newTarget = f
 	}
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		return r.constructClosure(f, fi, args, newTarget)
 	case *nativeFunc:
@@ -1440,7 +1440,7 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 	}
 	this := r.createThis(newTarget)
 	res := r.callClosure(f, c, objVal(this), args, newTarget)
-	if nt, ok := newTarget.internal.(*closure); ok {
+	if nt, ok := newTarget.internal().(*closure); ok {
 		nt.inst.fresh.slots = max(nt.inst.fresh.slots, len(this.slots))
 	}
 	if res.k == KindObject {
@@ -1612,7 +1612,7 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 		return re
 	}
 	for depth := 0; o != nil && depth < 10000; depth++ {
-		if re, ok := o.internal.(*realm); ok {
+		if re, ok := o.internal().(*realm); ok {
 			return re
 		}
 		o = o.proto
@@ -1624,7 +1624,7 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 // revoked proxies.
 func realmOf(o *Object) *realm {
 	for depth := 0; o != nil && depth < 10000; depth++ {
-		switch d := o.internal.(type) {
+		switch d := o.internal().(type) {
 		case *closure:
 			return d.realm
 		case *nativeFunc:

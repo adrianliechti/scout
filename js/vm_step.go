@@ -486,7 +486,7 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpSetHome:
 		sp--
 		fn := stack[sp].obj()
-		if c, ok := fn.internal.(*closure); ok {
+		if c, ok := fn.internal().(*closure); ok {
 			c.home = stack[sp-1].obj()
 		}
 		stack[sp-1] = stack[sp]
@@ -526,9 +526,9 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 	case OpSetFieldInit:
 		sp--
 		ctor := stack[sp-1].obj()
-		ctor.internal.(*closure).fieldInit = stack[sp].obj()
+		ctor.internal().(*closure).fieldInit = stack[sp].obj()
 	case OpFieldInit:
-		if c := stack[sp-1].obj().internal.(*closure); c.fieldInit != nil {
+		if c := stack[sp-1].obj().internal().(*closure); c.fieldInit != nil {
 			stack[sp-1] = objVal(c.fieldInit)
 		} else {
 			sp -= 2

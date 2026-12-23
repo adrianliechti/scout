@@ -19,16 +19,16 @@ func (m *ObjectMap[V]) Lookup(o *Object) (v V, ok bool) {
 	if o == nil {
 		return v, false
 	}
-	return m.m.Get(o.side)
+	return m.m.Get(o.side())
 }
 
 // Set keeps v with o.
-func (m *ObjectMap[V]) Set(o *Object, v V) { m.m.Set(&o.side, v) }
+func (m *ObjectMap[V]) Set(o *Object, v V) { m.m.Set(&o.extend().side, v) }
 
 // Delete removes the value kept with o.
 func (m *ObjectMap[V]) Delete(o *Object) {
 	if o != nil {
-		m.m.Delete(&o.side)
+		m.m.Delete(&o.extend().side)
 	}
 }
 

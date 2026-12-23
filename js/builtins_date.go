@@ -183,7 +183,7 @@ func utcTime(loc *time.Location, t float64) float64   { return t - localTZA(loc,
 
 func (r *Runtime) thisTimeValue(v Value, method string) (*Object, float64) {
 	if v.k == KindObject && v.obj().class == classDate {
-		return v.obj(), v.obj().internal.(Value).n
+		return v.obj(), v.obj().internal().(Value).n
 	}
 	if method == "valueOf" || strings.HasPrefix(method, "get") && method != "getYear" {
 		panic(r.newTypeError("this is not a Date object.")) // V8's getters
@@ -191,7 +191,7 @@ func (r *Runtime) thisTimeValue(v Value, method string) (*Object, float64) {
 	panic(r.newTypeError("Method Date.prototype.%s called on incompatible receiver %s", method, r.noSideEffectsToString(v)))
 }
 
-func setTimeValue(o *Object, t float64) { o.internal = Number(t) }
+func setTimeValue(o *Object, t float64) { o.extend().internal = Number(t) }
 
 func (r *Runtime) initDate() {
 	proto := r.newObjectProto(r.objectProto, classObject)
@@ -206,7 +206,7 @@ func (r *Runtime) initDate() {
 		case 1:
 			v := args[0]
 			if v.k == KindObject && v.obj().class == classDate {
-				tv = v.obj().internal.(Value).n
+				tv = v.obj().internal().(Value).n
 			} else {
 				p := r.toPrimitive(v, hintDefault)
 				if p.k == KindString {
@@ -220,7 +220,7 @@ func (r *Runtime) initDate() {
 			tv = timeClip(utcTime(r.zone(), r.dateFromArgs(args)))
 		}
 		o := r.ordinaryCreateFromConstructor(nt, r.dateProto, classDate)
-		o.internal = Number(tv)
+		o.extend().internal = Number(tv)
 		return objVal(o)
 	}, proto)
 	r.defineGlobalBuiltin(r.atoms.internGo("Date"), objVal(ctor))

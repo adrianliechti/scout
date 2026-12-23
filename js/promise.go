@@ -62,7 +62,7 @@ func (r *Runtime) newPromiseObject(proto *Object) *Object {
 		proto = r.promiseProto
 	}
 	o := r.newObjectProto(proto, classPromise)
-	o.internal = &promiseData{}
+	o.extend().internal = &promiseData{}
 	return o
 }
 
@@ -70,7 +70,7 @@ func promiseOf(o *Object) *promiseData {
 	if o == nil {
 		return nil
 	}
-	pd, _ := o.internal.(*promiseData)
+	pd, _ := o.internal().(*promiseData)
 	return pd
 }
 
@@ -570,7 +570,7 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 					}
 					return Undefined
 				})
-				onF.internal.(*nativeFunc).comb = &combElem{"Promise.all", i, cap}
+				onF.internal().(*nativeFunc).comb = &combElem{"Promise.all", i, cap}
 				r.invokeCloseOnError(it, next, objVal(onF), cap.rejectValue(r))
 			case combAllSettled:
 				remaining++
@@ -598,7 +598,7 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 					})
 				}
 				onF := mk(true)
-				onF.internal.(*nativeFunc).comb = &combElem{"Promise.allSettled", i, cap}
+				onF.internal().(*nativeFunc).comb = &combElem{"Promise.allSettled", i, cap}
 				r.invokeCloseOnError(it, next, objVal(onF), objVal(mk(false)))
 			case combAny:
 				remaining++
@@ -658,7 +658,7 @@ func (c *promiseCapability) rejectValue(r *Runtime) Value {
 // (Realm.SetCallbacksEnabled).
 func callbacksDisabled(f *Object) bool {
 	for depth := 0; f != nil && depth < 1000; depth++ {
-		switch d := f.internal.(type) {
+		switch d := f.internal().(type) {
 		case *closure:
 			return d.realm != nil && d.realm.callbacksDisabled
 		case *boundFunc:

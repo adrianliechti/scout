@@ -18,14 +18,14 @@ func (r *Runtime) keyOf(i int64) Atom {
 }
 
 func (r *Runtime) lengthOf(o *Object) int64 {
-	if o.class == classArray && o.exotic == nil {
+	if o.class == classArray && !o.isExotic() {
 		return int64(arrayLen(o))
 	}
 	return r.toLength(r.get(o, atomLength, objVal(o)))
 }
 
 func (r *Runtime) getIdx(o *Object, i int64) Value {
-	if o.flags&objFastArray != 0 && o.exotic == nil && i < int64(len(o.arr)) {
+	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) {
 		if v := o.arr[i]; v.k != kindEmpty {
 			return v
 		}
@@ -34,7 +34,7 @@ func (r *Runtime) getIdx(o *Object, i int64) Value {
 }
 
 func (r *Runtime) hasIdx(o *Object, i int64) bool {
-	if o.flags&objFastArray != 0 && o.exotic == nil && i < int64(len(o.arr)) && o.arr[i].k != kindEmpty {
+	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) && o.arr[i].k != kindEmpty {
 		return true
 	}
 	return r.hasProperty(o, r.keyOf(i))
@@ -274,7 +274,7 @@ func (r *Runtime) initArray() {
 				if n+l > 1<<53-1 {
 					panic(r.newTypeError("array too long"))
 				}
-				if eo.flags&objFastArray != 0 && eo.exotic == nil && a.flags&objFastArray != 0 && a.exotic == nil && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
+				if eo.flags&objFastArray != 0 && !eo.isExotic() && a.flags&objFastArray != 0 && !a.isExotic() && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
 					a.arr = append(a.arr, eo.arr...)
 					n += l
 					continue
@@ -562,7 +562,7 @@ func (r *Runtime) initArray() {
 	})
 	r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
 			n := len(o.arr) - 1
 			v := o.arr[n]
 			if v.k != kindEmpty {
@@ -583,7 +583,7 @@ func (r *Runtime) initArray() {
 	})
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
 			o.arr = append(o.arr, args...)
 			return Number(float64(len(o.arr)))
 		}
@@ -636,7 +636,7 @@ func (r *Runtime) initArray() {
 	reduceFn("reduceRight", true)
 	r.defineFunc(proto, "reverse", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && !r.arrayHasHoles(o) {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && !r.arrayHasHoles(o) {
 			a := o.arr
 			for i, j := 0, len(a)-1; i < j; i, j = i+1, j-1 {
 				a[i], a[j] = a[j], a[i]
@@ -728,7 +728,7 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 0), n, 0)
 		final := relIndex(r, arg(args, 1), n, n)
 		count := max(final-k, 0)
-		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.proto == r.arrayProto && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
 			vals := make([]Value, count)
 			copy(vals, o.arr[k:k+count])
 			return objVal(r.newArrayFrom(vals))
@@ -910,11 +910,11 @@ func (r *Runtime) initArray() {
 // a fast array that nothing keeps from changing, and its holes show no
 // element of a prototype.
 func movable(o *Object) bool {
-	if o.flags&objFastArray == 0 || o.class != classArray || o.exotic != nil || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
+	if o.flags&objFastArray == 0 || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
 		return false
 	}
 	for p := o.proto; p != nil; p = p.proto {
-		if p.exotic != nil || len(p.arr) > 0 || p.shape.hasIndex {
+		if p.isExotic() || len(p.arr) > 0 || p.shape.hasIndex {
 			return false
 		}
 	}

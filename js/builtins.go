@@ -13,9 +13,9 @@ var (
 // initBuiltins creates the intrinsics and the global object.
 func (r *Runtime) initBuiltins() {
 	// internal marks the realm's Object.prototype (see objectRealm)
-	r.objectProto = &Object{shape: r.rootShape, flags: objExtensible, internal: r.realm}
-	r.functionProto = &Object{shape: r.rootShape, proto: r.objectProto, class: classFunction, flags: objExtensible | objCallable,
-		internal: &nativeFunc{fn: func(r *Runtime, this Value, args []Value) Value { return Undefined }}}
+	r.objectProto = newExtObject(Object{shape: r.rootShape, flags: objExtensible}, objExt{internal: r.realm})
+	r.functionProto = newExtObject(Object{shape: r.rootShape, proto: r.objectProto, class: classFunction, flags: objExtensible | objCallable},
+		objExt{internal: &nativeFunc{fn: func(r *Runtime, this Value, args []Value) Value { return Undefined }}})
 	r.global = r.newObjectProto(r.objectProto, classObject)
 	r.iterResultShape = r.rootShape.withProp(atomValue, propDefault).withProp(atomDone, propDefault)
 
@@ -686,7 +686,7 @@ func (r *Runtime) enumerableOwn(o *Object, kind int) *Object {
 			continue
 		}
 		var enum bool
-		if o.exotic == nil {
+		if !o.isExotic() {
 			if o.flags&objFastArray != 0 && k.isIndex() {
 				enum = true
 			} else if i := o.shape.find(k); i >= 0 {
@@ -721,7 +721,7 @@ func (r *Runtime) setIntegrityLevel(o *Object, frozen bool) bool {
 	if !r.preventExtensions(o) {
 		return false
 	}
-	if o.exotic == nil {
+	if !o.isExotic() {
 		if o.flags&objFastArray != 0 {
 			r.arrayToSlow(o)
 		}
@@ -737,7 +737,7 @@ func (r *Runtime) setIntegrityLevel(o *Object, frozen bool) bool {
 			o.flags |= objLengthReadonly
 		}
 		if o.class == classTypedArray && frozen {
-			if ta, ok := o.internal.(*typedArray); ok && ta.length(r) > 0 {
+			if ta, ok := o.internal().(*typedArray); ok && ta.length(r) > 0 {
 				panic(r.newTypeError("cannot freeze array buffer views with elements"))
 			}
 		}
@@ -793,7 +793,7 @@ func (r *Runtime) isArray(v Value) bool {
 		if o.class == classArray {
 			return true
 		}
-		if pd, ok := o.internal.(*proxyData); ok {
+		if pd, ok := o.internal().(*proxyData); ok {
 			if pd.handler == nil {
 				panic(r.newTypeError("revoked proxy"))
 			}

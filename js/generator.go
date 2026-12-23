@@ -61,7 +61,7 @@ func (r *Runtime) startCoroutine(fr *frame) Value {
 			}
 		}
 		o := r.newObjectProto(proto, class)
-		o.internal = gs
+		o.extend().internal = gs
 		gs.state = genSuspendedStart
 		return objVal(o)
 	default:
@@ -189,7 +189,7 @@ func (r *Runtime) createIterResult(v Value, done bool) *Object {
 
 func (r *Runtime) thisGenerator(v Value, method string) *genState {
 	if v.k == KindObject && v.obj().class == classGenerator {
-		if gs, ok := v.obj().internal.(*genState); ok {
+		if gs, ok := v.obj().internal().(*genState); ok {
 			return gs
 		}
 	}
@@ -246,7 +246,7 @@ func (r *Runtime) asyncGenEnqueue(this Value, mode int, v Value) Value {
 	cap := r.newNativeCapability()
 	var gs *genState
 	if this.k == KindObject && this.obj().class == classAsyncGenerator {
-		gs, _ = this.obj().internal.(*genState)
+		gs, _ = this.obj().internal().(*genState)
 	}
 	if gs == nil {
 		cap.doReject(r, objVal(r.newError(errType, "not an AsyncGenerator")))

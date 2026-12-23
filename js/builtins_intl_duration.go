@@ -95,7 +95,7 @@ func (r *Runtime) initDurationFormat(ns *Object) {
 		}
 		df.fracDigits = r.defaultNumberOption(r.optGet(opts, "fractionalDigits"), 0, 9, -1, "fractionalDigits")
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().durationFormatProto, classObject)
-		o.internal = df
+		o.extend().internal = df
 		return objVal(o)
 	}, nil)
 	ir.durationFormatProto = p

@@ -50,7 +50,7 @@ const (
 
 // hideFrame sets when the frame of builtin f shows in stack traces.
 func hideFrame(f *Object, how nativeFrame) *Object {
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		nf.frame = how
 	}
 	return f
@@ -84,7 +84,8 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 	co := &closureObject{}
 	co.closure = closure{code: fc, inst: inst, cells: cells, realm: r.realm}
 	o := &co.Object
-	*o = Object{proto: proto, class: classFunction, flags: objExtensible | objCallable, internal: &co.closure}
+	*o = Object{proto: proto, class: classFunction, flags: objExtensible | objCallable | objClosure, ext: &co.x}
+	co.x.internal = &co.closure
 	co.slotBuf[0] = Number(float64(fc.length))
 	co.slotBuf[1] = strVal(r.codeName(fc))
 	if isConstructorCode(fc) {
@@ -110,7 +111,7 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 
 // closureObject packs a bytecode function object with its closure record.
 type closureObject struct {
-	Object
+	extObject
 	closure closure
 	slotBuf [3]Value
 }
@@ -146,13 +147,14 @@ func (r *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
 	*o = Object{shape: r.fnShape(), slots: no.slotBuf[:2:2], proto: r.functionProto, class: classFunction,
-		flags: objExtensible | objCallable, internal: &no.fn}
+		flags: objExtensible | objCallable | objNative, ext: &no.x}
+	no.x.internal = &no.fn
 	return o
 }
 
 // nativeObject packs a builtin function object with its data.
 type nativeObject struct {
-	Object
+	extObject
 	fn      nativeFunc
 	slotBuf [2]Value
 }
@@ -161,7 +163,7 @@ type nativeObject struct {
 func (r *Runtime) newNativeCtor(name string, length int, fn nativeFn, ctor nativeCtor, proto *Object) *Object {
 	o := r.newNativeFunc(name, length, fn)
 	o.flags |= objConstructor
-	o.internal.(*nativeFunc).ctor = ctor
+	o.internal().(*nativeFunc).ctor = ctor
 	if proto != nil {
 		r.addProp(o, atomPrototype, objVal(proto), 0)
 		r.setOwn(proto, atomConstructor, objVal(o), propHidden)
@@ -321,9 +323,9 @@ func (r *Runtime) initFunction() {
 // boundFunctionCreate implements §10.4.1.3 BoundFunctionCreate plus the
 // name/length setup of Function.prototype.bind.
 func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) *Object {
-	o := &Object{shape: r.rootShape, proto: r.getPrototypeOf(target), class: classBoundFunction,
-		flags:    objExtensible | objCallable | (target.flags & objConstructor),
-		internal: &boundFunc{target: target, this: this, args: args}}
+	o := newExtObject(Object{shape: r.rootShape, proto: r.getPrototypeOf(target), class: classBoundFunction,
+		flags: objExtensible | objCallable | (target.flags & objConstructor)},
+		objExt{internal: &boundFunc{target: target, this: this, args: args}})
 	l := 0.0
 	if r.hasOwnProperty(target, atomLength) {
 		tl := r.get(target, atomLength, objVal(target))
@@ -354,7 +356,7 @@ func (r *Runtime) boundFunctionCreate(target *Object, this Value, args []Value) 
 // embedder's JavaScript (CompileBuiltin) read the same, named as their
 // "name" property says ("get x" for a getter).
 func (r *Runtime) functionToString(f *Object) string {
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *closure:
 		if fi.code.source != nil && fi.code.source.builtin {
 			return nativeFunctionString(r.functionNameOf(f))
@@ -379,7 +381,7 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 		panic(r.newTypeError("CreateListFromArrayLike called on non-object"))
 	}
 	o := v.obj()
-	if o.exotic == nil && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
+	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
 		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.arr) {
 			out := make([]Value, len(o.arr))
 			for i, x := range o.arr {
@@ -463,7 +465,7 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 	if se, ok := err.(*parser.SyntaxError); ok {
 		o := r.newError(errSyntax, se.Msg)
 		if (se.File != "" || script) && se.Line > 0 {
-			o.internal = &syntaxLocation{se.File, se.Line, se.Column}
+			o.extend().internal = &syntaxLocation{se.File, se.Line, se.Column}
 		}
 		return r.exception(objVal(o))
 	}
@@ -480,7 +482,7 @@ func (r *Runtime) addSourcePositions() {
 	fp := r.functionProto
 	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
 		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+			if c, ok := this.obj().internal().(*closure); ok {
 				l, _ := c.code.source.position(c.code.funcPos)
 				return Int(int64(l))
 			}
@@ -489,7 +491,7 @@ func (r *Runtime) addSourcePositions() {
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
 		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+			if c, ok := this.obj().internal().(*closure); ok {
 				_, col := c.code.source.position(c.code.funcPos)
 				return Int(int64(col))
 			}
@@ -498,7 +500,7 @@ func (r *Runtime) addSourcePositions() {
 	}, nil)
 	r.defineGetter(fp, r.atoms.internGo("fileName"), "fileName", func(r *Runtime, this Value, args []Value) Value {
 		if this.k == KindObject {
-			if c, ok := this.obj().internal.(*closure); ok {
+			if c, ok := this.obj().internal().(*closure); ok {
 				return StringValue(c.code.source.file)
 			}
 		}

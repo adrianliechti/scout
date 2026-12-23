@@ -109,7 +109,7 @@ func (r *Runtime) nameMember(o *Object, i int) *Object {
 // isBuiltinFunc reports whether f is a native function or a function of
 // the embedder's JavaScript.
 func isBuiltinFunc(f *Object) bool {
-	switch fi := f.internal.(type) {
+	switch fi := f.internal().(type) {
 	case *nativeFunc:
 		return true
 	case *closure:
@@ -132,7 +132,7 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 	var cur *String
 	if i >= 0 && f.slots[i].k == KindString {
 		cur = f.slots[i].str()
-	} else if nf, ok := f.internal.(*nativeFunc); ok && nf.name != "" {
+	} else if nf, ok := f.internal().(*nativeFunc); ok && nf.name != "" {
 		cur = asciiString(nf.name)
 	}
 	if prefix == "" {
@@ -143,7 +143,7 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 		return
 	}
 	name := prefix + r.atoms.goString(key)
-	if nf, ok := f.internal.(*nativeFunc); ok {
+	if nf, ok := f.internal().(*nativeFunc); ok {
 		nf.name = name
 	}
 	if i >= 0 {
@@ -159,7 +159,7 @@ func (r *Runtime) nameBuiltin(f *Object, prefix string, key Atom) {
 // property, provided the prototype object is still the one the function
 // was created with (only its "constructor" property).
 func (r *Runtime) unmakeConstructor(f *Object) {
-	c, ok := f.internal.(*closure)
+	c, ok := f.internal().(*closure)
 	if !ok || c.code.source == nil || !c.code.source.builtin || c.code.isClassCtor || f.flags&objConstructor == 0 {
 		return
 	}

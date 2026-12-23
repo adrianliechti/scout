@@ -132,9 +132,9 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	}
 	f := fn.obj()
 	this, args := fr.stack[base], fr.stack[base+2:fr.sp]
-	c, ok := f.internal.(*closure)
+	c, ok := f.internal().(*closure)
 	if !ok {
-		nf, ok := f.internal.(*nativeFunc)
+		nf, ok := f.internal().(*nativeFunc)
 		if !ok || nf.intr == 0 || nf.realm != r.realm {
 			return false
 		}
@@ -149,7 +149,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			return false
 		}
 		f = this.obj()
-		if c, ok = f.internal.(*closure); !ok {
+		if c, ok = f.internal().(*closure); !ok {
 			return false
 		}
 		if nf.intr == intrCall {
@@ -157,7 +157,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		} else if list := arg(args, 1); list.IsNullish() {
 			this, args = arg(args, 0), nil
 		} else {
-			if list.k != KindObject || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().exotic != nil {
+			if list.k != KindObject || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().isExotic() {
 				return false
 			}
 			this, args = arg(args, 0), slices.Clone(list.obj().arr)
@@ -183,7 +183,7 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
-	c, ok := f.internal.(*closure)
+	c, ok := f.internal().(*closure)
 	if !ok || c.realm != r.realm || c.code.isDerived {
 		return false
 	}
@@ -208,7 +208,7 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 	if in.op == OpApply {
 		base = fr.sp - 3
 		list := fr.stack[base+2].obj()
-		if in.a != 0 && in.a != 2 || list.exotic != nil || list.flags&objFastArray == 0 {
+		if in.a != 0 && in.a != 2 || list.isExotic() || list.flags&objFastArray == 0 {
 			return false
 		}
 		super, args = in.a == 2, list.arr
@@ -220,7 +220,7 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 	}
 	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
 	if super {
-		if fr.stack[base].obj().exotic != nil || fr.stack[base+1].k != KindObject {
+		if fr.stack[base].obj().isExotic() || fr.stack[base+1].k != KindObject {
 			return false
 		}
 		nt = fr.stack[base+1].obj()
@@ -236,7 +236,7 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
-	c, ok := f.internal.(*closure)
+	c, ok := f.internal().(*closure)
 	if !ok || c.realm != r.realm || !super && (c.code.isGen || c.code.isAsync) {
 		return false
 	}

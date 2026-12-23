@@ -56,7 +56,7 @@ type typedArray struct {
 	plain int
 }
 
-func (ta *typedArray) ab() *arrayBuffer { return ta.buf.internal.(*arrayBuffer) }
+func (ta *typedArray) ab() *arrayBuffer { return ta.buf.internal().(*arrayBuffer) }
 
 func (ta *typedArray) isLengthTracking() bool { return ta.tracking }
 
@@ -220,7 +220,7 @@ func (r *Runtime) taSet(ta *typedArray, i int, num Value) {
 
 // typedArrayGetNumeric is the fast path for ta[number].
 func (r *Runtime) typedArrayGetNumeric(o *Object, n float64) (Value, bool) {
-	ta := o.internal.(*typedArray)
+	ta := o.internal().(*typedArray)
 	i := int(n)
 	if float64(i) != n || i < 0 {
 		return Undefined, false
@@ -233,7 +233,7 @@ func (r *Runtime) typedArrayGetNumeric(o *Object, n float64) (Value, bool) {
 
 // typedArraySetNumeric is the fast path for ta[number] = v.
 func (r *Runtime) typedArraySetNumeric(o *Object, n float64, v Value) bool {
-	ta := o.internal.(*typedArray)
+	ta := o.internal().(*typedArray)
 	i := int(n)
 	if float64(i) != n || i < 0 {
 		return false
@@ -264,7 +264,7 @@ func (r *Runtime) isValidIntegerIndex(ta *typedArray, idx float64) bool {
 
 func (typedArrayExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
 	if idx, ok := r.taIndex(o, key); ok {
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		if !r.isValidIntegerIndex(ta, idx) {
 			return PropertyDescriptor{}, false
 		}
@@ -275,14 +275,14 @@ func (typedArrayExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (Propert
 
 func (typedArrayExotic) hasProperty(r *Runtime, o *Object, key Atom) bool {
 	if idx, ok := r.taIndex(o, key); ok {
-		return r.isValidIntegerIndex(o.internal.(*typedArray), idx)
+		return r.isValidIntegerIndex(o.internal().(*typedArray), idx)
 	}
 	return r.ordinaryHasProperty(o, key)
 }
 
 func (typedArrayExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *PropertyDescriptor) bool {
 	if idx, ok := r.taIndex(o, key); ok {
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		if !r.isValidIntegerIndex(ta, idx) {
 			return false
 		}
@@ -302,7 +302,7 @@ func (typedArrayExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Pr
 
 func (typedArrayExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Value {
 	if idx, ok := r.taIndex(o, key); ok {
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		if !r.isValidIntegerIndex(ta, idx) {
 			return Undefined
 		}
@@ -313,7 +313,7 @@ func (typedArrayExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Val
 
 func (typedArrayExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
 	if idx, ok := r.taIndex(o, key); ok {
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		if receiver.k == KindObject && receiver.obj() == o {
 			num := r.toNumericForKind(ta.kind, v)
 			if r.isValidIntegerIndex(ta, idx) {
@@ -330,13 +330,13 @@ func (typedArrayExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) 
 
 func (typedArrayExotic) deleteProperty(r *Runtime, o *Object, key Atom) bool {
 	if idx, ok := r.taIndex(o, key); ok {
-		return !r.isValidIntegerIndex(o.internal.(*typedArray), idx)
+		return !r.isValidIntegerIndex(o.internal().(*typedArray), idx)
 	}
 	return r.ordinaryDelete(o, key)
 }
 
 func (typedArrayExotic) ownKeys(r *Runtime, o *Object) []Atom {
-	ta := o.internal.(*typedArray)
+	ta := o.internal().(*typedArray)
 	n := ta.length(r)
 	keys := make([]Atom, 0, n+len(o.shape.entries))
 	for i := 0; i < n; i++ {
@@ -350,7 +350,7 @@ func (typedArrayExotic) ownKeys(r *Runtime, o *Object) []Atom {
 
 func (r *Runtime) thisArrayBuffer(v Value, method string, shared bool) (*Object, *arrayBuffer) {
 	if v.k == KindObject {
-		if ab, ok := v.obj().internal.(*arrayBuffer); ok && ab.shared == shared {
+		if ab, ok := v.obj().internal().(*arrayBuffer); ok && ab.shared == shared {
 			return v.obj(), ab
 		}
 	}
@@ -380,14 +380,14 @@ func (r *Runtime) allocateArrayBuffer(nt *Object, n int64, maxLen int64, shared 
 		ab.resizable = true
 		ab.maxLen = int(maxLen)
 	}
-	o.internal = ab
+	o.extend().internal = ab
 	return o
 }
 
 // NewArrayBufferObject wraps bytes in a new ArrayBuffer (no copy).
 func (r *Runtime) newArrayBuffer(data []byte) *Object {
 	o := r.newObjectProto(r.arrayBufferProto, classArrayBuffer)
-	o.internal = &arrayBuffer{data: data}
+	o.extend().internal = &arrayBuffer{data: data}
 	return o
 }
 
@@ -483,7 +483,7 @@ func (r *Runtime) initTypedArrays() {
 			if nv.k != KindObject {
 				panic(r.newTypeError("species constructor did not return an ArrayBuffer"))
 			}
-			nab, ok := nv.obj().internal.(*arrayBuffer)
+			nab, ok := nv.obj().internal().(*arrayBuffer)
 			if !ok || nab.shared != shared {
 				panic(r.newTypeError("species constructor did not return an ArrayBuffer"))
 			}
@@ -533,7 +533,7 @@ func (r *Runtime) initTypedArrays() {
 				panic(r.newRangeError("invalid array buffer length"))
 			}
 			no := r.allocateArrayBuffer(r.arrayBufferCtor, 0, maxLen, false)
-			nab := no.internal.(*arrayBuffer)
+			nab := no.internal().(*arrayBuffer)
 			nab.data = resizeBytes(ab.data, int(n))
 			ab.data = nil
 			ab.detached = true
@@ -560,7 +560,7 @@ func (r *Runtime) initTypedArrays() {
 			data = []byte{}
 		}
 		no := r.newArrayBuffer(data)
-		no.internal.(*arrayBuffer).immutable = true
+		no.internal().(*arrayBuffer).immutable = true
 		return objVal(no)
 	})
 
@@ -628,7 +628,7 @@ func resizeBytes(b []byte, n int) []byte {
 
 func (r *Runtime) thisTA(v Value, method string) (*Object, *typedArray) {
 	if v.k == KindObject {
-		if ta, ok := v.obj().internal.(*typedArray); ok {
+		if ta, ok := v.obj().internal().(*typedArray); ok {
 			return v.obj(), ta
 		}
 	}
@@ -645,11 +645,20 @@ func (r *Runtime) validateTA(v Value, method string) (*Object, *typedArray, int)
 }
 
 func (r *Runtime) newTypedArrayObject(kind taKind, proto *Object, buf *Object, offset, length int, tracking bool) *Object {
-	ta := &typedArray{buf: buf, kind: kind, offset: offset, fixedLen: length, tracking: tracking, store: buf.internal.(*arrayBuffer)}
+	to := &typedObject{ta: typedArray{buf: buf, kind: kind, offset: offset, fixedLen: length, tracking: tracking, store: buf.internal().(*arrayBuffer)}}
+	ta := &to.ta
 	if !tracking && !ta.store.resizable && !ta.store.immutable && !ta.isOutOfBounds(r) {
 		ta.plain = length
 	}
-	return &Object{shape: r.typedRoot, proto: proto, class: classTypedArray, flags: objExtensible, exotic: typedArrayExotic{}, internal: ta}
+	to.x = objExt{exotic: typedArrayExotic{}, internal: ta}
+	to.Object = Object{shape: r.typedRoot, proto: proto, class: classTypedArray, flags: objExtensible | objExotic, ext: &to.x}
+	return &to.Object
+}
+
+// typedObject packs a typed array object with its data.
+type typedObject struct {
+	extObject
+	ta typedArray
 }
 
 // allocateTypedArray creates a typed array with a fresh buffer.
@@ -676,7 +685,7 @@ func (r *Runtime) typedArrayCreate(ctor *Object, args []Value) (*Object, *typedA
 
 // typedArraySpeciesCreate implements §23.2.4.1.
 func (r *Runtime) typedArraySpeciesCreate(exemplar *Object, args []Value) (*Object, *typedArray) {
-	ta := exemplar.internal.(*typedArray)
+	ta := exemplar.internal().(*typedArray)
 	def := r.typedArrayCtors[ta.kind]
 	c := r.speciesConstructor(exemplar, def)
 	o, nta := r.typedArrayCreate(c, args)
@@ -759,7 +768,7 @@ func (r *Runtime) initTypedArrayCtors() {
 	}
 	r.defineGetter(tap, symToStringTag, "[Symbol.toStringTag]", func(r *Runtime, this Value, args []Value) Value {
 		if this.k == KindObject {
-			if ta, ok := this.obj().internal.(*typedArray); ok {
+			if ta, ok := this.obj().internal().(*typedArray); ok {
 				return StringValue(taNames[ta.kind])
 			}
 		}
@@ -795,7 +804,7 @@ func (r *Runtime) constructTypedArray(kind taKind, args []Value, nt *Object) *Ob
 	fo := first.obj()
 	proto := r.getPrototypeFromConstructor(nt, r.typedArrayProtos[kind])
 	size := taSizes[kind]
-	switch src := fo.internal.(type) {
+	switch src := fo.internal().(type) {
 	case *typedArray:
 		if src.isOutOfBounds(r) {
 			panic(r.newTypeError("TypedArray is detached or out of bounds"))
@@ -806,9 +815,9 @@ func (r *Runtime) constructTypedArray(kind taKind, args []Value, nt *Object) *Ob
 		}
 		buf := r.allocateArrayBuffer(r.arrayBufferCtor, int64(n*size), -1, false)
 		o := r.newTypedArrayObject(kind, proto, buf, 0, n, false)
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		if src.kind == kind {
-			copy(buf.internal.(*arrayBuffer).data, src.ab().data[src.offset:src.offset+n*size])
+			copy(buf.internal().(*arrayBuffer).data, src.ab().data[src.offset:src.offset+n*size])
 		} else {
 			for i := 0; i < n; i++ {
 				r.taSet(ta, i, r.taRawGet(src, i))
@@ -873,7 +882,7 @@ func (r *Runtime) constructTypedArray(kind taKind, args []Value, nt *Object) *Ob
 		}
 		buf := r.allocateArrayBuffer(r.arrayBufferCtor, n*int64(size), -1, false)
 		o := r.newTypedArrayObject(kind, proto, buf, 0, int(n), false)
-		ta := o.internal.(*typedArray)
+		ta := o.internal().(*typedArray)
 		for i := int64(0); i < n; i++ {
 			num := r.toNumericForKind(kind, r.getIdx(fo, i))
 			if int(i) < ta.length(r) {
@@ -884,7 +893,7 @@ func (r *Runtime) constructTypedArray(kind taKind, args []Value, nt *Object) *Ob
 	}
 	buf := r.allocateArrayBuffer(r.arrayBufferCtor, int64(len(vals)*size), -1, false)
 	o := r.newTypedArrayObject(kind, proto, buf, 0, len(vals), false)
-	ta := o.internal.(*typedArray)
+	ta := o.internal().(*typedArray)
 	for i, v := range vals {
 		num := r.toNumericForKind(kind, v)
 		if i < ta.length(r) {
@@ -1148,7 +1157,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 	})
 	def("toReversed", 0, func(o *Object, ta *typedArray, n int, args []Value) Value {
 		a := r.allocateTypedArray(ta.kind, r.typedArrayCtors[ta.kind], int64(n))
-		ata := a.internal.(*typedArray)
+		ata := a.internal().(*typedArray)
 		for i := 0; i < n; i++ {
 			r.taSet(ata, i, r.taRawGet(ta, n-1-i))
 		}
@@ -1166,7 +1175,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 		}
 		tlen := ta.length(r)
 		if src.k == KindObject {
-			if sta, ok := src.obj().internal.(*typedArray); ok {
+			if sta, ok := src.obj().internal().(*typedArray); ok {
 				if sta.isOutOfBounds(r) {
 					panic(r.newTypeError("TypedArray is detached or out of bounds"))
 				}
@@ -1297,7 +1306,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 		}
 		_, ta, n := r.validateTA(this, "toSorted")
 		a := r.allocateTypedArray(ta.kind, r.typedArrayCtors[ta.kind], int64(n))
-		ata := a.internal.(*typedArray)
+		ata := a.internal().(*typedArray)
 		vals := sortTA(ta, n, cmp)
 		for i, v := range vals {
 			r.taSet(ata, i, v)
@@ -1351,7 +1360,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			panic(r.newRangeError("invalid typed array index"))
 		}
 		a := r.allocateTypedArray(ta.kind, r.typedArrayCtors[ta.kind], int64(n))
-		ata := a.internal.(*typedArray)
+		ata := a.internal().(*typedArray)
 		for i := 0; i < n; i++ {
 			if i == int(idx) {
 				r.taSet(ata, i, v)
@@ -1374,7 +1383,7 @@ type dataView struct {
 	tracking bool
 }
 
-func (dv *dataView) ab() *arrayBuffer { return dv.buf.internal.(*arrayBuffer) }
+func (dv *dataView) ab() *arrayBuffer { return dv.buf.internal().(*arrayBuffer) }
 
 func (dv *dataView) outOfBounds() bool {
 	ab := dv.ab()
@@ -1401,7 +1410,7 @@ func (r *Runtime) initDataView() {
 		b := arg(args, 0)
 		var ab *arrayBuffer
 		if b.k == KindObject {
-			ab, _ = b.obj().internal.(*arrayBuffer)
+			ab, _ = b.obj().internal().(*arrayBuffer)
 		}
 		if ab == nil {
 			panic(r.newTypeError("DataView: argument is not an ArrayBuffer"))
@@ -1437,14 +1446,14 @@ func (r *Runtime) initDataView() {
 		if off > bl || (lenArg.k != KindUndefined && off+vl > bl) {
 			panic(r.newRangeError("invalid DataView length"))
 		}
-		o.internal = &dataView{buf: b.obj(), offset: int(off), length: int(vl), tracking: tracking}
+		o.extend().internal = &dataView{buf: b.obj(), offset: int(off), length: int(vl), tracking: tracking}
 		return objVal(o)
 	}, dvp)
 	r.defineGlobalBuiltin(r.atoms.internGo("DataView"), objVal(dvc))
 	r.setOwn(dvp, symToStringTag, StringValue("DataView"), propConfigurable)
 	thisDV := func(v Value, m string) *dataView {
 		if v.k == KindObject {
-			if dv, ok := v.obj().internal.(*dataView); ok {
+			if dv, ok := v.obj().internal().(*dataView); ok {
 				return dv
 			}
 		}

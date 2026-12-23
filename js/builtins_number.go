@@ -20,14 +20,14 @@ func (r *Runtime) thisNumberValue(v Value, method string) float64 {
 		return v.n
 	}
 	if v.k == KindObject && v.obj().class == classNumber {
-		return v.obj().internal.(Value).n
+		return v.obj().internal().(Value).n
 	}
 	panic(r.newTypeError("Number.prototype.%s requires that 'this' be a Number", method))
 }
 
 func (r *Runtime) initNumber() {
 	proto := r.newObjectProto(r.objectProto, classNumber)
-	proto.internal = Number(0)
+	proto.extend().internal = Number(0)
 	r.numberProto = proto
 	ctor := r.newNativeCtor("Number", 1, func(r *Runtime, this Value, args []Value) Value {
 		if len(args) == 0 {
@@ -40,7 +40,7 @@ func (r *Runtime) initNumber() {
 			n = r.toNumberFromNumeric(args[0])
 		}
 		o := r.ordinaryCreateFromConstructor(nt, r.numberProto, classNumber)
-		o.internal = Number(n)
+		o.extend().internal = Number(n)
 		return objVal(o)
 	}, proto)
 	r.setOwn(r.global, atomNumber, objVal(ctor), propHidden)
@@ -734,7 +734,7 @@ func (r *Runtime) thisBigIntValue(v Value) *big.Int {
 		return v.big()
 	}
 	if v.k == KindObject && v.obj().class == classBigInt {
-		return v.obj().internal.(Value).big()
+		return v.obj().internal().(Value).big()
 	}
 	panic(r.newTypeError("not a BigInt"))
 }

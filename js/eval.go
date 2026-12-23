@@ -28,7 +28,7 @@ func (r *Runtime) runProgramCode(fc *funcCode, this Value) Value {
 
 func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 	fnObj := r.newClosure(fc, ci, nil)
-	c := fnObj.internal.(*closure)
+	c := fnObj.internal().(*closure)
 	fr := r.newFrame(fnObj, c, this, nil, nil)
 	v, _ := r.exec(fr)
 	return v
@@ -36,7 +36,7 @@ func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 
 func (r *Runtime) runProgramWithCells(fc *funcCode, this Value, cells []*Cell) Value {
 	fnObj := r.newClosure(fc, newCodeInst(fc), cells)
-	c := fnObj.internal.(*closure)
+	c := fnObj.internal().(*closure)
 	fr := r.newFrame(fnObj, c, this, nil, nil)
 	v, _ := r.exec(fr)
 	return v

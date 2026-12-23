@@ -220,7 +220,7 @@ func cachedRegExp(pattern *String, flags string) (*regexp.Regexp, string) {
 func (r *Runtime) regexpAlloc(nt *Object) *Object {
 	o := r.ordinaryCreateFromConstructor(nt, r.regexpProto, classRegExp)
 	r.addProp(o, atomLastIndex, Number(0), propWritable)
-	o.internal = &regexpData{realm: r.realm, legacy: nt == r.regexpCtor}
+	o.extend().internal = &regexpData{realm: r.realm, legacy: nt == r.regexpCtor}
 	return o
 }
 
@@ -235,10 +235,10 @@ func (r *Runtime) regexpInitialize(o *Object, pattern, flags Value) *Object {
 	}
 	re := r.compileRegExp(p, f)
 	nd := newRegexpData(re, p, f)
-	if od, ok := o.internal.(*regexpData); ok {
+	if od, ok := o.internal().(*regexpData); ok {
 		nd.realm, nd.legacy = od.realm, od.legacy
 	}
-	o.internal = nd
+	o.extend().internal = nd
 	if !r.set(o, atomLastIndex, Number(0), objVal(o)) {
 		r.throwReadOnly(o, atomLastIndex)
 	}
@@ -258,13 +258,13 @@ func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 	re := r.compileRegExp(pattern, flags.String())
 	d := newRegexpData(re, pattern, flags.String())
 	d.realm, d.legacy = r.realm, true
-	o.internal = d
+	o.extend().internal = d
 	return o
 }
 
 func (r *Runtime) thisRegExp(v Value, method string) (*Object, *regexpData) {
 	if v.k == KindObject {
-		if d, ok := v.obj().internal.(*regexpData); ok {
+		if d, ok := v.obj().internal().(*regexpData); ok {
 			return v.obj(), d
 		}
 	}
@@ -327,7 +327,7 @@ func (r *Runtime) initRegExp() {
 		}
 		p, f := arg(args, 0), arg(args, 1)
 		if p.k == KindObject {
-			if pd, ok := p.obj().internal.(*regexpData); ok {
+			if pd, ok := p.obj().internal().(*regexpData); ok {
 				if f.k != KindUndefined {
 					panic(r.newTypeError("flags must be undefined when pattern is a RegExp"))
 				}
@@ -343,7 +343,7 @@ func (r *Runtime) initRegExp() {
 			if this.k != KindObject {
 				panic(r.newTypeError("RegExp.prototype.%s getter called on non-object", name))
 			}
-			d, ok := this.obj().internal.(*regexpData)
+			d, ok := this.obj().internal().(*regexpData)
 			if !ok {
 				if this.obj() == r.regexpProto {
 					return Undefined
@@ -381,7 +381,7 @@ func (r *Runtime) initRegExp() {
 		if this.k != KindObject {
 			panic(r.newTypeError("RegExp.prototype.source getter called on non-object"))
 		}
-		d, ok := this.obj().internal.(*regexpData)
+		d, ok := this.obj().internal().(*regexpData)
 		if !ok {
 			if this.obj() == r.regexpProto {
 				return StringValue("(?:)")
@@ -451,7 +451,7 @@ func (r *Runtime) initRegExp() {
 		r.setLastIndex(matcher, li)
 		fs := flags.String()
 		it := r.newObjectProto(r.regexpStringIteratorProto, classIterator)
-		it.internal = &regexpStringIter{rx: matcher, s: s, global: strings.Contains(fs, "g"), unicode: strings.ContainsAny(fs, "uv")}
+		it.extend().internal = &regexpStringIter{rx: matcher, s: s, global: strings.Contains(fs, "g"), unicode: strings.ContainsAny(fs, "uv")}
 		return objVal(it)
 	})
 	rsip := r.newObjectProto(r.iteratorProto, classObject)
@@ -460,7 +460,7 @@ func (r *Runtime) initRegExp() {
 	r.defineFunc(rsip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
 		var it *regexpStringIter
 		if this.k == KindObject {
-			it, _ = this.obj().internal.(*regexpStringIter)
+			it, _ = this.obj().internal().(*regexpStringIter)
 		}
 		if it == nil {
 			panic(r.newTypeError("not a RegExp String Iterator"))
@@ -542,7 +542,7 @@ func (r *Runtime) snapshotRegExp() {
 // RegExp.prototype and the RegExp constructor are unmodified. The callers
 // then skip property lookups, the flags getters and result arrays.
 func (r *Runtime) fastRegExp(rx *Object) *regexpData {
-	d, ok := rx.internal.(*regexpData)
+	d, ok := rx.internal().(*regexpData)
 	if !ok || rx.shape != r.regexpInstShape || rx.proto != r.regexpProto || rx.slots[0].k != KindNumber {
 		return nil
 	}
@@ -617,7 +617,7 @@ func (r *Runtime) regexpConstruct(args []Value, nt *Object) Value {
 	}
 	var p, f Value
 	if pattern.k == KindObject {
-		if pd, ok := pattern.obj().internal.(*regexpData); ok {
+		if pd, ok := pattern.obj().internal().(*regexpData); ok {
 			p = strVal(pd.source)
 			if flags.k == KindUndefined {
 				f = StringValue(pd.flags)
@@ -664,7 +664,7 @@ func (r *Runtime) regexpExec(rx *Object, s *String) Value {
 	exec := r.get(rx, atomExec, objVal(rx))
 	if exec.isCallable() {
 		if exec.k == KindObject && exec.obj() == r.regexpExecFn {
-			if _, ok := rx.internal.(*regexpData); ok {
+			if _, ok := rx.internal().(*regexpData); ok {
 				return r.regexpBuiltinExec(rx, s)
 			}
 		}
@@ -674,7 +674,7 @@ func (r *Runtime) regexpExec(rx *Object, s *String) Value {
 		}
 		return res
 	}
-	if _, ok := rx.internal.(*regexpData); !ok {
+	if _, ok := rx.internal().(*regexpData); !ok {
 		panic(r.newTypeError("RegExp exec method called on incompatible receiver"))
 	}
 	return r.regexpBuiltinExec(rx, s)
@@ -682,7 +682,7 @@ func (r *Runtime) regexpExec(rx *Object, s *String) Value {
 
 // regexpBuiltinExec implements §22.2.7.2 RegExpBuiltinExec.
 func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
-	d := rx.internal.(*regexpData)
+	d := rx.internal().(*regexpData)
 	li := r.toLength(r.get(rx, atomLastIndex, objVal(rx)))
 	global := strings.IndexByte(d.flags, 'g') >= 0
 	sticky := strings.IndexByte(d.flags, 'y') >= 0
@@ -1070,7 +1070,7 @@ func (r *Runtime) fastReplace(rx *Object, d *regexpData, s *String, replaceValue
 	// objects and rest parameters copy it)
 	reusableArgs := false
 	if replStr == nil {
-		if cl, ok := replaceValue.obj().internal.(*closure); ok && !cl.code.isGen && !cl.code.isAsync {
+		if cl, ok := replaceValue.obj().internal().(*closure); ok && !cl.code.isGen && !cl.code.isAsync {
 			reusableArgs = true
 		}
 	}

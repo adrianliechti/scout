@@ -51,7 +51,7 @@ func (r *Runtime) initIterators() {
 		if this.k != KindObject {
 			panic(r.newTypeError("not an Array Iterator"))
 		}
-		st, ok := this.obj().internal.(*arrayIterState)
+		st, ok := this.obj().internal().(*arrayIterState)
 		if !ok || this.obj().class != classIterator {
 			panic(r.newTypeError("not an Array Iterator"))
 		}
@@ -61,7 +61,7 @@ func (r *Runtime) initIterators() {
 		o := st.obj.obj()
 		var n int
 		if o.class == classTypedArray {
-			ta := o.internal.(*typedArray)
+			ta := o.internal().(*typedArray)
 			if ta.isOutOfBounds(r) {
 				panic(r.newTypeError("TypedArray is detached or out of bounds"))
 			}
@@ -92,7 +92,7 @@ func (r *Runtime) initIterators() {
 	afsMethod := func(name string, mode int) {
 		r.defineFunc(afs, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			cap := r.newNativeCapability()
-			it := this.obj().internal.(*iterRecord)
+			it := this.obj().internal().(*iterRecord)
 			var res Value
 			exc := r.tryCall(func() {
 				iter := objVal(it.iter)
@@ -220,7 +220,7 @@ func (r *Runtime) asyncFromSyncContinuation(result *Object, cap *promiseCapabili
 // createAsyncFromSyncIterator implements §27.1.6.1.
 func (r *Runtime) createAsyncFromSyncIterator(sync *iterRecord) *iterRecord {
 	o := r.newObjectProto(r.asyncFromSyncIteratorProto, classAsyncFromSyncIterator)
-	o.internal = sync
+	o.extend().internal = sync
 	next := r.get(r.asyncFromSyncIteratorProto, atomNext, objVal(o))
 	return &iterRecord{iter: o, next: next}
 }
@@ -228,7 +228,7 @@ func (r *Runtime) createAsyncFromSyncIterator(sync *iterRecord) *iterRecord {
 // newArrayIterator implements §23.1.5.1 CreateArrayIterator.
 func (r *Runtime) newArrayIterator(obj Value, kind int) *Object {
 	o := r.newObjectProto(r.arrayIteratorProto, classIterator)
-	o.internal = &arrayIterState{obj: obj, kind: kind}
+	o.extend().internal = &arrayIterState{obj: obj, kind: kind}
 	return o
 }
 
@@ -253,7 +253,7 @@ func (r *Runtime) initIteratorHelpers() {
 	r.setOwn(hp, symToStringTag, StringValue("Iterator Helper"), propConfigurable)
 	thisHelper := func(v Value) *iterHelper {
 		if v.k == KindObject {
-			if h, ok := v.obj().internal.(*iterHelper); ok {
+			if h, ok := v.obj().internal().(*iterHelper); ok {
 				return h
 			}
 		}
@@ -317,7 +317,7 @@ func (r *Runtime) initIteratorHelpers() {
 	}
 	newHelper := func(u *iterRecord, next func() (Value, bool)) Value {
 		o := r.newObjectProto(hp, classIterator)
-		o.internal = &iterHelper{underlying: u, next: next}
+		o.extend().internal = &iterHelper{underlying: u, next: next}
 		return objVal(o)
 	}
 	argError := func(this Value, exc *Exception) {
@@ -461,7 +461,7 @@ func (r *Runtime) initIteratorHelpers() {
 				}
 			}
 		})
-		o.obj().internal.(*iterHelper).onReturn = func() {
+		o.obj().internal().(*iterHelper).onReturn = func() {
 			if in := inner; in != nil {
 				inner = nil
 				if exc := r.tryCall(func() { r.iteratorClose(in) }); exc != nil {
@@ -575,7 +575,7 @@ func (r *Runtime) initIteratorHelpers() {
 	r.wrapForValidIteratorProto = wp
 	thisWrapped := func(this Value) *iterRecord {
 		if this.k == KindObject {
-			if w, ok := this.obj().internal.(wrappedIter); ok {
+			if w, ok := this.obj().internal().(wrappedIter); ok {
 				return w.iterRecord
 			}
 		}
@@ -606,7 +606,7 @@ func (r *Runtime) initIteratorHelpers() {
 			return objVal(it.iter)
 		}
 		w := r.newObjectProto(wp, classObject)
-		w.internal = wrappedIter{it}
+		w.extend().internal = wrappedIter{it}
 		return objVal(w)
 	})
 	r.initIteratorExtras(ip, ctor)

@@ -306,7 +306,7 @@ func (r *Runtime) initDOMException() {
 			name = r.toString(a)
 		}
 		o := r.ordinaryCreateFromConstructor(nt, proto, classError)
-		o.internal = &domExceptionData{name: name, message: msg}
+		o.extend().internal = &domExceptionData{name: name, message: msg}
 		r.captureErrorStack(o, nt)
 		return objVal(o)
 	}, proto)
@@ -314,7 +314,7 @@ func (r *Runtime) initDOMException() {
 	r.domExceptionCtor, r.domExceptionProto = ctor, proto
 	thisDE := func(v Value) *domExceptionData {
 		if v.k == KindObject {
-			if d, ok := v.obj().internal.(*domExceptionData); ok {
+			if d, ok := v.obj().internal().(*domExceptionData); ok {
 				return d
 			}
 		}
@@ -388,7 +388,7 @@ func (r *Runtime) initUint8Base64() {
 	}
 	thisU8 := func(v Value) *typedArray {
 		if v.k == KindObject {
-			if ta, ok := v.obj().internal.(*typedArray); ok && ta.kind == taUint8 {
+			if ta, ok := v.obj().internal().(*typedArray); ok && ta.kind == taUint8 {
 				return ta
 			}
 		}
@@ -439,7 +439,7 @@ func (r *Runtime) initUint8Base64() {
 			panic(r.newSyntaxError("%s", err.Error()))
 		}
 		a := r.allocateTypedArray(taUint8, r.typedArrayCtors[taUint8], int64(len(out)))
-		copy(a.internal.(*typedArray).ab().data, out)
+		copy(a.internal().(*typedArray).ab().data, out)
 		return objVal(a)
 	})
 	r.defineFunc(ctor, "fromHex", 1, func(r *Runtime, this Value, args []Value) Value {
@@ -452,7 +452,7 @@ func (r *Runtime) initUint8Base64() {
 			panic(r.newSyntaxError("%s", err.Error()))
 		}
 		a := r.allocateTypedArray(taUint8, r.typedArrayCtors[taUint8], int64(len(out)))
-		copy(a.internal.(*typedArray).ab().data, out)
+		copy(a.internal().(*typedArray).ab().data, out)
 		return objVal(a)
 	})
 	result := func(read, written int) Value {

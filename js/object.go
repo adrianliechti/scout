@@ -69,6 +69,9 @@ const (
 	// instead of returning it. Blink's TrustedScript is one.
 	objCodeLike
 	objLengthGetter // the length getter of %TypedArray%.prototype
+	objExotic       // has an exoticObject
+	objClosure      // the Object of a closureObject
+	objNative       // the Object of a nativeObject
 )
 
 // Object is a JavaScript object.
@@ -78,20 +81,82 @@ type Object struct {
 	proto *Object
 	// arr holds dense elements for fast arrays (holes are kindEmpty).
 	arr []Value
-	// internal holds class-specific data (*closure, *nativeFunc, ...).
-	internal any
-	// exotic overrides the ordinary internal methods (nil = ordinary).
-	exotic exoticObject
+	// ext is what most objects have nothing of: programs make so many plain
+	// objects that their size decides how long that takes.
+	ext *objExt
 	// alen is the length of an array in slow (dictionary element) mode.
 	alen  uint32
 	class classID
 	flags objFlags
+}
+
+// objExt extends an Object.
+type objExt struct {
+	// internal holds class-specific data (*closure, *nativeFunc, ...).
+	internal any
+	// exotic overrides the ordinary internal methods (nil = ordinary).
+	exotic exoticObject
 	// hclass is the host class of host objects (internal holds the host
 	// slot then).
 	hclass *Class
 	// side has the values kept with this object: those of WeakMaps and
 	// WeakSets, and of the host (ObjectMap).
 	side *side.Entry
+}
+
+// extObject is an Object allocated together with its objExt.
+type extObject struct {
+	Object
+	x objExt
+}
+
+// newExtObject makes an object of o and x.
+func newExtObject(o Object, x objExt) *Object {
+	p := &extObject{Object: o, x: x}
+	p.ext = &p.x
+	if x.exotic != nil {
+		p.flags |= objExotic
+	}
+	return &p.Object
+}
+
+// extend returns o.ext, which it has then.
+func (o *Object) extend() *objExt {
+	if o.ext == nil {
+		o.ext = new(objExt)
+	}
+	return o.ext
+}
+
+func (o *Object) internal() any {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.internal
+}
+
+func (o *Object) isExotic() bool { return o.flags&objExotic != 0 }
+
+// exotic returns the internal methods of an exotic object.
+func (o *Object) exotic() exoticObject {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.exotic
+}
+
+func (o *Object) hclass() *Class {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.hclass
+}
+
+func (o *Object) side() *side.Entry {
+	if o.ext == nil {
+		return nil
+	}
+	return o.ext.side
 }
 
 // exoticObject is implemented by objects with non-ordinary internal methods
@@ -116,7 +181,7 @@ type protoExotic interface {
 }
 
 // baseExotic provides ordinary behavior; exotics embed it and override what
-// they need. Dispatch goes through Object.exotic, so overridden
+// they need. Dispatch goes through Object.exotic(), so overridden
 // getOwnProperty/defineOwnProperty are honored by the generic algorithms.
 type baseExotic struct{}
 
@@ -174,6 +239,9 @@ func slotDesc(v Value, flags propFlags) PropertyDescriptor {
 // object creation helpers
 
 func (r *Runtime) newObjectProto(proto *Object, class classID) *Object {
+	if class != classObject { // (it will have internal data)
+		return newExtObject(Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}, objExt{})
+	}
 	return &Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}
 }
 
@@ -226,11 +294,11 @@ func (r *Runtime) childRoot(proto *Object) *Shape {
 	if proto == nil || proto == r.objectProto {
 		return r.rootShape
 	}
-	if s, ok := r.childRoots.Get(proto.side); ok {
+	if s, ok := r.childRoots.Get(proto.side()); ok {
 		return s
 	}
 	s := &Shape{rt: r}
-	r.childRoots.Set(&proto.side, s)
+	r.childRoots.Set(&proto.extend().side, s)
 	return s
 }
 
@@ -239,10 +307,10 @@ func (r *Runtime) rootOf(o *Object) *Shape {
 	switch {
 	case o.class == classTypedArray:
 		return r.typedRoot
-	case o.exotic != nil && o.class != classArguments: // (exotic only in its elements)
+	case o.isExotic() && o.class != classArguments: // (exotic only in its elements)
 		return r.exoticRoot
 	case o.proto != nil:
-		if s, ok := r.childRoots.Get(o.proto.side); ok {
+		if s, ok := r.childRoots.Get(o.proto.side()); ok {
 			return s
 		}
 	}
@@ -295,7 +363,7 @@ const freshMax = 32
 // called for newTarget.
 func (r *Runtime) createThis(newTarget *Object) *Object {
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
-	if c, ok := newTarget.internal.(*closure); ok {
+	if c, ok := newTarget.internal().(*closure); ok {
 		return r.newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
 	}
 	return r.newObjectProto(proto, classObject)
@@ -304,7 +372,7 @@ func (r *Runtime) createThis(newTarget *Object) *Object {
 // takeFresh is createThis for calls from compiled code, which it leaves
 // objects for the next ones.
 func (r *Runtime) takeFresh(newTarget *Object) *Object {
-	c, ok := newTarget.internal.(*closure)
+	c, ok := newTarget.internal().(*closure)
 	if !ok {
 		return r.createThis(newTarget)
 	}
@@ -526,7 +594,7 @@ func (r *Runtime) arrayToSlow(o *Object) {
 // [[GetPrototypeOf]] etc. (§10.1.1 - §10.1.4)
 
 func (r *Runtime) getPrototypeOf(o *Object) *Object {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.getPrototypeOf(r, o)
 	}
 	return o.proto
@@ -548,7 +616,7 @@ func (r *Runtime) ordinarySetPrototypeOf(o *Object, v *Object) bool {
 		if p == o {
 			return false
 		}
-		if _, ok := p.exotic.(protoExotic); ok {
+		if _, ok := p.exotic().(protoExotic); ok {
 			break
 		}
 		p = p.proto
@@ -559,24 +627,24 @@ func (r *Runtime) ordinarySetPrototypeOf(o *Object, v *Object) bool {
 }
 
 func (r *Runtime) setPrototypeOf(o *Object, v *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.setPrototypeOf(r, o, v)
 	}
 	return r.ordinarySetPrototypeOf(o, v)
 }
 
 func (r *Runtime) isExtensible(o *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.isExtensible(r, o)
 	}
 	return o.flags&objExtensible != 0
 }
 
 func (r *Runtime) preventExtensions(o *Object) bool {
-	if pe, ok := o.exotic.(protoExotic); ok {
+	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.preventExtensions(r, o)
 	}
-	if ta, ok := o.internal.(*typedArray); ok && ta.isLengthTracking() {
+	if ta, ok := o.internal().(*typedArray); ok && ta.isLengthTracking() {
 		return false
 	}
 	o.flags &^= objExtensible
@@ -587,8 +655,8 @@ func (r *Runtime) preventExtensions(o *Object) bool {
 // [[GetOwnProperty]] (§10.1.5)
 
 func (r *Runtime) getOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool) {
-	if o.exotic != nil {
-		return o.exotic.getOwnProperty(r, o, key)
+	if o.isExotic() {
+		return o.exotic().getOwnProperty(r, o, key)
 	}
 	return r.ordinaryGetOwnProperty(o, key)
 }
@@ -634,8 +702,8 @@ func (r *Runtime) defineOwnProperty(o *Object, key Atom, d *PropertyDescriptor) 
 	if r.filling != nil && r.filling.define(o, key, d) {
 		return true
 	}
-	if o.exotic != nil {
-		return o.exotic.defineOwnProperty(r, o, key, d)
+	if o.isExotic() {
+		return o.exotic().defineOwnProperty(r, o, key, d)
 	}
 	if o.class == classArray {
 		return r.arrayDefineOwnProperty(o, key, d)
@@ -657,7 +725,7 @@ func (r *Runtime) definePropertyOrThrow(o *Object, key Atom, d *PropertyDescript
 
 // createDataProperty implements §7.3.5 CreateDataProperty.
 func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
-	if r.filling == nil && o.exotic == nil && o.flags&objExtensible != 0 {
+	if r.filling == nil && !o.isExotic() && o.flags&objExtensible != 0 {
 		// fast path: absent property on an ordinary extensible object
 		if o.flags&objFastArray != 0 && key.isIndex() {
 			i := key.index()
@@ -696,7 +764,7 @@ func (r *Runtime) createDataPropertyOrThrow(o *Object, key Atom, v Value) {
 func (r *Runtime) ordinaryDefineOwnProperty(o *Object, key Atom, d *PropertyDescriptor) bool {
 	current, has := r.getOwnPropertyForDefine(o, key)
 	ext := o.flags&objExtensible != 0
-	if o.exotic != nil {
+	if o.isExotic() {
 		ext = r.isExtensible(o)
 	}
 	return r.validateAndApplyPropertyDescriptor(o, key, ext, d, current, has)
@@ -1067,8 +1135,8 @@ func (r *Runtime) indexKey(i uint32) Atom {
 
 func (r *Runtime) hasProperty(o *Object, key Atom) bool {
 	for o != nil {
-		if o.exotic != nil {
-			return o.exotic.hasProperty(r, o, key)
+		if o.isExotic() {
+			return o.exotic().hasProperty(r, o, key)
 		}
 		if r.hasOwnFast(o, key) {
 			return true
@@ -1106,7 +1174,7 @@ func (r *Runtime) ordinaryHasProperty(o *Object, key Atom) bool {
 
 // hasOwnProperty implements §7.3.12 HasOwnProperty.
 func (r *Runtime) hasOwnProperty(o *Object, key Atom) bool {
-	if o.exotic == nil {
+	if !o.isExotic() {
 		return r.hasOwnFast(o, key)
 	}
 	_, ok := r.getOwnProperty(o, key)
@@ -1119,8 +1187,8 @@ func (r *Runtime) hasOwnProperty(o *Object, key Atom) bool {
 // get implements O.[[Get]](P, Receiver).
 func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 	for obj := o; obj != nil; obj = obj.proto {
-		if obj.exotic != nil {
-			return obj.exotic.get(r, obj, key, receiver)
+		if obj.isExotic() {
+			return obj.exotic().get(r, obj, key, receiver)
 		}
 		if key.isIndex() && obj.flags&objFastArray != 0 {
 			i := key.index()
@@ -1213,7 +1281,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return true
 	}
-	if receiver.k == KindObject && receiver.obj() == o && o.exotic == nil {
+	if receiver.k == KindObject && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
 		if key.isIndex() && o.flags&objFastArray != 0 {
 			i := int(key.index())
@@ -1234,7 +1302,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		}
 		// walk the prototype chain looking for setters/readonly
 		for p := o.proto; p != nil; p = p.proto {
-			if p.exotic != nil {
+			if p.isExotic() {
 				return r.ordinarySet(o, key, v, receiver)
 			}
 			if key.isIndex() && p.flags&objFastArray != 0 {
@@ -1309,8 +1377,8 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		r.addProp(o, key, v, propDefault)
 		return true
 	}
-	if o.exotic != nil {
-		return o.exotic.set(r, o, key, v, receiver)
+	if o.isExotic() {
+		return o.exotic().set(r, o, key, v, receiver)
 	}
 	return r.ordinarySet(o, key, v, receiver)
 }
@@ -1362,8 +1430,8 @@ func (r *Runtime) ordinarySetWithOwnDescriptor(o *Object, key Atom, v Value, rec
 // [[Delete]] (§10.1.10)
 
 func (r *Runtime) deleteProperty(o *Object, key Atom) bool {
-	if o.exotic != nil {
-		return o.exotic.deleteProperty(r, o, key)
+	if o.isExotic() {
+		return o.exotic().deleteProperty(r, o, key)
 	}
 	return r.ordinaryDelete(o, key)
 }
@@ -1399,8 +1467,8 @@ func (r *Runtime) ordinaryDelete(o *Object, key Atom) bool {
 // [[OwnPropertyKeys]] (§10.1.11)
 
 func (r *Runtime) ownPropertyKeys(o *Object) []Atom {
-	if o.exotic != nil {
-		return o.exotic.ownKeys(r, o)
+	if o.isExotic() {
+		return o.exotic().ownKeys(r, o)
 	}
 	return r.ordinaryOwnPropertyKeys(o)
 }

@@ -172,7 +172,7 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 	}
 	dtf.f = intl.NewDateFormatter(res.Data, dtf.locale, *o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().dateTimeFormatProto, classObject)
-	obj.internal = dtf
+	obj.extend().internal = dtf
 	return obj
 }
 
@@ -296,7 +296,7 @@ func (r *Runtime) dateToLocaleString(t float64, locales, options Value, required
 			return StringValue(f.FormatString(t))
 		}
 	}
-	d := r.newDateTimeFormat(locales, options, required, defaults, nil).internal.(*intlDateTimeFormat)
+	d := r.newDateTimeFormat(locales, options, required, defaults, nil).internal().(*intlDateTimeFormat)
 	if locales.k == KindUndefined && options.k == KindUndefined {
 		if r.localeFmt.date == nil {
 			r.localeFmt.date = map[string]*intl.DateFormatter{}

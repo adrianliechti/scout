@@ -18,7 +18,7 @@ type proxyExotic struct{}
 // may revoke the proxy, and the invariant checks after it use the target
 // read before (§10.5).
 func (r *Runtime) proxyCheck(o *Object) proxyData {
-	pd := o.internal.(*proxyData)
+	pd := o.internal().(*proxyData)
 	if pd.handler == nil {
 		panic(r.newTypeError("cannot perform operation on a revoked proxy"))
 	}
@@ -454,8 +454,8 @@ func (r *Runtime) proxyCreate(target, handler Value) *Object {
 		panic(r.newTypeError("Cannot create proxy with a non-object as target or handler"))
 	}
 	t := target.obj()
-	o := &Object{shape: r.exoticRoot, class: classProxy, flags: objExtensible, exotic: proxyExotic{},
-		internal: &proxyData{target: t, handler: handler.obj()}}
+	o := newExtObject(Object{shape: r.exoticRoot, class: classProxy, flags: objExtensible},
+		objExt{exotic: proxyExotic{}, internal: &proxyData{target: t, handler: handler.obj()}})
 	if t.flags&objCallable != 0 {
 		o.flags |= objCallable
 		if t.flags&objConstructor != 0 {
@@ -473,7 +473,7 @@ func (r *Runtime) initProxy() {
 	r.defineFunc(ctor, "revocable", 2, func(r *Runtime, this Value, args []Value) Value {
 		p := r.proxyCreate(arg(args, 0), arg(args, 1))
 		revoke := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
-			pd := p.internal.(*proxyData)
+			pd := p.internal().(*proxyData)
 			pd.handler = nil
 			pd.target = nil
 			return Undefined

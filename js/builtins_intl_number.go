@@ -203,7 +203,7 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 	o.SignDisplay = r.getStringOption(opts, "signDisplay", svc, []string{"auto", "never", "always", "exceptZero", "negative"}, "auto")
 	nf.f = intl.NewNumberFormatter(res.Data, nf.locale, *o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().numberFormatProto, classObject)
-	obj.internal = nf
+	obj.extend().internal = nf
 	return obj
 }
 
@@ -348,7 +348,7 @@ func (r *Runtime) numberToLocaleString(d intl.Decimal, locales, options Value) V
 		}
 	}
 	r.need(lazyIntl)
-	nf := r.newNumberFormat(locales, options, nil).internal.(*intlNumberFormat)
+	nf := r.newNumberFormat(locales, options, nil).internal().(*intlNumberFormat)
 	return StringValue(nf.f.FormatString(d))
 }
 
@@ -400,7 +400,7 @@ func (r *Runtime) initPluralRules(ns *Object) {
 		pr.f = intl.NewNumberFormatter(res.Data, pr.locale, pr.o)
 		pr.rules = intl.Plurals(pr.locale, pr.ordinal)
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().pluralRulesProto, classObject)
-		o.internal = pr
+		o.extend().internal = pr
 		return objVal(o)
 	}, nil)
 	ir.pluralRulesProto = p

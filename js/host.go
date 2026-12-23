@@ -84,7 +84,7 @@ func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Obje
 		}
 		b.WriteString(r.safeToString(v))
 		return
-	case o.class == classArray && o.exotic == nil:
+	case o.class == classArray && !o.isExotic():
 		b.WriteString("[")
 		n := int(arrayLen(o))
 		for i := 0; i < n && i < 100; i++ {
@@ -103,7 +103,7 @@ func (r *Runtime) inspect(b *strings.Builder, v Value, depth int, seen map[*Obje
 		b.WriteString("]")
 		return
 	}
-	if o.exotic != nil || o.class != classObject {
+	if o.isExotic() || o.class != classObject {
 		b.WriteString(r.safeToString(v))
 		return
 	}

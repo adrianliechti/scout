@@ -73,7 +73,7 @@ func (r *Runtime) newCollator(locales, options Value, nt *Object) *Object {
 	col.o = o
 	col.c = intl.NewCollator(col.locale, o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().collatorProto, classObject)
-	obj.internal = col
+	obj.extend().internal = col
 	return obj
 }
 
@@ -120,13 +120,13 @@ func (r *Runtime) localeCompareIntl(a, b string, locales, options Value) int {
 		loc := r.defaultLocale()
 		if r.localeFmt.coll == nil || r.localeFmt.collFor != loc {
 			r.need(lazyIntl)
-			r.localeFmt.coll = r.newCollator(Undefined, Undefined, nil).internal.(*intlCollator).c
+			r.localeFmt.coll = r.newCollator(Undefined, Undefined, nil).internal().(*intlCollator).c
 			r.localeFmt.collFor = loc
 		}
 		return r.localeFmt.coll.Compare(a, b)
 	}
 	r.need(lazyIntl)
-	return r.newCollator(locales, options, nil).internal.(*intlCollator).c.Compare(a, b)
+	return r.newCollator(locales, options, nil).internal().(*intlCollator).c.Compare(a, b)
 }
 
 // --- RelativeTimeFormat
@@ -159,7 +159,7 @@ func (r *Runtime) initRelativeTimeFormat(ns *Object) {
 		rt.numeric = r.getStringOption(opts, "numeric", svc, []string{"always", "auto"}, "always")
 		rt.f = intl.NewRelativeTimeFormatter(res.Data, rt.locale, rt.ns, rt.style, rt.numeric)
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().relativeTimeFormatProto, classObject)
-		o.internal = rt
+		o.extend().internal = rt
 		return objVal(o)
 	}, nil)
 	ir.relativeTimeFormatProto = p
@@ -228,7 +228,7 @@ func (r *Runtime) initListFormat(ns *Object) {
 		lf.style = r.getStringOption(opts, "style", svc, []string{"long", "short", "narrow"}, "long")
 		lf.f = intl.NewListFormatter(res.Data, lf.locale, lf.typ, lf.style)
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().listFormatProto, classObject)
-		o.internal = lf
+		o.extend().internal = lf
 		return objVal(o)
 	}, nil)
 	ir.listFormatProto = p
@@ -295,7 +295,7 @@ func (r *Runtime) initDisplayNames(ns *Object) {
 		dn.langDisplay = r.getStringOption(opts, "languageDisplay", svc, []string{"dialect", "standard"}, "dialect")
 		dn.d = intl.NewDisplayNames(res.Data, dn.style, dn.typ, dn.langDisplay)
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().displayNamesProto, classObject)
-		o.internal = dn
+		o.extend().internal = dn
 		return objVal(o)
 	}, nil)
 	ir.displayNamesProto = p
@@ -378,7 +378,7 @@ type intlLocale struct {
 	tag intl.Tag
 }
 
-func isIntlLocale(o *Object) bool { _, ok := o.internal.(*intlLocale); return ok }
+func isIntlLocale(o *Object) bool { _, ok := o.internal().(*intlLocale); return ok }
 
 func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	if tagV.k != KindString && tagV.k != KindObject {
@@ -386,7 +386,7 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	}
 	var s string
 	if tagV.k == KindObject && isIntlLocale(tagV.obj()) {
-		s = tagV.obj().internal.(*intlLocale).tag.String()
+		s = tagV.obj().internal().(*intlLocale).tag.String()
 	} else {
 		s = r.toString(tagV).String()
 	}
@@ -463,7 +463,7 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	}
 	t = intl.Canonicalize(t)
 	o := r.ordinaryCreateFromConstructor(nt, r.intlR().localeProto, classObject)
-	o.internal = &intlLocale{tag: t}
+	o.extend().internal = &intlLocale{tag: t}
 	return o
 }
 
@@ -487,7 +487,7 @@ func (r *Runtime) initLocale(ns *Object) {
 	}
 	mk := func(r *Runtime, t intl.Tag) Value {
 		o := r.newObjectProto(r.intlR().localeProto, classObject)
-		o.internal = &intlLocale{tag: t}
+		o.extend().internal = &intlLocale{tag: t}
 		return objVal(o)
 	}
 	r.defineFunc(p, "toString", 0, func(r *Runtime, v Value, args []Value) Value {
@@ -662,7 +662,7 @@ func (r *Runtime) initSegmenter(ns *Object) {
 		sg := &intlSegmenter{locale: res.Tag.String()}
 		sg.granularity = r.getStringOption(opts, "granularity", svc, []string{"grapheme", "word", "sentence"}, "grapheme")
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().segmenterProto, classObject)
-		o.internal = sg
+		o.extend().internal = sg
 		return objVal(o)
 	}, nil)
 	ir.segmenterProto = p
@@ -682,7 +682,7 @@ func (r *Runtime) initSegmenter(ns *Object) {
 		sg := thisIntl[intlSegmenter](r, this, "Intl.Segmenter.prototype.segment")
 		s := r.toString(arg(args, 0))
 		o := r.newObjectProto(segsProto, classObject)
-		o.internal = &intlSegments{seg: sg, s: s, list: segmentString(s, sg.granularity)}
+		o.extend().internal = &intlSegments{seg: sg, s: s, list: segmentString(s, sg.granularity)}
 		return objVal(o)
 	})
 	segData := func(r *Runtime, ss *intlSegments, sr segRange) Value {
@@ -711,7 +711,7 @@ func (r *Runtime) initSegmenter(ns *Object) {
 	r.defineFuncSym(segsProto, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {
 		ss := thisIntl[intlSegments](r, this, "%Segments.prototype%[@@iterator]")
 		o := r.newObjectProto(iterProto, classObject)
-		o.internal = &intlSegmentIter{segs: ss}
+		o.extend().internal = &intlSegmentIter{segs: ss}
 		return objVal(o)
 	})
 	r.defineFunc(iterProto, "next", 0, func(r *Runtime, this Value, args []Value) Value {
@@ -746,7 +746,7 @@ func (r *Runtime) initBreakIterator(ns *Object) {
 		res := r.intlResolve(intl.SvcSegmenter, req, nil, nil, nil)
 		bi := &intlBreakIterator{locale: res.Tag.String(), typ: typ, s: emptyString}
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().breakIteratorProto, classObject)
-		o.internal = bi
+		o.extend().internal = bi
 		return objVal(o)
 	}
 	c, p := r.intlClass(ns, "v8BreakIterator", 0, newBI, func(r *Runtime, this Value, args []Value) Value {

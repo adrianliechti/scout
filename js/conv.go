@@ -380,21 +380,21 @@ func (r *Runtime) wrapPrimitive(v Value) *Object {
 	switch v.k {
 	case KindBool:
 		o := r.newObjectProto(r.booleanProto, classBoolean)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindNumber:
 		o := r.newObjectProto(r.numberProto, classNumber)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindString:
 		return r.newStringObject(v.str(), r.stringProto)
 	case KindSymbol:
 		o := r.newObjectProto(r.symbolProto, classSymbol)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	case KindBigInt:
 		o := r.newObjectProto(r.bigintProto, classBigInt)
-		o.internal = v
+		o.extend().internal = v
 		return o
 	}
 	return r.toObject(v)
@@ -727,7 +727,7 @@ func (r *Runtime) ordinaryHasInstance(c, o Value) bool {
 	if !c.isCallable() {
 		return false
 	}
-	if bf, ok := c.obj().internal.(*boundFunc); ok {
+	if bf, ok := c.obj().internal().(*boundFunc); ok {
 		return r.instanceofOperator(o, objVal(bf.target))
 	}
 	if o.k != KindObject {

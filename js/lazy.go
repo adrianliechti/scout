@@ -104,7 +104,7 @@ var lazyGroupOf = func() map[string]lazyGroup {
 func (r *Runtime) resolveLazy(o *Object, i int, v Value) {
 	if v.n == lazyFuncProto {
 		var re *realm
-		if c, ok := o.internal.(*closure); ok {
+		if c, ok := o.internal().(*closure); ok {
 			re = c.realm
 		}
 		if re == nil {

@@ -13,7 +13,7 @@ import (
 func (r *Runtime) newIterHelper(u *iterRecord, next func() (Value, bool)) (*Object, *iterHelper) {
 	h := &iterHelper{underlying: u, next: next}
 	o := r.newObjectProto(r.iteratorHelperProto, classIterator)
-	o.internal = h
+	o.extend().internal = h
 	return o, h
 }
 

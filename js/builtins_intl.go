@@ -138,7 +138,7 @@ func (r *Runtime) canonicalizeLocaleList(v Value) []string {
 		return nil
 	}
 	var o *Object
-	if v.k == KindString || v.k == KindObject && v.obj().internal != nil && isIntlLocale(v.obj()) {
+	if v.k == KindString || v.k == KindObject && v.obj().internal() != nil && isIntlLocale(v.obj()) {
 		o = r.newArrayFrom([]Value{v})
 	} else {
 		o = r.toObject(v)
@@ -156,7 +156,7 @@ func (r *Runtime) canonicalizeLocaleList(v Value) []string {
 		}
 		var tag string
 		if e.k == KindObject && isIntlLocale(e.obj()) {
-			tag = e.obj().internal.(*intlLocale).tag.String()
+			tag = e.obj().internal().(*intlLocale).tag.String()
 		} else {
 			tag = r.toString(e).String()
 		}
@@ -271,7 +271,7 @@ func (r *Runtime) intlResolve(svc intl.Service, req []string, relevant []string,
 // throws V8's incompatible receiver error.
 func thisIntl[T any](r *Runtime, this Value, method string) *T {
 	if this.k == KindObject {
-		if s, ok := this.obj().internal.(*T); ok {
+		if s, ok := this.obj().internal().(*T); ok {
 			return s
 		}
 	}

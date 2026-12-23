@@ -12,7 +12,7 @@ func (r *Runtime) thisSymbolValue(v Value, method string) *Symbol {
 		return v.sym()
 	}
 	if v.k == KindObject && v.obj().class == classSymbol {
-		if s, ok := v.obj().internal.(Value); ok {
+		if s, ok := v.obj().internal().(Value); ok {
 			return s.sym()
 		}
 	}
@@ -96,20 +96,20 @@ func (r *Runtime) thisBooleanValue(v Value, method string) bool {
 		return v.n != 0
 	}
 	if v.k == KindObject && v.obj().class == classBoolean {
-		return v.obj().internal.(Value).n != 0
+		return v.obj().internal().(Value).n != 0
 	}
 	panic(r.newTypeError("Boolean.prototype.%s requires that 'this' be a Boolean", method))
 }
 
 func (r *Runtime) initBoolean() {
 	proto := r.newObjectProto(r.objectProto, classBoolean)
-	proto.internal = False
+	proto.extend().internal = False
 	r.booleanProto = proto
 	ctor := r.newNativeCtor("Boolean", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(toBoolean(arg(args, 0)))
 	}, func(r *Runtime, args []Value, nt *Object) Value {
 		o := r.ordinaryCreateFromConstructor(nt, r.booleanProto, classBoolean)
-		o.internal = Bool(toBoolean(arg(args, 0)))
+		o.extend().internal = Bool(toBoolean(arg(args, 0)))
 		return objVal(o)
 	}, proto)
 	r.setOwn(r.global, atomBoolean, objVal(ctor), propHidden)
@@ -255,7 +255,7 @@ func (r *Runtime) initCallSite() {
 	get := func(name string, fn func(cs *callSiteInfo) Value) {
 		r.defineFunc(p, name, 0, func(r *Runtime, this Value, args []Value) Value {
 			if this.k == KindObject {
-				if cs, ok := this.obj().internal.(*callSiteInfo); ok {
+				if cs, ok := this.obj().internal().(*callSiteInfo); ok {
 					return fn(cs)
 				}
 			}
@@ -342,7 +342,7 @@ func (r *Runtime) initCallSite() {
 func (r *Runtime) newCallSite(cs callSiteInfo) *Object {
 	o := r.newObjectProto(r.callSiteProto, classObject)
 	c := cs
-	o.internal = &c
+	o.extend().internal = &c
 	return o
 }
 

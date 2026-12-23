@@ -609,9 +609,8 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.Ld64(jT0, o, offP)
 		a.Ld64(jT0, jT0, offAccessorGet)
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
-		a.Ld64(jT1, jT0, offObjInternal)
-		a.MovImm(jT2, uint64(closureType))
-		a.Br64(masm.NE, jT1, jT2, s.label())
+		a.Ld16(jT1, jT0, offObjFlags)
+		a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
 		a.St64(jState, offJitTarget, jT0)
 		n := len(s.stack)
 		c.flushAs(s.stack, s.locals)
@@ -710,7 +709,6 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT1, 0, s.label())
 		a.Ld16(jT1, jT1, offObjFlags)
 		a.BrBits(masm.EQ, jT1, uint32(objLengthGetter), s.label())
-		a.Ld64(jT0, jT0, offObjInternal+ptrSize)
 		a.Ld64(jT1, jT0, offTypedStore)
 		a.BrMem64Imm(masm.EQ, jT1, offBufferData, 0, s.label())
 		a.Ld64(jT1, jT0, offTypedPlain)
@@ -874,8 +872,7 @@ func (c *jitCompiler) fieldInit(pc int, in *instr) {
 	e := c.pop()
 	c.flush()
 	c.object(jT0, e, s)
-	a.Ld64(jT0, jT0, offObjInternal+ptrSize)
-	a.Ld64(jT0, jT0, offCloFieldInit)
+	a.Ld64(jT0, jT0, offObjClosure+offCloFieldInit)
 	c.stack = c.stack[:len(c.stack)-1]
 	a.Br64Imm(masm.EQ, jT0, 0, c.target(in.a))
 	c.stack = c.stack[:len(c.stack)+1]
@@ -931,7 +928,7 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	}
 	a.Ld16(jT0, o, offObjFlags)
 	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
-	a.BrMem64Imm(masm.NE, o, offObjExotic, 0, s.label())
+	a.BrBits(masm.NE, jT0, uint32(objExotic), s.label())
 	beyond, hole := a.NewLabel(), a.NewLabel()
 	a.Br64Mem(masm.HS, i, o, offObjArr+ptrSize, beyond)
 	a.Ld64(jT0, o, offObjArr)
@@ -1038,7 +1035,6 @@ func (k taKind) compiled() bool { return k <= taFloat64 && k != taFloat16 }
 // element i. (T0 and T2)
 func (c *jitCompiler) typedElem(o, i masm.R, kind taKind, s *slowPath) {
 	a := c.a
-	a.Ld64(o, o, offObjInternal+ptrSize)
 	a.BrMem8Imm(masm.NE, o, offTyped, int32(kind), s.label())
 	c.typedAddress(o, i, kind, s)
 }
@@ -1166,7 +1162,6 @@ func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, do
 				a.LdF(fv, b, off+offN)
 			}
 		}
-		a.Ld64(o, o, offObjInternal+ptrSize)
 		for kind := range numTypedArrayKinds {
 			if !kind.compiled() {
 				continue
@@ -1277,7 +1272,8 @@ func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 	args := 1
 	if super {
 		args = 2
-		a.BrMem64Imm(masm.NE, jT2, offObjExotic, 0, slow)
+		a.Ld16(masm.P(1), jT2, offObjFlags)
+		a.BrBits(masm.NE, masm.P(1), uint32(objExotic), slow)
 		a.Ld64(jT2, jT2, offObjProto)
 		a.Br64Imm(masm.EQ, jT2, 0, slow)
 		a.BrMem8Imm(masm.NE, jBase, slot(1)+offK, int32(KindObject), slow)

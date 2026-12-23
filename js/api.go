@@ -288,7 +288,7 @@ func (re *Realm) NewDate(t float64) *Object {
 	if !re.lazyDone[lazyDate] {
 		re.rt.realizeLazy(re.in(), lazyDate)
 	}
-	return &Object{shape: re.rt.rootShape, proto: re.dateProto, class: classDate, flags: objExtensible, internal: Number(timeClip(t))}
+	return newExtObject(Object{shape: re.rt.rootShape, proto: re.dateProto, class: classDate, flags: objExtensible}, objExt{internal: Number(timeClip(t))})
 }
 
 // NewArrayBuffer creates an ArrayBuffer backed by data (no copy).
@@ -297,7 +297,7 @@ func (re *Realm) NewArrayBuffer(data []byte) *Object {
 		re.rt.realizeLazy(re.in(), lazyTyped)
 	}
 	o := &Object{shape: re.rt.rootShape, proto: re.arrayBufferProto, class: classArrayBuffer, flags: objExtensible}
-	o.internal = &arrayBuffer{data: data}
+	o.extend().internal = &arrayBuffer{data: data}
 	return o
 }
 
@@ -310,7 +310,7 @@ func (re *Realm) NewSharedArrayBuffer(data []byte) *Object {
 		re.rt.realizeLazy(re.in(), lazyTyped)
 	}
 	o := &Object{shape: re.rt.rootShape, proto: re.sharedArrayBufferProto, class: classSharedArrayBuffer, flags: objExtensible}
-	o.internal = &arrayBuffer{data: data, shared: true}
+	o.extend().internal = &arrayBuffer{data: data, shared: true}
 	return o
 }
 
@@ -376,11 +376,12 @@ func (re *Realm) NewInstance(cls *Class, host any) *Object {
 func (re *Realm) SetGlobalClass(cls *Class, host any) {
 	g := re.global
 	g.proto = re.classRealm(cls).proto
-	g.hclass = cls
-	g.internal = host
+	g.extend().hclass = cls
+	g.extend().internal = host
 	g.class = classHost
 	if cls.exotic != nil {
-		g.exotic = cls.exotic
+		g.extend().exotic = cls.exotic
+		g.flags |= objExotic
 		if !g.shape.dict { // (see exoticRoot)
 			g.shape = g.shape.cloneDict()
 		}
@@ -668,8 +669,11 @@ func compileShared(name, src string, builtin bool) (s *Script, err error) {
 // Snapshot returns a copy of o, a builtin function or namespace, that keeps
 // the properties o has now whatever scripts do to o later.
 func (o *Object) Snapshot() *Object {
+	x := *o.extend()
 	c := new(Object)
 	*c = *o
+	c.ext = &x
+	c.flags &^= objClosure | objNative // (c is without the data that follows o)
 	c.slots = slices.Clone(o.slots)
 	if c.shape.dict {
 		c.shape = c.shape.cloneDict()

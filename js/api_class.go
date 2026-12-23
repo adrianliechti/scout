@@ -191,7 +191,7 @@ func (c *Call) ThisObject() *Object { return c.this.Object() }
 // constructor: its prototype comes from new.target (so JavaScript
 // subclasses work) and its host slot is set to host.
 func (c *Call) NewInstance(host any) *Object {
-	nf, _ := c.fn.internal.(*nativeFunc)
+	nf, _ := c.fn.internal().(*nativeFunc)
 	if nf == nil || nf.hcls == nil {
 		panic(c.r.newTypeError("NewInstance called outside a host class constructor"))
 	}
@@ -207,11 +207,11 @@ func (c *Call) NewInstance(host any) *Object {
 func This[T any](c *Call, cls *Class) (T, error) {
 	if c.this.k == KindObject {
 		o := c.this.obj()
-		if o.hclass != nil && !o.hclass.is(cls) {
+		if o.hclass() != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
 		}
-		if o.hclass != nil && o.hclass.is(cls) {
-			if t, ok := o.internal.(T); ok {
+		if o.hclass() != nil && o.hclass().is(cls) {
+			if t, ok := o.internal().(T); ok {
 				return t, nil
 			}
 		}
@@ -225,11 +225,11 @@ func This[T any](c *Call, cls *Class) (T, error) {
 func HostOf[T any](v Value, cls *Class) (T, bool) {
 	if v.k == KindObject {
 		o := v.obj()
-		if o.hclass != nil && cls != nil && !o.hclass.is(cls) {
+		if o.hclass() != nil && cls != nil && !o.hclass().is(cls) {
 			o = forwarded(o)
 		}
-		if o.hclass != nil && (cls == nil || o.hclass.is(cls)) {
-			t, ok := o.internal.(T)
+		if o.hclass() != nil && (cls == nil || o.hclass().is(cls)) {
+			t, ok := o.internal().(T)
 			return t, ok
 		}
 	}
@@ -240,7 +240,7 @@ func HostOf[T any](v Value, cls *Class) (T, bool) {
 // forwarded returns the target of a forwarding host object (WindowProxy),
 // or o itself.
 func forwarded(o *Object) *Object {
-	if x := o.hclass.exotic; x != nil && x.x.Forward != nil {
+	if x := o.hclass().exotic; x != nil && x.x.Forward != nil {
 		if t := x.x.Forward(o); t != nil {
 			return t
 		}
@@ -467,18 +467,18 @@ func (r *Runtime) classRealm(cls *Class) *classRealm {
 		protoParent, ctorParent = pr.proto, pr.ctor
 	}
 	proto := r.newObjectProto(protoParent, classObject)
-	ctor := &Object{shape: r.rootShape, proto: ctorParent, class: classFunction,
-		flags:    objExtensible | objCallable | objConstructor,
-		internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, hctor: spec.Construct, hcls: cls}}
+	ctor := newExtObject(Object{shape: r.rootShape, proto: ctorParent, class: classFunction,
+		flags: objExtensible | objCallable | objConstructor},
+		objExt{internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, hctor: spec.Construct, hcls: cls}})
 	if spec.Call == nil {
 		name := spec.Name
-		ctor.internal.(*nativeFunc).fn = func(r *Runtime, this Value, args []Value) Value {
+		ctor.internal().(*nativeFunc).fn = func(r *Runtime, this Value, args []Value) Value {
 			panic(r.newTypeError("Failed to construct '%s': Please use the 'new' operator, this DOM object constructor cannot be called as a function.", name))
 		}
 	}
 	if spec.Construct == nil {
 		msg := "Failed to construct '" + spec.Name + "': Illegal constructor"
-		ctor.internal.(*nativeFunc).hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
+		ctor.internal().(*nativeFunc).hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
 	}
 	cr := &classRealm{ctor: ctor, proto: proto}
 	r.classes[cls] = cr
@@ -561,7 +561,8 @@ func (r *Runtime) newHostFunc(name string, length int, fn Func) *Object {
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
 	*o = Object{shape: r.fnShape(), slots: no.slotBuf[:2:2], proto: r.functionProto, class: classFunction,
-		flags: objExtensible | objCallable, internal: &no.fn}
+		flags: objExtensible | objCallable | objNative, ext: &no.x}
+	no.x.internal = &no.fn
 	return o
 }
 
@@ -590,11 +591,13 @@ func accessorName(cached *string, prefix, name string, sym Atom) string {
 
 // newHostObject creates an instance of a host class.
 func (r *Runtime) newHostObject(cls *Class, proto *Object, host any) *Object {
-	o := &Object{shape: r.childRoot(proto), proto: proto, class: classHost, flags: objExtensible | cls.instFlags, internal: host, hclass: cls}
+	o, x := Object{shape: r.exoticRoot, proto: proto, class: classHost, flags: objExtensible | cls.instFlags}, objExt{internal: host, hclass: cls}
 	if cls.exotic != nil {
-		o.exotic, o.shape = cls.exotic, r.exoticRoot
+		x.exotic = cls.exotic
+	} else {
+		o.shape = r.childRoot(proto)
 	}
-	return o
+	return newExtObject(o, x)
 }
 
 // ---------------------------------------------------------------------------

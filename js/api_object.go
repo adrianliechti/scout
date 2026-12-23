@@ -23,7 +23,7 @@ func (o *Object) Get(name string) (Value, error) {
 
 // GetAtom returns o[key].
 func (o *Object) GetAtom(key Atom) (v Value, err error) {
-	if o.exotic == nil {
+	if !o.isExotic() {
 		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
 			return o.slots[i], nil
 		}
@@ -121,7 +121,7 @@ func (o *Object) DeleteAtom(key Atom) error {
 // DefineValue defines an own data property (DefinePropertyOrThrow).
 func (o *Object) DefineValue(key Atom, v Value, flags PropFlags) error {
 	r := o.shape.rt
-	if r.filling == nil && o.exotic == nil && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
+	if r.filling == nil && !o.isExotic() && o.shape.find(key) < 0 && o.flags&objExtensible != 0 && !(key.isIndex() && o.class == classArray) {
 		r.addProp(o, key, v, flags&propDefault)
 		r.protoChanged(o)
 		return nil
@@ -193,7 +193,7 @@ func (o *Object) OwnKeys() (keys []Atom, err error) {
 
 // Prototype returns [[GetPrototypeOf]]() (nil for null).
 func (o *Object) Prototype() (p *Object, err error) {
-	if o.exotic == nil {
+	if !o.isExotic() {
 		return o.proto, nil
 	}
 	r := o.shape.rt
@@ -252,7 +252,7 @@ func (o *Object) DateValue() (t float64, ok bool) {
 	if o.class != classDate {
 		return 0, false
 	}
-	return o.internal.(Value).n, true
+	return o.internal().(Value).n, true
 }
 
 func (o *Object) IsConstructor() bool { return o.flags&objConstructor != 0 }
@@ -285,19 +285,19 @@ func (o *Object) IsFunction() bool {
 // IsArrayBuffer reports whether o is an ArrayBuffer (not a
 // SharedArrayBuffer).
 func (o *Object) IsArrayBuffer() bool {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	return ok && !ab.shared
 }
 
 // IsSharedArrayBuffer reports whether o is a SharedArrayBuffer.
 func (o *Object) IsSharedArrayBuffer() bool {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	return ok && ab.shared
 }
 
 // IsDetached reports whether o is a detached ArrayBuffer, or a view on one.
 func (o *Object) IsDetached() bool {
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *arrayBuffer:
 		return d.detached
 	case *typedArray:
@@ -313,7 +313,7 @@ func (o *Object) IsDetached() bool {
 // transfers (postMessage). SharedArrayBuffers and other objects give a
 // TypeError.
 func (o *Object) Detach() error {
-	ab, ok := o.internal.(*arrayBuffer)
+	ab, ok := o.internal().(*arrayBuffer)
 	if !ok || ab.shared {
 		return TypeError("not a detachable ArrayBuffer")
 	}
@@ -324,14 +324,14 @@ func (o *Object) Detach() error {
 
 // IsTypedArray reports whether o is a typed array.
 func (o *Object) IsTypedArray() bool {
-	_, ok := o.internal.(*typedArray)
+	_, ok := o.internal().(*typedArray)
 	return ok
 }
 
 // TypedArrayName returns the constructor name of a typed array
 // ("Uint8Array", "Float64Array", ...), or "" for other objects.
 func (o *Object) TypedArrayName() string {
-	if ta, ok := o.internal.(*typedArray); ok {
+	if ta, ok := o.internal().(*typedArray); ok {
 		return taNames[ta.kind]
 	}
 	return ""
@@ -339,14 +339,14 @@ func (o *Object) TypedArrayName() string {
 
 // IsDataView reports whether o is a DataView.
 func (o *Object) IsDataView() bool {
-	_, ok := o.internal.(*dataView)
+	_, ok := o.internal().(*dataView)
 	return ok
 }
 
 // IsArrayBufferView reports whether o is a typed array or a DataView (the
 // WebIDL ArrayBufferView). Bytes returns the viewed bytes.
 func (o *Object) IsArrayBufferView() bool {
-	switch o.internal.(type) {
+	switch o.internal().(type) {
 	case *typedArray, *dataView:
 		return true
 	}
@@ -356,7 +356,7 @@ func (o *Object) IsArrayBufferView() bool {
 // Buffer returns the ArrayBuffer or SharedArrayBuffer of a typed array or
 // DataView, or nil.
 func (o *Object) Buffer() *Object {
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *typedArray:
 		return d.buf
 	case *dataView:
@@ -366,14 +366,14 @@ func (o *Object) Buffer() *Object {
 }
 
 // Class returns the host class of a host object, or nil.
-func (o *Object) Class() *Class { return o.hclass }
+func (o *Object) Class() *Class { return o.hclass() }
 
 // Host returns the host slot of a host object (nil for other objects).
 func (o *Object) Host() any {
-	if o.hclass == nil {
+	if o.hclass() == nil {
 		return nil
 	}
-	return o.internal
+	return o.internal()
 }
 
 // SetHost replaces the host slot of a host object.
@@ -382,16 +382,16 @@ func (o *Object) Host() any {
 func (o *Object) SetCodeLike() { o.flags |= objCodeLike }
 
 func (o *Object) SetHost(v any) {
-	if o.hclass != nil {
-		o.internal = v
+	if o.hclass() != nil {
+		o.extend().internal = v
 	}
 }
 
 // ClassName returns a short description of the object's kind ("Object",
 // "Array", "Function", the host class name, ...).
 func (o *Object) ClassName() string {
-	if o.hclass != nil {
-		return o.hclass.spec.Name
+	if o.hclass() != nil {
+		return o.hclass().spec.Name
 	}
 	switch o.class {
 	case classArray:
@@ -433,7 +433,7 @@ func (o *Object) ClassName() string {
 	case classSharedArrayBuffer:
 		return "SharedArrayBuffer"
 	case classTypedArray:
-		return taNames[o.internal.(*typedArray).kind]
+		return taNames[o.internal().(*typedArray).kind]
 	case classDataView:
 		return "DataView"
 	}
@@ -475,7 +475,7 @@ func (o *Object) MarkHandled() {
 // of bounds). ok is false for other objects.
 func (o *Object) Bytes() (b []byte, ok bool) {
 	r := o.shape.rt
-	switch d := o.internal.(type) {
+	switch d := o.internal().(type) {
 	case *arrayBuffer:
 		return d.data, true
 	case *typedArray:
