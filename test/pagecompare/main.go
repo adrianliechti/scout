@@ -245,7 +245,7 @@ func run(ctx context.Context, o options, pages []listedPage) error {
 			}()
 			for lp := range queue {
 				if ch == nil {
-					if ch, err = startChrome(ctx, bin, o.w, o.h); err != nil {
+					if ch, err = startChrome(ctx, bin, o); err != nil {
 						fmt.Fprintf(errOut, "pagecompare: starting %s: %v\n", bin, err)
 						ch = nil
 						return

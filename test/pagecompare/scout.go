@@ -25,7 +25,10 @@ type scoutPage struct {
 }
 
 func newScout(o options) *scoutPage {
+	dev := &browser.DeveloperSettings{}
+	dev.DisableCORS.Store(o.snapshot) // (as startChrome)
 	b := browser.New(browser.Options{
+		Developer:         dev,
 		ViewportWidth:     o.w,
 		ViewportHeight:    o.h,
 		NavigationTimeout: o.timeout,

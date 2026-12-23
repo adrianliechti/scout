@@ -102,7 +102,25 @@ type cdpMsg struct {
 
 var devtoolsRE = regexp.MustCompile(`DevTools listening on (ws://\S+)`)
 
-func startChrome(ctx context.Context, bin string, w, h int) (*chrome, error) {
+// fontsConf has Chrome on Linux take the fonts for the families it does not
+// have that scout takes.
+func fontsConf() string {
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>`)
+	for font, names := range map[string][]string{
+		"Liberation Sans": {"system-ui", "ui-sans-serif", "-apple-system", "BlinkMacSystemFont", "sans", "sans-serif", "Helvetica Neue", "Helvetica", "Arial",
+			"Segoe UI", "Roboto", "Verdana", "Tahoma", "Inter", "Lucida Grande", "Trebuchet MS", "Noto Sans", "Open Sans", "Ubuntu", "SF Pro Text", "SF Pro Display"},
+		"Liberation Mono": {"monospace", "ui-monospace", "Menlo", "Monaco", "SF Mono", "Consolas", "Courier New", "Courier"},
+	} {
+		for _, n := range names {
+			sb.WriteString(`<match target="pattern"><test name="family"><string>` + n + `</string></test><edit name="family" mode="assign" binding="same"><string>` + font + `</string></edit></match>`)
+		}
+	}
+	sb.WriteString(`<include ignore_missing="yes">/etc/fonts/fonts.conf</include></fontconfig>`)
+	return sb.String()
+}
+
+func startChrome(ctx context.Context, bin string, o options) (*chrome, error) {
 	profile, err := os.MkdirTemp("", "pagecompare-chrome-")
 	if err != nil {
 		return nil, err
@@ -114,7 +132,19 @@ func startChrome(ctx context.Context, bin string, w, h int) (*chrome, error) {
 		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
 		"--hide-scrollbars", "--disable-gpu", "--mute-audio", "--disable-extensions",
 		"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
-		fmt.Sprintf("--window-size=%d,%d", w, h), "about:blank")
+		fmt.Sprintf("--window-size=%d,%d", o.w, o.h))
+	if o.snapshot {
+		// (a snapshot is of another origin than the page's fonts)
+		cmd.Args = append(cmd.Args, "--disable-web-security")
+	}
+	cmd.Args = append(cmd.Args, "about:blank")
+	if runtime.GOOS == "linux" {
+		conf := filepath.Join(profile, "fonts.conf")
+		if err := os.WriteFile(conf, []byte(fontsConf()), 0o644); err != nil {
+			return nil, err
+		}
+		cmd.Env = append(os.Environ(), "FONTCONFIG_FILE="+conf)
+	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err
