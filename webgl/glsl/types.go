@@ -1,6 +1,7 @@
 package glsl
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -68,6 +69,7 @@ func (t *Type) nesting() int {
 type Struct struct {
 	Name   string
 	Fields []Field
+	block  bool // of an interface block
 }
 
 type Field struct {
@@ -87,6 +89,22 @@ const (
 	Mediump
 	Highp
 )
+
+// String is the qualifier, with the space that follows it.
+func (p Precision) String() string { return [...]string{"", "lowp ", "mediump ", "highp "}[p] }
+
+// described is a type in the words of ANGLE's messages.
+func (t *Type) described() string {
+	switch {
+	case t.Basic == Array:
+		return fmt.Sprintf("array[%d] of %s", t.Len, t.Elem.described())
+	case t.Basic > Float || t.Scalar():
+		return t.String()
+	case t.Rows > 1 && t.Cols > 1:
+		return fmt.Sprintf("%dX%d matrix of %s", t.Cols, t.Rows, scalarName(t.Basic))
+	}
+	return fmt.Sprintf("%d-component vector of %s", t.Rows*t.Cols, scalarName(t.Basic))
+}
 
 func scalarName(b Basic) string { return [...]string{"void", "bool", "int", "uint", "float"}[b] }
 
@@ -216,6 +234,15 @@ func (t *Type) number() bool { return t.Basic >= Bool && t.Basic <= Float }
 func (t *Type) arith() bool  { return t.Basic >= Int && t.Basic <= Float }
 func (t *Type) integer() bool {
 	return t.Basic == Int || t.Basic == Uint
+}
+
+// block tells whether a type is an interface block's or an array of them:
+// only its members have values.
+func (t *Type) block() bool {
+	if t.Basic == Array {
+		t = t.Elem
+	}
+	return t.Basic == StructOf && t.Struct.block
 }
 
 // Has reports whether a value of the type holds components of a kind.

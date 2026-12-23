@@ -141,6 +141,13 @@ func (c *Context) EndFrame() {
 	c.screen.shown = !c.Attrs.PreserveDrawingBuffer
 }
 
+// TakeFrame is EndFrame for one who keeps the frame: the next starts empty
+// in any case.
+func (c *Context) TakeFrame() {
+	c.EndFrame()
+	c.screen.shown = true
+}
+
 // Unchanged has Changed told about the next change without a new frame, for
 // a canvas nobody sees.
 func (c *Context) Unchanged() { c.screen.changed = false }

@@ -231,7 +231,8 @@ type preprocessor struct {
 }
 
 // preprocess expands a source to tokens without newlines.
-func preprocess(src string, exts map[string]bool) (*preprocessor, error) {
+// preprocess runs a shader's directives; longest is how long names may be.
+func preprocess(src string, exts map[string]bool, longest int) (*preprocessor, error) {
 	toks, err := lex(stripComments(src))
 	if err != nil {
 		return nil, err
@@ -267,13 +268,9 @@ func preprocess(src string, exts map[string]bool) (*preprocessor, error) {
 		}
 		p.pos = i
 	}
-	longest := 256
-	if p.version >= 300 {
-		longest = 1024
-	}
 	for _, t := range toks {
 		if t.kind == tIdent && len(t.s) > longest {
-			return nil, &Error{t.line, t.s, "identifier length exceeds the limit"}
+			return nil, &Error{t.line, t.s, "token too long"}
 		}
 	}
 	num("__VERSION__", p.version)

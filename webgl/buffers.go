@@ -145,19 +145,13 @@ func (c *Context) BindBuffer(target uint32, b *BufferObject) {
 // kindFits keeps a buffer's kind: one with indices has no other data.
 func (c *Context) kindFits(fn string, target uint32, b *BufferObject) bool {
 	kind := uint32(gl.ARRAY_BUFFER)
-	switch target {
-	case gl.ELEMENT_ARRAY_BUFFER:
+	if target == gl.ELEMENT_ARRAY_BUFFER {
 		kind = gl.ELEMENT_ARRAY_BUFFER
-	case gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER:
-		if b.kind == 0 {
-			b.kind = math.MaxUint32 // bound, but undecided
-		}
-		return true
 	}
-	if b.kind == 0 || b.kind == math.MaxUint32 {
+	if b.kind == 0 {
 		b.kind = kind
 	}
-	if b.kind != kind {
+	if b.kind != kind && target != gl.COPY_READ_BUFFER && target != gl.COPY_WRITE_BUFFER {
 		if kind == gl.ELEMENT_ARRAY_BUFFER {
 			c.fail(gl.INVALID_OPERATION, fn, "buffers bound to non ELEMENT_ARRAY_BUFFER targets can not be bound to ELEMENT_ARRAY_BUFFER target")
 		} else {
@@ -188,14 +182,49 @@ func (c *Context) Bound(target uint32) bool {
 	return p != nil && *p != nil
 }
 
-// capturing refuses to touch a buffer that transform feedback writes.
-func (c *Context) capturing(fn string, b *BufferObject, text string) bool {
-	if !c.feedback.active {
+// capturing refuses to touch a buffer that transform feedback writes, or
+// that is bound for it and for something else.
+func (c *Context) capturing(fn string, b *BufferObject) bool {
+	for _, f := range c.capturers {
+		if f.has(b) {
+			c.fail(gl.INVALID_OPERATION, fn, "Buffer is bound for transform feedback.")
+			return true
+		}
+	}
+	if c.torn(b) {
+		c.fail(gl.INVALID_OPERATION, fn, "buffer is bound to an indexed transform feedback binding point and some other binding point")
+		return true
+	}
+	return false
+}
+
+func (f *TransformFeedback) has(b *BufferObject) bool {
+	for i := range f.bufs {
+		if f.bufs[i].buf == b {
+			return true
+		}
+	}
+	return false
+}
+
+// torn tells whether a buffer is bound for transform feedback to write it,
+// and for something else too.
+func (c *Context) torn(b *BufferObject) bool {
+	if b == nil || !c.feedback.has(b) {
 		return false
 	}
-	for i := range c.feedback.bufs {
-		if c.feedback.bufs[i].buf == b {
-			c.fail(gl.INVALID_OPERATION, fn, "%s", text)
+	for _, x := range [...]*BufferObject{c.arrayBuffer, c.copyRead, c.copyWrite, c.packBuffer, c.unpackBuf, c.uniformBuf} {
+		if x == b {
+			return true
+		}
+	}
+	for i := range c.vao.attribs {
+		if c.vao.attribs[i].buf == b {
+			return true
+		}
+	}
+	for i := range c.uniformBufs {
+		if c.uniformBufs[i].buf == b {
 			return true
 		}
 	}
@@ -234,7 +263,7 @@ func (c *Context) BufferData(target uint32, size int64, data []byte, usage uint3
 		c.fail(gl.OUT_OF_MEMORY, fn, "size too large")
 		return
 	}
-	if c.capturing(fn, b, "Buffer is bound for transform feedback.") {
+	if c.capturing(fn, b) {
 		return
 	}
 	if b.drv == nil {
@@ -264,7 +293,7 @@ func (c *Context) BufferSubData(target uint32, at int64, data []byte) {
 		c.fail(gl.INVALID_VALUE, fn, "buffer overflow")
 		return
 	}
-	if c.capturing(fn, b, "Buffer is bound for transform feedback.") {
+	if c.capturing(fn, b) {
 		return
 	}
 	if len(data) > 0 {
@@ -291,9 +320,9 @@ func (c *Context) CopyBufferSubData(from, to uint32, src, dst, n int64) {
 		c.fail(gl.INVALID_VALUE, fn, "range out of bounds")
 	case a == b && src < dst+n && dst < src+n:
 		c.fail(gl.INVALID_VALUE, fn, "ranges overlap")
-	case (a.kind == gl.ELEMENT_ARRAY_BUFFER) != (b.kind == gl.ELEMENT_ARRAY_BUFFER) && a.kind != math.MaxUint32 && b.kind != math.MaxUint32:
+	case (a.kind == gl.ELEMENT_ARRAY_BUFFER) != (b.kind == gl.ELEMENT_ARRAY_BUFFER):
 		c.fail(gl.INVALID_OPERATION, fn, "Cannot copy into an element buffer destination from a non-element buffer source")
-	case c.capturing(fn, a, "Buffer is bound for transform feedback.") || c.capturing(fn, b, "Buffer is bound for transform feedback."):
+	case c.capturing(fn, a) || c.capturing(fn, b):
 	case n > 0:
 		b.ranges = nil
 		b.drv.Write(int(dst), append([]byte(nil), a.drv.Bytes()[src:src+n]...))
@@ -309,7 +338,7 @@ func (c *Context) GetBufferSubData(target uint32, at int64, to []byte) {
 	if b == nil {
 		return
 	}
-	if c.capturing(fn, b, "buffer in use for transform feedback") {
+	if c.capturing(fn, b) {
 		return
 	}
 	if at < 0 || at > int64(b.size-len(to)) {

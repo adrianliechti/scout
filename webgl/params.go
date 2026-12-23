@@ -24,18 +24,6 @@ func (c *Context) GetParameter(p uint32) any {
 	l := &c.info.Limits
 	num := func(v int) any { return int64(v) }
 	s := &c.screen
-	drawBits := func(i int) any {
-		if i >= 4 {
-			if f := c.depthFormat(c.drawFB); f != nil && (c.drawFB != nil || i == 4 && c.Attrs.Depth || i == 5 && c.Attrs.Stencil) {
-				return int64(f.bits[i])
-			}
-			return int64(0)
-		}
-		if f := c.drawFormats(); len(f) > 0 && f[0] != nil {
-			return int64(f[0].bits[i])
-		}
-		return int64(0)
-	}
 	switch p {
 	case gl.ACTIVE_TEXTURE:
 		return num(gl.TEXTURE0 + c.unit)
@@ -48,7 +36,7 @@ func (c *Context) GetParameter(p uint32) any {
 			c.fail(gl.INVALID_FRAMEBUFFER_OPERATION, fn, "framebuffer is incomplete")
 			return nil
 		}
-		return drawBits(map[uint32]int{gl.RED_BITS: 0, gl.GREEN_BITS: 1, gl.BLUE_BITS: 2, gl.ALPHA_BITS: 3, gl.DEPTH_BITS: 4, gl.STENCIL_BITS: 5}[p])
+		return int64(c.drawBits(p))
 	case gl.ARRAY_BUFFER_BINDING:
 		return c.arrayBuffer
 	case gl.ELEMENT_ARRAY_BUFFER_BINDING:
@@ -260,6 +248,23 @@ func (c *Context) GetParameter(p uint32) any {
 	}
 	c.badEnum(fn, "parameter name")
 	return nil
+}
+
+// drawBits is how many bits what is drawn to has for RED_BITS, DEPTH_BITS
+// and so on.
+func (c *Context) drawBits(p uint32) uint8 {
+	d, s := c.depthFormats(c.drawFB)
+	switch {
+	case p == gl.DEPTH_BITS && d != nil:
+		return d.bits[4]
+	case p == gl.STENCIL_BITS && s != nil:
+		return s.bits[5]
+	case p >= gl.RED_BITS && p <= gl.ALPHA_BITS:
+		if f := c.drawFormats(); len(f) > 0 && f[0] != nil {
+			return f[0].bits[p-gl.RED_BITS]
+		}
+	}
+	return 0
 }
 
 func (c *Context) blendParameter(p uint32, i int) any {

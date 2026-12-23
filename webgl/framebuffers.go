@@ -2,6 +2,7 @@ package webgl
 
 import (
 	"math"
+	"math/bits"
 
 	"github.com/adrianliechti/scout/webgl/gl"
 )
@@ -165,6 +166,9 @@ func (c *Context) RenderbufferStorage(target uint32, samples int32, internal uin
 	case w < 0 || h < 0 || w > most || h > most || samples < 0:
 		c.fail(gl.INVALID_VALUE, fn, "invalid size or samples")
 		return
+	case samples > 0 && internal == gl.DEPTH_STENCIL:
+		c.fail(gl.INVALID_OPERATION, fn, "internalformat invalid for samples > 0")
+		return
 	case int(samples) > c.info.Limits.Samples || samples > 0 && f.ints():
 		c.fail(gl.INVALID_OPERATION, fn, "samples out of range")
 		return
@@ -189,8 +193,11 @@ func (c *Context) RenderbufferStorage(target uint32, samples int32, internal uin
 		return
 	}
 	r.drv = t
-	if f.opaque {
+	switch {
+	case f.opaque:
 		c.fillAlpha(t, r.w, r.h)
+	case f.drv.Info().Depth:
+		c.drv.Clear(&Clear{Target: &Target{Depth: Surface{Texture: t}, W: r.w, H: r.h}, Scissor: Rect{0, 0, r.w, r.h}, Depth: true, DepthValue: 1})
 	}
 }
 
@@ -346,10 +353,6 @@ func (c *Context) attach(fn string, target, point uint32, a attachment) {
 	}
 	to := c.points(f, point)
 	if to == nil {
-		if c.V2 && point >= gl.COLOR_ATTACHMENT0 && point < gl.COLOR_ATTACHMENT0+32 {
-			c.fail(gl.INVALID_OPERATION, fn, "attachment out of range")
-			return
-		}
 		c.badEnum(fn, "attachment")
 		return
 	}
@@ -397,8 +400,12 @@ func (c *Context) FramebufferTexture2D(target, point, texTarget uint32, t *Textu
 			c.fail(gl.INVALID_OPERATION, fn, "the texture's target does not match")
 			return
 		}
-		if level < 0 || level > 13 || level > 0 && !c.V2 && !c.exts["OES_fbo_render_mipmap"] {
-			c.fail(gl.INVALID_VALUE, fn, "level not 0")
+		if level != 0 && !c.V2 && !c.exts["OES_fbo_render_mipmap"] {
+			c.fail(gl.INVALID_VALUE, fn, "Mipmap level must be 0 when attaching a texture.")
+			return
+		}
+		if level < 0 || int(level) >= bits.Len(uint(c.maxSize(t.kind))) {
+			c.fail(gl.INVALID_VALUE, fn, "Level of detail outside of range.")
 			return
 		}
 	}
@@ -418,8 +425,16 @@ func (c *Context) FramebufferTextureLayer(target, point uint32, t *TextureObject
 			c.fail(gl.INVALID_OPERATION, fn, "invalid texture type")
 			return
 		}
-		if level < 0 || level > 13 || layer < 0 || layer >= 2048 {
-			c.fail(gl.INVALID_VALUE, fn, "level or layer out of range")
+		layers := c.info.Limits.ArrayLayers
+		if t.kind == Texture3D {
+			layers = c.maxSize(t.kind)
+		}
+		if level < 0 || int(level) >= bits.Len(uint(c.maxSize(t.kind))) {
+			c.fail(gl.INVALID_VALUE, fn, "level out of range")
+			return
+		}
+		if layer < 0 || int(layer) >= layers {
+			c.fail(gl.INVALID_VALUE, fn, "layer out of range")
 			return
 		}
 	}
@@ -521,11 +536,8 @@ func (f *Framebuffer) examine() uint32 {
 		}
 		if any {
 			if iw != w || ih != h {
-				if !c.V2 {
-					status = gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS
-					return
-				}
-				iw, ih = min(iw, w), min(ih, h)
+				status = gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS
+				return
 			}
 			if n != samples {
 				status = gl.FRAMEBUFFER_INCOMPLETE_MULTISAMPLE
@@ -555,6 +567,13 @@ func (f *Framebuffer) examine() uint32 {
 	case c.V2 && !f.depth.none() && !f.stencil.none() && f.depth != f.stencil:
 		return gl.FRAMEBUFFER_UNSUPPORTED
 	}
+	for i := range f.colors {
+		for k := range i {
+			if !f.colors[i].none() && f.colors[i] == f.colors[k] { // an image can't get two outputs
+				return gl.FRAMEBUFFER_UNSUPPORTED
+			}
+		}
+	}
 	f.target.W, f.target.H = w, h
 	return gl.FRAMEBUFFER_COMPLETE
 }
@@ -562,6 +581,17 @@ func (f *Framebuffer) examine() uint32 {
 // attachable: the level has to be one the driver's texture gets.
 func (f *Framebuffer) attachable(a *attachment) bool {
 	t := a.tex
+	if b := t.baseLevel(); f.ctx.V2 && t.immutable == 0 && a.level != b {
+		if a.level < b || a.level > t.last() {
+			return false
+		}
+		for l := b; l <= t.last(); l++ {
+			if !t.fits(l) {
+				return false
+			}
+		}
+		return true
+	}
 	for l := min(t.baseLevel(), a.level); l <= a.level; l++ {
 		if l >= t.baseLevel() && !t.fits(l) {
 			return a.level == 0 && t.kind == TextureCube // (see realize)
@@ -631,8 +661,8 @@ func (c *Context) GetFramebufferAttachmentParameter(target, point, p uint32) any
 			c.badEnum(fn, "attachment")
 			return nil
 		}
-		if len(to) == 2 && *to[0] != *to[1] {
-			c.fail(gl.INVALID_OPERATION, fn, "different objects bound to DEPTH_ATTACHMENT and STENCIL_ATTACHMENT")
+		if len(to) == 2 && (to[0].tex != to[1].tex || to[0].rb != to[1].rb) {
+			c.fail(gl.INVALID_OPERATION, fn, "different objects are bound to the depth and stencil attachment points")
 			return nil
 		}
 		a = *to[0]
@@ -885,7 +915,7 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 	}
 	switch format {
 	case gl.ALPHA, gl.RGB, gl.RGBA:
-	case gl.RED, gl.RG, gl.RED_INTEGER, gl.RG_INTEGER, gl.RGB_INTEGER, gl.RGBA_INTEGER, gl.LUMINANCE, gl.LUMINANCE_ALPHA:
+	case gl.RED, gl.RG, gl.RED_INTEGER, gl.RG_INTEGER, gl.RGB_INTEGER, gl.RGBA_INTEGER:
 		if !c.V2 {
 			c.badEnum(fn, "format")
 			return
@@ -894,13 +924,25 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 		c.badEnum(fn, "format")
 		return
 	}
+	if kind == gl.UNSIGNED_INT_24_8 || kind == gl.FLOAT_32_UNSIGNED_INT_24_8_REV {
+		c.badEnum(fn, "type")
+		return
+	}
 	l, ok := layoutOf(format, kind)
+	if !ok && c.V2 && c.knownKind(kind) {
+		c.fail(gl.INVALID_OPERATION, fn, "invalid format and type combination")
+		return
+	}
 	if !ok || !c.V2 && kind != tUB && kind != t565 && kind != t4444 && kind != t5551 && kind != tF && kind != tHO {
 		c.badEnum(fn, "type")
 		return
 	}
 	if w < 0 || h < 0 {
-		c.fail(gl.INVALID_VALUE, fn, "negative size")
+		c.fail(gl.INVALID_VALUE, fn, "invalid dimensions")
+		return
+	}
+	if toBuffer && at < 0 {
+		c.fail(gl.INVALID_VALUE, fn, "offset < 0")
 		return
 	}
 	from := c.readSource(fn, true)
@@ -934,8 +976,12 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 			c.fail(gl.INVALID_OPERATION, fn, "no PIXEL_PACK buffer bound")
 			return
 		}
-		if at < 0 || at%int64(l.size) != 0 {
+		if at%int64(l.size) != 0 {
 			c.fail(gl.INVALID_OPERATION, fn, "invalid offset")
+			return
+		}
+		if c.torn(b) {
+			c.fail(gl.INVALID_OPERATION, fn, "It is undefined behavior to use a pixel pack buffer that is bound for transform feedback.")
 			return
 		}
 		to = nil
@@ -962,6 +1008,10 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 	first, stride, _, need := c.pack.span(&l, int(w), int(h), 1)
 	if first+need > len(to) {
 		c.fail(gl.INVALID_OPERATION, fn, "buffer is not large enough for dimensions")
+		return
+	}
+	if !c.pack.rowFits(int(w)) {
+		c.fail(gl.INVALID_OPERATION, fn, "invalid pack params combination")
 		return
 	}
 	x0, y0, x1, y1 := max(int(x), 0), max(int(y), 0), min(int(x)+int(w), from.w), min(int(y)+int(h), from.h)
@@ -1011,6 +1061,11 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 		c.fail(gl.INVALID_OPERATION, fn, "depth and stencil need NEAREST")
 		return
 	}
+	long := func(a, b int32) bool { return max(int64(a)-int64(b), int64(b)-int64(a)) > math.MaxInt32 }
+	if long(sx0, sx1) || long(sy0, sy1) || long(dx0, dx1) || long(dy0, dy1) {
+		c.fail(gl.INVALID_VALUE, fn, "BlitFramebuffer dimensions out of 32-bit integer range.")
+		return
+	}
 	for _, f := range []*Framebuffer{c.readFB, c.drawFB} {
 		if f != nil && f.check() != gl.FRAMEBUFFER_COMPLETE {
 			c.fail(gl.INVALID_FRAMEBUFFER_OPERATION, fn, "framebuffer is incomplete")
@@ -1018,7 +1073,7 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 		}
 	}
 	if c.readFB == c.drawFB {
-		c.fail(gl.INVALID_OPERATION, fn, "read and draw framebuffers are the same")
+		c.fail(gl.INVALID_OPERATION, fn, "Blit feedback loop: the read and draw framebuffers are the same.")
 		return
 	}
 	samples := func(f *Framebuffer) int {
@@ -1068,33 +1123,58 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 				s = a.surface()
 			}
 		}
-		if sf != nil {
-			for _, df := range c.drawFormats() {
-				if df == nil {
-					continue
-				}
-				a, d := sf.drv.Info(), df.drv.Info()
-				if a.Class != d.Class || a.Class != ClassFloat && filter == gl.LINEAR || src > 0 && sf.drv != df.drv {
-					c.fail(gl.INVALID_OPERATION, fn, "incompatible color formats")
-					return
-				}
-				opaque = opaque || df.opaque && !sf.opaque
+		for i, df := range c.drawFormats() {
+			if df == nil {
+				continue
 			}
+			if sf == nil {
+				c.fail(gl.INVALID_OPERATION, fn, "Attempt to read from a missing color attachment of a complete framebuffer.")
+				return
+			}
+			if c.readFB != nil && c.drawFB != nil && c.readFB.colors[c.readFB.readBuffer-gl.COLOR_ATTACHMENT0] == c.drawFB.colors[i] {
+				c.fail(gl.INVALID_OPERATION, fn, "Read and write color attachments cannot be the same image.")
+				return
+			}
+			a, d := sf.drv.Info(), df.drv.Info()
+			if a.Class != d.Class || a.Class != ClassFloat && filter == gl.LINEAR {
+				c.fail(gl.INVALID_OPERATION, fn, "incompatible color formats")
+				return
+			}
+			if src > 0 && (sf.drv != df.drv || sf.bits != df.bits) {
+				c.fail(gl.INVALID_OPERATION, fn, "Attempt to blit from a multisampled framebuffer and the bounds or format of the color buffer don't match with the draw framebuffer.")
+				return
+			}
+			opaque = opaque || df.opaque && !sf.opaque
 			from.Colors, b.Color = []Surface{s}, true
 		}
 	}
-	df, sf := c.depthFormat(c.readFB), c.depthFormat(c.drawFB)
-	for _, k := range []struct {
-		bit uint32
-		on  *bool
-		has func(f *texFormat) bool
-	}{{gl.DEPTH_BUFFER_BIT, &b.Depth, func(f *texFormat) bool { return f.drv.Info().Depth }}, {gl.STENCIL_BUFFER_BIT, &b.Stencil, func(f *texFormat) bool { return f.drv.Info().Stencil }}} {
-		if mask&k.bit == 0 || df == nil || sf == nil || !k.has(df) || !k.has(sf) {
+	rd, rs := c.depthFormats(c.readFB)
+	dd, ds := c.depthFormats(c.drawFB)
+	for i, k := range []struct {
+		bit      uint32
+		on       *bool
+		from, to *texFormat
+	}{{gl.DEPTH_BUFFER_BIT, &b.Depth, rd, dd}, {gl.STENCIL_BUFFER_BIT, &b.Stencil, rs, ds}} {
+		if mask&k.bit == 0 || k.to == nil {
 			continue
 		}
-		if df.drv != sf.drv {
-			c.fail(gl.INVALID_OPERATION, fn, "depth/stencil formats do not match")
+		if k.from == nil {
+			c.fail(gl.INVALID_OPERATION, fn, "Attempt to read from a missing depth/stencil attachment of a complete framebuffer.")
 			return
+		}
+		if k.from.drv != k.to.drv {
+			c.fail(gl.INVALID_OPERATION, fn, "Depth/stencil buffer format combination not allowed for blit.")
+			return
+		}
+		if c.readFB != nil && c.drawFB != nil {
+			same := c.readFB.depth == c.drawFB.depth
+			if i == 1 {
+				same = c.readFB.stencil == c.drawFB.stencil
+			}
+			if same {
+				c.fail(gl.INVALID_OPERATION, fn, "Read and write depth stencil attachments cannot be the same image.")
+				return
+			}
 		}
 		*k.on = true
 	}
@@ -1117,19 +1197,26 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 
 func abs(v int32) int32 { return max(v, -v) }
 
-func (c *Context) depthFormat(f *Framebuffer) *texFormat {
+// depthFormats are the formats of a framebuffer's depth and of its stencil
+// buffer, nil if there is none.
+func (c *Context) depthFormats(f *Framebuffer) (d, s *texFormat) {
 	if f == nil {
-		if c.Attrs.Depth || c.Attrs.Stencil {
-			return sized[gl.DEPTH24_STENCIL8]
+		if c.Attrs.Depth {
+			d = sized[gl.DEPTH24_STENCIL8]
 		}
-		return nil
+		if c.Attrs.Stencil {
+			s = sized[gl.DEPTH24_STENCIL8]
+		}
+		return d, s
 	}
-	d, s := f.depths()
-	if m, _, _, _ := d.image(); m != nil {
-		return m
+	da, sa := f.depths()
+	if m, _, _, _ := da.image(); m != nil && m.drv.Info().Depth {
+		d = m
 	}
-	m, _, _, _ := s.image()
-	return m
+	if m, _, _, _ := sa.image(); m != nil && m.drv.Info().Stencil {
+		s = m
+	}
+	return d, s
 }
 
 // drawFormats are the formats of what is drawn to, by draw buffer.

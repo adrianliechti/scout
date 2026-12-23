@@ -189,6 +189,7 @@ func (c *Context) TexParameter(target, p uint32, i int32, f float32, isFloat boo
 		} else {
 			t.max = int(i)
 		}
+		c.changed() // (which levels can be drawn to)
 		return
 	}
 	t.set(c, fn, p, i, f)
@@ -528,8 +529,26 @@ func (c *Context) TexImage(u *Upload) {
 		return
 	}
 	fn := u.Fn
+	switch {
+	case u.FromBuffer:
+		if c.unpackBuf == nil {
+			c.fail(gl.INVALID_OPERATION, fn, "no bound PIXEL_UNPACK_BUFFER")
+			return
+		}
+		if c.flipY || c.premultiply {
+			c.fail(gl.INVALID_OPERATION, fn, "FLIP_Y or PREMULTIPLY_ALPHA isn't allowed while uploading from PBO")
+			return
+		}
+		if u.At < 0 {
+			c.fail(gl.INVALID_VALUE, fn, "offset < 0")
+			return
+		}
+	case c.unpackBuf != nil:
+		c.fail(gl.INVALID_OPERATION, fn, "a buffer is bound to PIXEL_UNPACK_BUFFER")
+		return
+	}
 	t, face := c.imageTarget(fn, u.Target, u.Three)
-	if t == nil {
+	if t == nil || u.Image != nil && c.V2 && !c.fromPicture(u) {
 		return
 	}
 	if u.Image != nil && !u.Sub && u.W < 0 {
@@ -631,18 +650,58 @@ func (c *Context) TexImage(u *Upload) {
 	}
 }
 
-// blank is n texels without data: 0, but for the alpha an image doesn't
-// have.
+// filled tells whether texels without data are not all 0: depths are 1, and
+// so is the alpha an image doesn't have.
+func (f *texFormat) filled() bool { return f.opaque || f.isDepth() }
+
+// blank is n texels without data.
 func (f *texFormat) blank(n int) []byte {
 	size := f.drv.Info().Bytes
 	out := make([]byte, n*size)
-	if f.opaque && n > 0 {
-		f.drv.put(out, [4]float32{3: 1})
+	if f.filled() && n > 0 {
+		if f.isDepth() {
+			f.drv.put(out, [4]float32{1})
+		} else {
+			f.drv.put(out, [4]float32{3: 1})
+		}
 		for at := size; at < len(out); at *= 2 {
 			copy(out[at:], out[:at])
 		}
 	}
 	return out
+}
+
+// fromPicture tells whether a WebGL 2 texture of an internal format can get
+// a picture's pixels as the type.
+func (c *Context) fromPicture(u *Upload) bool {
+	integer := false
+	if !u.Sub {
+		switch u.Internal {
+		case gl.R8, gl.R16F, gl.R32F, gl.RG8, gl.RG16F, gl.RG32F, gl.RGB8, gl.SRGB8, gl.RGB565, gl.R11F_G11F_B10F, gl.RGB9_E5,
+			gl.RGB16F, gl.RGB32F, gl.RGBA8, gl.SRGB8_ALPHA8, gl.RGB5_A1, gl.RGBA4, gl.RGBA16F, gl.RGBA32F, gl.RGB10_A2,
+			gl.RGB, gl.RGBA, gl.LUMINANCE_ALPHA, gl.LUMINANCE, gl.ALPHA:
+		case gl.R8UI, gl.RG8UI, gl.RGB8UI, gl.RGBA8UI:
+			integer = true
+		default:
+			c.fail(gl.INVALID_VALUE, u.Fn, "invalid internalformat")
+			return false
+		}
+	}
+	switch u.Kind {
+	case tUB, t565, t4444, t5551, t1010:
+	case tH, tHO, tF, gl.UNSIGNED_INT_10F_11F_11F_REV:
+		if integer {
+			c.fail(gl.INVALID_VALUE, u.Fn, "packImage error")
+			return false
+		}
+		if u.Kind == gl.UNSIGNED_INT_10F_11F_11F_REV {
+			u.Kind = tF // (as Chrome does)
+		}
+	default:
+		c.badEnum(u.Fn, "type")
+		return false
+	}
+	return true
 }
 
 // source finds the pixels of an upload: where they start, and the bytes
@@ -687,25 +746,42 @@ func (c *Context) source(u *Upload, l *layout, w, h, d int) (src []byte, stride,
 	src = u.Data
 	if u.FromBuffer {
 		b := c.unpackBuf
-		if b == nil {
-			c.fail(gl.INVALID_OPERATION, fn, "no bound PIXEL_UNPACK_BUFFER")
-			return nil, 0, 0, false
-		}
 		if u.At%int64(l.size) != 0 {
 			c.fail(gl.INVALID_OPERATION, fn, "offset not aligned to the type")
 			return nil, 0, 0, false
 		}
+		if c.torn(b) {
+			c.fail(gl.INVALID_OPERATION, fn, "It is undefined behavior to use a pixel unpack buffer that is bound for transform feedback.")
+			return nil, 0, 0, false
+		}
 		src = nil
-		if b.drv != nil && u.At >= 0 && u.At <= int64(b.size) {
+		if b.drv != nil && u.At <= int64(b.size) {
 			src = b.drv.Bytes()[u.At:]
 		}
 	}
-	first, stride, slice, need := c.unpack.span(l, w, h, d)
+	p := c.unpack
+	if !u.Three {
+		p.imageHeight, p.skipImages = 0, 0
+	}
+	first, stride, slice, need := p.span(l, w, h, d)
 	if first+need > len(src) {
 		c.fail(gl.INVALID_OPERATION, fn, "ArrayBufferView not big enough for request")
 		return nil, 0, 0, false
 	}
+	if !p.rowFits(w) || u.Three && !p.columnFits(h) {
+		c.fail(gl.INVALID_OPERATION, fn, "invalid unpack params combination")
+		return nil, 0, 0, false
+	}
 	return src[first:], stride, slice, true
+}
+
+// rowFits tells whether what is skipped and a width fit in a row.
+func (p *pixelStore) rowFits(w int) bool {
+	return p.skipPixels+w <= p.rowLength || p.rowLength == 0 && p.skipPixels == 0
+}
+
+func (p *pixelStore) columnFits(h int) bool {
+	return p.skipRows+h <= p.imageHeight || p.imageHeight == 0 && p.skipRows == 0
 }
 
 // span tells how pixels lie in a page's memory: where they start, the
@@ -956,6 +1032,9 @@ func (t *TextureObject) zero() (w, h int) {
 func (t *TextureObject) last() int {
 	b := t.baseLevel()
 	m := t.image(0, b)
+	if m == nil {
+		return b
+	}
 	most := max(m.w, m.h)
 	if t.kind == Texture3D {
 		most = max(most, m.d)
@@ -1009,7 +1088,7 @@ func (t *TextureObject) realize() Texture {
 		}
 		for i := range t.faces() {
 			if m := t.image(i, l); !m.stored {
-				if m.data == nil && (!fresh || m.f.opaque) {
+				if m.data == nil && (!fresh || m.f.filled()) {
 					m.data = m.f.blank(m.w * m.h * m.d)
 				}
 				if m.data != nil {
@@ -1045,7 +1124,7 @@ func (t *TextureObject) unload() {
 	t.drv = nil
 }
 
-func powerOf2(n int) bool { return n&(n-1) == 0 }
+func powerOf2(n int) bool { return n > 0 && n&(n-1) == 0 }
 
 // complete tells whether a texture can be sampled with some parameters.
 func (t *TextureObject) complete(s *SamplerParams) bool {
@@ -1138,6 +1217,7 @@ func (c *Context) GenerateMipmap(target uint32) {
 		c.fail(gl.INVALID_OPERATION, fn, "no level zero, or an incomplete cube map")
 		return
 	case m.w == 0 || m.h == 0 || m.d == 0:
+		c.fail(gl.INVALID_OPERATION, fn, "Cannot generate mipmaps for a zero-size texture in a WebGL context.")
 		return
 	case !c.V2 && (!powerOf2(m.w) || !powerOf2(m.h)):
 		c.fail(gl.INVALID_OPERATION, fn, "level 0 not power of 2")
@@ -1268,8 +1348,12 @@ func (c *Context) copyable(fn string, from, to *texFormat) bool {
 	need := map[uint32]int{gl.RED: 1, gl.RG: 3, gl.RGB: 7, gl.RGBA: 15, gl.ALPHA: 8, gl.LUMINANCE: 1, gl.LUMINANCE_ALPHA: 9}[to.base]
 	a, b := from.drv.Info(), to.drv.Info()
 	srgb := (from.drv == SRGB8A8) != (to.drv == SRGB8A8) && c.V2
-	if need == 0 || has(from)&need != need || a.Class != b.Class || srgb || isFloatFormat(from.drv) != isFloatFormat(to.drv) {
-		c.fail(gl.INVALID_OPERATION, fn, "framebuffer is incompatible format")
+	bits := false // a sized format wants its components' sizes
+	for i, n := range to.bits[:4] {
+		bits = bits || !to.unsized && !from.unsized && n != 0 && n != from.bits[i]
+	}
+	if need == 0 || has(from)&need != need || a.Class != b.Class || srgb || bits || isFloatFormat(from.drv) != isFloatFormat(to.drv) {
+		c.fail(gl.INVALID_OPERATION, fn, "Invalid copy texture format combination.")
 		return false
 	}
 	return true
