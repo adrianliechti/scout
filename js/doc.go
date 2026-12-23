@@ -1,7 +1,8 @@
 // Package js is a pure-Go JavaScript engine (ES2023+) modelled on
 // QuickJS-ng: a lexer and recursive-descent parser (package js/parser)
 // produce an AST, a compiler turns it into stack-machine bytecode, and an
-// interpreter executes it. Regular expressions use the engine's own
+// interpreter executes it. Functions that run often are compiled further, to
+// machine code (x86-64 and ARM64). Regular expressions use the engine's own
 // backtracking matcher (package js/regexp). ECMA-262 is the normative
 // reference; functions that implement abstract operations are named after
 // them and cite the section.

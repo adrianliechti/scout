@@ -55,7 +55,7 @@ HTMLTrackElement.prototype readyState:aec track:aec
 HTMLMediaElement.prototype textTracks:aec addTextTrack:wec remote:aec
 HTMLVideoElement.prototype getVideoPlaybackQuality:wec requestPictureInPicture:wec requestVideoFrameCallback:wec cancelVideoFrameCallback:wec
 lazy canvas.js
-reads Array Blob DOMException DOMMatrix Event EventTarget Float16Array Float64Array HTMLCanvasElement ImageData Math Number Object Promise RangeError String Symbol TypeError Uint8ClampedArray WeakMap parseFloat setTimeout
+reads Array Blob DOMException DOMMatrix Event EventTarget Float16Array HTMLCanvasElement ImageData Map Math Number Object Promise RangeError String Symbol TypeError Uint8ClampedArray WeakMap parseFloat setTimeout
 window createImageBitmap:wec CanvasGradient:wc CanvasPattern:wc TextMetrics:wc Path2D:wc CanvasRenderingContext2D:wc OffscreenCanvasRenderingContext2D:wc OffscreenCanvas:wc ImageBitmap:wc ImageBitmapRenderingContext:wc WebGLContextEvent:wc
 N imageSourceFor:wec
 N.realmDecoders ImageBitmap:wec

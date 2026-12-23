@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,7 +217,8 @@ type Runtime struct {
 	inbox        *runtimeInbox
 	callPool     [][]Call
 	nativeFrames [][]frame
-	freeFrames   []*frame
+	framePool    []*frame // the frames of ordinary calls, by depth
+	jit          jitState // (jit.go)
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -348,6 +350,7 @@ func (r *Runtime) SetMaxCallStackSize(n int) {
 		n = 10
 	}
 	r.maxDepth = n
+	r.framePool = r.framePool[:min(n, len(r.framePool))]
 }
 
 // charString returns a cached one-unit string.
@@ -1100,10 +1103,12 @@ type frame struct {
 	pendingExc   *Exception
 	module       *moduleRecord
 	pushOnResume bool
-	// pooled frames keep their buffers for reuse
+	// buf is regs and stack. Pooled frames keep their buffers for reuse.
 	pooled  bool
 	buf     []Value
 	cellBuf []*Cell
+	// ret is where compiled code goes on when the call it makes returns
+	ret uintptr
 }
 
 const (
@@ -1433,7 +1438,7 @@ func (r *Runtime) newFrame(f *Object, c *closure, this Value, args []Value, newT
 	code := c.code
 	n := code.nlocals + code.maxStack
 	buf := make([]Value, n)
-	fr := &frame{fnObj: f, clo: c, code: code, inst: c.inst, regs: buf[:code.nlocals:code.nlocals], stack: buf[code.nlocals:], this: this, args: args}
+	fr := &frame{fnObj: f, clo: c, code: code, inst: c.inst, buf: buf, regs: buf[:code.nlocals:code.nlocals], stack: buf[code.nlocals:], this: this, args: args}
 	if code.ncells > 0 {
 		fr.cells = make([]*Cell, code.ncells)
 	}
@@ -1467,65 +1472,67 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 	if code.isGen || code.isAsync {
 		return r.startCoroutine(r.newFrame(f, c, this, args, newTarget))
 	}
-	fr := r.newPooledFrame(f, c, this, args, newTarget)
-	v, _ := r.exec(fr)
-	r.releaseFrame(fr)
+	v, _ := r.exec(r.newPooledFrame(f, c, this, args, newTarget))
 	return v
 }
 
 // newPooledFrame is newFrame for frames that cannot outlive the call
-// (ordinary functions): frame structs and their register buffers are
-// recycled. A frame abandoned by an exception is simply not recycled.
+// (ordinary functions): there is one for each depth of the stack, whose
+// buffers are reused. A frame that is not in use has no values, and is set
+// up for the function that it was last used by. The caller pushes it.
 func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value, newTarget *Object) *frame {
-	var fr *frame
-	if n := len(r.freeFrames); n > 0 {
-		fr = r.freeFrames[n-1]
-		r.freeFrames[n-1] = nil
-		r.freeFrames = r.freeFrames[:n-1]
-	} else {
-		fr = &frame{}
+	depth := len(r.frames)
+	if depth >= len(r.framePool) {
+		r.growFramePool(depth)
 	}
+	fr := r.framePool[depth]
 	code := c.code
-	need := code.nlocals + code.maxStack
-	buf := fr.buf
-	if cap(buf) < need {
-		buf = make([]Value, need, need+8)
-	} else {
-		buf = buf[:need] // cleared by releaseFrame
-	}
-	var cells []*Cell
-	if code.ncells > 0 {
-		cells = fr.cellBuf
-		if cap(cells) < code.ncells {
-			cells = make([]*Cell, code.ncells)
+	if fr.fnObj != f {
+		need := code.nlocals + code.maxStack
+		buf := fr.buf
+		if cap(buf) < need {
+			buf = make([]Value, need, need+8)
 		} else {
-			cells = cells[:code.ncells]
+			buf = buf[:need]
 		}
+		fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
+		fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:need:need]
+		if code.ncells > cap(fr.cellBuf) {
+			fr.cellBuf = make([]*Cell, code.ncells)
+		}
+		fr.cellBuf = fr.cellBuf[:code.ncells]
+		fr.cells = fr.cellBuf
 	}
-	tries := fr.tries[:0]
-	*fr = frame{fnObj: f, clo: c, code: code, inst: c.inst, regs: buf[:code.nlocals:code.nlocals], stack: buf[code.nlocals:],
-		this: this, args: args, cells: cells, buf: buf, cellBuf: cells, tries: tries, pooled: true}
-	np := code.nparams
-	if np > len(args) {
-		np = len(args)
-	}
-	copy(fr.regs, args[:np])
+	fr.this, fr.args = this, args
+	fr.pc, fr.sp, fr.tries = 0, 0, fr.tries[:0]
+	copy(fr.regs, args[:min(code.nparams, len(args))])
 	if newTarget != nil {
 		fr.newTarget = objVal(newTarget)
 	}
 	return fr
 }
 
-func (r *Runtime) releaseFrame(fr *frame) {
-	if !fr.pooled || len(r.freeFrames) >= 512 {
-		return
+// growFramePool makes frames for calls at depth and some more.
+func (r *Runtime) growFramePool(depth int) {
+	if depth >= r.maxDepth {
+		panic(r.newRangeError("Maximum call stack size exceeded"))
 	}
+	n := min(max(16, 2*depth), r.maxDepth)
+	frames := make([]frame, n-len(r.framePool))
+	for i := range frames {
+		frames[i].pooled = true
+		r.framePool = append(r.framePool, &frames[i])
+	}
+	// (compiled code pushes frames without growing r.frames)
+	r.frames = slices.Grow(r.frames, n+1-len(r.frames))
+}
+
+// releaseFrame gives back a pooled frame that has finished.
+func (r *Runtime) releaseFrame(fr *frame) {
 	clear(fr.buf)
 	clear(fr.cellBuf)
-	fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil
 	fr.this, fr.newTarget, fr.args = Undefined, Undefined, nil
-	fr.regs, fr.stack, fr.cells = nil, nil, nil
-	r.freeFrames = append(r.freeFrames, fr)
+	fr.tries = fr.tries[:0]
 }
 
 // ---------------------------------------------------------------------------
@@ -1691,10 +1698,15 @@ func (r *Runtime) wipeStacks() {
 	for _, b := range r.callPool {
 		clear(b)
 	}
-	if f := r.frames[:cap(r.frames)]; len(f) > 64*blocks {
-		r.frames = nil
-	} else {
-		clear(f)
+	if len(r.framePool) > 64*blocks {
+		r.frames, r.framePool = nil, nil
+	}
+	clear(r.frames[:cap(r.frames)])
+	for _, fr := range r.framePool {
+		if fr.fnObj != nil {
+			fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil
+			fr.this, fr.args = Undefined, nil
+		}
 	}
 }
 
@@ -1707,7 +1719,7 @@ func (r *Runtime) try(fn func()) (err error) {
 	nframes := len(r.frames)
 	defer func() {
 		if rec := recover(); rec != nil {
-			r.frames = r.frames[:nframes]
+			r.truncFrames(nframes)
 			switch e := rec.(type) {
 			case *Exception:
 				err = e
@@ -1729,7 +1741,7 @@ func (r *Runtime) tryCall(fn func()) (exc *Exception) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			if e, ok := rec.(*Exception); ok {
-				r.frames = r.frames[:nframes]
+				r.truncFrames(nframes)
 				exc = e
 				return
 			}

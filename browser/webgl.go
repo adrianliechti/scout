@@ -390,11 +390,17 @@ func (c *Context) glMembers(iface string) js.Value {
 			}
 			return g, err
 		}
+		components := map[string]int{"uniform1f": 1, "uniform2f": 2, "uniform3f": 3, "uniform4f": 4}
 		for name, f := range glFunctions() {
+			base, vector := strings.CutSuffix(name, "v")
+			n := components[base]
 			_ = out.Set(name, vm.NewFunction(name, f.args, func(call *js.Call) (js.Value, error) {
 				g, err := this(call)
 				if err != nil {
 					return js.Undefined, err
+				}
+				if n != 0 && call.Len() == f.args && g.floatUniform(call, name, n, vector) {
+					return js.Undefined, nil
 				}
 				return g.run(call, name, iface, &f)
 			}).Value())
@@ -484,6 +490,35 @@ func (c *Context) glMembers(iface string) js.Value {
 	return out.Value()
 }
 
+// Plain numbers and Float32Arrays need no conversions that can call back
+// into script. Avoid setting up a glCall for these frequent uniform writes.
+// Context.Uniform still checks the program, location, type and array length.
+func (g *glContext) floatUniform(call *js.Call, name string, n int, vector bool) bool {
+	l, ok := js.HostOf[*webgl.UniformLocation](call.Arg(0), glObjectClass)
+	if !ok {
+		return false
+	}
+	var bits [4]uint32
+	v := bits[:n]
+	if vector {
+		v, ok = glTypedList(call.Object(1), "Float32Array")
+		if !ok {
+			return false
+		}
+	} else {
+		for i := range n {
+			x := call.Arg(i + 1)
+			if !x.IsNumber() {
+				return false
+			}
+			v[i] = math.Float32bits(float32(x.Float()))
+		}
+	}
+	g.Call = name
+	g.Uniform(l, gl.FLOAT, n, v, vector)
+	return true
+}
+
 // run calls a function of the context.
 func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.Value, err error) {
 	if n := call.Len(); n < f.args {
@@ -493,9 +528,11 @@ func (g *glContext) run(call *js.Call, name, iface string, f *glFunction) (v js.
 		}
 		return js.Undefined, js.TypeError("Failed to execute '%s' on '%s': %d argument%s required, but only %d present.", name, iface, f.args, s, n)
 	}
-	k := &glCall{}
+	var k *glCall
 	if g.depth < len(g.calls) { // (arguments' conversions can call back)
 		k = &g.calls[g.depth]
+	} else {
+		k = &glCall{}
 	}
 	g.depth++
 	*k = glCall{g, call, name, iface}
@@ -793,6 +830,22 @@ func viewKind(o *js.Object) uint32 {
 // The kinds of lists, and the typed arrays that are one as they are.
 var glListKinds = map[uint32]string{gl.FLOAT: "Float32Array", gl.INT: "Int32Array", gl.UNSIGNED_INT: "Uint32Array"}
 
+// glTypedList returns the words of a matching typed array without a copy.
+func glTypedList(o *js.Object, name string) ([]uint32, bool) {
+	if o == nil || name == "" || o.TypedArrayName() != name {
+		return nil, false
+	}
+	b, _ := o.Bytes()
+	if len(b) == 0 {
+		return nil, true
+	}
+	p := unsafe.Pointer(&b[0])
+	if uintptr(p)%4 != 0 {
+		return nil, false
+	}
+	return unsafe.Slice((*uint32)(p), len(b)/4), true
+}
+
 // list is argument i, a sequence of numbers, as the bits of a kind. What it
 // returns may be the page's memory.
 func (k *glCall) list(i int, kind uint32) []uint32 {
@@ -800,16 +853,8 @@ func (k *glCall) list(i int, kind uint32) []uint32 {
 	if o == nil {
 		k.throw("The provided value cannot be converted to a sequence.")
 	}
-	if name := o.TypedArrayName(); name != "" {
-		b, _ := o.Bytes()
-		if name == glListKinds[kind] {
-			if len(b) == 0 {
-				return nil
-			}
-			if p := unsafe.Pointer(&b[0]); uintptr(p)%4 == 0 {
-				return unsafe.Slice((*uint32)(p), len(b)/4)
-			}
-		}
+	if v, ok := glTypedList(o, glListKinds[kind]); ok {
+		return v
 	}
 	var items []js.Value
 	if o.IsArray() || o.IsTypedArray() {

@@ -58,13 +58,13 @@ func (r *Runtime) initGlobals() {
 	r.evalFn = r.defineFunc(g, "eval", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.indirectEval(arg(args, 0))
 	})
-	r.defineFunc(g, "isNaN", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(g, "isNaN", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(math.IsNaN(r.toNumber(arg(args, 0))))
-	})
-	r.defineFunc(g, "isFinite", 1, func(r *Runtime, this Value, args []Value) Value {
+	}), intrIsNaN)
+	intrinsicFunc(r.defineFunc(g, "isFinite", 1, func(r *Runtime, this Value, args []Value) Value {
 		f := r.toNumber(arg(args, 0))
 		return Bool(!math.IsNaN(f) && !math.IsInf(f, 0))
-	})
+	}), intrIsFinite)
 	r.defineFunc(g, "parseInt", 2, func(r *Runtime, this Value, args []Value) Value {
 		return Number(r.parseInt(r.toString(arg(args, 0)), arg(args, 1)))
 	})

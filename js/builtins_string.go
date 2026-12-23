@@ -175,9 +175,12 @@ func (r *Runtime) initString() {
 	})
 
 	def := func(name string, length int, fn func(s *String, args []Value) Value) {
-		r.defineFunc(proto, name, length, func(r *Runtime, this Value, args []Value) Value {
+		f := r.defineFunc(proto, name, length, func(r *Runtime, this Value, args []Value) Value {
 			return fn(r.thisStr(this, name), args)
 		})
+		if name == "charCodeAt" {
+			intrinsicFunc(f, intrCharCodeAt)
+		}
 	}
 	r.defineFunc(proto, "toString", 0, func(r *Runtime, this Value, args []Value) Value {
 		return strVal(r.thisStringValue(this))
@@ -324,7 +327,7 @@ func (r *Runtime) initString() {
 				return strVal(s)
 			}
 			fillLen := int(maxLen) - s.Len()
-			if maxLen > maxStringLength {
+			if maxLen > int64(maxStringLength) {
 				panic(r.newRangeError("Invalid string length"))
 			}
 			var b stringBuilder
@@ -348,7 +351,7 @@ func (r *Runtime) initString() {
 		if n == 0 || s.Len() == 0 {
 			return strVal(emptyString)
 		}
-		if float64(s.Len())*n > maxStringLength {
+		if float64(s.Len())*n > float64(maxStringLength) {
 			panic(r.newRangeError("Invalid string length"))
 		}
 		s.flatten()
@@ -484,7 +487,7 @@ func (r *Runtime) initString() {
 		} else {
 			repl = r.getSubstitution(search, s, pos, nil, Undefined, replStr)
 		}
-		return strVal(concatStrings(concatStrings(s.Substring(0, pos), repl), s.Substring(pos+search.Len(), s.Len())))
+		return strVal(r.concat(r.concat(s.Substring(0, pos), repl), s.Substring(pos+search.Len(), s.Len())))
 	})
 	r.defineFunc(proto, "replaceAll", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
@@ -521,15 +524,19 @@ func (r *Runtime) initString() {
 		end := 0
 		var b stringBuilder
 		for _, p := range positions {
-			b.writeString(s.Substring(end, p))
+			var repl *String
 			if functional {
-				b.writeString(r.toString(r.call(rv, Undefined, strVal(search), Number(float64(p)), strVal(s))))
+				repl = r.toString(r.call(rv, Undefined, strVal(search), Number(float64(p)), strVal(s)))
 			} else {
-				b.writeString(r.getSubstitution(search, s, p, nil, Undefined, replStr))
+				repl = r.getSubstitution(search, s, p, nil, Undefined, replStr)
 			}
+			r.room(&b, p-end+repl.Len())
+			b.writeString(s.Substring(end, p))
+			b.writeString(repl)
 			end = p + search.Len()
 		}
 		if end < s.Len() {
+			r.room(&b, s.Len()-end)
 			b.writeString(s.Substring(end, s.Len()))
 		}
 		return strVal(b.String())
@@ -656,13 +663,16 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 			b.writeUnit('$')
 			i++
 		case d == '&':
+			r.room(&b, matched.Len())
 			b.writeString(matched)
 			i++
 		case d == '`':
+			r.room(&b, position)
 			b.writeString(str.Substring(0, position))
 			i++
 		case d == '\'':
 			if tailPos < str.Len() {
+				r.room(&b, str.Len()-tailPos)
 				b.writeString(str.Substring(tailPos, str.Len()))
 			}
 			i++
@@ -681,7 +691,9 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 			}
 			if digits >= 1 && digits <= m {
 				if v := captures[digits-1]; v.k != KindUndefined {
-					b.writeString(r.toString(v))
+					t := r.toString(v)
+					r.room(&b, t.Len())
+					b.writeString(t)
 				}
 				i += consumed
 			} else {
@@ -706,7 +718,9 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 			name := replacement.Substring(i+2, end)
 			v := r.get(r.toObject(namedCaptures), r.atoms.intern(name), namedCaptures)
 			if v.k != KindUndefined {
-				b.writeString(r.toString(v))
+				t := r.toString(v)
+				r.room(&b, t.Len())
+				b.writeString(t)
 			}
 			i = end
 		default:

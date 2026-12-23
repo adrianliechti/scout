@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/cpu"
 
-	"github.com/adrianliechti/scout/wasm/internal/host"
+	"github.com/adrianliechti/scout/internal/host"
 )
 
 // The x86-64 code generator. Each instruction (ops.go) becomes a few

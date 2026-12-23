@@ -11,7 +11,8 @@ WebDriver server (classic and BiDi) for Selenium, WebdriverIO and Puppeteer,
 or as a Go library.
 
 - **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
-  to bytecode and interprets it. It supports ES2023+ and modules, and passes
+  to bytecode, and what runs often to machine code on x86-64 and ARM64
+  (Linux, macOS and Windows). It supports ES2023+ and modules, and passes
   99.2% of test262 (excluding `intl402` and Temporal). `Intl` formats with
   CLDR locale data the way Chrome does.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
@@ -51,6 +52,11 @@ go build -o bin/ ./cmd/...
 
 This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
 servers) and `bin/sjs` (a JavaScript shell).
+
+WebGL 1 and 2 draw in software by default. On Apple silicon Macs,
+`go build -tags metal -o bin/scout ./cmd/scout` enables GPU rendering
+with a software fallback. The [Metal driver](webgl/metal) uses the
+system framework and works with `CGO_ENABLED=0`.
 
 ### Releases
 
@@ -296,6 +302,11 @@ every computer.
 A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
 new one has loaded, as in Chrome.
+
+To require a Metal device in a Go application, import
+`github.com/adrianliechti/scout/webgl/metal` and use
+`browser.Options{WebGL: metal.New}`. This works independently of the
+build tag. If the driver cannot open, the page gets no WebGL context.
 
 To enable [content blocking](#content-blocking) in Go, supply the text of
 one or more lists. The library leaves downloads and updates to the caller.

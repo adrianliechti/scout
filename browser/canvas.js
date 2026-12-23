@@ -34,13 +34,15 @@
     if (pixelFormat !== 'rgba-unorm8' && pixelFormat !== 'rgba-float16') throw new TypeError(`The provided value '${pixelFormat}' is not a valid enum value of type ImageDataPixelFormat.`);
     return { colorSpace, pixelFormat };
   };
-  const need = (args, n, method, iface) => {
-    if (args.length < n) throw new TypeError(`Failed to execute '${method}' on '${iface}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`);
+  const need = (have, n, method, iface) => {
+    if (have < n) throw new TypeError(`Failed to execute '${method}' on '${iface}': ${n} argument${n > 1 ? 's' : ''} required, but only ${have} present.`);
   };
-  const finiteAll = (...xs) => xs.every((x) => Number.isFinite(x));
+  const { isFinite } = Number;
+  const finiteAll = (...xs) => xs.every((x) => isFinite(x));
+  const finite2 = (a, b) => isFinite(a) && isFinite(b);
+  const finite4 = (a, b, c, d) => isFinite(a) && isFinite(b) && isFinite(c) && isFinite(d);
   const parseColor = (s) => (typeof N.canvasColor === 'function' ? N.canvasColor(String(s)) : null);
   const setTimeoutRef = setTimeout;
-  const Float64ArrayRef = Float64Array;
 
   // [EnforceRange] unsigned long long
   const enforceULL = (v, what) => {
@@ -62,7 +64,7 @@
     addColorStop(offset, color) {
       const rec = GRADIENTS.get(this);
       if (!rec) throw new TypeError('Illegal invocation');
-      need(arguments, 2, 'addColorStop', 'CanvasGradient');
+      need(arguments.length, 2, 'addColorStop', 'CanvasGradient');
       const o = Number(offset);
       if (!Number.isFinite(o)) throw new TypeError("Failed to execute 'addColorStop' on 'CanvasGradient': The provided double value is non-finite.");
       if (o < 0 || o > 1) throw domErr(`Failed to execute 'addColorStop' on 'CanvasGradient': The provided value (${o}) is outside the range (0.0, 1.0).`, 'IndexSizeError');
@@ -88,7 +90,8 @@
     }
   }
   tag(CanvasPattern, 'CanvasPattern');
-  const paintOf = (style) => GRADIENTS.get(style) || PATTERNS.get(style) || style;
+  const isPaint = (v) => typeof v === 'object' && v !== null && (GRADIENTS.has(v) || PATTERNS.has(v));
+  const paintOf = (style) => (typeof style === 'string' ? style : GRADIENTS.get(style) || PATTERNS.get(style));
 
   // ---------------------------------------------------------------- TextMetrics
   const METRICS = new WeakMap();
@@ -117,15 +120,17 @@
   // Path2D's are its own, transformed when it is drawn.
   class PathData {
     constructor() { this.d = []; this.sx = 0; this.sy = 0; this.lx = 0; this.ly = 0; this.has = false; }
+    clear() { this.d.length = 0; this.sx = this.sy = this.lx = this.ly = 0; this.has = false; }
     move(x, y) { this.d.push(0, x, y); this.sx = this.lx = x; this.sy = this.ly = y; this.has = true; }
     line(x, y) { if (!this.has) { this.move(x, y); return; } this.d.push(1, x, y); this.lx = x; this.ly = y; }
     cubic(x1, y1, x2, y2, x, y) { this.d.push(2, x1, y1, x2, y2, x, y); this.lx = x; this.ly = y; }
     // Closing starts a new subpath at the closed one's first point.
     close() { if (!this.has) return; this.d.push(3, 0, this.sx, this.sy); this.lx = this.sx; this.ly = this.sy; }
     copy() { const p = new PathData(); Object.assign(p, this); p.d = this.d.slice(); return p; }
-    f64() { return new Float64ArrayRef(this.d); }
   }
-  const tx = (m, x, y) => (m ? [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] : [x, y]);
+  // The point x, y transformed by m (null: not).
+  const tx = (m, x, y) => (m ? m[0] * x + m[2] * y + m[4] : x);
+  const ty = (m, x, y) => (m ? m[1] * x + m[3] * y + m[5] : y);
   const invert = (m) => {
     const d = m[0] * m[3] - m[1] * m[2];
     if (!d || !Number.isFinite(d)) return null;
@@ -136,14 +141,21 @@
   function arcSweep(pd, m, x, y, rx, ry, rot, a0, sweep) {
     if (!sweep) return;
     const cr = Math.cos(rot), sr = Math.sin(rot);
-    const map = (u, v) => { const ex = rx * u, ey = ry * v; return tx(m, x + ex * cr - ey * sr, y + ex * sr + ey * cr); };
+    // The unit circle's points u, v are at ox + ax u + bx v, oy + ay u + by v.
+    let ax = rx * cr, ay = rx * sr, bx = -ry * sr, by = ry * cr, ox = x, oy = y;
+    if (m) {
+      const [a, b, c, d, e, f] = m;
+      [ax, ay, bx, by, ox, oy] = [a * ax + c * ay, b * ax + d * ay, a * bx + c * by, b * bx + d * by, a * x + c * y + e, b * x + d * y + f];
+    }
     const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 1e-9));
     const step = sweep / n;
     const k = 4 / 3 * Math.tan(step / 4);
-    for (let i = 0; i < n; i++) {
-      const t0 = a0 + step * i, t1 = i === n - 1 ? a0 + sweep : t0 + step;
-      const c0 = Math.cos(t0), s0 = Math.sin(t0), c1 = Math.cos(t1), s1 = Math.sin(t1);
-      pd.cubic(...map(c0 - k * s0, s0 + k * c0), ...map(c1 + k * s1, s1 - k * c1), ...map(c1, s1));
+    let c0 = Math.cos(a0), s0 = Math.sin(a0);
+    for (let i = 1; i <= n; i++) {
+      const t = i === n ? a0 + sweep : a0 + step * i, c1 = Math.cos(t), s1 = Math.sin(t);
+      const u0 = c0 - k * s0, v0 = s0 + k * c0, u1 = c1 + k * s1, v1 = s1 - k * c1;
+      pd.cubic(ox + ax * u0 + bx * v0, oy + ay * u0 + by * v0, ox + ax * u1 + bx * v1, oy + ay * u1 + by * v1, ox + ax * c1 + bx * s1, oy + ay * c1 + by * s1);
+      c0 = c1; s0 = s1;
     }
   }
   // ellipseTo is the arc()/ellipse() steps: a line to the arc's start, then
@@ -153,8 +165,8 @@
     if (!ccw) { const d = a1 - a0; sweep = d >= TAU ? TAU : ((d % TAU) + TAU) % TAU; } else { const d = a0 - a1; sweep = d >= TAU ? -TAU : -(((d % TAU) + TAU) % TAU); }
     const cr = Math.cos(rot), sr = Math.sin(rot);
     const ex = rx * Math.cos(a0), ey = ry * Math.sin(a0);
-    const [sx, sy] = tx(m, x + ex * cr - ey * sr, y + ex * sr + ey * cr);
-    if (pd.has) pd.line(sx, sy); else pd.move(sx, sy);
+    const px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+    pd.line(tx(m, px, py), ty(m, px, py));
     arcSweep(pd, m, x, y, rx, ry, rot, a0, sweep);
   }
   // SVG path data (the Path2D constructor), up to the first error.
@@ -269,64 +281,67 @@
     const d = b.d;
     for (let i = 0; i < d.length;) {
       const op = d[i];
-      if (op === 0 || op === 1) { a.d.push(op, ...tx(m, d[i + 1], d[i + 2])); i += 3; } else if (op === 2) {
-        a.d.push(2, ...tx(m, d[i + 1], d[i + 2]), ...tx(m, d[i + 3], d[i + 4]), ...tx(m, d[i + 5], d[i + 6]));
+      const x = d[i + 1], y = d[i + 2];
+      if (op === 0 || op === 1) { a.d.push(op, tx(m, x, y), ty(m, x, y)); i += 3; } else if (op === 2) {
+        const x2 = d[i + 3], y2 = d[i + 4], x3 = d[i + 5], y3 = d[i + 6];
+        a.d.push(2, tx(m, x, y), ty(m, x, y), tx(m, x2, y2), ty(m, x2, y2), tx(m, x3, y3), ty(m, x3, y3));
         i += 7;
       } else { a.d.push(3); i++; }
     }
-    a.move(...tx(m, b.lx, b.ly));
+    a.move(tx(m, b.lx, b.ly), ty(m, b.lx, b.ly));
   }
 
-  // The CanvasPath methods; target(this) is {pd, m}: the path data and the
-  // transform its points go through.
+  // The CanvasPath methods; target(this) has the path data and the state whose
+  // matrix its points go through, or throws. (Charts call these methods
+  // hundreds of thousands of times.)
   const pathMethods = (iface, target) => ({
-    closePath() { target(this).pd.close(); },
+    closePath() { target(this).path.close(); },
     moveTo(x, y) {
-      need(arguments, 2, 'moveTo', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 2, 'moveTo', iface);
       x = +x; y = +y;
-      if (finiteAll(x, y)) pd.move(...tx(m, x, y));
+      if (finite2(x, y)) pd.move(tx(m, x, y), ty(m, x, y));
     },
     lineTo(x, y) {
-      need(arguments, 2, 'lineTo', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 2, 'lineTo', iface);
       x = +x; y = +y;
-      if (finiteAll(x, y)) pd.line(...tx(m, x, y));
+      if (finite2(x, y)) pd.line(tx(m, x, y), ty(m, x, y));
     },
     quadraticCurveTo(cpx, cpy, x, y) {
-      need(arguments, 4, 'quadraticCurveTo', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 4, 'quadraticCurveTo', iface);
       cpx = +cpx; cpy = +cpy; x = +x; y = +y;
-      if (!finiteAll(cpx, cpy, x, y)) return;
-      const [px, py] = tx(m, cpx, cpy), [ex, ey] = tx(m, x, y);
+      if (!finite4(cpx, cpy, x, y)) return;
+      const px = tx(m, cpx, cpy), py = ty(m, cpx, cpy), ex = tx(m, x, y), ey = ty(m, x, y);
       if (!pd.has) pd.move(px, py);
       const lx = pd.lx, ly = pd.ly;
       pd.cubic(lx + 2 / 3 * (px - lx), ly + 2 / 3 * (py - ly), ex + 2 / 3 * (px - ex), ey + 2 / 3 * (py - ey), ex, ey);
     },
     bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
-      need(arguments, 6, 'bezierCurveTo', iface);
-      const { pd, m } = target(this);
-      const a = [cp1x, cp1y, cp2x, cp2y, x, y].map(Number);
-      if (!finiteAll(...a)) return;
-      const p1 = tx(m, a[0], a[1]);
-      if (!pd.has) pd.move(...p1);
-      pd.cubic(...p1, ...tx(m, a[2], a[3]), ...tx(m, a[4], a[5]));
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 6, 'bezierCurveTo', iface);
+      cp1x = +cp1x; cp1y = +cp1y; cp2x = +cp2x; cp2y = +cp2y; x = +x; y = +y;
+      if (!finite4(cp1x, cp1y, cp2x, cp2y) || !finite2(x, y)) return;
+      const px = tx(m, cp1x, cp1y), py = ty(m, cp1x, cp1y);
+      if (!pd.has) pd.move(px, py);
+      pd.cubic(px, py, tx(m, cp2x, cp2y), ty(m, cp2x, cp2y), tx(m, x, y), ty(m, x, y));
     },
     arcTo(x1, y1, x2, y2, radius) {
-      need(arguments, 5, 'arcTo', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 5, 'arcTo', iface);
       x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2;
       const r = Number(radius);
       if (!finiteAll(x1, y1, x2, y2, r)) return;
       if (r < 0) throw domErr(`Failed to execute 'arcTo' on '${iface}': The radius provided (${r}) is negative.`, 'IndexSizeError');
-      if (!pd.has) pd.move(...tx(m, x1, y1));
+      if (!pd.has) pd.move(tx(m, x1, y1), ty(m, x1, y1));
       const inv = m ? invert(m) : null;
-      const [x0, y0] = m && inv ? tx(inv, pd.lx, pd.ly) : [pd.lx, pd.ly];
+      const x0 = tx(inv, pd.lx, pd.ly), y0 = ty(inv, pd.lx, pd.ly);
       const v1x = x0 - x1, v1y = y0 - y1, v2x = x2 - x1, v2y = y2 - y1;
       const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
       const cross = v1x * v2y - v1y * v2x;
       if ((x0 === x1 && y0 === y1) || (x1 === x2 && y1 === y2) || r === 0 || !l1 || !l2 || Math.abs(cross) <= 1e-12 * l1 * l2) {
-        pd.line(...tx(m, x1, y1));
+        pd.line(tx(m, x1, y1), ty(m, x1, y1));
         return;
       }
       const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
@@ -341,25 +356,26 @@
       ellipseTo(pd, m, cx, cy, r, r, 0, a0, a1, turn < 0);
     },
     rect(x, y, w, h) {
-      need(arguments, 4, 'rect', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 4, 'rect', iface);
       x = +x; y = +y; w = +w; h = +h;
-      if (!finiteAll(x, y, w, h)) return;
-      pd.move(...tx(m, x, y)); pd.line(...tx(m, x + w, y)); pd.line(...tx(m, x + w, y + h)); pd.line(...tx(m, x, y + h));
+      if (!finite4(x, y, w, h)) return;
+      const r = x + w, b = y + h;
+      pd.move(tx(m, x, y), ty(m, x, y)); pd.line(tx(m, r, y), ty(m, r, y)); pd.line(tx(m, r, b), ty(m, r, b)); pd.line(tx(m, x, b), ty(m, x, b));
       pd.close();
     },
     roundRect(x, y, w, h, radii = 0) {
-      need(arguments, 4, 'roundRect', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 4, 'roundRect', iface);
       const list = isObject(radii) && typeof radii[Symbol.iterator] === 'function' ? Array.from(radii) : [radii];
       const conv = list.map((r) => (isObject(r) ? { x: Number(r.x === undefined ? 0 : r.x), y: Number(r.y === undefined ? 0 : r.y) } : Number(r)));
       x = +x; y = +y; w = +w; h = +h;
-      if (!finiteAll(x, y, w, h)) return;
+      if (!finite4(x, y, w, h)) return;
       if (list.length < 1 || list.length > 4) throw new RangeError(`Failed to execute 'roundRect' on '${iface}': ${list.length} radii provided. Between one and four radii are necessary.`);
       const norm = [];
       for (const r of conv) {
         const p = typeof r === 'number' ? { x: r, y: r } : r;
-        if (!finiteAll(p.x, p.y)) return;
+        if (!finite2(p.x, p.y)) return;
         if (p.x < 0 || p.y < 0) throw new RangeError(`Failed to execute 'roundRect' on '${iface}': Radius value ${p.x < 0 ? p.x : p.y} is negative.`);
         norm.push({ x: p.x, y: p.y });
       }
@@ -375,33 +391,36 @@
       const scale = Math.min(ratio(aw, ul.x + ur.x), ratio(ah, ur.y + lr.y), ratio(aw, lr.x + ll.x), ratio(ah, ul.y + ll.y));
       if (scale < 1) for (const p of [ul, ur, lr, ll]) { p.x *= scale; p.y *= scale; }
       const sx = w < 0 ? -1 : 1, sy = h < 0 ? -1 : 1;
-      const P = (px, py) => tx(m, px, py);
+      const move = (px, py) => pd.move(tx(m, px, py), ty(m, px, py)), line = (px, py) => pd.line(tx(m, px, py), ty(m, px, py));
       const K = 0.5522847498307936;
       // A quarter ellipse from a to b about the corner k.
-      const corner = (ax, ay, kx, ky, bx, by) => pd.cubic(...P(ax + (kx - ax) * K, ay + (ky - ay) * K), ...P(bx + (kx - bx) * K, by + (ky - by) * K), ...P(bx, by));
-      pd.move(...P(x + sx * ul.x, y));
-      pd.line(...P(x + w - sx * ur.x, y));
+      const corner = (ax, ay, kx, ky, bx, by) => {
+        const cx = ax + (kx - ax) * K, cy = ay + (ky - ay) * K, dx = bx + (kx - bx) * K, dy = by + (ky - by) * K;
+        pd.cubic(tx(m, cx, cy), ty(m, cx, cy), tx(m, dx, dy), ty(m, dx, dy), tx(m, bx, by), ty(m, bx, by));
+      };
+      move(x + sx * ul.x, y);
+      line(x + w - sx * ur.x, y);
       corner(x + w - sx * ur.x, y, x + w, y, x + w, y + sy * ur.y);
-      pd.line(...P(x + w, y + h - sy * lr.y));
+      line(x + w, y + h - sy * lr.y);
       corner(x + w, y + h - sy * lr.y, x + w, y + h, x + w - sx * lr.x, y + h);
-      pd.line(...P(x + sx * ll.x, y + h));
+      line(x + sx * ll.x, y + h);
       corner(x + sx * ll.x, y + h, x, y + h, x, y + h - sy * ll.y);
-      pd.line(...P(x, y + sy * ul.y));
+      line(x, y + sy * ul.y);
       corner(x, y + sy * ul.y, x, y, x + sx * ul.x, y);
       pd.close();
-      pd.move(...P(x, y));
+      move(x, y);
     },
     arc(x, y, radius, startAngle, endAngle, counterclockwise = false) {
-      need(arguments, 5, 'arc', iface);
-      const { pd, m } = target(this);
-      const a = [x, y, radius, startAngle, endAngle].map(Number);
-      if (!finiteAll(...a)) return;
-      if (a[2] < 0) throw domErr(`Failed to execute 'arc' on '${iface}': The radius provided (${a[2]}) is negative.`, 'IndexSizeError');
-      ellipseTo(pd, m, a[0], a[1], a[2], a[2], 0, a[3], a[4], !!counterclockwise);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 5, 'arc', iface);
+      x = +x; y = +y; radius = +radius; startAngle = +startAngle; endAngle = +endAngle;
+      if (!finite4(x, y, radius, startAngle) || !isFinite(endAngle)) return;
+      if (radius < 0) throw domErr(`Failed to execute 'arc' on '${iface}': The radius provided (${radius}) is negative.`, 'IndexSizeError');
+      ellipseTo(pd, m, x, y, radius, radius, 0, startAngle, endAngle, !!counterclockwise);
     },
     ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle, counterclockwise = false) {
-      need(arguments, 7, 'ellipse', iface);
-      const { pd, m } = target(this);
+      const { path: pd, state: { matrix: m } } = target(this);
+      need(arguments.length, 7, 'ellipse', iface);
       const a = [x, y, radiusX, radiusY, rotation, startAngle, endAngle].map(Number);
       if (!finiteAll(...a)) return;
       if (a[2] < 0) throw domErr(`Failed to execute 'ellipse' on '${iface}': The major-axis radius provided (${a[2]}) is negative.`, 'IndexSizeError');
@@ -409,17 +428,9 @@
       ellipseTo(pd, m, a[0], a[1], a[2], a[3], a[4], a[5], a[6], !!counterclockwise);
     },
   });
-  const installMethods = (proto, methods, brand) => {
-    for (const [name, fn] of Object.entries(methods)) {
-      const wrapped = {
-        [name](...args) {
-          if (!brand(this)) throw new TypeError('Illegal invocation');
-          return fn.apply(this, args);
-        },
-      }[name];
-      Object.defineProperty(wrapped, 'length', { value: fn.length, configurable: true });
-      define(proto, name, wrapped);
-    }
+  // Every method throws for a this that isn't of its interface.
+  const installMethods = (proto, methods) => {
+    for (const name of Object.keys(methods)) define(proto, name, methods[name]);
   };
 
   const PATHS = new WeakMap();
@@ -433,7 +444,7 @@
     addPath(path, transform = undefined) {
       const pd = PATHS.get(this);
       if (!pd) throw new TypeError('Illegal invocation');
-      need(arguments, 1, 'addPath', 'Path2D');
+      need(arguments.length, 1, 'addPath', 'Path2D');
       const src = PATHS.get(path);
       if (!src) throw new TypeError("Failed to execute 'addPath' on 'Path2D': parameter 1 is not of type 'Path2D'.");
       let m = null;
@@ -446,7 +457,12 @@
       appendPath(pd, src === pd ? src.copy() : src, m);
     }
   }
-  installMethods(Path2D.prototype, pathMethods('Path2D', (o) => ({ pd: PATHS.get(o), m: null })), (o) => PATHS.has(o));
+  const OWN = { matrix: null };
+  installMethods(Path2D.prototype, pathMethods('Path2D', (o) => {
+    const path = PATHS.get(o);
+    if (!path) throw new TypeError('Illegal invocation');
+    return { path, state: OWN };
+  }));
   tag(Path2D, 'Path2D');
 
   // ---------------------------------------------------------------- 2D context state
@@ -465,7 +481,8 @@
     textRendering: ['auto', 'optimizeSpeed', 'optimizeLegibility', 'geometricPrecision'],
     imageSmoothingQuality: ['low', 'medium', 'high'],
   };
-  // canvas2d.go reads the state object as it is (cvReadState).
+  // canvas2d.go reads the state object as it is (cvReadState). Its arrays
+  // are replaced, never changed: save() copies the object only.
   const defaultState = () => ({
     fillStyle: '#000000', strokeStyle: '#000000', globalAlpha: 1, globalCompositeOperation: 'source-over',
     imageSmoothingEnabled: true, imageSmoothingQuality: 'low', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
@@ -474,7 +491,6 @@
     textBaseline: 'alphabetic', direction: 'inherit', letterSpacing: '0px', wordSpacing: '0px', fontKerning: 'auto',
     fontStretch: 'normal', fontVariantCaps: 'normal', textRendering: 'auto', lang: 'inherit', matrix: [1, 0, 0, 1, 0, 0], clip: null,
   });
-  const copyState = (s) => Object.assign({}, s, { lineDash: s.lineDash.slice(), matrix: s.matrix.slice() });
 
   const CTX = new WeakMap();
   const ctxOf = (o) => { const c = CTX.get(o); if (!c) throw new TypeError('Illegal invocation'); return c; };
@@ -531,20 +547,29 @@
     return s;
   };
   const styleGetter = (k) => function () { return ctxOf(this).state[k]; };
-  const multiply = (m, [a, b, c, d, e, f]) => [
+  const multiply = (m, a, b, c, d, e, f) => [
     m[0] * a + m[2] * b, m[1] * a + m[3] * b,
     m[0] * c + m[2] * d, m[1] * c + m[3] * d,
     m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5],
   ];
-  const rectPath = (x, y, w, h) => new Float64ArrayRef([0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 3]);
+  const rectPath = (x, y, w, h) => [0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 3];
   // The path argument of fill(), stroke(), clip() and the hit tests: a
-  // Path2D (drawn through the transform) or the current path.
-  const pathArg = (c, p) => (p !== undefined && PATHS.has(p) ? { pd: PATHS.get(p), m: c.state.matrix } : { pd: c.path, m: null });
+  // Path2D (drawn through the transform) or the current path; and the
+  // transform.
+  const pathArg = (c, p) => (p !== undefined && PATHS.get(p) || c.path);
+  const pathMatrix = (c, p) => (p !== undefined && PATHS.has(p) ? c.state.matrix : null);
 
   // A color for a context: currentColor is the canvas element's color.
+  const COLORS = new Map(); // of the colors set last, but currentColor
   const ctxColor = (ctx, v) => {
-    const c = parseColor(v);
-    if (c === null || !/^\s*currentcolor\s*$/i.test(String(v))) return c;
+    const s = String(v), known = COLORS.get(s);
+    if (known !== undefined) return known;
+    const c = parseColor(s);
+    if (c === null || !/^\s*currentcolor\s*$/i.test(s)) {
+      if (COLORS.size >= 256) COLORS.clear();
+      COLORS.set(s, c);
+      return c;
+    }
     const el = ctx.canvas;
     if (!isElement(el, 'HTMLCanvasElement') || !el.isConnected || typeof N.global('getComputedStyle') !== 'function') return c;
     const r = parseColor(N.global('getComputedStyle')(el).color);
@@ -558,7 +583,12 @@
         get: styleGetter('fillStyle'),
         set(v) {
           const ctx = ctxOf(this), st = ctx.state;
-          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.fillStyle = v; if (PATTERNS.has(v)) N.cvTaint(ctx.surface, PATTERNS.get(v).image); return; }
+          if (isPaint(v)) {
+            st.fillStyle = v;
+            const p = PATTERNS.get(v);
+            if (p) N.cvTaint(ctx.surface, p.image);
+            return;
+          }
           const c = ctxColor(ctx, v);
           if (c !== null) st.fillStyle = c;
         },
@@ -567,7 +597,12 @@
         get: styleGetter('strokeStyle'),
         set(v) {
           const ctx = ctxOf(this), st = ctx.state;
-          if (GRADIENTS.has(v) || PATTERNS.has(v)) { st.strokeStyle = v; if (PATTERNS.has(v)) N.cvTaint(ctx.surface, PATTERNS.get(v).image); return; }
+          if (isPaint(v)) {
+            st.strokeStyle = v;
+            const p = PATTERNS.get(v);
+            if (p) N.cvTaint(ctx.surface, p.image);
+            return;
+          }
           const c = ctxColor(ctx, v);
           if (c !== null) st.strokeStyle = c;
         },
@@ -625,36 +660,38 @@
       if (f) st.font = f[0];
     };
 
-    const methods = Object.assign(pathMethods(iface, (o) => { const c = ctxOf(o); return { pd: c.path, m: c.state.matrix }; }), {
-      save() { const c = ctxOf(this); c.stack.push(copyState(c.state)); },
+    const methods = Object.assign(pathMethods(iface, ctxOf), {
+      save() { const c = ctxOf(this); c.stack.push({ ...c.state }); },
       restore() { const c = ctxOf(this); if (c.stack.length) c.state = c.stack.pop(); },
-      reset() { resetCtx(this, true, true); },
-      isContextLost() { return false; },
+      reset() { ctxOf(this); resetCtx(this, true, true); },
+      isContextLost() { ctxOf(this); return false; },
       getContextAttributes() {
         const s = ctxOf(this).settings;
         return { alpha: s.alpha, colorSpace: s.colorSpace, colorType: s.colorType, desynchronized: s.desynchronized, toneMapping: { mode: s.toneMapping.mode }, willReadFrequently: s.willReadFrequently };
       },
       scale(x, y) {
-        need(arguments, 2, 'scale', iface);
         const st = ctxOf(this).state;
-        if (finiteAll(+x, +y)) st.matrix = multiply(st.matrix, [+x, 0, 0, +y, 0, 0]);
+        need(arguments.length, 2, 'scale', iface);
+        x = +x; y = +y;
+        if (finite2(x, y)) st.matrix = multiply(st.matrix, x, 0, 0, y, 0, 0);
       },
       rotate(angle) {
-        need(arguments, 1, 'rotate', iface);
         const st = ctxOf(this).state;
+        need(arguments.length, 1, 'rotate', iface);
         const a = +angle;
-        if (Number.isFinite(a)) st.matrix = multiply(st.matrix, [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]);
+        if (Number.isFinite(a)) { const cos = Math.cos(a), sin = Math.sin(a); st.matrix = multiply(st.matrix, cos, sin, -sin, cos, 0, 0); }
       },
       translate(x, y) {
-        need(arguments, 2, 'translate', iface);
         const st = ctxOf(this).state;
-        if (finiteAll(+x, +y)) st.matrix = multiply(st.matrix, [1, 0, 0, 1, +x, +y]);
+        need(arguments.length, 2, 'translate', iface);
+        x = +x; y = +y;
+        if (finite2(x, y)) { const m = st.matrix; st.matrix = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
       },
       transform(a, b, c, d, e, f) {
-        need(arguments, 6, 'transform', iface);
         const st = ctxOf(this).state;
-        const m = [+a, +b, +c, +d, +e, +f];
-        if (finiteAll(...m)) st.matrix = multiply(st.matrix, m);
+        need(arguments.length, 6, 'transform', iface);
+        a = +a; b = +b; c = +c; d = +d; e = +e; f = +f;
+        if (finite4(a, b, c, d) && finite2(e, f)) st.matrix = multiply(st.matrix, a, b, c, d, e, f);
       },
       getTransform() {
         const m = ctxOf(this).state.matrix;
@@ -670,14 +707,14 @@
           if (finiteAll(...v)) st.matrix = v;
           return;
         }
-        need(args, 6, 'setTransform', iface);
+        need(args.length, 6, 'setTransform', iface);
         const v = args.slice(0, 6).map(Number);
         if (finiteAll(...v)) st.matrix = v;
       },
       resetTransform() { ctxOf(this).state.matrix = [1, 0, 0, 1, 0, 0]; },
       setLineDash(segments) {
-        need(arguments, 1, 'setLineDash', iface);
         const st = ctxOf(this).state;
+        need(arguments.length, 1, 'setLineDash', iface);
         if (!isObject(segments) || typeof segments[Symbol.iterator] !== 'function') throw new TypeError(`Failed to execute 'setLineDash' on '${iface}': The provided value cannot be converted to a sequence.`);
         const list = Array.from(segments, Number);
         if (list.some((n) => !Number.isFinite(n) || n < 0)) return;
@@ -685,30 +722,30 @@
       },
       getLineDash() { return ctxOf(this).state.lineDash.slice(); },
       createLinearGradient(x0, y0, x1, y1) {
-        need(arguments, 4, 'createLinearGradient', iface);
         ctxOf(this);
+        need(arguments.length, 4, 'createLinearGradient', iface);
         const a = [x0, y0, x1, y1].map(Number);
         if (!finiteAll(...a)) throw new TypeError(`Failed to execute 'createLinearGradient' on '${iface}': The provided double value is non-finite.`);
         return new CanvasGradient(KEY, { type: 'linear', coords: a, stops: [] });
       },
       createRadialGradient(x0, y0, r0, x1, y1, r1) {
-        need(arguments, 6, 'createRadialGradient', iface);
         ctxOf(this);
+        need(arguments.length, 6, 'createRadialGradient', iface);
         const a = [x0, y0, r0, x1, y1, r1].map(Number);
         if (!finiteAll(...a)) throw new TypeError(`Failed to execute 'createRadialGradient' on '${iface}': The provided double value is non-finite.`);
         if (a[2] < 0 || a[5] < 0) throw domErr(`Failed to execute 'createRadialGradient' on '${iface}': The ${a[2] < 0 ? 'r0' : 'r1'} provided is less than 0.`, 'IndexSizeError');
         return new CanvasGradient(KEY, { type: 'radial', coords: a, stops: [] });
       },
       createConicGradient(startAngle, x, y) {
-        need(arguments, 3, 'createConicGradient', iface);
         ctxOf(this);
+        need(arguments.length, 3, 'createConicGradient', iface);
         const a = [startAngle, x, y].map(Number);
         if (!finiteAll(...a)) throw new TypeError(`Failed to execute 'createConicGradient' on '${iface}': The provided double value is non-finite.`);
         return new CanvasGradient(KEY, { type: 'conic', coords: a, stops: [] });
       },
       createPattern(image, repetition) {
-        need(arguments, 2, 'createPattern', iface);
         ctxOf(this);
+        need(arguments.length, 2, 'createPattern', iface);
         if (!isImageSource(image)) throw new TypeError(`Failed to execute 'createPattern' on '${iface}': The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`);
         let rep = repetition === null ? '' : String(repetition);
         if (rep === '') rep = 'repeat';
@@ -721,41 +758,41 @@
         return new CanvasPattern(KEY, { image: N.cvSnapshot(sourceOf(image)), rep, matrix: [1, 0, 0, 1, 0, 0] });
       },
       clearRect(x, y, w, h) {
-        need(arguments, 4, 'clearRect', iface);
         const c = ctxOf(this);
-        const a = [x, y, w, h].map(Number);
-        if (finiteAll(...a) && a[2] && a[3]) N.cvClearRect(c.surface, ...a, c.state);
+        need(arguments.length, 4, 'clearRect', iface);
+        x = +x; y = +y; w = +w; h = +h;
+        if (finite4(x, y, w, h) && w && h) N.cvClearRect(c.surface, x, y, w, h, c.state);
       },
       fillRect(x, y, w, h) {
-        need(arguments, 4, 'fillRect', iface);
         const c = ctxOf(this);
-        const a = [x, y, w, h].map(Number);
-        if (finiteAll(...a) && a[2] && a[3]) N.cvFill(c.surface, rectPath(...a), c.state.matrix, false, c.state, paintOf(c.state.fillStyle));
+        need(arguments.length, 4, 'fillRect', iface);
+        x = +x; y = +y; w = +w; h = +h;
+        if (finite4(x, y, w, h) && w && h) N.cvFill(c.surface, rectPath(x, y, w, h), c.state.matrix, false, c.state, paintOf(c.state.fillStyle));
       },
       strokeRect(x, y, w, h) {
-        need(arguments, 4, 'strokeRect', iface);
         const c = ctxOf(this);
-        const [px, py, pw, ph] = [x, y, w, h].map(Number);
-        if (!finiteAll(px, py, pw, ph) || (!pw && !ph)) return;
+        need(arguments.length, 4, 'strokeRect', iface);
+        const px = +x, py = +y, pw = +w, ph = +h;
+        if (!finite4(px, py, pw, ph) || (!pw && !ph)) return;
         // A line, closed (so with joins and no caps), when one side is zero.
-        const path = pw && ph ? rectPath(px, py, pw, ph) : new Float64ArrayRef([0, px, py, 1, px + pw, py + ph, 3]);
+        const path = pw && ph ? rectPath(px, py, pw, ph) : [0, px, py, 1, px + pw, py + ph, 3];
         N.cvStroke(c.surface, path, c.state.matrix, c.state, paintOf(c.state.strokeStyle));
       },
-      beginPath() { ctxOf(this).path = new PathData(); },
+      beginPath() { ctxOf(this).path.clear(); },
       fill(a = undefined, b = undefined) {
         const c = ctxOf(this);
         let rule;
         if (PATHS.has(a)) rule = fillRuleArg(b, 'fill', iface);
         else if (isObject(a) && arguments.length > 1) throw new TypeError(`Failed to execute 'fill' on '${iface}': parameter 1 is not of type 'Path2D'.`);
         else rule = fillRuleArg(a, 'fill', iface);
-        const { pd, m } = pathArg(c, a);
-        N.cvFill(c.surface, pd.f64(), m, rule === 'evenodd', c.state, paintOf(c.state.fillStyle));
+        const pd = pathArg(c, a), m = pathMatrix(c, a);
+        N.cvFill(c.surface, pd.d, m, rule === 'evenodd', c.state, paintOf(c.state.fillStyle));
       },
       stroke(path = undefined) {
         const c = ctxOf(this);
         if (arguments.length && !PATHS.has(path)) throw new TypeError(`Failed to execute 'stroke' on '${iface}': parameter 1 is not of type 'Path2D'.`);
-        const { pd, m } = pathArg(c, path);
-        N.cvStroke(c.surface, pd.f64(), m, c.state, paintOf(c.state.strokeStyle));
+        const pd = pathArg(c, path), m = pathMatrix(c, path);
+        N.cvStroke(c.surface, pd.d, m, c.state, paintOf(c.state.strokeStyle));
       },
       clip(a = undefined, b = undefined) {
         const c = ctxOf(this);
@@ -763,39 +800,39 @@
         if (PATHS.has(a)) rule = fillRuleArg(b, 'clip', iface);
         else if (isObject(a) && arguments.length > 1) throw new TypeError(`Failed to execute 'clip' on '${iface}': parameter 1 is not of type 'Path2D'.`);
         else rule = fillRuleArg(a, 'clip', iface);
-        const { pd, m } = pathArg(c, a);
-        c.state.clip = N.cvClip(c.surface, pd.f64(), m, rule === 'evenodd', c.state.clip);
+        const pd = pathArg(c, a), m = pathMatrix(c, a);
+        c.state.clip = N.cvClip(c.surface, pd.d, m, rule === 'evenodd', c.state.clip);
       },
       isPointInPath(...args) {
         const c = ctxOf(this);
         let x, y, rule, p;
-        if (PATHS.has(args[0])) { need(args, 3, 'isPointInPath', iface); p = args[0]; x = +args[1]; y = +args[2]; rule = fillRuleArg(args[3], 'isPointInPath', iface); } else { need(args, 2, 'isPointInPath', iface); x = +args[0]; y = +args[1]; rule = fillRuleArg(args[2], 'isPointInPath', iface); }
-        if (!finiteAll(x, y)) return false;
-        const { pd, m } = pathArg(c, p);
-        return N.cvPointInPath(pd.f64(), m, x, y, rule === 'evenodd');
+        if (PATHS.has(args[0])) { need(args.length, 3, 'isPointInPath', iface); p = args[0]; x = +args[1]; y = +args[2]; rule = fillRuleArg(args[3], 'isPointInPath', iface); } else { need(args.length, 2, 'isPointInPath', iface); x = +args[0]; y = +args[1]; rule = fillRuleArg(args[2], 'isPointInPath', iface); }
+        if (!finite2(x, y)) return false;
+        const pd = pathArg(c, p), m = pathMatrix(c, p);
+        return N.cvPointInPath(pd.d, m, x, y, rule === 'evenodd');
       },
       isPointInStroke(...args) {
         const c = ctxOf(this);
         const hasPath = PATHS.has(args[0]);
-        need(args, hasPath ? 3 : 2, 'isPointInStroke', iface);
+        need(args.length, hasPath ? 3 : 2, 'isPointInStroke', iface);
         const x = +args[hasPath ? 1 : 0], y = +args[hasPath ? 2 : 1];
-        if (!finiteAll(x, y)) return false;
-        const { pd, m } = pathArg(c, hasPath ? args[0] : undefined);
-        return N.cvPointInStroke(pd.f64(), m, x, y, c.state);
+        if (!finite2(x, y)) return false;
+        const pd = pathArg(c, hasPath ? args[0] : undefined), m = pathMatrix(c, hasPath ? args[0] : undefined);
+        return N.cvPointInStroke(pd.d, m, x, y, c.state);
       },
       fillText(text, x, y, maxWidth = undefined) {
-        need(arguments, 3, 'fillText', iface);
         const c = ctxOf(this);
+        need(arguments.length, 3, 'fillText', iface);
         N.cvFillText(c.surface, String(text), +x, +y, arguments.length > 3 && maxWidth !== undefined ? +maxWidth : null, c.state, paintOf(c.state.fillStyle), false, c.canvas);
       },
       strokeText(text, x, y, maxWidth = undefined) {
-        need(arguments, 3, 'strokeText', iface);
         const c = ctxOf(this);
+        need(arguments.length, 3, 'strokeText', iface);
         N.cvFillText(c.surface, String(text), +x, +y, arguments.length > 3 && maxWidth !== undefined ? +maxWidth : null, c.state, paintOf(c.state.strokeStyle), true, c.canvas);
       },
       measureText(text) {
-        need(arguments, 1, 'measureText', iface);
         const c = ctxOf(this);
+        need(arguments.length, 1, 'measureText', iface);
         const v = N.cvMeasureText(String(text), c.state, c.canvas) || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         const m = new TextMetrics(KEY);
         METRICS.set(m, {
@@ -828,7 +865,7 @@
       },
       createImageData(a, b, settings = undefined) {
         const c = ctxOf(this);
-        need(arguments, 1, 'createImageData', iface);
+        need(arguments.length, 1, 'createImageData', iface);
         if (arguments.length === 1) {
           if (!(a instanceof ImageData)) throw new TypeError(`Failed to execute 'createImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
           return new ImageData(a.width, a.height, { colorSpace: a.colorSpace, pixelFormat: a.pixelFormat });
@@ -839,10 +876,10 @@
         return new ImageData(Math.abs(sw), Math.abs(sh), imageDataSettings(settings, c));
       },
       getImageData(sx, sy, sw, sh, settings = undefined) {
-        need(arguments, 4, 'getImageData', iface);
         const c = ctxOf(this);
+        need(arguments.length, 4, 'getImageData', iface);
         let x = Math.trunc(Number(sx)), y = Math.trunc(Number(sy)), w = Math.trunc(Number(sw)), h = Math.trunc(Number(sh));
-        if (!finiteAll(x, y, w, h)) throw new TypeError(`Failed to execute 'getImageData' on '${iface}': Value is not of type 'long'.`);
+        if (!finite4(x, y, w, h)) throw new TypeError(`Failed to execute 'getImageData' on '${iface}': Value is not of type 'long'.`);
         checkClean(c.surface, `'getImageData' on '${iface}'`, 'The canvas has been tainted by cross-origin data.');
         if (w === 0 || h === 0) throw indexSize();
         if (w < 0) { x += w; w = -w; }
@@ -856,8 +893,8 @@
       },
       putImageData(imagedata, dx, dy, dirtyX = undefined, dirtyY = undefined, dirtyWidth = undefined, dirtyHeight = undefined) {
         const n = arguments.length;
-        need(arguments, 3, 'putImageData', iface);
         const c = ctxOf(this);
+        need(arguments.length, 3, 'putImageData', iface);
         if (n > 3 && n < 7) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': No function was found that matched the signature provided.`);
         if (!(imagedata instanceof ImageData)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
         const v = [dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight].slice(0, n - 1).map(Number);
@@ -880,13 +917,13 @@
       if (d.set) desc.set = Object.getOwnPropertyDescriptor({ set [k](v) { d.set.call(this, v); } }, k).set;
       Object.defineProperty(cls.prototype, k, desc);
     }
-    installMethods(cls.prototype, Object.assign(methods, extra || {}), (o) => CTX.has(o));
+    installMethods(cls.prototype, Object.assign(methods, extra));
     tag(cls, iface);
   };
 
   class CanvasRenderingContext2D { constructor(k) { if (k !== KEY) illegal(); } }
   installContext(CanvasRenderingContext2D, 'CanvasRenderingContext2D', {
-    drawFocusIfNeeded(a, b = undefined) { need(arguments, 1, 'drawFocusIfNeeded', 'CanvasRenderingContext2D'); },
+    drawFocusIfNeeded(a, b = undefined) { ctxOf(this); need(arguments.length, 1, 'drawFocusIfNeeded', 'CanvasRenderingContext2D'); },
   });
   class OffscreenCanvasRenderingContext2D { constructor(k) { if (k !== KEY) illegal(); } }
   installContext(OffscreenCanvasRenderingContext2D, 'OffscreenCanvasRenderingContext2D', {});
@@ -1008,7 +1045,7 @@
     get canvas() { return rendererState(this).canvas; }
     transferFromImageBitmap(bitmap) {
       const s = rendererState(this);
-      need(arguments, 1, 'transferFromImageBitmap', 'ImageBitmapRenderingContext');
+      need(arguments.length, 1, 'transferFromImageBitmap', 'ImageBitmapRenderingContext');
       if (bitmap === null) {
         s.shown = null;
         N.cvResize(s.surface, s.canvas.width, s.canvas.height, true);
@@ -1047,7 +1084,7 @@
     set height(v) { const s = offState(this); s.height = enforceULL(v, "Failed to set the 'height' property on 'OffscreenCanvas'"); N.cvResize(s.surface, s.width, s.height); if (s.context) resetCtx(s.context); }
     getContext(contextId, options = undefined) {
       const s = offState(this);
-      need(arguments, 1, 'getContext', 'OffscreenCanvas');
+      need(arguments.length, 1, 'getContext', 'OffscreenCanvas');
       const id = String(contextId);
       if (!OFFSCREEN_IDS.includes(id)) throw new TypeError(`Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '${id}' is not a valid enum value of type OffscreenRenderingContextType.`);
       if (s.detached) throw domErr("Failed to execute 'getContext' on 'OffscreenCanvas': OffscreenCanvas object is detached.", 'InvalidStateError');
@@ -1272,7 +1309,7 @@
       define(CP, name, wrapped);
     };
     method('getContext', function (contextId, options = undefined) {
-      need(arguments, 1, 'getContext', 'HTMLCanvasElement');
+      need(arguments.length, 1, 'getContext', 'HTMLCanvasElement');
       const s = elState(this);
       const name = String(contextId);
       const id = name === 'experimental-webgl' ? 'webgl' : name;
@@ -1307,7 +1344,7 @@
       return N.cvEncode(s.surface || this, MIME(type === undefined ? 'image/png' : type), quality, true) || 'data:,';
     });
     method('toBlob', function (callback, type = undefined, quality = undefined) {
-      need(arguments, 1, 'toBlob', 'HTMLCanvasElement');
+      need(arguments.length, 1, 'toBlob', 'HTMLCanvasElement');
       if (typeof callback !== 'function') throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
       const s = elState(this);
       if (s.offscreen) throw domErr("Failed to execute 'toBlob' on 'HTMLCanvasElement': Cannot read from a canvas that has transferred its control to offscreen.", 'InvalidStateError');

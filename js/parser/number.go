@@ -24,7 +24,7 @@ func NumberToString(x float64) string {
 	if x < 0 {
 		return "-" + NumberToString(-x)
 	}
-	if x < 1e21 && x == math.Trunc(x) && x < 1e15 {
+	if x < 1<<53 && x == math.Trunc(x) {
 		return strconv.FormatInt(int64(x), 10)
 	}
 	s := strconv.FormatFloat(x, 'e', -1, 64) // d.ddde±XX

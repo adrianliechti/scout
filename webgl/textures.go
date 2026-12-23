@@ -20,6 +20,12 @@ type TextureObject struct {
 
 	drv  Texture
 	desc TextureDesc
+
+	// A complete set of levels stays usable until an image or the range
+	// of levels changes. The sampler can also come from a texture unit.
+	sampleGen    uint64
+	sampleParams SamplerParams
+	sampleState  SamplerState
 }
 
 // texImage is a level (of a face).
@@ -1165,6 +1171,9 @@ func (c *Context) filterable(f *texFormat) bool {
 
 // use is how a draw reads the texture with some parameters.
 func (t *TextureObject) use(s *SamplerParams) TextureUse {
+	if t.drv != nil && t.sampleGen == t.ctx.gen && t.sampleParams == *s {
+		return TextureUse{Texture: t.drv, Sampler: t.sampleState}
+	}
 	if !t.complete(s) {
 		return TextureUse{}
 	}
@@ -1198,6 +1207,7 @@ func (t *TextureObject) use(s *SamplerParams) TextureUse {
 	case gl.NEAREST_MIPMAP_LINEAR, gl.LINEAR_MIPMAP_LINEAR:
 		u.Sampler.Mip = LinearMip
 	}
+	t.sampleGen, t.sampleParams, t.sampleState = t.ctx.gen, *s, u.Sampler
 	return u
 }
 

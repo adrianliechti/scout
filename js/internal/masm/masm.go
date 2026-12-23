@@ -1,0 +1,129 @@
+// Package masm is the assembler of the JavaScript engine's compiler
+// (js/jit*.go): a small set of operations that x86-64 and ARM64 both have,
+// each a machine instruction or a few. It has no register allocation and no
+// optimizations; the compiler decides what is in which register.
+//
+// Registers have roles rather than names. Four are the compiled code's
+// context (State, Base, Frame, Caches), T0 to T3 are scratch, P0 up to
+// NumP-1 more hold values for longer. The assembler uses registers of its
+// own for what an instruction cannot encode, so every operand may be any
+// register, offset or immediate.
+package masm
+
+import "errors"
+
+// R is a general register, F a floating-point one.
+type (
+	R uint8
+	F uint8
+)
+
+// Cond is the condition of a comparison of integers.
+type Cond uint8
+
+const (
+	EQ Cond = iota
+	NE
+	LT // signed
+	GE
+	LE
+	GT
+	LO // unsigned
+	HS
+	LS
+	HI
+)
+
+// FCond is the condition of a comparison of floats. The N conditions are
+// the negations: they hold for NaN too.
+type FCond uint8
+
+const (
+	FEQ FCond = iota
+	FNE
+	FLT
+	FNLT
+	FLE
+	FNLE
+	FGT
+	FNGT
+	FGE
+	FNGE
+)
+
+// Not returns the opposite of c.
+func (c FCond) Not() FCond { return c ^ 1 }
+
+// Not returns the opposite of c.
+func (c Cond) Not() Cond { return c ^ 1 }
+
+// Rounding is how RoundF rounds.
+type Rounding uint8
+
+const (
+	Floor Rounding = iota
+	Ceil
+	Truncate
+)
+
+// Label is a place in the code, bound at most once.
+type Label int32
+
+type fixup struct {
+	at    int32
+	label Label
+	kind  uint8
+}
+
+// Asm assembles code that can be put anywhere, but at once.
+type Asm struct {
+	b      []byte
+	labels []int32 // offset, -1 until bound
+	fixups []fixup
+}
+
+// Reset empties the assembler for other code.
+func (a *Asm) Reset() {
+	a.b, a.labels, a.fixups = a.b[:0], a.labels[:0], a.fixups[:0]
+}
+
+// Pos is how many bytes of code there are.
+func (a *Asm) Pos() int { return len(a.b) }
+
+// NewLabel returns a label to bind later.
+func (a *Asm) NewLabel() Label {
+	a.labels = append(a.labels, -1)
+	return Label(len(a.labels) - 1)
+}
+
+// Bind puts l here.
+func (a *Asm) Bind(l Label) {
+	if a.labels[l] >= 0 {
+		panic("masm: label bound twice")
+	}
+	a.labels[l] = int32(len(a.b))
+}
+
+// Offset is where l is bound (-1: nowhere).
+func (a *Asm) Offset(l Label) int { return int(a.labels[l]) }
+
+func (a *Asm) fix(l Label, kind uint8) {
+	a.fixups = append(a.fixups, fixup{int32(len(a.b)), l, kind})
+}
+
+var errFar = errors.New("masm: a branch is too far")
+
+// Finish resolves the branches and returns the code, which is the
+// assembler's until Reset.
+func (a *Asm) Finish() ([]byte, error) {
+	for _, f := range a.fixups {
+		to := a.labels[f.label]
+		if to < 0 {
+			return nil, errors.New("masm: a label is not bound")
+		}
+		if !a.patch(int(f.at), int(to), f.kind) {
+			return nil, errFar
+		}
+	}
+	return a.b, nil
+}

@@ -36,6 +36,7 @@ type nativeFunc struct {
 	// frame says whether V8 shows the builtin's frame in stack traces
 	frame nativeFrame
 	comb  *combElem // a Promise.all element function
+	intr  intrinsic // which one the compiler knows it as
 }
 
 // nativeFrame says when a builtin's frame appears in stack traces.
@@ -48,10 +49,11 @@ const (
 )
 
 // hideFrame sets when the frame of builtin f shows in stack traces.
-func hideFrame(f *Object, how nativeFrame) {
+func hideFrame(f *Object, how nativeFrame) *Object {
 	if nf, ok := f.internal.(*nativeFunc); ok {
 		nf.frame = how
 	}
+	return f
 }
 
 // boundFunc is the internal data of a bound function exotic object (§10.4.1).
@@ -242,7 +244,7 @@ func (r *Runtime) initFunction() {
 	fp := r.functionProto
 	r.addProp(fp, atomLength, Number(0), propConfigurable)
 	r.addProp(fp, atomName, StringValue(""), propConfigurable)
-	hideFrame(r.defineFunc(fp, "call", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(hideFrame(r.defineFunc(fp, "call", 1, func(r *Runtime, this Value, args []Value) Value {
 		if !this.isCallable() {
 			panic(r.newTypeError("not a function"))
 		}
@@ -251,8 +253,8 @@ func (r *Runtime) initFunction() {
 			rest = args[1:]
 		}
 		return r.callObj(this.obj(), arg(args, 0), rest)
-	}), frameHidden)
-	hideFrame(r.defineFunc(fp, "apply", 2, func(r *Runtime, this Value, args []Value) Value {
+	}), frameHidden), intrCall)
+	intrinsicFunc(hideFrame(r.defineFunc(fp, "apply", 2, func(r *Runtime, this Value, args []Value) Value {
 		if !this.isCallable() {
 			panic(r.newTypeError("not a function"))
 		}
@@ -261,7 +263,7 @@ func (r *Runtime) initFunction() {
 			return r.callObj(this.obj(), arg(args, 0), nil)
 		}
 		return r.callObj(this.obj(), arg(args, 0), r.createListFromArrayLike(a))
-	}), frameHidden)
+	}), frameHidden), intrApply)
 	r.defineFunc(fp, "bind", 1, func(r *Runtime, this Value, args []Value) Value {
 		if !this.isCallable() {
 			panic(r.newTypeError("bind: not a function"))

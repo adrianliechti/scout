@@ -77,6 +77,7 @@ func (c *Context) DeleteBuffer(b *BufferObject) {
 		return
 	}
 	b.deleted = true
+	c.inputs.program = nil
 	for _, p := range []**BufferObject{&c.arrayBuffer, &c.copyRead, &c.copyWrite, &c.packBuffer, &c.unpackBuf, &c.uniformBuf, &c.feedbackBuf, &c.vao.index} {
 		if *p == b {
 			*p = nil
@@ -269,6 +270,7 @@ func (c *Context) BufferData(target uint32, size int64, data []byte, usage uint3
 	if b.drv == nil {
 		b.drv = c.drv.NewBuffer()
 	}
+	c.inputs.program = nil
 	b.drv.Resize(int(size))
 	b.ranges = nil
 	b.size, b.usage = int(size), usage
@@ -439,7 +441,7 @@ type vertexAttrib struct {
 	size       int // 0: 4
 	kind       uint32
 	stride     int
-	offset     int
+	offset     int64
 	divisor    int
 	normalized bool
 	integer    bool
@@ -461,6 +463,7 @@ func (c *Context) DeleteVertexArray(v *VertexArray) {
 		v.deleted = true
 		if c.vao == v {
 			c.vao = c.vao0
+			c.inputs.program = nil
 		}
 	}
 }
@@ -474,6 +477,7 @@ func (c *Context) BindVertexArray(v *VertexArray) {
 	}
 	v.everBound = true
 	c.vao = v
+	c.inputs.program = nil
 }
 
 func (c *Context) attrib(fn string, i uint32) *vertexAttrib {
@@ -489,18 +493,21 @@ func (c *Context) attrib(fn string, i uint32) *vertexAttrib {
 
 func (c *Context) EnableVertexAttribArray(i uint32) {
 	if a := c.attrib("enableVertexAttribArray", i); a != nil {
+		c.inputs.program = nil
 		a.on = true
 	}
 }
 
 func (c *Context) DisableVertexAttribArray(i uint32) {
 	if a := c.attrib("disableVertexAttribArray", i); a != nil {
+		c.inputs.program = nil
 		a.on = false
 	}
 }
 
 func (c *Context) VertexAttribDivisor(i, n uint32) {
 	if a := c.attrib("vertexAttribDivisor", i); a != nil {
+		c.inputs.program = nil
 		a.divisor = int(min(n, math.MaxInt32))
 	}
 }
@@ -547,12 +554,14 @@ func (c *Context) VertexAttribPointer(i uint32, size int32, kind uint32, normali
 		c.fail(gl.INVALID_OPERATION, fn, "no ARRAY_BUFFER is bound and offset is non-zero")
 		return
 	}
-	a.buf, a.size, a.kind, a.normalized, a.integer, a.stride, a.offset = c.arrayBuffer, int(size), kind, normalized, integer, int(stride), int(offset)
+	c.inputs.program = nil
+	a.buf, a.size, a.kind, a.normalized, a.integer, a.stride, a.offset = c.arrayBuffer, int(size), kind, normalized, integer, int(stride), offset
 }
 
 // VertexAttrib sets a constant attribute, of floats, INTs or UNSIGNED_INTs.
 func (c *Context) VertexAttrib(i, kind uint32, v [4]uint32) {
 	if c.attrib("vertexAttrib", i) != nil {
+		c.inputs.program = nil
 		c.values[i] = attribValue{v, kind}
 	}
 }
@@ -567,7 +576,7 @@ func (c *Context) GetVertexAttribOffset(i, p uint32) int64 {
 		c.badEnum(fn, "parameter name")
 		return 0
 	}
-	return int64(a.offset)
+	return a.offset
 }
 
 func (c *Context) GetVertexAttrib(i, p uint32) any {

@@ -194,6 +194,10 @@ func TestRasterize(t *testing.T) {
 		polys, evenOdd := randomPolys(r), r.IntN(3) == 0
 		in := polysBounds(polys).Intersect(image.Rect(r.IntN(10)-5, r.IntN(10)-5, 20+r.IntN(40), 10+r.IntN(40)))
 		want, got := rasterizeSlow(polys, evenOdd, in), rasterize(polys, evenOdd, in)
+		if exact, ok := rasterizeExact(polys, in); ok { // (TestRasterizeExact)
+			exact.release()
+			continue
+		}
 		if len(want) != len(got.a) {
 			t.Fatalf("seed %d: %d pixels, want %d", seed, len(got.a), len(want))
 		}
@@ -286,4 +290,109 @@ func BenchmarkCanvasPolyline(b *testing.B) { // the line of a time series
 	for range b.N {
 		s.fillPolys(strokePolys([]cvSub{sub}, identity6, st), false, line, st)
 	}
+}
+
+// Simple shapes are computed from areas: with many more sample lines the
+// general algorithm gets near that.
+func TestRasterizeExact(t *testing.T) {
+	exact, rings := 0, 0
+	for seed := range uint64(3000) {
+		r := rand.New(rand.NewPCG(seed, 9))
+		at := func() vec { return vec{r.Float64()*30 + 3, r.Float64()*20 + 3} }
+		var polys [][]vec
+		convex := func() []vec {
+			switch r.IntN(4) {
+			case 0: // a rectangle, on whole pixels or not
+				a, b := at(), at()
+				if r.IntN(2) == 0 {
+					a, b = vec{math.Floor(a.x), math.Floor(a.y)}, vec{math.Ceil(b.x), math.Ceil(b.y)}
+				}
+				return []vec{a, {b.x, a.y}, b, {a.x, b.y}}
+			case 1:
+				return []vec{at(), at(), at()}
+			}
+			c, rx, ry, n, turn := at(), r.Float64()*12, r.Float64()*12, 3+r.IntN(30), r.Float64()*7
+			p := make([]vec, n)
+			for i := range p {
+				s, co := math.Sincos(turn + 2*math.Pi*float64(i)/float64(n))
+				p[i] = vec{c.x + rx*co, c.y + ry*s}
+			}
+			if r.IntN(2) == 0 {
+				slices.Reverse(p)
+			}
+			return p
+		}
+		p := convex()
+		if r.IntN(3) == 0 {
+			polys = [][]vec{p}
+		} else {
+			st := cvStrokeStyle{width: r.Float64() * 4, cap: "butt", join: "miter", miterLimit: 10}
+			polys = strokeOutline([]polyline{{pts: p, closed: true}}, st, 0.05)
+			if len(polys) == 2 {
+				rings++
+				// as the segments and joins that it is made of
+				var parts [][]vec
+				for i := range p {
+					l := []vec{p[i], p[(i+1)%len(p)], p[(i+2)%len(p)]}
+					parts = append(parts, strokeOutline([]polyline{{pts: l}}, st, 0.05)...)
+				}
+				in := polysBounds(polys).Intersect(image.Rect(0, 0, 40, 30))
+				want, got := rasterizeScaled(parts, in), rasterizeScaled(polys, in)
+				for i := range want {
+					if d := math.Abs(float64(want[i] - got[i])); d > 0.004 {
+						t.Fatalf("seed %d: the ring %v covers %v at %d, its parts %v", seed, polys, got[i], i, want[i])
+					}
+				}
+			}
+		}
+		in := polysBounds(polys).Inset(-r.IntN(2))
+		cov, ok := rasterizeExact(polys, in)
+		if !ok {
+			continue
+		}
+		exact++
+		want := rasterizeScaled(polys, in)
+		for i, v := range want {
+			if d := math.Abs(float64(cov.a[i] - v)); d > 0.004 {
+				t.Fatalf("seed %d: %v covers %v at %d,%d of %v, want %v", seed, polys, cov.a[i], i%in.Dx(), i/in.Dx(), in, v)
+			}
+			if x, y := i%in.Dx(), i/in.Dx(); cov.a[i] != 0 && (x < int(cov.span[2*y]) || x >= int(cov.span[2*y+1])) {
+				t.Fatalf("seed %d: covered %d,%d outside of its row's span %v", seed, x, y, cov.span[2*y:2*y+2])
+			}
+		}
+		cov.release()
+	}
+	if exact < 2000 || rings < 800 {
+		t.Errorf("only %d exact shapes, %d rings", exact, rings)
+	}
+	for _, p := range [][]vec{
+		{{0, 0}, {9, 0}, {9, 9}, {4, 3}},                         // a dent
+		{{0, 0}, {9, 9}, {9, 0}, {0, 9}},                         // a cross
+		{{5, 0}, {8, 9}, {0, 3}, {10, 3}, {2, 9}},                // a star
+		{{0, 0}, {9, 0}, {9, 9}, {0, 9}, {0, 0}, {9, 0}, {9, 9}}, // more than once
+		{{0, 0}, {9, 0}}, {{0, 0}, {9, 9}, {4, 4}}, {{1, 1}, {1, 1}}, // flat
+		{{0, 0}, {math.NaN(), 0}, {9, 9}}, {{0, 0}, {math.Inf(1), 0}, {9, 9}},
+	} {
+		if convexTurn(p) != 0 {
+			t.Errorf("%v is not convex", p)
+		}
+	}
+}
+
+// rasterizeScaled is the nonzero coverage in r, of 40 times as many rows.
+func rasterizeScaled(polys [][]vec, r image.Rectangle) []float32 {
+	const k = 40
+	tall := make([][]vec, len(polys))
+	for i, p := range polys {
+		for _, v := range p {
+			tall[i] = append(tall[i], vec{v.x, v.y * k})
+		}
+	}
+	w := r.Dx()
+	a := rasterizeSlow(tall, false, image.Rect(r.Min.X, r.Min.Y*k, r.Max.X, r.Max.Y*k))
+	out := make([]float32, w*r.Dy())
+	for i, v := range a {
+		out[i/w/k*w+i%w] += v / k
+	}
+	return out
 }

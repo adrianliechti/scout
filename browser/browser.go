@@ -82,8 +82,9 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
-	// WebGL makes the driver a WebGL context draws with, such as one for a
-	// GPU; nil, or a nil driver, draws in software (package webgl/soft).
+	// WebGL makes the driver for each WebGL context. The default draws in
+	// software, or tries Metal first on Apple silicon with the metal build
+	// tag. An explicit factory returning a nil driver selects software.
 	// With an error there is no context, as in a browser without a GPU.
 	WebGL func() (webgl.Driver, error)
 	// LoadFonts fetches the web fonts of @font-face rules when layout first
@@ -167,6 +168,9 @@ type Browser struct {
 // New creates a Browser.
 func New(opts Options) *Browser {
 	go preparePolyfill() // while the first page's document is on its way
+	if opts.WebGL == nil {
+		opts.WebGL = defaultWebGL
+	}
 	if opts.SystemFonts {
 		go font.Installed("") // (finds them)
 	}

@@ -535,6 +535,7 @@ func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, va
 		}
 		return true
 	case KindString:
+		r.room(&st.b, value.str().Len())
 		quoteJSONString(&st.b, value.str())
 		return true
 	case KindNumber:

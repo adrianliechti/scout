@@ -8,17 +8,14 @@ import (
 	"time"
 )
 
-// TestLikeV8 runs the scripts of testdata and compares what they return
-// with what V8 does: forin.js enumerates random objects with prototypes,
-// some changed on the way; arraymove.js shifts, unshifts and splices random
-// arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
-// objects, globals and Object.prototype.toString; classes.js matches character
-// classes, negated ones too, with the case ignored; statements.js has loops,
-// conditions, updates and variables used before their declaration; math.js has
-// ** and Math's functions, to the last digit (Node 22's, V8 12.4: Chrome's
-// sin, cos and pow differ, and from V8 15.1 on most others).
+// TestLikeV8 compares scripts in testdata with their output from V8.
+// The scripts cover property enumeration, array moves, mapped arguments,
+// character classes, loops, conditions and updates. They also exercise
+// numeric shortcuts, compiled builtins and reads of arguments.length.
+// The math fixture compares Math and ** with Node 22 (V8 12.4) down to
+// the last digit. Other V8 versions can differ.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "math"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
@@ -35,6 +32,34 @@ func TestLikeV8(t *testing.T) {
 			if got[i] != want[i] {
 				t.Errorf("%s: %s\nV8: %s", name, got[i], want[i])
 			}
+		}
+	}
+}
+
+// TestStringTooLong checks that results longer than a string can be throw a
+// RangeError before they use up the memory.
+func TestStringTooLong(t *testing.T) {
+	defer func(n int) { maxStringLength = n }(maxStringLength)
+	maxStringLength = 3000
+	const long = "RangeError: Invalid string length"
+	for _, c := range [][2]string{
+		{`m.replace(/(.+)/g, '$1'.repeat(4))`, long},
+		{`m.replace(/(?<x>.+)/, '$<x>'.repeat(4))`, long},
+		{`m.replace(/a/g, 'bcde')`, long},
+		{`m.replace(/a/g, () => 'bcde')`, long},
+		{`m.replace(m, '$&'.repeat(4))`, long},
+		{"(m + 'x' + m).replace('x', \"$`$'\")", long},
+		{`m.replaceAll('a', 'bcde')`, long},
+		{`JSON.stringify([m, [m, m]])`, long},
+		{`m.replace(/(.+)/g, '$1'.repeat(3))`, "3000"},
+		{`m.replace(/a/g, 'bcd')`, "3000"},
+		{`m.replace(/a/g, () => 'bcd')`, "3000"},
+		{`m.replaceAll('a', '$&$&$&')`, "3000"},
+		{`(m + m + m).replace(/a/g, 'b')`, "3000"},
+		{`(m + m + m).replaceAll('a', 'b')`, "3000"},
+	} {
+		if got := runJS(t, `var m = 'a'.repeat(1000); try { String((`+c[0]+`).length) } catch (e) { String(e) }`); got != c[1] {
+			t.Errorf("%s: %s, want %s", c[0], got, c[1])
 		}
 	}
 }

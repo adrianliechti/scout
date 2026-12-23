@@ -6,7 +6,6 @@ package browser
 // fill rules.
 
 import (
-	"encoding/binary"
 	"image"
 	"math"
 	"slices"
@@ -80,7 +79,7 @@ type cvSub struct {
 	closed bool
 }
 
-// Path commands as canvas.js encodes them in a Float64Array.
+// Path commands as canvas.js encodes them in an array of numbers.
 const (
 	cvMove  = 0 // x y
 	cvLine  = 1 // x y
@@ -88,10 +87,10 @@ const (
 	cvClose = 3
 )
 
-// parseCvPath decodes the commands in the bytes of a Float64Array.
-func parseCvPath(b []byte) []cvSub {
-	n := len(b) / 8
-	f := func(i int) float64 { return math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])) }
+// parseCvPath decodes the commands.
+func parseCvPath(d []float64) []cvSub {
+	n := len(d)
+	f := func(i int) float64 { return d[i] }
 	var subs []cvSub
 	cur := -1
 	for i := 0; i < n; {
@@ -294,6 +293,12 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 		nseg := k - 1
 		if s.closed {
 			nseg = k
+			if st.join == "miter" {
+				if ring := strokeRing(pts, hw, st.miterLimit); ring != nil {
+					out = append(out, ring...)
+					continue
+				}
+			}
 		}
 		dir := func(i int) vec { // direction of segment i
 			a, b := pts[i], pts[(i+1)%k]
@@ -485,12 +490,15 @@ type cvRaster struct {
 var cvRasters = sync.Pool{New: func() any { return new(cvRaster) }}
 
 // rasterize returns the coverage of the polygons in r. Each polygon is
-// implicitly closed. A row is sampled on cvSubsamples lines, on each of
-// which the coverage is exact.
+// implicitly closed. The coverage of simple shapes is exact; of others, a row
+// is sampled on cvSubsamples lines, on each of which it is exact.
 func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) cvCover {
 	w, h := r.Dx(), r.Dy()
 	if w <= 0 || h <= 0 {
 		return cvCover{r: r}
+	}
+	if cov, ok := rasterizeExact(polys, r); ok {
+		return cov
 	}
 	cov := cvCover{r: r, a: getF32(w * h), span: make([]int32, 2*h)}
 	z := cvRasters.Get().(*cvRaster)

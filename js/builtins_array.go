@@ -581,7 +581,7 @@ func (r *Runtime) initArray() {
 		r.setLength(o, n-1)
 		return v
 	})
-	r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && o.exotic == nil && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
 			o.arr = append(o.arr, args...)
@@ -597,7 +597,7 @@ func (r *Runtime) initArray() {
 		}
 		r.setLength(o, n)
 		return Number(float64(n))
-	})
+	}), intrPush)
 	reduceFn := func(name string, right bool) {
 		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			o := r.toObject(this)

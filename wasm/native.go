@@ -12,7 +12,7 @@ import (
 	"unsafe"
 	"weak"
 
-	"github.com/adrianliechti/scout/wasm/internal/host"
+	"github.com/adrianliechti/scout/internal/host"
 )
 
 // Compiled code. On amd64 and arm64 a module's functions are compiled from
