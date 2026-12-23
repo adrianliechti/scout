@@ -90,25 +90,44 @@ func (c *Context) storageKey() string {
 	if o == "null" || o == "" {
 		return ""
 	}
-	if c.fr == nil || c.fr.frame == nil {
+	if c.cookies.party != "" || c.fr == nil || c.fr.frame == nil {
+		return o // (all of one site)
+	}
+	f := c.fr.frame
+	for f.parent != nil {
+		f = f.parent
+	}
+	if f.ctx == nil || f.ctx == c {
 		return o
 	}
-	site := siteOf(c.url)
-	top, cross := "", false
-	for f := c.fr.frame.parent; f != nil; f = f.parent {
-		if f.ctx == nil {
-			continue
-		}
-		s := siteOf(f.ctx.url)
-		if s != site {
-			cross = true
-		}
-		top = s
+	return o + " ^" + f.ctx.cookies.asker
+}
+
+// joinStorage gives c the Web Storage areas of its storage key.
+func (c *Context) joinStorage() {
+	key := c.storageKey()
+	if key == "" || c.worker != nil {
+		return
 	}
-	if !cross {
-		return o
+	c.localStorage = c.page.b.storageFor(key)
+	c.sessionStorage = c.page.sessionStorage[key]
+	if c.sessionStorage == nil {
+		c.sessionStorage = newStorageArea()
+		c.page.sessionStorage[key] = c.sessionStorage
 	}
-	return o + " ^" + top
+}
+
+// denyStorage throws what Chrome says when a document of an opaque origin
+// reads window.localStorage or sessionStorage.
+func (c *Context) denyStorage(name string) {
+	why := "Access is denied for this document."
+	switch f := c.bctx(); {
+	case c.url.Scheme == "data":
+		why = "Storage is disabled inside 'data:' URLs."
+	case f != nil && f.sandboxedOrigin():
+		why = "The document is sandboxed and lacks the 'allow-same-origin' flag."
+	}
+	c.throwDOM("SecurityError", "Failed to read the '"+name+"' property from 'Window': "+why)
 }
 
 // siteOf is the site (scheme and registrable domain) of a document URL.

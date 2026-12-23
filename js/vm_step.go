@@ -592,33 +592,17 @@ func (r *Runtime) stepOp(fr *frame, sp int) (int, int) {
 		res := r.evalCall(fr, stack[base], stack[base+1], args, int(in.b))
 		stack[base] = res
 		sp = base + 1
+	case OpJmpFalse, OpJmpTrue:
+		sp--
+		if toBoolean(stack[sp]) != (in.op == OpJmpTrue) {
+			break
+		}
+		fallthrough
 	case OpJmp:
-		if int(in.a) < pc {
-			if r.interrupted.Load() {
-				r.checkInterrupt()
-			}
+		if int(in.a) < pc && r.interrupted.Load() {
+			r.checkInterrupt()
 		}
 		pc = int(in.a)
-	case OpJmpFalse:
-		sp--
-		v := stack[sp]
-		if v.k == KindBool {
-			if v.n == 0 {
-				pc = int(in.a)
-			}
-		} else if !toBoolean(v) {
-			pc = int(in.a)
-		}
-	case OpJmpTrue:
-		sp--
-		v := stack[sp]
-		if v.k == KindBool {
-			if v.n != 0 {
-				pc = int(in.a)
-			}
-		} else if toBoolean(v) {
-			pc = int(in.a)
-		}
 	case OpJmpFalseKeep:
 		if !toBoolean(stack[sp-1]) {
 			pc = int(in.a)

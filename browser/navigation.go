@@ -44,7 +44,8 @@ type historyEntry struct {
 	// must not stay in memory for them. docOrigin keeps its origin.
 	doc       weak.Pointer[Context]
 	docOrigin string
-	initial   bool // the initial about:blank document
+	initial   bool   // the initial about:blank document
+	askedBy   string // the origin that navigated here first, "" for the user (samesite.go)
 }
 
 // ctx returns the entry's document, nil once it has been collected.
@@ -54,7 +55,7 @@ func (e *historyEntry) ctx() *Context { return e.doc.Value() }
 func (e *historyEntry) setCtx(c *Context) {
 	e.doc = weak.Make(c)
 	if c != nil {
-		e.docOrigin = c.origin()
+		e.docOrigin, e.askedBy = c.origin(), c.askedBy
 	}
 }
 
@@ -865,6 +866,9 @@ func (c *Context) navigateFragment(req *navRequest) {
 	oldHref := c.href()
 	oldFrag, oldHas := fragmentOf(c.url, c.emptyFragment)
 	e := newHistoryEntry(&u, c)
+	if e.askedBy = ""; req.initiator != nil {
+		e.askedBy = req.initiator.origin()
+	}
 	e.emptyFrag = empty
 	e.navState = newEntryState(navState, navRealm)
 	var disposed []*historyEntry
@@ -951,6 +955,7 @@ func (c *Context) urlAndHistoryUpdate(u *url.URL, emptyFrag bool, state *js.Valu
 	h := c.histFor()
 	cur := h.current()
 	e := newHistoryEntry(u, c)
+	e.askedBy = c.origin()
 	e.emptyFrag = emptyFrag
 	e.navState = newEntryState(navState, navRealm)
 	if state != nil {
@@ -987,7 +992,7 @@ func (c *Context) urlAndHistoryUpdate(u *url.URL, emptyFrag bool, state *js.Valu
 func (c *Context) historyGo(delta int) {
 	if delta == 0 {
 		u := *c.url
-		c.requestNavigation(&navRequest{url: &u, method: http.MethodGet, reload: true, replace: true, histIndex: -1})
+		c.requestNavigation(&navRequest{url: &u, method: http.MethodGet, reload: true, replace: true, histIndex: -1, initiator: c})
 		return
 	}
 	h := c.histFor()

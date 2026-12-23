@@ -19,6 +19,7 @@ import (
 // ArrayBuffers) that are copied between the runtimes here.
 
 type workerState struct {
+	gl       glAgent // its WebGL contexts
 	id       int64
 	page     *Page
 	owner    *Context   // the realm that created the Worker object
@@ -437,7 +438,7 @@ func (ws *workerState) fetch() {
 	p := ws.page
 	p.requestStarted()
 	referrer, docURL := ws.owner.url.String(), ws.owner.siteURL()
-	u := ws.url
+	u, site := ws.url, &ws.owner.cookies
 	go func() {
 		defer p.post(p.requestFinished)
 		dest := "worker"
@@ -445,7 +446,7 @@ func (ws *workerState) fetch() {
 			dest = "sharedworker"
 		}
 		res, err := p.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: ws.loaderID, referrer: referrer,
-			dest: dest, mode: "same-origin", initiator: docURL, headers: http.Header{"Accept": {"*/*"}}})
+			dest: dest, mode: "same-origin", initiator: docURL, site: site, headers: http.Header{"Accept": {"*/*"}}})
 		p.post(func() {
 			if err != nil || res.status < 200 || res.status >= 300 {
 				ws.loadFailed()
@@ -488,6 +489,7 @@ func (ws *workerState) start(src string, u *url.URL) {
 		c.fx().origin = ws.owner.origin()
 		c.fx().originKey = ws.owner.originKey()
 	}
+	c.joinSite(nil, ws.owner)
 	c.install() // worker.js reshapes the global for a worker realm
 	if ws.module {
 		c.loadModuleGraph(u, src, "anonymous", func() {

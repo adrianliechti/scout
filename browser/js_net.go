@@ -88,6 +88,7 @@ func (c *Context) installNetwork() {
 	c.installCanvasText(n)     // canvas_text.go
 	c.installFontNatives(n)    // fonts.go
 	c.installImageBitmap(n)    // imagebitmap.go
+	c.installWebGL(n)          // webgl.go
 	c.installVideoFrame(n)     // videoframe.go
 	c.installWebCodecs(n)      // webcodecs.go
 	c.installBlobURLNatives(n) // blob_urls.go

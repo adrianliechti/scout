@@ -32,6 +32,59 @@ type corsState struct {
 	force bool
 }
 
+// redirected checks the redirect that led to req, after the requests via:
+// one of another origin is a response that has to allow the request, too.
+func (s *corsState) redirected(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 || req.Response == nil {
+		return nil
+	}
+	prev := via[len(via)-1]
+	if urlOrigin(prev.URL) == s.origin {
+		return nil
+	}
+	if err := s.allowed(req.Response.Header, prev.Header.Get("Origin")); err != nil {
+		return fmt.Errorf("redirect: %w", err)
+	}
+	return nil
+}
+
+// corsRedirect is the resourceRequest.onRedirect of a CORS request the
+// browser makes for an element (r.cors is set).
+func (c *Context) corsRedirect(r *resourceRequest) func(req *http.Request, via []*http.Request) error {
+	off := c.page.b.corsDisabled()
+	return func(req *http.Request, via []*http.Request) error {
+		if off || len(via) == 0 {
+			return nil
+		}
+		if err := r.cors.redirected(req, via); err != nil {
+			return err
+		}
+		if prev := urlOrigin(via[len(via)-1].URL); prev != r.cors.origin && prev != urlOrigin(req.URL) {
+			req.Header.Set("Origin", "null")
+		}
+		return nil
+	}
+}
+
+// redirectOrigin is the origin a request in cors mode has at the end of a
+// chain of redirects: an opaque one once another origin sent it on to yet
+// another.
+func redirectOrigin(chain []string, origin string) string {
+	prev := origin
+	for i, s := range chain {
+		u, err := url.Parse(s)
+		if err != nil {
+			return "null"
+		}
+		o := urlOrigin(u)
+		if i > 0 && prev != o && prev != origin {
+			return "null"
+		}
+		prev = o
+	}
+	return origin
+}
+
 // allowed is the CORS check of a response to a request with origin.
 func (s *corsState) allowed(h http.Header, origin string) error {
 	vs := h.Values("Access-Control-Allow-Origin")

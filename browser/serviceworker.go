@@ -319,6 +319,7 @@ func (b *Browser) swStart(v *swVersion) bool {
 		ws.ctx = c
 		ws.owner = c
 		v.ctx = c
+		c.joinSite(nil, nil)
 		c.install() // worker.js and serviceworker.js shape the global
 		if v.module {
 			c.loadModuleGraph(u, string(v.script), "anonymous", func() {
@@ -424,7 +425,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, cache: "no-cache",
+		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, site: &client.cookies, cache: "no-cache",
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")
@@ -687,8 +688,12 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 		case <-time.After(b.opts.NavigationTimeout):
 		}
 	}
-	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "clientId", "resultingClientId", "preload"},
-		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, clientID, resultingClientID, pre)
+	var asker any // of a page's navigation, for its cookies (samesite.go)
+	if r.site != nil && r.site.top {
+		asker = r.site.asker
+	}
+	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "clientId", "resultingClientId", "preload", "asker"},
+		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, clientID, resultingClientID, pre, asker)
 	ev := b.swDispatch(v, "fetch", req, b.opts.NavigationTimeout)
 	if !ev.ok {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
@@ -701,7 +706,7 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	if typ == "error" || (mode == "navigate" && typ == "opaque") {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
 	}
-	res := &resourceResponse{url: r.url, status: int(nnum(nget(parts, "status"))), statusText: nstr(nget(parts, "statusText")), headers: http.Header{}}
+	res := &resourceResponse{url: r.url, workerType: typ, status: int(nnum(nget(parts, "status"))), statusText: nstr(nget(parts, "statusText")), headers: http.Header{}}
 	if s := nstr(nget(parts, "url")); s != "" {
 		if u, err := url.Parse(s); err == nil {
 			res.url = u

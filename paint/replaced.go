@@ -147,6 +147,10 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 		}
 		img = im
 	}
+	if g, ok := img.(Glow); ok {
+		p.glow(dst, g.RGBA, dr)
+		return
+	}
 	sb := img.Bounds()
 	var opts *draw.Options
 	if p.alpha < 1 {
@@ -190,6 +194,34 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 		return
 	}
 	draw.CatmullRom.Scale(dst, tr, img, sr, draw.Over, opts) // smoother
+}
+
+// Glow is an image with colors greater than their alpha, as a WebGL canvas
+// may have: they add to what is behind them.
+type Glow struct{ *image.RGBA }
+
+// glow draws a Glow to fill r. Package draw's colors would overflow.
+func (p *painter) glow(dst, img *image.RGBA, r image.Rectangle) {
+	vis := r.Intersect(dst.Bounds())
+	at := img.Rect.Min.Add(vis.Min.Sub(r.Min))
+	if r.Size() != img.Rect.Size() {
+		im := image.NewRGBA(vis)
+		draw.ApproxBiLinear.Scale(im, r, img, img.Rect, draw.Src, nil)
+		img, at = im, vis.Min
+	}
+	alpha := uint32(math.Round(p.alpha * 255))
+	for y := range vis.Dy() {
+		s := img.Pix[img.PixOffset(at.X, at.Y+y):][:4*vis.Dx()]
+		d := dst.Pix[dst.PixOffset(vis.Min.X, vis.Min.Y+y):][:len(s)]
+		for ; len(s) >= 4 && len(d) >= 4; s, d = s[4:], d[4:] {
+			k := 255 - div255(uint32(s[3])*alpha)
+			a := 255 - k + div255(uint32(d[3])*k)
+			for i := range 3 {
+				d[i] = uint8(min(div255(uint32(s[i])*alpha)+div255(uint32(d[i])*k), a))
+			}
+			d[3] = uint8(a)
+		}
+	}
 }
 
 // scaledImage returns an image scaled down to w×h device pixels, or nil

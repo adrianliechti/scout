@@ -215,6 +215,7 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 		nc.swController = f.page.b.swControllerOf(creator) // inherits its creator's worker
 		nc.swControllerSeen = nc.swController
 	}
+	nc.joinSite(f, nil)
 	nc.lane.set(f.laneFor(nc.origin()))
 	old := f.ctx
 	f.ctx = nc
@@ -381,6 +382,14 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	} else if f.owner != nil {
 		req.initiatorURL = f.owner.siteURL()
 	}
+	if src == nil {
+		src = f.owner
+	}
+	var in *Context
+	if f.parent != nil {
+		in = f.parent.ctx
+	}
+	req.asked(src, in, cur)
 	// The embedder opens a separate tab for a popup's WindowOpenEvent.
 	if !f.popup {
 		req.download = req.downloadPolicy(p.b, src)
@@ -407,6 +416,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			} else {
 				res.loaderID = loaderID
 			}
+			res.askedBy = req.askedBy
 			f.commit(res, initiator)
 		})
 	}()
@@ -420,7 +430,7 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
 	nc := f.newDocument(res.url, res.body, res.contentType, initiator, res.loaderID)
-	nc.referrer = res.referrer
+	nc.referrer, nc.askedBy = res.referrer, res.askedBy
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
 	nc.setRefresh(res.refresh)
@@ -568,7 +578,7 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 		if !isAboutBlank(req.url) {
 			f.navigate(req, c)
 		}
-		p.emit(WindowOpenEvent{URL: req.url.String()})
+		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin()})
 	}
 	return f
 }

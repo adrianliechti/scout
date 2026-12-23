@@ -1,0 +1,1 @@
+110	gl.lineWidth(Symbol())  =>  TypeError: Cannot convert a Symbol value to a number

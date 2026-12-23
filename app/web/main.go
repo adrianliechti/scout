@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
@@ -47,6 +48,7 @@ func newBrowser(proxy string) *browser.Browser {
 		Cache:      browser.MemoryCache(),
 		CacheSize:  64 << 20,
 		LoadImages: true, LoadFonts: true,
+		ScriptTimeout: 2 * time.Minute, // (the user can close the tab)
 	}
 	zone := js.Global().Get("Intl").Get("DateTimeFormat").New().Call("resolvedOptions").Get("timeZone")
 	if zone.Type() == js.TypeString && browser.CheckTimeZone(zone.String()) == nil {
@@ -223,7 +225,7 @@ func (v *view) ShowHover(cursor, link string) {
 }
 
 // OpenTab asks for a new tab: the page has one, which opens the URL.
-func (v *view) OpenTab(url string) { v.post("open", struct{ URL string }{url}) }
+func (v *view) OpenTab(url, _ string) { v.post("open", struct{ URL string }{url}) }
 
 // SetClipboard has the page write the text: the worker has no clipboard.
 func (v *view) SetClipboard(item browser.ClipboardItem) {

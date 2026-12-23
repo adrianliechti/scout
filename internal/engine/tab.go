@@ -38,8 +38,9 @@ type View interface {
 	// "default", "pointer" or "text") and shows the link under the mouse
 	// ("" none).
 	ShowHover(cursor, link string)
-	// OpenTab opens a URL in a new tab.
-	OpenTab(url string)
+	// OpenTab opens a URL in a new tab (NewTabFrom), for a page of an
+	// origin.
+	OpenTab(url, origin string)
 	// ShowContextMenu shows the context menu for what the user
 	// right-clicked, where the page let the contextmenu event through. The
 	// menu waits for the user; the view does not.
@@ -100,6 +101,8 @@ type ContextMenu struct {
 	X, Y float64 // the mouse, in CSS px of the viewport (for Inspect)
 	// the link and the image under the mouse ("" none), the selected text
 	Link, Image, Selection string
+	// the origin of the page, for the tab that opens one of them (NewTabFrom)
+	Origin string
 	// Editable: a text field or editable content, whose text can be cut and
 	// pasted
 	Editable bool
@@ -219,6 +222,14 @@ type scrollTo struct {
 // when input is "". The page learns of window (the zero Window: of a common
 // one, see browser.Page.SetWindow).
 func NewTab(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input string) *Tab {
+	return NewTabFrom(b, view, window, width, height, scale, dark, input, "")
+}
+
+// NewTabFrom is NewTab for a URL that a page of an origin opens, or that
+// the user opens from its link ("": the user's own). A site that another
+// one opens like that learns so, and doesn't get the cookies it keeps for
+// requests of its own pages (SameSite).
+func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input, origin string) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -250,7 +261,7 @@ func NewTab(b *browser.Browser, view View, window browser.Window, width, height,
 	if input == "" {
 		t.Home()
 	} else {
-		t.Navigate(input)
+		t.navigate(input, origin)
 	}
 	return t
 }
@@ -391,12 +402,14 @@ func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
 
 // Navigate loads what was typed into the address bar: a URL, a host name
 // or words to search for.
-func (t *Tab) Navigate(input string) {
+func (t *Tab) Navigate(input string) { t.navigate(input, "") }
+
+func (t *Tab) navigate(input, origin string) {
 	u := resolveInput(input)
 	if u == "" {
 		return
 	}
-	t.post(func() { t.page.StartNavigation(u, "", func(string, error) {}) })
+	t.post(func() { t.page.StartNavigationFrom(origin, u, "", func(string, error) {}) })
 }
 
 // Home shows the start page.
@@ -592,7 +605,7 @@ func contextMenuAt(ev *browser.ContextMenuEvent) ContextMenu {
 	if v, err := c.CallFunction(contextMenuJS, c.Wrap(ev.Target)); err == nil {
 		_ = json.Unmarshal([]byte(v.String()), &menu)
 	}
-	menu.CanUndo, menu.CanRedo = c.CanUndo(), c.CanRedo()
+	menu.CanUndo, menu.CanRedo, menu.Origin = c.CanUndo(), c.CanRedo(), c.Origin()
 	return menu
 }
 
@@ -855,7 +868,7 @@ func (t *Tab) onEvent(ev browser.Event) {
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
 		if u := ev.URL; u != "" && u != "about:blank" {
-			t.view.OpenTab(u)
+			t.view.OpenTab(u, ev.Origin)
 		}
 	case browser.NavigationStartedEvent:
 		t.locMu.Lock()

@@ -110,7 +110,53 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		in := &insts[pc]
 		fr.pc = pc
 		pc++
-		switch in.op {
+		switch in.dispatch {
+		case OpGetLocGetLoc:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = regs[insts[pc].a]
+			sp += 2
+			pc++
+		case OpGetLocInt:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = Value{k: KindNumber, n: float64(insts[pc].a)}
+			sp += 2
+			pc++
+		case OpGetLocConst:
+			stack[sp] = regs[in.a]
+			stack[sp+1] = fr.code.consts[insts[pc].a]
+			sp += 2
+			pc++
+		case OpPutLocGetLoc:
+			regs[in.a] = stack[sp-1]
+			stack[sp-1] = regs[insts[pc].a]
+			pc++
+		case OpUninitPutLoc:
+			regs[insts[pc].a] = uninit
+			pc++
+		case OpIncLoc:
+			v := &regs[in.a]
+			if v.k == KindNumber {
+				v.n++
+				pc += 2
+				continue
+			}
+			if v.k == kindUninit {
+				r.throwUninit(in.b)
+			}
+			stack[sp] = *v
+			sp++
+		case OpDecLoc:
+			v := &regs[in.a]
+			if v.k == KindNumber {
+				v.n--
+				pc += 2
+				continue
+			}
+			if v.k == kindUninit {
+				r.throwUninit(in.b)
+			}
+			stack[sp] = *v
+			sp++
 		case OpGetLoc:
 			stack[sp] = regs[in.a]
 			sp++
@@ -199,6 +245,12 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			stack[sp] = uninit
 			sp++
 
+		case OpGetLocField:
+			stack[sp] = regs[in.a]
+			sp++
+			fr.pc, in = pc, &insts[pc]
+			pc++
+			fallthrough
 		case OpGetField:
 			obj := stack[sp-1]
 			if obj.k == KindObject {
@@ -219,6 +271,12 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 			}
 			pc, sp = r.stepOp(fr, sp)
+		case OpGetLocField2:
+			stack[sp] = regs[in.a]
+			sp++
+			fr.pc, in = pc, &insts[pc]
+			pc++
+			fallthrough
 		case OpGetField2:
 			obj := stack[sp-1]
 			if obj.k == KindObject {
@@ -252,6 +310,12 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 			}
 			pc, sp = r.stepOp(fr, sp)
+		case OpGetLocElem:
+			stack[sp] = regs[in.a]
+			sp++
+			fr.pc, in = pc, &insts[pc]
+			pc++
+			fallthrough
 		case OpGetElem:
 			sp--
 			if stack[sp].k != KindNumber {
@@ -288,6 +352,41 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpDerivedReturn:
 			return r.derivedReturn(stack[sp-2], stack[sp-1]), false, nil
 
+		case OpJmpFalse, OpJmpTrue, OpEqJmp, OpNeJmp, OpStrictEqJmp, OpStrictNeJmp, OpLtJmp, OpLeJmp, OpGtJmp, OpGeJmp:
+			var truth bool
+			if in.op == OpJmpFalse || in.op == OpJmpTrue {
+				sp--
+				truth = toBoolean(stack[sp])
+			} else {
+				a, b := &stack[sp-2], &stack[sp-1]
+				if a.k != KindNumber || b.k != KindNumber {
+					// Let stepOp compare, then dispatch the jump normally.
+					pc, sp = r.stepOp(fr, sp)
+					continue
+				}
+				sp -= 2
+				switch in.op {
+				case OpEq, OpStrictEq:
+					truth = a.n == b.n
+				case OpNe, OpStrictNe:
+					truth = a.n != b.n
+				case OpLt:
+					truth = a.n < b.n
+				case OpLe:
+					truth = a.n <= b.n
+				case OpGt:
+					truth = a.n > b.n
+				case OpGe:
+					truth = a.n >= b.n
+				}
+				in = &insts[pc]
+				pc++
+			}
+			if truth != (in.op == OpJmpTrue) {
+				continue
+			}
+			// Conditional loop backedges also poll interrupts and enter the JIT.
+			fallthrough
 		case OpJmp:
 			if int(in.a) < pc {
 				if r.interrupted.Load() {
@@ -301,26 +400,6 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 				}
 			}
 			pc = int(in.a)
-		case OpJmpFalse:
-			sp--
-			v := &stack[sp]
-			if v.k == KindBool {
-				if v.n == 0 {
-					pc = int(in.a)
-				}
-			} else if !toBoolean(*v) {
-				pc = int(in.a)
-			}
-		case OpJmpTrue:
-			sp--
-			v := &stack[sp]
-			if v.k == KindBool {
-				if v.n != 0 {
-					pc = int(in.a)
-				}
-			} else if toBoolean(*v) {
-				pc = int(in.a)
-			}
 		case OpJmpFalseKeep:
 			if !toBoolean(stack[sp-1]) {
 				pc = int(in.a)
@@ -534,7 +613,11 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // property access helpers
 
 func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
-	if o.exotic == nil && !key.isIndex() && o.shape.cacheable() {
+	if key == atomLength && o.class == classArray && o.exotic == nil {
+		return Number(float64(arrayLen(o)))
+	}
+	// A typed array is like any object except for numeric property names.
+	if (o.exotic == nil || o.class == classTypedArray && !r.namesNumber(key)) && !key.isIndex() && o.shape.cacheable() {
 		if i := o.shape.find(key); i >= 0 {
 			if o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
 				o.shape.ownCached = o.shape.dict
@@ -639,6 +722,11 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 	g := v.accessor().get
 	if g == nil {
 		return Undefined
+	}
+	if g.flags&objLengthGetter != 0 && receiver.k == KindObject {
+		if ta, ok := receiver.obj().internal.(*typedArray); ok {
+			return Number(float64(ta.length(r)))
+		}
 	}
 	return r.callObj(g, receiver, nil)
 }

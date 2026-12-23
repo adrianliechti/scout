@@ -17,8 +17,8 @@ func (c *Context) installImageBitmap(n *js.Object) {
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}
-	// cvBitmap(source, sx, sy, sw, sh, outW, outH, flipY, smooth): the
-	// source rectangle (normalized, non-empty) scaled to outW×outH, with
+	// cvBitmap(source, sx, sy, sw, sh, outW, outH, flipY, smooth,
+	// unmultiplied): the source rectangle (normalized, non-empty) scaled to outW×outH, with
 	// what lies outside the source transparent black; null when the source
 	// can't be read or the bitmap would be too large.
 	def("cvBitmap", func(call *js.Call) js.Value {
@@ -42,7 +42,18 @@ func (c *Context) installImageBitmap(n *js.Object) {
 		if call.Bool(7) {
 			out.flipRows()
 		}
-		return c.cvHandle(newCvImage(out))
+		out.tainted = src.tainted
+		bm := newCvImage(out)
+		if bm.unmultiplied = call.Bool(9); bm.unmultiplied && im != nil && sx == 0 && sy == 0 && sw == ow && sh == oh && ow == float64(src.w) && oh == float64(src.h) {
+			if pix := im.straight(src.cs); pix != nil {
+				p := cvPix{w: src.w, h: src.h, img: &image.RGBA{Pix: append([]byte(nil), pix...), Stride: 4 * src.w, Rect: image.Rect(0, 0, src.w, src.h)}}
+				if call.Bool(7) {
+					p.flipRows()
+				}
+				bm.plain = p.img.Pix
+			}
+		}
+		return c.cvHandle(bm)
 	})
 	// cvShow(surface, bitmap) makes a surface show a bitmap (an
 	// ImageBitmapRenderingContext's canvas): it takes the bitmap's size
@@ -54,6 +65,7 @@ func (c *Context) installImageBitmap(n *js.Object) {
 			return js.False
 		}
 		s.resize(src.w, src.h)
+		s.tainted = src.tainted
 		s.alloc()
 		w, h := float64(src.w), float64(src.h)
 		st := cvState{m: identity6, alpha: 1, cs: s.cs, float: s.float}

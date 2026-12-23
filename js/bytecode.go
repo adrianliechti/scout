@@ -9,8 +9,9 @@ import (
 type Op uint8
 
 type instr struct {
-	op      Op
-	a, b, c int32
+	op       Op // original instruction for the JIT and stepOp
+	dispatch Op // instruction runInner executes after fusion
+	a, b, c  int32
 }
 
 // Opcodes. Stack effects are documented as (inputs -> outputs).
@@ -201,6 +202,28 @@ const (
 	OpDisposeAsync
 	OpCreateDisposeStack // A=loc
 	OpObjectLit          // A=n B=literal key list C=cache: v1..vn -> obj
+
+	// Common neighbours in one interpreter step. The first instruction
+	// reads the operands of those after it and skips them. The JIT and
+	// jumps into the sequence still see the individual instructions.
+	OpGetLocGetLoc
+	OpGetLocInt
+	OpGetLocConst
+	OpGetLocField
+	OpGetLocField2
+	OpGetLocElem
+	OpPutLocGetLoc
+	OpUninitPutLoc
+	OpIncLoc // OpGetLoc(Chk), OpInc, OpPutLoc(Chk) of one variable
+	OpDecLoc
+	OpEqJmp // a comparison and OpJmpFalse or OpJmpTrue, in the comparisons' order
+	OpNeJmp
+	OpStrictEqJmp
+	OpStrictNeJmp
+	OpLtJmp
+	OpLeJmp
+	OpGtJmp
+	OpGeJmp
 	OpLast
 )
 
@@ -227,6 +250,62 @@ var opNames = [...]string{
 	"to_string", "template_object", "regexp", "import_meta", "import_call", "require_object_coercible", "to_object",
 	"arguments", "rest_args", "debugger", "using", "dispose", "dispose_async", "create_dispose_stack",
 	"object_lit",
+	"get_loc+get_loc", "get_loc+int", "get_loc+const", "get_loc+get_field", "get_loc+get_field2", "get_loc+get_elem", "put_loc+get_loc",
+	"uninit+put_loc", "inc_loc", "dec_loc",
+	"eq+jmp", "ne+jmp", "strict_eq+jmp", "strict_ne+jmp", "lt+jmp", "le+jmp", "gt+jmp", "ge+jmp",
+}
+
+// fuse selects the interpreter's dispatch without changing the bytecode
+// the JIT uses to compute stack heights and resume individual instructions.
+func fuse(code []instr) {
+	for i := range code {
+		op := code[i].op
+		code[i].dispatch = op
+		if i+1 == len(code) {
+			break
+		}
+		next := code[i+1].op
+		switch op {
+		case OpGetLoc, OpGetLocChk:
+			if i+2 < len(code) && (next == OpInc || next == OpDec) && code[i+2].a == code[i].a &&
+				(code[i+2].op == OpPutLoc || code[i+2].op == OpPutLocChk) {
+				code[i].dispatch = OpIncLoc
+				if next == OpDec {
+					code[i].dispatch = OpDecLoc
+				}
+				continue
+			}
+			if op == OpGetLocChk {
+				continue
+			}
+			switch next {
+			case OpGetLoc:
+				code[i].dispatch = OpGetLocGetLoc
+			case OpInt:
+				code[i].dispatch = OpGetLocInt
+			case OpConst:
+				code[i].dispatch = OpGetLocConst
+			case OpGetField:
+				code[i].dispatch = OpGetLocField
+			case OpGetField2:
+				code[i].dispatch = OpGetLocField2
+			case OpGetElem:
+				code[i].dispatch = OpGetLocElem
+			}
+		case OpPutLoc:
+			if next == OpGetLoc {
+				code[i].dispatch = OpPutLocGetLoc
+			}
+		case OpUninit:
+			if next == OpPutLoc {
+				code[i].dispatch = OpUninitPutLoc
+			}
+		case OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe:
+			if next == OpJmpFalse || next == OpJmpTrue {
+				code[i].dispatch = op - OpEq + OpEqJmp
+			}
+		}
+	}
 }
 
 func (o Op) String() string {
@@ -236,8 +315,9 @@ func (o Op) String() string {
 	return fmt.Sprintf("op%d", o)
 }
 
-// stack effect for ops with a fixed effect: pops, pushes. -1 = variable.
-var opStack = map[Op][2]int{
+// opStack is the stack effect of the ops with a fixed one (emit3 has the
+// others): pops, pushes.
+var opStack = [OpLast][2]int8{
 	OpNop: {0, 0}, OpPop: {1, 0}, OpDup: {1, 2}, OpDup2: {2, 4}, OpSwap: {2, 2}, OpRot3L: {3, 3}, OpRot3R: {3, 3},
 	OpInsert2: {2, 3}, OpInsert3: {3, 4}, OpInsert4: {4, 5},
 	OpUndef: {0, 1}, OpNull: {0, 1}, OpTrue: {0, 1}, OpFalse: {0, 1}, OpInt: {0, 1}, OpConst: {0, 1},
@@ -277,7 +357,7 @@ func (fc *funcCode) disassemble() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "function %s: params=%d locals=%d cells=%d stack=%d captures=%d\n", fc.name, fc.nparams, fc.nlocals, fc.ncells, fc.maxStack, len(fc.captures))
 	for i, in := range fc.code {
-		fmt.Fprintf(&b, "%4d  %-22s %d %d %d\n", i, in.op, in.a, in.b, in.c)
+		fmt.Fprintf(&b, "%4d  %-22s %d %d %d\n", i, in.dispatch, in.a, in.b, in.c)
 	}
 	for _, f := range fc.funcs {
 		b.WriteString(f.disassemble())

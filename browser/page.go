@@ -24,6 +24,9 @@ type Page struct {
 	ID               string
 	BrowserContextID string
 
+	gl      glAgent                    // its WebGL contexts
+	cookies atomic.Pointer[cookieSite] // its document's (samesite.go), for other goroutines
+
 	nextNavTiming  *navTiming          // for the next document's context (perf_nav.go)
 	nextIsolated   bool                // the next frame document is cross-origin isolated (window_surface.go)
 	nextController *swVersion          // the service worker of the next frame document (frames.go)
@@ -174,6 +177,8 @@ type navRequest struct {
 	emptyFragment bool             // the URL ends with an empty fragment ("#")
 	initiator     *Context         // the document that started the navigation
 	initiatorURL  *url.URL         // its URL when the fetch starts (Sec-Fetch-Site)
+	askedBy       string           // the origin that asked for it, "" for the user (samesite.go)
+	cookies       cookieSite       // which cookies it has
 	nested        bool             // a child frame's navigation (Sec-Fetch-Dest: iframe)
 	frameDest     string           // a frame, object or embed element's navigation (Sec-Fetch-Dest)
 	source        *html.Node       // the link or form submitter that started it
@@ -633,6 +638,14 @@ func (p *Page) navigateAndWait(ctx context.Context, req *navRequest) error {
 // loop) once the response has been received and the new document created, or
 // with an error.
 func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loaderID string, err error)) {
+	p.StartNavigationFrom("", rawURL, referrer, onCommit)
+}
+
+// StartNavigationFrom is StartNavigation on behalf of a page of an origin
+// (WindowOpenEvent.Origin, Context.Origin), whose link opens here say, and
+// not of the user ("" is the user): another site's cookies that are only
+// for its own pages' requests (SameSite) stay out of it.
+func (p *Page) StartNavigationFrom(origin, rawURL, referrer string, onCommit func(loaderID string, err error)) {
 	u, err := p.resolveURL(rawURL)
 	if err != nil {
 		onCommit("", err)
@@ -644,7 +657,7 @@ func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loa
 		ref.source = referrerURL(source)
 	}
 	p.post(func() {
-		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true})
+		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true, askedBy: origin})
 	})
 }
 
@@ -819,6 +832,7 @@ func (p *Page) navigate(req *navRequest) {
 			req.initiatorURL = req.initiator.siteURL()
 			_, req.userActivated = req.initiator.activationState()
 		}
+		req.asked(req.initiator, nil, p.ctx)
 		req.download = req.downloadPolicy(p.b, req.initiator)
 		res, err = p.fetchDocument(req, loaderID)
 	}
@@ -872,6 +886,9 @@ func (p *Page) navigate(req *navRequest) {
 	c.swController = res.controller // serviceworker.go
 	c.swControllerSeen = res.controller
 	p.attachTopContext(c)
+	c.askedBy = req.askedBy
+	c.joinSite(nil, nil)
+	p.cookies.Store(&c.cookies)
 	p.loadType = p.commitHistory(req, c, res.url) // navigation.go
 	p.emit(NavigatedEvent{URL: res.url.String(), LoaderID: loaderID, Context: c, Status: res.status, MimeType: res.contentType})
 	p.emit(LifecycleEvent{Name: "init", LoaderID: loaderID})

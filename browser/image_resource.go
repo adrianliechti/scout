@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"image"
 	"net/url"
 	"weak"
@@ -19,7 +20,9 @@ type imageLoad struct {
 	res  *resourceResponse
 	err  error
 	ok   bool // it is an image
-	w, h int  // its size
+	// tainted: of another origin that doesn't let the document's read it
+	tainted bool
+	w, h    int // its size
 
 	settled bool     // the event loop knows
 	then    []func() // to run then
@@ -43,6 +46,11 @@ func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 	c.imgLoads[preloadKey(u, n)] = weak.Make(l)
 	p.requestStarted()
 	req := c.imgRequest(u, n)
+	origin := c.origin()
+	if req.mode == "cors" {
+		req.cors = &corsState{origin: origin, credentials: !req.noCookie && req.ownCookies == ""}
+		req.onRedirect = c.corsRedirect(&req)
+	}
 	timeout := p.resourceTimeout()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -56,7 +64,9 @@ func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 		}()
 		l.res, l.err = p.doRequest(ctx, req)
 		if l.err == nil && l.res.status != 0 && l.res.status < 400 {
-			l.w, l.h, l.ok = imageSize(l.res.body, l.res.headers.Get("Content-Type"))
+			if l.tainted, l.err = p.readableImage(l.res, req.cors, origin); l.err == nil {
+				l.w, l.h, l.ok = imageSize(l.res.body, l.res.headers.Get("Content-Type"))
+			}
 		}
 		close(l.done)
 		c.post(func() {
@@ -96,4 +106,25 @@ func (l *imageLoad) image(ctx context.Context, u string) image.Image {
 		return nil
 	}
 	return decodePaintImage(u, l.res.body, l.res.headers.Get("Content-Type"))
+}
+
+// readableImage tells whether the response to a request for an image is
+// one that scripts of origin must not read, only show: one of another
+// origin, or that came by way of one. To a request in cors mode (cors is
+// not nil), such a response has to allow it.
+func (p *Page) readableImage(res *resourceResponse, cors *corsState, origin string) (tainted bool, err error) {
+	other := res.workerType == "opaque"
+	if res.workerType == "" {
+		other = responseCrossOrigin(origin, res)
+	}
+	if !other || p.b.corsDisabled() {
+		return false, nil
+	}
+	if cors == nil {
+		return true, nil
+	}
+	if res.workerType != "" {
+		return false, errors.New("an opaque response to a CORS request")
+	}
+	return false, cors.allowed(res.headers, redirectOrigin(res.urlList, origin))
 }

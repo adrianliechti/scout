@@ -1,0 +1,44 @@
+a
+b
+c
+0,0,0,0
+resume without 1282
+end without 1282
+begin no program 1282
+begin no buffer 1282
+resume inactive 1282
+begin strip 1280
+begin 0
+data while active 1282
+sub data while active 1282
+read while active 1282
+base while active 1282
+unbind while active 0
+begin twice 1282
+resume not paused 1282
+use while active 1282
+link while active 1282
+bind while active 1282
+wrong mode 1282
+too many 1282
+fits 0
+one more 1282
+pause 0
+pause twice 1282
+use paused 0
+resume other 1282
+resume 0
+end 0
+read 0
+1,1,1,1,1,1,1,1
+false dFdx(q.x * q.x + q.x * q.y * 3.) / 255. 1 1 5 5 9 | 1 1 5 5 9 | 7 7 11 11 15 | 7 7 11 11 15
+false dFdy(q.y * q.y + q.x * q.y * 3.) / 255. 1 1 7 7 13 | 1 1 7 7 13 | 5 5 11 11 17 | 5 5 11 11 17
+false fwidth(q.x * q.y) / 255. 0 0 2 2 4 | 0 0 2 2 4 | 2 2 4 4 6 | 2 2 4 4 6
+false dFdx(k.x * k.x) / 255. 2 2 6 6 10 | 2 2 6 6 10 | 2 2 6 6 10 | 2 2 6 6 10
+false dFdy(sin(v.x) + v.y * v.y * 5.) / 255. 10 10 10 10 10 | 10 10 10 10 10 | 30 30 30 30 30 | 30 30 30 30 30
+true dFdx(q.x * q.x + q.x * q.y * 3.) / 255. 1 1 5 5 9 | 1 1 5 5 9 | 7 7 11 11 15 | 7 7 11 11 15
+true dFdy(q.y * q.y + q.x * q.y * 3.) / 255. 1 1 7 7 13 | 1 1 7 7 13 | 5 5 11 11 17 | 5 5 11 11 17
+true fwidth(q.x * q.y) / 255. 0 0 2 2 4 | 0 0 2 2 4 | 2 2 4 4 6 | 2 2 4 4 6
+true dFdx(k.x * k.x) / 255. 2 2 6 6 10 | 2 2 6 6 10 | 2 2 6 6 10 | 2 2 6 6 10
+true dFdy(sin(v.x) + v.y * v.y * 5.) / 255. 10 10 10 10 10 | 10 10 10 10 10 | 30 30 30 30 30 | 30 30 30 30 30
+1

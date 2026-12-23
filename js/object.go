@@ -67,6 +67,7 @@ const (
 	// Code Brand Checks proposal): eval compiles its string value
 	// instead of returning it. Blink's TrustedScript is one.
 	objCodeLike
+	objLengthGetter // the length getter of %TypedArray%.prototype
 )
 
 // Object is a JavaScript object.

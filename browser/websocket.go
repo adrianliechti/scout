@@ -194,7 +194,8 @@ func (c *Context) installWebSocket(n *js.Object) {
 			deliver("fail")
 			s.shutdown()
 		} else {
-			go c.page.wsRun(ctx, s, u, protocols, c.origin(), deliver)
+			site := context.WithValue(ctx, cookieRequestKey{}, &cookieRequest{site: &c.cookies})
+			go c.page.wsRun(site, s, u, protocols, c.origin(), deliver)
 		}
 		return js.Int(int64(id)), nil
 	}))

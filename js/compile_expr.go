@@ -44,9 +44,81 @@ func (fs *funcState) emitExprDiscard(e parser.Expr, sc *scope) {
 	case *parser.UpdateExpr:
 		fs.emitUpdate(n, sc, false)
 		return
+	case *parser.SeqExpr:
+		for _, x := range n.List {
+			fs.emitExprDiscard(x, sc)
+		}
+		return
+	case *parser.BinaryExpr:
+		if n.Op == parser.And || n.Op == parser.Or {
+			end := fs.newLabel()
+			fs.emitJumpIf(n.L, sc, n.Op == parser.Or, end)
+			fs.emitExprDiscard(n.R, sc)
+			fs.bind(end)
+			return
+		}
+	case *parser.CondExpr:
+		elseL, end := fs.newLabel(), fs.newLabel()
+		fs.emitJumpIf(n.Test, sc, false, elseL)
+		fs.emitExprDiscard(n.Cons, sc)
+		fs.jump(OpJmp, end, 0)
+		fs.bind(elseL)
+		fs.emitExprDiscard(n.Alt, sc)
+		fs.bind(end)
+		return
+	case *parser.UnaryExpr:
+		if n.Op == parser.Not || n.Op == parser.Void {
+			fs.emitExprDiscard(n.X, sc)
+			return
+		}
+	case *parser.NumberLit, *parser.StringLit, *parser.BoolLit, *parser.NullLit:
+		return
 	}
 	fs.emitExpr(e, sc)
 	fs.op(OpPop)
+}
+
+// emitJumpIf jumps to l if e is truthy (when) or falsy (!when) and goes on
+// after it otherwise, without making e's value where only its truth counts.
+func (fs *funcState) emitJumpIf(e parser.Expr, sc *scope, when bool, l *label) {
+	truth, known := false, false
+	switch n := e.(type) {
+	case *parser.UnaryExpr:
+		if n.Op == parser.Not {
+			fs.emitJumpIf(n.X, sc, !when, l)
+			return
+		}
+	case *parser.BinaryExpr:
+		if n.Op != parser.And && n.Op != parser.Or {
+			break
+		}
+		if short := n.Op == parser.Or; short == when {
+			// the left side alone can decide to jump
+			fs.emitJumpIf(n.L, sc, when, l)
+			fs.emitJumpIf(n.R, sc, when, l)
+		} else {
+			skip := fs.newLabel()
+			fs.emitJumpIf(n.L, sc, short, skip)
+			fs.emitJumpIf(n.R, sc, when, l)
+			fs.bind(skip)
+		}
+		return
+	case *parser.BoolLit:
+		truth, known = n.Value, true
+	case *parser.NumberLit:
+		truth, known = n.Value != 0, true
+	}
+	switch {
+	case !known:
+		fs.emitExpr(e, sc)
+		if when {
+			fs.jump(OpJmpTrue, l, 0)
+		} else {
+			fs.jump(OpJmpFalse, l, 0)
+		}
+	case truth == when:
+		fs.jump(OpJmp, l, 0)
+	}
 }
 
 func (fs *funcState) emitThis(sc *scope) {
@@ -142,10 +214,9 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 	case *parser.AssignExpr:
 		fs.emitAssign(n, sc, true)
 	case *parser.CondExpr:
-		fs.emitExpr(n.Test, sc)
 		elseL := fs.newLabel()
 		end := fs.newLabel()
-		fs.jump(OpJmpFalse, elseL, 0)
+		fs.emitJumpIf(n.Test, sc, false, elseL)
 		fs.emitExprNamed(n.Cons, sc, name)
 		fs.jump(OpJmp, end, 0)
 		fs.bind(elseL)
@@ -875,15 +946,18 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 // member reference helpers: a reference occupies 2 (obj name), 3 (obj key)
 // or 3 (this home key) / (obj sym) stack slots.
 
-// emitMemberRef emits a member reference; set selects the error message
-// for a null or undefined object (assignment rather than read).
+// emitMemberRef emits a member reference. A computed key is converted when
+// the reference is first used: by the store of an assignment (set), after
+// its value, or at once for a reference that is read and stored to.
 func (fs *funcState) emitMemberRef(t *parser.MemberExpr, sc *scope, set bool) {
 	if _, ok := t.Obj.(*parser.SuperExpr); ok {
 		fs.emitThis(sc)
 		fs.emitPseudo("<home>", sc)
 		if t.Computed {
 			fs.emitExpr(t.Prop, sc)
-			fs.op(OpToPropKey)
+			if !set {
+				fs.op(OpToPropKey)
+			}
 		} else {
 			fs.emit(OpConst, fs.constIdx(StringValue(t.Name)), 0)
 		}
@@ -896,11 +970,9 @@ func (fs *funcState) emitMemberRef(t *parser.MemberExpr, sc *scope, set bool) {
 	}
 	if t.Computed {
 		fs.emitExpr(t.Prop, sc)
-		a := int32(0)
-		if set {
-			a = 1
+		if !set {
+			fs.op(OpToPropKeyRef)
 		}
-		fs.emit(OpToPropKeyRef, a, 0)
 	}
 }
 
@@ -1072,16 +1144,14 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 	switch t := n.X.(type) {
 	case *parser.Identifier:
 		fs.emitGetName(t.Name, sc, false)
-		if n.Prefix {
+		if n.Prefix || !needValue {
 			fs.op(op)
 			if needValue {
 				fs.op(OpDup)
 			}
 		} else {
 			fs.op(OpToNumeric)
-			if needValue {
-				fs.op(OpDup)
-			}
+			fs.op(OpDup)
 			fs.op(op)
 		}
 		fs.emitPutName(t.Name, sc)
@@ -1089,21 +1159,16 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 		fs.emitMemberRef(t, sc, false)
 		fs.emitRefDup(t)
 		fs.emitRefGet(t)
-		if n.Prefix {
+		if n.Prefix || !needValue {
 			fs.op(op)
 			fs.emitRefPut(t, needValue)
 		} else {
 			fs.op(OpToNumeric)
-			if needValue {
-				tmp := fs.newReg()
-				fs.emit(OpSetLoc, int32(tmp), 0)
-				fs.op(op)
-				fs.emitRefPut(t, false)
-				fs.emit(OpGetLoc, int32(tmp), 0)
-			} else {
-				fs.op(op)
-				fs.emitRefPut(t, false)
-			}
+			tmp := fs.newReg()
+			fs.emit(OpSetLoc, int32(tmp), 0)
+			fs.op(op)
+			fs.emitRefPut(t, false)
+			fs.emit(OpGetLoc, int32(tmp), 0)
 		}
 	case *parser.CallExpr:
 		fs.emitExpr(t, sc)

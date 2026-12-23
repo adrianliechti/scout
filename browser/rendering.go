@@ -145,6 +145,7 @@ func (c *Context) runFrame() {
 		r.running = r.running[:0]
 	}
 	c.observeLayout()
+	c.endGLFrame() // webgl.go
 	r.ended = time.Now()
 	r.rest = min(r.ended.Sub(start)/2, frameInterval)
 	if r.pending() || c.mouse.text.beyond {

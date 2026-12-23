@@ -49,6 +49,10 @@ type variable struct {
 	// (eval outer variables, module imports); -1 otherwise.
 	cloIdx int
 	tdz    bool
+	// ready: its declaration has been compiled, so what is compiled after
+	// it in the same function (but not in the cases of a switch, which can
+	// be jumped to) runs once the variable has its value.
+	ready bool
 	// isConst: assignment throws TypeError (vkFuncName in sloppy mode is
 	// silently ignored instead).
 	isConst bool

@@ -1,0 +1,157 @@
+fetch-no-cors A: GET N / stored N
+fetch-no-cors B: GET SLNP / stored SLNP
+fetch-no-cors C: GET SLNP / stored SLNP
+fetch-cors A: GET N / stored N
+fetch-cors B: GET SLNP / stored SLNP
+fetch-cors C: GET SLNP / stored SLNP
+fetch-post A: POST N / stored N
+fetch-post B: POST SLNP / stored SLNP
+fetch-post C: POST SLNP / stored SLNP
+xhr A: GET N / stored N
+xhr B: GET SLNP / stored SLNP
+xhr C: GET SLNP / stored SLNP
+image A: GET N / stored N
+image B: GET SLNP / stored SLNP
+image C: GET SLNP / stored SLNP
+image-credentials A: GET N / stored N
+image-credentials B: GET SLNP / stored SLNP
+image-credentials C: GET SLNP / stored SLNP
+script A: GET N / stored N
+script B: GET SLNP / stored SLNP
+script C: GET SLNP / stored SLNP
+module A: GET N / stored N
+module B: GET SLNP / stored SLNP
+module C: GET SLNP / stored SLNP
+style A: GET N / stored N
+style B: GET SLNP / stored SLNP
+style C: GET SLNP / stored SLNP
+background A: GET N / stored N
+background B: GET SLNP / stored SLNP
+background C: GET SLNP / stored SLNP
+preload A: GET N / stored N
+preload B: GET SLNP / stored SLNP
+preload C: GET SLNP / stored SLNP
+video A: GET N / stored N
+video B: GET SLNP / stored SLNP
+video C: GET SLNP / stored SLNP
+beacon A: POST N / stored N
+beacon B: POST SLNP / stored SLNP
+beacon C: POST SLNP / stored SLNP
+eventsource A: GET N / stored N
+eventsource B: GET SLNP / stored SLNP
+eventsource C: GET SLNP / stored SLNP
+websocket A: GET N / stored N
+websocket B: GET SLNP / stored SLNP
+websocket C: GET SLNP / stored SLNP
+iframe A: GET N / stored N
+iframe B: GET SLNP / stored SLNP
+iframe C: GET SLNP / stored SLNP
+iframe-post A: POST N / stored N
+iframe-post B: POST SLNP / stored SLNP
+iframe-post C: POST SLNP / stored SLNP
+worker A: GET N / stored N
+worker B: GET SLNP / stored SLNP
+worker C: GET SLNP / stored SLNP
+link A: GET LNP / stored SLNP
+link B: GET SLNP / stored SLNP
+link C: GET SLNP / stored SLNP
+location A: GET LNP / stored SLNP
+location B: GET SLNP / stored SLNP
+replace A: GET LNP / stored SLNP
+replace B: GET SLNP / stored SLNP
+form-get A: GET LNP / stored SLNP
+form-get B: GET SLNP / stored SLNP
+form-post A: POST NP / stored SLNP
+form-post B: POST SLNP / stored SLNP
+form-post C: POST SLNP / stored SLNP
+form-post-blank A: POST NP / stored SLNP
+form-post-blank B: POST SLNP / stored SLNP
+open A: GET LNP / stored SLNP
+open B: GET SLNP / stored SLNP
+open-noopener A: GET LNP / stored SLNP
+open-noopener B: GET SLNP / stored SLNP
+open-blank A: GET LNP / stored SLNP
+open-blank B: GET SLNP / stored SLNP
+refresh A: GET LNP / stored SLNP
+refresh B: GET SLNP / stored SLNP
+refresh C: GET SLNP / stored SLNP
+download A: GET LNP / stored SLNP
+download B: GET SLNP / stored SLNP
+typed: GET SLNP / stored SLNP
+typed, reload: GET SLNP, GET SLNP / stored SLNP
+link, reload: GET LNP, GET LNP / stored SLNP
+link, script reload: GET LNP, GET SLNP / stored SLNP
+link, pushState, reload: GET LNP, GET SLNP / stored SLNP
+link, replaceState, reload: GET LNP, GET SLNP / stored SLNP
+link, history.go(0): GET LNP, GET SLNP / stored SLNP
+frame in B from A: GET SLNP / stored SLNP
+link, away, back: GET LNP, GET LNP / stored SLNP
+typed, away, back: GET SLNP, GET SLNP / stored SLNP
+post, old cookies: POST N / stored SLNP
+post get, old cookies: GET LNP / stored SLNP
+post, redirected: GET LNP / stored SLNP
+post, redirected with 307: POST NP / stored SLNP
+typed, redirected by A: GET SLNP / stored SLNP
+typed, redirected by B: GET SLNP / stored SLNP
+link, redirected by A: GET SLNP / stored SLNP
+link A, redirected by B: GET LNP / stored SLNP
+image, redirected by A: GET SLNP / stored SLNP
+fetch, redirected by A: GET SLNP / stored SLNP
+fetch, redirected by C: GET SLNP / stored SLNP
+iframe, redirected by A: GET SLNP / stored SLNP
+image in B in A: GET N / stored N
+image in B in B: GET SLNP / stored SLNP
+image in B in C: GET SLNP / stored SLNP
+image in A in B: GET N / stored N
+image in B in A in B: GET N / stored N
+iframe in A in B: GET N, GET N / stored N
+fetch in B in A: GET N / stored N
+fetch same-origin in B in A: GET N / stored N
+worker in B in A: GET N / stored N
+worker script in B in A: GET N / stored N
+worker script in B: GET SLNP / stored SLNP
+shared worker script in B: GET SLNP / stored SLNP
+shared worker script in B in A: GET N / stored N
+shared worker in B: GET SLNP / stored SLNP
+shared worker in B in A: GET N / stored N
+websocket in B in A: GET N / stored N
+link in B in A: GET N / stored N
+blank link in B in A: GET SLNP / stored SLNP
+frame of B sent by A: GET N / stored N
+srcdoc in A: GET N / stored N
+srcdoc in B: GET SLNP / stored SLNP
+about:blank in B: GET SLNP / stored SLNP
+blob page in B: GET SLNP / stored SLNP
+data page in B: GET N / stored N
+sandbox in B: GET N / stored N
+sandboxed iframe in B: GET SLNP / stored SLNP
+sandboxed frame's frame in B: GET N / stored N
+sandboxed popup in B: GET LNP / stored SLNP
+service worker, typed: says ready, GET SLNP / stored SLNP
+service worker, link A: says ready, GET LNP / stored SLNP
+service worker, image of A: says ready, GET N / stored N
+service worker, iframe of A: says ready, GET N / stored N
+service worker script: GET SLNP / stored SLNP
+document.cookie in B: says strict=1; lax=1; none=1; plain=1 / stored -
+document.cookie in B from A: says strict=1; lax=1; none=1; plain=1 / stored -
+document.cookie in B in A: says none=1 / stored -
+document.cookie in B in B: says strict=1; lax=1; none=1; plain=1 / stored -
+document.cookie in B in A in B: says none=1 / stored -
+document.cookie set in B: says  / stored SLNP
+document.cookie set in B from A: says  / stored SLNP
+document.cookie set in B in A: says  / stored N
+document.cookie set in B in A in B: says  / stored N
+cookieStore in B in A: says none=1 / stored -
+cookieStore in B: says strict=1; lax=1; none=1; plain=1 / stored -
+cookieStore set in B in A: says  / stored N
+order of changed cookies: says strict=1; none=1; plain=1; lax=2 / stored -
+login that posts back from A: POST NP, GET LNP / stored SLNP
+top link in B in A, clicked: GET SLNP / stored SLNP
+top post in B in A, clicked: POST SLNP / stored SLNP
+link D: GET LNP / stored SLNP
+form-post D: POST NP / stored SLNP
+image D: GET N / stored N
+iframe D: GET N / stored N
+image in B in D: GET N / stored N
+websocket D: GET N / stored N
+image, redirected by D: GET SLNP / stored SLNP

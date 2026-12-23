@@ -260,18 +260,30 @@ func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
 	}
 	o := c.origin()
 	r.headers.Set("Origin", o)
-	if o != urlOrigin(r.url) {
-		r.noCookie = !strings.EqualFold(strings.TrimSpace(crossorigin), "use-credentials")
+	if !withCredentials(crossorigin) {
+		r.sameOriginCookies(o)
 	}
 }
 
 // preloadKey keys a speculative image download: its URL, and whether it
-// is a CORS request, which a later request must match to adopt it.
+// is a CORS request, and with cookies, which a later request must match to
+// adopt it.
 func preloadKey(u *url.URL, n *html.Node) string {
-	if n != nil && hasAttr(n, "crossorigin") {
-		return u.String() + "\x00cors"
+	if n != nil {
+		if v, ok := getAttr(n, "crossorigin"); ok {
+			if withCredentials(v) {
+				return u.String() + "\x00use-credentials"
+			}
+			return u.String() + "\x00anonymous"
+		}
 	}
 	return u.String()
+}
+
+// withCredentials tells whether a crossorigin attribute's value asks for
+// cookies to go to other origins.
+func withCredentials(crossorigin string) bool {
+	return strings.EqualFold(strings.TrimSpace(crossorigin), "use-credentials")
 }
 
 // resourceTimeout is how long a subresource download may take.

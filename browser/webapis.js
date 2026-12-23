@@ -1195,8 +1195,7 @@
           attrs += '; Expires=' + new Date(expires).toUTCString();
         }
         attrs += '; SameSite=' + sameSite[0].toUpperCase() + sameSite.slice(1);
-        // http://127.0.0.1 is a secure context: keep the cookie readable there.
-        if (secureTransport()) attrs += '; Secure';
+        if (secureTransport() || loopback()) attrs += '; Secure';
         if (expires !== null && expires <= Date.now()) {
           cookieMeta.delete(name);
         } else {
@@ -1218,7 +1217,7 @@
         const path = o.path === undefined || o.path === null ? (meta.path || '/') : String(o.path);
         const domain = o.domain === undefined || o.domain === null ? null : String(o.domain);
         if (/[\x00-\x08\x0a-\x1f\x7f;]/.test(path) || (domain && /[\x00-\x08\x0a-\x1f\x7f;]/.test(domain))) throw new TypeError('Invalid cookie attribute.');
-        document.cookie = name + '=; Path=' + path + (domain ? '; Domain=' + domain : '') + '; Max-Age=0' + (secureTransport() ? '; Secure' : '');
+        document.cookie = name + '=; Path=' + path + (domain ? '; Domain=' + domain : '') + '; Max-Age=0' + (secureTransport() || loopback() ? '; Secure' : '');
         if (!readCookies().has(name)) cookieMeta.delete(name);
         return Promise.resolve();
       } catch (e) {
@@ -1234,11 +1233,8 @@
       configurable: true, enumerable: cookieDesc.enumerable,
       get: cookieDesc.get,
       set(v) {
-        let s = String(v);
+        const s = String(v);
         if (this !== document) return cookieDesc.set.call(this, s);
-        // A loopback http origin is a secure context: a Secure cookie set
-        // there must stay readable.
-        if (!secureTransport() && loopback()) s = s.replace(/;\s*secure\s*(?=;|$)/ig, '');
         const before = readCookies();
         cookieDesc.set.call(this, s);
         const after = readCookies();

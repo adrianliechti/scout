@@ -71,7 +71,7 @@ func TestCookieRules(t *testing.T) {
 		}
 	}
 	// s and d have the default path /a/b, longer than __Host-a's.
-	if got, want := j.header(sec, false), "s=1; d=1; __Host-a=1"; got != want {
+	if got, want := j.header(sec, false, sameSite), "s=1; d=1; __Host-a=1"; got != want {
 		t.Errorf("document.cookie = %q, want %q", got, want)
 	}
 	if got, want := j.CookieHeader(plain), "h=1; d=1"; got != want {

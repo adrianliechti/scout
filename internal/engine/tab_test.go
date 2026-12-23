@@ -76,7 +76,7 @@ func (v *testView) poke() {
 }
 
 func (v *testView) ShowHover(cursor, link string)           {}
-func (v *testView) OpenTab(url string)                      {}
+func (v *testView) OpenTab(url, origin string)              {}
 func (v *testView) ShowContextMenu(m ContextMenu)           {}
 func (v *testView) SetClipboard(item browser.ClipboardItem) {}
 

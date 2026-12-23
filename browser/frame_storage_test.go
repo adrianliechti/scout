@@ -1,0 +1,57 @@
+package browser
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// TestFrameStorage: which documents share localStorage and sessionStorage,
+// and their events, as recorded in Chrome (with storage partitioning).
+func TestFrameStorage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<body>x<script>onmessage = (e) => { let v; try { v = String(eval(e.data)); } catch (x) { v = x.name + ': ' + x.message; } e.source.postMessage(v, '*'); }</script>`))
+	}))
+	t.Cleanup(srv.Close)
+	other := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	b := New(Options{})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	visit := func(u string) {
+		if err := p.Navigate(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visit(other)
+	eval(t, p, `localStorage.a = 'own'; sessionStorage.a = 'own'`)
+	visit(srv.URL)
+	got := evalAsync(t, p, `const B = '`+other+`', out = []; localStorage.a = 'top'; sessionStorage.a = 'top';
+const add = (o) => new Promise((r) => { const f = document.createElement('iframe'); f.onload = () => r(f); for (const k in o) f.setAttribute(k, o[k]); document.body.append(f); });
+const ask = (f, code) => new Promise((r) => { onmessage = (e) => r(e.data); f.contentWindow.postMessage(code, '*'); });
+const read = "localStorage.a + '/' + sessionStorage.a";
+const blank = await add({}); out.push('blank ' + blank.contentWindow.eval(read));
+const doc = await add({ srcdoc: 'x' }); out.push('srcdoc ' + doc.contentWindow.eval(read));
+const same = await add({ src: '/' }); out.push('same ' + await ask(same, read));
+const other = await add({ src: B }); out.push('other ' + await ask(other, read)); out.push('other sets ' + await ask(other, "localStorage.a = 'in'; sessionStorage.a = 'in'; " + read));
+const box = await add({ src: '/', sandbox: 'allow-scripts' }); out.push(await ask(box, 'localStorage.a')); out.push(await ask(box, 'sessionStorage.a'));
+const data = await add({ src: 'data:text/html,<script>onmessage=(e)=>{let v;try{v=String(eval(e.data))}catch(x){v=x.name+": "+x.message}e.source.postMessage(v,"*")}</' + 'script>' }); out.push(await ask(data, 'localStorage.a'));
+const n = []; for (const f of [same, blank]) f.contentWindow.addEventListener('storage', (e) => n.push(e.newValue)); await ask(other, 'window.onstorage = (e) => { window.got = e.newValue; }; 1');
+localStorage.b = '1'; await new Promise((r) => setTimeout(r, 100)); out.push('events ' + n + ' other ' + await ask(other, 'window.got')); out.join('\n')`)
+	if want := `blank top/top
+srcdoc top/top
+same top/top
+other undefined/undefined
+other sets in/in
+SecurityError: Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.
+SecurityError: Failed to read the 'sessionStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.
+SecurityError: Failed to read the 'localStorage' property from 'Window': Storage is disabled inside 'data:' URLs.
+events 1,1 other undefined`; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	visit(other)
+	if s := eval(t, p, `localStorage.a + '/' + sessionStorage.a`); s != "own/own" {
+		t.Errorf("the other site itself has %s", s)
+	}
+}
