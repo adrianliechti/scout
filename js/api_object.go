@@ -23,7 +23,7 @@ func (o *Object) Get(name string) (Value, error) {
 
 // GetAtom returns o[key].
 func (o *Object) GetAtom(key Atom) (v Value, err error) {
-	if o.exotic == nil && !o.shape.dict {
+	if o.exotic == nil {
 		if i := o.shape.find(key); i >= 0 && o.shape.entries[i].flags&propAccessor == 0 && o.slots[i].k != kindLazy {
 			return o.slots[i], nil
 		}
@@ -561,6 +561,7 @@ func (o *Object) SetEnumerable(want func(key string, v Value, enumerable bool) b
 		return
 	}
 	if o.shape.dict {
+		o.dictChanged()
 		for i := range flags {
 			o.shape.entries[i].flags = flags[i]
 		}
@@ -653,10 +654,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 		entries[i] = shapeEntry{old.entries[it.idx].key, it.flags}
 		slots[i] = o.slots[it.idx]
 	}
-	s := old
-	if !s.dict {
-		s = &Shape{rt: r, dict: true, hasIndex: old.hasIndex}
-	}
+	s := &Shape{rt: r, dict: true, hasIndex: old.hasIndex}
 	s.entries = entries
 	s.index = nil // find builds it when needed
 	o.shape = s
@@ -772,9 +770,11 @@ func (o *Object) SortOwn(rank func(key string) int) {
 		for i, j := range perm {
 			entries[i] = old.entries[j]
 		}
-		old.entries = entries
-		if old.index != nil {
-			old.buildIndex()
+		o.dictChanged()
+		s := o.shape
+		s.entries = entries
+		if s.index != nil {
+			s.buildIndex()
 		}
 	} else {
 		s := r.rootShape

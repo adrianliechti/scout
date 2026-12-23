@@ -1,0 +1,963 @@
+//go:build (amd64 || arm64) && (linux || darwin || windows)
+
+package js
+
+import (
+	"math"
+
+	"github.com/adrianliechti/scout/js/internal/masm"
+)
+
+// A place says where the value of an entry of the operand stack is.
+type place uint8
+
+const (
+	inStack  place = iota // in its slot of the frame's operand stack
+	inLocal               // in register idx of the frame (a copy not made yet)
+	isConst               // it is val
+	isShared              // at the address at, of a constant
+	inFloat               // a number, in floating-point register reg
+	inInt                 // a number, the int32 in general register reg
+	inBool                // a boolean, 0 or 1 in general register reg
+	inMemory              // idx bytes from the address in general register reg
+	inThis                // it is the this of the function
+)
+
+// An entry is what the compiler knows of a value on the operand stack.
+type entry struct {
+	how place
+	num bool // it is a number
+	reg uint8
+	idx int32
+	val Value
+	at  uintptr
+}
+
+const noReg = -1
+
+// A local is what the compiler knows of a register of the frame. Its value
+// is always in memory too.
+type local struct {
+	num  bool // it is a number
+	set  bool // it is initialized
+	freg int8 // the floating-point register that also has it, or noReg
+}
+
+// compiler compiles a function to machine code, in one pass over its
+// instructions.
+type jitCompiler struct {
+	a      *masm.Asm
+	fc     *funcCode
+	seen   []uint8
+	leader []bool // something jumps here
+	depth  []int32
+	labels []masm.Label // of the leaders
+	entry  []masm.Label // where the code is entered from outside, or -1
+
+	stack  []entry
+	locals []local
+	pinF   uint32 // the registers that the instruction uses
+	pinP   uint32
+	pc     int
+
+	// resumes says that stepOp may perform the instruction before this one.
+	resumes bool
+	later   []func() // code out of the way
+	interp  masm.Label
+	ret     masm.Label
+}
+
+// jitCompile compiles fr's function. It reports whether there is compiled
+// code then.
+func (r *Runtime) jitCompile(fr *frame) bool {
+	fc := fr.code
+	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
+		return false
+	}
+	if n := fc.jitTries.Load(); n < 0 || n > jitRetries {
+		return false
+	}
+	fc.jitTries.Add(1)
+	fr.inst.news = false
+	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: fr.inst.seen}
+	if !c.analyze() {
+		fc.jitTries.Store(-1)
+		return false
+	}
+	c.compile()
+	code, err := c.a.Finish()
+	if err != nil {
+		fc.jitTries.Store(-1)
+		return false
+	}
+	base, mem := jitAlloc(code)
+	if base == 0 {
+		return false
+	}
+	jc := &jitCode{base: base, size: len(code), mem: mem, entry: make([]int32, len(fc.code)), older: fc.jit.Load()}
+	for pc, l := range c.entry {
+		jc.entry[pc] = -1
+		if l >= 0 {
+			jc.entry[pc] = int32(c.a.Offset(l))
+		}
+	}
+	jc.freeWith(fc)
+	fc.jit.Store(jc)
+	if !fc.isGen && !fc.isAsync {
+		fc.jitAt.Store(base + uintptr(jc.entry[0]))
+	}
+	return true
+}
+
+// jumps returns whether an instruction jumps to in.a and in.b, and whether
+// the next one follows it.
+func jumps(in *instr) (a, b, next bool) {
+	switch in.op {
+	case OpJmp:
+		return true, false, false
+	case OpGosub: // (a finally block comes back by OpRet)
+		return true, false, true
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume:
+		return true, false, true
+	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpIterResult, OpAsyncIterClose, OpYieldStar:
+		return false, true, true
+	case OpYieldStarResult:
+		return true, true, true
+	case OpReturn, OpReturnUndef, OpDerivedReturn, OpThrow, OpThrowError, OpThrowConst, OpRet:
+		return false, false, false
+	}
+	return false, false, true
+}
+
+// stackEffect returns how many values in takes and leaves when the next
+// instruction follows, and the height it leaves for in.a and in.b.
+func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
+	n := in.a
+	switch in.op {
+	case OpDefPrivate:
+		if n == 1 {
+			return 2, sp - 1, 0, 0
+		}
+		return 3, sp - 2, 0, 0
+	case OpCopyDataProps:
+		return n + 2, sp - n - 1, 0, 0
+	case OpArray:
+		return n, sp - n + 1, 0, 0
+	case OpObjectLit:
+		return n, sp - n + 1, 0, 0
+	case OpClass:
+		if in.b&1 != 0 {
+			return 1, sp + 1, 0, 0
+		}
+		return 0, sp + 2, 0, 0
+	case OpCall, OpSuperCall, OpEval:
+		return n + 2, sp - n - 1, 0, 0
+	case OpNew:
+		return n + 1, sp - n, 0, 0
+	case OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep:
+		return 1, sp - 1, sp, 0
+	case OpJmpNullish:
+		return in.b + 1, sp, sp - in.b - 1, 0
+	case OpTry:
+		return 0, sp, sp + 1, 0
+	case OpWithGet, OpWithDelete:
+		return 1, sp - 1, 0, sp
+	case OpWithGetRef:
+		return 1, sp - 1, 0, sp + 1
+	case OpWithPut:
+		return 2, sp - 1, 0, sp - 2
+	case OpForInNext, OpIterNext:
+		return 0, sp + 1, 0, sp
+	case OpIterResult:
+		return 1, sp, 0, sp - 1
+	case OpAsyncIterClose:
+		return 0, sp + 1, 0, sp
+	case OpDispose:
+		return in.b, sp - in.b, 0, 0
+	case OpDisposeAsync:
+		return in.b, sp - in.b + 1, 0, 0
+	}
+	e := opStack[in.op]
+	h := sp - int32(e[0]) + int32(e[1])
+	return int32(e[0]), h, h, h
+}
+
+// analyze finds the leaders and the height of the operand stack at every
+// instruction. It reports whether the function can be compiled.
+func (c *jitCompiler) analyze() bool {
+	code := c.fc.code
+	n := len(code)
+	c.leader = make([]bool, n)
+	c.depth = make([]int32, n)
+	for i := range c.depth {
+		c.depth[i] = -1
+	}
+	ok := true
+	todo := []int32{0}
+	reach := func(pc, sp int32, jump bool) {
+		if int(pc) >= n || sp < 0 || int(sp) > c.fc.maxStack || c.depth[pc] >= 0 && c.depth[pc] != sp {
+			ok = false
+			return
+		}
+		c.leader[pc] = c.leader[pc] || jump
+		if c.depth[pc] < 0 {
+			c.depth[pc] = sp
+			todo = append(todo, pc)
+		}
+	}
+	c.depth[0], c.leader[0] = 0, true
+	for len(todo) > 0 && ok {
+		pc := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		in := &code[pc]
+		a, b, next := jumps(in)
+		pop, sn, sa, sb := stackEffect(in, c.depth[pc])
+		if c.depth[pc] < pop {
+			return false
+		}
+		if a {
+			reach(in.a, sa, true)
+		}
+		if b {
+			reach(in.b, sb, true)
+		}
+		if next {
+			reach(pc+1, sn, in.op == OpGosub)
+		}
+		switch in.op {
+		case OpJmpFalseKeep, OpJmpTrueKeep:
+			if to, keep := c.thread(in.a, in.op == OpJmpTrueKeep); !keep {
+				reach(to, sa-1, true)
+			}
+		}
+	}
+	return ok
+}
+
+// thread follows a jump to pc with a value on the stack that is true or not
+// (truth), to where the code goes on for that value. keep says that the
+// value is on the stack there.
+func (c *jitCompiler) thread(pc int32, truth bool) (to int32, keep bool) {
+	for range 16 {
+		switch in := &c.fc.code[pc]; in.op {
+		case OpJmpFalse, OpJmpTrue:
+			if truth == (in.op == OpJmpTrue) {
+				return in.a, false
+			}
+			return pc + 1, false
+		case OpJmpFalseKeep, OpJmpTrueKeep:
+			if truth != (in.op == OpJmpTrueKeep) {
+				return pc + 1, false
+			}
+			pc = in.a
+		default:
+			return pc, true
+		}
+	}
+	return pc, true
+}
+
+const (
+	jT0, jT1, jT2, jT3 = masm.T0, masm.T1, masm.T2, masm.T3
+	jF0, jF1           = masm.F0, masm.F1
+	jState             = masm.State
+	jFrame             = masm.Frame
+	jBase              = masm.Base
+	jCaches            = masm.Caches
+)
+
+func (c *jitCompiler) localOff(i int32) int32 { return i * valSize }
+func (c *jitCompiler) slotOff(i int) int32    { return int32(c.fc.nlocals+i) * valSize }
+
+func (c *jitCompiler) compile() {
+	a, code := c.a, c.fc.code
+	n := len(code)
+	c.labels = make([]masm.Label, n)
+	c.entry = make([]masm.Label, n)
+	c.locals = make([]local, c.fc.nlocals)
+	c.interp, c.ret = a.NewLabel(), a.NewLabel()
+	for pc := range code {
+		c.entry[pc], c.labels[pc] = -1, -1
+		if c.leader[pc] {
+			c.labels[pc] = a.NewLabel()
+			c.entry[pc] = c.labels[pc]
+		}
+	}
+	flows := false // the code before goes on here
+	for c.pc = 0; c.pc < n; {
+		pc := c.pc
+		if c.depth[pc] < 0 {
+			flows = false
+			c.pc++
+			continue
+		}
+		if c.leader[pc] {
+			if flows {
+				c.flush()
+			}
+			a.Bind(c.labels[pc])
+			c.stack = c.stack[:0]
+			for range c.depth[pc] {
+				c.stack = append(c.stack, entry{})
+			}
+			for i := range c.locals {
+				c.locals[i] = local{freg: noReg}
+			}
+		} else if c.resumes {
+			c.resume(pc)
+		}
+		c.resumes, c.pinF, c.pinP = false, 0, 0
+		c.pc++
+		flows = c.instr(pc, &code[pc])
+		if flows && c.pc < n && c.depth[c.pc] != int32(len(c.stack)) {
+			panic("js: the compiler lost track of the operand stack at " + code[pc].op.String())
+		}
+	}
+	c.emitLater()
+	a.Bind(c.interp)
+	a.St32Imm(jState, offJitReason, exitInterp)
+	a.Leave(offJitLR)
+	c.genReturn()
+}
+
+// emitLater emits the code of outOfLine.
+func (c *jitCompiler) emitLater() {
+	for len(c.later) > 0 {
+		l := c.later
+		c.later = nil
+		for _, f := range l {
+			f()
+		}
+	}
+}
+
+// outOfLine has f emit code later, behind the function's, with what the
+// compiler knows of the locals now.
+func (c *jitCompiler) outOfLine(f func()) {
+	locals := append([]local(nil), c.locals...)
+	c.later = append(c.later, func() {
+		now := c.locals
+		c.locals = locals
+		f()
+		c.locals = now
+	})
+}
+
+// resume makes an entry at pc for after stepOp has performed the
+// instruction before: all values are in memory. It checks what the code
+// from pc on expects of them, and loads the registers.
+func (c *jitCompiler) resume(pc int) {
+	a := c.a
+	here, from := a.NewLabel(), a.NewLabel()
+	a.Bind(here)
+	c.entry[pc] = from
+	stack := append([]entry(nil), c.stack...)
+	c.outOfLine(func() {
+		a.Bind(from)
+		for i, l := range c.locals {
+			off := c.localOff(int32(i))
+			if l.num {
+				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindNumber), c.interp)
+			}
+			if l.freg >= 0 {
+				a.LdF(masm.F(l.freg), jBase, off+offN)
+			}
+		}
+		for i, e := range stack {
+			off := c.slotOff(i)
+			if e.num && e.how != isConst && e.how != inLocal {
+				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindNumber), c.interp)
+			}
+			switch e.how {
+			case inFloat:
+				a.LdF(masm.F(e.reg), jBase, off+offN)
+			case inInt:
+				// (it may be another number than an int32: a bit operation of
+				// BigInts is not a number at all, though)
+				r := masm.R(e.reg)
+				a.LdF(jF0, jBase, off+offN)
+				a.TruncF(r, jF0, c.interp)
+				a.Mov32(r, r)
+			case inBool:
+				a.BrMem8Imm(masm.NE, jBase, off+offK, int32(KindBool), c.interp)
+				a.LdF(jF0, jBase, off+offN)
+				a.TruncF(masm.R(e.reg), jF0, c.interp)
+			case inMemory:
+				a.AddImm(masm.R(e.reg), jBase, off-e.idx)
+			}
+		}
+		a.Jmp(here)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// registers
+
+func (c *jitCompiler) allocF() masm.F {
+	used := c.pinF
+	for _, e := range c.stack {
+		if e.how == inFloat {
+			used |= 1 << e.reg
+		}
+	}
+	cached := uint32(0)
+	for _, l := range c.locals {
+		if l.freg >= 0 {
+			cached |= 1 << l.freg
+		}
+	}
+	pick := noReg
+	for i := range masm.NumF {
+		f := uint32(1) << masm.FP(i)
+		if used&f != 0 {
+			continue
+		}
+		if cached&f == 0 {
+			pick = int(masm.FP(i))
+			break
+		}
+		if pick < 0 {
+			pick = int(masm.FP(i))
+		}
+	}
+	if pick < 0 { // all are on the stack: free the one that is deepest
+		for i := range c.stack {
+			if e := &c.stack[i]; e.how == inFloat && c.pinF&(1<<e.reg) == 0 {
+				pick = int(e.reg)
+				break
+			}
+		}
+		for i := range c.stack {
+			if e := &c.stack[i]; e.how == inFloat && int(e.reg) == pick {
+				c.spill(i)
+			}
+		}
+	}
+	for i := range c.locals {
+		if int(c.locals[i].freg) == pick {
+			c.locals[i].freg = noReg
+		}
+	}
+	c.pinF |= 1 << pick
+	return masm.F(pick)
+}
+
+// reserve makes sure that p general and f floating-point registers can be
+// allocated without spilling anything: what a slowPath has would get lost.
+func (c *jitCompiler) reserve(p, f int) {
+	for {
+		usedP, usedF, np, nf := uint32(0), uint32(0), 0, 0
+		for i := range c.stack {
+			if e := &c.stack[i]; e.how == inFloat {
+				if usedF&(1<<e.reg) == 0 {
+					nf++
+				}
+				usedF |= 1 << e.reg
+			} else if e.usesP() {
+				if usedP&(1<<e.reg) == 0 {
+					np++
+				}
+				usedP |= 1 << e.reg
+			}
+		}
+		full := func(e *entry) bool { return false }
+		switch {
+		case np+p > masm.NumP:
+			full = (*entry).usesP
+		case nf+f > masm.NumF:
+			full = func(e *entry) bool { return e.how == inFloat }
+		default:
+			return
+		}
+		for i := range c.stack {
+			if full(&c.stack[i]) {
+				c.spill(i)
+				break
+			}
+		}
+	}
+}
+
+func (e *entry) usesP() bool { return e.how == inInt || e.how == inBool || e.how == inMemory }
+
+func (c *jitCompiler) allocP() masm.R {
+	used := c.pinP
+	for i := range c.stack {
+		if e := &c.stack[i]; e.usesP() {
+			used |= 1 << e.reg
+		}
+	}
+	pick := noReg
+	for i := range masm.NumP {
+		if used&(1<<masm.P(i)) == 0 {
+			pick = int(masm.P(i))
+			break
+		}
+	}
+	if pick < 0 {
+		for i := range c.stack {
+			if e := &c.stack[i]; e.usesP() && c.pinP&(1<<e.reg) == 0 {
+				pick = int(e.reg)
+				break
+			}
+		}
+		if pick < 0 {
+			panic("js: the compiler is out of registers")
+		}
+		for i := range c.stack {
+			if e := &c.stack[i]; e.usesP() && int(e.reg) == pick {
+				c.spill(i)
+			}
+		}
+	}
+	c.pinP |= 1 << pick
+	return masm.R(pick)
+}
+
+// ---------------------------------------------------------------------------
+// the operand stack
+
+func (c *jitCompiler) push(e entry) { c.stack = append(c.stack, e) }
+
+// pop takes the top entry. Its register stays the instruction's.
+func (c *jitCompiler) pop() entry {
+	n := len(c.stack) - 1
+	e := c.stack[n]
+	c.stack = c.stack[:n]
+	if e.how == inStack {
+		// (from here on it is a value in memory, wherever)
+		e.idx = c.slotOff(n)
+	}
+	c.pin(e)
+	return e
+}
+
+func (c *jitCompiler) pin(e entry) {
+	if e.how == inFloat {
+		c.pinF |= 1 << e.reg
+	} else if e.usesP() {
+		c.pinP |= 1 << e.reg
+	}
+}
+
+func (c *jitCompiler) pushF(f masm.F) { c.push(entry{how: inFloat, num: true, reg: uint8(f)}) }
+func (c *jitCompiler) pushConst(v Value) {
+	c.push(entry{how: isConst, num: v.k == KindNumber, val: v})
+}
+
+// spill stores entry i to its slot.
+func (c *jitCompiler) spill(i int) {
+	if e := &c.stack[i]; e.how != inStack {
+		c.store(jBase, c.slotOff(i), *e, false)
+		*e = entry{num: e.num}
+	}
+}
+
+// settle stores the entries that are elsewhere in memory, which is about to
+// change, except for the top n.
+func (c *jitCompiler) settle(n int) {
+	for i := range c.stack[:len(c.stack)-n] {
+		if c.stack[i].how == inMemory {
+			c.spill(i)
+		}
+	}
+}
+
+// flush stores all entries to their slots.
+func (c *jitCompiler) flush() {
+	c.flushEntries(c.stack)
+	for i := range c.stack {
+		c.stack[i] = entry{num: c.stack[i].num}
+	}
+}
+
+// flushEntries emits the code that stores the entries of a stack. It uses
+// T0, T1 and F0 (and T2 and T3).
+func (c *jitCompiler) flushEntries(st []entry) {
+	n := 0
+	for _, e := range st {
+		if e.how != inStack {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	a := c.a
+	st = append([]entry(nil), st...)
+	slow, done := a.NewLabel(), a.NewLabel()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+	each := func(b barrierMode) {
+		for i, e := range st {
+			if e.how != inStack {
+				c.storeMode(jBase, c.slotOff(i), e, false, b)
+			}
+		}
+	}
+	each(barrierOff)
+	a.Bind(done)
+	c.outOfLine(func() {
+		a.Bind(slow)
+		each(barrierOn)
+		a.Jmp(done)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// loads and stores
+
+type barrierMode uint8
+
+const (
+	barrierCheck barrierMode = iota
+	barrierOff               // the collector is known not to mark
+	barrierOn                // it is known to
+)
+
+// address returns where e is in memory, if it is.
+func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
+	switch e.how {
+	case inStack:
+		return jBase, e.idx
+	case inLocal:
+		return jBase, c.localOff(e.idx)
+	case inThis:
+		return jFrame, offFrameThis
+	case inMemory:
+		return masm.R(e.reg), e.idx
+	case isShared:
+		c.a.MovImm(scratch, uint64(e.at))
+		return scratch, 0
+	}
+	panic("js: the value is not in memory")
+}
+
+func (e *entry) inMem() bool {
+	return e.how == inStack || e.how == inLocal || e.how == inMemory || e.how == isShared || e.how == inThis
+}
+
+// store stores e at base+off, where there is a number already if num.
+func (c *jitCompiler) store(base masm.R, off int32, e entry, num bool) {
+	c.storeMode(base, off, e, num, barrierCheck)
+}
+
+func (c *jitCompiler) storeMode(base masm.R, off int32, e entry, num bool, b barrierMode) {
+	a := c.a
+	kind := KindNumber
+	switch {
+	case e.how == isConst:
+		kind = e.val.k
+		if bits := math.Float64bits(e.val.n); int64(bits) == int64(int32(bits)) {
+			a.St64Imm(base, off+offN, int32(bits))
+		} else {
+			a.MovImm(jT1, bits)
+			a.St64(base, off+offN, jT1)
+		}
+	case e.how == inFloat:
+		a.StF(base, off+offN, masm.F(e.reg))
+	case e.how == inInt:
+		a.CvtF32(jF0, masm.R(e.reg))
+		a.StF(base, off+offN, jF0)
+	case e.how == inBool:
+		kind = KindBool
+		a.CvtF32(jF0, masm.R(e.reg))
+		a.StF(base, off+offN, jF0)
+	case e.num:
+		if e.how == inLocal {
+			if f := c.locals[e.idx].freg; f >= 0 {
+				a.StF(base, off+offN, masm.F(f))
+				break
+			}
+		}
+		b, o := c.address(e, jT0)
+		a.LdF(jF0, b, o+offN)
+		a.StF(base, off+offN, jF0)
+	default:
+		sb, so := c.address(e, jT0)
+		a.Ld64(jT1, sb, so+offK)
+		a.LdF(jF0, sb, so+offN)
+		a.Ld64(jT0, sb, so+offP)
+		a.St64(base, off+offK, jT1)
+		a.StF(base, off+offN, jF0)
+		c.storePointer(base, off+offP, true, b)
+		return
+	}
+	if num && kind == KindNumber {
+		return
+	}
+	a.St64Imm(base, off+offK, int32(kind))
+	if !num {
+		c.storePointer(base, off+offP, false, b)
+	}
+}
+
+// storePointer stores the pointer in T0, or nil, at base+off.
+func (c *jitCompiler) storePointer(base masm.R, off int32, value bool, b barrierMode) {
+	a := c.a
+	shade := func() {
+		a.AddImm(jT3, base, off)
+		if value {
+			a.Mov(jT2, jT0)
+		} else {
+			a.MovImm(jT2, 0)
+		}
+		a.CallAbs(jitStubs.shadeF)
+	}
+	switch b {
+	case barrierCheck:
+		slow, do := a.NewLabel(), a.NewLabel()
+		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+		a.Bind(do)
+		defer func() {
+			c.outOfLine(func() {
+				a.Bind(slow)
+				shade()
+				a.Jmp(do)
+			})
+		}()
+	case barrierOn:
+		shade()
+	}
+	if value {
+		a.St64(base, off, jT0)
+	} else {
+		a.St64Imm(base, off, 0)
+	}
+}
+
+// float returns a register that has the number e. If e may be something
+// else it checks that, for slow.
+func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
+	a := c.a
+	switch e.how {
+	case inFloat:
+		return masm.F(e.reg)
+	case inInt:
+		f := c.allocF()
+		a.CvtF32(f, masm.R(e.reg))
+		return f
+	case isConst:
+		if e.num {
+			f := c.allocF()
+			a.MovFImm(f, e.val.n)
+			return f
+		}
+	case inBool:
+	default:
+		if e.how == inLocal {
+			if f := c.locals[e.idx].freg; f >= 0 {
+				c.pinF |= 1 << f
+				return masm.F(f)
+			}
+		}
+		b, o := c.address(e, jT0)
+		if !e.num && !(e.how == inLocal && c.locals[e.idx].num) {
+			a.BrMem8Imm(masm.NE, b, o+offK, int32(KindNumber), slow.label())
+		}
+		f := c.allocF()
+		a.LdF(f, b, o+offN)
+		if e.how == inLocal && (slow == nil || !slow.generic) {
+			c.locals[e.idx].num = true
+			c.locals[e.idx].freg = int8(f)
+		}
+		return f
+	}
+	// not a number
+	a.Jmp(slow.label())
+	return c.allocF()
+}
+
+// isNumber says that e is known to be a number.
+func (c *jitCompiler) isNumber(e entry) bool {
+	return e.num || e.how == inLocal && c.locals[e.idx].num
+}
+
+// int32Of returns a register with the number e as an int32 (ToInt32), which
+// may be scratch.
+func (c *jitCompiler) int32Of(e entry, scratch masm.R, slow *slowPath) masm.R {
+	switch {
+	case e.how == inInt:
+		return masm.R(e.reg)
+	case e.how == isConst && e.num:
+		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.n))))
+		return scratch
+	}
+	c.a.TruncF(scratch, c.float(e, slow), slow.label())
+	c.a.Mov32(scratch, scratch)
+	return scratch
+}
+
+// object puts the object e into d; if it is none that is for slow.
+func (c *jitCompiler) object(d masm.R, e entry, slow *slowPath) {
+	if !e.inMem() || e.num {
+		c.a.Jmp(slow.label())
+		return
+	}
+	b, o := c.address(e, d)
+	c.a.BrMem8Imm(masm.NE, b, o+offK, int32(KindObject), slow.label())
+	c.a.Ld64(d, b, o+offP)
+}
+
+// load puts e into T0 (its pointer), T1 and T2.
+func (c *jitCompiler) load(e entry) {
+	a := c.a
+	kind := KindNumber
+	switch e.how {
+	case isConst:
+		kind = e.val.k
+		a.MovImm(jT1, math.Float64bits(e.val.n))
+	case inFloat:
+		a.MovRF(jT1, masm.F(e.reg))
+	case inInt:
+		a.CvtF32(jF0, masm.R(e.reg))
+		a.MovRF(jT1, jF0)
+	case inBool:
+		kind = KindBool
+		a.CvtF32(jF0, masm.R(e.reg))
+		a.MovRF(jT1, jF0)
+	default:
+		b, o := c.address(e, jT0)
+		a.Ld64(jT1, b, o+offN)
+		a.Ld64(jT2, b, o+offK)
+		a.Ld64(jT0, b, o+offP)
+		return
+	}
+	a.MovImm(jT0, 0)
+	a.MovImm(jT2, uint64(kind))
+}
+
+// ---------------------------------------------------------------------------
+// leaving
+
+// A slowPath leaves the code for stepOp to perform the instruction, with
+// the stack as it was when the slowPath was made.
+type slowPath struct {
+	c       *jitCompiler
+	pc      int
+	stack   []entry
+	locals  []local
+	l       masm.Label
+	used    bool
+	generic bool // the instruction is known not to get numbers always
+	call    bool // it is a call, which goes ahead for whatever function
+}
+
+func (c *jitCompiler) slow(pc int) *slowPath {
+	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
+		generic: c.noted(pc)}
+}
+
+// label is where to branch to leave.
+func (s *slowPath) label() masm.Label {
+	if !s.used {
+		s.used = true
+		s.l = s.c.a.NewLabel()
+		s.c.resumes = true
+		s.c.outOfLine(func() {
+			s.c.a.Bind(s.l)
+			if s.call {
+				s.c.callAnyway(s)
+				return
+			}
+			s.c.leave(s.pc, s.stack, s.locals)
+		})
+	}
+	return s.l
+}
+
+// flushAs is flushEntries with what was known of the locals.
+func (c *jitCompiler) flushAs(stack []entry, locals []local) {
+	now := c.locals
+	c.locals = locals
+	for i := range locals {
+		locals[i].freg = noReg // (it may have been reused since)
+	}
+	c.flushEntries(stack)
+	c.locals = now
+}
+
+// leave has stepOp perform the instruction at pc.
+func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
+	a := c.a
+	c.flushAs(stack, locals)
+	a.St64Imm(jFrame, offFramePC, int32(pc))
+	a.St64Imm(jFrame, offFrameSP, int32(len(stack)))
+	a.St32Imm(jState, offJitReason, exitOp)
+	a.Leave(offJitLR)
+}
+
+// step has stepOp perform the instruction at pc always.
+func (c *jitCompiler) step(pc int, in *instr) bool {
+	c.leave(pc, c.stack, append([]local(nil), c.locals...))
+	pops, height, _, _ := stackEffect(in, c.depth[pc])
+	if _, _, next := jumps(in); !next {
+		return false
+	}
+	c.stack = c.stack[:len(c.stack)-int(pops)]
+	for i := range c.stack {
+		c.stack[i] = entry{num: c.stack[i].num}
+	}
+	for len(c.stack) < int(height) {
+		c.stack = append(c.stack, entry{})
+	}
+	c.dropFloats()
+	switch in.op {
+	case OpCreateDisposeStack:
+		c.locals[in.a] = local{freg: noReg}
+	}
+	c.resumes = true
+	return false
+}
+
+// dropFloats forgets what the floating-point registers have of the locals.
+func (c *jitCompiler) dropFloats() {
+	for i := range c.locals {
+		c.locals[i].freg = noReg
+	}
+}
+
+// genReturn emits the end of the function: it returns T0, T1, T2.
+func (c *jitCompiler) genReturn() {
+	a := c.a
+	out := a.NewLabel()
+	a.Bind(c.ret)
+	a.Ld64(jT3, jState, offFrames+ptrSize)
+	a.AddImm(jT3, jT3, -1)
+	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, out)
+	a.BrMem8Imm(masm.NE, jFrame, offFrameNewTarget+offK, 0, out)
+	// clear the frame, for the next call at this depth
+	words := c.fc.frameSize * int(valSize/8)
+	if words <= 60 {
+		a.Clear(jBase, 0, words)
+	} else {
+		loop := a.NewLabel()
+		p, n := masm.P(0), masm.P(1)
+		a.Mov(p, jBase)
+		a.MovImm(n, uint64(words/12))
+		a.Bind(loop)
+		a.Clear(p, 0, 12)
+		a.AddImm(p, p, 96)
+		a.AddImm(n, n, -1)
+		a.Br64Imm(masm.NE, n, 0, loop)
+		a.Clear(p, 0, words%12)
+	}
+	if n := c.fc.ncells; n > 0 {
+		a.Ld64(masm.P(0), jFrame, offFrameCells)
+		a.Clear(masm.P(0), 0, n)
+	}
+	a.St64(jState, offFrames+ptrSize, jT3)
+	a.Ld64(masm.P(0), jState, offFrames)
+	a.AddMul8(masm.P(0), masm.P(0), jT3)
+	a.Ld64(jFrame, masm.P(0), -8)
+	genLoadFrame(a, jT3)
+	a.JmpMem(jFrame, offFrameRet)
+
+	a.Bind(out)
+	a.St64(jState, offJitRet+offN, jT1)
+	a.St64(jState, offJitRet+offK, jT2)
+	c.storePointer(jState, offJitRet+offP, true, barrierCheck)
+	a.St32Imm(jState, offJitReason, exitReturn)
+	a.Leave(offJitLR)
+	c.emitLater()
+}

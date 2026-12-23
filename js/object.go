@@ -255,6 +255,9 @@ func (r *Runtime) newArray(n int) *Object {
 
 // addProp appends a new own property (the key must not exist).
 func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
+	if o.shape.missCached {
+		o.dictChanged()
+	}
 	s := o.shape
 	if s.dict {
 		s.entries = append(s.entries, shapeEntry{key, flags})
@@ -327,9 +330,13 @@ func (r *Runtime) setOwnAccessor(o *Object, key Atom, get, set *Object, flags pr
 	r.setOwn(o, key, accessorVal(&accessor{get: get, set: set}), flags|propAccessor)
 }
 
+// makeDict puts o in dictionary mode for a change of its properties other
+// than that there is one more.
 func (r *Runtime) makeDict(o *Object) {
 	if !o.shape.dict {
 		o.shape = o.shape.cloneDict()
+	} else {
+		o.dictChanged()
 	}
 }
 

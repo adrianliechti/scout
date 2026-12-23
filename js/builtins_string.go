@@ -175,9 +175,12 @@ func (r *Runtime) initString() {
 	})
 
 	def := func(name string, length int, fn func(s *String, args []Value) Value) {
-		r.defineFunc(proto, name, length, func(r *Runtime, this Value, args []Value) Value {
+		f := r.defineFunc(proto, name, length, func(r *Runtime, this Value, args []Value) Value {
 			return fn(r.thisStr(this, name), args)
 		})
+		if name == "charCodeAt" {
+			intrinsicFunc(f, intrCharCodeAt)
+		}
 	}
 	r.defineFunc(proto, "toString", 0, func(r *Runtime, this Value, args []Value) Value {
 		return strVal(r.thisStringValue(this))

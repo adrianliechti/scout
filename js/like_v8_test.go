@@ -8,15 +8,12 @@ import (
 	"time"
 )
 
-// TestLikeV8 runs the scripts of testdata and compares what they return
-// with what V8 does: forin.js enumerates random objects with prototypes,
-// some changed on the way; arraymove.js shifts, unshifts and splices random
-// arrays, with holes, frozen, subclassed...; arguments.js has mapped arguments
-// objects, globals and Object.prototype.toString; classes.js matches character
-// classes, negated ones too, with the case ignored; statements.js has loops,
-// conditions, updates and variables used before their declaration.
+// TestLikeV8 compares scripts in testdata with their output from V8.
+// The scripts cover property enumeration, array moves, mapped arguments,
+// character classes, loops, conditions and updates. They also exercise
+// numeric shortcuts, compiled builtins and reads of arguments.length.
 func TestLikeV8(t *testing.T) {
-	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements"} {
+	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

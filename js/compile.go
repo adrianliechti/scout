@@ -170,6 +170,7 @@ type funcCode struct {
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
 	nameStr    *String
+	jitted     // (jit.go)
 }
 
 // codeInst holds the per-runtime state of a funcCode: its inline caches and
@@ -178,6 +179,11 @@ type funcCode struct {
 type codeInst struct {
 	caches   []propCache
 	children []*codeInst
+	// calls and loops count what makes the code worth compiling to machine
+	// code, seen has what the compiler should know of each instruction.
+	calls, loops uint32
+	seen         []uint8
+	news         bool // seen has calls that the machine code does not know
 }
 
 // newCodeInst creates an instance; its caches are allocated when the code
@@ -341,6 +347,8 @@ type compiler struct {
 	// annexB: block-level function declarations hoisted to a var binding
 	// (Annex B.3.2)
 	annexB map[*parser.FuncDecl]bool
+	// argCounts are the reads of arguments.length that need no object
+	argCounts map[*parser.MemberExpr]bool
 	// gnames collects the dynamic global atoms of shareable code (r == nil)
 	gnames map[Atom]bool
 	// bufs are the buffers of the functions finished, for further ones
@@ -462,7 +470,7 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(-1)
 		return n - 1
 	}
-	fs.insts = append(fs.insts, instr{op, a, b, c})
+	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
 	switch op {
 	case OpArray:
@@ -871,6 +879,9 @@ func (fs *funcState) emitGetName(name string, sc *scope, typeofMode bool) {
 		}
 	}
 	if res.v != nil {
+		if res.v.kind == vkArguments && !res.v.used {
+			panic("js: arguments is used where the resolver did not see it")
+		}
 		fs.emitGetVar(res.v)
 	} else if typeofMode {
 		fs.emit(OpGetGlobalTypeof, fs.atom(name), 0)
@@ -1203,6 +1214,8 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.nlocals = fs.nregs
 	fc.ncells = fs.ncells
 	fc.maxStack = fs.maxDepth + 4
+	fc.frameSize = fc.nlocals + fc.maxStack
+	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.captures = fs.captures
 	fc.ncache = fs.ncache
 	fc.litKeys = fs.litKeys

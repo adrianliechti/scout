@@ -277,7 +277,7 @@ func toInt32f(f float64) int32 {
 	if i := int32(f); float64(i) == f {
 		return i
 	}
-	if f > -1<<62 && f < 1<<62 {
+	if f > -1<<63 && f < 1<<63 {
 		return int32(int64(f)) // the truncated value modulo 2^32
 	}
 	if f != f || math.IsInf(f, 0) {
@@ -691,11 +691,14 @@ func jsMod(x, y float64) float64 {
 	if math.IsInf(y, 0) {
 		return x
 	}
-	if x == 0 {
+	ax, ay := math.Abs(x), math.Abs(y)
+	if ax < ay {
 		return x
 	}
-	if x >= 0 && y > 0 && x < 9007199254740992 && y < 9007199254740992 && x == math.Trunc(x) && y == math.Trunc(y) {
-		return float64(int64(x) % int64(y))
+	// (a number from 2^53 on is an integer: what products of integers are
+	// rounded to has an exact remainder too)
+	if ax < 1<<63 && ay < 1<<53 && ax == math.Trunc(ax) && ay == math.Trunc(ay) {
+		return math.Copysign(float64(int64(ax)%int64(ay)), x)
 	}
 	return math.Mod(x, y)
 }
