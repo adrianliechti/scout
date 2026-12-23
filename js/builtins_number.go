@@ -176,8 +176,10 @@ func numberToRadixString(value float64, radix int) string {
 	var frac []byte
 	if fraction >= delta {
 		for {
-			fraction *= float64(radix)
-			delta *= float64(radix)
+			// (float64 rounds: Go would do the subtraction below in one step
+			// with this on ARM64, and get other digits than V8)
+			fraction = float64(fraction * float64(radix))
+			delta = float64(delta * float64(radix))
 			digit := int(fraction)
 			frac = append(frac, chars[digit])
 			fraction -= float64(digit)
