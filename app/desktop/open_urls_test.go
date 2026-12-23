@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/adrianliechti/go-shell"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+func TestOpenURLsAtLaunchAndWhileRunning(t *testing.T) {
+	const home = "https://example.org/home"
+	const first = "https://example.org/page?x=1&y=2#fragment"
+	const second = "https://example.org/a%20b"
+	const third = "http://localhost:8080/third"
+	a, shutdown := application(home, nil)
+	defer shutdown()
+	a.openURLs("", []string{first, second})
+	a.openURLs("", []string{third})
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Body.String()
+	}
+	get("/?settings=1")
+	if body := get("/"); !strings.Contains(body, `data-start="`+html.EscapeString(first)+`"`) || strings.Contains(body, home) {
+		t.Fatalf("first link did not replace homepage: %s", body)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := httptest.NewServer(a)
+	defer server.Close()
+	endpoint := server.URL + "/open-urls"
+	_, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin URL feed response %v, error %v", resp, err)
+	}
+	// The native View menu can reload the interface before it connects.
+	// It restores its old tabs from sessionStorage and ignores data-start.
+	if body := get("/"); !strings.Contains(body, `data-start="`+home+`"`) {
+		t.Fatal("reload took a pending link as the start page")
+	}
+	c, _, err := websocket.Dial(ctx, endpoint, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	check := func(want ...string) {
+		t.Helper()
+		var urls []string
+		if err := wsjson.Read(ctx, c, &urls); err != nil || !slices.Equal(urls, want) {
+			t.Fatalf("got %q, %v, want %q", urls, err, want)
+		}
+	}
+	check(second, third)
+	a.openURLs("", []string{first, second})
+	check(first, second)
+	if body := get("/"); !strings.Contains(body, `data-start="`+home+`"`) {
+		t.Fatal("a consumed URL was replayed")
+	}
+}
+
+func TestOpenURLsChooseRegularWindows(t *testing.T) {
+	a, shutdown := application("", nil)
+	defer shutdown()
+	opened := make(chan shell.WindowOptions, 3)
+	a.open = func(o shell.WindowOptions) error { opened <- o; return nil }
+	if err := a.newWindow("", true); err != nil {
+		t.Fatal(err)
+	}
+	private := <-opened
+	if !private.Auxiliary || private.OnOpenURLs != nil {
+		t.Fatal("a private window could accept OS events")
+	}
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("GET", "/open-urls?window="+private.Params["window"], nil))
+	if w.Code != http.StatusGone {
+		t.Fatalf("private URL feed returned %d", w.Code)
+	}
+	if err := a.newWindow("", false); err != nil {
+		t.Fatal(err)
+	}
+	other := <-opened
+	if other.Auxiliary || other.OnOpenURLs == nil {
+		t.Fatal("a regular window cannot receive links")
+	}
+	const link = "https://example.org/external"
+	other.OnOpenURLs([]string{link})
+	if a.firstURL("") != "" || a.firstURL(other.Params["window"]) != link {
+		t.Fatal("link delivered to the wrong window")
+	}
+	other.OnClose()
+	a.forget("") // only the private window remains
+	resume := make(chan struct{})
+	defer close(resume)
+	a.open = func(o shell.WindowOptions) error {
+		opened <- o
+		<-resume
+		return nil
+	}
+	a.openURLs("", []string{link})
+	select {
+	case regular := <-opened:
+		const next = "https://example.org/next"
+		a.openURLs("", []string{next})
+		if regular.Auxiliary || a.firstURL(regular.Params["window"]) != link || a.firstURL(private.Params["window"]) != "" {
+			t.Fatal("the link did not open in a new regular window")
+		}
+		if got := a.links[regular.Params["window"]].take(); !slices.Equal(got, []string{next}) {
+			t.Fatalf("links queued during window creation = %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no regular window opened")
+	}
+}
+
+func TestProfilePathBeforeStartup(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("SCOUT_PROFILE", "profile")
+	relative := profilePath()
+	if !filepath.IsAbs(relative) {
+		t.Fatalf("profile identity %q isn't absolute", relative)
+	}
+	t.Setenv("SCOUT_PROFILE", relative+string(filepath.Separator))
+	if profilePath() != relative {
+		t.Fatal("two identities for one profile")
+	}
+	if _, err := os.Stat(relative); !os.IsNotExist(err) {
+		t.Fatal("identifying the profile for registration created it")
+	}
+	t.Setenv("SCOUT_PROFILE", "off")
+	if profilePath() != "" || profileDir() != "" {
+		t.Fatal("temporary profile has a directory")
+	}
+}
+
+func TestOnlyOpenedHTMLDocumentIsGranted(t *testing.T) {
+	dir := t.TempDir()
+	makeFile := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		path = filepath.ToSlash(path)
+		if runtime.GOOS == "windows" {
+			path = "/" + path
+		}
+		return (&url.URL{Scheme: "file", Path: path}).String()
+	}
+	doc := makeFile("selected #1.html", `<title>Selected</title><script src="other.js"></script>`)
+	makeFile("other.js", `document.title = "Other"`)
+	other := makeFile("another.html", "<title>Another</title>")
+	a, shutdown := application("", nil)
+	defer shutdown()
+	p := a.browser.NewPage()
+	if err := p.Navigate(t.Context(), doc); err == nil {
+		t.Fatal("a local file loaded before a native open event")
+	}
+	a.openURLs("", []string{doc})
+	if err := p.Navigate(t.Context(), doc); err != nil || p.Title() != "Selected" {
+		t.Fatalf("selected document: %q, %v", p.Title(), err)
+	}
+	if err := p.Navigate(t.Context(), other); err == nil {
+		t.Fatal("another local file was allowed")
+	}
+	private := a.newPrivate()
+	defer private.Close()
+	if err := private.NewPage().Navigate(t.Context(), doc); err == nil {
+		t.Fatal("a private window inherited the document grant")
+	}
+}

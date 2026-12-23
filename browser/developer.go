@@ -27,13 +27,17 @@ func (b *Browser) localFileAllowed(r *resourceRequest) bool {
 	if b.opts.AllowFileURLs {
 		return true // explicit trusted embedding or CLI option
 	}
+	document := r.typ == "Document" && r.dest == "document" && r.userNav
+	if document && r.initiator == nil && b.opts.AllowFileDocument != nil && b.opts.AllowFileDocument(r.url.String()) {
+		return true
+	}
 	if b.opts.Developer == nil || !b.opts.Developer.AllowLocalFiles.Load() {
 		return false
 	}
 	if r.initiator != nil {
 		return r.initiator.Scheme == "file"
 	}
-	return r.typ == "Document" && r.dest == "document" && r.userNav
+	return document
 }
 
 func localFilePath(u *url.URL) (string, bool) {

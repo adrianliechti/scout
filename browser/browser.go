@@ -32,6 +32,10 @@ type Options struct {
 	// Use only for trusted local content. These reads access the host
 	// filesystem directly, bypassing HTTPClient.
 	AllowFileURLs bool
+	// AllowFileDocument may grant an individual file URL for a top-level
+	// user navigation, e.g. a document the OS asked this app to open.
+	// It never grants subresource, frame or script access to local files.
+	AllowFileDocument func(rawURL string) bool
 	// Developer optionally supplies the desktop browser’s live developer settings.
 	Developer *DeveloperSettings
 	// FilePicker handles user-activated HTML file and directory inputs.

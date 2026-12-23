@@ -58,7 +58,9 @@ EOF
       "hash": "$sha"
     }
   },
-  "shortcuts": [["Scout.exe", "Scout"]]
+  "shortcuts": [["Scout.exe", "Scout"]],
+  "post_install": "if ((Start-Process -FilePath (Join-Path \$dir 'Scout.exe') -ArgumentList '--register-browser' -Wait -PassThru).ExitCode -ne 0) { throw 'Could not register Scout as a browser' }",
+  "pre_uninstall": "if ((Start-Process -FilePath (Join-Path \$dir 'Scout.exe') -ArgumentList '--unregister-browser' -Wait -PassThru).ExitCode -ne 0) { throw 'Could not unregister Scout' }"
 }
 EOF
     ;;

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"sync"
 
@@ -15,6 +16,7 @@ import (
 // history, while one of them is open. Each window has its tabs and, in
 // native mode, a renderer of its own for their pages.
 type app struct {
+	http.Handler
 	ctx     context.Context // ends with the app
 	browser *browser.Browser
 	history *history
@@ -23,8 +25,11 @@ type app struct {
 
 	mu              sync.Mutex
 	renderers       map[string]*shell.Renderer // by window ID; "" is the first window
-	private         map[string]bool            // the private windows open, by ID
-	incognito       *browser.Browser           // the private windows' (nil: none open)
+	links           map[string]*windowLinks    // regular windows only
+	opening         *windowLinks               // a regular window requested by the OS
+	documents       openedDocuments
+	private         map[string]bool  // the private windows open, by ID
+	incognito       *browser.Browser // the private windows' (nil: none open)
 	next            int
 	settingsOpen    bool
 	settingsCurrent string // current page when Settings opened, never from a private window
@@ -37,6 +42,7 @@ type app struct {
 
 func newApp(ctx context.Context, b *browser.Browser, h *history, first *shell.Renderer) *app {
 	a := &app{ctx: ctx, browser: b, history: h, native: first != nil, renderers: map[string]*shell.Renderer{},
+		links:   map[string]*windowLinks{"": newWindowLinks()},
 		private: map[string]bool{}, open: shell.OpenWindow, newPrivate: func() *browser.Browser { return browser.New(browser.Options{}) }}
 	if first != nil {
 		a.renderers[""] = first
@@ -84,6 +90,10 @@ func (a *app) renderer(window string) *shell.Renderer {
 // newWindow opens a window showing url, or the start page for "", private
 // or not. It returns when the native window has opened.
 func (a *app) newWindow(url string, private bool) error {
+	return a.openWindow(url, private, nil)
+}
+
+func (a *app) openWindow(url string, private bool, links *windowLinks) error {
 	a.mu.Lock()
 	a.next++
 	id := strconv.Itoa(a.next)
@@ -97,13 +107,22 @@ func (a *app) newWindow(url string, private bool) error {
 		if a.incognito == nil {
 			a.incognito = a.newPrivate()
 		}
+	} else {
+		if links == nil {
+			links = newWindowLinks()
+		}
+		a.links[id] = links
 	}
 	a.mu.Unlock()
 	params := map[string]string{"window": id}
 	if url != "" {
 		params["open"] = url
 	}
-	err := a.open(shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }})
+	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: private}
+	if !private {
+		opts.OnOpenURLs = func(urls []string) { a.openURLs(id, urls) }
+	}
+	err := a.open(opts)
 	if err != nil {
 		a.forget(id)
 	}
@@ -115,6 +134,7 @@ func (a *app) newWindow(url string, private bool) error {
 func (a *app) forget(window string) {
 	a.mu.Lock()
 	delete(a.renderers, window)
+	delete(a.links, window)
 	var done *browser.Browser
 	if a.private[window] {
 		delete(a.private, window)

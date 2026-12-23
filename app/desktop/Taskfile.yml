@@ -7,7 +7,7 @@ tasks:
     cmds:
       - go run ./tools/icon.go
       - >-
-        go tool appbundle -name Scout -id com.adrianliechti.scout
+        go tool appbundle -name Scout -id com.adrianliechti.scout -browser
         -company "Adrian Liechti" -copyright "© Adrian Liechti"
         -version {{.APP_VERSION | default "0.0.0"}}
         -package . -out build -icon build/icon.png -minos 26.0
@@ -39,6 +39,7 @@ tasks:
           dir="${INSTALL_DIR:-$LOCALAPPDATA/Programs/Scout}"
           mkdir -p "$dir"
           cp build/Scout.exe "$dir/Scout.exe"
+          "$dir/Scout.exe" --register-browser
         platforms: [windows]
 
   run:

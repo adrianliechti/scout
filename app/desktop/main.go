@@ -24,16 +24,28 @@ import (
 var web embed.FS
 
 func main() {
+	err := shell.RunBrowser(shell.BrowserOptions{
+		ID: "com.adrianliechti.scout", Name: "Scout", Description: "Tabbed browser powered by Scout",
+		Profile: profilePath(),
+	}, desktop)
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func desktop(args []string) shell.Options {
 	var renderer *shell.Renderer
 	if os.Getenv("SCOUT_RENDERER") != "canvas" {
 		renderer = new(shell.Renderer)
 	}
-	handler, shutdown := application(strings.Join(os.Args[1:], " "), renderer)
+	handler, shutdown := application(strings.Join(args, " "), renderer)
 	prepareSettingsMenu()
-	err := shell.Run(shell.Options{
+	return shell.Options{
 		Title:      "Scout",
 		Handler:    handler,
 		Renderer:   renderer,
+		OnOpenURLs: func(urls []string) { handler.openURLs("", urls) },
+		OnClose:    func() { handler.forget("") },
 		OnShutdown: shutdown,
 		Width:      1280, Height: 800, MinWidth: 480, MinHeight: 320,
 		// The page zooms, not the window's interface.
@@ -60,9 +72,6 @@ func main() {
 			{Title: "Settings…", Command: "settings", Key: ","},
 			{Separator: true},
 		},
-	})
-	if err != nil {
-		log.Fatal(err)
 	}
 }
 
@@ -70,11 +79,14 @@ func main() {
 // Only the window UI, Settings, History and the inspector run in the web
 // view. The first window paints with renderer (nil: in canvas mode); the
 // windows it opens get renderers of their own.
-func application(start string, renderer *shell.Renderer) (http.Handler, func()) {
+func application(start string, renderer *shell.Renderer) (*app, func()) {
 	engine.ManageMemory()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := profileDir()
 	prefs := openPreferences(ctx, dir)
+	hist := openHistoryWithAge(dir, prefs.general().HistoryAge())
+	prefs.history = hist
+	a := newApp(ctx, nil, hist, renderer)
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
 			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
@@ -90,17 +102,18 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 			opts.Cache, opts.CacheSize = browser.MemoryCache(), privateCacheSize
 		} else {
 			opts.Cache, opts.Storage = httpCache(), profileStorage(dir)
+			opts.AllowFileDocument = a.documents.allowed
 		}
 		return opts
 	}
-	hist := openHistoryWithAge(dir, prefs.general().HistoryAge())
-	prefs.history = hist
-	a := newApp(ctx, browser.New(options(false)), hist, renderer)
+	regular := options(false)
+	a.browser = browser.New(regular)
 	a.prefs = prefs
 	a.newPrivate = func() *browser.Browser { return browser.New(options(true)) }
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
 	mux := http.NewServeMux()
+	a.Handler = mux
 	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("settings") == "1" {
@@ -115,6 +128,9 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 		if q := r.URL.Query(); q.Get("window") != "" {
 			page.Start, page.Window = q.Get("open"), q.Get("window")
 			page.Private = a.isPrivate(page.Window)
+		}
+		if first := a.firstURL(page.Window); first != "" {
+			page.Start = first
 		}
 		if page.Start == "" {
 			g := prefs.general()
@@ -134,6 +150,7 @@ func application(start string, renderer *shell.Renderer) (http.Handler, func()) 
 	hist.handle(mux)
 	prefs.handle(mux)
 	a.settingsRoutes(mux)
+	mux.HandleFunc("GET /open-urls", a.serveOpenURLs)
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
 		serveTab(a, w, r)
 	})
@@ -147,11 +164,20 @@ window.receive = batch => DevTools.receive(batch);
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, strings.Replace(devtools.FrontendHTML(), "</head>", host+"</head>", 1))
 	})
-	return mux, func() {
+	return a, func() {
 		cancel()
 		<-prefs.done
 		a.close()
 		hist.close()
+		// DirCache belongs to the caller. Release its directory handles
+		// after the profile is flushed, before another instance can start.
+		for _, fsys := range []browser.CacheFS{regular.Storage, regular.Cache} {
+			if c, ok := fsys.(io.Closer); ok {
+				if err := c.Close(); err != nil {
+					log.Printf("close profile directory: %v", err)
+				}
+			}
+		}
 	}
 }
 
@@ -159,13 +185,13 @@ window.receive = batch => DevTools.receive(batch);
 // keep in memory.
 const privateCacheSize = 64 << 20
 
-// profileDir is the directory of the profile: what pages store (cookies,
-// localStorage, IndexedDB, the Cache API and their file systems) and the
-// browsing history, kept across runs as a browser's profile. It is
+// profilePath identifies the profile without opening it. The profile holds
+// cookies, localStorage, IndexedDB, the Cache API, the pages' file systems
+// and the browsing history across runs. Its default location is
 // Scout/Default in the user's configuration directory (Application
 // Support on macOS, AppData on Windows), or the directory SCOUT_PROFILE
 // names. SCOUT_PROFILE=off keeps nothing ("").
-func profileDir() string {
+func profilePath() string {
 	dir := os.Getenv("SCOUT_PROFILE")
 	switch dir {
 	case "off":
@@ -176,6 +202,17 @@ func profileDir() string {
 			return ""
 		}
 		dir = filepath.Join(base, "Scout", "Default")
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
+
+func profileDir() string {
+	dir := profilePath()
+	if dir == "" {
+		return ""
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("profile: %v", err)

@@ -90,7 +90,7 @@ func (c *Context) installImageBitmap(n *js.Object) {
 	})
 	// cvDecode(bytes, type): a bitmap of an encoded image, or null.
 	def("cvDecode", func(call *js.Call) js.Value {
-		im := decodeCvImage(bytesOf(call.Arg(0)), toStr(call.Arg(1)))
+		im := decodeCvImage(bytesOf(call.Arg(0)), toStr(call.Arg(1)), "")
 		if im == nil {
 			return js.Null
 		}

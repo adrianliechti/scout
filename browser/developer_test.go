@@ -123,3 +123,26 @@ func TestDeveloperCrossOrigin(t *testing.T) {
 		t.Errorf("got %d preflights, want 2", n)
 	}
 }
+
+func TestFileDocumentGrant(t *testing.T) {
+	const doc = "file:///tmp/selected.html"
+	b := New(Options{AllowFileDocument: func(raw string) bool { return raw == doc }})
+	defer b.Close()
+	r := resourceRequest{typ: "Document", dest: "document", userNav: true, url: mustParse(doc)}
+	if !b.localFileAllowed(&r) {
+		t.Fatal("a user navigation to a granted document was blocked")
+	}
+	for _, denied := range []resourceRequest{
+		{typ: "Document", dest: "document", userNav: true, url: mustParse("file:///tmp/other.html")},
+		{typ: "Document", dest: "iframe", userNav: true, url: r.url},
+		{typ: "Document", dest: "document", url: r.url},
+		{typ: "Document", dest: "document", userNav: true, url: r.url, initiator: r.url},
+		{typ: "Document", dest: "document", userNav: true, url: r.url, initiator: mustParse("https://example.org")},
+		{typ: "Fetch", url: r.url},
+		{typ: "Script", url: r.url},
+	} {
+		if b.localFileAllowed(&denied) {
+			t.Errorf("file document grant leaked to %+v", denied)
+		}
+	}
+}

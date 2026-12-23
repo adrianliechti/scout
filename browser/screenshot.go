@@ -733,7 +733,7 @@ func (p *Page) fetchImage(ctx context.Context, req resourceRequest) image.Image 
 // decodePaintImage decodes the image to paint of a response body; an
 // encoding scout cannot decode gives its size alone (nil: no image).
 func decodePaintImage(raw string, body []byte, typ string) image.Image {
-	im := decodeImage(body, typ)
+	im := decodeImage(body, typ, imageFragment(raw))
 	if im == nil {
 		// an unsupported encoding: its size alone
 		if w, h, ok := imageSize(body, typ); ok && w > 0 && h > 0 {
@@ -749,9 +749,12 @@ func decodePaintImage(raw string, body []byte, typ string) image.Image {
 const maxRasterPixels = 50_000_000
 
 // decodeImage decodes a raster image or renders an SVG document.
-func decodeImage(b []byte, contentType string) image.Image {
+func decodeImage(b []byte, contentType, fragment string) image.Image {
 	if strings.Contains(contentType, "svg") || looksLikeSVG(b) {
-		return renderSVGDocument(b)
+		if svg := parseSVGImage(b, fragment); svg != nil {
+			return svg
+		}
+		return nil
 	}
 	if len(b) > 64<<20 {
 		return nil

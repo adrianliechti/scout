@@ -106,8 +106,14 @@ type cvImage struct {
 	// with alpha (straight). unmultiplied: an ImageBitmap to be used so.
 	encoded      []byte
 	mime         string
+	fragment     string
 	plain        []byte
 	unmultiplied bool
+}
+
+type cvDecodeKey struct {
+	data     *byte
+	fragment string // different SVG views can share the same bytes
 }
 
 type cvConvKey struct {
@@ -1158,12 +1164,12 @@ func (c *Context) cvSource(v js.Value) (src cvPix, im *cvImage, ok bool) {
 		}
 		ly := owner.lyState()
 		if ly.cvDecoded == nil {
-			ly.cvDecoded = map[*byte]*cvImage{}
+			ly.cvDecoded = map[cvDecodeKey]*cvImage{}
 		}
-		key := &st.encoded[0]
+		key := cvDecodeKey{&st.encoded[0], imageFragment(st.url)}
 		im, ok := ly.cvDecoded[key]
 		if !ok {
-			im = decodeCvImage(st.encoded, st.mime)
+			im = decodeCvImage(st.encoded, st.mime, key.fragment)
 			ly.cvDecoded[key] = im
 		}
 		if im == nil {
@@ -1176,8 +1182,8 @@ func (c *Context) cvSource(v js.Value) (src cvPix, im *cvImage, ok bool) {
 
 // decodeCvImage decodes an image for drawing, in the color space of its
 // embedded profile; nil when it can't be decoded.
-func decodeCvImage(data []byte, mime string) *cvImage {
-	dec := decodeImage(data, mime)
+func decodeCvImage(data []byte, mime, fragment string) *cvImage {
+	dec := decodeImage(data, mime, fragment)
 	if dec == nil {
 		return nil
 	}
@@ -1188,7 +1194,7 @@ func decodeCvImage(data []byte, mime string) *cvImage {
 	p.cs = imageColorSpace(data)
 	im := newCvImage(p)
 	if p.f != nil || !p.img.Opaque() {
-		im.encoded, im.mime = data, mime
+		im.encoded, im.mime, im.fragment = data, mime, fragment
 	}
 	return im
 }
@@ -1201,7 +1207,7 @@ func (im *cvImage) straight(cs *colorSpace) []byte {
 		return nil
 	}
 	if im.plain == nil && im.encoded != nil {
-		if dec := decodeImage(im.encoded, im.mime); dec != nil {
+		if dec := decodeImage(im.encoded, im.mime, im.fragment); dec != nil {
 			n, ok := dec.(*image.NRGBA)
 			if b := dec.Bounds(); !ok || n.Stride != 4*b.Dx() {
 				n = image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
