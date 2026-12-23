@@ -232,6 +232,7 @@ func (m *Module) compileNative() {
 	if Interpret || len(m.code) == 0 || !initStubs() {
 		return
 	}
+	inline(m)
 	nc, err := genModule(m, stubs.exit)
 	if err != nil {
 		m.nativeErr = err

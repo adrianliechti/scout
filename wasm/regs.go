@@ -1203,6 +1203,16 @@ func (r *regs) catching(fc *funcCode, in *instr) bool {
 	return false
 }
 
+// dead says whether nothing reads what instruction pc puts in slot a.
+func (r *regs) dead(pc int, a uint32) bool {
+	for i := r.startAt[pc]; i >= 0; i = r.ivs[i].begins {
+		if iv := &r.ivs[i]; iv.s == a && iv.from == 2*uint32(pc)+1 {
+			return iv.to == iv.from
+		}
+	}
+	return false
+}
+
 // unsaved is the registers to store before the frame is read, which then
 // has all the values of live webs. It is valid until the next list.
 func (r *regs) unsaved() []heldReg {

@@ -834,6 +834,7 @@ func (g *agen) condition(s uint32) acond {
 
 func (g *agen) instr(pc int, in *instr) {
 	switch op := in.op; {
+	case (op == opConst || op == opConst128 || op == opCopy || op == opCopy2 || op == opGlobalGet) && g.dead(pc, in.a):
 	case op == opUnreachable:
 		g.trapAlways(TrapUnreachable)
 	case op == opJmp:

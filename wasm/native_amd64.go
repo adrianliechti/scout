@@ -736,6 +736,7 @@ func fits32(v uint64) bool { return int64(v) == int64(int32(v)) }
 
 func (g *gen) instr(pc int, in *instr) {
 	switch op := in.op; {
+	case (op == opConst || op == opConst128 || op == opCopy || op == opCopy2 || op == opGlobalGet) && g.dead(pc, in.a):
 	case op == opUnreachable:
 		g.trapAlways(TrapUnreachable)
 	case op == opJmp:
