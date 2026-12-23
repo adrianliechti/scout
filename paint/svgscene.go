@@ -353,8 +353,13 @@ func (s *SVG) scene(w, h float64) *svgNode {
 // scales with it when it has no viewBox.
 func (b *svgBuild) enter(n *html.Node, w, h float64, image bool) svgMatrix {
 	b.vw, b.vh = w, h
-	vb, ok := svgViewBox(svgAttr(n, "viewBox"))
+	vb, ok := b.s.viewBox(n)
 	aspect := svgAttr(n, "preserveAspectRatio")
+	if b.s.view != nil && n == b.s.Root {
+		if a := svgAttr(b.s.view, "preserveAspectRatio"); a != "" {
+			aspect = a
+		}
+	}
 	if !ok {
 		if !image {
 			return svgIdentity

@@ -450,7 +450,8 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 }
 
 func fetchDataURL(u *url.URL) (*resourceResponse, error) {
-	raw := u.String()
+	// A fragment selects a view of the resource after decoding.
+	raw, _, _ := strings.Cut(u.String(), "#")
 	rest := strings.TrimPrefix(raw, "data:")
 	comma := strings.IndexByte(rest, ',')
 	if comma < 0 {

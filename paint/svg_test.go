@@ -7,6 +7,40 @@ import (
 	"github.com/adrianliechti/scout/html"
 )
 
+// The sprite's dimensions and the aspect ratio of an icon needn't match.
+// Each <view> sets the root's viewport. The nested <svg> still maps its
+// own viewBox, and a named shape doesn't select a viewport.
+func TestSVGNamedView(t *testing.T) {
+	data := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">
+		<view id="blue" viewBox="20 0 20 20"/>
+		<view id="stretch" viewBox="0 0 40 20" preserveAspectRatio="none"/>
+		<view id="invalid" viewBox="0 0 -20 20"/>
+		<rect id="red" width="20" height="20" fill="red"/>
+		<svg x="20" width="20" height="20" viewBox="0 0 5 5"><rect width="5" height="5" fill="blue"/></svg>
+	</svg>`)
+	red, blue := color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}
+	for _, tc := range []struct {
+		id               string
+		top, left, right color.RGBA
+	}{
+		{"blue", blue, blue, blue},
+		{"stretch", red, red, blue},
+		{"", color.RGBA{}, red, blue},
+		{"red", color.RGBA{}, red, blue},
+		{"missing", color.RGBA{}, red, blue},
+		{"invalid", color.RGBA{}, red, blue},
+	} {
+		s := ParseSVGView(data, tc.id)
+		if w, h, ratio := s.NaturalSize(); w != 40 || h != 20 || ratio != 2 {
+			t.Fatalf("view %q changed the sprite's dimensions: %g×%g, ratio %g", tc.id, w, h, ratio)
+		}
+		img := s.Render(32, 32)
+		if top, left, right := img.RGBAAt(3, 3), img.RGBAAt(3, 16), img.RGBAAt(29, 16); top != tc.top || left != tc.left || right != tc.right {
+			t.Errorf("view %q: got %v %v %v, want %v %v %v", tc.id, top, left, right, tc.top, tc.left, tc.right)
+		}
+	}
+}
+
 // An icon sprite in another document (<use href="sprite.svg#icon">), as
 // www.blick.ch draws its icons and logo, and fill set on the root <svg>.
 func TestSVGExternalUse(t *testing.T) {

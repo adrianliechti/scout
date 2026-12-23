@@ -53,8 +53,9 @@ type imgNatural struct {
 	layoutW, layoutH, ratio float64
 }
 
-// imageNatural is the size of an image of w by h pixels.
-func imageNatural(data []byte, w, h int, density float64) (n imgNatural) {
+// imageNatural is the natural size of the current image request.
+func (st *imgState) imageNatural() (n imgNatural) {
+	w, h, density := st.w, st.h, st.density
 	if density <= 0 {
 		density = 1
 	}
@@ -63,8 +64,10 @@ func imageNatural(data []byte, w, h int, density float64) (n imgNatural) {
 	if h > 0 {
 		n.ratio = float64(w) / float64(h)
 	}
-	if sw, sh, ratio, ok := svgNaturalSize(data); ok {
+	if sw, sh, ratio, ok := svgNaturalSize(st.encoded, st.url); ok {
 		n.layoutW, n.layoutH, n.ratio = dense(sw, density), dense(sh, density), ratio
+		sw, sh = svgDefaultSize(sw, sh, ratio)
+		n.w, n.h = dense(sw, density), dense(sh, density)
 	}
 	return n
 }
@@ -581,7 +584,7 @@ func (c *Context) imgSetDensity(n *html.Node, st *imgState, density float64) {
 	}
 	st.density = density
 	if st.natural != (imgNatural{}) {
-		st.natural = imageNatural(st.encoded, st.w, st.h, density)
+		st.natural = st.imageNatural()
 	}
 	c.lyImageChanged(n)
 }
@@ -710,7 +713,7 @@ func (c *Context) imgComplete(n *html.Node, st *imgState, ok bool, w, h int) {
 	st.pending = false
 	st.broken = !ok
 	st.w, st.h = w, h
-	st.natural = imageNatural(st.encoded, w, h, st.density)
+	st.natural = st.imageNatural()
 	if !ok {
 		c.dropKeptImage(n)
 	}
@@ -727,7 +730,7 @@ var (
 // ratio of an SVG image from the attributes of its root: its width and
 // height, else its viewBox gives the ratio alone (css-images-3 §5.2,
 // as in Chrome). ok is false for data that is no SVG.
-func svgNaturalSize(data []byte) (w, h, ratio float64, ok bool) {
+func svgNaturalSize(data []byte, raw string) (w, h, ratio float64, ok bool) {
 	head := data
 	if len(head) > 4096 {
 		head = head[:4096]
@@ -752,6 +755,14 @@ func svgNaturalSize(data []byte) (w, h, ratio float64, ok bool) {
 	if w > 0 && h > 0 {
 		return w, h, w / h, true
 	}
+	// A selected view can supply a different aspect ratio. Only these
+	// images need more than the header to determine their size.
+	if frag := imageFragment(raw); frag != "" {
+		if svg := parseSVGImage(data, frag); svg != nil {
+			w, h, ratio = svg.NaturalSize()
+			return w, h, ratio, true
+		}
+	}
 	if m := svgViewBoxAttr.FindSubmatch(tag); m != nil {
 		if f := strings.Fields(strings.ReplaceAll(string(m[1]), ",", " ")); len(f) == 4 {
 			vw, _ := strconv.ParseFloat(f[2], 64)
@@ -762,6 +773,27 @@ func svgNaturalSize(data []byte) (w, h, ratio float64, ok bool) {
 		}
 	}
 	return w, h, ratio, true
+}
+
+// svgDefaultSize supplies missing dimensions for naturalWidth and
+// naturalHeight using the default object size of 300 by 150 CSS pixels.
+func svgDefaultSize(w, h, ratio float64) (float64, float64) {
+	switch {
+	case w > 0 && h > 0:
+		return w, h
+	case w > 0 && ratio > 0:
+		return w, w / ratio
+	case h > 0 && ratio > 0:
+		return h * ratio, h
+	case w > 0:
+		return w, 150
+	case h > 0:
+		return 300, h
+	case ratio > 0:
+		return min(300, 150*ratio), min(150, 300/ratio)
+	default:
+		return 300, 150
+	}
 }
 
 // imageSize reads the natural size of an image from its header. It fails

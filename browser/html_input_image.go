@@ -32,40 +32,14 @@ func (c *Context) updateInputImage(n *html.Node) {
 	}
 }
 
-// inputImageSize is the size of an image button's image, by the default
-// sizing algorithm with a default object size of 300x150 for an SVG
-// without both natural dimensions; ok is false while there is no image.
+// inputImageSize is the size of an image button's image, once loaded.
 func (c *Context) inputImageSize(n *html.Node) (w, h float64, ok bool) {
 	st := c.hstate().img.get(n)
 	if st == nil || st.pending || st.broken {
 		return 0, 0, false
 	}
-	w, h, ratio, isSVG := svgNaturalSize(st.encoded)
-	if !isSVG {
-		w, h = st.natural.w, st.natural.h
-		return w, h, w > 0 && h > 0
-	}
-	switch {
-	case w > 0 && h > 0:
-	case w > 0 && ratio > 0:
-		h = w / ratio
-	case h > 0 && ratio > 0:
-		w = h * ratio
-	case w > 0:
-		h = 150
-	case h > 0:
-		w = 300
-	case ratio > 0:
-		// contain the ratio in the default object size
-		if 300/ratio <= 150 {
-			w, h = 300, 300/ratio
-		} else {
-			w, h = 150*ratio, 150
-		}
-	default:
-		w, h = 300, 150
-	}
-	return w, h, true
+	w, h = st.natural.w, st.natural.h
+	return w, h, w > 0 && h > 0
 }
 
 // installInputImageSize defines HTMLInputElement width and height: for an

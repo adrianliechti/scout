@@ -200,16 +200,26 @@ func (c *Context) svgImageURL(href string) string {
 	return ""
 }
 
-// renderSVGDocument parses an SVG image.
-func renderSVGDocument(b []byte) image.Image {
+// imageFragment is the decoded part after the first #. A plus in an
+// element ID is literal, including in a data URL.
+func imageFragment(raw string) string {
+	_, frag, _ := strings.Cut(raw, "#")
+	if decoded, err := url.PathUnescape(frag); err == nil {
+		return decoded
+	}
+	return frag
+}
+
+// parseSVGImage parses an SVG image, including any selected view.
+func parseSVGImage(b []byte, fragment string) *paint.SVG {
 	if len(b) > 8<<20 {
 		return nil
 	}
-	if s := paint.ParseSVG(b); s != nil {
+	s := paint.ParseSVGView(b, fragment)
+	if s != nil {
 		s.ParseColor = cssParseColorNRGBA
-		return s
 	}
-	return nil
+	return s
 }
 
 // svgTarget returns the element of n's document with an id, nil if there

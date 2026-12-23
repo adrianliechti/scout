@@ -84,6 +84,7 @@ type SVG struct {
 	prep  sync.Once
 	rules []svgRule
 	ids   map[string]*html.Node
+	view  *html.Node // a <view> selected by the image URL's fragment
 
 	mu             sync.Mutex
 	built          *svgNode // the scene, at a viewport of builtW×builtH
@@ -103,7 +104,7 @@ type SVG struct {
 // painters that render it, or other images of its page, at once: the
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
-	l := &SVG{Root: s.Root, W: s.W, H: s.H, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
+	l := &SVG{Root: s.Root, W: s.W, H: s.H, view: s.view, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
 	if f := s.Props; f != nil {
 		l.Props = func(n *html.Node, g func(name, value string)) {
 			mu.Lock()
@@ -204,6 +205,13 @@ func (s *SVG) Lookup(id string) *html.Node {
 
 // ParseSVG parses an SVG document.
 func ParseSVG(data []byte) *SVG {
+	return ParseSVGView(data, "")
+}
+
+// ParseSVGView parses an SVG image with the decoded fragment of its URL.
+// A <view> selects a viewport on the drawing. The whole document still
+// paints, including elements outside the <view> and the root's styles.
+func ParseSVGView(data []byte, fragment string) *SVG {
 	doc, err := htmlparse.Parse(bytes.NewReader(data))
 	if err != nil {
 		return nil
@@ -227,8 +235,23 @@ func ParseSVG(data []byte) *SVG {
 		return nil
 	}
 	s := &SVG{Root: root}
+	if fragment != "" {
+		if v := s.Lookup(fragment); v != nil && v.Namespace == "svg" && v.Data == "view" {
+			s.view = v
+		}
+	}
 	s.W, s.H = s.IntrinsicSize()
 	return s
+}
+
+// A view overrides only the root viewport. Nested SVGs keep their own.
+func (s *SVG) viewBox(n *html.Node) ([4]float64, bool) {
+	if s.view != nil && n == s.Root {
+		if vb, ok := svgViewBox(svgAttr(s.view, "viewBox")); ok {
+			return vb, true
+		}
+	}
+	return svgViewBox(svgAttr(n, "viewBox"))
 }
 
 // IntrinsicSize returns the size of the root: its width and height
@@ -239,7 +262,7 @@ func (s *SVG) IntrinsicSize() (float64, float64) {
 	}
 	w, wok := svgLen(svgAttr(s.Root, "width"))
 	h, hok := svgLen(svgAttr(s.Root, "height"))
-	vb, vbok := svgViewBox(svgAttr(s.Root, "viewBox"))
+	vb, vbok := s.viewBox(s.Root)
 	switch {
 	case wok && hok:
 	case wok && vbok && vb[2] > 0:
@@ -269,7 +292,7 @@ func (s *SVG) NaturalSize() (w, h, ratio float64) {
 	if w > 0 && h > 0 {
 		return w, h, w / h
 	}
-	if vb, ok := svgViewBox(svgAttr(s.Root, "viewBox")); ok {
+	if vb, ok := s.viewBox(s.Root); ok {
 		ratio = vb[2] / vb[3]
 	}
 	return w, h, ratio
@@ -292,9 +315,12 @@ func (s *SVG) At(x, y int) color.Color {
 	return s.img.At(x, y)
 }
 
-// Render renders the SVG into a w×h image, as if it were laid out at its
-// intrinsic size and scaled.
+// Render renders the SVG into a w×h image. A standalone SVG fits its view
+// to the destination. An inline SVG already has a CSS viewport.
 func (s *SVG) Render(w, h int) *image.RGBA {
+	if s.Root != nil && s.Props == nil {
+		return s.RenderAt(w, h, float64(w), float64(h))
+	}
 	iw, ih := s.IntrinsicSize()
 	return s.RenderAt(w, h, iw, ih)
 }

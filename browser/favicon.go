@@ -69,7 +69,7 @@ func (p *Page) LoadFavicon(ctx context.Context, raw string) (*image.RGBA, error)
 	case ico.IsIcon(data):
 		src, err = ico.Decode(data, size)
 	case strings.Contains(res.headers.Get("Content-Type"), "svg") || looksLikeSVG(data):
-		if svg, ok := renderSVGDocument(data).(*paint.SVG); ok {
+		if svg := parseSVGImage(data, u.Fragment); svg != nil {
 			return svg.Render(size, size), nil
 		}
 	default:
