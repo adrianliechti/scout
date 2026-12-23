@@ -44,6 +44,9 @@ func (b *Box) contentRects(out []Rect) []Rect {
 					continue // (spaces removed at the end of a line)
 				}
 				out = append(out, f.Rect)
+				if r, ok := c.HyphenRect(f); ok {
+					out = append(out, r)
+				}
 				if f.Cut != nil { // (as in Chrome: what is shown of it too, and the ellipsis)
 					if f.IsCut() && f.Cut.To > f.Cut.From {
 						out = append(out, f.shownRect())

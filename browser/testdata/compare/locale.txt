@@ -1,0 +1,37 @@
+26.7,26.7,26.7,26.7,26.7
+before 26.7
+tr on ancestor 26.7
+de 26.7
+xml 26.7
+removed 26.7
+root 26.7
+none 26.7
+hy 111
+hy de 148
+hy pl 111
+148
+none 111
+148
+limit 111
+limit 148
+74
+259
+auto true auto
+5 true 5
+5 2 true 5 2
+5 2 3 true 5 2 3
+5 3 3 true 5 3 3
+auto 3 3 true auto 3 3
+5 auto 3 true 5 auto 3
+5 3 auto true 5 3
+5 auto auto true 5
+auto 3 true auto 3
+0 false auto
+-1 false auto
+5 5 5 5 false auto
+2.5 false auto
+none false auto
+auto auto auto true auto
+10 auto true 10
+1e1 false auto
+calc(2 + 3) true 5

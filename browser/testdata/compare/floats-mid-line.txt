@@ -1,0 +1,144 @@
+150 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,95 108,48,158 8,90,145 8,130,124 8,170,127
+150 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 240 ; 150 ; 58,10,102 8,8,58 8,50,83 108,48,158 8,90,147 8,130,93 8,170,124 8,210,127
+150 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,36 108,48,158 36,50,95 8,90,145 8,130,124 8,170,127
+150 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 240 ; 150 ; 8,8,58 58,10,102 58,50,133 8,90,147 8,130,93 8,170,124 8,210,127
+150 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 260 ; 150 ; 8,8,58 108,8,158 58,10,102 8,70,83 8,110,147 8,150,93 8,190,124 8,230,127
+150 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 200 ; 150 ; 8,10,136 8,50,147 8,90,93 8,130,124 8,170,127 108,208,158
+150 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,95 108,48,158 8,90,145 8,130,124 8,170,127
+150 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 240 ; 150 ; 58,10,102 8,8,58 8,50,83 108,48,158 8,90,147 8,130,93 8,170,124 8,210,127
+150 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,36 108,48,158 36,50,95 8,90,145 8,130,124 8,170,127
+150 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 240 ; 150 ; 8,8,58 58,10,102 58,50,133 8,90,95 8,130,145 8,170,124 8,210,127
+150 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 260 ; 150 ; 8,8,58 108,8,158 58,10,102 8,70,83 8,110,147 8,150,93 8,190,124 8,230,127
+150 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 200 ; 150 ; 8,10,136 8,50,147 8,90,93 8,130,124 8,170,127 108,208,158
+150 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,95 108,48,158 8,90,145 8,130,124 8,170,127
+150 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 240 ; 150 ; 58,10,102 8,8,58 8,50,83 108,48,158 8,90,147 8,130,93 8,170,124 8,210,127
+150 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 58,50,145 8,48,58 8,90,145 8,130,124 8,170,127
+150 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 200 ; 150 ; 8,10,136 8,50,36 108,48,158 36,50,95 8,90,145 8,130,124 8,170,127
+150 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 240 ; 150 ; 8,8,58 58,10,102 58,50,133 8,90,147 8,130,93 8,170,124 8,210,127
+150 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 260 ; 150 ; 8,8,58 108,8,158 58,10,102 8,70,83 8,110,147 8,150,93 8,190,124 8,230,127
+150 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 200 ; 150 ; 8,10,136 8,50,147 8,90,93 8,130,124 8,170,127 108,208,158
+200 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,154 8,48,58 154,50,197 8,90,165 8,130,181
+200 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,104 158,48,208 104,50,147 8,90,165 8,130,181
+200 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 160 ; 200 ; 58,10,111 8,8,58 111,10,186 158,48,208 8,50,147 8,90,165 8,130,181
+200 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,145 8,48,58 145,50,197 8,90,165 8,130,181
+200 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,36 158,48,208 36,50,147 8,90,165 8,130,181
+200 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 200 ; 8,8,58 58,10,186 58,50,197 8,90,165 8,130,181
+200 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 200 ; 200 ; 8,8,58 158,8,208 58,10,102 58,50,133 8,90,147 8,130,165 8,170,181
+200 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 160 ; 200 ; 8,10,136 8,50,147 8,90,165 8,130,181 158,168,208
+200 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,154 8,48,58 154,50,197 8,90,165 8,130,181
+200 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,104 158,48,208 104,50,147 8,90,165 8,130,181
+200 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 160 ; 200 ; 58,10,111 8,8,58 111,10,186 158,48,208 8,50,147 8,90,165 8,130,181
+200 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,145 8,48,58 145,50,197 8,90,165 8,130,181
+200 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,36 158,48,208 36,50,147 8,90,165 8,130,181
+200 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 200 ; 8,8,58 58,10,186 58,50,197 8,90,165 8,130,181
+200 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 200 ; 200 ; 8,8,58 158,8,208 58,10,102 58,50,133 8,90,147 8,130,165 8,170,181
+200 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 160 ; 200 ; 8,10,136 8,50,147 8,90,165 8,130,181 158,168,208
+200 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,154 8,48,58 154,50,197 8,90,165 8,130,181
+200 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,104 158,48,208 104,50,147 8,90,165 8,130,181
+200 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 160 ; 200 ; 58,10,111 8,8,58 111,10,186 158,48,208 8,50,147 8,90,165 8,130,181
+200 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 58,50,145 8,48,58 145,50,197 8,90,165 8,130,181
+200 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 200 ; 8,10,136 8,50,36 158,48,208 36,50,147 8,90,165 8,130,181
+200 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 200 ; 8,8,58 58,10,186 58,50,197 8,90,165 8,130,181
+200 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 200 ; 200 ; 8,8,58 158,8,208 58,10,102 58,50,133 8,90,147 8,130,165 8,170,181
+200 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 160 ; 200 ; 8,10,136 8,50,147 8,90,165 8,130,181 158,168,208
+260 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 218,48,268 8,50,216 8,90,181
+260 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 260 ; 58,10,111 8,8,58 111,10,186 218,8,268 8,50,241 8,90,252
+260 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 260 ; 8,10,136 8,50,36 218,48,268 36,50,147 8,90,218 8,130,127
+260 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 58,10,186 58,50,197 8,90,218 8,130,127
+260 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 218,8,268 58,10,186 58,50,197 8,90,218 8,130,127
+260 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 260 ; 8,10,232 8,50,216 8,90,181 218,88,268
+260 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 218,48,268 8,50,216 8,90,181
+260 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 260 ; 58,10,111 8,8,58 111,10,186 218,8,268 8,50,241 8,90,252
+260 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 260 ; 8,10,136 8,50,36 218,48,268 36,50,147 8,90,218 8,130,127
+260 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 58,10,186 58,50,197 8,90,165 8,130,181
+260 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 218,8,268 58,10,186 58,50,197 8,90,218 8,130,127
+260 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 260 ; 8,10,232 8,50,216 8,90,181 218,88,268
+260 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 218,48,268 8,50,216 8,90,181
+260 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 260 ; 58,10,111 8,8,58 111,10,186 218,8,268 8,50,241 8,90,252
+260 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 260 ; 8,10,232 8,48,58 58,50,266 8,90,181
+260 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 160 ; 260 ; 8,10,136 8,50,36 218,48,268 36,50,147 8,90,218 8,130,127
+260 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 58,10,186 58,50,197 8,90,218 8,130,127
+260 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 160 ; 260 ; 8,8,58 218,8,268 58,10,186 58,50,197 8,90,218 8,130,127
+260 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 260 ; 8,10,232 8,50,216 8,90,181 218,88,268
+330 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 330 ; 58,10,291 8,8,58 291,10,334 8,50,284 8,90,61
+330 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 330 ; 8,10,241 288,8,338 241,10,284 8,50,284 8,90,61
+330 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 330 ; 58,10,111 8,8,58 111,10,195 288,8,338 195,10,282 8,50,335 8,90,61
+330 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 330 ; 58,10,282 8,8,58 282,10,334 8,50,284 8,90,61
+330 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 120 ; 330 ; 8,10,173 288,8,338 173,10,284 8,50,284 8,90,61
+330 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 58,10,334 58,50,334 8,90,61
+330 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 288,8,338 58,10,282 58,50,266 8,90,181
+330 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 330 ; 8,10,284 8,50,284 8,90,61 288,88,338
+330 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 330 ; 58,10,291 8,8,58 291,10,334 8,50,284 8,90,61
+330 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 330 ; 8,10,241 288,8,338 241,10,284 8,50,284 8,90,61
+330 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 330 ; 58,10,111 8,8,58 111,10,195 288,8,338 195,10,282 8,50,335 8,90,61
+330 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 330 ; 58,10,282 8,8,58 282,10,334 8,50,284 8,90,61
+330 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 120 ; 330 ; 8,10,173 288,8,338 173,10,284 8,50,284 8,90,61
+330 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 58,10,282 58,50,195 8,90,252
+330 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 288,8,338 58,10,282 58,50,266 8,90,181
+330 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 330 ; 8,10,284 8,50,284 8,90,61 288,88,338
+330 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 120 ; 330 ; 58,10,291 8,8,58 291,10,334 8,50,218 8,90,127
+330 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 120 ; 330 ; 8,10,241 288,8,338 241,10,284 8,50,218 8,90,127
+330 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 120 ; 330 ; 58,10,111 8,8,58 111,10,195 288,8,338 195,10,282 8,50,269 8,90,127
+330 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 120 ; 330 ; 58,10,282 8,8,58 282,10,334 8,50,218 8,90,127
+330 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 120 ; 330 ; 8,10,173 288,8,338 173,10,284 8,50,218 8,90,127
+330 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 58,10,282 58,50,319 8,90,127
+330 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 330 ; 8,8,58 288,8,338 58,10,282 58,50,266 8,90,181
+330 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 120 ; 330 ; 8,10,284 8,50,284 8,90,61 288,88,338
+400 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 400 ; 58,10,291 8,8,58 291,10,334 8,50,346
+400 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 400 ; 8,10,241 358,8,408 241,10,284 8,50,346
+400 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 400 ; 58,10,111 8,8,58 111,10,195 358,8,408 195,10,334 8,50,346
+400 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 400 ; 58,10,282 8,8,58 282,10,334 8,50,346
+400 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 400 ; 8,10,173 358,8,408 173,10,284 8,50,346
+400 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 400 ; 8,8,58 58,10,334 58,50,396
+400 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 400 ; 8,8,58 358,8,408 58,10,334 58,50,334 8,90,61
+400 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 400 ; 8,10,378 8,50,252 358,48,408
+400 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 400 ; 58,10,291 8,8,58 291,10,334 8,50,346
+400 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 400 ; 8,10,241 358,8,408 241,10,284 8,50,346
+400 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 400 ; 58,10,111 8,8,58 111,10,195 358,8,408 195,10,334 8,50,346
+400 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 400 ; 58,10,282 8,8,58 282,10,334 8,50,346
+400 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 400 ; 8,10,173 358,8,408 173,10,284 8,50,346
+400 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 400 ; 8,8,58 58,10,334 58,50,396
+400 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 400 ; 8,8,58 358,8,408 58,10,334 58,50,334 8,90,61
+400 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 400 ; 8,10,378 8,50,252 358,48,408
+400 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 400 ; 58,10,291 8,8,58 291,10,334 8,50,346
+400 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 400 ; 8,10,241 358,8,408 241,10,284 8,50,346
+400 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 400 ; 58,10,111 8,8,58 111,10,195 358,8,408 195,10,334 8,50,346
+400 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 400 ; 58,10,282 8,8,58 282,10,334 8,50,346
+400 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 400 ; 8,10,173 358,8,408 173,10,284 8,50,346
+400 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 400 ; 8,8,58 58,10,334 58,50,396
+400 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 120 ; 400 ; 8,8,58 358,8,408 58,10,334 58,50,334 8,90,61
+400 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 400 ; 8,10,378 8,50,252 358,48,408
+500 ; wrap ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 500 ; 58,10,291 8,8,58 291,10,499 8,50,181
+500 ; wrap ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 500 ; 8,10,241 458,8,508 241,10,449 8,50,181
+500 ; wrap ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 500 ; 58,10,111 8,8,58 111,10,195 458,8,508 195,10,428 8,50,252
+500 ; wrap ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 500 ; 58,10,282 8,8,58 282,10,499 8,50,181
+500 ; wrap ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 500 ; 8,10,173 458,8,508 173,10,449 8,50,181
+500 ; wrap ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 58,10,499 58,50,231
+500 ; wrap ; [l60][r100]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 458,8,508 58,10,428 58,50,302
+500 ; wrap ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 500 ; 8,10,502 8,50,127 458,48,508
+500 ; balance ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 500 ; 58,10,291 8,8,58 291,10,499 8,50,181
+500 ; balance ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 500 ; 8,10,241 458,8,508 241,10,449 8,50,181
+500 ; balance ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 500 ; 58,10,111 8,8,58 111,10,195 458,8,508 195,10,428 8,50,252
+500 ; balance ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 500 ; 58,10,282 8,8,58 282,10,499 8,50,181
+500 ; balance ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 500 ; 8,10,173 458,8,508 173,10,449 8,50,181
+500 ; balance ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 58,10,334 58,50,396
+500 ; balance ; [l60][r100]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 458,8,508 58,10,428 58,50,302
+500 ; balance ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 500 ; 8,10,502 8,50,127 458,48,508
+500 ; pretty ; the quick brown [l30]fox jumps over the lazy dog ; 80 ; 500 ; 58,10,291 8,8,58 291,10,499 8,50,181
+500 ; pretty ; the quick brown [r30]fox jumps over the lazy dog ; 80 ; 500 ; 8,10,241 458,8,508 241,10,449 8,50,181
+500 ; pretty ; the [l30]quick [r30]brown fox jumps over the lazy dog ; 80 ; 500 ; 58,10,111 8,8,58 111,10,195 458,8,508 195,10,428 8,50,252
+500 ; pretty ; the quick brown[l30] fox jumps over the lazy dog ; 80 ; 500 ; 58,10,282 8,8,58 282,10,499 8,50,181
+500 ; pretty ; the quick br[r30]own fox jumps over the lazy dog ; 80 ; 500 ; 8,10,173 458,8,508 173,10,449 8,50,181
+500 ; pretty ; [l60]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 58,10,499 58,50,231
+500 ; pretty ; [l60][r100]the quick brown fox jumps over the lazy dog ; 80 ; 500 ; 8,8,58 458,8,508 58,10,428 58,50,302
+500 ; pretty ; the quick brown fox jumps over the lazy dog[r30] ; 80 ; 500 ; 8,10,502 8,50,127 458,48,508

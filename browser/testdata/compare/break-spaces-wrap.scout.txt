@@ -1,0 +1,13 @@
+261	break-spaces overflow-wrap:break-word "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+262	break-spaces overflow-wrap:break-word "one\ttwo" 50 50.00 on|e	|two 3
+263	break-spaces overflow-wrap:break-word "one\ttwo" 56 56.00 one	|two 2
+264	break-spaces overflow-wrap:break-word "one\ttwo" 60 60.00 one	|two 2
+265	break-spaces overflow-wrap:break-word "one\ttwo" 64 64.00 one	|two 2
+266	break-spaces overflow-wrap:break-word "one\ttwo" 66 66.00 one	|two 2
+401	break-spaces overflow-wrap:anywhere "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+402	break-spaces overflow-wrap:anywhere "one\ttwo" 50 50.00 on|e	|two 3
+403	break-spaces overflow-wrap:anywhere "one\ttwo" 56 56.00 one	|two 2
+404	break-spaces overflow-wrap:anywhere "one\ttwo" 60 60.00 one	|two 2
+405	break-spaces overflow-wrap:anywhere "one\ttwo" 64 64.00 one	|two 2
+406	break-spaces overflow-wrap:anywhere "one\ttwo" 66 66.00 one	|two 2
+499	break-spaces word-break:break-all "one<b> two</b> three" min-content 28.44 o|n|e |t|w|o |th|r|e|e 10

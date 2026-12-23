@@ -1,0 +1,5 @@
+212	 ; 150 ; the quick |brownx| fox jumps| over the| lazy dog ; 5.25 ; 150
+213	 ; 260 ; the quick brownx| fox jumps over| the lazy dog ; 3.1 ; 260
+214	 ; 330 ; the quick brownx| fox jumps over| the lazy dog ; 3.1 ; 330
+215	 ; 400 ; the quick brownx| fox| jumps over the lazy dog ; 2.1 ; 400
+216	 ; 500 ; the quick brownx| fox| jumps over the lazy dog ; 2.1 ; 500

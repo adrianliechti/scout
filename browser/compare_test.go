@@ -43,7 +43,7 @@ func TestAsChrome(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(file), ".html")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b := New(Options{LoadFonts: name == "font-faces"})
+			b := New(Options{LoadFonts: name == "font-faces", ScriptTimeout: time.Minute})
 			t.Cleanup(b.Close)
 			p := b.NewPage()
 			p.SetViewport(1280, 720)
@@ -53,7 +53,9 @@ func TestAsChrome(t *testing.T) {
 			if err := p.Navigate(ctx, srv.URL+"/"+name+".html"); err != nil {
 				t.Fatal(err)
 			}
-			eval(t, p, "Promise.resolve("+read(t, name+".js")+"\n).then(v => { window.result = v }, e => { window.result = 'failed: ' + e }); 0")
+			if v := eval(t, p, "Promise.resolve("+read(t, name+".js")+"\n).then(v => { window.result = v }, e => { window.result = 'failed: ' + e }); 0"); v != "0" {
+				t.Fatal(v)
+			}
 			said := "undefined"
 			for said == "undefined" && ctx.Err() == nil {
 				if said = eval(t, p, "String(window.result)"); said == "undefined" {

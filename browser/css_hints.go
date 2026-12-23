@@ -27,6 +27,7 @@ func (c *Context) cssHintBlock(n *html.Node) *cssDeclBlock {
 	default:
 		text = c.cssHintText(n)
 	}
+	text += cssLangHint(n)
 	if text == "" {
 		return nil
 	}
@@ -46,6 +47,41 @@ func (c *Context) cssHintBlock(n *html.Node) *cssDeclBlock {
 	}
 	st.hints.set(n, &cssInlineCache{text: text, block: b})
 	return b
+}
+
+// cssLangHint returns the declaration of n's language, the inherited
+// -webkit-locale as in Chrome: from xml:lang or lang.
+func cssLangHint(n *html.Node) string {
+	lang, found := "", false
+	for _, a := range n.Attr {
+		if a.Key == "lang" && (a.Namespace == "xml" || a.Namespace == "" && !found) {
+			lang, found = a.Val, true
+			if a.Namespace == "xml" {
+				break
+			}
+		}
+	}
+	switch {
+	case !found:
+		return ""
+	case lang == "":
+		return "-webkit-locale: auto; "
+	}
+	return "-webkit-locale: " + cssQuoteString(lang) + "; "
+}
+
+// cssLocale returns the language of a computed -webkit-locale, "" for auto.
+func cssLocale(v string) string {
+	if len(v) < 2 || v[0] != '"' {
+		return ""
+	}
+	if strings.IndexByte(v, '\\') < 0 {
+		return v[1 : len(v)-1]
+	}
+	if p := cssParseComponents(v); len(p) == 1 && p[0].isToken(tkString) {
+		return p[0].tok.value
+	}
+	return ""
 }
 
 // svgPresentationAttrs are the SVG presentation attributes the cascade
@@ -93,7 +129,7 @@ func svgStyleAttr(n *html.Node, name string) bool {
 	case "href", "xlink:href":
 		return n.Data == "a" // (:link)
 	case "lang", "xml:lang", "dir":
-		return true
+		return true // (cssLangHint; :lang, :dir)
 	}
 	_, ok := svgPresentationAttrs[name]
 	return ok || svgGeometryAttrs[n.Data][name]

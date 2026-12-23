@@ -1,0 +1,1120 @@
+break-spaces  "one two three" 1 1.00 one |two |three 3
+break-spaces  "one two three" 50 50.00 one |two |three 3
+break-spaces  "one two three" 56 56.00 one |two |three 3
+break-spaces  "one two three" 60 60.00 one |two |three 3
+break-spaces  "one two three" 64 64.00 one |two |three 3
+break-spaces  "one two three" 66 66.00 one |two |three 3
+break-spaces  "one two three" 100 100.00 one |two |three 3
+break-spaces  "one two three" 128 128.00 one two |three 2
+break-spaces  "one two three" min-content 72.94 one |two |three 3
+break-spaces  "one two three" max-content 193.91 one two three 1
+break-spaces  "one  two   three" 1 1.00 one | |two | | |three 6
+break-spaces  "one  two   three" 50 50.00 one | |two |  |three 5
+break-spaces  "one  two   three" 56 56.00 one | |two |  |three 5
+break-spaces  "one  two   three" 60 60.00 one | |two |  |three 5
+break-spaces  "one  two   three" 64 64.00 one | |two |  |three 5
+break-spaces  "one  two   three" 66 66.00 one | |two |  |three 5
+break-spaces  "one  two   three" 100 100.00 one  |two   |three 3
+break-spaces  "one  two   three" 128 128.00 one  |two   |three 3
+break-spaces  "one  two   three" min-content 72.94 one  |two  | |three 4
+break-spaces  "one  two   three" max-content 220.58 one  two   three 1
+break-spaces  " one two" 1 1.00  |one |two 3
+break-spaces  " one two" 50 50.00  |one |two 3
+break-spaces  " one two" 56 56.00  |one |two 3
+break-spaces  " one two" 60 60.00  |one |two 3
+break-spaces  " one two" 64 64.00  |one |two 3
+break-spaces  " one two" 66 66.00  |one |two 3
+break-spaces  " one two" 100 100.00  one |two 2
+break-spaces  " one two" 128 128.00  one two 1
+break-spaces  " one two" min-content 62.28  |one |two 3
+break-spaces  " one two" max-content 120.97  one two 1
+break-spaces  "one " 1 1.00 one  1
+break-spaces  "one " 50 50.00 one  1
+break-spaces  "one " 56 56.00 one  1
+break-spaces  "one " 60 60.00 one  1
+break-spaces  "one " 64 64.00 one  1
+break-spaces  "one " 66 66.00 one  1
+break-spaces  "one " 100 100.00 one  1
+break-spaces  "one " 128 128.00 one  1
+break-spaces  "one " min-content 62.28 one  1
+break-spaces  "one " max-content 62.28 one  1
+break-spaces  "one   " 1 1.00 one | |  3
+break-spaces  "one   " 50 50.00 one |   2
+break-spaces  "one   " 56 56.00 one |   2
+break-spaces  "one   " 60 60.00 one |   2
+break-spaces  "one   " 64 64.00 one |   2
+break-spaces  "one   " 66 66.00 one |   2
+break-spaces  "one   " 100 100.00 one    1
+break-spaces  "one   " 128 128.00 one    1
+break-spaces  "one   " min-content 62.28 one |   2
+break-spaces  "one   " max-content 80.06 one    1
+break-spaces  "   " 1 1.00  | |  3
+break-spaces  "   " 50 50.00     1
+break-spaces  "   " 56 56.00     1
+break-spaces  "   " 60 60.00     1
+break-spaces  "   " 64 64.00     1
+break-spaces  "   " 66 66.00     1
+break-spaces  "   " 100 100.00     1
+break-spaces  "   " 128 128.00     1
+break-spaces  "   " min-content 8.89  | |  3
+break-spaces  "   " max-content 26.67     1
+break-spaces  "onetwothree four" 1 1.00 onetwothree |four 2
+break-spaces  "onetwothree four" 50 50.00 onetwothree |four 2
+break-spaces  "onetwothree four" 56 56.00 onetwothree |four 2
+break-spaces  "onetwothree four" 60 60.00 onetwothree |four 2
+break-spaces  "onetwothree four" 64 64.00 onetwothree |four 2
+break-spaces  "onetwothree four" 66 66.00 onetwothree |four 2
+break-spaces  "onetwothree four" 100 100.00 onetwothree |four 2
+break-spaces  "onetwothree four" 128 128.00 onetwothree |four 2
+break-spaces  "onetwothree four" min-content 185.02 onetwothree |four 2
+break-spaces  "onetwothree four" max-content 240.16 onetwothree four 1
+break-spaces  "one<b> two</b> three" 1 1.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 50 50.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 56 56.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 60 60.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 64 64.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 66 66.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 100 100.00 one |two |three 3
+break-spaces  "one<b> two</b> three" 128 128.00 one two |three 2
+break-spaces  "one<b> two</b> three" min-content 72.94 one |two |three 3
+break-spaces  "one<b> two</b> three" max-content 199.20 one two three 1
+break-spaces  "<b>one </b>two" 1 1.00 one |two 2
+break-spaces  "<b>one </b>two" 50 50.00 one |two 2
+break-spaces  "<b>one </b>two" 56 56.00 one |two 2
+break-spaces  "<b>one </b>two" 60 60.00 one |two 2
+break-spaces  "<b>one </b>two" 64 64.00 one |two 2
+break-spaces  "<b>one </b>two" 66 66.00 one |two 2
+break-spaces  "<b>one </b>two" 100 100.00 one |two 2
+break-spaces  "<b>one </b>two" 128 128.00 one two 1
+break-spaces  "<b>one </b>two" min-content 65.78 one |two 2
+break-spaces  "<b>one </b>two" max-content 115.58 one two 1
+break-spaces  "<b>one</b> two" 1 1.00 one |two 2
+break-spaces  "<b>one</b> two" 50 50.00 one |two 2
+break-spaces  "<b>one</b> two" 56 56.00 one |two 2
+break-spaces  "<b>one</b> two" 60 60.00 one |two 2
+break-spaces  "<b>one</b> two" 64 64.00 one |two 2
+break-spaces  "<b>one</b> two" 66 66.00 one |two 2
+break-spaces  "<b>one</b> two" 100 100.00 one |two 2
+break-spaces  "<b>one</b> two" 128 128.00 one two 1
+break-spaces  "<b>one</b> two" min-content 65.78 one |two 2
+break-spaces  "<b>one</b> two" max-content 115.58 one two 1
+break-spaces  "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+break-spaces  "a b c d e f" 50 50.00 a |b |c |d |e f 5
+break-spaces  "a b c d e f" 56 56.00 a b |c d |e f 3
+break-spaces  "a b c d e f" 60 60.00 a b |c d |e f 3
+break-spaces  "a b c d e f" 64 64.00 a b |c d |e f 3
+break-spaces  "a b c d e f" 66 66.00 a b |c d |e f 3
+break-spaces  "a b c d e f" 100 100.00 a b c |d e f 2
+break-spaces  "a b c d e f" 128 128.00 a b c d |e f 2
+break-spaces  "a b c d e f" min-content 26.69 a |b |c |d |e |f 6
+break-spaces  "a b c d e f" max-content 140.53 a b c d e f 1
+break-spaces  "one\ntwo \n three" 1 1.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 50 50.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 56 56.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 60 60.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 64 64.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 66 66.00 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" 100 100.00 one/|two /| three 3
+break-spaces  "one\ntwo \n three" 128 128.00 one/|two /| three 3
+break-spaces  "one\ntwo \n three" min-content 72.94 one/|two /| |three 4
+break-spaces  "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+break-spaces  "one\ttwo" 1 1.00 one	|two 2
+break-spaces  "one\ttwo" 50 50.00 one	|two 2
+break-spaces  "one\ttwo" 56 56.00 one	|two 2
+break-spaces  "one\ttwo" 60 60.00 one	|two 2
+break-spaces  "one\ttwo" 64 64.00 one	|two 2
+break-spaces  "one\ttwo" 66 66.00 one	|two 2
+break-spaces  "one\ttwo" 100 100.00 one	|two 2
+break-spaces  "one\ttwo" 128 128.00 one	two 1
+break-spaces  "one\ttwo" min-content 71.13 one	|two 2
+break-spaces  "one\ttwo" max-content 120.92 one	two 1
+break-spaces  "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+break-spaces  "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+break-spaces  "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+break-spaces  "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+break-spaces  "日本 語 文字" 64 64.00 日|本 |語 |文字 4
+break-spaces  "日本 語 文字" 66 66.00 日|本 |語 |文字 4
+break-spaces  "日本 語 文字" 100 100.00 日本 |語 文|字 3
+break-spaces  "日本 語 文字" 128 128.00 日本 語 |文字 2
+break-spaces  "日本 語 文字" min-content 40.89 日|本 |語 |文|字 5
+break-spaces  "日本 語 文字" max-content 177.78 日本 語 文字 1
+break-spaces overflow-wrap:break-word "one two three" 1 1.00 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:break-word "one two three" 50 50.00 on|e |two| |thr|ee 6
+break-spaces overflow-wrap:break-word "one two three" 56 56.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:break-word "one two three" 60 60.00 one| |two |thre|e 5
+break-spaces overflow-wrap:break-word "one two three" 64 64.00 one |two |thre|e 4
+break-spaces overflow-wrap:break-word "one two three" 66 66.00 one |two |thre|e 4
+break-spaces overflow-wrap:break-word "one two three" 100 100.00 one |two |three 3
+break-spaces overflow-wrap:break-word "one two three" 128 128.00 one two |three 2
+break-spaces overflow-wrap:break-word "one two three" min-content 72.94 one |two |three 3
+break-spaces overflow-wrap:break-word "one two three" max-content 193.91 one two three 1
+break-spaces overflow-wrap:break-word "one  two   three" 1 1.00 o|n|e| | |t|w|o| | | |t|h|r|e|e 16
+break-spaces overflow-wrap:break-word "one  two   three" 50 50.00 on|e  |two|   |thr|ee 6
+break-spaces overflow-wrap:break-word "one  two   three" 56 56.00 one|  |two|   |thre|e 6
+break-spaces overflow-wrap:break-word "one  two   three" 60 60.00 one|  |two |  |thre|e 6
+break-spaces overflow-wrap:break-word "one  two   three" 64 64.00 one | |two |  |thre|e 6
+break-spaces overflow-wrap:break-word "one  two   three" 66 66.00 one | |two |  |thre|e 6
+break-spaces overflow-wrap:break-word "one  two   three" 100 100.00 one  |two   |three 3
+break-spaces overflow-wrap:break-word "one  two   three" 128 128.00 one  |two   |three 3
+break-spaces overflow-wrap:break-word "one  two   three" min-content 72.94 one  |two  | |three 4
+break-spaces overflow-wrap:break-word "one  two   three" max-content 220.58 one  two   three 1
+break-spaces overflow-wrap:break-word " one two" 1 1.00  |o|n|e| |t|w|o 8
+break-spaces overflow-wrap:break-word " one two" 50 50.00  |on|e |two 4
+break-spaces overflow-wrap:break-word " one two" 56 56.00  |one| |two 4
+break-spaces overflow-wrap:break-word " one two" 60 60.00  |one| two 3
+break-spaces overflow-wrap:break-word " one two" 64 64.00  |one |two 3
+break-spaces overflow-wrap:break-word " one two" 66 66.00  |one |two 3
+break-spaces overflow-wrap:break-word " one two" 100 100.00  one |two 2
+break-spaces overflow-wrap:break-word " one two" 128 128.00  one two 1
+break-spaces overflow-wrap:break-word " one two" min-content 62.28  |one |two 3
+break-spaces overflow-wrap:break-word " one two" max-content 120.97  one two 1
+break-spaces overflow-wrap:break-word "one " 1 1.00 o|n|e|  4
+break-spaces overflow-wrap:break-word "one " 50 50.00 on|e  2
+break-spaces overflow-wrap:break-word "one " 56 56.00 one|  2
+break-spaces overflow-wrap:break-word "one " 60 60.00 one|  2
+break-spaces overflow-wrap:break-word "one " 64 64.00 one  1
+break-spaces overflow-wrap:break-word "one " 66 66.00 one  1
+break-spaces overflow-wrap:break-word "one " 100 100.00 one  1
+break-spaces overflow-wrap:break-word "one " 128 128.00 one  1
+break-spaces overflow-wrap:break-word "one " min-content 62.28 one  1
+break-spaces overflow-wrap:break-word "one " max-content 62.28 one  1
+break-spaces overflow-wrap:break-word "one   " 1 1.00 o|n|e| | |  6
+break-spaces overflow-wrap:break-word "one   " 50 50.00 on|e    2
+break-spaces overflow-wrap:break-word "one   " 56 56.00 one|    2
+break-spaces overflow-wrap:break-word "one   " 60 60.00 one|    2
+break-spaces overflow-wrap:break-word "one   " 64 64.00 one |   2
+break-spaces overflow-wrap:break-word "one   " 66 66.00 one |   2
+break-spaces overflow-wrap:break-word "one   " 100 100.00 one    1
+break-spaces overflow-wrap:break-word "one   " 128 128.00 one    1
+break-spaces overflow-wrap:break-word "one   " min-content 62.28 one |   2
+break-spaces overflow-wrap:break-word "one   " max-content 80.06 one    1
+break-spaces overflow-wrap:break-word "   " 1 1.00  | |  3
+break-spaces overflow-wrap:break-word "   " 50 50.00     1
+break-spaces overflow-wrap:break-word "   " 56 56.00     1
+break-spaces overflow-wrap:break-word "   " 60 60.00     1
+break-spaces overflow-wrap:break-word "   " 64 64.00     1
+break-spaces overflow-wrap:break-word "   " 66 66.00     1
+break-spaces overflow-wrap:break-word "   " 100 100.00     1
+break-spaces overflow-wrap:break-word "   " 128 128.00     1
+break-spaces overflow-wrap:break-word "   " min-content 8.89  | |  3
+break-spaces overflow-wrap:break-word "   " max-content 26.67     1
+break-spaces overflow-wrap:break-word "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e| |f|o|u|r 16
+break-spaces overflow-wrap:break-word "onetwothree four" 50 50.00 on|etw|oth|ree| |fou|r 7
+break-spaces overflow-wrap:break-word "onetwothree four" 56 56.00 one|two|thre|e |four 5
+break-spaces overflow-wrap:break-word "onetwothree four" 60 60.00 one|twot|hre|e |four 5
+break-spaces overflow-wrap:break-word "onetwothree four" 64 64.00 onet|wot|hre|e |four 5
+break-spaces overflow-wrap:break-word "onetwothree four" 66 66.00 onet|wot|hree| four 4
+break-spaces overflow-wrap:break-word "onetwothree four" 100 100.00 onetw|othree |four 3
+break-spaces overflow-wrap:break-word "onetwothree four" 128 128.00 onetwot|hree |four 3
+break-spaces overflow-wrap:break-word "onetwothree four" min-content 185.02 onetwothree |four 2
+break-spaces overflow-wrap:break-word "onetwothree four" max-content 240.16 onetwothree four 1
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 1 1.00 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 50 50.00 on|e |tw|o |thr|ee 6
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 56 56.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 60 60.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 100 100.00 one |two |three 3
+break-spaces overflow-wrap:break-word "one<b> two</b> three" 128 128.00 one two |three 2
+break-spaces overflow-wrap:break-word "one<b> two</b> three" min-content 72.94 one |two |three 3
+break-spaces overflow-wrap:break-word "one<b> two</b> three" max-content 199.20 one two three 1
+break-spaces overflow-wrap:break-word "<b>one </b>two" 1 1.00 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:break-word "<b>one </b>two" 50 50.00 on|e |two 3
+break-spaces overflow-wrap:break-word "<b>one </b>two" 56 56.00 on|e |two 3
+break-spaces overflow-wrap:break-word "<b>one </b>two" 60 60.00 one| two 2
+break-spaces overflow-wrap:break-word "<b>one </b>two" 64 64.00 one| two 2
+break-spaces overflow-wrap:break-word "<b>one </b>two" 66 66.00 one |two 2
+break-spaces overflow-wrap:break-word "<b>one </b>two" 100 100.00 one |two 2
+break-spaces overflow-wrap:break-word "<b>one </b>two" 128 128.00 one two 1
+break-spaces overflow-wrap:break-word "<b>one </b>two" min-content 65.78 one |two 2
+break-spaces overflow-wrap:break-word "<b>one </b>two" max-content 115.58 one two 1
+break-spaces overflow-wrap:break-word "<b>one</b> two" 1 1.00 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:break-word "<b>one</b> two" 50 50.00 on|e |two 3
+break-spaces overflow-wrap:break-word "<b>one</b> two" 56 56.00 on|e |two 3
+break-spaces overflow-wrap:break-word "<b>one</b> two" 60 60.00 one| two 2
+break-spaces overflow-wrap:break-word "<b>one</b> two" 64 64.00 one| two 2
+break-spaces overflow-wrap:break-word "<b>one</b> two" 66 66.00 one |two 2
+break-spaces overflow-wrap:break-word "<b>one</b> two" 100 100.00 one |two 2
+break-spaces overflow-wrap:break-word "<b>one</b> two" 128 128.00 one two 1
+break-spaces overflow-wrap:break-word "<b>one</b> two" min-content 65.78 one |two 2
+break-spaces overflow-wrap:break-word "<b>one</b> two" max-content 115.58 one two 1
+break-spaces overflow-wrap:break-word "a b c d e f" 1 1.00 a| |b| |c| |d| |e| |f 11
+break-spaces overflow-wrap:break-word "a b c d e f" 50 50.00 a |b |c |d |e f 5
+break-spaces overflow-wrap:break-word "a b c d e f" 56 56.00 a b |c d |e f 3
+break-spaces overflow-wrap:break-word "a b c d e f" 60 60.00 a b |c d |e f 3
+break-spaces overflow-wrap:break-word "a b c d e f" 64 64.00 a b |c d |e f 3
+break-spaces overflow-wrap:break-word "a b c d e f" 66 66.00 a b |c d |e f 3
+break-spaces overflow-wrap:break-word "a b c d e f" 100 100.00 a b c |d e f 2
+break-spaces overflow-wrap:break-word "a b c d e f" 128 128.00 a b c d |e f 2
+break-spaces overflow-wrap:break-word "a b c d e f" min-content 26.69 a |b |c |d |e |f 6
+break-spaces overflow-wrap:break-word "a b c d e f" max-content 140.53 a b c d e f 1
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o| /| |t|h|r|e|e 13
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 50 50.00 on|e/|two| /| |thr|ee 7
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 56 56.00 one/|two| /| |thre|e 6
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 60 60.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 64 64.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 66 66.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 100 100.00 one/|two /| three 3
+break-spaces overflow-wrap:break-word "one\ntwo \n three" 128 128.00 one/|two /| three 3
+break-spaces overflow-wrap:break-word "one\ntwo \n three" min-content 72.94 one/|two /| |three 4
+break-spaces overflow-wrap:break-word "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+break-spaces overflow-wrap:break-word "one\ttwo" 1 1.00 o|n|e|	|t|w|o 7
+break-spaces overflow-wrap:break-word "one\ttwo" 50 50.00 on|e|	|two 4
+break-spaces overflow-wrap:break-word "one\ttwo" 56 56.00 one|	|two 3
+break-spaces overflow-wrap:break-word "one\ttwo" 60 60.00 one|	|two 3
+break-spaces overflow-wrap:break-word "one\ttwo" 64 64.00 one|	|two 3
+break-spaces overflow-wrap:break-word "one\ttwo" 66 66.00 one|	|two 3
+break-spaces overflow-wrap:break-word "one\ttwo" 100 100.00 one	|two 2
+break-spaces overflow-wrap:break-word "one\ttwo" 128 128.00 one	two 1
+break-spaces overflow-wrap:break-word "one\ttwo" min-content 71.13 one	|two 2
+break-spaces overflow-wrap:break-word "one\ttwo" max-content 120.92 one	two 1
+break-spaces overflow-wrap:break-word "日本 語 文字" 1 1.00 日|本| |語| |文|字 7
+break-spaces overflow-wrap:break-word "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:break-word "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:break-word "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:break-word "日本 語 文字" 64 64.00 日|本 |語 |文字 4
+break-spaces overflow-wrap:break-word "日本 語 文字" 66 66.00 日|本 |語 |文字 4
+break-spaces overflow-wrap:break-word "日本 語 文字" 100 100.00 日本 |語 文|字 3
+break-spaces overflow-wrap:break-word "日本 語 文字" 128 128.00 日本 語 |文字 2
+break-spaces overflow-wrap:break-word "日本 語 文字" min-content 40.89 日|本 |語 |文|字 5
+break-spaces overflow-wrap:break-word "日本 語 文字" max-content 177.78 日本 語 文字 1
+break-spaces overflow-wrap:anywhere "one two three" 1 1.00 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one two three" 50 50.00 on|e |two| |thr|ee 6
+break-spaces overflow-wrap:anywhere "one two three" 56 56.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:anywhere "one two three" 60 60.00 one| |two |thre|e 5
+break-spaces overflow-wrap:anywhere "one two three" 64 64.00 one |two |thre|e 4
+break-spaces overflow-wrap:anywhere "one two three" 66 66.00 one |two |thre|e 4
+break-spaces overflow-wrap:anywhere "one two three" 100 100.00 one |two |three 3
+break-spaces overflow-wrap:anywhere "one two three" 128 128.00 one two |three 2
+break-spaces overflow-wrap:anywhere "one two three" min-content 23.11 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one two three" max-content 193.91 one two three 1
+break-spaces overflow-wrap:anywhere "one  two   three" 1 1.00 o|n|e| | |t|w|o| | | |t|h|r|e|e 16
+break-spaces overflow-wrap:anywhere "one  two   three" 50 50.00 on|e  |two|   |thr|ee 6
+break-spaces overflow-wrap:anywhere "one  two   three" 56 56.00 one|  |two|   |thre|e 6
+break-spaces overflow-wrap:anywhere "one  two   three" 60 60.00 one|  |two |  |thre|e 6
+break-spaces overflow-wrap:anywhere "one  two   three" 64 64.00 one | |two |  |thre|e 6
+break-spaces overflow-wrap:anywhere "one  two   three" 66 66.00 one | |two |  |thre|e 6
+break-spaces overflow-wrap:anywhere "one  two   three" 100 100.00 one  |two   |three 3
+break-spaces overflow-wrap:anywhere "one  two   three" 128 128.00 one  |two   |three 3
+break-spaces overflow-wrap:anywhere "one  two   three" min-content 23.11 o|n|e|  |t|w|o|  | |t|h|r|e|e 14
+break-spaces overflow-wrap:anywhere "one  two   three" max-content 220.58 one  two   three 1
+break-spaces overflow-wrap:anywhere " one two" 1 1.00  |o|n|e| |t|w|o 8
+break-spaces overflow-wrap:anywhere " one two" 50 50.00  |on|e |two 4
+break-spaces overflow-wrap:anywhere " one two" 56 56.00  |one| |two 4
+break-spaces overflow-wrap:anywhere " one two" 60 60.00  |one| two 3
+break-spaces overflow-wrap:anywhere " one two" 64 64.00  |one |two 3
+break-spaces overflow-wrap:anywhere " one two" 66 66.00  |one |two 3
+break-spaces overflow-wrap:anywhere " one two" 100 100.00  one |two 2
+break-spaces overflow-wrap:anywhere " one two" 128 128.00  one two 1
+break-spaces overflow-wrap:anywhere " one two" min-content 23.11  |o|n|e| |t|w|o 8
+break-spaces overflow-wrap:anywhere " one two" max-content 120.97  one two 1
+break-spaces overflow-wrap:anywhere "one " 1 1.00 o|n|e|  4
+break-spaces overflow-wrap:anywhere "one " 50 50.00 on|e  2
+break-spaces overflow-wrap:anywhere "one " 56 56.00 one|  2
+break-spaces overflow-wrap:anywhere "one " 60 60.00 one|  2
+break-spaces overflow-wrap:anywhere "one " 64 64.00 one  1
+break-spaces overflow-wrap:anywhere "one " 66 66.00 one  1
+break-spaces overflow-wrap:anywhere "one " 100 100.00 one  1
+break-spaces overflow-wrap:anywhere "one " 128 128.00 one  1
+break-spaces overflow-wrap:anywhere "one " min-content 17.80 o|n|e|  4
+break-spaces overflow-wrap:anywhere "one " max-content 62.28 one  1
+break-spaces overflow-wrap:anywhere "one   " 1 1.00 o|n|e| | |  6
+break-spaces overflow-wrap:anywhere "one   " 50 50.00 on|e    2
+break-spaces overflow-wrap:anywhere "one   " 56 56.00 one|    2
+break-spaces overflow-wrap:anywhere "one   " 60 60.00 one|    2
+break-spaces overflow-wrap:anywhere "one   " 64 64.00 one |   2
+break-spaces overflow-wrap:anywhere "one   " 66 66.00 one |   2
+break-spaces overflow-wrap:anywhere "one   " 100 100.00 one    1
+break-spaces overflow-wrap:anywhere "one   " 128 128.00 one    1
+break-spaces overflow-wrap:anywhere "one   " min-content 17.80 o|n|e|  |  5
+break-spaces overflow-wrap:anywhere "one   " max-content 80.06 one    1
+break-spaces overflow-wrap:anywhere "   " 1 1.00  | |  3
+break-spaces overflow-wrap:anywhere "   " 50 50.00     1
+break-spaces overflow-wrap:anywhere "   " 56 56.00     1
+break-spaces overflow-wrap:anywhere "   " 60 60.00     1
+break-spaces overflow-wrap:anywhere "   " 64 64.00     1
+break-spaces overflow-wrap:anywhere "   " 66 66.00     1
+break-spaces overflow-wrap:anywhere "   " 100 100.00     1
+break-spaces overflow-wrap:anywhere "   " 128 128.00     1
+break-spaces overflow-wrap:anywhere "   " min-content 8.89  | |  3
+break-spaces overflow-wrap:anywhere "   " max-content 26.67     1
+break-spaces overflow-wrap:anywhere "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e| |f|o|u|r 16
+break-spaces overflow-wrap:anywhere "onetwothree four" 50 50.00 on|etw|oth|ree| |fou|r 7
+break-spaces overflow-wrap:anywhere "onetwothree four" 56 56.00 one|two|thre|e |four 5
+break-spaces overflow-wrap:anywhere "onetwothree four" 60 60.00 one|twot|hre|e |four 5
+break-spaces overflow-wrap:anywhere "onetwothree four" 64 64.00 onet|wot|hre|e |four 5
+break-spaces overflow-wrap:anywhere "onetwothree four" 66 66.00 onet|wot|hree| four 4
+break-spaces overflow-wrap:anywhere "onetwothree four" 100 100.00 onetw|othree |four 3
+break-spaces overflow-wrap:anywhere "onetwothree four" 128 128.00 onetwot|hree |four 3
+break-spaces overflow-wrap:anywhere "onetwothree four" min-content 23.11 o|n|e|t|w|o|t|h|r|e|e| |f|o|u|r 16
+break-spaces overflow-wrap:anywhere "onetwothree four" max-content 240.16 onetwothree four 1
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 1 1.00 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 50 50.00 on|e |tw|o |thr|ee 6
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 56 56.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 60 60.00 one| |two| |thre|e 6
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 100 100.00 one |two |three 3
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" 128 128.00 one two |three 2
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" min-content 24.89 o|n|e| |t|w|o| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one<b> two</b> three" max-content 199.20 one two three 1
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 1 1.00 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 50 50.00 on|e |two 3
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 56 56.00 on|e |two 3
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 60 60.00 one| two 2
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 64 64.00 one| two 2
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 66 66.00 one |two 2
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 100 100.00 one |two 2
+break-spaces overflow-wrap:anywhere "<b>one </b>two" 128 128.00 one two 1
+break-spaces overflow-wrap:anywhere "<b>one </b>two" min-content 23.11 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:anywhere "<b>one </b>two" max-content 115.58 one two 1
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 1 1.00 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 50 50.00 on|e |two 3
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 56 56.00 on|e |two 3
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 60 60.00 one| two 2
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 64 64.00 one| two 2
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 66 66.00 one |two 2
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 100 100.00 one |two 2
+break-spaces overflow-wrap:anywhere "<b>one</b> two" 128 128.00 one two 1
+break-spaces overflow-wrap:anywhere "<b>one</b> two" min-content 23.11 o|n|e| |t|w|o 7
+break-spaces overflow-wrap:anywhere "<b>one</b> two" max-content 115.58 one two 1
+break-spaces overflow-wrap:anywhere "a b c d e f" 1 1.00 a| |b| |c| |d| |e| |f 11
+break-spaces overflow-wrap:anywhere "a b c d e f" 50 50.00 a |b |c |d |e f 5
+break-spaces overflow-wrap:anywhere "a b c d e f" 56 56.00 a b |c d |e f 3
+break-spaces overflow-wrap:anywhere "a b c d e f" 60 60.00 a b |c d |e f 3
+break-spaces overflow-wrap:anywhere "a b c d e f" 64 64.00 a b |c d |e f 3
+break-spaces overflow-wrap:anywhere "a b c d e f" 66 66.00 a b |c d |e f 3
+break-spaces overflow-wrap:anywhere "a b c d e f" 100 100.00 a b c |d e f 2
+break-spaces overflow-wrap:anywhere "a b c d e f" 128 128.00 a b c d |e f 2
+break-spaces overflow-wrap:anywhere "a b c d e f" min-content 17.80 a| |b| |c| |d| |e| f 10
+break-spaces overflow-wrap:anywhere "a b c d e f" max-content 140.53 a b c d e f 1
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o| /| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 50 50.00 on|e/|two| /| |thr|ee 7
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 56 56.00 one/|two| /| |thre|e 6
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 60 60.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 64 64.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 66 66.00 one/|two /| |thre|e 5
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 100 100.00 one/|two /| three 3
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" 128 128.00 one/|two /| three 3
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" min-content 23.11 o|n|e/|t|w|o| /| |t|h|r|e|e 13
+break-spaces overflow-wrap:anywhere "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+break-spaces overflow-wrap:anywhere "one\ttwo" 1 1.00 o|n|e|	|t|w|o 7
+break-spaces overflow-wrap:anywhere "one\ttwo" 50 50.00 on|e|	|two 4
+break-spaces overflow-wrap:anywhere "one\ttwo" 56 56.00 one|	|two 3
+break-spaces overflow-wrap:anywhere "one\ttwo" 60 60.00 one|	|two 3
+break-spaces overflow-wrap:anywhere "one\ttwo" 64 64.00 one|	|two 3
+break-spaces overflow-wrap:anywhere "one\ttwo" 66 66.00 one|	|two 3
+break-spaces overflow-wrap:anywhere "one\ttwo" 100 100.00 one	|two 2
+break-spaces overflow-wrap:anywhere "one\ttwo" 128 128.00 one	two 1
+break-spaces overflow-wrap:anywhere "one\ttwo" min-content 71.13 one	|two 2
+break-spaces overflow-wrap:anywhere "one\ttwo" max-content 120.92 one	two 1
+break-spaces overflow-wrap:anywhere "日本 語 文字" 1 1.00 日|本| |語| |文|字 7
+break-spaces overflow-wrap:anywhere "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:anywhere "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:anywhere "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+break-spaces overflow-wrap:anywhere "日本 語 文字" 64 64.00 日|本 |語 |文字 4
+break-spaces overflow-wrap:anywhere "日本 語 文字" 66 66.00 日|本 |語 |文字 4
+break-spaces overflow-wrap:anywhere "日本 語 文字" 100 100.00 日本 |語 文|字 3
+break-spaces overflow-wrap:anywhere "日本 語 文字" 128 128.00 日本 語 |文字 2
+break-spaces overflow-wrap:anywhere "日本 語 文字" min-content 32.00 日|本| |語| |文|字 7
+break-spaces overflow-wrap:anywhere "日本 語 文字" max-content 177.78 日本 語 文字 1
+break-spaces word-break:break-all "one two three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+break-spaces word-break:break-all "one two three" 50 50.00 on|e t|wo |thr|ee 5
+break-spaces word-break:break-all "one two three" 56 56.00 on|e t|wo |thre|e 5
+break-spaces word-break:break-all "one two three" 60 60.00 on|e tw|o th|ree 4
+break-spaces word-break:break-all "one two three" 64 64.00 one |two |thre|e 4
+break-spaces word-break:break-all "one two three" 66 66.00 one |two |thre|e 4
+break-spaces word-break:break-all "one two three" 100 100.00 one tw|o three 2
+break-spaces word-break:break-all "one two three" 128 128.00 one two |three 2
+break-spaces word-break:break-all "one two three" min-content 26.69 o|n|e |t|w|o |th|r|e|e 10
+break-spaces word-break:break-all "one two three" max-content 193.91 one two three 1
+break-spaces word-break:break-all "one  two   three" 1 1.00 o|n|e | |t|w|o | | |t|h|r|e|e 14
+break-spaces word-break:break-all "one  two   three" 50 50.00 on|e  t|wo |  th|ree 5
+break-spaces word-break:break-all "one  two   three" 56 56.00 on|e  t|wo |  thr|ee 5
+break-spaces word-break:break-all "one  two   three" 60 60.00 on|e  t|wo  | thr|ee 5
+break-spaces word-break:break-all "one  two   three" 64 64.00 one | tw|o   t|hre|e 5
+break-spaces word-break:break-all "one  two   three" 66 66.00 one | tw|o   t|hree 4
+break-spaces word-break:break-all "one  two   three" 100 100.00 one  t|wo   th|ree 3
+break-spaces word-break:break-all "one  two   three" 128 128.00 one  tw|o   three 2
+break-spaces word-break:break-all "one  two   three" min-content 26.69 o|n|e | t|w|o |  t|h|r|e|e 11
+break-spaces word-break:break-all "one  two   three" max-content 220.58 one  two   three 1
+break-spaces word-break:break-all " one two" 1 1.00  |o|n|e |t|w|o 7
+break-spaces word-break:break-all " one two" 50 50.00  on|e t|wo 3
+break-spaces word-break:break-all " one two" 56 56.00  on|e t|wo 3
+break-spaces word-break:break-all " one two" 60 60.00  on|e tw|o 3
+break-spaces word-break:break-all " one two" 64 64.00  on|e tw|o 3
+break-spaces word-break:break-all " one two" 66 66.00  on|e tw|o 3
+break-spaces word-break:break-all " one two" 100 100.00  one t|wo 2
+break-spaces word-break:break-all " one two" 128 128.00  one two 1
+break-spaces word-break:break-all " one two" min-content 26.69  o|n|e |t|w|o 6
+break-spaces word-break:break-all " one two" max-content 120.97  one two 1
+break-spaces word-break:break-all "one " 1 1.00 o|n|e  3
+break-spaces word-break:break-all "one " 50 50.00 on|e  2
+break-spaces word-break:break-all "one " 56 56.00 on|e  2
+break-spaces word-break:break-all "one " 60 60.00 on|e  2
+break-spaces word-break:break-all "one " 64 64.00 one  1
+break-spaces word-break:break-all "one " 66 66.00 one  1
+break-spaces word-break:break-all "one " 100 100.00 one  1
+break-spaces word-break:break-all "one " 128 128.00 one  1
+break-spaces word-break:break-all "one " min-content 26.69 o|n|e  3
+break-spaces word-break:break-all "one " max-content 62.28 one  1
+break-spaces word-break:break-all "one   " 1 1.00 o|n|e | |  5
+break-spaces word-break:break-all "one   " 50 50.00 on|e    2
+break-spaces word-break:break-all "one   " 56 56.00 on|e    2
+break-spaces word-break:break-all "one   " 60 60.00 on|e    2
+break-spaces word-break:break-all "one   " 64 64.00 one |   2
+break-spaces word-break:break-all "one   " 66 66.00 one |   2
+break-spaces word-break:break-all "one   " 100 100.00 one    1
+break-spaces word-break:break-all "one   " 128 128.00 one    1
+break-spaces word-break:break-all "one   " min-content 26.69 o|n|e |   4
+break-spaces word-break:break-all "one   " max-content 80.06 one    1
+break-spaces word-break:break-all "   " 1 1.00  | |  3
+break-spaces word-break:break-all "   " 50 50.00     1
+break-spaces word-break:break-all "   " 56 56.00     1
+break-spaces word-break:break-all "   " 60 60.00     1
+break-spaces word-break:break-all "   " 64 64.00     1
+break-spaces word-break:break-all "   " 66 66.00     1
+break-spaces word-break:break-all "   " 100 100.00     1
+break-spaces word-break:break-all "   " 128 128.00     1
+break-spaces word-break:break-all "   " min-content 8.89  | |  3
+break-spaces word-break:break-all "   " max-content 26.67     1
+break-spaces word-break:break-all "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+break-spaces word-break:break-all "onetwothree four" 50 50.00 on|etw|oth|re|e f|our 6
+break-spaces word-break:break-all "onetwothree four" 56 56.00 one|two|thre|e fo|ur 5
+break-spaces word-break:break-all "onetwothree four" 60 60.00 one|twot|hre|e fo|ur 5
+break-spaces word-break:break-all "onetwothree four" 64 64.00 onet|wot|hre|e fo|ur 5
+break-spaces word-break:break-all "onetwothree four" 66 66.00 onet|wot|hre|e fo|ur 5
+break-spaces word-break:break-all "onetwothree four" 100 100.00 onetw|othree |four 3
+break-spaces word-break:break-all "onetwothree four" 128 128.00 onetwot|hree fou|r 3
+break-spaces word-break:break-all "onetwothree four" min-content 26.69 o|n|et|w|ot|h|r|e|e |fo|u|r 12
+break-spaces word-break:break-all "onetwothree four" max-content 240.16 onetwothree four 1
+break-spaces word-break:break-all "one<b> two</b> three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+break-spaces word-break:break-all "one<b> two</b> three" 50 50.00 on|e t|w|o t|hre|e 6
+break-spaces word-break:break-all "one<b> two</b> three" 56 56.00 on|e t|wo |thre|e 5
+break-spaces word-break:break-all "one<b> two</b> three" 60 60.00 on|e t|wo |thre|e 5
+break-spaces word-break:break-all "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+break-spaces word-break:break-all "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+break-spaces word-break:break-all "one<b> two</b> three" 100 100.00 one tw|o thre|e 3
+break-spaces word-break:break-all "one<b> two</b> three" 128 128.00 one two |three 2
+break-spaces word-break:break-all "one<b> two</b> three" min-content 28.44 o|n|e |t|w|o |th|re|e 9
+break-spaces word-break:break-all "one<b> two</b> three" max-content 199.20 one two three 1
+break-spaces word-break:break-all "<b>one </b>two" 1 1.00 o|n|e |t|w|o 6
+break-spaces word-break:break-all "<b>one </b>two" 50 50.00 on|e t|wo 3
+break-spaces word-break:break-all "<b>one </b>two" 56 56.00 on|e t|wo 3
+break-spaces word-break:break-all "<b>one </b>two" 60 60.00 on|e tw|o 3
+break-spaces word-break:break-all "<b>one </b>two" 64 64.00 on|e tw|o 3
+break-spaces word-break:break-all "<b>one </b>two" 66 66.00 one |two 2
+break-spaces word-break:break-all "<b>one </b>two" 100 100.00 one tw|o 2
+break-spaces word-break:break-all "<b>one </b>two" 128 128.00 one two 1
+break-spaces word-break:break-all "<b>one </b>two" min-content 26.69 o|n|e |t|w|o 6
+break-spaces word-break:break-all "<b>one </b>two" max-content 115.58 one two 1
+break-spaces word-break:break-all "<b>one</b> two" 1 1.00 o|n|e |t|w|o 6
+break-spaces word-break:break-all "<b>one</b> two" 50 50.00 on|e t|wo 3
+break-spaces word-break:break-all "<b>one</b> two" 56 56.00 on|e t|wo 3
+break-spaces word-break:break-all "<b>one</b> two" 60 60.00 on|e tw|o 3
+break-spaces word-break:break-all "<b>one</b> two" 64 64.00 on|e tw|o 3
+break-spaces word-break:break-all "<b>one</b> two" 66 66.00 one |two 2
+break-spaces word-break:break-all "<b>one</b> two" 100 100.00 one tw|o 2
+break-spaces word-break:break-all "<b>one</b> two" 128 128.00 one two 1
+break-spaces word-break:break-all "<b>one</b> two" min-content 26.69 o|n|e |t|w|o 6
+break-spaces word-break:break-all "<b>one</b> two" max-content 115.58 one two 1
+break-spaces word-break:break-all "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+break-spaces word-break:break-all "a b c d e f" 50 50.00 a |b |c |d |e f 5
+break-spaces word-break:break-all "a b c d e f" 56 56.00 a b |c d |e f 3
+break-spaces word-break:break-all "a b c d e f" 60 60.00 a b |c d |e f 3
+break-spaces word-break:break-all "a b c d e f" 64 64.00 a b |c d |e f 3
+break-spaces word-break:break-all "a b c d e f" 66 66.00 a b |c d |e f 3
+break-spaces word-break:break-all "a b c d e f" 100 100.00 a b c |d e f 2
+break-spaces word-break:break-all "a b c d e f" 128 128.00 a b c d |e f 2
+break-spaces word-break:break-all "a b c d e f" min-content 26.69 a |b |c |d |e |f 6
+break-spaces word-break:break-all "a b c d e f" max-content 140.53 a b c d e f 1
+break-spaces word-break:break-all "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o /| |t|h|r|e|e 12
+break-spaces word-break:break-all "one\ntwo \n three" 50 50.00 on|e/|tw|o /| thr|ee 6
+break-spaces word-break:break-all "one\ntwo \n three" 56 56.00 one/|tw|o /| thr|ee 5
+break-spaces word-break:break-all "one\ntwo \n three" 60 60.00 one/|two /| thr|ee 4
+break-spaces word-break:break-all "one\ntwo \n three" 64 64.00 one/|two /| thr|ee 4
+break-spaces word-break:break-all "one\ntwo \n three" 66 66.00 one/|two /| thre|e 4
+break-spaces word-break:break-all "one\ntwo \n three" 100 100.00 one/|two /| three 3
+break-spaces word-break:break-all "one\ntwo \n three" 128 128.00 one/|two /| three 3
+break-spaces word-break:break-all "one\ntwo \n three" min-content 26.69 o|n|e/|t|w|o /| t|h|r|e|e 11
+break-spaces word-break:break-all "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+break-spaces word-break:break-all "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+break-spaces word-break:break-all "one\ttwo" 50 50.00 on|e	|two 3
+break-spaces word-break:break-all "one\ttwo" 56 56.00 on|e	|two 3
+break-spaces word-break:break-all "one\ttwo" 60 60.00 on|e	|two 3
+break-spaces word-break:break-all "one\ttwo" 64 64.00 on|e	|two 3
+break-spaces word-break:break-all "one\ttwo" 66 66.00 on|e	|two 3
+break-spaces word-break:break-all "one\ttwo" 100 100.00 one	t|wo 2
+break-spaces word-break:break-all "one\ttwo" 128 128.00 one	two 1
+break-spaces word-break:break-all "one\ttwo" min-content 71.13 one	|two 2
+break-spaces word-break:break-all "one\ttwo" max-content 120.92 one	two 1
+break-spaces word-break:break-all "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+break-spaces word-break:break-all "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+break-spaces word-break:break-all "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+break-spaces word-break:break-all "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+break-spaces word-break:break-all "日本 語 文字" 64 64.00 日|本 |語 |文字 4
+break-spaces word-break:break-all "日本 語 文字" 66 66.00 日|本 |語 |文字 4
+break-spaces word-break:break-all "日本 語 文字" 100 100.00 日本 |語 文|字 3
+break-spaces word-break:break-all "日本 語 文字" 128 128.00 日本 語 |文字 2
+break-spaces word-break:break-all "日本 語 文字" min-content 40.89 日|本 |語 |文|字 5
+break-spaces word-break:break-all "日本 語 文字" max-content 177.78 日本 語 文字 1
+pre-wrap  "one two three" 1 1.00 one |two |three 3
+pre-wrap  "one two three" 50 50.00 one |two |three 3
+pre-wrap  "one two three" 56 56.00 one |two |three 3
+pre-wrap  "one two three" 60 60.00 one |two |three 3
+pre-wrap  "one two three" 64 64.00 one |two |three 3
+pre-wrap  "one two three" 66 66.00 one |two |three 3
+pre-wrap  "one two three" 100 100.00 one |two |three 3
+pre-wrap  "one two three" 128 128.00 one two |three 2
+pre-wrap  "one two three" min-content 72.94 one |two |three 3
+pre-wrap  "one two three" max-content 193.91 one two three 1
+pre-wrap  "one  two   three" 1 1.00 one  |two   |three 3
+pre-wrap  "one  two   three" 50 50.00 one  |two   |three 3
+pre-wrap  "one  two   three" 56 56.00 one  |two   |three 3
+pre-wrap  "one  two   three" 60 60.00 one  |two   |three 3
+pre-wrap  "one  two   three" 64 64.00 one  |two   |three 3
+pre-wrap  "one  two   three" 66 66.00 one  |two   |three 3
+pre-wrap  "one  two   three" 100 100.00 one  |two   |three 3
+pre-wrap  "one  two   three" 128 128.00 one  two   |three 2
+pre-wrap  "one  two   three" min-content 72.94 one  |two   |three 3
+pre-wrap  "one  two   three" max-content 220.58 one  two   three 1
+pre-wrap  " one two" 1 1.00  |one |two 3
+pre-wrap  " one two" 50 50.00  |one |two 3
+pre-wrap  " one two" 56 56.00  |one |two 3
+pre-wrap  " one two" 60 60.00  |one |two 3
+pre-wrap  " one two" 64 64.00  one |two 2
+pre-wrap  " one two" 66 66.00  one |two 2
+pre-wrap  " one two" 100 100.00  one |two 2
+pre-wrap  " one two" 128 128.00  one two 1
+pre-wrap  " one two" min-content 53.39  |one |two 3
+pre-wrap  " one two" max-content 120.97  one two 1
+pre-wrap  "one " 1 1.00 one  1
+pre-wrap  "one " 50 50.00 one  1
+pre-wrap  "one " 56 56.00 one  1
+pre-wrap  "one " 60 60.00 one  1
+pre-wrap  "one " 64 64.00 one  1
+pre-wrap  "one " 66 66.00 one  1
+pre-wrap  "one " 100 100.00 one  1
+pre-wrap  "one " 128 128.00 one  1
+pre-wrap  "one " min-content 53.39 one  1
+pre-wrap  "one " max-content 62.28 one  1
+pre-wrap  "one   " 1 1.00 one    1
+pre-wrap  "one   " 50 50.00 one    1
+pre-wrap  "one   " 56 56.00 one    1
+pre-wrap  "one   " 60 60.00 one    1
+pre-wrap  "one   " 64 64.00 one    1
+pre-wrap  "one   " 66 66.00 one    1
+pre-wrap  "one   " 100 100.00 one    1
+pre-wrap  "one   " 128 128.00 one    1
+pre-wrap  "one   " min-content 53.39 one    1
+pre-wrap  "one   " max-content 80.06 one    1
+pre-wrap  "   " 1 1.00     1
+pre-wrap  "   " 50 50.00     1
+pre-wrap  "   " 56 56.00     1
+pre-wrap  "   " 60 60.00     1
+pre-wrap  "   " 64 64.00     1
+pre-wrap  "   " 66 66.00     1
+pre-wrap  "   " 100 100.00     1
+pre-wrap  "   " 128 128.00     1
+pre-wrap  "   " min-content 0.00     1
+pre-wrap  "   " max-content 26.67     1
+pre-wrap  "onetwothree four" 1 1.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 50 50.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 56 56.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 60 60.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 64 64.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 66 66.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 100 100.00 onetwothree |four 2
+pre-wrap  "onetwothree four" 128 128.00 onetwothree |four 2
+pre-wrap  "onetwothree four" min-content 176.13 onetwothree |four 2
+pre-wrap  "onetwothree four" max-content 240.16 onetwothree four 1
+pre-wrap  "one<b> two</b> three" 1 1.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 50 50.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 56 56.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 60 60.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 64 64.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 66 66.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 100 100.00 one |two |three 3
+pre-wrap  "one<b> two</b> three" 128 128.00 one two |three 2
+pre-wrap  "one<b> two</b> three" min-content 72.94 one |two |three 3
+pre-wrap  "one<b> two</b> three" max-content 199.20 one two three 1
+pre-wrap  "<b>one </b>two" 1 1.00 one |two 2
+pre-wrap  "<b>one </b>two" 50 50.00 one |two 2
+pre-wrap  "<b>one </b>two" 56 56.00 one |two 2
+pre-wrap  "<b>one </b>two" 60 60.00 one |two 2
+pre-wrap  "<b>one </b>two" 64 64.00 one |two 2
+pre-wrap  "<b>one </b>two" 66 66.00 one |two 2
+pre-wrap  "<b>one </b>two" 100 100.00 one |two 2
+pre-wrap  "<b>one </b>two" 128 128.00 one two 1
+pre-wrap  "<b>one </b>two" min-content 56.89 one |two 2
+pre-wrap  "<b>one </b>two" max-content 115.58 one two 1
+pre-wrap  "<b>one</b> two" 1 1.00 one |two 2
+pre-wrap  "<b>one</b> two" 50 50.00 one |two 2
+pre-wrap  "<b>one</b> two" 56 56.00 one |two 2
+pre-wrap  "<b>one</b> two" 60 60.00 one |two 2
+pre-wrap  "<b>one</b> two" 64 64.00 one |two 2
+pre-wrap  "<b>one</b> two" 66 66.00 one |two 2
+pre-wrap  "<b>one</b> two" 100 100.00 one |two 2
+pre-wrap  "<b>one</b> two" 128 128.00 one two 1
+pre-wrap  "<b>one</b> two" min-content 56.89 one |two 2
+pre-wrap  "<b>one</b> two" max-content 115.58 one two 1
+pre-wrap  "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+pre-wrap  "a b c d e f" 50 50.00 a b |c d |e f 3
+pre-wrap  "a b c d e f" 56 56.00 a b |c d |e f 3
+pre-wrap  "a b c d e f" 60 60.00 a b |c d |e f 3
+pre-wrap  "a b c d e f" 64 64.00 a b |c d |e f 3
+pre-wrap  "a b c d e f" 66 66.00 a b |c d |e f 3
+pre-wrap  "a b c d e f" 100 100.00 a b c d |e f 2
+pre-wrap  "a b c d e f" 128 128.00 a b c d e |f 2
+pre-wrap  "a b c d e f" min-content 17.80 a |b |c |d |e |f 6
+pre-wrap  "a b c d e f" max-content 140.53 a b c d e f 1
+pre-wrap  "one\ntwo \n three" 1 1.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 50 50.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 56 56.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 60 60.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 64 64.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 66 66.00 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" 100 100.00 one/|two /| three 3
+pre-wrap  "one\ntwo \n three" 128 128.00 one/|two /| three 3
+pre-wrap  "one\ntwo \n three" min-content 72.94 one/|two /| |three 4
+pre-wrap  "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+pre-wrap  "one\ttwo" 1 1.00 one	|two 2
+pre-wrap  "one\ttwo" 50 50.00 one	|two 2
+pre-wrap  "one\ttwo" 56 56.00 one	|two 2
+pre-wrap  "one\ttwo" 60 60.00 one	|two 2
+pre-wrap  "one\ttwo" 64 64.00 one	|two 2
+pre-wrap  "one\ttwo" 66 66.00 one	|two 2
+pre-wrap  "one\ttwo" 100 100.00 one	|two 2
+pre-wrap  "one\ttwo" 128 128.00 one	two 1
+pre-wrap  "one\ttwo" min-content 53.39 one	|two 2
+pre-wrap  "one\ttwo" max-content 120.92 one	two 1
+pre-wrap  "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+pre-wrap  "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+pre-wrap  "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+pre-wrap  "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+pre-wrap  "日本 語 文字" 64 64.00 日本 |語 |文字 3
+pre-wrap  "日本 語 文字" 66 66.00 日本 |語 |文字 3
+pre-wrap  "日本 語 文字" 100 100.00 日本 |語 文|字 3
+pre-wrap  "日本 語 文字" 128 128.00 日本 語 |文字 2
+pre-wrap  "日本 語 文字" min-content 32.00 日|本 |語 |文|字 5
+pre-wrap  "日本 語 文字" max-content 177.78 日本 語 文字 1
+pre-wrap overflow-wrap:break-word "one two three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:break-word "one two three" 50 50.00 on|e |two |thr|ee 5
+pre-wrap overflow-wrap:break-word "one two three" 56 56.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one two three" 60 60.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one two three" 64 64.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one two three" 66 66.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one two three" 100 100.00 one |two |three 3
+pre-wrap overflow-wrap:break-word "one two three" 128 128.00 one two |three 2
+pre-wrap overflow-wrap:break-word "one two three" min-content 72.94 one |two |three 3
+pre-wrap overflow-wrap:break-word "one two three" max-content 193.91 one two three 1
+pre-wrap overflow-wrap:break-word "one  two   three" 1 1.00 o|n|e  |t|w|o   |t|h|r|e|e 11
+pre-wrap overflow-wrap:break-word "one  two   three" 50 50.00 on|e  |two   |thr|ee 5
+pre-wrap overflow-wrap:break-word "one  two   three" 56 56.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:break-word "one  two   three" 60 60.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:break-word "one  two   three" 64 64.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:break-word "one  two   three" 66 66.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:break-word "one  two   three" 100 100.00 one  |two   |three 3
+pre-wrap overflow-wrap:break-word "one  two   three" 128 128.00 one  two   |three 2
+pre-wrap overflow-wrap:break-word "one  two   three" min-content 72.94 one  |two   |three 3
+pre-wrap overflow-wrap:break-word "one  two   three" max-content 220.58 one  two   three 1
+pre-wrap overflow-wrap:break-word " one two" 1 1.00  |o|n|e |t|w|o 7
+pre-wrap overflow-wrap:break-word " one two" 50 50.00  |on|e |two 4
+pre-wrap overflow-wrap:break-word " one two" 56 56.00  |one |two 3
+pre-wrap overflow-wrap:break-word " one two" 60 60.00  |one |two 3
+pre-wrap overflow-wrap:break-word " one two" 64 64.00  one |two 2
+pre-wrap overflow-wrap:break-word " one two" 66 66.00  one |two 2
+pre-wrap overflow-wrap:break-word " one two" 100 100.00  one |two 2
+pre-wrap overflow-wrap:break-word " one two" 128 128.00  one two 1
+pre-wrap overflow-wrap:break-word " one two" min-content 53.39  |one |two 3
+pre-wrap overflow-wrap:break-word " one two" max-content 120.97  one two 1
+pre-wrap overflow-wrap:break-word "one " 1 1.00 o|n|e  3
+pre-wrap overflow-wrap:break-word "one " 50 50.00 on|e  2
+pre-wrap overflow-wrap:break-word "one " 56 56.00 one  1
+pre-wrap overflow-wrap:break-word "one " 60 60.00 one  1
+pre-wrap overflow-wrap:break-word "one " 64 64.00 one  1
+pre-wrap overflow-wrap:break-word "one " 66 66.00 one  1
+pre-wrap overflow-wrap:break-word "one " 100 100.00 one  1
+pre-wrap overflow-wrap:break-word "one " 128 128.00 one  1
+pre-wrap overflow-wrap:break-word "one " min-content 53.39 one  1
+pre-wrap overflow-wrap:break-word "one " max-content 62.28 one  1
+pre-wrap overflow-wrap:break-word "one   " 1 1.00 o|n|e    3
+pre-wrap overflow-wrap:break-word "one   " 50 50.00 on|e    2
+pre-wrap overflow-wrap:break-word "one   " 56 56.00 one    1
+pre-wrap overflow-wrap:break-word "one   " 60 60.00 one    1
+pre-wrap overflow-wrap:break-word "one   " 64 64.00 one    1
+pre-wrap overflow-wrap:break-word "one   " 66 66.00 one    1
+pre-wrap overflow-wrap:break-word "one   " 100 100.00 one    1
+pre-wrap overflow-wrap:break-word "one   " 128 128.00 one    1
+pre-wrap overflow-wrap:break-word "one   " min-content 53.39 one    1
+pre-wrap overflow-wrap:break-word "one   " max-content 80.06 one    1
+pre-wrap overflow-wrap:break-word "   " 1 1.00     1
+pre-wrap overflow-wrap:break-word "   " 50 50.00     1
+pre-wrap overflow-wrap:break-word "   " 56 56.00     1
+pre-wrap overflow-wrap:break-word "   " 60 60.00     1
+pre-wrap overflow-wrap:break-word "   " 64 64.00     1
+pre-wrap overflow-wrap:break-word "   " 66 66.00     1
+pre-wrap overflow-wrap:break-word "   " 100 100.00     1
+pre-wrap overflow-wrap:break-word "   " 128 128.00     1
+pre-wrap overflow-wrap:break-word "   " min-content 0.00     1
+pre-wrap overflow-wrap:break-word "   " max-content 26.67     1
+pre-wrap overflow-wrap:break-word "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+pre-wrap overflow-wrap:break-word "onetwothree four" 50 50.00 on|etw|oth|ree |fou|r 6
+pre-wrap overflow-wrap:break-word "onetwothree four" 56 56.00 one|two|thre|e |four 5
+pre-wrap overflow-wrap:break-word "onetwothree four" 60 60.00 one|twot|hre|e |four 5
+pre-wrap overflow-wrap:break-word "onetwothree four" 64 64.00 onet|wot|hre|e |four 5
+pre-wrap overflow-wrap:break-word "onetwothree four" 66 66.00 onet|wot|hree |four 4
+pre-wrap overflow-wrap:break-word "onetwothree four" 100 100.00 onetw|othree |four 3
+pre-wrap overflow-wrap:break-word "onetwothree four" 128 128.00 onetwot|hree |four 3
+pre-wrap overflow-wrap:break-word "onetwothree four" min-content 176.13 onetwothree |four 2
+pre-wrap overflow-wrap:break-word "onetwothree four" max-content 240.16 onetwothree four 1
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 50 50.00 on|e |tw|o |thr|ee 6
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 56 56.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 60 60.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 100 100.00 one |two |three 3
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" 128 128.00 one two |three 2
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" min-content 72.94 one |two |three 3
+pre-wrap overflow-wrap:break-word "one<b> two</b> three" max-content 199.20 one two three 1
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 50 50.00 on|e |two 3
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 56 56.00 on|e |two 3
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 60 60.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 64 64.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 66 66.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 100 100.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one </b>two" 128 128.00 one two 1
+pre-wrap overflow-wrap:break-word "<b>one </b>two" min-content 56.89 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one </b>two" max-content 115.58 one two 1
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 50 50.00 on|e |two 3
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 56 56.00 on|e |two 3
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 60 60.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 64 64.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 66 66.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 100 100.00 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one</b> two" 128 128.00 one two 1
+pre-wrap overflow-wrap:break-word "<b>one</b> two" min-content 56.89 one |two 2
+pre-wrap overflow-wrap:break-word "<b>one</b> two" max-content 115.58 one two 1
+pre-wrap overflow-wrap:break-word "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+pre-wrap overflow-wrap:break-word "a b c d e f" 50 50.00 a b |c d |e f 3
+pre-wrap overflow-wrap:break-word "a b c d e f" 56 56.00 a b |c d |e f 3
+pre-wrap overflow-wrap:break-word "a b c d e f" 60 60.00 a b |c d |e f 3
+pre-wrap overflow-wrap:break-word "a b c d e f" 64 64.00 a b |c d |e f 3
+pre-wrap overflow-wrap:break-word "a b c d e f" 66 66.00 a b |c d |e f 3
+pre-wrap overflow-wrap:break-word "a b c d e f" 100 100.00 a b c d |e f 2
+pre-wrap overflow-wrap:break-word "a b c d e f" 128 128.00 a b c d e |f 2
+pre-wrap overflow-wrap:break-word "a b c d e f" min-content 17.80 a |b |c |d |e |f 6
+pre-wrap overflow-wrap:break-word "a b c d e f" max-content 140.53 a b c d e f 1
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o /| |t|h|r|e|e 12
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 50 50.00 on|e/|two /| |thr|ee 6
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 56 56.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 60 60.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 64 64.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 66 66.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 100 100.00 one/|two /| three 3
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" 128 128.00 one/|two /| three 3
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" min-content 72.94 one/|two /| |three 4
+pre-wrap overflow-wrap:break-word "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+pre-wrap overflow-wrap:break-word "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+pre-wrap overflow-wrap:break-word "one\ttwo" 50 50.00 on|e	|two 3
+pre-wrap overflow-wrap:break-word "one\ttwo" 56 56.00 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" 60 60.00 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" 64 64.00 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" 66 66.00 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" 100 100.00 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" 128 128.00 one	two 1
+pre-wrap overflow-wrap:break-word "one\ttwo" min-content 53.39 one	|two 2
+pre-wrap overflow-wrap:break-word "one\ttwo" max-content 120.92 one	two 1
+pre-wrap overflow-wrap:break-word "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:break-word "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:break-word "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:break-word "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:break-word "日本 語 文字" 64 64.00 日本 |語 |文字 3
+pre-wrap overflow-wrap:break-word "日本 語 文字" 66 66.00 日本 |語 |文字 3
+pre-wrap overflow-wrap:break-word "日本 語 文字" 100 100.00 日本 |語 文|字 3
+pre-wrap overflow-wrap:break-word "日本 語 文字" 128 128.00 日本 語 |文字 2
+pre-wrap overflow-wrap:break-word "日本 語 文字" min-content 32.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:break-word "日本 語 文字" max-content 177.78 日本 語 文字 1
+pre-wrap overflow-wrap:anywhere "one two three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one two three" 50 50.00 on|e |two |thr|ee 5
+pre-wrap overflow-wrap:anywhere "one two three" 56 56.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one two three" 60 60.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one two three" 64 64.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one two three" 66 66.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one two three" 100 100.00 one |two |three 3
+pre-wrap overflow-wrap:anywhere "one two three" 128 128.00 one two |three 2
+pre-wrap overflow-wrap:anywhere "one two three" min-content 23.11 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one two three" max-content 193.91 one two three 1
+pre-wrap overflow-wrap:anywhere "one  two   three" 1 1.00 o|n|e  |t|w|o   |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one  two   three" 50 50.00 on|e  |two   |thr|ee 5
+pre-wrap overflow-wrap:anywhere "one  two   three" 56 56.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:anywhere "one  two   three" 60 60.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:anywhere "one  two   three" 64 64.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:anywhere "one  two   three" 66 66.00 one  |two   |thre|e 4
+pre-wrap overflow-wrap:anywhere "one  two   three" 100 100.00 one  |two   |three 3
+pre-wrap overflow-wrap:anywhere "one  two   three" 128 128.00 one  two   |three 2
+pre-wrap overflow-wrap:anywhere "one  two   three" min-content 23.11 o|n|e  |t|w|o   |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one  two   three" max-content 220.58 one  two   three 1
+pre-wrap overflow-wrap:anywhere " one two" 1 1.00  |o|n|e |t|w|o 7
+pre-wrap overflow-wrap:anywhere " one two" 50 50.00  |on|e |two 4
+pre-wrap overflow-wrap:anywhere " one two" 56 56.00  |one |two 3
+pre-wrap overflow-wrap:anywhere " one two" 60 60.00  |one |two 3
+pre-wrap overflow-wrap:anywhere " one two" 64 64.00  one |two 2
+pre-wrap overflow-wrap:anywhere " one two" 66 66.00  one |two 2
+pre-wrap overflow-wrap:anywhere " one two" 100 100.00  one |two 2
+pre-wrap overflow-wrap:anywhere " one two" 128 128.00  one two 1
+pre-wrap overflow-wrap:anywhere " one two" min-content 23.11  |o|n|e |t|w|o 7
+pre-wrap overflow-wrap:anywhere " one two" max-content 120.97  one two 1
+pre-wrap overflow-wrap:anywhere "one " 1 1.00 o|n|e  3
+pre-wrap overflow-wrap:anywhere "one " 50 50.00 on|e  2
+pre-wrap overflow-wrap:anywhere "one " 56 56.00 one  1
+pre-wrap overflow-wrap:anywhere "one " 60 60.00 one  1
+pre-wrap overflow-wrap:anywhere "one " 64 64.00 one  1
+pre-wrap overflow-wrap:anywhere "one " 66 66.00 one  1
+pre-wrap overflow-wrap:anywhere "one " 100 100.00 one  1
+pre-wrap overflow-wrap:anywhere "one " 128 128.00 one  1
+pre-wrap overflow-wrap:anywhere "one " min-content 17.80 o|n|e  3
+pre-wrap overflow-wrap:anywhere "one " max-content 62.28 one  1
+pre-wrap overflow-wrap:anywhere "one   " 1 1.00 o|n|e    3
+pre-wrap overflow-wrap:anywhere "one   " 50 50.00 on|e    2
+pre-wrap overflow-wrap:anywhere "one   " 56 56.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " 60 60.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " 64 64.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " 66 66.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " 100 100.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " 128 128.00 one    1
+pre-wrap overflow-wrap:anywhere "one   " min-content 17.80 o|n|e    3
+pre-wrap overflow-wrap:anywhere "one   " max-content 80.06 one    1
+pre-wrap overflow-wrap:anywhere "   " 1 1.00     1
+pre-wrap overflow-wrap:anywhere "   " 50 50.00     1
+pre-wrap overflow-wrap:anywhere "   " 56 56.00     1
+pre-wrap overflow-wrap:anywhere "   " 60 60.00     1
+pre-wrap overflow-wrap:anywhere "   " 64 64.00     1
+pre-wrap overflow-wrap:anywhere "   " 66 66.00     1
+pre-wrap overflow-wrap:anywhere "   " 100 100.00     1
+pre-wrap overflow-wrap:anywhere "   " 128 128.00     1
+pre-wrap overflow-wrap:anywhere "   " min-content 0.00     1
+pre-wrap overflow-wrap:anywhere "   " max-content 26.67     1
+pre-wrap overflow-wrap:anywhere "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+pre-wrap overflow-wrap:anywhere "onetwothree four" 50 50.00 on|etw|oth|ree |fou|r 6
+pre-wrap overflow-wrap:anywhere "onetwothree four" 56 56.00 one|two|thre|e |four 5
+pre-wrap overflow-wrap:anywhere "onetwothree four" 60 60.00 one|twot|hre|e |four 5
+pre-wrap overflow-wrap:anywhere "onetwothree four" 64 64.00 onet|wot|hre|e |four 5
+pre-wrap overflow-wrap:anywhere "onetwothree four" 66 66.00 onet|wot|hree |four 4
+pre-wrap overflow-wrap:anywhere "onetwothree four" 100 100.00 onetw|othree |four 3
+pre-wrap overflow-wrap:anywhere "onetwothree four" 128 128.00 onetwot|hree |four 3
+pre-wrap overflow-wrap:anywhere "onetwothree four" min-content 23.11 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+pre-wrap overflow-wrap:anywhere "onetwothree four" max-content 240.16 onetwothree four 1
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 50 50.00 on|e |tw|o |thr|ee 6
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 56 56.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 60 60.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 100 100.00 one |two |three 3
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" 128 128.00 one two |three 2
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" min-content 24.89 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap overflow-wrap:anywhere "one<b> two</b> three" max-content 199.20 one two three 1
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 50 50.00 on|e |two 3
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 56 56.00 on|e |two 3
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 60 60.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 64 64.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 66 66.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 100 100.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" 128 128.00 one two 1
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" min-content 23.11 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:anywhere "<b>one </b>two" max-content 115.58 one two 1
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 50 50.00 on|e |two 3
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 56 56.00 on|e |two 3
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 60 60.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 64 64.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 66 66.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 100 100.00 one |two 2
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" 128 128.00 one two 1
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" min-content 23.11 o|n|e |t|w|o 6
+pre-wrap overflow-wrap:anywhere "<b>one</b> two" max-content 115.58 one two 1
+pre-wrap overflow-wrap:anywhere "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+pre-wrap overflow-wrap:anywhere "a b c d e f" 50 50.00 a b |c d |e f 3
+pre-wrap overflow-wrap:anywhere "a b c d e f" 56 56.00 a b |c d |e f 3
+pre-wrap overflow-wrap:anywhere "a b c d e f" 60 60.00 a b |c d |e f 3
+pre-wrap overflow-wrap:anywhere "a b c d e f" 64 64.00 a b |c d |e f 3
+pre-wrap overflow-wrap:anywhere "a b c d e f" 66 66.00 a b |c d |e f 3
+pre-wrap overflow-wrap:anywhere "a b c d e f" 100 100.00 a b c d |e f 2
+pre-wrap overflow-wrap:anywhere "a b c d e f" 128 128.00 a b c d e |f 2
+pre-wrap overflow-wrap:anywhere "a b c d e f" min-content 17.80 a |b |c |d |e |f 6
+pre-wrap overflow-wrap:anywhere "a b c d e f" max-content 140.53 a b c d e f 1
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o /| |t|h|r|e|e 12
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 50 50.00 on|e/|two /| |thr|ee 6
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 56 56.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 60 60.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 64 64.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 66 66.00 one/|two /| |thre|e 5
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 100 100.00 one/|two /| three 3
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" 128 128.00 one/|two /| three 3
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" min-content 23.11 o|n|e/|t|w|o /| |t|h|r|e|e 12
+pre-wrap overflow-wrap:anywhere "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+pre-wrap overflow-wrap:anywhere "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+pre-wrap overflow-wrap:anywhere "one\ttwo" 50 50.00 on|e	|two 3
+pre-wrap overflow-wrap:anywhere "one\ttwo" 56 56.00 one	|two 2
+pre-wrap overflow-wrap:anywhere "one\ttwo" 60 60.00 one	|two 2
+pre-wrap overflow-wrap:anywhere "one\ttwo" 64 64.00 one	|two 2
+pre-wrap overflow-wrap:anywhere "one\ttwo" 66 66.00 one	|two 2
+pre-wrap overflow-wrap:anywhere "one\ttwo" 100 100.00 one	|two 2
+pre-wrap overflow-wrap:anywhere "one\ttwo" 128 128.00 one	two 1
+pre-wrap overflow-wrap:anywhere "one\ttwo" min-content 23.11 o|n|e	|t|w|o 6
+pre-wrap overflow-wrap:anywhere "one\ttwo" max-content 120.92 one	two 1
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 64 64.00 日本 |語 |文字 3
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 66 66.00 日本 |語 |文字 3
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 100 100.00 日本 |語 文|字 3
+pre-wrap overflow-wrap:anywhere "日本 語 文字" 128 128.00 日本 語 |文字 2
+pre-wrap overflow-wrap:anywhere "日本 語 文字" min-content 32.00 日|本 |語 |文|字 5
+pre-wrap overflow-wrap:anywhere "日本 語 文字" max-content 177.78 日本 語 文字 1
+pre-wrap word-break:break-all "one two three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap word-break:break-all "one two three" 50 50.00 on|e t|wo |thr|ee 5
+pre-wrap word-break:break-all "one two three" 56 56.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one two three" 60 60.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one two three" 64 64.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one two three" 66 66.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one two three" 100 100.00 one tw|o three 2
+pre-wrap word-break:break-all "one two three" 128 128.00 one two |three 2
+pre-wrap word-break:break-all "one two three" min-content 23.11 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap word-break:break-all "one two three" max-content 193.91 one two three 1
+pre-wrap word-break:break-all "one  two   three" 1 1.00 o|n|e  |t|w|o   |t|h|r|e|e 11
+pre-wrap word-break:break-all "one  two   three" 50 50.00 on|e  t|wo   |thr|ee 5
+pre-wrap word-break:break-all "one  two   three" 56 56.00 one  |two   |thre|e 4
+pre-wrap word-break:break-all "one  two   three" 60 60.00 one  |two   |thre|e 4
+pre-wrap word-break:break-all "one  two   three" 64 64.00 one  |two   |thre|e 4
+pre-wrap word-break:break-all "one  two   three" 66 66.00 one  |two   |thre|e 4
+pre-wrap word-break:break-all "one  two   three" 100 100.00 one  t|wo   th|ree 3
+pre-wrap word-break:break-all "one  two   three" 128 128.00 one  two   |three 2
+pre-wrap word-break:break-all "one  two   three" min-content 23.11 o|n|e  |t|w|o   |t|h|r|e|e 11
+pre-wrap word-break:break-all "one  two   three" max-content 220.58 one  two   three 1
+pre-wrap word-break:break-all " one two" 1 1.00  |o|n|e |t|w|o 7
+pre-wrap word-break:break-all " one two" 50 50.00  on|e t|wo 3
+pre-wrap word-break:break-all " one two" 56 56.00  on|e t|wo 3
+pre-wrap word-break:break-all " one two" 60 60.00  on|e tw|o 3
+pre-wrap word-break:break-all " one two" 64 64.00  one |two 2
+pre-wrap word-break:break-all " one two" 66 66.00  one |two 2
+pre-wrap word-break:break-all " one two" 100 100.00  one t|wo 2
+pre-wrap word-break:break-all " one two" 128 128.00  one two 1
+pre-wrap word-break:break-all " one two" min-content 23.11  |o|n|e |t|w|o 7
+pre-wrap word-break:break-all " one two" max-content 120.97  one two 1
+pre-wrap word-break:break-all "one " 1 1.00 o|n|e  3
+pre-wrap word-break:break-all "one " 50 50.00 on|e  2
+pre-wrap word-break:break-all "one " 56 56.00 one  1
+pre-wrap word-break:break-all "one " 60 60.00 one  1
+pre-wrap word-break:break-all "one " 64 64.00 one  1
+pre-wrap word-break:break-all "one " 66 66.00 one  1
+pre-wrap word-break:break-all "one " 100 100.00 one  1
+pre-wrap word-break:break-all "one " 128 128.00 one  1
+pre-wrap word-break:break-all "one " min-content 17.80 o|n|e  3
+pre-wrap word-break:break-all "one " max-content 62.28 one  1
+pre-wrap word-break:break-all "one   " 1 1.00 o|n|e    3
+pre-wrap word-break:break-all "one   " 50 50.00 on|e    2
+pre-wrap word-break:break-all "one   " 56 56.00 one    1
+pre-wrap word-break:break-all "one   " 60 60.00 one    1
+pre-wrap word-break:break-all "one   " 64 64.00 one    1
+pre-wrap word-break:break-all "one   " 66 66.00 one    1
+pre-wrap word-break:break-all "one   " 100 100.00 one    1
+pre-wrap word-break:break-all "one   " 128 128.00 one    1
+pre-wrap word-break:break-all "one   " min-content 17.80 o|n|e    3
+pre-wrap word-break:break-all "one   " max-content 80.06 one    1
+pre-wrap word-break:break-all "   " 1 1.00     1
+pre-wrap word-break:break-all "   " 50 50.00     1
+pre-wrap word-break:break-all "   " 56 56.00     1
+pre-wrap word-break:break-all "   " 60 60.00     1
+pre-wrap word-break:break-all "   " 64 64.00     1
+pre-wrap word-break:break-all "   " 66 66.00     1
+pre-wrap word-break:break-all "   " 100 100.00     1
+pre-wrap word-break:break-all "   " 128 128.00     1
+pre-wrap word-break:break-all "   " min-content 0.00     1
+pre-wrap word-break:break-all "   " max-content 26.67     1
+pre-wrap word-break:break-all "onetwothree four" 1 1.00 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+pre-wrap word-break:break-all "onetwothree four" 50 50.00 on|etw|oth|ree |fou|r 6
+pre-wrap word-break:break-all "onetwothree four" 56 56.00 one|two|thre|e fo|ur 5
+pre-wrap word-break:break-all "onetwothree four" 60 60.00 one|twot|hre|e fo|ur 5
+pre-wrap word-break:break-all "onetwothree four" 64 64.00 onet|wot|hre|e fo|ur 5
+pre-wrap word-break:break-all "onetwothree four" 66 66.00 onet|wot|hree |four 4
+pre-wrap word-break:break-all "onetwothree four" 100 100.00 onetw|othree |four 3
+pre-wrap word-break:break-all "onetwothree four" 128 128.00 onetwot|hree fou|r 3
+pre-wrap word-break:break-all "onetwothree four" min-content 23.11 o|n|e|t|w|o|t|h|r|e|e |f|o|u|r 15
+pre-wrap word-break:break-all "onetwothree four" max-content 240.16 onetwothree four 1
+pre-wrap word-break:break-all "one<b> two</b> three" 1 1.00 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap word-break:break-all "one<b> two</b> three" 50 50.00 on|e t|wo |thr|ee 5
+pre-wrap word-break:break-all "one<b> two</b> three" 56 56.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one<b> two</b> three" 60 60.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one<b> two</b> three" 64 64.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one<b> two</b> three" 66 66.00 one |two |thre|e 4
+pre-wrap word-break:break-all "one<b> two</b> three" 100 100.00 one tw|o thre|e 3
+pre-wrap word-break:break-all "one<b> two</b> three" 128 128.00 one two |three 2
+pre-wrap word-break:break-all "one<b> two</b> three" min-content 24.89 o|n|e |t|w|o |t|h|r|e|e 11
+pre-wrap word-break:break-all "one<b> two</b> three" max-content 199.20 one two three 1
+pre-wrap word-break:break-all "<b>one </b>two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap word-break:break-all "<b>one </b>two" 50 50.00 on|e t|wo 3
+pre-wrap word-break:break-all "<b>one </b>two" 56 56.00 on|e t|wo 3
+pre-wrap word-break:break-all "<b>one </b>two" 60 60.00 one |two 2
+pre-wrap word-break:break-all "<b>one </b>two" 64 64.00 one |two 2
+pre-wrap word-break:break-all "<b>one </b>two" 66 66.00 one |two 2
+pre-wrap word-break:break-all "<b>one </b>two" 100 100.00 one tw|o 2
+pre-wrap word-break:break-all "<b>one </b>two" 128 128.00 one two 1
+pre-wrap word-break:break-all "<b>one </b>two" min-content 23.11 o|n|e |t|w|o 6
+pre-wrap word-break:break-all "<b>one </b>two" max-content 115.58 one two 1
+pre-wrap word-break:break-all "<b>one</b> two" 1 1.00 o|n|e |t|w|o 6
+pre-wrap word-break:break-all "<b>one</b> two" 50 50.00 on|e t|wo 3
+pre-wrap word-break:break-all "<b>one</b> two" 56 56.00 on|e t|wo 3
+pre-wrap word-break:break-all "<b>one</b> two" 60 60.00 one |two 2
+pre-wrap word-break:break-all "<b>one</b> two" 64 64.00 one |two 2
+pre-wrap word-break:break-all "<b>one</b> two" 66 66.00 one |two 2
+pre-wrap word-break:break-all "<b>one</b> two" 100 100.00 one tw|o 2
+pre-wrap word-break:break-all "<b>one</b> two" 128 128.00 one two 1
+pre-wrap word-break:break-all "<b>one</b> two" min-content 23.11 o|n|e |t|w|o 6
+pre-wrap word-break:break-all "<b>one</b> two" max-content 115.58 one two 1
+pre-wrap word-break:break-all "a b c d e f" 1 1.00 a |b |c |d |e |f 6
+pre-wrap word-break:break-all "a b c d e f" 50 50.00 a b |c d |e f 3
+pre-wrap word-break:break-all "a b c d e f" 56 56.00 a b |c d |e f 3
+pre-wrap word-break:break-all "a b c d e f" 60 60.00 a b |c d |e f 3
+pre-wrap word-break:break-all "a b c d e f" 64 64.00 a b |c d |e f 3
+pre-wrap word-break:break-all "a b c d e f" 66 66.00 a b |c d |e f 3
+pre-wrap word-break:break-all "a b c d e f" 100 100.00 a b c d |e f 2
+pre-wrap word-break:break-all "a b c d e f" 128 128.00 a b c d e |f 2
+pre-wrap word-break:break-all "a b c d e f" min-content 17.80 a |b |c |d |e |f 6
+pre-wrap word-break:break-all "a b c d e f" max-content 140.53 a b c d e f 1
+pre-wrap word-break:break-all "one\ntwo \n three" 1 1.00 o|n|e/|t|w|o /| |t|h|r|e|e 12
+pre-wrap word-break:break-all "one\ntwo \n three" 50 50.00 on|e/|two /| thr|ee 5
+pre-wrap word-break:break-all "one\ntwo \n three" 56 56.00 one/|two /| thr|ee 4
+pre-wrap word-break:break-all "one\ntwo \n three" 60 60.00 one/|two /| thr|ee 4
+pre-wrap word-break:break-all "one\ntwo \n three" 64 64.00 one/|two /| thr|ee 4
+pre-wrap word-break:break-all "one\ntwo \n three" 66 66.00 one/|two /| thre|e 4
+pre-wrap word-break:break-all "one\ntwo \n three" 100 100.00 one/|two /| three 3
+pre-wrap word-break:break-all "one\ntwo \n three" 128 128.00 one/|two /| three 3
+pre-wrap word-break:break-all "one\ntwo \n three" min-content 23.11 o|n|e/|t|w|o /| t|h|r|e|e 11
+pre-wrap word-break:break-all "one\ntwo \n three" max-content 81.83 one/|two /| three 3
+pre-wrap word-break:break-all "one\ttwo" 1 1.00 o|n|e	|t|w|o 6
+pre-wrap word-break:break-all "one\ttwo" 50 50.00 on|e	|two 3
+pre-wrap word-break:break-all "one\ttwo" 56 56.00 one	|two 2
+pre-wrap word-break:break-all "one\ttwo" 60 60.00 one	|two 2
+pre-wrap word-break:break-all "one\ttwo" 64 64.00 one	|two 2
+pre-wrap word-break:break-all "one\ttwo" 66 66.00 one	|two 2
+pre-wrap word-break:break-all "one\ttwo" 100 100.00 one	t|wo 2
+pre-wrap word-break:break-all "one\ttwo" 128 128.00 one	two 1
+pre-wrap word-break:break-all "one\ttwo" min-content 23.11 o|n|e	|t|w|o 6
+pre-wrap word-break:break-all "one\ttwo" max-content 120.92 one	two 1
+pre-wrap word-break:break-all "日本 語 文字" 1 1.00 日|本 |語 |文|字 5
+pre-wrap word-break:break-all "日本 語 文字" 50 50.00 日|本 |語 |文|字 5
+pre-wrap word-break:break-all "日本 語 文字" 56 56.00 日|本 |語 |文|字 5
+pre-wrap word-break:break-all "日本 語 文字" 60 60.00 日|本 |語 |文|字 5
+pre-wrap word-break:break-all "日本 語 文字" 64 64.00 日本 |語 |文字 3
+pre-wrap word-break:break-all "日本 語 文字" 66 66.00 日本 |語 |文字 3
+pre-wrap word-break:break-all "日本 語 文字" 100 100.00 日本 |語 文|字 3
+pre-wrap word-break:break-all "日本 語 文字" 128 128.00 日本 語 |文字 2
+pre-wrap word-break:break-all "日本 語 文字" min-content 32.00 日|本 |語 |文|字 5
+pre-wrap word-break:break-all "日本 語 文字" max-content 177.78 日本 語 文字 1

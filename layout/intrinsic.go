@@ -352,9 +352,42 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 				run += runSW
 				runSW = 0
 			} // (else spaces after those of the text before)
+			if d.hyphens {
+				// a break wherever the word is hyphenated
+				widest := 0.0
+				lc.hyphenParts(d, &a, func(part, hyphen float64) {
+					run += part + hyphen
+					endRun()
+					runIt, some = a.it, true
+					widest = max(widest, part+hyphen)
+					w -= part
+				})
+				if a.te == len(d.items[a.it].text) && !a.brk {
+					// (Chrome sets what follows an item's last word after
+					// the widest part of the word, not its last)
+					w = max(w, widest)
+				}
+			}
 			run += w + hyphen
 		}
-		runSW += a.sw
+		sw := a.sw
+		if a.tabs {
+			// (on a line that starts with the run)
+			b := a
+			b.place(d, run+runSW)
+			sw = b.sw
+		}
+		if tb := d.items[a.it].box; a.spaces > 0 && a.twe > a.ts && tb != nil &&
+			tb.Style.WhiteSpace == WhiteSpaceBreakSpaces && tb.Style.splitsMin() {
+			endRun() // (a line may break before them too)
+			runIt, some = a.it, true
+			if a.tabs {
+				b := a
+				b.place(d, 0)
+				sw = b.sw
+			}
+		}
+		runSW += sw
 		line += lineSW + a.w
 		lineSW = a.sw
 		if tb := d.items[a.it].box; tb != nil && !tb.Style.WhiteSpace.collapsesSpaces() {
@@ -367,8 +400,8 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 				run, runSW = run+runSW, 0
 			case tb.Style.WhiteSpace == WhiteSpaceBreakSpaces && a.spaces > 0:
 				// a break after every space: a word keeps one
-				one := a.sw / float64(a.spaces)
-				run, runSW = run+one, a.sw-one
+				one := sw / float64(a.spaces)
+				run, runSW = run+one, sw-one
 			}
 		}
 		if a.brk {

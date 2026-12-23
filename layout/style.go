@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/hyphenate"
 	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/layout/font"
 )
@@ -956,6 +957,7 @@ type Style struct {
 	CapsScale    float64
 	TextSecurity rune // shown for every character (-webkit-text-security); 0: none
 	WhiteSpace   WhiteSpace
+	TextWrap     TextWrap
 	WordBreak    WordBreak
 	LineBreak    LineBreak
 	OverflowWrap OverflowWrap
@@ -971,6 +973,10 @@ type Style struct {
 	// Hyphenator is the hyphenate-character, auto unless HyphenatorSet.
 	NoHyphens, HyphenatorSet bool
 	Hyphenator               string
+	// Hyphens is the dictionary lines may break words by (hyphens: auto),
+	// nil: none. HyphenLimits is hyphenate-limit-chars.
+	Hyphens      *hyphenate.Dict
+	HyphenLimits hyphenate.Limits
 
 	VerticalAlign VerticalAlign
 	VerticalLen   Length // for VALength (percent of line-height)
@@ -1387,6 +1393,7 @@ func Inherit(parent *Style) *Style {
 	s.Caps, s.CapsScale = parent.Caps, parent.CapsScale
 	s.TextSecurity = parent.TextSecurity
 	s.WhiteSpace = parent.WhiteSpace
+	s.TextWrap = parent.TextWrap
 	s.WordBreak = parent.WordBreak
 	s.LineBreak = parent.LineBreak
 	s.OverflowWrap = parent.OverflowWrap
@@ -1395,6 +1402,7 @@ func Inherit(parent *Style) *Style {
 	s.TextIndent = parent.TextIndent
 	s.IndentHanging, s.IndentEachLine = parent.IndentHanging, parent.IndentEachLine
 	s.NoHyphens, s.HyphenatorSet, s.Hyphenator = parent.NoHyphens, parent.HyphenatorSet, parent.Hyphenator
+	s.Hyphens, s.HyphenLimits = parent.Hyphens, parent.HyphenLimits
 	s.Color = parent.Color
 	s.TabSize, s.TabLen = parent.TabSize, parent.TabLen
 	s.RTL = parent.RTL

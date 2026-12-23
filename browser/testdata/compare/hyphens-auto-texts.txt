@@ -1,0 +1,160 @@
+en 90 Aria 148 180 in to per|spire |Chalmers of |—
+en 130 Time 68 260 in to perspire |Chalmers of —
+en 180 Cour 74 360 in to perspire |Chalmers of —
+en min-content Aria 148 138.71875 in to |perspire |Chalmers |of —
+uk 90 Time 272 180 відсмоктува|ння |В'ячеслава |Патенко не|сьогосвітній |поранити Су|хівці in |позалицятися
+uk 130 Cour 296 260 відсмоктува|ння |В'ячеслава |Патенко не|сьогосвітній |поранити Су|хівці in |позалицятися
+uk 180 Aria 148 360 відсмоктування |В'ячеслава Патенко не|сьогосвітній поранити |Сухівці in позалицятися
+uk min-content Time 340 137.0625 відсмо|ктування |В'ячеслава |Патенко |несього|світній |поранити |Сухівці in |позалиця|тися
+en-GB 90 Cour 111 180 lacera|tion to |in und
+en-GB 130 Aria 74 260 laceration to in |und
+en-GB 180 Time 34 360 laceration to in und
+en-GB min-content Cour 148 115.21875 lacer|ation |to in |und
+de 90 Aria 222 180 zuwinken |to hin|schicken |Entbehr|lichkeit in |illegitim
+de 130 Time 102 260 zuwinken to hin|schicken Entbehr|lichkeit in illegitim
+de 180 Cour 148 360 zuwinken to hin|schicken Entbehr|lichkeit in ille|gitim
+de min-content Aria 333 129.84375 zuwin|ken to |hin|schicken |Ent|behr|lichkeit |in illegi|tim
+es 90 Time 136 180 und |a |reumática/emperifollar |und
+es 130 Cour 148 260 und |a |reumática/emperifollar |und
+es 180 Aria 111 360 und |a reumática/emperifollar |und
+es min-content Time 136 274.84375 und |a |reumática/emperifollar |und
+en 90 Cour 185 180 pudgy und |und vitu|perate |Orphic|x
+en 130 Aria 111 260 pudgy und und vi|tuperate Orphic|x
+en 180 Time 102 360 pudgy und und vituperate |Orphic|x
+en min-content Cour 259 115.21875 pudgy |und |und |vitu|perate |Orphic|x
+nl 90 Aria 370 180 regurgitatie/blotevoetenpad |— in de |methodolo|gie archivis|tiek »le«, in |getuig in |Wierda |Eemshaven |asymmetrie |de
+nl 130 Time 204 260 regurgitatie/blotevoetenpad |— in de methodolo|gie archivistiek »le«, |in getuig in Wierda |Eemshaven asymme|trie de
+nl 180 Cour 222 360 regurgitatie/blotevoetenpad |— in de methodolo|gie archivistiek |»le«, in getuig in |Wierda Eemshaven |asymmetrie de
+nl min-content Aria 185 387.84375 regurgitatie/blotevoetenpad |— in de methodologie ar|chivistiek »le«, in getuig in |Wierda Eemshaven asym|metrie de
+pt 90 Time 170 180 tuongonhe-|Gâmbia erina|ciforme mamí|fero — cloan|tite of und le 
+pt 130 Cour 222 260 tuongonhe-|Gâmbia erina|ciforme mamí|fero — cloan|tite of und |le 
+pt 180 Aria 111 360 tuongonhe-Gâmbia eri|naciforme mamífero — |cloantite of und le 
+pt min-content Time 578 71.625 tuon|go|nhe-|Gâm|bia |erina|ci|forme |ma|mí|fero |— |clo|antite |of |und |le 
+nl 90 Cour 333 180 of (bank|employé) |zelfge|brouwen |to lĳzig |droogra|men rond|snuffelen |a le und
+nl 130 Aria 185 260 of (bankemployé) |zelfgebrouwen to |lĳzig droogramen |rondsnuffelen a le |und
+nl 180 Time 102 360 of (bankemployé) zelfgebrou|wen to lĳzig droogramen |rondsnuffelen a le und
+nl min-content Cour 592 122.21875 of |(bank|em|ployé) |zelf|ge|brou|wen to |lĳzig |droog|ramen |rond|snuf|felen |a le |und
+et 90 Aria 481 180 kiunutu|mailtki voo|restike und |interpolatsioon/seotistega |krokodillega |aeroon la|mameiga-|virget tor|biga vanu|numanagi |näpsakus|tega of a le |kapitaliga
+et 130 Time 272 260 kiunutumailtki voo|restike und |interpolatsioon/seotistega |krokodillega aeroon |lamameiga-virget |torbiga vanunuma|nagi näpsakustega |of a le kapitaliga
+et 180 Cour 333 360 kiunutumailtki |voorestike und |interpolatsioon/seotistega |krokodillega ae|roon lamameiga-|virget torbiga va|nunumanagi näpsa|kustega of a le |kapitaliga
+et min-content Aria 259 362.90625 kiunutumailtki voorestike |und |interpolatsioon/seotistega |krokodillega aeroon la|mameiga-virget torbiga |vanunumanagi näpsa|kustega of a le kapitaliga
+it 90 Time 102 180 — |truce/umorismo |und
+it 130 Cour 111 260 — |truce/umorismo |und
+it 180 Aria 74 360 — |truce/umorismo und
+it min-content Time 102 189.96875 — |truce/umorismo |und
+fr 90 Cour 481 180 »calca|rone«, to |falarique |(of) (le) |»psoria|sis«, |minot grenailleur |mitard |kipper |caféique |— a gé|rontocra|tiex
+fr 130 Aria 296 260 »calcarone«, to |falarique (of) (le) |»psoriasis«, |minot grenailleur |mitard kipper ca|féique |— a gérontocra|tiex
+fr 180 Time 170 360 »calcarone«, to falarique (of) |(le) »psoriasis«, |minot grenailleur mitard kip|per caféique |— a gérontocratiex
+fr min-content Cour 296 326.453125 »calcarone«, to |falarique (of) |(le) »psoriasis«, |minot grenailleur |mitard kipper ca|féique |— a gérontocra|tiex
+en 90 Aria 333 180 (Harbin) |medicinal |»digested«, |cocci |»Vlaminck«, |thumb|screw — |»de«, con|dense
+en 130 Time 170 260 (Harbin) medicinal |»digested«, cocci |»Vlaminck«, thumb|screw — »de«, con|dense
+en 180 Cour 185 360 (Harbin) medicinal |»digested«, cocci |»Vlaminck«, thumb|screw — »de«, con|dense
+en min-content Aria 333 174.296875 (Harbin) |medicinal |»digested«, |cocci |»Vlaminck«, |thumb|screw — |»de«, con|dense
+nl 90 Time 306 180 »in«, |of/contractie |samenkrimpen |und |Tsjerkessië |franchisesys|teem-etgras |onderbuik und |of of 
+nl 130 Cour 333 260 »in«, |of/contractie |samenkrimpen |und |Tsjerkessië |franchisesys|teem-etgras |onderbuik und |of of 
+nl 180 Aria 185 360 »in«, of/contractie sa|menkrimpen und |Tsjerkessië franchisesys|teem-etgras onderbuik |und of of 
+nl min-content Time 340 151.59375 »in«, |of/contractie |samenkrim|pen und |Tsjerkessië |franchise|systeem-et|gras onder|buik und of |of 
+de 90 Cour 148 180 a ver|dampfen |»auszu|tilgen«,
+de 130 Aria 74 260 a verdampfen |»auszutilgen«,
+de 180 Time 34 360 a verdampfen »auszutilgen«,
+de min-content Cour 222 115.21875 a ver|damp|fen |»aus|zutil|gen«,
+it 90 Aria 370 180 a »Geni|volta«, poli|cristallo (de) |to de riesa|minare |le/servosistema |additiva de |mussul|mano |fraintesone 
+it 130 Time 204 260 a »Genivolta«, po|licristallo (de) to de |riesaminare |le/servosistema addi|tiva de mussulmano |fraintesone 
+it 180 Cour 259 360 a »Genivolta«, |policristallo (de) |to de riesaminare |le/servosistema |additiva de mus|sulmano |fraintesone 
+it min-content Aria 296 222.296875 a »Geni|volta«, policri|stallo (de) to de |riesaminare |le/servosistema |additiva de |mussulmano |fraintesone 
+pt 90 Time 238 180 jiquiriçaense |biguás DCC|CXXVI (a) dí|ploe |piachos to |prantar in in to |— pinatípico
+pt 130 Cour 296 260 jiquiriçaense |biguás DCC|CXXVI (a) dí|ploe |piachos to |prantar in in |to — |pinatípico
+pt 180 Aria 148 360 jiquiriçaense biguás DC|CCXXVI (a) díploe |piachos to prantar in in |to — pinatípico
+pt min-content Time 442 111.984375 jiquiriça|ense bi|guás |DCC|CXXVI |(a) dí|ploe |piachos |to pran|tar in in |to — |pinatí|pico
+uk 90 Cour 555 180 напоро|шити ли|хозичли|вість |еластомер |— |співспад|коємець |найпрозо|ріший de |перекли|кання Ро|модан to |Нивочин |de
+uk 130 Aria 296 260 напорошити ли|хозичливість |еластомер — |співспадкоємець |найпрозоріший |de перекликання |Ромодан to |Нивочин de
+uk 180 Time 170 360 напорошити лихозичли|вість еластомер — |співспадкоємець найпрозо|ріший de перекликання Ро|модан to Нивочин de
+uk min-content Cour 1036 96.015625 напо|ро|шити |лихо|зи|чли|вість |ела|сто|мер — |спів|спад|коє|мець |най|про|зорі|ший |de |пере|кли|кання |Ромо|дан |to |Ниво|чин |de
+de 90 Aria 259 180 le und |herrlichkeit |und zicken|krieg in Ka|lisyndikat a |polizeistreife |tox
+de 130 Time 170 260 le und |herrlichkeit und zi|ckenkrieg in Kali|syndikat a polizei|streife tox
+de 180 Cour 185 360 le und |herrlichkeit und |zickenkrieg in Ka|lisyndikat a poli|zeistreife tox
+de min-content Aria 444 104.90625 le und |herr|lichkeit |und zi|cken|krieg |in Ka|lisyndi|kat a |polizei|streife |tox
+en-GB 90 Time 170 180 »keynote«, |(Ferber) reg|gae whiplash |— discrimin|ate a
+en-GB 130 Cour 185 260 »keynote«, |(Ferber) reg|gae whiplash |— discrimin|ate a
+en-GB 180 Aria 111 360 »keynote«, (Ferber) reg|gae whiplash — discrim|inate a
+en-GB min-content Time 272 104.984375 »key|note«, |(Ferber) |reggae |whip|lash — |discrim|inate a
+es 90 Cour 296 180 to a lo|caliza|dor-fosar |cascarón hacendero |de caren|cia ale|mán |cerita
+es 130 Aria 185 260 to a localizador-|fosar |cascarón hacendero |de carencia ale|mán cerita
+es 180 Time 102 360 to a localizador-fosar |cascarón hacendero de caren|cia alemán cerita
+es min-content Cour 185 345.65625 to a localizador-|fosar |cascarón hacendero |de carencia alemán |cerita
+fr 90 Aria 333 180 désinforma|tion manda|rinal »und«, |linaigrette |sorabe to |Carstensz |to Apulée |stéréopho|nie privilégié
+fr 130 Time 204 260 désinformation man|darinal »und«, linai|grette sorabe to |Carstensz to Apulée |stéréophonie |privilégié
+fr 180 Cour 222 360 désinformation |mandarinal »und«, |linaigrette sorabe |to Carstensz to |Apulée stéréopho|nie privilégié
+fr min-content Aria 777 97.875 désin|forma|tion |man|darinal |»und«, |linai|grette |sorabe |to |Cars|tensz |to |Apu|lée |sté|ré|opho|nie |privilé|gié
+uk 90 Time 34 180 de le le
+uk 130 Cour 37 260 de le le
+uk 180 Aria 37 360 de le le
+uk min-content Time 102 42.328125 de |le |le
+en 90 Cour 259 180 subor|bital a |tripos |Aspell |Janet |Judith de |tenpin —
+en 130 Aria 148 260 suborbital a tripos |Aspell Janet |Judith de tenpin |—
+en 180 Time 68 360 suborbital a tripos Aspell |Janet Judith de tenpin —
+en min-content Cour 370 115.21875 subor|bital |a tri|pos |Aspell |Janet |Judith |de |tenpin |—
+it 90 Aria 259 180 tindilliere |Chicago |sospinto de |to aerolito |Indocina — |a a of trinità|x
+it 130 Time 136 260 tindilliere Chicago |sospinto de to aero|lito Indocina — a a |of trinitàx
+it 180 Cour 185 360 tindilliere Chi|cago sospinto de |to aerolito Indo|cina — a a of |trinitàx
+it min-content Aria 481 97.828125 tindil|liere |Chi|cago |so|spinto |de to |aero|lito In|docina |— a a |of |trinitàx
+et 90 Time 238 180 de kärbsega |publitsistlik|kudega mihu|kestel |kooljatesse õrnutavastki |punutuiks in |undx
+et 130 Cour 259 260 de kärbsega |publitsist|likkudega mi|hukestel |kooljatesse õrnutavastki |punutuiks in |undx
+et 180 Aria 148 360 de kärbsega publitsistlik|kudega mihukestel |kooljatesse õrnutavastki |punutuiks in undx
+et min-content Time 136 289.109375 de kärbsega publitsist|likkudega mihukestel |kooljatesse õrnutavastki |punutuiks in undx
+de 90 Cour 222 180 »ausnüt|zen«, in |und her|unter|fällt |und to
+de 130 Aria 111 260 »ausnützen«, in |und herunterfällt |und to
+de 180 Time 68 360 »ausnützen«, in und herun|terfällt und to
+de min-content Cour 370 115.21875 »aus|nüt|zen«, |in |und |herun|ter|fällt |und |to
+uk 90 Aria 222 180 of of Евелін |a und Гмиря |in »багато|началь|ний«, вов|ківня a (le).
+uk 130 Time 136 260 of of Евелін a und |Гмиря in »багатона|чальний«, вовківня |a (le).
+uk 180 Cour 148 360 of of Евелін a und |Гмиря in »багато|начальний«, вов|ківня a (le).
+uk min-content Aria 444 104.328125 of of |Евелін |a und |Гмиря |in »ба|гато|на|чаль|ний«, |вов|ківня |a (le).
+nl 90 Time 136 180 und in/betreur |consulterp — |of lievevrouwenbeestjes|x
+nl 130 Cour 185 260 und |in/betreur |consulterp — |of lievevrouwenbeestjes|x
+nl 180 Aria 111 360 und in/betreur consulterp |— |of lievevrouwenbeestjesx
+nl min-content Time 136 290.734375 und in/betreur consul|terp — |of lievevrouwenbeestjes|x
+de 90 Cour 370 180 le abzie|len ver|gusshül|sen auf|gebohrt |Segler/vorausberechenbar |und ver|sengen |verprü|geln a
+de 130 Aria 222 260 le abzielen ver|gusshülsen auf|gebohrt |Segler/vorausberechenbar |und versengen |verprügeln a
+de 180 Time 136 360 le abzielen vergusshülsen |aufgebohrt |Segler/vorausberechenbar |und versengen verprügeln a
+de min-content Cour 185 460.875 le abzielen vergusshül|sen aufgebohrt |Segler/vorausberechenbar |und versengen verprü|geln a
+et 90 Aria 74 180 und »paha|dusel«, a a
+et 130 Time 68 260 und »pahadusel«, a |a
+et 180 Cour 74 360 und »pahadusel«, a |a
+et min-content Aria 185 72.9375 und |»pa|ha|dusel«, |a a
+fr 90 Time 102 180 und marinage |couille assette |»und«, tissu
+fr 130 Cour 148 260 und marinage |couille |assette |»und«, tissu
+fr 180 Aria 111 360 und marinage |couille assette »und«, |tissu
+fr min-content Time 238 82.5 und |mari|nage |couille |assette |»und«, |tissu
+pt 90 Cour 148 180 of/escâner |»trope|ços«, und |pirosqui 
+pt 130 Aria 74 260 of/escâner »trope|ços«, und pirosqui 
+pt 180 Time 68 360 of/escâner »tropeços«, und |pirosqui 
+pt min-content Cour 148 192.03125 of/escâner |»trope|ços«, und |pirosqui 
+en-GB 90 Aria 370 180 trekking per|ambulation |und setup |Turkey |Mussolini a |de |»Rosella«, |of in |Hartford |Willemstad 
+en-GB 130 Time 238 260 trekking perambula|tion |und setup Turkey |Mussolini a de |»Rosella«, of in |Hartford Willem|stad 
+en-GB 180 Cour 259 360 trekking perambu|lation |und setup Turkey |Mussolini a de |»Rosella«, of in |Hartford Willem|stad 
+en-GB min-content Aria 481 151.203125 trekking |perambu|lation |und |setup |Turkey |Mussolini |a de |»Rosella«, |of in |Hartford |Willem|stad 
+fr 90 Time 102 180 de le fila|menteux im|maîtrisable 
+fr 130 Cour 111 260 de le fila|menteux im|maîtrisable 
+fr 180 Aria 74 360 de le filamenteux im|maîtrisable 
+fr min-content Time 306 70.3125 de |le fi|la|men|teux |im|maî|tri|sable 
+pt 90 Cour 407 180 javalu |enilismo |orvalhos |maçaran|duba in |silêncio |und — |»in«, — |abalizar |apopléc|tico 
+pt 130 Aria 222 260 javalu enilismo or|valhos maçaran|duba in silêncio |und — »in«, — |abalizar apopléc|tico 
+pt 180 Time 102 360 javalu enilismo orvalhos ma|çaranduba in silêncio und — |»in«, — abalizar apopléctico 
+pt min-content Cour 407 153.625 javalu |enilismo |orvalhos |maçaran|duba in |silêncio |und — |»in«, — |abalizar |apopléc|tico 
+en-GB 90 Aria 222 180 Coulter a |to chatter |a a de lo|quacious |antrum ren|der a.
+en-GB 130 Time 136 260 Coulter a |to chatter a a de |loquacious antrum |render a.
+en-GB 180 Cour 148 360 Coulter a |to chatter a a |de loquacious an|trum render a.
+en-GB min-content Aria 407 103.15625 Coulter |a |to |chat|ter a |a de |loqua|cious |antrum |render |a.
+es 90 Time 238 180 bastardar — |azafate und to |»de«, soba|jear le »of«, |definido dete|rioro-munici|palizar und.
+es 130 Cour 296 260 bastardar — |azafate und |to »de«, |sobajear le |»of«, defi|nido dete|rioro-munici|palizar und.
+es 180 Aria 148 360 bastardar — azafate und |to »de«, sobajear le |»of«, definido deterioro-|municipalizar und.
+es min-content Time 748 68.375 bas|tar|dar |— |aza|fate |und |to |»de«, |soba|jear |le |»of«, |defi|nido |dete|rioro-|mu|nici|pali|zar |und.
+en 90 Cour 222 180 digested |in over|master |huddle |(a) |fiscal
+en 130 Aria 111 260 digested in over|master huddle (a) |fiscal
+en 180 Time 68 360 digested in overmaster hud|dle (a) fiscal
+en min-content Cour 296 115.21875 di|gested |in |over|master |huddle |(a) |fiscal
+fr 90 Aria 407 180 de |Phragmen |of cotuteur |microgra|phique mo|rula étendue |a in »ban|queter«, ol|mèque — |subaérien |neurologie
+fr 130 Time 204 260 de Phragmen of co|tuteur microgra|phique morula éten|due a in »banqueter«, |olmèque — subaé|rien neurologie
+fr 180 Cour 259 360 de Phragmen of co|tuteur microgra|phique morula |étendue a in »ban|queter«, olmèque — |subaérien |neurologie
+fr min-content Aria 555 147.640625 de |Phragmen |of cotu|teur mi|crogra|phique |morula |étendue a |in »ban|queter«, |olmèque |— subaé|rien |neurolo|gie

@@ -1333,12 +1333,12 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		start = max(start, first)
 		end = max(end, start)
 	}
+	// (as Chrome: a line the range only comes up to counts when there is
+	// nothing else)
+	var places []Rect
 	for i, f := range b.Frags {
 		if i > 0 && end > start {
 			out = b.breakRect(out, n.Data, &b.Frags[i-1], start, end)
-		}
-		if end <= f.Start && !(start == end && start == f.Start) || start >= f.End && !(start == end && start == f.End) {
-			continue
 		}
 		if f.Start == f.End {
 			continue // (an empty line: its break shows, not the place before it)
@@ -1350,6 +1350,18 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		x, length := f.X, f.W
 		if f.Vertical {
 			x, length = f.Y, f.H
+		}
+		last := f.End
+		if (start > f.Start && start <= last || f.Hyphen > 0) && b.Style.WhiteSpace.collapsesSpaces() {
+			// (without the spaces removed at the end of its line)
+			if e := f.Start + len(strings.TrimRight(n.Data[f.Start:last], " \t\n\r\f")); e < last && e > f.Start && t.textOffset(b, n.Data, &f, e) >= length-1.0/32 {
+				if last = e; start > e && i+1 < len(b.Frags) && !strings.HasPrefix(n.Data[f.End:], "\n") {
+					continue
+				}
+			}
+		}
+		if end < f.Start || start > f.End {
+			continue
 		}
 		from, to, whole := 0.0, length, length
 		if start > f.Start {
@@ -1378,18 +1390,25 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if f.Vertical {
 			r = Rect{f.X, x0, f.W, x1 - x0}
 		}
-		out = append(out, b.Xform().Rect(r))
-		if f.IsCut() && f.Cut.To > f.Cut.From { // (as in Chrome: what is shown of it too)
-			if s := f.shownRect().Intersect(r); s.W > 0 && s.H > 0 {
-				out = append(out, b.Xform().Rect(s))
+		if max(start, f.Start) >= min(end, last) {
+			places = append(places, b.Xform().Rect(r))
+		} else {
+			out = append(out, b.Xform().Rect(r))
+			if f.IsCut() && f.Cut.To > f.Cut.From { // (what is shown of it too)
+				if s := f.shownRect().Intersect(r); s.W > 0 && s.H > 0 {
+					out = append(out, b.Xform().Rect(s))
+				}
 			}
 		}
-		if h, ok := b.HyphenRect(&f); ok && end > f.Start+strings.LastIndex(n.Data[f.Start:f.End], softHyphen) {
+		if h, ok := b.HyphenRect(&f); ok && end >= last {
 			out = append(out, b.Xform().Rect(h))
 		}
 	}
 	if len(b.Frags) > 0 && end > start {
 		out = b.breakRect(out, n.Data, &b.Frags[len(b.Frags)-1], start, end)
+	}
+	if len(out) == 0 {
+		return places
 	}
 	return out
 }

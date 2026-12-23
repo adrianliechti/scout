@@ -1,0 +1,300 @@
+balance ; 296 ; comes dog dog to| back and I then |with am in jumps| home with sleep
+balance ; 343 ; in goes I I and with| over circumstances| extraordinary dog over| goes jumps to dog dog
+balance ; 262 ; over home goes| until the a home| quick dog to
+balance ; 368 ; circumstances back |until fox morning in| fox again and the| then extraordinary| jumps circumstances
+balance ; 232 ; home am again| fox to goes in
+balance ; 349 ; am jumps quick then| quick lazy in brown a| back jumps rain quick a| extraordinary goes back
+balance ; 467 ; circumstances lazy with a| back brown the and back |I morning rain until I quick
+balance ; 271 ; jumps fox morning| circumstances
+balance ; 296 ; brown then with |am quick lazy to| over quick back| lazy the over
+balance ; 229 ; morning and| lazy back to| goes with| fox again |the brown| the then and
+balance ; 557 ; extraordinary to home in extraordinary| with a then jumps morning with| again goes then again jumps again
+balance ; 380 ; and lazy brown
+balance ; 344 ; again jumps over| then I over sleep| with comes dog until |quick until rain in
+balance ; 219 ; I I to over
+balance ; 639 ; I with the with brown a back goes in a
+balance ; 562 ; rain then fox until| morning extraordinary
+balance ; 325 ; brown back a| home in until
+balance ; 579 ; again and quick brown then comes| jumps over dog back extraordinary| brown home goes the lazy
+balance ; 518 ; the extraordinary lazy I the| am extraordinary to in in| back rain circumstances the
+balance ; 249 ; am dog to| lazy dog a| the am brown
+balance ; 467 ; sleep goes morning| and brown dog
+balance ; 322 ; dog extraordinary| comes the home| sleep with back| with morning a
+balance ; 463 ; rain with back goes
+balance ; 211 ; and goes| a sleep| home dog
+balance ; 639 ; until dog the comes until lazy dog
+balance ; 309 ; circumstances| lazy until the| circumstances| morning over| until lazy morning| home the the then
+balance ; 357 ; to extraordinary| over sleep| circumstances am the
+balance ; 521 ; am in am goes with with and back| in jumps rain fox extraordinary
+balance ; 467 ; extraordinary back| over goes comes| circumstances and jumps
+balance ; 274 ; jumps| extraordinary| comes in and| over the rain| with sleep rain
+balance ; 269 ; the jumps the| in jumps brown| over and jumps| brown again| goes sleep to
+balance ; 540 ; with jumps a and lazy home dog I| over the until back the and jumps I
+balance ; 340 ; then until jumps| rain jumps rain in|circumstances until| home extraordinary| the fox with again the
+balance ; 645 ; rain brown I then dog| over lazy in again again
+balance ; 237 ; dog goes quick| rain goes until| quick brown
+balance ; 241 ; morning home| the goes then
+balance ; 313 ; jumps over| extraordinary the fox| quick quick rain lazy| lazy and morning the
+balance ; 609 ; over dog fox comes and| extraordinary home back over
+balance ; 468 ; I and sleep fox in quick then| brown home home rain| home and and rain the dog
+balance ; 271 ; the fox with| circumstances| rain again in
+balance ; 327 ; the in sleep over| circumstances to| jumps to home lazy| brown rain with home| over extraordinary rain
+balance ; 371 ; goes dog in jumps| and until goes quick
+balance ; 405 ; and to lazy then I rain| then brown circumstances |circumstances| home brown in
+balance ; 472 ; I goes circumstances
+balance ; 202 ; circumstances| jumps in the| to jumps| sleep
+balance ; 619 ; and then the brown dog morning
+balance ; 303 ; brown fox rain| brown back comes| back the quick| circumstances to| the fox and rain|quick the home
+balance ; 402 ; fox dog goes extraordinary| in over sleep dog|and a quick until| circumstances then
+balance ; 463 ; to circumstances am| lazy circumstances
+balance ; 279 ; goes home in to |back again am| circumstances| again home| circumstances| goes with
+pretty ; 269 ; a and morning| brown I| extraordinary| circumstances| extraordinary| morning over back| again until goes| then I quick home| circumstances a| brown to rain back| in and
+pretty ; 311 ; again and and back| fox goes to sleep| lazy and the over dog
+pretty ; 371 ; dog jumps comes quick| comes with a with goes| am a circumstances back| rain extraordinary jumps| goes circumstances| extraordinary sleep back| over circumstances am| fox in
+pretty ; 397 ; dog comes I circumstances| the jumps comes until| sleep jumps comes| morning extraordinary| am the morning rain I |with and quick am and| extraordinary with
+pretty ; 482 ; jumps jumps then again home| then comes lazy over home| brown jumps
+pretty ; 288 ; over with in the| quick a until a| morning I| extraordinary home| back morning
+pretty ; 564 ; sleep fox goes then rain back I to lazy| brown then until circumstances| extraordinary back the in extraordinary| I morning goes I again back back I| extraordinary then
+pretty ; 539 ; over the until rain the circumstances| sleep
+pretty ; 462 ; goes am brown brown in again| circumstances and over jumps| in comes quick I until with
+pretty ; 290 ; rain rain brown| comes back am| back again comes| goes fox to I sleep| until fox am brown| dog extraordinary| with home| jumps over
+pretty ; 427 ; fox home sleep quick sleep| the I the a the fox I over with| quick again again fox rain| extraordinary and and lazy| lazy again comes morning| then extraordinary goes| lazy brown
+pretty ; 479 ; back jumps extraordinary then| rain comes the again comes| quick extraordinary back in the |goes the rain home to lazy back| sleep until and am a rain dog dog
+pretty ; 223 ; morning over| quick until| sleep in back I |goes then am| morning I dog |with jumps
+pretty ; 235 ; morning home| over back| back until
+pretty ; 231 ; dog quick with| goes then a| circumstances| fox brown| brown
+pretty ; 236 ; home brown fox| lazy in jumps| back| extraordinary
+pretty ; 542 ; fox the to
+pretty ; 402 ; circumstances am to to| again brown the again to| comes goes extraordinary| goes sleep goes rain dog| then with I until goes rain| then extraordinary
+pretty ; 449 ; quick rain back comes again
+pretty ; 611 ; sleep brown morning goes
+pretty ; 224 ; over and am a| lazy in over| with dog brown| fox back| circumstances| the goes am a| lazy fox quick| over am fox| and jumps with| comes lazy |extraordinary| sleep
+pretty ; 423 ; and am back with a back| then over with
+pretty ; 222 ; the morning| dog
+pretty ; 619 ; circumstances lazy until lazy extraordinary
+pretty ; 485 ; morning goes back brown and |again brown lazy brown| circumstances rain until fox
+pretty ; 458 ; jumps and morning in to| circumstances then I I and| again lazy a fox dog I a then a |the with comes
+pretty ; 572 ; circumstances quick home comes quick| the over with jumps fox am rain with and| quick I in back goes lazy brown the| home and comes rain a fox back rain a
+pretty ; 261 ; and then home| dog sleep back| lazy| circumstances| and goes over| home again quick| morning until rain| back then back a| in back in comes| a back fox a| morning sleep
+pretty ; 389 ; lazy rain in back morning| fox again then
+pretty ; 568 ; a with back fox extraordinary| extraordinary lazy home morning dog| and home in comes am rain lazy a| circumstances I
+pretty ; 380 ; until again sleep again fox| goes the lazy with until| then to lazy morning quick| and I
+pretty ; 458 ; again circumstances goes and| rain over morning| circumstances over then| morning a rain sleep to quick in| and again back home
+pretty ; 497 ; until home the lazy goes then| brown with then sleep to jumps| with fox rain brown dog jumps and| quick lazy morning rain the home| sleep am
+pretty ; 501 ; a I the back sleep back with rain| morning jumps morning jumps| to comes and until dog goes| quick home
+pretty ; 622 ; then back rain back quick and then with am| in to comes home again jumps until then
+pretty ; 235 ; over in and to| sleep sleep| back over| comes lazy lazy |jumps quick
+pretty ; 621 ; over the a brown over dog fox quick again I| and then a
+pretty ; 428 ; I quick dog and quick rain| again goes back brown I| comes jumps the the I back| and brown circumstances a| again comes dog quick then |quick jumps home rain and
+pretty ; 359 ; then sleep fox goes |jumps brown in I fox to| extraordinary in comes| back a again jumps| again jumps
+pretty ; 447 ; brown comes extraordinary| circumstances over jumps| again the a the morning with |over lazy
+pretty ; 323 ; again I back rain| brown over goes| jumps over fox back| fox extraordinary| again circumstances| with brown lazy a back| lazy with morning
+pretty ; 480 ; circumstances comes and sleep| sleep lazy circumstances sleep
+pretty ; 598 ; jumps comes dog over the lazy until| extraordinary rain jumps circumstances| morning over fox jumps to I quick home| goes a sleep to and comes fox back goes| extraordinary to jumps I
+pretty ; 373 ; again with over the fox in |back back fox
+pretty ; 252 ; extraordinary fox| comes jumps| comes fox sleep| with home dog a| fox lazy over until| again again| brown rain goes |with dog again |then with then| over the dog
+pretty ; 356 ; with I back a then| circumstances quick to| jumps dog over sleep| jumps the jumps fox
+pretty ; 462 ; to in comes home brown| over sleep
+pretty ; 388 ; am again in a back rain| home in
+pretty ; 491 ; sleep extraordinary home to am
+pretty ; 251 ; am the over then| a home and dog| quick again| circumstances
+balancehyphens:auto ; 280 ; im die senken| neue Kosten| Krankenkas|senprämien
+balancehyphens:auto ; 380 ; neue Lebensversi|cherungsgesellschaft| Bundesregierung neue| Bundesregierung |Krankenkassenprämien
+balancehyphens:auto ; 260 ; Massnahmen be|schliesst im stei|gende Kranken|kassenprämien| Bundesregierung| will Krankenkas|senprämien be|schliesst Bundes|regierung die| Massnahmen im
+balancehyphens:auto ; 329 ; Bundesregierung Kos|ten Kosten Kranken|kassenprämien und| Bundesregierung| Krankenkassenprä|mien senken neue| steigende Gesund|heitswesen neue
+balancehyphens:auto ; 366 ; neue Kosten Kranken|kassenprämien Gesund|heitswesen im gegen| steigende Lebensversi|cherungsgesellschaft| will Gesundheitswesen
+balancehyphens:auto ; 423 ; gegen beschliesst und gegen| und Krankenkassenprämien| Massnahmen will im
+balancehyphens:auto ; 487 ; gegen Massnahmen senken| Kosten und die senken im
+balancehyphens:auto ; 490 ; der gegen im Massnahmen| Massnahmen Krankenkassen|prämien und der steigende| Krankenkassenprämien senken| im im die Gesundheitswesen| Massnahmen Massnahmen
+balancehyphens:auto ; 547 ; gegen will senken die der Kosten
+balancehyphens:auto ; 224 ; die Bundesre|gierung gegen| senken Kran|kenkassenprä|mien der die| beschliesst |senken die im| gegen
+balancehyphens:auto ; 636 ; der Lebensversicherungsgesellschaft und| und Kosten steigende die Massnahmen| Bundesregierung Krankenkassenprämien| beschliesst der gegen Kosten
+balancehyphens:auto ; 215 ; will im Kosten| und gegen der| und senken| beschliesst Le|bensversiche|rungsgesell|schaft Kosten |Lebensversi|cherungsge|sellschaft der| im die Lebens|versicherungs|gesellschaft| Krankenkas|senprämien| der
+balancehyphens:auto ; 290 ; Massnahmen will| Kosten die Bundes|regierung will will| Massnahmen be|schliesst Lebens|versicherungsge|sellschaft Gesund|heitswesen und
+balancehyphens:auto ; 214 ; Bundesregie|rung der| Massnahmen| und Bundesre|gierung Bun|desregierung| der Kranken|kassenprä|mien Lebens|versicherungs|gesellschaft| Krankenkas|senprämien im| Massnahmen| der Kosten| beschliesst
+balancehyphens:auto ; 238 ; steigende| Bundesregie|rung senken| gegen senken| Gesundheits|wesen
+balancehyphens:auto ; 613 ; will will Kosten Lebens|versicherungsgesellschaft
+balancehyphens:auto ; 311 ; steigende| Kosten die will
+balancehyphens:auto ; 319 ; Lebensversicherungs|gesellschaft neue die
+balancehyphens:auto ; 433 ; Massnahmen Lebensversi|cherungsgesellschaft Mass|nahmen senken die die Bun|desregierung die will senken
+balancehyphens:auto ; 563 ; im Krankenkassenprämien Kosten und| Lebensversicherungsgesellschaft im
+balancehyphens:auto ; 537 ; der steigende beschliesst
+balancehyphens:auto ; 283 ; Bundesregierung |gegen will stei|gende und der be|schliesst die Kosten| und beschliesst der| Bundesregierung| gegen Gesund|heitswesen Kran|kenkassenprämien| Gesundheitswesen
+balancehyphens:auto ; 327 ; Kosten Gesund|heitswesen die
+balancehyphens:auto ; 598 ; neue gegen senken beschliesst| Lebensversicherungsgesellschaft| der will beschliesst der| beschliesst und Massnahmen
+balancehyphens:auto ; 531 ; die Kosten Massnahmen Bundesre|gierung die steigende Massnahmen| Lebensversicherungsgesellschaft| Gesundheitswesen der Krankenkas|senprämien der Massnahmen will
+balancehyphens:auto ; 589 ; senken der Bundesregierung die| Krankenkassenprämien der beschliesst| Lebensversicherungsgesellschaft| im der senken senken Massnahmen
+balancehyphens:auto ; 597 ; im Lebensversicherungsgesellschaft |die und neue neue senken will| gegen der neue Bundesregierung| gegen Gesundheitswesen gegen
+balancehyphens:auto ; 521 ; neue Bundesregierung Kosten| Lebensversicherungsgesellschaft
+balancehyphens:auto ; 321 ; Gesundheitswesen| Gesundheitswesen| Lebensversicherungs|gesellschaft gegen |steigende Massnah|men senken gegen| Krankenkassenprä|mien Kosten im sen|ken und der gegen| Lebensversicherungs|gesellschaft im
+balancehyphens:auto ; 218 ; und will neue| Krankenkas|senprämien| beschliesst| neue Kranken|kassenprämien| steigende Kos|ten Massnah|men und neue| im im und Kos|ten neue| Bundesregie|rung
+balancehyphens:auto ; 430 ; die neue Krankenkassenprä|mien Krankenkassenprämien| Massnahmen Bundesregie|rung steigende senken die| will die will Massnahmen Le|bensversicherungsgesell|schaft und| Krankenkassenprämien
+balancehyphens:auto ; 445 ; Bundesregierung steigende will| und Gesundheitswesen und
+balancehyphens:auto ; 619 ; will Gesundheitswesen beschliesst|Massnahmen der Gesundheitswesen| gegen Krankenkassenprämien beschliesst
+balancehyphens:auto ; 375 ; beschliesst neue gegen| neue neue Bundesregie|rung gegen Krankenkas|senprämien Kosten und| im der steigende neue
+balancehyphens:auto ; 331 ; Lebensversicherungs|gesellschaft die Le|bensversicherungsge|sellschaft will Lebens|versicherungsgesell|schaft beschliesst ge|gen die will beschliesst| neue| Krankenkassenprä|mien
+balancehyphens:auto ; 219 ; senken Le|bensversiche|rungsgesell|schaft die will| die neue Bun|desregierung| Kosten be|schliesst stei|gende und| neue
+balancehyphens:auto ; 624 ; neue Bundesregierung neue im| Krankenkassenprämien und im gegen| Bundesregierung Kosten die der und im| Gesundheitswesen senken beschliesst und
+balancehyphens:auto ; 388 ; im will die will Lebensversi|cherungsgesellschaft Kran|kenkassenprämien will |Krankenkassenprämien
+balancehyphens:auto ; 283 ; senken Kosten| Bundesregierung| Bundesregierung| steigende will |Massnahmen| neue Kosten
+balancehyphens:auto ; 332 ; will die die
+balancehyphens:auto ; 408 ; neue der Lebensversiche|rungsgesellschaft die der| die der Kosten steigende
+balancehyphens:auto ; 396 ; gegen die Lebensversiche|rungsgesellschaft Lebens|versicherungsgesellschaft| Krankenkassenprämien| senken Krankenkassenprä|mien Krankenkassenprä|mien Massnahmen
+balancehyphens:auto ; 347 ; neue Krankenkassen|prämien Kosten im
+balancehyphens:auto ; 436 ; im der die steigende| Krankenkassenprämien
+balancehyphens:auto ; 632 ; die will Massnahmen gegen Bundesregie|rung die Kosten Lebensversicherungsgesell|schaft im Krankenkassenprämien senken| die gegen senken Krankenkassenprämien| Kosten senken steigende
+balancehyphens:auto ; 317 ; gegen Massnahmen| und gegen die
+balancehyphens:auto ; 320 ; neue gegen| beschliesst| steigende die neue| neue neue im
+balancehyphens:auto ; 434 ; Gesundheitswesen| neue und die Kosten
+balancehyphens:auto ; 234 ; Kosten| Massnahmen |die Lebensver|sicherungsge|sellschaft gegen
+balancehyphens:auto ; 345 ; senken Kosten will| beschliesst will Ge|sundheitswesen Mass|nahmen im senken die
+prettyhyphens:auto ; 569 ; Krankenkassenprämien Massnahmen|und
+prettyhyphens:auto ; 503 ; Krankenkassenprämien der und |Bundesregierung Massnahmen| senken gegen Kosten will Kran|kenkassenprämien will Kosten| neue Gesundheitswesen be|schliesst die| Lebensversicherungsgesellschaft
+prettyhyphens:auto ; 544 ; Krankenkassenprämien senken Ge|sundheitswesen gegen steigende| neue der Massnahmen die neue ge|gen Krankenkassenprämien die Le|bensversicherungsgesellschaft der| beschliesst Lebensversicherungsge|sellschaft Lebensversicherungsgesell|schaft gegen Lebensversiche|rungsgesellschaft Bundesregierung| beschliesst Lebensversicherungsge|sellschaft beschliesst
+prettyhyphens:auto ; 358 ; steigende der Gesund|heitswesen beschliesst| steigende
+prettyhyphens:auto ; 626 ; der im Bundesregierung im steigende ge|gen beschliesst und der will Gesundheits|wesen beschliesst Gesundheitswesen sen|ken senken neue senken senken gegen im| senken der Gesundheitswesen steigende| senken gegen im Gesundheitswesen will| Krankenkassenprämien
+prettyhyphens:auto ; 614 ; gegen und Kosten Lebensversicherungs|gesellschaft will will im Kosten im der Bun|desregierung beschliesst neue steigende| steigende Gesundheitswesen Krankenkas|senprämien will Gesundheitswesen Ge|sundheitswesen Bundesregierung Bun|desregierung im will Bundesregierung ge|gen Massnahmen Bundesregierung| Lebensversicherungsgesellschaft
+prettyhyphens:auto ; 248 ; Kosten steigende| gegen Bundesre|gierung im will| der will Kranken|kassenprämien| steigende Bun|desregierung| neue Lebensver|sicherungsge|sellschaft Le|bensversiche|rungsgesell|schaft im stei|gende Lebens|versicherungs|gesellschaft ge|gen die Lebens|versicherungsge|sellschaft be|schliesst neue|will Gesund|heitswesen| Massnahmen im| Gesundheitswe|sen die
+prettyhyphens:auto ; 415 ; Kosten die Massnahmen ge|gen Krankenkassenprämien| der Kosten Massnahmen die
+prettyhyphens:auto ; 458 ; im will senken steigende und |Krankenkassenprämien und|die Gesundheitswesen stei|gende senken die gegen die| Krankenkassenprämien stei|gende Lebensversicherungsge|sellschaft steigende im Mass|nahmen Gesundheitswesen ge|gen Kosten Bundesregierung| Gesundheitswesen Bundesre|gierung Gesundheitswesen| Gesundheitswesen die| Krankenkassenprämien der
+prettyhyphens:auto ; 259 ; Kosten im und im| Massnahmen die| und und gegen| und Kosten sen|ken Lebensversi|cherungsgesell|schaft gegen sen|ken Kosten| senken
+prettyhyphens:auto ; 505 ; neue Bundesregierung neue der| Krankenkassenprämien gegen| senken die Kosten der die Bun|desregierung gegen Bundesre|gierung steigende Gesund|heitswesen Bundesregierung| Massnahmen die Bundesregierung |steigende
+prettyhyphens:auto ; 537 ; steigende Lebensversicherungsge|sellschaft und neue Massnahmen| Lebensversicherungsgesellschaft| gegen der
+prettyhyphens:auto ; 534 ; die der steigende senken neue im| Kosten will neue Gesundheitswesen| beschliesst Gesundheitswesen sen|ken Krankenkassenprämien im will| Kosten Massnahmen Lebensversi|cherungsgesellschaft neue senken| senken Krankenkassenprämien
+prettyhyphens:auto ; 594 ; Gesundheitswesen gegen und Bundes|regierung und Bundesregierung| Lebensversicherungsgesellschaft
+prettyhyphens:auto ; 354 ; neue Massnahmen will |will steigende im| der Lebensversiche|rungsgesellschaft| Bundesregierung und
+prettyhyphens:auto ; 512 ; die Massnahmen will im gegen| Krankenkassenprämien beschliesst| der die
+prettyhyphens:auto ; 402 ; Krankenkassenprämien der| die die
+prettyhyphens:auto ; 289 ; neue senken gegen| Bundesregierung| beschliesst Kosten| die steigende neue| Gesundheitswesen
+prettyhyphens:auto ; 283 ; gegen Massnah|men beschliesst |will will Bundesre|gierung senken| Kosten| Lebensversiche|rungsgesellschaft
+prettyhyphens:auto ; 371 ; neue Kosten und will Ge|sundheitswesen will im| Krankenkassenprämien| und
+prettyhyphens:auto ; 337 ; Kosten Krankenkas|senprämien will die| Bundesregierung be|schliesst beschliesst| Krankenkassenprämien| gegen im
+prettyhyphens:auto ; 256 ; und will steigende| neue Kosten stei|gende im neue| Lebensversiche|rungsgesellschaft| Bundesregierung| Bundesregierung| steigende be|schliesst Kran|kenkassenprä|mien neue Ge|sundheitswesen| der der die
+prettyhyphens:auto ; 250 ; steigende im| Massnahmen| Bundesregierung |steigende Bun|desregierung will| im gegen der| Massnahmen will |Gesundheitswe|sen neue senken| Gesundheitswe|sen der| Lebensversiche|rungsgesellschaft| die und will
+prettyhyphens:auto ; 485 ; und steigende im Gesundheitswe|sen neue gegen senken be|schliesst im senken neue und Le|bensversicherungsgesellschaft| Massnahmen senken Bundesre|gierung Gesundheitswesen
+prettyhyphens:auto ; 557 ; Kosten und der Lebensversiche|rungsgesellschaft gegen gegen Ge|sundheitswesen senken Gesundheits|wesen beschliesst neue der Bundesre|gierung der der gegen und beschliesst| im Bundesregierung die Gesund|heitswesen Kosten| Lebensversicherungsgesellschaft
+prettyhyphens:auto ; 554 ; Massnahmen und und Bundesregie|rung und Krankenkassenprämien Bun|desregierung gegen im Gesundheits|wesen steigende steigende die die| Bundesregierung Kosten gegen Kran|kenkassenprämien will neue will stei|gende Krankenkassenprämien be|schliesst Kosten steigende gegen die| steigende Kosten
+prettyhyphens:auto ; 295 ; im Krankenkassen|prämien steigende| will Massnahmen| die senken Gesund|heitswesen Kosten| der will beschliesst |der will die und| Massnahmen be|schliesst steigende| Bundesregierung im| Gesundheitswesen| will steigende Le|bensversicherungs|gesellschaft Ge|sundheitswesen| der Lebensversiche|rungsgesellschaft| steigende senken| senken
+prettyhyphens:auto ; 218 ; senken im im| Kosten Kran|kenkassenprä|mien neue| Krankenkas|senprämien| Massnahmen| im gegen Bun|desregierung |beschliesst| gegen Lebens|versicherungs|gesellschaft| Bundesregie|rung steigende| will Kranken|kassenprämien| senken will will| Gesundheits|wesen Lebens|versicherungs|gesellschaft| Kosten Ge|sundheitswe|sen Lebens|versicherungs|gesellschaft| beschliesst ge|gen Lebens|versiche|rungsgesell|schaft
+prettyhyphens:auto ; 537 ; Krankenkassenprämien Massnah|men neue Kosten beschliesst Le|bensversicherungsgesellschaft| Krankenkassenprämien
+prettyhyphens:auto ; 506 ; Krankenkassenprämien will die und| die beschliesst die steigende und| Krankenkassenprämien Lebensver|sicherungsgesellschaft neue Ge|sundheitswesen Krankenkassen|prämien senken gegen Kosten Le|bensversicherungsgesellschaft| Massnahmen und senken| steigende Gesundheitswesen im| gegen senken will
+prettyhyphens:auto ; 311 ; der Gesundheitswe|sen Krankenkassen|prämien und Kosten| im Kosten Lebens|versicherungsgesell|schaft Bundesregie|rung Bundesregie|rung neue der gegen| der beschliesst stei|gende Gesundheits|wesen gegen Ge|sundheitswesen und| beschliesst neue
+prettyhyphens:auto ; 538 ; die Lebensversicherungsgesellschaft| Kosten die gegen will Kosten stei|gende Krankenkassenprämien Mass|nahmen im neue neue im im senken| Gesundheitswesen steigende neue| will Gesundheitswesen Massnah|men Bundesregierung beschliesst
+prettyhyphens:auto ; 613 ; Gesundheitswesen der steigende und| senken senken Kosten die neue senken| beschliesst Kosten im Bundesregierung| beschliesst senken neue gegen neue und| gegen steigende Krankenkassenprämien| senken Gesundheitswesen Gesundheits|wesen und die will der
+prettyhyphens:auto ; 519 ; im die Kosten beschliesst Kosten| und Bundesregierung will neue der| Lebensversicherungsgesellschaft im| neue Bundesregierung die Lebens|versicherungsgesellschaft| Massnahmen die beschliesst| Gesundheitswesen |Gesundheitswesen gegen
+prettyhyphens:auto ; 643 ; Krankenkassenprämien beschliesst und im| steigende Bundesregierung beschliesst und| Gesundheitswesen Krankenkassenprämien| der Lebensversicherungsgesellschaft senken| Gesundheitswesen Bundesregierung im Le|bensversicherungsgesellschaft steigende will| Lebensversicherungsgesellschaft gegen| Kosten und
+prettyhyphens:auto ; 317 ; und Lebensversiche|rungsgesellschaft| neue senken Lebens|versicherungsgesell|schaft| Gesundheitswesen
+prettyhyphens:auto ; 260 ; und Kosten will| beschliesst
+prettyhyphens:auto ; 498 ; der Kosten beschliesst beschliesst| beschliesst Bundesregierung sen|ken Gesundheitswesen Kosten| und steigende Bundesregierung im |Krankenkassenprämien
+prettyhyphens:auto ; 208 ; will die sen|ken Bundes|regierung| Massnahmen| die Massnah|men Gesund|heitswesen| Massnahmen| und und| steigende
+prettyhyphens:auto ; 404 ; der neue neue neue Mass|nahmen Lebensversiche|rungsgesellschaft senken
+prettyhyphens:auto ; 263 ; Massnahmen| Krankenkassen|prämien die die| gegen Gesund|heitswesen Kran|kenkassenprä|mien Bundesre|gierung im| Bundesregierung| neue
+prettyhyphens:auto ; 484 ; neue Krankenkassenprämien| Krankenkassenprämien Gesund|heitswesen neue gegen Gesund|heitswesen steigende Massnah|men Gesundheitswesen senken| Gesundheitswesen Krankenkas|senprämien| Krankenkassenprämien
+prettyhyphens:auto ; 397 ; Massnahmen senken im| beschliesst Kosten und Ge|sundheitswesen be|schliesst der Bundesregie|rung und beschliesst Le|bensversicherungsgesell|schaft will steigende die der| die Lebensversicherungs|gesellschaft Lebensversi|cherungsgesellschaft im die| Kosten die Bundesregie|rung Lebensversicherungs|gesellschaft will
+prettyhyphens:auto ; 560 ; gegen Kosten Massnahmen senken| Kosten die Lebensversicherungsgesell|schaft Krankenkassenprämien der im| Kosten Massnahmen steigende die die| Gesundheitswesen Lebensversiche|rungsgesellschaft und steigende die| im beschliesst will beschliesst be|schliesst im will
+prettyhyphens:auto ; 441 ; gegen im Lebensversiche|rungsgesellschaft| Bundesregierung
+prettyhyphens:auto ; 352 ; Krankenkassenprämien| Bundesregierung Le|bensversicherungsge|sellschaft im Gesund|heitswesen Krankenkas|senprämien Kran|kenkassenprämien| Gesundheitswesen| beschliesst und
+prettyhyphens:auto ; 256 ; gegen Kranken|kassenprämien| Massnahmen |steigende Le|bensversiche|rungsgesellschaft| gegen will Le|bensversiche|rungsgesellschaft| Lebensversiche|rungsgesellschaft| Kosten neue| Bundesregierung| die Gesundheits|wesen der Kran|kenkassenprä|mien senken| Kosten will die| und der und| Krankenkassen|prämien senken| will Massnahmen| der und senken| Krankenkassen|prämien die
+prettyhyphens:auto ; 240 ; Krankenkassen|prämien gegen| neue und Kos|ten und im Le|bensversiche|rungsgesell|schaft neue Le|bensversiche|rungsgesell|schaft die Mass|nahmen im sen|ken im die im| gegen will Bun|desregierung| gegen Bundes|regierung neue| Lebensversiche|rungsgesell|schaft| beschliesst
+prettyhyphens:auto ; 202 ; Lebensversi|cherungsge|sellschaft| senken der| Krankenkas|senprämien| beschliesst| neue der der| steigende| neue stei|gende Bun|desregierung| die| Krankenkas|senprämien
+prettyhyphens:auto ; 316 ; die die will Bundesre|gierung will be|schliesst steigende| Lebensversicherungs|gesellschaft Kosten|Massnahmen im die| und im Gesundheits|wesen senken stei|gende Lebensversi|cherungsgesellschaft| will die die will stei|gende| Bundesregierung
+balance ; 261 ; Lebensversicherungsgesellschaft| neue| Massnahmen| senken
+balance ; 604 ; der Krankenkassenprämien beschliesst| Krankenkassenprämien senken| Massnahmen Krankenkassenprämien| Lebensversicherungsgesellschaft| neue senken senken beschliesst
+balance ; 229 ; Krankenkassenprämien| im| Gesundheitswesen
+balance ; 474 ; senken der und die Kosten| die beschliesst steigende
+balance ; 323 ; will neue und Kosten
+balance ; 415 ; Massnahmen die der| Massnahmen steigende| beschliesst will steigende| Bundesregierung der der| neue Gesundheitswesen| gegen Kosten senken
+balance ; 297 ; will will will| Lebensversicherungsgesellschaft| die Massnahmen| Krankenkassenprämien| Krankenkassenprämien| die steigende| Massnahmen im| Kosten neue
+balance ; 251 ; im Massnahmen| die will| Massnahmen| und im| Bundesregierung
+balance ; 424 ; senken neue| Lebensversicherungsgesellschaft| senken Kosten| Bundesregierung| Lebensversicherungsgesellschaft| neue der will steigende| senken senken| Krankenkassenprämien will| Krankenkassenprämien die
+balance ; 311 ; der im| Bundesregierung die| im| Krankenkassenprämien| Bundesregierung| Gesundheitswesen| Massnahmen die| Kosten
+balance ; 507 ; Kosten Massnahmen| Krankenkassenprämien| Bundesregierung
+balance ; 512 ; Kosten beschliesst im| Gesundheitswesen Kosten| die steigende senken| Lebensversicherungsgesellschaft| Gesundheitswesen| beschliesst beschliesst will der
+balance ; 436 ; Massnahmen gegen| beschliesst Bundesregierung |neue und Bundesregierung |beschliesst senken| Krankenkassenprämien| steigende neue
+balance ; 587 ; Massnahmen und im will| Krankenkassenprämien| steigende Kosten steigende neue
+balance ; 225 ; senken| beschliesst die
+balance ; 322 ; und Massnahmen| Bundesregierung| senken und| Lebensversicherungsgesellschaft| und| Krankenkassenprämien| Bundesregierung will| will steigende| Bundesregierung
+balance ; 302 ; gegen Massnahmen| senken im neue die| der der der neue| Gesundheitswesen |und| Bundesregierung| senken| Massnahmen| Krankenkassenprämien| Bundesregierung die
+balance ; 590 ; im neue will Bundesregierung beschliesst
+balance ; 585 ; Bundesregierung neue steigende| Gesundheitswesen Massnahmen
+balance ; 204 ; Krankenkassenprämien| Massnahmen| Gesundheitswesen| will
+balance ; 307 ; Kosten der Kosten| der im Kosten| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| will die neue
+balance ; 321 ; Lebensversicherungsgesellschaft| senken neue gegen| neue |Bundesregierung| Krankenkassenprämien| Lebensversicherungsgesellschaft| Massnahmen| Gesundheitswesen
+balance ; 221 ; die und senken| Bundesregierung| der neue| Lebensversicherungsgesellschaft| und gegen| Krankenkassenprämien| Massnahmen |Lebensversicherungsgesellschaft
+balance ; 398 ; will Bundesregierung| Bundesregierung im im| Lebensversicherungsgesellschaft| senken die im| Massnahmen steigende| beschliesst| Lebensversicherungsgesellschaft| Bundesregierung und| senken
+balance ; 383 ; steigende neue| beschliesst| Bundesregierung| Bundesregierung| beschliesst im senken| senken Bundesregierung| Gesundheitswesen gegen| neue beschliesst der| steigende will
+balance ; 513 ; Lebensversicherungsgesellschaft| Krankenkassenprämien beschliesst| Gesundheitswesen will steigende
+balance ; 326 ; im Kosten Kosten und| senken die Kosten| beschliesst der| Krankenkassenprämien| beschliesst beschliesst| Gesundheitswesen
+balance ; 348 ; Lebensversicherungsgesellschaft| will Kosten Kosten| beschliesst| Massnahmen der und| senken neue| Bundesregierung| Krankenkassenprämien| Kosten der senken
+balance ; 333 ; und im| Bundesregierung der| Kosten steigende der| beschliesst gegen und
+balance ; 235 ; die senken| beschliesst will| Krankenkassenprämien| gegen die im| beschliesst| Lebensversicherungsgesellschaft| Kosten gegen| Bundesregierung| steigende |steigende| gegen
+balance ; 387 ; neue und steigende| Kosten| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| Massnahmen beschliesst| steigende
+balance ; 589 ; Krankenkassenprämien| Gesundheitswesen| Lebensversicherungsgesellschaft gegen| Bundesregierung steigende| Bundesregierung| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| Krankenkassenprämien| Krankenkassenprämien Kosten| Krankenkassenprämien die und| Bundesregierung
+balance ; 642 ; Gesundheitswesen und senken im| steigende Krankenkassenprämien| Kosten gegen Massnahmen
+balance ; 418 ; beschliesst der beschliesst| senken der| Lebensversicherungsgesellschaft| der will der| Lebensversicherungsgesellschaft| Krankenkassenprämien| senken| Krankenkassenprämien| Massnahmen Kosten| steigende die gegen
+balance ; 233 ; die| Lebensversicherungsgesellschaft| neue im| beschliesst die| im gegen| Kosten und im| neue Kosten| und
+balance ; 544 ; neue Massnahmen Massnahmen| senken gegen gegen und| Gesundheitswesen der die| senken beschliesst und und|steigende senken steigende| Krankenkassenprämien
+balance ; 638 ; Lebensversicherungsgesellschaft |Krankenkassenprämien und neue| will Lebensversicherungsgesellschaft| beschliesst Bundesregierung Kosten
+balance ; 409 ; Lebensversicherungsgesellschaft| im Krankenkassenprämien| der der im neue| Lebensversicherungsgesellschaft| der Kosten Massnahmen| will |Krankenkassenprämien
+balance ; 580 ; beschliesst Bundesregierung der| senken neue Gesundheitswesen und| Massnahmen will im will neue will| Lebensversicherungsgesellschaft| Massnahmen im
+balance ; 472 ; Massnahmen neue| Massnahmen im Kosten gegen| Kosten Kosten und| Krankenkassenprämien| Krankenkassenprämien die| Massnahmen senken will| Lebensversicherungsgesellschaft| Krankenkassenprämien| Bundesregierung
+balance ; 565 ; neue Bundesregierung neue| gegen im steigende will senken
+balance ; 205 ; Massnahmen| Gesundheitswesen| Gesundheitswesen| steigende im| gegen| Krankenkassenprämien| die und| Kosten| senken die| die der| Gesundheitswesen| beschliesst
+balance ; 435 ; und senken der| Massnahmen im
+balance ; 494 ; und beschliesst Kosten im |Massnahmen Massnahmen| Gesundheitswesen| Gesundheitswesen| Gesundheitswesen senken
+balance ; 223 ; Kosten im| Kosten die
+balance ; 531 ; will steigende senken Massnahmen| Krankenkassenprämien
+balance ; 539 ; Gesundheitswesen beschliesst| gegen senken Massnahmen die |Kosten Krankenkassenprämien| beschliesst Bundesregierung der |Gesundheitswesen die neue
+balance ; 348 ; Krankenkassenprämien| Kosten und steigende| senken Massnahmen
+balance ; 416 ; Massnahmen| Bundesregierung| Massnahmen| Krankenkassenprämien| steigende will im neue| Lebensversicherungsgesellschaft| steigende will| Bundesregierung steigende
+balance ; 567 ; Kosten Gesundheitswesen| Lebensversicherungsgesellschaft| Kosten Massnahmen gegen
+pretty ; 592 ; und Bundesregierung die| steigende Kosten
+pretty ; 266 ; im will| Bundesregierung| neue| Bundesregierung
+pretty ; 210 ; Krankenkassenprämien| steigende| senken| Bundesregierung
+pretty ; 644 ; der Massnahmen will Bundesregierung neue| im Krankenkassenprämien Massnahmen| senken im Krankenkassenprämien| Bundesregierung will Gesundheitswesen die
+pretty ; 493 ; Massnahmen Bundesregierung|die steigende will der steigende| neue steigende| Gesundheitswesen| Gesundheitswesen| Gesundheitswesen Massnahmen| gegen Bundesregierung im| Lebensversicherungsgesellschaft| Krankenkassenprämien will gegen |Lebensversicherungsgesellschaft
+pretty ; 363 ; steigende gegen neue| will| Lebensversicherungsgesellschaft| Massnahmen| Massnahmen gegen und| und| Krankenkassenprämien| Krankenkassenprämien| Massnahmen steigende| neue
+pretty ; 488 ; beschliesst| Lebensversicherungsgesellschaft |der senken steigende| Gesundheitswesen neue der im| und will neue gegen senken will| steigende Bundesregierung|neue neue beschliesst Kosten
+pretty ; 550 ; Massnahmen Kosten| Krankenkassenprämien im| Massnahmen Gesundheitswesen |will und
+pretty ; 565 ; und Kosten Gesundheitswesen| Bundesregierung steigende der|Massnahmen neue gegen Kosten| Massnahmen der gegen der steigende| Massnahmen steigende senken| Krankenkassenprämien gegen| und der gegen Bundesregierung| steigende Kosten
+pretty ; 519 ; im Bundesregierung| Gesundheitswesen die gegen| Gesundheitswesen gegen
+pretty ; 250 ; und im| Massnahmen| und der der neue| die die senken| und |Bundesregierung| gegen will| steigende| steigende| Bundesregierung| im der| Krankenkassenprämien| senken neue| beschliesst |Kosten Kosten
+pretty ; 628 ; Kosten senken Massnahmen will| Lebensversicherungsgesellschaft| der der die Kosten der senken| Krankenkassenprämien steigende| und gegen
+pretty ; 327 ; im| Lebensversicherungsgesellschaft |gegen Kosten| beschliesst will| Lebensversicherungsgesellschaft| Kosten will senken| steigende| Bundesregierung will |gegen Kosten und die
+pretty ; 484 ; Massnahmen gegen| Bundesregierung neue der| senken senken neue| Bundesregierung
+pretty ; 494 ; Lebensversicherungsgesellschaft| die Massnahmen| Bundesregierung| Lebensversicherungsgesellschaft |die beschliesst beschliesst und| steigende beschliesst gegen| gegen Gesundheitswesen und
+pretty ; 545 ; die Massnahmen neue der| beschliesst gegen will der beschliesst| beschliesst neue steigende| Krankenkassenprämien im senken will| beschliesst senken im| Lebensversicherungsgesellschaft| Massnahmen beschliesst gegen |Gesundheitswesen Massnahmen| gegen| Lebensversicherungsgesellschaft| Massnahmen
+pretty ; 500 ; Lebensversicherungsgesellschaft| Kosten Kosten Kosten neue| beschliesst und neue |Bundesregierung| Gesundheitswesen die beschliesst| Kosten Bundesregierung und |Massnahmen im
+pretty ; 622 ; steigende neue gegen im und der| steigende im die Massnahmen steigende| beschliesst Bundesregierung |Krankenkassenprämien| Krankenkassenprämien senken senken der
+pretty ; 582 ; Gesundheitswesen neue will| Krankenkassenprämien| Gesundheitswesen senken und |Gesundheitswesen Bundesregierung| senken Kosten gegen der gegen will| Kosten Gesundheitswesen| Massnahmen neue Bundesregierung| und Kosten der und Bundesregierung| will senken Massnahmen Massnahmen| neue Krankenkassenprämien| Lebensversicherungsgesellschaft
+pretty ; 266 ; die senken gegen| die im
+pretty ; 619 ; steigende im im beschliesst und gegen| Krankenkassenprämien neue die und| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft die
+pretty ; 435 ; und gegen will| Krankenkassenprämien will| Bundesregierung| Bundesregierung die| beschliesst senken| Krankenkassenprämien| gegen Kosten
+pretty ; 235 ; steigende| senken| beschliesst die| die| Bundesregierung| der |Bundesregierung| gegen| Lebensversicherungsgesellschaft| Kosten die| steigende
+pretty ; 502 ; gegen neue die| Krankenkassenprämien neue die| beschliesst will Massnahmen| Bundesregierung| Lebensversicherungsgesellschaft
+pretty ; 374 ; der| Krankenkassenprämien| Lebensversicherungsgesellschaft| Krankenkassenprämien| im steigende im| Krankenkassenprämien| will Bundesregierung| beschliesst Massnahmen| Lebensversicherungsgesellschaft| steigende neue der| Gesundheitswesen gegen
+pretty ; 393 ; will im steigende will| Lebensversicherungsgesellschaft| will Bundesregierung| gegen steigende die| Gesundheitswesen| Krankenkassenprämien| neue steigende die| Gesundheitswesen| steigende will und| Gesundheitswesen die| Krankenkassenprämien| und| Krankenkassenprämien| neue Bundesregierung| steigende
+pretty ; 404 ; im Kosten Kosten neue die| Kosten senken neue will| Massnahmen und| Massnahmen im| Gesundheitswesen| Lebensversicherungsgesellschaft| beschliesst will im |Gesundheitswesen| steigende Massnahmen im
+pretty ; 254 ; Kosten Kosten im| neue neue| beschliesst die| neue beschliesst| beschliesst| Massnahmen| gegen will| senken| Bundesregierung |im| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| und| Massnahmen
+pretty ; 649 ; die im der die steigende Bundesregierung| Bundesregierung die neue Kosten steigende |im senken
+pretty ; 355 ; will| Lebensversicherungsgesellschaft| will und Massnahmen| gegen neue beschliesst| gegen neue| Krankenkassenprämien| beschliesst beschliesst| Gesundheitswesen
+pretty ; 507 ; im beschliesst beschliesst will| Kosten steigende steigende| senken will beschliesst| Krankenkassenprämien die die |Lebensversicherungsgesellschaft| neue Kosten| Krankenkassenprämien| Krankenkassenprämien gegen |Krankenkassenprämien| steigende neue steigende
+pretty ; 343 ; gegen der die| Krankenkassenprämien| beschliesst beschliesst| Massnahmen die| beschliesst gegen| gegen steigende| Bundesregierung im| und Kosten| Gesundheitswesen| steigende beschliesst| will beschliesst| Lebensversicherungsgesellschaft| Massnahmen| Massnahmen senken| Bundesregierung
+pretty ; 592 ; Lebensversicherungsgesellschaft der |senken senken
+pretty ; 526 ; und die steigende im gegen und| beschliesst |Lebensversicherungsgesellschaft| Massnahmen Gesundheitswesen| im steigende will Bundesregierung| steigende beschliesst| Lebensversicherungsgesellschaft
+pretty ; 378 ; und Massnahmen |Massnahmen|Lebensversicherungsgesellschaft| neue| Lebensversicherungsgesellschaft| der steigende die| Krankenkassenprämien
+pretty ; 581 ; im senken senken Gesundheitswesen
+pretty ; 491 ; Bundesregierung steigende die| gegen der will| Lebensversicherungsgesellschaft| neue Krankenkassenprämien| gegen steigende| Krankenkassenprämien| Krankenkassenprämien will| Lebensversicherungsgesellschaft| neue die die der
+pretty ; 361 ; Lebensversicherungsgesellschaft| Bundesregierung senken| will| Krankenkassenprämien| Gesundheitswesen und |will der senken Kosten| gegen Kosten Kosten| steigende steigende| Gesundheitswesen| gegen steigende| beschliesst steigende will| und| Lebensversicherungsgesellschaft| die die
+pretty ; 632 ; und die die die beschliesst beschliesst| Bundesregierung Kosten Bundesregierung| im Gesundheitswesen beschliesst| Lebensversicherungsgesellschaft| Gesundheitswesen Massnahmen will| beschliesst Bundesregierung Kosten| Krankenkassenprämien und steigende| senken der Krankenkassenprämien der| Lebensversicherungsgesellschaft steigende| beschliesst senken
+pretty ; 205 ; beschliesst| neue| beschliesst| senken| Massnahmen| der und| Bundesregierung| die| Massnahmen| beschliesst| Massnahmen| steigende| Massnahmen| der die neue| Lebensversicherungsgesellschaft| neue| steigende
+pretty ; 280 ; im im| Gesundheitswesen| Bundesregierung| Bundesregierung| will steigende| Krankenkassenprämien |Massnahmen| gegen und der| steigende| Krankenkassenprämien| will senken| Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| die steigende| steigende die| steigende| Bundesregierung| gegen im Kosten| im im senken
+pretty ; 226 ; Krankenkassenprämien| will| Massnahmen| Lebensversicherungsgesellschaft| steigende die|will steigende| Kosten| Krankenkassenprämien| senken die| Lebensversicherungsgesellschaft| Krankenkassenprämien| Kosten und| senken im| Lebensversicherungsgesellschaft| will neue im| Gesundheitswesen| beschliesst| Massnahmen| und| Lebensversicherungsgesellschaft| Krankenkassenprämien
+pretty ; 419 ; Gesundheitswesen neue der| neue Gesundheitswesen |neue steigende steigende| Gesundheitswesen Kosten| beschliesst im und und die |im Gesundheitswesen| Lebensversicherungsgesellschaft| und beschliesst beschliesst| und der Gesundheitswesen| steigende die
+pretty ; 257 ; senken der| Massnahmen| Kosten im Kosten| Kosten senken| im Kosten| steigende und
+pretty ; 227 ; Lebensversicherungsgesellschaft| Lebensversicherungsgesellschaft| die und will will| will| Gesundheitswesen| steigende| Bundesregierung| die die Kosten| gegen die neue| neue| Gesundheitswesen| Lebensversicherungsgesellschaft| Gesundheitswesen| die gegen die| gegen gegen
+pretty ; 528 ; senken| Lebensversicherungsgesellschaft| neue beschliesst die gegen die will| steigende Krankenkassenprämien| Gesundheitswesen
+pretty ; 302 ; Bundesregierung will| Gesundheitswesen| gegen Massnahmen| die| Gesundheitswesen| Massnahmen| Krankenkassenprämien| neue Massnahmen
+pretty ; 440 ; beschliesst senken| Krankenkassenprämien der| gegen| Lebensversicherungsgesellschaft| neue neue| Krankenkassenprämien| Massnahmen| Gesundheitswesen der| Lebensversicherungsgesellschaft| die und
+pretty ; 586 ; die Kosten gegen Kosten Kosten im| Bundesregierung Gesundheitswesen will| im senken die Krankenkassenprämien| gegen im
+pretty ; 584 ; Bundesregierung senken neue senken| beschliesst gegen neue| Krankenkassenprämien will die im im| gegen steigende neue senken im senken| senken| Lebensversicherungsgesellschaft| Gesundheitswesen der die neue der| senken Bundesregierung steigende

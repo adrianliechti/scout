@@ -860,6 +860,39 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 			return cssNumberString(vals[0].tok.num), true
 		}
 		return "", false
+	case "hyphenate-limit-chars": // [ auto | <integer [1,∞]> ]{1,3}
+		parts := cssSplitSpaces(vals)
+		if len(parts) == 0 || len(parts) > 3 {
+			return "", false
+		}
+		out := []string{"auto", "auto", "auto"}
+		for i, p := range parts {
+			if len(p) != 1 {
+				return "", false
+			}
+			if !p[0].isIdent("auto") {
+				v, ok := cssNumberValue(&p[0], false, true)
+				if !ok || p[0].isToken(tkNumber) && p[0].tok.num < 1 {
+					return "", false
+				}
+				out[i] = v
+			}
+			if i == 1 {
+				out[2] = out[1]
+			}
+		}
+		switch {
+		case out[1] == "auto" && out[2] == "auto":
+			out = out[:1]
+		case len(parts) < 3:
+			out = out[:2]
+		}
+		return strings.Join(out, " "), true
+	case "-webkit-locale":
+		if len(vals) == 1 && (vals[0].isToken(tkString) || vals[0].isIdent("auto")) {
+			return cssSerializeValues(vals), true
+		}
+		return "", false
 	case "tab-size":
 		if len(vals) == 1 && vals[0].isToken(tkNumber) && vals[0].tok.num >= 0 {
 			return cssNumberString(vals[0].tok.num), true

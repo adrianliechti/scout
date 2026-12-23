@@ -1,0 +1,219 @@
+tail "" Die alte |Versicherung
+tail " " Die alte |Versicherung 
+tail "." Die alte |Versicherung.
+tail "<br>" Die alte |Versicherung
+tail "<img>" Die alte Versi|cherung
+tail "<i></i>" Die alte |Versicherung
+tail "<b> </b>" Die alte |Versicherung 
+tail "<span style=\"float:right\"></span>" Die alte |Versicherung
+tail "<span style=\"position:absolute\"></span>" Die alte |Versicherung
+tail "<wbr>" Die alte |Versicherung
+tail "\n<!-- -->\n" Die alte |Versicherung
+
+
+tail "&nbsp;" Die alte |Versicherung 
+tail " <i></i>" Die alte |Versicherung 
+tail "<b>en</b>" Die alte |Versicherun|gen
+tail "<b>en</b> x" Die alte Versi|cherungen x
+tail "&#8203;" Die alte |Versicherung​
+tail "<div></div>" Die alte |Versicherung
+tail "<span style=\"display:none\">x</span>" Die alte |Versicherungx
+tail "<br>ab" Die alte Versi|cherung|ab
+tail "</b>" Die alte |Versicherung
+Mainstream im A 97.796875 Main|stream
+Mainstream im A B 97.796875 Main|stream |im
+Mainstream im <b>A</b> 104.953125 Main|stream
+Mainstream im <b>A</b> B 104.953125 Main|stream |im
+Mainstream im <b>A</b>B 138.71875 Main|streamim
+Mainstream im A<b>B</b> 135.140625 Main|streamim
+Mainstream im A<b> B</b> 97.796875 Main|stream |im
+Mainstream im <b>A</b>. 113.84375 Main|stream.
+Mainstream im <b>A.</b> 113.84375 Main|stream.
+Mainstream im <b>A</b>, B 113.84375 Main|stream, |im
+Mainstream im <b>A </b>B 104.953125 Main|stream |im
+Mainstream im B <b>A</b> B 104.953125 im |Main|stream |im
+Mainstream im B <b>A</b> 104.953125 im |Main|stream
+Mainstream im <b>A</b><br> 104.953125 Main|stream
+Mainstream im <b>A</b><img width=1> 104.953125 Main|stream
+Mainstream im x<b>A</b> 104.953125 xMain|stream
+Mainstream im <b>A</b><i></i> 104.953125 Main|stream
+Mainstream im <b>A</b>-B 115.609375 Main|stream-|im
+Mainstream im <b>A-</b>B 115.609375 Main|stream-|im
+Mainstream im A<i>.</i> 106.6875 Main|stream.
+Mainstream im <b><i>A</i></b> B 104.953125 Main|stream |im
+Mainstream im <b>A</b><b> </b> 104.953125 Main|stream 
+Mainstream im <i s>A</i> B 102.796875 Main|stream |im
+Mainstream im <i s>A</i> 102.796875 Main|stream
+Mainstream im <span>A</span><span>A</span> 177.8125 Main|streamMain|stream
+Zuckerbäcker und A 71.109375 Zu|cker|bä|cker
+Zuckerbäcker und A B 71.109375 Zu|cker|bä|cker |und
+Zuckerbäcker und <b>A</b> 76.5 Zu|cker|bä|cker
+Zuckerbäcker und <b>A</b> B 76.5 Zu|cker|bä|cker |und
+Zuckerbäcker und <b>A</b>B 129.890625 Zucker|bä|ckerund
+Zuckerbäcker und A<b>B</b> 129.75 Zucker|bä|ckerund
+Zuckerbäcker und A<b> B</b> 71.109375 Zu|cker|bä|cker |und
+Zuckerbäcker und <b>A</b>. 85.390625 Zu|cker|bä|cker.
+Zuckerbäcker und <b>A.</b> 76.5 Zu|cker|bä|cker.
+Zuckerbäcker und <b>A</b>, B 85.390625 Zu|cker|bä|cker, |und
+Zuckerbäcker und <b>A </b>B 76.5 Zu|cker|bä|cker |und
+Zuckerbäcker und B <b>A</b> B 76.5 und |Zu|cker|bä|cker |und
+Zuckerbäcker und B <b>A</b> 76.5 und |Zu|cker|bä|cker
+Zuckerbäcker und <b>A</b><br> 76.5 Zu|cker|bä|cker
+Zuckerbäcker und <b>A</b><img width=1> 76.5 Zu|cker|bä|cker
+Zuckerbäcker und x<b>A</b> 76.5 xZu|cker|bä|cker
+Zuckerbäcker und <b>A</b><i></i> 76.5 Zu|cker|bä|cker
+Zuckerbäcker und <b>A</b>-B 87.15625 Zu|cker|bä|cker-|und
+Zuckerbäcker und <b>A-</b>B 76.5 Zu|cker|bä|cker-|und
+Zuckerbäcker und A<i>.</i> 80 Zu|cker|bä|cker.
+Zuckerbäcker und <b><i>A</i></b> B 76.5 Zu|cker|bä|cker |und
+Zuckerbäcker und <b>A</b><b> </b> 76.5 Zu|cker|bä|cker 
+Zuckerbäcker und <i s>A</i> B 76.109375 Zu|cker|bä|cker |und
+Zuckerbäcker und <i s>A</i> 76.109375 Zu|cker|bä|cker
+Zuckerbäcker und <span>A</span><span>A</span> 119.109375 Zucker|bä|ckerZu|ckerbä|cker
+Zahnarzthelferin X A 83.59375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X A B 83.59375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X <b>A</b> 87.09375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X <b>A</b> B 87.09375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X <b>A</b>B 108.4375 Zahn|arzt|helfe|rinX
+Zahnarzthelferin X A<b>B</b> 104.9375 Zahn|arzt|helfe|rinX
+Zahnarzthelferin X A<b> B</b> 83.59375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X <b>A</b>. 95.984375 Zahn|arzt|helfe|rin.
+Zahnarzthelferin X <b>A.</b> 87.09375 Zahn|arzt|helfe|rin.
+Zahnarzthelferin X <b>A</b>, B 95.984375 Zahn|arzt|helfe|rin, X
+Zahnarzthelferin X <b>A </b>B 87.09375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X B <b>A</b> B 87.09375 X |Zahn|arzt|helfe|rin X
+Zahnarzthelferin X B <b>A</b> 87.09375 X |Zahn|arzt|helfe|rin
+Zahnarzthelferin X <b>A</b><br> 87.09375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X <b>A</b><img width=1> 87.09375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X x<b>A</b> 103.09375 xZahn|arzt|helfe|rin
+Zahnarzthelferin X <b>A</b><i></i> 87.09375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X <b>A</b>-B 97.75 Zahn|arzt|helfe|rin-X
+Zahnarzthelferin X <b>A-</b>B 87.09375 Zahn|arzt|helfe|rin-X
+Zahnarzthelferin X A<i>.</i> 92.484375 Zahn|arzt|helfe|rin.
+Zahnarzthelferin X <b><i>A</i></b> B 87.09375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X <b>A</b><b> </b> 87.09375 Zahn|arzt|helfe|rin 
+Zahnarzthelferin X <i s>A</i> B 88.59375 Zahn|arzt|helfe|rin X
+Zahnarzthelferin X <i s>A</i> 88.59375 Zahn|arzt|helfe|rin
+Zahnarzthelferin X <span>A</span><span>A</span> 167.1875 Zahnarzt|helfe|rinZahn|arzthelferin
+Ofen Lebensversicherung A 69.375 Ofen
+Ofen Lebensversicherung A B 80.046875 Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung <b>A</b> 72.890625 Ofen
+Ofen Lebensversicherung <b>A</b> B 80.046875 Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung <b>A</b>B 119.140625 OfenLe|bens|versi|cherung
+Ofen Lebensversicherung A<b>B</b> 117.375 OfenLe|bens|versi|che|rung
+Ofen Lebensversicherung A<b> B</b> 85.34375 Ofen |Le|bens|ver|si|che|rung
+Ofen Lebensversicherung <b>A</b>. 81.78125 Ofen.
+Ofen Lebensversicherung <b>A.</b> 81.78125 Ofen.
+Ofen Lebensversicherung <b>A</b>, B 81.78125 Ofen, |Le|bens|versi|che|rung
+Ofen Lebensversicherung <b>A </b>B 80.046875 Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung B <b>A</b> B 80.046875 Le|bens|versi|che|rung |Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung B <b>A</b> 80.046875 Le|bens|versi|che|rung |Ofen
+Ofen Lebensversicherung <b>A</b><br> 72.890625 Ofen
+Ofen Lebensversicherung <b>A</b><img width=1> 72.890625 Ofen
+Ofen Lebensversicherung x<b>A</b> 88.890625 xOfen
+Ofen Lebensversicherung <b>A</b><i></i> 72.890625 Ofen
+Ofen Lebensversicherung <b>A</b>-B 83.546875 Ofen-|Le|bens|versi|che|rung
+Ofen Lebensversicherung <b>A-</b>B 83.546875 Ofen-|Le|bens|versi|che|rung
+Ofen Lebensversicherung A<i>.</i> 78.265625 Ofen.
+Ofen Lebensversicherung <b><i>A</i></b> B 80.046875 Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung <b>A</b><b> </b> 72.890625 Ofen 
+Ofen Lebensversicherung <i s>A</i> B 80.046875 Ofen |Le|bens|versi|che|rung
+Ofen Lebensversicherung <i s>A</i> 79.375 Ofen
+Ofen Lebensversicherung <span>A</span><span>A</span> 138.75 OfenOfen
+Le bensversicherung A 35.59375 Le
+Le bensversicherung A B 80.046875 Le |bens|versi|che|rung
+Le bensversicherung <b>A</b> 37.34375 Le
+Le bensversicherung <b>A</b> B 80.046875 Le |bens|versi|che|rung
+Le bensversicherung <b>A</b>B 117.390625 Lebens|versi|cherung
+Le bensversicherung A<b>B</b> 120.9375 Lebens|versi|che|rung
+Le bensversicherung A<b> B</b> 85.34375 Le |bens|ver|si|che|rung
+Le bensversicherung <b>A</b>. 46.234375 Le.
+Le bensversicherung <b>A.</b> 46.234375 Le.
+Le bensversicherung <b>A</b>, B 80.046875 Le, |bens|versi|che|rung
+Le bensversicherung <b>A </b>B 80.046875 Le |bens|versi|che|rung
+Le bensversicherung B <b>A</b> B 80.046875 bens|versi|che|rung |Le |bens|versi|che|rung
+Le bensversicherung B <b>A</b> 80.046875 bens|versi|che|rung |Le
+Le bensversicherung <b>A</b><br> 37.34375 Le
+Le bensversicherung <b>A</b><img width=1> 37.34375 Le
+Le bensversicherung x<b>A</b> 53.34375 xLe
+Le bensversicherung <b>A</b><i></i> 37.34375 Le
+Le bensversicherung <b>A</b>-B 80.046875 Le-|bens|versi|che|rung
+Le bensversicherung <b>A-</b>B 80.046875 Le-|bens|versi|che|rung
+Le bensversicherung A<i>.</i> 44.484375 Le.
+Le bensversicherung <b><i>A</i></b> B 80.046875 Le |bens|versi|che|rung
+Le bensversicherung <b>A</b><b> </b> 37.34375 Le 
+Le bensversicherung <i s>A</i> B 80.046875 Le |bens|versi|che|rung
+Le bensversicherung <i s>A</i> 45.59375 Le
+Le bensversicherung <span>A</span><span>A</span> 71.1875 LeLe
+Lebensver sicherung A 80.046875 Le|bens|ver
+Lebensver sicherung A B 80.046875 Le|bens|ver |si|che|rung
+Lebensver sicherung <b>A</b> 85.34375 Le|bens|ver
+Lebensver sicherung <b>A</b> B 85.34375 Le|bens|ver |siche|rung
+Lebensver sicherung <b>A</b>B 119.109375 Le|bens|versi|cherung
+Lebensver sicherung A<b>B</b> 117.390625 Lebens|versi|che|rung
+Lebensver sicherung A<b> B</b> 80.046875 Le|bens|ver |si|che|rung
+Lebensver sicherung <b>A</b>. 94.234375 Le|bens|ver.
+Lebensver sicherung <b>A.</b> 85.34375 Le|bens|ver.
+Lebensver sicherung <b>A</b>, B 94.234375 Le|bens|ver, |siche|rung
+Lebensver sicherung <b>A </b>B 85.34375 Le|bens|ver |siche|rung
+Lebensver sicherung B <b>A</b> B 85.34375 siche|rung |Le|bens|ver |siche|rung
+Lebensver sicherung B <b>A</b> 85.34375 siche|rung |Le|bens|ver
+Lebensver sicherung <b>A</b><br> 85.34375 Le|bens|ver
+Lebensver sicherung <b>A</b><img width=1> 85.34375 Le|bens|ver
+Lebensver sicherung x<b>A</b> 85.34375 xLe|bens|ver
+Lebensver sicherung <b>A</b><i></i> 85.34375 Le|bens|ver
+Lebensver sicherung <b>A</b>-B 96 Le|bens|ver-|siche|rung
+Lebensver sicherung <b>A-</b>B 85.34375 Le|bens|ver-|siche|rung
+Lebensver sicherung A<i>.</i> 88.9375 Le|bens|ver.
+Lebensver sicherung <b><i>A</i></b> B 85.34375 Le|bens|ver |siche|rung
+Lebensver sicherung <b>A</b><b> </b> 85.34375 Le|bens|ver 
+Lebensver sicherung <i s>A</i> B 85.046875 Le|bens|ver |si|che|rung
+Lebensver sicherung <i s>A</i> 85.046875 Le|bens|ver
+Lebensver sicherung <span>A</span><span>A</span> 126.296875 Lebens|verLe|bensver
+Lebens versicherung A 69.390625 Le|bens
+Lebens versicherung A B 69.390625 Le|bens |ver|si|che|rung
+Lebens versicherung <b>A</b> 74.6875 Le|bens
+Lebens versicherung <b>A</b> B 74.6875 Le|bens |ver|si|che|rung
+Lebens versicherung <b>A</b>B 129.796875 Le|bensver|siche|rung
+Lebens versicherung A<b>B</b> 128.09375 Le|bensver|siche|rung
+Lebens versicherung A<b> B</b> 71.09375 Le|bens |ver|si|che|rung
+Lebens versicherung <b>A</b>. 83.578125 Le|bens.
+Lebens versicherung <b>A.</b> 83.578125 Le|bens.
+Lebens versicherung <b>A</b>, B 83.578125 Le|bens, |versi|che|rung
+Lebens versicherung <b>A </b>B 74.6875 Le|bens |ver|si|che|rung
+Lebens versicherung B <b>A</b> B 74.6875 ver|si|che|rung |Le|bens |ver|si|che|rung
+Lebens versicherung B <b>A</b> 74.6875 ver|si|che|rung |Le|bens
+Lebens versicherung <b>A</b><br> 74.6875 Le|bens
+Lebens versicherung <b>A</b><img width=1> 74.6875 Le|bens
+Lebens versicherung x<b>A</b> 74.6875 xLe|bens
+Lebens versicherung <b>A</b><i></i> 74.6875 Le|bens
+Lebens versicherung <b>A</b>-B 85.34375 Le|bens-|versi|che|rung
+Lebens versicherung <b>A-</b>B 85.34375 Le|bens-|versi|che|rung
+Lebens versicherung A<i>.</i> 78.28125 Le|bens.
+Lebens versicherung <b><i>A</i></b> B 74.6875 Le|bens |ver|si|che|rung
+Lebens versicherung <b>A</b><b> </b> 74.6875 Le|bens 
+Lebens versicherung <i s>A</i> B 74.390625 Le|bens |ver|si|che|rung
+Lebens versicherung <i s>A</i> 74.390625 Le|bens
+Lebens versicherung <span>A</span><span>A</span> 115.640625 Le|bensLe|bens
+w Main 69.359375
+w stream 97.796875
+w - 10.65625
+w Zu 37.34375
+w cker 60.453125
+w bä 35.59375
+w Zahn 72.9375
+w arzt 53.34375
+w helfe 69.390625
+w rin 35.5625
+w Le 35.59375
+w bens 69.390625
+w ver 44.453125
+w si 23.109375
+w che 51.59375
+w rung 64.046875
+w im 33.765625
+w und 53.390625
+w X 21.34375
+w Ofen 69.375
+w . 8.890625
+w , 8.890625

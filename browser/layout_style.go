@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/hyphenate"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
 	"github.com/adrianliechti/scout/paint"
@@ -677,9 +678,7 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if v := get("font-variant-emoji"); v != "normal" {
 		st.EmojiVariant = layout.ParseEmojiVariant(v)
 	}
-	if lang, ok := c.selLanguage(n); ok {
-		st.Lang = lang
-	}
+	st.Lang = cssLocale(get("-webkit-locale"))
 	if v := get("word-spacing"); v != "normal" {
 		st.WordSpacing = s.px(es, v, fs)
 	}
@@ -716,7 +715,20 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	case "anywhere":
 		st.LineBreak = layout.LineBreakAnywhere
 	}
-	st.NoHyphens = get("hyphens") == "none"
+	switch get("text-wrap-style") {
+	case "balance":
+		st.TextWrap = layout.TextWrapBalance
+	case "pretty":
+		st.TextWrap = layout.TextWrapPretty
+	}
+	switch get("hyphens") {
+	case "none":
+		st.NoHyphens = true
+	case "auto":
+		if st.Hyphens = hyphenate.For(st.Lang); st.Hyphens != nil {
+			st.HyphenLimits = cssHyphenLimits(get("hyphenate-limit-chars"))
+		}
+	}
 	if hc := get("hyphenate-character"); strings.HasPrefix(hc, `"`) {
 		if v := cssTrimWS(cssParseComponents(hc)); len(v) == 1 && v[0].isToken(tkString) {
 			st.HyphenatorSet, st.Hyphenator = true, v[0].tok.value
@@ -786,10 +798,8 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 			st.UnderlineRight = true
 		case strings.Contains(tup, "left"):
 		default:
-			if lang, ok := s.c.selLanguage(n); ok {
-				lang = strings.ToLower(lang)
-				st.UnderlineRight = lang == "ja" || lang == "ko" || strings.HasPrefix(lang, "ja-") || strings.HasPrefix(lang, "ko-")
-			}
+			lang := strings.ToLower(st.Lang)
+			st.UnderlineRight = lang == "ja" || lang == "ko" || strings.HasPrefix(lang, "ja-") || strings.HasPrefix(lang, "ko-")
 		}
 	}
 	if ems := get("text-emphasis-style"); ems != "none" && ems != "" {
@@ -3161,4 +3171,26 @@ func textAlign(v string) layout.TextAlign {
 		return layout.TextAlignEnd
 	}
 	return layout.TextAlignStart
+}
+
+// cssHyphenLimits returns the limits of a computed hyphenate-limit-chars:
+// the characters of a word, before and after its hyphen; the last is that
+// before it when left out.
+func cssHyphenLimits(v string) hyphenate.Limits {
+	l := hyphenate.Default
+	if v == "auto" {
+		return l
+	}
+	parts := strings.Fields(v)
+	for i, to := range []*uint8{&l.Word, &l.Before, &l.After} {
+		if i == 2 && len(parts) == 2 {
+			i = 1
+		}
+		if i < len(parts) {
+			if n, err := strconv.Atoi(parts[i]); err == nil && n >= 0 {
+				*to = uint8(min(n, 255))
+			}
+		}
+	}
+	return l
 }

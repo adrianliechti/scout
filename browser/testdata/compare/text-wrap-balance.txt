@@ -1,0 +1,246 @@
+ ; 150 ; the quick ; 1 ; 150
+ ; 200 ; the quick ; 1 ; 200
+ ; 260 ; the quick ; 1 ; 260
+ ; 330 ; the quick ; 1 ; 330
+ ; 400 ; the quick ; 1 ; 400
+ ; 500 ; the quick ; 1 ; 500
+ ; 640 ; the quick ; 1 ; 640
+ ; 800 ; the quick ; 1 ; 800
+ ; 150 ; the quick| brown ; 2 ; 150
+ ; 200 ; the quick| brown ; 2 ; 200
+ ; 260 ; the quick brown ; 1 ; 260
+ ; 330 ; the quick brown ; 1 ; 330
+ ; 400 ; the quick brown ; 1 ; 400
+ ; 500 ; the quick brown ; 1 ; 500
+ ; 640 ; the quick brown ; 1 ; 640
+ ; 800 ; the quick brown ; 1 ; 800
+ ; 150 ; the quick| brown| fox jumps ; 3 ; 150
+ ; 200 ; the quick| brown| fox jumps ; 3 ; 200
+ ; 260 ; the quick brown| fox jumps ; 2 ; 260
+ ; 330 ; the quick brown| fox jumps ; 2 ; 330
+ ; 400 ; the quick brown fox jumps ; 1 ; 400
+ ; 500 ; the quick brown fox jumps ; 1 ; 500
+ ; 640 ; the quick brown fox jumps ; 1 ; 640
+ ; 800 ; the quick brown fox jumps ; 1 ; 800
+ ; 150 ; the quick| brown| fox jumps| over| the lazy ; 5 ; 150
+ ; 200 ; the quick| brown fox| jumps over| the lazy ; 4 ; 200
+ ; 260 ; the quick brown| fox jumps| over the lazy ; 3 ; 260
+ ; 330 ; the quick brown fox| jumps over the lazy ; 2 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the lazy ; 2 ; 500
+ ; 640 ; the quick brown fox jumps over the lazy ; 1 ; 640
+ ; 800 ; the quick brown fox jumps over the lazy ; 1 ; 800
+ ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+ ; 200 ; the quick| brown fox| jumps over| the lazy| dog and| then goes ; 6 ; 200
+ ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+ ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 400
+ ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+ ; 640 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 640
+ ; 800 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 800
+ ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes back| home| again to ; 9 ; 150
+ ; 200 ; the quick| brown fox| jumps over| the lazy dog| and then| goes back| home again| to ; 8 ; 200
+ ; 260 ; the quick brown| fox jumps over| the lazy dog and| then goes back| home again to ; 5 ; 260
+ ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes| back home again to ; 4 ; 330
+ ; 400 ; the quick brown fox jumps| over the lazy dog and then| goes back home again to ; 3 ; 400
+ ; 500 ; the quick brown fox jumps| over the lazy dog and then| goes back home again to ; 3 ; 500
+ ; 640 ; the quick brown fox jumps over the lazy| dog and then goes back home again to ; 2 ; 640
+ ; 800 ; the quick brown fox jumps over the lazy| dog and then goes back home again to ; 2 ; 800
+ ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes back| home| again to| sleep until| morning| comes| with rain ; 13 ; 150
+ ; 200 ; the quick| brown fox| jumps over| the lazy dog| and then| goes back| home again| to sleep until| morning| comes with| rain ; 11 ; 200
+ ; 260 ; the quick brown| fox jumps over| the lazy dog and| then goes back| home again to| sleep until| morning comes| with rain ; 8 ; 260
+ ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes| back home again to| sleep until morning| comes with rain ; 6 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog| and then goes back| home again to sleep until| morning comes with rain ; 5 ; 400
+ ; 500 ; the quick brown fox jumps over| the lazy dog and then goes| back home again to sleep| until morning comes with rain ; 4 ; 500
+ ; 640 ; the quick brown fox jumps over the lazy| dog and then goes back home again| to sleep until morning comes with rain ; 3 ; 640
+ ; 800 ; the quick brown fox jumps over the lazy| dog and then goes back home again| to sleep until morning comes with rain ; 3 ; 800
+text-align:center ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+text-align:center ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+text-align:center ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+text-align:center ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+text-align:right ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+text-align:right ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+text-align:right ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+text-align:right ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+text-align:justify ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+text-align:justify ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+text-align:justify ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+text-align:justify ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+direction:rtl ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+direction:rtl ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+direction:rtl ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+direction:rtl ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+text-indent:80px ; 150 ; the| quick| brown fox| jumps| over the| lazy dog| and then| goes ; 8 ; 150
+text-indent:80px ; 260 ; the quick| brown fox jumps| over the lazy dog| and then goes ; 4 ; 260
+text-indent:80px ; 330 ; the quick brown| fox jumps over the lazy| dog and then goes ; 3 ; 330
+text-indent:80px ; 500 ; the quick brown fox jumps| over the lazy dog and then goes ; 2 ; 500
+text-indent:-40px;padding-left:40px ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 190
+text-indent:-40px;padding-left:40px ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 300
+text-indent:-40px;padding-left:40px ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 370
+text-indent:-40px;padding-left:40px ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 540
+letter-spacing:2px ; 150 ; the quick| brown| fox| jumps| over the| lazy dog| and then| goes ; 8 ; 150
+letter-spacing:2px ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+letter-spacing:2px ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+letter-spacing:2px ; 500 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 500
+word-spacing:10px ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+word-spacing:10px ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+word-spacing:10px ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+word-spacing:10px ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 2 ; 150
+-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 260 ; the quick brown| fox jumps over| the lazy dog and| then goes ; 2 ; 260
+-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 2 ; 330
+-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+-webkit-line-clamp:3;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 150 ; the quick| brown| fox jumps| over the| lazy dog| and then| goes ; 3 ; 150
+-webkit-line-clamp:3;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 260 ; the quick brown| fox jumps over| the lazy dog and| then goes ; 3 ; 260
+-webkit-line-clamp:3;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+-webkit-line-clamp:3;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+white-space:pre-wrap ; 150 ; the quick |brown fox |jumps |over the |lazy dog |and then |goes ; 7 ; 150
+white-space:pre-wrap ; 260 ; the quick brown |fox jumps over |the lazy dog |and then goes ; 4 ; 260
+white-space:pre-wrap ; 330 ; the quick brown fox |jumps over the lazy |dog and then goes ; 3 ; 330
+white-space:pre-wrap ; 500 ; the quick brown fox jumps over |the lazy dog and then goes ; 2 ; 500
+white-space:pre-line ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+white-space:pre-line ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+white-space:pre-line ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+white-space:pre-line ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+white-space:nowrap;text-wrap:balance ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+white-space:nowrap;text-wrap:balance ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+white-space:nowrap;text-wrap:balance ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+white-space:nowrap;text-wrap:balance ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+overflow-wrap:anywhere ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+overflow-wrap:anywhere ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+overflow-wrap:anywhere ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+overflow-wrap:anywhere ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+hyphens:auto ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+hyphens:auto ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+hyphens:auto ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+hyphens:auto ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+display:inline-block ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+display:inline-block ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+display:inline-block ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+display:inline-block ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+max-height:80px ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 2 ; 150
+max-height:80px ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 2 ; 260
+max-height:80px ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 2 ; 330
+max-height:80px ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+text-wrap-style:balance;text-wrap-mode:wrap ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+text-wrap-style:balance;text-wrap-mode:wrap ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+text-wrap-style:balance;text-wrap-mode:wrap ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+text-wrap-style:balance;text-wrap-mode:wrap ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+text-wrap:wrap balance ; 150 ; the quick| brown fox| jumps| over the| lazy dog| and then| goes ; 7 ; 150
+text-wrap:wrap balance ; 260 ; the quick brown| fox jumps over| the lazy dog| and then goes ; 4 ; 260
+text-wrap:wrap balance ; 330 ; the quick brown fox| jumps over the lazy| dog and then goes ; 3 ; 330
+text-wrap:wrap balance ; 500 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 500
+columns:2 ; 150 ; the| quick| brown| fox| jumps| over the| lazy| dog| and| then| goes ; 6 ; 160
+columns:2 ; 260 ; the| quick| brown| fox| jumps| over the lazy| dog| and| then| goes ; 6 ; 260
+columns:2 ; 330 ; the quick| brown fox| jumps| over the lazy dog| and then| goes ; 4 ; 330
+columns:2 ; 500 ; the quick brown| fox jumps over the lazy dog| and then goes ; 2 ; 500
+ ; 150 ; the quick |brown fox| jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick |brown fox jumps| over the lazy dog ; 3 ; 260
+ ; 330 ; the quick |brown fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick |brown fox jumps over the| lazy dog ; 3 ; 400
+ ; 500 ; the quick |brown fox jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown| fox jumps| over ; 4 ; 150
+ ; 260 ; the quick brown| fox jumps over ; 2 ; 260
+ ; 330 ; the quick brown| fox jumps over ; 2 ; 330
+ ; 400 ; the quick brown| fox jumps over ; 2 ; 400
+ ; 500 ; the quick brown fox jumps over ; 1 ; 500
+ ; 150 ; the quick| brown fox| jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick brown |fox jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown |fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick | brown| fox jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick | brown fox jumps| over the lazy dog ; 3 ; 260
+ ; 330 ; the quick | brown fox jumps| over the lazy dog ; 3 ; 330
+ ; 400 ; the quick  brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick  brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick | brown| fox jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick | brown fox jumps| over the lazy dog ; 3 ; 260
+ ; 330 ; the quick | brown fox jumps| over the lazy dog ; 3 ; 330
+ ; 400 ; the quick  brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick  brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the| quick| brown| fox jumps| over the| lazy dog ; 6 ; 150
+ ; 260 ; the quick| brown fox| jumps over| the lazy dog ; 4 ; 260
+ ; 330 ; the quick brown| fox jumps| over the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown |fox| jumps| over the| lazy dog ; 6 ; 150
+ ; 260 ; the quick brown |fox jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown fox| jumps over the lazy| dog ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox jumps over| the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown| fox xjumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick brown| fox xjumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown| fox xjumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox |xjumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox |xjumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown| fox	jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick brown| fox	jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown| fox	jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox|	jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox|	jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown| fox jumps| over the­|lazy dog ; 5 ; 150
+ ; 260 ; the quick brown| fox jumps over| the­lazy dog ; 3 ; 260
+ ; 330 ; the quick brown fox| jumps over the­lazy dog ; 2 ; 330
+ ; 400 ; the quick brown fox| jumps over the­lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the­lazy dog ; 2 ; 500
+ ; 150 ; the quick |brown| fox jumps| over the| lazy dog ; 5 ; 150
+ ; 260 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick |brown fox jumps| over the| lazy dog ; 4 ; 233
+ ; 260 ; the quick |brown fox jumps| over the lazy dog ; 3 ; 260
+ ; 330 ; the quick |brown fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox jumps| over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox jumps over| the lazy dog ; 2 ; 500
+ ; 150 ; the quick |brown| fox jumps| over the| lazy dog| and then ; 6 ; 150
+ ; 260 ; the quick |brown fox jumps| over the lazy dog| and then ; 4 ; 260
+ ; 330 ; the quick |brown fox jumps| over the lazy dog| and then ; 4 ; 330
+ ; 400 ; the quick |brown fox jumps| over the lazy dog| and then ; 4 ; 400
+ ; 500 ; the quick |brown fox jumps over the lazy dog| and then ; 3 ; 500
+ ; 150 ; 日本語の|文章を均|等に折り|返すテス|トです。 ; 5 ; 150
+ ; 260 ; 日本語の文章を|均等に折り返す|テストです。 ; 3 ; 260
+ ; 330 ; 日本語の文章を均等に|折り返すテストです。 ; 2 ; 330
+ ; 400 ; 日本語の文章を均等に|折り返すテストです。 ; 2 ; 400
+ ; 500 ; 日本語の文章を均等に|折り返すテストです。 ; 2 ; 500
+ ; 150 ; supercalifragilistic| is a word ; 2 ; 253
+ ; 260 ; supercalifragilistic| is a word ; 2 ; 260
+ ; 330 ; supercalifragilistic| is a word ; 2 ; 330
+ ; 400 ; supercalifragilistic is a word ; 1 ; 400
+ ; 500 ; supercalifragilistic is a word ; 1 ; 500
+ ; 150 ; the quick |brownx| fox jumps| over the| lazy dog ; 5.2 ; 150
+ ; 260 ; the quick brownx| fox jumps over| the lazy dog ; 3.05 ; 260
+ ; 330 ; the quick brownx| fox jumps over| the lazy dog ; 3.05 ; 330
+ ; 400 ; the quick brownx| fox| jumps over the lazy dog ; 2.05 ; 400
+ ; 500 ; the quick brownx| fox| jumps over the lazy dog ; 2.05 ; 500
+ ; 150 ; the quick |brown| fox jumps| over the| lazy dog ; 5.225 ; 163
+ ; 260 ; the quick |brown| fox jumps over| the lazy dog ; 4.225 ; 260
+ ; 330 ; the quick brown| fox jumps over| the lazy dog ; 3.225 ; 330
+ ; 400 ; the quick brown| fox| jumps over the lazy dog ; 2.225 ; 400
+ ; 500 ; the quick brown| fox| jumps over the lazy dog ; 2.225 ; 500
+ ; 150 ; the quick| brown| fox| jumps| over the| lazy dog ; 6 ; 150
+ ; 260 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox| jumps over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox| jumps over the lazy dog ; 2 ; 500
+ ; 150 ; the quick| brown| fox jumps| over| the lazy| dog ; 6 ; 150
+ ; 260 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 260
+ ; 330 ; the quick brown| fox jumps over| the lazy dog ; 3 ; 330
+ ; 400 ; the quick brown fox jumps| over the lazy dog ; 2 ; 400
+ ; 500 ; the quick brown fox jumps| over the lazy dog ; 2 ; 500
+ ; 150 ;    the quick| brown| fox jumps| over the| lazy dog    ; 5 ; 150
+ ; 260 ;    the quick brown| fox jumps over| the lazy dog    ; 3 ; 260
+ ; 330 ;    the quick brown| fox jumps over| the lazy dog    ; 3 ; 330
+ ; 400 ;    the quick brown fox| jumps over the lazy dog    ; 2 ; 400
+ ; 500 ;    the quick brown fox| jumps over the lazy dog    ; 2 ; 500
+ ; 150 ; a b c d e| f g h i j k| l m n o p| q r s t u| v w x y z ; 5 ; 150
+ ; 260 ; a b c d e f g h| i j k l m n o p q| r s t u v w x y z ; 3 ; 260
+ ; 330 ; a b c d e f g h i j k l m| n o p q r s t u v w x y z ; 2 ; 330
+ ; 400 ; a b c d e f g h i j k l m| n o p q r s t u v w x y z ; 2 ; 400
+ ; 500 ; a b c d e f g h i j k l m| n o p q r s t u v w x y z ; 2 ; 500
+float:left;width:auto ; 0 ; the quick brown fox jumps over| the lazy dog and then goes ; 2 ; 600
+beside float ; the quick brown| fox jumps over the| lazy dog and then goes
+beside float ; the quick brown fox| jumps over the lazy| dog and then goes
+inherited ; the quick brown fox jumps over| the lazy dog and then goes|the quick brown fox jumps over| the lazy dog and then goes
+sizes ; the quick brown fox| jumps over the lazy| dog and then goes|the| quick| brown| fox| jumps| over| the| lazy| dog| and| then| goes|the quick brown fox jumps over| the lazy dog and then goes400,87,500
