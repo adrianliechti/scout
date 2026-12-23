@@ -526,6 +526,23 @@ func (o *Object) Elements() ([]Value, error) {
 	return out, nil
 }
 
+// AppendNumbers appends the elements of an array of nothing but numbers to
+// dst; ok is false for anything else.
+func (o *Object) AppendNumbers(dst []float64) (_ []float64, ok bool) {
+	if o.class != classArray || o.flags&objFastArray == 0 {
+		return dst, false
+	}
+	n := len(dst)
+	dst = slices.Grow(dst, len(o.arr))
+	for _, v := range o.arr {
+		if v.k != KindNumber {
+			return dst[:n], false
+		}
+		dst = append(dst, v.n)
+	}
+	return dst, true
+}
+
 // SetEnumerable sets the enumerable attribute of each own property of o
 // to what want returns for it, given its key (a symbol as "@" and its
 // description), its current attribute and, for a data property already

@@ -313,6 +313,7 @@ type docState struct {
 	framesCheckQueued              bool                      // a check of the child frames' viewports is queued
 	ly                             *lyState                  // layout inputs and caches (layout.go)
 	cvColors                       map[cvColorKey][4]float64 // parsed canvas colors (canvas2d.go)
+	cvKeys                         *cvKeys
 	webfonts                       *webFonts                 // web fonts (fonts.go)
 	cvFonts                        map[cvFontKey]*cvFontSpec // parsed canvas fonts (canvas_text.go)
 	cvResolved                     map[string]*cvTextFont    // canvas fonts resolved to faces (canvas_text.go)

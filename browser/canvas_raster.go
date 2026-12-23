@@ -6,7 +6,6 @@ package browser
 // fill rules.
 
 import (
-	"encoding/binary"
 	"image"
 	"math"
 	"slices"
@@ -80,7 +79,7 @@ type cvSub struct {
 	closed bool
 }
 
-// Path commands as canvas.js encodes them in a Float64Array.
+// Path commands as canvas.js encodes them in an array of numbers.
 const (
 	cvMove  = 0 // x y
 	cvLine  = 1 // x y
@@ -88,10 +87,10 @@ const (
 	cvClose = 3
 )
 
-// parseCvPath decodes the commands in the bytes of a Float64Array.
-func parseCvPath(b []byte) []cvSub {
-	n := len(b) / 8
-	f := func(i int) float64 { return math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])) }
+// parseCvPath decodes the commands.
+func parseCvPath(d []float64) []cvSub {
+	n := len(d)
+	f := func(i int) float64 { return d[i] }
 	var subs []cvSub
 	cur := -1
 	for i := 0; i < n; {

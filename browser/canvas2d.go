@@ -228,6 +228,9 @@ func jsNums(v js.Value) []float64 {
 	if !ok {
 		return nil
 	}
+	if nums, ok := o.AppendNumbers(nil); ok {
+		return nums
+	}
 	n := int(toInt(jsGet(o, "length")))
 	if n < 0 || n > 1<<20 {
 		return nil
@@ -262,6 +265,35 @@ var cvOps = map[string]int{
 // the source is transparent (so everywhere within the clipping region).
 func cvUnbounded(op int) bool { return op == 1 || op == 2 || op == 5 || op == 7 || op == 9 || op == 26 }
 
+// cvKeys are the names in a state object that cvReadState reads.
+type cvKeys struct {
+	matrix, globalAlpha, globalCompositeOperation, shadowOffsetX, shadowOffsetY, shadowBlur, shadowColor, clip, imageSmoothingEnabled, lineWidth, lineCap, lineJoin, miterLimit, lineDash, lineDashOffset js.Atom
+}
+
+func (c *Context) cvStateKeys() *cvKeys {
+	if c.cvKeys == nil {
+		a := c.rt.Atom
+		c.cvKeys = &cvKeys{
+			matrix:                   a("matrix"),
+			globalAlpha:              a("globalAlpha"),
+			globalCompositeOperation: a("globalCompositeOperation"),
+			shadowOffsetX:            a("shadowOffsetX"),
+			shadowOffsetY:            a("shadowOffsetY"),
+			shadowBlur:               a("shadowBlur"),
+			shadowColor:              a("shadowColor"),
+			clip:                     a("clip"),
+			imageSmoothingEnabled:    a("imageSmoothingEnabled"),
+			lineWidth:                a("lineWidth"),
+			lineCap:                  a("lineCap"),
+			lineJoin:                 a("lineJoin"),
+			miterLimit:               a("miterLimit"),
+			lineDash:                 a("lineDash"),
+			lineDashOffset:           a("lineDashOffset"),
+		}
+	}
+	return c.cvKeys
+}
+
 func (c *Context) cvReadState(v js.Value, s *cvSurface) cvState {
 	st := cvState{m: identity6, alpha: 1, smoothing: true, stroke: cvStrokeStyle{width: 1, cap: "butt", join: "miter", miterLimit: 10}}
 	if s != nil {
@@ -271,24 +303,26 @@ func (c *Context) cvReadState(v js.Value, s *cvSurface) cvState {
 	if !ok {
 		return st
 	}
-	st.m = jsMat(jsGet(o, "matrix"))
-	st.alpha = toNum(jsGet(o, "globalAlpha"))
-	st.op = cvOps[toStr(jsGet(o, "globalCompositeOperation"))]
-	st.shadowX = toNum(jsGet(o, "shadowOffsetX"))
-	st.shadowY = toNum(jsGet(o, "shadowOffsetY"))
-	st.shadowBlur = toNum(jsGet(o, "shadowBlur"))
-	if col, ok := c.cvColor(toStr(jsGet(o, "shadowColor")), &st); ok {
+	k := c.cvStateKeys()
+	get := func(key js.Atom) js.Value { return must(o.GetAtom(key)) }
+	st.m = jsMat(get(k.matrix))
+	st.alpha = toNum(get(k.globalAlpha))
+	st.op = cvOps[toStr(get(k.globalCompositeOperation))]
+	st.shadowX = toNum(get(k.shadowOffsetX))
+	st.shadowY = toNum(get(k.shadowOffsetY))
+	st.shadowBlur = toNum(get(k.shadowBlur))
+	if col, ok := c.cvColor(toStr(get(k.shadowColor)), &st); ok {
 		st.shadow = col
 	}
-	st.clip, _ = cvHost(jsGet(o, "clip")).(*cvClip)
-	st.smoothing = jsGet(o, "imageSmoothingEnabled").Truthy()
+	st.clip, _ = cvHost(get(k.clip)).(*cvClip)
+	st.smoothing = get(k.imageSmoothingEnabled).Truthy()
 	st.stroke = cvStrokeStyle{
-		width:      toNum(jsGet(o, "lineWidth")),
-		cap:        toStr(jsGet(o, "lineCap")),
-		join:       toStr(jsGet(o, "lineJoin")),
-		miterLimit: toNum(jsGet(o, "miterLimit")),
-		dash:       jsNums(jsGet(o, "lineDash")),
-		dashOffset: toNum(jsGet(o, "lineDashOffset")),
+		width:      toNum(get(k.lineWidth)),
+		cap:        toStr(get(k.lineCap)),
+		join:       toStr(get(k.lineJoin)),
+		miterLimit: toNum(get(k.miterLimit)),
+		dash:       jsNums(get(k.lineDash)),
+		dashOffset: toNum(get(k.lineDashOffset)),
 	}
 	return st
 }
@@ -1370,7 +1404,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 			return js.Undefined
 		}
 		st := c.cvReadState(call.Arg(4), s)
-		polys := devicePolys(parseCvPath(bytesOf(call.Arg(1))), jsMat(call.Arg(2)))
+		polys := devicePolys(parseCvPath(jsNums(call.Arg(1))), jsMat(call.Arg(2)))
 		s.fillPolys(polys, call.Bool(3), c.cvReadPaint(call.Arg(5), &st), &st)
 		return js.Undefined
 	})
@@ -1381,7 +1415,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 			return js.Undefined
 		}
 		st := c.cvReadState(call.Arg(3), s)
-		polys := strokePolys(parseCvPath(bytesOf(call.Arg(1))), jsMat(call.Arg(2)), &st)
+		polys := strokePolys(parseCvPath(jsNums(call.Arg(1))), jsMat(call.Arg(2)), &st)
 		s.fillPolys(polys, false, c.cvReadPaint(call.Arg(4), &st), &st)
 		return js.Undefined
 	})
@@ -1447,7 +1481,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 			old = nil
 		}
 		nc := &cvClip{w: s.w, h: s.h, a: make([]float32, s.w*s.h)}
-		polys := devicePolys(parseCvPath(bytesOf(call.Arg(1))), jsMat(call.Arg(2)))
+		polys := devicePolys(parseCvPath(jsNums(call.Arg(1))), jsMat(call.Arg(2)))
 		r := polysBounds(polys).Intersect(s.bounds())
 		if !r.Empty() {
 			cov := rasterize(polys, call.Bool(3), r)
@@ -1564,13 +1598,13 @@ func (c *Context) installCanvas2D(n *js.Object) {
 	})
 	// cvPointInPath(path, pathToDevice, x, y, evenOdd)
 	def("cvPointInPath", func(call *js.Call) js.Value {
-		polys := devicePolys(parseCvPath(bytesOf(call.Arg(0))), jsMat(call.Arg(1)))
+		polys := devicePolys(parseCvPath(jsNums(call.Arg(0))), jsMat(call.Arg(1)))
 		return js.Bool(windingAt(polys, vec{call.Float(2), call.Float(3)}, call.Bool(4)))
 	})
 	// cvPointInStroke(path, pathToDevice, x, y, state)
 	def("cvPointInStroke", func(call *js.Call) js.Value {
 		st := c.cvReadState(call.Arg(4), nil)
-		polys := strokePolys(parseCvPath(bytesOf(call.Arg(0))), jsMat(call.Arg(1)), &st)
+		polys := strokePolys(parseCvPath(jsNums(call.Arg(0))), jsMat(call.Arg(1)), &st)
 		return js.Bool(windingAt(polys, vec{call.Float(2), call.Float(3)}, false))
 	})
 	// cvEncode(source, type, quality, dataURL): the encoded image (PNG unless
