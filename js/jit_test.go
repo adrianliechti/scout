@@ -1,6 +1,7 @@
 package js
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"math/rand/v2"
@@ -321,4 +322,32 @@ func (p *programmer) expr(n int) string {
 		return "(" + p.expr(n-1) + p.pick(" == null", " === null", " != undefined", " === undefined", " === 's'", " === true", " == 0", " === 1") + ")"
 	}
 	return p.binary(p.expr(n-1), p.expr(n-1))
+}
+
+// Loops end when they are interrupted, whatever they do.
+func TestInterruptCompiled(t *testing.T) {
+	calls, loops := jitCalls, jitLoops
+	defer func() { jitCalls, jitLoops = calls, loops }()
+	jitCalls, jitLoops = 1, 0
+	for _, body := range []string{
+		"", "Date.now()", "Math.sin(1)", "Math.floor(1.5)", "f(1)", "f.call(null, 1)", "f.apply(null, [1])", "new F()", "new Date(0)",
+		"o.x = o.x + 1", "o.g", "o['x' + 1]", "'abc'.charCodeAt(1)", "a.push(1); a.length = 0", "[1, 2].map(f)", "f(...a)", "String(1)",
+		"try { throw 1 } catch (e) {}", "for (const k of a) f(k)", "(() => { while (true) Date.now() })()", "[0].map(() => { for (;;) f(1) })",
+	} {
+		r := New()
+		time.AfterFunc(20*time.Millisecond, func() { r.Interrupt("stop") })
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.RunScript("loop.js", `const a = [], o = { x: 1, get g() { return 1 } }; function f(x) { return x } function F() {} while (true) { `+body+` }`)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if _, ok := errors.AsType[*InterruptedError](err); !ok {
+				t.Errorf("%q: %v", body, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("a loop of %q was not interrupted", body)
+		}
+	}
 }

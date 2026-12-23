@@ -105,6 +105,9 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 // been compiled.
 func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	r.jit.fuel = jitFuel
+	if r.interrupted.Load() { // (a loop that calls would not get to exitFuel)
+		r.checkInterrupt()
+	}
 	base := fr.sp - int(in.a) - 2
 	fn := fr.stack[base+1]
 	if fn.k != KindObject || fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
@@ -150,9 +153,6 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	}
 	if c.realm != r.realm || c.code.isGen || c.code.isAsync {
 		return false
-	}
-	if r.interrupted.Load() {
-		r.checkInterrupt()
 	}
 	if !c.code.strict && !c.code.isArrow && this.k != KindObject {
 		if this.IsNullish() {
