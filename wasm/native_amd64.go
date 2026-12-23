@@ -48,8 +48,9 @@ func memAt(index uint8) xop            { return xmi(r14, index, 0, 0) }
 func fieldOf(r uint8, off uintptr) xop { return xm(r, int32(off)) }
 
 // genStubs makes the code that all compiled code shares: entry runs a
-// function (tsTarget), exit leaves for the host and resume goes back.
-func genStubs() (code []byte, entry, resume, exit, entryRet int) {
+// function (tsTarget), exit leaves for the host and resume goes back; direct
+// is for calls by other machine code (Direct).
+func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	var a x86
 	entry = a.pos()
 	a.movTo(true, tsWord(tsGoSP), rsp)
@@ -84,7 +85,29 @@ func genStubs() (code []byte, entry, resume, exit, entryRet int) {
 	a.mov(true, r13, ctxWord(ctxMem))
 	a.mov(true, r14, xm(r13, 0))
 	a.ret()
-	return a.b, entry, resume, exit, entryRet
+
+	direct = a.pos()
+	keep := [...]uint8{rbx, rbp, r12, r13, r14, r15}
+	for _, r := range keep {
+		a.push(r)
+	}
+	a.mov(true, r12, xm(rax, 0))
+	a.mov(true, rcx, xm(rax, 8))
+	a.movTo(true, tsWord(tsCtx), rcx)
+	a.mov(true, rcx, xm(rax, 16))
+	a.movTo(true, tsWord(tsTarget), rcx)
+	a.mov(true, rcx, tsWord(tsTop))
+	a.movTo(true, tsWord(tsFP), rcx)
+	a.mov(true, rcx, tsWord(tsSP))
+	a.movTo(true, tsWord(tsRunSP), rcx)
+	a.raw(0xe8, 0, 0, 0, 0)
+	a.bind(a.pos()-4, entry)
+	a.mov(true, rax, tsWord(tsExit))
+	for i := range keep {
+		a.pop(keep[len(keep)-1-i])
+	}
+	a.ret()
+	return a.b, entry, resume, exit, entryRet, direct
 }
 
 // The constants of the code, at the end of a module's code.

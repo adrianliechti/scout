@@ -35,9 +35,10 @@ type nativeFunc struct {
 	hctor Func   // [[Construct]]
 	hcls  *Class // class constructed by hctor
 	// frame says whether V8 shows the builtin's frame in stack traces
-	frame nativeFrame
-	comb  *combElem // a Promise.all element function
-	intr  intrinsic // which one the compiler knows it as
+	frame   nativeFrame
+	comb    *combElem    // a Promise.all element function
+	intr    intrinsic    // which one the compiler knows it as
+	machine *machineFunc // what compiled code calls instead (SetMachineCode)
 }
 
 // nativeFrame says when a builtin's frame appears in stack traces.

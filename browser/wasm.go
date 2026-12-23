@@ -3,8 +3,10 @@ package browser
 import (
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/wasm"
@@ -444,30 +446,80 @@ func (c *Context) wasmFunction(f *wasm.Func, index int) js.Value {
 		index = max(f.Index(), 0)
 	}
 	ft := f.Type()
-	v := newFnN(c.realm(), strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
-		var buf [8]uint64
+	re := c.realm()
+	// (no newFn: nothing below throws but by its error)
+	done := func(call *js.Call, res []uint64, err error) (js.Value, error) {
+		c.wasmRefreshBuffers()
+		v := js.Undefined
+		if err == nil {
+			v, err = c.wasmReturn(ft.Results, res)
+		}
+		if err != nil {
+			return js.Undefined, c.wasmJSErr(err)
+		}
+		if o := v.Object(); o != nil {
+			v = mapWindow(re, call, o, v)
+		}
+		return v, nil
+	}
+	var o *js.Object
+	called := false
+	o = re.NewFunction(strconv.Itoa(index), len(ft.Params), func(call *js.Call) (js.Value, error) {
+		var buf, res [8]uint64
 		args, err := c.wasmArgs(ft.Params, call.Arg, buf[:0])
 		if err != nil {
 			return js.Undefined, c.wasmJSErr(err)
 		}
-		res, err := c.wasmThread().Call(f, args...)
-		c.wasmRefreshBuffers()
-		if err != nil {
-			return js.Undefined, c.wasmJSErr(err)
+		t := c.wasmThread()
+		if !called {
+			called = true
+			defer c.wasmMachineCode(o, f, done)
 		}
-		v, err := c.wasmReturn(ft.Results, res)
-		if err != nil {
-			return js.Undefined, c.wasmJSErr(err)
-		}
-		return v, nil
+		out, err := t.CallTo(res[:0], f, args)
+		return done(call, out, err)
 	})
-	o := v.Object()
 	if c.wasm.funcs == nil {
 		c.wasm.funcs = map[*wasm.Func]*js.Object{}
 	}
 	c.wasm.funcs[f] = o
 	c.page.wasmFuncs.Set(o, f)
-	return v
+	return o.Value()
+}
+
+// wasmMachineCode lets compiled JavaScript call o, which is f, without
+// leaving for Go, if f is compiled and of numbers. done is what follows a
+// call.
+func (c *Context) wasmMachineCode(o *js.Object, f *wasm.Func, done func(*js.Call, []uint64, error) (js.Value, error)) {
+	ft := f.Type()
+	if len(ft.Results) > 1 {
+		return
+	}
+	var types []js.MachineType
+	for _, t := range append(slices.Clip(ft.Params), ft.Results...) {
+		switch t {
+		case wasm.I32:
+			types = append(types, js.MachineInt32)
+		case wasm.F32:
+			types = append(types, js.MachineFloat32)
+		case wasm.F64:
+			types = append(types, js.MachineFloat64)
+		default:
+			return
+		}
+	}
+	d := c.wasmThread().Direct(f)
+	if d == nil {
+		return
+	}
+	m := &js.MachineFunc{Params: types[:len(ft.Params)], Args: d.TopWord(), Code: wasm.DirectCode(), Data: unsafe.Pointer(d),
+		Finish: func(call *js.Call) (js.Value, error) {
+			res, err := d.Finish()
+			return done(call, res, err)
+		}}
+	if len(ft.Results) == 1 {
+		m.Result = types[len(ft.Params)]
+	}
+	o.SetMachineCode(m)
 }
 
 // wasmHostFunc is the function of a JavaScript import fn.

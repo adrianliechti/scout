@@ -93,11 +93,12 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp     = iota // stepOp is to perform the instruction of jitState.exit
-	exitReturn        // the function returned jitState.ret
-	exitFuel          // jitFuel ran out; frame.pc is next
-	exitInterp        // what the code expected does not hold; frame.pc is next
-	exitMath          // Go is to compute a function of numbers
+	exitOp      = iota // stepOp is to perform the instruction of jitState.exit
+	exitReturn         // the function returned jitState.ret
+	exitFuel           // jitFuel ran out; frame.pc is next
+	exitInterp         // what the code expected does not hold; frame.pc is next
+	exitMath           // Go is to compute a function of numbers
+	exitMachine        // finishMachine is to do the rest of the call at frame.pc
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for

@@ -215,7 +215,7 @@ const (
 	popLR   = 0xf84107fe // ldr x30, [sp], #16
 )
 
-func genStubs() (code []byte, entry, resume, exit, entryRet int) {
+func genStubs() (code []byte, entry, resume, exit, entryRet, direct int) {
 	var a a64
 	entry = a.pos()
 	a.emit(movFrSP)
@@ -266,7 +266,29 @@ func genStubs() (code []byte, entry, resume, exit, entryRet int) {
 	a.ldr(xMem, xMemD, 0)
 	a.emit(popLR)
 	a.ret()
-	return a.bytes(), 4 * entry, 4 * resume, 4 * exit, 4 * entryRet
+
+	direct = a.pos()
+	keep := [...][2]uint32{{xTS, xCtx}, {xMemD, xMem}, {29, xLR}}
+	for _, p := range keep {
+		a.emit(stpPre | p[1]<<10 | xSP<<5 | p[0])
+	}
+	a.ldr(xTS, x0, 0)
+	a.ldr(x1, x0, 8)
+	a.str(x1, xTS, 8*tsCtx)
+	a.ldr(x1, x0, 16)
+	a.str(x1, xTS, 8*tsTarget)
+	a.ldr(x1, xTS, 8*tsTop)
+	a.str(x1, xTS, 8*tsFP)
+	a.ldr(x1, xTS, 8*tsSP)
+	a.str(x1, xTS, 8*tsRunSP)
+	a.emit(0x94000000 | uint32(entry-a.pos())&0x3ffffff) // bl entry
+	a.ldr(x0, xTS, 8*tsExit)
+	for i := range keep {
+		p := keep[len(keep)-1-i]
+		a.emit(ldpPost | p[1]<<10 | xSP<<5 | p[0])
+	}
+	a.ret()
+	return a.bytes(), 4 * entry, 4 * resume, 4 * exit, 4 * entryRet, 4 * direct
 }
 
 type agen struct {

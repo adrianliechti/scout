@@ -120,6 +120,8 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				return v, false, nil
 			}
 			r.jitReturn(v)
+		case exitMachine:
+			r.finishMachine(fr)
 		case exitFuel:
 			j.fuel = jitFuel
 			if r.interrupted.Load() {

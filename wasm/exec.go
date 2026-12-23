@@ -82,7 +82,12 @@ func NewThread() *Thread { return NewHeap().NewThread() }
 
 // Call calls f with args and returns its results.
 func (t *Thread) Call(f *Func, args ...uint64) ([]uint64, error) {
-	return t.call(f, args, false)
+	return t.call(nil, f, args, false)
+}
+
+// CallTo is Call that appends the results to res.
+func (t *Thread) CallTo(res []uint64, f *Func, args []uint64) ([]uint64, error) {
+	return t.call(res, f, args, false)
 }
 
 // Start calls f on a thread with nothing else running, as Call does, but a
@@ -93,7 +98,7 @@ func (t *Thread) Start(f *Func, args ...uint64) ([]uint64, error) {
 	if len(t.frames) != 0 || len(t.runs) != 0 {
 		return nil, errBusy
 	}
-	return t.call(f, args, true)
+	return t.call(nil, f, args, true)
 }
 
 // CanSuspend reports whether a host function called now may return
@@ -150,7 +155,7 @@ func (t *Thread) Resume(results []uint64, err error) ([]uint64, error) {
 	return t.finish(err)
 }
 
-func (t *Thread) call(f *Func, args []uint64, suspendable bool) ([]uint64, error) {
+func (t *Thread) call(res []uint64, f *Func, args []uint64, suspendable bool) ([]uint64, error) {
 	if t.susp != nil {
 		return nil, errBusy
 	}
@@ -174,9 +179,7 @@ func (t *Thread) call(f *Func, args []uint64, suspendable bool) ([]uint64, error
 		}
 		return nil, err // ErrSuspended too: the run waits for Resume
 	}
-	res := make([]uint64, nr)
-	copy(res, t.stack[at:at+nr])
-	return res, nil
+	return append(res, t.stack[at:at+nr]...), nil
 }
 
 // invoke calls f with its arguments at t.stack[at:], where it leaves its
@@ -192,14 +195,14 @@ func (t *Thread) invoke(f *Func, at int, suspendable bool) error {
 			return trap(TrapStackExhausted)
 		}
 		saved := t.sp
-		t.sp = at + n
+		t.setSP(at + n)
 		if t.heap != nil && t.heap.want {
 			t.heap.Collect()
 		}
 		s := t.stack[at : at+n]
 		gen := t.gen
 		err := f.host(t, s)
-		t.sp = saved
+		t.setSP(saved)
 		if t.gen != gen {
 			copy(t.stack[at:at+n], s)
 		}
@@ -226,7 +229,7 @@ func (t *Thread) invoke(f *Func, at int, suspendable bool) error {
 		return err
 	}
 	t.runs = t.runs[:len(t.runs)-1]
-	t.sp = saved
+	t.setSP(saved)
 	if err == nil {
 		maskResults(t.stack[at:at+slotCount(ft.Results)], ft.Results)
 	}
@@ -240,7 +243,7 @@ func (t *Thread) finish(err error) ([]uint64, error) {
 	}
 	r := t.runs[len(t.runs)-1]
 	t.runs = t.runs[:len(t.runs)-1]
-	t.sp = r.sp
+	t.setSP(r.sp)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +251,14 @@ func (t *Thread) finish(err error) ([]uint64, error) {
 	res := make([]uint64, nr)
 	copy(res, t.stack[r.sp:r.sp+nr])
 	return res, nil
+}
+
+// setSP sets t.sp, before the embedder's code runs.
+func (t *Thread) setSP(n int) {
+	t.sp = n
+	if t.ns != nil {
+		t.nativeTop()
+	}
 }
 
 // maskResults zero-extends the i32 and f32 values among vals.
@@ -1178,6 +1189,7 @@ outer:
 					}
 					if err == ErrSuspend && t.CanSuspend() && !tail && callee.host != nil {
 						t.susp = &suspension{at: argAt, n: nr, end: fp + fn.frameSize, types: ft.Results}
+						t.setSP(t.sp)
 						return ErrSuspended
 					}
 					if err == ErrSuspend {

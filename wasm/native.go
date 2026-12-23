@@ -51,6 +51,8 @@ const (
 	tsFuel            // decremented at every call and loop: at 0 the code leaves
 	tsExitFn          // the exit stub
 	tsGoLR            // Go's link register in swap (arm64)
+	tsTop             // where a call by other machine code has its arguments (Direct)
+	tsRunSP           // the code's stack pointer when such a call began
 	tsWords    = 16
 )
 
@@ -128,11 +130,12 @@ var stubs struct {
 	ok                            bool
 	code                          []byte
 	entry, resume, exit, entryRet uintptr
+	direct                        uintptr
 }
 
 func initStubs() bool {
 	stubs.once.Do(func() {
-		code, entry, resume, exit, entryRet := genStubs()
+		code, entry, resume, exit, entryRet, direct := genStubs()
 		mapped, err := host.MapCode(pageRound(len(code)))
 		if err != nil {
 			return
@@ -143,6 +146,7 @@ func initStubs() bool {
 		base := uintptr(unsafe.Pointer(&mapped[0]))
 		stubs.code = mapped
 		stubs.entry, stubs.resume, stubs.exit, stubs.entryRet = base+uintptr(entry), base+uintptr(resume), base+uintptr(exit), base+uintptr(entryRet)
+		stubs.direct = base + uintptr(direct)
 		stubs.ok = true
 	})
 	return stubs.ok
@@ -362,6 +366,7 @@ func (t *Thread) allocNative() {
 	t.gen++
 	t.ns = ns
 	t.noNative = false
+	t.nativeTop()
 	runtime.AddCleanup(t, func(ns *nativeState) {
 		host.UnmapStack(ns.values)
 		host.UnmapStack(ns.stack)
@@ -391,12 +396,15 @@ func (t *Thread) nativeAbort() {
 }
 
 // nativeRun runs the top run's compiled code from stub until it returns
-// or fails, doing what it leaves for the host.
+// or fails, doing what it leaves for the host. Without a stub, the code has
+// just left.
 func (t *Thread) nativeRun(stub uintptr) error {
 	ns := t.ns
 	ts := ns.ts
 	for {
-		swap(stub, &ts[0])
+		if stub != 0 {
+			swap(stub, &ts[0])
+		}
 		stub = stubs.resume
 		word := ts[tsExit]
 		kind := word & 0xff
@@ -437,6 +445,7 @@ func (t *Thread) nativeRun(stub uintptr) error {
 				t.sp = saved
 				t.susp = &suspension{at: fi + int(in.a), n: slotCount(callee.typ.Results), end: fi + fn.frameSize, types: callee.typ.Results,
 					native: true, sp: sp, fp: fp, ctx: ctx}
+				t.nativeTop()
 				return ErrSuspended
 			}
 		case exitRare:
@@ -539,6 +548,71 @@ func (t *Thread) nativeResume(s *suspension, exc *Exception) error {
 		ts[tsSP], ts[tsFP], ts[tsCtx] = s.sp, s.fp, s.ctx
 	}
 	return t.nativeRun(stubs.resume)
+}
+
+// A Direct is a compiled function for machine code of the embedder's to
+// call, without Go in between. That code puts the arguments, a word each, at
+// the address that TopWord points to, unless it is 0 (then the thread cannot
+// be called now, or has no room), and calls DirectCode with the address of
+// the Direct in RAX (X0). DirectCode keeps RBX, RBP and R12 to R15 (X19 to
+// X22, X28 and X29) and needs 128 bytes of the stack. It returns 0 in RAX,
+// and the results are where the arguments were, or something else: then the
+// call goes on with Finish.
+type Direct struct {
+	ts     *uint64
+	ctx    uint64
+	target uint64
+	t      *Thread
+	f      *Func
+}
+
+// maxDirect is how many words of arguments and results there may be.
+const maxDirect = 16
+
+// DirectCode is the address of the code that calls a Direct.
+func DirectCode() uintptr { return stubs.direct }
+
+// Direct returns f to call on t, or nil if it is not compiled.
+func (t *Thread) Direct(f *Func) *Direct {
+	if t.ns == nil || f.native == 0 || f.inst == nil || f.inst.heap != t.heap ||
+		slotCount(f.typ.Params) > maxDirect || slotCount(f.typ.Results) > maxDirect {
+		return nil
+	}
+	return &Direct{ts: &t.ns.ts[0], ctx: uint64(f.nctx), target: uint64(f.native), t: t, f: f}
+}
+
+// TopWord is where the address of the arguments is.
+func (d *Direct) TopWord() *uint64 { return &d.t.ns.ts[tsTop] }
+
+// nativeTop sets tsTop, for t.sp.
+func (t *Thread) nativeTop() {
+	top := uint64(0)
+	if t.susp == nil && t.sp+maxDirect <= valueStackBytes/8 {
+		top = t.ns.valuesBase + uint64(t.sp)*8
+	}
+	t.ns.ts[tsTop] = top
+}
+
+// Finish goes on with a call of d that DirectCode left unfinished, as
+// Call does. The results are the thread's: they are good until its next call.
+func (d *Direct) Finish() ([]uint64, error) {
+	t, at := d.t, d.t.sp
+	t.runs = append(t.runs, run{base: len(t.frames), sp: at, f: d.f, native: true, nsp: t.ns.ts[tsRunSP]})
+	var err error
+	if len(t.runs) > maxFrames {
+		t.nativeAbort()
+		err = trap(TrapStackExhausted)
+	} else {
+		err = t.nativeRun(0)
+	}
+	t.runs = t.runs[:len(t.runs)-1]
+	t.setSP(at)
+	if err != nil {
+		return nil, err
+	}
+	res := t.stack[at : at+slotCount(d.f.typ.Results)]
+	maskResults(res, d.f.typ.Results)
+	return res, nil
 }
 
 // The memory of a heap (heap.go).

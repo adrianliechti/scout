@@ -17,6 +17,15 @@ func (t *Thread) allocNative()                               { t.noNative = true
 func (t *Thread) nativeStart(*Func, int) error               { panic("wasm: no compiled code") }
 func (t *Thread) nativeResume(*suspension, *Exception) error { panic("wasm: no compiled code") }
 func (t *Thread) nativeAbort()                               {}
+func (t *Thread) nativeTop()                                 {}
+
+// Direct is for compiled code only.
+type Direct struct{}
+
+func DirectCode() uintptr                   { return 0 }
+func (t *Thread) Direct(f *Func) *Direct    { return nil }
+func (d *Direct) TopWord() *uint64          { return nil }
+func (d *Direct) Finish() ([]uint64, error) { return nil, nil }
 
 // The memory of a heap (heap.go) is Go's, held on to by its arena.
 

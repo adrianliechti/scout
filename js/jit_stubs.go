@@ -285,6 +285,16 @@ func genLookup(a *masm.Asm, put bool) {
 // The slot of the property prototype in functions and classes.
 const protoSlot = 2
 
+// genLeaveCall leaves for Go to perform the call that the frame has gone
+// away for: its jitExit is in front of where the call returns to.
+func genLeaveCall(a *masm.Asm) {
+	a.Ld64(masm.T0, masm.Frame, offFrameRet)
+	a.AddImm(masm.T0, masm.T0, -exitSize)
+	a.St64(masm.State, offJitExit, masm.T0)
+	a.St32Imm(masm.State, offJitReason, exitOp)
+	a.Leave(offJitLR)
+}
+
 // genCallStub generates jitStubs.call or construct.
 func genCallStub(a *masm.Asm, construct bool) {
 	const T0, T1, T2, T3, State, Frame, Base = masm.T0, masm.T1, masm.T2, masm.T3, masm.State, masm.Frame, masm.Base
@@ -419,7 +429,16 @@ func genCallStub(a *masm.Asm, construct bool) {
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
 	a.Ld16(P2, T2, offObjFlags)
-	a.BrBits(masm.EQ, P2, uint32(objClosure), slow)
+	if construct {
+		a.BrBits(masm.EQ, P2, uint32(objClosure), slow)
+	} else {
+		native := a.NewLabel()
+		a.BrBits(masm.EQ, P2, uint32(objClosure), native)
+		defer func() {
+			a.Bind(native)
+			genMachineCall(a, slow)
+		}()
+	}
 	if construct {
 		// (P1 has the new.target)
 		a.St64(State, offJitTarget, P1)
@@ -463,11 +482,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Jmp(ready)
 
 	a.Bind(slow)
-	a.Ld64(T0, Frame, offFrameRet)
-	a.AddImm(T0, T0, -exitSize)
-	a.St64(State, offJitExit, T0)
-	a.St32Imm(State, offJitReason, exitOp)
-	a.Leave(offJitLR)
+	genLeaveCall(a)
 }
 
 // jitArena is memory for machine code, which is freed when none of the code
