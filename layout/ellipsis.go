@@ -1,5 +1,7 @@
 package layout
 
+import "github.com/adrianliechti/scout/layout/font"
+
 // text-overflow (CSS Overflow 3 §3.1): on a line of a block container
 // that clips its inline overflow, the characters that would overflow the
 // content box's end edge once an ellipsis is placed are hidden, and the
@@ -111,7 +113,7 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 			default:
 				n, w := 0, 0.0
 				if !isTabs(fr.Text) {
-					n, w = fitPrefix(pc.box.Style, fr.Text, fr.WordGap, limit-fx)
+					n, w = fitPrefix(pc.box.Style, fr.Text, fr.Context, fr.WordGap, limit-fx)
 				}
 				fr.Trunc, fr.TruncN, fr.TruncW = true, n, w
 				last, endX = fr, fx+w
@@ -131,12 +133,13 @@ func (lc *lctx) ellipsis(b *Box, ox float64) {
 // fitPrefix returns the length in bytes and the width of the longest
 // prefix of a text fragment's text whose characters all end within w px.
 // A ligature is cut whole, as in Chrome.
-func fitPrefix(st *Style, s string, wordGap, w float64) (int, float64) {
+func fitPrefix(st *Style, s string, ctx font.Context, wordGap, w float64) (int, float64) {
 	if w <= 0 {
 		return 0, 0
 	}
 	f, _ := st.Font()
 	run := st.NewRun(f, st.FontSize)
+	run.SetContext(ctx, s)
 	lim := len(s) // (as painting shapes the fragment)
 	if run.Ligating() {
 		lim = 0
@@ -146,6 +149,7 @@ func fitPrefix(st *Style, s string, wordGap, w float64) (int, float64) {
 	for i := 0; i < len(s); {
 		if i >= lim {
 			lim = st.ShapeEnd(s, i)
+			run.SetRest(s[lim:])
 		}
 		n, adv := clusterIn(&run, st, vert, s[i:lim])
 		end := pen + adv

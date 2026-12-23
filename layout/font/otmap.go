@@ -233,8 +233,12 @@ var (
 func collectFeatures(m *mapBuilder, p *otPlan, key planKey) {
 	m.enableFeature(tag("rvrn"), 0)
 	m.addGSUBPause(nil)
-	m.enableFeature(tag("ltra"), 0)
-	m.enableFeature(tag("ltrm"), 0)
+	if key.script.rtl {
+		m.enableFeature(tag("rtla"), 0)
+	} else {
+		m.enableFeature(tag("ltra"), 0)
+		m.enableFeature(tag("ltrm"), 0)
+	}
 	m.addFeature(tag("frac"), 0, 1)
 	m.addFeature(tag("numr"), 0, 1)
 	m.addFeature(tag("dnom"), 0, 1)

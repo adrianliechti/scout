@@ -394,6 +394,7 @@ func (lc *lctx) eachCluster(it *item, a *atom, f func(w float64, last bool)) {
 	st := it.box.Style
 	text := it.text[a.ts:a.twe]
 	run := st.NewRun(it.m.f, it.m.size)
+	run.SetContext(it.context(a.ts, a.twe), text)
 	vert := uprightText(st)
 	for first := true; len(text) > 0; first = false {
 		run.Break()

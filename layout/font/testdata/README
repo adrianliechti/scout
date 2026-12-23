@@ -9,3 +9,12 @@ system has only lookup 1, DFLT none) and 'kern'. Made with fontTools:
       --unicodes=U+00A0 --layout-features=liga,kern --no-hinting \
       --desubroutinize --name-IDs=0,1,2,3,4,5,6 --name-languages=0x409 \
       --notdef-outline --drop-tables+=STAT,gasp
+
+NotoNaskhArabic-Subset.ttf is a subset of Noto Naskh Arabic (Google Fonts,
+variable in weight; SIL Open Font License 1.1, see
+LICENSE-NotoNaskhArabic) for tests of Arabic shaping: the letters and marks
+of the test words with all their layout features. Made with fontTools:
+
+    pyftsubset NotoNaskhArabic[wght].ttf --layout-features='*' --no-hinting \
+      --text="السلام عليكم بِسْمِ اللَّهِ كتاب پښتو کوردی (نص) «» ،؟ 0123٠١٢٣" \
+      --unicodes=200c,200d,34f,25cc,654,655

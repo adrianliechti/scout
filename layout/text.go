@@ -95,7 +95,7 @@ func (lc *lctx) prepared(b *Box, before *textBefore) *textData {
 	td.after = *before
 	td.m = lc.metrics(b.Style)
 	if len(td.segs) > 0 {
-		td.end = measureSegs(td.out, td.segs, td.m, b.Style)
+		td.end = measureSegs(td.out, td.segs, td.m, b.Style, 0)
 	}
 	return td
 }
@@ -386,9 +386,10 @@ func IconWidth(f *font.Font, word string, size float64) float64 {
 	return size
 }
 
-// measureSegs sets the widths of the segments of text. It returns the end
+// measureSegs sets the widths of the segments of text, which is in context
+// ctx. It returns the end
 // of the last before it is rounded, less the rounded one.
-func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) {
+func measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Context) (end float64) {
 	if IconLigatures(st, text) {
 		// an icon font's ligature: a glyph per word (1em while the font
 		// is not loaded)
@@ -422,6 +423,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) 
 	// a ligature joins characters only within a segment's word: never
 	// across a soft wrap opportunity (Style.ShapeEnd)
 	run := st.NewRun(m.f, m.size)
+	run.SetContext(ctx, text)
 	vert := uprightText(st)
 	// with line-height normal, the fallback fonts text uses extend the
 	// line box by their ascent and descent
@@ -432,6 +434,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style) (end float64) 
 	x := 0.0
 	pos := 0
 	advance := func(end int) float64 {
+		run.SetRest(text[end:])
 		for pos < end {
 			var n int
 			var w float64
@@ -552,15 +555,15 @@ func snapWidth(x float64) float64 { return math.Ceil(x*64-1e-4) / 64 }
 
 // measureText returns the width of s in style st.
 func (lc *lctx) measureText(s string, st *Style) float64 {
-	return lc.measureTo(s, st, len(s))
+	return lc.measureTo(s, st, len(s), 0)
 }
 
 // measureTo returns the x of byte offset at in s, set in style st: a
 // ligature's advance is split evenly over its characters, as Chrome
 // places carets in it. Ligatures join characters between soft wrap
 // opportunities, as layout measures segments.
-func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
-	w, inside := lc.offsetIn(s, st, at)
+func (lc *lctx) measureTo(s string, st *Style, at int, ctx font.Context) float64 {
+	w, inside := lc.offsetIn(s, st, at, ctx)
 	if inside {
 		return snap(w)
 	}
@@ -569,7 +572,7 @@ func (lc *lctx) measureTo(s string, st *Style, at int) float64 {
 
 // offsetIn is measureTo before it is rounded; inside reports whether the
 // offset is in a ligature.
-func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
+func (lc *lctx) offsetIn(s string, st *Style, at int, ctx font.Context) (w float64, inside bool) {
 	m := lc.metrics(st)
 	if IconLigatures(st, s) {
 		for _, word := range strings.Fields(s[:at]) {
@@ -584,6 +587,7 @@ func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
 		return 0, false
 	}
 	run := st.NewRun(m.f, m.size)
+	run.SetContext(ctx, s)
 	vert := uprightText(st)
 	lim := len(s) // where the piece ligatures may join in ends
 	if run.Ligating() {
@@ -598,6 +602,7 @@ func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
 		}
 		if pos >= lim {
 			lim = st.ShapeEnd(s, pos)
+			run.SetRest(s[lim:])
 		}
 		var n int
 		var cw float64
@@ -608,7 +613,7 @@ func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
 		}
 		if pos+n > at { // inside a ligature
 			inside = true
-			cw *= float64(utf8.RuneCountInString(s[pos:at])) / float64(utf8.RuneCountInString(s[pos:pos+n]))
+			cw *= float64(graphemes(s[pos:at])) / float64(graphemes(s[pos:pos+n]))
 		}
 		w += cw
 		pos += n
@@ -618,6 +623,16 @@ func (lc *lctx) offsetIn(s string, st *Style, at int) (w float64, inside bool) {
 		}
 	}
 	return w, inside
+}
+
+// graphemes returns the number of characters of s, marks counted with
+// their base.
+func graphemes(s string) int {
+	n := 0
+	for i := 0; i < len(s); i += grapheme.Next(s[i:]) {
+		n++
+	}
+	return n
 }
 
 // shapes reports whether text in style st may have ligatures or kerning.

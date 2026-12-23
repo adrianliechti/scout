@@ -78,7 +78,7 @@ func TestShapeIndic(t *testing.T) {
 		t.Run(set.font, func(t *testing.T) {
 			f := freefont(t, set.font, set.n)
 			for _, tc := range set.cases {
-				if got := dumpShaped(f.shape(tc.text, 0, tc.sc, otLanguage(""), 0, nil)); got != tc.want {
+				if got := dumpShaped(f.shape(tc.text, 0, joinCtx{}, tc.sc, otLanguage(""), 0, nil)); got != tc.want {
 					t.Errorf("%s %q:\n got %s\nwant %s", tc.sc.name, tc.text, got, tc.want)
 				}
 			}
@@ -157,7 +157,7 @@ func TestShapeLanguage(t *testing.T) {
 		{"hi", "1469:0:435:0:0 1488:0:0:42:35"},
 		{"sa", "1432:0:921:0:0 7076:0:0:-327:-1"},
 	} {
-		if got := dumpShaped(f.shape("रृ", 0, scriptDevanagari, otLanguage(tc.lang), 0, nil)); got != tc.want {
+		if got := dumpShaped(f.shape("रृ", 0, joinCtx{}, scriptDevanagari, otLanguage(tc.lang), 0, nil)); got != tc.want {
 			t.Errorf("%q:\n got %s\nwant %s", tc.lang, got, tc.want)
 		}
 	}

@@ -46,6 +46,48 @@ type item struct {
 	edge       float64 // iOpen, iClose: the inline box's start or end edges
 	breaks     bool    // iText, iAtomic: the text allows a line break before it
 	joins      bool    // iText: it goes on with the character before it
+	ctx        font.Context
+}
+
+// context returns the context of the text from from to to of a text item.
+func (it *item) context(from, to int) font.Context {
+	c := it.ctx
+	if from > 0 {
+		c = c.After(it.text[:from])
+	}
+	return c.Before(it.text[to:], it.ctx)
+}
+
+// setContexts gives the text items the context they have in each other:
+// text joins across the edges of inline boxes, not across objects.
+func (d *ifcData) setContexts() {
+	var ctx font.Context
+	for i := range d.items {
+		switch it := &d.items[i]; it.kind {
+		case iText:
+			it.ctx = ctx
+			ctx = ctx.After(it.text)
+		case iOpen, iClose:
+		default:
+			ctx = ctx.After("\ufffc")
+		}
+	}
+	ctx = 0
+	for i := len(d.items) - 1; i >= 0; i-- {
+		switch it := &d.items[i]; it.kind {
+		case iText:
+			it.ctx = it.ctx.Before("", ctx)
+			ctx = font.Context(0).Before(it.text, ctx)
+			if it.ctx.Joins() || it.box.Style.LetterSpacing != 0 && it.ctx.Cursive() {
+				// (the box's text is measured without it)
+				it.segs = slices.Clone(it.segs)
+				measureSegs(it.text, it.segs, it.m, it.box.Style, it.ctx)
+			}
+		case iOpen, iClose:
+		default:
+			ctx = 0
+		}
+	}
 }
 
 type atom struct {
@@ -162,6 +204,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 		}
 	}
 	walk(b, -1)
+	d.setContexts()
 	n := 0
 	for i := range d.items {
 		n += max(len(d.items[i].segs), 1)
@@ -666,6 +709,7 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64, fit bool) bool {
 	st := it.box.Style
 	text := it.text[:a.twe]
 	run := st.NewRun(it.m.f, it.m.size)
+	run.SetContext(it.context(a.ts, a.twe), text[a.ts:])
 	vert := uprightText(st)
 	x := 0.0
 	cut := -1
@@ -704,7 +748,7 @@ func (lc *lctx) splitAtom(d *ifcData, j int, w float64, fit bool) bool {
 	rest.ts, rest.ss = cut, a.ss+(cut-a.ts)
 	rest.w, rest.kern = math.Max(0, a.w-x-kern), 0 // (finishLine rounds it)
 	if reshaped {
-		rest.w, rest.kern = lc.measureText(it.text[cut:a.twe], st), 0
+		rest.w, rest.kern = lc.measureTo(it.text[cut:a.twe], st, a.twe-cut, it.context(cut, a.twe)), 0
 	}
 	d.atoms = append(d.atoms[:j+1], d.atoms[j:]...)
 	d.atoms[j] = first
@@ -903,7 +947,7 @@ trailing:
 			ps = d.items[it.parent].shift
 		}
 		fr := Frag{Line: lineIdx, Text: it.text[first.ts:last.te], Start: first.ss, End: last.se, WordGap: gap,
-			RTL: first.level&1 == 1}
+			RTL: first.level&1 == 1, Context: it.context(first.ts, last.te)}
 		fr.rx, fr.ry = curStartX, by+ps-m.asc
 		fr.W, fr.H = endX-curStartX, m.asc+m.desc
 		if lo <= hyphen && hyphen <= hi {

@@ -756,16 +756,16 @@ func (b *svgBuild) shapeText(t *svgTextLayout, st svgState, fixed func(i int) bo
 		run := fs.NewRun(face, sp.st.font.size)
 		var sb strings.Builder
 		for _, c := range t.chars[i:j] {
-			r := c.r
-			if m, ok := mirrored[r]; ok && sp.st.rtl {
-				r = m
-			}
-			sb.WriteRune(r)
+			sb.WriteRune(c.r)
 		}
 		s := sb.String()
 		at := i
 		for o := 0; o < len(s); {
-			gs, n, kern, adv := run.Glyphs(s[o:], nil)
+			glyphs := run.Glyphs
+			if sp.st.rtl {
+				glyphs = run.GlyphsRTL
+			}
+			gs, n, kern, adv := glyphs(s[o:], nil)
 			if n <= 0 {
 				break
 			}

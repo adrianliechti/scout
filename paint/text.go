@@ -177,12 +177,13 @@ func rasterGlyph(buf *sfnt.Buffer, sf *sfnt.Font, g uint16, size, dx float64, ob
 // Characters join into the font's ligatures as st sets them (the
 // defaults without a style).
 func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA) float64 {
-	return p.drawText(dst, s, f, obl, size, st, x, y, wordGap, c, false)
+	return p.drawText(dst, s, 0, f, obl, size, st, x, y, wordGap, c, false)
 }
 
-// drawText is drawString; pieces: s is a text fragment, whose ligatures
+// drawText is drawString for text in context ctx; pieces: s is a text
+// fragment, whose ligatures
 // end at its soft wrap opportunities, as layout measured it.
-func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA, pieces bool) float64 {
+func (p *painter) drawText(dst *image.RGBA, s string, ctx font.Context, f *font.Font, obl bool, size float64, st *layout.Style, x, y float64, wordGap float64, c color.NRGBA, pieces bool) float64 {
 	if c.A == 0 && p.ink == nil || size <= 0 {
 		return 0
 	}
@@ -192,6 +193,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 	} else {
 		run = f.NewRun(size / p.s)
 	}
+	run.SetContext(ctx, s)
 	lim := len(s) // where the piece ligatures may join in ends
 	pieces = pieces && st != nil && run.Ligating()
 	if pieces {
@@ -204,6 +206,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, f *font.Font, obl bool, si
 	for i := 0; i < len(s); {
 		if pieces && i >= lim {
 			lim = st.ShapeEnd(s, i)
+			run.SetRest(s[lim:])
 		}
 		r, _ := utf8.DecodeRuneInString(s[i:])
 		if r == '\t' && st != nil { // (in a text field: elsewhere tabs are fragments of their own)
@@ -287,20 +290,17 @@ func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, 
 	}
 }
 
-// mirrored are the characters right-to-left text shows mirrored (the
-// Bidi_Mirroring_Glyph pairs of ASCII and common brackets).
-var mirrored = map[rune]rune{'(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<',
-	'«': '»', '»': '«', '‹': '›', '›': '‹'}
-
-// drawTextRTL draws a right-to-left text fragment width px wide: its
+// drawTextRTL draws a right-to-left text fragment (in context ctx) width
+// px wide: its
 // clusters, shaped in logical order (Arabic letters joined), are placed
 // from the right edge leftwards. A mark (no advance) is centered over its
 // base.
-func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool, size float64, st *layout.Style, x, y, width, wordGap float64, c color.NRGBA) {
+func (p *painter) drawTextRTL(dst *image.RGBA, s string, ctx font.Context, f *font.Font, obl bool, size float64, st *layout.Style, x, y, width, wordGap float64, c color.NRGBA) {
 	if c.A == 0 && p.ink == nil || size <= 0 {
 		return
 	}
 	run := st.NewRun(f, size/p.s)
+	run.SetContext(ctx, s)
 	type cluster struct {
 		g    font.Glyph
 		more []font.Glyph
@@ -314,20 +314,16 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, f *font.Font, obl bool,
 	for i := 0; i < len(s); {
 		if i >= lim {
 			lim = st.ShapeEnd(s, i)
+			run.SetRest(s[lim:])
 		}
 		r, _ := utf8.DecodeRuneInString(s[i:])
 		var g font.Glyph
 		var n int
 		var kern, adv float64
 		var more []font.Glyph // a cluster's glyphs after the first
-		if m, ok := mirrored[r]; ok {
-			g, kern, adv = run.Glyph(m)
-			n = utf8.RuneLen(r)
-		} else {
-			var gs []font.Glyph
-			gs, n, kern, adv = run.Glyphs(s[i:lim], nil)
-			g, more = gs[0], gs[1:]
-		}
+		var gs []font.Glyph
+		gs, n, kern, adv = run.GlyphsRTL(s[i:lim], nil)
+		g, more = gs[0], gs[1:]
 		i += n
 		w := kern + adv
 		if r == ' ' || r == 0xa0 {
@@ -468,9 +464,9 @@ func (p *painter) text(dst *image.RGBA, b *layout.Box, fr *layout.Frag, over *co
 		// over it (css-text-decor-3 §2.5): under a color emoji, Chrome's
 		draw := func(c color.NRGBA) {
 			if fr.RTL {
-				p.drawTextRTL(dst, text, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
+				p.drawTextRTL(dst, text, fr.Context, f, obl, size, st, x+dx, y+dy, w*p.s, fr.WordGap*p.s, c)
 			} else {
-				p.drawText(dst, text, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
+				p.drawText(dst, text, fr.Context, f, obl, size, st, x+dx, y+dy, fr.WordGap*p.s, c, true)
 			}
 		}
 		glyphs := func() { p.inked(st, c, deco, draw) }

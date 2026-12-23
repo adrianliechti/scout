@@ -406,7 +406,7 @@ func (lc *lctx) setBidiLevels(d *ifcData, rtl bool) {
 func (lc *lctx) widthTo(it *item, from, to, at int) float64 {
 	st, text := it.box.Style, it.text[from:to]
 	if !uprightText(st) {
-		return lc.measureTo(text, st, at)
+		return lc.measureTo(text, st, at, it.context(from, to))
 	}
 	run := st.NewRun(it.m.f, it.m.size)
 	x := 0.0

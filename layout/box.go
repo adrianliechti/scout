@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout/font"
 )
 
 // Rect is a rectangle in CSS px.
@@ -230,6 +231,8 @@ type Frag struct {
 	// RTL text runs right to left: Text is drawn from the right edge
 	// (bidi.go).
 	RTL bool
+	// Context is what the text has before and after it.
+	Context font.Context
 	// Vertical: the fragment is on a vertical line (a vertical writing
 	// mode): its text runs down its rectangle, or up in sideways-lr.
 	Vertical bool

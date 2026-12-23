@@ -192,7 +192,7 @@ func (p *painter) drawSideways(dst *image.RGBA, s string, f *font.Font, obl bool
 		iy = math.Ceil(start)
 	}
 	tmp := image.NewRGBA(image.Rect(0, 0, wpx, asc+desc))
-	p.drawText(tmp, s, f, obl, size, st, float64(pad)+frac, float64(asc), wordGap, c, true)
+	p.drawText(tmp, s, 0, f, obl, size, st, float64(pad)+frac, float64(asc), wordGap, c, true)
 	ibx := int(math.Round(bx))
 	b := dst.Bounds()
 	for v := 0; v < asc+desc; v++ {
@@ -241,7 +241,7 @@ func (p *painter) drawCombined(dst *image.RGBA, s string, f *font.Font, obl bool
 	m := f.Metrics(size)
 	asc, desc := int(math.Ceil(m.Ascent))+1, int(math.Ceil(m.Descent))+1
 	tmp := image.NewRGBA(image.Rect(0, 0, wpx, asc+desc))
-	p.drawText(tmp, s, f, obl, size, st, 1, float64(asc), 0, c, true)
+	p.drawText(tmp, s, 0, f, obl, size, st, 1, float64(asc), 0, c, true)
 	// scale the run's width down to 1em, centered on the central
 	// baseline, its em box centered in the fragment's length
 	scale := math.Min(1, size/(adv*p.s))

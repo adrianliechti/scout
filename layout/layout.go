@@ -1300,15 +1300,32 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 	}
 	var out []Rect
 	if start < end {
-		// a cluster of characters isn't cut: the range takes all of it
-		start, _ = grapheme.Around(n.Data, start)
-		_, end = grapheme.Around(n.Data, end)
+		// a cluster of characters isn't cut: the range takes all of it (a
+		// ZWNJ is one of its own when shaped)
+		if !strings.HasPrefix(n.Data[start:], zwnj) {
+			start, _ = grapheme.Around(n.Data, start)
+		}
+		if !strings.HasPrefix(n.Data[end:], zwnj) {
+			_, end = grapheme.Around(n.Data, end)
+		}
+	}
+	// the spaces a line ends with are removed: they have no rectangle
+	empty := start >= end
+	removed := func(i int) bool {
+		f := &b.Frags[i]
+		return !empty && f.Start < f.End && f.W == 0 && !isTabs(f.Text) && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
+			(i == 0 || b.Frags[i-1].Line != f.Line)
 	}
 	if len(b.Frags) > 0 {
 		// collapsed spaces before the text are at its start
-		first := b.Frags[0].Start
-		for _, f := range b.Frags[1:] {
-			first = min(first, f.Start)
+		first := -1
+		for i := range b.Frags {
+			if f := &b.Frags[i]; (first < 0 || f.Start < first) && !removed(i) {
+				first = f.Start
+			}
+		}
+		if first < 0 {
+			first = b.Frags[0].Start
 		}
 		start = max(start, first)
 		end = max(end, start)
@@ -1323,9 +1340,8 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 		if f.Start == f.End {
 			continue // (an empty line: its break shows, not the place before it)
 		}
-		if f.W == 0 && end > start && !isTabs(f.Text) && strings.Trim(n.Data[f.Start:f.End], " \t\n\r\f") == "" &&
-			(i == 0 || b.Frags[i-1].Line != f.Line) {
-			continue // the spaces a line ends with, which are removed
+		if removed(i) {
+			continue
 		}
 		// along the inline axis, from the fragment's start
 		x, length := f.X, f.W
@@ -1369,6 +1385,8 @@ func (t *Tree) TextRects(n *html.Node, start, end int) []Rect {
 	}
 	return out
 }
+
+const zwnj = "\u200c"
 
 // breakRect appends the rectangle of the preserved line break after fragment
 // f of a text box when the range [start, end) of its data has it: an empty
@@ -1515,7 +1533,7 @@ func (t *Tree) textOffset(b *Box, data string, f *Frag, off int) float64 {
 		}
 		return b.Style.tabsWidth(t.lc.metrics(b.Style).f, text, w, before.marked)
 	}
-	w, _ := t.lc.offsetIn(text, b.Style, before.marked)
+	w, _ := t.lc.offsetIn(text, b.Style, before.marked, f.Context)
 	if f.WordGap != 0 {
 		w += f.WordGap * float64(strings.Count(text[:before.marked], " ")+strings.Count(text[:before.marked], "\u00a0"))
 	}

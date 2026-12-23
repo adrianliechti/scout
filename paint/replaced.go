@@ -418,7 +418,7 @@ func (p *painter) textField(dst *image.RGBA, b *layout.Box, r frect) {
 		for _, run := range runs {
 			// a bidirectional line's runs, from its left end
 			if run.RTL {
-				p.drawTextRTL(clip, run.Text, f, obl, size, st, x+run.X*p.s, top+ascent+m.Ascent, run.W*p.s, 0, p.col(col))
+				p.drawTextRTL(clip, run.Text, 0, f, obl, size, st, x+run.X*p.s, top+ascent+m.Ascent, run.W*p.s, 0, p.col(col))
 			} else {
 				p.drawString(clip, run.Text, f, obl, size, st, x+run.X*p.s, top+ascent+m.Ascent, 0, p.col(col))
 			}

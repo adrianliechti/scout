@@ -58,6 +58,11 @@ type Run struct {
 	cxAt int32
 	last rune
 	cplx bool
+	// the joining type of the last character that isn't transparent
+	joinLast uint8
+	joinPost uint8 // that of what follows the piece of text being set (SetRest)
+	joinEnd  uint8 // that of what follows the text (SetContext)
+	script   uint8 // the kind of the script around spaces and digits (unspaced)
 }
 
 // FreeTypeSizes has runs cut font sizes to 1/64 px, as FreeType does and so
@@ -113,7 +118,7 @@ func (r *Run) Font() *Font { return r.f }
 func (r *Run) Size() float64 { return r.size }
 
 // Break ends kerning: the next rune isn't kerned against the previous one.
-func (r *Run) Break() { r.prev, r.joinPrev, r.last = 0, false, 0 }
+func (r *Run) Break() { r.prev, r.joinPrev, r.last, r.joinLast = 0, false, 0, joinU }
 
 // joined notes that c was set: whether the next letter joins to it (a
 // mark leaves it as it was).
@@ -153,7 +158,7 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
 	}
 	r.prev, r.prevFace = gi.g, f
-	adv = float64(gi.adv)*scale + r.LetterSpacing
+	adv = float64(gi.adv) * scale
 	r.joinPrev = size == n && joinsNext(c) // (a lam-alef ends with an alef)
 	return g, size, kern, adv, true
 }
@@ -221,7 +226,7 @@ func (r *Run) Kerns() bool {
 // KernOf returns the kerning of c against the previous rune, which its
 // advance includes: 0 in a run it would start.
 func (r *Run) KernOf(c rune) float64 {
-	if r.prev == 0 || r.NoKern {
+	if r.prev == 0 || r.NoKern || r.leavesScript(c) {
 		return 0
 	}
 	if r.Caps != NoCaps {
@@ -361,6 +366,13 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 	if r.Caps != NoCaps {
 		return r.capsGlyphs(s, out)
 	}
+	if r.LetterSpacing != 0 && r.cplx && r.unspaced(s) {
+		ls := r.LetterSpacing
+		r.LetterSpacing = 0
+		gs, n, kern, adv = r.Glyphs(s, out)
+		r.LetterSpacing = ls
+		return gs, n, kern, adv
+	}
 	if r.cplx && r.mayComplex(s) {
 		if cl, sp, space, adv, ok := r.complexText(s); ok {
 			if cl == nil {
@@ -382,6 +394,9 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 		if gs, size, adv, ok := r.emoji(s, c, n, out); ok {
 			return gs, size, 0, adv
 		}
+	}
+	if r.leavesScript(c) {
+		r.prev = 0
 	}
 	f, scale := r.f, r.scale
 	var seg *segment

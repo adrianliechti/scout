@@ -555,8 +555,9 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		kerning = "normal"
 	}
 	type logical struct {
-		cvGlyph
+		cvGlyph   // (x from its cluster's pen position)
 		kern, adv float64
+		more      bool // of the cluster of the glyph before
 	}
 	var out []cvGlyph
 	pen := 0.0
@@ -568,18 +569,17 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 		rt := string(run.text)
 		// cluster sets the cluster that starts s, and returns its length
 		cluster := func(fr *font.Run, fc *cvFace, s string) int {
-			cgs, n, kern, adv := fr.Glyphs(s, nil)
+			glyphs := fr.Glyphs
+			if run.rtl {
+				glyphs = fr.GlyphsRTL
+			}
+			cgs, n, kern, adv := glyphs(s, nil)
 			c0, _ := utf8.DecodeRuneInString(s)
 			for m, g := range cgs {
-				lg := logical{cvGlyph{face: fc, g: g.ID, r: c0, y: g.Y, size: size}, 0, 0}
-				end := adv
-				if m+1 < len(cgs) {
-					end = cgs[m+1].X
-				}
+				lg := logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: c0, x: g.X, y: g.Y, size: size}, more: m > 0}
 				if m == 0 {
-					lg.kern = kern + g.X
+					lg.kern, lg.adv = kern, adv
 				}
-				lg.adv = end - g.X
 				gs = append(gs, lg)
 			}
 			return n
@@ -593,11 +593,11 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 					er.LetterSpacing, er.Hinted = ts.letter, fc.hinted
 					egs, _, _, adv := er.Glyphs(rt[i:i+n], nil)
 					for k, g := range egs {
-						end := adv
-						if k+1 < len(egs) {
-							end = egs[k+1].X
+						lg := logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: r, x: g.X, size: size}, more: k > 0}
+						if k == 0 {
+							lg.adv = adv
 						}
-						gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: r, size: size}, 0, end - g.X})
+						gs = append(gs, lg)
 					}
 					cur = nil
 					i += n
@@ -632,6 +632,9 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			}
 			i += rn
 			gr, gsize := r, size
+			if run.rtl {
+				gr, _ = font.Mirrored(r)
+			}
 			if small, upper := cvSmallCap(r, ts.caps); small {
 				gr, gsize = upper, size*smallCapsScale
 			}
@@ -653,24 +656,29 @@ func (tf *cvTextFont) shape(text string, ts *cvTextStyle) ([]cvGlyph, float64) {
 			if kerning == "auto" && space {
 				fr.Break()
 			}
-			gs = append(gs, logical{cvGlyph{face: fc, g: g.ID, r: gr, size: gsize}, kern, adv})
+			gs = append(gs, logical{cvGlyph: cvGlyph{face: fc, g: g.ID, r: gr, size: gsize}, kern: kern, adv: adv})
 		}
-		if !run.rtl {
-			for _, g := range gs {
-				pen += g.kern
-				g.x = pen
-				out = append(out, g.cvGlyph)
-				pen += g.adv
+		// the clusters from left to right
+		for a := range gs {
+			i := a
+			if run.rtl {
+				i = len(gs) - 1 - a
 			}
-			continue
-		}
-		for j := len(gs) - 1; j >= 0; j-- {
-			g := gs[j]
-			g.x = pen
-			out = append(out, g.cvGlyph)
-			pen += g.adv
-			if j > 0 {
-				pen += g.kern
+			if gs[i].more {
+				continue
+			}
+			c := &gs[i]
+			if !run.rtl {
+				pen += c.kern
+			}
+			for k := i; k < len(gs) && (k == i || gs[k].more); k++ {
+				g := gs[k].cvGlyph
+				g.x += pen
+				out = append(out, g)
+			}
+			pen += c.adv
+			if run.rtl && i > 0 {
+				pen += c.kern
 			}
 		}
 	}

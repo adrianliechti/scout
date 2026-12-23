@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// TestShapeDump shapes the lines of $SCOUT_SHAPE_DUMP ("font\tscript\ttext")
+// TestShapeDump shapes the lines of $SCOUT_SHAPE_DUMP ("font\tscript\ttext",
+// the font a file, one at a weight of a variable font as file@weight)
 // and prints the glyphs as hb-shape does, for comparing with HarfBuzz.
 func TestShapeDump(t *testing.T) {
 	in := os.Getenv("SCOUT_SHAPE_DUMP")
@@ -17,7 +19,8 @@ func TestShapeDump(t *testing.T) {
 	}
 	scripts := map[string]*otScript{"deva": scriptDevanagari, "beng": scriptBengali, "guru": scriptGurmukhi,
 		"gujr": scriptGujarati, "orya": scriptOriya, "taml": scriptTamil, "telu": scriptTelugu,
-		"knda": scriptKannada, "mlym": scriptMalayalam, "thai": scriptThai, "lao": scriptLao, "khmr": scriptKhmer, "mymr": scriptMyanmar, "sinh": scriptSinhala}
+		"knda": scriptKannada, "mlym": scriptMalayalam, "thai": scriptThai, "lao": scriptLao, "khmr": scriptKhmer, "mymr": scriptMyanmar, "sinh": scriptSinhala,
+		"arab": scriptArabic, "syrc": scriptSyriac}
 	for _, b := range useBlocks {
 		scripts[tagString(b.sc.tags[0])] = b.sc
 	}
@@ -51,16 +54,24 @@ func TestShapeDump(t *testing.T) {
 		}
 		f := fonts[parts[0]]
 		if f == nil {
-			data, err := os.ReadFile(parts[0])
+			name, wght, varied := strings.Cut(parts[0], "@")
+			data, err := os.ReadFile(name)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if f, err = Parse(data, ""); err != nil {
 				t.Fatal(err)
 			}
+			if varied {
+				w, err := strconv.ParseFloat(wght, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f = f.Instance(map[string]float64{"wght": w})
+			}
 			fonts[parts[0]] = f
 		}
-		gs := f.shape(parts[2], 0, scripts[parts[1]], otLanguage(""), 0, nil)
+		gs := f.shape(parts[2], 0, joinCtx{}, scripts[parts[1]], otLanguage(""), 0, nil)
 		// clusters as character indices
 		idx := map[int32]int{}
 		n := 0
