@@ -32,16 +32,20 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 	// entered since
 	var exit *jitExit
 	var left *frame
+	replaced := jitReplaced.Load()
 	for {
 		fr := r.frames[len(r.frames)-1]
+		if n := jitReplaced.Load(); n != replaced { // (perhaps by better code)
+			replaced, exit = n, nil
+		}
 		if exit != nil && fr == left && fr.pc == int(exit.pc)+1 && exit.next != 0 && !j.off && Trace == nil {
 			j.target = uintptr(unsafe.Pointer(&exit.next)) + uintptr(exit.next)
 		} else {
-			at := int32(-1)
+			j.target = 0
 			if !interpret {
-				at = r.jitEntry(fr)
+				j.target = r.jitEntry(fr)
 			}
-			if at < 0 {
+			if j.target == 0 {
 				interpret = false
 				v, susp, exc := r.runInner(fr)
 				if exc == enterJIT {
@@ -53,7 +57,6 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				r.jitReturn(v)
 				continue
 			}
-			j.target = fr.code.jit.Load().base + uintptr(at)
 		}
 		exit = nil
 		j.base, j.frame = base, fr
@@ -109,7 +112,6 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			}
 			if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
 				r.jitCompile(fr)
-				exit = nil
 			}
 		case exitReturn:
 			v := j.ret

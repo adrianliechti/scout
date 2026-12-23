@@ -95,7 +95,7 @@ func (r *Runtime) exec(fr *frame) (Value, bool) {
 		exc := fr.pendingExc // (what a generator is resumed with)
 		if exc != nil {
 			fr.pendingExc = nil
-		} else if len(r.frames)-1 > base || r.jitEntry(fr) >= 0 {
+		} else if len(r.frames)-1 > base || r.jitEntry(fr) != 0 {
 			v, susp, exc = r.runJIT(base)
 		} else {
 			v, susp, exc = r.runInner(fr)

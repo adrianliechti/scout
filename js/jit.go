@@ -2,6 +2,7 @@ package js
 
 import (
 	"os"
+	"runtime"
 	"sync/atomic"
 	"unsafe"
 
@@ -122,6 +123,7 @@ type jitted struct {
 	// jitAt is where calls enter it (0: there is none), for compiled code.
 	jitAt    atomic.Uintptr
 	jitTries atomic.Int32 // how often it was compiled; negative: never again
+	jitBusy  atomic.Bool  // it is being compiled
 	// frameSize is nlocals + maxStack.
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
@@ -140,16 +142,24 @@ type jitCode struct {
 	mem    *jitArena
 }
 
+// jitAside has a goroutine compile, while the page goes on interpreting. A
+// single processor would have to do both by turns, and the page would wait.
+var jitAside = runtime.GOMAXPROCS(0) > 1
+
 // enterJIT is what runInner returns as the exception when the function is to
 // go on in compiled code.
 var enterJIT = new(Exception)
 
 // SCOUT_JS_COMPILE is for tests and measurements: "never" has all runtimes
-// interpret, "always" compiles every function when it is first called.
+// interpret, "always" compiles every function when it is first called, before
+// it runs, and "now" the usual ones without a goroutine.
 var jitOff = func() bool {
 	mode := os.Getenv("SCOUT_JS_COMPILE")
 	if mode == "always" {
-		jitCalls, jitLoops = 1, 0
+		jitCalls, jitLoops, jitAside = 1, 0, false
+	}
+	if mode == "now" {
+		jitAside = false
 	}
 	return mode == "never"
 }()
@@ -158,12 +168,13 @@ var jitOff = func() bool {
 // none is compiled to machine code.
 func (r *Runtime) SetInterpret(on bool) { r.jit.off = on }
 
-// jitEntry returns where fr's compiled code can go on at fr.pc, or -1.
-func (r *Runtime) jitEntry(fr *frame) int32 {
-	if jc := fr.code.jit.Load(); jc != nil && !r.jit.off && Trace == nil {
-		return jc.entry[fr.pc]
+// jitEntry returns where fr's compiled code can go on at fr.pc, or 0. (Other
+// code may take the place of that at any moment.)
+func (r *Runtime) jitEntry(fr *frame) uintptr {
+	if jc := fr.code.jit.Load(); jc != nil && !r.jit.off && Trace == nil && jc.entry[fr.pc] >= 0 {
+		return jc.base + uintptr(jc.entry[fr.pc])
 	}
-	return -1
+	return 0
 }
 
 // jitLoop is called when fr, which is interpreted, has looped often and is

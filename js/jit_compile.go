@@ -4,6 +4,9 @@ package js
 
 import (
 	"math/bits"
+	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -69,19 +72,78 @@ type jitCompiler struct {
 	ret     masm.Label
 }
 
-// jitCompile compiles fr's function. It reports whether there is compiled
-// code then.
+// jitCompile compiles fr's function, or has that done meanwhile (jitAside).
+// It reports whether there is new code already.
 func (r *Runtime) jitCompile(fr *frame) bool {
 	fc := fr.code
-	fr.inst.news = false
 	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
 		return false
 	}
 	if n := fc.jitTries.Load(); n < 0 || n > jitRetries {
+		fr.inst.news = false
 		return false
 	}
+	if !fc.jitBusy.CompareAndSwap(false, true) {
+		return false
+	}
+	fr.inst.news = false
 	fc.jitTries.Add(1)
-	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: fr.inst.seen}
+	if jitAside {
+		compileAside(jitJob{fc, slices.Clone(fr.inst.seen)})
+		return false
+	}
+	return jitJob{fc, fr.inst.seen}.compile()
+}
+
+// A jitJob is a function to compile, with what instances of it have seen
+// (codeInst.seen).
+type jitJob struct {
+	fc   *funcCode
+	seen []uint8
+}
+
+// jitReplaced counts when code took the place of older code of the function,
+// for frames that are in that.
+var jitReplaced atomic.Uint32
+
+// jitJobs are those for the goroutine, which runs while there are any.
+var jitJobs struct {
+	sync.Mutex
+	list    []jitJob
+	running bool
+}
+
+func compileAside(j jitJob) {
+	q := &jitJobs
+	q.Lock()
+	defer q.Unlock()
+	q.list = append(q.list, j)
+	if q.running {
+		return
+	}
+	q.running = true
+	go func() {
+		for {
+			q.Lock()
+			if len(q.list) == 0 {
+				q.list, q.running = nil, false
+				q.Unlock()
+				return
+			}
+			j := q.list[0]
+			q.list[0] = jitJob{}
+			q.list = q.list[1:]
+			q.Unlock()
+			j.compile()
+		}
+	}()
+}
+
+// compile reports whether there is new code for the function.
+func (j jitJob) compile() bool {
+	fc := j.fc
+	defer fc.jitBusy.Store(false)
+	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: j.seen}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
 		return false
@@ -107,6 +169,9 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	fc.jit.Store(jc)
 	if !fc.isGen && !fc.isAsync {
 		fc.jitAt.Store(base + uintptr(jc.entry[0]))
+	}
+	if jc.older != nil {
+		jitReplaced.Add(1)
 	}
 	return true
 }

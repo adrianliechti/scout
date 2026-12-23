@@ -1,3 +1,5 @@
+//go:build (amd64 || arm64) && (linux || darwin || windows)
+
 package js
 
 import (
@@ -6,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +24,7 @@ var (
 // caches, which the interpreter shares with compiled code) and compiled,
 // from the first call on and later, with the collector at work.
 func TestCompiledLikeInterpreted(t *testing.T) {
-	calls, loops := jitCalls, jitLoops
-	defer func() { jitCalls, jitLoops = calls, loops }()
+	compileAtOnce(t)
 	defer debug.SetGCPercent(debug.SetGCPercent(5))
 	limit := time.Duration(0)
 	defer func() { noCaches = false }()
@@ -204,19 +206,111 @@ function h(i) { try { return i } finally { i = 'changed' } } function* gen(n) { 
 for (let i = 0; i < 40; i++) { const log = []; note([f(i, log), log, g(i % 8), h(i)]); const it = gen(i % 4), r = []; for (const v of it) { r.push(v); if (i % 7 == 6) break } if (i % 5 == 4) { const x = gen(3); x.next(); r.push(x.throw(i).value, x.return(1).value, x.next().value) } note(r) }`,
 }
 
+func runEdgeCase(t *testing.T, src string, variant int, interpret bool) []string {
+	r := New()
+	r.SetInterpret(interpret)
+	v, err := r.RunScript("edge.js", fmt.Sprintf("var variant = %d;", variant)+"var log = []; function note(v) { log.push(Array.isArray(v) ? v.map(String).join() : String(v)) }\n"+src+"\nlog.join('\\n')")
+	if err != nil {
+		t.Error(err)
+	}
+	return strings.Split(r.toString(v).String(), "\n")
+}
+
+// TestCompiledAside runs them while a goroutine compiles, several at once.
+func TestCompiledAside(t *testing.T) {
+	compileAtOnce(t)
+	jitCalls, jitLoops, jitAside = 2, 1, true
+	for name, src := range edgeCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for variant := range 4 {
+				if want, got := runEdgeCase(t, src, variant, true), runEdgeCase(t, src, variant, false); !slices.Equal(got, want) {
+					for i := range min(len(got), len(want)) {
+						if got[i] != want[i] {
+							t.Errorf("line %d:\n%s\nwant\n%s", i, got[i], want[i])
+							break
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestReplacedCode runs a loop whose first code knows nothing of the types,
+// and a function that takes long to be called again.
+func TestReplacedCode(t *testing.T) {
+	if !initJITStubs() {
+		t.Skip("nothing is compiled here")
+	}
+	compileAtOnce(t)
+	jitCalls, jitLoops, jitAside = 1, 0, true
+	r := New()
+	r.SetInterpret(false)
+	before := jitReplaced.Load()
+	v, err := r.RunScript("replaced.js", `function f(n) { const a = new Float32Array(8), s = ['a', 'b']; let sum = 0, t = '';
+	for (let i = 0; i < n; i++) { a[i & 7] = i; sum += a[i & 7]; if (i % 50000 == 0) t += s[i & 1] } return sum + t }
+f(3e6)`)
+	if err != nil || r.toString(v).String() != "4499998500000"+strings.Repeat("a", 60) {
+		t.Errorf("got %v, %v", r.toString(v), err)
+	}
+	if jitReplaced.Load() == before {
+		t.Error("it stayed in the first code")
+	}
+}
+
+// TestCodeReplacedAnyTime has a goroutine replace the code of functions all
+// the time, by code that knows more or less, while they run and leave it.
+func TestCodeReplacedAnyTime(t *testing.T) {
+	if !initJITStubs() {
+		t.Skip("nothing is compiled here")
+	}
+	compileAtOnce(t)
+	r := New()
+	r.SetInterpret(false)
+	src := `function g(o, i) { return o.n + String(i).length } function f(n) { let s = 0, t = ''; const o = { n: 1 };
+	for (let i = 0; i < n; i++) { s += g(o, i); if (i % 100 == 0) t += 'x' + (i & 1); s -= Math.trunc(i / 7) % 2 } return s + t.length }`
+	if _, err := r.RunScript("f.js", src+"; for (let i = 0; i < 100; i++) f(3)"); err != nil {
+		t.Fatal(err)
+	}
+	want, err := r.RunScript("want.js", "f(60000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobs []jitJob
+	for _, name := range []string{"f", "g"} {
+		v, _ := r.RunScript("name.js", name)
+		c := v.obj().closure()
+		jobs = append(jobs, jitJob{c.code, slices.Clone(c.inst.seen)}, jitJob{c.code, nil})
+	}
+	stop, done := make(chan bool), make(chan bool)
+	go func() {
+		defer close(done)
+		for i := range 20000 {
+			select {
+			case <-stop:
+				return
+			default:
+				jobs[i%len(jobs)].compile()
+			}
+		}
+	}()
+	for range 20 {
+		if got, err := r.RunScript("got.js", "f(60000)"); err != nil || got != want {
+			t.Errorf("got %v, %v, want %v", got, err, want)
+			break
+		}
+	}
+	close(stop)
+	<-done
+}
+
 func TestCompiledEdgeCases(t *testing.T) {
-	calls, loops := jitCalls, jitLoops
-	defer func() { jitCalls, jitLoops = calls, loops }()
+	compileAtOnce(t)
 	defer func() { noCaches = false }()
 	run := func(src string, variant int, interpret bool) []string {
-		r := New()
-		r.SetInterpret(interpret)
 		noCaches = interpret
-		v, err := r.RunScript("edge.js", fmt.Sprintf("var variant = %d;", variant)+"var log = []; function note(v) { log.push(Array.isArray(v) ? v.map(String).join() : String(v)) }\n"+src+"\nlog.join('\\n')")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Split(r.toString(v).String(), "\n")
+		return runEdgeCase(t, src, variant, interpret)
 	}
 	for name, src := range edgeCases {
 		if name == "getters" || name == "builtins" { // (some paths are for when it marks)
@@ -560,8 +654,7 @@ func (p *programmer) expr(n int) string {
 
 // Loops end when they are interrupted, whatever they do.
 func TestInterruptCompiled(t *testing.T) {
-	calls, loops := jitCalls, jitLoops
-	defer func() { jitCalls, jitLoops = calls, loops }()
+	compileAtOnce(t)
 	jitCalls, jitLoops = 1, 0
 	for _, body := range []string{
 		"", "Date.now()", "Math.sin(1)", "Math.floor(1.5)", "f(1)", "f.call(null, 1)", "f.apply(null, [1])", "new F()", "new Date(0)",
@@ -600,6 +693,7 @@ func TestStaysCompiled(t *testing.T) {
 		`function f(i) { for (const x of [1, 2]) try { if (x + i & 1) continue; i += x } catch (e) { i = e } finally { if (i > 1e6) break } return i }`,
 		`function f(i) { let [a, , b = 'z', ...c] = 'x' + i; switch (a + b) { case 'x1': return 1; case 'x2': return c.length } return typeof b === 'string' ? i : b }`,
 	} {
+		compileAtOnce(t)
 		r := New()
 		r.SetInterpret(false)
 		v, err := r.RunScript("f.js", src+"; let was = 0; for (let i = 0; i < 100; i++) was += f(i); f")
@@ -631,8 +725,7 @@ func TestStaysCompiled(t *testing.T) {
 // TestSharedSlots changes the properties that functions made of the same
 // code begin with, which must not show on the others.
 func TestSharedSlots(t *testing.T) {
-	calls, loops := jitCalls, jitLoops
-	defer func() { jitCalls, jitLoops = calls, loops }()
+	compileAtOnce(t)
 	jitCalls, jitLoops = 3, 3
 	changes := []string{
 		"f.prototype = 7", "f.prototype.x = 7", "f.extra = 7", "f.length = 7", "f.name = 'n'",

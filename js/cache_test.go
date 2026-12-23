@@ -10,8 +10,7 @@ import (
 // number in the global and in the runtime's table of atoms, by turns, with
 // the same objects: the caches must not take one for the other.
 func TestCachedNamesOfBothTables(t *testing.T) {
-	calls, loops := jitCalls, jitLoops
-	defer func() { jitCalls, jitLoops = calls, loops }()
+	compileAtOnce(t)
 	jitCalls, jitLoops = 3, 2
 	for _, interpret := range []bool{true, false} {
 		r := New()
@@ -71,4 +70,12 @@ func TestCachedNamesOfBothTables(t *testing.T) {
 			t.Errorf("only %d pairs of names", pairs)
 		}
 	}
+}
+
+// compileAtOnce has no goroutine compile, and jitCalls and jitLoops restored,
+// until the test ends.
+func compileAtOnce(t *testing.T) {
+	calls, loops, aside := jitCalls, jitLoops, jitAside
+	t.Cleanup(func() { jitCalls, jitLoops, jitAside = calls, loops, aside })
+	jitAside = false
 }
