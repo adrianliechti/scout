@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
