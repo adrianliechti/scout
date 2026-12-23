@@ -387,7 +387,7 @@ func (a *Asm) Shift32(op Shift, d, s, t R) {
 }
 
 func (a *Asm) Shift32Imm(op Shift, d, s R, n uint8) {
-	if d != s {
+	if d != s || n&31 == 0 { // (which clears the upper half of d)
 		a.rr(0, false, uint8(d), uint8(s), 0x8b)
 	}
 	if n&31 != 0 {

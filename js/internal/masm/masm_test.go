@@ -137,9 +137,12 @@ func TestIntegerOps(t *testing.T) {
 		{"shl", func(a *Asm, d, x, y R) { a.Shift32(Shl, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x) << (y & 31)) }},
 		{"shr", func(a *Asm, d, x, y R) { a.Shift32(Shr, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x) >> (y & 31)) }},
 		{"sar", func(a *Asm, d, x, y R) { a.Shift32(Sar, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(int32(x) >> (y & 31))) }},
-		{"shlimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Shl, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(x) << n) }},
-		{"shrimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Shr, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(x) >> n) }},
-		{"sarimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Sar, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(int32(x) >> n)) }},
+	}
+	for _, n := range []uint8{0, 1, 31, n} {
+		ops = append(ops,
+			op{"shlimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Shl, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(x) << n) }},
+			op{"shrimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Shr, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(x) >> n) }},
+			op{"sarimm", func(a *Asm, d, x, y R) { a.Shift32Imm(Sar, d, x, n) }, func(x, y uint64) uint64 { return uint64(uint32(int32(x) >> n)) }})
 	}
 	for _, v := range []int32{imm, small, 1, 0xff, 0xf0, -1, 0, math.MinInt32, 0x7ffffffe} {
 		ops = append(ops,
