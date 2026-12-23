@@ -218,8 +218,25 @@ type (
 	}
 )
 
-// newObjectRoom creates an ordinary object that has room for n properties.
-func (r *Runtime) newObjectRoom(proto *Object, n int) *Object {
+// childRoot returns the shape without properties for the objects that a class
+// makes, which inherit from proto. Each class has its own, so that instances
+// of different classes have different shapes even with the same properties:
+// inline caches find the methods by the shape.
+func (r *Runtime) childRoot(proto *Object) *Shape {
+	if proto == nil || proto == r.objectProto {
+		return r.rootShape
+	}
+	if s, ok := r.childRoots.Get(proto.side); ok {
+		return s
+	}
+	s := &Shape{rt: r}
+	r.childRoots.Set(&proto.side, s)
+	return s
+}
+
+// newObjectRoom creates an ordinary object with the shape root (without
+// properties) that has room for n of them.
+func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
 	var o *Object
 	var slots []Value
 	switch {
@@ -252,7 +269,7 @@ func (r *Runtime) newObjectRoom(proto *Object, n int) *Object {
 	default:
 		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxShared))
 	}
-	o.shape, o.slots, o.proto, o.flags = r.rootShape, slots, proto, objExtensible
+	o.shape, o.slots, o.proto, o.flags = root, slots, proto, objExtensible
 	return o
 }
 
@@ -264,7 +281,7 @@ const freshMax = 32
 func (r *Runtime) createThis(newTarget *Object) *Object {
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
 	if c, ok := newTarget.internal.(*closure); ok {
-		return r.newObjectRoom(proto, c.inst.fresh.slots)
+		return r.newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
 	}
 	return r.newObjectProto(proto, classObject)
 }
@@ -285,13 +302,13 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 		size := min(2*len(f.list), freshMax)
 		if f.proto != proto {
 			size = 1
+			f.proto, f.root = proto, r.childRoot(proto)
 		}
-		f.proto = proto
 		if size != len(f.list) {
 			f.list = make([]*Object, size)
 		}
 		for i := range f.list {
-			f.list[i] = r.newObjectRoom(proto, f.slots)
+			f.list[i] = r.newObjectRoom(proto, f.root, f.slots)
 		}
 		f.n = size
 		f.sample = weak.Make(f.list[size-1])

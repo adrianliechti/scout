@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/internal/side"
 	"github.com/adrianliechti/scout/js/regexp"
 )
 
@@ -163,6 +164,8 @@ type Runtime struct {
 	locale    string         // the default locale of Intl ("": en-US)
 	localeFmt localeCaches   // builtins_intl.go
 	rootShape *Shape
+	// childRoots has the root shapes of childRoot, with the prototypes.
+	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
 	fnShape2   *Shape

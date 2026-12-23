@@ -199,6 +199,7 @@ type freshObjects struct {
 	list   []*Object
 	n      int
 	proto  *Object
+	root   *Shape // childRoot(proto)
 	sample weak.Pointer[Object]
 }
 

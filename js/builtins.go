@@ -330,6 +330,9 @@ func (r *Runtime) initObject() {
 			po = p.obj()
 		}
 		o := r.newObjectProto(po, classObject)
+		if po != nil && po.flags&objIsProto != 0 { // (others may have but this heir)
+			o.shape = r.childRoot(po)
+		}
 		if props := arg(args, 1); props.k != KindUndefined {
 			r.objectDefineProperties(o, props)
 		}
