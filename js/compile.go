@@ -170,6 +170,7 @@ type funcCode struct {
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
 	nameStr    *String
+	jitted     // (jit.go)
 }
 
 // codeInst holds the per-runtime state of a funcCode: its inline caches and
@@ -178,6 +179,10 @@ type funcCode struct {
 type codeInst struct {
 	caches   []propCache
 	children []*codeInst
+	// calls and loops count what makes the code worth compiling to machine
+	// code, seen has what the compiler should know of each instruction.
+	calls, loops uint32
+	seen         []uint8
 }
 
 // newCodeInst creates an instance; its caches are allocated when the code
@@ -1193,6 +1198,8 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.nlocals = fs.nregs
 	fc.ncells = fs.ncells
 	fc.maxStack = fs.maxDepth + 4
+	fc.frameSize = fc.nlocals + fc.maxStack
+	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.captures = fs.captures
 	fc.ncache = fs.ncache
 	fc.litKeys = fs.litKeys

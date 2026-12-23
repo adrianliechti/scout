@@ -1,0 +1,13 @@
+//go:build !((amd64 || arm64) && (linux || darwin || windows))
+
+package js
+
+// There is no compiler for this platform: all is interpreted.
+
+type jitArena struct{}
+
+func (r *Runtime) jitCompile(fr *frame) bool { return false }
+
+func (r *Runtime) runJIT(base int) (Value, bool, *Exception) {
+	panic("js: no compiled code")
+}
