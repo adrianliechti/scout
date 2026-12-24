@@ -188,6 +188,7 @@ func (r *Runtime) catch(base int, exc *Exception) bool {
 		}
 		h := fr.tries[n-1]
 		fr.tries = fr.tries[:n-1]
+		fr.notOptimized()
 		fr.stack[h.sp] = exc.val
 		fr.sp, fr.pc = h.sp+1, h.pc
 		r.truncFrames(i + 1)

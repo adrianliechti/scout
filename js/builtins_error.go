@@ -357,8 +357,9 @@ func (r *Runtime) illegalConstructorMessage(msg *String) *String {
 		return msg
 	}
 	name := ""
-	for i := len(r.frames) - 1; i >= 0; i-- {
-		fr := r.frames[i]
+	frames := r.allFrames()
+	for i := len(frames) - 1; i >= 0; i-- {
+		fr := frames[i]
 		if fr.code == nil {
 			continue // a native, such as this constructor
 		}

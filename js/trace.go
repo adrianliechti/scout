@@ -102,8 +102,9 @@ func (r *Runtime) traceName(o *Object) string {
 // traceFrom reports whether the innermost script frame is page code (not
 // the browser's own builtin scripts), with a realm tag.
 func (r *Runtime) traceFrom() (string, bool) {
-	for i := len(r.frames) - 1; i >= 0; i-- {
-		if c := r.frames[i].code; c != nil {
+	frames := r.allFrames()
+	for i := len(frames) - 1; i >= 0; i-- {
+		if c := frames[i].code; c != nil {
 			if c.source != nil && c.source.builtin {
 				return "", false
 			}

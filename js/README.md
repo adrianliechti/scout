@@ -24,7 +24,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `compile*.go`, `scope.go`, `bytecode.go` | AST → bytecode, scope analysis, closure capture, opcode definitions and disassembler |
 | `vm.go`, `vm_step.go` | interpreter loop, inline caches, calls; a single instruction by itself, for compiled code |
 | `jit*.go` | bytecode → machine code: when and how compiled code runs (`jit.go`, `jit_run.go`), the compiler (`jit_compile.go`, `jit_ops.go`), builtins it knows (`jit_intrinsics.go`), shared pieces of code (`jit_stubs.go`), host functions that are machine code (`jit_machine.go`) |
-| `internal/masm/` | the compiler's assembler for x86-64 and ARM64 |
+| `opt*.go` | the optimizer for hot functions: when (`opt.go`), what the interpreter saw (`opt_feedback.go`), bytecode → graph (`opt_build.go`, `opt_ops.go`, `opt_ir.go`), loops, registers, graph → machine code (`opt_loops.go`, `opt_regs.go`, `opt_emit.go`) |
+| `internal/masm/` | the compilers' assembler for x86-64 and ARM64 |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
 | `value.go`, `string.go`, `atom.go`, `conv.go` | 16-byte `Value`, ASCII/UTF-16 strings with ropes, global and per-runtime atoms, conversions |
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
@@ -170,7 +171,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   `Interrupt` and the depth of recursion are the same either way.
   `Runtime.SetInterpret` turns it off for a runtime, the environment variable
   `SCOUT_JS_COMPILE=never` for a process; for tests, `always` compiles every
-  function at its first call and `now` the usual ones without the goroutine.
+  function at its first call, `now` the usual ones without the goroutine, and
+  `base` does without the optimizer. With `opt` all functions are optimized at
+  once, or with `opt:4` after four calls.
   `SCOUT_JS_PERF=functions` or `ops` tells Linux's perf the names of compiled
   code. Other platforms interpret.
 - **Loops**: the compiler goes through the bytecode once, but first looks at
@@ -179,9 +182,29 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   which have no value that matters when it begins. Those that are read the
   most are in registers. If the end of the loop turns out not to keep that,
   the function is compiled again without it (`jit_flow.go`).
+- **Optimizer**: compiled code counts down as it runs, and the function where
+  the count ends gets warmer. A warm one is interpreted for some thousand
+  instructions, which notes the kinds of values, shapes, elements and called
+  functions at each, and is then compiled once more, aside, into a graph in
+  SSA form. Values are plain integers and floats there, in registers across
+  loops and calls in place; what was checked or loaded once is known until
+  something may change it; what is the same in each iteration moves in front
+  of the loop; functions that are called often enough are compiled in place,
+  several deep. Prototypes are checked by their shapes, so a page that goes
+  on loading does not invalidate the code. Whatever the graph does not know
+  is an instruction as the first compiler makes it, with the variables in
+  the frame. Where a value is not what it was, the code gives up: Go puts
+  the variables, also of functions in place, where the interpreter has them
+  (`Runtime.gaveUp`), and it notes for a moment what is different. Code that
+  does so again and again is discarded, sooner if there is little of it, and
+  the function compiled for what is known by then, twelve times at most.
+  Generators and async functions are left to the first compiler.
+  `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
+  code gives up, `graphs` the graphs too, with `:name` those of a function.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
-  allocated on first execution.
+  allocated on first execution. Machine code belongs to the script, optimized
+  code to a runtime: others that call the function go on to the first kind.
 - **Lazy builtins**: Math, collections, Reflect/Proxy, RegExp, Date, typed
   arrays, disposables and Intl are created per realm on first access, so a
   new realm costs about 90 µs and 1.6k allocations. An embedder adds lazy
@@ -243,11 +266,11 @@ compiled):
 
 | Area | Pass | Rate |
 |---|---|---|
-| language | 43701/44074 | 99.2% |
+| language | 43702/44074 | 99.2% |
 | built-ins without Temporal | 37485/37626 | 99.6% |
 | annexB | 1341/1351 | 99.3% |
 | staging without Temporal | 2688/2768 | 97.1% |
-| all, without intl402 and Temporal | 85215/85819 | 99.3% |
+| all, without intl402 and Temporal | 85216/85819 | 99.3% |
 | intl402 without Temporal | 2060/2214 | 93.0% |
 
 Temporal is not implemented. The annexB failures are the setters of
@@ -271,10 +294,12 @@ parser tests and the browser polyfill page-startup test. `TestLikeV8`
 compares scripts in `testdata` with V8's output, and
 `TestCompiledLikeInterpreted` runs random programs compiled and
 interpreted (`-programs 1000 -first 5000` for more and other ones). After a
-change to the compiler, also run the tests with `SCOUT_JS_COMPILE=always`,
-and on the other architecture:
+change to a compiler, also run the tests with `SCOUT_JS_COMPILE=always` or
+`opt` (with `GOGC=off` too: a collection makes compiled code leave for Go more
+often, and random programs find less), and on the other architecture:
 
     SCOUT_JS_COMPILE=always go test ./js
+    SCOUT_JS_COMPILE=opt GOGC=off go test ./js -run 'Random|Compiled' -programs 200 -first 5000
     GOARCH=arm64 CGO_ENABLED=0 go test -c -o js.test ./js && cd js && qemu-aarch64-static ../js.test -test.short
 
 ## Performance

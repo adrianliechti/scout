@@ -1,0 +1,141 @@
+//go:build (amd64 || arm64) && (linux || darwin || windows)
+
+package js
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"testing"
+)
+
+// optimizeAtOnce has functions optimized as soon as anything is known of
+// them, while they wait.
+func optimizeAtOnce(t *testing.T) {
+	compileAtOnce(t)
+	off, heat, sessions, fuel := optOff, optHeat, optSessions, optFuel
+	t.Cleanup(func() { optOff, optHeat, optSessions, optFuel = off, heat, sessions, fuel })
+	jitCalls, jitLoops, optOff, optHeat, optSessions, optFuel = 1, 0, false, 0, 2, 40
+}
+
+// TestOptimized compares optimized functions with interpreted ones, first
+// with what they have seen and then with something else.
+func TestOptimized(t *testing.T) {
+	optimizeAtOnce(t)
+	for name, body := range map[string]string{
+		"catch": `
+function f(a, n) { let s = 0, last = -1; for (let i = 0; i < n; i++) { try { s += a[i % a.length].x; last = i; } catch (e) { s += 1000; last = -i; } } return s + ':' + last; }
+const a = [{ x: 1 }, { x: 2 }, { x: 3 }]; for (let i = 0; i < 100; i++) f(a, 50);
+log(f(a, 50), f([{ x: 1 }, null, { x: 2 }], 50), f([{ x: 1 }, undefined, { get x() { throw 1; } }], 51), f(a, 50));`,
+		"catch from a call": `
+function g(v) { if (v > 40) throw new Error('v' + v); return v * 2; }
+function f(n) { let s = 0, k = 0.5; for (let i = 0; i < n; i++) { let t = i * 3; try { k += 0.25; s += g(i); t = 7; } catch (e) { s -= t; k *= 2; s += e.message.length; } } return s + '/' + k; }
+for (let i = 0; i < 100; i++) f(30); log(f(30), f(45), f(60), f(30));`,
+		"finally": `
+function f(n) { let s = 0; for (let i = 0; i < n; i++) { try { if (i % 7 === 3) continue; s += i; } finally { s += 0.5; } } return s; } for (let i = 0; i < 100; i++) f(30); log(f(30), f(3));`,
+		"of an array": `
+function f(a) { let s = 0; for (const x of a) { if (x === 77) break; if (x === 5) continue; s = s * 3 + x | 0; } return s; }
+for (let i = 0; i < 500; i++) f([1, 2, 3, 4, 5, 6]);
+log(f([1, 2, 3, 4, 5, 6]), f([1, 77, 3]), f([1.5, 2.5]), f([1, , 3]), f('123'), f(new Set([4, 5, 6])), f(new Map([[1, 2]]).keys()), f((function* () { yield 1; yield 2; })()), f([]));
+const all = (at, end) => ({ [Symbol.iterator]() { let i = at; return { next() { return { value: i, done: i++ > end }; }, return() { log('closed'); return {}; } }; } });
+log(f(all(0, 6)), f(all(76, 90)));
+function grow(a) { let n = 0; for (const x of a) { if (x < 3) a.push(x + 1); n += x; } return n; } for (let i = 0; i < 300; i++) grow([0, 1]); log(grow([0, 1, 2]));`,
+		"of a generator": `
+function* gen(n) { for (let i = 0; i < n; i++) yield i; }
+function f(n) { let s = 0; for (const x of gen(n)) { for (const y of gen(3)) { if (y == 2) break; s += x * y; } if (x > 6) return s; } return s; }
+for (let i = 0; i < 300; i++) f(9); log(f(9), f(3), f(20));`,
+		"destructured": `
+function f(n) { let s = 0; for (const [k, v] of Object.entries({ a: n, b: 2, c: 3 })) s += v + k.length; const [x, , y = 5, ...z] = [n, 1, undefined, 8, 9]; return s + x + y + z.join(); }
+for (let i = 0; i < 300; i++) f(i); log(f(1), f('q'));`,
+		"in an object": `
+function f(o) { let s = ''; for (const k in o) s += k + o[k]; return s; }
+for (let i = 0; i < 300; i++) f({ a: 1, b: 2 }); log(f({ x: 1, y: 2, z: 3 }), f([7, 8]), f('ab'), f(null), f(Object.create({ up: 1 }, { no: { value: 1 } })));`,
+		"many shapes": `
+function A(x) { this.k = 1; this.x = x; } function B(x) { this.x = x; this.y = 2; } function C(x) { this.q = 0; this.r = 1; this.x = x; } class D { constructor(x) { this.z = 1; this.x = x; } get w() { return 3; } }
+A.prototype.m = function () { return this.x + 1; }; B.prototype.m = function () { return this.x * 2; }; C.prototype.m = function () { return -this.x; }; D.prototype.m = function () { return 0.5; };
+function sum(os) { let s = 0; for (let i = 0; i < os.length; i++) { const o = os[i]; s += o.x; o.x = s % 7; s += o.m(); } return s; }
+const os = []; for (let i = 0; i < 40; i++) os.push(new [A, B, C, D][i % 4](i)); for (let i = 0; i < 100; i++) sum(os); log(sum(os));
+os.push({ x: 's', m() { return 't'; } }); log(sum(os)); os.pop(); os.push({ m() { return 1; } }); log(sum(os));
+Object.defineProperty(os[3], 'x', { get() { return 100; }, set(v) { log('set', v); } }); log(sum(os)); B.prototype.m = () => 1000; log(sum(os)); Object.freeze(os[4]); log(sum(os));`,
+		"the same object twice": `
+function f(o, p) { let s = 0; for (let i = 0; i < 20; i++) { s += o.x; p.x = i; s += o.x; p.extra = i; s += o.extra | 0; } return s; } function A(x) { this.k = 1; this.x = x; }
+for (let i = 0; i < 100; i++) { f(new A(1), { x: 2 }); const a = new A(3); f(a, a); } const a = { x: 4 }; log(f(a, a), f(new A(5), { x: 6 }));`,
+		"added properties": `
+function P(a, b) { this.a = a; this.b = b; if (a > 5) this.c = a + b; this.d = this.a; }
+function f(n) { let s = 0; for (let i = 0; i < n; i++) { const p = new P(i, i * 0.5); s += p.a + p.b + p.d + (p.c || 0); } return s; }
+for (let i = 0; i < 100; i++) f(12); log(f(12), JSON.stringify(new P(1, 2)), JSON.stringify(new P(9, 'x')));
+function grow(o, n) { o.p1 = n; o.p2 = n + 1; o.p3 = 's'; o.p4 = null; o.p5 = o; o.p6 = true; o.p7 = 1.5; return o; } for (let i = 0; i < 300; i++) grow({}, i);
+const keys = (o) => Object.keys(o).join(); let g = grow({}, 7); log(keys(g), g.p1, g.p2, g.p3, g.p4, g.p5 === g, g.p6, g.p7);
+log(keys(grow(Object.freeze({}), 1)), keys(grow(Object.preventExtensions({ p1: 0 }), 5)));
+Object.defineProperty(Object.prototype, 'p4', { set(v) { log('setter', v); }, configurable: true }); log(keys(grow({}, 8))); delete Object.prototype.p4; log(keys(grow({}, 9)));
+const up = {}, heir = Object.create(up); heir.p1; grow(up, 3); log(heir.p1, heir.p3); for (let i = 0; i < 50; i++) grow([], i); log(keys(grow([1], 1)));`,
+		"private members": `
+class V { #x; #y = 2; constructor(x) { this.#x = x; } get x() { return this.#x; } add(o) { this.#x += o.#x; this.#y++; return this; } len() { return this.#sq(this.#x) + this.#y; } #sq(v) { return v * v; } static is(o) { return #x in o; } get #g() { return this.#y * 10; } g() { return this.#g; } }
+let s = 0; function run(n) { const v = new V(1), w = new V(2.5); for (let i = 0; i < n; i++) { v.add(w); s += v.len() % 100 + v.g(); if (i % 9 == 0) v.add(new V(-20)); } return v.x; }
+for (let i = 0; i < 100; i++) run(30); log(run(30), s, V.is(new V()), V.is({}));
+for (const f of [() => V.prototype.len.call({}), () => V.prototype.add.call(new V(1), {})]) try { f(); } catch (e) { log(e.message); }
+const make = () => class { #z = 1; inc(o) { return ++(o || this).#z; } }; const k1 = new (make())(), k2 = new (make())(); let q = 0; for (let i = 0; i < 1000; i++) q += k1.inc() + (i % 3 ? k2.inc() : 0); log(q);
+try { k1.inc(k2); } catch (e) { log(e.message); }
+class W extends V { #x = 5; own() { return this.#x + super.len(); } } let u = 0; for (let i = 0; i < 500; i++) u += new W(i).own(); log(u);`,
+		"calls from functions in place": `
+function leaf(x) { let s = x; for (let i = 0; i < 3; i++) s += i; return s; } function mid(x, y) { const a = leaf(x); return a * 2 + leaf(y) + x; } function top(o, y) { return mid(o.v, y) + o.v; }
+function f(n) { let s = 0; const o = { v: 1.5 }; for (let i = 0; i < n; i++) { o.v = i; s += top(o, i + 1); } return s; } for (let i = 0; i < 100; i++) f(20); log(f(20), f(0), top({ v: 'a' }, 1), f(33));
+function twice(g, x) { return g(g(x)); } function h(n) { let s = 0; for (let i = 0; i < n; i++) s += twice(i & 1 ? leaf : Math.abs, i) + twice(leaf, 1); return s; } for (let i = 0; i < 100; i++) h(20); log(h(21));
+function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } function k(n) { let s = 0; for (let i = 0; i < n; i++) s += fib(i); return s; } for (let i = 0; i < 20; i++) k(12); log(k(14), fib(1.5));`,
+		"a variable that is a number only later on": `
+function f(n, u) { let a = 1, c = n, k2 = 0; for (let i1 = (n !== a); k2 < 7; k2++, i1++) { let j = 0; while (j < 1 && j < n) { j++; if (i1) { c = c + 3; } if ((0 || -0)) { i1 *= a; } } } return c; }
+for (let i = 0; i < 60; i++) log(i, f(i));`,
+		"prototypes that change": `
+function A() { this.v = 1; } A.prototype.m = function (x) { return this.v + x; }; A.prototype.c = 5; function B() { this.v = 2; } B.prototype = Object.create(A.prototype); class C extends A { }
+function f(o, n) { let s = 0; for (let i = 0; i < n; i++) s += o.m(i) + (o.c | 0) + (o.none === undefined ? 1 : 1000); return s; } function g(o, n) { let s = 0; for (let i = 0; i < n; i++) { const x = new o; x.w = i; s += x.w + (x.none | 0) + x.v; } return s; }
+const make = () => [new A, new B, new C, Object.create(new B)], warm = (l) => { for (let i = 0; i < 60; i++) for (const o of l) f(o, 5); for (let i = 0; i < 60; i++) { g(A, 4); g(B, 4); } }; const show = (l) => log(l.map((o) => { try { return f(o, 7); } catch (e) { return e.message; } }), g(A, 5), g(B, 5));
+const l = make(); warm(l); show(l);
+const steps = [() => { A.prototype.c = 6; }, () => { B.prototype.c = 7; }, () => { delete B.prototype.c; }, () => { Object.defineProperty(A.prototype, 'c', { get() { return this.v * 100; }, configurable: true }); }, () => { Object.defineProperty(A.prototype, 'c', { value: 8, configurable: true }); },
+	() => { Object.defineProperty(A.prototype, 'c', { get() { return 9; }, configurable: true }); }, () => { A.prototype.none = 1; }, () => { delete A.prototype.none; }, () => { Object.prototype.none = 2; }, () => { delete Object.prototype.none; }, () => { Object.setPrototypeOf(B.prototype, C.prototype); }, () => { C.prototype.m = (x) => x * 3; },
+	() => { Object.setPrototypeOf(B.prototype, null); }, () => { Object.setPrototypeOf(B.prototype, A.prototype); }, () => { Object.defineProperty(A.prototype, 'w', { set(v) { this.v = v; }, get() { return 50; }, configurable: true }); }, () => { delete A.prototype.w; }, () => { Object.defineProperty(Object.prototype, 'w', { value: 3, writable: false, configurable: true }); }, () => { delete Object.prototype.w; },
+	() => { for (let i = 0; i < 200; i++) A.prototype['p' + i] = i; }, () => { A.prototype.m = function (x) { return x; }; }, () => { delete A.prototype.m; }, () => { A.prototype.m = Math.sqrt; }, () => { Object.freeze(A.prototype); }];
+for (const step of steps) { step(); show(l); show(make()); warm(l.filter((o) => typeof o.m === 'function')); show(l); }
+const low = (x) => { let s = ''; for (let i = 0; i < 3; i++) s += x.toLowerCase() + x.at(i); return s; }; for (let i = 0; i < 100; i++) low('AbC'); log(low('XYz')); String.prototype.at = function (i) { return typeof this + i; }; log(low('XYz')); String.prototype.toLowerCase = () => '-'; log(low('XYz'), low(['a', 'b', 'c'].map(String)[0])); try { low(5); } catch (e) { log(e.message); }`,
+		"-0 where there were only whole numbers": `
+const show = (v) => Array.isArray(v) ? v.map(show).join() : Object.is(v, -0) ? '-0' : String(v);
+function loop(i, n) { let h = i / 4; const out = []; for (let j = 0; j < n; j++) { out.push(h); h = i + 0; } return out.concat(h); }
+function less(i, n) { let h = i / 4; const out = []; for (let j = 0; j < n; j++) { out.push(h); h = i - 0; } return out.concat(h); }
+function add(i, k) { let h = k / 4; if (k & 1) h = i + 0; return [h, i, h * 1, -h]; }
+let s = []; for (let k = 0; k < 400; k++) { const i = k > 300 && k % 3 == 0 ? -0 : k % 5; s.push(show(loop(i, 4)), show(less(i, 4)), show(add(i, k)), show(add(k, 1)), show(add(-0, k >> 8))); } log(s.join(' '));`,
+		"traces of functions in place": `
+const where = (e) => e.stack.split('\n').slice(1).map((l) => l.trim().replace(/\(.*:(\d+):(\d+)\)/, '$1:$2')).join(' ');
+class P { constructor(v) { this.v = v; } get(d) { return this.up(d) + 1; } up(d) { return deep(this, d); } }
+function deep(p, d) { if (d > 50) throw new Error('deep ' + d); let s = 0; for (let i = 0; i < 2; i++) s += p.v; if (d > 45) s += where(new Error('x')); return s; }
+function outer(p, d) { return p.get(d); } function f(n, d) { const p = new P(2); let s = 0; for (let i = 0; i < n; i++) s += outer(p, i + d); return s; }
+for (let i = 0; i < 100; i++) f(20, 0); log(f(20, 0), f(2, 45)); try { f(10, 48); } catch (e) { log(e.message, where(e)); }
+function g(n) { let s = 0; for (let i = 0; i < n; i++) { try { s += f(3, i * 5); } catch (e) { s += where(e).length; } } return s; } log(g(3), g(12));
+function call(o) { return o.m(1); } function not(o) { return call(o); } for (let i = 0; i < 200; i++) not({ m: leaf }); function leaf(x) { let s = 0; for (let i = 0; i < 3; i++) s += x; return s; }
+for (const o of [{}, { m: 3 }, null, { m: class {} }, { m: null }]) try { not(o); } catch (e) { log(e.message, where(e)); }
+const seen = {}; function mark() { Error.captureStackTrace(seen, inner); let i = 0; while (i < 2) i++; return i; } function inner() { return mark() + 1; } function out(n) { let s = 0; for (let i = 0; i < n; i++) s += inner(); return s; } for (let i = 0; i < 60; i++) out(5); log(where(seen));`,
+		"natives and getters in place": `
+class Q { #n = 1; get size() { let s = 0; for (let i = 0; i < 2; i++) s += this.#n; return s; } has(x) { return this.list.indexOf(x) >= 0; } constructor(l) { this.list = l; } add(x) { if (this.has(x)) return this.size; this.list.push(x); this.#n++; return this.make(x).x; } make(x) { return { x, y: [x, this.size] }; } }
+function f(n) { const q = new Q([]); let s = 0; for (let i = 0; i < n; i++) s += q.add(i % 7) + q.size; return s + ' ' + q.list; } for (let i = 0; i < 100; i++) f(20); log(f(20), f(3));
+Array.prototype.indexOf = function () { return -1; }; log(f(5));
+const parse = (s) => parseInt(s, 10), low = (s) => s.toLowerCase(), both = (s) => low(s) + parse(s); function g(n) { let s = ''; for (let i = 0; i < n; i++) s += both(i + 'A'); return s; } for (let i = 0; i < 100; i++) g(10); log(g(12));
+function get(o, k) { return o[k]; } function each(l) { let s = 0; for (let i = 0; i < l.length; i++) s += get(l[i], 'v') + get(l[i], 0); return s; }
+for (let i = 0; i < 100; i++) each([{ v: 1, 0: 2 }, [3]]); log(each([{ v: 1, 0: 2 }, 'xy', [3], { get v() { return where.name; } }])); function where() {}`,
+		"collections during calls": `
+function make(i) { const a = []; for (let k = 0; k < 40; k++) a.push({ k: i + k, s: 'n' + k }); return a; } function wrap(i, o) { const m = make(i); return { m, o, n: m.length }; } function f(n) { let s = 0, last = null; for (let i = 0; i < n; i++) { last = wrap(i, last && last.m); s += last.m[i % 40].k + last.n + (last.o ? last.o[3].s.length : 0); } return s; }
+let t = 0; for (let i = 0; i < 60; i++) t += f(100); log(t);`,
+		"handlers around functions in place": `
+function may(x) { let s = 0; for (let i = 0; i < 2; i++) { if (x === 13) throw { x }; s += x; } return s; } function mid(x) { return may(x) + 1; } function f(n, z) { let a = 0, b = z * 1.5, c = 'q'; for (let i = 0; i < n; i++) { a = i * 2; try { b += mid(i); c = 'r' + i; } catch (e) { b += e.x * a; c += '!'; } } return a + ' ' + b + ' ' + c; }
+for (let i = 0; i < 100; i++) f(12, i); log(f(12, 1), f(14, 1), f(20, 2), f(13, 0));`,
+		"class fields": `
+class A { x = 1; y = this.x + 1; constructor(z) { this.z = z; } } class B extends A { w = 5; constructor() { super(9); this.v = this.w; } }
+let o; for (let i = 0; i < 1000; i++) o = new B(); log(JSON.stringify(o), JSON.stringify(new A(2)));`,
+	} {
+		likeInterpreted(t, name, "const lines = [], log = (...v) => lines.push(v.map(String).join(' '));\n"+body+"\nlines.join('\\n');")
+	}
+}
+
+// TestOptimizedEnds has a program for which finding out how far away the next
+// use of the variables is went on forever.
+func TestOptimizedEnds(t *testing.T) {
+	optimizeAtOnce(t)
+	const seed = 30121
+	likeInterpreted(t, fmt.Sprint("program ", seed), loopProgram(rand.New(rand.NewPCG(seed, 3))))
+}

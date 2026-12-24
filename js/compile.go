@@ -192,6 +192,8 @@ type codeInst struct {
 	fresh        freshObjects
 	fnSlots      []Value       // the first slots of its functions
 	made         *madeClosures // some of its functions, for compiled code
+	opt          *optInst      // what the optimizer knows (opt.go)
+	optID        uint64        // that tells its code of which instance the closure is
 }
 
 // freshObjects are for the instances that a constructor makes.
@@ -1277,6 +1279,7 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.maxStack = fs.maxDepth + 4
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
+	fc.special = fc.bindThis || fc.isClassCtor
 	fc.captures = fs.captures
 	fc.ncache = fs.ncache
 	fc.litKeys = fs.litKeys

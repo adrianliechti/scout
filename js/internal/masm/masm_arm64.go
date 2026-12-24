@@ -593,3 +593,32 @@ func (a *Asm) NearF(d R, s F) { a.emit(0x9e600000 | uint32(s)<<5 | uint32(d)) }
 // CvtF sets d = s, a signed 64-bit integer; CvtF32 one of 32 bits.
 func (a *Asm) CvtF(d F, s R)   { a.emit(0x9e620000 | uint32(s)<<5 | uint32(d)) }
 func (a *Asm) CvtF32(d F, s R) { a.emit(0x1e620000 | uint32(s)<<5 | uint32(d)) }
+
+// Sub sets d = s - t and Mul d = s * t (64 bits).
+func (a *Asm) Sub(d, s, t R) { a.alu32(0xcb000000, d, s, t) }
+func (a *Asm) Mul(d, s, t R) { a.alu32(0x9b007c00, d, s, t) }
+
+// The same for 32 bits. They clear the upper half of d.
+func (a *Asm) Sub32(d, s, t R) { a.alu32(0x4b000000, d, s, t) }
+func (a *Asm) Mul32(d, s, t R) { a.alu32(0x1b007c00, d, s, t) }
+func (a *Asm) Add32(d, s, t R) { a.alu32(0x0b000000, d, s, t) }
+
+func (a *Asm) Add32Imm(d, s R, v int32) {
+	switch {
+	case v >= 0 && v < 1<<12:
+		a.emit(0x11000000 | uint32(v)<<10 | uint32(s)<<5 | uint32(d))
+	case v < 0 && v > -1<<12:
+		a.emit(0x51000000 | uint32(-v)<<10 | uint32(s)<<5 | uint32(d))
+	default:
+		a.MovImm(tmp2, uint64(uint32(v)))
+		a.Add32(d, s, tmp2)
+	}
+}
+
+// Ext32 sets d to the 32-bit integer in s.
+func (a *Asm) Ext32(d, s R) { a.emit(0x93407c00 | uint32(s)<<5 | uint32(d)) }
+
+// Regs are the registers that code may have values in if it uses neither
+// Caches nor the scratch registers T2 and T3 as such: the last ones are not
+// among those of P.
+var Regs = [...]R{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, T2, T3, Caches, 23}

@@ -231,8 +231,9 @@ type Runtime struct {
 	inbox        *runtimeInbox
 	callPool     [][]Call
 	nativeFrames [][]frame
-	framePool    []*frame // the frames of ordinary calls, by depth
-	jit          jitState // (jit.go)
+	framePool    []*frame   // the frames of ordinary calls, by depth
+	jit          jitState   // (jit.go)
+	optim        optimState // of the optimizer (opt.go)
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -555,17 +556,18 @@ func (r *Runtime) functionNameOf(f *Object) string {
 
 func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 	var sites []callSiteInfo
-	start := len(r.frames) - 1
+	frames := r.allFrames()
+	start := len(frames) - 1
 	if skipUntil != nil {
 		for i := start; i >= 0; i-- {
-			if r.frames[i].fnObj == skipUntil {
+			if frames[i].fnObj == skipUntil {
 				start = i - 1
 				break
 			}
 		}
 	}
 	for i := start; i >= 0 && len(sites) < limit; i-- {
-		fr := r.frames[i]
+		fr := frames[i]
 		cs := callSiteInfo{fn: fr.fnObj, code: fr.code, pc: fr.pc, this: fr.this,
 			isCtor: fr.newTarget.IsObject()}
 		if fr.code == nil {
@@ -574,7 +576,7 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 			}
 			if fr.fnObj != nil {
 				if nf, ok := fr.fnObj.internal().(*nativeFunc); ok {
-					if nf.frame == frameHidden || nf.frame == frameUnderNative && i > 0 && r.frames[i-1].code == nil {
+					if nf.frame == frameHidden || nf.frame == frameUnderNative && i > 0 && frames[i-1].code == nil {
 						continue // V8 shows neither trampolines nor inner builtins
 					}
 				}
@@ -1013,8 +1015,9 @@ func (r *Runtime) captureErrorStack(o, newTarget *Object) {
 		skip = r.frames[n-1].fnObj
 	}
 	if newTarget != nil {
-		for i := len(r.frames) - 1; i >= 0; i-- {
-			if r.frames[i].fnObj == newTarget {
+		frames := r.allFrames()
+		for i := len(frames) - 1; i >= 0; i-- {
+			if frames[i].fnObj == newTarget {
 				skip = newTarget
 				break
 			}
@@ -1146,6 +1149,15 @@ type frame struct {
 	cellBuf []*Cell
 	// ret is where compiled code goes on when the call it makes returns
 	ret uintptr
+	// opt says that ret is in optimized code, and in which: that is where
+	// the frame has to go on.
+	opt uint32
+	// inl is which function runs in place of a call in that code while other
+	// code runs that it has called, or Go performs an instruction of it (see
+	// optPlace). 0: none, it is the frame's own.
+	inl int32
+	// inPlace says that the frame is only a view of such a function.
+	inPlace bool
 }
 
 const (
@@ -1548,7 +1560,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 		fr.cells = fr.cellBuf
 	}
 	fr.this, fr.args = this, args
-	fr.pc, fr.sp, fr.tries = 0, 0, fr.tries[:0]
+	fr.pc, fr.sp, fr.tries, fr.opt, fr.inl = 0, 0, fr.tries[:0], 0, 0
 	copy(fr.regs, args[:min(code.nparams, len(args))])
 	if newTarget != nil {
 		fr.newTarget = objVal(newTarget)
@@ -1576,7 +1588,25 @@ func (r *Runtime) releaseFrame(fr *frame) {
 	clear(fr.buf)
 	clear(fr.cellBuf)
 	fr.this, fr.newTarget, fr.args = Undefined, Undefined, nil
-	fr.tries = fr.tries[:0]
+	fr.tries, fr.opt, fr.inl = fr.tries[:0], 0, 0
+}
+
+// allFrames returns the frames, with those that functions would have that
+// have been compiled in place of their calls.
+func (r *Runtime) allFrames() []*frame {
+	for i, fr := range r.frames {
+		if fr.inl != 0 {
+			all := slices.Clone(r.frames[:i])
+			for _, fr := range r.frames[i:] {
+				all = append(all, fr)
+				if fr.inl != 0 {
+					all = r.appendPlaces(all, fr, fr.inl)
+				}
+			}
+			return all
+		}
+	}
+	return r.frames
 }
 
 // ---------------------------------------------------------------------------
@@ -1774,6 +1804,18 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 	return nil
 }
 
+// EndTask is for the end of a task without pending jobs: what the last calls
+// worked with is not referred to any more.
+func (r *Runtime) EndTask() {
+	if len(r.frames) > 0 || len(r.framePool) < 2 {
+		return
+	}
+	// (the first is not used if it was a script that called the others)
+	if r.framePool[0].fnObj != nil || r.framePool[1].fnObj != nil {
+		r.wipeStacks()
+	}
+}
+
 // wipeStacks clears what the stacks, empty now, still refer to: what the
 // last calls worked with may be all that keeps a document that is gone.
 func (r *Runtime) wipeStacks() {
@@ -1795,6 +1837,7 @@ func (r *Runtime) wipeStacks() {
 	}
 	clear(r.frames[:cap(r.frames)])
 	r.jit.frame = nil // (the last one entered)
+	r.optim.wipe()
 	for _, fr := range r.framePool {
 		if fr.fnObj != nil {
 			fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil

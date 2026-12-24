@@ -93,6 +93,9 @@ func TestCompositorRasterWhileBusy(t *testing.T) {
 		win.scroll(0, y)
 		for {
 			f := frame()
+			if !f.OffLoop {
+				t.Fatalf("y %v: a frame off the loop doesn't say so", y)
+			}
 			if f.Reset || f.LayersChanged {
 				t.Fatalf("y %v: a frame off the loop reset or changed the layers", y)
 			}

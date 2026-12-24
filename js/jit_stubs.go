@@ -58,6 +58,9 @@ var jitStubs struct {
 	// T0 is 0 then, or 1 for the few numbers that Go is to do. They change T0
 	// to T3 and all floating-point registers.
 	sin, cos uintptr
+	// shadeKeep, giveUp and returned are for the optimizer: genShadeKeep,
+	// genGiveUp and genReturned.
+	shadeKeep, giveUp, returned uintptr
 }
 
 func initJITStubs() bool {
@@ -92,6 +95,13 @@ func initJITStubs() bool {
 		genTrigStub(a, false)
 		a.Bind(cos)
 		genTrigStub(a, true)
+		shadeKeep, giveUp, returned := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Bind(shadeKeep)
+		genShadeKeep(a)
+		a.Bind(giveUp)
+		genGiveUp(a)
+		a.Bind(returned)
+		genReturned(a)
 		code, err := a.Finish()
 		if err != nil {
 			panic(err)
@@ -103,13 +113,14 @@ func initJITStubs() bool {
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
 		if jitPerf != "" {
 			var marks []perfMark
-			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos} {
-				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos")[i]})
+			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos, shadeKeep, giveUp, returned} {
+				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos shadeKeep giveUp returned")[i]})
 			}
 			writePerf(base, len(code), "stub", marks)
 		}
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
 		s.sin, s.cos = at(sin), at(cos)
+		s.shadeKeep, s.giveUp, s.returned = at(shadeKeep), at(giveUp), at(returned)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
 	})
 	return s.ok
@@ -398,7 +409,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	} else {
 		bind, bound := a.NewLabel(), a.NewLabel()
 		a.Ld64(P3, T1, offP)
-		a.BrMem8Imm(masm.NE, P2, offCodeBind, 0, bind)
+		a.BrMem8Imm(masm.NE, P2, offCodeSpecial, 0, bind)
 		a.Ld64(P2, T1, offN)
 		a.St64(P0, offFrameThis+offN, P2)
 		a.Bind(bound)
@@ -406,8 +417,10 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.AddImm(T1, T1, 2*valSize)
 		defer func() {
 			// A sloppy function's this is an object: undefined and null are
-			// the global one, stepOp makes objects of other values.
+			// the global one, stepOp makes objects of other values. Classes
+			// cannot be called.
 			a.Bind(bind)
+			a.BrMem8Imm(masm.EQ, P2, offCodeBind, 0, slow)
 			a.Ld64(P2, T1, offN)
 			isObj := a.NewLabel()
 			a.Br64Imm(masm.EQ, P2, int32(KindObject), isObj)
@@ -456,7 +469,13 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.AddImm(P2, P2, -1)
 	a.Jmp(loop)
 	a.Bind(done)
-	a.JmpMem(P1, offCodeAt)
+	// (another thread may have set it to 0 by now, see Runtime.sample)
+	base := a.NewLabel()
+	a.Ld64(P2, P1, offCodeAt)
+	a.Br64Imm(masm.EQ, P2, 0, base)
+	a.JmpReg(P2)
+	a.Bind(base)
+	a.JmpMem(P1, offCodeBase)
 
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
@@ -474,8 +493,6 @@ func genCallStub(a *masm.Asm, construct bool) {
 	if construct {
 		// (P1 has the new.target)
 		a.St64(State, offJitTarget, P1)
-	} else {
-		a.BrBits(masm.NE, P2, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
 	}
 	a.AddImm(P1, T2, offObjClosure)
 	a.Ld64(P2, P1, offCloCode)
@@ -580,11 +597,11 @@ func jitFree(c *jitArena, n int) {
 	}
 }
 
-// freeWith frees the code when fc is garbage.
-func (jc *jitCode) freeWith(fc *funcCode) {
+// freeWith frees the code jc when of is garbage.
+func freeWith[T any](of *T, jc *jitCode) {
 	type region struct {
 		mem *jitArena
 		n   int
 	}
-	runtime.AddCleanup(fc, func(r region) { jitFree(r.mem, r.n) }, region{jc.mem, jc.size})
+	runtime.AddCleanup(of, func(r region) { jitFree(r.mem, r.n) }, region{jc.mem, jc.size})
 }

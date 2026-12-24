@@ -95,6 +95,8 @@ func TestJITInline(t *testing.T) {
 	calls, loops, aside := jitCalls, jitLoops, jitAside
 	defer func() { jitCalls, jitLoops, jitAside = calls, loops, aside }()
 	jitCalls, jitLoops, jitAside = 20, 20, false
+	defer func(was bool) { optOff = was }(optOff)
+	optOff = true
 	if !initJITStubs() {
 		t.Skip("no compiled code")
 	}
@@ -138,6 +140,8 @@ func TestJITInlineBails(t *testing.T) {
 	calls, loops, aside := jitCalls, jitLoops, jitAside
 	defer func() { jitCalls, jitLoops, jitAside = calls, loops, aside }()
 	jitCalls, jitLoops, jitAside = 20, 20, false
+	defer func(was bool) { optOff = was }(optOff)
+	optOff = true
 	if !initJITStubs() {
 		t.Skip("no compiled code")
 	}

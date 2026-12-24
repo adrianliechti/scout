@@ -103,13 +103,17 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp      = iota // stepOp is to perform the instruction of jitState.exit
-	exitReturn         // the function returned jitState.ret
-	exitFuel           // jitFuel ran out; frame.pc is next
-	exitInterp         // what the code expected does not hold; frame.pc is next
-	exitMath           // Go is to compute a function of numbers
-	exitMachine        // finishMachine is to do the rest of the call at frame.pc
-	exitGuess          // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
+	exitOp       = iota // stepOp is to perform the instruction of jitState.exit
+	exitReturn          // the function returned jitState.ret
+	exitFuel            // jitFuel ran out; frame.pc is next
+	exitInterp          // what the code expected does not hold; frame.pc is next
+	exitMath            // Go is to compute a function of numbers
+	exitMachine         // finishMachine is to do the rest of the call at frame.pc
+	exitGaveUp          // optimized code gave up; exit is the optRecord
+	exitPoll            // it used up its fuel, likewise
+	exitGrow            // it needs more room in the frame, for loop Values, and begins at exit
+	exitReturned        // a function returned ret to a frame that has jitStubs.returned
+	exitGuess           // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for
@@ -119,6 +123,7 @@ const (
 type jitExit struct {
 	in     instr
 	pc, sp int32
+	inl    int32 // the optPlace that it is of, or 0
 	next   int32 // where the code goes on at pc+1, relative to this field; 0: not known
 }
 
@@ -133,18 +138,24 @@ const exitSize = int32(unsafe.Sizeof(jitExit{}))
 type jitted struct {
 	jit atomic.Pointer[jitCode]
 	// jitAt is where calls enter it (0: there is none), for compiled code.
-	jitAt    atomic.Uintptr
+	jitAt atomic.Uintptr
+	// jitBase is that of the code that is not optimized.
+	jitBase  atomic.Uintptr
 	jitTries atomic.Int32 // how often it was compiled; negative: never again
 	jitBusy  atomic.Bool  // it is being compiled
 	// frameSize is nlocals + maxStack.
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
+	// special says that there is something about calls: that, or that it is
+	// a class.
+	special bool
 	// unsure are the loops that have begun with other values than numbers
 	// where the compiler had guessed that (jitCompiler.guess).
 	unsure atomic.Pointer[[]int32]
 	// inlines is whether calls can be compiled in place (canInline).
 	inlines atomic.Uint32
+	info    atomic.Pointer[codeInfo] // see infoOf
 }
 
 // jitCode is the machine code of a function.
@@ -503,6 +514,7 @@ const (
 	offCodeNCells   = int32(unsafe.Offsetof(funcCode{}.ncells))
 	offCodeMaxStack = int32(unsafe.Offsetof(funcCode{}.maxStack))
 	offCodeBind     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.bindThis))
+	offCodeSpecial  = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.special))
 	offCodeDerived  = int32(unsafe.Offsetof(funcCode{}.isDerived))
 	offInstCaches   = int32(unsafe.Offsetof(codeInst{}.caches))
 	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.list))

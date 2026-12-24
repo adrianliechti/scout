@@ -1055,7 +1055,11 @@ func (p *Page) runTask(fn func()) {
 // microtasks Go code queued (mutation observers, custom element reactions)
 // run, if no script did it.
 func (p *Page) endOfTask() {
-	if p.rt == nil || p.jsDepth > 0 || !p.rt.HasPendingJobs() {
+	if p.rt == nil || p.jsDepth > 0 {
+		return
+	}
+	if !p.rt.HasPendingJobs() {
+		p.rt.EndTask()
 		return
 	}
 	if c := p.ctx; c != nil && !c.disposed && c.realmIfMade != nil {

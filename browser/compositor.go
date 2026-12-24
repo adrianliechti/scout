@@ -257,6 +257,11 @@ type CompositorFrame struct {
 	// Deferred: keep the previous frame until the new document can
 	// restore its scroll position. No other fields are set.
 	Deferred bool
+	// OffLoop: the frame was painted off the event loop, for where the
+	// window scrolled (CompositeOptions.Window). Its sizes and scroll
+	// position are those of the last frame on the loop: the page may have
+	// scrolled since.
+	OffLoop bool
 	// Reset: the window drops all layers and their tiles (another
 	// document, scale or tile size). Generation counts the resets.
 	Reset      bool
