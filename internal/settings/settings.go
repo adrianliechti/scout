@@ -20,6 +20,7 @@ import (
 type Settings struct {
 	General   General   `json:"general"`
 	Privacy   Privacy   `json:"privacy"`
+	Passwords Passwords `json:"passwords"`
 	Developer Developer `json:"developer"`
 }
 
@@ -29,6 +30,15 @@ type General struct {
 	NewTabs     string `json:"new_tabs"`
 	HistoryDays int    `json:"history_days"`
 	Downloads   string `json:"downloads"`
+}
+
+// Passwords says where what forms offer to fill in comes from: logins, and
+// cards and addresses too if they are on.
+type Passwords struct {
+	Provider  string   `json:"provider"` // "" for none, or proton
+	Vaults    []string `json:"vaults"`   // the IDs of those to use, none for all
+	Cards     bool     `json:"cards"`
+	Addresses bool     `json:"addresses"`
 }
 
 type Developer struct {
@@ -49,7 +59,8 @@ type Privacy struct {
 }
 
 func Default() Settings {
-	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"}}
+	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"},
+		Passwords: Passwords{Cards: true, Addresses: true}}
 }
 
 // StartPage resolves a new window or tab preference. The empty string
@@ -96,6 +107,17 @@ func (s *Settings) Validate() error {
 			}
 		}
 		g.Homepage = u.String()
+	}
+	if s.Passwords.Provider != "" && s.Passwords.Provider != "proton" {
+		return errors.New("choose a valid password manager")
+	}
+	if len(s.Passwords.Vaults) == 0 {
+		s.Passwords.Vaults = nil
+	}
+	for _, id := range s.Passwords.Vaults {
+		if id == "" || len(id) > 1024 {
+			return errors.New("choose valid vaults")
+		}
 	}
 	for _, option := range []string{g.NewWindows, g.NewTabs} {
 		switch option {

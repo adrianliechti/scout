@@ -167,7 +167,8 @@ Each command loads the selected [EasyList](https://easylist.to/) and
 [Fanboy](https://secure.fanboy.co.nz/) lists at startup. It refreshes
 expired copies and keeps cached lists available offline. The CLI uses
 only the privacy settings from the specified file.
-The desktop's Developer switches have no effect on CLI commands or servers.
+The desktop's Developer switches and [password manager](app/desktop/README.md#passwords)
+have no effect on CLI commands or servers.
 
 Scout blocks matching subresource requests and hides matching elements
 from rendering, text and Markdown. The elements remain in the DOM and
@@ -380,11 +381,11 @@ another directory, or to `off`. Its profile, in `Scout/Default` in the
 user's configuration directory, keeps cookies, site storage and the
 browsing history across runs. Set `SCOUT_PROFILE` to another directory,
 or to `off`. [Settings](app/desktop/README.md#settings) controls the
-homepage, history, downloads, optional content filters and developer
-overrides across all windows. Private windows
-discard their browsing data when closed. The app is a separate Go
-module that points at the local checkout. Run it from the repository root
-with [Task](https://taskfile.dev):
+homepage, history, downloads, optional content filters, filling in
+forms from Proton Pass and developer overrides across all windows.
+Private windows discard their browsing data when closed. The app is a
+separate Go module that points at the local checkout. Run it from the
+repository root with [Task](https://taskfile.dev):
 
 ```sh
 task -d app/desktop run -- go.dev

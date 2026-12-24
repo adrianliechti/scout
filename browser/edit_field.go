@@ -15,7 +15,12 @@ import (
 
 // InsertText inserts text at the caret of the focused editable element,
 // firing beforeinput and input.
-func (c *Context) InsertText(text string) { c.focusedContext().insertTextAs(text, "insertText", text) }
+func (c *Context) InsertText(text string) {
+	if c.popupInput(func(pc *Context) { pc.InsertText(text) }) {
+		return
+	}
+	c.focusedContext().insertTextAs(text, "insertText", text)
+}
 
 // insertTextAs inserts text as the edit inputType (data is the events').
 func (c *Context) insertTextAs(text, inputType, data string) {
@@ -116,11 +121,15 @@ func (c *Context) editField(t *html.Node, start, end int, text string, group edi
 	c.selection.set(t, [2]int{pos, pos})
 	c.hstate().selDir.del(t)
 	c.userValidity.set(t, true)
+	c.autofilled.del(t)
 	c.lyStateChanged(t)
 	e.done()
 	c.inputWithData(t, "input", ev.typ, ev.data, js.Undefined)
 	c.scheduleSelectionChange(t)
 	c.showCaret(t)
+	if c.savedTyped(t) {
+		return
+	}
 	if hasAttr(t, "list") && c.focused == t {
 		c.suggest(t, ev.typ != "insertReplacementText")
 	}

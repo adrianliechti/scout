@@ -39,6 +39,9 @@ func (c *Context) controlKey(n *html.Node, k KeyInit) bool {
 	case !isTag(n, "input"):
 		return false
 	}
+	if k.Key == "ArrowDown" && k.Modifiers == 0 && isTextLike(n) && c.offerSaved(n, true) {
+		return c.popupKey(k, true) // (which highlights the first)
+	}
 	switch t := inputType(n); t {
 	case "range":
 		return c.sliderKey(n, k)

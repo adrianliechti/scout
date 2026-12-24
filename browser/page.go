@@ -115,6 +115,7 @@ type Page struct {
 	popups               bool       // form controls have popups (ShowPopups)
 	popup                *popup     // the one it shows
 	popupClosed          *html.Node // the control whose popup the current press closed
+	lastLogin            lastLogin  // filled in (login.go)
 	nextPopup            int
 	keyScrolled          bool           // a key scrolled the viewport (KeyScrolled)
 	deviceScale          float64        // screenshots' device scale factor (0: 1)

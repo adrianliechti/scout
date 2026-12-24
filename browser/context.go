@@ -236,6 +236,7 @@ type docState struct {
 	indeterminate      stateMap[bool]
 	customValidity     stateMap[string]
 	userValidity       stateMap[bool]
+	autofilled         nodeMap[bool] // the fields that a saved item filled in
 	submitting         nodeMap[bool]
 	parserForm         nodeMap[*html.Node]   // forms the parser associated controls with (forms.go)
 	parserControls     nodeMap[[]*html.Node] // and back

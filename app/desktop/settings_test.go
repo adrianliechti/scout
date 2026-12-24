@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/settings"
 )
 
@@ -130,7 +133,7 @@ func TestDesktopSettings(t *testing.T) {
 	h, shutdown := application("", nil)
 	defer shutdown()
 	var s settingsState
-	if err := json.Unmarshal([]byte(settingsRequest(t, h, "/settings", "", 200)), &s); err != nil || s.Settings != settings.Default() || s.Temporary {
+	if err := json.Unmarshal([]byte(settingsRequest(t, h, "/settings", "", 200)), &s); err != nil || s.Validate() != nil || !reflect.DeepEqual(s.Settings, settings.Default()) || s.Temporary {
 		t.Fatalf("initial settings: %+v, %v", s, err)
 	}
 	settingsRequest(t, h, "/settings", `{"general":{"new_windows":"homepage","new_tabs":"start"}}`, 400)
@@ -296,5 +299,46 @@ func TestSettingsWindow(t *testing.T) {
 	opened[1].OnClose()
 	if a.settingsCurrent != "" || a.settingsOpen {
 		t.Fatal("retained current page after Settings closed")
+	}
+}
+
+// Choosing a password manager lists its vaults, and saving the choice turns
+// the logins on in every window, without a restart.
+func TestPasswordSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	t.Setenv("SCOUT_PROFILE", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	tool := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "pass-cli"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, shutdown := application("", nil)
+	defer shutdown()
+	enabled := h.prefs.passwords.AutofillEnabled
+	if enabled(browser.AutofillLogins) || enabled(browser.AutofillCards) || enabled(browser.AutofillAddresses) {
+		t.Fatal("logins are on by default")
+	}
+	tool(`echo "Session is locked." >&2; exit 1`)
+	if msg := settingsRequest(t, h, "/settings/vaults?provider=proton", "", 503); !strings.Contains(msg, "locked") {
+		t.Errorf("locked: %q", msg)
+	}
+	tool(`[ "$1" = vault ] && echo '{"vaults":[{"name":"Personal","share_id":"s1"},{"name":"Work","share_id":"s2"}]}' || echo '{"items":[]}'`)
+	if got, want := settingsRequest(t, h, "/settings/vaults?provider=proton", "", 200), `[{"id":"s1","name":"Personal"},{"id":"s2","name":"Work"}]`; got != want {
+		t.Errorf("vaults: got %s, want %s", got, want)
+	}
+	settingsRequest(t, h, "/settings/vaults?provider=other", "", 400)
+	settingsRequest(t, h, "/settings", `{"passwords":{"provider":"other"}}`, 400)
+	settingsRequest(t, h, "/settings", `{"passwords":{"provider":"proton","vaults":["s2"],"cards":false}}`, 204)
+	if !enabled(browser.AutofillLogins) || enabled(browser.AutofillCards) || !enabled(browser.AutofillAddresses) {
+		t.Error("saving did not turn logins and addresses on, and nothing else")
+	}
+	settingsRequest(t, h, "/settings", `{"revision":1}`, 204)
+	if enabled(browser.AutofillLogins) {
+		t.Error("the logins are still on")
 	}
 }

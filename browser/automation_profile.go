@@ -23,7 +23,7 @@ type Profile struct {
 	// Chromium is true for Chrome/Edge user agents: only they have
 	// navigator.userAgentData and send client hints.
 	Chromium        bool
-	Engine          string  // "chromium", "webkit", "gecko" or "" (unknown)
+	Engine          string  // "chromium", "webkit", "gecko", "scout" or "" (unknown)
 	Brands          []Brand // major versions, with Chromium's GREASE brand
 	FullVersionList []Brand
 	FullVersion     string
@@ -154,6 +154,8 @@ func DeriveProfile(ua string, languages []string, viewportW, viewportH int) Prof
 		p.Engine, p.Vendor, p.DeviceMemory = "gecko", "", 0
 	case strings.Contains(ua, "Chrome/") || strings.Contains(ua, "CriOS/"):
 		p.Engine = "chromium"
+	case strings.Contains(ua, " Scout/") || strings.HasPrefix(ua, "Scout/"):
+		p.Engine, p.Vendor = "scout", ""
 	case strings.Contains(ua, "AppleWebKit/") && strings.Contains(ua, "Safari/"):
 		// Safari: no navigator.deviceMemory, no client hints.
 		p.Engine, p.Vendor, p.DeviceMemory = "webkit", "Apple Computer, Inc.", 0

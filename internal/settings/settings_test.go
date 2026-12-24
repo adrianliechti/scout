@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -18,36 +19,45 @@ func TestSettingsJSON(t *testing.T) {
 	write(`{"privacy":{"cookie_banners":true}}`)
 	want := Default()
 	want.Privacy.CookieBanners = true
-	if got, err := Read(path); err != nil || got != want {
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("partial configuration: %+v, %v", got, err)
 	}
 	write(`{"privacy":{"cookie_rules":false,"cookie_banners":true}}`)
-	if got, err := Read(path); err != nil || got != want {
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("legacy configuration: %+v, %v", got, err)
 	}
 	write(`{"privacy":{"cookie_rules":true}}`)
-	if got, err := Read(path); err != nil || got != Default() {
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, Default()) {
 		t.Fatalf("retired list changed other defaults: %+v, %v", got, err)
 	}
 	write(`{"general":{"homepage":"  example.org/news feed ", "new_tabs":"homepage"}}`)
 	want = Default()
 	want.General.Homepage = "https://example.org/news%20feed"
 	want.General.NewTabs = "homepage"
-	if got, err := Read(path); err != nil || got != want {
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("normalized homepage: %+v, %v", got, err)
 	}
 	want.General.Homepage = "http://localhost:8080/"
 	want.Privacy = Privacy{Ads: true, Trackers: true}
+	want.Passwords = Passwords{Provider: "proton", Vaults: []string{"-a_b=="}, Addresses: true}
 	if err := want.Write(path); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte("cookie_rules")) {
 		t.Fatalf("retired setting in saved profile: %s, %v", data, err)
 	}
-	if got, err := Read(path); err != nil || got != want {
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip: %+v, %v", got, err)
 	}
+	write(`{"passwords":{"provider":"proton","vaults":[]}}`)
+	want = Default()
+	want.Passwords.Provider = "proton"
+	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("all vaults: %+v, %v", got, err)
+	}
 	for _, data := range []string{
+		`{"passwords":{"provider":"other"}}`,
+		`{"passwords":{"provider":"proton","vaults":[""]}}`,
 		`{"general":{"homepage":"file:///tmp/info.html"}}`,
 		`{"general":{"homepage":"javascript:alert(1)"}}`,
 		`{"general":{"homepage":"https://user:secret@example.com"}}`,

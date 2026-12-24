@@ -89,7 +89,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	a := newApp(ctx, nil, hist, renderer)
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
-			ContentBlocker: &prefs.blocker, Developer: &prefs.developer,
+			ContentBlocker: &prefs.blocker, Developer: &prefs.developer, Autofill: prefs.passwords,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true,
 			ScriptTimeout: 2 * time.Minute} // (the user can close the tab)

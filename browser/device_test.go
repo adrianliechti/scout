@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -106,6 +107,60 @@ func TestSetWindow(t *testing.T) {
 	if prof := p.Profile(); strings.Contains(prof.orientation(), "landscape") || prof.AvailBottom != 0 {
 		t.Errorf("profile: %+v", prof)
 	}
+}
+
+// A site can ask for Chromium hints even when the browser doesn't
+// support them. Retrying the sign-in form would send the same request.
+func TestScoutProfile(t *testing.T) {
+	const ua = "Mozilla/5.0 (Macintosh) Scout/1.0.0"
+	var forms atomic.Int32
+	site := func(r *http.Request) *http.Response {
+		if r.UserAgent() != ua || r.Header.Get("Sec-CH-UA") != "" || r.Header.Get("Sec-CH-UA-Arch") != "" {
+			t.Errorf("%s: headers %v", r.URL, r.Header)
+		}
+		switch r.URL.Host + r.URL.Path {
+		case "video.test/":
+			return siteResponse(r, 302, "text/html", nil, "Location", "https://accounts.test/",
+				"Set-Cookie", "flow=started; Secure; HttpOnly; SameSite=Lax")
+		case "accounts.test/":
+			forms.Add(1)
+			return siteResponse(r, 200, "text/html", []byte(`<form method=post action=/next>
+				<input name=identifier autocomplete=username><button>Next</button></form>`),
+				"Accept-CH", "Sec-CH-UA-Arch", "Critical-CH", "Sec-CH-UA-Arch")
+		case "accounts.test/next":
+			if r.Method != "POST" || r.FormValue("identifier") != "test@example.invalid" || r.Header.Get("Cookie") != "" {
+				t.Errorf("unexpected submission to %s", r.URL)
+			}
+			return siteResponse(r, 303, "text/html", nil, "Location", "https://video.test/done")
+		case "video.test/done":
+			if r.Method != "GET" || r.Header.Get("Cookie") != "flow=started" {
+				t.Errorf("lost session on return: %s %v", r.Method, r.Header)
+			}
+			return siteResponse(r, 200, "text/html", []byte("<title>Done</title>"))
+		}
+		return siteResponse(r, 404, "text/plain", nil)
+	}
+	b := New(Options{Transport: siteFunc(site), UserAgent: ua})
+	defer b.Close()
+	p := b.NewPage()
+	defer p.Close()
+	openSite(t, p, "https://video.test/")
+	if forms.Load() != 1 || p.Profile().Engine != "scout" {
+		t.Fatalf("loaded %d forms with engine %q", forms.Load(), p.Profile().Engine)
+	}
+	if got := eval(t, p, `[navigator.userAgent, navigator.vendor, typeof navigator.userAgentData].join('|')`); got != ua+"||undefined" {
+		t.Errorf("navigator: %q", got)
+	}
+	eval(t, p, `document.querySelector("input").focus()`)
+	if err := p.Do(func(c *Context) {
+		c.InsertText("test")
+		c.KeyDown(KeyInit{Key: "@", Code: "KeyL", Text: "@", Modifiers: modAlt})
+		c.InsertText("example.invalid")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `document.querySelector("button").click()`)
+	waitEval(t, p, "document.title", "Done")
 }
 
 // Hints go to the origin that asked for them, and to the others its policy

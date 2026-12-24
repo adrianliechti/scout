@@ -1,10 +1,25 @@
 package main
 
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework Foundation
+#import <Foundation/Foundation.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *ScoutPreferredLanguages(void) {
+	@autoreleasepool {
+		NSString *languages = [NSLocale.preferredLanguages componentsJoinedByString:@" "];
+		const char *text = languages.UTF8String;
+		return text ? strdup(text) : NULL;
+	}
+}
+*/
+import "C"
+
 import (
-	"context"
-	"os/exec"
 	"strings"
-	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,14 +41,10 @@ func platformVersion() string {
 	return v
 }
 
-// systemLanguages are the preferred languages of the user's settings, which
-// defaults prints as a property list: ("de-CH", en, ...).
+// The first request needs Accept-Language. Ask macOS directly so startup
+// doesn't have to wait for a subprocess.
 func systemLanguages() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
-	if err != nil {
-		return nil
-	}
-	return strings.FieldsFunc(string(out), func(r rune) bool { return strings.ContainsRune("(),\" \t\r\n", r) })
+	languages := C.ScoutPreferredLanguages()
+	defer C.free(unsafe.Pointer(languages))
+	return strings.Fields(C.GoString(languages))
 }

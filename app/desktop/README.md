@@ -105,6 +105,68 @@ an update finishes. Requests check an in-memory index before going to
 the network. The cookie responder checks the initial page in batches and
 then processes changes without polling.
 
+### Passwords
+
+Scout can fill the logins, credit cards and addresses of your password
+manager into forms. This starts off. [Proton Pass](https://proton.me/pass) is supported,
+through its command-line tool
+[pass-cli](https://github.com/protonpass/pass-cli) 2.0.3 or later.
+Install the tool, sign in with `pass-cli login` in a terminal and choose
+**Proton Pass** under **Fill logins from**. Scout offers the items of all
+vaults, or of those you select. **Credit cards** and **Addresses** can be
+turned off on their own.
+
+Click a username, password or one-time code field, or press ↓ in it, to
+see the logins for the site. Pick one with the mouse or with ↑, ↓ and
+Enter. Typing in the username field narrows the list. **Search all
+logins…** finds a login saved for another site. If you use pass-cli's
+session lock, run `pass-cli session unlock` in a terminal when Scout says
+that Proton Pass is locked.
+
+For an Authenticator prompt, choose **One-time code**. Scout offers only
+logins with a code set up in Proton Pass. When several match, it shows
+their usernames and puts the login you just used first. **Search all
+one-time codes…** looks through all the selected vaults. The menu keeps
+the digits hidden until you choose an item and Scout fills the field.
+
+Click a card or address field in a form to see your cards or addresses
+(Proton Pass calls the latter identities). Picking one fills in the whole
+form. In a field that already has text, press ↓ to see them. Scout leaves
+alone what you typed into an address form, and finds the fields by their
+`autocomplete` attribute, or by their names and labels in English, German,
+French and Italian.
+
+- Scout goes by the address it loaded the page from and by the website
+  rules of the login (exact, pattern, never and so on). Without a rule, a
+  login is for all subdomains of a site. One saved for HTTPS is never
+  offered on an HTTP page. A frame gets logins only if it has the same
+  origin as the page in the window.
+- Shops often have the card fields in frames of a payment service. Scout
+  fills in the frame you click and the others from the same origin, and
+  the list says whose form it is. It never fills in a card on a page that
+  is not encrypted.
+- Fields that you cannot see get nothing of a card or an address.
+- A page learns nothing before you pick an item. The list is a popup that
+  its scripts cannot see.
+- pass-cli can list website addresses or card numbers only together with
+  the rest of an item. Scout drops the secrets, notes and passkeys as it
+  reads the list. In memory it keeps titles, usernames, email addresses
+  and website rules of logins, the brand, last four digits and expiry date
+  of cards, and the name, street and city of addresses. It writes none of
+  them to disk.
+- Resting on an item in the list fetches the rest of it, so that it is
+  there when you pick it. Scout forgets it if you don't. On Proton's
+  Business plans, listing and fetching items count as reading them.
+- After the first tab sends its first frame, Scout opens the provider and
+  builds the lists in the background. A field can ask for a list earlier.
+  Scout reads a list again when you visit a field and the list is more than
+  five minutes old, or has no login for the site.
+
+Private windows offer the items too. Scout doesn't save new items, use
+passkeys or fill custom fields, PINs, or passport and social security
+numbers. Items shared with you one by one, outside of a vault, are not
+listed.
+
 ### Developer
 
 Both switches start off. They affect all desktop windows, including
@@ -139,12 +201,23 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
     "cookie_banners": true,
     "cookie_consent": false
   },
+  "passwords": {
+    "provider": "proton",
+    "vaults": [],
+    "cards": true,
+    "addresses": true
+  },
   "developer": {
     "disable_local_file_restrictions": false,
     "disable_cors": false
   }
 }
 ```
+
+`passwords.provider` is `proton`, or empty for none. `passwords.vaults`
+has the share IDs of the vaults to use (`pass-cli vault list`). Leave it
+empty for all of them, including new ones. `passwords.cards` and
+`passwords.addresses` say what to offer besides logins.
 
 ## How it works
 
@@ -177,16 +250,28 @@ visits and runs. Set `SCOUT_CACHE` to use another directory, or
 
 ### What pages see of the computer
 
-As in any browser that a person uses, sites get to see the computer Scout
-runs on. [`device.go`](device.go) reads its system and version, processor
-cores, memory and the languages its user prefers, and gives them to the
-`browser.Browser` (`browser.Options.Device`, `UserAgent` and `Languages`).
-A site finds them in `navigator` and, if it asks for them, in the client
-hints its requests carry. Memory is rounded and the version in the user
-agent is frozen, as in Chrome. [`web/page.js`](web/page.js) reports where
-the window is and the screen it is on, so that `screen`, `outerWidth`,
-`screenX` and `devicePixelRatio` are the window's own, also after it moved
-to another display.
+Scout identifies itself as `Mozilla/5.0 (Macintosh) Scout/1.0.0` on macOS
+and `Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0` on Windows. On Windows 11,
+Scout keeps `Windows NT 10.0` for compatibility,
+[as Edge does](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/user-agent-guidance/).
+Sites such as Google Accounts use the browser identity to choose a
+sign-in form. YouTube sign-in stays in the same Scout tab.
+
+Set `SCOUT_USER_AGENT` before launching Scout to replace the entire
+user agent in HTTP requests and `navigator.userAgent` in both regular
+and private windows. Unset it or leave it empty to restore the default.
+To try a different value with a local macOS build, run
+
+```sh
+SCOUT_USER_AGENT='MyBrowser/1.0' ./build/Scout.app/Contents/MacOS/Scout
+```
+
+[`device.go`](device.go) reads the operating system, processor cores,
+memory and preferred languages. The browser profile determines which of
+these a page sees in `navigator` and HTTP client hints. Memory is rounded.
+[`web/page.js`](web/page.js) reports the window's position and screen
+so that `screen`, `outerWidth`, `screenX` and `devicePixelRatio` follow
+the window when it moves to another display.
 
 ### Profile and private windows
 
@@ -201,7 +286,7 @@ The profile keeps what you would expect a browser to remember, in
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
 - `History`: the browsing history ([History](#history)).
-- `settings.json` holds the [General, Privacy and Developer settings](#settings).
+- `settings.json` holds the [settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
 keep nothing on disk. Only one Scout should use a profile at a time.
@@ -324,6 +409,19 @@ parent. Canceling keeps the previous selection.
 Scout loads selected files into memory. Each selection is limited to
 10,000 files and 128 MiB in total. This feature does not enable `file:`
 navigation or grant the page ongoing access to the filesystem.
+
+### Filling in forms
+
+`browser.Options.Autofill` takes a `browser.AutofillProvider`, which has
+the logins for a page, the cards and the addresses, and fetches what they
+hold. The engine shows them in a popup
+([`autofill.go`](../../browser/autofill.go)), and recognizes and fills in
+the fields of each kind ([`login.go`](../../browser/login.go),
+[`card.go`](../../browser/card.go), [`address.go`](../../browser/address.go)).
+[`internal/passwords`](../../internal/passwords) is the provider the app
+uses. It keeps the lists, matches logins with pages and talks to the
+password manager through a small `Provider` interface, which Proton Pass
+implements.
 
 ### Downloads
 

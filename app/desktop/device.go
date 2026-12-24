@@ -1,10 +1,11 @@
 package main
 
 import (
+	"os"
 	"runtime"
 	"strings"
+	"unicode"
 
-	"github.com/adrianliechti/scout"
 	"github.com/adrianliechti/scout/browser"
 )
 
@@ -13,14 +14,17 @@ import (
 // languages its user prefers. (The window tells its place and screen, see
 // page.js.)
 
-// userAgent is Scout's user agent on this system. It tells the system but
-// no version: like Chrome's, the version is frozen, and pages ask for the
-// real one (see browser.Device).
+// Identify the desktop browser consistently across sites. In particular,
+// Google Accounts uses this to choose a compatible sign-in form.
 func userAgent() string {
-	if runtime.GOOS == "windows" {
-		return strings.Replace(scout.UserAgent, "(Macintosh; Intel Mac OS X 10_15_7)", "(Windows NT 10.0; Win64; x64)", 1)
+	if ua := strings.TrimSpace(os.Getenv("SCOUT_USER_AGENT")); ua != "" && strings.IndexFunc(ua, unicode.IsControl) < 0 {
+		return ua
 	}
-	return scout.UserAgent
+	platform := "Macintosh"
+	if runtime.GOOS == "windows" {
+		platform = "Windows NT 10.0"
+	}
+	return "Mozilla/5.0 (" + platform + ") Scout/1.0.0"
 }
 
 func thisDevice() *browser.Device {

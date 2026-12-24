@@ -310,6 +310,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 		defer native.surface.Close()
 	}
 	frames := v.frames
+	firstFrame := true
 	waitReset := false
 	fallback := func(err error) {
 		if err != shell.ErrSurfaceClosed {
@@ -351,6 +352,12 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			cancel()
 			if err != nil {
 				return
+			}
+			if firstFrame {
+				firstFrame = false
+				if v.app != nil && v.app.prefs != nil {
+					v.app.prefs.passwords.Start()
+				}
 			}
 			// Canvas packets are deltas. Wait for the web view to apply
 			// each one before accepting another pixel payload.
