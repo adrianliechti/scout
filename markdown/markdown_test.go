@@ -139,6 +139,20 @@ func TestLayoutFallback(t *testing.T) {
 	}, Options{Links: true, NoLayout: true})
 }
 
+func TestLinkDestinations(t *testing.T) {
+	runCases(t, []mdCase{
+		{name: "parentheses",
+			html: `<a href="https://x.test/Rust_(language)">Rust</a>`,
+			want: "[Rust](https://x.test/Rust_%28language%29)\n"},
+		{name: "space in the query",
+			html: `<a href="https://x.test/?q=a b">search</a>`,
+			want: "[search](https://x.test/?q=a%20b)\n"},
+		{name: "image",
+			html: `<img src="https://x.test/Foo_(bar).png" alt="Foo" width="100" height="100">`,
+			want: "![Foo](https://x.test/Foo_%28bar%29.png)\n"},
+	}, Options{Links: true, Images: true})
+}
+
 func TestTables(t *testing.T) {
 	runCases(t, []mdCase{
 		{name: "nested layout tables",
