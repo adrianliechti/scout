@@ -386,7 +386,7 @@ func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
 		p := &object16{}
 		o, slots = &p.Object, p.buf[:0]
 	default:
-		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxShared))
+		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxNamed))
 	}
 	o.shape, o.slots, o.proto, o.flags = root, slots, proto, objExtensible
 	return o
@@ -530,35 +530,27 @@ func (r *Runtime) newArray(n int) *Object {
 
 // addProp appends a new own property (the key must not exist).
 func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
+	r.addPropUpTo(shapeMaxShared, o, key, v, flags)
+}
+
+// addNamed is addProp for a name that is in the program: o does not become a
+// dictionary as soon.
+func (r *Runtime) addNamed(o *Object, key Atom, v Value, flags propFlags) {
+	r.addPropUpTo(shapeMaxNamed, o, key, v, flags)
+}
+
+func (r *Runtime) addPropUpTo(most int, o *Object, key Atom, v Value, flags propFlags) {
 	if o.shape.missCached {
 		o.dictChanged()
 	}
-	s := o.shape
-	if s.dict {
-		s.entries = append(s.entries, shapeEntry{key, flags})
-		if key.isIndex() {
-			s.hasIndex = true
-		}
-		if s.index != nil {
-			s.index[key] = int32(len(s.entries) - 1)
-		} else if len(s.entries) > shapeLinearMax {
-			s.buildIndex()
-		}
-	} else if len(s.entries) >= shapeMaxShared {
-		s = s.cloneDict()
-		s.entries = append(s.entries, shapeEntry{key, flags})
-		if key.isIndex() {
-			s.hasIndex = true
-		}
-		if s.index != nil {
-			s.index[key] = int32(len(s.entries) - 1)
-		} else if len(s.entries) > shapeLinearMax {
-			s.buildIndex()
-		}
-		o.shape = s
-	} else {
-		s = s.withProp(key, flags)
-		o.shape = s
+	switch s := o.shape; {
+	case s.dict:
+		s.add(key, flags)
+	case len(s.entries) >= most:
+		o.shape = s.cloneDict()
+		o.shape.add(key, flags)
+	default:
+		o.shape = s.withProp(key, flags)
 	}
 	if n := len(o.slots); n == cap(o.slots) {
 		r.growRoom(o)
@@ -630,15 +622,14 @@ func (r *Runtime) removeSlot(o *Object, i int) {
 		s.entries, o.slots, s.index = s.entries[:last], o.slots[:last], nil
 		return
 	}
-	if s.index == nil {
-		s.buildIndex()
-	}
-	delete(s.index, s.entries[i].key)
 	s.entries[i], o.slots[i] = shapeEntry{}, Undefined
 	s.holes++
 	for ; last >= 0 && s.entries[last].key == atomInvalid; last-- {
 		s.entries, o.slots = s.entries[:last], o.slots[:last]
 		s.holes--
+	}
+	if s.index != nil {
+		s.index.n = min(s.index.n, len(s.entries))
 	}
 	if 2*s.holes > len(s.entries) {
 		o.compact()
@@ -1664,7 +1655,7 @@ func growSlots(slots []Value, s *Shape) []Value {
 	want := n + 1
 	if !s.dict {
 		// follow the chain only while it is unambiguous
-		for t := s; t.trans1 != nil && t.trans == nil && want < shapeMaxShared; t = t.trans1 {
+		for t := s; t.trans1 != nil && t.trans == nil && want < shapeMaxNamed; t = t.trans1 {
 			want++
 		}
 	}

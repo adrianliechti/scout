@@ -281,7 +281,7 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 		}
 		// now it is known what the function returns
 		switch results {
-		case resultBool, resultInt, resultNum:
+		case resultBool, resultInt, resultNum, resultMem:
 			t.result = results
 		case resultInt | resultNum:
 			t.result = resultNum
@@ -305,6 +305,34 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	}
 	if int(inl.at)+t.fc.frameSize+1 > inlineValues {
 		return 0, false
+	}
+
+	// It has to be the function, which is checked where it is.
+	guard := a.NewLabel()
+	if c.inl != nil {
+		guard = c.bail()
+	}
+	fn := c.stack[base+1]
+	if !fn.inMem() || fn.num {
+		return 0, false
+	}
+	if fn.how == inStack {
+		fn.idx = c.slotOff(base + 1)
+	}
+	b, off := c.address(fn, jT0)
+	c.kindAt(masm.NE, b, off, KindObject, guard)
+	a.Ld64(jT0, b, off+offP)
+	a.Ld16(jT1, jT0, offObjFlags)
+	a.BrBits(masm.EQ, jT1, uint32(objClosure), guard)
+	a.MovImm(jT2, uint64(uintptr(unsafe.Pointer(t.fc))))
+	a.Br64Mem(masm.NE, jT2, jT0, offObjClosure+offCloCode, guard)
+	a.Ld64(jT1, jT0, offObjClosure+offCloRealm)
+	a.Br64Mem(masm.NE, jT1, jState, offRealm, guard)
+	if t.caches {
+		a.Ld64(jT0, jT0, offObjClosure+offCloInst)
+		a.Ld64(jT0, jT0, offInstCaches)
+		a.Br64Imm(masm.EQ, jT0, 0, guard)
+		a.Mov(jCaches, jT0)
 	}
 
 	// Values in registers stay there, those of the call first, as long as
@@ -371,22 +399,8 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	} else {
 		inl.bail = c.bail()
 	}
-	fn, off := masm.R(inl.fn.reg), inl.fn.idx
-	c.kindAt(masm.NE, fn, off, KindObject, inl.bail)
-	a.Ld64(jT0, fn, off+offP)
-	a.Ld16(jT1, jT0, offObjFlags)
-	a.BrBits(masm.EQ, jT1, uint32(objClosure), inl.bail)
-	a.MovImm(jT2, uint64(uintptr(unsafe.Pointer(t.fc))))
-	a.Br64Mem(masm.NE, jT2, jT0, offObjClosure+offCloCode, inl.bail)
-	a.Ld64(jT1, jT0, offObjClosure+offCloRealm)
-	a.Br64Mem(masm.NE, jT1, jState, offRealm, inl.bail)
-	if t.caches {
-		a.Ld64(jT0, jT0, offObjClosure+offCloInst)
-		a.Ld64(jCaches, jT0, offInstCaches)
-		a.Br64Imm(masm.EQ, jCaches, 0, inl.bail)
-	}
 	for i := range masm.NumP { // (the result may take the place of an argument)
-		if r := uint8(masm.P(i)); c.heldP&(1<<r) == 0 && t.result&(resultBool|resultInt) != 0 {
+		if r := uint8(masm.P(i)); c.heldP&(1<<r) == 0 && t.result&(resultBool|resultInt|resultMem) != 0 {
 			inl.reg = r
 			break
 		}
@@ -418,6 +432,8 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		site := &inlineSite{pc: pc, calls: t}
 		c.sites = append(c.sites, site)
 		c.outOfLine(func() {
+			a.Bind(guard)
+			c.flushEntries(out)
 			a.Bind(inl.bail)
 			if t.inside {
 				c.loadCaches()
@@ -441,6 +457,8 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		e = entry{how: inInt, num: true, reg: inl.reg}
 	case resultNum:
 		e = entry{how: inFloat, num: true, reg: inl.reg}
+	case resultMem:
+		e = entry{how: inMemory, reg: inl.reg}
 	}
 	c.push(e)
 	c.pin(e)
@@ -470,7 +488,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 	n := len(code)
 	c.labels = make([]masm.Label, n)
 	c.entry = make([]masm.Label, n)
-	assigned := make([]bool, c.fc.nlocals)
+	assigned := make([]int, c.fc.nlocals)
 	for pc := range code {
 		c.entry[pc], c.labels[pc] = -1, -1
 		if c.leader[pc] {
@@ -481,7 +499,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 		}
 		switch code[pc].op {
 		case OpPutLoc, OpPutLocChk, OpSetLoc:
-			assigned[code[pc].a] = true
+			assigned[code[pc].a]++
 		}
 	}
 	c.locals = make([]local, c.fc.nlocals)
@@ -491,7 +509,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 		if i < c.fc.nparams && i < len(args) {
 			e = args[i]
 		}
-		if !assigned[i] {
+		if assigned[i] == 0 {
 			inl.params[i] = e
 			continue
 		}
@@ -500,6 +518,14 @@ func (c *jitCompiler) inlineCode(args []entry) {
 	for i := range c.locals {
 		p := &inl.params[i]
 		c.locals[i] = local{freg: noReg, num: p.num, set: p.how != inStack}
+	}
+	// The variable that this is in is the caller's value.
+	this := 0
+	for this < n-1 && code[this].op != OpThisRaw && !c.leader[this+1] {
+		this++
+	}
+	if put := &code[min(this+1, n-1)]; code[this].op != OpThisRaw || put.op != OpPutLoc || assigned[put.a] != 1 || c.leader[this+1] {
+		this = -1
 	}
 	flows := false
 	for c.pc = 0; c.pc < n; {
@@ -515,6 +541,14 @@ func (c *jitCompiler) inlineCode(args []entry) {
 		c.pinF, c.pinP = 0, 0
 		c.mark(pc, false)
 		c.pc++
+		if pc == this {
+			c.inlineThis(pc)
+			i, e := code[c.pc].a, c.pop()
+			inl.params[i], c.locals[i] = e, local{freg: noReg, num: e.num, set: true}
+			c.pc++
+			flows = true
+			continue
+		}
 		flows = c.instrAt(pc)
 		if c.fails {
 			return
@@ -574,6 +608,8 @@ func (c *jitCompiler) inlineReturn(pc int, e entry) {
 		inl.results |= resultInt
 	case c.isNumber(e):
 		inl.results |= resultNum
+	case e.how == inMemory:
+		inl.results |= resultMem
 	default:
 		inl.results |= resultAny
 	}
@@ -594,6 +630,8 @@ func (c *jitCompiler) inlineReturn(pc int, e entry) {
 		}
 	case r == resultNum && c.isNumber(e):
 		a.MovF(masm.F(inl.reg), c.float(e, nil))
+	case r == resultMem && e.how == inMemory:
+		a.AddImm(masm.R(inl.reg), masm.R(e.reg), e.idx)
 	case r == resultUnknown || r == resultAny:
 		c.store(inl.out, inl.outOff, e, false)
 	default:

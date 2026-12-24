@@ -340,6 +340,7 @@ const (
 	resultBool    resultKind = 1 << iota
 	resultInt                // an int32
 	resultNum
+	resultMem // that it has the address of (inMemory)
 	resultAny // in memory
 )
 

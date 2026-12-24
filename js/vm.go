@@ -34,7 +34,7 @@ type propCache struct {
 // to remember again).
 type sharedCache [1 << sharedBits]sharedEntry
 
-const sharedBits = 10
+const sharedBits = 11
 
 type sharedEntry struct {
 	propCache
@@ -751,6 +751,21 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				r.remember(c, propCache{shape: o.shape, idx: int32(i)}, sharedKey(key, 0))
 				return o.slots[i]
 			}
+			if v := o.slots[i]; v.isAccessor() {
+				// An object that has getters itself, as the exports of a module
+				// do, is cached as what holds them once they are read often:
+				// a dictionary is of one object only.
+				if a := v.accessor(); a.reads < getterReads {
+					a.reads++
+				} else {
+					if !o.shape.dict {
+						r.makeDict(o)
+					}
+					o.shape.ownCached = true
+					r.remember(c, propCache{shape: o.shape, holder: o, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
+				}
+				return r.callGetter(v, objVal(o), key)
+			}
 		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
 			if p == nil { // (it is undefined until the chain changes)
 				p, i = absent, 0
@@ -767,6 +782,10 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 	}
 	return r.get(o, key, objVal(o))
 }
+
+// getterReads is how often a getter is read as an object's own property before
+// caches have it.
+const getterReads = 4
 
 // absent has the value of properties that an object does not have, for
 // caches: it is what they inherit.
@@ -964,8 +983,8 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 			case p != nil && p.shape.entries[i].flags&propWritable == 0:
 				// read-only inherited property: slow path
 			case p != nil || r.chainIsPlain(o):
-				if len(s.entries) < shapeMaxShared {
-					r.addProp(o, key, v, propDefault)
+				if len(s.entries) < shapeMaxNamed {
+					r.addNamed(o, key, v, propDefault)
 					if !o.shape.dict {
 						if p == nil {
 							r.markChain(o)
@@ -1344,7 +1363,7 @@ func (r *Runtime) definePrivateField(obj, symv, v Value, c *propCache) {
 // inline cache. It reports whether it filled that.
 func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *propCache) bool {
 	s := o.shape
-	r.addProp(o, key, v, flags)
+	r.addNamed(o, key, v, flags)
 	if o.shape.dict || o.isExotic() {
 		return false
 	}

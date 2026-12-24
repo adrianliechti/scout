@@ -348,7 +348,7 @@ func (fs *funcState) emitObjectLit(n *parser.ObjectLit, sc *scope) {
 	// instruction) and its slots filled, without per-property transitions.
 	var keys []Atom
 	for _, p := range n.Props {
-		if p.Computed || p.Kind != parser.PropInit && p.Kind != parser.PropShorthand || len(keys) >= shapeMaxShared-1 {
+		if p.Computed || p.Kind != parser.PropInit && p.Kind != parser.PropShorthand || len(keys) >= shapeMaxNamed-1 {
 			break
 		}
 		k := Atom(fs.atomKey(p.Key))

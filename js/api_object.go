@@ -730,10 +730,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 		entries[i] = shapeEntry{old.entries[it.idx].key, it.flags}
 		slots[i] = o.slots[it.idx]
 	}
-	s := &Shape{rt: r, dict: true, hasIndex: old.hasIndex}
-	s.entries = entries
-	s.index = nil // find builds it when needed
-	o.shape = s
+	o.shape = &Shape{rt: r, dict: true, hasIndex: old.hasIndex, entries: entries}
 	o.slots = slots
 	r.protoChanged(o)
 }
@@ -850,10 +847,7 @@ func (o *Object) SortOwn(rank func(key string) int) {
 		}
 		o.dictChanged()
 		s := o.shape
-		s.entries = entries
-		if s.index != nil {
-			s.buildIndex()
-		}
+		s.entries, s.index = entries, nil
 	} else {
 		s := r.rootOf(o)
 		for _, j := range perm {
