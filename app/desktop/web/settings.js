@@ -77,7 +77,7 @@ $('privacy-panel').onchange = e => {
 // manager's tool, and takes a moment.
 async function listVaults(again) {
   const provider = $('provider').value;
-  $('vaults-title').hidden = $('vaults').hidden = !provider;
+  for (const id of ['kinds-title', 'kinds', 'vaults-title', 'vaults']) $(id).hidden = !provider;
   if (!provider || (provider === vaultsOf && !again)) return;
   vaultsOf = provider;
   vaults = undefined;
@@ -125,6 +125,8 @@ function passwords() {
   return {
     provider: $('provider').value,
     vaults: $('all_vaults').checked ? [] : vaults ? chosen : saved.passwords.vaults,
+    cards: $('cards').checked,
+    addresses: $('addresses').checked,
   };
 }
 
@@ -216,6 +218,7 @@ try {
   privacy = { ...saved.privacy };
   $('provider').value = saved.passwords.provider;
   $('all_vaults').checked = !saved.passwords.vaults.length;
+  for (const id of ['cards', 'addresses']) $(id).checked = saved.passwords[id];
   filters();
   if (!$('passwords-panel').hidden) listVaults();
   lock(false);

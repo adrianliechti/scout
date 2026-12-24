@@ -121,12 +121,13 @@ func (c *Context) editField(t *html.Node, start, end int, text string, group edi
 	c.selection.set(t, [2]int{pos, pos})
 	c.hstate().selDir.del(t)
 	c.userValidity.set(t, true)
+	c.autofilled.del(t)
 	c.lyStateChanged(t)
 	e.done()
 	c.inputWithData(t, "input", ev.typ, ev.data, js.Undefined)
 	c.scheduleSelectionChange(t)
 	c.showCaret(t)
-	if c.loginsTyped(t) {
+	if c.savedTyped(t) {
 		return
 	}
 	if hasAttr(t, "list") && c.focused == t {

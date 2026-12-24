@@ -16,7 +16,9 @@ import (
 // fakeLogins is a password manager in memory.
 type fakeLogins struct {
 	mu      sync.Mutex
-	off     bool
+	off     map[AutofillKind]bool
+	cards   []Card
+	homes   []Address
 	site    []Login // for any page
 	all     []Login
 	status  string
@@ -27,27 +29,32 @@ type fakeLogins struct {
 	hold    chan struct{} // secrets wait for it
 }
 
-func (f *fakeLogins) LoginsEnabled() bool { f.mu.Lock(); defer f.mu.Unlock(); return !f.off }
+func (f *fakeLogins) AutofillEnabled(k AutofillKind) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.off[k]
+}
 
-func (f *fakeLogins) FindLogins(u *url.URL) LoginList {
+func (f *fakeLogins) FindLogins(u *url.URL) Saved[Login] {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pages = append(f.pages, u.Path)
-	return LoginList{Logins: f.site, Status: f.status, Changed: f.changed}
+	return Saved[Login]{Items: f.site, Status: f.status, Changed: f.changed}
 }
 
-func (f *fakeLogins) SearchLogins(text string) (l LoginList) {
+func (f *fakeLogins) SearchLogins(text string) (l Saved[Login]) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, x := range f.all {
 		if strings.Contains(strings.ToLower(x.Title), strings.ToLower(text)) {
-			l.Logins = append(l.Logins, x)
+			l.Items = append(l.Items, x)
 		}
 	}
 	return l
 }
 
-func (f *fakeLogins) LoginSecret(ctx context.Context, id string, secret LoginSecret) (string, error) {
+// fetch waits as long as the test wants.
+func (f *fakeLogins) fetch(ctx context.Context, id string) error {
 	f.mu.Lock()
 	f.fetched = append(f.fetched, id)
 	hold, err := f.hold, f.err
@@ -56,16 +63,45 @@ func (f *fakeLogins) LoginSecret(ctx context.Context, id string, secret LoginSec
 		select {
 		case <-hold:
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return ctx.Err()
 		}
 	}
-	if err != nil {
+	return err
+}
+
+func (f *fakeLogins) LoginSecret(ctx context.Context, id string, secret LoginSecret) (string, error) {
+	if err := f.fetch(ctx, id); err != nil {
 		return "", err
 	}
 	if secret == LoginCode {
 		return "123456", nil
 	}
 	return "pw-" + id, nil
+}
+
+func (f *fakeLogins) Cards() Saved[Card] {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Saved[Card]{Items: f.cards, Status: f.status, Changed: f.changed}
+}
+
+func (f *fakeLogins) Card(ctx context.Context, id string) (CardDetails, error) {
+	return CardDetails{Holder: "Ada Lovelace", Number: "4242424242424242", Code: "123", Month: 8, Year: 2031}, f.fetch(ctx, id)
+}
+
+func (f *fakeLogins) Addresses() Saved[Address] {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Saved[Address]{Items: f.homes, Status: f.status, Changed: f.changed}
+}
+
+func (f *fakeLogins) Address(ctx context.Context, id string) (AddressDetails, error) {
+	x := AddressDetails{Name: "Ada Lovelace", Organization: "Analytical AG", Street: "Bahnhofstrasse 12a", Extra: "3rd floor",
+		PostalCode: "8001", City: "Zürich", State: "Zürich", Country: "Switzerland", Phone: "+41 79 123 45 67", Email: "ada@example.com"}
+	if id == "work" {
+		x = AddressDetails{First: "Bob", Last: "Ross", Street: "1 Main Street", PostalCode: "10001", City: "New York", State: "NY", Country: "USA", Email: "bob@example.com"}
+	}
+	return x, f.fetch(ctx, id)
 }
 
 func (f *fakeLogins) set(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn() }
@@ -101,7 +137,7 @@ func newLoginWindow(t *testing.T, f *fakeLogins, body string) *popupWindow {
 		w.Write([]byte(head + body + tail))
 	}))
 	t.Cleanup(srv.Close)
-	b := New(Options{Logins: f})
+	b := New(Options{Autofill: f})
 	t.Cleanup(b.Close)
 	p := b.NewPage()
 	p.SetViewport(500, 400)
@@ -395,7 +431,7 @@ func TestLoginFrames(t *testing.T) {
 			_ = w.p.Do(func(c *Context) {
 				for _, fc := range c.page.frameContexts() {
 					if n := fc.elementByID(fc.doc, "p"); n != nil {
-						found, offered = true, fc.offerLogins(n)
+						found, offered = true, fc.offerSaved(n, false)
 					}
 				}
 			})
@@ -418,7 +454,7 @@ func TestLoginFormGone(t *testing.T) {
 
 	f := someLogins()
 	w = newLoginWindow(t, f, loginPage)
-	f.set(func() { f.off = true })
+	f.set(func() { f.off = map[AutofillKind]bool{AutofillLogins: true} })
 	w.on("u")
 	if kind, _ := w.open(); kind != "" {
 		t.Error("offers logins though it is off")

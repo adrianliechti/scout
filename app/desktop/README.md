@@ -107,13 +107,14 @@ then processes changes without polling.
 
 ### Passwords
 
-Scout can fill the logins of your password manager into sign-in forms.
-This starts off. [Proton Pass](https://proton.me/pass) is supported,
+Scout can fill the logins, credit cards and addresses of your password
+manager into forms. This starts off. [Proton Pass](https://proton.me/pass) is supported,
 through its command-line tool
 [pass-cli](https://github.com/protonpass/pass-cli) 2.0.3 or later.
 Install the tool, sign in with `pass-cli login` in a terminal and choose
-**Proton Pass** under **Fill logins from**. Scout offers the logins of all
-vaults, or of those you select.
+**Proton Pass** under **Fill logins from**. Scout offers the items of all
+vaults, or of those you select. **Credit cards** and **Addresses** can be
+turned off on their own.
 
 Click a username, password or one-time code field, or press ↓ in it, to
 see the logins for the site. Pick one with the mouse or with ↑, ↓ and
@@ -122,27 +123,42 @@ logins…** finds a login saved for another site. If you use pass-cli's
 session lock, run `pass-cli session unlock` in a terminal when Scout says
 that Proton Pass is locked.
 
+Click a card or address field in a form to see your cards or addresses
+(Proton Pass calls the latter identities). Picking one fills in the whole
+form. In a field that already has text, press ↓ to see them. Scout leaves
+alone what you typed into an address form, and finds the fields by their
+`autocomplete` attribute, or by their names and labels in English, German,
+French and Italian.
+
 - Scout goes by the address it loaded the page from and by the website
   rules of the login (exact, pattern, never and so on). Without a rule, a
   login is for all subdomains of a site. One saved for HTTPS is never
   offered on an HTTP page. A frame gets logins only if it has the same
   origin as the page in the window.
-- A page learns nothing before you pick a login. The list is a popup that
+- Shops often have the card fields in frames of a payment service. Scout
+  fills in the frame you click and the others from the same origin, and
+  the list says whose form it is. It never fills in a card on a page that
+  is not encrypted.
+- Fields that you cannot see get nothing of a card or an address.
+- A page learns nothing before you pick an item. The list is a popup that
   its scripts cannot see.
-- pass-cli can list website addresses only together with the rest of a
-  login. Scout drops passwords, one-time code secrets, notes and passkeys
-  as it reads the list. It keeps titles, usernames, email addresses and
-  website rules in memory, and writes none of them to disk.
-- Resting on a login in the list fetches its password, so that it is there
-  when you pick it. Scout forgets it if you don't. On Proton's Business
-  plans, listing and fetching logins count as reading them.
-- Scout reads the list when it starts. It reads it again when you go to a
-  sign-in field and the list is more than five minutes old, or has nothing
+- pass-cli can list website addresses or card numbers only together with
+  the rest of an item. Scout drops the secrets, notes and passkeys as it
+  reads the list. In memory it keeps titles, usernames, email addresses
+  and website rules of logins, the brand, last four digits and expiry date
+  of cards, and the name, street and city of addresses. It writes none of
+  them to disk.
+- Resting on an item in the list fetches the rest of it, so that it is
+  there when you pick it. Scout forgets it if you don't. On Proton's
+  Business plans, listing and fetching items count as reading them.
+- Scout reads the lists when it starts. It reads one again when you go to a
+  field for it and the list is more than five minutes old, or has no login
   for the site.
 
-Private windows offer logins too. Scout doesn't save new logins, use
-passkeys or fill custom fields. Items shared with you one by one, outside
-of a vault, are not listed.
+Private windows offer the items too. Scout doesn't save new items, use
+passkeys or fill custom fields, PINs, or passport and social security
+numbers. Items shared with you one by one, outside of a vault, are not
+listed.
 
 ### Developer
 
@@ -180,7 +196,9 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   },
   "passwords": {
     "provider": "proton",
-    "vaults": []
+    "vaults": [],
+    "cards": true,
+    "addresses": true
   },
   "developer": {
     "disable_local_file_restrictions": false,
@@ -191,7 +209,8 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
 
 `passwords.provider` is `proton`, or empty for none. `passwords.vaults`
 has the share IDs of the vaults to use (`pass-cli vault list`). Leave it
-empty for all of them, including new ones.
+empty for all of them, including new ones. `passwords.cards` and
+`passwords.addresses` say what to offer besides logins.
 
 ## How it works
 
@@ -372,16 +391,18 @@ Scout loads selected files into memory. Each selection is limited to
 10,000 files and 128 MiB in total. This feature does not enable `file:`
 navigation or grant the page ongoing access to the filesystem.
 
-### Sign-in forms
+### Filling in forms
 
-`browser.Options.Logins` takes a `browser.LoginProvider`, which finds
-logins for a page and fetches their secrets. The engine recognizes the
-sign-in fields, shows the popup and fills it in
-([`login.go`](../../browser/login.go)).
+`browser.Options.Autofill` takes a `browser.AutofillProvider`, which has
+the logins for a page, the cards and the addresses, and fetches what they
+hold. The engine shows them in a popup
+([`autofill.go`](../../browser/autofill.go)), and recognizes and fills in
+the fields of each kind ([`login.go`](../../browser/login.go),
+[`card.go`](../../browser/card.go), [`address.go`](../../browser/address.go)).
 [`internal/passwords`](../../internal/passwords) is the provider the app
-uses. It keeps the list of logins, matches them with pages and talks to
-the password manager through a small `Provider` interface, which Proton
-Pass implements.
+uses. It keeps the lists, matches logins with pages and talks to the
+password manager through a small `Provider` interface, which Proton Pass
+implements.
 
 ### Downloads
 

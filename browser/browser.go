@@ -42,9 +42,9 @@ type Options struct {
 	// With nil, no chooser opens. It is independent of AllowFileURLs.
 	FilePicker FilePicker
 
-	// Logins has the saved logins that sign-in fields offer, on pages with
-	// popups (Page.ShowPopups). Nil offers none.
-	Logins LoginProvider
+	// Autofill has the saved logins, cards and addresses that forms offer to
+	// fill in, on pages with popups (Page.ShowPopups). Nil offers none.
+	Autofill AutofillProvider
 	// Download handles user-initiated downloads on a separate goroutine.
 	// The context is canceled when the browser closes. With nil, downloads
 	// are disabled and the browser never prompts for a destination.

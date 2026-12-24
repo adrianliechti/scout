@@ -29,7 +29,7 @@ func standIn(t *testing.T, script string) (p *proton, args func() string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	return &proton{run: runPassCLI}, func() string {
+	return newProton(runPassCLI), func() string {
 		data, _ := os.ReadFile(log)
 		os.Remove(log)
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
@@ -170,5 +170,81 @@ func TestFindPassCLI(t *testing.T) {
 	os.Chmod(want, 0o755)
 	if got := passCLI(); got != want {
 		t.Errorf("found %q", got)
+	}
+}
+
+func TestProtonCards(t *testing.T) {
+	p, args := standIn(t, `case "$*" in
+"vault list --output json") `+vaultList+` ;;
+*--share-id=-s1==*) cat <<'JSON'
+{"items":[
+ {"id":"c1","share_id":"-s1==","content":{"title":"Main","note":"PIN 1234","content":{"CreditCard":{"cardholder_name":"Ada Lovelace","card_type":"Unspecified","number":"4242 4242 4242 4242","verification_number":"123","expiration_date":"2031-08","pin":"9999"}}}},
+ {"id":"c2","share_id":"-s1==","content":{"title":"Bare","content":{"CreditCard":{"cardholder_name":"","card_type":"Other","number":"","verification_number":"","expiration_date":"","pin":""}}}},
+ {"id":"l1","share_id":"-s1==","content":{"title":"A login","content":{"Login":{}}}}
+]}
+JSON
+;;
+*--share-id=s2*) echo '{"items":[]}' ;;
+"item view --output json pass://-s1==/c1") echo '{"item":{"id":"c1","content":{"title":"Main","content":{"CreditCard":{"cardholder_name":"Ada Lovelace","card_type":"Visa","number":"4242 4242 4242 4242","verification_number":"123","expiration_date":"2031-08","pin":"9999"}}}},"attachments":[]}' ;;
+*) echo '{"item":{"content":{"title":"A note","content":"Note"}}}' ;;
+esac`)
+	got, err := p.Cards(t.Context(), nil)
+	want := []browser.Card{{ID: "-s1==/c1", Title: "Main", Brand: "Visa", Last4: "4242", Month: 8, Year: 2031, Vault: "Personal"}, {ID: "-s1==/c2", Title: "Bare", Vault: "Personal"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	const list = " --filter-type credit-card --filter-state active --show-secrets --output json"
+	if got, want := args(), "item list --share-id=-s1=="+list+"\nitem list --share-id=s2"+list+"\nvault list --output json"; got != want {
+		t.Errorf("ran\n%s\nwant\n%s", got, want)
+	}
+	x, err := p.Card(t.Context(), "-s1==/c1")
+	if want := (browser.CardDetails{Holder: "Ada Lovelace", Number: "4242424242424242", Code: "123", Month: 8, Year: 2031}); err != nil || x != want {
+		t.Errorf("got %+v, %v", x, err)
+	}
+	for _, id := range []string{"s/other", "", "s", "s/i/number", "s/i j"} {
+		if x, err := p.Card(t.Context(), id); err == nil {
+			t.Errorf("%q is a card: %+v", id, x)
+		}
+	}
+}
+
+func TestProtonAddresses(t *testing.T) {
+	const ada = `{"title":"Home","note":"","content":{"Identity":{"full_name":"Ada Lovelace","email":"","phone_number":"+41 79 123 45 67","first_name":"","middle_name":"","last_name":"","birthdate":"1815-12-10","gender":"",
+	"extra_personal_details":[],"organization":"","street_address":"Bahnhofstrasse 1","zip_or_postal_code":"8001","city":"Zürich","state_or_province":"","country_or_region":"Switzerland","floor":"3","county":"ZH",
+	"social_security_number":"756.1234","passport_number":"X1","license_number":"","website":"","company":"Analytical AG","work_email":"ada@example.com","extra_sections":[{"section_name":"More","section_fields":[]}]}}}`
+	p, args := standIn(t, `case "$*" in
+"vault list --output json") echo '{"vaults":[{"name":"Personal","share_id":"s1"}]}' ;;
+"item list"*) echo '{"items":[{"id":"a1","share_id":"s1","content":`+strings.ReplaceAll(ada, "\n", " ")+`},{"id":"a2","share_id":"s1","content":{"title":"Bob","content":{"Identity":{"first_name":"Bob","last_name":"Ross"}}}}]}' ;;
+*) echo '{"item":{"content":`+strings.ReplaceAll(ada, "\n", " ")+`},"attachments":[]}' ;;
+esac`)
+	got, err := p.Addresses(t.Context(), nil)
+	want := []browser.Address{{ID: "s1/a1", Title: "Home", Summary: "Ada Lovelace, Bahnhofstrasse 1, Zürich", Vault: "Personal"}, {ID: "s1/a2", Title: "Bob", Summary: "Bob Ross", Vault: "Personal"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	if got := args(); !strings.Contains(got, "--filter-type identity ") {
+		t.Errorf("ran %s", got)
+	}
+	x, err := p.Address(t.Context(), "s1/a1")
+	if want := (browser.AddressDetails{Name: "Ada Lovelace", Organization: "Analytical AG", Street: "Bahnhofstrasse 1", Extra: "3", PostalCode: "8001", City: "Zürich",
+		State: "ZH", Country: "Switzerland", Phone: "+41 79 123 45 67", Email: "ada@example.com"}); err != nil || x != want {
+		t.Errorf("got %+v, %v", x, err)
+	}
+	if got := args(); got != "item view --output json pass://s1/a1" {
+		t.Errorf("ran %s", got)
+	}
+}
+
+func TestCardNumbers(t *testing.T) {
+	for number, want := range map[string]string{"4242424242424242": "Visa", "5555555555554444": "Mastercard", "2223003122003222": "Mastercard", "378282246310005": "American Express",
+		"6011111111111117": "Discover", "3056930009020004": "Diners Club", "3566002020360505": "JCB", "6200000000000005": "UnionPay", "6759649826438453": "Maestro", "42": "", "": "", "9999999999999999": ""} {
+		if got := cardBrand(number); got != want {
+			t.Errorf("%s is %q, want %q", number, got, want)
+		}
+	}
+	for s, want := range map[string][2]int{"2031-08": {8, 2031}, "08/31": {8, 2031}, "0831": {8, 2031}, "082031": {8, 2031}, "203108": {8, 2031}, "08/2031": {8, 2031}, " 12-2030 ": {12, 2030}, "2031-13": {}, "": {}, "soon": {}} {
+		if m, y := expires(s); m != want[0] || y != want[1] {
+			t.Errorf("%q is %d/%d, want %v", s, m, y, want)
+		}
 	}
 }

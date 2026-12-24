@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/settings"
 )
 
@@ -318,7 +319,8 @@ func TestPasswordSettings(t *testing.T) {
 	}
 	h, shutdown := application("", nil)
 	defer shutdown()
-	if h.prefs.logins.LoginsEnabled() {
+	enabled := h.prefs.passwords.AutofillEnabled
+	if enabled(browser.AutofillLogins) || enabled(browser.AutofillCards) || enabled(browser.AutofillAddresses) {
 		t.Fatal("logins are on by default")
 	}
 	tool(`echo "Session is locked." >&2; exit 1`)
@@ -331,12 +333,12 @@ func TestPasswordSettings(t *testing.T) {
 	}
 	settingsRequest(t, h, "/settings/vaults?provider=other", "", 400)
 	settingsRequest(t, h, "/settings", `{"passwords":{"provider":"other"}}`, 400)
-	settingsRequest(t, h, "/settings", `{"passwords":{"provider":"proton","vaults":["s2"]}}`, 204)
-	if !h.prefs.logins.LoginsEnabled() {
-		t.Error("saving did not turn the logins on")
+	settingsRequest(t, h, "/settings", `{"passwords":{"provider":"proton","vaults":["s2"],"cards":false}}`, 204)
+	if !enabled(browser.AutofillLogins) || enabled(browser.AutofillCards) || !enabled(browser.AutofillAddresses) {
+		t.Error("saving did not turn logins and addresses on, and nothing else")
 	}
 	settingsRequest(t, h, "/settings", `{"revision":1}`, 204)
-	if h.prefs.logins.LoginsEnabled() {
+	if enabled(browser.AutofillLogins) {
 		t.Error("the logins are still on")
 	}
 }

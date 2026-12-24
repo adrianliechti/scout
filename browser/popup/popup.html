@@ -21,17 +21,17 @@ button:disabled { opacity: .35; background: none; }
 .list .active { background: var(--accent) !important; color: var(--on) !important; }
 .list .active small { color: inherit; }
 
-/* logins: two lines each, and a field to search them */
-.login .opt { display: flex; align-items: center; gap: 16px; padding: 5px 12px; line-height: 1.35; }
-.login .opt > span { flex: 1; min-width: 0; }
-.login .opt b, .login .opt i { display: block; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-weight: 500; }
-.login .opt i { font-size: .88em; font-weight: normal; color: var(--dim); }
-.login .opt small { float: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.login .active i { color: inherit; opacity: .85; }
-.login .note { padding: 5px 12px; min-height: 0; line-height: 1.35; font-size: .92em; color: var(--dim); white-space: normal; overflow-wrap: break-word; }
-.login input { box-sizing: border-box; display: block; width: calc(100% - 16px); margin: 4px 8px 6px; padding: 5px 8px; font: inherit; color: inherit; background: light-dark(#fff, #26282b); border: 1px solid var(--line); border-radius: 4px; outline: none; }
-.login input:focus { border-color: var(--accent); }
-.login #rows { padding: 0; min-height: 0; overflow: hidden auto; }
+/* saved logins, cards and addresses: two lines each, and a field to search */
+.saved .opt { display: flex; align-items: center; gap: 16px; padding: 5px 12px; line-height: 1.35; }
+.saved .opt > span { flex: 1; min-width: 0; }
+.saved .opt b, .saved .opt i { display: block; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-weight: 500; }
+.saved .opt i { font-size: .88em; font-weight: normal; color: var(--dim); }
+.saved .opt small { float: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.saved .active i { color: inherit; opacity: .85; }
+.saved .note { padding: 5px 12px; min-height: 0; line-height: 1.35; font-size: .92em; color: var(--dim); white-space: normal; overflow-wrap: break-word; }
+.saved input { box-sizing: border-box; display: block; width: calc(100% - 16px); margin: 4px 8px 6px; padding: 5px 8px; font: inherit; color: inherit; background: light-dark(#fff, #26282b); border: 1px solid var(--line); border-radius: 4px; outline: none; }
+.saved input:focus { border-color: var(--accent); }
+.saved #rows { padding: 0; min-height: 0; overflow: hidden auto; }
 
 .pane { display: flex; }
 .cal { padding: 8px; }
@@ -97,14 +97,14 @@ function init(json) {
   document.body.style.font = data.font;
   box.style.minWidth = data.width + 'px';
   box.style.maxHeight = data.height + 'px';
-  ({ select: list, list, login, color, date: calendar, week: calendar, 'datetime-local': calendar, month: months, time })[data.kind]();
+  ({ select: list, list, saved, color, date: calendar, week: calendar, 'datetime-local': calendar, month: months, time })[data.kind]();
   return size();
 }
 
 function update(json) {
   data = { ...JSON.parse(json), width: data.width, height: data.height };
   box.scrollTop = 0;
-  data.kind === 'login' ? login() : list();
+  data.kind === 'saved' ? saved() : list();
   return size();
 }
 
@@ -127,7 +127,7 @@ const pick = (el, sel, fn) => {
 };
 
 // ---------------------------------------------------------------------------
-// A select's options, the suggestions of a datalist, or logins
+// A select's options, the suggestions of a datalist, or saved items
 
 let active = null, opts = [], rows = box;
 function activate(el, scroll, quiet) {
@@ -137,12 +137,12 @@ function activate(el, scroll, quiet) {
   if (!el) return;
   el.classList.add('active');
   if (scroll) el.scrollIntoView({ block: 'nearest' });
-  // the user's own move: its password is on the way while they decide
-  if (data.kind === 'login' && !quiet && !same) post('active', id(el));
+  // the user's own move: what it holds is on the way while they decide
+  if (data.kind === 'saved' && !quiet && !same) post('active', id(el));
 }
 const id = el => data.items[el.index].key || String(el.index);
 
-function login() {
+function saved() {
   box.style.width = data.width + 'px';
   if (data.search && rows === box) {
     const field = make('input', { type: 'text', spellcheck: false, placeholder: 'Search logins' });
@@ -157,8 +157,8 @@ function login() {
 }
 
 function list() {
-  const was = data.kind === 'login' && active ? active.key : null;
-  box.className = data.kind === 'login' ? 'list login' : 'list';
+  const was = data.kind === 'saved' && active ? active.key : null;
+  box.className = data.kind === 'saved' ? 'list saved' : 'list';
   if (data.background) box.style.background = data.background;
   if (data.color) box.style.color = data.color;
   opts = [];
@@ -179,7 +179,7 @@ function list() {
     frag.append(el);
   });
   rows.replaceChildren(frag);
-  if (data.kind === 'login') {
+  if (data.kind === 'saved') {
     const same = was && opts.find(o => o.key === was);
     if (same || data.search && opts.length) activate(same || opts[0], true, true);
   }
@@ -207,7 +207,7 @@ function list() {
     case 'Enter': case 'Tab': case ' ':
       if (e.key !== ' ' || !typed || e.timeStamp - last > 1000) {
         e.preventDefault();
-        return active ? post('pick', id(active)) : data.kind === 'login' || post('cancel', '');
+        return active ? post('pick', id(active)) : data.kind === 'saved' || post('cancel', '');
       }
     }
     if (to !== null) {

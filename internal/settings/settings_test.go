@@ -39,7 +39,7 @@ func TestSettingsJSON(t *testing.T) {
 	}
 	want.General.Homepage = "http://localhost:8080/"
 	want.Privacy = Privacy{Ads: true, Trackers: true}
-	want.Passwords = Passwords{Provider: "proton", Vaults: []string{"-a_b=="}}
+	want.Passwords = Passwords{Provider: "proton", Vaults: []string{"-a_b=="}, Addresses: true}
 	if err := want.Write(path); err != nil {
 		t.Fatal(err)
 	}

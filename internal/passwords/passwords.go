@@ -1,7 +1,8 @@
-// Package passwords offers the logins of the user's password manager in
-// sign-in forms. It asks the password manager's own command-line tool, and
-// keeps only what it takes to list the logins: a password or a one-time code
-// is fetched when the user goes for it.
+// Package passwords offers what the user's password manager has in the forms
+// of pages: logins, payment cards and addresses. It asks the password
+// manager's own command-line tool, and keeps only what it takes to list them:
+// a password, a one-time code, a card's number or an address is fetched when
+// the user goes for it.
 package passwords
 
 import (
@@ -18,7 +19,7 @@ import (
 	"github.com/adrianliechti/scout/browser"
 )
 
-// Vault is a collection of logins in a password manager.
+// Vault is a collection of items in a password manager.
 type Vault struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -30,19 +31,26 @@ type Login struct {
 	Rules []Rule
 }
 
-// Provider is a password manager. Its errors are for the user to read.
+// Provider is a password manager. Its errors are for the user to read. The
+// methods that list items take the vaults to list, none for all: what they
+// could read comes with the error about the rest.
 type Provider interface {
 	// Vaults lists the vaults the user has access to.
 	Vaults(ctx context.Context) ([]Vault, error)
-	// Logins lists the logins of some vaults, of all for none. What it could
-	// read comes with the error about the rest.
+
 	Logins(ctx context.Context, vaults []string) ([]Login, error)
 	// Secret fetches the password or the one-time code of a login.
 	Secret(ctx context.Context, id string, secret browser.LoginSecret) (string, error)
+
+	Cards(ctx context.Context, vaults []string) ([]browser.Card, error)
+	Card(ctx context.Context, id string) (browser.CardDetails, error)
+
+	Addresses(ctx context.Context, vaults []string) ([]browser.Address, error)
+	Address(ctx context.Context, id string) (browser.AddressDetails, error)
 }
 
 // ErrLocked is wrapped by the errors of a password manager that is locked or
-// signed out: its logins are not shown any more.
+// signed out: its items are not shown any more.
 var ErrLocked = errors.New("locked")
 
 // userError is an error in words for the user.
@@ -57,7 +65,7 @@ func (e *userError) Unwrap() error { return e.is }
 // Open returns the password manager of a name in the settings.
 func Open(name string) (Provider, error) {
 	if name == "proton" {
-		return &proton{run: runPassCLI}, nil
+		return newProton(runPassCLI), nil
 	}
 	return nil, fmt.Errorf("unknown password manager %q", name)
 }
@@ -75,22 +83,37 @@ const (
 	searchLimit   = 100
 )
 
-// Manager is the LoginProvider of all windows. It has the logins of the
+// Settings says what a Manager offers.
+type Settings struct {
+	Provider         string   // the password manager's name, "" for none
+	Vaults           []string // the IDs of those to use, none for all
+	Cards, Addresses bool     // besides logins
+}
+
+// Manager is the AutofillProvider of all windows. It has the items of the
 // password manager chosen in the settings, if any, in memory.
 type Manager struct {
 	ctx  context.Context
 	open func(string) (Provider, error)
 
-	mu       sync.Mutex
-	name     string
-	vaults   []string
-	provider Provider // nil: off
-	stop     context.CancelFunc
-	logins   []entry
-	loaded   time.Time // zero: never
-	failed   time.Time
-	status   string
-	loading  chan struct{} // closed when the load that runs is done
+	mu        sync.Mutex
+	set       Settings
+	provider  Provider // nil: off
+	logins    shelf[entry]
+	cards     shelf[browser.Card]
+	addresses shelf[browser.Address]
+}
+
+// shelf has the items of a kind.
+type shelf[T any] struct {
+	name    string
+	read    func(context.Context, Provider, []string) ([]T, error)
+	stop    context.CancelFunc
+	items   []T
+	loaded  time.Time // zero: never
+	failed  time.Time
+	status  string
+	loading chan struct{} // closed when the load that runs is done
 }
 
 type entry struct {
@@ -99,69 +122,154 @@ type entry struct {
 	text  string // what a search looks in
 }
 
-var _ browser.LoginProvider = (*Manager)(nil)
+var _ browser.AutofillProvider = (*Manager)(nil)
 
 // NewManager returns a manager that is off. It ends with ctx.
-func NewManager(ctx context.Context) *Manager { return &Manager{ctx: ctx, open: Open} }
-
-// Use switches to a password manager ("" for none) and the vaults to
-// offer logins from (none for all), and starts to list them.
-func (m *Manager) Use(name string, vaults []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if name == m.name && slices.Equal(vaults, m.vaults) {
-		return
+func NewManager(ctx context.Context) *Manager {
+	return &Manager{ctx: ctx, open: Open,
+		logins: shelf[entry]{name: "logins", read: func(ctx context.Context, p Provider, vaults []string) ([]entry, error) {
+			logins, err := p.Logins(ctx, vaults)
+			return index(logins), err
+		}},
+		cards: shelf[browser.Card]{name: "cards", read: func(ctx context.Context, p Provider, vaults []string) ([]browser.Card, error) {
+			cards, err := p.Cards(ctx, vaults)
+			sortByTitle(cards, func(x browser.Card) (string, string) { return x.Title, x.Last4 })
+			return cards, err
+		}},
+		addresses: shelf[browser.Address]{name: "addresses", read: func(ctx context.Context, p Provider, vaults []string) ([]browser.Address, error) {
+			addresses, err := p.Addresses(ctx, vaults)
+			sortByTitle(addresses, func(x browser.Address) (string, string) { return x.Title, x.Summary })
+			return addresses, err
+		}},
 	}
-	if m.stop != nil {
-		m.stop()
-	}
-	if m.loading != nil {
-		close(m.loading)
-	}
-	m.name, m.vaults = name, slices.Clone(vaults)
-	m.provider, m.stop, m.loading, m.logins = nil, nil, nil, nil
-	m.loaded, m.failed, m.status = time.Time{}, time.Time{}, ""
-	if name == "" {
-		return
-	}
-	p, err := m.open(name)
-	if err != nil {
-		return
-	}
-	m.provider = p
-	m.load()
 }
 
-// load reads the logins in the background, one at a time. Called with mu.
-func (m *Manager) load() {
-	if m.loading != nil || m.ctx.Err() != nil {
+// Use changes the settings, and starts to list what they ask for.
+func (m *Manager) Use(set Settings) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.set
+	set.Vaults = slices.Clone(set.Vaults)
+	m.set = set
+	if set.Provider != old.Provider || !slices.Equal(set.Vaults, old.Vaults) {
+		m.logins.clear("")
+		m.cards.clear("")
+		m.addresses.clear("")
+		m.provider = nil
+		if set.Provider != "" {
+			if p, err := m.open(set.Provider); err == nil {
+				m.provider = p
+				m.logins.load(m)
+			}
+		}
+		return
+	}
+	if !set.Cards {
+		m.cards.clear("")
+	}
+	if !set.Addresses {
+		m.addresses.clear("")
+	}
+	m.loadRest()
+}
+
+// loadRest lists the kinds that were not yet, once the logins are there: a
+// sign-in form comes first more often than not. Called with mu.
+func (m *Manager) loadRest() {
+	if m.provider == nil || m.logins.loaded.IsZero() || m.logins.loading != nil {
+		return
+	}
+	if m.set.Cards && m.cards.loaded.IsZero() {
+		m.cards.load(m)
+	}
+	if m.set.Addresses && m.addresses.loaded.IsZero() {
+		m.addresses.load(m)
+	}
+}
+
+// clear forgets the items, and why they are not there any more. Called with
+// the manager's mu.
+func (s *shelf[T]) clear(status string) {
+	if s.stop != nil {
+		s.stop()
+	}
+	if s.loading != nil {
+		close(s.loading)
+	}
+	*s = shelf[T]{name: s.name, read: s.read, status: status}
+	if status != "" {
+		s.failed = time.Now()
+	}
+}
+
+// lock forgets everything of a password manager that is locked. Called with
+// mu.
+func (m *Manager) lock(err error) {
+	m.logins.clear(err.Error())
+	m.cards.clear(err.Error())
+	m.addresses.clear(err.Error())
+}
+
+// load reads the items in the background, one load at a time. Called with
+// the manager's mu.
+func (s *shelf[T]) load(m *Manager) {
+	if s.loading != nil || m.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, loadTimeout)
 	done := make(chan struct{})
-	m.stop, m.loading = cancel, done
-	p, vaults := m.provider, m.vaults
+	s.stop, s.loading = cancel, done
+	p, vaults, read := m.provider, m.set.Vaults, s.read
 	go func() {
 		defer cancel()
-		logins, err := p.Logins(ctx, vaults)
-		entries := index(logins)
+		items, err := read(ctx, p, vaults)
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if m.loading != done { // (other settings)
+		if s.loading != done { // (other settings)
 			return
 		}
-		m.stop, m.loading, m.status = nil, nil, ""
+		if errors.Is(err, ErrLocked) {
+			m.lock(err) // (which closes done)
+			return
+		}
+		s.stop, s.loading, s.status = nil, nil, ""
 		if err != nil {
-			m.status, m.failed = err.Error(), time.Now()
+			s.status, s.failed = err.Error(), time.Now()
 		}
-		if err == nil || len(entries) > 0 || errors.Is(err, ErrLocked) {
-			m.logins = entries
-		}
-		if err == nil || len(entries) > 0 {
-			m.loaded = time.Now()
+		if err == nil || len(items) > 0 {
+			s.items, s.loaded = items, time.Now()
 		}
 		close(done)
+		if any(s) == any(&m.logins) {
+			m.loadRest()
+		}
 	}()
+}
+
+// list answers with some of the items, and reads them again if they are
+// older than an age. Called with mu.
+func list[T, V any](m *Manager, s *shelf[T], items []V, age time.Duration) browser.Saved[V] {
+	if m.provider == nil {
+		return browser.Saved[V]{}
+	}
+	if time.Since(s.loaded) > age && time.Since(s.failed) > retryAfter {
+		s.load(m)
+	}
+	out := browser.Saved[V]{Items: items, Status: s.status}
+	if s.loading != nil {
+		if out.Changed = s.loading; s.loaded.IsZero() {
+			out.Status = "Loading " + s.name + "…"
+		}
+	}
+	return out
+}
+
+func sortByTitle[T any](items []T, key func(T) (title, rest string)) {
+	slices.SortStableFunc(items, func(a, b T) int {
+		at, ar := key(a)
+		bt, br := key(b)
+		return cmp.Or(cmp.Compare(strings.ToLower(at), strings.ToLower(bt)), cmp.Compare(ar, br))
+	})
 }
 
 func index(logins []Login) []entry {
@@ -180,39 +288,25 @@ func index(logins []Login) []entry {
 		}
 		out = append(out, e)
 	}
-	slices.SortStableFunc(out, func(a, b entry) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Username, b.Username))
-	})
+	sortByTitle(out, func(e entry) (string, string) { return e.Title, e.Username })
 	return out
 }
 
-// LoginsEnabled implements browser.LoginProvider.
-func (m *Manager) LoginsEnabled() bool {
+// AutofillEnabled implements browser.AutofillProvider.
+func (m *Manager) AutofillEnabled(kind browser.AutofillKind) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	switch kind {
+	case browser.AutofillCards:
+		return m.provider != nil && m.set.Cards
+	case browser.AutofillAddresses:
+		return m.provider != nil && m.set.Addresses
+	}
 	return m.provider != nil
 }
 
-// list answers with some of the logins, and reads them again if they are
-// older than an age. Called with mu.
-func (m *Manager) list(logins []browser.Login, age time.Duration) browser.LoginList {
-	if m.provider == nil {
-		return browser.LoginList{}
-	}
-	if time.Since(m.loaded) > age && time.Since(m.failed) > retryAfter {
-		m.load()
-	}
-	out := browser.LoginList{Logins: logins, Status: m.status}
-	if m.loading != nil {
-		if out.Changed = m.loading; m.loaded.IsZero() {
-			out.Status = "Loading logins…"
-		}
-	}
-	return out
-}
-
-// FindLogins implements browser.LoginProvider.
-func (m *Manager) FindLogins(page *url.URL) browser.LoginList {
+// FindLogins implements browser.AutofillProvider.
+func (m *Manager) FindLogins(page *url.URL) browser.Saved[browser.Login] {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type hit struct {
@@ -220,9 +314,10 @@ func (m *Manager) FindLogins(page *url.URL) browser.LoginList {
 		score int
 	}
 	var hits []hit
-	for i := range m.logins {
-		if s := match(m.logins[i].match, page); s > 0 {
-			hits = append(hits, hit{m.logins[i].Login.Login, s})
+	for i := range m.logins.items {
+		e := &m.logins.items[i]
+		if s := match(e.match, page); s > 0 {
+			hits = append(hits, hit{e.Login.Login, s})
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int { return b.score - a.score })
@@ -231,23 +326,23 @@ func (m *Manager) FindLogins(page *url.URL) browser.LoginList {
 		logins[i] = h.Login
 	}
 	if len(logins) == 0 {
-		return m.list(nil, missingAfter)
+		return list[entry, browser.Login](m, &m.logins, nil, missingAfter)
 	}
-	return m.list(logins, staleAfter)
+	return list(m, &m.logins, logins, staleAfter)
 }
 
-// SearchLogins implements browser.LoginProvider: every word is somewhere in
-// a login's title, names or addresses. Titles that start with the text come
-// first.
-func (m *Manager) SearchLogins(text string) browser.LoginList {
+// SearchLogins implements browser.AutofillProvider: every word is somewhere
+// in a login's title, names or addresses. Titles that start with the text
+// come first.
+func (m *Manager) SearchLogins(text string) browser.Saved[browser.Login] {
 	text = strings.ToLower(strings.TrimSpace(text))
 	words := strings.Fields(text)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var first, rest []browser.Login
 next:
-	for i := range m.logins {
-		e := &m.logins[i]
+	for i := range m.logins.items {
+		e := &m.logins.items[i]
 		for _, w := range words {
 			if !strings.Contains(e.text, w) {
 				continue next
@@ -260,26 +355,64 @@ next:
 		}
 	}
 	all := append(first, rest...)
-	return m.list(all[:min(len(all), searchLimit)], staleAfter)
+	return list(m, &m.logins, all[:min(len(all), searchLimit)], staleAfter)
 }
 
-// LoginSecret implements browser.LoginProvider.
+// Cards implements browser.AutofillProvider.
+func (m *Manager) Cards() browser.Saved[browser.Card] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.set.Cards {
+		return browser.Saved[browser.Card]{}
+	}
+	return list(m, &m.cards, m.cards.items, staleAfter)
+}
+
+// Addresses implements browser.AutofillProvider.
+func (m *Manager) Addresses() browser.Saved[browser.Address] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.set.Addresses {
+		return browser.Saved[browser.Address]{}
+	}
+	return list(m, &m.addresses, m.addresses.items, staleAfter)
+}
+
+// LoginSecret implements browser.AutofillProvider.
 func (m *Manager) LoginSecret(ctx context.Context, id string, secret browser.LoginSecret) (string, error) {
+	return fetch(ctx, m, "login", &m.logins, func(e entry) bool { return e.ID == id },
+		func(ctx context.Context, p Provider) (string, error) { return p.Secret(ctx, id, secret) })
+}
+
+// Card implements browser.AutofillProvider.
+func (m *Manager) Card(ctx context.Context, id string) (browser.CardDetails, error) {
+	return fetch(ctx, m, "card", &m.cards, func(x browser.Card) bool { return x.ID == id },
+		func(ctx context.Context, p Provider) (browser.CardDetails, error) { return p.Card(ctx, id) })
+}
+
+// Address implements browser.AutofillProvider.
+func (m *Manager) Address(ctx context.Context, id string) (browser.AddressDetails, error) {
+	return fetch(ctx, m, "address", &m.addresses, func(x browser.Address) bool { return x.ID == id },
+		func(ctx context.Context, p Provider) (browser.AddressDetails, error) { return p.Address(ctx, id) })
+}
+
+// fetch gets what an item on a shelf holds.
+func fetch[T, V any](ctx context.Context, m *Manager, what string, s *shelf[T], is func(T) bool, get func(context.Context, Provider) (V, error)) (v V, err error) {
 	m.mu.Lock()
 	p := m.provider
-	known := slices.ContainsFunc(m.logins, func(e entry) bool { return e.ID == id })
+	known := slices.ContainsFunc(s.items, is)
 	m.mu.Unlock()
 	if p == nil || !known {
-		return "", errors.New("This login is no longer available.")
+		return v, errors.New("This " + what + " is no longer available.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
 	defer cancel()
 	defer context.AfterFunc(m.ctx, cancel)()
-	v, err := p.Secret(ctx, id, secret)
+	v, err = get(ctx, p)
 	if errors.Is(err, ErrLocked) {
 		m.mu.Lock()
 		if m.provider == p {
-			m.logins, m.loaded, m.failed, m.status = nil, time.Time{}, time.Now(), err.Error()
+			m.lock(err)
 		}
 		m.mu.Unlock()
 	}

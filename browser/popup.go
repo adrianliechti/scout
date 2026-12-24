@@ -16,8 +16,8 @@ import (
 )
 
 // The popups of form controls: a select's options, the calendar of a date
-// input, a color's picker, the suggestions of a datalist, the saved logins
-// for a sign-in field (login.go). As in Chrome
+// input, a color's picker, the suggestions of a datalist, the user's
+// saved logins, cards and addresses (autofill.go). As in Chrome
 // (WebPagePopup) a popup is a small document of its own (popup/popup.html),
 // which the page's scripts never see. A Compositor's frames show it as
 // their last layer, and the input over it goes to it. Pages have popups
@@ -35,7 +35,7 @@ type popup struct {
 	page   *Page // the popup's own
 	owner  *Context
 	target *html.Node // the control
-	kind   string     // select, list, login or the input's type
+	kind   string     // select, list, saved or the input's type
 	before string     // the control's value as it opened
 	picks  []*html.Node
 	// where it shows, with the shadow's margin (CSS px of the top-level
@@ -45,7 +45,7 @@ type popup struct {
 	above     bool
 	held      bool // a press in the popup has the mouse
 	key       bool // a list's suggestion is picked with the keys
-	login     *loginPopup
+	saved     *savedPopup
 
 	// what was painted last, for a Compositor's layer
 	tree      *layout.Tree
@@ -142,11 +142,11 @@ type popupData struct {
 	Required   bool        `json:"required"`
 	Today      string      `json:"today"`
 	Time       string      `json:"time"`
-	Search     bool        `json:"search,omitempty"` // logins: with a search field
+	Search     bool        `json:"search,omitempty"` // saved: with a search field
 }
 
 type popupItem struct {
-	Key     string `json:"key,omitempty"` // of a login, which it is picked by
+	Key     string `json:"key,omitempty"` // of a saved item, which it is picked by
 	Label   string `json:"label"`
 	Sub     string `json:"sub,omitempty"` // a second line
 	Note    bool   `json:"note,omitempty"`
@@ -170,7 +170,7 @@ func (c *Context) showPopupOf(u *popup) bool {
 		return false
 	}
 	d := c.popupData(u, b)
-	if (kind == "list" || kind == "login") && len(d.Items) == 0 {
+	if (kind == "list" || kind == "saved") && len(d.Items) == 0 {
 		return false
 	}
 	p.closePopup()
@@ -185,9 +185,13 @@ func (c *Context) showPopupOf(u *popup) bool {
 		d.Height = math.Max(80, math.Min(math.Max(below, above)-8, 480))
 		d.Width = math.Min(u.anchor.W, d.Room)
 	}
-	if kind == "login" {
+	if kind == "saved" {
 		d.Height = math.Max(80, math.Min(math.Max(below, above)-8, 340))
-		d.Width = math.Min(math.Max(280, math.Min(u.anchor.W, 420)), d.Room)
+		least := 280.0
+		if _, login := u.saved.offer.(*loginOffer); !login {
+			least = 340 // (their second lines are longer)
+		}
+		d.Width = math.Min(math.Max(least, math.Min(u.anchor.W, 420)), d.Room)
 	}
 	u.page = p.b.newPage(p.BrowserContextID, false, popupHTML)
 	u.page.SetViewport(int(vw+24), int(vh+20))
@@ -288,9 +292,9 @@ func (c *Context) popupData(u *popup, b *layout.Box) popupData {
 		c.selectItems(u, &d)
 	case "list":
 		d.Items, u.picks = c.suggestions(n)
-	case "login":
+	case "saved":
 		d.Font = fmt.Sprintf("%gpx system-ui, sans-serif", math.Max(12, math.Min(st.FontSize, 15)))
-		d.Items, d.Search = c.loginItems(u), u.login.search
+		d.Items, d.Search = u.savedItems(), u.saved.search
 	case "color":
 		if l := c.datalistOf(n); l != nil {
 			for _, o := range c.datalistOptions(l) {
@@ -412,8 +416,8 @@ func (p *Page) closePopup() {
 		return
 	}
 	p.popup = nil
-	if u.login != nil {
-		u.login.close()
+	if u.saved != nil {
+		u.saved.close()
 	}
 	go u.page.Close()
 	if c := u.owner; !c.disposed {
@@ -431,8 +435,8 @@ func (u *popup) picked(what, v string) {
 		p.closePopup()
 		return
 	}
-	if u.login != nil {
-		u.loginPicked(what, v)
+	if u.saved != nil {
+		u.savedPicked(what, v)
 		return
 	}
 	c.notifyActivation()
@@ -537,7 +541,7 @@ func (c *Context) popupMouse(kind string, m MouseInit) bool {
 // besideField reports whether the user goes on typing in the field while the
 // popup shows: only the keys that pick from it are the popup's.
 func (u *popup) besideField() bool {
-	return u.kind == "list" || u.login != nil && !u.login.search
+	return u.kind == "list" || u.saved != nil && !u.saved.search
 }
 
 // popupInput gives text to the popup, if that has the keyboard.
@@ -561,7 +565,7 @@ func (c *Context) popupKey(k KeyInit, down bool) bool {
 	if u == nil {
 		return false
 	}
-	if u.login != nil && u.login.picked != "" && k.Key != "Escape" {
+	if u.saved != nil && u.saved.picked != "" && k.Key != "Escape" {
 		return true // (it fills in in a moment)
 	}
 	if u.besideField() {
@@ -615,7 +619,7 @@ func (c *Context) popupPress(target *html.Node, m MouseInit) {
 			return
 		case "":
 			if isTextLike(n) {
-				if p.popupClosed != n && c.focused == n && !c.offerLogins(n) {
+				if p.popupClosed != n && c.focused == n && !c.offerSaved(n, false) {
 					c.suggest(n, true)
 				}
 				return
@@ -692,7 +696,7 @@ func (c *Context) suggest(n *html.Node, open bool) {
 		}
 		return
 	}
-	if u.kind == "login" {
+	if u.kind == "saved" {
 		return
 	}
 	u.key = false

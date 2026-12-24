@@ -32,10 +32,13 @@ type General struct {
 	Downloads   string `json:"downloads"`
 }
 
-// Passwords says where the logins that sign-in forms offer come from.
+// Passwords says where what forms offer to fill in comes from: logins, and
+// cards and addresses too if they are on.
 type Passwords struct {
-	Provider string   `json:"provider"` // "" for none, or proton
-	Vaults   []string `json:"vaults"`   // the IDs of those to use, none for all
+	Provider  string   `json:"provider"` // "" for none, or proton
+	Vaults    []string `json:"vaults"`   // the IDs of those to use, none for all
+	Cards     bool     `json:"cards"`
+	Addresses bool     `json:"addresses"`
 }
 
 type Developer struct {
@@ -56,7 +59,8 @@ type Privacy struct {
 }
 
 func Default() Settings {
-	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"}}
+	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"},
+		Passwords: Passwords{Cards: true, Addresses: true}}
 }
 
 // StartPage resolves a new window or tab preference. The empty string

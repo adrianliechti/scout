@@ -11,7 +11,7 @@ import (
 	"github.com/adrianliechti/scout/html"
 )
 
-// Saved logins (Options.Logins) in sign-in forms. Pressing a username,
+// Saved logins (Options.Autofill) in sign-in forms. Pressing a username,
 // password or one-time code field shows the logins for the site in a popup,
 // from which the user can search all others. What a page is offered goes by
 // the origin the engine loaded it from; a frame of another origin than the
@@ -88,16 +88,6 @@ type loginFields struct {
 	username *html.Node
 	password *html.Node
 	code     []*html.Node // one, or one for each digit
-}
-
-// canFill reports whether the user could type into a field.
-func (c *Context) canFill(n *html.Node) bool {
-	if !c.isConnected(n) || c.isDisabled(n) || hasAttr(n, "readonly") || c.inertAttr(n) || !c.isRendered(n) ||
-		c.cssComputedValue(n, "", "visibility") != "visible" {
-		return false
-	}
-	b := c.box(n)
-	return b.w > 3 && b.h > 3
 }
 
 // loginFieldsAt finds what a login fills in around a field the user is in.
@@ -224,45 +214,19 @@ func (c *Context) loginURL() *url.URL {
 // ---------------------------------------------------------------------------
 // The popup
 
-// loginPopup is what the popup of a sign-in field has.
-type loginPopup struct {
-	provider LoginProvider
-	ctx      context.Context // until it closes
-	close    context.CancelFunc
+// loginOffer is what the popup of a sign-in field has.
+type loginOffer struct {
+	provider AutofillProvider
 	url      *url.URL
 	fields   loginFields
 
 	filter string // typed into the field since the popup opened
-	search bool   // among all logins, by text
-	text   string
+	text   string // in the search field
 	shown  map[string]Login
-	vaults map[string]bool // that logins came from: they are named if there are several
-
-	changed <-chan struct{} // the list waits for this
-	fetch   *loginFetch
-	picked  string // the login that fills in once its secret is there
-	failed  string
 }
 
-// loginFetch gets a login's secret. It starts as the user highlights the
-// login, as it can take a second: the page sees it only if they pick it.
-type loginFetch struct {
-	id     string
-	secret LoginSecret
-	now    chan struct{} // closed when picked: do not wait for the highlight to rest
-	cancel context.CancelFunc
-	done   bool
-	at     time.Time
-	value  string
-	err    error
-}
-
-// loginRest is how long a login has to stay highlighted for its secret to be
-// fetched, and codeFresh how long a one-time code is good to use.
-const (
-	loginRest = 150 * time.Millisecond
-	codeFresh = 10 * time.Second
-)
+// codeFresh is how long a one-time code is good to use.
+const codeFresh = 10 * time.Second
 
 // lastLogin is the login a page was signed in with last: the next step of
 // signing in offers it first.
@@ -270,75 +234,43 @@ type lastLogin struct{ origin, id string }
 
 // offerLogins shows the logins for a sign-in field, and reports whether it
 // did.
-func (c *Context) offerLogins(n *html.Node) bool {
-	p := c.page
-	provider := p.b.opts.Logins
-	if !p.popups || provider == nil || !provider.LoginsEnabled() {
-		return false
-	}
+func (c *Context) offerLogins(n *html.Node, provider AutofillProvider) bool {
 	f, ok := c.loginFieldsAt(n)
 	if !ok {
 		return false
 	}
 	u := c.loginURL()
-	if u == nil {
-		return false
-	}
-	l := &loginPopup{provider: provider, url: u, fields: f, vaults: map[string]bool{}}
-	l.ctx, l.close = context.WithCancel(context.Background())
-	pop := &popup{owner: c, target: n, kind: "login", login: l}
-	if !c.showPopupOf(pop) {
-		l.close()
-		return false
-	}
-	pop.watch()
-	return true
+	return u != nil && c.showSaved(n, &loginOffer{provider: provider, url: u, fields: f})
 }
 
-// loginsTyped takes what the user types in a field with logins: a name
-// narrows them, a password is their own.
-func (c *Context) loginsTyped(n *html.Node) bool {
-	u := c.page.popup
-	if u == nil || u.login == nil || u.target != n {
-		return false
-	}
-	if u.login.fields.role != loginUser {
-		c.page.closePopup()
-		return true
-	}
-	u.login.filter = strings.ToLower(strings.TrimSpace(c.fieldText(n)))
-	u.key = false
-	u.refresh()
-	return true
+// typed has a name narrow the logins. A password is the user's own.
+func (l *loginOffer) typed(text string) bool {
+	l.filter = strings.ToLower(strings.TrimSpace(text))
+	return l.fields.role == loginUser
 }
 
-// loginItems lists what the popup shows now. Nothing closes it.
-func (c *Context) loginItems(u *popup) []popupItem {
-	l := u.login
-	note := func(text string) popupItem { return popupItem{Label: text, Note: true} }
+func (l *loginOffer) rows(u *popup) []popupItem {
+	s := u.saved
 	var items []popupItem
 	if l.url.Scheme == "http" && !potentiallyTrustworthy(l.url) {
-		items = append(items, note("This page is not encrypted. Others on the network can read what you fill in."))
+		items = append(items, noteRow(notEncrypted))
 	}
-	if l.picked != "" {
-		return append(items, note("Getting “"+l.shown[l.picked].Title+"”…"))
-	}
-	var list LoginList
-	if l.search {
+	var list Saved[Login]
+	if s.search {
 		list = l.provider.SearchLogins(l.text)
 	} else {
 		list = l.provider.FindLogins(l.url)
 	}
-	l.changed = list.Changed
-	logins := slices.Clone(list.Logins)
+	s.changed = list.Changed
+	logins := slices.Clone(list.Items)
 	if l.fields.role == loginOTP {
 		logins = slices.DeleteFunc(logins, func(x Login) bool { return !x.Code })
 	}
 	found := len(logins)
 	for _, x := range logins {
-		l.vaults[x.Vault] = true
+		s.vaults[x.Vault] = true
 	}
-	if !l.search {
+	if !s.search {
 		if l.filter != "" {
 			logins = slices.DeleteFunc(logins, func(x Login) bool {
 				return !strings.Contains(strings.ToLower(x.Title+"\n"+x.Username+"\n"+x.Email), l.filter)
@@ -350,51 +282,50 @@ func (c *Context) loginItems(u *popup) []popupItem {
 		if found == 0 && !l.fields.sure {
 			return nil // (it may be another kind of field)
 		}
-		c.usedFirst(l, logins)
+		u.owner.usedFirst(l, logins)
 	}
 	l.shown = map[string]Login{}
 	for _, x := range logins {
-		it := popupItem{Key: x.ID, Label: x.Title, Sub: x.Username}
-		if it.Label == "" {
-			it.Label = x.Site
+		title, sub := x.Title, x.Username
+		if title == "" {
+			title = x.Site
 		}
-		if l.search && x.Site != "" {
-			if it.Sub != "" {
-				it.Sub += " · "
+		if s.search && x.Site != "" {
+			if sub != "" {
+				sub += " · "
 			}
-			it.Sub += x.Site
-		}
-		if len(l.vaults) > 1 {
-			it.Hint = x.Vault
+			sub += x.Site
 		}
 		l.shown[x.ID] = x
-		items = append(items, it)
+		items = append(items, s.row(x.ID, title, sub, x.Vault))
 	}
 	if found == 0 && list.Status == "" {
 		what := "logins"
 		if l.fields.role == loginOTP {
 			what = "one-time codes"
 		}
-		if l.search {
-			items = append(items, note("No "+what+" found."))
+		if s.search {
+			items = append(items, noteRow("No "+what+" found."))
 		} else {
-			items = append(items, note("No "+what+" for "+l.url.Hostname()+"."))
+			items = append(items, noteRow("No "+what+" for "+l.url.Hostname()+"."))
 		}
 	}
-	for _, text := range []string{list.Status, l.failed} {
+	for _, text := range []string{list.Status, s.failed} {
 		if text != "" {
-			items = append(items, note(text))
+			items = append(items, noteRow(text))
 		}
 	}
-	if !l.search {
+	if !s.search {
 		items = append(items, popupItem{Rule: true}, popupItem{Key: "search", Label: "Search all logins…"})
 	}
 	return items
 }
 
+const notEncrypted = "This page is not encrypted. Others on the network can read what you fill in."
+
 // usedFirst moves the login the user is signing in with to the front: the
 // one they picked last, or whose name the form has.
-func (c *Context) usedFirst(l *loginPopup, logins []Login) {
+func (c *Context) usedFirst(l *loginOffer, logins []Login) {
 	name := ""
 	if f := l.fields; f.role != loginUser && f.username != nil {
 		name = c.fieldText(f.username)
@@ -412,160 +343,39 @@ func (c *Context) usedFirst(l *loginPopup, logins []Login) {
 	slices.SortStableFunc(logins, func(a, b Login) int { return rank(a) - rank(b) })
 }
 
-// watch shows the list again once the provider has more.
-func (u *popup) watch() {
-	c, l := u.owner, u.login
-	changed := l.changed
-	if changed == nil {
-		return
-	}
-	go func() {
-		select {
-		case <-l.ctx.Done():
-			return
-		case <-changed:
-		}
-		c.post(func() {
-			if c.page.popup == u && l.changed == changed {
-				u.refresh()
-			}
-		})
-	}()
-}
-
-// refresh shows what the popup has now.
-func (u *popup) refresh() {
-	before := u.login.changed
-	u.update()
-	if u.owner.page.popup == u && u.login.changed != before {
-		u.watch()
-	}
-}
-
-// loginPicked takes what the user did in the popup.
-func (u *popup) loginPicked(what, v string) {
-	c, l := u.owner, u.login
-	switch what {
-	case "cancel", "done":
-		c.page.closePopup()
-	case "active": // the login highlighted ("" none)
-		if x, ok := l.shown[v]; ok && l.picked == "" {
-			u.fetchLogin(x)
-		} else if l.fetch != nil && l.picked == "" {
-			l.fetch.cancel()
-			l.fetch = nil
-		}
-	case "search":
-		if l.search && l.picked == "" {
-			l.text = v
-			u.refresh()
-		}
-	case "pick":
-		if v == "search" && !l.search {
-			l.search, l.failed = true, ""
-			u.refresh()
-			return
-		}
-		x, ok := l.shown[v]
-		if !ok || l.picked != "" {
-			return
-		}
-		c.notifyActivation()
-		l.failed = ""
-		if _, needed := l.needs(x); !needed {
-			c.fillLogin(u, x, "")
-			return
-		}
-		u.fetchLogin(x)
-		if l.fetch.done {
-			u.fetched()
-			return
-		}
-		close(l.fetch.now)
-		l.picked = x.ID
-		u.refresh()
-	}
-}
-
-// needs returns the secret that the form takes of a login, if any.
-func (l *loginPopup) needs(x Login) (LoginSecret, bool) {
+// get fetches the secret that the form takes of a login, if any.
+func (l *loginOffer) get(id string) func(context.Context) (any, error) {
+	secret := LoginPassword
 	if l.fields.role == loginOTP {
-		return LoginCode, true
+		secret = LoginCode
+	} else if l.fields.password == nil || !l.shown[id].Password {
+		return nil
 	}
-	return LoginPassword, l.fields.password != nil && x.Password
+	return func(ctx context.Context) (any, error) { return l.provider.LoginSecret(ctx, id, secret) }
 }
 
-// fetchLogin has the secret of a login on its way.
-func (u *popup) fetchLogin(x Login) {
-	c, l := u.owner, u.login
-	secret, needed := l.needs(x)
-	if f := l.fetch; f != nil {
-		if needed && f.id == x.ID && f.err == nil && !(f.done && secret == LoginCode && time.Since(f.at) > codeFresh) {
-			return
-		}
-		f.cancel()
-		l.fetch = nil
+func (l *loginOffer) lasts() time.Duration {
+	if l.fields.role == loginOTP {
+		return codeFresh
 	}
-	if !needed {
-		return
-	}
-	ctx, cancel := context.WithCancel(l.ctx)
-	f := &loginFetch{id: x.ID, secret: secret, now: make(chan struct{}), cancel: cancel}
-	l.fetch = f
-	go func() {
-		defer cancel()
-		rest := time.NewTimer(loginRest)
-		defer rest.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-f.now:
-		case <-rest.C:
-		}
-		v, err := l.provider.LoginSecret(ctx, x.ID, secret)
-		if ctx.Err() != nil {
-			return
-		}
-		c.post(func() {
-			if c.page.popup != u || l.fetch != f {
-				return
-			}
-			f.value, f.err, f.at, f.done = v, err, time.Now(), true
-			if l.picked == x.ID {
-				u.fetched()
-			}
-		})
-	}()
-}
-
-// fetched fills in the login the user picked, or tells why it cannot.
-func (u *popup) fetched() {
-	l := u.login
-	f := l.fetch
-	l.fetch, l.picked = nil, ""
-	if f.err != nil {
-		l.failed = f.err.Error()
-		u.refresh()
-		return
-	}
-	u.owner.fillLogin(u, l.shown[f.id], f.value)
+	return 0
 }
 
 // ---------------------------------------------------------------------------
 // Filling in
 
-// fillLogin puts a login into the form of the popup's field, as edits of the
-// user's. The page's scripts run in between, and may change the form: each
-// field is looked up right before it is filled.
-func (c *Context) fillLogin(u *popup, x Login, secret string) {
-	n, was := u.target, u.login.url
-	c.page.closePopup()
+// fill puts a login into the form of a field, as edits of the user's. The
+// page's scripts run in between, and may change the form: each field is
+// looked up right before it is filled.
+func (l *loginOffer) fill(c *Context, n *html.Node, id string, got any) {
+	x := l.shown[id]
+	secret, _ := got.(string)
 	now := func() (loginFields, bool) {
 		if c.disposed || !c.isConnected(n) {
 			return loginFields{}, false
 		}
 		at := c.loginURL()
-		if at == nil || at.Scheme != was.Scheme || at.Host != was.Host {
+		if at == nil || at.Scheme != l.url.Scheme || at.Host != l.url.Host {
 			return loginFields{}, false
 		}
 		return c.loginFieldsAt(n)
@@ -607,12 +417,5 @@ func (c *Context) fillCode(n *html.Node, fields []*html.Node, code string) {
 			return
 		}
 		c.fillField(fields[i], string(d))
-	}
-}
-
-func (c *Context) fillField(n *html.Node, v string) {
-	c.editField(n, 0, utf16Len(c.fieldText(n)), v, editAlone, editEvent{typ: "insertReplacementText"})
-	if !c.disposed && c.isConnected(n) {
-		c.commitChange(n)
 	}
 }

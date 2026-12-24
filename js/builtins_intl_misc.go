@@ -812,3 +812,25 @@ func (r *Runtime) initBreakIterator(ns *Object) {
 		return StringValue("none")
 	})
 }
+
+// RegionNames returns the names that regions have in a language ("de"), by
+// their two-letter codes: the long ones, as Intl.DisplayNames has them, or
+// the short ones (US) where there are such.
+func RegionNames(lang string, short bool) map[string]string {
+	style := "long"
+	if short {
+		style = "short"
+	}
+	res := intl.ResolveLocale(intl.SvcDisplayNames, []string{lang}, "en", nil, nil, nil)
+	names := intl.NewDisplayNames(res.Data, style, "region", "dialect")
+	out := map[string]string{}
+	for a := 'A'; a <= 'Z'; a++ {
+		for b := 'A'; b <= 'Z'; b++ {
+			code := string([]rune{a, b})
+			if name, ok := names.Of(code); ok && name != code {
+				out[code] = name
+			}
+		}
+	}
+	return out
+}

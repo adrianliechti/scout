@@ -25,7 +25,7 @@ type preferences struct {
 	readErr   error
 	blocker   browser.ContentBlocker
 	developer browser.DeveloperSettings
-	logins    *passwords.Manager
+	passwords *passwords.Manager
 	current   atomic.Pointer[settingsState]
 	mu        sync.Mutex    // serializes edits to current
 	updates   sync.Mutex    // only list changes and updates wait for downloads
@@ -43,7 +43,7 @@ type settingsState struct {
 }
 
 func openPreferences(ctx context.Context, dir string) *preferences {
-	p := &preferences{logins: passwords.NewManager(ctx), ready: make(chan struct{}), done: make(chan struct{})}
+	p := &preferences{passwords: passwords.NewManager(ctx), ready: make(chan struct{}), done: make(chan struct{})}
 	s := &settingsState{Settings: settings.Default(), Temporary: dir == ""}
 	if dir != "" {
 		p.path = filepath.Join(dir, "settings.json")
@@ -64,7 +64,8 @@ func (p *preferences) apply(s settings.Settings) {
 	p.blocker.SetCookieConsent(s.Privacy.CookieConsent)
 	p.developer.AllowLocalFiles.Store(s.Developer.DisableLocalFileRestrictions)
 	p.developer.DisableCORS.Store(s.Developer.DisableCORS)
-	p.logins.Use(s.Passwords.Provider, s.Passwords.Vaults)
+	p.passwords.Use(passwords.Settings{Provider: s.Passwords.Provider, Vaults: s.Passwords.Vaults,
+		Cards: s.Passwords.Cards, Addresses: s.Passwords.Addresses})
 }
 
 func (p *preferences) general() settings.General { return p.current.Load().General }

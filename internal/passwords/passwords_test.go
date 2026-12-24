@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,32 @@ type fakeProvider struct {
 	err    error
 	secret error
 	asked  [][]string
+	rest   []string // the other kinds listed
+}
+
+func (f *fakeProvider) list(kind string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rest = append(f.rest, kind)
+	return f.err
+}
+
+func (f *fakeProvider) Cards(context.Context, []string) ([]browser.Card, error) {
+	time.Sleep(time.Second)
+	return []browser.Card{{ID: "c2", Title: "visa"}, {ID: "c1", Title: "Amex"}}, f.list("cards")
+}
+
+func (f *fakeProvider) Card(_ context.Context, id string) (browser.CardDetails, error) {
+	return browser.CardDetails{Number: "4242"}, f.secret
+}
+
+func (f *fakeProvider) Addresses(context.Context, []string) ([]browser.Address, error) {
+	time.Sleep(time.Second)
+	return []browser.Address{{ID: "a1", Title: "Home"}}, f.list("addresses")
+}
+
+func (f *fakeProvider) Address(_ context.Context, id string) (browser.AddressDetails, error) {
+	return browser.AddressDetails{City: "Zürich"}, f.secret
 }
 
 func (f *fakeProvider) Vaults(context.Context) ([]Vault, error) { return nil, nil }
@@ -55,9 +82,9 @@ func login(id, title, username string, urls ...string) Login {
 	return l
 }
 
-func ids(l browser.LoginList) string {
+func ids(l browser.Saved[browser.Login]) string {
 	var out []string
-	for _, x := range l.Logins {
+	for _, x := range l.Items {
 		out = append(out, x.ID)
 	}
 	return strings.Join(out, " ")
@@ -73,17 +100,17 @@ func TestManager(t *testing.T) {
 		m := NewManager(t.Context())
 		m.open = func(string) (Provider, error) { return f, nil }
 		page, _ := url.Parse("https://example.com/in")
-		if m.LoginsEnabled() || ids(m.FindLogins(page)) != "" || len(f.asked) != 0 {
+		if m.AutofillEnabled(browser.AutofillLogins) || ids(m.FindLogins(page)) != "" || len(f.asked) != 0 {
 			t.Fatal("not off to begin with")
 		}
-		m.Use("fake", []string{"v"})
-		if l := m.FindLogins(page); !m.LoginsEnabled() || l.Status != "Loading logins…" || l.Changed == nil {
+		m.Use(Settings{Provider: "fake", Vaults: []string{"v"}})
+		if l := m.FindLogins(page); !m.AutofillEnabled(browser.AutofillLogins) || l.Status != "Loading logins…" || l.Changed == nil {
 			t.Fatalf("while loading: %+v", l)
 		} else {
 			<-l.Changed
 		}
 		l := m.FindLogins(page)
-		if ids(l) != "1 2" || l.Status != "" || l.Changed != nil || l.Logins[0].Site != "example.com" {
+		if ids(l) != "1 2" || l.Status != "" || l.Changed != nil || l.Items[0].Site != "example.com" {
 			t.Fatalf("loaded: %+v", l)
 		}
 		for text, want := range map[string]string{"": "3 1 2", "ada": "1 2", "ada sh": "2", "example.net": "2", "a": "3 1 2", "zz": ""} {
@@ -99,7 +126,7 @@ func TestManager(t *testing.T) {
 		}
 
 		// the same settings load nothing, and neither do questions for a while
-		m.Use("fake", []string{"v"})
+		m.Use(Settings{Provider: "fake", Vaults: []string{"v"}})
 		m.FindLogins(page)
 		time.Sleep(time.Minute)
 		if l := m.FindLogins(page); l.Changed != nil || len(f.asked) != 1 {
@@ -149,15 +176,93 @@ func TestManager(t *testing.T) {
 		// other vaults end the load that runs
 		time.Sleep(time.Minute)
 		changed := m.FindLogins(page).Changed
-		m.Use("fake", nil)
+		m.Use(Settings{Provider: "fake"})
 		<-changed
 		<-m.FindLogins(page).Changed
 		if got := ids(m.FindLogins(page)); got != "1" {
 			t.Errorf("other vaults: got %q", got)
 		}
-		m.Use("", nil)
-		if m.LoginsEnabled() || ids(m.SearchLogins("")) != "" {
+		m.Use(Settings{})
+		if m.AutofillEnabled(browser.AutofillLogins) || ids(m.SearchLogins("")) != "" {
 			t.Error("still on")
 		}
+	})
+}
+
+func TestManagerKinds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeProvider{}
+		m := NewManager(t.Context())
+		m.open = func(string) (Provider, error) { return f, nil }
+		listed := func() string {
+			synctest.Wait()
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			slices.Sort(f.rest)
+			out := strings.Join(f.rest, " ")
+			f.rest = nil
+			return out
+		}
+		m.Use(Settings{Provider: "fake", Cards: true})
+		if l := m.Cards(); !m.AutofillEnabled(browser.AutofillCards) || m.AutofillEnabled(browser.AutofillAddresses) || l.Status != "Loading cards…" {
+			t.Errorf("while loading: %+v", l)
+		}
+		time.Sleep(5 * time.Second)
+		if l := m.Cards(); len(l.Items) != 2 || l.Items[0].ID != "c1" || l.Status != "" || l.Changed != nil {
+			t.Errorf("cards: %+v", l)
+		}
+		if l := m.Addresses(); len(l.Items) != 0 || l.Status != "" || listed() != "cards" {
+			t.Errorf("addresses that are off: %+v", l)
+		}
+		if x, err := m.Card(t.Context(), "c1"); x.Number != "4242" || err != nil {
+			t.Errorf("card: %+v, %v", x, err)
+		}
+		if _, err := m.Address(t.Context(), "a1"); err == nil {
+			t.Error("fetched an address that is off")
+		}
+
+		// another kind is listed at once, and the others are not again
+		m.Use(Settings{Provider: "fake", Cards: true, Addresses: true})
+		time.Sleep(2 * time.Second)
+		if l := m.Addresses(); len(l.Items) != 1 || listed() != "addresses" {
+			t.Errorf("addresses: %+v", l)
+		}
+		if x, err := m.Address(t.Context(), "a1"); x.City != "Zürich" || err != nil {
+			t.Errorf("address: %+v, %v", x, err)
+		}
+		m.Use(Settings{Provider: "fake", Addresses: true})
+		if l := m.Cards(); len(l.Items) != 0 || m.AutofillEnabled(browser.AutofillCards) {
+			t.Errorf("cards that are off: %+v", l)
+		}
+
+		// one that is locked forgets everything; it all comes back with the logins
+		m.Use(Settings{Provider: "fake", Cards: true, Addresses: true})
+		time.Sleep(2 * time.Second)
+		listed()
+		f.secret = &userError{"locked", ErrLocked}
+		if _, err := m.Card(t.Context(), "c1"); err == nil {
+			t.Error("no error")
+		}
+		if c, a := m.Cards(), m.Addresses(); len(c.Items)+len(a.Items) != 0 || c.Status != "locked" || a.Status != "locked" {
+			t.Errorf("locked: %+v, %+v", c, a)
+		}
+		time.Sleep(3 * time.Second)
+		page, _ := url.Parse("https://example.com/")
+		<-m.FindLogins(page).Changed
+		time.Sleep(2 * time.Second)
+		if c, a := m.Cards(), m.Addresses(); len(c.Items) != 2 || len(a.Items) != 1 || c.Status != "" || listed() != "addresses cards" {
+			t.Errorf("unlocked: %+v, %+v", c, a)
+		}
+
+		// what fails is not asked for over and over
+		f.set(nil, errors.New("offline"))
+		m.Use(Settings{Provider: "fake", Vaults: []string{"v"}, Cards: true})
+		time.Sleep(time.Hour)
+		f.set(nil, nil)
+		f.mu.Lock()
+		if len(f.rest) > 1 {
+			t.Errorf("asked for %q", f.rest)
+		}
+		f.mu.Unlock()
 	})
 }

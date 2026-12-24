@@ -87,7 +87,12 @@
           <select id="provider" aria-describedby="provider-help">
             <option value="">Off</option><option value="proton">Proton Pass</option>
           </select>
-          <p class="under" id="provider-help">Click a username or password field to choose a login. Scout reads your logins with Proton’s command-line tool, pass-cli. Sign in to it in a terminal first.</p>
+          <p class="under" id="provider-help">Click a username or password field to choose a login. Scout uses Proton’s command-line tool, pass-cli. Sign in to it in a terminal first.</p>
+          <div class="group-title gap" id="kinds-title">Also fill in:</div>
+          <div class="gap" id="kinds" role="group" aria-labelledby="kinds-title">
+            <label><input type="checkbox" id="cards">Credit cards</label>
+            <label><input type="checkbox" id="addresses">Addresses</label>
+          </div>
           <div class="group-title gap" id="vaults-title">Vaults:</div>
           <div class="gap" id="vaults" role="group" aria-labelledby="vaults-title">
             <label><input type="checkbox" id="all_vaults">All vaults</label>
