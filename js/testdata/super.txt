@@ -1,0 +1,58 @@
+B m 2B 1 | undefined | new11B
+B m deleted 2B 1 | undefined | TypeError: (intermediate value).m is not a function
+B m string 2B 1 | undefined | TypeError: (intermediate value).m is not a function
+B m getter 2B 1 | undefined | got11B
+B prototype 2B 1 | undefined | other1B
+B prototype null 2B 1 | undefined | TypeError: Cannot read properties of null (reading 'm')
+B v 3 1 | undefined | again11
+B v value 3 1 | undefined | 8
+B v prototype 3 1 | undefined | 1deep1
+B v throws 3 1 | undefined | Error: no 1
+B set v 4 1 |  | 4
+B static B1! 1 | undefined | own1!
+B static getter B? 1 | undefined | BZ?
+B none undefined 1 | undefined | some
+B length undefined 1 | undefined | 2
+B key NaNA1 1 |  | NaNA1
+B arrow 4 1 | undefined | arrow2
+B toString [object A1] 1 |  | [object A1]
+B no function TypeError: (intermediate value).nothing is not a function 1 | undefined | now
+B increment 2 1 |  | 2
+B other this x1BNaNBNaN 1 | undefined | x1BNaNBNaN
+B this undefined TypeError: Cannot read properties of undefined (reading 'n') 1 |  | TypeError: Cannot read properties of undefined (reading 'n')
+C m 2BC 1 | undefined | new11BC
+C m deleted 2BC 1 | undefined | TypeError: (intermediate value).m is not a function
+C m string 2BC 1 | undefined | TypeError: (intermediate value).m is not a function
+C m getter 2BC 1 | undefined | got11BC
+C prototype 2BC 1 | undefined | other1BC
+C prototype null 2BC 1 | undefined | TypeError: Cannot read properties of null (reading 'm')
+C v 4 1 | undefined | again111
+C v value 4 1 | undefined | 9
+C v prototype 4 1 | undefined | 1deep11
+C v throws 4 1 | undefined | Error: no 1
+C set v 1 1 |  | 1
+C static C1!. 1 | undefined | own1!.
+C static getter C? 1 | undefined | CZ?
+C none undefined 1 | undefined | some
+C length undefined 1 | undefined | 2
+C key NaNA1 1 |  | NaNA1
+C arrow 4 1 | undefined | arrow2
+C toString [object A1] 1 |  | [object A1]
+C no function TypeError: (intermediate value).nothing is not a function 1 | undefined | now
+C increment 2 1 |  | 2
+C other this x1BCNaNBCNaN 1 | undefined | x1BCNaNBCNaN
+C this undefined TypeError: Cannot read properties of undefined (reading 'n') 1 |  | TypeError: Cannot read properties of undefined (reading 'n')
+literals 1f1q2g2 1 | undefined | q1g1q2g2
+which q1g1q1g1 1 |  | q1g1q1g1
+many homes 2,3,4,1,6,7 1 |  | 2,3,4,1,6,7
+before super() e 1 |  | e
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+arrow before super() e 1 |  | e
+early ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor 1 |  | ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+A undefined
+fields 2gA 1 |  | 2gA
+proxy 9proxied 1 |  | 9proxied
+array 4:2,3,4 1 |  | 4:2,3,4
+error E1 Error: x 1 |  | E1 Error: x
+Error: deep | at Su.m @30:24 | at Su.m @30:88
+undefined TypeError: Cannot read properties of null (reading 'g') TypeError: Cannot read properties of null (reading 'a') TypeError: Cannot read properties of null (reading 'a')

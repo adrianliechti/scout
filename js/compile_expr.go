@@ -634,12 +634,17 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 	if _, ok := n.Obj.(*parser.SuperExpr); ok {
 		fs.emitThis(sc)
 		fs.emitPseudo("<home>", sc)
-		if n.Computed {
-			fs.emitExpr(n.Prop, sc)
-			fs.op(OpToPropKey)
-		} else {
-			fs.emit(OpConst, fs.constIdx(StringValue(n.Name)), 0)
+		if !n.Computed {
+			fs.setPos(n)
+			fs.emit(OpSuperBase, fs.atomKey(n.Name), 0)
+			if fs.emit3(OpGetField, fs.atomKey(n.Name), fs.newCache(), 1); !keep {
+				fs.op(OpSwap)
+				fs.op(OpPop)
+			}
+			return
 		}
+		fs.emitExpr(n.Prop, sc)
+		fs.op(OpToPropKey)
 		fs.setPos(n)
 		if keep {
 			fs.op(OpGetSuper2)
@@ -823,7 +828,7 @@ func exprText(e parser.Expr, depth int) (string, bool) {
 	case *parser.ThisExpr:
 		return "this", true
 	case *parser.SuperExpr:
-		return "super", true
+		return "(intermediate value)", true
 	case *parser.NumberLit:
 		return strconv.FormatFloat(n.Value, 'g', -1, 64), true
 	case *parser.StringLit:

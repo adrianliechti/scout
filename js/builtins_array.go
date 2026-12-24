@@ -267,22 +267,14 @@ func (r *Runtime) initArray() {
 		return r.arrayFromAsync(this, args)
 	})
 
-	r.defineFunc(proto, "at", 1, func(r *Runtime, this Value, args []Value) Value {
-		o := r.toObject(this)
-		n := r.lengthOf(o)
-		rel := r.toIntegerOrInfinity(arg(args, 0))
-		var k float64
-		if rel >= 0 {
-			k = rel
-		} else {
-			k = float64(n) + rel
-		}
-		if k < 0 || k >= float64(n) {
-			return Undefined
-		}
-		return r.getIdx(o, int64(k))
-	})
+	r.defineJS(proto, "at", 1)
 	r.defineFunc(proto, "concat", 1, func(r *Runtime, this Value, args []Value) Value {
+		if a := r.concatPlain(this, args); a != nil {
+			return objVal(a)
+		}
+		if this.IsNullish() {
+			panic(r.newTypeError("Array.prototype.concat called on null or undefined"))
+		}
 		o := r.toObject(this)
 		a := r.arraySpeciesCreate(o, 0)
 		n := int64(0)
@@ -303,7 +295,7 @@ func (r *Runtime) initArray() {
 				if n+l > 1<<53-1 {
 					panic(r.newTypeError("array too long"))
 				}
-				if eo.flags&objFastArray != 0 && !eo.isExotic() && a.flags&objFastArray != 0 && !a.isExotic() && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
+				if len(r.arrayProto.arr) == 0 && eo.flags&objFastArray != 0 && !eo.isExotic() && a.flags&objFastArray != 0 && !a.isExotic() && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
 					a.arr = append(a.arr, eo.arr...)
 					n += l
 					continue
@@ -388,41 +380,8 @@ func (r *Runtime) initArray() {
 		r.flatten(a, o, n, 0, depth)
 		return objVal(a)
 	})
-	r.defineFunc(proto, "includes", 1, func(r *Runtime, this Value, args []Value) Value {
-		o := r.toObject(this)
-		n := r.lengthOf(o)
-		if n == 0 {
-			return False
-		}
-		k := relIndex(r, arg(args, 1), n, 0)
-		x := arg(args, 0)
-		nan := x.IsNumber() && x.num() != x.num()
-		for ; k < n; k++ {
-			if !nan {
-				k = skipOthers(o, x, k, n)
-			}
-			if k < n && sameValueZero(r.getIdx(o, k), x) {
-				return True
-			}
-		}
-		return False
-	})
-	r.defineFunc(proto, "indexOf", 1, func(r *Runtime, this Value, args []Value) Value {
-		o := r.toObject(this)
-		n := r.lengthOf(o)
-		if n == 0 {
-			return Int(-1)
-		}
-		k := relIndex(r, arg(args, 1), n, 0)
-		x := arg(args, 0)
-		for ; k < n; k++ {
-			k = skipOthers(o, x, k, n)
-			if k < n && r.hasIdx(o, k) && strictEquals(r.getIdx(o, k), x) {
-				return Number(float64(k))
-			}
-		}
-		return Int(-1)
-	})
+	r.defineJS(proto, "includes", 1)
+	r.defineJS(proto, "indexOf", 1)
 	r.defineFunc(proto, "lastIndexOf", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		n := r.lengthOf(o)
@@ -614,10 +573,8 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 0), n, 0)
 		final := relIndex(r, arg(args, 1), n, n)
 		count := max(final-k, 0)
-		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
-			vals := make([]Value, count)
-			copy(vals, o.arr[k:k+count])
-			return objVal(r.newArrayFrom(vals))
+		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && len(r.arrayProto.arr) == 0 && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
+			return objVal(r.newArrayOf(o.arr[k : k+count]))
 		}
 		a := r.arraySpeciesCreate(o, count)
 		i := int64(0)
@@ -990,4 +947,84 @@ func (r *Runtime) arrayJoin(o *Object, sepv Value) *String {
 		}
 	}
 	return b.String()
+}
+
+// arrayAt is o.at(i) for the length n of o.
+func (r *Runtime) arrayAt(o *Object, n int64, i Value) Value {
+	k := r.toIntegerOrInfinity(i)
+	if k < 0 {
+		k += float64(n)
+	}
+	if k < 0 || k >= float64(n) {
+		return Undefined
+	}
+	return r.getIdx(o, int64(k))
+}
+
+// arrayIncludes is o.includes(x, from) for the length n of o.
+func (r *Runtime) arrayIncludes(o *Object, n int64, x, from Value) Value {
+	if n == 0 {
+		return False
+	}
+	nan := x.IsNumber() && x.num() != x.num()
+	for k := relIndex(r, from, n, 0); k < n; k++ {
+		if !nan {
+			k = skipOthers(o, x, k, n)
+		}
+		if k < n && sameValueZero(r.getIdx(o, k), x) {
+			return True
+		}
+	}
+	return False
+}
+
+// arrayIndexOf is o.indexOf(x, from) for the length n of o.
+func (r *Runtime) arrayIndexOf(o *Object, n int64, x, from Value) Value {
+	if n == 0 {
+		return Int(-1)
+	}
+	for k := relIndex(r, from, n, 0); k < n; k++ {
+		k = skipOthers(o, x, k, n)
+		if k < n && r.hasIdx(o, k) && strictEquals(r.getIdx(o, k), x) {
+			return Number(float64(k))
+		}
+	}
+	return Int(-1)
+}
+
+// concatPlain is this.concat(...args) if that is an array, and the arrays among
+// args are as their literals make them. It is nil otherwise.
+func (r *Runtime) concatPlain(this Value, args []Value) *Object {
+	if !this.IsObject() || this.obj().proto != r.arrayProto || !r.isPlainArrayCtor(this.obj()) || len(r.arrayProto.arr) != 0 ||
+		r.arrayProto.shape.find(symIsConcatSpreadable) >= 0 || r.objectProto.shape.find(symIsConcatSpreadable) >= 0 || r.arrayProto.proto != r.objectProto {
+		return nil
+	}
+	n := 0
+	for i := -1; i < len(args); i++ {
+		v := this
+		if i >= 0 {
+			v = args[i]
+		}
+		if !v.IsObject() {
+			n++
+			continue
+		}
+		o := v.obj()
+		if o.class != classArray || o.flags&objFastArray == 0 || o.isExotic() || o.proto != r.arrayProto || o.shape != r.rootShape {
+			return nil
+		}
+		n += len(o.arr)
+	}
+	a, to := objectWith(n)
+	i := copy(to, this.obj().arr)
+	for _, v := range args {
+		if v.IsObject() {
+			i += copy(to[i:], v.obj().arr)
+		} else {
+			to[i] = v
+			i++
+		}
+	}
+	a.shape, a.proto, a.class, a.flags, a.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, to
+	return a
 }

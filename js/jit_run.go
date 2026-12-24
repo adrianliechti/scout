@@ -149,6 +149,8 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				r.cellsAhead(1)
 			case OpObject, OpObjectLit, OpArray:
 				r.objectsAhead(int(in.a), in.op == OpArray)
+			case OpRestArgs:
+				r.objectsAhead(max(0, len(fr.args)-int(in.a)), true)
 			case OpInitialYield, OpYield, OpAwait, OpYieldRaw: // (as runInner)
 				v := Undefined
 				if in.op != OpInitialYield {
@@ -372,6 +374,9 @@ func (r *Runtime) pushAccessor(fr *frame, in *instr, watched bool) *frame {
 	if watched {
 		r.watchedStep(fr, in)
 	}
+	if in.op == OpGetField && in.c != 0 {
+		v = fr.stack[fr.sp-2]
+	}
 	nf := r.newPooledFrame(call.fn, call.clo, r.callThis(call.clo, v), fr.stack[fr.sp-n+1:fr.sp], nil)
 	r.jitPush(nf)
 	return nf
@@ -479,6 +484,36 @@ func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
 	return true
 }
 
+// spreadNative performs the call at fr.pc with the values from base on, and
+// those of list, if it is one of a function in Go.
+func (r *Runtime) spreadNative(fr *frame, base int, list []Value) bool {
+	this, fn := fr.stack[base], fr.stack[base+1]
+	if !fn.IsObject() || fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+		return false
+	}
+	nf := fn.obj().native()
+	if nf == nil || nf.realm != r.realm || nf.fn == nil || nf.host != nil || Trace != nil {
+		return false
+	}
+	// (they do not keep their arguments, but may change the list)
+	args := append(append(r.spreadArgs[:0], fr.stack[base+2:fr.sp-1]...), list...)
+	r.spreadArgs = nil
+	r.pushNativeFrame(fn.obj(), this, nil)
+	v := nf.fn(r, this, args)
+	r.popFrame()
+	if clear(args); cap(args) <= maxSpreadArgs {
+		r.spreadArgs = args
+	}
+	clear(fr.stack[base+1 : fr.sp])
+	fr.stack[base] = v
+	fr.sp = base + 1
+	fr.pc++
+	return true
+}
+
+// maxSpreadArgs is how many Values Runtime.spreadArgs has at most.
+const maxSpreadArgs = 256
+
 // jitSuper is jitCall for OpSuperCall, and for calls with an array of
 // arguments.
 func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
@@ -501,6 +536,9 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 			return false
 		}
 		super, construct = in.c == spreadSuper, in.c == spreadNew
+		if in.c == spreadCall && r.spreadNative(fr, base, list.obj().arr) {
+			return true
+		}
 		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.obj().arr)
 	case OpApply:
 		base = fr.sp - 3
@@ -595,6 +633,9 @@ func (r *Runtime) jitResult(v Value) {
 	if in.op == OpGetField || in.op == OpGetField2 { // of a getter
 		if in.op == OpGetField {
 			fr.sp--
+		}
+		if in.c != 0 {
+			fr.stack[fr.sp+2] = Undefined
 		}
 		fr.stack[fr.sp+1] = Undefined
 		fr.stack[fr.sp] = v

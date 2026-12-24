@@ -31,7 +31,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
-| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: functions of arrays, maps and sets that call others |
+| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: functions that call others for each element, and small ones |
 | `lazy.go`, `lazy_group.go` | lazily realized builtin groups per realm, and the embedder's |
 | `api*.go`, `host.go`, `doc.go` | embedding API (values, objects, host classes, exotic objects, realms, modules, errors, console) |
 | `bench/` | benchmarks: binding-heavy workloads, startup, browser page startup |
@@ -149,7 +149,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   that it is a dictionary, which is cached like a shape while it does not
   change. The shapes of a chain share one index by name.
 - **Inline caches** per instruction for property loads and stores, global
-  lookups, private names, defined fields, prototype hits, getters and
+  lookups, private names, defined fields, prototype hits, `super.x`, getters and
   properties that are not there, invalidated by a prototype epoch. Each has
   the last shape only; behind them is one table per runtime, by shape and
   name, for code that gets objects of many shapes (as V8's megamorphic stub
@@ -160,7 +160,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   its bytecode, by a goroutine while the page goes on interpreting. Compiled
   code does what is quick itself: arithmetic, branches, properties that the
   inline caches have, elements of arrays, typed arrays and strings, calls
-  among compiled functions, getters, setters and `f.call`, `new` and `super()`
+  among compiled functions, getters, setters, `super.m()` and `f.call`, `new` and `super()`
   of classes and functions, exported WebAssembly functions, and builtins such as
   `Math.floor`, `charCodeAt`, `push` or `Map.prototype.get`. Small functions are
   compiled in place of the calls to them, also if they store something.
@@ -206,11 +206,14 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   code gives up, `graphs` the graphs too, with `:name` those of a function.
 - **Builtins in JavaScript**: `forEach`, `map`, `reduce` and the others that
   call a function for each element of an array, map or set, and `sort` with
-  one, are written in JavaScript with a few words of their own for what only the
-  engine can do (`$species`, `$define`). So both compilers have them like any
-  function, and the optimizer puts them, with the function that they are
-  given, in place of the call. What they see is noted for each such call by
-  itself. Scripts cannot tell them from the native ones, also in stack traces.
+  one, are written in JavaScript with a few words of their own for what only
+  the engine can do (`$species`, `$define`). So are small ones, `charAt`, `at`,
+  `indexOf`, `includes` and `parseInt`, for which a call that leaves compiled
+  code would take longer than what they do; they leave to Go what is long or
+  unusual. So both compilers have them like any function, and the optimizer
+  puts them, with the function that they are given, in place of the call. What
+  they see is noted for each such call by itself. Scripts cannot tell them from
+  the native ones, also in stack traces.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution. Machine code belongs to the script, optimized
@@ -225,7 +228,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   spread, `f(x, ...list)`, no array of the arguments is made: compiled code
   puts up to 8 elements above the operands, and the optimizer gives them to a
   function in place as if they had been written there. A class without a
-  constructor passes on its arguments in the same way.
+  constructor passes on its arguments in the same way. The optimizer has the
+  function of `f.call(...)` and `f.apply(o, list)` in place of the call just
+  the same, and only makes the array of a rest parameter then.
 - **Constructors** make their objects with room for as many properties as
   the earlier instances got, in a single allocation. Machine code cannot
   allocate, so Go makes up to 32 at a time in advance for a constructor that

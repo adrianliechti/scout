@@ -708,7 +708,7 @@ func (r *Runtime) serializeJSONValue(st *jsonState, key Atom, holder *Object, va
 		if value.IsBigInt() {
 			toJSON = r.getV(value, r.atoms.internGo("toJSON"))
 		} else if o, c := value.obj(), &st.toJSON; c.shape == nil || o.shape != c.shape || c.holder != absent || o.proto != c.proto || c.epoch != r.protoEpoch {
-			toJSON = r.getFieldCached(o, r.atoms.internGo("toJSON"), c)
+			toJSON = r.getFieldCached(o, r.atoms.internGo("toJSON"), objVal(o), c)
 		}
 		if toJSON.isCallable() {
 			value = r.call(toJSON, value, r.atoms.toValue(key))

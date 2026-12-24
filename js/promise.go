@@ -315,7 +315,7 @@ func (r *Runtime) getThen(v Value) (then Value, exc *Exception) {
 			return then, nil
 		}
 	}
-	exc = r.tryCall(func() { then = r.getFieldCached(o, atomThen, c) })
+	exc = r.tryCall(func() { then = r.getFieldCached(o, atomThen, objVal(o), c) })
 	return then, exc
 }
 

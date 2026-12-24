@@ -1,0 +1,370 @@
+-- add
+call 1:1,2,3 1:1,2,3 1 | 1:1.5,2,3 1:1.5,2,3 1
+apply 1:1,2,3 1:1,2,3 1 | 1:1.5,2,3 1:1.5,2,3 1
+plain undefined:1,2,3 undefined:1,2,3 1 | undefined:1.5,2,3 undefined:1.5,2,3 1
+spread undefined:1,2,3 undefined:1,2,3 1 | undefined:1.5,2,3 undefined:1.5,2,3 1
+call 1:1,2,3 1:1,2,3 1 | 1:7,2,3 1:7,2,3 1
+apply 1:1,2,3 1:1,2,3 1 | 1:7,2,3 1:7,2,3 1
+plain undefined:1,2,3 undefined:1,2,3 1 | undefined:7,2,3 undefined:7,2,3 1
+spread undefined:1,2,3 undefined:1,2,3 1 | undefined:7,2,3 undefined:7,2,3 1
+call 1:1,2,3 1:1,2,3 1 | 1:4,2,3 1:4,2,3 1
+apply 1:1,2,3 1:1,2,3 1 | 1:4,2,3 1:4,2,3 1
+plain undefined:1,2,3 undefined:1,2,3 1 | undefined:4,2,3 undefined:4,2,3 1
+spread undefined:1,2,3 undefined:1,2,3 1 | undefined:4,2,3 undefined:4,2,3 1
+call 1:1,2,3 1:1,2,3 1 | 1:1099511627776,2,3 1:1099511627776,2,3 1
+apply 1:1,2,3 1:1,2,3 1 | 1:1099511627776,2,3 1:1099511627776,2,3 1
+plain undefined:1,2,3 undefined:1,2,3 1 | undefined:1099511627776,2,3 undefined:1099511627776,2,3 1
+spread undefined:1,2,3 undefined:1,2,3 1 | undefined:1099511627776,2,3 undefined:1099511627776,2,3 1
+call 1:1,2,3 1:1,2,3 1 | 1:undefined,2,3 1:undefined,2,3 1
+apply 1:1,2,3 1:1,2,3 1 | 1:undefined,2,3 1:undefined,2,3 1
+plain undefined:1,2,3 undefined:1,2,3 1 | undefined:undefined,2,3 undefined:undefined,2,3 1
+spread undefined:1,2,3 undefined:1,2,3 1 | undefined:undefined,2,3 undefined:undefined,2,3 1
+other this 1:1,2,3 1:1,2,3 1 | 2:1,2,3 2:1,2,3 1
+no this 1:1,2,3 1:1,2,3 1 | undefined:1,2,3 undefined:1,2,3 1
+number this 1:1,2,3 1:1,2,3 1 | undefined:1,2,3 undefined:1,2,3 1
+call() undefined:undefined,undefined,undefined undefined:undefined,undefined,undefined 1 | undefined:undefined,undefined,undefined undefined:undefined,undefined,undefined 1
+apply(o) 1:undefined,undefined,undefined 1:undefined,undefined,undefined 1 | 1:undefined,undefined,undefined 1:undefined,undefined,undefined 1
+other length 1:1,2,3 1:1,2,3 1 | 1:1,2,undefined 1:1,2,undefined 1
+longer 1:1,undefined,undefined 1:1,undefined,undefined 1 | 1:1,1,1 1:1,1,1 1
+null list 1:1,2,undefined 1:1,2,undefined 1 | 1:undefined,undefined,undefined 1:undefined,undefined,undefined 1
+undefined list 1:undefined,undefined,undefined 1:undefined,undefined,undefined 1 | 1:3,4,undefined 1:3,4,undefined 1
+a hole 1:1,2,3 1:1,2,3 1 | 1:1,undefined,3 1:1,undefined,3 1
+array-like 1:5,6,undefined 1:5,6,undefined 1 | 1:1,undefined,undefined 1:1,undefined,undefined 1
+typed 1:1,2,undefined 1:1,2,undefined 1 | 1:0.5,undefined,undefined 1:0.5,undefined,undefined 1
+no list 1:1,2,undefined 1:1,2,undefined 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 2:1,2,3 2:1,2,3 1 | 2:1,2,3 2:1,2,3 1
+another 1:1,2,3 1:1,2,3 1 | 1:1,2,3 1:1,2,3 1
+-- strict
+call object:1,2 object:1,2 1 | object:1.5,2 object:1.5,2 1
+apply object:1,2 object:1,2 1 | object:1.5,2 object:1.5,2 1
+plain undefined:1,2 undefined:1,2 1 | undefined:1.5,2 undefined:1.5,2 1
+spread undefined:1,2 undefined:1,2 1 | undefined:1.5,2 undefined:1.5,2 1
+call object:1,2 object:1,2 1 | object:7,2 object:7,2 1
+apply object:1,2 object:1,2 1 | object:7,2 object:7,2 1
+plain undefined:1,2 undefined:1,2 1 | undefined:7,2 undefined:7,2 1
+spread undefined:1,2 undefined:1,2 1 | undefined:7,2 undefined:7,2 1
+call object:1,2 object:1,2 1 | object:4,2 object:4,2 1
+apply object:1,2 object:1,2 1 | object:4,2 object:4,2 1
+plain undefined:1,2 undefined:1,2 1 | undefined:4,2 undefined:4,2 1
+spread undefined:1,2 undefined:1,2 1 | undefined:4,2 undefined:4,2 1
+call object:1,2 object:1,2 1 | object:1099511627776,2 object:1099511627776,2 1
+apply object:1,2 object:1,2 1 | object:1099511627776,2 object:1099511627776,2 1
+plain undefined:1,2 undefined:1,2 1 | undefined:1099511627776,2 undefined:1099511627776,2 1
+spread undefined:1,2 undefined:1,2 1 | undefined:1099511627776,2 undefined:1099511627776,2 1
+call object:1,2 object:1,2 1 | object:undefined,2 object:undefined,2 1
+apply object:1,2 object:1,2 1 | object:undefined,2 object:undefined,2 1
+plain undefined:1,2 undefined:1,2 1 | undefined:undefined,2 undefined:undefined,2 1
+spread undefined:1,2 undefined:1,2 1 | undefined:undefined,2 undefined:undefined,2 1
+other this object:1,2 object:1,2 1 | object:1,2 object:1,2 1
+no this object:1,2 object:1,2 1 | object:1,2 object:1,2 1
+number this object:1,2 object:1,2 1 | number:1,2 number:1,2 1
+call() undefined:undefined,undefined undefined:undefined,undefined 1 | undefined:undefined,undefined undefined:undefined,undefined 1
+apply(o) object:undefined,undefined object:undefined,undefined 1 | object:undefined,undefined object:undefined,undefined 1
+other length object:1,2 object:1,2 1 | object:1,2 object:1,2 1
+longer object:1,undefined object:1,undefined 1 | object:1,1 object:1,1 1
+null list object:1,2 object:1,2 1 | object:undefined,undefined object:undefined,undefined 1
+undefined list object:undefined,undefined object:undefined,undefined 1 | object:3,4 object:3,4 1
+a hole object:1,2 object:1,2 1 | object:1,undefined object:1,undefined 1
+array-like object:5,6 object:5,6 1 | object:1,undefined object:1,undefined 1
+typed object:1,2 object:1,2 1 | object:0.5,undefined object:0.5,undefined 1
+no list object:1,2 object:1,2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments object:1,2 object:1,2 1 | object:1,2 object:1,2 1
+another object:1,2 object:1,2 1 | 1:1,2,3 1:1,2,3 1
+-- count
+call 2:3 2:3 1 | 3:3 3:3 1
+apply 2:3 2:3 1 | 3:3 3:3 1
+plain 2:3 2:3 1 | 3:3 3:3 1
+spread 2:3 2:3 1 | 3:3 3:3 1
+call 2:3 2:3 1 | 14:3 14:3 1
+apply 2:3 2:3 1 | 14:3 14:3 1
+plain 2:3 2:3 1 | 14:3 14:3 1
+spread 2:3 2:3 1 | 14:3 14:3 1
+call 2:3 2:3 1 | 8:3 8:3 1
+apply 2:3 2:3 1 | 8:3 8:3 1
+plain 2:3 2:3 1 | 8:3 8:3 1
+spread 2:3 2:3 1 | 8:3 8:3 1
+call 2:3 2:3 1 | 2199023255552:3 2199023255552:3 1
+apply 2:3 2:3 1 | 2199023255552:3 2199023255552:3 1
+plain 2:3 2:3 1 | 2199023255552:3 2199023255552:3 1
+spread 2:3 2:3 1 | 2199023255552:3 2199023255552:3 1
+call 2:3 2:3 1 | NaN:3 NaN:3 1
+apply 2:3 2:3 1 | NaN:3 NaN:3 1
+plain 2:3 2:3 1 | NaN:3 NaN:3 1
+spread 2:3 2:3 1 | NaN:3 NaN:3 1
+other this 2:3 2:3 1 | 2:3 2:3 1
+no this 2:3 2:3 1 | 2:3 2:3 1
+number this 2:3 2:3 1 | 2:3 2:3 1
+call() NaN:0 NaN:0 1 | NaN:0 NaN:0 1
+apply(o) NaN:0 NaN:0 1 | NaN:0 NaN:0 1
+other length 2:3 2:3 1 | 2:2 2:2 1
+longer 2:1 2:1 1 | 2:12 2:12 1
+null list 2:2 2:2 1 | NaN:0 NaN:0 1
+undefined list NaN:0 NaN:0 1 | 6:2 6:2 1
+a hole 2:3 2:3 1 | 2:3 2:3 1
+array-like 10:2 10:2 1 | 2:1 2:1 1
+typed 2:2 2:2 1 | 1:1 1:1 1
+no list 2:2 2:2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 2:3 2:3 1 | 2:3 2:3 1
+another 2:3 2:3 1 | 1:1,2,3 1:1,2,3 1
+-- nth
+call 2:23 2:23 1 | 3:23 3:23 1
+apply 2:23 2:23 1 | 3:23 3:23 1
+plain 2:23 2:23 1 | 3:23 3:23 1
+spread 2:23 2:23 1 | 3:23 3:23 1
+call 2:23 2:23 1 | 14:23 14:23 1
+apply 2:23 2:23 1 | 14:23 14:23 1
+plain 2:23 2:23 1 | 14:23 14:23 1
+spread 2:23 2:23 1 | 14:23 14:23 1
+call 2:23 2:23 1 | 8:23 8:23 1
+apply 2:23 2:23 1 | 8:23 8:23 1
+plain 2:23 2:23 1 | 8:23 8:23 1
+spread 2:23 2:23 1 | 8:23 8:23 1
+call 2:23 2:23 1 | 2199023255552:23 2199023255552:23 1
+apply 2:23 2:23 1 | 2199023255552:23 2199023255552:23 1
+plain 2:23 2:23 1 | 2199023255552:23 2199023255552:23 1
+spread 2:23 2:23 1 | 2199023255552:23 2199023255552:23 1
+call 2:23 2:23 1 | NaN:23 NaN:23 1
+apply 2:23 2:23 1 | NaN:23 NaN:23 1
+plain 2:23 2:23 1 | NaN:23 NaN:23 1
+spread 2:23 2:23 1 | NaN:23 NaN:23 1
+other this 2:23 2:23 1 | 2:23 2:23 1
+no this 2:23 2:23 1 | 2:23 2:23 1
+number this 2:23 2:23 1 | 2:23 2:23 1
+call() NaN:undefinedundefined NaN:undefinedundefined 1 | NaN:undefinedundefined NaN:undefinedundefined 1
+apply(o) NaN:undefinedundefined NaN:undefinedundefined 1 | NaN:undefinedundefined NaN:undefinedundefined 1
+other length 2:23 2:23 1 | 2:2undefined 2:2undefined 1
+longer 2:undefinedundefined 2:undefinedundefined 1 | 2:11 2:11 1
+null list 2:2undefined 2:2undefined 1 | NaN:undefinedundefined NaN:undefinedundefined 1
+undefined list NaN:undefinedundefined NaN:undefinedundefined 1 | 6:4undefined 6:4undefined 1
+a hole 2:23 2:23 1 | 2:undefined3 2:undefined3 1
+array-like 10:6undefined 10:6undefined 1 | 2:undefinedundefined 2:undefinedundefined 1
+typed 2:2undefined 2:2undefined 1 | 1:undefinedundefined 1:undefinedundefined 1
+no list 2:2undefined 2:2undefined 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 2:23 2:23 1 | 2:23 2:23 1
+another 2:23 2:23 1 | 1:1,2,3 1:1,2,3 1
+-- rest
+call 2/2/2.3 2/2/2.3 1 | 3/2/2.3 3/2/2.3 1
+apply 2/2/2.3 2/2/2.3 1 | 3/2/2.3 3/2/2.3 1
+plain 2/2/2.3 2/2/2.3 1 | 3/2/2.3 3/2/2.3 1
+spread 2/2/2.3 2/2/2.3 1 | 3/2/2.3 3/2/2.3 1
+call 2/2/2.3 2/2/2.3 1 | 14/2/2.3 14/2/2.3 1
+apply 2/2/2.3 2/2/2.3 1 | 14/2/2.3 14/2/2.3 1
+plain 2/2/2.3 2/2/2.3 1 | 14/2/2.3 14/2/2.3 1
+spread 2/2/2.3 2/2/2.3 1 | 14/2/2.3 14/2/2.3 1
+call 2/2/2.3 2/2/2.3 1 | 8/2/2.3 8/2/2.3 1
+apply 2/2/2.3 2/2/2.3 1 | 8/2/2.3 8/2/2.3 1
+plain 2/2/2.3 2/2/2.3 1 | 8/2/2.3 8/2/2.3 1
+spread 2/2/2.3 2/2/2.3 1 | 8/2/2.3 8/2/2.3 1
+call 2/2/2.3 2/2/2.3 1 | 2199023255552/2/2.3 2199023255552/2/2.3 1
+apply 2/2/2.3 2/2/2.3 1 | 2199023255552/2/2.3 2199023255552/2/2.3 1
+plain 2/2/2.3 2/2/2.3 1 | 2199023255552/2/2.3 2199023255552/2/2.3 1
+spread 2/2/2.3 2/2/2.3 1 | 2199023255552/2/2.3 2199023255552/2/2.3 1
+call 2/2/2.3 2/2/2.3 1 | NaN/2/2.3 NaN/2/2.3 1
+apply 2/2/2.3 2/2/2.3 1 | NaN/2/2.3 NaN/2/2.3 1
+plain 2/2/2.3 2/2/2.3 1 | NaN/2/2.3 NaN/2/2.3 1
+spread 2/2/2.3 2/2/2.3 1 | NaN/2/2.3 NaN/2/2.3 1
+other this 2/2/2.3 2/2/2.3 1 | 2/2/2.3 2/2/2.3 1
+no this 2/2/2.3 2/2/2.3 1 | 2/2/2.3 2/2/2.3 1
+number this 2/2/2.3 2/2/2.3 1 | 2/2/2.3 2/2/2.3 1
+call() NaN/0/ NaN/0/ 1 | NaN/0/ NaN/0/ 1
+apply(o) NaN/0/ NaN/0/ 1 | NaN/0/ NaN/0/ 1
+other length 2/2/2.3 2/2/2.3 1 | 2/1/2 2/1/2 1
+longer 2/0/ 2/0/ 1 | 2/11/1.1.1.1.1.1.1.1.1.1.1 2/11/1.1.1.1.1.1.1.1.1.1.1 1
+null list 2/1/2 2/1/2 1 | NaN/0/ NaN/0/ 1
+undefined list NaN/0/ NaN/0/ 1 | 6/1/4 6/1/4 1
+a hole 2/2/2.3 2/2/2.3 1 | 2/2/.3 2/2/.3 1
+array-like 10/1/6 10/1/6 1 | 2/0/ 2/0/ 1
+typed 2/1/2 2/1/2 1 | 1/0/ 1/0/ 1
+no list 2/1/2 2/1/2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 2/2/2.3 2/2/2.3 1 | 2/2/2.3 2/2/2.3 1
+another 2/2/2.3 2/2/2.3 1 | 1:1,2,3 1:1,2,3 1
+-- late
+call 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+apply 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+plain 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+spread 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+call 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+apply 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+plain 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+spread 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+call 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+apply 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+plain 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+spread 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+call 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+apply 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+plain 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+spread 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+call 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+apply 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+plain 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+spread 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+other this 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+no this 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+number this 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+call() NaN:NaN NaN:NaN 1 | NaN:NaN NaN:NaN 1
+apply(o) NaN:NaN NaN:NaN 1 | NaN:NaN NaN:NaN 1
+other length 2:3,2 2:3,2 1 | 2:2 2:2 1
+longer 2:2 2:2 1 | 1:1,1,1,1,1,1,1,1,1,1,1 1:1,1,1,1,1,1,1,1,1,1,1 1
+null list 2:2 2:2 1 | NaN:NaN NaN:NaN 1
+undefined list NaN:NaN NaN:NaN 1 | 4:4 4:4 1
+a hole 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+array-like 6:6 6:6 1 | 2:2 2:2 1
+typed 2:2 2:2 1 | 1:1 1:1 1
+no list 2:2 2:2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 2:3,2 2:3,2 1 | 2:3,2 2:3,2 1
+another 2:3,2 2:3,2 1 | 1:1,2,3 1:1,2,3 1
+-- arrow
+call 3:12 3:12 1 | 3:1.52 3:1.52 1
+apply 3:12 3:12 1 | 3:1.52 3:1.52 1
+plain 3:12 3:12 1 | 3:1.52 3:1.52 1
+spread 3:12 3:12 1 | 3:1.52 3:1.52 1
+call 3:12 3:12 1 | 3:72 3:72 1
+apply 3:12 3:12 1 | 3:72 3:72 1
+plain 3:12 3:12 1 | 3:72 3:72 1
+spread 3:12 3:12 1 | 3:72 3:72 1
+call 3:12 3:12 1 | 3:42 3:42 1
+apply 3:12 3:12 1 | 3:42 3:42 1
+plain 3:12 3:12 1 | 3:42 3:42 1
+spread 3:12 3:12 1 | 3:42 3:42 1
+call 3:12 3:12 1 | 3:10995116277762 3:10995116277762 1
+apply 3:12 3:12 1 | 3:10995116277762 3:10995116277762 1
+plain 3:12 3:12 1 | 3:10995116277762 3:10995116277762 1
+spread 3:12 3:12 1 | 3:10995116277762 3:10995116277762 1
+call 3:12 3:12 1 | 3:undefined2 3:undefined2 1
+apply 3:12 3:12 1 | 3:undefined2 3:undefined2 1
+plain 3:12 3:12 1 | 3:undefined2 3:undefined2 1
+spread 3:12 3:12 1 | 3:undefined2 3:undefined2 1
+other this 3:12 3:12 1 | 3:12 3:12 1
+no this 3:12 3:12 1 | 3:12 3:12 1
+number this 3:12 3:12 1 | 3:12 3:12 1
+call() 0:undefinedundefined 0:undefinedundefined 1 | 0:undefinedundefined 0:undefinedundefined 1
+apply(o) 0:undefinedundefined 0:undefinedundefined 1 | 0:undefinedundefined 0:undefinedundefined 1
+other length 3:12 3:12 1 | 2:12 2:12 1
+longer 1:1undefined 1:1undefined 1 | 12:11 12:11 1
+null list 2:12 2:12 1 | 0:undefinedundefined 0:undefinedundefined 1
+undefined list 0:undefinedundefined 0:undefinedundefined 1 | 2:34 2:34 1
+a hole 3:12 3:12 1 | 3:1undefined 3:1undefined 1
+array-like 2:56 2:56 1 | 1:1undefined 1:1undefined 1
+typed 2:12 2:12 1 | 1:0.5undefined 1:0.5undefined 1
+no list 2:12 2:12 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 3:12 3:12 1 | 3:12 3:12 1
+another 3:12 3:12 1 | 1:1,2,3 1:1,2,3 1
+-- max
+call 3 3 1 | 3 3 1
+apply 3 3 1 | 3 3 1
+plain 3 3 1 | 3 3 1
+spread 3 3 1 | 3 3 1
+call 3 3 1 | 7 7 1
+apply 3 3 1 | 7 7 1
+plain 3 3 1 | 7 7 1
+spread 3 3 1 | 7 7 1
+call 3 3 1 | 4 4 1
+apply 3 3 1 | 4 4 1
+plain 3 3 1 | 4 4 1
+spread 3 3 1 | 4 4 1
+call 3 3 1 | 1099511627776 1099511627776 1
+apply 3 3 1 | 1099511627776 1099511627776 1
+plain 3 3 1 | 1099511627776 1099511627776 1
+spread 3 3 1 | 1099511627776 1099511627776 1
+call 3 3 1 | NaN NaN 1
+apply 3 3 1 | NaN NaN 1
+plain 3 3 1 | NaN NaN 1
+spread 3 3 1 | NaN NaN 1
+other this 3 3 1 | 3 3 1
+no this 3 3 1 | 3 3 1
+number this 3 3 1 | 3 3 1
+call() -Infinity -Infinity 1 | -Infinity -Infinity 1
+apply(o) -Infinity -Infinity 1 | -Infinity -Infinity 1
+other length 3 3 1 | 2 2 1
+longer 1 1 1 | 1 1 1
+null list 2 2 1 | -Infinity -Infinity 1
+undefined list -Infinity -Infinity 1 | 4 4 1
+a hole 3 3 1 | NaN NaN 1
+array-like 6 6 1 | 1 1 1
+typed 2 2 1 | 0.5 0.5 1
+no list 2 2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments 3 3 1 | 3 3 1
+another 3 3 1 | 1:1,2,3 1:1,2,3 1
+-- concat
+call [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1.5,2,3 [object Object],1.5,2,3 1
+apply [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1.5,2,3 [object Object],1.5,2,3 1
+plain TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+spread TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+call [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],7,2,3 [object Object],7,2,3 1
+apply [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],7,2,3 [object Object],7,2,3 1
+plain TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+spread TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+call [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],[object Object],2,3 [object Object],[object Object],2,3 1
+apply [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],[object Object],2,3 [object Object],[object Object],2,3 1
+plain TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+spread TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+call [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1099511627776,2,3 [object Object],1099511627776,2,3 1
+apply [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1099511627776,2,3 [object Object],1099511627776,2,3 1
+plain TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+spread TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+call [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],,2,3 [object Object],,2,3 1
+apply [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],,2,3 [object Object],,2,3 1
+plain TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+spread TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+other this [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1,2,3 [object Object],1,2,3 1
+no this [object Object],1,2,3 [object Object],1,2,3 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+number this [object Object],1,2,3 [object Object],1,2,3 1 | 5,1,2,3 5,1,2,3 1
+call() TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1 | TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined 1
+apply(o) [object Object] [object Object] 1 | [object Object] [object Object] 1
+other length [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1,2 [object Object],1,2 1
+longer [object Object],1 [object Object],1 1 | [object Object],1,1,1,1,1,1,1,1,1,1,1,1 [object Object],1,1,1,1,1,1,1,1,1,1,1,1 1
+null list [object Object],1,2 [object Object],1,2 1 | [object Object] [object Object] 1
+undefined list [object Object] [object Object] 1 | [object Object],3,4 [object Object],3,4 1
+a hole [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1,,3 [object Object],1,,3 1
+array-like [object Object],5,6 [object Object],5,6 1 | [object Object],1 [object Object],1 1
+typed [object Object],1,2 [object Object],1,2 1 | [object Object],0.5 [object Object],0.5 1
+no list [object Object],1,2 [object Object],1,2 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments [object Object],1,2,3 [object Object],1,2,3 1 | [object Object],1,2,3 [object Object],1,2,3 1
+another [object Object],1,2,3 [object Object],1,2,3 1 | 1:1,2,3 1:1,2,3 1
+-- at
+call o o 1 | o o 1
+apply o o 1 | o o 1
+plain TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+spread TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+call o o 1 |     1
+apply o o 1 |     1
+plain TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+spread TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+call o o 1 | e e 1
+apply o o 1 | e e 1
+plain TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+spread TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+call o o 1 | undefined undefined 1
+apply o o 1 | undefined undefined 1
+plain TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+spread TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+call o o 1 | [ [ 1
+apply o o 1 | [ [ 1
+plain TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+spread TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+other this o o 1 | o o 1
+no this o o 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+number this o o 1 | undefined undefined 1
+call() TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1 | TypeError: String.prototype.at called on null or undefined TypeError: String.prototype.at called on null or undefined 1
+apply(o) [ [ 1 | [ [ 1
+other length o o 1 | o o 1
+longer o o 1 | o o 1
+null list o o 1 | [ [ 1
+undefined list [ [ 1 | j j 1
+a hole o o 1 | o o 1
+array-like c c 1 | o o 1
+typed o o 1 | [ [ 1
+no list o o 1 | TypeError: CreateListFromArrayLike called on non-object TypeError: CreateListFromArrayLike called on non-object 1
+arguments o o 1 | o o 1
+another o o 1 | 1:1,2,3 1:1,2,3 1
+no function 1:1,2,3 1:1,2,3 1 | own own 1
+super.m.call 260 260 1 | 280 280 1
+map.call 1,2,36162,3,46163,4,56164,5,66165,6,7616 1,2,36162,3,46163,4,56164,5,66165,6,7616 1 | a0,b0ab10aba1,b1ab10aba2,b2ab10aba3,b3ab10aba4,b4ab10ab a0,b0ab10aba1,b1ab10aba2,b2ab10aba3,b3ab10aba4,b4ab10ab 1
+reduce 16:6,16:6,16:6,16:6,16:6, 16:6,16:6,16:6,16:6,16:6, 1 | 10x:x,10x:x,10x:x,10x:x,10x:x, 10x:x,10x:x,10x:x,10x:x,10x:x, 1
+empty reduce 6 6 1 | TypeError: Reduce of empty array with no initial value TypeError: Reduce of empty array with no initial value 1
+3000 1,1 2,2 30,30 true true
+109
+00013
+RangeError: big 9 | at thrower @46:46 | at pos @47:34
+54321

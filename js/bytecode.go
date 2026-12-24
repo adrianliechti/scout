@@ -72,7 +72,7 @@ const (
 	OpWithPut    // val obj -> (found: , jump) | (not: val)
 	OpWithDelete // obj -> (found: bool, jump)
 
-	OpGetField    // A=atom B=cache: obj -> v
+	OpGetField    // A=atom B=cache: obj -> v, or C=1 (super.name): this obj -> this v
 	OpGetField2   // obj -> obj v
 	OpPutField    // A=atom: obj v ->
 	OpGetElem     // obj key -> v
@@ -80,6 +80,7 @@ const (
 	OpPutElem     // C=1 to define it: obj key v ->
 	OpDeleteField // A=atom: obj -> bool
 	OpDeleteElem  // obj key -> bool
+	OpSuperBase   // A=atom, for errors: this home -> this obj
 	OpGetSuper    // this home key -> v
 	OpGetSuper2   // this home key -> this v
 	OpPutSuper    // this home key v ->
@@ -349,7 +350,7 @@ var opStack = [OpLast][2]int8{
 	OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
 	OpThrowIfInit: {1, 0}, OpCheckThisInit: {1, 1}, OpGlobalDecl: {0, 0},
 	OpGetField: {1, 1}, OpGetField2: {1, 2}, OpPutField: {2, 0}, OpGetElem: {2, 1}, OpGetElem2: {2, 2}, OpPutElem: {3, 0},
-	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
+	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
 	OpGetPrivate: {2, 1}, OpGetPrivate2: {2, 2}, OpPutPrivate: {3, 0}, OpHasPrivate: {2, 1},
 	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
 	OpSetHome: {2, 1}, OpSetPrivateMethod: {2, 0}, OpDefineVarObj: {1, 0}, OpAsyncIterClose: {0, 1},
