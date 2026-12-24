@@ -99,3 +99,35 @@ for (let k = 0; k < 40; k++) { const o = {}; o['x' + k] = 1; o.a = k; for (let i
 		t.Errorf("%d pieces of code are left of a page that is gone, or it is: %v", n, page.Value() != nil)
 	}
 }
+
+// TestOptimizedAfterBase checks that no function is optimized before there is
+// other code of it, for calls that the optimized code is not for.
+func TestOptimizedAfterBase(t *testing.T) {
+	calls, loops, aside := jitCalls, jitLoops, jitAside
+	defer func() { jitCalls, jitLoops, jitAside = calls, loops, aside }()
+	jitCalls, jitLoops, jitAside = 1<<30, 1, false
+	script, err := Compile("a.js", `
+let made = 0; function add(o, i) { o.n = o['n'] + i; if (i % 50 === 0) made += [i].length; return o.n; }
+let s = 0; for (let k = 0; k < 100; k++) { const o = { n: 0 }; for (let i = 0; i < 4000; i++) s = (s + add(o, i)) % 1000003; }
+s + made;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		v, err := New().RunCompiled(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := 0
+		for range 100 {
+			n := 0
+			for i := range 4000 {
+				n += i
+				s = (s + n) % 1000003
+			}
+		}
+		if want := float64(s + 8000); v.Float() != want {
+			t.Errorf("%v, not %v", v.Float(), want)
+		}
+	}
+}

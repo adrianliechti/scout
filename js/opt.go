@@ -195,6 +195,9 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 	if optOff || r.jit.off || Trace != nil || fr.opt != 0 || fr.gen != nil || len(fr.code.code) > jitMaxCode {
 		return 0
 	}
+	if fr.code.jitBase.Load() == 0 { // (it is what calls of other instances run)
+		return 0
+	}
 	x := fr.inst.optimizing()
 	if x.never != "" {
 		return 0
