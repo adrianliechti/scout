@@ -7,7 +7,7 @@
   // so ICE stays "new", nothing connects and data channels never open.
   const G = globalThis;
   const M = N.rtcMedia;
-  if (!M || typeof G.document !== 'object') return;
+  if (!M) return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);

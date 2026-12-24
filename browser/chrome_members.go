@@ -168,7 +168,8 @@ func (c *Context) installChromeMembers() {
 		// the legacy names of the anchor and focus
 		for alias, name := range map[string]string{"baseNode": "anchorNode", "baseOffset": "anchorOffset",
 			"extentNode": "focusNode", "extentOffset": "focusOffset"} {
-			sel.proto.DefineGetter(alias, sel.member(name).get, nil, js.Enumerable|js.Configurable)
+			get, _ := sel.member(name).accessor()
+			sel.proto.DefineGetter(alias, get, nil, js.Enumerable|js.Configurable)
 		}
 	}
 }

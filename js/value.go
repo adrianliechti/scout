@@ -138,7 +138,7 @@ func (v Value) big() *big.Int { return (*big.Int)(v.p) }
 func (v Value) accessor() *accessor {
 	a := (*accessor)(v.p)
 	if a != nil && a.lazy != nil {
-		a.lazy.resolve()
+		a.lazy.resolveAccessor(a)
 	}
 	return a
 }
@@ -250,9 +250,12 @@ func indexValue(vals []Value, x Value) int {
 type accessor struct {
 	get *Object
 	set *Object
-	// lazy builds get and set when one is first needed (lazy_group.go).
-	lazy *LazyGroup
+	// lazy makes get and set when one is first needed (nil: they are made).
+	lazy lazyAccessor
 }
+
+// A lazyAccessor is a *LazyGroup or a *hostAccessor.
+type lazyAccessor interface{ resolveAccessor(a *accessor) }
 
 func (a *accessor) getterValue() Value {
 	if a.get == nil {

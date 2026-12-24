@@ -333,6 +333,7 @@
     }
     get responseType() { return st(this).responseType; }
     set responseType(v) {
+      if (N.isWorker && String(v) === 'document') return; // (a worker has no documents)
       const s = st(this);
       v = String(v);
       if (!['', 'arraybuffer', 'blob', 'document', 'json', 'text'].includes(v)) return;

@@ -3,6 +3,7 @@ package browser
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -10,10 +11,11 @@ import (
 )
 
 // Most of the platform's JavaScript implements interfaces a page never
-// touches (WebGL, WebRTC, IndexedDB, media, ...). A window's realm runs
-// such a lazy file when a script, or Go code, first uses something the file
-// defines. Until then its properties are placeholders (js.LazyGroup) in
-// their places, with their attributes.
+// touches (WebGL, WebRTC, IndexedDB, media, ...). A realm runs such a lazy
+// file when a script, or Go code, first uses something the file defines.
+// Until then its properties are placeholders (js.LazyGroup) in their places,
+// with their attributes. In a worker's realm worker.js takes away those that
+// only windows have, and their files never run.
 //
 // Every file gets the globals it reads by name as they were before the
 // page's scripts, which may replace them. Accessors (document, navigator)
@@ -130,6 +132,9 @@ var (
 	})
 )
 
+// windowFiles define nothing a worker has.
+var windowFiles = map[string]bool{"credentials.js": true, "svg.js": true, "navigation.js": true}
+
 // filesTest is how a test sees a page's realms run the platform's files:
 // all at once, with after called before the first and after each.
 type filesTest struct {
@@ -140,8 +145,11 @@ type filesTest struct {
 
 // lazyObjectOf returns the object of c a path of platformfiles.txt names.
 func (c *Context) lazyObjectOf(path string) *js.Object {
-	if path == "N" {
+	switch path {
+	case "N":
 		return c.native()
+	case "window":
+		return c.window() // (or the worker's global)
 	}
 	if name, ok := strings.CutPrefix(path, "N."); ok {
 		v, _ := c.native().OwnData(name)
@@ -152,9 +160,9 @@ func (c *Context) lazyObjectOf(path string) *js.Object {
 
 // deferrable reports whether what f defines in c's realm is what the table
 // says. navapis.js defines what its user agent string's browser has, and the
-// table is of desktop Chrome.
+// table is of desktop Chrome. opfs.js defines more in dedicated workers.
 func (c *Context) deferrable(f *polyfillFile) bool {
-	if !f.lazy || c.worker != nil {
+	if !f.lazy || c.worker != nil && f.name == "opfs.js" {
 		return false
 	}
 	if ft := c.page.filesTest; ft != nil && ft.all {
@@ -178,22 +186,38 @@ func (c *Context) installLazyNatives(n *js.Object) {
 		g := c.lazyGroups[call.Arg(0).String()]
 		return js.Bool(g == nil || g.Built()), nil
 	}))
+	// N.keepGlobal(name): worker.js is about to delete a global. Files that
+	// run later may read it.
+	_ = n.Set("keepGlobal", newFn(c.realm(), "keepGlobal", func(call *js.Call) (js.Value, error) {
+		if name := call.String(0); slices.Contains(lazyReads(), name) && !c.window().IsLazy(name) {
+			c.keepGlobal(name)
+		}
+		return js.Undefined, nil
+	}))
+	// N.shareAccessor(to, from, name): gives an object another's accessor,
+	// also of a file that has not run (false: it has none).
+	_ = n.Set("shareAccessor", newFn(c.realm(), "shareAccessor", func(call *js.Call) (js.Value, error) {
+		to, from := call.Arg(0).Object(), call.Arg(1).Object()
+		return js.Bool(to != nil && from != nil && to.ShareAccessor(from, c.rt.Atom(call.String(2)))), nil
+	}))
 	_ = n.Set("userAgent", js.Str(c.page.userAgentString()))
 }
 
 // deferFile gives c's realm the placeholders of what f defines.
 func (c *Context) deferFile(f *polyfillFile) {
-	g := c.realm().NewLazyGroup(func() { c.runLazyFile(f) })
+	objs := make([]*js.Object, len(f.defines)) // (scripts may take their names away)
+	g := c.realm().NewLazyGroup(func() { c.runLazyFile(f, objs) })
 	if c.lazyGroups == nil {
 		c.lazyGroups = map[string]*js.LazyGroup{}
 	}
 	c.lazyGroups[f.name] = g
 	secure := c.isSecureContext()
-	for _, d := range f.defines {
+	for i, d := range f.defines {
 		o := c.lazyObjectOf(d.path)
 		if o == nil {
 			continue
 		}
+		objs[i] = o
 		for _, k := range d.keys {
 			if k.secure && !secure {
 				continue
@@ -275,26 +299,30 @@ func (c *Context) runFile(f *polyfillFile) error {
 	})
 }
 
-// runLazyFile is the build function of f's group.
-func (c *Context) runLazyFile(f *polyfillFile) {
+// runLazyFile is the build function of f's group. objs are the objects of
+// f.defines.
+func (c *Context) runLazyFile(f *polyfillFile, objs []*js.Object) {
 	if err := c.runFile(f); err != nil {
 		c.page.b.log.Error("scout: platform file failed", "file", f.name, "err", err)
 		if ft := c.page.filesTest; ft != nil {
 			ft.failed(fmt.Errorf("%s: %w", f.name, err))
 		}
 	}
-	c.finishLazyFile(f)
+	c.finishLazyFile(f, objs)
 }
 
 // finishLazyFile gives what f defined the shape Chrome has (surface.go).
-func (c *Context) finishLazyFile(f *polyfillFile) {
+func (c *Context) finishLazyFile(f *polyfillFile, objs []*js.Object) {
 	index := surfaceIndex()
-	for _, d := range f.defines {
-		o := c.lazyObjectOf(d.path)
+	for i, d := range f.defines {
+		o := objs[i]
 		if o == nil || d.path == "N" || strings.HasPrefix(d.path, "N.") {
 			continue
 		}
 		so := index[d.path]
+		if d.path == "window" && c.worker != nil {
+			so = nil // (as conformSurface)
+		}
 		for _, k := range d.keys {
 			key, ok := c.surfaceAtom(k.name)
 			if !ok {

@@ -8,7 +8,7 @@
   // SDP, with a real DTLS certificate from rtc.go) but gathers no ICE
   // candidate, so it never connects and its data channels never open.
   const G = globalThis;
-  if (typeof G.document !== 'object' || typeof EventTarget !== 'function') return;
+  if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
   const defineGlobal = (name, value) => define(G, name, value);

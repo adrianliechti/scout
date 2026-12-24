@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -564,8 +563,29 @@ type class struct {
 	members map[string]*members // name -> the wrapped natives (forwardMember)
 }
 
-// members are the natives a class member was defined with.
-type members struct{ method, get, set js.Func }
+// members are the natives a class member was defined with. An attribute's
+// are made on first use, from attr.
+type members struct {
+	method, get, set js.Func
+	attr             *attribute
+}
+
+// attribute is an accessor of a class.
+type attribute struct {
+	cl   *class
+	name string
+	get  getterFunc
+	set  setterFunc
+}
+
+// accessor returns an attribute's natives.
+func (m *members) accessor() (get, set js.Func) {
+	if m.attr != nil {
+		m.get, m.set = m.attr.MakeAccessor()
+		m.attr = nil
+	}
+	return m.get, m.set
+}
 
 func (cl *class) member(name string) *members {
 	if cl.members == nil {
@@ -692,9 +712,9 @@ func (c *Context) forwardMember(d *Context, cl *class, call *js.Call, name strin
 		m := dcl.members[name]
 		switch kind {
 		case memberGet:
-			fn = m.get
+			fn, _ = m.accessor()
 		case memberSet:
-			fn = m.set
+			_, fn = m.accessor()
 		default:
 			fn = m.method
 		}
@@ -763,7 +783,9 @@ func (cl *class) absorb(child *class, is func(js.Value) bool, names ...string) {
 			pm.method = pick(cm.method, pm.method)
 			cl.proto.DefineFunc(name, idlMethodLength[name], pm.method, js.FlagsDefault)
 		} else {
-			pm.get, pm.set = pick(cm.get, pm.get), pick(cm.set, pm.set)
+			cget, cset := cm.accessor()
+			pget, pset := pm.accessor()
+			pm.get, pm.set = pick(cget, pget), pick(cset, pset)
 			cl.proto.DefineGetter(name, pm.get, pm.set, js.Enumerable|js.Configurable)
 		}
 		_ = child.proto.Delete(name)
@@ -853,20 +875,18 @@ func (c *Context) callContext() string {
 // tagClasses gives the prototypes of the Go-defined interfaces their
 // Symbol.toStringTag (so Object.prototype.toString reports the interface).
 func (c *Context) tagClasses() {
-	names := make([]string, 0, len(c.classes()))
+	w := c.window()
+	// The engine's own tag on the global object hides Window.prototype's.
+	_ = w.DeleteAtom(js.SymbolToStringTag)
 	for name := range c.classes() {
-		names = append(names, strconv.Quote(name))
+		p := surfaceMember(w, name+".prototype")
+		if p == nil {
+			continue
+		}
+		if ok, _ := p.HasOwn(js.SymbolToStringTag); !ok {
+			_ = p.DefineValue(js.SymbolToStringTag, js.Str(name), js.Configurable)
+		}
 	}
-	_, _ = c.realm().RunBuiltin("", `(function (names) {
-  // The engine's own tag on the global object hides Window.prototype's.
-  if (Object.prototype.hasOwnProperty.call(globalThis, Symbol.toStringTag)) delete globalThis[Symbol.toStringTag];
-  for (const n of names) {
-    const C = globalThis[n];
-    const p = typeof C === 'function' ? C.prototype : null;
-    if (p && !Object.prototype.hasOwnProperty.call(p, Symbol.toStringTag))
-      Object.defineProperty(p, Symbol.toStringTag, { value: n, configurable: true });
-  }
-})([`+strings.Join(names, ",")+`])`)
 }
 
 // idlMethodLength gives the WebIDL "length" (required argument count) of
@@ -928,8 +948,18 @@ func (cl *class) getter(name string, get getterFunc) *class {
 }
 
 func (cl *class) accessor(name string, get getterFunc, set setterFunc) *class {
+	a := &attribute{cl: cl, name: name, get: get, set: set}
+	m := cl.member(name)
+	m.get, m.set, m.attr = nil, nil, a
+	cl.proto.DefineLazyGetter(name, a, js.Enumerable|js.Configurable)
+	return cl
+}
+
+// MakeAccessor returns the natives that run a's functions for a script
+// (js.AccessorMaker).
+func (a *attribute) MakeAccessor() (g, s js.Func) {
+	cl, name, get, set := a.cl, a.name, a.get, a.set
 	c := cl.c
-	var g, s js.Func
 	var none *js.Object
 	if get != nil {
 		g = func(call *js.Call) (v js.Value, err error) {
@@ -961,16 +991,17 @@ func (cl *class) accessor(name string, get getterFunc, set setterFunc) *class {
 			return js.Undefined, set(call.This(), call.Arg(0))
 		}
 	}
-	cl.proto.DefineGetter(name, g, s, js.Enumerable|js.Configurable)
-	m := cl.member(name)
-	m.get, m.set = g, s
-	return cl
+	return g, s
 }
 
 // defineAccessor defines an accessor property on obj (enumerable,
 // configurable) from Go functions.
 func defineAccessor(vm *js.Realm, obj *js.Object, name string, get getterFunc, set setterFunc) {
-	var g, s js.Func
+	g, s := accessorFuncs(vm, get, set)
+	obj.DefineGetter(name, g, s, js.Enumerable|js.Configurable)
+}
+
+func accessorFuncs(vm *js.Realm, get getterFunc, set setterFunc) (g, s js.Func) {
 	if get != nil {
 		g = func(call *js.Call) (v js.Value, err error) {
 			defer catchThrow(&err)
@@ -987,7 +1018,7 @@ func defineAccessor(vm *js.Realm, obj *js.Object, name string, get getterFunc, s
 			return js.Undefined, set(call.This(), call.Arg(0))
 		}
 	}
-	obj.DefineGetter(name, g, s, js.Enumerable|js.Configurable)
+	return g, s
 }
 
 // instance creates an instance of the class (an empty host slot).

@@ -65,6 +65,22 @@ func (g *LazyGroup) Add(o *Object, key Atom, isAccessor bool, flags PropFlags) {
 	g.r.setOwn(o, key, v, f)
 }
 
+// ShareAccessor gives o the accessor that from has as its property key, with
+// its attributes. One that a group builds stays so, and is built for both.
+// It returns false if from has none.
+func (o *Object) ShareAccessor(from *Object, key Atom) bool {
+	i := from.shape.find(key)
+	if i < 0 || !from.slots[i].isAccessor() {
+		return false
+	}
+	v := from.slots[i]
+	if a := v.rawAccessor(); a.lazy == nil {
+		v = accessorVal(&accessor{get: a.get, set: a.set})
+	}
+	o.shape.rt.setOwn(o, key, v, from.shape.entries[i].flags)
+	return true
+}
+
 // Global returns the value the group defined for a name on the global
 // object, whatever scripts did to it since; it builds the group.
 func (g *LazyGroup) Global(name string) Value {
@@ -74,6 +90,8 @@ func (g *LazyGroup) Global(name string) Value {
 
 // Built reports whether the group was built.
 func (g *LazyGroup) Built() bool { return g.state == lazyBuilt }
+
+func (g *LazyGroup) resolveAccessor(*accessor) { g.resolve() }
 
 func (g *LazyGroup) resolve() {
 	if g.state != lazyWaiting {
@@ -112,7 +130,7 @@ func (g *LazyGroup) at(p lazyProp) (int, bool) {
 	case kindLazy:
 		return i, v.lazy().host() == g
 	case kindAccessor:
-		return i, v.rawAccessor().lazy == g
+		return i, v.rawAccessor().lazy == lazyAccessor(g)
 	}
 	return 0, false
 }
@@ -148,7 +166,7 @@ func (g *LazyGroup) fill(o *Object, key Atom, v Value) bool {
 		o.slots[i] = v
 	case o.slots[i].isAccessor() && v.isAccessor():
 		a, b := o.slots[i].rawAccessor(), v.rawAccessor()
-		a.get, a.set, a.lazy = b.get, b.set, nil
+		a.get, a.set, a.lazy = b.get, b.set, b.lazy
 	default:
 		panic("js: a LazyGroup defines " + g.r.atoms.goString(key) + " as the other kind of property")
 	}

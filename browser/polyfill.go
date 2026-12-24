@@ -166,6 +166,9 @@ func (c *Context) runPolyfill() {
 		ft.after(c, "")
 	}
 	for _, f := range polyfillFiles() {
+		if c.worker != nil && windowFiles[f.name] {
+			continue
+		}
 		if c.deferrable(f) {
 			c.deferFile(f)
 			continue

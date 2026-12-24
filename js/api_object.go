@@ -173,6 +173,45 @@ func (o *Object) DefineGetter(name string, get, set Func, flags PropFlags) {
 	r.protoChanged(o)
 }
 
+// An AccessorMaker makes the getter and setter (nil: none) of an accessor.
+type AccessorMaker interface {
+	MakeAccessor() (get, set Func)
+}
+
+// hostAccessor is an accessor whose functions m makes on first use.
+type hostAccessor struct {
+	accessor
+	r     *Runtime
+	realm *realm
+	name  string
+	m     AccessorMaker
+}
+
+// DefineLazyGetter is DefineGetter for the functions that m makes when a
+// script first uses or looks at the property.
+func (o *Object) DefineLazyGetter(name string, m AccessorMaker, flags PropFlags) {
+	r := o.shape.rt
+	h := &hostAccessor{r: r, realm: r.objectRealm(o), name: name, m: m}
+	h.lazy = h
+	r.setOwn(o, r.atoms.internGo(name), accessorVal(&h.accessor), flags&(propEnumerable|propConfigurable)|propAccessor)
+	r.protoChanged(o)
+}
+
+func (h *hostAccessor) resolveAccessor(a *accessor) {
+	get, set := h.m.MakeAccessor()
+	r := h.r
+	a.lazy = nil
+	r.inRealm(h.realm, func() {
+		if get != nil {
+			a.get = r.newHostFunc("get "+h.name, 0, get)
+		}
+		if set != nil {
+			a.set = r.newHostFunc("set "+h.name, 1, set)
+		}
+	})
+	h.m = nil
+}
+
 // Keys returns the object's own enumerable string-keyed property names
 // (Object.keys).
 func (o *Object) Keys() (keys []string, err error) {

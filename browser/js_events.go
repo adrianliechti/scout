@@ -1598,52 +1598,69 @@ deviceorientation deviceorientationabsolute gamepadconnected gamepaddisconnected
 var bodyForwarded = map[string]bool{"blur": true, "error": true, "focus": true, "load": true, "resize": true, "scroll": true}
 
 func (c *Context) defineHandlerProps(obj *js.Object, names []string) {
-	for _, name := range names {
-		typ := name
-		defineAccessor(c.realm(), obj, "on"+typ,
-			func(this js.Value) (js.Value, error) {
-				if v, ok := c.forwardGet(this, "on"+typ); ok { // another realm's object (membrane.go)
-					return v, nil
-				}
-				t, ok := c.handlerReceiver(this, obj)
-				if !ok {
-					if lenientThisHandlers[typ] {
-						return js.Undefined, nil
-					}
-					return js.Undefined, js.TypeError("Illegal invocation")
-				}
-				if w, ok := c.reflectingWindow(t, typ); ok { // <body>'s window-reflecting handlers
-					if w == nil {
-						return js.Null, nil
-					}
-					t = w
-				}
-				if h := c.eventHandler(t, typ); !h.IsUndefined() {
-					return h, nil
-				}
-				return js.Null, nil
-			},
-			func(this js.Value, v js.Value) error {
-				if c.forwardSet(this, "on"+typ, v) {
-					return nil
-				}
-				t, ok := c.handlerReceiver(this, obj)
-				if !ok {
-					if lenientThisHandlers[typ] {
-						return nil
-					}
-					return js.TypeError("Illegal invocation")
-				}
-				if w, ok := c.reflectingWindow(t, typ); ok {
-					if w == nil {
-						return nil
-					}
-					t = w
-				}
-				c.setEventHandler(t, typ, v)
-				return nil
-			})
+	props := make([]handlerProp, len(names))
+	for i, name := range names {
+		props[i] = handlerProp{c, obj, name}
+		obj.DefineLazyGetter("on"+name, &props[i], js.Enumerable|js.Configurable)
 	}
+}
+
+// handlerProp is the onX attribute of an event type on obj.
+type handlerProp struct {
+	c   *Context
+	obj *js.Object
+	typ string
+}
+
+// MakeAccessor implements js.AccessorMaker.
+func (h *handlerProp) MakeAccessor() (get, set js.Func) {
+	return accessorFuncs(h.c.realm(), h.get, h.set)
+}
+
+func (h *handlerProp) get(this js.Value) (js.Value, error) {
+	c, typ := h.c, h.typ
+	if v, ok := c.forwardGet(this, "on"+typ); ok { // another realm's object (membrane.go)
+		return v, nil
+	}
+	t, ok := c.handlerReceiver(this, h.obj)
+	if !ok {
+		if lenientThisHandlers[typ] {
+			return js.Undefined, nil
+		}
+		return js.Undefined, js.TypeError("Illegal invocation")
+	}
+	if w, ok := c.reflectingWindow(t, typ); ok { // <body>'s window-reflecting handlers
+		if w == nil {
+			return js.Null, nil
+		}
+		t = w
+	}
+	if h := c.eventHandler(t, typ); !h.IsUndefined() {
+		return h, nil
+	}
+	return js.Null, nil
+}
+
+func (h *handlerProp) set(this js.Value, v js.Value) error {
+	c, typ := h.c, h.typ
+	if c.forwardSet(this, "on"+typ, v) {
+		return nil
+	}
+	t, ok := c.handlerReceiver(this, h.obj)
+	if !ok {
+		if lenientThisHandlers[typ] {
+			return nil
+		}
+		return js.TypeError("Illegal invocation")
+	}
+	if w, ok := c.reflectingWindow(t, typ); ok {
+		if w == nil {
+			return nil
+		}
+		t = w
+	}
+	c.setEventHandler(t, typ, v)
+	return nil
 }
 
 // lenientThisHandlers are the handler attributes Chrome declares

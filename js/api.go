@@ -684,7 +684,8 @@ func (o *Object) Snapshot() *Object {
 	return c
 }
 
-// IsLazy reports whether o's own property name was not built yet.
+// IsLazy reports whether o's own property name is one that a LazyGroup or
+// the engine has yet to build.
 func (o *Object) IsLazy(name string) bool {
 	i := o.shape.find(o.shape.rt.atoms.internGo(name))
 	if i < 0 {
@@ -694,7 +695,8 @@ func (o *Object) IsLazy(name string) bool {
 	case kindLazy:
 		return true
 	case kindAccessor:
-		return v.rawAccessor().lazy != nil
+		_, ok := v.rawAccessor().lazy.(*LazyGroup)
+		return ok
 	}
 	return false
 }

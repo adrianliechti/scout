@@ -328,7 +328,8 @@
     'getSelection postMessage captureEvents releaseEvents external visualViewport event find locationbar menubar ' +
     'personalbar scrollbars statusbar toolbar navigation styleMedia speechSynthesis requestIdleCallback cancelIdleCallback ' +
     'originAgentCluster credentialless getScreenDetails showOpenFilePicker showSaveFilePicker showDirectoryPicker ' +
-    'queryLocalFonts documentPictureInPicture launchQueue cookieStore').split(' '));
+    'queryLocalFonts documentPictureInPicture launchQueue cookieStore chrome webkitRequestAnimationFrame ' +
+    'webkitCancelAnimationFrame').split(' '));
   const windowOnlyInterfaces = new Set(('Window Navigator Location History Screen ScreenOrientation BarProp External ' +
     'Document XMLDocument DocumentFragment DocumentType DOMImplementation Node Element Attr CharacterData Text Comment ' +
     'CDATASection ProcessingInstruction ShadowRoot Range StaticRange AbstractRange Selection TreeWalker NodeIterator ' +
@@ -355,7 +356,8 @@
     'RTCRtpReceiver RTCRtpTransceiver RTCRtpScriptTransform MediaStreamAudioSourceNode MediaStreamAudioDestinationNode ' +
     'Credential PasswordCredential FederatedCredential PublicKeyCredential AuthenticatorResponse ' +
     'AuthenticatorAttestationResponse AuthenticatorAssertionResponse IdentityCredential IdentityCredentialError ' +
-    'IdentityProvider Gamepad GamepadButton GamepadEvent GamepadHapticActuator Worklet AudioWorklet AudioWorkletNode ' +
+    'IdentityProvider CredentialsContainer CropTarget RestrictionTarget BatteryManager SpeechSynthesis SpeechSynthesisEvent ' +
+    'SpeechSynthesisErrorEvent SpeechSynthesisUtterance SpeechSynthesisVoice Gamepad GamepadButton GamepadEvent GamepadHapticActuator Worklet AudioWorklet AudioWorkletNode ' +
     'AudioParamMap').split(' '));
   const isWindowInterface = (k) => windowOnlyInterfaces.has(k) || /^(HTML|SVG|CSS)[A-Z]/.test(k) || k === 'CSS';
 
@@ -380,8 +382,7 @@
   for (const k of ['appCodeName', 'appName', 'appVersion', 'platform', 'product', 'userAgent', 'language', 'languages',
     'onLine', 'hardwareConcurrency', 'deviceMemory', 'connection', 'permissions', 'storage', 'locks', 'userAgentData',
     'mediaCapabilities', 'serviceWorker', 'gpu', 'globalPrivacyControl']) {
-    const d = NavP && Object.getOwnPropertyDescriptor(NavP, k);
-    if (d) Object.defineProperty(WorkerNavigator.prototype, k, d);
+    if (NavP) N.shareAccessor(WorkerNavigator.prototype, NavP, k);
   }
   if (nav) Object.setPrototypeOf(nav, WorkerNavigator.prototype);
 
@@ -405,6 +406,7 @@
   // Own members of the window global a worker doesn't have.
   for (const k of Object.getOwnPropertyNames(G)) {
     if (windowOnly.has(k) || isWindowInterface(k)) {
+      N.keepGlobal(k);
       try { delete G[k]; } catch (e) { /* non-configurable */ }
     }
   }
@@ -454,7 +456,7 @@
   // A service worker has no XMLHttpRequest and starts no workers.
   if (info.service) {
     for (const k of ['XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload', 'Worker', 'SharedWorker', 'requestAnimationFrame',
-      'cancelAnimationFrame', 'webkitRequestAnimationFrame', 'webkitCancelAnimationFrame', 'chrome', 'webkitURL']) {
+      'cancelAnimationFrame', 'webkitURL']) {
       try { delete G[k]; } catch (e) { /* keep */ }
     }
   }
@@ -469,19 +471,6 @@
     };
     blobs.get = (k) => (has(k) ? get(k) : fromOwner(k));
     blobs.has = (k) => has(k) || fromOwner(k) !== undefined;
-  }
-
-  // XMLHttpRequest: a worker has no documents, responseType 'document' is ignored.
-  if (typeof G.XMLHttpRequest === 'function') {
-    const d = Object.getOwnPropertyDescriptor(G.XMLHttpRequest.prototype, 'responseType');
-    if (d && d.set) {
-      const set = d.set;
-      Object.defineProperty(G.XMLHttpRequest.prototype, 'responseType', {
-        get: d.get,
-        set(v) { if (String(v) !== 'document') set.call(this, v); },
-        enumerable: d.enumerable, configurable: true,
-      });
-    }
   }
 
   define(G, 'WorkerGlobalScope', WorkerGlobalScope);

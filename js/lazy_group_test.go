@@ -126,3 +126,43 @@ func ret(src string) string {
 	}
 	return src[:i] + " return " + strings.TrimSpace(src[i:])
 }
+
+type testMaker struct{ made *int }
+
+func (m testMaker) MakeAccessor() (get, set Func) {
+	*m.made++
+	return func(call *Call) (Value, error) { return call.This().Object().Get("_x") },
+		func(call *Call) (Value, error) { return Undefined, call.This().Object().Set("_x", call.Arg(0)) }
+}
+
+// A lazy getter's functions are made once, when a script first needs one,
+// also for an object that shares them.
+func TestLazyGetter(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	made := 0
+	o, twin := re.NewObject(), re.NewObject()
+	o.DefineLazyGetter("x", testMaker{&made}, Enumerable|Configurable)
+	if !twin.ShareAccessor(o, r.Atom("x")) || twin.ShareAccessor(o, r.Atom("y")) {
+		t.Error("ShareAccessor")
+	}
+	_ = re.Global().Set("o", o.Value())
+	_ = re.Global().Set("twin", twin.Value())
+	for _, tc := range []struct {
+		src, want string
+		made      int
+	}{
+		{"[Object.keys(o), 'x' in o, Object.hasOwn(o, 'x'), JSON.stringify(Object.keys(twin))].join()", `x,true,true,["x"]`, 0},
+		{"o.x = 5; o.x", "5", 1},
+		{"twin.x = 6; [o.x, twin.x].join()", "5,6", 1},
+		{"const d = Object.getOwnPropertyDescriptor(o, 'x'); [d.get.name, d.get.length, d.set.name, d.set.length, d.get === Object.getOwnPropertyDescriptor(o, 'x').get, d.get === Object.getOwnPropertyDescriptor(twin, 'x').get].join()", "get x,0,set x,1,true,true", 1},
+	} {
+		v, err := re.RunScript("", tc.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.String(); got != tc.want || made != tc.made {
+			t.Errorf("%s\n= %s (made %d times), want %s (%d)", tc.src, got, made, tc.want, tc.made)
+		}
+	}
+}

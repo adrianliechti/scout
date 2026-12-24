@@ -324,6 +324,74 @@ func TestLazyRealm(t *testing.T) {
 	}
 }
 
+// TestLazyWorkerRealm checks that a worker whose files run on first use has
+// the globals of one that ran them all, and none that only windows have.
+func TestLazyWorkerRealm(t *testing.T) {
+	dump, err := os.ReadFile("testdata/realm/dump.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const worker = `new Promise((done, fail) => {
+		const w = new %s(URL.createObjectURL(new Blob([%q])));
+		w.onerror = (e) => fail(e.message);
+		(w.port || w).onmessage = (e) => done(e.data);
+	})`
+	for _, kind := range []string{"Worker", "SharedWorker"} {
+		for _, url := range []string{"https://page.test/frame", "http://page.test/frame"} {
+			t.Run(kind+" "+url[:5], func(t *testing.T) {
+				t.Parallel()
+				var got [2][]string
+				for i := range got {
+					ft := &filesTest{all: i == 1, failed: func(err error) { t.Error(err) }}
+					p := platformPage(t, Options{}, func(p *Page) { p.filesTest = ft }, url)
+					src := "const lines = () => " + strings.TrimSpace(string(dump)[strings.Index(string(dump), "(function"):]) + ";\n" +
+						"if (self.postMessage) postMessage(lines()); else onconnect = (e) => e.ports[0].postMessage(lines());"
+					got[i] = strings.Split(await(t, p, fmt.Sprintf(worker, kind, src)), "\n")
+				}
+				if len(got[0]) < 15000 {
+					t.Fatalf("only %d lines: %.300s", len(got[0]), got[0])
+				}
+				for i := range min(len(got[0]), len(got[1])) {
+					if got[0][i] != got[1][i] {
+						t.Fatalf("line %d:\n%.300s\nwant\n%.300s", i, got[0][i], got[1][i])
+					}
+				}
+				if len(got[0]) != len(got[1]) {
+					t.Errorf("%d lines, want %d", len(got[0]), len(got[1]))
+				}
+				for _, l := range got[0] {
+					switch name, _, _ := strings.Cut(l, " "); name {
+					case ".chrome", ".document", ".webkitRequestAnimationFrame", ".BatteryManager", ".CredentialsContainer",
+						".CropTarget", ".SpeechSynthesis", ".SVGLength", ".HTMLElement":
+						t.Errorf("a worker has %s", name)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Files that run on first use in a service worker find the interfaces that
+// serviceworker.js defined, after worker.js shaped the global.
+func TestLazyServiceWorkerFiles(t *testing.T) {
+	b := New(Options{Transport: &swSite{scripts: map[string]string{"/sw.js": `onmessage = (e) => {
+		const get = (k) => typeof Object.getOwnPropertyDescriptor(ServiceWorkerRegistration.prototype, k).get;
+		e.source.postMessage([get('pushManager'), get('sync'), typeof registration.pushManager.subscribe, typeof CryptoKey, 'XMLHttpRequest' in self].join());
+	};`}}})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/index.html")
+	got := await(t, p, `new Promise(async (done) => {
+		navigator.serviceWorker.onmessage = (e) => done(e.data);
+		const reg = await navigator.serviceWorker.register('/sw.js');
+		await navigator.serviceWorker.ready;
+		reg.active.postMessage(1);
+	})`)
+	if want := "function,function,function,function,false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // TestLazyFilesPristine checks that files that run after the page's scripts
 // work with the globals from before them, as Chrome's own code does.
 func TestLazyFilesPristine(t *testing.T) {
