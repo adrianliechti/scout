@@ -46,7 +46,8 @@ func TestCompositorCanvasLater(t *testing.T) {
 	p.SetViewport(420, 330)
 	loadHTML(t, p, `<!DOCTYPE html><body style="margin:0"><canvas id=c width=80 height=60 style="width:300px;height:240px"></canvas><script>
 		const gl = c.getContext('webgl', {premultipliedAlpha: false});
-		function draw(x) { gl.clearColor(x / 255, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT) }</script>`)
+		let drawn = 0;
+		function draw(x) { gl.clearColor(x / 255, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); drawn = x }</script>`)
 	shown := func() int { // in a screenshot
 		t.Helper()
 		b, err := p.Screenshot(t.Context(), ScreenshotOptions{})
@@ -62,14 +63,27 @@ func TestCompositorCanvasLater(t *testing.T) {
 	}
 	cp := p.NewCompositor(nil)
 	cp.pause = time.Hour
-	made := make(chan struct{}, 100)
-	p.OnFrame(func() { made <- struct{}{} })
+	made := make(chan struct{}, 1)
+	p.OnFrame(func() {
+		select {
+		case made <- struct{}{}:
+		default:
+		}
+	})
 	draw := func(x int) {
-		for len(made) > 0 {
+		t.Helper()
+		eval(t, p, fmt.Sprintf(`requestAnimationFrame(() => draw(%d))`, x))
+		// The page makes other frames too, whose notice may be the one here:
+		// it has drawn once it says so.
+		for eval(t, p, `drawn`) != fmt.Sprint(x) {
 			<-made
 		}
-		eval(t, p, fmt.Sprintf(`requestAnimationFrame(() => draw(%d))`, x))
-		<-made
+	}
+	almostBusy := func() bool { // the next change gives the canvas a layer
+		for _, u := range cp.canvases {
+			return u.changes == canvasBusy-1
+		}
+		return false
 	}
 	type result struct {
 		f   CompositorFrame
@@ -92,7 +106,10 @@ func TestCompositorCanvasLater(t *testing.T) {
 		}
 		return int(r.f.Contents[0].Image.RGBAAt(5, 5).R)
 	}
-	for i := 0; ; i++ { // until it has a layer
+	for i := 0; !almostBusy(); i++ {
+		if i > 30 {
+			t.Fatal("the canvas isn't found to be busy")
+		}
 		draw(i + 1)
 		start()
 		r := <-frames
@@ -101,12 +118,6 @@ func TestCompositorCanvasLater(t *testing.T) {
 		}
 		if len(r.f.Contents) > 0 {
 			t.Fatal("a frame did not wait for the GPU")
-		}
-		if u := cp.canvases; i >= canvasBusy-1 && len(u) == 1 {
-			break
-		}
-		if i > 30 {
-			t.Fatal("the canvas isn't found to be busy")
 		}
 	}
 	draw(100)
