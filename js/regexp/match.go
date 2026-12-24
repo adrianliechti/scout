@@ -3,6 +3,7 @@ package regexp
 import (
 	"strings"
 	"unicode"
+	"unsafe"
 )
 
 // Regexp is a compiled ECMAScript regular expression. It is immutable and
@@ -22,8 +23,141 @@ type Regexp struct {
 	prefix   lit       // literal every match starts with (may be empty)
 	first    firstInfo // possible first code units of a match at index > 0
 	useFirst bool
-	anchored bool // only index 0 can match
-	required lit  // literal every match contains (may be empty)
+	anchored bool       // only index 0 can match
+	begin    firstInfo  // possible first code units of a match at index 0
+	ahead    *lookahead // more of what a match at index > 0 starts with
+	required lit        // literal every match contains (may be empty)
+}
+
+// A lookahead finds where a match may start by the code units that the first
+// few of it can be: bit i of set[c] says that c can be the i-th. The start is
+// where that holds for n of them in a row (this is how the Bitap algorithm
+// finds strings).
+type lookahead struct {
+	set  [256]uint8
+	high uint8 // set of code units >= 256
+	n    int
+}
+
+func (l *lookahead) find(s string, i int) int {
+	last, found := uint(1)<<(l.n-1), uint(0)
+	for ; i < len(s); i++ {
+		found = (found<<1 | 1) & uint(l.set[s[i]])
+		if found&last != 0 {
+			return i - l.n + 1
+		}
+	}
+	return -1
+}
+
+func (l *lookahead) findWide(u []uint16, i int) int {
+	last, found := uint(1)<<(l.n-1), uint(0)
+	for ; i < len(u); i++ {
+		set := l.high
+		if c := u[i]; c < 256 {
+			set = l.set[c]
+		}
+		found = (found<<1 | 1) & uint(set)
+		if found&last != 0 {
+			return i - l.n + 1
+		}
+	}
+	return -1
+}
+
+// lookaheadOf returns the lookahead for n, nil if it would tell no more than
+// the first code unit.
+func (c *compiler) lookaheadOf(n *node, f Flags) *lookahead {
+	starts, _, never := c.starts(n, f, 8)
+	if never || len(starts) < 2 {
+		return nil
+	}
+	l := &lookahead{n: len(starts)}
+	for i, fi := range starts {
+		for ch := range l.set {
+			if fi.set[ch>>6]&(1<<(ch&63)) != 0 {
+				l.set[ch] |= 1 << i
+			}
+		}
+		if fi.high {
+			l.high |= 1 << i
+		}
+	}
+	return l
+}
+
+// starts returns what up to limit code units can be that a match of n at an
+// index > 0 starts with. all says that it has no more, and never that there
+// is no such match. (In unicode mode this is only for ASCII inputs, where no
+// character has two units.)
+func (c *compiler) starts(n *node, f Flags, limit int) (units []firstInfo, all, never bool) {
+	switch n.kind {
+	case nEmpty, nEOL, nWordB, nNotWordB, nLook:
+		return nil, true, false
+	case nBOL:
+		return nil, true, !f.Multiline
+	case nAny:
+		cl := newClass(c.charTest(n, f), false)
+		return []firstInfo{{set: cl.lo, high: true}}, true, false
+	case nChar, nSet:
+		if n.kind == nSet && len(n.set.strs) > 0 {
+			return nil, false, false
+		}
+		return []firstInfo{c.firstOf(n, f)}, true, false
+	case nGroup:
+		return c.starts(n.subs[0], f, limit)
+	case nMods:
+		return c.starts(n.subs[0], modFlags(n, f), limit)
+	case nSeq:
+		for _, s := range n.subs {
+			more, all, never := c.starts(s, f, limit-len(units))
+			if never {
+				return nil, false, true
+			}
+			units = append(units, more...)
+			if !all || len(units) >= limit {
+				return units, false, false
+			}
+		}
+		return units, true, false
+	case nAlt:
+		all, never = true, true
+		for _, s := range n.subs {
+			more, a, nv := c.starts(s, f, limit)
+			if nv {
+				continue
+			}
+			if never {
+				units, all, never = more, a, false
+				continue
+			}
+			all = all && a && len(more) == len(units)
+			units = units[:min(len(units), len(more))]
+			for i := range units {
+				units[i].union(more[i])
+			}
+		}
+		return units, all, never
+	case nRepeat:
+		if n.min == 0 {
+			return nil, n.max == 0, false
+		}
+		for range n.min {
+			more, all, never := c.starts(n.subs[0], f, limit-len(units))
+			if never {
+				return nil, false, true
+			}
+			units = append(units, more...)
+			if !all || len(units) >= limit {
+				return units, false, false
+			}
+			if len(more) == 0 {
+				break
+			}
+		}
+		return units, n.min == n.max, false
+	}
+	return nil, false, false
 }
 
 // NumGroups returns the number of capturing groups.
@@ -68,6 +202,14 @@ func Compile(pattern []uint16, flags string) (*Regexp, error) {
 		if !fi.any && !fi.null {
 			re.first, re.useFirst = fi, true
 			re.anchored = fi.set == [4]uint64{} && !fi.high
+			c.atStart = true
+			if re.begin = c.firstOf(n, f); re.begin.null {
+				re.begin.any = true
+			}
+			c.atStart = false
+			if !re.anchored {
+				re.ahead = c.lookaheadOf(n, f)
+			}
 		}
 		if !f.IgnoreCase {
 			var best []uint16
@@ -298,8 +440,8 @@ func (c *compiler) firstOf(n *node, f Flags) firstInfo {
 		if f.Multiline {
 			return firstInfo{null: true}
 		}
-		// only matches at index 0, which is always tried
-		return firstInfo{}
+		// only matches at index 0, which Regexp.begin is for
+		return firstInfo{null: c.atStart}
 	case nChar, nSet:
 		if n.kind == nSet && len(n.set.strs) > 0 {
 			return firstInfo{any: true}
@@ -421,7 +563,13 @@ func (m *Machine) Exec(re *Regexp, s string, u []uint16, start int, sticky bool,
 	m.setInput(re, s, u, check)
 	defer m.release()
 	n := m.n
-	if l := &re.required; len(l.u) > 0 && start <= n && !m.contains(l, start) {
+	if start == 0 && re.useFirst && !re.begin.any && !m.begins() {
+		if sticky || re.anchored {
+			return nil
+		}
+		start = 1
+	}
+	if l := &re.required; len(l.u) > 0 && start <= n && !sticky && !m.contains(l, start) {
 		return nil
 	}
 	for i := start; i <= n; {
@@ -446,6 +594,18 @@ func (m *Machine) Exec(re *Regexp, s string, u []uint16, start int, sticky bool,
 		}
 	}
 	return nil
+}
+
+// begins says whether a match may start at index 0.
+func (m *Machine) begins() bool {
+	if m.n == 0 {
+		return false
+	}
+	c := m.at(0)
+	if c >= 256 {
+		return m.re.begin.high
+	}
+	return m.re.begin.set[c>>6]&(1<<(c&63)) != 0
 }
 
 // candidate returns the next index >= i where a match may start, or -1.
@@ -486,6 +646,14 @@ func (m *Machine) candidate(i int) int {
 		return -1
 	}
 	set := &re.first.set
+	if l := re.ahead; l != nil {
+		if !m.wide {
+			return l.find(m.s, i)
+		}
+		if !re.unicode {
+			return l.findWide(m.u, i)
+		}
+	}
 	if !m.wide {
 		s := m.s
 		for ; i < n; i++ {
@@ -517,7 +685,21 @@ func (m *Machine) candidate(i int) int {
 // index from.
 func (m *Machine) contains(l *lit, from int) bool {
 	if !m.wide {
-		return l.ascii && strings.Contains(m.s[from:], l.s)
+		// (Matching goes on in the same input often, and the literal may be
+		// far away. The address may be that of another input by now, and l not
+		// there: then matching finds that out.)
+		s := uintptr(unsafe.Pointer(unsafe.StringData(m.s)))
+		if f := &m.found; f.l == l && f.s == s && f.n == m.n && f.at >= from {
+			return true
+		}
+		if !l.ascii {
+			return false
+		}
+		i := strings.Index(m.s[from:], l.s)
+		if i > 64 {
+			m.found.l, m.found.s, m.found.n, m.found.at = l, s, m.n, from+i
+		}
+		return i >= 0
 	}
 	u := m.u
 	c0 := l.u[0]

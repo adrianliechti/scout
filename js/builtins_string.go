@@ -469,6 +469,9 @@ func (r *Runtime) initString() {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
 		if sv.IsObject() {
+			if this.IsString() && r.fastRegExp(sv.obj()) != nil {
+				return strVal(r.regexpReplace(sv.obj(), this.str(), rv))
+			}
 			if m := r.getMethod(sv, symReplace); !m.IsUndefined() {
 				return r.call(m, sv, this, rv)
 			}
@@ -548,6 +551,11 @@ func (r *Runtime) initString() {
 		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			r.requireObjectCoercible(this)
 			rx := arg(args, 0)
+			if name == "match" && rx.IsObject() && this.IsString() {
+				if d := r.fastRegExp(rx.obj()); d != nil {
+					return r.matchFast(rx.obj(), d, this.str())
+				}
+			}
 			if rx.IsObject() {
 				if name == "matchAll" && isRegExp(r, rx) {
 					fl := r.get(rx.obj(), atomFlags, rx)

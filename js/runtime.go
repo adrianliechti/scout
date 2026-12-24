@@ -258,7 +258,8 @@ type realm struct {
 	// callback is a script function of the realm (SetCallbacksEnabled)
 	callbacksDisabled bool
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
-	legacyRE legacyRegExp
+	legacyRE       legacyRegExp
+	regexpLiterals [64]regexpLiteral
 	// moduleAliases maps (referrer, specifier) to loaded modules;
 	// moduleFetches holds in-flight fetches (api_module.go).
 	moduleAliases map[modKey]*moduleRecord
@@ -287,6 +288,7 @@ type realm struct {
 	promiseProto, promiseCtor                                        *Object
 	regexpProto, regexpCtor, dateProto                               *Object
 	regexpInstShape, regexpProtoShape, regexpCtorShape               *Shape
+	regexpResultShape                                                *Shape // of what exec returns
 	regexpProtoSlots, regexpCtorSlots                                []Value
 	mapProto, setProto, weakMapProto, weakSetProto                   *Object
 	weakRefProto, finRegProto                                        *Object

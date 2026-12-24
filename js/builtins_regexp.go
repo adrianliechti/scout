@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/regexp"
 )
@@ -251,15 +252,30 @@ func (r *Runtime) regexpCreate(p, f Value) *Object {
 	return r.regexpInitialize(r.regexpAlloc(r.regexpCtor), p, f)
 }
 
+// regexpLiteral is what newRegExpFromLiteral has made of a pattern of the
+// code before.
+type regexpLiteral struct {
+	pattern, flags *String
+	d              *regexpData
+}
+
 func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 	r.need(lazyRegExp)
-	o := r.newObjectProto(r.regexpProto, classRegExp)
-	r.addProp(o, atomLastIndex, Number(0), propWritable)
-	re := r.compileRegExp(pattern, flags.String())
-	d := newRegexpData(re, pattern, flags.String())
-	d.realm, d.legacy = r.realm, true
-	o.extend().internal = d
-	return o
+	l := &r.realm.regexpLiterals[uintptr(unsafe.Pointer(pattern))>>5%uintptr(len(realm{}.regexpLiterals))]
+	if l.pattern != pattern || l.flags != flags {
+		re := r.compileRegExp(pattern, flags.String())
+		d := newRegexpData(re, pattern, flags.String())
+		d.realm, d.legacy = r.realm, true
+		*l = regexpLiteral{pattern, flags, d}
+	}
+	o := &struct {
+		extObject
+		slots [1]Value
+	}{}
+	o.slots[0] = Number(0)
+	o.x.internal = l.d
+	o.Object = Object{shape: r.regexpInstShape, proto: r.regexpProto, class: classRegExp, flags: objExtensible, slots: o.slots[:], ext: &o.x}
+	return &o.Object
 }
 
 func (r *Runtime) thisRegExp(v Value, method string) (*Object, *regexpData) {
@@ -292,8 +308,12 @@ func (r *Runtime) initRegExp() {
 	})
 
 	r.regexpExecFn = r.defineFunc(proto, "exec", 1, func(r *Runtime, this Value, args []Value) Value {
-		o, _ := r.thisRegExp(this, "exec")
-		return r.regexpBuiltinExec(o, r.toString(arg(args, 0)))
+		o, d := r.thisRegExp(this, "exec")
+		s := r.toString(arg(args, 0))
+		if o.shape == r.regexpInstShape && o.slots[0].IsNumber() && o.internal() == d {
+			return r.fastMatch(o, d, s)
+		}
+		return r.regexpBuiltinExec(o, s)
 	})
 	r.defineFunc(proto, "test", 1, func(r *Runtime, this Value, args []Value) Value {
 		if !this.IsObject() {
@@ -397,23 +417,8 @@ func (r *Runtime) initRegExp() {
 		}
 		rx := this.obj()
 		s := r.toString(arg(args, 0))
-		if d := r.fastRegExp(rx); d != nil && d.global {
-			rx.slots[0] = Number(0)
-			var vals []Value
-			for {
-				caps := r.fastExec(rx, d, s)
-				if caps == nil {
-					break
-				}
-				vals = append(vals, strVal(r.substr(s, caps[0], caps[1])))
-				if caps[0] == caps[1] {
-					rx.slots[0] = Number(float64(advanceStringIndex(s, int64(caps[1]), d.fullUnicode)))
-				}
-			}
-			if len(vals) == 0 {
-				return Null
-			}
-			return objVal(r.newArrayFrom(vals))
+		if d := r.fastRegExp(rx); d != nil {
+			return r.matchFast(rx, d, s)
 		}
 		flags := r.toString(r.get(rx, atomFlags, this)).String()
 		if !strings.Contains(flags, "g") {
@@ -530,6 +535,7 @@ func (r *Runtime) initRegExp() {
 func (r *Runtime) snapshotRegExp() {
 	proto, ctor := r.regexpProto, r.regexpCtor
 	r.regexpInstShape = r.rootShape.withProp(atomLastIndex, propWritable)
+	r.regexpResultShape = r.rootShape.withProp(atomIndex, propDefault).withProp(atomInput, propDefault).withProp(atomGroups, propDefault)
 	r.regexpProtoShape = proto.shape
 	r.regexpProtoSlots = append([]Value(nil), proto.slots...)
 	r.regexpCtorShape = ctor.shape
@@ -556,15 +562,42 @@ func (r *Runtime) fastRegExp(rx *Object) *regexpData {
 }
 
 func sameSlots(a, b []Value) bool {
-	if len(a) != len(b) {
-		return false
+	bytes := func(v []Value) string {
+		return unsafe.String((*byte)(unsafe.Pointer(unsafe.SliceData(v))), len(v)*int(unsafe.Sizeof(Undefined)))
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	return bytes(a) == bytes(b) // (this is much faster than one by one)
+}
+
+// fastMatch is RegExpExec for fastRegExp objects.
+func (r *Runtime) fastMatch(rx *Object, d *regexpData, s *String) Value {
+	caps := r.fastExec(rx, d, s)
+	if caps == nil {
+		return Null
+	}
+	return objVal(r.matchResult(d, s, caps))
+}
+
+// matchFast is RegExp.prototype[@@match] for fastRegExp objects.
+func (r *Runtime) matchFast(rx *Object, d *regexpData, s *String) Value {
+	if !d.global {
+		return r.fastMatch(rx, d, s)
+	}
+	rx.slots[0] = Number(0)
+	var vals []Value
+	for {
+		caps := r.fastExec(rx, d, s)
+		if caps == nil {
+			break
+		}
+		vals = append(vals, strVal(r.substr(s, caps[0], caps[1])))
+		if caps[0] == caps[1] {
+			rx.slots[0] = Number(float64(advanceStringIndex(s, int64(caps[1]), d.fullUnicode)))
 		}
 	}
-	return true
+	if len(vals) == 0 {
+		return Null
+	}
+	return objVal(r.newArrayFrom(vals))
 }
 
 // fastExec is RegExpBuiltinExec for fastRegExp objects, returning the
@@ -686,7 +719,6 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 	li := r.toLength(r.get(rx, atomLastIndex, objVal(rx)))
 	global := strings.IndexByte(d.flags, 'g') >= 0
 	sticky := strings.IndexByte(d.flags, 'y') >= 0
-	hasIndices := strings.IndexByte(d.flags, 'd') >= 0
 	if !global && !sticky {
 		li = 0
 	}
@@ -707,16 +739,33 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 		r.setLastIndex(rx, int64(caps[1]))
 	}
 	r.legacyUpdate(d, s, caps)
+	return objVal(r.matchResult(d, s, caps))
+}
+
+// matchResult makes the array that exec returns for a match.
+func (r *Runtime) matchResult(d *regexpData, s *String, caps []int) *Object {
 	n := d.re.NumGroups()
-	vals := make([]Value, n+1)
-	for i := 0; i <= n; i++ {
+	o := &struct {
+		Object
+		slots [3]Value
+		vals  [2]Value
+	}{}
+	vals := o.vals[:]
+	if n >= len(vals) {
+		vals = make([]Value, n+1)
+	}
+	vals = vals[: n+1 : n+1]
+	for i := range vals {
 		if caps[2*i] >= 0 {
 			vals[i] = strVal(r.substr(s, caps[2*i], caps[2*i+1]))
 		}
 	}
-	a := r.newArrayFrom(vals)
-	r.createDataProperty(a, atomIndex, Number(float64(caps[0])))
-	r.createDataProperty(a, atomInput, strVal(s))
+	a := &o.Object
+	*a = Object{shape: r.regexpResultShape, proto: r.arrayProto, class: classArray, flags: objExtensible | objFastArray, arr: vals, slots: o.slots[:]}
+	o.slots[0], o.slots[1] = Number(float64(caps[0])), strVal(s)
+	if !d.re.HasNamedGroups() && !d.hasIndices {
+		return a
+	}
 	names := d.re.GroupNames()
 	groups := Undefined
 	if d.re.HasNamedGroups() {
@@ -735,8 +784,8 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 		}
 		groups = objVal(g)
 	}
-	r.createDataProperty(a, atomGroups, groups)
-	if hasIndices {
+	o.slots[2] = groups
+	if d.hasIndices {
 		ind := make([]Value, n+1)
 		var gi *Object
 		if d.re.HasNamedGroups() {
@@ -764,7 +813,7 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 		}
 		r.createDataProperty(a, r.atoms.internGo("indices"), objVal(ia))
 	}
-	return objVal(a)
+	return a
 }
 
 // regexpReplace implements §22.2.6.11 RegExp.prototype[@@replace].
