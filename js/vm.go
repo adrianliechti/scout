@@ -128,6 +128,15 @@ func (r *Runtime) foreign(p *Object) bool {
 // exec runs fr until it returns (suspended=false) or suspends at a
 // yield/await (suspended=true). Uncaught exceptions propagate as panics.
 func (r *Runtime) exec(fr *frame) (Value, bool) {
+	v, susp, exc := r.run(fr)
+	if exc != nil {
+		panic(exc)
+	}
+	return v, susp
+}
+
+// run is exec, but returns an uncaught exception.
+func (r *Runtime) run(fr *frame) (Value, bool, *Exception) {
 	ci := fr.inst
 	if ci.caches == nil {
 		ci.caches = make([]propCache, max(1, fr.code.ncache))
@@ -154,11 +163,11 @@ func (r *Runtime) exec(fr *frame) (Value, bool) {
 			if fr.pooled {
 				r.releaseFrame(fr)
 			}
-			return v, susp
+			return v, susp, nil
 		case exc == enterJIT: // fr goes on in compiled code
 		case !r.catch(base, exc):
 			r.truncFrames(base)
-			panic(exc)
+			return Undefined, false, exc
 		}
 	}
 }

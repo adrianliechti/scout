@@ -159,8 +159,11 @@ func (r *Runtime) orderBuiltins(g lazyGroup) {
 			sortByRank(o, e.rank)
 		}
 	}
-	if g == lazyRegExp {
-		r.snapshotRegExp() // the fast paths compare the sorted shapes
+	switch g { // the fast paths compare the sorted shapes
+	case -1:
+		r.snapshotPromise()
+	case lazyRegExp:
+		r.snapshotRegExp()
 	}
 }
 

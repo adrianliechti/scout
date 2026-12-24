@@ -221,13 +221,20 @@ func (r *Runtime) link(m *moduleRecord) {
 // the module is evaluated.
 func (r *Runtime) initModuleEnvironment(m *moduleRecord) {
 	fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-	fr := r.newFrame(fnObj, fnObj.closure(), Bool(true), nil, nil)
-	fr.module = m
+	r.runModuleCode(m, fnObj, Bool(true))
+}
+
+// runModuleCode calls the function of m's code.
+func (r *Runtime) runModuleCode(m *moduleRecord, fnObj *Object, this Value) Value {
 	if m.code.isAsync {
-		r.startCoroutine(fr)
-	} else {
-		r.exec(fr)
+		gs := r.newCoroutine(fnObj, fnObj.closure(), this, nil)
+		gs.fr.module = m
+		return r.startCoroutine(gs)
 	}
+	fr := r.newFrame(fnObj, fnObj.closure(), this, nil)
+	fr.module = m
+	v, _ := r.exec(fr)
+	return v
 }
 
 type resolveKey struct {
@@ -348,15 +355,7 @@ func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
 		}
 	}
 	run := func() Value {
-		fnObj := r.newClosure(m.code, newCodeInst(m.code), m.cells)
-		c := fnObj.closure()
-		fr := r.newFrame(fnObj, c, Undefined, nil, nil)
-		fr.module = m
-		if m.code.isAsync {
-			return r.startCoroutine(fr)
-		}
-		v, _ := r.exec(fr)
-		return v
+		return r.runModuleCode(m, r.newClosure(m.code, newCodeInst(m.code), m.cells), Undefined)
 	}
 	if len(pending) == 0 && !m.code.isAsync {
 		if exc := r.tryCall(func() { run() }); exc != nil {

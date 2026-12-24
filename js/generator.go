@@ -17,60 +17,92 @@ const (
 )
 
 type asyncGenRequest struct {
-	mode int
-	val  Value
-	cap  *promiseCapability
+	mode    int
+	val     Value
+	promise *Object
 }
 
 // genState is the state of a generator / async function activation.
 type genState struct {
 	fr    *frame
-	kind  int
-	state int
-	// async function result
-	cap *promiseCapability
+	kind  uint8
+	state uint8
+	// promise is the result of an async function
+	promise *Object
+	// await is what its awaits, and those of an async generator, wait with
+	await *promiseReaction
 	// async generator request queue
-	queue []*asyncGenRequest
+	queue []asyncGenRequest
+}
+
+// nextRequest takes the first request from the queue.
+func (gs *genState) nextRequest() asyncGenRequest {
+	req := gs.queue[0]
+	gs.queue[0] = asyncGenRequest{}
+	if len(gs.queue) == 1 {
+		gs.queue = gs.queue[:0]
+	} else {
+		gs.queue = gs.queue[1:]
+	}
+	return req
+}
+
+// newCoroutine makes the activation of a generator or async function.
+func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) *genState {
+	code := c.code
+	var gs *genState
+	if code.isAsync {
+		co := &struct {
+			gs    genState
+			fr    frame
+			await promiseReaction
+		}{}
+		gs = &co.gs
+		gs.fr, gs.await, gs.kind = &co.fr, &co.await, coAsyncFunc
+		co.await.awaiter = gs
+	} else {
+		co := &struct {
+			gs genState
+			fr frame
+		}{}
+		gs = &co.gs
+		gs.fr, gs.kind = &co.fr, coSyncGen
+	}
+	r.initFrame(gs.fr, f, c, this, args)
+	gs.fr.gen = gs
+	return gs
 }
 
 // startCoroutine is called when a generator or async function is invoked:
 // it runs the prologue and returns the generator object / promise.
-func (r *Runtime) startCoroutine(fr *frame) Value {
+func (r *Runtime) startCoroutine(gs *genState) Value {
+	fr := gs.fr
 	code := fr.code
-	switch {
-	case code.isGen:
-		gs := &genState{fr: fr, kind: coSyncGen}
-		if code.isAsync {
-			gs.kind = coAsyncGen
-		}
-		fr.gen = gs
-		// run parameter initialization up to OpInitialYield
-		r.exec(fr)
-		fr.args = nil
-		def := r.generatorProto
-		class := classGenerator
-		if code.isAsync {
-			def = r.asyncGeneratorProto
-			class = classAsyncGenerator
-		}
-		proto := def
-		if fr.fnObj != nil {
-			p := r.get(fr.fnObj, atomPrototype, objVal(fr.fnObj))
-			if p.IsObject() {
-				proto = p.obj()
-			}
-		}
-		o := r.newObjectProto(proto, class)
-		o.extend().internal = gs
-		gs.state = genSuspendedStart
-		return objVal(o)
-	default:
-		gs := &genState{fr: fr, kind: coAsyncFunc, cap: r.newNativeCapability(), state: genExecuting}
-		fr.gen = gs
+	if !code.isGen {
+		p := r.newPromiseObject(nil)
+		gs.promise, gs.state = p, genExecuting
 		r.runCoroutine(gs)
 		fr.args = nil
-		return gs.cap.promise
+		return objVal(p)
 	}
+	if code.isAsync {
+		gs.kind = coAsyncGen
+	}
+	// run parameter initialization up to OpInitialYield
+	r.exec(fr)
+	fr.args = nil
+	proto, class := r.generatorProto, classGenerator
+	if code.isAsync {
+		proto, class = r.asyncGeneratorProto, classAsyncGenerator
+	}
+	if fr.fnObj != nil {
+		p := r.get(fr.fnObj, atomPrototype, objVal(fr.fnObj))
+		if p.IsObject() {
+			proto = p.obj()
+		}
+	}
+	gs.state = genSuspendedStart
+	return objVal(newExtObject(Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}, objExt{internal: gs}))
 }
 
 // resumeFrame prepares fr for resumption with a value / mode.
@@ -96,9 +128,11 @@ func (r *Runtime) runCoroutine(gs *genState) {
 		r.realm = fr.clo.realm
 		defer func() { r.realm = prev }()
 	}
-	var v Value
-	var susp bool
-	exc := r.tryCall(func() { v, susp = r.exec(fr) })
+	if len(r.frames) >= r.maxDepth {
+		r.coroutineDone(gs, r.newRangeError("Maximum call stack size exceeded").val, true)
+		return
+	}
+	v, susp, exc := r.run(fr)
 	if exc != nil {
 		r.coroutineDone(gs, exc.val, true)
 		return
@@ -117,63 +151,67 @@ func (r *Runtime) runCoroutine(gs *genState) {
 
 // awaitValue implements Await (§27.7.5.3) for a suspended coroutine.
 func (r *Runtime) awaitValue(gs *genState, v Value) {
-	fr := gs.fr
-	var p *Object
-	if exc := r.tryCall(func() { p = r.promiseResolveIntrinsic(v) }); exc != nil {
-		r.resumeFrame(fr, resumeThrow, exc.val)
-		r.runCoroutine(gs)
+	gs.await.realm = r.realm
+	if !v.IsObject() {
+		// (a promise that is resolved with it would do just that)
+		r.enqueueReaction(gs.await, jobFulfilled, v)
 		return
 	}
-	r.performAwait(p, gs, func(val Value) Value {
-		r.resumeFrame(fr, resumeNext, val)
-		r.runCoroutine(gs)
-		return Undefined
-	}, func(reason Value) Value {
-		r.resumeFrame(fr, resumeThrow, reason)
-		r.runCoroutine(gs)
-		return Undefined
-	})
+	o := v.obj()
+	if promiseOf(o) != nil {
+		same := r.plainPromise(o)
+		if !same {
+			var ctor Value
+			if exc := r.tryCall(func() { ctor = r.get(o, atomConstructor, v) }); exc != nil {
+				r.resumeFrame(gs.fr, resumeThrow, exc.val)
+				r.runCoroutine(gs)
+				return
+			}
+			same = ctor.IsObject() && ctor.obj() == r.promiseCtor
+		}
+		if same {
+			r.addReaction(o, gs.await)
+			return
+		}
+	}
+	then, exc := r.getThen(v)
+	switch {
+	case exc != nil:
+		r.enqueueReaction(gs.await, jobRejected, exc.val)
+	case then.isCallable():
+		p := r.newPromiseObject(nil)
+		r.resolveThenable(p, v, then)
+		r.addReaction(p, gs.await)
+	default:
+		r.enqueueReaction(gs.await, jobFulfilled, v)
+	}
 }
 
 // resultPromise is the promise an async function settles, or that of the
 // request an async generator is serving; nil if none.
 func (gs *genState) resultPromise() *Object {
-	var p Value
-	switch gs.kind {
-	case coAsyncFunc:
-		if gs.cap != nil {
-			p = gs.cap.promise
-		}
-	case coAsyncGen:
-		if len(gs.queue) > 0 {
-			p = gs.queue[0].cap.promise
-		}
+	if gs.kind == coAsyncGen && len(gs.queue) > 0 {
+		return gs.queue[0].promise
 	}
-	if !p.IsObject() {
-		return nil
-	}
-	return p.obj()
+	return gs.promise
 }
 
 func (r *Runtime) coroutineDone(gs *genState, v Value, isThrow bool) {
-	switch gs.kind {
-	case coAsyncFunc:
-		gs.state = genCompleted
-		if isThrow {
-			gs.cap.doReject(r, v)
-		} else {
-			gs.cap.doResolve(r, v)
+	gs.state = genCompleted
+	p := gs.promise
+	if gs.kind == coAsyncGen {
+		*gs.fr = frame{code: gs.fr.code, fnObj: gs.fr.fnObj} // (for stack traces)
+		p = gs.nextRequest().promise
+		if !isThrow {
+			v = objVal(r.createIterResult(v, true))
 		}
-	case coAsyncGen:
-		gs.state = genCompleted
-		gs.fr = &frame{code: gs.fr.code, fnObj: gs.fr.fnObj}
-		req := gs.queue[0]
-		gs.queue = gs.queue[1:]
-		if isThrow {
-			req.cap.doReject(r, v)
-		} else {
-			req.cap.doResolve(r, objVal(r.createIterResult(v, true)))
-		}
+	}
+	if isThrow {
+		r.rejectPromise(p, v)
+	} else {
+		r.resolvePromise(p, v)
+	}
+	if gs.kind == coAsyncGen {
 		r.asyncGenResumeNext(gs)
 	}
 }
@@ -247,20 +285,20 @@ func (r *Runtime) generatorStep(gs *genState, mode int, v Value) (Value, stepKin
 // async generators (§27.6.3)
 
 func (r *Runtime) asyncGenEnqueue(this Value, mode int, v Value) Value {
-	cap := r.newNativeCapability()
+	p := r.newPromiseObject(nil)
 	var gs *genState
 	if this.IsObject() && this.obj().class == classAsyncGenerator {
 		gs, _ = this.obj().internal().(*genState)
 	}
 	if gs == nil {
-		cap.doReject(r, objVal(r.newError(errType, "not an AsyncGenerator")))
-		return cap.promise
+		r.rejectPromise(p, objVal(r.newError(errType, "not an AsyncGenerator")))
+		return objVal(p)
 	}
-	gs.queue = append(gs.queue, &asyncGenRequest{mode: mode, val: v, cap: cap})
+	gs.queue = append(gs.queue, asyncGenRequest{mode: mode, val: v, promise: p})
 	if gs.state != genExecuting && gs.state != genAwaitingReturn {
 		r.asyncGenResumeNext(gs)
 	}
-	return cap.promise
+	return objVal(p)
 }
 
 // asyncGenResumeNext drains the request queue while the generator is not
@@ -284,13 +322,13 @@ func (r *Runtime) asyncGenResumeNext(gs *genState) {
 					r.asyncGenAwaitReturn(gs, req)
 					return
 				}
-				gs.queue = gs.queue[1:]
-				req.cap.doReject(r, req.val)
+				gs.nextRequest()
+				r.rejectPromise(req.promise, req.val)
 				continue
 			}
 		} else if gs.state == genCompleted {
-			gs.queue = gs.queue[1:]
-			req.cap.doResolve(r, objVal(r.createIterResult(Undefined, true)))
+			gs.nextRequest()
+			r.resolvePromise(req.promise, objVal(r.createIterResult(Undefined, true)))
 			continue
 		}
 		// resume the generator body
@@ -302,25 +340,25 @@ func (r *Runtime) asyncGenResumeNext(gs *genState) {
 	}
 }
 
-func (r *Runtime) asyncGenAwaitReturn(gs *genState, req *asyncGenRequest) {
+func (r *Runtime) asyncGenAwaitReturn(gs *genState, req asyncGenRequest) {
 	var p *Object
 	if exc := r.tryCall(func() { p = r.promiseResolveIntrinsic(req.val) }); exc != nil {
 		gs.state = genCompleted
-		gs.queue = gs.queue[1:]
-		req.cap.doReject(r, exc.val)
+		gs.nextRequest()
+		r.rejectPromise(req.promise, exc.val)
 		r.asyncGenResumeNext(gs)
 		return
 	}
 	r.performPromiseThenNative(p, func(v Value) Value {
 		gs.state = genCompleted
-		gs.queue = gs.queue[1:]
-		req.cap.doResolve(r, objVal(r.createIterResult(v, true)))
+		gs.nextRequest()
+		r.resolvePromise(req.promise, objVal(r.createIterResult(v, true)))
 		r.asyncGenResumeNext(gs)
 		return Undefined
 	}, func(e Value) Value {
 		gs.state = genCompleted
-		gs.queue = gs.queue[1:]
-		req.cap.doReject(r, e)
+		gs.nextRequest()
+		r.rejectPromise(req.promise, e)
 		r.asyncGenResumeNext(gs)
 		return Undefined
 	})
@@ -329,9 +367,7 @@ func (r *Runtime) asyncGenAwaitReturn(gs *genState, req *asyncGenRequest) {
 // asyncGenYield handles a yield of an async generator (AsyncGeneratorYield).
 func (r *Runtime) asyncGenYield(gs *genState, v Value) {
 	gs.state = genSuspendedYield
-	req := gs.queue[0]
-	gs.queue = gs.queue[1:]
-	req.cap.doResolve(r, objVal(r.createIterResult(v, false)))
+	r.resolvePromise(gs.nextRequest().promise, objVal(r.createIterResult(v, false)))
 	r.asyncGenResumeNext(gs)
 }
 

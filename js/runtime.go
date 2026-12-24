@@ -196,7 +196,7 @@ type Runtime struct {
 	frames      []*frame
 	maxDepth    int
 	nativeDepth int
-	jobs        []job
+	jobs        jobQueue
 	inJobs      bool
 	interrupted atomic.Bool
 	canBlock    bool // [[CanBlock]]: Atomics.wait may block (SetCanBlock)
@@ -260,6 +260,7 @@ type realm struct {
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
 	legacyRE       legacyRegExp
 	regexpLiterals [64]regexpLiteral
+	promiseIntact  promiseIntact
 	// moduleAliases maps (referrer, specifier) to loaded modules;
 	// moduleFetches holds in-flight fetches (api_module.go).
 	moduleAliases map[modKey]*moduleRecord
@@ -591,35 +592,41 @@ func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteIn
 	if re == nil || len(sites) >= limit {
 		return sites
 	}
-	var p *Object
-	if re.awaiter != nil {
-		p = re.awaiter.resultPromise()
-	} else if re.cap != nil && re.cap.promise.IsObject() {
-		p = re.cap.promise.obj()
+	// what a reaction is for: the promise of the awaiting function, the
+	// combinator's, or the one that then returned
+	of := func(re *promiseReaction) *Object {
+		switch {
+		case re.awaiter != nil:
+			return re.awaiter.resultPromise()
+		case re.derived != nil:
+			return re.derived
+		case re.cap != nil && re.cap.promise.IsObject():
+			return re.cap.promise.obj()
+		}
+		return nil
 	}
+	p := of(re)
 	for steps := 0; p != nil && len(sites) < limit && steps < 1000; steps++ {
 		pd := promiseOf(p)
-		if pd == nil || pd.state != promisePending || len(pd.fulfill) != 1 {
+		if pd == nil || pd.state != promisePending || pd.reactions == nil || pd.reactions.next != nil {
 			break
 		}
-		next := pd.fulfill[0]
-		p = nil
-		switch {
-		case next.awaiter != nil:
+		next := pd.reactions
+		p = of(next)
+		if next.awaiter != nil {
 			fr := next.awaiter.fr
 			if fr == nil || fr.code == nil {
 				return sites
 			}
 			sites = append(sites, callSiteInfo{fn: fr.fnObj, code: fr.code, pc: fr.pc - 1, this: fr.this, async: true})
-			p = next.awaiter.resultPromise()
-		case next.handler.IsObject() && combElemOf(next.handler.obj()) != nil:
-			c := combElemOf(next.handler.obj())
-			sites = append(sites, callSiteInfo{native: true, async: true, combinator: c.name, index: c.index})
-			if c.cap != nil && c.cap.promise.IsObject() {
-				p = c.cap.promise.obj()
+		} else if h := next.onFulfilled; h.IsObject() {
+			if c := combElemOf(h.obj()); c != nil {
+				p = nil
+				sites = append(sites, callSiteInfo{native: true, async: true, combinator: c.name, index: c.index})
+				if c.cap != nil && c.cap.promise.IsObject() {
+					p = c.cap.promise.obj()
+				}
 			}
-		case next.cap != nil && next.cap.promise.IsObject():
-			p = next.cap.promise.obj() // a then() chain
 		}
 	}
 	return sites
@@ -1461,23 +1468,24 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 }
 
 // newFrame allocates a frame for a closure call.
-func (r *Runtime) newFrame(f *Object, c *closure, this Value, args []Value, newTarget *Object) *frame {
+func (r *Runtime) newFrame(f *Object, c *closure, this Value, args []Value) *frame {
+	fr := &frame{}
+	r.initFrame(fr, f, c, this, args)
+	return fr
+}
+
+// initFrame makes fr, which is zero, the frame of a call.
+func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args []Value) {
 	code := c.code
 	n := code.nlocals + code.maxStack
 	buf := make([]Value, n)
-	fr := &frame{fnObj: f, clo: c, code: code, inst: c.inst, buf: buf, regs: buf[:code.nlocals:code.nlocals], stack: buf[code.nlocals:], this: this, args: args}
+	fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
+	fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:]
+	fr.this, fr.args = this, args
 	if code.ncells > 0 {
 		fr.cells = make([]*Cell, code.ncells)
 	}
-	np := code.nparams
-	if np > len(args) {
-		np = len(args)
-	}
-	copy(fr.regs, args[:np])
-	if newTarget != nil {
-		fr.newTarget = objVal(newTarget)
-	}
-	return fr
+	copy(fr.regs, args[:min(code.nparams, len(args))])
 }
 
 // callClosure implements [[Call]] / [[Construct]] for bytecode functions.
@@ -1497,7 +1505,7 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 		}
 	}
 	if code.isGen || code.isAsync {
-		return r.startCoroutine(r.newFrame(f, c, this, args, newTarget))
+		return r.startCoroutine(r.newCoroutine(f, c, this, args))
 	}
 	v, _ := r.exec(r.newPooledFrame(f, c, this, args, newTarget))
 	return v
@@ -1565,15 +1573,51 @@ func (r *Runtime) releaseFrame(fr *frame) {
 // ---------------------------------------------------------------------------
 // jobs (microtasks)
 
-// enqueueJob adds a job to the microtask queue (HostEnqueuePromiseJob).
 // job is a microtask and the realm it runs in (HostEnqueuePromiseJob's
 // realm argument).
 type job struct {
+	kind  jobKind
 	fn    func()
+	re    *promiseReaction
+	arg   Value
 	realm *realm
 }
 
-// enqueueJob queues a job that runs in the current realm.
+type jobKind uint8
+
+const (
+	jobFunc      jobKind = iota // fn()
+	jobFulfilled                // reaction re, of a promise fulfilled with arg
+	jobRejected                 // reaction re, of a promise rejected with arg
+	jobFollow                   // the promise arg gets the reaction re
+)
+
+// jobQueue has the jobs in buf from head on.
+type jobQueue struct {
+	buf  []job
+	head int
+}
+
+func (q *jobQueue) len() int { return len(q.buf) - q.head }
+
+func (q *jobQueue) push(j job) {
+	if len(q.buf) == cap(q.buf) && q.head > len(q.buf)/2 {
+		n := copy(q.buf, q.buf[q.head:])
+		clear(q.buf[n:])
+		q.buf, q.head = q.buf[:n], 0
+	}
+	q.buf = append(q.buf, j)
+}
+
+func (q *jobQueue) pop() job {
+	j := q.buf[q.head]
+	q.buf[q.head] = job{}
+	if q.head++; q.head == len(q.buf) {
+		q.buf, q.head = q.buf[:0], 0
+	}
+	return j
+}
+
 // runtimeInbox holds work posted from other goroutines (Atomics.waitAsync
 // notifications and timeouts); the job loop moves it to the job queue.
 type runtimeInbox struct {
@@ -1584,7 +1628,7 @@ type runtimeInbox struct {
 // post queues fn as a job of realm re; safe from any goroutine.
 func (r *Runtime) post(re *realm, fn func()) {
 	r.inbox.mu.Lock()
-	r.inbox.fns = append(r.inbox.fns, job{fn, re})
+	r.inbox.fns = append(r.inbox.fns, job{fn: fn, realm: re})
 	r.inbox.mu.Unlock()
 }
 
@@ -1599,11 +1643,14 @@ func (r *Runtime) drainInbox() {
 	fns := r.inbox.fns
 	r.inbox.fns = nil
 	r.inbox.mu.Unlock()
-	r.jobs = append(r.jobs, fns...)
+	for _, j := range fns {
+		r.jobs.push(j)
+	}
 }
 
+// enqueueJob queues a job that runs in the current realm.
 func (r *Runtime) enqueueJob(fn func()) {
-	r.jobs = append(r.jobs, job{fn, r.realm})
+	r.jobs.push(job{fn: fn, realm: r.realm})
 }
 
 // enqueueJobIn queues a job that runs in realm re (nil: the current realm).
@@ -1611,7 +1658,7 @@ func (r *Runtime) enqueueJobIn(re *realm, fn func()) {
 	if re == nil {
 		re = r.realm
 	}
-	r.jobs = append(r.jobs, job{fn, re})
+	r.jobs.push(job{fn: fn, realm: re})
 }
 
 // objectRealm returns the realm an object was created in, as far as it can
@@ -1677,14 +1724,12 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 	defer func() { r.inJobs = false }()
 	r.runFinalizers()
 	r.drainInbox()
-	for len(r.jobs) > 0 || r.inboxPending() {
-		if len(r.jobs) == 0 {
+	for r.HasPendingJobs() {
+		if r.jobs.len() == 0 {
 			r.drainInbox()
 			continue
 		}
-		j := r.jobs[0]
-		r.jobs[0] = job{}
-		r.jobs = r.jobs[1:]
+		j := r.jobs.pop()
 		if j.realm != nil && j.realm.jobsDisabled {
 			continue // the realm's document is gone (SetJobsEnabled)
 		}
@@ -1692,8 +1737,17 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 		if j.realm != nil {
 			r.realm = j.realm
 		}
-		e := r.try(j.fn)
-		r.realm = prev
+		e := r.try(func() {
+			switch j.kind {
+			case jobFunc:
+				j.fn()
+			case jobFollow:
+				r.addReaction(j.arg.obj(), j.re)
+			default:
+				r.promiseReactionJob(j.re, j.kind, j.arg)
+			}
+		})
+		r.realm, r.curReaction = prev, nil
 		if e != nil {
 			if _, ok := e.(*InterruptedError); ok {
 				return e
@@ -1701,7 +1755,9 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 			report(e)
 		}
 	}
-	r.jobs = nil
+	if cap(r.jobs.buf) > 1024 {
+		r.jobs = jobQueue{}
+	}
 	r.keptAlive = nil
 	if len(r.frames) == 0 {
 		r.wipeStacks()
@@ -1740,7 +1796,7 @@ func (r *Runtime) wipeStacks() {
 
 // HasPendingJobs reports whether microtasks are queued (including
 // Atomics.waitAsync settlements posted from timers or other agents).
-func (r *Runtime) HasPendingJobs() bool { return len(r.jobs) > 0 || r.inboxPending() }
+func (r *Runtime) HasPendingJobs() bool { return r.jobs.len() > 0 || r.inboxPending() }
 
 // try runs fn, converting JavaScript exceptions and interrupts into errors.
 func (r *Runtime) try(fn func()) (err error) {
