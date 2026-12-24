@@ -455,11 +455,32 @@ func (b *builder) eachShape(o *value, xs []access, do func(x *access, o *value))
 		}, func() { from(i + 1) })
 	}
 	from(0)
+	b.join(ends)
+}
+
+// join has the code go on after ends, which are the ways to perform the
+// instruction at pc.
+func (b *builder) join(ends []edge) {
 	if len(ends) > 0 {
 		pc := b.pc
 		b.enter(b.merge(ends, pc+1))
 		b.pc = pc // (which is what comes next)
 	}
+}
+
+// fork performs the instruction at pc in one of two ways.
+func (b *builder) fork(cond *value, yes, no func()) {
+	var ends []edge
+	arm := func(do func()) func() {
+		return func() {
+			if do(); b.cur != nil {
+				ends = append(ends, b.edge())
+				b.cur = nil
+			}
+		}
+	}
+	b.branch(cond, arm(yes), arm(no))
+	b.join(ends)
 }
 
 // inherited returns the property that x says the prototype chain has.
@@ -798,6 +819,51 @@ func (b *builder) typedLoad(data, i *value, shift uint8, kind taKind) *value {
 	return b.load(x, data, i, shift, 0, at)
 }
 
+// extensible returns the object o, which is expected to be an array that can
+// have more elements, all of them in arr.
+func (b *builder) extensible(o *value) *value {
+	k := memKey2{place2{what: memArray, key: 1}, o.plain(), nil, int64(offObjFlags)}
+	if b.facts.mem[k] != nil {
+		return o
+	}
+	const has, not = objFastArray | objExtensible, objExotic | objLengthReadonly
+	o = b.memIs(o, offObjClass, 8, int64(classArray), place2{}, noteShape)
+	v := b.guard(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(has|not)<<32 | int64(has), at: k.place2}, noteShape)
+	b.remember(k, v)
+	b.remember(memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjFlags)}, v)
+	return v
+}
+
+// bare has the code go on only if what has the prototype p inherits no
+// elements.
+func (b *builder) bare(p *value) {
+	k := memKey2{place2{what: memBare}, p.plain(), nil, 0}
+	if b.facts.mem[k] == nil {
+		v := &value{op: oGuardBare, args: []*value{p}, rep: repPtr, at: k.place2, state: b.stateNow(), note: noteShape}
+		b.add(v)
+		b.remember(k, v)
+	}
+}
+
+// addElem adds v to the array o (see extensible), which has size elements,
+// and returns how many there are then.
+func (b *builder) addElem(o, size, v *value) *value {
+	b.add(&value{op: oRoom, args: []*value{o}})
+	b.kill(killKinds(memArray), func(k memKey2) bool { return k.off != int64(offObjArr) })
+	at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+	b.storeValue(at, size, 4, 0, place2{what: memItem}, v)
+	n := b.addInts(oAdd, size, b.int(1), size.lo+1, size.hi+1)
+	b.setLength(o, n)
+	return n
+}
+
+// setLength has the array o have n elements in arr.
+func (b *builder) setLength(o, n *value) {
+	b.add(&value{op: oStoreInt, cc: 1, args: []*value{o, n}, imm: int64(offObjArr + ptrSize), at: place2{what: memArray}})
+	b.kill(killKinds(memArray), func(k memKey2) bool { return k.off != int64(offObjArr+ptrSize) })
+	b.remember(memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjArr + ptrSize)}, n)
+}
+
 func (b *builder) putElem(in *instr) {
 	s := b.site()
 	if b.unseen() {
@@ -811,36 +877,67 @@ func (b *builder) putElem(in *instr) {
 		b.step(in)
 		return
 	}
-	elems := s.elems
 	define := in.c != 0
-	if define && elems == elemArray|elemBeyond {
-		elems = elemArray // (there is room for it: see $species)
-	}
-	switch elems {
+	adds := s.elems & (elemHole | elemNew)
+	switch s.elems &^ (elemHeld | adds) {
 	case elemArray:
 		o := b.object(of)
-		if o == nil {
+		if o == nil || s.notes&noteIndex != 0 && adds&elemNew != 0 {
 			break
 		}
-		if define {
-			const has = objFastArray | objExtensible
-			b.guard(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(has|objExotic)<<32 | int64(has)}, noteShape)
+		if s.notes&noteIndex != 0 {
+			adds |= elemHole
+		}
+		if define || adds != 0 {
+			o = b.extensible(o)
 		}
 		o = b.fastArray(o)
+		if !define && adds != 0 {
+			b.bare(b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto}))
+		}
 		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
-		i := b.index(key, size)
+		held := func(key *value) bool {
+			i := b.index(key, size)
+			if i == nil {
+				return false
+			}
+			at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+			if !define && adds == 0 && b.facts.mem[memKey2{place2{what: memItem}, at.plain(), i.plain(), 0}] == nil {
+				w := &value{op: oLoadWord, rep: repWord}
+				b.loadTo(w, at, i, 4, int64(offN), place2{what: memItem})
+				b.add(w)
+				b.guard(&value{op: oGuardNot, args: []*value{w}, imm: int64(kindEmpty)}, noteIndex)
+			}
+			done()
+			b.storeValue(at, i, 4, 0, place2{what: memItem}, v)
+			return true
+		}
+		if adds&elemNew == 0 {
+			if held(key) {
+				return
+			}
+			break
+		}
+		i := b.number(key, noteKind)
 		if i == nil {
 			break
 		}
-		at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
-		if !define && b.facts.mem[memKey2{place2{what: memItem}, at.plain(), i.plain(), 0}] == nil {
-			w := &value{op: oLoadWord, rep: repWord}
-			b.loadTo(w, at, i, 4, int64(offN), place2{what: memItem})
-			b.add(w)
-			b.guard(&value{op: oGuardNot, args: []*value{w}, imm: int64(kindEmpty)}, noteIndex)
+		i = b.toInt(i, false, noteIndex)
+		add := func() {
+			done()
+			b.addElem(o, size, v)
 		}
-		done()
-		b.storeValue(at, i, 4, 0, place2{what: memItem}, v)
+		if i.plain() == size.plain() {
+			add()
+			return
+		}
+		b.fork(b.cond(oLess, uint8(masm.EQ), i, size), add, func() {
+			if s.elems&(elemHeld|elemHole) == 0 {
+				b.giveUp(noteIndex)
+				return
+			}
+			held(i)
+		})
 		return
 	case elemTyped:
 		o := b.object(of)
@@ -1769,6 +1866,41 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 			return b.pure(v)
 		}
 		return b.pure(&value{op: opF, rep: repFloat, args: []*value{b.float(x), b.float(y)}})
+	case intrPush:
+		o := b.object(this)
+		if len(args) != 1 || o == nil || s.notes&noteShape != 0 || b.isFunction(fn, s) == nil {
+			return nil
+		}
+		o = b.extensible(o)
+		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
+		v := args[0]
+		n := b.addElem(o, size, v)
+		b.kill(killKinds(memBare), nil) // (it may be Array.prototype)
+		return n
+	case intrPop:
+		o := b.object(this)
+		if len(args) != 0 || o == nil || s.notes&(noteShape|noteIndex) != 0 || b.isFunction(fn, s) == nil {
+			return nil
+		}
+		o = b.extensible(o)
+		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
+		base := len(b.stack) - 2
+		b.fork(b.cond(oLess, uint8(masm.GT), size, b.int(0)), func() {
+			n := b.addInts(oAdd, size, b.int(-1), max(size.lo, 1)-1, size.hi-1)
+			at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+			v := b.loadValue(at, n, 4, 0, place2{what: memItem}, s.out)
+			if _, ok := v.kind(); !ok {
+				b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindEmpty)}, noteIndex)
+			}
+			b.storeValue(at, n, 4, 0, place2{what: memItem}, b.constant(Undefined))
+			b.setLength(o, n)
+			b.stack = b.stack[:base]
+			b.push(v)
+		}, func() {
+			b.stack = b.stack[:base]
+			b.push(b.constant(Undefined))
+		})
+		return b.stack[base]
 	case intrCharCodeAt:
 		p := b.ofKind(this, KindString)
 		x := number(0)

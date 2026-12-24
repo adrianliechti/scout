@@ -46,6 +46,30 @@ for (let i = 0; i < 300; i++) f(9); log(f(9), f(3), f(20));`,
 		"destructured": `
 function f(n) { let s = 0; for (const [k, v] of Object.entries({ a: n, b: 2, c: 3 })) s += v + k.length; const [x, , y = 5, ...z] = [n, 1, undefined, 8, 9]; return s + x + y + z.join(); }
 for (let i = 0; i < 300; i++) f(i); log(f(1), f('q'));`,
+		"adding elements": `
+function fill(n, x) { const a = []; for (let i = 0; i < n; i++) a.push(x); return a; }
+function next(n, x) { const a = []; for (let i = 0; i < n; i++) a[a.length] = i + x; return a; }
+function count(a, n, x) { for (let i = 0; i < n; i++) a[i] = x; return a; }
+function both(a, b, x) { let n = 0; for (let i = 0; i < 9; i++) { n += a.push(i); n += b.push(x); n += a.length * 100 + b.length; } return n; }
+const s = o => { try { return JSON.stringify(o()); } catch (e) { return e.name + ': ' + e.message; } };
+for (let i = 0; i < 300; i++) { fill(9, i); next(9, 1); count([], 9, i); count(new Array(5), 9, 's'); count([1, 2, 3], 9, i); both([], [], i); }
+log(s(() => fill(20, 'x')), s(() => next(20, 'y')), s(() => fill(3)), s(() => count([], 12, null)), s(() => count(new Array(12), 9, 1.5)), s(() => count([1, , 3], 5, 2)));
+{ const a = [1]; log(both(a, a, 'z'), s(() => a)); }
+log(s(() => count(Object.freeze([1, 2]), 9, 3)), s(() => count(Object.preventExtensions([1, 2]), 4, 3)), s(() => both(Object.freeze([1]), [], 1)), s(() => { const a = [1, 2]; Object.defineProperty(a, 'length', { writable: false }); both(a, [], 1); }));
+log(s(() => count({ 0: 1 }, 3, 2)), s(() => count('abc', 2, 2)), s(() => count(new Uint8Array(4), 6, 300)), s(() => both({ length: 5, push: [].push }, [], 2)), s(() => { class A extends Array {} const a = new A(); both(a, a, 1); return [a, a instanceof A, a.length]; }));
+log(s(() => (function () { return [both(arguments, [], 1), arguments.length]; })(1, 2)), s(() => (function () { count(arguments, 4, 'q'); return [arguments.length, arguments[3]]; })(1, 2)));
+Object.defineProperty(Array.prototype, 4, { set(v) { log('set', v); }, get() { return 'up'; }, configurable: true }); log(s(() => count([], 7, 'p')), s(() => count(new Array(6), 5, 'h')), s(() => count([1, 2, 3, 4, 5], 6, 'h'))); delete Array.prototype[4];
+log(s(() => count([], 7, 'p'))); Array.prototype.push('proto'); log(s(() => count(new Array(2), 1, 'h')), Array.prototype.length, [,][0], Array.prototype.pop(), [,][0]);
+{ const a = []; const p = Array.prototype.push; Array.prototype.push = function (x) { this[this.length] = x + 1; return -1; }; log(both(a, [], 1), s(() => a)); Array.prototype.push = p; log(s(() => fill(4, 4))); }`,
+		"taking elements": `
+function drain(a) { let s = '', x; while (a.length > 0) { x = a.pop(); s += x + ','; } return s + a.length; }
+function until(a) { let n = 0, x; while ((x = a.pop()) !== undefined) n += x; return n + ':' + a.length; }
+function stack(n) { const a = []; let s = 0; for (let i = 0; i < n; i++) { a.push(i, 1); a.push(i * 2); s += a.pop(); if (i % 3 == 0) s += a.pop(); if (i > 40) a.length = 0; } return s + '/' + a.length; }
+const objects = n => { const a = []; for (let i = 0; i < n; i++) a.push({ i }); let s = 0; while (a.length) { const o = a.pop(); s += o.i; if (o.i % 5 == 4 && o.i > 3) a.push({ i: 1 }); } return s; };
+for (let i = 0; i < 300; i++) { drain([1, 2, 3, i]); until([1, 2, 3]); stack(20); objects(12); }
+log(drain([1, 'a', null, 2.5]), drain([1, , 3]), drain([undefined]), until([5]), until([]), until([1, 'x', 2]), until([1, , 2]), stack(60), objects(30));
+log((() => { try { return drain(Object.freeze([1])); } catch (e) { return e.message; } })(), drain({ length: 2, 1: 'b', pop: [].pop }), (function () { return until(arguments); }).call.length, until({ pop() { return this.x--  || undefined; }, x: 4 }));
+Array.prototype[1] = 'up'; log(drain([1, , 3]), drain([5, 6])); delete Array.prototype[1]; class A extends Array { pop() { return super.pop() + 1; } } log(drain(A.of(1, 2, 3)));`,
 		"in an object": `
 function f(o) { let s = ''; for (const k in o) s += k + o[k]; return s; }
 for (let i = 0; i < 300; i++) f({ a: 1, b: 2 }); log(f({ x: 1, y: 2, z: 3 }), f([7, 8]), f('ab'), f(null), f(Object.create({ up: 1 }, { no: { value: 1 } })));`,

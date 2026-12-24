@@ -590,6 +590,33 @@ func (p *programmer) typed() string {
 	return p.pick("i8", "u8", "c8", "i16", "u16", "i32", "u32", "f32", "f64", "f16", "t8", "gone")
 }
 
+// callback is a call of an array function that calls another.
+func (p *programmer) callback(n int) string {
+	of := p.pick("row", "g2", "row.slice(0, 20)", "[1, 2, 3]", "[1.5, , "+p.expr(0)+"]", "[]", "new Array(5)", "'ab'.split('')")
+	vars := p.vars
+	x, y := p.name(), p.name()
+	p.vars = append(append([]string(nil), vars...), x)
+	defer func() { p.vars = vars }()
+	budget := "if (--budget < 0) return 1; "
+	body := p.expr(n)
+	if p.IntN(4) == 0 {
+		body = "(" + p.pick("row", "g2") + p.pick(".length = 2", ".length", "[1] = 3") + ", " + body + ")"
+	}
+	switch p.IntN(6) {
+	case 0:
+		return of + p.pick(".map", ".filter", ".flatMap") + "((" + x + ", " + y + ") => { " + budget + "return calm(" + body + "); })" + p.pick(".length", "[1]", "[0]")
+	case 1:
+		return of + p.pick(".some", ".every", ".find", ".findIndex", ".findLast", ".findLastIndex") + "((" + x + ", " + y + ") => { " + budget + "return " + body + "; })"
+	case 2:
+		return of + p.pick(".reduce", ".reduceRight") + "((" + x + ", " + y + ") => { " + budget + "return calm(" + body + "); }" + p.pick(", 0", ", 's'", ", "+p.pick(vars...), "") + ")"
+	case 3:
+		return "(" + of + ".forEach(function (" + x + ") { " + budget + p.pick(vars...) + " = calm(" + body + "); }, 1), " + p.pick(vars...) + ")"
+	case 4:
+		return "[3, 0.5, " + p.expr(0) + ", 7, 1].sort((" + x + ", " + y + ") => { " + budget + "return " + p.pick(x+" - "+y, x+" < "+y+" ? 1 : -1", body) + "; })" + p.pick("[0]", "[4]")
+	}
+	return p.pick("typeof ", "") + of + ".map(" + p.pick("Number", "String", "who", "loose", "Boolean", "parseInt", "Math.abs") + ")" + p.pick(".length", "[1]", "[0]")
+}
+
 func (p *programmer) binary(x, y string) string {
 	return "(" + x + " " + p.pick("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "<", ">", "<=", ">=", "==", "!=", "===", "!==", "&&", "||", "??", ",", "+", "-", "*", "<", "===") + " " + y + ")"
 }
@@ -609,6 +636,10 @@ func (p *programmer) expr(n int) string {
 		return p.pick("0", "1", "-1", "2", "7", "0.5", "-0", "1e10", "4294967296", "2147483647", "NaN", "Infinity", "'s'", "'10'", "''", "true", "false", "null", "undefined", "l1", "g3", "g2", "10n")
 	}
 	switch p.IntN(35) {
+	case 24, 25:
+		return p.callback(n - 1)
+	case 26:
+		return p.pick("row.push(calm("+p.expr(n-1)+"))", "row.pop()", "g2.pop()", "list.pop()", "(row.length < 40 ? row.push("+p.pick(p.vars...)+") : row.length = 1)", "[1, 2].push("+p.expr(n-1)+")")
 	case 28:
 		return "(row[(" + p.expr(n-1) + ") & " + p.pick("3", "7", "15", "row.length") + "]" + p.pick("", "", " = calm("+p.expr(n-1)+")") + ")"
 	case 29:

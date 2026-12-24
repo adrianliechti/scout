@@ -211,9 +211,12 @@ const (
 	elemArray elemSet = 1 << iota
 	elemTyped         // of one kind of typed arrays
 	elemString
-	elemBeyond // there was none, or it was added
-	elemNew    // it was added at the end
+	elemBeyond // there was none
 	elemOdd    // something else
+	// and of those that are stored to an array:
+	elemHeld // it was there already
+	elemHole // there was none in its place
+	elemNew  // it was added at the end
 )
 
 const (
@@ -419,11 +422,18 @@ func (s *feedback) watchElem(of, key Value, put bool) {
 			}
 		case o.flags&objFastArray != 0 && !o.isExotic():
 			s.elems |= elemArray
-			if i >= len(o.arr) || o.arr[i].isEmpty() {
+			switch in := i < len(o.arr) && !o.arr[i].isEmpty(); {
+			case !put && !in:
 				s.elems |= elemBeyond
-				if put && i == len(o.arr) {
-					s.elems |= elemNew
-				}
+			case !put:
+			case in:
+				s.elems |= elemHeld
+			case i < len(o.arr):
+				s.elems |= elemHole
+			case i == len(o.arr):
+				s.elems |= elemNew
+			default:
+				s.elems |= elemOdd
 			}
 		default:
 			s.elems |= elemOdd

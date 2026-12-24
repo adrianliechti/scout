@@ -113,6 +113,7 @@ const (
 	exitMachine         // finishMachine is to do the rest of the call at frame.pc
 	exitGaveUp          // optimized code gave up; exit is the optRecord
 	exitPoll            // it used up its fuel, likewise
+	exitRoom            // an array is to have room for another element, likewise
 	exitGrow            // it needs more room in the frame, for loop Values, and begins at exit
 	exitReturned        // a function returned ret to a frame that has jitStubs.returned
 	exitGuess           // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's

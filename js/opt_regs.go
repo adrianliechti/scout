@@ -141,7 +141,7 @@ type mop struct {
 	out  regID
 	args []regID
 	exit *optExit
-	live []regVal // of oPoll: what it keeps
+	live []regVal // of what helps: what it keeps
 	move []move
 }
 
@@ -745,7 +745,7 @@ func (a *allocator) block(b *block) {
 		if v.state != nil {
 			m.exit = a.exitOf(v)
 		}
-		if v.op == oPoll {
+		if v.op.helps() {
 			for r, x := range a.regs {
 				if x != nil && x.regs.last >= a.pos {
 					m.live = append(m.live, regVal{x, regID(r)})

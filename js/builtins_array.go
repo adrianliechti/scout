@@ -505,9 +505,7 @@ func (r *Runtime) initArray() {
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
-			if cap(o.arr) == 0 && len(args) < 4 {
-				o.arr = make([]Value, 0, 4) // rather than 1, 2 and 4
-			}
+			o.makeRoom(len(args))
 			o.arr = append(o.arr, args...)
 			return Number(float64(len(o.arr)))
 		}
@@ -797,6 +795,14 @@ func (r *Runtime) initArray() {
 // movable reports whether the elements of o may be moved as a block: it is
 // a fast array that nothing keeps from changing, and its holes show no
 // element of a prototype.
+// makeRoom has the array o have room for n more elements.
+func (o *Object) makeRoom(n int) {
+	if cap(o.arr) == 0 && n < 4 {
+		n = 4 // rather than 1, 2 and 4
+	}
+	o.arr = slices.Grow(o.arr, n)
+}
+
 func movable(o *Object) bool {
 	if o.flags&objFastArray == 0 || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
 		return false

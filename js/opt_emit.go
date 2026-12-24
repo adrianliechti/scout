@@ -122,8 +122,8 @@ func (a *allocator) constOf(v *value) int32 {
 type optRecord struct {
 	ptrs   uint32 // as in optExit
 	reason int32
-	id     int32 // the exit, or pc of a loop that is polled
-	next   int32 // where the code goes on after exitPoll, relative to this field
+	id     int32 // the exit, pc of a loop that is polled, or register with an array
+	next   int32 // where the code goes on after exitPoll or exitRoom, relative to this field
 }
 
 // optEmitter emits the code of a graph with registers.
@@ -951,6 +951,21 @@ func (e *optEmitter) run(m *mop) {
 	case oStringItem:
 		e.stringItem(m, out)
 
+	case oRoom:
+		out, back := a.NewLabel(), a.NewLabel()
+		a.Ld64(jT0, arg(0), offObjArr+ptrSize)
+		a.Br64Mem(masm.GE, jT0, arg(0), offObjArr+2*ptrSize, out)
+		a.Bind(back)
+		e.help(m, 1<<m.args[0], exitRoom, int32(m.args[0]), out, back)
+	case oGuardBare:
+		// the stub changes T2 and T3
+		a.MovFR(jF0, jT2)
+		a.MovFR(jF1, jT3)
+		a.Mov(jT0, arg(0))
+		a.CallAbs(jitStubs.bare)
+		a.MovRF(jT2, jF0)
+		a.MovRF(jT3, jF1)
+		a.Br64Imm(masm.EQ, jT0, 0, e.exit(m))
 	case oPoll:
 		e.poll(m)
 	case oCall:
@@ -1314,16 +1329,22 @@ func (e *optEmitter) poll(m *mop) {
 	out, back := a.NewLabel(), a.NewLabel()
 	a.DecMem32(jState, offJitFuel, out)
 	a.Bind(back)
+	e.help(m, 0, exitPoll, m.v.fr.outer(m.v.pc), out, back)
+}
+
+// help has Go do something at out, and then goes on at back with the registers
+// as they were. Those of ptrs have addresses that it needs.
+func (e *optEmitter) help(m *mop, ptrs uint32, reason, id int32, out, back masm.Label) {
+	a := e.a
 	e.outOfLine(func() {
 		a.Bind(out)
-		var ptrs uint32
 		for _, x := range m.live {
 			if x.v.rep == repPtr && !x.v.op.isConst() {
 				ptrs |= 1 << x.r
 			}
 		}
 		again := a.NewLabel()
-		e.leave(ptrs, exitPoll, m.v.fr.outer(m.v.pc), again)
+		e.leave(ptrs, reason, id, again)
 		a.Bind(again)
 		for _, x := range m.live {
 			if x.v.rep == repFloat {

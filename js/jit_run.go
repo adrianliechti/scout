@@ -188,6 +188,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			}
 			r.installOptimized()
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitRoom:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			(*Object)(r.optim.ptrs[rec.id]).makeRoom(1)
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitGaveUp:
 			r.gaveUp(fr, *(**optRecord)(unsafe.Pointer(&j.exit)))
 			interpret = true
