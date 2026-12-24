@@ -723,7 +723,7 @@ func (c *jitCompiler) listFree(to masm.Label) {
 	a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, to)
 	a.Clear(jT0, offIterOwn, int(unsafe.Sizeof(mapCursor{})/8))
 	a.St64Imm(jT0, offIterList, 0)
-	a.St64Imm(jT0, offIterKind, 0)
+	a.Clear(jT0, offIterKind, int(unsafe.Sizeof(iterEntries{})/8))
 	a.Ld64(jT1, jState, offSpareIter)
 	a.St64(jT0, offIterSpare, jT1)
 	a.St64(jState, offSpareIter, jT0)

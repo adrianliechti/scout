@@ -19,13 +19,18 @@ type iterRecord struct {
 	// scripts have not changed how these are iterated, and kind says what of
 	// each entry the loop gets. For a pair of key and value that nobody will
 	// see (reuse), it is the same array each time.
-	list  *mapCursor
+	list *mapCursor
+	iterEntries
+	own mapCursor
+
+	spare *iterRecord // see Runtime.spareIter
+}
+
+// iterEntries is the part of an iterRecord that says what the loop gets.
+type iterEntries struct {
 	kind  int
 	reuse bool
 	pair  Value
-	own   mapCursor
-
-	spare *iterRecord // see Runtime.spareIter
 }
 
 // newIterRecord returns a record for a loop, perhaps that of one before.
@@ -40,11 +45,8 @@ func (r *Runtime) newIterRecord() *iterRecord {
 
 // freeIterRecord is for when the loop that has the record alone is over.
 func (r *Runtime) freeIterRecord(it *iterRecord) {
-	pair := it.pair
-	if pair.IsObject() {
-		clear(pair.obj().arr)
-	}
-	*it = iterRecord{pair: pair, spare: r.spareIter}
+	// (also without the pair: that belongs to a page, which may go away)
+	*it = iterRecord{spare: r.spareIter}
 	r.spareIter = it
 }
 

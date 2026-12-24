@@ -142,7 +142,9 @@ const (
 	offIterArr   = int32(unsafe.Offsetof(iterRecord{}.arr))
 	offIterIndex = int32(unsafe.Offsetof(iterRecord{}.index))
 	offIterList  = int32(unsafe.Offsetof(iterRecord{}.list))
-	offIterKind  = int32(unsafe.Offsetof(iterRecord{}.kind))
+	offIterKind  = int32(unsafe.Offsetof(iterRecord{}.iterEntries) + unsafe.Offsetof(iterEntries{}.kind))
+	offIterReuse = int32(unsafe.Offsetof(iterRecord{}.iterEntries) + unsafe.Offsetof(iterEntries{}.reuse))
+	offIterPair  = int32(unsafe.Offsetof(iterRecord{}.iterEntries) + unsafe.Offsetof(iterEntries{}.pair))
 	offIterOwn   = int32(unsafe.Offsetof(iterRecord{}.own))
 
 	offIterSpare = int32(unsafe.Offsetof(iterRecord{}.spare))

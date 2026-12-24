@@ -1980,6 +1980,9 @@ func (b *builder) entries(it, list *value, on func(part func(i int, hint kindSet
 			b.storeRaw(oStoreInt, it, int64(offIterOwn+offCursorAt), at(6), b.int(0))
 			b.storeRaw(oStorePtr, it, int64(offIterList), at(4), b.null())
 			b.storeRaw(oStoreInt, it, int64(offIterKind), at(5), b.int(0))
+			b.storeRaw(oStoreInt, it, int64(offIterReuse), at(10), b.int(0)) // (all of the word)
+			b.storeRaw(oStorePtr, it, int64(offIterPair+offP), at(11), b.null())
+			b.storeRaw(oStoreInt, it, int64(offIterPair+offN), at(12), b.int(0))
 			b.spare(it)
 		}
 		over()
