@@ -24,14 +24,17 @@ type iterRecord struct {
 	reuse bool
 	pair  Value
 	own   mapCursor
+
+	spare *iterRecord // see Runtime.spareIter
 }
 
 // newIterRecord returns a record for a loop, perhaps that of one before.
 func (r *Runtime) newIterRecord() *iterRecord {
 	it := r.spareIter
-	if r.spareIter = nil; it == nil {
-		it = &iterRecord{}
+	if it == nil {
+		return &iterRecord{}
 	}
+	r.spareIter, it.spare = it.spare, nil
 	return it
 }
 
@@ -41,7 +44,7 @@ func (r *Runtime) freeIterRecord(it *iterRecord) {
 	if pair.IsObject() {
 		clear(pair.obj().arr)
 	}
-	*it = iterRecord{pair: pair}
+	*it = iterRecord{pair: pair, spare: r.spareIter}
 	r.spareIter = it
 }
 
@@ -51,66 +54,69 @@ func (r *Runtime) listIteration(o *Object) *iterRecord {
 	if o.shape != r.rootShape || o.isExotic() {
 		return nil
 	}
-	var proto *Object // of the iterators
-	kind := iterKindValues
-	switch o.class {
-	case classMap:
-		if o.proto != r.mapProto || !r.hasMethod(o.proto, symIterator, r.mapEntries) {
-			return nil
-		}
-		proto, kind = r.mapIteratorProto, iterKindEntries
-	case classSet:
-		if o.proto != r.setProto || !r.hasMethod(o.proto, symIterator, r.setValues) {
-			return nil
-		}
-		proto = r.setIteratorProto
-	case classIterator:
-		if proto = o.proto; proto == nil || proto != r.mapIteratorProto && proto != r.setIteratorProto || proto.proto != r.iteratorProto ||
+	switch {
+	case o.class == classMap && o.proto == r.mapProto && r.plainMaps():
+		return r.listRecord(o.internal().(*orderedMap), iterKindEntries)
+	case o.class == classSet && o.proto == r.setProto && r.plainSets():
+		return r.listRecord(o.internal().(*orderedMap), iterKindValues)
+	case o.class == classIterator:
+		proto, next := o.proto, r.mapIterNextFn
+		if proto == nil || proto != r.mapIteratorProto && proto != r.setIteratorProto || proto.proto != r.iteratorProto ||
 			proto.shape.find(symIterator) >= 0 || !r.hasMethod(r.iteratorProto, symIterator, r.iteratorSelf) {
 			return nil
 		}
-	default:
-		return nil
-	}
-	next := r.mapIterNextFn
-	if proto == r.setIteratorProto {
-		next = r.setIterNextFn
-	}
-	if !r.hasMethod(proto, atomNext, next) {
-		return nil
-	}
-	switch l := o.internal().(type) {
-	case *orderedMap:
-		it := r.newIterRecord()
-		it.own, it.kind = l.cursor(), kind
-		it.list = &it.own
-		return it
-	case *mapIterState:
-		it := r.newIterRecord()
-		it.list, it.kind, it.iter = &l.c, l.kind, o
-		return it
+		if proto == r.setIteratorProto {
+			next = r.setIterNextFn
+		}
+		if l, ok := o.internal().(*mapIterState); ok && r.hasMethod(proto, atomNext, next) {
+			it := r.newIterRecord()
+			it.list, it.kind, it.iter = &l.c, l.kind, o
+			return it
+		}
 	}
 	return nil
 }
 
-// hasMethod says that the property key of o is the function f.
+// listRecord returns a record for a loop over the entries of m.
+func (r *Runtime) listRecord(m *orderedMap, kind int) *iterRecord {
+	it := r.newIterRecord()
+	it.own, it.kind = m.cursor(), kind
+	it.list = &it.own
+	return it
+}
+
 func (r *Runtime) hasMethod(o *Object, key Atom, f *Object) bool {
 	i := o.shape.find(key)
 	return i >= 0 && o.slots[i].IsObject() && o.slots[i].obj() == f
 }
 
-// plainArrays says that plain arrays are iterated as they are by default.
+// plainArrays says that plain arrays are iterated as they are by default, and
+// plainMaps and plainSets that maps and sets are.
 func (r *Runtime) plainArrays() bool {
-	p, ap, ip := &r.plain, r.arrayProto, r.arrayIteratorProto
-	if p.array == ap.shape && p.iter == ip.shape {
-		return ap.slots[p.values].p == unsafe.Pointer(r.arrayProtoValues) && ip.slots[p.next].p == unsafe.Pointer(r.arrayIterNext)
+	return r.plainly(plainArray, r.arrayProto, r.arrayIteratorProto, r.arrayProtoValues, r.arrayIterNext)
+}
+
+func (r *Runtime) plainMaps() bool {
+	return r.plainly(plainMap, r.mapProto, r.mapIteratorProto, r.mapEntries, r.mapIterNextFn)
+}
+
+func (r *Runtime) plainSets() bool {
+	return r.plainly(plainSet, r.setProto, r.setIteratorProto, r.setValues, r.setIterNextFn)
+}
+
+// plainly says that proto has the function values, and the prototype iter of
+// its iterators next, for the iteration that r.plain[i] is for.
+func (r *Runtime) plainly(i int, proto, iter, values, next *Object) bool {
+	p := &r.plain[i]
+	if p.proto == proto.shape && p.iter == iter.shape {
+		return proto.slots[p.values].p == unsafe.Pointer(values) && iter.slots[p.next].p == unsafe.Pointer(next)
 	}
-	if !r.hasMethod(ap, symIterator, r.arrayProtoValues) || !r.hasMethod(ip, atomNext, r.arrayIterNext) {
+	if !r.hasMethod(proto, symIterator, values) || !r.hasMethod(iter, atomNext, next) {
 		return false
 	}
-	if ap.shape.cacheable() && ip.shape.cacheable() {
-		ap.shape.ownCached, ip.shape.ownCached = true, true
-		*p = plainArrays{ap.shape, ip.shape, ap.shape.find(symIterator), ip.shape.find(atomNext)}
+	if proto.shape.cacheable() && iter.shape.cacheable() {
+		proto.shape.ownCached, iter.shape.ownCached = true, true
+		*p = plainIteration{proto.shape, iter.shape, proto.shape.find(symIterator), iter.shape.find(atomNext)}
 	}
 	return true
 }

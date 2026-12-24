@@ -505,7 +505,7 @@ func (in *codeInfo) findLive(fc *funcCode) {
 				next[op.a/64] &^= 1 << (op.a % 64)
 			case OpGetLoc, OpGetLocChk, OpPutLocChk:
 				set(op.a)
-			case OpForInNext, OpIterNext, OpIterNextR, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpAsyncIterClose,
+			case OpForInNext, OpIterNext, OpListNext, OpIterNextR, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpAsyncIterClose,
 				OpYieldStar, OpRet, OpDispose, OpDisposeAsync, OpCreateDisposeStack:
 				set(op.a)
 				if op.op == OpRet {

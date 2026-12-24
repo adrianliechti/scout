@@ -83,6 +83,7 @@ const (
 	oStoreInt // 64 bits
 	oStorePtr
 	oEndTry
+	oScratch // args[0] to jitState.scratch
 	oAddSlot // the object args[0] gets the property args[1:], in slot aux, and the shape imm
 	oHome    // a Value to its place in the frame, imm
 
@@ -150,6 +151,10 @@ const (
 	oStringItem // the UTF-16 unit args[1] of the string args[0] (or give up)
 
 	oRoom   // the array args[0] has room for one more element
+	oList   // the entry that the iterRecord args[0], which has a list, is at, or nil
+	oFind   // the entry of the orderedMap args[0] for the key in jitState.scratch, or mapNone; args[1] is its address, if it has one
+	oDelete // whether args[0] had that key, which it has no more
+	oPut    // args[0] has the value there for that key, or if cc the key; args[1:] are their addresses
 	oTry    // a try block begins, whose handler is at imm, with aux operands
 	oPoll   // at the end of a loop
 	oCall   // the call at pc; imm: the place of its this
@@ -164,12 +169,12 @@ const (
 
 var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const", "pair", "phi", "base", "frame", "state",
 	"loadptr", "loadword", "loadnum", "loadobj", "loadint", "load8", "load8s", "load16", "load16s", "load32", "load32s", "loadf32", "loadf64",
-	"store", "store8", "store16", "store32", "storef32", "storef64", "storeint", "storeptr", "endtry", "addslot", "home",
+	"store", "store8", "store16", "store32", "storef32", "storef64", "storeint", "storeptr", "endtry", "scratch", "addslot", "home",
 	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardroom", "guardindex", "guardrange", "guardplain", "guardbare", "guardbool", "giveup",
 	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
-	"room", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
+	"room", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
 
 // returnsArg says that the result is the first argument.
 func (op oop) returnsArg() bool { return op >= oGuardKind && op <= oGuardBare }
@@ -185,7 +190,7 @@ func (op oop) leaves() bool { return op == oCall || op == oStep }
 
 // helps says that Go may do something meanwhile, after which all registers
 // are as they were.
-func (op oop) helps() bool { return op == oRoom || op == oTry || op == oPoll }
+func (op oop) helps() bool { return op >= oRoom && op <= oPoll }
 
 // Integers are exact up to maxSafe, as float64s are.
 const maxSafe = 1 << 53
@@ -297,6 +302,7 @@ const (
 	memLex   // a global one
 	memOwn   // the cells of the frame
 	memIter  // of an iteration; key: which
+	memMap   // of the entries of a map or set; key: which
 	memFrame // its variables and operands, which other code leaves results in
 )
 

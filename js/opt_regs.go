@@ -674,7 +674,7 @@ func fixedReg(x *value) regID {
 // its operands for the last time.
 func (v *value) early() bool {
 	switch v.op {
-	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox:
+	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox, oList:
 		return true
 	case oMul:
 		return v.cc != 0

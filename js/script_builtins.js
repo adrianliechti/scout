@@ -10,7 +10,8 @@
 //	$call(f, t, ...a)  Call(f, t, a)
 //	$define(o, k, v)   CreateDataPropertyOrThrow(o, k, v)
 //
-// and those of builtinHelpers. Functions whose own name begins with $ are for
+// and those of builtinHelpers. A loop with for (const [k, v] of ...) goes through
+// what $map or $set returns. Functions whose own name begins with $ are for
 // builtins in Go (callJS).
 "use strict";
 ({
@@ -29,6 +30,12 @@
 			if (k in o && $call(callback, thisArg, o[k], k, o)) return true;
 		}
 		return false;
+	},
+	"Map.forEach"(callback, thisArg) {
+		for (const [k, v] of $map(this, callback)) $call(callback, thisArg, v, k, this);
+	},
+	"Set.forEach"(callback, thisArg) {
+		for (const [k, v] of $set(this, callback)) $call(callback, thisArg, v, k, this);
 	},
 	forEach(callback, thisArg) {
 		const o = $object(this), n = $length(o);

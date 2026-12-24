@@ -210,6 +210,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
 			(*Object)(r.optim.ptrs[rec.id]).makeRoom(1)
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitCollection:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			r.collectionHelp(rec.id)
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitTries:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
 			fr.tries = slices.Grow(fr.tries, 1)

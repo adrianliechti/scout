@@ -141,6 +141,7 @@ const (
 	OpForInNext      // A=loc B=label: -> key | jump
 	OpGetIter        // A=0 sync 1 async; C=1 for a loop's OpIterNext: obj -> iter
 	OpIterNext       // A=loc B=label; C=1 if OpUnpack gets v: -> v | jump
+	OpListNext       // A=loc B=label: -> value key | jump; for builtins in JavaScript
 	OpUnpack         // A=n B=label; C=1 with the rest: array -> (rest) vn..v1 | jump with it
 	OpUnpackable     // A=n B=label: v1..vn -> v1..vn | jump with an array of them
 	OpIterNextR      // A=loc: -> result (raw, for await)

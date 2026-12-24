@@ -642,7 +642,9 @@ func (p *programmer) callback(n int) string {
 	if p.IntN(4) == 0 {
 		body = "(" + p.pick("row", "g2") + p.pick(".length = 2", ".length", "[1] = 3") + ", " + body + ")"
 	}
-	switch p.IntN(6) {
+	switch p.IntN(7) {
+	case 6:
+		return "(" + p.pick("map0", "set0", "new Set(row)") + ".forEach((" + x + ", " + y + ") => { " + budget + p.pick(vars...) + " = calm(" + body + "); " + p.pick("", "map0.delete("+y+"); ", "if (set0.size < 40) set0.add("+y+" + 1); ") + "}), " + p.pick(vars...) + ")"
 	case 0:
 		return of + p.pick(".map", ".filter", ".flatMap") + "((" + x + ", " + y + ") => { " + budget + "return calm(" + body + "); })" + p.pick(".length", "[1]", "[0]")
 	case 1:

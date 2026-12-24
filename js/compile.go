@@ -536,6 +536,8 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(1 - int(b))
 	case OpUnpack:
 		fs.adjust(int(a) + int(c) - 1)
+	case OpListNext:
+		fs.adjust(2)
 	case OpUnpackable:
 	case OpSuperCall:
 		fs.adjust(-int(a) - 1)
@@ -2160,6 +2162,10 @@ func (fs *funcState) emitForIn(n *parser.ForInStmt, sc *scope, labels []string) 
 }
 
 func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) {
+	if fs.c.src.native {
+		fs.emitForList(n, sc)
+		return
+	}
 	inner := sc
 	if d, ok := n.Left.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
 		inner = fs.enterBlock(n, sc)

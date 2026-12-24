@@ -4,6 +4,7 @@ package js
 
 import (
 	"math"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -43,6 +44,15 @@ func (c *jitCompiler) intrinsic(pc int, in *instr, id intrinsic) bool {
 			return false
 		}
 		c.fromCharCode(pc)
+		return true
+	case id >= intrMapGet && id <= intrSetDelete && id != intrMapSize:
+		if id == intrMapSet {
+			n--
+		}
+		if n != 1 || c.inl != nil {
+			return false
+		}
+		c.mapCall(pc, in, id)
 		return true
 	case id == intrCharCodeAt || id == intrCodePointAt:
 		if n != 1 || !this.inMem() || this.num {
@@ -321,6 +331,62 @@ func (c *jitCompiler) charCodeAt(pc int, id intrinsic) {
 		a.Jmp(done)
 	})
 	c.push(entry{how: inInt, num: true, reg: uint8(p)})
+}
+
+// mapCall compiles the calls of Map's get, has, set and delete, and Set's has,
+// add and delete.
+func (c *jitCompiler) mapCall(pc int, in *instr, id intrinsic) {
+	c.flush()
+	c.reserve(1, 0)
+	a, s, home := c.a, c.slowCall(pc), c.home()
+	base := len(c.stack) - int(in.a) - 2
+	class := classMap
+	if id >= intrSetHas {
+		class = classSet
+	}
+	c.isIntrinsic(c.stack[base+1], id, s)
+	c.object(jT0, c.stack[base], s)
+	a.BrMem8Imm(masm.NE, jT0, offObjClass, int32(class), s.label())
+	a.Ld64(jT0, jT0, offObjExt)
+	a.Ld64(jT0, jT0, offExtData)
+	a.AddImm(jT1, home, c.slotOff(base+2))
+	for range in.a + 2 {
+		c.pop()
+	}
+	switch id {
+	case intrMapSet, intrSetAdd:
+		stub := jitStubs.setAdd
+		if id == intrMapSet {
+			stub = jitStubs.mapSet
+			a.AddImm(jT2, jT1, valSize)
+		}
+		a.CallAbs(stub)
+		a.Br64Imm(masm.NE, jT0, 0, s.label())
+		c.push(entry{}) // (this, which is there)
+		return
+	case intrMapDelete, intrSetDelete:
+		a.CallAbs(jitStubs.mapDelete)
+		a.Br64Imm(masm.EQ, jT0, 1, s.label())
+		p := c.allocP()
+		a.Shift32Imm(masm.Shr, p, jT0, 1)
+		c.push(entry{how: inBool, reg: uint8(p)})
+		return
+	}
+	a.CallAbs(jitStubs.mapFind)
+	a.Br64Imm(masm.EQ, jT0, 1, s.label())
+	p := c.allocP()
+	if id == intrMapGet {
+		a.AddImm(p, jT0, offEntryValue)
+		c.push(entry{how: inMemory, reg: uint8(p)})
+		return
+	}
+	done := a.NewLabel()
+	a.MovImm(jT1, uint64(uintptr(unsafe.Pointer(&mapNone))))
+	a.MovImm(p, 0)
+	a.Br64(masm.EQ, jT0, jT1, done)
+	a.MovImm(p, 1)
+	a.Bind(done)
+	c.push(entry{how: inBool, reg: uint8(p)})
 }
 
 // arrayPush compiles array.push(value) for when there is room.

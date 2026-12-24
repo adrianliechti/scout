@@ -752,6 +752,15 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 				r.freeIterRecord(it)
 			}
 		}
+	case OpListNext:
+		it := (*iterRecord)(regs[in.a].p)
+		if e := it.list.next(); e != nil {
+			stack[sp], stack[sp+1] = e.value, e.key
+			sp += 2
+		} else {
+			pc = int(in.b)
+			r.freeIterRecord(it)
+		}
 	case OpIterNextR:
 		it := (*iterRecord)(regs[in.a].p)
 		stack[sp] = r.call(it.next, objVal(it.iter))

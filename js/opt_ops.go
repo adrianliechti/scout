@@ -268,6 +268,8 @@ func (b *builder) instr(in *instr) {
 		b.add(&value{op: oEndTry})
 	case OpIterNext:
 		b.iterNext(in)
+	case OpListNext:
+		b.listNext(in)
 	case OpUnpack:
 		b.unpack(in)
 	case OpUnpackable:
@@ -398,6 +400,10 @@ func (b *builder) getField(in *instr) {
 			put(v)
 			return
 		}
+	}
+	if v := b.mapSize(top, s); v != nil {
+		put(v)
+		return
 	}
 	if len(s.accesses) == 0 || s.odd || slices.ContainsFunc(s.accesses, func(x access) bool { return x.getter != noGetter }) {
 		b.step(in)
@@ -914,6 +920,85 @@ func (b *builder) unpack(in *instr) {
 	for _, v := range slices.Backward(vals) {
 		b.push(v)
 	}
+}
+
+// mapOf returns the orderedMap of the object o, which is expected to be of that
+// class.
+func (b *builder) mapOf(o *value, class classID) *value {
+	o = b.memIs(o, offObjClass, 8, int64(class), place2{}, noteShape)
+	x := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjExt), place2{})
+	return b.load(&value{op: oLoadPtr, rep: repPtr}, x, nil, 0, int64(offExtData), place2{})
+}
+
+// mapSize returns the size of the object v, which it has from the getter of Map
+// or Set.
+func (b *builder) mapSize(v *value, s *feedback) *value {
+	if len(s.accesses) != 1 || s.odd || s.accesses[0].getter < mapSizeGetter {
+		return nil
+	}
+	o := b.object(v)
+	if o == nil {
+		return nil
+	}
+	x, class := &s.accesses[0], classMap
+	if x.getter == setSizeGetter {
+		class = classSet
+	}
+	o = b.shaped(o, x.shape)
+	b.keep = append(b.keep, x.proto)
+	b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
+	b.chain(x)
+	return b.load(&value{op: oLoad32, rep: repInt, hi: math.MaxInt32}, b.mapOf(o, class), nil, 0, int64(offMapSize), place2{what: memMap, key: 2})
+}
+
+// collection is what the function id of a Map or Set returns for o.
+func (b *builder) collection(id intrinsic, s *feedback, o, this *value, args []*value) *value {
+	class := classMap
+	if id >= intrSetHas {
+		class = classSet
+	}
+	m := b.mapOf(o, class)
+	key := b.best(args[0])
+	put := func(i int64, v *value) *value { // an argument to where the stubs expect it
+		if v.isNum() {
+			b.add(&value{op: oScratch, args: []*value{b.float(v)}, imm: 2*i + int64(offN/8)})
+			b.add(&value{op: oScratch, args: []*value{b.null()}, imm: 2*i + int64(offP/8)})
+			return b.null()
+		}
+		p := b.ptr(v)
+		b.add(&value{op: oScratch, args: []*value{b.word(v)}, imm: 2*i + int64(offN/8)})
+		b.add(&value{op: oScratch, args: []*value{p}, imm: 2*i + int64(offP/8)})
+		return p
+	}
+	changed := kills{kinds: 1<<memMap | 1<<memIter}
+	switch id {
+	case intrMapDelete, intrSetDelete:
+		p := put(0, key)
+		was := b.add(&value{op: oDelete, rep: repBool, args: []*value{m, p}})
+		b.kill(changed, nil)
+		return was
+	case intrMapSet, intrSetAdd:
+		x := &value{op: oPut, args: []*value{m, put(0, key)}}
+		if id == intrMapSet {
+			x.args = append(x.args, put(1, b.best(args[1])))
+		} else {
+			x.cc = 1
+		}
+		b.add(x)
+		b.kill(changed, nil)
+		return this
+	}
+	found := memKey2{place2{what: memMap}, m.plain(), key.plain(), 0}
+	e := b.facts.mem[found]
+	if e == nil {
+		p := put(0, key)
+		e = b.add(&value{op: oFind, rep: repPtr, args: []*value{m, p}})
+		b.remember(found, e)
+	}
+	if id == intrMapGet {
+		return b.loadValue(e, nil, 0, int64(offEntryValue), place2{what: memMap, key: 1}, s.out)
+	}
+	return b.cond(oSame, uint8(masm.NE), e, b.address(int64(uintptr(unsafe.Pointer(&mapNone))), nil))
 }
 
 // addElem adds v to the array o (see extensible), which has size elements,
@@ -1686,6 +1771,13 @@ func (b *builder) stepJump(in *instr, to int32) {
 	b.branch(on, func() { goOn(at+1, next, s.jumped > 2 && s.stayed == 0) }, func() { goOn(to, hb, s.stayed > 2 && s.jumped == 0) })
 }
 
+// spare has the iteration it, which is over, be one for the next loop.
+func (b *builder) spare(it *value) {
+	at := func(k int64) place2 { return place2{memIter, k} }
+	b.storeRaw(oStorePtr, it, int64(offIterSpare), at(7), b.load(&value{op: oLoadPtr, rep: repPtr}, b.state0, nil, 0, int64(offSpareIter), at(3)))
+	b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
+}
+
 // iterNext compiles the next step of an iteration: of one over an array it
 // takes the next element itself.
 func (b *builder) iterNext(in *instr) {
@@ -1719,7 +1811,7 @@ func (b *builder) iterNext(in *instr) {
 		b.memIs(it, offIterIter, 64, 0, at(2), noteShape)
 		b.storeRaw(oStorePtr, it, int64(offIterArr), at(0), b.address(0, nil))
 		b.storeRaw(oStoreInt, it, int64(offIterIndex), at(1), b.int(0))
-		b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
+		b.spare(it)
 		b.way(in.b, s.stayed > 2 && s.jumped == 0)
 	})
 }
@@ -1749,17 +1841,14 @@ func (b *builder) iterList(in *instr, s *feedback) bool {
 	if own {
 		b.memIs(it, offIterIter, 64, 0, at(2), noteShape)
 	}
-	cur := b.load(&value{op: oLoadPtr, rep: repPtr}, list, nil, 0, int64(offCursorCur), at(6))
-	b.memIs(cur, offEntryDeleted, 8, 0, at(7), noteIndex)
-	e := b.load(&value{op: oLoadPtr, rep: repPtr}, cur, nil, 0, int64(offEntryNext), at(8))
+	if own {
+		list = nil
+	}
 	pc := b.pc
-	b.branch(b.cond(oSame, uint8(masm.NE), e, b.null()), func() {
-		part := func(i int, hint kindSet) *value {
-			return b.loadValue(e, nil, 0, int64(i)*int64(valSize), at(9), hint)
-		}
+	b.entries(it, list, func(part func(i int, hint kindSet) *value, step func()) {
 		if try == nil {
 			v := part(kind, s.out)
-			b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), e)
+			step()
 			b.push(v)
 			b.way(pc+1, s.jumped > 2 && s.stayed == 0)
 			return
@@ -1769,7 +1858,7 @@ func (b *builder) iterList(in *instr, s *feedback) bool {
 		if unpack.a > 1 {
 			vals = append(vals, part(1, b.fr.sites[pc+2].parts[1]))
 		}
-		b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), e)
+		step()
 		b.add(&value{op: oTry, imm: int64(try.a), aux: int64(len(b.stack)) + 1})
 		for len(vals) < int(unpack.a) {
 			vals = append(vals, b.constant(Undefined))
@@ -1779,19 +1868,59 @@ func (b *builder) iterList(in *instr, s *feedback) bool {
 		}
 		b.way(pc+3, s.jumped > 2 && s.stayed == 0)
 	}, func() {
-		over := b.address(int64(uintptr(unsafe.Pointer(&mapOver))), nil)
-		if own { // (the record is for the next loop)
-			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorMap), at(6), b.null())
-			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorCur), at(6), b.null())
-			b.storeRaw(oStorePtr, it, int64(offIterList), at(4), b.null())
-			b.storeRaw(oStoreInt, it, int64(offIterKind), at(5), b.int(0))
-			b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
-		} else {
-			b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), over)
-		}
 		b.way(in.b, s.stayed > 2 && s.jumped == 0)
 	})
 	return true
+}
+
+// entries compiles a step of the iteration it, which goes through a map or set
+// with the cursor list, or if that is nil with its own, for nobody else. There is on for what is done with the next entry, with
+// functions that return the key (0) or value (1) and that take the step: once
+// nothing more can give up. Then there is over.
+func (b *builder) entries(it, list *value, on func(part func(i int, hint kindSet) *value, step func()), over func()) {
+	at := func(k int64) place2 { return place2{memIter, k} }
+	own, cursorAt := list == nil, int64(offCursorAt)
+	if own {
+		list, cursorAt = it, int64(offIterOwn+offCursorAt)
+	}
+	e := b.add(&value{op: oList, rep: repPtr, args: []*value{it}})
+	b.kill(killKinds(memIter), func(k memKey2) bool { return k.key != 6 })
+	b.branch(b.cond(oSame, uint8(masm.NE), e, b.null()), func() {
+		on(func(i int, hint kindSet) *value {
+			return b.loadValue(e, nil, 0, int64(i)*int64(valSize), at(9), hint)
+		}, func() {
+			i := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, list, nil, 0, cursorAt, at(6))
+			b.storeRaw(oStoreInt, list, cursorAt, at(6), b.addInts(oAdd, i, b.int(1), 1, i.hi+1))
+		})
+	}, func() {
+		if own { // (the record is for the next loop)
+			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorMap), at(6), b.null())
+			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorOf), at(6), b.null())
+			b.storeRaw(oStoreInt, it, int64(offIterOwn+offCursorAt), at(6), b.int(0))
+			b.storeRaw(oStorePtr, it, int64(offIterList), at(4), b.null())
+			b.storeRaw(oStoreInt, it, int64(offIterKind), at(5), b.int(0))
+			b.spare(it)
+		}
+		over()
+	})
+}
+
+// listNext compiles OpListNext.
+func (b *builder) listNext(in *instr) {
+	s := b.site()
+	if b.unseen() {
+		b.giveUp(noteReached)
+		return
+	}
+	it := b.ptr(b.best(b.locals[in.a]))
+	pc := b.pc
+	b.entries(it, nil, func(part func(i int, hint kindSet) *value, step func()) {
+		k, v := part(0, s.parts[0]), part(1, s.parts[1])
+		step()
+		b.push(v)
+		b.push(k)
+		b.way(pc+1, s.jumped > 2 && s.stayed == 0)
+	}, func() { b.way(in.b, s.stayed > 2 && s.jumped == 0) })
 }
 
 // storeRaw stores the integer or address v.
@@ -2045,6 +2174,16 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 			b.push(b.constant(Undefined))
 		})
 		return b.stack[base]
+	case intrMapGet, intrMapHas, intrMapSet, intrMapDelete, intrSetHas, intrSetAdd, intrSetDelete:
+		n := 1
+		if id == intrMapSet {
+			n = 2
+		}
+		o := b.object(this)
+		if len(args) != n || o == nil || s.notes&noteShape != 0 || b.isFunction(fn, s) == nil {
+			return nil
+		}
+		return b.collection(id, s, o, this, args)
 	case intrCharCodeAt:
 		p := b.ofKind(this, KindString)
 		x := number(0)

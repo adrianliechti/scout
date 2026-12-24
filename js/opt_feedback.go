@@ -117,6 +117,13 @@ func (at *access) setGetter() {
 		at.getter = aGetter
 		if g := h.slots[at.idx].accessor().get; g != nil && g.flags&objLengthGetter != 0 {
 			at.getter = lengthGetter
+		} else if g != nil && g.flags&objNative != 0 {
+			switch g.internal().(*nativeFunc).intr {
+			case intrMapSize:
+				at.getter = mapSizeGetter
+			case intrSetSize:
+				at.getter = setSizeGetter
+			}
 		}
 	}
 }
@@ -127,6 +134,8 @@ const (
 	noGetter getterKind = iota
 	aGetter
 	lengthGetter // of typed arrays
+	mapSizeGetter
+	setSizeGetter
 )
 
 const maxAccesses = 4
@@ -332,6 +341,12 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 				s.parts[i] |= kindOf(v.obj().arr[i])
 			}
 		}
+	case OpListNext:
+		c := (*iterRecord)(fr.regs[in.a].p).own
+		if e := c.next(); e != nil {
+			s.parts[0] |= kindOf(e.key)
+			s.parts[1] |= kindOf(e.value)
+		}
 	case OpIterNext:
 		if it := (*iterRecord)(fr.regs[in.a].p); it.arr != nil && it.iter == nil && it.arr.flags&objFastArray != 0 {
 			s.elems |= elemArray
@@ -494,7 +509,7 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			// (which has the shape be another one if that changes)
 			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
-	case OpForInNext, OpIterNext, OpUnpack, OpUnpackable, OpIterResult:
+	case OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult:
 		if fr.pc == int(in.b) {
 			s.jumped++
 		} else {

@@ -171,6 +171,27 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		}
 		c.spill(top) // (as in OpToPropKeyRef)
 		c.kindAt(masm.NE, c.home(), c.slotOff(top), KindObject, c.slow(pc).label())
+	case OpBuiltin:
+		class := classMap
+		switch builtinHelpers[in.a] {
+		case "map":
+		case "set":
+			class = classSet
+		default:
+			return c.step(pc, in)
+		}
+		s := c.slow(pc)
+		f, o := c.pop(), c.pop()
+		c.object(jT0, f, s)
+		a.Ld16(jT0, jT0, offObjFlags)
+		a.BrBits(masm.EQ, jT0, uint32(objCallable), s.label())
+		c.object(jT0, o, s)
+		a.BrMem8Imm(masm.NE, jT0, offObjClass, int32(class), s.label())
+		a.MovImm(jT1, iterKindEntries)
+		a.CallAbs(jitStubs.listOf)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		c.storeKind(c.home(), c.slotOff(len(c.stack)), kindInternal)
+		c.push(entry{})
 	case OpCallable:
 		e := c.stack[len(c.stack)-1]
 		if c.isNumber(e) || !e.inMem() {
@@ -414,11 +435,27 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 
 	case OpIterNext:
 		c.iterNext(pc, in)
+	case OpListNext:
+		c.flush()
+		over, base := a.NewLabel(), len(c.stack)
+		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+		a.CallAbs(jitStubs.listNext)
+		a.Br64Imm(masm.EQ, jT0, 0, over)
+		a.Br64Imm(masm.EQ, jT0, 1, c.slow(pc).label())
+		c.entryParts(base, 1, 0)
+		c.push(entry{})
+		c.push(entry{})
+		to := c.target(in.b)
+		c.outOfLine(func() {
+			a.Bind(over)
+			a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+			c.listFree(to)
+		})
 	case OpGetIter:
 		if in.a != 0 {
 			return c.step(pc, in)
 		}
-		c.getIter(pc)
+		c.getIter(pc, in)
 	case OpIterStep:
 		c.iterStep(pc, in)
 	case OpIterClose:
@@ -667,17 +704,22 @@ func (c *jitCompiler) iterFree(leave masm.Label) {
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
 	a.St64Imm(jT0, offIterArr, 0)
 	a.St64Imm(jT0, offIterIndex, 0)
+	a.Ld64(jT1, jState, offSpareIter)
+	a.St64(jT0, offIterSpare, jT1)
 	a.St64(jState, offSpareIter, jT0)
 }
 
 // listFree is iterFree for one of a map or set that is at its end, and then
-// jumps. The collector does not mark.
+// jumps.
 func (c *jitCompiler) listFree(to masm.Label) {
 	a := c.a
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, to)
 	a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, to)
 	a.Clear(jT0, offIterOwn, int(unsafe.Sizeof(mapCursor{})/8))
 	a.St64Imm(jT0, offIterList, 0)
 	a.St64Imm(jT0, offIterKind, 0)
+	a.Ld64(jT1, jState, offSpareIter)
+	a.St64(jT0, offIterSpare, jT1)
 	a.St64(jState, offSpareIter, jT0)
 	a.Jmp(to)
 }
@@ -696,6 +738,7 @@ func (c *jitCompiler) iterPair(pc int, leave, end masm.Label) func() {
 	return func() {
 		other, over := a.NewLabel(), a.NewLabel()
 		a.BrMem64Imm(masm.NE, jT0, offIterKind, iterKindEntries, other)
+		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
 		a.CallAbs(jitStubs.plainAll)
 		a.Br64Imm(masm.EQ, jT0, 0, leave)
 		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
@@ -711,10 +754,7 @@ func (c *jitCompiler) iterPair(pc int, leave, end masm.Label) func() {
 				a.St64Imm(c.home(), at+offP, 0)
 				continue
 			}
-			a.Ld64(jT1, jT0, int32(i)*valSize+offN)
-			a.Ld64(jT2, jT0, int32(i)*valSize+offP)
-			a.St64(c.home(), at+offN, jT1)
-			a.St64(c.home(), at+offP, jT2)
+			c.entryParts(base+n-1-i, int32(i))
 		}
 		c.enterTry(try, base+1) // (the entry was there)
 		a.Jmp(to)
@@ -722,6 +762,19 @@ func (c *jitCompiler) iterPair(pc int, leave, end masm.Label) func() {
 		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
 		c.listFree(end)
 		a.Bind(other)
+	}
+}
+
+// entryParts stores the key (0) or value (1) of the mapEntry T0 as the operand
+// base, and so on.
+func (c *jitCompiler) entryParts(base int, parts ...int32) {
+	a := c.a
+	for i, x := range parts {
+		at := c.slotOff(base + i)
+		a.Ld64(jT1, jT0, x*valSize+offN)
+		a.Ld64(jT2, jT0, x*valSize+offP)
+		a.St64(c.home(), at+offN, jT1)
+		a.St64(c.home(), at+offP, jT2)
 	}
 }
 
@@ -770,19 +823,32 @@ func (c *jitCompiler) iterClose(pc int, in *instr) {
 	a.St8(jT0, offIterDone, jT1)
 }
 
-// getIter compiles OpGetIter for arrays.
-func (c *jitCompiler) getIter(pc int) {
+// getIter compiles OpGetIter for arrays, maps and sets.
+func (c *jitCompiler) getIter(pc int, in *instr) {
 	a, s := c.a, c.slow(pc)
-	leave := s.label()
+	leave, other, done := s.label(), a.NewLabel(), a.NewLabel()
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
 	c.object(jT0, c.pop(), s)
+	if in.c != 0 {
+		a.BrMem8Imm(masm.NE, jT0, offObjClass, int32(classArray), other)
+	}
 	a.CallAbs(jitStubs.plain)
 	a.Br64Imm(masm.EQ, jT0, 0, leave)
 	a.Ld64(jT1, jState, offSpareIter)
 	a.Br64Imm(masm.EQ, jT1, 0, leave)
-	a.St64Imm(jState, offSpareIter, 0)
+	a.Ld64(jT2, jT1, offIterSpare)
+	a.St64(jState, offSpareIter, jT2)
 	a.St64(jT1, offIterArr, jT0)
 	a.Mov(jT0, jT1)
+	a.Bind(done)
+	if in.c != 0 {
+		c.outOfLine(func() {
+			a.Bind(other)
+			a.CallAbs(jitStubs.listStart)
+			a.Br64Imm(masm.EQ, jT0, 0, leave)
+			a.Jmp(done)
+		})
+	}
 	c.storeKind(c.home(), c.slotOff(len(c.stack)), kindInternal)
 	c.push(entry{})
 }

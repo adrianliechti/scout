@@ -31,7 +31,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
-| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: array functions that call others |
+| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: functions of arrays, maps and sets that call others |
 | `lazy.go`, `lazy_group.go` | lazily realized builtin groups per realm, and the embedder's |
 | `api*.go`, `host.go`, `doc.go` | embedding API (values, objects, host classes, exotic objects, realms, modules, errors, console) |
 | `bench/` | benchmarks: binding-heavy workloads, startup, browser page startup |
@@ -162,15 +162,16 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   inline caches have, elements of arrays, typed arrays and strings, calls
   among compiled functions, getters and `f.call`, `new` and `super()` of
   classes and functions, exported WebAssembly functions, and builtins such as
-  `Math.floor`, `charCodeAt`, `push` or `Array.isArray`. Small functions are
+  `Math.floor`, `charCodeAt`, `push` or `Map.prototype.get`. Small functions are
   compiled in place of the calls to them, also if they store something.
   Compiled code uses the interpreter's frames, so it can leave at any
   instruction for the rest: Go code performs that one instruction, or the
   interpreter takes over where an expectation (that a variable is a number,
   say) did not hold. A call of a builtin leaves with nothing but where its
-  operands are, and Go calls that at once (`callDirect`). Beside each place where it leaves is a record of what Go
-  needs to know, and of where to go on (`jitExit`). Exceptions, stack traces,
-  `Interrupt` and the depth of recursion are the same either way.
+  operands are, and Go calls that at once (`callDirect`). Beside each place
+  where it leaves is a record of what Go needs to know, and of where to go on
+  (`jitExit`). Exceptions, stack traces, `Interrupt` and the depth of
+  recursion are the same either way.
   `Runtime.SetInterpret` turns it off for a runtime, the environment variable
   `SCOUT_JS_COMPILE=never` for a process; for tests, `always` compiles every
   function at its first call, `now` the usual ones without the goroutine, and
@@ -204,8 +205,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
 - **Builtins in JavaScript**: `forEach`, `map`, `reduce` and the others that
-  call a function for each element of an array, and `sort` with one, are
-  written in JavaScript with a few words of their own for what only the
+  call a function for each element of an array, map or set, and `sort` with
+  one, are written in JavaScript with a few words of their own for what only the
   engine can do (`$species`, `$define`). So both compilers have them like any
   function, and the optimizer puts them, with the function that they are
   given, in place of the call. What they see is noted for each such call by
@@ -236,10 +237,18 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   take the values without result objects, unless a script changed what they
   go through. A generator that compiled code steps runs on top of the loop's
   frame, as a call does. Compiled loops over arrays, maps and sets stay in
-  compiled code: the entries of a map are a list with a cursor, and one that
-  only a pattern `[k, v]` gets is never made into an array.
+  compiled code, and an entry that only a pattern `[k, v]` gets is never made
+  into an array.
+- **Maps and sets** have their entries one after the other in an array, in the
+  order in which they were added, with the hashes, and a table of where the
+  entries of a hash begin (`orderedMap`). A deleted entry stays as an empty
+  one until there is no more room. A loop has a cursor, which is an index; when
+  a map gets another array, the old one says where its entries went. Lookups,
+  additions that there is room for and deletions are done by machine code
+  (`genMapFind`), and the optimizer looks a key up once for `has` and `get`.
+  Strings keep their hash.
 - **Array patterns** of up to eight elements take them from an array directly
-  while nobody has changed how arrays are iterated (`plainArrays`), and
+  while nobody has changed how arrays are iterated (`Runtime.plainly`), and
   `[a, b] = [b, a]` makes no array at all.
 - **Promises** are one object each, and jobs are entries of the queue instead
   of functions. A reaction says what is waiting (a handler, a coroutine, an

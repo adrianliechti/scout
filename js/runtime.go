@@ -173,8 +173,7 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
-	// spareIter is the record of a loop over an array that has ended, for
-	// the next one.
+	// spareIter are the records of loops that have ended, for the next ones.
 	spareIter *iterRecord
 	fnShape2  *Shape
 	checkFn   func() // r.checkInterrupt, allocated once
@@ -246,19 +245,26 @@ type Runtime struct {
 	deadline   *time.Timer
 }
 
-// realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
-// intrinsics, the global object and the module map.
-// plainArrays notes that iterating arrays is what it was from the start
-// (Runtime.plainArrays), for as long as these are the shapes of Array.prototype
-// and %ArrayIteratorPrototype%, and the functions are in their slots values and
-// next.
-type plainArrays struct {
-	array, iter  *Shape
+// plainIteration notes that iterating the arrays, maps or sets of a realm is
+// what it was from the start (Runtime.plainly), for as long as these are the
+// shapes of their prototype and that of their iterators, and the functions are
+// in their slots values and next.
+type plainIteration struct {
+	proto, iter  *Shape
 	values, next int
 }
 
+// The indexes in realm.plain.
+const (
+	plainArray = iota
+	plainMap
+	plainSet
+)
+
+// realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
+// intrinsics, the global object and the module map.
 type realm struct {
-	plain     plainArrays
+	plain     [3]plainIteration
 	rt        *Runtime
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)

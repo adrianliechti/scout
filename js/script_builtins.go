@@ -3,6 +3,7 @@ package js
 import (
 	_ "embed"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -38,6 +39,9 @@ var builtinCode = sync.OnceValue(func() map[string]*funcCode {
 	m := map[string]*funcCode{}
 	for _, f := range fc.funcs {
 		m[f.name] = f
+		if _, name, ok := strings.Cut(f.name, "."); ok {
+			f.name = name
+		}
 	}
 	return m
 })
@@ -61,15 +65,36 @@ func (r *Runtime) callJS(name string, args ...Value) Value {
 func (r *Runtime) defineJS(obj *Object, name string, length int) *Object {
 	fc := builtinCode()[name]
 	inst := newCodeInst(fc)
-	inst.fnSlots = []Value{Int(int64(length)), strVal(sharedName(name))}
+	inst.fnSlots = []Value{Int(int64(length)), strVal(sharedName(fc.name))}
 	f := r.newClosure(fc, inst, nil)
-	r.setOwn(obj, r.atoms.internGo(name), objVal(f), propHidden)
+	r.setOwn(obj, r.atoms.internGo(fc.name), objVal(f), propHidden)
 	return f
+}
+
+// emitForList compiles for (const [k, v] of ...) in script_builtins.js, which is
+// for $map and $set.
+func (fs *funcState) emitForList(n *parser.ForOfStmt, sc *scope) {
+	inner := fs.enterBlock(n, sc)
+	fs.emitExpr(n.Right, inner)
+	iter := fs.newReg()
+	fs.emit(OpPutLoc, int32(iter), 0)
+	e := fs.loopEntry(nil)
+	fs.bind(e.continueL)
+	fs.freshLoopCells(inner)
+	fs.labelRef(fs.emit(OpListNext, int32(iter), 0), e.breakL, 1)
+	for _, x := range n.Left.(*parser.VarDecl).List[0].Target.(*parser.ArrayPattern).Elems {
+		fs.emitBindingInit(x, inner, true)
+	}
+	fs.emitStmt(n.Body, inner)
+	fs.jump(OpJmp, e.continueL, 0)
+	fs.popCtrl()
+	fs.bind(e.breakL)
+	fs.leaveBlock(inner, sc)
 }
 
 // builtinHelpers are the names, without the $, of the functions in Go that
 // script_builtins.js calls (OpBuiltin).
-var builtinHelpers = []string{"species", "flatten", "copy", "emptyReduce"}
+var builtinHelpers = []string{"species", "flatten", "copy", "emptyReduce", "map", "set"}
 
 func (r *Runtime) builtinHelper(i int32, args []Value) Value {
 	switch builtinHelpers[i] {
@@ -86,6 +111,14 @@ func (r *Runtime) builtinHelper(i int32, args []Value) Value {
 		return Number(float64(r.flatten(a, v.obj(), r.lengthOf(v.obj()), to, 0)))
 	case "copy":
 		return objVal(r.newArrayFrom(slices.Clone(args[0].obj().arr)))
+	case "map", "set": // an iteration of the Map or Set args[0] for the callback args[1]
+		class := classMap
+		if builtinHelpers[i] == "set" {
+			class = classSet
+		}
+		m := r.thisMap(args[0], class, "forEach")
+		r.callbackArg(args[1:], "")
+		return ptrVal(r.listRecord(m, iterKindEntries))
 	case "emptyReduce":
 		panic(r.newTypeError("Reduce of empty array with no initial value"))
 	}

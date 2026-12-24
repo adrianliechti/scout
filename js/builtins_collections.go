@@ -3,10 +3,10 @@ package js
 import (
 	"hash/maphash"
 	"math"
-	"math/bits"
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 	"weak"
 
@@ -16,136 +16,110 @@ import (
 // Map, Set (§24.1, §24.2), WeakMap, WeakSet (§24.3, §24.4), WeakRef and
 // FinalizationRegistry (§26.1, §26.2).
 
+// mapEntry is an entry of an orderedMap. The key of one that was deleted is
+// empty.
 type mapEntry struct {
 	key, value Value
-	prev, next *mapEntry
 	hash       uint32
-	deleted    bool
+	chain      uint32 // the next entry with the same bucket, see orderedMap.buckets
 }
 
-// orderedMap is an insertion-ordered hash map keyed by SameValueZero.
-// Deleted entries keep their prev pointer so live iterators can resume.
+// orderedMap is a hash map keyed by SameValueZero that keeps the order in
+// which entries were added: they are one after the other in an array, which
+// both the collector and loops go through quickly. Compiled code finds and
+// adds entries by itself (genMapFind).
 type orderedMap struct {
-	// table finds the entries by hash, with linear probing. It is nil until
-	// there are more than mapScan.
-	table      []*mapEntry
-	used       int // the table's slots that are not nil
-	tail, head *mapEntry
-	size       uint32
-	_          bool // false (see front)
+	entries []mapEntry
+	// buckets has for each hash, less its upper bits, 1 + the index of the last
+	// such entry. There are as many as entries has room for.
+	buckets []uint32
+	size    uint32    // how many entries are not deleted
+	first   uint32    // none before this one is there
+	little  [4]uint32 // the first buckets
 }
 
-// front returns what a cursor is at before the first entry: the map itself,
-// whose head is where an entry has next, and which is not deleted.
-func (m *orderedMap) front() *mapEntry { return (*mapEntry)(unsafe.Pointer(m)) }
+// mapSmall is how many entries a map has room for at first.
+const mapSmall = len(orderedMap{}.little)
 
-var (
-	_ = [1]struct{}{}[unsafe.Offsetof(orderedMap{}.head)-unsafe.Offsetof(mapEntry{}.next)]
-	_ = [1]struct{}{}[unsafe.Offsetof(orderedMap{}.size)+4-unsafe.Offsetof(mapEntry{}.deleted)]
-	_ = [1]struct{}{}[unsafe.Sizeof(orderedMap{})-unsafe.Sizeof(mapEntry{})]
+// noBuckets are those of a map that never had entries.
+var noBuckets [1]uint32
+
+// mapNone is what a map has for a key that is not there.
+var mapNone mapEntry
+
+func newOrderedMap() *orderedMap { return &orderedMap{buckets: noBuckets[:]} }
+
+var mapSeed = maphash.MakeSeed()
+
+// mapHash1 and mapHash2 are what mapHash multiplies the halves of a value by.
+const (
+	mapHash1 = 0x2c1b3c6d
+	mapHash2 = 0x297a2d39
 )
 
-// mapScan is how many entries are looked through one by one: most maps are
-// small, and a table takes longer to make than to do without.
-const mapScan = 8
+// mapKey returns k as a map has it: 0 for -0, and the same NaN for all.
+func mapKey(k Value) Value {
+	if k.IsNumber() {
+		if f := k.num(); f == 0 || f != f {
+			return Number(math.Abs(f))
+		}
+	}
+	return k
+}
 
-// mapGone takes the place of an entry deleted from a table.
-var mapGone = &mapEntry{deleted: true}
-
-func newOrderedMap() *orderedMap { return &orderedMap{} }
-
-var (
-	mapSeed  = maphash.MakeSeed()
-	mapSeed0 = maphash.String(mapSeed, "")
-)
-
-// mapHash is a hash of k that is the same for the values SameValueZero has
-// as one.
+// mapHash is a hash of k, which is as mapKey returns it.
 func mapHash(k Value) uint32 {
-	var x uint64
-	switch k.Kind() {
-	case KindNumber:
-		if f := k.num(); f == f && f != 0 { // (NaNs are one, and 0 and -0)
-			x = math.Float64bits(f)
-		}
-	case KindString:
-		s := k.str()
-		s.flatten()
-		if !s.isWide() {
-			return uint32(maphash.String(mapSeed, s.ascii()))
-		}
-		u := s.units()
-		return uint32(maphash.Bytes(mapSeed, unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(u))), 2*len(u))))
-	case KindBigInt:
+	x := k.n ^ uint64(uintptr(k.p))
+	switch k.n {
+	case uint64(KindString):
+		return k.str().mapHash()
+	case uint64(KindBigInt):
+		x = 0
 		if w := k.big().Bits(); len(w) > 0 {
 			x = uint64(w[0])
 		}
-	default:
-		x = uint64(uintptr(k.p)) ^ k.n
 	}
-	hi, lo := bits.Mul64(x^mapSeed0, 0x9e3779b97f4a7c15)
-	return uint32(hi ^ lo)
+	h := uint32(x)*mapHash1 + uint32(x>>32)*mapHash2
+	return h ^ h>>15
+}
+
+// mapHash returns the hash of s, which it keeps. It is never 0.
+func (s *String) mapHash() uint32 {
+	h := atomic.LoadUint32(&s.hash)
+	if h != 0 {
+		return h
+	}
+	s.flatten()
+	if !s.isWide() {
+		h = uint32(maphash.String(mapSeed, s.ascii()))
+	} else {
+		u := s.units()
+		h = uint32(maphash.Bytes(mapSeed, unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(u))), 2*len(u))))
+	}
+	h = max(h, 1)
+	atomic.StoreUint32(&s.hash, h) // (others may do so at the same time)
+	return h
 }
 
 // find returns the entry of k, nil if there is none.
 func (m *orderedMap) find(k Value) *mapEntry {
-	if m.table != nil {
-		return m.lookup(k, mapHash(k))
+	if m.size == 0 {
+		return nil
 	}
-	switch k.Kind() {
-	case KindNumber, KindString, KindBigInt:
-		for e := m.head; e != nil; e = e.next {
-			if sameValueZero(e.key, k) {
-				return e
-			}
-		}
-	default:
-		for e := m.head; e != nil; e = e.next {
-			if e.key == k {
-				return e
-			}
-		}
-	}
-	return nil
+	k = mapKey(k)
+	return m.lookup(k, mapHash(k))
 }
 
+// lookup is find for a mapKey with its hash.
 func (m *orderedMap) lookup(k Value, h uint32) *mapEntry {
-	mask := uint32(len(m.table) - 1)
-	for i := h & mask; ; i = (i + 1) & mask {
-		e := m.table[i]
-		if e == nil {
-			return nil
-		}
-		if e.hash == h && !e.deleted && sameValueZero(e.key, k) {
+	for i := m.buckets[h&uint32(len(m.buckets)-1)]; i != 0; {
+		e := &m.entries[i-1]
+		if e.hash == h && (e.key == k || e.key.n == k.n && sameValueZero(e.key, k)) {
 			return e
 		}
+		i = e.chain
 	}
-}
-
-// insert adds e, which has its hash, to the table.
-func (m *orderedMap) insert(e *mapEntry) {
-	mask := uint32(len(m.table) - 1)
-	i := e.hash & mask
-	for m.table[i] != nil {
-		i = (i + 1) & mask
-	}
-	m.table[i] = e
-	m.used++
-}
-
-// rebuild makes the table anew, at most half full.
-func (m *orderedMap) rebuild(hashed bool) {
-	n := 4 * mapScan
-	for n < 2*int(m.size) {
-		n *= 2
-	}
-	m.table, m.used = make([]*mapEntry, n), 0
-	for e := m.head; e != nil; e = e.next {
-		if !hashed {
-			e.hash = mapHash(e.key)
-		}
-		m.insert(e)
-	}
+	return nil
 }
 
 func (m *orderedMap) get(k Value) (*mapEntry, bool) {
@@ -154,38 +128,81 @@ func (m *orderedMap) get(k Value) (*mapEntry, bool) {
 }
 
 func (m *orderedMap) set(k, v Value) {
-	var h uint32
-	var e *mapEntry
-	if m.table != nil {
-		h = mapHash(k)
-		e = m.lookup(k, h)
-	} else {
-		e = m.find(k)
-	}
-	if e != nil {
+	k = mapKey(k)
+	h := mapHash(k)
+	if e := m.lookup(k, h); e != nil {
 		e.value = v
 		return
 	}
-	if k.IsNumber() && k.num() == 0 {
-		k = Number(0) // normalize -0
+	if len(m.entries) == cap(m.entries) {
+		m.resize()
 	}
-	e = &mapEntry{key: k, value: v, prev: m.tail, hash: h}
-	if m.tail != nil {
-		m.tail.next = e
-	} else {
-		m.head = e
-	}
-	m.tail = e
+	n := len(m.entries)
+	m.entries = m.entries[:n+1]
+	b := &m.buckets[h&uint32(len(m.buckets)-1)]
+	m.entries[n] = mapEntry{k, v, h, *b}
+	*b = uint32(n + 1)
 	m.size++
-	switch {
-	case m.table == nil:
-		if m.size > mapScan {
-			m.rebuild(false)
+}
+
+// add is set for a set, whose entries have the key as their value too.
+func (m *orderedMap) add(k Value) {
+	k = mapKey(k)
+	m.set(k, k)
+}
+
+// mapMoved is what the first entry of a map's former entries has instead of a
+// key, for cursors that are still there: the address of what took their place,
+// or that of a mapMove as gone is.
+const (
+	mapMoved = iota
+	mapGone
+)
+
+// mapMove says which entries were left out when a map got others.
+type mapMove struct {
+	to   *mapEntry
+	gone []uint32 // the indexes of those that had been deleted
+	all  bool
+}
+
+// resize gives the map room for more entries, but for no more than it needs,
+// and leaves out those that were deleted.
+func (m *orderedMap) resize() {
+	n := mapSmall
+	for n < int(m.size)+int(m.size)/3+1 {
+		n *= 2
+	}
+	old := m.entries
+	m.entries, m.first = make([]mapEntry, 0, n), 0
+	if n == mapSmall {
+		m.little = [mapSmall]uint32{}
+		m.buckets = m.little[:]
+	} else {
+		m.buckets = make([]uint32, n)
+	}
+	var gone []uint32
+	for i := range old {
+		e := &old[i]
+		if e.key.isEmpty() {
+			gone = append(gone, uint32(i))
+			continue
 		}
-	case 4*(m.used+1) > 3*len(m.table):
-		m.rebuild(true)
-	default:
-		m.insert(e)
+		b := &m.buckets[e.hash&uint32(n-1)]
+		m.entries = append(m.entries, mapEntry{e.key, e.value, e.hash, *b})
+		*b = uint32(len(m.entries))
+	}
+	to := unsafe.SliceData(m.entries)
+	if gone == nil {
+		m.moved(old, Value{unsafe.Pointer(to), mapMoved})
+	} else {
+		m.moved(old, Value{unsafe.Pointer(&mapMove{to: to, gone: gone}), mapGone})
+	}
+}
+
+func (m *orderedMap) moved(old []mapEntry, how Value) {
+	if cap(old) > 0 {
+		old[:1][0].key = how
 	}
 }
 
@@ -194,70 +211,75 @@ func (m *orderedMap) remove(k Value) bool {
 	if e == nil {
 		return false
 	}
-	if m.table != nil {
-		mask := uint32(len(m.table) - 1)
-		i := e.hash & mask
-		for m.table[i] != e {
-			i = (i + 1) & mask
-		}
-		m.table[i] = mapGone
+	e.key, e.value = empty, Undefined
+	m.size--
+	for int(m.first) < len(m.entries) && m.entries[m.first].key.isEmpty() {
+		m.first++
 	}
-	m.unlink(e)
+	if n := cap(m.entries); n > 4*mapSmall && int(m.size) < n/4 {
+		m.resize()
+	}
 	return true
 }
 
-func (m *orderedMap) unlink(e *mapEntry) {
-	e.deleted = true
-	if e.prev != nil {
-		e.prev.next = e.next
-	} else {
-		m.head = e.next
-	}
-	if e.next != nil {
-		e.next.prev = e.prev
-	} else {
-		m.tail = e.prev
-	}
-	e.value = Undefined
-	m.size--
-}
-
 func (m *orderedMap) clear() {
-	for e := m.head; e != nil; e = e.next {
-		e.deleted = true
-		e.prev = nil
-		e.value = Undefined
-	}
-	*m = orderedMap{}
+	m.moved(m.entries, Value{unsafe.Pointer(&mapMove{all: true}), mapGone})
+	*m = orderedMap{buckets: noBuckets[:]}
 }
 
 // mapCursor iterates an orderedMap tolerating concurrent modification.
 type mapCursor struct {
-	m   *orderedMap
-	cur *mapEntry // the last one, front before the first, or mapOver
+	m  *orderedMap
+	of *mapEntry // where the entries are that at is an index of
+	at int       // of the next one, or mapOver
 }
 
 // mapOver is what a cursor is at when it has been through all.
-var mapOver = mapEntry{deleted: true}
+const mapOver = -1
 
-func (m *orderedMap) cursor() mapCursor { return mapCursor{m, m.front()} }
+func (m *orderedMap) cursor() mapCursor {
+	return mapCursor{m, unsafe.SliceData(m.entries), int(m.first)}
+}
 
 func (c *mapCursor) next() *mapEntry {
-	p := c.cur
-	if p == &mapOver {
+	if c.at == mapOver {
 		return nil
 	}
-	for p != nil && p.deleted {
-		p = p.prev
+	m := c.m
+	if to := unsafe.SliceData(m.entries); c.of != to {
+		c.follow(to)
 	}
-	if p == nil {
-		p = c.m.front()
+	for i := max(c.at, int(m.first)); i < len(m.entries); i++ {
+		if e := &m.entries[i]; !e.key.isEmpty() {
+			c.at = i + 1
+			return e
+		}
 	}
-	e := p.next
-	if c.cur = e; e == nil {
-		c.cur = &mapOver
+	c.at = mapOver
+	return nil
+}
+
+// follow is for when the map has got its entries elsewhere, once or more often.
+func (c *mapCursor) follow(to *mapEntry) {
+	for c.of != to {
+		if c.of == nil { // (it had none)
+			c.of, c.at = to, 0
+			return
+		}
+		how := c.of.key
+		if how.n == mapMoved {
+			c.of = (*mapEntry)(how.p)
+			continue
+		}
+		move := (*mapMove)(how.p)
+		if move.all {
+			c.at = 0
+		} else {
+			before, _ := slices.BinarySearch(move.gone, uint32(c.at))
+			c.at -= before
+		}
+		c.of = move.to
 	}
-	return e
 }
 
 type mapIterState struct {
@@ -274,6 +296,9 @@ func (r *Runtime) thisMap(v Value, class classID, method string) *orderedMap {
 	name := "Map"
 	if class == classSet {
 		name = "Set"
+	}
+	if method == "size" {
+		name = "get " + name
 	}
 	panic(r.newTypeError("Method %s.prototype.%s called on incompatible receiver %s", name, method, r.noSideEffectsToString(v)))
 }
@@ -309,27 +334,27 @@ func (r *Runtime) initMapSet() {
 		}
 		return objVal(o)
 	})
-	r.defineFunc(mp, "get", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.defineFunc(mp, "get", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classMap, "get")
 		if e, ok := m.get(arg(args, 0)); ok {
 			return e.value
 		}
 		return Undefined
-	})
-	r.defineFunc(mp, "set", 2, func(r *Runtime, this Value, args []Value) Value {
+	}), intrMapGet)
+	intrinsicFunc(r.defineFunc(mp, "set", 2, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classMap, "set")
 		m.set(arg(args, 0), arg(args, 1))
 		return this
-	})
-	r.defineFunc(mp, "has", 1, func(r *Runtime, this Value, args []Value) Value {
+	}), intrMapSet)
+	intrinsicFunc(r.defineFunc(mp, "has", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classMap, "has")
 		_, ok := m.get(arg(args, 0))
 		return Bool(ok)
-	})
-	r.defineFunc(mp, "delete", 1, func(r *Runtime, this Value, args []Value) Value {
+	}), intrMapHas)
+	intrinsicFunc(r.defineFunc(mp, "delete", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classMap, "delete")
 		return Bool(m.remove(arg(args, 0)))
-	})
+	}), intrMapDelete)
 	r.defineFunc(mp, "clear", 0, func(r *Runtime, this Value, args []Value) Value {
 		r.thisMap(this, classMap, "clear").clear()
 		return Undefined
@@ -356,18 +381,11 @@ func (r *Runtime) initMapSet() {
 		m.set(k, v)
 		return v
 	})
-	r.defineFunc(mp, "forEach", 1, func(r *Runtime, this Value, args []Value) Value {
-		m := r.thisMap(this, classMap, "forEach")
-		f := r.callbackArg(args, "Map.prototype.forEach")
-		c := m.cursor()
-		for e := c.next(); e != nil; e = c.next() {
-			r.call(f, arg(args, 1), e.value, e.key, this)
-		}
-		return Undefined
-	})
+	r.defineJS(mp, "Map.forEach", 1)
 	r.defineGetter(mp, r.atoms.internGo("size"), "size", func(r *Runtime, this Value, args []Value) Value {
 		return Int(int64(r.thisMap(this, classMap, "size").size))
 	}, nil)
+	intrinsicFunc(mp.slots[mp.shape.find(r.atoms.internGo("size"))].accessor().get, intrMapSize)
 	mip := r.newObjectProto(r.iteratorProto, classObject)
 	r.mapIteratorProto = mip
 	r.setOwn(mip, symToStringTag, StringValue("Map Iterator"), propConfigurable)
@@ -422,7 +440,7 @@ func (r *Runtime) initMapSet() {
 				if !ok {
 					break
 				}
-				m.set(v, v)
+				m.add(v)
 			}
 			return objVal(o)
 		}
@@ -439,35 +457,28 @@ func (r *Runtime) initMapSet() {
 	r.defineSpecies(sctor)
 	r.setAdd = r.defineFunc(sp, "add", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "add")
-		v := arg(args, 0)
-		m.set(v, v)
+		m.add(arg(args, 0))
 		return this
 	})
-	r.defineFunc(sp, "has", 1, func(r *Runtime, this Value, args []Value) Value {
+	intrinsicFunc(r.setAdd, intrSetAdd)
+	intrinsicFunc(r.defineFunc(sp, "has", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "has")
 		_, ok := m.get(arg(args, 0))
 		return Bool(ok)
-	})
-	r.defineFunc(sp, "delete", 1, func(r *Runtime, this Value, args []Value) Value {
+	}), intrSetHas)
+	intrinsicFunc(r.defineFunc(sp, "delete", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "delete")
 		return Bool(m.remove(arg(args, 0)))
-	})
+	}), intrSetDelete)
 	r.defineFunc(sp, "clear", 0, func(r *Runtime, this Value, args []Value) Value {
 		r.thisMap(this, classSet, "clear").clear()
 		return Undefined
 	})
-	r.defineFunc(sp, "forEach", 1, func(r *Runtime, this Value, args []Value) Value {
-		m := r.thisMap(this, classSet, "forEach")
-		f := r.callbackArg(args, "Set.prototype.forEach")
-		c := m.cursor()
-		for e := c.next(); e != nil; e = c.next() {
-			r.call(f, arg(args, 1), e.key, e.key, this)
-		}
-		return Undefined
-	})
+	r.defineJS(sp, "Set.forEach", 1)
 	r.defineGetter(sp, r.atoms.internGo("size"), "size", func(r *Runtime, this Value, args []Value) Value {
 		return Int(int64(r.thisMap(this, classSet, "size").size))
 	}, nil)
+	intrinsicFunc(sp.slots[sp.shape.find(r.atoms.internGo("size"))].accessor().get, intrSetSize)
 	sip := r.newObjectProto(r.iteratorProto, classObject)
 	r.setIteratorProto = sip
 	r.setOwn(sip, symToStringTag, StringValue("Set Iterator"), propConfigurable)
@@ -579,8 +590,10 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	}
 	copyMap := func(m *orderedMap) *orderedMap {
 		n := newOrderedMap()
-		for e := m.head; e != nil; e = e.next {
-			n.set(e.key, e.key)
+		for i := range m.entries {
+			if e := &m.entries[i]; !e.key.isEmpty() {
+				n.set(e.key, e.key)
+			}
 		}
 		return n
 	}

@@ -145,16 +145,31 @@ const (
 	offIterKind  = int32(unsafe.Offsetof(iterRecord{}.kind))
 	offIterOwn   = int32(unsafe.Offsetof(iterRecord{}.own))
 
-	offCursorMap    = int32(unsafe.Offsetof(mapCursor{}.m))
-	offCursorCur    = int32(unsafe.Offsetof(mapCursor{}.cur))
-	offEntryNext    = int32(unsafe.Offsetof(mapEntry{}.next))
-	offEntryDeleted = int32(unsafe.Offsetof(mapEntry{}.deleted))
-	offSpareIter    = int32(unsafe.Offsetof(Runtime{}.spareIter))
+	offIterSpare = int32(unsafe.Offsetof(iterRecord{}.spare))
+	offSpareIter = int32(unsafe.Offsetof(Runtime{}.spareIter))
+	offRootShape = int32(unsafe.Offsetof(Runtime{}.rootShape))
+
+	offCursorMap  = int32(unsafe.Offsetof(mapCursor{}.m))
+	offCursorOf   = int32(unsafe.Offsetof(mapCursor{}.of))
+	offCursorAt   = int32(unsafe.Offsetof(mapCursor{}.at))
+	offMapEntries = int32(unsafe.Offsetof(orderedMap{}.entries))
+	offMapBuckets = int32(unsafe.Offsetof(orderedMap{}.buckets))
+	offMapSize    = int32(unsafe.Offsetof(orderedMap{}.size))
+	offMapFirst   = int32(unsafe.Offsetof(orderedMap{}.first))
+	offEntryValue = int32(unsafe.Offsetof(mapEntry{}.value))
+	offEntryHash  = int32(unsafe.Offsetof(mapEntry{}.hash))
+	offEntryChain = int32(unsafe.Offsetof(mapEntry{}.chain))
+	mapEntrySize  = int32(unsafe.Sizeof(mapEntry{}))
+	offObjExt     = int32(unsafe.Offsetof(Object{}.ext))
+	offExtData    = int32(unsafe.Offsetof(objExt{}.internal)) + ptrSize // what the interface has a pointer to
 )
 
 // (what iterNext relies on)
 var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.key)+iterKindKeys]
 var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.value)-iterKindValues*unsafe.Sizeof(Value{})]
+
+// (what entryAt relies on)
+var _ = [1]struct{}{}[mapEntrySize-40]
 
 // (newArray finds the list for a number by adding it twice, times 16)
 var _ = [1]struct{}{}[madeObjectsSize-32]
