@@ -202,10 +202,27 @@ func (b *builder) instr(in *instr) {
 		b.callOp(in)
 	case OpNew:
 		b.newOp(in)
-	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpIn, OpRegExp, OpToString,
+	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpRegExp, OpToString,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
-		OpPow, OpToObject, OpRequireObjectCoercible, OpArrayHole:
+		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
+	case OpIn:
+		b.in(in)
+	case OpToObject:
+		if s := b.site(); b.unseen() || s.b != sawObject || b.object(b.stack[len(b.stack)-1]) == nil {
+			b.step(in)
+		}
+	case OpCallable:
+		p := b.object(b.stack[len(b.stack)-1])
+		if p == nil {
+			b.step(in)
+			return
+		}
+		b.guard(&value{op: oGuardMask, args: []*value{p}, imm: int64(offObjFlags), aux: int64(objCallable)<<32 | int64(objCallable)}, noteShape)
+	case OpToLength:
+		if v := b.best(b.stack[len(b.stack)-1]); v.rep != repInt || v.lo < 0 {
+			b.step(in)
+		}
 	case OpToPropKeyRef:
 		// (a number is a key as it is, a string too)
 		n := len(b.stack)
@@ -225,7 +242,13 @@ func (b *builder) instr(in *instr) {
 			b.fail("has arguments that are its variables")
 		}
 		b.step(in)
-	case OpNewTargetRaw, OpCalleeRaw, OpHomeRaw, OpArgCount, OpGetArg, OpRestArgs, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
+	case OpArgCount:
+		if b.fr.up != nil {
+			b.push(b.int(int64(b.fr.argc)))
+			return
+		}
+		b.step(in)
+	case OpNewTargetRaw, OpCalleeRaw, OpHomeRaw, OpGetArg, OpRestArgs, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
 		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
@@ -727,6 +750,29 @@ func (b *builder) getElem(in *instr) {
 	b.step(in)
 }
 
+// in compiles key in object, for an element of an array that is there.
+func (b *builder) in(in *instr) {
+	s := b.site()
+	n := len(b.stack)
+	key, of := b.best(b.stack[n-2]), b.best(b.stack[n-1])
+	if !b.unseen() && s.elems == elemArray && s.a.only(sawNumber) && s.notes&noteIndex == 0 {
+		if o := b.object(of); o != nil {
+			o = b.fastArray(o)
+			size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
+			if i := b.index(key, size); i != nil {
+				at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+				w := b.load(&value{op: oLoadWord, rep: repWord}, at, i, 4, int64(offN), place2{what: memItem})
+				b.guard(&value{op: oGuardNot, args: []*value{w}, imm: int64(kindEmpty)}, noteIndex)
+				b.pop()
+				b.pop()
+				b.push(b.boolean(true))
+				return
+			}
+		}
+	}
+	b.step(in)
+}
+
 func (b *builder) typedLoad(data, i *value, shift uint8, kind taKind) *value {
 	x := map[taKind]*value{
 		taInt8:   {op: oLoad8S, rep: repInt, lo: math.MinInt8, hi: math.MaxInt8},
@@ -765,11 +811,20 @@ func (b *builder) putElem(in *instr) {
 		b.step(in)
 		return
 	}
-	switch s.elems {
+	elems := s.elems
+	define := in.c != 0
+	if define && elems == elemArray|elemBeyond {
+		elems = elemArray // (there is room for it: see $species)
+	}
+	switch elems {
 	case elemArray:
 		o := b.object(of)
 		if o == nil {
 			break
+		}
+		if define {
+			const has = objFastArray | objExtensible
+			b.guard(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(has|objExotic)<<32 | int64(has)}, noteShape)
 		}
 		o = b.fastArray(o)
 		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
@@ -778,7 +833,7 @@ func (b *builder) putElem(in *instr) {
 			break
 		}
 		at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
-		if b.facts.mem[memKey2{place2{what: memItem}, at.plain(), i.plain(), 0}] == nil {
+		if !define && b.facts.mem[memKey2{place2{what: memItem}, at.plain(), i.plain(), 0}] == nil {
 			w := &value{op: oLoadWord, rep: repWord}
 			b.loadTo(w, at, i, 4, int64(offN), place2{what: memItem})
 			b.add(w)
@@ -1421,7 +1476,7 @@ func stepsInPlace(op Op) bool {
 	case OpGetField, OpGetField2, OpPutField, OpGetElem, OpGetElem2, OpPutElem, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefPrivate,
 		OpHasPrivate, OpGetGlobal, OpPutGlobal, OpObject, OpObjectLit, OpArray, OpArrayPush, OpArrayHole, OpDefineElem, OpRegExp, OpTemplateObject,
 		OpInstanceof, OpIn, OpTypeof, OpToString, OpToPropKey, OpToPropKeyRef, OpToObject, OpRequireObjectCoercible, OpDeleteField, OpDeleteElem,
-		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpPow, OpBitAnd, OpBitOr, OpBitXor, OpBitNot, OpShl, OpSar, OpShr, OpNeg, OpInc, OpDec,
+		OpCallable, OpToLength, OpBuiltin, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpPow, OpBitAnd, OpBitOr, OpBitXor, OpBitNot, OpShl, OpSar, OpShr, OpNeg, OpInc, OpDec,
 		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe, OpCall:
 		return true
 	}
@@ -1626,7 +1681,8 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 	}
 	n := len(fc.code)
 	often := b.fr.often * float64(max(b.site().n, 1)) / float64(max(b.fr.sites[0].n, 1))
-	if n > optInlineLarge || n > optInlineSmall && b.loop == nil || b.size+n > optInlineTotal || often < optInlineOften && n > optInlineTiny {
+	large := n > optInlineSmall && b.loop == nil && !fc.ofEngine() // (these have a loop)
+	if n > optInlineLarge || large || b.size+n > optInlineTotal || often < optInlineOften && n > optInlineTiny {
 		return false
 	}
 	depth := 0
@@ -1657,7 +1713,7 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, often: often}
+		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, argc: argc, often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil

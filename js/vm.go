@@ -444,6 +444,10 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			}
 			stack[sp-1] = r.getElem(stack[sp-1], stack[sp])
 		case OpPutElem:
+			if in.c != 0 {
+				pc, sp = r.stepOp(fr, in, sp)
+				continue
+			}
 			sp -= 3
 			if !stack[sp+1].IsNumber() {
 				fr.inst.note(fr.code, fr.pc)

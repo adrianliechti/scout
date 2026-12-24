@@ -34,10 +34,13 @@ func (r *Runtime) getIdx(o *Object, i int64) Value {
 }
 
 func (r *Runtime) hasIdx(o *Object, i int64) bool {
-	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) && !o.arr[i].isEmpty() {
-		return true
-	}
-	return r.hasProperty(o, r.keyOf(i))
+	return hasElem(o, float64(i)) || r.hasProperty(o, r.keyOf(i))
+}
+
+// hasElem reports whether o is an array with the element k in arr.
+func hasElem(o *Object, k float64) bool {
+	i := int(k)
+	return o.flags&objFastArray != 0 && !o.isExotic() && float64(i) == k && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty()
 }
 
 // skipOthers returns the first index from k on, below n, where o may have x
@@ -104,7 +107,16 @@ func (r *Runtime) arraySpeciesCreate(orig *Object, n int64) *Object {
 	if !r.isArray(objVal(orig)) {
 		return r.arrayCreate(n, nil)
 	}
+	if orig.proto == r.arrayProto && !orig.isExotic() && r.isPlainArrayCtor(orig) {
+		return r.arrayCreate(n, nil)
+	}
 	c := r.get(orig, atomConstructor, objVal(orig))
+	if c.isConstructor() {
+		// (the Array of another realm is as good as this one's)
+		if re := r.objectRealm(c.obj()); re != nil && re != r.realm && c.obj() == re.arrayCtor {
+			c = Undefined
+		}
+	}
 	if c.IsObject() {
 		c = r.get(c.obj(), symSpecies, c)
 		if c.IsNull() {
@@ -115,7 +127,7 @@ func (r *Runtime) arraySpeciesCreate(orig *Object, n int64) *Object {
 		return r.arrayCreate(n, nil)
 	}
 	if !c.isConstructor() {
-		panic(r.newTypeError("species is not a constructor"))
+		panic(r.newTypeError("object.constructor[Symbol.species] is not a constructor"))
 	}
 	res := r.construct(c.obj(), []Value{Number(float64(n))}, nil)
 	if !res.IsObject() {
@@ -182,6 +194,7 @@ func (r *Runtime) initArray() {
 	intrinsicFunc(ctor, intrArray)
 	r.setOwn(r.global, atomArray, objVal(ctor), propHidden)
 	r.defineSpecies(ctor)
+	r.arraySpecies = ctor.slots[ctor.shape.find(symSpecies)].accessor().get
 
 	intrinsicFunc(r.defineFunc(ctor, "isArray", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Bool(r.isArray(arg(args, 0)))
@@ -347,91 +360,9 @@ func (r *Runtime) initArray() {
 	})
 	r.setOwn(proto, symIterator, objVal(r.arrayProtoValues), propHidden)
 
-	iterFn := func(name string, body func(o *Object, n int64, f, thisArg Value) Value) {
-		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
-			o := r.toObject(this)
-			n := r.lengthOf(o)
-			f := r.callbackArg(args, "Array.prototype."+name)
-			return body(o, n, f, arg(args, 1))
-		})
+	for _, name := range []string{"every", "some", "forEach", "map", "filter", "find", "findIndex", "findLast", "findLastIndex", "flatMap", "reduce", "reduceRight"} {
+		r.defineJS(proto, name, 1)
 	}
-	iterFn("every", func(o *Object, n int64, f, t Value) Value {
-		for k := int64(0); k < n; k++ {
-			if r.hasIdx(o, k) {
-				if !toBoolean(r.call(f, t, r.getIdx(o, k), Number(float64(k)), objVal(o))) {
-					return False
-				}
-			}
-		}
-		return True
-	})
-	iterFn("some", func(o *Object, n int64, f, t Value) Value {
-		for k := int64(0); k < n; k++ {
-			if r.hasIdx(o, k) {
-				if toBoolean(r.call(f, t, r.getIdx(o, k), Number(float64(k)), objVal(o))) {
-					return True
-				}
-			}
-		}
-		return False
-	})
-	iterFn("forEach", func(o *Object, n int64, f, t Value) Value {
-		for k := int64(0); k < n; k++ {
-			if r.hasIdx(o, k) {
-				r.call(f, t, r.getIdx(o, k), Number(float64(k)), objVal(o))
-			}
-		}
-		return Undefined
-	})
-	iterFn("map", func(o *Object, n int64, f, t Value) Value {
-		a := r.arraySpeciesCreate(o, n)
-		for k := int64(0); k < n; k++ {
-			if r.hasIdx(o, k) {
-				v := r.call(f, t, r.getIdx(o, k), Number(float64(k)), objVal(o))
-				r.createDataPropertyOrThrow(a, r.keyOf(k), v)
-			}
-		}
-		return objVal(a)
-	})
-	iterFn("filter", func(o *Object, n int64, f, t Value) Value {
-		a := r.arraySpeciesCreate(o, 0)
-		to := int64(0)
-		for k := int64(0); k < n; k++ {
-			if r.hasIdx(o, k) {
-				v := r.getIdx(o, k)
-				if toBoolean(r.call(f, t, v, Number(float64(k)), objVal(o))) {
-					r.createDataPropertyOrThrow(a, r.keyOf(to), v)
-					to++
-				}
-			}
-		}
-		return objVal(a)
-	})
-	findFn := func(name string, last, index bool) {
-		iterFn(name, func(o *Object, n int64, f, t Value) Value {
-			for i := int64(0); i < n; i++ {
-				k := i
-				if last {
-					k = n - 1 - i
-				}
-				v := r.getIdx(o, k)
-				if toBoolean(r.call(f, t, v, Number(float64(k)), objVal(o))) {
-					if index {
-						return Number(float64(k))
-					}
-					return v
-				}
-			}
-			if index {
-				return Int(-1)
-			}
-			return Undefined
-		})
-	}
-	findFn("find", false, false)
-	findFn("findIndex", false, true)
-	findFn("findLast", true, false)
-	findFn("findLastIndex", true, true)
 	r.defineFunc(proto, "fill", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		n := r.lengthOf(o)
@@ -443,29 +374,6 @@ func (r *Runtime) initArray() {
 		}
 		return objVal(o)
 	})
-	var flatten func(target, src *Object, srcLen, start int64, depth float64, mapper, thisArg Value) int64
-	flatten = func(target, src *Object, srcLen, start int64, depth float64, mapper, thisArg Value) int64 {
-		ti := start
-		for si := int64(0); si < srcLen; si++ {
-			if !r.hasIdx(src, si) {
-				continue
-			}
-			el := r.getIdx(src, si)
-			if !mapper.IsUndefined() {
-				el = r.call(mapper, thisArg, el, Number(float64(si)), objVal(src))
-			}
-			if depth > 0 && r.isArray(el) {
-				if len(r.frames) > r.maxDepth {
-					panic(r.newRangeError("Maximum call stack size exceeded"))
-				}
-				ti = flatten(target, el.obj(), r.lengthOf(el.obj()), ti, depth-1, Undefined, Undefined)
-			} else {
-				r.createDataPropertyOrThrow(target, r.keyOf(ti), el)
-				ti++
-			}
-		}
-		return ti
-	}
 	r.defineFunc(proto, "flat", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		n := r.lengthOf(o)
@@ -477,15 +385,7 @@ func (r *Runtime) initArray() {
 			}
 		}
 		a := r.arraySpeciesCreate(o, 0)
-		flatten(a, o, n, 0, depth, Undefined, Undefined)
-		return objVal(a)
-	})
-	r.defineFunc(proto, "flatMap", 1, func(r *Runtime, this Value, args []Value) Value {
-		o := r.toObject(this)
-		n := r.lengthOf(o)
-		f := r.callbackArg(args, "Array.prototype.flatMap")
-		a := r.arraySpeciesCreate(o, 0)
-		flatten(a, o, n, 0, 1, f, arg(args, 1))
+		r.flatten(a, o, n, 0, depth)
 		return objVal(a)
 	})
 	r.defineFunc(proto, "includes", 1, func(r *Runtime, this Value, args []Value) Value {
@@ -622,42 +522,6 @@ func (r *Runtime) initArray() {
 		r.setLength(o, n)
 		return Number(float64(n))
 	}), intrPush)
-	reduceFn := func(name string, right bool) {
-		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
-			o := r.toObject(this)
-			n := r.lengthOf(o)
-			f := r.callbackArg(args, "Array.prototype."+name)
-			k, end, step := int64(0), n, int64(1)
-			if right {
-				k, end, step = n-1, -1, -1
-			}
-			var acc Value
-			if len(args) > 1 {
-				acc = args[1]
-			} else {
-				found := false
-				for ; k != end; k += step {
-					if r.hasIdx(o, k) {
-						acc = r.getIdx(o, k)
-						found = true
-						k += step
-						break
-					}
-				}
-				if !found {
-					panic(r.newTypeError("Reduce of empty array with no initial value"))
-				}
-			}
-			for ; k != end; k += step {
-				if r.hasIdx(o, k) {
-					acc = r.call(f, Undefined, acc, r.getIdx(o, k), Number(float64(k)), objVal(o))
-				}
-			}
-			return acc
-		})
-	}
-	reduceFn("reduce", false)
-	reduceFn("reduceRight", true)
 	r.defineFunc(proto, "reverse", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && !r.arrayHasHoles(o) {
@@ -975,6 +839,8 @@ func setAll(vs []Value, v Value) {
 	}
 }
 
+// isPlainArrayCtor reports whether the species of o, an array with the
+// prototype arrayProto, is Array.
 func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 	if o.shape.find(atomConstructor) >= 0 {
 		return false
@@ -984,10 +850,7 @@ func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 		return false
 	}
 	j := r.arrayCtor.shape.find(symSpecies)
-	if j < 0 {
-		return false
-	}
-	return true
+	return j >= 0 && r.arrayCtor.slots[j].isAccessor() && r.arrayCtor.slots[j].accessor().get == r.arraySpecies
 }
 
 func (r *Runtime) arrayHasHoles(o *Object) bool {
@@ -997,6 +860,27 @@ func (r *Runtime) arrayHasHoles(o *Object) bool {
 		}
 	}
 	return false
+}
+
+// flatten implements FlattenIntoArray (§23.1.3.13.1) without a function.
+func (r *Runtime) flatten(target, src *Object, srcLen, start int64, depth float64) int64 {
+	ti := start
+	for si := int64(0); si < srcLen; si++ {
+		if !r.hasIdx(src, si) {
+			continue
+		}
+		el := r.getIdx(src, si)
+		if depth > 0 && r.isArray(el) {
+			if len(r.frames) > r.maxDepth {
+				panic(r.newRangeError("Maximum call stack size exceeded"))
+			}
+			ti = r.flatten(target, el.obj(), r.lengthOf(el.obj()), ti, depth-1)
+		} else {
+			r.createDataPropertyOrThrow(target, r.keyOf(ti), el)
+			ti++
+		}
+	}
+	return ti
 }
 
 // sortIndexedProperties implements §23.1.3.30.1 SortIndexedProperties
@@ -1025,95 +909,34 @@ func (r *Runtime) sortIndexedProperties(o *Object, n int64, cmp Value, skipHoles
 			defined = append(defined, v)
 		}
 	}
-	r.sortValues(defined, cmp)
+	defined = r.sortValues(defined, cmp)
 	for i := 0; i < undef; i++ {
 		defined = append(defined, Undefined)
 	}
 	return defined, holes
 }
 
-// sortValues sorts with SortCompare (stable merge sort).
-func (r *Runtime) sortValues(vals []Value, cmp Value) {
-	less := func(a, b Value) bool {
-		if !cmp.IsUndefined() {
-			v := r.toNumber(r.call(cmp, Undefined, a, b))
-			return v < 0
-		}
-		if a.IsNumber() && b.IsNumber() {
-			// compare as strings
-			if a.num() == b.num() {
-				return false
-			}
-		}
-		return r.toString(a).Compare(r.toString(b)) < 0
+// sortValues sorts with SortCompare. It may change vals.
+func (r *Runtime) sortValues(vals []Value, cmp Value) []Value {
+	if len(vals) < 2 {
+		return vals
 	}
-	if cmp.IsUndefined() {
-		// precompute strings
-		type pair struct {
-			s *String
-			v Value
-		}
-		ps := make([]pair, len(vals))
-		for i, v := range vals {
-			ps[i] = pair{r.toString(v), v}
-		}
-		sort.SliceStable(ps, func(i, j int) bool { return ps[i].s.Compare(ps[j].s) < 0 })
-		for i := range ps {
-			vals[i] = ps[i].v
-		}
-		return
+	if !cmp.IsUndefined() {
+		return r.callJS("$mergeSort", objVal(r.newArrayFrom(vals)), cmp).obj().arr
 	}
-	mergeSort(vals, less)
-}
-
-func mergeSort(a []Value, less func(a, b Value) bool) {
-	if len(a) < 2 {
-		return
+	type pair struct {
+		s *String
+		v Value
 	}
-	tmp := make([]Value, len(a))
-	var rec func(lo, hi int)
-	rec = func(lo, hi int) {
-		if hi-lo < 2 {
-			return
-		}
-		if hi-lo <= 8 {
-			for i := lo + 1; i < hi; i++ {
-				for j := i; j > lo && less(a[j], a[j-1]); j-- {
-					a[j], a[j-1] = a[j-1], a[j]
-				}
-			}
-			return
-		}
-		mid := (lo + hi) / 2
-		rec(lo, mid)
-		rec(mid, hi)
-		if !less(a[mid], a[mid-1]) {
-			return
-		}
-		copy(tmp[lo:hi], a[lo:hi])
-		i, j, k := lo, mid, lo
-		for i < mid && j < hi {
-			if less(tmp[j], tmp[i]) {
-				a[k] = tmp[j]
-				j++
-			} else {
-				a[k] = tmp[i]
-				i++
-			}
-			k++
-		}
-		for i < mid {
-			a[k] = tmp[i]
-			i++
-			k++
-		}
-		for j < hi {
-			a[k] = tmp[j]
-			j++
-			k++
-		}
+	ps := make([]pair, len(vals))
+	for i, v := range vals {
+		ps[i] = pair{r.toString(v), v}
 	}
-	rec(0, len(a))
+	sort.SliceStable(ps, func(i, j int) bool { return ps[i].s.Compare(ps[j].s) < 0 })
+	for i := range ps {
+		vals[i] = ps[i].v
+	}
+	return vals
 }
 
 func (r *Runtime) enterJoin(o *Object) bool {

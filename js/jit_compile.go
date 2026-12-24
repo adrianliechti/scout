@@ -340,6 +340,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return n, sp - n + 1, 0, 0
 	case OpObjectLit:
 		return n, sp - n + 1, 0, 0
+	case OpBuiltin:
+		return in.b, sp - in.b + 1, 0, 0
 	case OpClass:
 		if in.b&1 != 0 {
 			return 1, sp + 1, 0, 0

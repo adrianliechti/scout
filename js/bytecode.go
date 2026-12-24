@@ -77,7 +77,7 @@ const (
 	OpPutField    // A=atom: obj v ->
 	OpGetElem     // obj key -> v
 	OpGetElem2    // obj key -> obj v
-	OpPutElem     // obj key v ->
+	OpPutElem     // C=1 to define it: obj key v ->
 	OpDeleteField // A=atom: obj -> bool
 	OpDeleteElem  // obj key -> bool
 	OpGetSuper    // this home key -> v
@@ -204,6 +204,11 @@ const (
 	OpCreateDisposeStack // A=loc
 	OpObjectLit          // A=n B=literal key list C=cache: v1..vn -> obj
 
+	// for script_builtins.js
+	OpToLength // v -> n
+	OpCallable // throws if v is no function: v -> v
+	OpBuiltin  // A=index in builtinHelpers B=argc: args... -> v
+
 	// Common neighbours in one interpreter step. The first instruction
 	// reads the operands of those after it and skips them. The JIT and
 	// jumps into the sequence still see the individual instructions.
@@ -250,7 +255,7 @@ var opNames = [...]string{
 	"eq", "ne", "strict_eq", "strict_ne", "lt", "le", "gt", "ge", "instanceof", "in",
 	"to_string", "template_object", "regexp", "import_meta", "import_call", "require_object_coercible", "to_object",
 	"arguments", "rest_args", "debugger", "using", "dispose", "dispose_async", "create_dispose_stack",
-	"object_lit",
+	"object_lit", "to_length", "callable", "builtin",
 	"get_loc+get_loc", "get_loc+int", "get_loc+const", "get_loc+get_field", "get_loc+get_field2", "get_loc+get_elem", "put_loc+get_loc",
 	"uninit+put_loc", "inc_loc", "dec_loc",
 	"eq+jmp", "ne+jmp", "strict_eq+jmp", "strict_ne+jmp", "lt+jmp", "le+jmp", "gt+jmp", "ge+jmp",
@@ -335,7 +340,7 @@ var opStack = [OpLast][2]int8{
 	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
 	OpSetHome: {2, 1}, OpSetPrivateMethod: {2, 0}, OpDefineVarObj: {1, 0}, OpAsyncIterClose: {0, 1},
 	OpPrivateSym: {0, 1}, OpToPropKey: {1, 1}, OpToPropKeyRef: {1, 1},
-	OpObject: {0, 1}, OpArrayPush: {2, 1}, OpArrayHole: {1, 1}, OpArraySpread: {2, 1}, OpDefineField: {2, 1},
+	OpToLength: {1, 1}, OpCallable: {1, 1}, OpObject: {0, 1}, OpArrayPush: {2, 1}, OpArrayHole: {1, 1}, OpArraySpread: {2, 1}, OpDefineField: {2, 1},
 	OpDefineElem: {3, 1}, OpDefineMethod: {2, 1}, OpDefineMethodE: {3, 1}, OpSetProto: {2, 1}, OpSetFuncName: {2, 2},
 	OpClosure: {0, 1}, OpSetFieldInit: {2, 1}, OpFieldInit: {2, 2}, OpApply: {3, 1},
 	OpReturn: {1, 0}, OpReturnUndef: {0, 0}, OpDerivedReturn: {2, 0},

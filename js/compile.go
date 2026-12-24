@@ -18,6 +18,9 @@ type sourceInfo struct {
 	// builtin marks the embedder's own platform code (CompileBuiltin): its
 	// functions read as native and its frames stay out of stack traces.
 	builtin bool
+	// native marks the engine's own (script_builtins.js) among these: V8 shows such
+	// frames.
+	native bool
 	// sourceURL is the name a //# sourceURL= comment gives the script; it
 	// stands for file in stack traces.
 	sourceURL string
@@ -178,6 +181,9 @@ type funcCode struct {
 	nameStr    *String
 	jitted     // (jit.go)
 }
+
+// ofEngine reports whether fc is of a builtin in script_builtins.js.
+func (fc *funcCode) ofEngine() bool { return fc.source != nil && fc.source.native }
 
 // codeInst holds the per-runtime state of a funcCode: its inline caches and
 // the instances of nested functions. Compiled code itself is immutable once
@@ -526,6 +532,8 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(-int(a))
 	case OpObjectLit:
 		fs.adjust(1 - int(a))
+	case OpBuiltin:
+		fs.adjust(1 - int(b))
 	case OpSuperCall:
 		fs.adjust(-int(a) - 1)
 	case OpCopyDataProps:

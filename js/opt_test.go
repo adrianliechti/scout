@@ -139,3 +139,10 @@ func TestOptimizedEnds(t *testing.T) {
 	const seed = 30121
 	likeInterpreted(t, fmt.Sprint("program ", seed), loopProgram(rand.New(rand.NewPCG(seed, 3))))
 }
+
+// TestLikeV8AtOnce is TestLikeV8 with everything compiled or optimized as soon
+// as possible.
+func TestLikeV8AtOnce(t *testing.T) {
+	t.Run("compiled", func(t *testing.T) { compileAtOnce(t); TestLikeV8(t) })
+	t.Run("optimized", func(t *testing.T) { optimizeAtOnce(t); TestLikeV8(t) })
+}

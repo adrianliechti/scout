@@ -1279,10 +1279,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			vals[i] = r.taRawGet(ta, i)
 		}
 		if !cmp.IsUndefined() {
-			mergeSort(vals, func(a, b Value) bool {
-				v := r.toNumber(r.call(cmp, Undefined, a, b))
-				return v < 0
-			})
+			vals = r.sortValues(vals, cmp)
 		} else {
 			sort.SliceStable(vals, func(i, j int) bool {
 				a, b := vals[i], vals[j]

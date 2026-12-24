@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/adrianliechti/scout/js/parser"
 	"github.com/adrianliechti/scout/js/regexp"
@@ -738,8 +739,12 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 		return
 	}
 	isEval := false
-	if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" {
-		isEval = true
+	if id, ok := n.Callee.(*parser.Identifier); ok {
+		if name, ok := strings.CutPrefix(id.Name, "$"); ok && fs.c.src.native {
+			fs.emitHelper(name, n, sc)
+			return
+		}
+		isEval = id.Name == "eval"
 	}
 	fs.emitCalleeRef(n.Callee, sc)
 	if n.Optional {

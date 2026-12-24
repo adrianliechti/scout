@@ -36,7 +36,7 @@ type inlineFrame struct {
 	// be there. Before them are its this, and the function.
 	at       int
 	this, fn *value
-	args     []*value
+	argc     int
 	ctor     bool
 	// often is how often it runs each time that the graph's function does.
 	often float64

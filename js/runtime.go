@@ -313,8 +313,9 @@ type realm struct {
 	evalFn                                                           *Object
 	throwTypeErrorFn                                                 *Object
 	objectProtoToString, errorProtoToString                          *Object // for noSideEffectsToString
-	arrayProtoValues, arrayIterNext                                  *Object
-	hasInstance                                                      *Object // Function.prototype[Symbol.hasInstance]
+	arrayProtoValues, arrayIterNext, arraySpecies                    *Object
+	inJS                                                             map[string]*Object // see callJS
+	hasInstance                                                      *Object            // Function.prototype[Symbol.hasInstance]
 	promiseResolveFn, promiseThenFn                                  *Object
 	setAdd                                                           *Object
 	regexpExecFn                                                     *Object
@@ -586,6 +587,8 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 				}
 			}
 			cs.native = true
+		} else if fr.code.ofEngine() && fr.code.name[0] != '$' {
+			cs.code, cs.native = nil, true
 		} else if fr.code.source != nil && fr.code.source.builtin {
 			continue // nor are those of Web APIs written in JavaScript
 		}
@@ -1549,7 +1552,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 	}
 	fr := r.framePool[depth]
 	code := c.code
-	if fr.fnObj != f {
+	if fr.fnObj != f || fr.inst != c.inst {
 		need := code.nlocals + code.maxStack
 		buf := fr.buf
 		if cap(buf) < need {

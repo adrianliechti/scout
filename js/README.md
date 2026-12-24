@@ -31,6 +31,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
+| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: array functions that call others |
 | `lazy.go`, `lazy_group.go` | lazily realized builtin groups per realm, and the embedder's |
 | `api*.go`, `host.go`, `doc.go` | embedding API (values, objects, host classes, exotic objects, realms, modules, errors, console) |
 | `bench/` | benchmarks: binding-heavy workloads, startup, browser page startup |
@@ -201,6 +202,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
+- **Builtins in JavaScript**: `forEach`, `map`, `reduce` and the others that
+  call a function for each element of an array, and `sort` with one, are
+  written in JavaScript with a few words of their own for what only the
+  engine can do (`$species`, `$define`). So both compilers have them like any
+  function, and the optimizer puts them, with the function that they are
+  given, in place of the call. What they see is noted for each such call by
+  itself. Scripts cannot tell them from the native ones, also in stack traces.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution. Machine code belongs to the script, optimized
@@ -279,10 +287,10 @@ compiled):
 | Area | Pass | Rate |
 |---|---|---|
 | language | 43702/44074 | 99.2% |
-| built-ins without Temporal | 37485/37626 | 99.6% |
+| built-ins without Temporal | 37495/37626 | 99.7% |
 | annexB | 1341/1351 | 99.3% |
-| staging without Temporal | 2688/2768 | 97.1% |
-| all, without intl402 and Temporal | 85216/85819 | 99.3% |
+| staging without Temporal | 2690/2768 | 97.2% |
+| all, without intl402 and Temporal | 85228/85819 | 99.3% |
 | intl402 without Temporal | 2060/2214 | 93.0% |
 
 Temporal is not implemented. The annexB failures are the setters of

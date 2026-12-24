@@ -349,6 +349,10 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = r.getElem(stack[sp-2], stack[sp-1])
 	case OpPutElem:
 		sp -= 3
+		if in.c != 0 {
+			r.createDataPropertyOrThrow(stack[sp].obj(), r.toPropertyKey(stack[sp+1]), stack[sp+2])
+			break
+		}
 		if o := &stack[sp]; !stack[sp+1].IsNumber() {
 			fr.inst.note(code, fr.pc)
 		} else if o.IsObject() {
@@ -959,6 +963,12 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIn:
 		sp--
 		obj := stack[sp]
+		if !stack[sp-1].IsNumber() {
+			fr.inst.note(code, fr.pc)
+		} else if obj.IsObject() && hasElem(obj.obj(), stack[sp-1].num()) {
+			stack[sp-1] = True
+			break
+		}
 		if !obj.IsObject() {
 			panic(r.newTypeError("Cannot use 'in' operator to search for '%s' in %s", r.noSideEffectsToString(stack[sp-1]), r.noSideEffectsToString(obj)))
 		}
@@ -991,7 +1001,22 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("cannot destructure %s", r.typeofString(stack[sp-1])))
 		}
 	case OpToObject:
+		if stack[sp-1].IsNullish() && fr.code.ofEngine() && fr.code.name != "flatMap" { // (as in V8)
+			panic(r.newTypeError("Array.prototype.%s called on null or undefined", fr.code.name))
+		}
 		stack[sp-1] = objVal(r.toObject(stack[sp-1]))
+	case OpToLength:
+		stack[sp-1] = Number(float64(r.toLength(stack[sp-1])))
+	case OpCallable:
+		if v := stack[sp-1]; !v.isCallable() {
+			panic(r.newTypeError("%s is not a function", r.callbackDesc(v)))
+		}
+	case OpBuiltin:
+		args := stack[sp-int(in.b) : sp]
+		v := r.builtinHelper(in.a, args)
+		clear(args)
+		sp -= int(in.b) - 1
+		stack[sp-1] = v
 	case OpArguments:
 		stack[sp] = objVal(r.createArguments(fr, in.a == 1))
 		sp++

@@ -162,6 +162,40 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.putField(pc, in)
 	case OpGetElem, OpGetElem2, OpPutElem:
 		c.elem(pc, in)
+	case OpIn:
+		return c.in(pc, in)
+	case OpToObject:
+		top := len(c.stack) - 1
+		if c.isNumber(c.stack[top]) || !c.stack[top].inMem() {
+			return c.step(pc, in)
+		}
+		c.spill(top) // (as in OpToPropKeyRef)
+		c.kindAt(masm.NE, c.home(), c.slotOff(top), KindObject, c.slow(pc).label())
+	case OpCallable:
+		e := c.stack[len(c.stack)-1]
+		if c.isNumber(e) || !e.inMem() {
+			return c.step(pc, in)
+		}
+		c.reserve(1, 0)
+		s, p := c.slow(pc), c.allocP()
+		c.object(p, e, s)
+		a.Ld16(jT0, p, offObjFlags)
+		a.BrBits(masm.EQ, jT0, uint32(objCallable), s.label())
+	case OpToLength:
+		// (that of an array)
+		e := c.stack[len(c.stack)-1]
+		if !c.isNumber(e) {
+			return c.step(pc, in)
+		}
+		if e.how != inInt {
+			s := c.slow(pc)
+			f := c.float(e, s)
+			a.TruncF(jT1, f, s.label())
+			a.MovImm(jT0, 1<<53-1)
+			a.Br64(masm.HI, jT1, jT0, s.label()) // (nor is it negative)
+			a.CvtF(jF1, jT1)
+			a.BrF(masm.FNE, jF1, f, s.label())
+		}
 	case OpToPropKeyRef:
 		// (a number is a key as it is, a string or symbol too)
 		top := len(c.stack) - 1
@@ -1386,6 +1420,9 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 			a.Jmp(found)
 			return
 		}
+		if in.c != 0 { // (to define it, what the array inherits from does not matter)
+			bare = func() { a.BrMem8Imm(masm.NE, o, offObjClass, int32(classArray), s.label()) }
+		}
 		a.Br64Mem(masm.NE, i, o, offObjArr+ptrSize, s.label())
 		a.Br64Mem(masm.GE, i, o, offObjArr+2*ptrSize, s.label())
 		a.Ld16(jT0, o, offObjFlags)
@@ -1414,6 +1451,41 @@ func (c *jitCompiler) elem(pc int, in *instr) {
 	}
 	a.Bind(done)
 	c.push(entry{how: inMemory, reg: uint8(o)})
+}
+
+// in compiles key in object, for an element of an array.
+func (c *jitCompiler) in(pc int, in *instr) bool {
+	n := len(c.stack)
+	if key := c.stack[n-2]; c.noted(pc) || key.how == isShared || key.how == isConst && !key.num {
+		return c.step(pc, in)
+	}
+	c.reserve(1, 1)
+	a, s := c.a, c.slow(pc)
+	e, key := c.pop(), c.pop()
+	o := c.allocP()
+	i := c.index(key, s)
+	c.object(o, e, s)
+	a.Ld16(jT0, o, offObjFlags)
+	a.BrBits(masm.EQ, jT0, uint32(objFastArray), s.label())
+	a.BrBits(masm.NE, jT0, uint32(objExotic), s.label())
+	hole, done := a.NewLabel(), a.NewLabel()
+	a.Br64Mem(masm.HS, i, o, offObjArr+ptrSize, s.label())
+	a.Ld64(jT0, o, offObjArr)
+	a.AddMul16(jT0, jT0, i)
+	c.kindAt(masm.EQ, jT0, 0, kindEmpty, hole)
+	a.MovImm(o, 1)
+	a.Bind(done)
+	c.outOfLine(func() {
+		a.Bind(hole)
+		a.BrMem8Imm(masm.NE, o, offObjClass, int32(classArray), s.label())
+		a.Ld64(jT0, o, offObjProto)
+		a.CallAbs(jitStubs.bare)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		a.MovImm(o, 0)
+		a.Jmp(done)
+	})
+	c.push(entry{how: inBool, reg: uint8(o)})
+	return false
 }
 
 // stringElem is object for the e of e[i], with the case that it is a string,

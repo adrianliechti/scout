@@ -301,6 +301,8 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	case OpPutElem:
 		s.a |= kindOf(st[sp-2])
 		s.watchElem(st[sp-3], st[sp-2], true)
+	case OpIn:
+		s.watchElem(st[sp-1], st[sp-2], false)
 	case OpIterNext:
 		if it := (*iterRecord)(fr.regs[in.a].p); it.arr != nil && it.iter == nil && it.arr.flags&objFastArray != 0 {
 			s.elems |= elemArray
@@ -329,12 +331,28 @@ func (s *feedback) watchCall(r *Runtime, fn Value) {
 		if s.fnIs = weak.Make(fn.obj()); fn.obj().closure() != nil {
 			c := fn.obj().closure()
 			s.clo = &closure{code: c.code, inst: c.inst, realm: c.realm}
+			if c.code.ofEngine() {
+				s.clo.inst = newCodeInst(c.code) // (ownFeedback)
+			}
 		}
 	case s.fnIs.Value() != fn.obj():
 		s.fnIs = weak.Pointer[Object]{}
 		if c := fn.obj().closure(); s.clo == nil || c == nil || c.code != s.clo.code || c.inst != s.clo.inst {
 			s.other = true
 		}
+	}
+}
+
+// ownFeedback has the frame of a builtin in JavaScript that the call s has
+// just pushed note what it learns for this call alone: all of a page's code
+// calls the same builtin, with other functions and arrays each time.
+func (r *Runtime) ownFeedback(s *feedback) {
+	fr := r.frames[len(r.frames)-1]
+	if s.other || s.clo == nil || fr.code != s.clo.code || !fr.code.ofEngine() || fr.pc != 0 {
+		return
+	}
+	if fr.inst = s.clo.inst; fr.inst.caches == nil {
+		fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
 	}
 }
 

@@ -784,7 +784,9 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 			switch in.op {
 			case OpCall:
 				fr.ret = jitStubs.returned
+				s := &fr.inst.opt.sites[fr.pc]
 				if r.jitCall(fr, in) {
+					r.ownFeedback(s)
 					continue
 				}
 			case OpNew:
