@@ -40,6 +40,9 @@ type optFrame struct {
 	pc, sp   int32
 	this, fn optLoc
 	first, n int32 // of vals: the variables and operands, those of no matter are none
+	// args is where vals has the nargs arguments, or -1 if they are on the
+	// stack of the frame before.
+	args, nargs int32
 }
 
 // An optLoc is where a value is: its word and address if it is a pair, or
@@ -77,7 +80,7 @@ func (a *allocator) exitOf(v *value) *optExit {
 	}
 	t := &a.tables
 	for s := v.state; s != nil; s = s.up {
-		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - s.fr.fc.nlocals), first: int32(len(t.vals)), n: int32(len(s.vals))}
+		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - s.fr.fc.nlocals), first: int32(len(t.vals)), n: int32(len(s.vals)), args: -1}
 		for i, v := range s.vals {
 			var l optLoc
 			switch {
@@ -91,6 +94,12 @@ func (a *allocator) exitOf(v *value) *optExit {
 		}
 		if s.fr.up != nil {
 			f.this, f.fn = locate(s.fr.this), locate(s.fr.fn)
+			if s.fr.own {
+				f.args, f.nargs = int32(len(t.vals)), int32(len(s.fr.args))
+				for _, v := range s.fr.args {
+					t.vals = append(t.vals, locate(v))
+				}
+			}
 		}
 		t.frames = append(t.frames, f)
 		x.n++
@@ -1638,7 +1647,11 @@ func (e *optEmitter) fragment(m *mop) {
 	}
 	a.Ld64(jCaches, jT0, offInstCaches)
 	c.pc = pc + 1
-	if c.instr(pc, &fc.code[pc]) {
+	in := &fc.code[pc]
+	if m.v.as != nil {
+		in, c.as = m.v.as, m.v.as
+	}
+	if c.instr(pc, in) {
 		c.flush()
 	}
 	if ja || jb {

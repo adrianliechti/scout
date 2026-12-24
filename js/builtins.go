@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"strings"
+	"unsafe"
 )
 
 var (
@@ -65,9 +66,7 @@ func (r *Runtime) initGlobals() {
 		f := r.toNumber(arg(args, 0))
 		return Bool(!math.IsNaN(f) && !math.IsInf(f, 0))
 	}), intrIsFinite)
-	r.defineFunc(g, "parseInt", 2, func(r *Runtime, this Value, args []Value) Value {
-		return Number(r.parseInt(r.toString(arg(args, 0)), arg(args, 1)))
-	})
+	r.defineJS(g, "parseInt", 2)
 	r.defineFunc(g, "parseFloat", 1, func(r *Runtime, this Value, args []Value) Value {
 		return Number(parseFloatString(r.toString(arg(args, 0))))
 	})
@@ -84,6 +83,21 @@ func (r *Runtime) initGlobals() {
 		return Undefined
 	})
 	r.initURIFunctions()
+}
+
+// decimal returns the number that s has if it is nothing but a few digits.
+func (s *String) decimal() (int64, bool) {
+	if s.form != stringASCII || s.size == 0 || s.size > 15 {
+		return 0, false
+	}
+	n := int64(0)
+	for _, c := range unsafe.Slice((*byte)(s.p), s.size) {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n, true
 }
 
 // parseInt implements §19.2.5.

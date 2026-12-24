@@ -173,6 +173,8 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
+	// spreadArgs is where spreadNative has the arguments.
+	spreadArgs []Value
 	// spareIter are the records of loops that have ended, for the next ones.
 	spareIter *iterRecord
 	fnShape2  *Shape

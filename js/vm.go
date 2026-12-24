@@ -741,11 +741,12 @@ func (r *Runtime) throwNotConstructor(v Value, ref int32, consts []Value) {
 // ---------------------------------------------------------------------------
 // property access helpers
 
-func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
+// getFieldCached is get(o, key, this) with the inline cache c.
+func (r *Runtime) getFieldCached(o *Object, key Atom, this Value, c *propCache) Value {
 	if key == atomLength && o.class == classArray && !o.isExotic() {
 		return Number(float64(arrayLen(o)))
 	}
-	if v, ok := r.getShared(o, key, c); ok {
+	if v, ok := r.getShared(o, key, this, c); ok {
 		return v
 	}
 	// A typed array is like any object except for numeric property names.
@@ -771,7 +772,7 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 					o.shape.ownCached = true
 					r.remember(c, propCache{shape: o.shape, holder: o, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
 				}
-				return r.callGetter(v, objVal(o), key)
+				return r.callGetter(v, this, key)
 			}
 		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
 			if p == nil { // (it is undefined until the chain changes)
@@ -782,12 +783,12 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 			r.remember(c, propCache{shape: o.shape, holder: p, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
 			v := p.slots[i]
 			if v.isAccessor() {
-				return r.callGetter(v, objVal(o), key)
+				return r.callGetter(v, this, key)
 			}
 			return v
 		}
 	}
-	return r.get(o, key, objVal(o))
+	return r.get(o, key, this)
 }
 
 // getterReads is how often a getter is read as an object's own property before
@@ -799,7 +800,7 @@ const getterReads = 4
 var absent = &Object{shape: &Shape{}, slots: make([]Value, 1)}
 
 // getShared is getFieldCached for what the shared cache has.
-func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
+func (r *Runtime) getShared(o *Object, key Atom, this Value, c *propCache) (Value, bool) {
 	sc := r.shared.Load()
 	if sc == nil {
 		return Undefined, false
@@ -822,7 +823,7 @@ func (r *Runtime) getShared(o *Object, key Atom, c *propCache) (Value, bool) {
 	}
 	v := e.holder.slots[e.idx]
 	if v.isAccessor() {
-		return r.callGetter(v, objVal(o), key), true
+		return r.callGetter(v, this, key), true
 	}
 	return v, true
 }
@@ -1069,7 +1070,7 @@ func (r *Runtime) getElem(obj, key Value) Value {
 		k := r.toPropertyKey(key)
 		if !key.IsNumber() {
 			var c propCache // (compiled code finds it in the shared cache)
-			return r.getFieldCached(o, k, &c)
+			return r.getFieldCached(o, k, objVal(o), &c)
 		}
 		return r.get(o, k, obj)
 	}
@@ -1213,16 +1214,22 @@ func (r *Runtime) superBase(home Value) *Object {
 	return p
 }
 
-func (r *Runtime) getSuper(this, home, key Value) Value {
+// superObject returns the object that has super.key, which is a property of
+// this.
+func (r *Runtime) superObject(this, home Value, key Atom) *Object {
 	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
-	k := r.toPropertyKey(key)
 	p := r.superBase(home)
 	if p == nil {
-		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.atoms.goString(k)))
+		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.atoms.goString(key)))
 	}
-	return r.get(p, k, this)
+	return p
+}
+
+func (r *Runtime) getSuper(this, home, key Value) Value {
+	k := r.toPropertyKey(key)
+	return r.get(r.superObject(this, home, k), k, this)
 }
 
 func (r *Runtime) putSuper(this, home, key, v Value) {

@@ -1,6 +1,7 @@
 // Builtin functions that are written in JavaScript (script_builtins.go): those
-// that call functions of scripts for each element. The compilers can have
-// these in place of their calls then, and all of it in that of the builtin.
+// that call functions of scripts for each element, and small ones that do
+// little if they get what they mostly do. The compilers can have the former's
+// functions in place of their calls then, and all of it in that of the builtin.
 //
 // What they need of the engine has names that begin with $:
 //
@@ -135,6 +136,46 @@
 			if (k in o) value = $call(callback, undefined, value, o[k], k, o);
 		}
 		return value;
+	},
+
+	// These leave what takes long, and arguments that are not the usual ones, to
+	// Go.
+	indexOf(x, from) {
+		const o = $object(this), n = $length(o);
+		if (arguments.length > 1 || n > 16) return $indexOf(o, n, x, from);
+		for (let k = 0; k < n; k++) {
+			if (k in o && o[k] === x) return k;
+		}
+		return -1;
+	},
+	includes(x, from) {
+		const o = $object(this), n = $length(o);
+		if (arguments.length > 1 || n > 16 || x !== x) return $includes(o, n, x, from);
+		for (let k = 0; k < n; k++) {
+			if (o[k] === x) return true;
+		}
+		return false;
+	},
+	at(i) {
+		const o = $object(this), n = $length(o);
+		if (typeof i !== "number" || (i | 0) !== i) return $at(o, n, i);
+		const k = i < 0 ? n + i : i;
+		if (k >= 0 && k < n) return o[k];
+	},
+	"String.at"(i) {
+		if (typeof this !== "string" || typeof i !== "number" || (i | 0) !== i) return $stringAt(this, i);
+		const k = i < 0 ? this.length + i : i;
+		if (k >= 0 && k < this.length) return this[k];
+	},
+	"String.charAt"(i) {
+		if (typeof this !== "string" || typeof i !== "number" || (i | 0) !== i) return $charAt(this, i);
+		return i >= 0 && i < this.length ? this[i] : "";
+	},
+	parseInt(s, radix) {
+		if (typeof s === "number" && (radix === undefined || radix === 10)) {
+			if ((s | 0) === s || s >= 1 && s < 0x80000000 || s <= -1 && s > -0x80000000) return s | 0;
+		}
+		return $parseInt(s, radix);
 	},
 
 	// $mergeSort sorts the array list, which no script has, and returns it or

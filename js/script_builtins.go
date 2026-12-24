@@ -11,7 +11,10 @@ import (
 
 // # Builtins in JavaScript
 //
-// A builtin that calls a function of a script for each element (forEach) would
+// A builtin in Go is a call that leaves compiled code, which takes longer than
+// what the small ones do, as charAt.
+//
+// One that calls a function of a script for each element (forEach) would
 // have to go from compiled code to Go for it, and from there to compiled code
 // each time. Written in JavaScript it is compiled as scripts are, and the
 // optimizer has both it and the function that it calls in place of its call.
@@ -94,7 +97,7 @@ func (fs *funcState) emitForList(n *parser.ForOfStmt, sc *scope) {
 
 // builtinHelpers are the names, without the $, of the functions in Go that
 // script_builtins.js calls (OpBuiltin).
-var builtinHelpers = []string{"species", "flatten", "copy", "emptyReduce", "map", "set"}
+var builtinHelpers = []string{"species", "flatten", "copy", "emptyReduce", "map", "set", "indexOf", "includes", "at", "stringAt", "charAt", "parseInt"}
 
 func (r *Runtime) builtinHelper(i int32, args []Value) Value {
 	switch builtinHelpers[i] {
@@ -119,6 +122,23 @@ func (r *Runtime) builtinHelper(i int32, args []Value) Value {
 		m := r.thisMap(args[0], class, "forEach")
 		r.callbackArg(args[1:], "")
 		return ptrVal(r.listRecord(m, iterKindEntries))
+	case "indexOf":
+		return r.arrayIndexOf(args[0].obj(), int64(args[1].num()), args[2], args[3])
+	case "includes":
+		return r.arrayIncludes(args[0].obj(), int64(args[1].num()), args[2], args[3])
+	case "at":
+		return r.arrayAt(args[0].obj(), int64(args[1].num()), args[2])
+	case "stringAt":
+		return r.stringAt(r.thisStr(args[0], "at"), args[1])
+	case "charAt":
+		return r.charAt(r.thisStr(args[0], "charAt"), args[1])
+	case "parseInt":
+		if args[0].Kind() == KindString && (args[1].IsUndefined() || args[1] == Int(10)) {
+			if n, ok := args[0].str().decimal(); ok {
+				return Number(float64(n))
+			}
+		}
+		return Number(r.parseInt(r.toString(args[0]), args[1]))
 	case "emptyReduce":
 		panic(r.newTypeError("Reduce of empty array with no initial value"))
 	}

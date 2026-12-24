@@ -81,6 +81,18 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
 		c.pushObject()
 
+	case OpSuperBase:
+		s := c.slow(pc)
+		p := c.pop()
+		if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
+			b, o := c.address(e, jT1)
+			c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+		}
+		c.object(jT1, p, s)
+		a.Ld64(jT0, jT1, offObjProto)
+		a.Br64Imm(masm.EQ, jT0, 0, s.label())
+		c.pushObject()
+
 	case OpGetLoc:
 		c.pushLocal(in.a)
 	case OpGetLocChk:
@@ -268,6 +280,8 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.construct(pc, len(c.stack)-int(in.a)-2, int(in.a), true)
 	case OpCallSpread:
 		c.callSpread(pc, in)
+	case OpRestArgs:
+		c.restArgs(pc, in)
 	case OpApply:
 		if in.a != 0 && in.a != 2 {
 			return c.step(pc, in)
@@ -591,6 +605,42 @@ func (c *jitCompiler) literal(pc int, in *instr) {
 		c.storeMode(o, objectSize+int32(i)*int32(valSize), c.pop(), false, barrierOff)
 	}
 	a.Mov(jT0, o)
+	c.pushObject()
+}
+
+// restArgs compiles OpRestArgs with an array that Go has made ahead.
+func (c *jitCompiler) restArgs(pc int, in *instr) {
+	c.reserve(3, 0)
+	a := c.a
+	leave := c.slow(pc).label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	n, from, to := c.allocP(), c.allocP(), c.allocP()
+	some := a.NewLabel()
+	a.Ld64(n, jFrame, offFrameArgs+ptrSize)
+	a.AddImm(n, n, -in.a)
+	a.Br64Imm(masm.GE, n, 0, some)
+	a.MovImm(n, 0)
+	a.Bind(some)
+	a.Br64Imm(masm.GT, n, madeSlots, leave)
+	a.Ld64(to, jState, offRealm)
+	a.AddMul16(to, to, n)
+	a.AddMul16(to, to, n)
+	c.take(to, offRealmMade+(madeSlots+1)*madeObjectsSize, offObjectsList, offObjectsN, leave)
+	a.Ld64(from, jFrame, offFrameArgs)
+	a.AddImm(from, from, in.a*valSize)
+	a.AddImm(to, jT0, objectSize)
+	loop, done := a.NewLabel(), a.NewLabel()
+	a.Bind(loop)
+	a.Br64Imm(masm.EQ, n, 0, done)
+	a.Ld64(jT1, from, offN)
+	a.Ld64(jT2, from, offP)
+	a.St64(to, offN, jT1)
+	a.St64(to, offP, jT2)
+	a.AddImm(from, from, valSize)
+	a.AddImm(to, to, valSize)
+	a.AddImm(n, n, -1)
+	a.Jmp(loop)
+	a.Bind(done)
 	c.pushObject()
 }
 
@@ -1271,13 +1321,17 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.Bind(l)
 		c.accessor(o, offAccessorGet, s)
 		n := len(s.stack)
-		this := n - 1
-		if c.fc.code[pc].op == OpGetField2 { // (which leaves the object)
+		this, to, from := n-1, n-1, -1
+		if in := &c.fc.code[pc]; in.op == OpGetField2 { // (which leaves the object)
+			this, to, from = n, n, n-1
+		} else if in.c != 0 {
+			this, from = n, n-2
+		}
+		if from >= 0 {
 			for off := int32(0); off < valSize; off += 8 {
-				a.Ld64(jT0, c.home(), c.slotOff(this)+off)
-				a.St64(c.home(), c.slotOff(n)+off, jT0)
+				a.Ld64(jT0, c.home(), c.slotOff(from)+off)
+				a.St64(c.home(), c.slotOff(this)+off, jT0)
 			}
-			this = n
 		}
 		a.Ld64(jT0, jState, offJitTarget)
 		a.St64(c.home(), c.slotOff(this+1)+offP, jT0)
@@ -1287,7 +1341,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.AddImm(jT1, c.home(), c.slotOff(this))
 		a.JmpAbs(jitStubs.call)
 		c.comeBack(back, pc, n)
-		c.storeReturned(this)
+		c.storeReturned(to)
 		c.goOn(pc + 1)
 	})
 	return l

@@ -1,0 +1,32 @@
+const out = [], print = (...a) => { out.push(a.map(String).join(" ")); };
+const tell = f => { try { return String(f()); } catch (e) { return e instanceof Error ? e.name + ": " + e.message : "thrown " + String(e); } };
+function hot(name, f, change, ...args) { const seen = new Set; let first; for (let i = 0; i < 400; i++) { const v = tell(() => { let t; for (let k = 0; k < 20; k++) t = f(...args); return t; }); if (!i) first = v; seen.add(v); } const n = seen.size; const c = change ? tell(change) : ""; const after = new Set; for (let i = 0; i < 100; i++) after.add(tell(() => f(...args))); print(name, first, n, "|", c, "|", [...after].join(" / ")); }
+const mk = () => {
+  class A { constructor(n) { this.n = n; } m(x) { return this.n + x; } get v() { return this.n * 2; } set v(x) { this.n = x; } static s(x) { return this.name + x; } static get g() { return this.name; } get [Symbol.toStringTag]() { return "A" + this.n; } }
+  class B extends A { m(x) { return super.m(x) + "B"; } get v() { return super.v + 1; } set v(x) { super.v = x + 1; } static s(x) { return super.s(x) + "!"; } static get g() { return super.g + "?"; } none() { return super.none; } len() { return super.length; } key(k) { return super[k]; } arrow(x) { return [x].map(y => super.m(y) + super.v).join(); } tag() { return super.toString(); } call() { return super.nothing(); } inc() { return super.v++; } }
+  class C extends B { m(x) { return super.m(x) + "C"; } get v() { return super.v + 1; } static s(x) { return super.s(x) + "."; } }
+  return { A, B, C };
+};
+for (const K of ["B", "C"]) {
+  const run = (name, f, change) => { const c = mk(); const o = new c[K](1); hot(K + " " + name, () => f(o, c), change && (() => change(c, o))); };
+  run("m", o => o.m(1), c => { c.A.prototype.m = function (x) { return "new" + this.n + x; }; });
+  run("m deleted", o => o.m(1), c => { delete c.A.prototype.m; }); run("m string", o => o.m(1), c => { c.A.prototype.m = "text"; });
+  run("m getter", o => o.m(1), c => { Object.defineProperty(c.A.prototype, "m", { get() { const n = this.n; return x => "got" + n + x; } }); });
+  run("prototype", o => o.m(1), c => { Object.setPrototypeOf(c.B.prototype, { m(x) { return "other" + this.n; } }); }); run("prototype null", o => o.m(1), c => { Object.setPrototypeOf(c.B.prototype, null); });
+  run("v", o => o.v, c => { Object.defineProperty(c.A.prototype, "v", { get() { return "again" + this.n; } }); }); run("v value", o => o.v, c => { Object.defineProperty(c.A.prototype, "v", { value: 7 }); }); run("v prototype", o => o.v, c => { Object.setPrototypeOf(c.B.prototype, { __proto__: { get v() { return this.n + "deep"; } } }); });
+  run("v throws", o => o.v, c => { Object.defineProperty(c.A.prototype, "v", { get() { throw new Error("no " + this.n); } }); });
+  run("set v", o => { o.v = 3; return o.n; }); run("static", (o, c) => c[K].s(1), c => { c.A.s = x => "own" + x; }); run("static getter", (o, c) => c[K].g, c => { Object.setPrototypeOf(c.B, class Z { static get g() { return this.name + "Z"; } static s() {} }); });
+  run("none", o => o.none(), c => { c.A.prototype.none = "some"; }); run("length", o => o.len(), c => { Object.setPrototypeOf(c.B.prototype, [1, 2]); }); run("key", o => o.key("v") + o.key("n") + o.key(Symbol.toStringTag));
+  run("arrow", o => o.arrow(1), c => { c.A.prototype.m = () => "arrow"; }); run("toString", o => o.tag()); run("no function", o => o.call(), c => { c.A.prototype.nothing = () => "now"; }); run("increment", o => { const v = o.inc(); o.n = 1; return v; });
+  run("other this", (o, c) => c[K].prototype.m.call({ n: "x" }, 1) + tell(() => c[K].prototype.m.call(5, 1)) + tell(() => c[K].prototype.v), c => { }); run("this undefined", (o, c) => c[K].prototype.m.call(undefined, 1));
+}
+{ const p = { get a() { return this.x; }, f() { return "f" + this.x; } }, q = { get a() { return "q" + this.x; }, f() { return "g" + this.x; } }; const o = { __proto__: p, x: 1, r() { return super.a + super.f(); }, s: { __proto__: q, x: 2, r() { return super.a + super.f(); } } }; hot("literals", () => o.r() + o.s.r(), () => { Object.setPrototypeOf(o, q); }); const both = [o.r, o.s.r]; let i = 0; hot("which", () => both[i++ & 1].call(o) + both[i++ & 1].call(o)); }
+{ const make = b => ({ __proto__: b, t() { return super.t() + 1; } }); const l = [{ t: () => 1 }, { t: () => 2 }, { __proto__: { t: () => 3 } }, { t() { return this === undefined; } }, { a: 1, t: () => 5 }, { a: 1, b: 2, t: () => 6 }].map(make); hot("many homes", () => l.map(o => o.t()).join()); }
+{ class A { constructor() { this.a = 1; } get early() { return "e"; } } class B extends A { constructor(first) { if (first) print(tell(() => super.early)); super(); this.b = super.early; } } hot("before super()", x => new B(false).b); new B(true); class D extends A { constructor(x) { const f = () => super.early; if (x) f(); super(); this.d = f(); } } hot("arrow before super()", () => new D(false).d); hot("early", () => new D(true).d); }
+{ class A { f = 1; g() { return 2; } } class B extends A { h = super.g(); i = () => super.g; static z = super.name; static { print(super.name, super.g); } } hot("fields", () => new B().h + String(new B().i().name) + B.z); }
+{ const p = new Proxy({ m() { return "proxied"; } }, { get(t, k, r) { return k === "z" ? r.id : Reflect.get(t, k, r); } }); const o = { __proto__: p, id: 9, z() { return super.z + super.m(); } }; hot("proxy", () => o.z()); }
+{ class L extends Array { constructor(...a) { super(...a); } push(...a) { return super.push(...a); } get length2() { return super.length + super.concat([1]).length; } map(f) { return super.map(f); } } hot("array", () => { const l = new L(1, 2); l.push(3); return l.length2 + ":" + l.map(x => x + 1); }); }
+{ class E1 extends Error { get message() { return "m" + super.name; } toString() { return "E1 " + super.toString(); } } hot("error", () => String(new E1("x"))); }
+class St { m() { throw new Error("deep"); } } class Su extends St { m() { return super.m(); } } { const s = new Su; let r; for (let i = 0; i < 500; i++) try { s.m(); } catch (e) { r = e.stack.split("\n").slice(0, 3).map(l => l.trim().replace(/\(?[^ (]*:(\d+):(\d+)\)?/, "@$1:$2")).join(" | "); } print(r); }
+class No extends null { static f() { return super.x; } g() { return super.g(); } } print(tell(() => No.f()), tell(() => No.prototype.g()), tell(() => ({ __proto__: null, a() { return super.a; } }).a()), tell(() => ({ __proto__: null, a() { return super.a.b; } }).a()));
+out.join("\n");

@@ -369,6 +369,9 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 	if v := r.realm.thisValue; v != nil {
 		j.global = v
 	}
+	for c := range uint16(len(r.charStrings)) {
+		r.charString(c) // (compiled code goes by all being there)
+	}
 	j.typeNames = map[string]Value{"number": r.jit.types[KindNumber], "string": r.jit.types[KindString], "boolean": r.jit.types[KindBool], "object": r.jit.types[KindNull]}
 	j.seen = map[*codeInst][]uint8{}
 	j.collect(r, fr.inst, fr.code, 0)
@@ -419,6 +422,13 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 		s := &sites[i]
 		if s.clo != nil && !s.other {
 			j.collect(r, s.clo.inst, s.clo.code, depth+1)
+		}
+		if s.via != nil {
+			t := *s.via
+			t.hold()
+			if s.via = &t; t.clo != nil && !t.other {
+				j.collect(r, t.clo.inst, t.clo.code, depth+1)
+			}
 		}
 		for k := range s.accesses {
 			if at := &s.accesses[k]; at.getter == aGetter && at.holder != nil {
@@ -694,6 +704,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	// (all of them first: the slots are gone then)
 	vals := make([][]Value, len(frames))
 	fns := make([][2]Value, len(frames))
+	args := make([][]Value, len(frames))
 	for i, f := range frames {
 		vals[i] = make([]Value, f.n)
 		for k, l := range c.tables.vals[f.first : f.first+f.n] {
@@ -703,6 +714,12 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		}
 		if i > 0 {
 			fns[i] = [2]Value{value(f.this), value(f.fn)}
+			if f.args >= 0 {
+				args[i] = make([]Value, f.nargs)
+				for k, l := range c.tables.vals[f.args : f.args+f.nargs] {
+					args[i][k] = value(l)
+				}
+			}
 		}
 	}
 	clear(fr.buf[fr.code.frameSize:])
@@ -713,16 +730,20 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		if i > 0 {
 			up := r.frames[len(r.frames)-1]
 			fn := fns[i][1].obj()
-			argc := 0
-			switch in := &up.code.code[up.pc]; in.op {
-			case OpGetField, OpGetField2, OpCallSpread: // (for the latter see callSpread)
-			case OpPutField:
-				argc = 1
-			default:
-				argc = int(in.a)
+			given := args[i]
+			if f.args < 0 {
+				argc := 0
+				switch in := &up.code.code[up.pc]; in.op {
+				case OpGetField, OpGetField2, OpCallSpread:
+				case OpPutField:
+					argc = 1
+				default:
+					argc = int(in.a)
+				}
+				given = up.stack[up.sp-argc : up.sp]
 			}
 			up.ret = jitStubs.returned
-			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], up.stack[up.sp-argc:up.sp], nil)
+			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], given, nil)
 			r.pushFrame(fr)
 			if fr.inst.caches == nil {
 				fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
@@ -824,6 +845,9 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 				s := &fr.inst.opt.sites[fr.pc]
 				if r.jitCall(fr, in) {
 					r.ownFeedback(s)
+					if s.via != nil {
+						r.ownFeedback(s.via)
+					}
 					continue
 				}
 			case OpNew:

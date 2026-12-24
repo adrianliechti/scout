@@ -69,6 +69,23 @@ func (b *builder) instr(in *instr) {
 	case OpThisRaw:
 		b.push(b.this())
 
+	case OpHomeRaw:
+		p := b.ofClosure(offCloHome)
+		b.push(b.objectValue(b.guard(&value{op: oGuardNot, args: []*value{p}}, noteKind)))
+	case OpSuperBase:
+		n := len(b.stack)
+		o := b.object(b.stack[n-1])
+		if o == nil {
+			b.step(in)
+			return
+		}
+		if !b.initialized(b.stack[n-2]) {
+			return
+		}
+		p := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto})
+		b.pop()
+		b.push(b.objectValue(b.guard(&value{op: oGuardNot, args: []*value{p}}, noteKind)))
+
 	case OpGetLoc, OpGetLocChk:
 		v := b.locals[in.a]
 		if v == nil {
@@ -245,11 +262,25 @@ func (b *builder) instr(in *instr) {
 		b.step(in)
 	case OpArgCount:
 		if b.fr.up != nil {
-			b.push(b.int(int64(b.fr.argc)))
+			b.push(b.int(int64(len(b.fr.args))))
 			return
 		}
 		b.step(in)
-	case OpNewTargetRaw, OpCalleeRaw, OpHomeRaw, OpGetArg, OpRestArgs, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
+	case OpRestArgs:
+		if b.fr.up == nil {
+			b.step(in)
+			return
+		}
+		// (an array literal, whose values are the arguments)
+		rest := b.fr.args[min(int(in.a), len(b.fr.args)):]
+		if len(rest) > madeSlots {
+			b.refuse("many arguments")
+		}
+		b.stack = slices.Concat(b.stack, rest)
+		b.then, b.before = b.stack, nil
+		lit := &instr{op: OpArray, a: int32(len(rest))}
+		b.stepAs(lit, lit)
+	case OpNewTargetRaw, OpCalleeRaw, OpGetArg, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
 		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
@@ -324,6 +355,15 @@ func (b *builder) initialized(v *value) bool {
 	return true
 }
 
+// ofClosure loads the pointer that the closure which runs has at off.
+func (b *builder) ofClosure(off int32) *value {
+	at, from := b.fr.fn, int64(offObjClosure)
+	if b.fr.up == nil {
+		at, from = b.load(&value{op: oLoadPtr, rep: repPtr}, b.frame, nil, 0, int64(offFrameClo), place2{}), 0
+	}
+	return b.load(&value{op: oLoadPtr, rep: repPtr}, at, nil, 0, from+int64(off), place2{})
+}
+
 // cell returns the address of the Cell that in is about.
 func (b *builder) cell(in *instr) (*value, place2) {
 	ptr := func(base *value, off int64, at place2) *value {
@@ -337,13 +377,7 @@ func (b *builder) cell(in *instr) (*value, place2) {
 		cells := ptr(b.frame, int64(offFrameCells), place2{})
 		return ptr(cells, int64(in.a)*int64(ptrSize), place2{what: memOwn}), place2{memCell, 0}
 	}
-	var cells *value
-	if b.fr.up != nil {
-		cells = ptr(b.fr.fn, int64(offObjClosure+offCloCells), place2{})
-	} else {
-		cells = ptr(ptr(b.frame, int64(offFrameClo), place2{}), int64(offCloCells), place2{})
-	}
-	return ptr(cells, int64(in.a)*int64(ptrSize), place2{}), place2{memCell, 0}
+	return ptr(b.ofClosure(offCloCells), int64(in.a)*int64(ptrSize), place2{}), place2{memCell, 0}
 }
 
 func (b *builder) getGlobal(in *instr) {
@@ -412,7 +446,10 @@ func (b *builder) getField(in *instr) {
 		if in.op == OpGetField {
 			base--
 		}
-		if b.inline(t, base, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), nil) {
+		if in.c != 0 {
+			o = b.stack[base-1]
+		}
+		if b.inline(t, base, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), nil, false) {
 			return
 		}
 		b.stack = b.then
@@ -631,7 +668,7 @@ func (b *builder) putField(in *instr) {
 	}
 	if in.op == OpPutField {
 		if t, o := b.accessor(b.stack[n-2], s); t != nil {
-			if b.inline(t, n-2, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), []*value{b.best(b.stack[n-1])}) {
+			if b.inline(t, n-2, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), []*value{b.best(b.stack[n-1])}, false) {
 				if b.cur != nil {
 					b.pop()
 				}
@@ -839,8 +876,30 @@ func (b *builder) getElem(in *instr) {
 		i, shift := b.typedIndex(o, i, s)
 		put(b.typedLoad(data, i, shift, s.array))
 		return
+	case elemString:
+		p := b.ofKind(of, KindString)
+		if p == nil || s.notes&noteIndex != 0 {
+			break
+		}
+		if i := b.index(key, b.stringLen(p)); i != nil {
+			put(b.charString(b.stringItem(p, i)))
+			return
+		}
 	}
 	b.step(in)
+}
+
+// stringItem returns the UTF-16 unit i, which there is, of the string p.
+func (b *builder) stringItem(p, i *value) *value {
+	return b.pure(&value{op: oStringItem, rep: repInt, args: []*value{p, i}, hi: math.MaxUint16, state: b.stateNow(), note: noteKind})
+}
+
+// charString returns the string of one unit, which is expected to be one of
+// those that Runtime.charStrings has.
+func (b *builder) charString(unit *value) *value {
+	unit = b.inRange(unit, 0, int64(len(Runtime{}.charStrings))-1, noteIndex)
+	p := b.load(&value{op: oLoadPtr, rep: repPtr}, b.state0, unit, 3, int64(offCharStrings), place2{})
+	return b.pair(b.wordConst(int64(KindString)), p, sawString)
 }
 
 // in compiles key in object, for an element of an array that is there.
@@ -943,6 +1002,7 @@ func (b *builder) unpack(in *instr) {
 		b.stepJump(in, in.b)
 		return
 	}
+	b.plain(o)
 	vals := b.elements(o, int(in.a), math.MaxInt32)
 	b.pop()
 	for _, v := range slices.Backward(vals) {
@@ -951,10 +1011,9 @@ func (b *builder) unpack(in *instr) {
 }
 
 // elements returns the first n elements of the object o, which is expected to
-// be an array of at most most, all there, that is iterated over as usual.
+// be an array of at most most, all there.
 func (b *builder) elements(o *value, n int, most int64) []*value {
 	s := b.site()
-	b.plain(o)
 	o = b.fastArray(o)
 	size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
 	// (none of what follows can be in front of this, which has no other use)
@@ -977,9 +1036,7 @@ func (b *builder) elements(o *value, n int, most int64) []*value {
 }
 
 // callSpread compiles OpCallSpread. A function that is called with as many
-// elements each time gets them in place, unless it asks for its arguments
-// itself: these are not on the stack, where Go looks for them if the code gives
-// up (Runtime.gaveUp).
+// elements each time gets them in place.
 func (b *builder) callSpread(in *instr) {
 	s := b.site()
 	if b.unseen() {
@@ -988,13 +1045,11 @@ func (b *builder) callSpread(in *instr) {
 	}
 	n := len(b.stack)
 	base := n - int(in.a) - 3
-	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && !s.clo.code.readsArgs && b.canInline(s) {
+	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && b.canInline(s) {
 		if o := b.object(b.stack[n-1]); o != nil {
 			this, fn, args := b.stack[base], b.best(b.stack[base+1]), slices.Clone(b.stack[base+2:n-1])
-			for _, v := range b.elements(o, int(s.count), int64(s.count)) {
-				args = append(args, v)
-			}
-			if b.inline(s, base, this, fn, args) {
+			b.plain(o)
+			if b.inline(s, base, this, fn, append(args, b.elements(o, int(s.count), int64(s.count))...), true) {
 				return
 			}
 			b.stack = b.then
@@ -1792,9 +1847,14 @@ func (b *builder) step(in *instr) {
 	if b.fr.up != nil && !stepsInPlace(in.op) {
 		b.refuse(in.op.String())
 	}
+	b.stepAs(in, nil)
+}
+
+// stepAs performs the instruction in, which is the one here if as is nil.
+func (b *builder) stepAs(in, as *instr) {
 	b.stack = b.then
 	b.materialize()
-	b.add(&value{op: oStep, aux: int64(b.before.sp())})
+	b.add(&value{op: oStep, aux: int64(b.before.sp()), as: as})
 	pops, height, _, _ := stackEffect(in, int32(len(b.stack)))
 	b.stack = b.stack[:len(b.stack)-int(pops)]
 	b.away(len(b.stack))
@@ -2050,6 +2110,9 @@ func (b *builder) callOp(in *instr) {
 	argc := int(in.a)
 	base := n - argc - 2
 	this, fn, args := b.stack[base], b.best(b.stack[base+1]), b.stack[base+2:]
+	if s.via != nil && b.callThrough(s, base) {
+		return
+	}
 	if !s.other {
 		if s.clo == nil && s.fn != nil {
 			if nf := s.fn.native(); nf != nil && nf.intr != 0 && nf.realm == b.job.realm {
@@ -2062,11 +2125,52 @@ func (b *builder) callOp(in *instr) {
 				b.step(in) // (the other compiler may know it)
 				return
 			}
-		} else if s.clo != nil && b.inline(s, base, this, fn, args) {
+		} else if s.clo != nil && b.inline(s, base, this, fn, slices.Clone(args), false) {
 			return
 		}
 	}
 	b.calling(base, argc, 0)
+}
+
+// callThrough compiles f.call(this, ...) and f.apply(this, list) as a call of
+// f, if that can be compiled in place.
+func (b *builder) callThrough(s *feedback, base int) bool {
+	t := s.via
+	if s.other || s.fn == nil || t.other || t.clo == nil || s.notes&(noteShape|noteIndex) != 0 || !b.canInline(t) {
+		return false
+	}
+	nf := s.fn.native()
+	if nf == nil || nf.realm != b.job.realm {
+		return false
+	}
+	fn, this, args := b.best(b.stack[base]), b.constant(Undefined), slices.Clone(b.stack[base+2:])
+	if len(args) > 0 {
+		this, args = args[0], args[1:]
+	}
+	var list *value
+	if nf.intr == intrApply && len(args) > 0 {
+		k, known := b.best(args[0]).kind()
+		if !known || k != KindUndefined && k != KindNull {
+			if t.elems != elemArray || t.count > spreadRoom {
+				return false
+			}
+			if list = b.object(args[0]); list == nil {
+				return false
+			}
+		}
+		args = nil
+	}
+	if b.isFunction(b.best(b.stack[base+1]), s) != nil {
+		if list != nil {
+			list = b.memIs(list, offObjClass, 8, int64(classArray), place2{}, noteShape)
+			args = b.elements(list, int(t.count), int64(t.count))
+		}
+		if b.inline(t, base, this, fn, args, true) {
+			return true
+		}
+	}
+	b.stack = b.then
+	return false
 }
 
 func (b *builder) newOp(in *instr) {
@@ -2158,8 +2262,8 @@ func (b *builder) canInline(s *feedback) bool {
 
 // inline has the function s.clo, which fn is expected to be, in place of its
 // call with this and args. The result takes the place of the operands from the
-// base-th on.
-func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) bool {
+// base-th on. If own is set the arguments are not these.
+func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value, own bool) bool {
 	if !b.canInline(s) {
 		return false
 	}
@@ -2184,7 +2288,7 @@ func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) 
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, argc: len(args), often: often}
+		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, args: args, own: own && fc.readsArgs, often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil
@@ -2285,7 +2389,10 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 			return nil
 		}
 		return b.collection(id, s, o, this, args)
-	case intrCharCodeAt:
+	case intrCharCodeAt, intrCodePointAt:
+		if s.notes&noteWide != 0 {
+			return nil
+		}
 		p := b.ofKind(this, KindString)
 		x := number(0)
 		if p == nil || x == nil || b.isFunction(fn, s) == nil {
@@ -2296,7 +2403,11 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 			return nil
 		}
 		i := b.index(x, size)
-		return b.pure(&value{op: oStringItem, rep: repInt, args: []*value{p, i}, hi: math.MaxUint16, state: b.stateNow(), note: noteKind})
+		unit := b.stringItem(p, i)
+		if id == intrCodePointAt { // (not one that may be half of a character)
+			unit = b.inRange(unit, 0, 0xd7ff, noteWide)
+		}
+		return unit
 	}
 	if id < intrMath {
 		return nil
