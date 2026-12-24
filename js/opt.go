@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -95,9 +96,11 @@ type optimState struct {
 	last     watched
 	watching int // how many more instructions to watch
 	codes    []*optCode
-	views    []*frame // see inPlace
-	viewing  int      // how many of them are in use
-	jobs     []*optJob
+	// discarded says that some of the codes are.
+	discarded bool
+	views     []*frame // see inPlace
+	viewing   int      // how many of them are in use
+	jobs      []*optJob
 	// What was in the registers when optimized code left. Those with addresses
 	// that the collector does not know from elsewhere are in ptrs too.
 	regs   [16]uint64
@@ -115,9 +118,13 @@ type optCode struct {
 	entry  uintptr
 	base   int // where the slots are in the frame
 	total  int // the Values that the frame needs
-	exits  []*optExit
+	exits  []optExit
+	tables exitTables
 	places []optPlace
 	fails  int
+	// missed counts samples of the function in code that is not optimized.
+	missed int
+	ninstr int
 	keep   []any // what the code has the addresses of
 	gone   bool
 }
@@ -156,6 +163,8 @@ type optJob struct {
 	start     []kindSet
 	sites     map[*codeInst][]feedback
 	seen      map[*codeInst][]uint8 // see jitJob
+	ninstr    int32
+	took      time.Duration
 	levels    map[*codeInst]map[loopVarKey]uint8
 	refused   map[callSite]string
 	global    *Object
@@ -189,6 +198,9 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 		if c := x.codes[int32(fr.pc)]; c != nil {
 			return r.growFrame(fr, c.total, c.entry)
 		}
+	}
+	if c := x.codes[0]; c != nil && c.fails > 0 {
+		c.missed++
 	}
 	if x.heat++; x.heat < optHeat || x.job != nil {
 		return 0
@@ -327,7 +339,7 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 	}
 	j.typeNames = map[string]Value{"number": r.jit.types[KindNumber], "string": r.jit.types[KindString], "boolean": r.jit.types[KindBool], "object": r.jit.types[KindNull]}
 	j.seen = map[*codeInst][]uint8{}
-	j.collect(fr.inst, fr.code, 0)
+	j.collect(r, fr.inst, fr.code, 0)
 	if j.sites[fr.inst] == nil {
 		return
 	}
@@ -356,7 +368,7 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 }
 
 // collect copies the feedback of ci's function, and of those that it calls.
-func (j *optJob) collect(ci *codeInst, fc *funcCode, depth int) {
+func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 	if ci.opt == nil || ci.opt.sites == nil || j.sites[ci] != nil || depth > optInlineDepth || len(j.sites) > 60 {
 		return
 	}
@@ -370,8 +382,12 @@ func (j *optJob) collect(ci *codeInst, fc *funcCode, depth int) {
 	for i := range sites {
 		s := &sites[i]
 		s.accesses = slices.Clone(s.accesses)
+	}
+	ci.fillIn(r, fc, sites)
+	for i := range sites {
+		s := &sites[i]
 		if s.clo != nil && !s.other {
-			j.collect(s.clo.inst, s.clo.code, depth+1)
+			j.collect(r, s.clo.inst, s.clo.code, depth+1)
 		}
 	}
 }
@@ -410,6 +426,8 @@ func optimizeAside(j *optJob) {
 // compile makes the code, which installOptimized puts to use.
 func (j *optJob) compile() {
 	defer j.done.Store(true)
+	start := time.Now()
+	defer func() { j.took = time.Since(start).Round(time.Microsecond) }()
 	g, why := buildGraph(j)
 	if g == nil {
 		j.why = why
@@ -425,6 +443,7 @@ func (j *optJob) compile() {
 		}
 	}()
 	g.improve()
+	j.ninstr = g.nvals
 	if optPrints("graphs", j) {
 		fmt.Fprintf(os.Stderr, "== %s\n%v", j.name(), g)
 	}
@@ -434,6 +453,7 @@ func (j *optJob) compile() {
 	a.Reset()
 	e := &optEmitter{a: a, al: al, job: j}
 	e.emit(j.number, g.homes)
+	e.tables.consts = al.tables.consts
 	code, err := a.Finish()
 	if err != nil {
 		j.why = err.Error()
@@ -447,8 +467,8 @@ func (j *optJob) compile() {
 	if jitPerf != "" {
 		writePerf(base, len(code), "opt:"+perfName(j.fc), e.marks)
 	}
-	(&jitCode{size: len(code), mem: mem}).freeWith(j.fc)
-	j.code = &optCode{fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, places: e.places, keep: g.keep}
+	j.code = &optCode{ninstr: int(j.ninstr), fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, tables: e.tables, places: e.places, keep: g.keep}
+	freeWith(j.code, &jitCode{size: len(code), mem: mem})
 }
 
 func optPrints(what string, j *optJob) bool {
@@ -467,6 +487,7 @@ func optPrints(what string, j *optJob) bool {
 
 // installOptimized puts the code of jobs that are done to use.
 func (r *Runtime) installOptimized() {
+	r.dropDiscarded()
 	if len(r.optim.jobs) == 0 {
 		return
 	}
@@ -485,7 +506,7 @@ func (r *Runtime) installOptimized() {
 		if optPrints("jobs", j) {
 			why := j.why
 			if why == "" {
-				why = fmt.Sprintf("ok, %d exits", len(j.code.exits))
+				why = fmt.Sprintf("ok, %d exits, %d instructions, %v", len(j.code.exits), j.ninstr, j.took)
 			}
 			fmt.Fprintf(os.Stderr, "opt %s try %d: %s\n", j.name(), x.tries, why)
 		}
@@ -500,6 +521,41 @@ func (r *Runtime) installOptimized() {
 		}
 		return true
 	})
+}
+
+// failsOften says that c, which has given up at e, should be replaced. To make
+// better code takes a while too, all the more if there is much of it.
+func (c *optCode) failsOften(e *optExit) bool {
+	if c.ninstr < 1000 && (e.hoisted || e.note == noteLoop) {
+		return true // (it would in each iteration, or not get to the loop)
+	}
+	tries := c.inst.opt.tries
+	few := optFails + max(0, c.ninstr-500)*tries/100
+	if tries >= optTries {
+		few *= 100 // (there will be none after it)
+	}
+	return c.fails >= few || c.missed > few/3
+}
+
+// dropDiscarded forgets the discarded code that no frame is in.
+func (r *Runtime) dropDiscarded() {
+	if !r.optim.discarded {
+		return
+	}
+	r.optim.discarded = false
+	in := map[uint32]bool{}
+	for _, fr := range r.frames {
+		in[fr.opt] = true
+	}
+	for i, c := range r.optim.codes {
+		switch {
+		case c == nil || !c.gone:
+		case in[uint32(i+1)]:
+			r.optim.discarded = true
+		default:
+			r.optim.codes[i] = nil
+		}
+	}
 }
 
 // discard has code c not be used any more. Frames may still be in it.
@@ -520,36 +576,35 @@ func (c *optCode) discard() {
 // where the interpreter goes on, after optimized code of fr left with rec.
 func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	c := r.optim.codes[fr.opt-1]
-	e := c.exits[rec.id]
+	e := &c.exits[rec.id]
 	base := c.base
-	word := func(l loc) uint64 {
-		switch l.how {
+	split := func(l uint32) (locKind, int32) { return locKind(l >> optLocShift), int32(l & (1<<optLocShift - 1)) }
+	word := func(l uint32) uint64 {
+		how, n := split(l)
+		switch how {
 		case locReg:
-			if l.r >= firstF {
-				return math.Float64bits(r.optim.floats[l.r-firstF])
+			if k := regID(n); k >= firstF {
+				return math.Float64bits(r.optim.floats[k-firstF])
 			}
-			return r.optim.regs[l.r]
+			return r.optim.regs[n]
 		case locSlot:
-			return fr.buf[base+int(l.n)].n
+			return fr.buf[base+int(n)].n
 		case locHome:
-			return fr.buf[l.n].n
+			return fr.buf[n].n
 		}
-		if l.v.op == oFloat {
-			return math.Float64bits(l.v.f)
-		}
-		return uint64(l.v.imm)
+		return c.tables.consts[n].n
 	}
-	pointer := func(l loc) unsafe.Pointer {
-		switch l.how {
+	pointer := func(l uint32) unsafe.Pointer {
+		how, n := split(l)
+		switch how {
 		case locReg:
-			return r.optim.ptrs[l.r]
+			return r.optim.ptrs[n]
 		case locSlot:
-			return fr.buf[base+int(l.n)].p
+			return fr.buf[base+int(n)].p
 		case locHome:
-			return fr.buf[l.n].p
+			return fr.buf[n].p
 		}
-		at := uintptr(l.v.imm)
-		return *(*unsafe.Pointer)(unsafe.Pointer(&at)) // (c.keep has it)
+		return c.tables.consts[n].p
 	}
 	value := func(l optLoc) Value {
 		switch l.rep {
@@ -572,14 +627,17 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		case repPtr:
 			return objVal((*Object)(pointer(l.n)))
 		}
-		return l.n.v.con
+		_, n := split(l.n)
+		return c.tables.consts[n]
 	}
+	frames := slices.Clone(c.tables.frames[e.first : e.first+e.n])
+	slices.Reverse(frames)
 	// (all of them first: the slots are gone then)
-	vals := make([][]Value, len(e.frames))
-	fns := make([][2]Value, len(e.frames))
-	for i, f := range e.frames {
-		vals[i] = make([]Value, len(f.vals))
-		for k, l := range f.vals {
+	vals := make([][]Value, len(frames))
+	fns := make([][2]Value, len(frames))
+	for i, f := range frames {
+		vals[i] = make([]Value, f.n)
+		for k, l := range c.tables.vals[f.first : f.first+f.n] {
 			if l.rep != repNone {
 				vals[i][k] = value(l)
 			}
@@ -592,7 +650,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	fr.buf = fr.buf[:fr.code.frameSize]
 	clear(r.optim.ptrs[:])
 	fr.opt, fr.inl = 0, 0
-	for i, f := range e.frames {
+	for i, f := range frames {
 		if i > 0 {
 			up := r.frames[len(r.frames)-1]
 			fn := fns[i][1].obj()
@@ -605,7 +663,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			}
 		}
 		nl := fr.code.nlocals
-		for k, l := range f.vals {
+		for k, l := range c.tables.vals[f.first : f.first+f.n] {
 			switch {
 			case l.rep == repNone && (i == 0 || k >= nl):
 			case k < nl:
@@ -618,10 +676,10 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	}
 
 	// what is to be different the next time
-	inst := e.fr.inst
+	inst := e.inst
 	x := inst.optimizing()
 	if x.sites == nil {
-		x.sites = make([]feedback, len(e.fr.fc.code))
+		x.sites = make([]feedback, len(e.fc.code))
 	}
 	s := &x.sites[e.pc]
 	switch {
@@ -648,14 +706,20 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		x.levels[k] = min(levelAny, max(to, x.levels[k]+1))
 	default:
 		s.notes |= e.note
+		if e.note == noteShape && s.gaveUp != c {
+			// (if again, there may be ever new ones)
+			s.odd = s.odd || s.gaveUp != nil
+			s.gaveUp = c
+		}
 	}
 	if optPrints("jobs", &optJob{fc: c.fc}) {
-		in := e.fr.fc.code[e.pc]
-		fmt.Fprintf(os.Stderr, "opt %s@%d gave up at %s:%d %v note %d hoisted %v slot %d\n", perfName(c.fc), c.pc, e.fr.fc.name, e.pc, in.op, e.note, e.hoisted, e.slot)
+		in := e.fc.code[e.pc]
+		fmt.Fprintf(os.Stderr, "opt %s@%d gave up at %s:%d %v note %d hoisted %v slot %d\n", perfName(c.fc), c.pc, e.fc.name, e.pc, in.op, e.note, e.hoisted, e.slot)
 	}
 	r.optim.watching = max(r.optim.watching, optRewind)
-	if c.fails++; c.fails >= optFails || e.hoisted || e.note == noteLoop {
+	if c.fails++; c.failsOften(e) {
 		c.discard()
+		r.optim.discarded = true
 	}
 }
 

@@ -441,15 +441,38 @@ func (b *builder) eachShape(o *value, xs []access, do func(x *access, o *value))
 
 // inherited returns the property that x says the prototype chain has.
 func (b *builder) inherited(x *access, s *feedback, o *value) *value {
-	epoch := b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
+	as := b.chain(x)
 	if x.holder == absent {
 		return b.constant(Undefined)
 	}
 	h := b.address(addressOf(x.holder), x.holder)
-	slots := b.load(&value{op: oLoadPtr, rep: repPtr, dep: epoch}, h, nil, 0, int64(offObjSlots), place2{what: memSlots})
+	slots := b.load(&value{op: oLoadPtr, rep: repPtr, dep: as}, h, nil, 0, int64(offObjSlots), place2{what: memSlots})
 	v := b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
 	b.notLazy(v)
+	if _, ok := v.kind(); !ok && x.chain != nil {
+		b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindAccessor)}, noteKind) // (shapes don't say)
+	}
 	return v
+}
+
+// chain has the code go on only if the prototypes that x is about are as they
+// were, and returns what that depends on.
+func (b *builder) chain(x *access) *value {
+	if x.chain == nil {
+		return b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
+	}
+	var as *value
+	for i, l := range x.chain {
+		as = b.shaped(b.address(addressOf(l.o), l.o), l.s)
+		if next := l.o; next != x.holder {
+			var next int64
+			if i+1 < len(x.chain) {
+				next = addressOf(x.chain[i+1].o)
+			}
+			as = b.memIs(as, offObjProto, 64, next, place2{what: memProto}, noteShape)
+		}
+	}
+	return as
 }
 
 // length returns the length of v, if that is what it had one of so far.
@@ -476,7 +499,7 @@ func (b *builder) length(v *value, s *feedback) *value {
 			o = b.memIs(b.shaped(o, x.shape), offObjClass, 8, int64(classTypedArray), place2{}, noteShape)
 			b.keep = append(b.keep, x.proto)
 			b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
-			b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
+			b.chain(x)
 			b.typedData(o)
 			n := lengthOf(o, offTypedPlain, place2{what: memData})
 			return b.inRange(n, 1, math.MaxInt32, noteShape)
@@ -529,7 +552,7 @@ func (b *builder) putField(in *instr) {
 func (b *builder) addSlot(o *value, x *access, v *value) {
 	b.keep = append(b.keep, x.proto, x.next)
 	b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
-	b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
+	b.chain(x)
 	flags := memKey2{place2{what: memProto}, o.plain(), nil, int64(offObjFlags)}
 	if b.facts.mem[flags] == nil {
 		b.remember(flags, b.add(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(objExtensible|objIsProto)<<32 | int64(objExtensible),
@@ -1382,7 +1405,7 @@ func (b *builder) step(in *instr) {
 	}
 	b.stack = b.then
 	b.materialize()
-	b.add(&value{op: oStep, state: b.before})
+	b.add(&value{op: oStep, aux: int64(b.before.sp())})
 	pops, height, _, _ := stackEffect(in, int32(len(b.stack)))
 	b.stack = b.stack[:len(b.stack)-int(pops)]
 	b.away(len(b.stack))
@@ -1421,7 +1444,7 @@ func (b *builder) stepJump(in *instr, to int32) {
 	s := b.site()
 	b.stack = b.then
 	b.materialize()
-	v := b.add(&value{op: oStep, state: b.before})
+	v := b.add(&value{op: oStep, aux: int64(b.before.sp())})
 	pops, next, ha, hb := stackEffect(in, int32(len(b.stack)))
 	if to == in.a && in.op == OpFieldInit {
 		hb = ha
@@ -1549,7 +1572,7 @@ func (b *builder) newOp(in *instr) {
 // operands from the base-th on.
 func (b *builder) calling(base, argc int, new uint8) {
 	b.materialize()
-	c := b.add(&value{op: oCall, cc: new, imm: int64(base), aux: int64(argc), state: b.before})
+	c := b.add(&value{op: oCall, cc: new, imm: int64(base), aux: int64(argc)})
 	b.stack = b.stack[:base]
 	b.away(base)
 	w := b.add(&value{op: oResult, rep: repWord, args: []*value{c}})
@@ -1583,10 +1606,12 @@ func (b *builder) isFunction(fn *value, s *feedback) *value {
 // The sizes of functions that are compiled in place of their calls: up to
 // inlineSmall always, up to inlineLarge in loops.
 const (
+	optInlineTiny  = 12
 	optInlineSmall = 60
 	optInlineLarge = 250
 	optInlineDepth = 6
-	optInlineTotal = 2500
+	optInlineTotal = 1500
+	optInlineOften = 0.15 // as often as the function that has the call
 )
 
 func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
@@ -1600,7 +1625,8 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		return false
 	}
 	n := len(fc.code)
-	if n > optInlineLarge || n > optInlineSmall && b.loop == nil || b.size+n > optInlineTotal {
+	often := b.fr.often * float64(max(b.site().n, 1)) / float64(max(b.fr.sites[0].n, 1))
+	if n > optInlineLarge || n > optInlineSmall && b.loop == nil || b.size+n > optInlineTotal || often < optInlineOften && n > optInlineTiny {
 		return false
 	}
 	depth := 0
@@ -1631,7 +1657,7 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2}
+		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil

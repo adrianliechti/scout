@@ -152,6 +152,7 @@ type jitted struct {
 	unsure atomic.Pointer[[]int32]
 	// inlines is whether calls can be compiled in place (canInline).
 	inlines atomic.Uint32
+	info    atomic.Pointer[codeInfo] // see infoOf
 }
 
 // jitCode is the machine code of a function.

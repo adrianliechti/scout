@@ -8,6 +8,8 @@ type jitArena struct{}
 
 type optInst struct{}
 
+type codeInfo struct{}
+
 type optimState struct{}
 
 func (fr *frame) notOptimized() {}

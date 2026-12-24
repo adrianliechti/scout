@@ -76,6 +76,7 @@ type regInfo struct {
 	mem    bool    // a phi that is in its slot only
 	slot   int32   // plus 1
 	users  []*block
+	mark   int32 // see allocator.mark
 	spill  regID // it is stored right after it is computed, from there; plus 1
 }
 
@@ -86,11 +87,51 @@ type regVal struct {
 
 type blockRegs struct {
 	label      masm.Label
-	in         map[*value]int32 // what it uses, and how far away
+	in         []use
+	changed    bool // what comes after it uses other values than before
 	start, end []regVal
 	code       []mop
 	spills     []regVal // to store when it begins
+	left       int32    // see arrange
+	placed     bool
 	done       bool
+}
+
+// A use is a value from before a block that it, or what comes after it, uses,
+// and how far away that is.
+type use struct {
+	v   *value
+	far int32
+}
+
+// uses is a set of values that are used later on, by their IDs.
+type uses struct {
+	far   []int32 // or -1 for one that is not in the set
+	calls []int32 // how many calls there had been when that was set
+	list  []*value
+	call  int32
+}
+
+func (u *uses) set(v *value, far int32) {
+	if u.far[v.id] < 0 {
+		u.list = append(u.list, v)
+	}
+	u.far[v.id], u.calls[v.id] = far, u.call
+}
+
+// get returns how far away v is used, or -1.
+func (u *uses) get(v *value) int32 {
+	if u.far[v.id] >= 0 && u.calls[v.id] != u.call {
+		return farCall
+	}
+	return u.far[v.id]
+}
+
+func (u *uses) clear() {
+	for _, v := range u.list {
+		u.far[v.id] = -1
+	}
+	u.list, u.call = u.list[:0], 0
 }
 
 // A mop is a step of the code of a block.
@@ -136,17 +177,21 @@ type move struct {
 }
 
 type allocator struct {
-	g     *graph
-	job   *optJob
-	order []*block
-	b     *block
-	regs  [numIDs]*value
-	pins  uint64
-	pos   int32
-	calls []int32 // where the block has calls
-	seen  []*value
-	slots [2]int32 // for addresses and for others
-	all   []*value // those with slots
+	g      *graph
+	job    *optJob
+	order  []*block
+	b      *block
+	regs   [numIDs]*value
+	pins   uint64
+	pos    int32
+	calls  []int32 // where the block has calls
+	seen   []*value
+	slots  [2]int32 // for addresses and for others
+	all    []*value // those with slots
+	uses   uses
+	tables exitTables
+	where  []regID // by ID, for a while: a register that has it
+	mark   int32   // values that have it are those of the state at hand
 }
 
 func (v *value) bank() uint64 {
@@ -158,7 +203,11 @@ func (v *value) bank() uint64 {
 
 // allocate finds the registers and slots, and the code of the blocks.
 func (g *graph) allocate(j *optJob) *allocator {
-	a := &allocator{g: g, job: j}
+	a := &allocator{g: g, job: j, where: make([]regID, g.nvals+1)}
+	a.uses.far, a.uses.calls = make([]int32, g.nvals+1), make([]int32, g.nvals+1)
+	for i := range a.where {
+		a.where[i], a.uses.far[i] = noRegID, -1
+	}
 	a.fold()
 	a.arrange()
 	a.findUses()
@@ -193,24 +242,21 @@ func (a *allocator) fold() {
 // arrange puts the blocks in order: each after one that leads there, those
 // of a loop together as far as possible, and cold ones at the end.
 func (a *allocator) arrange() {
-	left := map[*block]int{}
 	for _, b := range a.g.blocks {
-		n := 0
+		b.regs.left, b.regs.placed = 0, false
 		for _, p := range b.preds {
 			if !p.cold && (b.loop == nil || b.loop.latch != p || b.loop.head != b) {
-				n++
+				b.regs.left++
 			}
 		}
-		left[b] = n
 	}
 	var ready, cold []*block
-	placed := map[*block]bool{}
 	place := func(b *block) {
-		placed[b] = true
+		b.regs.placed = true
 		b.regs.done = false
 		a.order = append(a.order, b)
 		for _, s := range b.succs {
-			if placed[s] || s.loop != nil && s.loop.head == s && s.loop.latch == b {
+			if s.regs.placed || s.loop != nil && s.loop.head == s && s.loop.latch == b {
 				continue
 			}
 			if s.cold {
@@ -218,10 +264,10 @@ func (a *allocator) arrange() {
 				continue
 			}
 			if !b.cold {
-				if left[s]--; left[s] == 0 {
+				if s.regs.left--; s.regs.left == 0 {
 					ready = append(ready, s)
 				}
-			} else if left[s] == 0 && !slices.Contains(ready, s) {
+			} else if s.regs.left == 0 && !slices.Contains(ready, s) {
 				ready = append(ready, s) // (only cold ones lead there)
 			}
 		}
@@ -237,7 +283,7 @@ func (a *allocator) arrange() {
 		if len(ready) == 0 {
 			b := cold[0]
 			cold = cold[1:]
-			if !placed[b] {
+			if !b.regs.placed {
 				place(b)
 			}
 			continue
@@ -258,7 +304,7 @@ func (a *allocator) arrange() {
 		}
 		b := ready[best]
 		ready = slices.Delete(ready, best, best+1)
-		if !placed[b] {
+		if !b.regs.placed {
 			place(b)
 		}
 	}
@@ -348,31 +394,49 @@ func (v *value) parts(do func(*value)) {
 // it change forever.
 func (a *allocator) findUses() {
 	const enough = 10
+	for _, b := range a.order {
+		b.regs.changed = true
+	}
 	for again, round := true, 0; again; round++ {
 		again = false
 		for i := len(a.order) - 1; i >= 0; i-- {
 			b := a.order[i]
-			in := a.usesOf(b)
-			same := len(in) == len(b.regs.in)
-			for v, n := range in {
-				if was, ok := b.regs.in[v]; !ok || was != n && round < enough {
-					same = false
-					break
+			if !b.regs.changed {
+				continue
+			}
+			b.regs.changed = false
+			a.usesOf(b)
+			n, same := 0, true
+			for _, v := range a.uses.list {
+				if a.uses.far[v.id] >= 0 {
+					n++
 				}
 			}
-			if !same {
-				b.regs.in, again = in, true
+			for _, x := range b.regs.in {
+				far := a.uses.get(x.v)
+				same = same && far >= 0 && (far == x.far || round >= enough)
 			}
+			if !same || n != len(b.regs.in) || round == 0 {
+				b.regs.in = slices.Grow(b.regs.in[:0], n)
+				for _, v := range a.uses.list {
+					if far := a.uses.get(v); far >= 0 {
+						b.regs.in = append(b.regs.in, use{v, far})
+					}
+				}
+				for _, p := range b.preds {
+					p.regs.changed, again = true, true
+				}
+			}
+			a.uses.clear()
 		}
 	}
 }
 
-// after returns what is used after b, and how far from its end.
-func (a *allocator) after(b *block) map[*value]int32 {
-	d := map[*value]int32{}
+// after sets uses to what is used after b, and how far from its end.
+func (a *allocator) after(b *block) {
 	add := func(v *value, n int32) {
-		if was, ok := d[v]; !ok || n < was {
-			d[v] = n
+		if was := a.uses.far[v.id]; was < 0 || n < was {
+			a.uses.set(v, n)
 		}
 	}
 	for _, s := range b.succs {
@@ -383,11 +447,12 @@ func (a *allocator) after(b *block) map[*value]int32 {
 		if !s.loop.within(b.loop) || b.loop != nil && s.loop == nil {
 			w += 2000
 		}
-		for v, n := range s.regs.in {
+		for _, x := range s.regs.in {
+			n := x.far
 			if n < farState {
 				n = min(n+w, farState-1)
 			}
-			add(v, n)
+			add(x.v, n)
 		}
 		k := slices.Index(s.preds, b)
 		for _, p := range s.ins {
@@ -399,40 +464,40 @@ func (a *allocator) after(b *block) map[*value]int32 {
 			}
 		}
 	}
-	return d
 }
 
-func (a *allocator) usesOf(b *block) map[*value]int32 {
-	d := a.after(b)
+// usesOf sets uses to what b, or what comes after it, uses from before it.
+func (a *allocator) usesOf(b *block) {
+	a.after(b)
+	u := &a.uses
 	n := int32(len(b.ins))
-	for v, x := range d {
-		if x < farState {
-			d[v] = min(x+n, farState-1)
+	for _, v := range u.list {
+		if x := u.far[v.id]; x < farState {
+			u.far[v.id] = min(x+n, farState-1)
 		}
 	}
+	var last *state
 	for i := n - 1; i >= 0; i-- {
 		v := b.ins[i]
-		delete(d, v)
+		u.far[v.id] = -1
 		if v.op.leaves() {
-			for x := range d {
-				d[x] = farCall
-			}
+			u.call++ // (all that is used later is so after a call)
 		}
 		if v.isNop() {
 			continue
 		}
-		v.operands(func(_ int, x *value) { d[x] = i })
-		if v.state != nil {
-			v.state.each(func(x *value) {
+		v.operands(func(_ int, x *value) { u.set(x, i) })
+		if v.state != nil && v.state != last {
+			last = v.state
+			last.each(func(x *value) {
 				x.parts(func(x *value) {
-					if _, ok := d[x]; !ok {
-						d[x] = farState
+					if u.far[x.id] < 0 {
+						u.set(x, farState)
 					}
 				})
 			})
 		}
 	}
-	return d
 }
 
 // ---------------------------------------------------------------------------
@@ -453,10 +518,12 @@ func (a *allocator) scan(b *block) {
 	}
 	a.seen, a.calls = a.seen[:0], a.calls[:0]
 	n := int32(len(b.ins))
-	for v, d := range a.after(b) {
+	a.after(b)
+	for _, v := range a.uses.list {
 		r := a.touch(v)
-		r.out, r.last = d, n
+		r.out, r.last = a.uses.far[v.id], n
 	}
+	a.uses.clear()
 	for i := n - 1; i >= 0; i-- {
 		v := b.ins[i]
 		a.touch(v)
@@ -659,12 +726,12 @@ func (a *allocator) block(b *block) {
 		result := v.rep != repNone && !v.op.returnsArg() && !v.op.leaves()
 		if result {
 			if !v.early() {
-				used := map[*value]bool{}
+				a.mark++
 				if v.state != nil {
-					v.state.each(func(x *value) { x.parts(func(x *value) { used[x] = true }) })
+					v.state.each(func(x *value) { x.parts(func(x *value) { x.regs.mark = a.mark }) })
 				}
 				v.operands(func(_ int, x *value) {
-					if x.regs.last < a.pos && !used[x] {
+					if x.regs.last < a.pos && x.regs.mark != a.mark {
 						a.pins &^= x.regs.in
 						a.free(x)
 					}
@@ -727,23 +794,30 @@ func (a *allocator) begin(b *block) {
 	if from < 0 {
 		panic(optFailure("a block that nothing leads to"))
 	}
+	for _, x := range b.regs.in {
+		a.uses.set(x.v, x.far)
+	}
+	defer a.uses.clear()
 	loop := b.loop != nil && b.loop.head == b
 	was := b.preds[from].regs.end
 	if len(b.preds) == 1 && !loop {
 		for _, x := range was {
-			if _, ok := b.regs.in[x.v]; ok {
+			if a.uses.far[x.v.id] >= 0 {
 				a.set(x.r, x.v)
 				b.regs.start = append(b.regs.start, x)
 			}
 		}
 		return
 	}
-	at := map[*value]regID{}
-	for _, x := range was {
-		if _, ok := at[x.v]; !ok {
-			at[x.v] = x.r
-		}
+	at := a.where
+	for i := len(was) - 1; i >= 0; i-- { // (the first one of a value)
+		at[was[i].v.id] = was[i].r
 	}
+	defer func() {
+		for _, x := range was {
+			at[x.v.id] = noRegID
+		}
+	}()
 	// What is worth a register, and of phis which one: that of their value if
 	// nothing else needs that any more.
 	type candidate struct {
@@ -753,13 +827,10 @@ func (a *allocator) begin(b *block) {
 		id int32
 	}
 	var list []candidate
-	for v, d := range b.regs.in {
-		r, ok := at[v]
-		if !ok {
-			r = noRegID
-		}
-		if loop && d < 2000 || !loop && ok && d < farCall {
-			list = append(list, candidate{v, d, r, v.id})
+	for _, x := range b.regs.in {
+		r := at[x.v.id]
+		if loop && x.far < 2000 || !loop && r != noRegID && x.far < farCall {
+			list = append(list, candidate{x.v, x.far, r, x.v.id})
 		}
 	}
 	taken := uint64(0)
@@ -775,10 +846,8 @@ func (a *allocator) begin(b *block) {
 		}
 		c := candidate{p, d, noRegID, p.id}
 		x := p.args[from].plain()
-		if r, ok := at[x]; ok && taken&(1<<r) == 0 && !x.op.isConst() {
-			if _, live := b.regs.in[x]; !live {
-				c.r, taken = r, taken|1<<r
-			}
+		if r := at[x.id]; r != noRegID && taken&(1<<r) == 0 && !x.op.isConst() && a.uses.far[x.id] < 0 {
+			c.r, taken = r, taken|1<<r
 		}
 		list = append(list, c)
 	}
@@ -838,15 +907,14 @@ func (a *allocator) edges(b *block) {
 		return
 	}
 	for k, p := range b.preds {
-		at := map[*value]regID{}
 		for _, x := range p.regs.end {
-			at[x.v] = x.r
+			a.where[x.v.id] = x.r
 		}
 		has := func(x *value, r regID) bool {
 			return slices.Contains(p.regs.end, regVal{x, r})
 		}
 		from := func(x *value) loc {
-			if r, ok := at[x]; ok {
+			if r := a.where[x.id]; r != noRegID {
 				return loc{how: locReg, r: r}
 			}
 			if x.op.isConst() {
@@ -876,6 +944,9 @@ func (a *allocator) edges(b *block) {
 			if v.regs.mem {
 				add(v.args[k].plain(), loc{how: locSlot, n: v.regs.slot - 1}, v.rep)
 			}
+		}
+		for _, x := range p.regs.end {
+			a.where[x.v.id] = noRegID
 		}
 		if len(ms) > 0 {
 			c := &p.regs.code

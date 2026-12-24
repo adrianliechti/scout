@@ -66,6 +66,58 @@ type access struct {
 	epoch  uint32
 	getter getterKind
 	atom   Atom // of a private name
+	// chain is what the prototypes are up to holder, or all, for these to be
+	// checked in place of protoEpoch, which changes all the time while
+	// scripts are loaded. It is only set by refresh.
+	chain []chainLink
+}
+
+type chainLink struct {
+	o *Object
+	s *Shape
+}
+
+// refresh has at be as the prototypes are now, for in. It reports whether
+// that is possible.
+func (at *access) refresh(r *Runtime, in *instr) bool {
+	if at.holder == nil && at.next == nil {
+		return true
+	}
+	if at.epoch != r.protoEpoch && in.op != OpDefPrivate {
+		p, i := r.chainLookup(at.proto, Atom(in.a))
+		switch {
+		case p != nil && at.next == nil:
+			at.holder, at.idx = p, int32(i)
+			at.setGetter()
+		case p != nil || i != notThere:
+			return false
+		case at.next == nil:
+			at.holder, at.getter = absent, noGetter
+		}
+	}
+	at.epoch, at.chain = r.protoEpoch, nil
+	plain := true
+	for p := at.proto; p != nil; p = p.proto {
+		p.flags |= objIsProto
+		at.chain = append(at.chain, chainLink{p, p.shape})
+		if plain = plain && !p.shape.dict && len(at.chain) <= 4; p == at.holder {
+			break
+		}
+	}
+	if !plain {
+		at.chain = nil
+	}
+	return true
+}
+
+func (at *access) setGetter() {
+	at.getter = noGetter
+	if h := at.holder; h != nil && h != absent && h.slots[at.idx].isAccessor() {
+		at.getter = aGetter
+		if g := h.slots[at.idx].accessor().get; g != nil && g.flags&objLengthGetter != 0 {
+			at.getter = lengthGetter
+		}
+	}
 }
 
 type getterKind uint8
@@ -95,8 +147,9 @@ type feedback struct {
 	lexConst bool
 
 	accesses []access
-	odd      bool // there were others, that have no such place
-	full     bool // there was no room for another property
+	odd      bool     // there were others, that have no such place
+	gaveUp   *optCode // that the last time had another one
+	full     bool     // there was no room for another property
 	elems    elemSet
 	array    taKind // of typed arrays
 	offset   bool   // some of these begin in the middle of their buffer
@@ -182,7 +235,9 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	}
 	switch in.op {
 	case OpGetField, OpGetField2:
-		r.optim.last.shape = shapeOf(st[sp-1])
+		if r.optim.last.shape = shapeOf(st[sp-1]); st[sp-1].IsString() {
+			r.optim.last.shape = primitiveShape
+		}
 		if Atom(in.a) == atomLength {
 			s.watchLength(st[sp-1])
 		}
@@ -347,28 +402,10 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			return
 		}
 		c := &fr.inst.caches[in.b]
-		if w.shape == nil || c.shape != w.shape || w.shape.dict && in.op != OpGetField && in.op != OpGetField2 {
+		at, ok := r.accessOf(in, c)
+		if w.shape == nil || c.shape != w.shape || !ok {
 			s.odd = true
 			return
-		}
-		at := access{shape: c.shape, holder: c.holder, proto: c.proto, next: c.next, idx: c.idx, epoch: c.epoch}
-		if at.next != nil {
-			at.idx = int32(len(at.shape.entries))
-			if len(at.next.entries) != int(at.idx)+1 {
-				s.odd = true
-				return
-			}
-			if in.op == OpDefPrivate {
-				at.atom = Atom(c.idx)
-			}
-		} else if in.op == OpGetPrivate || in.op == OpGetPrivate2 || in.op == OpPutPrivate {
-			at.atom = Atom(c.epoch)
-		}
-		if h := at.holder; h != nil && h != absent && h.slots[at.idx].isAccessor() {
-			at.getter = aGetter
-			if g := h.slots[at.idx].accessor().get; g != nil && g.flags&objLengthGetter != 0 {
-				at.getter = lengthGetter
-			}
 		}
 		for i := range s.accesses {
 			if s.accesses[i].shape == at.shape {
@@ -381,5 +418,96 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			return
 		}
 		s.accesses = append(slices.Clip(s.accesses), at)
+	}
+}
+
+// accessOf returns how in accessed the property that c is of, if it can be
+// compiled so.
+func (r *Runtime) accessOf(in *instr, c *propCache) (at access, ok bool) {
+	if c.shape == nil || c.shape.dict && in.op != OpGetField && in.op != OpGetField2 {
+		return at, false
+	}
+	at = access{shape: c.shape, holder: c.holder, proto: c.proto, next: c.next, idx: c.idx, epoch: c.epoch}
+	if at.next != nil {
+		at.idx = int32(len(at.shape.entries))
+		if len(at.next.entries) != int(at.idx)+1 {
+			return at, false
+		}
+		if in.op == OpDefPrivate {
+			at.atom = Atom(c.idx)
+		}
+	} else if in.op == OpGetPrivate || in.op == OpGetPrivate2 || in.op == OpPutPrivate {
+		at.atom = Atom(c.epoch)
+	}
+	if at.holder != nil && at.epoch != r.protoEpoch {
+		return at, false
+	}
+	at.setGetter()
+	return at, true
+}
+
+// fillIn adds to sites, which are a copy of those of ci, what the other
+// compiler's code knows: it has been through more than was watched.
+func (ci *codeInst) fillIn(r *Runtime, fc *funcCode, sites []feedback) {
+	info := infoOf(fc)
+	if info == nil {
+		return
+	}
+	reached := make([]bool, len(sites)) // blocks, by their first instruction
+	first := 0
+	for pc := range sites {
+		if info.leader[pc] {
+			first = pc
+		}
+		in, s := &fc.code[pc], &sites[pc]
+		known := s.n > 0 || s.notes&noteReached != 0 || ci.seen != nil && ci.seen[pc] != 0
+		switch in.op {
+		case OpGetField, OpGetField2, OpPutField, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefPrivate:
+			c := &ci.caches[in.b]
+			if c.shape == nil {
+				break
+			}
+			known = true
+			at, ok := r.accessOf(in, c)
+			if !ok || s.odd || len(s.accesses) == maxAccesses || slices.ContainsFunc(s.accesses, func(x access) bool { return x.shape == at.shape }) ||
+				s.n > 0 && len(s.accesses) == 0 || at.shape == primitiveShape && (s.n > 0 || at.proto != r.stringProto) {
+				break
+			}
+			if s.accesses = append(s.accesses, at); s.n == 0 {
+				s.n, s.b = 1, sawObject
+				if at.shape == primitiveShape {
+					s.b = sawString
+				}
+			}
+		case OpCall:
+			if t, ok := ci.targets[pc]; ok && s.n == 0 && ci.seen[pc] == uint8(intrClosure) {
+				s.n, s.clo = 1, &closure{code: t.fc, inst: t.inst, realm: r.realm}
+			}
+		}
+		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof) {
+			s.accesses = slices.DeleteFunc(s.accesses, func(at access) bool { return !at.refresh(r, in) })
+			for i := range s.accesses { // (the function has a copy)
+				s.accesses[i].refresh(r, in)
+			}
+			s.odd = s.odd || len(s.accesses) == 0
+		}
+		reached[first] = reached[first] || known
+	}
+	// (one that alone leads to one that was reached was too)
+	for again := true; again; {
+		again = false
+		for pc := len(sites) - 1; pc >= 0; pc-- {
+			if p := info.before[pc]; info.leader[pc] && reached[pc] && p >= 0 && !reached[p] {
+				reached[p], again = true, true
+			}
+		}
+	}
+	for pc := range sites {
+		if info.leader[pc] {
+			first = pc
+		}
+		if reached[first] {
+			sites[pc].notes |= noteReached
+		}
 	}
 }

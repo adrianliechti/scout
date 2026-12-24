@@ -19,37 +19,55 @@ type optExit struct {
 	note    uint8
 	hoisted bool
 	slot    int32 // the variable of a loop that it is about, plus 1
-	fr      *inlineFrame
+	fc      *funcCode
+	inst    *codeInst
 	pc      int32
-	frames  []optFrame // the outermost first
-	fails   int
+	// frames are first and the n-1 that follow in exitTables, the outermost
+	// last.
+	first, n int32
+}
+
+// exitTables have what optExits need to put frames where they are. (These are
+// many, so that there is little of it, and no addresses.)
+type exitTables struct {
+	frames []optFrame
+	vals   []optLoc
+	consts []Value
 }
 
 // An optFrame is a function that is running when code gives up.
 type optFrame struct {
-	fr       *inlineFrame
 	pc, sp   int32
 	this, fn optLoc
-	vals     []optLoc // the variables and operands: those of no matter are none
+	first, n int32 // of vals: the variables and operands, those of no matter are none
 }
 
 // An optLoc is where a value is: its word and address if it is a pair, or
-// else the first.
+// else the first. (These are a locKind, and then which.)
 type optLoc struct {
+	n, p   uint32
 	rep    rep
 	fits32 bool
-	n, p   loc
 }
+
+const optLocShift = 28
+
+func locAt(how locKind, n int32) uint32 { return uint32(how)<<optLocShift | uint32(n) }
 
 // exitOf returns the optExit for v with all as it is now.
 func (a *allocator) exitOf(v *value) *optExit {
-	x := &optExit{label: -1, note: v.note, hoisted: v.hoisted, slot: v.slot, fr: v.fr, pc: v.pc}
-	at := func(v *value) loc {
-		l := a.locOf(v)
-		if l.how == locReg && v.rep == repPtr {
-			x.ptrs |= 1 << l.r
+	x := &optExit{label: -1, note: v.note, hoisted: v.hoisted, slot: v.slot, fc: v.fr.fc, inst: v.fr.inst, pc: v.pc, first: int32(len(a.tables.frames))}
+	at := func(v *value) uint32 {
+		switch l := a.locOf(v); l.how {
+		case locReg:
+			if v.rep == repPtr {
+				x.ptrs |= 1 << l.r
+			}
+			return locAt(locReg, int32(l.r))
+		case locSlot:
+			return locAt(locSlot, l.n)
 		}
-		return l
+		return locAt(locConst, a.constOf(v.plain()))
 	}
 	locate := func(v *value) optLoc {
 		if v.rep == repPair {
@@ -57,24 +75,47 @@ func (a *allocator) exitOf(v *value) *optExit {
 		}
 		return optLoc{rep: v.rep, fits32: v.fits32(), n: at(v)}
 	}
+	t := &a.tables
 	for s := v.state; s != nil; s = s.up {
-		f := optFrame{fr: s.fr, pc: s.pc, vals: make([]optLoc, len(s.vals)), sp: int32(len(s.vals) - s.fr.fc.nlocals)}
+		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - s.fr.fc.nlocals), first: int32(len(t.vals)), n: int32(len(s.vals))}
 		for i, v := range s.vals {
+			var l optLoc
 			switch {
 			case v == nil:
 			case s.home == nil || !s.home[i]:
-				f.vals[i] = locate(v)
+				l = locate(v)
 			case s.fr.up != nil:
-				l := loc{how: locHome, n: int32(s.fr.at + i)}
-				f.vals[i] = optLoc{rep: repPair, n: l, p: l}
+				l = optLoc{rep: repPair, n: locAt(locHome, int32(s.fr.at+i)), p: locAt(locHome, int32(s.fr.at+i))}
 			}
+			t.vals = append(t.vals, l)
 		}
 		if s.fr.up != nil {
 			f.this, f.fn = locate(s.fr.this), locate(s.fr.fn)
 		}
-		x.frames = append([]optFrame{f}, x.frames...)
+		t.frames = append(t.frames, f)
+		x.n++
 	}
 	return x
+}
+
+// constOf returns which of the consts the constant v is.
+func (a *allocator) constOf(v *value) int32 {
+	if v.regs.slot == 0 {
+		c := v.con
+		switch v.op {
+		case oConst:
+		case oFloat:
+			c = Value{n: math.Float64bits(v.f)}
+		case oPtr:
+			at := uintptr(v.imm)
+			c = Value{p: *(*unsafe.Pointer)(unsafe.Pointer(&at))} // (keep has it)
+		default:
+			c = Value{n: uint64(v.imm)}
+		}
+		a.tables.consts = append(a.tables.consts, c)
+		v.regs.slot = int32(len(a.tables.consts))
+	}
+	return v.regs.slot - 1
 }
 
 // An optRecord is in the machine code for where it leaves (jitStubs.giveUp).
@@ -87,18 +128,19 @@ type optRecord struct {
 
 // optEmitter emits the code of a graph with registers.
 type optEmitter struct {
-	a     *masm.Asm
-	al    *allocator
-	job   *optJob
-	base  int32 // where the slots are
-	later []func()
-	ret   masm.Label
-	exits []*optExit
-	b     *block
-	next  *block
-	total int32 // the Values that the frame needs
-	marks []perfMark
-	entry masm.Label
+	a      *masm.Asm
+	al     *allocator
+	job    *optJob
+	base   int32 // where the slots are
+	later  []func()
+	ret    masm.Label
+	exits  []optExit
+	tables exitTables
+	b      *block
+	next   *block
+	total  int32 // the Values that the frame needs
+	marks  []perfMark
+	entry  masm.Label
 
 	// for fragments
 	leaders []bool
@@ -417,7 +459,15 @@ func (e *optEmitter) exit(m *mop) masm.Label {
 		a := e.a
 		x.label = a.NewLabel()
 		id := int32(len(e.exits))
-		e.exits = append(e.exits, x)
+		e.exits = append(e.exits, *x)
+		k := &e.exits[id]
+		k.first = int32(len(e.tables.frames))
+		for _, f := range e.al.tables.frames[x.first : x.first+x.n] {
+			vals := e.al.tables.vals[f.first : f.first+f.n]
+			f.first = int32(len(e.tables.vals))
+			e.tables.vals = append(e.tables.vals, vals...)
+			e.tables.frames = append(e.tables.frames, f)
+		}
 		e.outOfLine(func() {
 			a.Bind(x.label)
 			e.leave(x.ptrs, exitGaveUp, id, -1)
@@ -1380,7 +1430,7 @@ func (e *optEmitter) fragment(m *mop) {
 		e.leaders = append(e.leaders, true) // (for the instruction to be by itself)
 	}
 	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth, flow: make([]flow, n),
-		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.state.sp())}}
+		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.aux)}}
 	c.out, c.interp, c.ret = e.out, a.NewLabel(), a.NewLabel()
 	for i := range c.entry {
 		c.entry[i], c.labels[i] = -1, -1

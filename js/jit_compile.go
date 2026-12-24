@@ -290,7 +290,7 @@ func (j jitJob) compile() bool {
 			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
-	jc.freeWith(fc)
+	freeWith(fc, jc)
 	fc.jit.Store(jc)
 	if !fc.isGen && !fc.isAsync {
 		at := base + uintptr(jc.entry[0])

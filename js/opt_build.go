@@ -38,6 +38,8 @@ type inlineFrame struct {
 	this, fn *value
 	args     []*value
 	ctor     bool
+	// often is how often it runs each time that the graph's function does.
+	often float64
 }
 
 // codeInfo is what the optimizer has to know of the bytecode of a function.
@@ -47,6 +49,10 @@ type codeInfo struct {
 	spans  []*span
 	live   [][]uint64
 	tries  []*handler // nil if there are none
+	// before has for each leader the leader of the block that alone leads
+	// there, or -1.
+	before []int32
+	never  bool
 }
 
 // A span is a loop in the bytecode: from its first instruction to the last
@@ -266,7 +272,7 @@ func (b *builder) build() {
 	j := b.job
 	b.pures = map[pureKey][]*value{}
 	b.pending = map[target][]edge{}
-	fr := &inlineFrame{fc: j.fc, inst: j.inst, sites: j.sites[j.inst], info: infoOf(j.fc)}
+	fr := &inlineFrame{fc: j.fc, inst: j.inst, sites: j.sites[j.inst], info: infoOf(j.fc), often: 1}
 	if fr.info == nil {
 		b.fail("bytecode")
 	}
@@ -310,6 +316,20 @@ func (b *builder) fromHome(i int, hint kindSet) *value {
 
 // infoOf returns the codeInfo of fc, or nil if the optimizer cannot do it.
 func infoOf(fc *funcCode) *codeInfo {
+	in := fc.info.Load()
+	if in == nil {
+		if in = newInfo(fc); in == nil {
+			in = &codeInfo{never: true}
+		}
+		fc.info.Store(in)
+	}
+	if in.never {
+		return nil
+	}
+	return in
+}
+
+func newInfo(fc *funcCode) *codeInfo {
 	c := &jitCompiler{jitFunc: jitFunc{fc: fc}}
 	if !c.analyze() {
 		return nil
@@ -353,6 +373,37 @@ func infoOf(fc *funcCode) *codeInfo {
 		return nil
 	}
 	in.findLive(fc)
+	in.before = make([]int32, len(fc.code))
+	for pc := range in.before {
+		in.before[pc] = -2 // (none so far)
+	}
+	first := int32(0)
+	leads := func(to int32) {
+		if in.before[to] == -2 {
+			in.before[to] = first
+		} else {
+			in.before[to] = -1
+		}
+	}
+	for pc := range fc.code {
+		if c.depth[pc] < 0 {
+			continue
+		}
+		if in.leader[pc] {
+			first = int32(pc)
+		}
+		op := &fc.code[pc]
+		a, bb, next := jumps(op)
+		if a {
+			leads(op.a)
+		}
+		if bb {
+			leads(op.b)
+		}
+		if next && pc+1 < len(fc.code) && in.leader[pc+1] {
+			leads(int32(pc + 1))
+		}
+	}
 	return in
 }
 

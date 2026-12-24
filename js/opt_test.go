@@ -84,6 +84,17 @@ function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } function k(n) { 
 		"a variable that is a number only later on": `
 function f(n, u) { let a = 1, c = n, k2 = 0; for (let i1 = (n !== a); k2 < 7; k2++, i1++) { let j = 0; while (j < 1 && j < n) { j++; if (i1) { c = c + 3; } if ((0 || -0)) { i1 *= a; } } } return c; }
 for (let i = 0; i < 60; i++) log(i, f(i));`,
+		"prototypes that change": `
+function A() { this.v = 1; } A.prototype.m = function (x) { return this.v + x; }; A.prototype.c = 5; function B() { this.v = 2; } B.prototype = Object.create(A.prototype); class C extends A { }
+function f(o, n) { let s = 0; for (let i = 0; i < n; i++) s += o.m(i) + (o.c | 0) + (o.none === undefined ? 1 : 1000); return s; } function g(o, n) { let s = 0; for (let i = 0; i < n; i++) { const x = new o; x.w = i; s += x.w + (x.none | 0) + x.v; } return s; }
+const make = () => [new A, new B, new C, Object.create(new B)], warm = (l) => { for (let i = 0; i < 60; i++) for (const o of l) f(o, 5); for (let i = 0; i < 60; i++) { g(A, 4); g(B, 4); } }; const show = (l) => log(l.map((o) => { try { return f(o, 7); } catch (e) { return e.message; } }), g(A, 5), g(B, 5));
+const l = make(); warm(l); show(l);
+const steps = [() => { A.prototype.c = 6; }, () => { B.prototype.c = 7; }, () => { delete B.prototype.c; }, () => { Object.defineProperty(A.prototype, 'c', { get() { return this.v * 100; }, configurable: true }); }, () => { Object.defineProperty(A.prototype, 'c', { value: 8, configurable: true }); },
+	() => { Object.defineProperty(A.prototype, 'c', { get() { return 9; }, configurable: true }); }, () => { A.prototype.none = 1; }, () => { delete A.prototype.none; }, () => { Object.prototype.none = 2; }, () => { delete Object.prototype.none; }, () => { Object.setPrototypeOf(B.prototype, C.prototype); }, () => { C.prototype.m = (x) => x * 3; },
+	() => { Object.setPrototypeOf(B.prototype, null); }, () => { Object.setPrototypeOf(B.prototype, A.prototype); }, () => { Object.defineProperty(A.prototype, 'w', { set(v) { this.v = v; }, get() { return 50; }, configurable: true }); }, () => { delete A.prototype.w; }, () => { Object.defineProperty(Object.prototype, 'w', { value: 3, writable: false, configurable: true }); }, () => { delete Object.prototype.w; },
+	() => { for (let i = 0; i < 200; i++) A.prototype['p' + i] = i; }, () => { A.prototype.m = function (x) { return x; }; }, () => { delete A.prototype.m; }, () => { A.prototype.m = Math.sqrt; }, () => { Object.freeze(A.prototype); }];
+for (const step of steps) { step(); show(l); show(make()); warm(l.filter((o) => typeof o.m === 'function')); show(l); }
+const low = (x) => { let s = ''; for (let i = 0; i < 3; i++) s += x.toLowerCase() + x.at(i); return s; }; for (let i = 0; i < 100; i++) low('AbC'); log(low('XYz')); String.prototype.at = function (i) { return typeof this + i; }; log(low('XYz')); String.prototype.toLowerCase = () => '-'; log(low('XYz'), low(['a', 'b', 'c'].map(String)[0])); try { low(5); } catch (e) { log(e.message); }`,
 		"traces of functions in place": `
 const where = (e) => e.stack.split('\n').slice(1).map((l) => l.trim().replace(/\(.*:(\d+):(\d+)\)/, '$1:$2')).join(' ');
 class P { constructor(v) { this.v = v; } get(d) { return this.up(d) + 1; } up(d) { return deep(this, d); } }

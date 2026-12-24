@@ -593,11 +593,12 @@ func jitFree(c *jitArena, n int) {
 	}
 }
 
-// freeWith frees the code when fc is garbage.
-func (jc *jitCode) freeWith(fc *funcCode) {
+// freeWith frees the code jc when of is garbage. (Other goroutines may just
+// be going into it, but not while all of a collection goes on.)
+func freeWith[T any](of *T, jc *jitCode) {
 	type region struct {
 		mem *jitArena
 		n   int
 	}
-	runtime.AddCleanup(fc, func(r region) { jitFree(r.mem, r.n) }, region{jc.mem, jc.size})
+	runtime.AddCleanup(of, func(r region) { jitFree(r.mem, r.n) }, region{jc.mem, jc.size})
 }
