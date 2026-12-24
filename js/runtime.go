@@ -1804,6 +1804,18 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 	return nil
 }
 
+// EndTask is for the end of a task without pending jobs: what the last calls
+// worked with is not referred to any more.
+func (r *Runtime) EndTask() {
+	if len(r.frames) > 0 || len(r.framePool) < 2 {
+		return
+	}
+	// (the first is not used if it was a script that called the others)
+	if r.framePool[0].fnObj != nil || r.framePool[1].fnObj != nil {
+		r.wipeStacks()
+	}
+}
+
 // wipeStacks clears what the stacks, empty now, still refer to: what the
 // last calls worked with may be all that keeps a document that is gone.
 func (r *Runtime) wipeStacks() {

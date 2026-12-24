@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"weak"
 )
 
 // # What the optimizer knows of the values
@@ -130,6 +131,46 @@ const (
 
 const maxAccesses = 4
 
+// A seenAccess is an access as it is kept until its function is compiled:
+// what is watched may be of a page that is gone by then.
+type seenAccess struct {
+	access            // without holder and proto
+	holderIs, protoIs weak.Pointer[Object]
+}
+
+func (at access) seen() seenAccess {
+	s := seenAccess{at, weak.Make(at.holder), weak.Make(at.proto)}
+	s.holder, s.proto = nil, nil
+	return s
+}
+
+// is reports whether at is the same.
+func (s *seenAccess) is(at *access) bool {
+	return s.shape == at.shape && s.next == at.next && s.idx == at.idx && s.epoch == at.epoch && s.getter == at.getter &&
+		s.holderIs.Value() == at.holder && s.protoIs.Value() == at.proto
+}
+
+// get returns the access, if there are still such objects.
+func (s *seenAccess) get() (at access, ok bool) {
+	at = s.access
+	at.holder, at.proto = s.holderIs.Value(), s.protoIs.Value()
+	return at, s.holderIs == weak.Make(at.holder) && s.protoIs == weak.Make(at.proto)
+}
+
+// hold has s, a copy, refer to what was seen.
+func (s *feedback) hold() {
+	s.fn = s.fnIs.Value()
+	for i := range s.seen {
+		if at, ok := s.seen[i].get(); ok {
+			s.accesses = append(s.accesses, at)
+		}
+	}
+	if len(s.accesses) == 0 && len(s.seen) > 0 {
+		s.n = 0 // (as if it had not been watched)
+	}
+	s.seen = nil
+}
+
 // feedback is what is known of an instruction.
 type feedback struct {
 	n    uint32
@@ -146,15 +187,19 @@ type feedback struct {
 	lexV     Value
 	lexConst bool
 
-	accesses []access
-	odd      bool   // there were others, that have no such place
-	gaveUp   uint32 // the code that had to for another one
-	full     bool   // there was no room for another property
+	seen     []seenAccess
+	accesses []access // the same, in an optJob
+	odd      bool     // there were others, that have no such place
+	gaveUp   uint32   // the code that had to for another one
+	full     bool     // there was no room for another property
 	elems    elemSet
 	array    taKind // of typed arrays
 	offset   bool   // some of these begin in the middle of their buffer
 
-	fn    *Object // the function that a call called, if always the same
+	// fnIs is the function that a call called, if always the same (and fn is
+	// too, in an optJob), clo has its code and nothing that it knows.
+	fnIs  weak.Pointer[Object]
+	fn    *Object
 	clo   *closure
 	other bool // it called several
 }
@@ -280,10 +325,13 @@ func (s *feedback) watchCall(r *Runtime, fn Value) {
 	switch {
 	case !fn.IsObject() || fn.obj().madeIn() != r.realm:
 		s.other = true // (functions of other realms would keep these)
-	case s.fn == nil && s.clo == nil:
-		s.fn, s.clo = fn.obj(), fn.obj().closure()
-	case s.fn != fn.obj():
-		s.fn = nil
+	case s.n == 1:
+		if s.fnIs = weak.Make(fn.obj()); fn.obj().closure() != nil {
+			c := fn.obj().closure()
+			s.clo = &closure{code: c.code, inst: c.inst, realm: c.realm}
+		}
+	case s.fnIs.Value() != fn.obj():
+		s.fnIs = weak.Pointer[Object]{}
 		if c := fn.obj().closure(); s.clo == nil || c == nil || c.code != s.clo.code || c.inst != s.clo.inst {
 			s.other = true
 		}
@@ -375,7 +423,7 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 	switch in.op {
 	case OpGetGlobal, OpGetGlobalTypeof:
 		g := r.global
-		s.lex, s.accesses = nil, nil
+		s.lex, s.seen = nil, nil
 		if lex, _ := r.lookupGlobal(Atom(in.a)); lex != nil {
 			s.lex = lex
 			if lex.isConst && !lex.v.isUninit() {
@@ -383,7 +431,7 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			}
 		} else if c := &r.globalSites[Atom(in.a)%Atom(len(r.globalSites))]; c.key == Atom(in.a) && c.shape != nil {
 			// (which has the shape be another one if that changes)
-			s.accesses = []access{{shape: c.shape, holder: g, idx: c.idx}}
+			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
 	case OpForInNext, OpIterNext, OpIterResult:
 		if fr.pc == int(in.b) {
@@ -407,17 +455,19 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			s.odd = true
 			return
 		}
-		for i := range s.accesses {
-			if s.accesses[i].shape == at.shape {
-				s.accesses[i] = at
+		for i := range s.seen {
+			if x := &s.seen[i]; x.shape == at.shape {
+				if !x.is(&at) {
+					*x = at.seen()
+				}
 				return
 			}
 		}
-		if len(s.accesses) == maxAccesses {
+		if len(s.seen) == maxAccesses {
 			s.odd = true
 			return
 		}
-		s.accesses = append(slices.Clip(s.accesses), at)
+		s.seen = append(slices.Clip(s.seen), at.seen())
 	}
 }
 

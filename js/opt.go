@@ -385,8 +385,7 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 	j.sites[ci] = sites
 	j.levels[ci] = maps.Clone(ci.opt.levels)
 	for i := range sites {
-		s := &sites[i]
-		s.accesses = slices.Clone(s.accesses)
+		sites[i].hold()
 	}
 	ci.fillIn(r, fc, sites)
 	for i := range sites {
