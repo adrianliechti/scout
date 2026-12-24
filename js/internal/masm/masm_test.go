@@ -488,6 +488,35 @@ func TestConversions(t *testing.T) {
 			}
 		}
 	}
+	for range 30 { // of integers
+		f, d := pick(allF()), pick(allRegs())
+		run := r.build(func(a *Asm) {
+			l := a.NewLabel()
+			a.LdF(f, State, offF)
+			a.Trunc32(d, f)
+			a.St64(State, offMem, d)
+			a.St64Imm(State, offOut, 1)
+			a.TruncWhole(d, f, l)
+			a.St64Imm(State, offOut, 0)
+			a.St64(State, offMem+8, d)
+			a.Bind(l)
+		})
+		for _, x := range []float64{0, math.Copysign(0, -1), 1, -1, math.MaxInt32, math.MinInt32, 1 << 53, -1 << 53, 1 << 62, 1 << 63, -1 << 63, 1e300, -1e300,
+			math.Inf(1), math.Inf(-1), math.NaN(), float64(int32(randInt())), float64(int32(randInt()))} {
+			s := &state{f: [4]float64{x}}
+			run(s)
+			if x == float64(int32(x)) && s.mem[0] != uint64(uint32(int32(x))) {
+				t.Fatalf("%v as an int32: %#x", x, s.mem[0])
+			}
+			if i := int64(s.mem[1]); math.Abs(x) < 1<<63 {
+				if s.out != 0 || i != int64(x) {
+					t.Fatalf("%v as an integer: %d, %#x", x, s.out, i)
+				}
+			} else if s.out == 0 && i >= 0 && i != math.MaxInt64 {
+				t.Fatalf("%v as an integer: %#x", x, i)
+			}
+		}
+	}
 	for range 40 {
 		y := pick(allRegs()[3:])
 		run := r.build(func(a *Asm) {

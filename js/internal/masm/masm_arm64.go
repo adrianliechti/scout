@@ -576,6 +576,16 @@ func (a *Asm) TruncF(d R, s F, l Label) {
 	a.bcc(6, l)                       // vs
 }
 
+// TruncWhole sets d to s, which has no fraction. If that does not fit 64 bits
+// d is less than 0 or the greatest integer, or it branches to l.
+func (a *Asm) TruncWhole(d R, s F, l Label) {
+	a.BrF(FNE, s, s, l) // (NaN, which would be 0)
+	a.emit(0x9e780000 | uint32(s)<<5 | uint32(d))
+}
+
+// Trunc32 sets d to s, which is an integer of 32 bits.
+func (a *Asm) Trunc32(d R, s F) { a.emit(0x1e780000 | uint32(s)<<5 | uint32(d)) }
+
 // NearF sets d to the integer that is nearest to s, the even one of two, if
 // it fits 64 bits.
 func (a *Asm) NearF(d R, s F) { a.emit(0x9e600000 | uint32(s)<<5 | uint32(d)) }

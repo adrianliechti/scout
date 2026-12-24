@@ -3,6 +3,7 @@ package js
 import (
 	"os"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"unsafe"
 
@@ -88,6 +89,7 @@ type jitState struct {
 	// not: what is there is in use elsewhere too, and is not used any more
 	// once compiled code leaves.
 	inline [inlineValues * 2]uint64
+	loop   int32 // see exitGuess
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -105,6 +107,7 @@ const (
 	exitInterp         // what the code expected does not hold; frame.pc is next
 	exitMath           // Go is to compute a function of numbers
 	exitMachine        // finishMachine is to do the rest of the call at frame.pc
+	exitGuess          // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for
@@ -135,6 +138,9 @@ type jitted struct {
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
+	// unsure are the loops that have begun with other values than numbers
+	// where the compiler had guessed that (jitCompiler.guess).
+	unsure atomic.Pointer[[]int32]
 	// inlines is whether calls can be compiled in place (canInline).
 	inlines atomic.Uint32
 }
@@ -150,6 +156,8 @@ type jitCode struct {
 	older  *jitCode     // the code that this replaced: frames may be in it
 	sites  []*inlineSite
 	mem    *jitArena
+	// guessed are the loops for which it checks what jitCompiler.guess says.
+	guessed []int32
 }
 
 // jitAside has a goroutine compile, while the page goes on interpreting. A
@@ -219,6 +227,34 @@ func (ci *codeInst) note(fc *funcCode, pc int) {
 		ci.seen = make([]uint8, len(fc.code))
 	}
 	ci.seen[pc] = seenOther
+}
+
+// noteLoop remembers that the variables of the loop at pc are not always the
+// numbers that they seemed to be.
+func (fc *funcCode) noteLoop(pc int32) {
+	for {
+		p := fc.unsure.Load()
+		var l []int32
+		if p != nil {
+			l = *p
+		}
+		if slices.Contains(l, pc) {
+			return
+		}
+		l = append(slices.Clip(l), pc)
+		if fc.unsure.CompareAndSwap(p, &l) {
+			return
+		}
+	}
+}
+
+// unsureLoops is how many loops noteLoop was told of: the function may be
+// compiled once more for each.
+func (fc *funcCode) unsureLoops() int32 {
+	if p := fc.unsure.Load(); p != nil {
+		return int32(len(*p))
+	}
+	return 0
 }
 
 // noteResult remembers that the result of the instruction at pc is not what
@@ -405,6 +441,7 @@ const (
 	offJitReason  = offJit + int32(unsafe.Offsetof(jitState{}.reason))
 	offJitRet     = offJit + int32(unsafe.Offsetof(jitState{}.ret))
 	offJitBarrier = offJit + int32(unsafe.Offsetof(jitState{}.barrier))
+	offJitLoop    = offJit + int32(unsafe.Offsetof(jitState{}.loop))
 	offJitFlag    = offJit + int32(unsafe.Offsetof(jitState{}.flag))
 	offJitShade   = offJit + int32(unsafe.Offsetof(jitState{}.shade))
 	offJitLR      = offJit + int32(unsafe.Offsetof(jitState{}.lr))

@@ -150,6 +150,12 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			if r.interrupted.Load() {
 				r.checkInterrupt()
 			}
+		case exitGuess:
+			fr.code.noteLoop(j.loop)
+			if slices.Contains(fr.code.jit.Load().guessed, j.loop) { // (not older code)
+				r.jitCompile(fr)
+			}
+			interpret = true
 		case exitInterp:
 			fr.inst.noteResult(fr.code, fr.pc-1)
 			jc := fr.code.jit.Load()

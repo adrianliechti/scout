@@ -283,21 +283,25 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpNeg:
 		c.reserve(0, 2)
 		s := c.slowNum(pc)
-		x := c.float(c.pop(), s)
+		e := c.pop()
+		whole := c.wholeResult(e)
+		x := c.float(e, s)
 		f := c.allocF()
 		a.NegF(f, x)
-		c.result(f, s)
+		c.result(f, s, whole)
 	case OpPlus, OpToNumeric:
 		if c.isNumber(c.stack[len(c.stack)-1]) {
 			break
 		}
 		c.reserve(0, 1)
 		s := c.slowNum(pc)
-		c.result(c.float(c.pop(), s), s)
+		c.result(c.float(c.pop(), s), s, perhapsWhole)
 	case OpInc, OpDec:
 		c.reserve(0, 3)
 		s := c.slowNum(pc)
-		x := c.float(c.pop(), s)
+		e := c.pop()
+		whole := c.wholeResult(e)
+		x := c.float(e, s)
 		f := c.allocF()
 		d := 1.0
 		if in.op == OpDec {
@@ -305,11 +309,12 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		}
 		a.MovFImm(jF1, d)
 		a.AddF(f, x, jF1)
-		c.result(f, s)
+		c.result(f, s, whole)
 	case OpAdd, OpSub, OpMul, OpDiv:
 		c.reserve(0, 3)
 		s := c.slowNum(pc)
 		y, x := c.pop(), c.pop()
+		whole := c.wholeResult(x, y)
 		fx, fy := c.float(x, s), c.float(y, s)
 		f := c.allocF()
 		switch in.op {
@@ -321,8 +326,9 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			a.MulF(f, fx, fy)
 		case OpDiv:
 			a.DivF(f, fx, fy)
+			whole = perhapsWhole
 		}
-		c.result(f, s)
+		c.result(f, s, whole)
 	case OpMod:
 		c.mod(pc)
 	case OpPow:
@@ -333,7 +339,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		if y.how == isConst && y.num && y.val.num() == 2 { // (as fdlibm does)
 			f := c.allocF()
 			a.MulF(f, fx, fx)
-			c.result(f, s)
+			c.result(f, s, perhapsWhole)
 			break
 		}
 		fy := c.float(y, s)
@@ -344,7 +350,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.dropFloats()
 		f := c.allocF()
 		a.LdF(f, jState, offJitX)
-		c.result(f, s)
+		c.result(f, s, perhapsWhole)
 	case OpBitAnd, OpBitOr, OpBitXor, OpShl, OpSar, OpShr, OpBitNot:
 		c.bits(pc, in)
 	case OpEq, OpNe, OpStrictEq, OpStrictNe:
@@ -597,13 +603,27 @@ func (s *slowPath) throws() masm.Label {
 }
 
 // result pushes the number f, which is the result unless s was taken.
-func (c *jitCompiler) result(f masm.F, s *slowPath) {
+func (c *jitCompiler) result(f masm.F, s *slowPath, whole wholeness) {
 	if !s.generic {
-		c.pushF(f)
+		c.push(entry{how: inFloat, num: true, whole: whole, reg: uint8(f)})
 		return
 	}
 	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inFloat, num: true, reg: uint8(f)}, false)
 	c.push(entry{})
+}
+
+// wholeResult is what is known of a sum or product of the operands, or of one
+// that is negated: only of numbers, or of something else it may be the slow
+// path's.
+func (c *jitCompiler) wholeResult(operands ...entry) wholeness {
+	w := alwaysWhole
+	for _, e := range operands {
+		if !c.isNumber(e) {
+			return perhapsWhole
+		}
+		w = min(w, c.wholeness(e))
+	}
+	return w
 }
 
 // permute replaces the top n entries by others of them: from has the index
@@ -670,7 +690,7 @@ func (c *jitCompiler) pushLocal(i int32) {
 		}
 	}
 	if l := c.locals[i]; l.num && l.freg >= 0 {
-		c.pushF(masm.F(l.freg))
+		c.push(entry{how: inFloat, num: true, whole: l.whole, reg: uint8(l.freg)})
 	} else {
 		c.push(entry{how: inLocal, idx: i, num: l.num})
 	}
@@ -694,13 +714,14 @@ func (c *jitCompiler) putLocal(i int32, e entry) {
 	for j := range c.stack {
 		if s := &c.stack[j]; s.how == inLocal && s.idx == i {
 			if was.num && was.freg >= 0 {
-				*s = entry{how: inFloat, num: true, reg: uint8(was.freg)}
+				*s = entry{how: inFloat, num: true, whole: was.whole, reg: uint8(was.freg)}
 			} else {
 				c.spill(j)
 			}
 		}
 	}
-	l := local{freg: noReg, num: c.isNumber(e)}
+	is := c.inSlot(e)
+	l := local{freg: noReg, num: is.num, whole: is.whole}
 	switch e.how {
 	case isConst:
 		l.set = !e.val.isUninit()
@@ -1506,7 +1527,11 @@ func (c *jitCompiler) typedLoad(p masm.R, kind taKind, s *slowPath) {
 			a.LdF(f, p, 0)
 			c.anyNaN(f)
 		}
-		c.result(f, s)
+		whole := perhapsWhole
+		if kind == taUint32 {
+			whole = checkedWhole
+		}
+		c.result(f, s, whole)
 		return
 	}
 	if s.generic {
@@ -1825,6 +1850,7 @@ func (c *jitCompiler) mod(pc int) {
 	c.reserve(1, 4)
 	a, s := c.a, c.slowNum(pc)
 	y, x := c.pop(), c.pop()
+	whole := c.wholeResult(x, y)
 	fx, fy := c.float(x, s), c.float(y, s)
 	p := c.allocP()
 	other, done, finish, slow := a.NewLabel(), a.NewLabel(), a.NewLabel(), s.label()
@@ -1882,7 +1908,7 @@ func (c *jitCompiler) mod(pc int) {
 		a.Rem64(p)
 		a.Jmp(done)
 	})
-	c.result(f, s)
+	c.result(f, s, whole)
 }
 
 // modSmall is what mod does with other numbers without MulSubF: y must be an
@@ -1975,12 +2001,16 @@ func (c *jitCompiler) bits(pc int, in *instr) {
 	case unsigned:
 		f := c.allocF()
 		a.CvtF(f, d)
-		c.result(f, s)
+		c.result(f, s, alwaysWhole)
 	case s.generic:
 		c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inInt, num: true, reg: uint8(d)}, false)
 		c.push(entry{})
 	default:
-		c.push(entry{how: inInt, num: true, reg: uint8(d)})
+		whole := alwaysInt32
+		if in.op == OpShr {
+			whole = alwaysWhole
+		}
+		c.push(entry{how: inInt, num: true, whole: whole, reg: uint8(d)})
 	}
 }
 

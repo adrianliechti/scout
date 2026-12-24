@@ -355,7 +355,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 			e.how == inMemory && t.stores, // (perhaps there)
 			e.usesP() && (i < base || !hold(&heldP, e.reg, masm.NumP-mostP)):
 			out[i] = e
-			c.stack[i] = entry{num: e.num}
+			c.stack[i] = c.inSlot(e)
 		}
 	}
 	c.flushEntries(out)
@@ -363,14 +363,14 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		e := c.stack[i]
 		switch e.how {
 		case inStack:
-			return entry{how: inFrame, num: e.num, reg: uint8(c.home()), idx: c.slotOff(i)}
+			return entry{how: inFrame, num: e.num, whole: e.whole, reg: uint8(c.home()), idx: c.slotOff(i)}
 		case inLocal:
 			l := c.locals[e.idx]
 			if l.num && l.freg >= 0 && hold(&heldF, uint8(l.freg), mostF) {
-				return entry{how: inFloat, num: true, reg: uint8(l.freg)}
+				return entry{how: inFloat, num: true, whole: l.whole, reg: uint8(l.freg)}
 			}
 			b, o := c.localAt(e.idx)
-			return entry{how: inFrame, num: e.num || l.num, reg: uint8(b), idx: o}
+			return entry{how: inFrame, num: e.num || l.num, whole: c.wholeness(e), reg: uint8(b), idx: o}
 		case inMemory:
 			e.how = inFrame
 		}
@@ -517,7 +517,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 	}
 	for i := range c.locals {
 		p := &inl.params[i]
-		c.locals[i] = local{freg: noReg, num: p.num, set: p.how != inStack}
+		c.locals[i] = local{freg: noReg, num: p.num, set: p.how != inStack, whole: c.wholeness(*p).of(p.num)}
 	}
 	// The variable that this is in is the caller's value.
 	this := 0

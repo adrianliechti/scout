@@ -29,12 +29,65 @@ const (
 
 // An entry is what the compiler knows of a value on the operand stack.
 type entry struct {
-	how place
-	num bool // it is a number
-	reg uint8
-	idx int32
-	val Value
-	at  uintptr
+	how   place
+	num   bool // it is a number
+	whole wholeness
+	reg   uint8
+	idx   int32
+	val   Value
+	at    uintptr
+}
+
+// A wholeness says how it is known that a number has no fraction: that it is
+// an integer, an infinity or NaN. Of what is no number it says nothing.
+type wholeness uint8
+
+const (
+	perhapsWhole wholeness = iota
+	// The code has made sure. Where it goes on after something that Go did
+	// it has to again.
+	checkedWhole
+	// It is so by the instructions that the value comes from, whoever performs
+	// them.
+	alwaysWhole
+	alwaysInt32 // and has 32 bits
+)
+
+// of is what remains of w if num says whether it is known that the value is
+// a number: only then the check was made, and is made again.
+func (w wholeness) of(num bool) wholeness {
+	if w == checkedWhole && !num {
+		return perhapsWhole
+	}
+	return w
+}
+
+// inSlot is what is known of e once it is in its place in memory.
+func (c *jitCompiler) inSlot(e entry) entry {
+	num := c.isNumber(e)
+	return entry{num: num, whole: c.wholeness(e).of(num)}
+}
+
+// wholeness returns what is known of e.
+func (c *jitCompiler) wholeness(e entry) wholeness {
+	switch e.how {
+	case isConst:
+		if !e.num {
+			return perhapsWhole
+		}
+		switch n := e.val.num(); {
+		case n == float64(int32(n)):
+			return alwaysInt32
+		case n == math.Trunc(n):
+			return alwaysWhole
+		}
+		return perhapsWhole
+	case inInt:
+		return max(e.whole, checkedWhole)
+	case inLocal:
+		return max(e.whole, c.locals[e.idx].whole)
+	}
+	return e.whole
 }
 
 const noReg = -1
@@ -42,9 +95,10 @@ const noReg = -1
 // A local is what the compiler knows of a register of the frame. Its value
 // is always in memory too.
 type local struct {
-	num  bool // it is a number
-	set  bool // it is initialized
-	freg int8 // the floating-point register that also has it, or noReg
+	num   bool // it is a number
+	set   bool // it is initialized
+	whole wholeness
+	freg  int8 // the floating-point register that also has it, or noReg
 }
 
 // jitCompiler compiles a function to machine code, in one pass over its
@@ -67,8 +121,11 @@ type jitCompiler struct {
 	size  int  // the instructions of the functions compiled in place
 	fails bool // the function being compiled in place can't be
 
+	lives []uint64 // the variables whose values are used, by instruction (live)
+
 	written uint32   // the floating-point registers that the instruction changes
 	not     notLoops // what loops turned out not to keep
+	round   int      // how often the function was compiled again for that
 	again   bool     // that was news: this code is not right
 
 	marks []perfMark // for profiles (jit_perf.go)
@@ -105,7 +162,7 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
 		return false
 	}
-	if n := fc.jitTries.Load(); n < 0 || n > jitRetries {
+	if n := fc.jitTries.Load(); n < 0 || n > jitRetries+fc.unsureLoops() {
 		fr.inst.news = false
 		return false
 	}
@@ -196,7 +253,7 @@ func (j jitJob) compile() bool {
 	var c *jitCompiler
 	for round, not := 0, (notLoops{}); ; round++ {
 		a.Reset()
-		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not}
+		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not, round: round}
 		if round == loopRounds {
 			c.not = nil // (nothing is expected of loops)
 		}
@@ -225,6 +282,9 @@ func (j jitJob) compile() bool {
 		jc.entry[pc] = -1
 		if l >= 0 {
 			jc.entry[pc] = int32(c.a.Offset(l))
+		}
+		if pc < len(c.flow) && len(c.flow[pc].guess) > 0 {
+			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
 	jc.freeWith(fc)
@@ -529,11 +589,17 @@ func (c *jitCompiler) resume(pc int) {
 			if l.freg >= 0 {
 				a.LdNum(masm.F(l.freg), jBase, off+offN)
 			}
+			if l.num && l.whole == checkedWhole {
+				c.checkWhole(jBase, off)
+			}
 		}
 		for i, e := range stack {
 			off := c.slotOff(i)
 			if e.num && e.how != isConst && e.how != inLocal {
 				c.kindAt(masm.NE, jBase, off, KindNumber, c.interp)
+				if e.whole == checkedWhole && e.how != inInt {
+					c.checkWhole(jBase, off)
+				}
 			}
 			switch e.how {
 			case inFloat:
@@ -558,6 +624,15 @@ func (c *jitCompiler) resume(pc int) {
 		}
 		a.Jmp(here)
 	})
+}
+
+// checkWhole has the code go on only if the number at b+off is an integer.
+func (c *jitCompiler) checkWhole(b masm.R, off int32) {
+	a := c.a
+	a.LdNum(jF0, b, off+offN)
+	a.TruncF(jT0, jF0, c.interp)
+	a.CvtF(jF1, jT0)
+	a.BrF(masm.FNE, jF1, jF0, c.interp)
 }
 
 // ---------------------------------------------------------------------------
@@ -720,7 +795,7 @@ func (c *jitCompiler) pushConst(v Value) {
 func (c *jitCompiler) spill(i int) {
 	if e := &c.stack[i]; e.how != inStack {
 		c.store(c.home(), c.slotOff(i), *e, false)
-		*e = entry{num: e.num}
+		*e = c.inSlot(*e)
 	}
 }
 
@@ -738,7 +813,7 @@ func (c *jitCompiler) settle(n int) {
 func (c *jitCompiler) flush() {
 	c.flushEntries(c.stack)
 	for i := range c.stack {
-		c.stack[i] = entry{num: c.stack[i].num}
+		c.stack[i] = c.inSlot(c.stack[i])
 	}
 }
 
@@ -1020,7 +1095,12 @@ func (c *jitCompiler) int32Of(e entry, scratch masm.R, slow *slowPath) masm.R {
 		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.num()))))
 		return scratch
 	}
-	a, f := c.a, c.float(e, slow)
+	a, whole := c.a, c.wholeness(e)
+	f := c.float(e, slow)
+	if whole == alwaysInt32 && c.isNumber(e) {
+		a.Trunc32(scratch, f)
+		return scratch
+	}
 	if !masm.CanRound {
 		a.TruncF(scratch, f, slow.label())
 		a.Mov32(scratch, scratch)
@@ -1191,7 +1271,7 @@ func (c *jitCompiler) step(pc int, in *instr) bool {
 	}
 	c.stack = c.stack[:len(c.stack)-int(pops)]
 	for i := range c.stack {
-		c.stack[i] = entry{num: c.stack[i].num}
+		c.stack[i] = c.inSlot(c.stack[i])
 	}
 	for len(c.stack) < int(height) {
 		c.stack = append(c.stack, entry{})

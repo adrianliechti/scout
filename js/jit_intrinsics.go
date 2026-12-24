@@ -388,10 +388,23 @@ func (c *jitCompiler) index(key entry, s *slowPath) masm.R {
 		}
 		a.MovImm(jT1, uint64(n))
 	default:
+		whole := c.isNumber(key) && c.wholeness(key) != perhapsWhole
 		f := c.float(key, s)
+		if whole {
+			a.TruncWhole(jT1, f, s.label())
+			break
+		}
 		a.TruncF(jT1, f, s.label())
 		a.CvtF(jF1, jT1)
 		a.BrF(masm.FNE, jF1, f, s.label())
+		if s.generic {
+			break
+		}
+		for i := range c.locals {
+			if l := &c.locals[i]; l.num && l.freg == int8(f) {
+				l.whole = max(l.whole, checkedWhole)
+			}
+		}
 	}
 	return jT1
 }
