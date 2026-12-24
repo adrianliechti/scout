@@ -103,13 +103,17 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp      = iota // stepOp is to perform the instruction of jitState.exit
-	exitReturn         // the function returned jitState.ret
-	exitFuel           // jitFuel ran out; frame.pc is next
-	exitInterp         // what the code expected does not hold; frame.pc is next
-	exitMath           // Go is to compute a function of numbers
-	exitMachine        // finishMachine is to do the rest of the call at frame.pc
-	exitGuess          // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
+	exitOp       = iota // stepOp is to perform the instruction of jitState.exit
+	exitReturn          // the function returned jitState.ret
+	exitFuel            // jitFuel ran out; frame.pc is next
+	exitInterp          // what the code expected does not hold; frame.pc is next
+	exitMath            // Go is to compute a function of numbers
+	exitMachine         // finishMachine is to do the rest of the call at frame.pc
+	exitGaveUp          // optimized code gave up; exit is the optRecord
+	exitPoll            // it used up its fuel, likewise
+	exitGrow            // it needs more room in the frame, for loop Values, and begins at exit
+	exitReturned        // a function returned ret to a frame that has jitStubs.returned
+	exitGuess           // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for
@@ -133,7 +137,9 @@ const exitSize = int32(unsafe.Sizeof(jitExit{}))
 type jitted struct {
 	jit atomic.Pointer[jitCode]
 	// jitAt is where calls enter it (0: there is none), for compiled code.
-	jitAt    atomic.Uintptr
+	jitAt atomic.Uintptr
+	// jitBase is that of the code that is not optimized.
+	jitBase  atomic.Uintptr
 	jitTries atomic.Int32 // how often it was compiled; negative: never again
 	jitBusy  atomic.Bool  // it is being compiled
 	// frameSize is nlocals + maxStack.

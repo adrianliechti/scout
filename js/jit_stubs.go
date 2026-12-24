@@ -58,6 +58,9 @@ var jitStubs struct {
 	// T0 is 0 then, or 1 for the few numbers that Go is to do. They change T0
 	// to T3 and all floating-point registers.
 	sin, cos uintptr
+	// shadeKeep, giveUp and returned are for the optimizer: genShadeKeep,
+	// genGiveUp and genReturned.
+	shadeKeep, giveUp, returned uintptr
 }
 
 func initJITStubs() bool {
@@ -92,6 +95,13 @@ func initJITStubs() bool {
 		genTrigStub(a, false)
 		a.Bind(cos)
 		genTrigStub(a, true)
+		shadeKeep, giveUp, returned := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Bind(shadeKeep)
+		genShadeKeep(a)
+		a.Bind(giveUp)
+		genGiveUp(a)
+		a.Bind(returned)
+		genReturned(a)
 		code, err := a.Finish()
 		if err != nil {
 			panic(err)
@@ -103,13 +113,14 @@ func initJITStubs() bool {
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
 		if jitPerf != "" {
 			var marks []perfMark
-			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos} {
-				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos")[i]})
+			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos, shadeKeep, giveUp, returned} {
+				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos shadeKeep giveUp returned")[i]})
 			}
 			writePerf(base, len(code), "stub", marks)
 		}
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
 		s.sin, s.cos = at(sin), at(cos)
+		s.shadeKeep, s.giveUp, s.returned = at(shadeKeep), at(giveUp), at(returned)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
 	})
 	return s.ok

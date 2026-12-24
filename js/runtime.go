@@ -231,8 +231,9 @@ type Runtime struct {
 	inbox        *runtimeInbox
 	callPool     [][]Call
 	nativeFrames [][]frame
-	framePool    []*frame // the frames of ordinary calls, by depth
-	jit          jitState // (jit.go)
+	framePool    []*frame   // the frames of ordinary calls, by depth
+	jit          jitState   // (jit.go)
+	optim        optimState // of the optimizer (opt.go)
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -1146,6 +1147,9 @@ type frame struct {
 	cellBuf []*Cell
 	// ret is where compiled code goes on when the call it makes returns
 	ret uintptr
+	// opt says that ret is in optimized code, and in which: that is where
+	// the frame has to go on.
+	opt uint32
 }
 
 const (
@@ -1548,7 +1552,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 		fr.cells = fr.cellBuf
 	}
 	fr.this, fr.args = this, args
-	fr.pc, fr.sp, fr.tries = 0, 0, fr.tries[:0]
+	fr.pc, fr.sp, fr.tries, fr.opt = 0, 0, fr.tries[:0], 0
 	copy(fr.regs, args[:min(code.nparams, len(args))])
 	if newTarget != nil {
 		fr.newTarget = objVal(newTarget)
@@ -1576,7 +1580,7 @@ func (r *Runtime) releaseFrame(fr *frame) {
 	clear(fr.buf)
 	clear(fr.cellBuf)
 	fr.this, fr.newTarget, fr.args = Undefined, Undefined, nil
-	fr.tries = fr.tries[:0]
+	fr.tries, fr.opt = fr.tries[:0], 0
 }
 
 // ---------------------------------------------------------------------------

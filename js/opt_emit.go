@@ -1,0 +1,1388 @@
+//go:build (amd64 || arm64) && (linux || darwin || windows)
+
+package js
+
+import (
+	"fmt"
+	"math"
+	"math/bits"
+	"unsafe"
+
+	"github.com/adrianliechti/scout/js/internal/masm"
+)
+
+// An optExit is a place where optimized code gives up.
+type optExit struct {
+	label   masm.Label
+	ptrs    uint32 // the registers that have addresses that the collector has to know
+	note    uint8
+	hoisted bool
+	slot    int32 // the variable of a loop that it is about, plus 1
+	fr      *inlineFrame
+	pc      int32
+	frames  []optFrame // the outermost first
+	fails   int
+}
+
+// An optFrame is a function that is running when code gives up.
+type optFrame struct {
+	fr       *inlineFrame
+	pc, sp   int32
+	this, fn optLoc
+	vals     []optLoc // the variables and operands: those of no matter are none
+}
+
+// An optLoc is where a value is: its word and address if it is a pair, or
+// else the first.
+type optLoc struct {
+	rep    rep
+	fits32 bool
+	n, p   loc
+}
+
+// exitOf returns the optExit for v with all as it is now.
+func (a *allocator) exitOf(v *value) *optExit {
+	x := &optExit{label: -1, note: v.note, hoisted: v.hoisted, slot: v.slot, fr: v.fr, pc: v.pc}
+	at := func(v *value) loc {
+		l := a.locOf(v)
+		if l.how == locReg && v.rep == repPtr {
+			x.ptrs |= 1 << l.r
+		}
+		return l
+	}
+	locate := func(v *value) optLoc {
+		if v.rep == repPair {
+			return optLoc{rep: repPair, n: at(v.args[0]), p: at(v.args[1])}
+		}
+		return optLoc{rep: v.rep, fits32: v.fits32(), n: at(v)}
+	}
+	for s := v.state; s != nil; s = s.up {
+		f := optFrame{fr: s.fr, pc: s.pc, vals: make([]optLoc, len(s.vals)), sp: int32(len(s.vals) - s.fr.fc.nlocals)}
+		for i, v := range s.vals {
+			if v != nil && (s.home == nil || !s.home[i]) {
+				f.vals[i] = locate(v)
+			}
+		}
+		if s.fr.up != nil {
+			f.this, f.fn = locate(s.fr.this), locate(s.fr.fn)
+		}
+		x.frames = append([]optFrame{f}, x.frames...)
+	}
+	return x
+}
+
+// An optRecord is in the machine code for where it leaves (jitStubs.giveUp).
+type optRecord struct {
+	ptrs   uint32 // as in optExit
+	reason int32
+	id     int32 // the exit, or pc of a loop that is polled
+	next   int32 // where the code goes on after exitPoll, relative to this field
+}
+
+// optEmitter emits the code of a graph with registers.
+type optEmitter struct {
+	a     *masm.Asm
+	al    *allocator
+	job   *optJob
+	base  int32 // where the slots are
+	later []func()
+	ret   masm.Label
+	exits []*optExit
+	b     *block
+	next  *block
+	total int32 // the Values that the frame needs
+	marks []perfMark
+	entry masm.Label
+}
+
+func (e *optEmitter) outOfLine(f func()) { e.later = append(e.later, f) }
+
+// emit emits all code. The numbers of the job's code and instance are what
+// frames and closures have to say that it is for them.
+func (e *optEmitter) emit(number uint32) {
+	a := e.a
+	e.base = int32(e.job.fc.frameSize)
+	e.total = e.base + max(e.al.slots[0], e.al.slots[1])
+	e.ret, e.entry = a.NewLabel(), a.NewLabel()
+	a.Bind(e.entry)
+	grow := a.NewLabel()
+	if e.job.pc == 0 {
+		other := a.NewLabel()
+		a.Ld64(jT0, jFrame, offFrameInst)
+		a.MovImm(jT1, e.job.id)
+		a.Br64Mem(masm.NE, jT1, jT0, offInstID, other)
+		e.outOfLine(func() {
+			a.Bind(other)
+			a.Ld64(jT0, jFrame, offFrameCode)
+			a.JmpMem(jT0, offCodeBase)
+		})
+	}
+	a.BrMem64Imm(masm.LT, jFrame, offFrameBuf+2*ptrSize, e.total, grow)
+	e.outOfLine(func() {
+		a.Bind(grow)
+		a.LeaLabel(jT0, e.entry)
+		a.St64(jState, offJitExit, jT0)
+		a.St32Imm(jState, offJitLoop, e.total)
+		a.St32Imm(jState, offJitReason, exitGrow)
+		a.Leave(offJitLR)
+	})
+	a.St64Imm(jFrame, offFrameBuf+ptrSize, e.total)
+	a.St32Imm(jFrame, offFrameOpt, int32(number))
+	for i, b := range e.al.order {
+		b.regs.label = a.NewLabel()
+		_ = i
+	}
+	for i, b := range e.al.order {
+		e.b, e.next = b, nil
+		if i+1 < len(e.al.order) {
+			e.next = e.al.order[i+1]
+		}
+		a.Bind(b.regs.label)
+		for _, s := range b.regs.spills {
+			e.toSlot(s.v, s.r)
+		}
+		for k := range b.regs.code {
+			e.step(&b.regs.code[k])
+		}
+	}
+	e.emitLater()
+	e.genReturn()
+	e.emitLater()
+}
+
+func (e *optEmitter) emitLater() {
+	for len(e.later) > 0 {
+		l := e.later
+		e.later = nil
+		for _, f := range l {
+			f()
+		}
+	}
+}
+
+func (e *optEmitter) step(m *mop) {
+	switch m.kind {
+	case mopLoad:
+		e.load(m.out, m.v)
+	case mopMove:
+		e.moves(m.move)
+	default:
+		if jitPerf == "ops" {
+			e.mark(m.v)
+		}
+		e.run(m)
+		if m.v.regs.spill > 0 && m.out != noRegID {
+			e.toSlot(m.v, m.out)
+		}
+	}
+}
+
+// mark is jitCompiler.mark.
+func (e *optEmitter) mark(v *value) {
+	at := e.a.Pos()
+	if n := len(e.marks); n > 0 && e.marks[n-1].at == at {
+		e.marks = e.marks[:n-1]
+	}
+	e.marks = append(e.marks, perfMark{at, fmt.Sprintf("opt:%s:%d:%v:%s", perfName(v.fr.fc), v.pc, v.fr.fc.code[v.pc].op, oopNames[v.op])})
+}
+
+func (e *optEmitter) slotOff(v rep, n int32) int32 {
+	off := (e.base+n)*valSize + offN
+	if v == repPtr {
+		off = (e.base+n)*valSize + offP
+	}
+	return off
+}
+
+func (e *optEmitter) load(r regID, v *value) {
+	a := e.a
+	switch {
+	case v.op == oFloat:
+		a.MovFImm(r.fp(), v.f)
+	case v.op.isConst():
+		a.MovImm(r.gp(), uint64(v.imm))
+	case v.rep == repFloat:
+		a.LdF(r.fp(), jBase, e.slotOff(v.rep, v.regs.slot-1))
+	default:
+		a.Ld64(r.gp(), jBase, e.slotOff(v.rep, v.regs.slot-1))
+	}
+}
+
+func (e *optEmitter) toSlot(v *value, r regID) {
+	off := e.slotOff(v.rep, v.regs.slot-1)
+	switch v.rep {
+	case repFloat:
+		e.a.StF(jBase, off, r.fp())
+	case repPtr:
+		e.storePtr(jBase, off, r.gp())
+	default:
+		e.a.St64(jBase, off, r.gp())
+	}
+}
+
+// shade emits, out of line, the write barrier for p about to be stored at
+// base+off, or for nil if there is no p. T0 may be base; all registers keep
+// what they have, except for T1.
+func (e *optEmitter) shade(base masm.R, off int32, p func()) {
+	a := e.a
+	slow, do := a.NewLabel(), a.NewLabel()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+	a.Bind(do)
+	e.outOfLine(func() {
+		a.Bind(slow)
+		p()
+		a.AddImm(jT0, base, off)
+		a.CallAbs(jitStubs.shadeKeep)
+		if base == jT0 {
+			a.AddImm(jT0, jT0, -off)
+		}
+		a.Jmp(do)
+	})
+}
+
+func (e *optEmitter) storePtr(base masm.R, off int32, r masm.R) {
+	e.shade(base, off, func() { e.a.Mov(jT1, r) })
+	e.a.St64(base, off, r)
+}
+
+// moves does what ms say, all at once.
+func (e *optEmitter) moves(ms []move) {
+	a := e.a
+	const scratch = 0xfe // (F0 or F1)
+	left := append([]move(nil), ms...)
+	same := func(x, y loc, rx, ry rep) bool {
+		if x.how != y.how {
+			return false
+		}
+		switch x.how {
+		case locReg:
+			return x.r == y.r
+		case locSlot:
+			return x.n == y.n && (rx == repPtr) == (ry == repPtr)
+		}
+		return false
+	}
+	one := func(m move) {
+		f := m.rep == repFloat
+		switch {
+		case m.to.how == locReg && m.from.how == locConst:
+			e.load(m.to.r, m.from.v)
+		case m.to.how == locReg && m.from.how == locSlot:
+			if f {
+				a.LdF(m.to.r.fp(), jBase, e.slotOff(m.rep, m.from.n))
+			} else {
+				a.Ld64(m.to.r.gp(), jBase, e.slotOff(m.rep, m.from.n))
+			}
+		case m.to.how == locReg && m.from.r == scratch:
+			if f {
+				a.MovF(m.to.r.fp(), jF0)
+			} else {
+				a.MovRF(m.to.r.gp(), jF1)
+			}
+		case m.to.how == locReg:
+			if f {
+				a.MovF(m.to.r.fp(), m.from.r.fp())
+			} else {
+				a.Mov(m.to.r.gp(), m.from.r.gp())
+			}
+		default:
+			off := e.slotOff(m.rep, m.to.n)
+			switch {
+			case m.from.how == locConst && m.from.v.op == oFloat:
+				a.MovImm(jT0, math.Float64bits(m.from.v.f))
+			case m.from.how == locConst:
+				a.MovImm(jT0, uint64(m.from.v.imm))
+			case m.from.how == locSlot:
+				a.Ld64(jT0, jBase, e.slotOff(m.rep, m.from.n))
+			case m.from.r == scratch && f:
+				a.StF(jBase, off, jF0)
+				return
+			case m.from.r == scratch:
+				a.MovRF(jT0, jF1)
+			case f:
+				a.StF(jBase, off, m.from.r.fp())
+				return
+			default:
+				a.Mov(jT0, m.from.r.gp())
+			}
+			if m.rep == repPtr {
+				slow, do := a.NewLabel(), a.NewLabel()
+				a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+				a.Bind(do)
+				e.outOfLine(func() {
+					a.Bind(slow)
+					a.Mov(jT1, jT0)
+					a.AddImm(jT0, jBase, off)
+					a.CallAbs(jitStubs.shadeKeep)
+					a.Mov(jT0, jT1)
+					a.Jmp(do)
+				})
+			}
+			a.St64(jBase, off, jT0)
+		}
+	}
+	for len(left) > 0 {
+		done := false
+		for i, m := range left {
+			free := true
+			for k, x := range left {
+				if k != i && same(x.from, m.to, x.rep, m.rep) {
+					free = false
+					break
+				}
+			}
+			if free {
+				one(m)
+				left = append(left[:i], left[i+1:]...)
+				done = true
+				break
+			}
+		}
+		if done {
+			continue
+		}
+		// All that is left is in cycles.
+		m := left[0]
+		f := m.rep == repFloat
+		switch {
+		case m.from.how == locSlot && f:
+			a.LdF(jF0, jBase, e.slotOff(m.rep, m.from.n))
+		case m.from.how == locSlot:
+			a.LdF(jF1, jBase, e.slotOff(m.rep, m.from.n))
+		case f:
+			a.MovF(jF0, m.from.r.fp())
+		default:
+			a.MovFR(jF1, m.from.r.gp())
+		}
+		for i := range left {
+			if i != 0 && same(left[i].from, m.from, left[i].rep, m.rep) {
+				left[i].from = loc{how: locReg, r: scratch}
+			}
+		}
+		left[0].from = loc{how: locReg, r: scratch}
+	}
+}
+
+// exit returns where to jump to for giving up at m.
+func (e *optEmitter) exit(m *mop) masm.Label {
+	x := m.exit
+	if x.label < 0 {
+		a := e.a
+		x.label = a.NewLabel()
+		id := int32(len(e.exits))
+		e.exits = append(e.exits, x)
+		e.outOfLine(func() {
+			a.Bind(x.label)
+			e.leave(x.ptrs, exitGaveUp, id, -1)
+		})
+	}
+	return x.label
+}
+
+// leave emits the end of a stint with an optRecord.
+func (e *optEmitter) leave(ptrs uint32, reason, id int32, next masm.Label) {
+	a := e.a
+	at := a.NewLabel()
+	a.LeaLabel(jT0, at)
+	a.JmpAbs(jitStubs.giveUp)
+	a.Bind(at)
+	a.Word(ptrs)
+	a.Word(uint32(reason))
+	a.Word(uint32(id))
+	if next >= 0 {
+		a.WordTo(next)
+	} else {
+		a.Word(0)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// instructions
+
+// whole returns a register that has all of the integer x, which is in r.
+func (e *optEmitter) whole(x *value, r regID, scratch masm.R) masm.R {
+	if x.whole() {
+		return r.gp()
+	}
+	e.a.Ext32(scratch, r.gp())
+	return scratch
+}
+
+// address returns the base and offset of what v accesses.
+func (e *optEmitter) address(m *mop, v *value) (masm.R, int32) {
+	off := int32(v.imm)
+	base := m.args[0].gp()
+	if v.op.isStore() && v.cc == 1 || v.op.isLoad() && len(v.args) == 1 {
+		return base, off
+	}
+	i := v.args[1]
+	if m.args[1] == noRegID {
+		return base, int32(i.plain().imm<<v.scale + v.imm)
+	}
+	r := e.whole(i, m.args[1], jT0)
+	if v.scale == 4 {
+		e.a.AddMul16(jT0, base, r)
+	} else {
+		e.a.AddShl(jT0, base, r, v.scale)
+	}
+	return jT0, off
+}
+
+// bitsOf returns the word that the number or boolean x is in a Value, if it
+// is constant.
+func bitsOf(x *value) (uint64, bool) {
+	switch x.op {
+	case oInt:
+		return Number(float64(x.imm)).n, true
+	case oFloat:
+		return Number(x.f).n, true
+	case oBool:
+		return Bool(x.imm != 0).n, true
+	case oWord:
+		return uint64(x.imm), true
+	case oConst:
+		return x.con.n, true
+	}
+	return 0, false
+}
+
+// word returns a register that has the word of the Value x, which is in r.
+func (e *optEmitter) word(x *value, r regID, d masm.R) masm.R {
+	a := e.a
+	if n, ok := bitsOf(x.plain()); ok {
+		a.MovImm(d, n)
+		return d
+	}
+	switch x.rep {
+	case repInt:
+		e.toFloat(jF0, x, r)
+		a.MovRF(d, jF0)
+		a.AddImm(d, d, numberBias)
+	case repFloat:
+		a.MovRF(d, r.fp())
+		a.AddImm(d, d, numberBias)
+	case repBool:
+		a.Shift32Imm(masm.Shl, d, r.gp(), uint8(bits.TrailingZeros64(kindTrue-uint64(KindBool))))
+		a.AddImm(d, d, int32(KindBool))
+	default:
+		return r.gp()
+	}
+	return d
+}
+
+func (e *optEmitter) toFloat(d masm.F, x *value, r regID) {
+	if x.fits32() {
+		e.a.CvtF32(d, r.gp())
+	} else {
+		e.a.CvtF(d, r.gp())
+	}
+}
+
+// store stores the Value that xs are the parts of, in rs, at base+off. If
+// clean there is none with an address yet.
+func (e *optEmitter) store(base masm.R, off int32, xs []*value, rs []regID, clean bool) {
+	a := e.a
+	x := xs[0]
+	if len(xs) == 2 {
+		p := xs[1].plain()
+		switch {
+		case p.op == oPtr && p.imm == 0:
+			if !clean {
+				e.shade(base, off+offP, func() { a.MovImm(jT1, 0) })
+				a.St64Imm(base, off+offP, 0)
+			}
+		case p.op == oPtr && rs[1] == noRegID:
+			e.shade(base, off+offP, func() { a.MovImm(jT1, uint64(p.imm)) })
+			a.MovImm(jT1, uint64(p.imm))
+			a.St64(base, off+offP, jT1)
+		default:
+			e.storePtr(base, off+offP, rs[1].gp())
+		}
+	} else if !clean {
+		e.shade(base, off+offP, func() { a.MovImm(jT1, 0) })
+		a.St64Imm(base, off+offP, 0)
+	}
+	n, isConst := bitsOf(x.plain())
+	switch {
+	case isConst && small(int64(n)):
+		a.St64Imm(base, off+offN, int32(n))
+	case isConst:
+		a.MovImm(jT1, n)
+		a.St64(base, off+offN, jT1)
+	case x.rep == repFloat:
+		a.StNum(base, off+offN, rs[0].fp())
+	case x.rep == repInt:
+		e.toFloat(jF0, x, rs[0])
+		a.StNum(base, off+offN, jF0)
+	default:
+		a.St64(base, off+offN, e.word(x, rs[0], jT1))
+	}
+}
+
+func (e *optEmitter) run(m *mop) {
+	a, v := e.a, m.v
+	arg := func(i int) masm.R { return m.args[i].gp() }
+	argF := func(i int) masm.F { return m.args[i].fp() }
+	var out masm.R
+	var outF masm.F
+	if m.out != noRegID {
+		if v.rep == repFloat {
+			outF = m.out.fp()
+		} else {
+			out = m.out.gp()
+		}
+	}
+	// constant returns argument i if that is a constant in the code.
+	constant := func(i int) (int32, bool) {
+		if m.args[i] == noRegID && v.args[i].plain().op == oInt {
+			return int32(v.args[i].plain().imm), true
+		}
+		return 0, false
+	}
+	switch op := v.op; op {
+	case oLoadPtr, oLoadWord, oLoadInt:
+		b, off := e.address(m, v)
+		a.Ld64(out, b, off)
+	case oLoad8:
+		b, off := e.address(m, v)
+		a.Ld8(out, b, off)
+	case oLoad8S:
+		b, off := e.address(m, v)
+		a.Ld8S(out, b, off)
+	case oLoad16:
+		b, off := e.address(m, v)
+		a.Ld16(out, b, off)
+	case oLoad16S:
+		b, off := e.address(m, v)
+		a.Ld16S(out, b, off)
+	case oLoad32:
+		b, off := e.address(m, v)
+		a.Ld32(out, b, off)
+	case oLoad32S:
+		b, off := e.address(m, v)
+		a.Ld32S(out, b, off)
+	case oLoadF32:
+		b, off := e.address(m, v)
+		a.LdF32(outF, b, off)
+	case oLoadF64:
+		b, off := e.address(m, v)
+		a.LdF(outF, b, off)
+	case oLoadNum:
+		b, off := e.address(m, v)
+		a.BrMem64Imm(masm.LO, b, off+offN, numberBias, e.exit(m))
+		a.LdNum(outF, b, off+offN)
+	case oLoadObj:
+		b, off := e.address(m, v)
+		a.BrMem64Imm(masm.NE, b, off+offN, int32(v.cc), e.exit(m))
+		a.Ld64(out, b, off+offP)
+
+	case oStore:
+		b, off := e.address(m, v)
+		e.store(b, off, v.args[v.cc:], m.args[v.cc:], v.aux != 0)
+	case oHome:
+		e.store(jBase, int32(v.imm)*valSize, v.args, m.args, v.aux != 0)
+	case oStore8, oStore16, oStore32:
+		b, off := e.address(m, v)
+		r := jT1
+		if n, ok := constant(int(v.cc)); ok {
+			a.MovImm(jT1, uint64(uint32(n)))
+		} else {
+			r = arg(int(v.cc))
+		}
+		switch op {
+		case oStore8:
+			a.St8(b, off, r)
+		case oStore16:
+			a.St16(b, off, r)
+		default:
+			a.St32(b, off, r)
+		}
+	case oStoreF32:
+		b, off := e.address(m, v)
+		a.StF32(b, off, argF(int(v.cc)))
+	case oStoreF64:
+		b, off := e.address(m, v)
+		a.StF(b, off, argF(int(v.cc)))
+
+	case oGuardKind:
+		a.Br64Imm(masm.NE, arg(1), int32(v.imm), e.exit(m))
+	case oGuardNum:
+		a.Br64Imm(masm.LO, arg(0), numberBias, e.exit(m))
+	case oGuardNot:
+		a.Br64Imm(masm.EQ, arg(0), int32(v.imm), e.exit(m))
+	case oGuardShape:
+		a.MovImm(jT0, uint64(v.imm))
+		a.Br64Mem(masm.NE, jT0, arg(0), offObjShape, e.exit(m))
+	case oGuardPtr:
+		a.MovImm(jT0, uint64(v.imm))
+		a.Br64(masm.NE, arg(0), jT0, e.exit(m))
+	case oGuardMem:
+		off := int32(v.imm)
+		switch {
+		case v.cc == 8:
+			a.BrMem8Imm(masm.NE, arg(0), off, int32(v.aux), e.exit(m))
+		case v.cc == 32:
+			a.BrMem32Imm(masm.NE, arg(0), off, int32(v.aux), e.exit(m))
+		case small(v.aux):
+			a.BrMem64Imm(masm.NE, arg(0), off, int32(v.aux), e.exit(m))
+		default:
+			a.MovImm(jT0, uint64(v.aux))
+			a.Br64Mem(masm.NE, jT0, arg(0), off, e.exit(m))
+		}
+	case oGuardMask:
+		a.Ld16(jT0, arg(0), int32(v.imm))
+		a.And32Imm(jT0, jT0, int32(v.aux>>32))
+		a.Br32Imm(masm.NE, jT0, int32(uint32(v.aux)), e.exit(m))
+	case oGuardIndex:
+		x := v.args[0]
+		n, isConst := constant(1)
+		i, ok := constant(0)
+		switch {
+		case ok:
+			a.Br32Imm(masm.LS, arg(1), i, e.exit(m))
+			if i < 0 {
+				a.Jmp(e.exit(m))
+			}
+		case x.fits32() && isConst:
+			a.Br32Imm(masm.HS, arg(0), n, e.exit(m))
+		case x.fits32():
+			a.Br32(masm.HS, arg(0), arg(1), e.exit(m))
+		case isConst:
+			a.Br64Imm(masm.HS, arg(0), n, e.exit(m))
+		default:
+			a.Br64(masm.HS, arg(0), arg(1), e.exit(m))
+		}
+	case oGuardRange:
+		e.guardRange(m)
+	case oGuardBool:
+		ok := a.NewLabel()
+		w := arg(0)
+		a.Br64Imm(masm.EQ, w, int32(kindTrue), ok)
+		a.Br64Imm(masm.NE, w, int32(KindBool), e.exit(m))
+		a.Bind(ok)
+		a.Shift32Imm(masm.Shr, out, w, uint8(bits.TrailingZeros64(kindTrue-uint64(KindBool))))
+	case oGiveUp:
+		a.Jmp(e.exit(m))
+
+	case oUnbox:
+		a.AddImm(jT0, arg(0), -numberBias)
+		a.MovFR(outF, jT0)
+	case oBox:
+		e.word(v.args[0], m.args[0], out)
+	case oIntFloat:
+		e.toFloat(outF, v.args[0], m.args[0])
+	case oToInt:
+		f := argF(0)
+		a.Trunc32(out, f)
+		a.CvtF32(jF0, out)
+		a.BrF(masm.FNE, jF0, f, e.exit(m))
+		if v.cc != 0 {
+			zero, ok := a.NewLabel(), a.NewLabel()
+			a.Br32Imm(masm.EQ, out, 0, zero)
+			a.Bind(ok)
+			e.outOfLine(func() {
+				a.Bind(zero)
+				a.MovRF(jT0, f)
+				a.Br64Imm(masm.NE, jT0, 0, e.exit(m))
+				a.Jmp(ok)
+			})
+		}
+	case oTrunc:
+		e.trunc(m, out, argF(0))
+	case oLow:
+		if v.exact {
+			a.Ext32(out, arg(0))
+		} else {
+			a.Mov(out, arg(0))
+		}
+	case oBoolInt:
+		a.Mov(out, arg(0))
+
+	case oAdd, oSub, oMul:
+		e.arith(m, out)
+	case oMod:
+		e.mod(m, out)
+	case oNeg:
+		x := e.whole(v.args[0], m.args[0], jT0)
+		if v.cc != 0 {
+			a.Br64Imm(masm.EQ, x, 0, e.exit(m))
+		}
+		a.MovImm(jT1, 0)
+		a.Sub(out, jT1, x)
+	case oAnd, oOr, oXor:
+		if n, ok := constant(1); ok {
+			switch op {
+			case oAnd:
+				a.And32Imm(out, arg(0), n)
+			case oOr:
+				a.Or32Imm(out, arg(0), n)
+			default:
+				a.Xor32Imm(out, arg(0), n)
+			}
+			return
+		}
+		switch op {
+		case oAnd:
+			a.And32(out, arg(0), arg(1))
+		case oOr:
+			a.Or32(out, arg(0), arg(1))
+		default:
+			a.Xor32(out, arg(0), arg(1))
+		}
+	case oShl, oSar, oShr:
+		how := map[oop]masm.Shift{oShl: masm.Shl, oSar: masm.Sar, oShr: masm.Shr}[op]
+		if n, ok := constant(1); ok {
+			a.Shift32Imm(how, out, arg(0), uint8(n&31))
+			return
+		}
+		a.Mov32(jT1, arg(1))
+		a.Shift32(how, out, arg(0), jT1)
+
+	case oAddF:
+		a.AddF(outF, argF(0), argF(1))
+	case oSubF:
+		a.SubF(outF, argF(0), argF(1))
+	case oMulF:
+		a.MulF(outF, argF(0), argF(1))
+	case oDivF:
+		a.DivF(outF, argF(0), argF(1))
+	case oNegF:
+		a.NegF(outF, argF(0))
+	case oAbsF:
+		a.AbsF(outF, argF(0))
+	case oSqrtF:
+		a.SqrtF(outF, argF(0))
+	case oRoundF:
+		a.RoundF(outF, argF(0), masm.Rounding(v.cc))
+	case oMinF, oMaxF:
+		e.minMax(outF, argF(0), argF(1), op == oMaxF)
+	case oAbs:
+		done := a.NewLabel()
+		x := e.whole(v.args[0], m.args[0], jT0)
+		a.Mov(out, x)
+		a.Br64Imm(masm.GE, x, 0, done)
+		a.MovImm(jT1, 0)
+		a.Sub(out, jT1, x)
+		a.Bind(done)
+	case oMin, oMax:
+		done := a.NewLabel()
+		x, y := e.whole(v.args[0], m.args[0], jT0), e.whole(v.args[1], m.args[1], jT1)
+		cc := masm.LE
+		if op == oMax {
+			cc = masm.GE
+		}
+		a.Mov(out, x)
+		a.Br64(cc, x, y, done)
+		a.Mov(out, y)
+		a.Bind(done)
+
+	case oLess, oLessF, oSame, oTruthy:
+		yes := a.NewLabel()
+		a.MovImm(out, 1)
+		e.cond(v, m.args, false, yes)
+		a.MovImm(out, 0)
+		a.Bind(yes)
+	case oNot:
+		a.Xor32Imm(out, arg(0), 1)
+	case oNoNaN:
+		nan, done := a.NewLabel(), a.NewLabel()
+		a.MovF(outF, argF(0))
+		a.BrF(masm.FNE, outF, outF, nan)
+		a.Bind(done)
+		e.outOfLine(func() {
+			a.Bind(nan)
+			a.MovFImm(outF, math.NaN())
+			a.Jmp(done)
+		})
+	case oSameString:
+		e.sameString(m, out)
+	case oStringItem:
+		e.stringItem(m, out)
+
+	case oPoll:
+		e.poll(m)
+	case oCall:
+		e.call(m)
+	case oStep:
+		e.goStep(m)
+	case oResult:
+		if v.imm != 0 {
+			a.Mov(out, jT0)
+		} else {
+			a.Mov(out, jT1)
+		}
+
+	case oJump:
+		if s := e.b.succs[0]; s != e.next {
+			a.Jmp(s.regs.label)
+		}
+	case oBranch:
+		yes, no := e.b.succs[0], e.b.succs[1]
+		neg := yes == e.next
+		if neg {
+			yes, no = no, yes
+		}
+		if c := v.args[0]; c.regs.folded {
+			e.cond(c, m.args, neg, yes.regs.label)
+		} else {
+			cc := masm.NE
+			if neg {
+				cc = masm.EQ
+			}
+			a.Br32Imm(cc, arg(0), 0, yes.regs.label)
+		}
+		if no != e.next {
+			a.Jmp(no.regs.label)
+		}
+	case oReturn:
+		if len(v.args) == 2 {
+			p := v.args[1].plain()
+			w := e.word(v.args[0], m.args[0], jT1)
+			a.Mov(jT1, w)
+			if m.args[1] == noRegID {
+				a.MovImm(jT0, uint64(p.imm))
+			} else {
+				a.Mov(jT0, arg(1))
+			}
+		} else {
+			a.Mov(jT1, e.word(v.args[0], m.args[0], jT1))
+			a.MovImm(jT0, 0)
+		}
+		a.Jmp(e.ret)
+	default:
+		panic("js: the optimizer has no code for " + oopNames[op])
+	}
+}
+
+func (e *optEmitter) guardRange(m *mop) {
+	a, v := e.a, m.v
+	x := v.args[0]
+	r := e.whole(x, m.args[0], jT0)
+	check := func(cc masm.Cond, n int64) {
+		if small(n) {
+			a.Br64Imm(cc, r, int32(n), e.exit(m))
+			return
+		}
+		a.MovImm(jT1, uint64(n))
+		a.Br64(cc, r, jT1, e.exit(m))
+	}
+	if x.lo < v.imm {
+		check(masm.LT, v.imm)
+	}
+	if x.hi > v.aux {
+		check(masm.GT, v.aux)
+	}
+}
+
+func (e *optEmitter) arith(m *mop, out masm.R) {
+	a, v := e.a, m.v
+	x, y := v.args[0], v.args[1]
+	if v.narrow || v.fits32() && !v.exact {
+		if y.plain().op == oInt && m.args[1] == noRegID {
+			n := int32(y.plain().imm)
+			if v.op == oSub {
+				n = -n
+			}
+			a.Add32Imm(out, m.args[0].gp(), n)
+			return
+		}
+		p, q := m.args[0].gp(), m.args[1].gp()
+		switch v.op {
+		case oAdd:
+			a.Add32(out, p, q)
+		case oSub:
+			a.Sub32(out, p, q)
+		default:
+			a.Mul32(out, p, q)
+		}
+		return
+	}
+	p := e.whole(x, m.args[0], jT0)
+	if y.plain().op == oInt && m.args[1] == noRegID {
+		n := int32(y.plain().imm)
+		if v.op == oSub {
+			a.MovImm(jT1, uint64(int64(n)))
+			a.Sub(out, p, jT1)
+			return
+		}
+		a.AddImm(out, p, n)
+		return
+	}
+	q := e.whole(y, m.args[1], jT1)
+	switch v.op {
+	case oAdd:
+		a.Add(out, p, q)
+	case oSub:
+		a.Sub(out, p, q)
+	default:
+		a.Mul(out, p, q)
+		if v.cc != 0 {
+			zero, ok := a.NewLabel(), a.NewLabel()
+			a.Br64Imm(masm.EQ, out, 0, zero)
+			a.Bind(ok)
+			e.outOfLine(func() {
+				a.Bind(zero)
+				// (T0 and T1 may have been used since)
+				a.Br64Imm(masm.LT, e.whole(x, m.args[0], jT0), 0, e.exit(m))
+				a.Br64Imm(masm.LT, e.whole(y, m.args[1], jT1), 0, e.exit(m))
+				a.Jmp(ok)
+			})
+		}
+	}
+}
+
+func (e *optEmitter) mod(m *mop, out masm.R) {
+	a := e.a
+	x, y := m.args[0].gp(), m.args[1].gp()
+	if out != jT2 {
+		a.MovFR(jF0, jT2)
+	}
+	a.Mov32(jT1, y)
+	a.Mov32(jT0, x)
+	a.Rem32(jT1)
+	if out != jT2 {
+		a.Mov32(out, jT2)
+		a.MovRF(jT2, jF0)
+	}
+}
+
+// trunc emits ToInt32 of f, or if cc the conversion of a Uint8ClampedArray.
+func (e *optEmitter) trunc(m *mop, out masm.R, f masm.F) {
+	a := e.a
+	if m.v.cc != 0 {
+		low, high, done := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.MovFImm(jF1, 0)
+		a.BrF(masm.FNGT, f, jF1, low)
+		a.MovFImm(jF1, 255)
+		a.BrF(masm.FGE, f, jF1, high)
+		a.NearF(out, f)
+		a.Bind(done)
+		e.outOfLine(func() {
+			a.Bind(low)
+			a.MovImm(out, 0)
+			a.Jmp(done)
+			a.Bind(high)
+			a.MovImm(out, 255)
+			a.Jmp(done)
+		})
+		return
+	}
+	huge, done := a.NewLabel(), a.NewLabel()
+	a.TruncF(out, f, huge)
+	a.Bind(done)
+	a.Mov32(out, out)
+	e.outOfLine(func() { // (see jitCompiler.int32Of)
+		a.Bind(huge)
+		a.MovFImm(jF0, 1.0/(1<<32))
+		a.MulF(jF0, jF0, f)
+		a.RoundF(jF0, jF0, masm.Truncate)
+		a.MovFImm(jF1, 1<<32)
+		a.MulF(jF0, jF0, jF1)
+		a.SubF(jF1, f, jF0)
+		a.NearF(out, jF1)
+		a.Jmp(done)
+	})
+}
+
+func (e *optEmitter) minMax(out, x, y masm.F, greater bool) {
+	a := e.a
+	keep, notBeyond := masm.FGT, masm.FNLT
+	if !greater {
+		keep, notBeyond = masm.FLT, masm.FNGT
+	}
+	same, done := a.NewLabel(), a.NewLabel()
+	a.MovF(out, x)
+	a.BrF(keep, x, y, done)
+	a.BrF(notBeyond, x, y, same)
+	a.MovF(out, y)
+	a.Bind(done)
+	e.outOfLine(func() { // (see jitCompiler.minMax)
+		sum := a.NewLabel()
+		a.Bind(same)
+		a.BrF(masm.FNE, x, y, sum)
+		a.MovFImm(jF1, 0)
+		a.BrF(masm.FNE, x, jF1, done)
+		a.Bind(sum)
+		if greater {
+			a.AddF(out, x, y)
+		} else {
+			a.NegF(jF1, y)
+			a.NegF(out, x)
+			a.AddF(out, out, jF1)
+			a.NegF(out, out)
+		}
+		a.Jmp(done)
+	})
+}
+
+// cond branches to yes if the condition v holds, or if neg if it does not.
+func (e *optEmitter) cond(v *value, args []regID, neg bool, yes masm.Label) {
+	a := e.a
+	switch v.op {
+	case oLess:
+		cc := masm.Cond(v.cc)
+		if neg {
+			cc = cc.Not()
+		}
+		x, y := v.args[0], v.args[1]
+		is32 := x.fits32() && y.fits32()
+		if args[1] == noRegID {
+			n := int32(y.plain().imm)
+			if is32 {
+				a.Br32Imm(cc, args[0].gp(), n, yes)
+			} else {
+				a.Br64Imm(cc, e.whole(x, args[0], jT0), n, yes)
+			}
+			return
+		}
+		if is32 {
+			a.Br32(cc, args[0].gp(), args[1].gp(), yes)
+			return
+		}
+		p := e.whole(x, args[0], jT0)
+		a.Br64(cc, p, e.whole(y, args[1], jT1), yes)
+	case oLessF:
+		cc := masm.FCond(v.cc)
+		if neg {
+			cc = cc.Not()
+		}
+		a.BrF(cc, args[0].fp(), args[1].fp(), yes)
+	case oSame:
+		cc := masm.Cond(v.cc)
+		if neg {
+			cc = cc.Not()
+		}
+		if args[1] == noRegID {
+			a.Br64Imm(cc, args[0].gp(), int32(v.args[1].plain().imm), yes)
+			return
+		}
+		a.Br64(cc, args[0].gp(), args[1].gp(), yes)
+	case oTruthy:
+		w, p := args[0].gp(), args[1]
+		no, number, str, big := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+		isTrue, isFalse := yes, no
+		if neg {
+			isTrue, isFalse = no, yes
+		}
+		a.Br64Imm(masm.EQ, w, int32(KindObject), isTrue)
+		a.Br64Imm(masm.HS, w, numberBias, number)
+		a.Br64Imm(masm.EQ, w, int32(kindTrue), isTrue)
+		if p != noRegID {
+			a.Br64Imm(masm.EQ, w, int32(KindString), str)
+			a.Br64Imm(masm.EQ, w, int32(KindSymbol), isTrue)
+			a.Br64Imm(masm.EQ, w, int32(KindBigInt), big)
+		}
+		a.Jmp(isFalse)
+		a.Bind(no)
+		if p == noRegID {
+			a.Bind(str)
+			a.Bind(big)
+		} else {
+			// (out of the way of the code that follows)
+			e.outOfLine(func() {
+				a.Bind(str)
+				a.BrMem64Imm(masm.NE, p.gp(), offStringN, 0, isTrue)
+				a.Jmp(isFalse)
+				a.Bind(big)
+				a.BrMem64Imm(masm.NE, p.gp(), offBigLen, 0, isTrue)
+				a.Jmp(isFalse)
+			})
+		}
+		e.outOfLine(func() {
+			a.Bind(number)
+			a.AddImm(jT0, w, -numberBias)
+			a.MovFR(jF0, jT0)
+			a.AbsF(jF0, jF0)
+			a.MovFImm(jF1, 0)
+			a.BrF(masm.FGT, jF0, jF1, isTrue)
+			a.Jmp(isFalse)
+		})
+	}
+}
+
+// offBigLen is where a big.Int has how many words it has.
+var offBigLen = int32(unsafe.Sizeof(uintptr(0))) * 2
+
+func (e *optEmitter) sameString(m *mop, out masm.R) {
+	a := e.a
+	x, y := m.args[0].gp(), m.args[1].gp()
+	yes, no, done, look := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	a.Br64(masm.EQ, x, y, yes)
+	a.Ld64(jT0, x, offStringN)
+	a.Br64Mem(masm.EQ, jT0, y, offStringN, look)
+	a.Bind(no)
+	a.MovImm(out, 0)
+	a.Bind(done)
+	e.outOfLine(func() {
+		a.Bind(yes)
+		a.MovImm(out, 1)
+		a.Jmp(done)
+		a.Bind(look)
+		// the stub changes T2 and T3
+		a.MovFR(jF0, jT2)
+		a.MovFR(jF1, jT3)
+		a.Mov(jT1, y)
+		a.Mov(jT0, x)
+		a.Ld64(jT2, x, offStringN)
+		a.CallAbs(jitStubs.same)
+		a.MovRF(jT2, jF0)
+		a.MovRF(jT3, jF1)
+		a.Br64Imm(masm.EQ, jT0, 0, yes)
+		a.Br64Imm(masm.EQ, jT0, 1, no)
+		a.Jmp(e.exit(m))
+	})
+}
+
+func (e *optEmitter) stringItem(m *mop, out masm.R) {
+	a := e.a
+	s := m.args[0].gp()
+	i := e.whole(m.v.args[1], m.args[1], jT1)
+	wide, done := a.NewLabel(), a.NewLabel()
+	a.BrMem8Imm(masm.NE, s, offStringForm, int32(stringASCII), wide)
+	a.Ld64(jT0, s, offStringP)
+	a.Add(jT0, jT0, i)
+	a.Ld8(out, jT0, 0)
+	a.Bind(done)
+	e.outOfLine(func() {
+		a.Bind(wide)
+		a.BrMem8Imm(masm.EQ, s, offStringForm, int32(stringRope), e.exit(m))
+		a.Ld64(jT0, s, offStringP)
+		a.AddShl(jT0, jT0, i, 1)
+		a.Ld16(out, jT0, 0)
+		a.Jmp(done)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// leaving
+
+// poll lets Go in at the end of a loop now and then.
+func (e *optEmitter) poll(m *mop) {
+	a := e.a
+	out, back := a.NewLabel(), a.NewLabel()
+	a.DecMem32(jState, offJitFuel, out)
+	a.Bind(back)
+	e.outOfLine(func() {
+		a.Bind(out)
+		var ptrs uint32
+		for _, x := range m.live {
+			if x.v.rep == repPtr && !x.v.op.isConst() {
+				ptrs |= 1 << x.r
+			}
+		}
+		again := a.NewLabel()
+		e.leave(ptrs, exitPoll, m.v.fr.outer(m.v.pc), again)
+		a.Bind(again)
+		for _, x := range m.live {
+			if x.v.rep == repFloat {
+				a.LdF(x.r.fp(), jState, offOptFloats+8*int32(x.r-firstF))
+			} else {
+				a.Ld64(x.r.gp(), jState, offOptRegs+8*int32(x.r))
+			}
+		}
+		a.Jmp(back)
+	})
+}
+
+// outer returns the instruction of the outermost function that pc of fr is
+// for.
+func (fr *inlineFrame) outer(pc int32) int32 {
+	for ; fr.up != nil; fr = fr.up {
+		pc = fr.call.pc
+	}
+	return pc
+}
+
+// exitData is jitCompiler.exitData, for the instruction in.
+func (e *optEmitter) exitData(in *instr, pc, sp int32, next masm.Label) {
+	a := e.a
+	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	for _, v := range []int32{in.a, in.b, in.c, pc, sp} {
+		a.Word(uint32(v))
+	}
+	a.WordTo(next)
+}
+
+// call calls a function, or if cc constructs an object.
+func (e *optEmitter) call(m *mop) {
+	a, v := e.a, m.v
+	base, argc := int32(v.imm), int32(v.aux)
+	slot := func(i int32) int32 { return (int32(e.job.fc.nlocals) + base + i) * valSize }
+	in := &e.job.fc.code[v.pc]
+	sp := base + argc + 2
+	if v.cc != 0 {
+		sp--
+	}
+	back, after, done := a.NewLabel(), a.NewLabel(), a.NewLabel()
+	a.St64Imm(jFrame, offFramePC, v.pc)
+	a.St64Imm(jFrame, offFrameSP, sp)
+	a.LeaLabel(jT0, back)
+	a.St64(jFrame, offFrameRet, jT0)
+	if v.cc != 0 {
+		slow := a.NewLabel()
+		a.BrMem64Imm(masm.NE, jBase, slot(0)+offN, int32(KindObject), slow)
+		a.Ld64(jT2, jBase, slot(0)+offP)
+		a.Mov(masm.P(1), jT2)
+		a.MovImm(jT0, uint64(argc))
+		a.AddImm(jT1, jBase, slot(1))
+		a.AddImm(jT3, jBase, slot(0))
+		a.JmpAbs(jitStubs.construct)
+		e.outOfLine(func() {
+			a.Bind(slow)
+			genLeaveCall(a)
+		})
+	} else {
+		a.MovImm(jT0, uint64(argc))
+		a.AddImm(jT1, jBase, slot(0))
+		a.JmpAbs(jitStubs.call)
+	}
+	e.exitData(in, v.pc, sp, after)
+	a.Bind(back)
+	if v.cc != 0 { // (the new object is in its place)
+		a.Br64Imm(masm.NE, jT1, int32(KindObject), after)
+	}
+	a.Bind(done)
+	e.outOfLine(func() {
+		// Go has performed it.
+		a.Bind(after)
+		a.Ld64(jT0, jBase, slot(0)+offP)
+		a.Ld64(jT1, jBase, slot(0)+offN)
+		a.Jmp(done)
+	})
+}
+
+// goStep has Go perform the instruction at v.pc.
+func (e *optEmitter) goStep(m *mop) {
+	a, v := e.a, m.v
+	at, next := a.NewLabel(), a.NewLabel()
+	a.LeaLabel(jT0, at)
+	a.St64(jState, offJitExit, jT0)
+	a.St32Imm(jState, offJitReason, exitOp)
+	a.Leave(offJitLR)
+	a.Bind(at)
+	e.exitData(&e.job.fc.code[v.pc], v.pc, v.state.sp(), next)
+	a.Bind(next)
+}
+
+func (s *state) sp() int32 { return int32(len(s.vals) - s.fr.fc.nlocals) }
+
+// genReturn returns the value in T0 and T1 from the function (see
+// jitCompiler.genReturn).
+func (e *optEmitter) genReturn() {
+	a := e.a
+	out := a.NewLabel()
+	a.Bind(e.ret)
+	a.St32Imm(jFrame, offFrameOpt, 0)
+	a.Ld64(jT3, jState, offFrames+ptrSize)
+	a.AddImm(jT3, jT3, -1)
+	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, out)
+	made, plain := a.NewLabel(), a.NewLabel()
+	a.BrMem64Imm(masm.NE, jFrame, offFrameNewTarget+offN, 0, made)
+	a.Bind(plain)
+	e.outOfLine(func() {
+		a.Bind(made)
+		a.Clear(jFrame, offFrameNewTarget, int(valSize/8))
+		a.Jmp(plain)
+	})
+	words := int(e.total) * int(valSize/8)
+	if words <= 60 {
+		a.Clear(jBase, 0, words)
+	} else {
+		loop := a.NewLabel()
+		p, n := masm.P(0), masm.P(1)
+		a.Mov(p, jBase)
+		a.MovImm(n, uint64(words/12))
+		a.Bind(loop)
+		a.Clear(p, 0, 12)
+		a.AddImm(p, p, 96)
+		a.AddImm(n, n, -1)
+		a.Br64Imm(masm.NE, n, 0, loop)
+		a.Clear(p, 0, words%12)
+	}
+	if n := e.job.fc.ncells; n > 0 {
+		a.Ld64(masm.P(0), jFrame, offFrameCells)
+		a.Clear(masm.P(0), 0, n)
+	}
+	a.St64(jState, offFrames+ptrSize, jT3)
+	a.Ld64(masm.P(0), jState, offFrames)
+	a.AddMul8(masm.P(0), masm.P(0), jT3)
+	a.Ld64(jFrame, masm.P(0), -8)
+	genLoadFrame(a, jT3)
+	a.JmpMem(jFrame, offFrameRet)
+
+	a.Bind(out)
+	slow, do := a.NewLabel(), a.NewLabel()
+	a.St64(jState, offJitRet+offN, jT1)
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+	a.Bind(do)
+	a.St64(jState, offJitRet+offP, jT0)
+	a.St32Imm(jState, offJitReason, exitReturn)
+	a.Leave(offJitLR)
+	a.Bind(slow)
+	a.Mov(jT1, jT0)
+	a.AddImm(jT0, jState, offJitRet+offP)
+	a.CallAbs(jitStubs.shadeKeep)
+	a.Mov(jT0, jT1)
+	a.Jmp(do)
+}
+
+// ---------------------------------------------------------------------------
+// what the code of all functions shares
+
+// genShadeKeep is genShadeStub for T1 about to be stored at T0. It changes no
+// register.
+func genShadeKeep(a *masm.Asm) {
+	const T0, T1, State = masm.T0, masm.T1, masm.State
+	a.Enter(offJitLR2)
+	floats := func(do func(f masm.F, off int32)) {
+		do(masm.F0, offJitFloats)
+		do(masm.F1, offJitFloats+8)
+		for i := range masm.NumF {
+			do(masm.FP(i), offJitFloats+16+int32(8*i))
+		}
+	}
+	floats(func(f masm.F, off int32) { a.StF(State, off, f) })
+	a.St64(State, offOptKeep, T1)
+	a.CallMem(State, offJitShade)
+	a.St64(masm.BarrierResult, 0, T1)
+	a.Ld64(T1, T0, 0)
+	a.St64(masm.BarrierResult, 8, T1)
+	a.Ld64(T1, State, offOptKeep)
+	a.SetBias(numberBias)
+	floats(func(f masm.F, off int32) { a.LdF(f, State, off) })
+	a.Leave(offJitLR2)
+}
+
+// genGiveUp leaves with the optRecord in T0. The registers are in
+// optimState.regs and floats then, and those with addresses also in ptrs.
+func genGiveUp(a *masm.Asm) {
+	const T0, T1, State = masm.T0, masm.T1, masm.State
+	a.St64(State, offJitExit, T0)
+	for i, r := range masm.Regs {
+		a.St64(State, offOptRegs+8*int32(i), r)
+	}
+	for i := range masm.NumF {
+		a.StF(State, offOptFloats+8*int32(i), masm.FP(i))
+	}
+	for i := range masm.Regs {
+		skip, do := a.NewLabel(), a.NewLabel()
+		off := offOptPtrs + 8*int32(i)
+		a.Ld64(T0, State, offJitExit)
+		a.Ld32(T1, T0, 0)
+		a.BrBits(masm.EQ, T1, 1<<i, skip)
+		a.Ld64(T1, State, offOptRegs+8*int32(i))
+		a.BrMem32Imm(masm.EQ, State, offJitBarrier, 0, do)
+		a.CallMem(State, offJitShade)
+		a.St64(masm.BarrierResult, 0, T1)
+		a.Ld64(T0, State, off)
+		a.St64(masm.BarrierResult, 8, T0)
+		a.Bind(do)
+		a.St64(State, off, T1)
+		a.Bind(skip)
+	}
+	a.Ld64(T0, State, offJitExit)
+	a.Ld32(T1, T0, 4)
+	a.St32(State, offJitReason, T1)
+	a.Leave(offJitLR)
+}

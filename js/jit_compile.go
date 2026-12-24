@@ -290,7 +290,9 @@ func (j jitJob) compile() bool {
 	jc.freeWith(fc)
 	fc.jit.Store(jc)
 	if !fc.isGen && !fc.isAsync {
-		fc.jitAt.Store(base + uintptr(jc.entry[0]))
+		at := base + uintptr(jc.entry[0])
+		// (unless it is optimized, or calls are to go through Go for now)
+		fc.jitAt.CompareAndSwap(fc.jitBase.Swap(at), at)
 	}
 	if jc.older != nil {
 		jitReplaced.Add(1)

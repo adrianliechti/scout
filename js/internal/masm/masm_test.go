@@ -5,6 +5,7 @@ package masm
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -91,6 +92,11 @@ func allRegs() []R {
 	for i := range NumP {
 		rs = append(rs, P(i))
 	}
+	for _, r := range Regs {
+		if !slices.Contains(rs, r) {
+			rs = append(rs, r)
+		}
+	}
 	return rs
 }
 
@@ -137,6 +143,15 @@ func TestIntegerOps(t *testing.T) {
 		{"xor", func(a *Asm, d, x, y R) { a.Xor32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x ^ y)) }},
 		{"shl", func(a *Asm, d, x, y R) { a.Shift32(Shl, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x) << (y & 31)) }},
 		{"shr", func(a *Asm, d, x, y R) { a.Shift32(Shr, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x) >> (y & 31)) }},
+		{"sub", func(a *Asm, d, x, y R) { a.Sub(d, x, y) }, func(x, y uint64) uint64 { return x - y }},
+		{"mul", func(a *Asm, d, x, y R) { a.Mul(d, x, y) }, func(x, y uint64) uint64 { return x * y }},
+		{"square", func(a *Asm, d, x, y R) { a.Mul(d, y, y) }, func(x, y uint64) uint64 { return y * y }},
+		{"add32", func(a *Asm, d, x, y R) { a.Add32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x + y)) }},
+		{"sub32", func(a *Asm, d, x, y R) { a.Sub32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x - y)) }},
+		{"mul32", func(a *Asm, d, x, y R) { a.Mul32(d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(x * y)) }},
+		{"add32imm", func(a *Asm, d, x, y R) { a.Add32Imm(d, x, small) }, func(x, y uint64) uint64 { return uint64(uint32(x) + uint32(small)) }},
+		{"add32imm32", func(a *Asm, d, x, y R) { a.Add32Imm(d, x, imm) }, func(x, y uint64) uint64 { return uint64(uint32(x) + uint32(imm)) }},
+		{"ext32", func(a *Asm, d, x, y R) { a.Ext32(d, x) }, func(x, y uint64) uint64 { return uint64(int64(int32(x))) }},
 		{"sar", func(a *Asm, d, x, y R) { a.Shift32(Sar, d, x, y) }, func(x, y uint64) uint64 { return uint64(uint32(int32(x) >> (y & 31))) }},
 	}
 	for _, n := range []uint8{0, 1, 31, n} {

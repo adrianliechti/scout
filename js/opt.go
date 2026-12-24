@@ -1,0 +1,642 @@
+//go:build (amd64 || arm64) && (linux || darwin || windows)
+
+package js
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/adrianliechti/scout/js/internal/masm"
+)
+
+// # When to optimize
+//
+// Each time that compiled code has used up its fuel (jitFuel) the function
+// that it does so in gets warmer: that is most often those that take most of
+// the time. A warm one is watched a few times (opt_feedback.go), and then
+// compiled by the optimizer aside, once for calls of it, and if it goes on
+// looping for the loop that it is in too.
+//
+// The code gives up where a value is not what it was so far. runJIT puts the
+// variables where the interpreter has them then (Runtime.gaveUp), and watches
+// for a moment what is different. If that happens a few times the function is
+// compiled again.
+
+const (
+	optWatch  = 1500 // instructions to watch at a time
+	optRewind = 200  // after code gave up
+	optFails  = 3    // how often code may do so
+	optTries  = 12   // how often a function is compiled
+)
+
+// How warm a function has to be to be watched, and how often it is then.
+// (SCOUT_JS_COMPILE changes them.)
+var (
+	optHeat     = 4
+	optSessions = 4
+	optFuel     = int32(jitFuel)
+	optOff      = false
+	optAll      = false // what it cannot do well too
+)
+
+func init() {
+	mode, calls, _ := strings.Cut(os.Getenv("SCOUT_JS_COMPILE"), ":")
+	switch mode {
+	case "opt":
+		// Everything is optimized as soon as possible, for tests: after as
+		// many calls as there are after the ":".
+		jitCalls, jitLoops, jitAside = 1, 0, false
+		if n, err := strconv.ParseUint(calls, 10, 16); err == nil && n > 0 {
+			jitCalls, jitLoops = uint32(n), uint32(n)-1
+		}
+		optHeat, optSessions, optFuel, optAll = 0, 2, 40, true
+	case "always", "base":
+		optOff = true
+	}
+}
+
+// optInst is what a codeInst has for the optimizer.
+type optInst struct {
+	id       uint64
+	sites    []feedback
+	params   []kindSet
+	levels   map[loopVarKey]uint8
+	refused  map[callSite]string
+	heat     int
+	sessions int
+	started  bool // it was watched from its first instruction on
+	wanted   bool // its next call is to be watched
+	wait     int
+	tries    int
+	never    string // why it is not compiled any more
+	job      *optJob
+	codes    map[int32]*optCode // by the instruction that they begin with
+}
+
+type loopVarKey struct {
+	head int32
+	i    int
+}
+
+type callSite struct {
+	inst *codeInst
+	pc   int32
+}
+
+// optimState is what a Runtime has for the optimizer.
+type optimState struct {
+	last     watched
+	watching int // how many more instructions to watch
+	codes    []*optCode
+	jobs     []*optJob
+	// What was in the registers when optimized code left. Those with addresses
+	// that the collector does not know from elsewhere are in ptrs too.
+	regs   [16]uint64
+	ptrs   [16]unsafe.Pointer
+	floats [masm.NumF]float64
+	keep   uint64
+}
+
+// optCode is optimized code of a function, that begins with the instruction
+// pc.
+type optCode struct {
+	fc    *funcCode
+	inst  *codeInst
+	pc    int32
+	entry uintptr
+	total int // the Values that the frame needs
+	exits []*optExit
+	fails int
+	keep  []any // what the code has the addresses of
+	gone  bool
+}
+
+const (
+	offOptRegs   = int32(unsafe.Offsetof(Runtime{}.optim) + unsafe.Offsetof(optimState{}.regs))
+	offOptPtrs   = int32(unsafe.Offsetof(Runtime{}.optim) + unsafe.Offsetof(optimState{}.ptrs))
+	offOptFloats = int32(unsafe.Offsetof(Runtime{}.optim) + unsafe.Offsetof(optimState{}.floats))
+	offOptKeep   = int32(unsafe.Offsetof(Runtime{}.optim) + unsafe.Offsetof(optimState{}.keep))
+	offInstID    = int32(unsafe.Offsetof(codeInst{}.optID))
+	offFrameOpt  = int32(unsafe.Offsetof(frame{}.opt))
+	offCodeBase  = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.jitBase))
+)
+
+var optIDs atomic.Uint64
+
+func (ci *codeInst) optimizing() *optInst {
+	if ci.opt == nil {
+		ci.optID = optIDs.Add(1)
+		ci.opt = &optInst{id: ci.optID, codes: map[int32]*optCode{}}
+	}
+	return ci.opt
+}
+
+// optJob is a function to optimize, with all that has to be known of the
+// runtime: the page goes on meanwhile.
+type optJob struct {
+	fc    *funcCode
+	inst  *codeInst
+	id    uint64
+	realm *realm
+	pc    int32
+	// start has what the variables have been where the code begins, and at the
+	// end this.
+	start     []kindSet
+	sites     map[*codeInst][]feedback
+	levels    map[*codeInst]map[loopVarKey]uint8
+	refused   map[callSite]string
+	global    *Object
+	typeNames map[string]Value
+	number    uint32
+
+	code *optCode
+	why  string // there is none
+	done atomic.Bool
+}
+
+// optPrint has the optimizer say what it does: "jobs", or "graphs" for all of
+// it, perhaps with ":" and the name of the function.
+var optPrint = os.Getenv("SCOUT_JS_OPT")
+
+func (j *optJob) name() string { return fmt.Sprintf("%s@%d", perfName(j.fc), j.pc) }
+
+// sample is called when compiled code of fr has used up its fuel: at the start
+// of a loop, or if called at the start of the function. It returns where to go
+// on in optimized code, or 0.
+func (r *Runtime) sample(fr *frame, called bool) uintptr {
+	r.installOptimized()
+	if optOff || r.jit.off || Trace != nil || fr.opt != 0 || fr.gen != nil || len(fr.code.code) > jitMaxCode {
+		return 0
+	}
+	x := fr.inst.optimizing()
+	if x.never != "" {
+		return 0
+	}
+	if !called && len(fr.tries) == 0 {
+		if c := x.codes[int32(fr.pc)]; c != nil {
+			return r.growFrame(fr, c.total, c.entry)
+		}
+	}
+	if x.heat++; x.heat < optHeat || x.job != nil {
+		return 0
+	}
+	if x.sessions < optSessions {
+		x.sessions++
+		if called {
+			x.started = true
+		}
+		r.optim.watching = optWatch
+		return 0
+	}
+	switch {
+	case called:
+		if x.codes[0] == nil {
+			x.started = true
+			r.optimize(fr, 0)
+		}
+	case x.started && x.codes[0] == nil:
+		r.optimize(fr, 0)
+	case !x.started && !x.wanted:
+		x.wanted, x.wait = true, 2
+		fr.code.jitAt.Store(0)
+	case x.wait > 0:
+		x.wait--
+	case len(fr.tries) == 0:
+		r.optimize(fr, int32(fr.pc))
+	}
+	return 0
+}
+
+// calledOptimizing is for a call that Go has made the frame fr for.
+func (r *Runtime) calledOptimizing(fr *frame) {
+	if fr.code.jitAt.Load() == 0 {
+		fr.code.jitAt.CompareAndSwap(0, fr.code.jitBase.Load())
+	}
+	if x := fr.inst.opt; x != nil && x.wanted {
+		x.wanted, x.started = false, true
+		r.optim.watching = optWatch
+	}
+}
+
+// growFrame makes room for n Values in fr. It returns to.
+func (r *Runtime) growFrame(fr *frame, n int, to uintptr) uintptr {
+	if cap(fr.buf) < n {
+		buf := make([]Value, n, n+8)
+		copy(buf, fr.buf)
+		nl, all := fr.code.nlocals, fr.code.nlocals+fr.code.maxStack
+		fr.buf, fr.regs, fr.stack = buf, buf[:nl:nl], buf[nl:all:all]
+	}
+	return to
+}
+
+// optimize has the optimizer compile fr's function to begin at pc.
+func (r *Runtime) optimize(fr *frame, pc int32) {
+	x := fr.inst.opt
+	if x.tries++; x.tries > optTries {
+		x.never = "it was compiled too often"
+		return
+	}
+	j := &optJob{fc: fr.code, inst: fr.inst, id: x.id, realm: r.realm, pc: pc, sites: map[*codeInst][]feedback{},
+		levels: map[*codeInst]map[loopVarKey]uint8{}, refused: maps.Clone(x.refused), global: r.realm.global}
+	if j.refused == nil {
+		j.refused = map[callSite]string{}
+	}
+	if v := r.realm.thisValue; v != nil {
+		j.global = v
+	}
+	j.typeNames = map[string]Value{"number": r.jit.types[KindNumber], "string": r.jit.types[KindString], "boolean": r.jit.types[KindBool], "object": r.jit.types[KindNull]}
+	j.collect(fr.inst, 0)
+	if j.sites[fr.inst] == nil {
+		return
+	}
+	j.start = make([]kindSet, fr.code.nlocals+1)
+	if pc == 0 {
+		if x.params != nil {
+			copy(j.start, x.params[1:])
+			j.start[fr.code.nlocals] = x.params[0]
+		}
+	} else {
+		for i, v := range fr.regs {
+			j.start[i] = kindOf(v)
+		}
+		j.start[fr.code.nlocals] = kindOf(fr.this)
+	}
+	r.optim.codes = append(r.optim.codes, nil)
+	j.number = uint32(len(r.optim.codes))
+	x.job = j
+	r.optim.jobs = append(r.optim.jobs, j)
+	if jitAside {
+		optimizeAside(j)
+		return
+	}
+	j.compile()
+	r.installOptimized()
+}
+
+// collect copies the feedback of ci's function, and of those that it calls.
+func (j *optJob) collect(ci *codeInst, depth int) {
+	if ci.opt == nil || ci.opt.sites == nil || j.sites[ci] != nil || depth > optInlineDepth || len(j.sites) > 60 {
+		return
+	}
+	sites := slices.Clone(ci.opt.sites)
+	j.sites[ci] = sites
+	j.levels[ci] = maps.Clone(ci.opt.levels)
+	for i := range sites {
+		s := &sites[i]
+		s.accesses = slices.Clone(s.accesses)
+		if s.clo != nil && !s.other {
+			j.collect(s.clo.inst, depth+1)
+		}
+	}
+}
+
+var optJobs struct {
+	sync.Mutex
+	list    []*optJob
+	running bool
+}
+
+func optimizeAside(j *optJob) {
+	q := &optJobs
+	q.Lock()
+	defer q.Unlock()
+	q.list = append(q.list, j)
+	if q.running {
+		return
+	}
+	q.running = true
+	go func() {
+		for {
+			q.Lock()
+			if len(q.list) == 0 {
+				q.list, q.running = nil, false
+				q.Unlock()
+				return
+			}
+			j := q.list[0]
+			q.list = slices.Delete(q.list, 0, 1)
+			q.Unlock()
+			j.compile()
+		}
+	}()
+}
+
+// compile makes the code, which installOptimized puts to use.
+func (j *optJob) compile() {
+	defer j.done.Store(true)
+	g, why := buildGraph(j)
+	if g == nil {
+		j.why = why
+		return
+	}
+	defer func() {
+		if e := recover(); e != nil {
+			f, ok := e.(optFailure)
+			if !ok {
+				panic(e)
+			}
+			j.why = string(f)
+		}
+	}()
+	g.improve()
+	if optPrints("graphs", j) {
+		fmt.Fprintf(os.Stderr, "== %s\n%v", j.name(), g)
+	}
+	al := g.allocate(j)
+	a := jitAsms.Get().(*masm.Asm)
+	defer jitAsms.Put(a)
+	a.Reset()
+	e := &optEmitter{a: a, al: al, job: j}
+	e.emit(j.number)
+	code, err := a.Finish()
+	if err != nil {
+		j.why = err.Error()
+		return
+	}
+	base, mem := jitAlloc(code)
+	if base == 0 {
+		j.why = "no memory for code"
+		return
+	}
+	if jitPerf != "" {
+		writePerf(base, len(code), "opt:"+perfName(j.fc), e.marks)
+	}
+	(&jitCode{size: len(code), mem: mem}).freeWith(j.fc)
+	j.code = &optCode{fc: j.fc, inst: j.inst, pc: j.pc, entry: base, total: int(e.total), exits: e.exits, keep: g.keep}
+}
+
+func optPrints(what string, j *optJob) bool {
+	if optPrint == "" {
+		return false
+	}
+	have, name := optPrint, ""
+	for i := range have {
+		if have[i] == ':' {
+			have, name = have[:i], have[i+1:]
+			break
+		}
+	}
+	return (have == what || have == "graphs") && (name == "" || name == j.fc.name)
+}
+
+// installOptimized puts the code of jobs that are done to use.
+func (r *Runtime) installOptimized() {
+	if len(r.optim.jobs) == 0 {
+		return
+	}
+	r.optim.jobs = slices.DeleteFunc(r.optim.jobs, func(j *optJob) bool {
+		if !j.done.Load() {
+			return false
+		}
+		x := j.inst.opt
+		x.job = nil
+		for s, why := range j.refused {
+			if x.refused == nil {
+				x.refused = map[callSite]string{}
+			}
+			x.refused[s] = why
+		}
+		if optPrints("jobs", j) {
+			why := j.why
+			if why == "" {
+				why = fmt.Sprintf("ok, %d exits", len(j.code.exits))
+			}
+			fmt.Fprintf(os.Stderr, "opt %s try %d: %s\n", j.name(), x.tries, why)
+		}
+		if j.code == nil {
+			x.never = j.why
+			return true
+		}
+		r.optim.codes[j.number-1] = j.code
+		x.codes[j.pc] = j.code
+		if j.pc == 0 {
+			j.fc.jitAt.Store(j.code.entry)
+		}
+		return true
+	})
+}
+
+// discard has code c not be used any more. Frames may still be in it.
+func (c *optCode) discard() {
+	if c.gone {
+		return
+	}
+	c.gone = true
+	x := c.inst.opt
+	if x.codes[c.pc] == c {
+		delete(x.codes, c.pc)
+	}
+	c.fc.jitAt.CompareAndSwap(c.entry, c.fc.jitBase.Load())
+	x.heat = 0
+}
+
+// gaveUp puts fr and the functions that were compiled in place of calls
+// where the interpreter goes on, after optimized code of fr left with rec.
+func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
+	c := r.optim.codes[fr.opt-1]
+	e := c.exits[rec.id]
+	base := fr.code.frameSize
+	word := func(l loc) uint64 {
+		switch l.how {
+		case locReg:
+			if l.r >= firstF {
+				return math.Float64bits(r.optim.floats[l.r-firstF])
+			}
+			return r.optim.regs[l.r]
+		case locSlot:
+			return fr.buf[base+int(l.n)].n
+		}
+		if l.v.op == oFloat {
+			return math.Float64bits(l.v.f)
+		}
+		return uint64(l.v.imm)
+	}
+	pointer := func(l loc) unsafe.Pointer {
+		switch l.how {
+		case locReg:
+			return r.optim.ptrs[l.r]
+		case locSlot:
+			return fr.buf[base+int(l.n)].p
+		}
+		at := uintptr(l.v.imm)
+		return *(*unsafe.Pointer)(unsafe.Pointer(&at)) // (c.keep has it)
+	}
+	value := func(l optLoc) Value {
+		switch l.rep {
+		case repPair:
+			n := word(l.n)
+			if n >= numberBias {
+				return Value{n: n}
+			}
+			return Value{p: pointer(l.p), n: n}
+		case repInt:
+			n := int64(word(l.n))
+			if l.fits32 {
+				n = int64(int32(n))
+			}
+			return Number(float64(n))
+		case repFloat:
+			return Number(math.Float64frombits(word(l.n)))
+		case repBool:
+			return Bool(word(l.n) != 0)
+		case repPtr:
+			return objVal((*Object)(pointer(l.n)))
+		}
+		return l.n.v.con
+	}
+	// (all of them first: the slots are gone then)
+	vals := make([][]Value, len(e.frames))
+	fns := make([][2]Value, len(e.frames))
+	for i, f := range e.frames {
+		vals[i] = make([]Value, len(f.vals))
+		for k, l := range f.vals {
+			if l.rep != repNone {
+				vals[i][k] = value(l)
+			}
+		}
+		if i > 0 {
+			fns[i] = [2]Value{value(f.this), value(f.fn)}
+		}
+	}
+	clear(fr.buf[base:])
+	fr.buf = fr.buf[:base]
+	clear(r.optim.ptrs[:])
+	fr.opt = 0
+	for i, f := range e.frames {
+		if i > 0 {
+			up := r.frames[len(r.frames)-1]
+			fn := fns[i][1].obj()
+			argc := int(up.code.code[up.pc].a)
+			up.ret = jitStubs.returned
+			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], up.stack[up.sp-argc:up.sp], nil)
+			r.pushFrame(fr)
+			if fr.inst.caches == nil {
+				fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
+			}
+		}
+		nl := fr.code.nlocals
+		for k, l := range f.vals {
+			switch {
+			case l.rep == repNone && (i == 0 || k >= nl):
+			case k < nl:
+				fr.regs[k] = vals[i][k]
+			default:
+				fr.stack[k-nl] = vals[i][k]
+			}
+		}
+		fr.pc, fr.sp = int(f.pc), int(f.sp)
+	}
+
+	// what is to be different the next time
+	inst := e.fr.inst
+	x := inst.optimizing()
+	if x.sites == nil {
+		x.sites = make([]feedback, len(e.fr.fc.code))
+	}
+	s := &x.sites[e.pc]
+	switch {
+	case e.hoisted:
+		s.notes |= noteHoist
+	case e.note == noteLoop && e.slot > 0:
+		k := loopVarKey{e.pc, int(e.slot - 1)}
+		if x.levels == nil {
+			x.levels = map[loopVarKey]uint8{}
+		}
+		to := uint8(levelAny)
+		var v Value
+		if k.i < fr.code.nlocals {
+			v = fr.regs[k.i]
+		} else {
+			v = fr.stack[k.i-fr.code.nlocals]
+		}
+		if v.IsNumber() {
+			to = levelFloat
+			if n := v.num(); n == math.Trunc(n) && math.Abs(n) < maxLoopInt && (n != 0 || !math.Signbit(n)) {
+				to = levelInt
+			}
+		}
+		x.levels[k] = min(levelAny, max(to, x.levels[k]+1))
+	default:
+		s.notes |= e.note
+	}
+	if optPrints("jobs", &optJob{fc: c.fc}) {
+		in := e.fr.fc.code[e.pc]
+		fmt.Fprintf(os.Stderr, "opt %s@%d gave up at %s:%d %v note %d hoisted %v slot %d\n", perfName(c.fc), c.pc, e.fr.fc.name, e.pc, in.op, e.note, e.hoisted, e.slot)
+	}
+	r.optim.watching = max(r.optim.watching, optRewind)
+	if c.fails++; c.fails >= optFails || e.hoisted || e.note == noteLoop {
+		c.discard()
+	}
+}
+
+// watchRun has the interpreter perform instructions one by one, and notes what
+// they get, until that was enough or the base-th frame returns.
+func (r *Runtime) watchRun(base int) (ret Value, done bool) {
+	for r.optim.watching > 0 {
+		fr := r.frames[len(r.frames)-1]
+		if fr.gen != nil || fr.opt != 0 || fr.code.isAsync || fr.code.isGen || r.jit.off || Trace != nil {
+			if fr.opt == 0 {
+				r.optim.watching = 0
+			}
+			break
+		}
+		r.optim.watching--
+		in := &fr.code.code[fr.pc]
+		switch in.op {
+		case OpReturn, OpReturnUndef, OpDerivedReturn:
+			v := Undefined
+			switch in.op {
+			case OpReturn:
+				v = fr.stack[fr.sp-1]
+			case OpDerivedReturn:
+				v = r.derivedReturn(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
+			}
+			if len(r.frames)-1 == base {
+				return v, true
+			}
+			r.jitReturn(v)
+			continue
+		}
+		r.watch(fr, in)
+		if fr.code.jit.Load() != nil {
+			switch in.op {
+			case OpCall:
+				fr.ret = jitStubs.returned
+				if r.jitCall(fr, in) {
+					continue
+				}
+			case OpNew:
+				fr.ret = jitStubs.returned
+				if r.jitNew(fr, in) {
+					continue
+				}
+			case OpJmp:
+				if r.interrupted.Load() {
+					r.checkInterrupt()
+				}
+			}
+		}
+		fr.pc, fr.sp = r.stepOp(fr, in, fr.sp)
+		r.watchedStep(fr, in)
+	}
+	return Undefined, false
+}
+
+// genReturned is where compiled functions return to a frame that has none of
+// its own: Go goes on there with the result.
+func genReturned(a *masm.Asm) {
+	// (it needs no write barrier: compiled code returns by itself only if the
+	// collector does not mark)
+	a.St64(masm.State, offJitRet+offN, masm.T1)
+	a.St64(masm.State, offJitRet+offP, masm.T0)
+	a.St32Imm(masm.State, offJitReason, exitReturned)
+	a.Leave(offJitLR)
+}

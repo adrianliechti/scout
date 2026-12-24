@@ -33,12 +33,30 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 	var exit *jitExit
 	var left *frame
 	replaced := jitReplaced.Load()
+	var enter uintptr // where optimized code goes on
 	for {
+		if r.optim.watching > 0 && enter == 0 && r.frames[len(r.frames)-1].opt == 0 {
+			if v, done := r.watchRun(base); done {
+				return v, false, nil
+			}
+			exit = nil
+		}
 		fr := r.frames[len(r.frames)-1]
 		if n := jitReplaced.Load(); n != replaced { // (perhaps by better code)
-			replaced, exit = n, nil
+			if replaced = n; fr.opt == 0 {
+				exit = nil
+			}
 		}
-		if exit != nil && fr == left && fr.pc == int(exit.pc)+1 && exit.next != 0 && !j.off && Trace == nil {
+		if enter != 0 {
+			j.target, enter = enter, 0
+		} else if fr.opt != 0 {
+			// Go has performed an instruction, or returned from a call.
+			if exit == nil || fr != left {
+				exit = *(**jitExit)(unsafe.Pointer(&fr.ret))
+				exit = (*jitExit)(unsafe.Add(unsafe.Pointer(exit), -exitSize))
+			}
+			j.target = uintptr(unsafe.Pointer(&exit.next)) + uintptr(exit.next)
+		} else if exit != nil && fr == left && fr.pc == int(exit.pc)+1 && exit.next != 0 && !j.off && Trace == nil {
 			j.target = uintptr(unsafe.Pointer(&exit.next)) + uintptr(exit.next)
 		} else {
 			j.target = 0
@@ -146,10 +164,29 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		case exitMachine:
 			r.finishMachine(fr)
 		case exitFuel:
-			j.fuel = jitFuel
+			j.fuel = optFuel
 			if r.interrupted.Load() {
 				r.checkInterrupt()
 			}
+			enter = r.sample(fr, false)
+		case exitPoll:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			j.fuel = optFuel
+			fr.pc = int(rec.id)
+			if r.interrupted.Load() {
+				r.checkInterrupt()
+			}
+			r.installOptimized()
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitGaveUp:
+			r.gaveUp(fr, *(**optRecord)(unsafe.Pointer(&j.exit)))
+			interpret = true
+		case exitGrow:
+			enter = r.growFrame(fr, int(j.loop), j.exit)
+		case exitReturned:
+			v := j.ret
+			j.ret = Undefined
+			r.jitResult(v)
 		case exitGuess:
 			fr.code.noteLoop(j.loop)
 			if slices.Contains(fr.code.jit.Load().guessed, j.loop) { // (not older code)
@@ -171,10 +208,11 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 // if it has one. Compiled code does that itself for functions that have
 // been compiled.
 func (r *Runtime) jitCall(fr *frame, in *instr) bool {
-	if r.jit.fuel < 0 {
+	sample := r.jit.fuel < 0
+	if sample {
 		r.jitSites(fr)
 	}
-	r.jit.fuel = jitFuel
+	r.jit.fuel = optFuel
 	if r.interrupted.Load() { // (a loop that calls would not get to exitFuel)
 		r.checkInterrupt()
 	}
@@ -249,7 +287,11 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	if c.realm != r.realm || c.code.isGen || c.code.isAsync {
 		return false
 	}
-	r.jitPush(r.newPooledFrame(f, c, r.callThis(c, this), args, nil))
+	nf := r.newPooledFrame(f, c, r.callThis(c, this), args, nil)
+	r.jitPush(nf)
+	if sample {
+		r.sample(nf, true)
+	}
 	return true
 }
 
@@ -289,7 +331,7 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 // array of arguments, in particular super(...args) as in a constructor that
 // a class does not have.
 func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
-	r.jit.fuel = jitFuel
+	r.jit.fuel = optFuel
 	if r.interrupted.Load() {
 		r.checkInterrupt()
 	}
@@ -372,6 +414,7 @@ func (r *Runtime) jitPush(fr *frame) {
 	if ci.calls++; ci.calls == jitCalls {
 		r.jitCompile(fr)
 	}
+	r.calledOptimizing(fr)
 }
 
 // jitReturn ends the current frame, which returns v to the one below. That
@@ -384,7 +427,13 @@ func (r *Runtime) jitReturn(v Value) {
 	}
 	r.releaseFrame(r.frames[top])
 	r.frames = r.frames[:top]
-	fr := r.frames[top-1]
+	r.jitResult(v)
+}
+
+// jitResult has the current frame, which is at a call, go on with its result
+// v.
+func (r *Runtime) jitResult(v Value) {
+	fr := r.frames[len(r.frames)-1]
 	in := &fr.code.code[fr.pc]
 	if in.op == OpGetField || in.op == OpGetField2 { // of a getter
 		if in.op == OpGetField {

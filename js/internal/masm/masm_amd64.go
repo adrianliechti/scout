@@ -616,3 +616,48 @@ func (a *Asm) CvtF32(d F, s R) {
 	a.rr(0, false, uint8(d), uint8(d), 0x0f, 0x57)
 	a.rr(0xf2, false, uint8(d), uint8(s), 0x0f, 0x2a)
 }
+
+// Sub sets d = s - t and Mul d = s * t (64 bits).
+func (a *Asm) Sub(d, s, t R) { a.sub(true, d, s, t) }
+func (a *Asm) Mul(d, s, t R) { a.mul(true, d, s, t) }
+
+// The same for 32 bits. They clear the upper half of d.
+func (a *Asm) Sub32(d, s, t R) { a.sub(false, d, s, t) }
+func (a *Asm) Mul32(d, s, t R) { a.mul(false, d, s, t) }
+func (a *Asm) Add32(d, s, t R) { a.alu32(0x03, d, s, t) }
+
+func (a *Asm) Add32Imm(d, s R, v int32) {
+	if d != s {
+		a.Mov32(d, s)
+	}
+	a.aluImm(0, false, d, v)
+}
+
+// Ext32 sets d to the 32-bit integer in s.
+func (a *Asm) Ext32(d, s R) { a.rr(0, true, uint8(d), uint8(s), 0x63) }
+
+func (a *Asm) sub(w bool, d, s, t R) {
+	if d == t && d != s {
+		a.rr(0, w, uint8(tmp), uint8(t), 0x8b)
+		t = tmp
+	}
+	if d != s {
+		a.rr(0, w, uint8(d), uint8(s), 0x8b)
+	}
+	a.rr(0, w, uint8(d), uint8(t), 0x2b)
+}
+
+func (a *Asm) mul(w bool, d, s, t R) {
+	if d == t {
+		s, t = t, s
+	}
+	if d != s {
+		a.rr(0, w, uint8(d), uint8(s), 0x8b)
+	}
+	a.rr(0, w, uint8(d), uint8(t), 0x0f, 0xaf)
+}
+
+// Regs are the registers that code may have values in if it uses neither
+// Caches nor the scratch registers T2 and T3 as such: the last ones are not
+// among those of P.
+var Regs = [...]R{rdi, r8, r9, r10, rsi, rdx, Caches, rbp}

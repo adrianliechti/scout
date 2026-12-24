@@ -81,6 +81,8 @@ keep.map((f) => f()).join('\n');`)
 // TestJITAheadStays checks that Go has little to do with these any more.
 func TestJITAheadStays(t *testing.T) {
 	compileAtOnce(t)
+	defer func(was bool) { optOff = was }(optOff)
+	optOff = true // (which has Go make them for a while)
 	r := New()
 	r.SetInterpret(false)
 	v, err := r.Realm().RunScript("ahead.js", `(function (n) { const a = [1, 2, 3]; let s; for (let i = 0; i < n; i++) { let k = i, j = 0; s = () => k++ + j++; for (const x of a) k += x; } return s(); })`)

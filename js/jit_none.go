@@ -6,6 +6,10 @@ package js
 
 type jitArena struct{}
 
+type optInst struct{}
+
+type optimState struct{}
+
 func (r *Runtime) jitCompile(fr *frame) bool { return false }
 
 func machineEntry(*MachineFunc) uintptr { return 0 }
