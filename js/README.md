@@ -266,11 +266,11 @@ compiled):
 
 | Area | Pass | Rate |
 |---|---|---|
-| language | 43701/44074 | 99.2% |
+| language | 43702/44074 | 99.2% |
 | built-ins without Temporal | 37485/37626 | 99.6% |
 | annexB | 1341/1351 | 99.3% |
 | staging without Temporal | 2688/2768 | 97.1% |
-| all, without intl402 and Temporal | 85215/85819 | 99.3% |
+| all, without intl402 and Temporal | 85216/85819 | 99.3% |
 | intl402 without Temporal | 2060/2214 | 93.0% |
 
 Temporal is not implemented. The annexB failures are the setters of
