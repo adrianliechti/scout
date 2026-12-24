@@ -179,7 +179,10 @@ type funcCode struct {
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
 	nameStr    *String
-	jitted     // (jit.go)
+	// lazy is how to compile it, if that waits until it is called: until then
+	// there is no code (lazy_code.go).
+	lazy   *lazyCode
+	jitted // (jit.go)
 }
 
 // ofEngine reports whether fc is of a builtin in script_builtins.js.
@@ -1261,14 +1264,20 @@ func (c *compiler) finishAnalysis(rs *resolver) {
 	rs.resolve()
 }
 
-// newCode creates the funcCode for fs.
-func (fs *funcState) newCode() *funcCode {
+// takeBuffers gives fs the buffers of a function that is finished, if there
+// are any.
+func (fs *funcState) takeBuffers() {
 	if b := fs.c.bufs; len(b) > 0 && fs.insts == nil && fs.consts == nil {
 		last := b[len(b)-1]
 		fs.c.bufs = b[:len(b)-1]
 		fs.insts, fs.pos, fs.consts = last.insts, last.pos, last.consts
 		fs.constStr, fs.constNum = last.constStr, last.constNum
 	}
+}
+
+// newCode creates the funcCode for fs.
+func (fs *funcState) newCode() *funcCode {
+	fs.takeBuffers()
 	fc := &funcCode{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}
 	fs.code = fc
 	if fs.f != nil {
@@ -1418,6 +1427,10 @@ func (fs *funcState) compileFunction(f *parser.Func, nameHint string) *funcCode 
 	fc := cf.newCode()
 	if fc.name == "" {
 		fc.name = nameHint
+	}
+	if f.Dropped != nil {
+		cf.lazyFunction(fc)
+		return fc
 	}
 	cf.curPos = f.Pos()
 	cf.functionBody(f)

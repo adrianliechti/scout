@@ -767,7 +767,7 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 			fs.emitHelper(name, n, sc)
 			return
 		}
-		isEval = id.Name == "eval"
+		isEval = id.Name == "eval" && !n.Optional // (eval?.() is an indirect one)
 	}
 	fs.emitCalleeRef(n.Callee, sc)
 	if n.Optional {

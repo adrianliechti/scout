@@ -278,6 +278,9 @@ func (r *Runtime) newPromise(executor Value, nt *Object) Value {
 	}
 	var args []Value
 	var done *bool
+	if c.code.lazy != nil {
+		r.compileLazy(c.code)
+	}
 	if c.code.nparams < 2 && !c.code.readsArgs {
 		// (nobody sees that there is no function to reject it with)
 		fs := &struct {
