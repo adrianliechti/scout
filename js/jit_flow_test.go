@@ -187,3 +187,43 @@ func loopProgram(p *rand.Rand) string {
 	b.WriteString(`const log = []; for (let i = 0; i < 40; i++) { let v; fuel = 0; try { v = f(i < 25 ? i % 6 : i % 7 === 0 ? '3' : i / 4, i < 30 ? i & 1 : i & 2 ? undefined : 'u'); } catch (e) { v = e.name + e.message; } log.push(i + ' ' + v + ' ' + show(G)); } log.join('\n');`)
 	return b.String()
 }
+
+// TestNegativeZeroElements reads -0 with code that was compiled for arrays of
+// integers.
+func TestNegativeZeroElements(t *testing.T) {
+	const src = `
+const ints = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array], out = [];
+const values = [-0, 0, 1, NaN, 1.5, -1, 4294967295];
+const make = [
+	(n) => 'const x = []; for (let i = 0; i < n; i++) x[i] = a[i]; return x; // ' + n,
+	(n) => 'for (let i = 0; i < n; i++) b[i] = a[i]; return b; // ' + n,
+	(n) => 'const x = []; for (let i = 0; i < n; i++) x.push(1 / a[i]); return x; // ' + n,
+	(n) => 'const x = []; for (let i = 0; i < n; i++) x.push([a[i], i]); return x; // ' + n,
+];
+const show = (v) => Object.is(v, -0) ? '-0' : typeof v === 'object' ? Array.from(v, show).join() : String(v);
+for (const first of ints) for (const second of [Float32Array, Float64Array, Array]) for (const [k, body] of make.entries()) {
+	const f = new Function('a', 'b', 'n', body(first.name + second.name + k));
+	const a = new first(7), b = second.from(values), got = new Set();
+	for (let i = 0; i < 60; i++) {
+		if (i < 30 || i % 2) f(a, new first(7), 7); else got.add(show(f(b, new second(7), 7)));
+	}
+	out.push(first.name + ' ' + second.name + ' ' + k + ' ' + [...got].join(' and '));
+}
+out.join('\n')`
+	run := func(interpret bool) string {
+		rt := New()
+		rt.SetInterpret(interpret)
+		v, err := rt.RunScript("zero.js", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.String()
+	}
+	want, got := run(true), run(false)
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if !strings.Contains(want, "Int8Array Float64Array 0 -0,0,1,NaN,1.5,-1,4294967295\n") {
+		t.Errorf("got\n%s", want)
+	}
+}
